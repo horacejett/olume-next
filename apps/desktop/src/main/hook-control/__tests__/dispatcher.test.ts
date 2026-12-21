@@ -5766,6 +5766,27 @@ describe('official X companion assignment', () => {
 });
 
 describe('official attachment delivery', () => {
+  it('scopes a remote Telegram download to the dispatched task and cancels its transfer', async () => {
+    const { d, fr } = makeDispatcher();
+    const c = collector();
+    const download = vi.fn();
+    const upload = Object.assign(vi.fn(async () => 'id'), { download, maxBytes: 2_000_000_000 });
+    const payload = telegramDispatch();
+    d.onConnected('conn-1', c.send, ['telegram-upload-v1'], upload);
+    d.handleDispatch('conn-1', payload, c.send);
+    await tick();
+    const request = fr.calls[0]!;
+    expect(request.telegramDownload).toEqual({ requestId: payload.requestId, read: download });
+    expect(request.uploadAttachment?.maxBytes).toBe(upload.maxBytes);
+    d.cancel('other-connection', payload.requestId);
+    expect(request.cancelSignal?.aborted).toBe(false);
+    d.cancel('conn-1', payload.requestId);
+    expect(request.cancelSignal?.aborted).toBe(true);
+    fr.finish({ finalText: '' });
+    await tick();
+    d.dispose();
+  });
+
   it('warns on a buffered Telegram upload after reconnect to a legacy server without persisting its bytes or token', async () => {
     const terminalLedger = memoryTerminalLedger();
     const fr = fakeRunner();
@@ -5776,7 +5797,7 @@ describe('official attachment delivery', () => {
     d.handleDispatch('conn-1', telegramDispatch(), c.send);
     await tick();
     await fr.calls[0]?.uploadAttachment?.('/tmp/demo.mp4');
-    expect(upload).toHaveBeenCalledWith('/tmp/demo.mp4', undefined, expect.any(Function));
+    expect(upload).toHaveBeenCalledWith('/tmp/demo.mp4', undefined, expect.any(Function), undefined);
     c.setOnline(false);
     d.onDisconnected('conn-1');
     fr.finish({ finalText: 'done', attachments: [

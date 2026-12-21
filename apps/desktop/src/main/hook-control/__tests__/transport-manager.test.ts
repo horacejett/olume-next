@@ -36,6 +36,12 @@ import {
   HOOK_FEATURE_PROVIDER_PREFS,
   HOOK_FEATURE_PROVIDER_TELEGRAM,
   HOOK_FEATURE_PROVIDER_WECOM,
+  HOOK_FEATURE_PROVIDER_DINGTALK,
+  TELEGRAM_LOCAL_UPLOAD,
+  TELEGRAM_UPLOAD_FEATURE,
+  DISCORD_STANDARD_UPLOAD_LIMIT,
+  DISCORD_EXTENDED_UPLOAD_FEATURE,
+  ATTACHMENT_LIMITS,
   HOOK_FEATURE_PROVIDER_X,
   HOOK_FEATURE_SESSION_PICKER,
   HOOK_FEATURE_SESSION_NEW,
@@ -82,6 +88,7 @@ function memoryStore(initial: Partial<SlackHookConfigState> & { url: string }): 
   let state: SlackHookConfigState = {
     enabled: initial.enabled ?? true,
     telegramEnabled: initial.telegramEnabled ?? false,
+    discordEnabled: initial.discordEnabled ?? false,
     xEnabled: initial.xEnabled ?? false,
     urlOverride: initial.url,
     workspaces: initial.workspaces ?? {},
@@ -115,7 +122,7 @@ function memoryStore(initial: Partial<SlackHookConfigState> & { url: string }): 
       return state;
     },
     anyProviderEnabled() {
-      return state.enabled || state.telegramEnabled || state.xEnabled;
+      return state.enabled || state.telegramEnabled || state.xEnabled || !!state.discordEnabled;
     },
     setWorkspaces(workspaces) {
       state = { ...state, workspaces };
@@ -1568,6 +1575,25 @@ describe('hook-control transport + manager(真实 ws server)', () => {
   });
 });
 
+function stubDispatcher(): NonNullable<HookControlManagerDeps['dispatcher']> {
+  return {
+    handleDispatch: vi.fn(),
+    createSession: vi.fn(),
+    onConnected: vi.fn(),
+    onDisconnected: vi.fn(),
+    onMessageOpResult: vi.fn(),
+    setEmojiReactionsMode: vi.fn(),
+    settleAckReactions: vi.fn(),
+    cancel: vi.fn(),
+    handleSessionArchive: vi.fn(),
+    handleInteractionDecision: vi.fn(),
+    handleTurnDelivery: vi.fn(),
+    activateAccount: vi.fn(),
+    deactivateAccount: vi.fn(async () => undefined),
+    dispose: vi.fn(),
+  };
+}
+
 const TELEGRAM_FEATURES = [
   HOOK_FEATURE_PROVIDER_BIND,
   HOOK_FEATURE_PROVIDER_BEHAVIOR,
@@ -1642,7 +1668,83 @@ describe('Telegram provider capability, binding and prefs', () => {
     ]);
   });
 
-  it('协议支持企微时，Telegram 连接不声明企微能力，也不接收企微的绑定和任务', async () => {
+  it('releases the pending Telegram chunk on cancellation and isolates late replies from retries', async () => {
+    const dispatcher = stubDispatcher();
+    const transports: HookTransportOpts[] = [];
+    const sendBinary = vi.fn((_frame: Buffer) => true);
+    const manager = makeManager(memoryStore({ url: 'wss://hook.test', enabled: false, telegramEnabled: true }), {
+      dispatcher,
+      resolveTelegramDispatcher: async () => undefined,
+      createTransport: opts => {
+        transports.push(opts);
+        return { send: () => true, sendBinary, dispose: vi.fn() };
+      },
+    });
+    cleanups.push(() => manager.dispose());
+    manager.sync();
+    const transport = transports[0]!;
+    expect(transport.buildHello().features).toEqual(expect.arrayContaining([
+      'telegram-local-download-2000000000-v1', 'telegram-task-file-chunks-v1',
+    ]));
+    transport.onWelcome?.({ serverName: 'telegram', features: [...TELEGRAM_FEATURES, TELEGRAM_UPLOAD_FEATURE, TELEGRAM_LOCAL_UPLOAD] });
+    transport.onStatus('connected', null);
+    const upload = vi.mocked(dispatcher.onConnected).mock.lastCall![3]!;
+    const cancel = new AbortController();
+    expect(upload.download).toBeUndefined();
+    const send = (signal: AbortSignal) => upload(Buffer.from('x'), undefined, undefined, signal);
+    const reply = (index: number) => {
+      const replyTo = sendBinary.mock.calls[index]![0].toString('utf8', 4, 40);
+      transport.onMessage(makeToolResponse({ replyTo, ok: true, result: {} }), () => true);
+    };
+    vi.useFakeTimers();
+    try {
+      const first = send(cancel.signal).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      cancel.abort();
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(first).resolves.toMatchObject({ name: 'AbortError' });
+      const retry = send(new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(0);
+      reply(0);
+      expect(vi.getTimerCount()).toBe(1);
+      reply(1);
+      await expect(retry).resolves.toEqual(expect.any(String));
+      expect(vi.getTimerCount()).toBe(0);
+      expect(sendBinary).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+
+  it.each([false, true])('Discord 附件上限跟随当前连接协商（扩展上传 %s）', (extended) => {
+    const dispatcher = stubDispatcher();
+    const transports: HookTransportOpts[] = [];
+    const manager = makeManager(memoryStore({ url: 'wss://hook.test', enabled: false, discordEnabled: true }), {
+      dispatcher,
+      getDiscordUrl: () => 'wss://hook.test',
+      createTransport: opts => {
+        transports.push(opts);
+        return { send: () => true, sendBinary: () => true, dispose: vi.fn() };
+      },
+    });
+    cleanups.push(() => manager.dispose());
+    manager.sync();
+    const transport = transports[0]!;
+    expect(transport.buildHello().features).toContain(DISCORD_EXTENDED_UPLOAD_FEATURE);
+    const features = [HOOK_FEATURE_PROVIDER_BIND, HOOK_FEATURE_PROVIDER_PREFS, HOOK_FEATURE_PROVIDER_DISCORD,
+      'attachment-upload-v1', ...(extended ? [DISCORD_EXTENDED_UPLOAD_FEATURE] : [])];
+    transport.onWelcome?.({ serverName: 'discord', features });
+    transport.onStatus('connected', null);
+    const upload = vi.mocked(dispatcher.onConnected).mock.lastCall![3]!;
+    expect(upload.maxBytes).toBe(extended ? ATTACHMENT_LIMITS.discord : DISCORD_STANDARD_UPLOAD_LIMIT);
+  });
+
+  it.each([
+    ['wecom', HOOK_FEATURE_PROVIDER_WECOM],
+    ['dingtalk', HOOK_FEATURE_PROVIDER_DINGTALK],
+  ] as const)('Telegram 连接不声明 %s 能力，也不接收该通道的绑定和任务', async (provider, feature) => {
     const { wss, url } = await startServer();
     const manager = makeManager(memoryStore({ url, enabled: false, telegramEnabled: true }));
     cleanups.push(() => manager.dispose());
@@ -1653,18 +1755,18 @@ describe('Telegram provider capability, binding and prefs', () => {
     const hello = await server.waitFor('hello');
     if (hello.type !== 'hello') throw new Error('Expected hello');
     expect(hello.payload.features).toContain(HOOK_FEATURE_PROVIDER_TELEGRAM);
-    expect(hello.payload.features).not.toContain(HOOK_FEATURE_PROVIDER_WECOM);
+    expect(hello.payload.features).not.toContain(feature);
     sock.send(serializeHookMessage(makeWelcome({
       serverName: 'mixed-server',
-      features: [...TELEGRAM_FEATURES, HOOK_FEATURE_PROVIDER_WECOM],
+      features: [...TELEGRAM_FEATURES, feature],
     })));
     sock.send(serializeHookMessage(makeProviderBindState(TELEGRAM_CONFIRMED)));
     await expect.poll(() => manager.snapshot().telegram.binding?.bindingId).toBe(TELEGRAM_CONFIRMED.bindingId);
 
     const binding = makeProviderBindState({
       ...TELEGRAM_CONFIRMED,
-      provider: 'wecom',
-      bindingId: 'binding-wecom',
+      provider,
+      bindingId: `binding-${provider}`,
       remediationUrl: null,
     });
     const frame = serializeHookMessage(binding);
@@ -1672,10 +1774,10 @@ describe('Telegram provider capability, binding and prefs', () => {
     sock.send(frame);
     sock.send(serializeHookMessage(makeTaskDispatch({
       requestId: 'wrong-transport',
-      externalKey: 'wecom:dm:bot-1:user-1:g1',
+      externalKey: `${provider}:dm:bot-1:user-1:g1`,
       workspace: 'chat',
       prompt: 'wrong channel',
-      source: { im: 'wecom' },
+      source: { im: provider },
     })));
     expect(await server.waitFor('task.ack')).toMatchObject({
       payload: { requestId: 'wrong-transport', result: 'rejected', reason: 'invalid' },
@@ -1686,22 +1788,7 @@ describe('Telegram provider capability, binding and prefs', () => {
   it('迟到的旧 principal 群派发在读取本地群历史前被拒绝', async () => {
     const { wss, url } = await startServer();
     const handleDispatch = vi.fn();
-    const dispatcher = {
-      handleDispatch,
-      createSession: vi.fn(),
-      onConnected: vi.fn(),
-      onDisconnected: vi.fn(),
-      onMessageOpResult: vi.fn(),
-      setEmojiReactionsMode: vi.fn(),
-      settleAckReactions: vi.fn(),
-      cancel: vi.fn(),
-      handleSessionArchive: vi.fn(),
-      handleInteractionDecision: vi.fn(),
-      handleTurnDelivery: vi.fn(),
-      activateAccount: vi.fn(),
-      deactivateAccount: vi.fn(async () => undefined),
-      dispose: vi.fn(),
-    } as NonNullable<HookControlManagerDeps['dispatcher']>;
+    const dispatcher = { ...stubDispatcher(), handleDispatch };
     const manager = makeManager(memoryStore({ url, enabled: false, telegramEnabled: true }), {
       dispatcher,
     });

@@ -20,6 +20,9 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { app } from 'electron';
 import * as taskImages from '../../cindy-media/taskImageDelivery';
 import { rewriteTaskImageReferences } from '../../cindy-media/taskImageMarkdown';
 import type { AgentEvent, Effort, PermissionMode, PermissionModeState } from '@cindy/maker-core';
@@ -127,6 +130,7 @@ vi.mock('../../localDb/sessionOpening.js', () => ({
   ),
 }));
 vi.mock('electron', () => ({
+  app: { getPath: vi.fn() },
   BrowserWindow: { getAllWindows: () => [] },
 }));
 // 事件终止性判定与过载判定用**真实实现**: runner 现在按 isTerminal / willRetry
@@ -1073,6 +1077,37 @@ describe('hook session-runner 的 userSendAt 时序(未分类误判回归)', () 
     release();
     expect((await result).status).toBe('ok');
     expect(onTurnTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes a Telegram download to the session as a file under the host attachment root', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-hook-download-'));
+    try {
+      vi.mocked(app.getPath).mockReturnValue(root);
+      const runner = createMakerHookSessionRunner({ log });
+      const ref = { size: 2_000_000_000, id: 'example' };
+      const read = vi.fn(async (requestId: string, item: typeof ref, target: string) => {
+        expect(requestId).toBe('dispatch');
+        expect(item).toEqual(ref);
+        await fs.writeFile(target, 'sample');
+      });
+      const outcome = await runner.run(baseReq({
+        source: { im: 'telegram', userText: 'review' },
+        telegramDownload: { requestId: 'dispatch', read },
+        attachments: [{ name: '../../clip.mp4', mimeType: 'video/mp4', dataBase64: '', telegramDownload: ref }],
+      }));
+      expect(outcome.status).toBe('ok');
+      expect(read).toHaveBeenCalledOnce();
+      const session = await fakeMaker.createSession.mock.results[0].value;
+      const { content } = session.send.mock.calls[0][0] as { content: Array<{ type: string; path?: string }> };
+      const target = content.find(block => block.type === 'file')?.path;
+      expect(path.dirname(target!)).toBe(path.join(root, 'hook-attachments', 'sess-new'));
+      expect(path.basename(target!)).toMatch(/-clip\.mp4$/);
+      expect(await fs.readFile(target!, 'utf8')).toBe('sample');
+      expect(cindyMock.ingestMedia).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(app.getPath).mockReset();
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   it('入站图片附件:ingest 进媒体总仓挂 session-attachment 引用,喂 agent 用 blob 绝对路径,落库用 cindy-media url', async () => {

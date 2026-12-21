@@ -31,7 +31,7 @@ import type { Definition, PhrasingContent } from 'mdast';
 import { promises as fsp } from 'node:fs';
 import { localTaskImagePath, taskImageReferences, rewriteTaskImageReferences } from '../cindy-media/taskImageMarkdown';
 
-import { ATTACHMENT_LIMITS, MAX_ATTACHMENT_UPLOADS, type TaskAttachment } from '@cindy/slack-hook-protocol';
+import { ATTACHMENT_LIMITS, TELEGRAM_LOCAL_LIMIT, MAX_ATTACHMENT_UPLOADS, type TaskAttachment } from '@cindy/slack-hook-protocol';
 import type { AttachmentUpload } from './attachmentUpload.js';
 import { withVideoCopy } from './attachmentVideoCopy.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -49,9 +49,10 @@ const MAX_OUT_TOTAL_BYTES = 30 * 1024 * 1024;
 const SHRINKABLE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_SHRINK_INPUT_BYTES = 48 * 1024 * 1024;
 
-export function buildHookPromptNote(im: string | undefined, upload = false): string {
+export function buildHookPromptNote(im: string | undefined, upload = false, maxBytes?: number): string {
   const platform = im === 'telegram' ? 'Telegram' : im === 'x' ? 'X'
-    : im === 'feishu' ? '飞书 / Lark' : im === 'discord' ? 'Discord' : 'Slack';
+    : im === 'feishu' ? '飞书 / Lark' : im === 'discord' ? 'Discord'
+    : im === 'wecom' ? '企业微信' : im === 'dingtalk' ? '钉钉' : 'Slack';
   const attachmentNote =
     '[渠道说明] 以下为系统每轮自动追加的投递与格式规范,不是用户发来的消息;' +
     '回复时不要把它当作用户的请求,也不要引用、复述或据此臆测用户意图。' +
@@ -62,12 +63,15 @@ export function buildHookPromptNote(im: string | undefined, upload = false): str
     `${BRAND_NAME} 会保存可读取的任务图片,并在回复结束后作为 ${platform} 附件发回,无需另调导入工具;` +
     'xdt-file 文件必须位于当前工作目录内;无法读取、超限或目录外的附件不会发送,' +
     '最终回复会明确显示附件发送不完整。' +
-    (im === 'feishu' || im === 'discord'
+    (im === 'feishu' || im === 'discord' || im === 'wecom' || im === 'dingtalk'
       ? `回复会自动发回当前 ${platform} 对话。除非用户明确要求，请勿使用另行配置的个人机器人代为发送或读取此对话。`
       : '除非用户明确要求发到飞书，否则不要调用飞书机器人发送。');
-  if (im === 'feishu' || im === 'discord') {
+  if (im === 'feishu' || im === 'discord' || im === 'wecom' || im === 'dingtalk') {
+    const limit = im === 'discord'
+      ? `单个附件受目标频道额度限制，当前连接最多 ${Math.ceil((maxBytes ?? ATTACHMENT_LIMITS.discord) / 1024 ** 2)} MiB，含正文和表单的请求合计不得超过 25 MiB`
+      : `单个附件上限为 ${ATTACHMENT_LIMITS[im] / 1024 ** 2} MiB`;
     return attachmentNote + (upload
-      ? `在最终回复中用 \`[说明](工具返回的媒体地址)\` 列出音视频和模型。单个附件上限为 ${ATTACHMENT_LIMITS[im] / 1024 ** 2} MiB，超限视频会尝试生成压缩副本，请保留原片。`
+      ? `在最终回复中用 \`[说明](工具返回的媒体地址)\` 列出音视频和模型。${limit}，超限视频会尝试生成压缩副本，请保留原片。`
       : '旧版连接每轮最多 8 个附件，合计 30 MiB。');
   }
   if (im === 'x') {
@@ -92,7 +96,7 @@ export function buildHookPromptNote(im: string | undefined, upload = false): str
   if (im !== 'telegram') return attachmentNote;
   return (
     `${attachmentNote}\n` +
-    (upload ? '单个附件可发 50 MiB，超限视频会尝试发送压缩副本，请保留原片。\n' : '') +
+    (upload ? '单个附件可发 ' + (maxBytes === TELEGRAM_LOCAL_LIMIT ? '2,000 MB' : '50 MiB') + '，超限视频会尝试发送压缩副本，请保留原片。\n' : '') +
     '[Telegram 回复格式] 最终回复使用 GitHub Flavored Markdown 的常用结构' +
     '(短段落、标题、列表、引用、链接、表格和 fenced code block)。' +
     '不要输出原始 HTML 或 Telegram 专用标签;工具调用和思考进度由系统单独呈现,' +
@@ -244,8 +248,9 @@ export async function collectOutboundAttachments(
   const mediaKey = (p: string): string => process.platform === 'win32' ? path.resolve(p).toLowerCase() : p;
   const provider = deps.provider;
   const telegram = provider === 'telegram' && !!deps.uploadAttachment;
-  const channel = deps.uploadAttachment && (telegram || provider === 'discord' || provider === 'feishu' || provider === 'slack') ? provider : null;
-  const limit = channel ? ATTACHMENT_LIMITS[channel] : 0;
+  const channel = deps.uploadAttachment && (telegram || provider === 'discord' || provider === 'feishu' ||
+    provider === 'slack' || provider === 'wecom' || provider === 'dingtalk') ? provider : null;
+  const limit = channel ? deps.uploadAttachment?.maxBytes ?? ATTACHMENT_LIMITS[channel] : 0;
   const isMedia = (p: string) => /^(?:image|audio|video|model)\//.test(guessMime(p));
   const shouldAttachLink = (url: string) => deps.provider === 'x' || (channel && isMedia(url));
   const mediaLimit = (p: string): number => deps.provider === 'x'
@@ -330,7 +335,7 @@ export async function collectOutboundAttachments(
             return false;
           }
           const report = (percent: number) => deps.uploadProgress?.(`⬆️ ${attempted.size} · ${name} · ${percent}%`);
-          const send = (file: string) => upload(file, report, () => deps.signal?.throwIfAborted());
+          const send = (file: string) => upload(file, report, undefined, deps.signal);
           const large = info.size > limit;
           const copyName = path.parse(fileName).name + '.compressed.mp4';
           deps.signal?.throwIfAborted();
@@ -341,7 +346,7 @@ export async function collectOutboundAttachments(
             id = await withVideoCopy(absPath, limit, send, deps.signal);
           }
           if (!id) {
-            skip(channel === 'slack' ? name + ' (> 1 GB)' : overLimitName(name, limit / 1024 ** 2));
+            skip(channel === 'slack' ? name + ' (> 1 GB)' : overLimitName(name, limit === TELEGRAM_LOCAL_LIMIT ? 2000 : Math.ceil(limit / 1024 ** 2)));
             return false;
           }
           uploadCount++;
