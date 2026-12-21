@@ -171,6 +171,71 @@ describe('local desktop session binding and subsequent sends', () => {
     return { read: readRow, apply, ready: () => true, available };
   }
 
+  function fallbackPorts() {
+    const deps = ports();
+    const third = { ...backup, providerId: 'third' };
+    const available = vi.fn<typeof deps.available>(async (owner, facts) => {
+      const routes = await deps.available(owner, facts);
+      routes.routes[0].candidates.push(third);
+      facts.set(modelGroupCandidateKey(third), {
+        available: true, modelName: third.model, sourceName: third.providerId, windows: null, contextWindow: 10000,
+      });
+      return routes;
+    });
+    deps.apply.mockImplementation(async target => {
+      if (target.providerId === backup.providerId) throw new Error('source unavailable');
+      readRow.mockResolvedValue({ ...active, providerId: target.providerId });
+      return 'applied';
+    });
+    return { ...deps, available, third };
+  }
+
+  it('skips excludedCandidateKeys and retries the next candidate when the first switch fails', async () => {
+    await bind();
+    const deps = fallbackPorts();
+    await runLocalGroupBeforeSend(sessionId, deps);
+    expect(deps.apply).toHaveBeenCalledTimes(2);
+    expect(deps.apply).toHaveBeenNthCalledWith(1, expect.objectContaining(backup), 'pi');
+    expect(deps.apply).toHaveBeenNthCalledWith(2, expect.objectContaining(deps.third), 'pi');
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(deps.third));
+  });
+
+  it.each(['cancelled', 'staged', 'superseded'])('stops trying sources when the first switch is %s', async outcome => {
+    await bind();
+    const deps = fallbackPorts();
+    const controller = new AbortController();
+    deps.apply.mockImplementationOnce(async () => {
+      if (outcome === 'cancelled') {
+        controller.abort();
+        throw new Error('cancelled');
+      }
+      return outcome === 'staged' ? 'staged' : 'applied';
+    });
+    await runLocalGroupBeforeSend(sessionId, deps, { signal: controller.signal });
+    expect(deps.apply).toHaveBeenCalledOnce();
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(primary));
+  });
+
+  it.each([{ providerId: 'manual' }, { sdkSessionId: 'replaced' }])('does not switch twice after a late failure following %o', async replacement => {
+    await bind();
+    const deps = fallbackPorts();
+    deps.apply.mockImplementationOnce(async () => {
+      readRow.mockResolvedValue({ ...active, ...replacement });
+      throw new Error('late failure');
+    });
+    await expect(runLocalGroupBeforeSend(sessionId, deps)).rejects.toThrow('late failure');
+    expect(deps.apply).toHaveBeenCalledOnce();
+  });
+
+  it('stops on exhaustion without revisiting a failed provider or binding it', async () => {
+    await bind();
+    const deps = fallbackPorts();
+    deps.apply.mockRejectedValue(new Error('source unavailable'));
+    await expect(runLocalGroupBeforeSend(sessionId, deps)).rejects.toThrow('source unavailable');
+    expect(deps.apply.mock.calls.map(([route]) => route.providerId)).toEqual(['other', 'third']);
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(primary));
+  });
+
   it('switches an unavailable primary on a later turn and commits the exact source only after a DB read-back', async () => {
     await bind();
     const deps = ports();

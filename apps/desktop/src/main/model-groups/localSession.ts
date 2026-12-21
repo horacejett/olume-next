@@ -77,35 +77,65 @@ export async function runLocalGroupBeforeSend(
     clearModelGroupSessionState(sessionId);
     return;
   }
-  const facts = new Map<string, ModelGroupCandidateFacts>();
-  const config = await ports.available(owner, facts);
-  assertOwner();
-  const decision = await evaluateModelGroupBeforeSend({
-    now: Date.now,
-    readBinding: () => binding,
-    config: () => config,
-    candidateFacts: async route => route.candidates.map(candidate => {
-      const fact = facts.get(modelGroupCandidateKey(candidate));
-      return fact ? { ...fact, effort: candidate.effort } : {
-        available: false, modelName: candidate.model, sourceName: candidate.providerId, windows: null,
-      };
-    }),
-  }, sessionId, current, { hasImages: options.hasImages });
-  assertOwner();
-  if (decision.action !== 'switch' || decision.requiresHandoffForWindow || decision.crossLocation
-    || decision.crossAccount || options.signal?.aborted || !ports.ready()) return;
-  const target = decision.target;
-  if (target.agentKind === 'acp' || target.agentDeviceId || target.accountId) return;
-  const result = await ports.apply({
-    agentKind: dbToMakerAgentKind(target.agentKind), model: target.model, providerId: target.providerId,
-    effort: target.effort ?? null, fastMode: target.fastMode ?? false, agentDeviceId: null,
-  }, dbToMakerAgentKind(current.agentKind));
-  assertOwner();
-  if (result !== 'applied') return;
-  const persisted = localRoute(await ports.read(sessionId));
-  assertOwner();
-  const key = modelGroupCandidateKey({ agentKind: target.agentKind, model: target.model, providerId: target.providerId });
-  if (targetMatchesPickedKey(key, persisted) && !bindModelGroupSession(sessionId, binding.selection, key)) {
-    throwIpcError('PRECONDITION_FAILED', '未能保存任务的模型组。');
+  // 上游 applyTurnRouting：仅重选尚未派发、切换失败的候选，不重试消息本身。
+  const MAX_PRE_SEND_SWITCH_ATTEMPTS = 4;
+  const excludedCandidateKeys = new Set<string>();
+  let switchError: unknown;
+  for (let attempt = 0; attempt < MAX_PRE_SEND_SWITCH_ATTEMPTS; attempt++) {
+    if (options.signal?.aborted || !ports.ready()) return;
+    const facts = new Map<string, ModelGroupCandidateFacts>();
+    const config = await ports.available(owner, facts);
+    assertOwner();
+    const decision = await evaluateModelGroupBeforeSend({
+      now: Date.now,
+      readBinding: () => binding,
+      config: () => config,
+      candidateFacts: async route => route.candidates.map(candidate => {
+        const fact = facts.get(modelGroupCandidateKey(candidate));
+        return fact ? { ...fact, effort: candidate.effort } : {
+          available: false, modelName: candidate.model, sourceName: candidate.providerId, windows: null,
+        };
+      }),
+    }, sessionId, current, { hasImages: options.hasImages, excludedCandidateKeys });
+    assertOwner();
+    if (options.signal?.aborted || !ports.ready()) return;
+    if (decision.action === 'block') {
+      throwIpcError('PRECONDITION_FAILED', '当前模型组没有符合预留额度的可用来源。');
+    }
+    if (decision.action !== 'switch' || decision.requiresHandoffForWindow || decision.crossLocation
+      || decision.crossAccount) break;
+    const target = decision.target;
+    if (target.agentKind === 'acp' || target.agentDeviceId || target.accountId) break;
+    const key = modelGroupCandidateKey(target);
+    if (excludedCandidateKeys.has(key)) break;
+    try {
+      const result = await ports.apply({
+        agentKind: dbToMakerAgentKind(target.agentKind), model: target.model, providerId: target.providerId,
+        effort: target.effort ?? null, fastMode: target.fastMode ?? false, agentDeviceId: null,
+      }, dbToMakerAgentKind(current.agentKind));
+      assertOwner();
+      if (result !== 'applied') return;
+    } catch (error) {
+      assertOwner();
+      if (options.signal?.aborted) return;
+      const canRetryNextCandidate = decision.cause === 'preflight-unavailable'
+        || decision.cause === 'source-disabled'
+        || decision.cause === 'image-input';
+      if (!canRetryNextCandidate || !ports.ready()) throw error;
+      // 失败通知可能晚于写库。若已提交过路由或切换过原生会话，不能再试另一个候选。
+      const row = localRoute(await ports.read(sessionId));
+      assertOwner();
+      if (!row || row.sdkSessionId !== current.sdkSessionId || !targetMatchesPickedKey(binding.pickedKey, row)) throw error;
+      switchError = error;
+      excludedCandidateKeys.add(key);
+      continue;
+    }
+    const persisted = localRoute(await ports.read(sessionId));
+    assertOwner();
+    if (targetMatchesPickedKey(key, persisted) && !bindModelGroupSession(sessionId, binding.selection, key)) {
+      throwIpcError('PRECONDITION_FAILED', '未能保存任务的模型组。');
+    }
+    return;
   }
+  if (excludedCandidateKeys.size) throw switchError;
 }
