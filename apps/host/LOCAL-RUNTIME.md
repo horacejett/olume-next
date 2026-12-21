@@ -62,3 +62,11 @@ macOS arm64，Node 22.22.3、pnpm 10.33.2。18 条均成功，三个不同的 Ho
 | 本机进程与桌面回归 | 上述脚本 18 项通过。olumeAnalyticsDisabled 与 olumeTapdbDisabled 两项测试通过 | logs/smoke、logs/analytics |
 
 未实测 Windows、Linux、整机重启、Electron 安装版、真实账号、真实资料交接或网络恢复。现有隔离子进程路径依赖 POSIX 管道与信号，Windows 可用性仍待单独验证。本批未打包。
+
+## 2026-12-22 补验无参会话查询
+
+v0.1.198 的 `hostChannelContract.ts` 第 63–69、90–105 行规定，会话列表未指定筛选参数、中断待处理和中断恢复候选三种查询传入 `null`。`host-delegation.ts` 第 91 行将它序列化为 JSON。原有 CLI 用 `{}` 调用，未覆盖桌面实际发送的请求体。
+
+在 `6e7ff11c90` 的独立 Host 进程中，三条路由传入 `null` 均返回 HTTP 400。参照上游 `apps/host/src/server.mjs` 第 1364–1365 行，仅在现有 `/api/sessions/list`、`/api/sessions/interrupted-pending`、`/api/sessions/interrupted-candidates` 将 `null` 视为无参对象。三条路由的返回值均与传入 `{}` 时相同。缺少持有者或代次过期仍返回 409，数组请求、传入 `null` 的外观重置及个人资料读取仍返回 400。
+
+本机复现命令为 `cd apps/host && node --import tsx --test --test-name-pattern="本机协议|无参会话|写入和其他" src/detached.test.ts`。修复后 5 项通过，含 4 项子测试。Host 全套测试 162 项通过，无跳过。Host typecheck、两个源文件的 ESLint（复用 maker-core 配置）、测试目录检查 362 项均通过。隔离日志见 `.codex-audit/hr198/logs/host20-*.log`。本次仅验证回环协议，未切换桌面入口或使用实际登录资料。

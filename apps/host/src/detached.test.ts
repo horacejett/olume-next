@@ -207,6 +207,23 @@ test('本机协议先验实例、合同、身份和参数，队列未获准时�
   const create = { id: sessionId, title: '本机校验', workspaceKind: 'dialogue', agentKind: 'claude-code', model: 'fixture' };
   await assert.rejects(client.request('/api/sessions/create', { ...create, remoteHostId: 'remote' }), /400/);
   await client.request('/api/sessions/create', create);
+  // v0.1.198 hostChannelContract 的无参读操作经 desktop host-delegation 发送 JSON null。
+  for (const name of ['list', 'interrupted-pending', 'interrupted-candidates']) {
+    await t.test('无参会话查询支持 null 并核对身份 ' + name, async () => {
+      const route = '/api/sessions/' + name;
+      assert.deepEqual(await client.request(route, null), await client.request(route, {}));
+      await assert.rejects(post(route, null), /409.*owner_scope_changed/);
+      await assert.rejects(post(route, null, {
+        'x-cindy-host-owner': owner.dataOwnerId,
+        'x-cindy-host-owner-generation': String(other.ownerGeneration),
+      }), /409.*owner_scope_changed/);
+      await assert.rejects(client.request(route, []), /400.*invalid_request/);
+    });
+  }
+  await t.test('写入和其他查询仍拒绝 null', async () => {
+    await assert.rejects(client.request('/api/settings/appearance/reset', null), /400.*invalid_request/);
+    await assert.rejects(client.request('/api/profile', null), /400.*invalid_request/);
+  });
   const read = (stamp: typeof owner) => client.request('/api/sessions/get', { sessionId, owner: stamp });
   await assert.rejects(read(other), /409/);
   assert.deepEqual(await read(owner), { owner, session: await client.request('/api/sessions/get', { sessionId }) });
