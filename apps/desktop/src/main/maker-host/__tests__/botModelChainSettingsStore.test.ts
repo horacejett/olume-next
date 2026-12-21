@@ -7,6 +7,7 @@ import path from 'node:path';
 import { nextBotModelRoute, botModelRouteRuntimeKey, selectBotFallbackRoute } from '../../../shared/botModelChain';
 import { createBotModelRouteReconciler } from '../../maker-ipc/botModelRouteReconciler';
 import { confirmLocalGroupSession, runLocalGroupBeforeSend } from '../../model-groups/localSession';
+import { createLocalGroupInputs, readLocalGroupRecoveryOffer } from '../../model-groups/localRecovery';
 import { readModelGroupSessionBinding } from '../../model-groups/sessionBindings';
 import { modelGroupCandidateKey } from '../../../shared/modelGroups';
 import { modelGroupsStore } from '../../model-groups/store';
@@ -426,6 +427,39 @@ describe('local model groups at BOT dispatch', () => {
     await runLocalGroupBeforeSend(sessionId, ports);
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ ...source('xd'), effort: 'high' }), 'pi');
     expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(source('xd')));
+  });
+
+  it('respects explicit BYOK image support during automatic and manual recovery, even when modalities disagree', async () => {
+    owner.root = await testRoot();
+    const primary = source('primary');
+    const providers = [provider('primary'), provider('denied'), provider('enabled')];
+    for (const view of providers) view.models.pi![0].contextWindow = 10000;
+    Object.assign(providers[1].models.pi![0], {
+      supportsImageInput: false, modalities: { input: ['text', 'image'], output: ['text'] },
+    });
+    Object.assign(providers[2].models.pi![0], { supportsImageInput: true });
+    await modelGroupsStore().writePatchAtomic({ routes: [{
+      id: 'work', name: 'Work', strategy: 'order', candidates: [primary, source('denied'), source('enabled')],
+    }] });
+    const row = {
+      ...primary, status: 'active', source: 'desktop', effort: 'high', fastMode: false,
+      contextWindow: 10000, contextTokens: 10, sdkSessionId: null, lastTurnEndedAt: null, scheduledModelBaseline: null,
+      remoteHostId: null, agentDeviceId: null, orcaRole: null, orcaRemoteLead: null,
+    } as const;
+    const sessionId = 'image-turn';
+    confirmLocalGroupSession(sessionId, {
+      route: primary, selection: { type: 'route', id: 'work' }, confirmBinding: true,
+    }, row);
+    const inputs = createLocalGroupInputs();
+    const turn = {};
+    inputs.dispatched(sessionId, turn, 1);
+    const input = inputs.recovery(sessionId, turn, 3, true)!;
+    const offer = (request: typeof input) => readLocalGroupRecoveryOffer(
+      request, row, [], async () => row, (key, facts) => availableLocalModelGroups(key, { providers }, facts),
+    );
+    expect(await offer(input)).toMatchObject(source('enabled'));
+    expect(await offer({ ...input, manual: true })).toMatchObject(source('enabled'));
+    expect(await offer({ ...input, hasImages: false })).toMatchObject(source('denied'));
   });
 
   it('only expands at dispatch, keeps distinct sources, skips unavailable members and retries inside the group', async () => {
