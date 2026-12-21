@@ -44,6 +44,7 @@ function loadBackgroundInvoke(overrides: Record<string, unknown>) {
     resolveRemoteAgentTargetWhenReady: async (id: string) => id,
     parseProviderSharePeer: () => null,
     client: { isLinkReady: () => true },
+    canUpgradeLinkedShareBackgroundLink: () => false,
     remoteInvoke: loadRemoteInvoke({}),
     openRemoteLink: vi.fn(),
     assertBackgroundLinkAccepted: () => {},
@@ -53,6 +54,22 @@ function loadBackgroundInvoke(overrides: Record<string, unknown>) {
   };
   return new Function(...Object.keys(dependencies), backgroundCode + '; return remoteBackgroundInvoke;')(...Object.values(dependencies));
 }
+
+it.each([false, true])('only reopens a ready background link after an eligible session upgrade (%s)', async (eligible) => {
+  const openRemoteLink = vi.fn();
+  const remoteInvoke = vi.fn(async () => ({ ok: true, result: null }));
+  const send = loadBackgroundInvoke({
+    parseProviderSharePeer: () => ({ role: 'host' }),
+    isCrossRegionProviderShareTarget: () => false,
+    canUpgradeLinkedShareBackgroundLink: (peer: string) => eligible && peer === 'host',
+    openRemoteLink,
+    remoteInvoke,
+  });
+  await send('host', 'provider-group:remote', []);
+  expect(openRemoteLink).toHaveBeenCalledTimes(eligible ? 1 : 0);
+  expect(remoteInvoke).toHaveBeenCalledTimes(1);
+  if (eligible) expect(openRemoteLink).toHaveBeenCalledBefore(remoteInvoke);
+});
 
 it.each(['target resolution', 'link opening', 'online wait', 'reliable link recovery'])(
   'does not send an old account’s background request after account changes during %s', async (stage) => {
