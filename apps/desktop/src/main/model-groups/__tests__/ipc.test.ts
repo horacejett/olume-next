@@ -1,3 +1,4 @@
+import { runtimeFallbackInitializer } from '../../maker-ipc/test-support/runtimeFallbackInitializer';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -244,15 +245,6 @@ describe('local desktop session binding and subsequent sends', () => {
 
   async function fallbackHarness(available = ports().available, visitedRoutes: string[] = []) {
     // 与发送事务回归相同，从注册入口提取真实事务，只替换模型、账号和锁的外部依赖。
-    const source = ts.createSourceFile('register.ts',
-      await fs.readFile(new URL('../../maker-ipc/register.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
-    const init = ts.forEachChild(source, function visit(node): ts.Expression | undefined {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'maybeApplySessionRuntimeFallback') {
-        return node.initializer;
-      }
-      return ts.forEachChild(node, visit);
-    });
-    if (!init) throw new Error('未找到会话恢复事务，无法执行回归用例');
     const applySessionRuntimeSelection = vi.fn(async () => ({ deferred: false, superseded: false }));
     const performSessionAgentSwitch = vi.fn(async () => ({ switched: true, engineReady: true }));
     const acceptSessionRuntimeMutation = vi.fn();
@@ -273,7 +265,7 @@ describe('local desktop session binding and subsequent sends', () => {
       applySessionRuntimeSelection, bindCommittedGroupRoute, runtimeSelectionRequiresModelWindowConfirmation: () => false,
       log: { info: vi.fn(), warn: vi.fn() },
     };
-    const compiled = ts.transpileModule(`return (${init.getText(source)});`, {
+    const compiled = ts.transpileModule(`return (${runtimeFallbackInitializer()});`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     });
     const apply = new Function(...Object.keys(deps), compiled.outputText)(...Object.values(deps));

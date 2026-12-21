@@ -1,3 +1,4 @@
+import { runtimeFallbackInitializer } from '../maker-ipc/test-support/runtimeFallbackInitializer';
 import { readFileSync } from 'node:fs';
 import { transpileModule, ScriptTarget } from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,10 +10,7 @@ const guard = source.slice(
   source.indexOf('  const canApplyAutomaticRuntimeSelection ='),
   source.indexOf('  cancelPendingAgentSwitchHolder ='),
 );
-const fallback = source.slice(
-  source.indexOf('  const maybeApplySessionRuntimeFallback = async ('),
-  source.indexOf('  const sessionControlService = createSessionControlService({'),
-);
+const fallback = `const maybeApplySessionRuntimeFallback = ${runtimeFallbackInitializer()};`;
 
 function harness() {
   const pending = createPendingAgentSwitchRegistry();

@@ -1,3 +1,4 @@
+import { runtimeFallbackInitializer } from '../../../maker-ipc/test-support/runtimeFallbackInitializer';
 import { captureAgentRequest } from '../../../maker-ipc/forwardedRequest';
 import { admitTaskAction, assertTaskActionCurrent, TaskActionAuthorizationError } from '../../../maker-ipc/taskActionAuthorization';
 import { formatForwardedRequest } from '../../../../shared/forwardedRequest';
@@ -6418,9 +6419,7 @@ describe('Bot Session task end-to-end runtime', () => {
   // Execute the production fallback entry with the real delegation snapshot query.
   // Native engine mutation is unnecessary: an unpinned task reaches the catalog picker.
   function automaticTaskFallback() {
-    const source = readFileSync(new URL('../../../maker-ipc/register.ts', import.meta.url), 'utf8');
-    const body = source.slice(source.indexOf('  const maybeApplySessionRuntimeFallback ='),
-      source.indexOf('  const sessionControlService ='));
+    const body = `const maybeApplySessionRuntimeFallback = ${runtimeFallbackInitializer()};`;
     const pick = vi.fn(() => null);
     const deps = {
       hasExplicitSessionTaskModel,
