@@ -210,6 +210,7 @@ describe('olume_im MCP server (v2 full surface)', () => {
             { channel: 'telegram', transport: 'official', available: true, formatting: officialChannelFormatting('telegram', true) },
             { channel: 'discord', transport: 'official', available: true, formatting: officialChannelFormatting('discord', true) },
             { channel: 'discord', transport: 'personal', available: true },
+            { channel: 'wecom', transport: 'personal', available: true },
             { channel: 'slack', transport: 'official', available: true },
             { channel: 'slack', transport: 'personal', available: true },
           ],
@@ -218,7 +219,7 @@ describe('olume_im MCP server (v2 full surface)', () => {
     });
     const { body } = await h.call('list_targets');
     expect(body.channels.map((entry: { formatting: { max_file_mb: number } }) => entry.formatting.max_file_mb))
-      .toEqual([30, 20, 20, 8, 30, 50, 20, 20, 1_000_000_000 / (1024 * 1024), 20]);
+      .toEqual([30, 20, 20, 8, 30, 50, 25, 25, 50, 1_000_000_000 / (1024 * 1024), 20]);
   });
 
   it('registers all 9 tools, attaches per-channel formatting guidance, and handles v2 operations', async () => {
@@ -421,6 +422,31 @@ describe('olume_im MCP server (v2 full surface)', () => {
     const missing = await bare.call('send_message', { target_id: peerTarget, text: 'hi' });
     expect(missing.isError).toBe(true);
     expect(missing.body.errorCode).toBe('CHANNEL_UNAVAILABLE');
+  });
+
+  it('passes large WeCom files to the adapter and enforces exact attachment limits before sending', async () => {
+    const work = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-im-size-'));
+    cleanups.push(() => fs.rm(work, { recursive: true, force: true }));
+    const file = path.join(work, 'report.pdf');
+    await fs.writeFile(file, '%PDF-1.7');
+    const h = await createHarness({ workingDir: work });
+    const send = (channel: string) => h.call('send_file', {
+      target_id: `personal:${channel}:bot-1:dm:10001`,
+      path: file,
+    });
+    const mib = 1024 * 1024;
+    await fs.truncate(file, 20 * mib + 1);
+    expect((await send('wecom')).isError).toBe(false);
+    expect(h.adapter.sendFile).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'wecom' }),
+      expect.objectContaining({ bytes: expect.objectContaining({ length: 20 * mib + 1 }) }),
+      expect.any(Function),
+    );
+    await fs.truncate(file, 50 * mib + 1);
+    expect((await send('wecom')).body.errorCode).toBe('FILE_EMPTY_OR_TOO_LARGE');
+    await fs.truncate(file, 25 * mib);
+    expect((await send('discord')).body.errorCode).toBe('FILE_EMPTY_OR_TOO_LARGE');
+    expect(h.adapter.sendFile).toHaveBeenCalledTimes(1);
   });
 
   it('enforces local path security and forwards v2 send_file options', async () => {

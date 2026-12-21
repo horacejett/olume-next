@@ -1,3 +1,4 @@
+import { DISCORD_CREATE_MESSAGE_MAX_BYTES, WECOM_MAX_MEDIA_BYTES } from '@cindy/im/outboundLimits';
 import { ATTACHMENT_LIMITS } from '@cindy/slack-hook-protocol';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -85,7 +86,7 @@ export const IM_CHANNEL_FORMATTING: Record<ImOutboundChannel, ImOutboundChannelF
     format: 'discord_markdown',
     supports_tables: false,
     max_chars_per_message: 2000,
-    max_file_mb: ATTACHMENT_LIMITS.discord / (1024 * 1024),
+    max_file_mb: DISCORD_CREATE_MESSAGE_MAX_BYTES / (1024 * 1024),
     guidance:
       'Discord supports Markdown (bold, italic, links, headings, fenced code blocks) but does NOT render Markdown tables. Wrap tabular data in a ```text code block or use concise bullet lists. Long messages are chunked around 2000 chars.',
   },
@@ -101,7 +102,7 @@ export const IM_CHANNEL_FORMATTING: Record<ImOutboundChannel, ImOutboundChannelF
     format: 'wecom_markdown',
     supports_tables: false,
     max_chars_per_message: 4096,
-    max_file_mb: 20,
+    max_file_mb: WECOM_MAX_MEDIA_BYTES / (1024 * 1024),
     guidance:
       'WeCom supports basic Markdown (bold, links, quotes, inline code, headings) but does not reliably render GFM tables. Use bullet lists or aligned code blocks for tabular data.',
   },
@@ -541,7 +542,7 @@ async function slackFileStream(handle: fs.FileHandle, length: number, check: () 
 }
 
 function maxFileBytesFor(channel: ImOutboundChannel): number {
-  if (channel === 'slack') return ATTACHMENT_LIMITS.slack;
+  if (channel === 'slack' || channel === 'wecom') return ATTACHMENT_LIMITS[channel];
   return channel === 'telegram' || channel === 'feishu' || channel === 'discord'
     ? ATTACHMENT_LIMITS[channel] : MAX_FILE_BYTES_DEFAULT;
 }
@@ -854,13 +855,16 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
         const maxBytes = target.channel === 'slack' && target.transport !== 'official'
           ? MAX_FILE_BYTES_DEFAULT : maxFileBytesFor(target.channel);
         const displayLimit = maxBytes === ATTACHMENT_LIMITS.slack ? '1 GB' : (maxBytes / (1024 * 1024)) + ' MiB';
+        const sizeError = target.channel === 'discord'
+          ? 'Send a non-empty file below the destination limit. The whole Discord request must fit within 25 MiB.'
+          : `File must be a non-empty regular file up to ${displayLimit}.`;
         const maxBytesBig = BigInt(maxBytes);
         const stat = await fs.stat(realFile, { bigint: true }).catch(rejectFileError);
         assertCurrent();
         if (!stat.isFile() || stat.size <= 0n || stat.size > maxBytesBig) {
           throw new ImOutboundError(
             'FILE_EMPTY_OR_TOO_LARGE',
-            `File must be a non-empty regular file up to ${displayLimit}.`,
+            sizeError,
           );
         }
 
@@ -902,7 +906,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
           if (opened.size <= 0n || opened.size > maxBytesBig) {
             throw new ImOutboundError(
               'FILE_EMPTY_OR_TOO_LARGE',
-              `File must be a non-empty regular file up to ${displayLimit}.`,
+              sizeError,
             );
           }
           if (target.channel === 'slack' && target.transport === 'official' && opened.size > BigInt(MAX_FILE_BYTES_DEFAULT)) {

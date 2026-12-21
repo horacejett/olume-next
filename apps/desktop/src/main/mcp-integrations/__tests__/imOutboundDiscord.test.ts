@@ -56,7 +56,7 @@ it('个人 Discord 通过 MCP 只向已授权目标发送，换号、换绑及�
   const granted = { channels: [{ guildId: '10', channelId: '20' }] };
   let online!: () => void;
   const im = state.im = new DiscordIM(host, {
-    channelAccess: access, finalTextStorage: personalDiscordFinalTextStorage, lifecycleAnnouncement: false,
+    channelAccess: access, finalTextStorage: personalDiscordFinalTextStorage, lifecycleAnnouncementDefault: false,
     gatewayFactory: events => {
       online = () => events.onStatus({ kind: 'connected', appId: '2' });
       return {
