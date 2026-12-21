@@ -57,6 +57,7 @@ import { useStreamFadeEnabled } from '@/hooks/useStreamFadePreference';
 import { CopyAsImageBlock, mathBlockToLatex, tableToTsv } from './CopyAsImageBlock';
 import type { Components, UrlTransform } from 'react-markdown';
 import type { PluggableList } from 'unified';
+import { rehypeBotGroupMentions, type BotGroupMentionSegments } from './rehypeBotGroupMentions';
 import { Check, Copy, FolderOpen, ArrowUpRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -337,6 +338,7 @@ const previewSafeUrlTransform: UrlTransform = (url, key) => {
 };
 
 interface MarkdownRendererProps {
+  groupMentionSegments?: BotGroupMentionSegments;
   renderRichAnswers?: boolean;
   /** F1: session cwd used to resolve relative paths in markdown links.
    *  Stable per-session — only changes on session switch (parent remount). */
@@ -1722,8 +1724,12 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   currentSessionId,
   currentSessionTitle,
   allowPrivilegedLinks = true,
+  groupMentionSegments,
   emitSourceLines = false,
 }: MarkdownRendererProps) {
+  const rehypePlugins = useMemo<PluggableList>(() => groupMentionSegments
+    ? [...REHYPE_PLUGINS, [rehypeBotGroupMentions, groupMentionSegments]]
+    : REHYPE_PLUGINS, [groupMentionSegments]);
   // Cap markdown re-parse + syntax highlight cost during streaming.
   // Static callers (TextLightbox) leave isStreaming undefined → false,
   // so the throttle is fully bypassed — same behavior as before.
@@ -1981,7 +1987,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
             remarkPlugins={
               allowPrivilegedLinks ? REMARK_PLUGINS_PRIVILEGED : REMARK_PLUGINS
             }
-            rehypePlugins={REHYPE_PLUGINS}
+            rehypePlugins={rehypePlugins}
             components={components}
             urlTransform={
               allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform
@@ -1994,7 +2000,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       ) : (
         <ReactMarkdown
           remarkPlugins={allowPrivilegedLinks ? REMARK_PLUGINS_PRIVILEGED : REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS}
+          rehypePlugins={rehypePlugins}
           components={components}
           urlTransform={allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform}
           skipHtml

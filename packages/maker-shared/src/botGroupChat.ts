@@ -113,6 +113,7 @@ export function readImportedBotGroupRuntimeFailureCode(message: {
 }
 
 export interface BotGroupMention {
+  allBots?: boolean;
   all: boolean;
   botIds: string[];
 }

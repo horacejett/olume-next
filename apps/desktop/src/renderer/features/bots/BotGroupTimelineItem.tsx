@@ -8,8 +8,7 @@
  * - 气泡宽度由内容决定，上限 720px，并始终给外侧的操作栏留出位置；正文与任务正文同一字号。
  * - 表情回应贴在气泡外上角；消息操作栏（引用回复、话题、表情、更多）悬停时出现在气泡外侧，键盘
  *   聚焦与触屏时常显；话题入口是气泡下方一行。
- * - @ 点名在所有消息里都高亮：正文仍交给 MarkdownRenderer，高亮走 CSS Custom Highlight
- *   （不改 Markdown 的 DOM，也就不会和 React 抢节点）。
+ * - 点名随 Markdown 渲染，保留链接、代码和引用的原有语义。
  * - 轮次结束、分工结束与系统提示是居中的一行小字。
  *
  * 行用 `memo` 包住：父组件只在这条消息（或它的引用、安排快照、高亮状态）真的变了时才会
@@ -17,7 +16,7 @@
  */
 import type { BotGroupAuthorKind } from '@cindy/maker-shared/botGroupChat';
 import { botGroupBodyParts } from '@cindy/maker-shared/botGroupPresentation';
-import { memo, useEffect, useState, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { memo, useEffect, useState, useMemo, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CircleAlert, CornerDownRight, RefreshCcw } from 'lucide-react';
 import { BotGroupThreadPreview, BotGroupThreadShareQuote, botGroupThreadShareLabel } from './BotGroupThreadViews';
@@ -42,7 +41,7 @@ import type {
 import { isBotGroupRuntimeFailureCode } from '../../../shared/botGroupChat';
 import { BotAvatar } from './BotAvatar';
 import { BotGroupMentionCard, botGroupMentionMember } from './BotGroupMentionCard';
-import { splitBotGroupMentionSegments } from './botGroupMentions';
+import { BOT_GROUP_HUMAN_BROADCAST_LABELS, BOT_GROUP_BOT_BROADCAST_LABELS, botGroupMentionTone, matchesBotGroupMentionLabel, splitBotGroupMentionSegments } from './botGroupMentions';
 import { botGroupNoticeKey } from './botGroupPresentation';
 import {
   BotGroupHandoffFiles,
@@ -63,110 +62,43 @@ const BUBBLE_COLUMN_CLASS = 'max-w-[min(720px,calc(100%-120px))]';
 
 // ---- @ mention highlight ----------------------------------------------------------------
 
-const MENTION_HIGHLIGHT = 'bot-group-mention';
-const mentionRanges = new Map<object, Range[]>();
-let highlightSyncQueued = false;
-let highlightStyleInstalled = false;
-
-type HighlightRegistry = { set: (name: string, value: unknown) => void; delete: (name: string) => void };
-function highlightApi(): { registry: HighlightRegistry; Highlight: new (...ranges: Range[]) => unknown } | null {
-  const registry = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights;
-  const Highlight = (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
-  return registry && typeof Highlight === 'function' ? { registry, Highlight } : null;
-}
-
-function installHighlightStyle(): void {
-  if (highlightStyleInstalled || typeof document === 'undefined') return;
-  highlightStyleInstalled = true;
-  // One rule, rewritten in place: an earlier copy (a reload of this module) must not keep painting.
-  const [existing, ...stale] = document.head.querySelectorAll<HTMLStyleElement>('style[data-bot-group-mention]');
-  stale.forEach((copy) => copy.remove());
-  const style = existing ?? document.createElement('style');
-  style.dataset.botGroupMention = '';
-  // Mentions read as the theme's link color with no fill; hovering one shows who it names.
-  style.textContent = `::highlight(${MENTION_HIGHLIGHT}) { color: var(--msg-link); background-color: transparent; }`;
-  if (!style.isConnected) document.head.append(style);
-}
-
-function syncMentionHighlight(): void {
-  if (highlightSyncQueued) return;
-  highlightSyncQueued = true;
-  queueMicrotask(() => {
-    highlightSyncQueued = false;
-    const api = highlightApi();
-    if (!api) return;
-    const ranges = [...mentionRanges.values()].flat();
-    if (ranges.length === 0) api.registry.delete(MENTION_HIGHLIGHT);
-    else api.registry.set(MENTION_HIGHLIGHT, new api.Highlight(...ranges));
-  });
-}
-
-function collectMentionRanges(root: HTMLElement, labels: readonly string[]): Range[] {
-  const ranges: Range[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    if (!node.data.includes('@') || node.parentElement?.closest('pre, code')) continue;
-    let offset = 0;
-    for (const segment of splitBotGroupMentionSegments(node.data, labels)) {
-      if (segment.mention) {
-        const range = document.createRange();
-        range.setStart(node, offset);
-        range.setEnd(node, offset + segment.text.length);
-        ranges.push(range);
-      }
-      offset += segment.text.length;
-    }
-  }
-  return ranges;
-}
-
 const MENTION_CARD_OPEN_MS = 250;
 const NO_MENTIONS: BotGroupMention = { all: false, botIds: [] };
 const MENTION_CARD_CLOSE_MS = 150;
 
-/**
- * Message text as Markdown, with `@名字` of known members in the link color. Resting the pointer on a
- * mention shows that member's card; mentions are text ranges, so the hit test reads their boxes.
- */
-function BotGroupMessageText({ content, mentionLabels, members, mentions, serverBacked, authorKind }: {
+function BotGroupMessageText({ content, mentionLabels, members, mentions, serverBacked, authorKind, self, selfActorId }: {
   authorKind?: BotGroupAuthorKind; content: string; mentionLabels: readonly string[]; members: readonly BotGroupMemberView[];
   /** Who the message mentioned; decides whose card a highlighted name opens. */
   mentions: BotGroupMention;
   serverBacked: boolean;
+  self: boolean;
+  selfActorId?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const rangesRef = useRef<Range[]>([]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingRef = useRef<Range | null>(null);
+  const pendingRef = useRef<HTMLElement | null>(null);
   const [card, setCard] = useState<{ member: BotGroupMemberView; anchor: { left: number; top: number; width: number; height: number } } | null>(null);
-  const labelsKey = mentionLabels.join('\u0000');
-  useLayoutEffect(() => {
-    const root = ref.current;
-    if (!root || !content.includes('@')) { rangesRef.current = []; return; }
-    const api = highlightApi();
-    if (api) installHighlightStyle();
-    const owner = {};
-    const refresh = () => {
-      rangesRef.current = collectMentionRanges(root, mentionLabels);
-      if (!api) return;
-      mentionRanges.set(owner, rangesRef.current);
-      syncMentionHighlight();
-    };
-    refresh();
-    // Markdown may finish later (code highlighting, lazy blocks); follow its DOM.
-    const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(refresh);
-    observer?.observe(root, { childList: true, subtree: true, characterData: true });
-    return () => {
-      observer?.disconnect();
-      rangesRef.current = [];
-      if (!api) return;
-      mentionRanges.delete(owner);
-      syncMentionHighlight();
-    };
-    // labelsKey stands in for the label array.
-  }, [content, labelsKey]);
+  const hasMentions = content.includes('@');
+  const groupMentionSegments = useMemo(() => {
+    if (!hasMentions) return undefined;
+    const [allLabel = ''] = mentionLabels;
+    const allLabels = [allLabel, ...BOT_GROUP_HUMAN_BROADCAST_LABELS];
+    const allBotsLabels = BOT_GROUP_BOT_BROADCAST_LABELS;
+    const labels = [...mentionLabels, ...(mentions.all ? allLabels : []), ...(mentions.allBots ? allBotsLabels : [])];
+    const selfMember = self ? undefined : members.find(member => member.isSelf === true)
+      ?? members.find(member => selfActorId !== undefined && (member.actorId === selfActorId || member.botId === selfActorId));
+    return (text: string) => splitBotGroupMentionSegments(text, labels).map(segment => {
+      if (!segment.mention) return segment;
+      const member = mentions.allBots && matchesBotGroupMentionLabel(segment.text, allBotsLabels)
+        ? undefined : botGroupMentionMember(segment.text, members, mentions, allLabel, serverBacked);
+      return {
+        ...segment,
+        memberId: member?.botId,
+        tone: botGroupMentionTone(segment.text, mentions, allLabels, allBotsLabels, member?.botId, selfMember?.botId),
+      };
+    });
+  }, [hasMentions, mentionLabels, members, mentions, self, selfActorId, serverBacked]);
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
-
   const schedule = (next: () => void, ms: number) => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => { timerRef.current = null; next(); }, ms);
@@ -175,27 +107,25 @@ function BotGroupMessageText({ content, mentionLabels, members, mentions, server
   const scheduleClose = () => { pendingRef.current = null; schedule(() => setCard(null), MENTION_CARD_CLOSE_MS); };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const root = ref.current;
-    if (!root || rangesRef.current.length === 0) return;
-    const { clientX: x, clientY: y } = event;
-    const hit = rangesRef.current.find((range) => typeof range.getClientRects === 'function' && [...range.getClientRects()].some((box) =>
-      x >= box.left && x <= box.right && y >= box.top && y <= box.bottom));
-    // mentionLabels[0] is the broadcast label (BotGroupChatView).
-    const member = hit ? botGroupMentionMember(hit.toString(), members, mentions, mentionLabels[0] ?? '', serverBacked) : undefined;
-    root.style.cursor = member ? 'pointer' : '';
-    if (!hit || !member) { if (pendingRef.current || card) scheduleClose(); return; }
+    if (!root || !(event.target instanceof Element) || !root.contains(event.target)) return;
+    const hit = event.target.closest<HTMLElement>('[data-bot-group-mention-member]');
+    if (!hit) { if (pendingRef.current || card) scheduleClose(); return; }
     if (pendingRef.current === hit) return;
+    const member = members.find(candidate => candidate.botId === hit.dataset.botGroupMentionMember);
+    if (!member) return;
     pendingRef.current = hit;
     schedule(() => {
+      if (!root.contains(hit)) return;
       const box = hit.getBoundingClientRect();
       const origin = root.getBoundingClientRect();
       setCard({ member, anchor: { left: box.left - origin.left, top: box.top - origin.top, width: box.width, height: box.height } });
     }, card ? 0 : MENTION_CARD_OPEN_MS);
   };
   return (
-    <div ref={ref} className="relative min-w-0 break-words" onPointerMove={onPointerMove}
-      onPointerLeave={() => { if (ref.current) ref.current.style.cursor = ''; scheduleClose(); }}>
+    <div ref={ref} className="relative min-w-0 break-words [&_[data-bot-group-mention-member]]:cursor-pointer" onPointerMove={onPointerMove}
+      onPointerLeave={() => { if (pendingRef.current || card) scheduleClose(); }}>
       {botGroupBodyParts(content, authorKind).map((part, index) => part.kind === 'markdown'
-        ? <MarkdownRenderer key={index} workingDir="" content={part.content} allowPrivilegedLinks={false} />
+        ? <MarkdownRenderer key={index} workingDir="" content={part.content} groupMentionSegments={groupMentionSegments} allowPrivilegedLinks={false} />
         : <p key={index} className="whitespace-pre-wrap break-words">{part.content}</p>)}
       <BotGroupMentionCard member={card?.member ?? null} anchor={card?.anchor ?? null}
         onPointerEnter={keepOpen} onPointerLeave={scheduleClose} />
@@ -240,6 +170,7 @@ export interface BotGroupTimelineItemProps {
   /** 「第 k 步」 on a step hand-off. */
   stepNumber?: number;
   members: readonly BotGroupMemberView[];
+  selfActorId?: string;
   mentionLabels: readonly string[];
   locale: string;
   shareScope: string;
@@ -429,7 +360,7 @@ function BotGroupTimelineItemImpl(props: BotGroupTimelineItemProps) {
                     className={`relative flex max-w-full flex-col gap-2 rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-3.5 py-2 text-[var(--msg-user-text)] ${CHAT_BODY_CLASS}`}
                   >
                     {quote}
-                    {hasText ? <BotGroupMessageText content={message.content} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} /> : null}
+                    {hasText ? <BotGroupMessageText content={message.content} self={self} selfActorId={props.selfActorId} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} /> : null}
                     <BotGroupMessageAttachments attachments={message.attachments ?? []} align="start" />
                     {actions}
                   </div>
@@ -542,7 +473,7 @@ function BotGroupTimelineItemImpl(props: BotGroupTimelineItemProps) {
                   {shareBody}
                   {!share && hasText ? (
                     <div className="min-w-0">
-                      <BotGroupMessageText authorKind={message.authorKind} content={message.content} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} />
+                      <BotGroupMessageText authorKind={message.authorKind} content={message.content} self={self} selfActorId={props.selfActorId} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} />
                     </div>
                   ) : null}
                   {/* A task this teammate started from the group, under what it said about it; mine is live

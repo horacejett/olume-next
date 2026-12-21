@@ -279,3 +279,35 @@ export function splitBotGroupMentionSegments(
   if (cursor < text.length) segments.push({ text: text.slice(cursor), mention: false });
   return segments;
 }
+
+// 兼容历史消息中使用的广播名称。新消息使用 BOT 术语。
+export const BOT_GROUP_BOT_BROADCAST_LABELS = [
+  '所有 BOT', '所有BOT', '全部 BOT',
+  '所有伙伴', '所有夥伴', 'すべての仲間', '모든 동반자', 'All buddies',
+  'Alle Freunde', 'Tous les amis', 'Todos los amigos', 'Todos os amigos', '诸同伴', '諸同伴',
+  'All teammates', '모든 동료', 'Alle Teammitglieder', 'Tous les coéquipiers',
+  'Todos los compañeros', 'Todos os colegas', '诸同僚', '諸同僚', 'bots',
+] as const;
+
+export const BOT_GROUP_HUMAN_BROADCAST_LABELS = [
+  '所有人', 'Everyone', '全員', '모두', 'Todos', 'Tout le monde',
+  'Alle', 'Semua orang', '眾人', '众人', '诸人', '諸人', 'all',
+] as const;
+
+export function matchesBotGroupMentionLabel(text: string, labels: readonly string[]): boolean {
+  const name = text.slice(1).trim().toLowerCase();
+  return labels.some(label => label.trim().toLowerCase() === name);
+}
+
+export function botGroupMentionTone(
+  text: string,
+  mentions: BotGroupMention,
+  allLabels: readonly string[],
+  allBotsLabels: readonly string[],
+  memberId?: string,
+  selfMemberId?: string,
+): 'plain' | 'all' | 'self' {
+  if (mentions.all && matchesBotGroupMentionLabel(text, allLabels)) return 'all';
+  if (mentions.allBots && matchesBotGroupMentionLabel(text, allBotsLabels)) return 'plain';
+  return memberId && memberId === selfMemberId && mentions.botIds.includes(memberId) ? 'self' : 'plain';
+}

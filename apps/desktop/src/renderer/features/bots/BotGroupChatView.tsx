@@ -1165,6 +1165,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
                   ownerOf={owned || undefined}
                   stepNumber={stepNumbers.get(message.id)}
                   members={members}
+                  selfActorId={group?.selfActorId}
                   mentionLabels={mentionLabels}
                   locale={locale}
                   shareScope={shareScope}

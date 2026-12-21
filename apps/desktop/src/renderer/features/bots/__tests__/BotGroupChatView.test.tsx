@@ -24,6 +24,7 @@ import type {
 } from '../../../../shared/botGroupChat';
 
 const mocks = vi.hoisted(() => ({
+  renderGroupMentions: false,
   // Keep translation identity stable so attachment effects do not reload on every render.
   t: (key: string, options?: Record<string, unknown>) =>
     options && 'name' in options ? `${key}:${String(options.name)}` : key,
@@ -83,9 +84,15 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: vi.fn(async () => false) }),
   useOptionalConfirmDialog: () => null,
 }));
-vi.mock('@/components/chat/MarkdownRenderer', () => ({
-  MarkdownRenderer: ({ content }: { content: string }) => <div data-markdown>{content}</div>,
-}));
+vi.mock('@/components/chat/MarkdownRenderer', async () => {
+  const { MarkdownRenderer } = await vi.importActual<typeof import('@/components/chat/MarkdownRenderer')>('@/components/chat/MarkdownRenderer');
+  return {
+    MarkdownRenderer: (props: Parameters<typeof MarkdownRenderer>[0]) => {
+      if (mocks.renderGroupMentions) return <MarkdownRenderer {...props} />;
+      return <div data-markdown>{props.content}</div>;
+    },
+  };
+});
 vi.mock('mermaid', () => ({ default: {
   initialize: vi.fn(), parse: vi.fn().mockResolvedValue(true),
   render: vi.fn().mockResolvedValue({ svg: '<svg viewBox="0 0 100 100"><text>Diagram</text></svg>' }),
@@ -267,6 +274,7 @@ function renderView() {
 }
 
 beforeEach(() => {
+  mocks.renderGroupMentions = false;
   window.localStorage.clear();
   for (const id of ['g1', 'g2']) clearDraft(botGroupAttachmentScope(id));
   // 话题 reply drafts persist like the group's own; start every test without one.
@@ -3234,17 +3242,44 @@ describe('Telegram / Slack-grade timeline', () => {
   });
 
   it('highlights @mentions of members in teammates’ messages too', async () => {
-    const registry = new Map<string, { ranges: Range[] }>();
-    vi.stubGlobal('Highlight', class { ranges: Range[]; constructor(...ranges: Range[]) { this.ranges = ranges; } });
-    const originalCss = globalThis.CSS;
-    vi.stubGlobal('CSS', { ...(originalCss ?? {}), highlights: registry });
+    mocks.renderGroupMentions = true;
     mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ messages: [
       msg({ id: 'u1', sequence: 1, content: '@小满 帮我查余票' }),
       msg({ id: 'b1', sequence: 2, authorKind: 'bot', authorBotId: 'xiaoman', authorName: '小满', content: '@咪咪 你来订 `@nobody`' }),
     ] }) });
-    renderView();
-    await screen.findByText('@小满 帮我查余票');
-    await waitFor(() => expect(registry.get('bot-group-mention')?.ranges.map((range) => range.toString()).sort()).toEqual(['@咪咪', '@小满']));
+    const { container } = renderView();
+    await waitFor(() => expect(Array.from(container.querySelectorAll('[data-bot-group-mention]'), span => span.textContent).sort()).toEqual(['@咪咪', '@小满']));
+  });
+
+  it('distinguishes a mixed broadcast from a direct mention in group Markdown', async () => {
+    mocks.renderGroupMentions = true;
+    const name = '林知远 · 星河团队';
+    const content = [
+      '@所有人 @咪咪 @所有 BOT **@' + name + '**',
+      '> @' + name,
+      '[@' + name + '](https://example.com)',
+      '`@' + name + '`',
+    ].join('\n\n');
+    const mentions = { all: true, allBots: true, botIds: ['self-member', 'mimi'] };
+    const peer = (id: string, sequence: number, body: string) => msg({ id, sequence, isSelf: false, content: body, mentions });
+    const data = detail({ serverBacked: true, selfActorId: 'self-actor', messages: [
+      peer('root', 1, content),
+      peer('broadcast', 2, '@所有人 ' + name),
+      msg({ id: 'own', sequence: 3, isSelf: true, content: '@' + name + ' 备忘', mentions: { all: false, botIds: ['self-member'] } }),
+      msg({ id: 'fallback', sequence: 4, isSelf: false, content: '@' + name + ' 后续' }),
+    ] });
+    data.members.push({ botId: 'self-member', actorId: 'self-actor', actorKind: 'human', name, avatar: '', avatarColor: '', status: 'active' });
+    mocks.getBotGroup.mockResolvedValue({ ok: true, group: data });
+    const { container } = renderView();
+    const tiers = (scope: ParentNode) => Array.from(scope.querySelectorAll<HTMLElement>('[data-bot-group-mention]'), span => [span.textContent, span.dataset.botGroupMention]);
+    const expected = [['@所有人', 'all'], ['@咪咪', 'plain'], ['@所有 BOT', 'plain'], ['@' + name, 'self']];
+    await waitFor(() => expect(tiers(container)).toEqual([
+      ...expected, ['@所有人', 'all'], ['@' + name, 'plain'], ['@' + name, 'plain'],
+    ]));
+    const capsule = container.querySelector('[data-bot-group-mention="self"]');
+    expect(capsule?.querySelector('strong')?.textContent).toBe('@' + name);
+    expect(capsule?.getAttribute('data-bot-group-mention-member')).toBe('self-member');
+    expect(container.querySelector('blockquote [data-bot-group-mention], code [data-bot-group-mention], a [data-bot-group-mention]')).toBeNull();
   });
 
   it('shows a 话题 reply at once and keeps one copy when the server’s reply arrives', async () => {
