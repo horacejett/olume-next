@@ -79,12 +79,34 @@ it.each(['codex', 'cc'])('rechecks preferences after runtime admission waits for
   expect(write).not.toHaveBeenCalled();
 });
 
+function readSessionCallback(deps: Record<string, unknown>) {
+  const start = source.indexOf('      readSession: async (taskId, imLane) =>');
+  const end = source.indexOf('      dispatch:', start);
+  if (start < 0 || end <= start) throw new Error('Plugin task readSession callback fixture could not find its implementation');
+  const property = source.slice(start, end).trim().replace(/,$/, '');
+  return compile(`return ({${property}}).readSession;`, deps);
+}
+
+it('accepts only a local BOT session for an IM lane', async () => {
+  const row = { id: 't', agentKind: 'codex', source: 'bot', status: 'active', agentDeviceId: '' };
+  const query = { from: () => query, where: () => query, limit: async () => [row] };
+  const read = readSessionCallback({
+    assertCurrent: vi.fn(), snapshot: { client: { drizzle: { select: () => query } } },
+    sessions: {}, eq: () => true, pluginTaskConfigHash: createHash, readSessionRuntimeProfiles: async () => null,
+  });
+  expect(await read('t', true)).toMatchObject({ taskId: 't' });
+  expect(await read('t')).toBeNull();
+  row.agentDeviceId = 'remote';
+  expect(await read('t', true)).toBeNull();
+  row.agentDeviceId = '';
+  row.source = 'plugin';
+  expect(await read('t', true)).toBeNull();
+});
+
 it.each(['auto', 'acceptEdits'])('exposes independent Plan Mode alongside stored %s permission', async permissionMode => {
-  const start = source.indexOf('      readSession: async taskId =>');
-  const property = source.slice(start, source.indexOf('      dispatch:', start)).trim().replace(/,$/, '');
   const row = {id:'task',source:'plugin',agentKind:'codex',status:'active',permissionMode,planModeEnabled:true};
   const query = {from:()=>query,where:()=>query,limit:async()=>[row]};
-  const read = compile(`return ({${property}}).readSession;`, {assertCurrent:()=>{},snapshot:{client:{drizzle:{select:()=>query}}},sessions:{},eq:()=>true,pluginTaskConfigHash:createHash,readSessionRuntimeProfiles:async()=>null});
+  const read = readSessionCallback({assertCurrent:()=>{},snapshot:{client:{drizzle:{select:()=>query}}},sessions:{},eq:()=>true,pluginTaskConfigHash:createHash,readSessionRuntimeProfiles:async()=>null});
   const plan = await read('task');
   expect(plan).toMatchObject({permissionMode,planModeEnabled:true});
   row.planModeEnabled=false;
@@ -94,14 +116,12 @@ it.each(['auto', 'acceptEdits'])('exposes independent Plan Mode alongside stored
 });
 
 it.each(['codex', 'claude-code'] as const)('keeps the accepted next-input route stable when a deferred %s switch settles', async agentKind => {
-  const start = source.indexOf('      readSession: async taskId =>');
-  const property = source.slice(start, source.indexOf('      dispatch:', start)).trim().replace(/,$/, '');
   const old = {agentKind:'codex',providerId:'old-provider',model:'old',effort:'medium',fastMode:false};
   const next = {agentKind,providerId:'selected-provider',model:'selected',effort:'high',fastMode:false};
   const row = {id:'task',source:'plugin',status:'active',permissionMode:'ask',planModeEnabled:false,...old};
   let pending = true;
   const query = {from:()=>query,where:()=>query,limit:async()=>[row]};
-  const read = compile(`return ({${property}}).readSession;`, {
+  const read = readSessionCallback({
     assertCurrent:()=>{}, snapshot:{client:{drizzle:{select:()=>query}}}, sessions:{},eq:()=>true,pluginTaskConfigHash:createHash,
     readSessionRuntimeProfiles:async()=>({effective:pending ? old : next,pendingMutation:pending ? {profile:next} : null}),
   });

@@ -20,6 +20,7 @@ it.each(['Do not publish.', '', undefined])('keeps live authority through the fi
   const end = source.indexOf('\n      });', start) + '\n      });'.length;
   const deliver = new Function('sess', 'steerPayload', 'so', 'meta', 'restoredSteerIntent',
     'MAIN_OWNED_SEND_CONTEXT', 'AUTO_REVIEW_SOURCE_CONTENT', 'AUTO_REVIEW_USER_INTENT', 'AUTO_REVIEW_DELEGATED_CONTINUATION', 'MCP_APP_MESSAGE_GUARD', 'appContext',
+    'steerReplyQuoteNote', 'botInput', 'assertSteerHome', 'assertPrivateChatContextCurrent',
     compile(`return (async () => { ${source.slice(start, end)} })();`));
   const invoke = async (delegated: boolean) => {
     let result;
@@ -36,7 +37,7 @@ it.each(['Do not publish.', '', undefined])('keeps live authority through the fi
   expect(await invoke(false)).toEqual('Old persisted permission');
 });
 
-it.each(['context', 'message', 'none'] as const)(
+it.each(['context', 'message', 'quote', 'home', 'none'] as const)(
   'revalidates App steer authority after async preparation (%s revocation)',
   async (revocation) => {
     const start = source.indexOf('await sess.steer(steerPayload as never, {');
@@ -46,6 +47,7 @@ it.each(['context', 'message', 'none'] as const)(
     expect(end).toBeGreaterThan(start);
     const deliver = new Function('sess', 'steerPayload', 'so', 'meta', 'restoredSteerIntent',
       'MAIN_OWNED_SEND_CONTEXT', 'AUTO_REVIEW_SOURCE_CONTENT', 'AUTO_REVIEW_USER_INTENT', 'AUTO_REVIEW_DELEGATED_CONTINUATION', 'MCP_APP_MESSAGE_GUARD', 'appContext',
+      'steerReplyQuoteNote', 'botInput', 'assertSteerHome', 'assertPrivateChatContextCurrent',
       compile(`return (async () => { ${source.slice(start, end)} })();`));
     let prepared = false;
     const provider = vi.fn();
@@ -65,15 +67,27 @@ it.each(['context', 'message', 'none'] as const)(
       await opts.beforeProviderStart?.();
       provider();
     });
+    const quote = { id: 'quote' };
+    const assertQuote = vi.fn(async (note: unknown) => {
+      expect(note).toBe(quote);
+      if (prepared && revocation === 'quote') throw new Error('QUOTE_REVOKED');
+    });
+    const assertHome = vi.fn(() => {
+      if (prepared && revocation === 'home') throw new Error('HOME_CHANGED');
+    });
     const pending = deliver({ steer }, 'Continue', { [MCP_APP_MESSAGE_GUARD]: messageGuard }, {}, '',
-      MAIN_OWNED_SEND_CONTEXT, AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, AUTO_REVIEW_DELEGATED_CONTINUATION, MCP_APP_MESSAGE_GUARD, context);
+      MAIN_OWNED_SEND_CONTEXT, AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, AUTO_REVIEW_DELEGATED_CONTINUATION, MCP_APP_MESSAGE_GUARD, context,
+      quote, { source: 'bot' }, assertHome, assertQuote);
     if (revocation === 'none') {
       await pending;
       expect(provider).toHaveBeenCalledOnce();
       expect(context.consume).toHaveBeenCalledOnce();
+      expect(assertQuote).toHaveBeenCalledOnce();
+      expect(assertHome).toHaveBeenCalledOnce();
       expect(context.assertCurrent).toHaveBeenCalledOnce();
     } else {
-      await expect(pending).rejects.toThrow('MCP_APP_CARD_UNAVAILABLE');
+      const failure = revocation === 'home' ? 'HOME_CHANGED' : revocation === 'quote' ? 'QUOTE_REVOKED' : 'MCP_APP_CARD_UNAVAILABLE';
+      await expect(pending).rejects.toThrow(failure);
       expect(provider).not.toHaveBeenCalled();
       expect(context.consume).not.toHaveBeenCalled();
     }
