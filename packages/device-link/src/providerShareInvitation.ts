@@ -7,6 +7,7 @@ import { sharedTaskInvitationServer, type SharedTaskInvitationApp } from './shar
 
 export const PROVIDER_SHARE_INVITATION_PATH = '/provider-share/join';
 export const PROVIDER_SHARE_LINK_TTL_MS = 5 * 60_000;
+export const PROVIDER_SHARE_DIRECT_LINK_TTL_MS = 24 * 60 * 60_000;
 const APPS = new Set(['cindy', 'cindycn', 'cindydev', 'olume', 'olumecn', 'olumedev']);
 
 export function buildProviderShareLink(invitation: string, server: string, app: SharedTaskInvitationApp = 'cindy'): string {

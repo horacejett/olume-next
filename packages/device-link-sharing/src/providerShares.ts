@@ -3,7 +3,9 @@ import { AppError, conflict, invalidParams, notFound } from './errors.js';
 import type { IdentityCardPurpose, IdentityCardVerifier, VerifiedPerson } from './identityCard.js';
 
 export const PROVIDER_SHARE_LINK_TTL_MS = 5 * 60_000;
+export const PROVIDER_SHARE_DIRECT_LINK_TTL_MS = 24 * 60 * 60_000;
 export const PROVIDER_SHARE_REQUEST_TTL_MS = 24 * 60 * 60_000;
+const DIRECT_JOIN_PAIRING_CODE = '0000';
 export const PROVIDER_SHARE_MAX_MEMBER_DEVICES = 64;
 export const PROVIDER_SHARE_GUEST_CREDENTIAL_TTL_MS = 24 * 60 * 60_000;
 
@@ -40,6 +42,8 @@ export interface StoredProviderShareLink {
   digest: string;
   shareId: string;
   state: ProviderShareLinkState;
+  /** 只对签发时明确记录为直加的链接免审批，旧链接仍由分享者确认。 */
+  directJoin?: true;
   createdAt: number;
   expiresAt: number;
 }
@@ -75,13 +79,19 @@ export interface ProviderShareTransaction {
   insertLink(link: StoredProviderShareLink): Promise<void>;
   closeLink(digest: string, state: 'consumed' | 'rejected' | 'withdrawn'): Promise<void>;
   claimLink(digest: string, now: number): Promise<boolean>;
+  revokeLink(digest: string, now: number): Promise<boolean>;
   getRequest(requestId: string): Promise<StoredProviderShareRequest | null>;
   getRequestByLink(digest: string): Promise<StoredProviderShareRequest | null>;
   insertRequest(request: StoredProviderShareRequest): Promise<void>;
   decidePendingRequest(requestId: string, now: number, decision: { status: 'approved' | 'rejected' | 'withdrawn'; memberId?: string }): Promise<boolean>;
   rotatePendingRequestToken(requestId: string, now: number, requestTokenDigest: string): Promise<boolean>;
+  rotateApprovedRequestToken?(requestId: string, now: number, requestTokenDigest: string): Promise<boolean>;
 }
-export interface OwnerShareView { share: StoredProviderShare; requests: StoredProviderShareRequest[] }
+export interface OwnerShareView {
+  share: StoredProviderShare;
+  requests: StoredProviderShareRequest[];
+  links?: StoredProviderShareLink[];
+}
 export interface ProviderShareRepository {
   findShare(shareId: string): Promise<StoredProviderShare | null>;
   findLink(digest: string): Promise<Owned<StoredProviderShareLink> | null>;
@@ -115,9 +125,14 @@ export interface ProviderShareServiceOptions {
 }
 
 const INVITATION = /^[A-Za-z0-9_-]{43}$/;
+const LINK_ID = /^[a-f0-9]{64}$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const id = (value: unknown): string => {
   if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) throw invalidParams('Invalid identifier');
+  return value;
+};
+const linkDigestParam = (value: unknown): string => {
+  if (typeof value !== 'string' || !LINK_ID.test(value)) throw invalidParams('Invalid linkId');
   return value;
 };
 const providerId = (value: unknown): string => {
@@ -235,7 +250,24 @@ export function createProviderShareService(repo: ProviderShareRepository, option
     return {
       shareId: share.shareId, providerId: share.providerId, providerLabel: share.providerLabel,
       deviceName: share.deviceName, owner: person(share.owner), state, expiresAt: iso(link.expiresAt),
+      ...(link.directJoin === true ? { directJoin: true } : {}),
     };
+  }
+
+  function admitMember(share: StoredProviderShare, guestKey: string, guest: PersonSnapshot, at: number): StoredProviderShareMember {
+    let member = share.members.find((item) => item.guestKey === guestKey);
+    if (member) {
+      if (member.status !== 'active') {
+        const departed = member.status === 'removed' || member.status === 'left';
+        bump(member, 'active');
+        if (departed) member.joinedAt = Math.max(at, member.joinedAt + 1);
+      }
+      member.guest = guest;
+      return member;
+    }
+    member = { memberId: randomUUID(), guestKey, guest, status: 'active', version: 1, deviceIds: [], joinedAt: at };
+    share.members.push(member);
+    return member;
   }
 
   async function createRequestFor(
@@ -250,8 +282,13 @@ export function createProviderShareService(repo: ProviderShareRepository, option
       if (!link) throw notFound();
       const at = now();
       const requestToken = withToken ? randomBytes(32).toString('base64url') : undefined;
-      const respond = (request: StoredProviderShareRequest) => ({
-        requestId: request.requestId, pairingCode: request.pairingCode, status: 'pending' as const, expiresAt: iso(request.expiresAt),
+      const respond = (
+        request: StoredProviderShareRequest,
+        status: 'pending' | 'approved',
+        approved?: { shareId: string; memberId: string },
+      ) => ({
+        requestId: request.requestId, pairingCode: request.pairingCode, status, expiresAt: iso(request.expiresAt),
+        ...(approved ? { shareId: approved.shareId, memberId: approved.memberId } : {}),
         ...(requestToken ? { requestToken } : {}),
       });
       if (link.state === 'requested') {
@@ -260,20 +297,53 @@ export function createProviderShareService(repo: ProviderShareRepository, option
           if (requestToken && !(await tx.rotatePendingRequestToken(existing.requestId, at, sha256hex(requestToken)))) {
             await lostRace(tx, existing.requestId, at);
           }
-          return respond(existing);
+          return respond(existing, 'pending');
+        }
+      }
+      if (link.directJoin === true && link.state === 'consumed') {
+        const existing = await tx.getRequestByLink(digest);
+        if (existing && existing.guestKey === guestKey && existing.status === 'approved' && existing.memberId
+          && existing.decidedAt !== null && existing.expiresAt > at) {
+          const currentMember = share.members.find((item) => item.memberId === existing.memberId && item.guestKey === guestKey);
+          if (currentMember && currentMember.status === 'active' && currentMember.joinedAt <= existing.decidedAt) {
+            if (!requestToken) return respond(existing, 'approved', { shareId: share.shareId, memberId: existing.memberId });
+            if (tx.rotateApprovedRequestToken
+              ? await tx.rotateApprovedRequestToken(existing.requestId, at, sha256hex(requestToken))
+              : true) {
+              return respond(existing, 'approved', { shareId: share.shareId, memberId: existing.memberId });
+            }
+          }
         }
       }
       if (share.members.some((member) => activeOrPaused(member, guestKey))) throw alreadyMember();
       if (link.state === 'expired' || (link.state === 'unused' && link.expiresAt <= at)) throw linkExpired();
-      if (link.state !== 'unused' || !(await tx.claimLink(digest, at))) throw linkUsed();
+      if (link.state !== 'unused' || !(await tx.claimLink(digest, at))) {
+        const latest = await tx.getLink(digest);
+        if (latest && (latest.state === 'expired' || (latest.state === 'unused' && latest.expiresAt <= at))) throw linkExpired();
+        throw linkUsed();
+      }
+      if (link.directJoin !== true) {
+        const request: StoredProviderShareRequest = {
+          requestId: randomUUID(), linkDigest: digest, shareId: share.shareId, guestKey, guest,
+          pairingCode: String(randomInt(0, 10_000)).padStart(4, '0'), status: 'pending',
+          requestTokenDigest: requestToken ? sha256hex(requestToken) : null, memberId: null,
+          createdAt: at, expiresAt: at + PROVIDER_SHARE_REQUEST_TTL_MS, decidedAt: null,
+        };
+        await tx.insertRequest(request);
+        return respond(request, 'pending');
+      }
+      const member = admitMember(share, guestKey, guest, at);
+      const decidedAt = Math.max(at, member.joinedAt);
       const request: StoredProviderShareRequest = {
         requestId: randomUUID(), linkDigest: digest, shareId: share.shareId, guestKey, guest,
-        pairingCode: String(randomInt(0, 10_000)).padStart(4, '0'), status: 'pending',
-        requestTokenDigest: requestToken ? sha256hex(requestToken) : null, memberId: null,
-        createdAt: at, expiresAt: at + PROVIDER_SHARE_REQUEST_TTL_MS, decidedAt: null,
+        pairingCode: DIRECT_JOIN_PAIRING_CODE, status: 'approved',
+        requestTokenDigest: requestToken ? sha256hex(requestToken) : null, memberId: member.memberId,
+        createdAt: at, expiresAt: at + PROVIDER_SHARE_REQUEST_TTL_MS, decidedAt,
       };
       await tx.insertRequest(request);
-      return respond(request);
+      await tx.saveMember(share, member);
+      await tx.closeLink(digest, 'consumed');
+      return respond(request, 'approved', { shareId: share.shareId, memberId: member.memberId });
     }, guestKey);
   }
 
@@ -326,7 +396,7 @@ export function createProviderShareService(repo: ProviderShareRepository, option
       const at = now();
       return (await repo.listOwnerShares(actor.accountId, actor.deviceId))
         .filter(({ share }) => share.status === 'active' && share.ownerAccountId === actor.accountId && share.hostDeviceId === actor.deviceId)
-        .map(({ share, requests }) => ({
+        .map(({ share, requests, links }) => ({
           shareId: share.shareId, providerId: share.providerId, providerLabel: share.providerLabel,
           hostDeviceId: share.hostDeviceId, createdAt: iso(share.createdAt),
           members: share.members.filter((member) => member.status === 'active' || member.status === 'paused').map((member) => ({
@@ -337,11 +407,17 @@ export function createProviderShareService(repo: ProviderShareRepository, option
             linkId: request.linkDigest,
             createdAt: iso(request.createdAt), expiresAt: iso(request.expiresAt),
           })),
+          links: (links ?? []).filter((link) => link.state === 'unused' && link.expiresAt > at).map((link) => ({
+            linkId: link.digest, createdAt: iso(link.createdAt), expiresAt: iso(link.expiresAt),
+            ...(link.directJoin === true ? { directJoin: true } : {}),
+          })),
         }));
     },
 
-    async createLink(actor: ProviderShareActor, input: { providerId: unknown; providerLabel: unknown; deviceName: unknown; identityCard: unknown }) {
+    async createLink(actor: ProviderShareActor, input: { providerId: unknown; providerLabel: unknown; deviceName: unknown; identityCard: unknown; directJoin?: unknown }) {
       validateActor(actor);
+      if (input.directJoin !== undefined && typeof input.directJoin !== 'boolean') throw invalidParams('Invalid directJoin');
+      const directJoin = input.directJoin === true;
       const provider = providerId(input.providerId);
       const providerLabel = label(input.providerLabel);
       const deviceName = label(input.deviceName);
@@ -356,9 +432,33 @@ export function createProviderShareService(repo: ProviderShareRepository, option
         await tx.saveShareProfile(share);
         const invitation = randomBytes(32).toString('base64url');
         const linkId = sha256hex(invitation);
-        const expiresAt = at + PROVIDER_SHARE_LINK_TTL_MS;
-        await tx.insertLink({ digest: linkId, shareId: share.shareId, state: 'unused', createdAt: at, expiresAt });
-        return { shareId: share.shareId, invitation, linkId, expiresAt: iso(expiresAt) };
+        const expiresAt = at + (directJoin ? PROVIDER_SHARE_DIRECT_LINK_TTL_MS : PROVIDER_SHARE_LINK_TTL_MS);
+        const mode = directJoin ? { directJoin: true as const } : {};
+        await tx.insertLink({ digest: linkId, shareId: share.shareId, state: 'unused', createdAt: at, expiresAt, ...mode });
+        return { shareId: share.shareId, invitation, linkId, expiresAt: iso(expiresAt), ...mode };
+      });
+    },
+
+    async revokeLink(actor: ProviderShareActor, linkId: string) {
+      validateActor(actor);
+      const digest = linkDigestParam(linkId);
+      const located = await repo.findLink(digest);
+      if (!located || located.ownerAccountId !== actor.accountId) throw notFound();
+      return repo.transaction(located.ownerAccountId, async (tx) => {
+        const share = ownedBy(actor, await tx.getShare(located.shareId));
+        const link = await tx.getLink(digest);
+        if (!link || link.shareId !== share.shareId) throw notFound();
+        if (link.state === 'withdrawn') return { linkId: digest, status: 'withdrawn' as const };
+        const at = now();
+        if (link.state === 'expired' || (link.state === 'unused' && link.expiresAt <= at)) throw linkExpired();
+        if (link.state !== 'unused') throw linkUsed();
+        if (!(await tx.revokeLink(digest, at))) {
+          const latest = await tx.getLink(digest);
+          if (latest?.state === 'withdrawn') return { linkId: digest, status: 'withdrawn' as const };
+          if (latest && (latest.state === 'expired' || (latest.state === 'unused' && latest.expiresAt <= at))) throw linkExpired();
+          throw linkUsed();
+        }
+        return { linkId: digest, status: 'withdrawn' as const };
       });
     },
 
@@ -375,17 +475,7 @@ export function createProviderShareService(repo: ProviderShareRepository, option
         const status = effectiveRequestStatus(request, at);
         if (status === 'expired') throw linkExpired();
         if (status !== 'pending') throw conflict('Provider share request already decided');
-        let member = share.members.find((item) => item.guestKey === request.guestKey);
-        if (member) {
-          if (member.status !== 'active') {
-            const departed = member.status === 'removed' || member.status === 'left';
-            bump(member, 'active');
-            if (departed) member.joinedAt = Math.max(at, member.joinedAt + 1);
-          }
-          member.guest = request.guest;
-        } else {
-          member = { memberId: randomUUID(), guestKey: request.guestKey, guest: request.guest, status: 'active', version: 1, deviceIds: [], joinedAt: at };
-        }
+        const member = admitMember(share, request.guestKey, request.guest, at);
         if (!(await tx.decidePendingRequest(requestId, at, { status: 'approved', memberId: member.memberId }))) {
           await lostRace(tx, requestId, at);
         }
