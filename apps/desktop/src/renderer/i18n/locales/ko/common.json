@@ -11217,6 +11217,14 @@
   "common": {
     "dismiss": "닫기"
   },
+  "attachmentPreview": {
+    "more": "추가 작업",
+    "open": "미리보기 열기",
+    "retry": "다시 시도",
+    "video": "동영상",
+    "previous": "이전 첨부 파일",
+    "next": "다음 첨부 파일"
+  },
   "commonUi": {
     "clearSearch": "검색 지우기",
     "retry": "다시 시도",

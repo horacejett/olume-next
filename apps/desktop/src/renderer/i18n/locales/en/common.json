@@ -11252,6 +11252,14 @@
   "common": {
     "dismiss": "Dismiss"
   },
+  "attachmentPreview": {
+    "more": "More actions",
+    "open": "Open preview",
+    "retry": "Retry",
+    "video": "Video",
+    "previous": "Previous attachment",
+    "next": "Next attachment"
+  },
   "commonUi": {
     "clearSearch": "Clear search",
     "retry": "Try again",

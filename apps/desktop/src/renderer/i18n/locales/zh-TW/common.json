@@ -11216,6 +11216,14 @@
   "common": {
     "dismiss": "關閉"
   },
+  "attachmentPreview": {
+    "more": "更多操作",
+    "open": "開啟預覽",
+    "retry": "重試",
+    "video": "影片",
+    "previous": "上一個附件",
+    "next": "下一個附件"
+  },
   "commonUi": {
     "clearSearch": "清除搜尋",
     "retry": "重試",
