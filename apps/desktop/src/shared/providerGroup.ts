@@ -5,6 +5,7 @@
  * 电脑上已开「允许被远程调用」的、别人分享给这个账号的)合成一组；之后这个供应商的使用按组策略
  * 选一台组内电脑运行 Agent。产品规则见 docs/product-rules/provider-groups.md。
  */
+import { isPluginGroupProviderId, isPluginGroupMemberKey } from './pluginGroupIdentity.js';
 import { isProviderShareAgentDeviceId, PROVIDER_SHARE_AGENT_DEVICE_PREFIX } from './providerShare.js';
 import type { ProviderManagementRequest, ProviderManagementResult } from './providerManagement';
 
@@ -280,6 +281,16 @@ const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 export function isProviderGroupProviderId(value: unknown): value is string {
   return typeof value === 'string' && PROVIDER_ID_PATTERN.test(value);
+}
+
+export function isLocalProviderGroupId(value: unknown): value is string {
+  return isProviderGroupProviderId(value) || isPluginGroupProviderId(value);
+}
+
+export function isLocalProviderGroupMemberKey(providerId: string, value: unknown): value is string {
+  return isPluginGroupProviderId(providerId)
+    ? isPluginGroupMemberKey(providerId, value)
+    : typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,300}$/.test(value);
 }
 
 /** 组内电脑的稳定键：同一台电脑上的同一个供应商只能在组里出现一次。 */
