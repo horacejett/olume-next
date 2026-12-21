@@ -1,3 +1,4 @@
+export { discoveredVideoModelMaxOutput } from './videoModelLimits.js';
 export { parseModelDisplayPricing, type ModelDisplayPricing } from './modelDisplayPricing.js';
 export { remoteInvocationModels } from './remoteModels.js';
 /**
