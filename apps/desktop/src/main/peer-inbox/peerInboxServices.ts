@@ -9,15 +9,19 @@ export interface DesktopPeerInboxServices extends Pick<HostPeerInboxPorts,
   /** 仅当账户、队列、访客审批与个人发信工具均已获准并接通时返回本次登录的 scope。 */
   authorizedAccountScope(): string | null;
   subscribe(listener: () => void): () => void;
+  noteChanged(): void;
 }
 
 export function connectDesktopPeerInbox(
   services: DesktopPeerInboxServices, queue: PeerInboxQueue, publishChanged: () => void,
+  discardIfIdle: (id: string, discard: () => Promise<void>) => Promise<void> = (_id, discard) => discard(),
 ) {
   const required = [
-    'authorizedAccountScope', 'subscribe', 'createTask', 'discardTask', 'createId', 'defaultRoute', 'taskTitle',
+    'authorizedAccountScope', 'subscribe', 'noteChanged', 'createTask', 'discardTask', 'createId', 'defaultRoute', 'taskTitle',
   ] as const;
-  if (!required.every(name => typeof services[name] === 'function')) return null;
+  if (!required.every(name => typeof services[name] === 'function') || typeof publishChanged !== 'function') return null;
+  if (!queue || typeof queue.enqueue !== 'function' || typeof queue.hasPendingInput !== 'function'
+    || typeof queue.isSessionUsable !== 'function') return null;
   const authorized = () => !isAppSessionBoundaryPending()
     && services.authorizedAccountScope() === activeOwnerScopeKey();
   const host = createPeerInboxTaskHost({
@@ -25,18 +29,26 @@ export function connectDesktopPeerInbox(
     createId: () => services.createId(),
     defaultRoute: () => services.defaultRoute(),
     createTask: (input, check) => services.createTask(input, check),
-    discardTask: (id, check) => services.discardTask(id, check),
+    discardTask: (id, check) => discardIfIdle(id, () => services.discardTask(id, check)),
     taskTitle: name => services.taskTitle(name),
     publishChanged,
   });
   const holder = createDesktopPeerInboxHolder(host, undefined, authorized);
+  // 先于窗口读取开始补扫，也覆盖先登录、后注册 Maker 的启动顺序。
+  let active = holder.inbox();
   const unsubscribe = services.subscribe(() => {
-    holder.noteChanged();
-    publishChanged();
+    const next = holder.inbox();
+    if (next === active) next?.noteChanged();
+    else publishChanged();
+    active = next;
   });
+  let disposed = false;
   return {
     inbox: holder.inbox,
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      active = null;
       unsubscribe();
       holder.dispose();
     },

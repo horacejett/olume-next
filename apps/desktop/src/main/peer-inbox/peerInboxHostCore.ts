@@ -20,6 +20,14 @@ export interface HostPeerInboxHandoff {
   firstInput: boolean;
 }
 
+export interface PeerInboxTaskInput extends PeerInboxRoute {
+  id: string;
+  title?: string;
+  workspaceKind: 'dialogue';
+  permissionMode: 'default';
+  deferRuntimeStart: true;
+}
+
 export interface HostPeerInboxPorts {
   ready(): boolean;
   profileHoldGeneration(): number;
@@ -31,7 +39,7 @@ export interface HostPeerInboxPorts {
   deviceName(): string;
   defaultRoute(): PeerInboxRoute | undefined;
   taskTitle(name: string): string;
-  createTask(input: Record<string, unknown>, assertCurrent: () => void): Promise<void>;
+  createTask(input: PeerInboxTaskInput, assertCurrent: () => void): Promise<void>;
   discardTask(sessionId: string, assertCurrent: () => void): Promise<void>;
   enqueue(
     sessionId: string,

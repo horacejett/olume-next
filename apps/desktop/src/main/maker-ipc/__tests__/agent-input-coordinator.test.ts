@@ -2274,15 +2274,20 @@ describe('AgentInputCoordinator send transaction', () => {
       h.coordinator.enqueue(id, item);
       return { ok: true as const };
     });
+    const onTaskCreated = vi.fn();
     const queue = createPeerInboxQueue({
-      session: async id => ({ status: 'active', remoteHostId: id === sid ? null : 'remote' }),
-      coordinator: h.coordinator, send, flush,
+      session: async id => ({ status: 'active', remoteHostId: id === 'remote' ? 'ssh' : null,
+        agentDeviceId: id === 'shared' ? 'device' : null }),
+      coordinator: h.coordinator, send, flush, onTaskCreated,
     });
     const handoff = { firstInput: true, sourcePlugin: { pluginId: 'olume-peer:test', name: 'Test' }, peerInbox };
     await expect(queue.enqueue('remote', item, handoff, () => {})).resolves.toMatchObject({ ok: false });
+    await expect(queue.enqueue('shared', item, handoff, () => {})).resolves.toMatchObject({ ok: false });
+    expect(onTaskCreated).not.toHaveBeenCalled();
     await expect(queue.enqueue('', item, handoff, () => {})).resolves.toMatchObject({ ok: false });
     expect(send).not.toHaveBeenCalled();
     await expect(queue.enqueue(sid, item, handoff, () => {})).resolves.toEqual({ ok: true });
+    expect(onTaskCreated).toHaveBeenCalledExactlyOnceWith(sid);
     expect(await queue.hasPendingInput(sid, 'msg-1', 'claim-1', () => {})).toBe(true);
     expect(await queue.hasPendingInput(sid, 'msg-1', 'stale', () => {})).toBe(false);
     expect(h.sendToAgent.mock.calls[0]?.[3].peerInbox).toEqual(peerInbox);

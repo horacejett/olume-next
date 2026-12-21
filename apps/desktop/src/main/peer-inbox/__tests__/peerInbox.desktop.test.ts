@@ -11,7 +11,10 @@ const h = vi.hoisted(() => ({
   epoch: 1,
   boundary: false,
   mode: 'local',
-  invalidated: undefined as (() => void) | undefined,
+  invalidated: new Set<() => void>(),
+  authChanged: new Set<() => void>(),
+  signedIn: true,
+  endpoint: 'https://chat.example',
   fetch: vi.fn<(url: string, init: RequestInit, beforeDispatch: () => void) => Promise<Response>>(),
 }));
 
@@ -19,17 +22,26 @@ vi.mock('../../appSessionState.js', () => ({
   getActiveAppSession: () => ({ mode: h.mode, dataOwnerId: h.owner }),
   activeOwnerScopeKey: () => h.owner + ':' + h.generation,
   isAppSessionBoundaryPending: () => h.boundary,
-  onAppSessionInvalidated: (f: () => void) => { h.invalidated = f; return () => { h.invalidated = undefined; }; },
+  onAppSessionInvalidated: (f: () => void) => { h.invalidated.add(f); return () => h.invalidated.delete(f); },
   ownerScopedUserDataPath: (file: string) => path.join(h.root, h.owner, file),
 }));
 vi.mock('../../localDb/client/current.js', () => ({
   getCurrentDbClientSnapshot: () => ({ userId: h.dbOwner, clientEpoch: h.epoch }),
 }));
-vi.mock('../../authManager.js', () => ({ getAccessToken: () => 'test-' + h.owner, refresh: async () => false }));
-vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => 'https://chat.example' }));
+vi.mock('../../authManager.js', () => ({
+  getAccessToken: () => 'test-' + h.owner, refresh: async () => false,
+  getAuthState: () => ({ dataOwnerId: h.owner, isAuthenticated: h.signedIn, mode: h.mode }),
+  onAuthStateChange: (f: () => void) => { h.authChanged.add(f); return () => h.authChanged.delete(f); },
+}));
+vi.mock('../../maker-host/newMakerDefaultsCache.js', () => ({ getSelectedNewMakerRoute: () => undefined }));
+vi.mock('../../i18n.js', () => ({ t: () => '{{name}} 的消息' }));
+vi.mock('../../localDb/sessionOpening.js', () => ({ openSession: vi.fn() }));
+vi.mock('../../localDb/provisionalSessions.js', () => ({ deleteUnsentSessionRow: vi.fn(), removeEmptyDialogueDir: vi.fn() }));
+vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => h.endpoint }));
 vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
 vi.mock('../../maker-host/outbound-fetch.js', () => ({ outboundFetch: h.fetch }));
 
+import { createDesktopPeerInboxHost } from '../peerInboxBootstrap.js';
 import { connectDesktopPeerInbox, type DesktopPeerInboxServices } from '../peerInboxServices.js';
 import { createDesktopPeerInboxHolder, readDesktopPeerInbox } from '../peerInbox.desktop.js';
 
@@ -67,7 +79,7 @@ test('桌面收件箱只有云账号与数据库一致时才收发，换号后�
     expect(first.snapshot().available).toBe(true);
     expect(readDesktopPeerInbox()).toBe(first);
     h.boundary = true;
-    h.invalidated!();
+    for (const invalidate of h.invalidated) invalidate();
     expect(holder.inbox()).toBeNull();
     h.owner = h.dbOwner = 'two';
     h.generation++;
@@ -86,8 +98,8 @@ test('桌面收件箱只有云账号与数据库一致时才收发，换号后�
   expect(readDesktopPeerInbox()).toBeNull();
   expect(holder.inbox()).toBeNull();
   holder.dispose();
-  expect(h.invalidated).toBeUndefined();
-  expect(unbind).toHaveBeenCalledOnce();
+  expect(h.invalidated.size).toBe(0);
+  expect(unbind).toHaveBeenCalledTimes(2);
 });
 
 test('仅完整宿主和当前授权账号能启动收件箱，撤权使接收器失效', async t => {
@@ -113,10 +125,12 @@ test('仅完整宿主和当前授权账号能启动收件箱，撤权使接收�
     discardTask: vi.fn(),
     taskTitle: name => name,
     subscribe: cb => { changed = cb; return stop; },
+    noteChanged: () => changed(),
   };
   const queue = { enqueue: vi.fn(), isSessionUsable: vi.fn(), hasPendingInput: vi.fn() };
   const publish = vi.fn();
   expect(connectDesktopPeerInbox({} as DesktopPeerInboxServices, queue, publish)).toBeNull();
+  expect(connectDesktopPeerInbox(services, { ...queue, enqueue: undefined } as unknown as typeof queue, publish)).toBeNull();
   const service = connectDesktopPeerInbox(services, queue, publish)!;
   try {
     expect(service.inbox()).toBeNull();
@@ -136,4 +150,73 @@ test('仅完整宿主和当前授权账号能启动收件箱，撤权使接收�
     service.dispose();
   }
   expect(stop).toHaveBeenCalledOnce();
+});
+
+test('启动与换号都需要本次完整授权和数据库就绪，失效或退出后不再补扫', async t => {
+  h.root = await mkdtemp(path.join(tmpdir(), 'olume-inbox-boot-'));
+  h.owner = h.dbOwner = 'first';
+  h.mode = 'cloud';
+  h.boundary = false;
+  h.fetch.mockReset().mockImplementation(async (url, _init, check) => {
+    check();
+    const route = new URL(url).pathname;
+    if (route === '/v1/inbox/settings') return Response.json({ enabled: false, thisDevice: 'here' });
+    if (route === '/v1/inbox/messages') return Response.json({ messages: [], people: {} });
+    return Response.json([]);
+  });
+  const host = createDesktopPeerInboxHost();
+  const queue = { enqueue: vi.fn(), isSessionUsable: vi.fn(), hasPendingInput: vi.fn() };
+  const grant = () => ({ ownerScope: h.owner + ':' + h.generation, clientEpoch: h.epoch, endpoint: h.endpoint,
+    cloud: true, guestApproval: true, personalOutbound: true });
+  const first = grant();
+  const service = connectDesktopPeerInbox(host.services, queue, vi.fn())!;
+  t.onTestFinished(async () => {
+    service.dispose();
+    h.signedIn = true;
+    h.endpoint = 'https://chat.example';
+    await rm(h.root, { recursive: true, force: true });
+  });
+  host.setAuthorization(first);
+  host.accountReady('other');
+  expect(h.fetch).not.toHaveBeenCalled();
+  host.accountReady(h.owner);
+  expect(h.fetch).toHaveBeenCalled();
+  const inbox = service.inbox()!;
+  expect(inbox.snapshot().available).toBe(false);
+  await inbox.sync();
+  expect(inbox.snapshot().available).toBe(true);
+  h.boundary = true;
+  for (const invalidate of h.invalidated) invalidate();
+  h.boundary = false;
+  h.owner = h.dbOwner = 'second';
+  h.generation++;
+  h.epoch++;
+  h.fetch.mockClear();
+  host.accountReady(h.owner);
+  host.setAuthorization(first);
+  host.services.noteChanged();
+  for (const key of ['cloud', 'guestApproval', 'personalOutbound']) {
+    host.setAuthorization({ ...grant(), [key]: false });
+    expect(service.inbox()).toBeNull();
+  }
+  h.endpoint = '';
+  host.setAuthorization(grant());
+  expect(h.fetch).not.toHaveBeenCalled();
+  h.endpoint = 'https://chat.example';
+  host.services.noteChanged();
+  expect(service.inbox()).toBeNull();
+  host.setAuthorization(grant());
+  expect(h.fetch).toHaveBeenCalled();
+  const second = service.inbox()!;
+  await second.sync();
+  host.setAuthorization({ ...first, cloud: false });
+  expect(service.inbox()).toBe(second);
+  h.signedIn = false;
+  for (const change of h.authChanged) change();
+  expect(service.inbox()).toBeNull();
+  h.signedIn = true;
+  for (const change of h.authChanged) change();
+  expect(service.inbox()).toBeNull();
+  service.dispose();
+  expect(h.authChanged.size + h.invalidated.size).toBe(0);
 });

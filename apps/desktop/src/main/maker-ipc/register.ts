@@ -12134,6 +12134,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           message: `session ${targetSessionId} not found`,
         };
       }
+      if (params[PEER_SESSION_INPUT] && (dbRow.remoteHostId || dbRow.agentDeviceId)) {
+        return { ok: false as const, errorCode: 'AGENT_NOT_READY' as const, message: '收件箱只支持本机任务' };
+      }
       if (dbRow.status === 'archived') {
         return {
           ok: false as const,
@@ -12855,6 +12858,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   const companionTurnActive = (sessionId: string) => !!maker.getSession(sessionId)?.isTurnRunning?.()
     || inputCoordinator.getQueueControlSnapshot(sessionId).pendingQueue.length > 0;
   const botGroupChatDeps: BotGroupChatServiceDeps = {
+    onPeerInboxChanged: options.peerInbox?.noteChanged,
     ensureLane: async (input) => {
       try {
         return await ensureBotGroupLaneSession(input);
@@ -20012,8 +20016,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   });
   agentInputCoordinatorHolder = inputCoordinator;
   const peerQueue = createPeerInboxQueue({
-    session: getSessionRowSnapshot,
+    session: getSessionRowSnapshotStrict,
     coordinator: inputCoordinator,
+    onTaskCreated: broadcastSessionCreated,
     flush: awaitAgentInputQueueSnapshotPersistence,
     send: async (targetSessionId, item, handoff, check) => {
       const result = await sendToSessionInternal({
@@ -20025,9 +20030,23 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
   });
   disposePeerInbox?.();
-  const peerInbox = options.peerInbox ? connectDesktopPeerInbox(options.peerInbox, peerQueue,
-    () => broadcastToAllWindows(MAKER_PUSH.PEER_INBOX_CHANGED, null)) : null;
-  disposePeerInbox = peerInbox?.dispose ?? null;
+  const peerServices = options.peerInbox;
+  const peerInbox = peerServices ? connectDesktopPeerInbox(peerServices, peerQueue,
+    () => broadcastToAllWindows(MAKER_PUSH.PEER_INBOX_CHANGED, null),
+    (id, discard) => withSendToSessionLock(id, async () => {
+      // 已经入队但持久化回调失败时，保留任务及恢复现场。
+      if (maker.getSession(id) || inputCoordinator.hasQueuedItemWhere(id, () => true, { includeRecovery: true })) return;
+      await discard();
+    })) : null;
+  if (peerInbox) {
+    const dispose = () => {
+      app.off('will-quit', dispose);
+      disposePeerInbox = null;
+      peerInbox.dispose();
+    };
+    disposePeerInbox = dispose;
+    app.once('will-quit', dispose);
+  }
   registerPeerInboxIpc(createElectronIpcHandlerRegistry(), {
     assertTrustedCaller: event => assertTrustedAppRendererEvent(event as Parameters<typeof assertTrustedAppRendererEvent>[0]),
     inbox: () => peerInbox?.inbox() ?? null,

@@ -6,15 +6,16 @@ export type PeerInboxQueue = Pick<HostPeerInboxPorts, 'enqueue' | 'isSessionUsab
 
 // 本地基线在没有目标时会直发。Host 必须先创建本机任务，再从同一队列发出首条和后续消息。
 export function createPeerInboxQueue(ports: {
-  session(id: string): Promise<{ status: string; remoteHostId?: string | null } | undefined | null>;
+  session(id: string): Promise<{ status: string; remoteHostId?: string | null; agentDeviceId?: string | null } | undefined | null>;
   coordinator: Pick<AgentInputCoordinator, 'ensureQueueRestored' | 'isQueueRestored' | 'hasQueuedItemWhere'>;
   send(id: string, item: { text: string; clientId: string }, handoff: HostPeerInboxHandoff, check: () => void):
     Promise<{ ok: true } | { ok: false; errorCode: string }>;
   flush(id: string): Promise<void>;
+  onTaskCreated(id: string): void;
 }): PeerInboxQueue {
   const isSessionUsable = async (id: string) => {
     const row = await ports.session(id);
-    return row?.status === 'active' && !row.remoteHostId;
+    return row?.status === 'active' && !row.remoteHostId && !row.agentDeviceId;
   };
   const restore = async (id: string, check: () => void) => {
     check();
@@ -41,6 +42,7 @@ export function createPeerInboxQueue(ports: {
       if (!sent.ok) return sent;
       await ports.flush(id);
       check();
+      if (handoff.firstInput) ports.onTaskCreated(id);
       return { ok: true };
     },
   };

@@ -9,6 +9,7 @@ import { uploadPublicAsset } from '../ossPublicUpload.js';
 import { getClientEndpoint } from '../clientEndpointsService.js';
 import { t } from '../i18n.js';
 import { readFile as readMedia } from '../cindy-media/blobStore.js';
+import { PEER_INBOX_PREFERENCE_KEY } from '../../shared/peerInbox.js';
 import { getAccessToken, refresh } from '../authManager.js';
 import { retryAfterDeadline } from '@cindy/auth-client';
 import { parseChatInvitationToken } from '@cindy/device-link';
@@ -940,6 +941,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           snapshots.clear();
           for (const roomId of rooms.keys()) invalidate(roomId);
           ws.send(JSON.stringify({ type: 'subscribe', scope: `actor:${selfId}`, after: '0' }));
+          // 个人来信可能在离线时到达，不能假设服务端一定重放变更。
+          deps.onPeerInboxChanged?.();
           for (const [roomId, cursor] of rooms) ws.send(JSON.stringify({ type: 'subscribe', scope: `conversation:${roomId}`, after: cursor }));
           void syncPersonalList(true).then(() => { if (current() && socket === ws) { for (const roomId of rooms.keys()) { changed(roomId); autoContinuePlans(roomId); } changed(''); } }).catch(() => ws.close());
         } else if (event.type === 'changes') {
@@ -979,6 +982,10 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           }
           else {
             for (const change of event.changes ?? []) {
+              if (event.scope === `actor:${selfId}` && (change.type === 'inbox.changed'
+                || (change.type === 'preference.changed' && change.entityId === PEER_INBOX_PREFERENCE_KEY))) {
+                deps.onPeerInboxChanged?.();
+              }
               if (change.type === 'conversation.list.changed') personalList.merge(change.data);
               if (change.type === 'conversation.updated' && change.data?.dissolvedAt) retirePlanning(change.entityId);
               if (change.type === 'membership.changed' || change.type === 'conversation.updated') changed(change.entityId);
@@ -999,6 +1006,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
             for (const roomId of rooms.keys()) changed(roomId);
             changed('');
             ws.send(JSON.stringify({ type: 'subscribe', scope: event.scope, after: head }));
+            deps.onPeerInboxChanged?.();
           })().catch(() => ws.close());
         } else if (event.type === 'scope_error' && event.scope.startsWith('conversation:')) {
           const roomId = event.scope.slice(13);

@@ -54,7 +54,7 @@ export interface PeerInboxHolderPorts {
 
 export function createPeerInboxHolder(ports: PeerInboxHolderPorts) {
   const { host } = ports;
-  let current: { owner: string; lifetime: number | null | undefined; inbox: PeerInbox } | null = null;
+  let current: { owner: string; lifetime: number | null | undefined; inbox: PeerInbox; stopOutcome(): void } | null = null;
   let warned = new Set<string>();
 
   function warnOnce(stage: string, error: unknown): void {
@@ -93,7 +93,7 @@ export function createPeerInboxHolder(ports: PeerInboxHolderPorts) {
     return result.ok ? { ok: true as const, sessionId: result.targetSessionId } : { ok: false as const, code: result.errorCode };
   }
 
-  function create(owner: string, lifetime: number | null | undefined): PeerInbox {
+  function create(owner: string, lifetime: number | null | undefined) {
     const file = ports.localStateFile();
     const isCurrent = () => current?.inbox === instance && ports.ownerKey() === owner
       && lifetime !== null && ports.lifetime?.() === lifetime;
@@ -112,7 +112,12 @@ export function createPeerInboxHolder(ports: PeerInboxHolderPorts) {
       },
       updatePreference: (key, update) => ports.preferences.update(key, update, assertCurrent),
       deliver: input => isCurrent() ? deliver(input, assertCurrent) : Promise.resolve({ ok: false as const, code: 'OWNER_CHANGED' }),
-      isSessionUsable: sessionId => host.isSessionUsable(sessionId),
+      isSessionUsable: async sessionId => {
+        assertCurrent();
+        const usable = await host.isSessionUsable(sessionId);
+        assertCurrent();
+        return usable;
+      },
       hasPendingInput: async (sessionId, messageId, clientId) => {
         assertCurrent();
         const pending = await host.hasPendingInput(sessionId, messageId, clientId, assertCurrent);
@@ -132,26 +137,31 @@ export function createPeerInboxHolder(ports: PeerInboxHolderPorts) {
       notifyChanged: () => { if (isCurrent()) host.broadcast(); },
       warn: warnOnce,
     });
-    return instance;
+    // 回执只属于启动该回合的实例。重新授权后旧回调不能结算新实例。
+    const stopOutcome = ports.bindTurnOutcome((messageId, _sessionId, outcome, clientId) => {
+      if (isCurrent()) return instance.settle(messageId, outcome, clientId);
+    });
+    return { owner, lifetime, inbox: instance, stopOutcome };
   }
 
   function inbox(): PeerInbox {
     const owner = ports.ownerKey();
     const lifetime = ports.lifetime?.();
     if (current?.owner !== owner || current.lifetime !== lifetime) {
-      current?.inbox.dispose();
-      current = { owner, lifetime, inbox: create(owner, lifetime) };
+      release();
+      current = create(owner, lifetime);
       current.inbox.start();
     }
     return current.inbox;
   }
 
   function release(): void {
-    current?.inbox.dispose();
+    const previous = current;
     current = null;
+    previous?.stopOutcome();
+    previous?.inbox.dispose();
   }
 
-  const stopOutcome = ports.bindTurnOutcome((messageId, _sessionId, outcome, clientId) => inbox().settle(messageId, outcome, clientId));
   const stopPreferences = ports.subscribePreferenceChanges(key => {
     if (key === PEER_INBOX_PREFERENCE_KEY) inbox().noteChanged();
   });
@@ -161,7 +171,6 @@ export function createPeerInboxHolder(ports: PeerInboxHolderPorts) {
     noteChanged: () => inbox().noteChanged(),
     release,
     dispose: () => {
-      stopOutcome();
       stopPreferences();
       release();
     },
