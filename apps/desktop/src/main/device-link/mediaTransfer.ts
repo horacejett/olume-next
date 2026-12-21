@@ -24,14 +24,13 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
  *   - 下载:整文件下载(小媒体)用 arrayBuffer;range 流式(视频/音频)返回**原始 OSS Response**,
  *     由调用方(`cindy-remote-media://` handler)透传其 body 流,绝不在此 buffer 整个视频。
  */
-import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { open, readFile, stat } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { net } from 'electron';
-import type { AttachmentIntegrity } from '@cindy/device-link';
+import { createMediaDownload } from './mediaDownloadCore.js';
 
 import { requireAppCapability } from '../appCapabilities.js';
 import { deviceLinkApiFetch } from './deviceLinkApi.js';
@@ -143,12 +142,13 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 const REMOVE_REMOTE_TIMEOUT_MS = 15_000;
 
 /** 向 relay server 申请下载预签名(server 校验请求方 == key 内嵌 userId)。 */
-async function presignGet(key: string): Promise<PresignGetResponse> {
+async function presignGet(key: string, timeoutMs?: number): Promise<PresignGetResponse> {
   assertLegacyMediaAllowed();
   requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
   return deviceLinkApiFetch<PresignGetResponse>(PRESIGN_GET_PATH, {
     method: 'POST',
     body: { key },
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
 }
 
@@ -717,73 +717,16 @@ export async function openMediaStream(
   return resp;
 }
 
-/** 附件下载内容与发送端声明不一致。 */
-export class AttachmentIntegrityError extends Error {
-  constructor(
-    public readonly reason: 'size' | 'sha256',
-    message: string,
-  ) {
-    super(message);
-    this.name = 'AttachmentIntegrityError';
-  }
-}
+export { AttachmentIntegrityError } from './mediaDownloadCore.js';
 
-/**
- * 流式下载 OSS 对象到本地文件(用于出方向附件物化:被控端把字节写盘喂 agent)。
- * 不经内存整 buffer —— 大附件(几 GB)也不会撑爆 main 进程堆；完整性校验通过后才原子发布。
- */
-export async function downloadToFile(
-  key: string,
-  destPath: string,
-  expected?: AttachmentIntegrity,
-  onProgress?: (downloadedBytes: number) => void,
-  signal?: AbortSignal,
-): Promise<void> {
-  const resp = isAgentNetMediaReference(key)
-    ? await openMediaStream(key, undefined, signal)
-    : await net.fetch((await presignGet(key)).getUrl, { method: 'GET', signal });
-  if (!resp.ok) throw Object.assign(new Error(`OSS GET 失败 (${resp.status})`), { code: 'OSS_DOWNLOAD_FAILED', status: resp.status });
-  if (!resp.body) throw Object.assign(new Error('OSS GET 响应无 body'), { code: 'OSS_DOWNLOAD_EMPTY', status: resp.status });
-  const partPath = `${destPath}.${randomUUID()}.part`;
-  const hasher = createHash('sha256');
-  let size = 0;
-  const counter = new Transform({
-    transform(chunk: Buffer, _enc, cb) {
-      size += chunk.length;
-      if (expected && size > expected.size) {
-        cb(new AttachmentIntegrityError('size', '附件下载超出声明大小。'));
-        return;
-      }
-      hasher.update(chunk);
-      onProgress?.(size);
-      cb(null, chunk);
-    },
-  });
-  try {
-    await pipeline(
-      Readable.fromWeb(resp.body as Parameters<typeof Readable.fromWeb>[0]),
-      counter,
-      createWriteStream(partPath, { flags: 'wx' }),
-    );
-    const sha256 = hasher.digest('hex');
-    if (expected && size !== expected.size) {
-      throw new AttachmentIntegrityError(
-        'size',
-        `附件下载不完整:预期 ${expected.size} 字节,实际 ${size} 字节,请重新上传。`,
-      );
-    }
-    if (expected && sha256 !== expected.sha256) {
-      throw new AttachmentIntegrityError(
-        'sha256',
-        '附件完整性校验失败:下载内容与发送端不一致,请重新上传。',
-      );
-    }
-    await rename(partPath, destPath);
-  } catch (error) {
-    await rm(partPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
+export const { downloadToFile } = createMediaDownload({
+  fetch: (url, init) => net.fetch(url, init),
+  presignGet,
+  openThroughAgentNet: (...args) => {
+    requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
+    return openThroughAgentNet(...args);
+  },
+});
 
 /** 删除中转对象(relay 校验 ownership 后删 OSS;对象不存在幂等)。失败仅 warn 不抛——
  *  清理是 best-effort,失败让 OSS 生命周期规则兜底,不应阻断主流程。 */
