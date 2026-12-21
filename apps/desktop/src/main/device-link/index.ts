@@ -535,7 +535,12 @@ let appliedSettingsSnapshot: {
 let appliedKeepAwake: boolean | null = null;
 /** 退出路径的持有权 DELETE 完成信号:sync 阶段发起,async 阶段 disposer await(见 onQuit 注释) */
 let pendingQuitOwnershipRelease: Promise<void> | null = null;
-const openLinkInFlight = new Map<string, Promise<LinkAcceptPayload>>();
+type OpenLinkWaiter = { guard?: () => void };
+type OpenLinkInFlightEntry = {
+  promise: Promise<LinkAcceptPayload>;
+  waiters: Set<OpenLinkWaiter>;
+};
+const openLinkInFlight = new Map<string, OpenLinkInFlightEntry>();
 /** 对端已对本机撤权：自动 recover/probe 不得再 openLink；用户显式重试可清掉。 */
 const revokedByRemote = new Set<string>();
 const presenceAvailableByDevice = new Map<string, boolean>();
@@ -1177,6 +1182,8 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       if (reason === 'revoked') {
         // 撤权后在途请求会陆续超时——那不是「设备无响应」,是访问被收回。清熔断并
         // 作废在途结果(翻代),避免 unresponsive 状态与撤权状态并存(对齐 mobile 语义)。
+        openLinkInFlight.delete(env.src);
+        openLinkCloseEpochs.set(env.src, getRemoteLinkCloseEpoch(env.src) + 1);
         revokedByRemote.add(env.src);
         linkedShareUpgrade?.cancelPeer(env.src);
         pluginSyncAccess.invalidate(env.src);
@@ -1923,30 +1930,64 @@ export function getRemoteLinkCloseEpoch(deviceId: string): number {
  */
 export async function openRemoteLink(
   deviceId: string,
-  opts?: { observed?: boolean },
+  opts?: { observed?: boolean; preSend?: () => void },
 ): Promise<LinkAcceptPayload> {
   assertNotStandby();
   assertRemoteControlTargetEnabled(deviceId);
-  if (!client) throw new Error('[DEVICE_LINK_NOT_CONNECTED] device-link client not initialized');
-  // 自动 recover/probe 由 recoverLink + isProbeEligible 挡。presence / subscribe
-  // 可以在对端重新授权后走这里接回；终态只在成功建链后清除,失败重试不得提前解闩。
+  opts?.preSend?.();
+  if (!client) {
+    throw new Error('[DEVICE_LINK_NOT_CONNECTED] device-link client not initialized');
+  }
+  // 共用一次握手，任一有效请求可允许建链。每个调用方收到结果前仍须通过自己的授权检查。
+  const joinEntry = async (entry: OpenLinkInFlightEntry): Promise<LinkAcceptPayload> => {
+    const waiter: OpenLinkWaiter = { guard: opts?.preSend };
+    entry.waiters.add(waiter);
+    try {
+      const accepted = await entry.promise;
+      opts?.preSend?.();
+      return accepted;
+    } finally {
+      entry.waiters.delete(waiter);
+    }
+  };
   const existing = openLinkInFlight.get(deviceId);
-  if (existing) return existing;
+  if (existing) return joinEntry(existing);
 
-  // 取消代次:closeRemoteLink 无法 abort 已在等待上线的 promise,只能翻代;
-  // 等待结束后复验代次,把「用户刚关闭的链路被迟到的建链重新建立」挡在发送前
-  // (review P2:close-during-reconnect)。
   const closeEpoch = openLinkCloseEpochs.get(deviceId) ?? 0;
-  const doOpen = async (): Promise<LinkAcceptPayload> => {
-    await ensureOnlineForRequest();
-    // fail-closed 边界不得跨 await 失效:1.5s 等待期间用户可能已在设置里关闭
-    // 对该设备的控制(复验授权),或显式 CLOSE_LINK(复验取消代次)(review P1/P2)。
-    assertRemoteControlTargetEnabled(deviceId);
+  const owner = activeOwnerScopeKey();
+  const openingClient = client;
+  const observed = opts?.observed !== false;
+  const initialWaiter: OpenLinkWaiter = { guard: opts?.preSend };
+  const waiters = new Set<OpenLinkWaiter>([initialWaiter]);
+  const assertCurrent = (): void => {
+    if (activeOwnerScopeKey() !== owner || isAppSessionBoundaryPending()
+      || openingClient !== client) {
+      throw new DeviceLinkError('NOT_CONNECTED', 'remote link target changed');
+    }
     if ((openLinkCloseEpochs.get(deviceId) ?? 0) !== closeEpoch) {
       throw new DeviceLinkError('LINK_NOT_OPEN', 'link closed while waiting to reconnect');
     }
-    if (!client) throw new Error('[DEVICE_LINK_NOT_CONNECTED] device-link client not initialized');
-    const accepted = await client.openLink(deviceId, {
+  };
+  const assertHandshakeAllowed = (): void => {
+    assertNotStandby();
+    assertRemoteControlTargetEnabled(deviceId);
+    assertCurrent();
+    let lastError: unknown;
+    for (const candidate of waiters) {
+      if (!candidate.guard) return;
+      try {
+        candidate.guard();
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? new DeviceLinkError('LINK_NOT_OPEN', 'caller no longer authorized');
+  };
+  const doOpen = async (): Promise<LinkAcceptPayload> => {
+    await ensureOnlineForRequest();
+    assertHandshakeAllowed();
+    const accepted = await openingClient.openLink(deviceId, {
       controllerName: deviceName(),
       protocolVersion: 1,
       appVersion: app.getVersion(),
@@ -1955,27 +1996,34 @@ export async function openRemoteLink(
         CONTROLLER_CAPABILITIES,
         snapshotSubscriptions(deviceId).length > 0,
       ),
-    });
+    }, undefined, { preSend: assertHandshakeAllowed });
+    assertCurrent();
     revokedByRemote.delete(deviceId);
     return accepted;
   };
   // 结算所有权由 tracker.guardInvoke 统一声明(第一个 settle 的 guard 打标,
   // 后续 guard 见标不定论):observed 发起、unobserved 发起被多个业务加入者
   // 复用等全部形态都收敛到同一判据,这里不再自行打标。
-  const observed = opts?.observed !== false;
   const request =
     observed && responsivenessTracker
       ? responsivenessTracker.guardInvoke(deviceId, OPEN_LINK_OBSERVATION_CHANNEL, doOpen)
       : doOpen();
-  openLinkInFlight.set(deviceId, request);
+  const entry: OpenLinkInFlightEntry = { promise: request, waiters };
+  openLinkInFlight.set(deviceId, entry);
   const cleanup = (): void => {
-    if (openLinkInFlight.get(deviceId) === request) openLinkInFlight.delete(deviceId);
+    if (openLinkInFlight.get(deviceId) === entry) openLinkInFlight.delete(deviceId);
   };
   void request.then(cleanup, cleanup);
-  return request;
+  try {
+    const accepted = await request;
+    opts?.preSend?.();
+    return accepted;
+  } finally {
+    waiters.delete(initialWaiter);
+  }
 }
 
-/** 控制端:解除控制链路 */
+/** 控制端解除控制链路。 */
 export function closeRemoteLink(deviceId: string): void {
   linkedShareUpgrade?.cancelPeer(deviceId);
   stopFilePeers(deviceId);
@@ -1990,6 +2038,7 @@ export function closeRemoteLink(deviceId: string): void {
   //   6. OAuth 授权事务与本机回调监听(翻代后在后续操作前自败);
   //   7. MCP App View 的跨调用轮询与清理(绑定打开时的代次，翻代后自败);
   //   8. 独立文件连接及其排队/协商请求(stopFilePeers 翻代，迟到结果只清理)。
+  //   9. 供应商分享的会话升级等待。
   // 新增任何 per-device 重试/恢复机制时必须同步登记到本清单。
   transportTimeoutReopen.cancel(deviceId);
   cancelSubscriptionReplay(deviceId);
@@ -2100,7 +2149,7 @@ export async function remoteInvoke(
     const invokeClient = client;
     await ensureInvokeLinkReady(
       () => invokeClient.needsLinkRecovery(deviceId),
-      () => openRemoteLink(deviceId, { observed: false }),
+      () => openRemoteLink(deviceId, { observed: false, preSend }),
       preSend,
     );
     return invokeClient.invoke(deviceId, { channel, args }, resolveRemoteInvokeTimeoutMs(channel, args, 'desktop'), { ...options, preSend });
@@ -2113,7 +2162,7 @@ export async function remoteInvoke(
       // invoke 启动后发生的 CLOSE_LINK 无感知,必须由持有旧代次的这里拒绝。
       () => {
         assertLinkNotClosedSinceStart();
-        return openRemoteLink(deviceId, { observed: false });
+        return openRemoteLink(deviceId, { observed: false, preSend });
       },
       () => assertRemoteControlTargetEnabled(deviceId),
       () => closeRemoteLink(deviceId),
@@ -2172,7 +2221,10 @@ export function providerShareHostInvoke(target: string, channel: string, args: u
 async function backgroundInvokeDevice(deviceId: string, channel: string, args: unknown[], options?: { preSend?: () => void }): Promise<InvokeResultPayload> {
   options?.preSend?.();
   if (!client?.isLinkReady(deviceId) || canUpgradeLinkedShareBackgroundLink(deviceId)) {
-    assertBackgroundLinkAccepted(await openRemoteLink(deviceId), {
+    const accepted = options?.preSend
+      ? await openRemoteLink(deviceId, { preSend: options.preSend })
+      : await openRemoteLink(deviceId);
+    assertBackgroundLinkAccepted(accepted, {
       hasOutboundSubscriptions: () => snapshotSubscriptions(deviceId).length > 0,
       closeLink: () => closeRemoteLink(deviceId),
     });
