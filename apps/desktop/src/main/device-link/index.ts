@@ -28,8 +28,10 @@ import {
   agentNetPeerConnectedAt, connectAgentNetSessionPeer, useAgentNetSessions, setAgentNetPendingScopedSocket,
 } from './agentNetRuntime.js';
 import {
-  isLinkedProviderShareConnecting, setLinkedShareControlTransport, waitLinkedProviderShareSocket,
+  isLinkedProviderShareConnecting, linkedProviderShareSessionSocket, onLinkedProviderShareSocketState,
+  setLinkedShareControlTransport, waitLinkedProviderShareSocket,
 } from './agentNetLinkedShares.js';
+import { createLinkedShareUpgradeController, type LinkedShareUpgradeController } from './linkedShareUpgrade.js';
 import { desktopInvokeTransferMetrics } from './invokeTransferMetrics';
 import { watchNetworkChanges } from './networkChanges';
 import path from 'node:path';
@@ -395,6 +397,10 @@ function refreshControllerDisplayNamesFromDirectory(generation: number): Promise
 }
 
 let client: PeerLinks | null = null;
+let linkedShareUpgrade: LinkedShareUpgradeController | null = null;
+let offLinkedShareSocketState: (() => void) | null = null;
+const canUpgradeLinkedShareBackgroundLink = (peer: string): boolean =>
+  linkedShareUpgrade?.canUpgradeOnBackgroundInvoke(peer) ?? false;
 let stopNetworkSharing: (() => void) | null = null;
 // Local IPC metadata, never accepted from a push payload or sent over the wire.
 const sharedHostStreams = new Map<string, { streamId: string; epoch: number }>();
@@ -787,6 +793,14 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     onRelayStall: agentNetRelayStalled,
     onDirectStall: agentNetDirectStalled,
     connectedAt: agentNetPeerConnectedAt,
+    onSessionClosed: (deviceId) => {
+      if (!ownsNetwork()) return;
+      linkedShareUpgrade?.noteSocketClosed(deviceId);
+      if (parseProviderSharePeer(deviceId)?.role === 'host'
+        && linkedProviderShareSessionSocket(deviceId) != null && !sessionLinks.ownsOutbound(deviceId)) {
+        linkedShareUpgrade?.noteSocketReady(deviceId);
+      }
+    },
     reopenLink: (deviceId) => {
       if (!ownsNetwork() || isAppSessionBoundaryPending() || revokedByRemote.has(deviceId)
         || !hasOutboundControlIntent(deviceId) || readDeviceLinkSettings().disabledControlDeviceIds.includes(deviceId)) return;
@@ -794,16 +808,71 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     },
     log,
   });
-  useAgentNetSessions({ laneFor: agentNetSessionLane, handlers: (deviceId) => sessionLinks.handlers(deviceId) });
+  useAgentNetSessions({ laneFor: agentNetSessionLane, handlers: (deviceId) => {
+    const handlers = sessionLinks.handlers(deviceId);
+    queueMicrotask(() => {
+      if (ownsNetwork() && agentNetSession(deviceId)
+        && parseProviderSharePeer(deviceId)?.role === 'host' && !sessionLinks.ownsOutbound(deviceId)) {
+        linkedShareUpgrade?.noteSocketReady(deviceId);
+      }
+    });
+    return handlers;
+  } });
   setLinkedShareControlTransport(peer => parseProviderSharePeer(peer)?.role === 'host'
     ? outboundOnSession(routedClient, sessionLinks, peer) : sessionLinks.ownsInbound(peer));
   setAgentNetPendingScopedSocket({
     isConnecting: isLinkedProviderShareConnecting,
     wait: waitLinkedProviderShareSocket,
   });
+  linkedShareUpgrade?.dispose();
+  linkedShareUpgrade = createLinkedShareUpgradeController({
+    isEligiblePeer: (peer) => ownsNetwork()
+      && !isAppSessionBoundaryPending()
+      && parseProviderSharePeer(peer)?.role === 'host'
+      && !revokedByRemote.has(peer)
+      && !readDeviceLinkSettings().disabledControlDeviceIds.includes(peer)
+      && linkedProviderShareSessionSocket(peer) != null,
+    isOnSession: (peer) => sessionLinks.ownsOutbound(peer),
+    isSessionAvailable: (peer) => sessionLinks.available(peer),
+    hasOldDeviceLink: (peer) => routedClient.isLinkReady(peer) || routedClient.needsLinkRecovery(peer),
+    isOldDeviceLinkDrained: (peer) => routedClient.getReliableSendQueueDepth(peer) === 0 && !routedClient.hasPendingRequestsTo(peer),
+    getCloseEpoch: (peer) => openLinkCloseEpochs.get(peer) ?? 0,
+    prepareSession: (peer) => sessionLinks.prepareSession(peer),
+    openLink: (peer) => openRemoteLink(peer, { observed: false }).then(() => undefined),
+    log,
+  });
+  offLinkedShareSocketState?.();
+  offLinkedShareSocketState = onLinkedProviderShareSocketState((event) => {
+    const matchingPeers = new Set<string>([event.hostPeer]);
+    for (const snap of routedClient.getPeerLinkSnapshots()) {
+      const parsed = parseProviderSharePeer(snap.deviceId);
+      if (parsed?.role === 'host' && parsed.shareId === event.shareId) matchingPeers.add(snap.deviceId);
+    }
+    for (const peer of matchingPeers) {
+      if (event.kind === 'ready') linkedShareUpgrade?.noteSocketReady(peer);
+      else linkedShareUpgrade?.noteSocketClosed(peer);
+    }
+  });
+  routedClient.onPeerSendProgress((peer) => {
+    linkedShareUpgrade?.notePeerDrained(peer);
+  });
+  routedClient.onPeerStreamAccepted((peer) => {
+    if (parseProviderSharePeer(peer)?.role === 'host' && !sessionLinks.ownsOutbound(peer)
+      && linkedProviderShareSessionSocket(peer) != null) {
+      linkedShareUpgrade?.noteSocketReady(peer);
+    }
+  });
+  routedClient.onPresenceChanged((snap) => {
+    if (snap.online && parseProviderSharePeer(snap.deviceId)?.role === 'host'
+      && !sessionLinks.ownsOutbound(snap.deviceId)
+      && linkedProviderShareSessionSocket(snap.deviceId) != null) {
+      linkedShareUpgrade?.noteSocketReady(snap.deviceId);
+    }
+  });
   const primaryFacade = routeSessionPeers(routedClient, sessionLinks, log, {
     onSessionHandoff: peer => {
       if (!ownsNetwork() || isAppSessionBoundaryPending() || revokedByRemote.has(peer)) return;
+      linkedShareUpgrade?.noteUpgraded(peer);
       if (parseProviderSharePeer(peer) && snapshotSubscriptions(peer).length > 0) {
         replayActiveSubscriptions('agent-net-handoff', peer);
       }
@@ -1109,6 +1178,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
         // 撤权后在途请求会陆续超时——那不是「设备无响应」,是访问被收回。清熔断并
         // 作废在途结果(翻代),避免 unresponsive 状态与撤权状态并存(对齐 mobile 语义)。
         revokedByRemote.add(env.src);
+        linkedShareUpgrade?.cancelPeer(env.src);
         pluginSyncAccess.invalidate(env.src);
         responsivenessTracker?.clearDevice(env.src);
         broadcast(DEVICE_LINK_PUSH.ACCESS_REVOKED, { deviceId: env.src });
@@ -1349,6 +1419,12 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     // 优雅告知在控的控制端本机即将下线。teardownActiveLink 幂等:持有者路径
     // 已由上面 stop() 的 onDemote 执行过一次,linkTornDown 标记拦截重复清理。
     teardownActiveLink();
+    linkedShareUpgrade?.dispose();
+    linkedShareUpgrade = null;
+    offLinkedShareSocketState?.();
+    offLinkedShareSocketState = null;
+    setAgentNetPendingScopedSocket(null);
+    setLinkedShareControlTransport(null);
     setControllersChangedListener(null);
     setOrdinaryPeerLinkAcceptedListener(null);
     setRemoteInvokeBusyChangedListener(null);
@@ -1493,6 +1569,7 @@ function teardownActiveLink(): void {
   stopNetworkWatch = null;
   if (!client || linkTornDown) return;
   linkTornDown = true;
+  linkedShareUpgrade?.reset();
   controllerDisplayNameRefreshGeneration += 1;
   mobileNotifyGeneration += 1;
   if (relayAuthRecoveryRetryTimer !== null) {
@@ -1900,6 +1977,7 @@ export async function openRemoteLink(
 
 /** 控制端:解除控制链路 */
 export function closeRemoteLink(deviceId: string): void {
+  linkedShareUpgrade?.cancelPeer(deviceId);
   stopFilePeers(deviceId);
   invalidatePluginOauth(deviceId);
   // 取消义务清单(不变量 6):用户显式断开必须终止该设备**全部** per-device
@@ -2093,7 +2171,7 @@ export function providerShareHostInvoke(target: string, channel: string, args: u
 
 async function backgroundInvokeDevice(deviceId: string, channel: string, args: unknown[], options?: { preSend?: () => void }): Promise<InvokeResultPayload> {
   options?.preSend?.();
-  if (!client?.isLinkReady(deviceId)) {
+  if (!client?.isLinkReady(deviceId) || canUpgradeLinkedShareBackgroundLink(deviceId)) {
     assertBackgroundLinkAccepted(await openRemoteLink(deviceId), {
       hasOutboundSubscriptions: () => snapshotSubscriptions(deviceId).length > 0,
       closeLink: () => closeRemoteLink(deviceId),
