@@ -82,7 +82,7 @@ XDT_ISOLATED=1 pnpm --filter desktop exec vitest run --maxWorkers=2 --minWorkers
 | 飞书 | 绑定用户、群和话题、文件、群历史及消息归属校验 |
 | Telegram | 绑定用户、已知群和话题、文件、消息回执与编辑、群消息缓存 |
 | 微信 | 仅最近联系人私聊，支持文本和文件，连接切换后停止旧请求 |
-| Discord | 已接入[个人出站](../upstream-parity/2026-12-20-v192/discord-outbound.md)，覆盖绑定用户、已授权话题文本与 PDF、换号换绑和授权撤销。频道授权设置、群入站编排和真实收件待验 |
+| Discord | 已接入[个人出站](../../upstream-parity/2026-12-20-v192/discord-outbound.md)，覆盖绑定用户、已授权话题文本与 PDF、换号换绑和授权撤销。频道授权设置、群入站编排和真实收件待验 |
 
 验证通过桌面定向类型检查、IM SDK 编译与改动文件 ESLint。Telegram 和飞书 SDK 共 449 项，桌面 MCP、微信、Telegram、审批与收件箱等共 837 项。前五个平台通过内存 MCP 传输和模拟平台核验目标发现、幂等、换绑或断开拒发，另测飞书跨群回复拦截。第五批加入 Discord SDK 272 项、桌面 50 项合成验证。没有向真实 IM 发消息，平台端收件、文件权限与真实账号联调仍待验收。
 
