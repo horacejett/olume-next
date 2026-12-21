@@ -82,9 +82,9 @@ XDT_ISOLATED=1 pnpm --filter desktop exec vitest run --maxWorkers=2 --minWorkers
 | 飞书 | 绑定用户、群和话题、文件、群历史及消息归属校验 |
 | Telegram | 绑定用户、已知群和话题、文件、消息回执与编辑、群消息缓存 |
 | 微信 | 仅最近联系人私聊，支持文本和文件，连接切换后停止旧请求 |
-| Discord | 未接入。需成组迁移 SDK 的 `captureTools`、`createDiscordOperations`、投递绑定代次、目标范围和授权快照，不能只用连接状态放行 |
+| Discord | 已接入[个人出站](../upstream-parity/2026-12-20-v192/discord-outbound.md)，覆盖绑定用户、已授权话题文本与 PDF、换号换绑和授权撤销。频道授权设置、群入站编排和真实收件待验 |
 
-验证通过桌面定向类型检查、IM SDK 编译与改动文件 ESLint。Telegram 和飞书 SDK 共 449 项，桌面 MCP、微信、Telegram、审批与收件箱等共 837 项。五个平台通过内存 MCP 传输和模拟平台核验目标发现、幂等、换绑或断开拒发，另测飞书跨群回复拦截。没有向真实 IM 发消息，平台端收件、文件权限与真实账号联调仍待验收。
+验证通过桌面定向类型检查、IM SDK 编译与改动文件 ESLint。Telegram 和飞书 SDK 共 449 项，桌面 MCP、微信、Telegram、审批与收件箱等共 837 项。前五个平台通过内存 MCP 传输和模拟平台核验目标发现、幂等、换绑或断开拒发，另测飞书跨群回复拦截。第五批加入 Discord SDK 272 项、桌面 50 项合成验证。没有向真实 IM 发消息，平台端收件、文件权限与真实账号联调仍待验收。
 
 ## 复验步骤
 
@@ -116,5 +116,5 @@ OLUME_CLOUD_SOURCE="$HOME/Documents/OLume-cloud" pnpm exec vitest run \
 
 1. 业务入口还未开放。云仓 `services/bot-worker.ts` 仅当 `port === 0 && peerInbox === true` 才能开启。正式 Worker、账户授权桥、备份恢复和发布回退需由云端维护者验收。个人联系人已联验，组织同事检索会返回 `ORGANIZATION_REQUIRED`。国际配置中的 `chatApiBaseUrl` 为空，不能把这个区域计入通过范围。
 2. 桌面基线没有 `apps/host`。正式启动尚未提供 `RegisterMakerIpcOptions.peerInbox`。宿主需提供 `defaultRoute`、`createId`、`taskTitle`、`createTask`、`discardTask`，并在云能力、访客审批和个人发信工具均就绪时由 `authorizedAccountScope()` 返回本次登录的所有者范围，否则返回 null。`subscribe()` 需接入授权变化、重连及收件箱变更事件。任一端口缺失都不启用。已有适配器只创建一个 holder，禁止重复创建。
-3. 目前仅接入桌面现有 `turnPermissionPolicy`。上游 `telegramQuestionReply` 的临时权限切换、共享渠道任务索引隔离、跨渠道访客上下文和完整 IM 出站服务尚未并入。本轮没有更改全局审批设置。桌面个人发信已注册，正式授权前仍需逐引擎确认审批和调用上下文，尤其要核对共享桥的工具列表在授权切换后的刷新。官方出站桥和协议已接入桌面。个人出站已接入五个平台，Discord 仍缺少新版授权实现，具体范围见上文。官方企微未提供可用的主动发送绑定。
+3. 目前仅接入桌面现有 `turnPermissionPolicy`。上游 `telegramQuestionReply` 的临时权限切换、共享渠道任务索引隔离、跨渠道访客上下文和完整 IM 出站服务尚未并入。本轮没有更改全局审批设置。桌面个人发信已注册，正式授权前仍需逐引擎确认审批和调用上下文，尤其要核对共享桥的工具列表在授权切换后的刷新。官方出站桥和协议已接入桌面。个人出站已有六个平台的适配代码。Discord 频道授权设置与群入站链仍待完成，具体范围见上文。官方企微未提供可用的主动发送绑定。
 4. 补齐真实 WebSocket 事件与离线补扫后，以两台隔离桌面验证手动领取、访客审批、取消、重启、撤权、发信回复、联系人新建与任务返回。核对跨进程恢复不会重复执行旧领取，验证前保持正式入口关闭。

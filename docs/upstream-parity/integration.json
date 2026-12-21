@@ -284,6 +284,76 @@
           "async function listPersonalWechat("
         ]
       ]
+    },
+    {
+      "name": "跨列表拖拽和依赖补丁",
+      "id": "fe129579253468b0ddfd1d0303b26042b42cc0f9",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/sidebar/SortableList.tsx",
+          "if (!Sortable.active || Sortable.active === instance) {"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/DraggableCardColumns.tsx",
+          "if (!active || instances.includes(active)) {"
+        ]
+      ]
+    },
+    {
+      "name": "Discord 出站授权与连接生命周期",
+      "id": "0e434b8acb5be517eac87549046946b9fb2f8748",
+      "entries": [
+        [
+          "packages/lizi-im/src/discord/index.ts",
+          "return createDiscordOperations({"
+        ],
+        [
+          "packages/lizi-im/src/discord/operations.ts",
+          "export function createDiscordOperations(deps: {"
+        ]
+      ]
+    },
+    {
+      "name": "个人 Discord 投递接线",
+      "id": "fc4041be1cb94c77acfbb70278eef929851fd71b",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundPersonal.desktop.ts",
+          "async function listPersonalDiscord("
+        ],
+        [
+          "apps/desktop/src/main/im/host.ts",
+          "channelAccess: discordChannelAccessStore,"
+        ]
+      ]
+    },
+    {
+      "name": "模型组派发前候选切换",
+      "id": "644283c357d93c7a36e9a285ce1faa03bfb9df49",
+      "entries": [
+        [
+          "apps/desktop/src/main/model-groups/localSession.ts",
+          "excludedCandidateKeys.add(key);"
+        ]
+      ]
+    },
+    {
+      "name": "首选屏幕与实际构建的源码标识",
+      "id": "455d21800123fa0f3e8134741ea8b743df5e447a",
+      "entries": [
+        [
+          "apps/desktop/src/main/remote-desktop/index.ts",
+          "? desktopDisplayList(screen.getAllDisplays(), screen.getPrimaryDisplay?.()?.id)"
+        ],
+        [
+          "apps/desktop/cindy-runtime-source.ts",
+          "renderChunk: development ? renderSource : undefined,"
+        ],
+        [
+          "apps/desktop/vite.db-slimming-worker.config.ts",
+          "'node:sqlite',"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -354,7 +424,7 @@
         "packages/cindy-tools"
       ],
       "state": "open",
-      "note": "桌面收件箱正式宿主、个人 Discord 的权限与投递、官方通道自有云服务和跨平台回执仍需端到端联验。"
+      "note": "桌面收件箱正式宿主、个人 Discord 频道授权设置和群入站、官方通道自有云服务、跨平台回执与真实收件仍需联验。"
     },
     {
       "scope": [
@@ -442,5 +512,15 @@
       "state": "intentional",
       "note": "保留许可与来源。产品文档和站点维护 OLUME 自有品牌与链接。"
     }
-  ]
+  ],
+  "delta": "delta-184-192.tsv.gz",
+  "dependencyPatches": {
+    "@discordjs/ws@1.2.3": "f731540319fbe939d0246a95c0fee75540b9a87476f8941c7d7db42470dbbb44",
+    "@earendil-works/pi-ai@0.85.1": "63d1fd030fcce30cb4c41c935e2e720a94781429b5d20c35a8b8ad7c07c9697b",
+    "@electron-forge/plugin-vite@7.11.2": "8fd7806d6b46af008dde762e211e01526d8a06a0987948f40f3a1bcfd60487a2",
+    "@terrazzo/parser@2.7.1": "c79c6d6f1161668e6081ada2140d622114beeede90e0d53883a0661c0e10138e",
+    "sortablejs@1.15.7": "3c56a2cc934c04139bf37fe5f9294852e1757ebf56b292e8304229b03c001d0c",
+    "harmonyos-sans-sc-webfont-splitted": "272e3ded46880ee2f9eaff39327b8465de6df4072271de03caf73950e6e57822",
+    "rollup@4.62.2": "7ef53ca5a7e44d41cdbc0e10ea0475c928bddf13ad769cf15628579d0c4bfc98"
+  }
 }

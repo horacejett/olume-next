@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { artifactSource, checkCoverage, checkSource, verifyFrozenTree } from '../check-upstream-integration.mjs';
+import { artifactSource, checkCoverage, checkDelta, checkSource, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
 
 const upstream = '1'.repeat(40);
 const tag = 'v0.1.192';
@@ -115,4 +115,47 @@ test('单分支检出也会标出远端另有新提交的专项', t => {
   const unknown = 'f'.repeat(40);
   const remote = unknown + '\trefs/heads/codex/v192-new';
   assert.match(checkSource(cwd, plan, 'HEAD', remote).pending[0], /v192-new.*需获取远端提交/);
+});
+
+test('已验证的库连同测试和删除项按候选 Git 树复核，缺行或回退会失败', t => {
+  const { cwd, base, approved, git } = fixture(t);
+  const plan = { tag, groups: [{ scope: ['(root)'], state: 'verified' }] };
+  const table = '模块\t路径数\n(root)\t2\n合计\t2';
+  const old = git('ls-tree', base, 'entry.js').split('\t')[0];
+  const next = git('ls-tree', approved, 'entry.js').split('\t')[0];
+  const one = '模块\t分类\t路径\t上游184\t上游192\n(root)\t源码\tentry.js\t' + old + '\t' + next;
+  const all = one + '\n(root)\t已删\told.test.js\t' + old + '\t-';
+  assert.equal(checkDelta(cwd, approved, plan, table, all).total, 2);
+  assert.throws(() => checkDelta(cwd, base, plan, table, all), /上游不一致/);
+  assert.throws(() => checkDelta(cwd, approved, plan, table, one), /遗漏/);
+  assert.throws(() => checkDelta(cwd, approved, plan, table, all.replace('old.test.js', 'entry.js')), /无效/);
+  plan.groups[0].state = 'open';
+  assert.deepEqual(checkDelta(cwd, base, plan, table, all).unchanged, ['entry.js']);
+});
+
+test('补丁必须落实到依赖配置、锁和已安装代码，检查不会改写依赖', t => {
+  const { cwd, git } = fixture(t);
+  const key = '@sample/lib@1.2.3';
+  const path = 'dependency-patches/lib.patch';
+  const text = 'diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1,3 +1,3 @@\n a\n-old\n+new\n b\n';
+  const hash = createHash('sha256').update(text).digest('hex');
+  const patches = { [key]: hash };
+  mkdirSync(join(cwd, 'dependency-patches'));
+  writeFileSync(join(cwd, path), text);
+  const file = join(cwd, 'node_modules/@sample/lib/lib.js');
+  mkdirSync(join(cwd, 'node_modules/@sample/lib'), { recursive: true });
+  writeFileSync(file, 'a\nnew\nb\n');
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ pnpm: { patchedDependencies: { [key]: path } } }));
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), '    hash: ' + hash + '\n    path: ' + path + '\nlib(patch_hash=' + hash + ')\n');
+  git('add', 'dependency-patches', 'package.json', 'pnpm-lock.yaml');
+  git('commit', '-m', 'patched');
+  assert.equal(verifyDependencyPatches(cwd, 'HEAD', patches, true), 1);
+  assert.equal(readFileSync(file, 'utf8'), 'a\nnew\nb\n');
+  writeFileSync(file, 'a\nold\nb\n');
+  assert.throws(() => verifyDependencyPatches(cwd, 'HEAD', patches, true), /已安装/);
+  writeFileSync(join(cwd, 'pnpm-lock.yaml'), 'unlinked');
+  git('commit', '-am', 'lock reverted');
+  assert.throws(() => verifyDependencyPatches(cwd, 'HEAD', patches), /锁文件/);
+  assert.throws(() => verifyDependencyPatches(cwd, 'HEAD', { [key]: '0'.repeat(64) }), /补丁内容/);
+  assert.throws(() => verifyDependencyPatches(cwd, 'HEAD', { 'other': hash }), /缺少依赖/);
 });

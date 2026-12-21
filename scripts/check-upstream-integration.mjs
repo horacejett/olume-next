@@ -1,6 +1,7 @@
 // 对照当前交付清单检查指定 Git 树，不能从待查旧包中读取它自己的旧清单。
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { execFileSync } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -121,6 +122,59 @@ export function checkCoverage(plan, table, refs) {
   return remaining;
 }
 
+// 全量补丁按锁文件的摘要登记。安装阶段的检查只反向匹配上下文，不改动 node_modules。
+export function verifyDependencyPatches(cwd, commit, patches, installed = false) {
+  const entries = Object.entries(patches);
+  ensure(entries.length, '缺少依赖补丁记录');
+  const files = JSON.parse(git(cwd, 'show', commit + ':package.json')).pnpm?.patchedDependencies;
+  const lock = git(cwd, 'show', commit + ':pnpm-lock.yaml');
+  for (const [key, hash] of entries) {
+    const path = files?.[key];
+    ensure(/^dependency-patches\/[\w.@-]+\.patch$/.test(path) && /^[a-f0-9]{64}$/.test(hash), '缺少依赖补丁 ' + key);
+    const data = execFileSync('git', ['--no-replace-objects', 'show', commit + ':' + path],
+      { cwd, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, maxBuffer: 8 * 1024 * 1024 });
+    ensure(createHash('sha256').update(data).digest('hex') === hash, '补丁内容变化 ' + key);
+    ensure(lock.includes('hash: ' + hash + '\n    path: ' + path + '\n') && lock.includes('patch_hash=' + hash + ')'),
+      '锁文件没有绑定补丁 ' + key);
+    if (!installed) continue;
+    const name = key.replace(/@\d[^/]*$/, '');
+    try {
+      git(cwd, 'apply', '--check', '--reverse', '--ignore-space-change', '--directory=node_modules/' + name, path);
+    } catch {
+      throw new Error('已安装依赖与补丁不匹配，请按冻结锁文件安装后复核 ' + key);
+    }
+  }
+  return entries.length;
+}
+
+// 对照归档的 Git 文件模式和对象号。精确复用的库不能只凭旧报告保持已验证状态。
+export function checkDelta(cwd, commit, plan, table, delta) {
+  const counts = new Map(table.trim().split('\n').slice(1, -1).map(row => {
+    const [scope, n] = row.split('\t');
+    return [scope, Number(n)];
+  }));
+  const exact = new Set(plan.groups.filter(g => g.state === 'verified').flatMap(g => g.scope));
+  const files = new Map(git(cwd, 'ls-tree', '-r', '-z', commit).split('\0').filter(Boolean).map(row => {
+    const i = row.indexOf('\t');
+    return [row.slice(i + 1), row.slice(0, i)];
+  }));
+  const [header, ...rows] = delta.trimEnd().split('\n');
+  ensure(header.split('\t')[4] === '上游' + plan.tag.split('.').at(-1), '增量报告版本不一致');
+  const seen = new Set();
+  const unchanged = [];
+  for (const row of rows) {
+    const [scope, , path, before, after] = row.split('\t');
+    ensure(counts.get(scope) > 0 && path && before && after && before !== after && !seen.has(path), '增量记录无效 ' + path);
+    seen.add(path);
+    counts.set(scope, counts.get(scope) - 1);
+    const actual = files.get(path) ?? '-';
+    if (exact.has(scope)) ensure(actual === after, '已验证模块与上游不一致 ' + path);
+    if (actual === before && before !== '-') unchanged.push(path);
+  }
+  for (const [scope, n] of counts) ensure(n === 0, '增量报告遗漏 ' + scope);
+  return { total: seen.size, unchanged };
+}
+
 export async function checkLatest(plan) {
   const project = 'makecindy/cindy';
   const repo = 'https://github.com/' + project;
@@ -149,13 +203,14 @@ async function main() {
   const { values } = parseArgs({ options: {
     freeze: { type: 'string' }, 'delivery-dmg': { type: 'string' }, 'team-id': { type: 'string' },
     ref: { type: 'string' }, artifact: { type: 'string' }, online: { type: 'boolean' },
-    release: { type: 'boolean' }, 'require-parity': { type: 'boolean' },
+    release: { type: 'boolean' }, installed: { type: 'boolean' }, 'require-parity': { type: 'boolean' },
   } });
   const delivery = values['delivery-dmg'];
   ensure([values.artifact, values.ref, delivery].filter(Boolean).length <= 1, '产物提交只能从 build-info.json 读取');
   const plan = read(join(root, 'docs/upstream-parity/integration.json'));
   const report = name => readFileSync(join(root, 'docs/upstream-parity', plan.report, name), 'utf8');
-  const open = checkCoverage(plan, report('modules.tsv'), report('stable-refs.tsv'));
+  const table = report('modules.tsv');
+  const open = checkCoverage(plan, table, report('stable-refs.tsv'));
   let ref = values.ref;
   if (delivery) {
     const { verifyStandaloneDmg } = await import('../apps/desktop/scripts/ci/local-desktop-release.mjs');
@@ -173,9 +228,15 @@ async function main() {
   console.log(plan.tag, delivery ? 'DMG 签名、票据、包内提交验证通过' : values.artifact ? '产物摘要一致，构建提交' : '候选提交', commit);
   for (const item of pending) console.warn('待核对专项', item);
   for (const error of errors) console.error(error);
+  const delta = gunzipSync(readFileSync(join(root, 'docs/upstream-parity', plan.report, plan.delta))).toString('utf8');
+  const { total, unchanged } = checkDelta(root, commit, plan, table, delta);
+  console.log('复核上游增量路径', total, '其中与原基线仍逐字相同', unchanged.length);
+  if (values['require-parity']) for (const path of unchanged) console.log('复核旧版路径', path);
   console.log('尚未完成的模块组', open.length);
   if (values['require-parity']) for (const item of open) console.log(item);
   if (online) await checkLatest(plan);
+  const count = verifyDependencyPatches(root, commit, plan.dependencyPatches, values.installed);
+  console.log(values.installed ? '已检查锁定及安装的依赖补丁' : '已检查锁定的依赖补丁', count);
   if (errors.length || (pending.length && (delivery || values.release || values['require-parity'])) || (open.length && values['require-parity'])) {
     process.exitCode = 1;
     return;

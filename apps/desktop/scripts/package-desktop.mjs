@@ -496,7 +496,7 @@ async function main() {
   // 正式构建先核对合入的源码，结束后再从产物记录回查。无版本开发包保留原流程。
   const frozen = versionless ? null : execFileSync('git', ['rev-parse', 'HEAD'], { cwd: DESKTOP_ROOT, encoding: 'utf8' }).trim();
   const verifyUpstream = (...args) => execFileSync(process.execPath, [
-    path.resolve(DESKTOP_ROOT, '../../scripts/check-upstream-integration.mjs'), '--release', '--freeze', frozen, ...args,
+    path.resolve(DESKTOP_ROOT, '../../scripts/check-upstream-integration.mjs'), '--release', '--installed', '--freeze', frozen, ...args,
   ], { cwd: DESKTOP_ROOT, stdio: 'inherit' });
   if (!versionless) verifyUpstream('--online');
   const logUploadBuildEnv = desktopLogUploadBuildEnv({
