@@ -2126,6 +2126,7 @@ export function getMaker(): Maker {
               codexHome: effectiveCodexHome,
               modelId,
               contextWindow,
+              ...(guestProviderId ? { allowFallbackApplyPatch: false } : {}),
               ...(smartSubagentConfig
                 ? { baseCatalog: smartSubagentConfig.modelCatalog }
                 : {}),
