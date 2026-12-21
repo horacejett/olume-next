@@ -21,7 +21,8 @@ function harness(bot = true) {
   const deps = {
     isInterruptedTurnError, isBotCandidateUnavailable, canResumeAfterRuntimeFallback,
     isAcceptedTurnContinuationOnlyReason,
-    inputCoordinator: { isExecutionPaused: () => false, autoRetryLastError: resume },
+    modelGroupInputs: { recovery: vi.fn() },
+    inputCoordinator: { isExecutionPaused: () => false, autoRetryLastError: resume, isAutoResumeAttemptCurrent: () => current },
     interruptedTurnAutoResumeGuard: { onInterruptedTurn: guard, noteResumeSendFailed: vi.fn() },
     maybeApplySessionRuntimeFallback: fallback,
     autoResumeBookkeeping: {
@@ -39,7 +40,7 @@ function harness(bot = true) {
   }).outputText;
   const runtime = new Function(...Object.keys(deps), js)(...Object.values(deps));
   if (bot) runtime.botFallbackInputs.add(item.createOpts);
-  return { item, ...runtime.callbacks, resume, fallback, finalize, guard,
+  return { item, ...runtime.callbacks, group: deps.modelGroupInputs, resume, fallback, finalize, guard,
     run: () => scheduled!(), cancel: () => { current = false; } };
 }
 
@@ -66,7 +67,7 @@ describe('Bot candidate recovery', () => {
     expect(h.isResumableTurnErrorCandidate(signals, h.item)).toBe(true);
     expect(h.onResumableTurnError('s', signals, h.item)).not.toBeNull();
     await h.run();
-    expect(h.fallback).toHaveBeenCalledWith('s', 1, 1, true, expect.any(Function));
+    expect(h.fallback).toHaveBeenCalledWith('s', 1, 1, true, expect.any(Function), undefined);
     expect(h.resume).toHaveBeenCalledOnce();
   });
 
@@ -85,7 +86,7 @@ describe('Bot candidate recovery', () => {
     expect(h.isResumableTurnErrorCandidate(signals, h.item)).toBe(true);
     expect(h.onResumableTurnError('s', signals, h.item)).not.toBeNull();
     await h.run();
-    expect(h.fallback).toHaveBeenCalledWith('s', 1, 1, true, expect.any(Function));
+    expect(h.fallback).toHaveBeenCalledWith('s', 1, 1, true, expect.any(Function), undefined);
     expect(h.resume).toHaveBeenCalledTimes(outcome === 'switched' ? 1 : 0);
     if (outcome === 'exhausted') expect(h.finalize).toHaveBeenCalledWith('s', 1, { surfaceBanner: true });
   });
@@ -159,7 +160,7 @@ describe('Bot candidate recovery', () => {
     expect(bot.onResumableTurnError('s', drop, bot.item)).not.toBeNull();
     expect(bot.resume).not.toHaveBeenCalled();
     await bot.run();
-    expect(bot.fallback).toHaveBeenCalledWith('s', 1, 1, true, expect.any(Function));
+    expect(bot.fallback).toHaveBeenCalledWith('s', 1, 1, true, expect.any(Function), undefined);
     expect(bot.resume).toHaveBeenCalledWith('s', 1);
   });
 
@@ -177,9 +178,22 @@ describe('Bot candidate recovery', () => {
     h.fallback.mockResolvedValue({ session: null, outcome: 'unchanged' });
     h.onResumableTurnError('s', { message: 'Connection error.' }, h.item);
     await h.run();
-    expect(h.fallback).toHaveBeenCalledWith('s', 1, 1, false, expect.any(Function));
+    expect(h.fallback).toHaveBeenCalledWith('s', 1, 1, false, expect.any(Function), undefined);
     expect(h.resume).toHaveBeenCalledOnce();
   });
+
+  it.each(['switched', 'exhausted', 'failed', 'unchanged', 'superseded'])(
+    'resumes a local group only on confirmed switch (%s)', async (outcome) => {
+      const h = harness(false);
+      const group = { retrySameSource: false };
+      h.group.recovery.mockReturnValue(group);
+      h.fallback.mockResolvedValue({ session: null, outcome });
+      h.onResumableTurnError('s', { message: 'Connection error.' }, h.item);
+      await h.run();
+      expect(h.fallback).toHaveBeenCalledWith('s', 1, 1, true, expect.any(Function), group);
+      expect(h.resume).toHaveBeenCalledTimes(outcome === 'switched' ? 1 : 0);
+    },
+  );
 
   it('does not revive recovery after Stop or a newer user turn', async () => {
     const h = harness();

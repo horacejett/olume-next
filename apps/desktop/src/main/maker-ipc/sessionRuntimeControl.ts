@@ -321,6 +321,10 @@ export function acceptSessionRuntimeMutation(params: {
   return state.generation;
 }
 
+export function startSessionRuntimeFallbackTurn(sessionId: string): void {
+  states.get(sessionId)?.visitedRoutes.clear();
+}
+
 export function recordFailedSessionRuntimeFallbackCandidate(
   sessionId: string,
   expectedGeneration: number,

@@ -50,7 +50,7 @@ export function confirmLocalGroupSession(sessionId: string, input: Record<string
   return { deferred: false, sessionId, selection, pickedKey };
 }
 
-interface SessionPorts {
+export interface SessionPorts {
   read: ReadLocalGroupSession;
   ready: () => boolean;
   available: (owner: string, facts: Map<string, ModelGroupCandidateFacts>) => Promise<ModelGroupsConfig>;

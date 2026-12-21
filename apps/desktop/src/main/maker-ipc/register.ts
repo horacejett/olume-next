@@ -561,7 +561,11 @@ import {
 } from '../localDb/schema.js';
 import { registerModelGroupsIpc } from '../model-groups/ipc.js';
 import { runLocalGroupBeforeSend } from '../model-groups/localSession.js';
-import { clearModelGroupSessionState, peekModelGroupSessionBinding } from '../model-groups/sessionBindings.js';
+import {
+  bindCommittedGroupRoute, createLocalGroupInputs, matchesGroupInput,
+  readLocalGroupFallbackCandidate, type LocalGroupRecovery,
+} from '../model-groups/localRecovery.js';
+import { clearModelGroupSessionState, peekModelGroupSessionBinding, targetMatchesPickedKey } from '../model-groups/sessionBindings.js';
 import { selectBotFallbackRoute, normalizeBotModelChain, type BotModelRoute } from '../../shared/botModelChain.js';
 import { createBotModelRouteReconciler } from './botModelRouteReconciler.js';
 import {
@@ -1321,6 +1325,7 @@ import {
   mergeSessionRuntimeProfilePatch,
   pickSessionRuntimeFallback,
   recordFailedSessionRuntimeFallbackCandidate,
+  startSessionRuntimeFallbackTurn,
   recordRecoveredSessionRuntimeMutation,
   recordRecoveredSessionRuntimeAxisMutation,
   recordUserSessionRuntimeAxisMutation,
@@ -15959,6 +15964,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     fastExplicit?: boolean;
     /** False only for Agent axis-only patches; model/provider routing stays untouched. */
     routeExplicit?: boolean;
+    persistRoute?: boolean;
   };
   let applySessionRuntimeSelection: (
     sessionId: string,
@@ -16517,12 +16523,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
   };
 
+  const modelGroupInputs = createLocalGroupInputs();
   const maybeApplySessionRuntimeFallback = async (
     sessionId: string,
     episodeAttempt: number,
     attemptToken: number,
     requireRouteChange = false,
     isCurrent: () => boolean = () => true,
+    groupRecovery?: LocalGroupRecovery,
   ): Promise<RuntimeFallbackResult<Session>> => {
     const runtimeOwnerEpoch = captureSessionRuntimeControlOwnerEpoch();
     let runtimeSession: Session | null = null;
@@ -16539,6 +16547,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const explicitTaskModel = await hasExplicitSessionTaskModel(sessionId);
       if (!isCurrent()) return { session: null, outcome: 'superseded' };
       if (explicitTaskModel) return { session: null, outcome: requireRouteChange ? 'exhausted' : 'unchanged' };
+      if (groupRecovery) {
+        if (!matchesGroupInput(groupRecovery, profiles.control.generation)) return { session: null, outcome: 'superseded' };
+        if (groupRecovery.retrySameSource) return { session: null, outcome: 'unchanged' };
+      }
       // Bot routes are explicit and ordered. They switch on the first recoverable
       // failure and never depend on the generic Session fallback toggle/catalog
       // guesser. Ordinary Sessions keep their existing second-attempt behavior.
@@ -16546,7 +16558,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (!isCurrent()) return { session: null, outcome: 'superseded' };
       let currentForFallback = profiles.effective;
       let candidate = botFallback.candidate;
-      if (!botFallback.isBot) {
+      if (groupRecovery) {
+        if (botFallback.isBot || readProviderGroupBinding(sessionId)) return { session: null, outcome: 'superseded' };
+        candidate = await readLocalGroupFallbackCandidate(
+          groupRecovery, profiles.effective, profiles.control.visitedRoutes, readLocalGroupSession,
+          (owner, facts) => availableLocalModelGroups(owner, undefined, facts),
+        );
+      } else if (!botFallback.isBot) {
         if (await readSessionAgentDeviceId(sessionId)) return { session: null, outcome: requireRouteChange ? 'exhausted' : 'unchanged' };
         if (requireRouteChange) return { session: null, outcome: 'exhausted' };
         if (episodeAttempt < 2 || !readSessionRuntimeFallbackSettings().enabled) return { session: null, outcome: 'unchanged' };
@@ -16627,7 +16645,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const selected = candidate;
         const applyCandidate = () => withSendToSessionLock(sessionId, async () => {
           if (!isCurrent() || !sessionRuntimeControlOwnerEpochMatches(runtimeOwnerEpoch) ||
-              !canApplyAutomaticRuntimeSelection(sessionId, profiles.control.generation)) {
+              !canApplyAutomaticRuntimeSelection(sessionId, profiles.control.generation) ||
+              (groupRecovery && (!matchesGroupInput(groupRecovery, profiles.control.generation, selected) || readProviderGroupBinding(sessionId)))) {
             return { deferred: false, superseded: true };
           }
           const result = await applySessionRuntimeSelection(
@@ -16640,10 +16659,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               sessionLockHeld: true,
               expectedGeneration: profiles.control.generation,
               previousProfile: currentForFallback,
+              ...(groupRecovery ? { persistRoute: true } : {}),
               effortExplicit: false,
               fastExplicit: false,
             },
           );
+          if (groupRecovery && !result.superseded && !result.deferred && !runtimeSelectionRequiresModelWindowConfirmation(result)) {
+            if (!isCurrent()) return { deferred: false, superseded: true };
+            const committed = await bindCommittedGroupRoute(groupRecovery, selected, readLocalGroupSession);
+            if (!committed || !isCurrent()) return { deferred: false, superseded: true };
+          }
           if (requireRouteChange && result.deferred && result.generation !== undefined &&
               cancelPendingSessionRuntimeMutation(sessionId, result.generation)) {
             const pendingCredential = getPendingCredentialSwitchTarget(sessionId);
@@ -17704,6 +17729,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         patchMessageAgentMeta(sessionId, clientId, { piEntryId }),
       ),
     beforeDispatchDirectUserTurn: (sessionId) => gitSnapshotCoordinator?.onTurnStart(sessionId),
+    onLocalGroupDispatched: (sessionId, createOpts, autoResume) => {
+      if (isDeviceLinkInvoke() || readProviderGroupBinding(sessionId) || !peekModelGroupSessionBinding(sessionId)) return;
+      if (!autoResume) startSessionRuntimeFallbackTurn(sessionId);
+      modelGroupInputs.dispatched(sessionId, createOpts, getSessionRuntimeControlSnapshot(sessionId).generation);
+    },
     onModelDispatched: recordDispatchedModelHolder = (sessionId, clientId) => {
       const live = maker.getSession(sessionId);
       if (!live) return;
@@ -17862,7 +17892,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           read: readLocalGroupSession,
           ready: () => {
             const control = getSessionRuntimeControlSnapshot(sessionId);
-            return !control.pending && !control.effectiveOverride && !agentSwitchPending.get(sessionId)
+            const binding = control.fallbackHop > 0 && peekModelGroupSessionBinding(sessionId);
+            const groupedFallback = binding && targetMatchesPickedKey(binding.pickedKey, control.effectiveOverride);
+            return !control.pending && (!control.effectiveOverride || !!groupedFallback) && !agentSwitchPending.get(sessionId)
               && isSessionIdleForRouteApply(sessionId);
           },
           available: (owner, facts) => availableLocalModelGroups(owner, undefined, facts),
@@ -17984,6 +18016,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         throwIpcError('PRECONDITION_FAILED', SHADOWED_COMPANION_INPUT_MESSAGE);
       }
       if (args[2] && typeof args[2] === 'object') {
+        modelGroupInputs.clear(args[2]);
         if (botInput?.source === 'bot' && ['canonical', 'delegation', 'group', 'channel', 'thread'].includes(botInput.role ?? '')) {
           botFallbackInputs.add(args[2]);
         } else {
@@ -19418,7 +19451,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       item: AgentInputQueuedMessage,
     ) => {
       if (!canRecoverTurn(signals, item) || inputCoordinator.isExecutionPaused(sessionId)) return null;
-      const requireRouteChange = botFallbackInputs.has(item.createOpts) && isBotCandidateUnavailable(signals);
       const erroredAt = Date.now();
       const decision = interruptedTurnAutoResumeGuard.onInterruptedTurn(sessionId, erroredAt);
       if (decision.action !== 'resume') {
@@ -19430,6 +19462,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         });
         return null;
       }
+      // 仅现有守卫已批准的恢复可以换源；不新建重放，也不接管跨端或定时任务。
+      const groupRecovery = modelGroupInputs.recovery(
+        sessionId, item.createOpts, decision.attempt,
+        item.files?.some(file => file.category === 'image') === true || !!item.chatMessage?.images?.length,
+      );
+      const requireRouteChange = groupRecovery
+        ? !groupRecovery.retrySameSource
+        : botFallbackInputs.has(item.createOpts) && isBotCandidateUnavailable(signals);
       // 接管:压住这条错误的落库与横幅,只在聊天流里显示低调的自愈提示。
       //
       // **详情的暂存刻意不在这里做**,由 onEvent 里"压住落库"那一刻唯一负责
@@ -19480,7 +19520,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 decision.episodeAttempt,
                 decision.attemptToken,
                 requireRouteChange,
-                () => attempt.isCurrent() && !inputCoordinator.isExecutionPaused(sessionId),
+                () => attempt.isCurrent() && !inputCoordinator.isExecutionPaused(sessionId)
+                  && (!groupRecovery || inputCoordinator.isAutoResumeAttemptCurrent(sessionId, decision.attemptToken)),
+                groupRecovery,
               );
               fallbackRebuildSession = fallback.session;
               if (!attempt.isCurrent()) return;
@@ -23470,6 +23512,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           result.persistedRoute !== true &&
           (modelWindowRebuilt ||
             (runtimeAgentKind === 'pi' && (runtimeRouteChanged || piConfigurationRefresh)) ||
+            (internalOptions.persistRoute === true && result.status !== 'deferred') ||
             (internalOptions.source === 'user' && (isDeviceLinkInvoke() || atomicSelection)))
         ) {
           // device-link 的通用持久化原本发生在 handler 返回、session 锁释放之后；

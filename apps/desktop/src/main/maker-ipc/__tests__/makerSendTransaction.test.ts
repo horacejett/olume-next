@@ -655,6 +655,31 @@ describe('maker SEND transaction', () => {
     });
   });
 
+  it.each([
+    { mobile: false, autoResume: false },
+    { mobile: false, autoResume: true },
+    { mobile: true, autoResume: false },
+  ])('stores the model group only at local dispatch (mobile=$mobile autoResume=$autoResume)', async ({ mobile, autoResume }) => {
+    const onLocalGroupDispatched = vi.fn();
+    const { deps, session } = createDeps({ onLocalGroupDispatched });
+    vi.mocked(session.send).mockImplementation(async (_message, opts) => {
+      await opts?.onAccepted?.();
+      expect(onLocalGroupDispatched).not.toHaveBeenCalled();
+      opts?.onDispatching?.();
+      return { accepted: true };
+    });
+    const createOpts = {};
+    await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', 'continue', createOpts, {
+      fromMobileClient: mobile,
+      persistUserMessage: { clientId: 'group-input', content: 'continue', autoResume },
+    });
+    if (mobile) expect(onLocalGroupDispatched).not.toHaveBeenCalled();
+    else {
+      expect(onLocalGroupDispatched).toHaveBeenCalledExactlyOnceWith('session-1', createOpts, autoResume);
+      expect(onLocalGroupDispatched.mock.calls[0][1]).toBe(createOpts);
+    }
+  });
+
   it.each([false, true])('records the actual model only at dispatch (scheduled=%s)', async (scheduled) => {
     const applyPendingAgentSwitch = vi.fn(async () => {});
     const onModelDispatched = vi.fn();
