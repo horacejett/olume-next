@@ -127,6 +127,8 @@ export interface UnifiedModelPanelProps {
   scope: 'draft' | 'session';
   /** 可见性谓词(本机 modelVisibilityPrefs / device-link 被控端快照,由调用方注入)。 */
   isVisible: (providerId: string, model: CatalogModel, agent: AgentKind) => boolean;
+  /** 仅收起重复的来源，收藏仍按原供应商解析。 */
+  listHiddenProviderIds?: ReadonlySet<string>;
   /** 整供应商排除(SSH 远程排除 chat-bridged Codex 源等)。 */
   excludeProvider?: (provider: ProviderView, agent: AgentKind) => boolean;
   /** 单模型排除(SSH 远程排除订阅直连前缀等)。 */
@@ -366,6 +368,7 @@ export function UnifiedModelPanel({
   agents,
   scope,
   isVisible,
+  listHiddenProviderIds,
   excludeProvider,
   excludeModel,
   sourceVersion,
@@ -542,7 +545,11 @@ export function UnifiedModelPanel({
   const localRailItems = remoteSources?.localRailItems;
   const remoteGroups = remoteSources?.groups;
   const railItems = useMemo<UnifiedRailItem[]>(() => {
-    if (!localRailItems) return buildUnifiedRail(entries, undefined, providerOrder);
+    if (!localRailItems) return buildUnifiedRail(
+      listHiddenProviderIds?.size ? entries.filter((entry) => !listHiddenProviderIds.has(entry.providerId)) : entries,
+      undefined,
+      providerOrder,
+    );
     // 远程 Agent:本机格按本机目录派生(此刻 entries 可能是某台电脑的目录),
     // 其后每台电脑一段远程供应商格。
     return [
@@ -555,7 +562,7 @@ export function UnifiedModelPanel({
         })),
       ),
     ];
-  }, [entries, providerOrder, localRailItems, remoteGroups]);
+  }, [entries, providerOrder, localRailItems, remoteGroups, listHiddenProviderIds]);
   // rail 上的筛选目标消失(供应商断开 / 收藏清空)时回落「全部」,避免停在空视图。
   useEffect(() => {
     if (rail.kind === 'all') return;
@@ -822,6 +829,7 @@ export function UnifiedModelPanel({
     () =>
       buildUnifiedListSections({
         entries,
+        ...(listHiddenProviderIds?.size ? { listHiddenProviderIds } : {}),
         favorites,
         ...(resolveDeviceFavorite ? { resolveForeignFavorite: resolveDeviceFavorite } : {}),
         query,
@@ -835,7 +843,7 @@ export function UnifiedModelPanel({
           ? { recommendation: { agent: liveEngineAgent, ...selected } }
           : {}),
       }),
-    [entries, favorites, resolveDeviceFavorite, query, effectiveRail, effectiveEngineOf, providerOrder, t, scope, liveEngineAgent, selected.modelId, selected.providerId],
+    [entries, listHiddenProviderIds, favorites, resolveDeviceFavorite, query, effectiveRail, effectiveEngineOf, providerOrder, t, scope, liveEngineAgent, selected.modelId, selected.providerId],
   );
 
   // 打开或切视图时，把模型本体的当前行对齐到可视高度 35% 处；收藏可以滚出顶部。
@@ -1282,6 +1290,7 @@ export function UnifiedModelPanel({
       widthSizerActive
         ? buildUnifiedListSections({
             entries,
+            ...(listHiddenProviderIds?.size ? { listHiddenProviderIds } : {}),
             favorites,
             ...(resolveDeviceFavorite ? { resolveForeignFavorite: resolveDeviceFavorite } : {}),
             query: '',
@@ -1290,7 +1299,7 @@ export function UnifiedModelPanel({
             providerOrder,
           })
         : [],
-    [widthSizerActive, entries, favorites, resolveDeviceFavorite, effectiveEngineOf, providerOrder],
+    [widthSizerActive, entries, listHiddenProviderIds, favorites, resolveDeviceFavorite, effectiveEngineOf, providerOrder],
   );
 
   const panelContent = (

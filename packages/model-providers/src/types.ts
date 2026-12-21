@@ -561,6 +561,7 @@ export interface ProviderMediaModel extends Pick<
 
 /** 供应商定义。 */
 export interface Provider {
+  subscriptionPool?: 'openai' | 'anthropic';
   /** 'anthropic' | 'openai' | 'xd' | 未来自定义 id。 */
   id: string;
   /** 展示名。 */

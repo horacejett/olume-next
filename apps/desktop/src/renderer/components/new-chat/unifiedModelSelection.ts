@@ -553,6 +553,7 @@ function arrangeEngineRailClusters(
  * 不影响来源解析与目录派生的 canonical 顺序。
  */
 export function buildUnifiedListSections(args: {
+  listHiddenProviderIds?: ReadonlySet<string>;
   entries: readonly UnifiedModelEntry[];
   favorites: readonly ModelFavoriteItem[];
   query: string;
@@ -662,6 +663,7 @@ export function buildUnifiedListSections(args: {
   const groupProviderId = railProviderFilterId(rail);
   const visible = entries.filter(
     (entry) =>
+      !args.listHiddenProviderIds?.has(entry.providerId) &&
       matches(entry, q) &&
       (groupProviderId === null || entry.providerId === groupProviderId) &&
       (rail.kind !== 'engine' || entry.candidates.includes(rail.agent)),

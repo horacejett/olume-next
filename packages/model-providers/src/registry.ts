@@ -95,6 +95,11 @@ export type ModelDiscoveryFailureState = Partial<
 
 /** 供应商 + 连接状态。 */
 export interface ProviderView extends Provider {
+  subscriptionAccountKeys?: string[];
+  subscriptionReadUnavailable?: true;
+  subscriptionReadUnreachable?: true;
+  subscriptionModelsConfirmedAt?: number;
+  subscriptionDisplayModels?: Provider['models'];
   /** 订阅 Fast 的有效策略，仅影响能力展示。 */
   subscriptionFastPolicy?: { allowFast: boolean; groupAllowsFast: boolean };
   /** 本机是否允许同账号另一台电脑调用该供应商；缺省等同关闭。 */
@@ -103,9 +108,13 @@ export interface ProviderView extends Provider {
   remoteModelIds?: string[];
   /** Definition remains available for adding a removed local connection again. */
   removed?: boolean;
+  subscriptionPoolAlias?: true;
+  subscriptionPoolTarget?: string;
+  subscriptionAccountPool?: 'openai' | 'anthropic';
+  customName?: true;
   subscriptionAccount?: { source: 'local' | 'oauth' | 'unknown'; identity?: string; reconnectRequired?: boolean };
   /** Public account identity and credential origin, never credential material. */
-  openAiAccount?: { source: 'local' | 'oauth' | 'unknown'; identity?: string; reconnectRequired?: boolean };
+  openAiAccount?: { source: 'local' | 'oauth' | 'unknown'; identity?: string; reconnectRequired?: boolean; accountKey?: string };
   connected: boolean;
   /** Ready media execution channels, independent of chat authorization. Absent on older hosts. */
   availableMediaModelIds?: string[];

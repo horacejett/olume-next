@@ -81,6 +81,7 @@ const catalogs = vi.hoisted(() => {
     key, kind, agentDeviceId, providerId, limit: 4, weight: 1, paused: false,
   });
   return {
+    provider,
     local: [provider('a-local', 'A Local', 'me@desk')] as unknown[],
     localGroups: {
       'a-local': {
@@ -332,5 +333,81 @@ describe('模型列表里供应商组那一项的用量', () => {
         members: [{ key: 'local', kind: 'local', agentDeviceId: null, providerId: 'a-local', limit: 4, weight: 1, paused: false }],
       };
     }
+  });
+});
+
+describe('同一个供应商在几台自己的电脑上只列一项', () => {
+  const renderNewTask = () => render(
+    React.createElement(ModelSelectorContent, {
+      modelId: 'opus', effort: 'high', onModelChange: vi.fn(), onEffortChange: vi.fn(),
+      currentProviderId: 'a-local', onProviderChange: vi.fn(), vendorKey: 'cc',
+      remoteAgent: { devices, selectedDeviceId: null, selfDeviceId: 'desk', onRelocate: vi.fn(async () => true) },
+    }),
+  );
+  const railNames = () => screen.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
+  const withShared = async (local: Record<string, unknown>, check: () => void, remote: Record<string, unknown> = {}) => {
+    const original = { local: catalogs.local, laptop: catalogs.byDevice['device-d'] };
+    catalogs.local = [...catalogs.local, catalogs.provider('b-shared', 'B Shared', 'me@desk', { subscriptionAccountKeys: ['same-account'], ...local })];
+    catalogs.byDevice['device-d'] = [...original.laptop!, catalogs.provider('b-shared', 'B Shared', 'me@desk', { subscriptionAccountKeys: ['same-account'], remoteInvocationEnabled: true, ...remote })];
+    try {
+      renderNewTask();
+      await act(async () => {});
+      check();
+    } finally {
+      catalogs.local = original.local;
+      catalogs.byDevice['device-d'] = original.laptop!;
+    }
+  };
+
+  it('signed in here: only this computer\'s entry, no copy from the laptop', async () => {
+    await withShared({}, () => {
+      expect(railNames().some((name) => name.startsWith('B Shared · me@desk'))).toBe(true);
+      expect(railNames().some((name) => name.startsWith('B Shared · Laptop'))).toBe(false);
+    });
+  });
+
+  it('collapses every duplicate connection on one own computer, while retaining an extra model', async () => {
+    const original = catalogs.byDevice['device-d'];
+    const alias = catalogs.provider('duplicate-remote', 'Remote Alias', 'me@desk', {
+      subscriptionAccountKeys: ['same-account'], remoteInvocationEnabled: true,
+    });
+    const extra = catalogs.provider('extra-remote', 'Extra Remote', 'me@desk', {
+      subscriptionAccountKeys: ['same-account'], remoteInvocationEnabled: true,
+      models: { 'claude-code': [{ id: 'extra', name: 'Extra', contextWindow: 200000, efforts: ['high'], defaultEffort: 'high' }] },
+    });
+    catalogs.byDevice['device-d'] = [...original!, alias, extra];
+    try {
+      await withShared({}, () => {
+        expect(railNames().some(name => name.startsWith('Remote Alias · Laptop'))).toBe(false);
+        expect(railNames().some(name => name.startsWith('Extra Remote · Laptop'))).toBe(true);
+      });
+    } finally { catalogs.byDevice['device-d'] = original; }
+  });
+
+  it('not signed in here: the laptop\'s entry stands in, once', async () => {
+    await withShared({ connected: false }, () => {
+      expect(railNames().filter((name) => name.startsWith('B Shared')).length).toBe(1);
+      expect(railNames().some((name) => name.startsWith('B Shared · Laptop'))).toBe(true);
+    });
+  });
+
+  it('pinned to the laptop: the laptop\'s entry replaces this computer\'s', async () => {
+    await withShared({ runLocation: 'device-d' }, () => {
+      expect(railNames().filter((name) => name.startsWith('B Shared')).length).toBe(1);
+      expect(railNames().some((name) => name.startsWith('B Shared · Laptop'))).toBe(true);
+    });
+  });
+
+  it('pinned to a laptop where it is suspended: this computer\'s entry stays', async () => {
+    await withShared({ runLocation: 'device-d' }, () => {
+      expect(railNames().filter((name) => name.startsWith('B Shared')).length).toBe(1);
+      expect(railNames().some((name) => name.startsWith('B Shared · me@desk'))).toBe(true);
+    }, { suspended: true });
+  });
+
+  it.each(['different-account', undefined])('keeps a distinct or unverified remote subscription (%s)', async (key) => {
+    await withShared({}, () => {
+      expect(railNames().filter((name) => name.startsWith('B Shared')).length).toBe(2);
+    }, { subscriptionAccountKeys: key ? [key] : undefined });
   });
 });
