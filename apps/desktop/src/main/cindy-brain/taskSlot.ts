@@ -18,6 +18,7 @@ export const PLUGIN_TASK_OPERATIONS = [
   'listLanes',
   'resetLane',
   'archiveLane',
+  'setLaneModel',
   'setModel',
   'requestWriteAccess',
   'startTeam',
@@ -62,7 +63,8 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     reportStatus: ['botId', 'status', 'detail'],
     listBindings: [],
     setPairingCandidates: ['candidates'],
-    ensureLane: ['botId', 'routeKey', 'senderId', 'chatType', 'title', 'target'],
+    ensureLane: ['botId', 'routeKey', 'senderId', 'chatType', 'title', 'target', 'routeOverride'],
+    setLaneModel: ['botId', 'routeKey', 'expectedRevision', 'route'],
     listLanes: ['botId'],
     archiveLane: ['botId', 'routeKey', 'expectedRevision'],
     resetLane: ['botId', 'routeKey', 'expectedRevision'],
@@ -100,7 +102,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     || (value.title !== undefined && (!text(value.title, 100) || hasControlChar(value.title as string)))
     || (value.target !== undefined && value.target !== 'canonical' && value.target !== 'channel')
     || (value.target === 'canonical' && value.chatType !== 'direct'))) return false;
-  if (['resetLane', 'archiveLane'].includes(kind) &&
+  if (['resetLane', 'archiveLane', 'setLaneModel'].includes(kind) &&
     (!Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0)) return false;
   if (value.relay !== undefined && !validPluginTaskRelay(value.relay)) return false;
   if (value.progressForRun !== undefined && !text(value.progressForRun, 128)) return false;
@@ -111,7 +113,13 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
   if (kind === 'setHidden' && typeof value.hidden !== 'boolean') return false;
   if (value.hidden !== undefined && typeof value.hidden !== 'boolean') return false;
   if (['getRun', 'cancel'].includes(value.kind) && !requires('runId')) return false;
-  const pluginDefault = kind === 'setModel' && value.route === 'plugin-default';
+  if (value.routeOverride !== undefined) {
+    const override = value.routeOverride;
+    if (!object(override) || Object.keys(override).some(key => key !== 'route') || !object(override.route) ||
+        !validPluginTaskRequest({ type: 'tasks-request', kind: 'create', requestKey: 'validate', title: 'validate', route: override.route })) return false;
+  }
+  const pluginDefault = (kind === 'setModel' || kind === 'setLaneModel') && value.route === 'plugin-default';
+  if (kind === 'setLaneModel' && !pluginDefault && !object(value.route)) return false;
   if (kind === 'setModel' && ((!pluginDefault && !object(value.route)) || !Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0)) return false;
   if (value.callId !== undefined && !text(value.callId, 128)) return false;
   if (value.isolatedWorkspace !== undefined && typeof value.isolatedWorkspace !== 'boolean') return false;
@@ -214,7 +222,7 @@ export async function handlePluginTaskRequest(
         companionImGroupPluginTools: PLUGIN_IM_GROUP_TOOLS_SUPPORTED,
       },
     };
-  const imBindingRequest = ['listBindings', 'setPairingCandidates', 'reportStatus', 'ensureLane', 'listLanes', 'archiveLane', 'resetLane'].includes(value.kind) || 'lane' in value;
+  const imBindingRequest = ['listBindings', 'setPairingCandidates', 'reportStatus', 'ensureLane', 'listLanes', 'archiveLane', 'resetLane', 'setLaneModel'].includes(value.kind) || 'lane' in value;
   const hasImAccess = () => {
     const ghost = deps.getGhost(pluginId);
     return ghost?.manifest.imEntrance === true && hasPluginTargetApproval(ghost);

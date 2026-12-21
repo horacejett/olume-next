@@ -17,6 +17,8 @@ interface BotRouteState {
   hasRuntimeOverride: boolean;
   followsCindyDefault?: boolean;
   next?: RuntimeRoute;
+  localOnly?: boolean;
+  isReadOnlyCopy?: () => boolean;
 }
 
 function configuredRoute(
@@ -51,7 +53,7 @@ function sameRoute(a: RuntimeRoute, b: RuntimeRoute): boolean {
 export function createBotModelRouteReconciler(deps: {
   ownerEpoch(): string;
   withSessionLock?<T>(sessionId: string, run: () => Promise<T>): Promise<T>;
-  read(sessionId: string, purpose: 'apply' | 'preview'): Promise<BotRouteState | null>;
+  read(sessionId: string, purpose: 'apply' | 'preview', options?: { ignorePluginImOverride: true }): Promise<BotRouteState | null>;
   apply(sessionId: string, route: RuntimeRoute, current: RuntimeRoute): Promise<void>;
 }) {
   let owner: string | undefined;
@@ -82,6 +84,7 @@ export function createBotModelRouteReconciler(deps: {
           configured.delete(sessionId);
           return;
         }
+        if (state.isReadOnlyCopy?.()) throwIpcError('PRECONDITION_FAILED', 'IM_LANE_MODEL_UNAVAILABLE');
         if (!state.chain.length) {
           configured.delete(sessionId);
           throwIpcError('PRECONDITION_FAILED', '请先选择已开启的伙伴模型');
@@ -92,6 +95,7 @@ export function createBotModelRouteReconciler(deps: {
           configured.set(sessionId, key);
           return;
         }
+        if (state.localOnly && route.agentDeviceId) throwIpcError('PRECONDITION_FAILED', 'IM_LANE_REQUIRES_LOCAL_MODEL');
         const current = state.current;
         if (!sameRoute(route, current) || (state.next && !sameRoute(route, state.next))) {
           try {
@@ -122,13 +126,48 @@ export function createBotModelRouteReconciler(deps: {
       if (inFlight.get(sessionId) === operation) inFlight.delete(sessionId);
     }
   };
+  const invalidate = (sessionId: string): void => {
+    syncOwner();
+    revisions.set(sessionId, (revisions.get(sessionId) ?? 0) + 1);
+    configured.set(sessionId, '');
+  };
   return Object.assign(reconcile, {
+    async restorePluginImDefault<T>(sessionId: string, assertLaneCurrent: () => void, clearOverride: () => Promise<T>): Promise<T> {
+      const epoch = syncOwner();
+      const run = async () => {
+        const revision = revisions.get(sessionId) ?? 0;
+        const assertCurrent = () => {
+          assertLaneCurrent();
+          if (deps.ownerEpoch() !== epoch || (revisions.get(sessionId) ?? 0) !== revision) {
+            throwIpcError('PRECONDITION_FAILED', 'IM_LANE_MODEL_CHANGED');
+          }
+        };
+        assertCurrent();
+        const state = await deps.read(sessionId, 'apply', { ignorePluginImOverride: true });
+        assertCurrent();
+        if (!state || state.isReadOnlyCopy?.()) throwIpcError('PRECONDITION_FAILED', 'IM_LANE_MODEL_UNAVAILABLE');
+        const route = configuredRoute(state, '');
+        if (!route || route.agentDeviceId) throwIpcError('PRECONDITION_FAILED', 'IM_LANE_REQUIRES_LOCAL_MODEL');
+        try {
+          if (!sameRoute(route, state.current) || (state.next && !sameRoute(route, state.next))) {
+            await deps.apply(sessionId, route, state.current);
+            assertCurrent();
+          }
+          const updated = await clearOverride();
+          assertCurrent();
+          configured.set(sessionId, JSON.stringify(state.chain));
+          return updated;
+        } catch (error) {
+          if (deps.ownerEpoch() === epoch) invalidate(sessionId);
+          throw error;
+        }
+      };
+      return deps.withSessionLock ? deps.withSessionLock(sessionId, run) : run();
+    },
     /** Explicit saves invalidate fallback even before the first send. A newer
      * save during an in-flight switch is reread before this promise settles. */
     profileChanged(sessionId: string): Promise<void> {
-      syncOwner();
-      revisions.set(sessionId, (revisions.get(sessionId) ?? 0) + 1);
-      configured.set(sessionId, '');
+      invalidate(sessionId);
       return reconcile(sessionId);
     },
     /** Read-only preview: sharing the send decision must not consume a profile change. */

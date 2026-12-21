@@ -20,6 +20,7 @@ import {
   type PluginTaskServiceDeps,
 } from '../pluginTaskService.js';
 import type { PluginTaskView } from '../../../shared/pluginTasks.js';
+import { createBotModelRouteReconciler } from '../botModelRouteReconciler.js';
 import { readPluginTaskMessages } from '../pluginTaskMessagesCore.js';
 import { isPluginImGuestRouteKey } from '../pluginImTaskAdmissionCore.js';
 import { controlOwnedSessionExecution, isSameSessionExecution, withdrawOwnedSessionInputs } from '../sessionExecutionOwnership.js';
@@ -1442,6 +1443,49 @@ it('uses the companion lane receipt for dispatch, idempotency, history and cance
   await expect(f.service.cancel('p', run.runId, f.ref)).resolves.toMatchObject({ status: 'cancelled' });
   expect(f.deps.cancel).toHaveBeenCalledWith('p', f.lane.sessionId, [run.inputMessageId], undefined,
     expect.any(Function));
+});
+
+it('checks IM binding ownership again before applying a pending lane route change', async () => {
+  const f = companionImFixture('group', 'channel');
+  let revoked = false;
+  const committed = vi.fn();
+  const service = createPluginTaskService({ ...f.deps, setModel: async (_id, route, validate) => {
+    revoked = true;
+    await validate();
+    committed(route);
+    return { status: 'applied' };
+  } });
+  await expect(service.applyImLaneModel('p', f.lane.sessionId, f.route, () => {
+    if (revoked) throw new PluginTaskError('PERMISSION_DENIED', 'Binding revoked');
+  })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  expect(committed).not.toHaveBeenCalled();
+});
+
+it('accepts the next IM input against the same companion default after resetting and reconciling the model', async () => {
+  const f = companionImFixture('group', 'channel');
+  const defaultRoute = { harness: 'pi', providerId: 'companion-provider', model: 'companion-model', effort: 'low', fastMode: false } as const;
+  const task = f.tasks.get(f.lane.sessionId)!;
+  const overriddenRoute = { ...defaultRoute, model: f.route.model, providerId: f.route.providerId };
+  let override = true;
+  let current = { ...f.route, agentKind: 'pi' as const };
+  const apply = vi.fn<Parameters<typeof createBotModelRouteReconciler>[0]['apply']>(async (_id, route) => {
+    current = { ...current, model: route.model, providerId: route.providerId!, effort: route.effort! };
+    task.resolvedConfig = current;
+  });
+  const reconcile = createBotModelRouteReconciler({ ownerEpoch: () => 'account',
+    read: async (_id, _purpose, options) => ({ chain: [override && !options?.ignorePluginImOverride ? overriddenRoute : defaultRoute],
+      current, hasRuntimeOverride: true, localOnly: true }), apply });
+  await reconcile.restorePluginImDefault(f.lane.sessionId, () => {}, async () => {
+    override = false;
+    f.lane.revision++;
+  });
+  const run = await f.service.send('p', { ...f.request, expectedRevision: f.lane.revision });
+  expect(run.acceptedConfig).toMatchObject({ model: defaultRoute.model, providerId: defaultRoute.providerId });
+  await reconcile(f.lane.sessionId);
+  await expect(f.service.readDispatchAdmission(f.lane.sessionId, run.inputMessageId, 'p')).resolves.toMatchObject({ restricted: true });
+  await f.service.accept(f.lane.sessionId, { clientId: run.inputMessageId }, f.execution);
+  expect(JSON.parse(f.rows.get(run.runId)!.payload)).toMatchObject({ status: 'running', acceptedConfig: run.acceptedConfig });
+  expect(apply).toHaveBeenCalledOnce();
 });
 
 it('requires paired direct sender and exact session before canonical dispatch', async () => {

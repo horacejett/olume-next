@@ -1,6 +1,7 @@
 import {
   archivePluginImLane, assertPluginImBinding, ensurePluginImLane, findPluginImLane, listActivePluginImBindings,
-  listPluginImLanes, reportPluginImStatus, resetPluginImLane, setPluginImPairingCandidates,
+  listPluginImLanes, readPluginImLaneModelOverride, reportPluginImStatus, resetPluginImLane, setPluginImLaneModel,
+  setPluginImPairingCandidates,
 } from '../im/shared/pluginImLaneRuntime.js';
 import { noteSharedChannelSession } from '../im/shared/channelSessionLanes.js';
 import { isPluginImGuestRouteKey } from './pluginImTaskAdmissionCore.js';
@@ -13948,6 +13949,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
   const handlePluginTask = async (pluginId: string, request: PluginTaskRequest, explicitWriteAccess = false, assertCallerCurrent = () => {}): Promise<unknown> => {
     const service = pluginTaskServiceForCurrentOwner!();
+    const applyLaneModel = async (taskId: string, route: PluginTaskRoute, assertLaneCurrent: () => void) => {
+      await service.applyImLaneModel(pluginId, taskId, route, () => { assertCallerCurrent(); assertLaneCurrent(); });
+    };
     switch (request.kind) {
       case 'requestWriteAccess': {
         const snapshot = getCurrentDbClientSnapshot();
@@ -14150,10 +14154,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       case 'reportStatus': return reportPluginImStatus(pluginId, request);
       case 'listBindings': return listActivePluginImBindings(pluginId);
       case 'setPairingCandidates': return setPluginImPairingCandidates(pluginId, request.candidates);
-      case 'ensureLane': return ensurePluginImLane(pluginId, request);
+      case 'ensureLane': return ensurePluginImLane(pluginId, request, applyLaneModel);
       case 'listLanes': return listPluginImLanes(pluginId, request);
       case 'archiveLane': return archivePluginImLane(pluginId, request);
       case 'resetLane': return resetPluginImLane(pluginId, request);
+      case 'setLaneModel': return setPluginImLaneModel(pluginId, request, applyLaneModel,
+        (taskId, assertLaneCurrent, clearOverride) => reconcileBotModelRoute.restorePluginImDefault(taskId, () => {
+          assertCallerCurrent();
+          assertLaneCurrent();
+        }, clearOverride));
       case 'models': {
         const snapshot = getCurrentDbClientSnapshot();
         const { available } = await inspectAppDefaultModel();
@@ -16280,9 +16289,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   const reconcileBotModelRoute = createBotModelRouteReconciler({
     ownerEpoch: captureSessionRuntimeControlOwnerEpoch,
     withSessionLock: withSendToSessionLock,
-    read: async (sessionId, purpose) => {
+    read: async (sessionId, purpose, options) => {
       const [row] = await getDbClient().drizzle.select({
         capabilitiesJson: botProfileVersions.capabilitiesJson,
+        botId: botSessionLinks.botId,
+        routeKey: botSessionLinks.routeKey,
+        role: botSessionLinks.role,
         agentKind: sessions.agentKind,
         agentDeviceId: sessions.agentDeviceId,
         model: sessions.model,
@@ -16309,12 +16321,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           eq(sessions.status, 'active'),
         )).limit(1);
       if (!row) return null;
-      const selection = await readBotDispatchSelection(JSON.parse(row.capabilitiesJson));
+      const pluginLane = row.role === 'channel' && row.routeKey?.startsWith('im:plugin:');
+      const laneRoute = pluginLane && !options?.ignorePluginImOverride
+        ? readPluginImLaneModelOverride(row.botId, sessionId, row.routeKey) : null;
+      const selection = laneRoute
+        ? { chain: [laneRoute], followsCindyDefault: false }
+        : await readBotDispatchSelection(JSON.parse(row.capabilitiesJson));
       const control = getSessionRuntimeControlSnapshot(sessionId);
       const intent = agentSwitchPending.get(sessionId);
       const live = maker.getSession(sessionId);
       return {
         chain: selection.chain,
+        ...(pluginLane ? { localOnly: true, isReadOnlyCopy: () => isCompanionShadowed(row.botId) } : {}),
         followsCindyDefault: selection.followsCindyDefault,
         current: {
           agentDeviceId: row.agentDeviceId,
