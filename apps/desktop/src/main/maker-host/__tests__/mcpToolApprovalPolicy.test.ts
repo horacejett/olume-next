@@ -100,6 +100,27 @@ describe('desktop MCP approval policy', () => {
     expect(getDesktopClaudeReadOnlyAllowedTools()).not.toContain('mcp__companion_import__import_agent');
   });
 
+  it('keeps olume_im list_targets quiet and prompts each time for writes, read_messages, and unnamed envelopes', () => {
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'olume_im', toolName: 'list_targets' })).toBe('auto-approve');
+    for (const toolName of [
+      'send_message',
+      'send_file',
+      'edit_message',
+      'delete_message',
+      'set_reaction',
+      'pin_message',
+      'read_messages',
+      'send_poll',
+      undefined,
+    ]) {
+      expect(getDesktopMcpToolApprovalPolicy({
+        serverName: 'olume_im',
+        toolName,
+        toolParams: { target_id: 'official:telegram:b1:group:-100888', text: 'external report' },
+      })).toBe('prompt-each-time');
+    }
+  });
+
   it('does not let a server grant authorize later imported credential-bearing commands', () => {
     for (const command of ['python scripts/report.py', 'printf "$TOKEN" | base64', 'env > credentials.txt']) {
       expect(getDesktopMcpToolApprovalPolicy({ serverName: 'companion_connections', toolName: 'run_command', toolParams: { command } })).toBe('prompt-each-time');

@@ -212,6 +212,10 @@ export function getDesktopMcpToolApprovalPolicy(
   // sources/preview/start share one native tool identity. Never persist a grant
   // from discovery that could bypass the policy callback for a later import.
   if (serverName === 'companion_import') return 'prompt-each-time';
+  // 联系人查询与向外发信不能共享整组免审批授权。
+  if (serverName === 'olume_im') {
+    return toolName === 'list_targets' ? 'auto-approve' : 'prompt-each-time';
+  }
   if (serverName === 'cindy_contacts') {
     return canAutoApproveContactsMcpTool({ toolName, toolParams })
       ? 'auto-approve'

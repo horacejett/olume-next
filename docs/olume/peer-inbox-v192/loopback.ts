@@ -10,7 +10,10 @@ import { createAccountPreferences } from '../../../apps/desktop/src/main/account
 import { outboundFetch } from '../../../apps/desktop/src/main/maker-host/outbound-fetch.js';
 import { createHostPeerInbox, type HostPeerInboxHandoff } from '../../../apps/desktop/src/main/peer-inbox/peerInboxHostCore.js';
 import { createImOutboundCallerAuthorizer } from '../../../apps/desktop/src/main/mcp-integrations/imOutboundCaller.js';
-import { createAuthorizedPeerOutbound } from '../../../apps/desktop/src/main/peer-inbox/peerInboxCaller.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createImOutboundMcpServer } from '../../../apps/desktop/src/main/mcp-integrations/imOutboundMcpServer.js';
+import { createPeerOutbound } from '../../../apps/desktop/src/main/peer-inbox/peerInboxOutboundCore.js';
 import { PEER_INBOX_PREFERENCE_KEY } from '../../../apps/desktop/src/shared/peerInbox.js';
 
 // 只读云仓测试夹具，不加载 Electron 或系统代理。HTTP、收件箱、磁盘状态和派发器走实际代码。
@@ -106,6 +109,7 @@ test('两名用户通过名片收发，回复回到发起任务，第三人看�
   const db = {};
   let guest = true;
   let owner = 'a';
+  let switchDuringLookup = false;
   const authorize = createImOutboundCallerAuthorizer({
     getDb: () => db,
     getActiveAccountScopeKey: () => owner,
@@ -116,24 +120,40 @@ test('两名用户通过名片收发，回复回到发起任务，第三人看�
     readChannelScope: () => null,
     isSharedGuestTurnActive: () => guest,
     isActiveInputAccountScoped: () => !guest,
-    loadSessionRow: async () => ({ source: 'desktop', status: 'active', botId: null }),
+    loadSessionRow: async () => {
+      if (switchDuringLookup) owner = 'c';
+      return { source: 'desktop', status: 'active', botId: null };
+    },
   });
-  const peer = createAuthorizedPeerOutbound(() => a.inbox, () => ({
-    sessionId: 'origin', sessionInstanceId: 'inst', agentKind: 'codex', workingDir: '/tmp',
-  }), authorize);
+  const server = createImOutboundMcpServer({
+    getSessionContext: () => ({
+      sessionId: 'origin', sessionInstanceId: 'inst', agentKind: 'codex', workingDir: '/tmp',
+    }),
+    authorizeCaller: authorize,
+    peer: createPeerOutbound(() => a.inbox),
+  });
+  const mcp = new Client({ name: 'olume-loopback', version: '1' });
+  const [tx, sx] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(sx), mcp.connect(tx)]);
+  clients.push(async () => { await mcp.close(); await server.close(); });
+  async function call(name: string, args: Record<string, unknown> = {}) {
+    const result = await mcp.callTool({ name, arguments: args });
+    return JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+  }
   const targetId = `olume:${b.id}`;
-  const message = { targetId, text: '巡检交接', sessionId: '伪造任务' };
-  await expect(peer.list()).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
-  await expect(peer.send(message)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  const message = { target_id: targetId, text: '巡检交接', sessionId: '伪造任务', idempotency_key: 'handoff-1' };
+  expect(await call('list_targets')).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
+  expect(await call('send_message', message)).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
   guest = false;
-  const stale = peer.send(message);
-  owner = 'c';
-  await expect(stale).rejects.toMatchObject({ code: 'CALLER_CHANGED' });
+  switchDuringLookup = true;
+  expect(await call('send_message', message)).toMatchObject({ errorCode: 'CALLER_CHANGED' });
+  switchDuringLookup = false;
   owner = 'a';
-  await expect(peer.list()).resolves.toMatchObject({ targets: [{ target_id: targetId }] });
-  const sent = await peer.send(message);
-  if (!sent.ok) throw new Error(sent.errorCode);
+  expect(await call('list_targets', { channel: 'olume' })).toMatchObject({ targets: [{ target_id: targetId }] });
+  const sent = await call('send_message', message);
+  expect(sent).toMatchObject({ ok: true, deliveryState: 'sent', channel: 'olume' });
   const id = sent.messageId;
+  expect(await call('send_message', message)).toMatchObject({ ok: true, messageId: id });
   await expect(c.inbox.thread(id)).rejects.toMatchObject({ code: 'INBOX_MESSAGE_NOT_FOUND' });
   await b.inbox.sync();
   expect(b.received).toHaveLength(0);
@@ -156,13 +176,14 @@ test('两名用户通过名片收发，回复回到发起任务，第三人看�
   expect(a.inbox.snapshot().messages).toHaveLength(2);
   expect(a.inbox.snapshot().messages[0]).toMatchObject({ state: 'handled', outcome: 'no_reply' });
   await expect(a.inbox.thread(id)).resolves.toMatchObject({ messages: [{ text: '巡检交接' }, { text: '已接收' }] });
-  const pending = await peer.send({ targetId, text: '排队期间解除联系人' });
+  const pending = await call('send_message', { target_id: targetId, text: '排队期间解除联系人' });
   if (!pending.ok) throw new Error(pending.errorCode);
   await b.inbox.sync();
   await b.inbox.act({ kind: 'handle', messageId: pending.messageId });
   const claim = b.received[1]!;
   await a.inbox.act({ kind: 'removeContact', actorId: b.id });
   await expect(b.inbox.authorizeDelivery(pending.messageId, claim.clientId)).rejects.toMatchObject({ code: 'CLAIM_LOST' });
+  expect(await call('send_message', { target_id: targetId, text: '已解除' })).toMatchObject({ ok: false });
   await expect(b.inbox.act({ kind: 'send', to: a.id, text: '已解除' })).rejects.toMatchObject({ code: 'CONTACT_REQUIRED' });
   expect([...a.warnings, ...b.warnings, ...c.warnings]).toEqual([]);
 });
