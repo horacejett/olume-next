@@ -314,16 +314,8 @@ export default {
       assert.ok(thread.room > 10, 'self bubble is wider than its thread entry');
       assert.ok(Math.abs(thread.offset) <= 1, `self thread entry aligns with bubble left (${thread.offset}px)`);
       assert.ok(Math.abs(thread.right) <= 1, `self message stays right-aligned (${thread.right}px)`);
-      const mention = await page.evaluate(() => {
-        const text = [...document.querySelectorAll('[data-bot-group-message-id="q2"] [data-testid="bot-group-self-bubble"] p')]
-          .map((p) => [...p.childNodes].find((n) => n.nodeType === 3 && n.data.includes('@Nova'))).find(Boolean);
-        const range = document.createRange();
-        const at = text.data.indexOf('@Nova');
-        range.setStart(text, at); range.setEnd(text, at + 5);
-        const box = range.getBoundingClientRect();
-        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-      });
-      await page.mouse.move(mention.x, mention.y);
+      await page.locator('[data-bot-group-message-id="q2"] [data-testid="bot-group-self-bubble"] [data-bot-group-mention-member="b"]')
+        .filter({ hasText: '@Nova' }).hover();
       const card = page.locator('[data-bot-group-mention-card]');
       await card.waitFor();
       assert.ok((await card.textContent()).includes('Nova'), 'the mention card names Nova');
