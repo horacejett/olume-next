@@ -61,7 +61,7 @@ export function registerMakerAuthIpc(maker: Maker): void {
       // 首次登录的常态：codex CLI 只在跑过会话后才写 cache），补一次 live 拉取。必须放在上面
       // 的 cache 回退**之后**：那次回退会以空快照收口，先补拉就会被它覆盖掉。
       if (authenticated && isCurrent()) {
-        await requestCodexModelBackfill();
+        await requestCodexModelBackfill({ liveModelsApplied });
       }
       syncOpenAiMediaAfterCodexAuthChange();
     },

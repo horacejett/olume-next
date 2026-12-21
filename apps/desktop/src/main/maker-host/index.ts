@@ -412,7 +412,9 @@ import {
   getDesktopClaudeReadOnlyAllowedTools,
   getDesktopMcpToolApprovalPolicy,
 } from './mcp-tool-approval-policy.js';
-import { mapCodexAppServerModelsToCatalog } from './codex-model-discovery.js';
+import { isDesktopCodexModelsCacheStale, mapCodexAppServerModelsToCatalog } from './codex-model-discovery.js';
+import { codexCatalogVersion, configureCodexCatalogBinary } from '../agent-binaries/codexCatalogVersion.js';
+import { ensureCodexCliLauncher } from '../agent-binaries/codex-cli-launcher.js';
 import { prepareSharedProjectSkillLinks } from './shared-global-skills.js';
 import {
   buildDesktopCapabilityRoutingPolicy,
@@ -1009,12 +1011,15 @@ export function getMaker(): Maker {
         'getMaker: Claude binary not provisioned (bootstrap must run agent-binaries.prepare("claude-code") before getMaker)',
       );
     }
-    const codexPath = getCachedBinaryStatus('codex').binaryPath;
+    const selectedCodexPath = () => getReadyBinaryPath('codex') ?? getCachedBinaryStatus('codex').binaryPath;
+    const codexPath = selectedCodexPath();
     if (!codexPath) {
       throw new Error(
         'getMaker: Codex binary not provisioned (bootstrap must run agent-binaries.prepare("codex") before getMaker)',
       );
     }
+    configureCodexCatalogBinary(selectedCodexPath);
+    ensureCodexCliLauncher(codexPath);
     // bundled ripgrep 检查与上面 claude/codex 二进制同层:真正的启动期 fail-fast
     // 在 splash check-environment(Phase 2.5,缺 rg 时 splash 进失败态可重试);
     // 这里是防御性断言 —— 走到本函数说明 bootstrap 已完成环境检查,缺 rg 即顺序
@@ -3221,8 +3226,7 @@ export function getMaker(): Maker {
       shouldBridge: _visionBridgeInstance.isTargetModel,
       describeImage: _visionBridgeInstance.describeImage,
     });
-    // 存量已登录用户补拉:maker 首次就绪后,若 Codex 已登录但当前无 codex 模型
-    // (从没跑过会话、models_cache 未生成),fire-and-forget 触发一次 live model/list。
+    // 已登录用户在模型为空、缓存过期或运行包升级后补拉一次 live model/list。
     // 不阻塞 getMaker 返回 / 启动(类比 refreshAnthropicModelsFromHttp 的后台刷新)。
     //
     // coordinator 而非一次性调用:首启这一刻 owner 绑定常常还没认领完,此时 hasCodexLogin()
@@ -3255,6 +3259,7 @@ export function getMaker(): Maker {
       hasCodexModels: () =>
         (getActiveCatalog().providers.find((p) => p.id === 'openai')?.models.codex?.length ?? 0) >
         0,
+      isModelListStale: () => isDesktopCodexModelsCacheStale(codexCatalogVersion()),
       refreshLive: () =>
         makerRef.refreshAgentLocalModels('codex', {
           credentialMode: 'oauth-bearer',
@@ -3277,11 +3282,11 @@ export function getMaker(): Maker {
  * 按 auth 事件请求一次 Codex 模型补拉(幂等 + 并发去重 + 失败封顶,见 coordinator 注释)。
  * maker 未构造时是 no-op —— 它的补拉会在构造时自己跑第一轮。
  */
-export async function requestCodexModelBackfill(): Promise<void> {
+export async function requestCodexModelBackfill(options?: { liveModelsApplied?: boolean }): Promise<void> {
   const coordinator = _codexModelBackfill;
   if (!coordinator) return;
   try {
-    const outcome = await coordinator.request();
+    const outcome = await coordinator.request(options);
     desktopMakerLogger.debug('codex model backfill request settled', { outcome });
   } catch (err) {
     // coordinator 内部已吞异常并转成 outcome;这里只兜住理论上的意外,绝不让 auth 收口抛穿。

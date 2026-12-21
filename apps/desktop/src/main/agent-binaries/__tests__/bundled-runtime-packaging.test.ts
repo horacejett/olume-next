@@ -25,6 +25,9 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 function seed(platform: string) {
+  const script = path.join('tools', 'codex-package', 'codex-path-launcher.sh');
+  fs.mkdirSync(path.join(root, path.dirname(script)), { recursive: true });
+  fs.copyFileSync(path.resolve(__dirname, '../../../../../..', script), path.join(root, script));
   for (const kind of kinds) {
     const directory = path.join(root, 'apps', BUNDLED_RUNTIME_LAYOUT[kind].source, platform);
     for (const name of [...bundledRuntimeFiles(kind, platform), '.version', 'LICENSE']) {
@@ -56,6 +59,13 @@ describe('随包 Agent 目录闭包', () => {
         });
         expect(fs.readFileSync(path.join(resources, 'tools', 'agent-runtimes', kind, 'LICENSE'), 'utf8')).toBe('synthetic');
       }
+      const cli = path.join(resources, 'tools', 'agent-runtimes', 'codex', 'codex-path', 'codex');
+      expect(fs.existsSync(cli)).toBe(!platform.startsWith('win32-'));
+      if (!platform.startsWith('win32-')) {
+        expect(fs.readFileSync(cli, 'utf8')).toContain('../bin/codex');
+        fs.accessSync(cli, fs.constants.X_OK);
+      }
+      expect(fs.existsSync(path.join(root, 'apps', 'codex-package-bin', platform, 'codex-path', 'codex'))).toBe(false);
       expect(findBundledRuntime(resources, 'unknown-arch', 'codex')).toBeNull();
     },
   );
@@ -105,4 +115,16 @@ describe('随包 Agent 目录闭包', () => {
     fs.unlinkSync(path.join(packaged, 'tools', 'agent-runtimes', 'codex', 'bin', 'codex-code-mode-host'));
     expect(() => verifyPackagedAgentRuntimes(resources, packaged, platform)).toThrow('darwin-arm64 codex');
   });
+});
+
+it('保留 Codex 自带的命令行入口，应用复制后缺失入口时拦截发包', () => {
+  const platform = 'darwin-arm64';
+  seed(platform);
+  const cli = path.join('codex-path', 'codex');
+  fs.writeFileSync(path.join(root, 'apps', 'codex-package-bin', platform, cli), 'native', { mode: 0o755 });
+  stageAgentRuntimes(desktop, platform);
+  const staged = path.join(resources, 'tools', 'agent-runtimes', 'codex', cli);
+  expect(fs.readFileSync(staged, 'utf8')).toBe('native');
+  fs.unlinkSync(staged);
+  expect(() => verifyPackagedAgentRuntimes(resources, resources, platform)).toThrow();
 });
