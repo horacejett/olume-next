@@ -530,6 +530,7 @@ export interface MakerSendTransactionDeps {
   prepareProductTurn?: (sessionId: string) => (() => void) | undefined;
   /** Synchronous final fence immediately before Session.send enters vendor code. */
   assertBeforeVendorDispatch?: (sessionId: string, sendOpts: unknown) => void;
+  assertQuotaContinuation?: (sessionId: string, sendOpts: unknown) => Promise<void>;
   onUndispatchedDirectUserTurn?: (sessionId: string) => void;
   ackInterruptedTurnDispatched?: (sessionId: string, endedAt: number) => void | Promise<void>;
   previewUserPrompt?(
@@ -1780,15 +1781,16 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         const transcriptUserClientId = persistUserMessage?.clientId
           ?? (so[PI_CACHE_RECOVERY_EXPECTATION] ? so.retryUserClientId : undefined);
         if (assertPrivateChatCurrent) await assertPrivateChatCurrent();
+        const assertQuotaContinuation = persistUserMessage?.autoResumeInfo ? deps.assertQuotaContinuation : undefined;
         // Other-task mail is the only non-scheduler turn whose reply IM relays (channelTurnSignal).
         const sendResult = await withChannelTurnSource(sess.id, channelTurnSourceFor(
           persistUserMessage?.origin,
           persistUserMessage?.botTaskCoordination !== undefined,
         ), () => sess.send(outgoing as never, {
           ...(retryTranscriptUserEntryId ? { retryTranscriptUserEntryId } : {}),
-          ...(assertContextCurrent
+          ...(assertContextCurrent || assertQuotaContinuation
             ? {
-                beforeProviderStart: assertContextCurrent,
+                ...(assertContextCurrent ? { beforeProviderStart: assertContextCurrent } : {}),
                 resolveAutoReviewUserIntent: async () => {
                   const intent = resolveScheduledIntent
                     ? await resolveScheduledIntent()
@@ -1797,7 +1799,8 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                       : undefined);
                   // Session awaits this existing authorization hook after all
                   // preparation (including vision), immediately before dispatch.
-                  await assertContextCurrent();
+                  await assertContextCurrent?.();
+                  await assertQuotaContinuation?.(sessionId, finalFenceSendOpts);
                   return intent;
                 },
               }

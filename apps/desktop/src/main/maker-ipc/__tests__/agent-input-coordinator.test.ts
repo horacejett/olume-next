@@ -14470,6 +14470,18 @@ describe('usage-limit wait (ordinary tasks)', () => {
       await flush();
     }
     const restored = restarted.coordinator.restoreUsageLimitRecovery(sid, snapshot, restarted.coordinator.getGeneration(sid))!;
+    expect(restarted.coordinator.scheduledQuotaOrigin(sid)).toEqual(snapshot.item.origin);
+    expect(restarted.coordinator.snapshotUsageLimitRecovery(sid, restored)?.item.origin).toEqual(snapshot.item.origin);
+    const realSend = restarted.sendToAgent.getMockImplementation()!;
+    const duringSend: unknown[] = [];
+    restarted.sendToAgent.mockImplementationOnce(async (...args) => {
+      const persisted = args[3].persistUserMessage;
+      duringSend.push({
+        origin: restarted.coordinator.scheduledQuotaOrigin(sid, persisted?.clientId),
+        automatic: !!persisted?.autoResumeInfo,
+      });
+      return realSend(...args);
+    });
     restarted.coordinator.setInteractionLock(sid, 'restore-test', false);
     // The saved record still owns schedule deduplication until it is consumed.
     expect(snapshot.item.origin).toMatchObject({ runId: 'old-run' });
@@ -14483,6 +14495,7 @@ describe('usage-limit wait (ordinary tasks)', () => {
     await flush();
     expect(restarted.sendToAgent).toHaveBeenCalledOnce();
     expect(restarted.sendToAgent.mock.calls[0][1]).toMatchObject({ content: kind === 'active-turn' ? CONTINUE_AFTER_ERROR_PROMPT : 'work' });
+    expect(duringSend).toEqual([{ origin: action === 'auto' ? snapshot.item.origin : undefined, automatic: action === 'auto' }]);
     expect(await restarted.coordinator.continueAfterUsageLimitReset(sid, restored, INFO)).toBe('superseded');
     restarted.setRunning(false);
     restarted.coordinator.onTurnEvent(sid, 'error', 'ordinary failure', { sdkError: 'authentication_failed' });
@@ -14545,6 +14558,12 @@ describe('usage-limit wait (ordinary tasks)', () => {
     const h = createHarness();
     const sid = 'scheduled-quota';
     const origin = { kind: 'scheduler', scheduleId: 'sch-1', scheduleName: 'Check', runId: 'run-1' } as const;
+    const actualSend = h.sendToAgent.getMockImplementation()!;
+    const duringSend: unknown[] = [];
+    h.sendToAgent.mockImplementation(async (...args) => {
+      duringSend.push(args[3].persistUserMessage?.autoResumeInfo ? h.coordinator.scheduledQuotaOrigin(sid, args[3].persistUserMessage.clientId) : undefined);
+      return actualSend(...args);
+    });
     h.setHasAssistantProgressAfter(async () => progress);
     h.coordinator.enqueue(sid, makeItem('quota-original', 'original work', { origin }));
     await flush();
@@ -14561,6 +14580,7 @@ describe('usage-limit wait (ordinary tasks)', () => {
     expect(h.sendToAgent).toHaveBeenCalledTimes(2);
     expect(h.sendToAgent.mock.calls[1][1]).toMatchObject({ content: progress ? CONTINUE_AFTER_ERROR_PROMPT : 'original work' });
     expect(h.sendToAgent.mock.calls[1][3].origin).toEqual(origin);
+    expect(duringSend).toEqual([undefined, origin]);
   });
   const INFO = {
     reason: USAGE_LIMIT_RESET_AUTO_RESUME_REASON,
