@@ -350,6 +350,13 @@ export function BotChannelsPage({ bot }: { bot: BotProfile }) {
                     </Button>
                   </div>
                 </div>
+                {view.availability === 'enabled' && botImConnectionLanesSupported() ? (
+                  <ConnectionLanes
+                    connectionId={view.id}
+                    botName={bot.name}
+                    pluginCanonicalSessionId={bot.canonicalSessionId ?? null}
+                  />
+                ) : null}
               </li>
             );
           })}
@@ -512,7 +519,11 @@ const LANE_KIND_KEY: Record<BotImConnectionLane['kind'], string> = {
  * 显示状态、最近活动和当前上下文里的消息数; 卡住时可以让某一条重新开始(同一条任务,
  * 记录保留, 下一条消息换干净的上下文)。隐藏任务没有自己的任务页, 所以这里不提供打开。
  */
-function ConnectionLanes({ connectionId, botName }: { connectionId: string; botName: string }) {
+function ConnectionLanes({ connectionId, botName, pluginCanonicalSessionId }: {
+  connectionId: string;
+  botName: string;
+  pluginCanonicalSessionId?: string | null;
+}) {
   const { t } = useBotTranslation();
   const { confirm } = useConfirmDialog();
   const [lanes, setLanes] = useState<BotImConnectionLane[] | null>(null);
@@ -636,18 +647,20 @@ function ConnectionLanes({ connectionId, botName }: { connectionId: string; botN
               </div>
               <div className="text-11 leading-[1.5] text-[var(--text-tertiary)]">{meta.join(' · ')}</div>
             </div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="md"
-              compact
-              loading={resettingId === lane.sessionId}
-              disabled={resettingId !== null && resettingId !== lane.sessionId}
-              aria-label={t('bots.channels.lanes.resetAria', { lane: name })}
-              onClick={() => void reset(lane)}
-            >
-              {t('bots.channels.lanes.reset')}
-            </Button>
+            {lane.sessionId !== pluginCanonicalSessionId ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                compact
+                loading={resettingId === lane.sessionId}
+                disabled={resettingId !== null && resettingId !== lane.sessionId}
+                aria-label={t('bots.channels.lanes.resetAria', { lane: name })}
+                onClick={() => void reset(lane)}
+              >
+                {t('bots.channels.lanes.reset')}
+              </Button>
+            ) : null}
           </div>
         );
       })}

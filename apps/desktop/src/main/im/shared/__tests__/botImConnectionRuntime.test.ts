@@ -430,11 +430,13 @@ describe('bot im connection runtime', () => {
   it('includes unbound plugin pairing candidates alongside Feishu settings in trusted windows only', async () => {
     const bind = vi.fn(async () => {});
     const unbind = vi.fn(async () => {});
+    const lanes = vi.fn(async () => ({ connectionId: '123456abcdef', lanes: [] }));
+    const manageLane = vi.fn(async () => ({ connectionId: '123456abcdef', lanes: [] }));
     const candidates = { relay: [{ label: 'Contact', senderId: 'external', routeKey: 'private' }] };
     configureBotImConnectionRuntime({ removeWechatCompanionBinding: h.drainWechat, create: vi.fn(),
       settingsIdentity: vi.fn(), listKnownGroups: vi.fn(), pluginConnections: {
         list: () => [], pairingCandidates: () => candidates, bind, has: id => id === '123456abcdef', unbind,
-        unbindForBot: vi.fn(),
+        unbindForBot: vi.fn(), lanes, manageLane,
       } });
     registerBotImConnectionIpc();
     await expect(h.ipcHandlers.get('botImConnection:set-feishu-reply-setting')!({}, {
@@ -450,6 +452,10 @@ describe('bot im connection runtime', () => {
     const input = { botId: 'bot-mia', pluginId: 'relay', channel: 'plugin' };
     await expect(h.ipcHandlers.get('botImConnection:add')!({}, input)).resolves.toEqual(payload);
     expect(bind).toHaveBeenCalledWith(input);
+    await h.ipcHandlers.get('botImConnection:list-lanes')!({}, { id: '123456abcdef' });
+    expect(lanes).toHaveBeenCalledWith('123456abcdef');
+    await h.ipcHandlers.get('botImConnection:reset-lane')!({}, { id: '123456abcdef', sessionId: 'channel:one' });
+    expect(manageLane).toHaveBeenCalledWith('123456abcdef', 'channel:one', 'reset');
     await expect(h.ipcHandlers.get('botImConnection:remove')!({}, { id: '123456abcdef' }))
       .resolves.toEqual({ ...payload, archivedSessionIds: [] });
     expect(unbind).toHaveBeenCalledWith('123456abcdef');

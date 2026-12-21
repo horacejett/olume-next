@@ -28,6 +28,13 @@ export interface MessageSourceDevice {
 }
 
 /** 插件任务派发的消息（agentMeta.sourcePlugin）。 */
+export interface MessageSourcePluginRelay {
+  platform: string;
+  chatType: 'group' | 'direct';
+  chatName?: string;
+  sender: { id: string; name: string; isOwner: boolean };
+}
+
 export const MESSAGE_SOURCE_RELAY_LIMITS = {
   platform: 32,
   chatName: 100,
@@ -38,6 +45,7 @@ export const MESSAGE_SOURCE_RELAY_LIMITS = {
 export interface MessageSourcePlugin {
   pluginId: string;
   name?: string;
+  relay?: MessageSourcePluginRelay;
 }
 
 /** Host-stamped group source of an explicitly sent private assistant message. */
@@ -63,7 +71,7 @@ export type MessageSourceSender =
       botName?: string;
       group?: MessageSourceGroup;
     }
-  | { kind: 'plugin'; pluginId: string; name?: string }
+  | { kind: 'plugin'; pluginId: string; name?: string; relay?: MessageSourcePluginRelay }
   | { kind: 'shared-member'; memberId: string; name?: string };
 
 /** 被控电脑自身的身份，用在设备说明里指明「本机」。 */
@@ -76,6 +84,10 @@ const MAX_SOURCE_NAME_LENGTH = 80;
 
 /** 不可信名字 → 单行、限长、不含书名号，避免伪造说明结构。 */
 export function sanitizeSourceName(value: unknown): string | undefined {
+  return cleanSourceText(value, MAX_SOURCE_NAME_LENGTH);
+}
+
+function cleanSourceText(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== 'string') return undefined;
   const cleaned = Array.from(value, (ch) => {
     const code = ch.charCodeAt(0);
@@ -86,8 +98,8 @@ export function sanitizeSourceName(value: unknown): string | undefined {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return undefined;
-  return cleaned.length > MAX_SOURCE_NAME_LENGTH
-    ? `${cleaned.slice(0, MAX_SOURCE_NAME_LENGTH - 1)}…`
+  return cleaned.length > maxLength
+    ? `${cleaned.slice(0, maxLength - 1)}…`
     : cleaned;
 }
 
@@ -164,7 +176,36 @@ export function readMessageSourcePlugin(meta: unknown): MessageSourcePlugin | un
   const pluginId = readString(raw, 'pluginId');
   if (!pluginId) return undefined;
   const name = sanitizeSourceName(raw.name);
-  return { pluginId, ...(name ? { name } : {}) };
+  const relay = readMessageSourcePluginRelay(raw.relay);
+  return { pluginId, ...(name ? { name } : {}), ...(relay ? { relay } : {}) };
+}
+
+function boundedRaw(value: unknown, max: number): string | undefined {
+  return typeof value === 'string' && value.trim() && value.length <= max ? value : undefined;
+}
+
+export function readMessageSourcePluginRelay(value: unknown): MessageSourcePluginRelay | undefined {
+  const raw = asRecord(value);
+  const sender = asRecord(raw?.sender);
+  if (!raw || !sender) return undefined;
+  if (raw.chatType !== 'group' && raw.chatType !== 'direct') return undefined;
+  if (typeof sender.isOwner !== 'boolean') return undefined;
+  const limits = MESSAGE_SOURCE_RELAY_LIMITS;
+  if (raw.chatName !== undefined && (typeof raw.chatName !== 'string' || raw.chatName.length > limits.chatName)) {
+    return undefined;
+  }
+  const rawPlatform = typeof raw.platform === 'string' ? raw.platform.trim() : '';
+  const platform = rawPlatform.length <= limits.platform ? cleanSourceText(rawPlatform, limits.platform) : undefined;
+  const id = cleanSourceText(boundedRaw(sender.id, limits.senderId), limits.senderId);
+  const name = cleanSourceText(boundedRaw(sender.name, limits.senderName), limits.senderName);
+  if (!platform || !id || !name) return undefined;
+  const chatName = cleanSourceText(raw.chatName, limits.chatName);
+  return {
+    platform,
+    chatType: raw.chatType,
+    ...(chatName ? { chatName } : {}),
+    sender: { id, name, isOwner: sender.isOwner },
+  };
 }
 
 export const PLUGIN_REPLY_NO_REPLY = 'NO_REPLY';
@@ -313,11 +354,23 @@ export function describeMessageSourceSender(sender: MessageSourceSender): string
       if (sender.pluginId.startsWith('mcp-app:')) return `由 MCP App${formatSourceRef(sender.name, 'mcp_server_id', sender.pluginId.slice(8))} 发送`;
       const peer = readPeerSource(sender.pluginId);
       if (peer) return `由${formatSourceRef(sender.name, 'member_id', peer.actorId)} 的 BOT 通过 OLUME 收件箱发来`;
-      return `由插件${formatSourceRef(sender.name, 'plugin_id', sender.pluginId)} 发送`;
+      const plugin = `由插件${formatSourceRef(sender.name, 'plugin_id', sender.pluginId)}`;
+      const relay = describePluginRelay(sender.relay);
+      return relay ? `${plugin} ${relay}` : `${plugin} 发送`;
     }
     case 'shared-member':
       return `由共享任务成员${formatSourceRef(sender.name, 'member_id', sender.memberId)} 发送`;
   }
+}
+
+function describePluginRelay(relay: MessageSourcePluginRelay | undefined): string | null {
+  const platform = relay && promptSafeSourceName(relay.platform);
+  if (!relay || !platform) return null;
+  const chatName = promptSafeSourceName(relay.chatName);
+  const chat = relay.chatType === 'direct' ? '私聊' : chatName ? `群「${chatName}」` : '群聊';
+  const speaker = formatSourceRef(relay.sender.name, 'user_id', relay.sender.id);
+  const owner = relay.sender.isOwner ? '，插件标明是用户本人' : '';
+  return `转发自 ${platform} ${chat}，发言人${speaker}${owner}`;
 }
 
 /** `[消息来源]` 说明；本机用户亲手输入返回 null。 */

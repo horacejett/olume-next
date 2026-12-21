@@ -350,6 +350,23 @@ describe('BotChannelsPage', () => {
     );
   });
 
+  it('shows plugin conversations but never offers a reset of the canonical task', async () => {
+    const lanes = [
+      { sessionId: 's-main', kind: 'owner-dm', chatId: null, threadId: null, name: null, state: 'idle', lastActivityAt: null, contextMessageCount: 0 },
+      { sessionId: 's-group', kind: 'group', chatId: '-1001', threadId: null, name: 'Hulu Report', state: 'failed', lastActivityAt: null, contextMessageCount: 0 },
+    ];
+    lanesApi = {
+      listLanes: vi.fn(async () => ({ connectionId: pluginConnection.id, lanes })),
+      resetLane: vi.fn(async () => ({ connectionId: pluginConnection.id, lanes })),
+    };
+    installApi({ connections: [], pluginConnections: [pluginConnection] });
+    render(<BotChannelsPage bot={{ ...mia, canonicalSessionId: 's-main' }} />);
+    const reset = await screen.findByRole('button', { name: 'bots.channels.lanes.resetAria:{"lane":"Hulu Report"}' });
+    expect(screen.getAllByRole('button', { name: /bots.channels.lanes.resetAria/ })).toHaveLength(1);
+    fireEvent.click(reset);
+    await waitFor(() => expect(lanesApi.resetLane).toHaveBeenCalledWith({ id: pluginConnection.id, sessionId: 's-group' }));
+  });
+
   it('starts one hidden task over through the connection it belongs to', async () => {
     const lanes = [
       { sessionId: 's-main', kind: 'owner-dm', chatId: null, threadId: null, name: null, state: 'idle', lastActivityAt: null, contextMessageCount: 0 },

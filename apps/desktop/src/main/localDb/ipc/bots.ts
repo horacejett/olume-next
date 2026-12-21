@@ -460,13 +460,22 @@ export async function ensureBotChannelLaneSession(input: {
   botId: string;
   routeKey: string;
   title: string;
+  isolatedGuestWorkspace?: true;
+  assertCurrent?: () => void;
 }): Promise<EnsureBotChannelLaneResult> {
   const owner = captureBotOperationOwner();
+  const assertCurrent = () => {
+    owner.assertCurrent();
+    input.assertCurrent?.();
+  };
+  assertCurrent();
   const client = getDbClient();
   const db = client.drizzle;
   const existing = await findBotChannelLaneSession(input.botId, input.routeKey);
+  assertCurrent();
   if (existing) return { ok: true, sessionId: existing, created: false };
   const [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, input.botId)).limit(1);
+  assertCurrent();
   if (!profile || profile.status !== 'active') {
     return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: 'BOT 当前不可用' };
   }
@@ -478,12 +487,17 @@ export async function ensureBotChannelLaneSession(input: {
       eq(botProfileVersions.version, profile.currentVersion),
     ))
     .limit(1);
+  assertCurrent();
   if (!profileVersion) return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: 'BOT 资料版本不存在' };
   const config = parseJson(profileVersion.capabilitiesJson);
   const primaryRoute = (await readEffectiveBotModelChain(config))[0] ?? null;
+  assertCurrent();
   if (!primaryRoute) return { ok: false, errorCode: 'NO_MODEL', message: 'BOT 还没有可用模型' };
   const workspaceKind = 'dialogue' as const;
-  const workingDir = await ensureBotWorkspaceDir(owner.userDataDir, input.botId, app.getPath('userData'));
+  const workingDir = input.isolatedGuestWorkspace
+    ? await ensureBotChatOnlyWorkspaceDir(owner.userDataDir, input.botId, input.routeKey)
+    : await ensureBotWorkspaceDir(owner.userDataDir, input.botId, app.getPath('userData'));
+  assertCurrent();
   const now = Date.now();
   const sessionId = resolveBusinessSessionId(undefined);
   const row = {
@@ -493,6 +507,7 @@ export async function ensureBotChannelLaneSession(input: {
         workspaceKind,
         workingDir,
         ...botSessionRouteFields(config, primaryRoute),
+        ...(input.isolatedGuestWorkspace ? { permissionMode: 'ask' as const } : {}),
         remoteHostId: undefined,
         source: 'bot',
       },
@@ -510,7 +525,7 @@ export async function ensureBotChannelLaneSession(input: {
     autoInitProjectGit: gitSafety.autoInitProjectGit,
     source: 'local-db:bots:create-channel-lane',
   });
-  owner.assertCurrent();
+  assertCurrent();
   let result: BotGroupsCreateLaneResult;
   try {
     result = await client.tx<BotGroupsCreateLaneResult>('bots.createChannelLane', {
@@ -542,7 +557,7 @@ export async function ensureBotChannelLaneSession(input: {
     }
     throw cause;
   }
-  owner.assertCurrent();
+  assertCurrent();
   return { ok: true, sessionId: result.sessionId, created: result.created };
 }
 

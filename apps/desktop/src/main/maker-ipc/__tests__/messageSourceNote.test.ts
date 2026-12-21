@@ -162,7 +162,7 @@ describe('delivery-path wiring (source contract)', () => {
       'inspect: async taskId =>',
     );
     expect(pluginDispatch).toContain(
-      'sourcePlugin: { pluginId, ...(pluginName ? { name: pluginName } : {}) }',
+      'sourcePlugin: { pluginId, ...(pluginName ? { name: pluginName } : {}), ...(sourceRelay ? { relay: sourceRelay } : {}) }',
     );
     expect(pluginDispatch).toContain('sanitizeSourceName(getInstalledGhostName(pluginId))');
     expect(pluginDispatch).not.toContain('origin:');

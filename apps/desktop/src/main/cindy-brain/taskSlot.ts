@@ -1,10 +1,12 @@
 import { ghostDeclaresHiddenTasks, type InstalledGhost } from '../../shared/ghost.js';
 import type { PluginTaskRequest, PluginTaskResult } from '../../shared/pluginTasks.js';
 import { isPluginTeamPlanWithinBudget } from '../../shared/pluginTasks.js';
-import { BOT_IM_PLUGIN_STATUSES, isPluginImExternalId, normalizePluginImPairingCandidates } from '../../shared/botImConnection.js';
+import { BOT_IM_PLUGIN_STATUSES, isPluginImExternalId, normalizePluginImPairingCandidates, PLUGIN_IM_GROUP_TOOLS_SUPPORTED } from '../../shared/botImConnection.js';
 import { isIpcError } from '../../shared/ipc-errors.js';
 import { hasPluginTaskApproval, hasPluginTargetApproval } from './taskCapability.js';
 import { PLUGIN_ATTACHMENT_MAX_BYTES, validPluginMessageAttachments } from '../../shared/pluginAttachments.js';
+
+import { MESSAGE_SOURCE_RELAY_LIMITS } from '@cindy/maker-shared/message-source';
 
 export const PLUGIN_TASK_OPERATIONS = [
   'capabilities',
@@ -12,6 +14,10 @@ export const PLUGIN_TASK_OPERATIONS = [
   'reportStatus',
   'listBindings',
   'setPairingCandidates',
+  'ensureLane',
+  'listLanes',
+  'resetLane',
+  'archiveLane',
   'setModel',
   'requestWriteAccess',
   'startTeam',
@@ -33,6 +39,21 @@ const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown, max: number) =>
   typeof v === 'string' && v.trim().length > 0 && v.length <= max;
+const hasControlChar = (v: string) => Array.from(v).some(ch => {
+  const code = ch.charCodeAt(0);
+  return code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029;
+});
+function validPluginTaskRelay(v: unknown): boolean {
+  const limits = MESSAGE_SOURCE_RELAY_LIMITS;
+  if (!object(v) || Object.keys(v).some(k => !['platform', 'chatType', 'chatName', 'sender'].includes(k))) return false;
+  const platform = typeof v.platform === 'string' ? v.platform.trim() : '';
+  if (!platform || platform.length > limits.platform || hasControlChar(platform)) return false;
+  if (v.chatType !== 'group' && v.chatType !== 'direct') return false;
+  if (v.chatName !== undefined && (typeof v.chatName !== 'string' || v.chatName.length > limits.chatName)) return false;
+  const sender = v.sender;
+  if (!object(sender) || Object.keys(sender).some(k => !['id', 'name', 'isOwner'].includes(k))) return false;
+  return text(sender.id, limits.senderId) && text(sender.name, limits.senderName) && typeof sender.isOwner === 'boolean';
+}
 export function validPluginTaskRequest(value: unknown): value is PluginTaskRequest {
   if (!object(value) || value.type !== 'tasks-request') return false;
   const allowed: Record<string, string[]> = {
@@ -41,6 +62,10 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     reportStatus: ['botId', 'status', 'detail'],
     listBindings: [],
     setPairingCandidates: ['candidates'],
+    ensureLane: ['botId', 'routeKey', 'senderId', 'chatType', 'title', 'target'],
+    listLanes: ['botId'],
+    archiveLane: ['botId', 'routeKey', 'expectedRevision'],
+    resetLane: ['botId', 'routeKey', 'expectedRevision'],
     setModel: ['taskId', 'expectedRevision', 'route'],
     create: ['requestKey', 'title', 'route', 'isolatedWorkspace', 'callId', 'hidden'],
     list: ['after', 'limit'],
@@ -50,11 +75,11 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     getTeam: ['taskId'],
     setTeamPlan: ['taskId', 'plan'],
     releaseWorker: ['taskId', 'workerId', 'completedAt'],
-    send: ['taskId', 'requestKey', 'expectedRevision', 'text', 'attachments'],
-    getRun: ['runId'],
-    listRuns: ['taskId', 'after', 'limit'],
-    readMessages: ['taskId', 'after', 'limit'],
-    cancel: ['runId', 'requestKey'],
+    send: ['taskId', 'requestKey', 'expectedRevision', 'text', 'attachments', 'lane', 'relay'],
+    getRun: ['runId', 'lane'],
+    listRuns: ['taskId', 'after', 'limit', 'lane'],
+    readMessages: ['taskId', 'after', 'limit', 'progressForRun', 'lane'],
+    cancel: ['runId', 'requestKey', 'lane'],
     setHidden: ['taskId', 'hidden'],
   };
   if (typeof value.kind !== 'string' || !Object.hasOwn(allowed, value.kind)) return false;
@@ -63,10 +88,22 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
   if (Object.keys(value).some((key) => !['type', 'kind', 'mobilePageId', ...allowed[kind]].includes(key)))
     return false;
   if (kind === 'requestWriteAccess' && value.mode !== undefined && !['acceptEdits', 'auto'].includes(String(value.mode))) return false;
-  if (kind === 'reportStatus' && !isPluginImExternalId(value.botId)) return false;
+  if (allowed[kind].includes('botId') && !isPluginImExternalId(value.botId)) return false;
+  if (allowed[kind].includes('routeKey') && !isPluginImExternalId(value.routeKey)) return false;
+  if (value.senderId !== undefined && !isPluginImExternalId(value.senderId)) return false;
   if (kind === 'setPairingCandidates' && !normalizePluginImPairingCandidates(value.candidates)) return false;
+  if (value.lane !== undefined && (!object(value.lane) || Object.keys(value.lane).some(key => key !== 'botId' && key !== 'routeKey')
+    || !isPluginImExternalId(value.lane.botId) || !isPluginImExternalId(value.lane.routeKey))) return false;
   if (kind === 'reportStatus' && (!(BOT_IM_PLUGIN_STATUSES as readonly unknown[]).includes(value.status) ||
     (value.detail !== undefined && (typeof value.detail !== 'string' || value.detail.length > 1024)))) return false;
+  if (kind === 'ensureLane' && ((value.chatType !== 'group' && value.chatType !== 'direct')
+    || (value.title !== undefined && (!text(value.title, 100) || hasControlChar(value.title as string)))
+    || (value.target !== undefined && value.target !== 'canonical' && value.target !== 'channel')
+    || (value.target === 'canonical' && value.chatType !== 'direct'))) return false;
+  if (['resetLane', 'archiveLane'].includes(kind) &&
+    (!Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0)) return false;
+  if (value.relay !== undefined && !validPluginTaskRelay(value.relay)) return false;
+  if (value.progressForRun !== undefined && !text(value.progressForRun, 128)) return false;
   const requires = (key: string) => text(value[key], 128);
   if (['create', 'send', 'cancel'].includes(value.kind) && !requires('requestKey')) return false;
   if (['get', 'setModel', 'send', 'listRuns', 'readMessages', 'requestWriteAccess', 'startTeam', 'getTeam', 'setTeamPlan', 'releaseWorker', 'setHidden'].includes(value.kind) && !requires('taskId'))
@@ -172,9 +209,12 @@ export async function handlePluginTaskRequest(
         sourceCallContext: true,
         messageAttachments: { kinds: ['image'], maxCount: 4, maxBytes: PLUGIN_ATTACHMENT_MAX_BYTES },
         hiddenTasks: declaresHiddenTasks(),
+        messageRelay: true,
+        companionImLanes: true,
+        companionImGroupPluginTools: PLUGIN_IM_GROUP_TOOLS_SUPPORTED,
       },
     };
-  const imBindingRequest = ['listBindings', 'setPairingCandidates', 'reportStatus'].includes(value.kind);
+  const imBindingRequest = ['listBindings', 'setPairingCandidates', 'reportStatus', 'ensureLane', 'listLanes', 'archiveLane', 'resetLane'].includes(value.kind) || 'lane' in value;
   const hasImAccess = () => {
     const ghost = deps.getGhost(pluginId);
     return ghost?.manifest.imEntrance === true && hasPluginTargetApproval(ghost);

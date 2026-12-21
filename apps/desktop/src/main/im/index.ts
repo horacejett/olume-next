@@ -6,6 +6,7 @@ import { clearPluginImPairingCandidates } from './shared/pluginImPairingCandidat
 import {
   bindPluginImConnection, configurePluginImLanes, isActivePluginImConnection, pluginImConnectionViews,
   pluginImPairingCandidateViews, unbindPluginImConnection, unbindPluginImConnectionsForBot,
+  listPluginImSettingsLanes, managePluginImSettingsLane,
 } from './shared/pluginImLaneRuntime.js';
 /**
  * main/im/index.ts
@@ -301,6 +302,8 @@ export function startImOrchestrators(): void {
       has: isActivePluginImConnection,
       unbind: unbindPluginImConnection,
       unbindForBot: unbindPluginImConnectionsForBot,
+      lanes: listPluginImSettingsLanes,
+      manageLane: managePluginImSettingsLane,
     },
     removeWechatCompanionBinding: (update, isCurrent) => {
       const generation = captureImAccountGeneration();
