@@ -503,3 +503,12 @@ function normalizeRefusalCategory(raw: unknown): string | undefined {
   const trimmed = raw.trim().toLowerCase();
   return SAFE_REFUSAL_CATEGORY_RE.test(trimmed) ? trimmed : undefined;
 }
+
+const BILLING_CODES = [
+  'credit_balance_exhausted',
+  'organization_spend_limit_exceeded',
+  'project_spend_limit_exceeded',
+  'organization_usage_limit_exceeded',
+  'insufficient_quota',
+] as const;
+export type ProviderBillingCode = typeof BILLING_CODES[number] | 'payment_required';
