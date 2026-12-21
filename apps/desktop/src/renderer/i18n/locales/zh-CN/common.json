@@ -1,5 +1,9 @@
 {
   "subscriptionAccounts": {
+    "rename": "重命名「{{name}}」",
+    "empty": "{{name}}（空分组）",
+    "deleteEmpty": "删除空分组「{{name}}」？",
+    "saveFailed": "订阅账号设置保存失败，请重试。",
     "title": "订阅账号",
     "defaultTag": "默认",
     "ready": "已连接",

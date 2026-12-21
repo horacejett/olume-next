@@ -1,5 +1,9 @@
 {
   "subscriptionAccounts": {
+    "rename": "重新命名「{{name}}」",
+    "empty": "{{name}}（空白群組）",
+    "deleteEmpty": "刪除空白群組「{{name}}」？",
+    "saveFailed": "訂閱帳號設定儲存失敗，請重試。",
     "title": "訂閱帳號",
     "defaultTag": "預設",
     "ready": "已連線",

@@ -9,8 +9,9 @@ import {
 } from '../../shared/subscriptionAccounts.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { getDesktopProviderService } from '../maker-host/createDesktopProviderService.js';
-import { accountProviderId, readSubscriptionAccountName } from './placement.js';
-import { defaultPool, isOwnedSubscriptionAccountId, readAccountBinding, readPool } from './store.js';
+import { accountProviderId, readEmptySubscriptionProviders, readSubscriptionAccountName } from './placement.js';
+import { apiKeyPoolMembers, poolDispatchOrder } from './apiKeyMembers.js';
+import { defaultPool, isOwnedSubscriptionAccountId, readAccountBinding, readLegacyCodexAccountId, readPool } from './store.js';
 
 // 只展示当前宿主已授权的订阅连接，不迁移凭据，不运行登录、探测或额度刷新。
 function subscriptionKind(provider?: ProviderView): SubscriptionProvider | undefined {
@@ -35,7 +36,9 @@ export async function readSubscriptionPool(
   const kind = subscriptionKind(selected);
   if (!kind || !selected) throw new Error('Unknown subscription provider');
 
-  const saved = providerId === kind ? readPool(kind) : null;
+  const localLegacy = kind === 'openai' && providerId !== kind && selected.source === 'user'
+    && selected.auth.native === 'codex' && Boolean(readLegacyCodexAccountId(providerId));
+  const saved = providerId === kind || localLegacy ? readPool(kind) : null;
   const pool = saved ?? defaultPool();
   const binding = (taskId ? readAccountBinding('task:' + taskId, kind) : undefined)
     ?? (nativeSessionId ? readAccountBinding('native:' + nativeSessionId, kind) : undefined);
@@ -47,8 +50,9 @@ export async function readSubscriptionPool(
     if (!isOwnedSubscriptionAccountId(account.id)) continue;
     // 只在本机有分组设置时查询。历史任务已绑定的账户，即使被挪到另一组也能追溯。
     if (saved && account.id !== bound && accountProviderId(kind, account.id) !== providerId) continue;
-    const label = saved ? readSubscriptionAccountName(kind, account.id) : undefined;
-    const source = account.id === 'default' ? selected : providers.find(provider => provider.id === legacy.get(account.id));
+    const label = providerId === kind || localLegacy ? readSubscriptionAccountName(kind, account.id) : undefined;
+    const sourceId = account.id === 'default' ? (saved ? kind : providerId) : legacy.get(account.id);
+    const source = providers.find(provider => provider.id === sourceId);
     const usable = source && subscriptionKind(source) === kind && !account.linkedLogin && !account.longLivedToken;
     const info = kind === 'openai' ? source?.openAiAccount : source?.subscriptionAccount;
     let status: SubscriptionAccountView['status'] = 'unavailable';
@@ -64,9 +68,14 @@ export async function readSubscriptionPool(
       directory: '', status, running: 0,
     });
   }
+  const emptyProviders = !assertLinkedAccess && !taskId && providerId === kind ? readEmptySubscriptionProviders(kind) : [];
   return {
     providerId, kind, configured: saved !== null, strategy: pool.strategy,
-    ...(taskId ? { boundAccountId: bound } : {}), accounts,
+    ...(taskId ? { boundAccountId: bound } : {}),
+    accounts: poolDispatchOrder(providerId, accounts),
+    ...(localLegacy && !assertLinkedAccess && !taskId ? { localLegacy: true } : {}),
+    ...(kind === 'openai' && accounts.length > 1 && apiKeyPoolMembers(providerId).length ? { orderReadOnly: true } : {}),
+    ...(emptyProviders.length ? { emptyProviders } : {}),
   };
 }
 

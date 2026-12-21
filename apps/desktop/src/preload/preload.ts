@@ -4860,7 +4860,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 供应商组：这台电脑上某个供应商的组设置(只接受本机应用窗口)。
   subscriptionAccounts: {
     onChanged: fanOutSubscriptionAccountsChanged,
-    command: (command: import('../shared/subscriptionAccounts').SubscriptionPoolReadCommand): Promise<import('../shared/subscriptionAccounts').SubscriptionPoolView> =>
+    command: (command: import('../shared/subscriptionAccounts').SubscriptionSettingsCommand): Promise<import('../shared/subscriptionAccounts').SubscriptionPoolView> =>
       ipcRenderer.invoke('maker:subscription-accounts', command),
   },
   providerGroup: {

@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ProviderView } from '@cindy/model-providers';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { SubscriptionAccountsSection } from '../SubscriptionAccountsSection';
 
+const dialog = vi.hoisted(() => ({ confirm: vi.fn(), error: vi.fn() }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => dialog }));
+vi.mock('@/lib/toast', () => ({ toast: { error: dialog.error } }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 const provider: ProviderView = {
@@ -20,6 +23,8 @@ const pool = (identity: string) => ({
 });
 beforeEach(() => {
   setDataOwnerGeneration('a', 1);
+  dialog.confirm.mockReset();
+  dialog.error.mockReset();
   command.mockReset().mockResolvedValue(pool('first@example.test'));
   changed.mockReset().mockReturnValue(off);
   off.mockReset();
@@ -66,4 +71,53 @@ it('官方通道、企业连接及其他密钥源不出现订阅管理入口', (
   rerender(<SubscriptionAccountsSection provider={{ ...provider, auth: { method: 'apiKey' } }} />);
   expect(command).not.toHaveBeenCalled();
   expect(container.childElementCount).toBe(0);
+});
+
+it('从设置页重命名，随请求发送当前数据归属和代次', async () => {
+  const confirmation = Promise.withResolvers<boolean>();
+  dialog.confirm.mockReturnValueOnce(confirmation.promise);
+  render(<SubscriptionAccountsSection provider={provider} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'subscriptionAccounts.rename' }));
+  const input = render(dialog.confirm.mock.calls[0]![0].content);
+  fireEvent.change(input.getByRole('textbox'), { target: { value: '  设计组  ' } });
+  await act(async () => confirmation.resolve(true));
+  await waitFor(() => expect(command).toHaveBeenCalledWith({
+    action: 'configure', providerId: 'openai', accountId: 'default', label: '设计组', dataOwnerId: 'a', ownerGeneration: 1,
+  }));
+});
+
+it('按键移动同组账号时保留完整顺序，写入失败提示并重新读取', async () => {
+  const current = pool('A');
+  current.accounts.push({ id: 'second', identity: 'B', status: 'ready' });
+  command.mockImplementation(async cmd => {
+    if (cmd.action === 'reorder') throw new Error('fixture');
+    return current;
+  });
+  render(<SubscriptionAccountsSection provider={provider} />);
+  const handles = await screen.findAllByRole('button', { name: 'settings.providers.order.handle' });
+  fireEvent.keyDown(handles[1]!, { key: 'ArrowUp' });
+  await waitFor(() => expect(dialog.error).toHaveBeenCalledWith('subscriptionAccounts.saveFailed'));
+  expect(command).toHaveBeenCalledWith({
+    action: 'reorder', providerId: 'openai', accountIds: ['second', 'default'], dataOwnerId: 'a', ownerGeneration: 1,
+  });
+  expect(command).toHaveBeenLastCalledWith({ action: 'read', providerId: 'openai' });
+});
+
+it('空组删除需确认，确认期间换号的请求作废', async () => {
+  const empty = { id: 'openai-sub-aabbccdd', name: '项目' };
+  command.mockResolvedValue({ ...pool('A'), emptyProviders: [empty] });
+  dialog.confirm.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+    setDataOwnerGeneration('b', 2);
+    return true;
+  }).mockResolvedValueOnce(true);
+  render(<SubscriptionAccountsSection provider={provider} />);
+  const remove = async () => {
+    const button = await screen.findByRole('button', { name: 'subscriptionAccounts.deleteEmpty' });
+    await act(async () => { fireEvent.click(button); });
+  };
+  await remove();
+  await remove();
+  expect(command.mock.calls.every(([cmd]) => cmd.action === 'read')).toBe(true);
+  await remove();
+  expect(command).toHaveBeenCalledWith({ action: 'remove-provider', providerId: empty.id, dataOwnerId: 'b', ownerGeneration: 2 });
 });

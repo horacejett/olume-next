@@ -28,8 +28,9 @@ const h = vi.hoisted(() => ({
     resolve: (result: unknown) => void;
   }>,
   customProviderRead: vi.fn(),
-  casUpdate: vi.fn(async (..._args: unknown[]) => true),
-  migrateManaged: vi.fn((_config?: unknown) => null as unknown),
+  restoreLegacy: vi.fn<(connections: Set<string>, options: { isCurrent(): boolean }) => Promise<boolean>>(async () => false),
+  casUpdate: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => true),
+  migrateManaged: vi.fn<(config?: unknown) => unknown>(() => null),
   getGrokAccessToken: vi.fn(),
   recoverGrokAuthAfterRejection: vi.fn(),
   warn: vi.fn(),
@@ -102,6 +103,8 @@ vi.mock('../../logger.js', () => ({
 vi.mock('../../authManager.js', () => ({
   getAuthState: () => ({ mode: 'signed-out', user: null }),
 }));
+vi.mock('../../subscription-accounts/placement.js', () => ({ restoreAutoMergedLegacyCodexAccounts: h.restoreLegacy }));
+vi.mock('../../subscription-accounts/quotaWriterCore.js', () => ({ withDesktopSubscriptionWriter: (run: () => unknown) => run() }));
 vi.mock('../../appSessionState.js', () => ({
   getActiveAppSession: () => ({ mode: 'signed-out', dataOwnerId: h.owner }),
   activeOwnerScopeKey: () => `signed-out:${h.owner ?? 'none'}`,
@@ -288,6 +291,35 @@ describe('provider catalog realm reload', () => {
 
     await expect(__testing.readXaiProviderOAuthToken({ forceRefresh: true })).resolves.toBeNull();
     expect(h.recoverGrokAuthAfterRejection).toHaveBeenCalledTimes(3);
+  });
+
+  it('restores imported Codex subscriptions only, preserves API providers on failure and ignores old owners', async () => {
+    const previous = getActiveCatalog();
+    const owner = h.owner;
+    const legacy: CustomProviderConfig = { id: 'legacy-imported', name: 'Old OpenAI',
+      auth: { method: 'oauth', native: 'codex' }, runtimes: { codex: {
+        baseUrl: 'https://fixture.example/codex', models: [{ id: 'gpt-migration-fixture', name: 'Fixture model' }],
+      } } };
+    const api: CustomProviderConfig = { id: 'migration-api', name: 'API stays separate', runtimes: { codex: {
+      baseUrl: 'https://fixture.example/v1', models: [{ id: 'api-fixture', name: 'API fixture' }],
+    } } };
+    try {
+      setActiveCatalog(BUNDLED_CATALOG);
+      h.customProviderRead.mockResolvedValue([legacy, api]);
+      h.restoreLegacy.mockClear().mockRejectedValueOnce(new Error('fixture unavailable'));
+      await refreshCustomProvidersIntoCatalog();
+      expect(h.restoreLegacy.mock.calls[0]?.[0]).toEqual(new Set(['legacy-imported']));
+      expect(getActiveCatalog().providers.map(item => item.id)).toContain(api.id);
+      h.customProviderRead.mockImplementationOnce(async () => { h.owner = 'account-b'; return [legacy]; });
+      await refreshCustomProvidersIntoCatalog();
+      expect(h.restoreLegacy).toHaveBeenCalledTimes(1);
+      expect(h.restoreLegacy.mock.calls[0]?.[1].isCurrent()).toBe(false);
+    } finally {
+      h.owner = owner;
+      h.customProviderRead.mockReset();
+      setCustomProviders([]);
+      setActiveCatalog(previous);
+    }
   });
 
   it('drops a stale owner custom-provider read and clears the current snapshot on failure', async () => {

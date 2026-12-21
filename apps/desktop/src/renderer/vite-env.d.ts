@@ -4153,7 +4153,7 @@ interface ElectronAPI {
     bindSession: (request: import('../shared/modelGroups').ModelGroupBindSessionRequest) => Promise<import('../shared/modelGroups').ModelGroupBindSessionResult>;
   };
   subscriptionAccounts?: {
-    command(command: import('../shared/subscriptionAccounts').SubscriptionPoolReadCommand): Promise<import('../shared/subscriptionAccounts').SubscriptionPoolView>;
+    command(command: import('../shared/subscriptionAccounts').SubscriptionSettingsCommand): Promise<import('../shared/subscriptionAccounts').SubscriptionPoolView>;
     onChanged(callback: (event: { providerId: string }) => void): () => void;
   };
   providerGroup: {

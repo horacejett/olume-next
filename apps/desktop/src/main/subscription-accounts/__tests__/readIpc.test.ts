@@ -28,7 +28,9 @@ vi.mock('../../maker-host/session-provider-store.js', () => ({ getSessionProvide
 vi.mock('../placement.js', () => ({
   accountProviderId: h.placed,
   readSubscriptionAccountName: h.label,
+  readEmptySubscriptionProviders: () => [],
 }));
+vi.mock('../apiKeyMembers.js', () => ({ poolDispatchOrder: (_id: string, rows: unknown[]) => rows }));
 vi.mock('../store.js', () => ({
   readPool: h.readPool,
   isOwnedSubscriptionAccountId: (id: string) => id === 'default',
