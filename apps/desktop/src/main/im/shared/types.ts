@@ -294,6 +294,9 @@ export interface ImChannelAdapter {
    * provider 开始前登记、终态释放(channelToolScope.ts)；不实现即本轮没有渠道工具。
    */
   channelToolScopeFor?(event: IMMessageEvent): ChannelToolScope | undefined;
+  connectedChatForLane?(botId: string, routeKey: string): string | undefined;
+  startFileRecovery?(authorize: (payload: import('@cindy/im').FileDeliveryPayload) => Promise<boolean>): () => void;
+  replyFileTransport?(): Pick<import('@cindy/im').FeishuIM, 'getBotAppId' | 'getOwnerOpenId' | 'sendReplyFile'>;
   /**
    * 本条消息的 `[渠道说明]` 来源事实（只进模型正文, 见 channelNote.ts）。
    * 缺省按入站事件通用推断（imChannelNoteSourceFromEvent）; 渠道有更准确的

@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@cindy/maker-core';
 import type { IdentityKey } from '@cindy/im';
@@ -14,9 +15,10 @@ const mocks = vi.hoisted(() => ({
   note: vi.fn(),
 }));
 vi.mock('../../../logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn() }) }));
-vi.mock('../../../localDb/client/current', () => ({
-  getDbClient: () => ({ drizzle: { select: () => ({ from: () => ({ where: () => ({ limit: mocks.limit }) }) }) } }),
-}));
+vi.mock('../../../localDb/client/current', () => {
+  const db = { drizzle: { select: () => ({ from: () => ({ where: () => ({ limit: mocks.limit }), innerJoin: () => ({ where: () => ({ limit: mocks.limit }) }) }) }) } };
+  return { getDbClient: () => db };
+});
 vi.mock('../../accountBoundary', () => ({
   captureImAccountGeneration: mocks.capture, isImAccountGenerationCurrent: mocks.current,
 }));
@@ -24,7 +26,7 @@ vi.mock('../../binding', () => ({ bindingStore: { findByTarget: mocks.binding } 
 vi.mock('../../../maker-ipc/register', () => ({
   acquirePendingAgentSwitchForDirectSend: vi.fn(),
   acquirePendingAgentSwitchForImSend: vi.fn(),
-  registerSwitchedSessionVendorOptionsResolver: vi.fn(),
+  registerSwitchedSessionVendorOptionsResolver: vi.fn(() => () => {}),
 }));
 vi.mock('../channelDefaultRouteSync', () => ({ createImChannelDefaultRouteSync: () => ({}) }));
 vi.mock('../sessionRepo', () => ({ createImSessionRepo: () => ({}) }));
@@ -70,6 +72,44 @@ beforeEach(() => {
 });
 
 describe('background output route recovery', () => {
+  it('reauthorizes pending attachments against the active original lane and source root', async () => {
+    let authorize!: Parameters<NonNullable<ImChannelAdapter['startFileRecovery']>>[0];
+    const stopRecovery = vi.fn();
+    const realpath = vi.spyOn(fs, 'realpath').mockResolvedValue('/task');
+    const output = createImOrchestrator({
+      channel: 'feishu', im: { getStatus: mocks.status }, sessions: { source: 'feishu' },
+      output: { kind: 'chunked-text' },
+      replyFileTransport: () => ({ getOwnerOpenId: () => 'ou_owner' }),
+      startFileRecovery: (callback: typeof authorize) => { authorize = callback; return stopRecovery; },
+      connectedChatForLane: (bot: string, key: string) => bot === 'buddy' && key === 'route' ? 'g/group' : undefined,
+    } as unknown as ImChannelAdapter, { instanceKey: 'recovery-test' });
+    const payload = { sessionId: 'task', lane: 'g/group', root: '/task', name: 'report.md', filePath: '/task/report.md', identity: 'identity', digest: 'digest', base64: '', createdAt: Date.now() };
+    const row = { id: 'task', status: 'active', source: 'bot', workingDir: '/task' };
+    const route = { botId: 'buddy', routeKey: 'route' };
+    try {
+      mocks.limit.mockResolvedValueOnce([row]).mockResolvedValueOnce([route]);
+      expect(await authorize(payload)).toBe(true);
+      mocks.limit.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+      expect(await authorize(payload)).toBe(false);
+      mocks.limit.mockResolvedValueOnce([row]);
+      expect(await authorize({ ...payload, root: '/another-task' })).toBe(false);
+      mocks.limit.mockResolvedValueOnce([{ ...row, remoteHostId: 'remote' }]);
+      expect(await authorize(payload)).toBe(false);
+      const lane = 'feishu-topic:om_root:omt_topic:oc_chat';
+      const native = { ...row, source: 'feishu', feishuBotAppId: 'bot', feishuOpenId: lane, imUserId: 'ou_owner' };
+      mocks.limit.mockResolvedValueOnce([native]);
+      expect(await authorize({ ...payload, lane })).toBe(true);
+      for (const change of [{ feishuBotAppId: 'other' }, { imUserId: 'ou_other' }, { feishuOpenId: 'g/chat' }, { status: 'archived' }]) {
+        mocks.limit.mockResolvedValueOnce([{ ...native, ...change }]);
+        expect(await authorize({ ...payload, lane })).toBe(false);
+      }
+      mocks.limit.mockResolvedValueOnce([row]).mockResolvedValueOnce([route]);
+      mocks.current.mockReturnValue(false);
+      expect(await authorize(payload)).toBe(false);
+    } finally { output.unregister(); realpath.mockRestore(); }
+    expect(stopRecovery).toHaveBeenCalledOnce();
+  });
+
   it.each(['desktop', 'feishu'])('prefers takeover identity over %s source', async (source) => {
     mocks.limit.mockResolvedValue([{ ...nativeRow, source }]);
     mocks.binding.mockReturnValue(binding);
@@ -94,6 +134,13 @@ describe('background output route recovery', () => {
     expect(channelTurnSourceFor(other, true)).toBeUndefined();
     expect(channelTurnSourceFor({ ...other, senderSessionId: '' }, false)).toBeUndefined();
     expect(channelTurnSourceFor({ kind: 'scheduler', scheduleId: 's' }, false)).toBeUndefined();
+  });
+
+  it('drops relay permissions when delivery was cancelled before dispatch', async () => {
+    await publishChannelTurn(session, 'undispatched');
+    expect(mocks.note).toHaveBeenCalledWith(session, undefined);
+    expect(mocks.attach).not.toHaveBeenCalled();
+    expect(mocks.limit).not.toHaveBeenCalled();
   });
 
   it('marks a harness wake-up on wired output synchronously, without a cold route lookup', () => {

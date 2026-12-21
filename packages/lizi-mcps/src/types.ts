@@ -171,7 +171,12 @@ export interface FeishuBotLaneScope {
   workingDir?: string;
 }
 
+export interface FeishuReplyFileScope {
+  sendFile(path: string, displayName?: string): Promise<{ ok: boolean; messageId?: string; reason?: string }>;
+}
+
 export interface FeishuBotMcpHostDeps {
+  readReplyFileScope?(session: FeishuBotHostSession): FeishuReplyFileScope | null;
   /**
    * 读取当前 session 的飞书逐轮作用域;非飞书轮次 / 轮次已结束返回 null。宿主实现
    * 用 `session.sessionId` + `sessionInstanceId` 查租约(旧实例借不到新实例权限)。

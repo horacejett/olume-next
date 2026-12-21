@@ -110,7 +110,8 @@ vi.mock('../fbotTitle', () => ({
   generateAndPersistFbotTitle: mocks.generateAndPersistFbotTitle,
 }));
 
-import { ImAccountScopeClosedError } from '../../accountBoundary';
+import { activateImAccountBoundary, ImAccountScopeClosedError } from '../../accountBoundary';
+import { readFeishuReplyFileScope, readChannelToolScope } from '../channelToolScope';
 import { createTurnRunner, type ImTurnRunner } from '../turnRunner';
 import { setSilencedRunProbe } from '../../../scheduler-host/silent-output';
 import type { ImCardBuilders } from '../cardBuilders';
@@ -139,6 +140,7 @@ function makeSessionHarness(sessionId: string): SessionHarness {
   );
   const session = {
     id: sessionId,
+    instanceId: 'instance-' + sessionId,
     workDir: '/tmp/slack-wd',
     agentKind: 'claude-code',
     abort: vi.fn(async () => undefined),
@@ -920,6 +922,91 @@ describe('turnRunner 渠道任务后台结果回传', () => {
     runner.attachSessionOutput(h.session, 'U1', undefined, source === 'desktop' ? undefined : source);
     return h;
   }
+
+  it('Feishu completion mail grants only a live original-lane attachment lease', async () => {
+    activateImAccountBoundary();
+    const h = await channelAndIdle('desktop');
+    let owner = 'owner';
+    const sendReplyFile = vi.fn(async (...args: unknown[]) => { void args; return { ok: true, messageId: 'receipt' }; });
+    const adapter = {
+      ...fakeAdapter,
+      im: { ...fakeAdapter.im, getStatus: () => ({ kind: 'connected' as const, appId: 'bot' }) },
+      replyFileTransport: () => ({ getBotAppId: () => 'bot', getOwnerOpenId: () => owner, sendReplyFile }),
+    };
+    const fileRunner = createTurnRunner(adapter, fakeRepo, fakeCards);
+    const ctx = { sessionId: h.session.id, sessionInstanceId: h.session.instanceId };
+    try {
+      fileRunner.attachSessionOutput(h.session, 'g/original', undefined, 'other-task');
+      const lease = readFeishuReplyFileScope(ctx)!;
+      expect(lease).not.toBeNull(); expect(readChannelToolScope(ctx)).toBeNull();
+      expect(readFeishuReplyFileScope({ ...ctx, sessionInstanceId: 'old' })).toBeNull();
+      expect(await lease.sendFile('/report.md')).toEqual({ ok: true, messageId: 'receipt' });
+      expect(sendReplyFile.mock.calls[0]?.[0]).toBe('g/original');
+      owner = 'replacement';
+      expect(readFeishuReplyFileScope(ctx)).toBeNull();
+      expect(await lease.sendFile('/report.md')).toEqual({ ok: false, reason: 'NO_ACTIVE_FEISHU_SCOPE' });
+      owner = 'owner'; h.emit({ type: 'done', data: {} });
+      expect(readFeishuReplyFileScope(ctx)).toBeNull();
+      fileRunner.noteChannelTurnSource(h.session, undefined);
+      expect(readFeishuReplyFileScope(ctx)).toBeNull();
+    } finally { await fileRunner.disposeAllSessions(); }
+  });
+
+  it('rebinds a native file reply to the current conversation and invalidates the previous grant', async () => {
+    activateImAccountBoundary();
+    const h = makeSessionHarness('native-file-route');
+    const ctx = { sessionId: h.session.id, sessionInstanceId: h.session.instanceId };
+    const sendReplyFile = vi.fn(async (..._args: unknown[]) => ({ ok: true, messageId: 'receipt' }));
+    const fileRunner = createTurnRunner({ ...fakeAdapter,
+      im: { ...fakeAdapter.im, getStatus: () => ({ kind: 'connected' as const, appId: 'bot' }) },
+      replyFileTransport: () => ({ getBotAppId: () => 'bot', getOwnerOpenId: () => 'owner', sendReplyFile }),
+    }, fakeRepo, fakeCards);
+    try {
+      fileRunner.attachSessionOutput(h.session, 'g/first', { attached: false }, 'other-task');
+      const oldLease = readFeishuReplyFileScope(ctx)!;
+      fileRunner.attachSessionOutput(h.session, 'g/second', { attached: false }, 'other-task');
+      expect(await oldLease.sendFile('/old.md')).toMatchObject({ ok: false });
+      expect(await readFeishuReplyFileScope(ctx)!.sendFile('/current.md')).toMatchObject({ ok: true });
+      expect(sendReplyFile.mock.calls.map(call => call[0])).toEqual(['g/second']);
+    } finally { await fileRunner.disposeAllSessions(); }
+  });
+
+  it.each(['cancel', 'replace-grant', 'dispose'])('keeps an uploading attachment lease revoked after %s and a new turn', async mode => {
+    activateImAccountBoundary();
+    const h = makeSessionHarness('revoked-file-turn');
+    let finishUpload!: () => void;
+    const posted = vi.fn();
+    const transport = { getBotAppId: () => 'bot', getOwnerOpenId: () => 'owner',
+      sendReplyFile: vi.fn(async (_lane: string, _file: string, _root: string, _session: string, _name: string | undefined, isActive: () => boolean) => {
+        await new Promise<void>(resolve => { finishUpload = resolve; });
+        if (!isActive()) return { ok: false, reason: 'NO_ACTIVE_FEISHU_SCOPE' };
+        posted();
+        return { ok: true, messageId: 'receipt' };
+      }) };
+    const fileRunner = createTurnRunner({ ...fakeAdapter,
+      im: { ...fakeAdapter.im, getStatus: () => ({ kind: 'connected' as const, appId: 'bot' }) },
+      replyFileTransport: () => transport,
+    }, fakeRepo, fakeCards);
+    const ctx = { sessionId: h.session.id, sessionInstanceId: h.session.instanceId };
+    try {
+      fileRunner.attachSessionOutput(h.session, 'g/original', undefined, 'other-task');
+      const oldLease = readFeishuReplyFileScope(ctx)!;
+      const sending = oldLease.sendFile('/report.md');
+      if (mode === 'cancel') fileRunner.noteChannelTurnSource(h.session, undefined);
+      if (mode === 'dispose') await fileRunner.disposeAllSessions();
+      fileRunner.attachSessionOutput(h.session, 'g/original', undefined, 'other-task');
+      const currentLease = readFeishuReplyFileScope(ctx)!;
+      expect(currentLease).not.toBeNull();
+      finishUpload();
+      expect(await sending).toMatchObject({ ok: false });
+      expect(await oldLease.sendFile('/old.md')).toMatchObject({ ok: false });
+      expect(posted).not.toHaveBeenCalled();
+      const currentSend = currentLease.sendFile('/current.md');
+      finishUpload();
+      expect(await currentSend).toMatchObject({ ok: true });
+      expect(posted).toHaveBeenCalledTimes(1);
+    } finally { await fileRunner.disposeAllSessions(); }
+  });
 
   it('桌面输入发起的轮次不回传，下一次其它任务来信仍回传', async () => {
     const h = await channelAndIdle('desktop');

@@ -45,6 +45,7 @@ import {
   FILTERED_HISTORY_PLACEHOLDER,
   looksLikePromptInjection,
 } from './groupContextInjection';
+import { feishuLaneFromRoute } from '../shared/imBotBindingRoute';
 import { createFeishuGroupTurnPermissionPolicy } from './permissionPolicy';
 import { ui, REACTION_PROCESSING } from './uiText';
 
@@ -417,6 +418,10 @@ export function buildFeishuAdapter(
     // cindy_feishu_bot 轮次内工具的逐轮作用域: 目标 chat 就是触发消息所在的 chat / 话题; 触发者
     // 是不是主人由 Main 校验过的 speaker / owner open_id 决定(不来自模型参数)。transport 就是
     // 这条连接自己的 FeishuIM —— 伙伴自有连接的工具不会串到设置页那份 bot。
+    replyFileTransport: () => feishuIm,
+    startFileRecovery: authorize => feishuIm.startReplyFileRecovery(authorize),
+    connectedChatForLane: (botId, routeKey) => botId === options.companionBotId && feishuIm.getStatus().kind === 'connected'
+      ? feishuLaneFromRoute(feishuIm.getBotAppId() ?? '', routeKey, feishuIm.getOwnerOpenId() ?? undefined) : undefined,
     channelToolScopeFor: (event): FeishuToolScope => {
       const lane = decodeFeishuLaneUserId(event.senderId);
       const requesterIsOwner = lane

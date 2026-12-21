@@ -264,6 +264,7 @@ export function createLiziMcpProviders(
               chatId, text, readFeishuChatId(current) ? undefined : current.sessionId, current,
             );
           },
+          getReplyFileScope: () => opts.feishuBot!.readReplyFileScope?.(resolveLiziMcpSessionContext(ctx)) ?? null,
           // 轮次内直通工具的作用域:逐轮租约,不来自模型参数;非飞书轮次为 null。
           // 工作目录取本次 tool-call 的 session ctx(与 cindy_telegram_bot 同源)。
           getLaneScope: () => {

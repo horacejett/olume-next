@@ -128,6 +128,24 @@ const CONFIG = {
 };
 
 describe('feishu ImChannelAdapter characterization', () => {
+  it('飞书文件恢复只匹配本 BOT 当前连接的原群和原话题', () => {
+    const stop = vi.fn();
+    const authorize = vi.fn();
+    const startReplyFileRecovery = vi.fn(() => stop);
+    const im = { ...fakeIm, getBotAppId: () => 'cli_abc', startReplyFileRecovery } as unknown as FeishuIM;
+    const bot = buildFeishuAdapter(im, CONFIG, { companionBotId: 'bot-id' });
+    expect(bot.replyFileTransport?.()).toBe(im);
+    expect(bot.startFileRecovery?.(authorize)).toBe(stop);
+    expect(startReplyFileRecovery).toHaveBeenCalledWith(authorize);
+    const original = 'im:feishu:cli_abc:g:oc_chat:t:omt_thread';
+    expect(bot.connectedChatForLane?.('bot-id', original)).toBe('g/oc_chat/omt_thread');
+    expect(bot.connectedChatForLane?.('other', original)).toBeUndefined();
+    expect(bot.connectedChatForLane?.('bot-id', original.replace('cli_abc', 'cli_other'))).toBeUndefined();
+    const topic = 'feishu-topic:om_root:omt_thread:oc_chat';
+    expect(bot.connectedChatForLane?.('bot-id', 'im:feishu:cli_abc:p:ou_owner:' + topic)).toBe(topic);
+    expect(bot.connectedChatForLane?.('bot-id', 'im:feishu:cli_abc:p:ou_guest:' + topic)).toBeUndefined();
+  });
+
   const adapter = buildFeishuAdapter(fakeIm, CONFIG);
   scopeMocks.root = path.join(os.tmpdir(), 'xdt-feishu-adapter-test');
   scopeMocks.join = path.join;
