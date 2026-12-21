@@ -29,6 +29,13 @@ export interface ProviderShareRequestItem extends ProviderSharePerson {
   expiresAt: string;
 }
 
+export interface ProviderShareUnusedLink {
+  directJoin?: boolean;
+  linkId: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
 export interface ProviderShareOwned {
   shareId: string;
   providerId: string;
@@ -37,9 +44,11 @@ export interface ProviderShareOwned {
   createdAt: string;
   members: ProviderShareMember[];
   requests: ProviderShareRequestItem[];
+  links?: ProviderShareUnusedLink[];
 }
 
 export interface ProviderShareLinkPreview {
+  directJoin?: boolean;
   shareId: string;
   providerId: string;
   providerLabel: string;
@@ -154,12 +163,16 @@ export function isProviderShareInvitation(value: unknown): value is string {
   return typeof value === 'string' && INVITATION.test(value);
 }
 
-function linkId(value: unknown): { linkId?: string } {
-  if (value === undefined) return {};
+function requiredLinkId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) {
     throw new Error('Invalid provider share link id');
   }
-  return { linkId: value };
+  return value;
+}
+
+function linkId(value: unknown): { linkId?: string } {
+  if (value === undefined) return {};
+  return { linkId: requiredLinkId(value) };
 }
 
 function parseOwned(value: unknown): ProviderShareOwned {
@@ -190,6 +203,17 @@ function parseOwned(value: unknown): ProviderShareOwned {
         expiresAt: timestamp(request.expiresAt),
       };
     }),
+    ...(item.links !== undefined ? {
+      links: list(item.links).map((raw) => {
+        const entry = row(raw);
+        return {
+          linkId: requiredLinkId(entry.linkId),
+          ...(entry.directJoin !== undefined ? { directJoin: bool(entry.directJoin) } : {}),
+          createdAt: timestamp(entry.createdAt),
+          expiresAt: timestamp(entry.expiresAt),
+        };
+      }),
+    } : {}),
   };
 }
 
@@ -214,6 +238,7 @@ function parsePreview(value: unknown): ProviderShareLinkPreview {
     deviceName: text(item.deviceName, 256),
     owner: person(item.owner),
     state: oneOf(item.state, ['unused', 'used', 'expired'] as const),
+    ...(item.directJoin !== undefined ? { directJoin: bool(item.directJoin) } : {}),
     expiresAt: timestamp(item.expiresAt),
   };
 }
@@ -252,15 +277,25 @@ export function createProviderShareApi(options: ProviderShareApiOptions) {
       const value = await request('');
       return list(value.shares).map(parseOwned);
     },
-    async createLink(input: { providerId: string; providerLabel: string; deviceName: string; identityCard: string }) {
+    async createLink(input: { providerId: string; providerLabel: string; deviceName: string; identityCard: string; directJoin?: boolean }) {
       const value = await request('/links', 'POST', {
         providerId: text(input.providerId, 256),
         providerLabel: text(input.providerLabel, 256),
         deviceName: text(input.deviceName, 256),
         identityCard: text(input.identityCard, 8192),
+        ...(input.directJoin === true ? { directJoin: true } : {}),
       });
       if (!isProviderShareInvitation(value.invitation)) throw new Error('Invalid provider share invitation');
-      return { shareId: providerShareIdentifier(value.shareId), invitation: value.invitation, expiresAt: timestamp(value.expiresAt), ...linkId(value.linkId) };
+      // 旧中继不支持直加，不能把旧版审批链接当作直加链接交付，反向也一样。
+      const directJoin = value.directJoin === undefined ? false : bool(value.directJoin);
+      if (directJoin !== (input.directJoin === true)) throw new Error('Provider share link mode mismatch');
+      return { shareId: providerShareIdentifier(value.shareId), invitation: value.invitation, expiresAt: timestamp(value.expiresAt),
+        ...linkId(value.linkId), ...(directJoin ? { directJoin: true } : {}) };
+    },
+    async revokeLink(id: string) {
+      const target = requiredLinkId(id);
+      const value = await request(`/links${segment(target)}/revoke`, 'POST', {});
+      return { linkId: requiredLinkId(value.linkId), status: oneOf(value.status, ['withdrawn'] as const) };
     },
     async approve(requestId: string) {
       const value = await request(`/requests${segment(requestId)}/approve`, 'POST', {});
