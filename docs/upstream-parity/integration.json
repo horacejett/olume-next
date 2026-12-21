@@ -354,6 +354,24 @@
           "'node:sqlite',"
         ]
       ]
+    },
+    {
+      "name": "已派发的模型组中断恢复",
+      "id": "a72bb8dfc5028d770ea7c10d0b006a9b62bca0d2",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/makerSendTransaction.ts",
+          "deps.onLocalGroupDispatched?.(sessionId, createOpts, authored?.autoResume === true);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "candidate = await readLocalGroupFallbackCandidate("
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "const committed = await bindCommittedGroupRoute(groupRecovery, selected, readLocalGroupSession);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -464,7 +482,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已接本机会话发送前换源。请求派发后的恢复、账号池、套餐余量和 Host 导入仍需对照。"
+      "note": "本机普通会话可在派发前换源及派发后同引擎恢复。跨引擎、远程、订阅账号池、限额等待、手动切换确认和 Host 导入仍需逐项验收。"
     },
     {
       "scope": [

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ScriptTarget, transpileModule } from 'typescript';
+import ts from 'typescript';
 import { canResumeAfterRuntimeFallback } from '../../maker-ipc/botCandidateRecovery';
 import {
   bindCommittedGroupRoute, createLocalGroupInputs, matchesGroupInput, readLocalGroupFallbackCandidate,
@@ -242,11 +242,15 @@ describe('local desktop session binding and subsequent sends', () => {
 
   it('allows continuing only after the runtime switch and DB readback, never after stop or manual changes', async () => {
     // 与发送事务回归相同，从注册入口提取真实事务，只替换模型、账号和锁的外部依赖。
-    const src = await fs.readFile(new URL('../../maker-ipc/register.ts', import.meta.url), 'utf8');
-    const start = src.indexOf('  const maybeApplySessionRuntimeFallback = async (');
-    const end = src.indexOf('  const sessionControlService =', start);
-    expect(start).toBeGreaterThan(0);
-    expect(end).toBeGreaterThan(start);
+    const source = ts.createSourceFile('register.ts',
+      await fs.readFile(new URL('../../maker-ipc/register.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+    const init = ts.forEachChild(source, function visit(node): ts.Expression | undefined {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'maybeApplySessionRuntimeFallback') {
+        return node.initializer;
+      }
+      return ts.forEachChild(node, visit);
+    });
+    if (!init) throw new Error('未找到会话恢复事务，无法执行回归用例');
     const applySessionRuntimeSelection = vi.fn(async () => ({ deferred: false, superseded: false }));
     const deps = {
       captureSessionRuntimeControlOwnerEpoch: () => 'a',
@@ -264,8 +268,8 @@ describe('local desktop session binding and subsequent sends', () => {
       applySessionRuntimeSelection, bindCommittedGroupRoute, runtimeSelectionRequiresModelWindowConfirmation: () => false,
       log: { info: vi.fn(), warn: vi.fn() },
     };
-    const compiled = transpileModule(src.slice(start, end) + '\nreturn maybeApplySessionRuntimeFallback;', {
-      compilerOptions: { target: ScriptTarget.ES2022 },
+    const compiled = ts.transpileModule(`return (${init.getText(source)});`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
     });
     const apply = new Function(...Object.keys(deps), compiled.outputText)(...Object.values(deps));
     await bind();
