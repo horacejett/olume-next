@@ -98,3 +98,23 @@ node apps/desktop/scripts/fixtures/peer-inbox/run.mjs
 - 桌面 typecheck、测试规范检查（362 文件在基线内）、`git diff --check` 通过。code-simplifier 复核后统一通道可用性判断，收窄共享桥创建条件并隐藏内部错误。本批五个代码文件 ESLint 原有 0 项，新增 0 项。日志在本专项 `.codex-audit/{m-release,m-upfile,m-up-v192,m-red,m-red-edge,m-tests3,m-lb2,m-tls2,m-tc2,m-hyg2,m-lint2}.log`。
 
 **三批合计仍为部分完成。** 已验证桌面访客身份和临时审批、共享任务启动及恢复时的索引隔离、撤权后的工具清单和调用校验。缺少安全交接条件的旧 Codex 任务继续拒绝启动。未实测各原生引擎工具缓存、原生双机、真实模型、在用 IM、正式云签发和部署、Windows、Linux、打包或签名。静态复核沿用现有跨平台 SDK 和桌面入口，未增加平台路径、Shell、进程管理或打包资源。回退先撤权、停止领取并关闭有关工具连接，再由总控按第三、第二、第一批的顺序撤销，保留账号隔离的共享记录和待结算文件。根文档和版本由总控统一维护。
+
+## 续批四 · 独立 BOT 与桌面处理权交接
+
+2026-12-21，在原专项 `56434f061461e1f876f4e25b317574fefb4436f0` 后继续。桌面仍对照 [makecindy/cindy v0.1.192](https://github.com/makecindy/cindy/tree/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036)，保留 Apache-2.0 和 XD Inc. 声明。独立 BOT 为 [OLUME 云 650b7827a1775cd37ca051d10e285de1d0aa8764](https://github.com/horacejett/olume-next/tree/650b7827a1775cd37ca051d10e285de1d0aa8764)，已核对远端分支，快照只读。复用已有 tsx 4.23.1（MIT）启动隔离子进程，未改依赖、根文档、独立 Host、设备模块或云端。
+
+| 场景 | 生产入口和源码映射 | 状态 |
+| --- | --- | --- |
+| 交接、续签、回到发起任务 | 上游 `apps/host/src/agent/peer-inbox.ts`、`peer-inbox.test.ts` 及桌面 `peerInboxCore.ts`、`peerInboxHolderCore.ts`、`peerInboxIpc.ts` → 当前桌面 `bootstrap-electron.ts` 的 `desktopPeerInbox.services`、`maker-ipc/register.ts` 的 `createPeerInboxQueue`、`connectDesktopPeerInbox`、`registerPeerInboxIpc`。沿用任务来源、领取轮次、恢复和禁止连环回复。个人 WSS 的 `inbox.changed` 由 `chatServer.ts` 触发重读 | adapted-port |
+| 旧电脑的处理权 | 独立云 `companion-cloud/inbox.ts` 将领取绑定到设置版本，写入设置即清除旧领取。原桌面在非处理电脑上跳过轮询却保留旧领取。现在 `peerInboxCore.ts#reconcileClaims` 同步成功后清除失效领取和计时器，保留任务关联，不向新电脑发释放请求。新增可选本地字段 `claims[].settingsRevision`，处理往返交接和重启。无版本的旧记录仍由 BOT 按领取轮次核验。仅云端确认已交接时丢弃过期回执 | intentional-divergence |
+| 拒绝授权、延迟回执 | `peerInboxHolderCore.ts#withAccount` 统一偏好与收件箱错误。同步明确返回未授权或接口关闭时，`peerInboxCore.ts#suspend` 隐藏内容、停止处理和发信。同代待确认回执留在磁盘，重新同步成功再用原操作号提交。`flushSettlement` 复用桌面请求的 `assertCurrent`，发出前检查同一条领取。见两份同名核心测试 | adapted-port |
+| 独立 BOT 正式开放 | `services/bot-worker-server.ts` 的 `createBotWorker` → `services/bot-worker.ts` → `companion-cloud/{index,model,inbox}.ts`。当前仅 `port === 0 && peerInbox === true` 接入，固定端口不启用。`/v1/me` 未声明收件箱能力，桌面 `peerInboxBootstrap.ts#setAuthorization` 缺少正式签发方。未新增放行路径 | blocked |
+
+**本机跨进程实测**
+
+- 先在独立云隔离快照运行 `services/bot-worker.test.ts`、`services/companion-cloud/{inbox,inbox-interop,storage-migration}.test.ts`。将 `OLUME_V192_SOURCE` 指向锁定的上游源码，使用 `pnpm exec vitest run --maxWorkers=1 --minWorkers=1` 追加这些路径。共 24 项通过，含上游原版消费者互通、并发认领、撤权、跨设备交接与 SQLite 迁移。
+- 复用云端原测的作用域校验和合成身份，在 [TLS 夹具](../../../apps/desktop/scripts/fixtures/peer-inbox/host.integration.test.ts) 启动四个独立进程，分别运行独立 BOT、当前桌面主进程模块、发起桌面和接手桌面的收件箱模块。仅监听 127.0.0.1 随机端口，使用临时证书和各自的临时资料。原桌面用真实本地 SQLite、任务创建与处理队列入口，另两端调用原 IPC handler 和交接核心。三端均使用合成账号，队列末端、引擎回复和账户签发由夹具提供。
+- 先确认未开放时收件箱为 404，原服务创建临时 JSON 后停写，使用云端原迁移工具转为 SQLite。原桌面经 IPC 手动领取，接手端在同一账号下切换处理电脑并取得第二次领取。原桌面只依靠 WSS 通知刷新。首轮复现仍显示处理中，修复后本地领取删除、旧回执未派发、原任务仍保留。接手端丢弃成功应答，关闭该进程与 BOT 后分别从临时资料重启。重试沿用同一操作号，磁盘待结算清空，发起端仅恢复一次原任务，线程一问一答。服务关停复核 SQLite，退出移除临时资料。
+- 复跑续批三的桌面命令，39 个文件 2,016 项通过，含 TapDB 禁用检查。复跑上文 HTTP 回环 4 项、`node apps/desktop/scripts/fixtures/peer-inbox/run.mjs` 两项通过。桌面 typecheck、测试规范、差异检查和 code-simplifier 复核通过，8 个变更代码文件 ESLint 为 0。日志见 `.codex-audit/{x-cloud,x-fork-red2,x-unit-red,x-unit-red2,x-unit2,x-wss3,x-tests1,x-loop1,x-tc1,x-lint3,x-hyg2}.log`，移植前记录见 `.codex-audit/x-baseline.md`。
+
+**保留范围**　桌面和独立 BOT 的回环交接通过，正式能力仍为部分完成。没有连接生产环境、正式账户、在用 IM 或付费模型，没有启动原生客户端。未实测物理双机、强制崩溃后引擎接续、Windows、Linux、部署与签名。静态核对仅使用 Node 路径和子进程 API，子进程仅在手动夹具中启动。实际联验使用 macOS 的 OpenSSL、临时文件权限和 Node 22 内置 SQLite。回退前先停领取并核对待确认结果，撤销本批即可，旧版本忽略新增可选字段，不需要更改云端数据结构。

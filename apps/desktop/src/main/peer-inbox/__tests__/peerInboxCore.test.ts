@@ -128,7 +128,7 @@ function harness(options: { thisDevice?: string | null; deviceId?: string | null
     warn: () => {},
   });
   return {
-    inbox, rows, calls, deliveries, add, usable,
+    inbox, rows, calls, deliveries, add, usable, settings,
     local: () => local,
     preference: () => normalizePeerInboxPreferences(preference),
     changed: () => changed,
@@ -235,6 +235,102 @@ describe('OLUME message inbox', () => {
     expect(h.deliveries).toEqual([]);
     expect(h.inbox.snapshot().handlesHere).toBe(false);
     expect(h.posted('/claim')).toEqual([]);
+  });
+
+  it('交接到另一台电脑后立即清除旧领取，迟到的任务结果不再提交', async () => {
+    const h = harness({ preferences: now });
+    const message = h.add(LIN, '切换处理电脑');
+    await h.inbox.sync();
+    const first = h.deliveries[0]!;
+    const check = await h.inbox.authorizeDelivery(message.id, first.clientId);
+    Object.assign(h.settings, { deviceId: 'other', revision: 2 });
+    await h.inbox.sync();
+    expect(check).toThrow('CLAIM_LOST');
+    expect(h.local().claims).toEqual({});
+    expect(h.inbox.snapshot().processing).toEqual([]);
+    expect(h.local().sessions[message.id]).toBe('task-1');
+    await h.inbox.settle(message.id, { kind: 'reply', text: '来自旧电脑' }, first.clientId);
+    expect(h.posted('/inbox/messages')).toEqual([]);
+    expect(h.posted('/release')).toEqual([]);
+  });
+
+  it('离线期间处理权往返，即使设备相同也不恢复旧领取或重发旧结果', async () => {
+    const h = harness({ preferences: now, beforeRequest: async route => {
+      if (route === '/inbox/messages') throw new Error('连接中断');
+    } });
+    const message = h.add(LIN, '离线交接');
+    await h.inbox.sync();
+    await h.inbox.settle(message.id, { kind: 'reply', text: '旧答复' }, h.deliveries[0]!.clientId);
+    const fresh = harness({ local: h.local() });
+    fresh.settings.revision = 3;
+    fresh.add(LIN, '离线交接', { claimed: true, attempts: 2 });
+    await fresh.inbox.sync();
+    expect(fresh.local().claims).toEqual({});
+    expect(fresh.posted('/inbox/messages')).toEqual([]);
+    expect(fresh.posted('/claim')).toEqual([]);
+  });
+
+  it('更换处理电脑再切回时，新领取不能继承旧回合的授权', async () => {
+    const h = harness({ preferences: now });
+    const msg = h.add(LIN, '接回原机');
+    await h.inbox.sync();
+    const old = h.deliveries[0]!;
+    const check = await h.inbox.authorizeDelivery(msg.id, old.clientId);
+    h.settings.revision += 2;
+    msg.claimed = false;
+    await h.inbox.sync();
+    expect(check).toThrow('CLAIM_LOST');
+    expect(h.deliveries[1]?.clientId).toBe('peer-inbox:' + msg.id + ':2');
+    await h.inbox.settle(msg.id, { kind: 'failed' }, old.clientId);
+    expect(h.local().claims[msg.id]?.epoch).toBe(2);
+    expect(h.posted('/release')).toEqual([]);
+  });
+
+  it('独立 BOT 明确拒绝登录后暂停处理，保留同代的待确认回复到授权恢复', async () => {
+    let denied = false;
+    let offline = true;
+    const h = harness({ preferences: now, beforeRequest: async route => {
+      if (route === '/inbox/settings' && denied) throw new PeerInboxError('FAILED', 401);
+      if (route === '/inbox/messages' && offline) throw new Error('连接中断');
+    } });
+    const msg = h.add(LIN, '待确认');
+    await h.inbox.sync();
+    await h.inbox.settle(msg.id, { kind: 'reply', text: '一次' }, h.deliveries[0]!.clientId);
+    const pending = h.local().claims[msg.id]?.settlement;
+    denied = true;
+    offline = false;
+    await h.inbox.sync();
+    expect(h.inbox.snapshot()).toMatchObject({ available: false, handlesHere: false, processing: [], messages: [], people: {} });
+    await expect(h.inbox.act({ kind: 'send', to: LIN, text: '禁止发送' })).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+    expect(h.local().claims[msg.id]?.settlement).toEqual(pending);
+    expect(h.posted('/inbox/messages')).toHaveLength(1);
+    denied = false;
+    await h.inbox.sync();
+    expect(h.posted('/inbox/messages')[1]).toEqual(h.posted('/inbox/messages')[0]);
+    expect(h.local().claims).toEqual({});
+  });
+
+  it('已进入发送队列的结算在实际派发前复核处理权', async () => {
+    const queued = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const dispatched = vi.fn();
+    const h = harness({ preferences: now, beforeRequest: async (route, init) => {
+      if (route !== '/inbox/messages') return;
+      queued.resolve();
+      await resume.promise;
+      init.assertCurrent?.();
+      dispatched();
+    } });
+    const msg = h.add(LIN, '派发前交接');
+    await h.inbox.sync();
+    const settling = h.inbox.settle(msg.id, { kind: 'reply', text: '旧回合' }, h.deliveries[0]!.clientId);
+    await queued.promise;
+    Object.assign(h.settings, { deviceId: 'other', revision: 2 });
+    await h.inbox.sync();
+    resume.resolve();
+    await settling;
+    expect(dispatched).not.toHaveBeenCalled();
+    expect(h.local().claims).toEqual({});
   });
 
   it('waits for the next scheduled round', async () => {
