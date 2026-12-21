@@ -63,7 +63,7 @@ test('独立进程忽略父环境，独占两把租约，预览只返回聚合�
   fs.writeFileSync(supplied, '禁止读写');
   const overrides = {
     CINDY_HOST_DATA_DIR: outside, XDT_USER_DATA_DIR: outside, OLUME_DEV_CONFIG_DIR: outside,
-    CINDY_HOST_OWNER: 'external-owner', NODE_OPTIONS: '--require=./absent.cjs',
+    OLUME_TEST_SCOPE: outside, CINDY_HOST_OWNER: 'external-owner', NODE_OPTIONS: '--require=./absent.cjs',
   };
   const previous = Object.keys(overrides).map(key => [key, process.env[key]] as const);
   try {
@@ -81,6 +81,7 @@ test('独立进程忽略父环境，独占两把租约，预览只返回聚合�
     for (const request of [
       { ...scan, dbFilePath: supplied }, { ...scan, input: { ...scan.input, dbFilePath: supplied } },
       { ...scan, input: { ...scan.input, ownerId: 'other' } }, { type: 'schedule' },
+      { type: 'record', stamp: {}, id: 'external' }, { type: 'switch', stamp: {} },
       { type: 'restore' }, { type: 'stop', profile: outside }, { type: 'scan', input: null },
     ]) {
       assert.deepEqual(await receive(request), { type: 'error', code: 'INVALID_PARAMS' });

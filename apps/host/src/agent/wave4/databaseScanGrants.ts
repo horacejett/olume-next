@@ -1,4 +1,4 @@
-// OLUME 修改自 Cindy v0.1.192（Apache-2.0），仅保留单一临时 owner 的只读预览，禁用文档授权和写入。
+// OLUME 修改自 Cindy v0.1.192（Apache-2.0），每个预览仅绑定一份临时身份库，禁用文档授权和写入。
 import { lstatSync, realpathSync } from 'node:fs';
 import { requireObject } from '../../../../desktop/src/main/utils/ipcValidate.js';
 import { createIpcError } from '../../../../desktop/src/shared/ipc-errors.js';
@@ -24,7 +24,7 @@ interface PreviewScope {
   assertOwnerCurrent(): void;
 }
 
-// 一个进程只服务启动时创建的临时 owner。没有文档授权、重启和清理写入端口。
+// 每次切换都重新创建预览，旧预览关闭后不能访问新身份的库。
 export function createDatabasePreview({ profile, file, assertOwnerCurrent }: PreviewScope) {
   const root = identity(profile, true);
   const physical = identity(file);
