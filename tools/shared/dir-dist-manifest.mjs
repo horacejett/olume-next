@@ -13,6 +13,19 @@ import { sha256File } from './verify-sha256.mjs';
 export const DIR_DIST_MANIFEST_FILE = '.manifest';
 const MARKER_FILES = new Set(['.version', DIR_DIST_MANIFEST_FILE]);
 
+export function missingDirDistFile(destDir, requiredFiles) {
+  const root = path.resolve(destDir);
+  return requiredFiles.find(file => {
+    const fullPath = path.resolve(root, file);
+    if (!fullPath.startsWith(`${root}${path.sep}`)) return true;
+    try {
+      return !fs.statSync(fullPath).isFile();
+    } catch {
+      return true;
+    }
+  });
+}
+
 /**
  * 递归收集 destDir 下全部普通文件(排序稳定),写 .manifest。symlink/目录不入清单。
  * 每条同时记录字节数与 sha256:只比字节数挡不住「同长度被替换/损坏」的资产(供应链

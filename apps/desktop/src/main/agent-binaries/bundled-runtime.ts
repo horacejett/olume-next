@@ -10,7 +10,7 @@ export const BUNDLED_RUNTIME_LAYOUT = {
   },
   pi: {
     source: 'pi-bin', executable: 'pi',
-    companions: ['theme/dark.json', 'theme/light.json', 'theme/theme-schema.json'],
+    companions: ['photon_rs_bg.wasm', 'theme/dark.json', 'theme/light.json', 'theme/theme-schema.json'],
   },
 } as const;
 
@@ -24,7 +24,7 @@ interface BundledRuntimeManifest {
 export function bundledRuntimeFiles(kind: BundledRuntimeKind, platformKey: string): string[] {
   const layout = BUNDLED_RUNTIME_LAYOUT[kind];
   return [layout.executable, ...layout.companions].map((file) =>
-    platformKey.startsWith('win32-') && !file.endsWith('.json') ? `${file}.exe` : file,
+    platformKey.startsWith('win32-') && !path.extname(file) ? `${file}.exe` : file,
   );
 }
 
