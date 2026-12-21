@@ -28,6 +28,13 @@ export interface MessageSourceDevice {
 }
 
 /** 插件任务派发的消息（agentMeta.sourcePlugin）。 */
+export const MESSAGE_SOURCE_RELAY_LIMITS = {
+  platform: 32,
+  chatName: 100,
+  senderId: 128,
+  senderName: 64,
+} as const;
+
 export interface MessageSourcePlugin {
   pluginId: string;
   name?: string;
