@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
 import { DeviceLinkError, FILE_PEER_CHANNEL, type DeviceLinkClient } from '@cindy/device-link';
+import { routeSessionPeers, type AgentNetSessionLinks } from '@cindy/agent-net';
 import { ensureInvokeLinkReady, invokeWithClosedLinkRecovery } from '../linkRecovery';
 
 // Run the production adapter with only its host dependencies injected, without
@@ -190,3 +191,252 @@ it('rejects instead of throwing when a stored direct-connection invoke outlives 
   expect(() => { closing = stored('host', 'file-peer', [{ action: 'close' }]); }).not.toThrow();
   await expect(closing).rejects.toBe(stopped);
 });
+
+const withOpenLinkDecls = source.statements.filter((node): node is ts.FunctionDeclaration =>
+  ts.isFunctionDeclaration(node) && [
+    'openRemoteLink', 'remoteInvoke', 'remoteBackgroundInvoke',
+    'backgroundInvokeDevice', 'closeRemoteLink',
+  ].includes(node.name?.text ?? ''));
+const withOpenLinkCode = ts.transpileModule(
+  withOpenLinkDecls.map(node => node.getText(source).replace(/^export /, '')).join('\n'),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+).outputText;
+
+function loadOpenLinkAdapters(overrides: Record<string, unknown>) {
+  const dependencies = {
+    DeviceLinkError, FILE_PEER_CHANNEL, ensureInvokeLinkReady, invokeWithClosedLinkRecovery,
+    parseProviderSharePeer: () => null,
+    activeOwnerScopeKey: () => 'owner', isAppSessionBoundaryPending: () => false,
+    resolveRemoteAgentTargetWhenReady: async (id: string) => id,
+    assertBackgroundLinkAccepted: () => {}, snapshotSubscriptions: () => [],
+    assertNotStandby: () => {}, assertRemoteControlTargetEnabled: () => {},
+    openLinkCloseEpochs: new Map<string, number>(),
+    openLinkInFlight: new Map(), revokedByRemote: new Set<string>(),
+    stopFilePeers: () => {}, invalidatePluginOauth: () => {},
+    linkedShareUpgrade: null, transportTimeoutReopen: { cancel() {} }, cancelSubscriptionReplay: () => {},
+    ensureOnlineForRequest: async () => {},
+    isScopedPeer: () => false,
+    tryPeerInvoke: async () => null,
+    resolveRemoteInvokeTimeoutMs: () => undefined,
+    canUpgradeLinkedShareBackgroundLink: () => false,
+    linkOpenCapabilities: () => [],
+    deviceName: () => 'test',
+    app: { getVersion: () => '1.0.0' },
+    CONTROLLER_CAPABILITIES: [],
+    OPEN_LINK_OBSERVATION_CHANNEL: 'open-link',
+    responsivenessTracker: null,
+    ...overrides,
+  };
+  return new Function(
+    ...Object.keys(dependencies),
+    withOpenLinkCode + '; return { remoteBackgroundInvoke, closeRemoteLink };',
+  )(...Object.values(dependencies)) as {
+    remoteBackgroundInvoke: (
+      deviceId: string,
+      channel: string,
+      args: unknown[],
+      options?: { preSend?: () => void },
+    ) => Promise<unknown>;
+    closeRemoteLink: (deviceId: string) => void;
+  };
+}
+
+it.each(['revoked', 'closed', 'account changed', 'valid'] as const)(
+  'enforces preSend and closeEpoch across real routeSessionPeers sessionWait (%s)',
+  async (outcome) => {
+    const enteredSessionWait = Promise.withResolvers<void>();
+    const releaseSessionWait = Promise.withResolvers<void>();
+    let linkReady = false;
+    const targetOpenLink = vi.fn(async (_dst: string, _payload: unknown, _timeout?: number, opts?: { preSend?: () => void }) => {
+      opts?.preSend?.();
+      linkReady = true;
+      return { appVersion: '1', allowlistHash: 'h' };
+    });
+    const targetInvoke = vi.fn(async (_dst: string, _payload: unknown, _timeout?: number, opts?: { preSend?: () => void }) => {
+      opts?.preSend?.();
+      return { ok: true as const, result: { providers: [] } };
+    });
+    const sessionOpenLink = vi.fn(async (_dst: string, _payload: unknown, _timeout?: number, opts?: { preSend?: () => void }) => {
+      opts?.preSend?.();
+      linkReady = true;
+      return { appVersion: '1', allowlistHash: 'h' };
+    });
+
+    const fakeTarget = {
+      openLink: targetOpenLink,
+      closeLink: vi.fn(),
+      invoke: targetInvoke,
+      isLinkReady: () => linkReady,
+      needsLinkRecovery: () => false,
+      hasPendingRequestsTo: () => false,
+      isOutboundExplicitlyClosed: () => false,
+      getPeerLinkGeneration: () => 1,
+      getReliableSendQueueDepth: () => 0,
+      hasReliableSendProgress: () => true,
+      canSendPush: () => false,
+      sendLinkAccept: vi.fn(),
+      sendInvokeResult: vi.fn(),
+      sendPush: vi.fn(),
+      onFrame: () => () => {},
+      onPeerRouteStateChanged: () => () => {},
+      onPeerStreamAccepted: () => () => {},
+      onInboundPeerReleased: () => () => {},
+      onPeerSendProgress: () => () => {},
+      onPresenceChanged: () => () => {},
+      noteRemoteControlDisabled: vi.fn(),
+      noteRemoteControlEnabled: vi.fn(),
+      getPeerLinkSnapshots: () => [],
+      start: vi.fn(),
+      stop: vi.fn(),
+      connectionFor: () => fakeTarget,
+      crossAccountConnection: () => fakeTarget,
+    } as unknown as DeviceLinkClient;
+
+    const fakeLinks = {
+      ownsOutbound: () => false,
+      ownsInbound: () => false,
+      knowsOutbound: () => false,
+      ownsGeneration: () => false,
+      ownsLinkOpen: () => false,
+      ownsRequest: () => false,
+      available: () => false,
+      involves: () => true,
+      sessionStreamId: () => undefined,
+      sessionWait: () => {
+        enteredSessionWait.resolve();
+        return releaseSessionWait.promise;
+      },
+      openLink: sessionOpenLink,
+      closeLink: vi.fn(),
+      invoke: vi.fn(),
+      isLinkReady: () => false,
+      needsLinkRecovery: () => false,
+      hasPendingRequestsTo: () => false,
+      isOutboundExplicitlyClosed: () => false,
+      getPeerLinkGeneration: () => 0,
+      getReliableSendQueueDepth: () => 0,
+      hasReliableSendProgress: () => true,
+      canSendPush: () => false,
+      sendLinkAccept: vi.fn(),
+      sendInvokeResult: vi.fn(),
+      sendPush: vi.fn(),
+      noteDeviceLinkLink: vi.fn(),
+      noteRemoteControlDisabled: vi.fn(),
+      noteRemoteControlEnabled: vi.fn(),
+      getPeerLinkSnapshots: () => [],
+      onFrame: () => () => {},
+      onPeerRouteStateChanged: () => () => {},
+      onPeerStreamAccepted: () => () => {},
+      onInboundPeerReleased: () => () => {},
+      onPeerSendProgress: () => () => {},
+      stop: vi.fn(),
+    } as unknown as AgentNetSessionLinks;
+
+    const routed = routeSessionPeers(fakeTarget, fakeLinks);
+    let authorized = true;
+    let owner = 'owner';
+    const { remoteBackgroundInvoke, closeRemoteLink } = loadOpenLinkAdapters({
+      client: routed,
+      activeOwnerScopeKey: () => owner,
+    });
+
+    const pending = remoteBackgroundInvoke('peer-b', 'maker:provider:list', [], {
+      preSend: () => { if (!authorized) throw new Error('PLUGIN_REVOKED'); },
+    });
+
+    await enteredSessionWait.promise;
+    if (outcome === 'revoked') authorized = false;
+    if (outcome === 'closed') closeRemoteLink('peer-b');
+    if (outcome === 'account changed') owner = 'another';
+    releaseSessionWait.resolve();
+
+    if (outcome === 'valid') {
+      await expect(pending).resolves.toEqual({ ok: true, result: { providers: [] } });
+      expect(targetOpenLink).toHaveBeenCalledTimes(1);
+      expect(targetInvoke).toHaveBeenCalledTimes(1);
+    } else {
+      const failure = { revoked: 'PLUGIN_REVOKED', closed: 'link closed', 'account changed': 'remote link target changed' };
+      await expect(pending).rejects.toThrow(failure[outcome]);
+      expect(sessionOpenLink).not.toHaveBeenCalled();
+      expect(targetOpenLink).not.toHaveBeenCalled();
+      expect(targetInvoke).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it.each(['both-valid', 'first-revoked', 'both-revoked'] as const)(
+  'shares one in-flight handshake across parallel cold-link directory reads (%s)',
+  async (scenario) => {
+    const enteredOnlineWait = Promise.withResolvers<void>();
+    const releaseOnlineWait = Promise.withResolvers<void>();
+    let linkReady = false;
+    const openLink = vi.fn(async (_dst: string, _payload: unknown, _timeout?: number, opts?: { preSend?: () => void }) => {
+      opts?.preSend?.();
+      linkReady = true;
+      return { appVersion: '1', allowlistHash: 'h' };
+    });
+    const invokedChannels: string[] = [];
+    const invoke = vi.fn(async (_dst: string, payload: { channel: string }, _timeout?: number, opts?: { preSend?: () => void }) => {
+      opts?.preSend?.();
+      invokedChannels.push(payload.channel);
+      return { ok: true as const, result: { channel: payload.channel } };
+    });
+
+    let waitCalls = 0;
+    const { remoteBackgroundInvoke } = loadOpenLinkAdapters({
+      ensureOnlineForRequest: async () => {
+        waitCalls += 1;
+        if (waitCalls === 1) {
+          enteredOnlineWait.resolve();
+          await releaseOnlineWait.promise;
+        }
+      },
+      client: {
+        openLink,
+        invoke,
+        closeLink: vi.fn(),
+        isLinkReady: () => linkReady,
+        needsLinkRecovery: () => false,
+      },
+    });
+
+    let auth1 = true;
+    let auth2 = true;
+    const call1 = remoteBackgroundInvoke('peer-b', 'maker:provider:list', [], {
+      preSend: () => { if (!auth1) throw new Error('CALLER_1_REVOKED'); },
+    });
+    const call2 = remoteBackgroundInvoke('peer-b', 'maker:plugin-engines:list', [], {
+      preSend: () => { if (!auth2) throw new Error('CALLER_2_REVOKED'); },
+    });
+
+    await enteredOnlineWait.promise;
+    if (scenario === 'first-revoked') auth1 = false;
+    if (scenario === 'both-revoked') {
+      auth1 = false;
+      auth2 = false;
+    }
+    releaseOnlineWait.resolve();
+
+    if (scenario === 'both-valid') {
+      await expect(Promise.all([call1, call2])).resolves.toEqual([
+        { ok: true, result: { channel: 'maker:provider:list' } },
+        { ok: true, result: { channel: 'maker:plugin-engines:list' } },
+      ]);
+      expect(openLink).toHaveBeenCalledTimes(1);
+      expect(invokedChannels.sort()).toEqual(['maker:plugin-engines:list', 'maker:provider:list']);
+    } else if (scenario === 'first-revoked') {
+      const [res1, res2] = await Promise.allSettled([call1, call2]);
+      expect(res1.status).toBe('rejected');
+      expect((res1 as PromiseRejectedResult).reason).toMatchObject({ message: 'CALLER_1_REVOKED' });
+      expect(res2).toEqual({ status: 'fulfilled', value: { ok: true, result: { channel: 'maker:plugin-engines:list' } } });
+      expect(openLink).toHaveBeenCalledTimes(1);
+      expect(invokedChannels).toEqual(['maker:plugin-engines:list']);
+    } else {
+      const [res1, res2] = await Promise.allSettled([call1, call2]);
+      expect(res1.status).toBe('rejected');
+      expect(res2.status).toBe('rejected');
+      expect(openLink).not.toHaveBeenCalled();
+      expect(invokedChannels).toEqual([]);
+    }
+  },
+);
