@@ -149,6 +149,7 @@ interface CodexUsageBucket {
 
 /** Only quota fields survive parsing; account identity and reset-credit offers stay out of the directory. */
 export interface ProviderGroupCodexUsageSnapshot {
+  nativeAccountPool?: boolean;
   appServerBuckets: Record<string, CodexUsageBucket> | null;
   webSnapshot: CodexUsageBucket | null;
 }
@@ -194,7 +195,10 @@ export function providerGroupCodexUsageSnapshot(raw: unknown): ProviderGroupCode
     ? Object.fromEntries(Object.entries(table).map(([key, bucket]) => [key, codexBucket(bucket)!]))
     : fallback ? { [codexLimitBucketKey(fallback)]: fallback } : null;
   const webSnapshot = codexBucket(value.webSnapshot ?? (value.source === 'openai-web' ? value : null));
-  return appServerBuckets || webSnapshot ? { appServerBuckets, webSnapshot } : null;
+  return appServerBuckets || webSnapshot ? {
+    appServerBuckets, webSnapshot,
+    ...(value.nativeAccountPool === true ? { nativeAccountPool: true } : {}),
+  } : null;
 }
 
 /** A completed account/rateLimits/read is fresh; cached account payloads retain each bucket's own timestamp. */
@@ -208,13 +212,16 @@ export function providerGroupCodexUsageFromReads(account: unknown, rateLimits: u
   return providerGroupCodexUsageSnapshot({
     appServerBuckets: Object.fromEntries(Object.entries(table).map(([key, bucket]) => [key, { ...bucket, updatedAt: now }])),
     webSnapshot: cached?.webSnapshot,
+    nativeAccountPool: cached?.nativeAccountPool,
   });
 }
 
 /** Select a model's own bucket before checking age: fresh unrelated buckets cannot refresh it. */
 function codexUsageState(snapshot: ProviderGroupCodexUsageSnapshot, model: string | null | undefined, now: number, agentKind?: string) {
-  const bucket = (agentKind !== undefined && agentKind !== 'codex') || model?.startsWith('chatgpt/')
-    ? snapshot.webSnapshot : matchCodexBucketForModel(snapshot.appServerBuckets, model, now);
+  const web = !snapshot.nativeAccountPool
+    && ((agentKind !== undefined && agentKind !== 'codex') || model?.startsWith('chatgpt/') === true);
+  const bucket = web ? snapshot.webSnapshot : matchCodexBucketForModel(snapshot.appServerBuckets,
+    snapshot.nativeAccountPool ? model?.replace(/^chatgpt\//, '') : model, now);
   if (!bucket || !currentSnapshot(bucket.updatedAt, now)) return providerGroupUsageState(null, model, now);
   const windows = [bucket.primary, bucket.secondary].filter((w): w is CodexUsageWindow => w !== null);
   const limit = accountUsageLimitFromWindows(windows.flatMap((w) => w.usedPercent === undefined
@@ -271,6 +278,7 @@ export function providerGroupUsageSnapshot(raw: unknown, now: number): ClaudeSub
     }),
     rateLimitStatus: typeof value.rateLimitStatus === 'string' ? value.rateLimitStatus : null,
     representativeClaim: typeof value.representativeClaim === 'string' ? value.representativeClaim : null,
+    ...(typeof value.usingOverage === 'boolean' ? { usingOverage: value.usingOverage } : {}),
   };
 }
 

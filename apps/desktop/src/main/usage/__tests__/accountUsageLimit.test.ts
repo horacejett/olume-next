@@ -150,6 +150,17 @@ describe('codexAccountUsageLimit', () => {
     },
   };
 
+  it.each(['pi', 'claude-code'])('uses the explicit native pool only for its model on %s', agentKind => {
+    const payload = { appServerBuckets: buckets, webSnapshot: { primary: { usedPercent: 100, resetsAt: RESET_5H } } };
+    const session = { agentKind, modelId: 'chatgpt/gpt-5.5' };
+    expect(codexAccountUsageLimit(payload, session)).toEqual({ limited: true, resetAtMs: RESET_5H * 1000 });
+    expect(codexAccountUsageLimit({ ...payload, nativeAccountPool: 'false' } as unknown as CodexAccountUsagePayload, session)?.limited).toBe(true);
+    const pool = { ...payload, nativeAccountPool: true };
+    expect(codexAccountUsageLimit(pool, session)).toEqual({ limited: false, resetAtMs: null });
+    expect(codexAccountUsageLimit(pool, { agentKind, modelId: 'chatgpt/gpt-5.3-codex-spark' }))
+      .toEqual({ limited: true, resetAtMs: RESET_WEEK * 1000 });
+  });
+
   it('only looks at the bucket matching the Codex session model', () => {
     expect(
       codexAccountUsageLimit(
@@ -204,6 +215,20 @@ describe('codexAccountUsageLimit', () => {
 });
 
 describe('claudeAccountUsageLimit', () => {
+  it('expires overage at its own plan reset without ignoring another exhausted window', () => {
+    const snapshot = {
+      fiveHour: { utilization: 92, resetsAt: RESET_5H },
+      usingOverage: true,
+      representativeClaim: 'five_hour',
+    };
+    expect(claudeAccountUsageLimit(snapshot, null, RESET_5H * 1000 - 1))
+      .toEqual({ limited: true, resetAtMs: RESET_5H * 1000 });
+    expect(claudeAccountUsageLimit(snapshot, null, RESET_5H * 1000))
+      .toEqual({ limited: false, resetAtMs: null });
+    expect(claudeAccountUsageLimit({ ...snapshot, sevenDay: { utilization: 100, resetsAt: RESET_WEEK } }, null, RESET_5H * 1000))
+      .toEqual({ limited: true, resetAtMs: RESET_WEEK * 1000 });
+  });
+
   it('treats the rejected headers window as exhausted', () => {
     expect(
       claudeAccountUsageLimit({

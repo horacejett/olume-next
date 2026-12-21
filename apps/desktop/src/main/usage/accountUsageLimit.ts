@@ -44,7 +44,7 @@ function codexWindows(snapshot: RateLimitSnapshot | null | undefined): UsageWind
 /**
  * ChatGPT 订阅：只看当前会话实际消耗的那一份额度，别的模型桶用满不影响本会话。
  *  - Codex 原生会话：按模型匹配 app-server 桶（没有桶表时退回顶层兼容位）；
- *  - Claude Code bridge / Pi：走 ChatGPT web 额度（WHAM 槽）。
+ *  - Claude Code bridge / Pi：默认使用网页额度，显式标为原生订阅池时使用模型额度。
  */
 export function codexAccountUsageLimit(
   payload: CodexAccountUsagePayload | null,
@@ -53,11 +53,12 @@ export function codexAccountUsageLimit(
 ): AccountUsageLimit | null {
   if (!payload) return null;
   let snapshot: RateLimitSnapshot | null;
-  if (session.agentKind === 'codex') {
+  const nativePool = payload.nativeAccountPool === true;
+  if (session.agentKind === 'codex' || nativePool) {
     const buckets = payload.appServerBuckets;
     snapshot =
       buckets && Object.keys(buckets).length > 0
-        ? matchCodexBucketForModel(buckets, session.modelId, nowMs)
+        ? matchCodexBucketForModel(buckets, nativePool ? session.modelId?.replace(/^chatgpt\//, '') : session.modelId, nowMs)
         : payload;
   } else {
     snapshot = payload.webSnapshot ?? null;
