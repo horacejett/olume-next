@@ -372,6 +372,150 @@
           "const committed = await bindCommittedGroupRoute(groupRecovery, selected, readLocalGroupSession);"
         ]
       ]
+    },
+    {
+      "name": "个人收件箱的桌面生命周期和回执",
+      "id": "f20a608b3c0c8c3b9249fcd881313ced38845602",
+      "entries": [
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "peerInbox: desktopPeerInbox.services,"
+        ],
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "desktopPeerInbox.accountReady(userId);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "const peerInbox = peerServices ? connectDesktopPeerInbox("
+        ]
+      ]
+    },
+    {
+      "name": "任务模型跨引擎故障恢复",
+      "id": "21f85919e98c93717a9377b0705dae9aafee16c3",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "...(groupRecovery && {"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "assertSelectionCurrent: () => {"
+        ]
+      ]
+    },
+    {
+      "name": "模型恢复确认和原消息重试",
+      "id": "59a64e30d04e67205ddc3356b6bf062fdaf26731",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "registerLocalGroupSwitchOffers(readLocalSwitchOffer,"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "return applyModelGroupSwitchOfferCore({"
+        ]
+      ]
+    },
+    {
+      "name": "额度等待、恢复和接管",
+      "id": "54c5c535032fb1791a50df12a6c8adf9dafc4350",
+      "entries": [
+        [
+          "packages/maker-shared/src/geminiInputRateLimit.ts",
+          "export function parseGeminiInputRateLimit("
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/agent-input-coordinator.ts",
+          "if (item.autoResumeInfo?.geminiInputRetry && parseGeminiInputRateLimit("
+        ]
+      ]
+    },
+    {
+      "name": "设备共享服务与网络核心",
+      "id": "b539d8e394aedf033f5632819cc0ca03a89ea768",
+      "entries": [
+        [
+          "packages/agent-net-relay/src/index.ts",
+          "export { startAgentNetRelay,"
+        ],
+        [
+          "packages/device-link-relay/src/turnIngress.ts",
+          "export function createTurnIngress("
+        ]
+      ]
+    },
+    {
+      "name": "独立 Host 进程独占与恢复",
+      "id": "549cc6f3acc459ebbcee11408c838a68da1e9366",
+      "entries": [
+        [
+          "apps/host/src/main.ts",
+          "return await startLifecycle();"
+        ],
+        [
+          "apps/host/src/lifecycle.ts",
+          "export async function acquireLifecycleService("
+        ]
+      ]
+    },
+    {
+      "name": "Discord 个人频道与话题入站",
+      "id": "a3f84ef0eb381ffbb68da860aa1bc5264aa8a6ef",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/settings/DiscordBotSection.tsx",
+          "<DiscordChannelAccessSection connected="
+        ]
+      ]
+    },
+    {
+      "name": "预览页内容复核与按需传输",
+      "id": "3733e96174abf23c4e5fd2962c00e02d7fb88940",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-brain/mobilePreview.ts",
+          "if (input.acceptGzip === true"
+        ],
+        [
+          "packages/device-link/src/pluginPages.ts",
+          "export interface PluginPreviewReadOptions"
+        ]
+      ]
+    },
+    {
+      "name": "协作成员命名建议",
+      "id": "f9cfe1624b73738ed02daf90a6af2d763deda0c5",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "registerOrcaWorkerLabelIpc(ipcMain,"
+        ],
+        [
+          "apps/desktop/src/preload/preload.ts",
+          "ipcRenderer.invoke('orca:suggest-worker-labels', roles),"
+        ]
+      ]
+    },
+    {
+      "name": "测试隔离、构建资源和升级诊断",
+      "id": "4d4411a45c0f0503a80a7092f31e0f2d4ff5ea05",
+      "entries": [
+        [
+          "scripts/run-isolated-test.mjs",
+          "export function runIsolatedCli("
+        ],
+        [
+          "apps/desktop/scripts/dev-remote-env.mjs",
+          "const launch = desktopDevLaunch(command, args);"
+        ],
+        [
+          "scripts/packaged-attach/upgrade/mac-background-exit.mjs",
+          "export async function classifyBackgroundExit("
+        ]
+      ]
     }
   ],
   "ports": {
@@ -442,7 +586,7 @@
         "packages/cindy-tools"
       ],
       "state": "open",
-      "note": "桌面收件箱正式宿主、个人 Discord 频道授权设置和群入站、官方通道自有云服务、跨平台回执与真实收件仍需联验。"
+      "note": "桌面收件箱已接宿主并验回环。个人 Discord 频道授权和群入站已接。正式云回执、访客工具授权、独立 BOT 和真实 IM 仍需联验。"
     },
     {
       "scope": [
@@ -452,7 +596,7 @@
         "packages/maker-remote-ssh"
       ],
       "state": "open",
-      "note": "独立 Host 已有隔离存储，常驻任务、设备会话及远程宿主切换未全通。"
+      "note": "独立 Host 临时资料已验排他写入、切换与恢复。常驻任务和用户资料交接未开放。"
     },
     {
       "scope": [
@@ -472,7 +616,7 @@
         "packages/agent-net-relay"
       ],
       "state": "open",
-      "note": "有便携传输与协议，原生驱动、签发、自有中继和双端协商仍缺整链。"
+      "note": "核心库、原生绑定和共享中继已集成。桌面路由、自有中继协商、双端切网与签发未全通。"
     },
     {
       "scope": [
@@ -482,7 +626,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "本机普通会话可在派发前换源及派发后同引擎恢复。跨引擎、远程、订阅账号池、限额等待、手动切换确认和 Host 导入仍需逐项验收。"
+      "note": "本机普通会话可跨引擎接续和手动确认，已接入输入限额等待。远程执行、账号池、Host 导入等需联验。"
     },
     {
       "scope": [
@@ -491,7 +635,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "复核实际插件升级、跨窗口交互与多设备定时任务。"
+      "note": "三款插件六条升级回退路径通过。跨窗口、设计变量和多设备调度仍需联验。"
     },
     {
       "scope": [
@@ -504,7 +648,7 @@
         "tools"
       ],
       "state": "open",
-      "note": "发行、依赖和平台补丁需要在实际构建中继续核对。"
+      "note": "已同步测试隔离、资源预算、工具目录和 macOS 退出诊断。实际构建和其他平台仍需验收。"
     },
     {
       "scope": [
