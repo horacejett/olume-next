@@ -6129,11 +6129,19 @@
       "beta": "Beta",
       "groups": {
         "cindy": "Official",
-        "personal": "Personal"
+        "personal": "Personal",
+        "plugins": "Messaging plugins"
       },
       "tips": {
         "cindy": "Provided and maintained by {{appName}}. No need to create a bot or supply credentials—follow the connection steps to get started.",
-        "personal": "Use your own account or bot and manage the required credentials yourself. Each channel keeps its own account, permissions, and settings."
+        "personal": "Use your own account or bot and manage the required credentials yourself. Each channel keeps its own account, permissions, and settings.",
+        "plugins": "Manage each connection on its plugin page."
+      },
+      "plugins": {
+        "rowHint": "View plugin details and settings",
+        "open": "Open plugin",
+        "openNamed": "Open {{platform}} plugin",
+        "empty": "No messaging plugins are enabled."
       },
       "defaults": {
         "title": "New Conversation Configuration",
