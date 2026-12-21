@@ -27,6 +27,7 @@ export function mergeBotProfileCapabilities(input: {
   skills?: unknown;
   hasSkills: boolean;
   capabilityBaseline?: unknown;
+  cloudSync?: { enabled: boolean; at: number };
 }): Record<string, unknown> {
   const previous = normalizeBotToolCapabilities(input.previous);
   const next = input.capabilities
@@ -62,7 +63,7 @@ export function mergeBotProfileCapabilities(input: {
     }
   }
   // 普通资料保存不可覆盖独立同步设置，包括旧窗口提交的完整表单。
-  carryCompanionCloudSync(next, input.previous);
+  carryCompanionCloudSync(next, input.previous, input.cloudSync);
   return normalizeBotToolCapabilities(next);
 }
 

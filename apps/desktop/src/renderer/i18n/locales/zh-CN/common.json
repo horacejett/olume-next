@@ -10657,6 +10657,22 @@
       "skillUpdated": "已更新技能：{{title}}"
     },
     "cloud": {
+      "sync": {
+        "label": "本机云同步",
+        "onHint": "将 BOT 资料和对话同步到云端。",
+        "offHint": "同步已关闭。云端保留已有资料和对话。",
+        "offTitle": "关闭 {{name}} 的云同步？",
+        "offDescription": "这台电脑将停止同步资料和对话，也无法移交主力电脑。云端已有内容会保留。",
+        "offConfirm": "关闭同步",
+        "onTitle": "重新开启 {{name}} 的云同步？",
+        "onDescription": "将同步当前 BOT 资料和此后的新消息。关闭期间的消息会留在本机。",
+        "onConfirm": "开启同步",
+        "notHere": "请在 {{name}} 的主力电脑上操作。",
+        "offline": "无法连接云端，请检查网络后重试。",
+        "busy": "{{name}} 正在处理其他操作，请稍后重试。",
+        "unavailable": "这台电脑暂时无法切换同步。",
+        "failed": "未能更改同步设置，请重试。"
+      },
       "homeLabel": "主力电脑",
       "thisComputer": "这台电脑",
       "homeOffline": "主力电脑「{{device}}」离线",

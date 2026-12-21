@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceLinkDeviceView } from '../../../shared/deviceLinkIpc.js';
+import { createCompanionCloudCommandCore } from '../commandCore.js';
 import { createCompanionHomeRegistry } from '../homes.js';
 import { readTranscriptPage } from '../room.js';
 import { startCompanionCloud, type CompanionCloudHost, type CompanionCloudRuntime, type CompanionRuntimeActor } from '../runtime.js';
@@ -17,7 +18,7 @@ const MIA = { name: 'Mia', description: '', soul: '', systemPrompt: '', user: ''
 let runtime: CompanionCloudRuntime | undefined;
 afterEach(() => { runtime?.dispose(); runtime = undefined; });
 
-function setup(options: { sync?: { off: boolean }; installRetirement?: () => boolean; deleteDisposition?: () => boolean; savedState?: string;
+function setup(options: { sync?: { off: boolean; since?: number }; writeCloudSync?: CompanionCloudHost['writeCloudSync']; installRetirement?: () => boolean; deleteDisposition?: () => boolean; savedState?: string;
   onRetiredCopy?: CompanionCloudHost['onRetiredCopy']; home: string | null; handler?: ApiHandler; devices?: DeviceLinkDeviceView[]; profiles?: string[];
   installationId?: string; probe?: (deviceId: string) => Promise<boolean>; values?: Array<{ key: string; value: unknown }>;
   readValues?: () => Promise<Array<{ key: string; value: unknown }>>; syncProfile?: (botId: string) => Promise<void>;
@@ -39,7 +40,7 @@ function setup(options: { sync?: { off: boolean }; installRetirement?: () => boo
   const refresh = vi.fn(async () => undefined);
   const publish = vi.fn();
   const host: CompanionCloudHost = {
-    homes: createCompanionHomeRegistry(), openState: () => state,
+    homes: createCompanionHomeRegistry(), openState: () => state, writeCloudSync: options.writeCloudSync,
     readValues: options.readValues ?? (async () => options.values ?? [{ key: 'companion.profile.v1', value: { name: 'Mia' } }]),
     canonicalSession: options.canonicalSession ?? (async () => 'session-1'), rowsAfter: options.rowsAfter ?? (async () => []), latestRows: async () => [],
     deliverToCanonical: async () => ({ ok: true }),
@@ -54,11 +55,101 @@ function setup(options: { sync?: { off: boolean }; installRetirement?: () => boo
   };
   runtime = startCompanionCloud({ api, host, endpoint: 'https://chat', humanActorId: 'human', selfDeviceId: 'desk', current: () => true,
     bots: () => actors.filter(a => a.homeDeviceId === 'desk' && !state.isDemoted(a.externalId)).map(a => ({ botId: a.externalId, actorId: a.id, name: a.name })),
-    cloudSync: { read: botId => botId === 'bot_mia' && options.sync ? options.sync : { off: false } },
+    hasLocalProfile: botId => botId === 'bot_mia',
+    cloudSync: {
+      read: botId => botId === 'bot_mia' && options.sync ? options.sync : { off: false },
+      set: (_, value) => { options.sync = value; },
+      offIds: () => options.sync?.off ? ['bot_mia'] : [],
+    },
     actors: () => actors, refresh, publish, installRetirement: options.installRetirement, deleteDisposition: options.deleteDisposition, ...(options.syncProfile ? { syncProfile: options.syncProfile } : {}),
     ...(options.paused ? { paused: options.paused } : {}) });
   return { runtime, actors, calls, local, state, refresh, publish, files };
 }
+
+describe('本机 BOT 同步开关', () => {
+  it('拒绝非法主体、非布尔开关和清空请求，只转发本机开关', async () => {
+    const write = vi.fn(async () => ({ ok: true as const }));
+    const ensure = vi.fn();
+    const commands = createCompanionCloudCommandCore(ensure, () => ({ setCloudSync: write }));
+    await expect(commands.setSync('  ', false, undefined)).rejects.toThrow();
+    await expect(commands.setSync('mia', 'true', undefined)).rejects.toThrow();
+    await expect(commands.setSync('mia', false, { clearCloud: true })).rejects.toThrow();
+    expect(ensure).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(await commands.setSync('mia', false, undefined)).toEqual({ ok: true });
+    expect(write).toHaveBeenCalledWith('mia', false);
+    expect(await createCompanionCloudCommandCore(ensure, () => null).setSync('mia', true, undefined))
+      .toEqual({ ok: false, code: 'NOT_ENABLED' });
+  });
+
+  it('关闭立即阻止新请求，重复切换返回忙，不停用或清空云端', async () => {
+    const write = vi.fn(async () => undefined);
+    const t = setup({ home: 'desk', writeCloudSync: write });
+    const off = t.runtime.setCloudSync('bot_mia', false);
+    expect(t.runtime.isLocalOnly('bot_mia')).toBe(true);
+    expect(await t.runtime.setCloudSync('bot_mia', true)).toEqual({ ok: false, code: 'BUSY' });
+    expect(await off).toEqual({ ok: true });
+    expect(await t.runtime.setCloudSync('bot_mia', false)).toEqual({ ok: true });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(t.runtime.localOnly()).toEqual([{ botId: 'bot_mia' }]);
+    expect(await t.runtime.switchHome('bot_mia', 'laptop')).toEqual({ ok: false, code: 'NOT_ENABLED' });
+    expect((await t.runtime.homeChoices('bot_mia')).mode).toBe('unavailable');
+    await t.runtime.syncNow();
+    await expect(t.runtime.transcript('actor-1')).rejects.toThrow('COMPANION_NOT_FOUND');
+    expect(await t.runtime.flushHere('bot_mia')).toEqual({ ok: false, code: 'NOT_ENABLED' });
+    expect(await t.runtime.cindyCopies()).toEqual([]);
+    expect(await t.runtime.mergeCindy('other', ['bot_mia'])).toEqual({ ok: false, code: 'NOT_ENABLED' });
+    expect(t.calls).toEqual([]);
+  });
+
+  it('只能在主力电脑上修改', async () => {
+    const write = vi.fn(async () => undefined);
+    const t = setup({ home: 'laptop', writeCloudSync: write });
+    expect(await t.runtime.setCloudSync('bot_mia', false)).toEqual({ ok: false, code: 'HOME_CONFLICT', homeDeviceId: 'laptop' });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('确认期间切换账号或更换主力电脑时不写入', async () => {
+    const write = vi.fn(async () => undefined);
+    const t = setup({ home: 'desk', writeCloudSync: write });
+    const first = t.runtime.setCloudSync('bot_mia', false);
+    t.actors[0]!.homeDeviceId = 'laptop';
+    expect(await first).toMatchObject({ ok: false, code: 'HOME_CONFLICT' });
+    t.actors[0]!.homeDeviceId = 'desk';
+    const second = t.runtime.setCloudSync('bot_mia', false);
+    t.runtime.dispose();
+    expect(await second).toMatchObject({ ok: false });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('写入失败保留原值并允许重试', async () => {
+    const write = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('write failed'));
+    const t = setup({ home: 'desk', writeCloudSync: write });
+    expect(await t.runtime.setCloudSync('bot_mia', false)).toEqual({ ok: false, code: 'FAILED' });
+    expect(t.runtime.isLocalOnly('bot_mia')).toBe(false);
+    expect(await t.runtime.setCloudSync('bot_mia', false)).toEqual({ ok: true });
+  });
+
+  it('恢复时离线、换主力或换安装均保留关闭偏好', async () => {
+    const write = vi.fn(async () => undefined);
+    let mode = 'offline';
+    const t = setup({ home: 'desk', installationId: 'mine', sync: { off: true }, writeCloudSync: write, handler: route => {
+      if (mode === 'offline') throw new Error('ECONNRESET');
+      if (route === '/actors') return [{ ...t.actors[0], homeDeviceId: mode === 'moved' ? 'laptop' : 'desk' }];
+      return [{ key: 'companion.install.v1', value: { installationId: mode, deviceId: 'desk' }, revision: 2 }];
+    } });
+    expect(await t.runtime.setCloudSync('bot_mia', true)).toMatchObject({ ok: false, code: 'OFFLINE' });
+    for (mode of ['moved', 'other']) {
+      expect(await t.runtime.setCloudSync('bot_mia', true)).toMatchObject({ ok: false, code: 'HOME_CONFLICT' });
+      expect(t.runtime.isLocalOnly('bot_mia')).toBe(true);
+    }
+    expect(write).not.toHaveBeenCalled();
+    mode = 'mine';
+    expect(await t.runtime.setCloudSync('bot_mia', true)).toEqual({ ok: true });
+    expect(t.runtime.isLocalOnly('bot_mia')).toBe(false);
+    expect(t.refresh).toHaveBeenCalledOnce();
+  });
+});
 
 describe('companion room history', () => {
   it.each(['关闭同步', '移交主力', '身份冲突'] as const)('%s 后丢弃在途响应，其他 BOT 保持可搜索', async change => {

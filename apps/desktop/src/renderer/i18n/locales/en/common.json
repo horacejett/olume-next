@@ -10692,6 +10692,22 @@
       "skillUpdated": "Updated skill: {{title}}"
     },
     "cloud": {
+      "sync": {
+        "label": "Cloud sync on this computer",
+        "onHint": "Sync the BOT profile and conversations to the cloud.",
+        "offHint": "Sync is off. Existing cloud data is kept.",
+        "offTitle": "Turn off cloud sync for {{name}}?",
+        "offDescription": "This computer will stop syncing the profile and conversations. You can’t transfer the BOT while sync is off. Existing cloud data is kept.",
+        "offConfirm": "Turn off sync",
+        "onTitle": "Turn cloud sync back on for {{name}}?",
+        "onDescription": "The current BOT profile and new messages will sync. Messages from the time sync was off will stay on this computer.",
+        "onConfirm": "Turn on sync",
+        "notHere": "Use the main computer for {{name}}.",
+        "offline": "Can’t connect to the cloud. Check your connection and try again.",
+        "busy": "{{name}} is busy. Try again later.",
+        "unavailable": "Sync settings are unavailable on this computer.",
+        "failed": "Couldn’t change sync settings. Try again."
+      },
       "homeLabel": "Main Computer",
       "thisComputer": "This computer",
       "homeOffline": "Main computer “{{device}}” is offline",

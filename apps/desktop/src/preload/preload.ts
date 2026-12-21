@@ -6368,6 +6368,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       options?: import('../shared/companionCloud').CompanionSwitchOptions,
     ): Promise<import('../shared/companionCloud').CompanionCloudActionResult> =>
       ipcRenderer.invoke('maker:companion-cloud:switch-home', botId, targetDeviceId, options),
+    setCompanionCloudSync: (botId: string, enabled: boolean): Promise<import('../shared/companionCloud').CompanionCloudActionResult> =>
+      ipcRenderer.invoke('maker:companion-cloud:set-sync', botId, enabled),
     getCompanionTranscript: (botId: string, before?: string): Promise<import('../shared/companionCloud').CompanionTranscriptPage> =>
       ipcRenderer.invoke('maker:companion-cloud:transcript', botId, before),
     getCompanionHomeChoices: (botId: string): Promise<import('../shared/companionCloud').CompanionHomeChoices> =>

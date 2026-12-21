@@ -5,6 +5,7 @@
  */
 import type {
   CompanionCindyCopy,
+  CompanionLocalOnly,
   CompanionMergeResult,
   CompanionTranscriptMessage,
   CompanionCloudActionResult,
@@ -33,6 +34,7 @@ import { COMPANION_PROFILE_KEY, COMPANION_READ_INCOMPLETE, COMPANION_VALUE_TOO_L
 /** Electron/database side of the feature, wired in register.ts. */
 export interface CompanionCloudHost {
   homes: CompanionHomeRegistry;
+  writeCloudSync?: (botId: string, enabled: boolean, at: number, assertCurrent: () => void) => Promise<void>;
   readCloudSync?: () => Promise<Map<string, CompanionCloudSyncSetting>>;
   /** 已核对云端处置，仅做保留预检，回调不能据此授权本机删除。 */
   onRetiredCopy?: (botId: string, disposition: CompanionDeletionDisposition, assertCurrent: () => void) => Promise<void>;
@@ -107,6 +109,8 @@ export interface CompanionCloudRuntime {
   searchOwnRoom: (botId: string, query: string, filter?: CompanionRoomSearchFilter) => Promise<CompanionRoomSearchResult | null>;
   readOwnRoomHistory: (botId: string, before?: string) => Promise<CompanionRoomHistoryResult | null>;
   isLocalOnly: (botId: string) => boolean;
+  localOnly: () => CompanionLocalOnly[];
+  setCloudSync: (botId: string, enabled: boolean) => Promise<CompanionCloudActionResult>;
   transcript: (botId: string, before?: string) => Promise<CompanionTranscriptPage>;
   /** The copies of Cindy in the cloud when there is more than one (otherwise empty). */
   cindyCopies: () => Promise<CompanionCindyCopy[]>;
@@ -192,7 +196,13 @@ export function startCompanionCloud(input: {
   bots: () => CompanionCloudBot[];
   /** A local companion the owner paused: not synced or moved, and a merge asks to resume it first. */
   paused?: (botId: string) => boolean;
-  cloudSync?: { read(botId: string): CompanionCloudSyncSetting };
+  cloudSync?: {
+    read(botId: string): CompanionCloudSyncSetting;
+    set(botId: string, setting: CompanionCloudSyncSetting): void;
+    offIds(): string[];
+  };
+  drainActorRegistration?: () => Promise<void>;
+  hasLocalProfile?: (botId: string) => boolean;
   /** The account's actors as last read by register(). */
   actors?: () => CompanionRuntimeActor[];
   /** Re-read actors now (forced register). */
@@ -247,10 +257,11 @@ export function startCompanionCloud(input: {
   const installs = new Map<string, { owner: InstallOwner | 'pending'; checkedAt: number; revision?: number }>();
   const installId = input.host.installationId?.();
   const installOwner = (botId: string) => installId ? installs.get(botId)?.owner : 'mine';
-  const localOnly = (botId: string) => input.cloudSync?.read(botId).off === true;
+  const switchingSync = new Set<string>();
+  const localOnly = (botId: string) => switchingSync.has(botId) || input.cloudSync?.read(botId).off === true;
   const pick = (only: Set<string> | null) => input.bots()
     .filter(bot => !localOnly(bot.botId) && (!only || only.has(bot.botId)) && installOwner(bot.botId) === 'mine');
-  const actorOf = (botId: string) => (input.actors?.() ?? []).find(a => a.kind === 'bot' && !a.disabled && (a.externalId === botId || a.id === botId));
+  const actorOf = (botId: string) => (input.actors?.() ?? []).find(a => a.kind === 'bot' && !a.disabled && !localOnly(a.externalId) && (a.externalId === botId || a.id === botId));
   const publish = () => { if (live()) input.publish?.(); };
 
   function activeActor(botId: string) {
@@ -1189,7 +1200,64 @@ export function startCompanionCloud(input: {
       return result;
     },
 
+    async setCloudSync(botId, enabled) {
+      const self = input.selfDeviceId;
+      const sync = input.cloudSync;
+      const write = input.host.writeCloudSync;
+      if (!self || !live() || !sync || !write || !input.hasLocalProfile?.(botId)) return { ok: false, code: 'NOT_ENABLED' };
+      if (switchingSync.has(botId) || autoPending.has(botId) || materializing.has(botId) || takingOver.has(botId)
+        || retiring.has(botId) || moves.has(botId)) return { ok: false, code: 'BUSY' };
+      const actor = activeActor(botId);
+      const ownsHome = () => {
+        const current = activeActor(botId);
+        const entry = state.bot(botId);
+        return current && current.id === actor?.id && current.homeDeviceId === self && (!entry || entry.actorId === current.id)
+          && !runtime.isShadowed(botId) && !entry?.retireConflict && !entry?.retirePending && input.hasLocalProfile?.(botId);
+      };
+      const conflict = (): CompanionCloudActionResult => ({ ok: false, code: 'HOME_CONFLICT', homeDeviceId: activeActor(botId)?.homeDeviceId ?? null });
+      if (!actor || !ownsHome()) return conflict();
+      if (sync.read(botId).off === !enabled) return { ok: true };
+      switchingSync.add(botId);
+      try {
+        await input.drainActorRegistration?.();
+        await mirrors.exclusive(() => uploads.exclusive(async () => undefined));
+        fence.assertCurrent();
+        if (!ownsHome()) return conflict();
+        // OLUME 云的停用会退役主体。本机暂停仅保存偏好，恢复前只读核对归属。
+        if (enabled) {
+          const actors = await input.api<CompanionRuntimeActor[]>('/actors');
+          const matches = actors.filter(a => a.kind === 'bot' && a.externalId === botId);
+          const current = matches[0];
+          if (matches.length !== 1 || !current || current.disabled || current.id !== actor.id || current.homeDeviceId !== self)
+            return { ok: false, code: 'HOME_CONFLICT', homeDeviceId: current?.homeDeviceId ?? null };
+          if ((installId || input.installRetirement?.()) && !await readRetirementInstall(input.api, actor.id, self, installId)) return conflict();
+        }
+        const assertCurrent = () => {
+          fence.assertCurrent();
+          if (!ownsHome()) throw new Error('HOME_CHANGED');
+        };
+        assertCurrent();
+        const at = Date.now();
+        await write(botId, enabled, at, assertCurrent);
+        fence.assertCurrent();
+        sync.set(botId, enabled ? { off: false, since: at } : { ...sync.read(botId), off: true });
+        invalidateBinding(botId);
+      } catch (error) {
+        return live() && !ownsHome() ? conflict() : actionFailure(error);
+      } finally {
+        switchingSync.delete(botId);
+        publish();
+      }
+      if (enabled) {
+        await input.refresh?.().catch(() => undefined);
+        uploads.kick(botId);
+        mirrors.kick(botId);
+      }
+      return { ok: true };
+    },
+
     isLocalOnly: localOnly,
+    localOnly: () => (input.cloudSync?.offIds() ?? []).map(botId => ({ botId })),
 
     async searchOtherRooms(query, { teammateId, excludeBotId, filter }) {
       const others = (input.actors?.() ?? []).flatMap(actor => {
@@ -1257,14 +1325,15 @@ export function startCompanionCloud(input: {
       if (!live()) return [];
       const copies: CompanionCindyCopy[] = [];
       for (const actor of input.actors?.() ?? []) {
-        if (actor.kind !== 'bot' || actor.disabled) continue;
+        if (actor.kind !== 'bot' || actor.disabled || localOnly(actor.externalId)) continue;
         const profile = await profileOf(actor.id).catch(() => null);
-        if (isCindyCompanion(actor.externalId, profile)) copies.push({ botId: actor.externalId, name: actor.name, homeDeviceId: actor.homeDeviceId ?? null });
+        if (!localOnly(actor.externalId) && isCindyCompanion(actor.externalId, profile)) copies.push({ botId: actor.externalId, name: actor.name, homeDeviceId: actor.homeDeviceId ?? null });
       }
       return copies.length > 1 ? copies : [];
     },
 
     async mergeCindy(keepBotId, fromBotIds) {
+      if (localOnly(keepBotId) || fromBotIds.some(localOnly)) return { ok: false, code: 'NOT_ENABLED' };
       const self = input.selfDeviceId;
       if (!self || !live()) return { ok: false, code: 'NOT_ENABLED' };
       const keep = actorOf(keepBotId);
@@ -1288,13 +1357,13 @@ export function startCompanionCloud(input: {
     },
 
     async mergeCindyHere(keepBotId, fromBotIds) {
-      if (!input.selfDeviceId || !live()) return { ok: false, code: 'NOT_ENABLED' };
+      if (!input.selfDeviceId || !live() || localOnly(keepBotId) || fromBotIds.some(localOnly)) return { ok: false, code: 'NOT_ENABLED' };
       if (actorOf(keepBotId)?.homeDeviceId !== input.selfDeviceId) return { ok: false, code: 'HOME_CONFLICT' };
       return mergeHere(keepBotId, fromBotIds);
     },
 
     async flushHere(botId) {
-      if (!input.selfDeviceId || !live()) return { ok: false, code: 'NOT_ENABLED' };
+      if (!input.selfDeviceId || !live() || localOnly(botId)) return { ok: false, code: 'NOT_ENABLED' };
       return flushOwn(botId);
     },
 

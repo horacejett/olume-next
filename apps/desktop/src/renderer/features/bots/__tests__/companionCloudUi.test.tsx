@@ -222,7 +222,7 @@ describe('BotHomeComputerSetting', () => {
   const show = (cloud: CompanionCloudSnapshot, props: Partial<typeof bot & { status: string }> = {}) => {
     resetCompanionCloudStoreForTests(cloud);
     maker.getCompanionCloudState.mockResolvedValue(cloud);
-    return render(<BotHomeComputerSetting bot={{ ...bot, ...props }} />);
+    return render(<BotHomeComputerSetting bot={{ ...bot, ...props }} cloudSync />);
   };
   beforeEach(() => { h.profiles = []; h.ensureLoaded.mockReset(); h.ensureLoaded.mockResolvedValue([]); });
 
@@ -233,6 +233,22 @@ describe('BotHomeComputerSetting', () => {
     show(cloud);
     expect(screen.queryByTestId('bot-home-computer-row')).toBeNull();
   });
+
+  it('本机主力可切换同步，关闭后不显示电脑迁移，仍可恢复', () => {
+    show(snapshot('desk'));
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
+    cleanup();
+    show({ ...snapshot(null), actors: [], localOnly: [{ botId: bot.id }] });
+    expect(screen.queryByTestId('bot-home-computer-row')).toBeNull();
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it.each([snapshot('laptop'), snapshot('desk', false), { ...snapshot('desk'), demotedBotIds: ['mia'] }])(
+    '远程副本、未启用和降级副本隐藏同步开关', cloud => {
+      show(cloud);
+      expect(screen.queryByRole('switch')).toBeNull();
+    },
+  );
 
   it('confirms before moving the companion, then opens it on the new computer', async () => {
     maker.getCompanionHomeChoices.mockResolvedValue(local());

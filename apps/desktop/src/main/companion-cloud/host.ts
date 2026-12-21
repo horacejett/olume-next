@@ -346,6 +346,11 @@ export function createCompanionCloudHost(input: {
         `${createHash('sha256').update(`${endpoint}\n${humanActorId}`).digest('hex')}.json`),
       current, log: input.log,
     }),
+    async writeCloudSync(botId, enabled, at, assertCurrent) {
+      assertCurrent();
+      await updateBotProfile({ id: botId }, undefined, undefined, { enabled, at, assertCurrent });
+      assertCurrent();
+    },
     async readCloudSync() {
       const rows = await getDbClient().drizzle
         .select({ id: botProfiles.id, config: botProfileVersions.capabilitiesJson })

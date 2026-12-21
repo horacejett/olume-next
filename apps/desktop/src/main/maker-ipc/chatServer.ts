@@ -378,7 +378,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   };
   let profiles: Array<typeof botProfiles.$inferSelect> = [];
   let cloudSync = new Map<string, CompanionCloudSyncSetting>();
-  const localOnly = (botId: string) => cloudSync.get(botId)?.off === true;
+  const localOnly = (botId: string) => companion?.isLocalOnly(botId) ?? cloudSync.get(botId)?.off === true;
   const workspaces = () => chatServerWorkspaces(config.baseUrl, selfId, current);
   const planning = new Map<string, { botId: string; controller: AbortController }>();
   // Invalidate even a send still preparing/uploading its attachments. Its delayed
@@ -727,7 +727,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   /** Publish one companion's name and avatar to its actor (home copy only). */
   async function publishActorProfile(profile: typeof profiles[number], found: Actor) {
     // Only the confirmed home installation publishes (same predicate as claiming work).
-    const mayPublish = () => current() && !found.disabled && actors.includes(found) && (!companionHome
+    const mayPublish = () => current() && !localOnly(profile.id) && !found.disabled && actors.includes(found) && (!companionHome
       || (found.homeDeviceId === selfDeviceId && !companion?.isShadowed(profile.id) && companion?.installConfirmed(profile.id, found.id)));
     if (!mayPublish()) return;
     const source = profile.avatar?.startsWith('cindy-media://') ? createHash('sha256').update(profile.avatar).digest('hex') : null;
@@ -766,10 +766,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     refreshActors = (async () => {
       actorsStale = false;
       const localProfiles = await getDbClient().drizzle.select().from(botProfiles).where(undefined);
+      const previousSync = cloudSync;
       const settings = await deps.companionCloud?.readCloudSync?.();
       if (!current()) return;
       profiles = localProfiles;
-      if (settings) cloudSync = settings;
+      if (settings && cloudSync === previousSync) cloudSync = settings;
       const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
       supportsListRemoval = me.capabilities?.conversationListStateVersion === 1;
@@ -852,7 +853,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       current: () => current() && companionHome && selfId === owner && selfDeviceId === self, log: deps.log,
       bots: () => actors.filter(a => a.kind === 'bot' && !a.disabled && a.homeDeviceId === self && localBot(a.id)?.status === 'active'
         && !companion?.isShadowed(a.externalId)).map(a => ({ botId: a.externalId, actorId: a.id, name: a.name })),
-      cloudSync: { read: botId => cloudSync.get(botId) ?? { off: false } },
+      cloudSync: { read: botId => cloudSync.get(botId) ?? { off: false },
+        set: (botId, setting) => { cloudSync = new Map(cloudSync).set(botId, setting); },
+        offIds: () => [...cloudSync].flatMap(([botId, setting]) => setting.off ? [botId] : []) },
+      drainActorRegistration: async () => { await refreshActors?.catch(() => undefined); },
+      hasLocalProfile: botId => profiles.some(p => p.id === botId && p.status !== 'deleting'),
       paused: botId => profiles.find(p => p.id === botId)?.status === 'paused',
       actors: () => actors, refresh: refreshHomes, publish: publishHomes, syncProfile: syncActorProfiles,
       // The owner's attachments go with the conversation; other devices download them from the room.
@@ -881,7 +886,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       try { host.shadows?.write(shadows); savedShadows = key; } catch (error) { deps.log?.warn('Companion shadow list not saved', chatErrorDiagnostic(error)); }
     }
     if (key !== JSON.stringify(host.homes.persistedShadows())) host.homes.setPersistedShadows(shadows);
-    host.homes.update(companionSnapshot({ enabled: true, selfDeviceId, humanActorId: selfId, actors: actors.filter(a => !localOnly(a.externalId)), demotedBotIds: shadows }));
+    host.homes.update(companionSnapshot({ enabled: true, selfDeviceId, humanActorId: selfId, actors: actors.filter(a => !localOnly(a.externalId)),
+      demotedBotIds: shadows, localOnly: runtime.localOnly() }));
   }
   /** Publish name and avatar now (before handing `botId` over); unlike refreshHomes, its failure surfaces. */
   async function syncActorProfiles(botId: string) {

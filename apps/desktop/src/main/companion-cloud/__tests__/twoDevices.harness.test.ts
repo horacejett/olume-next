@@ -68,6 +68,7 @@ async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], o
   const dir = mkdtempSync(path.join(os.tmpdir(), `companion-${name}-`));
   tempDirs.push(dir);
   const profiles = new Map<string, LocalBot>();
+  const settings = new Map<string, { off: boolean; since?: number }>();
   const memories = new Map<string, Map<string, string>>();
   const skills = new Map<string, Map<string, string>>();
   const sessions = new Map<string, string>();
@@ -92,6 +93,10 @@ async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], o
   const homes = createCompanionHomeRegistry();
   const host: CompanionCloudHost = {
     homes,
+    writeCloudSync: async (id, enabled, at, assertCurrent) => {
+      assertCurrent();
+      settings.set(id, enabled ? { off: false, since: at } : { ...settings.get(id), off: true });
+    },
     openState: (_endpoint, _human, current) => createCompanionCloudState({ filePath: path.join(dir, 'state.json'), current }),
     // Same value shapes as host.ts readCompanionValues.
     readValues: async (botId) => {
@@ -151,7 +156,8 @@ async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], o
   let actors: CompanionRuntimeActor[] = [];
   let runtime: CompanionCloudRuntime;
   const publish = () => {
-    homes.update(companionSnapshot({ enabled: true, selfDeviceId, humanActorId, actors, demotedBotIds: runtime.shadowIds() }));
+    homes.update(companionSnapshot({ enabled: true, selfDeviceId, humanActorId,
+      actors: actors.filter(actor => !runtime.isLocalOnly(actor.externalId)), localOnly: runtime.localOnly(), demotedBotIds: runtime.shadowIds() }));
   };
   /** The companion part of chatServer.register(), forced. */
   const refresh = async () => {
@@ -166,17 +172,23 @@ async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], o
     }
     actors = await api<CompanionRuntimeActor[]>('/actors');
     for (const [id, profile] of profiles) {
-      if (profile.status !== 'active' || actors.some(actor => actor.kind === 'bot' && actor.externalId === id)) continue;
+      if (runtime.isLocalOnly(id) || profile.status !== 'active' || actors.some(actor => actor.kind === 'bot' && actor.externalId === id)) continue;
       actors.push(await api<CompanionRuntimeActor>('/actors', 'POST', { operationId: randomUUID(), kind: 'bot', externalId: id, name: profile.displayName }));
     }
     await registerCompanionHomes({ api, selfDeviceId, actors, isDemoted: botId => runtime.state.isDemoted(botId),
-      botIds: [...profiles].filter(([, profile]) => profile.status === 'active').map(([id]) => id) });
+      botIds: [...profiles].filter(([id, profile]) => !runtime.isLocalOnly(id) && profile.status === 'active').map(([id]) => id) });
     runtime.reconcile([...profiles].map(([id, profile]) => ({ id, status: profile.status })));
     publish();
   };
   const start = () => {
     alive = true;
     runtime = startCompanionCloud({ api, host, endpoint: BASE!, humanActorId, selfDeviceId, current: () => alive,
+      hasLocalProfile: id => profiles.has(id),
+      cloudSync: {
+        read: id => settings.get(id) ?? { off: false },
+        set: (id, value) => settings.set(id, value),
+        offIds: () => [...settings].flatMap(([id, value]) => value.off ? [id] : []),
+      },
       installRetirement: () => installRetirement,
       deleteDisposition: () => deleteDisposition,
       bots: () => actors.filter(actor => actor.kind === 'bot' && !actor.disabled && actor.homeDeviceId === selfDeviceId
@@ -432,6 +444,39 @@ describe.skipIf(!BASE)('cloud companions against a real chat-server (two devices
   });
 
   // 旧用例只在接管完成后读取归属。这里让 B 在 A 两次写入前分别接管，验证云端真实 CAS。
+  it.runIf(checkInstallRetirement)('关闭并重启后保留云端旧消息，恢复只同步新消息', async () => {
+    const bot = 'bot_sync_' + randomUUID().slice(0, 8);
+    const home = await createDevice('macmini', () => [], { installationId: 'mac-' + randomUUID() });
+    const remote = await createDevice('laptop', () => []);
+    try {
+      home.profiles.set(bot, { status: 'active', displayName: 'Sync', description: '', soul: 'test', user: '', systemPrompt: '' });
+      const session = home.ensureSession(bot);
+      await home.refresh();
+      await waitFor(() => home.runtime.installConfirmed(bot), '确认初始安装');
+      home.addRow(session, 'user', 'before');
+      await home.runtime.syncNow();
+      await remote.refresh();
+      const messages = async () => (await remote.runtime.transcript(bot)).messages.map(m => m.text);
+      expect(await messages()).toEqual(['before']);
+      expect(await home.runtime.setCloudSync(bot, false)).toEqual({ ok: true });
+      home.stop();
+      home.restart();
+      await home.refresh();
+      expect(home.homes.snapshot().localOnly).toContainEqual({ botId: bot });
+      home.addRow(session, 'user', 'local');
+      await home.runtime.syncNow();
+      expect(await messages()).toEqual(['before']);
+      expect(await home.runtime.setCloudSync(bot, true)).toEqual({ ok: true });
+      await waitFor(() => home.runtime.installConfirmed(bot), '重新确认同一安装');
+      home.addRow(session, 'user', 'after');
+      await home.runtime.syncNow();
+      expect(await messages()).toEqual(['before', 'after']);
+    } finally {
+      home.stop();
+      remote.stop();
+    }
+  });
+
   it.runIf(checkInstallRetirement).each(['POST', 'PATCH', 'same-id', 'success'])('同机接管与安装条件停用 %s', async stage => {
     const bot = 'install_' + randomUUID().slice(0, 8);
     const profile = { status: 'active', displayName: 'Local', description: '', soul: '', user: '', systemPrompt: '' };

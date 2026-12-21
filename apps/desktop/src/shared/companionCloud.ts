@@ -28,6 +28,11 @@ export interface CompanionCloudSnapshot {
   actors: CompanionCloudActor[];
   /** Local companions whose home moved to another computer: hidden, never run here. */
   demotedBotIds: string[];
+  localOnly?: CompanionLocalOnly[];
+}
+
+export interface CompanionLocalOnly {
+  botId: string;
 }
 
 export function companionCopyIsReadOnly(view: CompanionCloudSnapshot, botId: string): boolean {
