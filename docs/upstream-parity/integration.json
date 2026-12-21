@@ -968,8 +968,8 @@
       "id": "b3a772d3b5959947097df3df9938bb3119bae0cb",
       "entries": [
         [
-          "packages/plugin-protocol/scripts/authorManifest.mjs",
-          "const revision = 'v3.12.0';"
+          "packages/plugin-protocol/author/v3.12.0/ghost.schema.json",
+          "\"$id\": \"urn:olume:plugin-author:v3.12.0:ghost.schema.json\","
         ],
         [
           "apps/desktop/src/main/cindy-brain/index.ts",
@@ -1578,6 +1578,192 @@
         [
           "packages/device-link/src/providerShareCatalog.ts",
           ".filter(([key]) => key !== 'upstreamGuide' && !(upstreamAccess && key === 'applyUrl'))"
+        ]
+      ]
+    },
+    {
+      "name": "自配响应路由和思考参数回退",
+      "id": "eaadaa8bc904e97311bfebcc02119c8c24712f23",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/codex-proxy-host.ts",
+          "const frozenRouting = route && customModel ? route.responseRoutingByModel[customModel] ?? null : null;"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/anthropic-compat-proxy-host.ts",
+          "createAnthropicThinkingTypeCompatibilityRule(),"
+        ]
+      ]
+    },
+    {
+      "name": "访客路由不注入本地编辑工具",
+      "id": "1dbb383aae551e4c11e6a6cfd6b8cf5788681c10",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "...(guestProviderId ? { allowFallbackApplyPatch: false } : {}),"
+        ]
+      ]
+    },
+    {
+      "name": "按路径和延时调整传输窗口",
+      "id": "b2bf95715e0dae35351d18e3e718ebfc6f967880",
+      "entries": [
+        [
+          "packages/device-link/src/fileTransferPolicy.ts",
+          "export function createFileStreamReadWindow("
+        ]
+      ]
+    },
+    {
+      "name": "断点续传范围识别",
+      "id": "49e472cf337ce3bc0c603808b3e1162e0f5d13ae",
+      "entries": [
+        [
+          "packages/device-link/src/peerInvoke.ts",
+          "((args[0] as { action?: unknown }).action === 'open' && (args[0] as { range?: unknown }).range !== undefined)"
+        ]
+      ]
+    },
+    {
+      "name": "设备连接的动态读取和续传",
+      "id": "613a10807dcd8f277748471e2618463293ab312a",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "(peer) => agentNetPeerRoute(peer).rttMs,"
+        ],
+        [
+          "apps/desktop/src/main/device-link/filePeerCore.ts",
+          "if (!window || window.path !== path) window = createFileStreamReadWindow(path, streamRtt(conn.peer));"
+        ]
+      ]
+    },
+    {
+      "name": "任务复制按目标协商分片",
+      "id": "3dcd1249df33a1501773ca4cd50e615d19b5bb27",
+      "entries": [
+        [
+          "apps/desktop/src/main/task-migration/service.ts",
+          "const peerLimit = await taskCopyPeerPartLimit(device,"
+        ],
+        [
+          "apps/desktop/src/main/task-migration/service.ts",
+          "const result = await withAgentNetMediaTarget(device,"
+        ]
+      ]
+    },
+    {
+      "name": "消息附件与富文本呈现",
+      "id": "0f113d41a6a26de861569a21bebc6ade42734e8f",
+      "entries": [
+        [
+          "packages/lizi-im/src/dingtalk/index.ts",
+          "const staged = await this.resolveInboundFile(file, isCurrent)"
+        ],
+        [
+          "packages/lizi-im/src/discord/index.ts",
+          "const { text, imageUrls } = markdownToDiscord(markdown);"
+        ],
+        [
+          "packages/lizi-im/src/feishu/outbound.ts",
+          "const metadata = Buffer.isBuffer(file) ? mp4Metadata(file)"
+        ]
+      ]
+    },
+    {
+      "name": "企业通道连接回收",
+      "id": "bc91c6accb2fb5c5886a0af66e74e15bdcf1dd81",
+      "entries": [
+        [
+          "packages/lizi-im/src/createIM.ts",
+          "if (strict && method === 'init' && channels.some(channel => !channel.initStrict))"
+        ],
+        [
+          "packages/lizi-im/src/wecom/index.ts",
+          "const serialize = this.options.serializeRegistrationCommit;"
+        ],
+        [
+          "packages/lizi-im/src/dingtalk/index.ts",
+          "if (strict) return this.drain.finish(() => this.stopTransport());"
+        ]
+      ]
+    },
+    {
+      "name": "插件按域名发送请求头及收件箱菜单",
+      "id": "13c2445b25b3b79b635236fa636565d0783eeb1b",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-brain/networkSlot.ts",
+          "const injections = ghostSecretInjections(secret.inject).filter("
+        ],
+        [
+          "apps/desktop/src/main/plugin-market/api.ts",
+          "const whenToUse = normalizePluginWhenToUse(plugin.currentRelease.manifest.whenToUse);"
+        ],
+        [
+          "apps/desktop/src/renderer/features/peer-inbox/PeerInboxFeatureLayout.tsx",
+          "<PeerInboxSettingsPanel snapshot={snapshot} />"
+        ],
+        [
+          "packages/plugin-protocol/scripts/authorManifest.mjs",
+          "const revision = 'v3.13.0';"
+        ],
+        [
+          "packages/plugin-protocol/author/v3.13.0/ghost.schema.json",
+          "\"$id\": \"urn:olume:plugin-author:v3.13.0:ghost.schema.json\","
+        ]
+      ]
+    },
+    {
+      "name": "群聊与微信预览覆盖",
+      "id": "3327e337138d18613e5f1f658c44ffa261aa5d18",
+      "entries": [
+        [
+          "apps/desktop/scripts/fixtures/group-control/ui-page.mjs",
+          "await page.locator('[data-bot-group-message-id=\"q2\"] [data-testid=\"bot-group-self-bubble\"] [data-bot-group-mention-member=\"b\"]')"
+        ]
+      ]
+    },
+    {
+      "name": "远程图片清理等待正在执行的读取和写入",
+      "id": "54438849f2f06aad2cfe6862ea441608b311de84",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-media/storageIpc.ts",
+          "await finishCleanup.drain();"
+        ],
+        [
+          "apps/desktop/src/main/device-link/remoteFileVersionCache.ts",
+          "invalidate: () => remoteMediaTraffic.track(assertCurrent, access.invalidate),"
+        ],
+        [
+          "apps/desktop/src/main/device-link/persistentImageCacheCore.ts",
+          "put: (bytes: Buffer, mimeType: string) => remoteMediaTraffic.track("
+        ]
+      ]
+    },
+    {
+      "name": "企微与 Discord 的附件提示和预检",
+      "id": "e471e6f6fbb848c720c3c024bb04dadcbfb4740c",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundMcpServer.ts",
+          "max_file_mb: WECOM_MAX_MEDIA_BYTES / (1024 * 1024),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundMcpServer.ts",
+          "max_file_mb: DISCORD_CREATE_MESSAGE_MAX_BYTES / (1024 * 1024),"
+        ]
+      ]
+    },
+    {
+      "name": "本地专项未提交输入检测",
+      "id": "5b9fd30dad17591ffc9350738d3e28d8ec39dee5",
+      "entries": [
+        [
+          "scripts/check-upstream-integration.mjs",
+          "if (changes.length) pending.add(branch + ' 专项构建输入尚未提交');"
         ]
       ]
     }
