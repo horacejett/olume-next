@@ -240,7 +240,7 @@ describe('local desktop session binding and subsequent sends', () => {
     expect(matchesGroupInput(input, 8, selected)).toBe(false);
   });
 
-  it('allows continuing only after the runtime switch and DB readback, never after stop or manual changes', async () => {
+  async function fallbackHarness(available = ports().available, visitedRoutes: string[] = []) {
     // 与发送事务回归相同，从注册入口提取真实事务，只替换模型、账号和锁的外部依赖。
     const source = ts.createSourceFile('register.ts',
       await fs.readFile(new URL('../../maker-ipc/register.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
@@ -252,17 +252,20 @@ describe('local desktop session binding and subsequent sends', () => {
     });
     if (!init) throw new Error('未找到会话恢复事务，无法执行回归用例');
     const applySessionRuntimeSelection = vi.fn(async () => ({ deferred: false, superseded: false }));
+    const performSessionAgentSwitch = vi.fn(async () => ({ switched: true, engineReady: true }));
+    const acceptSessionRuntimeMutation = vi.fn();
     const deps = {
+      agentSwitchDeps: {}, agentSwitchPending: new Map(), performSessionAgentSwitch, acceptSessionRuntimeMutation,
       captureSessionRuntimeControlOwnerEpoch: () => 'a',
       sessionRuntimeControlOwnerEpochMatches: () => true,
-      readSessionRuntimeProfiles: async () => ({ effective: current, control: { visitedRoutes: [], generation: 8 } }),
+      readSessionRuntimeProfiles: async () => ({ effective: current, control: { visitedRoutes, generation: 8 } }),
       canApplyAutomaticRuntimeSelection: () => true,
       hasExplicitSessionTaskModel: async () => false,
       readBotFallbackCandidate: async () => ({ isBot: false, candidate: null }),
       readProviderGroupBinding: () => null,
       readLocalGroupFallbackCandidate, readLocalGroupSession: readRow,
       availableLocalModelGroups: (owner: string, _: unknown, facts: Parameters<ReturnType<typeof ports>['available']>[1]) =>
-        ports().available(owner, facts),
+        available(owner, facts),
       matchesGroupInput, maker: { getSession: () => null },
       withSendToSessionLock: async (_id: string, fn: () => Promise<unknown>) => fn(),
       applySessionRuntimeSelection, bindCommittedGroupRoute, runtimeSelectionRequiresModelWindowConfirmation: () => false,
@@ -272,6 +275,49 @@ describe('local desktop session binding and subsequent sends', () => {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     });
     const apply = new Function(...Object.keys(deps), compiled.outputText)(...Object.values(deps));
+    return { apply, ...deps };
+  }
+
+  it.each(['ready', 'bootstrap-failed', 'not-committed', 'manual-selection'])(
+    'hands off to a different local engine without repeating dispatch (%s)', async outcome => {
+      const target = { ...backup, providerId: 'third', agentKind: 'cc' as const };
+      await write({ routes: [{ ...config.routes[0], candidates: [primary, backup, target] }] });
+      await bind();
+      const available: ReturnType<typeof ports>['available'] = async (owner, facts) => {
+        const routes = await ports().available(owner, facts);
+        routes.routes[0].candidates.push(target);
+        facts.set(modelGroupCandidateKey(target), {
+          available: true, modelName: target.model, sourceName: target.providerId, windows: null, contextWindow: 10000,
+        });
+        return routes;
+      };
+      const input = dispatched();
+      const visited = [modelGroupCandidateKey(backup)];
+      const h = await fallbackHarness(available, visited);
+      const candidate = await readLocalGroupFallbackCandidate(input, current, visited, readRow, available);
+      expect(candidate).toMatchObject({ agentKind: 'claude-code', providerId: target.providerId });
+      if (outcome === 'manual-selection') h.agentSwitchPending.set(sessionId, {});
+      h.performSessionAgentSwitch.mockImplementationOnce(async () => {
+        if (outcome !== 'not-committed') {
+          readRow.mockResolvedValue({ ...active, agentKind: target.agentKind, providerId: target.providerId });
+        }
+        return { switched: true, engineReady: outcome !== 'bootstrap-failed' };
+      });
+      const result = await h.apply(sessionId, 3, 7, true, () => true, input);
+      expect(canResumeAfterRuntimeFallback(true, result)).toBe(outcome === 'ready');
+      expect(h.applySessionRuntimeSelection).not.toHaveBeenCalled();
+      if (outcome === 'manual-selection') expect(h.performSessionAgentSwitch).not.toHaveBeenCalled();
+      else expect(h.performSessionAgentSwitch).toHaveBeenCalledExactlyOnceWith({}, expect.objectContaining({
+        targetAgentKind: 'claude-code', agentDeviceId: null, providerId: target.providerId, applyNow: true, configStaged: true,
+      }));
+      const committed = outcome === 'ready' || outcome === 'bootstrap-failed';
+      expect(h.acceptSessionRuntimeMutation).toHaveBeenCalledTimes(committed ? 1 : 0);
+      expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(committed ? target : primary));
+    },
+  );
+
+  it('allows continuing only after the runtime switch and DB readback, never after stop or manual changes', async () => {
+    const { applySessionRuntimeSelection, apply } = await fallbackHarness();
     await bind();
     const input = dispatched();
     const run = (isCurrent = true) => apply(sessionId, 3, 7, true, () => isCurrent, input);
