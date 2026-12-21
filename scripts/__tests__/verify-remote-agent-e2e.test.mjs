@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { requiredDirDistFiles } from '../../tools/pi/update.mjs';
 import { writeDirDistManifest } from '../../tools/shared/dir-dist-manifest.mjs';
-import { inspectRuntimes, isolatedEnv, validateResults, verifyEvidence } from '../verify-remote-agent-e2e.mjs';
+import { checkFixtureEnv, validateReports, inspectRuntimes, isolatedEnv, validateResults, verifyEvidence } from '../verify-remote-agent-e2e.mjs';
 
 const desktop = '/fixture/apps/desktop';
 const platform = 'darwin-arm64';
@@ -121,6 +121,33 @@ function install(cwd) {
   }
 }
 
+function splitReports(base) {
+  const all = report(base);
+  const codex = { ...all, numPassedTests: 3, numTotalTests: 3, numPendingTests: 0, testResults: all.testResults.slice(0, 1) };
+  const others = { ...all, numPassedTests: 17, numTotalTests: 18, testResults: all.testResults.slice(1) };
+  return [codex, others];
+}
+
+test('原生 Codex 运行前排除工作树中的本地 Vite 配置', t => {
+  const dir = tempDir(t);
+  checkFixtureEnv(dir);
+  for (const name of ['.env', '.env.local', '.env.test', '.env.test.local']) {
+    const filename = join(dir, name);
+    write(filename, 'dummy');
+    assert.throws(() => checkFixtureEnv(dir), /隔离工作树/);
+    fs.unlinkSync(filename);
+  }
+});
+
+test('独立执行的两组逐一验收，不能用合计数掩盖单组未跑或失败', () => {
+  const [codex, others] = splitReports(desktop);
+  assert.deepEqual(validateReports([codex, others], desktop), validateResults(report(), desktop));
+  for (const parts of [[codex], [others, codex], [{ ...codex, success: false }, others],
+    [codex, { ...others, numFailedTests: 1 }], [codex, { ...others, testResults: report().testResults.slice(0, 4) }]]) {
+    assert.throws(() => validateReports(parts, desktop));
+  }
+});
+
 test('四个运行时任一缺失、不可执行或版本错误均失败', t => {
   const cwd = tempDir(t);
   install(cwd);
@@ -161,8 +188,8 @@ test('验收记录绑定当前提交、干净源码、平台及工具内容', t 
   git('add', '.');
   git('commit', '-m', 'fixture');
   const evidence = {
-    schemaVersion: 1, platform, head: git('rev-parse', 'HEAD'), runtimes: inspectRuntimes(cwd, platform),
-    report: report(join(cwd, 'apps/desktop')),
+    schemaVersion: 2, platform, head: git('rev-parse', 'HEAD'), runtimes: inspectRuntimes(cwd, platform),
+    reports: splitReports(join(cwd, 'apps/desktop')),
   };
   const verify = () => verifyEvidence(cwd, platform, evidence);
   assert.equal(verify().length, 5);

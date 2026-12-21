@@ -15,6 +15,7 @@ import {
 } from './ensure-agent-binaries.mjs';
 import { createRepoGitRunner } from './test-workspaces.mjs';
 
+const viteEnvFiles = ['.env', '.env.local', '.env.test', '.env.test.local'];
 const root = resolve(import.meta.dirname, '..');
 const binDirs = { codex: 'codex-package-bin', claude: 'claude-code-bin', pi: 'pi-bin', ripgrep: 'ripgrep-bin' };
 const windowsOnly = 'enforces a POSIX agent workspace policy on the Windows executor without removing unsupported restrictions';
@@ -23,6 +24,10 @@ const minimum = { codexHosted: 3, claudeHosted: 8, execServerProjection: 3, grou
 const suites = Object.entries(minimum).map(([name, min]) => ({
   file: `src/main/remote-agent/__tests__/${name}.e2e.test.ts`, name, min,
 }));
+const groups = [
+  { native: true, selected: suites.filter(s => s.name === 'codexHosted') },
+  { native: false, selected: suites.filter(s => s.name !== 'codexHosted') },
+];
 const assert = (ok, reason) => { if (!ok) throw new Error(reason); };
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -59,13 +64,13 @@ export function inspectRuntimes(cwd, platform) {
   return runtimes;
 }
 
-export function validateResults(report, desktop) {
+export function validateResults(report, desktop, expected = suites) {
   assert(report?.success === true && report.numFailedTests === 0 && report.numFailedTestSuites === 0
     && report.numPendingTestSuites === 0 && report.numTodoTests === 0, 'Vitest 执行失败或尚未结束');
-  assert(Array.isArray(report.testResults) && report.testResults.length === suites.length, '测试文件报告数量不符');
+  assert(Array.isArray(report.testResults) && report.testResults.length === expected.length, '测试文件报告数量不符');
   let passed = 0;
   let skipped = 0;
-  const results = suites.map(({ file, name, min }) => {
+  const results = expected.map(({ file, name, min }) => {
     const matches = report.testResults.filter(result => result.name === join(desktop, file));
     assert(matches.length === 1, `${name} 缺少报告或重复执行`);
     const result = matches[0];
@@ -104,7 +109,7 @@ async function runTests(cwd, platform, runtimes, dir) {
   const desktop = join(cwd, 'apps/desktop');
   const env = isolatedEnv(dir);
   // Vite 会自动加载 .env 文件。仅在本次沙盒中屏蔽开发机的本地配置。
-  const dotenv = ['.env', '.env.local', '.env.test', '.env.test.local']
+  const dotenv = viteEnvFiles
     .map(file => `(literal ${JSON.stringify(join(desktop, file))})`).join(' ');
   const policy = `(version 1) (allow default)
     (deny file-read* ${dotenv})
@@ -121,20 +126,45 @@ async function runTests(cwd, platform, runtimes, dir) {
     const actual = parseBinaryVersionOutput(kind === 'ripgrep' ? output.replace(/^ripgrep /, '') : output, '');
     assert(actual === version, `${kind} 实际版本与锁定版本 ${version} 不符`);
   }
-  const output = join(dir, 'vitest.json');
-  run([
-    process.execPath, join(cwd, 'node_modules/vitest/vitest.mjs'), 'run', '--project', 'standard',
-    '--no-cache', '--maxWorkers=2', '--minWorkers=1', '--reporter=default', '--reporter=json',
-    '--outputFile.json=' + output, ...suites.map(suite => suite.file),
-  ], { stdio: ['ignore', 'inherit', 'inherit'] });
-  return readJson(output);
+  // macOS 不支持应用两份不同的 Seatbelt 策略。Codex 的普通审批流需要
+  // exec-server 自己应用工作区策略，否则已批准的操作也会因 sandbox_apply 退出 71。
+  // 此组只对接临时目录中配置的本机假服务，拒绝加载开发者自己的 Vite 环境。
+  const reports = [];
+  for (const { native, selected } of groups) {
+    const output = join(dir, native ? 'codex.json' : 'other.json');
+    const args = [
+      process.execPath, join(cwd, 'node_modules/vitest/vitest.mjs'), 'run', '--project', 'standard',
+      '--no-cache', '--maxWorkers=2', '--minWorkers=1', '--reporter=default', '--reporter=json',
+      '--outputFile.json=' + output, ...selected.map(suite => suite.file),
+    ];
+    const options = { stdio: ['ignore', 'inherit', 'inherit'] };
+    if (native) {
+      checkFixtureEnv(desktop);
+      execFileSync(process.execPath, args.slice(1), { cwd: desktop, env, ...options });
+    } else {
+      run(args, options);
+    }
+    reports.push(readJson(output));
+  }
+  return reports;
+}
+
+export function checkFixtureEnv(desktop) {
+  for (const file of viteEnvFiles) {
+    assert(!fs.existsSync(join(desktop, file)), '请在无本地环境配置的隔离工作树运行原生 Codex 联验');
+  }
+}
+
+export function validateReports(reports, desktop) {
+  assert(Array.isArray(reports) && reports.length === groups.length, '需要原生 Codex 和其余运行时两份报告');
+  return groups.flatMap(({ selected }, i) => validateResults(reports[i], desktop, selected));
 }
 
 export function verifyEvidence(cwd, platform, evidence) {
-  assert(evidence?.schemaVersion === 1 && evidence.platform === platform, '本机验收记录不匹配');
+  assert(evidence?.schemaVersion === 2 && evidence.platform === platform, '本机验收记录不匹配');
   verifyFrozenTree(cwd, evidence.head);
   assert(isDeepStrictEqual(inspectRuntimes(cwd, platform), evidence.runtimes), '验收后工具文件已变化');
-  return validateResults(evidence.report, join(cwd, 'apps/desktop'));
+  return validateReports(evidence.reports, join(cwd, 'apps/desktop'));
 }
 
 async function main() {
@@ -150,11 +180,11 @@ async function main() {
     verifyFrozenTree(root, head);
     fs.mkdirSync(dirname(record), { recursive: true });
     fs.rmSync(record, { force: true });
-    const dir = fs.mkdtempSync('/tmp/olume-remote-e2e-');
+    const dir = fs.realpathSync(fs.mkdtempSync('/tmp/olume-remote-e2e-'));
     try {
       const runtimes = inspectRuntimes(root, platform);
-      const report = await runTests(root, platform, runtimes, dir);
-      evidence = { schemaVersion: 1, head, platform, runtimes, report };
+      const reports = await runTests(root, platform, runtimes, dir);
+      evidence = { schemaVersion: 2, head, platform, runtimes, reports };
     } finally {
       fs.rmSync(dir, { force: true, recursive: true });
     }
