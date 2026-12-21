@@ -189,6 +189,32 @@ describe('Codex custom context model catalog', () => {
     expect(catalog.models).toContainEqual(native);
   });
 
+  it.each(['\n', '\r\n'] as const)('declares freeform apply_patch only for normal custom-context fallback descriptors (%j)', async lineEnding => {
+    const known = { slug: 'known-model', base_instructions: 'Use the declared native tools.',
+      apply_patch_tool_type: 'freeform', context_window: 272_000 };
+    const { root, binaryPath } = await createFixtureBinary({ models: [known] }, lineEnding);
+    await fs.appendFile(binaryPath, nativeFallbackPrompt.replace(/\r?\n/g, lineEnding));
+    const options = { binaryPath, codexHome: root, modelId: 'unknown-model', contextWindow: 272_000 };
+    const first = await prepareCodexCustomContextCatalog(options);
+    const second = await prepareCodexCustomContextCatalog(options);
+    expect(second.catalogPath).toBe(first.catalogPath);
+    const custom = JSON.parse(await fs.readFile(first.catalogPath, 'utf8'));
+    expect(custom.models[0]).toEqual(known);
+    expect(custom.models[1].apply_patch_tool_type).toBe('freeform');
+    const restrictedCustom = await prepareCodexCustomContextCatalog({ ...options, allowFallbackApplyPatch: false });
+    const restrictedEntry = JSON.parse(await fs.readFile(restrictedCustom.catalogPath, 'utf8')).models[1];
+    expect(restrictedEntry).not.toHaveProperty('apply_patch_tool_type');
+    const guest = await prepareCodexGuestModelCatalog({ binaryPath, codexHome: root, modelIds: ['unknown-model'] });
+    const generated = JSON.parse(await fs.readFile(guest.catalogPath, 'utf8')).models[0];
+    expect(custom.models[1].base_instructions).toBe(generated.base_instructions);
+    expect(generated).not.toHaveProperty('apply_patch_tool_type');
+    expect(generated).toMatchObject({ shell_type: 'unified_exec', experimental_supported_tools: [] });
+    expect(generated.base_instructions).toContain('Follow the current tool declarations');
+    expect(generated.base_instructions).toContain('only when declared there');
+    expect(generated.base_instructions).toContain('shell command `apply_patch`');
+    expect(generated.base_instructions).not.toContain('Use the `apply_patch` tool to edit files (NEVER');
+  });
+
   it.each(['\n', '\r\n'] as const)('preserves verified native unknown-model behavior with %j line endings', async (lineEnding) => {
     const { root, binaryPath } = await createFixtureBinary({ models: [{ slug: 'gpt-5.4' }] }, lineEnding);
     const instructions = nativeFallbackPrompt.replace(/\r?\n/g, lineEnding);
@@ -196,7 +222,8 @@ describe('Codex custom context model catalog', () => {
     const result = await prepareCodexCustomContextCatalog({ binaryPath, codexHome: root,
       modelId: 'glm-5.3', contextWindow: 500_000, scanChunkBytes: 64 });
     const catalog = JSON.parse(await fs.readFile(result.catalogPath, 'utf8'));
-    expect(catalog.models[1]).toEqual({ ...nativeCodexFallbackModel('glm-5.3', instructions), max_context_window: 500_000 });
+    expect(catalog.models[1]).toEqual({ ...nativeCodexFallbackModel('glm-5.3', instructions),
+      apply_patch_tool_type: 'freeform', max_context_window: 500_000 });
   });
 
   it('keeps user-owned catalog instructions untouched', async () => {
