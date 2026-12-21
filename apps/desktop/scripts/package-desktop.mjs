@@ -375,6 +375,7 @@ async function finishWindows({ artifactDir, baseName, appName, versionless, allo
 
 async function finishDarwin({
   artifactDir,
+  commitSha,
   baseName,
   appName,
   arch,
@@ -391,6 +392,25 @@ async function finishDarwin({
   fs.mkdirSync(RELEASE_DIR, { recursive: true });
   const helperEntitlementsPath = path.join(RELEASE_DIR, 'build-helper.entitlements');
   const mainEntitlementsPath = path.join(RELEASE_DIR, 'build-main.entitlements');
+
+  // 在签名后执行包内的原生工具。跨架构产物须在目标机器补验，开发包保留 WASM 回退。
+  function checkTools() {
+    if (arch !== process.arch) {
+      console.warn(`==> darwin-${arch} 需在同架构 Mac 上核验包内工具`);
+      return;
+    }
+    const required = process.env.OLUME_REQUIRE_AGENT_NET_NATIVE === '1';
+    if (!macSigningIdentity && !required && !fs.existsSync(path.join(appPath, 'Contents/Resources/agent-net/olume-agent-net.node'))) {
+      console.warn('==> 本机开发包使用 WASM，未执行原生工具整体验证');
+      return;
+    }
+    if (!commitSha) throw new Error('无法核对打包源码提交');
+    execFileSync(process.execPath, ['scripts/verify-packaged-mac-tools.mjs', appPath, '--commit', commitSha], {
+      cwd: path.resolve(DESKTOP_ROOT, '../..'),
+      stdio: 'inherit',
+      timeout: 120_000,
+    });
+  }
 
   let signingMode = 'adhoc';
   const files = [];
@@ -414,6 +434,7 @@ async function finishDarwin({
     }
     console.log('==> Signing (Developer ID)...');
     signMacAppWithIdentity(appPath, helperEntitlementsPath, mainEntitlementsPath, identity, { keychainAccessGroup, arch });
+    checkTools();
     console.log('==> Notarizing...');
     notarizeMacApp(appPath, identity);
     verifyMacBinaryArch(appName, arch);
@@ -438,6 +459,7 @@ async function finishDarwin({
     writeMacEntitlements(helperEntitlementsPath);
     writeMacEntitlements(mainEntitlementsPath, { appleEvents: true });
     adhocSignMacApp(appPath, helperEntitlementsPath, mainEntitlementsPath, arch);
+    checkTools();
     verifyMacBinaryArch(appName, arch);
     const appZipPath = path.join(artifactDir, `${baseName}-${arch}.zip`);
     console.log('==> Creating app ZIP (ad-hoc signed)...');
@@ -653,6 +675,7 @@ async function main() {
     try {
       ({ files, signing } = await finishers[platform]({
         artifactDir,
+        commitSha: meta.commitSha,
         baseName,
         appName,
         arch,

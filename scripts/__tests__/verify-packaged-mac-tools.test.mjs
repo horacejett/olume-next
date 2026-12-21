@@ -29,13 +29,18 @@ function fixture(t) {
   /** @type {Record<string, {hash2: Buffer}>} */
   const files2 = {};
   const entry = rel => path.join(resources, rel);
+  /** @param {string} rel */
+  function record(rel) {
+    const file = entry(rel);
+    files2['Resources/' + rel] = { hash2: Buffer.from(sha256File(file), 'hex') };
+    return file;
+  }
   /** @param {string} rel @param {string | Buffer} [value] */
   function write(rel, value = macho) {
     const file = entry(rel);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, value, { mode: 0o755 });
-    files2['Resources/' + rel] = { hash2: Buffer.from(sha256File(file), 'hex') };
-    return file;
+    return record(rel);
   }
   const seal = () => {
     fs.mkdirSync(path.join(contents, '_CodeSignature'), { recursive: true });
@@ -68,10 +73,15 @@ function fixture(t) {
       write(base + 'package.json', JSON.stringify({ version }));
     }
     writeDirDistManifest(entry(base));
-    write(base + '.manifest', fs.readFileSync(entry(base + '.manifest')));
+    record(base + '.manifest');
     // macOS 签名和 OLUME 启动脚本会改变 Forge 的输入。验证成品时用 CodeResources 核对。
     write(base + main, Buffer.from('cffaedfe02', 'hex'));
-    if (kind === 'codex') write(base + 'codex-path/codex', fs.readFileSync(path.join(root, 'tools/codex-package/codex-path-launcher.sh')));
+    if (kind === 'codex') {
+      const rel = base + 'codex-path/codex';
+      fs.copyFileSync(path.join(root, 'tools/codex-package/codex-path-launcher.sh'), entry(rel), fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(entry(rel), 0o755);
+      record(rel);
+    }
   }
   write('tools/agent-runtimes/manifest.json', JSON.stringify({ platformKey, versions }));
   write('agent-net/olume-agent-net.node');
