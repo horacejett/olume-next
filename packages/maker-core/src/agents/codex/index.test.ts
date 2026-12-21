@@ -5233,6 +5233,11 @@ describe('CodexAgent reference directories', () => {
       event.type === 'done',
     );
     expect((doneEvents[0]?.data as { usage?: { segments?: unknown[] } }).usage?.segments).toHaveLength(1);
+    const segmentIds = doneEvents.map((event) =>
+      (event.data as { usage: { segments: Array<{ id: string }> } }).usage.segments[0]?.id,
+    );
+    expect(segmentIds).toEqual([expect.stringMatching(/^codex:/), expect.stringMatching(/^codex:/)]);
+    expect(segmentIds[0]).not.toBe(segmentIds[1]);
     expect((doneEvents[1]?.data as { usage?: { segments?: Array<{ inputTokens: number; outputTokens: number }> } }).usage?.segments).toEqual([
       expect.objectContaining({ inputTokens: 8, outputTokens: 2 }),
     ]);
@@ -19542,7 +19547,7 @@ describe('CodexAgent MCP thread context hooks', () => {
           promptTokens: number;
           completionTokens: number;
           cachedTokens: number;
-          segments: Array<{ inputTokens: number; cacheReadTokens: number }>;
+          segments: Array<{ id: string; inputTokens: number; cacheReadTokens: number }>;
         };
       }
     ).usage;
@@ -19552,6 +19557,9 @@ describe('CodexAgent MCP thread context hooks', () => {
       completionTokens: 36_953,
     });
     expect(usage?.segments).toHaveLength(92);
+    const segmentIds = usage?.segments.map((segment) => segment.id) ?? [];
+    expect(new Set(segmentIds).size).toBe(92);
+    for (const id of segmentIds) expect(id).toMatch(/^codex:/);
     expect(
       Math.max(
         ...(usage?.segments ?? []).map((segment) => segment.inputTokens + segment.cacheReadTokens),

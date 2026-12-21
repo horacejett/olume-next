@@ -633,7 +633,7 @@ async function prepareAndStartRemoteAgentSession(
   async function openRun(
     payload: RemoteAgentOpenPayload,
     reconnect: boolean,
-    onOpened: (started: RemoteStartedInfo) => void,
+    onOpened: (started: RemoteStartedInfo, runId: string) => void,
   ): Promise<RemoteAgentRunClient> {
     let projectionReady = false;
     let opened = false;
@@ -659,7 +659,8 @@ async function prepareAndStartRemoteAgentSession(
         workspace.addAliases(Object.entries(attachmentRoots).map(([name, to]) => ({ from: native.join(virtualRoot, 'additional', 'attachments', name), to })));
       }
     };
-    const client: RemoteAgentRunClient = new RemoteAgentRunClient(deps.newId(), poller, {
+    const runId = deps.newId();
+    const client: RemoteAgentRunClient = new RemoteAgentRunClient(runId, poller, {
       onEvent: (event) => {
         if (!isCurrent()) return;
         touch();
@@ -668,7 +669,7 @@ async function prepareAndStartRemoteAgentSession(
           hasHistory = true;
         }
         // 打开完成前到的先攒着：连回时要先合入对方启动时的状态，再按顺序交给任务。
-        if (controller && opened) controller.onEvent(event);
+        if (controller && opened) controller.onEvent(event, runId);
         else early.push({ type: 'event', value: event });
       },
       onState: (incoming) => {
@@ -761,9 +762,9 @@ async function prepareAndStartRemoteAgentSession(
       opened = true;
       linkState = 'connected';
       lastStarted = started;
-      onOpened(started);
+      onOpened(started, runId);
       for (const item of early.splice(0)) {
-        if (item.type === 'event') controller?.onEvent(item.value);
+        if (item.type === 'event') controller?.onEvent(item.value, runId);
         else controller?.onState(item.value as Record<string, unknown>);
       }
       // 对方没走会话失效回调、却开了别的会话(如 Codex 接不回线程时新开)：同样告诉用户。
@@ -908,7 +909,7 @@ async function prepareAndStartRemoteAgentSession(
    */
   async function connect(
     reconnect: boolean,
-    onOpened: (started: RemoteStartedInfo) => void,
+    onOpened: (started: RemoteStartedInfo, runId: string) => void,
   ): Promise<RemoteAgentRunClient> {
     const timing = reconnect
       ? remoteAgentStartupTiming(deps.log, {
@@ -1006,8 +1007,8 @@ async function prepareAndStartRemoteAgentSession(
     let attempt: Promise<RemoteAgentRunClient> | null = null;
     attempt = (async () => {
       try {
-        const client = await connect(true, (started) => {
-          controller?.onReconnected(started);
+        const client = await connect(true, (started, runId) => {
+          controller?.onReconnected(started, runId);
         });
         touch();
         deps.log?.info('remote agent reconnected', { kind, runId: client.runId });
@@ -1085,10 +1086,11 @@ async function prepareAndStartRemoteAgentSession(
   signal.addEventListener('abort', cancelStart, { once: true });
   if (signal.aborted) cancelStart();
   try {
-    await connect(false, (started) => {
+    await connect(false, (started, runId) => {
       firstStarted = started;
       controller = createRemoteAgentHandle({
         link,
+        runId,
         started,
         workspace,
         recordApproval: (action) => executor.recordApproval(action),

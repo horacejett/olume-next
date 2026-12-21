@@ -4513,7 +4513,9 @@ assertRouteCurrent();
     // 相同快照（包括 compaction 的零帧），也可能让旧通知乱序晚到；只有 total
     // 真正前进时，last 才代表一条新的可计费用量 segment。daemon 重启后
     // thread/resume 会开启新的累计代次；旧代次的高水位不能继续挡住新进程的真实用量。
+    const usageHandleId = randomUUID();
     let usageExecutionGeneration = 0;
+    let codexUsageReceiptSeq = 0;
     const acceptedUsageTotalByThread = new Map<
       string,
       { generation: number; total: TokenUsageBreakdown }
@@ -4526,6 +4528,8 @@ assertRouteCurrent();
         reason,
       });
     };
+    const nextCodexUsageReceiptId = (prefix: 'codex' | 'codex-child'): string =>
+      `${prefix}:${usageHandleId}:${usageExecutionGeneration}:${++codexUsageReceiptSeq}`;
     /**
      * 已产出过模型内容(item 或 reasoning 增量)的 turn id。
      *
@@ -12408,6 +12412,7 @@ assertRouteCurrent();
             total: { ...cumulativeTotal },
           });
           usageTracker.ingestApiCallUsage({
+            id: nextCodexUsageReceiptId('codex'),
             inputTokens: uncachedInput,
             // outputTokens already includes the reasoning subset. Adding
             // reasoningOutputTokens again double-counts completion usage.

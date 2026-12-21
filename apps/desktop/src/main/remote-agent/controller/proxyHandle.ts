@@ -212,6 +212,7 @@ export function fixedRemoteAgentLink(client: RemoteAgentRunClient): RemoteAgentL
 }
 
 export interface RemoteHandleDeps {
+  runId?: string;
   /** 缺省时用 `client` 作为固定连接。 */
   link?: RemoteAgentLink;
   client?: RemoteAgentRunClient;
@@ -253,7 +254,7 @@ export type LocalConfirmation = Omit<Extract<InteractionRequest, { kind: 'permis
 
 export interface RemoteAgentHandleController {
   handle: AgentSessionHandle;
-  onEvent(event: unknown): void;
+  onEvent(event: unknown, runId?: string): void;
   onState(state: Record<string, unknown>): void;
   onRequest(request: RemoteAgentReverseRequest): Promise<RemoteAgentReply> | null;
   onClosed(reason: string, message?: string): void;
@@ -270,13 +271,60 @@ export interface RemoteAgentHandleController {
    */
   isQuiet(): boolean;
   /** 连回了对方(新的 Agent 进程，同一个会话)：合入它的状态，用量先保留上一次的读数。 */
-  onReconnected(started: RemoteStartedInfo): void;
+  onReconnected(started: RemoteStartedInfo, runId?: string): void;
   /** 连回时没能接上原来的会话、对方开了新会话：告诉用户之前的上下文没接上。 */
   notifyResumeLost(): void;
 }
 
+function normalizeRunScope(value?: string): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function scopeRemoteCodexSegmentId(id: string, runScope: string): string {
+  const trimmed = id.trim();
+  if (!trimmed) return id;
+  if (trimmed.startsWith('codex-child:')) {
+    return `codex-child:remote-run:${runScope}:${trimmed.slice('codex-child:'.length)}`;
+  }
+  if (trimmed.startsWith('codex:')) {
+    return `codex:remote-run:${runScope}:${trimmed.slice('codex:'.length)}`;
+  }
+  return `remote-run:${runScope}:${trimmed}`;
+}
+
+export function scopeRemoteCodexUsageEvent(event: AgentEvent, runScope: string): AgentEvent {
+  const normalizedScope = normalizeRunScope(runScope);
+  if (!normalizedScope || event.source !== 'codex') return event;
+  const data = event.data as { type?: unknown; usage?: { segments?: unknown } } | null | undefined;
+  if (!data || typeof data !== 'object') return event;
+  const isCodexReceiptEvent =
+    event.type === 'account_usage' && data.type === 'codex/usage_receipt';
+  const carriesCodexUsageSegments =
+    event.type === 'done' || isCodexReceiptEvent || isTerminalAgentErrorEvent(event);
+  if (!carriesCodexUsageSegments) return event;
+  const usage = data.usage;
+  if (!usage || typeof usage !== 'object' || !Array.isArray(usage.segments) || usage.segments.length === 0) {
+    return event;
+  }
+  let changed = false;
+  const segments = usage.segments.map((entry) => {
+    if (!entry || typeof entry !== 'object') return entry;
+    const record = entry as { id?: unknown };
+    if (typeof record.id !== 'string' || !record.id.trim()) return entry;
+    const scopedId = scopeRemoteCodexSegmentId(record.id, normalizedScope);
+    if (scopedId === record.id) return entry;
+    changed = true;
+    return { ...record, id: scopedId };
+  });
+  if (!changed) return event;
+  return { ...event, data: { ...data, usage: { ...usage, segments } } };
+}
+
 export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHandleController {
   const { started } = deps;
+  let runEpoch = 0;
+  let activeRunScope = normalizeRunScope(deps.runId) ?? normalizeRunScope(deps.client?.runId) ?? 'epoch-0';
   const link = deps.link ?? fixedRemoteAgentLink(deps.client!);
   const queue = new EventQueue();
   const projection = new RemoteEventProjection(deps.workspace);
@@ -562,9 +610,9 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
 
   return {
     handle,
-    onEvent(event) {
+    onEvent(event, runId) {
       if (!event || typeof event !== 'object' || typeof (event as AgentEvent).type !== 'string') return;
-      let typed = event as AgentEvent;
+      let typed = scopeRemoteCodexUsageEvent(event as AgentEvent, normalizeRunScope(runId) ?? activeRunScope);
       if (isTerminalAgentErrorEvent(typed) && typed.turnScope !== 'background') terminalErrorDelivered = true;
       if (typed.type === 'image' && typed.source === 'codex'
         && (typed.data as { kind?: unknown } | null)?.kind === 'generation') {
@@ -587,7 +635,9 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       && state.preparing !== true
       && !(Array.isArray(state.backgroundTasks) && state.backgroundTasks.length > 0)
       && !(typeof state.pendingWake === 'number' && state.pendingWake > 0),
-    onReconnected(next) {
+    onReconnected(next, runId) {
+      runEpoch += 1;
+      activeRunScope = normalizeRunScope(runId) ?? `epoch-${runEpoch}`;
       const previousUsage = state.usage;
       state = { ...state, ...next.state };
       if (!isEmptyUsage(previousUsage) && isEmptyUsage(state.usage) && state.turnRunning !== true) {
