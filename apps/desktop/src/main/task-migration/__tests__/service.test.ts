@@ -682,6 +682,18 @@ describe('resumable cross-computer copy', () => {
       now.mockRestore();
     }
   });
+  it('rejects receiver-only messages from the renderer before dispatching to another device', async () => {
+    const { ipcMain } = await import('electron');
+    const handler = vi.mocked(ipcMain.handle)
+      .mock.calls.findLast(([channel]) => channel === TASK_MIGRATION_LOCAL_CHANNEL)![1];
+    for (const action of ['receipt', 'cancel-receive']) {
+      await expect(handler({} as never, 'B', {
+        action, id: 'd9ac8b2d-dcea-4600-91d6-c676dac1d2f4', sourceSessionId: 'fork',
+      })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    }
+    expect(state.imports).not.toHaveBeenCalled();
+  });
+
   it('reports a timed-out remote request as MIGRATION_TIMEOUT instead of a generic failure', async () => {
     const { ipcMain } = await import('electron');
     const handler = vi
@@ -1207,6 +1219,34 @@ describe('resumable cross-computer copy', () => {
     expect(state.rows.get('A')!.get('fork')!.source).toBe('feishu');
     expect(state.rows.get('B')!.get(result.targetSessionId!)!.source).toBe('shared');
   });
+  it('retains a device-only cancellation receipt across a lost reply and a late receive', async () => {
+    const id = 'd9ac8b2d-dcea-4600-91d6-c676dac1d2f4';
+    const ask = (action: string, peer = 'A') => state.context.run({ device: 'B', peer }, () =>
+      requestTaskMigration({ action, id, sourceSessionId: 'fork' }),
+    );
+    await expect(ask('cancel-receive')).resolves.toMatchObject({ stage: 'cancelled' });
+    await expect(ask('cancel-receive')).resolves.toMatchObject({ stage: 'cancelled' });
+    await expect(ask('receipt')).resolves.toMatchObject({ stage: 'cancelled' });
+    await expect(ask('cancel-receive', 'C')).rejects.toThrow('MIGRATION_ID_CONFLICT');
+    const part = { ref: 'oss://example/unused', size: 3, sha256: 'a'.repeat(64) };
+    await expect(state.context.run({ device: 'B', peer: 'A' }, () =>
+      requestTaskMigration({
+        action: 'receive', id, sourceSessionId: 'fork', targetProject: null,
+        files: { workspace: part, manifest: part, session: part },
+      }),
+    )).resolves.toMatchObject({ stage: 'cancelled' });
+    expect(state.imports).not.toHaveBeenCalled();
+  });
+
+  it('reports the committed copy when a cancellation arrives after import', async () => {
+    await start();
+    const result = await settled();
+    await expect(state.context.run({ device: 'B', peer: 'A' }, () =>
+      requestTaskMigration({ action: 'cancel-receive', id: result.targetSessionId, sourceSessionId: 'fork' }),
+    )).resolves.toMatchObject({ stage: 'active' });
+    expect(state.imports).toHaveBeenCalledTimes(1);
+  });
+
   it('does not disclose another source device receipt', async () => {
     await start();
     const result = await settled();

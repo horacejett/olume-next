@@ -33,6 +33,8 @@ const SCANNED_ROLES = new Set(['user', 'assistant']);
 /** PR 引用有变化时广播 renderer 的回调,由 ipc.ts 注入(解耦 Electron)。 */
 let onRefsChanged: ((sessionId: string) => void) | null = null;
 
+type PrRefsImportScope = { dbClient: ReturnType<typeof getDbClient>; preSend(): void };
+
 export function setPrRefsChangedListener(cb: (sessionId: string) => void): void {
   onRefsChanged = cb;
 }
@@ -131,11 +133,12 @@ async function upsertPrRefs(
   sessionId: string,
   refs: PrRef[],
   atMs?: number,
-  opts?: { authoritative?: boolean },
+  opts?: { authoritative?: boolean; scope?: PrRefsImportScope },
 ): Promise<void> {
-  const db = getDbClient().drizzle;
+  const db = (opts?.scope?.dbClient ?? getDbClient()).drizzle;
   const ts = atMs ?? Date.now();
   for (const ref of refs) {
+    opts?.scope?.preSend();
     await db
       .insert(sessionPrRefs)
       .values({
@@ -251,9 +254,10 @@ export async function ensurePrRefsBackfill(): Promise<void> {
  * 做法:删全量后按存活消息重提取,时间戳用消息原始 createdAt;完成广播刷新。
  * rewind / clear 都是低频操作,全量重算可接受。
  */
-export async function recomputePrRefsForSession(sessionId: string): Promise<void> {
+export async function recomputePrRefsForSession(sessionId: string, scope?: PrRefsImportScope): Promise<void> {
   try {
-    const db = getDbClient().drizzle;
+    scope?.preSend();
+    const db = (scope?.dbClient ?? getDbClient()).drizzle;
     const [sessionRow] = await db
       .select({ clearedAt: sessions.clearedAt })
       .from(sessions)
@@ -261,6 +265,7 @@ export async function recomputePrRefsForSession(sessionId: string): Promise<void
       .limit(1);
     const clearedAt = sessionRow?.clearedAt ?? null;
 
+    scope?.preSend();
     const conds = [
       eq(messages.sessionId, sessionId),
       isNull(messages.rewindAt),
@@ -284,9 +289,10 @@ export async function recomputePrRefsForSession(sessionId: string): Promise<void
       const refs = extractPrRefs(row.content);
       if (refs.length === 0) continue;
       for (const ref of refs) keep.add(`${ref.owner}/${ref.repo}#${ref.prNumber}`);
-      await upsertPrRefs(sessionId, refs, row.createdAt, { authoritative: true });
+      await upsertPrRefs(sessionId, refs, row.createdAt, { authoritative: true, scope });
     }
 
+    scope?.preSend();
     const existing = await db
       .select({
         id: sessionPrRefs.id,
@@ -299,11 +305,14 @@ export async function recomputePrRefsForSession(sessionId: string): Promise<void
     const staleIds = existing
       .filter((r) => !keep.has(`${r.owner}/${r.repo}#${r.prNumber}`))
       .map((r) => r.id);
+    scope?.preSend();
     if (staleIds.length > 0) {
       await db.delete(sessionPrRefs).where(inArray(sessionPrRefs.id, staleIds));
     }
+    scope?.preSend();
     onRefsChanged?.(sessionId);
   } catch (err) {
+    if (scope) throw err;
     log.warn('recompute pr refs failed', {
       sessionId,
       err: err instanceof Error ? err.message : String(err),

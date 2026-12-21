@@ -10,22 +10,27 @@ import type { MigrationHandoff } from './handoff';
 
 export interface IncomingMigration {
   kind: 'incoming';
+  receiverDeviceId?: string;
   id: string;
   sessionId: string;
   sourceDeviceId: string;
   sourceSessionId: string;
-  stage: 'receiving' | 'active';
+  stage: 'receiving' | 'active' | 'cancelled';
+  receiveFailed?: true;
+  commitPending?: boolean;
+  copyProof?: { digest: string; messageId: string; directory: string; provider: string };
+  commitWriter?: { pid: number; nonce: string };
   workingDir: string;
-  workers?: Array<{ sessionId: string; sourceSessionId: string; workingDir: string }>;
-  /** Retained failed attempts; never delete or overwrite files a user may have opened. */
+  workers?: Array<{ sessionId: string; sourceSessionId: string; workingDir: string; sourceWorkingDir?: string }>;
   retainedWorkingDirs?: string[];
-  /** The copy created a new project folder, registered as a recent project once imported. */
   newProject?: true;
+  /** 当前接收端不处理移动请求，任何这类记录都不得作为普通复制回执。 */
+  move?: unknown;
 }
 export type MigrationRecord = (MigrationHandoff & { kind: 'outgoing' }) | IncomingMigration;
 const validId = (value: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
-export function migrationScope() {
+export function migrationScope({ repair = true }: { repair?: boolean } = {}) {
   const owner = activeOwnerScopeKey();
   const root = ownerScopedUserDataPath('task-copies');
   const assertCurrent = () => {
@@ -38,7 +43,7 @@ export function migrationScope() {
   };
   const readRecord = (sessionId: string, incoming = false): MigrationRecord | null => {
     assertCurrent();
-    const raw = readAtomicFileSync(file(sessionId, incoming));
+    const raw = readAtomicFileSync(file(sessionId, incoming), { repair });
     if (!raw) return null;
     const record = JSON.parse(raw) as MigrationRecord;
     if (
@@ -57,10 +62,13 @@ export function migrationScope() {
               !path.isAbsolute(worker.workingDir) ||
               ('targetSessionId' in worker
                 ? !validId(worker.targetSessionId)
-                : !validId(worker.sourceSessionId)),
+                : !validId(worker.sourceSessionId) ||
+                  (worker.sourceWorkingDir !== undefined && typeof worker.sourceWorkingDir !== 'string')),
           ))) ||
       (record.kind === 'incoming'
-        ? !['receiving', 'active'].includes(record.stage) ||
+        ? !['receiving', 'active', 'cancelled'].includes(record.stage) ||
+          (record.receiveFailed !== undefined && record.receiveFailed !== true) ||
+          (record.commitPending !== undefined && typeof record.commitPending !== 'boolean') ||
           !validId(record.sourceSessionId) ||
           (record.retainedWorkingDirs !== undefined &&
             (!Array.isArray(record.retainedWorkingDirs) ||
@@ -81,11 +89,10 @@ export function migrationScope() {
     assertCurrent,
     read,
     readIncoming,
-    save(record: MigrationRecord) {
+    save(record: MigrationRecord, beforeWrite?: () => void) {
       assertCurrent();
       const target = file(record.sessionId, record.kind === 'incoming');
-      atomicWriteFileSync(target, JSON.stringify(record));
-      // A remote activation must never outrun the persisted source fence.
+      atomicWriteFileSync(target, JSON.stringify(record), { beforeWrite });
       const sync = (name: string, flags = 'r') => {
         const fd = fs.openSync(name, flags);
         try {
@@ -94,7 +101,6 @@ export function migrationScope() {
           fs.closeSync(fd);
         }
       };
-      // Windows FlushFileBuffers requires a writable handle; r+ preserves contents.
       sync(target, 'r+');
       if (process.platform !== 'win32') {
         sync(path.dirname(target));

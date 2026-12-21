@@ -2703,6 +2703,7 @@ interface QueuedRpc {
   enqueuedAt: number;
   req: RpcRequest;
   transferList: unknown[];
+  preSend?: () => void;
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   /** RPC 总预算从进入 transport 开始计,而不是等 dispatch 后才开始。 */
@@ -2815,7 +2816,7 @@ export class WorkerThreadTransport implements DbTransport {
     this.worker = this.spawnWorker();
   }
 
-  send<R = unknown>(op: string, args?: unknown, transferList?: unknown[]): Promise<R> {
+  send<R = unknown>(op: string, args?: unknown, transferList?: unknown[], preSend?: () => void): Promise<R> {
     if (this.corruptionError && op !== 'closeDb') {
       return Promise.reject(createCorruptDbUnavailableError(this.corruptionError));
     }
@@ -2832,6 +2833,7 @@ export class WorkerThreadTransport implements DbTransport {
         enqueuedAt: performance.timeOrigin + performance.now(),
         req,
         transferList: transferList ?? [],
+        preSend,
         resolve: resolve as (value: unknown) => void,
         reject,
         budgetStartedAtMs: Date.now(),
@@ -3000,6 +3002,13 @@ export class WorkerThreadTransport implements DbTransport {
       clearTimeout(item.queueTimeout);
       if (this.rejectIfQueueExpired(item)) return;
     }
+    try {
+      item.preSend?.();
+    } catch (error) {
+      item.reject(toError(error));
+      return;
+    }
+    if (item.queueTimeout && item.preSend && this.rejectIfQueueExpired(item)) return;
     const onTimeout = (): void => {
       const pending = this.pending.get(id);
       if (!pending) return;
