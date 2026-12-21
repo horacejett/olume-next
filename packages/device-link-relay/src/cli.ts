@@ -1,34 +1,22 @@
-/**
- * 独立运行入口(服务器部署与本机调试共用):
- *
- *   relay init  --data <目录> --name <中转名> --owner-user <账号ID> --owner-device <设备ID>
- *               --owner-device-name <设备名> --owner-credential-hash <SHA-256>
- *               --relay-id <UUID> --owner-public-key <公钥> --owner-cert <证书 JSON 的 base64url>
- *   relay serve --data <目录> [--host 127.0.0.1] [--port 47820]
- *               [--tls-cert <PEM> --tls-key <PEM>] [--public-url <https://...>] [--trust-proxy]
- *               [--acme-identifier <域名或IP> [--acme-http-port 80] [--acme-directory <URL>]]
- *
- * `--acme-identifier`:自动向 Let's Encrypt 申请并续期证书(http-01 验证走 `--acme-http-port`),
- * 拿到证书后才开始提供 HTTPS;申请失败按退避重试,状态写进数据目录的 status.json。
- *   relay --version
- *
- * stdout 每行一个 JSON 事件(initialized / listening / error),供部署器解析;
- * 日志写 stderr,不含凭证、加入码与签名地址。
- */
+import { AcmeNetworkError } from './acme';
 import { CertificateManager, startChallengeServer, type TlsMaterial } from './certificates';
 import { identifierFor } from './csr';
 import { RelayError } from './errors';
 import type { RelayLogger } from './logger';
 import { readTlsFiles, startRelayServer } from './server';
-import { initializeRelay } from './store';
+import { initializeRelay, RelayStore } from './store';
+import { checkPairedTurn, pairedTurnConfig } from './turn';
+import { networkInterfaces } from 'node:os';
+import { writeFileSync } from 'node:fs';
+import { readFile, readlink } from 'node:fs/promises';
 import { RELAY_VERSION } from './version';
 import { manageNginx } from './nginx';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
-const BOOLEAN_FLAGS = new Set(['trust-proxy', 'ipv6', 'existing-certificate']);
-/** 首次申请证书失败后的重试间隔(Let's Encrypt 对同一名字每小时只允许几次失败验证)。 */
+const BOOLEAN_FLAGS = new Set(['trust-proxy', 'ipv6', 'existing-certificate', 'tls-at-ingress', 'agent-net-relay']);
 const ACME_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
+const ACME_NETWORK_RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 2 * 60_000, 5 * 60_000];
 const RENEWAL_CHECK_MS = 60 * 60 * 1000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -39,8 +27,7 @@ function parsePort(value: string | undefined, fallback: number, name: string): n
   return port;
 }
 
-/** 自动证书:先在 80 端口提供验证,拿到(或读到)有效证书后返回;之后由调用方定时续期。 */
-async function prepareAcme(flags: Map<string, string>, dataDir: string, host: string) {
+async function prepareAcme(flags: Map<string, string>, dataDir: string) {
   const identifier = identifierFor(required(flags, 'acme-identifier'));
   const manager = new CertificateManager({
     dataDir,
@@ -48,17 +35,26 @@ async function prepareAcme(flags: Map<string, string>, dataDir: string, host: st
     directoryUrl: flags.get('acme-directory'),
     logger: stderrLogger,
   });
-  await startChallengeServer({ host, port: parsePort(flags.get('acme-http-port'), 80, 'acme-http-port'), challenges: manager.challenges });
+  let challengeHost = flags.get('acme-http-host');
+  if (challengeHost === undefined) {
+    const apiHost = flags.get('host') ?? '127.0.0.1';
+    const family = isIP(apiHost) || (apiHost ? (await lookup(apiHost)).family : 4);
+    challengeHost = family === 6 || isIP(identifier.value) === 6 ? '::' : '0.0.0.0';
+  }
+  await startChallengeServer({ host: challengeHost, port: parsePort(flags.get('acme-http-port'), 80, 'acme-http-port'), challenges: manager.challenges });
   let material: TlsMaterial | null = await manager.load();
   if (material && manager.needsRenewal(material)) material = null;
-  for (let attempt = 0; !material; attempt++) {
+  let failures = 0;
+  let networkFailures = 0;
+  while (!material) {
     emit({ event: 'certificate', status: 'requesting', identifier: identifier.value });
     try {
       material = await manager.obtain();
     } catch (error) {
-      const delay = ACME_RETRY_DELAYS_MS[Math.min(attempt, ACME_RETRY_DELAYS_MS.length - 1)];
+      const delays = error instanceof AcmeNetworkError ? ACME_NETWORK_RETRY_DELAYS_MS : ACME_RETRY_DELAYS_MS;
+      const index = error instanceof AcmeNetworkError ? networkFailures++ : failures++;
+      const delay = delays[Math.min(index, delays.length - 1)];
       emit({ event: 'certificate', status: 'failed', retryInMs: delay, message: error instanceof Error ? error.message : 'unknown' });
-      // 证书还没到手但旧证书仍有效:先用旧的服务,后台继续申请。
       const previous = await manager.load();
       if (previous) {
         material = previous;
@@ -100,7 +96,6 @@ function required(flags: Map<string, string>, name: string): string {
   return value;
 }
 
-/** JSON 参数以 base64url 传入,避免经 SSH 拼命令时的引号转义。 */
 function parseJsonArg(value: string, name: string): unknown {
   try {
     return JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as unknown;
@@ -136,6 +131,7 @@ async function main(): Promise<void> {
       resolvedAddresses,
       ipv6: flags.has('ipv6'),
       existingCertificate: flags.has('existing-certificate'),
+      agentNetRelay: flags.has('agent-net-relay'),
     });
     emit({ event: 'nginx', ...result });
     return;
@@ -167,14 +163,28 @@ async function main(): Promise<void> {
     const port = parsePort(flags.get('port'), 47820, 'port');
     const dataDir = required(flags, 'data');
     const host = flags.get('host') ?? '127.0.0.1';
-    const acme = flags.has('acme-identifier') ? await prepareAcme(flags, dataDir, host) : null;
+    const turn = flags.get('paired-turn');
+    let turnUrl: string | undefined;
+    if (turn) {
+      if (!['direct', 'ingress'].includes(turn)) throw new RelayError('BAD_REQUEST', 'invalid paired TURN mode');
+      const published = new URL(required(flags, 'public-url'));
+      if (published.protocol !== 'https:' || published.username || published.password) throw new RelayError('BAD_REQUEST', 'invalid public TURN address');
+      turnUrl = `turns:${published.hostname}:${published.port || 443}?transport=tcp`;
+    }
+    const acme = flags.has('acme-identifier') ? await prepareAcme(flags, dataDir) : null;
     let material = acme?.material ?? null;
     const handle = await startRelayServer({
       dataDir,
       host,
       port,
-      tls: material ? { cert: material.cert, key: material.key } : certPath && keyPath ? await readTlsFiles(certPath, keyPath) : undefined,
+      tls: material && !flags.has('tls-at-ingress') ? { cert: material.cert, key: material.key } : certPath && keyPath ? await readTlsFiles(certPath, keyPath) : undefined,
       publicUrl: flags.get('public-url'),
+      turnUrl,
+      turnReady: turn ? async id => {
+        try { return (await readFile('/opt/olume-relay/paired-turn.ready', 'utf8')).trim() === id; }
+        catch { return false; }
+      } : undefined,
+      turnSocket: turn === 'direct' ? '/run/olume-relay-turn.sock' : undefined,
       trustProxyHeaders: flags.has('trust-proxy'),
       logger: stderrLogger,
       certificateExpiresAt: () => (material ? new Date(material.notAfter).toISOString() : null),
@@ -189,10 +199,9 @@ async function main(): Promise<void> {
           .obtain()
           .then((next) => {
             material = next;
-            handle.updateTls({ cert: next.cert, key: next.key });
+            if (!flags.has('tls-at-ingress')) handle.updateTls({ cert: next.cert, key: next.key });
           })
           .catch(() => {
-            // 已记录;旧证书仍有效时下个小时再试。
           })
           .finally(() => {
             renewing = false;
@@ -205,6 +214,23 @@ async function main(): Promise<void> {
     };
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);
+    return;
+  }
+  if (command === 'turn-check-network') {
+    const host = (await readFile('/run/olume-relay-turn-ingress/host.netns', 'utf8')).trim();
+    const current = await readlink('/proc/self/ns/net');
+    if (!host || current === host || Object.keys(networkInterfaces()).some(name => name !== 'lo')) {
+      throw new Error('TURN_PRIVATE_NETWORK_REQUIRED');
+    }
+    return;
+  }
+  if (command === 'turn-config') {
+    const store = await RelayStore.open(required(flags, 'data'), () => {});
+    writeFileSync(3, pairedTurnConfig(store.mediaSigningKey));
+    return;
+  }
+  if (command === 'turn-check') {
+    await checkPairedTurn('/run/olume-relay-turn.sock');
     return;
   }
   throw new RelayError('BAD_REQUEST', 'usage: relay <init|serve> [options] | relay --version');

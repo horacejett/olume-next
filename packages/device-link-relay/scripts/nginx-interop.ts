@@ -1,7 +1,3 @@
-/** 手动集成验证：pnpm --filter @cindy/device-link-relay run interop:nginx。
- * Docker 内运行真实 Nginx、CLI、中转、TLS/WS/媒体；不连接用户服务器，不读取本机凭证。
- * 容器与构建目录仅属于本次验证，结束时精确清理。证书只在容器的临时文件系统生成。
- */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -34,7 +30,6 @@ async function retry<T>(check: () => Promise<T>, accepted: (value: T) => boolean
       last = String(value).slice(0, 120);
     } catch (error) {
       last = String(error);
-      /* Nginx graceful reload */
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -42,7 +37,7 @@ async function retry<T>(check: () => Promise<T>, accepted: (value: T) => boolean
 }
 
 async function inside() {
-  assert.equal(process.env.CINDY_NGINX_INTEROP_CONTAINER, '1');
+  assert.equal(process.env.OLUME_NGINX_INTEROP_CONTAINER ?? process.env.CINDY_NGINX_INTEROP_CONTAINER, '1');
   assert.equal(fs.readFileSync('/proc/1/cmdline', 'utf8').replace(/\0/g, ' ').trim(), 'sleep infinity');
   const dataDir = '/var/lib/olume-relay';
   const main = '/etc/nginx/nginx.conf';
@@ -69,7 +64,7 @@ async function inside() {
       '-out',
       `${dir}/cert.pem`,
       '-subj',
-      '/CN=Cindy interop',
+      '/CN=OLUME interop',
       '-addext',
       `subjectAltName=${san}`,
     ]);
@@ -100,7 +95,6 @@ async function inside() {
   });
   let nginx = startNginx();
   const restartFixture = async () => {
-    // 仅重建本容器内独立用例的初始监听布局；被测生产部署始终只发送 HUP。
     await new Promise<void>((resolve) => { nginx.once('exit', () => resolve()); nginx.kill('SIGQUIT'); });
     nginx = startNginx();
   };
@@ -186,6 +180,68 @@ async function inside() {
     cli('rollback');
     await challenge.close();
     challenge = undefined;
+    const skuLocation = 'location ~ ^/sku/([a-z]+)$ { return 200 "sku=$1"; }';
+    const redirect = 'if ($http_x_forwarded_proto != https) { return 301 https://$host$request_uri; }';
+    const redirectSite = `server { listen 80 default_server;
+      if ($host ~ ^([^.]+)) { set $saved $1; }
+      location /catalog { include tenant[0-9].conf; }
+      ${skuLocation}
+      ${redirect}
+      location / { return 200 "website-home"; }
+    }`;
+    const snippet = '/etc/nginx/tenant1.conf';
+    fs.writeFileSync(snippet, 'return 200 "tenant=$1";');
+    fs.writeFileSync(site, redirectSite);
+    command('nginx', ['-t']);
+    await restartFixture();
+    const request = (uri: string, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1${uri}`, { redirect: 'manual', headers });
+    const forwarded = { 'X-Forwarded-Proto': 'https' };
+    const tenant = () => request('/catalog', forwarded).then((r) => r.text());
+    const checkSku = async (tls: boolean) => {
+      const response = tls ? await get('/sku/abc', 'GET', undefined, forwarded) : await request('/sku/abc', forwarded);
+      assert.equal(response.status, 200);
+      assert.equal('text' in response ? await response.text() : response.body.toString(), 'sku=abc');
+    };
+    await retry(tenant, (value) => value === 'tenant=127', 'original host capture');
+    await checkSku(false);
+    assert.throws(() => prepare(), { stdout: /Cannot safely preserve the Nginx conditional redirect/ });
+    assert.equal(fs.readFileSync(site, 'utf8'), redirectSite);
+    assert.equal(await tenant(), 'tenant=127');
+    fs.writeFileSync(snippet, 'return 200 "tenant=$saved";');
+    await restartFixture();
+    const conditional = prepare();
+    challenge = await startChallengeServer({
+      host: '127.0.0.1',
+      port: conditional.challengePort,
+      challenges: new Map([['redirect-test', 'redirect-proof']]),
+    });
+    await retry(
+      () => request('/.well-known/acme-challenge/redirect-test').then((r) => r.text()),
+      (value) => value === 'redirect-proof',
+      'conditional redirect HTTP-01',
+    );
+    assert.equal(await tenant(), 'tenant=127');
+    await checkSku(false);
+    for (const uri of ['/ordinary?x=1', '/xwell-known/acme-challenge/redirect-test', '/sku/abc']) {
+      const response = await request(uri);
+      assert.equal(response.status, 301);
+      assert.equal(response.headers.get('location'), `https://127.0.0.1${uri}`);
+    }
+    assert.equal((await request('/', { 'X-Forwarded-Proto': 'http' })).status, 301);
+    assert.equal(await request('/', { 'X-Forwarded-Proto': 'https' }).then((r) => r.text()), 'website-home');
+    await challenge.close();
+    challenge = undefined;
+    saveMaterial();
+    relay = await startRelayServer({ dataDir, host: '127.0.0.1', port: conditional.port, tls: material, publicUrl: 'https://127.0.0.1' });
+    cli('activate');
+    await retry(() => get('/api/device-link/relay/info'), (value) => value.status === 200, 'conditional redirect relay API');
+    assert.equal((await get('/ordinary')).status, 301);
+    await checkSku(true);
+    cli('rollback');
+    assert.equal(fs.readFileSync(site, 'utf8'), redirectSite);
+    await checkSku(false);
+    await relay.close();
+    relay = undefined;
     fs.writeFileSync(site, initialSite);
     command('nginx', ['-t']);
     await restartFixture();
@@ -193,11 +249,11 @@ async function inside() {
     challenge = await startChallengeServer({
       host: '127.0.0.1',
       port: plan.challengePort,
-      challenges: new Map([['cindy-token', 'cindy-proof']]),
+      challenges: new Map([['olume-token', 'olume-proof']]),
     });
     await retry(
-      () => fetch('http://127.0.0.1/.well-known/acme-challenge/cindy-token').then((r) => r.text()),
-      (value) => value === 'cindy-proof',
+      () => fetch('http://127.0.0.1/.well-known/acme-challenge/olume-token').then((r) => r.text()),
+      (value) => value === 'olume-proof',
       'HTTP-01',
     );
     await retry(
@@ -223,7 +279,6 @@ async function inside() {
     });
     const initialReloaded = trackReload('initial TLS workers replaced');
     cli('activate');
-    // 首个新 worker 能响应时，旧 worker 可能尚在退出；后续写请求须等旧证书监听停止接收。
     await initialReloaded();
     await retry(
       () => get('/api/device-link/relay/info'),
@@ -308,12 +363,15 @@ async function inside() {
     await relay.close();
     relay = undefined;
     challenge = undefined;
-    // 已有可信 HTTPS 时：保留原证书管理，中转自动改为回环 HTTP。
     fs.writeFileSync('/tmp/website-tls/cert.pem', material.cert);
     fs.writeFileSync('/tmp/website-tls/key.pem', material.key);
+    const existingSite = initialSite.replace('server_name _;', `server_name _; ${redirect} ${skuLocation}`);
+    fs.writeFileSync(site, existingSite);
     command('nginx', ['-t']);
     await restartFixture();
-    await retry(() => get('/'), (value) => value.body.toString() === 'website-home', 'existing HTTPS initial website');
+    await retry(() => get('/', 'GET', undefined, forwarded), (value) => value.body.toString() === 'website-home', 'existing HTTPS initial website');
+    assert.equal((await get('/sku/abc')).status, 301);
+    await checkSku(true);
     const existingReloaded = trackReload('existing HTTPS workers replaced');
     const existing = prepare(true);
     assert.equal(existing.existingCertificate, true);
@@ -327,6 +385,8 @@ async function inside() {
     cli('activate');
     cli('commit');
     await existingReloaded();
+    await checkSku(true);
+    assert.equal((await get('/sku/abc')).status, 301);
     await retry(
       () => get('/api/device-link/relay/info'),
       (value) => value.status === 200,
@@ -335,7 +395,7 @@ async function inside() {
     await relay.close();
     relay = undefined;
     assert.equal((await get(signedPath)).status, 502);
-    const websiteError = await get('/website-offline');
+    const websiteError = await get('/website-offline', 'GET', undefined, forwarded);
     assert.equal(websiteError.status, 502);
     assert.equal(websiteError.body.toString(), 'website-custom-error');
     await retry(
@@ -347,7 +407,7 @@ async function inside() {
       assert.ok(!fs.readFileSync(log, 'utf8').includes('/api/device-link/'), 'relay paths and signed queries must not enter inherited logs');
     }
     cli('remove');
-    assert.equal(fs.readFileSync(site, 'utf8'), initialSite);
+    assert.equal(fs.readFileSync(site, 'utf8'), existingSite);
     const httpOnlySite = initialSite.slice(0, initialSite.indexOf('server { listen 443'))
       .replace('listen 80 default_server;', '').replace('server_name website.example.test;', 'server_name _;');
     fs.writeFileSync(site, httpOnlySite);
@@ -499,8 +559,8 @@ async function inside() {
 async function docker() {
   const esbuild = await import('esbuild');
   const packageRoot = fileURLToPath(new URL('../', import.meta.url));
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-nginx-interop-'));
-  const container = `cindy-nginx-interop-${randomUUID()}`;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-nginx-interop-'));
+  const container = `olume-nginx-interop-${randomUUID()}`;
   const sources: string[] = [];
   let started = false;
   try {
@@ -517,7 +577,7 @@ async function docker() {
       },
     });
     fs.copyFileSync(path.join(packageRoot, 'dist', 'relay.mjs'), path.join(temp, 'relay.mjs'));
-    command('docker', ['run', '-d', '--name', container, '--label', 'cindy-test=nginx-interop', '--env', 'CINDY_NGINX_INTEROP_CONTAINER=1', 'node:22-slim', 'sleep', 'infinity']);
+    command('docker', ['run', '-d', '--name', container, '--label', 'olume-test=nginx-interop', '--env', 'OLUME_NGINX_INTEROP_CONTAINER=1', 'node:22-slim', 'sleep', 'infinity']);
     started = true;
     console.log('[nginx-interop] isolated container started; loading tools from official images');
     command('docker', [
@@ -529,12 +589,10 @@ async function docker() {
       '/var/log/nginx',
       '/var/cache/nginx',
       '/usr/sbin',
-      '/opt/cindy-test',
+      '/opt/olume-test',
     ]);
-    // 不在测试中访问软件源或安装系统包；从官方镜像复制工具及其依赖，使用独立 musl 搜索路径。
-    // 这些文件全部在本次容器内，不修改宿主环境；三个镜像缓存后可完全离线复跑。
     const stage = (image: string, binary: string, name: string) => {
-      const source = command('docker', ['create', '--label', 'cindy-test=nginx-interop', image]).trim();
+      const source = command('docker', ['create', '--label', 'olume-test=nginx-interop', image]).trim();
       sources.push(source);
       const listing = command('docker', ['run', '--rm', '--entrypoint', 'ldd', image, binary]);
       const loader = /^\s*(\/lib\/ld-musl-\S+)/m.exec(listing)?.[1];
@@ -558,8 +616,8 @@ async function docker() {
       for (const [index, library] of libraries.entries())
         command('docker', ['cp', `${source}:${resolvedLibraries[index]}`, path.join(folder, path.posix.basename(library))]);
       command('docker', ['cp', '-L', `${source}:${binary}`, path.join(temp, name)]);
-      command('docker', ['cp', folder, `${container}:/opt/cindy-test/`]);
-      command('docker', ['cp', path.join(temp, name), `${container}:/opt/cindy-test/${name}`]);
+      command('docker', ['cp', folder, `${container}:/opt/olume-test/`]);
+      command('docker', ['cp', path.join(temp, name), `${container}:/opt/olume-test/${name}`]);
       if (name === 'nginx') {
         command('docker', ['cp', '-L', `${source}:${loader}`, path.join(temp, 'musl-loader')]);
         command('docker', ['cp', path.join(temp, 'musl-loader'), `${container}:${loader}`]);
@@ -569,14 +627,14 @@ async function docker() {
           container,
           'node',
           '-e',
-          `require('node:fs').writeFileSync('/etc/ld-musl-${arch}.path','/opt/cindy-test/nginx-libs');require('node:fs').symlinkSync('/opt/cindy-test/nginx','/usr/sbin/nginx')`,
+          `require('node:fs').writeFileSync('/etc/ld-musl-${arch}.path','/opt/olume-test/nginx-libs');require('node:fs').symlinkSync('/opt/olume-test/nginx','/usr/sbin/nginx')`,
         ]);
       }
     };
     stage('nginx:alpine', '/usr/sbin/nginx', 'nginx');
     stage('certbot/certbot:latest', '/usr/bin/openssl', 'openssl');
     const opensslWrapper = path.join(temp, 'openssl-wrapper');
-    fs.writeFileSync(opensslWrapper, '#!/bin/sh\nLD_LIBRARY_PATH=/opt/cindy-test/openssl-libs exec /opt/cindy-test/openssl "$@"\n');
+    fs.writeFileSync(opensslWrapper, '#!/bin/sh\nLD_LIBRARY_PATH=/opt/olume-test/openssl-libs exec /opt/olume-test/openssl "$@"\n');
     command('docker', ['cp', opensslWrapper, `${container}:/usr/local/bin/openssl`]);
     command('docker', ['exec', container, 'chmod', '755', '/usr/local/bin/openssl']);
     command('docker', ['cp', path.join(temp, 'relay.mjs'), `${container}:/tmp/relay.mjs`]);
@@ -586,7 +644,7 @@ async function docker() {
     for (const source of sources) execFileSync('docker', ['rm', '-f', source], { stdio: 'ignore' });
     if (started) execFileSync('docker', ['rm', '-f', container], { stdio: 'ignore' });
     const resolved = path.resolve(temp);
-    if (path.dirname(resolved) === path.resolve(os.tmpdir()) && path.basename(resolved).startsWith('cindy-nginx-interop-'))
+    if (path.dirname(resolved) === path.resolve(os.tmpdir()) && path.basename(resolved).startsWith('olume-nginx-interop-'))
       fs.rmSync(resolved, { recursive: true, force: true });
   }
 }

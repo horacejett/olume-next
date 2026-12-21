@@ -1,11 +1,3 @@
-/**
- * 最小 ACME 客户端(RFC 8555),只做中转需要的一件事:用 http-01 验证给一个域名或 IP 申请证书。
- *
- * - 账户密钥 ECDSA P-256(ES256);证书私钥每次新生成,不复用。
- * - IP 证书使用 Let's Encrypt 的 `shortlived` 配置(有效期约 6 天,由证书管理定时续期);
- *   域名证书用 CA 默认配置。
- * - 验证文件由调用方经 80 端口提供(`challenges`:token → key authorization)。
- */
 import { createHash, generateKeyPairSync, sign, X509Certificate, type KeyObject } from 'node:crypto';
 import { buildCsr, type CertificateIdentifier } from './csr';
 
@@ -13,12 +5,31 @@ export const LETS_ENCRYPT_DIRECTORY = 'https://acme-v02.api.letsencrypt.org/dire
 
 const VALIDATION_TIMEOUT_MS = 3 * 60 * 1000;
 const POLL_INTERVAL_MS = 2_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const NETWORK_RETRY_DELAYS_MS = [2_000, 5_000];
 
 export class AcmeError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'AcmeError';
   }
+}
+
+export class AcmeNetworkError extends AcmeError {
+  readonly transient = true;
+  constructor(message: string) {
+    super(message);
+    this.name = 'AcmeNetworkError';
+  }
+}
+
+function networkFailureReason(error: unknown): string | null {
+  if (error instanceof AcmeError || !(error instanceof Error)) return null;
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'timed out';
+  if (!(error instanceof TypeError)) return null;
+  const cause = (error as { cause?: { code?: unknown; message?: unknown } }).cause;
+  const reason = typeof cause?.code === 'string' ? cause.code : typeof cause?.message === 'string' ? cause.message : error.message;
+  return reason.slice(0, 80);
 }
 
 interface Directory {
@@ -45,7 +56,6 @@ export interface IssuedCertificate {
 export interface AcmeClientOptions {
   directoryUrl: string;
   accountKey: KeyObject;
-  /** 上次注册得到的账户地址;没有时自动注册(同一密钥重复注册会拿回同一账户)。 */
   accountUrl?: string | null;
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -101,16 +111,41 @@ export class AcmeClient {
     return this.kid;
   }
 
-  /** RFC 7638 JWK 指纹:验证文件内容 = token + "." + 指纹。 */
   get thumbprint(): string {
     const { crv, kty, x, y } = this.jwk;
     return b64url(createHash('sha256').update(JSON.stringify({ crv, kty, x, y })).digest());
   }
 
+  private async send(url: string, init: RequestInit = {}): Promise<{ res: Response; text: string }> {
+    for (let attempt = 0; ; attempt++) {
+      let reason: string;
+      try {
+        const res = await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        const text = init.method === 'HEAD' ? '' : await res.text();
+        if (res.status < 500) return { res, text };
+        reason = `HTTP ${res.status}`;
+      } catch (error) {
+        const failure = networkFailureReason(error);
+        if (!failure) throw error;
+        reason = failure;
+      }
+      if (attempt >= NETWORK_RETRY_DELAYS_MS.length) {
+        throw new AcmeNetworkError(`could not reach the certificate authority (${reason})`);
+      }
+      this.log(`certificate authority unreachable (${reason}), retrying`);
+      await this.sleep(NETWORK_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+
   private async getDirectory(): Promise<Directory> {
     if (this.directory) return this.directory;
-    const res = await this.fetchImpl(this.options.directoryUrl);
-    const body = (await res.json().catch(() => null)) as Directory | null;
+    const { res, text } = await this.send(this.options.directoryUrl);
+    let body: Directory | null = null;
+    try {
+      body = JSON.parse(text) as Directory;
+    } catch {
+      body = null;
+    }
     if (!res.ok || !body?.newNonce || !body.newAccount || !body.newOrder) {
       throw new AcmeError(`certificate authority directory unavailable (${res.status})`);
     }
@@ -124,13 +159,12 @@ export class AcmeClient {
       this.nonce = null;
       return nonce;
     }
-    const res = await this.fetchImpl((await this.getDirectory()).newNonce, { method: 'HEAD' });
+    const { res } = await this.send((await this.getDirectory()).newNonce, { method: 'HEAD' });
     const nonce = res.headers.get('replay-nonce');
     if (!nonce) throw new AcmeError('certificate authority returned no nonce');
     return nonce;
   }
 
-  /** 带 JWS 签名的 POST;payload 为 undefined 时是 POST-as-GET。 */
   private async post(url: string, payload: unknown, options: { useJwk?: boolean; accept?: string } = {}): Promise<AcmeResponse> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const header = {
@@ -145,13 +179,12 @@ export class AcmeClient {
         key: this.options.accountKey,
         dsaEncoding: 'ieee-p1363',
       });
-      const res = await this.fetchImpl(url, {
+      const { res, text } = await this.send(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/jose+json', ...(options.accept ? { Accept: options.accept } : {}) },
         body: JSON.stringify({ protected: protectedPart, payload: payloadPart, signature: b64url(signature) }),
       });
       this.nonce = res.headers.get('replay-nonce');
-      const text = await res.text();
       let body: Record<string, any> | null = null;
       try {
         body = JSON.parse(text) as Record<string, any>;
