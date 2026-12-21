@@ -1,6 +1,9 @@
 import { modelWithInterface } from '@cindy/model-providers';
 import { sessionModelInterface } from './session-model-interface.js';
 import { ANSWER_DELIVERY_PROMPT } from '@cindy/maker-shared/rich-answer-guide';
+import { hasProxyEnvConfig } from '@cindy/anthropic-compat-proxy';
+import { ensureCliProxyBridge } from './cli-proxy-bridge.js';
+import { resolveDesktopOutboundProxy } from './outbound-proxy-resolver.js';
 import { listCindyManagedSkills } from './managed-skills.js';
 import { scanLocalCustomizations } from '../skillhub/customizationScanHost';
 import { resolveCompanionRuntimeEnvironment } from '../bot-import/runtime.js';
@@ -1953,6 +1956,9 @@ export function buildPiAgent(opts: BuildPiAgentOpts): PiAgent | null {
   }
   log.info('pi agent enabled', { binaryPath });
   return new PiAgent({
+    getLocalPiHttpsProxy: async env => hasProxyEnvConfig(env)
+      ? undefined
+      : ensureCliProxyBridge(resolveDesktopOutboundProxy),
     resolveSessionEnvironment: resolveCompanionRuntimeEnvironment,
     getDisabledSkillPaths: readDisabledSkillPaths,
     // 上游拒收可选请求字段（如 prompt_cache_retention / prompt_cache_key）后学到的 per-model

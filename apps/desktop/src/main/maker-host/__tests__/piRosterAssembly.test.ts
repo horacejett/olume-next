@@ -13,6 +13,13 @@ const state = vi.hoisted(() => ({
 }));
 
 // Skill discovery is covered by managed-skills.test.ts, not this runtime/auth fixture.
+vi.mock('../cli-proxy-bridge.js', () => ({
+  ensureCliProxyBridge: async () => 'http://127.0.0.1:9876',
+}));
+vi.mock('../outbound-proxy-resolver.js', () => ({
+  resolveDesktopOutboundProxy: async () => null,
+}));
+
 vi.mock('../managed-skills.js', () => ({
   listCindyManagedSkills: async () => [],
   cindyManagedSkillRoots: async () => [],
@@ -181,6 +188,47 @@ describe('buildPiAgent roster prompt assembly', () => {
     vi.restoreAllMocks();
     setXdGatewayModels([]);
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([undefined, 'http://explicit.example:3128'])('starts Pi with the system or explicit HTTPS proxy (%s)', async explicit => {
+    for (const key of ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']) {
+      vi.stubEnv(key, undefined);
+    }
+    vi.stubEnv('HTTPS_PROXY', explicit);
+    vi.stubEnv('NO_PROXY', 'intranet.example');
+    const agent = buildPiAgent({ logger })!;
+    let handle: Awaited<ReturnType<typeof agent.startSession>> | undefined;
+    try {
+      handle = await agent.startSession({ sessionId: 'proxy-session', workingDir, model: 'm' });
+      expect(state.env.HTTPS_PROXY).toBe(explicit ?? 'http://127.0.0.1:9876');
+      if (!explicit) expect(state.env.https_proxy).toBe(state.env.HTTPS_PROXY);
+      expect(state.env.NO_PROXY?.split(',')).toEqual(expect.arrayContaining(['intranet.example', 'localhost', '127.0.0.1', '::1']));
+      expect(state.env.CINDY_CLI_PROXY_BRIDGE_URL).toBe(explicit ? undefined : state.env.HTTPS_PROXY);
+      expect(state.env.HTTP_PROXY).toBeUndefined();
+      expect(process.env.HTTPS_PROXY).toBe(explicit);
+    } finally {
+      await handle?.close();
+      await agent.dispose();
+    }
+  });
+
+  it('respects the host casing rules for the proxy and bypass list passed to Pi', async () => {
+    for (const key of ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy']) {
+      vi.stubEnv(key, undefined);
+    }
+    vi.stubEnv('Https_Proxy', 'https://explicit.example:443');
+    vi.stubEnv('No_Proxy', 'intranet.example');
+    const isWindows = process.platform === 'win32';
+    const agent = buildPiAgent({ logger })!;
+    let handle: Awaited<ReturnType<typeof agent.startSession>> | undefined;
+    try {
+      handle = await agent.startSession({ sessionId: 'proxy-casing', workingDir, model: 'm' });
+      expect(state.env.HTTPS_PROXY).toBe(isWindows ? 'https://explicit.example:443' : 'http://127.0.0.1:9876');
+      expect(state.env.NO_PROXY?.split(',').includes('intranet.example')).toBe(isWindows);
+    } finally {
+      await handle?.close();
+      await agent.dispose();
+    }
   });
 
   it.each(['default', 'override', 'tilde'])('forwards roster and %s user context through real PiAgent startup', async (source) => {
