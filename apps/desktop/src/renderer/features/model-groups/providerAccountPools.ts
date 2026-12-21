@@ -8,46 +8,21 @@ import { createOwnerScopedLruCache } from '@/lib/ownerScopedCache';
 import { isDeviceLinkRemotePushCurrent } from '@/lib/remoteDataOwnerPushFence';
 import { createLogger } from '@/lib/logger';
 
+import {
+  SUBSCRIPTION_ACCOUNTS_CHANGED,
+  SUBSCRIPTION_ACCOUNTS_CHANNEL,
+  type SubscriptionPoolView,
+} from '../../../shared/subscriptionAccounts';
+
 const log = createLogger('providerAccountPools');
-const SUBSCRIPTION_ACCOUNTS_CHANNEL = 'maker:subscription-accounts';
-const SUBSCRIPTION_ACCOUNTS_CHANGED = 'subscription-accounts:changed';
 
-// 这里只读取订阅池快照。旧宿主没有这组接口，不能退回普通账户或其他机器的登录态。
-interface SubscriptionPoolView {
-  providerId: string;
-  configured: boolean;
-  accounts: readonly {
-    id: string;
-    identity?: string;
-    paused?: boolean;
-    status?: 'ready' | 'signed-out' | 'unavailable' | 'limited';
-  }[];
-}
-
-interface AccountPoolSource {
-  api: {
-    command(command: { action: 'read'; providerId: string }): Promise<SubscriptionPoolView | null>;
-    onChanged(listener: (event: { providerId: string }) => void): () => void;
-  };
-}
+type AccountPoolSource = { api: NonNullable<Window['electronAPI']['subscriptionAccounts']> };
 
 function isPoolView(value: unknown, providerId: string): value is SubscriptionPoolView {
   return !!value && typeof value === 'object' && 'providerId' in value && value.providerId === providerId
     && 'configured' in value && typeof value.configured === 'boolean'
     && 'accounts' in value && Array.isArray(value.accounts)
     && value.accounts.every(account => typeof account?.id === 'string');
-}
-
-function hasAccountPoolApi(api: unknown): api is AccountPoolSource['api'] {
-  return !!api && typeof api === 'object'
-    && 'command' in api && typeof api.command === 'function'
-    && 'onChanged' in api && typeof api.onChanged === 'function';
-}
-
-function readHostApi(): AccountPoolSource['api'] | undefined {
-  const host = window.electronAPI;
-  const api = host && 'subscriptionAccounts' in host ? host.subscriptionAccounts : undefined;
-  return hasAccountPoolApi(api) ? api : undefined;
 }
 
 const validKeyPart = (id: string): boolean => id.length > 0 && !id.includes('\n') && !id.includes('\u0000');
@@ -84,6 +59,7 @@ export function useProviderAccountPools(
   refreshKey: unknown = null,
   active = true,
   source?: AccountPoolSource,
+  onReadSettled?: () => void,
 ): ReadonlyMap<string, SubscriptionPoolView> {
   const key = [...new Set(providerIds.filter(validKeyPart))].sort().join('\n');
   const ids = useMemo(() => (key ? key.split('\n') : []), [key]);
@@ -97,7 +73,7 @@ export function useProviderAccountPools(
     ? snapshot.pools
     : readCachedAccountPools(ids, source);
   useEffect(() => {
-    const api = source ? source.api : readHostApi();
+    const api = source ? source.api : window.electronAPI?.subscriptionAccounts;
     const setPools = (update: (previous: ReadonlyMap<string, SubscriptionPoolView>) => ReadonlyMap<string, SubscriptionPoolView>) => {
       setSnapshot(current => ({
         owner,
@@ -133,6 +109,7 @@ export function useProviderAccountPools(
           if (cancelled || !isDataOwnerGenerationCurrent(owner)) return;
           const valid = isPoolView(next, providerId) ? next : null;
           writeCachedAccountPool(providerId, valid, source, owner);
+          onReadSettled?.();
           setPools((previous) => {
             const merged = new Map(previous);
             if (valid) merged.set(providerId, valid);
@@ -153,11 +130,15 @@ export function useProviderAccountPools(
     });
     for (const providerId of ids) void read(providerId);
     const off = api.onChanged((event) => { if (ids.includes(event.providerId)) void read(event.providerId); });
+    const offProviders = !source && window.electronAPI?.maker?.onProvidersChanged?.(() => {
+      for (const providerId of ids) void read(providerId);
+    });
     return () => {
       cancelled = true;
       off();
+      if (offProviders) offProviders();
     };
-  }, [ids, refreshKey, active, source, owner]);
+  }, [ids, refreshKey, active, source, owner, onReadSettled]);
   return pools;
 }
 
@@ -286,10 +267,13 @@ export function useRemoteProviderAccountPools(targets: readonly RemoteAccountPoo
     };
     for (const entry of state.values()) void read(entry);
     const offPush = link.onRemotePush?.((push, stamp) => {
-      if (cancelled || !isDataOwnerGenerationCurrent(owner) || push.channel !== SUBSCRIPTION_ACCOUNTS_CHANGED) return;
+      if (cancelled || !isDataOwnerGenerationCurrent(owner)
+        || (push.channel !== SUBSCRIPTION_ACCOUNTS_CHANGED && push.channel !== 'maker:provider:changed')
+        || !isDeviceLinkRemotePushCurrent(push, stamp)) return;
       const providerId = (push.payload as { providerId?: unknown } | null)?.providerId;
-      const entry = typeof providerId === 'string' ? state.get(remoteAccountPoolKey({ deviceId: push.deviceId, providerId })) : undefined;
-      if (entry && isDeviceLinkRemotePushCurrent(push, stamp)) {
+      for (const entry of state.values()) {
+        if (entry.target.deviceId !== push.deviceId) continue;
+        if (push.channel === SUBSCRIPTION_ACCOUNTS_CHANGED && providerId !== entry.target.providerId) continue;
         const shared = sharedRemotePoolReads.get(sharedKey(entry.target));
         if (shared) shared.dirty = true;
         if (!entry.timer) entry.timer = window.setTimeout(() => { entry.timer = 0; void read(entry); }, 0);

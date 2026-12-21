@@ -4278,7 +4278,8 @@ const imageInputChannels = new Set([
 
 // 在入站帧进入异步队列前固定连接和账号。任务交接始终校验，普通任务只在引用私聊图片时校验。
 function captureLinkedAccess(src: string, payload: InvokePayload | undefined, client = activeClient) {
-  if (!payload || (payload.channel !== DL_SESSION_HANDOFF_CHANNEL && !imageInputChannels.has(payload.channel) &&
+  if (!payload || (payload.channel !== DL_SESSION_HANDOFF_CHANNEL && payload.channel !== 'maker:subscription-accounts' &&
+      !imageInputChannels.has(payload.channel) &&
       !(payload.channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(payload.args?.[0])))) return;
   const owner = broadcastTap.captureDataOwnerBroadcastScope();
   const db = getCurrentDbClientSnapshot();

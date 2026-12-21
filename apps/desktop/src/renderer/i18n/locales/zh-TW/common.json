@@ -1,4 +1,12 @@
 {
+  "subscriptionAccounts": {
+    "title": "訂閱帳號",
+    "defaultTag": "預設",
+    "ready": "已連線",
+    "signedOut": "需要登入",
+    "unavailable": "暫時讀不到狀態",
+    "limited": "配額已用完"
+  },
   "downloadProgress": {
     "bytes": "{{done}} / {{total}}",
     "eta": "剩餘 {{time}}",

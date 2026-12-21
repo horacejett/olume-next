@@ -1,4 +1,12 @@
 {
+  "subscriptionAccounts": {
+    "title": "サブスクリプションアカウント",
+    "defaultTag": "既定",
+    "ready": "接続済み",
+    "signedOut": "ログインが必要",
+    "unavailable": "状態を取得できません",
+    "limited": "クォータ上限に到達"
+  },
   "downloadProgress": {
     "bytes": "{{done}} / {{total}}",
     "eta": "残り {{time}}",

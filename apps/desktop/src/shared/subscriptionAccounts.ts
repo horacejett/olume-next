@@ -166,6 +166,7 @@ export interface PluginEnginePoolInfo {
   statusReadOnly?: true;
   canRefreshUsage?: true;
 }
+export type SubscriptionPoolReadCommand = { action: 'read'; providerId: string; taskId?: string };
 export type SubscriptionAccountCommand =
   | { action: 'read'; providerId: string; taskId?: string; retryStatus?: true | string; refreshUsageAccountId?: string }
   | { action: 'preview'; providerId: SubscriptionProvider }

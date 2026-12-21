@@ -1,4 +1,12 @@
 {
+  "subscriptionAccounts": {
+    "title": "Subscription accounts",
+    "defaultTag": "Default",
+    "ready": "Connected",
+    "signedOut": "Sign in required",
+    "unavailable": "Status unavailable",
+    "limited": "Quota reached"
+  },
   "downloadProgress": {
     "bytes": "{{done}} / {{total}}",
     "eta": "{{time}} left",

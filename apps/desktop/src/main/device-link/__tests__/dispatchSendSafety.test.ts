@@ -197,6 +197,26 @@ describe('BOT 私聊原图', () => {
     expect(h.read).not.toHaveBeenCalled();
   });
 
+  it('同账号读取订阅状态必须沿用当前设备连接，设备换代后不能继续取快照', async () => {
+    const { client } = fixture();
+    const channel = 'maker:subscription-accounts';
+    const request = { channel, args: [{ action: 'read', providerId: 'openai' }] };
+    const read = vi.fn(() => {
+      const context = getDeviceLinkInvokeContext();
+      if (!context?.assertTopicAccess) throw new Error('missing account check');
+      context.assertTopicAccess();
+      return { providerId: 'openai', accounts: [] };
+    });
+    registry.register(channel, read);
+    await expect(runInvoke('mobile', request)).resolves.toMatchObject({ ok: true, result: { providerId: 'openai' } });
+    expect(read).toHaveBeenCalledTimes(1);
+    client.getPeerLinkGeneration.mockReturnValue(6);
+    await expect(runInvoke('mobile', request)).resolves.toMatchObject({ ok: false });
+    for (const peer of [providerShareGuestPeer('s', 'member', 'mobile'), sharedTaskGuestPeer('t', 'member', 'mobile')]) {
+      await expect(runInvoke(peer, request)).resolves.toMatchObject({ ok: false });
+    }
+  });
+
   it('按实际 BOT 资料传递图片能力，旧资料不隐式开启', async () => {
     fixture();
     setRemoteBotSessionLookup(async () => 'visible');

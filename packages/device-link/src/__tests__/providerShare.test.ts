@@ -222,6 +222,10 @@ describe('provider share identity scrubbing', () => {
     expect(scrubProviderShareLabel('My Gateway')).toBe('My Gateway');
     const provider = {
       id: 'openai-2', name: 'OpenAI · alice@corp.com', connected: true,
+      subscriptionPoolAlias: true,
+      subscriptionPoolTarget: 'private-pool-target',
+      subscriptionAccountKeys: ['private-owner-identity-key'],
+      customName: true,
       subscriptionAccount: { source: 'local', identity: 'alice@corp.com' },
       openAiAccount: { source: 'oauth', identity: 'alice@corp.com' },
     };
