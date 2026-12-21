@@ -5,8 +5,9 @@ import {
 import { createLogger } from '@/lib/logger';
 import {
   MODEL_GROUPS_DEFAULTS, type ModelGroupResolveRequest, type ModelGroupResolveResult,
-  type ModelGroupSelection, type ModelGroupsConfig,
+  type ModelGroupSelection, type ModelGroupsConfig, type ModelGroupSwitchOffer,
 } from '../../../shared/modelGroups';
+import { confirmSessionRoute } from './confirmSessionRoute';
 
 const log = createLogger('model-groups');
 
@@ -228,5 +229,22 @@ export async function previewModelGroup(
   } catch (err) {
     log.warn('model group preview failed', err);
     return null;
+  }
+}
+
+export async function bindModelGroupSession(
+  sessionId: string,
+  selection: ModelGroupSelection,
+  result: ModelGroupResolveResult | Pick<ModelGroupSwitchOffer, 'agentKind' | 'providerId' | 'model' | 'agentDeviceId' | 'accountId'> | null,
+  options: { taskEffort?: boolean; taskEffortLevel?: string } = {},
+): Promise<boolean> {
+  try {
+    return await confirmSessionRoute(
+      sessionId, selection, result, options,
+      request => window.electronAPI.modelGroups.bindSession(request),
+    );
+  } catch (err) {
+    log.warn('model group session binding failed', err);
+    return false;
   }
 }

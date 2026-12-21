@@ -87,7 +87,7 @@ import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
 import { usePluginEngines } from '@/hooks/usePluginEngines';
-import { useModelGroups } from '../model-groups/modelGroupsClient';
+import { bindModelGroupSession, useModelGroups } from '../model-groups/modelGroupsClient';
 import { resolveDraftModelGroup } from '../model-groups/draftModelGroupRouting';
 import { sanitizeLocalCustomModelGroupSelection, type ModelGroupSelection } from '../../../shared/modelGroups';
 import type { NewTaskPluginEngineSelection } from '../../../shared/pluginEngines';
@@ -4423,6 +4423,12 @@ export function NewMakerDraftRoute() {
               toastCreateSessionFailed();
               return;
             }
+            if (activeModelGroup && routedTo) {
+              if (!isCurrentDataOwner()) return;
+              const confirmed = await bindModelGroupSession(newSession.id, activeModelGroup, routedTo);
+              if (!isCurrentDataOwner()) return;
+              if (!confirmed) toast.warning(t('modelGroups.picker.bindingUnconfirmed'));
+            }
             // 草稿里选中的那条收藏跟着会话走(见 carryDraftFavoriteAnchorToSession)。
             carryDraftFavoriteAnchorToSession(newSession.id, persistedAgentKind, model, providerId);
             // 计划模式是一次性选择:随本次发送被消耗,草稿勾选同步熄灭,
@@ -4697,6 +4703,12 @@ export function NewMakerDraftRoute() {
             if (optimisticTitleSessionId) emitAutoTitlePreviewCleared(optimisticTitleSessionId);
             toastCreateSessionFailed();
             return;
+          }
+          if (activeModelGroup && routedTo) {
+            if (!isCurrentDataOwner()) return;
+            const confirmed = await bindModelGroupSession(newSession.id, activeModelGroup, routedTo);
+            if (!isCurrentDataOwner()) return;
+            if (!confirmed) toast.warning(t('modelGroups.picker.bindingUnconfirmed'));
           }
           // 草稿里选中的那条收藏跟着会话走(见 carryDraftFavoriteAnchorToSession)。
           carryDraftFavoriteAnchorToSession(newSession.id, persistedAgentKind, model, providerId);
@@ -5463,6 +5475,12 @@ export function NewMakerDraftRoute() {
         if (!newSession) {
           if (optimisticGoalTitle) emitAutoTitlePreviewCleared(goalSessionId);
           throw new Error(t('ccAgent.draft.createSessionFailed'));
+        }
+        if (activeModelGroup && routedTo) {
+          if (!isCurrentDataOwner()) throw new Error(t('ccAgent.draft.createSessionFailed'));
+          const confirmed = await bindModelGroupSession(newSession.id, activeModelGroup, routedTo);
+          if (!isCurrentDataOwner()) throw new Error(t('ccAgent.draft.createSessionFailed'));
+          if (!confirmed) toast.warning(t('modelGroups.picker.bindingUnconfirmed'));
         }
         // 草稿里选中的那条收藏跟着会话走(见 carryDraftFavoriteAnchorToSession)。
         carryDraftFavoriteAnchorToSession(

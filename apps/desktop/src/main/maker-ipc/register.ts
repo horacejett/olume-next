@@ -559,6 +559,8 @@ import {
   schedules,
 } from '../localDb/schema.js';
 import { registerModelGroupsIpc } from '../model-groups/ipc.js';
+import { runLocalGroupBeforeSend } from '../model-groups/localSession.js';
+import { clearModelGroupSessionState, peekModelGroupSessionBinding } from '../model-groups/sessionBindings.js';
 import { selectBotFallbackRoute, normalizeBotModelChain, type BotModelRoute } from '../../shared/botModelChain.js';
 import { createBotModelRouteReconciler } from './botModelRouteReconciler.js';
 import {
@@ -566,7 +568,7 @@ import {
   followMovedCindyAutoRoutes,
   stagedCindyAutoSwitch,
 } from './cindyAutoRouteFollow.js';
-import { readBotDispatchSelection } from '../maker-host/bot-model-chain-settings-store.js';
+import { availableLocalModelGroups, readBotDispatchSelection } from '../maker-host/bot-model-chain-settings-store.js';
 import {
   isOrcaWorkerPermissionMode,
   type OrcaWorkerPermissionMode,
@@ -6395,7 +6397,17 @@ export function registerModelVisibilitySyncIpc(): void {
 }
 
 export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions): void {
-  registerModelGroupsIpc();
+  const readLocalGroupSession = async (id: string) => {
+    const [row] = await getDbClient().drizzle.select({
+      status: sessions.status, source: sessions.source, agentKind: sessions.agentKind,
+      providerId: sessions.providerId, model: sessions.model, effort: sessions.effort, fastMode: sessions.fastMode,
+      agentDeviceId: sessions.agentDeviceId, remoteHostId: sessions.remoteHostId, sdkSessionId: sessions.sdkSessionId,
+      orcaRole: sessions.orcaRole, orcaRemoteLead: sessions.orcaRemoteLead, scheduledModelBaseline: sessions.scheduledModelBaseline,
+      lastTurnEndedAt: sessions.lastTurnEndedAt, contextTokens: sessions.contextTokens, contextWindow: sessions.contextWindow,
+    }).from(sessions).where(eq(sessions.id, id)).limit(1);
+    return row;
+  };
+  registerModelGroupsIpc(readLocalGroupSession);
   setImportProbeConfirmation((sessionId, request, signal) => {
     // Canonical companion tasks exist before a harness is launched. Reuse the
     // same pending resolver and remote/UI routes without starting a model turn.
@@ -17832,6 +17844,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           throwIpcError('PRECONDITION_FAILED', 'Agent switch is still pending; retry the send after recovery');
         }
       }
+      if (options?.desktopInput && !options.scheduled && !isDeviceLinkInvoke()) {
+        await runLocalGroupBeforeSend(sessionId, {
+          read: readLocalGroupSession,
+          ready: () => {
+            const control = getSessionRuntimeControlSnapshot(sessionId);
+            return !control.pending && !control.effectiveOverride && !agentSwitchPending.get(sessionId)
+              && isSessionIdleForRouteApply(sessionId);
+          },
+          available: (owner, facts) => availableLocalModelGroups(owner, undefined, facts),
+          apply: (route, from) => applySessionRouteUnderSendLock(sessionId, route, from),
+        }, options);
+      }
       // 已归组的任务所在那台现在不能用时，先换到组里下一台再发(失败不影响这次发送)；离线时先等它恢复，
       // 等的时候进行中行显示「重新连接中 n/5」。
       await providerGroupService?.beforeSend(sessionId, {
@@ -23674,7 +23698,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         throw err;
       }
     };
-    return internalOptions.sessionLockHeld ? applyLocked() : withSendToSessionLock(sessionId, applyLocked);
+    const applySelection = async () => {
+      const result = await applyLocked();
+      if (internalOptions.source === 'user' && !internalOptions.configStaged && !result.superseded
+        && !('contextWindowConfirmationRequired' in result && result.contextWindowConfirmationRequired)
+        && sessionRuntimeControlOwnerEpochMatches(runtimeOwnerEpoch) && peekModelGroupSessionBinding(sessionId)) {
+        clearModelGroupSessionState(sessionId);
+      }
+      return result;
+    };
+    return internalOptions.sessionLockHeld ? applySelection() : withSendToSessionLock(sessionId, applySelection);
   };
   applyPiModelSettingsRefresh = async (sessionId, model, providerId) => {
     const generation = getSessionRuntimeControlSnapshot(sessionId).generation;

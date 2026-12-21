@@ -4,7 +4,9 @@ import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending }
 import { isDeviceLinkInvoke } from '../device-link/invoke-context.js';
 import { previewLocalBotModelGroup } from '../maker-host/bot-model-chain-settings-store.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
-import { requireObject, throwIpcError } from '../utils/ipcValidate.js';
+import { withSendToSessionLock } from '../maker-ipc/sendToSessionLock.js';
+import { confirmLocalGroupSession, type ReadLocalGroupSession } from './localSession.js';
+import { requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
 import { modelGroupsStore, readStoredModelGroupsConfig } from './store.js';
 
 function assertLocal(event: IpcMainInvokeEvent, owner: string): void {
@@ -16,7 +18,19 @@ function assertLocal(event: IpcMainInvokeEvent, owner: string): void {
 }
 
 /** 仅接入本机配置。来源合并、远端绑定及配额编辑仍由完整的模型组运行时处理。 */
-export function registerModelGroupsIpc(): void {
+export function registerModelGroupsIpc(readSession: ReadLocalGroupSession): void {
+  ipcMain.handle(MODEL_GROUPS_IPC.BIND_SESSION, async (event, raw: unknown) => {
+    const owner = activeOwnerScopeKey();
+    assertLocal(event, owner);
+    const input = requireObject(raw);
+    const sessionId = requireString(input.sessionId, 'sessionId');
+    return withSendToSessionLock(sessionId, async () => {
+      assertLocal(event, owner);
+      const row = await readSession(sessionId);
+      assertLocal(event, owner);
+      return confirmLocalGroupSession(sessionId, input, row);
+    });
+  });
   ipcMain.handle(MODEL_GROUPS_IPC.GET, (event) => {
     assertLocal(event, activeOwnerScopeKey());
     return readStoredModelGroupsConfig();

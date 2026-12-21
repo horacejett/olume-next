@@ -1,3 +1,4 @@
+import { messageContainsImage } from '../model-groups/messageContainsImage.js';
 import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 import { FORWARDED_REQUEST_RECEIPT } from '../../shared/forwardedRequest.js';
 import type { AutoReviewUserIntent } from '@cindy/maker-core';
@@ -553,7 +554,9 @@ export interface MakerSendTransactionDeps {
    * 保留意图本次不动。undefined = 不启用(测试最小 harness)。`signal` 是这次发送的取消信号：
    * 供应商组在这里等原电脑恢复时，发送被停止就不再等、不再换电脑。
    */
-  applyPendingAgentSwitch?(sessionId: string, options?: { signal?: AbortSignal; scheduled?: boolean; clientId?: string }): Promise<void>;
+  applyPendingAgentSwitch?(sessionId: string, options?: {
+    signal?: AbortSignal; scheduled?: boolean; clientId?: string; desktopInput?: boolean; hasImages?: boolean;
+  }): Promise<void>;
   onModelDispatched?(sessionId: string, clientId: string): void;
   /**
    * 发送前换窗:必须在 getSession 之前。prepare 会关掉不健康的 live handle,
@@ -1121,9 +1124,17 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         (sendOrigin as { kind?: unknown }).kind === 'scheduler';
       const rawClientId = requestedSendOpts.persistUserMessage?.clientId;
       const clientId = typeof rawClientId === 'string' ? rawClientId : undefined;
+      // 普通桌面排队及带图消息不一定有命令授权回执。这里只决定是否复查已绑定任务的模型，
+      // 不改变原有的命令权限、消息来源或远端设备边界。
+      const authored = requestedSendOpts.persistUserMessage;
+      const desktopInput = !scheduled && !requestedSendOpts.peerInbox && !requestedSendOpts.fromMobileClient
+        && !requestedSendOpts.fromDeviceLinkClient && !authored?.sharedTaskAuthor && !authored?.sourcePlugin
+        && !authored?.autoResume && !authored?.recoveryCheckpoint && !requestedSendOpts.retryUserClientId
+        && (requestedSendOpts[MAIN_OWNED_SEND_CONTEXT]?.origin.kind === 'desktop' || (!!clientId && !sendOrigin));
       if (!openLocalPluginEngine) await deps.applyPendingAgentSwitch?.(
         sessionId,
-        requestedSendOpts.signal || scheduled || clientId ? {
+        requestedSendOpts.signal || scheduled || clientId || desktopInput ? {
+          ...(desktopInput ? { desktopInput, hasImages: messageContainsImage(message, requestedSendOpts.persistUserMessage?.content) } : {}),
           ...(requestedSendOpts.signal ? { signal: requestedSendOpts.signal } : {}),
           ...(scheduled ? { scheduled: true } : {}),
           ...(clientId ? { clientId } : {}),
