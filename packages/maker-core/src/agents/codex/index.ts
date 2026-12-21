@@ -21,6 +21,17 @@
  */
 
 import {
+  codexUserAgentAtLeast,
+  supportsCodexThreadRollback,
+  supportsCodexApprovalsReviewerProtocol,
+  supportsCodexReadonlyReferenceDirs,
+  supportsCodexCapabilityRoutingProtocol,
+  supportsCodexResumeExcludeTurns,
+  supportsCodexForkExcludeTurns,
+  supportsCodexNativeTurnFork,
+  supportsCodexPersistentEffort,
+} from './version-gates.js';
+import {
   describeDeviceHostedLinkActivity,
   deviceHostedEnvironmentNote,
   deviceHostedGuestSessionRoot,
@@ -313,7 +324,7 @@ const TERMINAL_RATE_LIMIT_RETRY_POLICY: TurnReplayRetryPolicy = {
   delayMs: terminalRateLimitRetryDelayMs,
 };
 
-type CodexEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+type CodexEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
 
 const CODEX_MINIMAL_EFFORT_MODELS = new Set([
   'bytedance-seed/seed-2.1-pro',
@@ -358,14 +369,17 @@ function statusTextForItem(item: { type?: string; command?: string; tool?: strin
  * maker Effort → Codex app-server 可透传档。
  *
  * Seed 2.1 Pro、GLM-5.2 与 Muse Wonder 的官方档位包含 minimal，原样下发；其他模型继续
- * 把 minimal 收敛到 low。max / ultra 直接透传，不再静默降级为 xhigh(issue #352)。
+ * 把 minimal 收敛到 low。max / ultra / persistent 直接透传，不再静默降级为 xhigh(issue #352)。
  * 某模型是否真支持某档位由目录 efforts 与 UI/reconcile 门控保证。
  */
-function clampEffortForCodex(model: string, e: Effort): CodexEffort | undefined {
-  // Desktop's persisted no-effort sentinel is an empty string, not a Codex enum.
-  // Keep it in session state, but let app-server use its default on the wire.
+export function clampEffortForCodex(
+  model: string,
+  e: Effort | null,
+  options?: { supportsPersistent?: boolean },
+): CodexEffort | undefined {
   if (!e) return undefined;
   if (e === 'minimal' && !CODEX_MINIMAL_EFFORT_MODELS.has(model)) return 'low';
+  if (e === 'persistent' && options?.supportsPersistent === false) return 'ultra';
   return e;
 }
 
@@ -399,15 +413,6 @@ export function isCodexRollbackMethodRemovedError(error: unknown): boolean {
 /** thread/rollback 因分页线程或运行时已移除而不可用,都应改走原生 turn 边界 fork。 */
 export function isCodexRollbackUnavailableError(error: unknown): boolean {
   return isCodexPaginatedRollbackUnsupportedError(error) || isCodexRollbackMethodRemovedError(error);
-}
-
-/**
- * thread/rollback 在 Codex 0.156.0 被移除(openai/codex#44915)。按 initialize userAgent
- * 门控:≥ 0.156.0 的 daemon 不再尝试该方法,直接走 fork;版本未知或更老的远端 daemon
- * 仍先试 rollback,由 isCodexRollbackUnavailableError 兜住实际拒绝。
- */
-function supportsCodexThreadRollback(userAgent: string | undefined): boolean {
-  return !codexUserAgentAtLeast(userAgent, [0, 156, 0]);
 }
 
 function normalizeNativeForkTurnId(value: string | undefined): string | undefined {
@@ -627,74 +632,6 @@ function mapPermissionToCodex(
     default:
       return manualApprovalConfig;
   }
-}
-
-function codexUserAgentAtLeast(
-  userAgent: string | undefined,
-  minimum: readonly [number, number, number],
-): boolean {
-  const match = /\/(\d+)\.(\d+)\.(\d+)(?:[-+ )]|$)/.exec(userAgent ?? '');
-  if (!match) return false;
-  const version = [Number(match[1]), Number(match[2]), Number(match[3])] as const;
-  for (let i = 0; i < minimum.length; i += 1) {
-    if (version[i]! > minimum[i]!) return true;
-    if (version[i]! < minimum[i]!) return false;
-  }
-  return true;
-}
-
-/**
- * `approvalsReviewer` is verified against the app-server bundled with Codex 0.144.6.
- * Remote hosts may keep an older standalone binary across desktop upgrades, so parse the
- * initialize userAgent and conservatively omit the field unless that verified floor is met.
- */
-function supportsCodexApprovalsReviewerProtocol(userAgent: string | undefined): boolean {
-  return codexUserAgentAtLeast(userAgent, [0, 144, 6]);
-}
-
-/**
- * Runtime workspace roots and named permission profiles were verified against
- * the app-server bundled with Codex 0.144.6. Keep older remote daemons
- * fail-closed: without profiles, legacy workspace-write would make every
- * runtime root writable.
- */
-function supportsCodexReadonlyReferenceDirs(userAgent: string | undefined): boolean {
-  return supportsCodexApprovalsReviewerProtocol(userAgent);
-}
-
-/**
- * Per-thread plugin config for capability arbitration was verified against
- * Codex 0.145.0. If the host policy needs those overrides, an older daemon must
- * be rejected rather than silently starting with the downstream plugins active.
- */
-function supportsCodexCapabilityRoutingProtocol(userAgent: string | undefined): boolean {
-  return codexUserAgentAtLeast(userAgent, [0, 145, 0]);
-}
-
-/**
- * `excludeTurns` was introduced in Codex 0.125.0 and later marked experimental.
- * Older remote daemons can outlive desktop upgrades, so omit the unknown field
- * and preserve their legacy full-history resume behavior.
- */
-function supportsCodexResumeExcludeTurns(userAgent: string | undefined): boolean {
-  return codexUserAgentAtLeast(userAgent, [0, 125, 0]);
-}
-
-/**
- * `thread/fork.excludeTurns` was verified against the app-server bundled with
- * Codex 0.145.0. Without it, the fork response inlines the entire source-thread
- * history in one NDJSON line — a 47MB rollout produced a 31MiB single line that
- * exceeded the client's 16MiB maxLineBytes guard and killed the whole
- * connection (2026-08-08 field incident). Older daemons keep the legacy
- * full-history fork response.
- */
-function supportsCodexForkExcludeTurns(userAgent: string | undefined): boolean {
-  return codexUserAgentAtLeast(userAgent, [0, 145, 0]);
-}
-
-/** Direct lastTurnId fork is used only together with the bounded response contract. */
-function supportsCodexNativeTurnFork(userAgent: string | undefined): boolean {
-  return supportsCodexForkExcludeTurns(userAgent);
 }
 
 const READONLY_REFERENCES_PERMISSION_PROFILE = 'cindy-readonly-references';
@@ -1251,6 +1188,7 @@ const HOSTED_THREAD_RPC_MAX_MS = 5 * 60_000;
  * error, reason 与 claude 侧共用 'upstream_response_idle_timeout'。
  */
 const CODEX_UPSTREAM_IDLE_TIMEOUT_DEFAULT_MS = 30 * 60_000;
+export const CODEX_UPSTREAM_PERSISTENT_IDLE_TIMEOUT_MS = 24 * 60 * 60_000;
 
 /** upstream-idle 看门狗的计时分片长度(见 armUpstreamIdleSlice)。 */
 const CODEX_UPSTREAM_IDLE_SLICE_MS = 60_000;
@@ -1277,6 +1215,15 @@ function parseCodexIdleTimeoutMs(raw: string | undefined): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return CODEX_UPSTREAM_IDLE_TIMEOUT_DEFAULT_MS;
   return Math.floor(n);
+}
+
+export function resolveCodexUpstreamIdleTimeoutMs(
+  raw: string | undefined,
+  effort: Effort | null | undefined,
+): number {
+  if (raw !== undefined && raw !== '') return parseCodexIdleTimeoutMs(raw);
+  if (effort === 'persistent') return CODEX_UPSTREAM_PERSISTENT_IDLE_TIMEOUT_MS;
+  return CODEX_UPSTREAM_IDLE_TIMEOUT_DEFAULT_MS;
 }
 
 /**
@@ -1383,10 +1330,11 @@ const CODEX_EFFORTS: EffortDescriptor[] = [
   { id: 'medium', displayName: 'Medium', description: 'Balanced reasoning depth' },
   { id: 'high', displayName: 'High', description: 'Deeper reasoning for harder tasks' },
   { id: 'xhigh', displayName: 'Extra High', description: 'Extended reasoning budget' },
-  // max/ultra 仅部分模型支持(如 GPT-5.6 Sol);实际是否可选由该模型目录 efforts 决定,
+  // max/ultra/persistent 仅部分模型支持;实际是否可选由该模型目录 efforts 决定,
   // 这里只提供 agent 级档名/描述兜底(桌面 i18n effortLevels.* 优先)。
   { id: 'max', displayName: 'Maximum', description: 'Very high reasoning budget (model-dependent)' },
   { id: 'ultra', displayName: 'Ultra', description: 'Maximum reasoning budget (model-dependent)' },
+  { id: 'persistent', displayName: 'Persistent', description: 'Up to 24h persistent autonomous reasoning (model-dependent)' },
 ];
 
 const CODEX_PERMISSION_MODES: PermissionModeDescriptor[] = [
@@ -5463,6 +5411,9 @@ assertRouteCurrent();
           model: opts.model,
         }) ?? this.hostEffectiveCredentialModes.get(currentHostKey)
       : credentialMode ?? this.hostEffectiveCredentialModes.get(currentHostKey);
+    const persistentEffortSupported = supportsCodexPersistentEffort(initResp.userAgent);
+    const currentWireEffort = () =>
+      clampEffortForCodex(mutableModel, mutableEffort, { supportsPersistent: persistentEffortSupported });
     const approvalsReviewerProtocolSupported =
       supportsCodexApprovalsReviewerProtocol(initResp.userAgent);
     const codexBrowserUseProvisioned = host.isCodexBrowserUseAvailable();
@@ -6760,7 +6711,7 @@ assertRouteCurrent();
           mode: 'plan',
           settings: {
             model: mutableModel,
-            reasoning_effort: clampEffortForCodex(mutableModel, mutableEffort) ?? null,
+            reasoning_effort: currentWireEffort() ?? null,
             developer_instructions: null,
           },
         };
@@ -6771,7 +6722,7 @@ assertRouteCurrent();
           mode: 'default',
           settings: {
             model: mutableModel,
-            reasoning_effort: clampEffortForCodex(mutableModel, mutableEffort) ?? null,
+            reasoning_effort: currentWireEffort() ?? null,
             developer_instructions: developerInstructions,
           },
         };
@@ -8614,7 +8565,8 @@ assertRouteCurrent();
     // reasoning / status / error),不会因为漏改某个 handler 就让 watchdog 少收到
     // "还活着"的信号。这段刻意放在 interruptTurnForPermissionTighten 之后:它依赖
     // closed / isTurnInFlight / threadId / 中断实现,全部已在上文声明。
-    const upstreamIdleTimeoutMs = parseCodexIdleTimeoutMs(process.env.XDT_CODEX_IDLE_TIMEOUT_MS);
+    const currentUpstreamIdleTimeoutMs = () =>
+      resolveCodexUpstreamIdleTimeoutMs(process.env.XDT_CODEX_IDLE_TIMEOUT_MS, currentWireEffort() ?? mutableEffort);
     /** 未完成的工具类 item id;非空 = 球不在上游,watchdog 停表。 */
     const pendingToolItemIds = new Set<string>();
     let upstreamIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -8733,18 +8685,20 @@ assertRouteCurrent();
     }
     function armUpstreamIdle(): void {
       clearUpstreamIdle();
-      if (upstreamIdleTimeoutMs <= 0) return;
+      const timeoutMs = currentUpstreamIdleTimeoutMs();
+      if (timeoutMs <= 0) return;
       if (closed || !isTurnInFlight) return;
       // 工具执行 / 等审批 / yield cell 等待期间 ball 不在上游,不计 idle 配额。
       if (pendingToolItemIds.size > 0) return;
-      upstreamIdleRemainingMs = upstreamIdleTimeoutMs;
+      upstreamIdleRemainingMs = timeoutMs;
       armUpstreamIdleSlice();
     }
     function restoreUpstreamIdle(remainingMs: number): void {
       if (upstreamIdleTimer || upstreamIdleRemainingMs > 0) return;
-      if (upstreamIdleTimeoutMs <= 0 || closed || !isTurnInFlight) return;
+      const timeoutMs = currentUpstreamIdleTimeoutMs();
+      if (timeoutMs <= 0 || closed || !isTurnInFlight) return;
       if (pendingToolItemIds.size > 0) return;
-      upstreamIdleRemainingMs = Math.max(1, Math.min(remainingMs, upstreamIdleTimeoutMs));
+      upstreamIdleRemainingMs = Math.max(1, Math.min(remainingMs, timeoutMs));
       armUpstreamIdleSlice();
     }
     /**
@@ -9003,7 +8957,7 @@ assertRouteCurrent();
           : null;
       if (!isTurnInFlight && !pendingTurnId) return;
       if (!opts?.ignorePendingTools && pendingToolItemIds.size > 0) return;
-      const idleMs = opts?.timeoutMs ?? upstreamIdleTimeoutMs;
+      const idleMs = opts?.timeoutMs ?? currentUpstreamIdleTimeoutMs();
       const msSinceLast =
         upstreamIdleLastEventAt > 0 ? Date.now() - upstreamIdleLastEventAt : null;
       const turnId = currentTurnId ?? pendingTurnId;
@@ -13433,7 +13387,7 @@ assertRouteCurrent();
           threadId,
           input: turnInput,
           ...turnWorkspaceConfig,
-          effort: clampEffortForCodex(mutableModel, mutableEffort),
+          effort: currentWireEffort(),
           // 强制 reasoning summary='auto' — 不依赖用户 ~/.codex/config.toml 写没写
           // model_reasoning_summary, 让 thinking 文本在所有用户机器上一致流式出。
           // (v2.rs:5801-5803 turn/start 的 summary 会 override server config)
@@ -13867,7 +13821,7 @@ assertRouteCurrent();
               } else if (resumeServiceTierGeneration !== serviceTierMutationGeneration) {
                 void pushThreadSettings({ serviceTier: serviceTierState.value ?? null });
               }
-              turnParams.effort = clampEffortForCodex(mutableModel, mutableEffort);
+              turnParams.effort = currentWireEffort();
               if (mutableModel && mutableModel !== 'gpt-5') {
                 turnParams.model = mutableModel;
               } else {
@@ -13886,7 +13840,7 @@ assertRouteCurrent();
               if (turnParams.collaborationMode) {
                 turnParams.collaborationMode.settings.model = mutableModel;
                 turnParams.collaborationMode.settings.reasoning_effort =
-                  clampEffortForCodex(mutableModel, mutableEffort) ?? null;
+                  currentWireEffort() ?? null;
               }
               workspacePermissionProfileActive = 'permissions' in turnThreadWorkspaceConfig;
               workspacePermissionProfileFingerprint = workspacePermissionProfileActive
@@ -14459,7 +14413,7 @@ assertRouteCurrent();
       async setEffort(newEffort: Effort) {
         if (reviewMode) return;
         if (newEffort === mutableEffort) return; // 去重: 值没变不重推
-        const clamped = clampEffortForCodex(mutableModel, newEffort);
+        const clamped = clampEffortForCodex(mutableModel, newEffort, { supportsPersistent: persistentEffortSupported });
         log.debug('setEffort', { from: mutableEffort, to: newEffort, clamped });
         mutableEffort = newEffort;
         // thread 已启动 → 立即经 thread/settings/update 生效; 未启动由首个 turn/start
@@ -14469,6 +14423,9 @@ assertRouteCurrent();
 
       getEffort() {
         return mutableEffort;
+      },
+      getEffectiveEffort() {
+        return currentWireEffort() ?? null;
       },
 
       async setPermissionMode(newMode: PermissionMode) {

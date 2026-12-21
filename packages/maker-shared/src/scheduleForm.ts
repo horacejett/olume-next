@@ -21,6 +21,7 @@ export const MOBILE_SCHEDULE_EFFORT_VALUES = [
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ] as const;
 
 /** Minute steps that map to stable fixed slots across hour boundaries. */

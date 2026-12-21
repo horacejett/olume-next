@@ -202,6 +202,7 @@ export {
   clampEffortToSupported,
   EFFORT_VALUES,
   effortRank,
+  orderEffortsForDisplay,
   lowestEffort,
   nearestSupportedEffort,
   reconcileInvocationEffort,

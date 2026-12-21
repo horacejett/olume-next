@@ -61,8 +61,9 @@ describe("model-level default effort", () => {
   });
 });
 
-describe("medium-first defaults", () => {
+describe("high-first defaults", () => {
   it("uses actual capabilities independent of discovery order", () => {
+    expect(defaultEffortForCapabilities(["medium", "high", "max"])).toBe("high");
     expect(defaultEffortForCapabilities(["max", "low", "medium"])).toBe(
       "medium",
     );
@@ -72,20 +73,20 @@ describe("medium-first defaults", () => {
     expect(defaultEffortForCapabilities(["low"])).toBe("low");
     expect(defaultEffortForCapabilities([])).toBeNull();
   });
-  it("keeps the maintained table consistent across harnesses without fabricating medium", () => {
+  it("preserves declared catalog defaults across harnesses", () => {
     for (const model of expandedRegistryEntries(
       rawRegistry as unknown as ModelRegistry,
     )) {
       if (!model.efforts?.length) continue;
       // Preserve the configured Kimi K2.8/K3.1 max defaults and Grok 4.7 high;
-      // other entries use the medium-first fallback over their supported efforts.
+      // Existing explicit medium defaults stay intact when discovery starts preferring high.
       expect(model.defaultEffort, model.id).toBe(
         ["moonshotai/kimi-k2.8-preview", "moonshotai/kimi-k3.1-pro",
           "moonshot-kimi-code/k3.1-pro", "moonshotai/kimi-k3.1-pro-highspeed",
           "moonshot-kimi-code/k3.1-pro-highspeed"].includes(model.id)
           ? "max"
           : ["xai/grok-4.7", "xai/grok-4.7-build-fast"].includes(model.id) ? "high"
-          : defaultEffortForCapabilities(model.efforts),
+          : model.efforts.includes("medium") ? "medium" : defaultEffortForCapabilities(model.efforts),
       );
       for (const override of Object.values(model.perAgent ?? {})) {
         expect(override.defaultEffort, model.id).toBe(model.defaultEffort);

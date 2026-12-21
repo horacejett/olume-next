@@ -71,15 +71,15 @@ export type WorkspaceKind = 'project' | 'dialogue';
  *
  * 各 agent 实际能传哪些列在 capabilities.effortLevels（且随具体模型能力而定）：
  *   - Claude: low | medium | high | xhigh | max
- *   - Codex:  low | medium | high | xhigh | max | ultra
- *     （max/ultra 仅部分模型支持，如 GPT-5.6 Sol；旧模型仍只到 xhigh，由目录 efforts 决定）
+ *   - Codex:  low | medium | high | xhigh | max | ultra | persistent
+ *     （max/ultra/persistent 仅部分模型支持；旧模型仍只到 xhigh，由目录 efforts 决定）
  *
  * minimal 由原生支持它的 runtime（Pi，以及部分 Codex 模型）按 capability 暴露；
  * 其他模型收到历史 minimal 值时应按自身语义降级。
  *
  * UI 应该读对应 agent 的 capabilities.effortLevels 渲染下拉，避免传不支持的值。
  */
-export type Effort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+export type Effort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
 
 /**
  * Permission 5 态（Claude Code 完整集合）。
