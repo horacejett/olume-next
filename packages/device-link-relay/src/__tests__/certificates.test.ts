@@ -1,12 +1,3 @@
-/**
- * 测试价值
- * - 生产入口：CertificateManager.obtain/load；续期落盘失败后仍能加载上一代有效 TLS 身份。
- * - Bug/规则依据：HTTPS 自动续期与旧证书兜底；分别提交 key/cert 会在中断后留下不匹配的一对。
- * - 覆盖缺口/最小输入：已存一对证书，下一次原子提交失败；或旧分立文件的 key 与 cert 不匹配。
- * - tier：unit；文件系统与 CA 为内存桩，crypto 只模拟证书配对判断，验证持久化代次而非密码算法。
- *   与 relay.test.ts 的真实 socket/文件 fixture 不能共享这些模块 mock，故独立文件。
- * - 单文件实测：0.457 秒（3 例，测试体 5ms，Windows）。
- */
 import path from 'node:path';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -14,6 +5,8 @@ const h = vi.hoisted(() => ({
   files: new Map<string, string>(),
   failCommit: false,
   issued: { certPem: 'cert-key-one', keyPem: 'key-one', notBefore: 0, notAfter: 100_000 },
+  issueError: null as Error | null,
+  NetworkError: class extends Error {},
 }));
 
 vi.mock('node:fs/promises', () => ({
@@ -41,8 +34,12 @@ vi.mock('node:crypto', async importOriginal => ({
 vi.mock('../acme', () => ({
   AcmeClient: class {
     accountUrl = null;
-    async obtainCertificate() { return h.issued; }
+    async obtainCertificate() {
+      if (h.issueError) throw h.issueError;
+      return h.issued;
+    }
   },
+  AcmeNetworkError: h.NetworkError,
   createAccountKey: () => ({ export: () => 'test-account-key' }),
   certificateValidity: () => ({ notBefore: 0, notAfter: 100_000 }),
   LETS_ENCRYPT_DIRECTORY: 'https://ca.invalid/directory',
@@ -61,6 +58,18 @@ beforeEach(() => {
   h.files.clear();
   h.failCommit = false;
   h.issued = { certPem: 'cert-key-one', keyPem: 'key-one', notBefore: 0, notAfter: 100_000 };
+  h.issueError = null;
+});
+
+it('marks only certificate-authority network failures as transient in the status file', async () => {
+  const status = () => JSON.parse(h.files.get(path.join(dataDir, 'status.json'))!).certificate;
+  h.issueError = new h.NetworkError('could not reach the certificate authority (ECONNRESET)');
+  await expect(manager().obtain()).rejects.toThrow('ECONNRESET');
+  expect(status()).toMatchObject({ state: 'failed', transient: true });
+  h.issueError = new Error('validation failed: connection refused');
+  await expect(manager().obtain()).rejects.toThrow('validation failed');
+  expect(status()).toMatchObject({ state: 'failed' });
+  expect(status().transient).toBeUndefined();
 });
 
 it('preserves the previous complete TLS identity when committing a renewal fails', async () => {

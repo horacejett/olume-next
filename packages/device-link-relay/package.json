@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "interop": "tsx scripts/run-interop.ts",
+    "interop:turn": "tsx scripts/turn-ingress-interop.ts",
     "interop:nginx": "node build.mjs && tsx scripts/nginx-interop.ts",
     "bundle": "node build.mjs"
   },

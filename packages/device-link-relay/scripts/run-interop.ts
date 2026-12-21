@@ -58,7 +58,7 @@ async function call(base: string, method: string, pathname: string, init: { cred
 }
 
 async function main(): Promise<number> {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-relay-interop-'));
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'olume-relay-interop-'));
   const owner = createDeviceCredential();
   const ownerKey = createRelaySigningKey(crypto);
   const relayId = randomUUID();
