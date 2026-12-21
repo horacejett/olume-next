@@ -246,7 +246,7 @@ it('does not persist a notification reply into the default IM session before dis
   const h = wire({ withPrepare: true, notificationSessionId: 'original-session' });
   h.deliver(makeEvent({ senderId: 'ou_owner', replyThread: { rootMessageId: 'om_root', threadId: 'omt_topic' } }));
   await vi.waitFor(() => expect(h.runAgentTurn).toHaveBeenCalledWith(expect.objectContaining({
-    notificationSessionId: 'original-session', scopeKey: 'om_root',
+    notificationSessionId: 'original-session', scopeKey: 'feishu-topic:om_root:omt_topic:oc_chat',
   })));
   expect(h.persistEarly).not.toHaveBeenCalled();
 });

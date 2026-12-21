@@ -15,6 +15,8 @@
  * the Settings → "clear credentials" path (feishuBot:clear IPC).
  */
 
+import { ConnectionRetry } from '../connectionRetry.js';
+import type { FileDeliveryPayload } from './fileDeliveryLedger.js';
 import { BaseIM } from '../BaseIM.js';
 import { processingReaction } from '../processingReactions.js';
 import type { ChannelIM } from '../channelIM.js';
@@ -54,6 +56,8 @@ import type { AttachmentRef } from './incomingContent.js';
 const CONNECTED_FLUSH_RETRY_DELAYS_MS = [100, 300, 900, 2700] as const;
 
 export interface FeishuIMOptions {
+  redactRestErrors?: boolean;
+  requestGuard?: import('./restHttp.js').FeishuRequestGuard;
   /**
    * 凭证与 TOFU 主人在 host.secrets 里的键名前缀。缺省为空 = 设置页那份个人 bot
    * 的历史键名(同时登记为默认作用域); 伙伴自有连接各给一个前缀, 多份实例互不读写。
@@ -61,8 +65,9 @@ export interface FeishuIMOptions {
   secretKeyPrefix?: string;
   /** 是否注册 `feishuBot:*` 设置卡 IPC 并广播状态(缺省 true; 第二份实例必须关掉)。 */
   ipc?: boolean;
-  /** 对外开放: 非主人的私聊与群 @ 进业务层(带非主人标记), 命令仍只认主人。 */
-  guests?: boolean;
+  /** 群内访客与私聊分别授权，命令仍只认主人。 */
+  guests?: boolean | ((chatId: string) => boolean);
+  privateGuests?: boolean;
   resultOnlyReplies?: () => boolean;
   reactionsEnabled?: () => boolean;
 }
@@ -94,6 +99,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
   private readonly notedFallbackStacks = new Map<string, string[]>();
   private retryFlushTimer: ReturnType<typeof setTimeout> | null = null;
   private retryFlushAttempt = 0;
+  private replyFileRecoveryKick?: () => void;
   private disposed = false;
 
   private readonly resultOnlyReplies: () => boolean;
@@ -108,7 +114,10 @@ export class FeishuIM extends BaseIM implements ChannelIM {
       log: this.log,
       secretKeyPrefix: options.secretKeyPrefix ?? '',
       ipc: options.ipc !== false,
-      guests: options.guests === true,
+      guests: options.guests,
+      privateGuests: options.privateGuests,
+      redactRestErrors: options.redactRestErrors,
+      requestGuard: options.requestGuard,
     });
     // 设置页那份(无前缀、带 IPC)就是默认作用域: 单测直接调模块函数、Electron IPC 进来
     // 没有作用域时都落在它上面。
@@ -413,6 +422,10 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     }
   }
 
+  enableScheduledTopicUpgrade(): void {
+    this.scope.scheduledTopicUpgrade = true;
+  }
+
   async dispose(): Promise<void> {
     this.log.info('dispose');
     this.disposed = true;
@@ -526,12 +539,26 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     );
   }
 
+  sendProactiveText(
+    userId: string,
+    text: string,
+    opts: outbound.FeishuProactiveTextOptions,
+  ): Promise<{ messageId: string }> {
+    return outbound.sendProactiveText(userId, text, opts);
+  }
+
   startStreamingText(
     userId: string,
     initial?: string,
-    opts?: { threadTs?: string },
+    opts?: { threadTs?: string; verifyGroupTopic?: () => void; readTopicBindingCreatedAt?: () => Promise<number | undefined> },
   ): Promise<StreamingTextHandle> {
     return streamingText.start(userId, initial, opts, { resultOnly: this.resultOnlyReplies() });
+  }
+
+  resolveGroupTopicReplyAnchor(
+    userId: string, assertCurrent?: () => void | Promise<void>, readBindingCreatedAt?: () => Promise<number | undefined>,
+  ): Promise<string | undefined> {
+    return outbound.resolveGroupTopicReplyAnchor(userId, assertCurrent, readBindingCreatedAt);
   }
 
   /**
@@ -823,7 +850,52 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     return outbound.updateInteractive(messageId, spec);
   }
 
-  sendFile(userId: string, absPath: string, displayName?: string, opts?: { threadTs?: string }): Promise<SendFileResult> {
+  startReplyFileRecovery(authorize: (payload: FileDeliveryPayload) => Promise<boolean>): () => void {
+    const retry = new ConnectionRetry({ baseMs: 2_000, maxMs: 30_000 });
+    let stopped = false;
+    let running = false;
+    let requested = false;
+    let attempts = 0;
+    const drain = async () => {
+      if (stopped || running || this.getStatus().kind !== 'connected') return;
+      running = true;
+      requested = false;
+      try {
+        const pending = await outbound.recoverReplyFiles(async payload => !stopped &&
+          this.getStatus().kind === 'connected' && await authorize(payload));
+        if (pending && !stopped && ++attempts < 5) retry.schedule(() => { void drain(); });
+      } catch { this.log.warn('Feishu attachment recovery blocked; pending receipts retained'); }
+      finally {
+        running = false;
+        if (requested && !stopped) retry.schedule(() => { void drain(); });
+      }
+    };
+    const kick = () => {
+      requested = true;
+      attempts = 0;
+      if (!running) retry.schedule(() => { void drain(); });
+    };
+    this.replyFileRecoveryKick = kick;
+    const unsubscribe = this.onStatusChange(status => {
+      retry.reset();
+      if (status.kind === 'connected') kick();
+    });
+    kick();
+    return () => { stopped = true; retry.reset(); unsubscribe(); if (this.replyFileRecoveryKick === kick) this.replyFileRecoveryKick = undefined; };
+  }
+
+  sendReplyFile(userId: string, absPath: string, root: string, deliveryNamespace: string, displayName: string | undefined, isActive: () => boolean, expectedCanonicalRoot?: string): Promise<import('./fileDeliveryLedger.js').FileDeliveryReceipt> {
+    const result = outbound.sendReplyFile(userId, absPath, root, deliveryNamespace, displayName, isActive, expectedCanonicalRoot);
+    void result.then(receipt => { if (!receipt.ok) this.replyFileRecoveryKick?.(); }, () => undefined);
+    return result;
+  }
+
+  sendFile(
+    userId: string,
+    absPath: string,
+    displayName?: string,
+    opts?: Parameters<typeof outbound.sendFile>[3],
+  ): Promise<SendFileResult> {
     return outbound.sendFile(userId, absPath, displayName, opts);
   }
 

@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   uploadImage: vi.fn(),
   claimPatchableOpener: vi.fn((): string | null => null),
   advanceRoundAnchor: vi.fn(),
+  resolveGroupTopicReplyAnchor: vi.fn(),
   resolveMediaUrl: vi.fn((): string | null => null),
 }));
 
@@ -24,6 +26,7 @@ vi.mock('../moduleScope.js', async (importOriginal) => ({
   }),
 }));
 
+import { splitMarkdownForCards } from '../cardSplit.js';
 import { messages } from '../messages.js';
 import {
   FEISHU_CARD_REQUEST_MAX_BYTES,
@@ -154,6 +157,46 @@ describe('feishu streaming text', () => {
     expect(everything.split('\n').filter((line) => line.startsWith('| 行'))).toEqual(tableRows);
     for (const piece of ['开头的说明。', '| k5 | v5 |', '结尾的总结。']) expect(everything).toContain(piece);
     expect(everything).not.toContain('桌面端');
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  it('uploads a shared body/tool image once and sends files once across continuations', async () => {
+    const handle = await start('ou_owner');
+    mocks.resolveMediaUrl.mockReturnValue('/tmp/a.png');
+    mocks.uploadImage.mockResolvedValue('img_1');
+    handle.addExtraImageAbsPath?.('/tmp/a.png');
+    handle.addExtraImageAbsPath?.('/tmp/a.png');
+    const body = '![样本](xdt-image://blob/a.png)\n' + '字'.repeat(32_000) + '\n[报告.pdf](xdt-file:///tmp/report.pdf)';
+    await handle.finalize(body);
+    await handle.finalize(body);
+    const cards = deliveredCards();
+    expect(cards.length).toBeGreaterThan(2);
+    expect(cards.flatMap(cardElements).filter((el) => el.tag === 'img')).toHaveLength(1);
+    expect(mocks.uploadImage).toHaveBeenCalledExactlyOnceWith('/tmp/a.png');
+    expect(mocks.sendFile).toHaveBeenCalledExactlyOnceWith('ou_owner', '/tmp/report.pdf', '报告.pdf', undefined);
+    expect(cards.map(cardMarkdown).join('')).not.toContain('xdt-');
+  });
+
+  it('keeps an inline image intact when a single long line splits inside its URL', async () => {
+    const handle = await start('ou_owner');
+    mocks.resolveMediaUrl.mockReturnValue('/tmp/split.png');
+    mocks.uploadImage.mockResolvedValue('img_split');
+    const ref = '![配图](xdt-image://blob/' + 'p'.repeat(300) + '.png)';
+    await handle.finalize('x'.repeat(30_365) + ref + 'y'.repeat(3_000));
+    const cards = deliveredCards();
+    expect(cards.flatMap(cardElements).filter((el) => el.tag === 'img')).toHaveLength(1);
+    expect(cards.map(cardMarkdown).join('')).not.toContain('xdt-');
+    for (const card of cards) expect(requestBytes(card)).toBeLessThanOrEqual(FEISHU_CARD_REQUEST_MAX_BYTES);
+  });
+
+  it('stops continuation delivery after the account changes', async () => {
+    const handle = await start('ou_owner');
+    mocks.sendCardRaw.mockImplementationOnce(async () => {
+      mocks.getAccountEpoch.mockReturnValue(2);
+      return { messageId: 'part2' };
+    });
+    await handle.finalize('字'.repeat(45_000));
+    expect(mocks.sendCardRaw).toHaveBeenCalledTimes(2);
     expect(mocks.sendText).not.toHaveBeenCalled();
   });
 
@@ -461,46 +504,6 @@ describe('feishu streaming text', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('uploads a shared body/tool image once and sends files once across continuations', async () => {
-    const handle = await start('ou_owner');
-    mocks.resolveMediaUrl.mockReturnValue('/tmp/a.png');
-    mocks.uploadImage.mockResolvedValue('img_1');
-    handle.addExtraImageAbsPath?.('/tmp/a.png');
-    handle.addExtraImageAbsPath?.('/tmp/a.png');
-    const body = '![样本](xdt-image://blob/a.png)\n' + '字'.repeat(32_000) + '\n[报告.pdf](xdt-file:///tmp/report.pdf)';
-    await handle.finalize(body);
-    await handle.finalize(body);
-    const cards = deliveredCards();
-    expect(cards.length).toBeGreaterThan(2);
-    expect(cards.flatMap(cardElements).filter((el) => el.tag === 'img')).toHaveLength(1);
-    expect(mocks.uploadImage).toHaveBeenCalledExactlyOnceWith('/tmp/a.png');
-    expect(mocks.sendFile).toHaveBeenCalledExactlyOnceWith('ou_owner', '/tmp/report.pdf', '报告.pdf', undefined);
-    expect(cards.map(cardMarkdown).join('')).not.toContain('xdt-');
-  });
-
-  it('keeps an inline image intact when a single long line splits inside its URL', async () => {
-    const handle = await start('ou_owner');
-    mocks.resolveMediaUrl.mockReturnValue('/tmp/split.png');
-    mocks.uploadImage.mockResolvedValue('img_split');
-    const ref = '![配图](xdt-image://blob/' + 'p'.repeat(300) + '.png)';
-    await handle.finalize('x'.repeat(30_365) + ref + 'y'.repeat(3_000));
-    const cards = deliveredCards();
-    expect(cards.flatMap(cardElements).filter((el) => el.tag === 'img')).toHaveLength(1);
-    expect(cards.map(cardMarkdown).join('')).not.toContain('xdt-');
-    for (const card of cards) expect(requestBytes(card)).toBeLessThanOrEqual(FEISHU_CARD_REQUEST_MAX_BYTES);
-  });
-
-  it('stops continuation delivery after the account changes', async () => {
-    const handle = await start('ou_owner');
-    mocks.sendCardRaw.mockImplementationOnce(async () => {
-      mocks.getAccountEpoch.mockReturnValue(2);
-      return { messageId: 'part2' };
-    });
-    await handle.finalize('字'.repeat(45_000));
-    expect(mocks.sendCardRaw).toHaveBeenCalledTimes(2);
-    expect(mocks.sendText).not.toHaveBeenCalled();
-  });
-
   it('delivers a file separately and updates the original card with its receipt', async () => {
     const handle = await start('ou_owner');
     await handle.finalize('[report.txt](xdt-file:///tmp/report.txt)');
@@ -643,6 +646,30 @@ describe('feishu streaming text', () => {
     expect(mocks.sendCardRaw.mock.calls[0][0]).toBe('g/oc_chat');
     expect(mocks.sendCardRaw.mock.calls[0][2]).toMatchObject({ advanceRound: false });
     expect(mocks.patchCardRaw).not.toHaveBeenCalled();
+  });
+
+  it('sends only the scheduled final answer to its verified group topic', async () => {
+    mocks.resolveGroupTopicReplyAnchor.mockResolvedValueOnce('om_verified');
+    const verifyGroupTopic = vi.fn();
+    const lane = 'g/oc_chat/omt_topic';
+    const readTopicBindingCreatedAt = async () => 1;
+    const handle = await start(lane, 'working', { verifyGroupTopic, readTopicBindingCreatedAt }, { resultOnly: true });
+    expect(mocks.resolveGroupTopicReplyAnchor).toHaveBeenCalledExactlyOnceWith(lane, verifyGroupTopic, readTopicBindingCreatedAt);
+    expect(mocks.advanceRoundAnchor).not.toHaveBeenCalled();
+    handle.append('draft');
+    expect(mocks.sendCardRaw).not.toHaveBeenCalled();
+    await handle.finalize('answer');
+    expect(mocks.sendCardRaw).toHaveBeenCalledExactlyOnceWith(lane, expect.anything(), {
+      threadTs: 'feishu-topic:om_verified:omt_topic:oc_chat', assertCurrent: verifyGroupTopic, advanceRound: false,
+    });
+    expect(cardMarkdown(mocks.sendCardRaw.mock.calls[0][1])).toContain('answer');
+  });
+
+  it('does not start a result-only topic reply without a verified anchor', async () => {
+    await expect(start('g/oc_chat/omt_topic', 'working', { verifyGroupTopic: vi.fn() }, { resultOnly: true }))
+      .rejects.toThrow('CARD_SCHEDULE_TOPIC_UNAVAILABLE');
+    expect(mocks.advanceRoundAnchor).not.toHaveBeenCalled();
+    expect(mocks.sendCardRaw).not.toHaveBeenCalled();
   });
 
   it('answers a result-only topic as a new message and wraps up its opener card', async () => {
@@ -951,6 +978,129 @@ describe('feishu streaming text', () => {
       await finalPromise;
       await vi.advanceTimersByTimeAsync(4500);
       expect(patchContents).toEqual(['在途帧', '最终卡片']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+const propWord = fc.constantFrom('alpha', 'beta', '代码', '说明', 'x', 'yy', '数据', 'ok');
+const propLine = (max: number) => fc.array(propWord, { minLength: 1, maxLength: max }).map((ws) => ws.join(' '));
+const codeLineArb = fc.oneof(
+  propLine(4),
+  propLine(3).map((l) => `${l}  `),
+  fc.constant(''),
+  propLine(3).map((l) => `    ${l}`),
+);
+type PropBlock =
+  | { kind: 'para'; lines: string[] }
+  | { kind: 'code'; opener: string; closer: string; lines: string[] }
+  | { kind: 'table'; header: string; separator: string; rows: string[] };
+const blockArb: fc.Arbitrary<PropBlock> = fc.oneof(
+  fc.array(propLine(5), { minLength: 1, maxLength: 4 }).map((lines) => ({ kind: 'para' as const, lines })),
+  fc
+    .tuple(
+      fc.constantFrom(['```py', '```'], ['```', '```'], ['~~~', '~~~'], ['    ```ts', '    ```']),
+      fc.array(codeLineArb, { minLength: 1, maxLength: 60 }),
+    )
+    .map(([[opener, closer], lines]) => ({ kind: 'code' as const, opener, closer, lines })),
+  fc
+    .array(fc.tuple(propLine(2), propLine(2)), { minLength: 1, maxLength: 20 })
+    .map((cells) => ({
+      kind: 'table' as const,
+      header: '| 列一 | 列二 |',
+      separator: '| --- | --- |',
+      rows: cells.map(([a, b]) => `| ${a} | ${b} |`),
+    })),
+);
+const renderBlock = (b: PropBlock) =>
+  b.kind === 'para'
+    ? b.lines.join('\n')
+    : b.kind === 'code'
+      ? [b.opener, ...b.lines, b.closer].join('\n')
+      : [b.header, b.separator, ...b.rows].join('\n');
+
+function readMarkdown(text: string) {
+  const code: string[] = [];
+  const rows: string[] = [];
+  const words: string[] = [];
+  let headerSeen = false;
+  let rowsWithoutHeader = 0;
+  let fence: string | null = null;
+  for (const line of text.split('\n')) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
+    if (fence !== null) {
+      if (marker !== null && line.trim() === fence) fence = null;
+      else code.push(line);
+    } else if (marker !== null) {
+      fence = marker;
+    } else if (line === '| 列一 | 列二 |' || line === '| --- | --- |') {
+      headerSeen = true;
+    } else if (line.startsWith('|')) {
+      rows.push(line);
+      if (!headerSeen) rowsWithoutHeader += 1;
+    } else {
+      headerSeen = false;
+      words.push(...line.split(/\s+/).filter(Boolean));
+    }
+  }
+  return { code, rows, words, rowsWithoutHeader, fenceOpenAtEnd: fence !== null };
+}
+
+describe('properties from fix history (feishu card split)', () => {
+  it('keeps searching after a cut inside the first surrogate pair', () => {
+    expect(splitMarkdownForCards('😀a', (chunk) => chunk.length <= 2)).toEqual(['😀', 'a']);
+  });
+
+  it('splitMarkdownForCards preserves code, table rows and prose across parts that each fit', () => {
+    fc.assert(
+      fc.property(fc.array(blockArb, { minLength: 1, maxLength: 8 }), fc.integer({ min: 100, max: 400 }), (blocks, limit) => {
+        const text = blocks.map(renderBlock).join('\n\n');
+        const parts = splitMarkdownForCards(text, (chunk) => chunk.length <= limit);
+        for (const part of parts) expect(part.length).toBeLessThanOrEqual(limit);
+        const original = readMarkdown(text);
+        const read = parts.map(readMarkdown);
+        expect(read.flatMap((r) => r.code)).toEqual(original.code);
+        expect(read.flatMap((r) => r.rows)).toEqual(original.rows);
+        expect(read.flatMap((r) => r.words)).toEqual(original.words);
+        for (const r of read) {
+          expect(r.rowsWithoutHeader).toBe(0);
+          expect(r.fenceOpenAtEnd).toBe(false);
+        }
+      }),
+      { seed: 0x9746, numRuns: 300 },
+    );
+  });
+
+  it('every streamed and final card fits Feishu limits and the finals carry the whole answer', async () => {
+    const bigAnswerArb = fc
+      .tuple(fc.array(blockArb, { minLength: 1, maxLength: 6 }), fc.integer({ min: 1, max: 160 }))
+      .map(([blocks, repeat]) => Array.from({ length: repeat }, () => blocks.map(renderBlock).join('\n\n')).join('\n\n'));
+    vi.useFakeTimers();
+    try {
+      await fc.assert(
+        fc.asyncProperty(bigAnswerArb, async (answer) => {
+          vi.clearAllMocks();
+          mocks.sendCardRaw.mockReset();
+          mocks.sendCardRaw.mockResolvedValueOnce({ messageId: 'om_stream' }).mockResolvedValue({ messageId: 'om_final' });
+          const handle = await start('ou_owner');
+          handle.append(answer);
+          await vi.advanceTimersByTimeAsync(1500);
+          await handle.finalize(answer);
+          const all = [...mocks.patchCardRaw.mock.calls.map((c) => c[1]), ...mocks.sendCardRaw.mock.calls.slice(1).map((c) => c[1])];
+          for (const card of all) {
+            expect(requestBytes(card)).toBeLessThanOrEqual(FEISHU_CARD_REQUEST_MAX_BYTES);
+            expect(cardMarkdown(card).split('\n').filter((l) => l === '| --- | --- |').length).toBeLessThanOrEqual(4);
+          }
+          const finals = deliveredCards().slice(mocks.patchCardRaw.mock.calls.length - 1);
+          const received = readMarkdown(finals.map(cardMarkdown).join('\n'));
+          const original = readMarkdown(answer);
+          expect(received.code).toEqual(original.code);
+          expect(received.rows).toEqual(original.rows);
+          expect(mocks.sendText).not.toHaveBeenCalled();
+        }),
+        { seed: 0x1160, numRuns: 25 },
+      );
     } finally {
       vi.useRealTimers();
     }

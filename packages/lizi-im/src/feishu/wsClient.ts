@@ -54,7 +54,7 @@ import * as storage from './storage.js';
 import { parseIncoming } from './incomingContent.js';
 import { downloadAttachments } from './attachmentDownloader.js';
 import { parseCardAction } from './cardActionParser.js';
-import { encodeLaneUserId } from './codec.js';
+import { encodeLaneUserId, isFeishuMessageId, isFeishuTopicId } from './codec.js';
 import {
   coordinateDualDelivery,
   resetDualDeliveryForTest,
@@ -886,6 +886,11 @@ function mentionsSelf(
   return mentions.some((m) => m.id?.open_id === selfOpenId);
 }
 
+const DIAGNOSTIC_MESSAGE_TYPES = new Set([
+  'text', 'post', 'image', 'file', 'media', 'audio', 'interactive', 'card',
+  'sticker', 'location', 'share_chat', 'share_user', 'merge_forward', 'system',
+]);
+
 async function handleIncomingMessage(
   botAppId: string,
   service: BotCredentials['service'],
@@ -928,17 +933,30 @@ async function handleIncomingMessage(
   }
 
   S().inboundInFlight.set(`${botAppId}:${messageId}`, { generation });
+  const { thread_id: threadId, root_id: rootId, parent_id: parentId, message_type: messageType = '' } = data.message;
+  const mentionedBot = isGroup && mentionsSelf(data.message.mentions, S().botOpenId);
+  let dispatched = false;
   try {
-    await processClaimedMessage(botAppId, service, generation, data, {
+    dispatched = (await processClaimedMessage(botAppId, service, generation, data, {
       messageId,
       chatId,
       isGroup,
       senderOpenId,
-    });
+      mentionedBot,
+    })) === true;
   } finally {
-    // 自己的 entry 才清 — 重连后新连接可能已为同一条消息重新记账。
     const entry = S().inboundInFlight.get(`${botAppId}:${messageId}`);
     if (entry?.generation === generation) S().inboundInFlight.delete(`${botAppId}:${messageId}`);
+    if (isGroup && !threadId && (rootId || parentId)) {
+      log.info('feishu_topic_evidence_missing_thread_id', {
+        has_root: Boolean(rootId),
+        has_parent: Boolean(parentId),
+        root_eq_parent: Boolean(rootId) && rootId === parentId,
+        message_type: DIAGNOSTIC_MESSAGE_TYPES.has(messageType) ? messageType : 'other',
+        mentioned_bot: mentionedBot,
+        dispatched,
+      });
+    }
   }
 }
 
@@ -952,11 +970,12 @@ async function processClaimedMessage(
     chatId: string;
     isGroup: boolean;
     senderOpenId: string;
+    mentionedBot: boolean;
   },
-): Promise<void> {
+): Promise<true | undefined> {
   const log = getLog();
-  const { messageId, chatId, isGroup, senderOpenId } = base;
-  const incomingThreadId = isGroup ? data.message?.thread_id : undefined;
+  const { messageId, chatId, isGroup, senderOpenId, mentionedBot } = base;
+  const incomingThreadId = isGroup && isFeishuTopicId(data.message?.thread_id) ? data.message.thread_id : undefined;
   // 上游(handleIncomingMessage)已做过非空门, 这里保留可选链防御:
   // 提取分支后 data.message 的窄化不跨函数传递。
   const msgType = data.message?.message_type ?? '';
@@ -967,7 +986,7 @@ async function processClaimedMessage(
   let abandonTopic: (() => void) | undefined;
   if (isGroup) {
     // 没 @ 到本 bot 的群消息一律丢(bot open_id 未知时也丢 — 惰性失效)。
-    if (!mentionsSelf(data.message?.mentions, S().botOpenId)) return;
+    if (!mentionedBot) return;
     // 群里绝不 TOFU 认主(钉钉同款): 没有 owner 时群消息全丢。
     if (!ownerGuard.firstAllowed()) {
       log.info('[feishu/wsClient] drop group mention: no owner bound yet');
@@ -975,7 +994,7 @@ async function processClaimedMessage(
     }
     // 非 owner @bot → 礼貌回应(per-user 冷却), 不起 turn; 对外开放的实例
     // (伙伴自有连接)放行, 带非主人标记进业务层。
-    if (!ownerGuard.check(senderOpenId) && !getScope().guests) {
+    if (!ownerGuard.check(senderOpenId) && !getScope().guestsFor(chatId)) {
       const last = S().strangerNoticeAt.get(senderOpenId) ?? 0;
       if (Date.now() - last >= STRANGER_NOTICE_COOLDOWN_MS) {
         S().strangerNoticeAt.set(senderOpenId, Date.now());
@@ -999,7 +1018,7 @@ async function processClaimedMessage(
         messageType: msgType,
         rawContent,
         messageId,
-        threadId: data.message?.thread_id ?? '',
+        threadId: incomingThreadId ?? '',
       });
       if (paired.kind === 'suppress-main-copy') {
         log.info('[feishu/wsClient] native thread main-feed copy suppressed');
@@ -1025,7 +1044,7 @@ async function processClaimedMessage(
     }
 
     // whitelist gate(对外开放的实例放行非主人私聊, 下面带非主人标记进业务层)。
-    if (!ownerGuard.check(senderOpenId) && !getScope().guests) {
+    if (!ownerGuard.check(senderOpenId) && !getScope().privateGuests) {
       log.warn(`[feishu/wsClient] drop non-whitelisted sender ...${senderOpenId.slice(-8)}`);
       return;
     }
@@ -1076,6 +1095,15 @@ async function processClaimedMessage(
       : parsed.text;
 
   // Drop entirely only when there's literally nothing to relay.
+  if (
+    (msgType === 'interactive' || msgType === 'card') &&
+    !text.trim() &&
+    attachments.length === 0 &&
+    unsupported.length === 0
+  ) {
+    unsupported = [...unsupported, { type: 'interactive', label: '卡片消息' }];
+  }
+
   if (!text && attachments.length === 0 && unsupported.length === 0 && !(isGroup && parsed.text.trim())) {
     abandonUnpairedFlat?.();
     abandonTopic?.();
@@ -1115,7 +1143,12 @@ async function processClaimedMessage(
     const commit = incomingThreadId ? commitTopic : commitUnpairedFlat;
     if (commit && !commit()) return;
     laneUserId = encodeLaneUserId(chatId, incomingThreadId ?? null);
-    outbound.pushReplyAnchor(laneUserId, messageId);
+    if (incomingThreadId) {
+      const rootId = data.message?.root_id || (!parentMessageId ? messageId : undefined);
+      outbound.pushReplyAnchor(laneUserId, messageId, isFeishuMessageId(rootId) ? rootId : undefined);
+    } else {
+      outbound.pushReplyAnchor(laneUserId, messageId);
+    }
   }
 
   // Emit raw fields — orchestrator decides how to render unsupported (it owns
@@ -1125,7 +1158,8 @@ async function processClaimedMessage(
     invoked: isGroup,
     senderId: laneUserId ?? senderOpenId,
     ...(!isGroup && data.message?.thread_id && data.message?.root_id
-      ? { replyThread: { rootMessageId: data.message.root_id, threadId: data.message.thread_id } }
+      ? { replyThread: { rootMessageId: data.message.root_id, threadId: data.message.thread_id,
+          ...(data.message.parent_id ? { parentMessageId: data.message.parent_id } : {}) } }
       : {}),
     chatId,
     contextId: botAppId,
@@ -1138,7 +1172,7 @@ async function processClaimedMessage(
           // name 留空(飞书事件不带显示名)。
           speaker: { id: senderOpenId, name: '', isOwner: senderIsOwner },
         }
-      : {}),
+      : { verifiedOwnerRespondentId: senderOpenId }),
     ...(resolvedReply ? {
       replyContext: resolvedReply.replyContext,
       ...(resolvedReply.attachments?.length ? { feishuReplyAttachments: resolvedReply.attachments } : {}),
@@ -1147,6 +1181,7 @@ async function processClaimedMessage(
     unsupported,
     raw: data,
   });
+  return true;
 }
 
 async function handleCardAction(data: unknown): Promise<unknown> {

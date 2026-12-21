@@ -210,6 +210,7 @@ export function createBotFeishuIM(secretKeyPrefix: string, connectionId: string)
     secretKeyPrefix,
     ipc: false,
     guests: true,
+    privateGuests: true,
     resultOnlyReplies: () => readBotImConnection(connectionId)?.feishuReply?.progressCard === false,
     reactionsEnabled: () => readBotImConnection(connectionId)?.feishuReply?.reactions !== false,
   });
