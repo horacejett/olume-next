@@ -32,6 +32,13 @@ export function verifyFrozenTree(cwd, expected, builtVersion) {
   throw new Error('构建输入存在未提交修改 ' + paths.slice(0, 5).join('，'));
 }
 
+// 专项可能跨多个正式版本。更新上游标签时继续追踪尚在工作的旧分支。
+function specialistMarkers(plan) {
+  const markers = new Set(['v' + plan.tag.split('.').at(-1), ...(plan.carryMarkers ?? [])]);
+  for (const name of markers) ensure(/^v[0-9]+$/.test(name), '专项版本标记无效');
+  return markers;
+}
+
 export function checkSource(cwd, plan, ref = 'HEAD', remote = '') {
   const commit = git(cwd, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}');
   const errors = [];
@@ -66,13 +73,13 @@ export function checkSource(cwd, plan, ref = 'HEAD', remote = '') {
     ensure(sha.test(from), '无效的移植来源 ' + branch);
     if (!included(to)) errors.push(branch + ' 缺少移植提交 ' + to);
   }
-  const marker = 'v' + plan.tag.split('.').at(-1);
+  const markers = specialistMarkers(plan);
   const refs = git(cwd, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/codex/', 'refs/remotes/origin/codex/');
   // 单分支克隆可能没有专项引用。联网核对时把 origin 实时返回的分支也纳入。
   for (const row of new Set([...refs.split('\n'), ...remote.split('\n')])) {
     const [full, tip] = row.includes('\t') ? row.split('\t').reverse() : row.split(' ');
     const branch = full.replace(/^refs\/(heads|remotes\/origin)\/codex\//, '');
-    if (!branch.split(/[-/]/).includes(marker)) continue;
+    if (!branch.split(/[-/]/).some(name => markers.has(name))) continue;
     if (plan.ports[branch]?.from === tip) continue;
     const other = plan.separate[branch];
     if (other?.id === tip && other.reason?.trim()) continue;
@@ -152,6 +159,29 @@ function readTree(cwd, commit) {
     const i = row.indexOf('\t');
     return [row.slice(i + 1), row.slice(0, i)];
   }));
+}
+
+// 由两棵真实 Git 树生成清单。桌面与专项分组的结论保留在 integration.json，生成器不替人设为通过。
+export function upstreamDelta(cwd, base, target, from, to) {
+  ensure(sha.test(base) && sha.test(target) && base !== target, '上游对照要求两个不同的确切提交');
+  const previous = readTree(cwd, base);
+  const latest = readTree(cwd, target);
+  const counts = new Map();
+  const lines = [['模块', '分类', '路径', '上游' + from, '上游' + to]];
+  for (const path of [...new Set([...previous.keys(), ...latest.keys()])].sort()) {
+    const before = previous.get(path) ?? '-';
+    const after = latest.get(path) ?? '-';
+    if (before === after) continue;
+    ensure(!/[\r\n\t]/.test(path), '路径无法写入 TSV');
+    const parts = path.split('/');
+    const scope = parts.length === 1 ? '(root)' :
+      parts[0] === 'apps' || parts[0] === 'packages' ? parts.slice(0, 2).join('/') : parts[0];
+    counts.set(scope, (counts.get(scope) ?? 0) + 1);
+    lines.push([scope, before === '-' ? '新增' : after === '-' ? '删除' : '更新', path, before, after]);
+  }
+  const tsv = rows => rows.map(row => row.join('\t')).join('\n') + '\n';
+  const modules = tsv([['模块', '路径数'], ...counts, ['合计', lines.length - 1]]);
+  return { modules, delta: tsv(lines) };
 }
 
 // 近期上游没有变化的文件也可能是新补丁的依赖。标记路径差异，不推断功能缺失。
@@ -273,7 +303,7 @@ async function main() {
     ensure(!ref || ref === values.freeze, '构建产物与冻结提交不一致');
   }
   const online = values.online || values['require-parity'] || Boolean(delivery);
-  const remote = online ? git(root, 'ls-remote', '--heads', 'origin', 'refs/heads/codex/*v' + plan.tag.split('.').at(-1) + '*') : '';
+  const remote = online ? git(root, 'ls-remote', '--heads', 'origin', ...Array.from(specialistMarkers(plan), marker => 'refs/heads/codex/*' + marker + '*')) : '';
   const { commit, errors, pending } = checkSource(root, plan, ref, remote);
   console.log(plan.tag, delivery ? 'DMG 签名、票据、包内提交验证通过' : values.artifact ? '产物摘要一致，构建提交' : '候选提交', commit);
   for (const item of pending) console.warn('待核对专项', item);
@@ -290,13 +320,18 @@ async function main() {
     let available = true;
     try { git(root, 'cat-file', '-e', plan.upstream + '^{tree}'); }
     catch (error) {
-      if (values['list-tree'] || error.status !== 128) throw error;
+      if (values['list-tree'] || values['require-parity'] || error.status !== 128) throw error;
       console.warn('未核对全树，当前检出缺少上游 Git 对象', plan.upstream);
       available = false;
     }
     if (available) {
       for (const [scope, tree] of Object.entries(plan.exactTrees ?? {})) {
         ensure(git(root, 'rev-parse', '--verify', plan.upstream + ':' + scope) === tree, '上游包目录与清单不一致 ' + scope);
+      }
+      if (plan.deltaBase) {
+        const expected = upstreamDelta(root, plan.deltaBase.id, plan.upstream,
+          plan.deltaBase.tag.split('.').at(-1), plan.tag.split('.').at(-1));
+        ensure(delta === expected.delta && table === expected.modules, '差异清单与上游 Git 树不一致，请重新生成并逐组核验');
       }
       const tree = compareFullTree(root, plan.upstream, commit, delta);
       console.log('上游全树', tree.total, '同路径同内容和模式', tree.identical,

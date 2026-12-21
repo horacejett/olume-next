@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { artifactSource, compareFullTree, checkCoverage, checkDelta, checkSource, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
+import { artifactSource, upstreamDelta, compareFullTree, checkCoverage, checkDelta, checkSource, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
 
 const upstream = '1'.repeat(40);
 const tag = 'v0.1.192';
@@ -209,4 +209,29 @@ test('整包复用时，上游增量之外的旧文件被改动也会拦截', t 
   const after = commit('useLibAgain();');
   assert.doesNotThrow(() => checkDelta(cwd, before, plan, table, delta));
   assert.throws(() => checkDelta(cwd, after, plan, table, delta), /完整复用包发生变化 lib/);
+});
+
+test('新正式版仍会追踪旧版本的在途专项，分支推进不能被上次核验覆盖', t => {
+  const { cwd, plan, git, base, commit } = fixture(t);
+  git('checkout', '-qb', 'codex/v192-in-flight', base);
+  const next = commit('continuePort();');
+  git('checkout', 'main');
+  assert.deepEqual(checkSource(cwd, { ...plan, tag: 'v0.1.198', carryMarkers: ['v192'] }).pending, ['v192-in-flight ' + next]);
+});
+
+test('从 Git 对象重算新增、删除和模式变化，新增包不能静默归为已通过', t => {
+  const { cwd, base, git } = fixture(t);
+  mkdirSync(join(cwd, 'packages', 'new'), { recursive: true });
+  writeFileSync(join(cwd, 'packages/new/file.js'), 'added');
+  git('add', 'packages');
+  git('update-index', '--chmod=+x', 'entry.js');
+  git('commit', '-m', 'add package');
+  const id = git('rev-parse', 'HEAD');
+  const report = upstreamDelta(cwd, base, id, '184', '198');
+  assert.match(report.modules, /packages\/new\t1/);
+  assert.match(report.delta, /更新\tentry.js\t100644 blob .*\t100755 blob/);
+  assert.match(report.delta, /新增\tpackages\/new\/file.js/);
+  assert.match(upstreamDelta(cwd, id, base, '198', '184').delta, /删除\tpackages\/new\/file.js/);
+  const plan = { tag: 'v0.1.198', upstream: id, groups: [{ scope: ['(root)'], state: 'open', note: '待查' }] };
+  assert.throws(() => checkCoverage(plan, report.modules, plan.tag + '\t' + id), /遗漏模块 packages\/new/);
 });

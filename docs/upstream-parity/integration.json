@@ -1,7 +1,7 @@
 {
-  "report": "2026-12-20-v192",
-  "tag": "v0.1.192",
-  "upstream": "1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036",
+  "report": "2026-12-21-v198",
+  "tag": "v0.1.198",
+  "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
   "required": [
     {
       "name": "桌面联验 20 个提交",
@@ -1429,7 +1429,7 @@
         ],
         [
           "apps/desktop/src/main/hook-control/ipc.ts",
-          "if (provider === 'wecom') return;"
+          "if (provider === 'wecom' || provider === 'dingtalk') return;"
         ]
       ]
     },
@@ -1440,6 +1440,144 @@
         [
           "apps/host/src/isolated-task-service.ts",
           "if (inputCount) return dispatchPausedInput(db, get(input), channel, args);"
+        ]
+      ]
+    },
+    {
+      "name": "持久推理档位和运行环境回落",
+      "id": "4273510209b634c77e3639d2fcd6454e33241fca",
+      "entries": [
+        [
+          "packages/maker-core/src/agents/codex/index.ts",
+          "if (e === 'persistent' && options?.supportsPersistent === false) return 'ultra';"
+        ]
+      ]
+    },
+    {
+      "name": "模型收藏、任务枚举和 Worker 宿主协商",
+      "id": "cf0de493d9868a7e2e4dc7add6e8ba471f1ee95c",
+      "entries": [
+        [
+          "packages/lizi-mcps/src/scheduler/_enums.ts",
+          "export const EFFORT = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']"
+        ],
+        [
+          "packages/lizi-mcps/src/orca/server.ts",
+          "if (deps.setWorkerRuntime) {"
+        ]
+      ]
+    },
+    {
+      "name": "新版项目发现、微信长轮询、远程上传与定时任务移交",
+      "id": "4d547dc43de32131c3296e1b046fa44940205a81",
+      "entries": [
+        [
+          "packages/project-context/src/discovery.ts",
+          "if (moduleIgnore.has(dir) || exclusions.some("
+        ],
+        [
+          "packages/wechat-ilink/src/apiClient.ts",
+          "getUpdates(cursor: string, signal: AbortSignal) {"
+        ],
+        [
+          "packages/maker-scheduler/src/engine/scheduler.ts",
+          "async settleMovedSchedule("
+        ],
+        [
+          "packages/remote-file-service/src/client.ts",
+          "const timeoutMs = method === 'postSlackFile' ? Math.max(this.requestTimeoutMs, SLACK_UPLOAD_TIMEOUT_MS + 5_000)"
+        ]
+      ]
+    },
+    {
+      "name": "群聊决策与钉钉绑定协议",
+      "id": "cc85643bb209ae1b372c5ba535fd3eb7b245587a",
+      "entries": [
+        [
+          "packages/slack-hook-protocol/src/parse.ts",
+          "(p.provider === 'wecom' || p.provider === 'dingtalk') &&"
+        ]
+      ]
+    },
+    {
+      "name": "浏览器自动恢复与语音短句预处理",
+      "id": "ec7c59c33df64428d09080fe05859b68d97a7104",
+      "entries": [
+        [
+          "apps/desktop/src/main/voice-input/index.ts",
+          "prefetchShortSentence: true,"
+        ]
+      ]
+    },
+    {
+      "name": "持久推理目录和引擎过滤",
+      "id": "271dcb1e99b6021a9c2a4d55823a41dee1588906",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/active-catalog.ts",
+          "const efforts = model.efforts.filter(effort => effort !== 'persistent');"
+        ]
+      ]
+    },
+    {
+      "name": "对话框推理强度菜单和拖动选择",
+      "id": "28300af6836ed80a2ee9f6f221d4af03f8be5c12",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/new-chat/ModelSelector.tsx",
+          "<ComposerEffortTrigger"
+        ]
+      ]
+    },
+    {
+      "name": "消息附件协商和工作区路由",
+      "id": "e6599e304366b8828115d76776805f82fcbfe621",
+      "entries": [
+        [
+          "apps/desktop/src/main/hook-control/outbound.ts",
+          "const limit = channel ? deps.uploadAttachment?.maxBytes ?? ATTACHMENT_LIMITS[channel] : 0;"
+        ],
+        [
+          "apps/desktop/src/main/hook-control/ipc.ts",
+          "if (provider === 'wecom' || provider === 'dingtalk') return;"
+        ]
+      ]
+    },
+    {
+      "name": "原生传输和媒体恢复",
+      "id": "69d3c5fae0f232918aa613b6532dd72fc43d361c",
+      "entries": [
+        [
+          "packages/agent-net/src/portableSocket.ts",
+          "onFatal: () => socket.close(1006),"
+        ]
+      ]
+    },
+    {
+      "name": "设备附件归属、唤醒状态与推理参数",
+      "id": "a01fff888fab26796adc98a1ff9b46f895342946",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/peerAttachmentStore.ts",
+          "return inbox.copyPeerAttachment(ref, destination, peerDeviceId ?? getDeviceLinkInvokeContext()?.controllerDeviceId);"
+        ],
+        [
+          "apps/desktop/src/main/sleepAware.ts",
+          "export function remoteWakeNow(): number {"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';"
+        ]
+      ]
+    },
+    {
+      "name": "分享供应商时不携带本地申请地址",
+      "id": "c2051760b3a00bf48bbcf629330d106e671684a7",
+      "entries": [
+        [
+          "packages/device-link/src/providerShareCatalog.ts",
+          ".filter(([key]) => key !== 'upstreamGuide' && !(upstreamAccess && key === 'applyUrl'))"
         ]
       ]
     }
@@ -1508,20 +1646,22 @@
         "packages/maker-shared",
         "packages/lizi-mcps",
         "packages/lizi-im",
-        "packages/cindy-tools"
+        "packages/cindy-tools",
+        "packages/wechat-ilink"
       ],
       "state": "open",
-      "note": "实测本机 TLS 下的独立 BOT 交接和重放。工具发现、飞书卡片协议已接入。定时卡片宿主、正式授权、外部 IM 与真实跨机收发待验。"
+      "note": "已验证本机独立 BOT 交接与协议隔离。需补齐真实 IM 接线、桌面托管任务和跨机接收，区分协议注册与实际可用。"
     },
     {
       "scope": [
         "apps/host",
         "apps/remote-daemon",
         "apps/cindy-headless",
-        "packages/maker-remote-ssh"
+        "packages/maker-remote-ssh",
+        "apps/web"
       ],
       "state": "open",
-      "note": "已实跑隔离命令行、本机守护进程桥接、独立进程启动复用和受控停止。完整任务执行、生产资料移交、远程守护和系统重启仍需验证。"
+      "note": "Host 隔离文本队列、守护进程与进程接手已实测。新版设置分组写入、完整任务执行、远程守护和系统重启待验。"
     },
     {
       "scope": [
@@ -1537,7 +1677,8 @@
         "packages/agent-net",
         "packages/agent-net-protocol",
         "packages/agent-net-native",
-        "packages/agent-net-relay"
+        "packages/agent-net-relay",
+        "packages/device-link-sharing"
       ],
       "state": "open",
       "note": "独立媒体流和中继 0.6.0 已接入，设备目录、可选数据报和回退有本机或模拟验证。多实例管理、远端实装、系统保存与切网仍需验证。"
@@ -1559,7 +1700,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "插件协议 v3.12.0、BOT 专线、进度、本机跟进、已关联远端回信已接入。跨机新建、租约和创建端跟进登记、真实平台与跨窗口仍待验。"
+      "note": "插件宿主已接入进度与本机跟进。调度器已接入修订、心跳与触发存储。继续核验移交、PR、Webhook、跨机新建和回执。"
     },
     {
       "scope": [
@@ -1569,7 +1710,8 @@
         "dependency-patches",
         ".github",
         "codeql",
-        "tools"
+        "tools",
+        "packages/project-context"
       ],
       "state": "open",
       "note": "已验证隔离 macOS arm64 开发包、内核、临时库和插件存储。正式构建前仍须核验交付树、平台适用范围和构建脚本。签名、公证和验票在构建后单独核验。"
@@ -1580,10 +1722,12 @@
         "packages/orca-workflow",
         "packages/anthropic-responses-bridge",
         "packages/voice-input-core",
-        "packages/slack-hook-protocol"
+        "packages/slack-hook-protocol",
+        "packages/file-browser-core",
+        "packages/remote-file-service"
       ],
       "state": "verified",
-      "note": "五个公用库的上游增量文件均逐字相同。消息中继协议、Anthropic 响应桥另核对完整目录树。应用接入和联调仍单独验收。"
+      "note": "七个公用库核对完整增量。消息中继协议、工作流、响应桥、文件搜索和远程文件服务核对完整 Git 树。专属品牌和应用接入另验。"
     },
     {
       "scope": [
@@ -1601,7 +1745,7 @@
       "note": "保留许可与来源。产品文档和站点维护 OLUME 自有品牌与链接。"
     }
   ],
-  "delta": "delta-184-192.tsv.gz",
+  "delta": "delta-184-198.tsv.gz",
   "dependencyPatches": {
     "@discordjs/ws@1.2.3": "f731540319fbe939d0246a95c0fee75540b9a87476f8941c7d7db42470dbbb44",
     "@earendil-works/pi-ai@0.85.1": "63d1fd030fcce30cb4c41c935e2e720a94781429b5d20c35a8b8ad7c07c9697b",
@@ -1612,7 +1756,17 @@
     "rollup@4.62.2": "7ef53ca5a7e44d41cdbc0e10ea0475c928bddf13ad769cf15628579d0c4bfc98"
   },
   "exactTrees": {
-    "packages/slack-hook-protocol": "81e76935b3e0e1a43c33ed4c73e10350f8986626",
-    "packages/anthropic-responses-bridge": "4123c84c14d78eed5241d2ea38e619248a5950da"
-  }
+    "packages/slack-hook-protocol": "24fc18ab8fb77d0b2255ec048305d0dd736535d7",
+    "packages/anthropic-responses-bridge": "4123c84c14d78eed5241d2ea38e619248a5950da",
+    "packages/file-browser-core": "15274448c832ec519e0a794c3328e98e57d2f0a1",
+    "packages/remote-file-service": "c46eb247c40e98d00a6ff4592056ae1105cf324d",
+    "packages/orca-workflow": "f1f8b35c02e7217b56ef792a8885108f03537605"
+  },
+  "deltaBase": {
+    "tag": "v0.1.184",
+    "id": "5703027da876b87484cb7f8fc37086b9fae8e332"
+  },
+  "carryMarkers": [
+    "v192"
+  ]
 }
