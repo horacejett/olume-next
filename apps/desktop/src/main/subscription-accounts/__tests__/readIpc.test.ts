@@ -8,6 +8,7 @@ type ReadHandler = (event: object, raw: unknown) => Promise<SubscriptionPoolView
 const h = vi.hoisted(() => ({
   handlers: new Map<string, ReadHandler>(),
   owner: 'owner-a', boundary: false,
+  placed: vi.fn(), label: vi.fn(), binding: vi.fn(),
   trusted: vi.fn(), list: vi.fn(), readPool: vi.fn(),
 }));
 vi.mock('electron', () => ({
@@ -24,11 +25,15 @@ vi.mock('../../maker-host/createDesktopProviderService.js', () => ({
 }));
 vi.mock('../../maker-host/index.js', () => ({ getMakerIfReady: () => null }));
 vi.mock('../../maker-host/session-provider-store.js', () => ({ getSessionProvider: () => null }));
+vi.mock('../placement.js', () => ({
+  accountProviderId: h.placed,
+  readSubscriptionAccountName: h.label,
+}));
 vi.mock('../store.js', () => ({
   readPool: h.readPool,
   isOwnedSubscriptionAccountId: (id: string) => id === 'default',
   defaultPool: () => ({ strategy: 'expiring', accounts: [{ id: 'default', paused: false, limit: 4, weight: 1 }] }),
-  readAccountBinding: () => undefined,
+  readAccountBinding: h.binding,
 }));
 import { registerSubscriptionAccountsIpc } from '../ipc.js';
 
@@ -46,6 +51,9 @@ beforeEach(() => {
   h.owner = 'owner-a';
   h.boundary = false;
   h.list.mockReset().mockResolvedValue([provider]);
+  h.placed.mockReset().mockReturnValue('openai');
+  h.label.mockReset();
+  h.binding.mockReset();
   h.readPool.mockReset().mockReturnValue(null);
   h.trusted.mockReset();
 });
@@ -62,6 +70,36 @@ it('设置页读取现有授权账户，既不自动认领也不返回凭据记�
   const disconnected = await invoke();
   expect(disconnected.accounts[0]?.status).toBe('signed-out');
   expect(disconnected.accounts[0]?.identity).toBeUndefined();
+});
+
+it('读取当前组的名称和并发设置，已移动或不属于当前用户的账户不对外展示', async () => {
+  h.readPool.mockReturnValue({ strategy: 'order', accounts: [
+    { id: 'default', paused: false, limit: 4, limitSet: true, weight: 1 },
+    { id: 'other-owner', paused: false },
+  ] });
+  h.label.mockReturnValue('项目账号');
+  expect((await invoke()).accounts).toMatchObject([{ id: 'default', label: '项目账号', limit: 4, limitSet: true }]);
+  expect(h.label).toHaveBeenCalledTimes(1);
+  expect(h.placed).toHaveBeenCalledWith('openai', 'default');
+  h.placed.mockReturnValue('openai-sub-12345678');
+  expect((await invoke()).accounts).toEqual([]);
+  expect(h.label).toHaveBeenCalledTimes(1);
+});
+
+it('仅允许本机任务追溯同一通道已绑定的旧账户，移动分组后不向跨机任务公开', async () => {
+  const task = { ...command, taskId: 'task-1' };
+  h.readPool.mockReturnValue({ strategy: 'order', accounts: [
+    { id: 'default', paused: false, limit: 4, weight: 1 },
+  ] });
+  h.placed.mockReturnValue('openai-sub-12345678');
+  h.binding.mockReturnValue({ accountId: 'default', via: 'openai' });
+  expect(await invoke(task)).toMatchObject({ boundAccountId: 'default', accounts: [{ id: 'default' }] });
+  expect(h.binding).toHaveBeenCalledWith('task:task-1', 'openai');
+  h.binding.mockReturnValue({ accountId: 'default', via: 'openai-sub-12345678' });
+  expect((await invoke(task)).accounts).toEqual([]);
+  h.binding.mockClear();
+  await expect(remote('desktop', vi.fn(), task)).rejects.toThrow();
+  expect(h.binding).not.toHaveBeenCalled();
 });
 
 it('已暂停或失效的连接不能按已登录展示，不可返回链接目录和令牌', async () => {
