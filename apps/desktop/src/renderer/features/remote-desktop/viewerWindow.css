@@ -147,25 +147,30 @@
 .remote-viewer-network {
   color: var(--text-primary);
   font-size: var(--text-12);
+}
+.remote-viewer-quality {
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .remote-viewer-latency {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .remote-viewer-network-overlay {
   position: absolute;
-  bottom: 12px;
-  left: 12px;
-  padding: 4px 10px;
-  border-radius: 9999px;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: var(--space-1) var(--space-2_5);
+  border-radius: var(--radius-full);
   background: var(--surface);
   border: 1px solid var(--border-default);
   pointer-events: none;
   z-index: 4;
 }
 @media (max-width: 900px) {
-  .remote-viewer-latency {
+  .remote-viewer-network:not(:has(.remote-viewer-quality)) .remote-viewer-latency {
     display: none;
   }
 }

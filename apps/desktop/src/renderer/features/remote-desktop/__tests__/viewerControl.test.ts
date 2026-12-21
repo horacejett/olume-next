@@ -540,7 +540,7 @@ it('stops input and viewing after input queue overflow', async () => {
   present();
   runtime.post?.({ type: 'inputOverflow', epoch: 'lease' });
   expect(snapshot).toMatchObject({ controlling: false, ready: false, error: 'controlUnavailable' });
-  expect(runtime.receive).toHaveBeenCalledWith({ type: 'stop', preserveFrame: true });
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'stop', preserveFrame: false });
   await expect(controller.clipboard('paste')).rejects.toThrow('DESKTOP_VIEW_ONLY');
 });
 
@@ -564,7 +564,7 @@ it('requires control again after the host revokes it and the viewer reconnects',
   expect(snapshot.controlling).toBe(false);
   expect(snapshot.ready).toBe(false);
   expect(snapshot.error).toBe('controlUnavailable');
-  expect(runtime.receive).toHaveBeenCalledWith({ type: 'stop', preserveFrame: true });
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'stop', preserveFrame: false });
   controller.retry();
   await vi.advanceTimersByTimeAsync(0);
   present();
@@ -1032,4 +1032,62 @@ it('waits for auto-unlock to finish before reapplying a remembered resolution', 
   });
   await vi.advanceTimersByTimeAsync(0);
   expect(f.resolution).toHaveBeenCalledExactlyOnceWith('4k');
+});
+
+it('expires stale reception samples and clears video quality when the window is hidden', async () => {
+  await fixture();
+  present();
+  runtime.post?.({
+    type: 'network',
+    epoch: 'lease',
+    transport: 'direct',
+    bytesPerSecond: 2048,
+    latencyMs: 12,
+    decodedFps: 1.4,
+    packetLossPercent: 0,
+  });
+  expect(snapshot.receiveRate).toBe(2048);
+  expect(snapshot.videoQuality).toEqual({ decodedFps: 1.4, packetLossPercent: 0 });
+  controller.setHidden(true);
+  expect(snapshot.videoQuality).toBeNull();
+  const sample = { type: 'network', epoch: 'lease', transport: 'direct', decodedFps: 0 };
+  runtime.post?.(sample);
+  expect(snapshot.videoQuality).toBeNull();
+  controller.setHidden(false);
+  runtime.post?.(sample);
+  expect(snapshot.videoQuality?.decodedFps).toBe(0);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(snapshot.receiveRate).toBeNull();
+  expect(snapshot.latency).toBeNull();
+  expect(snapshot.videoQuality).toBeNull();
+});
+
+it('checks the current lease when the media channel closes and clears on a confirmed stop', async () => {
+  const f = await fixture();
+  const closed = { type: 'channelClosed', epoch: 'lease', attemptId: 'video' };
+  runtime.post?.({ ...closed, type: 'iceConfig' });
+  runtime.post?.({ ...closed, type: 'streaming' });
+  runtime.post?.({ ...closed, epoch: 'previous' });
+  runtime.post?.({ ...closed, attemptId: 'retired' });
+  expect(f.heartbeat).not.toHaveBeenCalled();
+  f.heartbeat.mockRejectedValueOnce(new Error('[PRECONDITION_FAILED] DESKTOP_STOPPED'));
+  runtime.receive.mockClear();
+  runtime.post?.(closed);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.heartbeat).toHaveBeenCalledOnce();
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'stop', preserveFrame: false });
+  expect(snapshot).toMatchObject({ status: 'stopped', ready: false, controlling: false });
+});
+
+it('keeps video and control when only the data channel closes and the host is still active', async () => {
+  const f = await fixture();
+  const channel = { epoch: 'lease', attemptId: 'video' };
+  runtime.post?.({ ...channel, type: 'iceConfig' });
+  runtime.post?.({ ...channel, type: 'streaming' });
+  runtime.receive.mockClear();
+  runtime.post?.({ ...channel, type: 'channelClosed' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.heartbeat).toHaveBeenCalledOnce();
+  expect(runtime.receive).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'stop' }));
+  expect(snapshot).toMatchObject({ status: 'live', ready: true, controlling: true });
 });

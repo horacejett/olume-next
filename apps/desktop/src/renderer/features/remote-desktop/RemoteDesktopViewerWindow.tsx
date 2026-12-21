@@ -17,6 +17,7 @@ import {
 } from '@cindy/device-link';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
+import { formatReceiveRate, formatVideoReceiveQuality } from '@cindy/maker-shared/remote-desktop-quality';
 import i18n from '@/i18n';
 import {
   clipboardFailureKey,
@@ -62,6 +63,16 @@ const ASPECT_LABELS = {
   current: 'remoteDesktop.viewer.aspectCurrent',
 } as const;
 
+const CONNECTION_INFO_STORAGE_KEY = 'remoteDesktop.viewer.showConnectionInfo';
+
+function readShowConnectionInfo(): boolean {
+  try {
+    return window.localStorage.getItem(CONNECTION_INFO_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 const TIER_LABELS = {
   same: 'remoteDesktop.viewer.resolutionSame',
   larger: 'remoteDesktop.viewer.resolutionLarger',
@@ -82,6 +93,7 @@ export function RemoteDesktopViewerWindow() {
     [selectOpen, setSelectOpen] = useState(false),
     [notice, setNotice] = useState<string | null>(null),
     [closeGeneration, setCloseGeneration] = useState<number | null>(null);
+  const [showConnectionInfo, setShowConnectionInfo] = useState(readShowConnectionInfo);
   const [toolbarRevealed, setToolbarRevealed] = useState(false);
   const [modes, setModes] = useState<RemoteDesktopDisplayMode[]>([]);
   const [modesStatus, setModesStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
@@ -101,6 +113,25 @@ export function RemoteDesktopViewerWindow() {
   // Only the latest clipboard click reports; queued earlier transfers stay silent.
   const clipboardAttempt = useRef(0);
   activePanel.current = settings;
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === CONNECTION_INFO_STORAGE_KEY || event.key === null) {
+        setShowConnectionInfo(readShowConnectionInfo());
+      }
+    };
+    window.addEventListener('storage', sync);
+    setShowConnectionInfo(readShowConnectionInfo());
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+  const changeShowConnectionInfo = (enabled: boolean) => {
+    setShowConnectionInfo(enabled);
+    try {
+      if (enabled) window.localStorage.setItem(CONNECTION_INFO_STORAGE_KEY, 'true');
+      else window.localStorage.removeItem(CONNECTION_INFO_STORAGE_KEY);
+    } catch {
+      // 存储不可用时，当前窗口的选择仍然生效。
+    }
+  };
   const requestClose = useCallback(() => {
     controller.current?.releaseInput();
     setSettings(null);
@@ -290,6 +321,11 @@ export function RemoteDesktopViewerWindow() {
     });
   };
   const action = 'remote-viewer-action';
+  const measured = state?.videoQuality && formatVideoReceiveQuality(state.videoQuality, i18n.resolvedLanguage);
+  const quality = measured && [
+    measured.fps !== null ? `${measured.fps} FPS` : null,
+    measured.loss !== null ? t('remoteDesktop.packetLoss', { value: measured.loss }) : null,
+  ].filter(Boolean).join(' · ');
   const network = state?.ready && (
     <span className="remote-viewer-network">
       {t(
@@ -304,15 +340,14 @@ export function RemoteDesktopViewerWindow() {
       <span>
         {' '}
         ·{' '}
-        {state.receiveRate == null
-          ? '— KB/s'
-          : state.receiveRate >= 1_000_000
-            ? `${(state.receiveRate / 1_000_000).toFixed(1)} MB/s`
-            : `${Math.round(state.receiveRate / 1000)} KB/s`}
+        {formatReceiveRate(state.receiveRate)}
       </span>
       {state.latency !== null && (
-        <span className="remote-viewer-latency"> · {Math.round(state.latency)} ms</span>
+        <span className="remote-viewer-latency">
+          {' · '}{t('remoteDesktop.networkRoundTrip', { value: Math.round(state.latency) })}
+        </span>
       )}
+      {quality && <span className="remote-viewer-quality"> · {quality}</span>}
     </span>
   );
   const preference = (key: 'privacyScreen' | 'hostMute' | 'clipboardSync' | 'lockOnExit') =>
@@ -675,7 +710,17 @@ export function RemoteDesktopViewerWindow() {
               )}
               {preference('hostMute')}
             </div>
-            {network && <div className="remote-viewer-panel-section">{network}</div>}
+            <div className="remote-viewer-panel-section">
+              <label className="remote-viewer-toggle-row" htmlFor="viewer-show-connection-info">
+                <span>{t('remoteDesktop.viewer.showConnectionInfo')}</span>
+                <Switch
+                  id="viewer-show-connection-info"
+                  checked={showConnectionInfo}
+                  onCheckedChange={changeShowConnectionInfo}
+                />
+              </label>
+              {network}
+            </div>
           </ViewerPanel>
           <ViewerPanel
             label={t('remoteDesktop.viewer.clipboardPanel')}
@@ -867,7 +912,7 @@ export function RemoteDesktopViewerWindow() {
               )}
             </div>
           )}
-        {isFullscreen && network && <div className="remote-viewer-network-overlay">{network}</div>}
+        {showConnectionInfo && network && <div className="remote-viewer-network-overlay">{network}</div>}
         {/* Announce the privacy screen to assistive tech without covering the remote picture. */}
         <span className="sr-only" role="status">
           {state?.safety.privacyActive ? t('remoteDesktop.privacyActive') : ''}

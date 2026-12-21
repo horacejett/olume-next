@@ -1132,6 +1132,8 @@
     "directConnection": "电脑直连",
     "videoRelay": "服务器视频中转",
     "screenshotRelay": "服务器截图中转",
+    "networkRoundTrip": "网络往返 {{value}} ms",
+    "packetLoss": "丢包 {{value}}",
     "shortcut": {
       "open": "打开远程桌面",
       "checking": "正在检查远程桌面…",
@@ -1148,6 +1150,7 @@
     },
     "viewer": {
       "displayPanel": "影音",
+      "showConnectionInfo": "在画面上显示连接信息",
       "clipboardPanel": "剪贴板",
       "securityPanel": "安全",
       "controlGroup": "远程操作",

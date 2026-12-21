@@ -1132,6 +1132,8 @@
     "directConnection": "電腦直連",
     "videoRelay": "伺服器影片中繼",
     "screenshotRelay": "伺服器截圖中繼",
+    "networkRoundTrip": "網路往返 {{value}} ms",
+    "packetLoss": "封包遺失 {{value}}",
     "shortcut": {
       "open": "開啟遠端桌面",
       "checking": "正在檢查遠端桌面…",
@@ -1148,6 +1150,7 @@
     },
     "viewer": {
       "displayPanel": "影音",
+      "showConnectionInfo": "在畫面上顯示連線資訊",
       "clipboardPanel": "剪貼簿",
       "securityPanel": "安全",
       "controlGroup": "遠端操作",

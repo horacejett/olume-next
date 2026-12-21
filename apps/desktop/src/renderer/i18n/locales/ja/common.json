@@ -1132,6 +1132,8 @@
     "directConnection": "パソコンに直接接続",
     "videoRelay": "サーバー経由の映像",
     "screenshotRelay": "サーバー経由のスクリーンショット",
+    "networkRoundTrip": "往復時間 {{value}} ms",
+    "packetLoss": "パケット損失 {{value}}",
     "shortcut": {
       "open": "リモートデスクトップを開く",
       "checking": "リモートデスクトップを確認中…",
@@ -1148,6 +1150,7 @@
     },
     "viewer": {
       "displayPanel": "画面とサウンド",
+      "showConnectionInfo": "画面に接続情報を表示",
       "clipboardPanel": "クリップボード",
       "securityPanel": "セキュリティ",
       "controlGroup": "リモート操作",
