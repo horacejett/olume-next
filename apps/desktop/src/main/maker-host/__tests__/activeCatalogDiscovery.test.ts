@@ -7,6 +7,7 @@
  * OSS 文件)生效,用 fixture 模拟。
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { mapCodexModelsToCatalog } from '../codexModelMapping.js';
 
 import {
   BUNDLED_CATALOG,
@@ -760,6 +761,64 @@ describe('active-catalog discovered augment', () => {
     const xai = getActiveCatalog().providers.find((provider) => provider.id === 'xai');
     expect(xai?.imageModels).toEqual([]);
     expect(xai?.videoModels).toEqual([]);
+  });
+
+  it('补充 Codex 档位不会新增订阅、改写云目录版本或覆盖已声明的模型', () => {
+    const catalog = structuredClone(BUNDLED_CATALOG);
+    const registry = catalog.modelRegistry!;
+    const original = structuredClone(registry);
+    const slug = 'gpt-6.3-astra';
+    setActiveCatalog(catalog);
+    setDiscoveredCodexModels([]);
+    expect(openaiIds('codex')).not.toContain(slug);
+    expect(openaiIds('claude-code')).not.toContain('chatgpt/' + slug);
+    expect(getActiveCatalog().modelRegistry).toMatchObject({
+      updatedAt: original.updatedAt, models: original.models, baseModels: original.baseModels,
+    });
+
+    const refreshed = structuredClone(catalog);
+    const live = refreshed.modelRegistry!;
+    live.updatedAt = '2099-01-01T00:00:00.000Z';
+    live.models.push({
+      id: 'openai/' + slug, name: 'Astra', status: 'active', modelRef: 'openai/' + slug,
+      routes: [{ providerId: 'openai', modelId: slug, agents: ['codex'] }],
+    });
+    live.baseModels!.push({
+      id: 'openai/' + slug, aliases: [slug],
+      defaults: { defaultEffort: 'medium', efforts: ['medium', 'high'] },
+    });
+    setActiveCatalog(refreshed);
+    setDiscoveredCodexModels([{ ...fake(slug), efforts: ['medium', 'high'] }]);
+    const provider = getActiveCatalog().providers.find((entry) => entry.id === 'openai')!;
+    expect(provider.models.codex?.find((entry) => entry.id === slug)?.defaultEffort).toBe('medium');
+    expect(openaiIds('claude-code')).not.toContain('chatgpt/' + slug);
+    expect(registry).toEqual(original);
+  });
+
+  it('keeps persistent exclusive to Codex when projecting subscription models', () => {
+    setActiveCatalog(structuredClone(BUNDLED_CATALOG));
+    const shared = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+    const entries = [
+      { slug: 'gpt-6.3-astra', declared: 'medium', codex: 'high', claude: 'high' },
+      { slug: 'fixture-astra', declared: 'persistent', codex: 'persistent', claude: 'high' },
+      { slug: 'fixture-standard', declared: 'medium', codex: 'medium', claude: 'medium' },
+    ] as const;
+    setDiscoveredCodexModels(mapCodexModelsToCatalog({
+      models: entries.map(({ slug, declared }) => ({
+        slug, visibility: 'list', supported_in_api: true,
+        supported_reasoning_levels: [...shared, 'persistent'].map(effort => ({ effort })),
+        default_reasoning_level: declared,
+      })),
+    }));
+    const models = getActiveCatalog().providers.find(p => p.id === 'openai')!.models;
+    for (const { slug, codex, claude } of entries) {
+      expect(models.codex?.find(m => m.id === slug)).toMatchObject({
+        efforts: [...shared, 'persistent'], defaultEffort: codex,
+      });
+      expect(models['claude-code']?.find(m => m.id === `chatgpt/${slug}`)).toMatchObject({
+        efforts: shared, defaultEffort: claude,
+      });
+    }
   });
 
   it('bridge 投影保留上游声明的 max/ultra,由实际通道能力控制传参', () => {

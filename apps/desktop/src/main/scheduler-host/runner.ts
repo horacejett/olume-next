@@ -133,6 +133,7 @@ const ALLOWED_EFFORT = new Set<string>([
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ]);
 
 // ── 撞忙顺延 / 活跃礼让(仅 heartbeat 复用 session 场景)─────────────────────

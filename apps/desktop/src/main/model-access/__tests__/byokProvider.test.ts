@@ -183,10 +183,10 @@ it.each([
 });
 
 
-it('keeps live text-only and Pi effort restrictions above inherited capabilities', () => {
+it.each(['ultra', 'persistent'] as const)('keeps live text-only and Pi effort restrictions above inherited %s capabilities', (tier) => {
   const provider = buildByokProvider({ provider: { id: 'byok-a', name: 'Enterprise', connectionRevision: 1,
     models: [{ ...chatModel, id: 'gpt-7-sol', nativeApi: 'openai-responses',
-      modalities: { input: ['text'], output: ['text'] }, efforts: ['high', 'ultra'], defaultEffort: 'ultra',
+      modalities: { input: ['text'], output: ['text'] }, efforts: ['high', tier], defaultEffort: tier,
       perAgent: { pi: { wireProtocol: 'openai-responses' } } }],
   }, credential });
   expect(provider.models.pi?.[0]).toMatchObject({ supportsImageInput: false, efforts: ['high'], defaultEffort: null });

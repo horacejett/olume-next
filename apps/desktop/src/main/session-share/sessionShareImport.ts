@@ -1449,7 +1449,7 @@ async function writeIfMissing(
   }
 }
 
-const EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+const EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
 const PERMISSION_MODES = new Set([
   'ask',
   'default',

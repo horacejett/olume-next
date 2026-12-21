@@ -124,7 +124,7 @@ export const sessions = sqliteTable(
     /** Owner's selection while an automation temporarily uses another runtime. */
     scheduledModelBaseline: text('scheduled_model_baseline'),
     effort: text('effort', {
-      enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     })
       .notNull()
       .default('high'),
@@ -1452,7 +1452,7 @@ export const schedules = sqliteTable(
      */
     agentDeviceId: text('agent_device_id'),
     effort: text('effort', {
-      enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     }),
     /**
      * 速度档位沿用整数列：0 标准、1 快速、2 超快。超快仅用于获授权的 Codex 模型。

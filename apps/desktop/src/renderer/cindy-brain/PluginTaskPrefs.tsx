@@ -23,7 +23,7 @@ import type { Effort } from '@/lib/userPreferences.types';
 const PERMISSION_ALLOWED = new Set(['ask', 'acceptEdits', 'auto']);
 
 /** Values accepted by the ordinary model picker and Host configuration. */
-const TASK_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+const TASK_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
 
 interface TaskConfig {
   agentKind?: 'cc' | 'codex' | 'pi';

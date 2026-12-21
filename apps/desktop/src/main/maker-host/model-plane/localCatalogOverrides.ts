@@ -49,6 +49,7 @@ const VALID_EFFORTS: ReadonlySet<string> = new Set([
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ]);
 /** patch/addition 可写的 status(retired 被显式排除:本地无 tombstone)。 */
 const OVERRIDE_STATUSES: ReadonlySet<string> = new Set(['active', 'preview', 'deprecated']);
