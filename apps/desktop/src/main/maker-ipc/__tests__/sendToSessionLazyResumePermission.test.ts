@@ -95,6 +95,7 @@ function botTaskDispatchSlice(): string {
     expect(end, endMarker).toBeGreaterThan(start);
     return registerSource.slice(start, end);
   };
+  const peerSessionInput = slice('const PEER_SESSION_INPUT =', '\n');
   const lockReturn = 'return trackSendToSessionLockRun(targetSessionId, run, () => lockStage);';
   const sendToSessionInternal =
     slice('async function sendToSessionInternal(params: {', lockReturn) + `${lockReturn}\n}`;
@@ -108,7 +109,8 @@ function botTaskDispatchSlice(): string {
     registerSource.indexOf('botDelegationServiceHolder = createBotDelegationService({'),
   );
   return ts.transpileModule(
-    `${sendToSessionInternal}
+    `${peerSessionInput}
+${sendToSessionInternal}
 ${dispatchBotSessionMessage}
 const delegationDispatch = ${delegationDispatch};
 return { delegationDispatch };`,
