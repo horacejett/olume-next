@@ -52,6 +52,7 @@ type ExecFileRunner = (
 export type LockStatus = { held: true } | { held: false; reason: 'busy' | 'unavailable' };
 
 export interface FileLockOptions {
+  beforeAttempt?: () => void;
   label: string;
   waitMs?: number;
 }
@@ -151,6 +152,7 @@ export async function withCrossProcessLock<T>(
 
   for (;;) {
     signal?.throwIfAborted();
+    opts.beforeAttempt?.();
     await recoverPendingAdvisoryLock(lockPath);
     if (await ordinaryReclaimInProgress(lockPath)) {
       reason = 'busy';
@@ -209,6 +211,7 @@ export async function withCrossProcessLock<T>(
     // Cancellation can race the final acquisition or timeout. Check inside the
     // release scope so a just-published lock is never abandoned on cancellation.
     signal?.throwIfAborted();
+    opts.beforeAttempt?.();
     return await task(held ? { held: true } : { held: false, reason });
   } finally {
     if (heartbeat) clearInterval(heartbeat);

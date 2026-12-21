@@ -9,6 +9,7 @@
  * device-link 的地址、认证方案、token、签名与 REST 都从这里同步读取当前选择(内存缓存,按账号作用域
  * 失效),因此读取不能有异步 IO;写入是原子替换。
  */
+import type { DeviceCertificate } from '@cindy/agent-net-protocol';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,8 +77,14 @@ export interface RelayConfig {
 /** 本机在某个中转上的秘密。 */
 export interface RelaySecrets {
   credential: string;
-  /** Ed25519 私钥种子(base64url)。 */
   seed: string;
+  agentNet?: {
+    version: 2;
+    signingPrivateKey: string;
+    transportPrivateKey: string;
+    certificate: DeviceCertificate;
+    rootPublicKey: string;
+  };
 }
 
 const DEFAULT_CONFIG: RelayConfig = {
@@ -196,7 +203,9 @@ function readSecretsFile(relayId: string): RelaySecrets | null {
   try {
     const encrypted = fs.readFileSync(secretsFile(relayId), 'utf8');
     const parsed = JSON.parse(safeStorage.decryptString(Buffer.from(encrypted, 'base64'))) as Partial<RelaySecrets>;
-    return isString(parsed.credential) && isString(parsed.seed) ? { credential: parsed.credential, seed: parsed.seed } : null;
+    const credentialOk = isString(parsed.credential) || (parsed.credential === '' && Boolean(parsed.agentNet));
+    return credentialOk && typeof parsed.credential === 'string' && isString(parsed.seed)
+      ? { credential: parsed.credential, seed: parsed.seed, ...(parsed.agentNet ? { agentNet: parsed.agentNet } : {}) } : null;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log.warn('relay secrets unreadable');
     return null;
@@ -240,8 +249,9 @@ export function readRelayConfig(): RelayConfig {
   return structuredClone(load().config);
 }
 
-export function readRelaySecrets(relayId: string): RelaySecrets | null {
+export function readRelaySecrets(relayId: string, options?: { fresh?: boolean }): RelaySecrets | null {
   if (!getActiveAppSession().dataOwnerId) return null;
+  if (options?.fresh) load().secrets.delete(relayId);
   return cachedSecrets(load(), relayId);
 }
 

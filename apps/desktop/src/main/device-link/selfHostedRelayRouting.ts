@@ -11,6 +11,7 @@ export interface ActiveSelfHostedRelay {
   baseUrl: string;
   role: 'owner' | 'member';
   credential: string;
+  scopeKey?: string;
   /** 本机在这个中转上的设备 ID(与证书一致)。 */
   deviceId: string;
   /** 本机签名私钥种子(base64url),只在内存与安全存储里。 */
@@ -28,4 +29,8 @@ export function setSelfHostedRelaySource(next: (() => ActiveSelfHostedRelay | nu
 /** 当前使用的自建中转与凭证;使用官方中转时返回 null。同步读取。 */
 export function activeSelfHostedRelay(): ActiveSelfHostedRelay | null {
   return source ? source() : null;
+}
+
+export function isAgentNetOnlyRelay(relay: Pick<ActiveSelfHostedRelay, 'credential'> | null): boolean {
+  return relay !== null && relay.credential === '';
 }

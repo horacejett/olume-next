@@ -1,5 +1,6 @@
 /** 临时目录验证配置恢复和 owner 隔离；safeStorage 用测试编码器替代，不访问钥匙串。 */
 import fs from 'node:fs';
+import { createPrivateNetwork } from '@cindy/agent-net-relay';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -76,4 +77,27 @@ it('无设备签名的旧配置只保留端口设置，不自动复用旧凭证�
   expect(config).toMatchObject({ version: 2, active: null, host: { enabled: false, port: 48123, relayId: null } });
   expect(fs.existsSync(relayDataPath('credential.enc'))).toBe(false);
   expect(fs.existsSync(relayDataPath('owner-credential.enc'))).toBe(false);
+});
+
+it('重新读取 Agent Net 凭据时保留成员证书，不复用已切换账户的缓存', () => {
+  const { identity, bootstrap } = createPrivateNetwork('test');
+  const record = {
+    ...secrets,
+    credential: '',
+    agentNet: {
+      version: 2 as const,
+      certificate: bootstrap.ownerCertificate,
+      rootPublicKey: bootstrap.rootPublicKey,
+      signingPrivateKey: identity.signingPrivateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+      transportPrivateKey: identity.transportPrivateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+    },
+  };
+  writeRelaySecrets(relayId, record);
+  expect(readRelaySecrets(relayId, { fresh: true })).toEqual(record);
+  h.owner = 'owner-b';
+  expect(readRelaySecrets(relayId, { fresh: true })).toBeNull();
+  h.owner = 'owner-a';
+  expect(readRelaySecrets(relayId)).toEqual(record);
+  fs.rmSync(relayDataPath('secrets', relayId + '.enc'));
+  expect(readRelaySecrets(relayId, { fresh: true })).toBeNull();
 });
