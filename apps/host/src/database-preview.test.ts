@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,6 +7,9 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import Database from 'better-sqlite3';
 
+import { registerCjkSeg } from '../../desktop/src/main/localDb/registerCjkSeg.js';
+import { createLifecycleSandbox } from './test-support/launch.js';
+import { lifecycleFiles } from './test-support/lifecycle-files.js';
 import { createDatabasePreview } from './agent/wave4/databaseScanGrants.js';
 import { acquireHostRuntimeLease, acquireHostServiceLease, knownHostLeaseFileState } from './runtime-lock.js';
 
@@ -92,6 +96,113 @@ test('隔离读取只看 WAL 已提交内容，预览不触发清理、不修改
   assert.deepEqual([scan.messageCount, scan.estimatedMessageBytes, scan.activeTaskCount], [4, 45, 1]);
   assert.equal(fs.existsSync(path.join(profile, 'db-slimming-request.json')), false);
   assert.equal(db.prepare('SELECT count(*) FROM messages').pluck().get(), 5);
+});
+
+// 移植自 makecindy/cindy v0.1.198 databaseScanGrants.test.ts，Copyright 2026 XD Inc.，Apache-2.0。
+test('独立预览估算缓存、工具结果和子任务记录的可回收空间，保留媒体和文件链接', async t => {
+  const { db, preview, file } = fixture(t);
+  const pad = 'z'.repeat(10 * 1024);
+  const hashA = 'a'.repeat(64);
+  db.exec(`
+    ALTER TABLE sessions ADD COLUMN source TEXT;
+    ALTER TABLE messages ADD COLUMN created_at INTEGER;
+    UPDATE sessions SET source = 'user';
+    UPDATE messages SET created_at = 100;
+    CREATE TABLE chat_cache_messages (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+    CREATE TABLE subagent_runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL, ended_at INTEGER, updated_at INTEGER);
+    CREATE TABLE subagent_transcript_entries (sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL, entry TEXT NOT NULL);
+    INSERT INTO sessions (id, status, updated_at, source) VALUES ('bot-aux', 'active', 9000000000000, 'bot');
+    INSERT INTO messages (id, session_id, client_id, role, content, created_at)
+    VALUES ('ctx-aux', 'bot-aux', 'ctx-aux', 'context_rebuild', '{}', 5000);
+    INSERT INTO chat_cache_messages (id, payload) VALUES ('cc-1', '1234567890');
+    INSERT INTO subagent_runs (id, session_id, status, ended_at, updated_at) VALUES ('run-1', 'bot-aux', 'completed', 2000, 2000);
+    INSERT INTO subagent_transcript_entries (sequence, run_id, entry) VALUES (1, 'run-1', 'abcdef');
+  `);
+  const insertTool = db.prepare(
+    "INSERT INTO messages (id, session_id, client_id, role, content, created_at) VALUES (?, 'bot-aux', ?, 'tool_result', ?, ?)",
+  );
+  insertTool.run('tr-plain', 'tr-plain', JSON.stringify({ output: pad }), 1000);
+  insertTool.run('tr-process-media', 'tr-process-media', JSON.stringify({
+    ok: true,
+    cindy_process_media: [{ kind: 'image', url: `cindy-media://blobs/${hashA}.png` }],
+    log: pad,
+  }), 1100);
+  insertTool.run('tr-file-link', 'tr-file-link', JSON.stringify({
+    ok: true,
+    text: `saved xdt-file:///tmp/out.pdf ${pad}`,
+  }), 1200);
+
+  const before = fs.readFileSync(file);
+  const scan = await preview.scan(defaults);
+  assert.equal(scan.auxReclaimableCount, 3);
+  assert.ok(scan.auxReclaimableBytes && scan.auxReclaimableBytes > 9 * 1024 && scan.auxReclaimableBytes < 11 * 1024);
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('扫描仅统计重建前可压缩的工具结果，不重复计算已纳入预览的活动任务', async t => {
+  const { db, preview } = fixture(t);
+  db.exec(`ALTER TABLE sessions ADD COLUMN source TEXT;
+    ALTER TABLE messages ADD COLUMN created_at INTEGER;
+    UPDATE sessions SET source = 'bot';
+    INSERT INTO messages(id,session_id,client_id,role,content,created_at)
+      SELECT id || '-rebuild', id, id, 'context_rebuild', '{}', 5000 FROM sessions;`);
+  const insert = db.prepare('INSERT INTO messages(id,session_id,client_id,role,content,created_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const large = '记录'.repeat(2000);
+  const tool = (id: string, session: string, value: unknown, at = 1000) =>
+    insert.run(id, session, id, 'tool_result', JSON.stringify(value), at);
+  tool('archived', 's', large);
+  tool('same-time', 'a', large, 5000);
+  tool('small', 'a', '小记录');
+  tool('wakeup', 'a', { ok: true, target_session_id: 'a', wake_kind: 'task', text: large });
+  tool('unpreserved', 'a', { xdt_card_id: 'example', text: 'cindy-media://blobs/a.png ' + large });
+  tool('compacted', 'a', { type: 'tool_result_compacted', version: 1, text: large });
+  const empty = await preview.scan(defaults);
+  assert.equal('auxReclaimableCount' in empty, false);
+  assert.equal('auxReclaimableBytes' in empty, false);
+
+  tool('card', 'a', { ok: true, result: { xdt_card_id: 'example', output: large } });
+  tool('failure', 'f', { ok: false, errorCode: 'REQUEST_CANCELLED', detail: large });
+  assert.equal((await preview.scan(defaults)).auxReclaimableCount, 2);
+  const included = await preview.scan({ ...defaults, includeActiveTasks: true });
+  assert.equal(included.activeTaskCount, 1);
+  assert.equal(included.auxReclaimableCount, 1);
+});
+
+test('驻留预览重启接手后从原隔离库读取可回收空间，未改写原始结果', {
+  skip: process.platform === 'win32', timeout: 20_000,
+}, async t => {
+  const box = createLifecycleSandbox();
+  t.after(() => box.dispose());
+  const first = await box.ensureResident();
+  const id = randomUUID();
+  assert.equal((await first.request('start', id)).type, 'running');
+  await first.stop();
+
+  // 只在两个隔离实例之间注入合成记录，使用现有资料结构，不新增表或迁移。
+  const file = lifecycleFiles(box.profile)[0]!;
+  const db = new Database(file, { fileMustExist: true });
+  const raw = JSON.stringify({ output: '历史记录'.repeat(1000) });
+  try {
+    registerCjkSeg(db);
+    db.exec(`INSERT INTO sessions(id, title, status, source, created_at, updated_at)
+      VALUES ('bot', '离线记录', 'active', 'bot', 0, 5000)`);
+    db.prepare(`INSERT INTO messages(id, session_id, client_id, role, content, created_at) VALUES
+      ('tool', 'bot', 'tool', 'tool_result', ?, 1000),
+      ('ctx', 'bot', 'ctx', 'context_rebuild', '{}', 5000)`).run(raw);
+  } finally { db.close(); }
+
+  const next = await box.ensureResident();
+  assert.notEqual(first.instance, next.instance);
+  assert.deepEqual((await next.request('list')).tasks?.map(item => item.taskId), [id]);
+  const { result } = await next.request('collect', id);
+  assert.ok(result && 'auxReclaimableCount' in result);
+  assert.equal(result.auxReclaimableCount, 1);
+  assert.equal(result.messageCount, 2);
+  await next.stop();
+  const saved = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    assert.equal(saved.prepare("SELECT content FROM messages WHERE id = 'tool'").pluck().get(), raw);
+  } finally { saved.close(); }
 });
 
 for (const kind of ['replace', 'hardlink', 'symlink'] as const) {

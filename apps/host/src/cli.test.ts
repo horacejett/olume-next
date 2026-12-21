@@ -154,3 +154,102 @@ test('CLI 的纯文本排队在重启后仍暂停，重复提交、编辑和移�
   assert.deepEqual((await send({ op: 'queue' })).result, other.result);
   await finish(1);
 });
+
+// 改自 v0.1.198 profile-settings.test.mjs、wave4-media-appearance.test.ts 和启动恢复测试。
+test('CLI 重启后保留局部外观与布局，重置一组不影响其他设置，也不接受统计、媒体路径或无效布局', isolated, async t => {
+  const { send, finish } = launch(t);
+  const appearance = { op: 'settings', section: 'appearance' };
+  const defaults = (await send(appearance)).result;
+  const patch = { uiFamily: 'Inter', uiSize: 18, motion: 0, wallpaperId: 'olume-business' };
+  const saved = (await send({ op: 'settings-set', section: 'appearance', value: patch })).result;
+  assert.deepEqual(saved, { ...Object(defaults), ...patch });
+  const layout = { op: 'settings', section: 'layout' };
+  const base = (await send(layout)).result;
+  const updated = structuredClone(base) as { sidebar: { collapsed: boolean } };
+  updated.sidebar.collapsed = true;
+  assert.notDeepEqual(updated, base);
+  assert.deepEqual((await send({ ...layout, op: 'settings-set', value: updated })).result, updated);
+  await send({ ...layout, op: 'settings-set', value: {} }, false);
+  await send({ op: 'settings-set', section: 'analytics', value: true }, false);
+  await send({ ...appearance, op: 'settings-set', value: { wallpaperId: 'custom', path: 'x' } }, false);
+  await send({ ...appearance, op: 'settings-reset', fields: [] }, false);
+  await send({ ...appearance, op: 'settings-reset', fields: ['customWallpaperUrl'] }, false);
+  await send({ ...appearance, op: 'settings-reset', file: 'other' }, false);
+  assert.deepEqual((await send({ op: 'settings-pause' })).result, { writable: false });
+  await send({ ...appearance, op: 'settings-reset' }, false);
+  await send({ op: 'restart' });
+  await send({ ...appearance, op: 'settings-reset' }, false);
+  assert.deepEqual((await send(appearance)).result, saved);
+  assert.deepEqual((await send({ op: 'settings-resume' })).result, { writable: true });
+  const prior = await send(appearance);
+  const next = await send({ op: 'restart' });
+  assert.notEqual(next.hostPid, prior.hostPid);
+  assert.deepEqual((await send(appearance)).result, saved);
+  assert.deepEqual((await send(layout)).result, updated);
+  const reset = (await send({ ...appearance, op: 'settings-reset', fields: ['uiFont'] })).result;
+  assert.deepEqual(reset, { ...Object(defaults), motion: 0, wallpaperId: 'olume-business' });
+  assert.deepEqual((await send({ ...layout, op: 'settings-reset' })).result, base);
+  assert.deepEqual((await send({ ...appearance, op: 'settings-reset' })).result, defaults);
+  await finish(1);
+});
+
+test('CLI 关闭自动恢复后不启动预览进程，可手动接手、取消，重开后只恢复未完成项', isolated, async t => {
+  const { send, finish } = launch(t);
+  const section = 'autoResume';
+  const read = { op: 'settings', section };
+  const set = { op: 'settings-set', section };
+  assert.deepEqual((await send(read)).result, { enabled: true });
+  const id = randomUUID();
+  const other = randomUUID();
+  await send({ op: 'preview', id });
+  await send({ op: 'preview', id: other });
+  const off = await send({ ...set, value: false });
+  assert.deepEqual(off.result, { enabled: false });
+  await send({ ...set, value: 'true' }, false);
+  assert.equal(((await send({ op: 'jobs' })).result as { tasks: unknown[] }).tasks.length, 2);
+  process.kill(off.hostPid, 'SIGKILL');
+  await send({ op: 'list' }, false);
+  const reboot = await send({ op: 'restart' });
+  assert.notEqual(reboot.hostPid, off.hostPid);
+  assert.deepEqual((await send(read)).result, off.result);
+  assert.deepEqual((await send({ op: 'jobs' })).result, { type: 'tasks', tasks: [], pendingContinuations: 2 });
+  await send({ op: 'collect', id }, false);
+  await send({ op: 'preview', id });
+  assert.equal(((await send({ op: 'collect', id })).result as { type: string }).type, 'completed');
+  const cancelled = randomUUID();
+  await send({ op: 'preview', id: cancelled });
+  await send({ op: 'restart' });
+  await send({ op: 'cancel', id: cancelled });
+  assert.deepEqual((await send({ op: 'settings-reset', section })).result, { enabled: true });
+  assert.deepEqual((await send({ op: 'jobs' })).result, { type: 'tasks', tasks: [], pendingContinuations: 1 });
+  await send({ op: 'restart' });
+  const jobs = (await send({ op: 'jobs' })).result as { tasks: { taskId: string }[] };
+  assert.deepEqual(jobs.tasks.map(task => task.taskId), [other]);
+  await send({ op: 'collect', id: other });
+  await finish(1);
+});
+
+test('CLI 单条暂缓跨重启保留，定向解除不影响其他输入，整队仍为暂停', isolated, async t => {
+  const { send, finish } = launch(t);
+  await send({ op: 'create', title: '检查队列' });
+  for (const clientId of ['a', 'b', 'c']) await send({ op: 'enqueue', clientId, text: clientId });
+  await send({ op: 'hold', clientId: 'a' });
+  const before = await send({ op: 'hold', clientId: 'b' });
+  assert.ok(before.result && typeof before.result === 'object' && 'queueHoldPerMessage' in before.result);
+  await send({ op: 'restart' });
+  async function held() {
+    const { result } = await send({ op: 'queue' });
+    const queue = result as { queuePaused: boolean; pendingQueue: { clientId: string; held?: boolean }[] };
+    assert.equal(queue.queuePaused, true);
+    assert.equal(queue.pendingQueue.length, 3);
+    return queue.pendingQueue.filter(row => row.held).map(row => row.clientId);
+  }
+  for (const clientId of [null, '', ' ', undefined]) await send({ op: 'release', clientId }, false);
+  await send({ op: 'release-all', clientId: 'a' }, false);
+  assert.deepEqual(await held(), ['a', 'b']);
+  await send({ op: 'release', clientId: 'b' });
+  assert.deepEqual(await held(), ['a']);
+  await send({ op: 'release-all' });
+  assert.deepEqual(await held(), []);
+  await finish(1);
+});

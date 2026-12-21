@@ -8,7 +8,9 @@ import { publishHostEndpoint } from './control.mjs';
 import { startLifecycle } from './lifecycle.js';
 import { waitForMaintenanceRelease } from './maintenance-release.js';
 import { createHostServer } from './server.mjs';
-import { verifyControlScope } from './test-support/control-scope.js';
+import { createProfileSettings } from './profile-settings.js';
+import { INPUT_SET_HOLD } from './agent/paused-input.js';
+import { settingsDirectory, verifyControlScope } from './test-support/control-scope.js';
 
 export async function serveIsolatedHost(observerId: string) {
   const directory = verifyControlScope();
@@ -24,10 +26,17 @@ export async function serveIsolatedHost(observerId: string) {
   process.once('SIGINT', requestStop);
   const connected = () => !guardian.destroyed && !guardian.readableEnded;
   try {
-    const runtime = await startLifecycle({ authorize: () => waitForMaintenanceRelease(observerId), connected });
+    const settings = createProfileSettings(
+      settingsDirectory(dirname(directory)), verifyControlScope, Number(process.env.OLUME_CONTROLLER_PID),
+    );
+    const runtime = await startLifecycle({
+      authorize: () => waitForMaintenanceRelease(observerId), connected,
+      restoreSettings: settings.restore, autoResume: settings.autoResume,
+    });
     let removeEndpoint: (() => void) | undefined;
     let server: ReturnType<typeof createHostServer> | undefined;
     let requests = Promise.resolve();
+    let setHold: ((args: unknown[]) => Promise<unknown>) | undefined;
     let bridge: { dispose(): void } | null = null;
     try {
       const instanceId = runtime.stamp.instance;
@@ -37,11 +46,13 @@ export async function serveIsolatedHost(observerId: string) {
         const { createIsolatedTaskService } = await import('./isolated-task-service.js');
         const rootDir = join(dirname(directory), 'olume-task-bridge');
         const dispatch = createIsolatedTaskService(runtime.bindTaskOwner(), rootDir);
+        setHold = args => dispatch('isolated-cli', INPUT_SET_HOLD, args);
         bridge = await attachHostToRemoteDaemon({
           rootDir, expectedInstanceId: process.env.OLUME_TASK_DAEMON,
           hostVersion: version, onDisconnected: requestStop,
           onInvoke(src, channel, args) {
             verifyControlScope();
+            if (channel === INPUT_SET_HOLD) throw new Error('单条暂缓只允许本机控制请求');
             return dispatch(src, channel, args);
           },
         });
@@ -54,9 +65,14 @@ export async function serveIsolatedHost(observerId: string) {
           return { ...await runtime.handle({ type: 'health' }), runtime: { schema: runtime.schema, stamp: runtime.stamp } };
         },
         handle(body: Record<string, unknown>) {
-          const reply = requests.then(() => {
+          const reply = requests.then(async () => {
             verifyControlScope();
-            return runtime.handle(body);
+            if (body.type !== 'settings' && body.type !== 'input-hold') return runtime.handle(body);
+            if (!Object.hasOwn(body, 'input') || Object.keys(body).length !== 3) throw new Error('控制参数无效');
+            const check = runtime.guardFor(body.stamp);
+            if (body.type === 'settings') return settings.handle(body.input, check);
+            if (!setHold || !Array.isArray(body.input)) throw new Error('未连接隔离任务');
+            return setHold(body.input);
           });
           requests = reply.then(() => {}, () => {});
           return reply;
