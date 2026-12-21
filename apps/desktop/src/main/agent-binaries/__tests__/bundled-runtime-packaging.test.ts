@@ -36,7 +36,7 @@ function seed(platform: string) {
 }
 
 describe('随包 Agent 目录闭包', () => {
-  it.each(['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64', 'linux-arm64'])(
+  it.each(['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64'])(
     '只复制 %s 的完整目录，保留旁侧资源与许可，启动端可读取', (platform) => {
       seed(platform);
       const stale = path.join(resources, 'tools', 'agent-runtimes', 'stale-other-arch');
@@ -59,6 +59,20 @@ describe('随包 Agent 目录闭包', () => {
       expect(findBundledRuntime(resources, 'unknown-arch', 'codex')).toBeNull();
     },
   );
+
+  it.each(['darwin-arm64', 'linux-x64', 'win32-x64'])('在 %s 明确检查 Photon 原名，缺失时阻止打包和发布', (platform) => {
+    seed(platform);
+    const photon = 'photon_rs_bg.wasm';
+    const source = path.join(root, 'apps', 'pi-bin', platform, photon);
+    expect(fs.existsSync(source)).toBe(true);
+    stageAgentRuntimes(desktop, platform);
+    const packaged = path.join(root, 'packaged');
+    fs.cpSync(resources, packaged, { recursive: true });
+    fs.unlinkSync(path.join(packaged, 'tools', 'agent-runtimes', 'pi', photon));
+    expect(() => verifyPackagedAgentRuntimes(resources, packaged, platform)).toThrow(`${platform} pi`);
+    fs.unlinkSync(source);
+    expect(() => stageAgentRuntimes(desktop, platform)).toThrow(photon);
+  });
 
   it('固定版本准备失败时不打包陈旧资源', () => {
     seed('darwin-arm64');

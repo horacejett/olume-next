@@ -139,7 +139,7 @@ describe('安装包在全新数据目录、无 CDN 时的启动', () => {
     for (const file of ['claude-code/claude', 'codex/bin/codex', 'codex/bin/codex-code-mode-host', 'codex/codex-path/rg', 'pi/pi']) {
       writeExecutable(path.join(root, file + suffix), '1.0.0');
     }
-    for (const file of ['codex/codex-package.json', 'pi/theme/dark.json', 'pi/theme/light.json', 'pi/theme/theme-schema.json']) {
+    for (const file of ['codex/codex-package.json', 'pi/photon_rs_bg.wasm', 'pi/theme/dark.json', 'pi/theme/light.json', 'pi/theme/theme-schema.json']) {
       const target = path.join(root, file);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, '{}');
@@ -166,7 +166,7 @@ describe('安装包在全新数据目录、无 CDN 时的启动', () => {
     expect(mocks.download).not.toHaveBeenCalled();
   });
 
-  it.each(['codex/bin/codex-code-mode-host', 'pi/theme/light.json'])('目录缺少 %s 时不得标为就绪', async (missing) => {
+  it.each(['codex/bin/codex-code-mode-host', 'pi/theme/light.json', 'pi/photon_rs_bg.wasm'])('目录缺少 %s 时不得标为就绪', async (missing) => {
     const root = bundle();
     fs.unlinkSync(path.join(root, missing));
     const kind = missing.startsWith('pi/') ? 'pi' : 'codex';
