@@ -570,3 +570,32 @@ describe('readFile(读回一致性)', () => {
     ).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
+
+describe('openBlobFile', () => {
+  it('returns a verified file handle for range saves', async () => {
+    const blob = await blobStore.writeBlob({ buffer: PNG_BYTES, mimeType: 'image/png' });
+    const opened = await blobStore.openBlobFile(blob.url);
+    try {
+      expect(opened.mimeType).toBe('image/png');
+      expect(opened.totalSize).toBe(PNG_BYTES.length);
+      expect(await opened.file.readFile()).toEqual(PNG_BYTES);
+    } finally {
+      await opened.file.close();
+    }
+  });
+
+  symlinkIt('refuses a redirected blob when saving a remote attachment', async () => {
+    const bytes = Buffer.concat([PNG_BYTES, Buffer.from('preview')]);
+    const blob = await blobStore.writeBlob({ buffer: bytes, mimeType: 'image/png' });
+    const { absPath } = blobStore.resolveSafe(blob.url);
+    const target = absPath + '.saved';
+    await fsp.rename(absPath, target);
+    await fsp.symlink(target, absPath);
+    try {
+      await expect(blobStore.openBlobFile(blob.url)).rejects.toMatchObject({ code: 'ELOOP' });
+    } finally {
+      await fsp.unlink(absPath);
+      await fsp.rename(target, absPath);
+    }
+  });
+});
