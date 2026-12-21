@@ -2558,6 +2558,112 @@
           "tools.claudeStatus = checkClaudeStatusWorker(resources, scratch, run);"
         ]
       ]
+    },
+    {
+      "name": "按申请设备交付媒体、首图和视频范围读取",
+      "id": "048ad58a865feabba1af12543068e9ac825f21d4",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "const result = await withAgentNetMediaTarget(src, () => fetchLocalMediaToOss(args[0]));"
+        ],
+        [
+          "apps/desktop/src/main/device-link/mediaFetch.ts",
+          "const result = await fetchLocalMediaForOwner(arg, assertCurrent);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/mediaFetch.ts",
+          "const prepared = await readPreparedMedia(record, result, file, identity, absPath, sourceVersion);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/mediaReadCore.ts",
+          "const range = request.playbackRange === undefined ? undefined : parseFilePeerRange(request.playbackRange);"
+        ]
+      ]
+    },
+    {
+      "name": "BOT 解绑提交及实例回收",
+      "id": "cca1135e6babae961e9cb58f210ee31ee32ece69",
+      "entries": [
+        [
+          "apps/desktop/src/main/im/shared/botImConnectionRuntime.ts",
+          "return changeConnection(check => removeConnection({"
+        ],
+        [
+          "apps/desktop/src/main/im/shared/botImConnectionRuntime.ts",
+          "if (instances.get(live.record.id) === live) instances.delete(live.record.id);"
+        ],
+        [
+          "apps/desktop/src/main/im/shared/botImConnectionCore.ts",
+          "await deps.removeRecord(id);"
+        ]
+      ]
+    },
+    {
+      "name": "收件箱通过 MCP 查询本机和同账号可见任务",
+      "id": "857139870a449a0c728a908243292fb5c6020fb9",
+      "entries": [
+        [
+          "packages/lizi-mcps/src/xdt-helper/_history_devices.ts",
+          "if (tool === \"list_tasks\") {"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "taskInbox: {"
+        ],
+        [
+          "apps/desktop/src/main/localDb/ipc/historyQuery.ts",
+          "...createTaskInboxHistory({ remoteVisibleOnly: true }),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/taskInboxHistory.ts",
+          "const result = await readTaskInboxViewFromDb(db, { ...args, remoteVisibleOnly: source.remoteVisibleOnly }, {"
+        ]
+      ]
+    },
+    {
+      "name": "macOS 主副窗口材质和触控侧栏",
+      "id": "c7924f5435aa71423ecce7c9d8b0766a8fd93616",
+      "entries": [
+        [
+          "apps/desktop/src/main/macosDesktopBlur.ts",
+          "if (getNative()?.apply(win.getNativeWindowHandle(), radius ?? 0)) {"
+        ],
+        [
+          "apps/desktop/src/main/macosDesktopBlur.ts",
+          "if (getNative()?.setSidebar(win.getNativeWindowHandle(), width, dark)) {"
+        ],
+        [
+          "apps/desktop/forge.config.ts",
+          "path.join(__dirname, 'resources/tools/desktop-blur/olume-desktop-blur.node'), arch,"
+        ],
+        [
+          "scripts/verify-packaged-mac-tools.mjs",
+          "tools.desktopBlur = checkMacAddon(resources, files, run, 'desktop-blur', ['apply', 'setSidebar']);"
+        ]
+      ]
+    },
+    {
+      "name": "本机订阅命名、排序和空组清理",
+      "id": "2104e4a9684c67b025fbc4e0ccae41ddba545b6f",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/settings/SubscriptionAccountsSection.tsx",
+          "...command, dataOwnerId: owner.dataOwnerId, ownerGeneration: owner.generation,"
+        ],
+        [
+          "apps/desktop/src/main/subscription-accounts/ipc.ts",
+          "if (context) throwIpcError('PERMISSION_DENIED', 'Account settings require the local owner');"
+        ],
+        [
+          "apps/desktop/src/main/subscription-accounts/ipc.ts",
+          "const pool = await saveSubscriptionSettings(command, assertAccess);"
+        ],
+        [
+          "apps/desktop/src/main/subscription-accounts/settingsWrites.ts",
+          "return withDesktopSubscriptionWriter(async () => {"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -2628,7 +2734,7 @@
         "packages/wechat-ilink"
       ],
       "state": "open",
-      "note": "企微、钉钉的释放与切换已用本地 SDK 回环验证，企微文件限制和 Discord 整包上限已对齐。仍需真实 IM 收发、宿主启停、BOT 托管任务和跨机接收。"
+      "note": "企微、钉钉已进行本地 SDK 回环。BOT 解绑持久化、重登和实例清理已接入。仍需真实 IM 收发、跨进程接管、群准入、重试冷却、钉钉富卡与跨机接收。"
     },
     {
       "scope": [
@@ -2659,7 +2765,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "私有中继、原生传输、任务复制接收及取消已做本地联验，保留旧链接审批并支持显式协商直加。直加界面与服务、系统保存及真实跨设备切网待验。"
+      "note": "私有中继、原生传输、任务复制、媒体首包和视频分段已用本地测试验证。共享与旧链接保留审批，直加界面与服务、大文件任务式导出、视频转码、系统保存和真实跨设备切网待验。"
     },
     {
       "scope": [
@@ -2669,7 +2775,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已接本机订阅状态线程与身份隔离、实时连接校验、额度读取、冷却和组内并发。账户分组及顺序回退仍有仅在测试调用的方法。订阅写入与调度、额度预留、跨机组和真实模型调用待验。"
+      "note": "已接本机订阅读取、身份隔离、账号命名、排序和空组清理，恢复历史连接独立归属。完整订阅调度、登录凭据管理、混合组、跨机组和真实模型调用待验。"
     },
     {
       "scope": [
@@ -2678,7 +2784,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、收件箱及部分健康提醒。已接 MCP 连接回收与重连用量分段，托管技能用本机 CLI 验证。MCP 收件箱、完整计量归并、跨机插件引擎、调度移交、PR、Webhook 与实网回执待验。"
+      "note": "已接跨机任务、回执、远端活动、托管技能、MCP 回收与只读任务收件箱。收件箱操作与完整来源、计量归并、跨机插件引擎、调度移交、PR、Webhook 与实网回执待验。"
     },
     {
       "scope": [
@@ -2692,7 +2798,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "macOS 打包后核对签名资源、四个 CLI、原生网络、登录项、触控板及归档中的订阅状态线程。Windows ARM64 平台工具路径已对齐，更新器和整包未验。正式构建、跨架构、签名、公证和验票另验。"
+      "note": "核对 macOS 签名资源、四个 CLI、原生网络、登录项、触控板、桌面模糊和订阅状态线程。桌面双窗、物理触控、Windows ARM64 整包、更新器、正式签名、公证与验票待验。"
     },
     {
       "scope": [
