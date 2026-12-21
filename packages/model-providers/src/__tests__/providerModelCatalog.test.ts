@@ -2,12 +2,46 @@ import { describe, expect, it } from "vitest";
 import {
   providerCatalogForPi,
   providerModelRecord,
+  providerModelsForRoute,
 } from "../providerModelCatalog.js";
 import { buildUserProvider } from "../user-provider.js";
 import { BUNDLED_CATALOG } from '../builtin.js';
 import { modelProtocolComparison } from '../modelProtocol.js';
 
 describe("standard provider catalog", () => {
+  it('hides retired MiMo China API candidates while preserving exact metadata lookup', () => {
+    const upstream = 'https://api.xiaomimimo.com/v1';
+    const candidates = providerModelsForRoute(upstream, 'openai-chat');
+    expect(candidates.map(row => row.id)).not.toContain('mimo-v2.5');
+    expect(candidates.map(row => row.id)).not.toContain('mimo-v2.5-pro');
+    expect(providerModelRecord('mimo-v2.5', upstream, 'openai-chat')).toMatchObject({
+      contextWindow: 1_048_576,
+      execution: { pi: { compat: { requiresReasoningContentOnAssistantMessages: true } } },
+    });
+  });
+
+  it('hides the retired NVIDIA NIM model from route candidates but preserves its exact metadata', () => {
+    const upstream = 'https://integrate.api.nvidia.com/v1';
+    const modelId = 'deepseek-ai/deepseek-v4.1-flash';
+    const candidates = providerModelsForRoute(upstream);
+    expect(candidates.map(row => row.id)).not.toContain(modelId);
+    expect(candidates.map(row => row.id)).toContain('nvidia/nemotron-3.5-lightning-30b-a3b');
+    expect(providerModelRecord(modelId, upstream)).toMatchObject({
+      id: modelId,
+      name: 'DeepSeek V4.1 Flash',
+      upstream,
+      contextWindow: 1_000_000,
+      maxOutput: 384_000,
+      modalities: { input: ['text', 'image'], output: ['text'] },
+      supportsImageInput: true,
+      reasoning: true,
+      efforts: ['high', 'max'],
+      execution: { pi: { api: 'openai-completions', headers: { 'NVCF-POLL-SECONDS': '3600' } } },
+    });
+    expect(providerModelsForRoute('https://opencode.ai/zen/go/v1').map(row => row.id))
+      .toContain('deepseek-v4.1-flash');
+  });
+
   it('carries canonical model declarations into imported connection details', () => {
     const provider = buildUserProvider({ id: 'my-router', name: 'Router', runtimes: {
       pi: { baseUrl: 'https://openrouter.ai/api/v1', wireProtocol: 'openai-chat',

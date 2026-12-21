@@ -98,10 +98,10 @@ it('selects a direct Messages endpoint for a Messages model and carries its cont
   expect(provider.models.pi![0].defaultEnabled).toBe(true);
 });
 
-// 取自 OLUME 在引入索引前的随包预设，包含自有渠道适配。
-it('preserves the serialized bundled presets from the linear lookup implementation', () => {
+// 按 OLUME 随包目录复核，仅移除上游停用的 MiMo 和 NVIDIA 候选。
+it('preserves the serialized bundled presets after excluding retired candidates', () => {
   expect(createHash('sha256').update(JSON.stringify(BUNDLED_CATALOG.presets)).digest('hex'))
-    .toBe('620d697d734826dd07a71ae522cb65e39c0d1e5e1b5100b562d45691869c1214');
+    .toBe('1f42ab75c88ca9cceaf12578835a72ae02b6d52c646e23cae3c11ee92d7f5f1b');
 });
 
 const baseUrl = 'https://example.org/v1';
