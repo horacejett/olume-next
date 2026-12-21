@@ -11,6 +11,9 @@ import {
   readMessageSourceDevice,
   readMessageSourceGroup,
   readMessageSourcePlugin,
+  readPeerSource,
+  isPeerSourcePluginId,
+  peerSourcePlugin,
   sanitizeSourceName,
   shouldShowSourceDevice,
 } from '../messageSource';
@@ -194,6 +197,24 @@ describe('describeMessageSourceSender', () => {
 });
 
 describe('buildMessageSourceNote', () => {
+  it('tells an OLUME inbox message apart from the local user and says where the answer goes', () => {
+    const actor = '00000000-0000-4000-8000-000000000002';
+    const inbound = buildMessageSourceNote(messageSourceSenderFromMeta({ sourcePlugin: peerSourcePlugin(actor, 'Lin') }));
+    expect(inbound).toContain('发言人不是本机用户');
+    expect(inbound).toContain('这一轮最后的回答会原样发回给对方的 BOT');
+    expect(inbound).toContain('答不了就如实告诉对方');
+    expect(inbound).toContain('整条回答只写 NO_REPLY');
+
+    const reply = buildMessageSourceNote(messageSourceSenderFromMeta({ sourcePlugin: peerSourcePlugin(actor, 'Lin', true) }));
+    expect(reply).toContain('是对本任务之前发出的消息的回复');
+    expect(reply).toContain('不会发给对方');
+    expect(reply).not.toContain('NO_REPLY');
+
+    expect(readPeerSource(peerSourcePlugin(actor, 'Lin', true).pluginId)).toEqual({ actorId: actor, reply: true });
+    expect(readPeerSource('olume-peer:')).toBeUndefined();
+    expect(isPeerSourcePluginId('feishu')).toBe(false);
+  });
+
   it('names the sending task with its id', () => {
     expect(buildMessageSourceNote({ kind: 'session', sessionId: 's-1', title: '发布检查' })).toBe(
       '[消息来源] 本条由任务「发布检查」(session_id: s-1) 发送，不是用户本人输入。',

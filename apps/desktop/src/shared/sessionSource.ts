@@ -7,6 +7,8 @@ export const SESSION_SOURCES = [
   'telegram',
   'x',
   'discord',
+  'feishu-hook',
+  'discord-hook',
   'wechat',
   'dingtalk',
   'wecom',
@@ -81,6 +83,8 @@ export const DESKTOP_VISIBLE_SESSION_SOURCES: SessionSource[] = [
   'telegram',
   'x',
   'discord',
+  'feishu-hook',
+  'discord-hook',
   'wechat',
   'dingtalk',
   'wecom',
@@ -107,6 +111,8 @@ export function normalizeSessionSource(source: unknown): SessionSource {
     source === 'telegram' ||
     source === 'x' ||
     source === 'discord' ||
+    source === 'feishu-hook' ||
+    source === 'discord-hook' ||
     source === 'wechat' ||
     source === 'dingtalk' ||
     source === 'wecom' ||

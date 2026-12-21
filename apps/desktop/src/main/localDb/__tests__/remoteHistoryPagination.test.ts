@@ -2,6 +2,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { XdtHelperToolRegistry, registerSearchChatHistoryTool, historyPayload } from '@cindy/mcps';
 import { listSessionsForHistory } from '../chatHistoryReader';
 import { searchChatHistoryHybrid } from '../chatHistorySearch';
 import { readRemoteBotSessionAccessBatch } from '../ipc/botRemoteSessionAccess';
@@ -160,6 +161,59 @@ describe.each(modes)('%s remote history visibility', (mode) => {
     await assertRemoteBotInvocationAllowed([request], channel);
     return projectRemoteSessionResult(channel, result);
   };
+
+  it.each([0, 2])('continues tool search at the consumed candidate (radius=%s)', async (radius) => {
+    setChatEmbeddingEnabled(false);
+    const text = 'budgetneedle ' + '文'.repeat(18000);
+    const ids = ['budget-z', 'budget-a', 'budget-m'];
+    for (const id of ids) {
+      db.prepare("INSERT INTO messages (id, session_id, role, content, created_at) VALUES (?, 'ordinary', 'user', ?, 1000)")
+        .run(id, JSON.stringify(text));
+      db.prepare('INSERT INTO messages_fts VALUES (?, ?)').run(id, 'budgetneedle');
+    }
+    const found: string[] = [];
+    const registry = new XdtHelperToolRegistry();
+    const searchCompanionRooms = vi.fn(async () => null);
+    registerSearchChatHistoryTool(registry, { getSessionContext: () => ({
+      sessionId: 'ordinary', agentKind: 'pi', workingDir: '/work',
+    }), history: {
+      listWorkdirs: vi.fn(), listSessions: vi.fn(), getMessages: vi.fn(),
+      searchChatHistory: async args => ({ ok: true, result: await searchChatHistoryHybrid(args) }),
+      searchCompanionRooms,
+    } });
+    let cursor: string | undefined;
+    for (let i = 0; i < 3; i++) {
+      const page = historyPayload(await registry.call('search_chat_history', {
+        query: 'budgetneedle', limit: 10, context_radius: radius, ...(cursor ? { cursor } : {}),
+      })) as { hits: Array<{ messageId: string; context: Array<{ isHit: boolean; content: string }> }>; hasMore: boolean; nextCursor: string | null };
+      expect(page.hits).toHaveLength(1);
+      expect(page.hits[0]!.context.find(row => row.isHit)?.content).toBe(text);
+      found.push(page.hits[0]!.messageId);
+      expect(page.hasMore).toBe(i < 2);
+      if (page.nextCursor !== null) { expect(page.nextCursor).not.toBe(cursor); cursor = page.nextCursor; }
+    }
+    expect(found.sort()).toEqual(ids.sort());
+    expect(searchCompanionRooms).toHaveBeenCalledTimes(1);
+    expect(searchCompanionRooms).toHaveBeenCalledWith(expect.objectContaining({
+      localCandidateIds: expect.arrayContaining(ids),
+    }));
+    const internal = await searchChatHistoryHybrid({ ...searchArgs, query: 'budgetneedle', limit: 10, contextRadius: radius });
+    expect(internal.hits.map(hit => hit.messageId).sort()).toEqual(ids.sort());
+    expect(internal.hasMore).toBe(false);
+  });
+
+  it.each([{ teammateId: 'visible' }, { source: 'telegram' }])(
+    'filters local vector candidates before limiting: %j', async (filter) => {
+      db.prepare("UPDATE sessions SET source='telegram' WHERE id='visible'").run();
+      const result = await searchChatHistoryHybrid({
+        ...searchArgs, remoteVisibleOnly: false, query: 'semantic-only', ...filter,
+      });
+      expect(result.vectorUsed).toBe(true);
+      expect(result.hits.map(hit => hit.sessionId)).toEqual(['visible']);
+      expect(result.hits[0]).toMatchObject({ vectorRank: 1, context: [{ content: 'needle' }] });
+      expect(result.hits[0].ftsRank).toBeNull();
+    },
+  );
 
   it('paginates the visible list without hidden rows consuming slots or cursors', async () => {
     const first = await listSessionsForHistory(listArgs);

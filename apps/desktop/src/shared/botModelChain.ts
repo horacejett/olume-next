@@ -48,13 +48,17 @@ export function normalizeBotModelChain(
     const single = normalizeBotModelRoute(legacy);
     if (single) candidates.push(single);
   }
+  return uniqueBotModelRoutes(candidates).slice(0, BOT_MODEL_CHAIN_MAX);
+}
+
+function uniqueBotModelRoutes(routes: readonly BotModelRoute[]): BotModelRoute[] {
   const seen = new Set<string>();
-  return candidates.filter((item) => {
-    const key = `${item.harness}\u0000${item.providerId ?? ''}\u0000${item.model}${modelRouteLocationKey(item.agentDeviceId)}`;
+  return routes.filter((item) => {
+    const key = `${item.harness}\u0000${item.providerId ?? ''}\u0000${item.model}${modelRouteLocationKey(item.agentDeviceId)}\u0000${item.modelGroup ?? ''}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
-  }).slice(0, BOT_MODEL_CHAIN_MAX);
+  });
 }
 
 export function primaryBotModelRoute(
@@ -93,19 +97,37 @@ export function botModelRouteIndex(
     .map((route, index) => ({ route, index }))
     .filter(({ route }) => route.harness === current.harness && route.model === current.model
       && (route.agentDeviceId ?? null) === (current.agentDeviceId ?? null));
-  return legacyMatches.length === 1 ? legacyMatches[0]!.index : -1;
+  if (legacyMatches.length !== 1) return -1;
+  const match = legacyMatches[0]!;
+  // 模型组会在重试前剔除断开的来源。另一个明确指定的同名来源仍可重试，
+  // 只有旧的普通链或尚未确定来源的会话继续按模型名定位。
+  return current.providerId && match.route.modelGroup ? -1 : match.index;
 }
 
-/** Select the next explicit route; never invent one from the global catalog. */
+const range = (from: number, to: number): number[] =>
+  Array.from({ length: Math.max(0, to - from) }, (_, at) => from + at);
+
+function fallbackOrder(chain: readonly BotModelRoute[], currentIndex: number): number[] {
+  const group = currentIndex >= 0 ? chain[currentIndex]!.modelGroup : undefined;
+  if (!group) return range(currentIndex + 1, chain.length);
+  let start = currentIndex;
+  while (start > 0 && chain[start - 1]!.modelGroup === group) start -= 1;
+  let end = currentIndex + 1;
+  while (end < chain.length && chain[end]!.modelGroup === group) end += 1;
+  return [...range(currentIndex + 1, end), ...range(start, currentIndex), ...range(end, chain.length)];
+}
+
 export function nextBotModelRoute(
   value: unknown,
   current: Pick<BotModelRoute, 'harness' | 'model' | 'providerId' | 'agentDeviceId'>,
   visitedRoutes: readonly string[] = [],
   isUsable: (route: BotModelRoute) => boolean = () => true,
 ): BotModelRoute | null {
-  const chain = normalizeBotModelChain(value);
+  const chain = uniqueBotModelRoutes(Array.isArray(value)
+    ? value.map(normalizeBotModelRoute).filter((item): item is BotModelRoute => item !== null)
+    : []);
   const currentIndex = botModelRouteIndex(chain, current);
-  for (let index = currentIndex + 1; index < chain.length; index += 1) {
+  for (const index of fallbackOrder(chain, currentIndex)) {
     const route = chain[index]!;
     if (!isUsable(route)) continue;
     const runtimeKey = botModelRouteRuntimeKey(route);
@@ -113,4 +135,29 @@ export function nextBotModelRoute(
     return route;
   }
   return null;
+}
+
+export function selectBotFallbackRoute(
+  chain: readonly BotModelRoute[],
+  current: Pick<BotModelRoute, 'harness' | 'model' | 'providerId' | 'agentDeviceId'>,
+  visited: readonly string[],
+  remoteHostId: string | null | undefined,
+  readMergedAccount?: (providerId: string) => string | undefined,
+  eligibleForSchedule?: (candidate: BotModelRoute) => boolean,
+  unavailableDeviceId?: string,
+  readOnlyLocal?: boolean,
+) {
+  const currentIndex = botModelRouteIndex(chain, current);
+  if (eligibleForSchedule && currentIndex < 0) return { route: null, routeLocked: undefined };
+  const usable = (candidate: BotModelRoute) => {
+    if (unavailableDeviceId && candidate.agentDeviceId === unavailableDeviceId) return false;
+    if (eligibleForSchedule && !eligibleForSchedule(candidate)) return false;
+    if (readOnlyLocal && candidate.agentDeviceId) return false;
+    if (remoteHostId) return candidate.harness === current.harness;
+    return !!candidate.agentDeviceId || !candidate.providerId
+      || !readMergedAccount?.(candidate.providerId);
+  };
+  const route = nextBotModelRoute(chain, current, visited, usable);
+  const routeLocked = !route && !chain.some((candidate, index) => index !== currentIndex && usable(candidate));
+  return { route, routeLocked };
 }

@@ -3331,7 +3331,7 @@ export async function setSessionProviderIdInDb(
 /** Persist the provider-facing source for a newly-created shared IM session. */
 export async function setSessionSourceInDb(
   sessionId: string,
-  source: 'telegram' | 'x',
+  source: 'telegram' | 'x' | 'feishu-hook' | 'discord-hook',
 ): Promise<void> {
   try {
     const db = getDbClient().drizzle;

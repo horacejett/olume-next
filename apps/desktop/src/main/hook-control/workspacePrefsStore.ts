@@ -25,7 +25,7 @@ import { clearWorkspaceProviderSourcesForRemoteModelChanges } from './workspaceP
 
 const log = createLogger('hook-control');
 
-export type HookPrefsChannel = 'slack' | 'telegram' | 'x';
+export type HookPrefsChannel = 'slack' | 'telegram' | 'x' | 'feishu' | 'discord';
 
 export interface WorkspacePrefsEntry {
   channel: HookPrefsChannel;
@@ -62,7 +62,7 @@ function filePath(): string {
 }
 
 function isChannel(value: unknown): value is HookPrefsChannel {
-  return value === 'slack' || value === 'telegram' || value === 'x';
+  return value === 'slack' || value === 'telegram' || value === 'x' || value === 'feishu' || value === 'discord';
 }
 
 function isNullablePrefField(value: unknown): value is string | null {
@@ -115,7 +115,7 @@ function readStore(fp: string): StoreFile {
     const r = raw as Record<string, unknown>;
     const migrated: StoreFile['migrated'] = {};
     if (r.migrated && typeof r.migrated === 'object') {
-      for (const channel of ['slack', 'telegram', 'x'] as const) {
+      for (const channel of ['slack', 'telegram', 'x', 'feishu', 'discord'] as const) {
         if ((r.migrated as Record<string, unknown>)[channel] === true) {
           migrated[channel] = true;
         }

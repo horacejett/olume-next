@@ -135,8 +135,9 @@ export function stampMobileClientOrigin<T extends { fromMobileClient?: boolean }
   fromMobileClient: boolean,
 ): T {
   if (fromMobileClient) return { ...item, fromMobileClient: true };
-  const { fromMobileClient: _ignored, ...rest } = item;
-  return rest as T;
+  const rest = { ...item };
+  delete rest.fromMobileClient;
+  return rest;
 }
 
 /**
@@ -181,7 +182,7 @@ export function attachMainOwnedInputBoundary(
 }
 
 const MAIN_ONLY_PERSIST_FIELDS = [
-  'botTaskCoordination', 'sharedTaskAuthor', 'origin', 'sourceDevice', 'sourcePlugin', 'sourceGroup',
+  'botTaskCoordination', 'peerInbox', 'sharedTaskAuthor', 'origin', 'sourceDevice', 'sourcePlugin', 'sourceGroup',
 ] as const;
 const MAIN_ONLY_SEND_FIELDS = [
   'fromMobileClient',
@@ -193,6 +194,7 @@ const MAIN_ONLY_SEND_FIELDS = [
   'inputAbortSignal',
   'signal',
   'turnPermissionPolicy',
+  'peerInbox',
   'toolsDisabled',
   'origin',
   'sourceDevice',

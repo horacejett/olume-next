@@ -20,6 +20,7 @@ import {
   type BotHarness,
   type BotModelRoute,
 } from '../../../shared/botModelChain';
+import { BotModelGroupPicker } from './BotModelGroupPicker';
 import { useBotTranslation } from './botPronounContext';
 
 function vendorFor(harness: BotHarness): 'cc' | 'codex' | 'pi' {
@@ -130,7 +131,7 @@ export function BotModelChainEditor({
         excludeSubscriptionDirect={remote && !deviceId}
         excludeChatBridgedCodex={remote && !deviceId}
         fastMode={route.fastMode}
-        onModelChange={(model) => replace(index, { model })}
+        onModelChange={(model) => replace(index, { model, modelGroup: undefined })}
         onEffortChange={(effort) => replace(index, { effort })}
         onFastModeChange={(fastMode) => replace(index, { fastMode })}
         onNavigateToProviders={remote || deviceId ? undefined : onNavigateToProviders}
@@ -144,6 +145,7 @@ export function BotModelChainEditor({
             ...(route.agentDeviceId || selection.agentDevice ? { agentDeviceId: selection.agentDevice?.deviceId ?? null } : {}),
             providerId: selection.providerId,
             model: selection.modelId,
+            modelGroup: undefined,
             effort: selection.effort ?? '',
             fastMode: selection.fast,
           });
@@ -231,6 +233,11 @@ export function BotModelChainEditor({
   const primaryRoute =
     routes[0] ?? { harness: 'pi' as const, model: '', providerId: null, effort: '', fastMode: false };
 
+  const groupPicker = allowFallbacks && !remote && !deviceId && !primaryRoute.agentDeviceId && typeof window !== 'undefined' && window.electronAPI?.modelGroups ? (
+    <BotModelGroupPicker routes={routes} disabled={disabled || !!pendingRoute} vendors={visibleVendors}
+      onChange={patch => replace(0, patch)} />
+  ) : null;
+
   if (layout === 'settings' && settingsRows) {
     const listItems = [...fallbackRows, ...(pendingRow ? [pendingRow] : [])];
     return (
@@ -255,6 +262,7 @@ export function BotModelChainEditor({
             {picker(primaryRoute, 0, 'min-w-0')}
           </div>
         </div>
+        {groupPicker && <div className="min-w-0 px-4 pb-2">{groupPicker}</div>}
         {allowFallbacks ? (
           <>
             <div className={SETTINGS_ROW_DIVIDER_CLASS} />
@@ -299,6 +307,7 @@ export function BotModelChainEditor({
         ) : null}
         {picker(primaryRoute, 0)}
       </div>
+      {groupPicker}
       {allowFallbacks && <details
         className="mt-1 text-12 text-[var(--text-tertiary)]"
         onToggle={(event) => setExpanded(event.currentTarget.open)}

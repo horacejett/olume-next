@@ -2594,6 +2594,15 @@ interface ElectronAPI {
     cb: (snapshot: NewMakerWorktreeBranchPreferenceSnapshot) => void,
   ) => () => void;
 
+  getPeerInboxSnapshot: () => Promise<import('../shared/peerInbox').PeerInboxSnapshot>;
+  getPeerInboxThread: (
+    threadId: string,
+  ) => Promise<import('../shared/peerInbox').PeerInboxActionResult<import('../shared/peerInbox').PeerInboxThread>>;
+  runPeerInboxAction: (
+    action: import('../shared/peerInbox').PeerInboxAction,
+  ) => Promise<import('../shared/peerInbox').PeerInboxActionResult>;
+  onPeerInboxChanged: (cb: () => void) => () => void;
+
   /** Orca tool 显式修改 Worker 默认权限后，回写 renderer localStorage。 */
   onWorkerCreationPrefsApply: (
     cb: (payload: { workerPermissionMode: 'auto' | 'bypassPermissions' }) => void,
@@ -4096,6 +4105,11 @@ interface ElectronAPI {
     onOpenManage(cb: (event: { providerId: string }) => void): () => void;
     /** 有人请求把这里分享的供应商经他的供应商组转给别人用(转分享)。 */
     onReshareRequested(cb: () => void): () => void;
+  };
+  modelGroups: {
+    get: (options?: import('../shared/modelGroups').ModelGroupGetOptions) => Promise<import('../shared/modelGroups').ModelGroupsConfig>;
+    set: (config: import('../shared/modelGroups').ModelGroupsSettingsUpdate) => Promise<import('../shared/modelGroups').ModelGroupsConfig>;
+    resolve: (request: import('../shared/modelGroups').ModelGroupResolveRequest) => Promise<import('../shared/modelGroups').ModelGroupResolveResult>;
   };
   providerGroup: {
     command<C extends import('../shared/providerGroup').ProviderGroupCommand>(

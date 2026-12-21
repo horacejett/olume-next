@@ -1,3 +1,4 @@
+import { DEEP_LINK_URL_PREFIX } from '../../../shared/deepLinkSchemes.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -33,8 +34,8 @@ describe('session_search Bot ownership boundary', () => {
     const hits = await searchSessionsFn('release');
 
     expect(hits.map((hit) => hit.sessionUrl)).toEqual([
-      'cindy://session/task%20%2F%3F%23%E4%B8%AD%E6%96%87?device=host-device',
-      'cindy://session/task-2?device=host-device',
+      `${DEEP_LINK_URL_PREFIX}session/task%20%2F%3F%23%E4%B8%AD%E6%96%87?device=host-device`,
+      `${DEEP_LINK_URL_PREFIX}session/task-2?device=host-device`,
     ]);
   });
 

@@ -18,6 +18,8 @@ const VALID_MANIFEST = {
   ossApiBaseUrl: 'https://oss.example.com',
   heartbeatUrl: 'https://heartbeat.example.com',
   telegramHookWsUrl: 'wss://telegram-hook.example.com',
+  feishuHookWsUrl: 'wss://feishu-hook.example.com',
+  discordHookWsUrl: 'wss://discord-hook.example.com',
   xHookWsUrl: 'wss://x-hook.example.com',
   slackHookWsUrl: 'wss://slack-hook.example.com',
   websiteUrl: 'https://www.example.com',

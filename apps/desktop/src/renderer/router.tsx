@@ -142,6 +142,13 @@ export const router = createHashRouter([
                     ],
                   },
                   {
+                    path: 'messages',
+                    lazy: () =>
+                      import('@/features/peer-inbox/PeerInboxFeatureLayout').then(({ PeerInboxFeatureLayout }) => ({
+                        Component: PeerInboxFeatureLayout,
+                      })),
+                  },
+                  {
                     // Issue Tracker — 已迁移至 GitHub，此处仅保留引导页
                     path: 'issues',
                     element: <IssueTrackerFeatureLayout />,

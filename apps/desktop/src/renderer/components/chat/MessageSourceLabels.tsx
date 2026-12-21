@@ -9,7 +9,7 @@
  * 整行属于来源标注，分享图不带（SHARE_SOURCE_ATTR）。
  */
 
-import { Monitor, Puzzle, Smartphone, Users } from 'lucide-react';
+import { Bell, Monitor, Puzzle, Smartphone, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -32,6 +32,7 @@ import {
   type MessageSourceDevice,
   type MessageSourcePlugin,
   type MessageSourceGroup,
+  isPeerSourcePluginId,
 } from '@cindy/maker-shared/message-source';
 
 import { AutomationOriginBadge, MessageSourceLabelShell } from './AutomationOriginBadge';
@@ -132,14 +133,17 @@ export function MessageSourcePluginBadge({
   const navigationMode = useSessionNavigationMode();
   const remote = Boolean(getStickySessionDeviceId(hostSessionId));
   const isApp = plugin.pluginId.startsWith('mcp-app:');
+  const isPeer = isPeerSourcePluginId(plugin.pluginId);
   const isLocalApp = plugin.pluginId.startsWith('local-app:');
   const interactive = navigationMode !== 'sidebar-embedded' && !remote && !isApp && !isLocalApp;
   return (
     <MessageSourceLabelShell
       kind="plugin"
-      icon={<Puzzle size={11} strokeWidth={1.75} aria-hidden className="shrink-0" />}
+      icon={isPeer ? <Bell size={11} strokeWidth={1.75} aria-hidden className="shrink-0" /> : <Puzzle size={11} strokeWidth={1.75} aria-hidden className="shrink-0" />}
       label={
-        isLocalApp
+        isPeer
+          ? plugin.name ? t('peerInbox.messageSource', { name: plugin.name }) : t('peerInbox.messageSourceUnnamed')
+          : isLocalApp
           ? t('localAgent.messageSource', { name: plugin.name ?? plugin.pluginId.slice(10) })
           : isApp
           ? t('mcpApps.messageSource', { name: plugin.name ?? plugin.pluginId.slice(8) })
@@ -148,13 +152,13 @@ export function MessageSourcePluginBadge({
             : t('chat.userMessage.pluginSent')
       }
       tooltip={joinSourceTooltip([
-        interactive && t('chat.userMessage.pluginViewDetail'),
+        interactive && !isPeer && t('chat.userMessage.pluginViewDetail'),
         ...messageSourceIdEntries({ sourcePlugin: plugin }).map(({ kind, id }) =>
           t(`chat.userMessage.sourceIds.${kind}`, { id }),
         ),
       ])}
       onOpen={
-        interactive ? () => navigate(`/plugins?ghost=${encodeURIComponent(plugin.pluginId)}`) : null
+        interactive ? () => navigate(isPeer ? '/messages' : `/plugins?ghost=${encodeURIComponent(plugin.pluginId)}`) : null
       }
     />
   );

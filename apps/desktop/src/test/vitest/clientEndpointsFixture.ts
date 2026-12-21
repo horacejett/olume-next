@@ -32,6 +32,8 @@ export const TEST_CLIENT_ENDPOINTS: ClientEndpointMap = {
   ossApiBaseUrl: 'https://oss.test.invalid',
   heartbeatUrl: 'https://heartbeat.test.invalid',
   telegramHookWsUrl: 'wss://telegram-hook.test.invalid',
+  feishuHookWsUrl: 'wss://feishu-hook.test.invalid',
+  discordHookWsUrl: 'wss://discord-hook.test.invalid',
   xHookWsUrl: 'wss://x-hook.test.invalid',
   slackHookWsUrl: 'wss://slack-hook.test.invalid',
   websiteUrl: 'https://website.test.invalid',

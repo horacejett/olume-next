@@ -1,3 +1,4 @@
+import { carryCompanionCloudSync, readCompanionCloudSync } from '../../../../shared/companionCloudSync.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -7,7 +8,35 @@ import {
   normalizeBotProfileModelChain,
 } from '../botProfileVersioning';
 
+describe('the cloud sync switch in the profile', () => {
+  it('stays as saved on every ordinary save, even a stale full form', () => {
+    const next: Record<string, unknown> = { memory: true, cloudSync: true };
+    carryCompanionCloudSync(next, { cloudSync: false, cloudSyncSince: 5 });
+    expect(next).toEqual({ memory: true, cloudSync: false, cloudSyncSince: 5 });
+    const fresh: Record<string, unknown> = { cloudSync: false };
+    carryCompanionCloudSync(fresh, {});
+    expect(fresh).toEqual({});
+  });
+
+  it('changes only through the switch, which records when sync came back', () => {
+    const off: Record<string, unknown> = {};
+    carryCompanionCloudSync(off, { cloudSyncSince: 5 }, { enabled: false, at: 9 });
+    expect(readCompanionCloudSync(off)).toEqual({ off: true, since: 5 });
+    const on: Record<string, unknown> = {};
+    carryCompanionCloudSync(on, { cloudSync: false, cloudSyncSince: 5 }, { enabled: true, at: 9 });
+    expect(readCompanionCloudSync(on)).toEqual({ off: false, since: 9 });
+  });
+});
+
 describe('Bot Profile versioning', () => {
+  it('旧窗口更新工具列表时沿用主进程保存的同步选择', () => {
+    const saved = mergeBotProfileCapabilities({
+      previous: { cloudSync: false, cloudSyncSince: 5 }, capabilities: { cloudSync: true, cloudSyncSince: 1 },
+      skills: ['summary'], hasSkills: true,
+    });
+    expect(saved).toMatchObject({ cloudSync: false, cloudSyncSince: 5, skills: ['summary'] });
+  });
+
   it('removes retired built-in references while preserving other choices and stale-form edits', () => {
     const previous = { toolCapabilityVersion: 1, toolsetMode: 'allowlist',
       toolsets: ['ios-simulator', 'docs'], tools: ['ios-simulator', 'browser'],

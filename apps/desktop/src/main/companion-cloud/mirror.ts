@@ -178,6 +178,7 @@ export function createCompanionMirror(deps: {
   /** Newest first, same filters as rowsAfter. */
   latestRows: (sessionId: string, limit: number, options?: { excludeClientIdPrefix?: string }) => Promise<CompanionMirrorRow[]>;
   /** Uploads the owner's attachments so other devices can open them; absent keeps name placeholders. */
+  syncSince?: (botId: string) => number | undefined;
   uploadMedia?: CompanionMediaUpload;
   log?: CompanionLog;
 }) {
@@ -207,8 +208,9 @@ export function createCompanionMirror(deps: {
     const parts: Array<{ message: ImportMessage; row: number; last: boolean; bytes: number }> = [];
     const mirror = deps.state.bot(botId)?.mirror;
     const localOnly = new Set(mirror?.sessionId === sessionId ? mirror.localOnly : undefined);
+    const since = deps.syncSince?.(botId);
     for (const [index, row] of rows.entries()) {
-      if (localOnly.has(row.clientId) || !mirrorMessageText(row)) continue;
+      if (localOnly.has(row.clientId) || (since !== undefined && row.createdAt < since) || !mirrorMessageText(row)) continue;
       const sourceId = `cindy:${sessionId}:${row.id}`;
       const authorId = row.role === 'user' ? deps.humanActorId() : actorId;
       // The files themselves when they can be uploaded; a file that cannot (too large, gone, an old

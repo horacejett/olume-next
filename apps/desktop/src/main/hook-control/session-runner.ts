@@ -153,17 +153,35 @@ import { collectOutboundAttachments, buildHookPromptNote, hasOutboundRefs } from
 import { getResolvedMainLocale } from '../i18n.js';
 import { buildUiLanguageErrorNote } from '../maker-ipc/uiLanguageErrorNote.js';
 
+const DISCORD_HOOK_SESSION_SOURCE = 'discord-hook';
+// OLUME 的 feishu 留给自建机器人，避免本机适配器误接管官方 Hook。
+const FEISHU_HOOK_SESSION_SOURCE = 'feishu-hook';
+
+function hookSessionSource(
+  sourceIm: string | undefined,
+): 'telegram' | 'x' | 'feishu-hook' | 'discord-hook' | null {
+  switch (sourceIm) {
+    case 'telegram':
+    case 'x':
+      return sourceIm;
+    case 'discord':
+      return DISCORD_HOOK_SESSION_SOURCE;
+    case 'feishu':
+      return FEISHU_HOOK_SESSION_SOURCE;
+    default:
+      return null;
+  }
+}
+
 type MainOwnedImChannel = Extract<TurnPermissionOrigin, { kind: 'im' }>['channel'];
 
 function mainOwnedChannelOrigin(value: string | undefined): TurnPermissionOrigin | null {
   switch (value) {
     case 'telegram':
-      // `source.im=telegram` identifies the official server-backed hook here,
-      // not the authenticated personal-bot adapter. Keep managed package
-      // mutations on the Desktop confirmation path.
-      return { kind: 'hook', source: value };
     case 'feishu':
     case 'discord':
+      // 官方 Hook 不能继承本机自建机器人的权限。
+      return { kind: 'hook', source: value };
     case 'slack':
     case 'wechat':
     case 'dingtalk':
@@ -196,7 +214,7 @@ function hookDefaultInputs(
   workspaceCtx: HookWorkspaceCtx | undefined,
 ) {
   const prefsChannel: HookPrefsChannel | null =
-    sourceIm === 'telegram' || sourceIm === 'x' || sourceIm === 'slack' ? sourceIm : null;
+    sourceIm === 'telegram' || sourceIm === 'x' || sourceIm === 'slack' || sourceIm === 'feishu' || sourceIm === 'discord' ? sourceIm : null;
   const workspaceAlias = workspaceCtx?.alias;
   const localPref =
     prefsChannel !== null && workspaceAlias
@@ -670,7 +688,7 @@ export function createMakerHookSessionRunner(deps: {
           )
         : null;
       const recordNewTaskDefaultRoute = async (sessionId: string): Promise<void> => {
-        if (!resolved || !['telegram', 'slack', 'x'].includes(req.source?.im ?? '')) return;
+        if (!resolved || !['telegram', 'slack', 'x', 'feishu', 'discord'].includes(req.source?.im ?? '')) return;
         assertAccount?.();
         await writeHookDefaultRouteRecord(sessionId, resolved.fingerprint).catch((err) => {
           log.warn(`hook default route record failed: ${String(err)}`);
@@ -814,12 +832,7 @@ export function createMakerHookSessionRunner(deps: {
         ...((req.isNew || req.companionBotId)
           ? {
               vendorOptions: {
-                source:
-                  req.source?.im === 'telegram'
-                    ? 'telegram'
-                    : req.source?.im === 'x'
-                      ? 'x'
-                      : 'slack-hook',
+                source: hookSessionSource(req.source?.im) ?? 'slack-hook',
               },
             }
           : {}),
@@ -875,9 +888,10 @@ export function createMakerHookSessionRunner(deps: {
             setSessionProvider(req.sessionId, admittedProviderId);
             await setSessionProviderIdInDb(req.sessionId, admittedProviderId);
           }
-          if (req.source?.im === 'telegram' || req.source?.im === 'x') {
+          const createOnlySessionSource = hookSessionSource(req.source?.im);
+          if (createOnlySessionSource !== null) {
             assertAccount?.();
-            await setSessionSourceInDb(req.sessionId, req.source.im);
+            await setSessionSourceInDb(req.sessionId, createOnlySessionSource);
           }
           assertAccount?.();
           await recordNewTaskDefaultRoute(req.sessionId);
@@ -1104,8 +1118,9 @@ export function createMakerHookSessionRunner(deps: {
         if (sessionProviderId && accountStillCurrent()) {
           await setSessionProviderIdInDb(session.id, sessionProviderId);
         }
-        if ((req.source?.im === 'telegram' || req.source?.im === 'x') && accountStillCurrent()) {
-          await setSessionSourceInDb(session.id, req.source.im);
+        const newSessionSource = hookSessionSource(req.source?.im);
+        if (newSessionSource !== null && accountStillCurrent()) {
+          await setSessionSourceInDb(session.id, newSessionSource);
         }
         if (accountStillCurrent()) await recordNewTaskDefaultRoute(session.id);
         if (accountStillCurrent()) broadcastSessionCreated(session.id);

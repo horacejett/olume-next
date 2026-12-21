@@ -83,6 +83,8 @@ export const CLIENT_ENDPOINT_KEYS = [
   // Telegram hook is deployed independently from Slack; empty means the
   // current environment has not rolled out Telegram yet.
   'telegramHookWsUrl',
+  'feishuHookWsUrl',
+  'discordHookWsUrl',
   // X (Twitter) hook, same deployment model as Telegram; empty (or a manifest
   // that omits the key entirely) means X has not rolled out yet — the Settings
   // card stays hidden, which is the intended gradual-rollout switch.
@@ -161,6 +163,8 @@ const FIELD_PROTOCOLS: Record<ClientEndpointKey, readonly string[]> = {
   ossApiBaseUrl: ['https:'],
   heartbeatUrl: ['https:'],
   telegramHookWsUrl: ['wss:'],
+  feishuHookWsUrl: ['wss:'],
+  discordHookWsUrl: ['wss:'],
   xHookWsUrl: ['wss:'],
   slackHookWsUrl: ['wss:'],
   websiteUrl: ['https:'],

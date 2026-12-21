@@ -14,6 +14,11 @@ import type { AgentRequestReceipt } from '../../shared/forwardedRequest.js';
 import { configureBotTodoDispatch, settleBotTodoForSession } from './botTodoAccess.js';
 import { createBotTodoDispatch } from './botTodoDispatch.js';
 import { assertBotTaskCoordination, classifySessionMessagePurpose, coordinationInput } from './botTaskCoordination.js';
+import { readDesktopPeerInbox } from '../peer-inbox/peerInbox.desktop.js';
+import { registerPeerInboxIpc } from '../peer-inbox/peerInboxIpc.js';
+import { connectDesktopPeerInbox, type DesktopPeerInboxServices } from '../peer-inbox/peerInboxServices.js';
+import { createPeerInboxQueue } from '../peer-inbox/peerInboxQueue.js';
+import { discardPeerInboxQueuedInput, peerInboxSilentStopContinuation, preparePeerInboxTurn } from '../peer-inbox/peerInboxTurn.js';
 import type { BotTaskCoordination, SessionMessagePurpose } from '../../shared/botTaskCoordination.js';
 import { openSession, setSessionOpeningModelAdmission } from '../localDb/sessionOpening.js';
 import { createPluginTaskReviewResolver } from './pluginTaskReviewContext.js';
@@ -553,14 +558,15 @@ import {
   sessions,
   schedules,
 } from '../localDb/schema.js';
-import { nextBotModelRoute, normalizeBotModelChain, type BotModelRoute } from '../../shared/botModelChain.js';
+import { registerModelGroupsIpc } from '../model-groups/ipc.js';
+import { selectBotFallbackRoute, normalizeBotModelChain, type BotModelRoute } from '../../shared/botModelChain.js';
 import { createBotModelRouteReconciler } from './botModelRouteReconciler.js';
 import {
   cindyAutoRouteToFollow,
   followMovedCindyAutoRoutes,
   stagedCindyAutoSwitch,
 } from './cindyAutoRouteFollow.js';
-import { readEffectiveBotModelChain, readEffectiveBotModelSelection } from '../maker-host/bot-model-chain-settings-store.js';
+import { readBotDispatchSelection } from '../maker-host/bot-model-chain-settings-store.js';
 import {
   isOrcaWorkerPermissionMode,
   type OrcaWorkerPermissionMode,
@@ -4735,6 +4741,7 @@ export function getTaskActionInputState(sessionId: string) {
       (id) => getMakerIfReady()?.getSession(id), sessionId, session?.instanceId,
     ),
     ownerInput: isActiveInputOwnerAuthored(sessionId),
+    guestInput: agentInputCoordinatorHolder?.isActiveGuestInput(sessionId) ?? false,
     automatic: !!input.input && !isActiveInputOwnerAuthored(sessionId),
     orcaSenderSessionId: input.input?.orcaSenderSessionId,
     boundary: `${session?.instanceId ?? ''}:${agentInputCoordinatorHolder?.getGeneration(sessionId) ?? -1}`,
@@ -5690,14 +5697,26 @@ async function handleSilentStopTurnEnd(
       // Mark it before send(), which may synchronously emit status events.
       productTurnWallClockTracker.preserveForContinuation(session.id);
       const clientId = randomUUID();
+      const peerTurn = peerInboxSilentStopContinuation(session, generation);
       const sendResult = await session.sendHostTurnContinuation(
         { type: 'user', content: SILENT_STOP_RESUME_PROMPT },
         {
           origin: turnOrigin,
-          onDispatching: () => advanceRuntimeRecoveryNotice(session),
+          onDispatching: () => {
+            peerTurn?.assertCurrent();
+            advanceRuntimeRecoveryNotice(session);
+          },
           // 预约(onTurnReserved)在 binding.sendOpts；语义与不变量见
           // silentStopContinuationBinding.ts 文件头。
           ...binding.sendOpts,
+          ...(peerTurn && {
+            turnPermissionPolicy: peerTurn.policy,
+            beforeProviderStart: peerTurn.beforeStart,
+            onTurnReserved: (reserved: number) => {
+              binding.sendOpts.onTurnReserved(reserved);
+              peerTurn.adopt(reserved);
+            },
+          }),
           onAccepted: async () => {
             await createDbMessage(session.id, {
               clientId,
@@ -6303,7 +6322,10 @@ async function confirmReviewExternalArtifacts(
   return confirmReviewArtifacts(event, items);
 }
 
+const PEER_SESSION_INPUT = Symbol('peer-session-input');
+
 export interface RegisterMakerIpcOptions {
+  peerInbox?: DesktopPeerInboxServices;
   /** Reuse the normal settings save notifications, including credential-generation invalidation. */
   builtinApiKeyDeps: BuiltinApiKeyBridgeDeps;
   onAnySessionTurnKeepaliveChange?: (isRunning: boolean) => void;
@@ -6315,6 +6337,7 @@ export interface RegisterMakerIpcOptions {
   onProviderModelAutoRefreshConfigured(): void;
 }
 
+let disposePeerInbox: (() => void) | null = null;
 let disposePiPackagesChangedBroadcast: (() => void) | null = null;
 
 /**
@@ -6372,6 +6395,7 @@ export function registerModelVisibilitySyncIpc(): void {
 }
 
 export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions): void {
+  registerModelGroupsIpc();
   setImportProbeConfirmation((sessionId, request, signal) => {
     // Canonical companion tasks exist before a harness is launched. Reuse the
     // same pending resolver and remote/UI routes without starting a model turn.
@@ -11667,6 +11691,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     });
 
   async function sendToSessionInternal(params: {
+    [PEER_SESSION_INPUT]?: AgentInputQueuedMessage['peerInbox'];
     taskActionDeliveryGuard?: TaskActionDeliveryGuard;
     botTaskCoordination?: BotTaskCoordination;
     targetSessionId?: string;
@@ -12131,6 +12156,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           onAcceptedCommit,
           origin: queuedOrigin,
           sourcePlugin,
+          peerInbox: params[PEER_SESSION_INPUT],
           autoReviewUserText: params.autoReviewUserText,
           botTaskCoordination: params.botTaskCoordination,
           authorizationGuard: params.authorizationGuard,
@@ -14467,6 +14493,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   }
 
   async function enqueueSendToSessionMessage(params: {
+    peerInbox?: AgentInputQueuedMessage['peerInbox'];
     taskActionDeliveryGuard?: TaskActionDeliveryGuard;
     botTaskCoordination?: BotTaskCoordination;
     targetSessionId: string;
@@ -14516,6 +14543,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   }
 
   async function buildSessionControlInputItem(params: {
+    peerInbox?: AgentInputQueuedMessage['peerInbox'];
     taskActionDeliveryGuard?: TaskActionDeliveryGuard;
     botTaskCoordination?: BotTaskCoordination;
     targetSessionId: string;
@@ -14597,6 +14625,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       ...(params.origin ? { origin: modelOnlyEnvelope && (params.origin.kind === 'session' || params.origin.kind === 'orca')
         ? { ...params.origin, displayText: params.persistedContent } : params.origin } : {}),
       ...(params.sourcePlugin ? { sourcePlugin: params.sourcePlugin } : {}),
+      ...(params.peerInbox && { peerInbox: params.peerInbox }),
     };
     bindTaskActionInput(params.targetSessionId, queued, params.taskActionDeliveryGuard);
     return queued;
@@ -16237,7 +16266,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           eq(sessions.status, 'active'),
         )).limit(1);
       if (!row) return null;
-      const selection = await readEffectiveBotModelSelection(JSON.parse(row.capabilitiesJson));
+      const selection = await readBotDispatchSelection(JSON.parse(row.capabilitiesJson));
       const control = getSessionRuntimeControlSnapshot(sessionId);
       const intent = agentSwitchPending.get(sessionId);
       const live = maker.getSession(sessionId);
@@ -16390,7 +16419,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     } catch {
       return { isBot: true, candidate: null };
     }
-    const chain = await readEffectiveBotModelChain(config);
+    const { chain } = await readBotDispatchSelection(config);
     const toAgentKind = (harness: string): AgentKind =>
       harness === 'codex' ? 'codex' : harness === 'pi' ? 'pi' : 'claude-code';
     const currentHarness = current.agentKind === 'codex'
@@ -16402,11 +16431,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const [controlSession] = controlSessionId === sessionId ? [{ remoteHostId: row.remoteHostId }]
       : await getDbClient().drizzle.select({ remoteHostId: sessions.remoteHostId })
         .from(sessions).where(eq(sessions.id, controlSessionId)).limit(1);
-    const route = nextBotModelRoute(
+    const { route } = selectBotFallbackRoute(
       chain,
       { harness: currentHarness, model: current.model, providerId: current.providerId, agentDeviceId: current.agentDeviceId },
       control.visitedRoutes,
-      (candidate) => !controlSession?.remoteHostId || candidate.harness === currentHarness,
+      controlSession?.remoteHostId,
     );
     return {
       isBot: true,
@@ -17475,6 +17504,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     sendToAgentAccepted: sendToAgentAcceptedUnlocked,
     prewarmSession: prewarmSessionRuntime,
   } = createMakerSendTransaction({
+    preparePeerTurn: (session, sessionId, messageId, clientId) => preparePeerInboxTurn({
+      getSession: id => maker.getSession(id) ?? undefined,
+      onSilentStopSettled,
+      authorizeDelivery: (id, claim) => {
+        const inbox = readDesktopPeerInbox();
+        if (!inbox) throw new Error('PEER_INBOX_UNAVAILABLE');
+        return inbox.authorizeDelivery(id, claim);
+      },
+    }, session, sessionId, messageId, clientId),
     prepareExternalInput: (sessionId) => takeOverLocalAgentVisibleSession(sessionId, true),
     restoreArchivedSessionForSend,
     prepareProductTurn: (sessionId) => {
@@ -19798,6 +19836,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     // 队列项未派发即被丢弃(stop/remove/clearSession) → 释放暂存的 accepted 副作用, 防回调表泄漏。
     onDiscardedQueuedMessage: (sessionId, item) => {
+      if (item.peerInbox) discardPeerInboxQueuedInput(sessionId, item.peerInbox, item.clientId);
       void settleTaskActionInput(item).catch(() => undefined);
       void settleTodoDispatch(sessionId, item.clientId, false);
       notePluginTaskLifecycle(service => service.discard(sessionId, item, 'cancelled'));
@@ -19935,6 +19974,27 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     getPersistedClientIds: getPersistedInputClientIds,
   });
   agentInputCoordinatorHolder = inputCoordinator;
+  const peerQueue = createPeerInboxQueue({
+    session: getSessionRowSnapshot,
+    coordinator: inputCoordinator,
+    flush: awaitAgentInputQueueSnapshotPersistence,
+    send: async (targetSessionId, item, handoff, check) => {
+      const result = await sendToSessionInternal({
+        targetSessionId, message: item.text, clientId: item.clientId, sourcePlugin: handoff.sourcePlugin,
+        [PEER_SESSION_INPUT]: handoff.peerInbox, forceQueue: true, resumeWithStoredPermissionMode: true,
+        authorizationGuard: { validate: async () => check(), assertCurrent: check },
+      });
+      return result.ok ? { ok: true } : { ok: false, errorCode: result.errorCode };
+    },
+  });
+  disposePeerInbox?.();
+  const peerInbox = options.peerInbox ? connectDesktopPeerInbox(options.peerInbox, peerQueue,
+    () => broadcastToAllWindows(MAKER_PUSH.PEER_INBOX_CHANGED, null)) : null;
+  disposePeerInbox = peerInbox?.dispose ?? null;
+  registerPeerInboxIpc(createElectronIpcHandlerRegistry(), {
+    assertTrustedCaller: event => assertTrustedAppRendererEvent(event as Parameters<typeof assertTrustedAppRendererEvent>[0]),
+    inbox: () => peerInbox?.inbox() ?? null,
+  });
   explicitStopImpl = async (sessionId) => {
     await inputCoordinator.ensureQueueRestored(sessionId);
     resetAutomaticRecoveryForExplicitStop(sessionId);
@@ -20430,6 +20490,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       throwIpcError('INVALID_PARAMS', 'queued.createOpts.agentKind invalid');
     }
     const normalized: AgentInputQueuedMessage = { ...msg };
+    delete normalized.peerInbox;
     delete normalized.sharedTaskAuthor;
     delete normalized.autoReviewUserText;
     delete normalized.botTaskCoordination;

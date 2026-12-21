@@ -204,7 +204,7 @@ function matchingBracket(source, open) {
   return -1;
 }
 
-const ROUTE_KEY_RE = /(path|index|element|children)\s*:/y;
+const ROUTE_KEY_RE = /(path|index|element|lazy|children)\s*:/y;
 
 /** 抽出对象字面量体里 depth-0 的路由键，忽略嵌套对象与 JSX 属性里的同名键。 */
 function topLevelRouteKeys(body) {
@@ -255,6 +255,11 @@ function parseRouteObject(body) {
     const element = body.slice(elementAt);
     route.component = /^\s*<([A-Za-z][\w.]*)/.exec(element)?.[1];
     if (route.component === 'Navigate') route.to = /\bto="([^"]*)"/.exec(element)?.[1] ?? '';
+  }
+
+  const lazyAt = keys.get('lazy');
+  if (route.component === undefined && lazyAt !== undefined) {
+    route.component = /\bComponent:\s*([A-Z]\w*)/.exec(body.slice(lazyAt))?.[1];
   }
 
   const childrenAt = keys.get('children');
@@ -575,6 +580,7 @@ export function catalogSurfaces() {
         '/bots/groups/:groupId',
         '/bots/remote/:deviceId/:botId',
         '/bots/remote/:deviceId/:botId/history/:sessionId',
+        '/bots/remote/:deviceId/:botId/session/:sessionId',
       ],
       routeEntryComponents: {
         '/bots': 'BotsHomeView',
@@ -588,6 +594,7 @@ export function catalogSurfaces() {
         '/bots/groups/:groupId': 'BotGroupChatView',
         '/bots/remote/:deviceId/:botId': 'RemoteBotSessionView',
         '/bots/remote/:deviceId/:botId/history/:sessionId': 'BotHistorySessionView',
+        '/bots/remote/:deviceId/:botId/session/:sessionId': 'RemoteBotSessionView',
       },
     },
     {
@@ -599,6 +606,16 @@ export function catalogSurfaces() {
       styleRoots: ['apps/desktop/src/renderer/features/issue-tracker'],
       routerPaths: ['/issues'],
       routeEntryComponents: { '/issues': 'IssueTrackerFeatureLayout' },
+    },
+    {
+      id: 'desktop.messages.inbox',
+      platform: 'desktop',
+      title: '消息收件箱',
+      productionEntry: 'hash `/messages`（侧边栏顶部铃铛 PeerInboxBell 进入 PeerInboxFeatureLayout）',
+      reachableComponents: ['PeerInboxFeatureLayout', 'PeerInboxBell', 'PeerInboxPeople', 'PeerInboxSettingsPanel', 'PeerInboxWelcome'],
+      styleRoots: ['apps/desktop/src/renderer/features/peer-inbox'],
+      routerPaths: ['/messages'],
+      routeEntryComponents: { '/messages': 'PeerInboxFeatureLayout' },
     },
     {
       id: 'desktop.skillhub.local',

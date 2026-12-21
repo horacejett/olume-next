@@ -11,6 +11,7 @@ import { AUTO_REVIEW_DELEGATED_CONTINUATION, restoreAutoReviewUserIntent, type A
 import { createPluginTaskReviewResolver, type PluginReviewSnapshot } from '../pluginTaskReviewContext.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { admitTaskAction, bindTaskActionInput, taskActionInputGuard } from '../taskActionAuthorization.js';
+import { createPeerInboxQueue } from '../../peer-inbox/peerInboxQueue.js';
 import { AgentInputCoordinator } from '../agent-input-coordinator.js';
 import { getDeviceLinkInvokeContext, runDeviceLinkInvokeContext, supportsOriginalAudioAttachments } from '../../device-link/invoke-context.js';
 import { ProviderGroupUsageLimitError } from '../../provider-group/failurePolicy.js';
@@ -2237,6 +2238,33 @@ describe('AgentInputCoordinator send transaction', () => {
     }
   });
 
+  it('keeps inbox inputs outside account-scoped tools and forwards their lease only through a queued turn', async () => {
+    const h = createHarness(), sid = 'inbox-guest';
+    const peerInbox = { messageId: 'msg-1', claimClientId: 'claim-1' };
+    const item = { ...makeItem('claim-1', 'Question'), peerInbox };
+    h.sendToAgent.mockImplementationOnce(async () => { h.setRunning(true); return sendSuccess(); });
+    expect(await h.coordinator.steer(sid, item)).toBe(false);
+    const send = vi.fn(async (id: string) => {
+      h.coordinator.enqueue(id, item);
+      return { ok: true as const };
+    });
+    const queue = createPeerInboxQueue({
+      session: async id => ({ status: 'active', remoteHostId: id === sid ? null : 'remote' }),
+      coordinator: h.coordinator, send, flush,
+    });
+    const handoff = { firstInput: true, sourcePlugin: { pluginId: 'olume-peer:test', name: 'Test' }, peerInbox };
+    await expect(queue.enqueue('remote', item, handoff, () => {})).resolves.toMatchObject({ ok: false });
+    await expect(queue.enqueue('', item, handoff, () => {})).resolves.toMatchObject({ ok: false });
+    expect(send).not.toHaveBeenCalled();
+    await expect(queue.enqueue(sid, item, handoff, () => {})).resolves.toEqual({ ok: true });
+    expect(await queue.hasPendingInput(sid, 'msg-1', 'claim-1', () => {})).toBe(true);
+    expect(await queue.hasPendingInput(sid, 'msg-1', 'stale', () => {})).toBe(false);
+    expect(h.sendToAgent.mock.calls[0]?.[3].peerInbox).toEqual(peerInbox);
+    expect(h.coordinator.isActiveGuestInput(sid)).toBe(true);
+    expect(h.coordinator.isActiveInputAccountScoped(sid)).toBe(false);
+    expect(await h.coordinator.steer(sid, makeItem('owner', 'different task'))).toBe(false);
+  });
+
   it('keeps a Worker Lead directive distinct from accepted human input', async () => {
     const h = createHarness(), sid = 'worker-input-origin';
     h.sendToAgent.mockImplementationOnce(async () => { h.setRunning(true); return sendSuccess(); });
@@ -2252,6 +2280,7 @@ describe('AgentInputCoordinator send transaction', () => {
     ['another task', { origin: { kind: 'session' as const, senderSessionId: 'other', displayText: 'update' } }, false],
     ['automation', { origin: { kind: 'scheduler' as const, scheduleId: 's', scheduleName: 'n' } }, false],
     ['Orca Lead', { origin: { kind: 'orca' as const, senderLabel: 'Lead' } }, false],
+    ['a peer message', { peerInbox: { messageId: 'msg-1' } }, false],
     ['a plugin', { sourcePlugin: { pluginId: 'p', name: 'P' } }, false],
     ['a shared-task guest', { sharedTaskAuthor: { sharedTaskId: 't', sessionId: 'owner-authored-input', memberId: 'm', accountId: 'guest', displayName: 'G' } }, false],
     ['an automatic resume', { autoResume: true }, false],

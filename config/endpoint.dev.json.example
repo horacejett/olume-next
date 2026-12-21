@@ -7,6 +7,8 @@
   "ossApiBaseUrl": "",
   "heartbeatUrl": "",
   "telegramHookWsUrl": "",
+  "feishuHookWsUrl": "",
+  "discordHookWsUrl": "",
   "xHookWsUrl": "",
   "slackHookWsUrl": "",
   "websiteUrl": "https://olume.cn",

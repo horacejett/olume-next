@@ -18,7 +18,11 @@ import { isMobilePlatform } from '@cindy/maker-shared/device-list';
 import type { CompanionHomeRegistry } from './homes.js';
 import { materializeCompanion, rebuildPending, type CompanionHistoryAttachment, type CompanionMaterializeHost, type CompanionMaterializeResult, type CompanionRoomDownload } from './materialize.js';
 import { createCompanionMirror, type CompanionMediaUpload, type CompanionMirrorCursor, type CompanionMirrorRow } from './mirror.js';
-import { readAllRoomMessages, transcriptPageOf } from './room.js';
+import type { CompanionCloudSyncSetting } from '../../shared/companionCloudSync.js';
+import {
+  createRoomScanFailureReporter, readAllRoomMessages, readCompanionRoomHistory, searchCompanionRooms,
+  transcriptPageOf, type CompanionRoomHistoryResult, type CompanionRoomSearchFilter, type CompanionRoomSearchResult,
+} from './room.js';
 import { isCindyCompanion, mergeCompanionsInto, readProfileSnapshot } from './merge.js';
 import { importCloudHistory } from './materialize.js';
 import { COMPANION_INSTALL_KEY, deleteCompanion, readRetirementInstall, readCompanionDeletionMarker, validInstallId, type CompanionDeletionDisposition } from './retirement.js';
@@ -29,6 +33,7 @@ import { COMPANION_PROFILE_KEY, COMPANION_READ_INCOMPLETE, COMPANION_VALUE_TOO_L
 /** Electron/database side of the feature, wired in register.ts. */
 export interface CompanionCloudHost {
   homes: CompanionHomeRegistry;
+  readCloudSync?: () => Promise<Map<string, CompanionCloudSyncSetting>>;
   /** 已核对云端处置，仅做保留预检，回调不能据此授权本机删除。 */
   onRetiredCopy?: (botId: string, disposition: CompanionDeletionDisposition, assertCurrent: () => void) => Promise<void>;
   openState: (endpoint: string, humanActorId: string, current: () => boolean) => CompanionCloudState;
@@ -98,6 +103,10 @@ export interface CompanionCloudRuntime {
   homeChoices: (botId: string) => Promise<CompanionHomeChoices>;
   /** Move the companion to `targetDeviceId` from any computer: hand over here, ask its home, or take over. */
   switchHome: (botId: string, targetDeviceId: string, options?: CompanionSwitchOptions) => Promise<CompanionCloudActionResult>;
+  searchOtherRooms: (query: string, options: { teammateId?: string; excludeBotId?: string; filter?: CompanionRoomSearchFilter }) => Promise<CompanionRoomSearchResult>;
+  searchOwnRoom: (botId: string, query: string, filter?: CompanionRoomSearchFilter) => Promise<CompanionRoomSearchResult | null>;
+  readOwnRoomHistory: (botId: string, before?: string) => Promise<CompanionRoomHistoryResult | null>;
+  isLocalOnly: (botId: string) => boolean;
   transcript: (botId: string, before?: string) => Promise<CompanionTranscriptPage>;
   /** The copies of Cindy in the cloud when there is more than one (otherwise empty). */
   cindyCopies: () => Promise<CompanionCindyCopy[]>;
@@ -183,6 +192,7 @@ export function startCompanionCloud(input: {
   bots: () => CompanionCloudBot[];
   /** A local companion the owner paused: not synced or moved, and a merge asks to resume it first. */
   paused?: (botId: string) => boolean;
+  cloudSync?: { read(botId: string): CompanionCloudSyncSetting };
   /** The account's actors as last read by register(). */
   actors?: () => CompanionRuntimeActor[];
   /** Re-read actors now (forced register). */
@@ -218,7 +228,7 @@ export function startCompanionCloud(input: {
     };
     const upload = input.media?.upload;
     return createCompanionMirror({ api, state: { ...state, update(...args) { assertCurrent(); return state.update(...args); } },
-      humanActorId: () => input.humanActorId,
+      humanActorId: () => input.humanActorId, syncSince: botId => input.cloudSync?.read(botId).since,
       canonicalSession: input.host.canonicalSession, rowsAfter: input.host.rowsAfter, latestRows: input.host.latestRows,
       ...(upload ? { uploadMedia: (...args: Parameters<CompanionMediaUpload>) => { assertCurrent(); return upload(...args); } } : {}),
       ...(input.log ? { log: input.log } : {}) });
@@ -237,8 +247,9 @@ export function startCompanionCloud(input: {
   const installs = new Map<string, { owner: InstallOwner | 'pending'; checkedAt: number; revision?: number }>();
   const installId = input.host.installationId?.();
   const installOwner = (botId: string) => installId ? installs.get(botId)?.owner : 'mine';
+  const localOnly = (botId: string) => input.cloudSync?.read(botId).off === true;
   const pick = (only: Set<string> | null) => input.bots()
-    .filter(bot => (!only || only.has(bot.botId)) && installOwner(bot.botId) === 'mine');
+    .filter(bot => !localOnly(bot.botId) && (!only || only.has(bot.botId)) && installOwner(bot.botId) === 'mine');
   const actorOf = (botId: string) => (input.actors?.() ?? []).find(a => a.kind === 'bot' && !a.disabled && (a.externalId === botId || a.id === botId));
   const publish = () => { if (live()) input.publish?.(); };
 
@@ -389,10 +400,35 @@ export function startCompanionCloud(input: {
   const autoRetryAt = new Map<string, number>();
 
   // 只有云端主体和主力都未变时才复用这轮结果。迁出再迁回也必须使旧请求失效。
+  const reportRoomScanFailure = createRoomScanFailureReporter(input.log);
+  const ROOM_HISTORY_CACHE_MS = 30_000;
+  const roomHistoryCache = new Map<string, {
+    at: number;
+    before: string | undefined;
+    result: Extract<CompanionRoomHistoryResult, { failed: null }>;
+  }>();
+  const roomHistoryInFlight = new Map<string, {
+    before: string | undefined;
+    result: Promise<CompanionRoomHistoryResult | null>;
+  }>();
+  let roomHistoryGeneration = 0;
+  const invalidateRoomHistory = (actorId?: string) => {
+    roomHistoryGeneration += 1;
+    if (!actorId) {
+      roomHistoryCache.clear();
+      roomHistoryInFlight.clear();
+      return;
+    }
+    roomHistoryCache.delete(actorId);
+    roomHistoryInFlight.delete(actorId);
+  };
+
   const bindings = new Map<string, { id: string; home: string | null }>();
   const takingOver = new Set<string>();
   const autoPending = new Set<string>();
   function invalidateBinding(botId: string) {
+    const previous = bindings.get(botId);
+    if (previous) invalidateRoomHistory(previous.id);
     bindings.delete(botId);
     installs.delete(botId);
     autoPending.delete(botId);
@@ -410,7 +446,7 @@ export function startCompanionCloud(input: {
       bindings.set(botId, binding);
     }
     const current = () => {
-      if (!live() || bindings.get(botId) !== binding) return false;
+      if (!live() || localOnly(botId) || bindings.get(botId) !== binding) return false;
       const active = activeActor(botId);
       return active?.id === id && (active.homeDeviceId ?? null) === home;
     };
@@ -441,8 +477,22 @@ export function startCompanionCloud(input: {
     }
   }
 
+  // 查房间时复用镜像的主体与主力电脑校验。换号、交接或停用后舍弃在途结果。
+  function historyRoom(botId: string) {
+    if (!live() || localOnly(botId) || input.paused?.(botId)) return null;
+    const actor = activeActor(botId);
+    if (!actor?.homeDeviceId) return null;
+    const binding = bind(actor);
+    const current = () => binding.current() && !input.paused?.(botId);
+    return {
+      id: actor.id, externalId: botId, name: actor.name, current,
+      room: () => mirrorFor(binding.assertCurrent).ensureRoom(botId, actor.id, actor.name),
+    };
+  }
+
   function syncFence(botId: string, actorId: string) {
     const actor = actorOf(botId);
+    if (localOnly(botId)) throw new Error('NOT_ENABLED');
     if (!input.actors) return fence;
     if (!actor || actor.id !== actorId || actor.homeDeviceId !== input.selfDeviceId) throw new Error('NOT_HOME');
     const binding = bind(actor);
@@ -962,7 +1012,7 @@ export function startCompanionCloud(input: {
     reconcile(localProfiles) {
       const self = input.selfDeviceId;
       if (!self || !live()) return;
-      const actors = (input.actors?.() ?? []).filter(actor => actor.kind === 'bot');
+      const actors = (input.actors?.() ?? []).filter(actor => actor.kind === 'bot' && !localOnly(actor.externalId));
       const active = new Map<string, CompanionRuntimeActor>();
       const ambiguous = new Set<string>();
       const seen = new Set<string>();
@@ -1048,7 +1098,7 @@ export function startCompanionCloud(input: {
 
     async takeOver(botId) {
       const self = input.selfDeviceId;
-      if (!self || !live() || !input.host.materializer) return { ok: false, code: 'NOT_ENABLED' };
+      if (!self || !live() || localOnly(botId) || !input.host.materializer) return { ok: false, code: 'NOT_ENABLED' };
       let actor = actorOf(botId);
       if (!actor) {
         try { await input.refresh?.(); } catch (error) { return actionFailure(error); }
@@ -1076,7 +1126,7 @@ export function startCompanionCloud(input: {
 
     async transfer(botId, targetDeviceId, options) {
       const self = input.selfDeviceId;
-      if (!self || !live()) return { ok: false, code: 'NOT_ENABLED' };
+      if (!self || !live() || localOnly(botId)) return { ok: false, code: 'NOT_ENABLED' };
       const actor = actorOf(botId);
       if (!actor || actor.homeDeviceId !== self) return { ok: false, code: 'FAILED', homeDeviceId: actor?.homeDeviceId ?? null };
       const binding = bind(actor);
@@ -1095,7 +1145,7 @@ export function startCompanionCloud(input: {
       const self = input.selfDeviceId;
       const actor = actorOf(botId);
       const home = actor?.homeDeviceId ?? null;
-      if (!self || !live()) return { homeDeviceId: home, mode: 'unavailable', reason: 'NOT_ENABLED', targets: [] };
+      if (!self || !live() || localOnly(botId)) return { homeDeviceId: home, mode: 'unavailable', reason: 'NOT_ENABLED', targets: [] };
       if (!actor) return { homeDeviceId: null, mode: 'unavailable', reason: 'NOT_FOUND', targets: [] };
       const devices = await input.host.listDevices?.().catch(() => []) ?? [];
       const homeName = (home && devices.find(device => device.deviceId === home)?.name) || '';
@@ -1117,7 +1167,7 @@ export function startCompanionCloud(input: {
 
     async switchHome(botId, targetDeviceId, options) {
       const self = input.selfDeviceId;
-      if (!self || !live()) return { ok: false, code: 'NOT_ENABLED' };
+      if (!self || !live() || localOnly(botId)) return { ok: false, code: 'NOT_ENABLED' };
       const choices = await runtime.homeChoices(botId);
       if (choices.homeDeviceId === targetDeviceId) return { ok: true };
       if (choices.mode === 'unavailable') return { ok: false, code: choices.reason === 'HOME_OUTDATED' ? 'HOME_OUTDATED' : 'FAILED' };
@@ -1137,6 +1187,53 @@ export function startCompanionCloud(input: {
       if (result.ok || result.code === 'HOME_CONFLICT') await input.refresh?.().catch(() => undefined);
       publish();
       return result;
+    },
+
+    isLocalOnly: localOnly,
+
+    async searchOtherRooms(query, { teammateId, excludeBotId, filter }) {
+      const others = (input.actors?.() ?? []).flatMap(actor => {
+        if (actor.kind !== 'bot' || actor.disabled || actor.homeDeviceId === input.selfDeviceId
+          || actor.externalId === excludeBotId || (teammateId && actor.externalId !== teammateId)) return [];
+        const room = historyRoom(actor.externalId);
+        return room ? [room] : [];
+      });
+      const result = await searchCompanionRooms(input.api, others, query, filter, { reportFailure: reportRoomScanFailure });
+      const allowed = new Set(others.filter(room => room.current()).map(room => room.externalId));
+      return {
+        hits: result.hits.filter(hit => allowed.has(hit.teammateId)),
+        failed: result.failed.filter(row => allowed.has(row.teammateId)),
+        incomplete: result.incomplete || allowed.size !== others.length,
+      };
+    },
+
+    async searchOwnRoom(botId, query, filter) {
+      const room = historyRoom(botId);
+      if (!room) return null;
+      const result = await searchCompanionRooms(input.api, [room], query, filter, { reportFailure: reportRoomScanFailure });
+      return room.current() ? result : null;
+    },
+
+    async readOwnRoomHistory(botId, before) {
+      const actor = historyRoom(botId);
+      if (!actor) return null;
+      const cached = roomHistoryCache.get(actor.id);
+      if (cached && Date.now() - cached.at < ROOM_HISTORY_CACHE_MS
+        && (before === undefined ? cached.before === undefined : cached.result.snapshotBefore === before)) return cached.result;
+      const pending = roomHistoryInFlight.get(actor.id);
+      if (pending && pending.before === before) return pending.result;
+      const generation = roomHistoryGeneration;
+      const run = readCompanionRoomHistory(input.api, actor, { before, reportFailure: reportRoomScanFailure }).then((result) => {
+        if (!actor.current()) return null;
+        if (!result.failed && generation === roomHistoryGeneration && roomHistoryInFlight.get(actor.id)?.result === run) {
+          roomHistoryCache.set(actor.id, { at: Date.now(), before, result });
+        }
+        return result;
+      }).finally(() => {
+        if (roomHistoryInFlight.get(actor.id)?.result === run) roomHistoryInFlight.delete(actor.id);
+      });
+      roomHistoryInFlight.set(actor.id, { before, result: run });
+      return run;
     },
 
     async transcript(botId, before) {
@@ -1243,6 +1340,7 @@ export function startCompanionCloud(input: {
       ...[...installs].flatMap(([botId, value]) => value.owner === 'other' ? [botId] : [])])].sort(),
 
     dispose() {
+      invalidateRoomHistory();
       disposed = true;
       aborts.abort();
       uploads.dispose(); mirrors.dispose(); unsubscribe?.();

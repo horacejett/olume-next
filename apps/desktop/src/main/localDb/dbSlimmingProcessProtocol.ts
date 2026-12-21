@@ -1,6 +1,8 @@
 import type { DbSlimmingMaintenanceProgress } from '../../shared/localDbMaintenance';
 import type { RunDbSlimmingMaintenanceOutcome } from './dbSlimmingMaintenance';
 import type { DbSlimmingRequestRecord } from './maintenanceStore';
+import type { DbSlimmingScanRequest, ScanAggregateRow } from './dbSlimmingScanCore.js';
+export type { DbSlimmingScanRequest, ScanAggregateRow } from './dbSlimmingScanCore.js';
 
 export interface DbSlimmingProcessInput {
   userDataDir: string;
@@ -8,21 +10,6 @@ export interface DbSlimmingProcessInput {
   drizzleDir: string;
   request: DbSlimmingRequestRecord;
   sqliteVecExtensionPath?: string;
-}
-
-export interface DbSlimmingScanRequest {
-  expectedIdentity?: string;
-  dbFilePath: string;
-  archivedBeforeMs: number;
-  includeActiveTasks: boolean;
-}
-
-export interface ScanAggregateRow {
-  activeTaskCount: number;
-  deletedTaskCount: number;
-  archivedTaskCount: number;
-  messageCount: number;
-  estimatedMessageBytes: number;
 }
 
 export type DbSlimmingProcessCommand =

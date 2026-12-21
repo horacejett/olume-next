@@ -1,6 +1,6 @@
 /** Reading a companion's 1:1 room: the conversation layer every device can see. */
 import type { CompanionTranscriptMessage, CompanionTranscriptPage } from '../../shared/companionCloud.js';
-import type { CompanionApi } from './types.js';
+import { errorCode, type CompanionApi, type CompanionLog } from './types.js';
 
 export interface CompanionRoomMessage {
   id: string;
@@ -92,4 +92,167 @@ export function transcriptPageOf(messages: readonly CompanionTranscriptMessage[]
   while (start > 0 && messages[start - 1]!.createdAt === messages[start]!.createdAt) start -= 1;
   const page = messages.slice(start, end);
   return { messages: page, ...(start > 0 && page.length ? { nextBefore: String(page[0]!.createdAt) } : {}) };
+}
+
+export interface CompanionRoomSearchHit {
+  teammateId: string; teammateName: string; messageId: string; role: 'user' | 'assistant'; text: string; createdAt: number;
+}
+export interface CompanionRoomSearchResult {
+  hits: CompanionRoomSearchHit[];
+  failed: Array<{ teammateId: string; teammateName: string; code: string }>;
+  incomplete: boolean;
+}
+export interface CompanionRoomSearchFilter { roles?: ReadonlyArray<'user' | 'assistant'>; fromMs?: number | null; toMs?: number | null }
+const ROOM_SEARCH_QUERY_MAX = 200;
+const ROOM_SEARCH_PAGE = 50;
+const ROOM_SEARCH_PAGES = 10;
+const ROOM_SEARCH_TIMEOUT_MS = 8_000;
+const ROOM_SCAN_WARNING_INTERVAL_MS = 60_000;
+
+type RoomScanFailureCode = 'TIMEOUT' | 'ROOM_HISTORY_STALLED';
+type RoomScanFailureReporter = (operation: 'search' | 'read', code: RoomScanFailureCode) => void;
+
+class RoomScanFailure extends Error {
+  constructor(readonly code: RoomScanFailureCode) {
+    super(code);
+  }
+}
+
+export function createRoomScanFailureReporter(log: CompanionLog | undefined): RoomScanFailureReporter {
+  const lastWarning = new Map<string, number>();
+  return (operation, code) => {
+    if (!log) return;
+    const key = `${operation}:${code}`;
+    const now = Date.now();
+    const last = lastWarning.get(key);
+    if (last !== undefined && now - last < ROOM_SCAN_WARNING_INTERVAL_MS) return;
+    lastWarning.set(key, now);
+    log.warn('Companion room scan failed', { operation, code });
+  };
+}
+
+interface HistoryRoom {
+  id: string;
+  externalId: string;
+  name: string;
+  room: () => Promise<string>;
+  current?: () => boolean;
+}
+
+interface RoomScanOptions {
+  timeoutMs?: number;
+  reportFailure?: RoomScanFailureReporter;
+}
+
+export async function searchCompanionRooms(api: CompanionApi, companions: HistoryRoom[],
+  query: string, filter: CompanionRoomSearchFilter = {}, options: RoomScanOptions = {}): Promise<CompanionRoomSearchResult> {
+  const result: CompanionRoomSearchResult = { hits: [], failed: [], incomplete: false };
+  const keeps = (view: CompanionTranscriptMessage) => !!view.text && (!filter.roles || filter.roles.includes(view.role))
+    && (filter.fromMs == null || view.createdAt >= filter.fromMs) && (filter.toMs == null || view.createdAt < filter.toMs);
+  await Promise.all(companions.map(async companion => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const search = async () => {
+      const roomId = await companion.room();
+      let before: string | undefined;
+      for (let pages = 0; !done; pages += 1) {
+        if (companion.current?.() === false) return;
+        if (pages === ROOM_SEARCH_PAGES) { result.incomplete = true; return; }
+        const params = new URLSearchParams({ q: query.slice(0, ROOM_SEARCH_QUERY_MAX), limit: String(ROOM_SEARCH_PAGE) });
+        if (before) params.set('before', before);
+        const rows = await api<CompanionRoomMessage[]>(`/conversations/${roomId}/search?${params}`);
+        if (done) return;
+        if (!Array.isArray(rows)) throw new Error('INVALID_ROOM_SEARCH_RESPONSE');
+        for (const message of rows) {
+          const view = roomMessageView(message, companion.id);
+          if (!view || !keeps(view)) continue;
+          result.hits.push({ teammateId: companion.externalId, teammateName: companion.name, messageId: view.id, role: view.role, text: view.text, createdAt: view.createdAt });
+        }
+        if (rows.length < ROOM_SEARCH_PAGE) return;
+        before = rows.at(-1)!.seq;
+      }
+    };
+    try {
+      await Promise.race([search(), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new RoomScanFailure('TIMEOUT')), options.timeoutMs ?? ROOM_SEARCH_TIMEOUT_MS);
+      })]);
+    } catch (error) {
+      if (error instanceof RoomScanFailure) options.reportFailure?.('search', error.code);
+      result.failed.push({ teammateId: companion.externalId, teammateName: companion.name, code: errorCode(error) });
+    } finally { done = true; clearTimeout(timer); }
+  }));
+  result.hits.sort((a, b) => b.createdAt - a.createdAt);
+  return result;
+}
+
+export const ROOM_HISTORY_READ_MAX_PAGES = 50;
+const ROOM_HISTORY_READ_TIMEOUT_MS = 8_000;
+
+export type CompanionRoomHistoryResult = {
+  messages: CompanionTranscriptMessage[];
+  incomplete: boolean;
+} & (
+  | { failed: null; snapshotBefore: string }
+  | { failed: { teammateId: string; teammateName: string; code: string } }
+);
+
+export async function readCompanionRoomHistory(
+  api: CompanionApi,
+  companion: HistoryRoom,
+  options: RoomScanOptions & { maxPages?: number; before?: string } = {},
+): Promise<CompanionRoomHistoryResult> {
+  const maxPages = options.maxPages ?? ROOM_HISTORY_READ_MAX_PAGES;
+  const timeoutMs = options.timeoutMs ?? ROOM_HISTORY_READ_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let done = false;
+  const collected: CompanionTranscriptMessage[] = [];
+  let incomplete = false;
+  let snapshotBefore = options.before;
+  const read = async () => {
+    let before = options.before;
+    if (before === '0') return;
+    const roomId = await companion.room();
+    for (let page = 0; !done; page += 1) {
+      if (companion.current?.() === false) throw new Error('COMPANION_HOME_CHANGED');
+      if (page === maxPages) {
+        incomplete = true;
+        return;
+      }
+      const rows = await readRoomPage(api, roomId, before);
+      if (done) return;
+      let oldest: bigint | undefined;
+      let newest: bigint | undefined;
+      for (const row of rows) {
+        const seq = BigInt(row.seq);
+        if (oldest === undefined || seq < oldest) oldest = seq;
+        if (newest === undefined || seq > newest) newest = seq;
+        const message = roomMessageView(row, companion.id);
+        if (message) collected.push(message);
+      }
+      if (before !== undefined && newest !== undefined && newest >= BigInt(before)) throw new RoomScanFailure('ROOM_HISTORY_STALLED');
+      snapshotBefore ??= newest === undefined ? '0' : String(newest + 1n);
+      if (rows.length < PAGE || oldest === undefined) return;
+      before = String(oldest);
+    }
+  };
+  try {
+    await Promise.race([
+      read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new RoomScanFailure('TIMEOUT')), timeoutMs);
+      }),
+    ]);
+    collected.sort(byMessageTime);
+    return { messages: collected, incomplete, failed: null, snapshotBefore: snapshotBefore ?? '0' };
+  } catch (error) {
+    if (error instanceof RoomScanFailure) options.reportFailure?.('read', error.code);
+    return {
+      messages: [],
+      incomplete: false,
+      failed: { teammateId: companion.externalId, teammateName: companion.name, code: errorCode(error) },
+    };
+  } finally {
+    done = true;
+    clearTimeout(timer);
+  }
 }

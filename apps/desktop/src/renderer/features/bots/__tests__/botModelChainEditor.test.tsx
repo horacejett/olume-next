@@ -3,7 +3,7 @@ vi.mock('@/hooks/useModelRouteDevices', () => ({ useModelRouteDevices: () => ({ 
 vi.mock('@/hooks/useDeviceProviders', () => ({ useDeviceProviders: () => ({ providers: [] }) }));
 
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { modelSelectorProps, roster, defaultModel } = vi.hoisted(() => ({
@@ -11,6 +11,12 @@ const { modelSelectorProps, roster, defaultModel } = vi.hoisted(() => ({
   defaultModel: { model: 'default-model' },
   roster: { availableVendors: new Set(['cc', 'codex', 'pi']), loaded: true },
 }));
+
+const confirmGroupRemoval = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({
+  useOptionalConfirmDialog: () => ({ confirm: confirmGroupRemoval }),
+}));
+vi.mock('react-i18next', async importActual => ({ ...await importActual<typeof import('react-i18next')>(), useTranslation: () => ({ t: (key: string) => key }) }));
 
 vi.mock('@/hooks/useAvailableAgents', () => ({ useAvailableAgents: () => roster }));
 
@@ -84,6 +90,8 @@ vi.mock('../botPronounContext', () => ({
 }));
 
 import { BotModelChainEditor } from '../BotModelChainEditor';
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import type { ModelGroupsConfig } from '../../../../shared/modelGroups';
 
 afterEach(() => {
   cleanup();
@@ -97,6 +105,112 @@ describe('BotModelChainEditor', () => {
   const primary = { harness: 'codex' as const, model: 'primary-model', providerId: 'openai', effort: 'medium', fastMode: false };
   const firstFallback = { ...primary, model: 'first-fallback' };
   const secondFallback = { ...primary, model: 'second-fallback' };
+
+  it('detaches a saved group when a concrete source is selected', () => {
+    const onChange = vi.fn();
+    render(<BotModelChainEditor value={[{ ...primary, modelGroup: 'work' }]} onChange={onChange} />);
+    fireEvent.click(screen.getByText('choose-official-claude-model'));
+    const next = onChange.mock.calls[0]![0][0];
+    expect(next.modelGroup).toBeUndefined();
+    expect(next.providerId).toBe('anthropic');
+  });
+
+  describe('local BOT groups', () => {
+    afterEach(() => {
+      cleanup();
+      setDataOwnerGeneration(null);
+      vi.unstubAllGlobals();
+    });
+
+    function setup() {
+      let config: ModelGroupsConfig = { routes: [] };
+      setDataOwnerGeneration('test-owner');
+      const modelGroups = {
+        get: vi.fn(async () => config),
+        set: vi.fn(async (value: ModelGroupsConfig) => { config = value; return config; }),
+        resolve: vi.fn(async () => ({
+          outcome: 'routed', route: { agentKind: 'codex', model: primary.model, providerId: primary.providerId, effort: 'medium' },
+        })),
+      };
+      vi.stubGlobal('electronAPI', { modelGroups });
+      vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+      return modelGroups;
+    }
+
+    it('saves explicit sources in order and lets a second BOT select the same group after a dry run', async () => {
+      const api = setup();
+      const first = render(<BotModelChainEditor value={[primary, firstFallback]} onChange={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'modelGroups.title' }));
+      const input = await screen.findByLabelText('modelGroups.settings.name');
+      await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
+      fireEvent.change(input, { target: { value: 'Office' } });
+      fireEvent.click(screen.getByText('bots.modelChain.saveGroup'));
+      await screen.findByText('Office');
+      expect(api.set).toHaveBeenCalledTimes(1);
+      const saved = api.set.mock.calls[0]![0].routes[0]!;
+      expect(saved.candidates.map(item => [item.providerId, item.model])).toEqual([
+        ['openai', primary.model], ['openai', firstFallback.model],
+      ]);
+      first.unmount();
+      const change = vi.fn();
+      render(<BotModelChainEditor value={[secondFallback]} onChange={change} />);
+      fireEvent.click(screen.getByRole('button', { name: 'modelGroups.title' }));
+      fireEvent.click(await screen.findByText('Office'));
+      await waitFor(() => expect(change).toHaveBeenCalledWith([expect.objectContaining({
+        modelGroup: saved.id, model: primary.model, providerId: 'openai',
+      })]));
+      expect(api.resolve).toHaveBeenCalledWith({ selection: { type: 'route', id: saved.id }, dryRun: true });
+    });
+
+    it('keeps the group identity when renamed, and detaches only on confirmed removal', async () => {
+      const api = setup();
+      const group = { id: 'day', name: 'Day', strategy: 'order' as const, candidates: [] };
+      await api.set({ routes: [group] });
+      api.set.mockClear();
+      const change = vi.fn();
+      render(<BotModelChainEditor value={[{ ...primary, modelGroup: group.id }]} onChange={change} />);
+      fireEvent.click(screen.getByRole('button', { name: 'modelGroups.title' }));
+      fireEvent.click(await screen.findByLabelText('modelGroups.settings.rename:{"name":"Day"}'));
+      fireEvent.change(screen.getByLabelText('modelGroups.settings.name'), { target: { value: 'Work' } });
+      fireEvent.click(screen.getByText('modelGroups.settings.save'));
+      const remove = await screen.findByLabelText('modelGroups.settings.deleteRouteConfirmTitle:{"name":"Work"}');
+      expect(api.set).toHaveBeenCalledWith({ routes: [{ ...group, name: 'Work' }] });
+      confirmGroupRemoval.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await act(async () => { fireEvent.click(remove); });
+      expect(api.set).toHaveBeenCalledTimes(1);
+      expect(change).not.toHaveBeenCalled();
+      fireEvent.click(remove);
+      await waitFor(() => expect(api.set).toHaveBeenLastCalledWith({ routes: [] }));
+      expect(change).toHaveBeenCalledWith([primary]);
+    });
+
+    it('ignores a preview arriving after the owner has changed', async () => {
+      const api = setup();
+      const config: ModelGroupsConfig = { routes: [{ id: 'work', name: 'Office', strategy: 'order', candidates: [] }] };
+      api.get.mockResolvedValue(config);
+      let finish!: () => void;
+      const block = new Promise<void>(resolve => { finish = resolve; });
+      api.resolve.mockImplementation(async () => {
+        await block;
+        return { outcome: 'routed', route: { agentKind: 'codex', model: primary.model, providerId: primary.providerId, effort: 'medium' } };
+      });
+      const change = vi.fn();
+      render(<BotModelChainEditor value={[primary]} onChange={change} />);
+      fireEvent.click(screen.getByRole('button', { name: 'modelGroups.title' }));
+      fireEvent.click(await screen.findByText('Office'));
+      expect(api.resolve).toHaveBeenCalledTimes(1);
+      await act(async () => { setDataOwnerGeneration('replacement'); finish(); await block; });
+      expect(change).not.toHaveBeenCalled();
+    });
+
+    it('keeps local settings out of remote and one-off task pickers', () => {
+      const api = setup();
+      render(<><BotModelChainEditor remote value={[primary]} onChange={vi.fn()} />
+        <BotModelChainEditor allowFallbacks={false} value={[primary]} onChange={vi.fn()} /></>);
+      expect(screen.queryByRole('button', { name: 'modelGroups.title' })).toBeNull();
+      expect(api.get).not.toHaveBeenCalled();
+    });
+  });
 
   function expand(container: HTMLElement) {
     const details = container.querySelector('details')!;

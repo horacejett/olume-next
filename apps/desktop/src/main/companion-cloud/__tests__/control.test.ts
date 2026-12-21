@@ -17,7 +17,7 @@ const MIA = { name: 'Mia', description: '', soul: '', systemPrompt: '', user: ''
 let runtime: CompanionCloudRuntime | undefined;
 afterEach(() => { runtime?.dispose(); runtime = undefined; });
 
-function setup(options: { installRetirement?: () => boolean; deleteDisposition?: () => boolean; savedState?: string;
+function setup(options: { sync?: { off: boolean }; installRetirement?: () => boolean; deleteDisposition?: () => boolean; savedState?: string;
   onRetiredCopy?: CompanionCloudHost['onRetiredCopy']; home: string | null; handler?: ApiHandler; devices?: DeviceLinkDeviceView[]; profiles?: string[];
   installationId?: string; probe?: (deviceId: string) => Promise<boolean>; values?: Array<{ key: string; value: unknown }>;
   readValues?: () => Promise<Array<{ key: string; value: unknown }>>; syncProfile?: (botId: string) => Promise<void>;
@@ -54,10 +54,80 @@ function setup(options: { installRetirement?: () => boolean; deleteDisposition?:
   };
   runtime = startCompanionCloud({ api, host, endpoint: 'https://chat', humanActorId: 'human', selfDeviceId: 'desk', current: () => true,
     bots: () => actors.filter(a => a.homeDeviceId === 'desk' && !state.isDemoted(a.externalId)).map(a => ({ botId: a.externalId, actorId: a.id, name: a.name })),
+    cloudSync: { read: botId => botId === 'bot_mia' && options.sync ? options.sync : { off: false } },
     actors: () => actors, refresh, publish, installRetirement: options.installRetirement, deleteDisposition: options.deleteDisposition, ...(options.syncProfile ? { syncProfile: options.syncProfile } : {}),
     ...(options.paused ? { paused: options.paused } : {}) });
   return { runtime, actors, calls, local, state, refresh, publish, files };
 }
+
+describe('companion room history', () => {
+  it.each(['关闭同步', '移交主力', '身份冲突'] as const)('%s 后丢弃在途响应，其他 BOT 保持可搜索', async change => {
+    const sync = { off: false };
+    const t = setup({ home: 'laptop', sync, handler: route => {
+      if (route.includes(ROOM)) {
+        if (change === '关闭同步') sync.off = true;
+        if (change === '移交主力') t.actors[0]!.homeDeviceId = 'desk';
+        if (change === '身份冲突') t.actors.push({ ...t.actors[0]!, id: 'duplicate' });
+      }
+      return [{ id: 'hit', seq: '1', authorId: 'human', createdAt: new Date(1_000).toISOString(), content: [{ type: 'text', text: 'tea' }] }];
+    } });
+    t.actors.push({ id: 'actor-2', kind: 'bot', externalId: 'bot_other', name: 'Other', homeDeviceId: 'laptop' });
+    t.state.update('bot_mia', 'actor-1', entry => { entry.roomId = ROOM; });
+    t.state.update('bot_other', 'actor-2', entry => { entry.roomId = 'room-other'; });
+    const result = await t.runtime.searchOtherRooms('tea', {});
+    expect(result.hits.map(hit => hit.teammateId)).toEqual(['bot_other']);
+    expect(result.incomplete).toBe(true);
+  });
+
+
+  it('supports searchOwnRoom and cached readOwnRoomHistory for local-home companions while respecting localOnly and excludeBotId', async () => {
+    let historyCalls = 0;
+    const t = setup({ home: 'desk',
+      handler: (route) => {
+        if (route.includes(`/conversations/${ROOM}/search?`)) {
+          return [{ id: 's1', seq: '1', authorId: 'actor-1', createdAt: new Date(1_000).toISOString(), content: [{ type: 'text', text: 'coffee notes' }] }];
+        }
+        if (route.includes(`/conversations/${ROOM}/messages?`)) {
+          historyCalls += 1;
+          if (route.includes('before=1')) return [];
+          return [{ id: 'm1', seq: '1', authorId: 'human', createdAt: new Date(2_000).toISOString(), content: [{ type: 'text', text: 'from old mac' }] }];
+        }
+        return [];
+      },
+    });
+    t.actors.push({ id: 'actor-2', kind: 'bot', externalId: 'bot_other', name: 'Other', homeDeviceId: 'laptop' });
+    t.state.update('bot_mia', 'actor-1', entry => { entry.roomId = ROOM; });
+    t.state.update('bot_other', 'actor-2', entry => { entry.roomId = 'room-other'; });
+
+    const searched = await t.runtime.searchOwnRoom('bot_mia', 'coffee');
+    expect(searched?.hits.map(hit => [hit.teammateId, hit.messageId])).toEqual([['bot_mia', 's1']]);
+
+    const [first, second] = await Promise.all([
+      t.runtime.readOwnRoomHistory('bot_mia'),
+      t.runtime.readOwnRoomHistory('bot_mia'),
+    ]);
+    const third = await t.runtime.readOwnRoomHistory('bot_mia');
+    expect(historyCalls).toBe(1);
+    expect(first?.messages.map(m => m.id)).toEqual(['m1']);
+    expect(second?.messages.map(m => m.id)).toEqual(['m1']);
+    expect(third?.messages.map(m => m.id)).toEqual(['m1']);
+    await expect(t.runtime.readOwnRoomHistory('bot_mia', '2')).resolves.toEqual(first);
+    expect(historyCalls).toBe(1);
+    await expect(t.runtime.readOwnRoomHistory('bot_mia', '1')).resolves.toMatchObject({ messages: [], snapshotBefore: '1' });
+    await expect(t.runtime.readOwnRoomHistory('bot_mia')).resolves.toEqual(first);
+    expect(historyCalls).toBe(3);
+
+    const excluded = await t.runtime.searchOtherRooms('coffee', { excludeBotId: 'bot_other' });
+    expect(excluded.hits).toEqual([]);
+
+    t.runtime.dispose();
+    const off = setup({ home: 'desk', sync: { off: true } });
+    off.state.update('bot_mia', 'actor-1', entry => { entry.roomId = ROOM; });
+    expect(await off.runtime.searchOwnRoom('bot_mia', 'coffee')).toBeNull();
+    expect(await off.runtime.readOwnRoomHistory('bot_mia')).toBeNull();
+  });
+
+});
 
 describe('take over', () => {
   it('moves the home with compare-and-set, then builds the local companion', async () => {

@@ -54,6 +54,12 @@ export interface SlackHookConfigState {
   telegramEnabled: boolean;
   /** X (Twitter) provider 独立开关。 */
   xEnabled: boolean;
+  feishuEnabled?: boolean;
+  discordEnabled?: boolean;
+  feishuBindingCache?: ProviderBindingCacheEntry | null;
+  discordBindingCache?: ProviderBindingCacheEntry | null;
+  feishuDefaultWorkspace?: string | null;
+  discordDefaultWorkspace?: string | null;
   /** Explicit companion assignment; absent preserves ordinary X tasks. */
   xCompanionBotId?: string | null;
   /** 服务器地址覆写(高级/调试用, 无 UI 入口); null = 跟随内置默认。 */
@@ -173,7 +179,7 @@ export interface SlackHookStore {
   /** 实际生效的服务器地址(覆写优先, 否则内置默认)。 */
   effectiveUrl(): string;
   setEnabled(enabled: boolean): SlackHookConfigState;
-  setProviderEnabled(provider: 'slack' | 'telegram' | 'x', enabled: boolean): SlackHookConfigState;
+  setProviderEnabled(provider: 'slack' | 'telegram' | 'x' | 'feishu' | 'discord', enabled: boolean): SlackHookConfigState;
   anyProviderEnabled(): boolean;
   setWorkspaces(workspaces: Record<string, string>): SlackHookConfigState;
   /** (multi-team)覆写本地绑定缓存(bind.state / 绑定行变化后由 manager 调用)。 */
@@ -181,7 +187,7 @@ export interface SlackHookStore {
   setLifecycleAnnouncementOverride(enabled: boolean | null): SlackHookConfigState;
   /** provider-neutral(Telegram / X)confirmed 绑定的本地影子写入。 */
   setProviderBindingCache(
-    provider: 'telegram' | 'x',
+    provider: 'telegram' | 'x' | 'feishu' | 'discord',
     entry: ProviderBindingCacheEntry | null,
   ): SlackHookConfigState;
   /**
@@ -190,7 +196,7 @@ export interface SlackHookStore {
    * 写进去的非法值会在下次握手时被协议拒收, 那时已经离用户操作很远了。
    */
   setProviderDefaultWorkspace(
-    provider: 'telegram' | 'x',
+    provider: 'telegram' | 'x' | 'feishu' | 'discord',
     alias: string | null,
   ): SlackHookConfigState;
   setXCompanionBotId(botId: string | null): SlackHookConfigState;
@@ -210,6 +216,8 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore {
       bindingCache: ProviderBindingCacheEntry | null;
       defaultWorkspace: string | null;
     };
+    feishu: AccountState['telegram'];
+    discord: AccountState['telegram'];
     x: {
       enabled: boolean;
       companionBotId?: string | null;
@@ -291,6 +299,8 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore {
       lifecycleAnnouncementOverride: null,
     },
     telegram: { enabled: false, bindingCache: null, defaultWorkspace: null },
+    feishu: { enabled: false, bindingCache: null, defaultWorkspace: null },
+    discord: { enabled: false, bindingCache: null, defaultWorkspace: null },
     x: { enabled: false, bindingCache: null, defaultWorkspace: null },
   });
 
@@ -344,10 +354,15 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore {
       row.slack && typeof row.slack === 'object' && !Array.isArray(row.slack)
         ? (row.slack as Record<string, unknown>)
         : {};
-    const telegram =
-      row.telegram && typeof row.telegram === 'object' && !Array.isArray(row.telegram)
-        ? (row.telegram as Record<string, unknown>)
-        : {};
+    const parseProvider = (value: unknown): AccountState['telegram'] => {
+      const item = value && typeof value === 'object' && !Array.isArray(value)
+        ? value as Record<string, unknown> : {};
+      return {
+        enabled: item.enabled === true,
+        bindingCache: parseProviderBindingCache(item.bindingCache),
+        defaultWorkspace: typeof item.defaultWorkspace === 'string' ? item.defaultWorkspace : null,
+      };
+    };
     const x =
       row.x && typeof row.x === 'object' && !Array.isArray(row.x)
         ? (row.x as Record<string, unknown>)
@@ -361,14 +376,9 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore {
             ? slack.lifecycleAnnouncementOverride
             : null,
       },
-      telegram: {
-        enabled: telegram.enabled === true,
-        bindingCache: parseProviderBindingCache(telegram.bindingCache),
-        // 同 x: 成员关系留给 viewOf 复核(这里 workspaces 还没读进来)。
-        // 旧配置文件没有这个键 —— 读成 null 即"没设过", 不需要迁移动作。
-        defaultWorkspace:
-          typeof telegram.defaultWorkspace === 'string' ? telegram.defaultWorkspace : null,
-      },
+      telegram: parseProvider(row.telegram),
+      feishu: parseProvider(row.feishu),
+      discord: parseProvider(row.discord),
       x: {
         enabled: x.enabled === true,
         companionBotId: typeof x.companionBotId === 'string' && x.companionBotId.length <= 200
@@ -407,6 +417,8 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore {
           lifecycleAnnouncementOverride: state.lifecycleAnnouncementOverride,
         },
         telegram: { enabled: false, bindingCache: null, defaultWorkspace: null },
+        feishu: { enabled: false, bindingCache: null, defaultWorkspace: null },
+        discord: { enabled: false, bindingCache: null, defaultWorkspace: null },
         x: { enabled: false, bindingCache: null, defaultWorkspace: null },
       },
     };
@@ -518,9 +530,9 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore {
     const accounts = [...Object.values(document.accounts), document.legacyAccount];
     for (const account of accounts) {
       if (account === undefined) continue;
-      // 两个 provider 都要清: 只清一个会让另一个的失效别名留在盘上, 用户之后
+      // 所有 provider 都要清，避免失效别名留在盘上, 用户之后
       // 重新添加同名别名(哪怕指向另一个目录)就把它无声复活。
-      for (const provider of ['telegram', 'x'] as const) {
+      for (const provider of ['telegram', 'x', 'feishu', 'discord'] as const) {
         const alias = account[provider].defaultWorkspace;
         if (alias === null || alias === undefined) continue;
         if (isSelectableWorkspace(document, alias)) continue;
@@ -547,6 +559,12 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore {
       enabled: account.slack.enabled,
       telegramEnabled: account.telegram.enabled,
       xEnabled: account.x.enabled,
+      feishuEnabled: account.feishu.enabled,
+      discordEnabled: account.discord.enabled,
+      feishuBindingCache: account.feishu.bindingCache ? { ...account.feishu.bindingCache } : null,
+      discordBindingCache: account.discord.bindingCache ? { ...account.discord.bindingCache } : null,
+      feishuDefaultWorkspace: selectableDefaultWorkspace(document, account.feishu.defaultWorkspace),
+      discordDefaultWorkspace: selectableDefaultWorkspace(document, account.discord.defaultWorkspace),
       xCompanionBotId: account.x.companionBotId ?? null,
       urlOverride: document.urlOverride,
       workspaces: { ...document.workspaces },
@@ -600,7 +618,7 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore {
     },
     anyProviderEnabled() {
       const state = read();
-      return state.enabled || state.telegramEnabled || state.xEnabled;
+      return state.enabled || state.telegramEnabled || state.xEnabled || !!state.feishuEnabled || !!state.discordEnabled;
     },
     setWorkspaces(workspaces) {
       const current = currentDocument();

@@ -145,6 +145,15 @@ describe('MessageSourceLabels plugin and row', () => {
     },
   );
 
+  it('opens the peer inbox instead of plugin settings for personal handoffs', () => {
+    render(<MessageSourceLabels sourcePlugin={{ pluginId: 'olume-peer:other:reply', name: '林工' }} />);
+    const button = screen.getByRole('button');
+    expect(button.textContent).toBe('peerInbox.messageSource:林工');
+    expect(button.getAttribute('title')).not.toContain('pluginViewDetail');
+    fireEvent.click(button);
+    expect(mocks.navigate).toHaveBeenCalledWith('/messages');
+  });
+
   it('labels plugin messages and opens the plugin detail', () => {
     render(<MessageSourceLabels sourcePlugin={{ pluginId: 'ghost.notes', name: 'Notes' }} />);
     const button = screen.getByRole('button');

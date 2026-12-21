@@ -9,6 +9,15 @@ export interface ModelRoute {
   effort: string;
   fastMode: boolean | 'ultrafast';
   agentDeviceId?: string | null;
+  modelGroup?: string;
+}
+
+const MODEL_GROUP_ID_MAX = 64;
+
+function modelGroupId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const id = value.trim();
+  return id && id.length <= MODEL_GROUP_ID_MAX ? id : null;
 }
 
 export function normalizeModelRoute(value: unknown): ModelRoute | null {
@@ -26,12 +35,14 @@ export function normalizeModelRoute(value: unknown): ModelRoute | null {
   if (typeof record.model !== 'string' || !record.model.trim()) return null;
   if (record.agentDeviceId != null && (typeof record.agentDeviceId !== 'string'
     || !/^[A-Za-z0-9_.:-]{1,128}$/.test(record.agentDeviceId))) return null;
+  const modelGroup = modelGroupId(record.modelGroup);
   return {
     harness: record.harness === 'codex' || record.harness === 'pi' ? record.harness : 'claude',
     model: record.model.trim(),
     providerId: typeof record.providerId === 'string' && record.providerId.trim() ? record.providerId.trim() : null,
     effort: typeof record.effort === 'string' ? record.effort : '',
     fastMode: (record.fastMode === 'ultrafast' ? 'ultrafast' : record.fastMode === true),
+    ...(modelGroup ? { modelGroup } : {}),
     ...(typeof record.agentDeviceId === 'string' ? { agentDeviceId: record.agentDeviceId.trim() } : {}),
   };
 }

@@ -26,6 +26,7 @@
  *   - 上下文窗口 / content 解析复用 mapper.ts 的 messageToCamel(走 drizzle 驼峰行)。
  */
 
+import { HistoryPageBudget } from './historyPageBudget.js';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
 
 import type {
@@ -193,7 +194,8 @@ export async function searchChatHistoryHybrid(
   }
   const start = Math.max(0, Math.min(args.offset, pool.length));
   const pageEntries = pool.slice(start, start + args.limit);
-  const nextOffset = start + args.limit < pool.length ? start + args.limit : null;
+  const pageBudget = args.historyToolPageBudget ? new HistoryPageBudget() : null;
+  let consumed = 0;
 
   // radius=0 is the conversation-search hot path. Hydrate the whole page in
   // one worker RPC; callers that need neighbours keep the original window query.
@@ -206,7 +208,7 @@ export async function searchChatHistoryHybrid(
   const hits: SearchChatHistoryHit[] = [];
   for (const fe of pageEntries) {
     const meta = metaById.get(fe.messageId);
-    if (!meta) continue; // 理论不会发生(fused 的 id 必来自两路 arm)
+    if (!meta) { consumed++; continue; }
     const context =
       anchorContexts?.get(fe.messageId) ??
       (anchorContexts
@@ -218,7 +220,7 @@ export async function searchChatHistoryHybrid(
             args.roles,
             args.contextRadius,
           ));
-    hits.push({
+    const hit = {
       messageId: fe.messageId,
       sessionId: meta.sessionId,
       role: meta.role,
@@ -229,14 +231,20 @@ export async function searchChatHistoryHybrid(
       vectorRank: fe.vectorRank,
       vectorDistance: meta.distance,
       context,
-    });
+    };
+    if (pageBudget && !pageBudget.tryAdd(hit)) break;
+    hits.push(hit);
+    consumed++;
+    if (pageBudget?.full) break;
   }
+  const nextOffset = start + consumed < pool.length ? start + consumed : null;
 
   // 6) session 元数据(顶层 map, 避免逐条命中重复)
   const sessions = await fetchSessionsMeta(hits.map((h) => h.sessionId));
 
   return {
     hits,
+    ...(pageBudget && start === 0 ? { candidateMessageIds: pool.map(row => row.messageId) } : {}),
     sessions,
     vectorUsed: vec.skipReason === null,
     vectorSkipReason: vec.skipReason,
@@ -332,7 +340,7 @@ async function runVectorArm(
   const { clause, params } = buildFilterClause(args, workdirCandidates);
   // The availability probe and KNN must see the same eligible rows. Probing the
   // full vector table would expose hidden data through vector_used/skip_reason.
-  const eligibleRowids = args.remoteVisibleOnly
+  const eligibleRowids = args.remoteVisibleOnly || args.teammateId || args.source || args.sessionIds
     ? `rowid IN (
         SELECT j.rowid FROM embedding_jobs j
         JOIN messages m ON m.id = j.source_id
@@ -345,7 +353,7 @@ async function runVectorArm(
   try {
     const probe = await getDbClient().queryOne<{ rowid: number }>(
       `SELECT rowid FROM "${CHAT_VEC_TABLE}" ${eligibleRowids ? `WHERE ${eligibleRowids}` : ''} LIMIT 1`,
-      args.remoteVisibleOnly ? params : [],
+      eligibleRowids ? params : [],
     );
     if (!probe) {
       return {
@@ -423,7 +431,7 @@ async function runVectorArm(
       distance: number;
     }>(sql, [
       f32,
-      ...(args.remoteVisibleOnly ? params : []),
+      ...(eligibleRowids ? params : []),
       vectorPoolLimit * VEC_OVERFETCH,
       ...params,
       vectorPoolLimit,
@@ -454,6 +462,16 @@ function buildFilterClause(
   const conds: string[] = ['m.rewind_at IS NULL'];
   if (args.remoteVisibleOnly) conds.push(remoteVisibleSessionSql('s'));
   const params: unknown[] = [];
+  if (args.teammateId) {
+    conds.push(
+      'EXISTS (SELECT 1 FROM bot_session_links hcf WHERE hcf.session_id = s.id AND hcf.bot_id = ?)',
+    );
+    params.push(args.teammateId);
+  }
+  if (args.source) {
+    conds.push('s.source = ?');
+    params.push(args.source);
+  }
   if (args.sessionIds && args.sessionIds.length > 0) {
     conds.push(`m.session_id IN (${args.sessionIds.map(() => '?').join(',')})`);
     params.push(...args.sessionIds);

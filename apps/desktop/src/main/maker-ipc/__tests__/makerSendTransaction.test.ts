@@ -3219,12 +3219,14 @@ describe('message source notes', () => {
       text: 'hello',
       sourceDevice: { deviceId: 'forged', platform: 'mobile' },
       sourcePlugin: { pluginId: 'forged' },
+      peerInbox: { messageId: 'forged', claimClientId: 'forged' },
       botTaskCoordination: { delegationId: 'forged', senderSessionId: 'child', runSequence: 1 },
       agentOmitsTriggerPrefix: true,
     } as unknown as AgentInputQueuedMessage;
     const local = stampTrustedDeviceLinkQueuedOrigin(forged, false, phone);
     expect(local).not.toHaveProperty('sourceDevice');
     expect(local).not.toHaveProperty('sourcePlugin');
+    expect(local).not.toHaveProperty('peerInbox');
     expect(local).not.toHaveProperty('agentOmitsTriggerPrefix');
     expect(local).not.toHaveProperty('botTaskCoordination');
     expect(stampTrustedDeviceLinkQueuedOrigin(forged, true)).not.toHaveProperty('sourceDevice');
@@ -4503,5 +4505,58 @@ describe('Agent prewarm', () => {
     expect(deps.bootstrapSession).toHaveBeenCalledOnce();
     expect(deps.bootstrapSession).toHaveBeenCalledWith(expect.objectContaining({ userPrompt: 'mine', workingDir: '/repo' }));
     expect(live?.send).toHaveBeenCalledOnce();
+  });
+});
+
+describe('收件箱输入派发', () => {
+  const options = {
+    peerInbox: { messageId: 'm', claimClientId: 'first' },
+    persistUserMessage: { clientId: 'retry', content: '请处理' },
+  };
+
+  it('未注册接收器的回合不允许当作桌面本人输入', async () => {
+    const { deps, session } = createDeps();
+    await expect(createMakerSendTransaction(deps).sendToAgentAccepted(
+      'session-1', '请处理', undefined, options,
+    )).rejects.toThrow('PEER_INBOX_UNAVAILABLE');
+    expect(session.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { valid: true, revoked: false },
+    { valid: false, revoked: false },
+    { valid: false, revoked: true },
+  ])('领取消息进入模型前复核授权，领取有效 $valid，关联内容已撤权 $revoked', async ({ valid, revoked }) => {
+    const prepared = {
+      policy: {
+        origin: { kind: 'im' as const, channel: 'olume' as const, taskId: 'm' },
+        autoReviewContext: { requesterAuthority: 'guest' as const, source: 'direct' as const },
+        confirmationSurface: 'desktop' as const,
+        forceConfirmToolCall: () => true,
+      },
+      beforeStart: vi.fn(async () => {}),
+      assertCurrent: vi.fn(() => { if (!valid) throw new Error('CLAIM_LOST'); }),
+      stop: vi.fn(),
+    };
+    const preparePeerTurn = vi.fn(() => prepared);
+    const dispatch = vi.fn();
+    const { deps, session } = createDeps({ preparePeerTurn, prepareProductTurn: () => dispatch });
+    const guard = vi.fn(async () => { throw new Error('MCP_APP_CARD_UNAVAILABLE'); });
+    const sent = createMakerSendTransaction(deps).sendToAgentAccepted('session-1', '请处理', undefined, {
+      ...options,
+      ...(revoked && { [MCP_APP_MESSAGE_GUARD]: guard }),
+    });
+    if (valid) await expect(sent).resolves.toMatchObject({ accepted: true });
+    else await expect(sent).rejects.toThrow(revoked ? 'MCP_APP_CARD_UNAVAILABLE' : 'CLAIM_LOST');
+    expect(preparePeerTurn).toHaveBeenCalledWith(session, 'session-1', 'm', 'first');
+    const actual = vi.mocked(session.send).mock.calls[0]![1]!;
+    expect(actual.turnPermissionPolicy).toBe(prepared.policy);
+    expect(actual[MAIN_OWNED_SEND_CONTEXT]).toBeUndefined();
+    expect(actual[AUTO_REVIEW_USER_INTENT]).toBe('');
+    expect(guard).toHaveBeenCalledTimes(revoked ? 1 : 0);
+    expect(prepared.beforeStart).toHaveBeenCalledTimes(revoked ? 0 : 1);
+    expect(prepared.assertCurrent).toHaveBeenCalledTimes(revoked ? 0 : 1);
+    expect(dispatch).toHaveBeenCalledTimes(valid ? 1 : 0);
+    expect(prepared.stop).toHaveBeenCalledTimes(valid ? 0 : 1);
   });
 });

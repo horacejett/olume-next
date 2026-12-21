@@ -102,10 +102,10 @@ export const HOOK_CONTROL_EVENT = {
 export const HOOK_WORKSPACE_PROVIDER_SOURCE_MAX_ENTRIES = 256;
 
 /**
- * Cindy relay 当前支持的客户端 provider。协议包 HOOK_PROVIDERS 的手抄副本
+ * 官方消息服务支持的客户端 provider。协议包 HOOK_PROVIDERS 的手抄副本
  * (shared 层刻意不引协议包)——协议 bump 新增 provider 时必须手动同步。
  */
-export type HookProvider = 'slack' | 'telegram' | 'x';
+export type HookProvider = 'slack' | 'telegram' | 'x' | 'feishu' | 'discord';
 
 /** provider-neutral 状态机(非 slack legacy 线)覆盖的 provider。 */
 export type NeutralHookProvider = Exclude<HookProvider, 'slack'>;
@@ -317,6 +317,8 @@ export interface SlackHookView {
   telegram: ProviderHookView;
   /** 平级 X (Twitter) hook 服务状态。 */
   x: ProviderHookView;
+  feishu?: ProviderHookView;
+  discord?: ProviderHookView;
 }
 
 /** 工作区别名的合法格式(与 hook server 侧约定一致)。 */
@@ -344,7 +346,7 @@ export const HOOK_CHAT_WORKSPACE_ALIAS = 'chat';
  */
 export interface HookWorkspaceProviderSourceEntry {
   agentDeviceId?: string | null;
-  channel: 'slack' | 'telegram' | 'x';
+  channel: 'slack' | 'telegram' | 'x' | 'feishu' | 'discord';
   /** Slack multi-team 归属; Telegram / X / 单绑定为 null。 */
   teamId: string | null;
   workspace: string;

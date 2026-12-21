@@ -32,6 +32,8 @@ import {
   HOOK_FEATURE_PROVIDER_PREFS,
   HOOK_FEATURE_PROVIDER_TELEGRAM,
   HOOK_FEATURE_PROVIDER_X,
+  HOOK_FEATURE_PROVIDER_FEISHU,
+  HOOK_FEATURE_PROVIDER_DISCORD,
   HOOK_FEATURE_SESSION_PICKER,
   HOOK_FEATURE_SESSION_NEW,
   HOOK_FEATURE_SLACK_TOOLS,
@@ -112,7 +114,9 @@ import {
 import { parseTelegramConnectUrl } from './telegramDeepLink.js';
 import { parseXConnectUrl, xProfileUrlOrNull } from './xDeepLink.js';
 import type { HookTransport, HookTransportOpts, HookTransportStatus } from './transport.js';
-import { providerForExternalKey, providerForTaskDispatch } from './providerRouting.js';
+import { feishuBotUrlOrNull, parseFeishuConnectUrl } from './feishuDeepLink.js';
+import { discordAddToServerUrlOrNull, discordBotUrlOrNull, isDiscordSnowflake, parseDiscordConnectUrl } from './discordDeepLink.js';
+import { discordLaneIdentityOf, feishuLaneIdentityOf, providerForExternalKey, providerForTaskDispatch } from './providerRouting.js';
 export { providerForExternalKey, providerForTaskDispatch } from './providerRouting.js';
 
 /** dispatcher / bindings 的 connectionId 基础键；运行时追加账号与 provider。 */
@@ -151,6 +155,8 @@ export interface HookControlManagerDeps {
   getTelegramUrl: () => string;
   /** X (Twitter) 平级服务端点；空字符串表示当前环境尚未部署该服务。 */
   getXUrl: () => string;
+  getFeishuUrl?: () => string;
+  getDiscordUrl?: () => string;
   /** 登录 accessToken 源(transport 每次建连实时取; null = 未登录)。 */
   getAuthToken: () => Promise<string | null>;
   /** upgrade 401 后强制刷新一次登录凭证；成功后 transport 立即重连。 */
@@ -216,6 +222,8 @@ export interface HookControlManagerDeps {
    */
   openTelegramUrl?: (url: string) => void | Promise<void>;
   /** X URL 的 main 安全边界(语义同 openTelegramUrl, 校验走 validateXExternalUrl)。 */
+  openFeishuUrl?: (url: string) => void | Promise<void>;
+  openDiscordUrl?: (url: string) => void | Promise<void>;
   openXUrl?: (url: string) => void | Promise<void>;
   log: { info(msg: string): void; warn(msg: string): void };
 }
@@ -392,6 +400,8 @@ export class HookNotConnectedError extends Error {
  * 抽成纯函数以便在 IPC 组装层复用并单测(不牵扯 electron)。
  */
 export function hookNotConnectedIpcMessage(provider: HookProvider | null): string {
+  if (provider === 'feishu') return '飞书未连接';
+  if (provider === 'discord') return 'Discord 未连接';
   return provider === 'telegram'
     ? 'Telegram provider is not connected'
     : provider === 'x'
@@ -476,15 +486,17 @@ export type NeutralHookProvider = Exclude<ClientHookProvider, 'slack'>;
 /**
  * 该 provider 的默认工作目录别名(null = 用内置「对话」伪目录)。
  *
- * 只有 provider-neutral 的两条线有: Slack 的默认值走它自己那张卡。协议里
+ * 只有 provider-neutral 的连接有: Slack 的默认值走它自己那张卡。协议里
  * `hello.defaultWorkspace` 本身是 provider 无关字段, 每条 lane 各带自己那份。
  */
 function defaultWorkspaceOf(
-  config: Pick<SlackHookConfigState, 'telegramDefaultWorkspace' | 'xDefaultWorkspace'>,
+  config: Pick<SlackHookConfigState, 'telegramDefaultWorkspace' | 'xDefaultWorkspace' | 'feishuDefaultWorkspace' | 'discordDefaultWorkspace'>,
   provider: HookProvider | undefined,
 ): string | null {
   if (provider === 'telegram') return config.telegramDefaultWorkspace;
   if (provider === 'x') return config.xDefaultWorkspace;
+  if (provider === 'feishu') return config.feishuDefaultWorkspace ?? null;
+  if (provider === 'discord') return config.discordDefaultWorkspace ?? null;
   return null;
 }
 
@@ -523,6 +535,8 @@ interface NeutralProviderConfig {
    * failed + invalid-connect-url, 被拒的链接不进任何 renderer 可见快照)。
    */
   normalizePendingPayload: (payload: ProviderBindStatusPayload) => ProviderBindStatusPayload;
+  normalizeBindingPayload?: (payload: ProviderBindStatusPayload) => ProviderBindStatusPayload;
+  autoOpenConnectUrl?: boolean;
   /** renderer 动作 → 待打开的 provider URL(null = 该动作当前不可用)。 */
   actionUrl: (action: ProviderOpenAction, binding: ProviderBindingView) => string | null;
   /** main 安全边界内打开 provider URL(未注入 = 不支持自动打开, 仅剩复制链接)。 */
@@ -599,11 +613,24 @@ function connectionUpload(
 
 function uploadFor(lane: NeutralProviderLane, transport: HookTransport) {
   const { provider } = lane.config;
-  if (provider !== 'telegram') return;
+  if (provider !== 'telegram' && provider !== 'feishu' && provider !== 'discord') return;
   const features = lane.serverFeatures;
-  if (!transport.sendBinary || !features.includes(TELEGRAM_UPLOAD_FEATURE)) return;
-  return connectionUpload(provider, transport, () => lane.transport === transport && lane.serverFeatures === features
-    && lane.status === 'connected' && lane.config.isEnabled(), lane.pendingTools);
+  if (!transport.sendBinary || !features.includes(provider === 'telegram' ? TELEGRAM_UPLOAD_FEATURE : ATTACHMENT_UPLOAD_FEATURE)) return;
+  const current = () => lane.transport === transport && lane.serverFeatures === features
+    && lane.status === 'connected' && lane.config.isEnabled();
+  if (provider === 'telegram') return connectionUpload(provider, transport, current, lane.pendingTools);
+  // welcome 早于绑定快照。开始上传时锁定绑定，防止撤权或换绑后继续传输剩余分块。
+  return (source: string | Buffer, report?: (percent: number) => void, check?: () => void) => {
+    const binding = lane.binding;
+    const stillBound = () => current() && !lane.awaitingStateSnapshot
+      && binding?.state === 'confirmed' && lane.binding?.state === 'confirmed'
+      && lane.binding.bindingId === binding.bindingId && lane.binding.principalId === binding.principalId
+      && lane.binding.scopeId === binding.scopeId;
+    return connectionUpload(provider, transport, stillBound, lane.pendingTools)(source, report, () => {
+      if (!stillBound()) throw new Error('UPLOAD_REVOKED');
+      check?.();
+    });
+  };
 }
 
 export function createHookControlManager(deps: HookControlManagerDeps): HookControlManager {
@@ -613,6 +640,8 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     createTransport,
     getTelegramUrl,
     getXUrl,
+    getFeishuUrl = () => '',
+    getDiscordUrl = () => '',
     getAuthToken,
     refreshAuthToken,
     deviceInfo,
@@ -635,6 +664,8 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     openExternalUrl,
     openTelegramUrl,
     openXUrl,
+    openFeishuUrl,
+    openDiscordUrl,
     log,
   } = deps;
   const id = SLACK_HOOK_CONNECTION_ID;
@@ -817,6 +848,143 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     ...(openXUrl !== undefined ? { openUrl: openXUrl } : {}),
   };
 
+  const feishuProviderFeatures = [
+    HOOK_FEATURE_PROVIDER_BIND,
+    HOOK_FEATURE_PROVIDER_PREFS,
+    HOOK_FEATURE_PROVIDER_FEISHU,
+  ] as const;
+
+  const feishuConfig: NeutralProviderConfig = {
+    provider: 'feishu',
+    label: '飞书',
+    getUrl: getFeishuUrl,
+    notConfiguredError: '未配置飞书服务地址',
+    requiredFeatures: feishuProviderFeatures,
+    helloFeatures: [...feishuProviderFeatures, ATTACHMENT_UPLOAD_FEATURE],
+    isEnabled: () => !!store.get().feishuEnabled,
+    setEnabled: (enabled) => {
+      store.setProviderEnabled('feishu', enabled);
+    },
+    restoreCachedBinding: () => {
+      const cached = store.get().feishuBindingCache;
+      if (!cached) return null;
+      return {
+        provider: 'feishu',
+        state: 'confirmed',
+        attemptId: null,
+        bindingId: cached.bindingId,
+        principalId: cached.principalId,
+        principalName: cached.principalName,
+        scopeId: cached.scopeId,
+        scopeName: cached.scopeName,
+        connectUrl: null,
+        expiresAt: null,
+        reason: null,
+        remediationUrl: null,
+        actions: ['revoke'],
+      };
+    },
+    writeBindingCache: (entry) => {
+      store.setProviderBindingCache('feishu', entry);
+    },
+    normalizePendingPayload: (payload) => {
+      const connectLink = parseFeishuConnectUrl(payload.connectUrl ?? '');
+      if (connectLink.appId !== payload.scopeId) throw new Error('Feishu binding app does not match the negotiated scope');
+      return { ...payload, connectUrl: connectLink.url };
+    },
+    normalizeBindingPayload: (payload) => {
+      const remediationUrl = feishuBotUrlOrNull(payload.remediationUrl, payload.scopeId);
+      return {
+        ...payload,
+        remediationUrl,
+        actions: remediationUrl === null ? payload.actions.filter((action) => action !== 'open_provider') : payload.actions,
+      };
+    },
+    actionUrl: (action, bindingView) => {
+      if (action === 'connect' && bindingView.actions.includes('open_connect_url')) {
+        return bindingView.connectUrl;
+      }
+      if (action === 'provider' && bindingView.actions.includes('open_provider')) {
+        return feishuBotUrlOrNull(bindingView.remediationUrl, bindingView.scopeId);
+      }
+      return null;
+    },
+    ...(openFeishuUrl !== undefined ? { openUrl: openFeishuUrl } : {}),
+  };
+
+  const discordProviderFeatures = [
+    HOOK_FEATURE_PROVIDER_BIND,
+    HOOK_FEATURE_PROVIDER_PREFS,
+    HOOK_FEATURE_PROVIDER_DISCORD,
+  ] as const;
+
+  function discordLinkActions(scopeId: string | null, actions: readonly string[]): string[] {
+    return isDiscordSnowflake(scopeId)
+      ? [...actions]
+      : actions.filter((action) => action !== 'open_provider' && action !== 'add_to_group');
+  }
+
+  const discordConfig: NeutralProviderConfig = {
+    provider: 'discord',
+    label: 'Discord',
+    getUrl: getDiscordUrl,
+    notConfiguredError: '未配置 Discord 服务地址',
+    requiredFeatures: discordProviderFeatures,
+    helloFeatures: [...discordProviderFeatures, ATTACHMENT_UPLOAD_FEATURE],
+    isEnabled: () => !!store.get().discordEnabled,
+    setEnabled: (enabled) => {
+      store.setProviderEnabled('discord', enabled);
+    },
+    restoreCachedBinding: () => {
+      const cached = store.get().discordBindingCache;
+      if (!cached) return null;
+      return {
+        provider: 'discord',
+        state: 'confirmed',
+        attemptId: null,
+        bindingId: cached.bindingId,
+        principalId: cached.principalId,
+        principalName: cached.principalName,
+        scopeId: cached.scopeId,
+        scopeName: cached.scopeName,
+        connectUrl: null,
+        expiresAt: null,
+        reason: null,
+        remediationUrl: null,
+        actions: discordLinkActions(cached.scopeId, ['revoke', 'open_provider', 'add_to_group']),
+      };
+    },
+    writeBindingCache: (entry) => {
+      store.setProviderBindingCache('discord', entry);
+    },
+    normalizePendingPayload: (payload) => {
+      const connectLink = parseDiscordConnectUrl(payload.connectUrl ?? '');
+      if (connectLink.applicationId !== payload.scopeId) {
+        throw new Error('Discord binding app does not match the negotiated scope');
+      }
+      return { ...payload, connectUrl: connectLink.url };
+    },
+    normalizeBindingPayload: (payload) => ({
+      ...payload,
+      remediationUrl: null,
+      actions: discordLinkActions(payload.scopeId, payload.actions),
+    }),
+    actionUrl: (action, bindingView) => {
+      if (action === 'connect' && bindingView.actions.includes('open_connect_url')) {
+        return bindingView.connectUrl;
+      }
+      if (action === 'provider' && bindingView.actions.includes('open_provider')) {
+        return discordBotUrlOrNull(bindingView.scopeId);
+      }
+      if (action === 'add-to-group' && bindingView.actions.includes('add_to_group')) {
+        return discordAddToServerUrlOrNull(bindingView.scopeId);
+      }
+      return null;
+    },
+    autoOpenConnectUrl: false,
+    ...(openDiscordUrl !== undefined ? { openUrl: openDiscordUrl } : {}),
+  };
+
   function createNeutralLane(config: NeutralProviderConfig): NeutralProviderLane {
     return {
       config,
@@ -839,8 +1007,10 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
 
   const telegramLane = createNeutralLane(telegramConfig);
   const xLane = createNeutralLane(xConfig);
+  const feishuLane = createNeutralLane(feishuConfig);
+  const discordLane = createNeutralLane(discordConfig);
   /** 全部 provider-neutral 线; 遍历顺序即启动 / hello 重发顺序。 */
-  const lanes: readonly NeutralProviderLane[] = [telegramLane, xLane];
+  const lanes: readonly NeutralProviderLane[] = [telegramLane, xLane, feishuLane, discordLane];
   // key 收窄到 NeutralHookProvider: 'slack' 走 legacy 线, 在编译期就挡在本表外
   const laneByProvider = new Map<NeutralHookProvider, NeutralProviderLane>(
     lanes.map((lane) => [lane.config.provider, lane]),
@@ -1306,6 +1476,8 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       serverSlackCommunications: serverFeatures.includes('slack-communications'),
       telegram: laneView(telegramLane),
       x: laneView(xLane),
+      feishu: laneView(feishuLane),
+      discord: laneView(discordLane),
     };
   }
 
@@ -1616,10 +1788,10 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       }
       return;
     }
-    let acceptedPayload = payload;
+    let acceptedPayload = lane.config.normalizeBindingPayload?.(payload) ?? payload;
     if (payload.state === 'pending') {
       try {
-        acceptedPayload = lane.config.normalizePendingPayload(payload);
+        acceptedPayload = lane.config.normalizePendingPayload(acceptedPayload);
       } catch {
         // The renderer can copy a bind link without crossing shell.openExternal,
         // so validate the server value before it enters any renderer-visible
@@ -1676,6 +1848,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       clearLaneBindWatchdog(lane);
     }
     if (
+      lane.config.autoOpenConnectUrl !== false &&
       lane.openRequestId !== null &&
       acceptedPayload.replyTo === lane.openRequestId &&
       view.state === 'pending' &&
@@ -2116,7 +2289,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       msg.type === 'bind.state' ||
       msg.type === 'bind.update' ||
       msg.type === 'prefs.state' ||
-      (msg.type === 'tool.response' && expectedProvider !== 'telegram');
+      (msg.type === 'tool.response' && expectedProvider === 'x');
     if (
       (expectedProvider === 'slack' && neutralOnly) ||
       (expectedProvider !== 'slack' && slackOnly)
@@ -2222,7 +2395,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     }
     if (msg.type === 'tool.response') {
       // Slack 网关工具应答: replyTo 配对在途请求; 迟到帧(已超时清理)静默丢
-      // 物理连接独立配对，Telegram 只接受本线上传等待中的回执。
+      // 物理连接独立配对，只接受本连接正在等待的上传回执。
       const requests = lane?.pendingTools ?? pendingTools;
       const pending = requests.get(msg.payload.replyTo);
       if (pending === undefined) {
@@ -2561,6 +2734,26 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
         telegramGroupLane !== null &&
         (lane?.binding?.state !== 'confirmed' ||
           lane.binding.principalId !== telegramGroupLane.principalId);
+      const feishuIdentity =
+        provider === 'feishu' ? feishuLaneIdentityOf(msg.payload.externalKey) : null;
+      const feishuBindingMismatch =
+        provider === 'feishu' &&
+        (feishuIdentity === null ||
+          lane === null ||
+          lane.awaitingStateSnapshot ||
+          lane.binding?.state !== 'confirmed' ||
+          lane.binding.scopeId !== feishuIdentity.appId ||
+          lane.binding.principalId !== feishuIdentity.openId);
+      const discordIdentity =
+        provider === 'discord' ? discordLaneIdentityOf(msg.payload.externalKey) : null;
+      const discordBindingMismatch =
+        provider === 'discord' &&
+        (discordIdentity === null ||
+          lane === null ||
+          lane.awaitingStateSnapshot ||
+          lane.binding?.state !== 'confirmed' ||
+          lane.binding.scopeId !== discordIdentity.appId ||
+          lane.binding.principalId !== discordIdentity.userId);
       // 接收日志: 复用已有会话的派发在 dispatcher 里是静默路径(只有新建才留
       // worktree 痕迹), 没有这条就无法区分「没收到」和「静默复用」。lane
       // key 含 IM 用户/聊天标识，不写日志。
@@ -2570,7 +2763,9 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       if (
         provider !== expectedProvider ||
         (lane !== null && !laneCapabilityReady(lane)) ||
-        telegramGroupPrincipalMismatch
+        telegramGroupPrincipalMismatch ||
+        feishuBindingMismatch ||
+        discordBindingMismatch
       ) {
         log.warn(
           `task.dispatch rejected for unsupported or mismatched provider: requestId=${msg.payload.requestId}`,
@@ -2819,7 +3014,9 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       getAuthToken,
       refreshAuthToken,
       buildHello: () => buildHello(lane.config.helloFeatures, false, lane.config.provider),
-      onMessage: (msg, send) => handleBusinessMessage(provider, msg, send),
+      onMessage: (msg, send) => {
+        if (created !== null && lane.transport === created) handleBusinessMessage(provider, msg, send);
+      },
       onWelcome: (payload) => {
         if (created === null || lane.transport !== created) return;
         lane.serverFeatures = [...payload.features];

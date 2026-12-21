@@ -15,6 +15,7 @@
  * Feature Layout（比如 ChatFeature 里的 ChatSidebarUpper）。
  */
 
+import { PeerInboxBell } from '@/features/peer-inbox/PeerInboxBell';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -216,6 +217,11 @@ export function Sidebar({
               } as React.CSSProperties
             }
           />
+          {shouldMountFeatureContent && !isRail && (
+            <div className="ml-auto flex min-h-8 shrink-0 items-center pr-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+              <PeerInboxBell />
+            </div>
+          )}
         </div>
 
         {/* ConversationSearchProvider:在顶部导航行(SidebarTopNav 的「搜索」行)与功能槽
