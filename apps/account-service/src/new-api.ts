@@ -35,9 +35,13 @@ const tokenSchema = z.object({
   name: z.string(),
   status: z.number(),
 });
+const tokenLimit = z.number().int().positive().optional().catch(undefined);
 const modelSchema = z.object({
   data: z.array(z.object({
     id: z.string().min(1),
+    context_window: tokenLimit,
+    context_length: tokenLimit,
+    max_output_tokens: tokenLimit,
     supported_endpoint_types: z.array(z.string()).nullish().catch(undefined),
     capabilities: z.array(z.string()).nullish().catch(undefined),
     modalities: z.array(z.string()).nullish().catch(undefined),

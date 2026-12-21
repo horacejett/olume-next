@@ -161,13 +161,56 @@ describe("New API 适配合同", () => {
     ).rejects.toMatchObject({ code: "MODEL_CATALOG_NOT_CONFIGURED" });
   });
 
+  it("刷新时分字段采纳网关声明，忽略非法值，不扩大模型授权或输出窗口", async () => {
+    const model = { id: "gpt-5.6-sol", supported_endpoint_types: ["openai"] };
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: [
+        { ...model, context_window: 96_000, max_output_tokens: 12_000 },
+        { id: "unknown", supported_endpoint_types: ["openai"], context_window: 9000, max_output_tokens: 8000 },
+      ] }))
+      .mockResolvedValueOnce(Response.json({ data: [
+        { ...model, context_length: 64_000, max_output_tokens: -1 },
+        { ...model, id: "qwen3.8-max", context_window: "未知", max_output_tokens: 8192 },
+      ] }))
+      .mockResolvedValueOnce(Response.json({ data: [] }));
+    const adapter = createNewApiAdapter({
+      baseUrl, region: "global", tokenNamespace: "olume-test", fetch: transport, liveModels: true,
+    });
+    expect((await adapter.models(account)).models).toMatchObject([
+      { id: model.id, contextWindow: 96_000, maxOutputTokens: 12_000 },
+    ]);
+    expect((await adapter.models(account)).models).toMatchObject([
+      { id: model.id, contextWindow: 64_000, maxOutputTokens: 64_000 },
+      { id: "qwen3.8-max", contextWindow: 1_000_000, maxOutputTokens: 8192 },
+    ]);
+    expect((await adapter.models(account)).models).toEqual([]);
+  });
+
+  it("多个同名线路按字段取已声明的最小值，与返回顺序无关", async () => {
+    const model = { id: "gpt-5.6-sol", supported_endpoint_types: ["openai"] };
+    const data = [
+      { ...model, context_length: 96_000, max_output_tokens: 8192 },
+      { ...model, context_window: 64_000, max_output_tokens: 12_000 },
+      model,
+    ];
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data }))
+      .mockResolvedValueOnce(Response.json({ data: [...data].reverse() }));
+    const adapter = createNewApiAdapter({
+      baseUrl, region: "global", tokenNamespace: "olume-test", fetch: transport, liveModels: true,
+    });
+    const expected = [{ id: model.id, contextWindow: 64_000, maxOutputTokens: 8192 }];
+    expect((await adapter.models(account)).models).toMatchObject(expected);
+    expect((await adapter.models(account)).models).toMatchObject(expected);
+  });
+
   it("实时目录按同一凭据刷新授权，将可调用图片与聊天分开", async () => {
     const transport = vi.fn<typeof fetch>();
     const openai = { supported_endpoint_types: ["openai"] };
     transport.mockImplementationOnce(async (_url, init) => {
       expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer sk-private-key");
       return Response.json({ data: [
-        { id: "gpt-5.5", ...openai }, { id: "deepseek-v4-flash", ...openai },
+        { id: "gpt-5.5", ...openai }, { id: "deepseek-v4-flash", ...openai, context_window: 98_304, max_output_tokens: 8192 },
         { id: "gpt-image-2", ...openai }, { id: "gemini-3.1-flash-image", ...openai },
         { id: "explicit-nano-banana", ...openai, capabilities: ["image_generation"] },
         { id: "lab/painting-image", supported_endpoint_types: ["image-generation"] },

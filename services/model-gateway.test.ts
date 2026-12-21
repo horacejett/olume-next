@@ -126,6 +126,41 @@ describe('独立模型 worker HTTP 合同', () => {
     expect(app.upstream).not.toHaveBeenCalled();
   });
 
+  it('已授权账户刷新 V5 时取得各线路的真实预算，不向聊天清单混入向量模型', async () => {
+    const expected = [
+      ['deepseek-v4-flash', 1_048_576, 393_216],
+      ['deepseek-v4-pro', 1_048_576, 393_216],
+      ['deepseek-v4-flash-vision-exp', 1_048_576, 393_216],
+      ['qwen3.7-plus', 1_000_000, 131_072],
+      ['qwen3.8-max', 1_000_000, 131_072],
+      ['qwen3-vl-plus', 262_144, 32_768],
+      ['glm-5.2', 1_048_576, 131_072],
+      ['kimi-k2.6', 262_144, 16_384],
+      ['gpt-5.6-sol', 1_050_000, 128_000],
+      ['gpt-5.6-terra', 1_050_000, 128_000],
+      ['gpt-5.6-luna', 1_050_000, 128_000],
+      ['gpt-5.5', 1_050_000, 128_000],
+      ['claude-fable-5', 1_000_000, 128_000],
+      ['claude-sonnet-5', 1_000_000, 128_000],
+      ['claude-opus-4-8', 1_000_000, 128_000],
+      ['gemini-3.6-flash', 1_048_576, 65_536],
+      ['gemini-3.7-flash', 1_048_576, 65_536],
+    ] as const;
+    const app = await setup({ upstream: async () => Response.json({
+      data: [...expected.map(([id]) => id), 'text-embedding-v4'].map(id => ({
+        id, supported_endpoint_types: ['openai'],
+      })),
+    }) });
+    const response = await app.request('/api/model-access/models?schemaVersion=5', { headers: accountHeaders });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      schemaVersion: 5,
+      models: expected.map(([id, contextWindow, maxOutputTokens]) => ({
+        id, agents: ['pi'], contextWindow, maxOutputTokens,
+      })),
+    });
+  });
+
   it('区分登录失效、缺绑定和未配置，原样保留目录、调用说明和余额合同', async () => {
     const app = await setup({ upstream: async (url, init) => {
       const path = new URL(String(url)).pathname;

@@ -10,6 +10,9 @@ import providerFile from "../../../packages/model-providers/catalog/provider-mod
 
 export interface GatewayModel {
   id: string;
+  context_window?: number;
+  context_length?: number;
+  max_output_tokens?: number;
   supported_endpoint_types?: string[] | null;
   capabilities?: string[] | null;
   modalities?: string[] | null;
@@ -117,16 +120,41 @@ for (const models of Object.values(providerFile.providers)) {
   }
 }
 
-function resolveTextMetadata(id: string): TextModelMetadata | undefined {
+// New API 通常只返回 ID 和协议。仅补充官方线路与内置目录不一致或缺失的规格。
+// 同一 ID 可切换多条线路，选共同支持的范围。来源见 docs/model-limits-2026-12-21.md。
+const deepSeekV4 = { contextWindow: 1_048_576, maxOutputTokens: 393_216 };
+const gatewayLimits = new Map<string, Partial<TextModelMetadata>>([
+  ["deepseek-v4-flash", deepSeekV4],
+  ["deepseek-v4-flash-vision-exp", deepSeekV4],
+  ["deepseek-v4-pro", deepSeekV4],
+  ["qwen3.7-plus", { contextWindow: 1_000_000, maxOutputTokens: 131_072 }],
+  ["qwen3-vl-plus", { name: "Qwen3 VL Plus", contextWindow: 262_144, maxOutputTokens: 32_768 }],
+  ["glm-5.2", { contextWindow: 1_048_576 }],
+  ["kimi-k2.6", { maxOutputTokens: 16_384 }],
+  ["gemini-3.6-flash", { contextWindow: 1_048_576 }],
+  ["gemini-3.7-flash", { contextWindow: 1_048_576 }],
+]);
+
+function resolveTextMetadata(model: GatewayModel): TextModelMetadata | undefined {
+  const { id } = model;
   const base = findBaseModel(registry, id);
   const metadata = base || officialRouteIds.has(id) ? resolveModelMetadata(registry, "xd", id) : undefined;
   if (metadata?.modalities && !metadata.modalities.output.includes("text")) return;
   if (metadata?.mode && metadata.mode !== "chat") return;
   const provider = providerMetadata.get(id);
-  const name = metadata?.name ?? provider?.name;
-  const contextWindow = metadata?.contextWindow ?? provider?.contextWindow;
-  const maxOutputTokens = metadata?.maxOutputTokens ?? provider?.maxOutputTokens;
-  if (name && contextWindow && maxOutputTokens) return { name, contextWindow, maxOutputTokens };
+  const limits = gatewayLimits.get(id);
+  const name = metadata?.name ?? provider?.name ?? limits?.name;
+  const contextWindow = model.context_window
+    ?? limits?.contextWindow ?? metadata?.contextWindow ?? provider?.contextWindow;
+  const maxOutputTokens = model.max_output_tokens
+    ?? limits?.maxOutputTokens ?? metadata?.maxOutputTokens ?? provider?.maxOutputTokens;
+  if (!name || !contextWindow || !maxOutputTokens) return;
+  return { name, contextWindow, maxOutputTokens: Math.min(contextWindow, maxOutputTokens) };
+}
+
+function smallerLimit(a?: number, b?: number): number | undefined {
+  if (a === undefined || b === undefined) return a ?? b;
+  return Math.min(a, b);
 }
 
 /** 以每次网关返回的授权为准，既有人工配置只补覆盖项。媒体能力与未知协议不按聊天发布。 */
@@ -134,7 +162,15 @@ export function projectGatewayModels(
   entitled: readonly GatewayModel[],
   catalog: ListModelsResponseV5 | undefined,
 ): ListModelsResponseV5 {
-  const allowed = new Map(entitled.map((model) => [model.id, model]));
+  const allowed = new Map<string, GatewayModel>();
+  for (const model of entitled) {
+    const previous = allowed.get(model.id);
+    allowed.set(model.id, {
+      ...model,
+      context_window: smallerLimit(previous?.context_window, model.context_window ?? model.context_length),
+      max_output_tokens: smallerLimit(previous?.max_output_tokens, model.max_output_tokens),
+    });
+  }
   const images = projectGatewayImageModels(entitled, catalog);
   const imageIds = new Set(images.map(({ id }) => id));
   const models = catalog?.models.filter((override) => {
@@ -144,13 +180,10 @@ export function projectGatewayModels(
   for (const model of allowed.values()) {
     if (explicitImageCapabilities(model).declared || imageIds.has(model.id)) continue;
     if (!model.supported_endpoint_types?.includes("openai")) continue;
-    const metadata = resolveTextMetadata(model.id);
+    const metadata = resolveTextMetadata(model);
     if (!metadata) continue;
-    // 统一转接层的预算保守取值，避免把原厂上限当成当前通道的保证。
     models.push({
-      id: model.id, name: metadata.name, availability: "available", agents: ["pi"],
-      contextWindow: Math.min(32768, metadata.contextWindow),
-      maxOutputTokens: Math.min(4096, metadata.maxOutputTokens),
+      id: model.id, ...metadata, availability: "available", agents: ["pi"],
       perAgent: { pi: { wireProtocol: "openai-completions" } },
     });
   }
