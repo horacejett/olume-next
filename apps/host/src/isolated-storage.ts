@@ -11,19 +11,24 @@ import {
 } from './runtime-lock.js';
 import { createStorageFixture, fixtureOwner, openStoragePreview } from './test-support/storage-profile.js';
 
-function assertHeld(lease: HostRuntimeLease): void {
+export function assertHeld(lease: HostRuntimeLease): void {
   const stat = fs.lstatSync(lease.lockPath, { bigint: true });
   if (knownHostLeaseFileState(lease.lockPath, stat) !== 'held') throw new Error('测试进程已失去数据租约');
 }
 
 // 仅供独立测试进程调用。绝不接受现有 profile、用户标识或自定义迁移路径。
-export function startIsolatedStorage() {
+export function isolatedHome() {
   const home = os.tmpdir();
   if (!process.send || process.env.OLUME_STORAGE_PROBE !== '1' ||
       os.homedir() !== home || process.env.APPDATA !== home || process.env.CODEX_HOME !== path.join(home, '.codex') ||
       !path.basename(home).startsWith('olume-test-home-') || fs.realpathSync.native(process.cwd()) !== home) {
     throw new Error('仅允许从隔离验证入口启动');
   }
+  return home;
+}
+
+export function startIsolatedStorage() {
+  const home = isolatedHome();
   const profile = fs.realpathSync.native(fs.mkdtempSync(path.join(home, 'olume-host-probe-')));
   const root = identity(profile, true);
   const release: Array<() => void> = [];
