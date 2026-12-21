@@ -6,12 +6,16 @@ import path from 'node:path';
 
 import { nextBotModelRoute, botModelRouteRuntimeKey, selectBotFallbackRoute } from '../../../shared/botModelChain';
 import { createBotModelRouteReconciler } from '../../maker-ipc/botModelRouteReconciler';
+import { confirmLocalGroupSession, runLocalGroupBeforeSend } from '../../model-groups/localSession';
+import { readModelGroupSessionBinding } from '../../model-groups/sessionBindings';
+import { modelGroupCandidateKey } from '../../../shared/modelGroups';
 import { modelGroupsStore } from '../../model-groups/store';
 import type { ProviderView } from '@cindy/model-providers';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   readBotModelChainSettingsState,
+  availableLocalModelGroups,
   resetBotModelChainSettings,
   readEffectiveBotModelChain,
   readBotDispatchSelection,
@@ -32,7 +36,8 @@ const owner = vi.hoisted(() => ({ root: '', key: 'owner-a:1' }));
 vi.mock('../../appSessionState.js', () => ({
   getActiveAppSession: () => ({ dataOwnerId: owner.key }),
   activeOwnerScopeKey: () => owner.key,
-  ownerScopedUserDataPath: () => owner.root,
+  ownerScopedUserDataPath: (...parts: string[]) => path.join(owner.root, ...parts),
+  isAppSessionBoundaryPending: () => false,
 }));
 
 import { setModelVisibilityMirror } from '../model-visibility-mirror';
@@ -387,6 +392,41 @@ describe('local model groups at BOT dispatch', () => {
     agents: ['pi'], routing: { pi: {} }, auth: { method: 'api-key' },
     models: { pi: [{ id: 'same-name', name: 'model', defaultEnabled: true, efforts: ['low', 'high'], defaultEffort: 'low' }] },
   }) as unknown as ProviderView;
+
+  it('keeps a desktop task bound to the exact BYOK source until it disconnects, then switches to the enabled official source', async () => {
+    owner.root = await testRoot();
+    const providers = [provider('custom'), provider('xd')];
+    const selection = { type: 'route', id: 'work' };
+    await modelGroupsStore().writePatchAtomic({ routes: [{
+      id: 'work', name: 'Work', strategy: 'order', effort: 'high',
+      candidates: [
+        source('custom'), { ...source('custom'), agentDeviceId: 'other' },
+        { ...source('xd'), accountId: 'other' }, source('xd'),
+      ],
+    }] });
+    const current = {
+      ...source('custom'), status: 'active', source: 'desktop', effort: 'high', fastMode: false,
+      contextWindow: 0, contextTokens: 0, sdkSessionId: null, lastTurnEndedAt: null, scheduledModelBaseline: null,
+      remoteHostId: null, agentDeviceId: null, orcaRole: null, orcaRemoteLead: null,
+    } as const;
+    const sessionId = 'local-chat';
+    confirmLocalGroupSession(sessionId, { route: source('custom'), selection, confirmBinding: true }, current);
+    let row = current;
+    const apply = vi.fn(async () => {
+      row = { ...current, ...source('xd') };
+      return 'applied' as const;
+    });
+    const ports: Parameters<typeof runLocalGroupBeforeSend>[1] = {
+      read: async () => row, apply, ready: () => true,
+      available: (key, facts) => availableLocalModelGroups(key, { providers }, facts),
+    };
+    await runLocalGroupBeforeSend(sessionId, ports);
+    expect(apply).not.toHaveBeenCalled();
+    providers[0] = provider('custom', false);
+    await runLocalGroupBeforeSend(sessionId, ports);
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ ...source('xd'), effort: 'high' }), 'pi');
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(source('xd')));
+  });
 
   it('only expands at dispatch, keeps distinct sources, skips unavailable members and retries inside the group', async () => {
     const rootPath = await testRoot();

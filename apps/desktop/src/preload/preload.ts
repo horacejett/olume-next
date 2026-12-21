@@ -1313,6 +1313,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('model-groups:set', config),
     resolve: (request: import('../shared/modelGroups').ModelGroupResolveRequest): Promise<import('../shared/modelGroups').ModelGroupResolveResult> =>
       ipcRenderer.invoke('model-groups:resolve', request),
+    bindSession: (request: import('../shared/modelGroups').ModelGroupBindSessionRequest): Promise<import('../shared/modelGroups').ModelGroupBindSessionResult> =>
+      ipcRenderer.invoke('model-groups:bind-session', request),
   },
 
   // 意识仓库 (shared/ghost.ts)。listSync 走 sendSync:意识面板要与内置

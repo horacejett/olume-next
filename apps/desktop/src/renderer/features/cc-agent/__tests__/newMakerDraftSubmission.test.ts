@@ -5,6 +5,8 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { buildUserProvider, getModel, type PiReasoningEffort, type ProviderView } from '@cindy/model-providers';
 import { resolveSessionExecutionSelection } from '../../../../main/maker-ipc/sessionExecutionSelection';
+import { modelGroupCandidateKey } from '../../../../shared/modelGroups';
+import { bindModelGroupSession } from '../../model-groups/modelGroupsClient';
 import { resolveDraftModelGroup } from '../../model-groups/draftModelGroupRouting';
 import * as draftEffort from '../newMakerDraftModelPrefs';
 import { resolveDeviceLinkSubmission } from '../deviceLinkCreateArgs';
@@ -144,7 +146,9 @@ async function submit(options: {
     sessionId: params.id, agentKind: params.agentKind, workDir: params.workingDir ?? '/fixture/acp',
   }));
   vi.stubGlobal('window', { electronAPI: {
-    modelGroups: { resolve: vi.fn(async () => {
+    modelGroups: { bindSession: vi.fn(async request => ({
+      deferred: false, selection: request.selection, sessionId: request.sessionId, pickedKey: modelGroupCandidateKey(request.route),
+    })), resolve: vi.fn(async () => {
       if (options.group === 'owner-changed') ownerCurrent = false;
       return { outcome: options.group, route: { agentKind: 'pi', model: modelId, providerId: 'other', effort: 'high' } };
     }) },
@@ -188,6 +192,7 @@ async function submit(options: {
     }],
     activeModelGroup: options.group ? { type: 'route', id: 'team' } : null,
     resolveDraftModelGroup: vi.fn(resolveDraftModelGroup),
+    bindModelGroupSession: vi.fn(bindModelGroupSession),
     dbToMakerAgentKind: (kind: string) => kind === 'cc' ? 'claude-code' : kind,
     discardProvisionalDraftTask: vi.fn(async () => {}),
     pluginEngineTaskRef: { current: undefined },
@@ -275,6 +280,9 @@ describe('homepage submission to Main admission and first-message handoff', () =
     const result = await submit({ group: 'routed', providers: [provider(), provider('other', ['high'])] });
     expect(result.errors).toEqual([]);
     expect(result.environment.resolveDraftModelGroup).toHaveBeenCalledWith({ type: 'route', id: 'team' });
+    expect(result.environment.bindModelGroupSession).toHaveBeenCalledWith(
+      'created', { type: 'route', id: 'team' }, expect.objectContaining({ providerId: 'other', model: modelId }));
+    expect(await result.environment.bindModelGroupSession.mock.results[0].value).toBe(true);
     expect(result.environment.discardProvisionalDraftTask).toHaveBeenCalledOnce();
     expect(result.ipcCreate.mock.calls[0][0]).toMatchObject({ agentKind: 'pi', providerId: 'other', model: modelId, effort: 'high' });
     expect(result.sendMessage.mock.calls[0].slice(0, 4)).toEqual(['created', 'hello', modelId, 'high']);
@@ -284,6 +292,9 @@ describe('homepage submission to Main admission and first-message handoff', () =
     const result = await submit({ entry: 'goal', group: 'routed', providers: [provider(), provider('other', ['high'])] });
     expect(result.errors).toEqual([]);
     expect(result.ipcCreate.mock.calls[0][0]).toMatchObject({ providerId: 'other', model: modelId, effort: 'high' });
+    expect(result.environment.bindModelGroupSession).toHaveBeenCalledWith(
+      'created', { type: 'route', id: 'team' }, expect.objectContaining({ providerId: 'other', model: modelId }));
+    expect(await result.environment.bindModelGroupSession.mock.results[0].value).toBe(true);
     expect(result.setGoal).toHaveBeenCalledOnce();
   });
 

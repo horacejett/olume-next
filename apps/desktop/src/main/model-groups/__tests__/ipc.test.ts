@@ -2,20 +2,23 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MODEL_GROUPS_IPC } from '../../../shared/modelGroups';
+import { readModelGroupSessionBinding } from '../sessionBindings';
+import { runLocalGroupBeforeSend, type ReadLocalGroupSession } from '../localSession';
+import { MODEL_GROUPS_IPC, modelGroupCandidateKey } from '../../../shared/modelGroups';
 import { registerModelGroupsIpc } from '../ipc';
 
 const state = vi.hoisted(() => ({
   dir: '', owner: 'a', pending: false, remote: false, trusted: true,
   handlers: new Map<string, (event: unknown, data?: unknown) => unknown>(),
 }));
+vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
 vi.mock('electron', () => ({
   ipcMain: { handle: (channel: string, handler: (event: unknown) => unknown) => state.handlers.set(channel, handler) },
 }));
 vi.mock('../../appSessionState.js', () => ({
   getActiveAppSession: () => ({ dataOwnerId: state.owner }),
   activeOwnerScopeKey: () => state.owner,
-  ownerScopedUserDataPath: () => path.join(state.dir, state.owner),
+  ownerScopedUserDataPath: (...parts: string[]) => path.join(state.dir, state.owner, ...parts),
   isAppSessionBoundaryPending: () => state.pending,
 }));
 vi.mock('../../device-link/invoke-context.js', () => ({ isDeviceLinkInvoke: () => state.remote }));
@@ -36,11 +39,25 @@ const config = { routes: [{
   candidates: [{ agentKind: 'pi', providerId: 'local', model: 'test' }],
 }] };
 
+const primary = { agentKind: 'pi', providerId: 'local', model: 'test' } as const;
+const backup = { ...primary, providerId: 'other', effort: 'high' };
+const selection = { type: 'route', id: 'work' };
+const active = {
+  ...primary, status: 'active', source: 'desktop', effort: 'high', fastMode: false, contextWindow: 10000,
+  contextTokens: 777, sdkSessionId: 'sdk', lastTurnEndedAt: Date.now(), scheduledModelBaseline: null,
+  remoteHostId: null, agentDeviceId: null, orcaRole: null, orcaRemoteLead: null,
+} as const;
+const sessionId = 'session';
+const bind = (extra = {}) => state.handlers.get(MODEL_GROUPS_IPC.BIND_SESSION)!({}, {
+  sessionId, selection, route: primary, confirmBinding: true, ...extra,
+});
+const readRow = vi.fn<ReadLocalGroupSession>();
 beforeEach(async () => {
   state.dir = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-group-ipc-'));
   Object.assign(state, { owner: 'a', pending: false, remote: false, trusted: true });
   state.handlers.clear();
-  registerModelGroupsIpc();
+  readRow.mockReset().mockResolvedValue(active);
+  registerModelGroupsIpc(readRow);
 });
 
 afterEach(async () => {
@@ -85,4 +102,113 @@ describe('local model group settings IPC', () => {
       expect(await fs.readdir(state.dir)).toEqual([]);
     },
   );
+});
+
+describe('local desktop session binding and subsequent sends', () => {
+  beforeEach(async () => { await write({ routes: [{ ...config.routes[0], candidates: [primary, backup] }] }); });
+  it('persists the confirmed route, isolates owners and rechecks the owner across the DB read', async () => {
+    const pickedKey = modelGroupCandidateKey(primary);
+    await expect(bind()).resolves.toEqual({ deferred: false, sessionId, selection, pickedKey });
+    expect(readModelGroupSessionBinding(sessionId)).toMatchObject({ selection, pickedKey });
+    state.owner = 'b';
+    expect(readModelGroupSessionBinding(sessionId)).toBeNull();
+    state.owner = 'a';
+    readRow.mockImplementationOnce(async () => { state.owner = 'b'; return active; });
+    await expect(bind()).rejects.toThrow();
+    expect(readModelGroupSessionBinding(sessionId)).toBeNull();
+  });
+
+  it('rejects a different route, a different task source, a remote controller and a deleted group', async () => {
+    await expect(bind({ route: backup })).rejects.toThrow();
+    await expect(bind({ route: { ...primary, accountId: 'different' } })).rejects.toThrow();
+    readRow.mockResolvedValueOnce({ ...active, source: 'bot' });
+    await expect(bind()).rejects.toThrow();
+    state.remote = true;
+    await expect(bind()).rejects.toThrow();
+    state.remote = false;
+    await write({ routes: [] });
+    await expect(bind()).rejects.toThrow();
+    expect(readModelGroupSessionBinding(sessionId)).toBeNull();
+  });
+
+  function ports(off = false) {
+    const apply = vi.fn<Parameters<typeof runLocalGroupBeforeSend>[1]['apply']>(async () => {
+      readRow.mockResolvedValue({ ...active, providerId: backup.providerId });
+      return 'applied';
+    });
+    const available: Parameters<typeof runLocalGroupBeforeSend>[1]['available'] = async (_, facts) => {
+      for (const c of [primary, backup]) {
+        facts.set(modelGroupCandidateKey(c), {
+          available: c !== primary, modelName: c.model, sourceName: c.providerId, windows: null, contextWindow: 10000,
+        });
+      }
+      return { routes: [{
+        ...selection, strategy: 'order', name: '工作', candidates: [{ ...primary, off: true }, backup],
+        ...(off ? { autoSwitch: false as const } : {}),
+      }] };
+    };
+    return { read: readRow, apply, ready: () => true, available };
+  }
+
+  it('switches an unavailable primary on a later turn and commits the exact source only after a DB read-back', async () => {
+    await bind();
+    const deps = ports();
+    await runLocalGroupBeforeSend(sessionId, deps);
+    expect(deps.apply).toHaveBeenCalledWith(expect.objectContaining(backup), 'pi');
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(backup));
+    await runLocalGroupBeforeSend(sessionId, deps);
+    expect(deps.apply).toHaveBeenCalledOnce();
+  });
+
+  it('does not overwrite manual changes, pending work, scheduled overrides or an explicit auto-switch opt-out', async () => {
+    await bind();
+    const deps = ports();
+    await runLocalGroupBeforeSend(sessionId, { ...deps, ready: () => false });
+    readRow.mockResolvedValueOnce({ ...active, scheduledModelBaseline: 'temporary' });
+    await runLocalGroupBeforeSend(sessionId, deps);
+    await runLocalGroupBeforeSend(sessionId, { ...deps, available: ports(true).available });
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(primary));
+    readRow.mockResolvedValueOnce({ ...active, providerId: 'manual' });
+    await runLocalGroupBeforeSend(sessionId, deps);
+    expect(readModelGroupSessionBinding(sessionId)).toBeNull();
+    expect(deps.apply).not.toHaveBeenCalled();
+  });
+
+  it('uses the upstream vision branch for image turns and respects context compatibility', async () => {
+    await bind();
+    const deps = ports();
+    const available: typeof deps.available = async (_, facts) => {
+      for (const c of [primary, backup]) {
+        facts.set(modelGroupCandidateKey(c), {
+          available: true, modelName: c.model, sourceName: c.providerId, windows: null,
+          contextWindow: 10000, acceptsImage: c === backup,
+        });
+      }
+      return { routes: [{
+        ...selection, strategy: 'order', name: '工作', candidates: [primary, backup],
+        exceptions: [{ when: { type: 'image' }, use: 'vision' }],
+      }] };
+    };
+    await runLocalGroupBeforeSend(sessionId, { ...deps, available });
+    expect(deps.apply).not.toHaveBeenCalled();
+    readRow.mockResolvedValueOnce({ ...active, contextTokens: 15000 });
+    await runLocalGroupBeforeSend(sessionId, { ...deps, available }, { hasImages: true });
+    expect(deps.apply).not.toHaveBeenCalled();
+    await runLocalGroupBeforeSend(sessionId, { ...deps, available }, { hasImages: true });
+    expect(deps.apply).toHaveBeenCalledWith(expect.objectContaining(backup), 'pi');
+  });
+
+  it('does not commit an unapplied switch or send on the next owner during a provider refresh', async () => {
+    await bind();
+    const deps = ports();
+    deps.apply.mockResolvedValueOnce('staged').mockResolvedValueOnce('applied');
+    await runLocalGroupBeforeSend(sessionId, deps);
+    await runLocalGroupBeforeSend(sessionId, deps);
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(primary));
+    await expect(runLocalGroupBeforeSend(sessionId, { ...deps, available: (...args) => {
+      state.owner = 'b';
+      return deps.available(...args);
+    } })).rejects.toThrow();
+    expect(deps.apply).toHaveBeenCalledTimes(2);
+  });
 });

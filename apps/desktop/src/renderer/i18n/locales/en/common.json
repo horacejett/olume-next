@@ -812,6 +812,7 @@
       }
     },
     "picker": {
+      "bindingUnconfirmed": "Couldn’t confirm smart routing. Check the model in this session.",
       "chooseUnavailable": "No models available in “{{name}}”."
     },
     "settings": {

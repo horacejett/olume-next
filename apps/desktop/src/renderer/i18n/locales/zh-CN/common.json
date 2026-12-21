@@ -807,6 +807,7 @@
       }
     },
     "picker": {
+      "bindingUnconfirmed": "未能确认智能路由设置，请在任务中检查当前模型。",
       "chooseUnavailable": "「{{name}}」暂无可用模型。"
     },
     "settings": {

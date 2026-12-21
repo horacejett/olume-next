@@ -9,11 +9,11 @@ import {
 } from '@cindy/model-providers';
 import { modelGroupRouteFor } from '../../shared/modelGroupRouteFor.js';
 import {
-  modelGroupAutoSwitchFor, modelGroupAutoSwitchOn, resolveModelGroupCandidateEffort,
+  modelGroupAutoSwitchFor, modelGroupAutoSwitchOn, modelGroupCandidateKey, resolveModelGroupCandidateEffort,
   type ModelGroupResolveResult, type ModelGroupsConfig,
 } from '../../shared/modelGroups.js';
 import { expandBotModelGroups, modelGroupCandidateRoute } from '../model-groups/botRoutes.js';
-import { pickModelGroupCandidate } from '../model-groups/pick.js';
+import { pickModelGroupCandidate, type ModelGroupCandidateFacts } from '../model-groups/pick.js';
 import { readStoredModelGroupsConfig } from '../model-groups/store.js';
 import { checkModelRoute } from './model-route-guard.js';
 import { defaultBotModelChain } from '../../shared/botDefaultModelChain.js';
@@ -259,9 +259,10 @@ export async function readBotDispatchSelection(
   }) };
 }
 
-async function availableLocalModelGroups(
+export async function availableLocalModelGroups(
   owner: string,
   options?: Parameters<typeof readBotModelChainSettingsState>[0],
+  facts?: Map<string, ModelGroupCandidateFacts>,
 ): Promise<ModelGroupsConfig> {
   const assertOwner = () => {
     if (activeOwnerScopeKey() !== owner) throw new Error('Bot model chain owner changed');
@@ -285,10 +286,16 @@ async function availableLocalModelGroups(
       const agent = agentKind === 'cc' ? 'claude-code' : agentKind;
       const provider = views.find(view => view.id === providerId);
       const copy = provider?.models[agent]?.find(item => item.id === model);
+      const fact: ModelGroupCandidateFacts = {
+        available: false, modelName: model, sourceName: providerId, windows: null,
+        contextWindow: copy?.contextWindow, acceptsImage: copy?.modalities?.input.includes('image'),
+      };
+      facts?.set(modelGroupCandidateKey(candidate), fact);
       if (!provider?.connected || provider.suspended || provider.removed || !copy
         || !isModelSelectableForNewRoute(copy, { userProvider: provider.source === 'user' })
         || !isModelVisible(getModelVisibilityOverride(agent, providerId, model), copy.defaultEnabled)
         || checkModelRoute(views, agent, model, providerId).kind !== 'pass') return { ...candidate, off: true };
+      fact.available = true;
       return { ...candidate, effort: resolveModelGroupCandidateEffort(route, candidate, copy.efforts) ?? '' };
     }),
   }));

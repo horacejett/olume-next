@@ -1,7 +1,7 @@
 import { sanitizeLocalCustomModelGroupSelection, type ModelGroupSelection } from '../../../shared/modelGroups';
 import { previewModelGroup } from './modelGroupsClient';
 
-/** 组只在本机首轮选路。Main 重新检查实际可用来源，建会话时再按通常路径校验。 */
+/** 本机首轮选路。Main 重新检查实际可用来源，建会话时再按通常路径校验。 */
 export async function resolveDraftModelGroup(selection: ModelGroupSelection) {
   const local = sanitizeLocalCustomModelGroupSelection(selection);
   if (!local) return null;

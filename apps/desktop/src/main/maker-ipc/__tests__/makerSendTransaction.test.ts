@@ -637,6 +637,24 @@ describe('maker SEND transaction', () => {
     expect(session.send).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { mobile: false, remote: false, desktop: true },
+    { mobile: true, remote: true, desktop: false },
+    { mobile: false, remote: true, desktop: false },
+  ])('rechecks model groups only for ordinary local queued attachments (mobile=$mobile remote=$remote)', async ({ mobile, remote, desktop }) => {
+    const applyPendingAgentSwitch = vi.fn(async () => {});
+    const { deps } = createDeps({ applyPendingAgentSwitch });
+    await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', 'continue', undefined, {
+      fromMobileClient: mobile, fromDeviceLinkClient: remote,
+      persistUserMessage: {
+        clientId: 'image-input', content: JSON.stringify({ text: 'continue', files: [{ category: 'image' }] }),
+      },
+    });
+    expect(applyPendingAgentSwitch).toHaveBeenCalledWith('session-1', {
+      clientId: 'image-input', ...(desktop ? { desktopInput: true, hasImages: true } : {}),
+    });
+  });
+
   it.each([false, true])('records the actual model only at dispatch (scheduled=%s)', async (scheduled) => {
     const applyPendingAgentSwitch = vi.fn(async () => {});
     const onModelDispatched = vi.fn();
@@ -654,7 +672,7 @@ describe('maker SEND transaction', () => {
       },
     });
     expect(applyPendingAgentSwitch).toHaveBeenCalledWith('session-1',
-      { clientId: 'model-input', ...(scheduled ? { scheduled: true } : {}) });
+      { clientId: 'model-input', ...(scheduled ? { scheduled: true } : { desktopInput: true, hasImages: false }) });
     expect(onModelDispatched).toHaveBeenCalledExactlyOnceWith('session-1', 'model-input');
   });
 
