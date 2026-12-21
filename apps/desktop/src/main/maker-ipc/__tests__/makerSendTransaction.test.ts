@@ -1,3 +1,4 @@
+import { createScheduledQuotaDispatchGuard, isQuotaScheduleCurrent } from '../automaticContinueEligibility';
 import { createAgentHandoffPendingRegistry } from '../agentHandoff.js';
 import {
   CodexResumePreparationBlockedError,
@@ -3491,6 +3492,49 @@ describe('session-agent-switch handoff injection', () => {
     expect(deps.readAutoReviewHistory).toHaveBeenCalledOnce();
     expect(await opts.resolveAutoReviewUserIntent?.()).toBe(unavailable ? '' : 'Submit PR. Do not merge.');
   });
+
+  it.each(['deleted', 'paused', 'rebound', 'superseded', 'active', 'unbound', 'manual'])(
+    'revalidates scheduled quota ownership at the vendor boundary: %s', async (state) => {
+      const origin = { kind: 'scheduler', scheduleId: 's', scheduleName: 'Check', runId: 'r' } as const;
+      const schedule = state === 'deleted' ? undefined : {
+        status: state === 'paused' ? 'paused' : 'active',
+        targetSessionId: state === 'rebound' ? 'other' : state === 'unbound' ? null : 'session-1',
+      };
+      let current = true;
+      const vendor = vi.fn();
+      const { deps, session } = createDeps({
+        assertQuotaContinuation: createScheduledQuotaDispatchGuard({
+          origin: (_id, clientId) => current && clientId === 'quota' ? origin : undefined,
+          isScheduleActive: async (_scheduleId, sessionId) => {
+            if (state === 'superseded') current = false;
+            return isQuotaScheduleCurrent(schedule, sessionId);
+          },
+          reject: () => { throw new Error('stale schedule'); },
+        }),
+      });
+      vi.mocked(session.send).mockImplementation(async (_message, opts) => {
+        await opts?.onAccepted?.();
+        await opts?.resolveAutoReviewUserIntent?.();
+        opts?.onDispatching?.();
+        vendor();
+        return { accepted: true };
+      });
+      const send = createMakerSendTransaction(deps).sendToAgentAccepted('session-1', 'Follow up', undefined, {
+        persistUserMessage: {
+          clientId: 'quota', content: 'Follow up', delivery: 'turn',
+          ...(state === 'manual' ? {} : { autoResumeInfo: { reason: 'usage-limit-reset' } }),
+        },
+      });
+      if (['active', 'unbound', 'manual'].includes(state)) {
+        await send;
+        expect(vendor).toHaveBeenCalledOnce();
+        if (state === 'manual') expect(vi.mocked(session.send).mock.calls[0]?.[1]?.resolveAutoReviewUserIntent).toBeUndefined();
+      } else {
+        await expect(send).rejects.toThrow('stale schedule');
+        expect(vendor).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it.each(['plan-disabled', 'plan-enabled', 'plan-switching', 'permission-switching', 'missing-snapshot', 'replaced-session', 'final-boundary'])(
     'rejects scheduled vendor dispatch after authorization refresh: %s', async (change) => {

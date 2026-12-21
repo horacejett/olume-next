@@ -7,6 +7,7 @@ import {
   isAccountUsageLimitError,
   type UsageLimitAutoResumeDeps,
 } from '../usageLimitAutoResume';
+import { createAutomaticContinueEligibility } from '../automaticContinueEligibility';
 import { readTurnUsageResetAt } from '../../goal-host/usageLimit';
 import { USAGE_LIMIT_RESET_AUTO_RESUME_REASON } from '../../../shared/agentInputQueue';
 
@@ -563,4 +564,33 @@ describe('Minute limit discrimination', () => {
     await h.guard.resumeRestored(async () => true);
     expect(h.deps.continueSession).not.toHaveBeenCalled();
   });
+});
+
+it.each(['local', 'execution-device'] as const)('does not schedule a quota reset wait for a %s Orca Worker', async kind => {
+  const eligibility = createAutomaticContinueEligibility({
+    ownerEpoch: () => 'owner', isPaused: () => false,
+    readSession: async () => kind === 'local' ? { orcaRole: 'worker' } : {
+      orcaRemoteLead: JSON.stringify({ leadSessionId: 'lead', leadDeviceId: 'device', workerLabel: 'worker' }),
+    },
+    isShared: () => false, goalOwnsRecovery: async () => false,
+  });
+  const h = harness({ isEligible: eligibility.usageLimit });
+  expect(await h.guard.onTurnError('worker', LIMIT)).toBe(false);
+  expect(h.timers).toHaveLength(0);
+  expect(await eligibility.providerGroup('worker')).toBe(true);
+});
+
+it.each(['owner', 'paused', 'shared', 'inactive', 'bot'])('skips quota wait after eligibility changes: %s', async state => {
+  let checked = false;
+  const eligibility = createAutomaticContinueEligibility({
+    ownerEpoch: () => state === 'owner' && checked ? 'new' : 'owner',
+    isPaused: () => state === 'paused' && checked,
+    isShared: () => state === 'shared' && checked,
+    goalOwnsRecovery: async () => { checked = true; return false; },
+    readSession: async () => ({ status: state === 'inactive' ? 'archived' : 'active', source: state === 'bot' ? 'bot' : null }),
+  });
+  const h = harness({ isEligible: eligibility.usageLimit });
+  expect(await h.guard.onTurnError('session', LIMIT)).toBe(false);
+  expect(h.timers).toHaveLength(0);
+  expect(h.deps.resolveResetAt).not.toHaveBeenCalled();
 });

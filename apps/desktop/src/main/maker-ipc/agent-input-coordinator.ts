@@ -1291,6 +1291,9 @@ export class AgentInputCoordinator {
   private readonly accountLimitRecoveries = new WeakSet<object>();
   /** Only this saved continuation can cross a restore pause; the ordinary queue stays paused. */
   private readonly restoredUsageLimitRetryItems = new WeakSet<AgentInputQueuedMessage>();
+  // 保留额度恢复归属，不能将旧的定时执行上下文重新交给调度器。
+  private readonly quotaScheduleOrigins = new WeakMap<object, NonNullable<AgentInputQueuedMessage['origin']>>();
+  private readonly scheduledQuotaRetryItems = new WeakSet<object>();
   private readonly restoredQueueItems = new WeakSet<AgentInputQueuedMessage>();
   // 仅标记本进程创建的手动续接，避免从外部消息继承恢复意图。
   private readonly manualImageRecoveries = new WeakSet<AgentInputQueuedMessage>();
@@ -3414,6 +3417,7 @@ export class AgentInputCoordinator {
     const previousErrorReason = state.errorReason;
     const previousToolLoop = state.toolLoop;
     const previousStickyError = state.stickyError;
+    const quotaOrigin = usageWait ? this.scheduledQuotaOrigin(sessionId) : undefined;
     let retryItem = recovery.kind === 'active-turn' ? recovery.item : null;
     if (
       !continueItem &&
@@ -3441,6 +3445,10 @@ export class AgentInputCoordinator {
       // Keep the original user input/receipt and user-turn accounting. Only the
       // recovery activity metadata travels with its first durable user row.
       state.pendingQueue[0].autoResumeInfo = automaticResumeInfo;
+      if (quotaOrigin) {
+        this.quotaScheduleOrigins.set(state.pendingQueue[0], quotaOrigin);
+        this.scheduledQuotaRetryItems.add(state.pendingQueue[0]);
+      }
       if (state.queuePausedByRestore) this.restoredUsageLimitRetryItems.add(state.pendingQueue[0]);
     }
     if (recovery.kind === 'active-turn') {
@@ -3479,6 +3487,7 @@ export class AgentInputCoordinator {
       // Manual retry is a user takeover. The old scheduler waiter settles as
       // failed; its FireContext must not be inherited by the user's new turn.
       if (!automatic && isSchedulerOriginItem(item)) item.origin = undefined;
+      if (quotaOrigin) this.quotaScheduleOrigins.set(item, quotaOrigin);
       if (usageWait && state.queuePausedByRestore) this.restoredUsageLimitRetryItems.add(item);
       if (claudeInvalidImage && !automatic) this.manualImageRecoveries.add(item);
       state.pendingQueue.unshift(item);
@@ -6849,7 +6858,7 @@ export class AgentInputCoordinator {
     state.providerGroupSwitchHold = null;
     // Scheduled quota waits belong to the runner; do not hide their error behind
     // a provider-group takeover that this scheduled path does not start.
-    if (isSchedulerOriginItem(item)) return;
+    if (isSchedulerOriginItem(item) || this.quotaScheduleOrigins.has(item)) return;
     if (!this.willNotifyUsageLimitedTurnError(state, item)) return;
     const cause = this.getProviderGroupSwitchCandidate(sessionId, item, message, signals);
     if (!cause) return;
@@ -6868,7 +6877,7 @@ export class AgentInputCoordinator {
     message?: string,
     signals?: Omit<InterruptedTurnErrorSignals, 'message'>,
   ): AutoResumeAgentSwitchCause | null {
-    if (!this.deps.onUsageLimitedTurnError || isSchedulerOriginItem(item) || item.sharedTaskAuthor || item.peerInbox) return null;
+    if (!this.deps.onUsageLimitedTurnError || isSchedulerOriginItem(item) || this.quotaScheduleOrigins.has(item) || item.sharedTaskAuthor || item.peerInbox) return null;
     try {
       return this.deps.providerGroupSwitchCandidate?.(sessionId, { ...(signals ?? {}), message }, item) ?? null;
     } catch (err) {
@@ -7032,6 +7041,25 @@ export class AgentInputCoordinator {
     return Boolean(state?.recovery && this.accountLimitRecoveries.has(state.recovery) && isUsageLimitCandidateCurrent(state, token));
   }
 
+  scheduledQuotaOrigin(sessionId: string, clientId?: string): AgentInputQueuedMessage['origin'] {
+    const state = this.states.get(sessionId);
+    if (!state || this.isExecutionPaused(sessionId)) return undefined;
+    let recovery = state.recovery;
+    if (clientId) {
+      if (state.activeTurn?.item?.clientId !== clientId) return undefined;
+      const pending = this.pendingAutoResumeRecoveries.get(clientId);
+      if (!pending) return this.scheduledQuotaRetryItems.has(state.activeTurn.item)
+        ? this.quotaScheduleOrigins.get(state.activeTurn.item) : undefined;
+      if (pending.stateRef !== state || pending.attemptToken !== null) return undefined;
+      recovery = pending.recovery;
+    } else if (!isUsageLimitCandidateCurrent(state)) return undefined;
+    const item = recovery?.kind === 'active-turn' ? recovery.item
+      : recovery?.kind === 'queue-head' ? state.pendingQueue.find(item => item.clientId === recovery.clientId) : undefined;
+    if (!item || item.sharedTaskAuthor || item.peerInbox) return undefined;
+    const origin = item.origin ?? this.quotaScheduleOrigins.get(item);
+    return origin?.kind === 'scheduler' && origin.runId ? origin : undefined;
+  }
+
   snapshotUsageLimitRecovery(sessionId: string, token: number): UsageLimitRecoverySnapshot | null {
     const state = this.states.get(sessionId);
     if (!state || !isUsageLimitCandidateCurrent(state, token) || !state.error || !state.recovery) return null;
@@ -7039,7 +7067,9 @@ export class AgentInputCoordinator {
     const item = recovery.kind === 'active-turn' ? recovery.item
       : state.pendingQueue.find(item => item.clientId === recovery.clientId);
     return item && !item.sharedTaskAuthor && !item.peerInbox
-      ? { kind: state.recovery.kind, item: queueSnapshotItem(item), error: state.error } : null;
+      ? { kind: state.recovery.kind, item: queueSnapshotItem({
+          ...item, origin: item.origin ?? this.quotaScheduleOrigins.get(item),
+        }), error: state.error } : null;
   }
 
   /** Rehydrate only an untouched task. The expired scheduler FireContext is never replayed. */
@@ -7052,6 +7082,9 @@ export class AgentInputCoordinator {
     const item = { ...(queued ? sanitizeQueuedMessageForPersistence(queued) : queueSnapshotItem(snapshot.item)) };
     // Restore task input, never the expired scheduler run. Do this once for both
     // recovery shapes, including a matching queue item already restored in memory.
+    if (snapshot.item.origin?.kind === 'scheduler' && snapshot.item.origin.runId) {
+      this.quotaScheduleOrigins.set(item, snapshot.item.origin);
+    }
     if (isSchedulerOriginItem(item)) item.origin = undefined;
     if (snapshot.kind === 'queue-head') {
       if (queued) state.pendingQueue[state.pendingQueue.indexOf(queued)] = item;

@@ -1150,6 +1150,7 @@ import {
   subscriptionFamilyOf,
 } from '../usage/accountUsageLimit.js';
 import { resolveSessionUsageReset } from './sessionUsageReset.js';
+import { createAutomaticContinueEligibility, createScheduledQuotaDispatchGuard, isQuotaScheduleCurrent } from './automaticContinueEligibility.js';
 import { UsageLimitAutoResume } from './usageLimitAutoResume.js';
 import { createUsageLimitRecoveryStore, type SavedUsageLimitWait } from './usageLimitRecoveryStore.js';
 import { type MakerSessionCreateOpts, withCreateSessionStderr } from './sessionRequest.js';
@@ -1580,31 +1581,15 @@ export function setGoalOwnsUsageLimitProbe(
   goalOwnsUsageLimitProbe = probe;
 }
 
-async function isUsageLimitAutoResumeEligible(sessionId: string): Promise<boolean> {
-  return isAutomaticContinueEligible(sessionId, { allowOrcaWorker: false });
-}
-
-/**
- * 供应商组自动换电脑是否接管这次失败：与额度恢复后自动继续同一套排除，只是协同 Worker 也可以换——
- * 换到组里另一台马上续上这一轮、结果照常回报 Lead，与普通任务一致；「等几小时后自动继续」仍交给 Lead。
- */
-async function isProviderGroupFailoverEligible(sessionId: string): Promise<boolean> {
-  return isAutomaticContinueEligible(sessionId, { allowOrcaWorker: true });
-}
-
-async function isAutomaticContinueEligible(
-  sessionId: string,
-  options: { allowOrcaWorker: boolean },
-): Promise<boolean> {
-  if (agentInputCoordinatorHolder?.isExecutionPaused(sessionId)) return false;
-  const row = await getSessionRowSnapshot(sessionId);
-  // Orca worker 的失败已桥给 Lead 重新安排;伙伴有自己的候选链与群聊编排,都不在这里续跑。
-  if (!row || (row.orcaRole === 'worker' && !options.allowOrcaWorker) || row.source === 'bot') return false;
-  // 共享中的任务撞上限额不自动等待(Dash 2026-10-08):访客可能已影响本任务,等待期间撤权后
-  // 到点续跑不安全,交给房主手动处理。报错时与到点时都复核。
-  if (isSessionSharedTaskActive(sessionId)) return false;
-  return !(await goalOwnsUsageLimitProbe?.(sessionId).catch(() => false));
-}
+const automaticContinueEligibility = createAutomaticContinueEligibility({
+  ownerEpoch: captureSessionRuntimeControlOwnerEpoch,
+  isPaused: sessionId => isAppSessionBoundaryPending() || !!agentInputCoordinatorHolder?.isExecutionPaused(sessionId),
+  readSession: getSessionRowSnapshot,
+  isShared: isSessionSharedTaskActive,
+  goalOwnsRecovery: async sessionId => await goalOwnsUsageLimitProbe?.(sessionId).catch(() => false) ?? false,
+});
+const isUsageLimitAutoResumeEligible = automaticContinueEligibility.usageLimit;
+const isProviderGroupFailoverEligible = automaticContinueEligibility.providerGroup;
 
 /**
  * 会话当前实际在跑的来源与模型:临时切换(set_session_runtime)或自动降级的运行时覆盖优先,
@@ -1681,17 +1666,20 @@ function usageLimitSavedRoute(row: Awaited<ReturnType<typeof getSessionRowSnapsh
   return JSON.stringify([row?.agentKind, row?.providerId, row?.model, row?.agentDeviceId, row?.remoteHostId]);
 }
 
+async function isQuotaScheduleActive(scheduleId: string, sessionId: string): Promise<boolean> {
+  const epoch = captureSessionRuntimeControlOwnerEpoch();
+  const [schedule] = await getDbClient().drizzle.select({ status: schedules.status, targetSessionId: schedules.targetSessionId })
+    .from(schedules).where(eq(schedules.id, scheduleId)).limit(1);
+  return !isAppSessionBoundaryPending() && sessionRuntimeControlOwnerEpochMatches(epoch)
+    && isQuotaScheduleCurrent(schedule, sessionId);
+}
+
 async function isSavedUsageLimitWaitValid(record: SavedUsageLimitWait): Promise<boolean> {
   const row = await getSessionRowSnapshot(record.sessionId);
   if (!row || row.status !== 'active' || (row.clearedAt ?? 0) >= record.savedAt ||
     (row.userSendAt ?? 0) > record.savedAt || usageLimitSavedRoute(row) !== record.route) return false;
   const origin = record.item.origin;
-  if (origin?.kind === 'scheduler') {
-    const [schedule] = await getDbClient().drizzle.select({ status: schedules.status })
-      .from(schedules).where(eq(schedules.id, origin.scheduleId)).limit(1);
-    if (!schedule || schedule.status !== 'active') return false;
-  }
-  return true;
+  return origin?.kind !== 'scheduler' || isQuotaScheduleActive(origin.scheduleId, record.sessionId);
 }
 
 function forgetSavedUsageLimitWait(sessionId: string): void {
@@ -17744,6 +17732,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       } satisfies CindyLearnInvocationGrant;
     },
     createDbMessage: createUserMessageDurably,
+    assertQuotaContinuation: createScheduledQuotaDispatchGuard({
+      origin: (sessionId, clientId) => agentInputCoordinatorHolder?.scheduledQuotaOrigin(sessionId, clientId),
+      isScheduleActive: isQuotaScheduleActive,
+      reject: () => throwIpcError('PRECONDITION_FAILED', '定时任务已暂停或已切换到其他会话。'),
+    }),
     rewindPersistedUserMessageAfterClear: (sessionId, clientId) =>
       enqueueDurableWrite(`user-rewind:${sessionId}:${clientId}`, () =>
         rewindPersistedUserMessageAfterClear(sessionId, clientId),
@@ -19397,7 +19390,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         return;
       }
       // 供应商组分配的任务先试自动换电脑，不换时由它交回额度重置后自动继续。
-      if (!providerGroupService || signals.providerGroupUsageLimit) {
+      if (!providerGroupService || signals.providerGroupUsageLimit || inputCoordinator.scheduledQuotaOrigin(sessionId)) {
         usageLimitAutoResume.onTurnError(sessionId, signals, candidateToken);
         return;
       }
