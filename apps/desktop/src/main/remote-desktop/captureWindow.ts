@@ -21,6 +21,7 @@ export class DesktopCaptureWindow {
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
   private captureSession: Session | null = null;
+  private readonly retiring = new Set<Electron.WebContents>();
   private get url(): string {
     const base = DESKTOP_CAPTURE_VITE_DEV_SERVER_URL
       ? new URL('index.html', DESKTOP_CAPTURE_VITE_DEV_SERVER_URL).href
@@ -34,30 +35,46 @@ export class DesktopCaptureWindow {
   ) {}
 
   get contents() {
-    return this.window?.webContents ?? null;
+    const win = this.window;
+    if (!win || win.isDestroyed()) return null;
+    try {
+      const contents = win.webContents;
+      return contents && !contents.isDestroyed() ? contents : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private sentByMainFrameOf(owner: Electron.WebContents | null, event: IpcMainInvokeEvent): boolean {
+    return (
+      owner !== null &&
+      !owner.isDestroyed() &&
+      event.sender === owner &&
+      event.senderFrame === owner.mainFrame &&
+      event.senderFrame?.parent === null &&
+      event.senderFrame.url === this.url
+    );
   }
 
   assertSender(event: IpcMainInvokeEvent): void {
-    const owner = this.contents;
-    if (
-      !owner ||
-      owner.isDestroyed() ||
-      event.sender !== owner ||
-      event.senderFrame !== owner.mainFrame ||
-      event.senderFrame?.parent !== null ||
-      event.senderFrame.url !== this.url
-    )
+    if (!this.sentByMainFrameOf(this.contents, event))
       throwIpcError('PERMISSION_DENIED', 'Invalid desktop capture process');
+  }
+
+  retiringSender(event: IpcMainInvokeEvent): boolean {
+    return this.retiring.has(event.sender) && this.sentByMainFrameOf(event.sender, event);
   }
 
   registered(event: IpcMainInvokeEvent): void {
     this.assertSender(event);
+    this.takePendingReady()?.resolve();
+  }
+
+  private takePendingReady() {
     const pending = this.ready;
     this.ready = null;
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve();
-    }
+    if (pending) clearTimeout(pending.timer);
+    return pending;
   }
 
   private getSession(): Session {
@@ -185,6 +202,7 @@ export class DesktopCaptureWindow {
     });
     win.webContents.on('render-process-gone', failed);
     win.webContents.on('destroyed', failed);
+    win.once('closed', failed);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(failed, REMOTE_DESKTOP_OFFER_BUDGET.captureReadyMs);
       this.ready = { resolve, reject, timer };
@@ -192,15 +210,45 @@ export class DesktopCaptureWindow {
     });
   }
 
-  dispose(): void {
+  dispose(beforeDestroy?: (contents: Electron.WebContents, destroy: () => void) => void): void {
     const win = this.window;
-    this.window = null; // Detach before destruction callbacks; never stop a replacement owner.
-    const pending = this.ready;
-    this.ready = null;
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.reject(new Error('DESKTOP_VIDEO_STOPPED'));
+    this.window = null;
+    const pending = this.takePendingReady();
+    pending?.reject(new Error('DESKTOP_VIDEO_STOPPED'));
+    if (!win || win.isDestroyed()) return;
+    const destroy = () => {
+      try {
+        if (!win.isDestroyed()) win.destroy();
+      } catch {
+      }
+    };
+    if (beforeDestroy && !pending) {
+      let contents: Electron.WebContents | null = null;
+      try {
+        contents = win.isDestroyed() ? null : win.webContents;
+      } catch {
+        contents = null;
+      }
+      if (contents && !contents.isDestroyed()) {
+        const retired = contents;
+        const forget = () => {
+          this.retiring.delete(retired);
+        };
+        this.retiring.add(retired);
+        retired.once('destroyed', forget);
+        try {
+          beforeDestroy(retired, () => {
+            forget();
+            destroy();
+          });
+        } catch (error) {
+          forget();
+          destroy();
+          throw error;
+        }
+        return;
+      }
     }
-    if (win && !win.isDestroyed()) win.destroy();
+    destroy();
   }
 }
