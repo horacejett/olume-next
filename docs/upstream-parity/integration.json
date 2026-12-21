@@ -901,7 +901,7 @@
       "entries": [
         [
           "apps/host/src/lifecycle.ts",
-          "retirement ??= await beginResidentRetirement(profile, check);"
+          "retirement ??= await beginResidentRetirement(profile, check, gate?.connected);"
         ],
         [
           "apps/host/src/lifecycle.ts",
@@ -1082,6 +1082,154 @@
           "setFilePeerStreamTransport("
         ]
       ]
+    },
+    {
+      "name": "独立 BOT 跨进程交接",
+      "id": "1e8822cba4b18af8f25b65ae3c7ce9268b7f3704",
+      "entries": [
+        [
+          "apps/desktop/src/main/peer-inbox/peerInboxCore.ts",
+          "if (reload && canPump) await reconcileClaims();"
+        ]
+      ]
+    },
+    {
+      "name": "设备端远程媒体分段播放",
+      "id": "a94015884f171a56c27af8f6fb07c6cbf102af05",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/fileAccess.ts",
+          "const stream = await openRemotePeerMediaStream("
+        ],
+        [
+          "apps/desktop/src/main/device-link/remoteMediaProtocol.ts",
+          "const fetched = await readRemoteDeviceFile(deviceId, origUrl, (target, channel, args) => {"
+        ]
+      ]
+    },
+    {
+      "name": "Pi 供应商同源索引",
+      "id": "28ff933f3b50acf0350e006451a3745d39815e9e",
+      "entries": [
+        [
+          "packages/model-providers/src/piProviderPresets.ts",
+          "const origins = new Map<string, string | null>();"
+        ]
+      ]
+    },
+    {
+      "name": "隐藏退役预设候选并保留已有连接",
+      "id": "e5db5de41a01ca0dcafdbd2ff2959b595f97a55c",
+      "entries": [
+        [
+          "packages/model-providers/src/piProviderPresets.ts",
+          "const rows = sourceRows.filter(row => !isRetiredPresetCandidate(row))"
+        ]
+      ]
+    },
+    {
+      "name": "远程会话原件另存",
+      "id": "09c7b146251f5d4f49fdbd941f7f106c954f3f8e",
+      "entries": [
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "saveRemoteMedia: (source, destination) => saveMediaStream(source, destination, {"
+        ]
+      ]
+    },
+    {
+      "name": "隔离验收钥匙串",
+      "id": "69cb07fa9b0110f4eea76366311499b8d2d52207",
+      "entries": [
+        [
+          "apps/desktop/scripts/smoke-packaged.mjs",
+          "...(platform === 'darwin' ? ['--use-mock-keychain'] : []),"
+        ]
+      ]
+    },
+    {
+      "name": "后台独立启动和复用",
+      "id": "0d829464093e2636ac5954aea013ce8801d50d97",
+      "entries": [
+        [
+          "apps/host/src/background.mjs",
+          "export async function ensureBackgroundHost("
+        ]
+      ]
+    },
+    {
+      "name": "消息插件派发与单次回执",
+      "id": "f663327c2bb1394a8f2379447f24b7e3bbca48a4",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "return readPluginTaskMessages(pluginId, request,"
+        ]
+      ]
+    },
+    {
+      "name": "专线模型切换",
+      "id": "7ccf8ac769494a54527b46a356dadd2a047d722b",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "case 'setLaneModel': return setPluginImLaneModel(pluginId, request,"
+        ]
+      ]
+    },
+    {
+      "name": "识别自配供应商与向导",
+      "id": "2de9d9eb60d4f19d91819ebdd335b6dcfbae4171",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "detectProvider: detectProviderDeployment,"
+        ]
+      ]
+    },
+    {
+      "name": "模型代理媒体预算和版本路径",
+      "id": "18567a79b96967d9bcb1582f2a2dd992ceebc03a",
+      "entries": [
+        [
+          "packages/anthropic-compat-proxy/src/request-size-control.ts",
+          "const ALL_MEDIA_MARKERS = mediaMarkers([...MEDIA_TYPES, 'input_audio']);"
+        ],
+        [
+          "packages/anthropic-compat-proxy/src/server.ts",
+          "routedPathname === '/v1' || routedPathname.startsWith('/v1/')"
+        ]
+      ]
+    },
+    {
+      "name": "共享网络分层验收",
+      "id": "fe30fc7a5cf3792ea31d70b278b37a6341cf2138",
+      "entries": [
+        [
+          "scripts/test-workspaces.config.mjs",
+          "cwd: 'packages/agent-net-relay',"
+        ]
+      ]
+    },
+    {
+      "name": "原件视频预览和重试",
+      "id": "e06bd24ad31f1526574c6780d0cdb6fc73b43dc4",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/chat/ChatVideoView.tsx",
+          "const remoteRetry = useRemoteMediaErrorRetry(displaySrc);"
+        ]
+      ]
+    },
+    {
+      "name": "恢复消息派发时核对实际权限",
+      "id": "745bddc89c3587adb6b190dac343e51c2093dc59",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "const policy = await resolvePluginImDispatchPolicy("
+        ]
+      ]
     }
   ],
   "ports": {
@@ -1152,7 +1300,7 @@
         "packages/cindy-tools"
       ],
       "state": "open",
-      "note": "桌面已接访客回合、共享记忆隔离和终止后恢复。两设备通过临时 SQLite 回环，飞书 SDK 已验退出。正式云回执、独立 BOT 和外部 IM 验收未完成。"
+      "note": "桌面访客回合和处理权已用独立 BOT、三组桌面模块、合成身份、临时数据库和本机 TLS 实测。正式授权、真实跨设备和外部 IM 收发待验。"
     },
     {
       "scope": [
@@ -1162,15 +1310,14 @@
         "packages/maker-remote-ssh"
       ],
       "state": "open",
-      "note": "临时资料目录内已验常驻任务、退出交接、拒绝旧版写入和中断恢复。完整的用户资料移交、主机系统重启和多端应用验收待完成。"
+      "note": "已实跑独立进程启动、复用、接手并受控停止。生产用户资料移交、系统重启与完整守护进程仍需验证。"
     },
     {
       "scope": [
-        "apps/mobile",
-        "packages/voice-input-core"
+        "apps/mobile"
       ],
       "state": "open",
-      "note": "H5 0.1.41 已接问答、草稿、切网恢复和回执隔离，移动主线单独发布。真实中继切网、真机语音、跨端会话待验。"
+      "note": "H5 0.1.41 位于移动主线。已验证问答、草稿和重连。真机语音、跨端会话、正式中继切网仍需验证。"
     },
     {
       "scope": [
@@ -1182,7 +1329,7 @@
         "packages/agent-net-relay"
       ],
       "state": "open",
-      "note": "桌面连接、会话分流、分享升级和独立文件流已接入。范围播放、真实中继和双端切网待核。"
+      "note": "已接入独立文件流、分段播放、预览和另存，两个网络集成套件已跑通。真实远端、系统保存和切网仍需验证。"
     },
     {
       "scope": [
@@ -1192,7 +1339,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "模型目录、随包启动器、Pi 安装和慢速续传、多引擎推理档位已接入。缺独立 Host、账号池与真实远程执行验证。"
+      "note": "已接入自配向导、Pi 版本管理、退役预设过滤、工具音频预算和路径去重。账号池、独立 Host 与真实远程执行待验。"
     },
     {
       "scope": [
@@ -1201,7 +1348,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已合入 v3.12.0 作者规范、插件绑定、状态、撤权与 BOT 设置入口。任务执行、跨窗口和真实平台仍待联验。"
+      "note": "已接插件 v3.12.0、BOT 消息派发、撤权、历史与专线模型切换。逐条进度和跨任务跟进、真实平台及跨窗口仍待验。"
     },
     {
       "scope": [
@@ -1214,16 +1361,17 @@
         "tools"
       ],
       "state": "open",
-      "note": "已完成隔离 macOS arm64 开发包、内核实跑、临时库启动和插件存储检查。发布前与交付时复查模块范围。正式冻结包签名、公证、跨平台验收仍待完成。"
+      "note": "已验证隔离 macOS arm64 开发包、内核、临时库和插件存储。正式构建前仍须核验交付树、平台适用范围和构建脚本。签名、公证和验票在构建后单独核验。"
     },
     {
       "scope": [
         "packages/browser-control-runtime",
         "packages/orca-workflow",
-        "packages/anthropic-responses-bridge"
+        "packages/anthropic-responses-bridge",
+        "packages/voice-input-core"
       ],
       "state": "verified",
-      "note": "modules.tsv 中 10、2、2 个变更文件逐字相同。仅指库增量，调用链由桌面和 Host 分组验收。"
+      "note": "四个公用库分别有 10、2、2、10 个增量文件与用户指定上游逐字相同。逐次校验模式和对象号，应用入口另验。"
     },
     {
       "scope": [
