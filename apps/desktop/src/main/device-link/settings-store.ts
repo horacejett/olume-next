@@ -30,6 +30,11 @@ import { createLogger } from '../logger';
 const log = createLogger('device-link-settings');
 
 export interface DeviceLinkSettings {
+  /** 在旧配置上只接受明确启用的传输，不因升级自动接入新中继。 */
+  agentNetEnabled?: boolean;
+  agentNetOnlyEncrypted?: boolean;
+  agentNetRemoved?: boolean;
+  peerPathPreferences?: Record<string, 'direct' | 'relay'>;
   /** Full desktop viewing/input is a separate, local opt-in. */
   remoteDesktopEnabled: boolean;
   remoteControlEnabled: boolean;
@@ -63,7 +68,12 @@ function settingsFilePath(): string {
 function normalize(raw: unknown): DeviceLinkSettings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULTS };
   const r = raw as Record<string, unknown>;
+  const peerPathPreferences = normalizePeerPathPreferences(r.peerPathPreferences);
   return {
+    ...(r.agentNetEnabled === true ? { agentNetEnabled: true } : {}),
+    ...(r.agentNetOnlyEncrypted === true ? { agentNetOnlyEncrypted: true } : {}),
+    ...(r.agentNetRemoved === true ? { agentNetRemoved: true } : {}),
+    ...(peerPathPreferences ? { peerPathPreferences } : {}),
     remoteDesktopEnabled: r.remoteDesktopEnabled === true,
     remoteControlEnabled: r.remoteControlEnabled === true,
     keepAwake: r.keepAwake === true,
@@ -73,6 +83,19 @@ function normalize(raw: unknown): DeviceLinkSettings {
     disabledControlDeviceIds: normalizeStringList(r.disabledControlDeviceIds),
     lastKnownDeviceNames: normalizeDeviceNameMap(r.lastKnownDeviceNames),
   };
+}
+
+function normalizePeerPathPreferences(raw: unknown): Record<string, 'direct' | 'relay'> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, 'direct' | 'relay'> = {};
+  let count = 0;
+  for (const [deviceId, pref] of Object.entries(raw as Record<string, unknown>)) {
+    const trimmed = deviceId.trim();
+    if (!trimmed || (pref !== 'direct' && pref !== 'relay')) continue;
+    out[trimmed] = pref;
+    count += 1;
+  }
+  return count > 0 ? out : undefined;
 }
 
 function normalizeStringList(raw: unknown): string[] {

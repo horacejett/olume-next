@@ -123,3 +123,22 @@ describe('settings-store 多实例 mtime 失效', () => {
     expect(b).toBe(a);
   });
 });
+
+it('旧配置不自动启用 Agent Net，跨实例修改保留明确授权和有效路径偏好', async () => {
+  externalWrite({ remoteControlEnabled: true, agentNetEnabled: 'yes' }, 30_000);
+  expect(readDeviceLinkSettings().agentNetEnabled).toBeUndefined();
+  externalWrite({
+    agentNetEnabled: true,
+    agentNetOnlyEncrypted: true,
+    agentNetRemoved: true,
+    peerPathPreferences: { ' peer ': 'direct', guest: 'relay', other: 'ignore' },
+  }, 31_000);
+  await writeDeviceLinkSetting('remoteControlEnabled', false);
+  expect(readDeviceLinkSettings()).toMatchObject({
+    agentNetEnabled: true,
+    agentNetOnlyEncrypted: true,
+    agentNetRemoved: true,
+    peerPathPreferences: { peer: 'direct', guest: 'relay' },
+  });
+  expect(readDeviceLinkSettings().peerPathPreferences).not.toHaveProperty('other');
+});
