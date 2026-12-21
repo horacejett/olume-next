@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { dirname, join } from 'node:path';
-import { settingsDirectory } from './test-support/control-scope.js';
+import { RemoteDaemonServer } from '../../remote-daemon/src/edge/daemonServer.js';
+import { settingsDirectory, taskDirectory } from './test-support/control-scope.js';
 import { test as nodeTest, type TestContext } from 'node:test';
 import { controlRequest, publishHostEndpoint, readHostEndpoint, readHostProcessStatus, requestHostStop } from './control.mjs';
 import { createDetachedSandbox } from './test-support/detached.js';
@@ -57,6 +58,10 @@ test('仅本机授权实例可受控停止，意外失去验收连接后再次�
   const input = { action: 'set', section: 'autoResume', value: false };
   const settings = { type: 'settings', input, stamp: old.runtime.stamp };
   await assert.rejects(controlRequest(box.control, endpoint, '/control/isolated-task', { ...settings, extra: 1 }), /400/);
+  await assert.rejects(controlRequest(box.control, endpoint, '/control/isolated-task', settings, 5000,
+    { origin: endpoint.baseUrl }), /403/);
+  await assert.rejects(controlRequest(box.control, endpoint, '/control/stop', { instanceId: first.instanceId }, 5000,
+    { cookie: 'synthetic' }), /403/);
   await assert.rejects(box.local('input-hold', ['missing', null, {}]), /400/);
   const id = randomUUID();
   assert.equal((await box.request('start', id)).type, 'running');
@@ -105,8 +110,11 @@ test('多个启动器依次核验同一实例，服务被杀后清除本代记�
 test('登记被替换后不向替代实例发请求，原进程退出也保留新登记', { timeout: 15_000 }, async t => {
   const box = fixture(t);
   const first = await box.attach();
+  const api = await box.openSession();
   const replacement = randomUUID();
   const cleanup = publishHostEndpoint(box.control, first.baseUrl, replacement, process.pid);
+  await assert.rejects(api.request('/api/profile', {}), /身份已更换/);
+  await assert.rejects(api.invoke('local-db:sessions:startup-auto-resume-summary', []), /身份已更换/);
   await assert.rejects(box.attach(), /身份已更换/);
   await assert.rejects(box.stop(), /身份已更换/);
   await assert.rejects(box.restart(randomUUID()), /身份已更换/);
@@ -136,4 +144,132 @@ test('控制端接手后被杀的 Host 重新启动仍禁写，交回时重读�
   fs.mkdirSync(directory);
   await assert.rejects(box.attach());
   assert.deepEqual(fs.readdirSync(directory), []);
+});
+
+// Cindy v0.1.198 server.test.mjs、ipc-route.test.mjs。经真实套接字验证身份与恢复声明。
+test('独立 Host 只在本代客户端声明接续后恢复，旧实例与未授权请求不能修改资料', { timeout: 30_000 }, async t => {
+  const box = fixture(t);
+  const first = await box.attach();
+  const id = randomUUID();
+  await box.request('start', id);
+  await box.stop();
+  const host = await box.attach(undefined, false);
+  const path = '/control/attachment';
+  const attach = (capabilities: unknown) => controlRequest(box.control, host, path, { capabilities });
+  const inspect = () => box.request('list');
+  const capabilities = ['startup-resume-v1'];
+  for (const invalid of [undefined, 'startup-resume-v1', ['other']]) {
+    const reply = await attach(invalid);
+    assert.deepEqual(reply.capabilities, capabilities);
+    assert.equal(reply.instanceId, host.instanceId);
+    assert.equal(reply.ready, true);
+    assert.equal(reply.remoteReady, false);
+  }
+  const unpinned = { ...host, instanceId: undefined };
+  const denied = await fetch(host.baseUrl + path, { method: 'POST' });
+  assert.equal(denied.status, 401);
+  await denied.body?.cancel();
+  await assert.rejects(controlRequest(box.control, unpinned, path, { capabilities }), /428/);
+  await assert.rejects(controlRequest(box.control, { ...host, instanceId: first.instanceId }, path, { capabilities }), /409/);
+  await assert.rejects(controlRequest(box.control, host, path, { capabilities }, 5000, { origin: host.baseUrl }), /403/);
+  assert.deepEqual(await inspect(), { type: 'tasks', tasks: [], pendingContinuations: 1 });
+  await attach(capabilities);
+  await attach(capabilities);
+  assert.deepEqual((await inspect()).tasks?.map(row => row.taskId), [id]);
+  assert.equal((await box.request('collect', id)).type, 'completed');
+});
+
+// 由 v0.1.198 hostIpcRegistry.ts 原函数与 makerInputEdit.ts、sessionReads.ts 原描述计算。
+const UPSTREAM_ENTRIES = [
+  { channel: 'local-db:sessions:startup-auto-resume-summary', fingerprint: '9e59c7636b620903' },
+  { channel: 'maker:input:merge', fingerprint: '0b89779e2064ab20' },
+  { channel: 'maker:input:move', fingerprint: '374a146428591219' },
+];
+
+// 适配 ipc-route.test.mjs:199、289 和 sessions.test.mjs:174；不以双方共用的本地指纹替代上游合同。
+test('本机协议先验实例、合同、身份和参数，队列未获准时不变更，重启后旧客户端失效', { timeout: 30_000 }, async t => {
+  const box = fixture(t);
+  const host = await box.attach();
+  const client = await box.openSession();
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    controlRequest(box.control, host, path, body, 5000, headers);
+  const manifest = '/control/ipc-manifest';
+  const { dataOwnerId, ownerGeneration } = await post('/api/auth/state', {});
+  const owner = { dataOwnerId, ownerGeneration };
+  const other = { ...owner, ownerGeneration: ownerGeneration + 1 };
+  await assert.rejects(post(manifest, {}, { cookie: 'synthetic' }), /403/);
+  await assert.rejects(controlRequest(box.control, { ...host, instanceId: undefined }, manifest, {}), /428/);
+  const offered = await post(manifest, {});
+  assert.equal(offered.instanceId, host.instanceId);
+  assert.equal(offered.protocol, 1);
+  assert.deepEqual(offered.entries, UPSTREAM_ENTRIES);
+  const sessionId = randomUUID();
+  const create = { id: sessionId, title: '本机校验', workspaceKind: 'dialogue', agentKind: 'claude-code', model: 'fixture' };
+  await assert.rejects(client.request('/api/sessions/create', { ...create, remoteHostId: 'remote' }), /400/);
+  await client.request('/api/sessions/create', create);
+  const read = (stamp: typeof owner) => client.request('/api/sessions/get', { sessionId, owner: stamp });
+  await assert.rejects(read(other), /409/);
+  assert.deepEqual(await read(owner), { owner, session: await client.request('/api/sessions/get', { sessionId }) });
+  const input = (name: string, params = {}) => client.request('/api/input/' + name, { sessionId, ...params });
+  for (const clientId of ['a', 'b', 'c']) await input('enqueue', { item: { clientId, text: clientId } });
+  const original = await input('projection');
+  const path = '/api/ipc/maker%3Ainput%3Amove';
+  const args = [sessionId, 'c', 0];
+  const contract = { 'x-cindy-ipc-contract': UPSTREAM_ENTRIES[2]!.fingerprint };
+  await assert.rejects(post('/api/ipc/%', { args, owner }), /404.*channel_unknown/);
+  await assert.rejects(post('/api/ipc/maker%3Anope', { args, owner }), /404.*channel_unknown/);
+  await assert.rejects(post(path, { args, owner }), /409.*contract_mismatch/);
+  await assert.rejects(post(path, { args }, contract), /400/);
+  await assert.rejects(post(path, { args, owner: other }, contract), /409.*owner_scope_changed/);
+  await assert.rejects(post(path, { args: [...args, { beforeClientId: 'b' }], owner }, contract), /400/);
+  await assert.rejects(post('/api/input/remove', { sessionId, clientId: 'a' }), /409/);
+  await assert.rejects(client.request('/api/settings/appearance/reset', []), /400/);
+  await assert.rejects(client.request('/api/settings/appearance/set', { patch: { uiSize: 16 }, owner: other }), /400/);
+  await assert.rejects(input('set-hold', { options: { releaseClientId: 'b' } }), /400/);
+  await assert.rejects(input('move', { targetIndex: 1, clientId: 'c', options: { expectedClearBoundaryMs: 10 } }), /400/);
+  await assert.rejects(input('resume'), /404/);
+  assert.deepEqual(await input('projection'), original);
+  await input('move', { targetIndex: 0, clientId: 'c', opts: { beforeClientId: 'b', expectedClearBoundaryMs: null } });
+  await input('update-text', { clientId: 'b', newText: '改写' });
+  await input('remove', { clientId: 'a' });
+  await input('set-hold', { clientId: 'b' });
+  await assert.rejects(input('set-hold', { clientId: null, releaseClientId: 'c' }), /400/);
+  await box.restart();
+  await assert.rejects(client.request('/api/profile', {}), /身份已更换/);
+  const next = await box.openSession();
+  assert.deepEqual(await next.request('/api/input/projection', { sessionId }), {
+    sessionId, queuePaused: true, turnInProgress: false,
+    pendingQueue: [{ clientId: 'c', text: 'c' }, { clientId: 'b', text: '改写', held: true }],
+  });
+});
+
+// 同一份队列通过两个真实入口读取。daemon 继续沿用既有权限，不继承本机新增的编辑能力。
+test('守护进程桥不接受本机专用操作，已授权本机编辑结果可由桥接客户端重读', { timeout: 20_000 }, async t => {
+  const box = createDetachedSandbox();
+  const daemon = new RemoteDaemonServer({ rootDir: taskDirectory(dirname(box.control)) });
+  t.after(async () => {
+    try { await box.disconnect(); } finally {
+      try { await daemon.close(); } finally { await box.dispose(); }
+    }
+  });
+  const { instanceId } = await daemon.start();
+  const host = await box.attach(instanceId);
+  assert.equal(host.pid, daemon.upstreamPid);
+  const client = await box.openSession();
+  const id = randomUUID();
+  await client.request('/api/sessions/create', {
+    id, title: '本机合成队列', workspaceKind: 'dialogue', agentKind: 'claude-code', model: 'fixture',
+  });
+  const invoke = (name: string, ...args: unknown[]) =>
+    daemon.routeInboundInvoke('isolated-cli', 'maker:input:' + name, [id, ...args]);
+  const first = await invoke('enqueue', { clientId: 'a', text: '甲' });
+  assert.deepEqual(await client.request('/api/input/projection', { sessionId: id }), first);
+  await invoke('enqueue', { clientId: 'b', text: '乙' });
+  const before = await invoke('get-projection');
+  await assert.rejects(invoke('move', 'b', 0), /本机控制端/);
+  await assert.rejects(invoke('merge', ['a', 'b']), /FORBIDDEN/);
+  await assert.rejects(invoke('remove', 'a', { expectedClearBoundaryMs: null }), /本机控制端/);
+  assert.deepEqual(await invoke('get-projection'), before);
+  const merged = await client.invoke('maker:input:merge', [id, ['a', 'b']]);
+  assert.deepEqual(await invoke('get-projection'), merged);
 });

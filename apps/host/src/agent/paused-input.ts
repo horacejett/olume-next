@@ -1,21 +1,21 @@
 // OLUME 修改自 Cindy v0.1.192、v0.1.198（Copyright 2026 XD Inc.，Apache-2.0）Host agent/input-queue.mjs、桌面
 // agentInputQueueSnapshots.ts 和 agent-input-coordinator.ts。仅处理隔离库中用户主动排队的纯文本。
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { agentInputQueueSnapshots, sessions } from '../../../desktop/src/main/localDb/schema.js';
+import { agentInputQueueSnapshots, messages, sessions } from '../../../desktop/src/main/localDb/schema.js';
 import { MAKER_INVOKE } from '../../../desktop/src/main/maker-ipc/channels.js';
 import { requireObject, requireString, throwIpcError } from '../../../desktop/src/main/utils/ipcValidate.js';
 import {
   sanitizeQueuedMessageForPersistence, updateQueuedMessageText, type AgentInputQueuedMessage,
 } from '../../../desktop/src/shared/agentInputQueue.js';
 import { isSyntheticTriggerText } from '../../../desktop/src/shared/interruptedTurn.js';
+import {
+  mergeLocal, moveQueuedInput, readEditOptions, sanitizeSourceMessageClientId, type PausedInput,
+} from './paused-input-edit.js';
 
-// 对应上游 MAKER_INVOKE.INPUT_SET_HOLD，仅供已鉴权的本机隔离入口使用。
+// 对应 v0.1.198 的本机暂缓与合并操作，仅供已鉴权的本机隔离入口使用。
 export const INPUT_SET_HOLD = 'maker:input:set-hold';
-
-interface PausedInput extends AgentInputQueuedMessage {
-  held?: true;
-}
+export const INPUT_MERGE = 'maker:input:merge';
 
 const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 const QUEUE_USER_PAUSED = { type: 'queue-user-paused', version: 1 } as const;
@@ -109,6 +109,40 @@ function readQueue(db: BetterSQLite3Database, sessionId: string) {
   return items;
 }
 
+// v0.1.198 localDb/agentInputQueueSnapshots.ts 的普通消息分支。按批查询以免触及 SQL 参数上限。
+function getPersistedInputClientIds(db: BetterSQLite3Database, sessionId: string, clientIds: string[]) {
+  const persisted = new Set<string>();
+  const batchSize = 900;
+  for (let start = 0; start < clientIds.length; start += batchSize) {
+    const ids = clientIds.slice(start, start + batchSize);
+    const rows = db.select({ clientId: messages.clientId }).from(messages)
+      .where(and(eq(messages.sessionId, sessionId), inArray(messages.clientId, ids))).all();
+    for (const row of rows) persisted.add(row.clientId);
+  }
+  return persisted;
+}
+
+// agent-input-coordinator.ts 的恢复顺序。旧快照可能晚于清空或录入消息才落盘。
+// 纯读不写回，下一次成功修改时随原有事务提交筛选后的队列。
+function restoreQueue(db: BetterSQLite3Database, sessionId: string) {
+  const session = db.select({ clearBoundaryMs: sessions.clearedAt }).from(sessions)
+    .where(eq(sessions.id, sessionId)).get();
+  if (!session) throwIpcError('NOT_FOUND', '任务不存在');
+  const { clearBoundaryMs } = session;
+  if (clearBoundaryMs !== null && (!Number.isFinite(clearBoundaryMs) || clearBoundaryMs < 0)) {
+    throwIpcError('PRECONDITION_FAILED', '无法确认对话清除时间');
+  }
+  const snapshot = readQueue(db, sessionId);
+  const persisted = getPersistedInputClientIds(db, sessionId, snapshot.map(item => item.clientId));
+  const items = snapshot.filter(item => {
+    if (persisted.has(item.clientId)) return false;
+    if (clearBoundaryMs === null) return true;
+    const accepted = item.hostAcceptedAtMs;
+    return typeof accepted === 'number' && Number.isFinite(accepted) && accepted > clearBoundaryMs;
+  });
+  return { items, clearBoundaryMs };
+}
+
 function persist(db: BetterSQLite3Database, sessionId: string, items: AgentInputQueuedMessage[]) {
   if (!items.length) {
     db.delete(agentInputQueueSnapshots).where(eq(agentInputQueueSnapshots.sessionId, sessionId)).run();
@@ -146,19 +180,6 @@ function queuedInput(db: BetterSQLite3Database, sessionId: string, clientId: str
 
 // v0.1.198 maker-shared/messageSource.ts、queue.ts 和 inputQueueEditCore.ts。
 // 保留原有入队编号兼容性，新暂缓和定向解除统一校验编号，非法目标不能退化为全部解除。
-const MAX_SOURCE_MESSAGE_CLIENT_ID_LENGTH = 256;
-
-function sanitizeSourceMessageClientId(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.length > MAX_SOURCE_MESSAGE_CLIENT_ID_LENGTH) return undefined;
-  for (let i = 0; i < trimmed.length; i++) {
-    const code = trimmed.charCodeAt(i);
-    if (code <= 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029) return undefined;
-  }
-  return trimmed;
-}
-
 function holdTarget(value: unknown) {
   const id = sanitizeSourceMessageClientId(value);
   if (!id || id !== value || isHiddenPendingQueueClientId(id)) {
@@ -167,11 +188,8 @@ function holdTarget(value: unknown) {
   return id;
 }
 
-function setHold(items: PausedInput[], clientId: unknown, raw: unknown) {
-  const options = requireObject(raw, 'options');
-  if (Array.isArray(options) || Object.keys(options).some(key => clientId !== null || key !== 'releaseClientId')) {
-    throwIpcError('INVALID_PARAMS', '不支持的暂缓参数');
-  }
+function setHold(items: PausedInput[], clientId: unknown, raw: unknown, clearBoundaryMs: number | null) {
+  const options = readEditOptions(raw, clearBoundaryMs, clientId === null ? ['releaseClientId'] : []);
 
   // 移植 agent-input-coordinator 的 hold / releaseHold，仅变更标记，不启动派发。
   if (clientId !== null) {
@@ -201,11 +219,12 @@ export function dispatchPausedInput(
   db: BetterSQLite3Database, session: { id: string; status: string }, channel: string, args: unknown[],
 ) {
   const { id } = session;
-  const items = readQueue(db, id);
+  const { items, clearBoundaryMs } = restoreQueue(db, id);
   function projection() {
-    // 旧 CLI 的查询和编辑保持原返回结构。仅新命令声明单条暂缓能力。
+    // 未清除的对话保持旧投影。只有暂缓操作声明单条暂缓能力。
     return {
       sessionId: id, queuePaused: true, turnInProgress: false,
+      ...(clearBoundaryMs !== null && { clearBoundaryMs }),
       ...(channel === INPUT_SET_HOLD && items.length ? { queueHoldPerMessage: true } : {}),
       pendingQueue: items.map(({ clientId, text, held }) => ({ clientId, text, ...(held ? { held } : {}) })),
     };
@@ -213,17 +232,24 @@ export function dispatchPausedInput(
   if (channel === MAKER_INVOKE.INPUT_GET_PROJECTION) return projection();
   if (session.status !== 'active') throwIpcError('PRECONDITION_FAILED', '请先恢复已归档的对话');
   if (channel === INPUT_SET_HOLD) {
-    if (!setHold(items, args[1], args[2])) return projection();
+    if (!setHold(items, args[1], args[2], clearBoundaryMs)) return projection();
+  } else if (channel === MAKER_INVOKE.INPUT_MOVE) {
+    if (!moveQueuedInput(items, args, clearBoundaryMs)) return projection();
+  } else if (channel === INPUT_MERGE) {
+    mergeLocal(items, args, clearBoundaryMs);
   } else if (channel === MAKER_INVOKE.INPUT_ENQUEUE) {
+    readEditOptions(args[2], clearBoundaryMs);
     const item = requireObject(args[1]);
     if (Object.keys(item).some(key => key !== 'clientId' && key !== 'text')) {
       throwIpcError('INVALID_PARAMS', '仅支持用户输入的纯文本');
     }
     const clientId = clientIdOf(item.clientId);
     const text = userText(item.text);
-    if (items.some(row => row.clientId === clientId)) return projection();
+    if (items.some(row => row.clientId === clientId)
+      || getPersistedInputClientIds(db, id, [clientId]).has(clientId)) return projection();
     items.push(queuedInput(db, id, clientId, text));
   } else {
+    readEditOptions(channel === MAKER_INVOKE.INPUT_UPDATE_TEXT ? args[3] : args[2], clearBoundaryMs);
     const clientId = clientIdOf(args[1]);
     const index = items.findIndex(row => row.clientId === clientId);
     if (index < 0) throwIpcError('NOT_FOUND', '找不到待处理输入');

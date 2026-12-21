@@ -4,11 +4,13 @@ import fs from 'node:fs';
 import { once } from 'node:events';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
+import { openHostIpcSession } from '../host-ipc-client.js';
+import { HOST_STARTUP_RESUME_CAPABILITY } from '../host-ipc-registry.js';
 import { identity } from '../agent/wave4/databaseScanGrants.js';
 import { readOrCreateApiToken } from '../api-token.mjs';
 import { controlRequest, readHostEndpoint, readHostProcessStatus, requestHostStop } from '../control.mjs';
 import { createLifecycleSandbox, isolatedEnvironment } from './launch.js';
-import { controlDirectory, controlScope, settingsDirectory } from './control-scope.js';
+import { controlDirectory, controlScope, settingsDirectory, taskDirectory } from './control-scope.js';
 import { lifecycleScope } from './lifecycle-files.js';
 import type { HostReply } from './background.js';
 
@@ -22,6 +24,7 @@ export function createDetachedSandbox() {
   try {
     fs.mkdirSync(control, { mode: 0o700 });
     fs.mkdirSync(settingsDirectory(home), { mode: 0o700 });
+    fs.mkdirSync(taskDirectory(home), { mode: 0o700 });
     readOrCreateApiToken(control);
     fs.closeSync(fs.openSync(path.join(control, 'host-background.log'), 'wx', 0o600));
   } catch (error) {
@@ -44,18 +47,18 @@ export function createDetachedSandbox() {
     if (fs.lstatSync(file, { throwIfNoEntry: false })) identity(file);
     return readHostEndpoint(control);
   }
-  function pinned() {
+  function pinned(allowClosed = false) {
     const endpoint = record();
-    if (!current || !endpoint || endpoint.instanceId !== current.endpoint.instanceId ||
+    if (!current || (!allowClosed && current.pipe.destroyed) || !endpoint || endpoint.instanceId !== current.endpoint.instanceId ||
         endpoint.pid !== current.endpoint.pid || endpoint.baseUrl !== current.endpoint.baseUrl) {
       throw new Error('当前 Host 身份已更换');
     }
     return current;
   }
 
-  async function launch(daemonInstance?: string) {
+  async function launch(daemonInstance: string | undefined, declare: boolean) {
     const endpoint = record();
-    if (endpoint) pinned();
+    if (endpoint) pinned(true);
     if (current?.pipe.destroyed) {
       // 受控停止会自行撤销端点，强制退出只能清理与已关闭管道匹配的那一代。
       if (endpoint) fs.unlinkSync(path.join(control, 'host-endpoint.json'));
@@ -82,6 +85,15 @@ export function createDetachedSandbox() {
       if (!status.running || !('runtime' in status) || status.pid !== attached.pid || status.instanceId !== attached.instanceId ||
           endpoint.baseUrl !== status.baseUrl || status.clientProtocol !== 1 ||
           status.runtime?.stamp?.instance !== attached.instanceId) throw new Error('独立 Host 身份不匹配');
+      if (!attached.started) pinned();
+      const confirmation = await controlRequest(control, endpoint, '/control/attachment', {
+        capabilities: declare ? [HOST_STARTUP_RESUME_CAPABILITY] : [],
+      });
+      if (confirmation?.protocol !== 1 || confirmation.instanceId !== attached.instanceId ||
+          confirmation.pid !== attached.pid || confirmation.ready !== true ||
+          (declare && !confirmation.capabilities?.includes(HOST_STARTUP_RESUME_CAPABILITY))) {
+        throw new Error('独立 Host 未确认本次接入');
+      }
       if (attached.started) current = { endpoint, stamp: status.runtime.stamp, pipe, closed };
       else pinned();
       return attached;
@@ -91,14 +103,14 @@ export function createDetachedSandbox() {
   }
   // 启动器短命，但排队的每个调用都要重新验证运行中的实例。
   let pending = Promise.resolve();
-  function queueLaunch(daemonInstance?: string, restart = false) {
+  function queueLaunch(daemonInstance?: string, restart = false, declare = true) {
     const result = pending.then(async () => {
       if (restart) {
         // 只关闭自己持有的管道，保留原实例信息，供 launch 核对意外退出时的残留端点。
-        if (record()) pinned();
+        if (record()) pinned(true);
         await releaseGuardian();
       }
-      return launch(daemonInstance);
+      return launch(daemonInstance, declare);
     });
     pending = result.then(() => {}, () => {});
     return result;
@@ -133,8 +145,9 @@ export function createDetachedSandbox() {
   }
   return {
     control, request, local, stop, disconnect, waitForExit,
-    attach: (daemonInstance?: string) => queueLaunch(daemonInstance),
-    restart: (daemonInstance: string) => queueLaunch(daemonInstance, true),
+    openSession: () => openHostIpcSession(control, () => pinned().endpoint),
+    attach: (daemonInstance?: string, declare = true) => queueLaunch(daemonInstance, false, declare),
+    restart: (daemonInstance?: string) => queueLaunch(daemonInstance, true),
     async dispose() {
       disposed = true;
       await pending;

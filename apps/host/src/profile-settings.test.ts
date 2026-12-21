@@ -137,3 +137,58 @@ test('自动恢复设置损坏时保留原文件，禁用自动执行，不影�
     assert.equal(fs.readFileSync(file, 'utf8'), invalid);
   }
 });
+
+// v198 service.test.mjs 的设置写入拒绝矩阵。原 CLI 只测单域写入，未覆盖正式路由、
+// 交接中的只读快照及旧身份请求。这里用临时目录经公开路由验证，属于 Host 行为测试。
+test('设置交接期间可重读外观和布局，四个写入口均拒绝修改，归还后合并最新值', async t => {
+  const { settings, file, root } = profile(t);
+  const route = (pathname: string, body = {}) => settings.route(pathname, body, noop);
+  const layout = createDefaultLayout();
+  assert.ok(layout.content.type === 'split');
+  layout.content.direction = 'column';
+  await route('/api/settings/layout/set', { layout });
+  await route('/api/settings/appearance/set', { patch: { uiSize: 18 } });
+  const before = await route('/api/profile');
+  assert.deepEqual(before, {
+    appearance: await settings.handle({ action: 'get', section: 'appearance' }, noop), layout,
+  });
+
+  await settings.handle({ action: 'pause' }, noop);
+  for (const pathname of [
+    '/api/settings/appearance/set', '/api/settings/appearance/reset',
+    '/api/settings/layout/set', '/api/settings/layout/reset',
+  ]) {
+    await assert.rejects(route(pathname), { code: 'PRECONDITION_FAILED' }, pathname);
+  }
+  assert.deepEqual(await route('/api/profile'), before);
+  fs.writeFileSync(file, '{"uiSize":20}');
+  const observed = await route('/api/profile');
+  assert.ok('appearance' in observed && 'uiSize' in observed.appearance);
+  assert.equal(observed.appearance.uiSize, 20);
+  await settings.handle({ action: 'resume' }, noop);
+  const after = await route('/api/settings/appearance/set', { motion: 0 });
+  assert.ok('uiSize' in after);
+  assert.deepEqual([after.uiSize, after.motion], [20, 0]);
+  assert.deepEqual(await route('/api/settings/layout/set', layout), layout);
+
+  const restarted = createProfileSettings(root, noop, process.pid);
+  restarted.restore();
+  assert.deepEqual(await restarted.route('/api/profile', {}, noop), { appearance: after, layout });
+  await route('/api/settings/appearance/reset');
+  assert.deepEqual(await route('/api/settings/layout/reset'), createDefaultLayout());
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test('设置路由不暴露交接、账号或其他设置，拒绝过期身份与含歧义的复位', async t => {
+  const { settings, patch, file } = profile(t);
+  await patch({ uiSize: 18 });
+  const stale = () => { throw new Error('旧身份'); };
+  await assert.rejects(settings.route('/api/profile', {}, stale), /旧身份/);
+  await assert.rejects(settings.route('/api/settings/appearance/reset', {}, stale), /旧身份/);
+  await assert.rejects(settings.route('/api/settings/appearance/reset', { fields: ['motion'] }, noop),
+    { code: 'INVALID_PARAMS' });
+  for (const path of ['/api/settings/autoResume/set', '/api/settings/resume', '/api/auth/state']) {
+    await assert.rejects(settings.route(path, {}, noop), { code: 'INVALID_PARAMS' });
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { uiSize: 18 });
+});

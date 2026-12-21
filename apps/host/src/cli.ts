@@ -1,14 +1,16 @@
-// OLUME 本机隔离入口。CLI 持有 daemon 和回收管道，所有数据库访问交给独立 Host。
+// OLUME 本机隔离入口。local 走 v0.1.198 Host API，tasks 保留 daemon 桥。业务库只由独立 Host 打开。
 import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
-import { RemoteDaemonServer } from '../../remote-daemon/src/edge/daemonServer.js';
+import { taskDirectory } from './test-support/control-scope.js';
 import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
 import { createDetachedSandbox } from './test-support/detached.js';
 
 const usage = `OLUME 隔离任务
-用法  pnpm --silent --filter @olume/host-storage-probe run cli tasks
+用法  pnpm --silent --filter @olume/host-storage-probe run cli local
+保留守护进程桥接路径时将 local 换成 tasks。
 每行输入一条 JSON 命令。仅使用临时合成资料，退出后清空。不会调用模型。
+  {"op":"profile"}
   {"op":"settings","section":"appearance"}
   {"op":"settings-set","section":"appearance","value":{"uiSize":18,"motion":0}}
   {"op":"settings-reset","section":"appearance","fields":["uiFont"]}
@@ -16,6 +18,11 @@ const usage = `OLUME 隔离任务
   {"op":"create","title":"整理测试记录"}
   {"op":"enqueue","text":"核对合成记录"}
   {"op":"queue"}
+  {"op":"move","clientId":"输入编号","targetIndex":0}
+  {"op":"merge","clientIds":["相邻编号一","相邻编号二"]}
+  {"op":"startup-summary"}
+  {"op":"interrupted-pending"}
+  {"op":"interrupted-candidates"}
   {"op":"hold","clientId":"输入编号"}
   {"op":"release","clientId":"输入编号"}
   {"op":"release-all"}
@@ -35,10 +42,11 @@ const usage = `OLUME 隔离任务
 hold 标记单条暂缓，release 只解除指定输入，release-all 解除全部标记。三者均不派发消息。
 list、search 可指定 status 为 active 或 archived，支持 limit。Ctrl+D 退出。`;
 
-async function tasks() {
+async function tasks(local: boolean) {
   if (process.platform === 'win32') throw new Error('Windows 尚未支持隔离 Host 交接');
+  const bridge = local ? undefined : await import('../../remote-daemon/src/edge/daemonServer.js');
   const box = createDetachedSandbox();
-  const daemon = new RemoteDaemonServer({ rootDir: join(dirname(box.control), 'olume-task-bridge') });
+  const daemon = bridge && new bridge.RemoteDaemonServer({ rootDir: taskDirectory(dirname(box.control)) });
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const inputLines = lines[Symbol.asyncIterator]();
   const stop = () => lines.close();
@@ -46,16 +54,33 @@ async function tasks() {
   process.once('SIGTERM', stop);
   lines.once('SIGINT', stop);
   try {
-    const { instanceId } = await daemon.start();
+    const instanceId = (await daemon?.start())?.instanceId;
     function verifiedPid(host: { pid: number }) {
-      if (daemon.upstreamPid !== host.pid || host.pid === process.pid) throw new Error('独立 Host 身份不匹配');
+      if ((daemon && daemon.upstreamPid !== host.pid) || host.pid === process.pid) throw new Error('独立 Host 身份不匹配');
       return host.pid;
     }
     let hostPid = verifiedPid(await box.attach(instanceId));
+    let api = await box.openSession();
     let sessionId: string | undefined;
     let previewId: string | undefined;
+    // 移植 maker-shared/src/hostChannelContract.ts 的本地对话和输入参数。
     function invoke(channel: string, ...args: unknown[]) {
-      return daemon.routeInboundInvoke('isolated-cli', channel, args);
+      if (daemon) return daemon.routeInboundInvoke('isolated-cli', channel, args);
+      const [id, item, text] = args;
+      switch (channel) {
+        case MAKER_INVOKE.CREATE_SESSION: return api.request('/api/sessions/create', id);
+        case 'local-db:sessions:list': return api.request('/api/sessions/list', id);
+        case 'local-db:sessions:get': return api.request('/api/sessions/get', { sessionId: id });
+        case 'local-db:sessions:patch-meta': return api.request('/api/sessions/update', { sessionId: id, patch: item });
+        case 'local-db:conversations:search': return api.request('/api/conversations/search', { request: id });
+        case 'local-db:task-tags:execute': return api.request('/api/task-tags/execute', { request: id });
+        case MAKER_INVOKE.INPUT_GET_PROJECTION: return api.request('/api/input/projection', { sessionId: id });
+        case MAKER_INVOKE.INPUT_ENQUEUE: return api.request('/api/input/enqueue', { sessionId: id, item });
+        case MAKER_INVOKE.INPUT_REMOVE: return api.request('/api/input/remove', { sessionId: id, clientId: item });
+        case MAKER_INVOKE.INPUT_UPDATE_TEXT:
+          return api.request('/api/input/update-text', { sessionId: id, clientId: item, newText: text });
+        default: throw new Error('不支持的本机任务操作');
+      }
     }
     async function execute(input: unknown) {
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('需要 JSON 对象');
@@ -69,14 +94,23 @@ async function tasks() {
         return id;
       }
       switch (op) {
+        case 'profile':
+          only();
+          return api.request('/api/profile', {});
         case 'settings':
+          // 单独读取一个域时，其他设置文件损坏不应影响此处。
           only('section');
           return box.local('settings', { action: 'get', ...body });
         case 'settings-set':
           only('section', 'value');
+          if (body.section === 'appearance') return api.request('/api/settings/appearance/set', { patch: body.value });
+          if (body.section === 'layout') return api.request('/api/settings/layout/set', { layout: body.value });
           return box.local('settings', { action: 'set', ...body });
         case 'settings-reset':
           only('section', 'fields');
+          if (body.fields === undefined && (body.section === 'appearance' || body.section === 'layout')) {
+            return api.request('/api/settings/' + body.section + '/reset', {});
+          }
           return box.local('settings', { action: 'reset', ...body });
         case 'settings-pause':
         case 'settings-resume':
@@ -102,12 +136,30 @@ async function tasks() {
         case 'release': {
           only('id', 'clientId');
           if (typeof body.clientId !== 'string' || !body.clientId.trim()) throw new Error('需要输入编号');
-          const args = op === 'hold' ? [body.clientId, {}] : [null, { releaseClientId: body.clientId }];
-          return box.local('input-hold', [idOr(sessionId), ...args]);
+          return api.request('/api/input/set-hold', {
+            sessionId: idOr(sessionId), clientId: op === 'hold' ? body.clientId : null,
+            options: op === 'hold' ? {} : { releaseClientId: body.clientId },
+          });
         }
         case 'release-all':
           only('id');
-          return box.local('input-hold', [idOr(sessionId), null, {}]);
+          return api.request('/api/input/set-hold', { sessionId: idOr(sessionId), clientId: null, options: {} });
+        case 'move':
+        case 'merge': {
+          const move = op === 'move';
+          if (move) only('id', 'clientId', 'targetIndex', 'opts');
+          else only('id', 'clientIds', 'opts');
+          const args = move ? [idOr(sessionId), body.clientId, body.targetIndex] : [idOr(sessionId), body.clientIds];
+          if (body.opts !== undefined) args.push(body.opts);
+          return api.invoke(move ? MAKER_INVOKE.INPUT_MOVE : 'maker:input:merge', args);
+        }
+        case 'startup-summary':
+          only();
+          return api.invoke('local-db:sessions:startup-auto-resume-summary', []);
+        case 'interrupted-pending':
+        case 'interrupted-candidates':
+          only();
+          return api.request('/api/sessions/' + op, {});
         case 'queue':
           only('id');
           return invoke(MAKER_INVOKE.INPUT_GET_PROJECTION, idOr(sessionId));
@@ -152,6 +204,7 @@ async function tasks() {
         case 'restart':
           only();
           hostPid = verifiedPid(await box.restart(instanceId));
+          api = await box.openSession();
           return { type: 'restarted' };
         default:
           throw new Error('未知命令，请查看 --help');
@@ -174,16 +227,16 @@ async function tasks() {
     process.off('SIGTERM', stop);
     lines.close();
     try { await box.disconnect(); } finally {
-      try { await daemon.close(); } finally { await box.dispose(); }
+      try { await daemon?.close(); } finally { await box.dispose(); }
     }
   }
 }
 
 try {
   const args = process.argv.slice(2);
-  if (args.length === 1 && args[0] === 'tasks') await tasks();
+  if (args.length === 1 && (args[0] === 'local' || args[0] === 'tasks')) await tasks(args[0] === 'local');
   else if (!args.length || (args.length === 1 && args[0] === '--help')) console.log(usage);
-  else throw new Error('只接受 tasks 或 --help，不能指定资料路径或端口');
+  else throw new Error('只接受 local、tasks 或 --help，不能指定资料路径或端口');
 } catch (error) {
   console.error(error instanceof Error ? error.message : '隔离任务启动失败');
   process.exitCode = 1;

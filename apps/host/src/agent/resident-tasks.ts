@@ -1,4 +1,5 @@
-// OLUME 隔离适配自 Cindy v0.1.192 的启动恢复、后台任务快照和精确停止入口。
+// Copyright 2026 XD Inc. Apache-2.0。改编自 makecindy/cindy v0.1.198 main.ts、
+// agent/startupResumeDispatcher.ts、agent/goal-runtime.ts 和 localDb/sessionActiveTurn.ts。
 // 任务只在临时 sessions 中保留轮次标记，执行既有的只读统计，不接受命令、路径或模型输入。
 import type Database from 'better-sqlite3';
 import { archiveCutoffForAge } from '../../../desktop/src/main/localDb/dbSlimmingScanCore.js';
@@ -7,7 +8,7 @@ import type { IpcHandler } from '../../../desktop/src/main/maker-ipc/ipcHandlerR
 import { registerStopAgentTaskHandler } from '../../../desktop/src/main/maker-ipc/stopAgentTaskHandler.js';
 import { createIpcError } from '../../../desktop/src/shared/ipc-errors.js';
 import { snapshotSessionBackgroundTasks } from './sessionBackgroundTasksSnapshot.js';
-import { createStartupResumeCore, type StartupResumeCandidate } from './startupResumeCore.js';
+import { createStartupResumeCore, type StartupResumeCandidate, type StartupResumeDispatcher } from './startupResumeCore.js';
 import { runHostDatabaseScan } from './wave4/databaseScanCore.js';
 import { identity } from './wave4/databaseScanGrants.js';
 
@@ -26,7 +27,9 @@ interface ResidentOwner {
 function taskStore(db: Database.Database, check: () => void) {
   // 与 sessionActiveTurn.listInterruptedPendingRows 共用轮次和清除判据，只识别本入口创建的合成记录。
   const visible = `id GLOB 'probe-resident-*' AND title = '隔离后台预览'
-    AND status = 'active' AND hidden_at IS NULL
+    AND status = 'active' AND hidden_at IS NULL AND source = 'desktop'
+    AND remote_host_id IS NULL AND agent_device_id IS NULL
+    AND orca_role IS NULL AND orca_remote_lead IS NULL
     AND active_turn_started_at > COALESCE(last_turn_ended_at, 0)
     AND active_turn_started_at > COALESCE(cleared_at, 0)`;
   const query = `
@@ -34,16 +37,22 @@ function taskStore(db: Database.Database, check: () => void) {
       FROM sessions WHERE ${visible}`;
   const pending = db.prepare<[], StartupResumeCandidate>(query);
   const candidate = db.prepare<[string], StartupResumeCandidate>(query + ' AND id = ?');
+  // v198 的 goalOwnsAutomaticRecovery 与队列归属判断。合成预览不派发已有消息。
+  const managedElsewhere = db.prepare(`SELECT 1 FROM session_goals
+    WHERE session_id = ? AND status IN ('active', 'usageLimited')
+    UNION ALL SELECT 1 FROM agent_input_queue_snapshots WHERE session_id = ? LIMIT 1`);
   const create = db.prepare(`INSERT INTO sessions
     (id, title, status, active_turn_started_at, created_at, updated_at)
     VALUES (?, '隔离后台预览', 'active', ?, ?, ?) ON CONFLICT(id) DO NOTHING`);
   const end = db.prepare(`UPDATE sessions SET last_turn_ended_at = MAX(active_turn_started_at, ?)
-    WHERE id = ? AND ${visible}`);
-  const write = db.transaction((sessionId: string, finish: boolean) => {
+    WHERE id = ? AND active_turn_started_at = ? AND ${visible}`);
+  const write = db.transaction((sessionId: string, interruptedAt?: number) => {
     check();
     const now = Date.now();
-    if (finish) end.run(now, sessionId);
-    else create.run(sessionId, now, now, now);
+    if (interruptedAt === undefined) create.run(sessionId, now, now, now);
+    else if (!end.run(now, sessionId, interruptedAt).changes) {
+      throw createIpcError('OWNER_CHANGED', '后台任务轮次已更换');
+    }
     check();
   });
   function list() {
@@ -56,12 +65,16 @@ function taskStore(db: Database.Database, check: () => void) {
       check();
       return candidate.get(id);
     },
-    start: (id: string) => write.immediate(id, false),
-    finish: (id: string) => write.immediate(id, true),
+    managedElsewhere(id: string) {
+      check();
+      return !!managedElsewhere.get(id, id);
+    },
+    start: (id: string) => write.immediate(id),
+    finish: (id: string, interruptedAt: number) => write.immediate(id, interruptedAt),
   };
 }
 
-export function createResidentTasks(owner: ResidentOwner) {
+export function createResidentTasks(owner: ResidentOwner, declared = true) {
   const { db, observer } = owner;
   const physical = identity(db.name);
   let closed = false;
@@ -74,7 +87,7 @@ export function createResidentTasks(owner: ResidentOwner) {
   }
   const store = taskStore(db, check);
   const workers = new Map<string, ReturnType<typeof launch>>();
-  function launch(sessionId: string) {
+  function launch(sessionId: string, interruptedAt: number, onAbandoned?: () => void) {
     const controller = new AbortController();
     const start = Promise.withResolvers<{ type: 'running'; workerPid: number }>();
     let collect: (() => void) | undefined;
@@ -90,10 +103,11 @@ export function createResidentTasks(owner: ResidentOwner) {
     const done = result.then(() => {}, error => {
       start.reject(error);
       workers.delete(sessionId);
+      if (!controller.signal.aborted) onAbandoned?.();
     });
     let finishing = false;
     return {
-      ready: start.promise,
+      ready: start.promise, interruptedAt,
       async cancel() {
         controller.abort();
         await done;
@@ -110,45 +124,68 @@ export function createResidentTasks(owner: ResidentOwner) {
           collect = undefined;
           const row = await result;
           check();
-          if (controller.signal.aborted || !store.find(sessionId)) throw createIpcError('OWNER_CHANGED', '后台任务已停止');
-          store.finish(sessionId);
+          if (controller.signal.aborted) throw createIpcError('OWNER_CHANGED', '后台任务已停止');
+          if (store.find(sessionId)?.interruptedAt !== interruptedAt) {
+            workers.delete(sessionId);
+            throw createIpcError('OWNER_CHANGED', '后台任务轮次已更换');
+          }
+          store.finish(sessionId, interruptedAt);
           workers.delete(sessionId);
           return { type: 'completed', result: row };
         } finally { finishing = false; }
       },
     };
   }
-  function ensureWorker(sessionId: string) {
+  function ensureWorker({ sessionId, interruptedAt }: StartupResumeCandidate, onAbandoned?: () => void) {
     check();
     let worker = workers.get(sessionId);
     if (!worker) {
-      worker = launch(sessionId);
+      worker = launch(sessionId, interruptedAt, onAbandoned);
       workers.set(sessionId, worker);
     }
+    if (worker.interruptedAt !== interruptedAt) throw createIpcError('OWNER_CHANGED', '后台任务轮次已更换');
     return worker.ready;
   }
-  // 仅启动时读取中断记录。后续新增的任务走正常入口，不参加本次恢复批次。
-  const boot = store.list();
+  // 每次获得写入租约后固定启动边界。迟到的能力声明不能接管新建任务或同名新轮次。
+  const bootAt = Date.now();
+  const boot = new Map(store.list()
+    .filter(row => row.interruptedAt < bootAt)
+    .map(row => [row.sessionId, row.interruptedAt]));
+  const pending = () => store.list().filter(row => boot.get(row.sessionId) === row.interruptedAt);
+  function eligible(id: string) {
+    const row = store.find(id);
+    if (!row || boot.get(id) !== row.interruptedAt || workers.has(id) || store.managedElsewhere(id)) return;
+    return row;
+  }
   let cancelResume: ((sessionId: string) => void) | undefined;
-  const resume = createStartupResumeCore({
-    dispatcher: {
-      bindSessionCancellation(cancel) { cancelResume = cancel; },
-      async receipt() { return null; },
-      async isEligible(id) { return !!store.find(id); },
-      async isStopped(id) { return !store.find(id); },
-      async probeConnectivity() { return true; }, // 固定的本地统计无需联网。
-      async resume(id, _item, current) {
-        if (!current() || !store.find(id)) return 'superseded';
-        await ensureWorker(id);
-        return current() ? 'accepted' : 'superseded';
-      },
-      async park() { return 'rejected'; },
-      async releaseRestored() { return 'ineligible'; },
+  // 适配上游 Dispatcher 的本地分支。只读预览没有联网、额度等待、模型消息或调度器回执。
+  const dispatcher: StartupResumeDispatcher = {
+    bindSessionCancellation(cancel) { cancelResume = cancel; },
+    async receipt() { return null; },
+    async isEligible(id) { return !!eligible(id); },
+    async isStopped(id) { return !store.find(id); },
+    async probeConnectivity() { return true; },
+    async resume(id, _item, current, onAbandoned) {
+      if (!current()) return 'superseded';
+      const row = eligible(id);
+      if (!row) return 'rejected';
+      try {
+        await ensureWorker(row, onAbandoned);
+      } catch {
+        // 本地进程失败时已确认关闭，没有未送达的远端回执，可以立即交还手动列表。
+        return current() ? 'rejected' : 'superseded';
+      }
+      return current() ? 'accepted' : 'superseded';
     },
+    async park() { return 'rejected'; },
+    async releaseRestored() { return 'ineligible'; },
+  };
+  const resume = createStartupResumeCore({
+    dispatcher,
     scope: () => owner.scope, db: () => closed ? null : db, holdGeneration: () => owner.generation,
-    isHeld: () => closed, isEnabled: owner.autoResume, isDeclared: () => true, canStart: () => !closed,
-    async listCandidates() { return store.list(); },
-    async listStartupCandidates(group, current) { return group === 'ordinary' && current() ? boot : []; },
+    isHeld: () => closed, isEnabled: owner.autoResume, isDeclared: () => declared, canStart: () => !closed,
+    async listCandidates() { return pending().filter(row => !workers.has(row.sessionId)); },
+    async listStartupCandidates(group, current) { return group === 'ordinary' && current() ? pending() : []; },
     async readInterruption(id) { return store.find(id)?.interruptedAt ?? null; },
     publishPatch() {}, log() {},
     setTimer: (fn, delayMs) => setTimeout(fn, delayMs).unref(),
@@ -163,15 +200,25 @@ export function createResidentTasks(owner: ResidentOwner) {
         if (sessionId !== prefix + taskId) return;
         cancelResume?.(sessionId);
         const worker = workers.get(sessionId);
+        const interruptedAt = worker?.interruptedAt ?? store.find(sessionId)?.interruptedAt;
         await worker?.cancel();
-        store.finish(sessionId);
+        if (interruptedAt !== undefined) store.finish(sessionId, interruptedAt);
       } };
     },
   });
   const stopTask = handlers.get(MAKER_INVOKE.STOP_AGENT_TASK)!;
-  resume.start();
+  function declareStartupResume() {
+    check();
+    if (declared) return;
+    declared = true;
+    resume.start();
+  }
+  if (declared) resume.start();
   async function handle(type: string, id?: string) {
     check();
+    if (type === 'startup-summary') return resume.summary();
+    if (type === 'interrupted-pending') return pending().map(row => row.sessionId);
+    if (type === 'interrupted-candidates') return resume.candidates();
     if (type === 'list') {
       await resume.settled();
       check();
@@ -186,8 +233,9 @@ export function createResidentTasks(owner: ResidentOwner) {
     const sessionId = prefix + id;
     if (type === 'start') {
       store.start(sessionId);
-      if (!store.find(sessionId)) return { type: 'finished' };
-      return ensureWorker(sessionId);
+      const row = store.find(sessionId);
+      if (!row) return { type: 'finished' };
+      return ensureWorker(row);
     }
     if (type === 'cancel') {
       await stopTask(undefined, sessionId, id);
@@ -206,5 +254,5 @@ export function createResidentTasks(owner: ResidentOwner) {
     await Promise.all(Array.from(workers.values(), worker => worker.cancel()));
     workers.clear();
   }
-  return { handle, drain };
+  return { handle, drain, declareStartupResume };
 }

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { MessageChannel } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import Database from 'better-sqlite3';
 import { createLifecycleSandbox } from './test-support/launch.js';
+import { createResidentTasks } from './agent/resident-tasks.js';
+import { identity } from './agent/wave4/databaseScanGrants.js';
+import { seedStorageFixture } from './test-support/storage-profile.js';
 import { existingHost } from './test-support/background.js';
 import { lifecycleFiles, observerPath } from './test-support/lifecycle-files.js';
 import { enterLegacyRecoveryWriter, enterLegacyWriter } from './handover-gate.js';
@@ -103,6 +107,12 @@ test('子进程意外退出后保留中断标记，显式重试只复用原任�
   await host.stop();
 });
 
+function resumeObserver(pid: number) {
+  try { process.kill(pid, 'SIGCONT'); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+}
+
 test('旧进程仍持有观察锁时不允许交接，退出后才恢复', { skip: process.platform === 'win32', timeout: 15_000 }, async t => {
   const { box, rows } = fixture(t);
   const host = await box.ensureResident();
@@ -117,9 +127,7 @@ test('旧进程仍持有观察锁时不允许交接，退出后才恢复', { ski
     await assert.rejects(box.ensureResident(), /WRITER_STILL_RUNNING/);
     assert.deepEqual(rows(), [0]);
   } finally {
-    try { process.kill(pid, 'SIGCONT'); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-    }
+    resumeObserver(pid);
   }
   const next = await box.ensureResident();
   assert.equal((await next.request('list')).tasks?.[0]?.taskId, id);
@@ -214,4 +222,91 @@ test('首次驻留拒绝预先写入的资料，不创建重启证据或更改�
   assert.deepEqual(fs.readFileSync(file), data);
   assert.equal(fs.existsSync(path.join(box.profile, 'handover-reboot.sqlite')), false);
   assert.equal(fs.statSync(path.join(box.profile, 'writer-admission.sqlite')).size, 0);
+});
+
+// 适配 v198 startupResumeCore.test.ts:782、startupResumeDispatcher.test.ts:296。
+// 原进程用例没有覆盖声明前更换轮次、受其他恢复器管理的任务或领取期间同名轮次变化。
+// Host 独立进程 tier，在同一临时资料中重建服务，经正式操作查询并实际启动预览进程。
+test('只有声明后的原中断轮次可自动接续，手动候选和排队内容保持隔离', { skip: process.platform === 'win32' }, async t => {
+  const box = createLifecycleSandbox();
+  const db = new Database(lifecycleFiles(box.profile)[0]!, { fileMustExist: true });
+  // 生产 Host 由创建者管道保活。直连驻留入口时也需持有管道，避免 unref 的调度器先于用例退出。
+  const { port1, port2 } = new MessageChannel();
+  port1.ref();
+  const cleanup: { runtime?: ReturnType<typeof createResidentTasks> } = {};
+  t.after(async () => {
+    port1.close();
+    port2.close();
+    try { await cleanup.runtime?.drain(); } finally {
+      db.close();
+      await box.dispose();
+    }
+  });
+  seedStorageFixture(db);
+  const observer = observerPath(box.profile);
+  const owner = {
+    db, observer: { file: observer, identity: identity(observer) }, scope: 'local-test',
+    generation: 1, autoResume: () => true, check() {},
+  };
+  const seed = db.prepare(`INSERT INTO sessions
+    (id, title, status, active_turn_started_at, created_at, updated_at)
+    VALUES (?, '隔离后台预览', 'active', 1000, 1, 1)`);
+  function interrupted() {
+    const id = 'probe-resident-' + randomUUID();
+    seed.run(id);
+    return id;
+  }
+  const paused = interrupted();
+  const taskId = paused.slice('probe-resident-'.length);
+  const active = interrupted();
+  const limited = interrupted();
+  const queued = interrupted();
+  const replaced = interrupted();
+  const hidden = interrupted();
+  const future = interrupted();
+  const goal = db.prepare(`INSERT INTO session_goals
+    (session_id, objective, status, agent_kind, started_at, updated_at)
+    VALUES (?, '隔离预览', ?, 'claude-code', 1, 1)`);
+  goal.run(paused, 'paused');
+  goal.run(active, 'active');
+  goal.run(limited, 'usageLimited');
+  db.prepare("UPDATE sessions SET hidden_at = 1 WHERE id = ?").run(hidden);
+  db.prepare('UPDATE sessions SET active_turn_started_at = ? WHERE id = ?').run(Date.now() + 60_000, future);
+  db.prepare("INSERT INTO agent_input_queue_snapshots VALUES (?, '[]', 1)").run(queued);
+  const runtime = createResidentTasks(owner, false);
+  cleanup.runtime = runtime;
+  assert.deepEqual(await runtime.handle('list'), { type: 'tasks', tasks: [], pendingContinuations: 6 });
+  const changed = db.prepare('UPDATE sessions SET active_turn_started_at = 2000 WHERE id = ?');
+  changed.run(replaced);
+  interrupted(); // 声明前创建的新任务不属于本次启动。
+  runtime.declareStartupResume();
+  runtime.declareStartupResume();
+  assert.deepEqual(await runtime.handle('startup-summary'), { mode: 'resumed', count: 1 });
+  const jobs = await runtime.handle('list');
+  assert.ok('tasks' in jobs);
+  assert.deepEqual(jobs.tasks.map(task => task.taskId), [taskId]);
+  const pending = await runtime.handle('interrupted-pending');
+  assert.ok(Array.isArray(pending));
+  assert.deepEqual([...pending].sort(), [active, limited, paused, queued].sort());
+  const manual = await runtime.handle('interrupted-candidates');
+  assert.ok(Array.isArray(manual));
+  const candidates = [active, limited, queued].map(sessionId => ({ sessionId, interruptedAt: 1000, activity: null }));
+  assert.deepEqual(new Set<unknown>(manual), new Set(candidates));
+  assert.equal(db.prepare('SELECT payload FROM agent_input_queue_snapshots WHERE session_id = ?').pluck().get(queued), '[]');
+  // 子进程已接收后异常退出，手动候选不能被过期的自动回执一直遮住。
+  const running = await runtime.handle('start', taskId);
+  assert.ok('workerPid' in running);
+  process.kill(running.workerPid, 'SIGKILL');
+  await assert.rejects(runtime.handle('collect', taskId));
+  const abandoned = await runtime.handle('interrupted-candidates');
+  assert.ok(Array.isArray(abandoned));
+  assert.deepEqual(new Set<unknown>(abandoned), new Set([
+    ...candidates, { sessionId: paused, interruptedAt: 1000, activity: null },
+  ]));
+  const retry = await runtime.handle('start', taskId);
+  assert.ok('workerPid' in retry);
+  assert.notEqual(retry.workerPid, running.workerPid);
+  changed.run(paused);
+  await assert.rejects(runtime.handle('collect', taskId), { code: 'OWNER_CHANGED' });
+  assert.equal(db.prepare('SELECT last_turn_ended_at FROM sessions WHERE id = ?').pluck().get(paused), null);
 });

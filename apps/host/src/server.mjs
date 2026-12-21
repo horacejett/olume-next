@@ -1,5 +1,9 @@
 // OLUME 修改自 makecindy/cindy v0.1.192（Apache-2.0）。移植 server.mjs 本机健康与停止路由、web-auth.mjs 回环校验。无浏览器、凭据服务和远程入口。
+import { Buffer } from 'node:buffer';
+import { URL } from 'node:url';
 import { createServer } from 'node:http';
+// v0.1.198 server.mjs:469–497、733–857，独立 Host 仅启用本机受控客户端。
+import { HOST_IPC_MANIFEST_PATH, HOST_STARTUP_RESUME_CAPABILITY } from './host-ipc-registry.js';
 import { isAuthorized } from './api-token.mjs';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -28,7 +32,8 @@ async function readJson(request, limit = CONTROL_MAX_BYTES) {
     chunks.push(chunk);
   }
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-  return body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('请求体应为对象');
+  return body;
 }
 
 export function createHostServer(deps) {
@@ -42,6 +47,12 @@ export function createHostServer(deps) {
       response.setHeader('x-content-type-options', 'nosniff');
       response.setHeader('x-frame-options', 'DENY');
       if (!isLoopbackRequest(request)) { send(response, 403, { error: 'origin_not_allowed' }); return; }
+      // 浏览器不能借旧的隔离控制接口跳过本机客户端检查。
+      if (request.method === 'POST' && (request.headers.origin !== undefined || request.headers.cookie !== undefined ||
+          !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress))) {
+        send(response, 403, { error: 'audience_denied' });
+        return;
+      }
       const expectedInstance = request.headers['x-cindy-host-instance'];
       if (expectedInstance !== undefined) {
         if (!isAuthorized(request.headers.authorization, deps.token)) { send(response, 401, { error: 'unauthorized' }); return; }
@@ -55,6 +66,54 @@ export function createHostServer(deps) {
           return;
         }
         send(response, 200, await deps.probe());
+        return;
+      }
+      if (request.method === 'POST' && (url.pathname.startsWith('/api/') ||
+          url.pathname === '/control/attachment' || url.pathname === HOST_IPC_MANIFEST_PATH)) {
+        if (!isAuthorized(request.headers.authorization, deps.token)) { send(response, 401, { error: 'unauthorized' }); return; }
+        if (!expectedInstance) { send(response, 428, { error: 'host_instance_required' }); return; }
+        if (url.pathname === '/control/attachment') {
+          let declared = [];
+          try {
+            const body = await readJson(request, 4 * 1024);
+            if (Array.isArray(body.capabilities)) declared = body.capabilities;
+          } catch {
+            // 上游旧客户端可不发能力。非法声明不能触发自动接续。
+          }
+          const health = await deps.probe();
+          const startupResume = typeof deps.declareStartupResume === 'function';
+          if (startupResume && declared.includes(HOST_STARTUP_RESUME_CAPABILITY) && !stopping && !response.destroyed) {
+            deps.declareStartupResume();
+          }
+          send(response, 200, {
+            protocol: 1, instanceId: deps.instanceId, pid: health.pid,
+            ready: health.runtime?.state === 'ready', remoteReady: false, clientHandoffReady: false,
+            capabilities: startupResume ? [HOST_STARTUP_RESUME_CAPABILITY] : [],
+          });
+          return;
+        }
+        if (!deps.api) { send(response, 404, { error: 'not_found' }); return; }
+        if (url.pathname === HOST_IPC_MANIFEST_PATH) {
+          await deps.probe();
+          send(response, 200, deps.api.manifest);
+          return;
+        }
+        const controller = new globalThis.AbortController();
+        const abort = () => controller.abort();
+        const onClose = () => { if (!response.writableEnded) abort(); };
+        request.once('aborted', abort);
+        response.once('close', onClose);
+        try {
+          const body = await readJson(request);
+          if (request.aborted || response.destroyed || stopping) return;
+          const reply = await deps.api.invoke({
+            pathname: url.pathname, headers: request.headers, body, signal: controller.signal,
+          });
+          if (!response.destroyed && !response.writableEnded) send(response, reply.status, reply.body);
+        } finally {
+          request.off('aborted', abort);
+          response.off('close', onClose);
+        }
         return;
       }
       if (request.method === 'POST' && url.pathname === '/control/stop') {
