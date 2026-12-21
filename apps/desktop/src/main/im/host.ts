@@ -45,6 +45,8 @@ import {
 } from '../cindy-media/integrationCache';
 import { pinBlob } from '../cindy-media/ledger';
 import { t } from '../i18n';
+import { discordChannelAccessStore } from './discord/channelAccessStore';
+import { personalDiscordFinalTextStorage } from './discord/finalTextStorage';
 import { discordUiText } from './discord/uiText';
 import { telegramUiText } from './telegram/uiText';
 import {
@@ -216,6 +218,9 @@ export function createBotFeishuIM(secretKeyPrefix: string, connectionId: string)
   });
 }
 export const discordIm = createDiscordIM(host, {
+  channelAccess: discordChannelAccessStore,
+  finalTextStorage: personalDiscordFinalTextStorage,
+  ownerOnlyCardNotice: '仅绑定的用户可以操作这张卡片。',
   resolveImageUrl: resolveManagedImageAbsPath,
   expiredCardNotice: discordUiText.expiredCardNotice,
   ownerNoticeText: (phase) => t(`settings.discordBot.ownerNotice.${phase}`),

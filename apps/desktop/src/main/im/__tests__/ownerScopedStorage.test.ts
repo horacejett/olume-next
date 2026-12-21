@@ -57,7 +57,7 @@ vi.mock('../../ownerNamespaceMigration.js', () => ({
   hasLegacyOwnerNamespaceClaim: () => true,
 }));
 
-import { __testing, assertOwnerScopeSettledForWrite, claimLegacyImPath, ownerScopedImSecrets } from '../ownerScopedStorage';
+import { __testing, assertOwnerScopeSettledForWrite, claimLegacyImPath, ownerScopedImSecretRevision, ownerScopedImSecrets } from '../ownerScopedStorage';
 
 function setSession(mode: TestSession['mode'], ownerId: string | null): void {
   mocks.session = { mode, dataOwnerId: ownerId, generation: mocks.session.generation + 1 };
@@ -80,6 +80,22 @@ describe('IM owner-scoped storage', () => {
 
   afterEach(() => {
     fs.rmSync(mocks.root, { recursive: true, force: true });
+  });
+
+  it('Discord 授权快照区分当前账户与凭据替换，不读取明文', () => {
+    const key = 'discord-owner-user-id';
+    expect(() => ownerScopedImSecretRevision(key)).toThrow('IM_ACCOUNT_SCOPE_UNAVAILABLE');
+    setSession('cloud', 'alpha');
+    expect(ownerScopedImSecretRevision(key)).toBe('missing');
+    expect(ownerScopedImSecrets.write(key, 'synthetic-user')).toBe(true);
+    const revision = ownerScopedImSecretRevision(key);
+    expect(revision).not.toBe('missing');
+    const file = __testing.scopedSecretPath(key)!;
+    fs.renameSync(file, file + '.saved');
+    expect(ownerScopedImSecrets.write(key, 'synthetic-user')).toBe(true);
+    expect(ownerScopedImSecretRevision(key)).not.toBe(revision);
+    setSession('cloud', 'beta');
+    expect(ownerScopedImSecretRevision(key)).toBe('missing');
   });
 
   it('assertOwnerScopeSettledForWrite fail-closes owner switches and in-flight boundaries', () => {

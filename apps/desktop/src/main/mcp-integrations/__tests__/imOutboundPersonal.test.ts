@@ -24,6 +24,7 @@ vi.mock('../../im/host.js', () => {
     sendText: state.text, sendMarkdownText: state.text,
   };
   return {
+    discordIm: { getStatus: () => ({ kind: 'disconnected' }) },
     telegramIm: {
       ...channel, get botContextId() { return state.bot; },
       getBotUsername: () => 'test', sendOutboundMarkdown: state.text,
