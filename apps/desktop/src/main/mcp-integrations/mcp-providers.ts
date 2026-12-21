@@ -35,6 +35,7 @@ import {
   type CindyGhostsHostDeps,
   type ToolResultImageDescription,
 } from './ghost.js';
+import { createDesktopPeerProvider } from '../peer-inbox/peerInboxCaller.desktop.js';
 import { createGroupHistoryMcpServer } from './groupHistoryMcpServer.js';
 import { createTelegramBotMcpServer } from './telegramBotMcpServer.js';
 import { renderHtmlToPdf } from '../doc-tools/htmlPdfRenderer.js';
@@ -1274,6 +1275,8 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       }),
     }),
   });
+
+  gated.push(createDesktopPeerProvider());
 
   // cindy_telegram_bot: 个人 / 伙伴 Telegram bot 轮次里的 Bot API 直通。只挂在带 Telegram 渠道
   // vendorOptions 的会话上: 专线 / 个人 bot 会话由 adapter.buildVendorOptions 写 telegramChatId,

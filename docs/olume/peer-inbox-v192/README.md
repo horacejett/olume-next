@@ -1,6 +1,6 @@
 # 对话收件箱移植与联验记录
 
-本专题在独立分支 `codex/peer-inbox-v192` 上推进，桌面基线 `a71ee1df0a`，核心提交 `e7dfb80ed7`，网络与账户偏好提交 `b38799b079`。本机云仓使用 `codex/olume-cloud`，首轮回环基线 `d16c0638ee`，访客授权回环基线 `f763954bc42cb022f225b364e2009aa04a06b1dd`。访客和队列提交为 `286d0703e3`，桌面入口联验使用云仓 `c908ff569e`。入口已接线，正式启动未注入授权宿主，默认隐藏。本批不改发行分支或线上服务。
+本专题首轮在独立分支 `codex/peer-inbox-v192` 上推进，桌面基线 `a71ee1df0a`，核心提交 `e7dfb80ed7`，网络与账户偏好提交 `b38799b079`。本机云仓使用 `codex/olume-cloud`，首轮回环基线 `d16c0638ee`，访客授权回环基线 `f763954bc42cb022f225b364e2009aa04a06b1dd`。访客和队列提交为 `286d0703e3`，桌面入口联验使用云仓 `c908ff569e`。桌面入口提交为 `7e1b78c8f0`。个人发信工具在 `codex/v192-inbox-tools` 从整合基线 `4f5f12e52e` 继续接入。入口已接线，正式启动未注入授权宿主，默认隐藏。本批不改发行分支或线上服务。
 
 ## 已复用的实现
 
@@ -14,7 +14,7 @@
 | 任务与数据 | `main/peer-inbox/` 复用收件箱、领取、续租、回执、本地原子文件和 Host 交接核心。来源标记用 `olume-peer:<actorId>[:reply]`，只说明来源，不授予权限。返回关联任务的选中状态在 `renderer/features/peer-inbox/` 独立验证。 |
 | 入站 | 移植 `peerInboxTurn.ts`、队列领取标记、访客策略、记忆与敏感工具强制确认。通过 `createPeerInboxQueue` 对接主进程本机任务队列。宿主在 `RegisterMakerIpcOptions.peerInbox` 注入授权服务，由 `connectDesktopPeerInbox` 统一绑定队列、任务创建、回执和 IPC。当前桌面创建分支会直发，因此沿用上游 Host 先建任务再入队的方式，只接受已有本机任务。入队标记由主进程提供，来自 renderer 或设备转发的同名字段会被删除。 |
 | 派发 | `makerSendTransaction.ts` 在模型启动前重新调用云端领取接口确认同代授权。转交模型前再查本地会话、数据库和领取状态。静默续跑按新代次再次核验。收件箱的排队项不能与其他指令合并、作为转向输入或自动跨额度恢复。停止、中断、后台和换号后不转交中间结果。 |
-| 出站 | 从上游 `imOutboundMcpServer.ts` 抽取调用方授权器及测试，`createDesktopPeerOutbound` 读取本地会话、BOT 归属、当前输入和登录代次，复用已有收件箱查询和发信。回执任务 ID 来自主进程，下游工具不能指定。访客不能借用个人收件箱发信。 |
+| 出站 | 复用上游 `imOutboundMcpServer.ts`、调用方授权器、审批分支及原测。`mcp-providers.ts` 注册 `createDesktopPeerProvider`，读取本地会话、BOT 归属、当前输入和登录代次。移除早期直接调用收件箱的临时包装。回执任务 ID 来自主进程，下游工具不能指定。访客不能借用个人收件箱发信。 |
 | 桌面入口 | 复用上游 `PeerInboxBell`、`PeerInboxFeatureLayout`、`PeerInboxPeople`、`PeerInboxSettings`、`usePeerInbox`、`search-input` 与任务返回测试。对接当前的侧栏、任务草稿、消息来源与账户切换通知。五种语言沿用上游文案并替换品牌，日语条目取自 #21743 补丁，未核对整份日语文件与标签的摘要。 |
 | 本机通信 | 主进程使用 `assertTrustedAppRendererEvent` 核验本机来访窗口。preload 提供快照、线程、操作和变更订阅。会话失效时释放旧实例，换号后丢弃迟到的快照，撤权后不返回旧线程或操作结果。未开放远端 IPC。 |
 | 测试边界 | [回环脚本](loopback.ts) 使用云仓真实 HTTP 处理器、账户授权测试桥、桌面出网库和本地文件。账号、登录令牌、任务队列及模型结果均为合成输入。桌面主进程组装另有单元测试。无真实 IM、模型、Electron、生产凭据或真实用户数据。 |
@@ -35,6 +35,22 @@
 当前桌面共用 `NEW_MAKER_DRAFT_KEY`，从联系人新建对话时仅为空草稿预填称呼，避免覆盖已有草稿。上游按设备分开的草稿和语音听写清理依赖尚未完整迁入，需继续核对跨设备和听写中的新建行为。
 
 本批桌面 17 个文件 714 项、HTTP 回环 4 项、桌面专项 TypeScript 和 ESLint 均通过。测试与上批有重叠，数量不累加。上游原测试验证连续两次返回的选中状态和历史栈。新增 React 测试通过真实 IPC 处理器、模拟桥和合成宿主验证入口显隐、详情、返回、撤权、非法操作及换号晚到结果。主进程队列与云端回环分开测试，未做 Electron 实机或双账号线上验收。
+
+## 个人发信工具
+
+已授权宿主通过 `olume_im` 提供两项能力。在当前账号的个人任务中，先通过 `list_targets` 按姓名或部门查询接收人，再将原样返回的 `olume:<成员 ID>` 交给 `send_message` 发送文本。采用 v192 的审批策略，查找联系人由当前任务授权控制，发送按单次操作进入桌面审批流程。只有本机承担收件任务时，回复才返回原任务，其他设备可在收件箱查看。
+
+该服务复用上游九项工具的协议和实现。没有提供外部 IM 适配器时，只注册上述两项，参数里也不展示其他平台或文件操作。调用前后复查当前账号、会话实例、活跃输入及收件箱授权。旧工具在换号、访客接手或宿主撤权后不能继续查询或发信。同一任务使用相同 `idempotency_key` 重试时，回环返回原消息编号且线程中只收到一条消息。
+
+本批在云仓 `c908ff569e` 上通过 4 项 HTTP 回环，首项通过 MCP SDK 内存连接调用实际服务，覆盖第三人不可见、换号、解除联系人、领取、回复和防循环。桌面 14 个文件 768 项回归通过，含上游 MCP 服务和审批原测，另有真实桌面提供器接模拟数据库与合成任务的测试。完整九项工具测试使用模拟适配器，不代表外部 IM 已接通。桌面和回环专项类型检查、桌面 ESLint 均通过。复核时保留单一调用方授权器、上游原有服务和收据实现，未新增依赖。
+
+```sh
+XDT_ISOLATED=1 pnpm --filter desktop exec vitest run --maxWorkers=2 --minWorkers=1 \
+  src/main/mcp-integrations/__tests__/{imOutboundMcpServer,imOutboundCaller,custom-mcp-provider}.test.ts \
+  src/main/peer-inbox/ src/main/maker-host/__tests__/mcpToolApprovalPolicy.test.ts \
+  src/main/maker-ipc/__tests__/agent-input-coordinator.test.ts \
+  src/main/im/shared/__tests__/{channelToolPolicy,channelGuestToolPolicy}.test.ts
+```
 
 ## 复验步骤
 
@@ -66,5 +82,5 @@ OLUME_CLOUD_SOURCE="$HOME/Documents/OLume-cloud" pnpm exec vitest run \
 
 1. 业务入口还未开放。云仓 `services/bot-worker.ts` 仅当 `port === 0 && peerInbox === true` 才能开启。正式 Worker、账户授权桥、备份恢复和发布回退需由云端维护者验收。个人联系人已联验，组织同事检索会返回 `ORGANIZATION_REQUIRED`。国际配置中的 `chatApiBaseUrl` 为空，不能把这个区域计入通过范围。
 2. 桌面基线没有 `apps/host`。正式启动尚未提供 `RegisterMakerIpcOptions.peerInbox`。宿主需提供 `defaultRoute`、`createId`、`taskTitle`、`createTask`、`discardTask`，并在云能力、访客审批和个人发信工具均就绪时由 `authorizedAccountScope()` 返回本次登录的所有者范围，否则返回 null。`subscribe()` 需接入授权变化、重连及收件箱变更事件。任一端口缺失都不启用。已有适配器只创建一个 holder，禁止重复创建。
-3. 目前仅接入桌面现有 `turnPermissionPolicy`。上游 `telegramQuestionReply` 的临时权限切换、共享渠道任务索引隔离、跨渠道访客上下文和完整 IM 出站服务尚未并入。本轮没有更改全局审批设置。必须先对齐这些边界并确认各模型引擎的权限行为，再注册出站工具。当前 `createDesktopPeerOutbound` 没有注册到 MCP。
+3. 目前仅接入桌面现有 `turnPermissionPolicy`。上游 `telegramQuestionReply` 的临时权限切换、共享渠道任务索引隔离、跨渠道访客上下文和完整 IM 出站服务尚未并入。本轮没有更改全局审批设置。桌面个人发信已注册，正式授权前仍需逐引擎确认审批和调用上下文，尤其要核对共享桥的工具列表在授权切换后的刷新。上游外部 IM 适配器依赖 `hook-control/imOutboundBridge.ts`、`im/feishu/groupList.ts`、`im/shared/chatSources.ts` 和 `slack-hook-protocol` 的 `IM_OUTBOUND_TOOL_*` 合同，当前基线缺少这些实现，须另行成组接入。
 4. 补齐真实 WebSocket 事件与离线补扫后，以两台隔离桌面验证手动领取、访客审批、取消、重启、撤权、发信回复、联系人新建与任务返回。核对跨进程恢复不会重复执行旧领取，验证前保持正式入口关闭。
