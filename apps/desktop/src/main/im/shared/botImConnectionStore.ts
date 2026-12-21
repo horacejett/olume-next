@@ -163,6 +163,7 @@ export async function addBotImConnectionRecord(
 export async function updateBotImConnectionRecord(
   id: string,
   patch: Partial<Pick<BotImConnectionRecord, 'botContextId' | 'groupActivation'>>,
+  assertWritable?: () => void,
 ): Promise<BotImConnectionRecord | null> {
   if (!isBotImConnectionId(id)) return null;
   let next: BotImConnectionRecord | null = null;
@@ -174,7 +175,7 @@ export async function updateBotImConnectionRecord(
       next = { id, ...merged };
       return { connections: { ...current.value.connections, [id]: merged } };
     },
-    { preserveDefaults: true },
+    { preserveDefaults: true, assertWritable },
   );
   return next;
 }
@@ -219,7 +220,7 @@ export async function setBotImConnectionFeishuReplySetting(
   return personal || result.connections[id]?.channel === 'feishu';
 }
 
-export async function removeBotImConnectionRecord(id: string): Promise<BotImConnectionRecord | null> {
+export async function removeBotImConnectionRecord(id: string, assertWritable?: () => void): Promise<BotImConnectionRecord | null> {
   if (!isBotImConnectionId(id)) return null;
   let previous: BotImConnectionRecord | null = null;
   await file.updateAtomic(
@@ -231,7 +232,7 @@ export async function removeBotImConnectionRecord(id: string): Promise<BotImConn
       delete connections[id];
       return { connections };
     },
-    { preserveDefaults: true },
+    { preserveDefaults: true, assertWritable },
   );
   return previous;
 }

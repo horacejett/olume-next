@@ -19,7 +19,7 @@ import { BrowserWindow, ipcMain } from 'electron';
 import { eq } from 'drizzle-orm';
 import { withConnectionRetryGuard } from '@cindy/im/connection-retry';
 import { captureImAccountGeneration, ImAccountScopeClosedError, isImAccountGenerationCurrent } from '../accountBoundary.js';
-import type { DingTalkIM, DiscordIM, FeishuIM, IMStatus, TelegramIM, WecomIM } from '@cindy/im';
+import type { FeishuIM, IMStatus } from '@cindy/im';
 
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../../appSessionState';
 import { createLogger } from '../../logger';
@@ -61,18 +61,13 @@ import {
   setBotImConnectionGroupActivation,
   updateBotImConnectionRecord,
 } from './botImConnectionStore';
-import { companionConnectionRouteKeyPrefix } from './imBotBindingRoute';
+import { connectionViewOf, removeConnection, routingIdentityOf, type BotImTransportInstance } from './botImConnectionCore';
 import { listBotImConnectionLanes, resetBotImConnectionLane } from './botImLaneRuntime';
 import type { ImOrchestrator } from './orchestrator';
 
 const log = createLogger('im:bot-connections');
 
-export type BotImTransportInstance =
-  | { kind: 'telegram'; im: TelegramIM; orchestrator: ImOrchestrator }
-  | { kind: 'feishu'; im: FeishuIM; orchestrator: ImOrchestrator }
-  | { kind: 'wecom'; im: WecomIM; orchestrator: ImOrchestrator }
-  | { kind: 'dingtalk'; im: DingTalkIM; orchestrator: ImOrchestrator }
-  | { kind: 'discord'; im: DiscordIM; orchestrator: ImOrchestrator };
+export type { BotImTransportInstance } from './botImConnectionCore';
 
 /** 设置页那份个人 bot 当前用的各平台身份(用于拒绝同一个 bot 两处同时用); 没配为 null。 */
 export interface BotImSettingsIdentity {
@@ -109,6 +104,7 @@ interface LiveInstance {
   transport: BotImTransportInstance;
   offStatus: () => void;
   assertRetryCurrent: () => void;
+  releasing?: Promise<void>;
 }
 
 /** 传输层按前缀写进安全存储的全部键名(移除连接时一并清掉)。 */
@@ -186,46 +182,8 @@ function purgeSecrets(record: Pick<BotImConnectionRecord, 'id' | 'channel'>): vo
   for (const key of SECRET_KEYS_BY_CHANNEL[record.channel]) ownerScopedImSecrets.remove(`${prefix}${key}`);
 }
 
-function statusOf(transport: BotImTransportInstance | undefined): IMStatus {
-  return transport?.im.getStatus() ?? { kind: 'idle' };
-}
-
-/**
- * 专线 route key 用的平台身份。多数渠道就是 connected 状态里的 appId(Telegram bot id /
- * 飞书 app id / 企业微信 bot id / 钉钉 AppKey); Discord 的 status.appId 是展示用的 bot 标签,
- * 路由身份是网关拿到的应用 id(与入站 event.contextId 同源)。
- */
-function routingIdentityOf(transport: BotImTransportInstance, status: IMStatus): string | null {
-  if (status.kind !== 'connected') return null;
-  if (transport.kind === 'discord') return transport.im.botContextId || null;
-  return status.appId || null;
-}
-
-function identityOf(transport: BotImTransportInstance | undefined): BotImConnectionView['identity'] {
-  if (!transport) return { username: null, ownerUserId: null };
-  switch (transport.kind) {
-    case 'telegram': {
-      const state = transport.im.getConfigState();
-      return { username: state.botUsername ?? null, ownerUserId: state.ownerUserId ?? null };
-    }
-    case 'feishu':
-      return { username: null, ownerUserId: null };
-    case 'wecom':
-    case 'dingtalk':
-      return { username: null, ownerUserId: transport.im.getOwnerUserId() || null };
-    case 'discord': {
-      const status = transport.im.getStatus();
-      return {
-        username: status.kind === 'connected' ? status.appId || null : null,
-        ownerUserId: transport.im.getOwnerUserId() || null,
-      };
-    }
-  }
-}
-
 function toView(record: BotImConnectionRecord): BotImConnectionView {
-  const transport = instances.get(record.id)?.transport;
-  return { ...record, status: statusOf(transport), identity: identityOf(transport) };
+  return connectionViewOf(record, instances.get(record.id)?.transport);
 }
 
 export function buildBotImConnectionListPayload(): BotImConnectionListPayload {
@@ -258,20 +216,26 @@ function instantiate(record: BotImConnectionRecord): LiveInstance {
   // 登出先关闭账号入口，已接收的任务完成后才会释放传输层。等待期间旧实例不能重连。
   const generation = captureImAccountGeneration();
   const owner = activeOwnerScopeKey();
+  let live: LiveInstance | null = null;
   const assertRetryCurrent = (): void => {
     if (generation === null || !isImAccountGenerationCurrent(generation) ||
-        activeOwnerScopeKey() !== owner || instances.get(record.id)?.transport !== transport) {
+        activeOwnerScopeKey() !== owner || isAppSessionBoundaryPending() ||
+        (live && (live.releasing || instances.get(record.id) !== live))) {
       throw new ImAccountScopeClosedError();
     }
   };
   const transport = withConnectionRetryGuard(assertRetryCurrent, () => requireDeps().create(record));
   const offStatus = transport.im.onStatusChange((status) => {
+    // 退订前已排队的状态也只能由原实例提交。写入锁排队期间再核对一次。
+    const original = live;
+    if (!original) return;
+    try { assertRetryCurrent(); } catch { return; }
     // 连上后记下平台身份: 专线 route key 与移除时的归档范围都按它。
     const routingIdentity = routingIdentityOf(transport, status);
-    if (routingIdentity && live.record.botContextId !== routingIdentity) {
-      void updateBotImConnectionRecord(record.id, { botContextId: routingIdentity })
+    if (routingIdentity && original.record.botContextId !== routingIdentity) {
+      void updateBotImConnectionRecord(record.id, { botContextId: routingIdentity }, assertRetryCurrent)
         .then((next) => {
-          if (next) live.record = next;
+          if (next) original.record = next;
         })
         .catch((err) => {
           log.warn(`bot im connection ${record.id}: persist botContextId failed: ${String(err)}`);
@@ -279,12 +243,17 @@ function instantiate(record: BotImConnectionRecord): LiveInstance {
     }
     broadcastBotImConnectionsChanged();
   });
-  const live: LiveInstance = { record, transport, offStatus, assertRetryCurrent };
+  live = { record, transport, offStatus, assertRetryCurrent };
   instances.set(record.id, live);
   return live;
 }
 
-async function releaseInstance(live: LiveInstance): Promise<void> {
+function releaseInstance(live: LiveInstance): Promise<void> {
+  // 注销和解绑可能同时释放同一个实例。只退订一次，旧连接关闭时不移除重登后的新实例。
+  return live.releasing ??= closeInstance(live);
+}
+
+async function closeInstance(live: LiveInstance): Promise<void> {
   live.offStatus();
   try {
     await live.transport.im.dispose();
@@ -292,7 +261,7 @@ async function releaseInstance(live: LiveInstance): Promise<void> {
     log.warn(`bot im connection ${live.record.id}: dispose failed: ${String(err)}`);
   }
   live.transport.orchestrator.unregister();
-  instances.delete(live.record.id);
+  if (instances.get(live.record.id) === live) instances.delete(live.record.id);
 }
 
 /** 账号 IM 连接启动: 按记录起全部伙伴连接(各自失败只记日志, 不挡其它)。 */
@@ -496,18 +465,32 @@ function describeStatusFailure(status: IMStatus): string {
 /**
  * 添加串行化: 身份查重读的是已落盘的凭证, 而凭证要等记录建好、传输层 setConfig 之后才写;
  * 两次并发添加(另一个窗口、并发导入)会都通过查重, 给同一个 bot 建出两条连接。整段(含前置
- * 检查)排进这条链, 失败不断链。只有 addBotImConnection 自己入队, 调用方先单独跑
- * assertBotImConnectionAddable 不占队列, 不会自锁。
+ * 检查)排进这条链, 失败不断链。解绑先删除记录再关闭旧连接，关闭完成前不能让并发添加抢用同一身份。
  */
-let addQueue: Promise<unknown> = Promise.resolve();
+let connectionQueue: Promise<unknown> = Promise.resolve();
+
+function changeConnection<T>(operation: (check: () => void) => Promise<T>): Promise<T> {
+  const owner = activeOwnerScopeKey();
+  const generation = captureImAccountGeneration();
+  const check = () => {
+    if (generation === null || !isImAccountGenerationCurrent(generation) ||
+        isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) {
+      throwIpcError('PRECONDITION_FAILED', 'ACCOUNT_CHANGED');
+    }
+  };
+  const run = connectionQueue.then(() => {
+    check();
+    return operation(check);
+  });
+  connectionQueue = run.catch(() => undefined);
+  return run;
+}
 
 export function addBotImConnection(
   input: BotImConnectionAddInput,
   options: BotImConnectionAddOptions = {},
 ): Promise<BotImConnectionAddResult> {
-  const run = addQueue.then(() => addBotImConnectionNow(input, options));
-  addQueue = run.catch(() => undefined);
-  return run;
+  return changeConnection(() => addBotImConnectionNow(input, options));
 }
 
 async function addBotImConnectionNow(
@@ -667,49 +650,22 @@ export async function setBotImFeishuReplySetting(input: FeishuReplySettingInput)
   return { enabled };
 }
 
-export async function removeBotImConnection(id: string): Promise<BotImConnectionRemoveResult> {
-  const record = readBotImConnection(id);
-  if (!record) throwIpcError('NOT_FOUND', 'CONNECTION_NOT_FOUND');
-  const live = instances.get(id);
-  // 先归档这条连接的全部隐藏专线, 再放掉它们的运行时。
-  let archivedSessionIds: string[] = [];
-  if (record.botContextId) {
-    try {
-      archivedSessionIds = await archiveBotChannelLanes({
-        routeKeyPrefix: companionConnectionRouteKeyPrefix(record.channel, record.botContextId),
-      });
-    } catch (err) {
-      log.warn(`bot im connection ${id}: archive lanes failed: ${String(err)}`);
-    }
-  }
-  if (live) {
-    for (const sessionId of archivedSessionIds) {
-      try {
-        await live.transport.orchestrator.turnRunner.disposeOneSession(sessionId);
-      } catch (err) {
-        log.warn(`bot im connection ${id}: dispose lane ${sessionId} failed: ${String(err)}`);
-      }
-    }
-    try {
-      await live.transport.orchestrator.disposeAllSessions();
-    } catch (err) {
-      log.warn(`bot im connection ${id}: disposeAllSessions failed: ${String(err)}`);
-    }
-    try {
-      // 解绑: 清命令菜单、通知主人、删凭证(传输层自己的那份)。
-      const transport = live.transport;
-      if (transport.kind === 'telegram' || transport.kind === 'discord') await transport.im.disconnect();
-      else await transport.im.clearCredentials();
-    } catch (err) {
-      log.warn(`bot im connection ${id}: disconnect failed: ${String(err)}`);
-    }
-    await releaseInstance(live);
-  }
-  purgeSecrets(record);
-  await removeBotImConnectionRecord(id);
-  log.info(`bot im connection ${id} (${record.channel}) removed archivedLanes=${archivedSessionIds.length}`);
-  broadcastBotImConnectionsChanged();
-  return { ...buildBotImConnectionListPayload(), archivedSessionIds };
+export function removeBotImConnection(id: string): Promise<BotImConnectionRemoveResult> {
+  return changeConnection(check => removeConnection({
+    read: readBotImConnection,
+    assertWritable: check,
+    live: key => {
+      const live = instances.get(key);
+      return live ? { transport: live.transport, release: () => releaseInstance(live) } : undefined;
+    },
+    archiveLanes: routeKeyPrefix => archiveBotChannelLanes({ routeKeyPrefix }),
+    purgeSecrets,
+    removeRecord: key => removeBotImConnectionRecord(key, check),
+    assertCommittedOwner: check,
+    broadcastChanged: broadcastBotImConnectionsChanged,
+    listPayload: buildBotImConnectionListPayload,
+    log,
+  }, id));
 }
 
 /** Keep profile validation and deferred WeChat persistence in one lifecycle operation. */
