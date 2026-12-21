@@ -1,9 +1,122 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   contextFromDeviceLinkMirror,
   contextFromLocalSessionRow,
+  resolveRsbHostContextFromSession,
 } from '../resolveHostContext.js';
+
+const reads = vi.hoisted(() => ({
+  session: vi.fn(),
+  mirrors: vi.fn(),
+  owner: 'one:1',
+  pending: false,
+  snapshot: {},
+}));
+
+vi.mock('../../appSessionState.js', () => ({
+  activeOwnerScopeKey: () => reads.owner,
+  isAppSessionBoundaryPending: () => reads.pending,
+}));
+vi.mock('../../localDb/client/current.js', () => ({
+  getCurrentDbClientSnapshot: () => reads.snapshot,
+  getDbClient: () => ({
+    drizzle: {
+      select() { return this; },
+      from() { return this; },
+      leftJoin() { return this; },
+      where() { return this; },
+      limit: reads.session,
+    },
+  }),
+}));
+vi.mock('../../device-link/mirrorCacheStore.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../device-link/mirrorCacheStore.js')>(),
+  getMirrorCache: () => ({ readSessionList: reads.mirrors }),
+}));
+
+describe('detached sidebar session recovery', () => {
+  const local = { id: 'parent', workingDir: '/repo', agentKind: 'pi', remoteHostId: null, status: 'active' };
+
+  beforeEach(() => {
+    reads.owner = 'one:1';
+    reads.pending = false;
+    reads.session.mockReset().mockResolvedValue([local]);
+    reads.mirrors.mockReset().mockResolvedValue([]);
+  });
+
+  it('does not start recovery during an account switch', async () => {
+    reads.pending = true;
+    await expect(resolveRsbHostContextFromSession(local.id)).resolves.toBeNull();
+    expect(reads.session).not.toHaveBeenCalled();
+    expect(reads.mirrors).not.toHaveBeenCalled();
+  });
+
+  it('restores a local Pi session with subagents available', async () => {
+    await expect(resolveRsbHostContextFromSession(local.id)).resolves.toMatchObject({
+      sessionId: local.id, subagentsAvailable: true,
+    });
+    expect(reads.mirrors).not.toHaveBeenCalled();
+  });
+
+  it('keeps unknown engines unavailable', async () => {
+    reads.session.mockResolvedValueOnce([{ ...local, agentKind: 'unknown' }]);
+    await expect(resolveRsbHostContextFromSession(local.id)).resolves.toMatchObject({ subagentsAvailable: false });
+  });
+
+  it('does not expose local subagents for SSH, deleted and mirrored sessions', async () => {
+    reads.session.mockResolvedValueOnce([{ ...local, remoteHostId: 'ssh' }])
+      .mockResolvedValueOnce([{ ...local, status: 'deleted' }]).mockResolvedValueOnce([]);
+    await expect(resolveRsbHostContextFromSession(local.id)).resolves.toMatchObject({ subagentsAvailable: false });
+    await expect(resolveRsbHostContextFromSession(local.id)).resolves.toBeNull();
+    reads.mirrors.mockResolvedValue([{ deviceId: 'peer', sessions: [local] }]);
+    await expect(resolveRsbHostContextFromSession(local.id)).resolves.toMatchObject({
+      deviceLinkDeviceId: 'peer', subagentsAvailable: false,
+    });
+  });
+
+  describe.each(['account', 'database', 'pending'])('discards stale results after a %s change', (change) => {
+    const changeScope = () => {
+      if (change === 'account') reads.owner = 'one:2';
+      if (change === 'database') reads.snapshot = {};
+      if (change === 'pending') reads.pending = true;
+    };
+
+    it('does not start a mirror read after a local lookup', async () => {
+      reads.session.mockImplementationOnce(async () => {
+        changeScope();
+        return [local];
+      });
+      await expect(resolveRsbHostContextFromSession(local.id)).resolves.toBeNull();
+      expect(reads.mirrors).not.toHaveBeenCalled();
+    });
+
+    it.each(['missing', 'failed'])('discards the mirror after a %s local lookup', async (lookup) => {
+      if (lookup === 'missing') reads.session.mockResolvedValueOnce([]);
+      else reads.session.mockRejectedValueOnce(new Error('temporary read failure'));
+      reads.mirrors.mockImplementationOnce(async () => {
+        changeScope();
+        return [{ deviceId: 'peer', sessions: [local] }];
+      });
+      await expect(resolveRsbHostContextFromSession(local.id)).resolves.toBeNull();
+    });
+  });
+
+  it('does not query another account on local lookup failure', async () => {
+    reads.session.mockImplementationOnce(async () => {
+      reads.owner = 'two:2';
+      throw new Error('previous DB closed');
+    });
+    await expect(resolveRsbHostContextFromSession(local.id)).resolves.toBeNull();
+    expect(reads.mirrors).not.toHaveBeenCalled();
+  });
+
+  it('lets the controller retry a failed local lookup without a mirror', async () => {
+    reads.session.mockRejectedValueOnce(new Error('temporary read failure'));
+    await expect(resolveRsbHostContextFromSession(local.id)).rejects.toThrow('temporary read failure');
+    await expect(resolveRsbHostContextFromSession(local.id)).resolves.toMatchObject({ subagentsAvailable: true });
+  });
+});
 
 describe('resolveHostContext mappers', () => {
   it('marks a local session row as confirmed non-device-link', () => {

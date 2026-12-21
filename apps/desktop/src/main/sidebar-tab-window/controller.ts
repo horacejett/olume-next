@@ -26,6 +26,7 @@
  */
 
 import type { BrowserWindow, WebContents } from 'electron';
+import { broadcastWindowHiddenState } from '../windowHiddenBroadcast.js';
 
 import type { RsbWindowTabSnapshot } from '../../shared/rightSidebarWindow.js';
 import type {
@@ -262,6 +263,7 @@ export class SidebarTabWindowsController {
     if (!slot.visible) return;
     if (slot.win.isMinimized()) slot.win.restore();
     slot.win.show();
+    broadcastWindowHiddenState(slot.win);
     slot.win.focus();
   }
 
@@ -546,6 +548,7 @@ export class SidebarTabWindowsController {
     }
     if (slot.win.isMinimized()) slot.win.restore();
     slot.win.show();
+    broadcastWindowHiddenState(slot.win);
     slot.win.focus();
     slot.visible = true;
     this.deps.sendToWindow(slot.win, SIDEBAR_TAB_WINDOW_VISIBILITY_CHANGED_CHANNEL, {

@@ -19,6 +19,7 @@
  */
 
 import type { BrowserWindow, WebContents } from 'electron';
+import { broadcastWindowHiddenState } from '../windowHiddenBroadcast.js';
 
 import type {
   RsbWindowCommand,
@@ -663,6 +664,7 @@ export class RsbWindowController {
     } else {
       win.showInactive();
     }
+    broadcastWindowHiddenState(win);
     // lastOpen 由 open() 在外层写，这里只负责展示
     this.deps.sendToWindow(win, RSB_WINDOW_VISIBILITY_CHANGED_CHANNEL, { visible: true });
     // 隐藏复用期间的 passive 命令不能在用户看不见时改动子窗口 store；
@@ -680,6 +682,7 @@ export class RsbWindowController {
     this.visible = false;
     this.deps.onWindowHidden?.(win);
     if (win.isVisible()) win.hide();
+    broadcastWindowHiddenState(win);
     try {
       this.deps.sendToWindow(win, RSB_WINDOW_VISIBILITY_CHANGED_CHANNEL, { visible: false });
     } catch {
@@ -834,6 +837,7 @@ export class RsbWindowController {
       this.visible = false;
       this.deps.onWindowHidden?.(win);
       win.hide();
+      broadcastWindowHiddenState(win);
     }
     win.webContents.setBackgroundThrottling(false);
     this.rendererReady = false;

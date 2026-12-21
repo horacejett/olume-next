@@ -28,12 +28,14 @@ import type { BrowserWindow } from 'electron';
  */
 export const WINDOW_HIDDEN_CHANGE_CHANNEL = 'window-hidden-change';
 
+export function broadcastWindowHiddenState(win: BrowserWindow): void {
+  if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+  const hidden = !win.isVisible() || win.isMinimized();
+  win.webContents.send(WINDOW_HIDDEN_CHANGE_CHANNEL, hidden);
+}
+
 export function installWindowHiddenBroadcast(win: BrowserWindow): void {
-  const emit = (): void => {
-    if (win.isDestroyed() || win.webContents.isDestroyed()) return;
-    const hidden = !win.isVisible() || win.isMinimized();
-    win.webContents.send(WINDOW_HIDDEN_CHANGE_CHANNEL, hidden);
-  };
+  const emit = (): void => broadcastWindowHiddenState(win);
 
   // 逐个注册:BrowserWindow.on 是重载签名,传联合类型的事件名匹配不到任何一个重载。
   win.on('hide', emit);
