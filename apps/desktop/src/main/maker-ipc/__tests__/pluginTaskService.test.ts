@@ -11,6 +11,7 @@ import { PLUGIN_ATTACHMENT_MAX_BYTES } from '../../../shared/pluginAttachments.j
 import type { InstalledGhost } from '../../../shared/ghost.js';
 import {
   createPluginTaskService,
+  resolvePluginImDispatchPolicy,
   isPluginTaskPermissionAllowed,
   PluginTaskError,
   assertPluginTaskResult,
@@ -22,7 +23,6 @@ import {
 import type { PluginTaskView } from '../../../shared/pluginTasks.js';
 import { createBotModelRouteReconciler } from '../botModelRouteReconciler.js';
 import { readPluginTaskMessages } from '../pluginTaskMessagesCore.js';
-import { isPluginImGuestRouteKey } from '../pluginImTaskAdmissionCore.js';
 import { controlOwnedSessionExecution, isSameSessionExecution, withdrawOwnedSessionInputs } from '../sessionExecutionOwnership.js';
 import { PLUGIN_TEAM_PLAN_MAX_JSON_CHARS, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS } from '../../../shared/pluginTasks.js';
 
@@ -1567,27 +1567,20 @@ it('scopes canonical history to the matching plugin run, including its final ans
 });
 
 it('disables local tools at the final send boundary for guest lanes even on a restored queue', async () => {
-  const source = readFileSync(new URL('../register.ts', import.meta.url), 'utf8');
-  const start = source.indexOf('      const input = args[3] as AgentInputSendOpts | undefined;');
-  const end = source.indexOf('      return botInput?.remoteHostId ? sendToAgentAcceptedUnlocked', start);
-  expect(start).toBeGreaterThan(0);
-  expect(end).toBeGreaterThan(start);
-  const js = ts.transpileModule('return async (args, botInput, sessionId, queuedClientId) => {' +
-    source.slice(start, end) + ' return args[3]; };', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const f = companionImFixture('group', 'channel');
   const run = await f.service.send('p', f.request);
-  const deps = { isPluginImGuestRouteKey, noteSharedChannelSession: vi.fn(), PluginTaskError,
-    pluginTaskServiceForCurrentOwner: () => f.service };
-  const invoke = new Function(...Object.keys(deps), js)(...Object.values(deps));
-  const send = (routeKey: string, id?: string) => invoke([null, null, null,
-    { persistUserMessage: { sourcePlugin: { pluginId: 'p' } } }],
-    { role: 'channel', routeKey }, run.taskId, id);
+  const noteSharedChannelSession = vi.fn();
+  const send = (routeKey: string, id?: string) => resolvePluginImDispatchPolicy(
+    run.taskId, { role: 'channel', routeKey }, id, 'p', () => f.service, noteSharedChannelSession,
+  );
   const guest = 'im:plugin:abcdef123456:guest:key';
   const owner = 'im:plugin:abcdef123456:owner:key';
   await expect(send(guest)).resolves.toMatchObject({ toolsDisabled: true });
   await expect(send(guest, run.inputMessageId)).resolves.toMatchObject({ toolsDisabled: true });
   await expect(send(owner, run.inputMessageId)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
-  expect(deps.noteSharedChannelSession).toHaveBeenCalledTimes(2);
+  await expect(send(owner)).resolves.toBeUndefined();
+  expect(noteSharedChannelSession).toHaveBeenCalledTimes(2);
+  expect(noteSharedChannelSession).toHaveBeenCalledWith(run.taskId);
   f.setState('disabled');
   await expect(send(guest, run.inputMessageId)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
 });
