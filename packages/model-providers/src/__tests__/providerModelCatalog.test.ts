@@ -8,7 +8,7 @@ import { BUNDLED_CATALOG } from '../builtin.js';
 import { modelProtocolComparison } from '../modelProtocol.js';
 
 describe("standard provider catalog", () => {
-  it('carries Cindy canonical model declarations into imported connection details', () => {
+  it('carries canonical model declarations into imported connection details', () => {
     const provider = buildUserProvider({ id: 'my-router', name: 'Router', runtimes: {
       pi: { baseUrl: 'https://openrouter.ai/api/v1', wireProtocol: 'openai-chat',
         models: [{ id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek' }] },
@@ -128,14 +128,15 @@ it('does not borrow Chat defaults for an explicitly different Pi model API', () 
   expect(provider.models.pi?.[0]?.cost).toBeUndefined();
 });
 
-it('keeps generated defaults consistent with Cindy model preferences', async () => {
+it('keeps generated defaults consistent with the Pi catalog preference', async () => {
   const { PROVIDER_MODEL_CATALOG } = await import('../providerModelCatalog.js');
-  const { defaultEffortForCapabilities } = await import('../effortResolution.js');
+  // 仅核对随包 Pi 的推荐顺序，不套用用户自配来源的回退策略。
+  const preferred = ['high', 'medium', 'low', 'xhigh', 'max', 'minimal', 'ultra'] as const;
   for (const model of Object.values(PROVIDER_MODEL_CATALOG.providers).flat()) {
     // Explicit official defaults: K2.8 max and Grok 4.7 high.
     const expected = model.id === 'kimi-for-coding' && model.upstream === 'https://api.kimi.com/coding'
       ? 'max' : model.id === 'grok-4.7' && model.upstream === 'https://api.x.ai/v1'
-        ? 'high' : defaultEffortForCapabilities(model.efforts ?? []);
+        ? 'high' : preferred.find(level => model.efforts?.includes(level)) ?? null;
     expect(model.defaultEffort, model.id).toBe(expected);
   }
 });

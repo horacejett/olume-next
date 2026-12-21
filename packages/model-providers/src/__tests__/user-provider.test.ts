@@ -332,7 +332,9 @@ describe("buildUserProvider (per-runtime)", () => {
         // inherit the previous generation; Messages/Chat do not borrow its protocol.
         expect(buildUserProvider(config, { modelRegistry: oldRegistry }).models[agent]?.[0])
           .toMatchObject(agent === 'codex'
-            ? { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' }
+            ? { efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+                // 有厂商前缀时沿用最新 Pi 型号参数，无前缀时沿用本机注册表。
+                defaultEffort: id.startsWith('openai/') ? 'high' : 'medium' }
             : { efforts: [], defaultEffort: null });
         const provider = buildUserProvider(config, { modelRegistry: BUNDLED_CATALOG.modelRegistry });
         expect(provider.models[agent]?.[0]).toMatchObject({

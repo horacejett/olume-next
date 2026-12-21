@@ -10,13 +10,37 @@ import { providerCatalogForPi } from '../providerModelCatalog.js';
 const piCatalog = providerCatalogForPi();
 import { BUNDLED_CATALOG } from '../catalog.js';
 import { modelProtocolComparison } from '../modelProtocol.js';
-import { toCindyProviderModel } from '../../../../tools/pi/catalog-format.mjs';
+import { toProviderModel } from '../../../../tools/pi/catalog-format.mjs';
+
+import { piNativeCatalogModelDefaults } from '../piNativeCatalog.js';
+
+describe('Hy4 catalog thinking effort', () => {
+  it.each([
+    ['openrouter', 'tencent/hy4', 'openai-completions'],
+    ['openrouter', 'tencent/hy4-preview', 'openai-completions'],
+    ['vercel-ai-gateway', 'tencent/hy4', 'anthropic-messages'],
+    ['vercel-ai-gateway', 'tencent/hy4-preview', 'anthropic-messages'],
+  ])('keeps %s/%s single-tier in the exported Pi catalog', (provider, id, api) => {
+    const row = piCatalog.providers[provider].find(model => model.id === id)!;
+    expect(row.api).toBe(api);
+    expect(piNativeCatalogModelDefaults(provider, id)).toMatchObject({
+      efforts: ['high'], defaultEffort: 'high',
+    });
+    expect(toProviderModel({
+      ...row, cost: row.cost ? { ...row.cost } : undefined, defaultEffort: 'medium',
+      thinkingLevelMap: { off: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high' },
+    })).toMatchObject({
+      efforts: ['high'], defaultEffort: 'high',
+      execution: { pi: { thinkingLevelMap: { off: 'none', minimal: null, low: null, medium: null, high: 'high' } } },
+    });
+  });
+});
 
 describe('Pi xAI catalog corrections', () => {
   it('adds Grok 4.7 reproducibly and preserves newer upstream definitions', () => {
     const providers = applyGrok47CatalogAddition({});
     const model = providers.xai[0];
-    expect(toCindyProviderModel(model)).toMatchObject({
+    expect(toProviderModel(model)).toMatchObject({
       id: 'grok-4.7', contextWindow: 500_000, maxOutput: 500_000,
       supportsImageInput: true,
       efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high',
@@ -27,13 +51,13 @@ describe('Pi xAI catalog corrections', () => {
       thinkingLevelMap: model.thinkingLevelMap, cost: model.cost,
     });
     expect(applyGrok47CatalogAddition(providers)).toEqual(providers);
-    expect(toCindyProviderModel({ ...model, defaultEffort: 'max' }).defaultEffort).toBe('medium');
+    expect(toProviderModel({ ...model, defaultEffort: 'max' }).defaultEffort).toBe('high');
     const future = { ...model, contextWindow: 600_000 };
     expect(applyGrok47CatalogAddition({ xai: [future] }).xai).toEqual([future]);
     const { defaultEffort: _default, ...upstream } = future;
     const imported = applyGrok47CatalogAddition({ xai: [upstream] });
     expect(imported.xai).toEqual([{ ...upstream, defaultEffort: 'high' }]);
-    expect(toCindyProviderModel(imported.xai[0]).defaultEffort).toBe('high');
+    expect(toProviderModel(imported.xai[0]).defaultEffort).toBe('high');
     expect(upstream).not.toHaveProperty('defaultEffort');
     expect(applyGrok47CatalogAddition(imported)).toEqual(imported);
     const explicit = { ...upstream, defaultEffort: 'xhigh' };
@@ -134,3 +158,12 @@ describe('Pi Astra catalog additions', () => {
     expect(piCatalog.providers['openai-codex'].find((model) => model.id === 'gpt-6-astra')).toMatchObject(providers['openai-codex'][0]);
   });
 });
+
+it.each(['xiaomi', 'xiaomi-token-plan-cn', 'xiaomi-token-plan-ams', 'xiaomi-token-plan-sgp'])(
+  'keeps the MiMo V2.6 thinking switch free of unsupported effort levels on %s',
+  provider => {
+    expect(piNativeCatalogModelDefaults(provider, 'mimo-v2.6-pro')).toMatchObject({
+      efforts: [], defaultEffort: null,
+    });
+  },
+);

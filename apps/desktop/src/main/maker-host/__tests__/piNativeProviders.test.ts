@@ -2883,7 +2883,7 @@ describe('buildPiNativeProvidersFromConfigs', () => {
       compat: id === 'deepseek-v4-pro' ? {
         supportsDeveloperRole: false, supportsStore: false,
         maxTokensField: 'max_tokens', requiresReasoningContentOnAssistantMessages: true,
-        thinkingFormat: 'deepseek',
+        thinkingFormat: 'deepseek', supportsStrictMode: true, supportsMidConvoSystemMessages: true,
       } : { supportsDeveloperRole: false },
     });
   });
@@ -3029,8 +3029,9 @@ it('carries every unambiguous portable catalog model into the Pi descriptor', ()
       }], () => 'test-key');
       expect(providers[0]?.models[0], `${row.upstream} ${row.id}`).toMatchObject({
         api, input: (row.modalities?.input ?? ['text']).filter(value => value === 'text' || value === 'image'),
-        contextWindow: row.contextWindow, maxTokens: row.maxOutput,
+        contextWindow: row.contextWindow,
       });
+      expect(providers[0]?.models[0].maxTokens).toBe(row.maxOutput);
       checked++;
     }
   }
@@ -3140,7 +3141,7 @@ it('materializes a future GPT generation with inherited parameters in native Pi'
     { ...BUNDLED_CATALOG, providers: [provider] });
   expect(result.providers[0]).toMatchObject({ id: 'future-sub2api', baseUrl: 'https://relay.example/v1', api: 'openai-responses' });
   expect(result.providers[0]?.models[0]).toMatchObject({ id: 'gpt-9-sol',
-    contextWindow: 1050000, maxTokens: 128000, input: ['text', 'image'], reasoning: true,
+    contextWindow: 272000, maxTokens: 128000, input: ['text', 'image'], reasoning: true,
     thinkingLevelMap: { low: 'low', medium: 'medium', high: 'high' } });
   expect(result.providers[0]?.models[0]?.cost).toBeUndefined();
 });

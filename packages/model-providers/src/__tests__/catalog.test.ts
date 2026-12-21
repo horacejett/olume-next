@@ -206,13 +206,16 @@ describe("bundled catalog validity (dynamic-first contract)", () => {
       "chatgpt/gpt-5.6-sol",
       "chatgpt/gpt-5.6-terra",
       "chatgpt/gpt-6-astra",
+      "chatgpt/gpt-6-luna",
+      "chatgpt/gpt-6-sol",
+      "chatgpt/gpt-6.1-sol",
+      "chatgpt/gpt-6.1-terra",
     ]);
     expect(
       provider("openai").models.pi?.some(
         (model) => model.id === "chatgpt/gpt-6",
       ),
     ).toBe(false);
-    // Claude 订阅只供 Claude Code(CLI 自己的登录),不向 Pi / Codex 提供。
     expect(provider("anthropic").agents).toEqual(["claude-code"]);
     expect(provider("anthropic").models.pi).toBeUndefined();
     expect(provider("anthropic").models.codex).toBeUndefined();
