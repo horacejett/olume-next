@@ -1439,7 +1439,11 @@
       "entries": [
         [
           "apps/host/src/isolated-task-service.ts",
-          "if (inputCount) return dispatchPausedInput(db, get(input), channel, args);"
+          "if (call) return dispatchPausedInput(db, get(input), channel, args);"
+        ],
+        [
+          "apps/host/src/isolated-task-service.ts",
+          "[INPUT_SET_HOLD, { arity: 3, localOnly: true }],"
         ]
       ]
     },
@@ -1823,7 +1827,15 @@
         ],
         [
           "apps/host/src/serve.ts",
-          "setHold = args => dispatch('isolated-cli', INPUT_SET_HOLD, args);"
+          "const check = runtime.guardFor(body.stamp);"
+        ],
+        [
+          "apps/host/src/serve.ts",
+          "return dispatch('isolated-cli', INPUT_SET_HOLD, body.input);"
+        ],
+        [
+          "apps/host/src/agent/paused-input.ts",
+          "if (!setHold(items, args[1], args[2], clearBoundaryMs)) return projection();"
         ]
       ]
     },
