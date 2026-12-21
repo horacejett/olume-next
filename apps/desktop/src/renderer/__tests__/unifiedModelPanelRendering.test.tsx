@@ -276,10 +276,19 @@ async function openFlyoutForRow(row: HTMLElement): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('electronAPI', {
+    ...window.electronAPI,
+    maker: {
+      ...window.electronAPI?.maker,
+      getModelContextLimit: vi.fn(async () => ({ limit: null, isCustomized: false })),
+    },
+  });
   onProviderChange.mockClear();
   resetEnginePrefs();
   resetFavorites();
 });
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 it('chooses a local group beside ordinary models, including when only the group matches a search', async () => {
   const onSelect = vi.fn();
@@ -4387,5 +4396,37 @@ describe('harness configuration keeps the model menu open', () => {
     expect(screen.getByRole('listbox')).toBeTruthy();
     expect(screen.getByTestId('unified-model-config-flyout')
       .querySelector('[data-engine-capsule="codex"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+
+describe('verified DeepSeek aliases in the actual model panel', () => {
+  const originalProviders = providersRef.providers;
+  afterEach(() => { providersRef.providers = originalProviders; });
+  const models = () => ['deepseek-flash', 'deepseek-v4-flash'].map((id) => ({
+    id, name: 'DeepSeek V4.1 Flash', selectionAliasKey: 'deepseek-flash',
+    contextWindow: id === 'deepseek-flash' ? 1_048_576 : 1_000_000,
+    efforts: ['low', 'high'], defaultEffort: 'high', supportsImageInput: true,
+  }));
+  it('renders one row, inherits the legacy effort, and selects a real canonical wire ID', async () => {
+    providersRef.providers = [{ id: 'direct-ds', name: 'DeepSeek', source: 'user', agents: ['codex'], auth: { method: 'api-key' },
+      routing: { codex: { upstream: 'https://api.deepseek.com', wireProtocol: 'openai-chat' } }, connected: true, models: { codex: models() } }];
+    const change = vi.fn();
+    renderPanel({ vendorKey: 'codex', currentProviderId: 'other', modelId: 'other', onProviderChange: change,
+      modelMemory: { getEffort: (_, __, id) => id === 'deepseek-v4-flash' ? 'low' : undefined,
+        getFast: () => undefined, setEffort: vi.fn(), setFast: vi.fn(), editMany: () => true } });
+    expect(within(screen.getByRole('listbox')).getAllByText('DeepSeek V4.1 Flash')).toHaveLength(1);
+    await act(async () => { fireEvent.click(rowFor('DeepSeek V4.1 Flash')); });
+    expect(change).toHaveBeenCalledWith('direct-ds', 'deepseek-flash', 'low', false);
+  });
+  it('retains the exact old ID when the existing task is already using it', async () => {
+    providersRef.providers = [{ id: 'direct-ds', name: 'DeepSeek', source: 'user', agents: ['codex'], auth: { method: 'api-key' },
+      routing: { codex: {} }, connected: true, models: { codex: models() } }];
+    const change = vi.fn();
+    renderPanel({ actualRoute: true, vendorKey: 'codex', currentProviderId: 'direct-ds', modelId: 'deepseek-v4-flash', onProviderChange: change,
+      modelMemory: { getEffort: () => undefined, getFast: () => undefined, setEffort: vi.fn(), setFast: vi.fn(), editMany: () => true } });
+    expect(within(screen.getByRole('listbox')).getAllByText('DeepSeek V4.1 Flash')).toHaveLength(1);
+    await act(async () => { fireEvent.click(rowFor('DeepSeek V4.1 Flash')); });
+    expect(change).toHaveBeenCalledWith('direct-ds', 'deepseek-v4-flash', expect.any(String), false);
   });
 });

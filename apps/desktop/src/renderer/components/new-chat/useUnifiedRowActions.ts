@@ -1,4 +1,5 @@
 import type { FavoriteStore } from '@/state/useRemoteModelFavorites';
+import { getProviderModelMemoryOwner } from '@/state/providerModelMemory';
 /**
  * useUnifiedRowActions —— 统一模型选择器面板里**所有会改用户数据的动作**的单点集合
  * (model-selector-unified §1.4 / §1.5 / §1.6)。
@@ -24,7 +25,7 @@ import { clampEffortToSupported, type UnifiedModelEntry } from '@cindy/model-pro
 
 import type { AgentKind } from '@/hooks/useAgentCapabilities';
 import type { Effort } from '@/lib/userPreferences.types';
-import { clearModelEngineOverride, setModelEngineOverride } from '@/state/modelEnginePrefs';
+import { clearModelEngineOverride, setModelEngineOverride, editModelEngineOverrides, getModelEnginePrefsOwner, getModelEngineOverride } from '@/state/modelEnginePrefs';
 import {
   addModelFavorite,
   getModelFavorite,
@@ -41,6 +42,7 @@ import {
   anchorKey,
   engineOfAgentKind,
   wireModelIdOf,
+  entryWireIds, entryModelIds,
   type UnifiedAnchor,
   type UnifiedEngine,
   type UnifiedRowConfig,
@@ -425,6 +427,10 @@ export function useUnifiedRowActions(options: UnifiedRowActionsOptions): Unified
    * 那是面板展示 / 意图目标。冷加载 runtime 未到时回落,会把意图目标当成真实引擎,
    * 点它就绕过确认(2026-08-20 review)。
    */
+  const aliasOwner = modelMemory?.editMany
+    ? { engine: getModelEnginePrefsOwner(), memory: getProviderModelMemoryOwner() } : undefined;
+  const aliasOwnerCurrent = () => aliasOwner !== undefined && aliasOwner.engine === getModelEnginePrefsOwner() &&
+    aliasOwner.memory === getProviderModelMemoryOwner();
   const runtimeAgent = sessionEngineFilter?.runtimeAgent;
   const pendingTarget = sessionEngineFilter?.pendingTarget;
   /** 挂着下一条才落地的切换意图。点回真实引擎也要走事务清掉它,不能当普通 SET_MODEL。 */
@@ -798,11 +804,13 @@ export function useUnifiedRowActions(options: UnifiedRowActionsOptions): Unified
           }),
         ).then((applied) => {
           if (!applied) return false;
+          if (entry.aliasEntries) return aliasOwnerCurrent() && editModelEngineOverrides(anchor.providerId, entryModelIds(entry).map((modelId) => ({ modelId, agent: engine })));
           setModelEngineOverride(anchor.providerId, anchor.modelId, engine);
         });
       }
       return;
     }
+    if (entry.aliasEntries) return aliasOwnerCurrent() && editModelEngineOverrides(anchor.providerId, entryModelIds(entry).map((modelId) => ({ modelId, agent: engine })));
     setModelEngineOverride(anchor.providerId, anchor.modelId, engine);
   };
 
@@ -831,6 +839,23 @@ export function useUnifiedRowActions(options: UnifiedRowActionsOptions): Unified
         commit,
       });
     }
+    if (entry.aliasEntries && !aliasOwnerCurrent()) return false;
+    if (entry.aliasEntries && isLiveRow(entry, config) && onEffortChangeLive) {
+      return runLive(() => onEffortChangeLive(effort)).then(async (applied) => {
+        if (!applied || !aliasOwnerCurrent()) return false;
+        const saved = modelMemory?.editMany?.(entryWireIds(entry, config.agent).map((model) => ({
+          kind: 'set-effort' as const, agent: config.agent, providerId: anchor.providerId, model, effort,
+        }))) ?? false;
+        if (!saved) {
+          if (liveEffort) await runLive(() => onEffortChangeLive(liveEffort));
+          return false;
+        }
+        if (selectedFavoriteUid && onSelectedFavoriteAnchorClear) {
+          return clearFavoriteAnchorForLiveRow(anchor, { ...config, effort });
+        }
+        return true;
+      });
+    }
     if (isLiveRow(entry, config) && onEffortChangeLive) {
       // 当前选中的是一条收藏,而用户改的是**同模型的普通模型行** → 写成功后清锚点
       // (见 clearFavoriteAnchorForLiveRow 的头注)。顺序与本文件其它入口一致:先应用、后落状态。
@@ -849,6 +874,9 @@ export function useUnifiedRowActions(options: UnifiedRowActionsOptions): Unified
     if (!modelMemory && onConfigure) {
       return selectRow(anchor, { ...config, effort }, undefined, true);
     }
+    if (entry.aliasEntries) return modelMemory?.editMany?.(entryWireIds(entry, config.agent).map((model) => ({
+      kind: 'set-effort' as const, agent: config.agent, providerId: anchor.providerId, model, effort,
+    }))) ?? false;
     modelMemory?.setEffort(
       config.agent,
       anchor.providerId,
@@ -881,6 +909,23 @@ export function useUnifiedRowActions(options: UnifiedRowActionsOptions): Unified
         commit,
       });
     }
+    if (entry.aliasEntries && !aliasOwnerCurrent()) return false;
+    if (entry.aliasEntries && isLiveRow(entry, config) && onFastModeChangeLive) {
+      return runLive(() => onFastModeChangeLive(enabled)).then(async (applied) => {
+        if (!applied || !aliasOwnerCurrent()) return false;
+        const saved = modelMemory?.editMany?.(entryWireIds(entry, config.agent).map((model) => ({
+          kind: 'set-fast' as const, agent: config.agent, providerId: anchor.providerId, model, enabled,
+        }))) ?? false;
+        if (!saved) {
+          await runLive(() => onFastModeChangeLive(liveFast ?? false));
+          return false;
+        }
+        if (selectedFavoriteUid && onSelectedFavoriteAnchorClear) {
+          return clearFavoriteAnchorForLiveRow(anchor, { ...config, fast: enabled });
+        }
+        return true;
+      });
+    }
     if (isLiveRow(entry, config) && onFastModeChangeLive) {
       // 同 applyEffort:改的是**普通模型行**的实时 Fast,而当前选中的是一条收藏 → 写成功后清锚点。
       if (selectedFavoriteUid && onSelectedFavoriteAnchorClear) {
@@ -897,6 +942,9 @@ export function useUnifiedRowActions(options: UnifiedRowActionsOptions): Unified
     if (!modelMemory && onConfigure) {
       return selectRow(anchor, { ...config, fast: enabled }, undefined, true);
     }
+    if (entry.aliasEntries) return modelMemory?.editMany?.(entryWireIds(entry, config.agent).map((model) => ({
+      kind: 'set-fast' as const, agent: config.agent, providerId: anchor.providerId, model, enabled,
+    }))) ?? false;
     modelMemory?.setFast(
       config.agent,
       anchor.providerId,
@@ -927,7 +975,8 @@ export function useUnifiedRowActions(options: UnifiedRowActionsOptions): Unified
         wireModelId: recommendedWireId,
         defaultEffort,
       },
-    ].filter(
+    ].flatMap((slot) => entry.aliasEntries
+      ? entryWireIds(entry, slot.agent).map((wireModelId) => ({ ...slot, wireModelId })) : [slot]).filter(
       (slot, index, slots) =>
         slots.findIndex(
           (candidate) =>
@@ -937,6 +986,20 @@ export function useUnifiedRowActions(options: UnifiedRowActionsOptions): Unified
 
     /** 「跟随推荐」的持久化部分:删 override + 删掉当前与推荐引擎两格的深度 / Fast 记忆。 */
     const resetStoredConfig = (): void => {
+      if (entry.aliasEntries) {
+        if (!aliasOwnerCurrent()) throw new Error('Alias preference owner changed');
+        const before = entryModelIds(entry).map((modelId) => ({ modelId, agent: getModelEngineOverride(anchor.providerId, modelId) }));
+        if (!editModelEngineOverrides(anchor.providerId, before.map(({ modelId }) => ({ modelId })))) throw new Error('Alias preference save failed');
+        const ok = modelMemory?.editMany?.(memorySlots.flatMap((slot) => [
+          { kind: 'clear-effort' as const, agent: slot.agent, providerId: anchor.providerId, model: slot.wireModelId },
+          { kind: 'clear-fast' as const, agent: slot.agent, providerId: anchor.providerId, model: slot.wireModelId },
+        ]));
+        if (!ok) {
+          editModelEngineOverrides(anchor.providerId, before);
+          throw new Error('Alias preference reset failed');
+        }
+        return;
+      }
       clearModelEngineOverride(anchor.providerId, anchor.modelId);
       // ★ 删,不是写快照(2026-08-17 review H3)。记忆表是 override 表:表里没有该键
       // ⇒ 跟随当前版本的目录默认。此前这里把**这一版**的 defaultEffort 快照写回记忆槽,
