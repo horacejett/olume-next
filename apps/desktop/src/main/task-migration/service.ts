@@ -12,6 +12,7 @@ import {
   parseTaskMigrationRequest,
   buildAttachmentOssRef,
   parsePeerAttachmentRef,
+  isScopedPeer,
   isSharedTaskPeer,
   FILE_PEER_MAX_BYTES,
   type MigrationFile,
@@ -33,7 +34,8 @@ import { getSelfDeviceId, remoteInvoke } from '../device-link';
 import { getDeviceLinkInvokeContext } from '../device-link/invoke-context';
 import { readDeviceLinkSettings } from '../device-link/settings-store';
 import { withCrossProcessLock } from '../device-link/crossProcessLock';
-import { tryUploadPeerAttachment } from '../device-link/filePeer';
+import { taskCopyPeerPartLimit, tryUploadPeerAttachment } from '../device-link/filePeer';
+import { withAgentNetMediaTarget } from '../device-link/agentNetMediaRouting';
 import { uploadLocalFile, removeRemote, MAX_MEDIA_BYTES } from '../device-link/mediaTransfer';
 import {
   materializeRemoteAttachment,
@@ -135,7 +137,7 @@ function captureScope() {
       const settings = readDeviceLinkSettings();
       if (
         caller.sharedTask ||
-        isSharedTaskPeer(caller.controllerDeviceId) ||
+        isScopedPeer(caller.controllerDeviceId) ||
         !settings.remoteControlEnabled ||
         settings.revokedControllers.includes(caller.controllerDeviceId)
       )
@@ -617,8 +619,11 @@ async function sendFile(
   signal?: AbortSignal,
 ): Promise<MigrationFile> {
   const space = await fs.statfs(path.dirname(file));
+  const peerLimit = await taskCopyPeerPartLimit(device, (deviceId, channel, args) =>
+    remoteInvoke(deviceId, channel, args, { preSend: scope.assertCurrent }), signal);
+  scope.assertCurrent();
   const partBytes = Math.floor(
-    Math.min(FILE_PEER_MAX_BYTES, MAX_MEDIA_BYTES, (space.bavail * space.bsize) / 4),
+    Math.min(FILE_PEER_MAX_BYTES, MAX_MEDIA_BYTES, (space.bavail * space.bsize) / 4, peerLimit ?? Infinity),
   );
   let completed = 0;
   return sendParts(
@@ -657,6 +662,7 @@ async function sendPart(
       remoteInvoke(deviceId, channel, args, { preSend: scope.assertCurrent }),
     onProgress,
     signal,
+    'task-copy',
   );
   scope.assertCurrent();
   if (peer) {
@@ -665,11 +671,12 @@ async function sendPart(
     return { ref: peer, size: result.size, sha256: result.sha256 };
   }
   onProgress?.(0); // OSS fallback starts this part again, not a second completed part.
-  const result = await uploadLocalFile(file, {
+  const result = await withAgentNetMediaTarget(device, async () => uploadLocalFile(file, {
     maxBytes: (await fs.stat(file)).size,
     onProgress,
     signal,
-  });
+    assertCurrent: scope.assertCurrent,
+  }));
   // Record the upload before the checkpoint so a cancelled copy still deletes it.
   const keysFile = path.join(artifacts, 'transfer-keys.json');
   const keys = JSON.parse(readAtomicFileSync(keysFile) ?? '[]') as string[];

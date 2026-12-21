@@ -6,8 +6,11 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { agentNetMediaDestination } from '../../device-link/agentNetMediaRouting';
 import {
   parseAttachmentOssRef,
+  providerShareHostPeer,
+  sharedTaskHostPeer,
   TASK_MIGRATION_ESTIMATE_TIMEOUT_MS,
   TASK_MIGRATION_LOCAL_CHANNEL,
   TASK_MIGRATION_MAX_FILES,
@@ -20,6 +23,11 @@ const state = vi.hoisted(() => ({
   dbs: new Map<string, { query: ReturnType<typeof vi.fn>; queryOne: ReturnType<typeof vi.fn> }>(),
   rows: new Map<string, Map<string, Record<string, unknown>>>(),
   files: new Map<string, string>(),
+  uploadDestinations: [] as Array<string | undefined>,
+  peerUploadAttempts: [] as Array<[unknown, unknown]>,
+  peerPartLimit: null as number | null,
+  uploadSizes: [] as number[],
+  uploadedBytes: new Map<string, Buffer>(),
   imports: vi.fn(),
   created: vi.fn(),
   snapshot: vi.fn(),
@@ -31,6 +39,7 @@ const state = vi.hoisted(() => ({
   uploadedProgress: vi.fn(),
   /** Models a long in-flight upload: it only ends when its signal aborts. */
   stallUpload: undefined as undefined | (() => void),
+  stallPartLimitProbe: undefined as undefined | (() => void),
   loseReply: '' as string,
   importsFail: false,
   siblingRunning: false,
@@ -151,7 +160,17 @@ vi.mock('../../device-link', () => ({
     return { ok: true, result };
   },
 }));
-vi.mock('../../device-link/filePeer', () => ({ tryUploadPeerAttachment: async () => null }));
+vi.mock('../../device-link/filePeer', () => ({ tryUploadPeerAttachment: async (...args: unknown[]) => {
+  state.peerUploadAttempts.push([args[0], args[6]]);
+  return null;
+}, taskCopyPeerPartLimit: async (_device: string, _invoke: unknown, signal?: AbortSignal) => {
+  if (state.stallPartLimitProbe) {
+    state.stallPartLimitProbe();
+    await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), { once: true }));
+    return null;
+  }
+  return state.peerPartLimit;
+} }));
 vi.mock('../../device-link/mediaTransfer', () => ({
   MAX_MEDIA_BYTES: 2 * 1024 ** 3,
   removeRemote: (key: string) => state.remove(key),
@@ -159,6 +178,7 @@ vi.mock('../../device-link/mediaTransfer', () => ({
     file: string,
     opts: { onProgress?: (bytes: number) => void; signal?: AbortSignal },
   ) => {
+    state.uploadDestinations.push(agentNetMediaDestination());
     if (state.stallUpload) {
       state.stallUpload();
       await new Promise((_, reject) =>
@@ -170,6 +190,8 @@ vi.mock('../../device-link/mediaTransfer', () => ({
     opts.onProgress?.(bytes.length);
     await state.uploadedProgress(bytes.length);
     state.files.set(key, file);
+    state.uploadedBytes.set(key, bytes);
+    state.uploadSizes.push(bytes.length);
     return { key, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   },
 }));
@@ -180,7 +202,7 @@ vi.mock('../../device-link/remoteAttachment', () => ({
       state.archiveDownloadFails = false;
       throw new Error('download interrupted');
     }
-    await fs.copyFile(state.files.get(ref.ossKey)!, destination);
+    await fs.writeFile(destination, state.uploadedBytes.get(ref.ossKey)!);
   },
 }));
 vi.mock('../../security/trustedAppRenderer', () => ({ assertTrustedAppRendererEvent() {} }));
@@ -342,12 +364,18 @@ describe('resumable cross-computer copy', () => {
     state.uploadedProgress.mockReset();
     state.stallUpload = undefined;
     state.root = await fs.realpath(
-      await fs.mkdtemp(path.join(os.tmpdir(), 'cindy-migration-service-')),
+      await fs.mkdtemp(path.join(os.tmpdir(), 'olume-migration-service-')),
     );
     state.context = new AsyncLocalStorage();
     state.rows.clear();
     state.dbs.clear();
     state.files.clear();
+    state.stallPartLimitProbe = undefined;
+    state.uploadDestinations = [];
+    state.peerUploadAttempts = [];
+    state.peerPartLimit = null;
+    state.uploadSizes = [];
+    state.uploadedBytes.clear();
     state.imports.mockClear();
     state.created.mockReset();
     state.snapshot.mockClear();
@@ -431,6 +459,32 @@ describe('resumable cross-computer copy', () => {
       });
     return separate;
   }
+
+  it.each([sharedTaskHostPeer('task', 'host'), providerShareHostPeer('share', 'host')])(
+    'rejects a scoped controller before negotiating task copy (%#)', async peer => {
+      await expect(state.context.run({ device: 'A', peer }, () => start())).rejects.toThrow('MIGRATION_ACCESS_REVOKED');
+      expect(state.peerUploadAttempts).toEqual([]);
+      expect(state.uploadDestinations).toEqual([]);
+    },
+  );
+
+  it('binds every outbound fallback upload to the migration destination', async () => {
+    await start();
+    expect((await settled()).stage).toBe('complete');
+    expect(state.peerUploadAttempts.length).toBe(state.uploadDestinations.length);
+    expect(new Set(state.peerUploadAttempts.map(([device, purpose]) => `${device}:${purpose}`))).toEqual(new Set(['B:task-copy']));
+    expect(state.uploadDestinations.length).toBeGreaterThan(0);
+    expect(new Set(state.uploadDestinations)).toEqual(new Set(['B']));
+    expect(agentNetMediaDestination()).toBeUndefined();
+  });
+
+  it('splits every file to the task attachment limit a Host target advertises and still completes', async () => {
+    state.peerPartLimit = 64;
+    await start();
+    expect((await settled()).stage).toBe('complete');
+    expect(Math.max(...state.uploadSizes)).toBeLessThanOrEqual(64);
+    expect(state.uploadSizes).toContain(64);
+  });
 
   it('flushes journal files using writable handles without truncation', async () => {
     const open = vi.spyOn(syncFs, 'openSync');
@@ -701,6 +755,25 @@ describe('resumable cross-computer copy', () => {
     ).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await fs.readFile(path.join(state.root, 'shared', 'draft'), 'utf8')).toBe('original');
     state.uploadedProgress.mockReset();
+    await start();
+    expect((await settled()).stage).toBe('complete');
+  });
+  it('cancelling while the Host part-limit probe is stalled stops the copy without waiting for the probe', async () => {
+    let probing!: () => void;
+    const stalled = new Promise<void>((resolve) => (probing = resolve));
+    state.stallPartLimitProbe = () => probing();
+    expect((await start()).cancellable).toBe(true);
+    await stalled;
+    expect(await requestTaskMigration({ action: 'cancel', sessionId: 'fork' })).toMatchObject({
+      running: true,
+      cancelling: true,
+    });
+    const status = await settled();
+    expect(status.stage).toBe('cancelled');
+    expect(status.error).toBeUndefined();
+    expect(state.peerUploadAttempts).toEqual([]);
+    expect(state.files.size).toBe(0);
+    state.stallPartLimitProbe = undefined;
     await start();
     expect((await settled()).stage).toBe('complete');
   });
