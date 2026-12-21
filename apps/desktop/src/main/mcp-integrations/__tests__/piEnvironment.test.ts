@@ -38,6 +38,8 @@ import {
   shutdownPiEnvironment,
 } from '../piEnvironment.js';
 
+import { countLiveBridgeMcpSessions } from '../codexHttpBridge.js';
+
 function noopLogger(): Logger {
   const logger: Logger = {
     trace() {},
@@ -241,6 +243,7 @@ describe('piEnvironment per-session identity', () => {
   });
 
   it('registers a pi session ctx and routes it through session + instance identity', async () => {
+    const baseline = countLiveBridgeMcpSessions();
     const config = await getPiExtraSpawnConfig([makeProvider()], noopLogger(), {
       sessionId: 'pi-lead-1',
       sessionInstanceId: 'pi-instance-1',
@@ -266,6 +269,20 @@ describe('piEnvironment per-session identity', () => {
     const mcpSessionId = initResp.headers.get('mcp-session-id');
     expect(mcpSessionId).toBeTruthy();
     await initResp.text();
+
+    const secondConfig = await getPiExtraSpawnConfig([makeProvider()], noopLogger(), {
+      sessionId: 'pi-lead-2', sessionInstanceId: 'pi-instance-2', workingDir: '/repo', vendorOptions: {},
+      mcpCallerKind: 'root', mcpCallerAttested: true,
+    });
+    const secondServer = secondConfig!.mcpBridge!.servers[0]!;
+    const secondInit = await fetch(secondServer.url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${secondConfig!.mcpBridge!.token}`, accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+      body: INIT_BODY(10),
+    });
+    expect(secondInit.status).toBe(200);
+    await secondInit.text();
+    expect(countLiveBridgeMcpSessions() - baseline).toBe(2);
 
     // 工具 handler 经 getLiziMcpSessionContext() 应拿到本 pi 会话身份。
     const callResp = await fetch(server.url, {
@@ -297,6 +314,21 @@ describe('piEnvironment per-session identity', () => {
     expect(await readRpcText(instanceResp)).toMatchObject({
       result: { content: [{ type: 'text', text: 'pi-instance-1' }] },
     });
+
+    expect(config!.closeSessionInstance).toBeTypeOf('function');
+    config!.closeSessionInstance!();
+    expect(countLiveBridgeMcpSessions() - baseline).toBe(1);
+    // 远端任务会复用同一份桥配置，反复回收不能积累旧运行的连接。
+    for (let round = 0; round < 5; round++) {
+      const reopened = await fetch(server.url, { method: 'POST', headers, body: INIT_BODY(30 + round) });
+      expect(reopened.status).toBe(200);
+      await reopened.text();
+      expect(countLiveBridgeMcpSessions() - baseline).toBe(2);
+      config!.closeSessionInstance!();
+      expect(countLiveBridgeMcpSessions() - baseline).toBe(1);
+    }
+    secondConfig!.disposeSessionCtx!();
+    expect(countLiveBridgeMcpSessions()).toBe(baseline);
 
     // close 语义:注销后 ?session=pi-lead-1 未命中 → 401 fail-closed。
     expect(config!.disposeSessionCtx).toBeTypeOf('function');
@@ -719,6 +751,67 @@ describe('piEnvironment per-session identity', () => {
     expect(afterOldClose.status).toBe(200);
     await afterOldClose.text();
     newConfig!.disposeSessionCtx!();
+  });
+
+  it('closes superseded instance transports on late disposeSessionCtx without touching replacement transports', async () => {
+    const baseline = countLiveBridgeMcpSessions();
+    let oldConfig: Awaited<ReturnType<typeof getPiExtraSpawnConfig>> | undefined;
+    let newConfig: Awaited<ReturnType<typeof getPiExtraSpawnConfig>> | undefined;
+    try {
+      oldConfig = await getPiExtraSpawnConfig([makeProvider('custom_probe')], noopLogger(), {
+        sessionId: 'pi-superseded-leak',
+        sessionInstanceId: 'pi-instance-superseded-old',
+        workingDir: '/repo',
+        vendorOptions: {},
+      });
+      const oldServer = oldConfig!.mcpBridge!.servers[0]!;
+      const oldHeaders = {
+        authorization: `Bearer ${oldConfig!.mcpBridge!.token}`,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      };
+
+      const oldInit = await fetch(oldServer.url, {
+        method: 'POST',
+        headers: oldHeaders,
+        body: INIT_BODY(21),
+      });
+      expect(oldInit.status).toBe(200);
+      await oldInit.text();
+      expect(countLiveBridgeMcpSessions() - baseline).toBe(1);
+
+      newConfig = await getPiExtraSpawnConfig([makeProvider('custom_probe')], noopLogger(), {
+        sessionId: 'pi-superseded-leak',
+        sessionInstanceId: 'pi-instance-superseded-new',
+        workingDir: '/repo',
+        vendorOptions: {},
+      });
+      const newServer = newConfig!.mcpBridge!.servers[0]!;
+      const newHeaders = {
+        authorization: `Bearer ${newConfig!.mcpBridge!.token}`,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      };
+      const newInit = await fetch(newServer.url, {
+        method: 'POST',
+        headers: newHeaders,
+        body: INIT_BODY(22),
+      });
+      expect(newInit.status).toBe(200);
+      await newInit.text();
+      expect(countLiveBridgeMcpSessions() - baseline).toBe(2);
+
+      oldConfig!.disposeSessionCtx!();
+      oldConfig = undefined;
+      expect(countLiveBridgeMcpSessions() - baseline).toBe(1);
+
+      newConfig!.disposeSessionCtx!();
+      newConfig = undefined;
+      expect(countLiveBridgeMcpSessions() - baseline).toBe(0);
+    } finally {
+      oldConfig?.disposeSessionCtx?.();
+      newConfig?.disposeSessionCtx?.();
+    }
   });
 
   it('omits ?session= and registers nothing for an anonymous session (no sessionId)', async () => {

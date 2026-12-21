@@ -1296,6 +1296,175 @@ describe('codexHttpBridge', () => {
     await stale.text();
   });
 
+  it('closes MCP sessions owned by a Session once its registration really ends', async () => {
+    bridge = await startCodexHttpBridge({
+      serverFactories: { cindy_orca: createTestServer },
+      logger: noopLogger(),
+    });
+    const initBody = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'pi', version: '1.0.0' } },
+    });
+    const accept = { accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
+
+    const codexInit = await fetch(bridge.url('cindy_orca'), {
+      method: 'POST',
+      headers: { ...accept, authorization: `Bearer ${bridge.token}` },
+      body: initBody,
+    });
+    expect(codexInit.status).toBe(200);
+    await codexInit.text();
+
+    const ctx = { agentKind: 'pi' as const, sessionId: 'pi-session', sessionInstanceId: 'pi-instance', workingDir: '/repo', vendorOptions: {} };
+    bridge.registerSessionCtx('pi-session', ctx);
+    bridge.registerSessionToken('pi-session', 'pi-token');
+    const piUrl = withMcpRouteIdentity(bridge.url('cindy_orca'), { sessionId: 'pi-session', sessionInstanceId: 'pi-instance' });
+    const piHeaders = { ...accept, authorization: 'Bearer pi-token' };
+    const piInit = await fetch(piUrl, { method: 'POST', headers: piHeaders, body: initBody });
+    expect(piInit.status).toBe(200);
+    const mcpSessionId = piInit.headers.get('mcp-session-id') ?? '';
+    await piInit.text();
+    expect(bridge.mcpSessionCount()).toBe(2);
+
+    const reattached = { ...ctx };
+    bridge.registerSessionCtx('pi-session', reattached);
+    bridge.unregisterSessionCtx('pi-session', ctx);
+    expect(bridge.mcpSessionCount()).toBe(2);
+    const call = await fetch(piUrl, {
+      method: 'POST',
+      headers: { ...piHeaders, 'mcp-session-id': mcpSessionId },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'current_session', arguments: {} } }),
+    });
+    expect(await readRpcResponse(call)).toMatchObject({ result: { content: [{ type: 'text', text: 'pi-session' }] } });
+
+    bridge.unregisterSessionCtx('pi-session', reattached);
+    expect(bridge.mcpSessionCount()).toBe(1);
+  });
+
+  it('does not recreate transports on a late instance-only reconnect after retirement', async () => {
+    const factory = vi.fn(createTestServer);
+    bridge = await startCodexHttpBridge({ serverFactories: { cindy_orca: factory }, logger: noopLogger() });
+    bridge.closeSessionInstance('old');
+    const response = await fetch(withMcpRouteIdentity(bridge.url('cindy_orca'), { sessionInstanceId: 'old' }), {
+      method: 'POST', headers: { authorization: `Bearer ${bridge.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize',
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'codex', version: '1' } } }),
+    });
+    expect(response.status).toBe(410);
+    expect(factory).not.toHaveBeenCalled();
+    expect(bridge.mcpSessionCount()).toBe(0);
+  });
+
+  it.each(['task', 'instance'] as const)('closes a handshake crossing %s cleanup', async scope => {
+    let closeDuringInitialize = true;
+    const ctx = { agentKind: 'pi' as const, sessionId: 'pi-session', sessionInstanceId: 'pi-instance', workingDir: '/repo', vendorOptions: {} };
+    bridge = await startCodexHttpBridge({
+      serverFactories: {
+        cindy_orca: () => {
+          if (closeDuringInitialize) {
+            closeDuringInitialize = false;
+            if (scope === 'task') bridge?.unregisterSessionCtx('pi-session', ctx);
+            else bridge?.closeSessionInstance('pi-instance');
+          }
+          return createTestServer();
+        },
+      },
+      logger: noopLogger(),
+    });
+    bridge.registerSessionCtx('pi-session', ctx);
+    bridge.registerSessionToken('pi-session', 'pi-token');
+    const url = withMcpRouteIdentity(bridge.url('cindy_orca'), { sessionId: 'pi-session', sessionInstanceId: 'pi-instance' });
+    const initialize = () => fetch(
+      url,
+      {
+        method: 'POST',
+        headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: 'Bearer pi-token' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'pi', version: '1.0.0' } },
+        }),
+      },
+    );
+    const init = await initialize();
+    expect(init.status).toBe(200);
+    await init.text();
+    expect(bridge.mcpSessionCount()).toBe(0);
+    if (scope === 'instance') {
+      const next = await initialize();
+      expect(next.status).toBe(200);
+      await next.text();
+      expect(bridge.mcpSessionCount()).toBe(1);
+    }
+  });
+
+  it('invokes mcpServer.close() when bridge sessions close via instance teardown or DELETE', async () => {
+    const closeSpy = vi.fn();
+    const bridge = await startCodexHttpBridge({
+      serverFactories: {
+        echo: () => {
+          const server = createTestServer();
+          const originalClose = server.close.bind(server);
+          server.close = async () => {
+            closeSpy();
+            await originalClose();
+          };
+          return server;
+        },
+      },
+      logger: noopLogger(),
+    });
+    try {
+      const headers = {
+        Authorization: `Bearer ${bridge.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      };
+      const initBody = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'codex', version: '1.0.0' },
+        },
+      });
+      const res1 = await fetch(`${bridge.url('echo')}?instance=inst-close-1`, {
+        method: 'POST',
+        headers,
+        body: initBody,
+      });
+      expect(res1.status).toBe(200);
+      await res1.text();
+      bridge.closeSessionInstance('inst-close-1');
+      await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(1));
+
+      const res2 = await fetch(`${bridge.url('echo')}?instance=inst-close-2`, {
+        method: 'POST',
+        headers,
+        body: initBody,
+      });
+      expect(res2.status).toBe(200);
+      const mcpSessionId = res2.headers.get('mcp-session-id')!;
+      await res2.text();
+      const del = await fetch(`${bridge.url('echo')}?instance=inst-close-2`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${bridge.token}`,
+          'mcp-session-id': mcpSessionId,
+        },
+      });
+      expect(del.status).toBe(200);
+      await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(2));
+    } finally {
+      await bridge.shutdown();
+    }
+  });
+
   it('rejects an unregistered ?session= query while leaving token-only requests untouched', async () => {
     bridge = await startCodexHttpBridge({
       serverFactories: { cindy_test: createTestServer },

@@ -443,6 +443,7 @@ export function createDeviceAgentStarter(deps: DeviceAgentServiceDeps) {
         });
         return {
           servers: mcpTargets(extra),
+          closeSessionInstance: () => extra?.closeSessionInstance?.(),
           dispose: () => extra?.disposeSessionCtx?.(),
         };
       },

@@ -1291,6 +1291,7 @@ describe('shared startup lease budget', () => {
     const runs = new Map<string, Run>();
     const sessions = new Map<string, string>();
     const disposed: string[] = [];
+    const mcpSessions = new Set<string>();
     const pendingClose = deferred();
     const prepare = deferred();
     const allocation = deferred();
@@ -1318,7 +1319,10 @@ describe('shared startup lease budget', () => {
         return { ok: true, result: { version: 1, maxRuns: 10, uploadChunkBytes: 65536, maxPayloadBytes: 1000000,
           virtualWorkspace: true, directGuestExecution: true, agents: [{ kind: 'codex', available: true }] } };
       }
-      if (request.op === 'open') sessions.set(request.runId!, request.payload!.json!.sessionId);
+      if (request.op === 'open') {
+        sessions.set(request.runId!, request.payload!.json!.sessionId);
+        mcpSessions.add(request.payload!.json!.sessionId);
+      }
       if (request.op === 'close') {
         if (state.blockClose) await pendingClose.promise;
         const run = runs.get(request.runId!);
@@ -1336,7 +1340,9 @@ describe('shared startup lease budget', () => {
       prepareMcpBridge: async (_providers, _logger, ctx) => {
         if (state.blockPrepare) await prepare.promise;
         return { mcpBridge: { servers: [{ name: 'fixture', url: 'http://fixture.invalid/' }] },
-          disposeSessionCtx: () => { disposed.push(ctx.sessionId!); } } as never;
+          disposeSessionCtx: () => { disposed.push(ctx.sessionId!); },
+          closeSessionInstance: () => { mcpSessions.delete(ctx.sessionId!); },
+        } as never;
       },
       makerMemory: () => undefined, captureKnownFileBefore: async () => undefined, noteOpaqueTurnChange() {},
       logger: historyLogger,
@@ -1346,6 +1352,7 @@ describe('shared startup lease budget', () => {
     historyCloseEpoch.mockReturnValue(0);
     historyCrossRegion.mockReturnValue(false);
     return { owner, target, generation, state, calls, runs, disposed, pendingClose, prepare, allocation, emit, started,
+      mcpSessionCount: (sessionId = 'historical') => Number(mcpSessions.has(sessionId)),
       open: (sessionId = 'pending', deviceId = owner, model = 'm', resumeSessionId?: string) => start({ agentKind: 'codex', deviceId,
         options: { sessionId, workingDir: project, model, ...(resumeSessionId ? { resumeSessionId } : {}) } }) };
   }
@@ -1353,6 +1360,26 @@ describe('shared startup lease budget', () => {
     vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); historyInvoke.mockReset(); historyOpenLink.mockReset(); });
+
+  it('closes the ended run MCP instance before reconnecting an idle-reclaimed task', async () => {
+    const f = fixture(); f.state.ready = true;
+    const handle = await f.open('historical');
+    try {
+      for (let round = 0; round < 5; round++) {
+        expect(f.mcpSessionCount()).toBe(1);
+        const run = [...f.runs.values()].at(-1)!;
+        f.emit(run, { t: 'closed', reason: 'ended', idleReclaimed: true });
+        await flush();
+        expect(f.mcpSessionCount()).toBe(0);
+        await handle.send({ type: 'user', content: 'reconnect after reclaim' });
+        const reopened = [...f.runs.values()].at(-1)!;
+        expect(reopened.runId).not.toBe(run.runId);
+        expect(f.mcpSessionCount()).toBe(1);
+        f.emit(reopened, { t: 'event', event: { type: 'done', source: 'codex', data: {} } });
+        await flush();
+      }
+    } finally { await handle.close(); }
+  });
 
   // Unit, F6: terminal cancellation must cross the create -> starter composition boundary.
   // Real starter + startRemote + runClient; native and transport IO use the existing fixture.

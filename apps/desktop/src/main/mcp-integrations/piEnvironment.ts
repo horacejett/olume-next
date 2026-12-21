@@ -66,6 +66,8 @@ import { isAllowedRemoteMcpUrl, isDesktopLoopbackMcpUrl } from './piMcpTransport
 import { RUNTIME_MCP_NAMES_KEY } from '../maker-host/agentCapabilityCatalog.js';
 import { hasImChannelVendorOptions } from '../../shared/botImConnection.js';
 
+const activeInstanceTokens = new WeakMap<CodexHttpBridge, Map<string, symbol[]>>();
+
 interface StartedPiBridge {
   bridge: CodexHttpBridge | null;
   serverNames: string[];
@@ -323,12 +325,39 @@ export async function getPiExtraSpawnConfig(
     mcpCallerKind: sessionCtx?.mcpCallerKind ?? 'unknown',
     mcpCallerAttested: sessionCtx?.mcpCallerAttested === true,
   };
+  const { sessionInstanceId } = liziCtx;
+  let instanceTokens = activeInstanceTokens.get(bridge);
+  if (!instanceTokens) {
+    instanceTokens = new Map<string, symbol[]>();
+    activeInstanceTokens.set(bridge, instanceTokens);
+  }
+  const instanceRegistrationToken = sessionInstanceId ? Symbol('pi-instance') : undefined;
+  if (sessionInstanceId && instanceRegistrationToken) {
+    const existing = instanceTokens.get(sessionInstanceId);
+    if (existing) existing.push(instanceRegistrationToken);
+    else instanceTokens.set(sessionInstanceId, [instanceRegistrationToken]);
+  }
+  const releaseInstanceRegistrationToken = (closeIfLast: boolean): void => {
+    if (!sessionInstanceId || !instanceRegistrationToken) return;
+    const tokens = instanceTokens.get(sessionInstanceId);
+    if (!tokens) return;
+    const index = tokens.lastIndexOf(instanceRegistrationToken);
+    if (index < 0) return;
+    tokens.splice(index, 1);
+    if (tokens.length > 0) return;
+    instanceTokens.delete(sessionInstanceId);
+    if (closeIfLast) bridge.closeSessionInstance(sessionInstanceId);
+  };
+  const closeOwnedSessionInstance = (): void => {
+    releaseInstanceRegistrationToken(true);
+  };
   // 同 session 重建(resume/reattach)直接覆盖注册,注册表以 sessionId 为 key,
   // 天然不累积。必须在返回(即 spawn)前完成 —— cindy-bridge extension 一起进程
   // 就会带 `?session=` 发 initialize,注册晚于它即 401。
   try {
     bridge.registerSessionCtx(sessionId, liziCtx);
   } catch (error) {
+    releaseInstanceRegistrationToken(false);
     disposeLease();
     throw error;
   }
@@ -352,6 +381,7 @@ export async function getPiExtraSpawnConfig(
       ? bridge.registerSessionToken(sessionId, sessionToken, acpScope)
       : bridge.registerSessionToken(sessionId, sessionToken);
   } catch (error) {
+    releaseInstanceRegistrationToken(false);
     bridge.unregisterSessionCtx(sessionId, liziCtx);
     disposeLease();
     throw error;
@@ -374,17 +404,32 @@ export async function getPiExtraSpawnConfig(
       },
       mcpEnv: selectMcpEnvForServers(servers, mcpEnv),
       ...(acpScope ? { takeMcpToolResult: acpScope.receipts.take } : {}),
+      ...(sessionInstanceId
+        ? {
+            // 远程任务在同一次桥注册中可多次让出、重连。仅释放该运行的连接，最终销毁时再注销所有权。
+            closeSessionInstance: () => {
+              const tokens = instanceTokens.get(sessionInstanceId);
+              if (tokens?.length !== 1 || tokens[0] !== instanceRegistrationToken) return;
+              acpScope?.receipts.clear();
+              bridge.closeSessionInstance(sessionInstanceId);
+            },
+          }
+        : {}),
       // expectedCtx 代际比较由 bridge.unregisterSessionCtx 内部按引用做:同
       // session 覆盖注册后,旧 close 的迟到 dispose 不误删新 ctx。token 注销
       // 同理(expectedToken 比较),成对清理。
       disposeSessionCtx: () => {
         try {
-          bridge.unregisterSessionCtx(sessionId, liziCtx);
+          closeOwnedSessionInstance();
         } finally {
           try {
-            bridge.unregisterSessionToken(sessionId, sessionToken, tokenGeneration);
+            bridge.unregisterSessionCtx(sessionId, liziCtx);
           } finally {
-            disposeLease();
+            try {
+              bridge.unregisterSessionToken(sessionId, sessionToken, tokenGeneration);
+            } finally {
+              disposeLease();
+            }
           }
         }
       },
@@ -392,6 +437,7 @@ export async function getPiExtraSpawnConfig(
   } catch (err) {
     // 注册后构造失败必须回滚,否则调用方拿不到 dispose,ctx 永久残留(该 id 的
     // `?session=` 路由一直有效)。
+    releaseInstanceRegistrationToken(false);
     bridge.unregisterSessionCtx(sessionId, liziCtx);
     bridge.unregisterSessionToken(sessionId, sessionToken, tokenGeneration);
     disposeLease();
