@@ -14,6 +14,8 @@ vi.mock('electron', () => ({ app: { getPath: () => '/tmp/xdt-codex-model-discove
 vi.mock('node:fs/promises', () => ({ default: { readFile: vi.fn() } }));
 
 import {
+  isCodexModelsCacheStale,
+  isDesktopCodexModelsCacheStale,
   mapCodexModelsToCatalog,
   mapCodexAppServerModelsToCatalog,
   readCodexDiscoveredModels,
@@ -457,6 +459,30 @@ describe('readCodexDiscoveredModels', () => {
 
     await expect(readCodexDiscoveredModels()).resolves.toEqual([]);
     expect(fsp.readFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isCodexModelsCacheStale', () => {
+  const now = Date.parse('2026-12-03T00:00:00Z');
+  const cache = (clientVersion: unknown, fetchedAt: unknown) => ({
+    client_version: clientVersion,
+    fetched_at: fetchedAt,
+    models: [],
+  });
+  it.each([
+    ['当前版本写的新 cache', cache('0.167.2', '2026-12-02T17:09:36Z'), false],
+    ['比当前版本更新的 cache', cache('0.168.0', '2026-12-02T17:09:36Z'), false],
+    ['旧版 Codex 写的 cache', cache('0.159.2', '2026-12-02T17:09:36Z'), true],
+    ['超过一天的 cache', cache('0.167.2', '2026-12-01T23:59:59Z'), true],
+    ['缺少版本', cache(undefined, '2026-12-02T17:09:36Z'), true],
+    ['缺少时间', cache('0.167.2', undefined), true],
+  ])('%s', (_name, raw, stale) => {
+    expect(isCodexModelsCacheStale(raw, '0.167.2', now)).toBe(stale);
+  });
+
+  it('读不到 OLUME 自管 cache 时按过期处理', async () => {
+    vi.mocked(fsp.readFile).mockReset().mockRejectedValueOnce(new Error('missing'));
+    await expect(isDesktopCodexModelsCacheStale('0.167.2')).resolves.toBe(true);
   });
 });
 

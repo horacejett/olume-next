@@ -13,6 +13,7 @@ import { pickModelMetadata } from '@cindy/model-providers';
  */
 
 import { app } from 'electron';
+import { isBinaryVersionNotOlder, normalizeBinaryVersion } from '../agent-binaries/binary-version-probe.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
@@ -269,6 +270,37 @@ export async function readCodexDiscoveredModels(): Promise<CatalogModel[] | null
     return mapCodexModelsToCatalog(raw);
   } catch {
     return null;
+  }
+}
+
+export const CODEX_MODELS_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export function isCodexModelsCacheStale(
+  raw: unknown,
+  currentCodexVersion: string,
+  now: number = Date.now(),
+): boolean {
+  if (!raw || typeof raw !== 'object') return true;
+  const { client_version: clientVersion, fetched_at: fetchedAt } = raw as {
+    client_version?: unknown;
+    fetched_at?: unknown;
+  };
+  const cacheVersion =
+    typeof clientVersion === 'string' ? normalizeBinaryVersion(clientVersion) : null;
+  const current = normalizeBinaryVersion(currentCodexVersion);
+  if (!cacheVersion || (current && !isBinaryVersionNotOlder(cacheVersion, current))) return true;
+  const fetched = typeof fetchedAt === 'string' ? Date.parse(fetchedAt) : Number.NaN;
+  return !Number.isFinite(fetched) || now - fetched > CODEX_MODELS_CACHE_MAX_AGE_MS;
+}
+
+export async function isDesktopCodexModelsCacheStale(currentCodexVersion: string): Promise<boolean> {
+  try {
+    const raw: unknown = JSON.parse(
+      await fsp.readFile(path.join(desktopCodexHome(), 'models_cache.json'), 'utf-8'),
+    );
+    return isCodexModelsCacheStale(raw, currentCodexVersion);
+  } catch {
+    return true;
   }
 }
 
