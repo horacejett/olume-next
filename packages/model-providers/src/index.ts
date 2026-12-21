@@ -348,3 +348,4 @@ export {
   markedSelectionAliasGroups, projectSelectionAliases, inheritSelectionAliasPreferences,
   selectionAliasTargets, type SelectionAliasGroup, type SelectionAliasPreferences,
 } from './selectionAliasGroups.js';
+export { acceptsWebpImageInput, type ImageRouteIdentity } from './imageInputCapability.js';
