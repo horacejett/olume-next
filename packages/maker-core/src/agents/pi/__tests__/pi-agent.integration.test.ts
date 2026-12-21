@@ -1108,7 +1108,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
       try {
         writeFileSync(path.join(workingDir, 'proof.txt'), 'GROK47_TOOL_OK');
         const imagePath = path.join(workingDir, 'pixel.png');
-        writeFileSync(imagePath, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64'));
+        writeFileSync(imagePath, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAAAAABSayKFAAAADklEQVR4nGNgGAWjAAEAAhAAAYeJULAAAAAASUVORK5CYII=', 'base64'));
         handle = await agent.startSession({ sessionId: 'grok47-native', workingDir,
           model: row.id, providerId: 'xai', effort: 'high', permissionMode: 'bypassPermissions' });
         const send = async (image = false) => {
@@ -1424,9 +1424,9 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
     'forwards an image attachment through pi to the gateway (multimodal image)',
     { timeout: 60_000 },
     async () => {
-      // 合法 1x1 透明 PNG —— pi 不会因非法图片拒收;其 base64 应原样出现在网关请求体。
+      // 合法 1x1 PNG —— pi 不会因非法图片拒收;其 base64 应原样出现在网关请求体。
       const PNG_1x1_B64 =
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
       const agent = new PiAgent(buildDeps());
       const workingDir = mkdtempSync(path.join(tmpdir(), 'pi-img-cwd-'));
       let handle: AgentSessionHandle | null = null;
@@ -1468,7 +1468,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
     { timeout: 60_000 },
     async () => {
       const pngBase64 =
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
       const agent = new PiAgent(buildDeps());
       const workingDir = mkdtempSync(path.join(tmpdir(), 'pi-review-formats-'));
       const markdownPath = path.join(workingDir, 'launch.md');
@@ -2336,7 +2336,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(resolverTools).toEqual(['grep']);
         const followUp = seenRequests.slice(reqBefore).map((request) => request.body).join('\n');
         expect(followUp).not.toContain('SELECTOR_SECRET=must-not-leak');
-        expect(followUp).toContain('User denied this tool call via Cindy.');
+        expect(followUp).toContain('User denied this tool call via OLUME.');
 
         scriptedResponses.push(
           anthropicToolUseBody('grep', { pattern: 'NETRC_SECRET', path: 'src', glob: '.n?trc' }),
@@ -2352,7 +2352,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(netrcTurn.resolverTools).toEqual(['grep']);
         const netrcFollowUp = seenRequests.slice(netrcReqBefore).map((request) => request.body).join('\n');
         expect(netrcFollowUp).not.toContain('NETRC_SECRET=must-not-leak');
-        expect(netrcFollowUp).toContain('User denied this tool call via Cindy.');
+        expect(netrcFollowUp).toContain('User denied this tool call via OLUME.');
 
         scriptedResponses.push(
           anthropicToolUseBody('grep', { pattern: 'SSH_CONFIG_SECRET', path: '.', glob: '.s?h/config' }),
@@ -2368,7 +2368,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(sshTurn.resolverTools).toEqual(['grep']);
         const sshFollowUp = seenRequests.slice(sshReqBefore).map((request) => request.body).join('\n');
         expect(sshFollowUp).not.toContain('SSH_CONFIG_SECRET=must-not-leak');
-        expect(sshFollowUp).toContain('User denied this tool call via Cindy.');
+        expect(sshFollowUp).toContain('User denied this tool call via OLUME.');
 
         scriptedResponses.push(
           anthropicToolUseBody('grep', { pattern: 'CONFIG_SECRET', path: '.', glob: '.config/g?-*/**' }),
@@ -2384,7 +2384,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(configTurn.resolverTools).toEqual(['grep']);
         const configFollowUp = seenRequests.slice(configReqBefore).map((request) => request.body).join('\n');
         expect(configFollowUp).not.toContain('CONFIG_SECRET=must-not-leak');
-        expect(configFollowUp).toContain('User denied this tool call via Cindy.');
+        expect(configFollowUp).toContain('User denied this tool call via OLUME.');
 
         scriptedResponses.push(
           anthropicToolUseBody('grep', { pattern: 'KEY_SECRET', path: 'src', glob: '?.key' }),
@@ -2400,7 +2400,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(keyTurn.resolverTools).toEqual([]);
         const keyFollowUp = seenRequests.slice(keyReqBefore).map((request) => request.body).join('\n');
         expect(keyFollowUp).toContain('KEY_SECRET=must-not-leak');
-        expect(keyFollowUp).not.toContain('Cindy blocks reading credential or key paths');
+        expect(keyFollowUp).not.toContain('OLUME blocks reading credential or key paths');
 
         scriptedResponses.push(
           anthropicToolUseBody('grep', { pattern: 'SAFE_SELECTOR', path: 'src', glob: 'source.ts' }),
@@ -2653,7 +2653,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(resolverTools).toEqual(['bash']);
         // deny 真的拦下了:回给模型的 tool_result 带 bridge 的拒绝理由
         const followUp = seenRequests.slice(reqBefore).map((r) => r.body);
-        expect(followUp.some((b) => b.includes('User denied this tool call via Cindy.'))).toBe(true);
+        expect(followUp.some((b) => b.includes('User denied this tool call via OLUME.'))).toBe(true);
       } finally {
         rmSync(workingDir, { recursive: true, force: true });
         scriptedResponses.length = 0;
@@ -2689,9 +2689,9 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(resolverTools).toEqual([]);
         expect(existsSync(marker)).toBe(false);
         const followUp = seenRequests.slice(reqBefore).map((request) => request.body);
-        expect(followUp.some((body) => body.includes('Cindy Auto-review denied this tool call.')))
+        expect(followUp.some((body) => body.includes('OLUME Auto-review denied this tool call.')))
           .toBe(true);
-        expect(followUp.some((body) => body.includes('User denied this tool call via Cindy.')))
+        expect(followUp.some((body) => body.includes('User denied this tool call via OLUME.')))
           .toBe(false);
       } finally {
         rmSync(tempRoot, { recursive: true, force: true });
@@ -2721,7 +2721,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         // 只读工具不再无条件直通:凭证路径升级弹窗,deny 真拦截
         expect(resolverTools).toEqual(['read']);
         const followUp = seenRequests.slice(reqBefore).map((r) => r.body);
-        expect(followUp.some((b) => b.includes('User denied this tool call via Cindy.'))).toBe(true);
+        expect(followUp.some((b) => b.includes('User denied this tool call via OLUME.'))).toBe(true);
       } finally {
         rmSync(workingDir, { recursive: true, force: true });
         scriptedResponses.length = 0;
@@ -2752,7 +2752,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(resolverTools).toEqual(['read']);
         const followUp = seenRequests.slice(reqBefore).map((r) => r.body);
         expect(followUp.some((b) => b.includes('FAKE_DOTENV_SECRET'))).toBe(false);
-        expect(followUp.some((b) => b.includes('User denied this tool call via Cindy.'))).toBe(true);
+        expect(followUp.some((b) => b.includes('User denied this tool call via OLUME.'))).toBe(true);
       } finally {
         rmSync(workingDir, { recursive: true, force: true });
         scriptedResponses.length = 0;
@@ -2782,7 +2782,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         });
         expect(resolverTools).toEqual([]);
         const followUp = seenRequests.slice(reqBefore).map((r) => r.body);
-        expect(followUp.some((b) => b.includes('Cindy blocks reading credential or key paths'))).toBe(false);
+        expect(followUp.some((b) => b.includes('OLUME blocks reading credential or key paths'))).toBe(false);
         expect(followUp.some((b) => b.includes('CRED_MARKER=pi-full-access-ok'))).toBe(true);
       } finally {
         rmSync(workingDir, { recursive: true, force: true });
@@ -2813,7 +2813,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         });
         expect(resolverTools).toEqual([]);
         const followUp = seenRequests.slice(reqBefore).map((r) => r.body);
-        expect(followUp.some((b) => b.includes('Cindy blocks reading process environment'))).toBe(false);
+        expect(followUp.some((b) => b.includes('OLUME blocks reading process environment'))).toBe(false);
         expect(followUp.some((b) => b.includes('ENVIRON_MARKER=pi-full-access-ok'))).toBe(true);
       } finally {
         rmSync(workingDir, { recursive: true, force: true });
@@ -2849,7 +2849,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(resolverTools).toEqual(['read']);
         const followUp = seenRequests.slice(reqBefore).map((r) => r.body);
         expect(followUp.some((b) => b.includes('FAKE SYMLINK PRIVATE KEY'))).toBe(false);
-        expect(followUp.some((b) => b.includes('User denied this tool call via Cindy.'))).toBe(true);
+        expect(followUp.some((b) => b.includes('User denied this tool call via OLUME.'))).toBe(true);
       } finally {
         rmSync(workingDir, { recursive: true, force: true });
         scriptedResponses.length = 0;
@@ -2926,7 +2926,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
           const followUp = seenRequests.slice(reqBefore).map((r) => r.body);
           expect(resolverTools, `${command}\n${followUp.join('\n')}`).toEqual(['bash']);
           expect(followUp.some((b) => b.includes('FAKE_REDIRECT_DOTENV_SECRET')), command).toBe(false);
-          expect(followUp.some((b) => b.includes('User denied this tool call via Cindy.')), command).toBe(true);
+          expect(followUp.some((b) => b.includes('User denied this tool call via OLUME.')), command).toBe(true);
         }
 
         for (const [sessionId, command] of [
@@ -2974,7 +2974,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         });
         expect(fullAccessTurn.resolverTools).toEqual([]);
         const fullAccessFollowUp = seenRequests.slice(fullAccessReqBefore).map((request) => request.body);
-        expect(fullAccessFollowUp.some((body) => body.includes('Cindy blocks reading credential or key paths')))
+        expect(fullAccessFollowUp.some((body) => body.includes('OLUME blocks reading credential or key paths')))
           .toBe(false);
         expect(fullAccessFollowUp.some((body) => body.includes('FAKE_REDIRECT_DOTENV_SECRET'))).toBe(true);
       } finally {
@@ -3010,7 +3010,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(autoTurn.resolverTools).toEqual(['bash']);
         const autoFollowUp = seenRequests.slice(autoReqBefore).map((request) => request.body);
         expect(autoFollowUp.some((body) => body.includes('FAKE_DOTGLOB_SECRET'))).toBe(false);
-        expect(autoFollowUp.some((body) => body.includes('User denied this tool call via Cindy.'))).toBe(true);
+        expect(autoFollowUp.some((body) => body.includes('User denied this tool call via OLUME.'))).toBe(true);
 
         scriptedResponses.length = 0;
         scriptedResponses.push(
@@ -3029,7 +3029,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         });
         expect(fullAccessTurn.resolverTools).toEqual([]);
         const fullAccessFollowUp = seenRequests.slice(fullAccessReqBefore).map((request) => request.body);
-        expect(fullAccessFollowUp.some((body) => body.includes('Cindy blocks reading credential or key paths')))
+        expect(fullAccessFollowUp.some((body) => body.includes('OLUME blocks reading credential or key paths')))
           .toBe(false);
         expect(fullAccessFollowUp.some((body) => body.includes('ordinary-glob-content'))).toBe(true);
 
@@ -3053,7 +3053,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
           expect(runtimeTurn.resolverTools, command).toEqual(['bash']);
           const runtimeFollowUp = seenRequests.slice(runtimeReqBefore).map((request) => request.body);
           expect(runtimeFollowUp.some((body) => body.includes('FAKE_DOTGLOB_SECRET')), command).toBe(false);
-          expect(runtimeFollowUp.some((body) => body.includes('User denied this tool call via Cindy.')), command)
+          expect(runtimeFollowUp.some((body) => body.includes('User denied this tool call via OLUME.')), command)
             .toBe(true);
         }
 
@@ -3073,7 +3073,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         const runtimeFullAccessFollowUp = seenRequests.slice(runtimeFullAccessReqBefore)
           .map((request) => request.body);
         expect(runtimeFullAccessFollowUp.some((body) =>
-          body.includes('Cindy blocks reading credential or key paths'))).toBe(false);
+          body.includes('OLUME blocks reading credential or key paths'))).toBe(false);
         expect(runtimeFullAccessFollowUp.some((body) => body.includes('FAKE_DOTGLOB_SECRET'))).toBe(true);
 
         scriptedResponses.length = 0;
@@ -3145,7 +3145,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
           expect(resolverTools, command).toEqual(['bash']);
           expect(followUp.some((body) => body.includes('FAKE_CDPATH_DOTENV_SECRET')), command)
             .toBe(false);
-          expect(followUp.some((body) => body.includes('User denied this tool call via Cindy.')), command)
+          expect(followUp.some((body) => body.includes('User denied this tool call via OLUME.')), command)
             .toBe(true);
         }
 
@@ -3226,7 +3226,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         expect(readWriteTurn.resolverTools).toEqual(['bash']);
         const readWriteFollowUp = seenRequests.slice(readWriteReqBefore).map((r) => r.body);
         expect(readWriteFollowUp.some((b) => b.includes('ordinary-bash-symlink-content'))).toBe(true);
-        expect(readWriteFollowUp.some((b) => b.includes('Cindy blocks reading credential or key paths')))
+        expect(readWriteFollowUp.some((b) => b.includes('OLUME blocks reading credential or key paths')))
           .toBe(false);
       } finally {
         rmSync(workingDir, { recursive: true, force: true });
@@ -3261,7 +3261,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
         });
         expect(resolverTools).toEqual([]);
         const followUp = seenRequests.slice(reqBefore).map((r) => r.body);
-        expect(followUp.some((b) => b.includes('Cindy blocks reading credential or key paths'))).toBe(false);
+        expect(followUp.some((b) => b.includes('OLUME blocks reading credential or key paths'))).toBe(false);
         expect(followUp.some((b) => b.includes('FAKE PRIVATE KEY'))).toBe(true);
       } finally {
         rmSync(workingDir, { recursive: true, force: true });

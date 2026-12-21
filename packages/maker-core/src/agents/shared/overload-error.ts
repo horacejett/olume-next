@@ -83,7 +83,7 @@ export function parseOverloadError(
   if (codexErrorInfoTag === 'serverOverloaded') return { kind: 'capacity' };
   if (errorStatus === 529) return { kind: 'overloaded' };
   if (/\bat capacity\b/i.test(message)) return { kind: 'capacity' };
-  if (/\boverloaded_error\b|\b529\b/.test(message)) return { kind: 'overloaded' };
+  if (/\boverloaded_error\b|(?<!- free space on that volume: )\b529\b/.test(message)) return { kind: 'overloaded' };
   return null;
 }
 

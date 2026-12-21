@@ -216,6 +216,7 @@ import {
 import {
   constrainPiDestructivePathResolution,
   PiAgent,
+  PI_PROTECTED_RUNTIME_PROMPT,
 } from '../index.js';
 import { Session } from '../../../session.js';
 import type { AgentDeps, AgentSessionHandle } from '../../base-agent.js';
@@ -359,7 +360,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
       runtimeConfig: {
         endpoint: 'http://127.0.0.1:9',
         remoteEndpoint: 'https://gateway.example.test',
-        systemPrompt: 'You are Cindy.',
+        systemPrompt: 'You are OLUME.',
         managedExecutablePaths: { ripgrep: managedRipgrepPath },
       },
       binaryPath: path.join(agentHome, 'pi'),
@@ -635,7 +636,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
     await start();
     expect(captured.args).not.toContain('--system-prompt');
     expect(captured.args).toContain('--append-system-prompt');
-    expect(readAppendedSystemPrompt()).toBe('You are Cindy.');
+    expect(readAppendedSystemPrompt()).toBe(['You are OLUME.', PI_PROTECTED_RUNTIME_PROMPT].join('\n\n'));
     expect(captured.args).not.toContain('--tools');
     expect(captured.env.PI_OFFLINE).toBe('1');
     expect(captured.env.PI_CACHE_RETENTION).toBe('long');
@@ -3297,7 +3298,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
       expect(botPrompt).toContain('BOT SOUL');
       expect(botPrompt).toContain('DELIVERY PROTOCOL');
       expect(botPrompt).not.toContain('BOT ROSTER');
-      expect(botPrompt).not.toContain('You are Cindy.');
+      expect(botPrompt).not.toContain('You are OLUME.');
       expect(botPrompt).not.toContain('GLOBAL USER PROMPT');
       expect(botPrompt).toContain('frozen memory');
       expect(botPrompt).toContain('Call the user Chris');

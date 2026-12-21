@@ -1653,6 +1653,12 @@ function extraDirBasename(dir: string): string {
   return parts[parts.length - 1] || 'reference';
 }
 
+export const PI_PROTECTED_RUNTIME_PROMPT = [
+  '<olume-protected-runtime-directory>',
+  'OLUME keeps a per-session runtime directory holding read-only copies of the instructions and skills shown you, and only those copies are read-only — the originals in the project or working directory, including AGENTS.md and skills, stay editable whenever the task permissions allow edits, so do not create or modify files in the runtime directory and write working files in the task working directory or a system temporary directory.',
+  '</olume-protected-runtime-directory>',
+].join('\n');
+
 function piExtraDirsPrompt(readOnlyDirs: readonly string[], writableDirs: readonly string[]): string {
   const sections: string[] = [];
   if (readOnlyDirs.length > 0) {
@@ -3842,6 +3848,7 @@ export class PiAgent extends BaseAgent {
       makerMemoryIndex.trim(),
       reviewMode ? undefined : opts.botUserProfilePrompt?.trim(),
       reviewMode || opts.botRuntimeProfile ? undefined : opts.userPrompt?.trim(),
+      PI_PROTECTED_RUNTIME_PROMPT,
       piExtraDirsPrompt(mutableExtraDirs, mutableWritableDirs),
     ].filter((s): s is string => !!s && s.length > 0);
     const appendSystemPrompt = appendSections.join('\n\n');
@@ -5610,6 +5617,7 @@ export class PiAgent extends BaseAgent {
         // 保留稳定 system/tool 前缀的长缓存。不支持的 provider 会忽略该选项；
         // 支持者（如 Anthropic）可避免较长会话在短 TTL 后重新计费。
         PI_CACHE_RETENTION: 'long',
+        JITI_FS_CACHE: '0',
         ...(mcpBridge && mcpBridge.servers.length > 0 ? { [PI_MCP_BRIDGE_ENV]: JSON.stringify(mcpBridge) } : {}),
         CINDY_LOCAL_HOST_TOOLS_ONLY: opts[LOCAL_AGENT_CLIENT]?.hostToolsOnly ? '1' : '',
       };
@@ -5677,6 +5685,7 @@ export class PiAgent extends BaseAgent {
       onRuntimeStartAttempted();
       proc = new PiRpcProcess({
         transport,
+        localExtensionDiagnostics: !remote,
         logger: this.deps.logger,
         onEvent: (event: PiRpcEvent) => {
           if (event.type === 'agent_start' && !ctx.pendingHostTurnStartToken) {
@@ -5898,7 +5907,7 @@ export class PiAgent extends BaseAgent {
             });
           });
         },
-        onExit: ({ code, signal }) => {
+        onExit: ({ code, signal, turnDiagnostic }) => {
           const hostAbortRequested = isCurrentTurnHostAbortRequested(ctx, true);
           piProcessExited = true;
           clearPiSubagentRefreshTimer();
@@ -5920,7 +5929,8 @@ export class PiAgent extends BaseAgent {
             } : {
               type: 'error',
               data: {
-                message: `pi process exited unexpectedly (code=${code}, signal=${signal})`,
+                message: `pi process exited unexpectedly (code=${code}, signal=${signal})`
+                  + (turnDiagnostic ? `\nPi RPC: ${turnDiagnostic}` : ''),
                 isTerminal: true,
               },
               source: 'pi',
