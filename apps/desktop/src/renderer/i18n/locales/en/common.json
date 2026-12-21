@@ -785,6 +785,10 @@
     }
   },
   "modelGroups": {
+    "switchOffer": {
+      "action": "Continue with {{model}}",
+      "failed": "Could not switch to {{model}}. Check the model source and try again."
+    },
     "title": "Model groups",
     "sourceCount_one": "{{count}} source",
     "sourceCount_other": "{{count}} sources",

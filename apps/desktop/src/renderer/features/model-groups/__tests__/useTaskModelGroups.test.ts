@@ -2,12 +2,13 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
-import { useTaskModelGroups } from '../useTaskModelGroups';
+import { useModelGroupSwitchOffer, useTaskModelGroups } from '../useTaskModelGroups';
 
 const mocks = vi.hoisted(() => {
   const routes = ['first', 'second'].map(id => ({ id, name: id, strategy: 'order', candidates: [] }));
   return { config: { routes }, read: vi.fn(), bind: vi.fn(), detach: vi.fn(), resolve: vi.fn() };
 });
+vi.mock('@/features/device-link/stickySessionOrigin', () => ({ getStickySessionDeviceId: () => null }));
 vi.mock('../modelGroupsClient', () => ({
   useModelGroups: () => ({ config: mocks.config }), bindModelGroupSession: mocks.bind,
   getModelGroupSessionBinding: mocks.read, unbindModelGroupSession: mocks.detach,
@@ -76,5 +77,25 @@ describe('existing desktop task group selection', () => {
     await act(async () => { expect(await result.current.picker?.onSelect(second)).toBe(false); });
     expect(pick).not.toHaveBeenCalled();
     expect(mocks.bind).not.toHaveBeenCalled();
+  });
+});
+
+describe('model group error recovery offer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(['switched', 'failed', 'stale', 'navigated', 'owner-changed'])('returns confirmation only for a current applied offer: %s', async outcome => {
+    const navigation = { current: 0 };
+    const offer = { ...route, modelName: 'model', sourceName: 'test', selection: first };
+    const switchOffer = vi.fn(async () => offer);
+    const applySwitchOffer = vi.fn(async () => {
+      if (outcome === 'navigated') navigation.current++;
+      if (outcome === 'owner-changed') setDataOwnerGeneration('next');
+      return outcome === 'failed' || outcome === 'stale' ? outcome : 'switched';
+    });
+    vi.stubGlobal('electronAPI', { modelGroups: { switchOffer, applySwitchOffer } });
+    const { result } = renderHook(() => useModelGroupSwitchOffer('task', 'turn', 'key', navigation));
+    await waitFor(() => expect(result.current).toBeTruthy());
+    await act(async () => { expect(await result.current?.onSwitch()).toBe(outcome === 'switched'); });
+    expect(applySwitchOffer).toHaveBeenCalledExactlyOnceWith({ sessionId: 'task', offer });
   });
 });

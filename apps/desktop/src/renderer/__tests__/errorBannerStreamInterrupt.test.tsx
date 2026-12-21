@@ -7,7 +7,7 @@
  *   3. 「查看原始错误」展开的是未改写的 `error` 原文。
  */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 
@@ -193,5 +193,36 @@ describe('ErrorBanner — LiteLLM 外壳拆封', () => {
     expect(screen.queryByText(XAI_REJECTED_RAW)).toBeNull();
     fireEvent.click(screen.getByText('chat.errorBanner.networkShowRaw'));
     expect(screen.getByText(XAI_REJECTED_RAW)).toBeTruthy();
+  });
+});
+
+describe('模型组手动恢复', () => {
+  it.each(['light', 'dark'])('等待换源时禁用重试，仅让原失败消息继续（%s）', async theme => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    const onRetry = vi.fn();
+    let resolve!: (value: boolean) => void;
+    const onSwitch = vi.fn(() => new Promise<boolean>(done => { resolve = done; }));
+    const label = '换到备用模型继续';
+    let clientId = 'u1';
+    render(createElement(ErrorBanner, {
+      error: 'The server is overloaded', retryText: 'token', onRetry, agentKind: 'pi',
+      getRecoveryClientId: () => clientId, modelGroupSwitch: { label, onSwitch },
+    }));
+    const button = screen.getByTitle(label);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(screen.getByTitle('chat.errorBanner.retryTitle'));
+    expect(onSwitch).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
+    clientId = 'u2';
+    await act(async () => { resolve(true); });
+    expect(onRetry).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await act(async () => { resolve(false); });
+    expect(onRetry).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await act(async () => { resolve(true); });
+    expect(onRetry).toHaveBeenCalledExactlyOnceWith('token', 'u2');
+    document.documentElement.classList.remove('dark');
   });
 });

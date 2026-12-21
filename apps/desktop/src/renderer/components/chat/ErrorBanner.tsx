@@ -30,7 +30,7 @@ import {
   parseAgentErrorCode,
 } from '@cindy/maker-shared/error-redaction';
 import { chatRemoteErrorGuidanceKey } from '@/lib/autoReviewUnavailableGuidance';
-import { AlertCircle, Check, Split, Play, RotateCcw, RefreshCw, Timer, Wallet } from 'lucide-react';
+import { AlertCircle, ArrowRightLeft, Check, Split, Play, RotateCcw, RefreshCw, Timer, Wallet } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 import { Spinner } from '@/components/ui/spinner';
@@ -73,7 +73,9 @@ interface ErrorBannerProps {
   /** Structured details for a tool-loop terminal error (optional for legacy rows). */
   toolLoop?: ToolLoopErrorDetails | null;
   retryText?: string | null;
-  onRetry: (text: string) => void;
+  onRetry: (text: string, confirmedRecoveryClientId?: string) => void;
+  getRecoveryClientId?: () => string | null;
+  modelGroupSwitch?: { label: string; onSwitch: () => Promise<boolean> } | null;
   onCancel?: () => void;
   /** 仅当前可见且拥有键盘操作权的任务启用。 */
   dismissOnEscape?: boolean;
@@ -138,6 +140,8 @@ export function ErrorBanner({
   toolLoop,
   retryText,
   onRetry,
+  getRecoveryClientId,
+  modelGroupSwitch,
   onCancel,
   dismissOnEscape = false,
   onSilentStopContinue,
@@ -421,6 +425,24 @@ export function ErrorBanner({
     openAiReconnectRequired ||
     isCodexLocalOAuthAuthMissing;
   const safeRetryText = !hideRetry && retryText ? retryText : null;
+  const retryInFlight = useRef(false);
+  const [switchingRecoverySource, setSwitchingRecoverySource] = useState(false);
+  const handleRecoverySwitch = async () => {
+    if (!modelGroupSwitch || !safeRetryText || switchingRecoverySource || retryInFlight.current) return;
+    const capturedRecoveryClientId = getRecoveryClientId?.();
+    if (!capturedRecoveryClientId) return;
+    retryInFlight.current = true;
+    setSwitchingRecoverySource(true);
+    try {
+      const switched = await modelGroupSwitch.onSwitch();
+      if (switched && capturedRecoveryClientId === getRecoveryClientId?.()) {
+        onRetry(safeRetryText, capturedRecoveryClientId);
+      }
+    } finally {
+      retryInFlight.current = false;
+      setSwitchingRecoverySource(false);
+    }
+  };
   const [switchingClaudeSubscription, setSwitchingClaudeSubscription] = useState(false);
   useEffect(() => {
     setSwitchingClaudeSubscription(false);
@@ -818,11 +840,26 @@ export function ErrorBanner({
               {t('chat.errorBanner.usageLimitAutoContinueCancel')}
             </Button>
           )}
+          {modelGroupSwitch && safeRetryText && (
+            <Button
+              size="sm"
+              compact
+              type="button"
+              className="min-w-0 max-w-full shrink"
+              disabled={forkStripEncryptedRunning}
+              loading={switchingRecoverySource}
+              onClick={() => void handleRecoverySwitch()}
+              title={modelGroupSwitch.label}
+            >
+              <ArrowRightLeft size={12} className="shrink-0" />
+              <span className="min-w-0 truncate">{modelGroupSwitch.label}</span>
+            </Button>
+          )}
           {safeRetryText && (
             <Button
               size="sm"
               compact
-              disabled={forkStripEncryptedRunning}
+              disabled={forkStripEncryptedRunning || switchingRecoverySource}
               onClick={() => onRetry(safeRetryText)}
               title={t('chat.errorBanner.retryTitle')}
             >

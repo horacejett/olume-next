@@ -1,4 +1,7 @@
 import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
+import type { AgentInputProjection } from '../../shared/agentInputQueue.js';
+import type { ModelGroupSwitchOffer } from '../../shared/modelGroups.js';
+import { isSameModelGroupSwitchOffer } from './switchApplyCore.js';
 import { modelGroupRouteFor } from '../../shared/modelGroupRouteFor.js';
 import { modelGroupAutoSwitchFor, modelGroupCandidateKey } from '../../shared/modelGroups.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
@@ -23,6 +26,8 @@ interface GroupInput {
 }
 
 export interface LocalGroupRecovery extends GroupInput {
+  manual?: true;
+  manualOffer?: ModelGroupSwitchOffer;
   retrySameSource: boolean;
   hasImages: boolean;
 }
@@ -63,7 +68,7 @@ export function matchesGroupInput(input: LocalGroupRecovery, generation?: number
   if (input.retrySameSource) return true;
   // 选择候选和拿到发送锁之间，用户仍可在设置中删除来源或关闭自动切换。
   const config = readStoredModelGroupsConfig();
-  if (!modelGroupAutoSwitchFor(config, binding.selection)) return false;
+  if (!input.manual && !modelGroupAutoSwitchFor(config, binding.selection)) return false;
   if (!selected) return true;
   const group = modelGroupRouteFor(config, binding.selection, Date.now());
   return group.outcome !== 'missing' && group.route.candidates.some(candidate =>
@@ -72,10 +77,10 @@ export function matchesGroupInput(input: LocalGroupRecovery, generation?: number
 }
 
 /** 上游 switchOffer 的本机场景。来源、图像和窗口都能接续，才交给现有运行时切换事务。 */
-export async function readLocalGroupFallbackCandidate(
+export async function readLocalGroupRecoveryOffer(
   input: LocalGroupRecovery, current: SessionRuntimeProfile, visitedRoutes: readonly string[],
   read: ReadLocalGroupSession, available: SessionPorts['available'],
-): Promise<SessionRuntimeProfile | null> {
+): Promise<ModelGroupSwitchOffer | null> {
   const { sessionId, binding, owner } = input;
   const row = localRoute(await read(sessionId));
   if (!row || current.agentDeviceId || current.providerId !== row.providerId || current.model !== row.model
@@ -84,7 +89,7 @@ export async function readLocalGroupFallbackCandidate(
 
   const facts = new Map<string, ModelGroupCandidateFacts>();
   const config = await available(owner, facts);
-  if (!modelGroupAutoSwitchFor(config, binding.selection)) return null;
+  if (!input.manual && !modelGroupAutoSwitchFor(config, binding.selection)) return null;
   const now = Date.now();
   const target = modelGroupRouteFor(config, binding.selection, now);
   if (target.outcome === 'missing') return null;
@@ -95,7 +100,8 @@ export async function readLocalGroupFallbackCandidate(
     candidates: route.candidates.map(candidate => {
       const key = modelGroupCandidateKey(candidate);
       const fact = facts.get(key);
-      return key === binding.pickedKey || visited.has(key) || candidate.agentDeviceId || candidate.accountId
+      return key === binding.pickedKey || (input.manual && candidate.providerId === current.providerId)
+        || (!input.manual && visited.has(key)) || candidate.agentDeviceId || candidate.accountId
         || candidate.merged || candidate.via || candidate.agentKind === 'acp' || !fact?.available
         || (input.hasImages && fact.acceptsImage !== true)
         || !modelGroupAlignmentFitsContext(row.contextTokens, row.contextWindow ?? 0, fact.contextWindow)
@@ -106,14 +112,55 @@ export async function readLocalGroupFallbackCandidate(
     facts.get(modelGroupCandidateKey(candidate)) ?? {
       available: false, modelName: candidate.model, sourceName: candidate.providerId, windows: null,
     }), {
-    now, lastPickedKey: binding.pickedKey, current: row, contextTokens: row.contextTokens,
+    now, lastPickedKey: binding.pickedKey, current: row, contextTokens: row.contextTokens, manual: input.manual,
     context: recoveryContext(binding, current, { hasImages: input.hasImages }),
   });
   if (!picked || picked.index === null) return null;
   const candidate = eligible.candidates[picked.index];
+  const entry = picked.trace[picked.index];
   return {
-    agentKind: dbToMakerAgentKind(candidate.agentKind), providerId: candidate.providerId, model: candidate.model,
-    effort: (candidate.effort as SessionRuntimeProfile['effort']) || null, fastMode: false,
+    groupName: target.groupName, selection: binding.selection,
+    agentKind: candidate.agentKind, providerId: candidate.providerId, model: candidate.model,
+    modelName: entry.modelName, sourceName: entry.sourceName,
+    ...(candidate.effort ? { effort: candidate.effort } : {}),
+    crossEngine: candidate.agentKind !== row.agentKind,
+  };
+}
+
+export async function readLocalGroupFallbackCandidate(
+  input: LocalGroupRecovery, current: SessionRuntimeProfile, visitedRoutes: readonly string[],
+  read: ReadLocalGroupSession, available: SessionPorts['available'],
+): Promise<SessionRuntimeProfile | null> {
+  const offer = await readLocalGroupRecoveryOffer(input, current, visitedRoutes, read, available);
+  if (!offer || (input.manualOffer && !isSameModelGroupSwitchOffer(offer, input.manualOffer))) return null;
+  return {
+    agentKind: dbToMakerAgentKind(offer.agentKind), providerId: offer.providerId, model: offer.model,
+    effort: (offer.effort as SessionRuntimeProfile['effort']) || null, fastMode: false,
+  };
+}
+
+/** 手动切换只认可仍可重试的本机输入。新任务、远控和协作不能借用已失效的确认。 */
+export function localRecoveryItem(projection?: AgentInputProjection) {
+  if (!projection?.error || !projection.errorRetryText || projection.autoResumePending) return;
+  const recovery = projection.recovery;
+  if (!recovery) return;
+  const item = recovery.kind === 'active-turn' ? recovery.item : projection.pendingQueue[0];
+  if (!item || (recovery.kind === 'queue-head' && item.clientId !== recovery.clientId)
+    || item.fromMobileClient || item.fromDeviceLinkClient || item.sourcePlugin
+    || item.sharedTaskAuthor || item.origin || item.peerInbox) return;
+  return item;
+}
+
+export function manualGroupInput(
+  sessionId: string, generation: number, projection?: AgentInputProjection,
+): LocalGroupRecovery | undefined {
+  const item = localRecoveryItem(projection);
+  const binding = peekModelGroupSessionBinding(sessionId);
+  if (!item || !binding) return;
+  return {
+    sessionId, owner: activeOwnerScopeKey(), binding, generation, enabled: false,
+    manual: true, retrySameSource: false,
+    hasImages: !!item.chatMessage?.images?.length || item.files?.some(file => file.category === 'image') === true,
   };
 }
 

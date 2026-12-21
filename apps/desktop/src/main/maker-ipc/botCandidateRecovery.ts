@@ -1,3 +1,4 @@
+import type { ModelGroupSwitchOffer } from '../../shared/modelGroups.js';
 import { isNetworkishErrorMessage, isOverloadErrorMessage } from '@cindy/maker-core';
 import { matchesDeterministicUsageExhaustionText } from '@cindy/maker-shared/error-redaction';
 import type { InterruptedTurnErrorSignals } from './interruptedTurnAutoResume.js';
@@ -42,4 +43,21 @@ export function canResumeAfterRuntimeFallback(
   result: RuntimeFallbackResult<unknown>,
 ): boolean {
   return result.outcome !== 'superseded' && (!requireRouteChange || result.outcome === 'switched');
+}
+
+export interface ModelGroupRecovery {
+  retrySameSource?: boolean;
+  accountUnavailable: boolean;
+  hasImages: boolean;
+  coolingRoutes?: readonly string[];
+  manual?: true;
+  manualOffer?: ModelGroupSwitchOffer;
+  providerGroupExhausted?: true;
+  providerGroupMemberBlocked?: true;
+  turnPolicyUnsupported?: true;
+  excludeCurrentModel?: true;
+  locationUnavailable?: true;
+  botOnly?: true;
+  retryClientId?: string;
+  refusedTurnClientId?: string;
 }

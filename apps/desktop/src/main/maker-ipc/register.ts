@@ -559,11 +559,12 @@ import {
   sessions,
   schedules,
 } from '../localDb/schema.js';
-import { registerModelGroupsIpc } from '../model-groups/ipc.js';
+import { applyModelGroupSwitchOfferCore } from '../model-groups/switchApplyCore.js';
+import { registerLocalGroupSwitchOffers, registerModelGroupsIpc } from '../model-groups/ipc.js';
 import { runLocalGroupBeforeSend } from '../model-groups/localSession.js';
 import {
   bindCommittedGroupRoute, createLocalGroupInputs, matchesGroupInput,
-  readLocalGroupFallbackCandidate, type LocalGroupRecovery,
+  localRecoveryItem, manualGroupInput, readLocalGroupFallbackCandidate, readLocalGroupRecoveryOffer, type LocalGroupRecovery,
 } from '../model-groups/localRecovery.js';
 import { clearModelGroupSessionState, peekModelGroupSessionBinding, targetMatchesPickedKey } from '../model-groups/sessionBindings.js';
 import { selectBotFallbackRoute, normalizeBotModelChain, type BotModelRoute } from '../../shared/botModelChain.js';
@@ -16598,7 +16599,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       }
       if (!candidate) return { session: null, outcome: 'exhausted' };
       runtimeSession = maker.getSession(sessionId) ?? null;
-      if (runtimeSession) {
+      if (runtimeSession && !groupRecovery?.manual) {
         pendingSessionRuntimeFallbackRebuilds.set(runtimeSession, attemptToken);
       }
       const recordFailedCandidate = async (
@@ -16820,6 +16821,35 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       return { session: runtimeSession, outcome: 'failed' };
     }
   };
+
+  const readLocalSwitchOffer = async (sessionId: string) => {
+    const projection = agentInputCoordinatorHolder?.getProjection(sessionId);
+    const item = localRecoveryItem(projection);
+    if (!item || agentInputCoordinatorHolder?.isExecutionPaused(sessionId) || !isSessionIdleForRouteApply(sessionId)
+      || readProviderGroupBinding(sessionId) || agentSwitchPending.get(sessionId)) return null;
+    const profiles = await readSessionRuntimeProfiles(sessionId);
+    if (!profiles || profiles.control.pending || await hasExplicitSessionTaskModel(sessionId)) return null;
+    const input = manualGroupInput(sessionId, profiles.control.generation, projection);
+    if (!input) return null;
+    const offer = await readLocalGroupRecoveryOffer(input, profiles.effective, [], readLocalGroupSession,
+      (owner, facts) => availableLocalModelGroups(owner, undefined, facts));
+    return offer && matchesGroupInput(input, getSessionRuntimeControlSnapshot(sessionId).generation)
+      && localRecoveryItem(agentInputCoordinatorHolder?.getProjection(sessionId))?.clientId === item.clientId ? offer : null;
+  };
+  registerLocalGroupSwitchOffers(readLocalSwitchOffer, async (sessionId, expected, hint) => {
+    const projection = agentInputCoordinatorHolder?.getProjection(sessionId);
+    const item = localRecoveryItem(projection);
+    const input = manualGroupInput(sessionId, getSessionRuntimeControlSnapshot(sessionId).generation, projection);
+    if (!input || !item || hint.excludeCurrentModel || hint.providerGroupExhausted) return 'stale';
+    const isCurrent = () => !agentInputCoordinatorHolder?.isExecutionPaused(sessionId)
+      && localRecoveryItem(agentInputCoordinatorHolder?.getProjection(sessionId))?.clientId === item.clientId;
+    return applyModelGroupSwitchOfferCore({
+      readOffer: readLocalSwitchOffer,
+      applyFallback: (id, plan) => maybeApplySessionRuntimeFallback(id, 1, Date.now(), true, isCurrent,
+        { ...input, manualOffer: plan.recovery.manualOffer }),
+      logWarn: (message, details) => log.warn(message, details),
+    }, sessionId, expected, hint);
+  });
 
   const sessionControlService = createSessionControlService({
     sessionExists: async (sessionId) => (await maker.getSessionMeta(sessionId)) !== null,
@@ -21486,6 +21516,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     async (_e, sessionId: unknown, opts?: unknown) => {
       const sid = requireSessionId(sessionId);
       await assertRemoteInputControlBoundary(sid, isDeviceLinkInvoke(), opts);
+      // 手动换源需要等待切换事务，期间原来的错误可能已取消、自动恢复或被新任务取代。
+      if (opts && typeof opts === 'object' && 'confirmedRecoveryClientId' in opts) {
+        const projection = inputCoordinator.getProjection(sid);
+        const confirmed = requireClientId(opts.confirmedRecoveryClientId);
+        if (localRecoveryItem(projection)?.clientId !== confirmed) return projection;
+      }
       return inputCoordinator.retryLastError(sid);
     },
   );

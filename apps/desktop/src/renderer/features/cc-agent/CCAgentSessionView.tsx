@@ -180,7 +180,9 @@ import { resolveSessionInterruptCandidate } from './sessionInterruptBannerModel'
 import { useSessionBinding } from '@/hooks/useSessionBinding';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
 import { useProviders } from '@/hooks/useProviders';
-import { useTaskModelGroups } from '../model-groups/useTaskModelGroups';
+import { isOverloadErrorMessage } from '@/utils/overloadError';
+import { isQuotaExhaustedErrorMessage } from '@/utils/quotaError';
+import { useModelGroupSwitchOffer, useTaskModelGroups } from '../model-groups/useTaskModelGroups';
 import { useAuth } from '@/contexts/AuthContext';
 import { notifySharedTaskEnded } from '@/features/device-link/SharedTaskEndedNotice';
 import {
@@ -3325,14 +3327,28 @@ function CCAgentSessionContent({
     }
   }, []);
 
+  const taskModelGroupSessionId = sessionId && session?.id === sessionId && session.source === 'desktop' && viewVisible && !readOnly
+    && !remoteDeviceId && !session.remoteHostId && !session.agentDeviceId && !pendingAgentDeviceId
+    && !isLocalPluginEngineTask && !session.orcaRole && !session.orcaRemoteLead ? sessionId : null;
+  const taskModelRouteKey = JSON.stringify([session?.agentKind, session?.providerId, session?.model, agentSwitchIntent?.target,
+    agentSwitchIntent?.model, agentSwitchIntent?.providerId, session?.runtimePending]);
   const taskModelGroups = useTaskModelGroups({
-    sessionId: sessionId && session?.id === sessionId && session.source === 'desktop' && viewVisible && !readOnly
-      && !remoteDeviceId && !session.remoteHostId && !session.agentDeviceId && !pendingAgentDeviceId
-      && !isLocalPluginEngineTask && !session.orcaRole && !session.orcaRemoteLead ? sessionId : null,
+    sessionId: taskModelGroupSessionId,
     navigation: sessionNavigationVersionRef,
-    routeKey: JSON.stringify([session?.agentKind, session?.providerId, session?.model, agentSwitchIntent?.target,
-      agentSwitchIntent?.model, agentSwitchIntent?.providerId, session?.runtimePending]),
+    routeKey: taskModelRouteKey,
   });
+  const getCurrentRecoveryClientId = useCallback((): string | null => {
+    const rec = sessionId ? makerChatStore.getSnapshot(sessionId).inputRecovery : null;
+    return rec?.kind === 'active-turn' ? rec.item.clientId : rec?.kind === 'queue-head' ? rec.clientId : null;
+  }, [sessionId]);
+  const modelGroupSwitch = useModelGroupSwitchOffer(
+    taskModelGroupSessionId,
+    error && errorRetryText && !agentSwitchIntent && !session?.runtimePending
+      && (usageLimitWait || usageLimitRecovery?.isAccountUsageLimit || isQuotaExhaustedErrorMessage(error)
+        || isOverloadErrorMessage(error, undefined, errorReason))
+      ? getCurrentRecoveryClientId() : null,
+    taskModelRouteKey, sessionNavigationVersionRef,
+  );
 
   // F3: Model switch linkage — 切到不支持 Fast Mode 的模型时自动关闭。
   // Called AFTER server persist succeeds (ChatInput handles the server-first flow).
@@ -4586,15 +4602,18 @@ function CCAgentSessionContent({
   // 成功路径已经有更可靠的收敛点:turn 真正跑起来 → store 清掉终止错误 →
   // useSessionRunningStatus 在 running 上升沿把 orphan 的 error 角标 explicit 清掉。
   // 失败路径则天然保留红点,与仍在展示的横幅一致。
-  const handleRetry = useCallback(() => {
+  const handleRetry = useCallback((_retryText?: string, confirmedRecoveryClientId?: string) => {
     if (isHistoryRecoveryPending()) return;
+    if (confirmedRecoveryClientId && confirmedRecoveryClientId !== getCurrentRecoveryClientId()) return;
     invalidateHistoryRecoveryNavigation();
     void rebuildClaudeSubscriptionSessionBeforeRetry(errorReason)
-      .then(() => retryLastError())
+      .then(() => confirmedRecoveryClientId && sessionId
+        ? makerChatStore.retryLastError(sessionId, confirmedRecoveryClientId)
+        : retryLastError())
       .catch((error) => {
         log.warn('retryLastError failed', error);
       });
-  }, [errorReason, invalidateHistoryRecoveryNavigation, isHistoryRecoveryPending, rebuildClaudeSubscriptionSessionBeforeRetry, retryLastError]);
+  }, [errorReason, getCurrentRecoveryClientId, sessionId, invalidateHistoryRecoveryNavigation, isHistoryRecoveryPending, rebuildClaudeSubscriptionSessionBeforeRetry, retryLastError]);
 
   const handleSwitchToClaudeSubscription = useCallback(async (): Promise<void> => {
     if (!sessionId || !session || !canSwitchToClaudeSubscription) return;
@@ -5798,6 +5817,8 @@ function CCAgentSessionContent({
                 isRecoverable={errorIsRecoverable}
                 retryText={errorRetryText}
                 onRetry={handleRetry}
+                getRecoveryClientId={getCurrentRecoveryClientId}
+                modelGroupSwitch={modelGroupSwitch}
                 onSilentStopContinue={handleSilentStopContinue}
                 usageLimitWait={usageLimitWait}
                 onCancelUsageLimitWait={cancelUsageLimitWait}

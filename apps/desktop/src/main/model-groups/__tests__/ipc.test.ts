@@ -6,11 +6,13 @@ import ts from 'typescript';
 import { canResumeAfterRuntimeFallback } from '../../maker-ipc/botCandidateRecovery';
 import {
   bindCommittedGroupRoute, createLocalGroupInputs, matchesGroupInput, readLocalGroupFallbackCandidate,
+  localRecoveryItem, manualGroupInput, readLocalGroupRecoveryOffer,
 } from '../localRecovery';
 import { readModelGroupSessionBinding } from '../sessionBindings';
 import { runLocalGroupBeforeSend, type ReadLocalGroupSession } from '../localSession';
 import { MODEL_GROUPS_IPC, modelGroupCandidateKey } from '../../../shared/modelGroups';
-import { registerModelGroupsIpc } from '../ipc';
+import type { AgentInputProjection } from '../../../shared/agentInputQueue';
+import { registerLocalGroupSwitchOffers, registerModelGroupsIpc } from '../ipc';
 
 const state = vi.hoisted(() => ({
   dir: '', owner: 'a', pending: false, remote: false, trusted: true,
@@ -315,6 +317,92 @@ describe('local desktop session binding and subsequent sends', () => {
       expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(committed ? target : primary));
     },
   );
+
+  const failedTurn = () => ({
+    error: 'quota', errorRetryText: 'retry-token',
+    recovery: { kind: 'active-turn', item: { clientId: 'failed' } },
+    pendingQueue: [],
+  } as unknown as AgentInputProjection);
+
+  it('applies the confirmed group source once, even with automatic switching disabled', async () => {
+    await write({ routes: [{ ...config.routes[0], candidates: [primary, backup], autoSwitch: false }] });
+    await bind();
+    const projection = failedTurn();
+    const input = manualGroupInput(sessionId, 8, projection)!;
+    const available = ports(true).available;
+    const offer = await readLocalGroupRecoveryOffer(input, current, [], readRow, available);
+    expect(offer).toMatchObject({ ...backup, groupName: '工作', selection, crossEngine: false });
+    const h = await fallbackHarness(available);
+    const run = (manualOffer: typeof offer) => h.apply(sessionId, 1, 7, true, () => true, { ...input, manualOffer });
+    expect((await run({ ...offer!, model: 'stale' })).outcome).toBe('exhausted');
+    expect(h.applySessionRuntimeSelection).not.toHaveBeenCalled();
+    h.applySessionRuntimeSelection.mockImplementationOnce(async () => {
+      readRow.mockResolvedValue({ ...active, providerId: backup.providerId });
+      return { deferred: false, superseded: false };
+    });
+    expect((await run(offer)).outcome).toBe('switched');
+    expect((await run(offer)).outcome).toBe('superseded');
+    expect(h.applySessionRuntimeSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it('only offers the exact failed local task, never a stale queue, remote or automatic recovery', async () => {
+    const failed = failedTurn();
+    const item = localRecoveryItem(failed)!;
+    expect(item.clientId).toBe('failed');
+    expect(localRecoveryItem({ ...failed, error: null })).toBeUndefined();
+    expect(localRecoveryItem({ ...failed, autoResumePending: { attempt: 1, maxAttempts: 3, sessionTotal: 1 } })).toBeUndefined();
+    expect(localRecoveryItem({ ...failed, recovery: { kind: 'active-turn', item: { ...item, fromMobileClient: true } } })).toBeUndefined();
+    const queued = { ...failed, pendingQueue: [item], recovery: { kind: 'queue-head' as const, clientId: 'newer' } };
+    expect(localRecoveryItem(queued)).toBeUndefined();
+    queued.recovery.clientId = item.clientId;
+    expect(localRecoveryItem(queued)).toBe(item);
+  });
+
+  it('drops a late switch confirmation at the final retry IPC and leaves normal retry intact', async () => {
+    const source = ts.createSourceFile('register.ts',
+      await fs.readFile(new URL('../../maker-ipc/register.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+    const callback = ts.forEachChild(source, function visit(node): ts.Expression | undefined {
+      if (ts.isCallExpression(node) && node.expression.getText(source) === 'ipcMain.handle'
+        && node.arguments[0]?.getText(source) === 'MAKER_INVOKE.INPUT_RETRY_LAST_ERROR') return node.arguments[1];
+      return ts.forEachChild(node, visit);
+    });
+    if (!callback) throw new Error('未找到重试入口');
+    const projection = failedTurn();
+    const retryLastError = vi.fn();
+    const deps = {
+      inputCoordinator: { getProjection: () => projection, retryLastError },
+      assertRemoteInputControlBoundary: vi.fn(), isDeviceLinkInvoke: () => false, localRecoveryItem,
+      requireSessionId: String, requireClientId: String,
+    };
+    const js = ts.transpileModule(`return (${callback.getText(source)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+    const retry = new Function(...Object.keys(deps), js.outputText)(...Object.values(deps));
+    expect(await retry({}, sessionId, { confirmedRecoveryClientId: 'older' })).toBe(projection);
+    expect(retryLastError).not.toHaveBeenCalled();
+    await retry({}, sessionId, { confirmedRecoveryClientId: 'failed' });
+    expect(retryLastError).toHaveBeenCalledExactlyOnceWith(sessionId);
+    await retry({}, sessionId);
+    expect(retryLastError).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks trusted local access to both model group offer methods', async () => {
+    await bind();
+    const input = manualGroupInput(sessionId, 8, failedTurn())!;
+    const offer = await readLocalGroupRecoveryOffer(input, current, [], readRow, ports().available);
+    const read = vi.fn(async () => offer);
+    const apply = vi.fn(async () => 'switched' as const);
+    registerLocalGroupSwitchOffers(read, apply);
+    const get = () => state.handlers.get(MODEL_GROUPS_IPC.SWITCH_OFFER)!({}, { sessionId });
+    const commit = () => state.handlers.get(MODEL_GROUPS_IPC.APPLY_SWITCH_OFFER)!({}, { sessionId, offer });
+    state.remote = true;
+    await expect(get()).rejects.toThrow();
+    await expect(commit()).rejects.toThrow();
+    expect(read).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    state.remote = false;
+    await expect(get()).resolves.toEqual(offer);
+    await expect(commit()).resolves.toBe('switched');
+    expect(apply).toHaveBeenCalledExactlyOnceWith(sessionId, offer, {});
+  });
 
   it('allows continuing only after the runtime switch and DB readback, never after stop or manual changes', async () => {
     const { applySessionRuntimeSelection, apply } = await fallbackHarness();

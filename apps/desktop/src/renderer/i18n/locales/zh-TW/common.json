@@ -781,6 +781,10 @@
     }
   },
   "modelGroups": {
+    "switchOffer": {
+      "action": "換到 {{model}} 繼續",
+      "failed": "無法切換至 {{model}}，請檢查模型來源後再試一次。"
+    },
     "title": "模型群組",
     "sourceCount_other": "{{count}} 個來源",
     "strategy": {
