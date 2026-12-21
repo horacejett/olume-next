@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';
 import type { Session } from '@cindy/maker-core';
 import {
   isPairedPluginImLane, isPairedPluginImSender, isPluginImGuestRouteKey, matchesPluginImTaskAdmission,
   type PluginImTaskAdmission, type PluginImTaskBinding, type PluginImTaskLane, type PluginImTaskRoute,
 } from './pluginImTaskAdmissionCore.js';
 import type { PluginTaskMessageRelay, PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
-import { isPluginTeamPlanWithinBudget, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS } from '../../shared/pluginTasks.js';
+import { PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS, isPluginTeamPlanWithinBudget, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS } from '../../shared/pluginTasks.js';
 import type { PluginMessageAttachment } from '../../shared/pluginAttachments.js';
 import { withParsedPluginMessageAttachments, type PluginMessageImage } from '../cindy-media/pluginMessageAttachments.js';
 import {
@@ -168,6 +169,7 @@ export interface PluginTaskServiceDeps {
   inspect(
     taskId: string,
   ): Promise<{ execution: SessionExecutionIdentity | null; pending: readonly OwnedQueuedInput[] }>;
+  readLivePreview?(taskId: string, pluginProgressInputId?: string): { execution: SessionExecutionIdentity | null; text: string | null };
   cancel(
     pluginId: string,
     taskId: string,
@@ -667,7 +669,17 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       assertRunAccess(row, captured ? captured.admission : undefined);
       const run = await reconcile(row);
       if (captured) await assertLane(pluginId, run.taskId, captured.admission);
-      return publicRun(run);
+      if (run.status !== 'running' || !run.execution || !deps.readLivePreview) return run;
+      deps.assertCurrent();
+      deps.assertAuthorized(pluginId);
+      const live = captured ? deps.readLivePreview(run.taskId, run.inputMessageId) : deps.readLivePreview(run.taskId);
+      if (!live.text || !isSameSessionExecution(live.execution, run.execution)) return run;
+      let text = stripInternalWebCitations(live.text);
+      if (text.length > PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS) {
+        const end = PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS;
+        text = text.slice(0, /[\uD800-\uDBFF]/.test(text[end - 1]!) ? end - 1 : end);
+      }
+      return text ? { ...run, preview: { text } } : run;
     },
     listRuns: async (pluginId: string, taskId: string, after = '', limit = 50, route?: PluginImTaskRoute) => {
       const captured = route && await captureImAdmission(pluginId, route, taskId);

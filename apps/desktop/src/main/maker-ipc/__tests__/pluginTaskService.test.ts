@@ -632,6 +632,27 @@ describe('plugin ordinary task receipts', () => {
       outputMessageId: 'output',
     });
   });
+  it('previews only the streaming text of the run\'s own live execution', async () => {
+    const f = fixture();
+    const run = await f.send();
+    await f.service.accept(run.taskId, { clientId: run.inputMessageId }, f.execution);
+    f.deps.inspect = async () => ({ execution: f.execution, pending: [] });
+    let live: { execution: typeof f.execution | null; text: string | null } = { execution: f.execution,
+      text: 'Answer citeturn1search1so far' };
+    f.deps.readLivePreview = () => live;
+    expect(await f.service.getRun('p', run.runId)).toMatchObject({ status: 'running', preview: { text: 'Answer so far' } });
+    live = { execution: f.execution, text: 'x'.repeat(40_000) };
+    expect((await f.service.getRun('p', run.runId)).preview?.text).toHaveLength(32_768);
+    for (const other of [{ execution: { ...f.execution, generation: 2 }, text: 'next input' }, { execution: f.execution, text: null }]) {
+      live = other;
+      expect((await f.service.getRun('p', run.runId)).preview).toBeUndefined();
+    }
+    live = { execution: f.execution, text: 'stale' };
+    await f.service.settle(run.taskId, f.execution, 'completed', 'output');
+    const settled = await f.service.getRun('p', run.runId);
+    expect([settled.status, settled.preview]).toEqual(['completed', undefined]);
+    expect(JSON.parse(f.rows.get(run.runId)!.payload).preview).toBeUndefined();
+  });
   it('transfers only native recovery aliases to the new execution', async () => {
     const f = fixture();
     const run = await f.send();
@@ -1396,7 +1417,7 @@ describe('background tasks', () => {
   });
 });
 
-function companionImFixture(chatType: 'group' | 'direct', target: 'canonical' | 'channel') {
+function companionImFixture(chatType: 'group' | 'direct', target: 'canonical' | 'channel', preview?: PluginTaskServiceDeps['readLivePreview']) {
   const f = fixture();
   const binding = {
     botId: 'bot', pluginId: 'p', id: 'binding', generation: 'initial',
@@ -1419,7 +1440,7 @@ function companionImFixture(chatType: 'group' | 'direct', target: 'canonical' | 
     taskId: lane.sessionId, title: 'IM', resolvedConfig: f.route, revision: 42,
     status: 'active', permissionMode: chatType === 'direct' ? 'bypassPermissions' : 'ask',
   });
-  const service = createPluginTaskService({ ...f.deps, assertImBinding, findImLane });
+  const service = createPluginTaskService({ ...f.deps, assertImBinding, findImLane, readLivePreview: preview });
   const request = {
     taskId: lane.sessionId, lane: ref, expectedRevision: lane.revision, requestKey: 'message', text: 'Hello',
     relay: { platform: 'external', chatType, sender: { id: binding.ownerSenderId, name: 'Sender', isOwner: true } },
@@ -1583,4 +1604,17 @@ it('disables local tools at the final send boundary for guest lanes even on a re
   expect(noteSharedChannelSession).toHaveBeenCalledWith(run.taskId);
   f.setState('disabled');
   await expect(send(guest, run.inputMessageId)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+});
+
+it('requests a paired preview with the exact accepted input and stops on revocation', async () => {
+  const preview = vi.fn(() => ({ execution: f.execution, text: '本次进度' }));
+  const f = companionImFixture('direct', 'canonical', preview);
+  const run = await f.service.send('p', f.request);
+  await f.service.accept(run.taskId, { clientId: run.inputMessageId }, f.execution);
+  vi.mocked(f.deps.inspect).mockResolvedValue({ execution: f.execution, pending: [] });
+  expect((await f.service.getRun('p', run.runId, f.ref)).preview).toEqual({ text: '本次进度' });
+  expect(preview).toHaveBeenCalledWith(run.taskId, run.inputMessageId);
+  f.setState('disabled');
+  await expect(f.service.getRun('p', run.runId, f.ref)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  expect(preview).toHaveBeenCalledTimes(1);
 });

@@ -54,7 +54,7 @@ it('marks exact failed assistant items, including a live block, without rewritin
     }),
   }), expect.anything());
   expect(createMessage).toHaveBeenCalledWith(sessionId, expect.objectContaining({
-    content: 'Successful opening', agentMeta: null,
+    content: 'Successful opening', agentMeta: { agentMessageId: 'success' },
   }), expect.anything());
   expect(updateMessageContent).not.toHaveBeenCalled();
   expect(broadcastMessageAgentMetaUpdate).toHaveBeenCalledWith(sessionId, first, expect.anything());
@@ -4245,4 +4245,294 @@ it('does not publish a pending media import after its owner is superseded', asyn
   await pending;
   await drainPersistQueue();
   expect(updateMessageContent).not.toHaveBeenCalled();
+});
+
+it('makes completed plugin progress readable before the next event without flushing a later draft', async () => {
+  const { persistSessionStreamEvent } = await import('../maker-ipc/sessionEventStream.js');
+  type Args = Parameters<typeof persistSessionStreamEvent>;
+  const session = { id: SESSION, agentKind: 'codex' } as Args[1];
+  noteSessionAgentKind(SESSION, 'codex');
+  const emit = (id: string, text: string, phase: string, isFinal: boolean) =>
+    persistSessionStreamEvent({
+      orcaTeamServiceForEvents: null, log: { warn: vi.fn() },
+    }, session, { event: { type: 'text', source: 'codex', data: {
+      text, agentMessageId: id, phase, isFinal, isFullText: isFinal,
+    } }, eventAgentMeta: { replyToClientId: 'plugin-task:r' }, groupLaneInputClientId: 'plugin-task:r' });
+
+  emit('progress', '检查', 'commentary', false);
+  await drainPersistQueue();
+  expect(createMessage).not.toHaveBeenCalled();
+  emit('progress', '检查通过。', 'commentary', true);
+  emit('answer', '答案草稿', 'final_answer', false);
+  emit('progress', '检查通过。', 'commentary', true);
+  await drainPersistQueue();
+  expect(createMessage).toHaveBeenCalledTimes(1);
+  expect(createMessage).toHaveBeenCalledWith(SESSION, expect.objectContaining({
+    role: 'assistant', content: '检查通过。', agentMeta: expect.objectContaining({ pluginProgressInputId: 'plugin-task:r' }),
+  }), expect.anything());
+  expect(getSessionTextSnapshot(SESSION)?.event.data.text).toBe('答案草稿');
+});
+
+it('persists Claude multi-block plugin progress once at the tool boundary', async () => {
+  const { persistSessionStreamEvent } = await import('../maker-ipc/sessionEventStream.js');
+  type Args = Parameters<typeof persistSessionStreamEvent>;
+  const session = { id: SESSION, agentKind: 'claude-code' } as Args[1];
+  const deps = {
+    orcaTeamServiceForEvents: null,
+    log: { warn: vi.fn() },
+  };
+  const inputId = 'plugin-task:r';
+  const emit = (event: Args[2]['event'], eventAgentMeta: Args[2]['eventAgentMeta']) =>
+    persistSessionStreamEvent(deps, session, {
+      event, eventAgentMeta, groupLaneInputClientId: inputId,
+    });
+  const meta = { stopReason: 'tool_use', replyToClientId: inputId };
+  for (const text of ['First. ', 'Second.']) {
+    emit({ type: 'text', source: 'claude-code', data: { text, isFinal: false } }, null);
+  }
+  for (const text of ['First. ', 'Second.']) {
+    emit({ type: 'text', source: 'claude-code', data: { text, isFinal: true } }, meta);
+  }
+  emit({ type: 'tool_use', source: 'claude-code', data: {
+    toolUseId: 'progress-tool', toolName: 'Read', input: {},
+  } }, meta);
+  await drainPersistQueue();
+
+  const assistantRows = vi.mocked(createMessage).mock.calls
+    .map(([, row]) => row)
+    .filter((row) => row.role === 'assistant');
+  expect(assistantRows).toEqual([
+    expect.objectContaining({
+      content: 'First. Second.',
+      agentMeta: expect.objectContaining({ pluginProgressInputId: inputId }),
+    }),
+  ]);
+});
+
+it('marks Claude live-stream and burst progress at tool_use without stopReason, leaving final answers unmarked', async () => {
+  const { persistSessionStreamEvent } = await import('../maker-ipc/sessionEventStream.js');
+  type Args = Parameters<typeof persistSessionStreamEvent>;
+  const session = { id: SESSION, agentKind: 'claude-code' } as Args[1];
+  const deps = {
+    orcaTeamServiceForEvents: null,
+    log: { warn: vi.fn() },
+  };
+  const inputId = 'plugin-task:live-cc';
+  const liveMeta = { uuid: 'u-1', requestId: 'msg_1', replyToClientId: inputId };
+  const emit = (
+    event: Args[2]['event'],
+    eventAgentMeta: Args[2]['eventAgentMeta'] = liveMeta,
+    groupLaneInputClientId: string | null = inputId,
+  ) =>
+    persistSessionStreamEvent(deps, session, { event, eventAgentMeta, groupLaneInputClientId });
+
+  emit({ type: 'text', source: 'claude-code', data: { text: '先查仓库列表。', isFinal: false } });
+  emit({ type: 'text', source: 'claude-code', data: { text: '先查仓库列表。', isFinal: true } });
+  emit({ type: 'tool_use', source: 'claude-code', data: { toolUseId: 'tu-1', toolName: 'Bash', input: {} } });
+  emit({ type: 'tool_result', source: 'claude-code', data: { summary: 'ok', toolUseIds: ['tu-1'] } });
+
+  const burst = emit({ type: 'text', source: 'claude-code', data: { text: '再核对权限。', isFinal: true } });
+  emit({ type: 'tool_use', source: 'claude-code', data: { toolUseId: 'tu-2', toolName: 'Bash', input: {} } });
+  emit({ type: 'tool_result', source: 'claude-code', data: { summary: 'ok', toolUseIds: ['tu-2'] } });
+
+  emit({ type: 'text', source: 'claude-code', data: { text: '最终结论。', isFinal: false } });
+  emit({ type: 'text', source: 'claude-code', data: { text: '最终结论。', isFinal: true } });
+  flushAssistantBlock(SESSION, liveMeta);
+  resetTurnPersistState(SESSION);
+  await drainPersistQueue();
+
+  const assistantRows = vi.mocked(createMessage).mock.calls
+    .map(([, row]) => row)
+    .filter((row) => row.role === 'assistant');
+  expect(assistantRows).toEqual([
+    expect.objectContaining({
+      content: '先查仓库列表。',
+      agentMeta: expect.objectContaining({ replyToClientId: inputId, pluginProgressInputId: inputId }),
+    }),
+    expect.objectContaining({
+      content: '再核对权限。',
+      agentMeta: expect.not.objectContaining({ pluginProgressInputId: expect.anything() }),
+    }),
+    expect.objectContaining({
+      content: '最终结论。',
+      agentMeta: expect.not.objectContaining({ pluginProgressInputId: expect.anything() }),
+    }),
+  ]);
+  expect(vi.mocked(patchMessageAgentMetaWithResult)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(patchMessageAgentMetaWithResult)).toHaveBeenCalledWith(
+    SESSION,
+    burst.persistId,
+    { pluginProgressInputId: inputId },
+  );
+  expect(vi.mocked(broadcastMessageAgentMetaUpdate)).toHaveBeenCalledTimes(1);
+});
+
+it('enforces eligibility guards for deferred Claude plugin progress promotion', async () => {
+  const { persistSessionStreamEvent } = await import('../maker-ipc/sessionEventStream.js');
+  type Args = Parameters<typeof persistSessionStreamEvent>;
+  const session = { id: SESSION, agentKind: 'claude-code' } as Args[1];
+  const deps = {
+    orcaTeamServiceForEvents: null,
+    log: { warn: vi.fn() },
+  };
+  const inputId = 'plugin-task:guard-cc';
+  const emit = (
+    event: Args[2]['event'],
+    eventAgentMeta: Args[2]['eventAgentMeta'],
+    groupLaneInputClientId: string | null = inputId,
+  ) =>
+    persistSessionStreamEvent(deps, session, { event, eventAgentMeta, groupLaneInputClientId });
+
+  emit(
+    { type: 'text', source: 'claude-code', data: { text: 'subagent note', isFinal: false } },
+    { parentUuid: 'agent-1', replyToClientId: inputId },
+  );
+  emit(
+    { type: 'tool_use', source: 'claude-code', data: { toolUseId: 'sub-tu', toolName: 'Read', input: {} } },
+    { parentUuid: 'agent-1', replyToClientId: inputId },
+  );
+
+  emit(
+    { type: 'text', source: 'claude-code', runtimeRecovery: true, data: { text: '正在重连', isFinal: true } },
+    { replyToClientId: inputId },
+  );
+  emit(
+    { type: 'tool_use', source: 'claude-code', data: { toolUseId: 'main-tu-0', toolName: 'Read', input: {} } },
+    { replyToClientId: inputId },
+  );
+
+  emit(
+    { type: 'text', source: 'claude-code', data: { text: '被插话截断', isFinal: false } },
+    { replyToClientId: inputId },
+    inputId,
+  );
+  emit(
+    { type: 'tool_use', source: 'claude-code', data: { toolUseId: 'steer-tu', toolName: 'Read', input: {} } },
+    { replyToClientId: 'human-steer' },
+    'human-steer',
+  );
+
+  const mainText = emit(
+    { type: 'text', source: 'claude-code', data: { text: '主线程进展', isFinal: false } },
+    null,
+    inputId,
+  );
+  emit(
+    { type: 'tool_use', source: 'claude-code', data: { toolUseId: 'sub-tu-2', toolName: 'Read', input: {} } },
+    { parentUuid: 'agent-1', replyToClientId: inputId },
+    inputId,
+  );
+  emit(
+    { type: 'text', source: 'claude-code', data: { text: '主线程进展', isFinal: true } },
+    { parentUuid: 'agent-1', replyToClientId: inputId },
+  );
+  await drainPersistQueue();
+  expect(vi.mocked(patchMessageAgentMetaWithResult)).not.toHaveBeenCalled();
+
+  emit(
+    { type: 'tool_use', source: 'claude-code', data: { toolUseId: 'main-tu-1', toolName: 'Read', input: {} } },
+    { replyToClientId: inputId },
+    inputId,
+  );
+  resetTurnPersistState(SESSION);
+  await drainPersistQueue();
+
+  const assistantRows = vi.mocked(createMessage).mock.calls
+    .map(([, row]) => row)
+    .filter((row) => row.role === 'assistant');
+  for (const row of assistantRows) {
+    expect(row.agentMeta).not.toEqual(expect.objectContaining({ pluginProgressInputId: expect.anything() }));
+  }
+  expect(vi.mocked(patchMessageAgentMetaWithResult)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(patchMessageAgentMetaWithResult)).toHaveBeenCalledWith(
+    SESSION,
+    mainText.persistId,
+    { pluginProgressInputId: inputId },
+  );
+});
+
+it.each(['claude-code', 'acp'] as const)('keeps late %s text snapshots from retargeting plugin progress', async (agentKind) => {
+  const { persistSessionStreamEvent } = await import('../maker-ipc/sessionEventStream.js');
+  type Args = Parameters<typeof persistSessionStreamEvent>;
+  const session = { id: SESSION, agentKind } as Args[1];
+  const inputId = 'plugin-task:late-snapshot';
+  const emit = (event: Args[2]['event']) => persistSessionStreamEvent({
+    orcaTeamServiceForEvents: null,
+    log: { warn: vi.fn() },
+  }, session, {
+    event: agentKind === 'claude-code' ? { ...event, source: 'claude-code' } : event,
+    eventAgentMeta: null,
+    groupLaneInputClientId: inputId,
+  });
+  const older = emit({ type: 'text', data: { text: '旧段', isFinal: true, isFullText: true, agentMessageId: 'old' } });
+  const active = emit({ type: 'text', data: { text: '当前进展', isFinal: false, agentMessageId: 'live' } });
+  const late = emit({ type: 'text', data: { text: '旧段补全', isFinal: true, isFullText: true, agentMessageId: 'old' } });
+  expect(late.persistId).toBe(older.persistId);
+  expect(getSessionTextSnapshot(SESSION)?.persistId).toBe(active.persistId);
+
+  noteAgentMeta(SESSION, { parentUuid: 'unrelated-subagent', pluginProgressInputId: 'plugin-task:other' });
+  emit({ type: 'tool_use', data: { toolUseId: 'live-tool', toolName: 'Read', input: {} } });
+  await drainPersistQueue();
+
+  const assistantRows = vi.mocked(createMessage).mock.calls.map(([, row]) => row).filter((row) => row.role === 'assistant');
+  expect(assistantRows).toEqual([
+    expect.objectContaining({ clientId: older.persistId, agentMeta: { agentMessageId: 'old' } }),
+    expect.objectContaining({ clientId: active.persistId, agentMeta: { agentMessageId: 'live', pluginProgressInputId: inputId } }),
+  ]);
+  expect(vi.mocked(patchMessageAgentMetaWithResult)).not.toHaveBeenCalled();
+});
+
+it('promotes ACP plugin progress at tool and thinking boundaries but not on an idle-split answer', async () => {
+  const { persistSessionStreamEvent } = await import('../maker-ipc/sessionEventStream.js');
+  type Args = Parameters<typeof persistSessionStreamEvent>;
+  const session = { id: SESSION, agentKind: 'acp' } as Args[1];
+  const deps = {
+    orcaTeamServiceForEvents: null,
+    log: { warn: vi.fn() },
+  };
+  const inputId = 'plugin-task:acp-run';
+  const meta = { replyToClientId: inputId };
+  const emit = (
+    event: Args[2]['event'],
+    groupLaneInputClientId: string | null = inputId,
+  ) =>
+    persistSessionStreamEvent(deps, session, { event, eventAgentMeta: meta, groupLaneInputClientId });
+
+  emit({ type: 'text', data: { text: '第一步查代码。', isFinal: false } });
+  const seg1 = emit({ type: 'text', data: { text: '第一步查代码。', isFinal: true, isFullText: true } });
+  emit({ type: 'tool_use', data: { toolUseId: 'acp-t1', toolName: 'read_file', input: {} } });
+  emit({ type: 'tool_use', data: { toolUseId: 'acp-t1', toolName: 'read_file', input: { path: 'a.ts' }, acpInputPatch: true } });
+
+  emit({ type: 'text', data: { text: '\n\n', isFinal: false } });
+  emit({ type: 'text', data: { text: '第二步分析。', isFinal: false } });
+  const seg2 = emit({ type: 'text', data: { text: '\n\n第二步分析。', isFinal: true, isFullText: true } });
+  emit({ type: 'thinking', data: { stage: 'start', blockId: 'acp-think-1', startedAt: 1000 } });
+  emit({ type: 'thinking', data: { stage: 'delta', blockId: 'acp-think-1', text: 'reasoning' } });
+  emit({ type: 'thinking', data: { stage: 'final', blockId: 'acp-think-1', text: 'reasoning', durationMs: 500 } });
+  emit({ type: 'tool_use', data: { toolUseId: 'acp-t2', toolName: 'run_cmd', input: {} } });
+
+  emit({ type: 'text', data: { text: '最终答复的前半段。', isFinal: false } });
+  const seg3 = emit({ type: 'text', data: { text: '最终答复的前半段。', isFinal: true, isFullText: true } });
+  emit({ type: 'text', data: { text: '后半段。', isFinal: false } });
+  await drainPersistQueue();
+  expect(vi.mocked(patchMessageAgentMetaWithResult).mock.calls.map(([, id]) => id)).toEqual([
+    seg1.persistId,
+    seg2.persistId,
+  ]);
+
+  const seg4 = emit({ type: 'text', data: { text: '后半段。', isFinal: true, isFullText: true } });
+  resetTurnPersistState(SESSION);
+  await drainPersistQueue();
+
+  expect(vi.mocked(patchMessageAgentMetaWithResult).mock.calls).toEqual([
+    [SESSION, seg1.persistId, { pluginProgressInputId: inputId }],
+    [SESSION, seg2.persistId, { pluginProgressInputId: inputId }],
+  ]);
+  expect(seg4.persistId).toBeDefined();
+  expect(seg3.persistId).not.toBe(seg4.persistId);
+  const answerRows = vi.mocked(createMessage).mock.calls.map(([, row]) => row).filter(
+    (row) => row.clientId === seg3.persistId || row.clientId === seg4.persistId,
+  );
+  expect(answerRows.map((row) => row.content)).toEqual(['最终答复的前半段。', '后半段。']);
+  expect(answerRows.every((row) => !row.agentMeta?.pluginProgressInputId)).toBe(true);
 });
