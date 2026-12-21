@@ -5,6 +5,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ListToolsRequestSchema, ToolSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 import { z } from 'zod';
 import type { LiziMcpSessionContext } from '@cindy/mcps';
 
@@ -430,7 +432,13 @@ export interface ImOutboundAdapter {
   ): Promise<ImOutboundPollOutcome>;
 }
 
+interface OutboundToolAccess {
+  availability(): { peer: boolean; im: boolean };
+  subscribe(listener: () => void): () => void;
+}
+
 export interface ImOutboundMcpDeps {
+  tools?: OutboundToolAccess;
   getSessionContext(): LiziMcpSessionContext;
   authorizeCaller(context: LiziMcpSessionContext): Promise<{ assertCurrent(): void }>;
   authorizeFile(context: LiziMcpSessionContext, realFilePath: string): Promise<boolean>;
@@ -619,7 +627,7 @@ const IM_SEND_POLL_SCHEMA = z.object({
 });
 
 // 未接入外部 IM 适配器时，工具清单仅包含收件箱支持的个人文本操作。
-type PeerOnlyDeps = Pick<ImOutboundMcpDeps, 'getSessionContext' | 'authorizeCaller'> & {
+type PeerOnlyDeps = Pick<ImOutboundMcpDeps, 'getSessionContext' | 'authorizeCaller' | 'tools'> & {
   peer: PeerOutboundPort;
   adapter?: never;
   authorizeFile?: never;
@@ -627,12 +635,70 @@ type PeerOnlyDeps = Pick<ImOutboundMcpDeps, 'getSessionContext' | 'authorizeCall
 
 export const IM_OUTBOUND_SERVER = 'olume_im';
 
+const PEER_LIST_SCHEMA = IM_LIST_TARGETS_SCHEMA.extend({
+  channel: z.literal(PEER_OUTBOUND_CHANNEL).optional(),
+  transport: z.literal('personal').optional(),
+});
+const IM_ONLY_LIST_SCHEMA = IM_LIST_TARGETS_SCHEMA.extend({
+  channel: z.enum(IM_OUTBOUND_CHANNELS).optional().describe('按消息平台筛选。'),
+  query: z.string().min(1).max(128).optional().describe('按名称或会话标识搜索。'),
+});
+const PEER_SEND_SCHEMA = IM_SEND_MESSAGE_SCHEMA.pick({ target_id: true, idempotency_key: true })
+  .extend({ text: z.string().min(1).max(PEER_INBOX_TEXT_MAX) });
+const PEER_LIST_DESCRIPTION = '查找可通过 OLUME 收件箱接收消息的好友或同事。遇到同名联系人时，请先确认收件人。';
+const LIST_DESCRIPTION = '查询已连接通道和收件箱的收件人、可用操作及格式。先获取 target_id，OLUME 消息将发送至收件人的 BOT。';
+const PEER_SEND_DESCRIPTION = '向 list_targets 返回的收件人发送纯文本。仅在用户授权后发送。';
+const SEND_DESCRIPTION = '向 list_targets 返回的 target_id 发送消息。请遵循通道格式，支持表格时直接使用 Markdown 表格。外发需授权，遇到 DELIVERY_UNKNOWN 请先核对聊天记录。';
+
+// 复用 MCP SDK 的注册结果及 Zod 转换。发现请求可以在首轮授权前到达，执行仍须单独取得调用方租约。
+function liveToolCatalog(server: McpServer, access: OutboundToolAccess): McpServer['registerTool'] {
+  const definitions: Tool[] = [];
+  const describe = (name: string, description: string | undefined, schema: Parameters<typeof toJsonSchemaCompat>[0]) =>
+    ToolSchema.parse({ name, description, inputSchema: toJsonSchemaCompat(schema, { strictUnions: true, pipeStrategy: 'input' }) });
+  const peerOnly = [
+    { ...describe('list_targets', PEER_LIST_DESCRIPTION, PEER_LIST_SCHEMA), annotations: { readOnlyHint: true, destructiveHint: false } },
+    describe('send_message', PEER_SEND_DESCRIPTION, PEER_SEND_SCHEMA),
+  ];
+  const imOnly = describe('list_targets', '查询已连接通道的收件人、可用操作及格式。', IM_ONLY_LIST_SCHEMA);
+  let previous: ReturnType<OutboundToolAccess['availability']> | undefined;
+  let unsubscribe: (() => void) | undefined;
+  server.server.oninitialized = () => {
+    previous = access.availability();
+    unsubscribe?.();
+    unsubscribe = access.subscribe(() => {
+      const current = access.availability();
+      if (current.im === previous?.im && current.peer === previous.peer) return;
+      previous = current;
+      void server.server.sendToolListChanged().catch(() => {});
+    });
+  };
+  server.server.onclose = () => { unsubscribe?.(); unsubscribe = undefined; };
+  // registerTool 首次调用时 SDK 会安装默认处理器，因此在注册后再替换发现入口。
+  const register: McpServer['registerTool'] = (name, config, callback) => {
+    const tool = server.registerTool(name, config, callback);
+    if (!tool.inputSchema) throw new Error('缺少消息工具入参');
+    definitions.push({ ...describe(name, tool.description, tool.inputSchema), annotations: tool.annotations });
+    if (definitions.length === 1) server.server.setRequestHandler(ListToolsRequestSchema, () => {
+      const { peer, im } = access.availability();
+      if (!im) return { tools: peer ? peerOnly : [] };
+      if (peer) return { tools: definitions };
+      return { tools: definitions.map(def => def.name === 'list_targets' ? { ...def, ...imOnly } : def) };
+    });
+    return tool;
+  };
+  return register;
+}
+
 export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps): McpServer {
   const { adapter, authorizeFile } = deps;
   const server = new McpServer({ name: IM_OUTBOUND_SERVER, version: '2.0.0' });
 
+  const registerTool = deps.tools ? liveToolCatalog(server, deps.tools) : server.registerTool.bind(server);
+  const availability = () => deps.tools?.availability() ?? { im: !!adapter, peer: !!deps.peer };
+
   async function runAuthorized<T>(
     work: (ctx: LiziMcpSessionContext, assertCurrent: () => void) => Promise<T>,
+    requiresIm = true,
   ) {
     let assertCurrent: (() => void) | null = null;
     try {
@@ -640,6 +706,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
       const lease = await deps.authorizeCaller(ctx);
       assertCurrent = lease.assertCurrent;
       assertCurrent();
+      if (requiresIm && !availability().im) throw new ImOutboundError('CHANNEL_UNAVAILABLE', '消息通道暂不可用。');
       const data = await work(ctx, assertCurrent);
       assertCurrent();
       return jsonResult(data, (data as { ok?: boolean } | null)?.ok === false);
@@ -656,25 +723,26 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
       if (error instanceof ImOutboundError) {
         return jsonResult({ ok: false, errorCode: error.code, error: error.message }, true);
       }
-      const message = adapter && error instanceof Error ? error.message : '暂时无法处理消息，请稍后再试。';
+      const message = adapter && !deps.tools && error instanceof Error ? error.message : '暂时无法处理消息，请稍后再试。';
       return jsonResult({ ok: false, errorCode: 'IM_OUTBOUND_FAILED', error: message }, true);
     }
   }
 
-  server.registerTool(
+  registerTool(
     'list_targets',
     {
-      description: !adapter ? '查找可通过 OLUME 收件箱接收消息的好友或同事。遇到同名联系人时，请先确认收件人。'
-        : '查询已连接通道和收件箱的收件人、可用操作及格式。先获取 target_id，OLUME 消息将发送至收件人的 BOT。',
-      inputSchema: adapter ? IM_LIST_TARGETS_SCHEMA : IM_LIST_TARGETS_SCHEMA.extend({
-        channel: z.literal(PEER_OUTBOUND_CHANNEL).optional(),
-        transport: z.literal('personal').optional(),
-      }),
+      description: adapter ? LIST_DESCRIPTION : PEER_LIST_DESCRIPTION,
+      inputSchema: adapter ? IM_LIST_TARGETS_SCHEMA : PEER_LIST_SCHEMA,
       annotations: { readOnlyHint: true, destructiveHint: false },
     },
     ({ channel, transport, query, refresh }: z.infer<typeof IM_LIST_TARGETS_SCHEMA>) =>
       runAuthorized(async (_ctx, assertCurrent) => {
-        const res: ImOutboundListResult = !adapter || channel === PEER_OUTBOUND_CHANNEL
+        const { im, peer: canUsePeer } = availability();
+        const needsIm = transport === 'official' || (channel && channel !== PEER_OUTBOUND_CHANNEL);
+        if (deps.tools && ((needsIm && !im) || (channel === PEER_OUTBOUND_CHANNEL && !canUsePeer))) {
+          throw new ImOutboundError('CHANNEL_UNAVAILABLE', '消息通道暂不可用。');
+        }
+        const res: ImOutboundListResult = !adapter || !im || channel === PEER_OUTBOUND_CHANNEL
           ? { targets: [], channels: [] }
           : await adapter.listTargets(
             {
@@ -695,7 +763,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
                 : IM_CHANNEL_FORMATTING[entry.channel]
           ),
         }));
-        const peer = deps.peer && (!channel || channel === PEER_OUTBOUND_CHANNEL) && transport !== 'official'
+        const peer = deps.peer && canUsePeer && (!channel || channel === PEER_OUTBOUND_CHANNEL) && transport !== 'official'
           ? await deps.peer.list(query)
           : null;
         return {
@@ -703,17 +771,14 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
           targets: [...res.targets, ...(peer?.targets ?? [])],
           channels: [...channels, ...(peer ? [peer.channel] : [])],
         };
-      }),
+      }, false),
   );
 
-  server.registerTool(
+  registerTool(
     'send_message',
     {
-      description: !adapter ? '向 list_targets 返回的收件人发送纯文本。仅在用户授权后发送。'
-        : '向 list_targets 返回的 target_id 发送消息。请遵循通道格式，支持表格时直接使用 Markdown 表格。外发需授权，遇到 DELIVERY_UNKNOWN 请先核对聊天记录。',
-      inputSchema: adapter ? IM_SEND_MESSAGE_SCHEMA : IM_SEND_MESSAGE_SCHEMA.pick({
-        target_id: true, idempotency_key: true,
-      }).extend({ text: z.string().min(1).max(PEER_INBOX_TEXT_MAX) }),
+      description: adapter ? SEND_DESCRIPTION : PEER_SEND_DESCRIPTION,
+      inputSchema: adapter ? IM_SEND_MESSAGE_SCHEMA : PEER_SEND_SCHEMA,
     },
     ({ target_id, text, thread_id, reply_to_message_id, silent, format, idempotency_key }: z.infer<typeof IM_SEND_MESSAGE_SCHEMA>) =>
       runAuthorized(async (ctx, assertCurrent) => {
@@ -722,12 +787,12 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
           throw new ImOutboundError('INVALID_ARGS', '消息内容不能为空。');
         }
         if (isPeerTargetId(target_id)) {
-          if (!deps.peer || !ctx.sessionId) throw new ImOutboundError('CHANNEL_UNAVAILABLE', '当前任务无法使用收件箱。');
+          if (!deps.peer || !availability().peer || !ctx.sessionId) throw new ImOutboundError('CHANNEL_UNAVAILABLE', '当前任务无法使用收件箱。');
           return deps.peer.send({
             targetId: target_id, text: trimmed, sessionId: ctx.sessionId, idempotencyKey: idempotency_key?.trim(),
           }, assertCurrent);
         }
-        if (!adapter) throw new ImOutboundError('INVALID_TARGET_ID', '请使用收件箱返回的收件人标识。');
+        if (!adapter || !availability().im) throw new ImOutboundError('INVALID_TARGET_ID', '请使用收件箱返回的收件人标识。');
         const target = requireTarget(target_id);
         const effectiveThreadId = thread_id?.trim() || target.threadId;
         return adapter.sendMessage(
@@ -742,12 +807,12 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
           },
           assertCurrent,
         );
-      }),
+      }, false),
   );
 
   if (!adapter) return server;
 
-  server.registerTool(
+  registerTool(
     'send_file',
     {
       description: '向指定会话发送已授权的本地文件，大小限制见 list_targets。不支持远程主机路径。',
@@ -870,7 +935,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'edit_message',
     {
       description: '编辑 BOT 已发送的消息，需支持 capabilities.editMessage。',
@@ -896,7 +961,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'delete_message',
     {
       description: '撤回或删除 BOT 发送的消息，每次最多 20 条，需支持 capabilities.deleteMessage。',
@@ -928,7 +993,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'set_reaction',
     {
       description: '添加或移除表情回应。飞书使用大写标识（如 THUMBSUP），Telegram 和 Discord 使用 Unicode 表情，Slack 使用不带冒号的短码。',
@@ -959,7 +1024,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'pin_message',
     {
       description: '置顶或取消置顶消息，群聊中可能需要管理员权限。',
@@ -984,7 +1049,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'read_messages',
     {
       description: '读取最近的消息，需支持 capabilities.readMessages。Telegram 仅读取本地记录的群消息。',
@@ -1007,7 +1072,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'send_poll',
     {
       description: '在支持 capabilities.sendPoll 的会话中发起投票。',

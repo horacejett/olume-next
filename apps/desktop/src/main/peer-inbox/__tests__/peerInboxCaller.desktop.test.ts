@@ -1,3 +1,8 @@
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { getCodexExtraSpawnConfig, shutdownCodexEnvironment } from '../../mcp-integrations/codexEnvironment.js';
+import { getPiExtraSpawnConfig, shutdownPiEnvironment } from '../../mcp-integrations/piEnvironment.js';
+import { IM_OUTBOUND_SERVER } from '../../mcp-integrations/imOutboundMcpServer.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +13,11 @@ import { markSharedGuestTurn } from '../../maker-host/sharedGuestTurnRegistry.js
 import { beginChannelToolScope, type FeishuToolTransport } from '../../im/shared/channelToolScope.js';
 import { createDesktopPeerProvider } from '../peerInboxCaller.desktop.js';
 
+vi.mock('electron', () => ({ app: { getPath: () => process.env.TMPDIR } }));
+vi.mock('../../mcp-integrations/remoteMcpBridgeToken.js', () => ({ getRemoteMcpBridgeToken: () => null }));
+vi.mock('../../maker-host/plugins/index.js', () => ({
+  createPluginRegistry: () => ({ isEnabled: () => false, getDisabledRuntimePluginIds: () => [] }),
+}));
 const state = vi.hoisted(() => {
   const send = vi.fn();
   const targets = vi.fn();
@@ -15,6 +25,7 @@ const state = vi.hoisted(() => {
     db: { userId: 'owner', client: { queryOne: vi.fn() } },
     input: { key: 'input', boundary: 'epoch', guestInput: false },
     owner: 'owner',
+    changed: new Set<() => void>(),
     enabled: true,
     inbox: { snapshot: () => ({ available: true, handlesHere: true }), act: send, targets },
     send,
@@ -34,6 +45,10 @@ vi.mock('../../maker-ipc/register.js', () => ({
 }));
 vi.mock('../peerInbox.desktop.js', () => ({
   readDesktopPeerInbox: () => state.enabled ? state.inbox : null,
+  onDesktopPeerInboxChanged: (listener: () => void) => {
+    state.changed.add(listener);
+    return () => state.changed.delete(listener);
+  },
 }));
 
 const provider = createDesktopPeerProvider();
@@ -53,7 +68,7 @@ async function harness(source = provider) {
     const output = await client.callTool({ name, arguments: args });
     return JSON.parse((output.content as Array<{ text: string }>)[0]!.text);
   }
-  return { client, call, clearContext: () => { active = undefined; } };
+  return { client, server, call, clearContext: () => { active = undefined; } };
 }
 
 afterEach(async () => {
@@ -70,13 +85,71 @@ describe('桌面收件箱发信授权', () => {
   it('仅在已授权宿主上列出实际可用的两项工具，撤权后旧工具也不能发送', async () => {
     state.enabled = false;
     expect(provider.isEnabled()).toBe(false);
+    expect(provider.isEnabled({ agentKind: 'pi', sessionId: 'origin', workingDir: '' })).toBe(false);
     state.enabled = true;
     expect(provider.isEnabled()).toBe(true);
     const h = await harness();
     expect((await h.client.listTools()).tools.map(tool => tool.name)).toEqual(['list_targets', 'send_message']);
+    const changed = vi.fn();
+    h.client.setNotificationHandler(ToolListChangedNotificationSchema, changed);
     state.enabled = false;
+    for (const notify of state.changed) notify();
+    expect((await h.client.listTools()).tools).toEqual([]);
+    expect(changed).toHaveBeenCalledOnce();
     expect(await h.call('send_message', target)).toMatchObject({ errorCode: 'CHANNEL_UNAVAILABLE' });
     expect(state.send).not.toHaveBeenCalled();
+    state.enabled = true;
+    for (const notify of state.changed) notify();
+    for (const notify of state.changed) notify();
+    expect((await h.client.listTools()).tools).toHaveLength(2);
+    expect(changed).toHaveBeenCalledTimes(2);
+    state.owner = 'other';
+    expect((await h.client.listTools()).tools).toEqual([]);
+    await h.server.close();
+    expect(state.changed.size).toBe(0);
+  });
+
+  // v192 的共享桥长期复用。只测 provider.isEnabled() 无法发现先建桥、后授权的冻结清单。
+  it.each(['codex', 'pi'])('%s 共享 HTTP 桥先于授权启动，同一连接随授权变化重新列出工具', async kind => {
+    const logger = { trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {}, child() { return this; } };
+    state.enabled = false;
+    let url: string;
+    let token: string;
+    let dispose: (() => void) | undefined;
+    cleanups.push(async () => {
+      try { dispose?.(); } finally { await shutdownCodexEnvironment(); await shutdownPiEnvironment(); }
+    });
+    if (kind === 'codex') {
+      const { bridge } = await getCodexExtraSpawnConfig({ mcpProviders: [provider], logger });
+      url = bridge!.url(IM_OUTBOUND_SERVER);
+      token = bridge!.token;
+    } else {
+      const config = await getPiExtraSpawnConfig([provider], logger, {
+        sessionId: 'origin', sessionInstanceId: 'inst', workingDir: '/fixture', vendorOptions: {},
+      });
+      dispose = config?.disposeSessionCtx;
+      url = config!.mcpBridge!.servers.find(s => s.name === IM_OUTBOUND_SERVER)!.url;
+      token = config!.mcpBridge!.token;
+    }
+    const client = new Client({ name: 'olume-fixture', version: '1' });
+    const transport = new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: 'Bearer ' + token } },
+    });
+    cleanups.unshift(async () => { await client.close(); });
+    await client.connect(transport);
+    expect((await client.listTools()).tools).toEqual([]);
+    const connection = transport.sessionId;
+    expect(connection).toBeTruthy();
+    state.enabled = true;
+    expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['list_targets', 'send_message']);
+    state.enabled = false;
+    expect((await client.listTools()).tools).toEqual([]);
+    const stale = await client.callTool({ name: 'send_message', arguments: target });
+    expect(stale.isError).toBe(true);
+    expect(state.send).not.toHaveBeenCalled();
+    state.enabled = true;
+    expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['list_targets', 'send_message']);
+    expect(transport.sessionId).toBe(connection);
   });
 
   it('使用宿主提供的会话并传入派发时复核函数', async () => {
@@ -165,6 +238,21 @@ describe('桌面收件箱发信授权', () => {
 });
 
 describe('官方消息通道与收件箱共用桌面 MCP', () => {
+  it('适配器未连接时，收件箱拒绝旧通道筛选且不回传内部错误', async () => {
+    const h = await harness(createDesktopPeerProvider({
+      available: () => false,
+      createAdapter: () => createDesktopImOutboundAdapter(vi.fn()),
+      authorizeFile: async () => false,
+    }));
+    state.db.client.queryOne.mockRejectedValueOnce(new Error('private database path')).mockResolvedValue(row);
+    const failed = await h.call('send_message', target);
+    expect(failed).toMatchObject({ ok: false, errorCode: 'IM_OUTBOUND_FAILED' });
+    expect(failed.error).not.toContain('private database path');
+    expect(await h.call('list_targets', { channel: 'feishu' })).toMatchObject({ errorCode: 'CHANNEL_UNAVAILABLE' });
+    expect(await h.call('list_targets', { transport: 'official' })).toMatchObject({ errorCode: 'CHANNEL_UNAVAILABLE' });
+    expect(state.targets).not.toHaveBeenCalled();
+  });
+
   it('按协商能力启用，真实 MCP 查询与发送复核当前绑定、账号和来访者', async () => {
     state.enabled = false;
     state.db.client.queryOne.mockResolvedValue(row);
@@ -201,6 +289,19 @@ describe('官方消息通道与收件箱共用桌面 MCP', () => {
     supported = true;
     expect(source.isEnabled()).toBe(true);
     const h = await harness(source);
+    const imOnly = (await h.client.listTools()).tools;
+    expect(imOnly).toHaveLength(9);
+    expect(JSON.stringify(imOnly[0]?.inputSchema)).not.toContain('olume');
+    state.enabled = true;
+    expect(JSON.stringify((await h.client.listTools()).tools[0]?.inputSchema)).toContain('olume');
+    supported = false;
+    expect((await h.client.listTools()).tools.map(tool => tool.name)).toEqual(['list_targets', 'send_message']);
+    expect(await h.call('send_file', { target_id: 'official:feishu:fs-b1:group:id', path: '/fixture' }))
+      .toMatchObject({ errorCode: 'CHANNEL_UNAVAILABLE' });
+    supported = true;
+    state.enabled = false;
+    expect((await h.client.listTools()).tools).toEqual(imOnly);
+    expect(await h.call('list_targets', { channel: 'olume' })).toMatchObject({ errorCode: 'CHANNEL_UNAVAILABLE' });
     const listed = await h.call('list_targets', { channel: 'feishu', transport: 'official' });
     expect(listed.targets).toHaveLength(1);
     expect(listed.targets[0]).toMatchObject({ name: chat.name, scope_id: 'fs-b1', can_send_text: true });

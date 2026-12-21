@@ -1,3 +1,7 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { createDesktopPeerProvider } from '../peerInboxCaller.desktop.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,6 +22,9 @@ const h = vi.hoisted(() => ({
   fetch: vi.fn<(url: string, init: RequestInit, beforeDispatch: () => void) => Promise<Response>>(),
 }));
 
+vi.mock('../../maker-ipc/register.js', () => ({
+  getTaskActionSession: vi.fn(), getTaskActionInputState: vi.fn(), isActiveInputAccountScoped: () => false,
+}));
 vi.mock('../../appSessionState.js', () => ({
   getActiveAppSession: () => ({ mode: h.mode, dataOwnerId: h.owner }),
   activeOwnerScopeKey: () => h.owner + ':' + h.generation,
@@ -176,6 +183,14 @@ test('启动与换号都需要本次完整授权和数据库就绪，失效或�
     h.endpoint = 'https://chat.example';
     await rm(h.root, { recursive: true, force: true });
   });
+  const client = new Client({ name: 'desktop-inbox-fixture', version: '1' });
+  const changed = vi.fn();
+  client.setNotificationHandler(ToolListChangedNotificationSchema, changed);
+  const { instance } = createDesktopPeerProvider().toClaudeSdkConfig({ agentKind: 'claude-code', workingDir: '/fixture' });
+  const [tx, sx] = InMemoryTransport.createLinkedPair();
+  await Promise.all([client.connect(tx), instance.connect(sx)]);
+  t.onTestFinished(async () => { await client.close(); await instance.close(); });
+  expect((await client.listTools()).tools).toEqual([]);
   host.setAuthorization(first);
   host.accountReady('other');
   expect(h.fetch).not.toHaveBeenCalled();
@@ -185,6 +200,14 @@ test('启动与换号都需要本次完整授权和数据库就绪，失效或�
   expect(inbox.snapshot().available).toBe(false);
   await inbox.sync();
   expect(inbox.snapshot().available).toBe(true);
+  expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['list_targets', 'send_message']);
+  expect(changed).toHaveBeenCalledOnce();
+  host.setAuthorization({ ...first, guestApproval: false });
+  expect((await client.listTools()).tools).toEqual([]);
+  expect(changed).toHaveBeenCalledTimes(2);
+  host.setAuthorization(first);
+  await service.inbox()!.sync();
+  expect((await client.listTools()).tools).toHaveLength(2);
   h.boundary = true;
   for (const invalidate of h.invalidated) invalidate();
   h.boundary = false;
@@ -209,6 +232,7 @@ test('启动与换号都需要本次完整授权和数据库就绪，失效或�
   expect(h.fetch).toHaveBeenCalled();
   const second = service.inbox()!;
   await second.sync();
+  expect((await client.listTools()).tools).toEqual([]);
   host.setAuthorization({ ...first, cloud: false });
   expect(service.inbox()).toBe(second);
   h.signedIn = false;
