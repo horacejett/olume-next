@@ -15,15 +15,17 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** rename 遇瞬时锁短退避重试;EPERM/EEXIST 与其余错误立即上抛。 */
-function renameSyncWithRetry(from: string, to: string): void {
+/** 每次重试之前重新校验写入条件。仅按调用方要求重试 Windows 的 EPERM。 */
+export function renameSyncWithRetry(from: string, to: string, retryWindowsPermission = false, beforeRename?: () => void): void {
   for (let attempt = 0; ; attempt += 1) {
+    beforeRename?.();
     try {
       fs.renameSync(from, to);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
-      if (attempt >= 3 || !code || !TRANSIENT_RENAME_CODES.has(code)) throw error;
+      const windowsPermission = retryWindowsPermission && process.platform === 'win32' && code === 'EPERM';
+      if (attempt >= 3 || !code || (!windowsPermission && !TRANSIENT_RENAME_CODES.has(code))) throw error;
       sleepSync(20 * (attempt + 1));
     }
   }
@@ -87,7 +89,7 @@ function restoreBackupIfMainMissing(filePath: string): 'restored' | 'not-needed'
 }
 
 /**
- * 读取由 `atomicWriteFileSync` 维护的文件:主文件缺失时先从 `.bak` 恢复再读。
+ * 读取由 `atomicWriteFileSync` 维护的文件:主文件缺失时默认从 `.bak` 恢复；repair: false 仅读取备份，不落盘。
  * 文件确实不存在(`ENOENT`)返回 null,由调用方决定空值语义。
  *
  * **只有 ENOENT 才算"不存在"**,其余读取错误一律上抛:文件明明在,只是被
@@ -97,13 +99,27 @@ function restoreBackupIfMainMissing(filePath: string): 'restored' | 'not-needed'
  * `.bak` 在场但恢复不了时抛 `AtomicBackupUnrecoverableError` —— **不要**把它
  * 降级成 null:那等于把"有一份救得回来的数据"说成"没有数据",后续写入会清掉它。
  */
-export function readAtomicFileSync(filePath: string): string | null {
-  restoreBackupIfMainMissing(filePath);
+export function readAtomicFileSync(filePath: string, { repair = true }: { repair?: boolean } = {}): string | null {
   try {
     return fs.readFileSync(filePath, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
-    throw error;
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+    if (!repair) {
+      try {
+        return fs.readFileSync(`${filePath}.bak`, 'utf8');
+      } catch (backupError) {
+        if ((backupError as NodeJS.ErrnoException)?.code !== 'ENOENT') throw backupError;
+        return null;
+      }
+    }
+    if (!fs.existsSync(`${filePath}.bak`)) return null;
+    restoreBackupIfMainMissing(filePath);
+    try {
+      return fs.readFileSync(filePath, 'utf8');
+    } catch (retryError) {
+      if ((retryError as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+      throw retryError;
+    }
   }
 }
 
