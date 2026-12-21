@@ -100,6 +100,7 @@ test('登记被替换后不向替代实例发请求，原进程退出也保留�
   const cleanup = publishHostEndpoint(box.control, first.baseUrl, replacement, process.pid);
   await assert.rejects(box.attach(), /身份已更换/);
   await assert.rejects(box.stop(), /身份已更换/);
+  await assert.rejects(box.restart(randomUUID()), /身份已更换/);
   await box.disconnect();
   assert.equal(readHostEndpoint(box.control).instanceId, replacement);
   cleanup();

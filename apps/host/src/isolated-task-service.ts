@@ -10,6 +10,8 @@ import { fuzzyTitleMatch } from '../../desktop/src/main/localDb/conversationSear
 import { sessionCreateToRow, sessionPatchToRow } from '../../desktop/src/main/localDb/mapper.js';
 import { sessions } from '../../desktop/src/main/localDb/schema.js';
 import { requireObject, requireString, throwIpcError } from '../../desktop/src/main/utils/ipcValidate.js';
+import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
+import { dispatchPausedInput } from './agent/paused-input.js';
 import { operationId } from './agent/resident-tasks.js';
 import { identity } from './agent/wave4/databaseScanGrants.js';
 import { readHostCreateSessionOpts } from './create-session-request.js';
@@ -38,6 +40,13 @@ function fields(value: unknown, keys: string[]) {
   }
   return body;
 }
+
+const inputArity = new Map<string, number>([
+  [MAKER_INVOKE.INPUT_GET_PROJECTION, 1],
+  [MAKER_INVOKE.INPUT_ENQUEUE, 2],
+  [MAKER_INVOKE.INPUT_REMOVE, 2],
+  [MAKER_INVOKE.INPUT_UPDATE_TEXT, 3],
+]);
 
 const summary = {
   id: sessions.id, title: sessions.title, status: sessions.status,
@@ -75,12 +84,15 @@ export function createIsolatedTaskService(owner: TaskOwner, root: string) {
   }
 
   function dispatch(channel: string, args: unknown[], allocate: (id: string, now: number) => string) {
-    if (!Array.isArray(args) || args.length !== (channel === 'local-db:sessions:patch-meta' ? 2 : 1)) {
+    const inputCount = inputArity.get(channel);
+    const arity = inputCount ?? (channel === 'local-db:sessions:patch-meta' ? 2 : 1);
+    if (!Array.isArray(args) || args.length !== arity) {
       throwIpcError('INVALID_PARAMS', '任务参数数量无效');
     }
     const [input, patch] = args;
+    if (inputCount) return dispatchPausedInput(db, get(input), channel, args);
     switch (channel) {
-      case 'maker:create-session': {
+      case MAKER_INVOKE.CREATE_SESSION: {
         const title = titleOf(requireObject(input).title);
         const opts = readHostCreateSessionOpts(input, allocate);
         const row = sessionCreateToRow(opts.id, { ...opts, title, agentKind: 'cc' }, Date.now());

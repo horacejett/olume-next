@@ -2,7 +2,7 @@
 
 2026-12-21 在 macOS arm64 验收。**隔离专项通过，正式 Host 仍部分完成。** 同一临时资料的两个 Host 同时启动，只有一个可以写入。切换身份前先停旧写者，重启按已经落盘的身份恢复。48 轮同目录双启动均有一个就绪，另一个报告占用。两个合成身份各保留 24 条写入。默认预览入口仍只读。
 
-第二批增加[隔离驻留与子进程交接](#第二批隔离驻留与子进程交接)。该批 Host 共 83 项测试通过。第三批接入[独立后台启动与重连](#第三批独立后台启动与重连)。第四批增加 [CLI 与本机 daemon 桥接](#第四批-cli-与本机-daemon-桥接)。下文保留各批验证边界。
+第二批增加[隔离驻留与子进程交接](#第二批隔离驻留与子进程交接)。该批 Host 共 83 项测试通过。第三批接入[独立后台启动与重连](#第三批独立后台启动与重连)。第四批增加 [CLI 与本机 daemon 桥接](#第四批-cli-与本机-daemon-桥接)。第五批接入[隔离对话的纯文本队列](#第五批隔离对话的纯文本队列)。下文保留各批验证边界。
 
 ## 第一批基线与范围
 
@@ -169,3 +169,40 @@ JSON
 - `cd apps/host && node --import tsx --test src/daemon.test.ts src/cli.test.ts` 两套分开跑分别 6/6 和 3/3。覆盖缺服务、过期实例、错误协议、来源和授权、替换旧连接、超时和迟到响应、事务失败后继续、重新发现、预览取消、SIGTERM 和 EOF 清理。
 - `pnpm --filter @olume/host-storage-probe typecheck` 通过，`pnpm --filter @olume/host-storage-probe test` 104/104，零跳过。上面 CLI 另跑十条命令，重启前后 PID 改变，保留标题并领取两条合成消息的统计。首次导入桌面目录工具触发 Electron 安装器，已中止并移除该依赖，子进程禁用下载。纯 Node 入口复验通过。
 - 按 code-simplifier 复核复用边界、同步事务、超时释放和停服清理。`git diff --cached --check` 通过。全仓 `GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene` 在此基线仅报告 pluginTaskService.test.ts 一项 sourceReads。其 blob 与 fe30fc7a5c 同为 `109f6033b2fa4309a72a7ea5f01c547c55952a71`，专项未改。未实测 Windows、Linux、安装升级、桌面接管和真实服务。
+
+## 第五批隔离对话的纯文本队列
+
+2026-12-21，macOS arm64。基于第四批 `bb9cbfe06638058eaf3d94fb45eb7b10efc01687` 单独提交。本批锁定 [makecindy/cindy v0.1.192](https://github.com/makecindy/cindy/tree/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036) 的 `1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036`，Apache-2.0，Copyright 2026 XD Inc.。沿用根 LICENSE、NOTICE 和当前工作区依赖，无新增迁移、IPC 通道或服务。
+
+**同一次 CLI 运行中，独立 Host 重启后仍可查看、编辑、移除已提交的输入。** 队列始终暂停。相同会话中重试待处理的 clientId 保留第一条内容，跨会话互不影响。移除后该编号可再次使用。CLI 退出清空临时资料，不保留跨 CLI 的历史。
+
+```sh
+pnpm --silent --filter @olume/host-storage-probe run cli tasks <<'JSON'
+{"op":"create","title":"整理合成验收记录"}
+{"op":"enqueue","clientId":"queued-1","text":"核对合成记录"}
+{"op":"restart"}
+{"op":"enqueue","clientId":"queued-1","text":"重试不应覆盖原文"}
+{"op":"edit","clientId":"queued-1","text":"核对修订后的合成记录"}
+{"op":"queue"}
+{"op":"remove","clientId":"queued-1"}
+JSON
+```
+
+### 上游映射和差异
+
+| 行为 | 上游来源和测试 | OLUME 实现和验收 | 状态 |
+| --- | --- | --- | --- |
+| 排队、读取、编辑、移除、重试 | apps/host/src/agent/input-queue.mjs 的 composeInput、enqueue、updateText、remove 及 input-queue.test.mjs 的暂停编辑、重启去重用例。桌面 agent-input-coordinator.ts、sessionControlCore.ts、shared/agentInputQueue.ts | [CLI](../../../apps/host/src/cli.ts) 通过本机 daemon 转发四个 maker:input 通道。[任务服务](../../../apps/host/src/isolated-task-service.ts) 限定当前会话和事务。[暂停队列](../../../apps/host/src/agent/paused-input.ts) 保留接受时间、输入顺序和暂停标记，复用桌面编辑与保存前清理逻辑。[CLI 用例](../../../apps/host/src/cli.test.ts) 覆盖归档、复原、重试与会话隔离 | adapted-port |
+| 暂停快照、撤权回滚、容量上限 | 桌面 localDb/agentInputQueueSnapshots.ts 及 __tests__/agentInputQueueSnapshotsPersistence.test.ts。上游快照源文件 blob 为 `ae40d55af73852c9ae7ad4efd6cc459f43cc8846` | 复用现有 agent_input_queue_snapshots 表。沿用上游 JSON 数组、独立的 queue-user-paused v1 标记、空队列删行和 16 × 1024 × 1024 的字符串长度判断。[事务测试](../../../apps/host/src/agent-input.test.ts) 用 SQLite 触发器在写入或删除后撤权，提交前回滚。超限保留原值，可缩短重试 | adapted-port |
+| 隐藏输入和系统消息 | maker-shared 的 queue.ts、interaction.ts、syntheticTrigger.ts 和桌面 agentInputQueue.test.ts | 复用 isSyntheticTriggerText，移植上游隐藏编号判据。普通输入使用非空 clientId，省略时生成 UUID。禁止系统前缀、伪造来源和目录。重复编号、未知标记、非普通对话或损坏快照均拒绝覆盖 | adapted-port |
+| 已退出 Host 的任务接手 | Host background.mjs、启动恢复、agent/input-queue.test.mjs 的重开队列 | [独立启动器](../../../apps/host/src/test-support/detached.ts) 串行核验旧实例，关闭原控制管道后等待释放，再复用已有接手入口。避免向已退出的进程请求停止。cli.test.ts 覆盖正常重启及 SIGKILL 后显式 restart，detached.test.ts 覆盖替代端点拒绝接手 | adapted-port |
+| 仅接受暂停的普通文本 | 上游完整调度器还连接 Agent、插件、附件、跨设备引用、SSH、自动恢复和消息回执 | 此入口没有这些授权或执行环境。仅返回输入编号、原文和暂停状态，链接保留为文本。已归档任务可查不可改，缺失的编辑和移除目标返回错误。保存失败不自动重发。回退本批即可恢复第四批入口 | intentional-divergence |
+| 启动自动派发和完整投递 | 上游 listResumableQueuedSessionIds 查询 sessions.archived_at，完整运行时另有消息去重和取消回执 | 当前库仅用 sessions.status 表达归档，直接运行该上游查询会报缺列。未改表或开启自动派发，需整合者协调归档字段和调度器后复验 | blocked |
+
+### 实测与复验
+
+- 上游隔离复现使用原版快照模块和测试中的 SQLite 夹具。以 `vitest run --configLoader runner --no-cache --maxWorkers=1` 执行写者撤权、暂停标记和超限三例，3/3 通过。以当前工作区同源 schema、文本清理函数和模拟 DbClient 提供依赖，未接入的编辑确认与任务授权接口不参与用例。
+- 额外双向实验 1/1。将 OLUME 生成的快照交给原版 loadAgentInputQueueSnapshotState，读回一条输入和暂停态，计数为一。原版 saveAgentInputQueueSnapshot 写入 `queued('普通输入','client-2')` 并指定暂停，Host 正确查询、编辑，原版再读回修订内容，移除后为空。自动发现另在原版含 archived_at 的内存夹具重放同一份数据，有暂停标记时不选中，去掉暂停标记后选中。当前库缺列的失败单独保留，不能据此宣称自动恢复已兼容。
+- 上述七行命令逐条核验通过，重启后 PID 更换，待处理内容正确，最终清空。先复现再修复了非 UUID 输入被拒、异常快照被部分覆盖和进程强停后 restart 报 fetch failed 三类问题。默认预览、生产宿主、账户与权限设置均未改动。
+- `pnpm --filter @olume/host-storage-probe typecheck` 通过。`pnpm --filter @olume/host-storage-probe test` 109/109，零跳过。`node scripts/test-workspaces.mjs --tier db --workspace apps/host` 通过，11.6 秒。分别在 apps/host 执行 `node --import tsx --test src/<文件>.test.ts`，agent-input 4/4 用时 1.10 秒，detached 5/5 用时 5.70 秒，cli 4/4 用时 9.62 秒。后两者运行真实独立进程、SQLite 迁移和重启，固定归入手动 db 层，无延时轮询。
+- 按 code-simplifier 复核入口、事务、队列与重启职责。仓库 scanTestSource 对以上三份测试的 resetModules、realWaits、sourceReads 均为零。第四批报告的全仓插件测试问题在本专项旧基线仍有一处，核验主线 `c37e4fd21e` 对应文件已为零，未改共享文件。未实测 Windows、Linux、真实桌面、安装版、模型执行、系统服务或跨设备通信。

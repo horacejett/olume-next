@@ -113,3 +113,44 @@ test('CLI 拒绝自定义根目录，进程收到 SIGTERM 后回收临时资料'
   child.kill('SIGTERM');
   await finish(0);
 });
+
+// 改自 Cindy v0.1.192 agent/input-queue.test.mjs 的暂停编辑与重启去重用例。
+test('CLI 的纯文本排队在重启后仍暂停，重复提交、编辑和移除只影响目标对话', isolated, async t => {
+  const { send, finish } = launch(t);
+  const id = randomUUID();
+  const clientId = randomUUID();
+  const second = 'queued-1';
+  const text = '校对验收记录';
+  const next = { clientId: second, text: '汇总进度' };
+  const edited = { clientId, text: '核对修订后的记录' };
+  const snapshot = (...pendingQueue: { clientId: string; text: string }[]) =>
+    ({ sessionId: id, queuePaused: true, turnInProgress: false, pendingQueue });
+  await send({ op: 'create', id, title: '测试任务' });
+  const first = await send({ op: 'enqueue', text, clientId });
+  assert.deepEqual(first.result, snapshot({ text, clientId }));
+  await send({ op: 'enqueue', ...next });
+  const restart = await send({ op: 'restart' });
+  assert.notEqual(restart.hostPid, first.hostPid);
+  const duplicate = await send({ op: 'enqueue', clientId, text: '不替换原消息' });
+  assert.deepEqual(duplicate.result, snapshot({ text, clientId }, next));
+  assert.deepEqual((await send({ op: 'edit', ...edited })).result, snapshot(edited, next));
+  await send({ op: 'archive' });
+  await send({ op: 'enqueue', text }, false);
+  await send({ op: 'remove', clientId }, false);
+  await send({ op: 'restore' });
+  await send({ op: 'enqueue', text, files: ['file'] }, false);
+  await send({ op: 'enqueue', text: '  ' }, false);
+  await send({ op: 'edit', clientId: randomUUID(), text }, false);
+  await send({ op: 'create', title: '另一个对话' });
+  const other = await send({ op: 'enqueue', clientId, text: '独立队列' });
+  // 第二次只终止本次 CLI 已核对 PID 的独立 Host，等待断开回执后再要求接手。
+  process.kill(other.hostPid, 'SIGKILL');
+  await send({ op: 'queue' }, false);
+  const recovered = await send({ op: 'restart' });
+  assert.notEqual(recovered.hostPid, other.hostPid);
+  assert.deepEqual((await send({ op: 'queue', id })).result, snapshot(edited, next));
+  assert.deepEqual((await send({ op: 'remove', id, clientId })).result, snapshot(next));
+  assert.deepEqual((await send({ op: 'remove', id, clientId: second })).result, snapshot());
+  assert.deepEqual((await send({ op: 'queue' })).result, other.result);
+  await finish(1);
+});

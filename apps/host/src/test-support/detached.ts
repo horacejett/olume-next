@@ -87,8 +87,15 @@ export function createDetachedSandbox() {
   }
   // 启动器短命，但排队的每个调用都要重新验证运行中的实例。
   let pending = Promise.resolve();
-  function attach(daemonInstance?: string) {
-    const result = pending.then(() => launch(daemonInstance));
+  function queueLaunch(daemonInstance?: string, restart = false) {
+    const result = pending.then(async () => {
+      if (restart) {
+        // 只关闭自己持有的管道，保留原实例信息，供 launch 核对意外退出时的残留端点。
+        if (record()) pinned();
+        await releaseGuardian();
+      }
+      return launch(daemonInstance);
+    });
     pending = result.then(() => {}, () => {});
     return result;
   }
@@ -100,10 +107,13 @@ export function createDetachedSandbox() {
     if (!current) throw new Error('没有活动的 Host');
     await current.closed;
   }
-  async function disconnect() {
+  async function releaseGuardian() {
     if (!current) return;
     if (!current.pipe.destroyed) current.pipe.end();
     await current.closed;
+  }
+  async function disconnect() {
+    await releaseGuardian();
     current = undefined;
   }
   async function stop() {
@@ -114,7 +124,9 @@ export function createDetachedSandbox() {
     current = undefined;
   }
   return {
-    control, attach, request, stop, disconnect, waitForExit,
+    control, request, stop, disconnect, waitForExit,
+    attach: (daemonInstance?: string) => queueLaunch(daemonInstance),
+    restart: (daemonInstance: string) => queueLaunch(daemonInstance, true),
     async dispose() {
       disposed = true;
       await pending;

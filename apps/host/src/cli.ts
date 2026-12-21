@@ -3,12 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { RemoteDaemonServer } from '../../remote-daemon/src/edge/daemonServer.js';
+import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
 import { createDetachedSandbox } from './test-support/detached.js';
 
 const usage = `OLUME 隔离任务
 用法  pnpm --silent --filter @olume/host-storage-probe run cli tasks
 每行输入一条 JSON 命令。仅使用临时合成资料，退出后清空。不会调用模型。
   {"op":"create","title":"整理测试记录"}
+  {"op":"enqueue","text":"核对合成记录"}
+  {"op":"queue"}
+  {"op":"edit","clientId":"输入编号","text":"核对修订记录"}
+  {"op":"remove","clientId":"输入编号"}
   {"op":"list"}
   {"op":"search","query":"记录"}
   {"op":"rename","id":"任务 UUID","title":"新标题"}
@@ -17,6 +22,8 @@ const usage = `OLUME 隔离任务
   {"op":"restart"}
   {"op":"collect"}
 还支持 get、archive、restore、jobs、cancel。id 缺省时使用本次最近创建的任务或预览编号。
+restart 会让新 Host 接手本次已保存的输入和后台预览。
+队列始终暂停。enqueue 自动生成 clientId，也可以指定编号。重复提交同一条待处理输入会保留原文。
 list、search 可指定 status 为 active 或 archived，支持 limit。Ctrl+D 退出。`;
 
 async function tasks() {
@@ -31,12 +38,11 @@ async function tasks() {
   lines.once('SIGINT', stop);
   try {
     const { instanceId } = await daemon.start();
-    async function attach() {
-      const host = await box.attach(instanceId);
+    function verifiedPid(host: { pid: number }) {
       if (daemon.upstreamPid !== host.pid || host.pid === process.pid) throw new Error('独立 Host 身份不匹配');
       return host.pid;
     }
-    let hostPid = await attach();
+    let hostPid = verifiedPid(await box.attach(instanceId));
     let sessionId: string | undefined;
     let previewId: string | undefined;
     function invoke(channel: string, ...args: unknown[]) {
@@ -56,7 +62,7 @@ async function tasks() {
       switch (op) {
         case 'create': {
           only('id', 'title');
-          const result = await invoke('maker:create-session', {
+          const result = await invoke(MAKER_INVOKE.CREATE_SESSION, {
             ...body, workspaceKind: 'dialogue', agentKind: 'claude-code', model: 'claude-sonnet-4-6',
           });
           if (!result || typeof result !== 'object' || !('sessionId' in result) || typeof result.sessionId !== 'string') {
@@ -65,6 +71,20 @@ async function tasks() {
           sessionId = result.sessionId;
           return result;
         }
+        case 'enqueue': {
+          only('id', 'text', 'clientId');
+          const clientId = body.clientId === undefined ? randomUUID() : body.clientId;
+          return invoke(MAKER_INVOKE.INPUT_ENQUEUE, idOr(sessionId), { clientId, text: body.text });
+        }
+        case 'queue':
+          only('id');
+          return invoke(MAKER_INVOKE.INPUT_GET_PROJECTION, idOr(sessionId));
+        case 'edit':
+          only('id', 'clientId', 'text');
+          return invoke(MAKER_INVOKE.INPUT_UPDATE_TEXT, idOr(sessionId), body.clientId, body.text);
+        case 'remove':
+          only('id', 'clientId');
+          return invoke(MAKER_INVOKE.INPUT_REMOVE, idOr(sessionId), body.clientId);
         case 'list':
           return invoke('local-db:sessions:list', body);
         case 'search':
@@ -99,8 +119,7 @@ async function tasks() {
           return box.request(op, idOr(previewId));
         case 'restart':
           only();
-          await box.stop();
-          hostPid = await attach();
+          hostPid = verifiedPid(await box.restart(instanceId));
           return { type: 'restarted' };
         default:
           throw new Error('未知命令，请查看 --help');
