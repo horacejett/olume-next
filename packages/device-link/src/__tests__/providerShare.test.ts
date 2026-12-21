@@ -104,6 +104,7 @@ describe('provider share api', () => {
       deviceName: "Magi's Mac Mini", owner: { displayName: 'Magi', avatarUrl: 'https://cdn.example/a.png', region: 'global', email: 'x@y.z' },
       status: 'active', hostOnline: true, hostCapable: true,
     }] }).listReceived();
+    expect(shares[0].providerLabel).toBe('OLUME AI');
     expect(shares[0].owner).toEqual({ displayName: 'Magi', avatarUrl: 'https://cdn.example/a.png', region: 'global' });
   });
 
@@ -156,11 +157,16 @@ describe('provider share received catalogs', () => {
 
 describe('provider share identity scrubbing', () => {
   // provider-sharing.md §6: org/membership suffixes must not cross accounts.
-  // Existing cases covered subscription identities, not Cindy AI membership names.
+  it('normalizes legacy defaults without rewriting a custom provider name', async () => {
+    const { scrubProviderShareLabel } = await import('../providerShareCatalog.js');
+    expect(scrubProviderShareLabel('CINDY AI · Example Studio (2)')).toBe('OLUME AI (2)');
+    expect(scrubProviderShareLabel('Example AI (2)')).toBe('Example AI (2)');
+  });
+
   it.each(['Cindy AI · 个人', 'Cindy AI · 心动', 'Cindy AI · Example Studio', 'OLUME AI · 个人', 'OLUME AI · Example Studio'])('removes membership identity from shared labels and catalogs: %s', async (name) => {
     const { scrubProviderShareLabel, scrubSharedProviderCatalog, parseProviderShareReceivedCatalogs } = await import('../providerShareCatalog.js');
     const provider = { id: 'xd', name };
-    const label = name.split(' · ')[0];
+    const label = 'OLUME AI';
     expect(scrubProviderShareLabel(name)).toBe(label);
     expect(scrubSharedProviderCatalog({ providers: [provider] })).toEqual({ providers: [{ id: 'xd', name: label }] });
     const [entry] = parseProviderShareReceivedCatalogs({ shares: [{
