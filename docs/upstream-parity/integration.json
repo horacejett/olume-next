@@ -17,7 +17,7 @@
         ],
         [
           "packages/device-link/src/client.ts",
-          "this.resendLostLinkOpen(env.id, payload.dst);"
+          "if (env.id && !env.src && payload.dst && !env.sharedTask && !env.providerShare) this.resendLostLinkOpen(env.id, payload.dst);"
         ]
       ]
     },
@@ -263,7 +263,7 @@
         ],
         [
           "apps/desktop/src/main/maker-ipc/contextOverflowRollover.ts",
-          "...(claudeInvalidImage ? { expectedSdkSessionId: sessionRow.sdkSessionId } : {}),"
+          "...(sharedMemoryScrub || claudeInvalidImage ? { expectedSdkSessionId: sessionRow.sdkSessionId } : {}),"
         ]
       ]
     },
@@ -516,6 +516,284 @@
           "export async function classifyBackgroundExit("
         ]
       ]
+    },
+    {
+      "name": "访客静默续跑带回原回合上下文",
+      "id": "a83913f53aa9512f2b96254882cf5dcfc1c5b723",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "const peerTurn = peerInboxSilentStopContinuation(session, generation);"
+        ]
+      ]
+    },
+    {
+      "name": "共享任务清理个人记忆索引",
+      "id": "620d917333e9e55060af48738f943a4e4e97d919",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/contextOverflowRollover.ts",
+          "const sharedMemoryScrub = deps.needsSharedAccountIndexRebuild?.(sessionId, sessionRow);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/contextOverflowRollover.ts",
+          "if (sharedMemoryScrub) throw new SharedMemoryScrubBlockedError();"
+        ]
+      ]
+    },
+    {
+      "name": "群消息点名与全员提示",
+      "id": "127f1497eddce2a95cefeaebc1eda17734ec1759",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/chat/MarkdownRenderer.tsx",
+          "? [...REHYPE_PLUGINS, [rehypeBotGroupMentions, groupMentionSegments]]"
+        ]
+      ]
+    },
+    {
+      "name": "设备请求和推送使用路由传输",
+      "id": "20739348f6e4e9df77e31705d757c1cfaa701fe7",
+      "entries": [
+        [
+          "packages/device-link/src/client.ts",
+          "this.sendBestEffortRoutedEnvelope(env, undefined, sendGuard);"
+        ]
+      ]
+    },
+    {
+      "name": "共享附件校验任务和对象范围",
+      "id": "159de3d6dbb24543d59caf5a1cf94241383279db",
+      "entries": [
+        [
+          "packages/device-link/src/sharedTask.ts",
+          "parts[2] === 'shared-task' && parts[3] === sharedTaskId &&"
+        ],
+        [
+          "packages/device-link/src/sharedTask.ts",
+          "(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(parts[5]) || /^an3-"
+        ]
+      ]
+    },
+    {
+      "name": "桌面推送压缩",
+      "id": "60d3ef7c643d81857551281f3cb0dd660d37718c",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "transferCodec: desktopTransferCodec,"
+        ]
+      ]
+    },
+    {
+      "name": "共享路由材料持久化库",
+      "id": "c8a28cb6a07221bd87167821eb0df00048ce6c89",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/agentNetSharingVaultCore.ts",
+          "sharingVaultFiles.publish(root, file, cipher, check);"
+        ]
+      ]
+    },
+    {
+      "name": "识别已替换的设备证书",
+      "id": "e35744076a7adf3ea69e1bbfd277bdf735caa156",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/agentNetOfficial.ts",
+          "return stored && getRetiredDeviceIds().includes(stored.certificate.deviceId) ? undefined : stored;"
+        ]
+      ]
+    },
+    {
+      "name": "远程桌面接收质量",
+      "id": "c1b1e35452175deb8d040596b48e144888fef5c4",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/remote-desktop/viewerController.ts",
+          "videoQuality: this.mediaChanging ? null : readVideoReceiveQuality(message),"
+        ]
+      ]
+    },
+    {
+      "name": "Windows 输入服务故障恢复",
+      "id": "080c87327c980b6b56df38f22bb54e02014a9011",
+      "entries": [
+        [
+          "apps/desktop/src/main/remote-desktop/inputHost.ts",
+          "if (performance.now() >= retryDeadline) break;"
+        ]
+      ]
+    },
+    {
+      "name": "设备 RTC 执行端桥接",
+      "id": "771b7e5bdc105e4c0caa770e4007272a8f83f5a3",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/directLink.ts",
+          "const agentNetRtcBridge = createAgentNetRtcBridge();"
+        ]
+      ]
+    },
+    {
+      "name": "远程任务读取实际派发设备额度",
+      "id": "b7fd69e9dcda1d03665cafd1f047beb1765061bb",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "return resolveSessionUsageReset({ agentKind, providerId, modelId,"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/sessionUsageReset.ts",
+          "const views = await deps.readRemoteProviders(route.agentDeviceId);"
+        ]
+      ]
+    },
+    {
+      "name": "定时任务恢复前复查派发归属",
+      "id": "06269d088435759c3904c0624fa2608a6893e082",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "assertQuotaContinuation: createScheduledQuotaDispatchGuard({"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/makerSendTransaction.ts",
+          "await assertQuotaContinuation?.(sessionId, finalFenceSendOpts);"
+        ]
+      ]
+    },
+    {
+      "name": "订阅窗口与模型额度判断",
+      "id": "5de7d8873c256cbc78739f8fdbedea417ebc30ea",
+      "entries": [
+        [
+          "apps/desktop/src/main/usage/accountUsageLimit.ts",
+          "export function xaiAccountUsageLimit("
+        ]
+      ]
+    },
+    {
+      "name": "视频模型和接口别名输出上限",
+      "id": "5b487f8785af852da730b5c06153edc3b2b76695",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/pi-host.ts",
+          "discoveredVideoModelMaxOutput(m.id) ??"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/pi-host.ts",
+          "? discoveredVideoModelMaxOutput(m.selectedInterface.wireModelId)"
+        ]
+      ]
+    },
+    {
+      "name": "订阅刷新保留新的额度事件",
+      "id": "b1121c3329deac3232abffa7e54c4a4eaf207b07",
+      "entries": [
+        [
+          "apps/desktop/src/main/usageBroadcaster.ts",
+          "? mergeClaudeSubscriptionUsageDuringRead(read.before, incoming, latest)"
+        ]
+      ]
+    },
+    {
+      "name": "飞书连接按需加载 SDK",
+      "id": "267c0614e5cde426f193116c528732c8eb86413c",
+      "entries": [
+        [
+          "packages/lizi-im/src/feishu/wsClient.ts",
+          "sdk = await loadFeishuSdk();"
+        ]
+      ]
+    },
+    {
+      "name": "Pi 启动和未完成回合诊断",
+      "id": "057e76546d066f2022b77d8bb03eb3e1dc3263ff",
+      "entries": [
+        [
+          "packages/maker-core/src/agents/pi/index.ts",
+          "localExtensionDiagnostics: !remote,"
+        ],
+        [
+          "packages/maker-core/src/agents/pi/index.ts",
+          "JITI_FS_CACHE: '0',"
+        ],
+        [
+          "packages/maker-core/src/agents/pi/index.ts",
+          "PI_PROTECTED_RUNTIME_PROMPT,"
+        ],
+        [
+          "packages/maker-core/src/agents/pi/rpc-client.ts",
+          "const turnDiagnostic = this.describeUnsettledExit();"
+        ]
+      ]
+    },
+    {
+      "name": "网络运行资源按应用目录定位",
+      "id": "7aefe8bc00c470f21cda5f6f89a8c7142967d968",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/agentNetRuntime.ts",
+          "const binding = [path.join(process.resourcesPath ?? '', 'agent-net', AGENT_NET_NATIVE_BINDING),"
+        ],
+        [
+          "apps/desktop/src/main/device-link/agentNetRuntime.ts",
+          "const workerFile = [path.join(process.resourcesPath ?? '', 'agent-net', 'node-worker.mjs'),"
+        ]
+      ]
+    },
+    {
+      "name": "设备共享凭证读写带切换保护",
+      "id": "cf798f6b4a09fcdeb8c5540e2412e973d63cc1aa",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/agentNetSharing.ts",
+          "return readSharingVault(target.root, target.file, version, desktopVaultCodec);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/agentNetSharing.ts",
+          "publishSharingVault(target.root, target.file, saved, desktopVaultCodec, state.guard);"
+        ]
+      ]
+    },
+    {
+      "name": "桌面启动注册目录固定模块",
+      "id": "1714ff963cf7aee309f631e8c49aefa10c1d8fe8",
+      "entries": [
+        [
+          "apps/desktop/src/main/index.ts",
+          "configureWindowsDirectoryPin(path.join(app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources'), 'tools/windows-directory-pin/directory_pin.node'));"
+        ]
+      ]
+    },
+    {
+      "name": "打包核对网络运行资源",
+      "id": "288bd4b3cb61bc3b66f1d3a764300785be9874cb",
+      "entries": [
+        [
+          "apps/desktop/forge.config.ts",
+          "stageAgentNetNative(__dirname, platform, arch);"
+        ],
+        [
+          "apps/desktop/forge.config.ts",
+          "verifyPackagedAgentNet(path.join(__dirname, 'resources'), packagedResourcesPath(buildPath, opts.platform));"
+        ]
+      ]
+    },
+    {
+      "name": "Pi 图像组件和运行版本",
+      "id": "a56be0f4b926989e726d6837b3d379d960c31cd1",
+      "entries": [
+        [
+          "tools/pi/latest.json",
+          "\"version\": \"1.10.0\","
+        ],
+        [
+          "apps/desktop/src/main/agent-binaries/bundled-runtime.ts",
+          "companions: ['photon_rs_bg.wasm', 'theme/dark.json',"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -586,7 +864,7 @@
         "packages/cindy-tools"
       ],
       "state": "open",
-      "note": "桌面收件箱已接宿主并验回环。个人 Discord 频道授权和群入站已接。正式云回执、访客工具授权、独立 BOT 和真实 IM 仍需联验。"
+      "note": "桌面已接访客回合、共享记忆隔离和终止后恢复。两设备通过临时 SQLite 回环，飞书 SDK 已验退出。正式云回执、独立 BOT 和外部 IM 验收未完成。"
     },
     {
       "scope": [
@@ -604,7 +882,7 @@
         "packages/voice-input-core"
       ],
       "state": "open",
-      "note": "移动 H5 独立发布。真机语音、跨端会话和切网恢复须单独验收。"
+      "note": "H5 0.1.40 已接桌面问答和草稿，移动主线单独发布。真实中继切网、真机语音、跨端会话待验。"
     },
     {
       "scope": [
@@ -616,7 +894,7 @@
         "packages/agent-net-relay"
       ],
       "state": "open",
-      "note": "核心库、原生绑定和共享中继已集成。桌面路由、自有中继协商、双端切网与签发未全通。"
+      "note": "设备路由、传输压缩、RTC 执行端、远程画面和 Windows 输入已整合。节点启用与正式中继尚未联通验收，需核对原生资源和双端切网。"
     },
     {
       "scope": [
@@ -626,7 +904,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "本机普通会话可跨引擎接续和手动确认，已接入输入限额等待。远程执行、账号池、Host 导入等需联验。"
+      "note": "本机跨引擎恢复、远端额度查询、改绑保护、订阅事件合并和视频模型上限已接。账号池绑定、Host 导入与真实远程执行待验。"
     },
     {
       "scope": [
@@ -635,7 +913,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "三款插件六条升级回退路径通过。跨窗口、设计变量和多设备调度仍需联验。"
+      "note": "三款插件六条升级回退路径通过，点名主题变量已接。跨窗口、作者合同与多设备调度仍需联验。"
     },
     {
       "scope": [
@@ -648,7 +926,7 @@
         "tools"
       ],
       "state": "open",
-      "note": "已同步测试隔离、资源预算、工具目录和 macOS 退出诊断。实际构建和其他平台仍需验收。"
+      "note": "已有隔离检查、工作区依赖、全路径差异报告与批次复查。macOS 构建、内核校验与跨平台验收仍在继续。"
     },
     {
       "scope": [
