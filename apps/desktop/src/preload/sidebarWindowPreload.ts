@@ -49,6 +49,8 @@ import {
 import type {
   SidebarTabWindowAdoptRequest,
   SidebarTabWindowAssignmentPayload,
+  SidebarTabWindowFocusOptions,
+  SidebarTabWindowFocusResult,
   SidebarTabWindowMergeBackRequest,
   SidebarTabWindowsState,
 } from '../shared/sidebarTabWindow';
@@ -362,8 +364,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     setDetached: (
       detached: boolean,
       handoff?: RsbWindowTabHandoff,
+      phase?: import('../shared/sidebarTabWindow.js').SidebarReturnPhase,
     ): Promise<{ detached: boolean; lastOpen: boolean; open: boolean }> =>
-      ipcRenderer.invoke('maker:rsb-window:set-detached', detached, handoff),
+      ipcRenderer.invoke('maker:rsb-window:set-detached', detached, handoff, ...(phase ? [phase] : [])),
     getContext: (): Promise<RsbWindowContext | null> =>
       ipcRenderer.invoke('maker:rsb-window:get-context'),
     /** 瀛橀噺灏辩华鎻℃墜 鈫?鏄犲皠鍒?renderer-ready(renderer shell 宸叉寕杞?銆?*/
@@ -403,10 +406,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('maker:sidebar-tab-window:get-state'),
     onStateChanged: (cb: (state: SidebarTabWindowsState) => void): (() => void) =>
       onPayload('maker:sidebar-tab-window:state-changed', cb),
-    /** 聚焦另一扇弹出窗口(本窗口内切到被弹出页签时)。 */
-    focus: (tabId: string): Promise<void> =>
-      ipcRenderer.invoke('maker:sidebar-tab-window:focus', tabId),
-    /** 本窗口承载的页签已被关闭:销毁本窗口,不交回页签。 */
+    focus: (tabId: string, options?: SidebarTabWindowFocusOptions): Promise<SidebarTabWindowFocusResult | void> =>
+      ipcRenderer.invoke('maker:sidebar-tab-window:focus', tabId, options),
     closeForTab: (tabId: string): Promise<void> =>
       ipcRenderer.invoke('maker:sidebar-tab-window:close-for-tab', tabId),
     getAssignment: (): Promise<SidebarTabWindowAssignmentPayload | null> =>

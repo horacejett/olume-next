@@ -9,7 +9,7 @@
  * 镜像 store + 弹出窗口根组件)。只放纯类型与 channel 常量,不放运行时代码。
  */
 
-import type { RsbWindowTabSnapshot } from './rightSidebarWindow.js';
+import type { RsbPluginPreview, RsbWindowTabSnapshot } from './rightSidebarWindow.js';
 
 /** 弹出窗口承载页签所需的会话渲染上下文,由主窗在弹出瞬间一次性交付。 */
 export interface SidebarTabWindowContext {
@@ -35,9 +35,27 @@ export interface SidebarTabWindowAssignment {
   context: SidebarTabWindowContext;
 }
 
-/** 下发给弹出窗口的指派:附不可持久化会话的整桶内存快照(仅 device-link 远程会话非空)。 */
+export interface SidebarTabPluginPreviewNavigation {
+  sessionId: string;
+  url: string;
+  pluginPreview: RsbPluginPreview;
+}
+
+type SidebarTabWindowFocusPatch = Record<string, unknown> & {
+  pluginPreviewNavigation?: SidebarTabPluginPreviewNavigation;
+};
+
 export interface SidebarTabWindowAssignmentPayload extends SidebarTabWindowAssignment {
   handoff: RsbWindowTabSnapshot | null;
+  revealTabId?: string;
+  revealStatePatch?: SidebarTabWindowFocusPatch;
+}
+
+export type SidebarTabWindowFocusResult = boolean | 'preview-slot-conflict';
+
+export interface SidebarTabWindowFocusOptions {
+  userInitiated?: boolean;
+  statePatch?: SidebarTabWindowFocusPatch;
 }
 
 /** 主窗 → main 的弹出 / 搬入请求。 */
@@ -60,10 +78,12 @@ export interface SidebarTabReturnSnapshot {
   tab: { id: string; kind: string; state: unknown };
 }
 
-/** 弹出窗口 → main:把某个页签合并回侧边栏。 */
+export type SidebarReturnPhase = 'prepare' | 'cancel';
+
 export interface SidebarTabWindowMergeBackRequest {
   tabId: string;
   snapshot: SidebarTabReturnSnapshot | null;
+  phase?: SidebarReturnPhase;
 }
 
 /** 弹出窗口 → main:在本窗口里新建的页签归本窗口承载。 */
@@ -83,9 +103,11 @@ export interface SidebarTabWindowEntryState {
   sessionId: string | null;
   /** 窗口是否已经展示(或正在等待首份内容后展示)。 */
   open: boolean;
+  previewSlot?: SidebarTabPreviewSlot;
 }
 
-/** 全量状态:tabId → 所在窗口。没有条目 = 该页签没有弹出。 */
+export type SidebarTabPreviewSlot = Pick<RsbPluginPreview, 'instanceId' | 'ownerStamp'> & { slot: string };
+
 export type SidebarTabWindowsState = Record<string, SidebarTabWindowEntryState>;
 
 /** main → 主窗:页签离开弹出窗口,回到侧边栏(合并 / 崩溃)。 */
@@ -99,6 +121,7 @@ export interface SidebarTabReturnedPayload {
    * 主窗据此丢掉自己缓存里的副本——不可持久化会话没有数据库广播可依赖)。
    */
   reason: 'merge' | 'crash' | 'closed';
+  preview?: SidebarTabPluginPreviewNavigation;
 }
 
 /** main → 所有窗口:某会话的页签持久化数据被其它 renderer 改动。 */

@@ -1,3 +1,7 @@
+import { z } from 'zod';
+import { normalizeAutoTitle } from '@cindy/maker-shared/session-title';
+import { remoteSessionCreationSchema, creationOperation, type RemoteSessionCreated } from '../../shared/remoteSessionCreation.js';
+import type { createRemoteSessionOpener } from './remoteSessionCreation.js';
 import { ipcMain } from 'electron';
 import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
 import { matchesForwardedRequest, readForwardedRequestSource, type AgentRequestReceipt } from '../../shared/forwardedRequest.js';
@@ -12,9 +16,9 @@ import { validateRemoteTaskActionReceipt } from './remoteTaskActionReceipt.js';
 
 /**
  * `maker:session:handoff` 的被控端业务体：同账号另一台电脑上的任务，把一条消息发给
- * 本机的既有任务。投递复用本机 send_to_session 的同一条通路（恢复、繁忙排队、落库）。
+ * 本机的既有任务或新建普通任务。投递复用本机 send_to_session 的同一条通路（恢复、繁忙排队、落库）。
  *
- * - 只投递到既有任务：不新建、不向第三台电脑转发。
+ * - 新建必须绑定独立的建档参数和目标 UUID，不向第三台电脑转发。
  * - 来源只用于归属展示，不是权限判据：发送方任务 id 加上**服务端认证的控制端设备 id**
  *   前缀（`deviceId::sessionId`，接收方可原样用它回信）；标题来自对端，按不可信文本清洗。
  * - 恢复不在运行的目标任务时按它落库的权限档启动，另一台电脑的来信不提权。
@@ -51,10 +55,11 @@ function boundedString(value: unknown, name: string, max: number): string {
 }
 
 export function createSessionHandoffHandler(deps: {
+  create?: ReturnType<typeof createRemoteSessionOpener>;
   send(params: SessionHandoffSendParams): Promise<SessionHandoffSendResult>;
   sendTaskReturn?(params: SessionHandoffSendParams, assertAccess: () => void): Promise<SessionHandoffSendResult>;
   captureAccess?(controllerDeviceId: string): () => void;
-  validate?(controllerDeviceId: string, input: { receiptId: string; sessionId: string; targetSessionId: string; message: string; release?: boolean }): Promise<boolean>;
+  validate?(controllerDeviceId: string, input: { receiptId: string; sessionId: string; targetSessionId: string; message: string; operation?: string; release?: boolean }): Promise<boolean>;
 }) {
   // Claim before the first await. The sender receipt expires after one hour; retain
   // claims longer so transport replay cannot enqueue a second copy in that lifetime.
@@ -62,6 +67,14 @@ export function createSessionHandoffHandler(deps: {
   return async (controllerDeviceId: string, value: unknown): Promise<SessionHandoffSendResult> => {
     const request = requireObject(value, 'request');
     const targetSessionId = boundedString(request.sessionId, 'sessionId', 512);
+    if (request.action !== undefined && request.action !== 'create')
+      throwIpcError('INVALID_PARAMS', 'Unknown handoff action');
+    const parsed = request.action === 'create' ? remoteSessionCreationSchema.safeParse(request.create) : undefined;
+    if (parsed && (!parsed.success || !deps.create || !z.uuid().safeParse(targetSessionId).success))
+      return { ok: false, errorCode: 'INVALID_ARGS', message: '新建任务需要有效参数和新的 UUID。' };
+    if (!parsed && request.create !== undefined) throwIpcError('INVALID_PARAMS', 'Missing create action');
+    const creation = parsed?.data;
+    const operation = creation ? { operation: creationOperation(creation) } : {};
     // 目标必须是本机任务；带设备前缀的 id 属于别的电脑，不代为转发。
     if (targetSessionId.includes('::'))
       throwIpcError('INVALID_PARAMS', 'Handoff cannot forward to another device');
@@ -96,7 +109,7 @@ export function createSessionHandoffHandler(deps: {
     claimed.set(claimKey, claimUntil);
     const taskActionDeliveryGuard: TaskActionDeliveryGuard = async () => {
       assertAccess?.();
-      if (!await deps.validate!(controllerDeviceId, { receiptId, sessionId: senderSessionId, targetSessionId, message: body }))
+      if (!await deps.validate!(controllerDeviceId, { receiptId, sessionId: senderSessionId, targetSessionId, message: body, ...operation }))
         throw new Error('TASK_ACTION_AUTHORIZATION_EXPIRED');
       assertAccess?.();
     };
@@ -105,10 +118,25 @@ export function createSessionHandoffHandler(deps: {
       // Once the sender forgets the receipt, a replay fails validation even after
       // removing our claim. Failed release keeps the original expiry as fallback.
       if (await deps.validate!(controllerDeviceId, { receiptId, sessionId: senderSessionId,
-        targetSessionId, message: body, release: true })) releaseLocalClaim();
+        targetSessionId, message: body, ...operation, release: true })) releaseLocalClaim();
     };
     try { await taskActionDeliveryGuard(); } catch {
       return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: 'Task action authorization expired; no message was sent.' };
+    }
+    let created: RemoteSessionCreated | undefined;
+    if (creation) {
+      const initial = !creation.title?.trim() ? { ...creation, title: normalizeAutoTitle(body) } : creation;
+      const opened = await deps.create!(targetSessionId, initial, taskActionDeliveryGuard);
+      if (!opened.ok) {
+        if (opened.errorCode !== 'DELIVERY_UNKNOWN') await taskActionDeliveryGuard.onSettled().catch(() => undefined);
+        return opened;
+      }
+      created = opened;
+      // 建档与首条消息是两个独立的写入边界。
+      try { await taskActionDeliveryGuard(); } catch {
+        await taskActionDeliveryGuard.onSettled().catch(() => undefined);
+        return { ok: false, errorCode: 'CREATED_NOT_DELIVERED', message: '任务已创建，投递首条消息前授权失效。' };
+      }
     }
     const sendParams: SessionHandoffSendParams = {
       autoReviewUserText: { kind: 'agent-request', request: requestSource ?? { userText: null } },
@@ -127,7 +155,7 @@ export function createSessionHandoffHandler(deps: {
       resumeWithStoredPermissionMode: true,
     };
     let result: SessionHandoffSendResult;
-    if (deps.sendTaskReturn) {
+    if (!creation && deps.sendTaskReturn) {
       try {
         result = await deps.sendTaskReturn(sendParams, () => assertAccess?.());
       } catch (error) {
@@ -140,13 +168,16 @@ export function createSessionHandoffHandler(deps: {
     }
     if (!result.ok) {
       if (result.errorCode !== 'DELIVERY_UNKNOWN') await taskActionDeliveryGuard.onSettled().catch(() => undefined);
+      if (created && result.errorCode !== 'DELIVERY_UNKNOWN')
+        return { ok: false, errorCode: 'CREATED_NOT_DELIVERED', message: `任务已创建，请先查看队列和历史记录。${result.message}` };
       return { ok: false, errorCode: result.errorCode, message: result.message };
     }
     return {
+      ...created,
       ok: true,
       agentKind: result.agentKind,
-      wakeKind: result.wakeKind,
-      targetTitle: result.targetTitle,
+      wakeKind: created ? 'created' : result.wakeKind,
+      targetTitle: result.targetTitle ?? created?.targetTitle ?? null,
       targetLastUserSendAt: result.targetLastUserSendAt,
     };
   };
@@ -168,16 +199,20 @@ export function registerSessionHandoffIpc(
     if (!hasRemoteBotSessionLookup())
       throwIpcError('PRECONDITION_FAILED', 'Task visibility is not ready');
     const request = requireObject(value, 'request');
-    if (request.action === 'task-action-capability') return { taskActionVersion: 1 };
+    if (request.action === 'task-action-capability') return {
+      taskActionVersion: 1,
+      ...(deps.create && deps.validate ? { ordinaryCreateVersion: 1 } : {}),
+    };
     if (request.action === 'validate-task-action') {
       const valid = await validateRemoteTaskActionReceipt(context!.controllerDeviceId, {
         receiptId: boundedString(request.receiptId, 'receiptId', 128),
         sessionId: boundedString(request.sessionId, 'sessionId', 512),
         targetSessionId: boundedString(request.targetSessionId, 'targetSessionId', 512),
         message: boundedString(request.message, 'message', MAX_MESSAGE_CHARS),
+        ...(request.operation !== undefined ? { operation: boundedString(request.operation, 'operation', 65536) } : {}),
         release: request.release === true,
       });
-      return { valid, ...(request.release === true ? { released: valid } : {}) };
+      return { valid, ...(valid && request.operation !== undefined ? { operationValidated: true } : {}), ...(request.release === true ? { released: valid } : {}) };
     }
     return handle(context!.controllerDeviceId, value);
   });

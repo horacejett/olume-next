@@ -107,8 +107,9 @@ describe('OrcaWorkersTabBody view Worker in main window', () => {
       panelProp<(revision: number) => void>('onFocusWorkerSessionIdConsumed')(1);
     });
 
-    await waitFor(() => expect(setDetached).toHaveBeenCalledOnce());
-    expect(setDetached).toHaveBeenCalledWith(false, {
+    await waitFor(() => expect(setDetached).toHaveBeenCalledTimes(2));
+    expect(setDetached).toHaveBeenNthCalledWith(1, false, undefined, 'prepare');
+    expect(setDetached).toHaveBeenNthCalledWith(2, false, {
       snapshots: [
         {
           sessionId: 'lead-1',
@@ -165,7 +166,8 @@ describe('OrcaWorkersTabBody view Worker in main window', () => {
       activeTabId: 'orca-tab',
       persistable: false,
     });
-    setDetached.mockRejectedValueOnce(new Error('merge failed'));
+    setDetached.mockImplementationOnce(async () => ({ detached: true, lastOpen: true, open: true }))
+      .mockRejectedValueOnce(new Error('merge failed'));
     render(<OrcaWorkersTabBody ctx={ctx} state={{}} active />);
 
     act(() => {
@@ -173,8 +175,8 @@ describe('OrcaWorkersTabBody view Worker in main window', () => {
       // 选择 hook 对这个 revision 只回调这一次，合并期间被跳过。
       panelProp<(revision: number) => void>('onFocusWorkerSessionIdConsumed')(1);
     });
-    await waitFor(() => expect(setDetached).toHaveBeenCalledTimes(1));
-    // 合并失败后不再有人回调消费，意图必须由失败路径自己清掉。
+    await waitFor(() => expect(setDetached).toHaveBeenCalledTimes(3));
+    expect(setDetached).toHaveBeenNthCalledWith(3, false, undefined, 'cancel');
     await waitFor(() =>
       expect(orcaTabState()).toMatchObject({
         focusWorkerSessionId: null,
@@ -185,7 +187,7 @@ describe('OrcaWorkersTabBody view Worker in main window', () => {
     act(() => {
       panelProp<(sessionId: string) => void>('onViewWorkerInMainWindow')('worker-s1');
     });
-    await waitFor(() => expect(setDetached).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(setDetached).toHaveBeenCalledTimes(5));
     expect(orcaTabState()).toMatchObject({
       focusWorkerSessionId: 'worker-s1',
       focusWorkerHintRevision: 2,

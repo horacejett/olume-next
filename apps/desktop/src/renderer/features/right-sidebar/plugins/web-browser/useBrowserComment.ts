@@ -656,13 +656,17 @@ export function useBrowserComment(
       if (modeRef.current === 'off') return;
       abortModePreservingDraftRef.current();
     };
+    const onNavigateInPage = (event: Electron.DidNavigateInPageEvent) => {
+      if (!event.isMainFrame) return;
+      onNavigate();
+    };
     webview.addEventListener('ipc-message', onIpcMessage);
     webview.addEventListener('did-navigate', onNavigate);
-    webview.addEventListener('did-navigate-in-page', onNavigate);
+    webview.addEventListener('did-navigate-in-page', onNavigateInPage);
     return () => {
       webview.removeEventListener('ipc-message', onIpcMessage);
       webview.removeEventListener('did-navigate', onNavigate);
-      webview.removeEventListener('did-navigate-in-page', onNavigate);
+      webview.removeEventListener('did-navigate-in-page', onNavigateInPage);
       rejectCommandsForWebview(webview);
     };
   }, [

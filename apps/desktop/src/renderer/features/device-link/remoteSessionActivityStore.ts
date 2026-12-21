@@ -20,6 +20,11 @@
  */
 
 import { useMemo, useSyncExternalStore } from 'react';
+import {
+  getRemoteSchedulePhase,
+  remoteProjectsStore,
+  subscribeRunningSchedules,
+} from './remoteProjectsStore';
 
 export type RemoteSessionActivityPhase = 'running' | 'needs-interaction' | 'completed' | 'error';
 
@@ -102,6 +107,28 @@ export function useRemoteSessionActivity(
   );
 }
 
+// 仅供侧栏汇总。调度索引补足设备重连后没有重播的状态，不改变真实的控制 / 取消依据。
+export function getRemoteSidebarPhase(
+  id: string,
+  deviceId: string | null | undefined,
+): RemoteSessionActivityPhase | undefined {
+  if (!deviceId) return undefined;
+  const schedule = getRemoteSchedulePhase(id, deviceId);
+  if (schedule === 'error') return schedule;
+  return getRemoteSessionActivity(id, deviceId)?.phase ?? schedule;
+}
+
+function subscribeRemoteSidebarPhases(listener: () => void) {
+  const offActivity = subscribeRemoteSessionActivity(listener);
+  const offRunning = subscribeRunningSchedules(listener);
+  const offSchedule = remoteProjectsStore.subscribe(listener);
+  return () => {
+    offActivity();
+    offRunning();
+    offSchedule();
+  };
+}
+
 /** Hook —— 一组 sessionId 的 phase 子映射(无远程活动条目的不进结果)。
  *  给"折叠容器按同一份判据汇总整组"的场景用(定时任务分组头,组内可能含
  *  device-link 远程运行)。快照是序列化 key(primitive),Map 由 useMemo 派生:
@@ -113,12 +140,12 @@ export function useRemoteSessionsPhaseMap(
   const getSnapshot = (): string => {
     let key = '';
     for (const { id, deviceLinkDeviceId } of sessions) {
-      const phase = getRemoteSessionActivity(id, deviceLinkDeviceId)?.phase;
+      const phase = getRemoteSidebarPhase(id, deviceLinkDeviceId);
       if (phase) key += `${id}:${phase}|`;
     }
     return key;
   };
-  const key = useSyncExternalStore(subscribeRemoteSessionActivity, getSnapshot, getSnapshot);
+  const key = useSyncExternalStore(subscribeRemoteSidebarPhases, getSnapshot, getSnapshot);
   return useMemo(() => {
     const map = new Map<string, RemoteSessionActivityPhase>();
     for (const pair of key.split('|')) {

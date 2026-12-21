@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { getDbClient } from '../localDb/client/current.js';
 import { listRecentWorkdirs } from '../localDb/ipc/recentWorkdirs.js';
 import { listProjectAliases, upsertProjectAlias } from '../localDb/ipc/projectAliases.js';
 import { recentWorkdirs } from '../localDb/schema.js';
@@ -6,6 +7,7 @@ import { loadSidebarSettingsSnapshot, setLocalProjectHidden } from '../sidebarSe
 import { projectKeyComparisonKey } from '../../shared/projectKeys.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import {
+  validateExistingLocalProjectDirectory,
   validateLocalProjectDirectory,
   withLocalProjectContext,
   type LocalProjectContext,
@@ -16,7 +18,7 @@ const identity = (directory: string) =>
 
 /** Metadata edits remain usable even when a registered directory is temporarily offline. */
 async function requireRegisteredProject(
-  context: LocalProjectContext,
+  context: Pick<LocalProjectContext, 'client' | 'assertCurrent'>,
   directory: string,
 ): Promise<string> {
   const rows = await context.client.drizzle
@@ -30,6 +32,46 @@ async function requireRegisteredProject(
       'Project is not registered. Use list_projects to find it or create_project to add it.',
     );
   return match.path;
+}
+
+/** 远程 Host 没有本机 caller。复用已登记项目和可见性校验，账号由调用端持有。 */
+export async function resolveHandoffProject(
+  input: { projectDir?: string | null; workingDir?: string },
+  assertCurrent: () => void,
+) {
+  assertCurrent();
+  let selected = input.projectDir;
+  if (selected === undefined && input.workingDir) {
+    // 本分支把目录本身用作项目标识，只有精确匹配的可见项目可以自动归组。
+    const rows = await getDbClient().drizzle.select({ path: recentWorkdirs.path }).from(recentWorkdirs);
+    assertCurrent();
+    const key = identity(path.normalize(input.workingDir));
+    const visible = !loadSidebarSettingsSnapshot().hiddenProjectKeys.some(
+      hidden => projectKeyComparisonKey(hidden, process.platform) === key,
+    );
+    selected = visible ? rows.find(row => identity(row.path) === key)?.path : null;
+  }
+  if (selected == null) return { ok: true as const, projectDir: null };
+  const directory = validateLocalProjectDirectory(selected);
+  if (!directory.ok) return directory;
+  const projectDir = await requireRegisteredProject({ client: getDbClient(), assertCurrent }, directory.workingDir);
+  const hidden = loadSidebarSettingsSnapshot().hiddenProjectKeys.some(
+    (key) => projectKeyComparisonKey(key, process.platform) === identity(projectDir),
+  );
+  if (hidden)
+    return {
+      ok: false as const,
+      errorCode: 'INVALID_ARGS',
+      message:
+        '项目已移除，请选择 list_projects 中的可见项目；确需恢复时显式调用 create_project。',
+    };
+  const checked = await validateExistingLocalProjectDirectory(projectDir);
+  assertCurrent();
+  if (!checked.ok) return checked;
+  if (input.workingDir !== undefined && identity(path.normalize(input.workingDir)) !== identity(projectDir)) {
+    return { ok: false as const, errorCode: 'INVALID_ARGS', message: '当前版本的工作目录须与所选项目一致。' };
+  }
+  return { ok: true as const, projectDir };
 }
 
 export async function listProjects(params: {

@@ -1146,27 +1146,32 @@ export interface GhostManualNeeds {
  * - 不收 URL 内嵌凭证(user:pass@,钓鱼与凭证外带面);
  * - hostname 必须命中 preview.hosts 声明(逐模式 ghostNetworkHostMatches)。
  */
-export function ghostPreviewUrlAllowed(manifest: GhostManifest, rawUrl: string): boolean {
+export function parseGhostPreviewUrl(rawUrl: unknown): URL | null {
   if (
     typeof rawUrl !== 'string' ||
     rawUrl.length === 0 ||
     rawUrl.length > GHOST_PREVIEW_URL_MAX_CHARS
   ) {
-    return false;
+    return null;
   }
-  const hosts = manifest.preview?.hosts ?? [];
-  if (hosts.length === 0) return false;
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
-    return false;
+    return null;
   }
-  if (url.username !== '' || url.password !== '') return false;
+  if (url.username !== '' || url.password !== '') return null;
   const hostname = url.hostname.toLowerCase();
   const isLoopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback)) return false;
-  return hosts.some((pattern) => ghostNetworkHostMatches(pattern, hostname));
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback)) return null;
+  return url;
+}
+
+export function ghostPreviewUrlAllowed(manifest: GhostManifest, rawUrl: string): boolean {
+  const url = parseGhostPreviewUrl(rawUrl);
+  return url !== null && (manifest.preview?.hosts ?? []).some(
+    (pattern) => ghostNetworkHostMatches(pattern, url.hostname.toLowerCase()),
+  );
 }
 
 /**
@@ -6797,6 +6802,9 @@ export interface GhostPipePreviewRequest {
   mobilePageId?: string;
   url: string;
   sessionId?: string;
+  reuseExisting?: boolean;
+  slot?: string;
+  reload?: boolean;
 }
 
 /** preview 槽结构化返回。 */

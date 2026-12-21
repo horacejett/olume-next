@@ -8,6 +8,7 @@ vi.mock('../dialogueWorkspace', () => ({ ensureDialogueWorkspaceDir: (id: string
 vi.mock('../../git-snapshot/projectGitBootstrap', () => ({ ensureProjectGitInitialized: h.bootstrap }));
 vi.mock('../../maker-host/git-safety-settings-store', () => ({ readGitSafetySettings: () => ({ autoSnapshotEnabled: false, autoInitProjectGit: false }) }));
 import { openSession, setSessionOpeningModelAdmission, type OpenedSessionRow } from '../sessionOpening';
+import { createRemoteSessionOpener } from '../../maker-ipc/remoteSessionCreation';
 import { resolveSessionExecutionSelection } from '../../maker-ipc/sessionExecutionSelection';
 import { createOrcaRemoteWorkerHost, createOrcaRemoteWorkerSessionOpener } from '../../maker-ipc/orcaRemoteWorkerHost';
 import { parseOrcaRemoteLead } from '../../../shared/orcaRemoteWorker';
@@ -233,3 +234,58 @@ it('does not start a persisted remote Worker in a replacement account', async ()
   expect(bootstrapSession).not.toHaveBeenCalled();
   expect(broadcastSessionCreated).not.toHaveBeenCalled();
 });
+
+// 跨机普通新建使用真实的建档和模型校验，只有目录、账号和最终写入使用隔离替身。
+it.each(['dialogue', 'worktree', 'revoked', 'uncertain', 'unavailable'] as const)(
+  'opens an ordinary remote task through the shared session boundary (%s)', async scenario => {
+    const broadcastCreated = vi.fn();
+    const discardWorktree = vi.fn(async () => undefined);
+    let authorized = true;
+    const create = createRemoteSessionOpener({
+      openSession,
+      captureOwner: () => () => {},
+      withSessionLock: (_id, run) => run(),
+      sessionExists: async () => false,
+      resolveProject: async () => ({ ok: true, projectDir: scenario === 'dialogue' ? null : '/repo' }),
+      validateDirectory: async dir => ({ ok: true, dir }),
+      resolveExecution: async () => ({
+        agentKind: 'codex', model: 'model', providerId: 'connected', fastMode: false,
+      }),
+      prepareWorktree: async () => {
+        if (scenario === 'revoked') authorized = false;
+        if (scenario === 'unavailable') return { ok: false, errorCode: 'WORKTREE_UNAVAILABLE', message: 'missing' };
+        return { ok: true, path: '/repo/tree', baseRef: 'main' };
+      },
+      discardWorktree,
+      openSessionCommit: async (row, check) => {
+        check();
+        await h.values(row).run();
+        if (scenario === 'uncertain') throw new Error('commit response lost');
+      },
+      broadcastCreated,
+    });
+    const result = await create('new', { permissionMode: 'plan', useWorktree: scenario !== 'dialogue' }, async () => {
+      if (!authorized) throw new Error('revoked');
+    });
+    if (scenario === 'revoked' || scenario === 'unavailable') {
+      expect(result).toMatchObject({ ok: false, errorCode: scenario === 'revoked' ? 'TASK_ACTION_AUTHORIZATION_EXPIRED' : 'WORKTREE_UNAVAILABLE' });
+      expect(h.values).not.toHaveBeenCalled();
+      expect(discardWorktree).toHaveBeenCalledTimes(scenario === 'revoked' ? 1 : 0);
+      expect(broadcastCreated).not.toHaveBeenCalled();
+      return;
+    }
+    expect(h.values).toHaveBeenCalledOnce();
+    expect(discardWorktree).not.toHaveBeenCalled();
+    if (scenario === 'uncertain') {
+      expect(result).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+      expect(broadcastCreated).not.toHaveBeenCalled();
+      return;
+    }
+    const expected = scenario === 'dialogue'
+      ? { workingDir: '/dialogue/new', worktreePath: null, workspaceKind: 'dialogue' }
+      : { workingDir: '/repo/tree', worktreePath: '/repo/tree', workspaceKind: 'project' };
+    expect(result).toMatchObject({ ...expected, ok: true, targetSessionId: 'new' });
+    expect(h.values).toHaveBeenCalledWith(expect.objectContaining({ ...expected, permissionMode: 'plan', providerId: 'connected' }));
+    expect(broadcastCreated).toHaveBeenCalledExactlyOnceWith('new');
+  },
+);

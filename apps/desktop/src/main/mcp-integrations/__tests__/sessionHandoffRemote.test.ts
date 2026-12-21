@@ -6,6 +6,7 @@ import {
   resolveRemoteInvokeTimeoutMs,
   type InvokeResultPayload,
 } from '@cindy/device-link';
+import { creationOperation } from '../../../shared/remoteSessionCreation.js';
 import { createRemoteSessionHandoff } from '../sessionHandoffRemote.js';
 import { releaseRemoteTaskActionReceipt, validateRemoteTaskActionReceipt } from '../../maker-ipc/remoteTaskActionReceipt.js';
 
@@ -38,6 +39,117 @@ function setup(outcome: unknown = { ok: true, result: accepted }) {
 }
 
 describe('cross-device send_to_session sender', () => {
+  it.each(['probe-return', 'probe-throw', 'create-return'] as const)(
+    'classifies creation failure at the actual send phase (%s)', async phase => {
+      const failure = { ok: false as const, error: { code: 'IPC_ERROR' as const, message: 'Error: [PRECONDITION_FAILED] Task visibility is not ready' } };
+      const invoke = vi.fn(async (_device: string, _channel: string, args: unknown[]): Promise<InvokeResultPayload> => {
+        if ((args[0] as { action?: string }).action === 'task-action-capability') {
+          if (phase === 'probe-throw') throw new Error(failure.error.message);
+          return phase === 'probe-return' ? failure : { ok: true, result: { taskActionVersion: 1, ordinaryCreateVersion: 1 } };
+        }
+        issued.push((args[0] as { taskActionReceipt: string }).taskActionReceipt);
+        return failure;
+      });
+      const send = createRemoteSessionHandoff({ invoke, captureAccess: () => () => {} });
+      expect(await send({ deviceId: 'mbp', sessionId: 'new-id' }, {
+        message: 'hi', sender: async () => ({ sessionId: 'me' }), create: async () => ({ permissionMode: 'ask' }),
+      })).toMatchObject({ ok: false, errorCode: phase === 'create-return' ? 'DELIVERY_UNKNOWN' : 'REMOTE_UNAVAILABLE' });
+      expect(invoke).toHaveBeenCalledTimes(phase === 'create-return' ? 2 : 1);
+      if (phase !== 'create-return') expect(invoke.mock.calls[0]![2][0]).toEqual({ action: 'task-action-capability', sessionId: 'new-id' });
+    },
+  );
+
+  it('never sends a creation request to an older computer or one blocked from checking the receipt', async () => {
+    const invoke = setup().invoke;
+    const input = { message: 'hi', sender: async () => ({ sessionId: 'me' }), create: async () => ({ permissionMode: 'ask' as const }) };
+    const target = { deviceId: 'mbp', sessionId: 'new-id' };
+    const deps = { invoke, captureAccess: () => () => {} };
+    expect(await createRemoteSessionHandoff(deps)(target, input)).toMatchObject({ errorCode: 'REMOTE_UNSUPPORTED' });
+    expect(await createRemoteSessionHandoff({ ...deps, inboundAccessBlock: () => true })(target, input))
+      .toMatchObject({ errorCode: 'REMOTE_DISABLED' });
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(invoke.mock.calls[0]![2][0]).toEqual({ action: 'task-action-capability', sessionId: 'new-id' });
+  });
+
+  it('preserves an explicit budget-model creation rejection', async () => {
+    const rejection = { ok: false as const, errorCode: 'BUDGET_MODEL_REQUIRES_API_MODE', message: '需切换到 API 模式' };
+    const invoke = vi.fn(async (_device: string, _channel: string, args: unknown[]): Promise<InvokeResultPayload> => {
+      if ((args[0] as { action?: string }).action === 'task-action-capability')
+        return { ok: true, result: { taskActionVersion: 1, ordinaryCreateVersion: 1 } };
+      issued.push((args[0] as { taskActionReceipt: string }).taskActionReceipt);
+      return { ok: true, result: rejection };
+    });
+    const send = createRemoteSessionHandoff({ invoke, captureAccess: () => () => {} });
+    const create = { permissionMode: 'ask' as const, model: 'codex/test-budget-model' };
+    expect(await send({ deviceId: 'mbp', sessionId: 'new-id' }, {
+      message: 'hi', sender: async () => ({ sessionId: 'me' }), create: async () => create,
+    })).toEqual(rejection);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(await validateRemoteTaskActionReceipt('mbp', { receiptId: issued.at(-1)!, sessionId: 'me', targetSessionId: 'new-id',
+      message: 'hi', operation: creationOperation(create) })).toBe(false);
+  });
+
+  it.each([
+    ['older host', false, undefined, 'Fix login'],
+    ['current host', true, undefined, undefined],
+    ['explicit title on an older host', false, 'Ticket 42', 'Ticket 42'],
+    ['explicit title on a current host', true, 'Ticket 42', 'Ticket 42'],
+  ] as const)('negotiates ordinary creation and binds its exact title without retrying (%s)', async (_case, autoTitle, title, expectedTitle) => {
+    const create = { permissionMode: 'ask' as const, projectDir: '/remote/project', model: 'selected', ...(title ? { title } : {}) };
+    const expectedCreate = { ...create, ...(expectedTitle ? { title: expectedTitle } : {}) };
+    const message = 'Fix\n  login';
+    const sender = { sessionId: 'me' };
+    let supported = false;
+    const invoke = vi.fn(async (_device: string, _channel: string, args: unknown[]): Promise<InvokeResultPayload> => {
+      const wire = args[0] as { action?: string; taskActionReceipt: string; create?: unknown };
+      if (wire.action === 'task-action-capability') return { ok: true, result: {
+        taskActionVersion: 1, ordinaryCreateVersion: supported ? 1 : undefined,
+        ...(autoTitle ? { ordinaryCreateAutoTitle: 1 } : {}),
+      } };
+      issued.push(wire.taskActionReceipt);
+      expect(wire.action).toBe('create');
+      expect(wire.create).toEqual(expectedCreate);
+      return { ok: true, result: { ...accepted, wakeKind: 'created', targetSessionId: '22222222-2222-4222-8222-222222222222', model: 'selected',
+        workingDir: '/remote/project', projectDir: '/remote/project', workspaceKind: 'project',
+        worktreePath: null, effort: null, providerId: null, fastMode: false } };
+    });
+    const send = createRemoteSessionHandoff({ invoke, captureAccess: () => () => {} });
+    const run = () => send({ deviceId: 'mbp', sessionId: '22222222-2222-4222-8222-222222222222' }, {
+      message, sender: async () => sender, create: async () => create,
+    });
+    expect(await run()).toMatchObject({ ok: false, errorCode: 'REMOTE_UNSUPPORTED' });
+    expect(invoke).toHaveBeenCalledOnce();
+    supported = true;
+    expect(await run()).toMatchObject({ ok: true, wakeKind: 'created', model: 'selected' });
+    expect(invoke).toHaveBeenCalledTimes(3);
+    const receipt = { receiptId: issued.at(-1)!, sessionId: 'me', targetSessionId: '22222222-2222-4222-8222-222222222222', message };
+    expect(await validateRemoteTaskActionReceipt('mbp', { ...receipt, operation: creationOperation(expectedCreate) })).toBe(true);
+    expect(await validateRemoteTaskActionReceipt('mbp', receipt)).toBe(false);
+    expect(await validateRemoteTaskActionReceipt('mbp', { ...receipt, operation: creationOperation({ ...expectedCreate, permissionMode: 'bypassPermissions' }) })).toBe(false);
+    expect(await validateRemoteTaskActionReceipt('mbp', { ...receipt, operation: creationOperation({ ...expectedCreate, title: 'Changed' }) })).toBe(false);
+  });
+
+  it.each(['disconnect', 'revoked'] as const)('keeps a written creation uncertain after %s', async phase => {
+    const invoke = vi.fn<Parameters<typeof createRemoteSessionHandoff>[0]['invoke']>(async (_device, _channel, args, options) => {
+      const wire = args[0] as { action?: string; taskActionReceipt: string };
+      if (wire.action === 'task-action-capability')
+        return { ok: true, result: { taskActionVersion: 1, ordinaryCreateVersion: 1 } };
+      issued.push(wire.taskActionReceipt);
+      options?.preSend?.();
+      options?.onRequestWritten?.();
+      if (phase === 'disconnect') throw new DeviceLinkError('LINK_NOT_OPEN', 'closed');
+      return { ok: false, error: { code: 'IPC_ERROR', message: '[ACCESS_REVOKED] expired' } };
+    });
+    const create = { title: 'T', permissionMode: 'ask' as const };
+    const send = createRemoteSessionHandoff({ invoke, captureAccess: () => () => {} });
+    const target = { deviceId: 'mbp', sessionId: '22222222-2222-4222-8222-222222222222' };
+    expect(await send(target, { message: 'hi', sender: async () => ({ sessionId: 'me' }), create: async () => create }))
+      .toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(await validateRemoteTaskActionReceipt('mbp', { receiptId: issued.at(-1)!, sessionId: 'me',
+      targetSessionId: target.sessionId, message: 'hi', operation: creationOperation(create) })).toBe(true);
+  });
+
   // #6399, unit: the existing result-code matrix did not inspect receipt lifetime.
   // Known-unsent attempts must not exhaust the 256 live delivery slots; unknown
   // attempts and accepted queued messages must remain verifiable by the receiver.
@@ -80,7 +192,7 @@ describe('cross-device send_to_session sender', () => {
       'mbp',
       DL_SESSION_HANDOFF_CHANNEL,
       [{ sessionId: 's9', message: 'hi', sender: { sessionId: 'me', title: 'T' }, taskActionReceipt: expect.any(String) }],
-      { preSend: expect.any(Function) },
+      { preSend: expect.any(Function), onRequestWritten: expect.any(Function) },
     );
   });
 

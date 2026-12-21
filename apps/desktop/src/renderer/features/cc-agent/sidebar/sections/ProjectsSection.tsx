@@ -99,6 +99,7 @@ import {
   type ViewedPriorityHoldState,
 } from '../../lib/mainListModel';
 import { useMainListEntries } from '../../hooks/useMainListEntries';
+import { sessionRowKey } from '../sessionRowKey';
 import { sidebarPriorityContext } from '../../lib/sidebarPriorityContext';
 import { useViewedPriorityHold } from '../../hooks/useViewedPriorityHold';
 import { projectKeyComparisonKey, type BotGroupNode } from '../../lib/projectGrouping';
@@ -108,7 +109,9 @@ import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import { SidebarRightStatusIndicator } from '../SidebarRightStatusIndicator';
 import { useSessionAttentionKindsWithOrcaLeads } from '../../lib/orcaLeadWorkerAttention';
 import { useSessionAttentionUrgencySet } from '../../contexts/SessionAttentionUrgencyContext';
+import { useRemoteScheduleSignals } from '@/features/device-link/remoteProjectsStore';
 import {
+  getRemoteSidebarPhase,
   getRemoteSessionActivity,
   isRemoteSessionActivityActive,
   useRemoteSessionActivityRevision,
@@ -500,6 +503,7 @@ export function ProjectsSection({
   // Lead 的 kind 已并入其 Worker 的出错 / 等待确认(notifications 由上层同口径合并)。
   const attentionKinds = useSessionAttentionKindsWithOrcaLeads();
   const urgentSet = useSessionAttentionUrgencySet();
+  const remoteSchedules = useRemoteScheduleSignals();
   const remoteActivityRevision = useRemoteSessionActivityRevision();
   const collapsedAttentionToneFor = useCallback(
     (sessions: readonly Session[]) =>
@@ -509,11 +513,10 @@ export function ProjectsSection({
         notifications,
         attentionKinds,
         urgentSessionIds: urgentSet,
-        remotePhaseOf: (sessionId, deviceId) =>
-          getRemoteSessionActivity(sessionId, deviceId)?.phase,
+        remotePhaseOf: getRemoteSidebarPhase,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 getRemoteSessionActivity 读到的整表内容
-    [runningSessionIds, notifications, attentionKinds, urgentSet, remoteActivityRevision],
+    [runningSessionIds, notifications, attentionKinds, urgentSet, remoteActivityRevision, remoteSchedules],
   );
   // 正在看的任务 id:files 路由下回落到被浏览文件所属任务。
   const viewedIdForSort = viewedSessionId ?? activeSessionId;
@@ -581,7 +584,7 @@ export function ProjectsSection({
         urgentSessionIds: urgentSet,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 remoteLampOf 读到的整表内容
-    [runningSessionIds, notifications, attentionKinds, urgentSet, remoteActivityRevision],
+    [runningSessionIds, notifications, attentionKinds, urgentSet, remoteActivityRevision, remoteSchedules],
   );
   const sortingPriorityContext = filter.sortBy === 'priority' ? priorityContext : undefined;
   // starting 只让位给真实 in-flight:本地 isRunning(见 useStartingSessionIds),
@@ -979,7 +982,7 @@ export function ProjectsSection({
     if (entry.kind === 'session' || entry.kind === 'automation-group') {
       return (
         <SessionEntryRows
-          key={entry.kind === 'session' ? entry.session.id : `automation-group:${entry.group.id}`}
+          key={entry.kind === 'session' ? sessionRowKey(entry.session) : `automation-group:${entry.group.id}`}
           entries={[entry]}
           activeSessionId={activeSessionId}
           runningSessionIds={runningSessionIds}

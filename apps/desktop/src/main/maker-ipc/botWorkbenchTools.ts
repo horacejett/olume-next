@@ -136,7 +136,9 @@ export async function readBotResponsibilityScope(
 }
 
 /** Capture the creator before a generic create-mode handoff crosses async boundaries. */
-export async function captureBotCreatedTaskResponsibility(callerSessionId?: string) {
+export async function captureBotCreatedTaskResponsibility(
+  callerSessionId?: string, options?: { remoteDeviceId: string },
+) {
   if (!callerSessionId || isAppSessionBoundaryPending()) return null;
   const scope = activeOwnerScopeKey();
   const root = ownerScopedUserDataPath();
@@ -148,8 +150,13 @@ export async function captureBotCreatedTaskResponsibility(callerSessionId?: stri
   assertCurrent();
   return async (sessionId: string) => {
     assertCurrent();
-    const target = await readWorkbenchTarget(sessionId);
-    if (!target || target.status !== 'active' || target.botLinked || target.remoteHostId || target.orcaRole === 'worker') return;
+    if (options?.remoteDeviceId) {
+      const prefix = `${options.remoteDeviceId}::`;
+      if (!sessionId.startsWith(prefix) || !sessionId.slice(prefix.length) || sessionId.slice(prefix.length).includes('::')) return;
+    } else {
+      const target = await readWorkbenchTarget(sessionId);
+      if (!target || target.status !== 'active' || target.botLinked || target.remoteHostId || target.orcaRole === 'worker') return;
+    }
     assertCurrent();
     await setTaskResponsibility(root, caller.botId, sessionId, true, assertCurrent);
     broadcastBotWorkbenchChanged(caller.botId);

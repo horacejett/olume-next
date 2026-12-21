@@ -223,11 +223,14 @@ import {
   normalizeRegionalMoney,
   type RegionalMoney,
 } from '../../shared/regionalMoney';
+import { isPluginInstanceKey } from '../../shared/pluginIdentity';
+import { isValidPluginPreviewSlot } from '../../shared/rightSidebarWindow';
 import type { PersistedSessionReferenceMetadata } from '../../shared/sessionReferenceMetadata';
 import { isSessionUpgrading } from '@/state/ccMgrUpgradeStore';
 import { i18n } from '@/i18n';
 import { toast } from '@/lib/toast';
 import { openUrlInSidebarBrowser } from '@/features/right-sidebar/lib/openInSidebarBrowser';
+import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { isSidebarWindow } from '@/lib/sidebarWindow';
 import {
   extractUsageLimitRecoveryHint,
@@ -9777,28 +9780,36 @@ function initGlobalListeners(options: GlobalListenerOptions = {}): void {
   // ── 插件预览开页(preview 槽):main 已按身份卡白名单守门 + 限速 + 解析
   // 落点会话,这里只落地——右侧栏开 web-browser 标签,并弹带插件身份头的
   // 轻提示(用户明确知道"这个页面是谁开的",不是自己点出来的也不慌)。
-  // 广播到达全部窗口,但只有主窗口处理:openUrlInSidebarBrowser 内部的
-  // routeSidebarCommand 会按"贴附/抽离"把命令送到正确归宿;抽离的侧栏子窗口
-  // 若也处理,同一条广播会开出两个标签。
+  // 只由主窗口按侧栏归属路由预览。会话副窗和侧栏子窗若也消费广播，会重复创建标签。
   bindOptionalIpc(
     window.electronAPI.ghosts?.onPreviewOpen,
     window.electronAPI.ghosts,
     (raw: unknown, ownerStamp?: unknown) => {
       if (!isCurrentLocalLiveIngress(ownerStamp)) return;
-      if (isSidebarWindow()) return;
+      if (isSecondaryWindow() || isSidebarWindow()) return;
       const p = raw as {
+        ghostId?: string;
         name?: string;
         iconDataUrl?: string;
         sessionId?: string;
         url?: string;
+        reuseExisting?: true;
+        slot?: string;
+        reload?: true;
       } | null;
       if (!p || typeof p.name !== 'string') return;
       if (typeof p.sessionId !== 'string' || typeof p.url !== 'string') return;
-      // userInitiated:false —— 这是插件在后台干完活自己要求开的页,不是用户点的。
-      // 标签照常落地、内容照常加载,但不得把侧边栏子窗口抢到前台打断用户
-      // (detached 形态 + Windows 上 focus() 即抢前台)。
-      void openUrlInSidebarBrowser(p.sessionId, p.url, { userInitiated: false }).catch(() => {
-        /* 标签落地失败(会话桶异常等)不致命,静默 */
+      const pluginPreview = isPluginInstanceKey(p.ghostId) && isDataOwnerPushStampCurrent(ownerStamp)
+        ? {
+            instanceId: p.ghostId,
+            ownerStamp,
+            ...(p.reuseExisting === true ? { reuseExisting: true as const } : {}),
+            ...(isValidPluginPreviewSlot(p.slot) ? { slot: p.slot } : {}),
+            ...(p.reload === true ? { reload: true as const } : {}),
+          }
+        : undefined;
+      void openUrlInSidebarBrowser(p.sessionId, p.url, { userInitiated: false, pluginPreview }).catch(() => {
+        log.warn('插件预览打开失败');
       });
       toast.info(i18n.t('chat.ghostPreview.opened'), {
         duration: 3000,

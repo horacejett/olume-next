@@ -1,22 +1,13 @@
-/**
- * openInSidebarBrowser —— "在侧边栏浏览器中打开"的统一入口。
- *
- * 消息流(MarkdownRenderer 的链接 / html 文件 chip)等远端调用点通过它把一个
- * URL 交给内置 RSB 浏览器:
- *   1. 给目标 session 新建一个 web-browser tab —— **每次都是新页签**,与
- *      Chrome"从外部应用打开链接"的行为一致;侧边栏没开时由第 2 步带出来,
- *      开着时用户直接看到新页签被激活。
- *   2. 请求右侧栏可见("已打开 → no-op"由 MainLayout 订阅端自行判断,
- *      见 sidebarCommands 的设计说明)。
- *
- * 本地文件必须先经 pathToFileUrl 转成 file:// URL:webview guest 跑在独立的
- * BROWSER_PARTITION 里,不认识主 renderer 的 xdt-file:// 自定义协议,file://
- * 是 guest 能直接加载的唯一本地形式。
- */
-
-import { addTab, ensureHydrated } from '../store';
+/** 默认新建浏览器标签。插件可按会话、身份和槽位或 URL 复用已有预览。 */
+import { isDataOwnerPushStampCurrent } from '@/contexts/dataOwnerGeneration';
+import { ensureSidebarTabWindowsStateReady, getSidebarTabWindowsState } from '@/lib/sidebarTabWindowState';
+import type { RsbPluginPreview, RsbWindowCommandRouteResult } from '../../../../shared/rightSidebarWindow';
+import { addTab, ensureHydrated, getBucket, patchTabState, setActiveTab, settleTabStateWrites } from '../store';
+import type { SidebarTabPluginPreviewNavigation } from '../../../../shared/sidebarTabWindow';
+import { peekBrowserTabNavigation, queueBrowserTabNavigation, settleBrowserTabNavigation } from './browserTabNavigation';
 import { requestRightSidebarVisibility } from './sidebarCommands';
 import { routeSidebarCommand } from './detachedSidebarRouting';
+import { getPendingTabHandoff, isTabHostedHere } from './tabHosting';
 import { isBrowserOpenablePath } from '../../../../shared/browserOpenableExts';
 
 /**
@@ -76,45 +67,172 @@ export function isLocalHtmlFileUrl(url: string): boolean {
 }
 
 export interface OpenUrlInSidebarBrowserOptions {
-  /**
-   * false = 不是用户当次手势(插件 preview 槽开页):标签照常开、内容照常加载,
-   * 但 detached 形态下不得把子窗口 show + focus 抢走用户前台。缺省 true。
-   */
+  /** 预览由插件触发，即便复用弹出的窗口也不请求原生焦点。 */
   userInitiated?: boolean;
+  pluginPreview?: RsbPluginPreview;
+  /** 目标窗口接收 main 已路由的命令后直接执行。 */
+  forwarded?: true;
 }
 
-/** 在指定 session 的侧边栏浏览器里新开一个页签加载 url,并确保侧边栏可见。 */
+type SidebarBrowserOpenResult = Exclude<RsbWindowCommandRouteResult, 'attached'> | 'opened';
+
+function previewUrlKey(url: string): string | undefined {
+  try {
+    return new URL(url).href;
+  } catch {
+    return undefined;
+  }
+}
+
+interface PluginPreviewTabState {
+  url?: string;
+  pluginPreview?: { instanceId: string; dataOwnerId: string | null; slot?: string };
+}
+
+function matchesPluginPreview(
+  tab: ReturnType<typeof getBucket>['tabs'][number],
+  pluginPreview: RsbPluginPreview,
+): boolean {
+  if (tab.kind !== 'web-browser' || !tab.state || typeof tab.state !== 'object') return false;
+  const { pluginPreview: identity } = tab.state as PluginPreviewTabState;
+  return identity?.instanceId === pluginPreview.instanceId &&
+    identity.dataOwnerId === pluginPreview.ownerStamp.dataOwnerId;
+}
+
+export async function updatePluginPreviewBrowserTab(
+  tabId: string,
+  { sessionId, url, pluginPreview }: SidebarTabPluginPreviewNavigation,
+  isCurrent: () => boolean,
+): Promise<void> {
+  const canNavigate = () => isCurrent() && isDataOwnerPushStampCurrent(pluginPreview.ownerStamp) && isTabHostedHere(tabId);
+  if (!canNavigate()) return;
+  const tab = getBucket(sessionId).tabs.find((item) => item.id === tabId);
+  if (!tab || !matchesPluginPreview(tab, pluginPreview)) return;
+  const state = tab.state as PluginPreviewTabState;
+  const currentSlot = state.pluginPreview?.slot;
+  if (typeof currentSlot === 'string' && currentSlot !== pluginPreview.slot) return;
+  const previousUrl = state.url ?? '';
+  const urlChanged = (previewUrlKey(previousUrl) ?? previousUrl) !== (previewUrlKey(url) ?? url);
+  if (!pluginPreview.slot && urlChanged) return;
+  const needsIdentityUpdate = Boolean(pluginPreview.slot && currentSlot !== pluginPreview.slot);
+  const needsWrite = urlChanged || needsIdentityUpdate;
+  const navigation = urlChanged || pluginPreview.reload
+    ? queueBrowserTabNavigation(tabId, urlChanged ? url : previousUrl, { reloadIfSame: pluginPreview.reload, deferred: needsWrite })
+    : undefined;
+  if (!needsWrite) return;
+  try {
+    await patchTabState(sessionId, tabId, (current) => ({
+      ...(current as PluginPreviewTabState),
+      ...(urlChanged ? { url, title: '', favicon: null, isAudible: false } : {}),
+      pluginPreview: {
+        instanceId: pluginPreview.instanceId,
+        dataOwnerId: pluginPreview.ownerStamp.dataOwnerId,
+        slot: pluginPreview.slot,
+      },
+    }));
+  } catch (error) {
+    if (navigation && peekBrowserTabNavigation(tabId) === navigation) {
+      await settleTabStateWrites(sessionId, tabId);
+      const restored = getBucket(sessionId).tabs.find((item) => item.id === tabId);
+      const rollbackUrl = canNavigate() ? (restored?.state as PluginPreviewTabState | undefined)?.url : undefined;
+      settleBrowserTabNavigation(tabId, navigation, false, rollbackUrl);
+    }
+    throw error;
+  }
+  if (navigation) settleBrowserTabNavigation(tabId, navigation, canNavigate());
+}
+
 export async function openUrlInSidebarBrowser(
   sessionId: string,
   url: string,
   options: OpenUrlInSidebarBrowserOptions = {},
-): Promise<void> {
-  const userInitiated = options.userInitiated !== false;
-  const routeResult = await routeSidebarCommand(
+): Promise<SidebarBrowserOpenResult> {
+  const { pluginPreview } = options;
+  const isCurrent = () => !pluginPreview || isDataOwnerPushStampCurrent(pluginPreview.ownerStamp);
+  if (!isCurrent()) return 'stale-context';
+  const userInitiated = !pluginPreview && options.userInitiated !== false;
+  const routeResult = options.forwarded ? 'attached' : await routeSidebarCommand(
     {
       type: 'open-web-browser',
       sessionId,
       url,
+      ...(pluginPreview ? { pluginPreview } : {}),
     },
     { userInitiated },
   );
+  if (!isCurrent()) return 'stale-context';
   if (routeResult !== 'attached') {
-    if (routeResult !== 'routed') return;
-    requestRightSidebarVisibility('open', { sessionId, userInitiated });
-    return;
+    if (routeResult === 'routed') requestRightSidebarVisibility('open', { sessionId, userInitiated });
+    return routeResult;
   }
-  // store.addTab 的乐观写以 bucket 已 hydrate 为前提(见 store 内
-  // addOrFocusSingletonTab 的注释):用户可能在切到 session 后立刻点链接,
-  // 此时 Shell 的异步 list 拉取尚未回包,直接 addTab 会与后到的 list 结果
-  // 互相覆盖。先 ensureHydrated(已 hydrate 时是同步 no-op)消除该竞态。
   await ensureHydrated(sessionId);
-  // initialState 形状与 RightSidebarShell popup 路径 / rsbBrowserBridge open
-  // 路径保持一致,plugin hydrate 不会看到意外字段。
+  if (!isCurrent()) return 'stale-context';
+  const pluginIdentity = pluginPreview && {
+    instanceId: pluginPreview.instanceId,
+    dataOwnerId: pluginPreview.ownerStamp.dataOwnerId,
+    ...(pluginPreview.slot ? { slot: pluginPreview.slot } : {}),
+  };
+  const slotKey = pluginPreview?.slot;
+  const urlKey = !slotKey && pluginPreview?.reuseExisting ? previewUrlKey(url) : undefined;
+  if (pluginPreview && (slotKey || urlKey)) {
+    await ensureSidebarTabWindowsStateReady();
+    if (!isCurrent()) return 'stale-context';
+    const conflictingTabIds = new Set<string>();
+    while (true) {
+      const bucket = getBucket(sessionId);
+      const windows = getSidebarTabWindowsState();
+      const previews = bucket.tabs.filter((tab) => !conflictingTabIds.has(tab.id) && matchesPluginPreview(tab, pluginPreview));
+      const getPreviewState = (tab: (typeof previews)[number]) => tab.state as PluginPreviewTabState;
+      const getSlot = (tab: (typeof previews)[number]) => {
+        const window = windows[tab.id];
+        const claim = window?.previewSlot;
+        if (window?.sessionId === sessionId && claim?.instanceId === pluginPreview.instanceId &&
+            isDataOwnerPushStampCurrent(claim.ownerStamp)) return claim.slot;
+        return getPreviewState(tab).pluginPreview?.slot;
+      };
+      const legacy = previews.filter((tab) => typeof getSlot(tab) !== 'string');
+      const match = slotKey
+        ? previews.find((tab) => getSlot(tab) === slotKey) ?? legacy.at(-1)
+        : legacy.find((tab) => {
+          const candidateUrl = getPreviewState(tab).url;
+          return typeof candidateUrl === 'string' && previewUrlKey(candidateUrl) === urlKey;
+        });
+      if (!match) break;
+
+      const handoff = getPendingTabHandoff(match.id);
+      if (handoff) {
+        await Promise.allSettled([handoff]);
+        if (!isCurrent()) return 'stale-context';
+        continue;
+      }
+      if (!isTabHostedHere(match.id) && (slotKey || pluginPreview.reload)) {
+        const routed = await window.electronAPI.sidebarTabWindow.focus(match.id, {
+          userInitiated: false,
+          statePatch: { pluginPreviewNavigation: { sessionId, url, pluginPreview } },
+        });
+        if (!isCurrent()) return 'stale-context';
+        if (routed === 'preview-slot-conflict') {
+          conflictingTabIds.add(match.id);
+          continue;
+        }
+        return routed === true ? 'routed' : 'stale-context';
+      }
+      await updatePluginPreviewBrowserTab(match.id, { sessionId, url, pluginPreview }, isCurrent);
+      if (!isCurrent()) return 'stale-context';
+      await setActiveTab(sessionId, match.id, { userInitiated: false });
+      if (!isCurrent()) return 'stale-context';
+      requestRightSidebarVisibility('open', { sessionId, userInitiated });
+      return 'opened';
+    }
+  }
   await addTab(sessionId, 'web-browser', {
     url,
     title: '',
     favicon: null,
     isAudible: false,
+    ...(pluginIdentity ? { pluginPreview: pluginIdentity } : {}),
   });
+  if (!isCurrent()) return 'stale-context';
   requestRightSidebarVisibility('open', { sessionId, userInitiated });
+  return 'opened';
 }

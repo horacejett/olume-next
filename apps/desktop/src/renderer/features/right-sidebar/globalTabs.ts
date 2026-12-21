@@ -546,6 +546,20 @@ export function setActiveGlobalTabId(tabId: string | null): void {
   notify();
 }
 
+type RevealSessionTabListener = (sessionId: string, tabId: string) => void;
+const revealListeners = new Set<RevealSessionTabListener>();
+
+export function requestRevealSessionTab(sessionId: string, tabId: string): void {
+  for (const listener of revealListeners) listener(sessionId, tabId);
+}
+
+export function subscribeRevealSessionTab(listener: RevealSessionTabListener): () => void {
+  revealListeners.add(listener);
+  return () => {
+    revealListeners.delete(listener);
+  };
+}
+
 export function subscribeGlobalTabs(cb: () => void): () => void {
   getGlobalTabsSnapshot();
   subscribers.add(cb);

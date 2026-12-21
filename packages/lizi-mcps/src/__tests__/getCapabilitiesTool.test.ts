@@ -102,7 +102,7 @@ describe('capabilities data source', () => {
     expect(entry!.detail).toContain('实际故障环境按需写进正文');
   });
 
-  it('session-handoff 写明 send_to_session 发给已有任务时 target_session_id 必传, 省略即静默新建 (#4884)', () => {
+  it('session-handoff 写明 send_to_session 发给已有任务时 target_session_id 必传, 省略即进入新建 (#4884)', () => {
     const entry = findCapability('session-handoff');
     expect(entry).toBeDefined();
     expect(entry!.detail).toContain('target_session_id 必传');
@@ -205,6 +205,52 @@ describe('get_capabilities tool', () => {
 });
 
 describe('当前任务的工具发现与执行', () => {
+  // v0.1.198 跨机创建：注册表单测无法覆盖 MCP 发现、授权和回执传递。用内存 transport 跑模型实际调用路径。
+  it('发现跨机新建参数，逐次授权原请求，返回目标电脑和实际执行目录', async () => {
+    const name = 'send_to_session';
+    const args = {
+      message: 'Start work', device: 'work-pc', title: 'Work', project_path: '/projects/product',
+      working_dir: '/projects/product', use_worktree: true, agent_kind: 'codex',
+      model: 'model-a', effort: 'high', fast: false,
+    };
+    const sendToSession = vi.fn(async () => ({
+      ok: true as const, targetDeviceId: 'work-pc', targetSessionId: 'work-pc::child',
+      agentKind: 'codex' as const, wakeKind: 'created' as const, targetTitle: 'Work', targetLastUserSendAt: null,
+      projectDir: '/projects/product', workspaceKind: 'project' as const,
+      workingDir: '/worktrees/child', worktreePath: '/worktrees/child',
+    }));
+    let allow = false;
+    const h = await connect(createXdtHelperMcpServer({
+      sendToSession,
+      authorizeCall: async input => {
+        expect(input).toMatchObject({ server: 'cindy_helper', sessionId: sessionCtx.sessionId, tool: name, args });
+        return allow ? { ok: true } : { ok: false, errorCode: 'USER_CANCELLED', message: '取消' };
+      },
+    }, sessionCtx));
+    const create = async () => parsePayload(await h.client.callTool({ name: 'call_tool', arguments: { name, args } }));
+    try {
+      const exact = parsePayload(await h.client.callTool({ name: 'list_tools', arguments: { name } }));
+      expect(exact).toMatchObject({ tool: { name, inputSchema: {
+        properties: { device: { type: 'string' }, project_path: expect.any(Object) }, additionalProperties: false,
+      } } });
+      expect(await create()).toMatchObject({ ok: false, errorCode: 'USER_CANCELLED' });
+      expect(sendToSession).not.toHaveBeenCalled();
+      allow = true;
+      expect(await create()).toMatchObject({
+        ok: true, target_device_id: 'work-pc', target_session_id: 'work-pc::child', wake_kind: 'created',
+        project_path: '/projects/product', workspace_kind: 'project', working_dir: '/worktrees/child',
+        worktree_path: '/worktrees/child',
+      });
+      expect(sendToSession).toHaveBeenCalledWith(expect.objectContaining({
+        dispatcherSessionId: sessionCtx.sessionId, message: 'Start work', device: 'work-pc', title: 'Work',
+        projectDir: '/projects/product', workingDir: '/projects/product', useWorktree: true,
+        agentKind: 'codex', model: 'model-a', effort: 'high', fast: false,
+      }));
+    } finally {
+      await h.cleanup();
+    }
+  });
+
   it('撤权后隐藏原有操作并拒绝旧调用，恢复后仍逐次授权', async () => {
     let surface: 'bot' | 'default' | 'restricted' = 'bot';
     let allow = true;

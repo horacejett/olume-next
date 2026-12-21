@@ -576,17 +576,21 @@ describe('cross-device actions use the task permission mode', () => {
   });
 
   it('requires action review for local and remote task messages', () => {
-    const helper = (target: unknown, toolName: string | undefined = 'call_tool') =>
-      getDesktopMcpToolApprovalPolicy({
-        serverName: 'cindy_helper',
-        ...(toolName ? { toolName } : {}),
-        toolParams: { name: 'send_to_session', args: { target_session_id: target, message: 'hi' } },
-      });
-    expect(helper('mbp::sess-9')).toBe('prompt-each-time');
-    expect(helper('mbp::sess-9', undefined)).toBe('prompt-each-time');
-    expect(helper('sess-9')).toBe('prompt-each-time');
-    expect(helper('local::sess-9')).toBe('prompt-each-time');
-    expect(helper(undefined)).toBe('prompt-each-time');
+    // v0.1.198 跨机新建只带 device。直连、渐进与 Codex 省略 toolName 时均不能沿用可信 server 的放行。
+    const name = 'send_to_session';
+    for (const target of [
+      { target_session_id: 'mbp::sess-9' }, { target_session_id: 'sess-9' },
+      { target_session_id: 'local::sess-9' }, {}, { device: 'local' }, { device: 'mbp' },
+    ]) {
+      const args = { ...target, message: 'hi' };
+      for (const call of [
+        { toolName: name, toolParams: args },
+        { toolName: 'call_tool', toolParams: { name, args } },
+        { toolParams: JSON.stringify({ name, args: JSON.stringify(args) }) },
+      ]) {
+        expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_helper', ...call })).toBe('prompt-each-time');
+      }
+    }
     // A follow-up continue into another computer's task is the same cross-computer write.
     const follow = (taskId: string, toolName: string) => getDesktopMcpToolApprovalPolicy({
       serverName: 'cindy_helper',

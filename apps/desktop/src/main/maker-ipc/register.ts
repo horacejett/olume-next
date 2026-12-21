@@ -920,6 +920,8 @@ import {
   prepareHandoffWorktree,
   shouldRecycleHandoffWorktreeOnFailure,
 } from './handoffWorktree.js';
+import { createRemoteSessionOpener } from './remoteSessionCreation.js';
+import { resolveHandoffProject } from '../mcp-integrations/projectManagement.js';
 import { validateHandoffWorkingDir } from './handoffWorkingDir.js';
 import { registerProjectPluginPolicyHandlers } from './projectPluginPolicyHandlers.js';
 import { registerLocalModelHandlers } from '../local-model-runtime/ipc.js';
@@ -5921,6 +5923,19 @@ const sessionBindings = createSessionBindingLifecycle<WiredSession, WiredSession
 /** Called only when the outgoing Maker is actually discarded, not on any error status. */
 export function releaseSessionBindingsForOwnerBoundary(): void {
   sessionBindings.releaseForOwnerBoundary();
+}
+
+export function captureRemotePluginTaskOpener(openerId: string) {
+  const opener = getMakerIfReady()?.getSession(openerId);
+  if (isDeviceLinkInvoke() || opener?.getStatus() !== 'active' || opener.remoteHostId) return undefined;
+  const inputs = getSessionActiveInputClientIds(openerId);
+  if (!inputs.length) return undefined;
+  const owner = captureDataOwnerBroadcastScope();
+  return async (qualifiedChildId: string) => {
+    if (isDataOwnerBroadcastScopeCurrent(owner)) {
+      await pluginTaskServiceForCurrentOwner?.().noteOpenedTask(openerId, inputs, qualifiedChildId);
+    }
+  };
 }
 
 let pluginTaskServiceForCurrentOwner: (() => PluginTaskService) | null = null;
@@ -12716,6 +12731,43 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 
   // 同账号另一台电脑上的任务发来的消息（Agent 的 send_to_session 传 deviceId::sessionId）。
   registerSessionHandoffIpc({
+    create: createRemoteSessionOpener({
+      openSession,
+      captureOwner: () => captureSessionOwner(),
+      withSessionLock: withSendToSessionLock,
+      sessionExists: async id => Boolean((await getDbClient().drizzle.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, id)).limit(1))[0]),
+      resolveProject: input => resolveHandoffProject(input, captureSessionOwner()),
+      validateDirectory: async directory => {
+        if (!(await checkRemoteWorkingDir(directory)).allowed)
+          return { ok: false, message: '目标电脑无法访问指定的工作目录。' };
+        return validateHandoffWorkingDir(directory);
+      },
+      resolveExecution: input => resolveSessionExecution({
+        agentKind: input.agentKind, model: input.model, effort: input.effort, fastMode: input.fast,
+      }),
+      prepareWorktree: async (id, directory) => {
+        const prepared = await prepareHandoffWorktree({
+          getForSession: worktreeManager.getForSession, listAll: worktreeManager.listAll,
+          detectCwd: worktreeManager.detectCwd, suggestName: worktreeManager.suggestName,
+          listBranches: worktreeManager.listBranches, resolveCommit: worktreeManager.revParseCommit,
+          createWorktree: worktreeManager.createWorktree, createId: () => id,
+          resolveFreshSource: resolveFreshSourceBranch,
+        }, undefined, directory);
+        return prepared.ok
+          ? { ok: true, path: prepared.meta.path, baseRef: prepared.meta.sourceBranch }
+          : { ok: false, errorCode: 'WORKTREE_UNAVAILABLE', message: prepared.message };
+      },
+      discardWorktree: async (id, path, assertOwner) => {
+        assertOwner();
+        if (worktreeManager.getForSession(id)?.path === path) await worktreeManager.removeWorktreeForSession(id);
+      },
+      openSessionCommit: async (row, assertCurrent) => {
+        const db = getDbClient();
+        assertCurrent();
+        await db.drizzle.insert(sessions).values(row).run();
+      },
+      broadcastCreated: broadcastSessionCreated,
+    }),
     send: (params) => sendToSessionInternal(params),
     captureAccess: deviceId => {
       const context = getDeviceLinkInvokeContext();
@@ -12737,8 +12789,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     validate: async (deviceId, input) => {
       const response = await invokeBotPeer(deviceId, 'maker:session:handoff', [{ action: 'validate-task-action', ...input }]);
-      const result = response.ok ? response.result as { valid?: unknown; released?: unknown } | null : null;
-      return result?.valid === true && (!input.release || result.released === true);
+      const result = response.ok ? response.result as { valid?: unknown; operationValidated?: unknown; released?: unknown } | null : null;
+      return result?.valid === true && (!input.operation || result.operationValidated === true) && (!input.release || result.released === true);
     },
   });
 

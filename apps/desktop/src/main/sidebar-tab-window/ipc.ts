@@ -10,15 +10,18 @@
 
 import { ipcMain, type BrowserWindow } from 'electron';
 
+import { getActiveDataOwnerPushStamp, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { MAKER_INVOKE } from '../maker-ipc/channels.js';
 import { createLogger } from '../logger.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
-import { requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
+import { requireEnum, requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
+import { parseGhostPreviewUrl } from '../../shared/ghost.js';
 import { MAX_STATE_JSON_BYTES } from '../../shared/rightSidebarTabState.js';
 import type { RsbWindowTabSnapshot } from '../../shared/rightSidebarWindow.js';
 import type {
   SidebarTabReturnSnapshot,
   SidebarTabWindowContext,
+  SidebarTabWindowFocusOptions,
   SidebarTabWindowOpenRequest,
 } from '../../shared/sidebarTabWindow.js';
 import {
@@ -28,6 +31,7 @@ import {
   SIDEBAR_TAB_WINDOW_PRESENTATION_READY_CHANNEL,
   SIDEBAR_TAB_WINDOW_RENDERER_READY_CHANNEL,
 } from '../../shared/sidebarTabWindow.js';
+import { parseRsbPluginPreview } from '../right-sidebar-window/ipc.js';
 import type { SidebarTabWindowsController } from './controller.js';
 
 const log = createLogger('sidebar-tab-window-ipc');
@@ -131,6 +135,28 @@ function parsePosition(raw: unknown): { x: number; y: number } | undefined {
   return { x: obj.x as number, y: obj.y as number };
 }
 
+function parseOptionalStatePatch(raw: unknown, name: string): SidebarTabWindowFocusOptions['statePatch'] {
+  if (raw === undefined || raw === null) return undefined;
+  if (Array.isArray(raw)) {
+    throwIpcError('INVALID_PARAMS', `${name} must be a plain object`);
+  }
+  const obj = requireObject(raw, name);
+  if (Object.hasOwn(obj, 'pluginPreviewNavigation')) {
+    if (Object.keys(obj).length !== 1) {
+      throwIpcError('INVALID_PARAMS', 'Plugin preview focus requires only the navigation target');
+    }
+    const target = requireObject(obj.pluginPreviewNavigation, 'pluginPreviewNavigation');
+    const sessionId = requireId(target.sessionId, 'pluginPreviewNavigation.sessionId');
+    const url = requireString(target.url, 'pluginPreviewNavigation.url');
+    const pluginPreview = parseRsbPluginPreview(target.pluginPreview);
+    if (!parseGhostPreviewUrl(url)) {
+      throwIpcError('INVALID_PARAMS', 'Invalid plugin preview URL');
+    }
+    return { pluginPreviewNavigation: { sessionId, url, pluginPreview } };
+  }
+  throwIpcError('INVALID_PARAMS', 'Plugin preview navigation required');
+}
+
 function parseOpenRequest(raw: unknown): SidebarTabWindowOpenRequest {
   const obj = requireObject(raw, 'open request');
   const targetWindowId = optionalNullableString(obj.targetWindowId, 'targetWindowId');
@@ -174,10 +200,26 @@ export function registerSidebarTabWindowIpc(opts: {
     }
   });
 
-  ipcMain.handle(MAKER_INVOKE.SIDEBAR_TAB_WINDOW_FOCUS, (event, tabId: unknown) => {
+  ipcMain.handle(MAKER_INVOKE.SIDEBAR_TAB_WINDOW_FOCUS, (event, tabId: unknown, options?: unknown) => {
     assertTrustedAppRendererEvent(event);
     const id = requireId(tabId, 'tabId');
-    controller.focus(id);
+    const opts = options === undefined ? {} : requireObject(options, 'options');
+    if (opts.userInitiated !== undefined && typeof opts.userInitiated !== 'boolean') {
+      throwIpcError('INVALID_PARAMS', 'userInitiated must be a boolean');
+    }
+    const statePatch = parseOptionalStatePatch(opts.statePatch, 'options.statePatch');
+    const navigation = statePatch?.pluginPreviewNavigation;
+    if (navigation) {
+      const { ownerStamp } = navigation.pluginPreview;
+      const current = getActiveDataOwnerPushStamp();
+      if (isAppSessionBoundaryPending() || ownerStamp.dataOwnerId !== current.dataOwnerId ||
+          ownerStamp.ownerGeneration !== current.ownerGeneration) return false;
+    }
+    const delivered = controller.focus(id, {
+      userInitiated: !navigation && opts.userInitiated !== false,
+      ...(statePatch ? { statePatch } : {}),
+    });
+    if (navigation) return delivered;
   });
 
   ipcMain.handle(MAKER_INVOKE.SIDEBAR_TAB_WINDOW_RETURN_TAB, (event, tabId: unknown) => {
@@ -227,6 +269,11 @@ export function registerSidebarTabWindowIpc(opts: {
     const slot = controller.slotForSender(event.sender);
     if (!slot || !controller.slotOwnsTab(slot, tabId)) {
       log.warn('SIDEBAR_TAB_WINDOW_MERGE_BACK from non-owner sender, ignored', { tabId });
+      return;
+    }
+    if (obj.phase !== undefined) {
+      const phase = requireEnum(obj.phase, ['prepare', 'cancel'] as const, 'phase');
+      controller.setReturning(tabId, phase === 'prepare');
       return;
     }
     controller.mergeBack(event.sender, tabId, snapshot);

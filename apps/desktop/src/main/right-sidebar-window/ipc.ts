@@ -13,8 +13,13 @@ import type { SubagentProvider } from '@cindy/maker-shared/subagent-workspace';
 import { MAKER_INVOKE, MAKER_SEND } from '../maker-ipc/channels.js';
 import { createLogger } from '../logger.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
+import { getActiveDataOwnerPushStamp, isAppSessionBoundaryPending } from '../appSessionState.js';
+import { isDataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
+import { isPluginInstanceKey } from '../../shared/pluginIdentity.js';
+import { parseGhostPreviewUrl } from '../../shared/ghost.js';
 import { requireEnum, requireObject, throwIpcError } from '../utils/ipcValidate.js';
 import type {
+  RsbPluginPreview,
   RsbWindowCommand,
   RsbWindowCommandRouteRequest,
   RsbWindowContext,
@@ -23,6 +28,7 @@ import {
   MAX_STATE_JSON_BYTES,
 } from '../../shared/rightSidebarTabState.js';
 import {
+  isValidPluginPreviewSlot,
   RSB_WINDOW_PRESENTATION_READY_CHANNEL,
   RSB_WINDOW_REFRESH_CONTEXT_CHANNEL,
   RSB_WINDOW_RENDERER_READY_CHANNEL,
@@ -93,6 +99,24 @@ function parseContext(raw: unknown): RsbWindowContext {
   };
 }
 
+export function parseRsbPluginPreview(raw: unknown): RsbPluginPreview {
+  const preview = requireObject(raw, 'pluginPreview');
+  if (!isPluginInstanceKey(preview.instanceId) || !isDataOwnerPushStamp(preview.ownerStamp) ||
+      (preview.reuseExisting !== undefined && preview.reuseExisting !== true) ||
+      (preview.slot !== undefined && !isValidPluginPreviewSlot(preview.slot)) ||
+      (preview.reload !== undefined && preview.reload !== true)) {
+    throwIpcError('INVALID_PARAMS', 'Invalid plugin preview context');
+  }
+  const { dataOwnerId, ownerGeneration } = preview.ownerStamp;
+  return {
+    instanceId: preview.instanceId,
+    ownerStamp: { dataOwnerId, ownerGeneration },
+    ...(preview.reuseExisting === true ? { reuseExisting: true } : {}),
+    ...(typeof preview.slot === 'string' ? { slot: preview.slot } : {}),
+    ...(preview.reload === true ? { reload: true } : {}),
+  };
+}
+
 function parseCommand(raw: unknown): RsbWindowCommand {
   const r = requireObject(raw, 'command');
   if (
@@ -112,7 +136,14 @@ function parseCommand(raw: unknown): RsbWindowCommand {
     if (typeof r.url !== 'string' || r.url.length === 0) {
       throwIpcError('INVALID_PARAMS', 'command.url required');
     }
-    return { type: r.type, sessionId: r.sessionId, url: r.url };
+    if (r.type === 'open-mail-preview' || r.pluginPreview === undefined) {
+      return { type: r.type, sessionId: r.sessionId, url: r.url };
+    }
+    if (!parseGhostPreviewUrl(r.url)) throwIpcError('INVALID_PARAMS', 'Invalid plugin preview URL');
+    return {
+      type: r.type, sessionId: r.sessionId, url: r.url,
+      pluginPreview: parseRsbPluginPreview(r.pluginPreview),
+    };
   }
   if (r.type === 'open-mail-card') {
     if (typeof r.callId !== 'string' || !r.callId || r.callId.length > 128) {
@@ -289,10 +320,13 @@ function parseCommandRouteRequest(raw: unknown): RsbWindowCommandRouteRequest {
   if (request.userInitiated !== undefined && typeof request.userInitiated !== 'boolean') {
     throwIpcError('INVALID_PARAMS', 'request.userInitiated must be boolean');
   }
+  const command = parseCommand(request.command);
+  const userInitiated = command.type === 'open-web-browser' && command.pluginPreview
+    ? false : request.userInitiated;
   return {
-    command: parseCommand(request.command),
+    command,
     allowOpen: request.allowOpen,
-    ...(request.userInitiated === undefined ? {} : { userInitiated: request.userInitiated }),
+    ...(userInitiated === undefined ? {} : { userInitiated }),
   };
 }
 
@@ -419,11 +453,18 @@ export function registerRsbWindowIpc(opts: {
     controller.close();
   });
 
-  ipcMain.handle(MAKER_INVOKE.RSB_WINDOW_SET_DETACHED, (event, detached: unknown, rawHandoff: unknown) => {
+  ipcMain.handle(MAKER_INVOKE.RSB_WINDOW_SET_DETACHED, (event, detached: unknown, rawHandoff: unknown, rawPhase: unknown) => {
     if (typeof detached !== 'boolean') {
       throwIpcError('INVALID_PARAMS', 'detached required (boolean)');
     }
     const handoff = parseTabHandoff(rawHandoff);
+    if (rawPhase !== undefined) {
+      const phase = requireEnum(rawPhase, ['prepare', 'cancel'] as const, 'phase');
+      if (detached || handoff || event.sender !== controller.getSidebarWebContents()) {
+        throwIpcError('PERMISSION_DENIED', 'return phase requires the detached sidebar sender');
+      }
+      return controller.setReturning(phase === 'prepare');
+    }
     if (handoff) {
       const main = getMainWindow();
       const sidebarWc = controller.getSidebarWebContents();
@@ -495,6 +536,12 @@ export function registerRsbWindowIpc(opts: {
     if (!main || main.isDestroyed() || event.sender !== main.webContents) {
       log.warn('RSB_WINDOW_SEND_COMMAND from non-main-window sender, dropped');
       return 'stale-context';
+    }
+    if (request.command.type === 'open-web-browser' && request.command.pluginPreview) {
+      const { ownerStamp } = request.command.pluginPreview;
+      const current = getActiveDataOwnerPushStamp();
+      if (isAppSessionBoundaryPending() || ownerStamp.dataOwnerId !== current.dataOwnerId ||
+          ownerStamp.ownerGeneration !== current.ownerGeneration) return 'stale-context';
     }
     return controller.routeCommand(request);
   });

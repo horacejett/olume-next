@@ -191,7 +191,9 @@ import { PinnedSection, type PinnedSidebarEntry } from './sidebar/sections/Pinne
 import { ProjectNode as ProjectNodeView } from './sidebar/sections/ProjectNode';
 import { compareDialogueSessions, type DialogueSortBy } from './sidebar/sections/DialogueSection';
 import { hasSettledOnlineDeviceSection } from './lib/mainListModel';
-import { sidebarPriorityContext } from './lib/sidebarPriorityContext';
+import { usePendingInteractionKey } from './sidebar/useRemoteScheduleActivity';
+import { sessionRowKey } from './sidebar/sessionRowKey';
+import { remoteInboxPhase, sidebarPriorityContext } from './lib/sidebarPriorityContext';
 import {
   holdSidebarViewedPriority,
   ProjectsSection,
@@ -206,6 +208,7 @@ import {
 } from './lib/sessionRemovalNavigation';
 import { onRequestSessionSwitch, pickAdjacentSessionId } from './lib/sessionSwitchCommands';
 import {
+  canAutoReadScheduleRuns,
   unreadSuccessScheduleRunIds,
   type AutomationScheduleAction,
   type AutomationScheduleSessionInfo,
@@ -214,10 +217,11 @@ import {
 import {
   getSessionDeviceId,
   remoteProjectsStore,
-  useRemoteScheduleIndex,
+  useRemoteScheduleIndexByRow,
+  useRemoteScheduleSignals,
 } from '@/features/device-link/remoteProjectsStore';
 import {
-  getRemoteSessionActivity,
+  getRemoteSidebarPhase,
   useRemoteSessionActivity,
   useRemoteSessionActivityRevision,
 } from '@/features/device-link/remoteSessionActivityStore';
@@ -550,7 +554,6 @@ export function CCAgentSidebarUpper() {
   // /bots/* 与任务列表共用本侧栏:正在看的伙伴会话同样算「注视中」,不记未读、不发通知。
   const viewedBotSessionId = useViewedBotSessionId();
   const scheduleSessionIndex = usePublishedAutomationScheduleSessionIndex();
-  const remoteScheduleIndex = useRemoteScheduleIndex();
   // 侧栏右侧 urgent 红点的"额外"来源:定时任务未读且失败(status != 'success')。
   // sessionAttentionStore 只跟踪 chat 内 attention;schedule 未读通过 sidebarNotifications
   // 合并进 hasAttentionNotification,但 attentionKind 缺失导致默认走绿(见 SessionItem
@@ -558,11 +561,11 @@ export function CCAgentSidebarUpper() {
   // 把它们提到 urgent 红档,避免"失败的 automation 被涂成 Completed"的误导。
   const unreadFailedScheduleSessionIds = useMemo(() => {
     const next = new Set<string>();
-    for (const [sessionId, info] of [...scheduleSessionIndex, ...remoteScheduleIndex]) {
+    for (const [sessionId, info] of scheduleSessionIndex) {
       if (info.hasUnreadFailedRun) next.add(sessionId);
     }
     return next;
-  }, [scheduleSessionIndex, remoteScheduleIndex]);
+  }, [scheduleSessionIndex]);
   const navigate = useNavigate();
 
   // Workdir-browse mode (skillhub Market sidebar pattern). When the user
@@ -704,12 +707,12 @@ export function CCAgentSidebarUpper() {
   // 完成未读(如重启后 attention store 还没填充)会丢绿点(codex review)。
   const railNotifications = useMemo(() => {
     const unread = new Set<string>();
-    for (const [sessionId, info] of [...scheduleSessionIndex, ...remoteScheduleIndex]) {
+    for (const [sessionId, info] of scheduleSessionIndex) {
       if (info.hasUnreadRun) unread.add(sessionId);
     }
     if (unread.size === 0) return attentionNotifications;
     return new Set([...attentionNotifications, ...unread]);
-  }, [attentionNotifications, scheduleSessionIndex, remoteScheduleIndex]);
+  }, [attentionNotifications, scheduleSessionIndex]);
 
   useOrcaWorkerAttentionWatcher(sessionsHook.sessions, activeSessionId);
 
@@ -1013,7 +1016,7 @@ function ExpandedView({
         const unreadRunIds = sessionIds.flatMap(
           (sessionId) =>
             (deviceId
-              ? remoteProjectsStore.getSessionScheduleInfo(sessionId)
+              ? remoteProjectsStore.getSessionScheduleInfo(sessionId, deviceId)
               : scheduleSessionIndex.get(sessionId)
             )?.unreadRunIds ?? [],
         );
@@ -1283,27 +1286,25 @@ function ExpandedView({
       onSessionNeedsReply: handleSessionNeedsReply,
     },
   );
-  const remoteScheduleIndex = useRemoteScheduleIndex();
+  const remoteScheduleIndex = useRemoteScheduleIndexByRow();
+  const remoteSchedules = useRemoteScheduleSignals();
   // Lead 的 kind / 未读已并入其 Worker 的出错 / 等待确认(lib/orcaLeadWorkerAttention.ts)。
   const attentionKinds = useSessionAttentionKindsWithOrcaLeads();
   const orcaLeadWorkerAttention = useOrcaLeadWorkerAttention();
   const urgentSet = useSessionAttentionUrgencySet();
   const unreadScheduleSessionIds = useMemo(() => {
     const next = new Set<string>();
-    for (const [sessionId, info] of [...scheduleSessionIndex, ...remoteScheduleIndex]) {
+    for (const [sessionId, info] of scheduleSessionIndex) {
       if (info.hasUnreadRun) next.add(sessionId);
     }
     return next;
+  }, [scheduleSessionIndex]);
+  // 任务 ID 在不同设备间可重复。混合列表只按行键查找，避免远端分组沿用本机同名任务。
+  const automationGroupingIndex = useMemo(() => {
+    const byRow = new Map(remoteScheduleIndex);
+    for (const [id, info] of scheduleSessionIndex) byRow.set(sessionRowKey({ id }), info);
+    return byRow;
   }, [scheduleSessionIndex, remoteScheduleIndex]);
-  // 自动化分组按任务所属电脑取索引：远程会话用该设备镜像的状态、下次运行与操作身份，
-  // 本机会话仍以本机索引为准（session id 全局唯一，两份不会互相覆盖真实条目）。
-  const automationGroupingIndex = useMemo(
-    () =>
-      remoteScheduleIndex.size === 0
-        ? scheduleSessionIndex
-        : new Map([...remoteScheduleIndex, ...scheduleSessionIndex]),
-    [scheduleSessionIndex, remoteScheduleIndex],
-  );
   const sidebarNotifications = useMemo(() => {
     const withOrcaLeads = mergeOrcaLeadNotifications(notifications, orcaLeadWorkerAttention);
     if (unreadScheduleSessionIds.size === 0) return withOrcaLeads;
@@ -1313,16 +1314,20 @@ function ExpandedView({
 
   const markAutomationSessionRunsRead = useCallback(
     (sessionId: string) => {
-      const info =
-        remoteProjectsStore.getSessionScheduleInfo(sessionId) ??
-        scheduleSessionIndex.get(sessionId);
+      const deviceId = getSessionDeviceId(sessionId);
+      const info = deviceId
+        ? remoteProjectsStore.getSessionScheduleInfo(sessionId, deviceId)
+        : scheduleSessionIndex.get(sessionId);
       // 成功进入即已读；历史失败在任务内容实际展示时确认，保留横幅、只清红点。
       const successUnreadRunIds = info ? unreadSuccessScheduleRunIds(info) : [];
       if (successUnreadRunIds.length === 0) return;
+      if (!canAutoReadScheduleRuns(
+        sessionId, deviceId, allSessionsForNotificationRef.current, remoteSessionsForNotificationRef.current,
+      )) return;
       // …AndSync:settle 后无条件触发 renderer 本地刷新。跨实例场景下这些 runId
       // 可能在 DB 里早已被另一实例标为已读(main no-op 且不广播),没有本地刷新
       // 通道的话,这里的过期未读快照永远等不到事件、红点无法自愈。
-      void markScheduleRunsReadAndSync(successUnreadRunIds, getSessionDeviceId(sessionId));
+      void markScheduleRunsReadAndSync(successUnreadRunIds, deviceId);
     },
     [scheduleSessionIndex, remoteScheduleIndex],
   );
@@ -1338,8 +1343,7 @@ function ExpandedView({
         notifications: sidebarNotifications,
         attentionKinds,
         urgentSessionIds: urgentSet,
-        remotePhaseOf: (sessionId, deviceId) =>
-          getRemoteSessionActivity(sessionId, deviceId)?.phase,
+        remotePhaseOf: getRemoteSidebarPhase,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 getRemoteSessionActivity 读到的整表内容
     [
@@ -1348,13 +1352,13 @@ function ExpandedView({
       attentionKinds,
       urgentSet,
       remoteActivityRevision,
+      remoteSchedules,
     ],
   );
 
   // 置顶区项目行的聚合灯(ProjectsSection.lampAgg / rail projectAgg 同款口径):
   // 聚合集合 = 该行下实际渲染的会话(displaySessions ?? project.sessions),
   // 灯亮进去一定找得到亮的行。revision 订阅让 device-link 远程镜像推送能触发重算。
-  const pinnedRemoteActivityRevision = useRemoteSessionActivityRevision();
   const pinnedProjectLamp = useCallback(
     (list: readonly Session[]) =>
       aggregateSessionLamps(
@@ -1366,13 +1370,14 @@ function ExpandedView({
           urgentSessionIds: urgentSet,
         },
       ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pinnedRemoteActivityRevision 代表 remoteLampOf 读到的整表内容
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 remoteLampOf 读到的整表内容
     [
       displayRunningSessionIds,
       sidebarNotifications,
       attentionKinds,
       urgentSet,
-      pinnedRemoteActivityRevision,
+      remoteActivityRevision,
+      remoteSchedules,
     ],
   );
 
@@ -1905,8 +1910,8 @@ function ExpandedView({
       }
     }
     return next;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pinnedRemoteActivityRevision 代表 remoteLampOf 读到的整表内容
-  }, [visiblePinnedEntries, pinnedRemoteActivityRevision]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 remoteLampOf 读到的整表内容
+  }, [visiblePinnedEntries, remoteActivityRevision, remoteSchedules]);
 
   const visibleUnclassified = useMemo(() => {
     const sessions = vendorPredicate
@@ -1970,24 +1975,31 @@ function ExpandedView({
     selectedMachineId,
   ]);
 
+  const pendingInteractions = usePendingInteractionKey();
   const projectPriorityProjection = useMemo(() => {
+    const pending = new Set(pendingInteractions ? pendingInteractions.split('\n') : []);
     const waiting = new Set<string>(urgentSet);
     for (const [sessionId, kind] of attentionKinds) {
       if (kind === 'awaiting' || kind === 'error') waiting.add(sessionId);
     }
+    const base = {
+      runningSessionIds: displayRunningSessionIds,
+      attentionSessionIds: sidebarNotifications,
+      waitingSessionIds: waiting,
+      remoteUnreadScheduleRows: remoteSchedules.unread,
+      remoteWaitingRows: remoteSchedules.failed,
+    };
+    const remotePhaseOf = (session: Session) =>
+      remoteInboxPhase(session, remoteSchedules.running, pending.has(session.id));
     const natural = sidebarPriorityContext(
-      {
-        runningSessionIds: displayRunningSessionIds,
-        attentionSessionIds: sidebarNotifications,
-        waitingSessionIds: waiting,
-      },
+      base,
       [
         ...visibleProjects.flatMap((project) => project.sessions),
         ...groups.bots.flatMap((bot) => bot.sessions),
         ...visibleDialogues,
         ...visibleUnclassified,
       ],
-      (session) => getRemoteSessionActivity(session.id, session.deviceLinkDeviceId)?.phase,
+      remotePhaseOf,
     );
     const hold = advanceViewedPriorityHold(
       {
@@ -2000,6 +2012,8 @@ function ExpandedView({
       Date.now(),
     );
     return {
+      base,
+      remotePhaseOf,
       context: {
         ...natural,
         heldPriorityRanks: hold.heldPriorityRanks,
@@ -2012,7 +2026,9 @@ function ExpandedView({
     attentionKinds,
     displayRunningSessionIds,
     groups.bots,
+    pendingInteractions,
     remoteActivityRevision,
+    remoteSchedules,
     sidebarNotifications,
     urgentSet,
     viewedSessionId,
@@ -2163,14 +2179,8 @@ function ExpandedView({
   // 那一下就会换掉整表 onClick,把「切任务」变成「全表重画」。
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
-  const urgentSetRef = useRef(urgentSet);
-  urgentSetRef.current = urgentSet;
-  const attentionKindsRef = useRef(attentionKinds);
-  attentionKindsRef.current = attentionKinds;
-  const runningSessionIdsRef = useRef(displayRunningSessionIds);
-  runningSessionIdsRef.current = displayRunningSessionIds;
-  const sidebarNotificationsRef = useRef(sidebarNotifications);
-  sidebarNotificationsRef.current = sidebarNotifications;
+  const priorityProjectionRef = useRef(projectPriorityProjection);
+  priorityProjectionRef.current = projectPriorityProjection;
   // viewedSessionId 同理:handleActionClick 只在触发归档那一刻用它算重定向目标。
   const viewedSessionIdRef = useRef(viewedSessionId);
   viewedSessionIdRef.current = viewedSessionId;
@@ -2513,23 +2523,11 @@ function ExpandedView({
       setSelectionAnchorSessionId(id);
       // 清点会先于路由更新抹掉 attention。必须先按当前档位钉住,否则
       // ProjectsSection 首次 hold 只能读到 rest,刚打开的完成未读仍会立刻沉底。
-      const waiting = new Set(urgentSetRef.current);
-      for (const [sessionId, kind] of attentionKindsRef.current) {
-        if (kind === 'awaiting' || kind === 'error') waiting.add(sessionId);
-      }
       const target = sessionsByIdRef.current.get(id);
-      holdSidebarViewedPriority(
-        id,
-        sidebarPriorityContext(
-          {
-            runningSessionIds: runningSessionIdsRef.current,
-            attentionSessionIds: sidebarNotificationsRef.current,
-            waitingSessionIds: waiting,
-          },
-          target ? [target] : [],
-          (session) => getRemoteSessionActivity(session.id, session.deviceLinkDeviceId)?.phase,
-        ),
-      );
+      const { base, context, remotePhaseOf } = priorityProjectionRef.current;
+      if (!context.ambiguousSessionIds?.has(id)) {
+        holdSidebarViewedPriority(id, sidebarPriorityContext(base, target ? [target] : [], remotePhaseOf));
+      }
       // F-SB-7: Clear done notification on click
       clearNotification(id);
       markAutomationSessionRunsRead(id);
@@ -4509,6 +4507,7 @@ function RailPanels({
 
   // 远程活动镜像整表版本号:项目行聚合灯 / 折叠豁免要跟上被控端 relay 推送。
   const remoteActivityRevision = useRemoteSessionActivityRevision();
+  const remoteSchedules = useRemoteScheduleSignals();
   const cindyMakeSessions = useMemo(() => {
     const running = new Set(runningSessionIds);
     const attention = new Set(notifications);
@@ -4524,7 +4523,7 @@ function RailPanels({
       attentionSessionIds: attention,
       waitingSessionIds: waiting,
     });
-  }, [cindyMake, sortBy, runningSessionIds, notifications, urgentSet, remoteActivityRevision]);
+  }, [cindyMake, sortBy, runningSessionIds, notifications, urgentSet, remoteActivityRevision, remoteSchedules]);
 
   // 可见性口径的「当前会话」:files 路由下 activeSessionId 为 undefined,被浏览
   // 文件的会话若排在折叠上限外且无灯语会被折进「显示全部」(codex review)。
@@ -4540,7 +4539,7 @@ function RailPanels({
         { runningSessionIds, notifications, attentionKinds, urgentSessionIds: urgentSet },
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 remoteLampOf 读到的整表内容
-    [runningSessionIds, notifications, attentionKinds, urgentSet, remoteActivityRevision],
+    [runningSessionIds, notifications, attentionKinds, urgentSet, remoteActivityRevision, remoteSchedules],
   );
 
   // 面板未读集 = 本地 notifications ∪ 有远程活动条目的会话:折叠豁免
@@ -4560,7 +4559,7 @@ function RailPanels({
     if (remoteIds.length === 0) return notifications;
     return new Set([...notifications, ...remoteIds]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 remoteLampOf 读到的整表内容
-  }, [notifications, dialogues, unclassified, projects, cindyMake, remoteActivityRevision]);
+  }, [notifications, dialogues, unclassified, projects, cindyMake, remoteActivityRevision, remoteSchedules]);
 
   // 项目列表折叠:纯硬性上限(ProjectsSection 同口径,默认 20)+「显示全部 N 项」。
   const projectsView = useMemo(

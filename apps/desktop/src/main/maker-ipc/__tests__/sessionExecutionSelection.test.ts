@@ -59,7 +59,9 @@ describe('ordinary Session model selection', () => {
   });
   it('rejects disconnected saved routes and unavailable Agents', async () => {
     const disconnected = setup({ readProviderRouting: async () => ({ ...routing, availability: { ...routing.availability, codex: [] } }) });
-    await expect(disconnected.resolve({}, 'caller')).rejects.toThrow('没有已连接');
+    await expect(disconnected.resolve({}, 'caller')).rejects.toMatchObject({
+      code: 'PROVIDER_ROUTE_UNAVAILABLE', message: expect.stringContaining('没有已连接'),
+    });
     await expect(setup({ availableAgents: () => ['pi'] }).resolve({}, 'caller')).rejects.toThrow('Agent codex');
   });
   it('validates requested tuning with the selected provider', async () => {
