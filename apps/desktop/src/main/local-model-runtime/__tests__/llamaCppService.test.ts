@@ -1,3 +1,4 @@
+// Copyright 2026 XD Inc. Apache-2.0. OLUME 适配 makecindy/cindy v0.1.198 llamaCppService.test.ts。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -17,11 +18,18 @@ const mocks = vi.hoisted(() => ({
   ownerProof: vi.fn(),
   probeOwner: vi.fn(),
   release: vi.fn(),
+  realpath: vi.fn(),
+  lstat: vi.fn(),
+  bindError: vi.fn(),
+  connect: vi.fn(),
+  visit: vi.fn<VisitWindowsListener>(),
 }));
 vi.mock('../../scheduler-host/proc-util.js', () => ({ killProcessTree: mocks.killTree }));
 vi.mock('node:fs/promises', async (original) => ({
   ...(await original<typeof import('node:fs/promises')>()),
   rename: mocks.rename,
+  realpath: mocks.realpath,
+  lstat: mocks.lstat,
   readdir: mocks.readdir,
   readFile: mocks.readFile,
   stat: mocks.stat,
@@ -41,16 +49,22 @@ vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
   spawn: mocks.spawn,
 }));
+vi.mock('../windowsLlamaListener.js', () => ({ visitWindowsListener: mocks.visit }));
 vi.mock('node:net', () => ({
-  createServer: () => ({
-    once() {},
-    listen(_port: number, _host: string, cb: () => void) {
-      cb();
-    },
-    close(cb: () => void) {
-      cb();
-    },
-  }),
+  createConnection: mocks.connect,
+  createServer() {
+    const probe = new EventEmitter();
+    return Object.assign(probe, {
+      listen(port: number, host: string, cb: () => void) {
+        const error = mocks.bindError(port, host);
+        if (error) probe.emit('error', error);
+        else cb();
+      },
+      close(cb: () => void) {
+        cb();
+      },
+    });
+  },
 }));
 vi.mock('../llamaCppDownloads.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../llamaCppDownloads.js')>()),
@@ -59,12 +73,20 @@ vi.mock('../llamaCppDownloads.js', async (importOriginal) => ({
   resolveLlamaCppRelease: mocks.release,
 }));
 import { LlamaCppResumeReadError } from '../llamaCppDownloads.js';
-import { createLlamaCppService, managedModelId } from '../llamaCppService.js';
+import { createLlamaCppService, getManagedLlamaCppService, managedModelId } from '../llamaCppService.js';
+import { MANAGED_LLAMACPP_PROVIDER_ID, LLAMACPP_MANAGED_PORT } from '../../../shared/llamaCpp.js';
+import { createWindowsLlamaRecovery } from '../windowsLlamaRecovery.js';
+import type { VisitWindowsListener } from '../windowsLlamaListener.js';
+import { windowsTarBin } from '../windowsTarBin.js';
 
+const downloadPorts = { fetch: vi.fn<typeof fetch>(), transfer: vi.fn() };
 let root: string;
 beforeEach(async () => {
+  vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected fetch'); }));
   const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   mocks.rename.mockImplementation(fs.rename);
+  mocks.realpath.mockImplementation(fs.realpath);
+  mocks.lstat.mockImplementation(fs.lstat);
   mocks.readdir.mockImplementation(fs.readdir);
   mocks.readFile.mockImplementation(fs.readFile);
   mocks.stat.mockImplementation(fs.stat);
@@ -74,12 +96,11 @@ beforeEach(async () => {
     identity: { version: 1, port: 12345, token: 'test-owner' },
     close: vi.fn(async () => { mocks.probeOwner.mockResolvedValue('ended'); }),
   }));
-  // Service tests use fake children; taskkill outcomes are covered by procUtilRetry.
   mocks.killTree.mockImplementation((_pid, child, finish) => {
     child.kill('SIGKILL');
     finish?.(true);
   });
-  root = await mkdtemp(path.join(os.tmpdir(), 'cindy-llamacpp-service-test-'));
+  root = await mkdtemp(path.join(os.tmpdir(), 'olume-llamacpp-service-test-'));
   mocks.resolve.mockResolvedValue({
     revision: 'a'.repeat(40),
     files: [{ name: 'model.gguf', size: 4, sha256: 'a'.repeat(64) }],
@@ -104,8 +125,8 @@ describe('managed llama.cpp model lifecycle', () => {
       const stale = createLlamaCppService(root, () => ({}), validate);
       const configure = vi.fn(async () => {});
       const run = () => action === 'download'
-        ? stale.download({ repo: 'owner/model', file: 'model.gguf' })
-        : action === 'install' ? stale.install() : stale.configure(configure);
+        ? stale.download({ repo: 'owner/model', file: 'model.gguf' }, downloadPorts)
+        : action === 'install' ? stale.install(downloadPorts) : stale.configure(configure);
       await remover.remove(async () => { present = false; });
       await expect(run()).rejects.toThrow('LOCAL_LLAMACPP_NOT_READY');
       expect(mocks.release).not.toHaveBeenCalled();
@@ -114,8 +135,6 @@ describe('managed llama.cpp model lifecycle', () => {
       expect(configure).not.toHaveBeenCalled();
       expect(await readdir(path.join(root, 'llamacpp-runtime'))).toEqual([]);
 
-      // A re-add is allowed without a tombstone. While validating, another
-      // instance cannot delete; cancellation must still stop the pending write.
       present = true;
       validate.mockImplementationOnce(async () => {
         await expect(remover.remove(async () => { present = false; })).rejects.toThrow('BUSY');
@@ -126,7 +145,6 @@ describe('managed llama.cpp model lifecycle', () => {
       expect(mocks.release).not.toHaveBeenCalled();
       expect(mocks.resolve).not.toHaveBeenCalled();
       expect(configure).not.toHaveBeenCalled();
-      // Stop at release lookup rather than unpacking a real runtime.
       if (action === 'install') {
         mocks.release.mockRejectedValueOnce(new Error('RELEASE_LOOKUP_REACHED'));
         await expect(run()).rejects.toThrow('RELEASE_LOOKUP_REACHED');
@@ -136,7 +154,7 @@ describe('managed llama.cpp model lifecycle', () => {
     },
   );
   it.each(
-    ['write', 'rename', 'success'].flatMap((stage) =>
+    ['write', 'rename', 'owner switch', 'success'].flatMap((stage) =>
       ['absent', 'invalid-json', 'missing-binary'].map((previous) => ({ stage, previous })),
     ),
   )(
@@ -144,19 +162,17 @@ describe('managed llama.cpp model lifecycle', () => {
     async ({ stage, previous }) => {
       const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
       const source = path.join(root, 'archive-source');
+      const binary = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
       await mkdir(source);
-      await writeFile(
-        path.join(source, process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'),
-        'stub',
-      );
+      await writeFile(path.join(source, binary), 'stub');
       mocks.release.mockResolvedValue({ name: 'runtime.tar', version: 'test', size: 10 });
       mocks.download.mockImplementation(async (_asset, dest) => {
-        execFileSync(process.platform === 'win32' ? 'tar.exe' : '/usr/bin/tar', [
+        execFileSync(process.platform === 'win32' ? windowsTarBin() : '/usr/bin/tar', [
           '-cf',
           dest,
           '-C',
           source,
-          '.',
+          binary,
         ]);
       });
       const error = Object.assign(new Error('manifest publication failed'), { code: 'ENOSPC' });
@@ -190,13 +206,24 @@ describe('managed llama.cpp model lifecycle', () => {
         );
       const service = createLlamaCppService(root);
       if (stage === 'success') {
-        await service.install();
+        await service.install(downloadPorts);
         expect((await service.snapshot()).installed).toBe(true);
         expect((await readdir(runtime)).some((name) => name.startsWith('test-install-'))).toBe(
           true,
         );
+      } else if (stage === 'owner switch') {
+        // 暂存安装已移动，准备发布清单前原始所有者失效。
+        const check = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => {
+          throw new Error('OWNER_CHANGED');
+        });
+        await expect(service.install(downloadPorts, check)).rejects.toThrow('OWNER_CHANGED');
+        expect((await readdir(runtime)).sort()).toEqual(
+          previous === 'absent'
+            ? ['unrelated-installation']
+            : ['current.json', 'unrelated-installation'],
+        );
       } else {
-        await expect(service.install()).rejects.toBe(error);
+        await expect(service.install(downloadPorts)).rejects.toBe(error);
         expect((await readdir(runtime)).sort()).toEqual(
           stage === 'write' && previous !== 'absent'
             ? ['current.json', 'unrelated-installation']
@@ -206,6 +233,94 @@ describe('managed llama.cpp model lifecycle', () => {
       expect((await readdir(runtime)).some((name) => name.startsWith('install-'))).toBe(false);
     },
   );
+  it.each(['', 'current.json', 'server-owner.json', 'models', 'models.ini', 'cache'])(
+    'rejects a runtime symlink at "%s" before reads, transfers and server recovery',
+    async (name) => {
+      const runtime = path.join(root, 'llamacpp-runtime');
+      const linked = path.join(runtime, name);
+      mocks.lstat.mockImplementation(async (file: string) => ({
+        isSymbolicLink: () => file === linked,
+      }));
+      const service = createLlamaCppService(
+        root,
+        undefined,
+        undefined,
+        undefined,
+        createWindowsLlamaRecovery(),
+      );
+      await expect(service.snapshot()).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
+      await expect(service.start()).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
+      await expect(service.install(downloadPorts)).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
+      await expect(
+        service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts),
+      ).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
+      const remove = vi.fn();
+      await expect(service.remove(remove)).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
+      expect(remove).not.toHaveBeenCalled();
+      expect(mocks.visit).not.toHaveBeenCalled();
+      expect(mocks.spawn).not.toHaveBeenCalled();
+      expect(mocks.resolve).not.toHaveBeenCalled();
+      expect(mocks.release).not.toHaveBeenCalled();
+      expect(await readdir(root)).toEqual([]);
+    },
+  );
+  it('refuses to launch a recorded binary whose physical target leaves the runtime', async () => {
+    const runtime = path.join(root, 'llamacpp-runtime');
+    await mkdir(runtime);
+    const server = path.join(runtime, 'server');
+    await writeFile(server, 'stub');
+    await writeFile(
+      path.join(runtime, 'current.json'),
+      JSON.stringify({ binary: 'server', version: 'test' }),
+    );
+    mocks.realpath.mockImplementation(async (file: string) =>
+      file === server ? path.join(root, 'other', 'server') : file,
+    );
+    const service = createLlamaCppService(root);
+    await expect(service.start()).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(await readdir(runtime)).not.toContain('server-start.lock');
+  });
+  it.each(['owner switch', 'caller abort'])('discards staged model after %s', async (event) => {
+    const service = createLlamaCppService(root);
+    const input = { repo: 'owner/repo', file: 'model.gguf' };
+    const lifetime = new AbortController();
+    const check = vi.fn(() => {
+      throw new Error('OWNER_CHANGED');
+    });
+    mocks.download.mockImplementationOnce(
+      async (_asset, dest, _source, _signal, progress, _resume, events, ports) => {
+        expect(ports).toBe(downloadPorts);
+        events.onRetry({ attempt: 1, delayMs: 500, cause: new Error('fixture') });
+        expect((await service.snapshot()).operation?.download).toMatchObject({
+          phase: 'retrying',
+          attempt: 1,
+          retryReason: 'network',
+        });
+        progress(4, { loaded: 4, total: 4, speedBps: 4 });
+        events.onVerifying();
+        expect((await service.snapshot()).operation?.download).toMatchObject({
+          phase: 'verifying',
+          loaded: 4,
+          total: 4,
+        });
+        await writeFile(dest, 'GGUF');
+        if (event === 'caller abort') lifetime.abort();
+      },
+    );
+    const transfer = service.download(input, downloadPorts, check, lifetime.signal);
+    if (event === 'caller abort') {
+      await expect(transfer).rejects.toMatchObject({ name: 'AbortError' });
+      expect(check).not.toHaveBeenCalled();
+    } else {
+      await expect(transfer).rejects.toThrow('OWNER_CHANGED');
+      expect(check).toHaveBeenCalledOnce();
+    }
+    expect((await service.snapshot()).models).toEqual([]);
+    expect(await readdir(path.join(root, 'llamacpp-runtime'))).toEqual(['models']);
+    await service.download(input, downloadPorts);
+    expect((await service.snapshot()).models).toHaveLength(1);
+  });
   it.each(['missing', 'ended', 'unknown', 'corrupt'])(
     'checks configuration ownership before any mutation: %s',
     async (state) => {
@@ -228,7 +343,7 @@ describe('managed llama.cpp model lifecycle', () => {
         expect(write).toHaveBeenCalledOnce();
       } else {
         await expect(service.configure(write)).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
-        await expect(service.download({ repo: 'owner/model', file: 'model.gguf' })).rejects.toThrow(
+        await expect(service.download({ repo: 'owner/model', file: 'model.gguf' }, downloadPorts)).rejects.toThrow(
           'RUNTIME_OWNED_ELSEWHERE',
         );
         expect(write).not.toHaveBeenCalled();
@@ -359,13 +474,13 @@ describe('managed llama.cpp model lifecycle', () => {
       const service = createLlamaCppService(root);
       await expect(service.snapshot()).rejects.toBe(error);
       await expect(service.start()).rejects.toBe(error);
-      await expect(service.install()).rejects.toBe(error);
+      await expect(service.install(downloadPorts)).rejects.toBe(error);
       expect(mocks.spawn).not.toHaveBeenCalled();
       expect(mocks.download).not.toHaveBeenCalled();
       mocks.readFile.mockImplementation(fs.readFile);
       mocks.stat.mockImplementation(fs.stat);
       expect(await service.snapshot()).toMatchObject({ installed: true, version: 'test' });
-      await service.install();
+      await service.install(downloadPorts);
       expect(mocks.download).not.toHaveBeenCalled();
     },
   );
@@ -387,7 +502,7 @@ describe('managed llama.cpp model lifecycle', () => {
     async (code) => {
       const service = createLlamaCppService(root);
       expect((await service.snapshot()).models).toEqual([]);
-      await service.download({ repo: 'owner/repo', file: 'model.gguf' });
+      await service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
       const expected = (await service.snapshot()).models;
       const error = Object.assign(new Error('scan failed'), { code });
       mocks.readdir.mockRejectedValueOnce(error);
@@ -422,7 +537,7 @@ describe('managed llama.cpp model lifecycle', () => {
     { size: Number.MAX_SAFE_INTEGER + 1 },
   ])('skips structurally damaged records while retaining healthy models: %j', async (damage) => {
     const service = createLlamaCppService(root);
-    await service.download({ repo: 'owner/good', file: 'model.gguf' });
+    await service.download({ repo: 'owner/good', file: 'model.gguf' }, downloadPorts);
     const good = (await service.snapshot()).models;
     const bad = {
       id: managedModelId('owner/bad', 'model.gguf'),
@@ -524,10 +639,10 @@ describe('managed llama.cpp model lifecycle', () => {
       await deleting;
       try {
         await expect(service.start()).rejects.toThrow('BUSY');
-        await expect(service.download({ repo: 'owner/repo', file: 'model.gguf' })).rejects.toThrow(
+        await expect(service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts)).rejects.toThrow(
           'BUSY',
         );
-        await expect(other.download({ repo: 'owner/repo', file: 'model.gguf' })).rejects.toThrow(
+        await expect(other.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts)).rejects.toThrow(
           'BUSY',
         );
       } finally {
@@ -536,7 +651,7 @@ describe('managed llama.cpp model lifecycle', () => {
       const result = await removal;
       if (fail) expect(result.message).toBe('delete failed');
       else expect(result).toBeUndefined();
-      await service.download({ repo: 'owner/repo', file: 'model.gguf' });
+      await service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
     },
   );
   it.each([false, true])(
@@ -590,7 +705,6 @@ describe('managed llama.cpp model lifecycle', () => {
       expect(validate).toHaveBeenCalledOnce();
       expect(mocks.spawn).not.toHaveBeenCalled();
       expect(mocks.ownerProof).not.toHaveBeenCalled();
-      // A later explicit re-add permits normal startup without a tombstone.
       present = true;
       const child = Object.assign(new EventEmitter(), {
         kill: vi.fn(() => {
@@ -774,7 +888,7 @@ describe('managed llama.cpp model lifecycle', () => {
       const service = createLlamaCppService(root);
       const error = Object.assign(new Error('publish failed'), { code });
       mocks.rename.mockRejectedValueOnce(error);
-      await expect(service.download({ repo: 'owner/repo', file: 'model.gguf' })).rejects.toBe(
+      await expect(service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts)).rejects.toBe(
         error,
       );
       expect((await service.snapshot()).models).toEqual([]);
@@ -782,7 +896,7 @@ describe('managed llama.cpp model lifecycle', () => {
         await fs.rename(source, destination);
         throw error;
       });
-      await service.download({ repo: 'owner/repo', file: 'model.gguf' });
+      await service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
       expect((await service.snapshot()).models).toHaveLength(1);
       expect(await readdir(path.join(root, 'llamacpp-runtime'))).toEqual(['models']);
     },
@@ -839,7 +953,6 @@ describe('managed llama.cpp model lifecycle', () => {
     mocks.readFile.mockImplementation(fs.readFile);
     await writeFile(ownerPath, JSON.stringify({ identity: { version: 1, port: 12345, token: 'external' } }));
     mocks.probeOwner.mockResolvedValue('ended');
-    // Conclusive owner exit permits startup to proceed to installation validation.
     await expect(service.start(reload)).rejects.toThrow('NOT_INSTALLED');
     await service.dispose();
   });
@@ -875,8 +988,8 @@ describe('managed llama.cpp model lifecycle', () => {
     expect((await owner.snapshot()).canConfigure).toBe(true);
     const writeContext = vi.fn().mockResolvedValue(undefined);
     await expect(borrower.configure(writeContext)).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
-    await expect(borrower.install()).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
-    await expect(borrower.download({ repo: 'owner/new', file: 'model.gguf' })).rejects.toThrow(
+    await expect(borrower.install(downloadPorts)).rejects.toThrow('RUNTIME_OWNED_ELSEWHERE');
+    await expect(borrower.download({ repo: 'owner/new', file: 'model.gguf' }, downloadPorts)).rejects.toThrow(
       'RUNTIME_OWNED_ELSEWHERE',
     );
     expect(writeContext).not.toHaveBeenCalled();
@@ -888,7 +1001,7 @@ describe('managed llama.cpp model lifecycle', () => {
     await expect(borrower.remove(remove)).rejects.toThrow('BUSY');
     expect(remove).not.toHaveBeenCalled();
     expect(child.kill).not.toHaveBeenCalled();
-    await owner.download({ repo: 'owner/repo', file: 'model.gguf' });
+    await owner.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
     await borrower.start();
     expect(mocks.spawn).toHaveBeenCalledOnce();
     expect(child.kill).not.toHaveBeenCalled();
@@ -925,7 +1038,7 @@ describe('managed llama.cpp model lifecycle', () => {
       vi.stubGlobal('fetch', health);
       const limits: Record<string, number> = {};
       const owner = createLlamaCppService(root, () => limits);
-      await owner.download({ repo: 'bartowski/Qwen3.8-Flash-Next-GGUF', file: 'model.gguf' });
+      await owner.download({ repo: 'bartowski/Qwen3.8-Flash-Next-GGUF', file: 'model.gguf' }, downloadPorts);
       await owner.start();
       const service = who === 'owner' ? owner : createLlamaCppService(root, () => limits);
       let entered!: () => void;
@@ -942,7 +1055,7 @@ describe('managed llama.cpp model lifecycle', () => {
         await writeFile(dest, 'GGUF');
       });
       const transfer = owner
-        .download({ repo: 'new/model', file: 'model.gguf' })
+        .download({ repo: 'new/model', file: 'model.gguf' }, downloadPorts)
         .catch((error) => error);
       await downloading;
       try {
@@ -952,9 +1065,9 @@ describe('managed llama.cpp model lifecycle', () => {
         expect(child.kill).not.toHaveBeenCalled();
         await expect(service.start(true)).rejects.toThrow('BUSY');
         const id = (await owner.snapshot()).models[0]!.id;
-        limits[`pi:cindy-local-llamacpp:${id}`] = 1_000_000;
+        limits[`pi:${MANAGED_LLAMACPP_PROVIDER_ID}:${id}`] = 1_000_000;
         await service.start();
-        delete limits[`pi:cindy-local-llamacpp:${id}`];
+        delete limits[`pi:${MANAGED_LLAMACPP_PROVIDER_ID}:${id}`];
         if (who === 'borrower') {
           health.mockResolvedValueOnce(new Response('', { status: 503 }));
           await expect(service.start()).rejects.toThrow('BUSY');
@@ -987,7 +1100,6 @@ describe('managed llama.cpp model lifecycle', () => {
         if (cancel && who === 'owner') expect(result.name).toBe('AbortError');
         else expect(result).toBeUndefined();
       }
-      // Publishing a model does not prevent continued use of the current service.
       await service.start();
       expect(mocks.spawn).toHaveBeenCalledOnce();
       expect(child.kill).not.toHaveBeenCalled();
@@ -1016,7 +1128,7 @@ describe('managed llama.cpp model lifecycle', () => {
         signal.throwIfAborted();
       });
       const service = createLlamaCppService(root);
-      const download = service.download({ repo: 'owner/repo', file: 'model.gguf' }).catch(() => {});
+      const download = service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts).catch(() => {});
       await enteredPromise;
       let disposed = false;
       const disposing = service[action]().then(() => {
@@ -1030,7 +1142,7 @@ describe('managed llama.cpp model lifecycle', () => {
       if (action === 'dispose') await expect(service.start()).rejects.toThrow('BUSY');
       else {
         mocks.download.mockImplementation(async (_asset, dest) => writeFile(dest, 'GGUF'));
-        await service.download({ repo: 'owner/repo', file: 'model.gguf' });
+        await service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
       }
       expect(await readdir(path.join(root, 'llamacpp-runtime'))).toEqual(['models']);
     },
@@ -1087,7 +1199,7 @@ describe('managed llama.cpp model lifecycle', () => {
       await mkdir(path.join(runtime, name), { recursive: true });
       await writeFile(path.join(runtime, name, 'partial'), 'unverified');
     }
-    await createLlamaCppService(root).download({ repo: 'owner/repo', file: 'model.gguf' });
+    await createLlamaCppService(root).download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
     expect((await readdir(runtime)).sort()).toEqual([
       'install-abc123',
       'keep-user-files',
@@ -1112,12 +1224,12 @@ describe('managed llama.cpp model lifecycle', () => {
     });
     const first = createLlamaCppService(root);
     const second = createLlamaCppService(root);
-    const download = first.download({ repo: 'owner/repo', file: 'model.gguf' });
+    const download = first.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
     await started;
     const remove = vi.fn();
     try {
       await expect(second.remove(remove)).rejects.toThrow('BUSY');
-      await expect(second.download({ repo: 'owner/repo', file: 'model.gguf' })).rejects.toThrow(
+      await expect(second.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts)).rejects.toThrow(
         'BUSY',
       );
       expect(remove).not.toHaveBeenCalled();
@@ -1140,7 +1252,7 @@ describe('managed llama.cpp model lifecycle', () => {
         await writeFile(prefix, 'saved bytes');
         throw new LlamaCppResumeReadError(Object.assign(new Error('EIO'), { code: 'EIO' }));
       });
-      const running = service.download({ repo: 'owner/repo', file: 'model.gguf' });
+      const running = service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
       const settled = running.then(
         () => 'complete',
         () => 'cancelled',
@@ -1182,7 +1294,7 @@ describe('managed llama.cpp model lifecycle', () => {
             began();
           }),
       );
-      const running = service.download({ repo: 'owner/repo', file: 'model.gguf' });
+      const running = service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
       const settled = running.then(
         () => 'complete',
         () => 'cancelled',
@@ -1190,7 +1302,11 @@ describe('managed llama.cpp model lifecycle', () => {
       await started;
       service.pause();
       await vi.waitFor(async () =>
-        expect((await service.snapshot()).operation).toMatchObject({ paused: true, completed: 2 }),
+        expect((await service.snapshot()).operation).toMatchObject({
+          paused: true,
+          completed: 2,
+          download: { phase: 'paused', loaded: 2, speedBps: 0 },
+        }),
       );
       expect((await service.snapshot()).models).toEqual([]);
       if (action === 'resume') {
@@ -1241,8 +1357,8 @@ describe('managed llama.cpp model lifecycle', () => {
     try {
       await service.start();
       const initial = await readFile(path.join(runtime, 'models.ini'), 'utf8');
-      await service.download({ repo: 'owner/repo', file: 'model.gguf' });
-      await service.download({ repo: 'bartowski/Qwen3.8-Flash-Next-GGUF', file: 'model.gguf' });
+      await service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
+      await service.download({ repo: 'bartowski/Qwen3.8-Flash-Next-GGUF', file: 'model.gguf' }, downloadPorts);
       expect(mocks.spawn).toHaveBeenCalledOnce();
       await service.start();
       expect(mocks.spawn).toHaveBeenCalledOnce();
@@ -1260,7 +1376,7 @@ describe('managed llama.cpp model lifecycle', () => {
       await service.start();
       expect(mocks.spawn).toHaveBeenCalledTimes(2);
       const modelId = managedModelId('bartowski/Qwen3.8-Flash-Next-GGUF', 'model.gguf');
-      limits = { [`pi:cindy-local-llamacpp:${modelId}`]: 1_000_000 };
+      limits = { [`pi:${MANAGED_LLAMACPP_PROVIDER_ID}:${modelId}`]: 1_000_000 };
       processing = true;
       await service.start();
       expect(mocks.spawn).toHaveBeenCalledTimes(2);
@@ -1293,7 +1409,7 @@ describe('managed llama.cpp model lifecycle', () => {
   });
   it('persists complete downloads across restarts without exposing partial files', async () => {
     const service = createLlamaCppService(root);
-    await service.download({ repo: 'owner/repo', file: 'model.gguf' });
+    await service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
     expect((await createLlamaCppService(root).snapshot()).models).toEqual([
       {
         id: managedModelId('owner/repo', 'model.gguf'),
@@ -1302,19 +1418,19 @@ describe('managed llama.cpp model lifecycle', () => {
         size: 4,
       },
     ]);
-    await service.download({ repo: 'owner/repo', file: 'model.gguf' });
+    await service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
     expect(mocks.download).toHaveBeenCalledOnce();
   });
   it('cleans failed downloads and releases the operation for retry', async () => {
     const service = createLlamaCppService(root);
     mocks.download.mockRejectedValueOnce(new Error('DOWNLOAD_CHECKSUM'));
-    await expect(service.download({ repo: 'owner/repo', file: 'model.gguf' })).rejects.toThrow(
+    await expect(service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts)).rejects.toThrow(
       'DOWNLOAD_CHECKSUM',
     );
     expect((await service.snapshot()).operation).toBeUndefined();
     expect(await readdir(path.join(root, 'llamacpp-runtime'))).toEqual(['models']);
     expect((await service.snapshot()).models).toEqual([]);
-    await service.download({ repo: 'owner/repo', file: 'model.gguf' });
+    await service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
     expect((await service.snapshot()).models).toHaveLength(1);
   });
   it('blocks overlapping writes and cancellation never publishes a model', async () => {
@@ -1334,18 +1450,251 @@ describe('managed llama.cpp model lifecycle', () => {
           began();
         }),
     );
-    const running = service.download({ repo: 'owner/repo', file: 'model.gguf' });
+    const running = service.download({ repo: 'owner/repo', file: 'model.gguf' }, downloadPorts);
     await started;
     expect((await service.snapshot()).operation?.model).toEqual({
       repo: 'owner/repo',
       file: 'model.gguf',
     });
-    await expect(service.download({ repo: 'owner/other', file: 'model.gguf' })).rejects.toThrow(
+    await expect(service.download({ repo: 'owner/other', file: 'model.gguf' }, downloadPorts)).rejects.toThrow(
       'BUSY',
     );
     service.cancel();
     await expect(running).rejects.toThrow('cancelled');
     expect((await service.snapshot()).models).toEqual([]);
     expect((await service.snapshot()).operation).toBeUndefined();
+  });
+  it('downloads and extracts companion CUDA runtime archives beside llama-server and records backend', async () => {
+    const tar = process.platform === 'win32' ? windowsTarBin() : '/usr/bin/tar';
+    const binary = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
+    const primarySrc = path.join(root, 'primary-src');
+    const nestedDir = path.join(primarySrc, 'bin');
+    const companionSrc = path.join(root, 'companion-src');
+    await mkdir(nestedDir, { recursive: true });
+    await mkdir(companionSrc, { recursive: true });
+    await writeFile(path.join(nestedDir, binary), 'server-bin');
+    await writeFile(path.join(companionSrc, 'cudart64_13.dll'), 'cudart-dll');
+    await writeFile(path.join(companionSrc, 'cublas64_13.dll'), 'cublas-dll');
+
+    mocks.release.mockResolvedValue({
+      version: 'b13171',
+      name: 'llama-b13171-bin-win-cuda-13.5-arm64.tar',
+      url: 'https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-win-cuda-13.5-arm64.zip',
+      sha256: 'a'.repeat(64),
+      size: 200,
+      backend: 'cuda',
+      companions: [
+        {
+          name: 'cudart-llama-bin-win-cuda-13.5-arm64.tar',
+          url: 'https://github.com/ggml-org/llama.cpp/releases/download/b13171/cudart-llama-bin-win-cuda-13.5-arm64.zip',
+          sha256: 'b'.repeat(64),
+          size: 300,
+        },
+      ],
+    });
+    const service = createLlamaCppService(root);
+    const seenProgress: Array<{ completed: number; total: number }> = [];
+    mocks.download.mockImplementation(async (item, dest, _source, _signal, onProgress) => {
+      if (item.size === 200) {
+        onProgress(100, { loaded: 100, total: 200, speedBps: 50 });
+        const snap = await service.snapshot();
+        expect(snap.operation!.download).toMatchObject({
+          phase: 'downloading',
+          loaded: snap.operation!.completed,
+          total: 500,
+          speedBps: snap.operation!.bytesPerSecond,
+        });
+        seenProgress.push({
+          completed: snap.operation!.completed,
+          total: snap.operation!.total,
+        });
+        execFileSync(tar, ['-cf', dest, '-C', primarySrc, 'bin']);
+      } else {
+        onProgress(150, { loaded: 150, total: 300, speedBps: 75 });
+        const snap = await service.snapshot();
+        expect(snap.operation!.download).toMatchObject({
+          phase: 'downloading',
+          loaded: snap.operation!.completed,
+          total: 500,
+          speedBps: snap.operation!.bytesPerSecond,
+        });
+        seenProgress.push({
+          completed: snap.operation!.completed,
+          total: snap.operation!.total,
+        });
+        execFileSync(tar, ['-cf', dest, '-C', companionSrc, 'cudart64_13.dll', 'cublas64_13.dll']);
+      }
+    });
+
+    await service.install(downloadPorts);
+    expect(mocks.download).toHaveBeenCalledTimes(2);
+    expect(mocks.release).toHaveBeenCalledWith(expect.any(AbortSignal), downloadPorts);
+    for (const call of mocks.download.mock.calls) expect(call.at(-1)).toBe(downloadPorts);
+    expect(seenProgress).toEqual([
+      { completed: 100, total: 500 },
+      { completed: 350, total: 500 },
+    ]);
+    expect((await service.snapshot()).installed).toBe(true);
+    const runtimeRoot = path.join(root, 'llamacpp-runtime');
+    const manifest = JSON.parse(await readFile(path.join(runtimeRoot, 'current.json'), 'utf8'));
+    expect(manifest.version).toBe('b13171');
+    expect(manifest.backend).toBe('cuda');
+    const binDir = path.dirname(path.join(runtimeRoot, manifest.binary));
+    expect((await readdir(binDir)).sort()).toEqual([
+      'cublas64_13.dll',
+      'cudart64_13.dll',
+      binary,
+    ]);
+  });
+  it('cleans staging completely when a companion archive download fails', async () => {
+    mocks.release.mockResolvedValue({
+      version: 'b13171',
+      name: 'llama-b13171-bin-win-cuda-13.5-arm64.tar',
+      url: 'https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-win-cuda-13.5-arm64.zip',
+      sha256: 'a'.repeat(64),
+      size: 200,
+      backend: 'cuda',
+      companions: [
+        {
+          name: 'cudart-llama-bin-win-cuda-13.5-arm64.tar',
+          url: 'https://github.com/ggml-org/llama.cpp/releases/download/b13171/cudart-llama-bin-win-cuda-13.5-arm64.zip',
+          sha256: 'b'.repeat(64),
+          size: 300,
+        },
+      ],
+    });
+    mocks.download
+      .mockImplementationOnce(async (_asset, dest) => writeFile(dest, 'primary'))
+      .mockRejectedValueOnce(new Error('DOWNLOAD_CHECKSUM'));
+    const service = createLlamaCppService(root);
+    await expect(service.install(downloadPorts)).rejects.toThrow('DOWNLOAD_CHECKSUM');
+    expect((await service.snapshot()).installed).toBe(false);
+    expect(await readdir(path.join(root, 'llamacpp-runtime'))).toEqual([]);
+  });
+});
+
+// 改自 makecindy/cindy v0.1.198 apps/host/src/assembly/windows-llama-recovery.test.ts。
+// 走桌面服务的真实装配，仅替换进程、监听端口与所有者存活探测。
+describe('Windows llama.cpp recovery', () => {
+  const saved = { pid: 123, created: '134012345678901234' };
+  const owner = { version: 1, port: 2346, token: 'fixture-only' };
+  const record = { identity: owner, windowsListener: saved };
+
+  it.each([
+    'legacy',
+    'live owner',
+    'owner port reused',
+    'different pid',
+    'pid reused',
+    'access denied',
+    'initial hold',
+    'hold',
+    'match',
+  ])('only reclaims a proven managed listener: %s', async (scenario) => {
+    let probes = 0;
+    let visits = 0;
+    let terminations = 0;
+    const visit: VisitWindowsListener = async (port, pid, _signal, authorize) => {
+      expect(port).toBe(2345);
+      expect(pid).toBe(saved.pid);
+      visits++;
+      if (scenario === 'access denied') throw new Error('PORT_CONFLICT');
+      const actual = {
+        pid: scenario === 'different pid' ? 456 : pid,
+        created: scenario === 'pid reused' ? '134012345678901235' : saved.created,
+      };
+      await authorize!(actual);
+      terminations++;
+      return actual;
+    };
+    const windows = createWindowsLlamaRecovery(visit, async () => {
+      probes++;
+      return scenario !== 'live owner' && !(scenario === 'owner port reused' && probes === 2);
+    });
+    const operation = windows.reclaim(
+      2345,
+      scenario === 'legacy' ? { identity: owner } : record,
+      new AbortController().signal,
+      () => {
+        if (scenario === 'initial hold' || (scenario === 'hold' && visits)) throw Error('HELD');
+      },
+    );
+    if (scenario === 'match') await operation;
+    else
+      await expect(operation).rejects.toThrow(scenario.endsWith('hold') ? 'HELD' : 'PORT_CONFLICT');
+    expect(terminations).toBe(scenario === 'match' ? 1 : 0);
+    if (['legacy', 'live owner', 'initial hold'].includes(scenario)) expect(visits).toBe(0);
+  });
+
+  it('recovers and republishes the listener under the desktop singleton startup lock', async () => {
+    vi.stubGlobal(
+      'process',
+      new Proxy(process, {
+        get(target, key) {
+          return key === 'platform' ? 'win32' : Reflect.get(target, key);
+        },
+      }),
+    );
+    const runtime = path.join(root, 'llamacpp-runtime');
+    const ownerFile = path.join(runtime, 'server-owner.json');
+    const server = 'llama-server.exe';
+    await mkdir(runtime);
+    await writeFile(path.join(runtime, server), 'stub');
+    await writeFile(
+      path.join(runtime, 'current.json'),
+      JSON.stringify({ binary: server, version: 'test' }),
+    );
+    await writeFile(ownerFile, JSON.stringify(record));
+    mocks.probeOwner.mockResolvedValue('ended');
+    mocks.bindError.mockReturnValueOnce(
+      Object.assign(new Error('port in use'), { code: 'EADDRINUSE' }),
+    );
+    mocks.connect.mockImplementation(() => {
+      const socket = Object.assign(new EventEmitter(), { destroy: vi.fn(), setTimeout: vi.fn() });
+      queueMicrotask(() =>
+        socket.emit('error', Object.assign(new Error(), { code: 'ECONNREFUSED' })),
+      );
+      return socket;
+    });
+    const events = new EventEmitter();
+    const child = Object.assign(events, { pid: 789, kill: () => events.emit('exit') });
+    mocks.spawn.mockReturnValue(child);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ status: 'ok' })),
+    );
+    let reclaimed = 0;
+    mocks.visit.mockImplementation(async (port, pid, _signal, authorize) => {
+      expect(port).toBe(LLAMACPP_MANAGED_PORT);
+      expect(await readdir(runtime)).toContain('server-start.lock');
+      if (authorize) {
+        expect(pid).toBe(saved.pid);
+        await authorize(saved);
+        reclaimed++;
+      } else {
+        expect(pid).toBe(child.pid);
+        const initial = JSON.parse(await readFile(ownerFile, 'utf8'));
+        expect(initial.identity).not.toEqual(owner);
+        expect(initial.windowsListener).toBeUndefined();
+      }
+      return { pid, created: saved.created };
+    });
+    const service = getManagedLlamaCppService(root);
+    try {
+      await service.start();
+      expect(reclaimed).toBe(1);
+      expect(mocks.bindError).toHaveBeenCalledTimes(2);
+      expect(mocks.connect).toHaveBeenCalledTimes(2);
+      expect(mocks.connect).toHaveBeenCalledWith({ host: '127.0.0.1', port: owner.port });
+      expect(mocks.spawn).toHaveBeenCalledOnce();
+      expect(mocks.spawn.mock.calls[0]![0]).toBe(path.join(runtime, server));
+      expect(mocks.spawn.mock.calls[0]![2]).toMatchObject({ detached: false, windowsHide: true });
+      expect(JSON.parse(await readFile(ownerFile, 'utf8'))).toMatchObject({
+        identity: { version: 1, token: 'test-owner' },
+        windowsListener: { pid: child.pid, created: saved.created },
+      });
+    } finally {
+      await service.dispose();
+    }
   });
 });

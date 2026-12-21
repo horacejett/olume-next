@@ -23,15 +23,13 @@ import {
   type OfficialOllamaAsset,
 } from './ollamaRelease.js';
 import { findOllamaBinary, ollamaRuntimeRoot, sidecarManifestPath } from './ollamaSidecar.js';
+import { windowsTarBin } from './windowsTarBin.js';
+
+export { windowsTarBin };
 
 const TAR_BIN_DARWIN = '/usr/bin/tar';
 const EXTRACT_TIMEOUT_MS = 60_000;
 const WINDOWS_EXTRACT_TIMEOUT_MS = 15 * 60_000;
-
-export function windowsTarBin(env: NodeJS.ProcessEnv = process.env): string {
-  const root = env.SystemRoot || env.windir || 'C:\\Windows';
-  return `${root}\\System32\\tar.exe`;
-}
 
 export interface SidecarManifest {
   version: string;

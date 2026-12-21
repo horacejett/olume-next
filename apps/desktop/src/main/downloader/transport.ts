@@ -166,6 +166,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       try {
         opts.onVerifying?.();
       } catch {
+        // 进度通知异常不能跳过文件校验。
       }
       const local = await computeHash(partPath(opts.targetPath), controller.signal);
       checkAbort();
@@ -371,6 +372,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     try {
       opts.onVerifying?.();
     } catch {
+      // 进度通知异常不能跳过文件校验。
     }
     const sha256 = await hasher.digest();
     if (sha256 !== opts.sha256) throw new DownloadError('CHECKSUM', 'Download SHA-256 mismatch');
@@ -385,12 +387,15 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
   } catch (error) {
     if (error instanceof DownloadWriteRefused) throw error;
     checkAbort();
+    // 续传需要区分容量不足与可重试的本地读取失败，不向调用方暴露系统错误中的路径。
+    const code = (error as NodeJS.ErrnoException | null)?.code;
     const failure =
       error instanceof DownloadError
         ? error
         : new DownloadError(
-            (error as NodeJS.ErrnoException).code === 'EEXIST' ? 'EXISTS' : 'DISK',
+            code === 'EEXIST' ? 'EXISTS' : 'DISK',
             'Download file operation failed',
+            code === 'ENOSPC' || code === 'EDQUOT' ? Object.assign(new Error(code), { code }) : undefined,
           );
     if (['SIZE', 'CHECKSUM', 'URL_POLICY'].includes(failure.code)) discard = true;
     throw failure;
