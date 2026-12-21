@@ -20,3 +20,17 @@ export const BRAND_NAME = 'OLUME';
 
 /** OLUME 长期禁用 TapDB 调用；部署服务、配置和用户开关不得启用，见根 AGENTS.md。 */
 export const BRAND_ANALYTICS_ENABLED = false;
+
+export function isAntigravityPluginId(id: string | null | undefined): boolean {
+  return /^(?:_root__|_ns__[a-z0-9-]+__)?(?:agy|agy-acp|agy-plugin|cindy-antigravity-acp|cindy-antigravity-plugin|antigravity)$/i.test(id ?? '');
+}
+
+export function isAntigravityPluginName(name: string | null | undefined): boolean {
+  return /^antigravity$/i.test(name?.trim() ?? '');
+}
+
+export function isAntigravityProviderId(id: string | null | undefined, legacyName?: string): boolean {
+  const match = /(?:^|:)acp-plugin:([^:]+):([^:~]+)(?:~[^:]+)?(?::account:[^:]+)?$/i.exec(id ?? '');
+  return !!match && (isAntigravityPluginName(legacyName) ||
+    (isAntigravityPluginId(match[1]) && /^(?:agy|antigravity)$/i.test(match[2] ?? '')));
+}
