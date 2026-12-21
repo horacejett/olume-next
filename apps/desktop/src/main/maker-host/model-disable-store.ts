@@ -91,6 +91,31 @@ export function readModelDisableOverrides(): ModelDisableOverrides {
   return store.read();
 }
 
+/** 拆出订阅账户时沿用原停用项，保留目标已有偏好。 */
+export function copyProviderDisableOverrides(
+  sourceId: string,
+  targetId: string,
+  remappedModel?: { source: string; target: string },
+): void {
+  if (!sourceId || !targetId || sourceId === targetId) return;
+  store.invalidateIfChanged();
+  const current = store.read();
+  const disabledModels = { ...current.disabledModels };
+  const disabledProviders = { ...current.disabledProviders };
+  const prefix = `${sourceId}:`;
+  for (const key of Object.keys(current.disabledModels)) {
+    if (!key.startsWith(prefix)) continue;
+    const modelId = key.slice(prefix.length);
+    const targetModelId = modelId === remappedModel?.source ? remappedModel.target : modelId;
+    disabledModels[modelDisableKey(targetId, targetModelId)] = true;
+  }
+  if (current.disabledProviders[sourceId]) disabledProviders[targetId] = true;
+  if (Object.keys(disabledModels).length > MAX_ENTRIES_PER_SECTION
+    || Object.keys(disabledProviders).length > MAX_ENTRIES_PER_SECTION)
+    throw new Error('Too many model access overrides');
+  store.writePatch({ disabledModels, disabledProviders });
+}
+
 /** 写/清一批 (供应商, 模型) 的停用标记。disabled=false 即删除条目(恢复启用 = 删 override)。 */
 export function setModelsDisabled(
   providerId: string,
