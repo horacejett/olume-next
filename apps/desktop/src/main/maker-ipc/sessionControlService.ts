@@ -428,6 +428,7 @@ export function sessionQueueOriginForDispatcher(params: {
   /** 来源会话所属伙伴；有则接收方标签显示「由伙伴「X」发送」。 */
   dispatcherBot?: { id: string; name: string } | null;
   message: string;
+  pluginReply?: Extract<NonNullable<AgentInputQueuedMessage['origin']>, { kind: 'session' }>['pluginReply'];
   explicitOrigin?: AgentInputQueuedMessage['origin'];
 }): AgentInputQueuedMessage['origin'] | undefined {
   if (params.explicitOrigin) return params.explicitOrigin;
@@ -437,6 +438,7 @@ export function sessionQueueOriginForDispatcher(params: {
     kind: 'session',
     senderSessionId: params.dispatcherSessionId,
     displayText: params.message,
+    ...(params.pluginReply ? { pluginReply: params.pluginReply } : {}),
     ...(senderSessionTitle ? { senderSessionTitle } : {}),
     ...(params.dispatcherBot
       ? { senderBotId: params.dispatcherBot.id, senderBotName: params.dispatcherBot.name }

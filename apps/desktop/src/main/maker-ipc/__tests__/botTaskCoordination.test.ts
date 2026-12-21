@@ -97,7 +97,7 @@ it.each<AgentEvent['type']>(['interaction_request', 'interaction_dismissed', 'er
 
 it('uses the registered host entry for both quiet and explicitly visible delegated sends', async () => {
   const source = readFileSync(resolve(__dirname, '..', 'register.ts'), 'utf8').replace(/\r\n/g, '\n');
-  const start = source.indexOf('    sendToSession: async (params) => {');
+  const start = source.indexOf('    sendToSession: async (params, fromSessionTool) => {');
   const end = source.indexOf('    enableOrca:', start);
   expect(start).toBeGreaterThan(0);
   const code = ts.transpileModule('return ({' + source.slice(start, end) + '}).sendToSession;', {

@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
+import { readMessageSourcePluginRelay } from '@cindy/maker-shared/message-source';
 import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';
 import type { Session } from '@cindy/maker-core';
 import {
@@ -6,7 +8,7 @@ import {
   type PluginImTaskAdmission, type PluginImTaskBinding, type PluginImTaskLane, type PluginImTaskRoute,
 } from './pluginImTaskAdmissionCore.js';
 import type { PluginTaskMessageRelay, PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
-import { PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS, isPluginTeamPlanWithinBudget, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS } from '../../shared/pluginTasks.js';
+import { PLUGIN_TASK_FOLLOW_UP_MS, PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS, isPluginTeamPlanWithinBudget, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS } from '../../shared/pluginTasks.js';
 import type { PluginMessageAttachment } from '../../shared/pluginAttachments.js';
 import { withParsedPluginMessageAttachments, type PluginMessageImage } from '../cindy-media/pluginMessageAttachments.js';
 import {
@@ -19,7 +21,7 @@ import {
 export interface PluginTaskReceipt {
   id: string;
   pluginId: string;
-  operation: 'create' | 'send' | 'target';
+  operation: 'create' | 'send' | 'target' | 'followUp';
   targetId: string;
   requestKey: string;
   fingerprint: string;
@@ -51,6 +53,8 @@ export interface PluginTaskStore {
     limit: number,
   ): Promise<PluginTaskReceipt[]>;
   forSession(taskId: string): Promise<PluginTaskReceipt[]>;
+  findRemoteFollowUp(targetId: string, deliveryKey: string): Promise<Pick<PluginTaskReceipt, 'id' | 'pluginId'> | undefined>;
+  followUpLinks?(openedTaskId: string): Promise<PluginTaskReceipt[]>;
   insert(row: PluginTaskReceipt): Promise<void>;
   /** Roll back only this new receipt, before any Session INSERT was attempted. */
   discardUncreated(row: PluginTaskReceipt): Promise<void>;
@@ -169,6 +173,7 @@ export interface PluginTaskServiceDeps {
   inspect(
     taskId: string,
   ): Promise<{ execution: SessionExecutionIdentity | null; pending: readonly OwnedQueuedInput[] }>;
+  readInputRelay?(taskId: string, inputClientIds: readonly string[]): Promise<PluginTaskMessageRelay | undefined>;
   readLivePreview?(taskId: string, pluginProgressInputId?: string): { execution: SessionExecutionIdentity | null; text: string | null };
   cancel(
     pluginId: string,
@@ -179,6 +184,14 @@ export interface PluginTaskServiceDeps {
   ): Promise<'cancelled' | 'stopping' | 'stale'>;
   now?: () => number;
   id?: () => string;
+}
+
+export interface PluginTaskFollowUp {
+  runId: string;
+  previousDelivery?: true;
+  clientId: string;
+  pluginId: string;
+  relay?: PluginTaskMessageRelay;
 }
 
 /** Uses native input/terminal facts. Never infers completion from idle or the latest assistant. */
@@ -327,7 +340,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
   };
   const newReceipt = (
     pluginId: string,
-    operation: 'create' | 'send',
+    operation: 'create' | 'send' | 'followUp',
     targetId: string,
     requestKey: string,
     fingerprint: string,
@@ -362,6 +375,89 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       current.error = 'No matching live execution or pending input; inspect the task before sending a new request.';
       return publicRun(current);
     });
+  };
+  const followUpAccepted = async (pending: PluginTaskReceipt, taskId: string, item: OwnedQueuedInput, execution: SessionExecutionIdentity) => {
+    try {
+      const row = await deps.store.get(pending.id);
+      if (!row || row.operation !== 'send') return;
+      const run = JSON.parse(row.payload) as StoredPluginTaskRun;
+      if (terminal(run) || run.status === 'stopping') return;
+      let view: PluginTaskView | undefined;
+      try {
+        view = run.imAdmission
+          ? await assertDispatch(row.pluginId, taskId, undefined, run.imAdmission)
+          : await ownTask(row.pluginId, taskId);
+      } catch (error) {
+        if (run.imAdmission) throw error;
+      }
+      if (!view) {
+        run.status = 'failed';
+        run.error = 'The plugin no longer owns this task.';
+        run.completedAt = now();
+      } else {
+        run.inputClientIds = [...new Set([...(run.inputClientIds ?? []), item.clientId])];
+        run.execution = execution;
+        run.acceptedConfig = view.resolvedConfig;
+        run.status = 'running';
+      }
+      await save(row, run);
+      if (run.imAdmission) await assertLane(row.pluginId, taskId, run.imAdmission);
+    } catch (error) {
+      if ((JSON.parse(pending.payload) as StoredPluginTaskRun).imAdmission) throw error;
+    }
+  };
+  const prepareFollowUp = async (sender: string, target: string, deliveryKey?: string):
+    Promise<{ followUp: PluginTaskFollowUp; receipt?: PluginTaskReceipt; admission?: PluginImTaskAdmission } | undefined> => {
+    if (deliveryKey) {
+      const prior = await deps.store.findRemoteFollowUp(target, deliveryKey);
+      deps.assertCurrent();
+      if (prior) {
+        await ownRun(prior.pluginId, prior.id);
+        return { followUp: { runId: prior.id, clientId: `plugin-task:${prior.id}`,
+          pluginId: prior.pluginId, previousDelivery: true } };
+      }
+    }
+    if (sender === target || !deps.store.followUpLinks) return undefined;
+    const links = await deps.store.followUpLinks(sender);
+    for (const link of [...links].reverse()) {
+      if (now() - link.createdAt > PLUGIN_TASK_FOLLOW_UP_MS) continue;
+      let data: { openerTaskId?: unknown; runId?: unknown; relay?: unknown; ownershipRevoked?: unknown };
+      try { data = JSON.parse(link.payload); } catch { continue; }
+      if (data?.openerTaskId !== target || typeof data.runId !== 'string' || data.ownershipRevoked === true) continue;
+      let view: PluginTaskView;
+      const opener = await deps.store.get(data.runId);
+      const admission = opener?.pluginId === link.pluginId && opener.targetId === target && opener.operation === 'send'
+        ? (JSON.parse(opener.payload) as StoredPluginTaskRun).imAdmission : undefined;
+      try {
+        view = admission ? await assertDispatch(link.pluginId, target, undefined, admission) : await ownTask(link.pluginId, target);
+      }
+      catch (error) {
+        if (admission) throw new PluginFollowUpLookupError('IM follow-up authorization changed', { cause: error });
+        if (deliveryKey && !(error instanceof PluginTaskError && ['TASK_NOT_FOUND', 'PERMISSION_DENIED'].includes(error.code))) throw error;
+        continue;
+      }
+      if (view.status !== 'active') continue;
+      const runId = id();
+      const run: StoredPluginTaskRun = {
+        runId,
+        taskId: target,
+        inputMessageId: `plugin-task:${runId}`,
+        status: 'queued',
+        acceptedAt: now(),
+        acceptedConfig: view.resolvedConfig,
+        usage: { status: 'unavailable', reason: 'Per-input usage has not been reconciled.' },
+        followUps: { tasks: 0 },
+        followUpOf: data.runId,
+        ...(admission ? { imAdmission: admission } : {}),
+      };
+      const relay = readMessageSourcePluginRelay(data.relay);
+      return {
+        followUp: { runId, clientId: run.inputMessageId, pluginId: link.pluginId, ...(relay ? { relay } : {}) },
+        receipt: newReceipt(link.pluginId, 'send', target, deliveryKey || `follow-up:${runId}`, '', run, runId),
+        ...(admission ? { admission } : {}),
+      };
+    }
+    return undefined;
   };
   return {
     captureImAdmission,
@@ -561,7 +657,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       }),
     send: async (
       pluginId: string,
-      request: { taskId: string; requestKey: string; expectedRevision: number; text: string; lane?: PluginImTaskRoute; relay?: PluginTaskMessageRelay; attachments?: PluginMessageAttachment[] },
+      request: { taskId: string; requestKey: string; expectedRevision: number; text: string; lane?: PluginImTaskRoute; relay?: PluginTaskMessageRelay; followUps?: true; attachments?: PluginMessageAttachment[] },
     ): Promise<PluginTaskRun> => completeOperation(() => withParsedPluginMessageAttachments(request.attachments, async images => {
       const captured = request.lane && await captureImAdmission(pluginId, request.lane, request.taskId);
       if (captured && !captured.admission.restricted && !isPairedPluginImSender(captured.lane, request.relay))
@@ -580,6 +676,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
           : [request.text, request.expectedRevision];
         if (relay) contentIdentity.push({ relay });
         if (imAdmission) contentIdentity.push({ imAdmission });
+        if (request.followUps === true) contentIdentity.push({ followUps: true });
         const fingerprint = hash(contentIdentity);
         const previous = replay(
           await deps.store.find(pluginId, 'send', request.taskId, request.requestKey),
@@ -604,6 +701,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
         const runId = id();
         const run: StoredPluginTaskRun = {
           runId,
+          ...(request.followUps === true ? { followUps: { tasks: 0 } } : {}),
           ...(imAdmission ? { imAdmission, imLaneRevision: request.expectedRevision } : {}),
           taskId: view.taskId,
           inputMessageId: `plugin-task:${runId}`,
@@ -703,6 +801,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
         const row = await ownRun(pluginId, runId);
         assertRunAccess(row, admission);
         const run = JSON.parse(row.payload) as StoredPluginTaskRun;
+        if (run.followUpOf) return fail('INVALID_REQUEST', 'A follow-up run cannot be cancelled by the plugin');
         if (terminal(run)) return run;
         deps.assertAuthorized(pluginId);
         run.status = 'stopping';
@@ -727,12 +826,72 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
         return publicRun(run);
       });
     }),
+    noteOpenedTask: (openerTaskId: string, inputClientIds: readonly string[], openedTaskId: string) =>
+      exclusive(async () => {
+        if (!inputClientIds.length || openerTaskId === openedTaskId) return;
+        for (const row of await deps.store.forSession(openerTaskId)) {
+          const run = JSON.parse(row.payload) as StoredPluginTaskRun;
+          if (!run.followUps || terminal(run) || !inputClientIds.some(value => ownsInput(run, value))) continue;
+          try {
+            if (run.imAdmission) await assertLane(row.pluginId, openerTaskId, run.imAdmission);
+            else await ownTask(row.pluginId, openerTaskId);
+          } catch { continue; }
+          if (await deps.store.find(row.pluginId, 'followUp', openedTaskId, run.runId)) continue;
+          const relay = await deps.readInputRelay?.(openerTaskId, [run.inputMessageId, ...(run.inputClientIds ?? [])])
+            .catch(() => undefined);
+          if (run.imAdmission) await assertLane(row.pluginId, openerTaskId, run.imAdmission);
+          await deps.store.insert(newReceipt(row.pluginId, 'followUp', openedTaskId, run.runId, '',
+            { openerTaskId, runId: run.runId, ...(relay ? { relay } : {}) }));
+          run.followUps = { tasks: run.followUps.tasks + 1, until: now() + PLUGIN_TASK_FOLLOW_UP_MS };
+          await save(row, run);
+        }
+      }),
+    openFollowUp: (senderTaskId: string, targetTaskId: string, deliveryId?: string) =>
+      exclusive(async (): Promise<PluginTaskFollowUp | undefined> => {
+        const deliveryKey = deliveryId && `remote-follow-up:${hash([senderTaskId, deliveryId])}`;
+        let prepared;
+        try {
+          deps.assertCurrent();
+          prepared = await prepareFollowUp(senderTaskId, targetTaskId, deliveryKey);
+          deps.assertCurrent();
+          if (prepared?.receipt) deps.assertAuthorized(prepared.receipt.pluginId);
+          if (prepared?.admission) {
+            try { await assertLane(prepared.followUp.pluginId, targetTaskId, prepared.admission); }
+            catch (error) { throw new PluginFollowUpLookupError('IM follow-up authorization changed', { cause: error }); }
+          }
+        } catch (error) {
+          if (error instanceof PluginFollowUpLookupError) throw error;
+          if (deliveryKey) throw new PluginFollowUpLookupError('Plugin follow-up lookup unavailable', { cause: error });
+          throw error;
+        }
+        try {
+          if (prepared?.receipt) await deps.store.insert(prepared.receipt);
+          if (prepared?.admission) await assertLane(prepared.followUp.pluginId, targetTaskId, prepared.admission);
+        } catch (error) {
+          if (prepared?.admission) throw new PluginFollowUpLookupError('IM follow-up could not be admitted', { cause: error });
+          throw error;
+        }
+        return prepared?.followUp;
+      }),
+    abandonFollowUp: (runId: string) =>
+      exclusive(async () => {
+        const row = await deps.store.get(runId);
+        if (!row || row.operation !== 'send') return;
+        const run = JSON.parse(row.payload) as PluginTaskRun;
+        if (!run.followUpOf || terminal(run) || run.execution) return;
+        run.status = 'failed';
+        run.error = 'The word back was not delivered.';
+        run.completedAt = now();
+        await save(row, run);
+      }),
     /** Awaited before vendor dispatch. Aliases are native recovery provenance, never caller input. */
     accept: (taskId: string, item: OwnedQueuedInput, execution: SessionExecutionIdentity) =>
       exclusive(async () => {
+        const followUps: PluginTaskReceipt[] = [];
         for (const row of await deps.store.forSession(taskId)) {
           const run = JSON.parse(row.payload) as StoredPluginTaskRun;
           if (!queuedInputBelongsTo(item, (clientId) => ownsInput(run, clientId))) continue;
+          if (run.followUpOf) { followUps.push(row); continue; }
           if (terminal(run) || run.status === 'stopping') {
             if (
               item.clientId !== run.inputMessageId &&
@@ -758,6 +917,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
           if (run.imAdmission) await assertLane(row.pluginId, taskId, run.imAdmission, run.imLaneRevision);
           assertPlanCurrent();
         }
+        for (const pending of followUps) await followUpAccepted(pending, taskId, item, execution);
       }),
     settle: (
       taskId: string,

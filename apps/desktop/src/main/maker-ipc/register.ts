@@ -1109,7 +1109,8 @@ import {
   prependHandoffToUserMessage,
   type HandoffWireMessage,
 } from './agentHandoff.js';
-import { readMessageSourcePluginRelay, sanitizeSourceName } from '@cindy/maker-shared/message-source';
+import { sendWithLocalPluginFollowUp, type LocalPluginDelivery } from './localPluginTaskReturn.js';
+import { messageSourceSenderFromMeta, readMessageSourcePluginRelay, sanitizeSourceName } from '@cindy/maker-shared/message-source';
 import { registerSessionHandoffIpc } from './sessionHandoffIpc.js';
 import {
   installLocalAgentVisibleSessionHost,
@@ -2695,7 +2696,7 @@ interface OrcaCollabService {
     execution?: SendToSessionExecutionOverrides;
     /** Host-owned create defaults for non-session callers such as scheduler script tasks. */
     createDefaults?: SendToSessionCreateDefaults;
-  }) => Promise<SendToSessionInternalResult>;
+  }, fromSessionTool?: boolean) => Promise<SendToSessionInternalResult>;
   enableOrca: (
     leadSessionId: string,
     opts: EnableOrcaOptions,
@@ -11719,6 +11720,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 
   async function sendToSessionInternal(params: {
     [PEER_SESSION_INPUT]?: AgentInputQueuedMessage['peerInbox'];
+    pluginReply?: LocalPluginDelivery['pluginReply'];
+    beforeLocalTaskDispatch?: LocalPluginDelivery['beforeLocalTaskDispatch'];
     taskActionDeliveryGuard?: TaskActionDeliveryGuard;
     botTaskCoordination?: BotTaskCoordination;
     targetSessionId?: string;
@@ -11783,6 +11786,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       ...(await readSenderIdentity(origin ? undefined : dispatcherSessionId)),
       message,
       explicitOrigin: origin,
+      ...(params.pluginReply ? { pluginReply: params.pluginReply } : {}),
     });
     const inputAgentMeta: AgentMeta | undefined = queuedOrigin || params.sourcePlugin || params.autoReviewUserText !== undefined
       ? {
@@ -12026,6 +12030,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               error: err instanceof Error ? err.message : String(err),
             });
           }
+        }
+        if (!session.remoteHostId && params.beforeLocalTaskDispatch) {
+          await params.beforeLocalTaskDispatch(session.id);
         }
         const clientId = createId();
         createdPreviewSessionId = session.id;
@@ -13689,6 +13696,21 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     pluginTasks = createPluginTaskService({
       store: createPluginTaskStore(snapshot.client), assertCurrent, assertAuthorized: assertPlugin, resolveRoute,
       assertImBinding: assertPluginImBinding, findImLane: findPluginImLane,
+      readInputRelay: async (taskId, inputClientIds) => {
+        if (!inputClientIds.length) return undefined;
+        const rows = await snapshot.client.drizzle.select({ agentMeta: messages.agentMeta }).from(messages)
+          .where(and(eq(messages.sessionId, taskId), eq(messages.role, 'user'), inArray(messages.clientId, [...inputClientIds])))
+          .limit(inputClientIds.length);
+        assertCurrent();
+        for (const row of rows) {
+          let meta: unknown = row.agentMeta;
+          if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { continue; } }
+          const sender = messageSourceSenderFromMeta(meta);
+          const relay = sender?.kind === 'plugin' ? sender.relay : sender?.kind === 'session' ? sender.pluginReply?.relay : undefined;
+          if (relay) return relay;
+        }
+        return undefined;
+      },
       readModelPreference: pluginId => {
         const config = readPluginTaskConfig(pluginId);
         // Match the shared resolver: a complete explicit identity does not
@@ -17127,14 +17149,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     stopSessionTurn: (params) => sessionControlService.stopSessionTurn(params),
     getSessionRuntime: (params) => sessionControlService.getSessionRuntime(params),
     setSessionRuntime: (params) => sessionControlService.setSessionRuntime(params),
-    sendToSession: async (params) => {
+    sendToSession: async (params, fromSessionTool) => {
+      const ownerScope = captureDataOwnerBroadcastScope();
+      const dispatcherId = fromSessionTool && !isDeviceLinkInvoke() ? params.dispatcherSessionId : undefined;
+      const dispatcher = dispatcherId ? maker.getSession(dispatcherId) : undefined;
+      const localSessionTool = dispatcher?.getStatus() === 'active' && !dispatcher.remoteHostId;
+      const openerInputs = localSessionTool && dispatcherId && !params.targetSessionId
+        ? getSessionActiveInputClientIds(dispatcherId) : [];
       // A script follow-up may name a companion as its dispatcher while no
       // owner turn is active. Never quote that companion's stale last input.
       const request: CapturedAgentRequest = params[AUTO_REVIEW_DELEGATED_CONTINUATION]
         ? { message: params.message, autoReviewUserText: { kind: 'agent-request' } }
         : await captureSessionAgentRequest(params.dispatcherSessionId ?? '', params.message);
       params = { ...params, message: request.message };
-      const ownerScope = captureDataOwnerBroadcastScope();
       let classification: Awaited<ReturnType<typeof classifySessionMessagePurpose>>;
       try {
         classification = await classifySessionMessagePurpose({
@@ -17148,8 +17175,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (!isDataOwnerBroadcastScopeCurrent(ownerScope)) {
         return { ok: false, errorCode: 'AGENT_NOT_READY', message: 'Data owner changed before delivery.' };
       }
-      return sendToSessionInternal({
+      const send = (delivery: LocalPluginDelivery) => sendToSessionInternal({
         ...params,
+        ...delivery,
         autoReviewUserText: request.autoReviewUserText,
         ...(classification.delegatedContinuation || (params.targetSessionId && params[AUTO_REVIEW_DELEGATED_CONTINUATION])
           ? { autoReviewUserText: { ...request.autoReviewUserText, kind: 'delegated-continuation' as const } } : {}),
@@ -17164,6 +17192,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           forceQueue: true,
         } : {}),
       });
+      if (!dispatcherId || !localSessionTool || classification.coordination || !pluginTaskServiceForCurrentOwner) {
+        return send({});
+      }
+      return sendWithLocalPluginFollowUp({
+        service: pluginTaskServiceForCurrentOwner(), dispatcherId, openerInputs,
+        targetId: params.targetSessionId, getName: getInstalledGhostName,
+        assertCurrent: () => {
+          if (!isDataOwnerBroadcastScopeCurrent(ownerScope) || maker.getSession(dispatcherId) !== dispatcher
+            || dispatcher?.getStatus() !== 'active') {
+            throw new PluginTaskError('PERMISSION_DENIED', 'Local task sender changed before delivery');
+          }
+        },
+      }, send);
     },
     enableOrca: enableOrcaInternal,
     disableOrca: disableOrcaInternal,

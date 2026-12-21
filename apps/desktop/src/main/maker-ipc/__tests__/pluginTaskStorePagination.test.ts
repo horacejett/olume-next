@@ -128,3 +128,31 @@ it('rejects a target-store write against a stale account snapshot before mutatio
     // There is deliberately no table: a SQL operation would fail with a different error.
   } finally { sqlite.close(); }
 });
+
+it('keeps child follow-up links scoped to their opener across restart and revocation', async () => {
+  const sqlite = new Database(':memory:');
+  try {
+    sqlite.exec(`CREATE TABLE plugin_task_requests(id TEXT PRIMARY KEY, plugin_id TEXT,
+      operation TEXT, target_id TEXT, request_key TEXT, fingerprint TEXT, payload TEXT,
+      revision INTEGER, created_at INTEGER)`);
+    const db = { drizzle: drizzle(sqlite) } as unknown as DbClient;
+    const store = createPluginTaskStore(db);
+    const base = { pluginId: 'p', targetId: 'child', requestKey: 'k', payload: '{}', revision: 0,
+      fingerprint: '', createdAt: 9 };
+    await store.insert({ ...base, id: 'parent', operation: 'create', targetId: '' });
+    await store.insert({ ...base, id: 'a', operation: 'followUp' });
+    await store.insert({ ...base, id: 'b', operation: 'followUp', pluginId: 'other', createdAt: 8 });
+    await store.insert({ ...base, id: 'c', operation: 'followUp', targetId: 'another-child' });
+    await store.insert({ ...base, id: 'reply', operation: 'send', targetId: 'parent' });
+    await store.insert({ ...base, id: 'unrelated', operation: 'send', targetId: 'parent', pluginId: 'other' });
+    await store.revokePlugin('p');
+    const reloaded = createPluginTaskStore(db);
+    const links = await reloaded.followUpLinks!('child');
+    expect(links.map(item => item.id)).toEqual(['b', 'a']);
+    expect(links.map(item => JSON.parse(item.payload))).toEqual([{}, { ownershipRevoked: true }]);
+    expect(await reloaded.findRemoteFollowUp('parent', 'k')).toEqual({ id: 'reply', pluginId: 'p' });
+    expect(await reloaded.findRemoteFollowUp('other-parent', 'k')).toBeUndefined();
+  } finally {
+    sqlite.close();
+  }
+});

@@ -25,6 +25,7 @@ it('records only a successful fresh creation, using the original caller and the 
   const result = await f.call({ dispatcherSessionId: 'canonical-bot', message: 'Work', workingDir: '/other-project' });
   expect(result).toMatchObject({ ok: true, targetSessionId: 'new-task' });
   expect(f.capture).toHaveBeenCalledWith('canonical-bot');
+  expect(f.send).toHaveBeenCalledWith(expect.objectContaining({ dispatcherSessionId: 'canonical-bot' }), true);
   expect(f.record).toHaveBeenCalledWith('new-task');
   expect(f.send).toHaveBeenCalledOnce();
 });
@@ -33,6 +34,7 @@ it('does not turn a message to an existing task into responsibility', async () =
   const f = fixture();
   f.send.mockResolvedValueOnce({ ok: true, wakeKind: 'queued', targetSessionId: 'existing' });
   await f.call({ targetSessionId: 'existing', dispatcherSessionId: 'canonical-bot', message: 'A message' });
+  expect(f.send).toHaveBeenCalledWith(expect.objectContaining({ targetSessionId: 'existing' }), true);
   expect(f.capture).not.toHaveBeenCalled();
   expect(f.record).not.toHaveBeenCalled();
 });

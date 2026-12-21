@@ -28,7 +28,7 @@ beforeEach(() => {
 describe('IM plugin task bridge', () => {
   it('routes discovery and candidates by caller identity and rejects injected grants', async () => {
     await expect(tasks.capabilities()).resolves.toMatchObject({
-      runPreview: true, runProgress: true,
+      runPreview: true, runProgress: true, followUps: true,
       companionImLanes: true, companionImGroupPluginTools: false,
       operations: expect.arrayContaining(['listBindings', 'setPairingCandidates', 'reportStatus', 'ensureLane', 'listLanes', 'archiveLane', 'resetLane']),
     });
@@ -57,6 +57,9 @@ describe('IM plugin task bridge', () => {
     expect(handler).toHaveBeenLastCalledWith('p', { ...send, relay });
     expect(await handlePluginTaskRequest('p', { type: 'tasks-request', kind: 'capabilities' }, deps))
       .toMatchObject({ ok: true, data: { messageRelay: true } });
+    expect(validPluginTaskRequest({ ...send, relay, followUps: true })).toBe(true);
+    for (const invalid of [false, null, 1, 'true', {}])
+      expect(validPluginTaskRequest({ ...send, relay, followUps: invalid })).toBe(false);
     const withoutChatName = { platform: relay.platform, sender: relay.sender };
     expect(validPluginTaskRequest({ ...send, relay: { ...withoutChatName, chatType: 'direct' } })).toBe(true);
     expect(validPluginTaskRequest({ ...send, relay: { ...relay, platform: ` ${'w'.repeat(32)} ` } })).toBe(true);

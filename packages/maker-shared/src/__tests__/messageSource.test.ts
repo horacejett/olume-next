@@ -290,3 +290,19 @@ describe('isCrossDeviceSourceSessionId', () => {
     }
   });
 });
+
+describe('Plugin follow-up origin', () => {
+  const relay = { platform: 'wechat', chatType: 'group', chatName: '产品\n群「内部」', sender: { id: 'wxid_a', name: 'Chris (PM)', isOwner: false } };
+  it('tells the model a followed word back is answered where the relayed request came from', () => {
+    const origin = { kind: 'session', senderSessionId: 's-helper', senderSessionTitle: '查插件引擎', displayText: 'x' };
+    const followed = messageSourceSenderFromMeta({ origin: { ...origin,
+      pluginReply: { pluginId: 'olume-wechat-groups', name: '微信群里的 OLUME', relay } } })!;
+    expect(buildMessageSourceNote(followed)).toBe('[消息来源] 本条由任务「查插件引擎」(session_id: s-helper) 发送，按当前任务的权限和约定处理。'
+      + '这个任务是你回答插件「微信群里的 OLUME」(plugin_id: olume-wechat-groups) 从 wechat 群「产品 群"内部"」转来的「Chris （PM）」(user_id: wxid_a) 的消息时开的；'
+      + '这一轮最后的回答会由该插件发回那里，群里的人都能看到。不需要让那边知道时，整条回答只写 NO_REPLY。');
+    expect(messageSourceIdEntries({ origin: { ...origin, pluginReply: { pluginId: 'p' } } })).toEqual([{ kind: 'session', id: 's-helper' }]);
+    for (const pluginReply of [{ name: 'no id' }, { pluginId: 'local-app:x' }, 'p'])
+      expect(buildMessageSourceNote(messageSourceSenderFromMeta({ origin: { ...origin, pluginReply } })))
+        .toBe('[消息来源] 本条由任务「查插件引擎」(session_id: s-helper) 发送，不是用户本人输入。');
+  });
+});
