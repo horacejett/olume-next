@@ -31,7 +31,6 @@ function normalize(raw: unknown): SettingsFile {
   return result;
 }
 
-/** Owner-scoped local overrides; no credentials or full account identifiers are persisted. */
 export function createCodexResetAutoUseStore(filePath: () => string, scopeKey = activeOwnerScopeKey) {
   const file = createOverrideSettingsFile<SettingsFile>({
     filePath, defaults: {}, normalize, log, label: 'codex-reset-auto-use', scopeKey,
@@ -64,6 +63,11 @@ export function createCodexResetAutoUseStore(filePath: () => string, scopeKey = 
         const entry = current.value[provider];
         return entry?.accountKey === accountKey ? { [provider]: { ...entry, lastUsedAt: at } } : {};
       });
+    },
+    async remove(provider: string) {
+      await file.updateAtomic(current => (Object.hasOwn(current.value, provider)
+        ? { [provider]: undefined }
+        : {}));
     },
   };
 }

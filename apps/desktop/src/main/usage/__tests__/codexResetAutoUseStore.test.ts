@@ -13,7 +13,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 describe('reset preferences persistence', () => {
   it('runs persisted preferences through the reset service and resumes a waiting task exactly once', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'cindy-reset-integration-')); dirs.push(dir);
+    const dir = mkdtempSync(path.join(tmpdir(), 'olume-reset-integration-')); dirs.push(dir);
     const now = 1_800_000_000_000;
     const store = createCodexResetAutoUseStore(() => path.join(dir, 'settings.json'), () => 'owner');
     const account = codexResetAccountKey('test@example.com', 'workspace');
@@ -50,7 +50,10 @@ describe('reset preferences persistence', () => {
       restored: async () => { await waiter.resumeRestored(async () => redeemed); }, warn: vi.fn(),
     });
     await Promise.all([engine.check('openai'), engine.check('openai')]);
-    expect(consumeRpc).toHaveBeenCalledExactlyOnceWith({ creditId: 'one-credit', idempotencyKey: '00000000-0000-4000-8000-000000000001' });
+    expect(consumeRpc).toHaveBeenCalledExactlyOnceWith(
+      { creditId: 'one-credit', idempotencyKey: '00000000-0000-4000-8000-000000000001' },
+      { email: 'test@example.com', accountId: 'workspace' },
+    );
     expect(continueSession).toHaveBeenCalledOnce();
     expect(store.read('openai', account).lastUsedAt).toBe(now);
     expect((await service.read()).rateLimitResetCredits?.availableCount).toBe(0);
@@ -58,7 +61,7 @@ describe('reset preferences persistence', () => {
   });
 
   it('reopens explicit overrides, binds them to one account and restores defaults', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'cindy-reset-settings-')); dirs.push(dir);
+    const dir = mkdtempSync(path.join(tmpdir(), 'olume-reset-settings-')); dirs.push(dir);
     const filename = path.join(dir, 'settings.json');
     const open = () => createCodexResetAutoUseStore(() => filename, () => 'owner');
     const key = codexResetAccountKey('example@example.com', 'workspace');
@@ -74,7 +77,7 @@ describe('reset preferences persistence', () => {
     expect(readFileSync(filename, 'utf8')).not.toContain('example@');
   });
   it('preserves sibling updates and rejects invalid settings instead of granting auto-use', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'cindy-reset-settings-')); dirs.push(dir);
+    const dir = mkdtempSync(path.join(tmpdir(), 'olume-reset-settings-')); dirs.push(dir);
     const store = createCodexResetAutoUseStore(() => path.join(dir, 'settings.json'), () => 'owner');
     const key = codexResetAccountKey('a@b.com', 'workspace');
     await Promise.all([store.write('openai', key, { enabled: true }), store.write('other', key, { minimumDays: 7 })]);
@@ -83,5 +86,21 @@ describe('reset preferences persistence', () => {
     await expect(store.write('openai', key, { minimumDays: -1 })).rejects.toThrow();
     await expect(store.write('openai', key, { lowQuota: false, expiring: false })).rejects.toThrow();
     expect(store.read('openai', key).settings.lowQuota).toBe(true);
+  });
+  it('remove drops one provider entirely, leaves siblings intact and disappears from providers()', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'olume-reset-remove-')); dirs.push(dir);
+    const filename = path.join(dir, 'settings.json');
+    const store = createCodexResetAutoUseStore(() => filename, () => 'owner');
+    const key = codexResetAccountKey('gone@example.com', 'workspace');
+    await Promise.all([store.write('openai-account:gone', key, { enabled: true }), store.write('openai', key, { enabled: true })]);
+    expect(store.providers().sort()).toEqual(['openai', 'openai-account:gone']);
+
+    await store.remove('openai-account:gone');
+
+    expect(store.providers()).toEqual(['openai']);
+    expect(store.read('openai-account:gone', key).customized).toBe(false);
+    expect(JSON.parse(readFileSync(filename, 'utf8'))).toEqual({ openai: expect.anything() });
+    await store.remove('openai-account:gone');
+    expect(store.providers()).toEqual(['openai']);
   });
 });
