@@ -214,9 +214,13 @@ export class RoutineEngine {
     return structuredClone([...this.sources.values()]);
   }
 
+  /** 状态上报和订阅读取共用来源额度，事件发布保留独立额度。 */
+  acquireSourceRequest(sourceId: string): () => void {
+    return this.sourceAdmission.acquire(sourceId, this.deps.now());
+  }
+
   registerSource(source: RoutineSource): void {
-    // A separate quota prevents status chatter from exhausting event publication capacity.
-    const release = this.sourceAdmission.acquire(source.id, this.deps.now());
+    const release = this.acquireSourceRequest(source.id);
     try {
       const existing = this.sources.get(source.id);
       if (

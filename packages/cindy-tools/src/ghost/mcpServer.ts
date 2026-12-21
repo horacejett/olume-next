@@ -161,6 +161,7 @@ const D_GHOST_FORGE_SCAFFOLD = [
   "template 可选:plain(普通沙箱工具)、agent-action(卡片点击后让 Agent 继续/分叉/新建)、",
   "node-json-rpc(普通随包 Node 服务)、node-mcp(随包 stdio MCP)。Node 模板只写零依赖示例",
   "源码，不会执行 npm install / npx / postinstall。生成后按需求修改，再调用 ghost_forge_pack。",
+  "简介写给用户看，whenToUse 单独写真实使用场景。",
   "骨架不自动填写 ghost.json.releaseNotes；首次上架可省略，后续更新须补写相对上一已上架版本完整变化的纯文本说明，见 ghost_forge_guide 的第 2、7.3 章。",
   "会话工作目录内直接生成；工作目录外(例如相邻 worktree)走当前会话权限:",
   "本地 Full Access 自动放行,Auto 交审阅,Ask 向用户确认。不要因为目录在工作目录外就改换目录或空转重试。",
@@ -1108,6 +1109,7 @@ export async function handleForgeScaffold(
     id: string;
     name: string;
     description?: string;
+    whenToUse?: string;
     minCindyVersion?: string;
   },
 ): Promise<McpTextResult> {
@@ -1454,7 +1456,11 @@ export function createCindyGhostsMcpServer(
       description: z
         .string()
         .optional()
-        .describe("一句话说明插件用途；省略时会生成占位说明"),
+        .describe("一句话说明能帮用户做什么，默认介绍模板功能"),
+      whenToUse: z
+        .string()
+        .optional()
+        .describe("供模型召回的用户意图或常见说法，勿写调用步骤。默认使用模板场景"),
       minCindyVersion: z
         .string()
         .optional()

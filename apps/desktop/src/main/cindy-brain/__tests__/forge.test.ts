@@ -166,6 +166,26 @@ async function makeSrcDir(files: Record<string, string | Buffer>): Promise<strin
 }
 
 describe('packGhostDir', () => {
+  it('keeps the bytes of a pending Forge install stable when another task packs unchanged source later', async () => {
+    const dir = await makeSrcDir({ 'ghost.json': JSON.stringify(GOOD_MANIFEST), 'main.js': '' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+      const first = await packGhostDir(dir);
+      if (!first.ok) throw new Error(first.message);
+      vi.setSystemTime(new Date('2026-01-01T12:01:00Z'));
+      const second = await packGhostDir(dir);
+      if (!second.ok) throw new Error(second.message);
+      expect(await fs.promises.readFile(first.cindyPath)).toEqual(first.buf);
+      await fs.promises.writeFile(path.join(dir, 'main.js'), 'export const value = 1;');
+      const changed = await packGhostDir(dir);
+      if (!changed.ok) throw new Error(changed.message);
+      expect(changed.buf).not.toEqual(first.buf);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([null, 'xd'])('rejects author-declared namespace %s before v2 normalization', async (namespace) => {
     const dir = await makeSrcDir({
       'ghost.json': JSON.stringify({ ...GOOD_MANIFEST, namespace }),
@@ -1367,6 +1387,45 @@ describe('打包上限与协议常量', () => {
 });
 
 describe('scaffoldGhostDir', () => {
+  it('未填文案时按模板介绍实际功能并给出可发现的使用场景', async () => {
+    const dir = path.join(workDir, 'card');
+    const result = await scaffoldGhostDir(
+      { dir, template: 'agent-action', id: 'card', name: '演示卡片', whenToUse: '  ' },
+      { sessionWorkdir: workDir },
+    );
+    expect(result.ok).toBe(true);
+    expect(await packGhostDir(dir)).toMatchObject({
+      ok: true,
+      manifest: {
+        description: expect.stringContaining('卡片'),
+        whenToUse: expect.stringContaining('新建任务'),
+      },
+    });
+  });
+
+  it('超长召回场景在写盘前被拒绝，缩短后可用同一路径重试', async () => {
+    const dir = path.join(workDir, 'long-hint');
+    const input = { dir, template: 'plain' as const, id: 'long-hint', name: '测试', whenToUse: '例'.repeat(301) };
+    expect(await scaffoldGhostDir(input, { sessionWorkdir: workDir })).toMatchObject({
+      ok: false, errorCode: 'INVALID_INPUT', message: expect.stringContaining('whenToUse'),
+    });
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(await scaffoldGhostDir({ ...input, whenToUse: '例'.repeat(300) }, { sessionWorkdir: workDir }))
+      .toMatchObject({ ok: true });
+  });
+
+  it('打包保留分别填写的用户简介和召回场景', async () => {
+    const dir = path.join(workDir, 'agenda');
+    const description = '整理今天的会议，找出可以约人的空档。';
+    const whenToUse = '用户想查日程、找空闲时段或安排会面时';
+    const result = await scaffoldGhostDir(
+      { dir, template: 'plain', id: 'agenda', name: '日程助手', description, whenToUse: ` ${whenToUse} ` },
+      { sessionWorkdir: workDir },
+    );
+    expect(result.ok).toBe(true);
+    expect(await packGhostDir(dir)).toMatchObject({ ok: true, manifest: { description, whenToUse } });
+  });
+
   it('fails closed when the scaffold parent has no trustworthy filesystem identity', async () => {
     const parentStat = await fs.promises.lstat(workDir, { bigint: true });
     const realPath = await fs.promises.realpath(workDir);

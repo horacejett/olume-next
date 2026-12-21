@@ -95,6 +95,8 @@ import {
 import { t as authorizationText } from '../i18n.js';
 import { getBotAuthorizationService } from '../maker-ipc/botAuthorizationService.js';
 import { isResidentBrowserGhost, spawnResidentGhost } from './residentGhost.js';
+import { onPluginEventSubscriptionsChanged } from '../routines/pluginEvents.js';
+import type { GhostPipeRoutineSubscriptions } from '../../shared/ghost.js';
 import { handleRoutineRequest } from './routineSlot.js';
 import { getRoutineEngine, disconnectRoutineSource, relocateRoutinePluginSource } from '../routines/service.js';
 import {
@@ -197,6 +199,7 @@ import { getRemoteOauthContext } from '../plugin-oauth/context.js';
 import { withGhostSkillProjectionReconcile } from '../authBoundaryQuarantine.js';
 import {
   activeOwnerScopeKey,
+  onAppSessionInvalidated,
   getActiveDataOwnerPushStamp,
   getActiveAppSession,
   isAppSessionBoundaryPending,
@@ -434,7 +437,12 @@ import {
 } from './ghostUnreadStore.js';
 import { isGhostUnreadProjectable, selectRevokedGhostUnreadIds } from './ghostUnreadProjection.js';
 import { GhostConfirmSlot } from './confirmSlot.js';
+import { capturePluginInteraction } from './pluginInteractionCommandsCore.js';
+import { createPluginWindowReplies } from './pluginWindowRepliesCore.js';
+import { GHOST_CONFIRM_TIMEOUT_MS } from '../../shared/ghost.js';
+import { onWebContentsEvent, onceWebContentsEvent, subscribeWebContentsEvents } from '../webContentsEventHubCore.js';
 import {
+  type GhostConfirmDialogBridge,
   getGhostConfirmDialogBridge,
   initGhostConfirmDialogBridge,
 } from './ghostConfirmDialogBridge.js';
@@ -3623,6 +3631,7 @@ let confirmSlotSingleton: GhostConfirmSlot | null = null;
 
 /** 意识确认弹窗通道(main → **单个**窗口;renderer 用主机同款 ConfirmDialog 渲染)。 */
 export const GHOST_CONFIRM_CHANNEL = 'ghosts:confirm-request';
+export const GHOST_CONFIRM_DISMISSED_CHANNEL = 'ghosts:confirm-dismissed';
 export const FORGE_OIDC_INSTALL_CONFIRM_CHANNEL = 'forge-oidc-install:confirm-request';
 /** 用户在窗口里发起安装时的确认请求与收起通知(main → 发起安装的那个窗口)。 */
 export const GHOST_INSTALL_CONSENT_REQUEST_CHANNEL = 'ghosts:install-consent:request';
@@ -3630,17 +3639,67 @@ export const GHOST_INSTALL_CONSENT_DISMISSED_CHANNEL = 'ghosts:install-consent:d
 
 const installConsentWindowBridge = new GhostInstallConsentWindowBridge();
 const trackedInstallConsentRequesters = new WeakSet<WebContents>();
+const windowReplies = createPluginWindowReplies();
+let interactionGeneration = 0;
+let observingInteractionOwner = false;
+const documentGenerations = new WeakMap<WebContents, { value: number }>();
+
+// 兼容 Electron 新旧导航事件。主文档切换和渲染进程退出后，旧回执不能跨文档生效。
+function pluginDocument(sender: WebContents) {
+  let generation = documentGenerations.get(sender);
+  if (!generation) {
+    generation = { value: 0 };
+    documentGenerations.set(sender, generation);
+    const document = generation;
+    onWebContentsEvent(sender, 'render-process-gone', () => { document.value++; });
+    onWebContentsEvent(sender, 'did-start-navigation', onMainDocumentChange(() => { document.value++; }));
+  }
+  return generation.value;
+}
+
+function onMainDocumentChange(cancel: () => void) {
+  return (details: { isMainFrame?: boolean; isSameDocument?: boolean }, _url: string, same: boolean, main: boolean) => {
+    if ((details?.isMainFrame ?? main) && !(details?.isSameDocument ?? same)) cancel();
+  };
+}
+
+function captureInteraction(sender: WebContents, instance?: string) {
+  if (!observingInteractionOwner) {
+    onAppSessionInvalidated(() => { interactionGeneration++; });
+    observingInteractionOwner = true;
+  }
+  const document = pluginDocument(sender);
+  const target = instance && ghostInstallMutationTargetFor(instance);
+  return capturePluginInteraction({
+    owner: activeOwnerScopeKey, profileHoldGeneration: () => interactionGeneration,
+    assertWritable: () => { captureGhostMutationOwner(); },
+  }, () => {
+    if (sender.isDestroyed() || pluginDocument(sender) !== document ||
+        (instance && ghostInstallMutationTargetFor(instance) !== target))
+      throwIpcError('PRECONDITION_FAILED', 'Plugin interaction target changed');
+  });
+}
+
+function issuePluginReply(sender: WebContents, kind: 'forge' | 'confirm', id: string, instance: string) {
+  const check = captureInteraction(sender, instance);
+  windowReplies.issue(sender.mainFrame, kind, id, () => {
+    try {
+      check();
+      return kind === 'forge' || findGhostForInstanceId(instance)?.enabled === true;
+    } catch {
+      return false;
+    }
+  }, GHOST_CONFIRM_TIMEOUT_MS);
+}
 
 function trackInstallConsentRequester(contents: WebContents): void {
   if (trackedInstallConsentRequesters.has(contents)) return;
   trackedInstallConsentRequesters.add(contents);
   const requesterId = contents.id;
   const cancelPending = (): void => installConsentWindowBridge.cancelRequester(requesterId);
-  contents.once('destroyed', cancelPending);
-  contents.on('render-process-gone', cancelPending);
-  contents.on('did-start-navigation', (_event, _url, isSameDocument, isMainFrame) => {
-    if (isMainFrame && !isSameDocument) cancelPending();
-  });
+  onceWebContentsEvent(contents, 'destroyed', cancelPending);
+  onWebContentsEvent(contents, 'render-process-gone', cancelPending);
+  onWebContentsEvent(contents, 'did-start-navigation', onMainDocumentChange(cancelPending));
 }
 
 /**
@@ -3684,35 +3743,89 @@ function ensureForgeOidcInstallConfirmBridge() {
       sendToWindow: createForgeOidcInstallMainWindowSender<BrowserWindow>({
         getMainWindow: getDeepLinkMainWindow,
         isTrustedMainWindow: isTrustedAppRendererWindow,
-        send: (window, payload) =>
-          sendGhostWindowPush(window, FORGE_OIDC_INSTALL_CONFIRM_CHANNEL, payload),
+        send: (window, payload) => {
+          issuePluginReply(window.webContents, 'forge', payload.requestId, payload.ghostId);
+          sendGhostWindowPush(window, FORGE_OIDC_INSTALL_CONFIRM_CHANNEL, payload);
+        },
       }),
       log,
     })
   );
 }
 
-/**
- * 确认弹窗槽单例(confirm):资格审/净化/限速/单飞在 GhostConfirmSlot,往返与
- * 超时兜底在 GhostConfirmDialogBridge,这里只组装"投给哪个窗口"。
- *
- * 只投**一个**窗口(focused ?? 第一个),不像 notify 那样广播:模态确认框广播
- * 出去会在每个窗口各弹一个、收回多份答案。没有可投窗口时 sendToWindow 回
- * false → 桥 reject → 槽回 UNAVAILABLE(明确区别于"用户拒绝")。
- */
+/** 普通确认按窗口投递。Forge 授权仍只投递给已登记的主窗口。 */
+function isGhostConfirmHostWindowUrl(rawUrl: string): boolean {
+  if (isMainShellWindowUrl(rawUrl)) return true;
+  if (!rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.searchParams.get('secondaryWindow') !== '1') return false;
+    parsed.searchParams.delete('secondaryWindow');
+    return isMainShellWindowUrl(parsed.toString());
+  } catch {
+    return false;
+  }
+}
+
+function selectGhostConfirmWindow(targetWebContentsId?: number): BrowserWindow | null {
+  const hostWindows = BrowserWindow.getAllWindows().filter(
+    (window) =>
+      !window.isDestroyed() &&
+      isTrustedAppRendererWindow(window) &&
+      isGhostConfirmHostWindowUrl(window.webContents.getURL()),
+  );
+  if (targetWebContentsId !== undefined) {
+    const exact = hostWindows.find((window) => window.webContents.id === targetWebContentsId);
+    return exact ?? null;
+  }
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && hostWindows.includes(focused)) return focused;
+  const shells = hostWindows.filter(window => isMainShellWindowUrl(window.webContents.getURL()));
+  const visibleShell = shells.find((window) => window.isVisible() && !window.isMinimized());
+  if (visibleShell) return visibleShell;
+  if (shells[0]) return shells[0];
+  const visibleHost = hostWindows.find((window) => window.isVisible() && !window.isMinimized());
+  if (visibleHost) return visibleHost;
+  return hostWindows[0] ?? null;
+}
+
+function ensureGhostConfirmDialogBridge(): GhostConfirmDialogBridge {
+  return (
+    getGhostConfirmDialogBridge() ??
+    initGhostConfirmDialogBridge({
+      sendToWindow: (payload, targetWebContentsId) => {
+        const win = selectGhostConfirmWindow(targetWebContentsId);
+        if (!win || win.isDestroyed()) return false;
+        const contents = win.webContents;
+        const ownerStamp = getGhostOwnerPushStamp();
+        issuePluginReply(contents, 'confirm', payload.requestId, payload.ghostId);
+        sendGhostContentsPush(contents, GHOST_CONFIRM_CHANNEL, payload, ownerStamp);
+        return {
+          windowId: contents.id,
+          dismiss: (requestId: string) => {
+            if (!contents.isDestroyed()) {
+              sendGhostContentsPush(contents, GHOST_CONFIRM_DISMISSED_CHANNEL, { requestId }, ownerStamp);
+            }
+          },
+          onClosed: (callback: () => void) => {
+            const onGone = () => callback();
+            const onNavigate = onMainDocumentChange(callback);
+            return subscribeWebContentsEvents(contents,
+              ['destroyed', onGone, 'once'],
+              ['render-process-gone', onGone],
+              ['did-start-navigation', onNavigate],
+            );
+          },
+        };
+      },
+      log,
+    })
+  );
+}
+
 export function getGhostConfirmSlot(): GhostConfirmSlot {
   if (!confirmSlotSingleton) {
-    const bridge =
-      getGhostConfirmDialogBridge() ??
-      initGhostConfirmDialogBridge({
-        sendToWindow: (payload) => {
-          const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-          if (!win || win.isDestroyed()) return false;
-          sendGhostWindowPush(win, GHOST_CONFIRM_CHANNEL, payload);
-          return true;
-        },
-        log,
-      });
+    const bridge = ensureGhostConfirmDialogBridge();
     confirmSlotSingleton = new GhostConfirmSlot({
       getGhost: findGhostForInstanceId,
       showConfirm: (params) => params.mobilePageId
@@ -8022,6 +8135,12 @@ export function registerGhostIpc(): void {
   });
   if (ipcRegistered) return;
   ipcRegistered = true;
+  onPluginEventSubscriptionsChanged((plugin, subscriptions) => {
+    const ghost = findGhostForPhysicalStoragePart(plugin);
+    if (!ghost?.enabled || !ghost.manifest.routineEvents) return;
+    const message: GhostPipeRoutineSubscriptions = { type: 'routine-subscriptions', subscriptions };
+    sendToGhostLogic(plugin, message);
+  });
   const readMail = createMailReader({
     plugins: () => availableGhosts().flatMap(g => g.enabled && g.approval.state === 'approved' && g.manifest.mail === true && g.manifest.mailReader &&
       g.manifest.tools?.some(t => t.name === g.manifest.mailReader!.tool)
@@ -8889,7 +9008,8 @@ export function registerGhostIpc(): void {
       const owner = activeOwnerScopeKey();
       const ghost = findGhostForInstanceId(id);
       return handleRoutineRequest(ghost ?? undefined, payload, getRoutineEngine, () => {
-        if (activeOwnerScopeKey() !== owner || !ghost) return false;
+        if (event.sender.isDestroyed() || isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner || !ghost ||
+            ghostIdForLogicWebContents(event.sender.id) !== id) return false;
         const current = findGhostForInstanceId(id);
         return Boolean(
           current?.enabled &&
@@ -8948,12 +9068,9 @@ export function registerGhostIpc(): void {
     throwIpcError('INVALID_PARAMS', '未知的管子消息类型');
   });
 
-  // ── 确认弹窗回包(confirm 槽)────────────────────────────────────────
-  // renderer 上的确认框被用户点掉之后,把答案送回 main 结算那条挂起的管子请求。
-  // 不校验 sender 归属:requestId 是 main 自己铸的 randomUUID,只在本机 renderer
-  // 手里;陌生/重复的 id 由桥直接忽略(返回 handled:false),没有可利用面。
-  // 非布尔的 confirmed 在桥里一律按"没同意"兜底,不给靠畸形回包骗到同意的路。
-  ipcMain.handle('ghosts:confirm:resolve', async (_event, raw: unknown) => {
+  // 普通确认与 Forge 均只接收最初展示请求的可信主文档回执。
+  ipcMain.handle('ghosts:confirm:resolve', async (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
     const p = raw as { requestId?: unknown; confirmed?: unknown } | null;
     if (
       !p ||
@@ -8964,8 +9081,8 @@ export function registerGhostIpc(): void {
       throwIpcError('INVALID_PARAMS', 'requestId must be a non-empty string');
     }
     const bridge = getGhostConfirmDialogBridge();
-    if (!bridge) return { handled: false };
-    return { handled: bridge.resolve(p.requestId, p.confirmed) };
+    if (!bridge || !windowReplies.consume(event.senderFrame, 'confirm', p.requestId)) return { handled: false };
+    return { handled: bridge.resolve(p.requestId, p.confirmed, event.sender.id) };
   });
 
   ipcMain.handle('forge-oidc-install:resolve-confirm', async (event, raw: unknown) => {
@@ -8981,7 +9098,7 @@ export function registerGhostIpc(): void {
       throwIpcError('INVALID_PARAMS', 'invalid Forge OIDC install confirmation');
     }
     const bridge = getForgeOidcInstallConfirmBridge();
-    if (!bridge) return { handled: false };
+    if (!bridge || !windowReplies.consume(event.senderFrame, 'forge', p.requestId)) return { handled: false };
     return { handled: bridge.resolve(p.requestId, p.confirmed) };
   });
 

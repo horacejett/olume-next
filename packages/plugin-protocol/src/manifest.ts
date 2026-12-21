@@ -932,6 +932,8 @@ export interface GhostManifest {
   launch?: GhostLaunchMode;
   /** Agent 新回合能力；v3 空对象表示仅允许真实用户点击触发。 */
   agent?: GhostAgentNeeds;
+  imEntrance?: boolean;
+  imEntranceMetadata?: { name: string };
   /** 随包本地 Node 工作进程能力。 */
   node?: GhostNodeNeeds;
   /**
@@ -1199,6 +1201,8 @@ const GHOST_MANIFEST_KNOWN_TOP_LEVEL_FIELDS = new Set([
   'entry',
   'launch',
   'agent',
+  'imEntrance',
+  'imEntranceMetadata',
   'node',
   'settingsHtml',
   'settingsHeight',
@@ -1364,6 +1368,35 @@ function dropEmptyLegacyCapabilitySlots(
   });
 }
 
+/** 桌面安装器和 SDK 共用 v192 的入口声明校验。入口名称不授予插件任务权限。 */
+export function parsePluginImEntrance(raw: Record<string, unknown>) {
+  if (raw.imEntrance !== undefined) {
+    if (typeof raw.imEntrance !== 'boolean') return { ok: false as const, reason: 'imEntrance 必须是布尔值' };
+    const imAgent = raw.agent as Record<string, unknown> | undefined;
+    if (raw.imEntrance && (imAgent?.tasks !== true || imAgent?.targets !== true)) {
+      return { ok: false as const, reason: 'imEntrance: true 需要同时声明 agent.tasks 与 agent.targets' };
+    }
+  }
+  const rawImEntranceMetadata = raw.imEntranceMetadata;
+  const imEntranceName = raw.imEntrance === true
+    && rawImEntranceMetadata && typeof rawImEntranceMetadata === 'object' && !Array.isArray(rawImEntranceMetadata)
+    && Object.keys(rawImEntranceMetadata).length === 1
+    && 'name' in rawImEntranceMetadata && typeof rawImEntranceMetadata.name === 'string'
+    && !/[\u0000-\u001f\u007f]/u.test(rawImEntranceMetadata.name)
+    ? rawImEntranceMetadata.name.trim() : '';
+  const imEntranceMetadata = imEntranceName && imEntranceName.length <= 80 ? { name: imEntranceName } : undefined;
+  if (rawImEntranceMetadata !== undefined && !imEntranceMetadata) {
+    return { ok: false as const, reason: 'imEntranceMetadata 需要 imEntrance: true 和 1–80 字符的平台名称' };
+  }
+  return {
+    ok: true as const,
+    fields: {
+      ...(typeof raw.imEntrance === 'boolean' ? { imEntrance: raw.imEntrance } : {}),
+      ...(imEntranceMetadata ? { imEntranceMetadata } : {}),
+    },
+  };
+}
+
 /**
  * 校验一份 JSON.parse 后的未知 `ghost.json` 值。已知字段严格检查；v2 未知
  * 字段忽略，v3 未知顶层字段原样保留但不解释、不授权。
@@ -1387,6 +1420,8 @@ export function validateGhostManifest(value: unknown): ManifestValidation {
       !raw.tools.some(tool => isPlainObject(tool) && tool.name === reader.tool))) {
     return { ok: false, reason: 'mailReader 必须同时声明 mail: true 与对应的 tools 工具' };
   }
+  const im = parsePluginImEntrance(raw);
+  if (!im.ok) return im;
   if (!isValidGhostId(raw.id)) {
     return {
       ok: false,
@@ -3837,6 +3872,7 @@ export function validateGhostManifest(value: unknown): ManifestValidation {
       ...(raw.icon !== undefined ? { icon: raw.icon as string } : {}),
       entry: raw.entry,
       ...(raw.launch !== undefined ? { launch: raw.launch as GhostLaunchMode } : {}),
+      ...im.fields,
       ...(agent !== undefined || prepared.v3BaseAgent
         ? { agent: agent ?? {} }
         : {}),

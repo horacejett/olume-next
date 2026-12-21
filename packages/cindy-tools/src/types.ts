@@ -464,6 +464,7 @@ export interface CindyGhostsMcpDeps {
     id: string;
     name: string;
     description?: string;
+    whenToUse?: string;
     /** 省略时由正式版 Host 使用自身版本；开发构建必须明确填写。 */
     minCindyVersion?: string;
   }): Promise<CindyForgeScaffoldResult>;

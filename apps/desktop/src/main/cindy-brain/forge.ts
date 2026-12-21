@@ -155,7 +155,7 @@ const MAX_NODE_CINDY_BYTES = PLUGIN_MEMBER_UPLOAD_MAX_ARCHIVE_BYTES;
  * `continue`,而写文件那条分支本来就会 `mkdir(path.dirname(dest))`,目录照样建得出来。
  * 空目录两种设置下都不进包(Forge 只收集普通文件),所以也不存在丢空目录的问题。
  */
-const ZIP_FILE_OPTIONS = { createFolders: false } as const;
+const FORGE_ZIP_ENTRY_DATE = new Date(Date.UTC(2020, 0, 1));
 const FORGE_AI_ICON_PATH = 'assets/icon.png';
 
 /** 打包时跳过的目录/文件(源码目录里的开发残留,不属于意识本体)。 */
@@ -212,6 +212,7 @@ interface ForgeScaffoldInput {
   id: string;
   name: string;
   description?: string;
+  whenToUse?: string;
   minCindyVersion: string;
 }
 
@@ -257,13 +258,13 @@ function staleForgeGrant(
 
 /** 生成插件清单；先走正式校验，再允许任何文件落盘。 */
 function scaffoldManifest(input: ForgeScaffoldInput): Record<string, unknown> {
+  const description = input.description?.trim();
+  const whenToUse = input.whenToUse?.trim();
   const common = {
     schemaVersion: 3,
     minCindyVersion: input.minCindyVersion,
     id: input.id,
     name: input.name,
-    description: input.description?.trim() || `${input.name} 插件`,
-    whenToUse: input.description?.trim() || `需要使用 ${input.name} 提供的能力时`,
     version: '1.0.0',
     kind: 'chip',
     entry: 'main.js',
@@ -272,6 +273,8 @@ function scaffoldManifest(input: ForgeScaffoldInput): Record<string, unknown> {
   if (input.template === 'agent-action') {
     return {
       ...common,
+      description: description || '用一张卡片选择继续当前对话、从这里分叉或新建任务。',
+      whenToUse: whenToUse || `用户想试用「${input.name}」的操作卡片，选择继续、分叉或新建任务时`,
       card: {},
       agent: {},
       tools: [
@@ -286,6 +289,8 @@ function scaffoldManifest(input: ForgeScaffoldInput): Record<string, unknown> {
   if (input.template === 'node-json-rpc') {
     return {
       ...common,
+      description: description || '把输入的文字原样返回，检查本地进程能否正常响应。',
+      whenToUse: whenToUse || `用户想测试「${input.name}」的本地进程通信或文字回传时`,
       tools: [
         {
           name: 'node_echo',
@@ -308,6 +313,8 @@ function scaffoldManifest(input: ForgeScaffoldInput): Record<string, unknown> {
   if (input.template === 'node-mcp') {
     return {
       ...common,
+      description: description || '把输入的文字原样返回，检查本地 MCP 服务是否连通。',
+      whenToUse: whenToUse || `用户想测试「${input.name}」的 MCP 服务连接或文字回传时`,
       tools: [
         {
           name: 'echo_via_mcp',
@@ -329,6 +336,8 @@ function scaffoldManifest(input: ForgeScaffoldInput): Record<string, unknown> {
   }
   return {
     ...common,
+    description: description || '发送一句问候，检查插件能否正常响应。',
+    whenToUse: whenToUse || `用户想测试「${input.name}」是否正常运行或查看问候示例时`,
     tools: [
       {
         name: 'hello',
@@ -828,7 +837,7 @@ async function buildGhostPackage(
    * 对账也发现不了)。锚点必须来自上游的既有结论,不能在下游重新发明。
    */
   expectedRealDir?: string,
-  options?: { iconPng?: Buffer },
+  options?: { iconPng?: Buffer; authoring?: boolean },
 ): Promise<
   // manifestRaw = 校验前的原始清单对象。作者期严格校验(见 firstGhostAuthoringIssue)
   // 需要它来看见「作者写了但被校验器按未登记字段忽略掉」的内容——校验后的
@@ -1286,6 +1295,7 @@ async function buildGhostPackage(
     // 产物自身不会进包;写盘位置由调用方决定(packGhostDir 进源码目录,
     // packGhostDirToFile 进调用方指定路径)。
     const zip = new JSZip();
+    const zipFileOptions = { createFolders: false, ...(options?.authoring ? { date: FORGE_ZIP_ENTRY_DATE } : {}) };
     // 身份卡用第 1 步的不可变快照,其余文件走同一把单句柄限量闸现读:walk 里
     // 的 stat 只是预算预估,文件可在 walk 与此处之间被换成超大文件或符号链接
     // (网络共享/并发写)。真正的边界在读取时按**剩余总预算**强制执行,任何
@@ -1331,7 +1341,7 @@ async function buildGhostPackage(
           message: `总体积超上限(${maxTotalBytes} 字节)`,
         };
       }
-      zip.file(f.rel, content, { ...ZIP_FILE_OPTIONS, unixPermissions });
+      zip.file(f.rel, content, { ...zipFileOptions, unixPermissions });
     }
     if (iconPng !== undefined && !iconSourceEntry) {
       packedBytes += iconPng.byteLength;
@@ -1343,7 +1353,7 @@ async function buildGhostPackage(
         };
       }
       zip.file(FORGE_AI_ICON_PATH, iconPng, {
-        ...ZIP_FILE_OPTIONS,
+        ...zipFileOptions,
         unixPermissions: ARCHIVE_REGULAR_0644,
       });
     }
@@ -1466,7 +1476,7 @@ export async function packGhostDir(
   const built = await buildGhostPackage(
     dir,
     realSourceDir,
-    options ? { iconPng: options.iconPng } : undefined,
+    { iconPng: options?.iconPng, authoring: true },
   );
   if (!built.ok) return built;
   const authoringIssue = firstGhostAuthoringIssue(built.manifestRaw);

@@ -1,6 +1,7 @@
 import type { InstalledGhost } from '../../shared/ghost.js';
 import { installedGhostStoragePart } from '../../shared/pluginIdentity.js';
-import { parseRoutineEvent, type RoutineEngine } from '@cindy/maker-scheduler';
+import { pluginEventsFor } from '../routines/pluginEvents.js';
+import { parseRoutineEvent, type RoutineEngine, type PluginEventSubscription } from '@cindy/maker-scheduler';
 import { createLogger } from '../logger.js';
 import { Buffer } from 'node:buffer';
 
@@ -93,18 +94,19 @@ export async function handleRoutineRequest(
   payload: unknown,
   getEngine: () => Promise<RoutineEngine>,
   isCurrent: () => boolean,
-): Promise<{ ok: boolean; accepted?: number; duplicate?: boolean; message?: string }> {
+): Promise<{ ok: boolean; accepted?: number; duplicate?: boolean; subscriptions?: PluginEventSubscription[]; message?: string }> {
   if (!ghost?.enabled || !ghost.manifest.routineEvents)
     return { ok: false, message: 'Routine events are not declared or the plugin is disabled' };
   if (!payload || typeof payload !== 'object' || Array.isArray(payload))
     return { ok: false, message: 'Invalid routine request' };
   const request = payload as Record<string, unknown>;
   let release: (() => void) | undefined;
+  let releaseRate: (() => void) | undefined;
   try {
     const instanceId = installedGhostStoragePart(ghost);
     release = reserveRequest(instanceId);
     validateRequestSize(request);
-    if (request.action !== 'status' && request.action !== 'publish')
+    if (request.action !== 'status' && request.action !== 'publish' && request.action !== 'subscriptions')
       return { ok: false, message: 'Unknown routine operation' };
     if (request.action === 'status' && (typeof request.status !== 'string' || !['listening', 'disconnected', 'error'].includes(request.status)))
       return { ok: false, message: 'Invalid source status' };
@@ -113,6 +115,10 @@ export async function handleRoutineRequest(
     const engine = await getEngine();
     if (!isCurrent()) return { ok: false, message: 'Plugin owner or installation changed' };
     const sourceId = `plugin:${instanceId}`;
+    if (request.action === 'subscriptions') {
+      releaseRate = engine.acquireSourceRequest(sourceId);
+      return { ok: true, subscriptions: pluginEventsFor(engine).pluginEventSubscriptionsFor(instanceId) };
+    }
     if (request.action === 'status') {
       engine.registerSource({
         id: sourceId,
@@ -137,6 +143,7 @@ export async function handleRoutineRequest(
       message: 'Routine request failed; please retry later',
     };
   } finally {
+    releaseRate?.();
     release?.();
   }
 }
