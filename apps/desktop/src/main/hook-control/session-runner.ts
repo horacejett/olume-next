@@ -579,7 +579,7 @@ async function collectOutboundForFinalText(
   allowedFileRoots: string[],
   log: { warn(msg: string): void },
   provider?: string,
-  transfer?: Pick<HookRunRequest, 'uploadAttachment' | 'onProgress'>,
+  transfer?: Pick<HookRunRequest, 'uploadAttachment' | 'onProgress' | 'cancelSignal'>,
 ): Promise<{ finalText: string; attachments?: HookRunOutcome['attachments'] }> {
   // Defense in depth for X/Slack/Telegram: live Codex traffic is normalized in
   // maker-core, but older persisted/continuation text and future adapters must
@@ -612,7 +612,7 @@ async function collectOutboundForFinalText(
       } : {}),
       provider: provider ?? (transfer?.uploadAttachment ? 'slack' : undefined),
       ...(canReadLocal && transfer?.uploadAttachment ? {
-        uploadAttachment: transfer.uploadAttachment, uploadProgress: transfer.onProgress,
+        uploadAttachment: transfer.uploadAttachment, uploadProgress: transfer.onProgress, signal: transfer.cancelSignal,
       } : {}),
       ...(wholeTurn !== publicText ? { refScanText: wholeTurn } : {}),
       log,
@@ -1184,7 +1184,7 @@ export function createMakerHookSessionRunner(deps: {
       // lifecycle committed),删会话时随 removeSessionRefs 回收。
       const decoded =
         req.attachments && req.attachments.length > 0
-          ? decodeAttachments(req.attachments, log)
+          ? decodeAttachments(req.attachments.filter(a => !a.telegramDownload), log)
           : { images: [], files: [], skipped: 0 };
       let inboundAttachmentFailures = decoded.skipped;
       const imageBlocks: UserContentBlock[] = [];
@@ -1259,17 +1259,35 @@ export function createMakerHookSessionRunner(deps: {
           );
         }
       }
-      if (plainFiles.length > 0) {
+      const downloads = req.attachments?.filter(a => a.telegramDownload) ?? [];
+      if (plainFiles.length > 0 || downloads.length > 0) {
         const attachRoot = path.join(app.getPath('userData'), 'hook-attachments');
         const attachDir = path.join(attachRoot, session.id);
         if (!attachDir.startsWith(attachRoot + path.sep)) {
-          inboundAttachmentFailures += plainFiles.length;
+          inboundAttachmentFailures += plainFiles.length + downloads.length;
           log.warn(
             `hook attachment dir escapes root (sessionId=${session.id}), skipping file attachments`,
           );
         } else
           try {
             await fs.mkdir(attachDir, { recursive: true });
+            if (await fs.realpath(attachDir) !== path.join(await fs.realpath(attachRoot), session.id)) throw new Error('INVALID_ATTACHMENT_DIR');
+            for (const item of downloads) {
+              const ref = item.telegramDownload;
+              const source = req.telegramDownload;
+              const name = sanitizeAttachmentName(item.name);
+              try {
+                if (!source || !ref) throw new Error('TELEGRAM_DOWNLOAD_UNAVAILABLE');
+                const target = path.join(attachDir, randomUUID() + '-' + name);
+                await source.read(source.requestId, ref, target, req.cancelSignal, req.onProgress);
+                fileBlocks.push({ type: 'file', path: target, mimeType: item.mimeType });
+                fileRefs.push({ name, path: target, mimeType: item.mimeType });
+              } catch {
+                req.cancelSignal?.throwIfAborted();
+                inboundAttachmentFailures++;
+                log.warn('Telegram attachment download failed');
+              }
+            }
             for (const file of plainFiles) {
               const safeName = sanitizeAttachmentName(file.name);
               const absPath = path.join(attachDir, `${randomUUID().slice(0, 8)}-${safeName}`);
@@ -1285,7 +1303,8 @@ export function createMakerHookSessionRunner(deps: {
               }
             }
           } catch (err) {
-            inboundAttachmentFailures += plainFiles.length;
+            req.cancelSignal?.throwIfAborted();
+            inboundAttachmentFailures += plainFiles.length + downloads.length;
             log.warn(
               `hook attachment dir create failed: ${err instanceof Error ? err.message : String(err)}`,
             );
@@ -1298,7 +1317,7 @@ export function createMakerHookSessionRunner(deps: {
       const publicCompanionNote = req.companionBotId
         ? '\n[渠道说明] 本轮是主人通过官方 X 账号绑定发起的公开提问，最终回答将公开回帖。请勿公开伙伴记忆或工作目录中的私人信息。回复由当前 X 通道投递，不要另用 X Manager 发帖。'
         : '';
-      const promptWithNote = `${req.prompt}\n\n${buildHookPromptNote(req.source?.im, !!req.uploadAttachment)}${publicCompanionNote}\n\n${buildUiLanguageErrorNote(getResolvedMainLocale())}`;
+      const promptWithNote = `${req.prompt}\n\n${buildHookPromptNote(req.source?.im, !!req.uploadAttachment, req.uploadAttachment?.maxBytes)}${publicCompanionNote}\n\n${buildUiLanguageErrorNote(getResolvedMainLocale())}`;
       let replacementHandoff: string | null = null;
       if (req.isNew && req.replacementOfSessionId && req.source?.im === 'slack') {
         try {

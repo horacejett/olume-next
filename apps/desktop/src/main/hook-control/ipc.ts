@@ -10,6 +10,7 @@
  * 即连即断。没有密钥概念, 旧 safeStorage secret 文件由 store 迁移时清理。
  */
 
+import { resolveOutboundDispatcher } from '../maker-host/outbound-fetch.js';
 import { requireXCompanion, resolveXCompanionTarget } from './xCompanion.js';
 import { captureChannelAccount } from '../im/shared/openChannelSession.js';
 
@@ -641,6 +642,7 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
       store,
       isAvailable: hookControlAvailable,
       createTransport: createHookTransport,
+      resolveTelegramDispatcher: (url, options) => resolveOutboundDispatcher(url, options),
       getTelegramUrl: () => getClientEndpoint('telegramHookWsUrl'),
       getXUrl: () => getClientEndpoint('xHookWsUrl'),
       getFeishuUrl: () => getClientEndpoint('feishuHookWsUrl'),
@@ -676,8 +678,8 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
         broadcastProviderPrefs(providerLocalPrefsView(view.provider));
       },
       onHookReadyForPrefsMirror: (provider) => {
-        // 企微随上游协议传递就绪状态，不参与工作区偏好镜像。
-        if (provider === 'wecom') return;
+        // 企微和钉钉尚无独立工作区偏好镜像，不能写入其他通道。
+        if (provider === 'wecom' || provider === 'dingtalk') return;
         void mirrorWorkspacePrefs(provider);
       },
       notifyTelegramBehavior: broadcastTelegramBehavior,

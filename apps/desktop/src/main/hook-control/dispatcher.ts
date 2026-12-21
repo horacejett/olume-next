@@ -181,6 +181,8 @@ export interface HookContinuationWatchRequest {
 }
 
 export interface HookRunRequest {
+  telegramDownload?: { requestId: string; read: NonNullable<AttachmentUpload['download']> };
+  cancelSignal?: AbortSignal;
   uploadAttachment?: AttachmentUpload;
   /** Host-resolved companion channel lane; never accepted from the wire. */
   companionBotId?: string;
@@ -891,7 +893,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
   /** 每 session 的 FIFO 等待队列。 */
   const queues = new Map<string, PendingTask[]>();
   /** connectionId + requestId -> 正在执行它的 session(cancel 定位与归属校验用, 收口即清)。 */
-  const runningByRequest = new Map<string, { sessionId: string; connectionId: string; observing?: boolean }>();
+  const runningByRequest = new Map<string, { sessionId: string; connectionId: string; observing?: boolean; cancelAbort?: AbortController }>();
   /**
    * 已开始执行但 provider 尚未受理的 Telegram 群任务。账号边界必须把其
    * accepted / queued ACK 收成 cancelled；accepted=true 后消息已交给 agent，
@@ -919,7 +921,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
   // 每个文件从当前连接开始。换线、撤权或取消后，不得把剩余分块送上另一条连接。
   function scopedUpload(connectionId: string, current: () => boolean): AttachmentUpload | undefined {
     if (!uploads.has(connectionId)) return;
-    return async (source, report, check) => {
+    const scoped: AttachmentUpload = async (source, report, check, signal) => {
       const upload = uploads.get(connectionId);
       if (!upload) throw new Error('UPLOAD_FAILED');
       const guard = (): void => {
@@ -927,10 +929,11 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
         check?.();
       };
       guard();
-      const id = await upload(source, report, guard);
+      const id = await upload(source, report, guard, signal);
       guard();
       return id;
     };
+    return Object.defineProperty(scoped, 'maxBytes', { get: () => uploads.get(connectionId)?.maxBytes });
   }
   // 官方 bot 的 ack 表情(👀 → 👍/👎) —— 个人 bot 早有, 官方侧靠 msg.op 补上。
   // null = 档位未就绪(见 setEmojiReactionsMode), 就绪前一帧不发。
@@ -1880,7 +1883,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     // 这条消息线交给新任务了: 撤掉上一轮失败留下的续跑观察与记账。连接还在, 所以要
     // 发收口帧把那条旧消息定稿; 但不再记待续跑(它已经不是"最新一轮"了)。
     dropContinuation(sessionId, { silent: false, remember: false });
-    const runningEntry = { sessionId, connectionId: task.connectionId, observing: true };
+    const runningEntry = { sessionId, connectionId: task.connectionId, observing: true, cancelAbort: new AbortController() };
     runningByRequest.set(requestKey, runningEntry);
     const messageLifecycle = telegramLegacyLifecycle(
       task.connectionId,
@@ -1975,8 +1978,11 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       };
     } else {
       try {
+        const read = task.run.source?.im === 'telegram' ? uploads.get(task.connectionId)?.download : undefined;
         outcome = await runner.run({
           ...task.run,
+          ...(read ? { telegramDownload: { requestId: task.requestId, read } } : {}),
+          cancelSignal: runningEntry.cancelAbort.signal,
           uploadAttachment: scopedUpload(task.connectionId, () => isCurrentGeneration(task.accountGeneration)
             && !cancelRequested.has(requestKey) && dirStillAllowed(task.connectionId, task.run.workingDir, task.run.sessionId)),
           onTurnTerminal: () => { runningEntry.observing = false; },
@@ -3058,6 +3064,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
         ackHistory.clear();
         inflightRequests.clear();
         running.clear();
+        for (const entry of runningByRequest.values()) entry.cancelAbort?.abort();
         runningByRequest.clear();
         pendingGroupAdmissions.clear();
         cancelRequested.clear();
@@ -3293,6 +3300,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       if (runningEntry !== undefined && runningEntry.connectionId === connectionId) {
         const sessionId = runningEntry.sessionId;
         cancelRequested.add(requestKey);
+        runningEntry.cancelAbort?.abort();
         log.info(`hook task ${requestId} cancel requested (stopping session ${sessionId})`);
         // 渠道里的 /stop 是用户明确喊停: 与桌面 Stop 同一套清理, 不只是 abort ——
         // 否则已排期的自动续跑会在喊停后原地复活, 进行中的 Goal 也会接着跑。

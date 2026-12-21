@@ -15,6 +15,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { createTelegramDownload, type TelegramDispatcherResolver } from './telegramDownloadCore.js';
 import { createAttachmentUpload } from './attachmentUpload.js';
 
 import {
@@ -29,6 +30,13 @@ import {
   IM_OUTBOUND_TOOL_READ_MESSAGES,
   IM_OUTBOUND_TOOL_SEND_POLL,
   IM_OUTBOUND_TOOL_SET_REACTION,
+  ATTACHMENT_LIMITS,
+  DISCORD_EXTENDED_UPLOAD_FEATURE,
+  DISCORD_STANDARD_UPLOAD_LIMIT,
+  TELEGRAM_LOCAL_UPLOAD,
+  TELEGRAM_LOCAL_DOWNLOAD,
+  TELEGRAM_DOWNLOAD_CHUNKS,
+  TELEGRAM_LOCAL_LIMIT,
   TELEGRAM_UPLOAD_FEATURE,
   HOOK_FEATURE_GROUP_RELAY,
   DEFAULT_TELEGRAM_BEHAVIOR,
@@ -162,6 +170,7 @@ export interface HookControlManagerDeps {
   /** transport 工厂 —— 生产为 createHookTransport, 测试可注入假实现。 */
   createTransport: (opts: HookTransportOpts) => HookTransport;
   /** Telegram 平级服务端点；空字符串表示当前环境尚未部署该服务。 */
+  resolveTelegramDispatcher?: TelegramDispatcherResolver;
   getTelegramUrl: () => string;
   /** X (Twitter) 平级服务端点；空字符串表示当前环境尚未部署该服务。 */
   getXUrl: () => string;
@@ -631,41 +640,74 @@ function connectionUpload(
   transport: HookTransport,
   current: () => boolean,
   pending: PendingToolRequests,
+  maxBytes?: number,
 ) {
-  return createAttachmentUpload((requestId, frame) => new Promise(resolve => {
+  return createAttachmentUpload((requestId, frame, signal) => new Promise(resolve => {
     if (!current() || !transport.sendBinary?.(frame)) {
       resolve('failed');
       return;
     }
+    const abort = () => {
+      clearTimeout(timer);
+      pending.delete(requestId);
+      resolve('failed');
+    };
     const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
       pending.delete(requestId);
       resolve('retry');
     }, 30_000);
     timer.unref?.();
-    pending.set(requestId, { timer, resolve: response => resolve(response.ok ? 'ok' : 'failed') });
-  }), provider);
+    pending.set(requestId, { isWrite: false, timer, resolve: response => {
+      signal?.removeEventListener('abort', abort);
+      if (!response.ok) return resolve('failed');
+      const ack = response.result;
+      if (ack && typeof ack === 'object' && 'sha256' in ack && typeof ack.sha256 === 'string') {
+        return resolve({ sha256: ack.sha256 });
+      }
+      resolve('ok');
+    } });
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+  }), provider, maxBytes);
 }
 
-function uploadFor(lane: NeutralProviderLane, transport: HookTransport) {
+function uploadFor(
+  lane: NeutralProviderLane, transport: HookTransport,
+  download?: Pick<HookControlManagerDeps, 'getAuthToken' | 'resolveTelegramDispatcher'>,
+) {
   const { provider } = lane.config;
   if (provider !== 'telegram' && provider !== 'feishu' && provider !== 'discord') return;
   const features = lane.serverFeatures;
   if (!transport.sendBinary || !features.includes(provider === 'telegram' ? TELEGRAM_UPLOAD_FEATURE : ATTACHMENT_UPLOAD_FEATURE)) return;
   const current = () => lane.transport === transport && lane.serverFeatures === features
     && lane.status === 'connected' && lane.config.isEnabled();
-  if (provider === 'telegram') return connectionUpload(provider, transport, current, lane.pendingTools);
+  if (provider === 'telegram') {
+    const maxBytes = features.includes(TELEGRAM_LOCAL_UPLOAD) ? TELEGRAM_LOCAL_LIMIT : undefined;
+    const upload = connectionUpload(provider, transport, current, lane.pendingTools, maxBytes);
+    if (download?.resolveTelegramDispatcher && features.includes(TELEGRAM_LOCAL_DOWNLOAD)) {
+      upload.download = createTelegramDownload(
+        lane.config.getUrl(), download.getAuthToken, current, download.resolveTelegramDispatcher,
+        features.includes(TELEGRAM_DOWNLOAD_CHUNKS),
+      );
+    }
+    return upload;
+  }
+  const maxBytes = provider === 'discord' && !features.includes(DISCORD_EXTENDED_UPLOAD_FEATURE)
+    ? DISCORD_STANDARD_UPLOAD_LIMIT : ATTACHMENT_LIMITS[provider];
   // welcome 早于绑定快照。开始上传时锁定绑定，防止撤权或换绑后继续传输剩余分块。
-  return (source: string | Buffer, report?: (percent: number) => void, check?: () => void) => {
+  const upload = (source: string | Buffer, report?: (percent: number) => void, check?: () => void, signal?: AbortSignal) => {
     const binding = lane.binding;
     const stillBound = () => current() && !lane.awaitingStateSnapshot
       && binding?.state === 'confirmed' && lane.binding?.state === 'confirmed'
       && lane.binding.bindingId === binding.bindingId && lane.binding.principalId === binding.principalId
       && lane.binding.scopeId === binding.scopeId;
-    return connectionUpload(provider, transport, stillBound, lane.pendingTools)(source, report, () => {
+    return connectionUpload(provider, transport, stillBound, lane.pendingTools, maxBytes)(source, report, () => {
       if (!stillBound()) throw new Error('UPLOAD_REVOKED');
       check?.();
-    });
+    }, signal);
   };
+  return Object.assign(upload, { maxBytes });
 }
 
 export function createHookControlManager(deps: HookControlManagerDeps): HookControlManager {
@@ -746,6 +788,8 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     helloFeatures: [
       ...telegramProviderBaseFeatures,
       TELEGRAM_UPLOAD_FEATURE,
+      TELEGRAM_LOCAL_UPLOAD,
+      ...(deps.resolveTelegramDispatcher ? [TELEGRAM_LOCAL_DOWNLOAD, TELEGRAM_DOWNLOAD_CHUNKS] : []),
       HOOK_FEATURE_IM_OUTBOUND,
       HOOK_FEATURE_IM_OUTBOUND_V2,
       HOOK_FEATURE_SESSION_RESULT,
@@ -967,7 +1011,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     getUrl: getDiscordUrl,
     notConfiguredError: '未配置 Discord 服务地址',
     requiredFeatures: discordProviderFeatures,
-    helloFeatures: [...discordProviderFeatures, ATTACHMENT_UPLOAD_FEATURE, HOOK_FEATURE_IM_OUTBOUND, HOOK_FEATURE_IM_OUTBOUND_V2],
+    helloFeatures: [...discordProviderFeatures, ATTACHMENT_UPLOAD_FEATURE, DISCORD_EXTENDED_UPLOAD_FEATURE, HOOK_FEATURE_IM_OUTBOUND, HOOK_FEATURE_IM_OUTBOUND_V2],
     isEnabled: () => !!store.get().discordEnabled,
     setEnabled: (enabled) => {
       store.setProviderEnabled('discord', enabled);
@@ -2682,6 +2726,8 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       return;
     }
     if (msg.type === 'query.request') {
+      // 尚未协商群设置，不将飞书的路由请求交给通用任务查询。
+      if (msg.payload.kind === 'feishu-group-decision') return;
       // 接收日志: /bind /model /effort 的实时问答帧。排查「server 到底有没有
       // 转发到本机」时这是唯一的客户端侧证据(低频帧, INFO 无性能顾虑)。
       log.info(`query.request received: kind=${msg.payload.kind} queryId=${msg.payload.queryId}`);
@@ -3091,7 +3137,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
           // refreshHello() can upgrade an already-open socket after a rolling
           // deploy without another status transition.
           const t = created;
-          const upload = uploadFor(lane, t);
+          const upload = uploadFor(lane, t, deps);
           dispatcher?.onConnected(dispatchId(provider), (m) => t.send(m), lane.serverFeatures, ...(upload ? [upload] as const : []));
           if (provider === 'telegram') primeTelegramEmojiReactions();
         }
@@ -3109,7 +3155,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
         }
         if (s === 'connected' && laneCapabilityReady(lane)) {
           const t = created;
-          const upload = uploadFor(lane, t);
+          const upload = uploadFor(lane, t, deps);
           dispatcher?.onConnected(dispatchId(provider), (m) => t.send(m), lane.serverFeatures, ...(upload ? [upload] as const : []));
           if (provider === 'telegram') primeTelegramEmojiReactions();
         }
