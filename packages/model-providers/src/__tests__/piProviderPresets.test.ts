@@ -98,10 +98,10 @@ it('selects a direct Messages endpoint for a Messages model and carries its cont
   expect(provider.models.pi![0].defaultEnabled).toBe(true);
 });
 
-// 按 OLUME 随包目录复核，仅移除上游停用的 MiMo 和 NVIDIA 候选。
+// 按 OLUME 预设复核，含方舟和硅基流动模板，排除停用候选。
 it('preserves the serialized bundled presets after excluding retired candidates', () => {
   expect(createHash('sha256').update(JSON.stringify(BUNDLED_CATALOG.presets)).digest('hex'))
-    .toBe('1f42ab75c88ca9cceaf12578835a72ae02b6d52c646e23cae3c11ee92d7f5f1b');
+    .toBe('c367ea4feae89d48d06a67bb19752aa1d62cb984f0da6a05c4a54fa555a38470');
 });
 
 const baseUrl = 'https://example.org/v1';
