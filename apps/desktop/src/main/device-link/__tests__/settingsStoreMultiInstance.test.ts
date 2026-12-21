@@ -142,3 +142,15 @@ it('旧配置不自动启用 Agent Net，跨实例修改保留明确授权和有
   });
   expect(readDeviceLinkSettings().peerPathPreferences).not.toHaveProperty('other');
 });
+
+it('热点帧检查有界缓存，普通读取与本实例授权撤销立即生效', async () => {
+  externalWrite({ agentNetEnabled: true }, 40_000);
+  expect(readDeviceLinkSettings().agentNetEnabled).toBe(true);
+  externalWrite({ agentNetEnabled: false }, 41_000);
+  expect(readDeviceLinkSettings(false, 5_000).agentNetEnabled).toBe(true);
+  expect(readDeviceLinkSettings().agentNetEnabled).toBeFalsy();
+  await writeDeviceLinkSetting('agentNetEnabled', true);
+  expect(readDeviceLinkSettings(false, 5_000).agentNetEnabled).toBe(true);
+  await writeDeviceLinkSetting('agentNetEnabled', false);
+  expect(readDeviceLinkSettings(false, 5_000).agentNetEnabled).toBeFalsy();
+});
