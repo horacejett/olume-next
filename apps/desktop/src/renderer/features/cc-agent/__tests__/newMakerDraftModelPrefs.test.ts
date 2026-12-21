@@ -160,7 +160,7 @@ describe('NewMakerDraftRoute 的档位校准接线', () => {
     expect(goalCreateStart).toBeGreaterThan(-1);
     expect(goalCreateEnd).toBeGreaterThan(goalCreateStart);
     expect(routeSource.slice(goalCreateStart, goalCreateEnd)).toContain(
-      "effort: draftInitialEffort ?? '',",
+      "effort: routedTo ? routedTo.effort ?? '' : draftInitialEffort ?? '',",
     );
     expect(routeSource.slice(goalCreateStart, goalCreateEnd)).not.toContain(
       'draftInitialEffort !== null',

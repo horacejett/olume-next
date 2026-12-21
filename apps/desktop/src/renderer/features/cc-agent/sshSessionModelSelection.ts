@@ -6,10 +6,14 @@ import {
   type AgentKind,
   type ProviderView,
 } from '@cindy/model-providers';
+import { dbToMakerAgentKind } from '../../../shared/agentKindConversion';
+import { isSelectableVendor } from '@/lib/agentVendors';
 import { deriveModelsFromProviders, filterChatBridgedCodexProviders } from '@/lib/providerModels';
 import type { Effort } from '@/lib/userPreferences.types';
 import { isSubscriptionDirectModel } from '../../../shared/subscriptionModels';
 import { resolveNewMakerDraftEffort } from './newMakerDraftModelPrefs';
+
+import type { WorkdirModelChoice } from '@/state/workdirModelMemory';
 
 export const sshModelSelectionErrorKeys = {
   'catalog-loading': 'settings.remote.startSession.modelCatalogLoading',
@@ -24,6 +28,26 @@ export class SshModelSelectionError extends Error {
     super(reason);
     this.name = 'SshModelSelectionError';
   }
+}
+
+export function workdirBuiltinSshModelPreference(
+  choice: WorkdirModelChoice | null,
+  fallback: {
+    agentKind: AgentKind;
+    preferred: { model: string; providerId?: string | null; effort?: Effort; fastMode: boolean | 'ultrafast' };
+  },
+  allowStoredChoice = true,
+): typeof fallback {
+  if (!allowStoredChoice || choice?.kind !== 'builtin' || !isSelectableVendor(choice.vendor)) return fallback;
+  return {
+    agentKind: dbToMakerAgentKind(choice.vendor),
+    preferred: {
+      model: choice.model,
+      providerId: choice.providerId,
+      ...(choice.effort ? { effort: choice.effort } : {}),
+      fastMode: choice.fastMode ?? false,
+    },
+  };
 }
 
 /** Resolve new SSH Codex tasks from the execution host, never the controller login. */

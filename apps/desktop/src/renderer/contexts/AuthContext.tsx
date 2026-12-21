@@ -47,6 +47,7 @@ import { setModelFavoritesOwner } from '@/state/modelFavorites';
 import { setProviderModelMemoryOwner } from '@/state/providerModelMemory';
 import { setAgentDeviceModelMemoryOwner } from '@/state/agentDeviceModelMemory';
 import { setFavoriteAnchorMemoryOwner } from '@/state/favoriteAnchorMemory';
+import { setWorkdirModelMemoryOwner } from '@/state/workdirModelMemory';
 import { setNewMakerDraftOwner } from '@/state/newMakerDraft';
 import { setModelVisibilityOwner } from '@/state/modelVisibilityPrefs';
 import { setComposerDraftOwner } from '@/lib/composerDraftStore';
@@ -348,6 +349,7 @@ export function AuthProvider({
         hasAppliedAuthStateRef.current = true;
       }
       setDataOwnerGenerationState(state.ownerGeneration);
+      setWorkdirModelMemoryOwner(state.dataOwnerId);
       setNewMakerDraftOwner(state.dataOwnerId);
       setProviderModelMemoryOwner(state.dataOwnerId);
       setAgentDeviceModelMemoryOwner(state.dataOwnerId);

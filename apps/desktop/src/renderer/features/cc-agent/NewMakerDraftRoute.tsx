@@ -94,6 +94,8 @@ import type { NewTaskPluginEngineSelection } from '../../../shared/pluginEngines
 import { useAttachments } from '@/hooks/useAttachments';
 import {
   useNewMakerDraft,
+  resolveBuiltinVendorPermissionMode,
+  type NewMakerDraft,
   switchVendor,
   getDraft,
   patchDraft,
@@ -315,7 +317,22 @@ import type { ModelMemoryAccessors } from '@/components/new-chat/ModelSelector';
 import { remoteAgentProviders } from '@/components/new-chat/unifiedModelSelection';
 import { resolveNewMakerDraftRightSidebar } from './newMakerDraftRightSidebar';
 import { resolveNewMakerDraftEffort } from './newMakerDraftModelPrefs';
-import { loadSshSessionModelSelection, SshModelSelectionError } from './sshSessionModelSelection';
+import { usePendingWorkdirRestore } from './hooks/usePendingWorkdirRestore';
+import {
+  applyWorkdirDraftModel,
+  buildBuiltinWorkdirModelChoice,
+  evaluateWorkdirModelChoiceSelectability,
+  getRestoredWorkdirDraftState,
+  getWorkdirModelChoice,
+  normalizeWorkdirMemoryKey,
+  setRestoredWorkdirDraftState,
+  setWorkdirModelChoice,
+  type RestoredWorkdirDraftState,
+  type WorkdirBuiltinChoiceFields,
+  type WorkdirModelChoice,
+  type WorkdirModelSelectabilityContext,
+} from '@/state/workdirModelMemory';
+import { loadSshSessionModelSelection, SshModelSelectionError, workdirBuiltinSshModelPreference } from './sshSessionModelSelection';
 import { closeAllTabs as closeRightSidebarTabs } from '@/features/right-sidebar/store';
 import { revealOrcaWorkersTab } from '@/features/right-sidebar/plugins/orca-workers/actions';
 import { normalizeProjectKey } from './lib/projectGrouping';
@@ -713,7 +730,33 @@ interface DraftTargetRequest {
 export function NewMakerDraftRoute() {
   const { t, i18n } = useTranslation();
   const { dataOwnerId, dataOwnerGeneration } = useAuth();
-  const draft = useNewMakerDraft();
+  const savedDraft = useNewMakerDraft();
+  const currentWorkdirKey =
+    savedDraft.remoteHostId &&
+    !savedDraft.deviceLinkDeviceId &&
+    !savedDraft.agentDeviceId &&
+    savedDraft.workingDir != null
+      ? normalizeWorkdirMemoryKey(savedDraft.workingDir)
+      : null;
+  const currentWorkdirRemoteHostId = currentWorkdirKey ? savedDraft.remoteHostId ?? null : null;
+  const [restoredWorkdirModel, setRestoredWorkdirModelState] = useState<RestoredWorkdirDraftState | null>(
+    () => getRestoredWorkdirDraftState(dataOwnerGeneration, currentWorkdirKey, currentWorkdirRemoteHostId),
+  );
+  const setRestoredWorkdirModel = useCallback((next: RestoredWorkdirDraftState | null) => {
+    setRestoredWorkdirDraftState(next);
+    setRestoredWorkdirModelState(next);
+  }, []);
+  const activeRestoredWorkdir =
+    restoredWorkdirModel &&
+    restoredWorkdirModel.ownerGeneration === dataOwnerGeneration &&
+    currentWorkdirKey != null &&
+    restoredWorkdirModel.workdirKey === currentWorkdirKey &&
+    restoredWorkdirModel.remoteHostId === currentWorkdirRemoteHostId
+      ? restoredWorkdirModel
+      : null;
+  const draft = applyWorkdirDraftModel(savedDraft, activeRestoredWorkdir);
+  const { pendingWorkdirRestoreRef, pendingWorkdirModelRestore, setPendingWorkdirModelRestore } =
+    usePendingWorkdirRestore(currentWorkdirKey, currentWorkdirRemoteHostId);
   const location = useLocation();
   const navigate = useNavigate();
   const dialogueTargetRequest = useMemo(
@@ -1045,9 +1088,12 @@ export function NewMakerDraftRoute() {
   // null,agent map 无 pi,但模型目录仍投影 Pi → 需按 maker:list-available-agents 过滤,
   // 否则一路创建到 requireAgent 的 not-registered 报错,codex review P2)。远程草稿以被控端
   // 的注册结果为准(hook 传 deviceId 走隧道)。未加载完成时不隐藏任何入口(fail-open)。
-  const { availableVendors, loaded: availableAgentsLoaded } = useAvailableAgents(
-    catalogDeviceId,
-  );
+  const {
+    availableVendors, loaded: availableAgentsLoaded, retry: retryAvailableAgents,
+  } = useAvailableAgents(catalogDeviceId);
+  const {
+    availableVendors: sshLocalVendors, loaded: sshLocalAgentsLoaded, retry: retrySshLocalAgents,
+  } = useAvailableAgents(null, usesDeviceCatalog && addRemoteProjectOpen);
   const hiddenSwitcherVendors = useMemo<MakerVendor[]>(() => {
     if (!availableAgentsLoaded) return [];
     return (['cc', 'codex', 'pi'] as const).filter((vendor) => !availableVendors.has(vendor));
@@ -1538,7 +1584,7 @@ export function NewMakerDraftRoute() {
       : undefined;
     return resolveNewMakerDraftEffort({
       currentEffort: chatPrefs.effort,
-      presetEffort: getProviderModelEffort(
+      presetEffort: activeRestoredWorkdir?.builtin?.effort ?? getProviderModelEffort(
         capabilityAgentKind,
         effectiveSourceId,
         calibratedDraftModel,
@@ -1556,6 +1602,7 @@ export function NewMakerDraftRoute() {
     capabilityAgentKind,
     calibratedDraftModel,
     chatPrefs.effort,
+    activeRestoredWorkdir?.builtin?.effort,
     modelPresetVersion,
   ]);
 
@@ -1564,13 +1611,15 @@ export function NewMakerDraftRoute() {
   // 不再是权威读源(retire 计划单列)。device-link 草稿不调本函数(以被控端镜像为准)。
   const resolveDraftFast = useCallback(
     (modelId: string): boolean | 'ultrafast' => {
+      const stored = activeRestoredWorkdir?.builtin;
+      if (stored?.model === modelId && stored.fastMode !== undefined) return stored.fastMode;
       if (effectiveSourceId) {
         const v = getProviderModelFast(capabilityAgentKind, effectiveSourceId, modelId);
         if (v !== undefined) return v;
       }
       return getFastModeForModel(modelId);
     },
-    [effectiveSourceId, capabilityAgentKind],
+    [effectiveSourceId, capabilityAgentKind, activeRestoredWorkdir],
   );
 
   // ── device-link 远程草稿:全量镜像被控端「当前 New Maker 草稿」 ──────────────────
@@ -2524,11 +2573,190 @@ export function NewMakerDraftRoute() {
     });
   }, [applyDraftTarget, dialogueTargetRequest, location, navigate]);
 
+  const workdirModelSelectabilityContext = useMemo<WorkdirModelSelectabilityContext>(
+    () => ({
+      providers: localProviders,
+      providersLoaded: !localProvidersLoading,
+      availableVendors,
+      availableAgentsLoaded,
+      modelGroupsAllowed: false, modelGroupsConfig: { routes: [] },
+      pluginModelsAllowed: false, pluginModels: [],
+      pluginEnginesAllowed: false, pluginEngines: [],
+    }),
+    [localProviders, localProvidersLoading, availableVendors, availableAgentsLoaded],
+  );
+  const workdirModelMemoryTarget = useMemo(
+    () => !usesDeviceCatalog && effectiveWorkingDir && effectiveRemoteHostId
+      ? { workingDir: effectiveWorkingDir, remoteHostId: effectiveRemoteHostId }
+      : null,
+    [usesDeviceCatalog, effectiveWorkingDir, effectiveRemoteHostId],
+  );
+  const clearPendingLocalWorkdirModelRestore = useCallback(
+    (options?: { keepRestoredOverlay?: boolean }) => {
+      pendingWorkdirRestoreRef.current = null;
+      setPendingWorkdirModelRestore(false);
+      if (!options?.keepRestoredOverlay) {
+        setRestoredWorkdirModel(null);
+      }
+    },
+    [setRestoredWorkdirModel],
+  );
+  const rememberLocalWorkdirModelChoice = useCallback(
+    (choice: WorkdirModelChoice | null, options?: { keepRestoredOverlay?: boolean }) => {
+      clearPendingLocalWorkdirModelRestore(options);
+      if (!workdirModelMemoryTarget || (!workdirModelMemoryTarget.remoteHostId && getDraft().agentDeviceId)) return;
+      setWorkdirModelChoice(workdirModelMemoryTarget.workingDir, choice, {
+        ownerId: dataOwnerId,
+        remoteHostId: workdirModelMemoryTarget.remoteHostId,
+      });
+    },
+    [clearPendingLocalWorkdirModelRestore, workdirModelMemoryTarget, dataOwnerId],
+  );
+  const buildRestoredWorkdirChoicePlan = useCallback(
+    (
+      workdirKey: string,
+      remoteHostId: string | null,
+      restoredWorkdirChoice: WorkdirModelChoice,
+    ): RestoredWorkdirDraftState | null => {
+      if (restoredWorkdirChoice.kind === 'builtin') {
+        const { kind: _kind, ...builtin } = restoredWorkdirChoice;
+        return {
+          ownerGeneration: dataOwnerGeneration,
+          workdirKey,
+          remoteHostId,
+          kind: 'builtin',
+          builtin,
+        };
+      }
+      return null;
+    },
+    [dataOwnerGeneration],
+  );
+  const prepareWorkdirModelRestore = useCallback(
+    (
+      req: { deviceId: string | null; remoteHostId?: string | null; workingDir: string | null },
+      flags: { deviceChanged: boolean; workingDirChanged: boolean },
+    ): { draftFields: Partial<NewMakerDraft>; afterPatch?: () => void } => {
+      if (!flags.deviceChanged && !flags.workingDirChanged) {
+        if (!req.remoteHostId || !pendingWorkdirRestoreRef.current) {
+          clearPendingLocalWorkdirModelRestore({ keepRestoredOverlay: true });
+        }
+        return { draftFields: {} };
+      }
+      clearPendingLocalWorkdirModelRestore({ keepRestoredOverlay: true });
+      const remoteHostId = req.remoteHostId ?? null;
+      const shouldRestoreWorkdirModel =
+        !req.deviceId &&
+        req.workingDir != null &&
+        (remoteHostId != null || !effectiveAgentDeviceId);
+      const savedWorkdirChoice = shouldRestoreWorkdirModel
+        ? getWorkdirModelChoice(req.workingDir, { remoteHostId })
+        : null;
+      const workdirKey = req.workingDir ? normalizeWorkdirMemoryKey(req.workingDir) : null;
+      if (!savedWorkdirChoice || !workdirKey) {
+        return {
+          draftFields: {},
+          afterPatch: () => setRestoredWorkdirModel(null),
+        };
+      }
+      const status = isDeviceLinkDraft || effectiveAgentDeviceId
+        ? 'loading'
+        : evaluateWorkdirModelChoiceSelectability(savedWorkdirChoice, workdirModelSelectabilityContext);
+      if (status === 'loading') {
+        pendingWorkdirRestoreRef.current = {
+          workdirKey,
+          remoteHostId,
+          ownerGeneration: getDataOwnerGeneration(),
+          choice: savedWorkdirChoice,
+        };
+        setPendingWorkdirModelRestore(true);
+        return {
+          draftFields: {},
+          afterPatch: () => setRestoredWorkdirModel(null),
+        };
+      }
+      if (status !== 'selectable') {
+        return {
+          draftFields: {},
+          afterPatch: () => setRestoredWorkdirModel(null),
+        };
+      }
+      const restored = buildRestoredWorkdirChoicePlan(workdirKey, remoteHostId, savedWorkdirChoice);
+      return {
+        draftFields: {},
+        afterPatch: () => setRestoredWorkdirModel(restored),
+      };
+    },
+    [
+      clearPendingLocalWorkdirModelRestore,
+      effectiveAgentDeviceId,
+      isDeviceLinkDraft,
+      workdirModelSelectabilityContext,
+      buildRestoredWorkdirChoicePlan,
+      setRestoredWorkdirModel,
+    ],
+  );
+
+  // 侧栏或新任务可直接切换草稿，按账号代次、主机和目录恢复一次。
+  const restoredTarget = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const target = JSON.stringify([dataOwnerId, dataOwnerGeneration, currentWorkdirRemoteHostId, currentWorkdirKey]);
+    if (target === restoredTarget.current) return;
+    restoredTarget.current = target;
+    if (!currentWorkdirKey || !currentWorkdirRemoteHostId) {
+      clearPendingLocalWorkdirModelRestore();
+      return;
+    }
+    const plan = prepareWorkdirModelRestore({
+      deviceId: null, remoteHostId: currentWorkdirRemoteHostId, workingDir: effectiveWorkingDir,
+    }, { deviceChanged: true, workingDirChanged: true });
+    plan.afterPatch?.();
+  }, [dataOwnerId, dataOwnerGeneration, currentWorkdirRemoteHostId, currentWorkdirKey, effectiveWorkingDir,
+    clearPendingLocalWorkdirModelRestore, prepareWorkdirModelRestore]);
+
+  useEffect(() => {
+    const pending = pendingWorkdirRestoreRef.current;
+    if (!pending) return;
+    const currentKey =
+      !isDeviceLinkDraft && !effectiveAgentDeviceId
+        ? normalizeWorkdirMemoryKey(effectiveWorkingDir)
+        : null;
+    if (
+      !currentKey ||
+      currentKey !== pending.workdirKey ||
+      (effectiveRemoteHostId ?? null) !== pending.remoteHostId ||
+      !isDataOwnerGenerationCurrent(pending.ownerGeneration)
+    ) {
+      pendingWorkdirRestoreRef.current = null;
+      setPendingWorkdirModelRestore(false);
+      return;
+    }
+    const status = evaluateWorkdirModelChoiceSelectability(
+      pending.choice,
+      workdirModelSelectabilityContext,
+    );
+    if (status === 'loading') return;
+    pendingWorkdirRestoreRef.current = null;
+    setPendingWorkdirModelRestore(false);
+    if (status !== 'selectable') return;
+    setRestoredWorkdirModel(
+      buildRestoredWorkdirChoicePlan(pending.workdirKey, pending.remoteHostId, pending.choice),
+    );
+  }, [
+    isDeviceLinkDraft,
+    effectiveRemoteHostId,
+    effectiveAgentDeviceId,
+    effectiveWorkingDir,
+    dataOwnerGeneration,
+    workdirModelSelectabilityContext,
+    buildRestoredWorkdirChoicePlan,
+    setRestoredWorkdirModel,
+  ]);
+
   // 弹窗确认添加后的落点:SSH 立即建会话 + navigate;device-link 把当前草稿指向被控端项目,
   // 首条消息发出时走既有 create-on-send 链路(见下方 isDeviceLinkDraft 分支)。
   const handleRemoteProjectAdded = useCallback(
     async (target: RemoteProjectTarget) => {
-      // vendor 由外层 VendorSegmentedSwitcher (draft.vendor) 单一决策 —— dialog 不再让用户选。
       const draftVendor: 'cc' | 'codex' | 'pi' = normalizeDbAgentKind(draft.vendor);
 
       if (target.kind === 'device-link') {
@@ -2588,22 +2816,30 @@ export function NewMakerDraftRoute() {
         return;
       }
 
-      // 轮 35 CRITICAL 移除:Pi 已支持 SSH 远端(pi-manager daemon + SshPiTransport,
-      // startSession 全量支持 remoteHostId)。此前的「Pi 本地专属」fail-closed
-      // 守卫与 dialog 的 SSH 过滤是过时逻辑 —— 后端早已装配 getRemotePiTransport
-      // 等全套钩子, 守卫只会阻止用户创建远端 Pi 会话。远端不支持的子能力
-      // (如 fork) 由各自入口 fail-closed, 不在会话创建层面整体拦截。
-
-      // SSH:lazy-create(workspaceKind='project',第一条消息发出时 agent 进程才真正起),
-      // 立即建会话记录并 navigate 过去。建会话约定与本文件其它 createSession 路径一致
-      // (createSession + makerChatStore.setSessionRuntime + navigate)。
-      //
-      // Codex reads the selected SSH host; other harnesses retain their existing routing.
       const sshOwner = getDataOwnerGeneration();
-      const selection = await loadSshSessionModelSelection(target.hostId, {
-        providers: localProviders,
-        loading: localProvidersLoading,
-        loadFailed: localProvidersLoadFailed,
+      const targetKey = normalizeWorkdirMemoryKey(target.path);
+      const pending = pendingWorkdirRestoreRef.current;
+      const restoringTarget = pending?.remoteHostId === target.hostId &&
+        pending.workdirKey === targetKey && isDataOwnerGenerationCurrent(pending.ownerGeneration);
+      const keepDraftChoice = draftModelChosenByUser && !restoringTarget &&
+        effectiveRemoteHostId === target.hostId && normalizeWorkdirMemoryKey(effectiveWorkingDir) === targetKey;
+      const stored = getWorkdirModelChoice(target.path, { remoteHostId: target.hostId });
+      const remembered = stored?.kind === 'builtin' && !keepDraftChoice ? stored : null;
+      const sshContext = usesDeviceCatalog
+        ? {
+            ...workdirModelSelectabilityContext,
+            availableVendors: sshLocalVendors,
+            availableAgentsLoaded: sshLocalAgentsLoaded,
+          }
+        : workdirModelSelectabilityContext;
+      const status = remembered && evaluateWorkdirModelChoiceSelectability(remembered, sshContext);
+      if (status === 'loading') {
+        const retry = usesDeviceCatalog ? retrySshLocalAgents : retryAvailableAgents;
+        retry?.();
+        throw new SshModelSelectionError(localProvidersLoadFailed || retry ? 'catalog-error' : 'catalog-loading');
+      }
+      const selectableWorkdirChoice = status === 'selectable' ? remembered : null;
+      const sshPreference = workdirBuiltinSshModelPreference(selectableWorkdirChoice, {
         agentKind: capabilityAgentKind,
         preferred: {
           model: draftInitialModel,
@@ -2611,7 +2847,15 @@ export function NewMakerDraftRoute() {
           ...(draftInitialEffort !== null ? { effort: draftInitialEffort } : {}),
           fastMode: effectiveFastMode,
         },
-        getPresetEffort: getProviderModelEffort,
+      });
+      const projectEffort = keepDraftChoice ? activeRestoredWorkdir?.builtin?.effort : selectableWorkdirChoice?.effort;
+      const sshVendor = normalizeDbAgentKind(sshPreference.agentKind);
+      const selection = await loadSshSessionModelSelection(target.hostId, {
+        providers: localProviders,
+        loading: localProvidersLoading,
+        loadFailed: localProvidersLoadFailed,
+        ...sshPreference,
+        getPresetEffort: projectEffort ? undefined : getProviderModelEffort,
       });
       if (!isDataOwnerGenerationCurrent(sshOwner)) return;
       if (!selection.ok) {
@@ -2622,10 +2866,12 @@ export function NewMakerDraftRoute() {
       } = selection;
       try {
         const newSession = await createSession({
-          agentKind: draftVendor,
+          agentKind: sshVendor,
           workingDir: target.path,
           workspaceKind: 'project',
-          permissionMode: chatInitialPermissionMode,
+          permissionMode: sshVendor === draftVendor
+            ? chatInitialPermissionMode
+            : resolveBuiltinVendorPermissionMode(sshVendor, chatInitialPermissionMode),
           model: sshModel,
           effort: sshEffort ?? '',
           fastMode: sshFastMode,
@@ -2638,11 +2884,11 @@ export function NewMakerDraftRoute() {
         if (!newSession) {
           throw new Error('createSession returned null');
         }
-        // 草稿里选中的那条收藏跟着会话走(见 carryDraftFavoriteAnchorToSession)。
-        carryDraftFavoriteAnchorToSession(newSession.id, draftVendor, sshModel, sshProviderId);
+        if (!isDataOwnerGenerationCurrent(sshOwner)) return;
+        carryDraftFavoriteAnchorToSession(newSession.id, sshVendor, sshModel, sshProviderId);
         if (effectivePlanMode) patchVendorPrefs(draftVendor, { planMode: false });
         makerChatStore.setSessionRuntime(newSession.id, {
-          agentKind: dbToMakerAgentKind(draftVendor),
+          agentKind: dbToMakerAgentKind(sshVendor),
           fastMode: sshFastMode,
           planModeEnabled: effectivePlanMode,
           remoteHostId: target.hostId,
@@ -2707,6 +2953,16 @@ export function NewMakerDraftRoute() {
     },
     [
       draft.vendor,
+      draftModelChosenByUser,
+      activeRestoredWorkdir,
+      effectiveRemoteHostId,
+      effectiveWorkingDir,
+      workdirModelSelectabilityContext,
+      usesDeviceCatalog,
+      sshLocalVendors,
+      sshLocalAgentsLoaded,
+      retryAvailableAgents,
+      retrySshLocalAgents,
       chatPrefs,
       chatInitialPermissionMode,
       chatInitialProviderId,
@@ -2734,9 +2990,10 @@ export function NewMakerDraftRoute() {
   // ChatInput 的 initial* 由父级传入,vendor 切换后 ChatInput 重新 mount(key 变化)
   // 自动 pickup 新 vendor 的 lastByVendor 值。
   const handleVendorChange = useCallback((next: MakerVendor) => {
+    if (workdirModelMemoryTarget) rememberLocalWorkdirModelChoice(null);
     markDefaultTupleCustomized();
     switchVendor(next);
-  }, []);
+  }, [workdirModelMemoryTarget, rememberLocalWorkdirModelChoice]);
 
   // 当前草稿选中的 vendor 变为不可用(如 Pi 未注册 / 被控端无 Pi)时,coerce 到首个可用来源
   // (优先 cc),避免 tablist 卡在被隐藏段、且防止创建出注定 requireAgent 报错的会话。
@@ -2754,6 +3011,35 @@ export function NewMakerDraftRoute() {
       patchVendorPrefs(draft.vendor, patch);
     },
     [draft.vendor],
+  );
+  // 已恢复的 SSH 目录单独记忆模型与参数，不回写全局草稿。普通草稿仍沿用默认写入路径。
+  const patchSshWorkdirChoice = useCallback(
+    (patch: Partial<WorkdirBuiltinChoiceFields>): boolean => {
+      if (!workdirModelMemoryTarget) return false;
+      if (activeRestoredWorkdir?.builtin) {
+        const nextBuiltin = { ...activeRestoredWorkdir.builtin, ...patch };
+        setRestoredWorkdirModel({ ...activeRestoredWorkdir, builtin: nextBuiltin });
+        rememberLocalWorkdirModelChoice(buildBuiltinWorkdirModelChoice(nextBuiltin), {
+          keepRestoredOverlay: true,
+        });
+        return true;
+      }
+      rememberLocalWorkdirModelChoice(buildBuiltinWorkdirModelChoice({
+        vendor: draft.vendor,
+        model: calibratedDraftModel,
+        providerId: chatInitialProviderId,
+        effort: draftInitialEffort ?? undefined,
+        fastMode: effectiveFastMode,
+        favoriteUid: selectedFavoriteUid,
+        ...patch,
+      }));
+      return false;
+    },
+    [
+      workdirModelMemoryTarget, activeRestoredWorkdir, setRestoredWorkdirModel,
+      rememberLocalWorkdirModelChoice, draft.vendor, calibratedDraftModel,
+      chatInitialProviderId, draftInitialEffort, effectiveFastMode, selectedFavoriteUid,
+    ],
   );
   const patchActiveTuplePrefs = useCallback(
     (patch: Partial<VendorPrefs>) => {
@@ -2792,6 +3078,7 @@ export function NewMakerDraftRoute() {
         }));
         return;
       }
+      if (patchSshWorkdirChoice({ model: newModelId, favoriteUid: null })) return;
       markDefaultTupleCustomized();
       patchActiveTuplePrefs({ model: newModelId });
       // 本地草稿的 Fast 直接由「新 model + 全局预设 + 来源能力」派生,patch 后同步收敛,
@@ -2802,6 +3089,7 @@ export function NewMakerDraftRoute() {
       capabilities,
       deviceDraftDefaults,
       patchActiveTuplePrefs,
+      patchSshWorkdirChoice,
       capabilityAgentKind,
       agentCatalogProviders,
     ],
@@ -2817,6 +3105,7 @@ export function NewMakerDraftRoute() {
       if (!supportsFastMode) {
         return;
       }
+      if (patchSshWorkdirChoice({ fastMode: enabled })) return;
       markDefaultTupleCustomized(false);
       // Fast 也是当前可见模型组合的显式意图；旧窗口必须先从持久化的新 Harness
       // 切回用户眼前的 Harness，再写该界面的 provider/model 记忆。
@@ -2836,6 +3125,7 @@ export function NewMakerDraftRoute() {
       usesDeviceCatalog,
       draft.vendor,
       calibratedDraftModel,
+      patchSshWorkdirChoice,
       supportsFastMode,
       effectiveSourceId,
       capabilityAgentKind,
@@ -2850,10 +3140,11 @@ export function NewMakerDraftRoute() {
         pushActiveDraftPref({ effort: newEffort }); // 选中模型 effort 写穿被控端
         return;
       }
+      if (patchSshWorkdirChoice({ effort: newEffort })) return;
       markDefaultTupleCustomized(false);
       patchActiveTuplePrefs({ effort: newEffort });
     },
-    [usesDeviceCatalog, patchActiveTuplePrefs, pushActiveDraftPref],
+    [usesDeviceCatalog, patchActiveTuplePrefs, patchSshWorkdirChoice, pushActiveDraftPref],
   );
   // ChatInput 内部决策完 newEffort 时回写这里, 让"每个 modelId 上次的 effort"
   // 跨 ChatInput 实例 / 跨重启保留 (修复: New Maker 先选 Haiku 发完, 再 New Maker
@@ -2898,10 +3189,11 @@ export function NewMakerDraftRoute() {
         setDlSel((prev) => (prev ? { ...prev, providerId: newProviderId } : prev));
         return;
       }
+      if (patchSshWorkdirChoice({ providerId: newProviderId, favoriteUid: null })) return;
       markDefaultTupleCustomized();
       patchActiveTuplePrefs({ providerId: newProviderId });
     },
-    [usesDeviceCatalog, patchActiveTuplePrefs],
+    [usesDeviceCatalog, patchActiveTuplePrefs, patchSshWorkdirChoice],
   );
 
   // ─── 统一模型选择器:一次选中 = 一次完整写入 ─────────────────────────────
@@ -3092,6 +3384,16 @@ export function NewMakerDraftRoute() {
         );
         return;
       }
+      if (workdirModelMemoryTarget) {
+        rememberLocalWorkdirModelChoice(selection.resetToRecommended ? null : buildBuiltinWorkdirModelChoice({
+          vendor: selection.vendor,
+          model: selection.modelId,
+          providerId: selection.providerId,
+          effort: selection.effort,
+          fastMode: selection.fast,
+          favoriteUid: selection.favoriteUid,
+        }));
+      }
       const nextPrefs = {
         model: selection.modelId,
         providerId: selection.providerId,
@@ -3118,6 +3420,8 @@ export function NewMakerDraftRoute() {
     },
     [
       draft.vendor,
+      workdirModelMemoryTarget,
+      rememberLocalWorkdirModelChoice,
       usesDeviceCatalog,
       catalogDeviceId,
       isDeviceLinkDraft,
@@ -3616,6 +3920,11 @@ export function NewMakerDraftRoute() {
       },
     ): Promise<boolean | undefined> => {
       if (sendInFlightRef.current) return false;
+      if (effectiveRemoteHostId && pendingWorkdirModelRestore) {
+        retryAvailableAgents?.();
+        toast.warning(t('settings.remote.startSession.modelCatalogLoading'));
+        return false;
+      }
       if (selectedPluginEngine && !matchNavigationCommandName(message)) {
         const engine = localPluginEngineChoices.find(item => item.providerId === selectedPluginEngine.providerId);
         if (!engine?.models.some(item => item.id === selectedPluginEngine.modelId)) {
@@ -4948,6 +5257,8 @@ export function NewMakerDraftRoute() {
       effectiveWorkingDir,
       effectiveRemoteHostId,
       isRemoteProjectDraft,
+      pendingWorkdirModelRestore,
+      retryAvailableAgents,
       isDeviceLinkDraft,
       usesDeviceCatalog,
       catalogDeviceId,
@@ -5025,6 +5336,10 @@ export function NewMakerDraftRoute() {
       // 抛出去则走 save() 的 catch:弹窗保持打开、内联显示原因、objective 原样留在输入框。
       if (sendInFlightRef.current) {
         throw new Error(t('goal.newGoalDialog.busy'));
+      }
+      if (effectiveRemoteHostId && pendingWorkdirModelRestore) {
+        retryAvailableAgents?.();
+        throw new Error(t('settings.remote.startSession.modelCatalogLoading'));
       }
       markSendInFlight(true);
       let goalSessionId: string | null = null;
@@ -5611,6 +5926,8 @@ export function NewMakerDraftRoute() {
       catalogDeviceId,
       effectiveAgentDeviceId,
       isRemoteProjectDraft,
+      pendingWorkdirModelRestore,
+      retryAvailableAgents,
       remoteModelListStatus,
       remoteDraftState.status,
       deviceProviders,
@@ -6378,8 +6695,6 @@ export function NewMakerDraftRoute() {
           open={addRemoteProjectOpen}
           onOpenChange={setAddRemoteProjectOpen}
           initialDeviceId={addRemoteProjectDeviceId}
-          // 选中 Pi 时 dialog 过滤掉 SSH 主机(Pi 不支持 remoteHostId);handleRemoteProjectAdded
-          // 里还有一道 fail-closed 兜底,防非 UI 路径漏进 Pi+SSH。
           agentVendor={draft.vendor}
           onProjectAdded={handleRemoteProjectAdded}
         />

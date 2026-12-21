@@ -36,10 +36,12 @@ describe('NewMakerDraftRoute local first-message send', () => {
   });
 
   it('seeds remoteHostId into chat store before the draft-route first send', () => {
-    const seed = source.indexOf(
-      'makerChatStore.setSessionRuntime(newSession.id, {',
-      source.indexOf("workspaceKind: workingDir ? 'project' : 'dialogue'"),
-    );
+    // 插件引擎也会创建 project 会话，定位普通草稿发送前最后一次创建。
+    const create = source.lastIndexOf('const newSession = await createSession({', localFence);
+    const seed = source.indexOf('makerChatStore.setSessionRuntime(newSession.id, {', create);
+    expect(create).toBeGreaterThan(-1);
+    expect(source.slice(create, seed)).toContain("workspaceKind: workingDir ? 'project' : 'dialogue'");
+    expect(source.slice(create, seed)).toContain('remoteHostId: workingDir ? (effectiveRemoteHostId ?? undefined) : undefined');
     const seedBlock = source.slice(seed, source.indexOf('});', seed) + 3);
 
     expect(seed).toBeGreaterThan(-1);

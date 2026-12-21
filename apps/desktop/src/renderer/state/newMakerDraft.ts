@@ -24,6 +24,9 @@ import { sameModelRoute, type AppDefaultModelSelection } from '../../shared/appD
 import type { BotModelRoute } from '../../shared/botModelChain';
 
 import type { MakerVendor } from '@/lib/ccAgent.types';
+import { resolvePermissionModeForOptions } from '@cindy/maker-shared/permission-mode';
+import type { ModelGroupSelection } from '../../shared/modelGroups';
+import type { NewTaskPluginEngineSelection as PluginEngineSelection } from '../../shared/pluginEngines';
 import { isSelectableVendor } from '@/lib/agentVendors';
 import type { Effort, PermissionMode } from '@/lib/userPreferences.types';
 import { getDefaultModelForVendor } from '@/lib/modelDefinitions';
@@ -40,6 +43,7 @@ function storageKey(): string {
 }
 
 export interface VendorPrefs {
+  modelSelectionPending?: true;
   model: string;
   effort: Effort;
   permissionMode: PermissionMode;
@@ -191,6 +195,12 @@ export interface NewMakerDraft {
    * 这样「恢复推荐」只能撤销调档意图，不会顺手清掉真正的路由选择。
    */
   defaultTupleSelectionCustomized: boolean;
+  /** 工作目录恢复时叠加，避免写入全局默认模型。 */
+  pluginModel?: { pluginId: string; modelId: string } | null;
+  modelGroup?: ModelGroupSelection | null;
+  sourcePinned?: boolean;
+  pluginEngine?: PluginEngineSelection | null;
+  pluginEngineSourcePinned?: boolean;
 }
 
 /**
@@ -198,6 +208,24 @@ export interface NewMakerDraft {
  * 这里曾写死 codex → 'gpt-5.4',与 modelDefinitions 里写死的 'gpt-5.5' 漂移成两个值,而两者
  * 在目录里都是默认隐藏的模型 —— 种子默认模型压根不在用户看到的清单里。
  */
+const BUILTIN_VENDOR_PERMISSION_MODES: Record<MakerVendor, readonly PermissionMode[]> = {
+  cc: ['ask', 'acceptEdits', 'auto', 'bypassPermissions'],
+  orca: ['ask', 'acceptEdits', 'auto', 'bypassPermissions'],
+  codex: ['ask', 'auto', 'bypassPermissions'],
+  pi: ['ask', 'auto', 'bypassPermissions'],
+};
+
+export function resolveBuiltinVendorPermissionMode(
+  vendor: MakerVendor,
+  preferred: PermissionMode | null | undefined,
+  supportedIds?: readonly string[],
+): PermissionMode {
+  const options = supportedIds && supportedIds.length > 0
+    ? supportedIds
+    : BUILTIN_VENDOR_PERMISSION_MODES[vendor];
+  return resolvePermissionModeForOptions(preferred, options, 'ask') as PermissionMode;
+}
+
 function defaultVendorPrefs(vendor: MakerVendor): VendorPrefs {
   if (vendor === 'pi') {
     return {
@@ -262,6 +290,7 @@ function makeDefault(): NewMakerDraft {
     modelChosenByVendor: {},
     defaultTupleCustomized: false,
     defaultTupleSelectionCustomized: false,
+    sourcePinned: false,
   };
 }
 

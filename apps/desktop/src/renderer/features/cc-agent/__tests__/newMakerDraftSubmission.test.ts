@@ -81,6 +81,7 @@ async function submit(options: {
   deviceId?: string;
   worktreeSkillsAfterCollab?: AgentSkillCommand[];
   slashCommandRanges?: Array<{ start: number; end: number }>;
+  rejectSend?: boolean;
   localPlugin?: 'ready' | 'needs-verification' | 'unavailable-model' | 'owner-changed';
 } = {}) {
   const providers = options.providers ?? [provider()];
@@ -165,12 +166,13 @@ async function submit(options: {
     try { return await createSessionViaIpc(body); }
     catch (error) { errors.push(error); return null; }
   });
+  const onAccepted = vi.fn();
   const sendMessage = vi.fn(async (_id, _text, model, effort) => {
     if (!options.localPlugin) admit({
       model, effort, agentKind,
       providerId: options.group ? ipcCreate.mock.calls[0]?.[0].providerId : selectedProviderId,
     });
-    return true;
+    return !options.rejectSend;
   });
   let done!: () => void;
   const finished = new Promise<void>(resolve => { done = resolve; });
@@ -202,6 +204,7 @@ async function submit(options: {
     usesDeviceCatalog: !!options.agentDeviceId || !!options.deviceId, deviceLinkInitial: null,
     isDeviceLinkDraft: !!options.deviceId, isRemoteProjectDraft: !!options.remoteHostId,
     isAgentDeviceDraft: !!options.agentDeviceId, remoteModelListStatus: 'ready', remoteDraftState: { status: 'ready' },
+    activeRestoredWorkdir: null, pendingWorkdirModelRestore: false,
     effectiveRemoteHostId: options.remoteHostId, effectiveAgentDeviceId: options.agentDeviceId,
     effectiveWorkingDir: hasWorktree ? baseRepo : options.remoteHostId ? '/remote/project' : null,
     effectiveExtraDirs: [], effectiveWritableDirs: [], effectiveFastMode: false, effectivePlanMode: false,
@@ -227,7 +230,7 @@ async function submit(options: {
     NEW_MAKER_DRAFT_KEY: 'fixture', rewriteBrowserCommentsFromRehomedFiles: () => [],
     leadingSlashInvocation, rebaseInlineRangesAfterSlashCommandRewrite, rewriteBuiltInSkillDraftForSend, setPending,
     rewritePiSkillMessageForSend: async ({ message }: { message: string }) => message,
-    clearComposerDraftAndNotify: noop, attachmentState: { clearFiles: noop },
+    clearComposerDraftAndNotify: vi.fn(), attachmentState: { clearFiles: vi.fn() },
     resetDraftWorkspaceAfterSend: noop, navigate: vi.fn(), setWtCreating: noop,
     makeDraftSessionId: () => 'remote-created', resolveDeviceLinkSubmission, parseRemoteWorktreeCreateResult,
     recoverPendingRemotePrecreatedWorktrees: vi.fn(async () => ({ storageReadable: true, retained: 0 })),
@@ -267,11 +270,11 @@ async function submit(options: {
       catch (error) { errors.push(error); }
     } else {
       await callback(options.message ?? 'hello', selectedModel, options.submittedEffort ?? selection.effort ?? '',
-        'default', [], [], { providerId: selectedProviderId, slashCommandRanges: options.slashCommandRanges });
+        'default', [], [], { providerId: selectedProviderId, slashCommandRanges: options.slashCommandRanges, onAccepted });
     }
     if (!options.localPlugin) await finished;
     if (hasWorktree && createSession.mock.calls.length) await worktreeFinished;
-    return { createSession, ipcCreate, sendMessage, setGoal, errors, environment, setPending, toastError, listAgentSkills, invokeRemote, createPluginSession, pluginAccountStatus };
+    return { createSession, ipcCreate, sendMessage, onAccepted, setGoal, errors, environment, setPending, toastError, listAgentSkills, invokeRemote, createPluginSession, pluginAccountStatus };
   } finally { vi.unstubAllGlobals(); }
 }
 
@@ -310,6 +313,9 @@ describe('homepage submission to Main admission and first-message handoff', () =
     const result = await submit({ localPlugin: 'ready' });
     expect(result.errors).toEqual([]);
     expect(result.pluginAccountStatus).toHaveBeenCalledWith('official:agy');
+    expect(result.onAccepted).toHaveBeenCalledOnce();
+    expect(result.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(result.onAccepted.mock.invocationCallOrder[0]);
+    expect(result.environment.clearComposerDraftAndNotify).toHaveBeenCalledOnce();
     expect(result.ipcCreate).not.toHaveBeenCalled();
     expect(result.createPluginSession).toHaveBeenCalledWith({
       id: 'remote-created', agentKind: 'acp', providerId: localPluginProviderId,
@@ -323,10 +329,23 @@ describe('homepage submission to Main admission and first-message handoff', () =
     });
   });
 
+  it('does not mark a rejected plugin send as recent or discard the draft', async () => {
+    const result = await submit({ localPlugin: 'ready', rejectSend: true });
+    expect(result.errors).toEqual([]);
+    expect(result.sendMessage).toHaveBeenCalledOnce();
+    expect(result.onAccepted).not.toHaveBeenCalled();
+    expect(result.environment.clearComposerDraftAndNotify).not.toHaveBeenCalled();
+    expect(result.environment.attachmentState.clearFiles).not.toHaveBeenCalled();
+    expect(result.environment.navigate).not.toHaveBeenCalled();
+  });
+
   it.each(['needs-verification', 'unavailable-model', 'owner-changed'] as const)(
     'preserves the draft and never starts another engine when the local choice is %s',
     async (localPlugin) => {
       const result = await submit({ localPlugin });
+      expect(result.onAccepted).not.toHaveBeenCalled();
+      expect(result.environment.clearComposerDraftAndNotify).not.toHaveBeenCalled();
+      expect(result.environment.attachmentState.clearFiles).not.toHaveBeenCalled();
       expect(result.createPluginSession).not.toHaveBeenCalled();
       expect(result.ipcCreate).not.toHaveBeenCalled();
       expect(result.sendMessage).not.toHaveBeenCalled();
