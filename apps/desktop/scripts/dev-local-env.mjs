@@ -15,9 +15,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   applyDesktopDevStartupConfig,
-  stripDesktopDevRegionArgs,
+  normalizeElectronForgeStartArgs,
 } from '../../../scripts/shared/desktop-dev-region.mjs';
-import { withDesktopDevNodeOptions } from '../../../scripts/shared/desktop-dev-node-options.mjs';
+import { desktopDevLaunch, withDesktopDevNodeOptions } from '../../../scripts/shared/desktop-dev-node-options.mjs';
 import { generateEndpointLocalFile } from '../../../scripts/shared/endpoint-local-file.mjs';
 
 const [command, ...rawArgs] = process.argv.slice(2);
@@ -29,7 +29,7 @@ if (!command) {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const env = withDesktopDevNodeOptions({ ...process.env, XDT_DESKTOP_DEV_MODE: 'local' });
 const startupConfig = applyDesktopDevStartupConfig({ argv: rawArgs, env, mode: 'local' });
-const args = stripDesktopDevRegionArgs(rawArgs);
+const args = normalizeElectronForgeStartArgs(command, rawArgs);
 if (!env.XDT_ENDPOINT_MANIFEST_FILE?.trim()) {
   env.XDT_ENDPOINT_MANIFEST_FILE = generateEndpointLocalFile({
     repoRoot,
@@ -43,9 +43,10 @@ const isWindows = process.platform === 'win32';
 // Windows 下 electron-forge 等 .cmd shim 需要经 shell 解析;shell 模式下 Node 不转义
 // args 数组(DEP0190),这里自行做最小引号处理(实际参数均为简单 token,含空格时兜底)。
 const quote = (a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a);
-const child = isWindows
-  ? spawn([command, ...args].map(quote).join(' '), { stdio: 'inherit', env, shell: true })
-  : spawn(command, args, { stdio: 'inherit', env });
+const launch = desktopDevLaunch(command, args);
+const child = isWindows && launch.command !== process.execPath
+  ? spawn([launch.command, ...launch.args].map(quote).join(' '), { stdio: 'inherit', env, shell: true })
+  : spawn(launch.command, launch.args, { stdio: 'inherit', env });
 
 child.on('exit', (code, signal) => {
   if (signal) {
