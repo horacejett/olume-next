@@ -156,14 +156,12 @@ export class NativeDesktopCapture {
     this.stop();
     this.excludedWindows = next;
   }
-  private onlyWindow = '';
+  private onlyWindow: number | null = null;
   /** 代输入 live view (macOS): capture just this window; null returns to the whole display. */
   setWindow(id: number | null): void {
-    const next =
-      id && Number.isSafeInteger(id) && id > 0 && id <= 0xffff_ffff ? `window:${id}` : '';
-    if (next === this.onlyWindow) return;
+    if (id === this.onlyWindow) return;
     this.stop();
-    this.onlyWindow = next;
+    this.onlyWindow = id;
   }
   get privacyReady(): boolean {
     return !!this.excludedWindows && this.confirmedExclusion === this.excludedWindows;
@@ -187,6 +185,15 @@ export class NativeDesktopCapture {
     overlay = false,
     settings?: RemoteDesktopVideoSettings,
   ): Promise<string | RemoteDesktopCursorFrame | null> {
+    const windowId = this.onlyWindow;
+    if (
+      windowId !== null &&
+      (process.platform !== 'darwin' ||
+        !overlay ||
+        !Number.isSafeInteger(windowId) ||
+        windowId <= 0 ||
+        windowId > 0xffff_ffff)
+    ) return null;
     const profile = desktopVideoProfile(settings);
     const fps = desktopVideoFramerate(settings);
     if (process.platform === 'win32') {
@@ -245,8 +252,6 @@ export class NativeDesktopCapture {
     )
       return null;
     if (this.busy) return null;
-    // A window view exists only as the macOS overlay stream; never widen it to the display.
-    if (this.onlyWindow && (linux || !overlay)) return null;
     if (this.display && this.display !== display) this.stop();
     this.busy = true;
     const generation = this.generation;
@@ -274,7 +279,7 @@ export class NativeDesktopCapture {
                 String(profile.maxFrameBytes),
               ]
             : [display];
-        if (!linux && this.onlyWindow) args.push(this.onlyWindow);
+        if (windowId !== null) args.push(`window:${windowId}`);
         else if (!linux && this.excludedWindows) args.push(this.excludedWindows);
         const child = spawn(executable, args, { stdio: 'pipe' });
         this.child = child;

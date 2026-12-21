@@ -97,3 +97,12 @@ it('captures only the 代输入 window, never the display, and returns to the di
   await vi.waitFor(() => expect(h.spawn).toHaveBeenCalledTimes(2));
   expect(h.spawn.mock.calls[1][1].at(-1)).toBe('7,8');
 });
+
+it.each([0, -1, NaN, 1.5, 0x1_0000_0000])('does not capture the display for an invalid macOS window %s', async id => {
+  const { owner } = setup();
+  owner.setWindow(id);
+  await expect(owner.frame('1', true)).resolves.toBeNull();
+  owner.stop();
+  await expect(owner.frame('1', true)).resolves.toBeNull();
+  expect(h.spawn).not.toHaveBeenCalled();
+});
