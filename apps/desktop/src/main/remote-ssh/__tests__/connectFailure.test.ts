@@ -19,6 +19,15 @@ import {
 import { classifyConnectFailure } from '../connect-failure.js';
 
 describe('classifyConnectFailure', () => {
+  it('preserves a local unknown-host code, not a matching server message', () => {
+    expect(classifyConnectFailure(Object.assign(new Error('[SSH_HOST_UNVERIFIED]'), { code: 'SSH_HOST_UNVERIFIED' })).code).toBe('SSH_HOST_UNVERIFIED');
+    expect(classifyConnectFailure(new Error('[SSH_HOST_UNVERIFIED]')).code).toBe('SSH_CONNECT_FAILED');
+  });
+  it('requires a local passphrase code rather than server text', () => {
+    const unavailable = Object.assign(new Error('passphrase required'), { code: 'SSH_PASSPHRASE_REQUIRED' });
+    expect(classifyConnectFailure(unavailable).code).toBe('SSH_PASSPHRASE_REQUIRED');
+    expect(classifyConnectFailure(new Error('[SSH_PASSPHRASE_REQUIRED]')).code).toBe('SSH_CONNECT_FAILED');
+  });
   it('keeps host verification separate from login and ignores forged server text', () => {
     const error = Object.assign(new Error('SSH host key changed'), { code: 'SSH_HOST_KEY_MISMATCH' });
     expect(classifyConnectFailure(error).code).toBe('SSH_HOST_KEY_MISMATCH');

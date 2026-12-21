@@ -166,6 +166,7 @@ vi.mock('@/state/deviceLinkModelMirror', () => ({
   useDeviceLinkModelMirrorVersion: () => 0,
 }));
 
+import { useSshCodexProviders } from '@/hooks/useSshCodexProviders';
 import { ModelSelector } from '@/components/new-chat/ModelSelector';
 import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog-provider';
 
@@ -294,4 +295,36 @@ it('keeps a paid-model cancellation on the current route, then confirms the bill
     vi.useRealTimers();
     window.history.replaceState(originalHistoryState, '', originalHref);
   }
+});
+
+describe.each([true, false])('SSH model picker hints (unified = %s)', (unifiedPanel) => {
+  it.each([
+    ['REMOTE_CODEX_NOT_INSTALLED', 'codexNotInstalled'],
+    ['REMOTE_CODEX_INCOMPATIBLE', 'codexIncompatible'],
+    ['REMOTE_CODEX_NOT_SIGNED_IN', 'codexNotSignedIn'],
+    ['REMOTE_CODEX_DAEMON_UNAVAILABLE', 'codexDaemonUnavailable'],
+    ['SSH_HOST_UNVERIFIED', 'sshTrustRequired'],
+    ['SSH_HOST_KEY_MISMATCH', 'sshTrustRequired'],
+    ['SSH_PASSPHRASE_REQUIRED', 'sshPassphraseRequired'],
+  ])('shows the translated next step for %s', async (code, messageKey) => {
+    const listCodexModels = vi.fn().mockRejectedValue(new Error(`[${code}] Remote failure`));
+    Object.assign(window.electronAPI, { remoteSsh: { listCodexModels, onStatusChanged: () => () => {} } });
+    function SshPicker() {
+      const sshCodex = useSshCodexProviders('fixture');
+      return (
+        <ModelSelector remoteAgent={undefined} modelId="codex/gpt-5.5" vendorKey="codex" effort="high"
+          onModelChange={vi.fn()} onEffortChange={vi.fn()} providersOverride={sshCodex.providers} providersOverrideState={sshCodex} unifiedPanel={unifiedPanel} />
+      );
+    }
+    try {
+      render(<SshPicker />);
+      await openDropdown();
+      const notice = within(screen.getByTestId('model-options-popover')).getByRole('alert');
+      expect(notice.textContent).toContain(`settings.remote.startSession.${messageKey}`);
+      expect(within(notice).getByRole('button', { name: 'newChat.modelSelector.retryRemoteModels' })).toBeTruthy();
+      expect(listCodexModels).toHaveBeenCalledWith('fixture');
+    } finally {
+      cleanup();
+    }
+  });
 });
