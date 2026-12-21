@@ -10,10 +10,11 @@
  * (key 全局唯一, 见各自文件头)。
  */
 
+import fs from 'node:fs/promises';
 import { createLogger } from '../../logger';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { getDbClient } from '../../localDb/client/current';
-import { sessions } from '../../localDb/schema';
+import { botProfiles, botSessionLinks, sessions } from '../../localDb/schema';
 import { onChannelTurn } from '../../maker-ipc/channelTurnSignal';
 import { captureImAccountGeneration, isImAccountGenerationCurrent } from '../accountBoundary';
 import { bindingStore } from '../binding';
@@ -71,7 +72,10 @@ const registry = new Map<string, ImOrchestrator>();
 // Background sends can be the first activity after restart: restore only output
 // routing from the saved channel identity, without creating/resuming a session.
 onChannelTurn(async (session, phase, source) => {
-  if (phase !== 'starting') return;
+  if (phase !== 'starting') {
+    for (const orchestrator of registry.values()) orchestrator.turnRunner.noteChannelTurnSource(session, undefined);
+    return;
+  }
   if (source === 'provider-wake') {
     // No send precedes a harness wake-up: its first event fans out right after this synchronous
     // call. Only output already wired for a channel can be marked in time; a cold route restored
@@ -187,6 +191,31 @@ export function createImOrchestrator(
     attachCardActionHandler(adapter.output.im);
   }
 
+  const stopFileRecovery = adapter.startFileRecovery?.(async payload => {
+    const generation = captureImAccountGeneration();
+    const status = adapter.im.getStatus();
+    if (generation === null || status.kind !== 'connected') return false;
+    const db = getDbClient();
+    const [row] = await db.drizzle.select().from(sessions).where(eq(sessions.id, payload.sessionId)).limit(1);
+    if (!row || row.status !== 'active' || !row.workingDir || row.remoteHostId) return false;
+    const root = await fs.realpath(row.workingDir).catch(() => null);
+    // 此版本的后台附件仅允许从原任务工作目录交付。
+    if (payload.root !== root) return false;
+    let routed = false;
+    if (row.source === 'bot') {
+      const [link] = await db.drizzle.select({ botId: botSessionLinks.botId, routeKey: botSessionLinks.routeKey })
+        .from(botSessionLinks).innerJoin(botProfiles, eq(botProfiles.id, botSessionLinks.botId))
+        .where(and(eq(botSessionLinks.sessionId, row.id), eq(botSessionLinks.role, 'channel'),
+          isNull(botSessionLinks.archivedAt), eq(botProfiles.status, 'active'))).limit(1);
+      routed = !!link?.routeKey && adapter.connectedChatForLane?.(link.botId, link.routeKey) === payload.lane;
+    } else if (row.source === 'feishu') {
+      routed = row.feishuBotAppId === (adapter.getBotContextId?.() ?? status.appId) &&
+        row.feishuOpenId === payload.lane &&
+        (!payload.lane.startsWith('feishu-topic:') || (!!row.imUserId && row.imUserId === adapter.replyFileTransport?.().getOwnerOpenId()));
+    }
+    return routed && getDbClient() === db && isImAccountGenerationCurrent(generation);
+  });
+
   const orchestrator: ImOrchestrator = {
     channel: adapter.channel,
     adapter,
@@ -196,6 +225,7 @@ export function createImOrchestrator(
     detachFromSession: (sessionId) => turnRunner.detachFromSession(sessionId),
     disposeAllSessions: () => turnRunner.disposeAllSessions(),
     unregister: () => {
+      stopFileRecovery?.();
       unregisterVendorOptionsResolver();
       if (registry.get(instanceKey) === orchestrator) registry.delete(instanceKey);
     },

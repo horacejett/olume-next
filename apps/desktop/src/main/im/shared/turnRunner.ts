@@ -38,7 +38,7 @@ import {
 
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { isImAccountScopeClosedError } from '../accountBoundary';
+import { captureImAccountGeneration, isImAccountGenerationCurrent, isImAccountScopeClosedError } from '../accountBoundary';
 import { bindRuntimeRecoveryNotice } from './runtimeRecoveryNotice';
 import { bindInputHandoffChannelNotice } from './inputHandoffChannelNotice';
 import { isImSubagentEvent } from './agentEventScope';
@@ -125,7 +125,7 @@ import {
   type InteractionRouteLease,
 } from '../../maker-ipc/interactionRouter';
 import { beginGroupHistoryAccess, type GroupHistoryAccessScope } from './groupHistoryAccess';
-import { beginChannelToolScope, type ChannelToolScope, type WecomPdfToolScope } from './channelToolScope';
+import { beginFeishuReplyFileScope, beginChannelToolScope, type ChannelToolScope, type WecomPdfToolScope } from './channelToolScope';
 import { agentHandoffPending } from '../../maker-ipc/agentHandoffPendingSingleton';
 import { prependHandoffToUserMessage, prependNoteToWireUserMessage } from '../../maker-ipc/agentHandoff';
 import { buildPlanReconcileNote, summarizeOpenPlan } from '../../maker-ipc/planReconcile';
@@ -419,6 +419,7 @@ interface SessionState {
    * 桌面输入等其它来源不回传；在该轮终态清除，避免沿用到下一轮。
    */
   relayedTurn: boolean;
+  replyMediaRelease?: () => void;
 }
 
 /**
@@ -2012,6 +2013,36 @@ export function createTurnRunner(
     wireSessionToIpcExternal(current);
   }
 
+  /** 飞书后台结果只可把文件回传到原对话，结束或替换轮次后立即收回权限。 */
+  function updateReplyMediaScope(state: SessionState): void {
+    state.replyMediaRelease?.();
+    state.replyMediaRelease = undefined;
+    if (!state.relayedTurn || !ownsChannelOutput(state) || state.queue.length ||
+        !state.makerSession.instanceId || state.makerSession.remoteHostId || !adapter.replyFileTransport) return;
+    const session = state.makerSession;
+    const transport = adapter.replyFileTransport();
+    const botId = transport.getBotAppId();
+    const owner = transport.getOwnerOpenId();
+    const generation = captureImAccountGeneration();
+    const lane = state.scopeKey?.startsWith('feishu-topic:') ? state.scopeKey : state.userId;
+    const outputUserId = state.userId;
+    const outputScopeKey = state.scopeKey;
+    const root = state.workingDir;
+    let released = false;
+    const isActive = () => !released && generation !== null && isImAccountGenerationCurrent(generation) &&
+      sessionStates.get(session.id) === state && state.makerSession === session &&
+      state.relayedTurn && state.queue.length === 0 && state.userId === outputUserId && state.scopeKey === outputScopeKey && state.workingDir === root &&
+      im.getStatus().kind === 'connected' && transport.getBotAppId() === botId && transport.getOwnerOpenId() === owner;
+    const releaseScope = beginFeishuReplyFileScope({
+      sessionId: session.id, sessionInstanceId: session.instanceId, isActive,
+      scope: { sendFile: (file, name) => {
+        if (!isActive()) return Promise.resolve({ ok: false, reason: 'NO_ACTIVE_FEISHU_SCOPE' });
+        return transport.sendReplyFile(lane, file, root, session.id, name, isActive);
+      } },
+    });
+    state.replyMediaRelease = () => { released = true; releaseScope(); };
+  }
+
   /**
    * 这个任务的输出只属于本渠道: 渠道自有任务, 或伙伴的 channel 专线。决定是否注入
    * 渠道 vendorOptions、是否回传非 IM 轮次(后台结果回原处)。
@@ -2773,6 +2804,7 @@ export function createTurnRunner(
         // 下一条撞上 SESSION_RUNNING）。
         if (isProductTurnDoneEvent(event) || isTerminalAgentErrorEvent(event)) {
           state.relayedTurn = false;
+          updateReplyMediaScope(state);
           maybeDispatchNextQueued(state, userId);
           return;
         }
@@ -4488,6 +4520,8 @@ export function createTurnRunner(
   }
 
   function cleanupSessionState(state: SessionState): void {
+    state.replyMediaRelease?.();
+    state.replyMediaRelease = undefined;
     clearPendingSends(state);
     clearQueuedTurnTimers(state);
     if (state.scheduledTranspond) {
@@ -4517,6 +4551,10 @@ export function createTurnRunner(
       if (existing) {
         existing.relayedTurn = isRelayedChannelTurnSource(source);
         const userChanged = existing.userId !== userId;
+        if (adapter.replyFileTransport && route?.attached === false && !existing.attached && !existing.botLane) {
+          existing.userId = userId;
+          existing.scopeKey = route.scopeKey;
+        }
         if (route?.attached) {
           existing.attached = true;
           existing.preserveSessionConfig = true;
@@ -4524,6 +4562,7 @@ export function createTurnRunner(
           existing.scopeKey = route.scopeKey;
         }
         if (existing.makerSession !== session || userChanged) rebindSessionOutput(existing, session, userId);
+        updateReplyMediaScope(existing);
         return;
       }
       ensureMakerCloseSubscription(getMaker());
@@ -4547,6 +4586,7 @@ export function createTurnRunner(
         relayedTurn: isRelayedChannelTurnSource(source),
       };
       sessionStates.set(session.id, state);
+      updateReplyMediaScope(state);
       state.unsubscribers.push(session.onEvent(handleEventFor(session.id, userId)));
     },
     noteChannelTurnSource: (session, source) => {
@@ -4554,6 +4594,7 @@ export function createTurnRunner(
       // An IM turn still in the queue owns whatever runs now; it is delivered once, as itself.
       if (state?.makerSession !== session || state.queue.length > 0) return;
       state.relayedTurn = isRelayedChannelTurnSource(source);
+      updateReplyMediaScope(state);
     },
     runAgentTurn,
     persistInboundUserMessageEarly,

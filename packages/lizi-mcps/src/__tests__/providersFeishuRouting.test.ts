@@ -22,6 +22,26 @@ function setup(getOwnerOpenId: FeishuBotMcpHostDeps['getOwnerOpenId'] = async ()
 }
 
 describe('Feishu notification session attribution', () => {
+  it('uses the live session instance for a background reply without falling back to owner notification', async () => {
+    const sendFile = vi.fn(async () => ({ ok: true, messageId: 'om_reply' }));
+    const notifyOwner = vi.fn();
+    const provider = createLiziMcpProviders({
+      feishuBot: {
+        getOwnerOpenId: () => 'ou_owner', sendFile: notifyOwner, sendMessage: vi.fn(),
+        readReplyFileScope: ctx => ctx.sessionId === 'task' && ctx.sessionInstanceId === 'current' ? { sendFile } : null,
+      },
+    }).find(candidate => candidate.name === 'cindy_feishu_bot')!;
+    const config = provider.toClaudeSdkConfig({ agentKind: 'codex', workingDir: '' }) as {
+      instance: { _registeredTools: Record<string, { handler: (args: unknown) => Promise<unknown> }> };
+    };
+    for (const sessionInstanceId of ['old', 'current']) {
+      await runWithLiziMcpSessionContext({ agentKind: 'codex', sessionId: 'task', sessionInstanceId, workingDir: '/task' },
+        () => config.instance._registeredTools.send_file.handler({ path: '/task/report.pdf', display_name: sessionInstanceId }));
+    }
+    expect(sendFile).toHaveBeenCalledExactlyOnceWith('/task/report.pdf', 'current');
+    expect(notifyOwner).not.toHaveBeenCalled();
+  });
+
   // #6439: worker DB owner lookup is asynchronous. The real MCP handler must
   // pass a resolved recipient to both send paths, never a Promise (unit tier).
   it('awaits the owner before sending a file', async () => {

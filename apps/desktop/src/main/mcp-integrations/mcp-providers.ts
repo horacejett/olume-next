@@ -47,7 +47,7 @@ import { getComputerMcpDeps } from './computer.js';
 import { feishuIm, wechatIm } from '../im';
 import { getBotFeishuTransport } from '../im/shared/botImConnectionRuntime';
 import { createFeishuTransportResolver } from './feishuTransportRouting';
-import { readChannelToolScope } from '../im/shared/channelToolScope';
+import { readChannelToolScope, readFeishuReplyFileScope } from '../im/shared/channelToolScope';
 import { captureWecomPdfSender } from '../im/wecom/pdfDelivery';
 import { hasImChannelVendorOptions } from '../../shared/botImConnection.js';
 import { sendFeishuSessionNotification } from '../im/feishu/notificationOrigin';
@@ -358,6 +358,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     feishuBot: {
       // 轮次内直通工具的作用域: 逐轮租约(im/shared/channelToolScope.ts), 不来自模型参数;
       // 非飞书轮次 / 轮次已结束为 null, 工具 fail closed。
+      readReplyFileScope: (session) => readFeishuReplyFileScope(session),
       readLaneScope: (session) => {
         const scope = readFeishuTurnScope(session);
         if (!scope) return null;

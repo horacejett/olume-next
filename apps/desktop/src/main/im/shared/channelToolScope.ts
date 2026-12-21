@@ -165,4 +165,24 @@ export function readChannelToolScope(args: {
 /** 测试/进程级 teardown;生产授权仍必须通过租约 release 收口。 */
 export function resetChannelToolScopeForTests(): void {
   activeBySession.clear();
+  replyFilesBySession.clear();
+}
+
+export interface FeishuReplyFileScope {
+  sendFile(path: string, displayName?: string): Promise<{ ok: boolean; messageId?: string; reason?: string }>;
+}
+const replyFilesBySession = new Map<string, {
+  sessionInstanceId: string; scope: FeishuReplyFileScope; isActive(): boolean;
+}>();
+export function beginFeishuReplyFileScope(args: {
+  sessionId: string; sessionInstanceId: string; scope: FeishuReplyFileScope; isActive(): boolean;
+}): () => void {
+  replyFilesBySession.set(args.sessionId, args);
+  return () => { if (replyFilesBySession.get(args.sessionId) === args) replyFilesBySession.delete(args.sessionId); };
+}
+export function readFeishuReplyFileScope(args: {
+  sessionId?: string; sessionInstanceId?: string;
+}): FeishuReplyFileScope | null {
+  const entry = args.sessionId ? replyFilesBySession.get(args.sessionId) : undefined;
+  return entry && entry.sessionInstanceId === args.sessionInstanceId && entry.isActive() ? entry.scope : null;
 }

@@ -43,6 +43,7 @@ export type {
 
 export { FeishuIM, createFeishuIM } from './feishu/index.js';
 export type { FeishuIMOptions } from './feishu/index.js';
+export type { FileDeliveryPayload } from './feishu/fileDeliveryLedger.js';
 export {
   decodeLaneUserId as decodeFeishuLaneUserId,
   encodeLaneUserId as encodeFeishuLaneUserId,
