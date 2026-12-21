@@ -21,7 +21,7 @@ export function isolatedEnvironment(home: string, scope?: string, resident = fal
   return {
     SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home,
     APPDATA: home, LOCALAPPDATA: home, TMPDIR: home, TMP: home, TEMP: home,
-    CODEX_HOME: path.join(home, '.codex'), TSX_DISABLE_CACHE: '1', OLUME_STORAGE_PROBE: '1',
+    CODEX_HOME: path.join(home, '.codex'), TSX_DISABLE_CACHE: '1', OLUME_STORAGE_PROBE: '1', ELECTRON_SKIP_BINARY_DOWNLOAD: '1',
     OLUME_TEST_SCOPE: scope, OLUME_RESIDENT: resident ? '1' : undefined,
   };
 }

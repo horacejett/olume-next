@@ -1,5 +1,7 @@
-// OLUME 修改自 Cindy v0.1.192 main.ts 的 serve、端点发布与受控停止。只接入隔离范围内的预览任务。
+// OLUME 修改自 Cindy v0.1.192 main.ts 的 serve、端点发布与受控停止。仅支持隔离任务和预览。
+import { version } from '../../../package.json';
 import { once } from 'node:events';
+import { dirname, join } from 'node:path';
 import { Socket } from 'node:net';
 import { readOrCreateApiToken } from './api-token.mjs';
 import { publishHostEndpoint } from './control.mjs';
@@ -26,9 +28,25 @@ export async function serveIsolatedHost(observerId: string) {
     let removeEndpoint: (() => void) | undefined;
     let server: ReturnType<typeof createHostServer> | undefined;
     let requests = Promise.resolve();
+    let bridge: { dispose(): void } | null = null;
     try {
       const instanceId = runtime.stamp.instance;
       const token = readOrCreateApiToken(verifyControlScope());
+      if (process.env.OLUME_TASK_DAEMON) {
+        const { attachHostToRemoteDaemon } = await import('./remote-daemon-bridge.js');
+        const { createIsolatedTaskService } = await import('./isolated-task-service.js');
+        const rootDir = join(dirname(directory), 'olume-task-bridge');
+        const dispatch = createIsolatedTaskService(runtime.bindTaskOwner(), rootDir);
+        bridge = await attachHostToRemoteDaemon({
+          rootDir, expectedInstanceId: process.env.OLUME_TASK_DAEMON,
+          hostVersion: version, onDisconnected: requestStop,
+          onInvoke(src, channel, args) {
+            verifyControlScope();
+            return dispatch(src, channel, args);
+          },
+        });
+        if (!bridge) throw new Error('隔离任务桥接失败');
+      }
       server = createHostServer({
         instanceId, token, requestStop,
         async probe() {
@@ -52,6 +70,7 @@ export async function serveIsolatedHost(observerId: string) {
       removeEndpoint = publishHostEndpoint(directory, 'http://127.0.0.1:' + address.port, instanceId);
       await end.promise;
     } finally {
+      bridge?.dispose();
       await runtime.stop(server, () => { verifyControlScope(); removeEndpoint?.(); });
     }
   } finally {
