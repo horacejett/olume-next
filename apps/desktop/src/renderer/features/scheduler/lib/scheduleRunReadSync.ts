@@ -16,7 +16,7 @@
  * main 侧广播语义保持不变(仍只在真实更新时发,其他窗口/消费方照旧)。
  */
 
-import { refreshRemoteDeviceSessions } from '../../device-link/refreshRemoteSessions';
+import { refreshRemoteDeviceSessions, type readAndSyncRemoteScheduleIndex } from '../../device-link/refreshRemoteSessions';
 
 type Listener = () => void;
 
@@ -49,6 +49,7 @@ export interface MarkScheduleRunsReadResult {
 export async function markScheduleRunsReadAndSync(
   runIds: readonly string[],
   deviceId?: string,
+  syncRemoteIndex?: typeof readAndSyncRemoteScheduleIndex,
 ): Promise<MarkScheduleRunsReadResult> {
   const processed: string[] = [];
   const failed: string[] = [];
@@ -72,8 +73,19 @@ export async function markScheduleRunsReadAndSync(
       }
     });
   }
-  if (deviceId) await refreshRemoteDeviceSessions(deviceId, undefined, { scope: 'schedule' });
-  else emit();
+  if (!deviceId) {
+    emit();
+  } else if (syncRemoteIndex) {
+    // 收件箱只有在写后同步成功时才能继续提交完成回执。保留实际失败原因供调用方决定是否重试。
+    try {
+      const synced = await syncRemoteIndex(deviceId);
+      if (synced.status !== 'ok') firstError ??= `Remote schedule refresh: ${synced.status}`;
+    } catch (error) {
+      firstError ??= error instanceof Error ? error.message : String(error);
+    }
+  } else {
+    await refreshRemoteDeviceSessions(deviceId, undefined, { scope: 'schedule' });
+  }
   return firstError === undefined ? { processed, failed } : { processed, failed, firstError };
 }
 

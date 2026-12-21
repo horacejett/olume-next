@@ -8,12 +8,8 @@
 export {
   LIVE_TASK_PRIORITY,
   liveTaskPriorityRank,
+  parseTurnInboxPolicy,
+  type TurnInboxPolicy,
   type LiveTaskPriorityRank,
   type LiveTaskPrioritySignals,
 } from '@cindy/maker-shared/live-task-priority';
-
-export type TurnInboxPolicy = 'silent' | 'notify';
-
-export function parseTurnInboxPolicy(value: unknown): TurnInboxPolicy | null {
-  return value === 'silent' || value === 'notify' ? value : null;
-}

@@ -26,6 +26,14 @@ const mocks = vi.hoisted(() => ({
   cleanupSessionImages: vi.fn(),
   toastError: vi.fn(),
   toastWarning: vi.fn(),
+  toastInfo: vi.fn(),
+  confirm: vi.fn(),
+  resolveSession: vi.fn(),
+  remoteInvoke: vi.fn(),
+  loadSchedules: vi.fn(),
+  preflight: vi.fn(),
+  scheduleBindings: vi.fn(),
+  deviceSessions: vi.fn(),
   logInfo: vi.fn(),
   logWarn: vi.fn(),
   logError: vi.fn(),
@@ -41,8 +49,15 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@/lib/toast', () => ({
-  toast: { error: mocks.toastError, warning: mocks.toastWarning },
+  toast: { error: mocks.toastError, warning: mocks.toastWarning, info: mocks.toastInfo },
 }));
+
+vi.mock('@/features/scheduler/lib/archiveScheduleWarning', () => ({
+  loadActiveBoundScheduleNames: mocks.loadSchedules,
+  archiveConfirmDescription: (_t: unknown, details: object) => JSON.stringify(details),
+}));
+vi.mock('@/lib/worktreeRemovalWarning', () => ({ resolveWorktreeRemovalPreflight: mocks.preflight }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: mocks.confirm }) }));
 
 vi.mock('@/lib/sessionService', () => ({
   setStatus: mocks.setStatus,
@@ -60,6 +75,8 @@ vi.mock('@/lib/makerChatStore', () => ({
 
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
   remoteProjectsStore: {
+    getSessionScheduleBindings: mocks.scheduleBindings,
+    getDeviceSessions: mocks.deviceSessions,
     beginPendingStatus: mocks.beginPendingStatus,
     completePendingStatus: mocks.completePendingStatus,
     rollbackPendingStatus: mocks.rollbackPendingStatus,
@@ -102,7 +119,13 @@ vi.mock('@/lib/logger', () => ({
   }),
 }));
 
+import type { Session } from '@/lib/ccAgent.types';
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { getOfflineInboxIntent, resetOfflineInboxIntents } from '@/features/device-link/offlineInboxIntentsStore';
+import { useInboxArchiveAction } from '../useInboxArchiveAction';
 import { useSessionLifecycleActions } from '../useSessionLifecycleActions';
+import { beginOfflineArchiveReplayWrite } from '@/features/device-link/offlineInboxIntentsStore';
+import { undoQueuedOfflineArchive } from '../../lib/offlineSessionArchive';
 import { isSessionRemovalRouteCurrent } from '../../lib/sessionRemovalNavigation';
 import { clearRemoteSessionActivity, applyRemoteSessionActivity } from '@/features/device-link/remoteSessionActivityStore';
 
@@ -143,6 +166,33 @@ beforeEach(() => {
   });
 });
 
+it('preserves the newest Archive when it follows an in-flight offline Undo of the same task', async () => {
+  const target = { kind: 'device-link', deviceId: 'device-1' } as const;
+  const { result } = renderHook(() => useSessionLifecycleActions({ includeArchived: 'all' }));
+  const finishReplay = beginOfflineArchiveReplayWrite(target.deviceId, 'session-1');
+  let undo!: Promise<boolean>;
+  let archive!: Promise<unknown>;
+  await act(async () => {
+    undo = undoQueuedOfflineArchive(target.deviceId, 'session-1', result.current.unarchiveSession);
+    archive = result.current.runSessionAction('session-1', 'archive', {
+      activeSessionId: null, statusWriteTarget: target,
+    });
+    await result.current.runSessionAction('session-1', 'archive', {
+      activeSessionId: null, statusWriteTarget: { kind: 'device-link', deviceId: 'other-device' },
+    });
+  });
+  expect(mocks.setStatus).toHaveBeenCalledExactlyOnceWith('session-1', 'archived', {
+    kind: 'device-link', deviceId: 'other-device',
+  });
+  await act(async () => {
+    finishReplay();
+    await undo;
+    await archive;
+  });
+  expect(mocks.setStatus).toHaveBeenNthCalledWith(2, 'session-1', 'active', target);
+  expect(mocks.setStatus).toHaveBeenNthCalledWith(3, 'session-1', 'archived', target);
+});
+
 describe('archive uses current state after asynchronous checks', () => {
   it('shares a live running guard with callers before they close sharing', () => {
     const { result } = renderHook(() => useSessionLifecycleActions());
@@ -163,7 +213,7 @@ describe('archive uses current state after asynchronous checks', () => {
       finishTarget = resolve;
     }));
     const { result } = renderHook(() => useSessionLifecycleActions());
-    let pending!: Promise<void>;
+    let pending!: Promise<boolean | undefined>;
     await act(async () => {
       pending = result.current.runSessionAction('session-1', 'archive', { activeSessionId: 'session-1' });
     });
@@ -479,7 +529,7 @@ describe('useSessionLifecycleActions archive optimistic ordering', () => {
     );
     const { result } = renderHook(() => useSessionLifecycleActions({ includeArchived: 'all' }));
 
-    let archiving!: Promise<void>;
+    let archiving!: Promise<boolean | undefined>;
     let unarchiving!: Promise<void>;
     await act(async () => {
       archiving = result.current.runSessionAction('remote-session', 'archive', {
@@ -728,5 +778,113 @@ describe('useSessionLifecycleActions unarchive convergence', () => {
     expect(mocks.completePendingStatus).not.toHaveBeenCalled();
     expect(mocks.refreshSessions).not.toHaveBeenCalled();
     expect(mocks.toastError).toHaveBeenCalledWith('ccAgent.sidebar.unarchiveFailed');
+  });
+});
+
+describe('收件箱归档与恢复', () => {
+  const local = { id: 'task', status: 'active' } as Session;
+  const remote = { ...local, deviceLinkDeviceId: 'host' };
+  const offline = { ...remote, deviceLinkConnectionStatus: 'disconnected' } as const;
+  function mount() {
+    return renderHook(() => useInboxArchiveAction(useSessionLifecycleActions())).result;
+  }
+
+  beforeEach(() => {
+    resetOfflineInboxIntents();
+    mocks.confirm.mockResolvedValue(true);
+    mocks.preflight.mockResolvedValue('clean');
+    mocks.loadSchedules.mockResolvedValue(new Map());
+    mocks.resolveSession.mockResolvedValue({ attached: false });
+    mocks.remoteInvoke.mockResolvedValue({ id: 'task', imAttached: false });
+    mocks.scheduleBindings.mockReturnValue([]);
+    mocks.deviceSessions.mockReturnValue([remote]);
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        binding: { resolveSession: mocks.resolveSession },
+        deviceLink: { invoke: mocks.remoteInvoke },
+      },
+    });
+  });
+
+  it.each(['dirty', 'unknown', 'schedule'])('保留审批并在取消后允许重试 %s', async reason => {
+    if (reason === 'schedule') mocks.loadSchedules.mockResolvedValue(new Map([['task', ['每日检查']]]));
+    else mocks.preflight.mockResolvedValue(reason);
+    mocks.confirm.mockResolvedValueOnce(false);
+    const result = mount();
+    const archive = () => result.current({ sessionId: 'task', session: local, action: 'archive' });
+    expect(await archive()).toBeUndefined();
+    expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      description: JSON.stringify({
+        dirtyWorktree: reason === 'dirty',
+        scheduleNames: reason === 'schedule' ? ['每日检查'] : [],
+      }),
+    }));
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    expect(mocks.beginStatusTransition).not.toHaveBeenCalled();
+    expect(await archive()).toBe('handled');
+    expect(mocks.setStatus).toHaveBeenCalledExactlyOnceWith('task', 'archived', { kind: 'local' });
+  });
+
+  it.each(['attached', 'error', 'owner', 'running'])('预检结束后仍需核实当前状态 %s', async reason => {
+    const result = mount();
+    if (reason === 'attached') mocks.resolveSession.mockResolvedValue({ attached: true });
+    if (reason === 'error') mocks.resolveSession.mockRejectedValue(new Error('unavailable'));
+    mocks.preflight.mockImplementation(async () => {
+      if (reason === 'owner') setDataOwnerGeneration('another-owner');
+      if (reason === 'running') mocks.getRunningSnapshot.mockReturnValue(new Map([['task', { isRunning: true }]]));
+      return 'clean';
+    });
+    expect(await result.current({ sessionId: 'task', session: local, action: 'archive' })).toBeUndefined();
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    expect(mocks.closeSessionQuery).not.toHaveBeenCalled();
+    if (reason === 'owner') setDataOwnerGeneration(null);
+  });
+
+  it('远端接管状态不可得时拒绝，重试及恢复始终使用同一设备', async () => {
+    mocks.remoteInvoke.mockResolvedValueOnce({ id: 'other', imAttached: false });
+    const result = mount();
+    const archive = () => result.current({ sessionId: 'task', session: remote, action: 'archive' });
+    await archive();
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    expect(mocks.resolveSession).not.toHaveBeenCalled();
+    expect(await archive()).toBe('handled');
+    await result.current({ sessionId: 'task', session: remote, action: 'unarchive' });
+    const target = { kind: 'device-link', deviceId: 'host' };
+    expect(mocks.remoteInvoke).toHaveBeenCalledWith('host', 'local-db:sessions:get', ['task']);
+    expect(mocks.setStatus.mock.calls).toEqual([['task', 'archived', target], ['task', 'active', target]]);
+    expect(mocks.resolveStatusWriteTarget).not.toHaveBeenCalled();
+  });
+
+  it('任务状态检查目标与操作设备不同则拒绝', async () => {
+    const result = mount();
+    await result.current({
+      sessionId: 'task', session: remote, action: 'archive', statusWriteTarget: { kind: 'local' },
+    });
+    expect(mocks.remoteInvoke).not.toHaveBeenCalled();
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+  });
+
+  it('离线归档缺少原设备快照时不使用视图中的行入队', async () => {
+    mocks.deviceSessions.mockReturnValueOnce([]);
+    const result = mount();
+    expect(await result.current({ sessionId: 'task', session: offline, action: 'archive' })).toBeUndefined();
+    expect(getOfflineInboxIntent('host', 'task')).toBeFalsy();
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    expect(mocks.remoteInvoke).not.toHaveBeenCalled();
+  });
+
+  it('离线归档遇到自动化时保留任务，解除绑定后可排队并撤销', async () => {
+    mocks.scheduleBindings.mockReturnValueOnce([{ status: 'active' }]);
+    const result = mount();
+    const archive = () => result.current({ sessionId: 'task', session: offline, action: 'archive' });
+    expect(await archive()).toBeUndefined();
+    expect(mocks.toastWarning).toHaveBeenCalledWith('ccAgent.sidebar.offlineArchive.automationNeedsOnline');
+    expect(await archive()).toBe('handled');
+    expect(getOfflineInboxIntent('host', 'task')?.kind).toBe('archive');
+    await result.current({ sessionId: 'task', session: offline, action: 'unarchive' });
+    expect(getOfflineInboxIntent('host', 'task')).toBeFalsy();
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    expect(mocks.remoteInvoke).not.toHaveBeenCalled();
   });
 });

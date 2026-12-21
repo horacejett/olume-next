@@ -504,6 +504,12 @@ async function main() {
   ], { cwd: DESKTOP_ROOT, stdio: 'inherit' });
   if (!versionless) {
     verifyUpstream('--online');
+    // macOS 全量构建必须实际运行托管任务。缺内核、跳过整组或授权结果不符均停止打包。
+    if (platform === 'darwin' && scope.includes('--require-parity')) {
+      execFileSync(process.execPath, ['scripts/verify-remote-agent-e2e.mjs'], {
+        cwd: path.resolve(DESKTOP_ROOT, '../..'), stdio: 'inherit', timeout: 600_000,
+      });
+    }
     // 仅在正式构建前跑一次。旧连接的心跳必须跨过新握手，单测中的即时重连无法覆盖这次崩溃。
     execFileSync(process.execPath, ['--import', 'tsx', 'scripts/dingtalk-reconnect-smoke.mjs'], {
       cwd: path.resolve(DESKTOP_ROOT, '../..'), stdio: 'inherit', timeout: 120_000,

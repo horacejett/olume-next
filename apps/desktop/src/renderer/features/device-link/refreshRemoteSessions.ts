@@ -15,12 +15,13 @@
  * 重试,覆盖被控端启动窗口;对**永久**错误(被控开关关 / channel 不允许)立即放弃,不空转。
  */
 
+import { remoteProjectAliases } from './remoteProjectAliases';
+import { sessionListProjectMutes } from '../../../shared/mirrorCacheSessionList';
 import { projectScheduleSidebarIndex } from '../scheduler/lib/projectScheduleSidebarIndex';
 import { parseScheduleBindings } from '../scheduler/lib/scheduleBindingIndex';
 import type { ScheduleSidebarIndexSnapshot } from '../scheduler/lib/scheduleSidebarIndexRuns';
 import type { Session } from '@/lib/ccAgent.types';
 import { createLogger } from '@/lib/logger';
-import { extractIpcError } from '@/utils/ipcError';
 import { readSessionBatch, isSessionListRow as isRemoteSessionListSession } from '@/lib/sessionBatchRead';
 import { remoteProjectsStore, type RemoteSessionStatus } from './remoteProjectsStore';
 import { removeRemoteSessionActivityEntry } from './remoteSessionActivityStore';
@@ -39,11 +40,17 @@ const log = createLogger('device-link-refresh');
  * (review: codex P1)。断连分片是**有意保留**的,快照必须带上它们。
  */
 export function collectSessionListSnapshot(): CachedDeviceSessionsSnapshot[] {
-  return remoteProjectsStore.getAllDeviceIds().map((deviceId) => ({
-    deviceId,
-    deviceName: remoteProjectsStore.getDeviceName(deviceId) ?? deviceId,
-    sessions: [...remoteProjectsStore.getDeviceSessions(deviceId)],
-  }));
+  const snapshots = remoteProjectAliases.getSnapshot();
+  return remoteProjectsStore.getAllDeviceIds().map((deviceId) => {
+    const sessions = [...remoteProjectsStore.getDeviceSessions(deviceId)];
+    const projectAliases = sessionListProjectMutes(snapshots.get(deviceId), sessions);
+    return {
+      deviceId,
+      deviceName: remoteProjectsStore.getDeviceName(deviceId) ?? deviceId,
+      sessions,
+      ...(projectAliases ? { projectAliases } : {}),
+    };
+  });
 }
 
 /** 与 listing tier 的拉取上限一致(useDeviceLinkRemoteProjects 的 LIST_LIMIT)。 */
@@ -190,6 +197,26 @@ function reconcileMissingStatusProbeQueue(
   }
   missingStatusProbeQueues.set(queueKey, queue);
   return queue;
+}
+
+async function readRemoteScheduleIndex(deviceId: string) {
+  const raw = await window.electronAPI.deviceLink.invoke(deviceId, 'maker:schedule:list-sidebar-index-runs', []);
+  const snapshot = raw as Partial<ScheduleSidebarIndexSnapshot> | null;
+  if (!Array.isArray(snapshot?.runs)) throw new Error('Invalid remote schedule index');
+  return { index: projectScheduleSidebarIndex(snapshot.runs), policies: snapshot.inflightPolicies };
+}
+
+/** 离线完成只读一次索引。借用刷新时的代次检查，避免迟到的结果覆盖新的 push。 */
+export async function readAndSyncRemoteScheduleIndex(deviceId: string) {
+  if (unresponsiveDevicesStore.has(deviceId)) throw new Error('DEVICE_UNRESPONSIVE');
+  const read = remoteProjectsStore.beginDeviceScheduleIndexRead(deviceId);
+  try {
+    const { index, policies } = await readRemoteScheduleIndex(deviceId);
+    if (!read.commit(index, policies)) return { status: 'superseded' as const };
+    return { status: 'ok' as const, index };
+  } finally {
+    read.release();
+  }
 }
 
 export async function refreshRemoteDeviceSessions(
@@ -411,22 +438,9 @@ async function runRefreshRemoteDeviceSessions(
         let scheduleIndexError: unknown;
         const pendingIndex = remoteProjectsStore.beginDeviceScheduleIndexRead(deviceId);
         try {
-          const raw = await window.electronAPI.deviceLink.invoke(
-            deviceId,
-            'maker:schedule:list-sidebar-index-runs',
-            [],
-          );
-          if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status))
-            return 'superseded';
-          if (
-            !raw ||
-            typeof raw !== 'object' ||
-            !Array.isArray((raw as ScheduleSidebarIndexSnapshot).runs)
-          ) {
-            throw new Error('Invalid remote schedule index');
-          }
-          const { runs, inflightPolicies } = raw as ScheduleSidebarIndexSnapshot;
-          if (!pendingIndex.commit(projectScheduleSidebarIndex(runs), inflightPolicies)) return 'superseded';
+          const { index, policies } = await readRemoteScheduleIndex(deviceId);
+          if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status)) return 'superseded';
+          if (!pendingIndex.commit(index, policies)) return 'superseded';
         } catch (error) {
           // Older peers may not expose this existing channel. Keep the last mirror;
           // failure of optional schedule metadata must not hide a valid session list.

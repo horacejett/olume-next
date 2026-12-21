@@ -14,6 +14,8 @@ import {
   clearRemoteSessionActivity,
   dropStaleRemoteTerminalActivity,
   getRemoteSessionActivity,
+  getRemoteTurnInboxPolicy,
+  subscribeRemoteSessionActivity,
   isRemoteSessionActivityActive,
   removeRemoteSessionActivityEntry,
   removeRemoteSessionActivityForDevice,
@@ -201,5 +203,39 @@ describe('remoteSessionActivityStore', () => {
     expect(getRemoteSessionActivity('same', 'b')).toBeUndefined();
     clearRemoteSessionActivity();
     expect(getRemoteSessionActivity('same', 'a')).toBeUndefined();
+  });
+
+  it('keeps a read completion policy without reporting unread and scopes it to the device', () => {
+    const done = { sessionId: 'task', phase: 'completed', attention: false };
+    applyRemoteSessionActivity('a', { ...done, turnInboxPolicy: 'silent' });
+    expect(getRemoteSessionActivity('task', 'a')).toBeUndefined();
+    expect(getRemoteTurnInboxPolicy('task', 'a')).toBe('silent');
+    expect(getRemoteTurnInboxPolicy('task', 'b')).toBeUndefined();
+
+    const changes: string[] = [];
+    const unsubscribe = subscribeRemoteSessionActivity(() => {
+      changes.push(getRemoteTurnInboxPolicy('task', 'a') ?? 'removed');
+    });
+    try {
+      applyRemoteSessionActivity('a', { ...done, turnInboxPolicy: 'silent' });
+      applyRemoteSessionActivity('a', { ...done, turnInboxPolicy: 'notify' });
+      dropStaleRemoteTerminalActivity('task', 'a');
+      expect(changes).toEqual(['notify', 'removed']);
+      expect(getRemoteTurnInboxPolicy('task', 'a')).toBeUndefined();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('only accepts valid policy values on completed turns and clears them on new activity', () => {
+    const done = { sessionId: 'task', phase: 'completed', attention: true };
+    applyRemoteSessionActivity('a', { ...done, turnInboxPolicy: 'unknown' });
+    expect(getRemoteTurnInboxPolicy('task', 'a')).toBeUndefined();
+    expect(getRemoteSessionActivity('task', 'a')?.attention).toBe(true);
+    applyRemoteSessionActivity('a', { ...done, turnInboxPolicy: 'notify' });
+    expect(getRemoteTurnInboxPolicy('task', 'a')).toBe('notify');
+    applyRemoteSessionActivity('a', { sessionId: 'task', phase: 'running', turnInboxPolicy: 'silent' });
+    expect(getRemoteTurnInboxPolicy('task', 'a')).toBeUndefined();
+    expect(getRemoteSessionActivity('task', 'a')?.phase).toBe('running');
   });
 });

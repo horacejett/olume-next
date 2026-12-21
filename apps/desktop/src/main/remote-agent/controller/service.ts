@@ -1,3 +1,4 @@
+import type { PreserveAttachmentBatch } from '../../maker-host/attachmentPreservation.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * 远程 Agent 的控制端接线：Maker 遇到「Agent 在另一台电脑上运行」的任务时调用这里。
@@ -53,6 +54,8 @@ export interface DeviceAgentServiceDeps {
   renewSharedProviderLink?(peer: string): Promise<unknown>;
   rgPath(): string;
   /** 本机 codex 程序(给对方的 Codex 提供 exec-server 执行环境)。 */
+  attachmentPreservation?(sessionId: string): PreserveAttachmentBatch;
+  attachmentStorageRoots?(sessionId: string): Record<string, string>;
   codexPath?(): string | undefined;
   /** 本机 Cindy 工具(与本机 Pi 任务同一组 provider)。 */
   mcpProviders(): McpProvider[];
@@ -390,6 +393,8 @@ export function createDeviceAgentStarter(deps: DeviceAgentServiceDeps) {
       poller,
       pool: poolFor(target),
       rgPath: deps.rgPath(),
+      attachmentPreservation: deps.attachmentPreservation,
+      attachmentStorageRoots: deps.attachmentStorageRoots,
       codexPath: () => deps.codexPath?.(),
       ...(target !== input.deviceId || opts[LOCAL_AGENT_CLIENT]?.groupAssigned || (sessionId && deps.isGroupAssigned?.(sessionId))
         ? { groupAssigned: true } : {}),

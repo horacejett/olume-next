@@ -1,3 +1,5 @@
+import { bindHostedAttachmentPreservation } from '../../maker-host/attachmentPreservation.js';
+import { remoteAttachmentPreservation, ATTACHMENT_PRESERVATION_PATH } from '../attachmentPreservation.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { GeneratedImageUpstream } from '../../cindy-media/generatedImageJournal';
 import { remoteAgentStartupTiming } from '../startupTiming';
@@ -451,6 +453,7 @@ interface Run {
   /** Last authorized model, independent of delayed Agent state frames. */
   authorizedModel?: string;
   /** 受邀者任务的出站登记，任务结束时撤销。 */
+  releaseAttachmentPreservation?: () => void;
   guestRoute?: GuestProviderRouteBinding;
   ownerRoute?: OwnerProviderRouteBinding;
   /** 换模型/来源串行，避免失败回滚覆盖后一次选择。 */
@@ -1497,6 +1500,21 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       run.tunnel = tunnel;
       if (run.closing) return;
       // 必须先发布映射，再启动 Agent。Codex startSession 会在 started 之前读取 exec-server 环境。
+      if (payload.acceptsAttachmentPreservation && payload.virtualWorkspace && !payload.options.localApplication?.hostToolsOnly) {
+        const assertCurrent = () => {
+          if (run.closing || !deps.isOwnerCurrent(run.owner) || !deps.isControllerAuthorized(run.controller)
+            || !delegatedRunAllowed(run)) throw new Error('Attachment recovery owner changed');
+        };
+        run.releaseAttachmentPreservation = bindHostedAttachmentPreservation(hostSessionId,
+          remoteAttachmentPreservation(async (request, signal) => {
+            assertCurrent();
+            const response = await reverseHttp(run, { method: 'POST', path: ATTACHMENT_PRESERVATION_PATH,
+              headers: [['content-type', 'application/json']], body: Buffer.from(JSON.stringify(request)) }, signal);
+            assertCurrent();
+            if (response.status !== 200 || !response.body) throw new Error('Attachment preservation unavailable');
+            return JSON.parse(response.body.toString('utf8'));
+          }, assertCurrent));
+      }
       if (payload.virtualWorkspace) append(run, { t: 'state', state: {
         workspaceProjection: { shadowDir, mirrorRoot, extraDirs, writableDirs, virtualWorkspace: true, ...(previousMirrorRoots.length ? { previousMirrorRoots } : {}) },
       } });
@@ -1654,6 +1672,8 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
     });
     run.groupLoad?.release();
     run.groupLoad = undefined;
+    run.releaseAttachmentPreservation?.();
+    run.releaseAttachmentPreservation = undefined;
     run.guestRoute?.release();
     run.guestRoute = undefined;
     run.ownerRoute?.release();
@@ -2309,6 +2329,8 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
     }
     run.groupLoad?.release();
     // Agent 已关：撤销受邀者的出站登记，之后这条任务的请求一律被本机 proxy 拒绝。
+    run.releaseAttachmentPreservation?.();
+    run.releaseAttachmentPreservation = undefined;
     run.guestRoute?.release();
     run.guestRoute = undefined;
     run.ownerRoute?.release();

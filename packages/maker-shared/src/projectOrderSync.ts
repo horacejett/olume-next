@@ -116,7 +116,8 @@ export function createProjectOrderFetchFence() {
   let seq = 0;
   const invalidatedAt = new Map<string, number>();
   return {
-    begin(_key: string): number {
+    begin(key: string): number {
+      void key; // 保留按项目调用的签名，取号全局递增，失效时才按项目区分。
       seq += 1;
       return seq;
     },
@@ -252,7 +253,7 @@ export function isHostLocalProjectKey(key: string): boolean {
 function isWindowsStyleProjectPath(value: string): boolean {
   // 只按明确形态识别 Windows:盘符(`C:/` 或 `C:\`)或 UNC 前缀(`\\` / `//`)。
   // 不能用 `includes('\\')`——POSIX 路径里的反斜杠是合法文件名,会被误判成分隔符而错误合并项目键。
-  return /^[a-z]:[\\/]/i.test(value) || value.startsWith('\\') || value.startsWith('//');
+  return /^[a-z]:[\\/]/i.test(value) || value.startsWith('\\\\') || value.startsWith('//');
 }
 
 function stripTrailingProjectSlashes(path: string): string {

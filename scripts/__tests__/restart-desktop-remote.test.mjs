@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutInheritedCliProxyBridgeEnv } from "../shared/cli-proxy-bridge-env.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,6 +16,7 @@ import {
 	defaultIsolatedUserDataDir,
 	desktopDevCacheDirs,
 	devEnvPrefix,
+	darwinStaleCliProxyBridgeUnset,
 	darwinStaleDevEnvUnset,
 	hasIsolationIntent,
 	isTrustedIsolatedAuthUserDataDir,
@@ -1465,6 +1467,67 @@ function unsetKeys(prefix) {
 	const match = /^unset ([^;]+); $/.exec(prefix);
 	return match ? match[1].split(" ") : [];
 }
+
+test("restart strips only matching inherited CLI proxies and preserves the caller's environment", () => {
+  const env = {
+    HTTPS_PROXY: "http://127.0.0.1:54620",
+    https_proxy: "http://127.0.0.1:54620/",
+    HTTP_PROXY: "http://127.0.0.1:7890",
+    NO_PROXY: "localhost,127.0.0.1,::1",
+    CINDY_CLI_PROXY_BRIDGE_URL: "http://127.0.0.1:54620",
+  };
+  const cleaned = withoutInheritedCliProxyBridgeEnv(Object.freeze(env));
+  assert.deepEqual(cleaned, { HTTP_PROXY: env.HTTP_PROXY, NO_PROXY: env.NO_PROXY });
+});
+
+test("darwinStaleCliProxyBridgeUnset strips leaked bridge proxies in sh/zsh while keeping user proxies", {
+  skip: process.platform === "win32" && "POSIX shell snippet",
+}, () => {
+  const snippet = darwinStaleCliProxyBridgeUnset();
+  const shells = ["/bin/sh", ...(fs.existsSync("/bin/zsh") ? ["/bin/zsh"] : [])];
+  const probe = `${snippet}printf '%s|%s|%s|%s' "\${HTTPS_PROXY:-}" "\${https_proxy:-}" "\${NO_PROXY:-}" "\${CINDY_CLI_PROXY_BRIDGE_URL:-}"`;
+  const cases = [
+    [
+      "matching bridge is cleared",
+      {
+        HTTPS_PROXY: "http://127.0.0.1:54620",
+        https_proxy: "http://127.0.0.1:54620/",
+        NO_PROXY: "localhost,127.0.0.1,::1",
+        CINDY_CLI_PROXY_BRIDGE_URL: "http://127.0.0.1:54620",
+      },
+      "||localhost,127.0.0.1,::1|",
+    ],
+    [
+      "user override is preserved while stale lowercase bridge is cleared",
+      {
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+        https_proxy: "http://127.0.0.1:54620",
+        NO_PROXY: "corp.local",
+        CINDY_CLI_PROXY_BRIDGE_URL: "http://127.0.0.1:54620",
+      },
+      "http://127.0.0.1:7890||corp.local|",
+    ],
+    [
+      "non-loopback marker never strips a user proxy",
+      {
+        HTTPS_PROXY: "http://corp.proxy:8080",
+        https_proxy: "http://corp.proxy:8080",
+        CINDY_CLI_PROXY_BRIDGE_URL: "http://corp.proxy:8080",
+      },
+      "http://corp.proxy:8080|http://corp.proxy:8080||",
+    ],
+  ];
+  for (const shell of shells) {
+    for (const [label, extraEnv, expected] of cases) {
+      const result = spawnSync(shell, ["-eu", "-c", probe], {
+        env: { PATH: process.env.PATH, ...extraEnv },
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, `${shell} (${label}): ${result.stderr}`);
+      assert.equal(result.stdout, expected, `${shell} (${label})`);
+    }
+  }
+});
 
 test("darwinStaleDevEnvUnset clears every forwarded variable this launch did not set", () => {
 	const keys = unsetKeys(darwinStaleDevEnvUnset({}));

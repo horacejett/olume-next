@@ -39,6 +39,8 @@ import { CINDY_MAKE_ENABLED, isCindyMakeSource } from '@cindy/maker-shared/cindy
  */
 
 import { useMemo, useSyncExternalStore } from 'react';
+import { projectSessionWithOfflineInboxIntent } from '@cindy/maker-shared/offline-inbox-intent';
+import { getOfflineInboxIntent, subscribeOfflineInboxIntents } from './offlineInboxIntentsStore';
 import type { SchedulerInflightRunPolicy } from '@cindy/maker-scheduler';
 import type { ScheduleEventRunPatch } from '@cindy/maker-shared/schedule-events';
 import { sessionRowKey } from '../cc-agent/sidebar/sessionRowKey';
@@ -578,9 +580,9 @@ function recompute(): void {
     for (const shard of shards.values()) {
       const connectionRank = connectionStatusRank(shard.connectionStatus);
       for (const s of shard.sessions) {
-        const projected = withPendingStatus(
-          withPendingFirstSend(withPendingTitle(s)),
-          shard.deviceId,
+        const projected = projectSessionWithOfflineInboxIntent(
+          withPendingStatus(withPendingFirstSend(withPendingTitle(s)), shard.deviceId),
+          getOfflineInboxIntent(shard.deviceId, s.id),
         );
         flat.push(projected);
         const pinned = pinnedOrigins.get(s.id);
@@ -629,6 +631,10 @@ function recompute(): void {
   recomputeArchivedLoadedDeviceIds();
   subs.forEach((fn) => fn());
 }
+
+subscribeOfflineInboxIntents(() => {
+  if (shards.size > 0) recompute();
+});
 
 /** 更新某个状态桶的读取态但不通知；调用方与其它 mutation 合并成一次通知。 */
 function setSessionStatusLoading(

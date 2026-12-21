@@ -1,3 +1,4 @@
+import { attachmentPreservation, attachmentStorageRoots } from './oversized-attachment-recovery.js';
 import type { CreatePluginEngineSessionOptions } from '@cindy/maker-core';
 import { buildLocalPluginEngineRuntime, openLocalDesktopPluginEngineTask } from './localPluginEngineRuntime.js';
 import { getGhostNodeRuntimeBroker } from '../cindy-brain/index.js';
@@ -2933,6 +2934,8 @@ export function getMaker(): Maker {
         // 对方的 Codex 把本机当 exec-server 执行环境：用本机随包的同一个 codex。
         codexPath: () => getCachedBinaryStatus('codex').binaryPath ?? undefined,
         mcpProviders: () => _mcpProviders.pi ?? _mcpProviders.codex ?? [],
+        attachmentPreservation: sessionId => attachmentPreservation(sessionId),
+        attachmentStorageRoots: sessionId => attachmentStorageRoots(sessionId),
         prepareMcpBridge: getPiExtraSpawnConfig,
         makerMemory: () => makerMemoryManager,
         captureKnownFileBefore,

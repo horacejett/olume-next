@@ -10,6 +10,7 @@ import type { TFunction } from 'i18next';
 
 const mocks = vi.hoisted(() => ({
   ensure: vi.fn(),
+  getError: vi.fn(),
   getSnapshot: vi.fn(),
   pendingRefresh: vi.fn(),
   getSessionScheduleBindings: vi.fn(),
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../schedulesStore', () => ({
   schedulesStore: {
     ensure: mocks.ensure,
+    getError: mocks.getError,
     getSnapshot: mocks.getSnapshot,
     pendingRefresh: mocks.pendingRefresh,
   },
@@ -34,6 +36,8 @@ import {
   archiveScheduleWarningMany,
   COLD_SCHEDULE_LOAD_WAIT_MS,
   loadActiveBoundScheduleNames,
+  loadConfirmedActiveBoundScheduleNames,
+  readRemoteLeadWorkersOnce,
 } from '../archiveScheduleWarning';
 import { __resetBindingMemoForTest } from '../scheduleBindingIndex';
 
@@ -44,11 +48,64 @@ describe('loadActiveBoundScheduleNames', () => {
   beforeEach(() => {
     __resetBindingMemoForTest();
     mocks.ensure.mockReset();
+    mocks.getError.mockReset().mockReturnValue(null);
     mocks.getSnapshot.mockReset();
     mocks.pendingRefresh.mockReset().mockReturnValue(null);
     mocks.getSessionScheduleBindings.mockReset().mockReturnValue([]);
     mocks.invoke.mockReset().mockResolvedValue([]);
     vi.stubGlobal('window', { electronAPI: { deviceLink: { invoke: mocks.invoke } } });
+  });
+
+  it('严格读取:上次刷新失败后留下的旧缓存不算读到', async () => {
+    mocks.getSnapshot.mockReturnValue([{ id: 'a', name: 'Cached', status: 'active', targetSessionId: 'task' }]);
+    mocks.getError.mockReturnValue('list failed');
+    expect(await loadConfirmedActiveBoundScheduleNames([{ id: 'other' }])).toBeNull();
+    expect((await loadActiveBoundScheduleNames([{ id: 'task' }])).get('task')).toEqual(['Cached']);
+  });
+
+  it('严格读取:读到了才给结果,超时、失败或只有可能过期的缓存时给 null', async () => {
+    mocks.getSnapshot.mockReturnValue([{ id: 'a', name: 'Cached', status: 'active', targetSessionId: 'task' }]);
+    expect((await loadConfirmedActiveBoundScheduleNames([{ id: 'task' }]))?.get('task')).toEqual(['Cached']);
+    expect((await loadConfirmedActiveBoundScheduleNames([{ id: 'other' }]))?.size).toBe(0);
+
+    vi.useFakeTimers();
+    try {
+      mocks.pendingRefresh.mockReturnValue(new Promise(() => {}));
+      const stalled = loadConfirmedActiveBoundScheduleNames([{ id: 'task' }]);
+      await vi.advanceTimersByTimeAsync(COLD_SCHEDULE_LOAD_WAIT_MS);
+      expect(await stalled).toBeNull();
+
+      mocks.pendingRefresh.mockReturnValue(null);
+      mocks.invoke.mockReturnValue(new Promise(() => {}));
+      mocks.getSessionScheduleBindings.mockReturnValue([]);
+      const remote = loadConfirmedActiveBoundScheduleNames([{ id: 'a', deviceLinkDeviceId: 'mac-2' }]);
+      await vi.advanceTimersByTimeAsync(COLD_SCHEDULE_LOAD_WAIT_MS);
+      expect(await remote).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    mocks.invoke.mockReset().mockRejectedValue(new Error('offline'));
+    expect(await loadConfirmedActiveBoundScheduleNames([{ id: 'a', deviceLinkDeviceId: 'mac-2' }])).toBeNull();
+  });
+
+  it('跨机归档按实际执行设备检查绑定，缺少远程任务标识时拒绝继续', async () => {
+    const worker = { id: 'w-hidden', sessionId: 'worker-outside-window', role: 'developer', status: 'idle' };
+    mocks.invoke.mockResolvedValueOnce([
+      worker,
+      { ...worker, executionDevice: { deviceId: 'self', remoteSessionId: 'here' } },
+      { ...worker, executionDevice: { deviceId: 'other', remoteSessionId: 'there' } },
+    ]);
+    expect(await readRemoteLeadWorkersOnce('mac-mini', 'lead', 'self')).toEqual({
+      ok: true,
+      workers: [
+        { sessionId: worker.sessionId, deviceId: 'mac-mini' },
+        { sessionId: 'here', deviceId: null },
+        { sessionId: 'there', deviceId: 'other' },
+      ],
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('mac-mini', 'local-db:orca-workflows:list-workers-by-lead', ['lead']);
+    mocks.invoke.mockResolvedValueOnce([{ ...worker, executionDevice: { deviceId: 'other' } }]);
+    expect((await readRemoteLeadWorkersOnce('mac-mini', 'lead', 'self')).ok).toBe(false);
   });
 
   it('只返回本机任务绑定的 active 自动化', async () => {

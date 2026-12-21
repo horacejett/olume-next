@@ -161,7 +161,7 @@ describe.skipIf(!available)('remote agent with a real Claude Code', () => {
         logout: async () => {},
         getAuthEnv: async () => ({ ANTHROPIC_API_KEY: 'fake-test-key' }),
       },
-      runtimeConfig: { endpoint: proxyEndpoint },
+      runtimeConfig: { endpoint: proxyEndpoint, behaviorFlags: { ENABLE_TOOL_SEARCH: 'false' } },
       binaryPath: CLAUDE,
       logger: noopLogger,
     };
@@ -301,16 +301,15 @@ describe.skipIf(!available)('remote agent with a real Claude Code', () => {
   });
 
   it.skipIf(process.platform === 'win32')('asks on this computer for commands that change things, but not for reads and read-only commands', { timeout: 120_000 }, async () => {
-    const projectPath = path.join(root, 'project-default');
     steps = [
-      { name: 'mcp__cindy_exec__Read', input: { file_path: path.join(projectPath, 'hello.txt') } },
+      { name: 'mcp__cindy_exec__Read', input: { file_path: 'hello.txt' } },
       { name: 'mcp__cindy_exec__Bash', input: { command: 'ls', description: 'List files' } },
       { name: 'mcp__cindy_exec__Bash', input: { command: 'touch approved.txt', description: 'Create file' } },
       { name: 'mcp__cindy_exec__Bash', input: { command: 'touch denied.txt', description: 'Create file' } },
     ];
     requests.length = 0;
     const { project, asked } = await run('default', (request) =>
-      !(request.kind === 'permission' && String(request.input.command ?? '').includes('denied')));
+      request.kind === 'permission' && request.toolName === 'Bash' && request.input.command === 'touch approved.txt');
     const permissionAsks = asked.filter((request): request is Extract<InteractionRequest, { kind: 'permission' }> => request.kind === 'permission');
     expect(permissionAsks.map((request) => [request.toolName, request.input.command])).toEqual([
       ['Bash', 'touch approved.txt'],
@@ -361,7 +360,9 @@ describe.skipIf(!available)('remote agent with a real Claude Code', () => {
       if (lastUser.includes('codeword PINEAPPLE') && results.length === afterStart) {
         return { name: 'mcp__cindy_exec__Bash', input: { command: 'echo bg-started; sleep 0.3; echo bg-done', run_in_background: true } };
       }
-      if (lastUser.includes('What was the codeword') && results.length === afterStart + 1) {
+      // BashOutput 每次只返回新字节。快速接回时子进程可能尚未退出，继续读取同一份任务。
+      const reading = results.length > afterStart + 1 && results.at(-1)?.text.includes('<status>running</status>');
+      if (lastUser.includes('What was the codeword') && (results.length === afterStart + 1 || reading)) {
         return { name: 'mcp__cindy_exec__BashOutput', input: { bash_id: backgroundId } };
       }
       return null;
@@ -381,9 +382,10 @@ describe.skipIf(!available)('remote agent with a real Claude Code', () => {
           expect(backgroundId).not.toBe('');
         },
         afterResumedTurn: () => {
-          const output = requests.at(-1)!.results.at(-1)!;
-          expect(output.isError).toBe(false);
-          expect(output.text).toContain('bg-done');
+          const outputs = requests.at(-1)!.results.slice(afterStart + 1);
+          expect(outputs.some(result => result.isError)).toBe(false);
+          expect(outputs.at(-1)?.text).toContain('<exit_code>0</exit_code>');
+          expect(outputs.flatMap(result => result.text.split(/\r?\n/))).toContain('bg-done');
         },
       });
     } finally {

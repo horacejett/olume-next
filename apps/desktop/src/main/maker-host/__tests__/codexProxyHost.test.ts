@@ -2739,6 +2739,13 @@ describe('codex proxy host', () => {
     await host.ensureCodexProxyReady();
 
     expect(host.getCodexProxyEndpoint()).toBe('http://127.0.0.1:43210');
+    const sizeController = mockState.createAnthropicCompatProxy.mock.calls[0][0].requestSizeController;
+    const context = { reqId: 1, method: 'POST', url: '/v1/responses', headers: {} };
+    const route = sizeController.route(context, { model: 'gpt-6-astra' });
+    expect(sizeController.format(context, {})).toBe('responses');
+    expect(route.modelId).toBe('gpt-6-astra');
+    expect(route.providerId).toBeTruthy();
+    expect(typeof sizeController.preprocessor.prepare).toBe('function');
     expect(mockState.createAnthropicCompatProxy).toHaveBeenCalledWith(
       expect.objectContaining({
         // upstream 是函数形态(每请求现取,model-access 下发可运行期换 endpoint);

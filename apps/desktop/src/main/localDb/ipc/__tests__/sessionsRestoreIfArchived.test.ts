@@ -109,6 +109,7 @@ function createDb(): void {
       fast_mode INTEGER NOT NULL DEFAULT 0,
       cleared_at INTEGER,
       pinned_at INTEGER,
+      snoozed_until INTEGER, snoozed_at INTEGER, archived_at INTEGER, inbox_handled_at INTEGER, last_activity_at INTEGER,
       hidden_at INTEGER,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
@@ -259,7 +260,7 @@ describe('local-db:sessions:restore-if-archived', () => {
     expect(readStatus()).toBe('active');
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
       sessionId: 'target',
-      patch: { status: 'active', lastTurnInboxPolicy: null },
+      patch: { status: 'active', lastTurnInboxPolicy: null, archivedAt: null, snoozedAt: null, snoozedUntil: null },
     });
   });
 

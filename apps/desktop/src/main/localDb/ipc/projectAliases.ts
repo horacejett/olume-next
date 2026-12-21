@@ -1,4 +1,9 @@
 import { BrowserWindow, ipcMain } from 'electron';
+import { assertTrustedAppRendererEvent } from '../../security/trustedAppRenderer.js';
+import { isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
+import { PROJECT_ALIASES_GET_CHANNEL, PROJECT_ALIASES_CHANGED_CHANNEL } from '@cindy/maker-shared/project-alias-sync';
+import { tapWindowBroadcast, captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../../device-link/broadcast-tap.js';
+import { readMutedProjects, setProjectNotificationsMuted } from '../../projectNotificationMuteStore.js';
 import { desc } from 'drizzle-orm';
 
 import { normalizeProjectKey, projectKeyComparisonKey } from '../../../shared/projectKeys.js';
@@ -96,6 +101,35 @@ export async function deleteProjectAlias(
 }
 
 export function registerProjectAliasesIpc(): void {
+  ipcMain.handle(PROJECT_ALIASES_GET_CHANNEL, (event) => {
+    if (!isDeviceLinkInvoke()) assertTrustedAppRendererEvent(event);
+    const scope = captureDataOwnerBroadcastScope();
+    if (!scope.ownerStamp || !isDataOwnerBroadcastScopeCurrent(scope)) {
+      throwIpcError('PRECONDITION_FAILED', 'Project account changed');
+    }
+    return { aliases: [], platform: process.platform, mutedProjects: readMutedProjects(), ownerStamp: scope.ownerStamp };
+  });
+  ipcMain.handle('local-db:project-aliases:inbox-mutes', async (event, input: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (isDeviceLinkInvoke()) throwIpcError('PRECONDITION_FAILED', 'Host project settings only');
+    const body = requireObject(input, 'input');
+    const scope = captureDataOwnerBroadcastScope();
+    const assertCurrent = () => {
+      if (!isDataOwnerBroadcastScopeCurrent(scope) || !scope.ownerStamp ||
+          scope.ownerStamp.dataOwnerId !== body.dataOwnerId || scope.ownerStamp.ownerGeneration !== body.generation) {
+        throwIpcError('PRECONDITION_FAILED', 'Project account changed');
+      }
+    };
+    assertCurrent();
+    if (body.projectKey !== undefined) {
+      await setProjectNotificationsMuted(requireProjectKey(body.projectKey), body.muted, assertCurrent);
+      assertCurrent();
+      broadcastProjectAliasesChanged();
+      tapWindowBroadcast(PROJECT_ALIASES_CHANGED_CHANNEL, {}, scope.ownerStamp);
+    }
+    return { aliases: [], platform: process.platform, mutedProjects: readMutedProjects(), ownerStamp: scope.ownerStamp };
+  });
+
   ipcMain.handle('local-db:project-aliases:list', async () => listProjectAliases());
 
   ipcMain.handle('local-db:project-aliases:set', async (_event, input: unknown) => {

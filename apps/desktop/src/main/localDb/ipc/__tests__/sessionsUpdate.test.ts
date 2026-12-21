@@ -1,3 +1,4 @@
+import { TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE } from '../../archiveBusyGuard.js';
 import { BUNDLED_CATALOG, buildUserProvider } from '@cindy/model-providers';
 import { configureSessionModelInterfaceStorage, sessionModelInterface } from '../../../maker-host/session-model-interface.js';
 import { registerMakerSessionCreateHandler } from '../../../maker-ipc/sessionCreateHandler';
@@ -247,6 +248,7 @@ function createDb(): void {
       fast_mode INTEGER NOT NULL DEFAULT 0,
       cleared_at INTEGER,
       pinned_at INTEGER,
+      snoozed_until INTEGER, snoozed_at INTEGER, archived_at INTEGER, inbox_handled_at INTEGER, last_activity_at INTEGER,
       hidden_at INTEGER,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
@@ -384,7 +386,10 @@ beforeEach(() => {
   setSessionRouteLockImplementation(h.routeLock);
   setSessionRuntimeCleanup(h.runtimeCleanup);
   setSessionWorktreeRecycle(h.requestRecycle);
-  registerSessionIpc(undefined, { closeIdleSessionForMove: h.closeIdleSessionForMove });
+  registerSessionIpc(undefined, {
+    closeIdleSessionForMove: h.closeIdleSessionForMove,
+    isBusyForArchive: (id) => id === 'busy',
+  });
 });
 
 afterEach(async () => {
@@ -873,7 +878,7 @@ describe('local-db:sessions:update handler wiring', () => {
     expect(h.sqlite!.prepare('SELECT status FROM sessions WHERE id = ?').get('codex-local')).toEqual({ status: 'active' });
     expect(h.routeLock).toHaveBeenCalledTimes(routeLockHeld ? 0 : 1);
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', expect.objectContaining({
-      sessionId: 'codex-local', patch: { status: 'active', lastTurnInboxPolicy: null },
+      sessionId: 'codex-local', patch: { status: 'active', lastTurnInboxPolicy: null, archivedAt: null, snoozedAt: null, snoozedUntil: null },
     }));
   });
 
@@ -1048,7 +1053,7 @@ describe('local-db:sessions:update handler wiring', () => {
       'local-db:sessions:patched',
       expect.objectContaining({
         sessionId: 'cc-local',
-        patch: { status: 'deleted' },
+        patch: { status: 'deleted', archivedAt: null, snoozedAt: null, snoozedUntil: null },
       }),
     );
     expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledWith(
@@ -1147,7 +1152,7 @@ describe('local-db:sessions:update handler wiring', () => {
     expect(persisted.status).toBe('active');
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
       sessionId: 'codex-local',
-      patch: { status: 'active', lastTurnInboxPolicy: null },
+      patch: { status: 'active', lastTurnInboxPolicy: null, archivedAt: null, snoozedAt: null, snoozedUntil: null },
     });
     expect(h.compactSessionToolResultsBestEffort).not.toHaveBeenCalled();
   });
@@ -1165,7 +1170,7 @@ describe('local-db:sessions:update handler wiring', () => {
     expect(persisted.pinnedAt).toBeNull();
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
       sessionId: 'codex-local',
-      patch: { status: 'archived', pinnedAt: null, summary: null },
+      patch: { status: 'archived', pinnedAt: null, summary: null, archivedAt: expect.any(String), snoozedAt: null, snoozedUntil: null },
     });
     expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'codex-local' }),
@@ -1335,7 +1340,7 @@ describe('local-db:sessions:update handler wiring', () => {
 
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
       sessionId: 'codex-local',
-      patch: { status: 'deleted' },
+      patch: { status: 'deleted', archivedAt: null, snoozedAt: null, snoozedUntil: null },
     });
     // 不再出现携带请求值的回滚广播
     const statusPatches = h.tapWindowBroadcast.mock.calls
@@ -1894,4 +1899,162 @@ describe('terminal intent during session creation', () => {
     expect(failure).toBeUndefined();
   });
 
+});
+
+describe('task snooze persistence', () => {
+  it.each([invokeUpdate, invokePatchMeta])('saves deferral without activity or lifecycle effects', async (invoke) => {
+    const snoozedUntil = new Date(Date.now() + 3600000).toISOString();
+    const updated = await invoke('codex-local', { snoozedUntil });
+    expect(updated).toMatchObject({ snoozedUntil, snoozedAt: expect.any(String), status: 'active', updatedAt: new Date(1).toISOString() });
+    expect(h.sqlite!.prepare('SELECT snoozed_until AS until, snoozed_at AS at FROM sessions WHERE id = ?').get('codex-local'))
+      .toEqual({ until: Date.parse(snoozedUntil), at: expect.any(Number) });
+    expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', expect.objectContaining({
+      sessionId: 'codex-local', patch: expect.objectContaining({ snoozedUntil, snoozedAt: expect.any(String) }),
+    }));
+    expect(h.runtimeCleanup).not.toHaveBeenCalled();
+    await expect(invoke('codex-local', { snoozedUntil: null })).resolves.toMatchObject({ snoozedUntil: null, snoozedAt: null });
+    await expect(invoke('codex-local', { snoozedUntil: '9999-12-31T23:59:59.999Z' })).resolves.toMatchObject({
+      snoozedUntil: '9999-12-31T23:59:59.999Z', snoozedAt: expect.any(String),
+    });
+    await invoke('codex-local', { status: 'archived' });
+    await expect(invoke('codex-local', { status: 'active' })).resolves.toMatchObject({ status: 'active', snoozedUntil: null, snoozedAt: null });
+  });
+
+  it.each([invokeUpdate, invokePatchMeta])('returns a handled task to pending without unarchiving or clearing a newer completion through %o', async invoke => {
+    h.sqlite!.prepare('UPDATE sessions SET inbox_handled_at = 4 WHERE id = ?').run('codex-local');
+    const reopen = (time: number) => invoke('codex-local', { inboxHandled: { reopen: new Date(time).toISOString() } });
+    await expect(reopen(3)).rejects.toThrow('[PRECONDITION_FAILED]');
+    await reopen(4);
+    expect(h.sqlite!.prepare('SELECT status, inbox_handled_at AS handled FROM sessions WHERE id = ?').get('codex-local'))
+      .toEqual({ status: 'active', handled: null });
+  });
+
+  it.each([invokeUpdate, invokePatchMeta])('records inbox Done with the host clock through %o', async (invoke) => {
+    h.sqlite!.prepare('UPDATE sessions SET updated_at = 1, last_activity_at = 2 WHERE id = ?').run('codex-local');
+    const inboxHandled = new Date(2).toISOString();
+    const before = Date.now();
+    await invoke('codex-local', { inboxHandled });
+    const row = h.sqlite!.prepare('SELECT inbox_handled_at AS handled, updated_at AS updated FROM sessions WHERE id = ?')
+      .get('codex-local') as { handled: number; updated: number };
+    expect(row.handled).toBeGreaterThanOrEqual(before);
+    expect(row.updated).toBe(1);
+    expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
+      sessionId: 'codex-local',
+      patch: { inboxHandledAt: new Date(row.handled).toISOString() },
+    });
+    h.tapWindowBroadcast.mockClear();
+    h.sqlite!.prepare('UPDATE sessions SET last_activity_at = 3 WHERE id = ?').run('codex-local');
+    await expect(invoke('codex-local', { inboxHandled })).rejects.toThrow('[PRECONDITION_FAILED]');
+    await expect(invoke('codex-local', { title: 'Do not apply', inboxHandled: false })).rejects.toThrow('[INVALID_PARAMS]');
+    expect(h.sqlite!.prepare('SELECT title, inbox_handled_at AS handled FROM sessions WHERE id = ?').get('codex-local'))
+      .toEqual({ title: expect.not.stringMatching('Do not apply'), handled: row.handled });
+    expect(h.tapWindowBroadcast).not.toHaveBeenCalled();
+  });
+});
+
+describe('收件箱操作的持久化与活动边界', () => {
+  it.each([invokeUpdate, invokePatchMeta])('不能绕开校验伪造时间或接管标记 %o', async invoke => {
+    for (const key of ['snoozedAt', 'archivedAt', 'inboxHandledAt', 'lastActivityAt', 'imInboxBound', 'imAttached']) {
+      await expect(invoke('codex-local', { title: 'forged', [key]: true })).rejects.toThrow('[INVALID_PARAMS]');
+    }
+    expect(h.tapWindowBroadcast).not.toHaveBeenCalled();
+  });
+
+  it.each([invokeUpdate, invokePatchMeta])('新输入会拒绝基于旧快照的处理标记，刷新后允许重试 %o', async invoke => {
+    await invoke('codex-local', { inboxHandled: null });
+    const now = Date.now();
+    await touchUserSendInDb('codex-local', now);
+    await expect(invoke('codex-local', { inboxHandled: null })).rejects.toThrow('[PRECONDITION_FAILED]');
+    await expect(invoke('codex-local', { inboxHandled: new Date(now).toISOString() }))
+      .resolves.toMatchObject({ inboxHandledAt: expect.any(String), lastActivityAt: new Date(now).toISOString() });
+  });
+
+  it.each([invokeUpdate, invokePatchMeta])('写入前变为运行中时拒绝归档并保留稍后处理 %o', async invoke => {
+    const snoozedUntil = new Date(Date.now() + 3600000).toISOString();
+    await invoke('codex-local', { snoozedUntil });
+    const isBusyForArchive = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    registerSessionIpc(undefined, { isBusyForArchive });
+    await expect(invoke('codex-local', { status: 'archived' })).rejects.toThrow('[PRECONDITION_FAILED]');
+    expect(h.requestRecycle).not.toHaveBeenCalled();
+    expect(h.sqlite!.prepare('SELECT status, snoozed_until AS until, archived_at AS archived FROM sessions WHERE id = ?').get('codex-local'))
+      .toEqual({ status: 'active', until: Date.parse(snoozedUntil), archived: null });
+    isBusyForArchive.mockReturnValue(false);
+    await expect(invoke('codex-local', { status: 'archived' })).resolves.toMatchObject({
+      status: 'archived', snoozedUntil: null, snoozedAt: null, archivedAt: expect.any(String),
+    });
+  });
+
+  it.each([
+    ['slack', 'active', 'bot', 'user', null, null, true],
+    ['feishu', 'active', null, null, 'app', 'open', true],
+    ['feishu', 'active', null, null, 'app', null, false],
+    ['desktop', 'active', 'bot', 'user', null, null, false],
+    ['slack', 'archived', 'bot', 'user', null, null, false],
+  ] as const)('仅对 %s 的活动业务绑定投影布尔标记，接管状态独立', async (source, status, bot, user, app, open, bound) => {
+    h.sqlite!.prepare(`UPDATE sessions SET source = ?, status = ?, im_bot_context_id = ?, im_user_id = ?,
+      feishu_bot_app_id = ?, feishu_open_id = ? WHERE id = 'codex-local'`).run(source, status, bot, user, app, open);
+    const task = await h.handlers.get('local-db:sessions:get')!({}, 'codex-local');
+    expect(task).toMatchObject({ imAttached: false });
+    if (bound) expect(task).toHaveProperty('imInboxBound', true);
+    else expect(task).not.toHaveProperty('imInboxBound');
+    for (const key of ['imBotContextId', 'imUserId', 'feishuBotAppId', 'feishuOpenId']) {
+      expect(task).not.toHaveProperty(key);
+    }
+  });
+
+  it('重读任务从宿主获取接管状态和稍后处理时间，不返回任何接管身份', async () => {
+    const snoozedUntil = new Date(Date.now() + 3600000).toISOString();
+    await invokeUpdate('codex-local', { snoozedUntil });
+    h.sqlite!.exec("CREATE TABLE im_bindings (target_session_id TEXT); INSERT INTO im_bindings VALUES ('codex-local')");
+    const fresh = await h.handlers.get('local-db:sessions:get')!({}, 'codex-local');
+    expect(fresh).toMatchObject({ imAttached: true, snoozedUntil, snoozedAt: expect.any(String) });
+    expect(fresh).not.toHaveProperty('identity');
+  });
+});
+
+describe('busy archive guard', () => {
+  const insertActive = (id: string, extra = '') => {
+    h.sqlite!.exec(
+      `INSERT INTO sessions (id, title, status, agent_kind, model, working_dir, workspace_kind, created_at, updated_at)
+       VALUES ('${id}', '${id}', 'active', 'codex', 'm', '/repo/busy', 'project', 1, 1);${extra}`,
+    );
+  };
+
+  it.each([
+    ['patch-meta', { status: 'archived' }],
+    ['patch-meta', { status: 'archived', title: 'renamed while running' }],
+    ['update', { status: 'archived' }],
+    ['update', { status: 'archived', title: 'renamed while running', workingDir: '/repo/moved' }],
+  ] as const)('rejects %s archive for a busy task (%j) before any side effect', async (surface, patch) => {
+    insertActive('busy');
+    const call = surface === 'update' ? invokeUpdate('busy', patch) : invokePatchMeta('busy', patch);
+    await expect(call).rejects.toThrow(`[PRECONDITION_FAILED] ${TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE}`);
+    expect(h.sqlite!.prepare('SELECT status, title, working_dir FROM sessions WHERE id = ?').get('busy')).toEqual({
+      status: 'active',
+      title: 'busy',
+      working_dir: '/repo/busy',
+    });
+    expect(h.requestRecycle).not.toHaveBeenCalled();
+    expect(h.runtimeCleanup).not.toHaveBeenCalled();
+    expect(h.closeIdleSessionForMove).not.toHaveBeenCalled();
+    expect(h.tapWindowBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when registerSessionIpc is missing an archive busy predicate', async () => {
+    registerSessionIpc();
+    await expect(invokePatchMeta('codex-local', { status: 'archived' })).rejects.toThrow(
+      `[PRECONDITION_FAILED] ${TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE}`,
+    );
+    await expect(invokeUpdate('codex-local', { status: 'archived' })).rejects.toThrow(
+      `[PRECONDITION_FAILED] ${TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE}`,
+    );
+    expect(h.sqlite!.prepare('SELECT status FROM sessions WHERE id = ?').get('codex-local')).toEqual({
+      status: 'active',
+    });
+    expect(h.requestRecycle).not.toHaveBeenCalled();
+  });
+  it.each(['not-a-date', '2000-01-01T00:00:00.000Z', 123])('rejects invalid deferral %s without writing', async snoozedUntil => {
+    await expect(invokePatchMeta('codex-local', { snoozedUntil })).rejects.toThrow();
+    expect(h.sqlite!.prepare('SELECT snoozed_until AS until FROM sessions WHERE id = ?').get('codex-local')).toEqual({ until: null });
+  });
 });

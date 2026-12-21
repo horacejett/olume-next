@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { act, renderHook } from '@testing-library/react';
 import type { AgentIslandSessionActivity } from '../../../shared/agentIsland';
 
 type ActivityListener = (list: AgentIslandSessionActivity[]) => void;
@@ -52,5 +53,22 @@ describe('isSessionCompletionHeldByAgentIsland', () => {
     pushActivity?.([activity('paused', 'running')]);
 
     expect(store.isSessionCompletionHeldByAgentIsland('paused', true)).toBe(false);
+  });
+
+  it('keeps a stable policy snapshot across detail changes and drops it on restart', async () => {
+    const store = await import('../agentIslandActivity');
+    const { result, unmount } = renderHook(store.useLocalTurnInboxPolicies);
+    const done = activity('task', 'completed');
+    act(() => pushActivity?.([{ ...done, turnInboxPolicy: 'silent' }]));
+    const previous = result.current;
+    expect(previous.get('task')).toBe('silent');
+    const updated = { ...done, compactDetail: '完成' };
+    act(() => pushActivity?.([{ ...updated, turnInboxPolicy: 'silent' }]));
+    expect(result.current).toBe(previous);
+    act(() => pushActivity?.([{ ...updated, turnInboxPolicy: 'notify' }]));
+    expect(result.current.get('task')).toBe('notify');
+    act(() => pushActivity?.([activity('task', 'running')]));
+    expect(result.current.has('task')).toBe(false);
+    unmount();
   });
 });

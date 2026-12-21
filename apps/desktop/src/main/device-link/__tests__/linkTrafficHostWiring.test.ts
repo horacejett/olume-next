@@ -551,8 +551,7 @@ it('keeps a late standalone final with the old owner and releases an unresponsiv
 });
 
 it('bounds repeated post-async quits while a Host final is held and drains the same receipt once', async () => {
-  const source = await fs.readFile(new URL('../index.ts', import.meta.url), 'utf8');
-  expect(source).toContain("onQuit('device-link-traffic', () => flushLinkTraffic(), 'post-async')");
+  // 正式入口由交付清单核对。这里实际执行退出流程，验证超时后能继续结算。
   const { onQuit, runQuitDisposers } = await import('../../lifecycle');
   onQuit('device-link-traffic', () => flushLinkTraffic(), 'post-async');
   harness.desktopDir = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-traffic-quit-'));

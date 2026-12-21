@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@cindy/device-link": "workspace:*",
+    "@cindy/maker-core": "workspace:*",
     "better-sqlite3": "^12.9.0"
   },
   "devDependencies": {

@@ -14,6 +14,26 @@ import { runAsBackgroundDbRpc } from '../rpcAdmission.js';
 import { WorkerThreadTransport } from '../WorkerThreadTransport.js';
 
 describe('WorkerThreadTransport', () => {
+  it('rejects a revoked queued write before posting it to the worker', async () => {
+    const transport = new WorkerThreadTransport({ useInlineWorker: true, maxInFlightRpcs: 1 });
+    try {
+      await transport.send('exec', { sql: 'CREATE TABLE labels (name TEXT NOT NULL)' });
+      const active = transport.send('query', { sql: 'SELECT 1' });
+      let enabled = true;
+      const revoked = new Error('Plugin disabled');
+      const result = transport.send('exec', { sql: "INSERT INTO labels VALUES ('Queued')" }, undefined, () => {
+        if (!enabled) throw revoked;
+      }).then(() => null, error => error);
+      enabled = false;
+      await active;
+      const error = await result;
+      const rows = await transport.send('query', { sql: 'SELECT name FROM labels' });
+      expect({ error, rows }).toEqual({ error: revoked, rows: [] });
+    } finally {
+      await transport.close();
+    }
+  });
+
   it.each(['file', 'inline'])('blocks queued and posted work on external corruption in the %s worker', async worker => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-db-corruption-'));
     const transport = new WorkerThreadTransport({
@@ -239,6 +259,7 @@ describe('WorkerThreadTransport', () => {
           fast_mode INTEGER NOT NULL,
           cleared_at INTEGER,
           pinned_at INTEGER,
+          snoozed_until INTEGER, snoozed_at INTEGER, archived_at INTEGER, inbox_handled_at INTEGER, last_activity_at INTEGER,
           user_send_at INTEGER,
           agent_kind TEXT NOT NULL,
           workspace_kind TEXT NOT NULL,

@@ -10,7 +10,7 @@
  *   - running / needs-interaction → 写入(活跃态)
  *   - completed / error 且 attention=true → 写入(未读终态;被控端真实展示后 relay
  *     会重发 attention=false 的收尾包)
- *   - 其余(已读收尾包)→ 删除条目,行回落时间显示
+ *   - 已读完成只保留明确指定的收件箱策略，行回落时间显示，其余收尾包删除条目
  *
  * 不喂 dock 角标——未读归被控端。灵动岛与桌面通知由 agentIslandRemoteSessions 按侧栏
  * 「任务范围」裁剪后另行同步给 main。
@@ -37,6 +37,7 @@ export interface RemoteSessionActivity {
   workingPhase?: string;
   interactionKind?: string;
   attention: boolean;
+  turnInboxPolicy?: 'silent' | 'notify';
   completionNotification?: 'pending' | 'teammate' | 'silent';
 }
 
@@ -70,6 +71,7 @@ function isPhase(value: unknown): value is RemoteSessionActivityPhase {
 function sameActivity(a: RemoteSessionActivity, b: RemoteSessionActivity): boolean {
   return (
     a.completionToken === b.completionToken &&
+    a.turnInboxPolicy === b.turnInboxPolicy &&
     a.phase === b.phase &&
     a.compactDetail === b.compactDetail &&
     a.workingPhase === b.workingPhase &&
@@ -92,7 +94,16 @@ export function getRemoteSessionActivity(
   sessionId: string,
   deviceId: string | null | undefined,
 ): RemoteSessionActivity | undefined {
-  return deviceId ? activityByDevice.get(deviceId)?.get(sessionId) : undefined;
+  const activity = deviceId ? activityByDevice.get(deviceId)?.get(sessionId) : undefined;
+  if (!activity) return undefined;
+  if ((activity.phase === 'completed' || activity.phase === 'error') && !activity.attention) {
+    return undefined;
+  }
+  return activity;
+}
+
+export function getRemoteTurnInboxPolicy(sessionId: string, deviceId: string): RemoteSessionActivity['turnInboxPolicy'] {
+  return activityByDevice.get(deviceId)?.get(sessionId)?.turnInboxPolicy;
 }
 
 /** Hook —— 按 sessionId 精准订阅(本地会话恒为 undefined,零开销)。 */
@@ -176,7 +187,9 @@ export function applyRemoteSessionActivity(deviceId: string, payload: unknown): 
   const sessionId = typeof p.sessionId === 'string' ? p.sessionId : '';
   if (!deviceId || !sessionId || !isPhase(p.phase)) return;
   const attention = p.attention === true;
-  const keep = p.phase === 'running' || p.phase === 'needs-interaction' || attention;
+  const turnInboxPolicy = p.phase === 'completed' && (p.turnInboxPolicy === 'silent' || p.turnInboxPolicy === 'notify')
+    ? p.turnInboxPolicy : undefined;
+  const keep = p.phase === 'running' || p.phase === 'needs-interaction' || attention || turnInboxPolicy !== undefined;
   if (!keep) {
     removeRemoteSessionActivityEntry(sessionId, deviceId);
     return;
@@ -190,6 +203,7 @@ export function applyRemoteSessionActivity(deviceId: string, payload: unknown): 
     workingPhase: typeof p.workingPhase === 'string' ? p.workingPhase : undefined,
     interactionKind: typeof p.interactionKind === 'string' ? p.interactionKind : undefined,
     attention,
+    turnInboxPolicy,
     completionNotification: p.completionNotification === 'pending' || p.completionNotification === 'teammate' || p.completionNotification === 'silent' ? p.completionNotification : undefined,
   };
   let activityMap = activityByDevice.get(deviceId);
@@ -208,7 +222,7 @@ export function dropStaleRemoteTerminalActivity(
   sessionId: string,
   deviceId: string | null | undefined,
 ): void {
-  const activity = getRemoteSessionActivity(sessionId, deviceId);
+  const activity = deviceId ? activityByDevice.get(deviceId)?.get(sessionId) : undefined;
   if (!activity) return;
   if (activity.phase !== 'completed' && activity.phase !== 'error') return;
   removeRemoteSessionActivityEntry(sessionId, deviceId);

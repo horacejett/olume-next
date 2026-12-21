@@ -19,6 +19,7 @@ import {
   AGENT_ISLAND_SET_REMOTE_SESSIONS_CHANNEL,
   AGENT_ISLAND_SET_SOUND_SETTINGS_CHANNEL,
   AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL,
+  AGENT_ISLAND_SESSION_SNAPSHOTS_CHANNEL,
   DEFAULT_AGENT_ISLAND_SOUND_SETTINGS,
   computeAgentIslandContentHeight,
   type AgentIslandDisplayState,
@@ -821,6 +822,52 @@ describe('AgentIslandService native publishing', () => {
     // 首个动态 import('../service.js') 在高并行 worker 下可能超过 vitest 默认 5s，
     // 显式放宽本用例的超时(用例本身是纯同步断言，不是真长跑)。
   }, 20_000);
+
+  it('publishes foreground inbox policy to the sidebar even with the native island disabled', async () => {
+    const { AgentIslandService } = await import('../service.js');
+    const { setSilencedRunProbe } = await import('../../scheduler-host/silent-output.js');
+    const send = vi.fn();
+    const window = {
+      isDestroyed: () => false,
+      isFocused: () => false,
+      isMinimizable: () => true,
+      webContents: { isDestroyed: () => false, send },
+    } as unknown as BrowserWindow;
+    markAppContentWindow(window);
+    mocks.browserWindowGetAllWindows.mockReturnValue([window]);
+    const service = new AgentIslandService({
+      getMainWindow: () => null,
+      nativeHost: { failed: false, headless: true, publish: () => true, suspend: () => undefined },
+    });
+    const meta = { sessionId: 'inbox-policy', agentKind: 'codex' };
+    const turnOrigin = { kind: 'scheduler' as const, scheduleId: 'check', scheduleName: 'Check', runId: 'run' };
+    setSilencedRunProbe((runId) => runId === 'run');
+    try {
+      service.setEnabled(false);
+      service.handleUserPrompt(meta, 'run');
+      service.handleAgentEvent(meta, { ...doneEvent(), turnOrigin });
+      expect(send).toHaveBeenCalledWith(AGENT_ISLAND_SESSION_SNAPSHOTS_CHANNEL, [
+        expect.objectContaining({
+          sessionId: meta.sessionId, phase: 'completed', attention: false, turnInboxPolicy: 'silent',
+        }),
+      ]);
+      service.handleUserPrompt(meta, 'again');
+      expect(service.getSessionActivitySnapshot(meta.sessionId)?.turnInboxPolicy).toBeUndefined();
+      service.handleAgentEvent(meta, { ...doneEvent(), turnOrigin, agentMeta: { turnInboxPolicy: 'notify' } });
+      expect(service.getSessionActivitySnapshot(meta.sessionId)).toMatchObject({
+        phase: 'completed', attention: true, turnInboxPolicy: 'notify',
+      });
+      service.handleSessionAttentionCleared(meta.sessionId, 'explicit');
+      expect(service.getSessionActivitySnapshot(meta.sessionId)).toMatchObject({
+        phase: 'completed', attention: false, turnInboxPolicy: 'notify',
+      });
+      service.handleSessionClosed(meta.sessionId);
+      expect(service.getSessionActivitySnapshot(meta.sessionId)).toBeNull();
+    } finally {
+      setSilencedRunProbe(null);
+      service.resetRuntimeState();
+    }
+  });
 
   it('exposes the canonical snapshot and emits per-session transition edges', async () => {
     const { AgentIslandService } = await import('../service.js');
@@ -2548,7 +2595,7 @@ describe('AgentIslandService native publishing', () => {
       expect(mocks.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
         type: 'warning',
         title: 'macOS folder access denied',
-        message: 'Cindy cannot access your Desktop folder',
+        message: `${BRAND_NAME} cannot access your Desktop folder`,
         buttons: ['Open System Settings', 'Cancel'],
       }));
       expect(mocks.openExternal).not.toHaveBeenCalled();
@@ -2586,7 +2633,7 @@ describe('AgentIslandService native publishing', () => {
       ));
       expect(mocks.showMessageBox).toHaveBeenCalledWith(
         mainWindow,
-        expect.objectContaining({ message: 'Cindy cannot access your Documents folder' }),
+        expect.objectContaining({ message: `${BRAND_NAME} cannot access your Documents folder` }),
       );
     } finally {
       platformSpy.mockRestore();

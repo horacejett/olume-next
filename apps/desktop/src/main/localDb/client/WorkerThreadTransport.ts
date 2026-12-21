@@ -1151,7 +1151,7 @@ function sessionsSetStatus(readyDb, args) {
     'SELECT id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, status, source FROM sessions WHERE id = ? LIMIT 1',
   );
   const updateSession = readyDb.prepare(
-    'UPDATE sessions SET status = ?, last_turn_inbox_policy = CASE WHEN ? THEN NULL ELSE last_turn_inbox_policy END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source',
+    "UPDATE sessions SET status = ?, snoozed_until = NULL, snoozed_at = NULL, archived_at = CASE WHEN ? = 'archived' THEN CASE WHEN status = 'archived' THEN archived_at ELSE ? END ELSE NULL END, last_turn_inbox_policy = CASE WHEN ? THEN NULL ELSE last_turn_inbox_policy END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source, archived_at AS archivedAt",
   );
   return readyDb.transaction(() => {
     const applied = [];
@@ -1169,7 +1169,7 @@ function sessionsSetStatus(readyDb, args) {
           code: 'PRECONDITION_FAILED',
         });
       }
-      const updated = updateSession.get(status, status === 'active' ? 1 : 0, now, sessionId);
+      const updated = updateSession.get(status, status, now, status === 'active' ? 1 : 0, now, sessionId);
       if (closeSharedTasks && status === 'archived') {
         readyDb.prepare(CLOSE_SHARED_TASKS_FOR_SESSION_SQL).run(now, sessionId);
       }
@@ -1181,6 +1181,7 @@ function sessionsSetStatus(readyDb, args) {
         workspaceKind: updated.workspaceKind,
         remoteHostId: updated.remoteHostId,
         source: updated.source,
+        archivedAt: updated.archivedAt,
         status,
       });
     }
@@ -1204,14 +1205,14 @@ function sessionsSetTerminalStatus(readyDb, args) {
     const now = Date.now();
     readyDb.prepare(CLOSE_SHARED_TASKS_FOR_SESSION_SQL).run(now, sessionId);
     const updated = readyDb.prepare(
-      'UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source',
-    ).get(status, now, sessionId);
+      "UPDATE sessions SET status = ?, snoozed_until = NULL, snoozed_at = NULL, archived_at = CASE WHEN ? = 'archived' THEN CASE WHEN status = 'archived' THEN archived_at ELSE ? END ELSE NULL END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source, archived_at AS archivedAt",
+    ).get(status, status, now, now, sessionId);
     if (!updated) throw Object.assign(new Error('Session not found: ' + sessionId), { code: 'NOT_FOUND' });
     const deletedSideChats = status === 'deleted' && existing.source !== 'side-chat'
-      ? readyDb.prepare("UPDATE sessions SET status = 'deleted', updated_at = ? " +
+      ? readyDb.prepare("UPDATE sessions SET status = 'deleted', archived_at = NULL, snoozed_at = NULL, snoozed_until = NULL, updated_at = ? " +
           "WHERE parent_session_id = ? AND source = 'side-chat' AND status <> 'deleted' " +
           'RETURNING id AS sessionId, title, working_dir AS workingDir, workspace_kind AS workspaceKind, ' +
-          'remote_host_id AS remoteHostId, source').all(now, sessionId)
+          'remote_host_id AS remoteHostId, source, archived_at AS archivedAt').all(now, sessionId)
       : [];
     for (const child of deletedSideChats) {
       readyDb.prepare(CLOSE_SHARED_TASKS_FOR_SESSION_SQL).run(now, child.sessionId);
@@ -2703,6 +2704,7 @@ interface QueuedRpc {
   enqueuedAt: number;
   req: RpcRequest;
   transferList: unknown[];
+  preSend?: () => void;
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   /** RPC 总预算从进入 transport 开始计,而不是等 dispatch 后才开始。 */
@@ -2815,7 +2817,7 @@ export class WorkerThreadTransport implements DbTransport {
     this.worker = this.spawnWorker();
   }
 
-  send<R = unknown>(op: string, args?: unknown, transferList?: unknown[]): Promise<R> {
+  send<R = unknown>(op: string, args?: unknown, transferList?: unknown[], preSend?: () => void): Promise<R> {
     if (this.corruptionError && op !== 'closeDb') {
       return Promise.reject(createCorruptDbUnavailableError(this.corruptionError));
     }
@@ -2832,6 +2834,7 @@ export class WorkerThreadTransport implements DbTransport {
         enqueuedAt: performance.timeOrigin + performance.now(),
         req,
         transferList: transferList ?? [],
+        preSend,
         resolve: resolve as (value: unknown) => void,
         reject,
         budgetStartedAtMs: Date.now(),
@@ -3000,6 +3003,13 @@ export class WorkerThreadTransport implements DbTransport {
       clearTimeout(item.queueTimeout);
       if (this.rejectIfQueueExpired(item)) return;
     }
+    try {
+      item.preSend?.();
+    } catch (error) {
+      item.reject(toError(error));
+      return;
+    }
+    if (item.queueTimeout && item.preSend && this.rejectIfQueueExpired(item)) return;
     const onTimeout = (): void => {
       const pending = this.pending.get(id);
       if (!pending) return;

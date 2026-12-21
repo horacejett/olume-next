@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { isOfflineArchiveIntent } from '@cindy/maker-shared/offline-inbox-intent';
+import { useOfflineInboxIntent } from '@/features/device-link/offlineInboxIntentsStore';
+import { canQueueOfflineSessionArchive } from '../lib/offlineSessionArchive';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -36,6 +39,11 @@ import {
 } from './TaskMoveSubmenu';
 import { TaskMigrationDialog } from './TaskMigrationDialog';
 import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from './menuStyles';
+
+// 只有具备按设备排队和撤销能力的侧栏提供此入口，其他菜单保留原有只读限制。
+export const SidebarOfflineArchive = createContext<(
+  (id: string, action: 'archive' | 'unarchive', session: Session) => void
+) | null>(null);
 
 interface Props {
   session: Session;
@@ -201,6 +209,12 @@ function ActiveSessionTaskMenu({
   const archived = session.status === 'archived';
   const empty = isEmptyDraftSession(session);
   const ownerActionsBlocked = writeBlocked || guest;
+  const offlineArchive = useContext(SidebarOfflineArchive);
+  const pendingIntent = useOfflineInboxIntent(session.deviceLinkDeviceId, session.id);
+  const queued = isOfflineArchiveIntent(pendingIntent);
+  const routeOffline = !guest && offlineArchive && (archived ? queued : canQueueOfflineSessionArchive(session))
+    ? () => offlineArchive(session.id, archived ? 'unarchive' : 'archive', session)
+    : null;
   const item = (key: string, action: () => void, disabled = false) => (
     <DropdownMenuItem className={MENU_ITEM_CLASS} disabled={disabled} onSelect={action}>
       {t(`ccAgent.sidebar.sessionMenu.${key}`)}
@@ -301,8 +315,8 @@ function ActiveSessionTaskMenu({
             )}
             {separator}
             {archived
-              ? item('unarchive', onUnarchive, ownerActionsBlocked)
-              : !empty && item('archived', onArchive, ownerActionsBlocked)}
+              ? item('unarchive', routeOffline ?? onUnarchive, ownerActionsBlocked && !routeOffline)
+              : !empty && item('archived', routeOffline ?? onArchive, ownerActionsBlocked && !routeOffline)}
             {item('delete', onDelete, ownerActionsBlocked)}
           </>
         )}

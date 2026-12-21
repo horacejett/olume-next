@@ -70,8 +70,11 @@ export function createDbClientForHandle(deps: DbHandleClientDeps): DbClient {
     queryOne: async <T = unknown>(sql: string, params: unknown[] = []) =>
       run(() => guard(deps.db).prepare(sql).get(...params) as T | undefined),
     exec: async (sql, params = []) => run(() => guard(deps.db).prepare(sql).run(...params)),
-    tx: async (name: string, args: unknown) =>
-      run(() => runInprocTx(guard(deps.db), { name, args })) as never,
+    tx: (async (name: string, args: unknown, _transferList?: unknown[], preSend?: () => void) =>
+      run(() => {
+        preSend?.();
+        return runInprocTx(guard(deps.db), { name, args });
+      })) as DbClient['tx'],
     get drizzle() {
       guardedDrizzle ??= drizzle(guard(deps.db), { schema });
       return guardedDrizzle;

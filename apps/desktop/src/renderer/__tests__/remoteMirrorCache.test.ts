@@ -36,6 +36,8 @@ import { makerChatStore, getRemoteHistoryView } from '@/lib/makerChatStore';
 import { projectHistoryView, type HistoryViewSnapshot } from '@cindy/maker-shared/message-window';
 import { decodeRemoteHistory, encodeRemoteHistory, fitsRemoteHistoryCache } from '../../shared/remoteHistoryCache';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
+import { remoteProjectAliases } from '@/features/device-link/remoteProjectAliases';
+import { isSessionProjectNotificationsMuted } from '@cindy/maker-shared/project-alias-sync';
 import { listMessagesFor } from '@/lib/makerTransport';
 import { collectSessionListSnapshot } from '@/features/device-link/refreshRemoteSessions';
 import {
@@ -265,6 +267,7 @@ beforeEach(() => {
 afterEach(() => {
   makerChatStore.__teardownGlobalListeners();
   remoteProjectsStore.clear();
+  remoteProjectAliases.clear();
   // 清掉 per-session owner root / 作废计数残留,保持测试隔离。
   clearMirrorCacheAccountState();
   dataOwnerGenTesting.reset();
@@ -1699,6 +1702,46 @@ describe('分片变更通知(冷缓存回写的触发源)', () => {
 });
 
 describe('列表快照的采集口径', () => {
+  it('离线重启恢复同一设备的项目静音，不跨账号、同名设备或同路径 SSH 会话', async () => {
+    vi.useFakeTimers();
+    try {
+      setDataOwnerGeneration('owner-a', 1);
+      await readCachedSessionList();
+      const session = { id: 's', status: 'active', workingDir: '/repo' };
+      remoteProjectsStore.setDeviceSessions('a', 'Mac', [session] as never);
+      remoteProjectsStore.setDeviceSessions('b', 'Mac', [session] as never);
+      remoteProjectAliases.hydrate('a', {
+        aliases: [{ projectKey: 'local:/repo', alias: 'private' }],
+        platform: 'darwin',
+        mutedProjects: ['local:/repo', 'local:/other', 'remote:ssh:/repo'],
+      });
+      remoteProjectsStore.markDeviceDisconnected('a');
+      scheduleSessionListPersist(collectSessionListSnapshot);
+      await vi.advanceTimersByTimeAsync(2000);
+      const devices = putSessionList.mock.calls[0][0];
+      const expected = { aliases: [], platform: 'darwin', mutedProjects: ['local:/repo'] };
+      expect(devices.find(d => d.deviceId === 'a')?.projectAliases).toEqual(expected);
+      expect(devices.find(d => d.deviceId === 'b')).not.toHaveProperty('projectAliases');
+      remoteProjectAliases.clear();
+      getSessionList.mockResolvedValueOnce({
+        devices: [...devices] as never[], ownerToken: cachedOwnerToken, accountCounter: cachedAccountCounter,
+      });
+      const cold = (await readCachedSessionList()).find(d => d.deviceId === 'a')!;
+      expect(cold.projectAliases).toEqual(expected);
+      remoteProjectAliases.hydrate(cold.deviceId, cold.projectAliases!);
+      const snapshots = remoteProjectAliases.getSnapshot();
+      const row = { ...session, deviceLinkDeviceId: 'a' };
+      expect(isSessionProjectNotificationsMuted(row, snapshots)).toBe(true);
+      expect(isSessionProjectNotificationsMuted({ ...row, deviceLinkDeviceId: 'b' }, snapshots)).toBe(false);
+      expect(isSessionProjectNotificationsMuted({ ...row, cachedProjectMuteExcluded: true }, snapshots)).toBe(false);
+      setDataOwnerGeneration('owner-b', 2);
+      expect(remoteProjectAliases.getSnapshot().size).toBe(0);
+    } finally {
+      cancelSessionListPersist();
+      vi.useRealTimers();
+    }
+  });
+
   // review(codex P1):collectSessionListSnapshot 原本用 getDeviceIds()(只返回 connected),
   // 于是「A 离线、B 刚 refresh」时整份回写会把 A 抹掉,下次冷启动恢复不出那台离线设备 ——
   // 而离线可见正是这份缓存存在的理由。

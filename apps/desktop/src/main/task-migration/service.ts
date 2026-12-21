@@ -43,6 +43,8 @@ import {
 } from '../device-link/remoteAttachment';
 import { createLogger } from '../logger';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer';
+import { isIpcError } from '../../shared/ipc-errors';
+import { routeTaskCopy } from '../commands/remoteTaskCommandsCore';
 import { throwIpcError } from '../utils/ipcValidate';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile';
 import { captureMediaRefCompensationScope } from '../cindy-media/refCompensationJournal';
@@ -60,6 +62,7 @@ import { getMakerIfReady } from '../maker-host';
 import { getDesktopProviderService } from '../maker-host/createDesktopProviderService';
 import { pickEnabledFallbackModel } from '../maker-host/model-route-guard';
 import { advanceHandoff, canCancelHandoff, type MigrationHandoff } from './handoff';
+import { createTaskReceiver, type IncomingRequest } from './receiverCore';
 import { migrationScope, type MigrationRecord, type IncomingMigration } from './journal';
 import {
   snapshotWorkspace,
@@ -148,27 +151,10 @@ function captureScope() {
   return { ...scope, db, assertCurrent };
 }
 type Scope = ReturnType<typeof captureScope>;
-async function projects(scope: Scope): Promise<string[]> {
-  const rows = await scope.db.query<{ path: string }>(
-    'SELECT path FROM recent_workdirs ORDER BY last_used_at DESC LIMIT 100',
-    [],
-  );
-  scope.assertCurrent();
-  const available: string[] = [];
-  // Recent paths are history, not proof that a mount or directory still exists.
-  // Reuse this check for capabilities, preflight and receive-time validation.
-  for (const row of rows) {
-    if (
-      await fs.stat(row.path).then(
-        (stat) => stat.isDirectory(),
-        () => false,
-      )
-    )
-      available.push(row.path);
-  }
-  scope.assertCurrent();
-  return available;
-}
+const {
+  projects, checkTargetResources, incomingRecord, withIncomingLock, committedImport, saveCancellation,
+} = createTaskReceiver({ fs, getPath: name => app.getPath(name), getSelfDeviceId: selfId });
+
 async function invoke(
   device: string,
   request: TaskMigrationRequest,
@@ -737,39 +723,6 @@ async function preflight(
   );
   return resources;
 }
-async function checkTargetResources(
-  scope: Scope,
-  targetProject: string | null,
-  /** Where the files land; null before the target knows (the receive step checks it again). */
-  destination: string | null,
-  resources: MigrationResources,
-) {
-  if (targetProject && !(await projects(scope)).includes(targetProject))
-    throw new Error('MIGRATION_TARGET_UNKNOWN');
-  assertMemoryCapacity(resources.contextBytes + resources.manifestBytes);
-  await fs.mkdir(scope.root, { recursive: true });
-  await assertDiskCapacity([
-    { path: scope.root, bytes: resources.transferBytes * 2 + resources.contextBytes * 2 },
-    ...(destination
-      ? [
-          {
-            path: destination,
-            bytes:
-              resources.unpackedBytes + resources.repositoryBytes * 3 + resources.entries * 4096,
-          },
-        ]
-      : []),
-    {
-      path: app.getPath('temp'),
-      bytes: Math.min(resources.transferBytes, FILE_PEER_MAX_BYTES) * 2,
-    },
-    // Restored native transcripts land under the user's agent homes (codex-home, ~/.claude, Pi).
-    ...(resources.transcriptBytes
-      ? [{ path: app.getPath('home'), bytes: resources.transcriptBytes }]
-      : []),
-  ]);
-  scope.assertCurrent();
-}
 async function transfer(scope: Scope, record: MigrationHandoff) {
   const live = running.get(`${scope.root}:${record.sessionId}`)!;
   // A retried transfer may follow a lost receive reply; until the target proves it has
@@ -781,6 +734,7 @@ async function transfer(scope: Scope, record: MigrationHandoff) {
     scope,
   );
   if (existing.stage === 'active') return;
+  if (existing.stage === 'cancelled') throw new Error('MIGRATION_CANCELLED');
   if (!existing.stage) live.committing = false;
   const directory = path.join(scope.root, 'outgoing', record.id);
   const workspace = JSON.parse(
@@ -982,50 +936,42 @@ async function receivePart(scope: Scope, file: MigrationFileRef, destination: st
   await materializeRemoteAttachment(ref, destination, { size: file.size, sha256: file.sha256 });
   scope.assertCurrent();
 }
+function desktopRecord(scope: Scope, request: IncomingRequest, peer: string) {
+  const record = incomingRecord(scope, request, peer);
+  // Host 带事务证明的复制只能由原接收器核对，不能按普通桌面回执接管。
+  if (record?.copyProof || record?.move || (record?.receiverDeviceId && record.receiverDeviceId !== selfId()))
+    throw new Error('MIGRATION_ID_CONFLICT');
+  return record;
+}
+
+async function cancelReceive(scope: Scope, request: IncomingRequest, peer: string) {
+  return withIncomingLock(scope, request.id, async () => {
+    const record = desktopRecord(scope, request, peer);
+    if (record?.stage === 'active' || record?.stage === 'cancelled') return view(scope, record);
+    const committed = await committedImport(scope, request.id, record);
+    if (committed) return activate(scope, committed);
+    return view(scope, await saveCancellation(scope, request, peer, record));
+  });
+}
+
 async function receive(
   scope: Scope,
   request: Extract<TaskMigrationRequest, { action: 'receive' }>,
   peer: string,
 ) {
-  await fs.mkdir(scope.root, { recursive: true, mode: 0o700 });
-  scope.assertCurrent();
-  return withCrossProcessLock(
-    path.join(scope.root, `${request.id}.lock`),
-    { label: 'task-migration', waitMs: 0 },
-    async (lock) => {
-      if (!lock.held) throw new Error('MIGRATION_TARGET_BUSY');
-      let record = scope.readIncoming(request.id);
-      if (
-        record &&
-        (record.kind !== 'incoming' ||
-          record.sourceDeviceId !== peer ||
-          record.sourceSessionId !== request.sourceSessionId)
-      )
-        throw new Error('MIGRATION_ID_CONFLICT');
+  return withIncomingLock(
+    scope, request.id, async () => {
+      let record = desktopRecord(scope, request, peer);
+      if (record?.stage === 'cancelled') return view(scope, record);
       // The existing receipt lock owns one staging path across attempts. Reclaim an
       // interrupted receive before either reimporting or adopting an already committed task.
       const directory = path.join(scope.root, 'incoming', request.id);
       await fs.rm(directory, { recursive: true, force: true });
       scope.assertCurrent();
       if (record?.stage === 'active') return view(scope, record);
-      const existing = await scope.db.queryOne<{ workingDir: string }>(
-        'SELECT working_dir AS workingDir FROM sessions WHERE id = ?',
-        [request.id],
-      );
-      scope.assertCurrent();
-      // Lost final DB acknowledgement: adopt only the row identified by our persisted incoming intent.
-      if (existing) {
-        if (!record || existing.workingDir !== record.workingDir)
-          throw new Error('MIGRATION_ID_CONFLICT');
-        for (const worker of record.workers ?? []) {
-          const row = await scope.db.queryOne<{ workingDir: string }>(
-            'SELECT working_dir AS workingDir FROM sessions WHERE id = ?',
-            [worker.sessionId],
-          );
-          if (row?.workingDir !== worker.workingDir) throw new Error('MIGRATION_ID_CONFLICT');
-        }
-        return activate(scope, record);
-      }
+      const committed = await committedImport(scope, request.id, record);
+      if (committed) return activate(scope, committed);
+      if (record?.commitPending) throw new Error('MIGRATION_CANNOT_CANCEL');
       const knownProjects = await projects(scope);
       if (request.targetProject && !knownProjects.includes(request.targetProject))
         throw new Error('MIGRATION_TARGET_UNKNOWN');
@@ -1131,6 +1077,7 @@ async function receive(
           : [];
         record = {
           kind: 'incoming',
+          receiverDeviceId: selfId(),
           id: request.id,
           sessionId: request.id,
           sourceDeviceId: peer,
@@ -1301,6 +1248,8 @@ async function activate(scope: Scope, record: IncomingMigration) {
 export async function requestTaskMigration(raw: unknown): Promise<TaskMigrationView> {
   const request = parseTaskMigrationRequest(raw),
     scope = captureScope();
+  if (request.action === 'move-info')
+    throw new Error('MIGRATION_UNSUPPORTED');
   if (request.action === 'move-project') {
     if (!moveProjectOnHost) throw new Error('MIGRATION_HOST_NOT_READY');
     const result = await moveProjectOnHost(
@@ -1368,21 +1317,13 @@ export async function requestTaskMigration(raw: unknown): Promise<TaskMigrationV
       ),
     };
   }
-  if (request.action === 'receive' || request.action === 'receipt') {
+  if (request.action === 'receive' || request.action === 'receipt' || request.action === 'cancel-receive') {
     const peer = getDeviceLinkInvokeContext()?.controllerDeviceId;
     if (!peer || isSharedTaskPeer(peer)) throw new Error('MIGRATION_ACCESS_REVOKED');
     if (request.action === 'receive')
       return receive(scope, request, peer).catch(logTargetFailure('receive', request.id));
-    const record = scope.readIncoming(request.id);
-    if (request.action === 'receipt') {
-      if (
-        record &&
-        (record.sourceDeviceId !== peer || record.sourceSessionId !== request.sourceSessionId)
-      )
-        throw new Error('MIGRATION_ID_CONFLICT');
-      return view(scope, record);
-    }
-    throw new Error('MIGRATION_INVALID_REQUEST');
+    if (request.action === 'cancel-receive') return cancelReceive(scope, request, peer);
+    return view(scope, desktopRecord(scope, request, peer));
   }
   if (request.action === 'status') return view(scope, scope.read(request.sessionId));
   if (request.action === 'cancel') {
@@ -1497,19 +1438,14 @@ export function registerTaskMigrationIpc(
   ipcMain.handle(TASK_MIGRATION_LOCAL_CHANNEL, async (event, device: unknown, raw: unknown) => {
     assertTrustedAppRendererEvent(event);
     const request = parseTaskMigrationRequest(raw);
-    if (request.action === 'receive' || request.action === 'receipt')
-      throwIpcError('PERMISSION_DENIED', 'MIGRATION_ACCESS_REVOKED');
     try {
-      if (device == null || device === getSelfDeviceId())
-        return await requestTaskMigration(request);
-      if (
-        typeof device !== 'string' ||
-        !/^[a-zA-Z0-9_-]{1,128}$/.test(device) ||
-        isSharedTaskPeer(device)
-      )
-        throw new Error('MIGRATION_TARGET_INVALID');
-      return await invoke(device, request, captureScope());
+      const scope = captureScope();
+      return await routeTaskCopy(
+        request, device, getSelfDeviceId, isSharedTaskPeer,
+        requestTaskMigration, (target, payload) => invoke(target, payload, scope), scope.assertCurrent,
+      );
     } catch (error) {
+      if (isIpcError(error) && error.code === 'PERMISSION_DENIED') throw error;
       throwIpcError('PRECONDITION_FAILED', errorCode(error));
     }
   });

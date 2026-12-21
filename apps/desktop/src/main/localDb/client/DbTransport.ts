@@ -1,5 +1,5 @@
 export interface DbTransport {
-  send<R = unknown>(op: string, args?: unknown, transferList?: unknown[]): Promise<R>;
+  send<R = unknown>(op: string, args?: unknown, transferList?: unknown[], preSend?: () => void): Promise<R>;
 
   on(event: 'log', cb: (payload: LogEvent) => void): void;
   on(event: 'vec-status', cb: (payload: VecStatusEvent) => void): void;

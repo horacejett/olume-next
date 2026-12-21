@@ -53,7 +53,7 @@ export type TaskMigrationRequest =
       targetDeviceId: string;
       targetProject?: string | null;
     }
-  | { action: "status" | "retry" | "cancel" | "estimate"; sessionId: string }
+  | { action: "status" | "retry" | "cancel" | "estimate" | "move-info"; sessionId: string }
   | {
       action: "receive";
       id: string;
@@ -61,7 +61,8 @@ export type TaskMigrationRequest =
       targetProject: string | null;
       files: MigrationFiles;
     }
-  | { action: "receipt"; id: string; sourceSessionId: string };
+  | { action: "receipt"; id: string; sourceSessionId: string }
+  | { action: "cancel-receive"; id: string; sourceSessionId: string };
 export interface TaskMigrationView {
   supported: true;
   deviceId: string;
@@ -102,7 +103,8 @@ export interface TaskMigrationView {
    */
   skipped?: { total: number; entries: Array<{ path: string; code: string }> };
   projects?: string[];
-  agents?: Array<"cc" | "codex" | "pi">;
+  agents?: Array<"cc" | "codex" | "pi" | "acp">;
+  acpProviders?: string[];
   /** Entire Orca graph, native contexts and per-member workspaces. Absence means unsupported. */
   teamMigration?: true;
   /** Accepts `files.transcripts` (large native transcripts streamed outside the package). */
@@ -170,11 +172,11 @@ export function parseTaskMigrationRequest(
   }
 
   if (
-    ["status", "retry", "cancel", "estimate"].includes(String(r.action)) &&
+    ["status", "retry", "cancel", "estimate", "move-info"].includes(String(r.action)) &&
     id(r.sessionId)
   )
     return {
-      action: r.action as "status" | "retry" | "cancel" | "estimate",
+      action: r.action as "status" | "retry" | "cancel" | "estimate" | "move-info",
       sessionId: r.sessionId,
     };
   if (
@@ -189,7 +191,7 @@ export function parseTaskMigrationRequest(
       targetDeviceId: r.targetDeviceId,
       targetProject: r.targetProject as string | null,
     };
-  if (r.action === "receipt" && uuid(r.id) && id(r.sourceSessionId))
+  if ((r.action === "receipt" || r.action === "cancel-receive") && uuid(r.id) && id(r.sourceSessionId))
     return { action: r.action, id: r.id, sourceSessionId: r.sourceSessionId };
   if (
     r.action === "receive" &&

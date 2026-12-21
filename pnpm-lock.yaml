@@ -706,6 +706,12 @@ importers:
 
   apps/host:
     dependencies:
+      '@cindy/device-link':
+        specifier: workspace:*
+        version: link:../../packages/device-link
+      '@cindy/maker-core':
+        specifier: workspace:*
+        version: link:../../packages/maker-core
       better-sqlite3:
         specifier: ^12.9.0
         version: 12.11.1
@@ -1058,6 +1064,9 @@ importers:
       eslint:
         specifier: ^9.0.0
         version: 9.39.5(jiti@2.7.0)
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.1
       selfsigned:
         specifier: ^5.5.0
         version: 5.5.0
@@ -1067,6 +1076,9 @@ importers:
       typescript-eslint:
         specifier: ^8.0.0
         version: 8.64.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
+      undici:
+        specifier: ^8.14.1
+        version: 8.14.1
       vitest:
         specifier: ^3.2.4
         version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.5)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@1.8.0))(lightningcss@1.33.0)(terser@5.49.0)(tsx@4.23.1)(yaml@2.9.0)

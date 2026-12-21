@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { projectSessionActivity, sessionWorkflowFromTitle } from '../sessionActivity.js';
+import {
+  getSessionArchivedActivityAt,
+  isSessionErrorAttentionExpired,
+  projectSessionActivity,
+  reconcileLegacySessionErrorDeadline,
+  resolveSessionErrorAttentionDeadline,
+  SESSION_ERROR_ATTENTION_TTL_MS,
+  sessionErrorAttentionCutoffMs,
+  sessionWorkflowFromTitle,
+} from '../sessionActivity.js';
 
 describe('session activity projection', () => {
   it('uses the lifecycle priority error > waiting > running > completed > idle', () => {
@@ -78,4 +87,45 @@ describe('session activity projection', () => {
       source: 'live',
     });
   });
+
+  it('prefers archivedAt over regular activity timestamps and falls back for legacy rows', () => {
+    const base = {
+      archivedAt: '2026-11-27T10:00:00.000Z',
+      lastActivityAt: '2026-11-26T10:00:00.000Z',
+      userSendAt: '2026-11-25T10:00:00.000Z',
+      updatedAt: '2026-11-24T10:00:00.000Z',
+    };
+    expect(getSessionArchivedActivityAt(base)).toBe(base.archivedAt);
+    expect(getSessionArchivedActivityAt({ ...base, archivedAt: null })).toBe(base.lastActivityAt);
+    expect(getSessionArchivedActivityAt({ ...base, archivedAt: undefined, lastActivityAt: null })).toBe(base.userSendAt);
+    expect(getSessionArchivedActivityAt({ updatedAt: base.updatedAt })).toBe(base.updatedAt);
+    expect(getSessionArchivedActivityAt({ updatedAt: undefined })).toBeUndefined();
+  });
+
+  it('expires error attention at the shared 4-hour boundary', () => {
+    const now = 1_700_000_000_000;
+    expect(SESSION_ERROR_ATTENTION_TTL_MS).toBe(4 * 60 * 60 * 1_000);
+    expect(sessionErrorAttentionCutoffMs(now)).toBe(now - SESSION_ERROR_ATTENTION_TTL_MS);
+    expect(isSessionErrorAttentionExpired(now - SESSION_ERROR_ATTENTION_TTL_MS + 1, now)).toBe(false);
+    expect(isSessionErrorAttentionExpired(now - SESSION_ERROR_ATTENTION_TTL_MS, now)).toBe(true);
+    expect(isSessionErrorAttentionExpired(now - SESSION_ERROR_ATTENTION_TTL_MS - 1_000, now)).toBe(true);
+    expect(isSessionErrorAttentionExpired(null, now)).toBe(false);
+    expect(isSessionErrorAttentionExpired(undefined, now)).toBe(false);
+    expect(isSessionErrorAttentionExpired(Number.NaN, now)).toBe(false);
+  });
+});
+
+it('does not renew legacy errors on replay until a later completed turn is confirmed', () => {
+  const first = resolveSessionErrorAttentionDeadline({}, undefined, 1_000);
+  const replay = resolveSessionErrorAttentionDeadline({}, first, 4_000);
+  expect(replay.expiresAtMs).toBe(first.expiresAtMs);
+  expect(reconcileLegacySessionErrorDeadline(replay, {
+    activeTurnStartedAt: 2_000,
+    lastTurnEndedAt: 1_500,
+  })).toBe(replay);
+  const next = reconcileLegacySessionErrorDeadline(replay, {
+    activeTurnStartedAt: 2_000,
+    lastTurnEndedAt: 3_000,
+  });
+  expect(next?.expiresAtMs).toBe(4_000 + SESSION_ERROR_ATTENTION_TTL_MS);
 });

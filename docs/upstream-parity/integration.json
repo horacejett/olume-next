@@ -2028,6 +2028,202 @@
           "await ports.transfer({"
         ]
       ]
+    },
+    {
+      "name": "官方工具清单与安装校验",
+      "id": "beeca66a44a234856c328c76b17344196f766231",
+      "entries": [
+        [
+          "tools/codex-package/update.mjs",
+          "assertPinnedRuntimeAsset(readCache(), meta, version, platform);"
+        ],
+        [
+          "tools/codex/update.mjs",
+          "export function assertPinnedRuntimeAsset(cache, meta, version, platformKey, assetName)"
+        ],
+        [
+          "tools/claude/update.mjs",
+          "export function readPinnedVersion()"
+        ],
+        [
+          "tools/ripgrep/update.mjs",
+          "export async function ensurePlatform("
+        ]
+      ]
+    },
+    {
+      "name": "设备窗口退出流量结算",
+      "id": "14bd2496f6d7cf0410199bbce20cfee0e7db6c35",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "onQuit('device-link-traffic', () => flushLinkTraffic(), 'post-async');"
+        ],
+        [
+          "apps/desktop/src/main/device-link/linkTraffic.desktop.ts",
+          "await Promise.allSettled(closingRtcHosts);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/linkTraffic.desktop.ts",
+          "const timeout = setTimeout(() => settleHost(undefined), 1000);"
+        ]
+      ]
+    },
+    {
+      "name": "SSH 模型目录失败诊断及交互",
+      "id": "820d98cc54f2c15c20f6750224ab5b430a13a938",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "await probeSshCodexDaemon(remote, assertCurrentAgent, false, diagnostic.signal);"
+        ],
+        [
+          "apps/desktop/src/renderer/lib/sshCodexCatalog.ts",
+          "case 'REMOTE_CODEX_INCOMPATIBLE': return 'codex-incompatible';"
+        ]
+      ]
+    },
+    {
+      "name": "会话图像预算与成功回执学习",
+      "id": "8ec9948426d8e5b24dd8cc8b13bcdf5284c3b4e6",
+      "entries": [
+        [
+          "packages/anthropic-compat-proxy/src/server.ts",
+          "const imageBudgetScope = recoverOversized?.imageBudgetScope;"
+        ],
+        [
+          "packages/anthropic-compat-proxy/src/server.ts",
+          "sizeIdentity = { key: requestSizeRouteKey(requestCtx, parsed, format, route, imageBudgetScope), route, format };"
+        ]
+      ]
+    },
+    {
+      "name": "本机命令行代理重启隔离",
+      "id": "c0873928e6511556a6e71f064225e2b0f6f82f27",
+      "entries": [
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "void closeCliProxyBridge();"
+        ],
+        [
+          "apps/desktop/src/main/index.ts",
+          "const strippedProxyBridge = stripInheritedCliProxyBridgeEnv();"
+        ]
+      ]
+    },
+    {
+      "name": "本机 Pi 代理",
+      "id": "55dca45f919d98e4e96077e1d496a7605575c69a",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/pi-host.ts",
+          "getLocalPiHttpsProxy: async env => hasProxyEnvConfig(env)"
+        ]
+      ]
+    },
+    {
+      "name": "本机授权插件启动前复核",
+      "id": "8c0da663a0731ee5ce56fc4f809962bd923e5da4",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts",
+          "if (isChild && harness) applyHarnessProxy(env, harness.proxy);"
+        ]
+      ]
+    },
+    {
+      "name": "订阅账户选模",
+      "id": "f84b67474720d3f35882738bc5afee829fe92234",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/new-chat/ModelSelector.tsx",
+          "const folds = listedSourceFolds({"
+        ]
+      ]
+    },
+    {
+      "name": "订阅账户文件归属",
+      "id": "06b9bf01bf17b0390428960f9148b2b70e144f79",
+      "entries": [
+        [
+          "apps/desktop/src/main/subscription-accounts/store.ts",
+          "if (!isOwnedSubscriptionAccountId(id))"
+        ]
+      ]
+    },
+    {
+      "name": "任务复制与写入前复核",
+      "id": "cdd2486fe81b7c63f590b65d178c7487e1b8e7a5",
+      "entries": [
+        [
+          "apps/desktop/src/main/task-migration/service.ts",
+          "} = createTaskReceiver({ fs, getPath: name => app.getPath(name), getSelfDeviceId: selfId });"
+        ],
+        [
+          "apps/desktop/src/main/localDb/client/WorkerThreadTransport.ts",
+          "item.preSend?.();"
+        ]
+      ]
+    },
+    {
+      "name": "收件箱入口和离线意图",
+      "id": "d429b7b91186c23eb7dd53df8fd8398c9b4149f2",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSidebarUpper.tsx",
+          "const handleInboxAction = useTaskInboxAction({"
+        ],
+        [
+          "apps/desktop/src/main/device-link/offlineInboxIntentStore.ts",
+          "export function createOfflineInboxIntentStore("
+        ]
+      ]
+    },
+    {
+      "name": "跨机附件控制与归属",
+      "id": "2583d57fc45891ad9c8b13613120ea8ee89fc65c",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/codex-proxy-host.ts",
+          "requestSizeController: createRequestSizeController(sessionIdFromHeaders, createInlineImagePreprocessor(), (headers, model) =>"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/anthropic-compat-proxy-host.ts",
+          "requestSizeController: createRequestSizeController(resolveRequestSession, createInlineImagePreprocessor(), headers => {"
+        ],
+        [
+          "apps/desktop/src/main/remote-agent/host/runHost.ts",
+          "run.releaseAttachmentPreservation = bindHostedAttachmentPreservation(hostSessionId,"
+        ]
+      ]
+    },
+    {
+      "name": "远端 Codex 项目说明与命令批准",
+      "id": "a7731f6fbc5d12f08a41815dac4c9f5075c0f9be",
+      "entries": [
+        [
+          "apps/desktop/src/main/remote-agent/controller/execServerRelay.ts",
+          "if (projectedRecord) outbound = reassembleBatchMetadataReply(projectedRecord, reassembly);"
+        ],
+        [
+          "apps/desktop/src/main/remote-agent/controller/proxyHandle.ts",
+          "const codexWorkspace = request.toolName === 'exec' && typeof raw === 'string' ? workspace : undefined;"
+        ]
+      ]
+    },
+    {
+      "name": "正式构建远端任务实测",
+      "id": "623e4efce68141d3b791c9c152cf6bd49ae2f758",
+      "entries": [
+        [
+          "apps/desktop/scripts/package-desktop.mjs",
+          "execFileSync(process.execPath, ['scripts/verify-remote-agent-e2e.mjs'], {"
+        ],
+        [
+          "scripts/verify-remote-agent-e2e.mjs",
+          "return validateReports(evidence.reports, join(cwd, 'apps/desktop'));"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -2109,14 +2305,14 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "已实测本机隔离队列、设置写入、重启接管和无界面配置，接入桌面 ACP 继续和重试。独立 Host 实际接管桌面、流量回写、完整执行、远程守护和系统重启待验。"
+      "note": "本机隔离队列、设置、无界面配置与桌面退出结算已验，补齐任务接收工作区依赖。独立 Host 接管和身份装配、跨进程流量回写、完整执行、远程守护和系统重启待验。"
     },
     {
       "scope": [
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 已接入问答、草稿、原声、重连、历史与设备目录恢复。交付前另查移动仓主线和专项。待补新建发件箱、网站部署、真机录音、真实中继切网与跨端播放。"
+      "note": "独立 H5 0.1.45 已接入问答、草稿、原声、重连、历史与设备目录恢复和新建发件箱。待验缓存预算、远程文件与视频、网站部署、真机录音、真实中继切网与跨端播放。"
     },
     {
       "scope": [
@@ -2129,7 +2325,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "私有中继与原生传输已做本地联验，保留旧链接审批并支持显式协商直加。任务复制接收、直加界面与服务、系统保存及真实跨设备切网待验。"
+      "note": "私有中继、原生传输、任务复制接收及取消已做本地联验，保留旧链接审批并支持显式协商直加。直加界面与服务、系统保存及真实跨设备切网待验。"
     },
     {
       "scope": [
@@ -2139,7 +2335,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已接入供应商向导、官方别名、带图恢复、自配模型工具兼容和推理参数回退。订阅账号池、额度预留、跨机模型组和真实模型调用待验。"
+      "note": "已接官方别名、图片预算与附件恢复、自配工具兼容、推理回退、本地模型安装、SSH 工作目录选模与诊断。订阅配置存储与来源去重已接。订阅账号实际调度、额度预留、跨机模型组和真实模型调用待验。"
     },
     {
       "scope": [
@@ -2148,7 +2344,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机普通任务新建、插件回执、远端活动与侧栏恢复。继续核验独立收件箱、跨机插件引擎、调度移交、PR、Webhook、实网回执。"
+      "note": "已接跨机普通任务新建、插件回执、远端活动、侧栏恢复与任务收件箱。继续核验收件箱操作、跨机插件引擎、调度移交、PR、Webhook、实网回执。"
     },
     {
       "scope": [
@@ -2219,12 +2415,13 @@
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
-    "main": "b82744131ad3faa687e1adfd527f8afc498b987c",
+    "main": "8257ba525fa2f59e1a870da26a027f4b532f18d4",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
       "codex/h5-v192-offline-drafts": "3c04f476366115efe7a48b441aefe4575ac2e5b4",
-      "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d"
+      "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d",
+      "codex/h5-v198-mobile": "91acdcf814e03e492a17ad455fd19d96883211d5"
     }
   }
 }

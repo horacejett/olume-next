@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,7 +35,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
   },
 }));
 
-import { ExecServerRelay } from '../controller/execServerRelay';
+import { ExecServerRelay, execServerActions, mapExecServerParams } from '../controller/execServerRelay';
 import { RemoteExecutor } from '../executor/executor';
 import { ExecutorGate, type ExecutorAction, type ExecutorGateDecision } from '../executor/gate';
 import { ExecutorWorkspace } from '../executor/workspace';
@@ -211,6 +212,68 @@ describe('exec-server relay with confirmation on this computer', () => {
       await executor.close();
     }
   });
+  it('maps fs/getMetadataBatch paths, isolates invalid URIs, and gates non-metadata paths arrays', async () => {
+    const { relay, send, replies, workspace } = setup();
+    const project = root;
+    const shadow = path.join(root, 'shadow');
+    const uri = (file: string) => pathToFileURL(file).href;
+    workspace.setAliases([{ from: shadow, to: project }]);
+    const reply = async (id: number, body: Record<string, unknown>) => {
+      spawned.outputs[0].write(JSON.stringify({ id, ...body }) + '\n');
+      await vi.waitFor(() => expect(replies.some(item => item.id === id)).toBe(true));
+      return replies.find(item => item.id === id)!;
+    };
+    const expectedSkills = pathToFileURL(path.join(project, '.agents', 'skills')).href;
+    const expectedAgents = pathToFileURL(path.join(project, 'AGENTS.md')).href;
+    try {
+      expect(execServerActions('fs/getMetadataBatch', { paths: [expectedAgents] }, project)).toEqual([]);
+      expect(execServerActions('fs/readFile', { paths: [expectedAgents] }, project)).toEqual([
+        { kind: 'read', path: path.join(project, 'AGENTS.md') },
+      ]);
+      expect(execServerActions('fs/removeBatch', { paths: [expectedAgents] }, project)).toEqual([
+        { kind: 'write', path: path.join(project, 'AGENTS.md') },
+      ]);
+
+      const mapped = mapExecServerParams({
+        paths: [uri(`${shadow}/AGENTS.md`), uri(`${shadow}/.agents/skills`)],
+        sandbox: null,
+      }, new ExecutorWorkspace({ workingDir: project, aliases: [{ from: shadow, to: project }] }), 'fs/getMetadataBatch') as { paths: string[] };
+      expect(mapped.paths).toEqual([expectedAgents, expectedSkills]);
+
+      const batchPaths = [
+        uri(`${shadow}/AGENTS.md`),
+        uri(`${shadow}/.agents/skills`),
+        'file:///tmp/%ZZ',
+      ];
+      send({ id: 10, method: 'fs/getMetadataBatch', params: { paths: batchPaths, sandbox: null } });
+      const forwarded = JSON.parse(spawned.lines.at(-1)!) as { id: number; method: string; params: { paths: string[] } };
+      expect(forwarded.method).toBe('fs/getMetadataBatch');
+      expect(forwarded.params.paths).toEqual([expectedAgents, expectedSkills]);
+
+      const batchReply = await reply(10, {
+        result: {
+          results: [
+            { Ok: { isDirectory: false, isFile: true, isSymlink: false, size: 12, createdAtMs: 1, modifiedAtMs: 1 } },
+            { Err: { code: -32004, message: 'No such file or directory (os error 2)' } },
+          ],
+        },
+      });
+      const results = (batchReply.result as { results: unknown[] }).results;
+      expect(results[0]).toEqual({ Ok: { isDirectory: false, isFile: true, isSymlink: false, size: 12, createdAtMs: 1, modifiedAtMs: 1 } });
+      expect(results[1]).toMatchObject({ Err: { code: -32004 } });
+      expect(results[2]).toMatchObject({ Err: { code: -32602 } });
+
+      const forwardedBeforeAllInvalid = spawned.lines.length;
+      send({ id: 11, method: 'fs/getMetadataBatch', params: { paths: ['file:///tmp/%ZZ', 'file:///tmp/%E0%A4%A'], sandbox: null } });
+      await vi.waitFor(() => expect(replies.some((item) => item.id === 11)).toBe(true));
+      expect(spawned.lines.length).toBe(forwardedBeforeAllInvalid);
+      const immediateReply = replies.find((item) => item.id === 11) as { id: number; result: { results: unknown[] } };
+      expect(immediateReply.result.results).toHaveLength(2);
+      expect(immediateReply.result.results[0]).toMatchObject({ Err: { code: -32602 } });
+      expect(immediateReply.result.results[1]).toMatchObject({ Err: { code: -32602 } });
+    } finally { relay.close(); }
+  });
+
   it('passes ordinary messages straight through', () => {
     const { send, sentIds, pending } = setup();
     send({ id: 1, method: 'fs/readFile', params: { path: path.join(root, 'a.txt') } });
