@@ -1766,6 +1766,100 @@
           "if (changes.length) pending.add(branch + ' 专项构建输入尚未提交');"
         ]
       ]
+    },
+    {
+      "name": "Host 维护期间识别真实活动与未知计数",
+      "id": "a45620321e630c55e9002a2d5ee4c0f1b1baad89",
+      "entries": [
+        [
+          "apps/host/src/maintenance-drain.ts",
+          "terminal: verified?.terminal ?? (() => sources.terminal() || null),"
+        ]
+      ]
+    },
+    {
+      "name": "工作台隐藏暂停轮询、本地目录重试和声纹线程",
+      "id": "506defe48685380ffa786cfbff0daeb0a6b30ce7",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/cindy-make/CindyMakeTasksPanel.tsx",
+          "const stopPolling = startVisibleInterval(refresh, 5000, { triggerOnResume: true });"
+        ],
+        [
+          "apps/desktop/src/renderer/components/new-chat/LocalModelCatalogNotice.tsx",
+          "void Promise.resolve(onRetry()).catch("
+        ],
+        [
+          "apps/desktop/src/main/voice-input/speaker/speakerEngineHost.ts",
+          "const worker = new Worker(this.workerPath, { name: 'olume-speaker' });"
+        ]
+      ]
+    },
+    {
+      "name": "直连小请求停滞恢复及压力回归",
+      "id": "29864d7af03749fed9d9f0d2ca03ebbbb944d206",
+      "entries": [
+        [
+          "packages/device-link/src/client.ts",
+          "this.checkDirectAckProgress(pending.envelope.dst!, peer, pending);"
+        ],
+        [
+          "packages/device-link/src/client.ts",
+          "socket.directStalled(dst);"
+        ],
+        [
+          "scripts/device-link/vitest.config.ts",
+          "\"scripts/device-link/connectionPressure.test.ts\","
+        ]
+      ]
+    },
+    {
+      "name": "Host 本机设置、队列和接管",
+      "id": "3daab6da751064b582a97f54c8cce6ac852456e2",
+      "entries": [
+        [
+          "apps/host/src/serve.ts",
+          "restoreSettings: settings.restore, autoResume: settings.autoResume,"
+        ],
+        [
+          "apps/host/src/serve.ts",
+          "setHold = args => dispatch('isolated-cli', INPUT_SET_HOLD, args);"
+        ]
+      ]
+    },
+    {
+      "name": "钉钉重连由通道复核并释放旧连接",
+      "id": "e943f35dc7dd9dea27e3ec477c6079010acc36ca",
+      "entries": [
+        [
+          "packages/lizi-im/src/dingtalk/index.ts",
+          "if (client) this.drain.retire(client);"
+        ],
+        [
+          "packages/lizi-im/src/dingtalk/index.ts",
+          "this.connectionRetry.schedule(() => {"
+        ]
+      ]
+    },
+    {
+      "name": "钉钉慢握手及重复回执实测",
+      "id": "350bdf71f6b996dfcdfc9f562007d8f6ed8fbc02",
+      "entries": [
+        [
+          "scripts/dingtalk-reconnect-smoke.mjs",
+          "if (++attempts === 2) setTimeout(() => accept(true), 8_800);"
+        ]
+      ]
+    },
+    {
+      "name": "正式构建使用慢握手回归",
+      "id": "67f81c706c052e5dbd9cd0e2680bdd1569f25090",
+      "entries": [
+        [
+          "apps/desktop/scripts/package-desktop.mjs",
+          "execFileSync(process.execPath, ['--import', 'tsx', 'scripts/dingtalk-reconnect-smoke.mjs'], {"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -1836,7 +1930,7 @@
         "packages/wechat-ilink"
       ],
       "state": "open",
-      "note": "已验证本机独立 BOT 交接与协议隔离。需补齐真实 IM 接线、桌面托管任务和跨机接收，区分协议注册与实际可用。"
+      "note": "企微、钉钉的释放与切换已用本地 SDK 回环验证，企微文件限制和 Discord 整包上限已对齐。仍需真实 IM 收发、宿主启停、BOT 托管任务和跨机接收。"
     },
     {
       "scope": [
@@ -1847,14 +1941,14 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "Host 隔离文本队列、守护进程与进程接手已实测。新版设置分组写入、完整任务执行、远程守护和系统重启待验。"
+      "note": "已实测本机隔离文本队列、单条暂缓、设置写入与重启接管。完整任务执行、远程守护、跨机接收、真实系统重启和桌面设置互操作待验。"
     },
     {
       "scope": [
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 0.1.42 已合入问答、草稿、待发附件、原声和断线恢复。未上线，真机录音、真实中继切网与跨端播放待验。"
+      "note": "独立 H5 已接入问答、草稿、待发附件、原声、断线恢复和图片连看。版本和提交以 HANDOVER.md 的交付状态为准。手机站部署、真机录音、真实中继切网与跨端播放待验。"
     },
     {
       "scope": [
@@ -1867,7 +1961,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "独立媒体流和中继 0.6.0 已接入，设备目录、可选数据报和回退有本机或模拟验证。多实例管理、远端实装、系统保存与切网仍需验证。"
+      "note": "独立媒体流、中继、断点续传、清理与任务复制发送端已有本地证据。待补任务复制接收、分享协商、系统保存与真实跨设备切网。"
     },
     {
       "scope": [
@@ -1877,7 +1971,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已接入供应商向导、Pi 版本、退役预设、代理与工具音频、刷新回执、官方别名和带图恢复。订阅账号池、额度预留和跨机模型组待补齐。"
+      "note": "已接入供应商向导、官方别名、带图恢复、自配模型工具兼容和推理参数回退。订阅账号池、额度预留、跨机模型组和真实模型调用待验。"
     },
     {
       "scope": [
@@ -1886,7 +1980,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "插件宿主已接入进度与本机跟进。调度器已接入修订、心跳与触发存储。继续核验移交、PR、Webhook、跨机新建和回执。"
+      "note": "插件宿主已接入按域名注入请求头、用途检索和本机跟进。调度器支持修订、心跳和触发存储。继续核验移交、PR、Webhook、跨机新建和回执。"
     },
     {
       "scope": [
