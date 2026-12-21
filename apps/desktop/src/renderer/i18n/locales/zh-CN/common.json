@@ -1,4 +1,12 @@
 {
+  "subscriptionAccounts": {
+    "title": "订阅账号",
+    "defaultTag": "默认",
+    "ready": "已连接",
+    "signedOut": "需要登录",
+    "unavailable": "无法获取状态",
+    "limited": "配额已用完"
+  },
   "downloadProgress": {
     "bytes": "{{done}} / {{total}}",
     "eta": "剩余 {{time}}",

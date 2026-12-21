@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  isCodexBucketStale,
   nextCodexBucketStaleAtMs,
   resolveCodexBucketTable,
   selectCodexUsageForModel,
@@ -316,6 +317,30 @@ describe('generic bucket alias priority', () => {
     expect(nextCodexBucketStaleAtMs(table, NOW)).toBe(future * 1000 + 24 * 60 * 60 * 1000);
     expect(nextCodexBucketStaleAtMs(null, NOW)).toBeNull();
     expect(nextCodexBucketStaleAtMs({}, NOW)).toBeNull();
+  });
+
+  it('keeps the transition armed at the exact stale instant', () => {
+    const resetsAt = Math.floor(NOW / 1000);
+    const staleAt = resetsAt * 1000 + 24 * 60 * 60 * 1000;
+    const promo = {
+      limitId: 'codex_bengalfox',
+      limitName: 'GPT-5.3-Codex-Spark',
+      primary: { usedPercent: 100, resetsAt },
+    };
+    expect(isCodexBucketStale(promo, staleAt)).toBe(false);
+    expect(isCodexBucketStale(promo, staleAt + 1)).toBe(true);
+    expect(nextCodexBucketStaleAtMs({ codex_bengalfox: promo }, staleAt)).toBe(staleAt);
+    expect(nextCodexBucketStaleAtMs({ codex_bengalfox: promo }, staleAt + 1)).toBeNull();
+    expect(selectCodexUsageForModel({
+      byLimitId: { codex_bengalfox: promo },
+      modelId: 'gpt-5.3-codex-spark',
+      nowMs: staleAt,
+    })).toBe(promo);
+    expect(selectCodexUsageForModel({
+      byLimitId: { codex_bengalfox: promo },
+      modelId: 'gpt-5.3-codex-spark',
+      nowMs: staleAt + 1,
+    })).toBeNull();
   });
 });
 

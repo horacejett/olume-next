@@ -9,7 +9,10 @@ import {
 
 vi.mock('@/hooks/useLiveQuotaForeground', () => ({ useLiveQuotaForeground: (live: boolean) => live }));
 
-const pool = (providerId: string) => ({ providerId, configured: true, accounts: [{ id: 'first' }] });
+const pool = (providerId: string) => ({
+  providerId, configured: true, strategy: 'expiring' as const,
+  accounts: [{ id: 'first', paused: false, limit: 4, weight: 1, directory: '', status: 'ready' as const, running: 0 }],
+});
 const target = { deviceId: 'studio', providerId: 'anthropic' };
 beforeEach(() => {
   resetSharedQuotaReadsForTest();
