@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { __resetInstalledGhostsStoreForTest } from '@/cindy-brain/useInstalledGhosts';
+import type { InstalledGhost } from '../../../../shared/ghost';
 import { ImBotSection } from '../ImBotSection';
 import { SettingsSearchNavigationContext } from '../SettingsSearchNavigation';
 import imBotSearch from '../ImBotSection.settings-search';
@@ -98,6 +101,11 @@ describe('ImBotSection', () => {
     vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
   });
 
+  afterEach(() => {
+    __resetInstalledGhostsStoreForTest();
+    vi.unstubAllGlobals();
+  });
+
   it('shows official and personal bot types together in vertical sections', () => {
     render(<ImBotSection targetGroup={null} />);
 
@@ -115,6 +123,67 @@ describe('ImBotSection', () => {
     expect(screen.getByTestId('discord-bot')).toBeTruthy();
     expect(screen.getByTestId('telegram-bot')).toBeTruthy();
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('provides an empty search target without offering an unavailable plugin action', () => {
+    const entry = imBotSearch.entries.find((item) => item.id === 'imBot.plugins')!;
+    render(
+      <SettingsSearchNavigationContext.Provider value={{ entry, activation: 1 }}>
+        <ImBotSection targetGroup={null} />
+      </SettingsSearchNavigationContext.Provider>,
+    );
+    expect(screen.getByText('settings.imBot.plugins.empty').closest('section')?.id).toBe(entry.targetId);
+    expect(screen.queryByText('settings.imBot.plugins.open')).toBeNull();
+  });
+
+  it('lists only enabled messaging plugins and opens the selected installation', () => {
+    const plugin: InstalledGhost = {
+      instanceKey: '_ns__local__acme-chat',
+      enabled: true,
+      dir: '/brain/_ns/local/acme-chat',
+      approval: { state: 'approved', revision: '00000000-0000-4000-8000-000000000001' },
+      manifest: {
+        schemaVersion: 3, id: 'acme-chat', name: 'Acme Adapter', version: '1.0.0', kind: 'chip', entry: 'main.js',
+        imEntrance: true, imEntranceMetadata: { name: 'Acme Chat' }, agent: { tasks: true, targets: true },
+      },
+    };
+    const disabled = { ...plugin, enabled: false };
+    const listSync = vi.fn(() => ({ ghosts: [
+      disabled,
+      { ...plugin, manifest: { ...plugin.manifest, imEntrance: false } },
+      { ...plugin, manifest: { ...plugin.manifest, agent: { tasks: true } } },
+      { ...plugin, manifest: { ...plugin.manifest, agent: { targets: true } } },
+    ] }));
+    const onChanged = vi.fn<(_fn: (event: { ghosts: InstalledGhost[] }) => void) => () => void>(() => vi.fn());
+    vi.stubGlobal('electronAPI', { ghosts: { listSync, onChanged } });
+    function RouteProbe() {
+      const { pathname, search } = useLocation();
+      return <output>{pathname + search}</output>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/settings?tab=im-bot']}>
+        <ImBotSection targetGroup={null} />
+        <RouteProbe />
+      </MemoryRouter>,
+    );
+    const search = imBotSearch.entries.find((item) => item.id === 'imBot.plugins')!;
+    expect(document.getElementById(search.targetId)).toBeNull();
+    const changed = onChanged.mock.calls[0]![0];
+    const other = {
+      ...plugin, instanceKey: '_ns__ops__acme-chat', dir: '/brain/_ns/ops/acme-chat',
+      manifest: { ...plugin.manifest, imEntranceMetadata: undefined },
+    };
+    act(() => changed({ ghosts: [other, plugin] }));
+    expect(document.getElementById(search.targetId)).toBeTruthy();
+    expect(screen.getByText('Acme Chat')).toBeTruthy();
+    expect(screen.getByText('Acme Adapter')).toBeTruthy();
+    fireEvent.click(screen.getAllByText('settings.imBot.plugins.open')[1]!);
+    expect(screen.getByText('/plugins?ghost=_ns__local__acme-chat')).toBeTruthy();
+    act(() => changed({ ghosts: [disabled] }));
+    expect(document.getElementById(search.targetId)).toBeNull();
+    expect(listSync).toHaveBeenCalledOnce();
+    expect(screen.getByTestId('discord-bot')).toBeTruthy();
   });
 
   it('shows official, Discord, and Telegram bots to personal cloud accounts', () => {

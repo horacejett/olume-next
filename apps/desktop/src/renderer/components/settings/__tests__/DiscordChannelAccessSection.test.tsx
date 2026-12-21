@@ -15,6 +15,7 @@ vi.mock('@/lib/logger', () => ({
 
 import { DiscordChannelAccessUnsupportedError } from '@/hooks/useDiscordChannelAccess';
 
+import { imBotSettings } from '../ImBotSection.settings-search';
 import { DiscordChannelAccessSection } from '../DiscordChannelAccessSection';
 
 const ALL = {
@@ -77,6 +78,13 @@ describe('DiscordChannelAccessSection (personal bot)', () => {
     render(<DiscordChannelAccessSection connected={false} />);
     expect(screen.queryByRole('button')).toBeNull();
     expect(api.listChannels).not.toHaveBeenCalled();
+  });
+
+  it('exposes the settings search target on the connected channel toggle', () => {
+    render(<DiscordChannelAccessSection connected />);
+    const button = screen.getByRole('button', { name: new RegExp(`${T}.title`) });
+    expect(button.id).toBe(imBotSettings.discordChannels.targetId);
+    expect(button.dataset.settingId).toBe(imBotSettings.discordChannels.id);
   });
 
   it('lists one row per server, all off by default, and the first enable opens all channels', async () => {

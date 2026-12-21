@@ -24,6 +24,17 @@ export const imBotSettings = {
     ],
     aliases: ['Discord channels', 'Discord servers', 'Discord 服务器', 'Discord 频道', 'Discord 全部频道'],
   },
+  plugins: {
+    id: 'imBot.plugins',
+    tab: 'im-bot',
+    targetId: 'im-bot-group-plugins',
+    fallbackTargetId: 'settings-panel-im-bot',
+    titleKey: 'settings.imBot.groups.plugins',
+    sectionKey: 'settings.sections.imBot',
+    descriptionKey: 'settings.imBot.tips.plugins',
+    keywordKeys: ['settings.imBot.plugins.rowHint', 'settings.imBot.plugins.open'],
+    aliases: ['IM plugin', 'plugin'],
+  },
 } as const;
 
 /** Static search metadata owned by this settings module; no component mounting or IPC. */
@@ -136,5 +147,6 @@ export default {
       sectionKey: 'settings.imBot.groups.personal',
       aliases: ['Telegram', 'Telegram bot'],
     },
+    imBotSettings.plugins,
   ],
 } satisfies SettingsSearchModule;

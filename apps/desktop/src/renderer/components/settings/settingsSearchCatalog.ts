@@ -1,4 +1,5 @@
 ﻿import type { TFunction } from 'i18next';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 
 import { TAB_LABEL_KEY, type SettingsTab, type VisibleSettingsTab } from '@/lib/tabLabels';
 
@@ -32,7 +33,8 @@ export function buildSettingsSearchDocuments(
     (entry) => visible.has(entry.tab) && (!entry.isVisible || (context !== undefined && entry.isVisible(context))),
   ).map((entry) => {
     const text = (key: string, english = false) => {
-      const value: unknown = t(key, { ...(english ? { lng: 'en' } : {}), defaultValue: '' });
+      // 搜索也会在未注入 renderer 默认变量的翻译实例中运行，不能把纯品牌标题清空。
+      const value: unknown = t(key, { appName: BRAND_NAME, ...(english ? { lng: 'en' } : {}), defaultValue: '' });
       return typeof value === 'string' && value !== key ? value.replace(/{{[^}]+}}/g, '') : '';
     };
     const title = text(entry.titleKey);

@@ -1,5 +1,5 @@
 /**
- * ImBotSection —— 「IM 机器人」设置页(单页 + 官方/个人纵向分区)。
+ * ImBotSection —— 「IM 机器人」设置页(单页 + 官方/个人/插件纵向分区)。
  *
  * 侧边栏「IM 机器人」是普通 cell(不再有可展开的子 cell),内容整合在本页。
  * 官方与个人分区同时渲染、上下排列,避免 tab 把另一组支持的机器人类型藏起来；
@@ -8,6 +8,7 @@
  *      (HookConnectionsSection,原 Tina 设置区,由 Cindy 维护、用户零凭证)
  *   2. 个人(group='personal'):按渠道折叠的用户自配机器人。每个渠道独立保存
  *      Agent / 模型与凭证配置；同一时刻最多展开一个，渠道增加时页面不会线性变长。
+ *   3. 已启用的消息平台插件按安装实例进入对应插件详情。
  *
  * ?imGroup= 参数仍由 SettingsView 驱动,但只负责把深链滚动到对应分区；缺省时
  * 保持页面顶部不动,旧「飞书机器人」深链继续定位到「个人」。
@@ -22,11 +23,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSettingsSearchNavigation } from './SettingsSearchNavigation';
 
+import { SettingsSection } from '@/components/ui/settings-rows';
 import { useAuth } from '@/contexts/AuthContext';
 import { DiscordBotSection } from './DiscordBotSection';
 import { DingTalkBotSection } from './DingTalkBotSection';
 import { FeishuBotSection } from './FeishuBotSection';
 import { HookConnectionsSection } from './HookConnectionsSection';
+import { imBotSettings } from './ImBotSection.settings-search';
+import { ImPluginEntrancesCard, useImEntrancePlugins } from './ImPluginEntrances';
 import { TelegramBotSection } from './TelegramBotSection';
 import { WechatBotSection } from './WechatBotSection';
 import { WecomBotSection } from './WecomBotSection';
@@ -112,6 +116,7 @@ export function ImBotSection({ targetGroup }: { targetGroup: ImBotSettingsGroup 
   const { t } = useTranslation();
   const { mode, dataOwnerId } = useAuth();
   const { entry, activation } = useSettingsSearchNavigation();
+  const imPlugins = useImEntrancePlugins();
   const cindyGroupAvailable = showCindyGroup({ mode });
   const targetChannel =
     (['wechat', 'wecom', 'feishu', 'discord', 'telegram', 'dingtalk'] as const).find(
@@ -192,6 +197,20 @@ export function ImBotSection({ targetGroup }: { targetGroup: ImBotSettingsGroup 
             activation={activation}
           />
         </section>
+
+        {imPlugins.length > 0 || entry?.id === imBotSettings.plugins.id ? (
+          <SettingsSection
+            id={imBotSettings.plugins.targetId}
+            className="scroll-mt-4"
+            headingLevel={3}
+            titleId="im-bot-group-heading-plugins"
+            aria-labelledby="im-bot-group-heading-plugins"
+            title={t('settings.imBot.groups.plugins')}
+            description={imPlugins.length ? t('settings.imBot.tips.plugins') : t('settings.imBot.plugins.empty')}
+          >
+            {imPlugins.length > 0 && <ImPluginEntrancesCard plugins={imPlugins} />}
+          </SettingsSection>
+        ) : null}
       </div>
     </div>
   );

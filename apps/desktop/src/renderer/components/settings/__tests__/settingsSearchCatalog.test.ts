@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createInstance, type TFunction } from 'i18next';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
+import { imBotSettings } from '../ImBotSection.settings-search';
 import { TAB_IDS, TAB_LABEL_KEY } from '@/lib/tabLabels';
 
 import {
@@ -162,6 +164,8 @@ describe('settings search catalog', () => {
         mode: 'cloud',
         membershipKind: 'personal',
       });
+      const memory = documents.find(({ entry }) => entry.id === 'settings.memory.maker.label');
+      expect(memory?.title, language).toContain(BRAND_NAME);
       for (const document of documents) {
         expect(
           searchSettings(documents, document.title).some(
@@ -193,8 +197,11 @@ describe('settings search catalog', () => {
       if (target) {
         const dynamicProviderAnchor =
           /^cindy-im-(slack|telegram|x)$/.test(target) &&
-          source.includes('id={\`cindy-im-\${provider}\`}');
-        expect(source.includes('id="' + target + '"') || dynamicProviderAnchor, target).toBe(true);
+          source.includes('id={`cindy-im-${provider}`}');
+        const imAnchor = Object.entries(imBotSettings).some(
+          ([key, entry]) => entry.targetId === target && source.includes('id={imBotSettings.' + key + '.targetId}'),
+        );
+        expect(source.includes('id="' + target + '"') || dynamicProviderAnchor || imAnchor, target).toBe(true);
       }
     }
     for (const [, target] of source.matchAll(/id="(settings-search-[^"]+)"/g)) {
