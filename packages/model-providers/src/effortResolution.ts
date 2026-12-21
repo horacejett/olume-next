@@ -29,10 +29,10 @@ export function modelDefaultEffort(model: {
 }
 
 /** Default for a newly discovered model with no Cindy declaration. This is product
- * policy, not a clamp for explicit user choices: prefer medium and never invent support.
+ * policy, not a clamp for explicit user choices: prefer high and never invent support.
  */
 export function defaultEffortForCapabilities<T extends string>(efforts: readonly T[]): T | null {
-  for (const preferred of ['medium', 'high', 'low', 'xhigh', 'max', 'minimal', 'ultra']) {
+  for (const preferred of ['high', 'medium', 'low', 'xhigh', 'max', 'minimal', 'ultra', 'persistent']) {
     const supported = efforts.find((effort) => effort === preferred);
     if (supported !== undefined) return supported;
   }
@@ -184,6 +184,7 @@ export const EFFORT_VALUES = [
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ] as const;
 
 // 类型级双向锁: EFFORT_VALUES ⊆ types.Effort 且 types.Effort ⊆ EFFORT_VALUES。
@@ -204,6 +205,11 @@ const EFFORT_ORDER: readonly Effort[] = EFFORT_VALUES;
 export function effortRank(e: Effort): number {
   const i = EFFORT_ORDER.indexOf(e);
   return i === -1 ? EFFORT_ORDER.length : i;
+}
+
+export function orderEffortsForDisplay<T extends string>(efforts: readonly T[]): readonly T[] {
+  if (efforts.some((effort) => effortRank(effort) === EFFORT_ORDER.length)) return efforts;
+  return [...efforts].sort((a, b) => effortRank(a) - effortRank(b));
 }
 
 /** 取一组 effort 里的最低档;空 → null。(title-one-shot 的 EFFORT_RANK/lowestEffort 收口。) */
@@ -277,7 +283,7 @@ export function clampEffortToSupported(
  *     落 xhigh 是翻译,不是降级;反向 xhigh→max 是**上调**,在这个语义里同样正确。
  *
  * 行为与 orcaWorkerCreationService.normalizeResolvedEffort 的非显式分支逐字节一致
- * (minimal→low、ultra→max→xhigh、max→xhigh、xhigh→max;命不中级联映射 → null,由调用方
+ * (minimal→low、persistent→ultra→max→xhigh、max→xhigh、xhigh→max;命不中级联映射 → null,由调用方
  * 决定回落模型默认还是报错)。历史上这套级联只存在于 orca 一处且与 clamp 的方向"冲突",
  * 收口成有名字有测试的标准函数后,冲突变成两个可显式选择的语义。
  */
@@ -287,6 +293,9 @@ export function nearestSupportedEffort(
 ): Effort | null {
   if (efforts.includes(effort)) return effort;
   if (effort === 'minimal' && efforts.includes('low')) return 'low';
+  if (effort === 'persistent' && efforts.includes('ultra')) return 'ultra';
+  if (effort === 'persistent' && efforts.includes('max')) return 'max';
+  if (effort === 'persistent' && efforts.includes('xhigh')) return 'xhigh';
   if (effort === 'ultra' && efforts.includes('max')) return 'max';
   // ultra 但模型无 max(只到 xhigh)时,级联到 xhigh,别掉回默认档丢掉最高兼容档。
   if (effort === 'ultra' && efforts.includes('xhigh')) return 'xhigh';

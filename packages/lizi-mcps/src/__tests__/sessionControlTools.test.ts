@@ -118,6 +118,14 @@ describe('cindy_helper session control tools', () => {
     expect(deps.setSessionRuntime).not.toHaveBeenCalled();
   });
 
+  it('forwards persistent effort alone with the requested generation', async () => {
+    const { deps, registry } = setup();
+    await registry.call('set_session_runtime', { effort: 'persistent', expected_generation: 1 });
+    expect(deps.setSessionRuntime).toHaveBeenCalledWith({
+      targetSessionId: 'caller-session', expectedGeneration: 1, patch: { effort: 'persistent' },
+    });
+  });
+
   it('atomically changes the current session runtime with generation CAS', async () => {
     const { deps, registry } = setup();
     const result = parse(

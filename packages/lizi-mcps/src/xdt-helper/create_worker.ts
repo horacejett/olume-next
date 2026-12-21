@@ -42,6 +42,26 @@ export function toHostAgentDeviceId(value: string | undefined): { agentDeviceId?
   return { agentDeviceId: value === LOCAL_AGENT_DEVICE ? null : value };
 }
 
+export function resolveProviderDevicePatch(
+  providerDeviceId: string | undefined,
+  agentDeviceId: string | undefined,
+): { ok: true; agentDeviceId?: string | null } | { ok: false; message: string } {
+  const p = providerDeviceId?.trim();
+  const a = agentDeviceId?.trim();
+  if (providerDeviceId !== undefined && !p) {
+    return { ok: false, message: 'provider_device_id 不能为空。' };
+  }
+  if (agentDeviceId !== undefined && !a) {
+    return { ok: false, message: 'agent_device_id 不能为空。' };
+  }
+  if (p !== undefined && a !== undefined && p !== a) {
+    return { ok: false, message: 'provider_device_id 与 agent_device_id 同时提供时必须一致。' };
+  }
+  const chosen = p ?? a;
+  if (chosen === undefined) return { ok: true };
+  return { ok: true, agentDeviceId: chosen === LOCAL_AGENT_DEVICE ? null : chosen };
+}
+
 interface CreateWorkerSuccessData {
   workerId: string;
   workerSessionId: string;
@@ -70,7 +90,7 @@ export interface CreateWorkerDeps {
     agent: ControlWorkerAgent;
     model?: string;
     providerId?: string;
-    effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+    effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
     fast?: boolean | 'ultrafast';
     label: string;
     workingDir?: string;
@@ -104,9 +124,9 @@ export const createWorkerSpecSchema = z.object({
     .optional()
     .describe('可选, 模型来源 provider id; 应使用 list_available_models 返回的 provider_id, 不传则由 host 按当前可用来源解析'),
   effort: z
-    .enum(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+    .enum(['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])
     .optional()
-    .describe('可选, reasoning/thinking 强度。Codex GPT worker 支持 low/medium/high/xhigh，部分模型(如 GPT-5.6 Sol)还支持 max/ultra；Claude 支持到 max。显式传入时必须匹配所选 model 能力；当前 worker 模型都不把 minimal 作为可选档。'),
+    .describe('可选，推理强度。按所选模型支持的档位填写。部分 Codex 模型支持 persistent（持久）。'),
   fast: z
     .union([z.boolean(), z.literal('ultrafast')])
     .optional()
@@ -161,7 +181,7 @@ const DESCRIPTION = [
   '- agent: worker agent 类型 (codex / claude-code / pi)',
   '- model: 可选, worker 使用的模型 id; 不传走 host 端默认 fallback',
   '- provider_id: 可选, 模型来源 provider id。优先使用 list_available_models 对应模型返回的 provider_id；显式传入后 host 会严格校验该来源已连接且提供所选模型。',
-  '- effort: 可选, reasoning/thinking 强度 (low / medium / high / xhigh / max / ultra)。Codex: 映射 OpenAI reasoning effort(max/ultra 仅部分模型如 GPT-5.6 Sol 支持); Claude Code: 映射 extended thinking token 预算(无 ultra,自动降级为 max)。显式传入时必须匹配所选 model 能力；当前 worker 模型都不把 minimal 作为可选思考档。',
+  '- effort: 可选，推理强度。Codex 使用 reasoning effort，Claude Code 使用扩展思考预算。按所选模型支持的档位填写，持久档为 persistent。',
   '- fast: 可选 boolean 或 "ultrafast"（仅支持该档位的 Codex 模型）, 是否给 worker 开启 Fast 模式 (更快输出)。用户明确说「fast / 快速 / 开/关 fast」时显式传。对 codex 与 pi worker 生效 (且需所选模型声明 supportsFastMode; 否则自动降级为关); claude-code worker 忽略此参数 (其 fast mode 在 agent 层为 no-op)。不传则继承默认 (New Maker 面板默认或 lead session 的 fastMode)。',
   '- label: worker 短标识, 1-32 chars, 只能含字母、数字、-、_, 同 workflow 内唯一, 用于 switch_focus 定位',
   '- working_dir: 可选，Worker 所在主机上已存在的绝对目录。省略时继承 Lead 任务记录的工作目录（启动时的目录），不会跟随之后 cd 进入的 worktree。希望共用你当前的 worktree（含 git worktree add 自建的）时，请显式传其绝对路径；需要独立的新 worktree 时用 new_worktree。显式 working_dir / new_worktree 按会话权限审批。指定 execution_device_id 时目录属于那台电脑，省略由那台分配；校验失败不回退。',

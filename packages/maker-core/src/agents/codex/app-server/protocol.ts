@@ -187,7 +187,7 @@ export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
  * thread/start 不接 effort (走 server config 默认), 想让 first turn 用用户选的
  * effort, 必须在 first turn/start 透传。
  */
-export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
 
 /**
  * 推理 summary 偏好 — codex_protocol::config_types::ReasoningSummary

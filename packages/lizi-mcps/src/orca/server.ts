@@ -57,6 +57,8 @@ import {
   registerIdleWorkerTool,
   registerEndTeamTool,
   registerArchiveWorkerTool,
+  registerSetWorkerRuntimeTool,
+  type SetWorkerRuntimeDeps,
   registerListAvailableModelsTool,
   type ListAvailableModelsDeps,
   type OrcaMessageDelivery,
@@ -103,7 +105,7 @@ export interface OrcaMcpDeps {
     agent: ControlWorkerAgent;
     model?: string;
     providerId?: string;
-    effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+    effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
     fast?: boolean | 'ultrafast';
     label: string;
     workingDir?: string;
@@ -262,6 +264,8 @@ export interface OrcaMcpDeps {
   archiveWorker: (params: { callerLeadSessionId: string; workerId: string }) => Promise<
     ControlResult<{ workerId: string }, 'WORKER_NOT_FOUND'>
   >;
+  /** 仅在宿主支持切换 Worker 运行配置时注册对应工具。 */
+  setWorkerRuntime?: SetWorkerRuntimeDeps['setWorkerRuntime'];
   /** 列出 agent 可用 model 清单。 */
   listAvailableModels: ListAvailableModelsDeps['listAvailableModels'];
   /** 只读诊断：列出当前 Orca workflow 与 worker sessions。 */
@@ -563,6 +567,12 @@ export function createOrcaMcpServer(
     getSessionContext,
     archiveWorker: deps.archiveWorker,
   });
+  if (deps.setWorkerRuntime) {
+    registerSetWorkerRuntimeTool(sink, {
+      getSessionContext,
+      setWorkerRuntime: deps.setWorkerRuntime,
+    });
+  }
   registerListAvailableModelsTool(sink, {
     getSessionContext,
     listAvailableModels: deps.listAvailableModels,

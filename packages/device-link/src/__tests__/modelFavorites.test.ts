@@ -29,6 +29,8 @@ it("strips unknown fields and rejects invalid identities, duplicates, and effort
   expect(parseModelFavorites([{ ...item, secret: "not transmitted" }])).toEqual(
     [item],
   );
+  const persistent = { ...item, agent: "codex", effort: "persistent" };
+  expect(parseModelFavorites([persistent])).toEqual([persistent]);
   expect(() => parseModelFavorites([item, item])).toThrow("Duplicate");
   expect(() => parseModelFavorites([{ ...item, effort: "最高" }])).toThrow();
   expect(() =>
