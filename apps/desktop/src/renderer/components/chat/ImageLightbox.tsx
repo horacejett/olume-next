@@ -73,7 +73,13 @@ import {
   isImageBytesReachable,
   loadImageSourceBase64,
 } from '@/lib/annotationBurnIn';
-import { parseRemoteMediaUrl } from '../../../shared/remoteMediaUrl';
+import {
+  isRemoteMediaUrl,
+  nextRemoteMediaManualRetryToken,
+  parseRemoteMediaUrl,
+  toRemoteMediaManualRetryUrl,
+} from '../../../shared/remoteMediaUrl';
+import { saveImageAs } from './DownloadImageMenuItem';
 import { toWorkdirRel } from '../../../shared/workdirPath';
 import { openFileInSidebarFileBrowser } from '@/features/right-sidebar/lib/openInSidebarFileBrowser';
 import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
@@ -475,6 +481,14 @@ export function ImageLightbox({
     !failedAnnotationSources.has(currentItem.annotationSourceUrl)
       ? currentItem.annotationSourceUrl
       : currentItem.src;
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
+  const [retryVersion, setRetryVersion] = useState(0);
+  const [manualRetry, setManualRetry] = useState<{ load: string; token: string } | null>(null);
+  const currentLoad = `${index}:${currentSrc}`;
+  const previewImgSrc =
+    manualRetry?.load === currentLoad && isRemoteMediaUrl(currentSrc)
+      ? toRemoteMediaManualRetryUrl(currentSrc, manualRetry.token)
+      : currentSrc;
   const isClosingRef = useRef(false);
   // 右键菜单位置；行为与 LightboxImage 缩略图保持一致。
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
@@ -1251,6 +1265,17 @@ export function ImageLightbox({
     setMenuPos(null);
   }
 
+  function retryPreviewImage() {
+    if (isClosingRef.current) return;
+    setManualRetry(
+      isRemoteMediaUrl(currentSrc)
+        ? { load: currentLoad, token: nextRemoteMediaManualRetryToken() }
+        : null,
+    );
+    setLoadFailed(null);
+    setRetryVersion((value) => value + 1);
+  }
+
   async function handleSaveAs(): Promise<void> {
     try {
       // 有笔迹时另存"所见":烧录成 data: URL 交给同一个 save-as IPC
@@ -1259,18 +1284,8 @@ export function ImageLightbox({
       if (strokesRef.current.length > 0) {
         const { blob } = await materializeAnnotatedImage();
         saveUrl = await blobToDataUrl(blob);
-      } else if (
-        /^data:image\//i.test(currentSrc) &&
-        !/^data:image\/[a-z0-9+.-]+;base64,/i.test(currentSrc)
-      ) {
-        // main 的 save-as 只认无参数的 `data:image/...;base64,` 形式:URL-encoded
-        // 或带 MIME 参数(`;charset=utf-8` 等)的 data: 先经字节层归一化(字节层
-        // 保证输出无参数 mime),否则按钮可见却必抛 INVALID_PARAMS(review P2)。
-        const { base64, mimeType } = await loadImageSourceBase64(currentSrc);
-        saveUrl = `data:${mimeType};base64,${base64}`;
       }
-      const res = await window.electronAPI.saveMediaAs({ url: saveUrl });
-      // 用户在系统对话框里取消不是错误,也不需要 toast。
+      const res = await saveImageAs(saveUrl);
       if (!res.canceled) toast.success(t('chat.media.imageSaved'));
     } catch (err) {
       toast.error(extractIpcError(err)?.message ?? t('chat.media.saveFailed'));
@@ -1452,6 +1467,7 @@ export function ImageLightbox({
     {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: 全屏 overlay 的键盘关闭由全局 Escape 处理；点击关闭是 lightbox 本身的交互。 */}
     <div
       ref={overlayRef}
+      data-lightbox-layer
       style={{
         position: 'fixed',
         inset: 0,
@@ -1481,6 +1497,21 @@ export function ImageLightbox({
         handleClose();
       }}
     >
+      {isRemoteMediaUrl(currentSrc) && loadFailed === currentLoad ? (
+        <div
+          className="absolute z-[2] flex flex-col items-center gap-3 rounded-xl bg-[var(--surface)] p-6 text-[var(--text-secondary)]"
+          role="status"
+        >
+          <p>{t('chat.imageMissing.remote')}</p>
+          <button
+            type="button"
+            className="rounded-full border border-[var(--border-default)] px-4 py-2 text-sm"
+            onClick={retryPreviewImage}
+          >
+            {t('attachmentPreview.retry')}
+          </button>
+        </div>
+      ) : null}
       {/* 图片 + 标注层的公共 transform 容器:缩放/平移作用在容器上,SVG 笔迹
           天然跟随图片。容器是 flex item,尺寸自适应贴合图片盒。 */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: 容器接管缩放/平移/画笔手势;点击背景关闭由 overlay 处理。 */}
@@ -1516,8 +1547,9 @@ export function ImageLightbox({
         onDoubleClick={isAnnotating ? undefined : handleImageDoubleClick}
       >
         <img
+          key={retryVersion}
           ref={imgRef}
-          src={currentSrc}
+          src={previewImgSrc}
           alt=""
           draggable={false}
           style={{
@@ -1532,6 +1564,7 @@ export function ImageLightbox({
             userSelect: 'none',
           }}
           onLoad={(e) => {
+            setLoadFailed(null);
             setNaturalSize({
               src: currentSrc,
               w: e.currentTarget.naturalWidth,
@@ -1546,9 +1579,7 @@ export function ImageLightbox({
             e.stopPropagation();
             setMenuPos({ x: e.clientX, y: e.clientY });
           }}
-          // image-local-cache F4：lightbox 只放大已知可用图片。底层文件消失时
-          // (例如缓存被清理)，关闭 lightbox 并提示；背后的缩略图卡片会显示自己的
-          // ImageMissingPlaceholder，用户仍能看到上下文。
+          // 远程原件失败时保留当前预览并允许重试，本地图片沿用原提示。
           // 例外:历史标注图的未烧录原图丢失而烧录图仍在时,退回烧录图、清空预置
           // 笔迹(在烧录图上叠新标),不关闭。
           onError={() => {
@@ -1560,6 +1591,10 @@ export function ImageLightbox({
               resetDraftStroke();
               setRedoStack([]);
               replaceStrokes([]);
+              return;
+            }
+            if (isRemoteMediaUrl(currentSrc)) {
+              setLoadFailed(currentLoad);
               return;
             }
             toast.warning(t('chat.media.imageMissing'));

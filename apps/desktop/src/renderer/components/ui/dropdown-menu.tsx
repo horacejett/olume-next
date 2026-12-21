@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 
 import { cn } from '@/lib/utils';
@@ -47,6 +48,35 @@ type PanelHighlightProps = {
 
 const DropdownMenu = DropdownMenuPrimitive.Root;
 
+function DropdownMenuFixedAnchor({
+  x,
+  y,
+  portalContainer,
+}: {
+  x: number;
+  y: number;
+  portalContainer?: HTMLElement | null;
+}) {
+  const trigger = (
+    <DropdownMenuPrimitive.Trigger asChild>
+      <span
+        aria-hidden
+        data-fixed-menu-anchor=""
+        style={{
+          position: 'fixed',
+          left: x,
+          top: y,
+          width: 0,
+          height: 0,
+          pointerEvents: 'none',
+        }}
+      />
+    </DropdownMenuPrimitive.Trigger>
+  );
+  if (typeof document === 'undefined' || !document.body) return trigger;
+  return createPortal(trigger, portalContainer ?? document.body);
+}
+
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 
 const DropdownMenuGroup = DropdownMenuPrimitive.Group;
@@ -86,7 +116,7 @@ DropdownMenuSubTrigger.displayName = DropdownMenuPrimitive.SubTrigger.displayNam
 
 // SubContent 必须走 Portal 挂到 body,不能作为父 Content 的 DOM 后代原地渲染。
 // Radix 默认不给 SubContent 套 Portal,但我们的菜单 surface(共享默认与 MENU_CONTENT_CLASS
-// 都是 bg-[var(--cmd-palette-bg)])在 CINDY 毛玻璃主题下会拿到 `backdrop-filter: blur`
+// 都是 bg-[var(--cmd-palette-bg)])在毛玻璃主题下会拿到 `backdrop-filter: blur`
 // (globals.css 的 E4D 毛玻璃规则)。`backdrop-filter` 非 none 会让父 Content 成为
 // fixed 定位后代的 containing block,于是子菜单的 Popper wrapper(position:fixed)不再
 // 逃逸到外层 popper wrapper,而是被父 Content 的 `overflow-hidden` 裁掉 —— 表现为
@@ -118,9 +148,11 @@ DropdownMenuSubContent.displayName = DropdownMenuPrimitive.SubContent.displayNam
 
 const DropdownMenuContent = React.forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content> & PanelHighlightProps
->(({ className, sideOffset = 4, hoverHighlight = true, children, ...props }, ref) => (
-  <DropdownMenuPrimitive.Portal>
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content> & PanelHighlightProps & {
+    portalContainer?: HTMLElement | null;
+  }
+>(({ className, portalContainer, sideOffset = 4, hoverHighlight = true, children, ...props }, ref) => (
+  <DropdownMenuPrimitive.Portal container={portalContainer}>
     <DropdownMenuPrimitive.Content
       ref={useMenuPanel(ref, { highlight: hoverHighlight })}
       {...{ [MENU_PANEL_ATTR]: '' }}
@@ -293,6 +325,7 @@ DropdownMenuShortcut.displayName = 'DropdownMenuShortcut';
 export {
   DropdownMenu,
   DropdownMenuTrigger,
+  DropdownMenuFixedAnchor,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuCheckboxItem,

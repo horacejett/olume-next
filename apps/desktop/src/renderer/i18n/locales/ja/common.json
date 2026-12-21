@@ -11237,6 +11237,14 @@
   "common": {
     "dismiss": "閉じる"
   },
+  "attachmentPreview": {
+    "more": "その他の操作",
+    "open": "プレビューを開く",
+    "retry": "再試行",
+    "video": "動画",
+    "previous": "前の添付ファイル",
+    "next": "次の添付ファイル"
+  },
   "commonUi": {
     "clearSearch": "検索をクリア",
     "retry": "再試行",

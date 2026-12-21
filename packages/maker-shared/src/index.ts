@@ -1,6 +1,7 @@
 export * from './agentCapabilities.js';
 export * from './agentInputProjection.js';
 export * from './agentTask.js';
+export * from './attachmentPreview.js';
 export * from './branding.js';
 export * from './brandIdentity.js';
 export * from './commandIntent.js';
