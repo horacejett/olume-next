@@ -127,3 +127,7 @@ export function normalizeSessionSource(source: unknown): SessionSource {
     ? source
     : 'desktop';
 }
+
+export function isTeammateTaskSession(session: { source?: unknown; companion?: { role?: unknown; taskProjectDir?: string } | null }): boolean {
+  return session.source === 'bot' && (session.companion?.role === 'routine' || session.companion?.role === 'channel' || session.companion?.role === 'group');
+}

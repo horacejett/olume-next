@@ -4200,6 +4200,36 @@ describe('AgentIslandService native publishing', () => {
     }
   });
 
+  it('只读活动快照标记未结束的静默运行，完成宽限期和推送不携带该标志', async () => {
+    const { AgentIslandService } = await import('../service.js');
+    const onSessionActivityChange = vi.fn<(rows: readonly AgentIslandSessionActivity[]) => void>();
+    const service = new AgentIslandService({
+      getMainWindow: () => null,
+      nativeHost: { failed: false, headless: true, publish: () => true, suspend: () => undefined },
+      onSessionActivityChange,
+    });
+    const meta = { sessionId: 'silent', agentKind: 'codex' } as const;
+    const run = { scheduleId: 'schedule', runId: 'run', sessionId: meta.sessionId };
+    try {
+      service.setEnabled(false);
+      service.handleScheduleEvent({ type: 'silenced', ...run });
+      service.handleUserPrompt(meta, 'silent run');
+      const snapshot = service.getSessionActivitySnapshot(meta.sessionId);
+      expect(snapshot).toMatchObject({ sessionId: meta.sessionId, phase: 'running', inflightSilenced: true });
+      expect(service.getSessionActivitySnapshots()).toEqual([snapshot]);
+      expect(snapshot).not.toHaveProperty('compactDetail');
+      const pushed = onSessionActivityChange.mock.calls.at(-1)?.[0]?.[0];
+      expect(pushed).toMatchObject({ sessionId: meta.sessionId, phase: 'running' });
+      expect(pushed).not.toHaveProperty('inflightSilenced');
+      service.handleScheduleEvent({ type: 'completed', ...run, silenced: true });
+      expect(service.getSessionActivitySnapshots().some(item => item.inflightSilenced)).toBe(false);
+      service.handleUserPrompt(meta, 'manual follow-up');
+      expect(service.getSessionActivitySnapshot(meta.sessionId)).not.toHaveProperty('inflightSilenced');
+    } finally {
+      service.resetRuntimeState();
+    }
+  });
+
   it('keeps a silenced run quiet across intermediate agent dones without scheduler completed', async () => {
     vi.useFakeTimers();
     try {

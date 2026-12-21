@@ -107,6 +107,10 @@ function readPushSessionAccess(single: Lookup, ids: readonly string[], kind: Rem
   return round.result.then((access) => Promise.all(ids.map((id) => access.get(id) ?? 'hidden')));
 }
 
+function readSingleAccess(single: Lookup, id: string, kind: RemoteSessionLookupKind): Promise<RemoteBotSessionAccess> {
+  return readPushSessionAccess(single, [id], kind).then((rows) => rows[0] ?? 'hidden');
+}
+
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
@@ -159,12 +163,31 @@ export async function assertRemoteBotInvocationAllowed(args: unknown[], channel 
   }
   if (channel === DL_HISTORY_QUERY_CHANNEL) {
     if (!lookup) throw new Error('[HOST_NOT_READY] History visibility is not ready');
-    const ids = record(record(args[0])?.args)?.session_ids;
+    const request = record(args[0]);
+    const query = record(request?.args);
+    const ids = query?.session_ids;
     if (ids !== undefined && (!Array.isArray(ids) || ids.length > 50 || ids.some((id) => typeof id !== 'string' || !id || id.length > 512))) {
       throw new Error('[INVALID_PARAMS] Invalid history session IDs');
     }
-    // The source query applies visibility before ranking/pagination. Looking up
-    // requested IDs here would distinguish hidden sessions from missing ones.
+    if (request?.tool === 'list_tasks') {
+      const teammateId = query?.teammate_id;
+      if (teammateId !== undefined) {
+        if (typeof teammateId !== 'string' || !teammateId || teammateId.length > 256) {
+          throw new Error('[INVALID_PARAMS] Invalid history teammate ID');
+        }
+        if (await readSingleAccess(lookup, teammateId, 'bot') === 'hidden') throw new Error('[NOT_FOUND] History page is no longer available');
+      }
+      const originId = query?.origin_session_id;
+      if (originId !== undefined) {
+        if (typeof originId !== 'string' || !originId || originId.length > 512) {
+          throw new Error('[INVALID_PARAMS] Invalid history origin session ID');
+        }
+        if (!originId.includes('::')) {
+          const access = await readSingleAccess(lookup, originId, 'session');
+          if (access === 'hidden' || access === 'background') throw new Error('[NOT_FOUND] History page is no longer available');
+        }
+      }
+    }
     return;
   }
   if (channel === 'maker:review:start') {
@@ -247,6 +270,19 @@ export async function assertRemoteBotInvocationAllowed(args: unknown[], channel 
   }
 }
 
+async function assertHistoryReferences(ids: unknown[], kind: 'session' | 'bot', allowBackground = true): Promise<void> {
+  if (!lookup) throw new Error('[HOST_NOT_READY] History visibility is not ready');
+  if (ids.length > 1000 || ids.some(id => typeof id !== 'string' || !id || id.length > 512))
+    throw new Error('[INVALID_PARAMS] Invalid history result');
+  const unique = [...new Set(ids as string[])];
+  const access = batchLookup ? await batchLookup(unique, kind)
+    : new Map(await Promise.all(unique.map(async id => [id, await lookup!(id, kind)] as const)));
+  const allowed: RemoteBotSessionAccess[] = kind === 'bot' ? ['visible'] : ['ordinary', 'visible'];
+  if (kind === 'session' && allowBackground) allowed.push('background');
+  if (unique.some(id => !allowed.includes(access.get(id) ?? 'hidden')))
+    throw new Error('[NOT_FOUND] History page is no longer available');
+}
+
 export async function projectRemoteSessionResult(channel: string, value: unknown): Promise<unknown> {
   if (channel === 'local-db:conversations:search') {
     if (!lookup) throw new Error('[HOST_NOT_READY] History visibility is not ready');
@@ -272,6 +308,38 @@ export async function projectRemoteSessionResult(channel: string, value: unknown
     // Rechecked on normal, cached and queued delivery by the existing dispatch path.
     const row = record(value);
     if (!row || row.ok !== true) return value;
+    if (Array.isArray(row.tasks)) {
+      if (typeof row.teammate_id === 'string') {
+        await assertHistoryReferences([row.teammate_id], 'bot');
+      }
+      const recent = Array.isArray(row.recentInView) ? row.recentInView : null;
+      const taskRows = [...row.tasks, ...(recent ?? [])].map(record);
+      await assertHistoryReferences(taskRows.map(item => item?.id), 'session', false);
+      const botIds = [...new Set(taskRows.flatMap(item => [item?.ownerBotId, record(item?.companion)?.id])
+        .filter((id): id is string => typeof id === 'string'))];
+      if (!botIds.length) return value;
+      const visible = batchLookup
+        ? await batchLookup(botIds, 'bot')
+        : new Map(await Promise.all(botIds.map(async id => [id, await lookup!(id, 'bot')] as const)));
+      const projectTask = (item: unknown) => {
+        const { ownerBotId, companion, ...task } = record(item)!;
+        const companionRef = record(companion);
+        const companionId = companionRef?.id;
+        const canShowCompanion = typeof companionId === 'string' && visible.get(companionId) === 'visible';
+        if (!canShowCompanion && companionRef && (
+          companionRef.role !== 'collab' || task.kind === 'companion'
+            || (typeof companionRef.name === 'string' && task.title === companionRef.name.trim().slice(0, 100))
+        )) {
+          throw new Error('[NOT_FOUND] History page is no longer available');
+        }
+        return {
+          ...task,
+          ...(typeof ownerBotId === 'string' && visible.get(ownerBotId) === 'visible' ? { ownerBotId } : {}),
+          ...(canShowCompanion ? { companion } : {}),
+        };
+      };
+      return { ...row, tasks: row.tasks.map(projectTask), ...(recent ? { recentInView: recent.map(projectTask) } : {}) };
+    }
     const listing = Array.isArray(row.sessions);
     if (!listing && !Array.isArray(row.hits)) throw new Error('[INVALID_PARAMS] Invalid history result');
     const entries = (listing ? row.sessions : row.hits) as unknown[];

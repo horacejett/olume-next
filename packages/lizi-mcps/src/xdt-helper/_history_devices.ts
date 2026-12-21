@@ -182,18 +182,19 @@ export async function queryHistoryDevices(
   },
 ): Promise<XdtHelperToolResult> {
   const assertCurrent = deps.history.remote?.captureAccess() ?? (() => {});
-  const scope = await resolveHistoryScope(
-    deps.history,
-    deps.getSessionContext,
-    null,
-  );
-  assertCurrent();
-  if (!scope.ok) return errorPayload(scope.errorCode, scope.message);
-  if (scope.sessionIds !== null)
-    return errorPayload(
-      "HISTORY_SCOPE_DENIED",
-      "当前伙伴只能查询自己的本机历史。",
-    );
+  async function checkAccess() {
+    const scope = await resolveHistoryScope(deps.history, deps.getSessionContext, null);
+    assertCurrent();
+    if (!scope.ok) return errorPayload(scope.errorCode, scope.message);
+    if (!scope.unrestricted)
+      return errorPayload(
+        "HISTORY_SCOPE_DENIED",
+        "当前伙伴只能查询自己的本机历史。",
+      );
+    return null;
+  }
+  const denied = await checkAccess();
+  if (denied) return denied;
   if (!deps.history.remote)
     return errorPayload("REMOTE_UNSUPPORTED", "当前宿主不支持跨设备历史查询。");
   if (args.device === "all" && args.cursor)
@@ -287,6 +288,11 @@ export async function queryHistoryDevices(
         }),
       )),
     );
+  }
+  // 设备仍属同一账号时，任务也可能已转为共享或来访输入。交付整页前重新验证。
+  if (tool === "list_tasks") {
+    const revoked = await checkAccess();
+    if (revoked) return revoked;
   }
   assertCurrent();
   return okPayload({

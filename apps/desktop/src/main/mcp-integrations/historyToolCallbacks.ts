@@ -2,16 +2,18 @@ import type { ToolCallAuthorizer, XdtHelperMcpDeps } from '@cindy/mcps';
 import { listWorkdirsForHistory, listSessionsForHistory, getMessagesForHistory } from '../localDb/chatHistoryReader.js';
 import { searchChatHistoryHybrid } from '../localDb/chatHistorySearch.js';
 import { listBotHistorySessionIds, resolveBotHistoryScope } from '../localDb/botHistoryScope.js';
-import { getDbClient, isDbClientNotReadyError } from '../localDb/client/current.js';
+import { getCurrentDbClientSnapshot, getDbClient, isDbClientNotReadyError } from '../localDb/client/current.js';
 import { createCompanionCloudHistoryCallbacks, type CompanionCloudHistoryDeps } from './companionCloudHistory.js';
 import { readChatHistoryMessages, type ChatHistoryReaderDeps } from './remoteChatHistory.js';
+import { createTaskInboxHistory, type LocalTaskInboxDeps } from './taskInboxHistory.js';
 
 export function createHistoryToolCallbacks(deps: {
   authorizeCall: ToolCallAuthorizer;
   invokeRemote: ChatHistoryReaderDeps['invokeRemote'];
+  taskInbox?: LocalTaskInboxDeps;
   companionCloud?: Omit<CompanionCloudHistoryDeps, 'readLocalMessages'>;
 }): Pick<NonNullable<XdtHelperMcpDeps['history']>,
-  'resolveSessionScope' | 'listWorkdirs' | 'listSessions'
+  'resolveSessionScope' | 'listWorkdirs' | 'listSessions' | 'listTasks' | 'resolveCallerTaskOwner'
   | 'getMessages' | 'searchChatHistory' | 'searchCompanionRooms'> {
   const failure = (error: unknown) => ({ ok: false as const,
     errorCode: isDbClientNotReadyError(error) ? 'HOST_NOT_READY' as const : 'INTERNAL' as const,
@@ -33,7 +35,8 @@ export function createHistoryToolCallbacks(deps: {
         if (blocked()) return currentOnly;
         const db = cloud ? cloud.getDb() : getDbClient();
         if (!db) return unavailable;
-        const changed = () => cloud && !cloud.isScopeCurrent(db);
+        const owner = getCurrentDbClientSnapshot();
+        const changed = () => owner !== getCurrentDbClientSnapshot() || (cloud && !cloud.isScopeCurrent(db));
         if (changed()) return unavailable;
         const access = await deps.authorizeCall({ sessionId: callerSessionId, server: 'cindy_helper', tool: 'history', args: {} });
         if (changed()) return unavailable;
@@ -60,6 +63,11 @@ export function createHistoryToolCallbacks(deps: {
         return blocked() ? currentOnly : { ok: true, sessionIds };
       } catch (error) { return failure(error); }
     },
+    ...(deps.taskInbox ? createTaskInboxHistory({
+      ...deps.taskInbox,
+      remoteVisibleOnly: false,
+      isCallerBlocked: deps.companionCloud?.isCallerBlocked,
+    }) : {}),
     async listWorkdirs(args) {
       try { return { ok: true, page: await listWorkdirsForHistory(args) }; }
       catch (error) { return failure(error); }

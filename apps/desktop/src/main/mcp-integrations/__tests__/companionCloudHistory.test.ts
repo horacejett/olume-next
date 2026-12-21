@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('../../localDb/client/current.js', () => ({
   getDbClient: () => h.client!,
+  getCurrentDbClientSnapshot: () => null,
   isDbClientNotReadyError: () => false,
 }));
 

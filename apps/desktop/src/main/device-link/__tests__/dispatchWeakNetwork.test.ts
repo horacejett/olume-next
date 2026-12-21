@@ -17,6 +17,7 @@ import {
   SHARED_TASK_CAPABILITY,
   DeviceLinkError,
   DEVICE_LINK_CAPABILITY_HISTORY_VIEW_V1,
+  DL_HISTORY_QUERY_CHANNEL,
   DL_SUBSCRIBE_CHANNEL,
   INVOKE_TIMEOUT_OVERRIDES_MS,
   PROTOCOL_VERSION,
@@ -501,6 +502,30 @@ describe('[2b] outbox 重试只在状态转换时记日志', () => {
   afterEach(() => {
     setRemoteBotSessionLookup(null);
     invokeRegistry.reset();
+  });
+
+  // integration。已有私有话题用例未覆盖收件箱查询和搜索未命中的备用列表。
+  // 首次发送背压后隐藏其中一条，重发必须重新校验整页且不得重新查询。
+  it('任务收件箱积压期间最近任务变为隐藏，重发不返回原页面', async () => {
+    const host = wireBackpressuredHost();
+    let hidden = false;
+    setRemoteBotSessionLookup(async id => hidden && id === 'recent' ? 'hidden' : 'ordinary');
+    const page = { ok: true, tasks: [], queryMatched: false, recentInView: [{ id: 'recent', title: '重发前隐藏' }] };
+    const query = vi.fn(() => page);
+    invokeRegistry.register(DL_HISTORY_QUERY_CHANNEL, query);
+    host.frame({
+      ...statInvoke,
+      payload: { channel: DL_HISTORY_QUERY_CHANNEL, args: [{ tool: 'list_tasks', args: { query: '未命中' } }] },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.sendInvokeResult).toHaveBeenCalledWith('ctrl-phone', 'stat-1', { ok: true, result: page });
+    hidden = true;
+    host.drain();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(query).toHaveBeenCalledOnce();
+    expect(host.sendInvokeResult).toHaveBeenLastCalledWith('ctrl-phone', 'stat-1', expect.objectContaining({ ok: false }));
+    expect(JSON.stringify(host.sendInvokeResult.mock.calls.at(-1))).not.toContain('重发前隐藏');
+    expect(__testing.remoteInvokeResultOutboxSize()).toBe(0);
   });
 
   it('rechecks private-topic ownership after backpressure without executing the handler again', async () => {

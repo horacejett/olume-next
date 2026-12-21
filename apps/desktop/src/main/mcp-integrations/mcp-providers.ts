@@ -81,6 +81,7 @@ import {
 } from '../maker-ipc/register.js';
 import { createBotProfile } from '../localDb/ipc/bots.js';
 import { submitGithubIssueForSession } from '../github-issue/index.js';
+import { buildHistorySessionDeepLink } from '../deepLink.js';
 import { createHistoryToolCallbacks } from './historyToolCallbacks.js';
 import { isSessionSharedTaskActive } from '../device-link/sharedTaskDispatch.js';
 import { authorizeGroupTool } from '../maker-ipc/botGroupToolAuthorization.js';
@@ -1240,7 +1241,16 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       }),
       history: {
         remote: deps.historyRemote,
+        sessionUrl: (sessionId) => buildHistorySessionDeepLink(sessionId, getDeviceId()),
         ...createHistoryToolCallbacks({
+          taskInbox: {
+            getLiveSession: getTaskActionSession,
+            listQueuedCounts: async (sessionIds) => {
+              const svc = tryGetOrcaCollabService();
+              const res = svc ? await svc.listSessionQueuedCounts(sessionIds) : null;
+              return res?.ok ? res.counts : null;
+            },
+          },
           authorizeCall: authorizeTaskToolCall,
           invokeRemote: deps.invokeRemote,
           companionCloud: {
