@@ -147,6 +147,15 @@ importers:
       '@babel/parser':
         specifier: ^7.29.7
         version: 7.29.7
+      '@cindy/agent-net':
+        specifier: workspace:*
+        version: link:../../packages/agent-net
+      '@cindy/agent-net-protocol':
+        specifier: workspace:*
+        version: link:../../packages/agent-net-protocol
+      '@cindy/agent-net-relay':
+        specifier: workspace:*
+        version: link:../../packages/agent-net-relay
       '@cindy/anthropic-compat-proxy':
         specifier: workspace:*
         version: link:../../packages/anthropic-compat-proxy
