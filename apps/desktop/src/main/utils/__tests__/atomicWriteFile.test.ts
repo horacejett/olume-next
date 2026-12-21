@@ -8,6 +8,7 @@ import {
   AtomicBackupUnrecoverableError,
   atomicWriteFileSync,
   readAtomicFileSync,
+  renameSyncWithRetry,
 } from '../atomicWriteFile';
 
 const roots: string[] = [];
@@ -17,7 +18,7 @@ afterEach(() => {
 });
 
 function makeFile(contents = 'old'): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-atomic-write-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-atomic-write-'));
   roots.push(root);
   const file = path.join(root, 'state.json');
   fs.writeFileSync(file, contents);
@@ -34,7 +35,7 @@ describe('atomicWriteFileSync', () => {
   });
 
   it('creates the parent directory when missing', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-atomic-write-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-atomic-write-'));
     roots.push(root);
     const file = path.join(root, 'nested', 'deep', 'state.json');
     atomicWriteFileSync(file, 'created');
@@ -171,5 +172,73 @@ describe('readAtomicFileSync', () => {
     expect(readAtomicFileSync(file)).toBe('only-snapshot');
     expect(fs.readFileSync(file, 'utf8')).toBe('only-snapshot');
     expect(fs.existsSync(`${file}.bak`)).toBe(false);
+  });
+
+  it('检查状态时只读备份，不在安装锁外恢复主文件', () => {
+    const file = makeFile('selected');
+    fs.renameSync(file, `${file}.bak`);
+    expect(readAtomicFileSync(file, { repair: false })).toBe('selected');
+    expect(fs.existsSync(file)).toBe(false);
+    expect(fs.readFileSync(`${file}.bak`, 'utf8')).toBe('selected');
+    fs.unlinkSync(`${file}.bak`);
+    expect(readAtomicFileSync(file, { repair: false })).toBeNull();
+  });
+
+  it('avoids redundant existsSync checks on present files and duplicate reads on absent files', () => {
+    const present = makeFile('fast-path');
+    const absent = path.join(path.dirname(present), 'absent.json');
+    const existsSpy = vi.spyOn(fs, 'existsSync');
+    const readSpy = vi.spyOn(fs, 'readFileSync');
+    try {
+      expect(readAtomicFileSync(present)).toBe('fast-path');
+      expect(existsSpy).toHaveBeenCalledTimes(0);
+      expect(readSpy).toHaveBeenCalledTimes(1);
+
+      existsSpy.mockClear();
+      readSpy.mockClear();
+      expect(readAtomicFileSync(absent)).toBeNull();
+      expect(readSpy).toHaveBeenCalledTimes(1);
+      expect(existsSpy).toHaveBeenCalledTimes(1);
+      expect(existsSpy).toHaveBeenCalledWith(`${absent}.bak`);
+    } finally {
+      existsSpy.mockRestore();
+      readSpy.mockRestore();
+    }
+  });
+});
+
+describe('renameSyncWithRetry', () => {
+  it.each([
+    ['win32', true, 2],
+    ['win32', false, 1],
+    ['darwin', true, 1],
+  ] as const)('仅在 Windows 显式开启时重试 EPERM (%s, %s)', (platform, retry, calls) => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }));
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => {})
+      .mockImplementationOnce(() => { throw Object.assign(new Error('文件暂时锁定'), { code: 'EPERM' }); });
+    const guard = vi.fn();
+    try {
+      const run = () => renameSyncWithRetry('from', 'to', retry, guard);
+      if (calls === 1) expect(run).toThrow('文件暂时锁定');
+      else run();
+      expect(rename).toHaveBeenCalledTimes(calls);
+      expect(guard).toHaveBeenCalledTimes(calls);
+    } finally {
+      rename.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('重试之前写入条件失效时终止，不执行下一次重命名', () => {
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('占用'), { code: 'EBUSY' });
+    });
+    const guard = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => { throw new Error('已取消'); });
+    try {
+      expect(() => renameSyncWithRetry('from', 'to', false, guard)).toThrow('已取消');
+      expect(rename).toHaveBeenCalledOnce();
+    } finally {
+      rename.mockRestore();
+    }
   });
 });
