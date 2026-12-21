@@ -11010,6 +11010,44 @@
         "unbound": "让 {{name}} 处理通过 X 官方机器人发来的提问。",
         "managed": "X 提问由 BOT 处理。可在该 BOT 的消息平台设置中更改绑定。",
         "riskBody": "X 提问会使用 BOT 的共享记忆、能力和工作目录，回答会公开。请勿通过 X 处理私人信息。专线不会直接使用 BOT 的私聊记录。"
+      },
+      "edit": {
+        "button": "编辑"
+      },
+      "plugin": {
+        "disabled": "插件已停用",
+        "uninstalled": "插件已卸载",
+        "settings": "插件设置",
+        "find": "查找插件",
+        "removeDescription": "这会断开插件与 {{name}} 的连接。已有对话记录会保留。",
+        "platforms": "插件平台",
+        "privateChatConfigured": "已开启私聊授权",
+        "privateChatUnconfigured": "未开启私聊授权",
+        "bind": {
+          "action": "连接",
+          "title": "将{{platform}}连接到 {{name}}？",
+          "description": "连接后，插件可以查看 {{name}} 的名称和绑定状态。",
+          "privateAccess": "私聊授权为可选项。仅选择你自己的私聊，授权范围不包括其他私聊和群聊。",
+          "senderLabel": "你的账号 ID",
+          "senderPlaceholder": "在插件设置页查看的个人账号 ID",
+          "routeLabel": "私聊标识",
+          "routePlaceholder": "从插件设置页复制的私聊标识",
+          "pairRequired": "请同时填写或同时清空这两项。",
+          "invalid": "请检查账号 ID 和私聊标识的格式。",
+          "failed": "无法连接{{platform}}。",
+          "unavailable": "此插件已无法连接。",
+          "openSettings": "打开插件设置",
+          "candidatesLabel": "选择要授权的私聊",
+          "noPrivateAccess": "暂不开启私聊授权",
+          "manualToggle": "手动填写",
+          "hideManualToggle": "收起手动填写"
+        },
+        "edit": {
+          "title": "编辑 {{platform}} 连接",
+          "description": "两项都留空即可取消私聊授权。",
+          "action": "保存",
+          "failed": "未能保存 {{platform}} 的设置。"
+        }
       }
     },
     "voiceMode": {
