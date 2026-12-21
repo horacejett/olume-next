@@ -1,8 +1,12 @@
-// OLUME 修改自 Cindy v0.1.192（Apache-2.0），保留无需桌面授权桥的四项原测。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMaintenanceDrain, hostMaintenanceSources } from './maintenance-drain.ts';
 import { idleMaintenanceSources } from './test-support/maintenance-activity.ts';
+
+import { OrcaWorkerPermissionConfirmBridge } from '../../desktop/src/main/maker-ipc/orcaWorkerPermissionConfirmBridge.ts';
+import { GhostGrantConfirmBridge } from '../../desktop/src/main/cindy-brain/ghostGrantConfirmBridge.ts';
+import { GhostSetupInteractionBridge } from '../../desktop/src/main/cindy-brain/ghostSetupInteractionBridge.ts';
+import { MAKER_PUSH } from '../../desktop/src/main/maker-ipc/channels.ts';
 
 function manualClock() {
   let now = 0;
@@ -107,6 +111,41 @@ test('maintenance releases on a pending answer, a failed probe, a disconnected c
   assert.equal(gate.closed, false);
 });
 
+test('maintenance observes Orca, file and plugin confirmations before and after the first drained result', async () => {
+  const broadcast = (channel: string) => {
+    if (channel === MAKER_PUSH.INTERACTION_REQUEST) gate.onHostEvent?.({ type: 'interaction_request' });
+  };
+  const orca = new OrcaWorkerPermissionConfirmBridge({ broadcast });
+  const files = new GhostGrantConfirmBridge({ broadcast });
+  const plugins = new GhostSetupInteractionBridge({ broadcast });
+  const { interaction } = hostMaintenanceSources(idleMaintenanceSources(), {
+    orca: () => orca.pendingSnapshots().length, files: () => files.pendingSnapshots().length,
+    plugins: () => plugins.pendingSnapshots().length,
+  });
+  const gate = createMaintenanceDrain({ ...idleMaintenanceSources(), interaction }, () => {});
+  for (const request of [
+    () => { void orca.request('s', { title: 'test', description: 'test' }); },
+    () => { void files.request('s', { ghostId: 'test', ghostName: 'test', lane: 'attachments', items: [] }); },
+    () => plugins.open('s', { kind: 'plugin_setup', revision: 1, requestId: 'setup', ghost: { id: 'g', name: 'g' }, steps: [] }, () => {}),
+  ]) {
+    const ready = gate.prepare(new AbortController().signal);
+    assert.equal(await ready.result, 'drained');
+    try {
+      request();
+      assert.equal(interaction(), 1);
+      assert.equal(gate.closed, false);
+      const now = gate.prepare(new AbortController().signal);
+      assert.equal(await now.result, 'deferred');
+      assert.deepEqual(now.blockers, [{ category: 'interaction', count: 1 }]);
+    } finally {
+      orca.cleanupForSession('s', 'session_closed');
+      files.cleanupForSession('s', 'session_closed');
+      plugins.close('setup', 'closed');
+    }
+    assert.equal(ready.commitIfDrained(() => assert.fail()), false);
+  }
+});
+
 test('maintenance revokes drained attempts while an activity probe is temporarily unknown', async () => {
   const clock = manualClock();
   let count: number | null = 0;
@@ -118,4 +157,22 @@ test('maintenance revokes drained attempts while an activity probe is temporaril
   count = 0;
   assert.equal(gate.closed, false);
   assert.equal(attempt.commitIfDrained(() => assert.fail()), false);
+});
+
+test('verified Host counters replace only their own activity sources and recheck before maintenance', async () => {
+  const sources = idleMaintenanceSources();
+  const partial = hostMaintenanceSources(sources, undefined, { terminal: () => 0 });
+  assert.equal(partial.terminal(), 0);
+  assert.equal(partial.ghost(), null);
+  assert.equal(partial.slot(), null);
+  let transfers = 0;
+  const counters = hostMaintenanceSources(sources, undefined, {
+    terminal: () => 0, ghost: () => 0, slot: () => 0, remote: () => transfers,
+  });
+  const gate = createMaintenanceDrain(counters, () => {});
+  const attempt = gate.prepare(new AbortController().signal);
+  assert.equal(await attempt.result, 'drained');
+  transfers++;
+  assert.equal(attempt.commitIfDrained(() => assert.fail()), false);
+  assert.equal(gate.closed, false);
 });
