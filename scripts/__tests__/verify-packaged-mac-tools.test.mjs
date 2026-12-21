@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import plist from 'plist';
+import { createPackage } from '@electron/asar';
 
 import { writeDirDistManifest } from '../../tools/shared/dir-dist-manifest.mjs';
 import { sha256File } from '../../tools/shared/verify-sha256.mjs';
@@ -18,7 +19,7 @@ const platformKey = 'darwin-arm64';
 const commit = 'a'.repeat(40);
 const macho = Buffer.from('cffaedfe01', 'hex');
 
-function fixture(t) {
+async function fixture(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'Mac <test> & ')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const app = path.join(dir, 'OLUME.app');
@@ -84,6 +85,12 @@ function fixture(t) {
     }
   }
   write('tools/agent-runtimes/manifest.json', JSON.stringify({ platformKey, versions }));
+  write('tools/login-item/olume-login-item.node');
+  write('tools/trackpad/olume-trackpad.node');
+  const build = path.join(dir, 'input', '.vite/build');
+  fs.mkdirSync(build, { recursive: true });
+  fs.writeFileSync(path.join(build, 'claudeCliStatusWorker.js'), 'throw Error("fixture");');
+  await createPackage(path.join(dir, 'input'), entry('app.asar'));
   write('agent-net/olume-agent-net.node');
   write('agent-net/core.wasm', Buffer.from('0061736d01000000', 'hex'));
   write('agent-net/relay.mjs', 'export {}');
@@ -92,6 +99,10 @@ function fixture(t) {
   function run(file, args) {
     if (file === '/usr/bin/lipo') return 'arm64';
     if (file === '/usr/bin/codesign') return '';
+    if (file === process.execPath && args.at(-1)?.endsWith('olume-login-item.node')) return '["start"]';
+    if (file === process.execPath && args.at(-1)?.endsWith('olume-trackpad.node'))
+      return '["start","position","stop","watchScrollPhase","unwatchScrollPhase"]';
+    if (file === process.execPath && args.at(-1)?.endsWith('mock-cli')) return '{"status":{"loggedIn":false}}';
     if (file === process.execPath) return '{"ok":false,"code":"AGENT_NET_ENGINE_CLOSED"}';
     if (args[0] === '--version' && outputs.has(file)) return outputs.get(file);
     throw new Error('意外程序 ' + file);
@@ -101,24 +112,27 @@ function fixture(t) {
 }
 
 test('成品工具按签名后的字节验收，保留每种工具的版本和独立摘要', async t => {
-  const { verify, entry } = fixture(t);
+  const { verify, entry } = await fixture(t);
   const result = await verify();
   assert.equal(result.sourceCommit, commit);
   assert.equal(result.tools.ripgrep.sha256, sha256File(entry('tools/ripgrep/rg')));
   assert.equal(result.tools.codex.sha256, sha256File(entry('tools/agent-runtimes/codex/bin/codex')));
   assert.equal(result.tools.agentNet.sha256, sha256File(entry('agent-net/olume-agent-net.node')));
   assert.equal(result.tools.agentNet.binding, 'loaded');
+  assert.equal(result.tools.loginItem.sha256, sha256File(entry('tools/login-item/olume-login-item.node')));
+  assert.equal(result.tools.trackpad.sha256, sha256File(entry('tools/trackpad/olume-trackpad.node')));
+  assert.equal(result.tools.claudeStatus.worker, 'loaded');
 });
 
 test('不能从未签名的目录、旧提交或其他架构借用结果', async t => {
-  const { verify, run } = fixture(t);
+  const { verify, run } = await fixture(t);
   await assert.rejects(verify({ expectedCommit: 'b'.repeat(40) }), /提交/);
   await assert.rejects(verify({ run: (file, args) => file === '/usr/bin/lipo' ? 'x86_64' : run(file, args) }), /架构/);
   await assert.rejects(verify({ run(file) { if (file === '/usr/bin/codesign') throw new Error('签名失败'); } }), /签名失败/);
 });
 
 test('四个 CLI 均按实际输出核对版本，Agent-Net 绑定调用必须有效', async t => {
-  const { verify, run, outputs } = fixture(t);
+  const { verify, run, outputs } = await fixture(t);
   for (const binary of outputs.keys()) {
     await assert.rejects(verify({ run: (file, args) => file === binary ? '0.0.1' : run(file, args) }), /版本/);
   }
@@ -126,7 +140,7 @@ test('四个 CLI 均按实际输出核对版本，Agent-Net 绑定调用必须�
 });
 
 test('同长度字节变化、缺原生库、包内文件缺失或指向包外时拦截', async t => {
-  const { verify, entry, write, seal } = fixture(t);
+  const { verify, entry, write, seal } = await fixture(t);
   const rg = entry('tools/ripgrep/rg');
   fs.writeFileSync(rg, Buffer.from('cffaedfe02', 'hex'));
   await assert.rejects(verify(), /摘要/);
@@ -147,4 +161,26 @@ test('同长度字节变化、缺原生库、包内文件缺失或指向包外�
   write('tools/agent-runtimes/pi/theme/light.json', '[]');
   seal();
   await assert.rejects(verify(), /light.json/);
+});
+
+test('登录项和触控板模块须入包且提供实际使用的原生接口', async t => {
+  const { verify, entry, run, write, seal } = await fixture(t);
+  for (const addon of ['tools/login-item/olume-login-item.node', 'tools/trackpad/olume-trackpad.node']) {
+    await assert.rejects(verify({ run: (file, args) =>
+      file === process.execPath && args.at(-1) === entry(addon) ? '[]' : run(file, args) }), /缺少导出/);
+    fs.unlinkSync(entry(addon));
+    await assert.rejects(verify(), /缺少原生模块/);
+    write(addon);
+  }
+  write('tools/trackpad/olume-trackpad.node', 'placeholder');
+  seal();
+  await assert.rejects(verify(), /缺少原生模块/);
+});
+
+test('Claude 状态线程须从应用归档读取并返回有效状态', async t => {
+  const { verify, entry, run } = await fixture(t);
+  await assert.rejects(verify({ run: (file, args) =>
+    file === process.execPath && args.at(-1)?.endsWith('mock-cli') ? '{"failed":true}' : run(file, args) }), /状态线程/);
+  fs.unlinkSync(entry('app.asar'));
+  await assert.rejects(verify(), /app.asar/);
 });

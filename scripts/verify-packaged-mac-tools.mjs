@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import plist from 'plist';
+import { extractFile } from '@electron/asar';
 
 import { CODEX_PACKAGE_PLATFORMS, validateCodexPackageDirectory } from '../tools/codex-package/update.mjs';
 import { readCachedAssetDigest } from '../tools/pi/update.mjs';
@@ -67,7 +68,7 @@ async function inventory(resources, run, arch) {
     }
     files.set(relative, { digest, macho, size: stat.size });
   }
-  for (const folder of ['tools/agent-runtimes', 'tools/ripgrep', 'agent-net']) await visit(folder);
+  for (const folder of ['tools/agent-runtimes', 'tools/ripgrep', 'tools/login-item', 'tools/trackpad', 'agent-net']) await visit(folder);
   return files;
 }
 
@@ -94,6 +95,36 @@ function checkDirectory(folder, kind, pin, platform, files) {
   } else {
     assert.equal(json(path.join(folder, 'package.json')).version, pin.version, 'Pi 包版本不符');
   }
+}
+
+// 只装载并检查导出，不调用登录项开关，也不监听触控板。
+function checkMacAddon(resources, files, run, name, methods) {
+  const relative = 'tools/' + name + '/olume-' + name + '.node';
+  const addon = files.get(relative);
+  assert(addon?.macho, '缺少原生模块 ' + relative);
+  const probe = 'const mod = require(process.argv[1]);'
+    + 'console.log(JSON.stringify(Object.getOwnPropertyNames(mod).filter(k => typeof mod[k] === "function")));';
+  const exports = JSON.parse(run(process.execPath, ['-e', probe, path.join(resources, relative)]));
+  for (const key of methods) assert(Array.isArray(exports) && exports.includes(key), name + ' 缺少导出 ' + key);
+  return { binding: 'loaded', sha256: addon.digest };
+}
+
+// 复用 Forge 归档中的实际线程和隔离目录。假 CLI 只接受状态读取，不启动登录。
+function checkClaudeStatusWorker(resources, scratch, run) {
+  const code = extractFile(path.join(resources, 'app.asar'), '.vite/build/claudeCliStatusWorker.js');
+  const worker = path.join(scratch, 'claudeCliStatusWorker.cjs');
+  const binary = path.join(scratch, 'mock-cli');
+  fs.writeFileSync(worker, code);
+  fs.writeFileSync(binary, `#!/bin/sh
+[ "$*" = "auth status --json" ] || exit 1
+echo '{"loggedIn":false}'
+`, { mode: 0o700 });
+  const probe = 'const { Worker } = require("node:worker_threads");'
+    + 'const workerData = {binary: process.argv[2], env: process.env, timeoutMs: 5000};'
+    + 'new Worker(process.argv[1], {workerData}).once("message", m => console.log(JSON.stringify(m)));';
+  const reply = JSON.parse(run(process.execPath, ['-e', probe, worker, binary]));
+  assert.equal(reply?.status?.loggedIn, false, 'Claude 状态线程没有返回模拟 CLI 的状态');
+  return { worker: 'loaded', sha256: sha256File(worker) };
 }
 
 function checkAgentNet(resources, files, run) {
@@ -149,6 +180,10 @@ export async function verifyPackagedMacTools(appPath, { expectedCommit, platform
       tools[kind] = { version, sha256: binary.digest };
     }
     tools.agentNet = checkAgentNet(resources, files, run);
+    tools.loginItem = checkMacAddon(resources, files, run, 'login-item', ['start']);
+    tools.trackpad = checkMacAddon(resources, files, run, 'trackpad',
+      ['start', 'position', 'stop', 'watchScrollPhase', 'unwatchScrollPhase']);
+    tools.claudeStatus = checkClaudeStatusWorker(resources, scratch, run);
     return { sourceCommit, platformKey, verifiedFiles: files.size, tools };
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
