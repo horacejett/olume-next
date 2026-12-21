@@ -28,7 +28,7 @@ import * as legacyDeadDirs from './legacyDeadDirs';
 import type { FixedDirectoryStats } from './fixedDirectory';
 import type { LiveHashSources } from './recycler';
 import { getDbClient } from '../localDb/client/current';
-import { captureRemoteMediaOwner, invalidateRemoteMediaPersistentWrites, REMOTE_MEDIA_INTEGRATION } from '../device-link/remoteMediaPersistentCache';
+import { captureRemoteMediaOwner, beginRemoteMediaCacheCleanup, REMOTE_MEDIA_INTEGRATION } from '../device-link/remoteMediaPersistentCache';
 
 const log = createLogger('cindy-media-storage-ipc');
 
@@ -56,7 +56,7 @@ export interface StorageIpcDeps {
   clearChatAttachmentsDir?: () => Promise<void>;
   getLegacyImagesDirStats?: () => Promise<FixedDirectoryStats>;
   getChatAttachmentsDirStats?: () => Promise<FixedDirectoryStats>;
-  clearRemoteMediaMemory?: () => void;
+  clearRemoteMediaMemory?: () => void | (() => void);
 }
 
 export interface StorageStatsResult {
@@ -296,19 +296,34 @@ export function createStorageIpcHandlers(deps: StorageIpcDeps) {
         if (params.scope === 'remote-media') {
           const assertCurrent = captureRemoteMediaOwner();
           const db = deps.db ?? getDbClient().drizzle;
-          invalidateRemoteMediaPersistentWrites();
-          deps.clearRemoteMediaMemory?.();
-          const live = await collectLive(deps, params.draftUrls ?? []);
-          assertCurrent();
-          const cacheEvicted = await recycler.evictCacheBlobs({
-            hashes: params.evictCacheHashes ?? [], live,
-            integration: REMOTE_MEDIA_INTEGRATION, assertStillValid: assertCurrent,
-          }, db);
-          assertCurrent();
-          deps.clearRemoteMediaMemory?.();
-          return { zeroRef: { deleted: 0, freedBytes: 0, skipped: 0 }, cacheEvicted,
-            deadDirs: { removed: [], skipped: [], freedBytes: 0 }, tmpFilesRemoved: 0,
-            freedBytes: cacheEvicted.freedBytes };
+          const finishCleanup = beginRemoteMediaCacheCleanup();
+          try {
+            await finishCleanup.drain();
+            finishCleanup.assertDrained();
+            assertCurrent();
+            const verifyMemory = deps.clearRemoteMediaMemory?.();
+            verifyMemory?.();
+            const live = await collectLive(deps, params.draftUrls ?? []);
+            const assertStillValid = () => {
+              finishCleanup.assertDrained();
+              verifyMemory?.();
+              assertCurrent();
+            };
+            assertStillValid();
+            const cacheEvicted = await recycler.evictCacheBlobs({
+              hashes: params.evictCacheHashes ?? [], live,
+              integration: REMOTE_MEDIA_INTEGRATION, assertStillValid,
+            }, db);
+            assertStillValid();
+            return { zeroRef: { deleted: 0, freedBytes: 0, skipped: 0 }, cacheEvicted,
+              deadDirs: { removed: [], skipped: [], freedBytes: 0 }, tmpFilesRemoved: 0,
+              freedBytes: cacheEvicted.freedBytes };
+          } finally {
+            try {
+              assertCurrent();
+              deps.clearRemoteMediaMemory?.()?.();
+            } finally { finishCleanup(); }
+          }
         }
         // 执行时重新取证:扫描→确认之间用户可能又粘了图/发了排队消息。
         const live = await collectLive(deps, params.draftUrls ?? []);
