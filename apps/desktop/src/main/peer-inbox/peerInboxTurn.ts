@@ -4,6 +4,7 @@ import type { AgentInputQueuedMessage } from '../../shared/agentInputQueue.js';
 
 import { observeHookTurn, type HookTurnObserverDeps } from '../hook-control/turnObserver.js';
 import { channelGuestForceConfirmToolCall } from '../im/shared/channelToolPolicy.js';
+import { reservePeerInboxPermission } from './peerInboxPermission.js';
 import type { PeerInbox } from './peerInboxCore.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
@@ -20,6 +21,8 @@ type OutcomeSink = (messageId: string, sessionId: string, outcome: PeerInboxTurn
 let outcomeSink: OutcomeSink | undefined;
 const peerTurns = new WeakMap<Session, (generation: number) => {
   policy: TurnPermissionPolicy;
+  afterTurnReserved(): Promise<void>;
+  releasePermission(): void;
   beforeStart(): Promise<void>;
   assertCurrent(): void;
   adopt(generation: number): void;
@@ -77,11 +80,14 @@ export function preparePeerInboxTurn(
 ) {
   const owner = getCurrentDbClientSnapshot();
   const sink = outcomeSink;
+  let releasePermission = () => {};
   let lease: (() => void) | undefined;
   let stop: (() => void) | undefined;
   const assertSession = () => {
+    const session = ports.getSession(sessionId);
     if (!owner || !sink || owner !== getCurrentDbClientSnapshot() || sink !== outcomeSink
-      || ports.getSession(sessionId) !== instance) throw new Error('PEER_INBOX_SESSION_UNAVAILABLE');
+      || !session || session !== instance) throw new Error('PEER_INBOX_SESSION_UNAVAILABLE');
+    return session;
   };
   const assertCurrent = () => {
     assertSession();
@@ -93,21 +99,31 @@ export function preparePeerInboxTurn(
     lease = await ports.authorizeDelivery(messageId, clientId);
     assertCurrent();
   };
+  const reservation = {
+    async afterTurnReserved() {
+      const session = assertSession();
+      await reservePeerInboxPermission(session, release => { releasePermission = release; },
+        () => log.warn('访客临时审批模式恢复失败'));
+    },
+    releasePermission: () => releasePermission(),
+  };
   return {
+    ...reservation,
     policy: createPeerInboxTurnPermissionPolicy(messageId),
     async beforeStart() {
       await renew();
-      stop = observePeerInboxReply(ports, sessionId, messageId, clientId, renew, assertCurrent)(instance);
+      stop = observePeerInboxReply(ports, sessionId, messageId, clientId, renew, assertCurrent, reservation)(instance);
       if (!stop) throw new Error('PEER_INBOX_SESSION_UNAVAILABLE');
     },
     assertCurrent,
-    stop: () => stop?.(),
+    stop: () => { releasePermission(); stop?.(); },
   };
 }
 
 function observePeerInboxReply(
   ports: PeerInboxRuntime, sessionId: string, messageId: string, clientId: string,
   beforeStart: () => Promise<void>, assertCurrent: () => void,
+  reservation: { afterTurnReserved(): Promise<void>; releasePermission(): void },
 ) {
   const sink = outcomeSink;
   const owner = getCurrentDbClientSnapshot();
@@ -119,6 +135,7 @@ function observePeerInboxReply(
     let settled = false;
     const continuation = (previous: number) => previous === generation
       ? {
+        ...reservation,
         policy: createPeerInboxTurnPermissionPolicy(messageId),
         beforeStart,
         assertCurrent,
@@ -129,6 +146,7 @@ function observePeerInboxReply(
     const finish = (outcome?: PeerInboxTurnOutcome) => {
       if (settled) return;
       settled = true;
+      reservation.releasePermission();
       if (peerTurns.get(session) === continuation) peerTurns.delete(session);
       if (outcome && sink === outcomeSink && owner === getCurrentDbClientSnapshot()) sink?.(messageId, sessionId, outcome, clientId);
     };
@@ -139,6 +157,7 @@ function observePeerInboxReply(
       onTurnContinuationChange: listener => session.onTurnContinuationChange(listener),
       onEvent: listener => session.onEvent(event => {
         const eventGeneration = event.sessionTurnGeneration;
+        if (event.sessionInstanceId && event.sessionInstanceId !== session.instanceId) return;
         if (event.turnScope === 'background' || eventGeneration === undefined || eventGeneration < generation) return;
         if (eventGeneration > generation) {
           observer.stop();

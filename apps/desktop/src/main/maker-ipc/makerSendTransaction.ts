@@ -1804,6 +1804,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
             : resolveScheduledIntent ? { resolveAutoReviewUserIntent: resolveScheduledIntent } : {}),
           ...(peerTurn && {
             turnPermissionPolicy: peerTurn.policy,
+            afterTurnReserved: peerTurn.afterTurnReserved,
             beforeProviderStart: async () => {
               await assertContextCurrent?.();
               await peerTurn.beforeStart();

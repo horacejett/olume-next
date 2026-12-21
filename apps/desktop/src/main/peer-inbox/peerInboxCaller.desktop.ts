@@ -3,6 +3,7 @@ import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending }
 import { readChannelToolScope } from '../im/shared/channelToolScope.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { getTaskActionInputState, getTaskActionSession, isActiveInputAccountScoped } from '../maker-ipc/register.js';
+import { isSharedGuestTurnActive } from '../maker-host/sharedGuestTurnRegistry.js';
 import { createImOutboundCallerAuthorizer, ImOutboundError } from '../mcp-integrations/imOutboundCaller.js';
 import { createImOutboundMcpServer, IM_OUTBOUND_SERVER, type ImOutboundMcpDeps } from '../mcp-integrations/imOutboundMcpServer.js';
 import { readDesktopPeerInbox } from './peerInbox.desktop.js';
@@ -28,7 +29,7 @@ export function createDesktopPeerProvider(
     getInputBoundary: id => getTaskActionInputState(id).boundary,
     getInputKey: id => getTaskActionInputState(id).key,
     readChannelScope: readChannelToolScope,
-    isSharedGuestTurnActive: id => getTaskActionInputState(id).guestInput,
+    isSharedGuestTurnActive: id => isSharedGuestTurnActive(id) || getTaskActionInputState(id).guestInput,
     isActiveInputAccountScoped,
     loadSessionRow: async (db, id) =>
       (await db.client.queryOne<{ source: string; status: string; botId: string | null }>(

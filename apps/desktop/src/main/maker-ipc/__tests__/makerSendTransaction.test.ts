@@ -1,3 +1,5 @@
+import { bindPeerInboxTurnOutcome, peerInboxSilentStopContinuation, preparePeerInboxTurn } from '../../peer-inbox/peerInboxTurn.js';
+import { isSharedGuestTurnActive } from '../../maker-host/sharedGuestTurnRegistry.js';
 import { createAgentHandoffPendingRegistry } from '../agentHandoff.js';
 import {
   CodexResumePreparationBlockedError,
@@ -8,6 +10,10 @@ import {
   appendAutoReviewUserIntent,
   MAIN_OWNED_SEND_CONTEXT,
   PINNED_SKILL_INVOCATION,
+  Session,
+  type AgentEvent,
+  type AgentSessionHandle,
+  type Capabilities,
   type AgentKind,
   type SessionSendOptions,
   type SessionSendResult,
@@ -361,24 +367,142 @@ function createDeps(overrides: Partial<MakerSendTransactionDeps> = {}) {
   return { deps, session };
 }
 
+async function openTestDatabase() {
+  const unexpected = async (): Promise<never> => { throw new Error('不应读写真实数据库'); };
+  const client = {
+    drizzle: drizzle.mock({ schema }), query: unexpected, queryOne: unexpected, exec: unexpected, tx: unexpected,
+    vecAvailable: false, dispose: async () => {},
+  };
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-send-'));
+  privateMedia.root = root;
+  setCurrentDbClient(client, 'user');
+  onTestFinished(async () => {
+    clearCurrentDbClient();
+    privateMedia.root = '';
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  return root;
+}
+
+// v192 访客权限（集成）：队列单测未经过 Session 预约、临时切换和终态事件。
+describe('收件箱访客发送事务', () => {
+  async function setup() {
+    const workDir = await openTestDatabase();
+    const sink = vi.fn();
+    const unbind = bindPeerInboxTurnOutcome(sink);
+    const changes = vi.fn<(mode: string) => Promise<void>>(async () => {});
+    const authorizeDelivery = vi.fn(async () => () => {});
+    let running = false;
+    const send = vi.fn<(message: unknown, options: SessionSendOptions) => Promise<void>>(async () => { running = true; });
+    let output!: ReadableStreamDefaultController<AgentEvent>;
+    const events = new ReadableStream<AgentEvent>({
+      start(controller) { output = controller; },
+    });
+    function emit(data: Record<string, unknown> = {}) {
+      running = false;
+      output.enqueue({ type: 'done', source: 'pi', data } as AgentEvent);
+    }
+    const logger = { trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {}, child() { return this; } };
+    const session = new Session({
+      id: 'guest', workDir, agentKind: 'pi', permissionMode: 'bypassPermissions', turnStallMs: 0, logger,
+      capabilities: {
+        permissionModes: [{ id: 'auto' }, { id: 'bypassPermissions' }, { id: 'default' }],
+        setPermissionModeMidSession: { supported: true },
+        turnPermissionPolicy: { supported: { supported: true }, unsupportedPermissionModes: ['bypassPermissions'] },
+      } as Capabilities,
+      handle: {
+        id: 'guest-runtime', agentKind: 'pi', model: 'fixture', events: () => events,
+        isTurnRunning: () => running, setInteractionResolver() {}, setPermissionMode: changes,
+        send, abort: async () => { running = false; }, close: async () => { output.close(); },
+      } as unknown as AgentSessionHandle,
+    });
+    onTestFinished(async () => { unbind(); await session.close(); });
+    const { deps } = createDeps({
+      getSession: () => session,
+      preparePeerTurn: (...args) => preparePeerInboxTurn({
+        getSession: () => session, onSilentStopSettled: () => () => {}, authorizeDelivery,
+      }, ...args),
+    });
+    const submit = () => createMakerSendTransaction(deps).sendToAgentAccepted(session.id, '访客输入', undefined, {
+      peerInbox: { messageId: 'msg' }, persistUserMessage: { clientId: 'claim', content: '访客输入' },
+    });
+    return { session, submit, changes, send, emit, authorizeDelivery, sink };
+  }
+
+  it('预约后临时切到自动审批，静默续跑再次预约，最后恢复主人模式', async () => {
+    const h = await setup();
+    expect(await h.submit()).toMatchObject({ accepted: true });
+    expect(h.changes.mock.calls).toEqual([['auto']]);
+    expect(isSharedGuestTurnActive(h.session.id)).toBe(true);
+    expect(h.send.mock.calls[0]?.[1].turnPermissionPolicy).toMatchObject({
+      origin: { kind: 'im', channel: 'olume', taskId: 'msg' }, confirmationSurface: 'desktop',
+      autoReviewContext: { requesterAuthority: 'guest', source: 'direct' },
+    });
+    h.emit({ silentStop: true });
+    await vi.waitFor(() => expect(h.session.isTurnRunning()).toBe(false));
+    const next = peerInboxSilentStopContinuation(h.session, h.session.getTurnGeneration())!;
+    const result = await h.session.sendHostTurnContinuation('继续', {
+      onTurnReserved: next.adopt, afterTurnReserved: next.afterTurnReserved,
+      beforeProviderStart: next.beforeStart, onDispatching: next.assertCurrent,
+      turnPermissionPolicy: next.policy,
+    });
+    expect(result.accepted).toBe(true);
+    expect(h.authorizeDelivery).toHaveBeenCalledTimes(2);
+    expect(isSharedGuestTurnActive(h.session.id)).toBe(true);
+    h.emit({ cancelled: true });
+    await vi.waitFor(() => expect(h.session.isTurnRunning()).toBe(false));
+    expect(h.changes.mock.calls).toEqual([['auto'], ['bypassPermissions'], ['auto'], ['bypassPermissions']]);
+    expect(isSharedGuestTurnActive(h.session.id)).toBe(false);
+    expect(h.sink).not.toHaveBeenCalled();
+  });
+
+  it('续签失败也释放预约，访客不能发起模型调用', async () => {
+    const h = await setup();
+    h.authorizeDelivery.mockRejectedValueOnce(new Error('CLAIM_LOST'));
+    await expect(h.submit()).rejects.toThrow('CLAIM_LOST');
+    await vi.waitFor(() => expect(h.session.isTurnRunning()).toBe(false));
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.changes.mock.calls).toEqual([['auto'], ['bypassPermissions']]);
+    expect(isSharedGuestTurnActive(h.session.id)).toBe(false);
+  });
+
+  it('不覆盖访客回合中主人新选的审批模式', async () => {
+    const h = await setup();
+    await h.submit();
+    await h.session.setPermissionMode('default');
+    h.emit();
+    await vi.waitFor(() => expect(h.session.isTurnRunning()).toBe(false));
+    expect(h.changes.mock.calls).toEqual([['auto'], ['default']]);
+    expect(h.session.stablePermissionModeState?.mode).toBe('default');
+  });
+
+  it('预约后发生换号时在模型启动前停止，释放原实例的临时权限', async () => {
+    const h = await setup();
+    h.changes.mockImplementationOnce(async () => { clearCurrentDbClient(); });
+    await expect(h.submit()).rejects.toThrow('PEER_INBOX_SESSION_UNAVAILABLE');
+    await vi.waitFor(() => expect(h.session.isTurnRunning()).toBe(false));
+    expect(h.changes.mock.calls).toEqual([['auto'], ['bypassPermissions']]);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.authorizeDelivery).not.toHaveBeenCalled();
+    expect(isSharedGuestTurnActive(h.session.id)).toBe(false);
+  });
+
+  it('切换失败不下发，不残留租约', async () => {
+    const h = await setup();
+    h.changes.mockRejectedValueOnce(new Error('mode failed'));
+    await expect(h.submit()).rejects.toThrow('mode failed');
+    await vi.waitFor(() => expect(h.session.isTurnRunning()).toBe(false));
+    expect(h.send).not.toHaveBeenCalled();
+    expect(isSharedGuestTurnActive(h.session.id)).toBe(false);
+  });
+});
+
 // #15312 通过发送入口验证模型图片，不把内部背景写回用户原话或下一次排队输入。
 describe('私聊引用和话题的模型输入', () => {
   const content = JSON.stringify({ text: '看这张图', replyQuote: { clientId: 'old', role: 'user', excerpt: '客户端摘要' } });
   const opts = { persistUserMessage: { clientId: 'reply', content } };
   async function setup() {
-    const unexpected = async (): Promise<never> => { throw new Error('不应读写真实数据库'); };
-    const client = {
-      drizzle: drizzle.mock({ schema }), query: unexpected, queryOne: unexpected, exec: unexpected, tx: unexpected,
-      vecAvailable: false, dispose: async () => {},
-    };
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-send-'));
-    privateMedia.root = root;
-    setCurrentDbClient(client, 'user');
-    onTestFinished(async () => {
-      clearCurrentDbClient();
-      privateMedia.root = '';
-      await fs.rm(root, { recursive: true, force: true });
-    });
+    await openTestDatabase();
     const owner = getCurrentDbClientSnapshot()!;
     const imageUrl = 'xdt-image://session-1/chart.png';
     const { absPath, mimeType } = resolveSafe(imageUrl);
@@ -4593,6 +4717,8 @@ describe('收件箱输入派发', () => {
         confirmationSurface: 'desktop' as const,
         forceConfirmToolCall: () => true,
       },
+      afterTurnReserved: vi.fn(async () => {}),
+      releasePermission: vi.fn(),
       beforeStart: vi.fn(async () => {}),
       assertCurrent: vi.fn(() => { if (!valid) throw new Error('CLAIM_LOST'); }),
       stop: vi.fn(),

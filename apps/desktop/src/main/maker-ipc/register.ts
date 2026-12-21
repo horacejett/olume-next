@@ -14,6 +14,7 @@ import type { AgentRequestReceipt } from '../../shared/forwardedRequest.js';
 import { configureBotTodoDispatch, settleBotTodoForSession } from './botTodoAccess.js';
 import { createBotTodoDispatch } from './botTodoDispatch.js';
 import { assertBotTaskCoordination, classifySessionMessagePurpose, coordinationInput } from './botTaskCoordination.js';
+import { isSharedGuestTurnActive } from '../maker-host/sharedGuestTurnRegistry.js';
 import { readDesktopPeerInbox } from '../peer-inbox/peerInbox.desktop.js';
 import { registerPeerInboxIpc } from '../peer-inbox/peerInboxIpc.js';
 import { connectDesktopPeerInbox, type DesktopPeerInboxServices } from '../peer-inbox/peerInboxServices.js';
@@ -4751,7 +4752,7 @@ export function getTaskActionInputState(sessionId: string) {
       (id) => getMakerIfReady()?.getSession(id), sessionId, session?.instanceId,
     ),
     ownerInput: isActiveInputOwnerAuthored(sessionId),
-    guestInput: agentInputCoordinatorHolder?.isActiveGuestInput(sessionId) ?? false,
+    guestInput: isSharedGuestTurnActive(sessionId) || !!agentInputCoordinatorHolder?.isActiveGuestInput(sessionId),
     automatic: !!input.input && !isActiveInputOwnerAuthored(sessionId),
     orcaSenderSessionId: input.input?.orcaSenderSessionId,
     boundary: `${session?.instanceId ?? ''}:${agentInputCoordinatorHolder?.getGeneration(sessionId) ?? -1}`,
@@ -4765,12 +4766,12 @@ export function getTaskActionSession(sessionId: string) {
 
 /** Runtime-only account boundary for personal author tools; never grants external-write permission. */
 export function isActiveInputAccountScoped(sessionId: string): boolean {
-  return agentInputCoordinatorHolder?.isActiveInputAccountScoped(sessionId) ?? false;
+  return !isSharedGuestTurnActive(sessionId) && !!agentInputCoordinatorHolder?.isActiveInputAccountScoped(sessionId);
 }
 
 /** Owner-authored active input (see AgentInputCoordinator.isActiveInputOwnerAuthored). */
 export function isActiveInputOwnerAuthored(sessionId: string): boolean {
-  return agentInputCoordinatorHolder?.isActiveInputOwnerAuthored(sessionId) ?? false;
+  return !isSharedGuestTurnActive(sessionId) && !!agentInputCoordinatorHolder?.isActiveInputOwnerAuthored(sessionId);
 }
 
 /**
@@ -5702,12 +5703,12 @@ async function handleSilentStopTurnEnd(
           adoptedGeneration,
         ),
     });
+    const peerTurn = peerInboxSilentStopContinuation(session, generation);
     try {
       // The next Claude running boundary belongs to the same user-visible turn.
       // Mark it before send(), which may synchronously emit status events.
       productTurnWallClockTracker.preserveForContinuation(session.id);
       const clientId = randomUUID();
-      const peerTurn = peerInboxSilentStopContinuation(session, generation);
       const sendResult = await session.sendHostTurnContinuation(
         { type: 'user', content: SILENT_STOP_RESUME_PROMPT },
         {
@@ -5721,6 +5722,7 @@ async function handleSilentStopTurnEnd(
           ...binding.sendOpts,
           ...(peerTurn && {
             turnPermissionPolicy: peerTurn.policy,
+            afterTurnReserved: peerTurn.afterTurnReserved,
             beforeProviderStart: peerTurn.beforeStart,
             onTurnReserved: (reserved: number) => {
               binding.sendOpts.onTurnReserved(reserved);
@@ -5761,6 +5763,7 @@ async function handleSilentStopTurnEnd(
         context: `maker-ipc.silent-stop.auto-resume sessionId=${session.id}`,
       });
       if (!outcome.dispatched) {
+        peerTurn?.releasePermission();
         silentStopAutoResumeGuard.noteResumeSendFailed(session.id);
         // Session 在派发确认前失败会回滚 turnGeneration;绑定必须跟着回滚,
         // 否则失败收口合成的 done 会因 generation 不匹配被 ownership 守卫丢弃,
@@ -5776,6 +5779,7 @@ async function handleSilentStopTurnEnd(
         log.info('silent-stop auto-resume dispatched', { sessionId: session.id });
       }
     } catch (err) {
+      peerTurn?.releasePermission();
       silentStopAutoResumeGuard.noteResumeSendFailed(session.id);
       binding.rollbackBinding();
       log.warn('silent-stop auto-resume send failed', {

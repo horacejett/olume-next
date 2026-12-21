@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IM_OUTBOUND_TOOL_LIST_TARGETS, IM_OUTBOUND_TOOL_SEND_MESSAGE } from '@cindy/slack-hook-protocol';
 import { registerImOutboundBridge, unregisterImOutboundBridge, type OfficialImProvider } from '../../hook-control/imOutboundBridge.js';
 import { createDesktopImOutboundAdapter, hasOfficialImOutbound } from '../../mcp-integrations/imOutboundAdapters.js';
+import { markSharedGuestTurn } from '../../maker-host/sharedGuestTurnRegistry.js';
+import { beginChannelToolScope, type FeishuToolTransport } from '../../im/shared/channelToolScope.js';
 import { createDesktopPeerProvider } from '../peerInboxCaller.desktop.js';
 
 const state = vi.hoisted(() => {
@@ -91,6 +93,31 @@ describe('桌面收件箱发信授权', () => {
     h.clearContext();
     expect(await h.call('send_message', target)).toMatchObject({ errorCode: 'CALLER_UNAVAILABLE' });
     expect(state.send).toHaveBeenCalledTimes(1);
+  });
+
+  // v192（集成）：同一任务保有渠道主人的范围时，预约中的访客仍不得借用个人通道。
+  it('在渠道主人上下文仍存在时也拒绝访客，旧发信租约随访客进入失效', async () => {
+    const h = await harness();
+    state.db.client.queryOne.mockResolvedValue(row);
+    state.send.mockResolvedValue({ id: 'sent' });
+    const releaseScope = beginChannelToolScope({
+      sessionId: 'origin', sessionInstanceId: 'inst',
+      scope: {
+        channel: 'feishu', companion: false, requesterIsOwner: true, chatKind: 'direct',
+        im: {} as FeishuToolTransport, botId: 'test', chatId: 'chat', threadId: '', laneUserId: 'id', triggerMessageId: 'msg',
+      },
+    });
+    cleanups.push(async () => { releaseScope(); });
+    await h.call('send_message', target);
+    const releaseGuest = markSharedGuestTurn({ id: 'origin', instanceId: 'inst' });
+    try {
+      expect(state.send.mock.calls[0]![1].assertCurrent).toThrow('会话或账号已切换');
+      expect(await h.call('list_targets', {})).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
+      expect(await h.call('send_message', target)).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
+      expect(state.send).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseGuest();
+    }
   });
 
   it('拒绝账号与数据库不一致、BOT 会话及访客输入', async () => {
