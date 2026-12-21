@@ -7,6 +7,7 @@ import {
   movedCindyAutoSourceId,
   type ProviderView,
 } from '@cindy/model-providers';
+import { modelImageInputDefault } from '../../shared/modelImageInputOverride.js';
 import { modelGroupRouteFor } from '../../shared/modelGroupRouteFor.js';
 import {
   modelGroupAutoSwitchFor, modelGroupAutoSwitchOn, modelGroupCandidateKey, resolveModelGroupCandidateEffort,
@@ -288,7 +289,8 @@ export async function availableLocalModelGroups(
       const copy = provider?.models[agent]?.find(item => item.id === model);
       const fact: ModelGroupCandidateFacts = {
         available: false, modelName: model, sourceName: providerId, windows: null,
-        contextWindow: copy?.contextWindow, acceptsImage: copy?.modalities?.input.includes('image'),
+        contextWindow: copy?.contextWindow,
+        acceptsImage: !!copy && modelImageInputDefault({ ...copy, imageInputDefault: undefined }, copy.id) === true,
       };
       facts?.set(modelGroupCandidateKey(candidate), fact);
       if (!provider?.connected || provider.suspended || provider.removed || !copy
