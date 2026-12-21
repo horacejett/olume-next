@@ -17,6 +17,26 @@ macOS 在「设置 → 外观 → 壁纸」选择「无」，将「桌面透明�
 - 按 build.mjs 的 Cocoa、CoreGraphics、QuartzCore 与 Node 头文件参数，另加 `-Wl,-no_adhoc_codesign`，用 xcrun clang++ 编译 arm64、x86_64，最低 macOS 12。两者均有 `_napi_register_module_v1`，otool 未见签名段。`away-mask.test.mm` 两架构仅做语法检查。两个运行时脚本通过 node --check，内存构建了性能夹具和验证用宿主模块。没有启动 Electron、启用屏幕录制、签名或操作实际用户设置。
 - Chromium 独立渲染真实 WallpaperSection 和 WallpaperSettingsProvider，合成外观配置为无壁纸、透明度 30%、模糊 8。窄窗口初验发现英文壁纸名截断，改用自然换行后重跑 620×740、五语、明暗共 10 个画面，全部通过。另查 760×860 简中两种主题。此项验证标签与布局，无法证明系统合成效果。
 
+### 复验范围
+
+针对源码 `c7924f5435` 的 Vitest 命令可从仓库根目录在 zsh 中执行。
+
+```sh
+(
+  cd apps/desktop &&
+  node ../../node_modules/vitest/vitest.mjs run --maxWorkers=2 --minWorkers=1 \
+    src/main/__tests__/{macosDesktopBlur,vibrancyConfig,window-theme-mode-store,windowThemeVibrancyIpcSecurity,appearance*,customWallpaper}.test.ts \
+    src/preload/__tests__/appearanceSnapshot.test.ts \
+    src/renderer/__tests__/{detachedWallpaperEntry.test.tsx,olumeTapdbDisabled.test.ts,sidebarCollapseReset.test.tsx,sidebarNavigation.test.tsx} \
+    src/renderer/components/settings/__tests__/{WallpaperSection.*,AppearanceSection.accessibility}.test.tsx \
+    src/renderer/hooks/__tests__/{olumeWallpaperOffline,useTheme,useWallpaper*,useSidebarMaterial*}.test.tsx
+)
+```
+
+针对早期记录中失败过的群聊气泡和微信连接设置，额外执行 `pnpm ui:check --page group-chat --case bubbles,bubbles-wrapped --compare 77d62ad3a8 --platform darwin --theme all --engine chromium` 和 `pnpm ui:check --page wechat-companion --case all --compare 77d62ad3a8 --platform darwin --theme all --engine chromium`，分别通过 4/4 和 8/8。均用合成数据，未连接真实 IM。
+
+`pnpm ui:check --changed=77d62ad3a8 --platform darwin --theme all --engine chromium` 的通用组件预览通过 542/542，70 个场景带有非阻断警告，已抽看 overview。自动覆盖清单未加载 WallpaperSection、Sidebar、useWallpaperBackground、useWallpaperSettings、useSidebarMaterial、vite-env.d.ts。上述专项挂载、Vitest 与类型检查分别覆盖设置界面、侧栏几何行为和类型。真实侧栏界面与原生材质仍需联验。通用矩阵启动后仅修订了未被矩阵加载的窄屏壁纸标签、测试和验收脚本，壁纸页修订后已重跑独立五语预览。
+
 ## 成品复核
 
 由发布线在合入后对同一份签名应用执行 `node scripts/verify-packaged-mac-tools.mjs --commit <打包提交> <应用路径>`，检查 tools.desktopBlur、加载绑定、apply 和 setSidebar 两个导出。需要在独立环境另验 `node apps/desktop/scripts/desktop-blur.verify.mjs` 的半径 0/5/20 对比和 `node apps/desktop/scripts/desktop-blur.perf.mjs` 的实际渲染。前者会构建临时模块、开测试窗；已有录屏权限才执行可见画面对比。只得到 NATIVE_CALLS_ONLY 不能当作视觉通过。最后用隔离应用数据核对主副窗、侧栏折叠、缩放、明暗切换、重启和降级，不改真实用户偏好。
