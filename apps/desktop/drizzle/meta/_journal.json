@@ -939,6 +939,20 @@
       "when": 1797776193579,
       "tag": "0133_last_turn_inbox_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "6",
+      "when": 1797850177911,
+      "tag": "0134_schedule_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "6",
+      "when": 1797850437408,
+      "tag": "0135_schedule_trigger_configuration",
+      "breakpoints": true
     }
   ]
 }

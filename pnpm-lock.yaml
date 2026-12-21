@@ -1548,6 +1548,9 @@ importers:
       eslint:
         specifier: ^9.0.0
         version: 9.39.5(jiti@2.7.0)
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.1
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

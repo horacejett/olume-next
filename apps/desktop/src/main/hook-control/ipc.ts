@@ -676,6 +676,8 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
         broadcastProviderPrefs(providerLocalPrefsView(view.provider));
       },
       onHookReadyForPrefsMirror: (provider) => {
+        // 企微随上游协议传递就绪状态，不参与工作区偏好镜像。
+        if (provider === 'wecom') return;
         void mirrorWorkspacePrefs(provider);
       },
       notifyTelegramBehavior: broadcastTelegramBehavior,

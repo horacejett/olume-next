@@ -42,8 +42,8 @@ import type {
   WorkspaceKind,
 } from '../../renderer/lib/ccAgent.types';
 import type { Effort, PermissionMode } from '../../renderer/lib/userPreferences.types';
-// scheduler 模块的纯类型/接口契约——零运行时依赖（package main 是 src/index.ts，
-// type-only import 编译期消除）。
+import { normalizePrTrigger } from '@cindy/maker-scheduler/pr-trigger';
+import { normalizeScheduleWebhookSource, type ScheduleWebhookSource } from '@cindy/maker-scheduler/webhook-formats';
 import type {
   Schedule,
   ScheduleRun,
@@ -52,6 +52,9 @@ import type {
   AgentKind as SchedulerAgentKind,
   ScriptExecutionConfig,
   ScriptCapability,
+  ScheduleWebhookTrigger,
+  PreRunPluginFailureAction,
+  ScheduleGroupDelivery,
   PreRunHookRunResult,
 } from '@cindy/maker-scheduler';
 import { normalizeSessionSource } from '../../shared/sessionSource.js';
@@ -652,6 +655,75 @@ function parseScriptConfig(raw: string | null): ScriptExecutionConfig | undefine
 const PRE_RUN_HOOK_STATUSES = new Set(['passed', 'skipped', 'failed', 'timed_out', 'aborted']);
 const PRE_RUN_HOOK_DECISIONS = new Set(['run', 'skip', 'block']);
 
+function isPreRunPluginFailureAction(value: string | null): value is PreRunPluginFailureAction {
+  return value === 'allow' || value === 'skip' || value === 'block';
+}
+
+function parseWebhookSource(value: unknown): Pick<ScheduleWebhookTrigger, 'source'> {
+  if (value === undefined) return {};
+  try {
+    return { source: normalizeScheduleWebhookSource(value) };
+  } catch {
+    const preset = (value as { preset?: unknown } | null)?.preset;
+    return typeof preset === 'string' && preset ? { source: value as ScheduleWebhookSource } : {};
+  }
+}
+
+function parsePrTrigger(raw: string): Schedule['prTrigger'] {
+  try {
+    const value = JSON.parse(raw);
+    return value === null ? null : normalizePrTrigger(value);
+  } catch {
+    return null;
+  }
+}
+
+function parseGroupDelivery(raw: string | null): ScheduleGroupDelivery | undefined {
+  if (!raw) return undefined;
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const groupId = typeof value.groupId === 'string' ? value.groupId.trim() : '';
+    const sender = value.sender === 'assistant' || value.sender === 'bot' ? value.sender : null;
+    if (!groupId || !sender) return undefined;
+    const botId = sender === 'bot' && typeof value.botId === 'string' ? value.botId.trim() : undefined;
+    if (sender === 'bot' && !botId) return undefined;
+    const threadRootId = typeof value.threadRootId === 'string' && value.threadRootId.trim() ? value.threadRootId.trim() : undefined;
+    const groupName = typeof value.groupName === 'string' && value.groupName.trim() ? value.groupName.trim().slice(0, 128) : undefined;
+    return {
+      groupId,
+      ...(threadRootId ? { threadRootId } : {}),
+      sender,
+      ...(botId ? { botId } : {}),
+      ...(groupName ? { groupName } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function parseWebhookTrigger(raw: string | null): ScheduleWebhookTrigger | undefined {
+  if (!raw) return undefined;
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof value.endpointId !== 'string' || !value.endpointId) return undefined;
+    const events = Array.isArray(value.events)
+      ? value.events.filter((event): event is string => typeof event === 'string')
+      : [];
+    const maxRuns = typeof value.maxRuns === 'number' && Number.isInteger(value.maxRuns) && value.maxRuns >= 1
+      ? value.maxRuns
+      : undefined;
+    return {
+      endpointId: value.endpointId,
+      ...(events.length ? { events } : {}),
+      ...parseWebhookSource(value.source),
+      ...(maxRuns !== undefined ? { maxRuns } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 /** 兼容损坏/手工写入的 JSON：非法结果不应让整个运行历史加载失败。 */
 function parsePreRunHookResult(raw: string | null): PreRunHookRunResult | undefined {
   if (!raw) return undefined;
@@ -689,6 +761,8 @@ export function scheduleToCamel(row: ScheduleRow): Schedule {
     id: row.id,
     name: row.name,
     prompt: row.prompt,
+    prTrigger: row.prTrigger ? parsePrTrigger(row.prTrigger) : undefined,
+    webhookTrigger: parseWebhookTrigger(row.webhookTrigger),
     jobType: row.jobType,
     jobConfig: row.jobConfig ?? undefined,
     executionMode: row.executionMode === 'script' ? 'script' : 'agent',
@@ -705,6 +779,8 @@ export function scheduleToCamel(row: ScheduleRow): Schedule {
     modelAgentKind: row.modelAgentKind ?? undefined,
     model: row.model ?? undefined,
     providerId: row.providerId ?? undefined,
+    modelAgentDeviceId: row.modelAgentDeviceId ?? undefined,
+    modelGroup: row.modelGroup ?? undefined,
     agentDeviceId: row.agentDeviceId ?? undefined,
     effort: row.effort ?? undefined,
     fastMode: (row.fastMode ?? false),
@@ -721,6 +797,14 @@ export function scheduleToCamel(row: ScheduleRow): Schedule {
           timeoutMs: row.preRunHookTimeoutMs ?? undefined,
         }
       : undefined,
+    primaryHostKey: row.primaryHostKey ?? undefined,
+    preRunPlugin: row.preRunPluginId
+      ? {
+          pluginId: row.preRunPluginId,
+          onFailure: isPreRunPluginFailureAction(row.preRunPluginOnFailure) ? row.preRunPluginOnFailure : 'block',
+        }
+      : undefined,
+    groupDelivery: parseGroupDelivery(row.groupDelivery),
     notify: {
       desktop: !!row.notifyDesktop,
       feishu: !!row.notifyFeishu,
@@ -729,6 +813,7 @@ export function scheduleToCamel(row: ScheduleRow): Schedule {
     status: row.status as ScheduleStatus,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    scheduleRevision: row.scheduleRevision,
     lastFiredAt: row.lastFiredAt ?? undefined,
     lastFinishedAt: row.lastFinishedAt ?? undefined,
     nextFireAt: row.nextFireAt ?? undefined,
@@ -742,6 +827,8 @@ export function scheduleCreateToRow(s: Schedule): ScheduleInsert {
     id: s.id,
     name: s.name,
     prompt: s.prompt,
+    prTrigger: s.prTrigger === undefined ? null : JSON.stringify(s.prTrigger),
+    webhookTrigger: s.webhookTrigger ? JSON.stringify(s.webhookTrigger) : null,
     jobType: s.jobType ?? 'prompt',
     jobConfig: s.jobConfig ?? null,
     executionMode: s.executionMode ?? 'agent',
@@ -758,6 +845,8 @@ export function scheduleCreateToRow(s: Schedule): ScheduleInsert {
     modelAgentKind: s.modelAgentKind ?? null,
     model: s.model ?? null,
     providerId: s.providerId ?? null,
+    modelAgentDeviceId: s.modelAgentDeviceId ?? null,
+    modelGroup: s.modelGroup ?? null,
     agentDeviceId: s.agentDeviceId ?? null,
     effort: (s.effort as ScheduleInsert['effort']) ?? null,
     fastMode: (s.fastMode ?? false),
@@ -769,6 +858,10 @@ export function scheduleCreateToRow(s: Schedule): ScheduleInsert {
     silentWhenIdle: !!s.silentWhenIdle,
     preRunHookCommand: s.preRunHook?.command ?? null,
     preRunHookTimeoutMs: s.preRunHook?.timeoutMs ?? null,
+    primaryHostKey: s.primaryHostKey ?? null,
+    preRunPluginId: s.preRunPlugin?.pluginId ?? null,
+    preRunPluginOnFailure: s.preRunPlugin?.onFailure ?? null,
+    groupDelivery: s.groupDelivery ? JSON.stringify(s.groupDelivery) : null,
     notifyDesktop: s.notify.desktop,
     notifyFeishu: s.notify.feishu,
     notifyWecomGroup: s.notify.wecomGroup === true,
@@ -814,6 +907,10 @@ export function schedulePatchToRow(patch: Partial<Schedule>): Partial<ScheduleIn
   if (hasKey(patch, 'modelAgentKind')) out.modelAgentKind = patch.modelAgentKind ?? null;
   if (hasKey(patch, 'model')) out.model = patch.model ?? null;
   if (hasKey(patch, 'providerId')) out.providerId = patch.providerId ?? null;
+  if (hasKey(patch, 'prTrigger')) out.prTrigger = patch.prTrigger === undefined ? null : JSON.stringify(patch.prTrigger);
+  if (hasKey(patch, 'webhookTrigger')) out.webhookTrigger = patch.webhookTrigger ? JSON.stringify(patch.webhookTrigger) : null;
+  if (hasKey(patch, 'modelAgentDeviceId')) out.modelAgentDeviceId = patch.modelAgentDeviceId ?? null;
+  if (hasKey(patch, 'modelGroup')) out.modelGroup = patch.modelGroup ?? null;
   if (hasKey(patch, 'agentDeviceId')) out.agentDeviceId = patch.agentDeviceId ?? null;
   if (hasKey(patch, 'effort')) out.effort = (patch.effort as ScheduleInsert['effort']) ?? null;
   if (hasKey(patch, 'fastMode')) out.fastMode = (patch.fastMode ?? false);
@@ -827,6 +924,13 @@ export function schedulePatchToRow(patch: Partial<Schedule>): Partial<ScheduleIn
     // 嵌套对象整体替换(同 notify):出现即两列同写;undefined = 关闭 hook,双列清 NULL
     out.preRunHookCommand = patch.preRunHook?.command ?? null;
     out.preRunHookTimeoutMs = patch.preRunHook?.timeoutMs ?? null;
+  }
+  if (hasKey(patch, 'preRunPlugin')) {
+    out.preRunPluginId = patch.preRunPlugin?.pluginId ?? null;
+    out.preRunPluginOnFailure = patch.preRunPlugin?.onFailure ?? null;
+  }
+  if (hasKey(patch, 'groupDelivery')) {
+    out.groupDelivery = patch.groupDelivery ? JSON.stringify(patch.groupDelivery) : null;
   }
   if (hasKey(patch, 'notify')) {
     const n = patch.notify;
@@ -930,6 +1034,7 @@ export function scheduleRunToCamel(row: ScheduleRunRow): ScheduleRun {
     estimatedValueMoney,
     costAttribution: row.costAttribution,
     resultText: row.resultText ?? undefined,
+    triggerSource: row.triggerSource === 'webhook' || row.triggerSource === 'pr-status' || row.triggerSource === 'pr-check' ? row.triggerSource : undefined,
     preRunHookResult: parsePreRunHookResult(row.preRunHookResult),
     readAt: row.readAt ?? undefined,
     heartbeatAt: row.heartbeatAt ?? undefined,
@@ -955,6 +1060,7 @@ export function scheduleRunCreateToRow(r: ScheduleRun): ScheduleRunInsert {
     // 新写入的 run 从创建起就带 runId origin；迁移前旧行由列默认值标为 legacy。
     costAttribution: r.costAttribution ?? 'exact',
     resultText: r.resultText ?? null,
+    triggerSource: r.triggerSource ?? null,
     preRunHookResult: r.preRunHookResult ? JSON.stringify(r.preRunHookResult) : null,
     readAt: r.readAt ?? null,
     heartbeatAt: r.heartbeatAt ?? null,

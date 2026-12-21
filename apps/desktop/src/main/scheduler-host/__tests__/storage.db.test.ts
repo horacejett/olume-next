@@ -161,6 +161,15 @@ const SCHEDULER_DDL = [
       status TEXT NOT NULL DEFAULT 'active',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
+      model_agent_device_id TEXT,
+      model_group TEXT,
+      webhook_trigger TEXT,
+      pr_trigger TEXT,
+      pre_run_plugin_id TEXT,
+      pre_run_plugin_on_failure TEXT,
+      primary_host_key TEXT,
+      group_delivery TEXT,
+      schedule_revision INTEGER NOT NULL DEFAULT 0,
       last_fired_at INTEGER,
       last_finished_at INTEGER,
       next_fire_at INTEGER,
@@ -186,6 +195,7 @@ const SCHEDULER_DDL = [
       cost_is_approximate INTEGER NOT NULL DEFAULT 0,
       cost_attribution TEXT NOT NULL DEFAULT 'legacy',
       result_text TEXT,
+      trigger_source TEXT,
       pre_run_hook_result TEXT,
       read_at INTEGER,
       heartbeat_at INTEGER
@@ -347,6 +357,7 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({
       id: 'sch-storage',
       name: 'storage smoke',
+      scheduleRevision: 0,
       nextFireAt: 1_700_000_120_000,
       // providerId 钉到非原生来源,断言往返保真(insert → get 都带回 'anthropic')。
       providerId: 'anthropic',
@@ -870,6 +881,166 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     } finally {
       harness.close();
     }
+  });
+
+  it('matches expireAt before applying a guarded status update', async () => {
+    const harness = createStorageHarness();
+    try {
+      const original = await harness.storage.insert(baseSchedule({ expireAt: 1_800_000_000_000 }));
+      await harness.storage.update(original.id, { expireAt: original.expireAt! + 60_000 });
+      expect(await harness.storage.update(original.id, { status: 'expired', nextFireAt: undefined }, original)).toBeNull();
+      expect((await harness.storage.get(original.id))?.status).toBe('active');
+    } finally { harness.close(); }
+  });
+
+  it('rejects a PR expiry write after the PR binding changed', async () => {
+    const harness = createStorageHarness();
+    try {
+      const original = await harness.storage.insert(baseSchedule({
+        prTrigger: { url: 'https://github.com/owner/repo/pull/7', change: 'any' },
+      }));
+      const replacement = { url: 'https://github.com/owner/repo/pull/8', change: 'any' } as const;
+      await harness.storage.update(original.id, { prTrigger: replacement });
+      expect(await harness.storage.update(original.id, { expireAt: 1_800_000_000_000 },
+        original, 'pr-follow-expiry')).toBeNull();
+      const current = await harness.storage.get(original.id);
+      expect(current).toMatchObject({ prTrigger: replacement, status: 'active', expireAt: undefined });
+      const expireAt = 1_800_000_000_000;
+      expect(await harness.storage.update(original.id, { expireAt }, current!, 'pr-follow-expiry'))
+        .toMatchObject({ prTrigger: replacement, expireAt });
+    } finally { harness.close(); }
+  });
+
+  it('preserves scheduled routing, trigger and plugin settings across reloads', async () => {
+    const h = createStorageHarness();
+    try {
+      const settings = {
+        modelAgentDeviceId: 'other-device',
+        modelGroup: 'team',
+        primaryHostKey: 'local/sample',
+        webhookTrigger: { endpointId: 'endpoint', events: ['push'], maxRuns: 10 },
+        groupDelivery: { groupId: 'room', sender: 'bot', botId: 'bot1' },
+        preRunPlugin: { pluginId: 'sample', onFailure: 'block' },
+      } satisfies Partial<Schedule>;
+      await h.storage.insert(baseSchedule(settings));
+      expect(await h.storage.get('sch-1')).toMatchObject(settings);
+      await h.storage.update('sch-1', { name: 'new title' });
+      expect(await h.storage.get('sch-1')).toMatchObject(settings);
+      await h.storage.insertRun({ id: 'webhook-run', scheduleId: 'sch-1', status: 'success', firedAt: 10, triggerSource: 'webhook' });
+      expect((await h.storage.listRuns('sch-1'))[0]?.triggerSource).toBe('webhook');
+      const cleared = await h.storage.update('sch-1', {
+        preRunPlugin: undefined, groupDelivery: undefined, webhookTrigger: undefined,
+        modelAgentDeviceId: undefined, modelGroup: undefined,
+      });
+      expect(cleared?.primaryHostKey).toBe('local/sample');
+      expect(cleared?.webhookTrigger).toBeUndefined();
+      expect(cleared?.preRunPlugin).toBeUndefined();
+      expect(cleared?.groupDelivery).toBeUndefined();
+      expect(cleared?.modelAgentDeviceId).toBeUndefined();
+      expect(cleared?.modelGroup).toBeUndefined();
+    } finally { h.close(); }
+  });
+
+  it('rejects a stale CAS scheduling write after a concurrent preRunHook config edit even in the same millisecond', async () => {
+    const harness = createStorageHarness();
+    const due = 1_700_000_060_000;
+    try {
+      await harness.storage.insert(baseSchedule({
+        id: 'sch-cas-hook',
+        nextFireAt: due,
+        preRunHook: { command: 'node /skills/broken.mjs' },
+      }));
+      const claimed = await harness.storage.claimDueFire('sch-cas-hook', due);
+      expect(claimed).not.toBeNull();
+      const edited = await harness.storage.update('sch-cas-hook', {
+        preRunHook: { command: 'node /skills/fixed.mjs' },
+      });
+      expect(edited?.scheduleRevision).toBe((claimed!.scheduleRevision ?? 0) + 1);
+      expect(await harness.storage.update('sch-cas-hook', {
+        nextFireAt: due + 15 * 60_000,
+      }, claimed!)).toBeNull();
+    } finally {
+      harness.close();
+    }
+  });
+
+  it.each(['running', 'interrupted'] as const)('finds unfinished %s runs beyond the history window', async (status) => {
+    const harness = createStorageHarness();
+    try {
+      await harness.storage.insert(baseSchedule({ id: 'unfinished-once', recurring: false }));
+      await harness.storage.insert(baseSchedule({ id: 'other-once', recurring: false }));
+      harness.sqlite.prepare("INSERT INTO sessions (id, title) VALUES ('unfinished-task', 'task')").run();
+      await harness.storage.insertRun({ id: 'unfinished', scheduleId: 'unfinished-once', sessionId: 'unfinished-task', firedAt: 1, status });
+      harness.sqlite.prepare(`INSERT INTO messages (id, client_id, session_id, role, content, agent_meta, created_at)
+        VALUES ('accepted', 'accepted', 'unfinished-task', 'user', 'prompt', ?, 1)`)
+        .run(JSON.stringify({ origin: { kind: 'scheduler', runId: 'unfinished' } }));
+      for (let i = 0; i < 60; i++) {
+        await harness.storage.insertRun({ id: `finished-${i}`, scheduleId: 'unfinished-once', firedAt: i + 2, status: 'success' });
+      }
+      expect(await harness.storage.hasUnfinishedRuns('unfinished-once')).toBe(true);
+      expect(await harness.storage.hasUnfinishedRuns('other-once')).toBe(false);
+      await harness.storage.updateRun('unfinished', { status: 'success' });
+      expect(await harness.storage.hasUnfinishedRuns('unfinished-once')).toBe(false);
+    } finally { harness.close(); }
+  });
+
+  it.each(['absent', 'accepted', 'other-run', 'other-task', 'later-input', 'invalid-json'] as const)(
+    'only accepted input keeps a swept Once claimed: %s', async (mode) => {
+      const h = createStorageHarness();
+      try {
+        h.sqlite.prepare(`INSERT INTO sessions (id, title)
+          VALUES ('once-task', 'task'), ('other-task', 'other')`).run();
+        await h.storage.insert(baseSchedule({ recurring: false, nextFireAt: undefined }));
+        await h.storage.insertRun({ id: 'pending-once', scheduleId: 'sch-1', sessionId: 'once-task',
+          firedAt: 10, heartbeatAt: 10, status: 'running' });
+        if (mode !== 'absent') {
+          const meta = mode === 'invalid-json' ? '{' : JSON.stringify({
+            origin: { kind: 'scheduler', runId: mode === 'other-run' ? 'other' : 'pending-once' },
+          });
+          h.sqlite.prepare(`INSERT INTO messages (id, client_id, session_id, role, content, agent_meta, created_at)
+            VALUES ('input', 'input', ?, 'user', 'prompt', ?, 15)`)
+            .run(mode === 'other-task' ? 'other-task' : 'once-task', meta);
+        }
+        if (mode === 'later-input') h.sqlite.prepare(`INSERT INTO messages
+          (id, client_id, session_id, role, content, created_at)
+          VALUES ('later', 'later', 'once-task', 'user', 'manual input', 30)`).run();
+        expect(await h.storage.hasUnfinishedRuns('sch-1')).toBe(true);
+        expect(await h.storage.markRunningAsInterrupted(11)).toEqual(['sch-1']);
+        expect(await h.storage.hasUnfinishedRuns('sch-1')).toBe(mode === 'accepted' || mode === 'later-input');
+      } finally { h.close(); }
+    },
+  );
+
+  it('compares a heartbeat or legacy start time at the exact freshness boundary', async () => {
+    const h = createStorageHarness();
+    try {
+      await h.storage.insert(baseSchedule());
+      const run = { id: 'active', scheduleId: 'sch-1', firedAt: 12, status: 'running' as const };
+      await h.storage.insertRun(run);
+      expect(await h.storage.hasFreshRunningRuns('sch-1', 12)).toBe(true);
+      expect(await h.storage.hasFreshRunningRuns('sch-1', 13)).toBe(false);
+      await h.storage.updateRun(run.id, { heartbeatAt: 50 });
+      expect(await h.storage.hasFreshRunningRuns('sch-1', 50)).toBe(true);
+      expect(await h.storage.hasFreshRunningRuns('other', 50)).toBe(false);
+      await h.storage.updateRun(run.id, { status: 'success' });
+      expect(await h.storage.hasFreshRunningRuns('sch-1', 49)).toBe(false);
+    } finally { h.close(); }
+  });
+
+  it('refuses changed plans and past retries without moving completion backwards', async () => {
+    const h = createStorageHarness();
+    try {
+      const due = Date.now() - 5000;
+      const plan = await h.storage.insert(baseSchedule({ nextFireAt: due }));
+      expect(await h.storage.claimDueFire(plan.id, due, plan.updatedAt - 1)).toBeNull();
+      const claimed = await h.storage.claimDueFire(plan.id, due, plan.updatedAt);
+      expect(claimed?.scheduleRevision).toBe(1);
+      expect(await h.storage.update(plan.id, { nextFireAt: due }, claimed!, 'replan')).toBeNull();
+      const retry = await h.storage.update(plan.id, { nextFireAt: due + 60000 }, claimed!, 'replan');
+      expect(retry?.scheduleRevision).toBe(claimed!.scheduleRevision);
+      await h.storage.update(plan.id, { lastFinishedAt: 90 });
+      expect((await h.storage.update(plan.id, { lastFinishedAt: 30 }))?.lastFinishedAt).toBe(90);
+    } finally { h.close(); }
   });
 
   it('claimDueFire: CAS 命中时置空 next_fire_at 并返回行;不命中不动行', async () => {

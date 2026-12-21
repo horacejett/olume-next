@@ -14,7 +14,7 @@
  *   - snake↔camel 全部走 `localDb/mapper.ts`，本文件不写字段转换代码。
  */
 
-import { eq, desc, and, isNull, isNotNull, inArray, notInArray, notExists, or, sql } from 'drizzle-orm';
+import { eq, desc, and, gte, isNull, isNotNull, inArray, notInArray, notExists, or, sql } from 'drizzle-orm';
 import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { broadcastSessionPatched } from '../localDb/ipc/sessions.js';
@@ -455,18 +455,58 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     return inserted;
   }
 
-  async update(id: string, patch: Partial<Schedule>): Promise<Schedule | null> {
+  async update(id: string, patch: Partial<Schedule>, expected?: Schedule, mode?: 'replan' | 'pr-follow-expiry'): Promise<Schedule | null> {
     const db = this.getDb();
-    const setObj = schedulePatchToRow(patch);
+    const changesScheduling = ['status', 'recurring', 'manual', 'cronExpr', 'timezone',
+      'intervalMs', 'expireAt', 'lastFiredAt', 'nextFireAt',
+      'preRunHook', 'preRunPlugin', 'workingDir', 'targetSessionId',
+      'prTrigger', 'webhookTrigger', 'executionMode', 'scriptConfig'].some(key => Object.hasOwn(patch, key));
+    const setObj = {
+      ...schedulePatchToRow(patch),
+      ...(changesScheduling && mode !== 'replan' ? {
+        scheduleRevision: sql`${schedules.scheduleRevision} + 1`,
+      } : {}),
+      ...(patch.lastFinishedAt !== undefined ? {
+        lastFinishedAt: sql`MAX(COALESCE(${schedules.lastFinishedAt}, ${patch.lastFinishedAt}), ${patch.lastFinishedAt})`,
+      } : {}),
+    };
+    const where = and(
+      eq(schedules.id, id),
+      mode === 'replan' ? sql`${patch.nextFireAt ?? null} > unixepoch('subsec') * 1000` : undefined,
+      expected ? and(
+        eq(schedules.scheduleRevision, expected.scheduleRevision ?? 0),
+        sql`${schedules.lastFiredAt} IS ${expected.lastFiredAt ?? null}`,
+        sql`${schedules.nextFireAt} IS ${expected.nextFireAt ?? null}`,
+        eq(schedules.status, expected.status),
+        eq(schedules.recurring, expected.recurring),
+        eq(schedules.manual, expected.manual ?? false),
+        eq(schedules.cronExpr, expected.cronExpr),
+        eq(schedules.timezone, expected.timezone),
+        sql`${schedules.intervalMs} IS ${expected.intervalMs ?? null}`,
+        sql`${schedules.expireAt} IS ${expected.expireAt ?? null}`,
+        mode === 'pr-follow-expiry' ? and(
+          eq(schedules.createdAt, expected.createdAt),
+          eq(schedules.updatedAt, expected.updatedAt),
+          sql`${schedules.preRunHookCommand} IS ${expected.preRunHook?.command ?? null}`,
+          sql`CASE WHEN json_valid(${schedules.webhookTrigger})
+            THEN json_extract(${schedules.webhookTrigger}, '$.source.preset') END IS NOT 'github-app'`,
+          expected.prTrigger ? and(
+            sql`CASE WHEN json_valid(${schedules.prTrigger})
+              THEN rtrim(lower(trim(json_extract(${schedules.prTrigger}, '$.url'))), '/') END = ${expected.prTrigger.url}`,
+            sql`CASE WHEN json_valid(${schedules.prTrigger})
+              THEN json_extract(${schedules.prTrigger}, '$.change') END = ${expected.prTrigger.change}`,
+          ) : sql`NULLIF(${schedules.prTrigger}, '') IS NULL`,
+        ) : undefined,
+      ) : undefined,
+    );
     if (Object.keys(setObj).length === 0) {
-      // patch 为空：不发 UPDATE，但仍然返回当前 row（或 null）以保持语义一致
-      return this.get(id);
+      const [current] = await db.select().from(schedules).where(where).limit(1);
+      return current ? scheduleToCamel(current) : null;
     }
-    await db.update(schedules).set(setObj).where(eq(schedules.id, id));
-    // drizzle update 不会 throw "not found"——主动 SELECT 验证
-    const updated = await this.get(id);
-    if (updated) this.bumpSidebarIndexCache();
-    return updated;
+    const [updated] = await db.update(schedules).set(setObj).where(where).returning();
+    if (!updated) return null;
+    this.bumpSidebarIndexCache();
+    return scheduleToCamel(updated);
   }
 
   async delete(id: string): Promise<void> {
@@ -501,7 +541,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
    * 本进程拿走)。两个进程同时到点只会有一个 UPDATE 命中行;另一个 changes=0
    * → 返回 null,引擎据此放弃本次触发。原子性由 SQLite 单语句写锁保证。
    */
-  async claimDueFire(id: string, expectedNextFireAt: number): Promise<Schedule | null> {
+  async claimDueFire(id: string, expectedNextFireAt: number, expectedUpdatedAt?: number): Promise<Schedule | null> {
     const db = this.getDb();
     // ⚠️ 写操作要读 changes 必须显式 .run():主进程的 db 实际是 drizzleProxy
     // (worker RPC 代理),隐式 await(then → executeAll)对非 SELECT 会丢弃写结果
@@ -510,12 +550,13 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     // RunResult,两种环境形状一致。本文件其余读 changes 处同此约束。
     const result = await db
       .update(schedules)
-      .set({ nextFireAt: null })
+      .set({ nextFireAt: null, scheduleRevision: sql`${schedules.scheduleRevision} + 1` })
       .where(
         and(
           eq(schedules.id, id),
           eq(schedules.status, 'active'),
           eq(schedules.nextFireAt, expectedNextFireAt),
+          expectedUpdatedAt === undefined ? undefined : eq(schedules.updatedAt, expectedUpdatedAt),
         ),
       )
       .run();
@@ -1209,6 +1250,32 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
           ...(scheduleId !== undefined ? [eq(scheduleRuns.scheduleId, scheduleId)] : []),
         ),
       )
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async hasFreshRunningRuns(scheduleId: string, staleBefore: number): Promise<boolean> {
+    const [row] = await this.getDb().select({ id: scheduleRuns.id }).from(scheduleRuns)
+      .where(and(eq(scheduleRuns.scheduleId, scheduleId), eq(scheduleRuns.status, 'running'),
+        or(gte(scheduleRuns.heartbeatAt, staleBefore),
+          and(isNull(scheduleRuns.heartbeatAt), gte(scheduleRuns.firedAt, staleBefore)))))
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async hasUnfinishedRuns(scheduleId: string): Promise<boolean> {
+    const [row] = await this.getDb()
+      .select({ id: scheduleRuns.id })
+      .from(scheduleRuns)
+      .where(and(eq(scheduleRuns.scheduleId, scheduleId), or(
+        eq(scheduleRuns.status, 'running'),
+        and(eq(scheduleRuns.status, 'interrupted'), sql`EXISTS (
+          SELECT 1 FROM messages m
+          WHERE m.session_id = ${scheduleRuns.sessionId} AND m.role = 'user'
+            AND CASE WHEN json_valid(m.agent_meta)
+              THEN json_extract(m.agent_meta, '$.origin.runId') END = ${scheduleRuns.id}
+        )`),
+      )))
       .limit(1);
     return Boolean(row);
   }

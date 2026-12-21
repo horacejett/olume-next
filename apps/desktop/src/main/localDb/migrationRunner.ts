@@ -253,6 +253,10 @@ function assertOlumeMigrationForks(
     [131, '0131_schedule_agent_device.sql', () => hasColumn.get('schedules', 'agent_device_id')],
     [132, '0132_partial_messages_rewind_at_index.sql', hasRewindIndex],
     [133, '0133_last_turn_inbox_policy.sql', () => hasColumn.get('sessions', 'last_turn_inbox_policy')],
+    [134, '0134_schedule_revision.sql', () => hasColumn.get('schedules', 'schedule_revision')],
+    [135, '0135_schedule_trigger_configuration.sql', () => hasColumn.get('schedule_runs', 'trigger_source') &&
+      ['model_agent_device_id', 'model_group', 'webhook_trigger', 'pr_trigger', 'pre_run_plugin_id',
+        'pre_run_plugin_on_failure', 'primary_host_key', 'group_delivery'].every(name => hasColumn.get('schedules', name))],
   ] as const) {
     const history = historyAt.get(seq) as { file_name: string; content_hash: string } | undefined;
     if (databaseVersion < seq) {

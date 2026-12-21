@@ -1503,6 +1503,15 @@ export const schedules = sqliteTable(
       .default('active'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
+    modelAgentDeviceId: text('model_agent_device_id'),
+    modelGroup: text('model_group'),
+    webhookTrigger: text('webhook_trigger'),
+    prTrigger: text('pr_trigger'),
+    preRunPluginId: text('pre_run_plugin_id'),
+    preRunPluginOnFailure: text('pre_run_plugin_on_failure'),
+    primaryHostKey: text('primary_host_key'),
+    groupDelivery: text('group_delivery'),
+    scheduleRevision: integer('schedule_revision').notNull().default(0),
     lastFiredAt: integer('last_fired_at'),
     /**
      * 上一次终态完成时间（success/failed/aborted）。NULL = 从未跑完过。
@@ -1660,6 +1669,7 @@ export const scheduleRuns = sqliteTable(
      */
     resultText: text('result_text'),
     /** 前置检查一次执行的结构化 JSON 结果；NULL 表示本轮未配置/未执行检查。 */
+    triggerSource: text('trigger_source'),
     preRunHookResult: text('pre_run_hook_result'),
     readAt: integer('read_at'),
     /**

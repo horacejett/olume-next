@@ -52,7 +52,7 @@ async function setup(version: number) {
   }
 }
 
-test.each([129, 130, 131, 132, 133])('跳过过新的快照，从 %i 的在线备份恢复后可升级并再次打开', async version => {
+test.each([129, 130, 131, 132, 133, 134, 135])('跳过过新的快照，从 %i 的在线备份恢复后可升级并再次打开', async version => {
   const { file, snapshot, clean } = await setup(version);
   const db = createBetterSqliteDatabase(file);
   try {
@@ -99,9 +99,9 @@ test('优先选择兼容的 clean 文件', async () => {
   expect(tryRestoreWithFallback(file, drizzleDir)?.source).toBe('clean');
 });
 
-test.each(['过新', '0130 异源', '0131 异源', '0132 异源', '0133 异源', '错误索引', '缺失通知列', '不完整', '残留日志', '硬链接', '原库有 WAL', '目标清单冲突'])(
+test.each(['过新', '0130 异源', '0131 异源', '0132 异源', '0133 异源', '0134 异源', '0135 异源', '缺失触发来源', '缺失调度版本', '错误索引', '缺失通知列', '不完整', '残留日志', '硬链接', '原库有 WAL', '目标清单冲突'])(
   '%s 时保留原文件和所有恢复来源', async scenario => {
-    const { file, snapshot, clean } = await setup(133);
+    const { file, snapshot, clean } = await setup(135);
     const db = createBetterSqliteDatabase(snapshot);
     try {
       loadSqliteVec(db);
@@ -110,6 +110,10 @@ test.each(['过新', '0130 异源', '0131 异源', '0132 异源', '0133 异源',
       if (scenario === '0131 异源') db.exec("UPDATE migration_history SET content_hash='foreign' WHERE seq=131");
       if (scenario === '0132 异源') db.exec("UPDATE migration_history SET file_name='0132_foreign.sql' WHERE seq=132");
       if (scenario === '0133 异源') db.exec("UPDATE migration_history SET content_hash='foreign' WHERE seq=133");
+      if (scenario === '0134 异源') db.exec("UPDATE migration_history SET content_hash='foreign' WHERE seq=134");
+      if (scenario === '0135 异源') db.exec("UPDATE migration_history SET content_hash='foreign' WHERE seq=135");
+      if (scenario === '缺失触发来源') db.exec('ALTER TABLE schedule_runs DROP COLUMN trigger_source');
+      if (scenario === '缺失调度版本') db.exec('ALTER TABLE schedules DROP COLUMN schedule_revision');
       if (scenario === '错误索引') db.exec('DROP INDEX idx_messages_rewind_at; CREATE INDEX idx_messages_rewind_at ON messages(rewind_at)');
       if (scenario === '缺失通知列') db.exec('ALTER TABLE sessions DROP COLUMN last_turn_inbox_policy');
       if (scenario === '不完整') db.exec('DROP TABLE sessions');
