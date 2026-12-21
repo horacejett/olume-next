@@ -21,6 +21,7 @@ export type IMSecretReadResult =
  * we use the bundled console logger.
  */
 export interface IMHost {
+  httpGetJson?(url: string): Promise<{ status: number; body: unknown }>;
   /** Encrypted KV storage (replaces electron.safeStorage). */
   secrets: {
     readDiscordBinding?(prefix: string): { token: string | null; ownerUserId: string | null };
