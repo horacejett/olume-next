@@ -255,6 +255,8 @@ function validateRuntime(agent: string, rt: unknown): ValidationResult {
       Object.entries(mm.discoveredCost).some(([key, value]) =>
         !['input', 'output', 'cacheRead', 'cacheWrite'].includes(key) || typeof value !== 'number' || !Number.isFinite(value) || value < 0)
     )) return invalid(`runtime '${agent}' discoveredCost invalid`);
+    if (mm.listedUpstream !== undefined && mm.listedUpstream !== true) return invalid(`runtime '${agent}' listedUpstream invalid`);
+    if (mm.missingUpstream !== undefined && mm.missingUpstream !== true) return invalid(`runtime '${agent}' missingUpstream invalid`);
     if (mm.discoveredMetadata !== undefined && !validModelMetadata(mm.discoveredMetadata))
       return invalid(`runtime '${agent}' discoveredMetadata invalid`);
     if (mm.supportsUltrafastMode !== undefined && typeof mm.supportsUltrafastMode !== 'boolean')
@@ -597,6 +599,8 @@ function normalizeRuntime(
       id: m.id.trim(),
       name: m.name.trim(),
       ...pickModelMetadata({ ...m, name: m.name.trim() }),
+      ...(m.listedUpstream === true ? { listedUpstream: true as const } : {}),
+      ...(m.missingUpstream === true ? { missingUpstream: true as const } : {}),
       ...(m.discoveredMetadata ? { discoveredMetadata: m.discoveredMetadata } : {}),
       ...(typeof m.supportsUltrafastMode === 'boolean'
         ? { supportsUltrafastMode: m.supportsUltrafastMode } : {}),
@@ -722,6 +726,12 @@ function invalidateEditedProviderMetadata(
     const before = previous.runtimes[agent];
     const after = next.runtimes[agent];
     if (!before || !after) continue;
+    const context = (runtime: CustomProviderRuntimeConfig, auth: CustomProviderConfig['auth']) =>
+      JSON.stringify([runtime.baseUrl, runtime.modelsUrl, runtime.headers, runtime.wireProtocol, runtime.requestPath,
+        auth?.method === 'apiKey' || !auth ? null : auth]);
+    if (context(before, previous.auth) !== context(after, next.auth)) {
+      after.models = after.models.map(({ listedUpstream: _listed, missingUpstream: _missing, ...model }) => model);
+    }
     after.models = after.models.map(model => {
       const old = before.models.find(row => row.id === model.id);
       if (!old?.discoveredCost || routeKey(before, old) === routeKey(after, model) ||
@@ -740,15 +750,50 @@ function invalidateEditedProviderMetadata(
   )
     return next;
   const normalizeBaseUrl = (value: string) => value.trim().replace(/\/+$/, '');
+  // Removing some models (e.g. confirmed withdrawals, #11298) leaves the remaining
+  // catalog-backed rows untouched; official metadata is looked up per remaining ID.
+  // Replacements, additions alongside removals and emptying the list still clear it.
+  const previousPiIds = new Set(previousPi.models.map((model) => model.id));
+  const nextPiIds = new Set(nextPi.models.map((model) => model.id));
+  const onlyRemoved = nextPiIds.size > 0 && [...nextPiIds].every((id) => previousPiIds.has(id))
+    && preservesPiCatalogModels(previousPi.models.filter((model) => nextPiIds.has(model.id)), nextPi.models);
   const unchanged =
     normalizeBaseUrl(previousPi.baseUrl) === normalizeBaseUrl(nextPi.baseUrl) &&
     effectivePiWireProtocol(previousPi.wireProtocol) ===
       effectivePiWireProtocol(nextPi.wireProtocol) &&
-    preservesPiCatalogModels(previousPi.models, nextPi.models);
+    (preservesPiCatalogModels(previousPi.models, nextPi.models) || onlyRemoved);
   if (unchanged) return next;
   const pi = { ...nextPi };
   delete pi.piCatalogProviderId;
   return { ...next, runtimes: { ...next.runtimes, pi } };
+}
+
+/**
+ * Apply user-confirmed withdrawals (#11298) to the latest saved connection. Only rows
+ * that are still marked `listedUpstream`, have no per-model route and no manual name
+ * are removed; anything changed since the review (re-listed elsewhere, new endpoint or
+ * key cleared the marker, edited into a manual route) is kept.
+ */
+export function removeConfirmedWithdrawnModels(
+  latest: CustomProviderConfig,
+  targets: readonly { agent: AgentKind; modelId: string }[],
+): { config: CustomProviderConfig; removed: { agent: AgentKind; modelId: string }[]; goneIds: string[] } {
+  const config = structuredClone(latest);
+  const removed: { agent: AgentKind; modelId: string }[] = [];
+  for (const agent of VALID_AGENTS) {
+    const runtime = config.runtimes[agent];
+    if (!runtime) continue;
+    const ids = new Set(targets.filter((target) => target.agent === agent).map((target) => target.modelId));
+    if (!ids.size) continue;
+    runtime.models = runtime.models.filter((model) => {
+      if (!ids.has(model.id) || model.listedUpstream !== true || model.missingUpstream !== true || model.route || model.nameExplicit) return true;
+      removed.push({ agent, modelId: model.id });
+      return false;
+    });
+  }
+  const remaining = new Set(Object.values(config.runtimes).flatMap((runtime) => runtime?.models.map((model) => model.id) ?? []));
+  const goneIds = [...new Set(removed.map(({ modelId }) => modelId))].filter((id) => !remaining.has(id));
+  return { config, removed, goneIds };
 }
 
 /**
@@ -851,6 +896,8 @@ function parseRuntimes(raw: string): Partial<Record<AgentKind, CustomProviderRun
                 ? { discoveredCost: Object.fromEntries(Object.entries(m.discoveredCost).filter(([key, value]) =>
                   ['input', 'output', 'cacheRead', 'cacheWrite'].includes(key) && typeof value === 'number' && Number.isFinite(value) && value >= 0)) }
                 : {}),
+              ...(m.listedUpstream === true ? { listedUpstream: true as const } : {}),
+              ...(m.missingUpstream === true ? { missingUpstream: true as const } : {}),
               ...(validModelMetadata(m.discoveredMetadata)
                 ? { discoveredMetadata: m.discoveredMetadata }
                 : {}),

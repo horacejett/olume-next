@@ -1799,6 +1799,8 @@ export function ProviderConnectionDialog({
         discoveredMetadata: m.discoveredMetadata ?? latest?.discoveredMetadata,
         discoveredCost: m.discoveredCost ?? latest?.discoveredCost,
         nameExplicit: latest?.nameExplicit ?? m.nameExplicit,
+        // Keep the Settings-refresh listing marker (#11298); a picker save is not a new listing.
+        ...(latest?.listedUpstream ? { listedUpstream: true as const } : {}),
         ...(interfaceId ? { interfaceId } : {}),
         ...(api ? { api } : {}),
         ...(picker.agent === 'pi' && piApi ? { piApi } : {}),
@@ -1919,6 +1921,7 @@ export function ProviderConnectionDialog({
           officialDocs: m.officialDocs,
           discoveredMetadata: m.discoveredMetadata,
           discoveredCost: m.discoveredCost,
+          ...(m.listedUpstream ? { listedUpstream: true as const } : {}),
           nameExplicit: m.nameExplicit,
           ...(m.interfaceId ? { interfaceId: m.interfaceId } : {}),
           ...(m.api ? { api: m.api } : {}),

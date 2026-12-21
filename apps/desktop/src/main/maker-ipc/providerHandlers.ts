@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { getProviderRouteCredentialRevision } from '../maker-host/provider-route.js';
 import type { DeploymentDetectionResult } from '../../shared/providerDetection.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { setProviderPresentation, retainProviderPresentationAfterAuthChange } from '../maker-host/provider-presentation-store.js';
@@ -75,6 +77,7 @@ import {
   customProviderExists,
   deleteCustomProvider,
   getCustomProvider,
+  removeConfirmedWithdrawnModels,
   updateCustomProvider,
   validateCustomProviderConfig,
 } from '../maker-host/custom-provider-store.js';
@@ -197,16 +200,31 @@ function parseCustomProviderUpdateOptions(input: unknown): CustomProviderUpdateO
   if (input === undefined) return {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const entries = Object.entries(input as Record<string, unknown>);
-  if (entries.some(([key]) => key !== 'source' && key !== 'codexImageGenerationRestartPolicy'))
+  if (entries.some(([key]) => key !== 'source' && key !== 'codexImageGenerationRestartPolicy' && key !== 'removeWithdrawnModels' && key !== 'listingReceipts'))
     return null;
   const source = (input as Record<string, unknown>).source;
   if (source !== undefined && source !== 'manual-settings') return null;
   const policy = (input as Record<string, unknown>).codexImageGenerationRestartPolicy;
-  if (policy === undefined) return source === 'manual-settings' ? { source } : {};
-  if (policy !== 'interrupt') return null;
+  if (policy !== undefined && policy !== 'interrupt') return null;
+  const withdrawn = (input as Record<string, unknown>).removeWithdrawnModels;
+  if (withdrawn !== undefined && (!Array.isArray(withdrawn) || withdrawn.length === 0 || withdrawn.length > 8192
+    || withdrawn.some(target => !target || typeof target !== 'object' || Array.isArray(target)
+      || Object.keys(target).some(key => key !== 'agent' && key !== 'modelId')
+      || !VALID_AGENTS.includes((target as { agent?: unknown }).agent as AgentKind)
+      || typeof (target as { modelId?: unknown }).modelId !== 'string'
+      || !(target as { modelId: string }).modelId))) return null;
+  // Any ID the store can persist must be removable; bound the payload as a whole instead.
+  if (withdrawn && (withdrawn as { modelId: string }[]).reduce((sum, target) => sum + target.modelId.length, 0) > 4_000_000) return null;
+  const receipts = (input as Record<string, unknown>).listingReceipts;
+  if (receipts !== undefined && (!receipts || typeof receipts !== 'object' || Array.isArray(receipts)
+    || Object.entries(receipts).some(([agent, value]) => !VALID_AGENTS.includes(agent as AgentKind)
+      || typeof value !== 'string' || !value || value.length > 128))) return null;
   return {
     ...(source === 'manual-settings' ? { source } : {}),
-    codexImageGenerationRestartPolicy: policy,
+    ...(policy ? { codexImageGenerationRestartPolicy: policy } : {}),
+    ...(withdrawn ? { removeWithdrawnModels: (withdrawn as { agent: AgentKind; modelId: string }[])
+      .map(({ agent, modelId }) => ({ agent, modelId })) } : {}),
+    ...(receipts ? { listingReceipts: { ...(receipts as Partial<Record<AgentKind, string>>) } } : {}),
   };
 }
 
@@ -610,6 +628,60 @@ export function registerProviderHandlers(
   registry: IpcHandlerRegistry,
   deps: ProviderHandlerDeps,
 ): void {
+  const modelDiscoveryRequests = new Map<string, symbol>();
+  // The dispatch revision is intentionally Codex-specific for config-only edits.
+  // Keep a discovery-only stamp for other runtimes, including edit-away/edit-back.
+  const modelSourceConfigGenerations = new Map<string, symbol>();
+  // #11298 listing receipts: which credential/config generation a saved-provider fetch saw.
+  const listingReceipts = new Map<string, {
+    providerId: string;
+    agent: AgentKind;
+    revision: number;
+    configGeneration: symbol | undefined;
+    owner: ReturnType<typeof captureProviderOwnerSession>;
+  }>();
+  const issueListingReceipt = (providerId: string, agent: AgentKind, revision: number, configGeneration: symbol | undefined) => {
+    const receipt = randomUUID();
+    listingReceipts.set(receipt, { providerId, agent, revision, configGeneration, owner: captureProviderOwnerSession() });
+    while (listingReceipts.size > 64) listingReceipts.delete(listingReceipts.keys().next().value!);
+    return receipt;
+  };
+  // Not single-use: a save retried after a reload confirmation reuses it. Any successful
+  // save bumps the config generation, which voids every receipt issued before it.
+  const consumeListingReceipt = (receipt: string, providerId: string, agent: AgentKind): boolean => {
+    const entry = listingReceipts.get(receipt);
+    const id = storedCustomProviderId(providerId);
+    return !!entry && providerMutationOwnerMatches(entry.owner) && entry.providerId === id && entry.agent === agent
+      && getProviderRouteCredentialRevision(id) === entry.revision
+      && modelSourceConfigGenerations.get(id) === entry.configGeneration;
+  };
+  const sanitizeListingMarkers = (
+    config: CustomProviderConfig, previous: CustomProviderConfig | null,
+    credentialAgents: ReadonlySet<string> = new Set(),
+    // #11298: runtimes whose newly submitted listing markers are proven current.
+    markerAgents: ReadonlySet<string> | 'all' = new Set(),
+  ): CustomProviderConfig => ({ ...config, runtimes: Object.fromEntries(
+    Object.entries(config.runtimes).map(([agent, runtime]) => {
+      if (!runtime) return [agent, runtime];
+      const prior = previous?.runtimes[agent as AgentKind];
+      const context = (r: typeof runtime, auth: typeof config.auth) =>
+        JSON.stringify([r.baseUrl, r.modelsUrl, r.wireProtocol, r.requestPath, r.headers,
+          auth?.method === 'apiKey' || !auth ? null : auth]);
+      const sameContext = !!prior && !credentialAgents.has(agent)
+        && context(prior, previous?.auth) === context(runtime, config.auth);
+      return [agent, { ...runtime, models: runtime.models.map(model => {
+        const { listedUpstream: submittedListed, missingUpstream: submittedMissing, ...rest } = model;
+        const priorModel = sameContext ? prior?.models.find(m => m.id === model.id) : undefined;
+        const proven = markerAgents === 'all' || markerAgents.has(agent);
+        const listedUpstream = sameContext && ((proven && submittedListed === true) || (priorModel?.listedUpstream === true
+          && JSON.stringify(priorModel.route ?? null) === JSON.stringify(model.route ?? null)));
+        return { ...rest,
+          ...(listedUpstream ? { listedUpstream: true as const } : {}),
+          // The absence receipt is never inherited: only the refresh that observed it may set it.
+          ...(listedUpstream && proven && submittedMissing === true ? { missingUpstream: true as const } : {}) };
+      }) }];
+    }),
+  ) });
   const oauthMutationGeneration = new Map<string, symbol>();
   const acceptingOAuthGenerations = new Set<symbol>();
   const beginOAuthMutation = (providerId: string): symbol => {
@@ -1995,6 +2067,7 @@ export function registerProviderHandlers(
       }
       // 前面的异步存在性查询期间可能换号；写 key/header 前复核。
       assertProviderMutationOwner(ownerAtIngress);
+      separated.config = sanitizeListingMarkers(separated.config, null);
       const targetCodexConfigSignature =
         deps.codexCustomProviderConfigSignature?.(separated.config) ?? '';
       const preparation = await prepareCodexCustomProviderChange(
@@ -2066,13 +2139,24 @@ export function registerProviderHandlers(
     return withProviderConfigMutation(config.id, async (commitRouteMutation) => {
       let generation: symbol | null = null;
       let codexHostPrepared = false;
+      let withdrawnResult: { removed: { agent: AgentKind; modelId: string }[]; goneIds: string[] } | null = null;
       try {
         // per-provider 队列等待结束后才读取该 owner 的 DB / secrets。
         assertProviderMutationOwner(ownerAtIngress);
         const previous = await getCustomProvider(config.id);
         assertProviderMutationOwner(ownerAtIngress);
         if (!previous) throwIpcError('NOT_FOUND', `custom provider '${config.id}' not found`);
-        if (resolveLatest) {
+        if (options.removeWithdrawnModels) {
+          // #11298: never apply a review to a stale renderer snapshot; the latest saved
+          // connection decides which confirmed rows are still withdrawal candidates.
+          if (Object.keys(keys).length) throwIpcError('INVALID_PARAMS', 'withdrawal removal cannot change credentials');
+          const result = removeConfirmedWithdrawnModels(previous, options.removeWithdrawnModels);
+          config = result.config;
+          withdrawnResult = { removed: result.removed, goneIds: result.goneIds };
+          const validation = validateCustomProviderConfig(config, { allowLegacyXai: true });
+          if (!validation.ok) throwIpcError(validation.code, validation.message);
+          separated = splitCustomProviderHeaders(config);
+        } else if (resolveLatest) {
           // Main-only key import merges under the same queue, never from a stale UI snapshot.
           config = resolveLatest(previous);
           const latestValidation = validateCustomProviderConfig(config, { allowLegacyXai: true });
@@ -2102,6 +2186,11 @@ export function registerProviderHandlers(
           config.id,
           planProviderHeaderMutations(config, separated.headers, 'update', previous),
         );
+        const markerAgents = options.removeWithdrawnModels ? 'all' as const : new Set(
+          Object.entries(options.listingReceipts ?? {}).flatMap(([agent, receipt]) =>
+            receipt && consumeListingReceipt(receipt, config.id, agent as AgentKind) ? [agent] : []));
+        separated.config = sanitizeListingMarkers(separated.config, previous,
+          new Set([...keyMutations, ...headerMutations].map(mutation => mutation.agent)), markerAgents);
         const codexCredentialGenerationChanged =
           keyMutations.some((mutation) => mutation.agent === 'codex') ||
           headerMutations.some((mutation) => mutation.agent === 'codex') ||
@@ -2173,12 +2262,14 @@ export function registerProviderHandlers(
           throwIpcError('NOT_FOUND', `custom provider '${config.id}' not found`);
         }
         assertProviderMutationOwner(ownerAtIngress);
+        modelSourceConfigGenerations.set(config.id, Symbol(config.id));
         await afterChange(
           codexHostPrepared,
           codexHostChangeRequired ? commitRouteMutation : undefined,
         );
         assertProviderMutationOwner(ownerAtIngress);
-        return { ok: true };
+        return { ok: true,
+          ...(withdrawnResult ? { withdrawnRemoved: withdrawnResult.removed, withdrawnGoneIds: withdrawnResult.goneIds } : {}) };
       } finally {
         if (codexHostPrepared) deps.cancelCodexCustomProviderHostChange?.();
         if (generation !== null) finishOAuthMutation(config.id, generation);
@@ -2441,7 +2532,31 @@ export function registerProviderHandlers(
         }
       }
     }
-    return deps.fetchModels(parsed);
+    const owner = captureProviderOwnerSession();
+    const id = parsed.savedProviderId ? storedCustomProviderId(parsed.savedProviderId) : null;
+    const requestKey = `${id ?? parsed.baseUrl}::${parsed.agent}`;
+    const generation = Symbol(requestKey);
+    modelDiscoveryRequests.set(requestKey, generation);
+    const revision = id ? getProviderRouteCredentialRevision(id) : 0;
+    const configGeneration = id ? modelSourceConfigGenerations.get(id) : undefined;
+    const current = () => providerMutationOwnerMatches(owner)
+      && modelDiscoveryRequests.get(requestKey) === generation
+      && (!id || (getProviderRouteCredentialRevision(id) === revision
+        && modelSourceConfigGenerations.get(id) === configGeneration));
+    const result = await deps.fetchModels(parsed);
+    if (!current() || (id && providerConfigMutationCounts.has(id))) return { ok: false, code: 'UNKNOWN', detail: 'model discovery context changed' };
+    if (id && !result.ok) {
+      // Deliberately omit connection IDs, URLs, headers and raw detail: upstream
+      // errors may echo credentials. The stable classification is enough to triage.
+      log.warn('saved provider model refresh failed', {
+        agent: parsed.agent,
+        code: result.code ?? 'UNKNOWN',
+        ...(result.status !== undefined ? { status: result.status } : {}),
+      });
+    }
+    return id && result.ok
+      ? { ...result, listingReceipt: issueListingReceipt(id, parsed.agent, revision, configGeneration) }
+      : result;
   });
 
   // 本机 CLI 扫描：查询型；任何失败降级空数组（检测建议是增强,不是功能依赖,
