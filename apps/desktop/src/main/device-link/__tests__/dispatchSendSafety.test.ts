@@ -337,6 +337,33 @@ describe('BOT 私聊原图', () => {
     expect(check).toThrow(/ACCESS_REVOKED/);
   });
 
+  it.each(['撤权', '连接换代', '切号', '同账号数据库换代', '链接恢复中'])('交接入队和延迟派发不能跨过%s', async reason => {
+    const h = fixture();
+    const owner = vi.spyOn(appSession, 'activeOwnerScopeKey').mockReturnValue('cloud:owner:1');
+    onTestFinished(() => owner.mockRestore());
+    const channel = 'maker:session:handoff';
+    let check: (() => void) | undefined;
+    registry.register(channel, () => {
+      check = getDeviceLinkInvokeContext()?.assertTaskActionAccess;
+      return 'sent';
+    });
+    const payload = { channel, args: [{ sessionId: 'ordinary', sender: { sessionId: 'source' } }] };
+    await expect(runInvoke('unlinked', payload)).resolves.toMatchObject({ ok: false });
+    expect(check).toBeUndefined();
+    await expect(runInvoke('mobile', payload)).resolves.toMatchObject({ ok: true });
+    expect(check).toBeTypeOf('function');
+    expect(check).not.toThrow();
+    if (reason === '撤权') deviceLinkSettings.value.revokedControllers = ['mobile'];
+    if (reason === '连接换代') {
+      h.client.getPeerLinkGeneration.mockReturnValue(6);
+      h.open();
+    }
+    if (reason === '切号') owner.mockReturnValue('cloud:other:2');
+    if (reason === '同账号数据库换代') h.database.mockReturnValue({ ...h.snapshot, clientEpoch: 2 });
+    if (reason === '链接恢复中') h.client.needsLinkRecovery.mockReturnValue(true);
+    expect(check).toThrow(/ACCESS_REVOKED/);
+  });
+
   it.each(['同名控制端', '同账号数据库', '同账号代次', '活动客户端'])('派发前替换%s不可沿用原请求', async reason => {
     const h = fixture();
     const owner = vi.spyOn(appSession, 'activeOwnerScopeKey').mockReturnValue('owner:1');

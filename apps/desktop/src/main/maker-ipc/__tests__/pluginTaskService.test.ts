@@ -1,3 +1,7 @@
+import { createSessionHandoffHandler, type SessionHandoffSendParams, type SessionHandoffSendResult } from '../sessionHandoffIpc.js';
+import { deliverRemotePluginTaskReturn, withRemotePluginTaskCreation } from '../remotePluginTaskReturn.js';
+import { bindTaskActionInput, taskActionInputGuard } from '../taskActionAuthorization.js';
+import { AgentInputCoordinator, type AgentInputCoordinatorDeps } from '../agent-input-coordinator.js';
 import { describe, expect, it, vi } from 'vitest';
 import { sessionQueueOriginForDispatcher } from '../sessionControlService.js';
 import { sendWithLocalPluginFollowUp } from '../localPluginTaskReturn.js';
@@ -65,7 +69,9 @@ it.each([false,true])('production Auto context checks uninstall after its projec
   }
 });
 
-function fixture() {
+vi.mock('../../localDb/ipc/sessions.js', () => ({ touchUserSendInDb: vi.fn(async () => {}) }));
+
+function fixture(now = () => 1) {
   let seq = 0;
   let current = true;
   const rows = new Map<string, PluginTaskReceipt>();
@@ -144,7 +150,7 @@ function fixture() {
       if (!current) throw new Error('Owner changed');
     },
     id: () => `id-${++seq}`,
-    now: () => 1,
+    now,
     resolveRoute: vi.fn(async (_, r) => r ?? route),
     createSession: vi.fn(async (_, taskId, title, resolvedConfig, _isolated, _requested, onPersistenceStarted) => {
       onPersistenceStarted();
@@ -1728,4 +1734,205 @@ it('blocks follow-ups when a paired IM lane is reassigned or its binding is disa
   f.setState('disabled');
   await expect(f.service.accept(run.taskId, { clientId: follow!.clientId }, f.execution))
     .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+});
+
+it('delivers one plugin-visible final answer when an authenticated child replies before its create ack', async () => {
+  const f = fixture();
+  const relay = { platform: 'wechat', chatType: 'group' as const, sender: { id: 'fixture', name: 'Fixture', isOwner: true } };
+  const service = createPluginTaskService({ ...f.deps, readInputRelay: async () => relay });
+  const task = await service.create('p', { requestKey: 'create', title: 'Fixture task' });
+  const parent = await service.send('p', { taskId: task.taskId, expectedRevision: task.revision,
+    requestKey: 'question', text: 'fixture question', followUps: true });
+  const accepted = { ok: true, wakeKind: 'queued', agentKind: 'codex', targetTitle: null, targetLastUserSendAt: null } as const;
+  const send = vi.fn<(input: SessionHandoffSendParams) => Promise<SessionHandoffSendResult>>().mockResolvedValue(accepted);
+  const open = vi.fn(service.openFollowUp);
+  const ports = { send, open, name: () => 'Fixture plugin', abandon: service.abandonFollowUp };
+  let entering!: () => void;
+  const lookupRequested = new Promise<void>(resolve => { entering = resolve; });
+  const released: string[] = [];
+  const handle = () => createSessionHandoffHandler({ send,
+    validate: async (_device, receipt) => {
+      if (receipt.release) { released.push(receipt.receiptId); return true; }
+      return receipt.receiptId !== 'denied' && !released.includes(receipt.receiptId);
+    },
+    sendTaskReturn: (input, guard) => {
+      const result = deliverRemotePluginTaskReturn(input, guard, ports);
+      if (input.origin?.kind === 'session' && input.origin.senderSessionId === 'peer::child') entering();
+      return result;
+    },
+  });
+  const request = { sender: { sessionId: 'child' }, sessionId: task.taskId, message: 'fixture result', taskActionReceipt: 'return' };
+  const receiver = handle();
+  expect((await receiver('peer', { ...request, taskActionReceipt: 'denied' })).ok).toBe(false);
+  await receiver('unrelated', request);
+  expect(send.mock.calls[0][0].origin).not.toHaveProperty('pluginReply');
+  let acknowledge!: () => void;
+  const received = new Promise<void>(resolve => { acknowledge = resolve; });
+  const creation = withRemotePluginTaskCreation('peer::child',
+    child => service.noteOpenedTask(task.taskId, [parent.inputMessageId], child),
+    async () => { await received; return { ...accepted, wakeKind: 'created' }; });
+  const returning = receiver('peer', request);
+  await lookupRequested;
+  expect(open).not.toHaveBeenCalledWith('peer::child', task.taskId, expect.any(String));
+  acknowledge();
+  await creation;
+  expect((await returning).ok).toBe(true);
+  const input = send.mock.calls[1][0];
+  expect(input).toMatchObject({ clientId: expect.stringMatching(/^plugin-task:/), forceQueue: true,
+    resumeWithStoredPermissionMode: true, taskActionDeliveryGuard: expect.any(Function),
+    origin: { kind: 'session', senderSessionId: 'peer::child', pluginReply: { pluginId: 'p', relay } } });
+  expect(await receiver('peer', request)).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  await input.taskActionDeliveryGuard!();
+  const pending = await service.openFollowUp('peer::child', task.taskId, 'remote-task-action:return');
+  expect(pending?.clientId).toBe(input.clientId);
+  expect(pending?.previousDelivery).toBe(true);
+  await service.accept(task.taskId, { clientId: input.clientId! }, f.execution);
+  await service.settle(task.taskId, f.execution, 'completed', 'fixture-answer');
+  expect((await handle()('peer', request)).ok).toBe(false);
+  expect(send).toHaveBeenCalledTimes(2);
+  const replies = (await service.listRuns('p', task.taskId)).items.filter(run => run.followUpOf === parent.runId);
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).toMatchObject({ status: 'completed', outputMessageId: 'fixture-answer' });
+});
+
+it('keeps a restored follow-up unconfirmed across link expiry and settles only proven pre-queue failures', async () => {
+  let now = 1;
+  const f = fixture(() => now);
+  const task = await f.create();
+  const parent = await f.service.send('p', { taskId: task.taskId, expectedRevision: task.revision,
+    requestKey: 'parent', text: 'Fixture question', followUps: true });
+  await f.service.noteOpenedTask(task.taskId, [parent.inputMessageId], 'peer::child');
+  type Item = Parameters<AgentInputCoordinator['enqueue']>[1];
+  let snapshot: Item[] = [];
+  const queueDeps: AgentInputCoordinatorDeps = {
+    isTurnRunning: () => true, hasPendingInteraction: () => false, getAgentKind: () => 'codex',
+    getSdkSessionId: async () => undefined, createUserMessage: vi.fn(),
+    sendToAgent: vi.fn(), steerToAgent: vi.fn(), abortSession: vi.fn(), emitProjection: vi.fn(),
+    loadQueueSnapshot: async () => structuredClone(snapshot),
+    persistQueueSnapshot: (_id, items) => { snapshot = structuredClone(items); },
+  };
+  let queue = new AgentInputCoordinator(queueDeps);
+  await queue.ensureQueueRestored(task.taskId);
+  const send = vi.fn(async (params: SessionHandoffSendParams): Promise<SessionHandoffSendResult> => {
+    if (params.message === 'before') throw new Error('Fixture preparation failed');
+    const clientId = params.clientId!;
+    const item: Item = {
+      clientId, origin: params.origin, text: params.message, persistedContent: params.message, model: 'model',
+      effort: 'medium', permissionMode: 'default', workingDir: '/fixture',
+      chatMessage: { clientId, role: 'user', content: params.message, isStreaming: false, createdAt: new Date(0).toISOString() },
+      createOpts: { agentKind: 'codex', model: 'model', effort: 'medium', permissionMode: 'default',
+        workingDir: '/fixture', userPrompt: '', makerMemoryEnabled: true, displayReasoning: 'summarized' },
+    };
+    bindTaskActionInput(task.taskId, item, params.taskActionDeliveryGuard);
+    params.assertDispatchCurrent?.();
+    queue.enqueue(task.taskId, item);
+    if (params.message === 'after') throw new Error('Fixture lost acknowledgement');
+    return { ok: true, wakeKind: 'queued', agentKind: 'codex', targetTitle: null, targetLastUserSendAt: null };
+  });
+  const released = new Set<string>();
+  const receiver = () => createSessionHandoffHandler({ send,
+    validate: async (_peer, { receiptId, release }) => {
+      if (release) { released.add(receiptId); return true; }
+      return !released.has(receiptId);
+    },
+    sendTaskReturn: (input, guard) => deliverRemotePluginTaskReturn(input, guard, {
+      send, open: f.service.openFollowUp, name: () => undefined, abandon: f.service.abandonFollowUp,
+    }),
+  });
+  const wire = (key: string) => ({ sessionId: task.taskId, sender: { sessionId: 'child' }, taskActionReceipt: key, message: key });
+  const first = receiver();
+  await expect(first('peer', wire('before'))).resolves.toMatchObject({ ok: false, errorCode: 'HOST_NOT_READY' });
+  const runs = () => f.service.listRuns('p', task.taskId);
+  const failed = (await runs()).items.find(row => row.followUpOf === parent.runId)!;
+  expect(failed.status).toBe('failed');
+  expect(snapshot).toHaveLength(0);
+  expect(released.has('before')).toBe(true);
+  expect(await first('peer', wire('before'))).toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' });
+
+  now += PLUGIN_TASK_FOLLOW_UP_MS - 1;
+  expect(await first('peer', wire('queued'))).toMatchObject({ ok: true, wakeKind: 'queued' });
+  expect(snapshot).toHaveLength(1);
+  const pendingId = snapshot[0].clientId;
+  queue = new AgentInputCoordinator(queueDeps);
+  await queue.ensureQueueRestored(task.taskId);
+  const restored = queue.getQueueControlSnapshot(task.taskId).pendingQueue[0]!;
+  expect(restored.clientId).toBe(pendingId);
+  await expect(taskActionInputGuard(task.taskId, restored)!()).rejects.toThrow('AUTHORIZATION_REQUIRED');
+  const restarted = receiver();
+  expect(await restarted('peer', wire('queued'))).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(snapshot.map(item => item.clientId)).toEqual([pendingId]);
+  expect(released.has('queued')).toBe(false);
+
+  expect(await restarted('peer', wire('after'))).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(await restarted('peer', wire('after'))).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(snapshot).toHaveLength(2);
+  expect(released.has('after')).toBe(false);
+  const followUps = (await runs()).items.filter(run => run.followUpOf === parent.runId);
+  expect(followUps).toHaveLength(3);
+  expect(followUps.filter(run => run.status === 'failed').map(run => run.runId)).toEqual([failed.runId]);
+
+  now += 2;
+  const afterExpiry = receiver();
+  expect(await afterExpiry('peer', wire('queued'))).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(snapshot).toHaveLength(2);
+  expect(released.has('queued')).toBe(false);
+  expect(await afterExpiry('peer', wire('fresh'))).toMatchObject({ ok: true });
+  expect(send.mock.lastCall?.[0]).toMatchObject({ clientId: 'remote-task-action:fresh' });
+  expect(send.mock.lastCall?.[0].origin).not.toHaveProperty('pluginReply');
+});
+
+it('revalidates the same receipt after a read-only lookup failure but retains the claim on an uncertain insert', async () => {
+  const f = fixture();
+  const task = await f.create();
+  const parent = await f.service.send('p', { taskId: task.taskId, expectedRevision: task.revision,
+    requestKey: 'parent', text: 'Question', followUps: true });
+  await f.service.noteOpenedTask(task.taskId, [parent.inputMessageId], 'peer::child');
+  const send = vi.fn(async () => ({ ok: true, wakeKind: 'queued', agentKind: 'codex',
+    targetTitle: null, targetLastUserSendAt: null } as const));
+  const validate = vi.fn(async () => true);
+  const makeReceiver = () => createSessionHandoffHandler({ send, validate,
+    sendTaskReturn: (input, guard) => deliverRemotePluginTaskReturn(input, guard, {
+      send, open: f.service.openFollowUp, name: () => undefined, abandon: f.service.abandonFollowUp,
+    }),
+  });
+  const handle = makeReceiver();
+  const wire = { sessionId: task.taskId, sender: { sessionId: 'child' }, taskActionReceipt: 'read', message: 'Fixture' };
+  f.deps.store.followUpLinks = vi.fn(f.deps.store.followUpLinks!).mockRejectedValueOnce(new Error('Fixture read failed'));
+  expect(await handle('peer', wire)).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(validate).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+  expect((await f.service.listRuns('p', task.taskId)).items).toHaveLength(1);
+  expect(await handle('peer', wire)).toMatchObject({ ok: true, wakeKind: 'queued' });
+  expect(validate).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledOnce();
+
+  const insert = f.deps.store.insert;
+  vi.spyOn(f.deps.store, 'insert').mockImplementationOnce(async row => {
+    await insert(row);
+    throw new Error('Fixture lost insert acknowledgement');
+  });
+  const uncertain = { ...wire, taskActionReceipt: 'write' };
+  expect(await handle('peer', uncertain)).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(await handle('peer', uncertain)).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(validate).toHaveBeenCalledTimes(3);
+  expect(send).toHaveBeenCalledOnce();
+  const restarted = makeReceiver();
+  vi.spyOn(f.deps.store, 'findRemoteFollowUp').mockRejectedValueOnce(new Error('Fixture dedup read failed'));
+  expect(await restarted('peer', uncertain)).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(await restarted('peer', uncertain)).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+  expect(validate).toHaveBeenCalledTimes(5);
+  expect(send).toHaveBeenCalledOnce();
+  expect((await f.service.listRuns('p', task.taskId)).items).toHaveLength(3);
+});
+
+it('keeps a lost creation acknowledgement recoverable without registering a proven rejection', async () => {
+  const note = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
+  for (const errorCode of ['REMOTE_UNSUPPORTED', 'DELIVERY_UNKNOWN', 'CREATED_NOT_DELIVERED'] as const) {
+    const result = { ok: false as const, errorCode, message: 'fixture outcome' };
+    expect(await withRemotePluginTaskCreation('peer::child', note, async () => result)).toBe(result);
+    expect(note).toHaveBeenCalledTimes(errorCode === 'REMOTE_UNSUPPORTED' ? 0 : 1);
+    note.mockClear();
+  }
 });

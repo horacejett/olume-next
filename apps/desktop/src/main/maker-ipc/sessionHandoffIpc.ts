@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron';
+import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
 import { matchesForwardedRequest, readForwardedRequestSource, type AgentRequestReceipt } from '../../shared/forwardedRequest.js';
 import { DL_SESSION_HANDOFF_CHANNEL } from '@cindy/device-link';
 import { sanitizeSourceName } from '@cindy/maker-shared/message-source';
@@ -25,6 +26,7 @@ export interface SessionHandoffSendParams {
   clientId?: string;
   forceQueue?: boolean;
   taskActionDeliveryGuard?: TaskActionDeliveryGuard;
+  assertDispatchCurrent?: () => void;
   targetSessionId: string;
   message: string;
   origin: NonNullable<AgentInputQueuedMessage['origin']>;
@@ -50,6 +52,8 @@ function boundedString(value: unknown, name: string, max: number): string {
 
 export function createSessionHandoffHandler(deps: {
   send(params: SessionHandoffSendParams): Promise<SessionHandoffSendResult>;
+  sendTaskReturn?(params: SessionHandoffSendParams, assertAccess: () => void): Promise<SessionHandoffSendResult>;
+  captureAccess?(controllerDeviceId: string): () => void;
   validate?(controllerDeviceId: string, input: { receiptId: string; sessionId: string; targetSessionId: string; message: string; release?: boolean }): Promise<boolean>;
 }) {
   // Claim before the first await. The sender receipt expires after one hour; retain
@@ -80,27 +84,38 @@ export function createSessionHandoffHandler(deps: {
     const receiptId = boundedString(request.taskActionReceipt, 'taskActionReceipt', 128);
     for (const [key, expires] of claimed) if (expires <= Date.now()) claimed.delete(key);
     const claimKey = JSON.stringify([controllerDeviceId, receiptId]);
-    if (claimed.has(claimKey) || claimed.size >= 1024)
-      return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: 'Task action already claimed or pending limit reached; inspect the target before retrying.' };
-    claimed.set(claimKey, Date.now() + 2 * 60 * 60_000);
+    if (claimed.has(claimKey))
+      return { ok: false, errorCode: 'DELIVERY_UNKNOWN', message: 'Task action already claimed; inspect the target before retrying.' };
+    if (claimed.size >= 1024)
+      return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: 'Pending task action limit reached; inspect the target before retrying.' };
+    const assertAccess = deps.captureAccess?.(controllerDeviceId);
+    const claimUntil = Date.now() + 2 * 60 * 60_000;
+    const releaseLocalClaim = () => {
+      if (claimed.get(claimKey) === claimUntil) claimed.delete(claimKey);
+    };
+    claimed.set(claimKey, claimUntil);
     const taskActionDeliveryGuard: TaskActionDeliveryGuard = async () => {
+      assertAccess?.();
       if (!await deps.validate!(controllerDeviceId, { receiptId, sessionId: senderSessionId, targetSessionId, message: body }))
         throw new Error('TASK_ACTION_AUTHORIZATION_EXPIRED');
+      assertAccess?.();
     };
     taskActionDeliveryGuard.onSettled = async () => {
+      assertAccess?.();
       // Once the sender forgets the receipt, a replay fails validation even after
       // removing our claim. Failed release keeps the original expiry as fallback.
       if (await deps.validate!(controllerDeviceId, { receiptId, sessionId: senderSessionId,
-        targetSessionId, message: body, release: true })) claimed.delete(claimKey);
+        targetSessionId, message: body, release: true })) releaseLocalClaim();
     };
     try { await taskActionDeliveryGuard(); } catch {
       return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: 'Task action authorization expired; no message was sent.' };
     }
-    const result = await deps.send({
+    const sendParams: SessionHandoffSendParams = {
       autoReviewUserText: { kind: 'agent-request', request: requestSource ?? { userText: null } },
       clientId: `remote-task-action:${receiptId}`,
       forceQueue: true,
       taskActionDeliveryGuard,
+      ...(assertAccess ? { assertDispatchCurrent: assertAccess } : {}),
       targetSessionId,
       message,
       origin: {
@@ -110,9 +125,21 @@ export function createSessionHandoffHandler(deps: {
         ...(senderSessionTitle ? { senderSessionTitle } : {}),
       },
       resumeWithStoredPermissionMode: true,
-    });
+    };
+    let result: SessionHandoffSendResult;
+    if (deps.sendTaskReturn) {
+      try {
+        result = await deps.sendTaskReturn(sendParams, () => assertAccess?.());
+      } catch (error) {
+        if (!(error instanceof PluginFollowUpLookupError)) throw error;
+        releaseLocalClaim();
+        return { ok: false, errorCode: 'DELIVERY_UNKNOWN', message: 'Could not check the existing delivery. The same receipt can be checked again.' };
+      }
+    } else {
+      result = await deps.send(sendParams);
+    }
     if (!result.ok) {
-      await taskActionDeliveryGuard.onSettled().catch(() => undefined);
+      if (result.errorCode !== 'DELIVERY_UNKNOWN') await taskActionDeliveryGuard.onSettled().catch(() => undefined);
       return { ok: false, errorCode: result.errorCode, message: result.message };
     }
     return {
