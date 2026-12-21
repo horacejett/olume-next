@@ -960,6 +960,10 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     return outbound.addReaction(messageId, processingReaction(emojiType));
   }
 
+  addReactionStrict(messageId: string, emojiType: string): Promise<string> {
+    return outbound.addReactionStrict(messageId, emojiType);
+  }
+
   /**
    * Remove a previously-added reaction. Pair this with the `reaction_id`
    * returned by {@link reactToMessage}. Failures are swallowed (cleanup is

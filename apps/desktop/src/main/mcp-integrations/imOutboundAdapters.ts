@@ -270,7 +270,7 @@ function defaultOfficialCapabilities(
   };
 }
 
-export type PersonalImAdapter = Pick<ImOutboundAdapter, 'listTargets' | 'sendMessage' | 'sendFile' | 'readMessages'>;
+export type PersonalImAdapter = ImOutboundAdapter;
 
 export function createDesktopImOutboundAdapter(
   outboundFetch: typeof fetch,
@@ -664,7 +664,7 @@ export function createDesktopImOutboundAdapter(
           ...(edited.renderedMode ? { renderedMode: edited.renderedMode } : {}),
         };
       }
-      return PERSONAL_UNAVAILABLE;
+      return personal?.editMessage(target, params, assertCurrent) ?? PERSONAL_UNAVAILABLE;
     },
 
     async deleteMessage(target, params, assertCurrent): Promise<ImOutboundDeleteOutcome> {
@@ -695,7 +695,7 @@ export function createDesktopImOutboundAdapter(
           transport: 'official',
         };
       }
-      return PERSONAL_UNAVAILABLE;
+      return personal?.deleteMessage(target, params, assertCurrent) ?? PERSONAL_UNAVAILABLE;
     },
 
     async setReaction(target, params, assertCurrent): Promise<ImOutboundReactionOutcome> {
@@ -730,7 +730,7 @@ export function createDesktopImOutboundAdapter(
           transport: 'official',
         };
       }
-      return PERSONAL_UNAVAILABLE;
+      return personal?.setReaction(target, params, assertCurrent) ?? PERSONAL_UNAVAILABLE;
     },
 
     async pinMessage(target, params, assertCurrent): Promise<ImOutboundPinOutcome> {
@@ -762,7 +762,7 @@ export function createDesktopImOutboundAdapter(
           transport: 'official',
         };
       }
-      return PERSONAL_UNAVAILABLE;
+      return personal?.pinMessage(target, params, assertCurrent) ?? PERSONAL_UNAVAILABLE;
     },
 
     async readMessages(target, params, assertCurrent): Promise<ImOutboundReadMessagesOutcome> {
@@ -879,7 +879,7 @@ export function createDesktopImOutboundAdapter(
           transport: 'official',
         };
       }
-      return PERSONAL_UNAVAILABLE;
+      return personal?.sendPoll(target, params, assertCurrent) ?? PERSONAL_UNAVAILABLE;
     },
   };
 }
