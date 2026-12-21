@@ -1,5 +1,6 @@
 import { ProviderShareQuotaViewingContext, useProviderShareQuotaViewing } from '@/features/provider-share/useProviderShareWeeklyQuota';
 import { SpeedIcon } from './SpeedIcon';
+import { ComposerEffortTrigger, type ComposerEffortShortcut } from './ComposerEffortTrigger';
 import { requestPluginEnginesRefresh } from '@/hooks/usePluginEngines';
 import type { NewTaskPluginEngineSelection, PluginEngineView } from '../../../shared/pluginEngines';
 
@@ -824,6 +825,7 @@ interface ModelSelectorProps {
   visualVariant?: 'default' | 'create-agent';
   /** 仅普通 composer 显式开启 chip → panel 容器形变；设置页/worker 等维持 Radix。 */
   useMorphPopover?: boolean;
+  showEffortShortcut?: boolean;
   /**
    * 指针关闭后的回焦目标(composer 输入框)。选完模型 / 点空白后立刻送回输入框;
    * Esc 仍回 pill(§14.2)。设置页等非 composer 入口不传。
@@ -4018,6 +4020,7 @@ export function ModelSelector({
   triggerVariant = 'toolbar',
   visualVariant = 'default',
   useMorphPopover = false,
+  showEffortShortcut = false,
   restoreFocusTarget,
   popoverSide = 'top',
   maxVisibleModelRows,
@@ -4349,10 +4352,12 @@ export function ModelSelector({
   const triggerProvider = actualRoute && routeProvider
     ? routeProvider
     : providers.find((provider) => provider.id === activeSourceId);
+  const triggerProviderModel = triggerProvider && currentAgentKind
+    ? getModel(triggerProvider, modelId, currentAgentKind)
+    : undefined;
   const activeThinkingToggle =
     currentAgentKind === 'pi' &&
-    !!triggerProvider &&
-    getModel(triggerProvider, modelId, currentAgentKind)?.thinkingToggle === true;
+    triggerProviderModel?.thinkingToggle === true;
   const showEffort =
     !fallbackOption?.active &&
     efforts.length > 0 &&
@@ -4541,6 +4546,46 @@ export function ModelSelector({
         : null
   );
 
+  const shortcutAllowed = showEffortShortcut && morphEnabled && configurationEnabled === true &&
+    showTriggerTail && !overrideLabel && !noSource && !showSourceDisconnected &&
+    !remoteModelLoading && !remoteModelLoadFailed;
+  const shortcutEfforts = triggerProviderModel?.efforts ?? [];
+  const shortcutSpeedCapable = triggerFastSupported && !!currentAgentKind &&
+    (typeof fastModeConfigurable === 'boolean' ? fastModeConfigurable : fastModeConfigurable.includes(currentAgentKind)) &&
+    !!(currentAgentKind === 'claude-code' ? cc.capabilities?.hasFastMode
+      : currentAgentKind === 'codex' ? codex.capabilities?.hasFastMode : pi.capabilities?.hasFastMode);
+  const effortShortcut: ComposerEffortShortcut | null = (() => {
+    if (!shortcutAllowed) return null;
+    const lang = resolvedTranslationLanguage(i18n);
+    if (!effortLabel || shortcutEfforts.length < 2 || !shortcutEfforts.some((level) => level === effort) ||
+      !triggerProvider?.connected) return null;
+    return {
+      kind: 'model' as const,
+      label: effortLabel,
+      title: fullEffortLabel ?? effortLabel,
+      efforts: shortcutEfforts,
+      effort,
+      recommended: triggerProviderModel?.defaultEffort ?? null,
+      labelOf,
+      compactLabelOf: (value: Effort) => modelCompactEffortLabel(lang, t, currentModel, value, effortMeta.get(value)),
+      onEffortChange: (level: Effort) => onEffortChange(level),
+      speed: shortcutSpeedCapable && onFastModeChange
+        ? {
+            value: triggerFastOn,
+            ultrafast: triggerProviderModel?.supportsUltrafastMode === true,
+            onChange: onFastModeChange,
+          }
+        : null,
+    };
+  })();
+  const splitEffortTrigger = effortShortcut !== null;
+  const effortMenuLabel = t('newChat.modelSelector.effortLabel');
+  const triggerAriaLabel = effortShortcut?.kind === 'model' && !pendingSelectionTitle
+    ? t('newChat.modelSelector.trigger.aria', { model: displayIdentityLabel })
+    : ariaLabel;
+  const toolbarPillChrome =
+    'rounded-full border border-transparent bg-transparent hover:border-[var(--border-default)] hover:bg-[var(--composer-pill-bg)]';
+
   const trigger = (
     <button
       type="button"
@@ -4561,24 +4606,26 @@ export function ModelSelector({
               dense ? 'h-9' : 'h-10',
               'hover:bg-[var(--surface-hover-soft)]',
             )
-          : cn(
-              'rounded-full',
-              // 裸态工具条(2026-07-22 用户定稿):默认无框,hover 才浮现胶囊外框。
-              // create-agent(新建对话框)与会话内共用同一套裸态,不再分叉 —— 静息/hover 逐字一致。
-              'h-[30px] max-w-full shrink overflow-hidden px-2.5',
-              // 窄态工具条:钳制唯一可收缩的模型入口，给语音 / 发送固定动作留足空间。
-              isUltraCompactToolbar
-                ? 'w-[64px] min-w-[64px]'
-                : isCompactToolbar
-                  ? 'w-[148px] min-w-[72px]'
-                  : 'min-w-[72px] max-w-[min(320px,100%)]',
-              'border border-transparent bg-transparent',
-              'hover:border-[var(--border-default)] hover:bg-[var(--composer-pill-bg,#FCFCFC)] dark:hover:bg-[var(--composer-pill-bg,#393838)]',
-            ),
+          : splitEffortTrigger
+            ? 'h-full shrink overflow-hidden rounded-full pl-2.5 pr-1 hover:bg-[var(--surface-hover-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring-soft)]'
+            : cn(
+                'rounded-full',
+                // 裸态工具条(2026-07-22 用户定稿):默认无框,hover 才浮现胶囊外框。
+                // create-agent(新建对话框)与会话内共用同一套裸态,不再分叉 —— 静息/hover 逐字一致。
+                'h-[30px] max-w-full shrink overflow-hidden px-2.5',
+                // 窄态工具条:钳制唯一可收缩的模型入口，给语音 / 发送固定动作留足空间。
+                isUltraCompactToolbar
+                  ? 'w-[64px] min-w-[64px]'
+                  : isCompactToolbar
+                    ? 'w-[148px] min-w-[72px]'
+                    : 'min-w-[72px] max-w-[min(320px,100%)]',
+                'border border-transparent bg-transparent',
+                'hover:border-[var(--border-default)] hover:bg-[var(--composer-pill-bg,#FCFCFC)] dark:hover:bg-[var(--composer-pill-bg,#393838)]',
+              ),
         // device-link 远程切换 in-flight:置灰 + 禁用点击(复用本文件 disabled 行的 opacity-50 习惯)。
         (switching || disabled) && 'pointer-events-none opacity-50',
       )}
-      aria-label={overrideLabel ?? ariaLabel}
+      aria-label={overrideLabel ?? triggerAriaLabel}
     >
       {agentIdentity?.state === 'pending' && (
         <Clock3 size={dense ? 11 : 12} data-model-selection-pending aria-hidden className="shrink-0 text-[var(--model-trigger-meta)]" />
@@ -4649,7 +4696,7 @@ export function ModelSelector({
           </span>
           {/* 来源断开是**来源**的事,引擎身份位照常保留(规格 §1.2:引擎可见性靠一致的
               结构位,不靠出错才显示)。 */}
-          {showTriggerTail && engineMarkNode}
+          {showTriggerTail && !splitEffortTrigger && engineMarkNode}
           {selectedSourceUnavailable ? <CircleAlert size={dense ? 11 : 12} className="ml-0.5 shrink-0 text-[var(--error-fg)]" aria-hidden /> : <Unplug
             size={dense ? 11 : 12}
             className="ml-0.5 shrink-0 text-[var(--error-fg)]"
@@ -4738,8 +4785,8 @@ export function ModelSelector({
           {/* 引擎小标 + 深度 = pill 的收尾身份组(新形态,见 engineMarkVendor)。
               旧形态没有 mark,深度前保留「·」分隔;有 mark 时图标本身就是分隔,再加点
               会读成「模型 · 引擎 · 深度」三段。 */}
-          {showTriggerTail && engineMarkNode}
-          {effortLabel && showTriggerTail && (
+          {showTriggerTail && !splitEffortTrigger && engineMarkNode}
+          {effortLabel && showTriggerTail && !splitEffortTrigger && (
             <>
               {/* 固定表单入口尾部没有引擎 mark 作视觉分隔时,
                   深度前补「·」—— 否则「名字 深度」贴着读会粘成一个词。 */}
@@ -4786,7 +4833,7 @@ export function ModelSelector({
               </span>
             </>
           )}
-          {triggerFastOn && showTriggerTail && (
+          {triggerFastOn && showTriggerTail && !splitEffortTrigger && (
             <SpeedIcon
               mode={triggerFastOn}
               size={isCreateAgentVariant ? 11 : dense ? 12 : 13}
@@ -4952,7 +4999,31 @@ export function ModelSelector({
         stickyWidth
         panelAriaLabel={ariaLabel}
         {...(restoreFocusTarget ? { restoreFocusTarget } : {})}
-        trigger={trigger}
+        trigger={effortShortcut ? (
+          <span className={cn(
+            'relative inline-flex h-[30px] min-w-0 max-w-full items-center',
+            isCompactToolbar ? 'w-[148px]' : 'max-w-[min(320px,100%)]',
+            toolbarPillChrome,
+          )}>
+            {trigger}
+            <ComposerEffortTrigger
+              shortcut={effortShortcut}
+              ariaLabel={effortMenuLabel + ' · ' + effortShortcut.title}
+              menuLabel={effortMenuLabel}
+              popoverSide={popoverSide}
+              dense={dense}
+              disabled={switching || disabled}
+              engineMarkNode={engineMarkNode}
+              triggerFastOn={triggerFastOn}
+              onOpenPopover={() => {
+                if (openRef.current) setOpenWithoutAutoRefresh(false);
+                if (deviceId && !providersOverride && !providersOverrideState) {
+                  void prefetchDeviceProviders(deviceId);
+                }
+              }}
+            />
+          </span>
+        ) : trigger}
       >
         <ProviderShareQuotaViewingContext.Provider value={open || keepOpenForAgentConfirmation}>
           {content}

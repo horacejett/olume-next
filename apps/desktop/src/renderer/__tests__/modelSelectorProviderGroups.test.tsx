@@ -338,6 +338,38 @@ describe('model selector display identity during switches', () => {
   };
   const trigger = () => screen.getByRole('button');
 
+  it('从当前 Codex 模型的独立强度按钮用键盘选择持久推理', async () => {
+    providersRef.providers = [{
+      ...provider,
+      models: { codex: [{ ...provider.models.codex[0], efforts: ['high', 'persistent', 'ultra'] }] },
+    }];
+    const onEffortChange = vi.fn();
+    const { container } = renderSelector({
+      ...props,
+      modelId: 'gpt-6',
+      useMorphPopover: true,
+      showEffortShortcut: true,
+      onEffortChange,
+    });
+    const shortcut = container.querySelector<HTMLButtonElement>('[data-composer-effort-trigger]');
+    expect(shortcut).not.toBeNull();
+    expect(shortcut?.closest('button button')).toBeNull();
+    await act(async () => { fireEvent.click(shortcut!); });
+    const slider = await screen.findByRole('slider');
+    await act(async () => { fireEvent.keyDown(slider, { key: 'End' }); });
+    expect(onEffortChange).toHaveBeenCalledExactlyOnceWith('persistent');
+    expect(props.onModelChange).not.toHaveBeenCalled();
+  });
+
+  it('来源不支持调节强度时保留单个模型按钮', () => {
+    providersRef.providers = [provider];
+    const { container } = renderSelector({
+      ...props, modelId: 'gpt-6', useMorphPopover: true, showEffortShortcut: true,
+    });
+    expect(container.querySelector('[data-composer-effort-trigger]')).toBeNull();
+    expect(trigger().textContent).toContain('GPT-6');
+  });
+
   it('labels the local Google account and selects the published plugin model explicitly', async () => {
     providersRef.providers = [provider];
     const select = vi.fn();
