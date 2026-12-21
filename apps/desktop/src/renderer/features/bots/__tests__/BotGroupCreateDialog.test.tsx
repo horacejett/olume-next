@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BotGroupCreateDialog } from '../BotGroupCreateDialog';
 
 const mocks = vi.hoisted(() => ({
+  localOnly: [] as Array<{ botId: string }>,
   profiles: [] as unknown[],
   status: vi.fn(),
   createBotGroup: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('@/contexts/dataOwnerGeneration', () => ({
   getDataOwnerGeneration: () => 1,
   isDataOwnerGenerationCurrent: () => true,
 }));
+vi.mock('../companionCloudStore', () => ({ useCompanionCloud: () => ({ localOnly: mocks.localOnly }) }));
 vi.mock('../botStore', () => ({ useBotProfiles: () => mocks.profiles }));
 vi.mock('../botGroupStore', () => ({
   botGroupApi: () => ({ createBotGroup: mocks.createBotGroup, chatServer: { status: mocks.status } }),
@@ -44,6 +46,7 @@ function checkbox(name: string): HTMLButtonElement {
 }
 
 beforeEach(() => {
+  mocks.localOnly = [];
   mocks.status.mockResolvedValue({ enabled: false });
   mocks.createBotGroup.mockReset().mockResolvedValue({ ok: true, groupId: 'g-new' });
   mocks.refreshBotGroups.mockReset();
@@ -63,6 +66,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('BotGroupCreateDialog', () => {
+  it('本机 BOT 不能被预选带入新群，其他成员仍可选', async () => {
+    mocks.localOnly = [{ botId: 'a' }];
+    render(<BotGroupCreateDialog initialBotIds={['a', 'b']} onOpenChange={vi.fn()} onCreated={vi.fn()} />);
+    expect(screen.queryByRole('checkbox', { name: /Bot a/ })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '讨论' } });
+    fireEvent.click(checkbox('Bot c'));
+    fireEvent.click(screen.getByRole('button', { name: 'bots.groupChat.create.submit' }));
+    await waitFor(() => expect(mocks.createBotGroup).toHaveBeenCalledWith({ name: '讨论', botIds: ['b', 'c'] }));
+  });
+
   it('focuses the name, lists local teammates and blocks paused or archived ones', () => {
     renderDialog();
     expect(document.activeElement).toBe(screen.getByRole('textbox'));

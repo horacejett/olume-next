@@ -125,6 +125,25 @@ describe('Chat Server cloud companions', () => {
     expect(runtime.isLocalOnly('local-bot')).toBe(false);
   });
 
+  it('关闭同步后旧窗口不能用 BOT 或主体 ID 继续建群和发邀请', async () => {
+    home = 'desk-1';
+    claimed = true;
+    host.readCloudSync = async () => new Map([['local-bot', { off: true }]]);
+    fixture.handle.mockImplementation((route, method, body) => route.endsWith('/snapshot')
+      ? { body: { room: { id: roomId, kind: 'group', name: 'Group', revision: 1 }, members: [
+        { id: selfId, kind: 'human', ownerActorId: selfId, state: 'joined', role: 'owner' },
+      ], messages: [], cursor: '1' } }
+      : respond(route, method, body));
+    await vi.advanceTimersByTimeAsync(2000);
+    const unavailable = { ok: false, errorCode: 'MEMBER_UNAVAILABLE' };
+    expect(await service.createGroup({ name: 'Group', botIds: ['local-bot'] })).toMatchObject(unavailable);
+    expect(await service.setMembers({ groupId: roomId, botIds: [botActor] })).toMatchObject(unavailable);
+    expect(await service.chatServer!.manage({ groupId: roomId, action: { type: 'member', action: 'invite', actorId: botActor } }))
+      .toMatchObject(unavailable);
+    expect(calls('/conversations', 'POST')).toHaveLength(0);
+    expect(calls('/conversations/' + roomId + '/members', 'POST')).toHaveLength(0);
+  });
+
   it('保留同步关闭的本机 BOT，既不登记主力也不读取其远程房间', async () => {
     home = 'laptop';
     host.readCloudSync = async () => new Map([['local-bot', { off: true }]]);
@@ -283,6 +302,35 @@ describe('Chat Server cloud companions', () => {
     await vi.advanceTimersByTimeAsync(2000);
     const order = fixture.handle.mock.calls.map(([route, method]) => `${method} ${route}`);
     expect(order.indexOf(`POST /actors/${botActor}/profile`)).toBeGreaterThan(order.indexOf(`PATCH /actors/${botActor}`));
+  });
+
+  it('drains an in-flight profile publication and skips later publications for companions switching off', async () => {
+    const secondActor = '60000000-0000-4000-8000-0000000000b2';
+    const publication = Promise.withResolvers<{ body: object }>();
+    host.writeCloudSync = vi.fn(async () => undefined);
+    fixture.profiles = [{ id: 'local-bot', displayName: 'Mia renamed', avatar: null, status: 'active' },
+      { id: 'later-bot', displayName: 'Later renamed', avatar: null, status: 'active' }];
+    home = 'desk-1'; claimed = true;
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route === '/actors' && method === 'GET') return { body: [
+        ...respond(route, method, body).body as object[],
+        { id: secondActor, kind: 'bot', externalId: 'later-bot', name: 'Later', homeDeviceId: home },
+      ] };
+      if (route === `/actors/${botActor}/profile`) return publication.promise;
+      return respond(route, method, body);
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls(`/actors/${botActor}/profile`, 'POST')).toHaveLength(1);
+    const runtime = activeCompanionCloud()!;
+    const first = runtime.setCloudSync('local-bot', false);
+    const second = runtime.setCloudSync('later-bot', false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.writeCloudSync).not.toHaveBeenCalled();
+    publication.resolve({ body: {} });
+    await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }]);
+    expect(calls(`/actors/${secondActor}/profile`, 'POST')).toHaveLength(0);
+    expect(calls(`/actors/${botActor}`, 'PATCH')).toHaveLength(0);
+    expect(calls(`/actors/${secondActor}`, 'PATCH')).toHaveLength(0);
   });
 
   it('never publishes the name or avatar from a copy whose home is another computer', async () => {

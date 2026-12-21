@@ -1076,6 +1076,10 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const eligible = s.members.filter(m => m.ownerActorId === selfId && m.state === 'joined' && ['owner', 'admin'].includes(m.role));
     return (eligible.find(m => m.role === 'owner') ?? eligible.find(m => m.id === selfId) ?? eligible[0])?.id;
   }
+  function assertInvitable(actorId: string) {
+    const actor = actors.find(a => a.id === actorId && a.kind === 'bot');
+    if (actor && localOnly(actor.externalId)) throw new Error('MEMBER_UNAVAILABLE');
+  }
   function localBot(actorId: string) {
     const actor = actors.find(a => a.id === actorId && a.kind === 'bot');
     return profiles.find(p => p.id === actor?.externalId && !localOnly(p.id));
@@ -2401,6 +2405,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const route = type === 'update' || type === 'archive' ? '' : type === 'member' ? '/members' : type === 'botAccess' ? '/bot-access' : `/${type}`;
       const asManager = type === 'update' || type === 'archive' || type === 'transfer' || (type === 'member' && !['leave', 'invite'].includes(action.action));
       const s = await groupSnapshot(target);
+      if (action.type === 'member' && action.action === 'invite') assertInvitable(action.actorId);
       if (action.type === 'transfer') {
         const recipient = s.members.find(member => member.id === action.actorId && member.state === 'joined');
         if (!recipient) throw new Error('MEMBER_NOT_FOUND');
@@ -2789,7 +2794,9 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const i = groupInput.parse(input); await register(); beginUpgrade();
       const participants = i.botIds.map(botId => {
         const a = actors.find(a => a.kind === 'bot' && a.externalId === botId);
-        if (!a) throw new Error('MEMBER_UNAVAILABLE'); return a.id;
+        if (!a) throw new Error('MEMBER_UNAVAILABLE');
+        assertInvitable(a.id);
+        return a.id;
       });
       const room = await api<{ id: string }>('/conversations', 'POST', { operationId: randomUUID(), kind: 'group', name: i.name, participants });
       subscribe(room.id); changed(room.id); return { ok: true as const, groupId: room.id };
@@ -2970,10 +2977,15 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const i = z.object({ groupId: id, botIds: z.array(z.string()).max(6), addOnly: z.boolean().optional() }).parse(input);
       const room = await resolveGroup(i.groupId); await register(); const s = await groupSnapshot(room);
       const selected = i.botIds.map(bot => actors.find(a => a.externalId === bot)?.id ?? id.parse(bot));
+      // 先校验全部新增对象，再处理移除，避免旧窗口误删现有成员。
+      const additions = selected.filter(bot => !s.members.some(m => m.id === bot && m.state === 'joined'));
+      additions.forEach(assertInvitable);
       for (const m of s.members.filter(m => !i.addOnly && m.kind === 'bot' && m.state === 'joined' && !selected.includes(m.id)))
         await api(`/conversations/${room}/members`, 'POST', { operationId: randomUUID(), actorId: m.id, action: 'remove' }, managementActor(s));
-      for (const actorId of selected.filter(bot => !s.members.some(m => m.id === bot && m.state === 'joined')))
+      for (const actorId of additions) {
+        assertInvitable(actorId);
         await api(`/conversations/${room}/members`, 'POST', { operationId: randomUUID(), actorId, action: 'invite' }, managementActor(s));
+      }
       changed(room); return { ok: true as const };
     }),
     deleteGroup: groupId => safe(async () => {
