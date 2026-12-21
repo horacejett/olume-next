@@ -42,6 +42,7 @@ import {
   parseInboundContent,
   parseInboundEnvelope,
   type DingTalkInboundEnvelope,
+  type DingTalkInboundFile,
 } from "./inbound.js";
 import {
   collectRemoteMarkdownImages,
@@ -821,9 +822,10 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
       else unsupported.push({ type: "picture", label: "图片（下载失败）" });
     }
     if (!isCurrent()) return;
-    if (content.pdf) {
-      const staged = await this.resolvePdf(content.pdf, isCurrent).catch(() => {
-        this.log.warn("钉钉 PDF 下载或暂存失败");
+    for (const file of content.files) {
+      const isPdf = /\.pdf$/i.test(file.fileName);
+      const staged = await this.resolveInboundFile(file, isCurrent).catch(() => {
+        this.log.warn("钉钉附件下载或暂存失败");
         return null;
       });
       if (!isCurrent()) {
@@ -831,7 +833,9 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
         return;
       }
       if (staged) attachments.push(staged.attachment);
-      else unsupported.push({ type: "file", label: "PDF（下载失败）" });
+      else unsupported.push(file.video
+        ? { type: "video", label: "视频（下载失败）" }
+        : { type: "file", label: isPdf ? "PDF（下载失败）" : `文件（下载失败）：${file.fileName}` });
     }
 
     const event: IMMessageEvent = {
@@ -867,25 +871,28 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     }
   }
 
-  private async resolvePdf(
-    pdf: { fileName: string; downloadCode: string },
+  private async resolveInboundFile(
+    file: DingTalkInboundFile,
     isCurrent: () => boolean,
   ) {
     const files = this.host.files;
     const media = this.host.media;
     const fetchRemoteImage = media?.fetchRemoteImage?.bind(media);
     if (!files || !fetchRemoteImage || !isCurrent()) return null;
-    // The host downloader enforces public HTTPS and size on every request,
-    // while downloadPdf validates the document signature independently.
-    const buffer = await this.requireApi().downloadPdf(
-      pdf.downloadCode, fetchRemoteImage, isCurrent,
-    );
+    const isPdf = /\.pdf$/i.test(file.fileName);
+    const api = this.requireApi();
+    const buffer = isPdf
+      ? await api.downloadPdf(file.downloadCode, fetchRemoteImage, isCurrent)
+      : await api.downloadFile(file.downloadCode, MAX_DINGTALK_FILE_BYTES, fetchRemoteImage, isCurrent);
     if (!isCurrent()) return null;
-    const sanitized = safeFilename(pdf.fileName, ".pdf");
-    const originalName = /\.pdf$/i.test(sanitized) ? sanitized : `${sanitized}.pdf`;
+    const sanitized = safeFilename(file.fileName, isPdf ? ".pdf" : "");
+    const originalName = isPdf && !/\.pdf$/i.test(sanitized) ? `${sanitized}.pdf` : sanitized;
     const staged = await files.stage({ integration: "dingtalk", buffer, fileName: originalName });
+    const extension = path.extname(originalName).slice(1).toLowerCase();
+    const mimeType = file.video ? `video/${/^[a-z0-9]{1,8}$/.test(extension) ? extension : "mp4"}`
+      : isPdf ? "application/pdf" : "application/octet-stream";
     return {
-      attachment: { kind: "file", absPath: staged.absPath, originalName, mimeType: "application/pdf" } satisfies IMAttachment,
+      attachment: { kind: "file", absPath: staged.absPath, originalName, mimeType } satisfies IMAttachment,
       discard: staged.discard,
     };
   }
