@@ -342,3 +342,8 @@ export { alignModelApiRoute, providerWireProtocolForApi, providerBaseUrlForApi }
 
 export { availableModelInterfaces, modelWithInterface, MODEL_INTERFACE_CAPABILITIES } from './providerInterfaceRoutes.js';
 export * from './providerDetection.js';
+
+export {
+  markedSelectionAliasGroups, projectSelectionAliases, inheritSelectionAliasPreferences,
+  selectionAliasTargets, type SelectionAliasGroup, type SelectionAliasPreferences,
+} from './selectionAliasGroups.js';
