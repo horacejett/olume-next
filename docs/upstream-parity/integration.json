@@ -1384,6 +1384,64 @@
           "const tree = compareFullTree(root, plan.upstream, commit, delta);"
         ]
       ]
+    },
+    {
+      "name": "消息中继协议与媒体分段校验",
+      "id": "a27f6018589e7791ac5933331f58e858feadb04c",
+      "entries": [
+        [
+          "packages/slack-hook-protocol/src/parse.ts",
+          "'x.media.init': validateXMediaInit,"
+        ]
+      ]
+    },
+    {
+      "name": "SSH 认证错误与重连状态",
+      "id": "74aaa875c0442b914b2ac84e2fc5ac34c798100c",
+      "entries": [
+        [
+          "packages/maker-remote-ssh/src/RemoteHost.ts",
+          "? redactAuthFailureDetail(this.cfg, this.lastAuthFailure)"
+        ]
+      ]
+    },
+    {
+      "name": "任务唤醒、并发领取与心跳",
+      "id": "49d4e3ab5bcde6c8a039a984834965a45e6972f3",
+      "entries": [
+        [
+          "packages/maker-scheduler/src/engine/scheduler.ts",
+          "await this.storage.hasFreshRunningRuns(current.id, now - RUN_HEARTBEAT_STALE_MS)) {"
+        ]
+      ]
+    },
+    {
+      "name": "桌面任务版本与触发配置、企微偏好分发",
+      "id": "b08cd5e43b4ef9b9b3eb17b13a7ffeb5700dc3e9",
+      "entries": [
+        [
+          "apps/desktop/src/main/scheduler-host/storage.ts",
+          "async hasFreshRunningRuns(scheduleId: string, staleBefore: number): Promise<boolean> {"
+        ],
+        [
+          "apps/desktop/src/main/localDb/migrationRunner.ts",
+          "[135, '0135_schedule_trigger_configuration.sql',"
+        ],
+        [
+          "apps/desktop/src/main/hook-control/ipc.ts",
+          "if (provider === 'wecom') return;"
+        ]
+      ]
+    },
+    {
+      "name": "独立 Host 暂停队列与隔离文本输入",
+      "id": "0a8a73b028a2ac923692ada1360e2185c3b541db",
+      "entries": [
+        [
+          "apps/host/src/isolated-task-service.ts",
+          "if (inputCount) return dispatchPausedInput(db, get(input), channel, args);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -1450,7 +1508,6 @@
         "packages/maker-shared",
         "packages/lizi-mcps",
         "packages/lizi-im",
-        "packages/slack-hook-protocol",
         "packages/cindy-tools"
       ],
       "state": "open",
@@ -1522,10 +1579,11 @@
         "packages/browser-control-runtime",
         "packages/orca-workflow",
         "packages/anthropic-responses-bridge",
-        "packages/voice-input-core"
+        "packages/voice-input-core",
+        "packages/slack-hook-protocol"
       ],
       "state": "verified",
-      "note": "四个公用库分别有 10、2、2、10 个增量文件与用户指定上游逐字相同。逐次校验模式和对象号，应用入口另验。"
+      "note": "五个公用库的上游增量文件均逐字相同。消息中继协议、Anthropic 响应桥另核对完整目录树。应用接入和联调仍单独验收。"
     },
     {
       "scope": [
@@ -1552,5 +1610,9 @@
     "sortablejs@1.15.7": "3c56a2cc934c04139bf37fe5f9294852e1757ebf56b292e8304229b03c001d0c",
     "harmonyos-sans-sc-webfont-splitted": "272e3ded46880ee2f9eaff39327b8465de6df4072271de03caf73950e6e57822",
     "rollup@4.62.2": "7ef53ca5a7e44d41cdbc0e10ea0475c928bddf13ad769cf15628579d0c4bfc98"
+  },
+  "exactTrees": {
+    "packages/slack-hook-protocol": "81e76935b3e0e1a43c33ed4c73e10350f8986626",
+    "packages/anthropic-responses-bridge": "4123c84c14d78eed5241d2ea38e619248a5950da"
   }
 }

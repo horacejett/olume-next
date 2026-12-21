@@ -180,6 +180,11 @@ export function checkDelta(cwd, commit, plan, table, delta) {
     return [scope, Number(n)];
   }));
   const exact = new Set(plan.groups.filter(g => g.state === 'verified').flatMap(g => g.scope));
+  // 完整复用的包连同旧文件、文件权限和额外文件一起核对，不能只看最近增量。
+  for (const [scope, tree] of Object.entries(plan.exactTrees ?? {})) {
+    ensure(exact.has(scope) && sha.test(tree) && git(cwd, 'rev-parse', '--verify', commit + ':' + scope) === tree,
+      '完整复用包发生变化 ' + scope);
+  }
   const files = readTree(cwd, commit);
   const [header, ...rows] = delta.trimEnd().split('\n');
   ensure(header.split('\t')[4] === '上游' + plan.tag.split('.').at(-1), '增量报告版本不一致');
@@ -290,6 +295,9 @@ async function main() {
       available = false;
     }
     if (available) {
+      for (const [scope, tree] of Object.entries(plan.exactTrees ?? {})) {
+        ensure(git(root, 'rev-parse', '--verify', plan.upstream + ':' + scope) === tree, '上游包目录与清单不一致 ' + scope);
+      }
       const tree = compareFullTree(root, plan.upstream, commit, delta);
       console.log('上游全树', tree.total, '同路径同内容和模式', tree.identical,
         '近期增量外未见同路径', tree.missing.length, '增量外内容或模式不同', tree.changed.length);

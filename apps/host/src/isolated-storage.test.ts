@@ -37,7 +37,11 @@ async function boot(t: TestContext) {
     const [message] = await response;
     return message as unknown;
   }
-  assert.deepEqual(await receive(), { type: 'ready', schema: 133 });
+  // 预期来自桌面端迁移清单，实际来自独立进程打开的 SQLite 数据库。
+  const journal = new URL('../../desktop/drizzle/meta/_journal.json', import.meta.url);
+  const schema = JSON.parse(fs.readFileSync(journal, 'utf8')).entries.at(-1).idx;
+  assert.ok(Number.isInteger(schema));
+  assert.deepEqual(await receive(), { type: 'ready', schema });
   const profiles = fs.readdirSync(home).filter(name => name.startsWith('olume-host-probe-'));
   assert.equal(profiles.length, 1);
   const profile = path.join(home, profiles[0]!);

@@ -194,3 +194,19 @@ test('整树对照覆盖近期增量之外的依赖，并以候选提交为准',
   assert.deepEqual(report, { total: 4, identical: 1, missing: ['静态依赖.js'], changed: ['old.js'] });
   assert.throws(() => compareFullTree(cwd, upstream, candidate, ''), /failed/i);
 });
+
+test('整包复用时，上游增量之外的旧文件被改动也会拦截', t => {
+  const { cwd, git, commit } = fixture(t);
+  mkdirSync(join(cwd, 'lib'));
+  writeFileSync(join(cwd, 'lib', 'old.js'), 'original');
+  git('add', 'lib');
+  const before = commit('useLib();');
+  const plan = { tag, groups: [{ scope: ['lib'], state: 'verified' }], exactTrees: { lib: git('rev-parse', before + ':lib') } };
+  const table = '模块\t路径数\n合计\t0';
+  const delta = '模块\t分类\t路径\t上游184\t上游192';
+  writeFileSync(join(cwd, 'lib', 'old.js'), 'changed');
+  git('add', 'lib');
+  const after = commit('useLibAgain();');
+  assert.doesNotThrow(() => checkDelta(cwd, before, plan, table, delta));
+  assert.throws(() => checkDelta(cwd, after, plan, table, delta), /完整复用包发生变化 lib/);
+});
