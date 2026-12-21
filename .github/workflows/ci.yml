@@ -56,7 +56,11 @@ jobs:
       - name: Verify upstream delivery and regression cases
         run: |
           node --test scripts/__tests__/check-upstream-integration.test.mjs
-          node scripts/check-upstream-integration.mjs
+          if [ "$GITHUB_REF" = refs/heads/codex/olume-foundation ]; then
+            node scripts/check-upstream-integration.mjs --online --release
+          else
+            node scripts/check-upstream-integration.mjs
+          fi
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

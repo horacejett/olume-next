@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { artifactSource, checkCoverage, checkSource } from '../check-upstream-integration.mjs';
+import { artifactSource, checkCoverage, checkSource, verifyFrozenTree } from '../check-upstream-integration.mjs';
 
 const upstream = '1'.repeat(40);
 const tag = 'v0.1.192';
@@ -85,4 +85,34 @@ test('按真实文件摘要和构建提交回查，不以当前 HEAD 代替产�
   info.files[0].name = '../test.dmg';
   writeFileSync(file, JSON.stringify(info));
   await assert.rejects(artifactSource(file), /产物名称/);
+});
+
+test('冻结正式构建，只允许编排器约定的版本号变化', t => {
+  const { cwd, git, approved } = fixture(t);
+  const dir = join(cwd, 'apps', 'desktop');
+  mkdirSync(dir, { recursive: true });
+  const manifest = join(dir, 'package.json');
+  const save = (version, name = 'desktop') => writeFileSync(manifest, JSON.stringify({ version, name }));
+  save('0.0.65');
+  assert.throws(() => verifyFrozenTree(cwd, approved), /未提交/);
+  git('add', 'apps');
+  git('commit', '-m', 'desktop');
+  const frozen = git('rev-parse', 'HEAD');
+  assert.throws(() => verifyFrozenTree(cwd, approved), /HEAD/);
+  verifyFrozenTree(cwd, frozen);
+  save('0.0.66');
+  assert.throws(() => verifyFrozenTree(cwd, frozen), /未提交/);
+  verifyFrozenTree(cwd, frozen, '0.0.66');
+  save('0.0.66', 'different');
+  assert.throws(() => verifyFrozenTree(cwd, frozen, '0.0.66'), /未提交/);
+  save('0.0.66');
+  writeFileSync(join(dir, 'extra.js'), 'uncommitted();');
+  assert.throws(() => verifyFrozenTree(cwd, frozen, '0.0.66'), /未提交/);
+});
+
+test('单分支检出也会标出远端另有新提交的专项', t => {
+  const { cwd, plan } = fixture(t);
+  const unknown = 'f'.repeat(40);
+  const remote = unknown + '\trefs/heads/codex/v192-new';
+  assert.match(checkSource(cwd, plan, 'HEAD', remote).pending[0], /v192-new.*需获取远端提交/);
 });

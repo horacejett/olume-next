@@ -1,10 +1,11 @@
 // 对照当前交付清单检查指定 Git 树，不能从待查旧包中读取它自己的旧清单。
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+
 import { isExplicitVersion } from '../apps/desktop/scripts/ci/package-lib.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -12,9 +13,25 @@ const sha = /^[a-f0-9]{40}$/;
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const ensure = (ok, reason) => { if (!ok) throw new Error(reason); };
 const git = (cwd, ...args) => execFileSync('git', ['--no-replace-objects', ...args],
-  { cwd, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }).trim();
+  { cwd, timeout: 30000, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }).trim();
 
-export function checkSource(cwd, plan, ref = 'HEAD') {
+// 打包时允许编排脚本临时写入版本号。其余构建输入必须和冻结提交一致。
+export function verifyFrozenTree(cwd, expected, builtVersion) {
+  ensure(sha.test(expected) && git(cwd, 'rev-parse', 'HEAD') === expected, '构建期间 HEAD 已变化');
+  const manifest = 'apps/desktop/package.json';
+  const paths = git(cwd, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--',
+    'apps', 'packages', 'scripts', 'config', 'dependency-patches', 'tools', 'docs/upstream-parity/integration.json',
+    ':(top,glob)*.*', ':(exclude,top,glob)*.md')
+    .split('\0').filter(Boolean);
+  if (!paths.length) return;
+  if (builtVersion && paths.length === 1 && paths[0].trim() === 'M ' + manifest) {
+    const original = JSON.parse(git(cwd, 'show', expected + ':' + manifest));
+    if (isDeepStrictEqual({ ...original, version: builtVersion }, read(join(cwd, manifest)))) return;
+  }
+  throw new Error('构建输入存在未提交修改 ' + paths.slice(0, 5).join('，'));
+}
+
+export function checkSource(cwd, plan, ref = 'HEAD', remote = '') {
   const commit = git(cwd, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}');
   const errors = [];
   const pending = new Set();
@@ -50,15 +67,19 @@ export function checkSource(cwd, plan, ref = 'HEAD') {
   }
   const marker = 'v' + plan.tag.split('.').at(-1);
   const refs = git(cwd, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/codex/', 'refs/remotes/origin/codex/');
-  for (const row of refs.split('\n')) {
-    const [full, tip] = row.split(' ');
+  // 单分支克隆可能没有专项引用。联网核对时把 origin 实时返回的分支也纳入。
+  for (const row of new Set([...refs.split('\n'), ...remote.split('\n')])) {
+    const [full, tip] = row.includes('\t') ? row.split('\t').reverse() : row.split(' ');
     const branch = full.replace(/^refs\/(heads|remotes\/origin)\/codex\//, '');
-    if (!branch.split(/[-/]/).includes(marker) || included(tip)) continue;
-    const port = plan.ports[branch];
-    if (port?.from === tip && included(port.to)) continue;
+    if (!branch.split(/[-/]/).includes(marker)) continue;
+    if (plan.ports[branch]?.from === tip) continue;
     const other = plan.separate[branch];
     if (other?.id === tip && other.reason?.trim()) continue;
-    pending.add(branch + ' ' + tip);
+    if (row.includes('\t')) {
+      try { git(cwd, 'cat-file', '-e', tip + '^{commit}'); }
+      catch { pending.add(branch + ' ' + tip + ' (需获取远端提交)'); continue; }
+    }
+    if (!included(tip)) pending.add(branch + ' ' + tip);
   }
   return { commit, errors, pending: [...pending] };
 }
@@ -101,32 +122,61 @@ export function checkCoverage(plan, table, refs) {
 }
 
 export async function checkLatest(plan) {
-  const repo = 'https://github.com/makecindy/cindy';
-  const latest = await fetch(repo + '/releases/latest', { method: 'HEAD', signal: AbortSignal.timeout(20000) });
-  ensure(latest.ok && latest.url === repo + '/releases/tag/' + plan.tag, '最新正式发布与清单不符或无法访问 ' + latest.url);
-  const ref = 'refs/tags/' + plan.tag;
-  const rows = git(root, 'ls-remote', repo + '.git', ref, ref + '^{}').split('\n');
-  ensure(rows.at(-1).split('\t')[0] === plan.upstream, '上游标签提交已变化或不可读');
+  const project = 'makecindy/cindy';
+  const repo = 'https://github.com/' + project;
+  const api = (endpoint, query) => execFileSync('gh', ['api', 'repos/' + project + '/' + endpoint, '--jq', query],
+    { cwd: root, timeout: 30000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  let tag, id;
+  try {
+    tag = api('releases/latest', 'select(.draft == false and .prerelease == false) | .tag_name');
+    if (tag === plan.tag) id = api('commits/' + tag, '.sha');
+  } catch {
+    // 无 GitHub CLI 时从最新正式发布跳转和 Git 标签取证。禁止回退到本地陈旧标签。
+    const latest = await fetch(repo + '/releases/latest', { method: 'HEAD', signal: AbortSignal.timeout(20000) });
+    ensure(latest.ok && latest.url.startsWith(repo + '/releases/tag/'), '无法核对最新正式发布');
+    tag = latest.url.split('/').at(-1);
+    if (tag === plan.tag) {
+      const ref = 'refs/tags/' + tag;
+      id = git(root, 'ls-remote', repo + '.git', ref, ref + '^{}').split('\n').at(-1).split('\t')[0];
+    }
+  }
+  ensure(tag === plan.tag, '最新正式发布与清单不符 ' + tag);
+  ensure(id === plan.upstream, '上游标签提交已变化或不可读');
+  console.log('上游正式版核验通过', tag, id);
 }
 
 async function main() {
   const { values } = parseArgs({ options: {
+    freeze: { type: 'string' }, 'delivery-dmg': { type: 'string' }, 'team-id': { type: 'string' },
     ref: { type: 'string' }, artifact: { type: 'string' }, online: { type: 'boolean' },
     release: { type: 'boolean' }, 'require-parity': { type: 'boolean' },
   } });
-  ensure(!(values.artifact && values.ref), '产物提交只能从 build-info.json 读取');
+  const delivery = values['delivery-dmg'];
+  ensure([values.artifact, values.ref, delivery].filter(Boolean).length <= 1, '产物提交只能从 build-info.json 读取');
   const plan = read(join(root, 'docs/upstream-parity/integration.json'));
   const report = name => readFileSync(join(root, 'docs/upstream-parity', plan.report, name), 'utf8');
   const open = checkCoverage(plan, report('modules.tsv'), report('stable-refs.tsv'));
-  const ref = values.artifact ? await artifactSource(values.artifact) : values.ref;
-  const { commit, errors, pending } = checkSource(root, plan, ref);
-  console.log(plan.tag, values.artifact ? '产物摘要一致，构建提交' : '候选提交', commit);
+  let ref = values.ref;
+  if (delivery) {
+    const { verifyStandaloneDmg } = await import('../apps/desktop/scripts/ci/local-desktop-release.mjs');
+    ref = await verifyStandaloneDmg(resolve(delivery), values['team-id']);
+  } else if (values.artifact) {
+    ref = await artifactSource(values.artifact);
+  }
+  if (values.freeze) {
+    verifyFrozenTree(root, values.freeze, values.artifact && read(values.artifact).version);
+    ensure(!ref || ref === values.freeze, '构建产物与冻结提交不一致');
+  }
+  const online = values.online || values['require-parity'] || Boolean(delivery);
+  const remote = online ? git(root, 'ls-remote', '--heads', 'origin', 'refs/heads/codex/*v' + plan.tag.split('.').at(-1) + '*') : '';
+  const { commit, errors, pending } = checkSource(root, plan, ref, remote);
+  console.log(plan.tag, delivery ? 'DMG 签名、票据、包内提交验证通过' : values.artifact ? '产物摘要一致，构建提交' : '候选提交', commit);
   for (const item of pending) console.warn('待核对专项', item);
   for (const error of errors) console.error(error);
   console.log('尚未完成的模块组', open.length);
   if (values['require-parity']) for (const item of open) console.log(item);
-  if (values.online || values['require-parity']) await checkLatest(plan);
-  if (errors.length || (pending.length && (values.release || values['require-parity'])) || (open.length && values['require-parity'])) {
+  if (online) await checkLatest(plan);
+  if (errors.length || (pending.length && (delivery || values.release || values['require-parity'])) || (open.length && values['require-parity'])) {
     process.exitCode = 1;
     return;
   }

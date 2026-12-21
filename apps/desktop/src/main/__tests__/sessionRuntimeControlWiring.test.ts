@@ -1064,8 +1064,15 @@ describe('session runtime control wiring', () => {
     expect(terminalGuard).toBeGreaterThan(setModel.indexOf('const applyLocked = async () => {'));
     expect(terminalGuard).toBeLessThan(setModel.indexOf('acceptSessionRuntimeMutation({'));
     expect(terminalGuard).toBeLessThan(setModel.indexOf('applyRuntimeSetModelChange({'));
-    expect(setModel).toContain(
-      'internalOptions.sessionLockHeld ? applyLocked() : withSendToSessionLock(sessionId, applyLocked)',
+    // 手动选模和解绑模型组必须在同一个发送锁内，且仅在切换成功后解绑。
+    const selection = setModel.slice(setModel.indexOf('const applySelection = async () => {'));
+    expect(selection).toContain(
+      'internalOptions.sessionLockHeld ? applySelection() : withSendToSessionLock(sessionId, applySelection)',
+    );
+    expect(selection).toContain('const result = await applyLocked();');
+    expect(selection).toContain("internalOptions.source === 'user' && !internalOptions.configStaged && !result.superseded");
+    expect(selection.indexOf('clearModelGroupSessionState(sessionId)')).toBeGreaterThan(
+      selection.indexOf('await applyLocked()'),
     );
     const archiveAdmission = setModel.slice(setModel.indexOf('const canStageArchivedSelection'), terminalGuard);
     expect(archiveAdmission).toContain("runtimeStatus.status === 'archived'");

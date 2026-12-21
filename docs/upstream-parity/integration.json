@@ -9,7 +9,7 @@
       "entries": [
         [
           "apps/desktop/src/main/maker-ipc/register.ts",
-          "registerModelGroupsIpc();"
+          "registerModelGroupsIpc(readLocalGroupSession);"
         ],
         [
           "apps/desktop/src/main/maker-ipc/register.ts",
@@ -37,7 +37,7 @@
       "entries": [
         [
           "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
-          "gated.push(createDesktopPeerProvider());"
+          "gated.push(createDesktopPeerProvider({"
         ]
       ]
     },
@@ -58,6 +58,68 @@
         [
           "apps/desktop/src/main/im/shared/messageHandler.ts",
           "threadTs: replyScope,"
+        ]
+      ]
+    },
+    {
+      "name": "远程连接阶段诊断",
+      "id": "7d6577675a82814893e73f8b9a6f0d4ed7c92e46",
+      "entries": [
+        [
+          "packages/maker-remote-ssh/src/RemoteHost.ts",
+          "const dialTimeout = dialTimeoutError({"
+        ],
+        [
+          "apps/desktop/src/renderer/components/settings/RemoteSection.tsx",
+          "const timeoutKey = sshTimeoutToastKey(ipc?.code);"
+        ]
+      ]
+    },
+    {
+      "name": "飞书附件恢复",
+      "id": "a9e1400343a6232347a5f5719a39a6ff8923d7e2",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "readReplyFileScope: (session) => readFeishuReplyFileScope(session),"
+        ],
+        [
+          "apps/desktop/src/main/im/feishu/adapter.ts",
+          "startFileRecovery: authorize => feishuIm.startReplyFileRecovery(authorize),"
+        ]
+      ]
+    },
+    {
+      "name": "BOT 本机云同步与群邀请",
+      "id": "ee6d4a18d7485d16abc7e7c24323bc31d561965d",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "ipcMain.handle(MAKER_INVOKE.COMPANION_CLOUD_SET_SYNC,"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/chatServer.ts",
+          "const settings = await deps.companionCloud?.readCloudSync?.();"
+        ]
+      ]
+    },
+    {
+      "name": "普通会话发送前模型组换源",
+      "id": "a8f67b55806e79d3631b4f9aa871d2c9cea7712d",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "await runLocalGroupBeforeSend(sessionId, {"
+        ]
+      ]
+    },
+    {
+      "name": "官方 IM 出站工具",
+      "id": "424f3c91d8d9c07eb5b314ff2dc15f1c879c4b74",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "createAdapter: () => createDesktopImOutboundAdapter(outboundFetch),"
         ]
       ]
     }
@@ -130,7 +192,7 @@
         "packages/cindy-tools"
       ],
       "state": "open",
-      "note": "桌面收件箱宿主、外部 IM 授权及跨平台回执仍需端到端联验。"
+      "note": "桌面收件箱正式宿主、六个个人 IM 通道的主动发送、官方通道自有云服务和跨平台回执仍需端到端联验。"
     },
     {
       "scope": [
@@ -170,7 +232,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "模型组之外，账号池、套餐余量和 Host 导入仍需对照。"
+      "note": "已接本机会话发送前换源。请求派发后的恢复、账号池、套餐余量和 Host 导入仍需对照。"
     },
     {
       "scope": [

@@ -45,19 +45,19 @@ function directory(dir, create = false) {
   return dir;
 }
 
-function validateBuildInfo(input) {
+function validateBuildInfo(input, standalone = false) {
   const version = requireVersion(input?.version);
   if (input.schemaVersion !== 2 || input.product !== product || input.region !== region || input.platform !== 'darwin'
     || input.arch !== 'arm64' || input.platformKey !== platformKey || input.versionless !== false
     || input.signing?.mode !== 'developer-id+notarized' || !/^[0-9a-f]{40}$/.test(input.commitSha)
-    || !Array.isArray(input.files) || input.files.length !== 2) {
+    || !Array.isArray(input.files) || input.files.length !== (standalone ? 1 : 2)) {
     throw new Error('只接受已公证、绑定源码提交的 OLUME 国内 macOS arm64 产物');
   }
   const basename = artifactBaseName({ region, version, versionless: false });
   const files = [
     ['installer', `${basename}-arm64.dmg`],
     ['hotfix', `${basename}-arm64-hotfix.zip`],
-  ].map(([role, name]) => {
+  ].slice(0, standalone ? 1 : 2).map(([role, name]) => {
     const asset = input.files.find(candidate => candidate?.role === role);
     if (asset?.name !== name || !/^[0-9a-f]{64}$/.test(asset.sha256)
       || !Number.isSafeInteger(asset.size) || asset.size <= 0) {
@@ -79,6 +79,14 @@ function verifyBytes(directoryPath, { name, sha256: expectedDigest, size }) {
 
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8' });
 
+// 分开签名的单独 DMG 只交付镜像。热更发布仍必须提供完整双制品。
+export async function verifyStandaloneDmg(buildInfo, teamId) {
+  const info = validateBuildInfo(readJSON(buildInfo), true);
+  const dmg = verifyBytes(path.dirname(buildInfo), info.files[0]);
+  await verifyMacArtifacts({ info, dmg, teamId });
+  return info.commitSha;
+}
+
 async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
   if (process.platform !== 'darwin') throw new Error('macOS 发行制品验证需要 macOS');
   if (!/^[A-Z0-9]{10}$/.test(teamId)) throw new Error('需要明确的 Apple Team ID');
@@ -87,7 +95,8 @@ async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
     + ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists';
   function verifySignature(file, deep) {
     run('/usr/bin/codesign', ['--verify', ...(deep ? ['--deep'] : []), '--strict', '-R', requirement, file]);
-    run('/usr/bin/xcrun', ['stapler', 'validate', file]);
+    // 单独分发时票据装订在 DMG，挂载的 App 仍校验完整签名与 Gatekeeper。
+    if (!deep || zip) run('/usr/bin/xcrun', ['stapler', 'validate', file]);
   }
   function verifyBundle(app) {
     verifySignature(app, true);
@@ -106,10 +115,12 @@ async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
   verifySignature(dmg, false);
   run('/usr/sbin/spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', dmg]);
   run('/usr/bin/hdiutil', ['verify', dmg]);
-  const archivePaths = run('/usr/bin/unzip', ['-Z1', zip]).trimEnd().split('\n');
-  if (!archivePaths.length || archivePaths.some(file => !file.startsWith(`${bundleName}/`)
-    || file.split('/').some(part => part === '.' || part === '..') || /[\x00-\x1f\x7f\\]/.test(file))) {
-    throw new Error('热更 ZIP 必须仅含预期的 App 目录');
+  if (zip) {
+    const archivePaths = run('/usr/bin/unzip', ['-Z1', zip]).trimEnd().split('\n');
+    if (!archivePaths.length || archivePaths.some(file => !file.startsWith(`${bundleName}/`)
+      || file.split('/').some(part => part === '.' || part === '..') || /[\x00-\x1f\x7f\\]/.test(file))) {
+      throw new Error('热更 ZIP 必须仅含预期的 App 目录');
+    }
   }
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-desktop-artifacts-'));
   const mount = directory(path.join(temp, 'mounted'), true);
@@ -118,6 +129,7 @@ async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
     run('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, dmg]);
     mounted = true;
     const dmgIdentity = verifyBundle(path.join(mount, bundleName));
+    if (!zip) return;
     const expanded = directory(path.join(temp, 'expanded'), true);
     run('/usr/bin/ditto', ['-x', '-k', zip, expanded]);
     if (verifyBundle(path.join(expanded, bundleName)) !== dmgIdentity) {
@@ -126,6 +138,31 @@ async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
   } finally {
     if (mounted) run('/usr/bin/hdiutil', ['detach', mount]);
     fs.rmSync(temp, { force: true, recursive: true });
+  }
+}
+
+// 单独分发的镜像在最终目录内核验临时副本。任一检查失败都不产生可交付文件。
+export function deliverStandaloneDmg({ root, buildInfo, teamId, freeze, parity }, verify = execFileSync) {
+  const info = validateBuildInfo(readJSON(buildInfo), true);
+  if (info.commitSha !== freeze) throw new Error('交付记录与冻结提交不一致');
+  const [asset] = info.files;
+  const output = directory(path.resolve(root));
+  const temp = fs.mkdtempSync(path.join(output, '.dmg-'));
+  try {
+    const staged = path.join(temp, asset.name);
+    const record = path.join(temp, 'build-info.json');
+    fs.copyFileSync(path.join(path.dirname(buildInfo), asset.name), staged, fs.constants.COPYFILE_EXCL);
+    fs.writeFileSync(record, JSON.stringify(info), { flag: 'wx' });
+    verify(process.execPath, [
+      path.resolve(import.meta.dirname, '../../../../scripts/check-upstream-integration.mjs'),
+      '--delivery-dmg', record, '--team-id', teamId, '--freeze', freeze, '--online', '--release',
+      ...(parity ? ['--require-parity'] : []),
+    ], { stdio: 'inherit' });
+    const target = path.join(output, asset.name);
+    fs.linkSync(verifyBytes(temp, asset), target);
+    return target;
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 }
 
@@ -211,15 +248,20 @@ async function main() {
     version: { type: 'string' },
     channel: { type: 'string' },
     'expect-current': { type: 'string' },
+    freeze: { type: 'string' },
+    'require-parity': { type: 'boolean' },
   } });
   if (!values.root) throw new Error('需要 --root 指定独立本地发行目录');
-  if (command === 'stage' && values['build-info'] && values['team-id']) {
+  if (command === 'deliver-dmg' && values['build-info'] && values['team-id'] && values.freeze) {
+    console.log(deliverStandaloneDmg({ root: values.root, buildInfo: values['build-info'], teamId: values['team-id'],
+      freeze: values.freeze, parity: values['require-parity'] }));
+  } else if (command === 'stage' && values['build-info'] && values['team-id']) {
     console.log(await stageDesktopRelease({ root: values.root, buildInfo: values['build-info'], teamId: values['team-id'] }));
   } else if ((command === 'promote' || command === 'withdraw') && values.version && values['expect-current']) {
     console.log(activateDesktopRelease({ root: values.root, version: values.version, channel: values.channel,
       expectCurrent: values['expect-current'], withdraw: command === 'withdraw' }));
   } else {
-    throw new Error('使用 stage --build-info --team-id，或 promote/withdraw --version --expect-current');
+    throw new Error('使用 deliver-dmg --build-info --team-id --freeze、stage --build-info --team-id 或 promote/withdraw --version --expect-current');
   }
 }
 

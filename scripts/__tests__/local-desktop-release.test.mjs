@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { activateDesktopRelease, stageDesktopRelease } from '../../apps/desktop/scripts/ci/local-desktop-release.mjs';
+import { activateDesktopRelease, deliverStandaloneDmg, stageDesktopRelease } from '../../apps/desktop/scripts/ci/local-desktop-release.mjs';
 
 function sandbox(testContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-release-test-'));
@@ -63,4 +63,51 @@ test('rejects foreign packaging metadata and modified files before they can be a
   fs.writeFileSync(hotfix, '0.0.41 hotfix');
   assert.throws(() => activateDesktopRelease({ root: distribution, version: '0.0.40', expectCurrent: 'none' }), /SHA-256/);
   assert.equal(fs.existsSync(path.join(distribution, 'manifest-darwin-arm64.json')), false);
+});
+
+test('单独 DMG 和热更套件不能互换，拒绝未签名包及替换后的成品', async t => {
+  const { verifyStandaloneDmg } = await import('../../apps/desktop/scripts/ci/local-desktop-release.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'standalone-dmg-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = build(root, '0.0.66');
+  const info = JSON.parse(fs.readFileSync(file, 'utf8'));
+  await assert.rejects(verifyStandaloneDmg(file), /只接受已公证/);
+  info.files.pop();
+  const save = () => fs.writeFileSync(file, JSON.stringify(info));
+  save();
+  await assert.rejects(stageDesktopRelease({ root, buildInfo: file }, approvedTestArtifacts), /只接受已公证/);
+  info.signing.mode = 'adhoc';
+  save();
+  await assert.rejects(verifyStandaloneDmg(file), /只接受已公证/);
+  info.signing.mode = 'developer-id+notarized';
+  info.files[0].sha256 = '0'.repeat(64);
+  save();
+  await assert.rejects(verifyStandaloneDmg(file), /SHA-256/);
+});
+
+test('单 DMG 交付核对冻结源码和待发副本，失败不留包，成功也不覆盖同名文件', t => {
+  const { root, distribution } = sandbox(t);
+  const buildInfo = build(root, '0.0.66');
+  const info = JSON.parse(fs.readFileSync(buildInfo, 'utf8'));
+  info.files.pop();
+  fs.writeFileSync(buildInfo, JSON.stringify(info));
+  const options = { root: distribution, buildInfo, freeze: info.commitSha, teamId: '1234567890', parity: true };
+  const check = (node, args) => {
+    assert.equal(node, process.execPath);
+    assert.ok(fs.existsSync(args[0]));
+    const staged = args[args.indexOf('--delivery-dmg') + 1];
+    assert.equal(path.dirname(path.dirname(staged)), distribution);
+    assert.equal(args[args.indexOf('--freeze') + 1], info.commitSha);
+    assert.equal(args[args.indexOf('--team-id') + 1], options.teamId);
+    for (const flag of ['--online', '--release', '--require-parity']) assert.ok(args.includes(flag));
+  };
+  assert.throws(() => deliverStandaloneDmg({ ...options, freeze: '0'.repeat(40) }, check), /冻结提交/);
+  assert.throws(() => deliverStandaloneDmg(options, () => { throw new Error('漏合'); }), /漏合/);
+  assert.deepEqual(fs.readdirSync(distribution), []);
+  const target = deliverStandaloneDmg(options, check);
+  assert.equal(fs.readFileSync(target, 'utf8'), '0.0.66 installer');
+  fs.writeFileSync(target, '原有文件');
+  assert.throws(() => deliverStandaloneDmg(options, check), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(target, 'utf8'), '原有文件');
+  assert.deepEqual(fs.readdirSync(distribution), [info.files[0].name]);
 });

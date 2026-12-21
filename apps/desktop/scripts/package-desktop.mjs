@@ -494,10 +494,11 @@ async function main() {
     fetchCdnBaselineVersion(platform === 'darwin' ? 'darwin-arm64' : `${platform}-${archs[0]}`, region),
   );
   // 正式构建先核对合入的源码，结束后再从产物记录回查。无版本开发包保留原流程。
+  const frozen = versionless ? null : execFileSync('git', ['rev-parse', 'HEAD'], { cwd: DESKTOP_ROOT, encoding: 'utf8' }).trim();
   const verifyUpstream = (...args) => execFileSync(process.execPath, [
-    path.resolve(DESKTOP_ROOT, '../../scripts/check-upstream-integration.mjs'), '--release', ...args,
+    path.resolve(DESKTOP_ROOT, '../../scripts/check-upstream-integration.mjs'), '--release', '--freeze', frozen, ...args,
   ], { cwd: DESKTOP_ROOT, stdio: 'inherit' });
-  if (!versionless) verifyUpstream();
+  if (!versionless) verifyUpstream('--online');
   const logUploadBuildEnv = desktopLogUploadBuildEnv({
     authRegion: region,
     allowMissing: versionless,
@@ -662,12 +663,12 @@ async function main() {
       });
       buildInfoPath = path.join(artifactDir, 'build-info.json');
       fs.writeFileSync(buildInfoPath, JSON.stringify(buildInfo, null, 2) + '\n');
+      if (!versionless) verifyUpstream('--online', '--artifact', buildInfoPath);
     } catch (err) {
       fs.rmSync(artifactDir, { recursive: true, force: true });
       throw err;
     }
 
-    if (!versionless) verifyUpstream('--artifact', buildInfoPath);
     results.push({ platformKey, artifactDir, files, buildInfoPath });
   }
 
