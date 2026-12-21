@@ -2374,6 +2374,178 @@
           "execFileSync(process.execPath, ['scripts/verify-packaged-mac-tools.mjs', appPath, '--commit', commitSha], {"
         ]
       ]
+    },
+    {
+      "name": "独立 Host 本机队列移动、合并和恢复摘要",
+      "id": "6e7ff11c909b1db94ecf98a07a9ec58b0abf2b36",
+      "entries": [
+        [
+          "apps/host/src/cli.ts",
+          "return api.invoke(move ? MAKER_INVOKE.INPUT_MOVE : 'maker:input:merge', args);"
+        ],
+        [
+          "apps/host/src/cli.ts",
+          "return api.invoke('local-db:sessions:startup-auto-resume-summary', []);"
+        ],
+        [
+          "apps/host/src/service.ts",
+          "if (!matchesHostIpcOwnerStamp(body.owner, owner)) return stale();"
+        ]
+      ]
+    },
+    {
+      "name": "Host 无参查询兼容",
+      "id": "496c630b01b3419a8b761a238c94c6e7b534b27e",
+      "entries": [
+        [
+          "apps/host/src/server.mjs",
+          "if (body === null && NULL_BODY_SESSION_READS.has(pathname)) return {};"
+        ]
+      ]
+    },
+    {
+      "name": "远程任务按运行实例回收 MCP 连接",
+      "id": "2afa74b649cfad7a7277a22bd18f5a2353ed371d",
+      "entries": [
+        [
+          "apps/desktop/src/main/remote-agent/controller/startRemote.ts",
+          "try { mcp.closeSessionInstance?.(); }"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/codexHttpBridge.ts",
+          "const closeSessionInstance = (sessionInstanceId: string): void => {"
+        ]
+      ]
+    },
+    {
+      "name": "本机 Codex 释放对应实例",
+      "id": "a5c6a5458f07694bf4e07f973359bd4196a91e2c",
+      "entries": [
+        [
+          "packages/maker-core/src/agents/codex/index.ts",
+          "try { this.deps.closeCodexMcpSessionInstance?.(opts.sessionInstanceId); }"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/codexEnvironment.ts",
+          "activeBridge?.closeSessionInstance(sessionInstanceId);"
+        ]
+      ]
+    },
+    {
+      "name": "Codex 重连后用量分段",
+      "id": "f176adeb727f0661618b272430889b87bf02be89",
+      "entries": [
+        [
+          "apps/desktop/src/main/remote-agent/controller/proxyHandle.ts",
+          "let typed = scopeRemoteCodexUsageEvent(event as AgentEvent, normalizeRunScope(runId) ?? activeRunScope);"
+        ]
+      ]
+    },
+    {
+      "name": "订阅状态线程与主进程调用",
+      "id": "7f0f35019519136bbbf913f086adebfbd934f718",
+      "entries": [
+        [
+          "apps/desktop/forge.config.ts",
+          "entry: 'src/main/maker-host/claudeCliStatusWorker.ts',"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/claude-native-cli.desktop.ts",
+          "readStatus: readClaudeCliStatusInWorker,"
+        ]
+      ]
+    },
+    {
+      "name": "本机 Codex 身份识别",
+      "id": "0c2a28cb32afa5c896861ec096afd42a3be425d3",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/auth-adapters.ts",
+          "const identity = parseCodexAccountIdentity(raw);"
+        ]
+      ]
+    },
+    {
+      "name": "供应商排序回退辅助方法",
+      "id": "7b12729783767cb9a7a931b0ac876ae98ad9d0a3",
+      "entries": [
+        [
+          "apps/desktop/src/main/subscription-accounts/placement.ts",
+          "restoreOrder = stageProviderOrderClear(providerId);"
+        ]
+      ]
+    },
+    {
+      "name": "手动连接必须实时读取订阅状态",
+      "id": "bd10a92529fa461bcc9e2777c63adb8c4d2a67e6",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/claude-native-cli.ts",
+          "before = await refreshClaudeCliLoginStatus({ requireFresh: true, configDir });"
+        ]
+      ]
+    },
+    {
+      "name": "Windows ARM64 使用上游指定的 Android 工具",
+      "id": "919abbb9386a2c940f8c8a034aa88dd07ad6b43d",
+      "entries": [
+        [
+          "apps/desktop/forge.config.ts",
+          "const key = targetPlatform === 'win32' ? 'win32-x64' : requestedKey;"
+        ]
+      ]
+    },
+    {
+      "name": "macOS 登录项状态回执",
+      "id": "49d1f4f082794dcc2a0cc499968dbd5fd3b174f7",
+      "entries": [
+        [
+          "apps/desktop/src/main/login-item-settings.ts",
+          "return createMacLoginItemSettings(deps.performMacOperation);"
+        ]
+      ]
+    },
+    {
+      "name": "WebView 触控及销毁处理",
+      "id": "4b522725103629d5df827a1881d242b468e00e52",
+      "entries": [
+        [
+          "apps/desktop/src/main/webview-security.ts",
+          "installNativeTrackpad(hostContents, guestContents);"
+        ],
+        [
+          "apps/desktop/src/main/webview-security.ts",
+          "installNativeTrackpad(contents, guestContents, () => {"
+        ]
+      ]
+    },
+    {
+      "name": "开发启动前准备触控板模块",
+      "id": "b3cf0f45919cc5d793efaec1a5ad7c7e625b196f",
+      "entries": [
+        [
+          "scripts/ensure-dev-runtime-assets.mjs",
+          "buildTrackpad(path.join(ROOT, 'apps/desktop/resources/tools/trackpad/olume-trackpad.node'));"
+        ]
+      ]
+    },
+    {
+      "name": "验收包内原生导出及 Claude 状态线程",
+      "id": "77d62ad3a8c5e022260c301273d507addab8ac11",
+      "entries": [
+        [
+          "scripts/verify-packaged-mac-tools.mjs",
+          "tools.trackpad = checkMacAddon(resources, files, run, 'trackpad',"
+        ],
+        [
+          "scripts/verify-packaged-mac-tools.mjs",
+          "tools.loginItem = checkMacAddon(resources, files, run, 'login-item',"
+        ],
+        [
+          "scripts/verify-packaged-mac-tools.mjs",
+          "tools.claudeStatus = checkClaudeStatusWorker(resources, scratch, run);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -2455,14 +2627,14 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "本机隔离队列、设置、无界面配置与桌面退出结算已验，补齐任务接收工作区依赖。独立 Host 接管和身份装配、跨进程流量回写、完整执行、远程守护和系统重启待验。"
+      "note": "独立 Host 已实现本机队列编辑、设置和三条 IPC，重启仅恢复合成预览。桌面正式委托、身份交接、跨进程设置广播与流量回写、普通任务调度和跨机恢复仍待完成。"
     },
     {
       "scope": [
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 0.1.45 已接入问答、草稿、原声、重连、历史与设备目录恢复和新建发件箱。待验缓存预算、远程文件与视频、网站部署、真机录音、真实中继切网与跨端播放。"
+      "note": "H5 0.1.46 已接会话历史缓存、账户隔离、容量回收、创建重试与媒体交付前复核。新建页模型缓存、项目任务、首条消息附件、远程文件与视频仍需对照。未部署，真机录音、跨设备切网与播放待验。"
     },
     {
       "scope": [
@@ -2485,7 +2657,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已接官方别名、图片预算与归档、自配工具兼容、推理回退、本地模型安装与 SSH 工作目录选模。已接订阅只读状态与额度、独立冷却、供应商组并发与满载提示。订阅账户写入与实际切换、额度预留、跨机模型组和真实模型调用待验。"
+      "note": "已接本机订阅状态线程与身份隔离、实时连接校验、额度读取、冷却和组内并发。账户分组及顺序回退仍有仅在测试调用的方法。订阅写入与调度、额度预留、跨机组和真实模型调用待验。"
     },
     {
       "scope": [
@@ -2494,7 +2666,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机普通任务新建、插件回执、远端活动、侧栏恢复、收件箱操作和环境提醒。托管技能用本机 CLI 验证。继续核验 MCP 收件箱、跨机插件引擎、调度移交、PR、Webhook 与实网回执。"
+      "note": "已接跨机任务、回执、远端活动、收件箱及部分健康提醒。已接 MCP 连接回收与重连用量分段，托管技能用本机 CLI 验证。MCP 收件箱、完整计量归并、跨机插件引擎、调度移交、PR、Webhook 与实网回执待验。"
     },
     {
       "scope": [
@@ -2508,7 +2680,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "本机隔离核验 macOS arm64 开发包、内核、临时库和插件存储。打包时在签名后核对同架构工具及原生组件。正式交付树、目标架构及构建脚本仍须复核。发行签名、公证和验票另验。"
+      "note": "macOS 打包后核对签名资源、四个 CLI、原生网络、登录项、触控板及归档中的订阅状态线程。Windows ARM64 平台工具路径已对齐，更新器和整包未验。正式构建、跨架构、签名、公证和验票另验。"
     },
     {
       "scope": [
@@ -2565,13 +2737,13 @@
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
-    "main": "8257ba525fa2f59e1a870da26a027f4b532f18d4",
+    "main": "19498ef9c93a21b34e0d71ee3d62904fdacf1192",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
       "codex/h5-v192-offline-drafts": "3c04f476366115efe7a48b441aefe4575ac2e5b4",
       "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d",
-      "codex/h5-v198-mobile": "91acdcf814e03e492a17ad455fd19d96883211d5"
+      "codex/h5-v198-mobile": "9e2818cdd365e6517ac3a14b9eb1326626038f90"
     }
   }
 }
