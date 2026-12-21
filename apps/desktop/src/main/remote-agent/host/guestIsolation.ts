@@ -169,7 +169,7 @@ export function neutralizeExternalImports(
   }).join('');
 }
 
-function guestInstructionAsset(file: RemoteAgentWireFile): RemoteAgentWireFile[] {
+export function guestInstructionAsset(file: RemoteAgentWireFile): RemoteAgentWireFile[] {
   if (!/\.md$/i.test(file.path)) return [file];
   const text = decodeText(file.data);
   if (declaresFrontmatterHooks(text)) return [];
@@ -204,6 +204,7 @@ export function sanitizeGuestOpenPayload(payload: RemoteAgentOpenPayload): Remot
     personal: {
       ...payload.personal,
       files: payload.personal.files.flatMap(guestInstructionAsset),
+      ...(payload.personal.managedFiles ? { managedFiles: payload.personal.managedFiles.flatMap(guestInstructionAsset) } : {}),
     },
   };
 }

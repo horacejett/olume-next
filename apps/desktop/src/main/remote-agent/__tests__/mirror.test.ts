@@ -24,12 +24,13 @@ import {
   collectPersonalConfig,
   collectProjectInstructionFiles,
 } from '../controller/projectFiles';
-import { shadowAliases, startRemoteAgentSession } from '../controller/startRemote';
+import { managedAliasSources, shadowAliases, startRemoteAgentSession } from '../controller/startRemote';
 import { EXEC_SERVER_NOT_FOUND_CODE } from '../host/execServerShortcut';
 import { createRemoteAgentHost, mirrorSegments, type HostedStartInput } from '../host/runHost';
 import { createProviderShareMemberPurger, hostedStartOptions } from '../host/service';
 import { ExecutorWorkspace } from '../executor/workspace';
-import { MAX_ANCESTOR_LEVELS } from '../wire';
+import { managedSkillDigest } from '../managedSkillDigest';
+import { decodeOpenPayload, MAX_ANCESTOR_LEVELS, MAX_MANAGED_SKILLS } from '../wire';
 
 const RG = path.resolve(__dirname, '../../../../../ripgrep-bin', `${process.platform}-${process.arch}`, process.platform === 'win32' ? 'rg.exe' : 'rg');
 
@@ -338,6 +339,24 @@ describe('what gets synced', () => {
     expect(files['.claude/skills/zz-small/SKILL.md']).toBe('small');
     expect(files['.claude/agents/helper.md']).toBe('helper');
   });
+  it('skips disabled project skills including nested namespace skills', async () => {
+    const project = path.join(root, 'proj-disabled-skills');
+    const kept = path.join(project, '.agents', 'skills', 'kept', 'SKILL.md');
+    const disabledTop = path.join(project, '.agents', 'skills', 'off', 'SKILL.md');
+    const disabledNested = path.join(project, '.agents', 'skills', 'team', 'off-nested', 'skill.md');
+    const keptNested = path.join(project, '.agents', 'skills', 'team', 'kept-nested', 'SKILL.md');
+    write(kept, 'kept');
+    write(disabledTop, 'off');
+    write(disabledNested, 'off nested');
+    write(keptNested, 'kept nested');
+    const files = decode(await collectProjectInstructionFiles(project, {
+      disabledSkillPaths: [disabledTop, disabledNested],
+    }));
+    expect(files).toEqual({
+      '.agents/skills/kept/SKILL.md': 'kept',
+      '.agents/skills/team/kept-nested/SKILL.md': 'kept nested',
+    });
+  });
 });
 
 describe('collectPersonalConfig', () => {
@@ -418,6 +437,185 @@ describe('collectPersonalConfig', () => {
       { path: '.agents/skills/review/SKILL.md', data: '' },
     ], { env: {}, home });
     expect(pi.personal.files).toEqual([]);
+  });
+
+  it('syncs repo ancestor .agents/skills up to the git root with precedence, namespace and disabled filtering', async () => {
+    const home = path.join(root, 'home-anc');
+    const repo = path.join(root, 'repo-anc');
+    const sub = path.join(repo, 'apps', 'web');
+    const outside = path.join(root, 'outside-anc');
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+    write(path.join(sub, '.agents', 'skills', 'shared', 'SKILL.md'), 'subdir copy');
+    write(path.join(sub, '.agents', 'skills', 'team', 'local', 'SKILL.md'), 'local nested');
+    write(path.join(repo, '.agents', 'skills', 'shared', 'SKILL.md'), 'repo copy');
+    write(path.join(repo, '.agents', 'skills', 'repo-only', 'SKILL.md'), 'repo skill');
+    write(path.join(repo, '.agents', 'skills', 'repo-off', 'SKILL.md'), 'repo disabled');
+    write(path.join(repo, '.agents', 'skills', 'team', 'repo-nested', 'SKILL.md'), 'repo nested');
+    write(path.join(repo, '.agents', 'skills', 'team', 'notes.md'), 'shared team notes');
+    write(path.join(outside, 'escaped', 'SKILL.md'), 'escaped');
+    linkDir(path.join(outside, 'escaped'), path.join(repo, '.agents', 'skills', 'escaped'));
+    write(path.join(home, '.agents', 'skills', 'repo-only', 'SKILL.md'), 'home copy');
+    write(path.join(home, '.agents', 'skills', 'home-only', 'SKILL.md'), 'home skill');
+    write(path.join(home, '.claude', 'skills', 'team', 'demo', 'SKILL.md'), 'claude nested');
+    write(path.join(home, '.claude', 'skills', 'team', 'notes.md'), 'claude shared notes');
+    write(path.join(home, '.claude', 'skills', 'team', 'deep', 'sub', 'ref.md'), 'deep ref');
+
+    const projectFiles = await collectProjectInstructionFiles(sub);
+    const result = await collectPersonalConfig('pi', projectFiles, {
+      env: {},
+      home,
+      workingDir: sub,
+      disabledSkillPaths: [path.join(repo, '.agents', 'skills', 'repo-off', 'SKILL.md')],
+    });
+    expect(decode(result.personal.files)).toEqual({
+      '.agents/skills/repo-only/SKILL.md': 'repo skill',
+      '.agents/skills/team/repo-nested/SKILL.md': 'repo nested',
+      '.agents/skills/team/notes.md': 'shared team notes',
+      '.agents/skills/home-only/SKILL.md': 'home skill',
+    });
+    expect(result.roots.sort((a, b) => a.relative.localeCompare(b.relative))).toEqual([
+      { relative: '.agents/skills/home-only', local: path.join(home, '.agents', 'skills', 'home-only') },
+      { relative: '.agents/skills/repo-only', local: path.join(repo, '.agents', 'skills', 'repo-only') },
+      { relative: '.agents/skills/team/notes.md', local: path.join(repo, '.agents', 'skills', 'team', 'notes.md') },
+      { relative: '.agents/skills/team/repo-nested', local: path.join(repo, '.agents', 'skills', 'team', 'repo-nested') },
+    ]);
+
+    const claudeResult = await collectPersonalConfig('claude-code', [], { env: {}, home });
+    expect(decode(claudeResult.personal.files)).toEqual({
+      '.claude/skills/team/demo/SKILL.md': 'claude nested',
+      '.claude/skills/team/notes.md': 'claude shared notes',
+      '.claude/skills/team/deep/sub/ref.md': 'deep ref',
+    });
+    expect(claudeResult.roots).toEqual([
+      { relative: '.claude/skills/team', local: path.join(home, '.claude', 'skills', 'team') },
+    ]);
+  });
+
+  it('brings managed Skills whole where the agent looks for them and leaves out disabled personal Skills', async () => {
+    const home = path.join(root, 'home');
+    write(path.join(home, '.claude', 'skills', 'mine', 'SKILL.md'), 'mine');
+    write(path.join(home, '.claude', 'skills', 'off', 'SKILL.md'), 'off');
+    const pr = path.join(root, 'bundle', 'pr');
+    write(path.join(pr, 'SKILL.md'), 'pr skill');
+    write(path.join(pr, 'scripts', 'run.mjs'), 'run');
+    const big = path.join(root, 'bundle', 'big');
+    write(path.join(big, 'SKILL.md'), 'big');
+    for (let index = 0; index < 600; index += 1) write(path.join(big, 'references', `r${index}.txt`), 'x');
+    const managedSkills = [{ command: 'olume-plugin-x:big', dir: big }, { command: 'olume:pr', dir: pr }];
+    const disabledSkillPaths = [path.join(home, '.claude', 'skills', 'off', 'SKILL.md')];
+
+    const claude = await collectPersonalConfig('claude-code', [], { env: {}, home, disabledSkillPaths, managedSkills });
+    expect(decode(claude.personal.files)).toEqual({
+      '.claude/skills/mine/SKILL.md': 'mine',
+      '.claude/skills/olume-pr/SKILL.md': 'pr skill',
+      '.claude/skills/olume-pr/scripts/run.mjs': 'run',
+    });
+    expect(claude.personal.managedSkills).toEqual([{ command: 'olume:pr', dir: '.claude/skills/olume-pr' }]);
+    expect(claude.roots).toEqual(expect.arrayContaining([
+      { relative: '.claude/skills/olume-pr', local: pr, managed: true },
+      { relative: '.olume/managed-skills/olume/skills/pr', local: pr, managed: true },
+    ]));
+
+    const codex = await collectPersonalConfig('codex', [], { env: {}, home, managedSkills: [] });
+    expect(codex.personal.managedSkills).toEqual([]);
+    const pi = await collectPersonalConfig('pi', [], { env: {}, home, managedSkills });
+    expect(pi.personal.managedSkills).toEqual([{ command: 'olume:pr', dir: '.agents/skills/olume-pr' }]);
+    expect(pi.roots).toEqual([{ relative: '.agents/skills/olume-pr', local: pr, managed: true }]);
+  });
+
+  it('names managed Skills the agent computer already has and sends the rest outside the personal budget', async () => {
+    const home = path.join(root, 'home');
+    write(path.join(home, '.claude', 'skills', 'mine', 'SKILL.md'), 'mine');
+    const pr = path.join(root, 'bundle', 'pr');
+    write(path.join(pr, 'SKILL.md'), 'pr skill');
+    const learn = path.join(root, 'bundle', 'learn');
+    write(path.join(learn, 'SKILL.md'), 'learn skill');
+    const digest = await managedSkillDigest(pr);
+    const { personal } = await collectPersonalConfig('claude-code', [], {
+      env: {}, home,
+      managedSkills: [{ command: 'olume:pr', dir: pr }, { command: 'olume:learn', dir: learn }],
+      agentDigests: { 'olume:pr': digest!, 'olume:learn': '0'.repeat(64) },
+    });
+    expect(personal.managedSkills).toEqual([
+      { command: 'olume:pr', dir: '.claude/skills/olume-pr', digest, reuse: true },
+      { command: 'olume:learn', dir: '.claude/skills/olume-learn', digest: await managedSkillDigest(learn) },
+    ]);
+    expect(decode(personal.files)).toEqual({ '.claude/skills/mine/SKILL.md': 'mine' });
+    expect(decode(personal.managedFiles ?? [])).toEqual({ '.claude/skills/olume-learn/SKILL.md': 'learn skill' });
+  });
+
+  it('never sends half a managed Skill and gives commands that flatten alike different directories', async () => {
+    const home = path.join(root, 'home');
+    const make = (name: string, files: Record<string, string>) => {
+      const dir = path.join(root, 'bundle', name);
+      for (const [file, data] of Object.entries(files)) write(path.join(dir, file), data);
+      return dir;
+    };
+    const big = make('big', { 'SKILL.md': 'big', 'references/huge.txt': 'x'.repeat(600 * 1024) });
+    const secret = make('secret', { 'SKILL.md': 'secret', '.env': 'TOKEN=1' });
+    const deep = make('deep', { 'SKILL.md': 'deep', 'a/b/c/d/e/f/g/h/i/leaf.txt': 'leaf' });
+    const a = make('a', { 'SKILL.md': 'a' });
+    const b = make('b', { 'SKILL.md': 'b' });
+    const managedSkills = [
+      { command: 'olume-plugin-x:big', dir: big }, { command: 'olume-plugin-x:secret', dir: secret },
+      { command: 'olume-plugin-x:deep', dir: deep },
+      { command: 'olume-plugin-foo:bar-baz', dir: a }, { command: 'olume-plugin-foo-bar:baz', dir: b },
+    ];
+    const shared = await collectPersonalConfig('claude-code', [], { env: {}, home, managedSkills, skipCredentials: true });
+    expect(shared.personal.managedSkills?.map((skill) => skill.command)).toEqual([
+      'olume-plugin-foo:bar-baz', 'olume-plugin-foo-bar:baz',
+    ]);
+    const dirs = shared.personal.managedSkills!.map((skill) => skill.dir);
+    expect(new Set(dirs).size).toBe(2);
+    expect(decode(shared.personal.files)).toEqual({ [`${dirs[0]}/SKILL.md`]: 'a', [`${dirs[1]}/SKILL.md`]: 'b' });
+    const own = await collectPersonalConfig('claude-code', [], { env: {}, home, managedSkills: [managedSkills[1]] });
+    expect(Object.keys(decode(own.personal.files)).sort()).toEqual([
+      `${own.personal.managedSkills![0].dir}/.env`, `${own.personal.managedSkills![0].dir}/SKILL.md`,
+    ]);
+  });
+
+  it('replaces managed Skill aliases on reconnect, including ones that went away', () => {
+    const roots = (list: Array<[string, string, boolean]>) => list.map(([relative, local, managed]) => ({ relative, local, ...(managed ? { managed: true as const } : {}) }));
+    const shadow = path.join(root, 'shadow');
+    const project = path.join(root, 'project');
+    const dirs = Object.fromEntries(['pr-v1', 'pr-v2', 'learn', 'mine'].map((name) => [name, path.join(root, name)]));
+    for (const dir of [project, ...Object.values(dirs)]) fs.mkdirSync(dir, { recursive: true });
+    const projection = { shadowDir: shadow, mirrorRoot: path.dirname(shadow) };
+    const first = roots([['.claude/skills/olume-pr', dirs['pr-v1'], true], ['.claude/skills/olume-learn', dirs.learn, true], ['.claude/skills/mine', dirs.mine, false]]);
+    const workspace = new ExecutorWorkspace({ workingDir: project });
+    workspace.setAliases(shadowAliases(projection, project, first));
+    workspace.setVirtualRoot(path.dirname(shadow));
+    const previous = managedAliasSources(shadow, first);
+    const second = roots([['.claude/skills/olume-pr', dirs['pr-v2'], true], ['.claude/skills/mine', dirs.mine, false]]);
+    const current = managedAliasSources(shadow, second);
+    workspace.addAliases(shadowAliases(projection, project, second), new Set([...previous, ...current]));
+    const localOf = (relative: string) => path.normalize(workspace.mapTextFromAgent(`${shadow}/${relative}`));
+    expect(localOf('.claude/skills/olume-pr/run.mjs')).toBe(path.join(dirs['pr-v2'], 'run.mjs'));
+    expect(localOf('.claude/skills/mine/a.md')).toBe(path.join(dirs.mine, 'a.md'));
+    expect(localOf('.claude/skills/olume-learn/x.md')).toBe(path.join(project, '.claude/skills/olume-learn/x.md'));
+  });
+
+  it('keeps a managed Skill next to a personal one with the staging name, and caps the entries', async () => {
+    const home = path.join(root, 'home');
+    write(path.join(home, '.claude', 'skills', 'olume-pr', 'SKILL.md'), 'personal olume-pr');
+    const pr = path.join(root, 'bundle', 'pr');
+    write(path.join(pr, 'SKILL.md'), 'managed pr');
+    const both = await collectPersonalConfig('claude-code', [], { env: {}, home, managedSkills: [{ command: 'olume:pr', dir: pr }] });
+    const [managed] = both.personal.managedSkills!;
+    expect(managed.dir).toMatch(/^\.claude\/skills\/olume-pr-[0-9a-f]{8}$/);
+    expect(decode(both.personal.files)).toEqual({
+      '.claude/skills/olume-pr/SKILL.md': 'personal olume-pr',
+      [`${managed.dir}/SKILL.md`]: 'managed pr',
+    });
+    const many = Array.from({ length: MAX_MANAGED_SKILLS + 1 }, (_, index) => {
+      const dir = path.join(root, 'many', `s${index}`);
+      write(path.join(dir, 'SKILL.md'), String(index));
+      return { command: `olume:s${index}`, dir };
+    });
+    const capped = await collectPersonalConfig('claude-code', [], { env: {}, home: path.join(root, 'nobody'), managedSkills: many, agentDigests: {} });
+    expect(capped.personal.managedSkills).toHaveLength(MAX_MANAGED_SKILLS);
+    expect(decodeOpenPayload({ sessionId: 's1', options: { model: 'm' }, workspace: { workingDir: '/p', platform: 'darwin', shell: 'zsh' }, personal: capped.personal }).personal.managedSkills)
+      .toHaveLength(MAX_MANAGED_SKILLS);
   });
 
   it('leaves credential files in personal Skills for later on a shared provider', async () => {

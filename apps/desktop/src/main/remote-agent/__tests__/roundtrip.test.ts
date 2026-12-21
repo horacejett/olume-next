@@ -73,9 +73,10 @@ vi.mock('../../device-link/providerShareGuest.js', () => ({
 }));
 vi.mock('../../logger.js', () => ({ createLogger: () => historyLogger }));
 // The production starter collects only this fixture's supplied project, never the user's home.
+const collectPersonalConfig = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => []));
 vi.mock('../controller/projectFiles', () => ({
   collectAncestorInstructionFiles: async () => [], collectAncestorMarkers: async () => [],
-  collectInstructionImports: async () => [], collectPersonalConfig: async () => [],
+  collectInstructionImports: async () => [], collectPersonalConfig,
   collectProjectInstructionFiles: async () => [],
 }));
 
@@ -257,6 +258,47 @@ function createHost(
 }
 
 describe('remote agent round trip', () => {
+  it('mounts this computer\'s enabled managed skills as plugins on the agent computer', async () => {
+    const host = createHost();
+    const invoke = makeDeps(host).invoke;
+    const log = { trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {}, child() { return this; } };
+    const skill = (name: string) => {
+      const file = path.join(root, 'bundle', name, 'SKILL.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'olume:' + name);
+      return { kind: 'agent-skill' as const, name, path: file, source: 'skill' as const, enabled: true, claudeCommandName: `olume:${name}` };
+    };
+    const pr = skill('pr');
+    const learn = skill('learn');
+    const files = await vi.importActual<typeof import('../controller/projectFiles')>('../controller/projectFiles');
+    collectPersonalConfig.mockImplementationOnce((kind, projectFiles, options) => files.collectPersonalConfig(
+      kind as Parameters<typeof files.collectPersonalConfig>[0], projectFiles as Parameters<typeof files.collectPersonalConfig>[1],
+      { ...options as Parameters<typeof files.collectPersonalConfig>[2], env: {}, home: root },
+    ));
+    try {
+      const start = createDeviceAgentStarter({
+        remoteInvoke: async (_deviceId, _channel, args) => ({ ok: true, result: await invoke(args) }),
+        rgPath: () => RG, mcpProviders: () => [], prepareMcpBridge: async () => null, makerMemory: () => undefined,
+        managedSkills: async () => [pr, learn], disabledSkillPaths: () => [learn.path],
+        captureKnownFileBefore: async () => {}, noteOpaqueTurnChange: () => {}, logger: log,
+      });
+      const handle = await start({ agentKind: 'claude-code', deviceId: 'agent-computer', options: {
+        sessionId: 'managed-skills', workingDir: project, model: 'm',
+      } });
+      expect(collectPersonalConfig.mock.calls.at(-1)?.[2]).toMatchObject({
+        disabledSkillPaths: [learn.path],
+        managedSkills: [{ command: 'olume:pr', dir: fs.realpathSync(path.dirname(pr.path)) }],
+      });
+      const input = hostInputs.at(-1)!;
+      const pluginRoot = path.join(input.shadowDir, '.olume', 'managed-skills', 'olume');
+      expect(input.controllerManagedSkills).toEqual({ claudePluginRoots: [pluginRoot] });
+      expect(fs.readFileSync(path.join(pluginRoot, 'skills', 'pr', 'SKILL.md'), 'utf8')).toBe('olume:pr');
+      expect(JSON.parse(fs.readFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')).name).toBe('olume');
+      expect(fs.existsSync(path.join(input.shadowDir, '.claude', 'skills', 'olume-pr'))).toBe(false);
+      await handle.close({ reason: 'navigation' });
+    } finally { await host.dispose(); }
+  });
+
   it('preserves hosted attachments on the controller and releases the binding on close', async () => {
     const storage = path.join(root, 'attachments');
     fs.mkdirSync(storage);

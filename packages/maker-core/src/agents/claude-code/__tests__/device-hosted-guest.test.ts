@@ -134,7 +134,12 @@ const HOST_MODELS = ['shared/model-a', 'shared/model-b', 'other/model-c'].map((i
 
 async function startHostedSession(
   guest: boolean,
-  overrides: { guestProvider?: DeviceHostedGuestProvider | null; providerId?: string; local?: boolean } = {},
+  overrides: {
+    guestProvider?: DeviceHostedGuestProvider | null;
+    providerId?: string;
+    local?: boolean;
+    controllerManagedSkills?: { claudePluginRoots: string[] };
+  } = {},
 ): Promise<{ options: CapturedOptions; sessionRoot: string }> {
   const configDir = await makeTempDir();
   process.env.CLAUDE_CONFIG_DIR = configDir;
@@ -191,6 +196,7 @@ async function startHostedSession(
     mcpServers: [],
     mirrorRoot,
     ...(guest ? { guest: true } : {}),
+    ...(overrides.controllerManagedSkills ? { controllerManagedSkills: overrides.controllerManagedSkills } : {}),
     ...(guest && overrides.guestProvider !== null ? { guestProvider: overrides.guestProvider ?? GUEST_PROVIDER } : {}),
   };
   const handle = await new ClaudeCodeAgent(deps).startSession({
@@ -236,6 +242,16 @@ describe('Claude Code device-hosted guest sessions', () => {
     // 不带本机的插件清单与通讯录说明(system prompt 改动已经维护者确认)。
     expect(options.systemPrompt?.append).not.toContain(GHOST_ROSTER);
     expect(options.systemPrompt?.append).not.toContain(CONTACTS_RULES_DISABLED);
+  });
+
+  it('mounts the task computer managed skills instead of this computer ones', async () => {
+    for (const guest of [true, false]) {
+      const shadow = await makeTempDir();
+      const root = path.join(shadow, '.olume', 'managed-skills', 'olume');
+      const { options } = await startHostedSession(guest, { controllerManagedSkills: { claudePluginRoots: [root] } });
+      expect(options.plugins).toEqual([{ type: 'local', path: root }]);
+      await fs.rm(path.join(shadow, '.olume'), { recursive: true, force: true });
+    }
   });
 
   it('routes only through the shared provider: route token, shared models, no host subagent model', async () => {

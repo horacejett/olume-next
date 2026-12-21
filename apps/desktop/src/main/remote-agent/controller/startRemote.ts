@@ -58,6 +58,7 @@ import {
   type RemoteAgentLink,
   type RemoteStartedInfo,
 } from './proxyHandle';
+import type { ManagedSkillOverlay } from './managedSkillOverlay';
 import { ExecServerRelay } from './execServerRelay';
 import { createReverseHttpRouter, type LocalMcpTarget } from './router';
 import { RemoteAgentPoller, RemoteAgentRunClient, type RemoteAgentInvoke } from './runClient';
@@ -93,9 +94,9 @@ export interface StartRemoteAgentDeps {
   /** 项目各级上级目录里 Codex 要找的名字有没有(对方据此少问)；缺省不带，对方照常逐个来问。 */
   collectAncestorMarkers?(workingDir: string): Promise<RemoteAgentWireAncestorMarkers>;
   /** 你这台的个人配置；缺省不同步。 */
-  collectPersonal?(kind: RemoteAgentKind, projectFiles: readonly RemoteAgentWireFile[]): Promise<{
+  collectPersonal?(kind: RemoteAgentKind, projectFiles: readonly RemoteAgentWireFile[], agent?: { managedSkillDigests?: Readonly<Record<string, string>> }): Promise<{
     personal: RemoteAgentWirePersonal;
-    roots: Array<{ relative: string; local: string }>;
+    roots: Array<{ relative: string; local: string; managed?: true }>;
   }>;
   /**
    * 说明文件里 `@` 导入的文件(只对 Claude Code)；会就地改写传入说明文件里的引用。缺省不同步。
@@ -175,10 +176,18 @@ export function takeGroupSwitchState(
  * 影子目录(对方电脑上的路径) → 本机真实路径的映射。虚拟工作区使用固定 opaque 层级，旧协议
  * 仍按真实路径逐级镜像；同步过去的个人 Skill 等映射回你这台的个人配置目录。越具体的放越前面。
  */
+export function managedAliasSources(
+  shadowDir: string,
+  personalRoots: ReadonlyArray<{ relative: string; managed?: true }>,
+): Set<string> {
+  const shadow = shadowDir.replace(/[\\/]+$/, '');
+  return new Set(personalRoots.filter((root) => root.managed).map((root) => `${shadow}/${root.relative}`));
+}
+
 export function shadowAliases(
   started: { shadowDir: string; mirrorRoot?: string; previousMirrorRoots?: string[]; extraDirs?: string[]; writableDirs?: string[]; virtualWorkspace?: boolean },
   workingDir: string,
-  personalRoots: ReadonlyArray<{ relative: string; local: string }>,
+  personalRoots: ReadonlyArray<{ relative: string; local: string; managed?: true }>,
   directories?: { extraDirs: readonly string[]; writableDirs: readonly string[] },
 ): Array<{ from: string; to: string }> {
   if (!started.shadowDir) return [];
@@ -488,7 +497,9 @@ async function prepareAndStartRemoteAgentSession(
   let hasHistory = isNativeSessionId(opts.resumeSessionId);
   let lastStarted: RemoteStartedInfo | null = null;
 
-  let personalRoots: Array<{ relative: string; local: string }> = [];
+  let personalRoots: Array<{ relative: string; local: string; managed?: true }> = [];
+  let managedAliasFroms = new Set<string>();
+  let managedSkillOverlays: ManagedSkillOverlay[] = [];
   /** 正在连或连着的那条连接(Codex 的执行环境帧经它推给对方)。 */
   let active: RemoteAgentRunClient | null = null;
   let linkState: LinkState = 'connecting';
@@ -514,6 +525,7 @@ async function prepareAndStartRemoteAgentSession(
         codexPath,
         cwd: workspace.workingDir,
         workspace,
+        managedSkillOverlays: () => managedSkillOverlays,
         authorize: (action) => executor.check(action),
         ...(credentialConsent ? { confirm: (action: ExecutorAction) => executor.confirm(action) } : {}),
         push: async (frames) => {
@@ -616,11 +628,16 @@ async function prepareAndStartRemoteAgentSession(
     let resumeLost = false;
     // 只处理当前这条连接的往来；正在让出名额的那条剩下的收尾不再进任务。
     const isCurrent = () => active === client && linkState !== 'releasing' && linkState !== 'closed';
-    // 连回时只补新映射，不替换已有的(见 ExecutorWorkspace.addAliases)。
+    // 连回时仅替换托管技能的映射，清理已撤销项，保留其他运行时目录。
     const applyProjection = (projection: Parameters<typeof shadowAliases>[0], virtualRoot: string | undefined) => {
       const aliases = shadowAliases(projection, workspace.workingDir, personalRoots, openedDirs);
-      if (reconnect) workspace.addAliases(aliases);
-      else workspace.setAliases(aliases);
+      const managed = managedAliasSources(projection.shadowDir, personalRoots);
+      if (reconnect) {
+        workspace.addAliases(aliases, new Set([...managedAliasFroms, ...managed]));
+      } else workspace.setAliases(aliases);
+      managedAliasFroms = managed;
+      const shadow = projection.shadowDir.replace(/[\\/]+$/, '');
+      managedSkillOverlays = personalRoots.filter((root) => root.managed).map((root) => ({ agentDir: `${shadow}/${root.relative}`, localDir: root.local }));
       workspace.setVirtualRoot(virtualRoot);
       if (virtualRoot && attachmentRoots) {
         const native = /^[A-Za-z]:|^\\\\/.test(virtualRoot) ? path.win32 : path.posix;
@@ -790,6 +807,7 @@ async function prepareAndStartRemoteAgentSession(
   }
 
   async function buildPayload(
+    managedSkillDigests: Readonly<Record<string, string>> | undefined,
     reconnect: boolean,
     timing: ReturnType<typeof remoteAgentStartupTiming>,
   ): Promise<RemoteAgentOpenPayload> {
@@ -821,7 +839,7 @@ async function prepareAndStartRemoteAgentSession(
     const collectedPersonal = await timing
       .measure(
         'personal-config',
-        () => (!hostToolsOnly && deps.collectPersonal?.(kind, projectFiles) || Promise.resolve(null)),
+        () => (!hostToolsOnly && deps.collectPersonal?.(kind, projectFiles, managedSkillDigests ? { managedSkillDigests } : undefined) || Promise.resolve(null)),
       )
       .catch(() => null);
     requireOpen();
@@ -907,7 +925,7 @@ async function prepareAndStartRemoteAgentSession(
       deps.pool?.noteIdleReclaimMinutes(caps.idleReclaimMinutes);
       await timing.measure('connection-slot', async () => deps.pool?.beforeOpen(member));
       requireOpen();
-      const payload = await buildPayload(reconnect, timing);
+      const payload = await buildPayload(caps.managedSkills?.digests, reconnect, timing);
       requireOpen();
       try {
         const client = await timing.measure('remote-open', () =>

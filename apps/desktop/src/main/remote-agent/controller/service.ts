@@ -14,6 +14,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import type {
+  AgentDeps,
   AgentEvent,
   AgentKind,
   AgentSessionHandle,
@@ -24,7 +25,7 @@ import type {
   PiExtraSpawnConfigContext,
   StartSessionOptions,
 } from '@cindy/maker-core';
-import { LOCAL_AGENT_CLIENT, resolveMemoryScopeKey } from '@cindy/maker-core';
+import { LOCAL_AGENT_CLIENT, resolveMemoryScopeKey, resolveAllowedManagedSkills, snapshotManagedSkillGrants } from '@cindy/maker-core';
 import { parseProviderSharePeer, providerShareHostPeer } from '@cindy/device-link';
 import { createLogger } from '../../logger.js';
 import { findReceivedShare, parseProviderShareAgentDeviceId } from '../../device-link/providerShareGuest.js';
@@ -39,6 +40,7 @@ import {
   collectAncestorInstructionFiles,
   collectAncestorMarkers,
   collectInstructionImports,
+  type LocalManagedSkill,
   collectPersonalConfig,
   collectProjectInstructionFiles,
 } from './projectFiles';
@@ -65,6 +67,8 @@ export interface DeviceAgentServiceDeps {
     ctx: PiExtraSpawnConfigContext,
   ): Promise<PiExtraSpawnConfig | null>;
   makerMemory(): MakerMemoryManager | undefined;
+  managedSkills?(sessionId?: string): ReturnType<NonNullable<AgentDeps['getManagedSkills']>>;
+  disabledSkillPaths?(kind: AgentKind): readonly string[] | Promise<readonly string[]>;
   captureKnownFileBefore(input: { sessionId: string; provider: 'claude-code' | 'pi'; cwd: string; targetPath: string }): Promise<void>;
   noteOpaqueTurnChange(input: { sessionId: string; provider: 'claude-code' | 'pi'; cwd: string }): void;
   /** 改写来自对方的事件(如 Claude Code 的 Cindy 工具名换回自带工具名)。 */
@@ -385,6 +389,7 @@ export function createDeviceAgentStarter(deps: DeviceAgentServiceDeps) {
     if (openingDirectRoute) armLeaseExpiry();
     const webFetch = deps.webFetch && shared ? deps.webFetch : undefined;
     const collect = { skipCredentials: shared };
+    const isolatedBot = opts.botRuntimeProfile;
     let cancelPreparedHandle: (() => void) | undefined;
     const handle = await startRemoteAgentSession(input.agentKind, opts, {
       startupSignal: attempt.signal,
@@ -452,14 +457,46 @@ export function createDeviceAgentStarter(deps: DeviceAgentServiceDeps) {
           noteOpaqueWrite: () => deps.noteOpaqueTurnChange({ sessionId, provider, cwd: startOpts.workingDir }),
         };
       },
-      collectProjectFiles: (workingDir) => collectProjectInstructionFiles(workingDir, collect),
+      collectProjectFiles: async (workingDir) => {
+        const disabledSkillPaths = isolatedBot
+          ? undefined
+          : [...(await deps.disabledSkillPaths?.(input.agentKind) ?? [])];
+        return collectProjectInstructionFiles(workingDir, {
+          ...collect,
+          ...(disabledSkillPaths?.length ? { disabledSkillPaths } : {}),
+        });
+      },
       // Codex 经执行环境在本机直接读取项目与上级目录的说明，不必同步。
       collectAncestorFiles: input.agentKind === 'codex'
         ? undefined
         : (workingDir) => collectAncestorInstructionFiles(workingDir, collect),
       // Codex 建线程时沿上级目录逐级查找 .git 与插件清单：先把有没有报过去，对方不再逐个经设备互联来问。
       ...(input.agentKind === 'codex' ? { collectAncestorMarkers } : {}),
-      collectPersonal: (kind, projectFiles) => collectPersonalConfig(kind, projectFiles, collect),
+      collectPersonal: async (kind, projectFiles, agent) => {
+        const disabledSkillPaths = [...(await deps.disabledSkillPaths?.(kind) ?? [])];
+        let managedSkills: LocalManagedSkill[] | undefined;
+        if (deps.managedSkills && (kind === 'claude-code' || kind === 'codex')) {
+          try {
+            const taskId = opts.botRuntimeProfile || opts.remoteHostId || opts.reviewMode || opts[LOCAL_AGENT_CLIENT] ? undefined : sessionId;
+            managedSkills = resolveAllowedManagedSkills(
+              await deps.managedSkills(taskId),
+              snapshotManagedSkillGrants(isolatedBot?.skillPolicy),
+              disabledSkillPaths,
+            ).flatMap((skill) => skill.path ? [{ command: skill.claudeCommandName, dir: path.dirname(skill.path) }] : []);
+          } catch (error) {
+            requireCurrent();
+            managedSkills = [];
+            log.warn('remote agent: managed skills unavailable', { error: String(error) });
+          }
+        }
+        return collectPersonalConfig(kind, projectFiles, {
+          ...collect,
+          workingDir: opts.workingDir,
+          ...(isolatedBot ? {} : { disabledSkillPaths }),
+          ...(managedSkills ? { managedSkills } : {}),
+          ...(managedSkills && agent?.managedSkillDigests ? { agentDigests: agent.managedSkillDigests } : {}),
+        });
+      },
       collectImports: (imports) => collectInstructionImports(imports, collect),
       isGitRepo,
       ...(deps.extractPdfText ? { extractPdfText: deps.extractPdfText } : {}),

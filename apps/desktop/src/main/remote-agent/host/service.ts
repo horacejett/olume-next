@@ -105,6 +105,7 @@ export function hostedStartOptions(input: HostedStartInput): StartSessionOptions
       ...(input.tunnel.linkActivity ? { linkActivity: input.tunnel.linkActivity } : {}),
       mcpServers: [...input.mcpServers],
       mirrorRoot: input.mirrorRoot,
+      ...(input.controllerManagedSkills ? { controllerManagedSkills: { claudePluginRoots: [...input.controllerManagedSkills.claudePluginRoots] } } : {}),
       ...(input.personalInstructions ? { personalInstructions: input.personalInstructions } : {}),
       ...(input.guest ? { guest: true } : {}),
       ...(input.guest && input.guestHome ? { guestHome: input.guestHome } : {}),
@@ -247,7 +248,11 @@ export function createProviderShareMemberPurger(options: {
   return purgeMemberControllers;
 }
 
-export function installRemoteAgentHost(options: { getMaker: () => Maker; userDataDir: string }): void {
+export function installRemoteAgentHost(options: {
+  getMaker: () => Maker;
+  userDataDir: string;
+  managedSkills?: () => Promise<Array<{ command: string; dir: string }>>;
+}): void {
   if (host) return;
   const usage = installProviderShareUsageStore(options.userDataDir);
   const isControllerAuthorized = (controller: string): boolean => {
@@ -877,6 +882,7 @@ export function installRemoteAgentHost(options: { getMaker: () => Maker; userDat
         return false;
       }
     },
+    ...(options.managedSkills ? { managedSkills: options.managedSkills } : {}),
     startHosted: async (input) => {
       if (input.groupProviderId) await bindLocalHostedGroupFastPolicy(input.groupProviderId, input.hostSessionId);
       return options.getMaker().startHostedAgentSession(input.kind, {

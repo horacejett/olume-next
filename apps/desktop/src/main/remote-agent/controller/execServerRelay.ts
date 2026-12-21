@@ -28,6 +28,8 @@ import type { ExecutorAction, ExecutorGateDecision } from '../executor/gate';
 import { resolveExecutorShell } from '../executor/shell';
 import { ExecutorPathError, type ExecutorAgentProjection, type ExecutorWorkspace } from '../executor/workspace';
 
+import { applyManagedSkillOverlay, managedSkillOverlayRequest, type ManagedSkillOverlay, type ManagedSkillOverlayRequest } from './managedSkillOverlay';
+
 export const EXEC_SERVER_WS_PATH = '/ws/exec-server';
 /** exec-server 单行(一条 JSON-RPC 消息)上限：大文件读写的 base64 也在这里面。 */
 const MAX_LINE_CHARS = 48 * 1024 * 1024;
@@ -45,6 +47,7 @@ export interface ExecServerRelayDeps {
   codexPath: string;
   cwd: string;
   workspace: ExecutorWorkspace;
+  managedSkillOverlays?(): readonly ManagedSkillOverlay[];
   authorize(action: ExecutorAction): ExecutorGateDecision;
   /** 凭证类操作在本机补问(供应商分享的受邀者任务)；允许后再 authorize 一次即放行。 */
   confirm?(action: ExecutorAction): Promise<boolean>;
@@ -94,6 +97,7 @@ interface Connection {
   processes: Set<string>;
   /** 启动请求 id → 进程编号(启动失败时据此移除)。 */
   starting: Map<string, string>;
+  overlays: Map<string, ManagedSkillOverlayRequest>;
   batchReassembly: Map<string, BatchMetadataReassembly>;
 }
 
@@ -546,7 +550,10 @@ export class ExecServerRelay {
       this.send({ connId, kind: 'close' });
       return;
     }
-    const connection: Connection = { child, buffer: '', closed: false, processes: new Set(), starting: new Map(), batchReassembly: new Map() };
+    const connection: Connection = {
+      child, buffer: '', closed: false,
+      processes: new Set(), starting: new Map(), overlays: new Map(), batchReassembly: new Map(),
+    };
     this.connections.set(connId, connection);
     // 只记耗时、字节数与退出码(不记输出内容)：首次握手失败时能分清是本机进程起得慢、异常退出，还是链路慢。
     const now = this.deps.now ?? Date.now;
@@ -613,11 +620,14 @@ export class ExecServerRelay {
     if (message && typeof message.method === 'string' && message.id !== undefined) {
       this.counts.requests += 1;
       const key = JSON.stringify(message.id);
+      const overlay = managedSkillOverlayRequest(message.method, message.params, this.deps.managedSkillOverlays?.() ?? []);
+      if (overlay) connection.overlays.set(key, overlay);
       try {
         const splitBatch = message.method === 'fs/getMetadataBatch'
           ? splitBatchMetadataParams(message.params, this.deps.workspace)
           : null;
         if (splitBatch?.immediateResults) {
+          connection.overlays.delete(key);
           this.sendMessage(connId, JSON.stringify({ id: message.id, result: { results: splitBatch.immediateResults } }));
           return;
         }
@@ -737,6 +747,7 @@ export class ExecServerRelay {
     const connection = this.connections.get(connId);
     const key = JSON.stringify(id);
     connection?.starting.delete(key);
+    connection?.overlays.delete(key);
     connection?.batchReassembly.delete(key);
     this.sendMessage(connId, JSON.stringify({
       id,
@@ -748,6 +759,7 @@ export class ExecServerRelay {
     this.counts.rejected += 1;
     const connection = this.connections.get(connId);
     const key = JSON.stringify(id);
+    connection?.overlays.delete(key);
     connection?.batchReassembly.delete(key);
     this.sendMessage(connId, JSON.stringify({ id, error: { code: -32602, message: this.deps.workspace.mapTextForAgent(message) } }));
   }
@@ -791,7 +803,10 @@ export class ExecServerRelay {
       const projectedRecord = asJsonRecord(outbound);
       if (projectedRecord) outbound = reassembleBatchMetadataReply(projectedRecord, reassembly);
     }
-    return JSON.stringify(outbound);
+    const overlay = key === undefined ? undefined : connection.overlays.get(key);
+    if (!overlay || !key) return JSON.stringify(outbound);
+    connection.overlays.delete(key);
+    return JSON.stringify(await applyManagedSkillOverlay(overlay, outbound as Record<string, unknown>));
   }
 
   private dropConnection(connId: string, notifyRemote: boolean): void {
@@ -801,6 +816,8 @@ export class ExecServerRelay {
     // 由忙转闲。只看各连接上的工作：本机这侧断开时紧接着排进去的关闭帧不算忙。
     const hadWork = this.hasWork();
     connection.closed = true;
+    connection.overlays.clear();
+    connection.batchReassembly.clear();
     this.connections.delete(connId);
     try {
       connection.child.stdin.end();

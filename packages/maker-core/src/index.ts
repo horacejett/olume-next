@@ -105,6 +105,8 @@ export {
   DEFAULT_FLUSH_THRESHOLDS,
   type MemoryFlushControllerDeps,
 } from './memory/flush-controller.js';
+export { resolveAllowedManagedSkills, snapshotManagedSkillGrants } from './agents/shared/managed-skill-policy.js';
+export { isSkillDisabled } from './agents/shared/skill-activation.js';
 export { MAKER_MEMORY_RULES } from './memory/system-prompt.js';
 
 // maker contacts (agent-native 智能通讯录, 全局人物实体库)
