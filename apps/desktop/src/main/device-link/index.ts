@@ -22,6 +22,14 @@ import { tryPeerInvoke, stopFilePeers } from './filePeer';
 import { assertBackgroundLinkAccepted, linkOpenCapabilities } from './backgroundLink';
 import { deviceName, initializeDeviceName } from './deviceName';
 import { desktopTransferCodec } from './transferCodec';
+import { AgentNetSessionLinks, agentNetSessionLane, outboundOnSession, routeSessionPeers, type PeerLinks } from '@cindy/agent-net';
+import {
+  agentNetSession, agentNetPeerRoute, agentNetPeerState, agentNetRelayStalled, agentNetDirectStalled,
+  agentNetPeerConnectedAt, connectAgentNetSessionPeer, useAgentNetSessions, setAgentNetPendingScopedSocket,
+} from './agentNetRuntime.js';
+import {
+  isLinkedProviderShareConnecting, setLinkedShareControlTransport, waitLinkedProviderShareSocket,
+} from './agentNetLinkedShares.js';
 import { desktopInvokeTransferMetrics } from './invokeTransferMetrics';
 import { watchNetworkChanges } from './networkChanges';
 import path from 'node:path';
@@ -386,7 +394,7 @@ function refreshControllerDisplayNamesFromDirectory(generation: number): Promise
   return promise;
 }
 
-let client: RoutedDeviceLinkClient | null = null;
+let client: PeerLinks | null = null;
 let stopNetworkSharing: (() => void) | null = null;
 // Local IPC metadata, never accepted from a push payload or sent over the wire.
 const sharedHostStreams = new Map<string, { streamId: string; epoch: number }>();
@@ -752,7 +760,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     // debug 日志开启时按 channel 统计回包字节，作为流量治理前后的对照。
     invokeMetrics: desktopInvokeTransferMetrics,
   };
-  const routedClient = createDesktopNetworkClient(connectionOptions, {
+  const routedClient: RoutedDeviceLinkClient = createDesktopNetworkClient(connectionOptions, {
     getWsUrl: wsUrl,
     officialWsUrl: () => officialDeviceLinkApiBase().replace(/^http/, 'ws') + WS_PATH,
     ready: async () => {
@@ -765,8 +773,43 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       const ok = await authManager.refresh().catch(() => false);
       return ok && getAppCapabilities().canUseDeviceLink ? authManager.getAccessToken() : null;
     },
+  }, (peer, payload, timeoutMs, primary, options) => sessionLinks.openAttested(peer, payload, timeoutMs, primary, options));
+  const ownsNetwork = (): boolean => !linkTornDown && client === primaryFacade && arbiter?.isOwner() === true;
+  const sessionLinks = new AgentNetSessionLinks({
+    session: agentNetSession,
+    connectionEpoch: (deviceId): number => (client ?? routedClient).connectionFor(deviceId).getConnectionEpoch(),
+    connect: connectAgentNetSessionPeer,
+    agentNetPeer: agentNetPeerState,
+    selfDeviceId: () => routedClient.getSelfDeviceId(),
+    transferCodec: desktopTransferCodec,
+    path: (deviceId) => agentNetPeerRoute(deviceId).path,
+    rttMs: (deviceId) => agentNetPeerRoute(deviceId).rttMs,
+    onRelayStall: agentNetRelayStalled,
+    onDirectStall: agentNetDirectStalled,
+    connectedAt: agentNetPeerConnectedAt,
+    reopenLink: (deviceId) => {
+      if (!ownsNetwork() || isAppSessionBoundaryPending() || revokedByRemote.has(deviceId)
+        || !hasOutboundControlIntent(deviceId) || readDeviceLinkSettings().disabledControlDeviceIds.includes(deviceId)) return;
+      transportTimeoutReopen.trigger(deviceId);
+    },
+    log,
   });
-  client = routedClient;
+  useAgentNetSessions({ laneFor: agentNetSessionLane, handlers: (deviceId) => sessionLinks.handlers(deviceId) });
+  setLinkedShareControlTransport(peer => parseProviderSharePeer(peer)?.role === 'host'
+    ? outboundOnSession(routedClient, sessionLinks, peer) : sessionLinks.ownsInbound(peer));
+  setAgentNetPendingScopedSocket({
+    isConnecting: isLinkedProviderShareConnecting,
+    wait: waitLinkedProviderShareSocket,
+  });
+  const primaryFacade = routeSessionPeers(routedClient, sessionLinks, log, {
+    onSessionHandoff: peer => {
+      if (!ownsNetwork() || isAppSessionBoundaryPending() || revokedByRemote.has(peer)) return;
+      if (parseProviderSharePeer(peer) && snapshotSubscriptions(peer).length > 0) {
+        replayActiveSubscriptions('agent-net-handoff', peer);
+      }
+    },
+  });
+  client = primaryFacade;
 
   responsivenessTracker = createResponsivenessTracker({
     // 探测直接走 client.invoke(guardInvoke 已在 tracker 内持有探测席位,不能再套
@@ -1227,8 +1270,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       stopNetworkSharing?.();
       stopNetworkSharing = null;
       try {
-        stopNetworkSharing = bindDesktopNetworkSharing(routedClient, connectionOptions,
-          () => !linkTornDown && client === routedClient && arbiter?.isOwner() === true);
+        stopNetworkSharing = bindDesktopNetworkSharing(routedClient, connectionOptions, ownsNetwork);
       } catch {
         log.warn('private sharing credentials unavailable');
       }

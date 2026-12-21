@@ -57,7 +57,7 @@ function warnAuthorizeDenied(resourceId: string, reason: string, memberVersion?:
 
 /** Binds verified authority to one relay owner, account, region and profile database. */
 export function startSharedTaskRuntime(options: {
-  client: DeviceLinkClient;
+  client: Pick<DeviceLinkClient, 'hasServerCapability' | 'getStatus'>;
   revoke(sharedTaskId: string, memberId?: string): void;
   changed(sharedTaskId: string): void;
 }): void {

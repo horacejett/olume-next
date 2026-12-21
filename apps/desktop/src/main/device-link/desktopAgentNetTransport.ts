@@ -1,4 +1,4 @@
-import { RoutedDeviceLinkClient, providerShareGuestPeer, type DeviceLinkClientOptions } from '@cindy/device-link';
+import { RoutedDeviceLinkClient, providerShareGuestPeer, type DeviceLinkClientOptions, type LegacyPeerConnectionOptions } from '@cindy/device-link';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { activeSelfHostedRelay } from './selfHostedRelayRouting.js';
 import { currentRelayFrameAuth } from './selfHostedRelayFrameAuth.js';
@@ -23,7 +23,9 @@ interface Credentials {
 }
 
 // 从上游桌面入口拆出传输选择，保留 OLUME 的区域准入和凭据提供者。
-export function createDesktopNetworkClient(connectionOptions: ConnectionOptions, credentials: Credentials): RoutedDeviceLinkClient {
+export function createDesktopNetworkClient(
+  connectionOptions: ConnectionOptions, credentials: Credentials, openOnPrimary?: LegacyPeerConnectionOptions['openOnPrimary'],
+): RoutedDeviceLinkClient {
   const accountToken = async () => {
     const owner = activeOwnerScopeKey();
     const endpoint = credentials.officialWsUrl();
@@ -99,6 +101,7 @@ export function createDesktopNetworkClient(connectionOptions: ConnectionOptions,
     probeForPeer: agentNetShouldProbeLegacyPeer,
     primaryCapability: 'agent-net-node-v2',
     prefersPrimary: agentNetPrefersPrimary,
+    openOnPrimary,
     options: legacyConnectionOptions,
   });
 }
