@@ -48,3 +48,8 @@
 - 从 v0.1.192 移入 directLink、directLinkHost、rtcTraffic、共享类型和 IPC 流量结算。沿用 OLUME 现有窗口模式和权限。只有 direct 专用窗口可接收 Agent Net 数据报。旧窗口退出阶段只允许原顶层框架结算流量，不再处理业务事件。
 - 按 080c87327c 与 c1b1e35452 核对，未替换 Windows 原生输入、低延时桌面播放和录屏入口。复用窗口销毁的原测，排除未接入的独立 recording 窗口。
 - 9 个文件定向 TypeScript 诊断通过。directLink、linkTraffic、captureWindow 3 套 28 项模拟测试通过，覆盖跨账号、替换、销毁和异常关闭。未启动 Electron、真实设备连接或线上中继。
+
+## 桌面传输运行时
+
+- 复用 v0.1.192 运行时、设备目录、共享授权安装点和成员传输握手。读取现有 OLUME 单一自建部署记录，不更改已有用户默认链路或授权。运行时资源使用 agent-net/core.wasm 和 agent-net/olume-agent-net.node。
+- 7 文件定向 TypeScript 诊断通过。运行时 48 项、设置跨进程 11 项、中继配置 4 项均通过。双区域、断线和授权判断均为合成输入，未启用区域服务或生产网络。本批仅提供运行时，实际共享生命周期和连接入口还须单独整合。
