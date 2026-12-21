@@ -1,0 +1,12 @@
+{
+  "name": "@cindy/agent-net-core",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./node": "./wasm/node.mts",
+    "./prebuilt/core.wasm": "./prebuilt/core.wasm"
+  },
+  "scripts": { "build": "node build.mjs" }
+}
