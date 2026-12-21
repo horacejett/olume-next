@@ -75,7 +75,7 @@ import { isOpenAiSubscriptionProviderId } from '../maker-host/codex-account-auth
 import { desktopCodexAuthAdapter } from '../maker-host/auth-adapters.js';
 import { hasClaudeNativeLogin } from '../maker-host/claude-native-auth.js';
 import { peekClaudeCliLoginStatus } from '../maker-host/claude-native-cli-status.js';
-import { readClaudeCliPlanUsage } from '../maker-host/claude-native-cli.js';
+import { readClaudeCliPlanUsage } from '../maker-host/claude-native-cli.desktop.js';
 import { getGrokAccessToken, hasGrokOAuthLogin } from '../maker-host/grok-oauth-login.js';
 import { outboundFetch } from '../maker-host/outbound-fetch.js';
 import { CodexResetAutoUse, parseCodexResetAutoUse } from '../usage/codexResetAutoUse.js';
