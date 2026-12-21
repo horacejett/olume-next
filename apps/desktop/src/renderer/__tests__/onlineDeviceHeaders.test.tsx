@@ -76,6 +76,11 @@ function props(groupDevice: boolean): ProjectsSectionProps {
     allProjectKeysForOrder: [],
     bots: [],
     filter: {
+      hideAutomations: false,
+      setHideAutomations: vi.fn(),
+      hideIm: false,
+      setHideIm: vi.fn(),
+      toggleVendor: vi.fn(),
       groupBy: 'project',
       groupDialogue: true,
       groupDevice,

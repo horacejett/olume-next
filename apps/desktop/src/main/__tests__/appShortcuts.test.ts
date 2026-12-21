@@ -397,3 +397,25 @@ describe('switch-session slots (mod+1..9)', () => {
     expect(effective.get('save-file')).toEqual([sCombo]);
   });
 });
+
+describe('任务收件箱快捷键', () => {
+  it('沿用各平台默认组合，并让位给已有改键与语音快捷键', () => {
+    const mac = getEffectiveAppShortcuts({}, 'darwin');
+    const win = getEffectiveAppShortcuts({}, 'win32');
+    const expected = [
+      ['toggle-inbox', '⌘I', 'Ctrl+I'],
+      ['session-next-attention', '⌘U', 'Ctrl+U'],
+      ['archive-or-complete-task', '⌘E', 'Ctrl+E'],
+      ['snooze-task', '⇧⌘H', 'Ctrl+Shift+H'],
+    ] as const;
+    for (const [id, macLabel, winLabel] of expected) {
+      const macCombo = mac.get(id)![0];
+      const winCombo = win.get(id)![0];
+      expect(formatAppShortcutCombo(macCombo, 'darwin')).toBe(macLabel);
+      expect(formatAppShortcutCombo(winCombo, 'win32')).toBe(winLabel);
+      expect(getEffectiveAppShortcuts({ 'toggle-sidebar': macCombo }, 'darwin').get(id)).toEqual([]);
+      expect(getEffectiveAppShortcuts({}, 'linux', [winCombo]).get(id)).toEqual([]);
+      expect(getEffectiveAppShortcuts({ [id]: null }, 'win32').get(id)).toEqual([]);
+    }
+  });
+});

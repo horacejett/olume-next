@@ -3,7 +3,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PROJECTS_KEY, useSidebarFilter } from '../useSidebarFilter';
+import { PROJECTS_KEY, VENDOR_KEY, useSidebarFilter, useSidebarFilterGc } from '../useSidebarFilter';
+import { useTaskListMode } from '@/hooks/useTaskListMode';
 import { useHiddenProjects } from '../useHiddenProjects';
 import { getDataOwnerGeneration, setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { sidebarOwnerStorageKey } from '@/lib/sidebarOwnerStorage';
@@ -349,7 +350,7 @@ describe('sidebar content filter reset', () => {
     act(() => {
       view.result.current.setStatus('archived');
       view.result.current.toggleProject(PROJECT_A);
-      view.result.current.setVendor('pi');
+      view.result.current.setVendor(['pi']);
       view.result.current.setLastActivity('7d');
       view.result.current.setSortBy('priority');
       view.result.current.setGroupBy('flat');
@@ -375,5 +376,100 @@ describe('sidebar content filter reset', () => {
       groupBy: 'flat',
     });
     restored.unmount();
+  });
+});
+
+describe('收件箱与任务列表独立筛选', () => {
+  function useModeAndFilter() {
+    const mode = useTaskListMode();
+    const filter = useSyncedSidebarFilter();
+    return { ...mode, ...filter };
+  }
+
+  it('保留普通列表旧单选存储，切换模式、重置和重新挂载互不覆盖', () => {
+    localStorage.setItem(VENDOR_KEY, 'pi');
+    localStorage.setItem(OWNER_PROJECTS_KEY, JSON.stringify([PROJECT_A]));
+    const view = renderHook(useModeAndFilter);
+    act(() => view.result.current.setMode('tasks'));
+    expect(view.result.current).toMatchObject({
+      projects: [PROJECT_A], vendor: ['pi'], inbox: { projects: 'all', vendor: 'all' },
+    });
+    act(() => {
+      view.result.current.setStatus('archived');
+      view.result.current.setLastActivity('30d');
+      view.result.current.setHideAutomations(true);
+    });
+    act(() => view.result.current.setMode('inbox'));
+    expect(view.result.current).toMatchObject({
+      projects: 'all', vendor: 'all', lastActivity: 'all', hideAutomations: false,
+      isSessionContentFiltered: false,
+    });
+    act(() => {
+      view.result.current.toggleProject(PROJECT_B);
+      view.result.current.toggleVendor('cc');
+      view.result.current.toggleVendor('codex');
+      view.result.current.setHideIm(true);
+      view.result.current.setLastActivity('1d');
+    });
+    expect(view.result.current.inbox).toMatchObject({
+      projects: [PROJECT_B], vendor: ['cc', 'codex'], lastActivity: '1d', hideIm: true,
+    });
+    expect(localStorage.getItem(VENDOR_KEY)).toBe('pi');
+    expect(localStorage.getItem(VENDOR_KEY + '.inbox')).toBe('["cc","codex"]');
+    expect(localStorage.getItem(OWNER_PROJECTS_KEY)).toBe(JSON.stringify([PROJECT_A]));
+    expect(localStorage.getItem(sidebarOwnerStorageKey(PROJECTS_KEY + '.inbox', 'owner-a'))).toBe(JSON.stringify([PROJECT_B]));
+    act(() => view.result.current.setMode('tasks'));
+    expect(view.result.current).toMatchObject({
+      status: 'archived', projects: [PROJECT_A], vendor: ['pi'], lastActivity: '30d', hideIm: false, hideAutomations: true,
+      inbox: { projects: [PROJECT_B], vendor: ['cc', 'codex'], hideIm: true },
+    });
+    view.unmount();
+    const restored = renderHook(useModeAndFilter);
+    act(() => restored.result.current.setMode('inbox'));
+    expect(restored.result.current).toMatchObject({
+      projects: [PROJECT_B], vendor: ['cc', 'codex'], lastActivity: '1d', hideIm: true, hideAutomations: false,
+    });
+    act(() => restored.result.current.resetContentFilters());
+    expect(restored.result.current).toMatchObject({ projects: 'all', vendor: 'all', lastActivity: 'all', hideIm: true });
+    act(() => restored.result.current.setMode('tasks'));
+    expect(restored.result.current).toMatchObject({ projects: [PROJECT_A], vendor: ['pi'], lastActivity: '30d' });
+    restored.unmount();
+  });
+
+  it('后台收件箱跟随本账号其他窗口，其他账号的同名项目不影响当前筛选', () => {
+    const view = renderHook(useModeAndFilter);
+    const key = sidebarOwnerStorageKey(PROJECTS_KEY + '.inbox', 'owner-a');
+    const other = sidebarOwnerStorageKey(PROJECTS_KEY + '.inbox', 'owner-b');
+    act(() => {
+      localStorage.setItem(other, JSON.stringify([PROJECT_A]));
+      window.dispatchEvent(new StorageEvent('storage', { key: other }));
+    });
+    expect(view.result.current.inbox.projects).toBe('all');
+    act(() => {
+      localStorage.setItem(key, JSON.stringify([PROJECT_B]));
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    });
+    expect(view.result.current.inbox.projects).toEqual([PROJECT_B]);
+    expect(view.result.current.projects).toBe('all');
+    act(() => {
+      localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    });
+    expect(view.result.current.inbox.projects).toBe('all');
+    view.unmount();
+  });
+
+  it('仅在每种模式第一次有项目时清理无效选择', () => {
+    const gc = vi.fn();
+    const view = renderHook(({ mode, keys }: { mode: 'tasks' | 'inbox'; keys: string[] }) =>
+      useSidebarFilterGc(mode, keys, gc),
+    { initialProps: { mode: 'tasks' as 'tasks' | 'inbox', keys: [] as string[] } });
+    expect(gc).not.toHaveBeenCalled();
+    view.rerender({ mode: 'tasks', keys: [PROJECT_A] });
+    view.rerender({ mode: 'inbox', keys: [] });
+    view.rerender({ mode: 'inbox', keys: [PROJECT_B] });
+    view.rerender({ mode: 'tasks', keys: [PROJECT_B] });
+    expect(gc.mock.calls).toEqual([[[PROJECT_A]], [[PROJECT_B]]]);
+    view.unmount();
   });
 });

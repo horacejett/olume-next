@@ -45,6 +45,8 @@ import { ScheduleSessionIndexOwner } from '@/features/scheduler/components/Sched
 import { AppBadgeAttentionSync } from '@/components/layout/AppBadgeAttentionSync';
 import { usePendingAlertAttention } from '@/hooks/usePendingAlertAttention';
 import { FeatureSidebarSlotProvider } from '@/features/feature-context';
+import { TaskInboxIntroHost } from '@/features/cc-agent/sidebar/TaskInboxIntro';
+import { useInboxShortcuts } from '@/hooks/useInboxShortcuts';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { isAppInteractionLocked } from '@/lib/appInteractionLock';
 import { useCloseShortcutShellOwner } from '@/hooks/useCloseWindowShortcut';
@@ -259,6 +261,10 @@ function SidebarPinSpacer({ width }: { width: number }) {
 }
 
 export function MainLayout() {
+  return <TaskInboxIntroHost><MainLayoutContent /></TaskInboxIntroHost>;
+}
+
+function MainLayoutContent() {
   useRememberMainEntry();
   // 未处理报错的恢复与已处置收敛不依赖当前路由或侧栏是否挂载。
   usePendingAlertAttention();
@@ -1389,6 +1395,16 @@ export function MainLayout() {
     handleToggleSidebar();
     return true;
   });
+
+  const expandInboxSidebar = useCallback(() => {
+    if (isSettingsRoute) navigate('/cc-agent');
+    if (isSidebarCollapsed) {
+      setIsSidebarCollapsed(false);
+      writePanelCollapsed('session-list', {}, false);
+    }
+    if (isRailMode) resetWidth();
+  }, [isSettingsRoute, isSidebarCollapsed, isRailMode, navigate, resetWidth]);
+  useInboxShortcuts(expandInboxSidebar);
 
   // 打开命令行 (默认 ⌃`): 会话页有右侧栏时, 已有终端 tab 则聚焦、否则新建;
   // 右侧栏折叠态先展开。非会话路由 (右侧栏不存在) 不消费, 按键保持原生行为。

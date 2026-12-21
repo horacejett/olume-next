@@ -60,7 +60,9 @@ export const createInboxArchiveAction = ({
   const offline = canQueueOfflineSessionArchive(session);
   if (action === 'unarchive' && deviceId) {
     try {
-      if (await undoQueuedOfflineArchive(deviceId, sessionId, unarchiveSession)) return;
+      if (await undoQueuedOfflineArchive(deviceId, sessionId, unarchiveSession)) {
+        return ownerCurrent() ? 'handled' as const : undefined;
+      }
     } catch {
       if (ownerCurrent()) toast.error(t('ccAgent.sidebar.unarchiveFailed'));
       return;
@@ -72,8 +74,9 @@ export const createInboxArchiveAction = ({
     return;
   }
   if (action === 'unarchive') {
-    await unarchiveSession(sessionId, target);
-    return;
+    let restored = false;
+    await unarchiveSession(sessionId, target, () => { restored = true; });
+    return restored && ownerCurrent() ? 'handled' as const : undefined;
   }
   if (!offline && archiveBlockedByRunning(sessionId, deviceId)) return;
   if ((!deviceId && attached) || (offline && session?.imAttached === true)) {

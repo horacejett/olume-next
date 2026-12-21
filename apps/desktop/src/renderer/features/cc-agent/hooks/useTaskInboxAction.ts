@@ -1,4 +1,7 @@
 import { useCallback, useRef } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
+import { canArchiveUnsharedTask } from '../lib/taskArchiveSharing';
+import { canQueueOfflineSessionArchive } from '../lib/offlineSessionArchive';
 import { useTranslation } from 'react-i18next';
 import { isSharedTaskPeer } from '@cindy/device-link';
 import { isHandledImTask } from '@cindy/maker-shared/live-task-priority';
@@ -26,6 +29,7 @@ interface InboxActions {
   viewedSessionId?: string;
   scheduleSessionIndex: ReadonlyMap<string, AutomationScheduleSessionInfo>;
   sharedRowKeys?: ReadonlySet<string>;
+  captureAdvance?: (session: Session) => (() => void) | undefined;
 }
 
 // 复用侧栏已读回执，远程操作始终带设备 ID，不能消掉本机同名任务的提醒。
@@ -55,8 +59,9 @@ async function markTaskRead(
   return current();
 }
 
-export function useTaskInboxAction({ lifecycle, attachedSessionIds, viewedSessionId, scheduleSessionIndex, sharedRowKeys }: InboxActions) {
+export function useTaskInboxAction({ lifecycle, attachedSessionIds, viewedSessionId, scheduleSessionIndex, sharedRowKeys, captureAdvance }: InboxActions) {
   const { t } = useTranslation();
+  const { mode: authMode } = useAuth();
   const archive = useInboxArchiveAction(lifecycle);
   const pending = useRef(new Set<string>());
   return useCallback<TaskInboxProps['onAction']>(async (sessionId, action, session) => {
@@ -74,27 +79,42 @@ export function useTaskInboxAction({ lifecycle, attachedSessionIds, viewedSessio
     pending.current.add(key);
     try {
       if (action === 'delete') return;
+      const advance = action === 'complete' && viewedSessionId === sessionId
+        ? captureAdvance?.(session) : undefined;
+      if (action !== 'unarchive' && !canQueueOfflineSessionArchive(session)) {
+        const unshared = await canArchiveUnsharedTask(session, authMode);
+        if (!current()) return;
+        if (!unshared) {
+          toast.warning(t('ccAgent.remoteSession.actionsUnavailable'));
+          return;
+        }
+      }
       if (action === 'unarchive' && isHandledImTask(session)) {
         if (await markCompletedTaskHandled(sessionId, session, true)) return 'handled';
         if (current()) toast.error(t('ccAgent.sidebar.unarchiveFailed'));
         return;
       }
+      const finish = (result: 'handled' | 'marked-read' | undefined) => {
+        if (!current()) return;
+        if (result) advance?.();
+        return result;
+      };
       const attached = !deviceId && attachedSessionIds.has(sessionId);
       const archiveTask = () => archive({
         sessionId, action: action === 'complete' ? 'archive' : action, session, statusWriteTarget,
-        activeSessionId: getSessionDeviceId(sessionId) === deviceId ? viewedSessionId : null, attached,
+        activeSessionId: !advance && getSessionDeviceId(sessionId) === deviceId ? viewedSessionId : null, attached,
       });
       if (action !== 'complete') return await archiveTask();
       if (deviceId && isRemoteSessionWriteBlocked(session)) {
         const rawHost = remoteProjectsStore.getDeviceSessions(deviceId).find(row => row.id === sessionId);
         if (!rawHost) throw new Error('Missing host snapshot');
         await queueOfflineInboxComplete(deviceId, sessionId, rawHost);
-        return 'handled';
+        return finish('handled');
       }
       if (lifecycle.archiveBlockedByRunning(sessionId, deviceId)) return;
       const keepActive = await shouldKeepCompletedTaskActive(sessionId, session);
       if (!current()) return;
-      if (!keepActive) return await archiveTask();
+      if (!keepActive) return finish(await archiveTask());
       const state = attached ? 'attached' : await readInboxArchiveBindingState(sessionId, session);
       if (!current() || lifecycle.archiveBlockedByRunning(sessionId, deviceId)) return;
       if (state !== 'unbound') {
@@ -102,12 +122,12 @@ export function useTaskInboxAction({ lifecycle, attachedSessionIds, viewedSessio
         return;
       }
       if (await markTaskRead(session, scheduleSessionIndex, current) && await markCompletedTaskHandled(sessionId, session)) {
-        if (current()) return 'marked-read';
+        return finish('marked-read');
       } else if (current()) toast.error(t('ccAgent.sidebar.inbox.completeFailed'));
     } catch {
       if (current()) toast.error(t('ccAgent.sidebar.inbox.completeFailed'));
     } finally {
       pending.current.delete(key);
     }
-  }, [archive, attachedSessionIds, lifecycle, scheduleSessionIndex, sharedRowKeys, t, viewedSessionId]);
+  }, [archive, attachedSessionIds, authMode, captureAdvance, lifecycle, scheduleSessionIndex, sharedRowKeys, t, viewedSessionId]);
 }

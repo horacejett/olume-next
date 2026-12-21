@@ -3,6 +3,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  captureInboxAdvance,
+  getVisibleInboxTargets,
   getVisibleSidebarSessionIds,
   pickSessionIdAfterRemoval,
 } from '@/features/cc-agent/lib/sessionRemovalNavigation';
@@ -31,6 +33,18 @@ describe('pickSessionIdAfterRemoval', () => {
   it('returns null when the anchor is not in the ordered list', () => {
     expect(pickSessionIdAfterRemoval(['a', 'b'], new Set(['x']), 'x')).toBeNull();
   });
+});
+
+it('collects pending task destinations in visible display order', () => {
+  const section = document.createElement('section');
+  section.innerHTML = `
+    <div data-sidebar-session-row="true" data-session-id="first"></div>
+    <div hidden data-sidebar-session-row="true" data-session-id="hidden"></div>
+    <div data-sidebar-session-row="true" data-session-id="last"></div>`;
+  expect([...getVisibleInboxTargets(section).values()]).toEqual([
+    { sessionId: 'first' }, { sessionId: 'last' },
+  ]);
+  expect(getVisibleSidebarSessionIds(section)).toEqual(['first', 'last']);
 });
 
 describe('getVisibleSidebarSessionIds', () => {
@@ -236,5 +250,67 @@ describe('getVisibleSidebarSessionIds', () => {
     } finally {
       aside.remove();
     }
+  });
+});
+
+describe('完成当前待处理任务', () => {
+  function createView() {
+    window.location.hash = '#/cc-agent/b';
+    const section = document.createElement('section');
+    document.body.replaceChildren(section);
+    const add = (id: string, device?: string) => {
+      const row = document.createElement('div');
+      row.dataset.inboxRow = id;
+      if (device) row.dataset.inboxDevice = device;
+      row.innerHTML = `<div data-sidebar-navigation-row="true" data-session-id="${id}"></div>`;
+      section.append(row);
+      return row;
+    };
+    return { section, add };
+  }
+
+  it('按原顺序跳过折叠和同名设备任务，当前任务消失后仍能定位下一条', () => {
+    const { section, add } = createView();
+    add('a');
+    const current = add('b');
+    const folded = add('c');
+    add('b', 'other');
+    add('d', 'studio');
+    const next = captureInboxAdvance(section, 'b', undefined, target => target.sessionId !== 'b');
+    current.remove();
+    folded.hidden = true;
+    expect(next?.()).toEqual({ sessionId: 'd', deviceId: 'studio' });
+  });
+
+  it('确认期间打开另一台设备的同名任务时保留新选择', () => {
+    const { section, add } = createView();
+    add('b', 'studio');
+    add('c');
+    window.location.hash = '#/cc-agent/b?device=studio';
+    const advance = captureInboxAdvance(section, 'b', 'studio', () => true);
+    expect(advance?.()).toEqual({ sessionId: 'c' });
+    window.location.hash = '#/cc-agent/b?device=laptop';
+    expect(advance?.()).toBeUndefined();
+    section.remove();
+    window.location.hash = '';
+  });
+
+  it('支持新到任务、上一条及空列表，切换页面或卸载后停止跳转', () => {
+    const { section, add } = createView();
+    const first = add('a');
+    add('b');
+    const next = captureInboxAdvance(section, 'b', undefined, () => true);
+    expect(next?.()).toEqual({ sessionId: 'a' });
+    add('new-task');
+    expect(next?.()).toEqual({ sessionId: 'new-task' });
+    first.remove();
+    section.lastElementChild?.remove();
+    expect(next?.()).toBeNull();
+    window.location.hash = '#/cc-agent/other';
+    expect(next?.()).toBeUndefined();
+    window.location.hash = '#/cc-agent/b';
+    section.remove();
+    expect(next?.()).toBeUndefined();
+    window.location.hash = '';
   });
 });

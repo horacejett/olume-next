@@ -6,10 +6,12 @@ import type { Session } from '@/lib/ccAgent.types';
 import { useTaskInboxAction } from '../useTaskInboxAction';
 
 const mocks = vi.hoisted(() => ({
-  error: vi.fn(), warning: vi.fn(), archive: vi.fn(), binding: vi.fn(), clear: vi.fn(),
+  unshared: vi.fn(), error: vi.fn(), warning: vi.fn(), archive: vi.fn(), binding: vi.fn(), clear: vi.fn(),
   dismiss: vi.fn(), patch: vi.fn(), sync: vi.fn(), read: vi.fn(), queue: vi.fn(), remote: vi.fn(),
   origin: vi.fn(), schedules: vi.fn(), raw: vi.fn(),
 }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ mode: 'cloud' }) }));
+vi.mock('../../lib/taskArchiveSharing', () => ({ canArchiveUnsharedTask: mocks.unshared }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/lib/toast', () => ({ toast: mocks }));
 vi.mock('@/lib/sessionService', () => ({ patchMeta: mocks.patch }));
@@ -30,12 +32,12 @@ const now = '2026-12-21T08:30:00.000Z';
 const task = { id: 'same', title: '项目答复', status: 'active', lastActivityAt: now, inboxHandledAt: null } as Session;
 const pinned = { ...task, pinnedAt: now };
 const remote = { ...pinned, deviceLinkDeviceId: 'host' };
-function setup() {
+function setup(captureAdvance?: (session: Session) => (() => void) | undefined) {
   const lifecycle = {
     archiveBlockedByRunning: vi.fn(() => false), runSessionAction: vi.fn(), unarchiveSession: vi.fn(), queueOfflineArchive: vi.fn(),
   };
   const { result } = renderHook(() => useTaskInboxAction({
-    lifecycle, attachedSessionIds: new Set(), scheduleSessionIndex: new Map(), viewedSessionId: task.id,
+    lifecycle, captureAdvance, attachedSessionIds: new Set(), scheduleSessionIndex: new Map(), viewedSessionId: task.id,
   }));
   return { act: result.current, lifecycle };
 }
@@ -45,6 +47,7 @@ beforeEach(() => {
   vi.stubGlobal('electronAPI', {
     localDb: { sessions: { dismissPendingAlerts: mocks.dismiss } }, deviceLink: { invoke: mocks.remote },
   });
+  mocks.unshared.mockResolvedValue(true);
   mocks.dismiss.mockResolvedValue({ failed: [] });
   mocks.binding.mockResolvedValue('unbound');
   mocks.schedules.mockResolvedValue(new Map());
@@ -134,4 +137,24 @@ it('恢复已处理会话携带旧水位，迟到的恢复不能覆盖新完成'
   expect(await act(task.id, 'unarchive', handled)).toBe('handled');
   expect(mocks.patch).toHaveBeenCalledWith(task.id, { inboxHandled: { reopen: now } }, { kind: 'local' });
   expect(mocks.archive).not.toHaveBeenCalled();
+});
+
+it('实际写入确认后才推进，拒绝、取消或切换账号都保留用户选择', async () => {
+  const advance = vi.fn();
+  const { act } = setup(() => advance);
+  mocks.unshared.mockResolvedValueOnce(false);
+  await act(task.id, 'complete', task);
+  expect(mocks.archive).not.toHaveBeenCalled();
+  mocks.archive.mockResolvedValueOnce(undefined);
+  await act(task.id, 'complete', task);
+  expect(advance).not.toHaveBeenCalled();
+  expect(await act(task.id, 'complete', task)).toBe('handled');
+  expect(advance).toHaveBeenCalledOnce();
+  expect(mocks.archive).toHaveBeenLastCalledWith(expect.objectContaining({ activeSessionId: null }));
+  mocks.archive.mockImplementationOnce(async () => {
+    setDataOwnerGeneration('other');
+    return 'handled';
+  });
+  expect(await act(task.id, 'complete', task)).toBeUndefined();
+  expect(advance).toHaveBeenCalledOnce();
 });

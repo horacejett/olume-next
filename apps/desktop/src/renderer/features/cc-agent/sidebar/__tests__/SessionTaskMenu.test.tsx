@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   host: vi.fn(),
   rowClick: vi.fn(),
   rename: vi.fn(),
+  unarchive: vi.fn(),
+  complete: vi.fn(),
   account: vi.fn(),
   closeLink: vi.fn(),
   openLink: vi.fn(),
@@ -22,7 +24,7 @@ const state = vi.hoisted(() => ({
   writeClipboard: vi.fn(),
 }));
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string, values?: { title: string; link: string }) => key === 'sharedTask.invitationMessage' ? `Join ${values?.title}\n${values?.link}\nOpen Cindy on mobile.` : key.startsWith('taskMigration.') ? key : key.split('.').at(-1) }),
+  useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string, values?: { title: string; link: string }) => key === 'sharedTask.invitationMessage' ? `Join ${values?.title}\n${values?.link}\nOpen Cindy on mobile.` : key.startsWith('taskMigration.') ? key : key.split('.').at(-1) }),
 }));
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
   remoteProjectsStore: { removeDevice: state.removeDevice, getDeviceName: () => undefined },
@@ -42,7 +44,18 @@ vi.mock('@/features/device-link/JoinSharedTaskDialog', () => ({
 }));
 
 const session = { id: 'task', title: 'Task', status: 'active' } as Session;
-function Harness({ target = session, blocked = false }: { target?: Session; blocked?: boolean }) {
+function Harness({
+  target = session, blocked = false, snooze = false, allowSnoozeWhenWriteBlocked = false,
+  allowUnarchiveWhenWriteBlocked = false, inbox = false, working = false,
+}: {
+  target?: Session;
+  blocked?: boolean;
+  snooze?: boolean;
+  allowSnoozeWhenWriteBlocked?: boolean;
+  allowUnarchiveWhenWriteBlocked?: boolean;
+  inbox?: boolean;
+  working?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const slot = (text: string) => <DropdownMenuItem>{text}</DropdownMenuItem>;
@@ -58,7 +71,12 @@ function Harness({ target = session, blocked = false }: { target?: Session; bloc
           onRename={state.rename}
           onPin={vi.fn()}
           onArchive={vi.fn()}
-          onUnarchive={vi.fn()}
+          onUnarchive={state.unarchive}
+          snoozeAction={snooze ? { snooze: async () => {}, saving: false } : undefined}
+          allowSnoozeWhenWriteBlocked={allowSnoozeWhenWriteBlocked}
+          allowUnarchiveWhenWriteBlocked={allowUnarchiveWhenWriteBlocked}
+          onComplete={inbox ? state.complete : undefined}
+          inboxActionBlocked={working}
           onDelete={vi.fn()}
           onOpenInNewWindow={vi.fn()}
           move={target.status === 'active' ? slot('move') : null}
@@ -383,4 +401,74 @@ it('does not submit a confirmation from an old account', async () => {
   setDataOwnerGeneration('other-account');
   fireEvent.click(screen.getByRole('button', { name: 'leaveShort' }));
   expect(state.account).not.toHaveBeenCalled();
+});
+
+it('does not reopen custom snooze after remote write access recovers', async () => {
+  const target = { ...session, deviceLinkDeviceId: 'device-b' } as Session;
+  const view = render(<Harness target={target} snooze />);
+  openMenu();
+  fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'snooze' }), { key: 'ArrowRight' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'custom' }));
+  await screen.findByRole('alertdialog');
+  view.rerender(<Harness target={target} snooze blocked />);
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  view.rerender(<Harness target={target} snooze />);
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+});
+
+it('allows snooze when writeBlocked with offline inbox opt-in, while keeping other owner actions disabled', async () => {
+  const target = { ...session, deviceLinkDeviceId: 'device-offline', deviceLinkConnectionStatus: 'disconnected' } as Session;
+  render(<Harness target={target} blocked snooze allowSnoozeWhenWriteBlocked />);
+  openMenu();
+  const snoozeTrigger = await screen.findByRole('menuitem', { name: 'snooze' });
+  expect(snoozeTrigger.getAttribute('aria-disabled')).not.toBe('true');
+  for (const name of ['pin', 'rename', 'archived', 'delete', 'openInNewWindow']) {
+    expect(screen.getByRole('menuitem', { name }).getAttribute('aria-disabled')).toBe('true');
+  }
+  fireEvent.keyDown(snoozeTrigger, { key: 'ArrowRight' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'custom' }));
+  expect(await screen.findByRole('alertdialog')).toBeTruthy();
+});
+
+it('keeps snooze hidden for shared-task guests even when offline snooze opt-in is passed', () => {
+  const target = { ...session, deviceLinkDeviceId: sharedTaskHostPeer('share', 'device-offline') } as Session;
+  render(<Harness target={target} blocked snooze allowSnoozeWhenWriteBlocked />);
+  openMenu();
+  expect(screen.queryByRole('menuitem', { name: 'snooze' })).toBeNull();
+});
+
+it('enables unarchive when writeBlocked for an offline-completed task while keeping delete disabled', () => {
+  const target = {
+    ...session,
+    status: 'archived',
+    deviceLinkDeviceId: 'device-offline',
+    deviceLinkConnectionStatus: 'disconnected',
+  } as Session;
+  render(<Harness target={target} blocked allowUnarchiveWhenWriteBlocked />);
+  openMenu();
+  const unarchiveItem = screen.getByRole('menuitem', { name: 'unarchive' });
+  expect(unarchiveItem.getAttribute('aria-disabled')).not.toBe('true');
+  expect(screen.getByRole('menuitem', { name: 'delete' }).getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(unarchiveItem);
+  expect(state.unarchive).toHaveBeenCalledTimes(1);
+});
+
+it('收件箱菜单完成与归档是单独操作，任务运行中不可完成或稍后处理', () => {
+  const view = render(<Harness inbox snooze working />);
+  openMenu();
+  expect(screen.queryByRole('menuitem', { name: 'snooze' })).toBeNull();
+  expect(screen.getByRole('menuitem', { name: 'complete' }).getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByRole('menuitem', { name: 'archived' }).getAttribute('aria-disabled')).toBe('true');
+  view.rerender(<Harness inbox snooze />);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'complete' }));
+  expect(state.complete).toHaveBeenCalledOnce();
+});
+
+it('本人共享中的任务在顶部收件箱菜单里禁用完成和归档', async () => {
+  state.host.mockResolvedValue({ available: true, detail: { sharedTaskId: 'share', status: 'active', sessionId: 'task' } });
+  render(<Harness inbox />);
+  openMenu();
+  await screen.findByRole('menuitem', { name: 'manageSharing' });
+  expect(screen.getByRole('menuitem', { name: 'complete' }).getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByRole('menuitem', { name: 'archived' }).getAttribute('aria-disabled')).toBe('true');
 });

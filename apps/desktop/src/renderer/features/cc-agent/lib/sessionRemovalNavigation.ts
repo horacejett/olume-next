@@ -1,8 +1,11 @@
 import { matchPath } from 'react-router-dom';
 
 /** Read HashRouter's current URL at navigation time, even if the initiating view unmounted. */
-export function isSessionRemovalRouteCurrent(sessionId: string): boolean {
-  const pathname = window.location.hash.slice(1).split(/[?#]/, 1)[0];
+export function isSessionRemovalRouteCurrent(sessionId: string, deviceId?: string): boolean {
+  const hash = window.location.hash;
+  const routeDevice = new URLSearchParams(hash.split('?')[1]).get('device');
+  if (routeDevice && routeDevice !== deviceId) return false;
+  const pathname = hash.slice(1).split(/[?#]/, 1)[0];
   return [
     '/cc-agent/:sessionId',
     '/cc-agent/files/:sessionId',
@@ -12,27 +15,41 @@ export function isSessionRemovalRouteCurrent(sessionId: string): boolean {
   ].some((path) => matchPath(path, pathname)?.params.sessionId === sessionId);
 }
 
+const SESSION_ROW = '[data-sidebar-session-row="true"][data-session-id]';
+
+function visibleSidebarRows(root: Document | Element, selector: string): HTMLElement[] {
+  const styleVisibility = new Map<HTMLElement, boolean>();
+  const coveringAncestors = findSearchOverlayCoveringAncestors(root);
+  return Array.from(root.querySelectorAll<HTMLElement>(selector))
+    .filter(node => isRenderedVisible(node, coveringAncestors, styleVisibility));
+}
+
 export function getVisibleSidebarSessionIds(root?: Document | Element | null): string[] {
   if (root == null && typeof document === 'undefined') return [];
-  const queryRoot = root ?? document;
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  // Local to this synchronous scan: shared ancestors are checked once, and no
-  // visibility result survives a DOM/style change between scans.
-  const styleVisibility = new Map<HTMLElement, boolean>();
-  const coveringAncestors = findSearchOverlayCoveringAncestors(queryRoot);
-  Array.from(
-    queryRoot.querySelectorAll<HTMLElement>('[data-sidebar-session-row="true"][data-session-id]'),
-  )
-    .filter((node) => isRenderedVisible(node, coveringAncestors, styleVisibility))
-    .sort(compareSidebarRowOrder)
-    .forEach((node) => {
-      const id = node.dataset.sessionId;
-      if (!id || seen.has(id)) return;
-      seen.add(id);
-      ids.push(id);
-    });
-  return ids;
+  const ids = new Set<string>();
+  for (const row of visibleSidebarRows(root ?? document, SESSION_ROW).sort(compareSidebarRowOrder)) {
+    if (row.dataset.sessionId) ids.add(row.dataset.sessionId);
+  }
+  return [...ids];
+}
+
+const INBOX_ROW = '[data-sidebar-navigation-row="true"][data-session-id]';
+interface InboxTarget { sessionId: string; deviceId?: string }
+
+function inboxTargetKey(sessionId: string, deviceId?: string): string {
+  return deviceId ? JSON.stringify([deviceId, sessionId]) : `session:${sessionId}`;
+}
+
+export function getVisibleInboxTargets(section: Element): Map<string, InboxTarget> {
+  const targets = new Map<string, InboxTarget>();
+  for (const row of visibleSidebarRows(section, SESSION_ROW + ', ' + INBOX_ROW)) {
+    const { sessionId } = row.dataset;
+    if (!sessionId) continue;
+    const deviceId = row.closest<HTMLElement>('[data-inbox-row]')?.dataset.inboxDevice;
+    const key = inboxTargetKey(sessionId, deviceId);
+    targets.set(key, deviceId ? { sessionId, deviceId } : { sessionId });
+  }
+  return targets;
 }
 
 function compareSidebarRowOrder(a: HTMLElement, b: HTMLElement): number {
@@ -129,4 +146,35 @@ export function pickSessionIdAfterRemoval(
   }
 
   return null;
+}
+
+/** 只在仍浏览原任务时推进。确认期间可见列表可能新增、折叠或被移除。 */
+export function captureInboxAdvance(
+  section: Element | null,
+  sessionId: string,
+  deviceId: string | undefined,
+  canOpen: (target: InboxTarget) => boolean,
+): (() => InboxTarget | null | undefined) | undefined {
+  if (!section) return;
+  const anchor = inboxTargetKey(sessionId, deviceId);
+  const order = [...getVisibleInboxTargets(section).keys()];
+  return () => {
+    if (!section.isConnected || !isSessionRemovalRouteCurrent(sessionId, deviceId)) return undefined;
+    const available = getVisibleInboxTargets(section);
+    available.delete(anchor);
+    const remaining = [...available.keys()];
+    const removed = new Set(order.filter(id => !available.has(id)));
+    const original = new Set(order);
+    const queue = [...order, ...remaining.filter(id => !original.has(id))];
+    // 旧路由只能接受 ID。跳过归属不明的目标，不能因此清掉另一台电脑的未读。
+    while (available.size) {
+      const key = pickSessionIdAfterRemoval(queue, removed, anchor) ?? available.keys().next().value;
+      if (!key) break;
+      const next = available.get(key);
+      if (next && canOpen(next)) return next;
+      available.delete(key);
+      removed.add(key);
+    }
+    return null;
+  };
 }

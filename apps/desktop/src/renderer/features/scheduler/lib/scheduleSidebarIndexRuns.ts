@@ -1,7 +1,9 @@
 import type { Schedule, ScheduleRun, SchedulerInflightRunPolicy } from '@cindy/maker-scheduler';
 
+import type { ScheduleHealthFields } from '../../../../shared/environmentHealthSchedule';
+
 /** Sidebar 聚合索引用的轻量 run wire 形态，由 main 侧 SQLite 查询直接返回。 */
-export interface ScheduleSidebarIndexRun {
+export interface ScheduleSidebarIndexRun extends ScheduleHealthFields {
   runId: string;
   scheduleId: string;
   scheduleName: string;
@@ -14,7 +16,6 @@ export interface ScheduleSidebarIndexRun {
   status: ScheduleRun['status'];
   readAt?: number;
   firedAt?: number;
-  failureKind?: 'precheck' | 'rate-limit' | 'execution';
   failureRecovered?: boolean;
 }
 

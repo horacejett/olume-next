@@ -149,11 +149,13 @@ import { isTeammateOwnInboxTask } from '@cindy/maker-shared/live-task-priority';
 import { InboxUnreadReporter, useTaskListMode } from '@/hooks/useTaskListMode';
 import { useSidebarMainViewMode } from '@/hooks/useSidebarCardMode';
 import { SidebarOfflineArchive } from './sidebar/SessionTaskMenu';
-import { TaskInbox } from './sidebar/TaskInbox';
+import { TaskInbox, useTaskInboxSettlement } from './sidebar/TaskInbox';
+import { useSidebarInboxCommands } from './hooks/useSidebarInboxCommands';
+import { useStableCallback } from '@/hooks/useStableCallback';
 import { useInboxUnread } from './sidebar/useInboxUnread';
 import { useTaskInboxAction } from './hooks/useTaskInboxAction';
 import { useSessionLifecycleActions } from './hooks/useSessionLifecycleActions';
-import { useSidebarFilter, type UseSidebarFilterReturn } from './hooks/useSidebarFilter';
+import { useSidebarFilter, useSidebarFilterGc } from './hooks/useSidebarFilter';
 import { useHiddenProjects, type UseHiddenProjectsReturn } from './hooks/useHiddenProjects';
 import {
   buildPersistentLocalProjects,
@@ -169,7 +171,8 @@ import {
 } from './lib/projectGrouping';
 import { projectDisplayLabelWithMachine } from './lib/remoteProjectIdentity';
 import { useSessionGroupArchive } from './hooks/useSessionGroupArchive';
-import { sessionActivityMs } from './lib/dateSessionGrouping';
+import { cutoffForLastActivity, filterSidebarTasks } from './lib/sidebarTaskFilters';
+import { useEnvironmentHealthAlerts } from './sidebar/useEnvironmentHealthAlerts';
 import { matchesSidebarSessionStatus } from './lib/sidebarSessionStatusFilter';
 import { observeSidebarTaskChanges } from './lib/sidebarTaskObserver';
 import { sortProjectsForSidebar, sortSessionsForSidebar } from './lib/sidebarProjectSorting';
@@ -211,6 +214,7 @@ import {
 import { advanceViewedPriorityHold, partitionCindyMakeSessions, sortSessionsForMainList } from './lib/mainListModel';
 import { toStoredSessionTitle } from './lib/sessionDisplayTitle';
 import {
+  captureInboxAdvance,
   getVisibleSidebarSessionIds,
   pickSessionIdAfterRemoval,
 } from './lib/sessionRemovalNavigation';
@@ -264,6 +268,7 @@ import { hasSessionSelectionModifier, type SessionClickModifiers } from './sideb
 import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
 import {
   DIALOGUE_FILTER_KEY,
+  harnessFilterPredicate,
   projectFilterIncludes,
   mergeVisibleReorder,
   normalizeManualPinnedOrder,
@@ -348,18 +353,6 @@ function basenameOfPath(p: string): string {
   return slash < 0 ? norm : norm.slice(slash + 1);
 }
 
-const LAST_ACTIVITY_DAY_COUNTS: Record<
-  Exclude<UseSidebarFilterReturn['lastActivity'], 'all'>,
-  number
-> = {
-  '1d': 1,
-  '3d': 3,
-  '7d': 7,
-  '30d': 30,
-};
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 type BulkSessionAction = 'archive' | 'delete';
 
 function RemoteSidebarLoadNotice({
@@ -429,13 +422,6 @@ function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
     if (!b.has(value)) return false;
   }
   return true;
-}
-
-function cutoffForLastActivity(
-  lastActivity: UseSidebarFilterReturn['lastActivity'],
-): number | null {
-  if (lastActivity === 'all') return null;
-  return Date.now() - LAST_ACTIVITY_DAY_COUNTS[lastActivity] * DAY_MS;
 }
 
 /* ============================== Root ============================== */
@@ -873,7 +859,7 @@ interface ExpandedProps {
   /** 通知与未读的「注视中」会话:viewedSessionId 之外再包含主区域正在看的伙伴会话。
    *  只用于 useSessionRunningStatus,不参与归档重定向与选中高亮。 */
   attentionSessionId: string | undefined;
-  filter: UseSidebarFilterReturn;
+  filter: ReturnType<typeof useSidebarFilter>;
   hiddenProjects: UseHiddenProjectsReturn;
   projectAliases: ReturnType<typeof useProjectAliases>;
   scheduleSessionIndex: ReturnType<typeof usePublishedAutomationScheduleSessionIndex>;
@@ -1574,19 +1560,33 @@ function ExpandedView({
   const sharedRowKeys = useMemo(() => new Set(ownedShares.map(item => sessionRowKey({
     id: item.sessionId, deviceLinkDeviceId: item.local ? undefined : item.hostDeviceId,
   }))), [ownedShares]);
+  const eligibleForInbox = useCallback((session: Session) =>
+    !isOrcaWorkerSession(session) && session.status !== 'deleted'
+      && !sharedRowKeys.has(sessionRowKey(session))
+      && (!session.deviceLinkDeviceId || !isSharedTaskPeer(session.deviceLinkDeviceId)), [sharedRowKeys]);
   const inboxSource = useMemo(
     () => selectVisibleSessions(allSessionsForAttention, remoteProjectSessions, selectedMachineId)
-      .filter(session => !isOrcaWorkerSession(session) && session.status !== 'deleted'
-        && !sharedRowKeys.has(sessionRowKey(session))
-        && (!session.deviceLinkDeviceId || !isSharedTaskPeer(session.deviceLinkDeviceId))),
-    [allSessionsForAttention, remoteProjectSessions, selectedMachineId, sharedRowKeys],
+      .filter(eligibleForInbox),
+    [allSessionsForAttention, remoteProjectSessions, selectedMachineId, eligibleForInbox],
   );
-  const inboxGroups = useProjectGroups(inboxSource, projectAliases.aliases, true, undefined, localPlatform);
-  const inboxSessions = useMemo(() => [
-    ...visibleSidebarProjects(inboxGroups.projects, hiddenProjectKeys, localPlatform).flatMap(project => project.sessions),
-    ...inboxGroups.dialogues,
-    ...inboxGroups.unclassified,
-  ], [inboxGroups, hiddenProjectKeys, localPlatform]);
+  const inboxFilter = filter.inbox;
+  const inboxSourceSessions = useMemo(
+    () => filterSidebarTasks(inboxSource, inboxFilter),
+    [inboxSource, inboxFilter],
+  );
+  const inboxGroups = useProjectGroups(inboxSourceSessions, projectAliases.aliases, true, undefined, localPlatform);
+  const inboxSessions = useMemo(() => {
+    const allowed = inboxFilter.projectsAsSet;
+    const projects = visibleSidebarProjects(inboxGroups.projects, hiddenProjectKeys, localPlatform)
+      .filter(project => !allowed || projectFilterIncludes(allowed, project.projectKey, localPlatform));
+    const scoped = [
+      ...projects.flatMap(project => project.sessions),
+      ...(!allowed || allowed.has(DIALOGUE_FILTER_KEY) ? inboxGroups.dialogues : []),
+      ...(!allowed ? inboxGroups.unclassified : []),
+    ];
+    const matches = harnessFilterPredicate(inboxFilter.vendor);
+    return matches ? scoped.filter(matches) : scoped;
+  }, [inboxGroups, hiddenProjectKeys, localPlatform, inboxFilter]);
   const scopedSidebarSessions = useMemo(
     () =>
       selectVisibleSessions(sessions, remoteProjectSessions, selectedMachineId)
@@ -1605,11 +1605,11 @@ function ExpandedView({
     [scopedSidebarSessions, hiddenProjectKeys, localPlatform],
   );
 
-  const activityFilteredSessions = useMemo(() => {
-    const cutoff = cutoffForLastActivity(filter.lastActivity);
-    if (cutoff === null) return sidebarSessions;
-    return sidebarSessions.filter((s) => sessionActivityMs(s) >= cutoff);
-  }, [sidebarSessions, filter.lastActivity]);
+  const { lastActivity, hideIm, hideAutomations } = filter;
+  const activityFilteredSessions = useMemo(
+    () => filterSidebarTasks(sidebarSessions, { lastActivity, hideIm, hideAutomations }),
+    [sidebarSessions, lastActivity, hideIm, hideAutomations],
+  );
   const activityFilteredPersistentLocalProjects = useMemo(
     () =>
       filterPersistentLocalProjectsByLastActivity(
@@ -1676,8 +1676,10 @@ function ExpandedView({
   // 并非不存在;codex)。collapse 仍用机器过滤后的 activeWorkingDirs(collapseAll / isAllCollapsed
   // 针对当前可见项目),渲染也仍走机器过滤后的 allGroups / groups。
   const unfilteredProjectSessions = useMemo(
-    () => [...sessions, ...remoteProjectSessions].filter(passesOrcaAndStatus),
-    [sessions, remoteProjectSessions, passesOrcaAndStatus],
+    () => taskListMode === 'inbox'
+      ? [...allSessionsForAttention, ...remoteProjectSessions].filter(eligibleForInbox)
+      : [...sessions, ...remoteProjectSessions].filter(passesOrcaAndStatus),
+    [sessions, remoteProjectSessions, passesOrcaAndStatus, taskListMode, allSessionsForAttention, eligibleForInbox],
   );
   const projectUniverse = useProjectGroups(
     unfilteredProjectSessions,
@@ -1692,6 +1694,9 @@ function ExpandedView({
     () => visibleSidebarProjects(projectUniverse.projects, hiddenProjectKeys, localPlatform),
     [projectUniverse.projects, hiddenProjectKeys, localPlatform],
   );
+
+  const filterDialogueCount = taskListMode === 'inbox'
+    ? projectUniverse.dialogues.length : allGroups.dialogues.length;
 
   // 内联会话搜索:输入行在 SidebarTopNav 末行,状态经 ConversationSearchProvider 共享;
   // query 非空时同一份顶部导航 sticky 钉住,结果替换下方列表,不再用 overlay 盖输入框。
@@ -1781,20 +1786,8 @@ function ExpandedView({
     [collapse],
   );
 
-  /* ---- F-PJ-10: filter GC ----
-   * 等"至少 1 个 project 出现"再触发一次 filter.gc(activeWorkingDirs) 即可 ——
-   * 这一条件天然蕴含"sessions 已加载"。ref guard 保证只跑一次
-   * （ADR-6：避免循环依赖，GC 由编排层显式触发）。
-   */
-  const gcDoneRef = useRef(false);
-  useEffect(() => {
-    if (gcDoneRef.current) return;
-    if (projectUniverse.projects.length === 0) return;
-    // 用**全量**项目键 GC,不用机器过滤后的 activeWorkingDirs —— 否则某机器作用域下会把其它机器的
-    // 项目从已保存的项目过滤里误删(它们只是被隐藏、并非不存在)。
-    filter.gc(gcProjectKeys);
-    gcDoneRef.current = true;
-  }, [projectUniverse.projects.length, gcProjectKeys, filter]);
+  // 两个模式分别清理项目筛选，机器范围之外的项目也要保留。
+  useSidebarFilterGc(taskListMode, gcProjectKeys, filter.gc);
 
   /* ---- F-PJ-10: 在 render 阶段把 filter.projects 应用到 ProjectNode 列表 ---- */
   const visibleProjects = useMemo(() => {
@@ -1811,11 +1804,7 @@ function ExpandedView({
   }, [groupsWithPinnedProjects.projects, hiddenProjectKeys, filter.projectsAsSet, localPlatform]);
 
   /* ---- M41: Vendor 过滤 — 应用到 pinned / unclassified / project sessions ---- */
-  const vendorPredicate = useMemo(() => {
-    if (filter.vendor === 'all') return null;
-    const v = filter.vendor;
-    return (s: { agentKind?: string | null }) => (s.agentKind ?? 'cc') === v;
-  }, [filter.vendor]);
+  const vendorPredicate = useMemo(() => harnessFilterPredicate(filter.vendor), [filter.vendor]);
 
   const pinnedProjectKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -2071,6 +2060,21 @@ function ExpandedView({
     heldPriorityRanks: projectPriorityProjection.context.heldPriorityRanks,
   }), [projectPriorityProjection]);
   const { now: inboxNow, hasUnread } = useInboxUnread(inboxSessions, inboxPriorityContext, isTeammateOwnInboxTask);
+  const inboxErrorSessionIds = useMemo(() => {
+    if (taskListMode !== 'inbox') return undefined;
+    const ids = new Set<string>();
+    for (const [sessionId, kind] of attentionKinds) {
+      if (kind === 'error') ids.add(sessionId);
+    }
+    return ids;
+  }, [taskListMode, attentionKinds]);
+
+  const inboxEnvironmentHealth = useEnvironmentHealthAlerts({
+    enabled: taskListMode === 'inbox',
+    localSessions: inboxSessions,
+    scheduleSessions: sessions,
+    errorSessionIds: inboxErrorSessionIds,
+  });
   const reportUnread = useContext(InboxUnreadReporter);
   useEffect(() => { reportUnread?.(hasUnread); }, [reportUnread, hasUnread]);
   useEffect(() => () => reportUnread?.(null), [reportUnread]);
@@ -2087,7 +2091,7 @@ function ExpandedView({
       if (
         matchingSessions.length === 0 &&
         (!project.isPersistentLocal ||
-          (vendorPredicate && !persistentProjectMatchesVendor(project, filter.vendor)))
+          (filter.vendor !== 'all' && !filter.vendor.some(v => persistentProjectMatchesVendor(project, v))))
       )
         return [];
       return [
@@ -2125,7 +2129,7 @@ function ExpandedView({
       if (
         matchingSessions.length === 0 &&
         (!project.isPersistentLocal ||
-          (vendorPredicate && !persistentProjectMatchesVendor(project, filter.vendor)))
+          (filter.vendor !== 'all' && !filter.vendor.some(v => persistentProjectMatchesVendor(project, v))))
       )
         return [];
       return [
@@ -3160,19 +3164,42 @@ function ExpandedView({
   const inboxViewedId = viewedSessionId && canAutoReadScheduleRuns(
     viewedSessionId, getSessionDeviceId(viewedSessionId), allSessionsForNotification, remoteSessionsForNotification,
   ) ? viewedSessionId : undefined;
-  const handleInboxAction = useTaskInboxAction({
-    lifecycle, viewedSessionId: inboxViewedId, attachedSessionIds, scheduleSessionIndex, sharedRowKeys,
-  });
-  const handleInboxOpen = useCallback((session: Session) => {
-    // 旧路由只接受会话 ID，不能把另一台设备的同名任务解析到当前主机。
-    if (getSessionDeviceId(session.id) !== session.deviceLinkDeviceId || !canAutoReadScheduleRuns(
-      session.id, session.deviceLinkDeviceId, allSessionsForNotificationRef.current, remoteSessionsForNotificationRef.current,
-    )) {
+  const canOpenInbox = useStableCallback(({ sessionId, deviceId }: { sessionId: string; deviceId?: string }) =>
+    getSessionDeviceId(sessionId) === deviceId && canAutoReadScheduleRuns(
+      sessionId, deviceId, allSessionsForNotificationRef.current, remoteSessionsForNotificationRef.current,
+    ));
+  const handleInboxOpen = useStableCallback((session: Session) => {
+    if (!canOpenInbox({ sessionId: session.id, deviceId: session.deviceLinkDeviceId })) {
       toast.warning(t('ccAgent.remoteSession.actionsUnavailable'));
       return;
     }
     void handleSessionClick(session.id);
-  }, [handleSessionClick, t]);
+  });
+  const captureAdvance = useStableCallback((session: Session) => {
+    if (taskListMode !== 'inbox' || searchActive || !canOpenInbox({
+      sessionId: session.id, deviceId: session.deviceLinkDeviceId,
+    })) return;
+    const section = sidebarScrollRef.current?.querySelector('[data-task-inbox-section="inbox"]');
+    const advance = captureInboxAdvance(section ?? null, session.id, session.deviceLinkDeviceId, canOpenInbox);
+    if (!advance) return;
+    return () => {
+      if (section?.closest('[hidden]')) return;
+      const next = advance();
+      if (next) void handleSessionClick(next.sessionId);
+      else if (next === null) navigate('/cc-agent/new', { state: makeGenericNewMakerRouteState('/cc-agent/new') });
+    };
+  });
+  const handleInboxAction = useTaskInboxAction({
+    lifecycle, viewedSessionId: inboxViewedId, attachedSessionIds, scheduleSessionIndex, sharedRowKeys, captureAdvance,
+  });
+  const inboxSettlement = useTaskInboxSettlement(inboxViewedId);
+  useSidebarInboxCommands({
+    inbox: taskListMode === 'inbox', viewedId: inboxViewedId,
+    sessions: taskListMode === 'inbox' ? inboxSessions : sidebarSessions, inboxSource,
+    sidebar: sidebarScrollRef, urgentSet, sidebarNotifications, remoteWaitingRows: remoteSchedules.failed,
+    onAction: handleInboxAction, onOpen: handleInboxOpen, canOpen: canOpenInbox,
+    settleMarkedRead: inboxSettlement.settleMarkedRead,
+  });
 
   const closeOwnedSharedTask = useCallback(async (sharedTaskId?: string): Promise<boolean> => {
     if (!sharedTaskId) return true;
@@ -3786,7 +3813,7 @@ function ExpandedView({
                 <MainListScopeHeader
                   filter={filter}
                   allKnownProjects={visibleProjectUniverse}
-                  dialogueCount={allGroups.dialogues.length}
+                  dialogueCount={filterDialogueCount}
                   hasRemoteDevices={deviceGroupingAvailable}
                 />
                 <RemoteSidebarLoadNotice
@@ -3801,7 +3828,7 @@ function ExpandedView({
                 <MainListScopeHeader
                   filter={filter}
                   allKnownProjects={visibleProjectUniverse}
-                  dialogueCount={allGroups.dialogues.length}
+                  dialogueCount={filterDialogueCount}
                   hasRemoteDevices={deviceGroupingAvailable}
                 />
                 <RemoteSidebarLoadNotice kind="devices" status="loading" partial={false} />
@@ -3811,7 +3838,7 @@ function ExpandedView({
                 <MainListScopeHeader
                   filter={filter}
                   allKnownProjects={visibleProjectUniverse}
-                  dialogueCount={allGroups.dialogues.length}
+                  dialogueCount={filterDialogueCount}
                   hasRemoteDevices={deviceGroupingAvailable}
                 />
                 <RemoteSidebarLoadNotice
@@ -3828,7 +3855,7 @@ function ExpandedView({
                 <MainListScopeHeader
                   filter={filter}
                   allKnownProjects={visibleProjectUniverse}
-                  dialogueCount={allGroups.dialogues.length}
+                  dialogueCount={filterDialogueCount}
                   hasRemoteDevices={deviceGroupingAvailable}
                 />
                 <div className="flex flex-col items-center justify-center px-3 py-12 text-center">
@@ -3854,24 +3881,37 @@ function ExpandedView({
                  * 同样不展示，继续使用本地与已缓存内容即可。
                  */}
                 {taskListMode === 'inbox' ? (
-                  <TaskInbox
-                    sessions={inboxSessions}
-                    now={inboxNow}
-                    sessionVariant={inboxVariant}
-                    localUrgentSessionIds={urgentSet}
-                    priorityContext={inboxPriorityContext}
-                    isTeammateTask={isTeammateOwnInboxTask}
-                    activeSessionId={inboxViewedId === activeSessionId ? activeSessionId : undefined}
-                    runningSessionIds={displayRunningSessionIds}
-                    attachedSessionIds={attachedSessionIds}
-                    notifications={sidebarNotifications}
-                    onSessionClick={handleSessionClick}
-                    onOpenSession={handleInboxOpen}
-                    onAction={handleInboxAction}
-                    onRename={handleRename}
-                    onTogglePin={handleTogglePin}
-                    onScheduleAction={handleScheduleAction}
-                  />
+                  <>
+                    <MainListScopeHeader
+                      filter={filter}
+                      allKnownProjects={visibleProjectUniverse}
+                      dialogueCount={filterDialogueCount}
+                      hasRemoteDevices={deviceGroupingAvailable}
+                    />
+                    <TaskInbox
+                      completionSettlement={inboxSettlement}
+                      contentFiltered={filter.isSessionContentFiltered}
+                      healthAlerts={inboxEnvironmentHealth.alerts}
+                      onHealthAlertAction={inboxEnvironmentHealth.onAction}
+                      onDismissHealthAlert={inboxEnvironmentHealth.onDismiss}
+                      sessions={inboxSessions}
+                      now={inboxNow}
+                      sessionVariant={inboxVariant}
+                      localUrgentSessionIds={urgentSet}
+                      priorityContext={inboxPriorityContext}
+                      isTeammateTask={isTeammateOwnInboxTask}
+                      activeSessionId={inboxViewedId === activeSessionId ? activeSessionId : undefined}
+                      runningSessionIds={displayRunningSessionIds}
+                      attachedSessionIds={attachedSessionIds}
+                      notifications={sidebarNotifications}
+                      onSessionClick={handleSessionClick}
+                      onOpenSession={handleInboxOpen}
+                      onAction={handleInboxAction}
+                      onRename={handleRename}
+                      onTogglePin={handleTogglePin}
+                      onScheduleAction={handleScheduleAction}
+                    />
+                  </>
                 ) : (
                   <SidebarOfflineArchive.Provider value={handleInboxAction}>
                     <PinnedSection
@@ -3948,7 +3988,7 @@ function ExpandedView({
                       bots={groups.bots}
                       onOpenBot={(botId) => navigate(`/bots/${botId}`)}
                       allKnownProjects={visibleProjectUniverse}
-                      dialogueCount={allGroups.dialogues.length}
+                      dialogueCount={filterDialogueCount}
                       allProjectKeysForOrder={gcProjectKeys}
                       filter={filter}
                       collapsed={collapse.collapsed}
@@ -3999,10 +4039,11 @@ function ExpandedView({
 
       {/* 空白处右键的整理菜单:与段头 sliders 按钮同一个组件、同一份内容,
           只是改用隐形定位 trigger 开在光标处(2026-08-12 用户裁决)。 */}
+      {inboxEnvironmentHealth.githubSetupDialog}
       <SidebarFilterPopover
         filter={filter}
         allKnownProjects={visibleProjectUniverse}
-        dialogueCount={allGroups.dialogues.length}
+        dialogueCount={filterDialogueCount}
         // 与段头实例同一门控(详见 ProjectsSection.deviceGroupingAvailable)。
         hasRemoteDevices={deviceGroupingAvailable}
         contextMenuPos={organizeMenuPos}

@@ -1,0 +1,99 @@
+.task-mode-toggle [data-mode-icon] {
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-in),
+    transform var(--motion-fast) var(--motion-ease-in);
+}
+.task-mode-toggle [data-mode-icon='tasks'] {
+  transform: translate(-1.5px, 1.5px) scale(0.66) rotate(-12deg);
+}
+.task-mode-toggle [data-mode-icon='inbox'] {
+  transform: translate(1.5px, -1.5px) scale(0.66) rotate(12deg);
+}
+.task-mode-toggle[data-mode='tasks'] [data-mode-icon='tasks'],
+.task-mode-toggle[data-mode='inbox'] [data-mode-icon='inbox'] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--motion-enter) var(--motion-ease-out) var(--motion-instant),
+    transform var(--motion-enter) var(--motion-ease-out) var(--motion-instant);
+}
+.task-mode-toggle-dot {
+  opacity: 0;
+  transform: scale(0.35);
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-in),
+    transform var(--motion-fast) var(--motion-ease-in);
+}
+.task-mode-toggle-dot[data-mode-unread='visible'] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--motion-enter) var(--motion-ease-out) var(--motion-instant),
+    transform var(--motion-enter) var(--motion-ease-out) var(--motion-instant);
+}
+
+.first-run-rise {
+  animation: first-run-rise var(--rise-duration, var(--motion-base)) var(--motion-ease-out)
+    calc(var(--rise-start, 0ms) + var(--rise-index, 0) * var(--rise-step, 30ms)) both;
+}
+@keyframes first-run-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise-distance, 6px));
+  }
+}
+.first-run-cover {
+  --rise-step: 45ms;
+  --rise-distance: 8px;
+}
+.first-run-pop {
+  animation: first-run-pop var(--motion-base) var(--motion-ease-out) var(--at, 0ms) both;
+}
+@keyframes first-run-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+.first-run-draw {
+  transform-origin: left center;
+  animation: first-run-draw var(--motion-base) var(--motion-ease-out) var(--at, 0ms) both;
+}
+@keyframes first-run-draw {
+  from {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+}
+.first-run-leave {
+  opacity: 0;
+  animation: first-run-leave var(--motion-fast) var(--motion-ease-in) var(--at, 0ms) both;
+}
+@keyframes first-run-leave {
+  from {
+    opacity: 1;
+  }
+}
+.first-run-shift {
+  animation: first-run-shift var(--motion-base) var(--motion-ease-out) var(--at, 0ms) both;
+}
+@keyframes first-run-shift {
+  from {
+    transform: translateY(var(--shift, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .first-run-rise,
+  .first-run-pop,
+  .first-run-draw,
+  .first-run-leave,
+  .first-run-shift {
+    animation: none;
+  }
+  .task-mode-toggle [data-mode-icon],
+  .task-mode-toggle-dot {
+    transition: none;
+  }
+}

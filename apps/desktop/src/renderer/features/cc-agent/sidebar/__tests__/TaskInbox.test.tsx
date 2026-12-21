@@ -508,6 +508,120 @@ it('lights for a due remote result and clears as soon as the host acknowledges i
   }
 });
 
+it('renders EnvironmentHealthStrip only when alerts exist, supports expand, action, and dismiss', () => {
+  const onAction = vi.fn();
+  const onDismiss = vi.fn();
+  const baseProps: Parameters<typeof TaskInbox>[0] = {
+    sessions: [{ id: 't1', title: 'Task 1', status: 'active' } as Session],
+    priorityContext: { runningSessionIds: new Set(), attentionSessionIds: new Set(['t1']) },
+    runningSessionIds: new Set(),
+    attachedSessionIds: new Set(),
+    notifications: new Set(),
+    onSessionClick: () => {},
+    onAction: () => {},
+    onRename: () => {},
+    onTogglePin: () => {},
+    onScheduleAction: () => {},
+    onHealthAlertAction: onAction,
+    onDismissHealthAlert: onDismiss,
+  };
+
+  const view = render(<TaskInbox {...baseProps} healthAlerts={[]} />);
+  expect(screen.queryByTestId('inbox-environment-health')).toBeNull();
+
+  const alerts = [
+    {
+      id: 'provider-auth',
+      kind: 'provider-auth' as const,
+      severity: 'error' as const,
+      fingerprint: 'provider-auth:openai',
+      titleKey: 'ccAgent.sidebar.inbox.health.providerAuthSingleTitle',
+      titleParams: { name: 'Codex' },
+      descriptionKey: 'ccAgent.sidebar.inbox.health.providerAuthSingleDesc',
+      actionLabelKey: 'ccAgent.sidebar.inbox.health.actions.reconnect',
+      action: { type: 'navigate' as const, path: '/settings?tab=providers&connect=openai' },
+    },
+    {
+      id: 'github-auth',
+      kind: 'github-auth' as const,
+      severity: 'warning' as const,
+      fingerprint: 'github-auth:gh-not-logged-in:3',
+      titleKey: 'ccAgent.sidebar.inbox.health.githubNotLoggedInTitle',
+      descriptionKey: 'ccAgent.sidebar.inbox.health.prAffectedDesc',
+      descriptionParams: { count: 3 },
+      actionLabelKey: 'ccAgent.sidebar.inbox.health.actions.connectGithub',
+      action: { type: 'open-github-connect' as const },
+    },
+  ];
+
+  view.rerender(<TaskInbox {...baseProps} healthAlerts={alerts} />);
+  expect(view.container.querySelectorAll('section')).toHaveLength(4);
+  const strip = screen.getByTestId('inbox-environment-health');
+  const toggle = strip.querySelector('button[aria-expanded]')!;
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+  fireEvent.click(screen.getByRole('button', { name: 'ccAgent.sidebar.inbox.health.actions.connectGithub' }));
+  expect(onAction).toHaveBeenCalledWith(alerts[1].action, alerts[1]);
+
+  const dismissButtons = screen.getAllByRole('button', { name: 'ccAgent.sidebar.inbox.health.dismiss' });
+  fireEvent.click(dismissButtons[0]);
+  expect(onDismiss).toHaveBeenCalledWith('provider-auth:openai');
+});
+
+it('renders primary Resolve with AI and secondary View automations actions on stalled automation alerts', () => {
+  const onAction = vi.fn();
+  const alert = {
+    id: 'automation-stalled',
+    kind: 'automation-stalled' as const,
+    severity: 'warning' as const,
+    fingerprint: 'automation-stalled:s1:r1,s2:r2',
+    titleKey: 'ccAgent.sidebar.inbox.health.automationMultiSubscriptionLimitedTitle',
+    titleParams: { count: 2 },
+    descriptionKey: 'ccAgent.sidebar.inbox.health.automationMultiSubscriptionLimitedUntilDesc',
+    descriptionParams: { names: 'Drift Check、PR #9838', resetAt: 'Dec 4, 2026, 7:00 AM' },
+    actionLabelKey: 'ccAgent.sidebar.inbox.health.actions.resolveWithAi',
+    action: {
+      type: 'resolve-automations-with-ai' as const,
+      failures: [
+        { scheduleId: 's1', scheduleName: 'Drift Check', runId: 'r1', reasonCategory: 'subscription-limited' as const },
+        { scheduleId: 's2', scheduleName: 'PR #9838', runId: 'r2', reasonCategory: 'subscription-limited' as const },
+      ],
+    },
+    secondaryActionLabelKey: 'ccAgent.sidebar.inbox.health.actions.viewAutomations',
+    secondaryAction: { type: 'navigate' as const, path: '/cc-agent/scheduled' },
+  };
+  render(
+    <TaskInbox
+      sessions={[{ id: 't1', title: 'Task 1', status: 'active' } as Session]}
+      priorityContext={{ runningSessionIds: new Set(), attentionSessionIds: new Set(['t1']) }}
+      runningSessionIds={new Set()}
+      attachedSessionIds={new Set()}
+      notifications={new Set()}
+      onSessionClick={() => {}}
+      onAction={() => {}}
+      onRename={() => {}}
+      onTogglePin={() => {}}
+      onScheduleAction={() => {}}
+      healthAlerts={[alert]}
+      onHealthAlertAction={onAction}
+      onDismissHealthAlert={() => {}}
+    />,
+  );
+
+  const aiButton = screen.getByRole('button', { name: 'ccAgent.sidebar.inbox.health.actions.resolveWithAi' });
+  const viewButton = screen.getByRole('button', { name: 'ccAgent.sidebar.inbox.health.actions.viewAutomations' });
+
+  fireEvent.click(aiButton);
+  expect(onAction).toHaveBeenCalledTimes(1);
+  expect(onAction).toHaveBeenCalledWith(alert.action, alert);
+
+  fireEvent.click(viewButton);
+  expect(onAction).toHaveBeenCalledTimes(2);
+  expect(onAction).toHaveBeenLastCalledWith(alert.secondaryAction, alert);
+});
+
 describe('clearing Pending', () => {
   const task = (id: string, extra: Partial<Session> = {}) => ({ id, title: id, status: 'active', ...extra }) as Session;
   const base = (sessions: Session[], onAction: Parameters<typeof TaskInbox>[0]['onAction'] = () => {}): Parameters<typeof TaskInbox>[0] => ({

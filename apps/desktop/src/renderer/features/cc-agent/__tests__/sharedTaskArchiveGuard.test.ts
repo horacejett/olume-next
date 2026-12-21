@@ -122,7 +122,7 @@ function deferred<T>() {
 describe('archive preserves the current task until preflight and confirmation finish', () => {
   const entrypoints = [
     { name: 'sidebar', file: 'CCAgentSidebarUpper.tsx', handler: 'handleActionClick' },
-    { name: 'header', file: 'SessionContentHeader.tsx', handler: 'handleArchive' },
+    // 顶栏改用共享归档流程，原六个场景在 useSessionLifecycleActions.test.tsx 挂载真实 Hook。
     { name: 'hardware shortcut', file: 'lib/sessionHardwareTaskActions.ts', handler: 'archive' },
   ];
 

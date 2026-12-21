@@ -46,6 +46,7 @@ import {
   type RegionalMoney,
   zeroUsageMoney,
 } from '../../shared/regionalMoney.js';
+import { projectScheduleHealth, type ScheduleHealthFields } from '../../shared/environmentHealthSchedule.js';
 import { normalizeTurnUsageDetails } from '../../shared/turnUsageDetails.js';
 
 export type SchedulerDrizzleDb = BetterSQLite3Database<typeof schema>;
@@ -80,7 +81,7 @@ function failureRecoveredSql(alias: 'failed' | 'schedule_runs') {
   ) ELSE 0 END`;
 }
 
-export interface ScheduleSidebarIndexRun {
+export interface ScheduleSidebarIndexRun extends ScheduleHealthFields {
   runId: string;
   scheduleId: string;
   scheduleName: string;
@@ -93,7 +94,6 @@ export interface ScheduleSidebarIndexRun {
   status: ScheduleRun['status'];
   readAt?: number;
   firedAt?: number;
-  failureKind?: 'precheck' | 'rate-limit' | 'execution';
   failureRecovered?: boolean;
 }
 
@@ -784,6 +784,12 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       status: scheduleRuns.status,
       readAt: scheduleRuns.readAt,
       firedAt: scheduleRuns.firedAt,
+      finishedAt: scheduleRuns.finishedAt,
+      // 只用于主进程识别分类，禁止把原始报错和预检日志加入返回值。
+      failureMessage: sql<string | null>`CASE WHEN schedule_runs.status = 'failed'
+        THEN substr(schedule_runs.error_msg, 1, 2048) END`,
+      transientQuiet: sql<number | null>`CASE WHEN json_valid(schedule_runs.pre_run_hook_result)
+        THEN json_extract(schedule_runs.pre_run_hook_result, '$.transientQuiet') END`,
       failureRecovered: failureRecoveredSql('schedule_runs'),
       failureKind: failureKindSql('schedule_runs'),
     };
@@ -856,6 +862,9 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       ...(row.status === 'failed' || row.status === 'interrupted' ? {
         failureRecovered: Boolean(row.failureRecovered),
         failureKind: row.failureKind,
+        finishedAt: finitePositiveNumber(row.finishedAt) || undefined,
+        ...(row.transientQuiet === 1 ? { preRunTransientQuiet: true as const } : {}),
+        ...projectScheduleHealth(row.failureKind, row.failureMessage),
       } : {}),
     }));
 

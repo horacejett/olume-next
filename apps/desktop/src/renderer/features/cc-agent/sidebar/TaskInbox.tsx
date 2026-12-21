@@ -21,6 +21,8 @@ import {
 } from '@/lib/silencedSessionDoneStore';
 import type { Session } from '@/lib/ccAgent.types';
 import { usePendingInteractionKey } from './useRemoteScheduleActivity';
+import { EnvironmentHealthStrip } from './EnvironmentHealthStrip';
+import type { EnvironmentHealthAction, EnvironmentHealthAlert } from './environmentHealth';
 import { TaskInboxRowActions } from './TaskInboxRowActions';
 import { randomClearedMood, TaskInboxClearedState } from './TaskInboxClearedState';
 import { SessionEntryRows, type SessionEntryRowsProps } from './SessionEntryList';
@@ -47,6 +49,10 @@ export type TaskInboxProps = Omit<SessionEntryRowsProps, 'entries' | 'onAction'>
   sessions: readonly Session[];
   now?: number;
   contentFiltered?: boolean;
+  healthAlerts?: readonly EnvironmentHealthAlert[];
+  onHealthAlertAction?: (action: EnvironmentHealthAction, alert: EnvironmentHealthAlert) => void;
+  onDismissHealthAlert?: (fingerprint: string) => void;
+  healthAlertsDefaultExpanded?: boolean;
   priorityContext: MainListPriorityContext;
   isTeammateTask?: (session: Session) => boolean;
 };
@@ -68,7 +74,7 @@ const InboxSessionRow = memo(function InboxSessionRow({
 }) {
   const dispatch = useCallback((_id: string, action: InboxRowAction) => onSessionAction(session, action), [session, onSessionAction]);
   return (
-    <div className="flex min-w-0 items-center gap-1 pr-2" data-inbox-row={sessionRowKey(session)}>
+    <div className="flex min-w-0 items-center gap-1 pr-2" data-inbox-row={sessionRowKey(session)} data-inbox-device={session.deviceLinkDeviceId}>
       <div className="min-w-0 flex-1">
         <SessionEntryRows {...rows} onAction={dispatch} navigationOnly
           onSessionClick={onOpenSession ? () => onOpenSession(session) : rows.onSessionClick}
@@ -114,6 +120,10 @@ export function TaskInbox({
   localUrgentSessionIds = EMPTY_KEYS,
   priorityContext,
   isTeammateTask,
+  healthAlerts,
+  onHealthAlertAction,
+  onDismissHealthAlert,
+  healthAlertsDefaultExpanded,
   completionSettlement,
   ...rows
 }: TaskInboxProps) {
@@ -279,6 +289,14 @@ export function TaskInbox({
         }
       }}
     >
+      {healthAlerts && healthAlerts.length > 0 && onHealthAlertAction && onDismissHealthAlert && (
+        <EnvironmentHealthStrip
+          alerts={healthAlerts}
+          onAction={onHealthAlertAction}
+          onDismiss={onDismissHealthAlert}
+          defaultExpanded={healthAlertsDefaultExpanded}
+        />
+      )}
       {TASK_INBOX_SECTIONS.map((section) => {
         const live = groups.get(section)!;
         const placed = shown.get(section)!;

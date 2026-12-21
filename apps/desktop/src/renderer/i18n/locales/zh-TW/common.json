@@ -1,4 +1,34 @@
 {
+  "featureIntro": {
+    "taskInbox": {
+      "title": "認識收件匣",
+      "lead": "收件匣適合同時追蹤多項任務的人。任務會依狀態自動分類，有新結果或需要你回應的，都在「待處理」裡。",
+      "pending": {
+        "title": "待處理",
+        "body": "任務跑完有了結果，或者在等你回答，都會出現在這裡。"
+      },
+      "done": {
+        "title": "完成",
+        "body": "養成清空收件匣的好習慣，處理完就按「完成」。"
+      },
+      "snooze": {
+        "title": "稍後處理",
+        "body": "現在顧不上就選個時間，時間到自動回到待處理。"
+      },
+      "start": "開始使用",
+      "note": "隨時可以用側邊欄頂部的按鈕切回任務列表。"
+    },
+    "close": "關閉"
+  },
+  "shortcuts": {
+    "toast": {
+      "taskArchived": "已歸檔目前任務",
+      "taskMarkedDone": "本輪已標記為已讀",
+      "undo": "復原",
+      "noAttentionTasks": "目前沒有待處理的任務",
+      "taskCompleted": "已完成目前任務"
+    }
+  },
   "downloadProgress": {
     "bytes": "{{done}} / {{total}}",
     "eta": "剩餘 {{time}}",
@@ -6629,6 +6659,22 @@
         "menuAccelerator": "該組合鍵無法註冊為選單快捷鍵"
       },
       "items": {
+        "toggle-inbox": {
+          "label": "切換收件匣模式",
+          "description": "在任務收件匣與一般任務清單之間切換"
+        },
+        "session-next-attention": {
+          "label": "跳至下一個待處理任務",
+          "description": "跳轉至下一個有未讀結果或等待你確認的任務"
+        },
+        "archive-or-complete-task": {
+          "label": "歸檔 / 完成目前任務",
+          "description": "收件匣模式下標記完成，一般清單模式下歸檔目前任務"
+        },
+        "snooze-task": {
+          "label": "稍後提醒",
+          "description": "為目前任務設定稍後提醒時間，暫離收件匣"
+        },
         "toggle-sidebar": {
           "label": "切換側邊欄",
           "description": "收起或展開左側任務列表"
@@ -12266,6 +12312,9 @@
     "verificationFailed": "暫時無法確認 ChatGPT 登入是否已恢復，請重新檢測。"
   },
   "chat": {
+    "subscriptionAccountError": {
+      "legacy": "此任務繫結的訂閱帳號暫不可用。請在執行任務的電腦上檢查該帳號的登入與用量狀態，或選擇其他模型來源。此任務不會自動換號。"
+    },
     "geminiRateLimit": {
       "retried": "已按 Gemini 建議的時間自動重試",
       "title": "Gemini 每分鐘輸入量已達上限",
@@ -13621,6 +13670,12 @@
       "filterAria": "側邊欄顯示設定（狀態：{{status}}，Harness：{{vendor}}，最近活躍：{{lastActivity}}，分組：{{groupBy}}，排序：{{sortBy}}，專案：{{projects}}）",
       "organizeSidebar": "側邊欄顯示設定",
       "filterAllText": "全部",
+      "filterSelectedHarnesses": "已選 {{count}} 個",
+      "hideHeading": "隱藏",
+      "hideOptions": {
+        "automations": "自動化任務",
+        "im": "IM 任務"
+      },
       "filterSelectedProjects": "已選 {{count}} 個",
       "filterStatus": {
         "active": "活躍",
@@ -13915,6 +13970,85 @@
         }
       },
       "inbox": {
+        "health": {
+          "regionLabel": "環境健康提醒",
+          "dismiss": "關閉此提醒",
+          "summaryTitle_other": "{{count}} 項環境問題待處理",
+          "providerAuthSingleTitle": "{{name}} 連線已失效",
+          "providerAuthSingleDesc": "重新登入後即可恢復模型呼叫。",
+          "providerAuthMultiTitle_other": "{{count}} 個模型供應商連線已失效",
+          "providerAuthMultiDesc": "涉及：{{names}}。重新登入後即可恢復。",
+          "githubMissingTitle": "GitHub 未連線",
+          "githubNotLoggedInTitle": "GitHub 連線已失效",
+          "gitlabMissingTitle": "GitLab 未連線",
+          "gitlabNotLoggedInTitle": "GitLab 連線已失效",
+          "prAffectedDesc_other": "影響 {{count}} 個 PR 狀態重新整理與跟進。",
+          "auxiliaryTitle": "輔助模型鏈路異常",
+          "auxiliarySingleDesc": "{{model}} 目前無法使用，標題產生與摘要可能降級。",
+          "auxiliaryMultiDesc_other": "{{count}} 條輔助模型鏈路異常，標題與摘要可能降級。",
+          "auxiliaryUnavailableDesc": "目前沒有可用的輔助模型，標題產生與摘要已暫停。",
+          "automationSingleTitle": "自動化「{{name}}」執行受阻",
+          "automationMissingPluginDesc": "相依插件「{{plugin}}」未啟用或未安裝。",
+          "automationPrecheckDesc": "前置檢查未通過，最近一次未執行。",
+          "automationFailedDesc": "最近一次執行失敗，請檢查設定與紀錄。",
+          "automationMultiTitle_other": "{{count}} 項自動化執行異常",
+          "automationMultiDesc": "涉及：{{names}}。",
+          "worktreeRecycleSingleTitle": "Worktree「{{name}}」回收暫停",
+          "worktreeRecycleConflictDesc": "存在未解決的 Git 合併衝突，已暫停自動回收。請解決衝突或選擇保留目錄。",
+          "worktreeRecycleSubmoduleDesc": "包含已初始化的 Git 子模組，已暫停自動回收。請手動清理或選擇保留目錄。",
+          "worktreeRecycleMissingDesc": "目錄裡的 Git 資訊已遺失，可能被系統清理或被移動過，已暫停自動回收。不再需要時請手動刪除，或選擇保留目錄。",
+          "worktreeRecycleLockedDesc": "存在 Git 鎖定檔案（如 index.lock 或 locked），已暫停自動回收。確認無 Git 行程執行後清理殘留鎖定檔案，再重試或選擇保留目錄。",
+          "worktreeRecycleIdentityDesc": "目錄身分需要確認，已暫停自動回收。",
+          "worktreeRecycleStorageDesc": "磁碟空間或權限不足，已暫停自動回收。",
+          "worktreeRecycleIntegrityDesc": "備份驗證失敗，已保留原目錄等待處理。",
+          "worktreeRecycleFailedDesc": "自動回收未能完成，請在儲存設定中重試或保留目錄。",
+          "worktreeRecycleMultiTitle_other": "{{count}} 個 worktree 回收已暫停",
+          "worktreeRecycleMultiDesc": "涉及：{{names}}。請前往儲存設定處理。",
+          "actions": {
+            "reconnect": "重新連線",
+            "openProviders": "前往供應商設定",
+            "configureGitlab": "設定 GitLab",
+            "openSettings": "前往設定",
+            "inspectAutomation": "檢視",
+            "viewAutomations": "檢視自動化",
+            "connectGithub": "連線 GitHub",
+            "openGithubPlugin": "開啟 GitHub 插件",
+            "openWorktreeCleanup": "前往處理",
+            "resolveWithAi": "讓 AI 處理"
+          },
+          "automationSubscriptionLimitedUntilDesc": "訂閱用量已達上限，預計 {{resetAt}} 重設。",
+          "automationSubscriptionLimitedDesc": "訂閱用量已達上限，可切換模型來源或等待重設。",
+          "automationSubscriptionAuthDesc": "關聯的訂閱帳號需要重新登入或暫不可用。",
+          "automationPrCheckAuthDesc": "GitHub 登入已失效，啟動前檢查受阻。",
+          "automationModelUnavailableDesc": "所選模型或路由目前不可用。",
+          "automationSessionRebuildDesc": "這項自動化需要先重建任務才能執行，選擇「立即執行」即可重試。",
+          "automationPluginEngineDesc": "這項自動化執行在插件引擎上，暫不支援排程執行，請改用其他模型後重試。",
+          "automationAuthExpiredDesc": "操作授權已失效，需要重新確認。",
+          "automationMultiSubscriptionLimitedUntilDesc": "涉及：{{names}}。最早預計 {{resetAt}} 重設。",
+          "automationMultiMixedDesc": "{{reasons}}。涉及：{{names}}。",
+          "reasonSeparator": "、",
+          "automationMultiSubscriptionLimitedTitle_other": "{{count}} 項自動化因訂閱用量達上限受阻",
+          "automationMultiSubscriptionAuthTitle_other": "{{count}} 項自動化需要重新登入訂閱帳號",
+          "automationMultiMissingPluginTitle_other": "{{count}} 項自動化缺少所需插件",
+          "automationMultiPrCheckAuthTitle_other": "{{count}} 項自動化因 GitHub 登入失效受阻",
+          "automationMultiPrecheckTitle_other": "{{count}} 項自動化啟動前檢查未通過",
+          "automationMultiModelUnavailableTitle_other": "{{count}} 項自動化所選模型暫不可用",
+          "automationMultiSessionRebuildTitle_other": "{{count}} 項自動化需要重建任務",
+          "automationMultiPluginEngineTitle_other": "{{count}} 項自動化無法在插件引擎上執行",
+          "automationMultiAuthExpiredTitle_other": "{{count}} 項自動化操作授權已失效",
+          "automationReasonSegment": {
+            "subscriptionLimited_other": "訂閱用量達上限 {{count}} 項",
+            "subscriptionAuth_other": "訂閱帳號異常 {{count}} 項",
+            "missingPlugin_other": "缺少插件 {{count}} 項",
+            "prCheckAuth_other": "GitHub 驗證失效 {{count}} 項",
+            "precheck_other": "前置檢查未通過 {{count}} 項",
+            "modelUnavailable_other": "模型不可用 {{count}} 項",
+            "sessionRebuild_other": "{{count}} 項任務重建",
+            "pluginEngine_other": "{{count}} 項插件引擎限制",
+            "authExpired_other": "授權已失效 {{count}} 項",
+            "execution_other": "執行失敗 {{count}} 項"
+          }
+        },
         "thisEvening": "今晚",
         "tomorrow": "明天",
         "nextWeek": "下週",
@@ -14092,6 +14226,9 @@
           }
         },
         "setup": {
+          "connection": {
+            "close": "關閉"
+          },
           "install": "安裝並繼續",
           "connect": "登入 GitHub",
           "cancel": "取消",
@@ -14398,6 +14535,10 @@
     "persistent": "持久"
   },
   "scheduler": {
+    "aiResolve": {
+      "singlePrompt": "請幫我排查下面這條執行受阻的自動化，查明完整原因與目前可用的解決選項：\n\n自動化：{{name}}\n{{details}}\n\n請先用可用的自動化、訂閱用量、模型供應商和日誌工具核查現狀以及目前有餘量的替代方案；先給出清晰結論和建議，再用簡短選項讓我一步確認後再修改自動化設定、切換模型來源或重新執行。",
+      "multiPrompt_other": "請幫我排查下面這 {{count}} 項執行受阻的自動化，彙整共同原因與各自狀態，並查明目前可用的解決選項：\n\n{{details}}\n\n請先用可用的自動化、訂閱用量、模型供應商和日誌工具核查現狀以及目前有餘量的替代方案；先給出清晰結論和建議，再用簡短選項讓我一步確認後再修改自動化設定、切換模型來源或重新執行。"
+    },
     "presentation": {
       "status": {
         "active": "啟用",

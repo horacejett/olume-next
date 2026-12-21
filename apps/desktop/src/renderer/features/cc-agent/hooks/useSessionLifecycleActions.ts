@@ -134,7 +134,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
     ): RemotePendingStatusToken => {
       const archivedRowStaysInList = listFilter === 'all';
       const leaveArchivedSession = () => {
-        if (sessionId === activeSessionId && isSessionRemovalRouteCurrent(sessionId)) {
+        if (sessionId === activeSessionId && isSessionRemovalRouteCurrent(sessionId, deviceId)) {
           navigate('/cc-agent/new');
         }
       };
@@ -216,7 +216,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
         // 后再用 patchLocal 从所有桶移除。
         const archivedRowStaysInList = listFilter === 'all';
         const leaveArchivedSession = () => {
-          if (sessionId === activeSessionId && isSessionRemovalRouteCurrent(sessionId)) {
+          if (sessionId === activeSessionId && isSessionRemovalRouteCurrent(sessionId, deviceId)) {
             navigate('/cc-agent/new');
           }
         };
@@ -351,7 +351,11 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
    * 写库成功后释放归档墓碑，被控端后续 patch 不再被丢弃、也不必等 reseed。
    */
   const unarchiveSession = useCallback(
-    async (sessionId: string, rowTarget?: sessionService.SessionStatusWriteTarget) => {
+    async (
+      sessionId: string,
+      rowTarget?: sessionService.SessionStatusWriteTarget,
+      onRestored?: () => void,
+    ) => {
       const owner = getDataOwnerGeneration();
       const statusWriteTarget = rowTarget ?? await sessionService.resolveStatusWriteTarget(sessionId);
       if (!isDataOwnerGenerationCurrent(owner)) return;
@@ -373,6 +377,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
           makerChatStore.releaseRemoteArchivedTombstone(sessionId, remoteStatus.deviceId);
           remoteProjectsStore.completePendingStatus(remoteStatus, persisted);
         }
+        onRestored?.();
       } catch (err) {
         if (!isDataOwnerGenerationCurrent(owner)) return;
         log.error('[session unarchive]', err);
@@ -406,7 +411,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
         toast.error(t('ccAgent.sidebar.archiveFailed'));
         return false;
       }
-      if (deviceId && session.id === activeSessionId && isSessionRemovalRouteCurrent(session.id)) {
+      if (deviceId && session.id === activeSessionId && isSessionRemovalRouteCurrent(session.id, deviceId)) {
         navigate('/cc-agent/new');
       }
       toast.info(t('ccAgent.sidebar.offlineArchive.queued'), {

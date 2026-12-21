@@ -10,6 +10,7 @@ import {
   getAppShortcutPlatform,
   subscribeAppShortcuts,
 } from '../lib/appShortcutStore';
+import { getTerminalPreferCtrlShortcuts } from '../lib/terminalShortcutPriority';
 import { isAppInteractionLocked } from '../lib/appInteractionLock';
 
 export interface UseAppShortcutOptions {
@@ -20,6 +21,14 @@ export interface UseAppShortcutOptions {
    * capture 监听的场景 (缩放键、doc 内查找对全局查找的接管)。默认 false。
    */
   stopImmediate?: boolean;
+  /** 仅收件箱新组合使用终端优先级，保留其他既有快捷键行为。 */
+  yieldToTerminal?: boolean;
+}
+
+function isTargetInTerminal(target: EventTarget | null): boolean {
+  if (target instanceof Element && target.closest('.xterm')) return true;
+  const active = typeof document !== 'undefined' ? document.activeElement : null;
+  return Boolean(active instanceof Element && active.closest('.xterm'));
 }
 
 /**
@@ -39,7 +48,7 @@ export function useAppShortcut(
   handler: (event: KeyboardEvent) => boolean,
   options: UseAppShortcutOptions = {},
 ): void {
-  const { enabled = true, stopImmediate = false } = options;
+  const { enabled = true, stopImmediate = false, yieldToTerminal = false } = options;
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
 
@@ -53,7 +62,10 @@ export function useAppShortcut(
       if (document.body.dataset.appShortcutRecording === '1') return;
       const combos = getAppShortcutCombos(id);
       if (combos.length === 0) return;
-      if (!combos.some((combo) => matchesKeyboardEvent(event, combo))) return;
+      const matched = combos.find(combo => matchesKeyboardEvent(event, combo));
+      if (!matched) return;
+      if (yieldToTerminal && (matched.ctrl || !matched.meta) && isTargetInTerminal(event.target)
+        && getTerminalPreferCtrlShortcuts()) return;
       if (isAppInteractionLocked()) {
         event.preventDefault();
         event.stopPropagation();
@@ -67,7 +79,7 @@ export function useAppShortcut(
     };
     window.addEventListener('keydown', listener, true);
     return () => window.removeEventListener('keydown', listener, true);
-  }, [id, enabled, stopImmediate]);
+  }, [id, enabled, stopImmediate, yieldToTerminal]);
 }
 
 /**

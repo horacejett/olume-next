@@ -1,4 +1,34 @@
 {
+  "featureIntro": {
+    "taskInbox": {
+      "title": "受信トレイの使い方",
+      "lead": "複数のタスクを並行して進めるときは、受信トレイがタスクを状態別に整理します。新しい結果や返事を待っているタスクは「未処理」で確認できます。",
+      "pending": {
+        "title": "未処理",
+        "body": "結果が出たタスクや、あなたの回答を待っているタスクがここに入ります。"
+      },
+      "done": {
+        "title": "完了",
+        "body": "受信トレイをこまめに空にする習慣をつけましょう。対応が済んだら「完了」を押します。"
+      },
+      "snooze": {
+        "title": "後で処理",
+        "body": "今は手が回らないときは時刻を選ぶと、その時刻に未処理へ戻ります。"
+      },
+      "start": "使い始める",
+      "note": "サイドバー上部のボタンでいつでもタスク一覧に戻せます。"
+    },
+    "close": "閉じる"
+  },
+  "shortcuts": {
+    "toast": {
+      "taskArchived": "タスクをアーカイブしました",
+      "taskMarkedDone": "このラウンドを既読にしました",
+      "undo": "元に戻す",
+      "noAttentionTasks": "確認待ちのタスクはありません",
+      "taskCompleted": "タスクを完了にしました"
+    }
+  },
   "downloadProgress": {
     "bytes": "{{done}} / {{total}}",
     "eta": "残り {{time}}",
@@ -6629,6 +6659,22 @@
         "menuAccelerator": "この組み合わせはメニューショートカットとして登録できません"
       },
       "items": {
+        "toggle-inbox": {
+          "label": "受信トレイを切り替え",
+          "description": "サイドバーを受信トレイと通常タスク一覧で切り替えます"
+        },
+        "session-next-attention": {
+          "label": "次の要確認タスクへ移動",
+          "description": "未読の結果があるタスクや返信待ちタスクへ移動します"
+        },
+        "archive-or-complete-task": {
+          "label": "タスクをアーカイブ / 完了",
+          "description": "受信トレイでは完了にし、通常一覧では現在のタスクをアーカイブします"
+        },
+        "snooze-task": {
+          "label": "スヌーズ",
+          "description": "リマインド時刻を設定して受信トレイから一時的に隠します"
+        },
         "toggle-sidebar": {
           "label": "サイドバーを切り替え",
           "description": "左側のセッションリストを折りたたみ・展開します"
@@ -12266,6 +12312,9 @@
     "verificationFailed": "ChatGPT ログインが復旧したか確認できませんでした。再確認してください。"
   },
   "chat": {
+    "subscriptionAccountError": {
+      "legacy": "このタスクに割り当てられたサブスクリプションアカウントを利用できません。実行先のコンピューターでログイン状態と使用量を確認するか、別のモデル接続先を選んでください。アカウントは自動では切り替わりません。"
+    },
     "geminiRateLimit": {
       "retried": "Gemini の指定時間後に自動で再試行しました",
       "title": "Gemini の 1 分あたりの入力上限に達しました。",
@@ -13621,6 +13670,12 @@
       "filterAria": "サイドバー表示設定（ステータス：{{status}}、Harness：{{vendor}}、最終アクティビティ：{{lastActivity}}、グループ：{{groupBy}}、並び替え：{{sortBy}}、プロジェクト：{{projects}}）",
       "organizeSidebar": "サイドバー表示設定",
       "filterAllText": "すべて",
+      "filterSelectedHarnesses": "{{count}} 件選択",
+      "hideHeading": "非表示",
+      "hideOptions": {
+        "automations": "自動化タスク",
+        "im": "IM タスク"
+      },
       "filterSelectedProjects": "{{count}} 件選択",
       "filterStatus": {
         "active": "アクティブ",
@@ -13915,6 +13970,85 @@
         }
       },
       "inbox": {
+        "health": {
+          "regionLabel": "環境ヘルス通知",
+          "dismiss": "この通知を閉じる",
+          "summaryTitle_other": "{{count}} 件の環境問題を確認してください",
+          "providerAuthSingleTitle": "{{name}} の認証が期限切れです",
+          "providerAuthSingleDesc": "再接続するとこのプロバイダーのモデルを再開できます。",
+          "providerAuthMultiTitle_other": "{{count}} 件のモデルプロバイダーで再接続が必要です",
+          "providerAuthMultiDesc": "対象: {{names}}。再接続すると再開できます。",
+          "githubMissingTitle": "GitHub 未接続",
+          "githubNotLoggedInTitle": "GitHub の接続が期限切れです",
+          "gitlabMissingTitle": "GitLab 未接続",
+          "gitlabNotLoggedInTitle": "GitLab の接続が期限切れです",
+          "prAffectedDesc_other": "{{count}} 件の PR ステータス更新に影響しています。",
+          "auxiliaryTitle": "補助モデルチェーンが低下しています",
+          "auxiliarySingleDesc": "{{model}} が利用できず、タイトル生成や要約が低下する可能性があります。",
+          "auxiliaryMultiDesc_other": "{{count}} 件の補助モデル経路で障害が発生しています。",
+          "auxiliaryUnavailableDesc": "利用可能な補助モデルがなく、タイトル生成や要約が一時停止しています。",
+          "automationSingleTitle": "自動化「{{name}}」が停止しています",
+          "automationMissingPluginDesc": "必要なプラグイン「{{plugin}}」が未インストールまたは無効です。",
+          "automationPrecheckDesc": "事前チェックでブロックされ、直近の実行が止まりました。",
+          "automationFailedDesc": "直近の実行が失敗しました。設定とログを確認してください。",
+          "automationMultiTitle_other": "{{count}} 件の自動化で異常が発生しています",
+          "automationMultiDesc": "対象: {{names}}。",
+          "worktreeRecycleSingleTitle": "Worktree「{{name}}」のクリーンアップが一時停止しています",
+          "worktreeRecycleConflictDesc": "未解決の Git マージ競合のため自動クリーンアップを停止しました。競合を解決するかディレクトリを保持してください。",
+          "worktreeRecycleSubmoduleDesc": "初期化済みの Git サブモジュールがあるため自動クリーンアップを停止しました。手動で削除するかディレクトリを保持してください。",
+          "worktreeRecycleMissingDesc": "ディレクトリの Git 情報が失われています。システムによって削除されたか、移動された可能性があります。自動クリーンアップを停止しました。不要であれば手動で削除するか、ディレクトリを保持してください。",
+          "worktreeRecycleLockedDesc": "Git ロックファイル（index.lock や locked など）があるため自動クリーンアップを停止しました。実行中の Git プロセスがないことを確認して残留ロックファイルを削除し、再試行するかディレクトリを保持してください。",
+          "worktreeRecycleIdentityDesc": "自動クリーンアップを続行する前にディレクトリの確認が必要です。",
+          "worktreeRecycleStorageDesc": "ディスク容量または権限の問題により自動クリーンアップが停止しました。",
+          "worktreeRecycleIntegrityDesc": "バックアップの検証に失敗したため、ディレクトリをそのまま保持しました。",
+          "worktreeRecycleFailedDesc": "自動クリーンアップを完了できませんでした。ストレージ設定で再試行するかディレクトリを保持してください。",
+          "worktreeRecycleMultiTitle_other": "{{count}} 件の worktree クリーンアップが一時停止しています",
+          "worktreeRecycleMultiDesc": "対象: {{names}}。ストレージ設定で確認してください。",
+          "actions": {
+            "reconnect": "再接続",
+            "openProviders": "プロバイダー設定を開く",
+            "configureGitlab": "GitLab を設定",
+            "openSettings": "設定を開く",
+            "inspectAutomation": "表示",
+            "viewAutomations": "自動化を見る",
+            "connectGithub": "GitHub を接続",
+            "openGithubPlugin": "GitHub プラグインを開く",
+            "openWorktreeCleanup": "クリーンアップを管理",
+            "resolveWithAi": "AI で解決"
+          },
+          "automationSubscriptionLimitedUntilDesc": "サブスクリプションの利用上限に達しました。リセット予定: {{resetAt}}。",
+          "automationSubscriptionLimitedDesc": "サブスクリプションの利用上限に達しました。モデルソースを切り替えるかリセットをお待ちください。",
+          "automationSubscriptionAuthDesc": "関連するサブスクリプションアカウントの再ログインが必要か、利用できません。",
+          "automationPrCheckAuthDesc": "GitHub の認証が切れており、実行前チェックがブロックされました。",
+          "automationModelUnavailableDesc": "選択中のモデルまたはルートは現在利用できません。",
+          "automationSessionRebuildDesc": "この自動化は実行前にタスクの再構築が必要です。「今すぐ実行」で再試行してください。",
+          "automationPluginEngineDesc": "この自動化はプラグインエンジン上で動作しており、定期実行はサポートされていません。別のモデルに切り替えて再試行してください。",
+          "automationAuthExpiredDesc": "操作の承認期限が切れています。再確認が必要です。",
+          "automationMultiSubscriptionLimitedUntilDesc": "対象: {{names}}。最短リセット予定: {{resetAt}}。",
+          "automationMultiMixedDesc": "{{reasons}}。対象: {{names}}。",
+          "reasonSeparator": "、",
+          "automationMultiSubscriptionLimitedTitle_other": "{{count}} 件の自動化がサブスクリプション上限で停止しています",
+          "automationMultiSubscriptionAuthTitle_other": "{{count}} 件の自動化でサブスクリプションの再ログインが必要です",
+          "automationMultiMissingPluginTitle_other": "{{count}} 件の自動化で必要なプラグインが不足しています",
+          "automationMultiPrCheckAuthTitle_other": "{{count}} 件の自動化で GitHub 認証が失敗しています",
+          "automationMultiPrecheckTitle_other": "{{count}} 件の自動化が実行前チェックで停止しています",
+          "automationMultiModelUnavailableTitle_other": "{{count}} 件の自動化で選択モデルが利用できません",
+          "automationMultiSessionRebuildTitle_other": "{{count}} 件の自動化でタスクの再構築が必要です",
+          "automationMultiPluginEngineTitle_other": "{{count}} 件の自動化はプラグインエンジンでは実行できません",
+          "automationMultiAuthExpiredTitle_other": "{{count}} 件の自動化で承認の再確認が必要です",
+          "automationReasonSegment": {
+            "subscriptionLimited_other": "利用上限 {{count}} 件",
+            "subscriptionAuth_other": "再ログイン必要 {{count}} 件",
+            "missingPlugin_other": "プラグイン不足 {{count}} 件",
+            "prCheckAuth_other": "GitHub 認証 {{count}} 件",
+            "precheck_other": "実行前チェック {{count}} 件",
+            "modelUnavailable_other": "モデル利用不可 {{count}} 件",
+            "sessionRebuild_other": "{{count}} 件のタスク再構築",
+            "pluginEngine_other": "{{count}} 件のプラグインエンジン制限",
+            "authExpired_other": "承認期限切れ {{count}} 件",
+            "execution_other": "実行失敗 {{count}} 件"
+          }
+        },
         "thisEvening": "今夜",
         "tomorrow": "明日",
         "nextWeek": "来週",
@@ -14092,6 +14226,9 @@
           }
         },
         "setup": {
+          "connection": {
+            "close": "閉じる"
+          },
           "install": "インストールして続行",
           "connect": "GitHub にログイン",
           "cancel": "キャンセル",
@@ -14398,6 +14535,10 @@
     "persistent": "持続"
   },
   "scheduler": {
+    "aiResolve": {
+      "singlePrompt": "次の停止している自動化を調査し、根本原因と利用可能な解決策を特定してください。\n\n自動化: {{name}}\n{{details}}\n\nまず利用可能な自動化・サブスクリプション利用量・プロバイダー・ログのツールで現状と代替案を確認してください。設定変更・モデル切替・再実行は行わず、原因と推奨案を簡潔な選択肢で提示し、私が確認してから実行してください。",
+      "multiPrompt_other": "次の {{count}} 件の停止している自動化を調査し、共通原因と個別の状態、利用可能な解決策をまとめてください。\n\n{{details}}\n\nまず利用可能な自動化・サブスクリプション利用量・プロバイダー・ログのツールで現状と代替案を確認してください。設定変更・モデル切替・再実行は行わず、原因と推奨案を簡潔な選択肢で提示し、私が確認してから実行してください。"
+    },
     "presentation": {
       "status": {
         "active": "有効",

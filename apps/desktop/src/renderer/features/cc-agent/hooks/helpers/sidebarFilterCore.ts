@@ -1,3 +1,9 @@
+import { sidebarModeKey } from '@/hooks/sidebarModeKey';
+import type { TaskListMode } from '@/hooks/useTaskListMode';
+import {
+  PLUGIN_ENGINE_AGENT_KIND,
+  PLUGIN_ENGINE_PROVIDER_PREFIX,
+} from '../../../../../shared/pluginEngines';
 import { createLogger } from '@/lib/logger';
 import {
   clearClaimedLegacySidebarStorage,
@@ -53,7 +59,8 @@ export const DIALOGUE_FILTER_KEY = 'dialogue';
 /** 'all' 字符串字面量 = 选中"全部"；string[] = 勾选的 projectKey 和/或 DIALOGUE_FILTER_KEY。 */
 export type FilterProjects = 'all' | string[];
 /** Harness filter；沿用 vendor 存储键，兼容已有筛选偏好。 */
-export type FilterVendor = 'all' | 'cc' | 'codex' | 'pi';
+export type FilterVendor = 'all' | string[];
+export const BUILTIN_HARNESS_KEYS = ['cc', 'codex', 'pi'] as const;
 /**
  * Sidebar 主列表分组方式(侧边栏重设计 D 期)。
  *   - project: 「按项目分组」开——有项目的任务收进项目行(默认)。
@@ -95,6 +102,58 @@ function safeStorage(): Storage | null {
   return null;
 }
 
+export const HIDE_AUTOMATIONS_KEYS: Record<TaskListMode, string> = {
+  tasks: 'cc-agent.sidebar.filter.hideAutomations',
+  inbox: 'cc-agent.sidebar.filter.inbox.hideAutomations',
+};
+
+export const HIDE_IM_KEYS: Record<TaskListMode, string> = {
+  tasks: 'cc-agent.sidebar.filter.hideIm',
+  inbox: 'cc-agent.sidebar.filter.inbox.hideIm',
+};
+
+const SIDEBAR_CONTENT_FILTER_KEY_FRAGMENTS = [
+  PROJECTS_KEY,
+  VENDOR_KEY,
+  LAST_ACTIVITY_KEY,
+  ...Object.values(HIDE_AUTOMATIONS_KEYS),
+  ...Object.values(HIDE_IM_KEYS),
+] as const;
+
+let sidebarFilterChangeVersion = 0;
+let sidebarFilterStorageBound = false;
+const sidebarFilterChangeListeners = new Set<() => void>();
+
+function notifySidebarFilterChange(): void {
+  sidebarFilterChangeVersion += 1;
+  for (const listener of sidebarFilterChangeListeners) {
+    listener();
+  }
+}
+
+export function subscribeSidebarFilterChanges(listener: () => void): () => void {
+  sidebarFilterChangeListeners.add(listener);
+  if (!sidebarFilterStorageBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    sidebarFilterStorageBound = true;
+    window.addEventListener('storage', (event) => {
+      if (
+        event.key !== null
+        && !SIDEBAR_CONTENT_FILTER_KEY_FRAGMENTS.some((fragment) => event.key!.includes(fragment))
+      ) {
+        return;
+      }
+      notifySidebarFilterChange();
+    });
+  }
+  return () => {
+    sidebarFilterChangeListeners.delete(listener);
+  };
+}
+
+export function getSidebarFilterChangeSnapshot(): number {
+  return sidebarFilterChangeVersion;
+}
+
 /* ============================== load ============================== */
 
 /**
@@ -123,8 +182,8 @@ export function loadStatus(): FilterStatus {
  *   - JSON.parse 后 === 'all' 字符串
  *   - JSON.parse 后是非空字符串数组（每项均为非空 string）；空数组 → 'all'
  */
-export function loadProjects(ownerId: string | null): FilterProjects {
-  const raw = readSidebarOwnerStorage(PROJECTS_KEY, ownerId);
+export function loadProjects(ownerId: string | null, mode: TaskListMode = 'tasks'): FilterProjects {
+  const raw = readSidebarOwnerStorage(sidebarModeKey(PROJECTS_KEY, mode), ownerId);
   if (raw == null) return 'all';
   let parsed: unknown;
   try {
@@ -154,10 +213,11 @@ export function persistStatus(s: FilterStatus): void {
   }
 }
 
-export function persistProjects(p: FilterProjects, ownerId: string | null): void {
-  if (!writeSidebarOwnerStorage(PROJECTS_KEY, ownerId, JSON.stringify(p))) {
+export function persistProjects(p: FilterProjects, ownerId: string | null, mode: TaskListMode = 'tasks'): void {
+  if (!writeSidebarOwnerStorage(sidebarModeKey(PROJECTS_KEY, mode), ownerId, JSON.stringify(p))) {
     log.warn('[useSidebarFilter] failed to persist projects');
   }
+  notifySidebarFilterChange();
 }
 
 /* ============================== reducers ============================== */
@@ -268,29 +328,110 @@ export function removeProjectsFromFilter(
 
 /* ============================== vendor load/persist ============================== */
 
-const VENDOR_VALUES: ReadonlySet<string> = new Set<FilterVendor>(['all', 'cc', 'codex', 'pi']);
+const BUILTIN_HARNESS_KEY_SET: ReadonlySet<string> = new Set(BUILTIN_HARNESS_KEYS);
 
-export function loadVendor(): FilterVendor {
+function cleanVendorKeys(values: unknown): FilterVendor {
+  if (!Array.isArray(values)) return 'all';
+  const keys = [
+    ...new Set(values.filter((value): value is string => typeof value === 'string' && value.length > 0)),
+  ];
+  return keys.length > 0 ? keys : 'all';
+}
+
+export function loadVendor(mode: TaskListMode = 'tasks'): FilterVendor {
   const storage = safeStorage();
   if (!storage) return 'all';
   let raw: string | null = null;
   try {
-    raw = storage.getItem(VENDOR_KEY);
+    raw = storage.getItem(sidebarModeKey(VENDOR_KEY, mode));
   } catch (err) {
     log.warn('[useSidebarFilter] failed to read vendor:', err);
     return 'all';
   }
-  if (raw && VENDOR_VALUES.has(raw)) return raw as FilterVendor;
-  return 'all';
+  if (!raw || raw === 'all') return 'all';
+  if (BUILTIN_HARNESS_KEY_SET.has(raw)) return [raw];
+  if (raw === PLUGIN_ENGINE_AGENT_KIND) return [PLUGIN_ENGINE_AGENT_KIND];
+  if (!raw.startsWith('[')) return 'all';
+  try {
+    return cleanVendorKeys(JSON.parse(raw));
+  } catch {
+    return 'all';
+  }
 }
 
-export function persistVendor(v: FilterVendor): void {
+export function persistVendor(v: FilterVendor, mode: TaskListMode = 'tasks'): void {
   const storage = safeStorage();
   if (!storage) return;
+  const value =
+    v === 'all' ? 'all' : v.length === 1 && BUILTIN_HARNESS_KEY_SET.has(v[0]) ? v[0] : JSON.stringify(v);
   try {
-    storage.setItem(VENDOR_KEY, v);
+    storage.setItem(sidebarModeKey(VENDOR_KEY, mode), value);
+    notifySidebarFilterChange();
   } catch (err) {
     log.warn('[useSidebarFilter] failed to persist vendor:', err);
+  }
+}
+
+export function nextVendorAfterToggle(previous: FilterVendor, key: string): FilterVendor {
+  if (previous === 'all') return [key];
+  const next = previous.includes(key) ? previous.filter((item) => item !== key) : [...previous, key];
+  return next.length > 0 ? next : 'all';
+}
+
+export function isPluginHarnessKey(key: string): boolean {
+  return key === PLUGIN_ENGINE_AGENT_KIND || key.startsWith(PLUGIN_ENGINE_PROVIDER_PREFIX);
+}
+
+export function sessionHarnessKey(session: {
+  agentKind?: string | null;
+  providerId?: string | null;
+}): string {
+  const kind = session.agentKind ?? 'cc';
+  if (kind !== PLUGIN_ENGINE_AGENT_KIND) return kind;
+  return session.providerId?.startsWith(PLUGIN_ENGINE_PROVIDER_PREFIX)
+    ? session.providerId
+    : PLUGIN_ENGINE_AGENT_KIND;
+}
+
+export function harnessFilterPredicate(
+  vendor: FilterVendor,
+): ((session: { agentKind?: string | null; providerId?: string | null }) => boolean) | null {
+  if (vendor === 'all') return null;
+  const selected = new Set(vendor);
+  const anyPlugin = vendor.some(isPluginHarnessKey);
+  return (session) => {
+    const key = sessionHarnessKey(session);
+    return selected.has(key)
+      || (selected.has(PLUGIN_ENGINE_AGENT_KIND) && isPluginHarnessKey(key))
+      || (key === PLUGIN_ENGINE_AGENT_KIND && anyPlugin);
+  };
+}
+
+export function loadHideAutomations(mode: TaskListMode): boolean {
+  try { return safeStorage()?.getItem(HIDE_AUTOMATIONS_KEYS[mode]) === 'true'; } catch { return false; }
+}
+
+export function persistHideAutomations(hide: boolean, mode: TaskListMode): void {
+  try {
+    if (hide) safeStorage()?.setItem(HIDE_AUTOMATIONS_KEYS[mode], 'true');
+    else safeStorage()?.removeItem(HIDE_AUTOMATIONS_KEYS[mode]);
+    notifySidebarFilterChange();
+  } catch (err) {
+    log.warn('[useSidebarFilter] failed to persist automation filter:', err);
+  }
+}
+
+export function loadHideIm(mode: TaskListMode): boolean {
+  try { return safeStorage()?.getItem(HIDE_IM_KEYS[mode]) === 'true'; } catch { return false; }
+}
+
+export function persistHideIm(hide: boolean, mode: TaskListMode): void {
+  try {
+    if (hide) safeStorage()?.setItem(HIDE_IM_KEYS[mode], 'true');
+    else safeStorage()?.removeItem(HIDE_IM_KEYS[mode]);
+    notifySidebarFilterChange();
+  } catch (err) {
+    log.warn('[useSidebarFilter] failed to persist im hide filter:', err);
   }
 }
 
@@ -459,12 +600,12 @@ const LAST_ACTIVITY_VALUES: ReadonlySet<string> = new Set<FilterLastActivity>([
   '30d',
 ]);
 
-export function loadLastActivity(): FilterLastActivity {
+export function loadLastActivity(mode: TaskListMode = 'tasks'): FilterLastActivity {
   const storage = safeStorage();
   if (!storage) return 'all';
   let raw: string | null = null;
   try {
-    raw = storage.getItem(LAST_ACTIVITY_KEY);
+    raw = storage.getItem(sidebarModeKey(LAST_ACTIVITY_KEY, mode));
   } catch (err) {
     log.warn('[useSidebarFilter] failed to read lastActivity:', err);
     return 'all';
@@ -473,11 +614,12 @@ export function loadLastActivity(): FilterLastActivity {
   return 'all';
 }
 
-export function persistLastActivity(lastActivity: FilterLastActivity): void {
+export function persistLastActivity(lastActivity: FilterLastActivity, mode: TaskListMode = 'tasks'): void {
   const storage = safeStorage();
   if (!storage) return;
   try {
-    storage.setItem(LAST_ACTIVITY_KEY, lastActivity);
+    storage.setItem(sidebarModeKey(LAST_ACTIVITY_KEY, mode), lastActivity);
+    notifySidebarFilterChange();
   } catch (err) {
     log.warn('[useSidebarFilter] failed to persist lastActivity:', err);
   }

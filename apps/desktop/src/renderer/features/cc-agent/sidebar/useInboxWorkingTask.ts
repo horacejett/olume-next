@@ -11,14 +11,16 @@ import {
 } from '@/lib/silencedSessionDoneStore';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
 import { remoteInboxPhase, isRemoteTaskRunning } from '../lib/sidebarPriorityContext';
-import { useRemoteRunningScheduleRows } from '@/features/device-link/remoteProjectsStore';
+import { getSessionDeviceId, useRemoteRunningScheduleRows } from '@/features/device-link/remoteProjectsStore';
 import { useInboxWorkingRow } from './inboxWorkingRegistry';
 import { sessionRowKey } from './sessionRowKey';
 
 export function useInboxWorkingTask(session: Session, inboxMode: boolean, localRunning: boolean): boolean {
   const workingFromInbox = useInboxWorkingRow(sessionRowKey(session));
   const runningScheduleRows = useRemoteRunningScheduleRows();
-  const starting = useStartingSessionIds().has(session.id);
+  const startingDevice = getSessionDeviceId(session.id);
+  const starting = useStartingSessionIds().has(session.id) &&
+    (!startingDevice || startingDevice === session.deviceLinkDeviceId);
   const islandPhase = useAgentIslandActivity(session.id)?.phase;
   const localWaiting = useSyncExternalStore(makerChatStore.subscribeAll, () => {
     const info = makerChatStore.getRunningSnapshot().get(session.id);
