@@ -478,7 +478,7 @@ describe('agentInputQueue', () => {
 
   it('strips hydrated message-chip bodies from both queue reference copies', () => {
     const entry = queuedMessage(undefined);
-    const href = 'cindy://session/source?message=message-1';
+    const href = BRAND_IDENTITY.primaryScheme + '://session/source?message=message-1';
     const reference = {
       kind: 'message' as const,
       start: 0,
@@ -532,7 +532,7 @@ describe('agentInputQueue', () => {
 
   it('strips transient Bot host state from crash-recovery snapshots', () => {
     const entry = queuedMessage(undefined);
-    const href = 'cindy://bot/bot-b';
+    const href = BRAND_IDENTITY.primaryScheme + '://bot/bot-b';
     const reference = {
       kind: 'bot' as const,
       start: 0,

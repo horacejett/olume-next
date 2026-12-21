@@ -198,7 +198,7 @@ describe('followMovedCindyAutoRoutes', () => {
     await expect(followMovedCindyAutoRoutes(input)).resolves.toBe(1);
     expect(stage).toHaveBeenCalledTimes(2);
     expect(logger.info).toHaveBeenCalledWith(
-      'Cindy Auto provider follow failed; task keeps its route',
+      'OLUME Auto provider follow failed; task keeps its route',
       expect.objectContaining({ sessionId: 'first' }),
     );
   });
