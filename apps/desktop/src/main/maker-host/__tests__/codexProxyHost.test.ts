@@ -5686,7 +5686,12 @@ describe('codex proxy host', () => {
             description: expect.stringContaining('run a command'),
             parameters: expect.objectContaining({ type: 'object', required: ['input'] }),
           }),
-          { type: 'custom', name: 'apply_patch', description: 'edit files' },
+          expect.objectContaining({
+            type: 'function',
+            name: 'apply_patch',
+            description: 'edit files',
+            parameters: expect.objectContaining({ type: 'object', required: ['input'] }),
+          }),
           { type: 'function', name: 'read_file', parameters: { type: 'object' } },
         ],
         tool_choice: { type: 'function', name: 'exec' },
@@ -5810,7 +5815,10 @@ describe('codex proxy host', () => {
       const transforms = mockState.createAnthropicCompatProxy.mock.calls[0]?.[0]?.transformRequest ?? [];
       let current: unknown = {
         model: 'gpt-5.5',
-        tools: [{ type: 'custom', name: 'exec', description: 'run a command' }],
+        tools: [
+          { type: 'custom', name: 'exec', description: 'run a command' },
+          { type: 'custom', name: 'apply_patch', description: 'edit files' },
+        ],
         tool_choice: { type: 'custom', name: 'exec' },
       };
       const ctx = {
@@ -5825,7 +5833,10 @@ describe('codex proxy host', () => {
       }
 
       expect(current).toMatchObject({
-        tools: [{ type: 'custom', name: 'exec' }],
+        tools: [
+          { type: 'custom', name: 'exec' },
+          { type: 'custom', name: 'apply_patch', description: 'edit files' },
+        ],
         tool_choice: { type: 'custom', name: 'exec' },
       });
     } finally {
@@ -8551,6 +8562,7 @@ describe('createModelRoutingTransform —— custom Provider native imagegen pre
         models: [{ id: 'codex/native-model', name: 'Native model', reasoning: true, reasoningEfforts: [...efforts] }],
       } },
     });
+    provider.routing.codex!.supportsResponsesCustomTools = true;
     // A local custom Provider must keep image requests opaque even if a stale or
     // experimental config happens to carry the BYOK-only binding shape.
     provider.routing.codex!.imageModel = {
@@ -8603,6 +8615,140 @@ describe('createModelRoutingTransform —— custom Provider native imagegen pre
       expect(body.reasoning.effort).toBe('max');
     } finally {
       await host.releaseCodexCustomContextProxy('frozen-effort');
+      await host.disposeCodexProxy();
+      host.setCodexAppliedCustomProviderRoutes([]);
+      setCustomProviderKeyReader(() => null);
+      setActiveCatalog(BUNDLED_CATALOG);
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it('lowers and restores custom exec on default namespaced Responses routes while leaving image endpoints untouched', async () => {
+    const received: Array<{ path: string; body: string }> = [];
+    const upstream = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        received.push({ path: req.url ?? '', body: raw });
+        if ((req.url ?? '').includes('/responses')) {
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+            id: 'resp_ns_exec',
+            output: [{
+              type: 'function_call',
+              id: 'fc_exec_1',
+              call_id: 'call_exec_1',
+              name: 'exec',
+              arguments: JSON.stringify({ input: 'text("ok")' }),
+            }],
+          }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const host = await freshCodexProxyHost();
+    const actualProxy = await vi.importActual<typeof import('@cindy/anthropic-compat-proxy')>(
+      '@cindy/anthropic-compat-proxy',
+    );
+    mockState.createAnthropicCompatProxy.mockImplementationOnce(actualProxy.createAnthropicCompatProxy);
+    const { BUNDLED_CATALOG, buildUserProvider } = await import('@cindy/model-providers');
+    const { setActiveCatalog } = await import('../active-catalog.js');
+    const { setCustomProviderKeyReader } = await import('../provider-route.js');
+    const { deriveCodexCustomProviderRoutes } = await import('../codex-custom-provider-route.js');
+    const provider = buildUserProvider({
+      id: 'sensenova-imagegen',
+      name: 'SenseNova Imagegen',
+      runtimes: {
+        codex: {
+          baseUrl: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`,
+          wireProtocol: 'openai-responses',
+          supportsImageGeneration: true,
+          models: [{ id: 'sensenova-6.9-flash', name: 'SenseNova 6.9 Flash' }],
+        },
+      },
+    });
+    const catalog = { ...BUNDLED_CATALOG, providers: [...BUNDLED_CATALOG.providers, provider] };
+    setActiveCatalog(catalog);
+    setCustomProviderKeyReader(() => 'sensenova-key');
+    const route = deriveCodexCustomProviderRoutes(catalog)[0]!;
+    host.setCodexAppliedCustomProviderRoutes([route]);
+    try {
+      await host.ensureCodexCustomContextProxyReady('ns-exec-compat', 'env-key', [route]);
+      const endpoint = host.getCodexCustomContextProxyEndpoint('ns-exec-compat');
+      const body = {
+        model: 'sensenova-6.9-flash',
+        vendor_field: { retain: true },
+        tools: [
+          { type: 'custom', name: 'exec', description: 'run code', format: { type: 'grammar', syntax: 'lark', definition: 'start: /.+/' } },
+          { type: 'custom', name: 'apply_patch', description: 'edit files' },
+          { type: 'function', name: 'wait', parameters: { type: 'object' } },
+        ],
+        tool_choice: { type: 'custom', name: 'exec' },
+        input: [
+          { type: 'custom_tool_call', id: 'ctc_prev', call_id: 'call_prev', name: 'exec', input: 'text("prev")' },
+          { type: 'custom_tool_call_output', id: 'ctco_prev', call_id: 'call_prev', output: 'prev' },
+        ],
+      };
+      const res = await fetch(`${endpoint}/_cindy/custom-provider/${route.routeId}/responses`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+      const restored = await res.json() as { output: Array<Record<string, unknown>> };
+      expect(restored.output[0]).toEqual({
+        type: 'custom_tool_call',
+        id: 'ctc_exec_1',
+        call_id: 'call_exec_1',
+        name: 'exec',
+        input: 'text("ok")',
+      });
+      expect(JSON.parse(received[0]!.body)).toMatchObject({
+        model: 'sensenova-6.9-flash',
+        vendor_field: { retain: true },
+        tools: [
+          expect.objectContaining({
+            type: 'function',
+            name: 'exec',
+            parameters: expect.objectContaining({ type: 'object', required: ['input'] }),
+          }),
+          expect.objectContaining({
+            type: 'function',
+            name: 'apply_patch',
+            parameters: expect.objectContaining({ type: 'object', required: ['input'] }),
+          }),
+          { type: 'function', name: 'wait', parameters: { type: 'object' } },
+        ],
+        tool_choice: { type: 'function', name: 'exec' },
+        input: [
+          expect.objectContaining({
+            type: 'function_call',
+            id: 'fc_prev',
+            call_id: 'call_prev',
+            name: 'exec',
+            arguments: JSON.stringify({ input: 'text("prev")' }),
+          }),
+          expect.objectContaining({
+            type: 'function_call_output',
+            id: 'fco_prev',
+            call_id: 'call_prev',
+            output: 'prev',
+          }),
+        ],
+      });
+
+      const imageBody = JSON.stringify({ model: 'gpt-image-2', prompt: 'draw a cat' }, null, 2);
+      const imageRes = await fetch(`${endpoint}/_cindy/custom-provider/${route.routeId}/images/generations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: imageBody,
+      });
+      expect(imageRes.status).toBe(200);
+      expect(received[1]?.body).toBe(imageBody);
+    } finally {
+      await host.releaseCodexCustomContextProxy('ns-exec-compat');
       await host.disposeCodexProxy();
       host.setCodexAppliedCustomProviderRoutes([]);
       setCustomProviderKeyReader(() => null);
