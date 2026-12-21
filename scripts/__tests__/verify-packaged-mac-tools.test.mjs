@@ -87,6 +87,7 @@ async function fixture(t) {
   write('tools/agent-runtimes/manifest.json', JSON.stringify({ platformKey, versions }));
   write('tools/login-item/olume-login-item.node');
   write('tools/trackpad/olume-trackpad.node');
+  write('tools/desktop-blur/olume-desktop-blur.node');
   const build = path.join(dir, 'input', '.vite/build');
   fs.mkdirSync(build, { recursive: true });
   fs.writeFileSync(path.join(build, 'claudeCliStatusWorker.js'), 'throw Error("fixture");');
@@ -100,6 +101,7 @@ async function fixture(t) {
     if (file === '/usr/bin/lipo') return 'arm64';
     if (file === '/usr/bin/codesign') return '';
     if (file === process.execPath && args.at(-1)?.endsWith('olume-login-item.node')) return '["start"]';
+    if (file === process.execPath && args.at(-1)?.endsWith('olume-desktop-blur.node')) return '["apply","setSidebar"]';
     if (file === process.execPath && args.at(-1)?.endsWith('olume-trackpad.node'))
       return '["start","position","stop","watchScrollPhase","unwatchScrollPhase"]';
     if (file === process.execPath && args.at(-1)?.endsWith('mock-cli')) return '{"status":{"loggedIn":false}}';
@@ -120,6 +122,7 @@ test('成品工具按签名后的字节验收，保留每种工具的版本和�
   assert.equal(result.tools.agentNet.sha256, sha256File(entry('agent-net/olume-agent-net.node')));
   assert.equal(result.tools.agentNet.binding, 'loaded');
   assert.equal(result.tools.loginItem.sha256, sha256File(entry('tools/login-item/olume-login-item.node')));
+  assert.equal(result.tools.desktopBlur.sha256, sha256File(entry('tools/desktop-blur/olume-desktop-blur.node')));
   assert.equal(result.tools.trackpad.sha256, sha256File(entry('tools/trackpad/olume-trackpad.node')));
   assert.equal(result.tools.claudeStatus.worker, 'loaded');
 });
@@ -163,9 +166,13 @@ test('同长度字节变化、缺原生库、包内文件缺失或指向包外�
   await assert.rejects(verify(), /light.json/);
 });
 
-test('登录项和触控板模块须入包且提供实际使用的原生接口', async t => {
+test('登录项、触控板和桌面模糊模块须入包且提供实际使用的原生接口', async t => {
   const { verify, entry, run, write, seal } = await fixture(t);
-  for (const addon of ['tools/login-item/olume-login-item.node', 'tools/trackpad/olume-trackpad.node']) {
+  for (const addon of [
+    'tools/login-item/olume-login-item.node',
+    'tools/trackpad/olume-trackpad.node',
+    'tools/desktop-blur/olume-desktop-blur.node',
+  ]) {
     await assert.rejects(verify({ run: (file, args) =>
       file === process.execPath && args.at(-1) === entry(addon) ? '[]' : run(file, args) }), /缺少导出/);
     fs.unlinkSync(entry(addon));

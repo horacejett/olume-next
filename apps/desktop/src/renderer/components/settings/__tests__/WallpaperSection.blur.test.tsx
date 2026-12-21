@@ -62,6 +62,43 @@ const thumb = () => screen.getByRole('slider', { name: 'settings.appearance.wall
 const track = () => thumb().closest('.cindy-slider')!;
 
 describe('wallpaper blur gesture persistence', () => {
+  it('macOS 首次开启桌面透明时保留壁纸透明度，恢复默认后撤销桌面显示', async () => {
+    vi.stubGlobal('electronAPI', { ...window.electronAPI, platform: 'darwin' });
+    saved = { ...saved, wallpaperId: 'none', wallpaperVisibility: 0.8, wallpaperBlur: 7 };
+    render(view());
+    const root = document.documentElement;
+    expect(root.dataset.desktopBackground).toBeUndefined();
+    const desktop = screen.getByRole('slider', { name: 'settings.appearance.wallpaper.desktopVisibilityLabel' });
+    fireEvent.keyDown(desktop, { key: 'ArrowRight' });
+    await waitFor(() => expect(setPatch).toHaveBeenCalledExactlyOnceWith({ desktopVisibility: 0.01 }));
+    expect(saved.wallpaperVisibility).toBe(0.8);
+    expect(root.dataset.desktopBlur).toBe('7');
+    expect(root.dataset.wallpaperActive).toBeUndefined();
+    act(() => changed({ ...saved, desktopVisibility: null }));
+    expect(root.dataset.desktopBackground).toBeUndefined();
+    expect(root.style.getPropertyValue('--desktop-background-veil')).toBe('');
+  });
+
+  it('shares the slider value between the desktop and wallpaper, saving only on release', async () => {
+    vi.stubGlobal('electronAPI', { ...window.electronAPI, platform: 'darwin' });
+    saved = { ...saved, wallpaperId: 'none', desktopVisibility: 0.4 };
+    render(view());
+    expect(document.documentElement.dataset.desktopBlur).toBe('4');
+    const desktopThumb = screen.getByRole('slider', { name: 'settings.appearance.wallpaper.desktopBlurLabel' });
+    const desktopTrack = desktopThumb.closest('.cindy-slider')!;
+    pointer(desktopTrack, 'pointerdown', 30);
+    pointer(desktopTrack, 'pointermove', 60);
+    expect(desktopThumb.getAttribute('aria-valuenow')).toBe('12');
+    expect(setPatch).not.toHaveBeenCalled();
+    pointer(desktopTrack, 'pointerup', 60);
+    await waitFor(() => expect(setPatch).toHaveBeenCalledExactlyOnceWith({ wallpaperBlur: 12 }));
+    act(() => changed({ ...saved, wallpaperId: 'cindy-window' }));
+    expect(thumb().getAttribute('aria-valuenow')).toBe('12');
+    expect(blur()).toBe('12px');
+    expect(document.documentElement.dataset.desktopBlur).toBeUndefined();
+    act(() => changed({ ...saved, wallpaperId: 'none' }));
+    expect(screen.getByRole('slider', { name: 'settings.appearance.wallpaper.desktopBlurLabel' }).getAttribute('aria-valuenow')).toBe('12');
+  });
   it('previews all intermediate values and saves only the released value', async () => {
     render(view());
     const slider = track();

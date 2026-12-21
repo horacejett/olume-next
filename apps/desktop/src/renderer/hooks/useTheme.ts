@@ -236,6 +236,9 @@ export function endLoginFirstLaunchLightGate(): void {
     resolveSessionIsDark(mode),
     mode,
     systemModeFollowsSystem(familyId),
+    document.documentElement.dataset.wallpaperActive === 'true',
+    document.documentElement.dataset.desktopBackground === 'true'
+      ? Number(document.documentElement.dataset.desktopBlur ?? 0) : null,
   );
 }
 
@@ -356,12 +359,28 @@ export function ThemeProvider({
   // setFamily/storage 跨窗口同步/mount 三个场景(任一变化都重应用)。
   useEffect(() => {
     if (!syncWindowVibrancy) return;
-    window.electronAPI?.theme?.applyVibrancy?.(
-      familyId,
-      resolveSessionIsDark(theme),
-      theme,
-      systemModeFollowsSystem(familyId),
-    );
+    const root = document.documentElement;
+    let lastState: string | undefined;
+    const sync = () => {
+      const covered = root.dataset.wallpaperActive === 'true';
+      const desktopBlur = root.dataset.desktopBackground === 'true'
+        ? Number(root.dataset.desktopBlur ?? 0) : null;
+      const state = `${covered}:${desktopBlur}`;
+      if (state === lastState) return;
+      lastState = state;
+      window.electronAPI?.theme?.applyVibrancy?.(
+        familyId,
+        resolveSessionIsDark(theme),
+        theme,
+        systemModeFollowsSystem(familyId),
+        covered,
+        desktopBlur,
+      );
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-wallpaper-active', 'data-desktop-background', 'data-desktop-blur'] });
+    return () => observer.disconnect();
   }, [familyId, localThemeRev, syncWindowVibrancy, theme, systemPrefersDark]);
 
   const fallbackFromType = useMemo<ThemeType | null>(() => {

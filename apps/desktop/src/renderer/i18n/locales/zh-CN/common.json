@@ -2206,6 +2206,10 @@
           "rose-quartz": "蔷薇晶矿",
           "custom": "自定义壁纸"
         },
+        "desktopVisibilityLabel": "桌面透明度",
+        "desktopVisibilityHint": "透出 OLUME 后面的桌面与窗口，文字和控件保持清晰。",
+        "desktopBlurLabel": "桌面模糊",
+        "desktopBlurHint": "数值越大，桌面越模糊。设为 0 可关闭。首次开启后若无法调节强度，请重启 OLUME。",
         "visibilityLabel": "壁纸可见度",
         "visibilityHint": "0% 隐藏壁纸，100% 完全显示壁纸。",
         "blurLabel": "壁纸模糊",

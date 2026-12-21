@@ -28,7 +28,15 @@ import {
   type ScreenPoint,
 } from './windowBounds.js';
 import { readWindowBehaviorSettings } from './window-behavior-settings-store.js';
-import { resolveVibrancyConfig } from './vibrancyConfig.js';
+import { applyMacWindowBackdrop, macBackdropDisabled } from './macosDesktopBlur.js';
+import {
+  fitMacBackdropToWindow,
+  isMacTransparentWindow,
+  markMacTransparentWindow,
+  resolveMacWindowTransparent,
+  resolveVibrancyConfig,
+  resolveWindowVibrancyConfig,
+} from './vibrancyConfig.js';
 import {
   createWindowBackdropMaterialArgument,
   WINDOW_BACKDROP_MATERIAL_CHANGED_CHANNEL,
@@ -107,7 +115,8 @@ export function openSessionInNewWindow(
     process.platform === 'darwin'
       ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 12, y: 16 } }
       : { frame: false };
-  const persistedTheme = process.platform === 'win32' ? readWindowThemeSnapshot() : null;
+  const persistedTheme = process.platform === 'win32' || process.platform === 'darwin'
+    ? readWindowThemeSnapshot() : null;
   const isDark = process.platform === 'win32'
     ? resolveAppThemeIsDark(
         nativeTheme.shouldUseDarkColors,
@@ -116,11 +125,15 @@ export function openSessionInNewWindow(
       )
     : nativeTheme.shouldUseDarkColors;
   const bgColor = isDark ? '#1f1f1e' : '#f8f8f6';
+  const gpuFallback = macBackdropDisabled();
   const winBackdropConfig = resolveVibrancyConfig(
     persistedTheme?.familyId ?? 'cindy',
     isDark,
     process.platform,
+    { gpuFallback },
   );
+  const macTransparent = !gpuFallback && process.platform === 'darwin' &&
+    resolveMacWindowTransparent(winBackdropConfig, persistedTheme?.needsTransparentWindow);
 
   const base = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null;
   const requestedSize = base
@@ -152,6 +165,13 @@ export function openSessionInNewWindow(
     autoHideMenuBar: true,
     show: false,
     backgroundColor: bgColor,
+    ...(process.platform === 'darwin'
+      ? {
+          transparent: macTransparent,
+          vibrancy: (winBackdropConfig.vibrancy ?? undefined) as 'hud' | undefined,
+          backgroundColor: winBackdropConfig.backgroundColor,
+        }
+      : {}),
     ...(process.platform === 'win32' && winBackdropConfig.backgroundMaterial
       ? {
           backgroundMaterial: winBackdropConfig.backgroundMaterial,
@@ -171,6 +191,7 @@ export function openSessionInNewWindow(
       navigateOnDragDrop: false,
     },
   });
+  if (macTransparent) markMacTransparentWindow(win);
   markAppContentWindow(win);
   applyAppearanceToWindow(win);
   win.webContents.on('did-finish-load', () => {
@@ -278,9 +299,11 @@ export function isSecondaryAppWindow(win: BrowserWindow | null | undefined): boo
 export function applyVibrancyToSecondaryWindows(familyId: string, isDark: boolean): void {
   for (const win of secondaryWindows) {
     if (win.isDestroyed()) continue;
-    const config = resolveVibrancyConfig(familyId, isDark, process.platform);
+    const config = resolveWindowVibrancyConfig(win, familyId, isDark, process.platform, {
+      gpuFallback: macBackdropDisabled(),
+    });
     if (process.platform === 'darwin') {
-      win.setVibrancy(config.vibrancy as 'under-window' | null);
+      applyMacWindowBackdrop(win, fitMacBackdropToWindow(config, isMacTransparentWindow(win)));
     }
     // Windows 11:副窗口与主窗口一致地应用 acrylic/mica 材质;切回非 CINDY family 时
     // config.backgroundMaterial 为 'none',显式复位,避免会话副窗口残留上一次的毛玻璃材质。
@@ -296,6 +319,6 @@ export function applyVibrancyToSecondaryWindows(familyId: string, isDark: boolea
         );
       }
     }
-    win.setBackgroundColor(config.backgroundColor);
+    if (process.platform !== 'darwin') win.setBackgroundColor(config.backgroundColor);
   }
 }

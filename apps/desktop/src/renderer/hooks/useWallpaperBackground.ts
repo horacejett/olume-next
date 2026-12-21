@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 /** One document canvas, including the fixed copies behind the composer. */
 export function useWallpaperBackground({
   background,
+  desktopBackground = false,
   pending,
   visibility,
   blur,
@@ -10,6 +11,7 @@ export function useWallpaperBackground({
   decodeUrl,
 }: {
   background: string | undefined;
+  desktopBackground?: boolean;
   pending: boolean;
   visibility: number;
   blur: number;
@@ -48,6 +50,15 @@ export function useWallpaperBackground({
       delete root.dataset.wallpaperTransition;
       root.style.removeProperty('--app-wallpaper-previous-image');
     };
+    if (desktopBackground) {
+      root.dataset.desktopBackground = 'true';
+      root.dataset.desktopBlur = String(visibility > 0 ? blur : 0);
+      root.style.setProperty('--desktop-background-veil', `${100 - visibility * 100}%`);
+    } else {
+      delete root.dataset.desktopBackground;
+      delete root.dataset.desktopBlur;
+      root.style.removeProperty('--desktop-background-veil');
+    }
     const previous = root.style.getPropertyValue('--app-wallpaper-image');
     // A download, disk-cache lookup or decode must not replace a displayed
     // original with the next thumbnail. A failed selection also retains it.
@@ -92,7 +103,7 @@ export function useWallpaperBackground({
       delete root.dataset.wallpaperBlur;
       root.style.removeProperty('--app-wallpaper-blur');
     }
-  }, [background, pending, visibility, blur, reducedMotion, imageReady]);
+  }, [background, desktopBackground, pending, visibility, blur, reducedMotion, imageReady]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -107,6 +118,9 @@ export function useWallpaperBackground({
     return () => {
       clearTimeout(transitionTimer.current);
       document.body.removeEventListener('animationend', finish);
+      delete root.dataset.desktopBackground;
+      delete root.dataset.desktopBlur;
+      root.style.removeProperty('--desktop-background-veil');
       delete root.dataset.wallpaperActive;
       delete root.dataset.wallpaperBlur;
       delete root.dataset.wallpaperTransition;

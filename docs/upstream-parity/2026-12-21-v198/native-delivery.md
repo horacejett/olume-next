@@ -2,6 +2,8 @@
 
 2026-12-22，macOS arm64。核对起点为 `65229857d7`。**本轮补齐 Windows ARM64 的 ADB 资产选择、macOS 登录项和 WebView 双指触控输入。** 旧验证包不含本轮改动。新安装包、签名、公证和真实设备仍由集成线验收。
 
+更新记录见 [macOS 桌面模糊专项](mac-blur.md)。下表中的缺失结论针对原检查包。新增源码、组件预览与原生双架构编译已有验证，尚待集成包签名后核对。
+
 ## 核验依据
 
 - [上游 v0.1.198](https://github.com/makecindy/cindy/tree/23943ceee2a77fbf81c8e54632be8f6198dde623) 对应本地 `refs/olume-audit/v0.1.198`，提交 `23943ceee2a77fbf81c8e54632be8f6198dde623`。Apache-2.0，Copyright 2026 XD Inc.。根 LICENSE、NOTICE 与上游同对象，前缀为 `d645695673`、`8a0a725caa`。新代码和相关测试从该提交复用。

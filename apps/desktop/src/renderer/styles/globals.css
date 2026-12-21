@@ -2319,7 +2319,34 @@ html[data-wallpaper-active='true'] body::before {
   background-position: center;
   background-repeat: no-repeat;
 }
-html[data-wallpaper-active='true'] :is(
+html[data-desktop-background='true'] body {
+  isolation: isolate;
+  background: transparent;
+}
+html[data-desktop-background='true'] body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -3;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--surface) var(--desktop-background-veil), transparent);
+}
+html:is([data-theme='cindy-light'], [data-theme='cindy-dark'])[data-desktop-background='true'] body::before {
+  left: var(--sidebar-visible-width, 0px);
+}
+html[data-desktop-background='true'] :is(.wallpaper-composer-zone, .wallpaper-composer-fade) {
+  background: transparent;
+}
+html:is([data-theme='cindy-light'], [data-theme='cindy-dark'])[data-desktop-background='true']
+  aside.bg-sidebar:not([data-sidebar-peek-drawer]) {
+  background: color-mix(in srgb, var(--surface) var(--desktop-background-veil), transparent);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-desktop-background='true'] body {
+    background: var(--surface);
+  }
+}
+html:is([data-wallpaper-active='true'], [data-desktop-background='true']) :is(
   .bg-content-area,
   .app-wallpaper-surface,
   main[class~='bg-[var(--surface)]'],
