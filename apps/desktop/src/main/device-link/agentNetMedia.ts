@@ -3,17 +3,19 @@ import { parseSharedTaskPeer, isScopedPeer } from '@cindy/device-link';
 import { openEncryptedMedia, uploadEncryptedMedia } from '@cindy/agent-net-relay/client';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { getDeviceLinkInvokeContext } from './invoke-context.js';
-import { agentNetClientForMediaSlot, agentNetMediaTarget, agentNetRequiresEncryption, agentNetSelectionKey, agentNetAllowsLegacy } from './agentNetRuntime.js';
+import { agentNetClientForMediaSlot, agentNetMediaTarget, agentNetRequiresEncryption, agentNetSelectionKey, agentNetAllowsLegacy, isAgentNetActive } from './agentNetRuntime.js';
 import { agentNetMediaDestination, installAgentNetMediaBackend } from './agentNetMediaRouting.js';
 import { agentNetSharingMediaTarget, agentNetSharingMediaClient } from './agentNetSharing.js';
 import { linkedProviderShareMediaClient, linkedProviderShareMediaTarget } from './agentNetLinkedShares.js';
 
 export function agentNetMediaScope(): string {
+  if (!isAgentNetActive() && !agentNetRequiresEncryption()) return '';
   const target = agentNetMediaDestination() ?? getDeviceLinkInvokeContext()?.controllerDeviceId;
   const route = target ? agentNetSharingMediaTarget(target) ?? linkedProviderShareMediaTarget(target) ?? agentNetMediaTarget(target) : null;
   return route ? JSON.stringify([route.slot, route.api.certificate.networkId, route.recipient]) : '';
 }
 export function encryptedMediaUploadTarget() {
+  if (!isAgentNetActive() && !agentNetRequiresEncryption()) return null;
   const peer = agentNetMediaDestination() ?? getDeviceLinkInvokeContext()?.controllerDeviceId;
   const target = peer ? agentNetSharingMediaTarget(peer) ?? linkedProviderShareMediaTarget(peer) ?? agentNetMediaTarget(peer) : null;
   if (!target && agentNetRequiresEncryption()) throw new Error('AGENT_NET_ENCRYPTED_MEDIA_TARGET_REQUIRED');

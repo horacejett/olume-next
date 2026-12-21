@@ -26,7 +26,7 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { readFile, rename, rm, stat } from 'node:fs/promises';
+import { open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
@@ -38,6 +38,10 @@ import { deviceLinkApiFetch } from './deviceLinkApi.js';
 import { sharedTaskMediaId } from './sharedTaskMediaContext.js';
 import { describeErrorChain } from '../utils/errorChain.js';
 import { createLogger } from '../logger.js';
+import {
+  assertLegacyMediaAllowed, captureAgentNetMediaGuard, hasAgentNetMediaTarget, isAgentNetMediaReference,
+  openThroughAgentNet, removeThroughAgentNet, uploadThroughAgentNet,
+} from './agentNetMediaRouting.js';
 
 const log = createLogger('device-link:mediaTransfer');
 
@@ -118,6 +122,7 @@ async function presignPut(
   ext: string,
   contentType: string,
 ): Promise<PresignPutResponse> {
+  assertLegacyMediaAllowed();
   requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
   return deviceLinkApiFetch<PresignPutResponse>(PRESIGN_PUT_PATH, {
     method: 'POST',
@@ -139,6 +144,7 @@ const REMOVE_REMOTE_TIMEOUT_MS = 15_000;
 
 /** 向 relay server 申请下载预签名(server 校验请求方 == key 内嵌 userId)。 */
 async function presignGet(key: string): Promise<PresignGetResponse> {
+  assertLegacyMediaAllowed();
   requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
   return deviceLinkApiFetch<PresignGetResponse>(PRESIGN_GET_PATH, {
     method: 'POST',
@@ -415,12 +421,15 @@ export async function uploadLocalFile(
     extHint?: string;
     /** Caller budget, rechecked immediately before preparing the OSS upload. */
     maxBytes?: number;
+    assertCurrent?: () => void;
     /** 可选上传进度(已送入 HTTP 栈的字节数,略超前于真实网络进度)。 */
     onProgress?: (uploadedBytes: number) => void;
     /** Aborting stops the PUT at once (no transport retry) and deletes the staged object. */
     signal?: AbortSignal;
   } = {},
 ): Promise<UploadResult> {
+  opts = { ...opts, assertCurrent: captureAgentNetMediaGuard(opts.assertCurrent) };
+  opts.assertCurrent?.();
   const st = await stat(localPath);
   if (!st.isFile()) throw new Error(`不是文件: ${localPath}`);
   const size = st.size;
@@ -437,6 +446,34 @@ export async function uploadLocalFile(
     opts.extHint !== undefined ? opts.extHint.replace(/^\.+/, '').toLowerCase() : extOf(localPath);
   const contentType = opts.contentType ?? mimeOf(ext);
   opts.signal?.throwIfAborted();
+  opts.assertCurrent?.();
+  if (hasAgentNetMediaTarget()) {
+    requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
+    const handle = await open(localPath, 'r');
+    try {
+      const initial = await handle.stat();
+      if (!initial.isFile() || initial.size !== size || initial.mtimeMs !== st.mtimeMs
+          || initial.dev !== st.dev || initial.ino !== st.ino) throw new Error('MEDIA_SOURCE_CHANGED');
+      const uploaded = await uploadThroughAgentNet(size, contentType, async (offset, length) => {
+        opts.assertCurrent?.();
+        opts.signal?.throwIfAborted();
+        const bytes = Buffer.alloc(length);
+        let readBytes = 0;
+        while (readBytes < length) {
+          const result = await handle.read(bytes, readBytes, length - readBytes, offset + readBytes);
+          if (!result.bytesRead) throw new Error('MEDIA_SOURCE_CHANGED');
+          readBytes += result.bytesRead;
+        }
+        if (offset + length === size) {
+          const final = await handle.stat();
+          if (final.size !== size || final.mtimeMs !== initial.mtimeMs) throw new Error('MEDIA_SOURCE_CHANGED');
+        }
+        return bytes;
+      }, opts);
+      if (!uploaded) throw new Error('AGENT_NET_MEDIA_TARGET_CHANGED');
+      return uploaded;
+    } finally { await handle.close(); }
+  }
   // A presign creates no object, so a result that arrives after cancellation needs no cleanup.
   const { putUrl, key } = await abortable(presignPut(size, ext, contentType), opts.signal);
   let sha256: string;
@@ -581,6 +618,7 @@ export async function uploadBuffer(
     privateImage?: { verify: () => Promise<void>; ownerCurrent: () => boolean };
   },
 ): Promise<UploadResult> {
+  opts = { ...opts, assertCurrent: captureAgentNetMediaGuard(opts.assertCurrent) };
   const size = bytes.byteLength;
   if (size <= 0) throw new Error('uploadBuffer: 空字节');
   if (size > MAX_MEDIA_BYTES) {
@@ -589,6 +627,22 @@ export async function uploadBuffer(
   const ext = extOf(`x.${opts.ext}`);
   const contentType = opts.contentType ?? mimeOf(ext);
   opts.assertCurrent?.();
+  if (hasAgentNetMediaTarget()) {
+    requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
+    await opts.privateImage?.verify();
+    opts.assertCurrent?.();
+    const uploaded = await uploadThroughAgentNet(size, contentType,
+      async (offset, length) => bytes.subarray(offset, offset + length), opts);
+    if (!uploaded) throw new Error('AGENT_NET_MEDIA_TARGET_CHANGED');
+    try {
+      await opts.privateImage?.verify();
+      opts.assertCurrent?.();
+      return uploaded;
+    } catch (error) {
+      if (opts.privateImage?.ownerCurrent()) await removeRemote(uploaded.key);
+      throw error;
+    }
+  }
   const { putUrl, key } = await presignPut(size, ext, contentType);
   const ab = exactArrayBuffer(bytes);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -622,6 +676,10 @@ export interface DownloadResult {
 
 /** 整文件下载到内存(用于小媒体物化;大视频走 openMediaStream 流式,勿用本函数)。 */
 export async function downloadToBuffer(key: string): Promise<DownloadResult> {
+  if (isAgentNetMediaReference(key)) {
+    const response = await openMediaStream(key);
+    return { bytes: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get('content-type') };
+  }
   const { getUrl } = await presignGet(key);
   const resp = await net.fetch(getUrl, { method: 'GET' });
   if (!resp.ok) {
@@ -643,6 +701,10 @@ export async function openMediaStream(
   rangeHeader?: string,
   signal?: AbortSignal,
 ): Promise<Response> {
+  if (isAgentNetMediaReference(key)) {
+    requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
+    return openThroughAgentNet(key, rangeHeader, signal);
+  }
   const { getUrl } = await presignGet(key);
   const headers: Record<string, string> = {};
   if (rangeHeader) headers['Range'] = rangeHeader;
@@ -677,8 +739,9 @@ export async function downloadToFile(
   onProgress?: (downloadedBytes: number) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const { getUrl } = await presignGet(key);
-  const resp = await net.fetch(getUrl, { method: 'GET', signal });
+  const resp = isAgentNetMediaReference(key)
+    ? await openMediaStream(key, undefined, signal)
+    : await net.fetch((await presignGet(key)).getUrl, { method: 'GET', signal });
   if (!resp.ok) throw Object.assign(new Error(`OSS GET 失败 (${resp.status})`), { code: 'OSS_DOWNLOAD_FAILED', status: resp.status });
   if (!resp.body) throw Object.assign(new Error('OSS GET 响应无 body'), { code: 'OSS_DOWNLOAD_EMPTY', status: resp.status });
   const partPath = `${destPath}.${randomUUID()}.part`;
@@ -727,6 +790,10 @@ export async function downloadToFile(
 export async function removeRemote(key: string): Promise<void> {
   try {
     requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
+    if (isAgentNetMediaReference(key)) {
+      await removeThroughAgentNet(key);
+      return;
+    }
     await deviceLinkApiFetch<{ deleted: boolean }>(DELETE_PATH, {
       method: 'DELETE',
       body: { key },

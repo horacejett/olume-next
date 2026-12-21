@@ -12,7 +12,8 @@
  * 两个 fetch 分开 mock:PUT 与 GET 走的是不同网络栈(undici 不吃系统代理,
  * Electron net 吃),把它们混成一个 mock 就测不出回退是否真的换了栈。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { installAgentNetMediaBackend, type AgentNetMediaBackend } from '../agentNetMediaRouting.js';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
 import { PassThrough, Readable, addAbortSignal } from 'node:stream';
 
@@ -42,6 +43,7 @@ vi.mock('../../logger.js', () => ({
   createLogger: () => ({ info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
+const openMock = vi.hoisted(() => vi.fn());
 const statMock = vi.hoisted(() => vi.fn());
 const readFileMock = vi.hoisted(() => vi.fn());
 const createReadStreamMock = vi.hoisted(() => vi.fn());
@@ -49,6 +51,7 @@ const createWriteStreamMock = vi.hoisted(() => vi.fn());
 const renameMock = vi.hoisted(() => vi.fn());
 const rmMock = vi.hoisted(() => vi.fn());
 vi.mock('node:fs/promises', () => ({
+  open: openMock,
   stat: statMock,
   readFile: readFileMock,
   rename: renameMock,
@@ -953,3 +956,85 @@ function webBody(bytes: Uint8Array): ReadableStream<Uint8Array> {
     },
   });
 }
+
+afterEach(() => installAgentNetMediaBackend(null));
+
+it('uploads through the encrypted backend and never requests a legacy object URL', async () => {
+  const backend: AgentNetMediaBackend = { guard: () => () => {}, available: () => true, cacheScope: () => 'test',
+    async upload(size, contentType, read) {
+      expect(Buffer.from(await read(0, size))).toEqual(Buffer.from('private-attachment'));
+      return { key: 'agent-net-v3/encrypted-reference', size, contentType, sha256: 'verified-hash' };
+    }, open: async () => new Response('private-attachment', { headers: { 'content-type': 'image/png' } }), remove: async () => {} };
+  installAgentNetMediaBackend(backend);
+  const uploaded = await uploadBuffer(Buffer.from('private-attachment'), { ext: 'png' });
+  expect(uploaded.key).toBe('agent-net-v3/encrypted-reference');
+  expect((await downloadToBuffer(uploaded.key)).bytes.toString()).toBe('private-attachment');
+  expect(apiFetch).not.toHaveBeenCalled(); expect(netFetchMock).not.toHaveBeenCalled(); expect(undiciFetchMock).not.toHaveBeenCalled();
+});
+it('rejects legacy media before fetching a presign when encrypted-only is required', async () => {
+  installAgentNetMediaBackend({ guard: () => () => {}, available: () => false, cacheScope: () => '',
+    assertLegacyAllowed() { throw new Error('AGENT_NET_ENCRYPTED_MEDIA_REQUIRED'); },
+    upload: async () => null, open: async () => new Response(), remove: async () => {} });
+  await expect(uploadBuffer(Buffer.from('private-attachment'), { ext: 'png' })).rejects.toThrow('AGENT_NET_ENCRYPTED_MEDIA_REQUIRED');
+  await expect(downloadToBuffer(KEY)).rejects.toThrow('AGENT_NET_ENCRYPTED_MEDIA_REQUIRED');
+  expect(apiFetch).not.toHaveBeenCalled(); expect(netFetchMock).not.toHaveBeenCalled(); expect(undiciFetchMock).not.toHaveBeenCalled();
+});
+
+it('加密文件逐段读取，文件在中途变化则拒绝并关闭句柄', async () => {
+  const stat = { size: 4, isFile: () => true, mtimeMs: 1, dev: 1, ino: 123 };
+  const close = vi.fn();
+  statMock.mockResolvedValue(stat);
+  openMock.mockResolvedValue({
+    stat: vi.fn().mockResolvedValueOnce(stat).mockResolvedValueOnce({ ...stat, mtimeMs: 2 }),
+    read: vi.fn(async (buf: Buffer, offset: number) => {
+      buf[offset] = 9;
+      return { bytesRead: 1 };
+    }),
+    close,
+  });
+  installAgentNetMediaBackend({
+    guard: () => () => {}, available: () => true, cacheScope: () => 'session',
+    async upload(_size, _type, read) {
+      expect(await read(0, 2)).toEqual(Buffer.from([9, 9]));
+      await read(2, 2);
+      return null;
+    },
+    open: vi.fn(), remove: vi.fn(),
+  });
+  await expect(uploadLocalFile('/fixture/data.mp3')).rejects.toThrow('MEDIA_SOURCE_CHANGED');
+  expect(close).toHaveBeenCalledOnce();
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('私有图片上传过程中授权失效时删除加密对象，不泄漏引用', async () => {
+  const remove = vi.fn();
+  const key = 'agent-net-v3/temporary-image';
+  installAgentNetMediaBackend({
+    guard: () => () => {}, available: () => true, cacheScope: () => 'session',
+    upload: async (size, contentType) => ({ key, size, contentType, sha256: 'digest' }),
+    open: vi.fn(), remove,
+  });
+  const verify = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('REVOKED'));
+  await expect(uploadBuffer(Buffer.from('image'), { ext: 'png', privateImage: { verify, ownerCurrent: () => true } }))
+    .rejects.toThrow('REVOKED');
+  expect(verify).toHaveBeenCalledTimes(2);
+  expect(remove).toHaveBeenCalledWith(key);
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('加密音频读取保留 Range 与取消信号，删除也使用相同通道', async () => {
+  const key = 'agent-net-v3/audio';
+  const open = vi.fn(async () => new Response('audio', { status: 206 }));
+  const remove = vi.fn();
+  installAgentNetMediaBackend({
+    guard: () => () => {}, available: () => false, cacheScope: () => '',
+    upload: vi.fn(), open, remove,
+  });
+  const signal = new AbortController().signal;
+  const response = await openMediaStream(key, 'bytes=0-4', signal);
+  expect(response.status).toBe(206);
+  expect(open).toHaveBeenCalledWith(key, 'bytes=0-4', signal, undefined);
+  await removeRemote(key);
+  expect(remove).toHaveBeenCalledWith(key);
+  expect(apiFetch).not.toHaveBeenCalled();
+});

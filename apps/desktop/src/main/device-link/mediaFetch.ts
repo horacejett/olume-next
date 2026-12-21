@@ -37,6 +37,7 @@ import { getSessionFsSnapshot } from '../localDb/ipc/sessions.js';
 import { mimeOf, uploadLocalFile } from './mediaTransfer.js';
 import { createLogger } from '../logger.js';
 import { getDeviceLinkInvokeContext } from './invoke-context.js';
+import { agentNetMediaCacheScope, assertLegacyMediaAllowed, captureAgentNetMediaGuard, isAgentNetMediaReference } from './agentNetMediaRouting.js';
 import { sharedTaskMediaId, withSharedTaskMedia } from './sharedTaskMediaContext.js';
 import { assertSharedTaskMedia } from './sharedTaskMediaAccess.js';
 import { fileVersion } from './fileVersion.js';
@@ -443,11 +444,20 @@ export async function fetchLocalMediaToOss(arg: unknown): Promise<MediaFetchResu
     arg && typeof arg === 'object'
       ? (arg as { url?: unknown; skipCache?: unknown; thumbnail?: unknown; prepareOnly?: unknown; metadataOnly?: unknown })
       : {};
+  const assertCurrent = captureAgentNetMediaGuard();
   const { absPath, mimeType, uploadExtHint, maxBytes, sourceVersion } = await resolveAuthorizedMedia(arg);
+  assertCurrent();
   const url = record.url as string;
   const sharedTask = getDeviceLinkInvokeContext()?.sharedTask;
   const mediaScope = sharedTask?.author.sharedTaskId ?? sharedTaskMediaId();
-  const cacheKey = mediaScope ? `${mediaScope}:${url}` : url;
+  const transportScope = agentNetMediaCacheScope();
+  const checkTransfer = () => {
+    assertCurrent();
+    if (transportScope !== agentNetMediaCacheScope() || (sharedTask && !sharedTask.isCurrent())) {
+      throw new Error('[PERMISSION_DENIED] Media access revoked');
+    }
+  };
+  const cacheKey = (transportScope ? transportScope + '\0' : '') + (mediaScope ? `${mediaScope}:${url}` : url);
   const skipCache = record.skipCache === true;
   if (record.prepareOnly === true && record.thumbnail !== true) {
     const file = await open(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -522,6 +532,8 @@ export async function fetchLocalMediaToOss(arg: unknown): Promise<MediaFetchResu
     if (!skipCache) {
       const hit = lookupUploadCache(cacheKey, st.size, st.mtimeMs, Date.now());
       if (hit) {
+        checkTransfer();
+        if (!isAgentNetMediaReference(hit.ossKey)) assertLegacyMediaAllowed();
         log.debug(`media:fetch cache hit ${url.slice(0, 40)} → ossKey=${hit.ossKey}`);
         return { ossKey: hit.ossKey, mimeType: hit.mimeType, size: hit.size };
       }
@@ -529,11 +541,14 @@ export async function fetchLocalMediaToOss(arg: unknown): Promise<MediaFetchResu
   }
 
   if (sharedTask && !sharedTask.isCurrent()) throw new Error('[PERMISSION_DENIED] Shared task access revoked');
+  checkTransfer();
   const uploaded = await withSharedTaskMedia(sharedTask?.author.sharedTaskId, () => uploadLocalFile(absPath, {
+    ...((transportScope || sharedTask) ? { assertCurrent: checkTransfer } : {}),
     ...(maxBytes !== null ? { maxBytes } : {}),
     ...(mimeType ? { contentType: mimeType } : {}),
     ...(uploadExtHint ? { extHint: uploadExtHint } : {}),
   }));
+  checkTransfer();
   if (cacheable && st) {
     rememberUpload(cacheKey, {
       ossKey: uploaded.key,
