@@ -5,6 +5,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClaudeSubscriptionUsageReader } from '../usage/claudeSubscriptionUsageRefresh.js';
+import type { ClaudeSubscriptionUsageSnapshot } from '../../shared/claudeSubscriptionUsage.js';
 
 const mocks = vi.hoisted(() => ({
   queryOne: vi.fn(),
@@ -48,6 +50,97 @@ describe('claude subscription snapshot hydration race', () => {
     mocks.exec.mockReset().mockResolvedValue(undefined);
     mocks.getCurrentDbClientUserId.mockReturnValue('user-1');
     mocks.tapWindowBroadcast.mockReset();
+  });
+
+  async function startRead() {
+    const broadcaster = await import('../usageBroadcaster');
+    const response = deferred<ClaudeSubscriptionUsageSnapshot | 'empty'>();
+    const fetchSnapshot = vi.fn(() => response.promise);
+    const reader = createClaudeSubscriptionUsageReader({
+      readAccount: () => 'acct-a',
+      beginRead: broadcaster.beginClaudeSubscriptionUsageRead,
+      fetchSnapshot,
+      readCachedSnapshot: broadcaster.readClaudeSubscriptionUsageSnapshot,
+      recordSnapshot: broadcaster.recordClaudeSubscriptionUsageSnapshot,
+      clearSnapshot: broadcaster.clearClaudeSubscriptionUsageSnapshot,
+      now: Date.now,
+      onRefreshError: vi.fn(),
+    });
+    const fresh = reader.read({ fresh: true });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(fetchSnapshot).toHaveBeenCalledOnce();
+    return { broadcaster, response, fresh };
+  }
+
+  const rejected = {
+    source: 'unified-headers', accountFingerprint: 'acct-a',
+    fiveHour: { utilization: 92, resetsAt: 2000 },
+    representativeClaim: 'five_hour', rateLimitStatus: 'rejected', updatedAt: 1000,
+  } as const;
+  const endpoint = {
+    source: 'oauth-endpoint', fiveHour: { utilization: 82, resetsAt: 2000 },
+    sevenDay: { utilization: 40, resetsAt: 4000 }, updatedAt: 1001,
+  } as const;
+
+  it('keeps the rejection received during a slow plan read along with fresh weekly data', async () => {
+    const { broadcaster, response, fresh } = await startRead();
+    await broadcaster.recordClaudeSubscriptionUsageSnapshot(rejected);
+    response.resolve(endpoint);
+    expect(await fresh).toMatchObject({
+      accountFingerprint: 'acct-a', rateLimitStatus: 'rejected', representativeClaim: 'five_hour',
+      sevenDay: endpoint.sevenDay,
+    });
+  });
+
+  it('does not clear a newer SDK event when a slow plan read returns empty', async () => {
+    const { broadcaster, response, fresh } = await startRead();
+    await broadcaster.recordClaudeSubscriptionUsageSnapshot(rejected);
+    response.resolve('empty');
+    expect(await fresh).toMatchObject(rejected);
+  });
+
+  it('does not carry a rejection into a later plan window', async () => {
+    const { broadcaster, response, fresh } = await startRead();
+    await broadcaster.recordClaudeSubscriptionUsageSnapshot(rejected);
+    response.resolve({ ...endpoint, fiveHour: { utilization: 2, resetsAt: 9000 } });
+    const result = await fresh;
+    expect(result?.rateLimitStatus).not.toBe('rejected');
+    expect(result?.fiveHour?.resetsAt).toBe(9000);
+  });
+
+  it.each(['clear', 'owner'])('drops a late plan when %s invalidates the originating read', async reason => {
+    const { broadcaster, response, fresh } = await startRead();
+    if (reason === 'clear') await broadcaster.clearClaudeSubscriptionUsageSnapshot();
+    else mocks.getCurrentDbClientUserId.mockReturnValue('user-2');
+    response.resolve(endpoint);
+    expect(await fresh).toBeNull();
+    expect(mocks.exec).not.toHaveBeenCalledWith(expect.stringContaining('INSERT'), expect.anything());
+  });
+
+  it.each(['subscription', 'owner'])('rechecks %s at receipt when cold loading races a refresh', async change => {
+    const broadcaster = await import('../usageBroadcaster');
+    const hydration = deferred<null>();
+    mocks.queryOne.mockReturnValueOnce(hydration.promise);
+    let current = true;
+    const read = broadcaster.beginClaudeSubscriptionUsageRead(() => current);
+    const write = broadcaster.recordClaudeSubscriptionUsageSnapshot({ ...endpoint, accountFingerprint: 'acct-a' }, read);
+    if (change === 'subscription') current = false;
+    else mocks.getCurrentDbClientUserId.mockReturnValue('user-2');
+    hydration.resolve(null);
+    await write;
+    expect(await broadcaster.readClaudeSubscriptionUsageSnapshot()).toBeNull();
+    expect(mocks.exec).not.toHaveBeenCalled();
+    expect(mocks.tapWindowBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('does not treat hydration of a persisted rejection as a new SDK event', async () => {
+    const broadcaster = await import('../usageBroadcaster');
+    mocks.queryOne.mockResolvedValueOnce({ snapshot: JSON.stringify(rejected) });
+    const read = broadcaster.beginClaudeSubscriptionUsageRead(() => true);
+    await broadcaster.recordClaudeSubscriptionUsageSnapshot({ ...endpoint, accountFingerprint: 'acct-a' }, read);
+    const result = await broadcaster.readClaudeSubscriptionUsageSnapshot();
+    expect(result?.rateLimitStatus).not.toBe('rejected');
+    expect(result?.fiveHour?.utilization).toBe(82);
   });
 
   it('does not drop the very first snapshot after main start (owner init is not invalidation)', async () => {

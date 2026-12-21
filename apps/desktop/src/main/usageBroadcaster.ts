@@ -31,6 +31,7 @@ import { incrementDailyModelUsage, type DailyModelUsageDelta } from './localDb/d
 import { incrementDailySessionUsage } from './localDb/dailySessionUsage';
 import { getCurrentDbClientUserId, getDbClient } from './localDb/client/current';
 import {
+  mergeClaudeSubscriptionUsageDuringRead,
   mergeClaudeSubscriptionUsageSnapshot,
   type ClaudeSubscriptionUsageSnapshot,
 } from '../shared/claudeSubscriptionUsage';
@@ -951,7 +952,29 @@ async function ensureClaudeSubscriptionUsageLoaded(): Promise<void> {
   }
 }
 
-export async function recordClaudeSubscriptionUsageSnapshot(snapshot: unknown): Promise<void> {
+// 只记录 SDK 事件，避免把刷新期间从数据库加载的旧快照当成新事件。
+let claudeUsageEventSequence = 0;
+
+export interface ClaudeSubscriptionUsageRead {
+  before: ClaudeSubscriptionUsageSnapshot | null;
+  eventSequence: number;
+  isCurrent: () => boolean;
+}
+
+export function beginClaudeSubscriptionUsageRead(isCurrent: () => boolean): ClaudeSubscriptionUsageRead {
+  resetClaudeSubscriptionUsageCacheIfOwnerChanged();
+  const generation = claudeSubscriptionUsageGeneration;
+  return {
+    before: claudeSubscriptionUsageSnapshot,
+    eventSequence: claudeUsageEventSequence,
+    isCurrent: () => {
+      resetClaudeSubscriptionUsageCacheIfOwnerChanged();
+      return generation === claudeSubscriptionUsageGeneration && isCurrent();
+    },
+  };
+}
+
+export async function recordClaudeSubscriptionUsageSnapshot(snapshot: unknown, read?: ClaudeSubscriptionUsageRead): Promise<void> {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
 
   // 世代守卫与 hydration 内部一致: record 是 fire-and-forget, await 期间 clear
@@ -961,10 +984,15 @@ export async function recordClaudeSubscriptionUsageSnapshot(snapshot: unknown): 
   await ensureClaudeSubscriptionUsageLoaded();
   if (generation !== claudeSubscriptionUsageGeneration) return;
 
-  const next = mergeClaudeSubscriptionUsageSnapshot(
-    claudeSubscriptionUsageSnapshot,
-    snapshot as ClaudeSubscriptionUsageSnapshot,
-  );
+  // 端点请求可能晚于 SDK 的限额事件结束。仅合并同一账号、同一重置窗口的新事件。
+  if (read && !read.isCurrent()) return;
+  const latest = claudeSubscriptionUsageSnapshot;
+  const incoming = snapshot as ClaudeSubscriptionUsageSnapshot;
+  const next = read && latest && read.eventSequence !== claudeUsageEventSequence
+    && incoming.accountFingerprint && incoming.accountFingerprint === latest.accountFingerprint
+    ? mergeClaudeSubscriptionUsageDuringRead(read.before, incoming, latest)
+    : mergeClaudeSubscriptionUsageSnapshot(latest, incoming);
+  if (!read && incoming.source === 'unified-headers' && next !== latest) claudeUsageEventSequence += 1;
   claudeSubscriptionUsageSnapshot = next;
   broadcastClaudeSubscriptionUsage(next);
 
@@ -999,8 +1027,9 @@ export async function recordClaudeSubscriptionUsageSnapshot(snapshot: unknown): 
   }
 }
 
-export async function clearClaudeSubscriptionUsageSnapshot(): Promise<void> {
+export async function clearClaudeSubscriptionUsageSnapshot(read?: ClaudeSubscriptionUsageRead): Promise<void> {
   resetClaudeSubscriptionUsageCacheIfOwnerChanged();
+  if (read && (read.eventSequence !== claudeUsageEventSequence || !read.isCurrent())) return;
   // clear 后库里的状态是已知的(行被删掉): 既不必再读库, 之后到达的快照也可正常落库。
   claudeSubscriptionUsageHydrated = true;
   claudeSubscriptionUsageSnapshot = null;
