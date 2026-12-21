@@ -293,18 +293,9 @@ if (!process.versions.electron) {
         webPreferences: { sandbox: true, contextIsolation: true },
       });
       const wc = win.webContents;
-      const fixtureProxy = (target, overrides) =>
-        new Proxy(target, {
-          get(object, key) {
-            if (key in overrides) return overrides[key];
-            const value = Reflect.get(object, key);
-            return typeof value === 'function' ? value.bind(object) : value;
-          },
-        });
-      const inputContents = headless ? fixtureProxy(wc, { isFocused: () => true }) : wc;
-      const inputWindow = headless
-        ? fixtureProxy(win, { isFocused: () => true, isVisible: () => true })
-        : win;
+      const { inputContents, inputWindow } = headless
+        ? require('./native-trackpad-teardown/fixture-focus.cjs')(wc, win)
+        : { inputContents: wc, inputWindow: win };
       const commands = [];
       let pointerEvents = 0;
       wc.on('before-mouse-event', () => pointerEvents++);

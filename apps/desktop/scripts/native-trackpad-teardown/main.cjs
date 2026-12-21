@@ -3,6 +3,7 @@ const http = require('http');
 const { installNativeTrackpad } = require(process.argv.at(-1));
 app.commandLine.appendSwitch('site-per-process');
 app.on('window-all-closed', () => {});
+const headless = process.env.OLUME_TRACKPAD_HEADLESS === '1';
 let arms = 0,
   detaches = 0,
   completed = 0;
@@ -25,6 +26,7 @@ const server = http.createServer((req, res) => {
   await app.whenReady();
   for (let cycle = 0; cycle < 30; cycle++) {
     const win = new BrowserWindow({
+      show: !headless,
       width: 400,
       height: 400,
       webPreferences: {
@@ -57,29 +59,38 @@ const server = http.createServer((req, res) => {
     guest.debugger.on('message', (_e, m) => {
       if (m === 'Target.detachedFromTarget') detaches++;
     });
-    installNativeTrackpad(host, guest, () => true, {
+    const { inputContents, inputWindow } = headless
+      ? require('./fixture-focus.cjs')(guest, win)
+      : { inputContents: guest, inputWindow: win };
+    installNativeTrackpad(host, inputContents, () => true, {
       platform: 'darwin',
       load: () => native,
-      window: () => win,
+      window: () => inputWindow,
     });
     await loading;
     await new Promise((r) => (guest.isLoading() ? guest.once('did-stop-loading', r) : r()));
-    win.focus();
-    guest.focus();
+    if (!headless) {
+      win.focus();
+      guest.focus();
+    }
     const start = Date.now();
     while (!armed && Date.now() - start < 10000) {
       guest.emit('before-mouse-event', {}, { type: 'mouseMove', x: 100, y: 100 });
       await new Promise((r) => setTimeout(r, 20));
     }
-    if (!armed) throw new Error('capture never armed');
+    if (!armed) {
+      const detail = { cycle, focused: win.isFocused(), visible: win.isVisible(),
+        guestFocused: guest.isFocused(), attached: guest.debugger.isAttached() };
+      throw new Error('capture never armed ' + JSON.stringify(detail));
+    }
     await host.executeJavaScript('document.querySelector("webview").remove()');
     await new Promise((r) => setTimeout(r, 30));
     win.destroy();
     completed++;
   }
-  console.log(JSON.stringify({ arms, detaches, completed }));
+  console.log(JSON.stringify({ arms, detaches, completed, headless }));
   server.close();
-  app.exit(detaches === 30 ? 0 : 2);
+  app.exit(arms === 30 && detaches === 30 && completed === 30 ? 0 : 2);
 })().catch((e) => {
   console.error(e);
   app.exit(2);

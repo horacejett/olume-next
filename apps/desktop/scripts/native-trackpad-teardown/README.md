@@ -7,6 +7,8 @@ profile，不连接账号；只监听随机 loopback 端口，结束后清理 pr
 node apps/desktop/scripts/native-trackpad-teardown/run.mjs
 ```
 
+在无法取得前台焦点的构建机上，可为上述命令加 `--headless`。它复用触控回归的焦点和可见性模拟，保留真实的 WebView、跨站 iframe、调试器和清理流程。该结果只验证销毁时序。真实前台焦点和物理手势另验。
+
 测试加载生产 `installNativeTrackpad`，在真实 webview 中创建跨站 iframe（OOPIF），
 以悬停启用触控后移除 webview，循环 30 次。只替代原生触控采样和业务日志，
 Electron debugger、子页面生命周期、宿主清理代码均是真实实现。

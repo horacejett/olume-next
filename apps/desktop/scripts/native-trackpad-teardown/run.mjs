@@ -13,7 +13,7 @@ const desktop = path.resolve(here, '../..');
 const require = createRequire(path.join(desktop, 'package.json'));
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-trackpad-teardown-'));
 try {
-  const source = process.argv[2] || path.join(desktop, 'src/main/nativeTrackpad.ts');
+  const source = process.argv.slice(2).find((arg) => arg !== '--headless') || path.join(desktop, 'src/main/nativeTrackpad.ts');
   const bundle = path.join(temporary, 'trackpad.cjs');
   await build({
     stdin: {
@@ -43,6 +43,7 @@ try {
   });
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+  env.OLUME_TRACKPAD_HEADLESS = process.argv.includes('--headless') ? '1' : '0';
   const result = await new Promise((resolve, reject) => {
     const child = spawn(
       require('electron'),
