@@ -1,5 +1,9 @@
 {
   "subscriptionAccounts": {
+    "rename": "{{name}} 이름 변경",
+    "empty": "{{name}} (빈 그룹)",
+    "deleteEmpty": "빈 그룹 ‘{{name}}’을 삭제하시겠습니까?",
+    "saveFailed": "구독 설정을 저장하지 못했습니다. 다시 시도하세요.",
     "title": "구독 계정",
     "defaultTag": "기본",
     "ready": "연결됨",

@@ -156,6 +156,10 @@ export interface SubscriptionPoolView {
   strategy: RouteStrategy;
   boundAccountId?: string | null;
   accounts: SubscriptionAccountView[];
+  /** 仅本机设置返回，已无成员的订阅分组。 */
+  emptyProviders?: { id: string; name: string }[];
+  localLegacy?: true;
+  orderReadOnly?: true;
   defaultAdded?: boolean;
   pluginEngine?: PluginEnginePoolInfo;
 }
@@ -198,6 +202,14 @@ export type SubscriptionAccountCommand =
       weight?: number;
       label?: string | null;
     };
+
+export type SubscriptionSettingsWrite =
+  | Extract<SubscriptionAccountCommand, { action: 'reorder' | 'remove-provider' }>
+  | { action: 'configure'; providerId: string; accountId: string; label: string | null };
+
+export type SubscriptionSettingsCommand =
+  | SubscriptionPoolReadCommand
+  | (SubscriptionSettingsWrite & { dataOwnerId: string; ownerGeneration: number });
 
 export interface SubscriptionSessionAccountQuery {
   action: 'session';

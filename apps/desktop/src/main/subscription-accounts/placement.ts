@@ -7,9 +7,10 @@ import { desktopMakerLogger } from '../maker-host/logger-adapter.js';
 import type { SubscriptionProvider } from '../../shared/subscriptionAccounts.js';
 import { isGeneratedSubscriptionProviderName } from '../../shared/subscriptionProviderName.js';
 import { knownRouteStrategy, type RouteStrategy } from '../../shared/routeStrategy.js';
-import { apiKeyMemberForConnection, apiKeyPoolMember, apiKeyPoolMembers } from './apiKeyMembers.js';
+import { apiKeyMemberForConnection, apiKeyPoolMember, apiKeyPoolMembers, apiKeyPoolsReadable } from './apiKeyMembers.js';
 import {
   accountIdValid,
+  isOwnedSubscriptionAccountId,
   readLegacyCodexAccountId,
   readOpenAiLegacyAccountsIfReadable,
   readPool,
@@ -20,6 +21,15 @@ const PROVIDER_ID = /^[a-z0-9_-]{1,40}$/;
 const CREATED_PROVIDER_ID = /^(openai|anthropic)-sub-[a-f0-9]{8}$/;
 const MAX_PLACEMENTS = 1024;
 const MAX_PROVIDER_NAME = 64;
+
+function validAccountName(name: string): boolean {
+  if (!name || name.length > MAX_PROVIDER_NAME) return false;
+  for (let index = 0; index < name.length; index++) {
+    const code = name.charCodeAt(index);
+    if (code < 32 || code === 127) return false;
+  }
+  return true;
+}
 const PLACEMENT_CACHE_MS = 60_000;
 const UPGRADE_SPLIT_ID_ATTEMPTS = 16;
 
@@ -80,8 +90,7 @@ export function normalizePlacementFile(raw: unknown): PlacementFile {
       const kind = key.slice(0, split);
       const accountId = key.slice(split + 1);
       const trimmed = typeof label === 'string' ? label.trim() : '';
-      if (isKind(kind) && accountIdValid(accountId) && trimmed && trimmed.length <= MAX_PROVIDER_NAME
-        && !/[\u0000-\u001F\u007F]/.test(trimmed))
+      if (isKind(kind) && accountIdValid(accountId) && validAccountName(trimmed))
         accountNames[key] = trimmed;
     }
   }
@@ -282,11 +291,12 @@ export async function writeSubscriptionAccountName(
   kind: SubscriptionProvider,
   accountIds: readonly string[],
   label: string | null,
+  assertWritable?: () => void,
 ): Promise<void> {
   if (accountIds.some(id => !accountIdValid(id))) throw new Error('Invalid subscription account');
   if (accountIds.length === 0) return;
   const trimmed = typeof label === 'string' ? label.trim().slice(0, MAX_PROVIDER_NAME) : '';
-  if (label !== null && (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)))
+  if (label !== null && !validAccountName(trimmed))
     throw new Error('Invalid subscription account name');
   const owner = activeOwnerScopeKey();
   await updateAtomically(({ value }) => {
@@ -298,7 +308,7 @@ export async function writeSubscriptionAccountName(
       else accountNames[key] = trimmed;
     }
     return { accountNames: Object.keys(accountNames).length > 0 ? accountNames : undefined };
-  });
+  }, { assertWritable });
 }
 
 export function readProviderStrategy(providerId: string): RouteStrategy | undefined {
@@ -315,11 +325,33 @@ export async function writeProviderStrategy(providerId: string, strategy: RouteS
   });
 }
 
-export async function deleteCreatedSubscriptionProvider(providerId: string): Promise<void> {
+// 只允许清理由本机创建且所有成员都已移出的空组。读取失败时不推断为空。
+function emptyProviders(value: PlacementFile, kind: SubscriptionProvider) {
+  const occupied = new Set(Object.values(value.accounts));
+  if (kind === 'openai') {
+    if (!apiKeyPoolsReadable()) return [];
+    for (const member of apiKeyPoolMembers()) occupied.add(member.providerId);
+  }
+  return Object.entries(value.providers)
+    .filter(([id, entry]) => entry.kind === kind && !occupied.has(id) && isOwnedSubscriptionAccountId(entry.account))
+    .map(([id, { name }]) => ({ id, name }));
+}
+
+export function readEmptySubscriptionProviders(kind: SubscriptionProvider) {
+  file.invalidateIfChanged();
+  return file.isUnreadable() ? [] : emptyProviders(file.read(), kind);
+}
+
+export async function deleteCreatedSubscriptionProvider(
+  providerId: string,
+  emptyOnly?: { kind: SubscriptionProvider; assertCurrent: () => void },
+): Promise<void> {
   const owner = activeOwnerScopeKey();
   let restoreOrder: (() => boolean) | undefined;
   await updateAtomically(({ value }) => {
     assertOwner(owner);
+    if (emptyOnly && !emptyProviders(value, emptyOnly.kind).some(entry => entry.id === providerId))
+      throw new Error('Subscription accounts changed');
     if (!value.providers?.[providerId]) return {};
     restoreOrder = stageProviderOrderClear(providerId);
     const providers = { ...value.providers };
@@ -335,7 +367,7 @@ export async function deleteCreatedSubscriptionProvider(providerId: string): Pro
       accounts,
       accountNames: Object.keys(accountNames).length > 0 ? accountNames : undefined,
     };
-  }).catch(error => {
+  }, { assertWritable: emptyOnly?.assertCurrent }).catch(error => {
     if (restoreOrder && !restoreOrder()) {
       throw new Error('Subscription provider order could not be restored', { cause: error });
     }
@@ -393,16 +425,16 @@ export async function restoreAutoMergedLegacyCodexAccounts(
   const restore: Array<[providerId: string, accountId: string]> = [];
   const forget: string[] = [];
   for (const [providerId, accountId] of Object.entries(aliases)) {
-    if (!connectionIds.has(providerId)) continue;
+    if (!connectionIds.has(providerId) || !isOwnedSubscriptionAccountId(accountId)) continue;
     if (!pool.accounts.some((account) => account.id === accountId)) forget.push(providerId);
     else if (!Object.hasOwn(placed, keyOf('openai', accountId))) restore.push([providerId, accountId]);
   }
   const unpause = new Map<string, string>();
   for (const account of pool.accounts) {
-    if (!account.paused) continue;
+    if (!account.paused || !isOwnedSubscriptionAccountId(account.id)) continue;
     const placedIn = placed[keyOf('openai', account.id)];
     const own = restore.find(([, accountId]) => accountId === account.id)?.[0]
-      ?? (placedIn !== undefined && aliases[placedIn] === account.id && options.isDisabled(placedIn)
+      ?? (placedIn !== undefined && connectionIds.has(placedIn) && aliases[placedIn] === account.id && options.isDisabled(placedIn)
         ? placedIn : undefined);
     if (own) unpause.set(account.id, own);
   }

@@ -95,6 +95,11 @@ export function apiKeyMemberForConnection(connectionId: string): ApiKeyPoolMembe
   return Object.hasOwn(members, connectionId) ? members[connectionId] : undefined;
 }
 
+export function apiKeyPoolsReadable(): boolean {
+  store.invalidateIfChanged();
+  return !store.isUnreadable();
+}
+
 export function apiKeyPoolMembers(providerId?: string): ApiKeyPoolMember[] {
   return Object.values(read().members).filter(member => providerId === undefined || member.providerId === providerId);
 }

@@ -83,7 +83,7 @@ import {
   refreshXaiModelsFromHttp,
 } from './model-discovery/xai.js';
 import { createProviderService, type ProviderService } from './provider-service.js';
-import { readModelDisableOverrides } from './model-disable-store.js';
+import { readModelDisableOverrides, setProviderDisabled } from './model-disable-store.js';
 import { listCustomProvidersWithSecureHeaders } from './custom-provider-header-secrets.js';
 import { updateCustomProviderIfUnchanged } from './custom-provider-store.js';
 import { migrateManagedOllamaProvider } from '../local-model-runtime/managedOllamaProvider.js';
@@ -129,7 +129,9 @@ import {
 } from './model-discovery/openai-media.js';
 import { clearXaiMediaModels } from './model-discovery/xai-media.js';
 import { getAuthState } from '../authManager.js';
-import { getActiveAppSession } from '../appSessionState.js';
+import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
+import { restoreAutoMergedLegacyCodexAccounts } from '../subscription-accounts/placement.js';
+import { withDesktopSubscriptionWriter } from '../subscription-accounts/quotaWriterCore.js';
 import { filterProviderCatalogForAccount } from './provider-access-policy.js';
 import { getAppCapabilities } from '../appCapabilities.js';
 import {
@@ -801,15 +803,16 @@ export async function refreshCustomProvidersIntoCatalog(
     return;
   }
   const generation = ++customProviderCatalogRefreshGeneration;
+  const owner = activeOwnerScopeKey();
   const isCurrent = (): boolean =>
-    generation === customProviderCatalogRefreshGeneration && shouldApply();
+    generation === customProviderCatalogRefreshGeneration && owner === activeOwnerScopeKey() && shouldApply();
   try {
     const configs = await listCustomProvidersWithSecureHeaders();
     if (!isCurrent()) {
       log.info('discarded stale custom provider catalog refresh');
       return;
     }
-    const next = configs.map((config) => {
+    let next = configs.map((config) => {
       const migrated =
         migrateManagedOllamaProvider(config) ?? migrateLocalConnectProvider(config);
       return migrated ?? config;
@@ -842,11 +845,23 @@ export async function refreshCustomProvidersIntoCatalog(
         log.info('discarded stale custom provider catalog refresh after cas miss');
         return;
       }
-      setCustomProviderConfigs(fresh);
-      log.info('custom providers merged into active catalog after cas miss', { count: fresh.length });
-      return;
+      next = fresh;
     }
     setCustomProviderConfigs(next);
+    const codexConnections = new Set(next.filter(config => config.auth?.method === 'oauth'
+      && config.auth.native === 'codex' && !['xd', 'openai', 'anthropic'].includes(config.id)).map(config => config.id));
+    if (codexConnections.size && getActiveAppSession().dataOwnerId && !isAppSessionBoundaryPending()) {
+      try {
+        await withDesktopSubscriptionWriter(() => restoreAutoMergedLegacyCodexAccounts(codexConnections, {
+          disable: providerId => setProviderDisabled(providerId, true),
+          isDisabled: providerId => readModelDisableOverrides().disabledProviders?.[providerId] === true,
+          isCurrent: () => isCurrent() && !isAppSessionBoundaryPending(),
+        }));
+      } catch {
+        log.warn('restoring pooled subscription accounts did not complete');
+      }
+    }
+    if (!isCurrent()) return;
     log.info('custom providers merged into active catalog', { count: next.length });
   } catch (err) {
     if (!isCurrent()) {

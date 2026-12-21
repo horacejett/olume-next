@@ -1,5 +1,9 @@
 {
   "subscriptionAccounts": {
+    "rename": "Rename {{name}}",
+    "empty": "{{name}} (empty group)",
+    "deleteEmpty": "Delete empty group “{{name}}”?",
+    "saveFailed": "Could not save subscription settings. Try again.",
     "title": "Subscription accounts",
     "defaultTag": "Default",
     "ready": "Connected",

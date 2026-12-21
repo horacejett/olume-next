@@ -1,5 +1,9 @@
 {
   "subscriptionAccounts": {
+    "rename": "「{{name}}」の名前を変更",
+    "empty": "{{name}}（空のグループ）",
+    "deleteEmpty": "空のグループ「{{name}}」を削除しますか？",
+    "saveFailed": "サブスクリプションの設定を保存できませんでした。もう一度お試しください。",
     "title": "サブスクリプションアカウント",
     "defaultTag": "既定",
     "ready": "接続済み",

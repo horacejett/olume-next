@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import { isScopedPeer } from '@cindy/device-link';
-import { SUBSCRIPTION_ACCOUNTS_CHANNEL } from '../../shared/subscriptionAccounts.js';
+import { SUBSCRIPTION_ACCOUNTS_CHANNEL, SUBSCRIPTION_ACCOUNTS_CHANGED } from '../../shared/subscriptionAccounts.js';
 import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
 import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
@@ -27,8 +27,25 @@ export function registerSubscriptionAccountsIpc(): void {
       context.assertTopicAccess();
     };
     assertAccess();
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('action' in raw) || raw.action !== 'read') {
-      throwIpcError('PERMISSION_DENIED', 'Only subscription reads are available');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('action' in raw)) {
+      throwIpcError('INVALID_PARAMS', 'Invalid subscription command');
+    }
+    if (raw.action !== 'read') {
+      if (context) throwIpcError('PERMISSION_DENIED', 'Account settings require the local owner');
+      const { parseSettingsWrite, saveSubscriptionSettings } = await import('./settingsWrites.js');
+      assertAccess();
+      const command = parseSettingsWrite(raw);
+      const { broadcast } = await import('../device-link/index.js');
+      assertAccess();
+      try {
+        const pool = await saveSubscriptionSettings(command, assertAccess);
+        assertAccess();
+        broadcast(SUBSCRIPTION_ACCOUNTS_CHANGED, { providerId: pool.providerId });
+        return pool;
+      } catch {
+        assertAccess();
+        throwIpcError('INTERNAL', 'Subscription settings unavailable');
+      }
     }
     if (Object.keys(raw).some(key => key !== 'action' && key !== 'providerId' && (key !== 'taskId' || context))) {
       throwIpcError('INVALID_PARAMS', 'Invalid subscription read');
