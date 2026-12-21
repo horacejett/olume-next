@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { DelegationRequest } from '@cindy/agent-net-protocol';
 import { SHARED_TASK_CAPABILITY, type DeviceLinkClient } from '@cindy/device-link';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import {
@@ -17,6 +19,9 @@ import { SharedTaskHost, type SharedTaskCreationState } from './sharedTaskHost.j
 import { setSharedTaskDispatchHost } from './sharedTaskDispatch.js';
 
 const log = createLogger('shared-task');
+const FAILURE_WARN_INTERVAL_MS = 5 * 60_000;
+const MAX_DENY_WARN_ENTRIES = 128;
+const resourceRef = (resourceId: string) => createHash('sha256').update('shared-task:' + resourceId).digest('hex').slice(0, 16);
 interface Binding {
   host: SharedTaskHost;
   stop(): Promise<void>;
@@ -30,6 +35,25 @@ interface Binding {
 }
 let binding: Binding | null = null;
 let generation = 0;
+
+const authorizeDenyWarnAt = new Map<string, number>();
+
+function warnAuthorizeDenied(resourceId: string, reason: string, memberVersion?: number): void {
+  const resource = resourceRef(resourceId);
+  const key = `${resource}:${reason}`;
+  const now = Date.now();
+  const previous = authorizeDenyWarnAt.get(key);
+  if (previous !== undefined && now >= previous && now - previous < FAILURE_WARN_INTERVAL_MS) return;
+  if (!authorizeDenyWarnAt.has(key) && authorizeDenyWarnAt.size >= MAX_DENY_WARN_ENTRIES) {
+    authorizeDenyWarnAt.delete(authorizeDenyWarnAt.keys().next().value!);
+  }
+  authorizeDenyWarnAt.set(key, now);
+  log.warn('sharedTask transport authorization denied', {
+    resource,
+    reason,
+    ...(memberVersion !== undefined ? { memberVersion } : {}),
+  });
+}
 
 /** Binds verified authority to one relay owner, account, region and profile database. */
 export function startSharedTaskRuntime(options: {
@@ -111,13 +135,69 @@ export function startSharedTaskRuntime(options: {
 
 /** Ordinary process/relay ownership loss revokes live access but preserves membership. */
 export function stopSharedTaskRuntime(): Promise<void> {
+  authorizeDenyWarnAt.clear();
   return binding?.stop() ?? Promise.resolve();
 }
 
-export function requireSharedTaskHost(): SharedTaskHost {
+export function tryGetSharedTaskHost(): SharedTaskHost | null {
   binding?.rebindIfStable();
-  if (!binding?.current()) throwIpcError('PRECONDITION_FAILED', 'SharedTask host is unavailable');
-  return binding.host;
+  return binding?.current() ? binding.host : null;
+}
+
+export async function authorizeSharedTaskTransportRequest(request: DelegationRequest): Promise<boolean> {
+  if (request.kind !== 'shared-task') return false;
+  const host = tryGetSharedTaskHost();
+  if (!host) {
+    warnAuthorizeDenied(request.resourceId, 'host-unavailable', request.scope.memberVersion);
+    return false;
+  }
+  if (!host.detail(request.resourceId)) {
+    warnAuthorizeDenied(request.resourceId, 'not-admitted', request.scope.memberVersion);
+    return false;
+  }
+  await host.refresh(request.resourceId);
+  if (tryGetSharedTaskHost() !== host) {
+    warnAuthorizeDenied(request.resourceId, 'host-changed', request.scope.memberVersion);
+    return false;
+  }
+  const detail = host.detail(request.resourceId);
+  if (!detail) {
+    warnAuthorizeDenied(request.resourceId, 'not-admitted', request.scope.memberVersion);
+    return false;
+  }
+  if (detail.hostDeviceId !== request.hostDeviceId) {
+    warnAuthorizeDenied(request.resourceId, 'host-device-mismatch', request.scope.memberVersion);
+    return false;
+  }
+  const member = detail.guests.find(g => g.memberId === request.scope.memberId);
+  if (!member) {
+    warnAuthorizeDenied(request.resourceId, 'member-missing', request.scope.memberVersion);
+    return false;
+  }
+  if (member.accountId !== request.scope.guestSubject) {
+    warnAuthorizeDenied(request.resourceId, 'member-account-mismatch', request.scope.memberVersion);
+    return false;
+  }
+  if (member.version !== request.scope.memberVersion) {
+    warnAuthorizeDenied(request.resourceId, 'member-version-mismatch', request.scope.memberVersion);
+    return false;
+  }
+  if (!member.deviceIds.includes(request.guestDeviceId)) {
+    warnAuthorizeDenied(request.resourceId, 'guest-device-mismatch', request.scope.memberVersion);
+    return false;
+  }
+  const decision = host.authorize(request.resourceId, { accountId: member.accountId, deviceId: request.guestDeviceId }, detail.sessionId, 'history.read');
+  if (!decision.allowed) {
+    warnAuthorizeDenied(request.resourceId, 'access-denied', request.scope.memberVersion);
+    return false;
+  }
+  return true;
+}
+
+export function requireSharedTaskHost(): SharedTaskHost {
+  const host = tryGetSharedTaskHost();
+  if (!host) throwIpcError('PRECONDITION_FAILED', 'SharedTask host is unavailable');
+  return host;
 }
 
 /** Must be awaited before disposing the outgoing profile; disk failure aborts handover. */

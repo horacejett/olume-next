@@ -1,9 +1,9 @@
 /**
- * device-link 中转的 REST 入口:按当前选择发往 Cindy 官方中转或自建中转。
+ * device-link 中转的 REST 入口:按当前选择发往 OLUME 官方中转或自建中转。
  *
  * - 官方中转:原样走 serverApiFetch(Bearer 账号 token、401 刷新)。
  * - 自建中转:`Authorization: CindyRelay <设备凭证>`,绝不携带账号 token;跳过刷新与会话失效,
- *   自建中转的 401 只表示中转凭证失效,不能把 Cindy 账号登出。
+ *   自建中转的 401 只表示中转凭证失效,不能把 OLUME 账号登出。
  */
 import { getClientEndpoint } from '../clientEndpointsService.js';
 import { serverApiFetch, type ApiFetchOptions } from '../serverApiClient.js';
@@ -11,7 +11,11 @@ import { activeSelfHostedRelay } from './selfHostedRelayRouting.js';
 
 /** 当前中转的 REST 基础地址(WebSocket 地址由它推出)。 */
 export function resolveDeviceLinkApiBase(): string {
-  return activeSelfHostedRelay()?.baseUrl ?? getClientEndpoint('deviceLinkApiBaseUrl');
+  return activeSelfHostedRelay()?.baseUrl ?? officialDeviceLinkApiBase();
+}
+
+export function officialDeviceLinkApiBase(): string {
+  return getClientEndpoint('deviceLinkApiBaseUrl');
 }
 
 export function deviceLinkApiFetch<T>(

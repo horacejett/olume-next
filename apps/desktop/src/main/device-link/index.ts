@@ -14,7 +14,10 @@ import { PluginSyncAccess } from './pluginSyncAccess.js';
  */
 
 import os from 'node:os';
-import { desktopDirectRuntime } from './directLink';
+import { configureUserDataDir } from '../userDataPath.js';
+import { bindDesktopNetworkSharing, createDesktopNetworkClient } from './desktopAgentNetTransport.js';
+import { installAgentNetMediaRouting } from './agentNetMedia.js';
+import { openLinkWebSocket } from './linkWebSocket.desktop.js';
 import { tryPeerInvoke, stopFilePeers } from './filePeer';
 import { assertBackgroundLinkAccepted, linkOpenCapabilities } from './backgroundLink';
 import { deviceName, initializeDeviceName } from './deviceName';
@@ -23,9 +26,10 @@ import { desktopInvokeTransferMetrics } from './invokeTransferMetrics';
 import { watchNetworkChanges } from './networkChanges';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
-import WebSocket from 'ws';
+import type WebSocket from 'ws';
 import {
-  RoutedDeviceLinkClient,
+  type RoutedDeviceLinkClient,
+  type DeviceLinkClientOptions,
   FILE_PEER_CHANNEL,
   isScopedPeer,
   parseProviderSharePeer,
@@ -67,7 +71,6 @@ import { activeOwnerScopeKey, getActiveDataOwnerPushStamp, isAppSessionBoundaryP
 import { createLogger } from '../logger';
 import { onQuit } from '../lifecycle';
 import { getCurrentDbClientUserId } from '../localDb/client/current';
-import { createOutboundHttpAgent } from '../maker-host/outbound-fetch';
 import {
   DeviceLinkOwnershipArbiter,
   createSqliteExclusiveFileLock,
@@ -167,9 +170,8 @@ import {
 } from './mobileNotify';
 import { createSubscriptionReplayScheduler, isPermanentSubscriptionReplayError } from './subscriptionReplayScheduler';
 import { getSessionNotificationBody } from '../sessionNotificationCopy';
-import { deviceLinkApiFetch, resolveDeviceLinkApiBase } from './deviceLinkApi.js';
+import { deviceLinkApiFetch, resolveDeviceLinkApiBase, officialDeviceLinkApiBase } from './deviceLinkApi.js';
 import { activeSelfHostedRelay } from './selfHostedRelayRouting.js';
-import { currentRelayFrameAuth } from './selfHostedRelayFrameAuth.js';
 import { getAppCapabilities } from '../appCapabilities.js';
 import {
   handleContactsDeviceLinkStatusChanged,
@@ -385,6 +387,7 @@ function refreshControllerDisplayNamesFromDirectory(generation: number): Promise
 }
 
 let client: RoutedDeviceLinkClient | null = null;
+let stopNetworkSharing: (() => void) | null = null;
 // Local IPC metadata, never accepted from a push payload or sent over the wire.
 const sharedHostStreams = new Map<string, { streamId: string; epoch: number }>();
 let sharedHostSourceEpoch = 0;
@@ -709,25 +712,9 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     const membership = authManager.getCurrentUserId(), token = authManager.getAccessToken();
     return membership && token ? { realm: authManager.getActiveAuthRealm(), membership, authDevice: authManager.getDeviceId(), token } : null;
   };
-  // 未显式绑定共享资源前仍走现有中继，不额外创建连接。
-  client = new RoutedDeviceLinkClient({
-    directRuntime: desktopDirectRuntime,
-    getWsUrl: wsUrl,
-    transferCodec: desktopTransferCodec,
-    authorizationScheme: () => (activeSelfHostedRelay() ? 'CindyRelay' : 'Bearer'),
-    frameAuth: currentRelayFrameAuth,
-    getToken: async () => {
-      // Prepare the name before the first hello without blocking Electron's main thread.
-      await deviceNameReady;
-      if (!getAppCapabilities().canUseDeviceLink) return null;
-      const relay = activeSelfHostedRelay();
-      if (relay) return authManager.getAuthState().isAuthenticated ? relay.credential : null;
-      const token = authManager.getAccessToken();
-      if (token) return token;
-      // 无现值(冷启动竞态/过期被清):尝试 refresh 一次,失败则跳过本轮重连
-      const ok = await authManager.refresh().catch(() => false);
-      return ok && getAppCapabilities().canUseDeviceLink ? authManager.getAccessToken() : null;
-    },
+  configureUserDataDir(app.getPath('userData'));
+  installAgentNetMediaRouting();
+  const connectionOptions: Omit<DeviceLinkClientOptions, 'getWsUrl' | 'getToken'> = {
     getHello: (): HelloPayload => ({
       capabilities: [SHARED_TASK_CAPABILITY, PROVIDER_SHARE_RELAY_CAPABILITY],
       deviceName: deviceName(),
@@ -743,10 +730,9 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     // 行为与不传一致(见 maker-host/outbound-fetch)。
     // lookup:DNS 失败/慢解析时回退最近成功地址(弱网 VPN 下 DNS 单段可吃掉
     // 大半个握手窗口);代理模式下由代理解析域名,本层自然旁路。
-    createWebSocket: async (url, headers) =>
-      new WebSocket(url, {
+    createWebSocket: (url, headers) =>
+      openLinkWebSocket('device-link', url, {
         headers,
-        agent: await createOutboundHttpAgent(url),
         // ClientOptions 类型未声明 lookup,但 ws 会把额外选项透传给
         // http.request(其 RequestOptions 原生支持 lookup)→ net/tls 建连。
         lookup: relayDnsLookup,
@@ -765,7 +751,22 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     peerResetReadRetry: true,
     // debug 日志开启时按 channel 统计回包字节，作为流量治理前后的对照。
     invokeMetrics: desktopInvokeTransferMetrics,
+  };
+  const routedClient = createDesktopNetworkClient(connectionOptions, {
+    getWsUrl: wsUrl,
+    officialWsUrl: () => officialDeviceLinkApiBase().replace(/^http/, 'ws') + WS_PATH,
+    ready: async () => {
+      await deviceNameReady;
+      return getAppCapabilities().canUseDeviceLink && authManager.getAuthState().isAuthenticated && !isAppSessionBoundaryPending();
+    },
+    accountToken: async () => {
+      const token = authManager.getAccessToken();
+      if (token) return token;
+      const ok = await authManager.refresh().catch(() => false);
+      return ok && getAppCapabilities().canUseDeviceLink ? authManager.getAccessToken() : null;
+    },
   });
+  client = routedClient;
 
   responsivenessTracker = createResponsivenessTracker({
     // 探测直接走 client.invoke(guardInvoke 已在 tracker 内持有探测席位,不能再套
@@ -1223,6 +1224,14 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       // 认领期间登出或切到未部署区域时不连，沿用账号边界的 stop/teardown。
       if (!authManager.getAuthState().isAuthenticated || !getAppCapabilities().canUseDeviceLink) return;
       linkTornDown = false;
+      stopNetworkSharing?.();
+      stopNetworkSharing = null;
+      try {
+        stopNetworkSharing = bindDesktopNetworkSharing(routedClient, connectionOptions,
+          () => !linkTornDown && client === routedClient && arbiter?.isOwner() === true);
+      } catch {
+        log.warn('private sharing credentials unavailable');
+      }
       if (client) startSharedTaskRuntime({
         client,
         revoke(sharedTaskId, memberId) {
@@ -1430,6 +1439,8 @@ export function getMobileNotifyGeneration(): number {
  * 同进程换账号登录还会把上一账号的控制端串到新账号。
  */
 function teardownActiveLink(): void {
+  stopNetworkSharing?.();
+  stopNetworkSharing = null;
   pluginDeviceSync.reset();
   pluginSyncAccess.reset();
   invalidatePluginOauth();
