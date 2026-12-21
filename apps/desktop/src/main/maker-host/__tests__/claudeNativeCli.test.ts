@@ -343,6 +343,18 @@ describe('runClaudeCliLogin', () => {
       renew: true, expectedEmail: 'user@example.com',
     })).resolves.toEqual({ ok: false, reason: 'local_unavailable' });
   });
+  it.each(['worker', 'binary'])('手动连接不能用展示缓存代替当次登录状态（%s 不可用）', async failure => {
+    h.spawn.mockImplementationOnce(() => fakeChild({ stdout: SUBSCRIPTION }));
+    await refreshClaudeCliLoginStatus();
+    if (failure === 'binary') h.binary = null;
+    else h.spawn.mockImplementationOnce(() => fakeChild({ error: new Error('status unavailable') }));
+
+    await expect(runClaudeCliLogin(new AbortController().signal)).resolves.toEqual({
+      ok: false, reason: 'local_unavailable',
+    });
+    expect(peekClaudeCliLoginStatus()?.loggedIn).toBe(true);
+    expect(h.spawn).toHaveBeenCalledTimes(failure === 'binary' ? 1 : 2);
+  });
   it('已登录直接返回,不拉起登录', async () => {
     h.spawn.mockImplementation(() => fakeChild({ stdout: SUBSCRIPTION }));
     await expect(runClaudeCliLogin(new AbortController().signal)).resolves.toMatchObject({ ok: true });

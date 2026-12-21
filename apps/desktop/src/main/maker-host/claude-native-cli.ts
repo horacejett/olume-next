@@ -700,7 +700,8 @@ async function runClaudeCliLogin(
   if (!isCurrent()) return cancelled;
   let before: ClaudeCliLoginStatus;
   try {
-    before = await refreshClaudeCliLoginStatus({ force: true, configDir, requireFresh: options.renew });
+    // 手动连接会提交账户绑定，仅读取列表时才允许沿用缓存。
+    before = await refreshClaudeCliLoginStatus({ requireFresh: true, configDir });
   } catch {
     return isCurrent() ? { ok: false, reason: 'local_unavailable' } : cancelled;
   }
