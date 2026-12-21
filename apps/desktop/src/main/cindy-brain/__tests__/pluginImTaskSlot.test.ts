@@ -28,6 +28,7 @@ beforeEach(() => {
 describe('IM plugin task bridge', () => {
   it('routes discovery and candidates by caller identity and rejects injected grants', async () => {
     await expect(tasks.capabilities()).resolves.toMatchObject({
+      runPreview: true, runProgress: true,
       companionImLanes: true, companionImGroupPluginTools: false,
       operations: expect.arrayContaining(['listBindings', 'setPairingCandidates', 'reportStatus', 'ensureLane', 'listLanes', 'archiveLane', 'resetLane']),
     });

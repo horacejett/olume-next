@@ -218,6 +218,8 @@ export async function handlePluginTaskRequest(
         messageAttachments: { kinds: ['image'], maxCount: 4, maxBytes: PLUGIN_ATTACHMENT_MAX_BYTES },
         hiddenTasks: declaresHiddenTasks(),
         messageRelay: true,
+        runPreview: true,
+        runProgress: true,
         companionImLanes: true,
         companionImGroupPluginTools: PLUGIN_IM_GROUP_TOOLS_SUPPORTED,
       },

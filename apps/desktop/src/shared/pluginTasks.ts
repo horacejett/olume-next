@@ -62,7 +62,9 @@ export interface PluginTaskRun {
   completedAt?: number;
   error?: string;
   usage: { status: 'unavailable'; reason: string };
+  preview?: { text: string };
 }
+export const PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS = 32_768;
 export interface PluginTeamPlan {
   concurrency: number | null;
   /** Plugin-authored scope, authenticated by Host registration; never user-authored intent. */

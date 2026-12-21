@@ -204,10 +204,79 @@ interface AssistantBlock {
   /** Provider message identity; a changed identity is an assistant block boundary. */
   agentMessageId?: string;
   agentMeta: AgentMeta | null;
+  pluginProgressInputId?: string;
   createdAt: number;
 }
 
+interface PendingPluginProgressCandidate {
+  persistId: string;
+  inputId: string;
+  persisted: boolean;
+}
+
 const assistantBlocks = new Map<string, AssistantBlock>();
+const pendingPluginProgressBySession = new Map<string, PendingPluginProgressCandidate>();
+
+function clearPluginProgressState(sessionId: string): void {
+  pendingPluginProgressBySession.delete(sessionId);
+}
+
+function notePluginProgressCandidate(
+  sessionId: string,
+  persistId: string,
+  inputId: string | undefined,
+  persisted: boolean,
+  text: string,
+): void {
+  const block = assistantBlocks.get(sessionId);
+  if (!inputId) {
+    if (block?.persistId === persistId) block.pluginProgressInputId = undefined;
+    if (pendingPluginProgressBySession.get(sessionId)?.persistId === persistId) {
+      pendingPluginProgressBySession.delete(sessionId);
+    }
+    return;
+  }
+  if (text.trim() && (block?.persistId !== persistId || !block.pluginProgressInputId)) {
+    pendingPluginProgressBySession.set(sessionId, { persistId, inputId, persisted });
+  }
+}
+
+export function promotePluginProgress(
+  sessionId: string,
+  inputId: string,
+): void {
+  const candidate = pendingPluginProgressBySession.get(sessionId);
+  if (!candidate || candidate.inputId !== inputId) return;
+  pendingPluginProgressBySession.delete(sessionId);
+  const block = assistantBlocks.get(sessionId);
+  if (block?.persistId === candidate.persistId) {
+    if (
+      block.agentMeta?.parentUuid ||
+      block.agentMeta?.botPrivateReply ||
+      block.agentMeta?.botTaskCoordination ||
+      block.agentMeta?.pluginProgressInputId
+    ) {
+      return;
+    }
+    block.pluginProgressInputId = inputId;
+    return;
+  }
+  if (!candidate.persisted) return;
+  const clearBoundary = clearBoundaryBySession.get(sessionId);
+  const isCurrentBoundary = () => clearBoundaryBySession.get(sessionId) === clearBoundary;
+  const persistId = candidate.persistId;
+  enqueueWrite(`plugin_progress_meta:${sessionId}:${persistId}`, async (ownerScope) => {
+    if (!isCurrentBoundary() || !isOwnerScopeCurrent(ownerScope)) return;
+    const patched = await patchMessageAgentMetaWithResult(
+      sessionId,
+      persistId,
+      { pluginProgressInputId: inputId },
+    );
+    if (patched && isCurrentBoundary() && isOwnerScopeCurrent(ownerScope)) {
+      await broadcastMessageAgentMetaUpdate(sessionId, persistId, ownerScope);
+    }
+  });
+}
 /** Exact provider item → durable row links, scoped to the current product turn. */
 const assistantItemPersistIds = new Map<string, Map<string, string>>();
 
@@ -381,6 +450,7 @@ export function noteSessionClearBoundary(sessionId: string, clearedAt: string | 
   const current = clearBoundaryBySession.get(sessionId);
   if (current === undefined || parsed > current) {
     assistantItemPersistIds.delete(sessionId);
+    clearPluginProgressState(sessionId);
     clearSessionThinkingSnapshots(sessionId);
     clearBoundaryBySession.set(sessionId, parsed);
     sealedAssistantLateFinalBySession.delete(sessionId);
@@ -861,7 +931,7 @@ function enqueuePersistAssistant(
     clientId,
     role: 'assistant',
     content,
-    agentMeta: agentMeta ?? null,
+    agentMeta: agentMessageId ? { ...agentMeta, agentMessageId } : agentMeta ?? null,
     createdAt,
   });
   notePersistedMessage(sessionId, 'assistant', clientId, content, agentMessageId);
@@ -2140,6 +2210,7 @@ export function flushOrphanToolResults(sessionId: string, agentMeta: AgentMeta |
  */
 export function resetTurnPersistState(sessionId: string): void {
   assistantItemPersistIds.delete(sessionId);
+  clearPluginProgressState(sessionId);
   // Event-stream completion is not a persistence barrier. Thinking snapshots
   // survive until their write succeeds or an explicit history/owner cleanup.
   toolResultIdByToolUseId.delete(sessionId);
@@ -2207,8 +2278,9 @@ export function onAssistantTextEvent(
   data: { text?: unknown; isFinal?: unknown; isFullText?: unknown; agentMessageId?: unknown; phase?: string; runtimeRecovery?: boolean },
   agentMeta: AgentMeta | null,
   turnScope?: 'turn' | 'background',
+  pluginProgressInputId?: string,
 ): string | undefined {
-  const persistId = assembleAssistantTextEvent(sessionId, data, agentMeta, turnScope);
+  const persistId = assembleAssistantTextEvent(sessionId, data, agentMeta, turnScope, pluginProgressInputId);
   if (persistId && typeof data.agentMessageId === 'string' && turnScope !== 'background') {
     let links = assistantItemPersistIds.get(sessionId);
     if (!links) {
@@ -2225,6 +2297,7 @@ function assembleAssistantTextEvent(
   data: { text?: unknown; isFinal?: unknown; isFullText?: unknown; agentMessageId?: unknown; phase?: string; runtimeRecovery?: boolean },
   agentMeta: AgentMeta | null,
   turnScope?: 'turn' | 'background',
+  pluginProgressInputId?: string,
 ): string | undefined {
   if (typeof data.phase === 'string' || data.runtimeRecovery === true) {
     agentMeta = { ...agentMeta, assistantPhase: data.runtimeRecovery === true ? 'commentary' : data.phase as string };
@@ -2238,6 +2311,36 @@ function assembleAssistantTextEvent(
       : undefined;
 
   const activeBlock = assistantBlocks.get(sessionId);
+  const linkedPersistId =
+    agentMessageId && turnScope !== 'background'
+      ? assistantItemPersistIds.get(sessionId)?.get(agentMessageId)
+      : undefined;
+  const visible = isFinal ? stripInternalWebCitations(rawText) : '';
+  if ((pluginProgressInputId || agentMeta?.pluginProgressInputId) && visible && isFullText && linkedPersistId && activeBlock?.persistId !== linkedPersistId) {
+    const clearBoundary = clearBoundaryBySession.get(sessionId);
+    const isCurrentBoundary = () => clearBoundaryBySession.get(sessionId) === clearBoundary;
+    enqueueWrite(`assistant_item_final:${sessionId}:${linkedPersistId}`, async (ownerScope) => {
+      if (!isCurrentBoundary()) return;
+      const updated = await updateDbMessageContent(
+        sessionId,
+        linkedPersistId,
+        visible,
+      );
+      if (!isCurrentBoundary() || !isOwnerScopeCurrent(ownerScope)) return;
+      if (updated) {
+        broadcastMessageRow(sessionId, updated, ownerScope);
+      }
+      if (agentMeta) {
+        const patched = await patchMessageAgentMetaWithResult(sessionId, linkedPersistId, {
+          ...agentMeta,
+        });
+        if (patched && isCurrentBoundary()) {
+          await broadcastMessageAgentMetaUpdate(sessionId, linkedPersistId, ownerScope);
+        }
+      }
+    });
+    return linkedPersistId;
+  }
   if (
     activeBlock?.agentMessageId &&
     agentMessageId &&
@@ -2247,7 +2350,6 @@ function assembleAssistantTextEvent(
   }
 
   if (isFinal) {
-    const visible = stripInternalWebCitations(rawText);
     const lateFinalCandidate = sealedAssistantLateFinalBySession.get(sessionId);
     if (
       lateFinalCandidate &&
@@ -2300,8 +2402,12 @@ function assembleAssistantTextEvent(
       }
       if (finalBelongsToBlock) {
         stampBlockAfterTurnStart(sessionId, block, turnScope);
+        notePluginProgressCandidate(sessionId, block.persistId, pluginProgressInputId, false, visible);
       }
-      if (agentMeta) block.agentMeta = agentMeta;
+      if (agentMeta && (finalBelongsToBlock || agentMeta.pluginProgressInputId ||
+        pendingPluginProgressBySession.get(sessionId)?.persistId !== block.persistId)) {
+        block.agentMeta = agentMeta;
+      }
       return block.persistId;
     }
     // 边界 flush 后同源的全文快照:交互边界(ask_user / plan_review)会先落
@@ -2395,6 +2501,7 @@ function assembleAssistantTextEvent(
         Date.now(),
         agentMessageId,
       );
+      notePluginProgressCandidate(sessionId, persistId, pluginProgressInputId, true, visible);
       return persistId;
     }
     return undefined;
@@ -2419,6 +2526,7 @@ function assembleAssistantTextEvent(
     stampBlockAfterTurnStart(sessionId, block, turnScope);
     if (agentMeta) block.agentMeta = agentMeta;
   }
+  notePluginProgressCandidate(sessionId, block.persistId, pluginProgressInputId, false, rawText);
   return block.persistId;
 }
 
@@ -2450,10 +2558,28 @@ function flushAssistantBlockInternal(
   if (!block) return undefined;
   assistantBlocks.delete(sessionId);
   const visible = stripInternalWebCitations(block.text);
-  if (!visible) return undefined;
-  // 三级兜底,对齐 renderer 老逻辑:本 block 自带 meta → 边界事件 meta(tool_use/done
-  // 同属或携带这条 assistant 的 meta)→ 会话最近一次非空 meta(interaction 边界靠这级)。
-  const meta = block.agentMeta ?? agentMetaFallback ?? lastAgentMetaBySession.get(sessionId) ?? null;
+  if (!visible) {
+    if (pendingPluginProgressBySession.get(sessionId)?.persistId === block.persistId) {
+      pendingPluginProgressBySession.delete(sessionId);
+    }
+    if (block.agentMessageId) {
+      const links = assistantItemPersistIds.get(sessionId);
+      if (links?.get(block.agentMessageId) === block.persistId)
+        links.delete(block.agentMessageId);
+    }
+    return undefined;
+  }
+  const pendingCandidate = pendingPluginProgressBySession.get(sessionId);
+  const candidateInputId = block.pluginProgressInputId ??
+    (pendingCandidate?.persistId === block.persistId ? pendingCandidate.inputId : undefined);
+  const fallback = agentMetaFallback ?? lastAgentMetaBySession.get(sessionId) ?? null;
+  const incompatibleFallback = candidateInputId && (fallback?.parentUuid || fallback?.botPrivateReply ||
+    fallback?.botTaskCoordination || fallback?.pluginProgressInputId ||
+    (fallback?.replyToClientId && fallback.replyToClientId !== candidateInputId));
+  const baseMeta = block.agentMeta ?? (incompatibleFallback ? null : fallback);
+  const meta = block.pluginProgressInputId
+    ? { ...baseMeta, pluginProgressInputId: block.pluginProgressInputId }
+    : baseMeta;
   enqueuePersistAssistant(
     sessionId,
     block.persistId,
@@ -2462,6 +2588,18 @@ function flushAssistantBlockInternal(
     block.createdAt,
     block.agentMessageId,
   );
+  if (pendingCandidate?.persistId === block.persistId) {
+    if (
+      meta?.pluginProgressInputId ||
+      meta?.parentUuid ||
+      meta?.botPrivateReply ||
+      meta?.botTaskCoordination
+    ) {
+      pendingPluginProgressBySession.delete(sessionId);
+    } else {
+      pendingCandidate.persisted = true;
+    }
+  }
   // 登记这次边界 flush 的身份,供随后到达的同源 isFinal 全文快照复用(见
   // onAssistantTextEvent 的 burst 分支)。
   lastBoundaryFlushedAssistantBySession.set(sessionId, {
@@ -2968,6 +3106,7 @@ export function clearCodexPlanRowsForSession(sessionId: string): void {
 
 export function clearSessionPersistState(sessionId: string): void {
   assistantItemPersistIds.delete(sessionId);
+  clearPluginProgressState(sessionId);
   clearSessionThinkingSnapshots(sessionId);
   clearCodexPlanRowsForSession(sessionId);
   assistantBlocks.delete(sessionId);
