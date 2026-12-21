@@ -1860,6 +1860,174 @@
           "execFileSync(process.execPath, ['--import', 'tsx', 'scripts/dingtalk-reconnect-smoke.mjs'], {"
         ]
       ]
+    },
+    {
+      "name": "本机 ACP 排队恢复与设置锁内发布",
+      "id": "3957af13a9deeed35cc940ad1b67bce640f0d87b",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "if (!row || row.status === 'deleted' || row.agentKind === 'acp') {"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "pinLocalAcpRoute(parsed, localRow);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "return inputCoordinator.resume(sid, localAcpInputGuard("
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "const check = localAcpInputGuard(_e, sid, owner, boundary.expectedInputGeneration);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/makerSendTransaction.ts",
+          "const checkLocalAcp = queuedAcp ? requestedSendOpts[LOCAL_ACP_INPUT] : undefined;"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/override-settings-file.ts",
+          "await writeOptions.publishLocked(() => {"
+        ],
+        [
+          "apps/desktop/src/main/local-model-runtime/ollamaInstall.ts",
+          "await rename(next, sidecarManifestPath(userDataDir));"
+        ]
+      ]
+    },
+    {
+      "name": "跨机普通任务、插件回信与侧栏合并",
+      "id": "bd2b78b47988c79604272ae4b8ef843d866a851a",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "create: createRemoteSessionOpener({"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "return result?.valid === true && (!input.operation || result.operationValidated === true)"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "openedByPlugin = captureRemotePluginTaskOpener(dispatcherSessionId);"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/SessionItem.tsx",
+          "const schedule = useRemoteScheduleActivity(session, remoteActivity);"
+        ],
+        [
+          "apps/desktop/src/renderer/features/right-sidebar/lib/mergeSidebarWindowBack.ts",
+          "await settleTabStateWrites(sessionId, tabId);"
+        ]
+      ]
+    },
+    {
+      "name": "模型供应商分享链接的审批兼容与显式协商",
+      "id": "c17469a6c2495680838e4ed74a786fbbd2328a96",
+      "entries": [
+        [
+          "packages/device-link-sharing/src/providerShares.ts",
+          "const directJoin = input.directJoin === true;"
+        ],
+        [
+          "packages/device-link-sharing/src/providerShares.ts",
+          "if (link.directJoin !== true) {"
+        ],
+        [
+          "packages/device-link/src/providerShareApi.ts",
+          "if (directJoin !== (input.directJoin === true))"
+        ],
+        [
+          "packages/agent-net-relay/src/sharing.ts",
+          "if (group === 'links' && action === 'revoke') result = await providers.revokeLink(actor, id);"
+        ]
+      ]
+    },
+    {
+      "name": "H5 代码交付与跨版本专项核验",
+      "id": "4049120bf6984602c0ac009e66917188cf80b587",
+      "entries": [
+        [
+          "scripts/check-upstream-integration.mjs",
+          "const mobile = pendingMobile(plan, mobileRefs ?? '');"
+        ]
+      ]
+    },
+    {
+      "name": "无界面模式历史统计和会话关闭",
+      "id": "507d5b0e9c241d1a58619be98cba9c77672a72e9",
+      "entries": [
+        [
+          "apps/cindy-headless/src/host.ts",
+          "if (session) await closeSessionWithDeadline(session);"
+        ],
+        [
+          "apps/cindy-headless/src/defaults.ts",
+          "if (timeoutMs > MAX_NODE_TIMEOUT_MS) {"
+        ],
+        [
+          "apps/cindy-headless/src/benchmark.ts",
+          "if (historical.some(({ solveRate }) => !Number.isFinite(solveRate)"
+        ]
+      ]
+    },
+    {
+      "name": "远端协同后台继续与侧栏展开",
+      "id": "591ce7f990973af790eaa9628eef637aef00197b",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx",
+          "const discardBackground = orcaRemoteTeamBackground.start("
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CreateWorkerPopover.tsx",
+          "onClick={() => void handleCreate(onCreateInBackground)}"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/lib/orcaRemoteTeamBackground.ts",
+          "subscribeDataOwnerGeneration(() => publish([]));"
+        ]
+      ]
+    },
+    {
+      "name": "SSH 项目模型记忆与用户隔离",
+      "id": "224285a9047e37b09c443c7664fe3603639707c7",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx",
+          "usePendingWorkdirRestore(currentWorkdirKey, currentWorkdirRemoteHostId);"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx",
+          "setWorkdirModelChoice(workdirModelMemoryTarget.workingDir, choice, {"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx",
+          "const stored = getWorkdirModelChoice(target.path, { remoteHostId: target.hostId });"
+        ],
+        [
+          "apps/desktop/src/renderer/contexts/AuthContext.tsx",
+          "setWorkdirModelMemoryOwner(state.dataOwnerId);"
+        ]
+      ]
+    },
+    {
+      "name": "本地模型下载、代理和恢复",
+      "id": "1b87975e5f9fa692feb5feea2d8f8923c7d1487c",
+      "entries": [
+        [
+          "apps/desktop/src/main/local-model-runtime/llamaCppIpc.ts",
+          "const transfer = createDownloader();"
+        ],
+        [
+          "apps/desktop/src/main/local-model-runtime/llamaCppIpc.ts",
+          "return outboundFetch(url, init, check);"
+        ],
+        [
+          "apps/desktop/src/main/local-model-runtime/llamaCppDownloads.ts",
+          "await ports.transfer({"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -1941,14 +2109,14 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "已实测本机隔离文本队列、单条暂缓、设置写入与重启接管。完整任务执行、远程守护、跨机接收、真实系统重启和桌面设置互操作待验。"
+      "note": "已实测本机隔离队列、设置写入、重启接管和无界面配置，接入桌面 ACP 继续和重试。独立 Host 实际接管桌面、流量回写、完整执行、远程守护和系统重启待验。"
     },
     {
       "scope": [
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 已接入问答、草稿、待发附件、原声、断线恢复和图片连看。版本和提交以 HANDOVER.md 的交付状态为准。手机站部署、真机录音、真实中继切网与跨端播放待验。"
+      "note": "独立 H5 已接入问答、草稿、原声、重连、历史与设备目录恢复。交付前另查移动仓主线和专项。待补新建发件箱、网站部署、真机录音、真实中继切网与跨端播放。"
     },
     {
       "scope": [
@@ -1961,7 +2129,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "独立媒体流、中继、断点续传、清理与任务复制发送端已有本地证据。待补任务复制接收、分享协商、系统保存与真实跨设备切网。"
+      "note": "私有中继与原生传输已做本地联验，保留旧链接审批并支持显式协商直加。任务复制接收、直加界面与服务、系统保存及真实跨设备切网待验。"
     },
     {
       "scope": [
@@ -1980,7 +2148,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "插件宿主已接入按域名注入请求头、用途检索和本机跟进。调度器支持修订、心跳和触发存储。继续核验移交、PR、Webhook、跨机新建和回执。"
+      "note": "已接跨机普通任务新建、插件回执、远端活动与侧栏恢复。继续核验独立收件箱、跨机插件引擎、调度移交、PR、Webhook、实网回执。"
     },
     {
       "scope": [
