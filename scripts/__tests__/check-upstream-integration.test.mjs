@@ -133,6 +133,24 @@ test('已验证的库连同测试和删除项按候选 Git 树复核，缺行或
   assert.deepEqual(checkDelta(cwd, base, plan, table, all).unchanged, ['entry.js']);
 });
 
+test('新增未引入、历史路径未引入、上游已删除和同路径改写分别列出，复查指定提交而非当前工作树', t => {
+  const { cwd, base, approved, git } = fixture(t);
+  const plan = { tag, groups: [{ scope: ['(root)'], state: 'open' }] };
+  const old = git('ls-tree', base, 'entry.js').split('\t')[0];
+  const next = git('ls-tree', approved, 'entry.js').split('\t')[0];
+  function compare(path, before, after) {
+    const delta = '模块\t分类\t路径\t上游184\t上游192\n(root)\t源码\t' + [path, before, after].join('\t');
+    return checkDelta(cwd, base, plan, '模块\t路径数\n(root)\t1\n合计\t1', delta);
+  }
+  writeFileSync(join(cwd, 'new.js'), 'not committed');
+  assert.deepEqual(compare('new.js', '-', next).missingNew, ['new.js']);
+  assert.deepEqual(compare('new.js', old, next).missingChanged, ['new.js']);
+  assert.deepEqual(compare('entry.js', old, '-').retained, ['entry.js']);
+  assert.deepEqual(compare('entry.js', '-', next).differences, [['(root)', '内容有差异', 'entry.js']]);
+  assert.deepEqual(compare('entry.js', '-', old).differences, []);
+  assert.deepEqual(compare('removed.js', old, '-').differences, []);
+});
+
 test('补丁必须落实到依赖配置、锁和已安装代码，检查不会改写依赖', t => {
   const { cwd, git } = fixture(t);
   const key = '@sample/lib@1.2.3';

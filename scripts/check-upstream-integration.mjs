@@ -162,6 +162,10 @@ export function checkDelta(cwd, commit, plan, table, delta) {
   ensure(header.split('\t')[4] === '上游' + plan.tag.split('.').at(-1), '增量报告版本不一致');
   const seen = new Set();
   const unchanged = [];
+  const missingNew = [];
+  const missingChanged = [];
+  const retained = [];
+  const differences = [];
   for (const row of rows) {
     const [scope, , path, before, after] = row.split('\t');
     ensure(counts.get(scope) > 0 && path && before && after && before !== after && !seen.has(path), '增量记录无效 ' + path);
@@ -169,10 +173,28 @@ export function checkDelta(cwd, commit, plan, table, delta) {
     counts.set(scope, counts.get(scope) - 1);
     const actual = files.get(path) ?? '-';
     if (exact.has(scope)) ensure(actual === after, '已验证模块与上游不一致 ' + path);
-    if (actual === before && before !== '-') unchanged.push(path);
+    if (actual === after) continue;
+    // 新文件在原基线和候选中都不存在。要与旧实现未更新、同名改写、上游删除分开复核。
+    let reason = '内容有差异';
+    if (actual === '-') {
+      if (before === '-') {
+        missingNew.push(path);
+        reason = '新增未见同路径';
+      } else {
+        missingChanged.push(path);
+        reason = '更新未见同路径';
+      }
+    } else if (after === '-') {
+      retained.push(path);
+      reason = '上游删除仍保留';
+    } else if (actual === before) {
+      unchanged.push(path);
+      reason = '仍为旧版';
+    }
+    differences.push([scope, reason, path]);
   }
   for (const [scope, n] of counts) ensure(n === 0, '增量报告遗漏 ' + scope);
-  return { total: seen.size, unchanged };
+  return { total: seen.size, unchanged, missingNew, missingChanged, retained, differences };
 }
 
 export async function checkLatest(plan) {
@@ -201,7 +223,7 @@ export async function checkLatest(plan) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    freeze: { type: 'string' }, 'delivery-dmg': { type: 'string' }, 'team-id': { type: 'string' },
+    'list-delta': { type: 'boolean' }, freeze: { type: 'string' }, 'delivery-dmg': { type: 'string' }, 'team-id': { type: 'string' },
     ref: { type: 'string' }, artifact: { type: 'string' }, online: { type: 'boolean' },
     release: { type: 'boolean' }, installed: { type: 'boolean' }, 'require-parity': { type: 'boolean' },
   } });
@@ -229,9 +251,12 @@ async function main() {
   for (const item of pending) console.warn('待核对专项', item);
   for (const error of errors) console.error(error);
   const delta = gunzipSync(readFileSync(join(root, 'docs/upstream-parity', plan.report, plan.delta))).toString('utf8');
-  const { total, unchanged } = checkDelta(root, commit, plan, table, delta);
+  const { total, unchanged, missingNew, missingChanged, retained, differences } = checkDelta(root, commit, plan, table, delta);
   console.log('复核上游增量路径', total, '其中与原基线仍逐字相同', unchanged.length);
-  if (values['require-parity']) for (const path of unchanged) console.log('复核旧版路径', path);
+  console.log('新增未见同路径', missingNew.length, '更新未见同路径', missingChanged.length, '上游删除仍保留', retained.length);
+  if (values['list-delta']) {
+    for (const row of differences) console.log(['差异', ...row].join('\t'));
+  } else if (values['require-parity']) for (const path of unchanged) console.log('复核旧版路径', path);
   console.log('尚未完成的模块组', open.length);
   if (values['require-parity']) for (const item of open) console.log(item);
   if (online) await checkLatest(plan);
