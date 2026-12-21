@@ -1681,6 +1681,7 @@ test("createBoundedOutputBuffer keeps bounded head and tail diagnostics", () => 
 	);
 });
 
+// 这两个子进程只回显固定字节。Node 22 的代理实验警告会追加到合并输出，破坏尾部和 JSON 断言。
 test("runCommand bounds captured output while retaining head and tail", async () => {
 	const result = await runCommand(
 		process.execPath,
@@ -1689,6 +1690,7 @@ test("runCommand bounds captured output while retaining head and tail", async ()
 			shell: false,
 			stdout: null,
 			stderr: null,
+			env: { ...process.env, NODE_USE_ENV_PROXY: "0" },
 			maxOutputChars: 20,
 		},
 	);
@@ -2124,7 +2126,7 @@ test("buildPnpmArgs rejects selected files outside the workspace", () => {
 test("Windows long Vitest arguments reach the test process without cmd truncation", async () => {
 	const values = ["a space", "中文", 'a"quote', "%TEMP%", "a&b", "a^b", "long-".repeat(1800)];
 	const echoArgs = ["--dir", ROOT, "exec", "vitest", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", "--", ...values];
-	const options = { platform: "win32", execPath: process.execPath, vitestEntry: "-e", env: { ...process.env, Path: "original-path", PATH: "duplicate-path" } };
+	const options = { platform: "win32", execPath: process.execPath, vitestEntry: "-e", env: { ...process.env, NODE_USE_ENV_PROXY: "0", Path: "original-path", PATH: "duplicate-path" } };
 	for (const npmExecPath of [undefined, "pnpm.cmd"]) {
 		const invocation = resolveTestInvocation(echoArgs, { ...options, npmExecPath });
 		assert.equal(invocation.command, process.execPath);
