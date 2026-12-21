@@ -3885,6 +3885,27 @@
           "hideAll": "Clear selection",
           "reset": "Restore default selection",
           "connectionRequired": "Connect to use these models. Your selections are saved."
+        },
+        "refreshReconnect": "Model list couldn’t be refreshed. Reconnect this provider, then try again.",
+        "withdrawn": {
+          "rowStatus": "Not listed at last refresh",
+          "refreshFound": "No longer offered upstream: {{count}}",
+          "refreshAdded": "New models: {{added}}. No longer offered upstream: {{count}}",
+          "refreshSuspicious": "Not returned this time: {{count}}. The upstream list may be incomplete",
+          "refreshAddedSuspicious": "New models: {{added}}. Not returned this time: {{count}}. The upstream list may be incomplete",
+          "review": "Review models",
+          "heading": "Models no longer offered upstream",
+          "intro": "When {{provider}} was refreshed, the upstream service did not return these models. Select the ones to remove. Engines that still list them are not affected.",
+          "suspicious": "An unusually large number of models are missing. The upstream service may have returned an incomplete list. Refresh again later to confirm, or select only models you know were withdrawn.",
+          "selectAll": "Select all",
+          "selected": "Selected {{count}} of {{total}}",
+          "consequence": "Removed models no longer appear in model selection, and places that use them will show them as unavailable. If the upstream service offers them again, refresh to add them back.",
+          "confirm": "Remove models ({{count}})",
+          "cancel": "Keep models",
+          "removed": "Models removed: {{count}}",
+          "cleanupIncomplete": "Models removed: {{count}}. Some visibility or disable settings could not be cleared",
+          "stale": "The connection changed, so there is nothing to remove. Refresh again to review",
+          "removeFailed": "Could not remove models"
         }
       },
       "remote": {
