@@ -126,8 +126,7 @@ export class SharedTaskHost {
     if (entry.access.applyVerifiedSnapshot(snapshot) || entry.detail === null) {
       for (const previous of entry.detail?.guests ?? []) {
         const current = snapshot.guests.find((guest) => guest.memberId === previous.memberId);
-        // Adding another device invalidates old captures via member version,
-        // but does not revoke the existing devices or their subscriptions.
+        // 同版本可新增设备。删除设备时才撤销原有订阅，旧授权由成员版本失效。
         if (!current || previous.deviceIds.some((id) => !current.deviceIds.includes(id))) {
           this.options.revoke(snapshot.sharedTaskId, previous.memberId);
         }
