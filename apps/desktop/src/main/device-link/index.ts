@@ -19,6 +19,7 @@ import { bindDesktopNetworkSharing, createDesktopNetworkClient } from './desktop
 import { installAgentNetMediaRouting } from './agentNetMedia.js';
 import { openLinkWebSocket } from './linkWebSocket.desktop.js';
 import { tryPeerInvoke, stopFilePeers, stopFilePeerStreams, setFilePeerStreamTransport } from './filePeer';
+import { filePeerSessionStream } from './filePeerSessionRoute.js';
 import { assertBackgroundLinkAccepted, linkOpenCapabilities } from './backgroundLink';
 import { deviceName, initializeDeviceName } from './deviceName';
 import { desktopTransferCodec } from './transferCodec';
@@ -825,8 +826,9 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     return handlers;
   } });
   setFilePeerStreamTransport(
-    (peer) => !isScopedPeer(peer) && outboundOnSession(routedClient, sessionLinks, peer),
+    filePeerSessionStream(routedClient, sessionLinks),
     (peer) => agentNetPeerRoute(peer).path,
+    (peer) => agentNetPeerRoute(peer).rttMs,
   );
   setLinkedShareControlTransport(peer => parseProviderSharePeer(peer)?.role === 'host'
     ? outboundOnSession(routedClient, sessionLinks, peer) : sessionLinks.ownsInbound(peer));
