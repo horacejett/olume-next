@@ -1,4 +1,10 @@
-import { listActivePluginImBindings, reportPluginImStatus, setPluginImPairingCandidates } from '../im/shared/pluginImLaneRuntime.js';
+import {
+  archivePluginImLane, assertPluginImBinding, ensurePluginImLane, findPluginImLane, listActivePluginImBindings,
+  listPluginImLanes, reportPluginImStatus, resetPluginImLane, setPluginImPairingCandidates,
+} from '../im/shared/pluginImLaneRuntime.js';
+import { noteSharedChannelSession } from '../im/shared/channelSessionLanes.js';
+import { isPluginImGuestRouteKey } from './pluginImTaskAdmissionCore.js';
+import { readPluginTaskMessages } from './pluginTaskMessagesCore.js';
 import { isDesktopPluginEngineTaskRow } from '../maker-host/localPluginEngineRuntime.js';
 import { openDesktopPluginEngineTask } from '../maker-host/index.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -872,7 +878,7 @@ import {
 import { dbToMakerAgentKind, makerToDbAgentKind } from '../../shared/agentKindConversion.js';
 import { readWorkflowProgressForSession } from '../workflow-progress/reader.js';
 import { readSessionBackgroundTaskOutputTail } from '../background-task-output/reader.js';
-import { AgentInputCoordinator } from './agent-input-coordinator.js';
+import { AgentInputCoordinator, type AgentInputSendOpts } from './agent-input-coordinator.js';
 import { bindSilentStopContinuationGeneration } from './silentStopContinuationBinding.js';
 import { notePromptPredictionSessionStopped } from './promptPredictionStopLedger.js';
 import {
@@ -1103,7 +1109,7 @@ import {
   prependHandoffToUserMessage,
   type HandoffWireMessage,
 } from './agentHandoff.js';
-import { sanitizeSourceName } from '@cindy/maker-shared/message-source';
+import { readMessageSourcePluginRelay, sanitizeSourceName } from '@cindy/maker-shared/message-source';
 import { registerSessionHandoffIpc } from './sessionHandoffIpc.js';
 import {
   installLocalAgentVisibleSessionHost,
@@ -13680,6 +13686,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     pluginTaskEpoch = snapshot;
     pluginTasks = createPluginTaskService({
       store: createPluginTaskStore(snapshot.client), assertCurrent, assertAuthorized: assertPlugin, resolveRoute,
+      assertImBinding: assertPluginImBinding, findImLane: findPluginImLane,
       readModelPreference: pluginId => {
         const config = readPluginTaskConfig(pluginId);
         // Match the shared resolver: a complete explicit identity does not
@@ -13781,11 +13788,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         await revealAllPluginHiddenTasks(snapshot.client, pluginId, taskId =>
           setSessionHidden({ sessionId: taskId, hidden: false, db: snapshot.client, assertCurrent }));
       },
-      readSession: async taskId => {
+      readSession: async (taskId, imLane) => {
         assertCurrent();
         const [row] = await snapshot.client.drizzle.select().from(sessions).where(eq(sessions.id, taskId)).limit(1);
         assertCurrent();
-        if (!row || row.source !== 'plugin' || row.remoteHostId || (row.orcaRole && row.orcaRole !== 'lead') || !['cc', 'codex', 'pi'].includes(row.agentKind)) return null;
+        if (!row || row.source !== (imLane ? 'bot' : 'plugin') || (imLane && row.agentDeviceId) || row.remoteHostId ||
+          (row.orcaRole && row.orcaRole !== 'lead') || !['cc', 'codex', 'pi'].includes(row.agentKind)) return null;
         const runtime = await readSessionRuntimeProfiles(taskId);
         assertCurrent();
         // A queued input will execute the accepted next-send route. Keep its
@@ -13799,19 +13807,33 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const revision = Number.parseInt(pluginTaskConfigHash('sha256').update(JSON.stringify([resolvedConfig, row.permissionMode, row.planModeEnabled, row.workingDir, row.status, row.orcaRole])).digest('hex').slice(0, 12), 16);
         return { taskId, title: row.title, status: row.status, revision, resolvedConfig, workingDir: row.workingDir ?? undefined, permissionMode: row.permissionMode, planModeEnabled: !!row.planModeEnabled, hidden: row.hiddenAt != null };
       },
-      dispatch: async (pluginId, taskId, clientId, text, images = []) => {
+      dispatch: async (pluginId, taskId, clientId, text, images = [], relay, imAdmission) => {
         assertPlugin(pluginId);
-        // 插件来源只用于标签与 `[消息来源]` 说明;不新增 origin 类型,也不是权限判据。
         const pluginName = sanitizeSourceName(getInstalledGhostName(pluginId));
-        const validate = async () => { assertPlugin(pluginId); await pluginTaskServiceForCurrentOwner!().assertDispatch(pluginId, taskId); assertPlugin(pluginId); };
-        return withPluginMessageAttachments(images, () => assertPlugin(pluginId), async files => {
+        const sourceRelay = readMessageSourcePluginRelay(relay);
+        const assertDispatchCurrent = () => {
+          assertPlugin(pluginId);
+          if (imAdmission) assertPluginImBinding(pluginId, imAdmission.botId, imAdmission.generation);
+        };
+        const validate = async () => {
+          assertDispatchCurrent();
+          const service = pluginTaskServiceForCurrentOwner!();
+          if (imAdmission) await service.assertImTaskDispatch(pluginId, taskId, imAdmission);
+          else await service.assertDispatch(pluginId, taskId);
+          assertDispatchCurrent();
+        };
+        if (imAdmission?.restricted) {
+          await noteSharedChannelSession(taskId);
+          await validate();
+        }
+        return withPluginMessageAttachments(images, assertDispatchCurrent, async files => {
           await validate();
           const outcome = await sendToSessionInternal({ targetSessionId: taskId, clientId,
             message: text, autoReviewUserText: { kind: 'delegated-continuation' }, forceQueue: true, files,
-            sourcePlugin: { pluginId, ...(pluginName ? { name: pluginName } : {}) },
-            authorizationGuard: { validate, assertCurrent: () => assertPlugin(pluginId) }, onAccepted: validate });
+            sourcePlugin: { pluginId, ...(pluginName ? { name: pluginName } : {}), ...(sourceRelay ? { relay: sourceRelay } : {}) },
+            authorizationGuard: { validate, assertCurrent: assertDispatchCurrent }, onAccepted: validate });
           await awaitAgentInputQueueSnapshotPersistence(taskId);
-          assertCurrent();
+          assertDispatchCurrent();
           return outcome;
         });
       },
@@ -13820,7 +13842,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (!inputCoordinator.isQueueRestored(taskId)) throw new PluginTaskError('HOST_NOT_READY', 'Task queue is restoring', true);
         return { execution: readExecution(taskId), pending: inputCoordinator.getQueueControlSnapshot(taskId).pendingQueue };
       },
-      cancel: async (pluginId, taskId, inputClientIds, execution) => {
+      cancel: async (pluginId, taskId, inputClientIds, execution, assertAllowed) => {
         assertPlugin(pluginId);
         await inputCoordinator.ensureQueueRestored(taskId);
         assertCurrent();
@@ -13828,7 +13850,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         await withdrawOwnedSessionInputs({ sessionId: taskId, queue: {
           ensureQueueRestored: async sessionId => {
             await inputCoordinator.ensureQueueRestored(sessionId);
-            await pluginTaskServiceForCurrentOwner!().get(pluginId, taskId);
+            if (assertAllowed) await assertAllowed();
+            else await pluginTaskServiceForCurrentOwner!().get(pluginId, taskId);
             assertPlugin(pluginId);
           },
           getQueueControlSnapshot: sessionId => inputCoordinator.getQueueControlSnapshot(sessionId),
@@ -13841,7 +13864,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           sessionId: taskId, withSessionLock: withSessionRestartLock,
           matches: () => getCurrentDbClientSnapshot() === snapshot && isPluginTaskAuthorized(pluginId) && isSameSessionExecution(readExecution(taskId), execution),
           operation: async () => {
-            await pluginTaskServiceForCurrentOwner!().get(pluginId, taskId);
+            if (assertAllowed) await assertAllowed();
+            else await pluginTaskServiceForCurrentOwner!().get(pluginId, taskId);
             assertPlugin(pluginId);
             if (!isSameSessionExecution(readExecution(taskId), execution)) { stopped = true; return; }
             resetAutomaticRecoveryForExplicitStop(taskId);
@@ -14126,6 +14150,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       case 'reportStatus': return reportPluginImStatus(pluginId, request);
       case 'listBindings': return listActivePluginImBindings(pluginId);
       case 'setPairingCandidates': return setPluginImPairingCandidates(pluginId, request.candidates);
+      case 'ensureLane': return ensurePluginImLane(pluginId, request);
+      case 'listLanes': return listPluginImLanes(pluginId, request);
+      case 'archiveLane': return archivePluginImLane(pluginId, request);
+      case 'resetLane': return resetPluginImLane(pluginId, request);
       case 'models': {
         const snapshot = getCurrentDbClientSnapshot();
         const { available } = await inspectAppDefaultModel();
@@ -14144,29 +14172,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       case 'send': return service.send(pluginId, request);
       case 'readMessages': {
         const snapshot = getCurrentDbClientSnapshot();
-        await service.get(pluginId, request.taskId);
-        if (snapshot !== getCurrentDbClientSnapshot()) throw new PluginTaskError('PERMISSION_DENIED', 'Account changed');
         if (!snapshot) throw new PluginTaskError('HOST_NOT_READY', 'Task storage is unavailable', true);
-        let cursor: { createdAt: number; id: string; rowid?: number } | null = null;
-        if (request.after) {
-          try {
-            cursor = JSON.parse(request.after);
-            if (!cursor || typeof cursor.id !== 'string' || !Number.isSafeInteger(cursor.createdAt)
-              || (cursor.rowid !== undefined && !Number.isSafeInteger(cursor.rowid))) throw new Error('Invalid cursor');
-          } catch { throw new PluginTaskError('INVALID_REQUEST', 'Invalid message cursor'); }
-        }
-        await drainPersistQueue();
-        if (getCurrentDbClientSnapshot() !== snapshot) throw new PluginTaskError('PERMISSION_DENIED', 'Account changed');
-        const page = await getMessagesForHistory({ sessionIds: [request.taskId], workdir: null, fromMs: null, toMs: null,
-          agentKind: null, roles: null, includeRewound: false, limit: request.limit ?? 50, cursor, order: 'asc' });
-        await service.get(pluginId, request.taskId);
-        if (getCurrentDbClientSnapshot() !== snapshot) throw new PluginTaskError('PERMISSION_DENIED', 'Account changed');
-        return { items: page.items.map(({ id, clientId, role, content, createdAt }) => ({ id: clientId ?? id, role, content, createdAt })),
-          nextCursor: page.nextCursor ? JSON.stringify(page.nextCursor) : null };
+        return readPluginTaskMessages(pluginId, request, { service, drainPersistQueue, readHistory: getMessagesForHistory,
+          assertAccountCurrent: () => {
+            if (snapshot !== getCurrentDbClientSnapshot()) throw new PluginTaskError('PERMISSION_DENIED', 'Account changed');
+          },
+        });
       }
-      case 'getRun': return service.getRun(pluginId, request.runId);
-      case 'listRuns': return service.listRuns(pluginId, request.taskId, request.after, request.limit);
-      case 'cancel': return service.cancel(pluginId, request.runId);
+      case 'getRun': return service.getRun(pluginId, request.runId, request.lane);
+      case 'listRuns': return service.listRuns(pluginId, request.taskId, request.after, request.limit, request.lane);
+      case 'cancel': return service.cancel(pluginId, request.runId, request.lane);
       default: throw new PluginTaskError('UNSUPPORTED_CAPABILITY', 'Task operation is unavailable');
     }
   };
@@ -18042,6 +18057,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         .drizzle.select({
           source: sessions.source,
           role: botSessionLinks.role,
+          routeKey: botSessionLinks.routeKey,
           workingDir: sessions.workingDir,
           remoteHostId: sessions.remoteHostId,
           profileStatus: botProfiles.status,
@@ -18081,6 +18097,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ?.persistUserMessage?.clientId;
       await runSchedulerQueuedPreparation(queuedClientId, schedulerQueuedPromptPreparations,
         () => { if (queuedClientId) schedulerQueuedPromptDiscardWatchers.delete(queuedClientId); });
+      const input = args[3] as AgentInputSendOpts | undefined;
+      const admission = queuedClientId?.startsWith('plugin-task:')
+        ? await pluginTaskServiceForCurrentOwner?.().readDispatchAdmission(sessionId, queuedClientId, input?.persistUserMessage?.sourcePlugin?.pluginId)
+        : undefined;
+      const guestLane = botInput?.role === 'channel' && isPluginImGuestRouteKey(botInput.routeKey);
+      if (admission?.restricted && !guestLane) throw new PluginTaskError('PERMISSION_DENIED', 'IM guest workspace is unavailable');
+      if (guestLane) {
+        await noteSharedChannelSession(sessionId);
+        args[3] = { ...input, toolsDisabled: true };
+      }
       return botInput?.remoteHostId ? sendToAgentAcceptedUnlocked(...args)
         : withCindyMakeProjectUse(app.getPath('userData'), botInput?.workingDir, () => sendToAgentAcceptedUnlocked(...args));
     });

@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Session } from '@cindy/maker-core';
-import type { PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
+import {
+  isPairedPluginImLane, isPairedPluginImSender, matchesPluginImTaskAdmission,
+  type PluginImTaskAdmission, type PluginImTaskBinding, type PluginImTaskLane, type PluginImTaskRoute,
+} from './pluginImTaskAdmissionCore.js';
+import type { PluginTaskMessageRelay, PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
 import { isPluginTeamPlanWithinBudget, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS } from '../../shared/pluginTasks.js';
 import type { PluginMessageAttachment } from '../../shared/pluginAttachments.js';
 import { withParsedPluginMessageAttachments, type PluginMessageImage } from '../cindy-media/pluginMessageAttachments.js';
@@ -87,6 +91,17 @@ const fail = (code: string, message: string): never => {
 };
 const terminal = (run: PluginTaskRun) =>
   ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status);
+type StoredPluginTaskRun = PluginTaskRun & {
+  imAdmission?: PluginImTaskAdmission;
+  imLaneRevision?: number;
+};
+const publicRun = (run: StoredPluginTaskRun): PluginTaskRun => {
+  if (run.imAdmission === undefined) return run;
+  const rest = { ...run };
+  delete rest.imAdmission;
+  delete rest.imLaneRevision;
+  return rest;
+};
 const ownsInput = (run: PluginTaskRun, value: string) =>
   value === run.inputMessageId || run.inputClientIds?.includes(value) === true;
 // Object insertion order is not part of the task API; array order still is.
@@ -106,6 +121,8 @@ export interface PluginTaskServiceDeps {
   /** Bound to the captured account/database epoch and plugin availability. */
   assertCurrent(): void;
   assertAuthorized(pluginId: string): void;
+  findImLane?(pluginId: string, route: PluginImTaskRoute): Promise<PluginImTaskLane | null | undefined>;
+  assertImBinding?(pluginId: string, botId: string, generation?: string): PluginImTaskBinding;
   readPermissionMode(pluginId: string): unknown;
   /** Include the inherited new-task selection when the resolver can use it. */
   readModelPreference(pluginId: string): Partial<PluginTaskRoute> & { inheritedDefault?: string };
@@ -136,7 +153,7 @@ export interface PluginTaskServiceDeps {
   /** Uninstall fallback: reveal this plugin's background tasks before ownership is revoked. */
   revealPluginTasks?(pluginId: string): Promise<void>;
   setModel?(taskId: string, route: PluginTaskRoute, assertCurrent: () => Promise<void>): Promise<{ status: string }>;
-  readSession(taskId: string): Promise<PluginTaskView | null>;
+  readSession(taskId: string, imLane?: true): Promise<PluginTaskView | null>;
   readLiveSession(taskId: string): Pick<Session, 'instanceId' | 'stablePlanModeState'> | undefined;
   assertTeamPlanUnstarted?(taskId: string): Promise<void>;
   dispatch(
@@ -145,6 +162,8 @@ export interface PluginTaskServiceDeps {
     clientId: string,
     text: string,
     images?: PluginMessageImage[],
+    relay?: PluginTaskMessageRelay,
+    imAdmission?: PluginImTaskAdmission,
   ): Promise<{ ok: boolean; message?: string }>;
   inspect(
     taskId: string,
@@ -154,6 +173,7 @@ export interface PluginTaskServiceDeps {
     taskId: string,
     inputClientIds: readonly string[],
     execution?: SessionExecutionIdentity,
+    assertAllowed?: () => Promise<void>,
   ): Promise<'cancelled' | 'stopping' | 'stale'>;
   now?: () => number;
   id?: () => string;
@@ -202,12 +222,66 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
     assertCurrent();
     return assertCurrent;
   };
-  const assertDispatch = async (pluginId: string, taskId: string, assertPlanCurrent = capturePlanGuard(taskId)) => {
-    const view = await ownTask(pluginId, taskId);
+  const findLane = async (pluginId: string, route: PluginImTaskRoute, taskId?: string) => {
+    deps.assertAuthorized(pluginId);
+    const binding = deps.assertImBinding?.(pluginId, route.botId);
+    if (!binding || !deps.findImLane) return fail('PERMISSION_DENIED', 'IM connection is unavailable');
+    const lane = await deps.findImLane(pluginId, route);
+    deps.assertCurrent();
+    deps.assertAuthorized(pluginId);
+    const current = deps.assertImBinding?.(pluginId, route.botId, binding.generation);
+    if (!lane || current?.id !== binding.id || lane.binding.id !== binding.id
+      || lane.binding.generation !== binding.generation || lane.binding.pluginId !== pluginId
+      || lane.binding.botId !== route.botId || lane.routeKey !== route.routeKey
+      || (taskId !== undefined && lane.sessionId !== taskId)
+      || (lane.target === 'canonical' && !isPairedPluginImLane(lane))) {
+      return fail('PERMISSION_DENIED', 'IM lane is unavailable');
+    }
+    lane.assertCurrent?.();
+    return lane;
+  };
+  const readDispatchAdmission = async (taskId: string, clientId: string, pluginId?: string) => {
+    if (!clientId.startsWith('plugin-task:')) return undefined;
+    const runId = clientId.slice('plugin-task:'.length).split(':retry:', 1)[0]!;
+    const row = await deps.store.get(runId);
+    deps.assertCurrent();
+    if (!row || (pluginId && row.pluginId !== pluginId) || row.operation !== 'send' || row.targetId !== taskId) return undefined;
+    const run = JSON.parse(row.payload) as StoredPluginTaskRun;
+    if (run.imAdmission) {
+      if (terminal(run) || run.status === 'stopping') return fail('REQUEST_EXPIRED', 'Input was already settled');
+      await assertLane(row.pluginId, taskId, run.imAdmission, run.imLaneRevision);
+    }
+    return run.imAdmission;
+  };
+  const assertLane = async (pluginId: string, taskId: string, admission: PluginImTaskAdmission, revision?: number) => {
+    const lane = await findLane(pluginId, { botId: admission.botId, routeKey: admission.routeKey }, taskId);
+    if (!matchesPluginImTaskAdmission(lane, admission))
+      return fail('PERMISSION_DENIED', 'IM lane authorization changed');
+    if (revision !== undefined && lane.revision !== revision)
+      return fail('REVISION_CONFLICT', 'IM lane configuration changed');
+    return lane;
+  };
+  const readLaneTask = async (pluginId: string, taskId: string, admission: PluginImTaskAdmission) => {
+    await assertLane(pluginId, taskId, admission);
+    const view = await deps.readSession(taskId, true);
+    await assertLane(pluginId, taskId, admission);
+    if (!view || view.status === 'deleted') return fail('TASK_NOT_FOUND', 'Local IM task not found');
+    return view;
+  };
+  const captureImAdmission = async (pluginId: string, route: PluginImTaskRoute, taskId?: string) => {
+    const lane = await findLane(pluginId, route, taskId);
+    const admission: PluginImTaskAdmission = {
+      ...route, bindingId: lane.binding.id, generation: lane.binding.generation,
+      target: lane.target, restricted: !isPairedPluginImLane(lane),
+    };
+    return { lane, admission };
+  };
+  const assertDispatch = async (pluginId: string, taskId: string, assertPlanCurrent = capturePlanGuard(taskId), imAdmission?: PluginImTaskAdmission) => {
+    const view = imAdmission ? await readLaneTask(pluginId, taskId, imAdmission) : await ownTask(pluginId, taskId);
     deps.assertAuthorized(pluginId);
     assertPlanCurrent();
     if (view.status !== 'active') return fail('TASK_BUSY', 'Archived tasks cannot accept input');
-    if (!isPluginTaskPermissionAllowed(view.permissionMode, deps.readPermissionMode(pluginId), view.planModeEnabled))
+    if (view.planModeEnabled || (!imAdmission && !isPluginTaskPermissionAllowed(view.permissionMode, deps.readPermissionMode(pluginId))))
       return fail('PERMISSION_DENIED', 'Task permission exceeds plugin dispatch policy');
     return view;
   };
@@ -234,8 +308,15 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
     const row = await deps.store.get(runId);
     if (!row || row.pluginId !== pluginId || row.operation !== 'send')
       return fail('TASK_NOT_FOUND', 'Run not found');
-    await ownTask(pluginId, row.targetId);
+    const run = JSON.parse(row.payload) as StoredPluginTaskRun;
+    if (run.imAdmission) await readLaneTask(pluginId, row.targetId, run.imAdmission);
+    else await ownTask(pluginId, row.targetId);
     return row;
+  };
+  const assertRunAccess = (row: PluginTaskReceipt, admission: PluginImTaskAdmission | undefined) => {
+    const stored = (JSON.parse(row.payload) as StoredPluginTaskRun).imAdmission;
+    if (hash(stored ?? null) !== hash(admission ?? null))
+      return fail('TASK_NOT_FOUND', 'Run not found');
   };
   const replay = (row: PluginTaskReceipt | undefined, fingerprint: string, legacyFingerprint?: string) => {
     if (row && row.fingerprint !== fingerprint && row.fingerprint !== legacyFingerprint)
@@ -263,24 +344,30 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
   });
   const reconcile = async (row: PluginTaskReceipt): Promise<PluginTaskRun> => {
     const run = JSON.parse(row.payload) as PluginTaskRun;
-    if (terminal(run)) return run;
+    if (terminal(run)) return publicRun(run);
     const observed = await deps.inspect(run.taskId);
     return exclusive(async () => {
       // Native settlement/acceptance may have committed while inspection waited.
       // Re-read behind that same receipt queue, with uninstall ownership checked.
       const latest = await ownRun(row.pluginId, row.id);
       const current = JSON.parse(latest.payload) as PluginTaskRun;
-      if (terminal(current) || latest.revision !== row.revision) return current;
+      if (terminal(current) || latest.revision !== row.revision) return publicRun(current);
       if (observed.pending.some((item) => queuedInputBelongsTo(item, (value) => ownsInput(current, value))))
-        return current;
-      if (isSameSessionExecution(observed.execution, current.execution)) return current;
+        return publicRun(current);
+      if (isSameSessionExecution(observed.execution, current.execution)) return publicRun(current);
       // Lack of a terminal is not success. Never replay an ambiguously dispatched input.
       current.status = 'reconciling';
       current.error = 'No matching live execution or pending input; inspect the task before sending a new request.';
-      return current;
+      return publicRun(current);
     });
   };
   return {
+    captureImAdmission,
+    assertLane,
+    readLaneTask,
+    readDispatchAdmission,
+    assertImTaskDispatch: (pluginId: string, taskId: string, admission: PluginImTaskAdmission) =>
+      assertDispatch(pluginId, taskId, undefined, admission),
     relocatePlugin: (from: string, to: string) => exclusive(async () => {
       await deps.store.relocatePlugin(from, to);
       deps.assertCurrent();
@@ -454,30 +541,50 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       }),
     send: async (
       pluginId: string,
-      request: { taskId: string; requestKey: string; expectedRevision: number; text: string; attachments?: PluginMessageAttachment[] },
+      request: { taskId: string; requestKey: string; expectedRevision: number; text: string; lane?: PluginImTaskRoute; relay?: PluginTaskMessageRelay; attachments?: PluginMessageAttachment[] },
     ): Promise<PluginTaskRun> => completeOperation(() => withParsedPluginMessageAttachments(request.attachments, async images => {
+      const captured = request.lane && await captureImAdmission(pluginId, request.lane, request.taskId);
+      if (captured && !captured.admission.restricted && !isPairedPluginImSender(captured.lane, request.relay))
+        return fail('PERMISSION_DENIED', 'IM sender does not match the paired direct route');
+      const imAdmission = captured ? captured.admission : undefined;
+      const relay = captured && request.relay
+        ? { ...request.relay, chatType: captured.lane.chatType, sender: { ...request.relay.sender, isOwner: !captured.admission.restricted } }
+        : request.relay;
+      const readTask = () => imAdmission
+        ? readLaneTask(pluginId, request.taskId, imAdmission)
+        : ownTask(pluginId, request.taskId);
       const prepared = await exclusive(async () => {
-        const view = await ownTask(pluginId, request.taskId);
-        const fingerprint = hash(images.length
+        const view = await readTask();
+        const contentIdentity: unknown[] = images.length
           ? [request.text, request.expectedRevision, images.map(({ hash, name }) => [hash, name])]
-          : [request.text, request.expectedRevision]);
+          : [request.text, request.expectedRevision];
+        if (relay) contentIdentity.push({ relay });
+        if (imAdmission) contentIdentity.push({ imAdmission });
+        const fingerprint = hash(contentIdentity);
         const previous = replay(
           await deps.store.find(pluginId, 'send', request.taskId, request.requestKey),
           fingerprint,
         );
+        if (imAdmission) await assertLane(pluginId, view.taskId, imAdmission);
         if (previous)
-          return { run: JSON.parse(previous.payload) as PluginTaskRun, dispatch: false as const };
+          return { run: publicRun(JSON.parse(previous.payload) as StoredPluginTaskRun), dispatch: false as const };
         const assertPlanCurrent = capturePlanGuard(view.taskId);
-        if (!isPluginTaskPermissionAllowed(view.permissionMode, deps.readPermissionMode(pluginId), view.planModeEnabled)) return fail('PERMISSION_DENIED', 'Task permission exceeds plugin dispatch policy');
+        if (!imAdmission && !isPluginTaskPermissionAllowed(view.permissionMode, deps.readPermissionMode(pluginId), view.planModeEnabled)) return fail('PERMISSION_DENIED', 'Task permission exceeds plugin dispatch policy');
         if (view.status !== 'active')
           return fail('TASK_BUSY', 'Archived tasks cannot accept input');
-        if (view.revision !== request.expectedRevision)
+        if ((captured ? captured.lane.revision : view.revision) !== request.expectedRevision)
           return fail('REVISION_CONFLICT', 'Task configuration changed');
         await deps.resolveRoute(pluginId, view.resolvedConfig);
-        await assertDispatch(pluginId, view.taskId, assertPlanCurrent);
+        const current = await assertDispatch(pluginId, view.taskId, assertPlanCurrent, imAdmission);
+        if (imAdmission) {
+          await assertLane(pluginId, view.taskId, imAdmission, request.expectedRevision);
+          if (hash(current.resolvedConfig) !== hash(view.resolvedConfig))
+            return fail('REVISION_CONFLICT', 'IM task configuration changed');
+        }
         const runId = id();
-        const run: PluginTaskRun = {
+        const run: StoredPluginTaskRun = {
           runId,
+          ...(imAdmission ? { imAdmission, imLaneRevision: request.expectedRevision } : {}),
           taskId: view.taskId,
           inputMessageId: `plugin-task:${runId}`,
           status: 'queued',
@@ -498,7 +605,8 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       // Never hold the receipt lock while entering Session dispatch/control. The
       // coordinator awaits accept() before vendor dispatch under its own lock.
       try {
-        await assertDispatch(pluginId, prepared.run.taskId, prepared.assertPlanCurrent);
+        await assertDispatch(pluginId, prepared.run.taskId, prepared.assertPlanCurrent, imAdmission);
+        if (imAdmission) await assertLane(pluginId, prepared.run.taskId, imAdmission, request.expectedRevision);
         prepared.assertPlanCurrent();
         dispatchStarted = true;
         const outcome = await deps.dispatch(
@@ -507,6 +615,8 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
           prepared.run.inputMessageId,
           request.text,
           images,
+          relay,
+          imAdmission,
         );
         if (!outcome.ok) failure = 'failed';
       } catch {
@@ -525,7 +635,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
               : 'Dispatch outcome is unknown; this request will not be replayed.';
           await save(row, run);
         }
-        return run;
+        return publicRun(run);
       });
     }).catch(error => {
       const code = (error as { code?: unknown } | null)?.code;
@@ -533,52 +643,65 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
         throw new PluginTaskError(code, code, code === 'TASK_BUSY');
       throw error;
     })),
-    getRun: async (pluginId: string, runId: string) =>
-      reconcile(await exclusive(() => ownRun(pluginId, runId))),
-    listRuns: async (pluginId: string, taskId: string, after = '', limit = 50) => {
+    getRun: async (pluginId: string, runId: string, route?: PluginImTaskRoute): Promise<PluginTaskRun> => {
+      const captured = route && await captureImAdmission(pluginId, route);
+      const row = await exclusive(() => ownRun(pluginId, runId));
+      assertRunAccess(row, captured ? captured.admission : undefined);
+      const run = await reconcile(row);
+      if (captured) await assertLane(pluginId, run.taskId, captured.admission);
+      return publicRun(run);
+    },
+    listRuns: async (pluginId: string, taskId: string, after = '', limit = 50, route?: PluginImTaskRoute) => {
+      const captured = route && await captureImAdmission(pluginId, route, taskId);
+      const admission = captured ? captured.admission : undefined;
+      const readTask = () => admission ? readLaneTask(pluginId, taskId, admission) : ownTask(pluginId, taskId);
       const rows = await exclusive(async () => {
-        await ownTask(pluginId, taskId);
+        await readTask();
         return deps.store.list(pluginId, 'send', taskId, after, limit);
       });
-      const items = await Promise.all(rows.map(reconcile));
-      await exclusive(() => ownTask(pluginId, taskId));
+      const scoped = rows.filter(row => hash((JSON.parse(row.payload) as StoredPluginTaskRun).imAdmission ?? null) === hash(admission ?? null));
+      const items = await Promise.all(scoped.map(reconcile));
+      await exclusive(readTask);
       deps.assertCurrent();
       deps.assertAuthorized(pluginId);
       return { items, nextCursor: rows.length === limit ? rows.at(-1)!.id : null };
     },
-    cancel: (pluginId: string, runId: string): Promise<PluginTaskRun> => completeOperation(async () => {
+    cancel: (pluginId: string, runId: string, route?: PluginImTaskRoute): Promise<PluginTaskRun> => completeOperation(async () => {
+      const captured = route && await captureImAdmission(pluginId, route);
+      const admission = captured ? captured.admission : undefined;
       const prepared = await exclusive(async () => {
         const row = await ownRun(pluginId, runId);
-        const run = JSON.parse(row.payload) as PluginTaskRun;
+        assertRunAccess(row, admission);
+        const run = JSON.parse(row.payload) as StoredPluginTaskRun;
         if (terminal(run)) return run;
         deps.assertAuthorized(pluginId);
         run.status = 'stopping';
         await save(row, run);
         return run;
       });
-      if (terminal(prepared)) return prepared;
+      if (terminal(prepared)) return publicRun(prepared);
       deps.assertAuthorized(pluginId);
-      const outcome = await deps.cancel(
-        pluginId,
-        prepared.taskId,
-        [prepared.inputMessageId, ...(prepared.inputClientIds ?? [])],
-        prepared.execution,
-      );
+      const inputIds = [prepared.inputMessageId, ...(prepared.inputClientIds ?? [])];
+      const validate = admission ? async () => { await assertLane(pluginId, prepared.taskId, admission); } : undefined;
+      const outcome = validate
+        ? await deps.cancel(pluginId, prepared.taskId, inputIds, prepared.execution, validate)
+        : await deps.cancel(pluginId, prepared.taskId, inputIds, prepared.execution);
       return exclusive(async () => {
         const row = await ownRun(pluginId, runId);
-        const run = JSON.parse(row.payload) as PluginTaskRun;
-        if (terminal(run)) return run;
+        assertRunAccess(row, admission);
+        const run = JSON.parse(row.payload) as StoredPluginTaskRun;
+        if (terminal(run)) return publicRun(run);
         run.status = outcome === 'stale' ? 'reconciling' : outcome;
         if (outcome === 'cancelled') run.completedAt = now();
         await save(row, run);
-        return run;
+        return publicRun(run);
       });
     }),
     /** Awaited before vendor dispatch. Aliases are native recovery provenance, never caller input. */
     accept: (taskId: string, item: OwnedQueuedInput, execution: SessionExecutionIdentity) =>
       exclusive(async () => {
         for (const row of await deps.store.forSession(taskId)) {
-          const run = JSON.parse(row.payload) as PluginTaskRun;
+          const run = JSON.parse(row.payload) as StoredPluginTaskRun;
           if (!queuedInputBelongsTo(item, (clientId) => ownsInput(run, clientId))) continue;
           if (terminal(run) || run.status === 'stopping') {
             if (
@@ -589,20 +712,20 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
             return fail('REQUEST_EXPIRED', 'Input was already settled');
           }
           const assertPlanCurrent = capturePlanGuard(taskId, execution);
-          const view = await ownTask(row.pluginId, taskId);
-          assertPlanCurrent();
-          if (view.status !== 'active') return fail('TASK_BUSY', 'Archived tasks cannot accept input');
-          if (!isPluginTaskPermissionAllowed(view.permissionMode, deps.readPermissionMode(row.pluginId), view.planModeEnabled)) return fail('PERMISSION_DENIED', 'Task permission exceeds plugin dispatch policy');
+          if (run.imAdmission) await assertLane(row.pluginId, taskId, run.imAdmission, run.imLaneRevision);
+          const view = await assertDispatch(row.pluginId, taskId, assertPlanCurrent, run.imAdmission);
           if (hash(view.resolvedConfig) !== hash(run.acceptedConfig))
             return fail('ROUTE_UNAVAILABLE', 'Accepted route changed before dispatch');
           await deps.resolveRoute(row.pluginId, run.acceptedConfig);
-          await assertDispatch(row.pluginId, taskId, assertPlanCurrent);
+          await assertDispatch(row.pluginId, taskId, assertPlanCurrent, run.imAdmission);
+          if (run.imAdmission) await assertLane(row.pluginId, taskId, run.imAdmission, run.imLaneRevision);
           assertPlanCurrent();
           run.inputClientIds = [...new Set([...(run.inputClientIds ?? []), item.clientId])];
           run.execution = execution;
           run.status = 'running';
           await save(row, run);
-          await assertDispatch(row.pluginId, taskId, assertPlanCurrent);
+          await assertDispatch(row.pluginId, taskId, assertPlanCurrent, run.imAdmission);
+          if (run.imAdmission) await assertLane(row.pluginId, taskId, run.imAdmission, run.imLaneRevision);
           assertPlanCurrent();
         }
       }),

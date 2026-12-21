@@ -41,6 +41,7 @@ import {
   type BotImConnectionGroupsPayload,
   PLUGIN_IM_GROUP_TOOLS_SUPPORTED,
   type BotImConnectionListPayload,
+  type BotImConnectionLanesPayload,
   type BotImConnectionRecord,
   type BotImConnectionRemoveResult,
   type BotImConnectionView,
@@ -90,6 +91,8 @@ export interface BotImConnectionRuntimeDeps {
     has(id: string): boolean;
     unbind(id: string): Promise<void>;
     unbindForBot(botId: string): Promise<void>;
+    lanes(id: string): Promise<BotImConnectionLanesPayload>;
+    manageLane(id: string, sessionId: string, action: 'reset' | 'archive'): Promise<BotImConnectionLanesPayload>;
   };
   /** Drain the shared WeChat transport and cancel queued work before clearing its owner. */
   removeWechatCompanionBinding(update: () => void, isCurrent: () => boolean): Promise<void>;
@@ -847,7 +850,8 @@ export function registerBotImConnectionIpc(): void {
     assertTrustedAppRendererEvent(e);
     const id = (payload as { id?: unknown } | null)?.id;
     if (!isBotImConnectionId(id)) throwIpcError('INVALID_PARAMS', 'id is invalid');
-    return listBotImConnectionLanes(id, laneOptions);
+    const plugins = deps?.pluginConnections;
+    return plugins?.has(id) ? plugins.lanes(id) : listBotImConnectionLanes(id, laneOptions);
   });
   ipcMain.handle('botImConnection:reset-lane', (e, payload) => {
     assertTrustedAppRendererEvent(e);
@@ -856,7 +860,10 @@ export function registerBotImConnectionIpc(): void {
     if (typeof p.sessionId !== 'string' || !/^[A-Za-z0-9_.:-]{1,200}$/.test(p.sessionId)) {
       throwIpcError('INVALID_PARAMS', 'sessionId is invalid');
     }
-    return resetBotImConnectionLane(p.id, p.sessionId, laneOptions);
+    const plugins = deps?.pluginConnections;
+    return plugins?.has(p.id)
+      ? plugins.manageLane(p.id, p.sessionId, 'reset')
+      : resetBotImConnectionLane(p.id, p.sessionId, laneOptions);
   });
 }
 

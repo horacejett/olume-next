@@ -157,6 +157,35 @@ const dbLaneStore: BotImLaneStore = {
 
 let store: BotImLaneStore = dbLaneStore;
 
+export function readBotImLaneActivity(sessionId: string) {
+  return store.readActivity(sessionId);
+}
+
+export async function readBotImLaneArchiveActivity(sessionId: string, messageId?: string | null) {
+  const db = getDbClient().drizzle;
+  const afterAnchor = messageId == null
+    ? undefined
+    : sql`rowid > coalesce((select rowid from messages where id = ${messageId} and session_id = ${sessionId}), 0)`;
+  const [latest] = await db.select({ id: messages.id }).from(messages).where(and(
+    eq(messages.sessionId, sessionId),
+    isNull(messages.rewindAt),
+    inArray(messages.role, ['user', 'assistant', 'error']),
+    afterAnchor,
+  )).orderBy(desc(sql<number>`rowid`)).limit(1);
+  return { messageId: latest?.id ?? null, hasNewActivity: latest !== undefined };
+}
+
+export function isBotImLaneRunning(sessionId: string): boolean {
+  return deps?.isTurnRunning(sessionId) === true;
+}
+
+export async function restartBotImLaneSession(sessionId: string, assertCurrent?: () => void): Promise<void> {
+  if (!deps) throwIpcError('PRECONDITION_FAILED', 'LANE_RESET_UNAVAILABLE');
+  assertCurrent?.();
+  await deps.restartSession(sessionId);
+  assertCurrent?.();
+}
+
 type ParsedLane = { kind: Exclude<BotImLaneKind, 'owner-dm'>; chatId: string; threadId: string | null };
 
 /** 拆专线 route key 的尾段(`g:<chatId>[:t:<threadId>]` / `dm:<userId>`); 认不出返回 null。 */

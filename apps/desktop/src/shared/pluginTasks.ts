@@ -1,3 +1,5 @@
+import type { MessageSourcePluginRelay } from '@cindy/maker-shared/message-source';
+export type PluginTaskMessageRelay = MessageSourcePluginRelay;
 export type { PluginImBindingView } from '@cindy/plugin-protocol';
 import type { BotImPluginPairingCandidate, BotImPluginStatusKind } from './botImConnection.js';
 import type { PluginMessageAttachment } from './pluginAttachments.js';
@@ -79,6 +81,16 @@ export function isPluginTeamPlanWithinBudget(plan: unknown): boolean {
 export const PLUGIN_TASK_PERMISSION_MODES = ['ask', 'auto', 'bypassPermissions'] as const;
 export type PluginTaskPermissionMode = (typeof PLUGIN_TASK_PERMISSION_MODES)[number];
 
+export function isPluginTaskPermissionMode(value: unknown): value is PluginTaskPermissionMode {
+  return typeof value === 'string' && (PLUGIN_TASK_PERMISSION_MODES as readonly string[]).includes(value);
+}
+
+export interface PluginImProjectOverride {
+  route?: PluginTaskRoute;
+  permissionMode?: PluginTaskPermissionMode;
+  permissionGrant?: string;
+}
+
 export interface PluginImLaneRef {
   botId: string;
   routeKey: string;
@@ -98,10 +110,23 @@ export interface PluginImLaneView extends PluginImLaneRef {
 export type PluginImLaneRequest =
   | { kind: 'listBindings' }
   | { kind: 'setPairingCandidates'; candidates: BotImPluginPairingCandidate[] }
-  | { kind: 'reportStatus'; botId: string; status: BotImPluginStatusKind; detail?: string };
+  | { kind: 'reportStatus'; botId: string; status: BotImPluginStatusKind; detail?: string }
+  | (PluginImLaneRef & {
+      kind: 'ensureLane';
+      senderId?: string;
+      chatType: 'direct' | 'group';
+      title?: string;
+      target?: 'channel' | 'canonical';
+      routeOverride?: PluginImProjectOverride;
+      permissionMode?: PluginTaskPermissionMode;
+    })
+  | { kind: 'listLanes'; botId: string }
+  | (PluginImLaneRef & { kind: 'archiveLane' | 'resetLane'; expectedRevision: number })
+  | (PluginImLaneRef & { kind: 'setLaneModel'; expectedRevision: number; route: PluginTaskRoute | 'plugin-default' });
 
-export type PluginImLaneRequestOf<K extends PluginImLaneRequest['kind']> = Extract<PluginImLaneRequest, { kind: K }>;
-
+export type PluginImLaneRequestOf<K extends PluginImLaneRequest['kind']> = Extract<PluginImLaneRequest, { kind: K }>
+  | (K extends 'archiveLane' | 'resetLane' ? PluginImLaneRef & { kind: K; expectedRevision: number } : never);
+export const PLUGIN_IM_CONVERSATION_LABEL_MAX_CHARS = 120;
 export type PluginTaskRequest = (
   | ({ type: 'tasks-request' } & PluginImLaneRequest)
   | { type: 'tasks-request'; kind: 'capabilities' | 'models' }
@@ -125,19 +150,21 @@ export type PluginTaskRequest = (
   | { type: 'tasks-request'; kind: 'setTeamPlan'; taskId: string; plan: PluginTeamPlan }
   | { type: 'tasks-request'; kind: 'releaseWorker'; taskId: string; workerId: string; completedAt: number }
   | { type: 'tasks-request'; kind: 'requestWriteAccess'; taskId: string; mode?: 'acceptEdits' | 'auto' }
-  | { type: 'tasks-request'; kind: 'readMessages'; taskId: string; after?: string; limit?: number }
+  | { type: 'tasks-request'; kind: 'readMessages'; taskId: string; lane?: PluginImLaneRef; progressForRun?: string; after?: string; limit?: number }
   | {
       type: 'tasks-request';
       kind: 'send';
       taskId: string;
+      lane?: PluginImLaneRef;
+      relay?: PluginTaskMessageRelay;
       requestKey: string;
       expectedRevision: number;
       text: string;
       attachments?: PluginMessageAttachment[];
     }
-  | { type: 'tasks-request'; kind: 'getRun'; runId: string }
-  | { type: 'tasks-request'; kind: 'listRuns'; taskId: string; after?: string; limit?: number }
-  | { type: 'tasks-request'; kind: 'cancel'; runId: string; requestKey: string }
+  | { type: 'tasks-request'; kind: 'getRun'; runId: string; lane?: PluginImLaneRef }
+  | { type: 'tasks-request'; kind: 'listRuns'; taskId: string; lane?: PluginImLaneRef; after?: string; limit?: number }
+  | { type: 'tasks-request'; kind: 'cancel'; runId: string; lane?: PluginImLaneRef; requestKey: string }
 ) & { /** Opaque page origin; never a permission grant. */ mobilePageId?: string };
 export type PluginTaskResult =
   | { ok: true; data: unknown }

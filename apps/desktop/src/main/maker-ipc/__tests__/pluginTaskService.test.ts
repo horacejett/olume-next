@@ -20,6 +20,8 @@ import {
   type PluginTaskServiceDeps,
 } from '../pluginTaskService.js';
 import type { PluginTaskView } from '../../../shared/pluginTasks.js';
+import { readPluginTaskMessages } from '../pluginTaskMessagesCore.js';
+import { isPluginImGuestRouteKey } from '../pluginImTaskAdmissionCore.js';
 import { controlOwnedSessionExecution, isSameSessionExecution, withdrawOwnedSessionInputs } from '../sessionExecutionOwnership.js';
 import { PLUGIN_TEAM_PLAN_MAX_JSON_CHARS, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS } from '../../../shared/pluginTasks.js';
 
@@ -261,7 +263,7 @@ describe('plugin dispatch uses live Plan execution authority', () => {
       agentKind: 'pi', workDir: '/answer', permissionMode: 'auto', logger,
       capabilities: { planMode: { supported: true } } as never,
       handle: { id: 'pi', agentKind: 'pi', model: 'test',
-        async *events() { await eventsClosed; }, async close() { releaseEvents(); }, setInteractionResolver() {},
+        async *events() { await eventsClosed; yield* []; }, async close() { releaseEvents(); }, setInteractionResolver() {},
         getPlanMode: () => false, getExecutionPlanMode: () => executionPlan,
         setPlanMode: async () => { await switching; },
       } as never,
@@ -392,7 +394,7 @@ it.each(['restore','restart'] as const)('the production cancel adapter rechecks 
     readExecution:()=>f.execution,resetAutomaticRecoveryForExplicitStop:vi.fn(),contextOverflowRolloverHolder:null,
     sessionControlService:{stopSessionTurn:stop}};
   const source=readFileSync(new URL('../register.ts',import.meta.url),'utf8');
-  const start=source.indexOf('      cancel: async (pluginId, taskId, inputClientIds, execution) => {');
+  const start=source.indexOf('      cancel: async (pluginId, taskId, inputClientIds, execution, assertAllowed) => {');
   const block=source.slice(start+'      cancel: '.length,source.indexOf('\n      },',start)+8);
   const js=ts.transpileModule('return ('+block+');',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   const cancel=new Function(...Object.keys(deps),js)(...Object.values(deps));
@@ -1391,4 +1393,157 @@ describe('background tasks', () => {
     expect(revoke).toHaveBeenCalledTimes(1);
     expect(remove).not.toHaveBeenCalled();
   });
+});
+
+function companionImFixture(chatType: 'group' | 'direct', target: 'canonical' | 'channel') {
+  const f = fixture();
+  const binding = {
+    botId: 'bot', pluginId: 'p', id: 'binding', generation: 'initial',
+    ownerSenderId: 'paired-sender', ownerRouteKey: 'paired-route',
+  };
+  const ref = { botId: binding.botId, routeKey: binding.ownerRouteKey };
+  const lane = {
+    ...ref, binding, chatType, target, sessionId: 'companion-task', revision: 2,
+    isOwnerLane: chatType === 'direct',
+  };
+  let state: 'active' | 'unbound' | 'disabled' = 'active';
+  const assertImBinding = vi.fn((pluginId, botId, generation) => {
+    if (state !== 'active' || pluginId !== binding.pluginId || botId !== binding.botId
+      || (generation !== undefined && generation !== binding.generation))
+      throw new PluginTaskError('PERMISSION_DENIED', 'Binding unavailable');
+    return { ...binding };
+  });
+  const findImLane = vi.fn(async () => ({ ...lane, binding: { ...binding } }));
+  f.tasks.set(lane.sessionId, {
+    taskId: lane.sessionId, title: 'IM', resolvedConfig: f.route, revision: 42,
+    status: 'active', permissionMode: chatType === 'direct' ? 'bypassPermissions' : 'ask',
+  });
+  const service = createPluginTaskService({ ...f.deps, assertImBinding, findImLane });
+  const request = {
+    taskId: lane.sessionId, lane: ref, expectedRevision: lane.revision, requestKey: 'message', text: 'Hello',
+    relay: { platform: 'external', chatType, sender: { id: binding.ownerSenderId, name: 'Sender', isOwner: true } },
+  };
+  return { ...f, service, binding, lane, ref, request, findImLane, setState: (next: typeof state) => { state = next; } };
+}
+
+it('uses the companion lane receipt for dispatch, idempotency, history and cancel while reducing claimed group authority', async () => {
+  const f = companionImFixture('group', 'channel');
+  const run = await f.service.send('p', f.request);
+  expect(await f.service.send('p', f.request)).toEqual(run);
+  expect(f.deps.dispatch).toHaveBeenCalledTimes(1);
+  expect(f.deps.dispatch).toHaveBeenCalledWith('p', f.lane.sessionId, run.inputMessageId, 'Hello', [],
+    { ...f.request.relay, sender: { ...f.request.relay.sender, isOwner: false } },
+    expect.objectContaining({ restricted: true, bindingId: f.binding.id }));
+  expect(run).not.toHaveProperty('imAdmission');
+  await expect(f.service.getRun('p', run.runId)).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+  await expect(f.service.listRuns('p', f.lane.sessionId, undefined, undefined, f.ref)).resolves.toMatchObject({
+    items: [expect.objectContaining({ runId: run.runId })],
+  });
+  await expect(f.service.cancel('p', run.runId, f.ref)).resolves.toMatchObject({ status: 'cancelled' });
+  expect(f.deps.cancel).toHaveBeenCalledWith('p', f.lane.sessionId, [run.inputMessageId], undefined,
+    expect.any(Function));
+});
+
+it('requires paired direct sender and exact session before canonical dispatch', async () => {
+  const f = companionImFixture('direct', 'canonical');
+  const send = (sender: typeof f.request.relay.sender) =>
+    f.service.send('p', { ...f.request, relay: { ...f.request.relay, sender } });
+  await expect(send({ ...f.request.relay.sender, id: 'unpaired' })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(send({ ...f.request.relay.sender, isOwner: false })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(f.service.send('p', { ...f.request, taskId: 'private-task' })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  expect(f.deps.dispatch).not.toHaveBeenCalled();
+  await expect(send(f.request.relay.sender)).resolves.toMatchObject({ taskId: f.lane.sessionId });
+  const group = companionImFixture('group', 'canonical');
+  await expect(group.service.send('p', group.request)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+});
+
+it.each(['unbound', 'disabled'] as const)('immediately denies %s connections and rejects previously queued dispatch', async state => {
+  const f = companionImFixture('group', 'channel');
+  const request = f.request;
+  const run = await f.service.send('p', request);
+  f.setState(state);
+  await expect(f.service.send('p', request)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(f.service.getRun('p', run.runId, f.ref)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(f.service.cancel('p', run.runId, f.ref)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(f.service.readDispatchAdmission(f.lane.sessionId, run.inputMessageId, 'p')).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(f.service.accept(f.lane.sessionId, { clientId: run.inputMessageId }, f.execution))
+    .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  expect(f.deps.dispatch).toHaveBeenCalledTimes(1);
+  expect(f.deps.cancel).not.toHaveBeenCalled();
+});
+
+it('rechecks the binding generation after lane resolution and rejects stale queue releases', async () => {
+  const f = companionImFixture('group', 'channel');
+  const run = await f.service.send('p', f.request);
+  f.findImLane.mockImplementationOnce(async () => {
+    const prior = { ...f.lane, binding: { ...f.binding } };
+    f.binding.generation = 'rebound';
+    return prior;
+  });
+  await expect(f.service.readDispatchAdmission(f.lane.sessionId, run.inputMessageId, 'p')).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(f.service.readDispatchAdmission(f.lane.sessionId, run.inputMessageId, 'p')).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+});
+
+it('rejects a queued IM message if its lane was reset after enqueue', async () => {
+  const f = companionImFixture('group', 'channel');
+  const run = await f.service.send('p', f.request);
+  f.lane.revision++;
+  await expect(f.service.accept(f.lane.sessionId, { clientId: run.inputMessageId }, f.execution))
+    .rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  await expect(f.service.readDispatchAdmission(f.lane.sessionId, run.inputMessageId, 'p'))
+    .rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+});
+
+it('scopes canonical history to the matching plugin run, including its final answer only on completion', async () => {
+  const f = companionImFixture('direct', 'canonical');
+  const run = await f.service.send('p', f.request);
+  const readHistory = vi.fn(async () => ({ items: [], nextCursor: null, hasMore: false }));
+  const read = (progressForRun?: string) => readPluginTaskMessages('p', {
+    type: 'tasks-request', kind: 'readMessages', lane: f.ref, taskId: f.lane.sessionId, progressForRun,
+  }, { service: f.service, readHistory, assertAccountCurrent: f.deps.assertCurrent, drainPersistQueue: async () => {} });
+  await expect(read()).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(read('other-run')).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+  expect(readHistory).not.toHaveBeenCalled();
+  await f.service.accept(run.taskId, { clientId: run.inputMessageId }, f.execution);
+  await read(run.runId);
+  expect(readHistory).toHaveBeenLastCalledWith(expect.objectContaining({
+    sessionIds: [f.lane.sessionId], fromMs: run.acceptedAt, pluginProgressInputId: run.inputMessageId,
+    pluginOutputMessageId: undefined,
+  }));
+  await f.service.settle(run.taskId, f.execution, 'completed', 'answer-id');
+  await read(run.runId);
+  expect(readHistory).toHaveBeenLastCalledWith(expect.objectContaining({
+    sessionIds: [f.lane.sessionId], pluginProgressInputId: run.inputMessageId, pluginOutputMessageId: 'answer-id',
+  }));
+  readHistory.mockImplementationOnce(async () => {
+    f.setState('unbound');
+    return { items: [], nextCursor: null, hasMore: false };
+  });
+  await expect(read(run.runId)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+});
+
+it('disables local tools at the final send boundary for guest lanes even on a restored queue', async () => {
+  const source = readFileSync(new URL('../register.ts', import.meta.url), 'utf8');
+  const start = source.indexOf('      const input = args[3] as AgentInputSendOpts | undefined;');
+  const end = source.indexOf('      return botInput?.remoteHostId ? sendToAgentAcceptedUnlocked', start);
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  const js = ts.transpileModule('return async (args, botInput, sessionId, queuedClientId) => {' +
+    source.slice(start, end) + ' return args[3]; };', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const f = companionImFixture('group', 'channel');
+  const run = await f.service.send('p', f.request);
+  const deps = { isPluginImGuestRouteKey, noteSharedChannelSession: vi.fn(), PluginTaskError,
+    pluginTaskServiceForCurrentOwner: () => f.service };
+  const invoke = new Function(...Object.keys(deps), js)(...Object.values(deps));
+  const send = (routeKey: string, id?: string) => invoke([null, null, null,
+    { persistUserMessage: { sourcePlugin: { pluginId: 'p' } } }],
+    { role: 'channel', routeKey }, run.taskId, id);
+  const guest = 'im:plugin:abcdef123456:guest:key';
+  const owner = 'im:plugin:abcdef123456:owner:key';
+  await expect(send(guest)).resolves.toMatchObject({ toolsDisabled: true });
+  await expect(send(guest, run.inputMessageId)).resolves.toMatchObject({ toolsDisabled: true });
+  await expect(send(owner, run.inputMessageId)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  expect(deps.noteSharedChannelSession).toHaveBeenCalledTimes(2);
+  f.setState('disabled');
+  await expect(send(guest, run.inputMessageId)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { PLUGIN_IM_BINDINGS_CHANGED } from '@cindy/plugin-protocol';
 
@@ -5,22 +6,35 @@ import {
   isPluginImExternalId,
   isPluginImSenderId,
   normalizePluginImPairingCandidates,
+  type BotImConnectionLanesPayload,
   type BotImPluginBindInput,
   type BotImPluginConnectionView,
 } from '../../../shared/botImConnection.js';
+import { normalizeBotModelRoute } from '../../../shared/botModelChain.js';
 import type {
-  PluginImBindingView, PluginImLaneRequestOf,
+  PluginImBindingView, PluginImLaneRef, PluginImLaneRequestOf, PluginImLaneView, PluginTaskRoute,
 } from '../../../shared/pluginTasks.js';
 import { getDbClient } from '../../localDb/client/current.js';
 import { botProfiles } from '../../localDb/schema.js';
+import { resolveBotCanonicalSession } from '../../maker-ipc/botCanonicalSessionRegistry.js';
 import { requireObject, throwIpcError } from '../../utils/ipcValidate.js';
 import {
+  isBotImLaneRunning, readBotImLaneActivity, readBotImLaneArchiveActivity, restartBotImLaneSession,
+} from './botImLaneRuntime.js';
+import {
   connectPluginImBinding, disconnectPluginImBindings, listPluginImBindings, pluginImOwnerGuard, readPluginImBindings,
-  updatePluginImBinding, type PluginImBinding,
+  updatePluginImBinding, type PluginImBinding, type PluginImStoredLane,
 } from './pluginImConnectionStoreCore.js';
 import { clearPluginImPairingCandidates, pluginImCandidateViews, replacePluginImCandidates } from './pluginImPairingCandidates.js';
 
 export type { PluginImBinding } from './pluginImConnectionStoreCore.js';
+export type ApplyPluginImLaneModel = (
+  sessionId: string, route: PluginTaskRoute, assertCurrent: () => void,
+) => Promise<void>;
+export type RestorePluginImLaneModel = (
+  sessionId: string, assertCurrent: () => void, clearOverride: () => Promise<PluginImLaneView>,
+) => Promise<PluginImLaneView>;
+
 interface PluginDescriptor {
   name: string;
   enabled: boolean;
@@ -34,6 +48,7 @@ interface PluginImPorts {
 }
 
 let ports: PluginImPorts | undefined;
+const operations = new Map<string, Promise<unknown>>();
 
 export function configurePluginImLanes(next: PluginImPorts | undefined): void {
   ports = next;
@@ -170,6 +185,57 @@ function bindingGuard(binding: PluginImBinding): () => void {
   };
 }
 
+function routeFor(binding: PluginImBinding, lane: Pick<PluginImLaneView, 'routeKey' | 'chatType' | 'isOwnerLane' | 'permissionMode'>): string {
+  const sender = lane.isOwnerLane ? binding.ownerSenderId : undefined;
+  const key = createHash('sha256').update(JSON.stringify([lane.chatType, lane.routeKey, sender])).digest('hex');
+  const permission = lane.isOwnerLane && lane.permissionMode ? `:${lane.permissionMode}` : '';
+  return `im:plugin:${binding.id}:${lane.isOwnerLane ? 'owner' : 'guest'}:${key}${permission}`;
+}
+
+export function readPluginImLaneModelOverride(botId: string, sessionId: string, routeKey: string | null) {
+  if (!routeKey?.startsWith('im:plugin:')) return null;
+  const binding = listPluginImBindings().find((entry) => entry.botId === botId && routeKey.startsWith(`im:plugin:${entry.id}:`));
+  const lane = binding?.lanes.find((entry) => entry.sessionId === sessionId);
+  const route = lane?.routeOverride;
+  if (!binding || !lane || !route || routeFor(binding, lane) !== routeKey) return null;
+  return normalizeBotModelRoute({ ...route, harness: route.agentKind === 'cc' ? 'claude' : route.agentKind });
+}
+
+async function currentSession(binding: PluginImBinding, lane: PluginImStoredLane): Promise<string | null> {
+  if (lane.target === 'channel') {
+    const { findBotChannelLaneSession } = await import('../../localDb/ipc/bots.js');
+    return findBotChannelLaneSession(binding.botId, routeFor(binding, lane));
+  }
+  const result = await resolveBotCanonicalSession(binding.botId);
+  return result.status === 'resolved' ? result.sessionId : null;
+}
+
+export async function findPluginImLane(pluginId: string, ref: PluginImLaneRef) {
+  const binding = assertPluginImBinding(pluginId, ref.botId);
+  const assertCurrent = bindingGuard(binding);
+  const lane = binding.lanes.find((entry) => entry.routeKey === ref.routeKey);
+  if (!lane) throwIpcError('NOT_FOUND', 'LANE_NOT_FOUND');
+  await requireActiveBot(ref.botId);
+  assertCurrent();
+  if (await currentSession(binding, lane) !== lane.sessionId) throwIpcError('NOT_FOUND', 'LANE_NOT_FOUND');
+  assertCurrent();
+  return { ...lane, binding, assertCurrent };
+}
+
+function serial<T>(key: string, op: () => Promise<T>): Promise<T> {
+  const result = (operations.get(key) ?? Promise.resolve()).catch(() => {}).then(op);
+  operations.set(key, result);
+  const finish = () => { if (operations.get(key) === result) operations.delete(key); };
+  void result.then(finish, finish);
+  return result;
+}
+
+function publicLane(lane: PluginImStoredLane): PluginImLaneView {
+  const view = { ...lane };
+  delete view.archived;
+  return view;
+}
+
 export async function reportPluginImStatus(pluginId: string, request: PluginImLaneRequestOf<'reportStatus'>): Promise<{ reported: true }> {
   const binding = assertPluginImBinding(pluginId, request.botId);
   const assertCurrent = bindingGuard(binding);
@@ -179,4 +245,185 @@ export async function reportPluginImStatus(pluginId: string, request: PluginImLa
   }, assertCurrent);
   ports?.changed();
   return { reported: true };
+}
+
+export async function ensurePluginImLane(
+  pluginId: string, request: PluginImLaneRequestOf<'ensureLane'>, applyModel?: ApplyPluginImLaneModel,
+): Promise<PluginImLaneView> {
+  const binding = assertPluginImBinding(pluginId, request.botId);
+  const assertCurrent = bindingGuard(binding);
+  return serial(binding.id, async () => {
+    assertCurrent();
+    await requireActiveBot(binding.botId);
+    assertCurrent();
+    const current = assertPluginImBinding(pluginId, binding.botId, binding.generation);
+    const isOwnerLane = request.chatType === 'direct' && current.ownerRouteKey === request.routeKey;
+    if (request.senderId !== undefined && current.ownerRouteKey === request.routeKey
+      && (!isOwnerLane || request.senderId !== current.ownerSenderId)) throwIpcError('PERMISSION_DENIED', 'IM_OWNER_CHAT_REQUIRED');
+    const target = request.target ?? 'channel';
+    if (target === 'canonical' && !isOwnerLane) throwIpcError('PERMISSION_DENIED', 'IM_OWNER_CHAT_REQUIRED');
+    const permissionMode = request.permissionMode ?? request.routeOverride?.permissionMode;
+    if (request.permissionMode && request.routeOverride?.permissionMode && request.permissionMode !== request.routeOverride.permissionMode) {
+      throwIpcError('INVALID_PARAMS', 'IM_PERMISSION_CONFLICT');
+    }
+    if ((!isOwnerLane && permissionMode !== undefined && permissionMode !== 'ask') || request.routeOverride?.permissionGrant) {
+      throwIpcError('PERMISSION_DENIED', 'CONFIRMATION_REQUIRED');
+    }
+    if (target === 'canonical' && (request.routeOverride || permissionMode)) {
+      throwIpcError('INVALID_PARAMS', 'IM_CANONICAL_CONTROL_UNAVAILABLE');
+    }
+    const existing = current.lanes.find((lane) => lane.routeKey === request.routeKey);
+    if (existing && (existing.target !== target || existing.chatType !== request.chatType || existing.isOwnerLane !== isOwnerLane)) {
+      throwIpcError('INVALID_PARAMS', 'IM_LANE_ROUTE_CONFLICT');
+    }
+    if (existing && await currentSession(current, existing) === existing.sessionId) {
+      assertCurrent();
+      return publicLane(existing);
+    }
+    assertCurrent();
+    const initial = { botId: binding.botId, routeKey: request.routeKey, chatType: request.chatType,
+      target, title: request.title ?? request.routeKey, isOwnerLane, permissionMode, revision: (existing?.revision ?? 0) + 1 };
+    // Resolve desktop ports only once the authorized lane is needed. Loading
+    // the entire desktop registry while initializing IM creates a startup cycle.
+    const [{ ensureBotChannelLaneSession }, { ensureBotCanonicalSession }, { broadcastSessionCreated }] = await Promise.all([
+      import('../../localDb/ipc/bots.js'), import('../../maker-ipc/botCanonicalSessionEnsure.js'), import('../../maker-ipc/register.js'),
+    ]);
+    assertCurrent();
+    const ensured = target === 'canonical'
+      ? await ensureBotCanonicalSession(binding.botId, { onCreated: broadcastSessionCreated, beforeRecovery: async () => assertCurrent() })
+      : await ensureBotChannelLaneSession({
+        botId: binding.botId, title: initial.title, routeKey: routeFor(current, initial),
+        isolatedGuestWorkspace: isOwnerLane ? undefined : true, assertCurrent,
+      });
+    assertCurrent();
+    if (!ensured.ok) throwIpcError('PRECONDITION_FAILED', ensured.errorCode);
+    const lane: PluginImStoredLane = { ...initial, sessionId: ensured.sessionId, routeOverride: request.routeOverride?.route };
+    if (lane.routeOverride) {
+      if (!applyModel) throwIpcError('PRECONDITION_FAILED', 'IM_LANE_MODEL_UNAVAILABLE');
+      await applyModel(lane.sessionId, lane.routeOverride, assertCurrent);
+    }
+    const view = await updatePluginImBinding(binding, (entry) => {
+      entry.lanes = [...entry.lanes.filter((item) => item.routeKey !== lane.routeKey), lane];
+      return publicLane(lane);
+    }, assertCurrent);
+    ports?.changed();
+    return view;
+  });
+}
+
+export async function listPluginImLanes(pluginId: string, request: PluginImLaneRequestOf<'listLanes'>): Promise<PluginImLaneView[]> {
+  const binding = assertPluginImBinding(pluginId, request.botId);
+  const assertCurrent = bindingGuard(binding);
+  await requireActiveBot(binding.botId);
+  assertCurrent();
+  const scoped = await Promise.all(binding.lanes.map(async (lane) => ({
+    lane, live: await currentSession(binding, lane) === lane.sessionId,
+  })));
+  assertCurrent();
+  return scoped.filter(({ live }) => live).map(({ lane }) => publicLane(lane));
+}
+
+type ManageRequest = PluginImLaneRef & { expectedRevision: number };
+
+async function modifyLane(
+  binding: PluginImBinding, lane: PluginImStoredLane, action: 'archive' | 'reset' | 'model',
+  guard: () => void, changeModel?: { route: PluginTaskRoute | 'plugin-default'; apply: ApplyPluginImLaneModel; restore?: RestorePluginImLaneModel },
+): Promise<PluginImLaneView> {
+  if (lane.target === 'canonical') throwIpcError('PERMISSION_DENIED', 'IM_CANONICAL_CONTROL_UNAVAILABLE');
+  guard();
+  const activeSession = await currentSession(binding, lane);
+  guard();
+  if (activeSession !== lane.sessionId) throwIpcError('NOT_FOUND', 'LANE_NOT_FOUND');
+  let archived = lane.archived;
+  if (action === 'archive') {
+    const { messageId } = await readBotImLaneArchiveActivity(lane.sessionId);
+    archived = { messageId };
+  } else if (action === 'reset') {
+    await restartBotImLaneSession(lane.sessionId, guard);
+    archived = undefined;
+  } else if (changeModel && changeModel.route !== 'plugin-default') {
+    await changeModel.apply(lane.sessionId, changeModel.route, guard);
+  }
+  const routeOverride = changeModel
+    ? changeModel.route === 'plugin-default' ? undefined : changeModel.route
+    : lane.routeOverride;
+  const persist = () => updatePluginImBinding(binding, (current) => {
+    const index = current.lanes.findIndex((item) => item.sessionId === lane.sessionId);
+    if (current.lanes[index]?.revision !== lane.revision) throwIpcError('PRECONDITION_FAILED', 'STALE_REVISION');
+    const updated = { ...lane, archived, routeOverride, revision: lane.revision + Number(action !== 'archive') };
+    current.lanes[index] = updated;
+    return publicLane(updated);
+  }, guard);
+  if (changeModel?.route === 'plugin-default') {
+    if (!changeModel.restore) throwIpcError('PRECONDITION_FAILED', 'IM_LANE_MODEL_UNAVAILABLE');
+    return changeModel.restore(lane.sessionId, guard, persist);
+  }
+  return persist();
+}
+
+function pluginMutation(
+  pluginId: string, request: ManageRequest, action: 'archive' | 'reset' | 'model',
+  changeModel?: Parameters<typeof modifyLane>[4],
+): Promise<PluginImLaneView> {
+  const binding = assertPluginImBinding(pluginId, request.botId);
+  const guard = bindingGuard(binding);
+  return serial(binding.id, async () => {
+    guard();
+    const { binding: current, assertCurrent, ...lane } = await findPluginImLane(pluginId, request);
+    assertCurrent();
+    if (current.id !== binding.id) throwIpcError('PRECONDITION_FAILED', 'CONNECTION_CHANGED');
+    guard();
+    if (lane.revision !== request.expectedRevision) throwIpcError('PRECONDITION_FAILED', 'STALE_REVISION');
+    const updated = await modifyLane(binding, lane, action, guard, changeModel);
+    ports?.changed();
+    return updated;
+  });
+}
+
+export const archivePluginImLane = (pluginId: string, request: ManageRequest) => pluginMutation(pluginId, request, 'archive');
+export const resetPluginImLane = (pluginId: string, request: ManageRequest) => pluginMutation(pluginId, request, 'reset');
+export function setPluginImLaneModel(pluginId: string, request: PluginImLaneRequestOf<'setLaneModel'>, apply?: ApplyPluginImLaneModel, restore?: RestorePluginImLaneModel) {
+  if (!apply) throwIpcError('PRECONDITION_FAILED', 'IM_LANE_MODEL_UNAVAILABLE');
+  return pluginMutation(pluginId, request, 'model', { route: request.route, apply, restore });
+}
+
+function connectionForSettings(id: string): PluginImBinding {
+  const binding = readPluginImBindings().find((entry) => entry.id === id && entry.active);
+  if (!binding) throwIpcError('NOT_FOUND', 'CONNECTION_NOT_FOUND');
+  return binding;
+}
+
+export async function listPluginImSettingsLanes(id: string): Promise<BotImConnectionLanesPayload> {
+  const guard = pluginImOwnerGuard();
+  const binding = connectionForSettings(id);
+  const rows = await Promise.all(binding.lanes.map(async (lane) => {
+    if (await currentSession(binding, lane) !== lane.sessionId) return null;
+    if (lane.archived && !(await readBotImLaneArchiveActivity(lane.sessionId, lane.archived.messageId)).hasNewActivity) return null;
+    const activity = await readBotImLaneActivity(lane.sessionId);
+    return {
+      sessionId: lane.sessionId, kind: lane.isOwnerLane ? 'owner-dm' as const : lane.chatType === 'group' ? 'group' as const : 'guest-dm' as const,
+      chatId: lane.routeKey, threadId: null, name: lane.title, contextMessageCount: activity.contextMessageCount,
+      state: isBotImLaneRunning(lane.sessionId) ? 'running' as const : activity.lastTurnFailed ? 'failed' as const : 'idle' as const,
+      lastActivityAt: activity.lastActivityAt,
+    };
+  }));
+  guard();
+  return { connectionId: id, lanes: rows.filter((row) => row !== null)
+    .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)) };
+}
+
+export function managePluginImSettingsLane(id: string, sessionId: string, action: 'archive' | 'reset'): Promise<BotImConnectionLanesPayload> {
+  const assertOwner = pluginImOwnerGuard();
+  return serial(id, async () => {
+    assertOwner();
+    const binding = connectionForSettings(id);
+    const lane = binding.lanes.find((entry) => entry.sessionId === sessionId);
+    if (!lane) throwIpcError('NOT_FOUND', 'LANE_NOT_FOUND');
+    const guard = () => {
+      assertOwner();
+      if (connectionForSettings(id).generation !== binding.generation) throwIpcError('PRECONDITION_FAILED', 'CONNECTION_CHANGED');
+    };
+    await modifyLane(binding, lane, action, guard);
+    return listPluginImSettingsLanes(id);
+  });
 }
