@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Session } from '@cindy/maker-core';
 import {
-  isPairedPluginImLane, isPairedPluginImSender, matchesPluginImTaskAdmission,
+  isPairedPluginImLane, isPairedPluginImSender, isPluginImGuestRouteKey, matchesPluginImTaskAdmission,
   type PluginImTaskAdmission, type PluginImTaskBinding, type PluginImTaskLane, type PluginImTaskRoute,
 } from './pluginImTaskAdmissionCore.js';
 import type { PluginTaskMessageRelay, PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
@@ -788,3 +788,22 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
   };
 }
 export type PluginTaskService = ReturnType<typeof createPluginTaskService>;
+
+/** 发送前重新检查恢复队列的授权，不继承入队时的工具权限。 */
+export async function resolvePluginImDispatchPolicy(
+  sessionId: string,
+  botInput: { role?: string | null; routeKey?: string | null } | null | undefined,
+  clientId: string | undefined,
+  pluginId: string | undefined,
+  currentService: (() => PluginTaskService) | null,
+  noteSharedChannelSession: (sessionId: string) => Promise<void>,
+): Promise<{ toolsDisabled: true } | undefined> {
+  const admission = clientId?.startsWith('plugin-task:')
+    ? await currentService?.().readDispatchAdmission(sessionId, clientId, pluginId)
+    : undefined;
+  const guestLane = botInput?.role === 'channel' && isPluginImGuestRouteKey(botInput.routeKey);
+  if (admission?.restricted && !guestLane) throw new PluginTaskError('PERMISSION_DENIED', 'IM guest workspace is unavailable');
+  if (!guestLane) return undefined;
+  await noteSharedChannelSession(sessionId);
+  return { toolsDisabled: true };
+}

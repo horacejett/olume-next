@@ -4,7 +4,6 @@ import {
   setPluginImPairingCandidates,
 } from '../im/shared/pluginImLaneRuntime.js';
 import { noteSharedChannelSession } from '../im/shared/channelSessionLanes.js';
-import { isPluginImGuestRouteKey } from './pluginImTaskAdmissionCore.js';
 import { readPluginTaskMessages } from './pluginTaskMessagesCore.js';
 import { isDesktopPluginEngineTaskRow } from '../maker-host/localPluginEngineRuntime.js';
 import { openDesktopPluginEngineTask } from '../maker-host/index.js';
@@ -32,7 +31,7 @@ import { discardPeerInboxQueuedInput, peerInboxSilentStopContinuation, preparePe
 import type { BotTaskCoordination, SessionMessagePurpose } from '../../shared/botTaskCoordination.js';
 import { openSession, setSessionOpeningModelAdmission } from '../localDb/sessionOpening.js';
 import { createPluginTaskReviewResolver } from './pluginTaskReviewContext.js';
-import { isPluginTaskPermissionAllowed, assertPluginTaskResult, createPluginTaskService, readPluginTaskPlanReceipt, PluginTaskError, type PluginTaskService } from './pluginTaskService.js';
+import { isPluginTaskPermissionAllowed, assertPluginTaskResult, createPluginTaskService, readPluginTaskPlanReceipt, resolvePluginImDispatchPolicy, PluginTaskError, type PluginTaskService } from './pluginTaskService.js';
 import { assertPluginWorkerDirectoryScope, resolvePluginWorkerDirectory } from './pluginWorkerDirectory.js';
 import { PluginWriteAccessGate } from './pluginWriteAccessGate.js';
 import { pluginWorkerCompletedAt } from './pluginWorkerCompletion.js';
@@ -18118,15 +18117,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       await runSchedulerQueuedPreparation(queuedClientId, schedulerQueuedPromptPreparations,
         () => { if (queuedClientId) schedulerQueuedPromptDiscardWatchers.delete(queuedClientId); });
       const input = args[3] as AgentInputSendOpts | undefined;
-      const admission = queuedClientId?.startsWith('plugin-task:')
-        ? await pluginTaskServiceForCurrentOwner?.().readDispatchAdmission(sessionId, queuedClientId, input?.persistUserMessage?.sourcePlugin?.pluginId)
-        : undefined;
-      const guestLane = botInput?.role === 'channel' && isPluginImGuestRouteKey(botInput.routeKey);
-      if (admission?.restricted && !guestLane) throw new PluginTaskError('PERMISSION_DENIED', 'IM guest workspace is unavailable');
-      if (guestLane) {
-        await noteSharedChannelSession(sessionId);
-        args[3] = { ...input, toolsDisabled: true };
-      }
+      const policy = await resolvePluginImDispatchPolicy(
+        sessionId, botInput, queuedClientId, input?.persistUserMessage?.sourcePlugin?.pluginId,
+        pluginTaskServiceForCurrentOwner, noteSharedChannelSession,
+      );
+      if (policy) args[3] = { ...input, ...policy };
       return botInput?.remoteHostId ? sendToAgentAcceptedUnlocked(...args)
         : withCindyMakeProjectUse(app.getPath('userData'), botInput?.workingDir, () => sendToAgentAcceptedUnlocked(...args));
     });
