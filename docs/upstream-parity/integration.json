@@ -962,6 +962,126 @@
           "entry.waiters.delete(waiter);"
         ]
       ]
+    },
+    {
+      "name": "插件清单 3.12 与历史上下文语言兼容",
+      "id": "b3a772d3b5959947097df3df9938bb3119bae0cb",
+      "entries": [
+        [
+          "packages/plugin-protocol/scripts/authorManifest.mjs",
+          "const revision = 'v3.12.0';"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/index.ts",
+          "context: { region, ...ghostAppContextLanguages(getResolvedMainLocale()) },"
+        ],
+        [
+          "apps/desktop/src/shared/pluginEngines.ts",
+          "? rawRouting.protocols.filter(p => GHOST_HARNESS_MODEL_PROTOCOLS.includes(p))"
+        ]
+      ]
+    },
+    {
+      "name": "消息平台插件的桥接和任务授权",
+      "id": "d85879a237e8628ec273ebdc8650108e9fb9bd67",
+      "entries": [
+        [
+          "apps/desktop/src/preload/preload.ts",
+          "bindPlugin: ("
+        ]
+      ]
+    },
+    {
+      "name": "消息平台设置事务",
+      "id": "009f4c331948367227055070b1fddce6b91c6de8",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/override-settings-file.ts",
+          "async function commitAtomic("
+        ]
+      ]
+    },
+    {
+      "name": "消息平台插件绑定和撤权",
+      "id": "9292ee27c5fbc5b381588cf32102fa32786f47e0",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "case 'setPairingCandidates': return setPluginImPairingCandidates(pluginId, request.candidates);"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/index.ts",
+          "clearPluginImPairingCandidates(storagePart);"
+        ]
+      ]
+    },
+    {
+      "name": "BOT 设置关联插件平台",
+      "id": "5d71b54bbd17fa7ca50cae2c121c2bc175dc4535",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/bots/BotImPluginBindDialog.tsx",
+          "const next = await bindBotImPluginConnection(api, {"
+        ]
+      ]
+    },
+    {
+      "name": "Pi 内核选版与安装",
+      "id": "71b81de1a682baca08d7d472714188459145b65c",
+      "entries": [
+        [
+          "apps/desktop/src/main/agent-binaries/pi-kernel-manager-core.ts",
+          "const installed = await this.deps.install(this.deps.root, release, signal,"
+        ],
+        [
+          "apps/desktop/src/main/agent-binaries/pi-kernel-manager-core.ts",
+          "await installed.publish(publish => {"
+        ]
+      ]
+    },
+    {
+      "name": "保留多个引擎的推理档位选择",
+      "id": "1879e9f16e61950bc13be9b5fbee74b36f02c6bf",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/settings/ModelAdvancedDrawer.tsx",
+          "const { efforts, currentEffort, mixedEfforts } = modelEffortSelection("
+        ]
+      ]
+    },
+    {
+      "name": "可续传内核下载的慢速恢复",
+      "id": "2bbbf11f8c8db1980cb36f722b93b12a8978c3ea",
+      "entries": [
+        [
+          "apps/desktop/src/main/downloader/transport.ts",
+          "(ctx.slowReconnects ?? 0) < MAX_SLOW_RECONNECTS;"
+        ]
+      ]
+    },
+    {
+      "name": "设备文件流协议",
+      "id": "5f37230f855382e30c6c8508165e5965af90edea",
+      "entries": [
+        [
+          "packages/device-link/src/filePeer.ts",
+          "export function isFilePeerStreamTransfer("
+        ]
+      ]
+    },
+    {
+      "name": "设备文件流桌面接线",
+      "id": "83c411fe814fed5da5f8e60a11d686eb7d09319f",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/filePeer.ts",
+          "const core = createFilePeerCore({"
+        ],
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "setFilePeerStreamTransport("
+        ]
+      ]
     }
   ],
   "ports": {
@@ -1062,7 +1182,7 @@
         "packages/agent-net-relay"
       ],
       "state": "open",
-      "note": "桌面设备路由、会话分流、已有分享升级和按设备读取媒体已接入。隔离 macOS 打包验证本地网络内核。正式中继、双端切网与大文件流仍待验。"
+      "note": "桌面连接、会话分流、分享升级和独立文件流已接入。范围播放、真实中继和双端切网待核。"
     },
     {
       "scope": [
@@ -1072,7 +1192,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已整合 39 家供应商的 1803 条静态记录，按 Codex 实际版本补拉目录。内核启动已测，仍需账号池、独立 Host 导入、跨端执行联验。"
+      "note": "模型目录、随包启动器、Pi 安装和慢速续传、多引擎推理档位已接入。缺独立 Host、账号池与真实远程执行验证。"
     },
     {
       "scope": [
@@ -1081,7 +1201,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已补设置搜索和 IM 插件入口。三款插件升级与回退已测。v3.12.0 作者规范、关联 BOT 和跨窗口协作仍在联验。"
+      "note": "已合入 v3.12.0 作者规范、插件绑定、状态、撤权与 BOT 设置入口。任务执行、跨窗口和真实平台仍待联验。"
     },
     {
       "scope": [
