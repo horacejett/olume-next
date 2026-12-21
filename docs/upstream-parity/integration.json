@@ -1230,6 +1230,160 @@
           "const policy = await resolvePluginImDispatchPolicy("
         ]
       ]
+    },
+    {
+      "name": "核验刷新回执后再处理供应商下架型号",
+      "id": "b1f10c46b8ae0726a8d343e8368302cc0529df4e",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/providerHandlers.ts",
+          "const result = removeConfirmedWithdrawnModels(previous, options.removeWithdrawnModels);"
+        ]
+      ]
+    },
+    {
+      "name": "自建中继可选数据报与配对通道",
+      "id": "52f513e407252576e67f7644954a9ec0dbed7b5a",
+      "entries": [
+        [
+          "packages/device-link-relay/src/server.ts",
+          "? new AgentNetHub(logger,"
+        ],
+        [
+          "packages/device-link-relay/src/agentNet.ts",
+          "const parsed = parseAgentNetFrame(frame);"
+        ]
+      ]
+    },
+    {
+      "name": "自建中继 0.6.0 旧站路由兼容",
+      "id": "defd3c9c250bd7e8ff9e612c4329aa460c096543",
+      "entries": [
+        [
+          "packages/device-link-relay/src/cli.ts",
+          "agentNetRelay: flags.has('agent-net-relay'),"
+        ]
+      ]
+    },
+    {
+      "name": "插件进度与原始任务一一对应",
+      "id": "92417de5c1e1cd7f4cf29376a3253cd697422988",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/pluginTaskService.ts",
+          "if (!live.text || !isSameSessionExecution(live.execution, run.execution)) return run;"
+        ]
+      ]
+    },
+    {
+      "name": "官方同型号展示去重与原始模型选择",
+      "id": "e767caef6f611c399f2d65e9ec12487c49303ec5",
+      "entries": [
+        [
+          "packages/model-providers/src/unifiedSelection.ts",
+          "const groups = options.providers.flatMap((provider) => markedSelectionAliasGroups(provider,"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/provider-service.ts",
+          "if (!deps.hasModelAliasOverride) return provider;"
+        ]
+      ]
+    },
+    {
+      "name": "会话工具发现与工具参数校验",
+      "id": "e9bb0f7ce10710b06894e29a054af7567f6baace",
+      "entries": [
+        [
+          "packages/lizi-mcps/src/lizi_xdtHelperMcpServer.ts",
+          "return z.toJSONSchema(z.strictObject(registry.get(name)!.inputShape));"
+        ]
+      ]
+    },
+    {
+      "name": "插件显式订阅本机子任务跟进",
+      "id": "e2bd582757b3acd554a946cf5484f5161fb65b61",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "return sendWithLocalPluginFollowUp({"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/localPluginTaskReturn.ts",
+          "if (followUp && !sent.ok) await service.abandonFollowUp(followUp.runId);"
+        ]
+      ]
+    },
+    {
+      "name": "自建服务上线前核验设备目录和旧站兼容",
+      "id": "98f36c02f4e1b00678a326797eb34b4703ce97f3",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/selfHostedRelayRuntime.ts",
+          "await agentNetClientForRelay(relayId, url).directory(AbortSignal.timeout(10_000));"
+        ],
+        [
+          "apps/desktop/src/main/device-link/selfHostedRelayDeploy.ts",
+          "if (agentNetBundle) args.push('--agent-net-relay');"
+        ]
+      ]
+    },
+    {
+      "name": "多模态恢复服从模型图像配置",
+      "id": "1c39616fc01a67416a467f3c65bf17fc2dd056ab",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/bot-model-chain-settings-store.ts",
+          "acceptsImage: !!copy && modelImageInputDefault("
+        ]
+      ]
+    },
+    {
+      "name": "跨机既有任务回执和撤权检查",
+      "id": "96be396fcdb9705a7313c914cfd1147a42f1f715",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "return deliverRemotePluginTaskReturn(params, assertAccess, {"
+        ]
+      ]
+    },
+    {
+      "name": "飞书卡片协议回执与插件清单示例",
+      "id": "a9ec14c7d52ab8ec309343f8be4c05b1f60ea348",
+      "entries": [
+        [
+          "packages/slack-hook-protocol/src/parse.ts",
+          "'feishu.card.receipt': (p) => validateFeishuCardFrame("
+        ],
+        [
+          "apps/desktop/resources/system-skills/olume-plugin-creator/references/examples/forge-simulation/ghost.json",
+          "\"$schema\": \"urn:olume:plugin-author:v3.12.0:ghost.schema.json\""
+        ]
+      ]
+    },
+    {
+      "name": "独立 Host 本机守护进程桥接",
+      "id": "bb9cbfe06638058eaf3d94fb45eb7b10efc01687",
+      "entries": [
+        [
+          "apps/host/src/serve.ts",
+          "bridge = await attachHostToRemoteDaemon({"
+        ],
+        [
+          "apps/host/src/remote-daemon-bridge.ts",
+          "await client.connect(options.restart?.previousInstanceId);"
+        ]
+      ]
+    },
+    {
+      "name": "上游全树对照",
+      "id": "18105789a5c829a39900f001d5e846c6e0f6ee34",
+      "entries": [
+        [
+          "scripts/check-upstream-integration.mjs",
+          "const tree = compareFullTree(root, plan.upstream, commit, delta);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -1300,7 +1454,7 @@
         "packages/cindy-tools"
       ],
       "state": "open",
-      "note": "桌面访客回合和处理权已用独立 BOT、三组桌面模块、合成身份、临时数据库和本机 TLS 实测。正式授权、真实跨设备和外部 IM 收发待验。"
+      "note": "实测本机 TLS 下的独立 BOT 交接和重放。工具发现、飞书卡片协议已接入。定时卡片宿主、正式授权、外部 IM 与真实跨机收发待验。"
     },
     {
       "scope": [
@@ -1310,14 +1464,14 @@
         "packages/maker-remote-ssh"
       ],
       "state": "open",
-      "note": "已实跑独立进程启动、复用、接手并受控停止。生产用户资料移交、系统重启与完整守护进程仍需验证。"
+      "note": "已实跑隔离命令行、本机守护进程桥接、独立进程启动复用和受控停止。完整任务执行、生产资料移交、远程守护和系统重启仍需验证。"
     },
     {
       "scope": [
         "apps/mobile"
       ],
       "state": "open",
-      "note": "H5 0.1.41 位于移动主线。已验证问答、草稿和重连。真机语音、跨端会话、正式中继切网仍需验证。"
+      "note": "独立 H5 0.1.42 已合入问答、草稿、待发附件、原声和断线恢复。未上线，真机录音、真实中继切网与跨端播放待验。"
     },
     {
       "scope": [
@@ -1329,7 +1483,7 @@
         "packages/agent-net-relay"
       ],
       "state": "open",
-      "note": "已接入独立文件流、分段播放、预览和另存，两个网络集成套件已跑通。真实远端、系统保存和切网仍需验证。"
+      "note": "独立媒体流和中继 0.6.0 已接入，设备目录、可选数据报和回退有本机或模拟验证。多实例管理、远端实装、系统保存与切网仍需验证。"
     },
     {
       "scope": [
@@ -1339,7 +1493,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已接入自配向导、Pi 版本管理、退役预设过滤、工具音频预算和路径去重。账号池、独立 Host 与真实远程执行待验。"
+      "note": "已接入供应商向导、Pi 版本、退役预设、代理与工具音频、刷新回执、官方别名和带图恢复。订阅账号池、额度预留和跨机模型组待补齐。"
     },
     {
       "scope": [
@@ -1348,7 +1502,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接插件 v3.12.0、BOT 消息派发、撤权、历史与专线模型切换。逐条进度和跨任务跟进、真实平台及跨窗口仍待验。"
+      "note": "插件协议 v3.12.0、BOT 专线、进度、本机跟进、已关联远端回信已接入。跨机新建、租约和创建端跟进登记、真实平台与跨窗口仍待验。"
     },
     {
       "scope": [
