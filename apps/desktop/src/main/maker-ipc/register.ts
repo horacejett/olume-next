@@ -1,3 +1,4 @@
+import { listActivePluginImBindings, reportPluginImStatus, setPluginImPairingCandidates } from '../im/shared/pluginImLaneRuntime.js';
 import { isDesktopPluginEngineTaskRow } from '../maker-host/localPluginEngineRuntime.js';
 import { openDesktopPluginEngineTask } from '../maker-host/index.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -14122,6 +14123,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const live = maker.getSession(request.taskId);
         return {...team, capacity:{hardLimit,occupiedSlots,remainingSlots:Math.max(0,hardLimit-occupiedSlots),advisory:true}, coordinatorUsage:{scope:'session-total',tokens:leadRow?.totalTokenUsage ?? null,costUSD:leadRow?.totalCostCurrency==='USD' && leadRow.totalCostAmount>0 ? leadRow.totalCostAmount : null, approximate:leadRow?.totalCostIsApproximate ?? false}, workers, waitingForUser:!!live && live.getTurnControlSnapshot().pendingInteractionCount > 0, leadWorking:(!!live && (live.isTurnRunning() || live.getTurnControlSnapshot().pendingInteractionCount > 0)) || inputCoordinator.getQueueControlSnapshot(request.taskId).pendingQueue.length > 0};
       }
+      case 'reportStatus': return reportPluginImStatus(pluginId, request);
+      case 'listBindings': return listActivePluginImBindings(pluginId);
+      case 'setPairingCandidates': return setPluginImPairingCandidates(pluginId, request.candidates);
       case 'models': {
         const snapshot = getCurrentDbClientSnapshot();
         const { available } = await inspectAppDefaultModel();

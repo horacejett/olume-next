@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   botStatus: 'active' as string | null,
   archived: [] as string[],
   archiveCalls: [] as unknown[],
+  untrustedSend: vi.fn(),
   sent: [] as Array<{ channel: string; payload: unknown }>,
   ipcHandlers: new Map<string, (e: unknown, payload: unknown) => unknown>(),
   ownerKey: 'owner-a',
@@ -35,7 +36,8 @@ vi.mock('electron', () => ({
   ipcMain: { handle: (name: string, handler: (e: unknown, payload: unknown) => unknown) => h.ipcHandlers.set(name, handler) },
   BrowserWindow: {
     getAllWindows: () => [
-      { isDestroyed: () => false, webContents: { send: (channel: string, payload: unknown) => h.sent.push({ channel, payload }) } },
+      { trusted: false, isDestroyed: () => false, webContents: { send: h.untrustedSend } },
+      { trusted: true, isDestroyed: () => false, webContents: { send: (channel: string, payload: unknown) => h.sent.push({ channel, payload }) } },
     ],
   },
 }));
@@ -85,11 +87,13 @@ vi.mock('../../../localDb/ipc/bots', () => ({
     return h.archived;
   }),
 }));
-vi.mock('../../../security/trustedAppRenderer', () => ({ assertTrustedAppRendererEvent: vi.fn() }));
+vi.mock('../../../security/trustedAppRenderer', () => ({ assertTrustedAppRendererEvent: vi.fn(), isTrustedAppRendererWindow: (win: { trusted: boolean }) => win.trusted }));
 
 import {
   addBotImConnection,
   registerBotImConnectionIpc,
+  broadcastBotImConnectionsChanged,
+  buildBotImConnectionListPayload,
   configureBotImConnectionRuntime,
   setWechatCompanionBinding,
   getBotFeishuTransport,
@@ -421,6 +425,34 @@ describe('bot im connection runtime', () => {
       activateImAccountBoundary();
       vi.useRealTimers();
     }
+  });
+
+  it('includes unbound plugin pairing candidates alongside Feishu settings in trusted windows only', async () => {
+    const bind = vi.fn(async () => {});
+    const unbind = vi.fn(async () => {});
+    const candidates = { relay: [{ label: 'Contact', senderId: 'external', routeKey: 'private' }] };
+    configureBotImConnectionRuntime({ removeWechatCompanionBinding: h.drainWechat, create: vi.fn(),
+      settingsIdentity: vi.fn(), listKnownGroups: vi.fn(), pluginConnections: {
+        list: () => [], pairingCandidates: () => candidates, bind, has: id => id === '123456abcdef', unbind,
+        unbindForBot: vi.fn(),
+      } });
+    registerBotImConnectionIpc();
+    await expect(h.ipcHandlers.get('botImConnection:set-feishu-reply-setting')!({}, {
+      id: 'personal', setting: 'progressCard', enabled: false,
+    })).resolves.toEqual({ enabled: false });
+    const payload = { connections: [], personalFeishuReply: { progressCard: false },
+      pluginConnections: [], pluginPairingCandidates: candidates, pluginGroupToolsSupported: false };
+    expect(buildBotImConnectionListPayload()).toEqual(payload);
+    expect(h.sent.at(-1)?.payload).toEqual(payload);
+    broadcastBotImConnectionsChanged();
+    expect(h.sent.at(-1)?.payload).toEqual(payload);
+    expect(h.untrustedSend).not.toHaveBeenCalled();
+    const input = { botId: 'bot-mia', pluginId: 'relay', channel: 'plugin' };
+    await expect(h.ipcHandlers.get('botImConnection:add')!({}, input)).resolves.toEqual(payload);
+    expect(bind).toHaveBeenCalledWith(input);
+    await expect(h.ipcHandlers.get('botImConnection:remove')!({}, { id: '123456abcdef' }))
+      .resolves.toEqual({ ...payload, archivedSessionIds: [] });
+    expect(unbind).toHaveBeenCalledWith('123456abcdef');
   });
 
   // #6439: persisted connections can fail init and remain in instances. Exercise

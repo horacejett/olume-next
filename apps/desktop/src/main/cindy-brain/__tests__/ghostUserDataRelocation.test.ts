@@ -14,7 +14,10 @@ import { createPluginTaskService } from '../../maker-ipc/pluginTaskService.js';
 import { LayoutStore } from '../../layout/LayoutStore.js';
 import { createDefaultLayout, walkPanes } from '../../../shared/layoutTree.js';
 import { GhostManager } from '../GhostManager.js';
-import { createGhostInstallReceipt, GhostInstallReceiptStore, hashApprovedSkillContent } from '../ghostInstallReceipt.js';
+import {
+  connectPluginImBinding, pluginImOwnerGuard, readPluginImBindings, relocatePluginImBindings, revokeUninstalledPluginImBindings,
+} from '../../im/shared/pluginImConnectionStoreCore.js';
+import { isValidGhostSourceStateArchiveId, createGhostInstallReceipt, GhostInstallReceiptStore, hashApprovedSkillContent } from '../ghostInstallReceipt.js';
 import { runGhostSnapshotWorkerRequest } from '../ghostSnapshotWorkerProcess.js';
 import { relocateGhostUserDataResources, type GhostUserDataRelocationResources } from '../ghostUserDataRelocation.js';
 import { writeTestCindyPackage } from './cindyPackageFixture.js';
@@ -64,6 +67,10 @@ beforeEach(() => {
     userDataPath: (...parts) => path.join(scope.dir, ...parts),
     assertCurrent: () => {},
     secrets: noOp, libraryBinding: noOp, libraryMeta: noOp,
+    imBindings: (source, destination) => {
+      const restore = isValidGhostSourceStateArchiveId(source);
+      return relocatePluginImBindings(restore ? destination : source, restore ? source : destination, restore, resources.assertCurrent);
+    },
     tasks: noOp,
     cindyPreferences: cindy.relocateGhostCindyPrefs,
     errandPreferences: errand.relocateGhostErrandPrefs,
@@ -217,17 +224,19 @@ it('completes source replacement and another plugin uninstall without reversing 
   const code = ts.transpileModule(`return (async () => { ${source.slice(start, end)} })();`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const remove = new Function('activeOwnerScopeKey', 'pluginTaskUninstaller', 'storagePart', 'manager', 'relId', 'throwUninstallError', 'currentPluginUsageService', 'log', 'options', code);
+  const remove = new Function('activeOwnerScopeKey', 'pluginTaskUninstaller', 'storagePart', 'manager', 'relId', 'throwUninstallError', 'currentPluginUsageService', 'log', 'options', 'assertImOwner', 'revokeUninstalledPluginImBindings', code);
   const detach = vi.fn(async () => {});
   const log = { warn: vi.fn() };
+  await connectPluginImBinding({ channel: 'plugin', pluginId: '_root__other', botId: 'bot' }, 'Other');
   const removing = remove(() => scope.dir, (id: string, callback: () => Promise<void>) => service.withUninstall(id, callback),
     '_root__other', manager, '_ns/_root/other', (failure: { reason: string }) => { throw new Error(failure.reason); },
-    () => ({ detach }), log, {});
+    () => ({ detach }), log, {}, pluginImOwnerGuard(), revokeUninstalledPluginImBindings);
   await new Promise<void>(resolve => setImmediate(resolve));
   finish();
   const [updated] = await Promise.all([updating, removing]);
   expect(updated).toMatchObject({ ghost: { manifest: { version: '2.0.0' } } });
   expect(manager.list().some(ghost => ghost.manifest.id === 'other')).toBe(false);
+  expect(readPluginImBindings()).toEqual([]);
   expect(detach).toHaveBeenCalledExactlyOnceWith('_root__other');
   expect(log.warn).not.toHaveBeenCalled();
   expect((await tasks.get('task'))?.pluginId).toBe(archive);
