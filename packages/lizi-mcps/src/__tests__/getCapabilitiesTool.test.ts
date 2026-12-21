@@ -203,3 +203,99 @@ describe('get_capabilities tool', () => {
     }
   });
 });
+
+describe('当前任务的工具发现与执行', () => {
+  it('撤权后隐藏原有操作并拒绝旧调用，恢复后仍逐次授权', async () => {
+    let surface: 'bot' | 'default' | 'restricted' = 'bot';
+    let allow = true;
+    const list = vi.fn(async () => ({ ok: true as const, skills: [] }));
+    const name = 'list_teammate_skills';
+    const h = await connect(createXdtHelperMcpServer({
+      botSkills: { list, save: vi.fn() },
+      resolveSurface: async () => surface,
+      authorizeCall: async input => allow || input.tool !== name
+        ? { ok: true } : { ok: false, errorCode: 'TASK_OUT_OF_SCOPE', message: '当前轮次不可用' },
+    }, { ...sessionCtx, sessionInstanceId: 'turn-a' }));
+    const call = async (tool: string, args = {}) => parsePayload(await h.client.callTool({ name: tool, arguments: args }));
+    const query = () => call('list_tools', { query: '伙伴技能' });
+    const visible = async () => (await h.client.listTools()).tools.some(tool => tool.name === name);
+    const detail = () => call('call_tool', { name: 'get_capabilities', args: {
+      scope: 'control', key: 'teammates.capabilities', operation: name,
+    } });
+    try {
+      expect(await visible()).toBe(true);
+      expect(await query()).toMatchObject({ items: [expect.objectContaining({ key: 'teammates.capabilities' })] });
+      const exact = await call('list_tools', { name });
+      expect(exact).toMatchObject({ tool: { name, inputSchema: { additionalProperties: false } } });
+      expect(await detail()).toMatchObject({ control: { operations: [
+        expect.objectContaining({ name, inputSchema: (exact.tool as { inputSchema: unknown }).inputSchema }),
+      ] } });
+      expect(list).not.toHaveBeenCalled();
+      expect(await call('call_tool', { name, args: {} })).toMatchObject({ ok: true });
+      expect(list).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        callerSessionId: sessionCtx.sessionId, callerSessionInstanceId: 'turn-a',
+      }));
+
+      surface = 'default';
+      expect(await visible()).toBe(false);
+      expect(JSON.stringify(await query())).not.toContain('teammates.capabilities');
+      expect(await detail()).toMatchObject({ errorCode: 'UNKNOWN_CONTROL' });
+      expect(await call('list_tools', { name })).toMatchObject({ errorCode: 'CAPABILITY_NOT_AVAILABLE' });
+      expect(await call(name)).toMatchObject({ errorCode: 'CAPABILITY_NOT_AVAILABLE' });
+      expect(await call('call_tool', { name })).toMatchObject({ errorCode: 'CAPABILITY_NOT_AVAILABLE' });
+      surface = 'restricted';
+      expect(await query()).toMatchObject({ ok: false, errorCode: 'CAPABILITY_NOT_AVAILABLE' });
+      surface = 'bot';
+      allow = false;
+      expect(await visible()).toBe(true);
+      expect(await call(name)).toMatchObject({ errorCode: 'TASK_OUT_OF_SCOPE' });
+      expect(await call('call_tool', { name })).toMatchObject({ errorCode: 'TASK_OUT_OF_SCOPE' });
+      expect(list).toHaveBeenCalledTimes(1);
+      allow = true;
+      expect(await call(name)).toMatchObject({ ok: true });
+      expect(list).toHaveBeenCalledTimes(2);
+    } finally { await h.cleanup(); }
+  });
+
+  it('按会话和可见操作分页，拒绝旧游标、混合查询与未注册操作', async () => {
+    const rename = vi.fn();
+    const ctx = { ...sessionCtx, sessionInstanceId: 'instance-1' };
+    const h = await connect(createXdtHelperMcpServer({
+      setCurrentSessionTitle: rename, setSessionsStatus: vi.fn(), renameSessions: vi.fn(),
+      completeSessions: vi.fn(), openSession: vi.fn(),
+      sessionControl: {
+        updateQueuedMessage: vi.fn(), cancelQueuedMessage: vi.fn(), steerQueuedMessage: vi.fn(),
+        moveQueuedMessage: vi.fn(), steerSession: vi.fn(), stopSessionTurn: vi.fn(),
+        getSessionRuntime: vi.fn(), setSessionRuntime: vi.fn(),
+      },
+    }, { ...sessionCtx, getSessionContext: () => ctx }));
+    const read = async (args = {}) => parsePayload(await h.client.callTool({
+      name: 'call_tool', arguments: { name: 'get_capabilities', args: { scope: 'control', ...args } },
+    }));
+    const discover = async (args: Record<string, string>) =>
+      parsePayload(await h.client.callTool({ name: 'list_tools', arguments: args }));
+    try {
+      expect(JSON.stringify(await read()).length).toBeLessThan(2500);
+      expect(await read({ key: 'native.set_current_session_title' })).toMatchObject({
+        control: { operations: [expect.objectContaining({ name: 'set_current_session_title' })] },
+      });
+      expect(await discover({ name: 'send_to_session' })).toMatchObject({ errorCode: 'CAPABILITY_NOT_AVAILABLE' });
+      expect(await discover({ query: '任务', category: 'control' })).toMatchObject({ errorCode: 'INVALID_ARGS' });
+      expect(await read({ key: 'missing' })).toMatchObject({ errorCode: 'UNKNOWN_CONTROL' });
+      expect(await read({ key: 'tasks.inbox', operation: 'archive_sessions' })).toMatchObject({ errorCode: 'UNKNOWN_OPERATION' });
+      for (const query of ['archive session task', '归档任务 archive session', '归档任务', '把这些任务归档', '取消归档']) {
+        const items = (await discover({ query })).items as { key: string }[];
+        expect(items[0], query).toMatchObject({ key: 'tasks.organization', availability: 'available' });
+      }
+      const page = await read({ category: 'tasks' });
+      expect(page.complete).toBe(false);
+      const next = await read({ category: 'tasks', cursor: page.nextCursor });
+      const firstKeys = new Set((page.items as { key: string }[]).map(item => item.key));
+      expect((next.items as { key: string }[]).every(item => !firstKeys.has(item.key))).toBe(true);
+      expect(await read({ toolQuery: '任务', cursor: page.nextCursor })).toMatchObject({ errorCode: 'INVALID_CURSOR' });
+      ctx.sessionInstanceId = 'instance-2';
+      expect(await read({ category: 'tasks', cursor: page.nextCursor })).toMatchObject({ errorCode: 'INVALID_CURSOR' });
+      expect(rename).not.toHaveBeenCalled();
+    } finally { await h.cleanup(); }
+  });
+});

@@ -1147,6 +1147,17 @@ describe("direct Bot MCP tools", () => {
     const client = new Client({ name: "remote-bot-capability-desc", version: "0.0.0" });
     await Promise.all([server.connect(st), client.connect(ct)]);
     try {
+      const describeCapability = async () => {
+        const name = 'find_teammate_capabilities';
+        const exact = parsePayload(await client.callTool({ name: 'list_tools', arguments: { name } }));
+        const detail = parsePayload(await client.callTool({ name: 'call_tool', arguments: {
+          name: 'get_capabilities', args: { scope: 'control', key: 'teammates.capabilities', operation: name },
+        } }));
+        expect(exact).toMatchObject({ ok: true, tool: { name } });
+        expect(detail).toMatchObject({ ok: true, control: { operations: [expect.objectContaining({ name })] } });
+        return [JSON.stringify(exact), JSON.stringify(detail)];
+      };
+      for (const description of await describeCapability()) expect(description).toContain('ghost_list');
       const localTool = (await client.listTools()).tools.find((tool) => tool.name === "find_teammate_capabilities");
       expect(localTool?.description).toContain("ghost_list");
       const localDiscovered = parsePayload(await client.callTool({
@@ -1156,6 +1167,7 @@ describe("direct Bot MCP tools", () => {
       expect(localDiscovered.find((tool) => tool.name === "find_teammate_capabilities")?.description).toContain("ghost_list");
 
       remoteHostId = "ssh-host";
+      for (const description of await describeCapability()) expect(description).not.toMatch(/ghost_list|ghost_info|ghost_call/);
       const remoteTool = (await client.listTools()).tools.find((tool) => tool.name === "find_teammate_capabilities");
       expect(remoteTool?.description).toContain("Skill");
       expect(remoteTool?.description).not.toMatch(/ghost_list|ghost_info|ghost_call/);

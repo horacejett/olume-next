@@ -6,7 +6,7 @@ export type HistoryScopeResult =
   | { ok: false; errorCode: string; message: string };
 
 export async function resolveHistoryScope(
-  history: XdtHelperHistoryDeps,
+  history: Pick<XdtHelperHistoryDeps, 'resolveSessionScope'>,
   getSessionContext: (() => LiziMcpSessionContext | undefined) | undefined,
   requestedSessionIds: string[] | null,
 ): Promise<HistoryScopeResult> {
