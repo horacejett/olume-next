@@ -1925,13 +1925,30 @@ function createXaiResponsesCompatTransform(pricing: XaiRequestPricing): RequestT
   return transform;
 }
 
+function isNamespacedCustomResponsesPath(url: string): boolean {
+  const parsed = parseCodexCustomProviderPath(url);
+  return parsed.kind === 'route' && parsed.pathKind === 'responses';
+}
+
 function responsesCompatibilityRoute(
   body: Record<string, unknown>,
   ctx: RequestTransformCtx,
   frozenAuthInjection?: CodexProxyAuthInjection,
+  frozenCustomProviderRoutes?: readonly CodexCustomProviderRoute[],
 ) {
   const requestModel = typeof body.model === 'string' ? body.model : '';
   const providerContext = providerContextForRequest(ctx.headers, requestModel);
+  const customPath = parseCodexCustomProviderPath(ctx.url);
+  if (customPath.kind === 'route' && customPath.pathKind === 'responses') {
+    const route = customProviderRouteSnapshot(customPath.routeId, frozenCustomProviderRoutes);
+    const customModel = providerContext.subagentRoute?.catalogModel ?? requestModel;
+    const frozenRouting = route && customModel ? route.responseRoutingByModel[customModel] ?? null : null;
+    return {
+      ...providerContext,
+      providerId: route?.providerId ?? providerContext.providerId,
+      routing: frozenRouting,
+    };
+  }
   const authInjection = frozenAuthInjection ?? getCodexProxyAuthInjection();
   const implicitProviderId = inferProviderIdForModel(requestModel, 'codex');
   let routing: ReturnType<typeof getProviderRoutingDescriptor> = null;
@@ -3193,28 +3210,63 @@ export function createModelRoutingTransform(
   };
 }
 
+function isXdGrokWireModel(model: string): boolean {
+  return model.startsWith('x-ai/grok') || model.startsWith('x-ai-grok/grok');
+}
+
+function isXdGatewayUpstream(upstreamBase: string | undefined): boolean {
+  const endpoint = claudeUpstreamEndpoint().trim();
+  if (!upstreamBase || !endpoint) return false;
+  try {
+    const actual = new URL(upstreamBase);
+    const gateway = new URL(buildCodexGatewayBaseUrl(endpoint));
+    return actual.origin === gateway.origin &&
+      actual.pathname.replace(/\/+$/, '') === gateway.pathname.replace(/\/+$/, '') &&
+      actual.search === gateway.search;
+  } catch {
+    return false;
+  }
+}
+
+const namespacedResponsesTransforms = new WeakSet<RequestTransform>();
+
 function createTransformRequestChain(
   frozenAuthInjection?: CodexProxyAuthInjection,
   execAdapter = createCodexResponsesCompatibilityAdapter(),
   pricing: XaiRequestPricing = new Map(),
   /** 供应商分享受邀者的 proxy：不走视觉桥(视觉后端是本机用户自己的其它供应商)。 */
   guest = false,
+  frozenCustomProviderRoutes?: readonly CodexCustomProviderRoute[],
 ): RequestTransform[] {
   const execFunctionAdapterTransform: RequestTransform = (body, ctx) => {
     if (!isPlainObject(body)) return null;
-    const routing = responsesCompatibilityRouting(body, ctx, frozenAuthInjection);
+    const { providerId, routing } = responsesCompatibilityRoute(
+      body,
+      ctx,
+      frozenAuthInjection,
+      frozenCustomProviderRoutes,
+    );
     if ((routing?.wireProtocol ?? 'openai-responses') !== 'openai-responses'
       || routing?.supportsResponsesCustomTools !== false) return null;
-    const upstreamBase = ctx.upstreamBase ?? routing.upstream;
+    const gatewayEndpoint = providerId === 'xd' ? claudeUpstreamEndpoint().trim() : '';
+    const upstreamBase = ctx.upstreamBase ?? (gatewayEndpoint
+      ? buildCodexGatewayBaseUrl(gatewayEndpoint)
+      : routing.upstream);
     const model = rewriteChatBridgeModel(String(body.model ?? ''), routing.modelIdRewrite?.stripPrefix);
-    // Only known provider endpoints or the existing XD model contract lower namespaces.
     const endpoint = new URL(upstreamBase);
-    const gateway = new URL(getProviderRoutingDescriptor('xd', 'codex', String(body.model ?? ''))?.upstream ?? upstreamBase);
     const knownEndpoint = ['api.x.ai', 'cli-chat-proxy.grok.com', 'api.deepseek.com'].includes(endpoint.hostname)
       || VOLCENGINE_ARK_CHAT_HOST_RE.test(endpoint.hostname);
-    const gatewayDialect = endpoint.origin === gateway.origin && /^(?:x-ai\/grok|deepseek\/|bytedance-seed\/|doubao-seed-)/.test(String(body.model ?? ''));
-    return execAdapter.adaptRequest(body, ctx.reqId,
-      { harness: 'codex', protocol: 'openai-responses', upstreamBase, model }, knownEndpoint || gatewayDialect);
+    const requestModel = String(body.model ?? '');
+    const gatewayDialect = providerId === 'xd' && isXdGatewayUpstream(upstreamBase) &&
+      (isXdGrokWireModel(requestModel) || /^(?:deepseek\/|bytedance-seed\/|doubao-seed-)/.test(requestModel));
+    const lowerNamespaces = knownEndpoint || gatewayDialect;
+    return execAdapter.adaptRequest(
+      body,
+      ctx.reqId,
+      { harness: 'codex', protocol: 'openai-responses', upstreamBase, model },
+      lowerNamespaces,
+      { customTools: 'functions' },
+    );
   };
   const providerRequestTransform: RequestTransform = (body, ctx) => {
     if (!isPlainObject(body) || !ctx.upstreamBase) return null;
@@ -3229,6 +3281,7 @@ function createTransformRequestChain(
   execFunctionAdapterTransform.onRequestSettled = (requestId) => {
     execAdapter.releaseResponse(requestId);
   };
+  namespacedResponsesTransforms.add(execFunctionAdapterTransform);
   const transforms: RequestTransform[] = [
     createArmedHttpRecoveryStripTransform(),
     createActiveStripTransform({
@@ -3450,17 +3503,25 @@ async function createCodexProxyHandle(
   const handle = await createAnthropicCompatProxy({
     // 默认上游 = gateway(含 /v1)；普通模型 + oauth 由 routingTransform 覆盖到 ChatGPT。
     upstream: () => buildCodexGatewayBaseUrl(),
-    transformRequest: createTransformRequestChain(frozenAuthInjection, execAdapter, pricing, guestProviderId !== undefined).map(
+    transformRequest: createTransformRequestChain(
+      frozenAuthInjection, execAdapter, pricing, guestProviderId !== undefined, frozenCustomProviderRoutes,
+    ).map(
       (transform): RequestTransform => {
         // Namespaced Responses use a frozen Provider route. Preserve its native
-        // fields and model. The dedicated transform below reconciles effort
-        // against that same snapshot; ordinary session/catalog transforms stay out.
+        // fields and model. Tool and effort compatibility use only that same
+        // snapshot. Ordinary session/catalog transforms stay out.
         const scoped: RequestTransform = (body, ctx) => {
           if (crossProviderRequests.has(ctx.headers)) {
             return transform(body, { ...ctx, url: '/responses' });
           }
-          return isCodexCustomProviderNamespacePath(ctx.url) && transform !== normalizeResponsesToolItemIds
-            ? null : transform(body, ctx);
+          if (isCodexCustomProviderNamespacePath(ctx.url)) {
+            if (transform === normalizeResponsesToolItemIds) return transform(body, ctx);
+            if (namespacedResponsesTransforms.has(transform) && isNamespacedCustomResponsesPath(ctx.url)) {
+              return transform(body, ctx);
+            }
+            return null;
+          }
+          return transform(body, ctx);
         };
         // Keep adapter rejection and request-state cleanup on ordinary routes.
         scoped.errorMode = transform.errorMode;
