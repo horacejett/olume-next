@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 
 import type { AgentInputQueuedMessage } from '../../shared/agentInputQueue.js';
 import {
@@ -650,7 +651,7 @@ describe('agentInputQueue', () => {
 
   it('expands a message chip to its full semantic body instead of sending only the deep link', () => {
     const entry = queuedMessage(undefined);
-    const href = 'cindy://session/session-a?message=message-a';
+    const href = BRAND_IDENTITY.primaryScheme + '://session/session-a?message=message-a';
     entry.text = `please inspect ${href}`;
     entry.chatMessage.content = entry.text;
     entry.agentReferences = [{

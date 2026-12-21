@@ -67,6 +67,20 @@ export function createPluginTaskStore(db: DbClient): PluginTaskStore {
         .select()
         .from(table)
         .where(and(eq(table.operation, 'send'), eq(table.targetId, taskId))),
+    findRemoteFollowUp: async (targetId, deliveryKey) => {
+      const partition = db.drizzle.select({ pluginId: table.pluginId }).from(table)
+        .where(and(eq(table.id, targetId), eq(table.operation, 'create')));
+      const [prior] = await db.drizzle.select({ id: table.id, pluginId: table.pluginId }).from(table)
+        .where(and(eq(table.pluginId, partition), eq(table.operation, 'send'), eq(table.targetId, targetId),
+          eq(table.requestKey, deliveryKey), eq(table.fingerprint, ''))).limit(1);
+      return prior;
+    },
+    followUpLinks: (openedTaskId) =>
+      db.drizzle
+        .select()
+        .from(table)
+        .where(and(eq(table.operation, 'followUp'), eq(table.targetId, openedTaskId)))
+        .orderBy(asc(table.createdAt), asc(table.id)),
     insert: async (row) => {
       await db.drizzle.insert(table).values(row);
     },
@@ -90,7 +104,7 @@ export function createPluginTaskStore(db: DbClient): PluginTaskStore {
       await db.drizzle.update(table).set({
         payload: sql`json_set(CASE WHEN json_valid(${table.payload}) THEN CASE WHEN json_type(${table.payload}) = 'object' THEN ${table.payload} ELSE '{}' END ELSE '{}' END, '$.ownershipRevoked', json('true'))`,
         revision: sql`${table.revision} + 1`,
-      }).where(and(eq(table.pluginId, pluginId), eq(table.operation, 'create')));
+      }).where(and(eq(table.pluginId, pluginId), or(eq(table.operation, 'create'), eq(table.operation, 'followUp'))));
     },
     save: async (row) => {
       const result = await db.drizzle

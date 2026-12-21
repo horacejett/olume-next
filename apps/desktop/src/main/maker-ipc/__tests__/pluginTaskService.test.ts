@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { sessionQueueOriginForDispatcher } from '../sessionControlService.js';
+import { sendWithLocalPluginFollowUp } from '../localPluginTaskReturn.js';
+import { messageSourceSenderFromMeta } from '@cindy/maker-shared/message-source';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import ts from 'typescript';
@@ -20,6 +23,7 @@ import {
   type PluginTaskStore,
   type PluginTaskServiceDeps,
 } from '../pluginTaskService.js';
+import { PLUGIN_TASK_FOLLOW_UP_MS } from '../../../shared/pluginTasks.js';
 import type { PluginTaskView } from '../../../shared/pluginTasks.js';
 import { createBotModelRouteReconciler } from '../botModelRouteReconciler.js';
 import { readPluginTaskMessages } from '../pluginTaskMessagesCore.js';
@@ -76,7 +80,7 @@ function fixture() {
       }
     },
     revokePlugin: async pluginId => {
-      for (const row of rows.values()) if (row.pluginId === pluginId && row.operation === 'create') {
+      for (const row of rows.values()) if (row.pluginId === pluginId && (row.operation === 'create' || row.operation === 'followUp')) {
         row.payload = JSON.stringify({...JSON.parse(row.payload),ownershipRevoked:true});
         row.revision++;
       }
@@ -102,6 +106,10 @@ function fixture() {
       ),
     forSession: async (t) =>
       copy([...rows.values()].filter((r) => r.operation === 'send' && r.targetId === t)),
+    findRemoteFollowUp: async (target, key) => [...rows.values()].find(r =>
+      r.targetId === target && r.operation === 'send' && r.requestKey === key && r.fingerprint === ''),
+    followUpLinks: async (t) =>
+      copy([...rows.values()].filter((r) => r.operation === 'followUp' && r.targetId === t)),
     insert: async (r) => {
       expect(rows.has(r.id)).toBe(false);
       rows.set(r.id, copy(r));
@@ -1617,4 +1625,107 @@ it('requests a paired preview with the exact accepted input and stops on revocat
   f.setState('disabled');
   await expect(f.service.getRun('p', run.runId, f.ref)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
   expect(preview).toHaveBeenCalledTimes(1);
+});
+
+it('turns word back from a task an opted-in run opened into a follow-up run, and nothing else', async () => {
+  const f = fixture();
+  let clock = 1;
+  const relay = { platform: 'wechat', chatType: 'group' as const, chatName: '产品群', sender: { id: 'wxid_a', name: 'Chris', isOwner: true } };
+  const readInputRelay = vi.fn(async () => relay);
+  const service = createPluginTaskService({ ...f.deps, now: () => clock, readInputRelay });
+  const task = await service.create('p', { requestKey: 'create', title: 'WeChat group' });
+  const base = { taskId: task.taskId, expectedRevision: task.revision };
+  const plain = await service.send('p', { ...base, requestKey: 'plain', text: 'plain' });
+  const asked = await service.send('p', { ...base, requestKey: 'asked', text: '查一下', followUps: true });
+  expect([plain.followUps, asked.followUps]).toEqual([undefined, { tasks: 0 }]);
+  await service.noteOpenedTask(task.taskId, [plain.inputMessageId], 'helper');
+  expect(await service.openFollowUp('helper', task.taskId)).toBeUndefined();
+  await service.noteOpenedTask(task.taskId, [asked.inputMessageId], 'helper');
+  await service.noteOpenedTask(task.taskId, [asked.inputMessageId], 'helper');
+  expect(readInputRelay).toHaveBeenCalledExactlyOnceWith(task.taskId, [asked.inputMessageId]);
+  expect((await service.getRun('p', asked.runId)).followUps).toEqual({ tasks: 1, until: 1 + PLUGIN_TASK_FOLLOW_UP_MS });
+  for (const [sender, target] of [['other', task.taskId], ['helper', 'another-task']])
+    expect(await service.openFollowUp(sender, target)).toBeUndefined();
+  const followUp = (await service.openFollowUp('helper', task.taskId))!;
+  expect(followUp).toEqual({ runId: expect.any(String), clientId: `plugin-task:${followUp.runId}`, pluginId: 'p', relay });
+  f.tasks.get(task.taskId)!.resolvedConfig = { ...f.route, model: 'changed' };
+  await expect(service.accept(task.taskId, { clientId: followUp.clientId }, f.execution)).resolves.toBeUndefined();
+  await service.settle(task.taskId, f.execution, 'completed', 'answer');
+  expect(await service.getRun('p', followUp.runId)).toMatchObject({ status: 'completed', outputMessageId: 'answer',
+    followUpOf: asked.runId, followUps: { tasks: 0 }, acceptedConfig: { model: 'changed' } });
+  expect((await service.listRuns('p', task.taskId)).items.map(run => run.runId)).toContain(followUp.runId);
+  await expect(service.getRun('other', followUp.runId)).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+  const next = (await service.openFollowUp('helper', task.taskId))!;
+  await expect(service.cancel('p', next.runId)).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+  await service.abandonFollowUp(next.runId);
+  expect(await service.getRun('p', next.runId)).toMatchObject({ status: 'failed' });
+  clock = 2 + PLUGIN_TASK_FOLLOW_UP_MS;
+  expect(await service.openFollowUp('helper', task.taskId)).toBeUndefined();
+});
+
+it('binds a local child before dispatch and carries only the admitted source on its queued reply', async () => {
+  const f = fixture();
+  const relay = { platform: 'wechat', chatType: 'direct' as const, sender: { id: 'alice', name: 'Alice', isOwner: true } };
+  const service = createPluginTaskService({ ...f.deps, readInputRelay: async () => relay });
+  const parent = await service.create('p', { requestKey: 'create', title: '接待' });
+  const run = await service.send('p', { taskId: parent.taskId, expectedRevision: parent.revision,
+    requestKey: 'question', text: '请复核', followUps: true });
+  const ctx = { service, dispatcherId: parent.taskId, getName: () => ' 插件 ', assertCurrent: f.deps.assertCurrent,
+    openerInputs: [run.inputMessageId] };
+  await sendWithLocalPluginFollowUp(ctx, async delivery => {
+    await delivery.beforeLocalTaskDispatch!('child');
+    await sendWithLocalPluginFollowUp({ ...ctx, dispatcherId: 'child', targetId: parent.taskId }, async input => {
+      expect(input).toMatchObject({ forceQueue: true, pluginReply: { pluginId: 'p', name: '插件', relay } });
+      const origin = sessionQueueOriginForDispatcher({
+        dispatcherSessionId: 'child', pluginReply: input.pluginReply, message: '复核结果',
+      });
+      expect(messageSourceSenderFromMeta({ origin })).toMatchObject({
+        kind: 'session', sessionId: 'child', pluginReply: { pluginId: 'p', relay },
+      });
+      await service.accept(parent.taskId, { clientId: input.clientId! }, f.execution);
+      await service.settle(parent.taskId, f.execution, 'completed', 'answer');
+      return { ok: true };
+    });
+    return { ok: true };
+  });
+  const items = (await service.listRuns('p', parent.taskId)).items;
+  expect(items.filter(item => item.followUpOf === run.runId)).toEqual([
+    expect.objectContaining({ outputMessageId: 'answer', status: 'completed' }),
+  ]);
+});
+
+it.each(['rejected', 'threw', 'switched-owner'] as const)('abandons a child reply before acceptance on %s', async reason => {
+  const f = fixture();
+  const parent = await f.create();
+  const run = await f.service.send('p', { taskId: parent.taskId, expectedRevision: parent.revision,
+    requestKey: 'request', text: '请复核', followUps: true });
+  await f.service.noteOpenedTask(parent.taskId, [run.inputMessageId], 'child');
+  const assertCurrent = vi.fn();
+  if (reason === 'switched-owner') assertCurrent.mockImplementationOnce(() => {}).mockImplementation(() => {
+    throw new Error('switched-owner');
+  });
+  const send = vi.fn(async () => {
+    if (reason === 'threw') throw new Error(reason);
+    return { ok: false };
+  });
+  const sent = sendWithLocalPluginFollowUp({ service: f.service, dispatcherId: 'child', targetId: parent.taskId,
+    openerInputs: [], getName: () => undefined, assertCurrent }, send);
+  if (reason === 'rejected') await expect(sent).resolves.toEqual({ ok: false });
+  else await expect(sent).rejects.toThrow(reason);
+  expect(send).toHaveBeenCalledTimes(reason === 'switched-owner' ? 0 : 1);
+  const items = (await f.service.listRuns('p', parent.taskId)).items;
+  expect(items.find(item => item.followUpOf === run.runId)?.status).toBe('failed');
+});
+
+it('blocks follow-ups when a paired IM lane is reassigned or its binding is disabled', async () => {
+  const f = companionImFixture('direct', 'canonical');
+  const run = await f.service.send('p', { ...f.request, followUps: true });
+  await f.service.noteOpenedTask(run.taskId, [run.inputMessageId], 'child');
+  const follow = await f.service.openFollowUp('child', run.taskId);
+  expect(follow?.clientId).toBeTruthy();
+  f.binding.generation = 'replacement';
+  await expect(f.service.openFollowUp('child', run.taskId)).rejects.toThrow('authorization changed');
+  f.setState('disabled');
+  await expect(f.service.accept(run.taskId, { clientId: follow!.clientId }, f.execution))
+    .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
 });

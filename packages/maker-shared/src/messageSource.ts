@@ -62,9 +62,14 @@ export function readMessageSourceGroup(meta: unknown): MessageSourceGroup | unde
   return { groupId, ...(name ? { name } : {}) };
 }
 
+function isAppSourcePluginId(pluginId: string): boolean {
+  return pluginId.startsWith('local-app:') || pluginId.startsWith('mcp-app:') || isPeerSourcePluginId(pluginId);
+}
+
 export type MessageSourceSender =
   | {
       kind: 'session';
+      pluginReply?: MessageSourcePluginReply;
       sessionId?: string;
       title?: string;
       botId?: string;
@@ -176,7 +181,7 @@ export function readMessageSourcePlugin(meta: unknown): MessageSourcePlugin | un
   const pluginId = readString(raw, 'pluginId');
   if (!pluginId) return undefined;
   const name = sanitizeSourceName(raw.name);
-  const relay = readMessageSourcePluginRelay(raw.relay);
+  const relay = isAppSourcePluginId(pluginId) ? undefined : readMessageSourcePluginRelay(raw.relay);
   return { pluginId, ...(name ? { name } : {}), ...(relay ? { relay } : {}) };
 }
 
@@ -206,6 +211,21 @@ export function readMessageSourcePluginRelay(value: unknown): MessageSourcePlugi
     ...(chatName ? { chatName } : {}),
     sender: { id, name, isOwner: sender.isOwner },
   };
+}
+
+export interface MessageSourcePluginReply {
+  pluginId: string;
+  name?: string;
+  relay?: MessageSourcePluginRelay;
+}
+
+export function readMessageSourcePluginReply(origin: unknown): MessageSourcePluginReply | undefined {
+  const raw = asRecord(asRecord(origin)?.pluginReply);
+  const pluginId = raw && readString(raw, 'pluginId');
+  if (!pluginId || isAppSourcePluginId(pluginId)) return undefined;
+  const name = sanitizeSourceName(raw?.name);
+  const relay = readMessageSourcePluginRelay(raw?.relay);
+  return { pluginId, ...(name ? { name } : {}), ...(relay ? { relay } : {}) };
 }
 
 export const PLUGIN_REPLY_NO_REPLY = 'NO_REPLY';
@@ -264,8 +284,10 @@ export function messageSourceSenderFromMeta(meta: unknown): MessageSourceSender 
     const botId = readString(origin, 'senderBotId');
     const botName = readString(origin, 'senderBotName');
     const group = readMessageSourceGroup(record);
+    const pluginReply = readMessageSourcePluginReply(origin);
     return {
       kind: 'session',
+      ...(pluginReply ? { pluginReply } : {}),
       ...(group ? { group } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(title ? { title } : {}),
@@ -382,8 +404,26 @@ export function buildMessageSourceNote(sender: MessageSourceSender | undefined):
       ? `[消息来源] 本条${describeMessageSourceSender(sender)}，是对本任务之前发出的消息的回复，发言人不是本机用户。这一轮的回答留在本任务里给用户看，不会发给对方。`
       : `[消息来源] 本条${describeMessageSourceSender(sender)}，发言人不是本机用户。这一轮最后的回答会原样发回给对方的 BOT：能答就直接答，答不了就如实告诉对方；对方只是告知、不需要回复时，整条回答只写 ${PLUGIN_REPLY_NO_REPLY}。`;
   }
+  if (sender.kind === 'session' && sender.pluginReply) {
+    return '[消息来源] 本条' + describeMessageSourceSender(sender) + '，按当前任务的权限和约定处理。' + describePluginReply(sender.pluginReply);
+  }
   const notOwner = sender.kind === 'shared-member' ? '不是任务所有者本人' : '不是用户本人输入';
   return `[消息来源] 本条${describeMessageSourceSender(sender)}，${notOwner}。`;
+}
+
+function describePluginReply(reply: MessageSourcePluginReply): string {
+  const plugin = `插件${formatSourceRef(reply.name, 'plugin_id', reply.pluginId)}`;
+  const relay = reply.relay;
+  const platform = relay && promptSafeSourceName(relay.platform);
+  const group = relay?.chatType === 'group';
+  let request = `${plugin} 转来的消息`;
+  if (relay && platform) {
+    const chatName = promptSafeSourceName(relay.chatName);
+    const chat = relay.chatType === 'direct' ? '私聊' : chatName ? `群「${chatName}」` : '群聊';
+    request = `${plugin} 从 ${platform} ${chat}转来的${formatSourceRef(relay.sender.name, 'user_id', relay.sender.id)} 的消息`;
+  }
+  const audience = group ? '，群里的人都能看到' : '';
+  return `这个任务是你回答${request}时开的；这一轮最后的回答会由该插件发回那里${audience}。不需要让那边知道时，整条回答只写 ${PLUGIN_REPLY_NO_REPLY}。`;
 }
 
 const CLIENT_NOTE_PREAMBLE = '[客户端说明] 系统追加的环境说明，不是用户消息，不要回应或复述。';

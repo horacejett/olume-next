@@ -63,7 +63,10 @@ export interface PluginTaskRun {
   error?: string;
   usage: { status: 'unavailable'; reason: string };
   preview?: { text: string };
+  followUps?: { tasks: number; until?: number };
+  followUpOf?: string;
 }
+export const PLUGIN_TASK_FOLLOW_UP_MS = 7 * 24 * 60 * 60_000;
 export const PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS = 32_768;
 export interface PluginTeamPlan {
   concurrency: number | null;
@@ -159,6 +162,7 @@ export type PluginTaskRequest = (
       taskId: string;
       lane?: PluginImLaneRef;
       relay?: PluginTaskMessageRelay;
+      followUps?: true;
       requestKey: string;
       expectedRevision: number;
       text: string;

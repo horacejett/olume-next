@@ -77,7 +77,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     getTeam: ['taskId'],
     setTeamPlan: ['taskId', 'plan'],
     releaseWorker: ['taskId', 'workerId', 'completedAt'],
-    send: ['taskId', 'requestKey', 'expectedRevision', 'text', 'attachments', 'lane', 'relay'],
+    send: ['taskId', 'requestKey', 'expectedRevision', 'text', 'attachments', 'lane', 'relay', 'followUps'],
     getRun: ['runId', 'lane'],
     listRuns: ['taskId', 'after', 'limit', 'lane'],
     readMessages: ['taskId', 'after', 'limit', 'progressForRun', 'lane'],
@@ -104,6 +104,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     || (value.target === 'canonical' && value.chatType !== 'direct'))) return false;
   if (['resetLane', 'archiveLane', 'setLaneModel'].includes(kind) &&
     (!Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0)) return false;
+  if (value.followUps !== undefined && value.followUps !== true) return false;
   if (value.relay !== undefined && !validPluginTaskRelay(value.relay)) return false;
   if (value.progressForRun !== undefined && !text(value.progressForRun, 128)) return false;
   const requires = (key: string) => text(value[key], 128);
@@ -220,6 +221,7 @@ export async function handlePluginTaskRequest(
         messageRelay: true,
         runPreview: true,
         runProgress: true,
+        followUps: true,
         companionImLanes: true,
         companionImGroupPluginTools: PLUGIN_IM_GROUP_TOOLS_SUPPORTED,
       },
