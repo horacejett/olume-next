@@ -42,7 +42,7 @@ export function ownerScopedUserDataPath(...parts: string[]): string {
     // Some services register before authentication settles. Give them an
     // ephemeral process namespace so they can initialize without ever
     // reading or writing a real owner's private state.
-    return path.join(app.getPath('temp'), 'cindy-no-session', String(process.pid), ...parts);
+    return path.join(app.getPath('temp'), 'olume-no-session', String(process.pid), ...parts);
   }
   return path.join(app.getPath('userData'), 'owners', dataOwnerStorageKey(ownerId), ...parts);
 }
@@ -81,6 +81,8 @@ const store = createOverrideSettingsFile<PersistedAppSessionSettings>({
 
 let active: ActiveAppSession | null = null;
 let boundaryDepth = 0;
+let dataOwnerLifetime = 0;
+export function getDataOwnerLifetime(): number { return dataOwnerLifetime; }
 let appSessionCommitBoundaryHook: (() => void) | null = null;
 const sessionInvalidationListeners = new Set<() => void>();
 
@@ -215,6 +217,7 @@ export function commitActiveAppSession(
     dataOwnerId,
     generation: previous.generation + 1,
   };
+  if (ownerChanged) dataOwnerLifetime++;
   log.info('stable app session committed', {
     mode,
     dataOwnerId,
@@ -249,6 +252,7 @@ export function commitVolatileAppSession(
     dataOwnerId,
     generation: previous.generation + 1,
   };
+  if (ownerChanged) dataOwnerLifetime++;
   log.info('volatile app session committed', {
     mode,
     dataOwnerId,

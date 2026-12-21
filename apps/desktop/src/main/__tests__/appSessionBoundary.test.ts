@@ -32,6 +32,7 @@ import {
   commitActiveAppSession,
   commitVolatileAppSession,
   getActiveAppSession,
+  getDataOwnerLifetime,
   activeOwnerScopeKey,
   getActiveDataOwnerPushStamp,
   isAppSessionBoundaryPending,
@@ -127,6 +128,18 @@ describe('application session boundary isolation', () => {
       setAppSessionCommitBoundaryHook(null);
     }
   });
+
+  it.each([['primary', commitActiveAppSession], ['passive', commitVolatileAppSession]] as const)(
+    'expires the Agent Net owner lifetime on a round trip without expiring it on refresh in %s instances', (_name, commit) => {
+      commit('cloud', 'owner-a');
+      const lifetime = getDataOwnerLifetime();
+      commit('cloud', 'owner-a', true);
+      expect(getDataOwnerLifetime()).toBe(lifetime);
+      commit('cloud', 'owner-b');
+      commit('cloud', 'owner-a');
+      expect(getDataOwnerLifetime()).toBe(lifetime + 2);
+    },
+  );
 
   it.each([['primary', commitActiveAppSession], ['passive', commitVolatileAppSession]] as const)(
     'invalidates request scopes and queued push stamps on a same-id realm move in %s instances', (_name, commit) => {
