@@ -26,6 +26,9 @@ const h = vi.hoisted(() => ({
   deleteSecrets: vi.fn(),
   restart: vi.fn(),
   deploy: vi.fn(),
+  directory: vi.fn(),
+  bootstrap: vi.fn(),
+  loadPeer: vi.fn(),
   uninstall: vi.fn(),
   startServer: vi.fn(),
 }));
@@ -41,7 +44,17 @@ vi.mock('../../appSessionState.js', () => ({
   isAppSessionBoundaryPending: () => false,
   onAppSessionInvalidated: (cb: () => void) => { h.invalidated = cb; },
 }));
+vi.mock('../../clientEndpointsService.js', () => ({
+  getClientEndpoint: () => 'https://auth.example.test',
+  loadClientEndpointsForRealm: h.loadPeer,
+  getClientEndpointForRealm: () => 'https://peer.example.test',
+}));
+vi.mock('../agentNetRuntime.js', () => ({
+  agentNetClientForRelay: () => ({ directory: h.directory }),
+  ensureOwnerAgentNetBootstrap: h.bootstrap,
+}));
 vi.mock('../../authManager.js', () => ({
+  getActiveAuthRealm: () => 'cn',
   getAuthState: () => ({ isAuthenticated: true }),
   getCurrentUserId: () => h.owner,
   getDeviceId: () => 'test-device',
@@ -166,6 +179,40 @@ it('records a completed deployment and activates it for the account that started
   expect(h.restart).toHaveBeenCalledOnce();
 });
 
+it('部署时核验私有网络目录，换账号后不能再次签发或核验', async () => {
+  h.deploy.mockImplementationOnce(async params => {
+    params.agentNetBootstrap();
+    await params.verifyAgentNet(params.baseUrl);
+    return { relayVersion: '0.6.0' };
+  });
+  await command(deployCommand);
+  await vi.runAllTimersAsync();
+  const params = h.deploy.mock.calls[0][0];
+  expect(params).toMatchObject({
+    agentNetAuthIssuer: 'https://auth.example.test',
+    agentNetAuthRegion: 'cn',
+    agentNetAuthPeer: { issuer: 'https://peer.example.test', region: 'global' },
+  });
+  expect(h.bootstrap).toHaveBeenCalledWith(params.init.relayId, 'Test relay');
+  expect(h.directory).toHaveBeenCalledOnce();
+  await switchOwner('account-b');
+  expect(params.agentNetBootstrap).toThrow();
+  await expect(params.verifyAgentNet(params.baseUrl)).rejects.toThrow();
+  expect(h.bootstrap).toHaveBeenCalledOnce();
+  expect(h.directory).toHaveBeenCalledOnce();
+});
+
+it('发现另一区域时切换账号不会进入部署步骤', async () => {
+  const peer = deferred<void>();
+  h.loadPeer.mockReturnValueOnce(peer.promise);
+  await command(deployCommand);
+  await switchOwner('account-b');
+  peer.resolve();
+  await vi.runAllTimersAsync();
+  expect(h.deploy).not.toHaveBeenCalled();
+  expect(h.bootstrap).not.toHaveBeenCalled();
+});
+
 // Bug：重启后进度对象不存在，持久部署记录仍须能继续，并保留已写入服务器的主人身份。tier: unit。
 it('resumes an incomplete persisted deployment with the same relay identity', async () => {
   h.deploy.mockRejectedValueOnce(new Error('connection lost'));
@@ -188,6 +235,7 @@ it.each(['resolve', 'reject'] as const)('ignores an old deployment that later %s
   const next = deferred<{ relayVersion: string }>();
   h.deploy.mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise);
   await command(deployCommand);
+  await vi.runAllTimersAsync();
   const oldStep = h.deploy.mock.calls[0][0].onStep;
   await switchOwner('account-b');
   expect(getState().deployJob).toBeNull();

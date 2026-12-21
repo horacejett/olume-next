@@ -27,14 +27,14 @@ export type SelfHostedRelayCommand =
   /** 加入别的中转:粘贴主人电脑给出的加入链接。 */
   | { type: 'join'; link: string }
   | { type: 'cancel-join' }
-  /** 切回 Cindy 官方中转(成员退出中转;主人停用本机中转;服务器上的中转继续运行)。 */
+  /** 切回 OLUME 官方中转(成员退出中转;主人停用本机中转;服务器上的中转继续运行)。 */
   | { type: 'use-official' }
   /**
    * 部署到自己的服务器(经已配置的 SSH 主机)。`address` 是其他设备访问用的域名或公网 IP,证书签给它。
    * `replaceExisting`:服务器上已有不属于这台电脑的中转时,清掉它重新部署。
    */
   | { type: 'deploy'; sshHostId: string; address: string; name: string; replaceExisting: boolean }
-  /** 把服务器上的中转升级到这个版本 Cindy 自带的版本(保留已加入的设备)。 */
+  /** 把服务器上的中转升级到这个版本 OLUME 自带的版本(保留已加入的设备)。 */
   | { type: 'upgrade-deployment' }
   /** 从服务器卸载中转;`removeData` 同时删除设备档案(已加入的设备需要重新加入)。 */
   | { type: 'uninstall-deployment'; removeData: boolean }
@@ -52,6 +52,7 @@ export type RelayDeployStep =
   | 'configure'
   | 'certificate'
   | 'verify'
+  | 'remove'
   | 'finish';
 
 export const RELAY_DEPLOY_STEPS: readonly RelayDeployStep[] = [
@@ -65,15 +66,29 @@ export const RELAY_DEPLOY_STEPS: readonly RelayDeployStep[] = [
   'finish',
 ];
 
+export type RelayDeployProgressMessage =
+  | 'runtime-cached'
+  | 'runtime-download'
+  | 'runtime-fallback'
+  | 'runtime-checksum'
+  | 'runtime-extract'
+  | 'nginx-prepare'
+  | 'certificate-wait'
+  | 'certificate-retry'
+  | 'verify-retry'
+  | 'nginx-rollback';
+
 export type RelayDeployErrorCode =
   /** 连不上 SSH 主机(未配置、离线、认证失败)。 */
   | 'SSH_FAILED'
+  | 'SHELL_UNAVAILABLE'
   /** 需要 root 或免密 sudo。 */
   | 'NEEDS_ROOT'
   /** 只支持带 systemd 的 64 位 Linux(x64 / arm64)。 */
   | 'UNSUPPORTED_SYSTEM'
   /** 80 或 443 端口被其他程序占用。 */
   | 'PORT_BUSY'
+  | 'PORT_BUSY_CONTAINER'
   | 'NGINX_FAILED'
   /** 下载运行环境失败(官方源与国内镜像都失败,或校验不符)。 */
   | 'DOWNLOAD_FAILED'
@@ -81,9 +96,12 @@ export type RelayDeployErrorCode =
   | 'RELAY_MISMATCH'
   /** 证书申请失败(通常是 80 端口没对外开放,或域名没解析到这台服务器)。 */
   | 'CERTIFICATE_FAILED'
+  | 'CA_UNREACHABLE'
   /** 服务器上中转已运行,但这台电脑访问不到(通常是 443 端口没对外开放)。 */
   | 'NOT_REACHABLE'
-  /** 这个版本的 Cindy 没有带中转程序(开发环境未构建)。 */
+  | 'AGENT_NET_START_FAILED'
+  | 'AGENT_NET_VERIFY_FAILED'
+  /** 这个版本的 OLUME 没有带中转程序(开发环境未构建)。 */
   | 'BUNDLE_MISSING'
   | 'DEPLOY_FAILED';
 
@@ -141,7 +159,7 @@ export interface SelfHostedRelayDeploymentView {
   deployedAt: string;
   /** 这台电脑当前正在用它。 */
   active: boolean;
-  /** 这个版本 Cindy 带的中转版本不同,可以升级。 */
+  /** 这个版本 OLUME 带的中转版本不同,可以升级。 */
   upgradeAvailable: boolean;
 }
 
@@ -164,7 +182,7 @@ export interface SelfHostedRelayState {
   };
   deployment: SelfHostedRelayDeploymentView | null;
   deployJob: SelfHostedRelayDeployJobView | null;
-  /** 这个版本 Cindy 自带的中转版本;null = 没带(开发环境未构建)。 */
+  /** 这个版本 OLUME 自带的中转版本;null = 没带(开发环境未构建)。 */
   bundledRelayVersion: string | null;
   joinLink: { link: string; expiresAt: string } | null;
   pendingRequests: SelfHostedRelayPairRequestView[];

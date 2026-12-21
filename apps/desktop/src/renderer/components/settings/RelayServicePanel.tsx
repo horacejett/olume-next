@@ -506,7 +506,7 @@ function DeployProgress({
 }) {
   const { t } = useTranslation();
   const k = 'settings.remoteControl.relay.deploy';
-  const steps = job.action === 'uninstall' ? (['connect', 'configure', 'finish'] as const) : RELAY_DEPLOY_STEPS;
+  const steps = job.action === 'uninstall' ? (['connect', 'remove', 'finish'] as const) : RELAY_DEPLOY_STEPS;
   const currentIndex = steps.indexOf(job.step as (typeof steps)[number]);
   const deployment = state.deployment;
   const retry = (replaceExisting: boolean) => {

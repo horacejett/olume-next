@@ -83,6 +83,23 @@ import { refreshRelayCertificatesSoon } from './selfHostedRelayFrameAuth.js';
 import { readDeviceLinkSettings } from './settings-store.js';
 import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending, onAppSessionInvalidated } from '../appSessionState.js';
 
+import type { SharingAuthConfig } from '@cindy/agent-net-relay/sharing-auth';
+import { getClientEndpoint, getClientEndpointForRealm, loadClientEndpointsForRealm } from '../clientEndpointsService.js';
+import { agentNetClientForRelay, ensureOwnerAgentNetBootstrap } from './agentNetRuntime.js';
+
+async function sharingAuthConfig(): Promise<SharingAuthConfig> {
+  const key = activeOwnerScopeKey(), region = authManager.getActiveAuthRealm(), issuer = getClientEndpoint('authApiBaseUrl');
+  const other = region === 'cn' ? 'global' : 'cn';
+  const result: SharingAuthConfig = { issuer, region };
+  try {
+    await loadClientEndpointsForRealm(other);
+    const peer = getClientEndpointForRealm(other, 'authApiBaseUrl');
+    if (peer && peer !== issuer) result.peers = [{ issuer: peer, region: other }];
+  } catch { log.warn('peer-region sharing issuer discovery unavailable'); }
+  if (key !== activeOwnerScopeKey() || isAppSessionBoundaryPending() || authManager.getActiveAuthRealm() !== region) throw new Error('AGENT_NET_OWNER_CHANGED');
+  return result;
+}
+
 const log = createLogger('self-hosted-relay');
 
 const PENDING_POLL_MS = 2_000;
@@ -752,12 +769,26 @@ function deploy(input: { sshHostId: string; address: string; name: string; repla
   writeRelayConfig({ ...config, deployment: record });
   if (replacedActive) restartDeviceLinkForRelayChange();
   runDeployJob(action, async (onStep, assertOwner) => {
+    const sharingAuth = await sharingAuthConfig();
+    assertOwner();
     const { relayVersion } = await deployRelayToServer({
       sshHostId: input.sshHostId,
       address: input.address,
       baseUrl,
       replaceExisting: input.replaceExisting,
       init,
+      agentNetBootstrap: () => {
+        assertOwner();
+        return ensureOwnerAgentNetBootstrap(relayId, input.name);
+      },
+      agentNetAuthIssuer: sharingAuth.issuer,
+      agentNetAuthRegion: sharingAuth.region,
+      agentNetAuthPeer: sharingAuth.peers?.[0],
+      verifyAgentNet: async (url) => {
+        assertOwner();
+        await agentNetClientForRelay(relayId, url).directory(AbortSignal.timeout(10_000));
+        assertOwner();
+      },
       preferMirror: CURRENT_CINDY_REGION === 'cn',
       onStep,
       assertCurrent: assertOwner,
