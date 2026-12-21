@@ -1,18 +1,70 @@
-/**
- * ensureSystemBinPathForMachineId 单测 —— 启动崩溃的根因修复。
- *
- * machineIdSync 在 macOS 跑 bare `ioreg`;Finder 启动的 GUI 进程 PATH 极简(无 /usr/sbin)
- * 会让它抛、进而在模块顶层崩溃。这里保证取指纹前 PATH 补齐了系统 bin 目录。
- *
- * 每个用例在所有平台都断言:darwin/linux 断言补齐,其它平台(Windows)断言 no-op,
- * 避免非目标平台上整套用例空跑通过。
- */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import os from 'node:os';
 import path from 'node:path';
-
-import { ensureSystemBinPathForMachineId } from '../deviceId.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  DEVICE_IDENTITY_FILE,
+  ensureSystemBinPathForMachineId,
+  resolveRuntimeDeviceId,
+  resolveRuntimeDeviceIdentity,
+  writeReplacementDeviceId,
+} from '../deviceId.js';
 
 const PATCHES_PATH = process.platform === 'darwin' || process.platform === 'linux';
+
+it('preserves the isolated identity and only probes hardware for a normal instance', () => {
+  const originalPath = process.env.PATH;
+  try {
+    expect(resolveRuntimeDeviceId(() => { throw new Error('must not probe'); }, ' isolated-host ')).toBe('isolated-host');
+    expect(resolveRuntimeDeviceId(() => 'physical-device', ' ')).toBe('physical-device');
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
+});
+
+describe('replacement device identity', () => {
+  const originalPath = process.env.PATH;
+  let profileDir: string;
+  beforeEach(() => { profileDir = mkdtempSync(path.join(os.tmpdir(), 'olume-device-identity-')); });
+  afterEach(() => {
+    rmSync(profileDir, { recursive: true, force: true });
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  });
+
+  it('applies only on the hardware it replaced and never overrides an isolated instance', () => {
+    expect(resolveRuntimeDeviceIdentity(() => 'hw-a', ' ', profileDir)).toEqual({ deviceId: 'hw-a', source: 'hardware', hardwareId: 'hw-a' });
+
+    const replacement = writeReplacementDeviceId(profileDir, 'hw-a');
+    expect(replacement).toMatch(/^[0-9a-f]{64}$/);
+    expect(resolveRuntimeDeviceIdentity(() => 'hw-a', ' ', profileDir))
+      .toEqual({ deviceId: replacement, source: 'replacement', hardwareId: 'hw-a', retiredDeviceIds: ['hw-a'] });
+    expect(resolveRuntimeDeviceId(() => 'hw-b', ' ', profileDir)).toBe('hw-b');
+    expect(resolveRuntimeDeviceId(() => 'hw-a', ' isolated ', profileDir)).toBe('isolated');
+    expect(resolveRuntimeDeviceId(() => 'hw-a', ' ')).toBe('hw-a');
+  });
+
+  it('keeps the outgoing identity when repairing a cloned replacement a second time', () => {
+    const first = 'a'.repeat(64);
+    writeFileSync(path.join(profileDir, DEVICE_IDENTITY_FILE), JSON.stringify({ version: 1, deviceId: first, replaces: 'hw-a' }));
+    const second = writeReplacementDeviceId(profileDir, 'hw-a', first);
+    expect(resolveRuntimeDeviceIdentity(() => 'hw-a', '', profileDir)).toMatchObject({
+      deviceId: second, retiredDeviceIds: ['hw-a', first],
+    });
+  });
+
+  it.each([
+    ['not JSON', '{'],
+    ['unknown version', JSON.stringify({ version: 2, deviceId: 'a'.repeat(64), replaces: 'hw-a' })],
+    ['malformed id', JSON.stringify({ version: 1, deviceId: 'short', replaces: 'hw-a' })],
+    ['same as hardware', JSON.stringify({ version: 1, deviceId: 'b'.repeat(64), replaces: 'b'.repeat(64) })],
+  ])('falls back to the hardware identity when the record is %s', (_label, contents) => {
+    writeFileSync(path.join(profileDir, DEVICE_IDENTITY_FILE), contents);
+    const hardware = contents.includes('b'.repeat(64)) ? 'b'.repeat(64) : 'hw-a';
+    expect(resolveRuntimeDeviceIdentity(() => hardware, ' ', profileDir)).toMatchObject({ deviceId: hardware, source: 'hardware' });
+  });
+});
 
 describe('ensureSystemBinPathForMachineId', () => {
   const originalPath = process.env.PATH;
@@ -33,7 +85,7 @@ describe('ensureSystemBinPathForMachineId', () => {
       expect(dirs).toContain('/usr/sbin');
       expect(dirs).toContain('/sbin');
     } else {
-      expect(process.env.PATH).toBe('/usr/bin:/bin'); // Windows: 不动 PATH
+      expect(process.env.PATH).toBe('/usr/bin:/bin');
     }
   });
 
@@ -49,15 +101,14 @@ describe('ensureSystemBinPathForMachineId', () => {
     ensureSystemBinPathForMachineId();
     if (PATCHES_PATH) {
       const dirs = (process.env.PATH ?? '').split(path.delimiter);
-      expect(dirs[0]).toBe('/opt/homebrew/bin'); // 原有优先项仍在最前
+      expect(dirs[0]).toBe('/opt/homebrew/bin');
       expect(dirs).toContain('/usr/sbin');
     } else {
-      expect(process.env.PATH).toBe('/opt/homebrew/bin:/usr/bin:/bin'); // Windows: 不动 PATH
+      expect(process.env.PATH).toBe('/opt/homebrew/bin:/usr/bin:/bin');
     }
   });
 
   it('保留原 PATH 的空段(Unix 下代表 CWD),不改语义', () => {
-    // 中间的空段(::)在 Unix 下表示当前目录;补齐时不能把它过滤掉。
     process.env.PATH = '/usr/bin::/bin';
     ensureSystemBinPathForMachineId();
     if (PATCHES_PATH) {
@@ -71,7 +122,6 @@ describe('ensureSystemBinPathForMachineId', () => {
     delete process.env.PATH;
     ensureSystemBinPathForMachineId();
     if (PATCHES_PATH) {
-      // 空/未设 PATH 只置系统目录,不刻意保留空段 / CWD(见 deviceId.ts)。
       expect(process.env.PATH).toBe('/usr/sbin:/sbin');
     } else {
       expect(process.env.PATH).toBeUndefined();
