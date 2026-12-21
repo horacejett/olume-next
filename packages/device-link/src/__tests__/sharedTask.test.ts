@@ -35,6 +35,14 @@ describe('sharedTask authorization', () => {
   it('only permits attachment references in this sharing namespace', () => {
     const ref = (ossKey: string) => buildAttachmentOssRef({ ossKey, originalName: 'image.png', mimeType: 'image/png', size: 1, sha256: 'a'.repeat(64) });
     expect(isSharedTaskAttachment(ref('cindy/device-link/shared-task/shared/u/file.png'), 'shared')).toBe(true);
+    const media = 'an3-' + 'ae'.repeat(300);
+    const mediaRef = ref('cindy/device-link/shared-task/shared/u/' + media);
+    expect(isSharedTaskAttachment(mediaRef, 'shared')).toBe(true);
+    expect(isSharedTaskAttachment(mediaRef, 'other')).toBe(false);
+    for (const invalid of [media + 'g0', media + 'f', 'an3-' + 'ae'.repeat(1537)]) {
+      expect(isSharedTaskAttachment(ref('cindy/device-link/shared-task/shared/u/' + invalid), 'shared')).toBe(false);
+    }
+    expect(isSharedTaskAttachment(ref('cindy/device-link/shared-task/shared/' + media + '/file.png'), 'shared')).toBe(false);
     for (const key of [
       'cindy/device-link/shared-task/other/u/file.png',
       'cindy/device-link/u/file.png',
