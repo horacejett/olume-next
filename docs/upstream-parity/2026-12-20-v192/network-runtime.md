@@ -95,3 +95,9 @@
 - 从 v0.1.192 移入桌面内嵌进程的 `openRemoteLink` 等待者集合、发送前复验，以及共享调用在等待连接时的调用方检查。无有效等待者时不发建链请求，仍有有效调用方时只建一次连接。收到确认后分别核对每位调用方。等待期间切换账号、对端撤权或用户断开时，旧请求不能通过本次握手恢复。
 - 上游两组 `remoteInvokeSendGuard` 测试保留真实 `routeSessionPeers` 和原并发断言，共用现有桌面注入宿主；增加等待期间换号场景。未接上游远程守护进程路径。2 文件定向类型检查、13 套 196 项本地回归通过，包含本组授权测试 20 项。未触发真实设备操作。
 - 文件流暂沿用原实现。上游 `filePeerCore` 依赖 `peerAttachmentStoreCore`、`remoteAttachmentCore`、`sourceFileError`、`videoCompatCacheCore` 及相关 IPC，后续成组对照后再切换。此项与已接入的 mediaTransfer、mediaFetch 分段媒体读取分开验收。
+
+## 2026-12-21 · 设备文件传输协议
+
+- 从 v0.1.192 同步文件会话的流式请求、范围读取、预览、写入进度和慢连接处理。附件发送在排队、写入和交付时分别核验。沿用旧对端的 WebRTC 传输协商。
+- 从已核对的 TypeScript 源码执行仓内脚本生成 WebView 文件传输运行时，`node scripts/file-peer-runtime.mjs --check` 通过。协议、原测及生成物共 11 个文件与上游内容一致。保留内部通信标识。
+- `packages/device-link` 类型检查通过，文件协议相关 6 套 40 项通过。首次桌面预览回归因底层协议缺失失败，补入本批协议后预览 16 项及视频转码缓存 5 项通过。桌面宿主仍须单独合入。
