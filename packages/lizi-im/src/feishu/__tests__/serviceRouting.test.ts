@@ -19,6 +19,9 @@ vi.doMock('@larksuiteoapi/node-sdk', () => ({
 let outbound: typeof import('../outbound.js');
 
 beforeAll(async () => {
+  // 当前适配器在模块初始化时读取 SDK，先安装测试替身再加载。
+  const { loadFeishuSdk } = await import('../sdk.js');
+  await loadFeishuSdk();
   outbound = await import('../outbound.js');
 });
 

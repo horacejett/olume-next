@@ -49,7 +49,7 @@ import {
   viewerDisplaySupported,
   waitForDisplayRestore,
 } from './viewerDisplay';
-import { desktopCaptureSource, enumerateDesktopSources } from './captureSource';
+import { desktopCaptureSource, desktopDisplayList, enumerateDesktopSources } from './captureSource';
 import {
   isWaylandDesktop,
   WAYLAND_DISPLAY_ID,
@@ -776,12 +776,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
               },
             ]
           : enabled
-            ? screen.getAllDisplays().map((d, i) => ({
-                id: String(d.id),
-                name: d.label || `Display ${i + 1}`,
-                width: d.size.width,
-                height: d.size.height,
-              }))
+            ? desktopDisplayList(screen.getAllDisplays(), screen.getPrimaryDisplay?.()?.id)
             : []),
     };
   },
