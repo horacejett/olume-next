@@ -33,7 +33,7 @@ export type SendToSessionCallback = (params: {
   /** create 模式可选:显式目标模型；缺省继承 dispatcher。jump 忽略。 */
   model?: string;
   /** create 模式可选:显式推理强度；缺省继承 dispatcher。jump 忽略。 */
-  effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
   /** create 模式可选:显式 Fast 开关；缺省继承 dispatcher。jump 忽略。 */
   fast?: boolean | 'ultrafast';
 }) => Promise<
@@ -50,7 +50,7 @@ export type SendToSessionCallback = (params: {
       /** create + useWorktree 成功时为新 session 的 worktree 绝对路径;其余情况 host 可省略。 */
       worktreePath?: string | null;
       model?: string;
-      effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | null;
+      effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent" | null;
       fastMode?: boolean | 'ultrafast';
       providerId?: string | null;
     },
@@ -225,7 +225,7 @@ export function registerSendToSessionTool(
           "仅 create 模式可选:目标模型精确 id。缺省继承 dispatcher；与目标 Agent/provider 不匹配时创建前失败，不静默降级。jump 模式忽略。",
         ),
       effort: z
-        .enum(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
+        .enum(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"])
         .optional()
         .describe(
           "仅 create 模式可选:目标模型推理强度。按实际 provider+model 支持档位校验；jump 模式忽略。",

@@ -252,6 +252,14 @@ describe('send_to_session tool', () => {
     });
   });
 
+  it('passes persistent effort to the session host', async () => {
+    const { registry, sendToSession } = setup();
+    await registry.call('send_to_session', {
+      message: '检查', agent_kind: 'codex', model: 'gpt-6.3-astra', effort: 'persistent',
+    });
+    expect(sendToSession).toHaveBeenCalledWith(expect.objectContaining({ effort: 'persistent' }));
+  });
+
   it('create: Pi Agent 配置通过 schema 并完整透传', async () => {
     const { registry, sendToSession } = setup();
     const res = await registry.call('send_to_session', {

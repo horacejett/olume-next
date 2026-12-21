@@ -105,6 +105,14 @@ class InMemoryStorage implements ScheduleStorage {
       (r) => r.status === 'running' && (scheduleId === undefined || r.scheduleId === scheduleId),
     );
   }
+  async hasFreshRunningRuns(scheduleId: string, staleBefore: number): Promise<boolean> {
+    return [...this.runs.values()].some((run) => run.scheduleId === scheduleId && run.status === 'running'
+      && (run.heartbeatAt ?? run.firedAt) >= staleBefore);
+  }
+  async hasUnfinishedRuns(scheduleId: string): Promise<boolean> {
+    return [...this.runs.values()].some((r) => r.scheduleId === scheduleId &&
+      (r.status === 'running' || r.status === 'interrupted'));
+  }
   // 与真实现相同的 CAS 语义:active 且 nextFireAt 精确匹配才认领(置空),否则 null。
   async claimDueFire(id: string, expectedNextFireAt: number): Promise<Schedule | null> {
     const ex = this.schedules.get(id);
@@ -611,6 +619,20 @@ describe('cindy_scheduler MCP server (in-process smoke)', () => {
     expect(payload.errorCode).toBe('INVALID_ARGS');
     expect(payload.data.schema).toBeDefined();
     expect(Array.isArray(payload.data.validation_errors)).toBe(true);
+    await h.cleanup();
+  });
+
+  it('保留定时任务的持久推理强度，无须启用持续会话', async () => {
+    const result = await h.client.callTool({
+      name: 'call_tool',
+      arguments: {
+        name: 'schedule_create',
+        args: { ...baseCreate, agentKind: 'codex', model: 'gpt-6.3-astra', effort: 'persistent' },
+      },
+    });
+    expect(parseToolResult(result as { content: unknown[] }).envelope).toMatchObject({
+      ok: true, data: { effort: 'persistent' },
+    });
     await h.cleanup();
   });
 
@@ -1241,6 +1263,12 @@ describe('schedule_update — partial 语义的 JSON 边界翻译', () => {
     expect(env.ok).toBe(true);
     expect(plain.updated.patch?.workingDir).toBeUndefined();
     expect(plain.updated.patch?.workspaceKind).toBe('dialogue');
+  });
+
+  it('定时任务可单独改为持久推理强度', async () => {
+    const { updated, registry } = setup({ effort: 'high' });
+    expect(await callUpdate(registry, { effort: 'persistent' })).toMatchObject({ ok: true });
+    expect(updated.patch?.effort).toBe('persistent');
   });
 
   it('省略 model / providerId → patch 不带 key(真 partial);非法 effort 仍被拒', async () => {

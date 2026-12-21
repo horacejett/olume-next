@@ -13,6 +13,7 @@ import {
 import type { OrcaMcpDeps } from '../orca/server.js';
 import type { LiziMcpSessionContext } from '../types.js';
 import { XdtHelperToolRegistry } from '../lizi_xdtHelperToolRegistry.js';
+import { registerCreateWorkerTool } from '../xdt-helper/create_worker.js';
 import { registerMergeQueuedMessagesTool } from '../xdt-helper/merge_queued_messages.js';
 import type { RenameSessionsDeps } from '../xdt-helper/rename_sessions.js';
 import type { SetCurrentSessionTitleDeps } from '../xdt-helper/set_current_session_title.js';
@@ -183,6 +184,7 @@ describe('dynamic lizi MCP session context', () => {
 
     // 17 个 team 工具 + 3 个只读诊断工具。
     expect(first).toHaveLength(20);
+    expect(first).not.toContain('set_worker_runtime');
     expect(first).toEqual(second);
     expect(first).toContain('create_worker');
     expect(first).toContain('create_workers');
@@ -206,6 +208,117 @@ describe('dynamic lizi MCP session context', () => {
     );
     expect(schemaKeys).toEqual(['target_session_id', 'message', 'delivery']);
     expect(schemaKeys).not.toContain('interrupt');
+  });
+
+  it('validates persistent before passing a new worker to the lead session', async () => {
+    const { createWorker } = createOrcaDeps();
+    const registry = new XdtHelperToolRegistry();
+    registerCreateWorkerTool(registry, { sessionId: 'lead-1', createWorker });
+    const spec = { agent: 'codex', label: 'review', role: 'reviewer', model: 'gpt-6.3-astra' };
+    await registry.call('create_worker', { ...spec, effort: 'unknown' });
+    expect(createWorker).not.toHaveBeenCalled();
+    await registry.call('create_worker', { ...spec, effort: 'persistent' });
+    expect(createWorker).toHaveBeenCalledWith(expect.objectContaining({
+      leadSessionId: 'lead-1', effort: 'persistent',
+    }));
+  });
+
+  it('routes set_worker_runtime through the caller lead and reports when the route lands', async () => {
+    const deps = createOrcaDeps({
+      setWorkerRuntime: vi.fn(async () => {
+        const profile = { agentKind: 'claude-code' as const, model: 'claude-opus-5-5', providerId: 'gateway', effort: 'high' as const, fastMode: false };
+        return {
+          ok: true as const, workerId: 'worker-1', sessionId: 'worker-session-1', status: 'deferred' as const,
+          effectiveBoundary: 'next_send' as const, generation: 4,
+          effectiveProfile: { ...profile, providerId: 'subscription-account' },
+          pendingMutation: { generation: 4, source: 'agent', profile },
+        };
+      }),
+    });
+    const server = createOrcaMcpServer(deps, {
+      agentKind: 'claude-code', workingDir: '/repo', sessionId: 'lead-1', vendorOptions: { orcaRole: 'lead' },
+    });
+
+    const result = parse(await tools(server).set_worker_runtime.handler({
+      worker_id: 'worker-1', agent: 'claude-code', model: 'claude-opus-5-5', provider_id: 'gateway',
+    }) as never);
+    expect(result).toMatchObject({
+      ok: true, worker_id: 'worker-1', session_id: 'worker-session-1', effective_boundary: 'next_send',
+      pending: { profile: { agent: 'claude-code', model: 'claude-opus-5-5', provider_id: 'gateway' } },
+    });
+    expect(String(result.instruction)).toContain('send_to_worker');
+    expect(deps.setWorkerRuntime).toHaveBeenCalledWith({
+      callerLeadSessionId: 'lead-1', workerId: 'worker-1',
+      patch: { harness: 'claude-code', model: 'claude-opus-5-5', providerId: 'gateway' },
+    });
+
+    for (const args of [
+      { worker_id: 'worker-1', agent: 'codex' },
+      { worker_id: 'worker-1' },
+      { worker_id: 'worker-1', provider_device_id: 'mac-a', agent_device_id: 'mac-b' },
+    ]) {
+      expect(parse(await tools(server).set_worker_runtime.handler(args) as never))
+        .toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+    }
+    expect(deps.setWorkerRuntime).toHaveBeenCalledTimes(1);
+
+    const moved = parse(await tools(server).set_worker_runtime.handler({
+      worker_id: 'worker-1', provider_device_id: 'mac-studio',
+    }) as never);
+    expect(moved).toMatchObject({
+      ok: true,
+      effective: { provider_device_id: 'local' },
+    });
+    expect(deps.setWorkerRuntime).toHaveBeenLastCalledWith({
+      callerLeadSessionId: 'lead-1', workerId: 'worker-1',
+      patch: { agentDeviceId: 'mac-studio' },
+    });
+
+    await tools(server).set_worker_runtime.handler({
+      worker_id: 'worker-1', agent_device_id: 'local',
+    });
+    expect(deps.setWorkerRuntime).toHaveBeenLastCalledWith({
+      callerLeadSessionId: 'lead-1', workerId: 'worker-1',
+      patch: { agentDeviceId: null },
+    });
+
+    await tools(server).set_worker_runtime.handler({
+      worker_id: 'worker-1', effort: 'persistent', expected_generation: 4,
+    });
+    expect(deps.setWorkerRuntime).toHaveBeenLastCalledWith({
+      callerLeadSessionId: 'lead-1', workerId: 'worker-1',
+      expectedGeneration: 4, patch: { effort: 'persistent' },
+    });
+
+    (deps.setWorkerRuntime as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      workerId: 'worker-1',
+      sessionId: 'worker-session-1',
+      modelGroup: 'frontline',
+      status: 'deferred',
+      effectiveBoundary: 'next_send',
+      generation: 2,
+      effectiveProfile: { agentKind: 'codex', model: 'gpt-6', providerId: 'openai', effort: 'high', fastMode: false },
+      pendingMutation: null,
+    });
+    const grouped = parse(await tools(server).set_worker_runtime.handler({
+      worker_id: 'worker-1', model_group: 'frontline', effort: 'high',
+    }) as never);
+    expect(grouped).toMatchObject({ ok: true, model_group: 'frontline' });
+    expect(deps.setWorkerRuntime).toHaveBeenLastCalledWith({
+      callerLeadSessionId: 'lead-1',
+      workerId: 'worker-1',
+      patch: { modelGroup: 'frontline', effort: 'high' },
+    });
+
+    for (const conflict of [
+      { worker_id: 'worker-1', model_group: 'frontline', model: 'gpt-6' },
+      { worker_id: 'worker-1', model_group: 'frontline', agent: 'codex', model: 'gpt-6' },
+      { worker_id: 'worker-1', model_group: 'frontline', provider_device_id: 'mac-studio' },
+    ]) {
+      expect(parse(await tools(server).set_worker_runtime.handler(conflict) as never))
+        .toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+    }
   });
 
   it('forwards explicit send_to_worker delivery and reports steered or fallback receipts', async () => {
