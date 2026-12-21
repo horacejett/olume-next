@@ -82,6 +82,28 @@ const validParams = {
   providerId: null,
 };
 
+describe('local group recovery switches', () => {
+  it.each(['history', 'close'])('checks for newer input after %s before replacing the engine', async phase => {
+    let cancelled = false;
+    const { deps } = makeDeps();
+    if (phase === 'history') {
+      vi.mocked(deps.listMessagesForHandoff).mockImplementationOnce(async () => {
+        cancelled = true;
+        return [];
+      });
+    } else {
+      vi.mocked(deps.closeSession).mockImplementationOnce(async () => { cancelled = true; });
+    }
+    await expect(performSessionAgentSwitch(deps, {
+      ...validParams, applyNow: true, configStaged: true,
+      assertSelectionCurrent: () => { if (cancelled) throw new Error('expired'); },
+    })).rejects.toThrow('expired');
+    if (phase === 'history') expect(deps.closeSession).not.toHaveBeenCalled();
+    expect(deps.applyAgentSwitchToDb).not.toHaveBeenCalled();
+    expect(deps.bootstrapSwitchedSession).not.toHaveBeenCalled();
+  });
+});
+
 describe('imported history before the first task turn', () => {
   const note = buildLegacyContinuationNote([{
     id: 'archive-0',

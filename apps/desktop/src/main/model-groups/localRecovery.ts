@@ -1,3 +1,4 @@
+import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
 import { modelGroupRouteFor } from '../../shared/modelGroupRouteFor.js';
 import { modelGroupAutoSwitchFor, modelGroupCandidateKey } from '../../shared/modelGroups.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
@@ -95,7 +96,7 @@ export async function readLocalGroupFallbackCandidate(
       const key = modelGroupCandidateKey(candidate);
       const fact = facts.get(key);
       return key === binding.pickedKey || visited.has(key) || candidate.agentDeviceId || candidate.accountId
-        || candidate.merged || candidate.via || candidate.agentKind !== row.agentKind || !fact?.available
+        || candidate.merged || candidate.via || candidate.agentKind === 'acp' || !fact?.available
         || (input.hasImages && fact.acceptsImage !== true)
         || !modelGroupAlignmentFitsContext(row.contextTokens, row.contextWindow ?? 0, fact.contextWindow)
         ? { ...candidate, off: true } : candidate;
@@ -111,7 +112,7 @@ export async function readLocalGroupFallbackCandidate(
   if (!picked || picked.index === null) return null;
   const candidate = eligible.candidates[picked.index];
   return {
-    agentKind: current.agentKind, providerId: candidate.providerId, model: candidate.model,
+    agentKind: dbToMakerAgentKind(candidate.agentKind), providerId: candidate.providerId, model: candidate.model,
     effort: (candidate.effort as SessionRuntimeProfile['effort']) || null, fastMode: false,
   };
 }

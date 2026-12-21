@@ -1069,6 +1069,7 @@ export async function performSessionAgentSwitch(
 
   return deps.withCloseSuppressed(sessionId, async () => {
     throwIfAgentSwitchAborted(signal);
+    if (params.configStaged) params.assertSelectionCurrent?.();
     if (live) {
       try {
         await deps.closeSession(sessionId);
@@ -1203,7 +1204,7 @@ export async function performSessionAgentSwitch(
       }
     }
 
-    if (relocating || legacyContinuation) assertTransferCurrent();
+    if (relocating || legacyContinuation || (params.configStaged && params.assertSelectionCurrent)) assertTransferCurrent();
     // ---- commit point:此后切换生效 ----
     try {
       await deps.applyAgentSwitchToDb(sessionId, {

@@ -16634,7 +16634,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const advanceConfiguredBotRoute = async (
         failed: SessionRuntimeProfile,
       ): Promise<boolean> => {
-        if (!await recordFailedCandidate(failed) || !botFallback.isBot) return false;
+        if (groupRecovery || !await recordFailedCandidate(failed) || !botFallback.isBot) return false;
         const next = await readBotFallbackCandidate(sessionId, currentForFallback);
         candidate = next.candidate;
         return candidate !== null;
@@ -16647,10 +16647,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       while (candidate) {
         if (!isCurrent()) return { session: runtimeSession, outcome: 'superseded' };
         const selected = candidate;
+        const candidateIsCurrent = () => isCurrent() && sessionRuntimeControlOwnerEpochMatches(runtimeOwnerEpoch)
+          && canApplyAutomaticRuntimeSelection(sessionId, profiles.control.generation)
+          && (!groupRecovery || (matchesGroupInput(groupRecovery, profiles.control.generation, selected)
+            && !readProviderGroupBinding(sessionId) && !agentSwitchPending.get(sessionId)));
         const applyCandidate = () => withSendToSessionLock(sessionId, async () => {
-          if (!isCurrent() || !sessionRuntimeControlOwnerEpochMatches(runtimeOwnerEpoch) ||
-              !canApplyAutomaticRuntimeSelection(sessionId, profiles.control.generation) ||
-              (groupRecovery && (!matchesGroupInput(groupRecovery, profiles.control.generation, selected) || readProviderGroupBinding(sessionId)))) {
+          if (!candidateIsCurrent()) {
             return { deferred: false, superseded: true };
           }
           const result = await applySessionRuntimeSelection(
@@ -16688,10 +16690,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           || (selected.agentDeviceId ?? null) !== (currentForFallback.agentDeviceId ?? null)) {
           try {
             const result = await withSendToSessionLock(sessionId, async () => {
-              if (!isCurrent() || !sessionRuntimeControlOwnerEpochMatches(runtimeOwnerEpoch) ||
-                  !canApplyAutomaticRuntimeSelection(sessionId, profiles.control.generation)) return null;
+              if (!candidateIsCurrent()) return null;
               const switched = await performSessionAgentSwitch(agentSwitchDeps, {
                 sessionId,
+                ...(groupRecovery && {
+                  configStaged: true,
+                  assertSelectionCurrent: () => {
+                    if (!candidateIsCurrent()) throw new Error('Session fallback request expired');
+                  },
+                }),
                 targetAgentKind: selected.agentKind,
                 agentDeviceId: selected.agentDeviceId ?? null,
                 model: selected.model,
@@ -16701,6 +16708,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 applyNow: true,
               });
               if (switched.switched) {
+                // 已提交但新引擎启动失败时也要记住来源，不能回到旧引擎再次派发。
+                if (groupRecovery) {
+                  if (!candidateIsCurrent()) return null;
+                  const committed = await bindCommittedGroupRoute(groupRecovery, selected, readLocalGroupSession);
+                  if (!committed || !isCurrent() || !sessionRuntimeControlOwnerEpochMatches(runtimeOwnerEpoch)) return null;
+                }
                 acceptSessionRuntimeMutation({
                   sessionId,
                   source: 'fallback',
@@ -16724,7 +16737,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             if (await advanceConfiguredBotRoute(selected)) continue;
             throw error;
           }
-          log.info('automatic Bot runtime fallback switched harness', {
+          log.info('automatic session runtime fallback switched harness', {
             sessionId,
             episodeAttempt,
             fromAgentKind: currentForFallback.agentKind,
