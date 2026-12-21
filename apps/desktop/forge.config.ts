@@ -888,15 +888,13 @@ function ensureAndroidPlatformToolsBinaries(key: string): void {
 }
 
 function stageAndroidPlatformTools(targetPlatform: string, targetArch: string): void {
-  const key = targetPlatformKey(targetPlatform, targetArch);
+  const requestedKey = targetPlatformKey(targetPlatform, targetArch);
+  const key = targetPlatform === 'win32' ? 'win32-x64' : requestedKey;
   const srcDir = path.join(__dirname, '..', 'android-platform-tools-bin', key);
   const destDir = path.join(__dirname, 'resources', 'tools', 'android-platform-tools', key);
 
-  // win32 的二进制不入仓,先按 pin 版本下载/校验。注意不能靠 srcDir 是否存在来判断
-  // 二进制在不在 —— 同目录的 NOTICE.txt 与 source.properties 是有意入仓的文本
-  // (许可清单与版本 pin 都读它们),所以目录一直存在。
   if (targetPlatform === 'win32') {
-    ensureAndroidPlatformToolsBinaries(key);
+    ensureAndroidPlatformToolsBinaries(requestedKey);
   }
 
   if (!fs.existsSync(srcDir)) {
@@ -1996,6 +1994,25 @@ const config: ForgeConfig = {
       }
       buildWindowsTaskbarAddon(platform, arch);
       stageAgentNetNative(__dirname, platform, arch);
+      if (platform === 'darwin') {
+        const loginItemBuild = spawnSync(process.execPath, [
+          path.join(__dirname, 'native/login-item/build.mjs'),
+          path.join(__dirname, 'resources/tools/login-item/olume-login-item.node'), arch,
+        ], { stdio: 'inherit' });
+        if (loginItemBuild.error || loginItemBuild.status !== 0)
+          throw new Error('Native login item build failed');
+        const trackpadBuild = spawnSync(
+          process.execPath,
+          [
+            path.join(__dirname, 'native/trackpad/build.mjs'),
+            path.join(__dirname, 'resources/tools/trackpad/olume-trackpad.node'),
+            arch,
+          ],
+          { stdio: 'inherit' },
+        );
+        if (trackpadBuild.error || trackpadBuild.status !== 0)
+          throw new Error('Native trackpad build failed');
+      }
       buildMacVoiceInputModifierShortcutListener(platform, arch);
       buildMacAgentIslandHelper(platform, arch);
       buildMacComputerPermissionGuideHelper(platform, arch);

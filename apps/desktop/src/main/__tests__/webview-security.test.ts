@@ -27,6 +27,8 @@ const nativeSurfaceMocks = vi.hoisted(() => ({
   attribute: vi.fn(),
 }));
 
+vi.mock('../nativeTrackpad', () => ({ installNativeTrackpad: vi.fn() }));
+
 vi.mock('../rsb-browser-bridge/native-popup-surfaces', () => ({
   createRsbNativePopupSurface: nativeSurfaceMocks.create,
   attributeRsbNativePopupSurface: nativeSurfaceMocks.attribute,
@@ -40,6 +42,7 @@ import {
 import { getEffectiveAppShortcuts, type AppShortcutId } from '../../shared/appShortcuts';
 import { CURRENT_APP_ID } from '../../shared/brandRegion';
 import * as appSessionState from '../appSessionState';
+import { installNativeTrackpad } from '../nativeTrackpad';
 import { resolveGhostMediaHandoverTarget } from '../cindy-brain/ghostMediaHandoverTargetTracker';
 import {
   BLANK_POPUP_WINDOW_WEB_PREFERENCES,
@@ -238,6 +241,7 @@ describe('BLANK_POPUP_WINDOW_WEB_PREFERENCES(popup WebContents 安全集)', () =
 
 describe('installBrowserGuestHandlers(main-owned popup)', () => {
   afterEach(() => {
+    vi.mocked(installNativeTrackpad).mockClear();
     nativeSurfaceMocks.create.mockClear();
     nativeSurfaceMocks.attribute.mockClear();
     setRsbPopupOpenerResolver(null);
@@ -293,6 +297,8 @@ describe('installBrowserGuestHandlers(main-owned popup)', () => {
 
     const returned = response.createWindow({ webContents: popup as never });
     expect(returned).toBe(popup);
+    expect(installNativeTrackpad).toHaveBeenCalledWith(host, opener);
+    expect(installNativeTrackpad).toHaveBeenCalledWith(host, popup);
     expect(nativeSurfaceMocks.create).toHaveBeenCalledWith(host, popup);
     // Nested popup handler is installed on the adopted child too.
     expect(popup.setWindowOpenHandler).toHaveBeenCalledOnce();
@@ -563,7 +569,9 @@ describe('installLoginCaptchaGuestHandlers(captcha guest 导航闸)', () => {
     guest.setWindowOpenHandler = vi.fn();
     guest.executeJavaScript = vi.fn(async () => undefined);
 
+    vi.mocked(installNativeTrackpad).mockClear();
     installLoginCaptchaGuestHandlers(guest as unknown as WebContents);
+    expect(installNativeTrackpad).not.toHaveBeenCalled();
 
     expect(guest.setWindowOpenHandler).toHaveBeenCalledTimes(1);
     expect(guest.setWindowOpenHandler.mock.calls[0]![0]({})).toEqual({ action: 'deny' });
