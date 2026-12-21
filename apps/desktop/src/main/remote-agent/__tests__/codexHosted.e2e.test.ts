@@ -4,6 +4,7 @@
  * 被控端的 Codex 把控制端注册成 exec-server 执行环境(Codex 原生机制)，命令与补丁都在控制端执行。
  * 依赖 apps/codex-package-bin；缺失时跳过。
  */
+import { createApprovalTarget } from './hostedApprovalFixture';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -29,7 +30,16 @@ const noopLogger: Logger = {
   child: () => noopLogger,
 };
 
-type Step = { kind: 'exec'; cmd: string } | { kind: 'patch'; patch: string };
+function requestText(body: string): string {
+  const parts: string[] = [];
+  JSON.parse(body, (_key, value: unknown) => {
+    if (typeof value === 'string') parts.push(value);
+    return value;
+  });
+  return parts.join('\n');
+}
+
+type Step = { kind: 'exec'; cmd: string | (() => string); requestEscalation?: boolean } | { kind: 'patch'; patch: string };
 
 describe.skipIf(!available)('remote agent with a real Codex', () => {
   let server: Server;
@@ -59,7 +69,10 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
         const step = steps[done];
         const id = `resp_${bodies.length}`;
         const item = step?.kind === 'exec'
-          ? { type: 'function_call', id: `fc_${done}`, call_id: `call_${done}`, name: 'exec_command', arguments: JSON.stringify({ cmd: step.cmd }), status: 'completed' }
+          ? { type: 'function_call', id: `fc_${done}`, call_id: `call_${done}`, name: 'exec_command', arguments: JSON.stringify({
+            cmd: typeof step.cmd === 'function' ? step.cmd() : step.cmd,
+            ...(step.requestEscalation ? { sandbox_permissions: 'require_escalated', justification: 'Remove the test directory outside the workspace.' } : {}),
+          }), status: 'completed' }
           : step?.kind === 'patch'
             ? { type: 'custom_tool_call', id: `ctc_${done}`, call_id: `call_${done}`, name: 'apply_patch', input: step.patch, status: 'completed' }
             : { type: 'message', id: `msg_${done}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'DONE', annotations: [] }] };
@@ -79,7 +92,7 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   function codexDeps(home: string): AgentDeps {
@@ -172,15 +185,14 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
     bodies.length = 0;
     const { project, hostRoot } = await run('bypassPermissions');
     expect(fs.readFileSync(path.join(project, 'made-by-codex.txt'), 'utf8')).toBe('hello codex\n');
-    const last = bodies.at(-1)!;
-    // 命令在控制端的项目目录执行。
+    const last = requestText(bodies.at(-1)!);
     expect(last).not.toContain(project);
     expect(last).toContain(hostRoot);
     expect(last).toContain('hello.txt');
-    // 模型看到的工作目录与项目说明都来自控制端。
-    expect(bodies[0]).not.toContain(project);
-    expect(bodies[0]).toContain(hostRoot);
-    expect(bodies[0]).toContain('Keep answers short.');
+    const first = requestText(bodies[0]);
+    expect(first).not.toContain(project);
+    expect(first).toContain(hostRoot);
+    expect(first).toContain('Keep answers short.');
     const hostFiles = fs.readdirSync(hostRoot, { recursive: true }).map(String);
     expect(hostFiles.some((file) => file.endsWith('made-by-codex.txt'))).toBe(false);
   });
@@ -205,23 +217,23 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
   });
 
   it('asks on this computer before Codex runs a risky command, and runs only what was approved', { timeout: 180_000 }, async () => {
-    const approvedVictim = path.join(root, 'victim-approved');
-    const deniedVictim = path.join(root, 'victim-denied');
-    fs.mkdirSync(approvedVictim);
-    fs.mkdirSync(deniedVictim);
-    steps = [
-      { kind: 'exec', cmd: `rm -rf ${approvedVictim}` },
-      { kind: 'exec', cmd: `rm -rf ${deniedVictim}` },
-    ];
+    const shell = process.platform === 'win32' ? 'powershell' : 'bash';
+    const approved = createApprovalTarget(root, shell);
+    const denied = createApprovalTarget(root, shell);
+    steps = [approved, denied].map(({ command }) => ({
+      kind: 'exec', cmd: command, requestEscalation: process.platform === 'win32',
+    }));
     bodies.length = 0;
     const { asked } = await run('default', (request) =>
-      !(request.kind === 'permission' && String(request.input.command ?? '').includes('victim-denied')));
+      !(request.kind === 'permission' && String(request.input.command ?? '').includes(path.basename(denied.dir))));
     const commands = asked
       .filter((request): request is Extract<InteractionRequest, { kind: 'permission' }> => request.kind === 'permission')
       .map((request) => String(request.input.command));
-    expect(commands.some((command) => command.includes(`rm -rf ${approvedVictim}`))).toBe(true);
-    expect(commands.some((command) => command.includes(`rm -rf ${deniedVictim}`))).toBe(true);
-    expect(fs.existsSync(approvedVictim)).toBe(false);
-    expect(fs.existsSync(deniedVictim)).toBe(true);
+    expect(commands).toEqual(expect.arrayContaining([
+      expect.stringContaining(approved.command),
+      expect.stringContaining(denied.command),
+    ]));
+    expect(fs.existsSync(approved.dir)).toBe(false);
+    expect(fs.existsSync(denied.dir)).toBe(true);
   });
 });

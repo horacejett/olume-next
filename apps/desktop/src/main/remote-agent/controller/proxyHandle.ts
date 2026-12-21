@@ -130,8 +130,13 @@ const READ_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'glob']);
  * Codex 的命令确认给的是 `/bin/zsh -lc 'cmd'` 这样的完整命令行，而 exec-server 收到的是
  * argv；两边都还原成 shell 里实际执行的那段脚本再比对。
  */
-export function innerShellScript(command: string): string {
+export function innerShellScript(command: string, codexWorkspace?: ExecutorWorkspace): string {
   const match = /^(?:\S*\/)?(?:ba|z|da|k)?sh -l?c '((?:[^']|'\\'')*)'$/.exec(command.trim());
+  // Codex 0.179 也会把含单引号的脚本放在双引号里。只识别完整、无展开或转义的系统 shell 包装。
+  const literal = /^(\S+) -l?c "([^"\\$!`\r\n]+)"$/.exec(command);
+  if (literal && codexWorkspace && /^\/(?:usr\/)?bin\/(?:ba|z|da|k)?sh$/.test(codexWorkspace.mapAlias(literal[1]))) {
+    return literal[2];
+  }
   return match ? match[1].replace(/'\\''/g, "'") : command;
 }
 
@@ -149,7 +154,10 @@ export function approvalActionsFor(
       ? raw
       : Array.isArray(raw) && raw.every((part) => typeof part === 'string') ? (raw as string[]).join(' ') : undefined;
     const cwd = typeof input.cwd === 'string' ? workspace.resolve(input.cwd) : workspace.workingDir;
-    if (command) actions.push({ kind: 'exec', command: workspace.mapCommand(innerShellScript(command)), cwd });
+    if (command) {
+      const codexWorkspace = request.toolName === 'exec' && typeof raw === 'string' ? workspace : undefined;
+      actions.push({ kind: 'exec', command: workspace.mapCommand(innerShellScript(command, codexWorkspace)), cwd });
+    }
   }
   // Codex 的改文件确认：逐个目标路径登记。
   if (Array.isArray(input.changes)) {

@@ -581,6 +581,26 @@ describe('exec-server relay gate', () => {
     expect(decide(sub, 'fs/canonicalize', { path: skills })).toEqual([]);
   });
 
+  it('matches literal Codex shell wrappers after resolving the projected executable, without changing other approvals', () => {
+    const shadow = '/remote/fs/additional/runtime-15/zsh';
+    const workspace = new ExecutorWorkspace({ workingDir: root, aliases: [{ from: shadow, to: '/bin/zsh' }] });
+    const script = "printf '%s' 'the requested text'";
+    const approved = (command: string, toolName = 'exec') => approvalActionsFor({
+      kind: 'permission', requestId: 'r', toolName, input: { command, cwd: root },
+    }, workspace);
+    expect(approved(`${shadow} -lc "${script}"`)).toEqual(
+      execServerActions('process/start', { argv: ['/bin/zsh', '-lc', script], cwd: root }, root),
+    );
+    const command = `/bin/zsh -lc "${script}"`;
+    expect(approved(command, 'Bash')).toEqual([{ kind: 'exec', command, cwd: root }]);
+    for (const original of [
+      '/bin/zsh -lc "echo $name"', '/bin/zsh -lc "echo `pwd`"', '/bin/zsh -lc "echo \\\\name"',
+      '/bin/zsh -lc "echo hello" extra', '/other/bin/zsh -lc "echo hello"',
+    ]) {
+      expect(approved(original)).toEqual([{ kind: 'exec', command: original, cwd: root }]);
+    }
+  });
+
   it('matches Codex and Claude Code confirmations to the commands and files that later run', () => {
     const workspace = new ExecutorWorkspace({ workingDir: root });
     expect(innerShellScript("/bin/zsh -lc 'rm -rf /tmp/x; echo it'\\''s'")).toBe("rm -rf /tmp/x; echo it's");

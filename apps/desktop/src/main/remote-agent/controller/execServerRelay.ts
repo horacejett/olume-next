@@ -26,7 +26,7 @@ import {
 import { readExistingTextSync } from '../executor/files';
 import type { ExecutorAction, ExecutorGateDecision } from '../executor/gate';
 import { resolveExecutorShell } from '../executor/shell';
-import type { ExecutorAgentProjection, ExecutorWorkspace } from '../executor/workspace';
+import { ExecutorPathError, type ExecutorAgentProjection, type ExecutorWorkspace } from '../executor/workspace';
 
 export const EXEC_SERVER_WS_PATH = '/ws/exec-server';
 /** exec-server 单行(一条 JSON-RPC 消息)上限：大文件读写的 base64 也在这里面。 */
@@ -73,6 +73,12 @@ export interface ExecServerRelayStats {
   slowPushes: number;
 }
 
+interface BatchMetadataReassembly {
+  total: number;
+  validIndices: number[];
+  errors: Map<number, { code: number; message: string }>;
+}
+
 interface Connection {
   child: ChildProcessWithoutNullStreams;
   buffer: string;
@@ -88,6 +94,7 @@ interface Connection {
   processes: Set<string>;
   /** 启动请求 id → 进程编号(启动失败时据此移除)。 */
   starting: Map<string, string>;
+  batchReassembly: Map<string, BatchMetadataReassembly>;
 }
 
 /** `["/bin/zsh","-lc","cmd"]` → `cmd`；其它形态按空格拼接。 */
@@ -121,7 +128,7 @@ const READ_METHODS = new Set(['fs/readFile', 'fs/open', 'fs/readDirectory', 'fs/
 /** 递归遍历：按目录级读取过闸门，根在工作区外与本机任务的搜索一样要本机确认。 */
 const TREE_READ_METHODS = new Set(['fs/walk']);
 /** 只看元数据、不读内容的操作不过闸门(`fs/canonicalize` 只解析真实路径)。 */
-const METADATA_METHODS = new Set(['fs/getMetadata', 'fs/exists', 'fs/stat', 'fs/canonicalize']);
+const METADATA_METHODS = new Set(['fs/getMetadata', 'fs/getMetadataBatch', 'fs/exists', 'fs/stat', 'fs/canonicalize']);
 
 /** 把一个 exec-server 请求换成要过闸门的操作。 */
 export function execServerActions(method: string, params: unknown, cwd: string): ExecutorAction[] {
@@ -132,8 +139,12 @@ export function execServerActions(method: string, params: unknown, cwd: string):
     return command ? [{ kind: 'exec', command, cwd: processCwd }] : [{ kind: 'exec', command: '<unknown>', cwd: processCwd }];
   }
   if (!method.startsWith('fs/') || METADATA_METHODS.has(method)) return [];
-  const paths = ['path', 'sourcePath', 'destinationPath', 'source', 'destination', 'from', 'to', 'target']
-    .map((key) => fromFileUrl(record[key], cwd))
+  const rawPaths = [
+    ...['path', 'sourcePath', 'destinationPath', 'source', 'destination', 'from', 'to', 'target'].map((key) => record[key]),
+    ...(Array.isArray(record.paths) ? record.paths : []),
+  ];
+  const paths = rawPaths
+    .map((value) => fromFileUrl(value, cwd))
     .filter((value): value is string => !!value);
   if (TREE_READ_METHODS.has(method)) return paths.map((target) => ({ kind: 'read', path: target, scope: 'tree' }));
   // Pinned Codex 0.159.2 uses a read-only fs/open and writes through fs/writeFile.
@@ -144,6 +155,20 @@ export function execServerActions(method: string, params: unknown, cwd: string):
   return paths.map((target) => ({ kind, path: target }) as ExecutorAction);
 }
 
+function mapExecServerPathItem(item: string, workspace: ExecutorWorkspace): string {
+  if (item.startsWith('file://')) {
+    let foreign: string;
+    try {
+      const url = new URL(item);
+      foreign = decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:)/, '$1');
+    } catch {
+      throw new ExecutorPathError('invalid file URI');
+    }
+    return pathToFileURL(workspace.resolve(foreign)).href;
+  }
+  return workspace.resolve(item);
+}
+
 /** 映射协议路径、命令和可逆的 UTF-8 文件数据；二进制内容保持原样。 */
 export function mapExecServerParams(value: unknown, workspace: ExecutorWorkspace, method?: string, mapFileData = true): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
@@ -151,11 +176,10 @@ export function mapExecServerParams(value: unknown, workspace: ExecutorWorkspace
   for (const key of ['cwd', 'path', 'sourcePath', 'destinationPath', 'source', 'destination', 'from', 'to', 'target']) {
     const item = result[key];
     if (typeof item !== 'string') continue;
-    if (item.startsWith('file://')) {
-      const url = new URL(item);
-      const foreign = decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:)/, '$1');
-      result[key] = pathToFileURL(workspace.resolve(foreign)).href;
-    } else result[key] = workspace.resolve(item);
+    result[key] = mapExecServerPathItem(item, workspace);
+  }
+  if (Array.isArray(result.paths)) {
+    result.paths = result.paths.map((item) => (typeof item === 'string' ? mapExecServerPathItem(item, workspace) : item));
   }
   if (Array.isArray(result.argv)) result.argv = result.argv.map((part, index) => {
     if (typeof part !== 'string') return part;
@@ -166,6 +190,60 @@ export function mapExecServerParams(value: unknown, workspace: ExecutorWorkspace
   if (typeof result.command === 'string') result.command = workspace.mapCommand(result.command, resolveExecutorShell().dialect);
   if (result.sandbox !== undefined) result.sandbox = mapExecServerSandbox(result.sandbox, workspace);
   return mapFileData ? mapExecServerFileData(result, workspace, method) : result;
+}
+
+function splitBatchMetadataParams(
+  value: unknown,
+  workspace: ExecutorWorkspace,
+): { params: Record<string, unknown>; reassembly?: BatchMetadataReassembly; immediateResults?: Array<{ Err: { code: number; message: string } }> } | null {
+  const record = asJsonRecord(value);
+  if (!record || !Array.isArray(record.paths)) return null;
+  const mappedPaths: unknown[] = [];
+  const validIndices: number[] = [];
+  const errors = new Map<number, { code: number; message: string }>();
+  for (let index = 0; index < record.paths.length; index += 1) {
+    const item = record.paths[index];
+    if (typeof item !== 'string') {
+      mappedPaths.push(item);
+      validIndices.push(index);
+      continue;
+    }
+    try {
+      mappedPaths.push(mapExecServerPathItem(item, workspace));
+      validIndices.push(index);
+    } catch (error) {
+      if (!(error instanceof ExecutorPathError)) throw error;
+      errors.set(index, { code: -32602, message: workspace.mapTextForAgent(error.message) });
+    }
+  }
+  if (errors.size === 0) return null;
+  if (mappedPaths.length === 0) {
+    return {
+      params: record,
+      immediateResults: Array.from({ length: record.paths.length }, (_, index) => ({ Err: errors.get(index)! })),
+    };
+  }
+  const rest: Record<string, unknown> = { ...record, paths: undefined };
+  const mappedRest = mapExecServerParams(rest, workspace, 'fs/getMetadataBatch', false) as Record<string, unknown>;
+  mappedRest.paths = mappedPaths;
+  return {
+    params: mappedRest,
+    reassembly: { total: record.paths.length, validIndices, errors },
+  };
+}
+
+function reassembleBatchMetadataReply(reply: JsonRecord, reassembly: BatchMetadataReassembly): JsonRecord {
+  if (reply.error !== undefined) return reply;
+  const result = asJsonRecord(reply.result);
+  if (!result || !Array.isArray(result.results) || result.results.length !== reassembly.validIndices.length) return reply;
+  const merged: unknown[] = Array.from({ length: reassembly.total }, (_, index) => {
+    const err = reassembly.errors.get(index);
+    return err ? { Err: err } : undefined;
+  });
+  for (let index = 0; index < reassembly.validIndices.length; index += 1) {
+    merged[reassembly.validIndices[index]] = result.results[index];
+  }
+  return { ...reply, result: { ...result, results: merged } };
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -468,7 +546,7 @@ export class ExecServerRelay {
       this.send({ connId, kind: 'close' });
       return;
     }
-    const connection: Connection = { child, buffer: '', closed: false, processes: new Set(), starting: new Map() };
+    const connection: Connection = { child, buffer: '', closed: false, processes: new Set(), starting: new Map(), batchReassembly: new Map() };
     this.connections.set(connId, connection);
     // 只记耗时、字节数与退出码(不记输出内容)：首次握手失败时能分清是本机进程起得慢、异常退出，还是链路慢。
     const now = this.deps.now ?? Date.now;
@@ -534,12 +612,31 @@ export class ExecServerRelay {
     let actions: ExecutorAction[] = [];
     if (message && typeof message.method === 'string' && message.id !== undefined) {
       this.counts.requests += 1;
-      message.params = mapExecServerParams(message.params, this.deps.workspace, message.method, false);
+      const key = JSON.stringify(message.id);
+      try {
+        const splitBatch = message.method === 'fs/getMetadataBatch'
+          ? splitBatchMetadataParams(message.params, this.deps.workspace)
+          : null;
+        if (splitBatch?.immediateResults) {
+          this.sendMessage(connId, JSON.stringify({ id: message.id, result: { results: splitBatch.immediateResults } }));
+          return;
+        }
+        if (splitBatch?.reassembly) {
+          connection.batchReassembly.set(key, splitBatch.reassembly);
+          message.params = splitBatch.params;
+        } else {
+          message.params = mapExecServerParams(message.params, this.deps.workspace, message.method, false);
+        }
+      } catch (error) {
+        if (!(error instanceof ExecutorPathError)) throw error;
+        this.rejectInvalidPath(connId, message.id, error.message);
+        return;
+      }
       data = JSON.stringify(message);
       actions = execServerActions(message.method, message.params, this.deps.cwd);
       if (message.method === 'process/start') {
         const processId = (message.params as { processId?: unknown } | undefined)?.processId;
-        if (typeof processId === 'string') connection.starting.set(JSON.stringify(message.id), processId);
+        if (typeof processId === 'string') connection.starting.set(key, processId);
       }
     }
     const id = message?.id;
@@ -637,18 +734,29 @@ export class ExecServerRelay {
   private reject(connId: string, id: unknown, decision: ExecutorGateDecision): void {
     this.counts.rejected += 1;
     // 被闸门拦下的启动没有到 exec-server，不会有进程。
-    this.connections.get(connId)?.starting.delete(JSON.stringify(id));
+    const connection = this.connections.get(connId);
+    const key = JSON.stringify(id);
+    connection?.starting.delete(key);
+    connection?.batchReassembly.delete(key);
     this.sendMessage(connId, JSON.stringify({
       id,
       error: { code: -32001, message: this.deps.workspace.mapTextForAgent(decision.reason ?? 'Not allowed in this workspace.') },
     }));
   }
 
+  private rejectInvalidPath(connId: string, id: unknown, message: string): void {
+    this.counts.rejected += 1;
+    const connection = this.connections.get(connId);
+    const key = JSON.stringify(id);
+    connection?.batchReassembly.delete(key);
+    this.sendMessage(connId, JSON.stringify({ id, error: { code: -32602, message: this.deps.workspace.mapTextForAgent(message) } }));
+  }
+
   private enqueueOutput(connId: string, connection: Connection, line: string): void {
     connection.child.stdout.pause();
     const next = (connection.output ?? Promise.resolve()).then(async () => {
       if (connection.closed) return;
-      const projected = await this.projectOutbound(line);
+      const projected = await this.projectOutbound(connection, line);
       if (!connection.closed) this.sendMessage(connId, projected);
     }).catch(() => {
       // 不发送未投影的本机路径；只结束这条连接，不能影响同一设备上的其它任务。
@@ -665,7 +773,7 @@ export class ExecServerRelay {
     });
   }
 
-  private async projectOutbound(line: string): Promise<string> {
+  private async projectOutbound(connection: Connection, line: string): Promise<string> {
     let value: unknown;
     try {
       value = JSON.parse(line);
@@ -673,7 +781,17 @@ export class ExecServerRelay {
       const projection = await this.deps.workspace.prepareAgentProjection();
       return projection.mapTextForAgent(line);
     }
-    return JSON.stringify(await mapExecServerResult(value, this.deps.workspace));
+    const reply = asJsonRecord(value);
+    const projected = await mapExecServerResult(value, this.deps.workspace);
+    const key = reply && reply.method === undefined && reply.id !== undefined ? JSON.stringify(reply.id) : undefined;
+    let outbound = projected;
+    const reassembly = key === undefined ? undefined : connection.batchReassembly.get(key);
+    if (reassembly && key) {
+      connection.batchReassembly.delete(key);
+      const projectedRecord = asJsonRecord(outbound);
+      if (projectedRecord) outbound = reassembleBatchMetadataReply(projectedRecord, reassembly);
+    }
+    return JSON.stringify(outbound);
   }
 
   private dropConnection(connId: string, notifyRemote: boolean): void {
