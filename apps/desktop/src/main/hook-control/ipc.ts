@@ -96,12 +96,15 @@ import {
   type HookControlManager,
 } from './manager.js';
 import { createHookTransport } from './transport.js';
+import { registerImOutboundBridge, unregisterImOutboundBridge } from './imOutboundBridge.js';
 import { registerSlackToolBridge, unregisterSlackToolBridge } from './slackToolBridge.js';
 import { createHookBindingStore } from './bindings.js';
 import { createHookRequestLedger } from './requestLedger.js';
 import { createHookMediaStore } from '../cindy-media/hookOutbox.js';
 import {
   buildGroupContextPrefix,
+  listTelegramKnownGroups,
+  readOfficialTelegramLocalMessages,
   listTelegramKnownGroupsForStableBinding,
   mergeTelegramGroupActivationViews,
   resetGroupContextCursorsSafely,
@@ -758,6 +761,44 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
               },
             }),
     });
+    registerImOutboundBridge({
+      availability: () =>
+        hookControlAvailable()
+          ? m.getOfficialImAvailability()
+          : {
+              telegram: { provider: 'telegram', enabled: false, connected: false, bound: false, serverSupportsOutbound: false, serverSupportsOutboundV2: false, bindings: [] },
+              feishu: { provider: 'feishu', enabled: false, connected: false, bound: false, serverSupportsOutbound: false, serverSupportsOutboundV2: false, bindings: [] },
+              discord: { provider: 'discord', enabled: false, connected: false, bound: false, serverSupportsOutbound: false, serverSupportsOutboundV2: false, bindings: [] },
+              wecom: { provider: 'wecom', enabled: false, connected: false, bound: false, serverSupportsOutbound: false, serverSupportsOutboundV2: false, bindings: [] },
+            },
+      callTool: (provider, tool, args) =>
+        hookControlAvailable()
+          ? m.callOfficialImTool(provider, tool, args)
+          : Promise.resolve({
+              ok: false as const,
+              error: {
+                code: 'PERMISSION_DENIED',
+                message: '请先登录 OLUME。',
+              },
+            }),
+      listOfficialTelegramLocalGroups: async (principalId) => {
+        if (!hookControlAvailable()) return [];
+        try {
+          return await listTelegramKnownGroups(principalId);
+        } catch {
+          return [];
+        }
+      },
+      readOfficialTelegramLocalMessages: async (args) => {
+        if (!hookControlAvailable()) return [];
+        try {
+          return await readOfficialTelegramLocalMessages(args);
+        } catch {
+          return [];
+        }
+      },
+    });
+
   }
   return { store, manager };
 }
@@ -1307,6 +1348,7 @@ export async function stopHookControlAccount(): Promise<void> {
 export function resetHookControlOwnerBoundary(options?: { clearPersisted?: boolean }): void {
   mirrorWorkspacePrefs.invalidateOwnerBoundary();
   unregisterSlackToolBridge();
+  unregisterImOutboundBridge();
   resetGroupContextCursorsSafely(options);
   resetTelegramSpeakerRegistrationCache();
   manager?.dispose();

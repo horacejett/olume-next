@@ -1,15 +1,21 @@
-import { resolveLiziMcpSessionContext, type LiziMcpProvider } from '@cindy/mcps';
+import { resolveLiziMcpSessionContext, type LiziMcpProvider, type LiziMcpSessionContext } from '@cindy/mcps';
 import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { readChannelToolScope } from '../im/shared/channelToolScope.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { getTaskActionInputState, getTaskActionSession, isActiveInputAccountScoped } from '../maker-ipc/register.js';
 import { createImOutboundCallerAuthorizer, ImOutboundError } from '../mcp-integrations/imOutboundCaller.js';
-import { createImOutboundMcpServer, IM_OUTBOUND_SERVER } from '../mcp-integrations/imOutboundMcpServer.js';
+import { createImOutboundMcpServer, IM_OUTBOUND_SERVER, type ImOutboundMcpDeps } from '../mcp-integrations/imOutboundMcpServer.js';
 import { readDesktopPeerInbox } from './peerInbox.desktop.js';
 import { createPeerOutbound } from './peerInboxOutboundCore.js';
 
 // 复用 v192 的 IM 调用方租约。数据库、登录账号和收件箱必须属于同一次授权。
-export function createDesktopPeerProvider() {
+export function createDesktopPeerProvider(
+  official?: {
+    available(): boolean;
+    createAdapter(): ImOutboundMcpDeps['adapter'];
+    authorizeFile: ImOutboundMcpDeps['authorizeFile'];
+  },
+) {
   const authorize = createImOutboundCallerAuthorizer({
     getDb: () => {
       const db = getCurrentDbClientSnapshot();
@@ -33,35 +39,49 @@ export function createDesktopPeerProvider() {
         [id],
       )) ?? null,
   });
-  const peer = createPeerOutbound(readDesktopPeerInbox);
+  const peer = createPeerOutbound(() => {
+    const inbox = readDesktopPeerInbox();
+    return inbox?.snapshot().available ? inbox : null;
+  });
   return {
     name: IM_OUTBOUND_SERVER,
     capability: {
-      title: 'OLUME 收件箱',
-      description: '查找可接收消息的好友和同事，向对方的 BOT 发送文本。',
+      title: 'OLUME 消息',
+      description: '查询可用的收件人和通道，按权限发送消息或文件。',
       source: 'builtin',
     },
-    isEnabled: () => readDesktopPeerInbox()?.snapshot().available === true,
-    toClaudeSdkConfig: ctx => ({
-      type: 'sdk',
-      name: IM_OUTBOUND_SERVER,
-      instance: createImOutboundMcpServer({
+    isEnabled: () => readDesktopPeerInbox()?.snapshot().available === true || official?.available() === true,
+    toClaudeSdkConfig: ctx => {
+      // SDK 实例按任务持有通道目录及幂等回执，不能跨账号复用。
+      const owner = activeOwnerScopeKey();
+      const deps = {
         getSessionContext: () => resolveLiziMcpSessionContext(ctx),
         peer,
-        async authorizeCaller(context) {
+        async authorizeCaller(context: LiziMcpSessionContext) {
+          if (activeOwnerScopeKey() !== owner) throw new ImOutboundError('CALLER_CHANGED', '账号已切换。');
           const inbox = readDesktopPeerInbox();
-          if (!inbox?.snapshot().available) throw new ImOutboundError('CHANNEL_UNAVAILABLE', '收件箱暂不可用。');
+          const inboxAvailable = inbox?.snapshot().available === true;
+          if (!inboxAvailable && !official?.available()) {
+            throw new ImOutboundError('CHANNEL_UNAVAILABLE', '消息通道暂不可用。');
+          }
           const lease = await authorize(context);
           return {
             assertCurrent() {
               lease.assertCurrent();
-              if (readDesktopPeerInbox() !== inbox || !inbox.snapshot().available) {
+              if (readDesktopPeerInbox() !== inbox || (inbox?.snapshot().available === true) !== inboxAvailable) {
                 throw new ImOutboundError('CALLER_CHANGED', '收件箱授权已变更。');
               }
             },
           };
         },
-      }),
-    }),
+      };
+      return {
+        type: 'sdk',
+        name: IM_OUTBOUND_SERVER,
+        instance: createImOutboundMcpServer(official?.available()
+          ? { ...deps, adapter: official.createAdapter(), authorizeFile: official.authorizeFile }
+          : deps),
+      };
+    },
   } satisfies LiziMcpProvider;
 }

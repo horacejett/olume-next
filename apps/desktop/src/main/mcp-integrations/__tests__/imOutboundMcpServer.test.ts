@@ -6,6 +6,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { SlackToolBridge } from '../../hook-control/slackToolBridge.js';
+import { hashPayload, PersonalIdempotencyCache } from '../imOutboundAdapters.js';
+import { createSlackImOutboundHelper } from '../imOutboundSlackAdapter.js';
 import type { PeerOutboundPort } from '../../peer-inbox/peerInboxOutboundCore.js';
 import { ImOutboundError } from '../imOutboundCaller.js';
 import {
@@ -510,5 +513,190 @@ describe('olume_im MCP server (v2 full surface)', () => {
     });
     expect(remoteRes.isError).toBe(true);
     expect(remoteRes.body.errorCode).toBe('FILE_HOST_UNAVAILABLE');
+  });
+});
+
+describe('PersonalIdempotencyCache', () => {
+  it('replays identical retries, rejects conflicting payloads, and retries only definite failures', async () => {
+    const cache = new PersonalIdempotencyCache(60_000, 16);
+    let calls = 0;
+
+    const fp1 = hashPayload({ text: 'hello' });
+    const fp2 = hashPayload({ text: 'different' });
+
+    const first = await cache.run('k1', fp1, async () => {
+      calls += 1;
+      return { ok: true as const, id: 'm1' };
+    });
+    const replay = await cache.run('k1', fp1, async () => {
+      calls += 1;
+      return { ok: true as const, id: 'm2' };
+    });
+    expect(first).toEqual({ ok: true, id: 'm1' });
+    expect(replay).toEqual({ ok: true, id: 'm1' });
+    expect(calls).toBe(1);
+
+    const conflict = await cache.run('k1', fp2, async () => {
+      calls += 1;
+      return { ok: true as const, id: 'm3' };
+    });
+    expect(conflict).toMatchObject({ ok: false, errorCode: 'IDEMPOTENCY_CONFLICT' });
+    expect(calls).toBe(1);
+
+    const uncertain = vi.fn(async () => ({ ok: false, errorCode: 'DELIVERY_UNKNOWN' }));
+    await cache.run('uncertain', fp1, uncertain);
+    expect(await cache.run('uncertain', fp1, uncertain)).toMatchObject({ errorCode: 'DELIVERY_UNKNOWN' });
+    expect(uncertain).toHaveBeenCalledTimes(1);
+
+    const failed = await cache.run('k2', fp1, async () => ({ ok: false as const, errorCode: 'NET' }));
+    expect(failed).toEqual({ ok: false, errorCode: 'NET' });
+    const retried = await cache.run('k2', fp1, async () => ({ ok: true as const, id: 'm4' }));
+    expect(retried).toEqual({ ok: true, id: 'm4' });
+  });
+
+});
+
+describe('Slack adapter for olume_im', () => {
+  it('discovers Slack tools dynamically, lists channels, sends/reads messages, and blocks untrusted upload hosts', async () => {
+    let reservation: { upload_url: string; file_id: string } | { result: string } = {
+      upload_url: 'https://evil.example.com/upload', file_id: 'F1',
+    };
+    const callTool = vi.fn(async (tool: string, args?: Record<string, unknown>) => {
+      if (tool === 'listTools') {
+        return {
+          ok: true as const,
+          result: {
+            tools: [
+              { name: 'slack_search_channels', inputSchema: { properties: { query: { type: 'string' }, limit: { type: 'number' } } } },
+              { name: 'slack_send_message', inputSchema: { properties: { channel_id: { type: 'string' }, message: { type: 'string' }, thread_ts: { type: 'string' } } } },
+              { name: 'slack_read_channel', inputSchema: { properties: { channel_id: { type: 'string' }, limit: { type: 'number' } } } },
+              { name: 'slack_add_reaction', inputSchema: { properties: { channel_id: { type: 'string' }, timestamp: { type: 'string' }, name: { type: 'string' } } } },
+              { name: 'slack_get_file_upload_url', inputSchema: { properties: { filename: { type: 'string' }, content_length: { type: 'integer' } } } },
+              { name: 'slack_complete_file_upload', inputSchema: { properties: { channel_id: { type: 'string' }, file_id: { type: 'string' } } } },
+            ],
+          },
+        };
+      }
+      if (tool === 'callTool' && args?.name === 'slack_search_channels') {
+        return {
+          ok: true as const,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify({ channels: [{ id: 'C01234567', name: 'eng-alerts', is_im: false }] }) }],
+          },
+        };
+      }
+      if (tool === 'callTool' && args?.name === 'slack_send_message') {
+        return {
+          ok: true as const,
+          result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, ts: '1700000001.000100' }) }] },
+        };
+      }
+      if (tool === 'callTool' && args?.name === 'slack_read_channel') {
+        return {
+          ok: true as const,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  messages: [{ ts: '1700000001.000100', user: 'U1', text: 'deploy ok' }],
+                }),
+              },
+            ],
+          },
+        };
+      }
+      if (tool === 'callTool' && args?.name === 'slack_add_reaction') {
+        return { ok: true as const, result: { content: [{ type: 'text', text: '{"ok":true}' }] } };
+      }
+      if (tool === 'callTool' && args?.name === 'slack_get_file_upload_url') {
+        expect(args.arguments).toEqual({ filename: 'a.txt', content_length: 3 });
+        return {
+          ok: true as const,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(reservation) }],
+          },
+        };
+      }
+      if (tool === 'callTool' && args?.name === 'slack_complete_file_upload') {
+        expect(args.arguments).toEqual({ channel_id: 'C01234567', file_id: 'F1' });
+        return { ok: true as const, result: { structuredContent: { ok: true, file_id: 'F1' } } };
+      }
+      return { ok: false as const, error: { code: 'UNKNOWN', message: 'unexpected' } };
+    });
+
+    const bridge: SlackToolBridge = {
+      availability: () => ({
+        connected: true,
+        bound: true,
+        serverSupportsTools: true,
+        binding: null,
+        multiTeam: true,
+        bindings: [{ teamId: 'T01', teamName: 'XD Inc' }],
+      }),
+      callTool,
+    };
+    const fakeFetch = vi.fn();
+    const helper = createSlackImOutboundHelper({ getBridge: () => bridge, outboundFetch: fakeFetch });
+    const noop = () => {};
+
+    const targets: Parameters<typeof helper.listTargets>[0] = [];
+    const channels: Parameters<typeof helper.listTargets>[1] = [];
+    await helper.listTargets(targets, channels, { query: 'eng' }, true, noop);
+
+    expect(channels[0]).toMatchObject({ channel: 'slack', transport: 'official', available: true });
+    expect(targets).toHaveLength(1);
+    expect(targets[0]).toMatchObject({
+      target_id: 'official:slack:T01:channel:C01234567',
+      name: '#eng-alerts',
+      scope_name: 'XD Inc',
+      capabilities: {
+        sendText: true,
+        sendFile: true,
+        editMessage: false,
+        deleteMessage: false,
+        reactions: true,
+        readMessages: true,
+        sendPoll: false,
+      },
+    });
+
+    const target = parseImTargetId(targets[0]!.target_id)!;
+    const sent = await helper.sendMessage(target, { text: '*deploy* complete', threadId: null }, noop);
+    expect(sent).toMatchObject({ ok: true, messageId: '1700000001.000100', renderedMode: 'markdown' });
+
+    const history = await helper.readMessages(target, { threadId: null, limit: 10 }, noop);
+    expect(history).toMatchObject({ ok: true, source: 'live_api' });
+    expect(history.ok && history.messages[0]?.text).toBe('deploy ok');
+
+    callTool.mockClear();
+    const threadHistory = await helper.readMessages(target, { threadId: '1700000001.000100', limit: 10 }, noop);
+    expect(threadHistory).toMatchObject({ ok: false, errorCode: 'UNSUPPORTED' });
+    expect(callTool.mock.calls.some(([operation]) => operation === 'callTool')).toBe(false);
+
+    const reacted = await helper.setReaction(target, { messageId: '1700000001.000100', emoji: ':thumbsup:' }, noop);
+    expect(reacted).toMatchObject({ ok: true, emoji: 'thumbsup', removed: false });
+
+    const badUpload = await helper.sendFile(
+      target,
+      { bytes: Buffer.from('abc'), fileName: 'a.txt', mimeType: 'text/plain', threadId: null },
+      noop,
+    );
+    expect(badUpload).toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(fakeFetch).not.toHaveBeenCalled();
+    const uploadUrl = 'https://files.slack.com/upload/v1/test';
+    fakeFetch.mockResolvedValue(new Response(null, { status: 200 }));
+    for (const payload of [
+      { upload_url: uploadUrl, file_id: 'F1' },
+      { result: 'Upload URL generated successfully!\n\nFile ID: F1\nUpload URL: ' + uploadUrl + '\n' },
+    ]) {
+      reservation = payload;
+      expect(await helper.sendFile(target, { bytes: Buffer.from('abc'), fileName: 'a.txt', mimeType: 'text/plain', threadId: null }, noop))
+        .toMatchObject({ ok: true, messageId: 'F1' });
+    }
+    expect(fakeFetch).toHaveBeenCalledTimes(2);
+    expect(fakeFetch).toHaveBeenLastCalledWith(uploadUrl, expect.objectContaining({
+      method: 'POST', redirect: 'error', credentials: 'omit', body: new Uint8Array(Buffer.from('abc')),
+    }));
   });
 });

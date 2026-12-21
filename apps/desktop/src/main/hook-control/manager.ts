@@ -19,6 +19,16 @@ import { createAttachmentUpload } from './attachmentUpload.js';
 
 import {
   ATTACHMENT_UPLOAD_FEATURE,
+  IM_OUTBOUND_TOOL_SEND_FILE,
+  HOOK_FEATURE_IM_OUTBOUND,
+  HOOK_FEATURE_IM_OUTBOUND_V2,
+  IM_OUTBOUND_TOOL_DELETE_MESSAGE,
+  IM_OUTBOUND_TOOL_EDIT_MESSAGE,
+  IM_OUTBOUND_TOOL_LIST_TARGETS,
+  IM_OUTBOUND_TOOL_PIN_MESSAGE,
+  IM_OUTBOUND_TOOL_READ_MESSAGES,
+  IM_OUTBOUND_TOOL_SEND_POLL,
+  IM_OUTBOUND_TOOL_SET_REACTION,
   TELEGRAM_UPLOAD_FEATURE,
   HOOK_FEATURE_GROUP_RELAY,
   DEFAULT_TELEGRAM_BEHAVIOR,
@@ -292,6 +302,12 @@ export interface HookControlManager {
   ): Promise<HookSlackToolResult>;
   /** Slack 工具可用性快照(cindy_slack provider 的 isEnabled / slack_status 数据源)。 */
   getSlackToolAvailability(): HookSlackToolAvailability;
+  callOfficialImTool(
+    provider: OfficialImProvider,
+    tool: string,
+    args?: Record<string, unknown>,
+  ): Promise<HookSlackToolResult>;
+  getOfficialImAvailability(): Record<OfficialImProvider, OfficialImProviderAvailability>;
   /**
    * 拉取绑定用户的全部目录偏好快照(prefs.get -> prefs.state 往返)。
    * 未连接 reject HookNotConnectedError; 超时(server 太旧, prefs 帧被丢)
@@ -337,6 +353,25 @@ export interface HookControlManager {
   /** 同步关闭 ingress、取消/中止旧账号任务并等它们越过最终异步边界。 */
   deactivateAccount(): Promise<void>;
   dispose(): void;
+}
+
+export type OfficialImProvider = 'telegram' | 'feishu' | 'discord' | 'wecom';
+
+export interface OfficialImProviderAvailability {
+  provider: OfficialImProvider;
+  enabled: boolean;
+  connected: boolean;
+  bound: boolean;
+  serverSupportsOutbound: boolean;
+  serverSupportsOutboundV2: boolean;
+  serverSupportsAttachmentUpload?: boolean;
+  bindings: Array<{
+    bindingId: string;
+    principalId: string;
+    principalName: string | null;
+    scopeId: string | null;
+    scopeName: string | null;
+  }>;
 }
 
 /** Slack 网关工具的结构化错误(server 码透传 + 本地码, 见 callSlackTool)。 */
@@ -543,7 +578,7 @@ interface NeutralProviderConfig {
   openUrl?: (url: string) => void | Promise<void>;
 }
 
-type PendingToolRequests = Map<string, { resolve: (v: HookSlackToolResult) => void; timer: NodeJS.Timeout }>;
+type PendingToolRequests = Map<string, { isWrite?: boolean; resolve: (v: HookSlackToolResult) => void; timer: NodeJS.Timeout }>;
 
 /**
  * Provider-neutral 连接线的运行时状态。字段语义与历史 telegram* 散装变量一一
@@ -711,6 +746,8 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     helloFeatures: [
       ...telegramProviderBaseFeatures,
       TELEGRAM_UPLOAD_FEATURE,
+      HOOK_FEATURE_IM_OUTBOUND,
+      HOOK_FEATURE_IM_OUTBOUND_V2,
       HOOK_FEATURE_SESSION_RESULT,
       HOOK_FEATURE_GROUP_RELAY,
       HOOK_FEATURE_GROUP_RELAY_RECIPIENT,
@@ -860,7 +897,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     getUrl: getFeishuUrl,
     notConfiguredError: '未配置飞书服务地址',
     requiredFeatures: feishuProviderFeatures,
-    helloFeatures: [...feishuProviderFeatures, ATTACHMENT_UPLOAD_FEATURE],
+    helloFeatures: [...feishuProviderFeatures, ATTACHMENT_UPLOAD_FEATURE, HOOK_FEATURE_IM_OUTBOUND, HOOK_FEATURE_IM_OUTBOUND_V2],
     isEnabled: () => !!store.get().feishuEnabled,
     setEnabled: (enabled) => {
       store.setProviderEnabled('feishu', enabled);
@@ -930,7 +967,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     getUrl: getDiscordUrl,
     notConfiguredError: '未配置 Discord 服务地址',
     requiredFeatures: discordProviderFeatures,
-    helloFeatures: [...discordProviderFeatures, ATTACHMENT_UPLOAD_FEATURE],
+    helloFeatures: [...discordProviderFeatures, ATTACHMENT_UPLOAD_FEATURE, HOOK_FEATURE_IM_OUTBOUND, HOOK_FEATURE_IM_OUTBOUND_V2],
     isEnabled: () => !!store.get().discordEnabled,
     setEnabled: (enabled) => {
       store.setProviderEnabled('discord', enabled);
@@ -1103,6 +1140,14 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     return lane.config.requiredFeatures.every((f) => lane.serverFeatures.includes(f));
   }
 
+  function laneNegotiated(lane: NeutralProviderLane, feature: string): boolean {
+    return lane.config.helloFeatures.includes(feature) && lane.serverFeatures.includes(feature);
+  }
+
+  function confirmedLaneBindings(lane: NeutralProviderLane): ProviderBindingView[] {
+    return !lane.awaitingStateSnapshot && lane.binding?.state === 'confirmed' ? [lane.binding] : [];
+  }
+
   function lifecycleAnnouncementEnabled(): boolean {
     return store.get().lifecycleAnnouncementOverride ?? DEFAULT_SLACK_LIFECYCLE_ANNOUNCEMENT;
   }
@@ -1208,7 +1253,9 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       clearTimeout(pending.timer);
       pending.resolve({
         ok: false,
-        error: { code: 'HOOK_NOT_CONNECTED', message: '连接已断开，请稍后重试' },
+        error: pending.isWrite
+          ? { code: 'DELIVERY_UNKNOWN', message: '发送过程中连接中断，请先核对聊天记录后再决定是否重试。' }
+          : { code: 'HOOK_NOT_CONNECTED', message: '连接已断开，请稍后重试' },
       });
     }
     requests.clear();
@@ -1325,7 +1372,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
   ): void {
     telegramEmojiReactions = next;
     telegramEmojiReactionsBindingId = next === null ? null : bindingId;
-    dispatcher?.setEmojiReactionsMode(next);
+    dispatcher?.setEmojiReactionsMode(telegramEmojiReactions);
   }
 
   /**
@@ -3293,6 +3340,137 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
         binding: multi ? legacyBindingView() : binding,
         multiTeam: serverMultiTeam(),
         bindings: communicationBindings().map((b) => ({ teamId: b.teamId, teamName: b.teamName })),
+      };
+    },
+    async callOfficialImTool(provider, tool, args) {
+      const fail = (code: string, message: string): Promise<HookSlackToolResult> =>
+        Promise.resolve({ ok: false, error: { code, message } });
+      if (provider === 'wecom') return fail('UNSUPPORTED', '官方企业微信通道暂不支持主动发送。');
+      const lane = laneByProvider.get(provider);
+      if (lane === undefined) {
+        return fail('UNSUPPORTED', `Unsupported official IM provider: ${provider}`);
+      }
+      const t = lane.transport;
+      if (!lane.config.isEnabled() || t === null || lane.status !== 'connected' || !laneCapabilityReady(lane)) {
+        return fail('HOOK_NOT_CONNECTED', `官方 ${lane.config.label} 连接不在线，请检查设置中的开关与网络`);
+      }
+      const [binding] = confirmedLaneBindings(lane);
+      if (!binding || (args?.bindingId !== undefined && args.bindingId !== binding.bindingId)) {
+        return fail('NOT_BOUND', `本设备未绑定官方 ${lane.config.label}，请先在设置中完成关联`);
+      }
+      if (!lane.config.helloFeatures.includes(HOOK_FEATURE_IM_OUTBOUND)) {
+        return fail('UNSUPPORTED', `官方 ${lane.config.label} 暂不支持主动外发`);
+      }
+      if (!lane.serverFeatures.includes(HOOK_FEATURE_IM_OUTBOUND)) {
+        return fail('SERVER_TOO_OLD', `官方 ${lane.config.label} 服务端尚未升级支持主动外发（im-outbound-v1）`);
+      }
+      const isV2OnlyTool =
+        tool === IM_OUTBOUND_TOOL_EDIT_MESSAGE ||
+        tool === IM_OUTBOUND_TOOL_DELETE_MESSAGE ||
+        tool === IM_OUTBOUND_TOOL_SET_REACTION ||
+        tool === IM_OUTBOUND_TOOL_PIN_MESSAGE ||
+        tool === IM_OUTBOUND_TOOL_READ_MESSAGES ||
+        tool === IM_OUTBOUND_TOOL_SEND_POLL;
+      if (isV2OnlyTool && !lane.serverFeatures.includes(HOOK_FEATURE_IM_OUTBOUND_V2)) {
+        return fail('SERVER_TOO_OLD', `官方 ${lane.config.label} 服务端尚未升级支持此操作（需要 im-outbound-v2）`);
+      }
+      if (tool === IM_OUTBOUND_TOOL_SEND_FILE && Buffer.isBuffer(args?.attachmentBytes)) {
+        const { attachmentBytes, checkUpload, ...rest } = args;
+        const checkCurrent = () => {
+          if (typeof checkUpload === 'function') checkUpload();
+          const [current] = confirmedLaneBindings(lane);
+          if (lane.transport !== t || !lane.config.isEnabled() || lane.status !== 'connected'
+              || !current || current.bindingId !== binding.bindingId || current.principalId !== binding.principalId) {
+            throw new Error('NOT_BOUND');
+          }
+        };
+        const upload = uploadFor(lane, t);
+        const legacyLimit = provider === 'discord' ? 8 : 20;
+        if (!upload && attachmentBytes.length > legacyLimit * 1024 * 1024) {
+          return fail('SERVER_TOO_OLD', `${lane.config.label} 服务端升级前仅支持 ${legacyLimit} MiB 以内的文件。`);
+        }
+        try {
+          args = upload
+            ? { ...rest, [provider === 'telegram' ? 'telegramUploadId' : 'attachmentUploadId']: await upload(attachmentBytes, undefined, checkCurrent) }
+            : { ...rest, dataBase64: attachmentBytes.toString('base64') };
+          checkCurrent();
+        } catch {
+          return fail('UPLOAD_FAILED', '附件上传未完成，未发送，可单独重试该文件。');
+        }
+      }
+      const requestId = randomUUID();
+      const isWrite = tool !== IM_OUTBOUND_TOOL_LIST_TARGETS && tool !== IM_OUTBOUND_TOOL_READ_MESSAGES;
+      return new Promise<HookSlackToolResult>((resolve) => {
+        if (
+          !t.send(
+            makeToolRequest({
+              requestId,
+              tool,
+              ...(args !== undefined ? { args } : {}),
+            }),
+          )
+        ) {
+          resolve({
+            ok: false,
+            error: { code: 'HOOK_NOT_CONNECTED', message: `官方 ${lane.config.label} 连接不在线，请稍后重试` },
+          });
+          return;
+        }
+        const timer = setTimeout(() => {
+          lane.pendingTools.delete(requestId);
+          resolve({
+            ok: false,
+            error: isWrite
+              ? {
+                  code: 'DELIVERY_UNKNOWN',
+                  message: `官方 ${lane.config.label} 发送超时，无法确认是否已送达，请先核对聊天记录后再决定是否重试`,
+                }
+              : {
+                  code: 'TIMEOUT',
+                  message: `官方 ${lane.config.label} 请求超时（服务端无应答），请稍后重试`,
+                },
+          });
+        }, toolTimeoutMs ?? (args?.telegramUploadId || args?.attachmentUploadId ? 240_000 : DEFAULT_TOOL_TIMEOUT_MS));
+        timer.unref?.();
+        lane.pendingTools.set(requestId, { isWrite, resolve, timer });
+      });
+    },
+    getOfficialImAvailability() {
+      const describe = (provider: OfficialImProvider): OfficialImProviderAvailability => {
+        if (provider === 'wecom') {
+          return { provider, enabled: false, connected: false, bound: false,
+            serverSupportsOutbound: false, serverSupportsOutboundV2: false, bindings: [] };
+        }
+        const lane = laneByProvider.get(provider)!;
+        const enabled = lane.config.isEnabled();
+        const connected = enabled && lane.status === 'connected' && laneCapabilityReady(lane);
+        const bindings = confirmedLaneBindings(lane)
+          .filter((b): b is ProviderBindingView & { bindingId: string; principalId: string } =>
+            typeof b.bindingId === 'string' && b.bindingId.length > 0 &&
+            typeof b.principalId === 'string' && b.principalId.length > 0)
+          .map((b) => ({
+            bindingId: b.bindingId,
+            principalId: b.principalId,
+            principalName: b.principalName,
+            scopeId: b.scopeId,
+            scopeName: b.scopeName,
+          }));
+        return {
+          provider,
+          enabled,
+          connected,
+          bound: enabled && bindings.length > 0,
+          serverSupportsOutbound: connected && laneNegotiated(lane, HOOK_FEATURE_IM_OUTBOUND),
+          serverSupportsAttachmentUpload: connected && !!lane.transport && !!uploadFor(lane, lane.transport),
+          serverSupportsOutboundV2: connected && laneNegotiated(lane, HOOK_FEATURE_IM_OUTBOUND_V2),
+          bindings,
+        };
+      };
+      return {
+        telegram: describe('telegram'),
+        feishu: describe('feishu'),
+        discord: describe('discord'),
+        wecom: describe('wecom'),
       };
     },
     getWorkspacePrefs() {
