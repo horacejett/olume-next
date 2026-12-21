@@ -835,7 +835,7 @@
         "title": "使い切ってから切り替え"
       },
       "headroom": {
-        "title": "残量優先"
+        "title": "残りが多い順"
       },
       "weighted": {
         "title": "比率配分"

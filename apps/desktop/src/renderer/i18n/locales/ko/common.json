@@ -814,7 +814,7 @@
   "modelGroups": {
     "switchOffer": {
       "action": "{{model}}(으)로 바꿔 계속",
-      "failed": "{{model}}(으)로 전환하지 못했습니다. 모델 공급자를 확인하고 다시 시도하세요."
+      "failed": "{{model}}(으)로 전환하지 못했습니다. 작업은 현재 모델을 계속 사용합니다."
     },
     "title": "모델 그룹",
     "sourceCount_one": "소스 {{count}}개",
@@ -1688,7 +1688,7 @@
       "modelSource": "이 기기의 Google 계정",
       "modelUnavailable": "선택한 Antigravity 모델을 사용할 수 없습니다.",
       "useStandardConversation": "협업, 계획 모드, 워크트리, 추가 폴더 없이 로컬 채팅 또는 프로젝트를 사용하세요.",
-      "signInToSend": "모델 제공업체에서 이 기기의 Google 계정에 로그인하세요.",
+      "signInToSend": "모델 제공자 설정에서 이 기기의 Google 계정에 로그인하세요.",
       "detectCli": "플러그인 설정에서 Antigravity CLI를 확인하세요.",
       "checking": "Google 계정 확인 중…",
       "verifyAccount": "Google에서 계정 인증을 완료하세요.",
@@ -10009,7 +10009,7 @@
       "detachGroup": "그룹 연결 해제",
       "groupHint": "기본 모델과 예비 모델을 순서대로 저장해 다른 BOT에서도 사용할 수 있습니다.",
       "saveGroup": "모델 그룹으로 저장",
-      "chooseLocal": "공급자를 지정한 로컬 모델을 선택하세요.",
+      "chooseLocal": "제공자를 지정한 로컬 모델을 선택하세요.",
       "retryGroup": "모델 그룹 다시 로드",
       "primary": "기본 모델",
       "fallback": "대체 {{index}}",
