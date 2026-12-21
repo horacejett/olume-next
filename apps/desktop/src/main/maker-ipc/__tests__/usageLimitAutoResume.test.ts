@@ -10,9 +10,30 @@ import {
 import { readTurnUsageResetAt } from '../../goal-host/usageLimit';
 import { USAGE_LIMIT_RESET_AUTO_RESUME_REASON } from '../../../shared/agentInputQueue';
 
+import type { ProviderView } from '@cindy/model-providers';
+import { readDeviceProviderViews } from '../../remote-agent/controller/deviceCatalog';
+import { resolveSessionUsageReset, type SessionUsageRoute, type SessionUsageResetDeps } from '../sessionUsageReset';
+
 const NOW = 1_000_000;
 const RESET_AT = NOW + 60 * 60 * 1000;
 const LIMIT = { sdkError: 'rate_limit', message: "You've hit your session limit" };
+
+function remoteResetHarness() {
+  const provider = { id: 'remote-claude', auth: { method: 'oauth', native: 'claude' }, connected: true,
+    agents: ['claude-code'], models: { 'claude-code': [{ id: 'claude-opus-5-5' }] }, routing: { 'claude-code': {} },
+  } as ProviderView;
+  const route: SessionUsageRoute = { agentKind: 'claude-code', providerId: null, modelId: 'claude-opus-5-5',
+    agentDeviceId: 'target', remoteHostId: null, sdkSessionId: 'native-1' };
+  let owner = 'owner';
+  const deps = {
+    now: () => NOW, scopeKey: () => owner, localFamilyOf: vi.fn<SessionUsageResetDeps['localFamilyOf']>(() => null),
+    readRemoteProviders: vi.fn(async () => [provider]),
+    readLocalLimit: vi.fn(async () => ({ limited: true, resetAtMs: RESET_AT + 9999 })),
+    readRemoteLimit: vi.fn<SessionUsageResetDeps['readRemoteLimit']>(async () => ({ limited: true, resetAtMs: RESET_AT })),
+    unavailable: vi.fn(),
+  } satisfies SessionUsageResetDeps;
+  return { provider, route, deps, changeOwner: () => { owner = 'new-owner'; } };
+}
 
 function harness(overrides: Partial<UsageLimitAutoResumeDeps> = {}) {
   const timers: Array<{ fn: () => void; delayMs: number; cleared: boolean }> = [];
@@ -74,6 +95,157 @@ describe('isAccountUsageLimitError', () => {
 });
 
 describe('UsageLimitAutoResume', () => {
+  it('waits and resumes a remote implicit Claude route using its target account', async () => {
+    const { route, provider, deps: resetDeps } = remoteResetHarness();
+    const h = harness({ resolveResetAt: (_id, signals) => resolveSessionUsageReset(route, signals, resetDeps) });
+    expect(await h.guard.onTurnError('remote-implicit', LIMIT)).toBe(true);
+    expect(resetDeps.readRemoteLimit).toHaveBeenCalledWith({ ...route, providerId: provider.id }, 'claude');
+    expect(resetDeps.readLocalLimit).not.toHaveBeenCalled();
+    expect(h.deps.arm).toHaveBeenCalledWith('remote-implicit', 1, RESET_AT + USAGE_LIMIT_RESUME_BUFFER_MS);
+    await h.fireLast();
+    expect(h.deps.continueSession).toHaveBeenCalledOnce();
+  });
+
+  it.each(['structured', 'zoned-text', 'bare-clock', 'unknown'] as const)(
+    'uses only trustworthy remote reset hints: %s', async (kind) => {
+      const { route, deps } = remoteResetHarness();
+      deps.now = () => Date.parse('2026-11-17T10:00:00Z');
+      const reset = Date.parse('2026-11-17T11:00:00Z');
+      deps.readRemoteLimit.mockResolvedValue(null);
+      const signals = kind === 'structured' ? { ...LIMIT, usageResetAt: reset }
+        : { ...LIMIT, message: kind === 'zoned-text' ? "You've hit your limit · resets 7pm (Asia/Shanghai)"
+          : kind === 'bare-clock' ? "You've hit your limit · resets 7pm" : LIMIT.message };
+      expect(await resolveSessionUsageReset(route, signals, deps)).toBe(
+        kind === 'structured' || kind === 'zoned-text' ? reset : null,
+      );
+      expect(deps.readLocalLimit).not.toHaveBeenCalled();
+      if (kind === 'structured') expect(deps.readRemoteLimit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['gateway', 'missing', 'unavailable', 'owner-changed', 'same-id-local-subscription'] as const)(
+    'does not acquire local subscription semantics for a remote %s', async (kind) => {
+      const h = remoteResetHarness();
+      h.deps.localFamilyOf.mockReturnValue('claude');
+      if (kind === 'gateway' || kind === 'same-id-local-subscription') h.provider.auth = { method: 'apiKey' };
+      if (kind === 'same-id-local-subscription') h.route.providerId = h.provider.id;
+      if (kind === 'missing') h.deps.readRemoteProviders.mockResolvedValue([]);
+      if (kind === 'unavailable') h.deps.readRemoteProviders.mockRejectedValue(new Error('offline'));
+      if (kind === 'owner-changed') h.deps.readRemoteProviders.mockImplementation(async () => { h.changeOwner(); return [h.provider]; });
+      expect(await resolveSessionUsageReset(h.route, { ...LIMIT, usageResetAt: RESET_AT }, h.deps)).toBeNull();
+      expect(h.deps.readLocalLimit).not.toHaveBeenCalled();
+      expect(h.deps.readRemoteLimit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('uses only sources shared by the execution device, even when the same model exists locally', async () => {
+    const { route, provider, deps } = remoteResetHarness();
+    const invoke = vi.fn(async () => ({ ok: true, result: { providers: [
+      { ...provider, id: 'private', name: 'Private', remoteInvocationEnabled: false },
+      { ...provider, name: 'Shared', remoteInvocationEnabled: true },
+    ] } }));
+    expect(await resolveSessionUsageReset(route, LIMIT, {
+      ...deps, readRemoteProviders: deviceId => readDeviceProviderViews(invoke, deviceId),
+    })).toBe(RESET_AT);
+    expect(invoke).toHaveBeenCalledWith('target', 'maker:provider:list', expect.any(Array));
+    expect(deps.readRemoteLimit).toHaveBeenCalledWith({ ...route, providerId: provider.id }, 'claude');
+    expect(deps.readLocalLimit).not.toHaveBeenCalled();
+  });
+
+  it('drops even a dated hint after switching owner during a remote quota lookup', async () => {
+    const { route, deps, changeOwner } = remoteResetHarness();
+    deps.readRemoteLimit.mockImplementation(async () => {
+      changeOwner();
+      throw new Error('disconnected');
+    });
+    expect(await resolveSessionUsageReset(route, {
+      ...LIMIT, message: "You've hit your limit · resets 7pm (Asia/Shanghai)",
+    }, deps)).toBeNull();
+    expect(deps.readRemoteLimit).toHaveBeenCalledOnce();
+    expect(deps.readLocalLimit).not.toHaveBeenCalled();
+  });
+
+  it('retains explicit remote builtin hints offline and never queries local quota for SSH', async () => {
+    const h = remoteResetHarness();
+    h.route.providerId = 'anthropic';
+    expect(await resolveSessionUsageReset(h.route, { ...LIMIT, usageResetAt: RESET_AT }, h.deps)).toBe(RESET_AT);
+    expect(h.deps.readRemoteProviders).not.toHaveBeenCalled();
+    h.route.remoteHostId = 'ssh';
+    h.deps.localFamilyOf.mockReturnValue('claude');
+    expect(await resolveSessionUsageReset(h.route, LIMIT, h.deps)).toBeNull();
+    expect(h.deps.readLocalLimit).not.toHaveBeenCalled();
+    expect(h.deps.readRemoteLimit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { method: 'apiKey', access: 'api' },
+    { method: 'apiKey', access: 'subscription' },
+    { method: 'oauth', access: 'api' },
+    { method: 'oauth', access: 'subscription' },
+  ] as const)('checks auth and access before scheduling $method/$access native routes', async ({ method, access }) => {
+    const reset = remoteResetHarness();
+    reset.provider.auth = { method, native: 'codex' };
+    reset.provider.access = access === 'subscription' ? { kind: access, product: 'ChatGPT' } : { kind: access };
+    const h = harness({ resolveResetAt: (_id, signals) => resolveSessionUsageReset(reset.route, signals, reset.deps) });
+    const subscription = method === 'oauth' && access === 'subscription';
+    expect(await h.guard.onTurnError('remote-auth', { ...LIMIT, usageResetAt: RESET_AT })).toBe(subscription);
+    expect(h.timers).toHaveLength(subscription ? 1 : 0);
+    expect(reset.deps.readRemoteLimit).not.toHaveBeenCalled();
+    expect(reset.deps.readLocalLimit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { pool: 'anthropic' as const, expectedFamily: 'claude' as const, id: 'anthropic-sub-a1b2c3d4' },
+    { pool: 'openai' as const, expectedFamily: 'codex' as const, id: 'openai-sub-12345678' },
+  ])('resolves remote reset limit for created $pool subscription provider', async ({ pool, expectedFamily, id }) => {
+    const reset = remoteResetHarness();
+    reset.route.providerId = id;
+    reset.provider.id = id;
+    reset.provider.auth = { method: 'oauth' };
+    Object.assign(reset.provider, { subscriptionPool: pool });
+    reset.provider.access = { kind: 'subscription', product: pool === 'anthropic' ? 'Claude' : 'ChatGPT' };
+    reset.deps.readRemoteLimit.mockResolvedValue({ limited: true, resetAtMs: RESET_AT });
+    expect(await resolveSessionUsageReset(reset.route, LIMIT, reset.deps)).toBe(RESET_AT);
+    expect(reset.deps.readRemoteLimit).toHaveBeenCalledWith(
+      expect.objectContaining({ providerId: id }),
+      expectedFamily,
+    );
+  });
+
+  it('prefers an earlier pool reset over a longer single-account reset and falls back if pool read fails', async () => {
+    const reset = remoteResetHarness();
+    reset.route.providerId = 'anthropic';
+    const longReset = NOW + 3 * 24 * 60 * 60 * 1000;
+    const soonReset = NOW + 37 * 60 * 1000;
+    const readPoolReset = vi.fn(async () => soonReset);
+    expect(await resolveSessionUsageReset(
+      reset.route,
+      { ...LIMIT, usageResetAt: longReset },
+      { ...reset.deps, readPoolReset },
+    )).toBe(soonReset);
+    readPoolReset.mockRejectedValueOnce(new Error('offline'));
+    expect(await resolveSessionUsageReset(
+      reset.route,
+      { ...LIMIT, usageResetAt: longReset },
+      { ...reset.deps, readPoolReset },
+    )).toBe(longReset);
+  });
+
+  it.each(['stop', 'new-input'] as const)('discards remote directory results after %s', async (action) => {
+    const reset = remoteResetHarness();
+    let finish!: (views: ProviderView[]) => void;
+    reset.deps.readRemoteProviders.mockReturnValue(new Promise(r => { finish = r; }));
+    const h = harness({ resolveResetAt: (_id, signals) => resolveSessionUsageReset(reset.route, signals, reset.deps) });
+    const pending = h.guard.onTurnError('remote-implicit', LIMIT);
+    await Promise.resolve();
+    if (action === 'stop') h.guard.noteSessionClosed('remote-implicit');
+    else h.guard.noteUserAction('remote-implicit');
+    finish([reset.provider]);
+    await pending;
+    expect(h.deps.arm).not.toHaveBeenCalled();
+    expect(h.timers).toHaveLength(0);
+  });
+
   it('schedules and continues a text-only five-hour limit at the stated reset time', async () => {
     const now = Date.parse('2026-11-11T10:00:00Z');
     const resumeAt = Date.parse('2026-11-11T13:30:00Z') + USAGE_LIMIT_RESUME_BUFFER_MS;
