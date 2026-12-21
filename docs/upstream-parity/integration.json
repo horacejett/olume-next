@@ -2028,6 +2028,60 @@
           "await ports.transfer({"
         ]
       ]
+    },
+    {
+      "name": "官方工具清单与安装校验",
+      "id": "beeca66a44a234856c328c76b17344196f766231",
+      "entries": [
+        [
+          "tools/codex-package/update.mjs",
+          "assertPinnedRuntimeAsset(readCache(), meta, version, platform);"
+        ],
+        [
+          "tools/codex/update.mjs",
+          "export function assertPinnedRuntimeAsset(cache, meta, version, platformKey, assetName)"
+        ],
+        [
+          "tools/claude/update.mjs",
+          "export function readPinnedVersion()"
+        ],
+        [
+          "tools/ripgrep/update.mjs",
+          "export async function ensurePlatform("
+        ]
+      ]
+    },
+    {
+      "name": "设备窗口退出流量结算",
+      "id": "14bd2496f6d7cf0410199bbce20cfee0e7db6c35",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "onQuit('device-link-traffic', () => flushLinkTraffic(), 'post-async');"
+        ],
+        [
+          "apps/desktop/src/main/device-link/linkTraffic.desktop.ts",
+          "await Promise.allSettled(closingRtcHosts);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/linkTraffic.desktop.ts",
+          "const timeout = setTimeout(() => settleHost(undefined), 1000);"
+        ]
+      ]
+    },
+    {
+      "name": "SSH 模型目录失败诊断及交互",
+      "id": "820d98cc54f2c15c20f6750224ab5b430a13a938",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "await probeSshCodexDaemon(remote, assertCurrentAgent, false, diagnostic.signal);"
+        ],
+        [
+          "apps/desktop/src/renderer/lib/sshCodexCatalog.ts",
+          "case 'REMOTE_CODEX_INCOMPATIBLE': return 'codex-incompatible';"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -2109,7 +2163,7 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "已实测本机隔离队列、设置写入、重启接管和无界面配置，接入桌面 ACP 继续和重试。独立 Host 实际接管桌面、流量回写、完整执行、远程守护和系统重启待验。"
+      "note": "本机隔离队列、设置、无界面配置与桌面退出结算已验。独立 Host 接管和身份装配、跨进程流量回写、完整执行、远程守护和系统重启待验。"
     },
     {
       "scope": [
@@ -2139,7 +2193,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已接入供应商向导、官方别名、带图恢复、自配模型工具兼容和推理参数回退。订阅账号池、额度预留、跨机模型组和真实模型调用待验。"
+      "note": "已接官方别名、带图恢复、自配工具兼容、推理回退、本地模型安装、SSH 工作目录选模与诊断。订阅账号池、额度预留、跨机模型组和真实模型调用待验。"
     },
     {
       "scope": [
