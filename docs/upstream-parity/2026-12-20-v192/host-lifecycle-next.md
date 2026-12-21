@@ -2,7 +2,7 @@
 
 2026-12-21 在 macOS arm64 验收。**隔离专项通过，正式 Host 仍部分完成。** 同一临时资料的两个 Host 同时启动，只有一个可以写入。切换身份前先停旧写者，重启按已经落盘的身份恢复。48 轮同目录双启动均有一个就绪，另一个报告占用。两个合成身份各保留 24 条写入。默认预览入口仍只读。
 
-第二批增加[隔离驻留与子进程交接](#第二批隔离驻留与子进程交接)。当前 Host 共 83 项测试通过。下文先保留第一批证据。
+第二批增加[隔离驻留与子进程交接](#第二批隔离驻留与子进程交接)。该批 Host 共 83 项测试通过。第三批接入[独立后台启动与重连](#第三批独立后台启动与重连)。下文保留各批验证边界。
 
 ## 第一批基线与范围
 
@@ -111,3 +111,26 @@ git diff --cached --check
 - 类型检查通过，Host 83/83，零跳过，包含第一批 63 项和本批 20 项。db 工作区通过，卫生门禁通过，基线 362 个文件。Node 仍提示 node:sqlite 实验性警告。失败记录、回退复现与脚本保留在本地 `.codex-audit/host-resident/`，未提交副本、临时库或日志。
 - esbuild 遍历 main.ts 和两份验证脚本的 55 个输入，无 Electron、TapDB、分析模块或直接网络模块。桌面、移动端禁用统计用例 3/3，平台参数及 CI 合同 12/12，procUtilRetry 8/8。3 份 Linux 脚本语法通过，复核 ICO、PNG 及 Windows x64 和 Linux x64/arm64 的 sqlite-vec 文件格式。无 Shell 拼接，无新增产品品牌入口、签名、部署或打包变更。
 - 观察锁仅覆盖这个父进程创建且遵守协议的进程。未实测 Windows、Linux、整机重启、整机掉电、父子进程同时强杀后的目录回收、系统级网络监测、安装版和完整 CI。未改变真实资料接管条件。回退时关闭并清理该临时目录，撤销第二批提交即可恢复第一批入口。不得降低旧账本门槛或复用这份目录作为用户资料。
+
+## 第三批独立后台启动与重连
+
+2026-12-21，macOS arm64。从 [47b57ef08e](https://github.com/horacejett/olume-next/commit/47b57ef08ec275332cea0d219e5a0a4baf4695d1) 继续。上游仍锁定 [v0.1.192，1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036](https://github.com/makecindy/cindy/tree/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036/apps/host)，沿用 Apache-2.0、XD Inc. 版权与根 LICENSE、NOTICE。以下路径相对 apps/host。只更改 Host 和本专项报告，沿用冻结依赖。
+
+**启动器退出后，独立的 OLUME Host 仍可被另一个启动器重新发现和复用。** 两次启动之间可以保留后台任务并领取结果。仅此入口启用本地 HTTP，绑定 `127.0.0.1` 的随机端口。默认预览和第二批父子 IPC 入口保持原行为。验收进程拥有独立回收管道，关闭或异常退出时自动停服。整个过程仅使用自动创建的合成临时目录，未启动桌面或生产服务。
+
+| 上游行为及源码 | OLUME 实现和验证 | 状态 |
+| --- | --- | --- |
+| [background.mjs](https://github.com/makecindy/cindy/blob/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036/apps/host/src/background.mjs) 发现实例、后台派生、复用、就绪等待，api-token.mjs 生成和校验本地令牌，maintenance-release.ts 双向许可 | src 下的三个同名文件及 api-token.test.mjs 逐字节比对通过。原测以 api-token.upstream.mjs 保存，由 api-token.test.ts 纳入现有测试命令。实际启动使用原 ensureBackgroundHost、existingHost、confirmMaintenanceGate 和 waitForMaintenanceRelease | direct-port |
+| [scripts/lifecycle.e2e.mjs 第 58–76、284–300 行](https://github.com/makecindy/cindy/blob/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036/apps/host/scripts/lifecycle.e2e.mjs#L58) 的短命启动器，src/maintenance-launch.ts 第 35–55 行，main.ts 的 serve、status、stop 和第 6486 行发布 | [launch-detached.ts](../../../apps/host/src/test-support/launch-detached.ts) 以固定参数派生 src/main.ts serve，在打开写入租约前完成私有通道握手。[serve.ts](../../../apps/host/src/serve.ts) 在现有恢复流程成功后才发布端点。沿用 finishHostShutdown，在释放服务锁前撤销本代端点。detached.test.ts 用独立启动器验证 PID、实例、协议及重连 | adapted-port |
+| src/control.mjs 第 1–102 行，server.mjs 第 241–251、521–537、991–1010、1098–1112 行，web-auth.mjs 的 isLoopbackRequest | [control.mjs](../../../apps/host/src/control.mjs) 保留原子发布、实例与地址核验、状态读取和绑定实例的停止。删除未接入的产品依赖，发送前再次核验本机端点。[server.mjs](../../../apps/host/src/server.mjs) 仅保留回环检查、健康和受控停止，停止回执写完后开始关闭。匿名健康检查只返回服务名 olume-host 与运行状态。沿用内部协议头 | adapted-port |
+| 上游服务还提供桌面 IPC、模型及多类控制路由，后台进程可独立于会话长期运行 | 仅增加受保护的 /control/isolated-task 路由，复用第二批固定预览的启动、列表、领取、取消及身份检查。无身份切换、任意命令、内容写入、浏览器配对或 IM 路由。控制文件与合成库分开，启动器不继承真实凭据或产品配置。验收进程持有的额外管道限制服务寿命，避免遗留常驻进程 | intentional-divergence |
+| 安装版、平台服务、完整生产接管及 remote-daemon | 本次优先完成独立 Host 入口，未安装平台服务，未引入 remote-daemon 或后续产品依赖，未触碰真实服务或资料 | not-started |
+
+### 本批新增验证
+
+- 移植前运行 `node --import tsx --test api-token.test.mjs`。上游副本使用原 runtime-lock.ts，临时映射字节相同的 maker-core/runtime-owner-lock，7/7。运行时使用 Node 22.22.3、pnpm 10.33.2，沿用前述临时 HOME、TMPDIR 与 CODEX_HOME。
+- 在 apps/host 中运行 `node --import tsx --test src/{api-token,detached}.test.ts`，12/12，零跳过。含同一组原测 7 项与新入口 5 项。覆盖控制文件替换、实例不符、非本机来源、缺少令牌、退出后端点撤销、后继实例保留、并发提交的启动请求、SIGTERM、SIGKILL 及未完成任务的恢复。多个请求由同一个验收进程排队，各自派生启动器，未模拟多个独立产品安装器争抢启动。
+- 首次运行断连用例，管道关闭先于端点清理，出现短暂旧记录。保留管道写方向直至资源释放完成后复测通过。另以独立临时脚本强杀验收进程，确认独立 Host、扫描子进程均退出且端点已撤销。异常退出后临时目录由外层验证程序清理。
+- `node --import tsx scripts/isolated-detached.mts` 实测两次启动、一次复用、完成一项任务、受控停止成功。额外传入资料路径即退出 1，目标目录未创建。按 code-simplifier 复核原入口、权限检查、退出顺序及清理逻辑，复用既有派生环境、所有权校验和预览程序。
+- `pnpm --filter @olume/host-storage-probe typecheck`、`node scripts/test-workspaces.mjs --tier db --workspace apps/host`、`GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene` 及 `git diff --cached --check` 均通过。esbuild 检查入口依赖共 64 项，新增 node:http 回环服务和 node:net 回收管道，未引入 Electron、TapDB 或分析模块。本批未重复运行无改动的全平台静态检查。临时副本、日志及复现脚本仅存于 `.codex-audit/host-detached/`。
+- Windows 仍缺目录维护句柄，独立写入入口拒绝运行。Windows、Linux、发行版、整机重启、系统服务及生产协议未实测。未运行完整上游应用或完整 CI。回退时先关闭隔离验收入口并清理试验目录，撤销第三批提交即可，不涉及真实数据或系统服务变更。

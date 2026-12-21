@@ -54,8 +54,15 @@ export async function acquireLifecycleService(profile: string, checkFiles: () =>
   return requireLease(acquireHostServiceLease(profile));
 }
 
-export async function startLifecycle() {
+interface LaunchGate {
+  authorize(): Promise<void>;
+  connected(): boolean;
+}
+
+export async function startLifecycle(gate?: LaunchGate) {
   const home = isolatedHome();
+  // 独立启动器必须在交接锁与业务库打开前完成私有通道握手。
+  await gate?.authorize();
   if (process.platform === 'win32') unverified();
   const profile = lifecycleProfile(home);
   const files = lifecycleFiles(profile);
@@ -94,7 +101,7 @@ export async function startLifecycle() {
   let revoked = false;
   function check() {
     try {
-      if (revoked) unverified();
+      if (revoked || (gate && !gate.connected())) unverified();
       assertHeld(service);
       checkFiles();
     } catch {
@@ -119,7 +126,7 @@ export async function startLifecycle() {
             fs.existsSync(path.join(profile, 'app-session.json')) || hasLocalModeTransition(profile))) unverified();
         // 先核对账本版本及资料来源，再创建重启证据。复核通过之前保持排他观察锁。
         if (resident) {
-          retirement ??= await beginResidentRetirement(profile, check);
+          retirement ??= await beginResidentRetirement(profile, check, gate?.connected);
           await retirement.proof.verifyRetirement(profile);
         }
       },
@@ -328,14 +335,14 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void, obse
     check();
     return result;
   }
-  async function stop() {
+  async function stop(server: Parameters<typeof finishHostShutdown>[1] = {
+    stopAccepting: handoff => handoff, closeAllConnections() {},
+  }, closeResources = () => {}) {
     closing = true;
-    await finishHostShutdown(boundary, {
-      stopAccepting: handoff => handoff, closeAllConnections() {},
-    }, {
+    await finishHostShutdown(boundary, server, {
       handoff: drain,
       async prepare() {}, async dispose() { dispose(); },
-      async stopProxy() {}, closeResources() {}, releaseService: release,
+      async stopProxy() {}, closeResources, releaseService: release,
     });
   }
   return { resident: !!observer, schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
