@@ -23,7 +23,14 @@ export function isLoopbackRequest(request) {
 
 export const CONTROL_MAX_BYTES = 1024 * 1024;
 
-async function readJson(request, limit = CONTROL_MAX_BYTES) {
+// v0.1.198 的桌面委托以 JSON null 表示无参查询。其他路由仍要求对象，尤其是写操作。
+const NULL_BODY_SESSION_READS = new Set([
+  '/api/sessions/list',
+  '/api/sessions/interrupted-pending',
+  '/api/sessions/interrupted-candidates',
+]);
+
+async function readJson(request, { limit = CONTROL_MAX_BYTES, pathname = '' } = {}) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -32,6 +39,7 @@ async function readJson(request, limit = CONTROL_MAX_BYTES) {
     chunks.push(chunk);
   }
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  if (body === null && NULL_BODY_SESSION_READS.has(pathname)) return {};
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('请求体应为对象');
   return body;
 }
@@ -75,7 +83,7 @@ export function createHostServer(deps) {
         if (url.pathname === '/control/attachment') {
           let declared = [];
           try {
-            const body = await readJson(request, 4 * 1024);
+            const body = await readJson(request, { limit: 4 * 1024 });
             if (Array.isArray(body.capabilities)) declared = body.capabilities;
           } catch {
             // 上游旧客户端可不发能力。非法声明不能触发自动接续。
@@ -104,7 +112,7 @@ export function createHostServer(deps) {
         request.once('aborted', abort);
         response.once('close', onClose);
         try {
-          const body = await readJson(request);
+          const body = await readJson(request, { pathname: url.pathname });
           if (request.aborted || response.destroyed || stopping) return;
           const reply = await deps.api.invoke({
             pathname: url.pathname, headers: request.headers, body, signal: controller.signal,
