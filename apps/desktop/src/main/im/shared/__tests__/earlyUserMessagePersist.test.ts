@@ -63,6 +63,8 @@ interface Harness {
   prepareAgentTurnText: ReturnType<typeof vi.fn> | undefined;
   calls: string[];
   reactToMessage: ReturnType<typeof vi.fn>;
+  sendText: ReturnType<typeof vi.fn>;
+  removeMessageReaction: ReturnType<typeof vi.fn>;
 }
 
 function wire(
@@ -90,13 +92,16 @@ function wire(
     : undefined;
 
   let deliver!: (event: IMMessageEvent) => void;
+  const sendText = vi.fn(async () => undefined);
+  const removeMessageReaction = vi.fn(async () => undefined);
   const im = {
     onMessage(handler: (event: IMMessageEvent) => void) {
       deliver = handler;
       return () => undefined;
     },
     sendMarkdownText: vi.fn(async () => undefined),
-    sendText: vi.fn(async () => undefined),
+    sendText,
+    removeMessageReaction,
     reactToMessage,
   } as unknown as ChannelIM;
 
@@ -122,7 +127,7 @@ function wire(
   );
   attach(im);
 
-  return { deliver, runAgentTurn, persistEarly, prepareAgentTurnText, calls, reactToMessage };
+  return { deliver, runAgentTurn, persistEarly, prepareAgentTurnText, calls, reactToMessage, sendText, removeMessageReaction };
 }
 
 function turnArgs(runAgentTurn: ReturnType<typeof vi.fn>): ImRunAgentTurnArgs {
@@ -135,6 +140,44 @@ beforeEach(() => {
 });
 
 describe('messageHandler early user-message persist', () => {
+  it('drops revoked queued Discord inputs before persistence or control commands', async () => {
+    const h = wire();
+    const assertCurrent = vi.fn(() => { throw new Error('DISCORD_LANE_DENIED'); });
+    h.deliver(makeEvent({ channelName: 'discord', assertCurrent }));
+    h.deliver(makeEvent({ channelName: 'discord', text: '!stop', assertCurrent }));
+    h.deliver(makeEvent({ channelName: 'discord', text: 'current' }));
+    await vi.waitFor(() => expect(h.runAgentTurn).toHaveBeenCalledOnce());
+    expect(turnArgs(h.runAgentTurn).text).toBe('current');
+    expect(h.persistEarly).toHaveBeenCalledOnce();
+    expect(h.sendText).not.toHaveBeenCalled();
+    expect(assertCurrent).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a Discord reply revoked during context preparation without sending an error to the replacement binding', async () => {
+    const h = wire();
+    let revoked = false;
+    h.prepareAgentTurnText!.mockImplementationOnce(async () => { revoked = true; return null; });
+    h.deliver(makeEvent({ channelName: 'discord', assertCurrent() {
+      if (revoked) throw new Error('DISCORD_IDENTITY_CHANGED');
+    } }));
+    await vi.waitFor(() => expect(h.removeMessageReaction).toHaveBeenCalledWith('om_msg', 'reaction-1'));
+    expect(h.runAgentTurn).not.toHaveBeenCalled();
+    expect(h.sendText).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the original Discord grant when a queued turn finally reaches the provider', async () => {
+    const h = wire();
+    let revoked = false;
+    h.deliver(makeEvent({ channelName: 'discord', assertCurrent() {
+      if (revoked) throw new Error('DISCORD_IDENTITY_CHANGED');
+    } }));
+    await vi.waitFor(() => expect(h.runAgentTurn).toHaveBeenCalledOnce());
+    expect(turnArgs(h.runAgentTurn).isInputCurrent?.()).toBe(true);
+    revoked = true;
+    expect(turnArgs(h.runAgentTurn).isInputCurrent?.()).toBe(false);
+    await expect(turnArgs(h.runAgentTurn).beforeProviderStart?.()).rejects.toThrow('DISCORD_IDENTITY_CHANGED');
+  });
+
   it('先落库再拼群上下文, 并把落库结果透传给 turn', async () => {
     const h = wire();
     h.deliver(makeEvent());

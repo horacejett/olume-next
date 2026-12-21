@@ -9,6 +9,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { useDiscordBot } from '@/hooks/useDiscordBot';
 import { ImChannelSettingsCard, useImChannelSettingsSummary } from './ImChannelSettingsCard';
 import { ImDefaultSettingsSection } from './ImDefaultSettingsSection';
+import { DiscordChannelAccessSection } from './DiscordChannelAccessSection';
 import { ImLifecycleAnnouncementSection } from './ImLifecycleAnnouncementSection';
 
 const DISCORD_DEVELOPER_PORTAL_URL = 'https://discord.com/developers/applications';
@@ -268,6 +269,7 @@ export function DiscordBotSection({
 
       {hasSavedCreds && (
         <>
+          <DiscordChannelAccessSection connected={status.kind === 'connected'} />
           <div className="h-px w-full bg-[var(--border-default)]" />
           <ImLifecycleAnnouncementSection
             label={t('settings.discordBot.lifecycleAnnouncement.label')}

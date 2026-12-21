@@ -2,7 +2,7 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * main/im/discord/uiText.ts
  * ---------------------------------------------------------------------------
- * Discord 渠道的用户文案包。P1 Discord 只支持 DM, 不启用 threadScoped, 因此
+ * Discord 私信、频道与话题分别建立会话，不使用 threadScoped，因此
  * 只提供共享编排层的非 thread 文案字段。
  */
 
@@ -16,6 +16,7 @@ export const discordUiText = {
 
 export const ui = {
   slash: {
+    localTaskAccessUnavailable: () => '请在 Discord 私信中管理本地任务。',
     new: '🌱 新存档已开 — 之前的对话清掉了，从头聊~',
     help: `🤖 我能帮你做这些：
 

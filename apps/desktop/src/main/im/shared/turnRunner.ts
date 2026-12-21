@@ -248,6 +248,8 @@ interface TurnState {
    * 降级为普通文本发送,不再静默丢失。
    */
   streamingStartFailed: boolean;
+  streamingOutputInvalidated: boolean;
+  isInputCurrent?: () => boolean;
   /**
    * 呈现大脑(正文累积 / 过程区合成), 与官方 bot 共用 im/shared/turnPresenter。
    * buffer-replace 策略: 保留个人 IM 渠道现有行为 —— isFinal 用该条全文整体替换
@@ -475,6 +477,8 @@ type DefaultRouteTargetResolution =
   | { target: null; missingAuth: ImAuthRouteStatus & { agentKind: AgentKind; model: string } };
 
 export interface ImRunAgentTurnArgs {
+  beforeProviderStart?: () => Promise<void>;
+  isInputCurrent?: () => boolean;
   sourceDescription?: string;
   /**
    * 本条消息的渠道来源事实。turnRunner 按 adapter 的展示渠道（飞书 / Lark …）
@@ -1053,7 +1057,7 @@ export function createTurnRunner(
     if (!target) {
       const created = await createAuthenticatedDefaultRouteTarget(botContextId, userId, scopeKey);
       if (!created.target) {
-        if (args.queueMode === 'internal') {
+        if (args.queueMode === 'internal' && args.isInputCurrent?.() !== false) {
           const text =
             ui.agent.authMissing?.({ ...created.missingAuth, attached: false }) ??
             ui.agent.apiKeyMissing;
@@ -1090,7 +1094,7 @@ export function createTurnRunner(
         : row;
       const auth = await checkImRouteAuthDetailed(authRow, undefined, authCheckDeps());
       if (!auth.ok) {
-        if (args.queueMode === 'internal') {
+        if (args.queueMode === 'internal' && args.isInputCurrent?.() !== false) {
           const authStatus = { ...auth, agentKind: authRow.agentKind, model: authRow.model };
           const text =
             ui.agent.authMissing?.({ ...authStatus, attached: authNoticeAttached }) ??
@@ -1170,6 +1174,8 @@ export function createTurnRunner(
       streamingHandle: null,
       streamingHandlePromise: null,
       streamingStartFailed: false,
+      streamingOutputInvalidated: false,
+      isInputCurrent: args.isInputCurrent,
       presenter: createTurnPresenter({ mode: 'buffer-replace', channel }),
       mediaAbsPaths: [],
       allowedFileRoots,
@@ -1225,7 +1231,7 @@ export function createTurnRunner(
           const auth = await checkImRouteAuthDetailed(refreshed, undefined, authCheckDeps());
           if (!auth.ok) {
             const authStatus = { ...auth, agentKind: refreshed.agentKind, model: refreshed.model };
-            if (args.queueMode === 'internal') {
+            if (args.queueMode === 'internal' && args.isInputCurrent?.() !== false) {
               const text =
                 ui.agent.authMissing?.({ ...authStatus, attached: target.attached }) ??
                 ui.agent.apiKeyMissing;
@@ -1256,7 +1262,7 @@ export function createTurnRunner(
       state = await ensureSessionWired(wireTarget, userId);
     } catch (err) {
       if (isCredentialModeSwitchBusyError(err)) {
-        if (args.queueMode === 'internal') {
+        if (args.queueMode === 'internal' && args.isInputCurrent?.() !== false) {
           const consumed = (await args.onEarlyReject?.('credential_mode_switch', ui.agent.credentialBusy)) ?? false;
           if (!consumed) {
             await handleSessionWiringBusy(userId, turn);
@@ -1645,6 +1651,7 @@ export function createTurnRunner(
 
       // Stop can arrive while this turn waits for the switch/send lock, before
       // Maker owns it. Its abort cannot cancel that pre-dispatch input for us.
+      if (item.turn.isInputCurrent?.() === false) item.turn.terminalKind = 'aborted';
       if (item.turn.terminalKind === 'aborted') {
         const index = state.queue.indexOf(item.turn);
         if (index >= 0) state.queue.splice(index, 1);
@@ -3479,7 +3486,7 @@ export function createTurnRunner(
     // pre-dispatch failure 按「有界等待撤 ack → 回调 → 通知」收口。渠道 reaction
     // 接口异常挂起时不能卡住 per-user 串行锁，所以这里等到超时就继续失败提示。
     await completeTurnCallbackAfterAck(failure.turn);
-    if (failure.turn.queueMode === 'internal') {
+    if (failure.turn.queueMode === 'internal' && failure.turn.isInputCurrent?.() !== false) {
       try {
         // 群轮次强确认策略与不支持档互斥(maker fail-closed 拒绝;「完全访问」
         // 已由渠道设置显式放行, 实际只剩 acceptEdits)— 给用户能看懂的说法并
@@ -3680,6 +3687,9 @@ export function createTurnRunner(
         return handle;
       } catch (err) {
         turn.streamingStartFailed = true;
+        turn.streamingOutputInvalidated =
+          typeof err === 'object' && err !== null &&
+          'code' in err && err.code === 'IM_OUTPUT_INVALIDATED';
         // 只记渠道 / 阶段 / 错误摘要,不记 token、消息正文与完整用户标识。
         log.warn(
           `[${channel}/turn] initial streaming output start failed (phase=initial_stream_start): ${
@@ -3806,7 +3816,18 @@ export function createTurnRunner(
     const finalView = turn.terminalKind === 'done' && turn.pdfArtifacts && fileRoot
       ? await appendTurnPdfArtifactReferences(body, fileRoot, turn.pdfArtifacts)
       : body;
-    if (turn.streamingHandle) {
+    if (turn.streamingOutputInvalidated || turn.isInputCurrent?.() === false) {
+      turn.streamingHandle?.close();
+    } else if (output.kind === 'rich-card' && output.commitFinal && turn.userMessageId) {
+      turn.streamingHandle?.close();
+      try {
+        await output.commitFinal({ userId, text: finalView, terminal: turn.terminalKind,
+          inputMessageId: turn.userMessageId, progressMessageId: turn.streamingHandle?.messageId,
+          mediaAbsPaths: turn.mediaAbsPaths, allowedFileRoots: turn.allowedFileRoots, threadTs: turn.scopeKey });
+      } catch (error) {
+        log.warn(`[${channel}/turn] durable final output failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      }
+    } else if (turn.streamingHandle) {
       await finalizeTurnStream(turn, finalView.trim() ? finalView : '');
     } else if (!finalView.trim() && turn.mediaAbsPaths.length === 0) {
       try {
@@ -3929,7 +3950,21 @@ export function createTurnRunner(
         supportsModelCommand: richIm !== null,
       } : undefined,
     );
-    if (turn?.streamingHandle) {
+    if (turn?.streamingOutputInvalidated || turn?.isInputCurrent?.() === false) {
+      turn?.streamingHandle?.close();
+    } else if (output.kind === 'rich-card' && output.commitFinal && turn?.userMessageId) {
+      const view = composeStreamingView(turn);
+      const errorLine = `❌ 错误：${msg}`;
+      const text = view ? `${view}\n\n${errorLine}` : errorLine;
+      turn.streamingHandle?.close();
+      try {
+        await output.commitFinal({ userId, text, terminal: 'error', errorCode: turn.terminalErrorCode ?? 'agent_turn_error',
+          inputMessageId: turn.userMessageId, progressMessageId: turn.streamingHandle?.messageId,
+          mediaAbsPaths: turn.mediaAbsPaths, allowedFileRoots: turn.allowedFileRoots, threadTs: turn.scopeKey });
+      } catch (error) {
+        log.warn(`[${channel}/turn] durable final output failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      }
+    } else if (turn?.streamingHandle) {
       const view = composeStreamingView(turn);
       const body = view ? `${view}\n\n❌ 错误：${msg}` : `❌ 错误：${msg}`;
       await finalizeTurnStream(turn, body);

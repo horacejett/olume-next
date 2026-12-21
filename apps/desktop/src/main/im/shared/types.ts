@@ -89,7 +89,7 @@ export interface ImSessionNamespace {
    */
   workspaceKind?: 'project' | 'dialogue';
   /** 该渠道 session 的工作目录(必须已创建好)。 */
-  ensureWorkingDir(botContextId: string): string;
+  ensureWorkingDir(botContextId: string, userId?: string): string;
   /** 渠道专属列(feishu: feishuBotAppId/feishuOpenId;slack: imBotContextId/imUserId)。 */
   extraInsertColumns(botContextId: string, userId: string): Record<string, unknown>;
   /**
@@ -150,6 +150,7 @@ export type ImCompanionLane =
  * 渠道适配器 — 编排层所有渠道差异的唯一注入点。
  */
 export interface ImChannelAdapter {
+  blocksLocalTaskAccess?: (userId: string) => boolean;
   /**
    * 连接交给伙伴时的落点解析(见 ImCompanionLane)。只有支持「交给伙伴」的渠道
    * 实现; 缺省 = 这个渠道的连接不能交给伙伴, 保持原有路由。
@@ -319,6 +320,7 @@ export interface ImUiTextPack {
      * 提供则 /start 回它, 缺省渠道回 unknownCommand。
      */
     start?: string;
+    localTaskAccessUnavailable?: (cmd: string) => string;
     unknownCommand: (cmd: string) => string;
     /**
      * Text-only channels use this when a slash command requires interactive

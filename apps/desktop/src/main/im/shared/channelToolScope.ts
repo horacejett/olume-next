@@ -119,7 +119,14 @@ export function isLaneTurnScopeChannel(channel: string): channel is LaneTurnScop
   return channel === 'wecom' || channel === 'dingtalk' || channel === 'discord' || channel === 'wechat' || channel === 'x';
 }
 
-export type ChannelToolScope = (TelegramToolScope | FeishuToolScope | LaneTurnScope | WecomPdfToolScope) & {
+export interface DiscordTurnScope extends Omit<LaneTurnScope, 'channel' | 'companion'> {
+  channel: 'discord';
+  companion: boolean;
+}
+
+export type ChannelToolScope = (TelegramToolScope | FeishuToolScope | LaneTurnScope | DiscordTurnScope | WecomPdfToolScope) & {
+  /** Revalidate an inbound grant before dispatch and before provider startup. */
+  assertCurrent?: () => void;
   /** Local durable input, stamped by the IM runner after persistence succeeds. */
   inputClientId?: string;
 };

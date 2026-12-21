@@ -79,6 +79,23 @@ export interface BotImConnectionRecord {
   feishuReply?: FeishuReplySettings;
 }
 
+export interface BotImDiscordChannelEntry {
+  guildId: string;
+  channelId: string;
+  allowMembers?: boolean;
+}
+export interface BotImDiscordGuildAccess {
+  guildId: string;
+  enabled: boolean;
+  mode: 'all' | 'selected';
+  allowMembers?: boolean;
+  savedChannels?: Array<{ channelId: string; allowMembers?: boolean }>;
+}
+export interface BotImDiscordChannelAccess {
+  channels: BotImDiscordChannelEntry[];
+  guilds?: BotImDiscordGuildAccess[];
+}
+
 export type BotImGroupActivationMode = 'mention' | 'always';
 
 /** 伙伴机器人进过的群(群窗口表里出现过的 chat)及其参与模式。 */
