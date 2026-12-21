@@ -55,12 +55,15 @@ export function knownHostLeaseFileState(file: string, stat: fs.BigIntStats): 'he
   return known && matchesLeaseRevision(stat, known.stat) ? known.state : undefined;
 }
 
-export function acquireHostRuntimeLease(userDataDir: string, ownerId: string): HostRuntimeLeaseResult {
+export function hostRuntimeLeasePath(userDataDir: string, ownerId: string) {
   if (!ownerId || ownerId === '.' || ownerId === '..' || /[\\/\0:]/.test(ownerId)) {
     throw new Error('owner id must be a single safe path segment');
   }
-  const lockPath = path.join(userDataDir, `${RUNTIME_LEASE_PREFIX}${ownerId}${RUNTIME_LEASE_SUFFIX}`);
-  return acquireLease(lockPath);
+  return path.join(userDataDir, `${RUNTIME_LEASE_PREFIX}${ownerId}${RUNTIME_LEASE_SUFFIX}`);
+}
+
+export function acquireHostRuntimeLease(userDataDir: string, ownerId: string): HostRuntimeLeaseResult {
+  return acquireLease(hostRuntimeLeasePath(userDataDir, ownerId));
 }
 
 export function acquireHostServiceLease(userDataDir: string): HostRuntimeLeaseResult {

@@ -2,8 +2,9 @@ import { fork, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createBackgroundLauncher } from './background.js';
 import { identity } from '../agent/wave4/databaseScanGrants.js';
-import { lifecycleFiles, lifecycleProfile, lifecycleScope } from './lifecycle-files.js';
+import { lifecycleFiles, lifecycleProfile, lifecycleScope, observerPath } from './lifecycle-files.js';
 
 // 目录只能由本进程新建，不能指定或复用用户路径。只有创建者清理目录。
 function newHome() {
@@ -16,7 +17,7 @@ function newHome() {
 }
 
 // 不继承凭据、代理、NODE_OPTIONS 或产品资料路径覆盖。
-function launch(home: string, scope?: string) {
+function launch(home: string, scope?: string, resident = false) {
   const child = fork(new URL('../main.ts', import.meta.url), [], {
     cwd: home, execArgv: ['--import', import.meta.resolve('tsx')],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -24,7 +25,7 @@ function launch(home: string, scope?: string) {
       SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home,
       APPDATA: home, LOCALAPPDATA: home, TMPDIR: home, TMP: home, TEMP: home,
       CODEX_HOME: path.join(home, '.codex'), TSX_DISABLE_CACHE: '1', OLUME_STORAGE_PROBE: '1',
-      OLUME_TEST_SCOPE: scope,
+      OLUME_TEST_SCOPE: scope, OLUME_RESIDENT: resident ? '1' : undefined,
     },
   });
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
@@ -59,21 +60,23 @@ export function createLifecycleSandbox() {
   const profile = lifecycleProfile(home);
   try {
     fs.mkdirSync(profile, { mode: 0o700 });
-    const files = lifecycleFiles(profile);
+    const files = [...lifecycleFiles(profile), observerPath(profile)];
     for (const file of files) fs.closeSync(fs.openSync(file, 'wx', 0o600));
     const scope = lifecycleScope(home);
     const children = new Map<ChildProcess, Promise<unknown>>();
     let disposed = false;
+    function start(resident: boolean) {
+      if (disposed || lifecycleScope(home) !== scope) throw new Error('隔离目录已关闭或更换');
+      const { child, exited } = launch(home, scope, resident);
+      children.set(child, exited);
+      const remove = () => children.delete(child);
+      exited.then(remove, remove);
+      return { child, exited };
+    }
     return {
       profile,
-      start() {
-        if (disposed || lifecycleScope(home) !== scope) throw new Error('隔离目录已关闭或更换');
-        const { child, exited } = launch(home, scope);
-        children.set(child, exited);
-        const remove = () => children.delete(child);
-        exited.then(remove, remove);
-        return { child, exited };
-      },
+      start: () => start(false),
+      ensureResident: createBackgroundLauncher(() => start(true)),
       async dispose() {
         if (disposed) return;
         disposed = true;

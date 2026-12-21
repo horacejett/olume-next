@@ -224,10 +224,11 @@ test('存在无关资料时拒绝初始化，保留原文件和两份空库', { 
   const box = sandbox(t);
   const unrelated = path.join(box.profile, 'settings.json');
   fs.writeFileSync(unrelated, '{}');
+  const initial = fs.readdirSync(box.profile).sort();
   const host = box.start();
   assert.deepEqual(await host.ready, { type: 'blocked', code: 'HANDOVER_UNVERIFIED' });
   assert.equal((await host.exited).code, 1);
-  assert.deepEqual(fs.readdirSync(box.profile).sort(), [...box.files, unrelated].map(file => path.basename(file)).sort());
+  assert.deepEqual(fs.readdirSync(box.profile).sort(), initial);
   assert.ok(box.files.every(file => fs.statSync(file).size === 0));
   assert.equal(fs.readFileSync(unrelated, 'utf8'), '{}');
 });

@@ -47,6 +47,8 @@ export interface ProfileOccupancy {
 }
 
 export interface HandoverGate {
+  // 隔离驻留模式使用更高的协议下限，旧 Host 不能忽略尚未处理的任务。
+  writerVersion?: 1 | 2;
   assertWritable?(): void;
   verifyRetirement(profile: string): Promise<void>;
   fenceDatabases(profile: string): Promise<void>;
@@ -254,6 +256,7 @@ function readLedger(
   db: DatabaseSync,
   profile: string,
   preloaded?: Array<Record<string, unknown>>,
+  writerVersion = 1,
 ): 'pending' | 'host' {
   const objects = preloaded ?? db.prepare("SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all();
   if (objects.length !== 1 || objects[0].type !== 'table' || objects[0].name !== 'handover') {
@@ -267,7 +270,7 @@ function readLedger(
       (state !== 'pending' && state !== 'host')) {
     throw new AdmissionError('HANDOVER_UNVERIFIED');
   }
-  if (minimum > 1) throw new AdmissionError('WRITER_UPGRADE_REQUIRED');
+  if (minimum > writerVersion) throw new AdmissionError('WRITER_UPGRADE_REQUIRED');
   return state;
 }
 
@@ -275,6 +278,7 @@ function readLockedLedger(
   db: DatabaseSync,
   root: string,
   checkIdentity: () => BigIntStats,
+  writerVersion = 1,
 ): 'pending' | 'host' | null {
   checkIdentity();
   const objects = db.prepare("SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all();
@@ -285,7 +289,7 @@ function readLockedLedger(
   }
   const mode = db.prepare('PRAGMA journal_mode').get()?.journal_mode;
   if (mode !== 'delete') throw new AdmissionError('HANDOVER_UNVERIFIED');
-  return readLedger(db, root, objects);
+  return readLedger(db, root, objects, writerVersion);
 }
 
 function assertUnfencedProfile(root: string, code: 'HOST_PROFILE_ADOPTED' | 'HANDOVER_UNVERIFIED'): void {
@@ -407,7 +411,8 @@ export async function acquireHostAdmission(profile: string, gate: HandoverGate, 
       upgradeToExclusive();
     }
     db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL; BEGIN EXCLUSIVE');
-    const state = readLockedLedger(db, root, checkIdentity);
+    const version = gate.writerVersion ?? 1;
+    const state = readLockedLedger(db, root, checkIdentity, version);
     if (!firstHandover && state !== 'host') throw new AdmissionError('HANDOVER_UNVERIFIED');
     const marker = readAdoptionMarker(root);
     if (!state) {
@@ -418,7 +423,9 @@ export async function acquireHostAdmission(profile: string, gate: HandoverGate, 
     checkIdentity();
     if (!state) {
       db.exec('CREATE TABLE handover(minimum INTEGER NOT NULL, state TEXT NOT NULL, profile TEXT NOT NULL)');
-      db.prepare("INSERT INTO handover VALUES(1, 'pending', ?)").run(root);
+      db.prepare("INSERT INTO handover VALUES(?, 'pending', ?)").run(version, root);
+    } else if (version === 2) {
+      db.prepare('UPDATE handover SET minimum = 2 WHERE minimum = 1 AND profile = ?').run(root);
     }
     db.exec('COMMIT');
     updateSize(checkIdentity().size);

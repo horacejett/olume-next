@@ -2,7 +2,9 @@
 
 2026-12-21 在 macOS arm64 验收。**隔离专项通过，正式 Host 仍部分完成。** 同一临时资料的两个 Host 同时启动，只有一个可以写入。切换身份前先停旧写者，重启按已经落盘的身份恢复。48 轮同目录双启动均有一个就绪，另一个报告占用。两个合成身份各保留 24 条写入。默认预览入口仍只读。
 
-## 基线与范围
+第二批增加[隔离驻留与子进程交接](#第二批隔离驻留与子进程交接)。当前 Host 共 83 项测试通过。下文先保留第一批证据。
+
+## 第一批基线与范围
 
 - 从桌面分支 `codex/olume-foundation` 的 `4c171a00e970b6adc51286504fde51dc20837bb4` 单独切出 `codex/v192-host-lifecycle-next`。沿用[上批存储层](../v192-host-storage-2026-12-20.md)。变更仅在 `apps/host` 和本报告，未调整版本、根脚本、锁文件、Electron 或统一交接文档。
 - 核对 GitHub 正式发布、远端标签及本地 `olume-audit/v0.1.192`。[makecindy/cindy v0.1.192](https://github.com/makecindy/cindy/releases/tag/v0.1.192) 仍是本次核验时的最新正式版，锁定 [1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036](https://github.com/makecindy/cindy/tree/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036)。核对上游 Host 树 1,753 项及相关共享包和桌面文件。Apache-2.0，Copyright 2026 XD Inc.。仓内 [LICENSE](../../../LICENSE) 和 [NOTICE](../../../NOTICE) 与上游逐字节相同。改动的移植文件注明来源，跨 ESM/CJS 的锁与错误 Symbol 保留原值。
@@ -60,3 +62,52 @@ GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene
 ## 剩余差距与回退
 
 未实测 Windows、Linux、断电、整机重启、父子进程一起被强杀后的目录回收、完整 CI 和安装版。未运行原生客户端、真实账号、IM、付费服务、部署或签名。单独的 Host 锁和 v1 清单不足以阻止未参与协议的桌面写者，不能把本入口用于用户资料。后续需统一共享交接模块、桌面退场与旧版本保护、迁移清单和 Windows 目录句柄，再按平台复验。当前可继续使用默认只读 probe。整体回退只需撤销本专项提交，无产品数据迁移或服务注册需要反向处理。
+
+## 第二批隔离驻留与子进程交接
+
+2026-12-21，macOS arm64。基线为 [549cc6f3ac](https://github.com/horacejett/olume-next/commit/549cc6f3acc459ebbcee11408c838a68da1e9366)。复核远端正式标签 [makecindy/cindy v0.1.192](https://github.com/makecindy/cindy/tree/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036)，仍为 `1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036`。按提交树的 blob 校验桌面调度、会话、启动恢复和依赖清单，复核 Apache-2.0 及 XD Inc. 版权，根 LICENSE、NOTICE 与该提交一致。本批不改根依赖、安装包或共享文档。
+
+**父进程存活期间可以重复连接一个独立 Host，重启后能接续同一合成身份的未完成任务。** 入口只在本次新建的临时目录运行。沿用第一批两份合成库及迁移清单，额外独占创建观察锁文件。固定任务在独立只读子进程观察合成库，执行七天归档预览，领取时复读。它不接受任意命令、SQL、目录、用户身份或消息内容。未接管产品资料，未注册系统服务。
+
+### 复用与分歧
+
+上游路径以 `apps/host` 为起点，标注桌面的路径以 `apps/desktop/src/main` 为起点。OLUME 路径以 `apps/host` 为起点。
+
+| 行为 | 上游代码及用例 | OLUME 接入及验收 | 状态 |
+| --- | --- | --- | --- |
+| 复用已有 Host | [src/background.mjs](https://github.com/makecindy/cindy/blob/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036/apps/host/src/background.mjs) 的 existingHost、ensureBackgroundHost，src/api-token.test.mjs 第 31–70 行，scripts/lifecycle.e2e.mjs 第 284–300 行 | [test-support/background.ts](../../../apps/host/src/test-support/background.ts)、launch.ts、main.ts、lifecycle.ts。并发启动共享同一启动结果，复用前验证健康状态、PID、实例和 clientProtocol 1。父子 IPC 取代端口与地址，退出后清除记录。resident.test.ts 验证误认、并发和重启 | adapted-port |
+| 中断候选及分批恢复 | 桌面 maker-ipc/startupAutoContinuePending.ts、startupInterruptedAutoResume.ts 及同名原测 | [startupAutoContinuePending.ts](../../../apps/host/src/agent/startupAutoContinuePending.ts)、[startupInterruptedAutoResume.ts](../../../apps/host/src/agent/startupInterruptedAutoResume.ts) 逐字节相同。原测 15 + 10 项通过 | direct-port |
+| 恢复批次与取消 | [src/main.ts](https://github.com/makecindy/cindy/blob/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036/apps/host/src/main.ts#L3209) 第 3209、3241、3253、4902、6469 行，agent/startupResumeCore.ts、startupResumeDispatcher.ts 与原测，桌面 localDb/sessionActiveTurn.ts、interruptedResumeCandidates.ts | [startupResumeCore.ts](../../../apps/host/src/agent/startupResumeCore.ts) 保留批次状态机。网络恢复模块只取原错峰常量。lifecycle.ts 在身份恢复与准入完成后启动，切换和退出先取消。startupResumeCore.test.ts 移植 7 项，涵盖暂停、回执未知、同身份换库、排队、超时和派发放弃 | adapted-port |
+| 观察、领取和单项停止 | ipc-bindings 的 maker-background-task-control、maker-session-background-tasks，桌面 maker-ipc/sessionBackgroundTasksSnapshot.ts、stopAgentTaskHandler.ts，Host agent/wave4/databaseScanCore.ts | [resident-tasks.ts](../../../apps/host/src/agent/resident-tasks.ts) 调用仓内桌面 registerStopAgentTaskHandler 和移植的会话快照，按 UUID v4 定位。复用扫描程序、只读 SQL 和退出等待，允许同时观察不同任务。resident.test.ts 验证只停止指定任务及结果重试 | adapted-port |
+| 排他交接与重启证据 | agent/production-cutover.ts 第 391 行、retirement-coordinator.ts、reboot-witness.ts、handover-admission.ts、runtime-lock.ts 及 retirement-coordinator.test.ts | [resident-retirement.ts](../../../apps/host/src/agent/resident-retirement.ts) 接入同目录核验，持有服务与观察锁，逐库加锁前后复核并消费证据。retirement-coordinator.test.ts 移植 4 项，使用合成机器、启动标识和传输状态 | adapted-port |
+| 旧写者保护 | maker-core/handover-gate、Host handover-admission 及桌面交接恢复 | [handover-gate.ts](../../../apps/host/src/handover-gate.ts) 在驻留模式将隔离账本 minimum 从 1 提至 2，旧入口继续只认 1，更高版本先拒绝再退出。此处的 2 仅标记本试验的写者版本。数据库迁移清单仍为 v1，未接入产品 v2 清单 | intentional-divergence |
+| 任务执行与持久化 | agent/scheduler.ts、startupResumeDispatcher.ts，桌面 scheduler-host/index.ts、storage.ts、localDb/sessionInterruptionBoot.ts | 实际调度器牵涉 Electron、Drizzle、模型和 IM，只给本地只读预览接入端口。沿用 sessions 的开始、结束、清除和隐藏字段，仅认专用前缀、标题与有效编号。完成和取消都结束轮次，结果只在当前实例保存，进程中止后重算未结束项。无对外副作用的任务才可采用这条恢复路径 | intentional-divergence |
+| 父端退出后的独立后台服务、账户和 IM | background.mjs、service.mjs、平台服务配置、production-cutover.ts | 保持父进程所有权，断连时清理，不创建监听端口或脱离父进程。未接入桌面注册、真实进程清点、机器标识、IM、模型、离线排队、定时触发或历史资料迁入 | not-started |
+| Windows 目录与平台接管 | 桌面 utils/windowsMaintenanceDirectory.ts、上游 apps/desktop/package.json 第 59 行，Linux 的 linux-profile-import.ts | Windows 需核对上游固定的 koffi 3.5.0 和目标架构载荷，当前根依赖没有该模块，写入口继续拒绝。Linux 实机与平台资料导入未验 | blocked |
+
+### 实际入口与异常复现
+
+- 首次移植前，在独立副本运行 `node --test background.test.mjs`，抽取 api-token.test.mjs 的两段原测试体并保留所需导入，2/2。原 startupInterruptedAutoResume.test.ts 在只提取上游错峰常量的副本中 10/10。移植后按上游目录结构复跑两份未改动的 Vitest 原测，使用原 sessionInterruptionBoot、sessionSource、sessionActivity、cindyMakeFeature 及两个模块别名，25/25。前述 10 项包含在 25 项内。未启动完整上游应用。
+- [isolated-resident.mts](../../../apps/host/scripts/isolated-resident.mts) 依次启动、复用、列出任务、停止、启动新实例、核对原编号、领取、确认清空并退出。只向父进程返回汇总，实测复用成功、恢复和完成各 1 个，消息 2 条、估算 24 字节。原有默认只读入口仍返回 schema 133 和相同预览。
+- [resident.test.ts](../../../apps/host/src/resident.test.ts) 的 9 项覆盖旧请求排队时切换身份、两项任务仅取消一项、轮次去重、异常退出、观察锁未释放、升级与降级、协议不符、领取受阻、父端断连、锁文件替换及非空初始库。先以 SIGSTOP 暂停子进程再强杀 Host，新实例报告 `WRITER_STILL_RUNNING`。初次实现曾短暂缓存被拒实例，恢复子进程后立即重试仍拿到旧错误。改为等待拒绝进程退出并清除记录后再返回，复测恢复成功。另以 BEGIN IMMEDIATE 阻止写入结束标记，释放后同一任务再次领取成功。
+- 分别从上一批提交提取实际 Host，按当时的范围格式启动。旧版首次可写，新版接续后旧版因未知重启证据返回 `HANDOVER_UNVERIFIED`。仅在合成目录去掉这份证据再试，旧版仍返回 `WRITER_UPGRADE_REQUIRED`，前后账本字节相同，随后新版恢复原任务。单测另将下限改为 3，当前入口拒绝且没有新建重启证据。
+- 独立压力复验 6 轮。每轮启动 3 项，旧写者并发尝试均被拒绝，取消其中一项后交替用 SIGTERM 和 SIGKILL 结束 Host，重启累计恢复并领取 12 项，6 项取消记录均未重跑。第一批双启动另复跑 8 轮，均仅一个写者就绪，两个身份各新增 4 条记录。
+- 按 code-simplifier 复核。单项查询与列表、结束操作共用待处理条件，单项查询按主键读取。父端固定文件实体和调用时的身份，子进程先加观察锁并等待原 Host 再次授权，随后打开只读库，关闭库后释放观察锁。拒绝启动、任务结束、切换和关闭均检查资源回收。
+
+### 复跑与未验范围
+
+沿用第一批 Node 和 pnpm 环境，在临时 HOME、TMPDIR、CODEX_HOME 运行。
+
+```sh
+pnpm --filter @olume/host-storage-probe typecheck
+pnpm --filter @olume/host-storage-probe test
+pnpm --filter @olume/host-storage-probe probe
+(cd apps/host && node --import tsx scripts/isolated-resident.mts)
+node scripts/test-workspaces.mjs --tier db --workspace apps/host
+GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene
+git diff --cached --check
+```
+
+- 类型检查通过，Host 83/83，零跳过，包含第一批 63 项和本批 20 项。db 工作区通过，卫生门禁通过，基线 362 个文件。Node 仍提示 node:sqlite 实验性警告。失败记录、回退复现与脚本保留在本地 `.codex-audit/host-resident/`，未提交副本、临时库或日志。
+- esbuild 遍历 main.ts 和两份验证脚本的 55 个输入，无 Electron、TapDB、分析模块或直接网络模块。桌面、移动端禁用统计用例 3/3，平台参数及 CI 合同 12/12，procUtilRetry 8/8。3 份 Linux 脚本语法通过，复核 ICO、PNG 及 Windows x64 和 Linux x64/arm64 的 sqlite-vec 文件格式。无 Shell 拼接，无新增产品品牌入口、签名、部署或打包变更。
+- 观察锁仅覆盖这个父进程创建且遵守协议的进程。未实测 Windows、Linux、整机重启、整机掉电、父子进程同时强杀后的目录回收、系统级网络监测、安装版和完整 CI。未改变真实资料接管条件。回退时关闭并清理该临时目录，撤销第二批提交即可恢复第一批入口。不得降低旧账本门槛或复用这份目录作为用户资料。
