@@ -170,6 +170,8 @@ const child = spawn(
   exePath,
   [
     '--smoke-test',
+    // 仅隔离验收进程使用临时钥匙串，避免访问真实用户凭据或等待系统交互。
+    ...(platform === 'darwin' ? ['--use-mock-keychain'] : []),
     `--smoke-user=${SMOKE_USER}`,
     ...(pluginStorage ? ['--smoke-plugin-storage'] : []),
     `--user-data-dir=${tmpUserData}`,
