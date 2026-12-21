@@ -43,6 +43,8 @@ import {
 } from './botGroupPresentation';
 import { botGroupApi, refreshBotGroups, useBotGroupList } from './botGroupStore';
 import { useBotProfiles } from './botStore';
+import { useCompanionCloud } from './companionCloudStore';
+import { isKeptLocal } from './companionCloudPresentation';
 
 /** Route-owned drawer; returns null outside `/bots/groups/:groupId`. */
 export function BotGroupSettingsDrawer() {
@@ -110,6 +112,7 @@ function BotGroupSettingsBody({ group }: { group: BotGroupSummary }) {
   const navigate = useNavigate();
   const { confirm } = useConfirmDialog();
   const bots = useBotProfiles();
+  const cloud = useCompanionCloud();
   const [name, setName] = useState(group.name);
   const [nameError, setNameError] = useState<string | null>(null);
   const [membersError, setMembersError] = useState<string | null>(null);
@@ -135,7 +138,8 @@ function BotGroupSettingsBody({ group }: { group: BotGroupSummary }) {
       (bot) =>
         (bot.status ?? 'active') === 'active' &&
         bot.enabled !== false &&
-        !memberIds.includes(bot.id),
+        !memberIds.includes(bot.id) &&
+        !isKeptLocal(cloud, bot.id),
     )
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const canRemove = group.members.length > BOT_GROUP_MIN_MEMBERS;

@@ -8,6 +8,8 @@ import type { BotGroupSummary } from '../../../../shared/botGroupChat';
 import { BotGroupSettingsDrawer } from '../BotGroupSettingsDrawer';
 
 const mocks = vi.hoisted(() => ({
+  localOnly: [] as Array<{ botId: string }>,
+  profiles: [] as unknown[],
   groups: [] as BotGroupSummary[],
   updateBotGroup: vi.fn(),
   setBotGroupMembers: vi.fn(),
@@ -29,7 +31,8 @@ vi.mock('@/contexts/dataOwnerGeneration', () => ({
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: vi.fn(async () => false) }),
 }));
-vi.mock('../botStore', () => ({ useBotProfiles: () => [] }));
+vi.mock('../companionCloudStore', () => ({ useCompanionCloud: () => ({ localOnly: mocks.localOnly }) }));
+vi.mock('../botStore', () => ({ useBotProfiles: () => mocks.profiles }));
 vi.mock('../botGroupStore', () => ({
   useBotGroupList: () => ({ groups: mocks.groups, loaded: true }),
   botGroupApi: () => ({
@@ -80,6 +83,8 @@ function memberRow(name: string): HTMLElement {
 }
 
 beforeEach(() => {
+  mocks.localOnly = [];
+  mocks.profiles = [];
   mocks.groups = [group()];
   mocks.updateBotGroup.mockReset().mockResolvedValue({ ok: true });
   mocks.setBotGroupMembers.mockReset().mockResolvedValue({ ok: true });
@@ -94,6 +99,17 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
+
+it('只从可邀请列表移除本机 BOT，保留已有群成员', () => {
+  mocks.profiles = [{ id: 'private', name: '仅本机' }, { id: 'shared', name: '可邀请' }];
+  mocks.localOnly = [{ botId: 'private' }, { botId: 'mimi' }];
+  renderDrawer();
+  fireEvent.click(screen.getByText('bots.add'));
+  expect(screen.queryByText('仅本机')).toBeNull();
+  expect(screen.getByText('可邀请')).toBeTruthy();
+  expect(memberRow('咪咪')).toBeTruthy();
+  expect(mocks.setBotGroupMembers).not.toHaveBeenCalled();
+});
 
 it('keeps the drawer out of the window drag region so its close button stays clickable', () => {
   renderDrawer();

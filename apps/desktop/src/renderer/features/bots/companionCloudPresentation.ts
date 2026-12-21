@@ -1,6 +1,10 @@
 import type { CompanionCloudActor, CompanionCloudSnapshot } from '../../../shared/companionCloud';
 import type { RemoteBot } from './remoteBotRoster';
 
+export function isKeptLocal(cloud: CompanionCloudSnapshot, botId: string): boolean {
+  return !!cloud.localOnly?.some((entry) => entry.botId === botId);
+}
+
 /**
  * Local copies whose home moved to another computer stay out of the roster and entry choice:
  * the companion is listed once, where it runs. The shadow list is persisted in main, so it

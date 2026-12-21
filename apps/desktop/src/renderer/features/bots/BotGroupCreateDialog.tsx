@@ -20,6 +20,8 @@ import { BotAvatar } from './BotAvatar';
 import { botGroupApi, refreshBotGroups } from './botGroupStore';
 import { BOT_GROUP_MAX_MEMBERS, BOT_GROUP_MIN_MEMBERS, botGroupErrorKey } from './botGroupPresentation';
 import { useBotProfiles, type BotProfile } from './botStore';
+import { useCompanionCloud } from './companionCloudStore';
+import { isKeptLocal } from './companionCloudPresentation';
 
 /** Local Bots that may appear in the picker; archived and deleting ones never do. */
 function pickableBots(bots: readonly BotProfile[]): BotProfile[] {
@@ -45,7 +47,8 @@ export function BotGroupCreateDialog({
 }) {
   const { t } = useTranslation();
   const bots = useBotProfiles();
-  const candidates = useMemo(() => pickableBots(bots), [bots]);
+  const cloud = useCompanionCloud();
+  const candidates = useMemo(() => pickableBots(bots).filter(bot => !isKeptLocal(cloud, bot.id)), [bots, cloud]);
   const selectableCount = candidates.filter(isSelectable).length;
   const [serverBacked, setServerBacked] = useState(false);
   useEffect(() => {
@@ -74,8 +77,8 @@ export function BotGroupCreateDialog({
     setSubmitError(null);
     setSelectedIds((current) => {
       if (current.includes(botId)) return current.filter((id) => id !== botId);
-      if (current.length >= BOT_GROUP_MAX_MEMBERS) return current;
-      return [...current, botId];
+      if (atLimit) return current;
+      return [...orderedSelection, botId];
     });
     setMembersError(false);
   };
