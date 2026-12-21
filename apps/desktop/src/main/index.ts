@@ -82,6 +82,7 @@ ensureSystemBinPathForMachineId();
 //
 // 这里同步 import 不走动态 import,确保 strip 在任何 module top-level 代码读
 // process.env 之前执行。
+import { stripInheritedCliProxyBridgeEnv } from '@cindy/anthropic-compat-proxy';
 import { stripSensitiveAnthropicEnv } from '@cindy/maker-core';
 
 // device-link 远程控制:必须在任何 ipcMain.handle 调用之前 monkey-patch,
@@ -93,6 +94,11 @@ import { installInvokeCapture } from './device-link/invoke-registry.js';
 const stripped = stripSensitiveAnthropicEnv();
 if (stripped.length > 0) {
   stderr.write(`[${BRAND_NAME}] stripped user-level Anthropic env: ${stripped.join(', ')}\n`);
+}
+
+const strippedProxyBridge = stripInheritedCliProxyBridgeEnv();
+if (strippedProxyBridge.length > 0) {
+  stderr.write(`[${BRAND_NAME}] stripped inherited cli-proxy-bridge env: ${strippedProxyBridge.join(', ')}\n`);
 }
 
 installInvokeCapture();
