@@ -226,3 +226,23 @@ describe('模型组手动恢复', () => {
     document.documentElement.classList.remove('dark');
   });
 });
+
+describe('Gemini 按分钟输入限额', () => {
+  const error = JSON.stringify({ error: {
+    code: 429,
+    status: 'RESOURCE_EXHAUSTED',
+    message: 'Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_paid_tier_input_token_count. Generate content input tokens per minute limit exceeded. Please retry in 56.6s.',
+  } });
+
+  it('等待期间显示秒数，重试用尽后移除倒计时并可手动重试', () => {
+    const props = { error, retryText: 'retry-token', onRetry: vi.fn() };
+    const view = render(createElement(ErrorBanner, { ...props, usageLimitWait: { resumeAt: Date.now() + 57_000 } }));
+    expect(screen.getByText('chat.geminiRateLimit.title')).toBeTruthy();
+    expect(screen.getByText('chat.geminiRateLimit.retryIn')).toBeTruthy();
+    view.rerender(createElement(ErrorBanner, { ...props, errorReason: 'gemini-input-retry-exhausted' }));
+    expect(screen.queryByText('chat.geminiRateLimit.retryIn')).toBeNull();
+    expect(screen.getByText('chat.geminiRateLimit.exhausted')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('chat.errorBanner.retryTitle'));
+    expect(props.onRetry).toHaveBeenCalledTimes(1);
+  });
+});

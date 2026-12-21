@@ -1,3 +1,6 @@
+export { parseGeminiInputRateLimit } from './geminiInputRateLimit.js';
+export const ACP_ACTION_REQUIRED_REASON = 'acp-action-required';
+
 /**
  * Remove credentials and credential-like values from user-visible or persisted
  * error text while keeping the surrounding diagnostic context.

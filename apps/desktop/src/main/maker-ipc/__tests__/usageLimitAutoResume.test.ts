@@ -7,6 +7,7 @@ import {
   isAccountUsageLimitError,
   type UsageLimitAutoResumeDeps,
 } from '../usageLimitAutoResume';
+import { readTurnUsageResetAt } from '../../goal-host/usageLimit';
 import { USAGE_LIMIT_RESET_AUTO_RESUME_REASON } from '../../../shared/agentInputQueue';
 
 const NOW = 1_000_000;
@@ -73,6 +74,33 @@ describe('isAccountUsageLimitError', () => {
 });
 
 describe('UsageLimitAutoResume', () => {
+  it('schedules and continues a text-only five-hour limit at the stated reset time', async () => {
+    const now = Date.parse('2026-11-11T10:00:00Z');
+    const resumeAt = Date.parse('2026-11-11T13:30:00Z') + USAGE_LIMIT_RESUME_BUFFER_MS;
+    const h = harness({ now: () => now, resolveResetAt: async (_id, signals) => readTurnUsageResetAt(signals, now) });
+    expect(await h.guard.onTurnError('five-hour', {
+      message: "You've hit your 5-hour limit · resets 2:30am (Pacific/Auckland)",
+    })).toBe(true);
+    expect(h.deps.arm).toHaveBeenCalledWith('five-hour', 1, resumeAt);
+    expect(h.timers.at(-1)?.delayMs).toBe(resumeAt - now);
+    expect(h.deps.continueSession).not.toHaveBeenCalled();
+    await h.fireLast();
+    expect(h.deps.continueSession).toHaveBeenCalledOnce();
+  });
+
+  it('waits for the structured Fable deadline and continues once when its timer fires', async () => {
+    const h = harness({ resolveResetAt: async (_id, signals) => readTurnUsageResetAt(signals, NOW) });
+    await h.guard.onTurnError('fable', {
+      sdkError: 'rate_limit', usageResetAt: RESET_AT,
+      message: "You've reached your Fable limit. Switch to another model to continue.",
+    });
+    expect(h.deps.arm).toHaveBeenCalledWith('fable', 1, RESET_AT + USAGE_LIMIT_RESUME_BUFFER_MS);
+    expect(h.deps.continueSession).not.toHaveBeenCalled();
+    expect(h.timers.at(-1)?.delayMs).toBe(RESET_AT - NOW + USAGE_LIMIT_RESUME_BUFFER_MS);
+    await h.fireLast();
+    expect(h.deps.continueSession).toHaveBeenCalledOnce();
+  });
+
   it('restores the saved deadline and attempt budget; overdue startup waits buffer once', async () => {
     const h = harness();
     expect(h.guard.restore('restarted', 42, RESET_AT, 2)).toBe(true);
@@ -292,5 +320,75 @@ describe('UsageLimitAutoResume', () => {
       await h.flush();
       expect(h.deps.arm).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('Gemini paid input tokens per minute (#11719)', () => {
+  const metric = 'generativelanguage.googleapis.com/generate_content_paid_tier_input_token_count';
+  const error = { code: 429, status: 'RESOURCE_EXHAUSTED',
+    message: `Quota exceeded for metric: ${metric}, limit: 2000000. Generate content input tokens per minute limit exceeded on Tier 1. Please retry in 56.598211013s.`,
+    details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '56s' }] };
+  const message = JSON.stringify({ error: { message: JSON.stringify({ error }) } });
+
+  it('staggers minute-limit waits and preserves future deadlines across restart', async () => {
+    const random = vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(0.5).mockReturnValue(0.25);
+    const h = harness({ random });
+    await Promise.all(['first', 'second'].map(id => h.guard.onTurnError(id, { message })));
+    expect(h.timers.map(timer => timer.delayMs)).toEqual([56_599, 71_599]);
+    expect(h.deps.arm).toHaveBeenCalledWith('second', 2, NOW + 71_599);
+    h.guard.suspend();
+    expect(h.guard.restore('second', 3, NOW + 71_599, 0, false, true)).toBe(true);
+    expect(h.guard.restore('first', 4, NOW - 1, 0, false, true)).toBe(true);
+    expect(h.timers.slice(-2).map(timer => timer.delayMs)).toEqual([71_599, 7_500]);
+  });
+
+  it('uses the later Google hint, bypasses subscription checks and retries once', async () => {
+    const h = harness();
+    expect(await h.guard.onTurnError('api', { message })).toBe(true);
+    expect(h.deps.resolveResetAt).not.toHaveBeenCalled();
+    expect(h.timers[0]?.delayMs).toBe(56_599);
+    await h.fireLast();
+    expect(h.deps.continueSession).toHaveBeenCalledWith('api', 1, expect.objectContaining({ attempt: 1, maxAttempts: 1 }));
+    expect(await h.guard.onTurnError('api', { message })).toBe(false);
+    expect(h.timers).toHaveLength(1);
+  });
+
+  it('invalidates a due callback when the user takes over', async () => {
+    const h = harness();
+    await h.guard.onTurnError('api', { message });
+    h.guard.noteUserAction('api');
+    h.timers[0]!.fn();
+    await h.flush();
+    expect(h.deps.continueSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('Minute limit discrimination', () => {
+  const message = 'Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_paid_tier_input_token_count. Generate content input tokens per minute limit exceeded.';
+  const error = { code: 429, status: 'RESOURCE_EXHAUSTED', message };
+
+  it('does not substitute a subscription reset when the minute limit has no valid retry hint', async () => {
+    const h = harness();
+    expect(await h.guard.onTurnError('api', { message: JSON.stringify({ error }) })).toBe(false);
+    expect(h.deps.resolveResetAt).not.toHaveBeenCalled();
+    expect(h.timers).toHaveLength(0);
+  });
+
+  it.each(['acp-action-required', 'provider-safety-refusal'])('skips %s even with status 429', async reason => {
+    const h = harness();
+    expect(await h.guard.onTurnError('api', { errorStatus: 429, reason, message })).toBe(false);
+    expect(h.timers).toHaveLength(0);
+  });
+
+  it('leaves a generic 429 to the account resolver and ignores unrelated usage changes during a minute wait', async () => {
+    const h = harness({ resolveResetAt: vi.fn(async () => null) });
+    expect(await h.guard.onTurnError('api', { errorStatus: 429, message: 'Please retry in 56s.' })).toBe(false);
+    expect(h.deps.resolveResetAt).toHaveBeenCalledTimes(1);
+    expect(await h.guard.onTurnError('api', {
+      message: JSON.stringify({ error: { ...error, message: message + ' Please retry in 8s.' } }),
+    })).toBe(true);
+    expect(h.timers[0]?.delayMs).toBe(8_000);
+    await h.guard.resumeRestored(async () => true);
+    expect(h.deps.continueSession).not.toHaveBeenCalled();
   });
 });

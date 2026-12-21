@@ -12074,6 +12074,12 @@
     "verificationFailed": "ChatGPT 로그인이 복구되었는지 확인할 수 없습니다. 다시 확인해 주세요."
   },
   "chat": {
+    "geminiRateLimit": {
+      "retried": "Gemini의 권장 대기 시간 후 자동으로 재시도했습니다",
+      "title": "Gemini의 분당 입력 한도에 도달했습니다.",
+      "exhausted": "한 번 자동으로 재시도했지만 여전히 제한됩니다. 잠시 후 직접 재시도할 수 있습니다.",
+      "retryIn": "{{seconds}}초 후 자동 재시도"
+    },
     "imageDelivery": {
       "stored": "이미지 전달 완료",
       "failed": "이미지 전달에 실패했습니다. 기존 이미지 전송을 다시 시도할 수 있습니다.",

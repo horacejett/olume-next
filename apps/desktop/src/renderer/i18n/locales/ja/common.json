@@ -12073,6 +12073,12 @@
     "verificationFailed": "ChatGPT ログインが復旧したか確認できませんでした。再確認してください。"
   },
   "chat": {
+    "geminiRateLimit": {
+      "retried": "Gemini の指定時間後に自動で再試行しました",
+      "title": "Gemini の 1 分あたりの入力上限に達しました。",
+      "exhausted": "自動で一度再試行しましたが、Gemini の制限が続いています。後で手動で再試行できます。",
+      "retryIn": "{{seconds}} 秒後に自動で再試行"
+    },
     "imageDelivery": {
       "stored": "画像を受け取りました",
       "failed": "画像の転送に失敗しました。既存の画像の転送を再試行できます。",
