@@ -158,6 +158,15 @@ function prepareSecretPath(name: string): string | null {
   return scoped;
 }
 
+// 与上游旧格式凭据的授权代次一致，只核对当前账户的文件标识，不读取凭据。
+export function ownerScopedImSecretRevision(name: string): string {
+  const target = scopedSecretPath(name);
+  if (!target) throw new Error('IM_ACCOUNT_SCOPE_UNAVAILABLE');
+  const stat = fs.statSync(target, { bigint: true, throwIfNoEntry: false });
+  if (!stat) return 'missing';
+  return `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
 /** Read a secret without collapsing a missing file and an I/O/decryption failure. */
 function readSecretResult(name: string): IMSecretReadResult {
   try {

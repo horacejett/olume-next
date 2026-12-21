@@ -3,12 +3,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { decodeFeishuLaneUserId, decodeTelegramLaneUserId, encodeFeishuLaneUserId, encodeTelegramLaneUserId } from '@cindy/im';
+import { decodeDiscordLaneUserId, decodeFeishuLaneUserId, decodeTelegramLaneUserId, encodeFeishuLaneUserId, encodeTelegramLaneUserId } from '@cindy/im';
 import { feishuBotGroups } from '../im/feishu/groupList.js';
 import { listTelegramKnownGroups, readTelegramLocalMessages } from '../im/telegram/groupWindow.js';
 import { decodeDingTalkLaneUserId, decodeWecomLane, encodeDingTalkLaneUserId, encodeWecomGroupLane } from '@cindy/im';
 import { and, eq, like, sql } from 'drizzle-orm';
-import { dingtalkIm, wecomIm, feishuIm, telegramIm, wechatIm } from '../im/host.js';
+import { discordIm, dingtalkIm, wecomIm, feishuIm, telegramIm, wechatIm } from '../im/host.js';
 import { DINGTALK_PERSONAL_GROUP_WINDOW, WECOM_PERSONAL_GROUP_WINDOW } from '../im/shared/channelGroupWindow.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { sessions } from '../localDb/schema.js';
@@ -112,6 +112,37 @@ function isSendPhotoMime(mimeType: string): boolean {
   return mimeType === 'image/png' || mimeType === 'image/jpeg' || mimeType === 'image/webp';
 }
 
+function chunkDiscordPlain(text: string, limit = 1900): string[] {
+  if (text.length <= limit) return [text];
+  const chunks: string[] = [];
+  let rest = text;
+  while (rest.length > 0) {
+    if (rest.length <= limit) {
+      chunks.push(rest);
+      break;
+    }
+    let cut = rest.lastIndexOf('\n', limit);
+    if (cut < Math.floor(limit / 2)) cut = limit;
+    chunks.push(rest.slice(0, cut));
+    rest = rest.slice(cut).replace(/^\n/, '');
+  }
+  return chunks;
+}
+
+function personalDiscordCapabilities(): ImOutboundTargetCapabilities {
+  return {
+    sendText: true,
+    sendFile: true,
+    editMessage: true,
+    deleteMessage: true,
+    replyMessage: true,
+    reactions: true,
+    pinMessage: true,
+    readMessages: true,
+    sendPoll: true,
+  };
+}
+
 function personalTelegramCapabilities(kind: 'dm' | 'group'): ImOutboundTargetCapabilities {
   return {
     sendText: true,
@@ -183,7 +214,7 @@ function personalDingtalkCapabilities(kind: 'dm' | 'group'): ImOutboundTargetCap
 }
 
 export function hasPersonalImOutbound(): boolean {
-  return [wecomIm, dingtalkIm, feishuIm, telegramIm, wechatIm].some(im => im.getStatus().kind === 'connected');
+  return [discordIm, wecomIm, dingtalkIm, feishuIm, telegramIm, wechatIm].some(im => im.getStatus().kind === 'connected');
 }
 
 export function createPersonalImOutbound(): PersonalImAdapter {
@@ -333,6 +364,84 @@ export function createPersonalImOutbound(): PersonalImAdapter {
       return { ok: false, errorCode: 'INVALID_ARGS', error: 'Feishu group chat_id must start with "oc_".' };
     }
     return { ok: true, lane: encodeFeishuLaneUserId(target.chatId, threadId), assertBot };
+  }
+
+  function resolvePersonalDiscordLane(
+    target: ParsedImTargetId,
+    threadId: string | null,
+  ): { ok: true; laneId: string } | { ok: false; errorCode: string; error: string } {
+    if (discordIm.getStatus().kind !== 'connected' || discordIm.botContextId !== target.scopeId) {
+      return { ok: false, errorCode: 'BOT_NOT_CONNECTED', error: 'Discord 连接已断开或绑定已变更。' };
+    }
+    const ownerId = discordIm.getOwnerUserId().trim();
+    if (target.kind === 'dm') {
+      if (!ownerId || target.chatId !== ownerId) {
+        return { ok: false, errorCode: 'PERMISSION_DENIED', error: 'Discord 仅可私信绑定的用户。' };
+      }
+      return { ok: true, laneId: ownerId };
+    }
+    if (target.kind !== 'channel') {
+      return { ok: false, errorCode: 'INVALID_TARGET_ID', error: '请选择已授权的 Discord 频道。' };
+    }
+    const laneId = threadId ? `g/${target.chatId}/${threadId}` : `g/${target.chatId}`;
+    return { ok: true, laneId };
+  }
+
+  async function listPersonalDiscord(
+    targets: ImOutboundTargetEntry[],
+    channels: ImOutboundChannelStatus[],
+    assertCurrent: () => void,
+    explicitFilter: boolean,
+  ): Promise<void> {
+    const status = discordIm.getStatus();
+    const botId = discordIm.botContextId;
+    if (status.kind !== 'connected' || !botId) {
+      if (explicitFilter || botId) {
+        channels.push({ channel: 'discord', transport: 'personal', available: false, reason: 'not_connected', formatting: IM_CHANNEL_FORMATTING.discord });
+      }
+      return;
+    }
+    const ownerId = discordIm.getOwnerUserId().trim();
+    if (ownerId) {
+      targets.push(
+        makeTargetEntry(
+          { transport: 'personal', channel: 'discord', scopeId: botId, kind: 'dm', chatId: ownerId, threadId: null },
+          { name: 'Discord 私信（本人）', scopeName: null, capabilities: personalDiscordCapabilities() },
+        ),
+      );
+    }
+    let incomplete = false;
+    try {
+      const tools = discordIm.captureTools(undefined, assertCurrent);
+      const listed = await tools.listChannels();
+      incomplete = listed.incomplete;
+      for (const lane of listed.lanes) {
+        const decoded = decodeDiscordLaneUserId(lane.laneId);
+        if (!decoded) continue;
+        targets.push(
+          makeTargetEntry(
+            {
+              transport: 'personal',
+              channel: 'discord',
+              scopeId: botId,
+              kind: 'channel',
+              chatId: `${decoded.guildId}/${decoded.channelId}`,
+              threadId: decoded.threadId ?? null,
+            },
+            { name: lane.name, scopeName: null, capabilities: personalDiscordCapabilities() },
+          ),
+        );
+      }
+    } catch {
+      incomplete = true;
+    }
+    channels.push({
+      channel: 'discord',
+      transport: 'personal',
+      available: true,
+      formatting: IM_CHANNEL_FORMATTING.discord,
+      ...(incomplete ? { incomplete: true, note: '仅显示已授权的 Discord 频道和活跃话题。' } : {}),
+    });
   }
 
   async function listPersonalTelegram(
@@ -606,10 +715,47 @@ export function createPersonalImOutbound(): PersonalImAdapter {
     });
     return idempotency.run(cacheKey, fingerprint, async (): Promise<ImOutboundSendOutcome> => {
       try {
-        if (target.kind !== 'dm' && target.kind !== 'group') {
+        if (target.kind !== 'dm' && target.kind !== (target.channel === 'discord' ? 'channel' : 'group')) {
           return { ok: false, errorCode: 'INVALID_TARGET_ID', error: '请使用已连接通道返回的收件人。' };
         }
         switch (target.channel) {
+          case 'discord': {
+            const resolved = resolvePersonalDiscordLane(target, params.threadId);
+            if (!resolved.ok) return resolved;
+            const tools = discordIm.captureTools(undefined, assertCurrent);
+            const chunks = chunkDiscordPlain(params.text);
+            const messageIds: string[] = [];
+            for (let idx = 0; idx < chunks.length; idx += 1) {
+              const chunk = chunks[idx]!;
+              try {
+                const sent = await tools.send(resolved.laneId, chunk, {
+                  ...(idx === 0 && params.replyToMessageId ? { replyTo: params.replyToMessageId } : {}),
+                  ...(params.silent !== undefined ? { silent: params.silent } : {}),
+                });
+                messageIds.push(sent.messageId);
+              } catch (error) {
+                if (messageIds.length > 0) {
+                  return {
+                    ok: false,
+                    errorCode: 'DELIVERY_UNKNOWN',
+                    error: '部分消息可能已送达，请核对 Discord 频道后再试。',
+                  };
+                }
+                throw error;
+              }
+            }
+            assertCurrent();
+            return {
+              ok: true,
+              deliveryState: 'sent',
+              messageId: messageIds[0]!,
+              ...(messageIds.length > 1 ? { messageIds } : {}),
+              target_id: targetId,
+              channel: 'discord',
+              transport: 'personal',
+              renderedMode: 'markdown',
+            };
+          }
           case 'telegram': {
             const resolved = resolvePersonalTelegramLane(target, params.threadId, assertCurrent);
             if (!resolved.ok) return resolved;
@@ -797,10 +943,30 @@ export function createPersonalImOutbound(): PersonalImAdapter {
     });
     return idempotency.run(cacheKey, fingerprint, async (): Promise<ImOutboundSendOutcome> => {
       try {
-        if (target.kind !== 'dm' && target.kind !== 'group') {
+        if (target.kind !== 'dm' && target.kind !== (target.channel === 'discord' ? 'channel' : 'group')) {
           return { ok: false, errorCode: 'INVALID_TARGET_ID', error: '请使用已连接通道返回的收件人。' };
         }
         switch (target.channel) {
+          case 'discord': {
+            const resolved = resolvePersonalDiscordLane(target, params.threadId);
+            if (!resolved.ok) return resolved;
+            const tools = discordIm.captureTools(undefined, assertCurrent);
+            const sent = await tools.sendFile(resolved.laneId, params.bytes, params.fileName, {
+              ...(params.caption ? { content: params.caption.slice(0, 1900) } : {}),
+              ...(params.replyToMessageId ? { replyTo: params.replyToMessageId } : {}),
+              ...(params.silent !== undefined ? { silent: params.silent } : {}),
+            });
+            assertCurrent();
+            return {
+              ok: true,
+              deliveryState: 'sent',
+              messageId: sent.messageId,
+              target_id: targetId,
+              channel: 'discord',
+              transport: 'personal',
+              ...(params.caption ? { captionDelivered: true } : {}),
+            };
+          }
           case 'telegram': {
             const resolved = resolvePersonalTelegramLane(target, params.threadId, assertCurrent);
             if (!resolved.ok) return resolved;
@@ -1022,6 +1188,25 @@ export function createPersonalImOutbound(): PersonalImAdapter {
     const targetId = encodeImTargetId(target);
     try {
       switch (target.channel) {
+        case 'discord': {
+          const resolved = resolvePersonalDiscordLane(target, target.threadId);
+          if (!resolved.ok) return resolved;
+          const tools = discordIm.captureTools(undefined, assertCurrent);
+          if (params.text.length > 2000) {
+            return { ok: false, errorCode: 'MESSAGE_TOO_LONG', error: '编辑后的 Discord 消息不能超过 2,000 个字符。' };
+          }
+          await tools.changeOwnMessage(resolved.laneId, params.messageId, params.text);
+          assertCurrent();
+          return {
+            ok: true,
+            edited: true,
+            messageId: params.messageId,
+            target_id: targetId,
+            channel: 'discord',
+            transport: 'personal',
+            renderedMode: 'markdown',
+          };
+        }
         case 'telegram': {
           const resolved = resolvePersonalTelegramLane(target, target.threadId, assertCurrent);
           if (!resolved.ok) return resolved;
@@ -1093,6 +1278,44 @@ export function createPersonalImOutbound(): PersonalImAdapter {
     const targetId = encodeImTargetId(target);
     try {
       switch (target.channel) {
+        case 'discord': {
+          const resolved = resolvePersonalDiscordLane(target, target.threadId);
+          if (!resolved.ok) return resolved;
+          const tools = discordIm.captureTools(undefined, assertCurrent);
+          const deletedIds: string[] = [];
+          const failed: Array<{ messageId: string; code: string; message: string }> = [];
+          for (const msgId of params.messageIds) {
+            assertCurrent();
+            try {
+              await tools.changeOwnMessage(resolved.laneId, msgId, undefined);
+              deletedIds.push(msgId);
+            } catch (err) {
+              failed.push({
+                messageId: msgId,
+                code: 'DELETE_FAILED',
+                message: safeErrorMessage(err, '未能删除 Discord 消息。'),
+              });
+            }
+          }
+          assertCurrent();
+          if (deletedIds.length === 0) {
+            const first = failed[0];
+            return {
+              ok: false,
+              errorCode: first?.code ?? 'DELETE_FAILED',
+              error: first?.message ?? '未能删除 Discord 消息。',
+            };
+          }
+          return {
+            ok: true,
+            deleted: true,
+            deletedIds,
+            ...(failed.length > 0 ? { failed } : {}),
+            target_id: targetId,
+            channel: 'discord',
+            transport: 'personal',
+          };
+        }
         case 'telegram': {
           const resolved = resolvePersonalTelegramLane(target, target.threadId, assertCurrent);
           if (!resolved.ok) return resolved;
@@ -1214,6 +1437,25 @@ export function createPersonalImOutbound(): PersonalImAdapter {
     const remove = params.remove === true;
     try {
       switch (target.channel) {
+        case 'discord': {
+          const resolved = resolvePersonalDiscordLane(target, target.threadId);
+          if (!resolved.ok) return resolved;
+          if (!params.emoji) {
+            return { ok: false, errorCode: 'INVALID_ARGS', error: '添加或移除 Discord 表态时，请指定表情。' };
+          }
+          const tools = discordIm.captureTools(undefined, assertCurrent);
+          await tools.reaction(resolved.laneId, params.messageId, params.emoji, remove);
+          assertCurrent();
+          return {
+            ok: true,
+            messageId: params.messageId,
+            emoji: params.emoji,
+            removed: remove,
+            target_id: targetId,
+            channel: 'discord',
+            transport: 'personal',
+          };
+        }
         case 'telegram': {
           const resolved = resolvePersonalTelegramLane(target, target.threadId, assertCurrent);
           if (!resolved.ok) return resolved;
@@ -1297,6 +1539,14 @@ export function createPersonalImOutbound(): PersonalImAdapter {
     const unpin = params.unpin === true;
     try {
       switch (target.channel) {
+        case 'discord': {
+          const resolved = resolvePersonalDiscordLane(target, target.threadId);
+          if (!resolved.ok) return resolved;
+          const tools = discordIm.captureTools(undefined, assertCurrent);
+          await tools.pin(resolved.laneId, params.messageId, unpin);
+          assertCurrent();
+          return { ok: true, pinned: !unpin, messageId: params.messageId, target_id: targetId, channel: 'discord', transport: 'personal' };
+        }
         case 'telegram': {
           const resolved = resolvePersonalTelegramLane(target, target.threadId, assertCurrent);
           if (!resolved.ok) return resolved;
@@ -1336,6 +1586,40 @@ export function createPersonalImOutbound(): PersonalImAdapter {
     const targetId = encodeImTargetId(target);
     try {
       switch (target.channel) {
+        case 'discord': {
+          const resolved = resolvePersonalDiscordLane(target, params.threadId);
+          if (!resolved.ok) return resolved;
+          const tools = discordIm.captureTools(undefined, assertCurrent);
+          const page = await tools.history(resolved.laneId, {
+            ...(params.cursor ? { before: params.cursor } : {}),
+            limit: params.limit,
+          });
+          assertCurrent();
+          return {
+            ok: true,
+            messages: page.messages.map((m) => ({
+              messageId: m.id,
+              senderId: m.author.id || null,
+              senderName: m.author.name || null,
+              isBot: m.author.bot,
+              text: m.text,
+              createdAt: m.timestamp || null,
+              ...(m.attachments.length > 0
+                ? {
+                    attachments: m.attachments.map((a) => ({
+                      name: a.name,
+                      ...(a.contentType ? { mimeType: a.contentType } : {}),
+                    })),
+                  }
+                : {}),
+            })),
+            source: 'live_api',
+            ...(page.incomplete && page.messages[0] ? { nextCursor: page.messages[0].id } : {}),
+            target_id: targetId,
+            channel: 'discord',
+            transport: 'personal',
+          };
+        }
         case 'telegram': {
           const resolved = resolvePersonalTelegramLane(target, params.threadId, assertCurrent);
           if (!resolved.ok) return resolved;
@@ -1494,6 +1778,28 @@ export function createPersonalImOutbound(): PersonalImAdapter {
     return idempotency.run(cacheKey, fingerprint, async (): Promise<ImOutboundPollOutcome> => {
       try {
         switch (target.channel) {
+          case 'discord': {
+            const resolved = resolvePersonalDiscordLane(target, params.threadId);
+            if (!resolved.ok) return resolved;
+            const tools = discordIm.captureTools(undefined, assertCurrent);
+            const sent = await tools.sendPoll(resolved.laneId, {
+              question: params.question,
+              options: params.options,
+              ...(params.allowsMultipleAnswers !== undefined ? { allowsMultipleAnswers: params.allowsMultipleAnswers } : {}),
+              ...(params.durationHours !== undefined ? { durationHours: params.durationHours } : {}),
+              ...(params.replyToMessageId ? { replyTo: params.replyToMessageId } : {}),
+              ...(params.silent !== undefined ? { silent: params.silent } : {}),
+            });
+            assertCurrent();
+            return {
+              ok: true,
+              deliveryState: 'sent',
+              messageId: sent.messageId,
+              target_id: targetId,
+              channel: 'discord',
+              transport: 'personal',
+            };
+          }
           case 'telegram': {
             const resolved = resolvePersonalTelegramLane(target, params.threadId, assertCurrent);
             if (!resolved.ok) return resolved;
@@ -1536,6 +1842,7 @@ export function createPersonalImOutbound(): PersonalImAdapter {
       const channels: ImOutboundChannelStatus[] = [];
       const explicit = Boolean(filter.channel || filter.transport);
       await Promise.all([
+        shouldInclude('discord', 'personal', filter) && listPersonalDiscord(targets, channels, assertCurrent, explicit),
         shouldInclude('telegram', 'personal', filter) && listPersonalTelegram(targets, channels, explicit),
         shouldInclude('feishu', 'personal', filter) && listPersonalFeishu(targets, channels, filter.refresh === true, explicit),
         shouldInclude('wechat', 'personal', filter) && listPersonalWechat(targets, channels, explicit),
