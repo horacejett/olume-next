@@ -9,7 +9,7 @@
       "entries": [
         [
           "apps/desktop/src/main/maker-ipc/register.ts",
-          "registerModelGroupsIpc(readLocalGroupSession);"
+          "registerModelGroupsIpc(async id => {"
         ],
         [
           "apps/desktop/src/main/maker-ipc/register.ts",
@@ -119,7 +119,169 @@
       "entries": [
         [
           "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
-          "createAdapter: () => createDesktopImOutboundAdapter(outboundFetch),"
+          "createAdapter: () => createDesktopImOutboundAdapter(outboundFetch, createPersonalImOutbound()),"
+        ]
+      ]
+    },
+    {
+      "name": "已有任务绑定与解除",
+      "id": "c363692a3cbd4f1dbd72bddc286626ed5ce3af58",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx",
+          "const taskModelGroups = useTaskModelGroups({"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "const row = await readLocalGroupSession(id);"
+        ]
+      ]
+    },
+    {
+      "name": "个人企微和钉钉出站",
+      "id": "b27ee3ee38cbb05ccdd958dd62be5b3c4774d31a",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "available: () => hasOfficialImOutbound() || hasPersonalImOutbound(),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundPersonal.desktop.ts",
+          "async function listPersonalWecom("
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundPersonal.desktop.ts",
+          "async function listPersonalDingtalk("
+        ]
+      ]
+    },
+    {
+      "name": "同成员多设备追加与撤销",
+      "id": "171c340e74ea4bc97e3f293adc60ed8252bbe8b9",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/sharedTaskAccess.ts",
+          "(guest.version === previous.version && previous.deviceIds.some("
+        ],
+        [
+          "apps/desktop/src/main/device-link/sharedTaskHost.ts",
+          "check.applyVerifiedSnapshot(snapshot);"
+        ]
+      ]
+    },
+    {
+      "name": "单窗采集范围",
+      "id": "86c6a2937b0a574c34c68c8709e6c1a545a1335d",
+      "entries": [
+        [
+          "apps/desktop/src/main/remote-desktop/nativeCapture.ts",
+          "if (windowId !== null) args.push("
+        ],
+        [
+          "apps/desktop/src/main/remote-desktop/nativeCapture.ts",
+          "(process.platform !== 'darwin' ||"
+        ]
+      ]
+    },
+    {
+      "name": "供应商分享名称",
+      "id": "56e30c75fcbd53941a3585e5de756bf30e32dbc6",
+      "entries": [
+        [
+          "packages/device-link/src/providerShareCatalog.ts",
+          "if (/^Cindy AI$/i.test(out)) out = 'OLUME AI';"
+        ],
+        [
+          "apps/desktop/src/main/device-link/providerShareRuntime.ts",
+          "providerLabel: scrubProviderShareLabel(provider.name,"
+        ]
+      ]
+    },
+    {
+      "name": "撤销与重做的多窗口推送",
+      "id": "268cc4e0b436a65bf7e9825973e1c399c7801378",
+      "entries": [
+        [
+          "apps/desktop/src/main/turn-change-set/store.ts",
+          "if (!isTrustedAppRendererWindow(win)) continue;"
+        ]
+      ]
+    },
+    {
+      "name": "插件浮窗恢复",
+      "id": "ef383875c80d135e979deda48f14716a0b55418d",
+      "entries": [
+        [
+          "apps/desktop/src/main/right-sidebar-window/controller.ts",
+          "broadcastWindowHiddenState(win);"
+        ],
+        [
+          "apps/desktop/src/main/sidebar-tab-window/controller.ts",
+          "broadcastWindowHiddenState(slot.win);"
+        ],
+        [
+          "apps/desktop/src/main/right-sidebar-window/resolveHostContext.ts",
+          "return current() ? mirrored : null;"
+        ]
+      ]
+    },
+    {
+      "name": "历史恢复的数据库提交",
+      "id": "64e2a71d11167e6cfb31e4b68b7d7de371394bb6",
+      "entries": [
+        [
+          "apps/desktop/src/main/localDb/worker/opHandlers/tx.ts",
+          ": payload.expectedSdkSessionId !== undefined"
+        ],
+        [
+          "apps/desktop/src/main/localDb/client/WorkerThreadTransport.ts",
+          ": payload.expectedSdkSessionId !== undefined"
+        ]
+      ]
+    },
+    {
+      "name": "输入和插话图片校验",
+      "id": "084f2914fa03ae2f6da9a5a984e6ba3672e8e8c3",
+      "entries": [
+        [
+          "packages/maker-core/src/agents/claude-code/index.ts",
+          "if (valid === false) return 'invalid-image';"
+        ]
+      ]
+    },
+    {
+      "name": "手动重试和新消息的坏图历史恢复",
+      "id": "ef6a6b9615e5228962b1b87bd37f5a95974db009",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/makerSendTransaction.ts",
+          "await deps.prepareUnhealthySession?.(sessionId, desktopInput && !manualRecovery"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/agent-input-coordinator.ts",
+          "if (claudeInvalidImage && !automatic) this.manualImageRecoveries.add(item);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/contextOverflowRollover.ts",
+          "...(claudeInvalidImage ? { expectedSdkSessionId: sessionRow.sdkSessionId } : {}),"
+        ]
+      ]
+    },
+    {
+      "name": "个人飞书、Telegram 和微信出站",
+      "id": "ba5450638cda98bb2509736b6b8d2047bb884770",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundPersonal.desktop.ts",
+          "async function listPersonalFeishu("
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundPersonal.desktop.ts",
+          "async function listPersonalTelegram("
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundPersonal.desktop.ts",
+          "async function listPersonalWechat("
         ]
       ]
     }
@@ -192,7 +354,7 @@
         "packages/cindy-tools"
       ],
       "state": "open",
-      "note": "桌面收件箱正式宿主、六个个人 IM 通道的主动发送、官方通道自有云服务和跨平台回执仍需端到端联验。"
+      "note": "桌面收件箱正式宿主、个人 Discord 的权限与投递、官方通道自有云服务和跨平台回执仍需端到端联验。"
     },
     {
       "scope": [
