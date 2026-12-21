@@ -146,6 +146,8 @@ export interface AcpMcpScope {
 }
 
 export interface CodexHttpBridge {
+  closeSessionInstance(sessionInstanceId: string): void;
+  mcpSessionCount(): number;
   port: number;
   token: string;
   /**
@@ -216,6 +218,13 @@ export interface StartCodexHttpBridgeOptions {
   logger: Logger;
 }
 
+const liveBridges = new Set<CodexHttpBridge>();
+export function countLiveBridgeMcpSessions(): number {
+  let n = 0;
+  for (const bridge of liveBridges) n += bridge.mcpSessionCount();
+  return n;
+}
+
 export async function startCodexHttpBridge(
   opts: StartCodexHttpBridgeOptions,
 ): Promise<CodexHttpBridge> {
@@ -231,6 +240,8 @@ export async function startCodexHttpBridge(
   // codex 客户端走 streamable-http 协议，第一条 init request 拿到 mcp-session-id
   // header，后续请求带这个 header 路由到同一个 transport。
   const transportsByServer = new Map<string, Map<string, SessionTransport>>();
+  const retiredInstances = new Set<string>();
+  const instanceHandshakes = new Map<string, { generation: number; pending: number }>();
   for (const name of serverNames) {
     transportsByServer.set(name, new Map());
   }
@@ -326,6 +337,11 @@ export async function startCodexHttpBridge(
       // 路由参数,未命中说明 query 已注销或id 系伪造,不能按无 ctx 放行。
       // 不带 ?session= 的 (本地 codex 子进程) 走请求体 threadId 路由。
       const instanceQuery = url.searchParams.get('instance');
+      if (sessionQuery === null && instanceQuery && retiredInstances.has(instanceQuery)) {
+        res.statusCode = 410;
+        res.end();
+        return;
+      }
       const acpScope = tokenEntry?.acpScope;
       const checkAcpScope = acpScope && sessionQuery !== null ? () =>
         isPiSessionToken && instanceQuery === acpScope.instanceId
@@ -423,25 +439,45 @@ export async function startCodexHttpBridge(
         return;
       }
 
-      await dispatchToTransport({
-        req,
-        res,
-        createMcpServer,
-        transports,
-        serverName,
-        serverNames,
-        acpScope,
-        checkAcpScope,
-        log,
-        threadContextStore,
-        discoveryContexts,
-        remoteAppServer,
-        appServer,
-        pluginId: opts.pluginIdByServerName?.[serverName],
-        sessionTokenCtx,
-        threadInstanceQuery: sessionQuery === null ? instanceQuery : null,
-        remoteBotHelper: isScopedRemoteToken && serverName === REMOTE_BOT_HELPER_SERVER_NAME,
-      });
+      const ownerSessionInstanceId = sessionTokenCtx?.sessionInstanceId ?? instanceQuery ?? undefined;
+      const handshakeInstance = req.method === 'POST' && !req.headers['mcp-session-id']
+        ? ownerSessionInstanceId : undefined;
+      const handshake = handshakeInstance === undefined ? undefined
+        : instanceHandshakes.get(handshakeInstance) ?? { generation: 0, pending: 0 };
+      if (handshake && handshakeInstance !== undefined) {
+        handshake.pending++;
+        instanceHandshakes.set(handshakeInstance, handshake);
+      }
+      const generation = handshake?.generation;
+      try {
+        await dispatchToTransport({
+          req,
+          res,
+          createMcpServer,
+          transports,
+          serverName,
+          serverNames,
+          acpScope,
+          checkAcpScope,
+          log,
+          threadContextStore,
+          discoveryContexts,
+          remoteAppServer,
+          appServer,
+          pluginId: opts.pluginIdByServerName?.[serverName],
+          sessionTokenCtx,
+          ownerSessionId: sessionQuery ?? undefined,
+          ownerSessionInstanceId,
+          isOwnerLive: (id) => sessionCtxById.has(id),
+          isInstanceGenerationCurrent: handshake ? () => handshake.generation === generation : undefined,
+          threadInstanceQuery: sessionQuery === null ? instanceQuery : null,
+          remoteBotHelper: isScopedRemoteToken && serverName === REMOTE_BOT_HELPER_SERVER_NAME,
+        });
+      } finally {
+        if (handshake && handshakeInstance !== undefined && --handshake.pending === 0) {
+          instanceHandshakes.delete(handshakeInstance);
+        }
+      }
     } catch (err) {
       log.error('request handler threw', {
         message: err instanceof Error ? err.message : String(err),
@@ -516,7 +552,48 @@ export async function startCodexHttpBridge(
     socket.once('close', () => liveSockets.delete(socket));
   });
 
+  const closeSessionOwnedTransports = (sessionId: string): void => {
+    let closed = 0;
+    for (const transports of transportsByServer.values()) {
+      for (const [mcpSessionId, entry] of transports) {
+        if (entry.ownerSessionId !== sessionId) continue;
+        transports.delete(mcpSessionId);
+        closed++;
+        void entry.close().catch((e: unknown) => {
+          log.warn('transport close threw', { message: (e as Error).message });
+        });
+      }
+    }
+    if (closed > 0) {
+      log.info('closed MCP sessions of ended session', { session: prefixId(sessionId), closed });
+    }
+  };
+
+  const closeSessionInstance = (sessionInstanceId: string): void => {
+    retiredInstances.add(sessionInstanceId);
+    if (retiredInstances.size > 4096) retiredInstances.delete(retiredInstances.values().next().value!);
+    const handshake = instanceHandshakes.get(sessionInstanceId);
+    if (handshake) handshake.generation++;
+    let closed = 0;
+    for (const transports of transportsByServer.values()) {
+      for (const [mcpSessionId, entry] of transports) {
+        if (entry.ownerSessionInstanceId !== sessionInstanceId) continue;
+        transports.delete(mcpSessionId);
+        closed++;
+        void entry.close().catch((e: unknown) => {
+          log.warn('transport close threw', { message: (e as Error).message });
+        });
+      }
+    }
+    if (closed > 0) {
+      log.info('closed MCP sessions of ended Agent instance', {
+        instance: prefixId(sessionInstanceId), closed,
+      });
+    }
+  };
+
   const shutdown = async (): Promise<void> => {
+    liveBridges.delete(bridge);
     log.info('shutting down http bridge', {
       activeSockets: liveSockets.size,
       activeTransports: countTransports(transportsByServer),
@@ -526,7 +603,7 @@ export async function startCodexHttpBridge(
     for (const transports of transportsByServer.values()) {
       for (const session of transports.values()) {
         try {
-          await session.transport.close();
+          await session.close();
         } catch (e) {
           log.warn('transport close threw', { message: (e as Error).message });
         }
@@ -558,21 +635,27 @@ export async function startCodexHttpBridge(
     log.info('http bridge shut down');
   };
 
-  return {
+  const bridge: CodexHttpBridge = {
     port,
     token,
+    closeSessionInstance,
+    mcpSessionCount: () => countTransports(transportsByServer),
     instanceId: randomBytes(8).toString('hex'),
     url: (serverName) => `http://127.0.0.1:${port}${MCP_PATH_PREFIX}${encodeURIComponent(serverName)}`,
     withDiscoveryContext: async (ctx, run) => {
       const instance = ctx.sessionInstanceId;
       if (!instance) return run();
+      retiredInstances.delete(instance);
       // Each lease owns its exact object, so late completion cannot delete a replacement.
       const lease = { ...ctx };
       discoveryContexts.set(instance, lease);
       try { return await run(); }
       finally { if (discoveryContexts.get(instance) === lease) discoveryContexts.delete(instance); }
     },
-    registerThreadContext: threadContextStore.registerThreadContext,
+    registerThreadContext: (threadId, ctx) => {
+      if (ctx.sessionInstanceId) retiredInstances.delete(ctx.sessionInstanceId);
+      threadContextStore.registerThreadContext(threadId, ctx);
+    },
     unregisterThreadContext: threadContextStore.unregisterThreadContext,
     registerSessionCtx: (sessionId, ctx) => {
       sessionCtxById.set(sessionId, ctx);
@@ -582,6 +665,7 @@ export async function startCodexHttpBridge(
         return;
       }
       sessionCtxById.delete(sessionId);
+      closeSessionOwnedTransports(sessionId);
     },
     registerSessionToken: (sessionId, sessionToken, acpScope) => {
       closeAcpTransports(sessionTokenBySessionId.get(sessionId)?.acpScope);
@@ -599,6 +683,8 @@ export async function startCodexHttpBridge(
     },
     shutdown,
   };
+  liveBridges.add(bridge);
+  return bridge;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -632,6 +718,10 @@ function countTransports(
 }
 
 interface DispatchOpts {
+  ownerSessionId?: string;
+  isOwnerLive?: (sessionId: string) => boolean;
+  ownerSessionInstanceId?: string;
+  isInstanceGenerationCurrent?: () => boolean;
   req: http.IncomingMessage;
   res: http.ServerResponse;
   createMcpServer: () => McpServer;
@@ -654,6 +744,9 @@ interface DispatchOpts {
 }
 
 interface SessionTransport {
+  ownerSessionId?: string;
+  ownerSessionInstanceId?: string;
+  close(): Promise<void>;
   transport: StreamableHTTPServerTransport;
   acpScope?: AcpMcpScope;
   mcpServer: McpServer;
@@ -866,6 +959,12 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
   // 新 session: 创建 transport + connect 到新的 mcp server (transport 跟 server 1:1
   // 绑定；McpServer/Protocol 实例不允许并发/重复 connect)。
   const mcpServer = createMcpServer();
+  let serverClosed = false;
+  const closeMcpServerOnce = (): Promise<void> => {
+    if (serverClosed) return Promise.resolve();
+    serverClosed = true;
+    return mcpServer.close();
+  };
   const transport = createCatalogTransport(
     acpScope?.isAntigravityAuthorityCurrent ? body.params.clientInfo.name : '',
     serverName,
@@ -873,7 +972,10 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
     {
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (newId) => {
-        transports.set(newId, { transport, mcpServer, acpScope });
+        transports.set(newId, {
+          transport, mcpServer, acpScope, close: closeMcpServerOnce,
+          ownerSessionId: opts.ownerSessionId, ownerSessionInstanceId: opts.ownerSessionInstanceId,
+        });
         log.debug('mcp session initialized', { serverName, sessionId: newId });
       },
     },
@@ -886,6 +988,9 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
       transports.delete(transport.sessionId);
       log.debug('mcp session closed', { serverName, sessionId: transport.sessionId });
     }
+    void closeMcpServerOnce().catch((e: unknown) => {
+      log.warn('mcp server close threw', { message: (e as Error).message });
+    });
   };
 
   try {
@@ -895,7 +1000,19 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
       return;
     }
     await transport.handleRequest(req, res, body);
+    const ownerGone = opts.ownerSessionId !== undefined && opts.isOwnerLive && !opts.isOwnerLive(opts.ownerSessionId);
+    if (transport.sessionId && (ownerGone || opts.isInstanceGenerationCurrent?.() === false)) {
+      transports.delete(transport.sessionId);
+      void closeMcpServerOnce().catch((e: unknown) => {
+        log.warn('transport close threw', { message: (e as Error).message });
+      });
+    }
   } catch (err) {
+    try {
+      await closeMcpServerOnce();
+    } catch {
+      /* preserve original failure */
+    }
     try {
       await transport.close();
     } catch {

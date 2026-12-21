@@ -66,6 +66,7 @@ import { RemoteAgentPoller, RemoteAgentRunClient, type RemoteAgentInvoke } from 
 export interface PreparedRemoteMcp {
   /** 本任务可用的本机 MCP 服务(名字 → 带本任务身份的地址与请求头)。 */
   servers: Map<string, LocalMcpTarget>;
+  closeSessionInstance?(): void;
   dispose(): void;
 }
 
@@ -301,6 +302,10 @@ function isNativeSessionId(id: unknown): id is string {
  * 连接的状态：connecting(第一次打开或连回中)→ connected → releasing(连接池在让出名额)→ released
  * → connecting …；closed 是句柄已关闭或对方意外结束。
  */
+function isConfirmedRunEnd(reason: string, idleReclaimed?: boolean): boolean {
+  return idleReclaimed === true || reason === 'ended' || reason === 'closed';
+}
+
 type LinkState = 'connecting' | 'connected' | 'releasing' | 'released' | 'closed';
 
 /** 第一次启动还没完成的远程任务(按任务 id)：任务被删除或归档时据此让对方停下。 */
@@ -549,11 +554,24 @@ async function prepareAndStartRemoteAgentSession(
     && resumableAfterRelease();
 
   /** 连接池让出名额：只结束对方的 Agent 进程，本机部分与对话记录都留着。 */
+  function closeRunMcpInstance(runId: string): void {
+    try { mcp.closeSessionInstance?.(); }
+    catch (error) {
+      deps.log?.warn('remote agent: closing ended run MCP instance failed', { runId, error: String(error) });
+    }
+  }
+
+  async function closeStartedRun(client: RemoteAgentRunClient): Promise<void> {
+    if (client.isClosed) return;
+    await client.close('close', 'navigation');
+    closeRunMcpInstance(client.runId);
+  }
+
   /** 结束对方的这个 Agent 进程，本机部分留着，状态回到已让出(调用前已置为 releasing)。 */
   async function closeRun(client: RemoteAgentRunClient): Promise<void> {
     try {
       // 用 close 而不是 detach：detach 不结束对方的进程，名额让不出来。
-      await client.close('close', 'navigation');
+      await closeStartedRun(client);
     } catch (error) {
       deps.log?.warn('remote agent: closing a released connection failed', { runId: client.runId, error: String(error) });
       // 没送到：对方可能还占着名额，连接池继续给它占位并再试一次 close。
@@ -615,7 +633,7 @@ async function prepareAndStartRemoteAgentSession(
   async function openRun(
     payload: RemoteAgentOpenPayload,
     reconnect: boolean,
-    onOpened: (started: RemoteStartedInfo) => void,
+    onOpened: (started: RemoteStartedInfo, runId: string) => void,
   ): Promise<RemoteAgentRunClient> {
     let projectionReady = false;
     let opened = false;
@@ -641,7 +659,8 @@ async function prepareAndStartRemoteAgentSession(
         workspace.addAliases(Object.entries(attachmentRoots).map(([name, to]) => ({ from: native.join(virtualRoot, 'additional', 'attachments', name), to })));
       }
     };
-    const client: RemoteAgentRunClient = new RemoteAgentRunClient(deps.newId(), poller, {
+    const runId = deps.newId();
+    const client: RemoteAgentRunClient = new RemoteAgentRunClient(runId, poller, {
       onEvent: (event) => {
         if (!isCurrent()) return;
         touch();
@@ -650,7 +669,7 @@ async function prepareAndStartRemoteAgentSession(
           hasHistory = true;
         }
         // 打开完成前到的先攒着：连回时要先合入对方启动时的状态，再按顺序交给任务。
-        if (controller && opened) controller.onEvent(event);
+        if (controller && opened) controller.onEvent(event, runId);
         else early.push({ type: 'event', value: event });
       },
       onState: (incoming) => {
@@ -704,7 +723,8 @@ async function prepareAndStartRemoteAgentSession(
       },
       onClosed: (reason, error, idleReclaimed) => {
         // 让出名额或已被换下的连接：不是任务结束。
-        if (active !== client || linkState === 'releasing') return;
+        if (active !== client || linkState === 'releasing' || linkState === 'closed') return;
+        if (isConfirmedRunEnd(reason, idleReclaimed)) closeRunMcpInstance(client.runId);
         if (!opened) {
           closedEarly = { reason, message: error?.message };
           return;
@@ -734,7 +754,7 @@ async function prepareAndStartRemoteAgentSession(
       if (closedEarly) throw new Error((closedEarly as { message?: string }).message ?? '[REMOTE_AGENT_UNAVAILABLE] The agent stopped right after starting.');
       if (stateNow() === 'closed') {
         // 连回途中任务关掉了(那时还没有这条连接可关)：对方已经起了进程，关掉它让出名额。
-        await client.close('close', 'navigation').catch(() => undefined);
+        await closeStartedRun(client).catch(() => undefined);
         throw new Error('[REMOTE_AGENT_EXPIRED] The task has ended on this computer.');
       }
       const started = parseStartedInfo(raw, kind);
@@ -742,9 +762,9 @@ async function prepareAndStartRemoteAgentSession(
       opened = true;
       linkState = 'connected';
       lastStarted = started;
-      onOpened(started);
+      onOpened(started, runId);
       for (const item of early.splice(0)) {
-        if (item.type === 'event') controller?.onEvent(item.value);
+        if (item.type === 'event') controller?.onEvent(item.value, runId);
         else controller?.onState(item.value as Record<string, unknown>);
       }
       // 对方没走会话失效回调、却开了别的会话(如 Codex 接不回线程时新开)：同样告诉用户。
@@ -759,7 +779,7 @@ async function prepareAndStartRemoteAgentSession(
         // An invalid started descriptor or a local bootstrap error can occur
         // after the other computer has started its Agent. End that run before
         // the caller falls back to another executor.
-        await client.close('close', 'navigation').catch((closeError) => {
+        await closeStartedRun(client).catch((closeError) => {
           deps.log?.warn('remote agent: closing a failed startup run failed', {
             runId: client.runId, error: String(closeError),
           });
@@ -889,7 +909,7 @@ async function prepareAndStartRemoteAgentSession(
    */
   async function connect(
     reconnect: boolean,
-    onOpened: (started: RemoteStartedInfo) => void,
+    onOpened: (started: RemoteStartedInfo, runId: string) => void,
   ): Promise<RemoteAgentRunClient> {
     const timing = reconnect
       ? remoteAgentStartupTiming(deps.log, {
@@ -987,8 +1007,8 @@ async function prepareAndStartRemoteAgentSession(
     let attempt: Promise<RemoteAgentRunClient> | null = null;
     attempt = (async () => {
       try {
-        const client = await connect(true, (started) => {
-          controller?.onReconnected(started);
+        const client = await connect(true, (started, runId) => {
+          controller?.onReconnected(started, runId);
         });
         touch();
         deps.log?.info('remote agent reconnected', { kind, runId: client.runId });
@@ -1066,10 +1086,11 @@ async function prepareAndStartRemoteAgentSession(
   signal.addEventListener('abort', cancelStart, { once: true });
   if (signal.aborted) cancelStart();
   try {
-    await connect(false, (started) => {
+    await connect(false, (started, runId) => {
       firstStarted = started;
       controller = createRemoteAgentHandle({
         link,
+        runId,
         started,
         workspace,
         recordApproval: (action) => executor.recordApproval(action),

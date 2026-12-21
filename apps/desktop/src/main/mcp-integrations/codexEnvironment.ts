@@ -244,6 +244,10 @@ export function unregisterCodexMcpThreadContext(
   activeBridge?.unregisterThreadContext(threadId, expectedSessionInstanceId);
 }
 
+export function closeCodexMcpSessionInstance(sessionInstanceId: string): void {
+  activeBridge?.closeSessionInstance(sessionInstanceId);
+}
+
 const TELEGRAM_BOT_MCP_SERVER_NAME = 'cindy_telegram_bot';
 
 async function doStart(

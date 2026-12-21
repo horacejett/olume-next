@@ -1291,6 +1291,7 @@ describe('shared startup lease budget', () => {
     const runs = new Map<string, Run>();
     const sessions = new Map<string, string>();
     const disposed: string[] = [];
+    const mcpSessions = new Set<string>();
     const pendingClose = deferred();
     const prepare = deferred();
     const allocation = deferred();
@@ -1318,7 +1319,10 @@ describe('shared startup lease budget', () => {
         return { ok: true, result: { version: 1, maxRuns: 10, uploadChunkBytes: 65536, maxPayloadBytes: 1000000,
           virtualWorkspace: true, directGuestExecution: true, agents: [{ kind: 'codex', available: true }] } };
       }
-      if (request.op === 'open') sessions.set(request.runId!, request.payload!.json!.sessionId);
+      if (request.op === 'open') {
+        sessions.set(request.runId!, request.payload!.json!.sessionId);
+        mcpSessions.add(request.payload!.json!.sessionId);
+      }
       if (request.op === 'close') {
         if (state.blockClose) await pendingClose.promise;
         const run = runs.get(request.runId!);
@@ -1336,7 +1340,9 @@ describe('shared startup lease budget', () => {
       prepareMcpBridge: async (_providers, _logger, ctx) => {
         if (state.blockPrepare) await prepare.promise;
         return { mcpBridge: { servers: [{ name: 'fixture', url: 'http://fixture.invalid/' }] },
-          disposeSessionCtx: () => { disposed.push(ctx.sessionId!); } } as never;
+          disposeSessionCtx: () => { disposed.push(ctx.sessionId!); },
+          closeSessionInstance: () => { mcpSessions.delete(ctx.sessionId!); },
+        } as never;
       },
       makerMemory: () => undefined, captureKnownFileBefore: async () => undefined, noteOpaqueTurnChange() {},
       logger: historyLogger,
@@ -1346,6 +1352,7 @@ describe('shared startup lease budget', () => {
     historyCloseEpoch.mockReturnValue(0);
     historyCrossRegion.mockReturnValue(false);
     return { owner, target, generation, state, calls, runs, disposed, pendingClose, prepare, allocation, emit, started,
+      mcpSessionCount: (sessionId = 'historical') => Number(mcpSessions.has(sessionId)),
       open: (sessionId = 'pending', deviceId = owner, model = 'm', resumeSessionId?: string) => start({ agentKind: 'codex', deviceId,
         options: { sessionId, workingDir: project, model, ...(resumeSessionId ? { resumeSessionId } : {}) } }) };
   }
@@ -1353,6 +1360,133 @@ describe('shared startup lease budget', () => {
     vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); historyInvoke.mockReset(); historyOpenLink.mockReset(); });
+
+  it('closes the ended run MCP instance before reconnecting an idle-reclaimed task', async () => {
+    const f = fixture(); f.state.ready = true;
+    const handle = await f.open('historical');
+    try {
+      for (let round = 0; round < 5; round++) {
+        expect(f.mcpSessionCount()).toBe(1);
+        const run = [...f.runs.values()].at(-1)!;
+        f.emit(run, { t: 'closed', reason: 'ended', idleReclaimed: true });
+        await flush();
+        expect(f.mcpSessionCount()).toBe(0);
+        await handle.send({ type: 'user', content: 'reconnect after reclaim' });
+        const reopened = [...f.runs.values()].at(-1)!;
+        expect(reopened.runId).not.toBe(run.runId);
+        expect(f.mcpSessionCount()).toBe(1);
+        f.emit(reopened, { t: 'event', event: { type: 'done', source: 'codex', data: {} } });
+        await flush();
+      }
+    } finally { await handle.close(); }
+  });
+
+  it('scopes Codex usage segment IDs per remote run across idle reclaim reconnects', async () => {
+    const f = fixture(); f.state.ready = true;
+    const handle = await f.open('historical');
+    const seen: AgentEvent[] = [];
+    const draining = (async () => {
+      for await (const event of handle.events()) seen.push(event);
+    })();
+    try {
+      const run1 = [...f.runs.values()].at(-1)!;
+      await handle.send({ type: 'user', content: 'first run turn' });
+      f.emit(run1, {
+        t: 'event',
+        event: {
+          type: 'account_usage',
+          source: 'codex',
+          data: {
+            type: 'codex/usage_receipt',
+            usage: { promptTokens: 100, completionTokens: 10, segments: [{ id: 'codex:0:1', inputTokens: 100, outputTokens: 10 }] },
+          },
+        },
+      });
+      f.emit(run1, {
+        t: 'event',
+        event: {
+          type: 'account_usage',
+          source: 'codex',
+          data: {
+            type: 'codex/usage_receipt',
+            isSubagent: true,
+            usage: { promptTokens: 50, completionTokens: 5, segments: [{ id: 'codex-child:0:1', inputTokens: 50, outputTokens: 5 }] },
+          },
+        },
+      });
+      f.emit(run1, {
+        t: 'event',
+        event: {
+          type: 'done',
+          source: 'codex',
+          data: {
+            usage: {
+              promptTokens: 200,
+              completionTokens: 20,
+              segments: [
+                { id: 'codex:0:1', inputTokens: 100, outputTokens: 10 },
+                { id: 'codex:0:2', inputTokens: 100, outputTokens: 10 },
+              ],
+            },
+          },
+        },
+      });
+      await vi.waitFor(() => expect(seen).toHaveLength(3));
+
+      f.emit(run1, { t: 'closed', reason: 'ended', idleReclaimed: true });
+      await flush();
+
+      await handle.send({ type: 'user', content: 'reconnected run turn' });
+      const run2 = [...f.runs.values()].at(-1)!;
+      expect(run2.runId).not.toBe(run1.runId);
+      f.emit(run2, {
+        t: 'event',
+        event: {
+          type: 'account_usage',
+          source: 'codex',
+          data: {
+            type: 'codex/usage_receipt',
+            isSubagent: true,
+            usage: { promptTokens: 30, completionTokens: 3, segments: [{ id: 'codex-child:0:1', inputTokens: 30, outputTokens: 3 }] },
+          },
+        },
+      });
+      f.emit(run2, {
+        t: 'event',
+        event: {
+          type: 'done',
+          source: 'codex',
+          data: {
+            usage: {
+              promptTokens: 80,
+              completionTokens: 8,
+              segments: [{ id: 'codex:0:1', inputTokens: 80, outputTokens: 8 }],
+            },
+          },
+        },
+      });
+      await vi.waitFor(() => expect(
+        seen.filter((event) => event.type === 'account_usage' || event.type === 'done'),
+      ).toHaveLength(5));
+
+      const usageEvents = seen.filter((event) => event.type === 'account_usage' || event.type === 'done');
+      const segmentIds = (event: AgentEvent) =>
+        (event.data as { usage: { segments: Array<{ id: string }> } }).usage.segments.map((s) => s.id);
+      expect(segmentIds(usageEvents[0]!)).toEqual([`codex:remote-run:${run1.runId}:0:1`]);
+      expect(segmentIds(usageEvents[1]!)).toEqual([`codex-child:remote-run:${run1.runId}:0:1`]);
+      expect(segmentIds(usageEvents[2]!)).toEqual([
+        `codex:remote-run:${run1.runId}:0:1`,
+        `codex:remote-run:${run1.runId}:0:2`,
+      ]);
+      expect(segmentIds(usageEvents[3]!)).toEqual([`codex-child:remote-run:${run2.runId}:0:1`]);
+      expect(segmentIds(usageEvents[4]!)).toEqual([`codex:remote-run:${run2.runId}:0:1`]);
+      expect(segmentIds(usageEvents[4]!)[0]).not.toBe(segmentIds(usageEvents[0]!)[0]);
+      expect(segmentIds(usageEvents[3]!)[0]).not.toBe(segmentIds(usageEvents[1]!)[0]);
+    } finally {
+      await handle.close();
+      await draining;
+    }
+  });
 
   // Unit, F6: terminal cancellation must cross the create -> starter composition boundary.
   // Real starter + startRemote + runClient; native and transport IO use the existing fixture.
