@@ -1,5 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const getActiveAppSession = vi.fn(() => ({ dataOwnerId: 'local', generation: 1 }));
+const isAppSessionBoundaryPending = vi.fn(() => false);
+const off = vi.fn();
+const onInvalidated = vi.fn<(listener: () => void) => () => void>(() => off);
+
+vi.mock('../../appSessionState.js', () => ({
+  getActiveAppSession: () => getActiveAppSession(),
+  isAppSessionBoundaryPending: () => isAppSessionBoundaryPending(),
+  onAppSessionInvalidated: (listener: () => void) => onInvalidated(listener),
+}));
+
 const startOfficialOllamaApp = vi.fn();
 const getCustomProvider = vi.fn();
 const startLlamaCpp = vi.fn();
@@ -32,6 +43,10 @@ import { buildManagedLlamaCppProvider } from '../managedLlamaCppProvider.js';
 
 describe('ensureManagedOllamaReadyForSession', () => {
   beforeEach(() => {
+    onInvalidated.mockClear();
+    off.mockClear();
+    getActiveAppSession.mockReset();
+    isAppSessionBoundaryPending.mockReset();
     startOfficialOllamaApp.mockReset();
     getCustomProvider.mockReset();
     startLlamaCpp.mockReset();
@@ -50,6 +65,41 @@ describe('ensureManagedOllamaReadyForSession', () => {
     expect(getManagedLlamaCppService).toHaveBeenCalledWith('/tmp/llamacpp-session');
     expect(startLlamaCpp).toHaveBeenCalledOnce();
     expect(startOfficialOllamaApp).not.toHaveBeenCalled();
+  });
+
+  it('切换账号期间拒绝预检，不读取托管连接', async () => {
+    isAppSessionBoundaryPending.mockReturnValueOnce(true);
+    await expect(ensureManagedOllamaReadyForSession({
+      providerId: MANAGED_LLAMACPP_PROVIDER_ID,
+    })).rejects.toThrow('OWNER_CHANGED');
+    expect(getCustomProvider).not.toHaveBeenCalled();
+    expect(startLlamaCpp).not.toHaveBeenCalled();
+  });
+
+  it('预检等待服务状态期间同账号重新登录，禁止按旧会话恢复进程', async () => {
+    getCustomProvider.mockResolvedValue(buildManagedLlamaCppProvider([]));
+    snapshotLlamaCpp.mockImplementationOnce(async () => {
+      getActiveAppSession.mockReturnValue({ dataOwnerId: 'local', generation: 2 });
+      return { running: false };
+    });
+    await expect(ensureManagedOllamaReadyForSession({
+      providerId: MANAGED_LLAMACPP_PROVIDER_ID, onlyIfStopped: true,
+    })).rejects.toThrow('OWNER_CHANGED');
+    expect(startLlamaCpp).not.toHaveBeenCalled();
+    expect(off).toHaveBeenCalledOnce();
+  });
+
+  it('自动启动中会话失效时中止恢复，拒绝后续写入并移除监听', async () => {
+    getCustomProvider.mockResolvedValue(buildManagedLlamaCppProvider([]));
+    startLlamaCpp.mockImplementationOnce(async (_reload, check, _writer, signal) => {
+      onInvalidated.mock.calls[0]![0]();
+      expect(signal.aborted).toBe(true);
+      check();
+    });
+    await expect(ensureManagedOllamaReadyForSession({
+      providerId: MANAGED_LLAMACPP_PROVIDER_ID,
+    })).rejects.toThrow('OWNER_CHANGED');
+    expect(off).toHaveBeenCalledOnce();
   });
 
   it('restores a stopped service on later turns without reloading an already running preset', async () => {

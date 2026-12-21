@@ -1,3 +1,4 @@
+// Copyright 2026 XD Inc. Apache-2.0。移植自 makecindy/cindy v0.1.198 managedLlamaCppProvider.ts。
 import type { CustomProviderConfig } from '@cindy/model-providers';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -55,7 +56,7 @@ export function buildManagedLlamaCppProvider(
             )?.name ??
             `${model.repo.split('/')[1]} · ${model.file.split('/').at(-1)}`,
           ...(supportsLlamaCppMillionContext(model) ? { contextWindowMax: 1_000_000 } : {}),
-          // Upgrade the previous managed default, preserving explicit custom budgets.
+          // 升级旧的托管默认值，保留用户指定的上下文长度。
           contextWindow:
             !saved?.contextWindow || saved.contextWindow === LLAMACPP_DEFAULT_CONTEXT
               ? llamaCppContextSize(model)
@@ -76,8 +77,6 @@ function sameManagedProviderConfig(
   left: CustomProviderConfig,
   right: CustomProviderConfig,
 ): boolean {
-  // Preserve JSON value semantics (including omitted undefined properties),
-  // but ignore object insertion order. Model array order remains significant.
   return isDeepStrictEqual(JSON.parse(JSON.stringify(left)), JSON.parse(JSON.stringify(right)));
 }
 
@@ -85,25 +84,36 @@ export async function ensureManagedLlamaCppProvider(
   models: LlamaCppModel[] | undefined,
   stillActive: () => boolean,
   catalog: LlamaCppCatalogEntry[] = [],
+  commit?: <T>(write: (assertWritable: () => void) => Promise<T>) => Promise<T>,
 ): Promise<boolean> {
   if (!stillActive()) throw new Error('OWNER_CHANGED');
   const existing = await getCustomProvider(MANAGED_LLAMACPP_PROVIDER_ID);
   if (!stillActive()) throw new Error('OWNER_CHANGED');
   if (existing && !isManagedLlamaCppProvider(existing)) throw new Error('PROVIDER_CONFLICT');
-  // Adding a provider must not probe the runtime or replace existing model settings.
   if (existing && models === undefined) return false;
-  // Only the explicit Add action may create a connection. Late downloads and
-  // reconciliation must never undo deletion, including deletion during CAS.
+  // 只有显式添加才能创建连接。下载和轮询不能重建已删除的连接。
   if (!existing && models !== undefined) return false;
   const next = buildManagedLlamaCppProvider(models ?? [], existing ?? undefined, catalog);
   if (existing && sameManagedProviderConfig(next, existing)) return false;
+  // OLUME 现有公共存储在入口固定数据库连接，更新时校验原配置和版本。
+  // 它不接受上游的 assertWritable 参数，故在交给存储前和返回后分别复核调用方。
+  function write<T>(save: () => Promise<T>) {
+    if (!commit) return save();
+    return commit(async assertWritable => {
+      assertWritable();
+      if (!stillActive()) throw new Error('OWNER_CHANGED');
+      const result = await save();
+      assertWritable();
+      if (!stillActive()) throw new Error('OWNER_CHANGED');
+      return result;
+    });
+  }
   if (existing) {
-    if (!(await updateCustomProviderIfUnchanged(existing.id, existing, next))) {
+    const updated = await write(() => updateCustomProviderIfUnchanged(existing.id, existing, next));
+    if (!updated) {
       if (!stillActive()) throw new Error('OWNER_CHANGED');
       const current = await getCustomProvider(existing.id);
       if (!stillActive()) throw new Error('OWNER_CHANGED');
-      // Another poll may have published the same inventory, or the user removed
-      // the connection. Neither requires a write, a retry, or an error toast.
       if (!current) return false;
       if (
         isManagedLlamaCppProvider(current) &&
@@ -116,7 +126,7 @@ export async function ensureManagedLlamaCppProvider(
       throw new Error('PROVIDER_CONFLICT');
     }
   } else {
-    await createCustomProvider(next);
+    await write(() => createCustomProvider(next));
   }
   return true;
 }

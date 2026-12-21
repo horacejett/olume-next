@@ -1,6 +1,10 @@
-import os from 'node:os';
+// Copyright 2026 XD Inc. Apache-2.0。移植自 makecindy/cindy v0.1.198 llamaCppIpc.ts。
+// OLUME 沿用本地代理和桌面会话边界，按 Host assembly/llama-cpp.ts 在实际写入和请求派发时复核授权。
+import { isAppSessionBoundaryPending, onAppSessionInvalidated } from '../appSessionState.js';
+import { outboundFetch } from '../maker-host/outbound-fetch.js';
+import { createDownloader } from '../downloader/service.js';
+import { createLlamaCppActions, listLlamaRepositoryFiles } from './llamaCppIpcCore.js';
 import {
-  MANAGED_LLAMACPP_PROVIDER_ID,
   validLlamaCppFile,
   validLlamaCppRepo,
 } from '../../shared/llamaCpp.js';
@@ -10,11 +14,8 @@ import { throwIpcError } from '../utils/ipcValidate.js';
 import { onQuit } from '../lifecycle.js';
 import type { LocalModelHandlerDeps } from './ipc.js';
 import { getManagedLlamaCppService, type LlamaCppService } from './llamaCppService.js';
-import { resolveHfRepository, selectGgufShards } from './llamaCppDownloads.js';
 import { ensureManagedLlamaCppProvider } from './managedLlamaCppProvider.js';
-import { resolveLlamaCppCatalog, resolveLlamaCppModelLists } from '../../shared/llamaCppCatalog.js';
-import { getActiveCatalog, getActiveLocalModelCatalog } from '../maker-host/active-catalog.js';
-import { customProviderExists } from '../maker-host/custom-provider-store.js';
+import { resolveHfRepository, type LlamaCppDownloadPorts } from './llamaCppDownloads.js';
 
 export function registerLlamaCppHandlers(
   registry: IpcHandlerRegistry,
@@ -23,14 +24,60 @@ export function registerLlamaCppHandlers(
     'assertTrustedSender' | 'refreshCatalog' | 'broadcastChanged' | 'currentOwnerSession'
   > & { userDataDir: string; service?: LlamaCppService; getLocalCatalog?: () => unknown },
 ) {
+  const transfer = createDownloader();
   const service = deps.service ?? getManagedLlamaCppService(deps.userDataDir);
-  onQuit('llamacpp-sidecar', () => service.dispose(), 'async');
-  const handle = (channel: string, fn: (...args: unknown[]) => unknown | Promise<unknown>) =>
+  const shutdown = new AbortController();
+  onQuit('llamacpp-sidecar', () => {
+    shutdown.abort();
+    return service.dispose();
+  }, 'async');
+
+  function scope(event: unknown, signal: AbortSignal) {
+    const owner = deps.currentOwnerSession?.();
+    const dataOwnerId = owner?.dataOwnerId;
+    const generation = owner?.generation;
+    function active() {
+      if (!dataOwnerId || signal.aborted || isAppSessionBoundaryPending()) return false;
+      try { deps.assertTrustedSender(event); } catch { return false; }
+      const current = deps.currentOwnerSession?.();
+      return current?.dataOwnerId === dataOwnerId && current.generation === generation;
+    }
+    function check() {
+      if (!active()) throw new Error('OWNER_CHANGED');
+    }
+    check();
+    const downloads: LlamaCppDownloadPorts = {
+      transfer,
+      fetch(url, init) {
+        check();
+        return outboundFetch(url, init, check);
+      },
+    };
+    const actions = createLlamaCppActions({
+      ...deps, active,
+      service: {
+        ...service,
+        start: reload => service.start(reload, check, undefined, signal),
+        stop: () => service.stop(undefined, check),
+      },
+      ensureProvider: (models, stillActive, catalog) =>
+        ensureManagedLlamaCppProvider(models, stillActive, catalog, write => write(check)),
+    });
+    return { actions, check, downloads, signal };
+  }
+
+  const handle = (channel: string, fn: (request: ReturnType<typeof scope>, ...args: unknown[]) => unknown) =>
     registry.handle(channel, async (event, ...args) => {
       deps.assertTrustedSender(event);
+      const lifetime = new AbortController();
+      const off = onAppSessionInvalidated(() => lifetime.abort());
       try {
-        return await fn(...args);
+        const request = scope(event, AbortSignal.any([shutdown.signal, lifetime.signal]));
+        const result = await fn(request, ...args);
+        request.check();
+        return result;
       } catch (error) {
+        if (lifetime.signal.aborted) throwIpcError('PRECONDITION_FAILED', 'OWNER_CHANGED');
         if (error instanceof Error && error.name === 'AbortError')
           throwIpcError('PRECONDITION_FAILED', 'OPERATION_CANCELLED');
         const message = error instanceof Error ? error.message : '';
@@ -56,99 +103,26 @@ export function registerLlamaCppHandlers(
           message === 'INVALID_MODEL' ? 'INVALID_PARAMS' : 'PRECONDITION_FAILED',
           known.includes(message) ? message : 'LLAMACPP_OPERATION_FAILED',
         );
+      } finally {
+        off();
+        lifetime.abort();
       }
     });
-  const captureOwner = () => {
-    const owner = deps.currentOwnerSession?.();
-    return () => {
-      const now = deps.currentOwnerSession?.();
-      return now?.dataOwnerId === owner?.dataOwnerId && now?.generation === owner?.generation;
-    };
-  };
-  const publishModels = async (active: () => boolean) => {
-    await ensureManagedLlamaCppProvider(
-      (await service.snapshot()).models,
-      active,
-      resolveLlamaCppCatalog((deps.getLocalCatalog ?? getActiveLocalModelCatalog)()),
-    );
-    await deps.refreshCatalog();
-    deps.broadcastChanged();
-  };
-  handle(MAKER_INVOKE.LLAMACPP_ENSURE, async () => {
-    const active = captureOwner();
-    await ensureManagedLlamaCppProvider(undefined, active);
-    await deps.refreshCatalog();
-    deps.broadcastChanged();
-  });
-  handle(MAKER_INVOKE.LLAMACPP_STATUS, async () => {
-    const active = captureOwner();
-    const snapshot = await service.snapshot();
-    // Installed files are device-wide; repair only an existing current-owner
-    // connection after account switches or a missed completion notification.
-    const changed = await ensureManagedLlamaCppProvider(
-      snapshot.models,
-      active,
-      resolveLlamaCppCatalog((deps.getLocalCatalog ?? getActiveLocalModelCatalog)()),
-    );
-    if (!active()) throw new Error('OWNER_CHANGED');
-    // A failed catalog refresh clears its in-memory custom providers even when
-    // persistence succeeded. Reconcile that absence on the existing poll, using
-    // current state rather than a separate dirty flag or retry lifecycle.
-    const missingFromCatalog = !getActiveCatalog().providers.some(
-      (provider) => provider.id === MANAGED_LLAMACPP_PROVIDER_ID,
-    );
-    if (
-      changed ||
-      (missingFromCatalog && (await customProviderExists(MANAGED_LLAMACPP_PROVIDER_ID)))
-    ) {
-      if (!active()) throw new Error('OWNER_CHANGED');
-      await deps.refreshCatalog();
-      if (!active()) throw new Error('OWNER_CHANGED');
-      deps.broadcastChanged();
-    }
-    const lists = resolveLlamaCppModelLists(
-      { platform: process.platform, arch: process.arch, totalmemBytes: os.totalmem() },
-      (deps.getLocalCatalog ?? getActiveLocalModelCatalog)(),
-    );
-    return {
-      ...snapshot,
-      ...lists,
-      recommendation: { ...lists.recommendation, chip: os.cpus()[0]?.model },
-    };
-  });
-  handle(MAKER_INVOKE.LLAMACPP_INSTALL, () => service.install());
-  handle(MAKER_INVOKE.LLAMACPP_FILES, async (repo) => {
-    if (!validLlamaCppRepo(repo)) throw new Error('INVALID_MODEL');
-    const result = await resolveHfRepository(repo, AbortSignal.timeout(30_000));
-    return result.files
-      .filter(
-        (f) => !/-\d{5}-of-\d{5}\.gguf$/.test(f.name) || /-00001-of-\d{5}\.gguf$/.test(f.name),
-      )
-      .map(({ name }) => ({
-        name,
-        size: selectGgufShards(result.files, name).reduce((sum, shard) => sum + shard.size, 0),
-      }));
-  });
-  handle(MAKER_INVOKE.LLAMACPP_DOWNLOAD, async (input) => {
+  handle(MAKER_INVOKE.LLAMACPP_ENSURE, ({ actions }) => actions.ensure());
+  handle(MAKER_INVOKE.LLAMACPP_STATUS, ({ actions }) => actions.status());
+  handle(MAKER_INVOKE.LLAMACPP_INSTALL, ({ downloads, check, signal }) =>
+    service.install(downloads, check, signal));
+  handle(MAKER_INVOKE.LLAMACPP_FILES, ({ downloads, check, signal }, repo) =>
+    listLlamaRepositoryFiles(repo, (name, budget) => resolveHfRepository(name, budget, downloads), check, signal));
+  handle(MAKER_INVOKE.LLAMACPP_DOWNLOAD, async ({ downloads, check, signal, actions }, input) => {
     const value = input as { repo?: unknown; file?: unknown } | null;
     if (!value || !validLlamaCppRepo(value.repo) || !validLlamaCppFile(value.file))
       throw new Error('INVALID_MODEL');
-    const active = captureOwner();
-    await service.download({ repo: value.repo, file: value.file });
-    // Publish immediately, like Ollama. A running router applies new models only
-    // after an explicit restart; downloading must not interrupt another task.
-    await publishModels(active);
+    await service.download({ repo: value.repo, file: value.file }, downloads, check, signal);
+    check();
+    await actions.publishModels();
   });
-  handle(MAKER_INVOKE.LLAMACPP_START, async () => {
-    const active = captureOwner();
-    await service.start(true);
-    await publishModels(active);
-  });
-  handle(MAKER_INVOKE.LLAMACPP_STOP, () => service.stop());
-  handle(MAKER_INVOKE.LLAMACPP_CANCEL, (action = 'cancel') => {
-    if (action === 'pause') return service.pause();
-    if (action === 'resume') return service.resume();
-    if (action === 'cancel') return service.cancel();
-    throw new Error('INVALID_MODEL');
-  });
+  handle(MAKER_INVOKE.LLAMACPP_START, ({ actions }) => actions.start());
+  handle(MAKER_INVOKE.LLAMACPP_STOP, ({ actions }) => actions.stop());
+  handle(MAKER_INVOKE.LLAMACPP_CANCEL, ({ actions }, action) => actions.cancel(action));
 }

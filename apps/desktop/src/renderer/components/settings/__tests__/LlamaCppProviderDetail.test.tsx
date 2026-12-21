@@ -99,6 +99,24 @@ describe('llama.cpp uses the Ollama detail flow', () => {
       }
     },
   );
+  it.each(['install', 'download'] as const)('展示 %s 的真实重试阶段，不把校验前的进度误报为完成', async kind => {
+    const maker = api(kind === 'download');
+    maker.llamaCppStatus.mockResolvedValue({
+      installed: kind === 'download', supported: true, running: false, models: [], catalog,
+      operation: {
+        kind, model: kind === 'download' ? variant : undefined, completed: 100, total: 100,
+        download: { phase: 'retrying', retryReason: 'timeout', attempt: 2, loaded: 99, total: 100,
+          percent: 99.9, speedBps: 0, etaSeconds: null },
+      },
+    });
+    render(<LlamaCppProviderDetail onChanged={() => {}} />);
+    const bar = await screen.findByRole('progressbar');
+    expect(bar.getAttribute('aria-valuetext')).toContain('downloadProgress.retry.timeout');
+    expect(bar.getAttribute('aria-valuenow')).toBe('99');
+    expect(bar.getAttribute('aria-label')).toBe(kind === 'download' ? variant.file : 'settings.providers.llamacpp.progress.install');
+    expect(maker.llamaCppDownload).not.toHaveBeenCalled();
+    expect(maker.llamaCppInstall).not.toHaveBeenCalled();
+  });
   it('only exposes pause when supported and resumes the same download after reopening', async () => {
     const maker = api(true);
     const snapshot = {

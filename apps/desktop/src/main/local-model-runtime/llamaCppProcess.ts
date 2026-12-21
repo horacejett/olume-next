@@ -1,6 +1,5 @@
-/** The pipe is held only by Cindy. EOF after SIGKILL/crash kills this owned
- * process group, including router model children. No persisted PID is trusted.
- * Arguments are positional, never interpolated into shell source. */
+// Copyright 2026 XD Inc. Apache-2.0. OLUME 适配 makecindy/cindy v0.1.198 llamaCppProcess.ts。
+/** OLUME 独占管道，异常退出时用 EOF 清理自己的进程组。参数按位置传递，不拼入 Shell 源码。 */
 export const LLAMACPP_OWNER_GUARD = `
 exec 3<&0
 "$@" 3<&- </dev/null &
@@ -18,5 +17,5 @@ export function llamaCppProcessCommand(
 ) {
   return platform === 'win32'
     ? { binary, args }
-    : { binary: '/bin/sh', args: ['-c', LLAMACPP_OWNER_GUARD, 'cindy-llamacpp', binary, ...args] };
+    : { binary: '/bin/sh', args: ['-c', LLAMACPP_OWNER_GUARD, 'olume-llamacpp', binary, ...args] };
 }

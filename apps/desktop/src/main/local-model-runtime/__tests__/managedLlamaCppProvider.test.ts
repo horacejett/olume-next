@@ -287,3 +287,16 @@ describe('managed llama.cpp provider', () => {
     expect(isManagedLlamaCppProvider(provider)).toBe(false);
   });
 });
+
+// v198 managedLlamaCppProvider.ts 写入回调（unit）。已有用例覆盖读后换号，
+// 这里验证排队后的写入授权丢失时，添加和目录同步都不会写入存储。
+it.each(['create', 'update'] as const)('%s 的写入授权已过期时不改动自定义供应商', async operation => {
+  vi.resetAllMocks();
+  const create = operation === 'create';
+  store.getCustomProvider.mockResolvedValue(create ? null : storedConfig(buildManagedLlamaCppProvider([])));
+  const models = create ? undefined : [{ id: 'model', repo: 'owner/repo', file: 'a.gguf', size: 1 }];
+  await expect(ensureManagedLlamaCppProvider(models, () => true, [], write =>
+    write(() => { throw new Error('OWNER_CHANGED'); }))).rejects.toThrow('OWNER_CHANGED');
+  expect(store.createCustomProvider).not.toHaveBeenCalled();
+  expect(store.updateCustomProviderIfUnchanged).not.toHaveBeenCalled();
+});
