@@ -25,6 +25,7 @@
 
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -37,12 +38,8 @@ function loadSharp(): SharpModule | null {
   if (sharpLoadAttempted) return sharpInstance;
   sharpLoadAttempted = true;
   try {
-    // 用 require 而非 import 是为了在 sharp 装不上的环境(如纯 type-check 跑测试)
-    // 不让顶层 import 把整个模块 boom 掉。
-    const req: NodeJS.Require =
-      typeof require !== 'undefined'
-        ? require
-        : (eval('require') as NodeJS.Require);
+    // CommonJS 打包后 import.meta.url 可能为空。
+    const req = createRequire(import.meta.url ?? __filename);
     sharpInstance = req('sharp') as SharpModule;
   } catch {
     sharpInstance = null;
@@ -190,11 +187,11 @@ export class ImageResizer {
    */
   async validate(absPath: string): Promise<boolean> {
     if (!absPath || typeof absPath !== 'string') return false;
-    return this.validateInput(absPath, { absPath });
+    return (await this.validateInput(absPath, { absPath })) === true;
   }
 
-  /** Validate the exact bytes a caller is about to embed. */
-  async validateBuffer(data: Buffer): Promise<boolean> {
+  /** 校验待内嵌的原始字节。解码器不可用或超时时返回 null，不能据此判定图片损坏。 */
+  async validateBuffer(data: Buffer): Promise<boolean | null> {
     if (!Buffer.isBuffer(data) || data.length === 0) return false;
     return this.validateInput(data, { bytes: data.length });
   }
@@ -202,9 +199,9 @@ export class ImageResizer {
   private async validateInput(
     input: string | Buffer,
     logMeta: Record<string, unknown>,
-  ): Promise<boolean> {
+  ): Promise<boolean | null> {
     const sharp = loadSharp();
-    if (!sharp) return false;
+    if (!sharp) return null;
 
     return this.acquireSlot(async () => {
       const work = sharp(input, {
@@ -228,18 +225,24 @@ export class ImageResizer {
           });
           return false;
         });
-      const timeout = new Promise<'timeout'>((resolve) => {
-        setTimeout(() => resolve('timeout'), this.cfg.timeoutMs).unref?.();
-      });
-      const result = await Promise.race([work, timeout]);
-      if (result === 'timeout') {
-        this.cfg.logger?.warn('image-resizer: image validation timeout', {
-          ...logMeta,
-          timeoutMs: this.cfg.timeoutMs,
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timeout = new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), this.cfg.timeoutMs);
+          timer.unref?.();
         });
-        return false;
+        const result = await Promise.race([work, timeout]);
+        if (result === 'timeout') {
+          this.cfg.logger?.warn('image-resizer: image validation timeout', {
+            ...logMeta,
+            timeoutMs: this.cfg.timeoutMs,
+          });
+          return null;
+        }
+        return result;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-      return result;
     });
   }
 

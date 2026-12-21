@@ -227,6 +227,22 @@ describe('ClaudeCodeAgent plan mode', () => {
     expect(validateBuffer).toHaveBeenCalledOnce();
   });
 
+  it('explains a rejected image without creating a native file mention or losing user text', async () => {
+    const workingDir = await makeTempDir();
+    const imagePath = path.join(workingDir, '@broken.png');
+    await fs.writeFile(imagePath, Buffer.from('89504e470d0a1a0a', 'hex'));
+    const validateBuffer = vi.fn(async () => false);
+    const content = await toClaudeSdkContent([
+      { type: 'text', text: 'FIRST_TEXT keep this request' },
+      { type: 'image', path: imagePath, mimeType: 'image/png' },
+    ], { process: async input => input, validateBuffer });
+    expect(content).toEqual(expect.stringContaining('FIRST_TEXT keep this request'));
+    expect(content).toEqual(expect.stringContaining('failed image validation'));
+    expect(content).not.toContain('@');
+    expect(content).not.toContain(workingDir);
+    expect(validateBuffer).toHaveBeenCalledOnce();
+  });
+
   it('keeps review text, file references, and a native image in one real SDK turn', async () => {
     const { handle, queryPrompt, workingDir } = await startPlanSession(
       false,
@@ -629,8 +645,9 @@ describe('ClaudeCodeAgent plan mode', () => {
     await handle.close();
   });
 
-  it('keeps a truncated image as a path reference instead of native inline data', async () => {
+  it('explains a truncated image without sending a path for native hydration', async () => {
     const { handle, queryPrompt, workingDir } = await startPlanSession(false);
+    const iterator = handle.events()[Symbol.asyncIterator]();
     const imagePath = path.join(workingDir, 'truncated.png');
     await fs.writeFile(
       imagePath,
@@ -647,7 +664,51 @@ describe('ClaudeCodeAgent plan mode', () => {
     });
 
     const sdkInput = (await nextInput).value;
-    expect(sdkInput?.message?.content).toBe(`@"${imagePath}" Inspect this image.`);
+    expect(sdkInput?.message?.content).toContain('Inspect this image.');
+    expect(sdkInput?.message?.content).toContain('failed image validation');
+    expect(sdkInput?.message?.content).not.toContain('@');
+    expect(sdkInput?.message?.content).not.toContain(imagePath);
+    const events = [await nextEvent(iterator), await nextEvent(iterator)];
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'error',
+      data: { message: expect.stringContaining('已跳过该图片并保留文字'), isTerminal: false },
+    }));
+    await handle.close();
+  });
+
+  it('keeps original image numbers and only valid attachment identities when steering', async () => {
+    const { handle, queryPrompt, workingDir } = await startPlanSession(false);
+    const events = handle.events()[Symbol.asyncIterator]();
+    const inputs = queryPrompt[Symbol.asyncIterator]();
+    const bad = path.join(workingDir, 'broken.png');
+    const good = path.join(workingDir, 'healthy.png');
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    await fs.writeFile(bad, Buffer.from(png, 'base64').subarray(0, 8));
+    await fs.writeFile(good, Buffer.from(png, 'base64'));
+    await handle.send({ type: 'user', content: 'Start the turn.' });
+    await inputs.next();
+    await handle.steer({
+      type: 'user',
+      content: [
+        { type: 'text', text: 'Inspect image two.' },
+        { type: 'image', path: bad, managedUrl: 'xdt-image://session/bad.png' },
+        { type: 'image', path: good, managedUrl: 'xdt-image://session/good.png' },
+      ],
+    });
+
+    const content = (await inputs.next()).value?.message?.content;
+    expect(content).toEqual([
+      { type: 'text', text: '[Original image 2]' },
+      expect.objectContaining({ type: 'image', source: expect.objectContaining({ data: png }) }),
+      { type: 'text', text: expect.stringContaining('Inspect image two.') },
+    ]);
+    expect(content[2].text).toContain(JSON.stringify({ image: 2, uri: 'xdt-image://session/good.png' }));
+    expect(content[2].text).not.toContain('xdt-image://session/bad.png');
+    expect(content[2].text).not.toContain(bad);
+    expect([await nextEvent(events), await nextEvent(events)]).toContainEqual(expect.objectContaining({
+      type: 'error',
+      data: { message: expect.stringContaining('broken.png'), isTerminal: false },
+    }));
     await handle.close();
   });
 
