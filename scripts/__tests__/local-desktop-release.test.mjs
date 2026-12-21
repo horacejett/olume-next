@@ -91,7 +91,7 @@ test('单 DMG 交付核对冻结源码和待发副本，失败不留包，成功
   const info = JSON.parse(fs.readFileSync(buildInfo, 'utf8'));
   info.files.pop();
   fs.writeFileSync(buildInfo, JSON.stringify(info));
-  const options = { root: distribution, buildInfo, freeze: info.commitSha, teamId: '1234567890', parity: true };
+  const options = { root: distribution, buildInfo, freeze: info.commitSha, teamId: '1234567890' };
   const check = (node, args) => {
     assert.equal(node, process.execPath);
     assert.ok(fs.existsSync(args[0]));
@@ -104,10 +104,27 @@ test('单 DMG 交付核对冻结源码和待发副本，失败不留包，成功
   assert.throws(() => deliverStandaloneDmg({ ...options, freeze: '0'.repeat(40) }, check), /冻结提交/);
   assert.throws(() => deliverStandaloneDmg(options, () => { throw new Error('漏合'); }), /漏合/);
   assert.deepEqual(fs.readdirSync(distribution), []);
+  assert.throws(() => deliverStandaloneDmg({ ...options, fixScope: '  ' }, check), /修复范围/);
+  assert.throws(() => deliverStandaloneDmg({ ...options, parity: true, fixScope: '重连' }, check), /不能同时/);
   const target = deliverStandaloneDmg(options, check);
   assert.equal(fs.readFileSync(target, 'utf8'), '0.0.66 installer');
   fs.writeFileSync(target, '原有文件');
   assert.throws(() => deliverStandaloneDmg(options, check), { code: 'EEXIST' });
   assert.equal(fs.readFileSync(target, 'utf8'), '原有文件');
   assert.deepEqual(fs.readdirSync(distribution), [info.files[0].name]);
+});
+
+test('仅显式声明修复范围可跳过全量对齐，仍须核对上游、冻结提交与包内代码', t => {
+  const { root, distribution } = sandbox(t);
+  const buildInfo = build(root, '0.0.66');
+  const info = JSON.parse(fs.readFileSync(buildInfo, 'utf8'));
+  info.files.pop();
+  fs.writeFileSync(buildInfo, JSON.stringify(info));
+  const target = deliverStandaloneDmg({
+    root: distribution, buildInfo, freeze: info.commitSha, teamId: '1234567890', fixScope: '连接断线恢复',
+  }, (node, args) => {
+    for (const flag of ['--online', '--release', '--freeze', '--delivery-dmg', '--team-id']) assert.ok(args.includes(flag));
+    assert.ok(!args.includes('--require-parity'));
+  });
+  assert.ok(fs.existsSync(target));
 });

@@ -142,7 +142,13 @@ async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
 }
 
 // 单独分发的镜像在最终目录内核验临时副本。任一检查失败都不产生可交付文件。
-export function deliverStandaloneDmg({ root, buildInfo, teamId, freeze, parity }, verify = execFileSync) {
+export function deliverStandaloneDmg({ root, buildInfo, teamId, freeze, parity, fixScope }, verify = execFileSync) {
+  // 常规交付默认检查全部模块，修复版必须明确标出本次范围。
+  if (fixScope !== undefined) {
+    if (parity) throw new Error('不能同时声明全量追平与局部修复');
+    if (!fixScope.trim()) throw new Error('需要说明修复范围');
+    console.warn('仅交付指定修复，未按全模块追平验收', fixScope.trim());
+  }
   const info = validateBuildInfo(readJSON(buildInfo), true);
   if (info.commitSha !== freeze) throw new Error('交付记录与冻结提交不一致');
   const [asset] = info.files;
@@ -156,7 +162,7 @@ export function deliverStandaloneDmg({ root, buildInfo, teamId, freeze, parity }
     verify(process.execPath, [
       path.resolve(import.meta.dirname, '../../../../scripts/check-upstream-integration.mjs'),
       '--delivery-dmg', record, '--team-id', teamId, '--freeze', freeze, '--online', '--release',
-      ...(parity ? ['--require-parity'] : []),
+      ...(fixScope === undefined ? ['--require-parity'] : []),
     ], { stdio: 'inherit' });
     const target = path.join(output, asset.name);
     fs.linkSync(verifyBytes(temp, asset), target);
@@ -250,11 +256,12 @@ async function main() {
     'expect-current': { type: 'string' },
     freeze: { type: 'string' },
     'require-parity': { type: 'boolean' },
+    'fix-scope': { type: 'string' },
   } });
   if (!values.root) throw new Error('需要 --root 指定独立本地发行目录');
   if (command === 'deliver-dmg' && values['build-info'] && values['team-id'] && values.freeze) {
     console.log(deliverStandaloneDmg({ root: values.root, buildInfo: values['build-info'], teamId: values['team-id'],
-      freeze: values.freeze, parity: values['require-parity'] }));
+      freeze: values.freeze, parity: values['require-parity'], fixScope: values['fix-scope'] }));
   } else if (command === 'stage' && values['build-info'] && values['team-id']) {
     console.log(await stageDesktopRelease({ root: values.root, buildInfo: values['build-info'], teamId: values['team-id'] }));
   } else if ((command === 'promote' || command === 'withdraw') && values.version && values['expect-current']) {
