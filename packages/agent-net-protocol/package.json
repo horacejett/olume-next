@@ -2,6 +2,7 @@
   "name": "@cindy/agent-net-protocol",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -9,14 +10,14 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --out-dir dist",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
-    "@types/node": "*",
+    "@types/node": "^22.0.0",
+    "tsup": "^8.3.0",
     "typescript": "^5.7.0",
     "vitest": "^3.2.4"
-  },
-  "license": "Apache-2.0"
+  }
 }
