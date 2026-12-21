@@ -3,6 +3,7 @@
  * /ctr 锁与接管 binding 才能对齐);私聊卡保持 operator.open_id。
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadFeishuSdk } from '../sdk.js';
 
 import { feishuEvents } from '../events.js';
 import type { IMCardActionEvent } from '../../types.js';
@@ -153,6 +154,7 @@ afterEach(async () => {
 });
 
 beforeAll(async () => {
+  await loadFeishuSdk();
   wsClient = await import('../wsClient.js');
 });
 
@@ -165,6 +167,25 @@ afterAll(() => {
 });
 
 describe('feishu card action inbound', () => {
+  it.each(['card.action.trigger', 'card.action.trigger_v1'])(
+    'drops pending and late %s actions from a previous connection',
+    async (handler) => {
+      await connect();
+      const events = collectCardActions();
+      const stale = mocks.eventHandlers[handler]!;
+      await stale(cardActionPayload());
+      await wsClient.stop({ announceOffline: false });
+      await connect();
+      await stale(cardActionPayload());
+      await settleImmediate();
+      expect(events).toHaveLength(0);
+
+      await mocks.eventHandlers[handler]!(cardActionPayload());
+      await settleImmediate();
+      expect(events).toHaveLength(1);
+    },
+  );
+
   it('normalizes group card senderId to the registered lane', async () => {
     mocks.resolveCardLane.mockReturnValue('g/oc_chat1/omt_t1');
     await connect();
