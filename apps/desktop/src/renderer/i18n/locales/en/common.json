@@ -1149,6 +1149,8 @@
     "directConnection": "Direct to computer",
     "videoRelay": "Server video relay",
     "screenshotRelay": "Server screenshot relay",
+    "networkRoundTrip": "Round trip {{value}} ms",
+    "packetLoss": "Loss {{value}}",
     "shortcut": {
       "open": "Open remote desktop",
       "checking": "Checking remote desktop…",
@@ -1165,6 +1167,7 @@
     },
     "viewer": {
       "displayPanel": "Display & Sound",
+      "showConnectionInfo": "Show connection info on the picture",
       "clipboardPanel": "Clipboard",
       "securityPanel": "Security",
       "controlGroup": "Remote control",

@@ -20,6 +20,7 @@ import {
   type RemoteDesktopRequest,
   type DesktopInput,
 } from '@cindy/device-link';
+import { readVideoReceiveQuality, type VideoReceiveQuality } from '@cindy/maker-shared/remote-desktop-quality';
 import { mountRemoteDesktopViewer } from '@cindy/maker-shared/remote-desktop-viewer';
 import { extractIpcError } from '@/utils/ipcError';
 import { createLogger } from '@/lib/logger';
@@ -57,6 +58,7 @@ export interface ViewerSnapshot {
   displayId: string;
   transport: '' | 'video' | 'direct' | 'relay' | 'screenshots';
   latency: number | null;
+  videoQuality: VideoReceiveQuality | null;
   settings: RemoteDesktopVideoSettings;
   ready: boolean;
   scaleMode?: 'fit' | 'actual' | 'custom';
@@ -92,6 +94,12 @@ function connectionBudget(caps: RemoteDesktopCapabilities | null): number {
   );
 }
 
+function viewerFailureCode(error: unknown): string {
+  if (error instanceof Error && /^(DESKTOP_STOPPED|DESKTOP_PRIVACY_(TIMEOUT|UNAVAILABLE))$/.test(error.message))
+    return error.message;
+  return extractIpcError(error)?.message ?? 'DESKTOP_UNAVAILABLE';
+}
+
 const CLIPBOARD_FAILURE_KEYS: Record<string, string> = {
   DESKTOP_VIEW_ONLY: 'remoteDesktop.viewer.controlRequired',
   CLIPBOARD_UNSUPPORTED: 'remoteDesktop.viewer.clipboardUnsupported',
@@ -123,6 +131,7 @@ export class DesktopViewerController {
     displayId: '',
     transport: '',
     latency: null,
+    videoQuality: null,
     settings: { fps: 30, quality: 'auto', audio: true },
     ready: false,
     preferences: { ...DEFAULT_VIEWER_PREFERENCES },
@@ -216,6 +225,7 @@ export class DesktopViewerController {
               },
             }
           : null,
+      onAttempt: () => this.clearVideoQuality(),
       onOfferStart: (lease) => {
         this.offers.add(lease);
         this.videoStream++;
@@ -226,8 +236,10 @@ export class DesktopViewerController {
         this.applySettings();
       },
     });
+    const platform = globalThis.window?.electronAPI?.platform;
     this.runtime = mountRemoteDesktopViewer(root, (message) => this.message(message), {
       desktop: true,
+      lowLatencyVideo: platform === 'darwin' ? 'after-idle' : platform === 'win32',
       net: REMOTE_DESKTOP_NETWORK,
       iceServers: REMOTE_DESKTOP_ICE_SERVERS,
       keyCodes: DESKTOP_KEY_CODES,
@@ -248,7 +260,7 @@ export class DesktopViewerController {
       setInterval(() => {
         void this.refreshSafety();
         if (this.statsAt && Date.now() - this.statsAt > 5000)
-          this.publish({ receiveRate: null, latency: null });
+          this.publish({ receiveRate: null, latency: null, videoQuality: null });
       }, 1500),
     ];
   }
@@ -340,7 +352,7 @@ export class DesktopViewerController {
         request.op === 'offer' || request.op === 'ice' ? this.media.attemptId : undefined,
       )) as T;
     } catch (error) {
-      const message = extractIpcError(error)?.message ?? 'DESKTOP_UNAVAILABLE';
+      const message = viewerFailureCode(error);
       if (epoch === this.epoch)
         this.lastRequestFailure = {
           at: Date.now(),
@@ -422,6 +434,7 @@ export class DesktopViewerController {
       ready: false,
       transport: '',
       latency: null,
+      videoQuality: null,
       receiveRate: null,
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
       fittedDisplay: null,
@@ -512,8 +525,15 @@ export class DesktopViewerController {
       (/DESKTOP_(VIEW_ONLY|INPUT_(BUSY|UNSUPPORTED|UNAVAILABLE|TIMEOUT))/.test(code)
         ? 'controlUnavailable'
         : null);
+    // A terminal host refusal retires the last frame with the lease.
+    if (blocked) {
+      const stopped = code === 'DESKTOP_STOPPED' || this.state.ready;
+      this.cancel(false);
+      this.publish({ status: stopped ? 'stopped' : 'disconnected', error: blocked });
+      return;
+    }
     this.cancel(true);
-    this.publish({ status: 'reconnecting', error: blocked });
+    this.publish({ status: 'reconnecting', error: null });
     this.retryAt = Date.now() + this.retryDelay;
     this.retryDelay = Math.min(15000, this.retryDelay * 2);
   }
@@ -596,6 +616,7 @@ export class DesktopViewerController {
       return;
     this.pendingSettings = false;
     this.mediaChanging = true;
+    this.clearVideoQuality();
     this.runtime.receive({
       type: 'videoSettings',
       audio: this.state.settings.audio && this.state.caps?.systemAudio === true,
@@ -685,8 +706,15 @@ export class DesktopViewerController {
   releaseInput(): void {
     this.runtime.receive({ type: 'releaseInput' });
   }
+  private clearVideoQuality(): void {
+    if (this.state.videoQuality) this.publish({ videoQuality: null });
+  }
   /** Hiding keeps the session but pauses the host's video; showing resumes it. */
   setHidden(hidden: boolean): void {
+    if (hidden !== this.hidden) {
+      this.runtime.receive({ type: 'statsVisibility', hidden });
+      this.clearVideoQuality();
+    }
     if (this.hiddenTimer) clearTimeout(this.hiddenTimer);
     this.hiddenTimer = null;
     this.hidden = hidden;
@@ -793,7 +821,7 @@ export class DesktopViewerController {
       try {
         await this.api.clipboard(generation, action);
       } catch (error) {
-        throw new Error(extractIpcError(error)?.message ?? 'DESKTOP_UNAVAILABLE');
+        throw new Error(viewerFailureCode(error));
       }
     });
     this.clipboardQueue = transfer;
@@ -1089,11 +1117,13 @@ export class DesktopViewerController {
         this.statsAt = now;
         this.runtime.receive({
           type: 'frame',
+          epoch: lease.lease,
           jpeg: result.jpeg,
           ...('cursor' in result ? { cursor: result.cursor } : {}),
         });
       }
     } catch (error) {
+      if (this.streaming && error instanceof Error && error.message === 'INVOKE_TIMEOUT') return;
       if (this.session.lease === lease) this.fail(error, 'frame');
     } finally {
       if (this.frameBusy === lease.lease) this.frameBusy = null;
@@ -1114,23 +1144,31 @@ export class DesktopViewerController {
           this.publish({ scaleMode: message.mode });
         break;
       case 'streaming':
+        if (message.attemptId !== undefined && !this.media.matches(message.attemptId)) break;
         this.streaming = true;
-        this.publish({ transport: 'video', latency: null });
+        this.publish({ transport: 'video', latency: null, videoQuality: null });
         this.present('live');
         void this.syncHidden();
         break;
       case 'framePresented':
         if (this.streaming) break;
-        this.publish({ transport: 'screenshots', latency: null });
+        this.publish({ transport: 'screenshots', latency: null, videoQuality: null });
         this.present('compatibility');
         break;
       case 'fallback':
+        if (message.attemptId !== undefined && !this.media.matches(message.attemptId)) break;
         this.mediaChanging = false;
         this.streaming = false;
         this.abandonChannelRequests();
-        this.publish({ transport: 'screenshots', status: 'compatibility', latency: null });
+        this.publish({ transport: 'screenshots', status: 'compatibility', latency: null, videoQuality: null });
         this.applySettings();
         break;
+      case 'channelClosed': {
+        if (!this.streaming || !this.media.matches(message.attemptId)) break;
+        // Current hosts keep heartbeat on signaling even with video active.
+        void this.heartbeat();
+        break;
+      }
       case 'channelRequestState':
         // The channel could not take it: nothing ran, use the relay.
         if (typeof message.id === 'string' && message.sent !== true)
@@ -1154,19 +1192,22 @@ export class DesktopViewerController {
         break;
       }
       case 'reconnecting':
-        this.publish({ status: 'reconnecting' });
+        if (message.attemptId !== undefined && !this.media.matches(message.attemptId)) break;
+        this.publish({ status: 'reconnecting', videoQuality: null });
         break;
       case 'network': {
         const transport = message.transport;
         // Only the presented video may supply its route/RTT. JPEG fallback
         // must not inherit a previous video's route or latency.
         if (
-          !this.streaming ||
+          !this.streaming || this.hidden || this.state.status === 'reconnecting' ||
+          (message.attemptId !== undefined && !this.media.matches(message.attemptId)) ||
           (transport !== 'video' && transport !== 'direct' && transport !== 'relay')
         )
           break;
         this.publish({
           transport,
+          videoQuality: this.mediaChanging ? null : readVideoReceiveQuality(message),
           receiveRate:
             typeof message.bytesPerSecond === 'number' &&
             Number.isFinite(message.bytesPerSecond) &&

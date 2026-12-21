@@ -11,6 +11,8 @@ const lifecycle = vi.hoisted(() => ({
   disposed: vi.fn(),
   releaseInput: vi.fn(),
   setControl: vi.fn(),
+  settings: vi.fn(),
+  preference: vi.fn(),
   zoom: vi.fn(),
   fit: vi.fn(),
   actualSize: vi.fn(),
@@ -20,7 +22,7 @@ const lifecycle = vi.hoisted(() => ({
   fitDisplay: vi.fn(async () => {}),
   restoreDisplay: vi.fn(async () => {}),
   resolution: vi.fn(async () => {}),
-  clipboard: vi.fn(async (_action: 'copy' | 'paste') => {}),
+  clipboard: vi.fn<(action: 'copy' | 'paste') => Promise<void>>(async () => {}),
   update: null as ((state: ViewerSnapshot) => void) | null,
 }));
 vi.mock('../viewerController', async (importOriginal) => ({
@@ -37,6 +39,8 @@ vi.mock('../viewerController', async (importOriginal) => ({
     dispose = lifecycle.disposed;
     releaseInput = lifecycle.releaseInput;
     setControl = lifecycle.setControl;
+    settings = lifecycle.settings;
+    preference = lifecycle.preference;
     zoom = lifecycle.zoom;
     fit = lifecycle.fit;
     actualSize = lifecycle.actualSize;
@@ -91,6 +95,7 @@ it.each(clipboardNotices)('shows %s briefly without retry', async (notice) => {
     closing: false,
     displayId: 'one',
     transport: 'direct',
+    videoQuality: null,
     latency: null,
     receiveRate: null,
     settings: { fps: 30, quality: 'auto', audio: false },
@@ -201,6 +206,7 @@ it('confirms toolbar and native exits, keeps cancellation connected, and discard
     caps: null,
     displayId: '',
     transport: 'direct',
+    videoQuality: null,
     latency: null,
     settings: { fps: 30, quality: 'auto', audio: true },
     ready: true,
@@ -308,6 +314,7 @@ it('hides view-only controls and enables desktop actions only after control is c
     error: null,
     displayId: 'one',
     transport: 'direct',
+    videoQuality: null,
     latency: null,
     settings: { fps: 30, quality: 'auto', audio: false },
     caps: {
@@ -425,20 +432,29 @@ it('hides view-only controls and enables desktop actions only after control is c
 });
 
 it.each([
-  ['direct', '电脑直连'],
-  ['relay', '服务器视频中转'],
-  ['screenshots', '服务器截图中转'],
-] as const)('shows %s beside control status in the toolbar', async (transport, label) => {
+  ['direct', '电脑直连', false, true, 12.4],
+  ['relay', '服务器视频中转', true, false, 0],
+  ['screenshots', '服务器截图中转', true, false, null],
+] as const)('toggles the picture overlay for %s without changing the panel or session', async (transport, label, isFullscreen, controlling, latency) => {
+  const storageKey = 'remoteDesktop.viewer.showConnectionInfo';
+  onTestFinished(() => localStorage.removeItem(storageKey));
+  if (transport === 'relay') localStorage.setItem(storageKey, 'invalid');
+  fullscreen.value = isFullscreen;
   await i18n.changeLanguage('zh-CN');
+  let changeLocale!: (locale: string) => void;
   Object.assign(window, {
     electronAPI: {
       remoteDesktopViewer: {
         onActive: () => () => {},
-        onLocale: () => () => {},
+        onLocale: (listener: typeof changeLocale) => {
+          changeLocale = listener;
+          return () => {};
+        },
         onCloseRequested: () => () => {},
         state: async () => ({ generation: 1 }),
         rendererReady: async () => {},
         presentationReady: async () => {},
+        inputFocus: async () => {},
       },
     },
   });
@@ -453,7 +469,8 @@ it.each([
         lockOnExit: false,
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
-      receiveRate: null,
+      receiveRate: 142_000,
+      videoQuality: transport === 'screenshots' ? null : { decodedFps: 1.4, packetLossPercent: 0.4 },
       closing: false,
       credential: null,
       credentialBusy: false,
@@ -461,20 +478,71 @@ it.each([
       fittedDisplay: null,
       target: null,
       ready: true,
-      controlling: true,
+      controlling,
       controlPending: false,
-      status: 'live',
+      status: transport === 'screenshots' ? 'compatibility' : 'live',
       error: null,
       caps: null,
       displayId: 'one',
       transport,
-      latency: null,
+      latency,
       settings: { fps: 30, quality: 'auto', audio: false },
     }),
   );
   const toolbar = within(view.container.querySelector('header')!);
-  expect(toolbar.getByText('正在控制')).toBeDefined();
+  const overlay = () => view.container.querySelector<HTMLElement>('.remote-viewer-network-overlay');
+  const display = toolbar.getByRole('button', { name: '影音' });
+  const checkConnectionText = (surface: HTMLElement | null) => {
+    const text = surface?.textContent?.replace(/\s+/g, ' ');
+    expect(text).toContain(`${label} · 142 KB/s`);
+    if (transport === 'screenshots') {
+      expect(text).not.toMatch(/网络往返|\d+ ms|FPS|丢包/);
+    } else {
+      const roundTrip = transport === 'direct' ? '12 ms' : '0 ms';
+      expect(text).toContain(`142 KB/s · 网络往返 ${roundTrip} · 1.4 FPS · 丢包 0.4%`);
+    }
+  };
+
+  if (controlling) expect(toolbar.getByText('正在控制')).toBeDefined();
   expect(toolbar.getByText(label)).toBeDefined();
+  expect(overlay()).toBeNull();
+  fireEvent.click(display);
+  const panel = screen.getByRole('dialog', { name: '影音' });
+  const toggle = within(panel).getByRole('switch', { name: '在画面上显示连接信息' });
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  checkConnectionText(panel);
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expect(localStorage.getItem(storageKey)).toBe('true');
+  checkConnectionText(overlay());
+  if (transport === 'direct') {
+    for (const [locale, name, roundTrip, previousLabel] of [
+      ['en', 'Display & Sound', 'Round trip 12 ms', '网络往返'],
+      ['zh-CN', '影音', '网络往返 12 ms', 'Round trip'],
+    ] as const) {
+      await act(async () => changeLocale(locale));
+      for (const surface of [screen.getByRole('dialog', { name }), overlay()!]) {
+        expect(within(surface).getByText(`· ${roundTrip}`)).toBeDefined();
+        expect(surface.textContent).not.toContain(previousLabel);
+      }
+    }
+  }
+  fireEvent.keyDown(panel, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: '影音' })).toBeNull();
+  checkConnectionText(overlay());
+  expect(toolbar.getByText(label)).toBeDefined();
+
+  fireEvent.click(display);
+  const reopened = screen.getByRole('dialog', { name: '影音' });
+  fireEvent.click(within(reopened).getByRole('switch', { name: '在画面上显示连接信息' }));
+  expect(overlay()).toBeNull();
+  expect(localStorage.getItem(storageKey)).toBeNull();
+  checkConnectionText(reopened);
+  expect(lifecycle.created).toHaveBeenCalledTimes(1);
+  expect(lifecycle.disposed).not.toHaveBeenCalled();
+  expect(lifecycle.settings).not.toHaveBeenCalled();
+  expect(lifecycle.preference).not.toHaveBeenCalled();
 });
 
 it('announces an active privacy screen without a banner or toolbar setting markers', async () => {
@@ -517,6 +585,7 @@ it('announces an active privacy screen without a banner or toolbar setting marke
       caps: null,
       displayId: 'one',
       transport: 'direct',
+      videoQuality: null,
       latency: null,
       settings: { fps: 30, quality: 'auto', audio: false },
     }),
@@ -670,6 +739,7 @@ it('splits display size into a ratio choice and recommended resolutions for this
     },
     displayId: 'one',
     transport: 'direct',
+    videoQuality: null,
     latency: null,
     settings: { fps: 30, quality: 'auto', audio: false },
     ready: true,
@@ -792,6 +862,7 @@ it('explains why a manual clipboard transfer failed and clears it on the next at
       error: null,
       displayId: 'one',
       transport: 'direct',
+      videoQuality: null,
       latency: null,
       settings: { fps: 30, quality: 'auto', audio: false },
       caps: {
