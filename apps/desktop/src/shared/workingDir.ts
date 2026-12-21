@@ -36,6 +36,27 @@ export function normalizeWorkingDirForStorage(raw: string | null | undefined): s
   return out;
 }
 
+export function workingDirComparisonKey(
+  raw: string | null | undefined,
+  options: { windows?: boolean } = {},
+): string | null {
+  const normalized = normalizeWorkingDirForStorage(raw);
+  if (normalized === null) return null;
+  const windows =
+    options.windows ?? (typeof process !== 'undefined' && process.platform === 'win32');
+  return windows && isWindowsPathLike(normalized) ? normalized.toLowerCase() : normalized;
+}
+
+export function workingDirEquals(
+  left: string | null | undefined,
+  right: string | null | undefined,
+  options: { windows?: boolean } = {},
+): boolean {
+  const a = workingDirComparisonKey(left, options);
+  const b = workingDirComparisonKey(right, options);
+  return a !== null && b !== null && a === b;
+}
+
 /**
  * Normalize the directory used to read or write project settings.
  *

@@ -203,8 +203,13 @@ describe('ChatInput session switch focus contract', () => {
       'if (result === false) {',
       'finishAgentSendDispatch();',
     );
-    const worktreeSendBlock = extractBetween(
+    const pluginSendBlock = extractBetween(
       newMakerDraftRouteSource,
+      'if (selectedPluginEngine && !matchNavigationCommandName(message))',
+      'if (effectiveCollab.enabled && collabPolicy.loading)',
+    );
+    const worktreeSendBlock = extractBetween(
+      newMakerDraftRouteSource.slice(newMakerDraftRouteSource.indexOf('if (!isRemoteProjectDraft && wt.enabled && wt.baseRepo)')),
       'const accepted = await makerChatStore.sendMessage(',
       'worktreeCreationStore.clear(newSession.id);',
     );
@@ -212,8 +217,10 @@ describe('ChatInput session switch focus contract', () => {
     expect(chatInputSource).toContain('findGhostByCommand(eligibleGhosts, ghostCommandToken.word, ghostCommandToken.namespace)');
     expect(chatInputSource).toContain('onAccepted: markRecentPluginUsage');
     expect(successfulSendBlock).toContain('markRecentPluginUsage();');
-    // 本机首条 / worktree 首条 / 远程普通首条直接发送 / 远程视图交接 四处受理点。
-    expect(newMakerDraftRouteSource.match(/opts\?\.onAccepted\?\.\(\);/g)).toHaveLength(4);
+    // 本地插件引擎 / 本机首条 / worktree 首条 / 远程普通首条直接发送 / 远程视图交接。
+    expect(newMakerDraftRouteSource.match(/opts\?\.onAccepted\?\.\(\);/g)).toHaveLength(5);
+    expect(pluginSendBlock).toContain('const accepted = await makerChatStore.sendMessage(');
+    expect(pluginSendBlock).toContain('if (!isCurrent() || !accepted) return false;\n          opts?.onAccepted?.();');
     expect(worktreeSendBlock).toContain('if (accepted) {');
     expect(worktreeSendBlock).toContain('opts?.onAccepted?.();');
     expect(worktreeSendBlock).toContain(

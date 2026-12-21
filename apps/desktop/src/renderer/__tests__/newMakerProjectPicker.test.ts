@@ -1786,8 +1786,11 @@ describe('New Maker 草稿的 wire model id 口径', () => {
       newMakerDraftRouteSource.indexOf('// ─── 用户改 workingDir', handlerStart),
     );
     // 本地草稿落 lastByVendor(→ createSession)、device-link 草稿落 dlSel、远程 Agent 换落点
-    // 时播种那台电脑的 dlSel —— 三条都用 selection.modelId(wire id),一处都不能换成行 id。
-    expect((handler.match(/model: selection\.modelId,/g) ?? []).length).toBe(3);
+    // 时播种那台电脑的 dlSel、SSH 工作目录记忆 —— 四条都用原始 wire id。
+    expect((handler.match(/model: selection\.modelId,/g) ?? []).length).toBe(4);
+    const sshChoice = handler.slice(handler.indexOf('if (workdirModelMemoryTarget)'), handler.indexOf('const nextPrefs ='));
+    expect(sshChoice).toContain('rememberLocalWorkdirModelChoice(');
+    expect(sshChoice).toContain('model: selection.modelId,');
     // 归一化行 id 不进草稿层,连字段都不该出现在写入实参里。
     expect(handler).not.toContain('rowModelId');
   });
@@ -1824,7 +1827,7 @@ describe('New Maker 草稿的 wire model id 口径', () => {
     expect(carryCalls.length).toBe(6);
     // SSH 分支用 ssh 侧解析的提交值(≠ draftInitialModel)。
     expect(newMakerDraftRouteSource).toContain(
-      'carryDraftFavoriteAnchorToSession(newSession.id, draftVendor, sshModel, sshProviderId)',
+      'carryDraftFavoriteAnchorToSession(newSession.id, sshVendor, sshModel, sshProviderId)',
     );
     // 两条 device-link 远程分支(发送 / Goal)都用 createArgs 里实际提交的 model
     // (被控端目录校准后的值),各自出现在 remoteSessionId 之后。

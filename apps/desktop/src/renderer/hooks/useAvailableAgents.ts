@@ -13,7 +13,7 @@
  * 加载语义:未加载完成时 `loaded=false` 且 `availableVendors` 为空;消费方必须把
  * "未加载" 当作 "先别隐藏任何入口"(避免异步 fetch 期间误隐藏合法 agent)。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 
 import type { MakerVendor } from '@/lib/ccAgent.types';
 import { createLogger } from '@/lib/logger';
@@ -223,59 +223,79 @@ function loadAvailableAgents(deviceId?: string | null): Promise<ReadonlySet<Make
   return promise;
 }
 
+const EMPTY_VENDORS: ReadonlySet<MakerVendor> = new Set();
+
 export interface UseAvailableAgentsResult {
-  /** runtime 已注册的 vendor 集合(cc/codex/pi);loaded=false 时为空。 */
   availableVendors: ReadonlySet<MakerVendor>;
-  /** 首次结果是否已返回。未加载完成时消费方不应据此隐藏任何入口。 */
   loaded: boolean;
+  loading: boolean;
+  retry?: () => void;
 }
 
-/**
- * @param deviceId 省略/undefined = 本机;传值 = 该被控端(device-link)。
- */
-export function useAvailableAgents(deviceId?: string | null): UseAvailableAgentsResult {
-  const cached = agentsCache.get(cacheKeyOf(deviceId));
-  // 初值取缓存:同一 deviceId 已经查过时,新实例挂载即出值,不再走一遍「空集合 → loaded」
-  // 的闪帧。useState 的 lazy 初值只在首次 render 取一次,后续由下面的 effect 维护。
+export function useAvailableAgents(deviceId?: string | null, requested = true): UseAvailableAgentsResult {
+  const enabled = requested;
+  const key = cacheKeyOf(deviceId);
+  const cached = enabled ? agentsCache.get(key) : undefined;
+  const [ownerKey, setOwnerKey] = useState<string | null>(() => (enabled ? key : null));
   const [availableVendors, setAvailableVendors] = useState<ReadonlySet<MakerVendor>>(
-    () => cached?.vendors ?? new Set(),
+    () => cached?.vendors ?? EMPTY_VENDORS,
   );
   const [loaded, setLoaded] = useState(() => cached !== undefined);
+  const [loading, setLoading] = useState(() => enabled && cached === undefined);
+  const [attempt, retry] = useReducer((value: number) => value + 1, 0);
 
   useEffect(() => {
+    if (!enabled) {
+      setOwnerKey(null);
+      return;
+    }
     let cancelled = false;
-    const hit = agentsCache.get(cacheKeyOf(deviceId));
-    setAvailableVendors(hit?.vendors ?? new Set());
+    const targetKey = cacheKeyOf(deviceId);
+    const hit = agentsCache.get(targetKey);
+    setOwnerKey(targetKey);
+    setAvailableVendors(hit?.vendors ?? EMPTY_VENDORS);
     setLoaded(hit !== undefined);
-    const key = cacheKeyOf(deviceId);
+    if (hit !== undefined) {
+      setLoading(false);
+    }
     const run = (): void => {
-      const requestGeneration = currentAgentsCacheGeneration(key);
+      const requestGeneration = currentAgentsCacheGeneration(targetKey);
+      setLoading(true);
       loadAvailableAgents(deviceId)
         .then((vendors) => {
-          if (cancelled || currentAgentsCacheGeneration(key) !== requestGeneration) return;
+          if (
+            cancelled ||
+            currentAgentsCacheGeneration(targetKey) !== requestGeneration
+          ) {
+            return;
+          }
           setAvailableVendors(vendors);
           setLoaded(true);
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          // fail-open:查询失败时不隐藏任何入口(loaded 保持原值)——宁可多显示一个
-          // 也不因一次 IPC 抖动把合法 agent 从创建入口里抹掉。真正的兜底是创建期 requireAgent。
           log.warn('listAvailableAgents failed; not gating agent entries this cycle', {
             error: err instanceof Error ? err.message : String(err),
           });
+        })
+        .finally(() => {
+          if (
+            cancelled ||
+            currentAgentsCacheGeneration(targetKey) !== requestGeneration
+          ) {
+            return;
+          }
+          setLoading(false);
         });
     };
-    run();
-    const offRosterChanged = subscribeRosterChanges(key, () => {
-      // A change push revokes the old roster immediately, including while the
-      // replacement request is pending or fails. Consumers can disable writes
-      // until a current-generation response makes the roster authoritative again.
-      setAvailableVendors(new Set());
+    const offRosterChanged = subscribeRosterChanges(targetKey, () => {
+      setAvailableVendors(EMPTY_VENDORS);
       setLoaded(false);
       run();
     });
-    // 会话期间 Pi 二进制可能被按需下载补齐:窗口重新聚焦时再拉一次,让入口及时出现。
-    // 节流:补齐是分钟级的事,秒级来回切窗口不必反复打 IPC(远程还要过隧道)。
+    if (hit === undefined) {
+      run();
+    }
     const onFocus = (): void => {
       const fresh = agentsCache.get(cacheKeyOf(deviceId));
       if (fresh && Date.now() - fresh.fetchedAt < REFETCH_MIN_INTERVAL_MS) return;
@@ -287,12 +307,21 @@ export function useAvailableAgents(deviceId?: string | null): UseAvailableAgents
       window.removeEventListener('focus', onFocus);
       offRosterChanged();
     };
-  }, [deviceId]);
+  }, [deviceId, enabled, attempt]);
 
-  return { availableVendors, loaded };
+  if (!enabled) {
+    return { availableVendors: EMPTY_VENDORS, loaded: false, loading: false };
+  }
+  const ownsSelection = ownerKey === key;
+  const syncHit = ownsSelection ? undefined : agentsCache.get(key);
+  return {
+    availableVendors: ownsSelection ? availableVendors : (syncHit?.vendors ?? EMPTY_VENDORS),
+    loaded: ownsSelection ? loaded : syncHit !== undefined,
+    loading: ownsSelection ? loading : syncHit === undefined,
+    ...(ownsSelection && !loaded && !loading ? { retry } : {}),
+  };
 }
 
-/** 测试用 —— 清进程内缓存与在途请求(其它代码不应调用)。 */
 export function __resetAvailableAgentsCacheForTest(): void {
   for (const key of new Set([
     ...agentsCache.keys(),
