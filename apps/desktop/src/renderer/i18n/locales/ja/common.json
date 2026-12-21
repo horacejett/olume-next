@@ -6113,7 +6113,6 @@
             "runtime": "実行環境をインストール",
             "upload": "リレーをアップロード",
             "configure": "サービスを設定して起動",
-            "remove": "中継サービスを削除",
             "certificate": "HTTPS 証明書を取得",
             "verify": "このコンピュータから接続を確認",
             "finish": "完了",

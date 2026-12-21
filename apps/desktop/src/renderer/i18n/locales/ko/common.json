@@ -6114,7 +6114,6 @@
             "runtime": "실행 환경 설치",
             "upload": "중계 업로드",
             "configure": "서비스 설정 및 시작",
-            "remove": "중계 서비스 제거",
             "certificate": "HTTPS 인증서 발급",
             "verify": "이 컴퓨터에서 연결 확인",
             "finish": "완료",

@@ -6113,7 +6113,6 @@
             "runtime": "安装运行环境",
             "upload": "上传中转程序",
             "configure": "配置并启动服务",
-            "remove": "移除中转服务",
             "certificate": "申请 HTTPS 证书",
             "verify": "从这台电脑检查能否连上",
             "finish": "完成",

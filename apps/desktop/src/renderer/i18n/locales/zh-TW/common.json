@@ -6113,7 +6113,6 @@
             "runtime": "安裝執行環境",
             "upload": "上傳中繼程式",
             "configure": "設定並啟動服務",
-            "remove": "移除中繼服務",
             "certificate": "申請 HTTPS 憑證",
             "verify": "從這台電腦檢查能否連上",
             "finish": "完成",

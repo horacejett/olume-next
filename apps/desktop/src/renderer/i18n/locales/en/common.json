@@ -6145,7 +6145,6 @@
             "runtime": "Install the runtime",
             "upload": "Upload the relay",
             "configure": "Configure and start the service",
-            "remove": "Remove the relay service",
             "certificate": "Get an HTTPS certificate",
             "verify": "Check this computer can reach it",
             "finish": "Done",
