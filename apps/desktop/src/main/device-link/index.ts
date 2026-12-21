@@ -25,7 +25,7 @@ import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
 import WebSocket from 'ws';
 import {
-  DeviceLinkClient,
+  RoutedDeviceLinkClient,
   FILE_PEER_CHANNEL,
   isScopedPeer,
   parseProviderSharePeer,
@@ -384,7 +384,7 @@ function refreshControllerDisplayNamesFromDirectory(generation: number): Promise
   return promise;
 }
 
-let client: DeviceLinkClient | null = null;
+let client: RoutedDeviceLinkClient | null = null;
 // Local IPC metadata, never accepted from a push payload or sent over the wire.
 const sharedHostStreams = new Map<string, { streamId: string; epoch: number }>();
 let sharedHostSourceEpoch = 0;
@@ -709,7 +709,8 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     const membership = authManager.getCurrentUserId(), token = authManager.getAccessToken();
     return membership && token ? { realm: authManager.getActiveAuthRealm(), membership, authDevice: authManager.getDeviceId(), token } : null;
   };
-  client = new DeviceLinkClient({
+  // 未显式绑定共享资源前仍走现有中继，不额外创建连接。
+  client = new RoutedDeviceLinkClient({
     directRuntime: desktopDirectRuntime,
     getWsUrl: wsUrl,
     transferCodec: desktopTransferCodec,

@@ -80,6 +80,7 @@ export const DL_HISTORY_QUERY_CHANNEL = 'local-db:history:query';
  * CHANNEL_NOT_ALLOWED，发送方明确报「对方版本不支持」。
  */
 export const DL_SESSION_HANDOFF_CHANNEL = 'maker:session:handoff';
+export const CREATE_SESSION_AND_ENQUEUE_CHANNEL = 'maker:session:create-and-enqueue';
 
 /**
  * 会话引用消费能力探针。控制端在发送含引用快照的队列消息前必须先调用；

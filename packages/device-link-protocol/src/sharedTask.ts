@@ -1,5 +1,6 @@
 /** Explicit task scope; src/dst always remain physical device identifiers. */
 export const SHARED_TASK_RELAY_CAPABILITY = 'shared-task-v2';
+export const SHARED_TASK_EXTENDED_GUESTS_CAPABILITY = 'shared-task-extended-guests-v1';
 export type SharedTaskEndpoint = { role: 'host' } | { role: 'guest'; memberId: string };
 export interface SharedTaskScope {
   sharedTaskId: string;
