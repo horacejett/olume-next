@@ -10,6 +10,7 @@ import {
   setCodexEnvironmentShutdownHook,
   shutdownCodexEnvironment,
   unregisterCodexMcpThreadContext,
+  closeCodexMcpSessionInstance,
 } from '../codexEnvironment.js';
 import { CODEX_ALLOWED_BUILTIN_PLUGIN_IDS_KEY, CODEX_DISABLED_BUILTIN_PLUGIN_IDS_KEY } from '../codexBuiltinToolPolicy.js';
 import { registerAppServer, clearAppServerConfigs } from '../../mcp-apps/runtime.js';
@@ -88,6 +89,39 @@ describe('codexEnvironment', () => {
     setCodexEnvironmentShutdownHook(null);
     await shutdownCodexEnvironment();
     clearAppServerConfigs();
+  });
+
+  it('releases ended instance transports without closing a sibling or a replacement thread', async () => {
+    const config = await getCodexExtraSpawnConfig({ mcpProviders: [testProvider()], logger: noopLogger() });
+    const bridge = config.bridge!;
+    const initialize = async (instance: string) => {
+      const url = new URL(bridge.url('cindy_test'));
+      url.searchParams.set('instance', instance);
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${bridge.token}`, accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+          protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' },
+        } }),
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+    };
+    await initialize('sibling');
+    for (const instance of ['first', 'second', 'third']) {
+      const ctx = { agentKind: 'codex' as const, sessionId: 'task', sessionInstanceId: instance, workingDir: '/repo', vendorOptions: {} };
+      registerCodexMcpThreadContext('thread', ctx);
+      await initialize(instance);
+      expect(bridge.mcpSessionCount()).toBe(2);
+      unregisterCodexMcpThreadContext('thread', instance);
+      registerCodexMcpThreadContext('replacement-thread', ctx);
+      expect(bridge.mcpSessionCount()).toBe(2);
+      unregisterCodexMcpThreadContext('replacement-thread', instance);
+      closeCodexMcpSessionInstance(instance);
+      expect(bridge.mcpSessionCount()).toBe(1);
+    }
+    closeCodexMcpSessionInstance('sibling');
+    expect(bridge.mcpSessionCount()).toBe(0);
   });
 
   it('reuses one bridge and exposes unbound MCP server URLs', async () => {
