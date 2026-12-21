@@ -28,6 +28,16 @@ describe('OpenAI group quota snapshots', () => {
   const state = (raw: unknown, model = 'gpt-5.3-codex', agentKind = 'codex') =>
     providerGroupMemberUsageState({ codexUsage: providerGroupCodexUsageSnapshot(raw) }, model, NOW, agentKind);
 
+  it('uses only explicitly identified native pool buckets without assuming another account is available', () => {
+    const raw = { appServerBuckets: {
+      codex: bucket(20), spark: { ...bucket(100), limitName: 'GPT-5.3-Codex-Spark' },
+    }, webSnapshot: bucket(100) };
+    expect(state({ ...raw, nativeAccountPool: 'true' }, 'chatgpt/gpt-5.3-codex', 'pi').limited).toBe(true);
+    const pool = { ...raw, nativeAccountPool: true };
+    expect(state(pool, 'chatgpt/gpt-5.3-codex', 'pi').limited).toBe(false);
+    expect(state(pool, 'chatgpt/gpt-5.3-codex-spark', 'pi').limited).toBe(true);
+  });
+
   it('uses only the selected model bucket, and only WHAM for bridge/Pi', () => {
     const raw = { appServerBuckets: {
       codex: bucket(20), spark: { ...bucket(100), limitName: 'GPT-5.3-Codex-Spark' },
@@ -171,6 +181,14 @@ describe('provider group quota eligibility', () => {
     expect(providerGroupUsageState(snapshot(100, 100), 'opus', NOW + PROVIDER_GROUP_USAGE_MAX_AGE_MS + 1))
       .toMatchObject({ limited: false, urgency: null });
     expect(providerGroupUsageState({ ...snapshot(), sevenDay: null, fiveHour: { utilization: 100 } }, 'opus', NOW).limited).toBe(true);
+  });
+
+  it('preserves explicit overage while removing private account details from the routing snapshot', () => {
+    const value = { ...snapshot(), representativeClaim: 'five_hour', usingOverage: true, accountFingerprint: 'private' };
+    const parsed = providerGroupUsageSnapshot(value, NOW);
+    expect(parsed).not.toHaveProperty('accountFingerprint');
+    expect(providerGroupUsageState(parsed, 'opus', NOW)).toMatchObject({ limited: true, resetAtMs: NOW + 3_600_000 });
+    expect(providerGroupUsageSnapshot({ ...value, usingOverage: 'false' }, NOW)).not.toHaveProperty('usingOverage');
   });
 
   it('reuses the rejected-window check and sanitizes remote data without exposing account identity', () => {
