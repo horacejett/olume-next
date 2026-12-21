@@ -21,6 +21,11 @@ import {
   restartContextFromArgv,
   SHARED_USERDATA_ARG,
 } from './desktop-dev-verdict.mjs';
+import {
+  posixUnsetInheritedCliProxyBridgeSnippet,
+  stripInheritedCliProxyBridgeEnv,
+  withoutInheritedCliProxyBridgeEnv,
+} from './shared/cli-proxy-bridge-env.mjs';
 import { collectDesktopWhoamiReport } from './desktop-whoami.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1007,6 +1012,10 @@ export function darwinStaleDevEnvUnset(env = process.env) {
   return keys.length > 0 ? `unset ${[...new Set(keys)].join(' ')}; ` : '';
 }
 
+export function darwinStaleCliProxyBridgeUnset() {
+  return posixUnsetInheritedCliProxyBridgeSnippet();
+}
+
 export function devEnvPrefix(env = process.env, platform = process.platform) {
   const envEntries = devEnvEntries(env).filter(([, value]) => value);
 
@@ -1045,7 +1054,7 @@ function launchInSystemTerminal(mode) {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     fs.rmSync(logPath, { force: true });
     fs.rmSync(`${logPath}.fifo`, { force: true });
-    const command = `${darwinEnvPrefix()}${darwinStaleDevEnvUnset()}cd ${shellSingleQuote(rootDir)} && ${darwinTerminalLoggedCommand(packageManagerCommand(mode), logPath, { envPrefix: devEnvPrefix() })}; exitCode=$?; exit $exitCode`;
+    const command = `${darwinEnvPrefix()}${darwinStaleDevEnvUnset()}${darwinStaleCliProxyBridgeUnset()}cd ${shellSingleQuote(rootDir)} && ${darwinTerminalLoggedCommand(packageManagerCommand(mode), logPath, { envPrefix: devEnvPrefix() })}; exitCode=$?; exit $exitCode`;
     const { scriptPath, args } = prepareDarwinTerminalLaunch(command);
     // osascript 在 do script 之前失败（自动化权限被拒、脚本错误）时临时脚本不会被 source，
     // 首行自删不会发生；按失败退出尽力删除，避免留下含开发环境变量的文件。
@@ -1090,7 +1099,7 @@ function startDesktopDev(mode) {
     cwd: rootDir,
     stdio: 'inherit',
     windowsHide: false,
-    env: process.env,
+    env: withoutInheritedCliProxyBridgeEnv(process.env),
   });
 
   child.on('exit', (code, signal) => {
@@ -1202,6 +1211,7 @@ export function clearInheritedIsolatedAuthAuthorization(env = process.env) {
 }
 
 async function main() {
+  stripInheritedCliProxyBridgeEnv(process.env);
   // These capabilities are granted below only for this invocation's accepted --isolated-auth.
   clearInheritedIsolatedAuthAuthorization();
   let argv = normalizeDesktopRestartArgv(process.argv.slice(2), process.env);
