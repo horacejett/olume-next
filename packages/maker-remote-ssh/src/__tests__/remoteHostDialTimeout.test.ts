@@ -18,7 +18,8 @@ const h = vi.hoisted(() => ({
   createClient: vi.fn(),
 }));
 
-vi.mock('ssh2', () => ({
+vi.mock('ssh2', async (original) => ({
+  ...await original<typeof import('ssh2')>(),
   Client: h.createClient.mockImplementation(() => {
     h.client = new FakeClient();
     return h.client;

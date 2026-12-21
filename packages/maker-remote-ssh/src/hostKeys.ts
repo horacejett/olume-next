@@ -24,6 +24,7 @@ import path from 'node:path';
  * stays decoupled from Electron / userData paths (design rule 2).
  */
 export interface HostKeyStore {
+  readonly filePath?: string;
   /** Trusted fingerprint for `key`, or null when the host is unknown. */
   get(key: string): Promise<string | null>;
   /**
@@ -54,8 +55,8 @@ export function hostKeyFingerprint(hostKey: Buffer): string {
 }
 
 /** Stable store key for a host — identity is (hostname, port), not the alias. */
-export function hostKeyId(hostname: string, port: number): string {
-  return `${hostname}:${port}`;
+export function hostKeyId(hostname: string, port: number, hostKeyAlias?: string): string {
+  return hostKeyAlias || `${hostname}:${port}`;
 }
 
 export type HostKeyDecision = 'trust-new' | 'match' | 'mismatch';

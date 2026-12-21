@@ -6,8 +6,10 @@
  * claude/codex over an exec channel + session ingest.
  */
 
-export { RemoteHost, isAuthFailure, authFailureHint, DEFAULT_REMOTE_FORWARD_PORT_BASE } from './RemoteHost.js';
+export { RemoteHost, isAuthFailure, authFailureHint, authFailureDetail, formatAuthFailureHint, DEFAULT_REMOTE_FORWARD_PORT_BASE } from './RemoteHost.js';
 export type {
+  ConnectOpts,
+  HostKeyErrorDetails,
   RemoteHostDeps,
   StatusListener,
   ExecOpts,
@@ -89,7 +91,7 @@ export {
   REMOTE_AGENT_PROXY_ENV_PATH,
 } from './constants.js';
 
-export { ConnectionPool } from './ConnectionPool.js';
+export { ConnectionPool, connectionFieldsChanged, connectionIdentity } from './ConnectionPool.js';
 export type { ConnectionPoolDeps } from './ConnectionPool.js';
 
 export {
@@ -109,6 +111,7 @@ export {
   readSshConfig,
   readSshConfigDetailed,
   removeManagedHost,
+  renameManagedHost,
   updateManagedHostFields,
   upsertHost,
   updateHostFields,
@@ -148,6 +151,8 @@ export {
 
 export type {
   AddHostInput,
+  AuthFailureDetail,
+  AuthFailureKind,
   AuthMethod,
   HostConfig,
   HostSnapshot,
@@ -156,7 +161,8 @@ export type {
   SshAuthenticationMetadata,
 } from './types.js';
 
-export { redactSshSensitiveText } from './sshRedaction.js';
+export type { AgentUnavailableReason } from './sshAuthentication.js';
+export { redactAuthFailureDetail, redactSshSensitiveText } from './sshRedaction.js';
 
 export {
   SSH_AUTH_TIMEOUT_CODE,
