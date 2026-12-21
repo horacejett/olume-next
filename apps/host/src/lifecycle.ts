@@ -149,7 +149,8 @@ export async function startLifecycle(gate?: LaunchGate) {
     // 获得独占租约后先校验交接记录。损坏的记录不得触发后台任务恢复。
     gate?.restoreSettings();
     const observer = resident ? { file: observerFile, identity: identity(observerFile), autoResume: gate?.autoResume ?? (() => true) } : undefined;
-    return await openOwnerRuntime(occupancy, release, observer);
+    // 服务端需要客户端声明启动恢复能力，父子 IPC 验收入口沿用既有行为。
+    return await openOwnerRuntime(occupancy, release, observer, !gate);
   } catch (error) {
     release();
     throw error;
@@ -200,7 +201,7 @@ function openWriter(lease: AdmissionLease, owner: string) {
   }
 }
 
-async function openOwnerRuntime(lease: AdmissionLease, release: () => void, observer?: { file: string; identity: string; autoResume(): boolean }) {
+async function openOwnerRuntime(lease: AdmissionLease, release: () => void, observer?: { file: string; identity: string; autoResume(): boolean }, declared = true) {
   let tasks: ReturnType<typeof createResidentTasks> | undefined;
   const instance = randomUUID();
   let active: Snapshot = { mode: 'signed-out', owner: null, generation: 0, dbEpoch: 0 };
@@ -256,7 +257,14 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void, obse
         if (switching || closing || current !== writer || generation !== active.generation) unverified();
         authority.assertWritable();
       },
-    });
+    }, declared);
+  }
+  function declareStartupResume() {
+    authority.assertWritable();
+    if (!tasks || switching || closing) unverified();
+    if (declared) return;
+    declared = true;
+    tasks.declareStartupResume();
   }
   async function drain() {
     const previous = tasks;
@@ -311,7 +319,7 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void, obse
       authority.assertWritable();
       return { type: 'health', instanceId: instance, pid: process.pid, clientProtocol: 1, running: true };
     }
-    if (tasks && typeof message.type === 'string' && (message.type === 'list' && keys === 2 ||
+    if (tasks && typeof message.type === 'string' && (['list', 'startup-summary', 'interrupted-pending', 'interrupted-candidates'].includes(message.type) && keys === 2 ||
         ['start', 'collect', 'cancel'].includes(message.type) && keys === 3 && typeof message.id === 'string')) {
       const check = guardFor(message.stamp);
       const result = await tasks.handle(message.type, typeof message.id === 'string' ? message.id : undefined);
@@ -361,5 +369,5 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void, obse
       },
     };
   }
-  return { bindTaskOwner, guardFor, resident: !!observer, schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
+  return { bindTaskOwner, guardFor, declareStartupResume, resident: !!observer, schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
 }

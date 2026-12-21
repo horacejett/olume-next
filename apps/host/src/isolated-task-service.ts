@@ -11,7 +11,7 @@ import { sessionCreateToRow, sessionPatchToRow } from '../../desktop/src/main/lo
 import { sessions } from '../../desktop/src/main/localDb/schema.js';
 import { requireObject, requireString, throwIpcError } from '../../desktop/src/main/utils/ipcValidate.js';
 import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
-import { dispatchPausedInput, INPUT_SET_HOLD } from './agent/paused-input.js';
+import { dispatchPausedInput, INPUT_MERGE, INPUT_SET_HOLD } from './agent/paused-input.js';
 import { operationId } from './agent/resident-tasks.js';
 import { identity } from './agent/wave4/databaseScanGrants.js';
 import { readHostCreateSessionOpts } from './create-session-request.js';
@@ -41,13 +41,22 @@ function fields(value: unknown, keys: string[]) {
   return body;
 }
 
-const inputArity = new Map<string, number>([
-  [MAKER_INVOKE.INPUT_GET_PROJECTION, 1],
-  [MAKER_INVOKE.INPUT_ENQUEUE, 2],
-  [MAKER_INVOKE.INPUT_REMOVE, 2],
-  [MAKER_INVOKE.INPUT_UPDATE_TEXT, 3],
-  [INPUT_SET_HOLD, 3],
+// 本机可提供末尾的清空时间选项，daemon 仍只接受原有调用形状。
+interface InputCall { arity: number; options?: boolean; localOnly?: boolean }
+const inputCalls = new Map<string, InputCall>([
+  [MAKER_INVOKE.INPUT_GET_PROJECTION, { arity: 1 }],
+  [MAKER_INVOKE.INPUT_ENQUEUE, { arity: 2, options: true }],
+  [MAKER_INVOKE.INPUT_REMOVE, { arity: 2, options: true }],
+  [MAKER_INVOKE.INPUT_UPDATE_TEXT, { arity: 3, options: true }],
+  [INPUT_SET_HOLD, { arity: 3, localOnly: true }],
+  [MAKER_INVOKE.INPUT_MOVE, { arity: 3, options: true, localOnly: true }],
+  [INPUT_MERGE, { arity: 2, options: true, localOnly: true }],
 ]);
+
+export function isLocalInputCall(channel: string, args: unknown[]) {
+  const call = inputCalls.get(channel);
+  return !!call && (call.localOnly || args.length !== call.arity);
+}
 
 const summary = {
   id: sessions.id, title: sessions.title, status: sessions.status,
@@ -85,13 +94,13 @@ export function createIsolatedTaskService(owner: TaskOwner, root: string) {
   }
 
   function dispatch(channel: string, args: unknown[], allocate: (id: string, now: number) => string) {
-    const inputCount = inputArity.get(channel);
-    const arity = inputCount ?? (channel === 'local-db:sessions:patch-meta' ? 2 : 1);
-    if (!Array.isArray(args) || args.length !== arity) {
+    const call = inputCalls.get(channel);
+    const arity = call?.arity ?? (channel === 'local-db:sessions:patch-meta' ? 2 : 1);
+    if (!Array.isArray(args) || (args.length !== arity && !(call?.options && args.length === arity + 1))) {
       throwIpcError('INVALID_PARAMS', '任务参数数量无效');
     }
     const [input, patch] = args;
-    if (inputCount) return dispatchPausedInput(db, get(input), channel, args);
+    if (call) return dispatchPausedInput(db, get(input), channel, args);
     switch (channel) {
       case MAKER_INVOKE.CREATE_SESSION: {
         const title = titleOf(requireObject(input).title);

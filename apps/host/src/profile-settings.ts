@@ -26,6 +26,15 @@ type SettingFile = keyof typeof files;
 const maxBytes = { handover: CONTROL_MAX_BYTES, appearance: 16 * 1024, layout: CONTROL_MAX_BYTES, autoResume: CONTROL_MAX_BYTES };
 type Check = () => void;
 
+// Cindy v0.1.198 service.mjs、main.ts。只接入已有持久化和权限控制的本机设置。
+const profileWrites = new Map<string, { section: 'appearance' | 'layout'; field?: 'patch' | 'layout' }>([
+  ['/api/settings/appearance/set', { section: 'appearance', field: 'patch' }],
+  ['/api/settings/appearance/reset', { section: 'appearance' }],
+  ['/api/settings/layout/set', { section: 'layout', field: 'layout' }],
+  ['/api/settings/layout/reset', { section: 'layout' }],
+]);
+export const PROFILE_ROUTES: ReadonlySet<string> = new Set(['/api/profile', ...profileWrites.keys()]);
+
 function changed(): never {
   throwIpcError('PRECONDITION_FAILED', '设置文件已更换或无法读取');
 }
@@ -142,7 +151,8 @@ export function createProfileSettings(root: string, verify: Check, controllerPid
       return run(value, next => publish(file, section, next, assertCurrent));
     } finally { pin.close(); }
   }
-  const get = (section: Section) => withFile(section, () => {}, value => project(section, value));
+  const get = (section: Section, check: Check = () => {}) =>
+    withFile(section, check, value => project(section, value));
   function reread() {
     get('appearance');
     get('layout');
@@ -211,7 +221,7 @@ export function createProfileSettings(root: string, verify: Check, controllerPid
     if (action === 'set') allowed.push('value');
     else if (action === 'reset' && section === 'appearance') allowed.push('fields');
     if (Object.keys(request).some(key => !allowed.includes(key))) throwIpcError('INVALID_PARAMS', '不支持的设置参数');
-    if (action === 'get') return get(section);
+    if (action === 'get') return get(section, check);
     if (action !== 'set' && action !== 'reset') throwIpcError('INVALID_PARAMS', '设置操作无效');
     return ownership.hostWrite(async writable => {
       const assertWritable = () => {
@@ -228,8 +238,28 @@ export function createProfileSettings(root: string, verify: Check, controllerPid
       });
     });
   }
+  async function route(pathname: string, body: Record<string, unknown>, check: Check) {
+    check();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throwIpcError('INVALID_PARAMS', '设置参数无效');
+    if (pathname === '/api/profile') {
+      // 交接期间仍可读取。只返回隔离资料的有效值，省略上游 sources 中的本机路径。
+      return { appearance: get('appearance', check), layout: get('layout', check) };
+    }
+    const write = profileWrites.get(pathname);
+    if (!write) throwIpcError('INVALID_PARAMS', '不支持该设置路径');
+    const { section, field } = write;
+    if (field) {
+      if (Object.hasOwn(body, field) && Object.keys(body).length !== 1) {
+        throwIpcError('INVALID_PARAMS', '设置参数不能混用包装字段与其他字段');
+      }
+      return handle({ action: 'set', section, value: body[field] ?? body }, check);
+    }
+    // API 整组复位没有参数，带字段的请求不能当作整组删除。
+    if (Object.keys(body).length) throwIpcError('INVALID_PARAMS', '整组复位不接受参数');
+    return handle({ action: 'reset', section }, check);
+  }
   return {
-    handle, restore,
+    handle, restore, route,
     autoResume() {
       try {
         const setting = get('autoResume');

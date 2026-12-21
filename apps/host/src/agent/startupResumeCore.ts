@@ -1,4 +1,4 @@
-// OLUME 修改自 makecindy/cindy v0.1.192（Apache-2.0）。原样保留恢复批次状态机，以隔离库实现端口，不加载账号、模型和网络服务。
+// OLUME 修改自 makecindy/cindy v0.1.198（Copyright 2026 XD Inc.，Apache-2.0）。原样保留恢复批次状态机，以隔离库实现端口，不加载账号、模型和网络服务。
 import { randomUUID } from 'node:crypto';
 import {
   STARTUP_AUTO_CONTINUE_DISPATCH_MAX_MS,

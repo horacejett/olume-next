@@ -253,3 +253,33 @@ test('CLI 单条暂缓跨重启保留，定向解除不影响其他输入，整�
   assert.deepEqual(await held(), []);
   await finish(1);
 });
+
+// 对应 Host maker-input-edit 与启动声明。纯本机路径不启动 daemon。
+test('本机入口持久化移动合并，重启后可见设置和恢复摘要，过期或非连续编辑不改队列', isolated, async t => {
+  const { send, finish } = launch(t, ['local']);
+  await send({ op: 'settings-set', section: 'appearance', value: { uiSize: 18 } });
+  await send({ op: 'create', title: '排队联验' });
+  for (const clientId of ['a', 'b', 'c']) await send({ op: 'enqueue', clientId, text: clientId });
+  await send({ op: 'merge', clientIds: ['a', 'c'] }, false);
+  await send({ op: 'move', clientId: 'c', targetIndex: 0, opts: { expectedClearBoundaryMs: 20 } }, false);
+  const queue = async () => ((await send({ op: 'queue' })).result as { pendingQueue: unknown[] }).pendingQueue;
+  assert.deepEqual(await queue(), ['a', 'b', 'c'].map(clientId => ({ clientId, text: clientId })));
+  await send({ op: 'move', clientId: 'c', targetIndex: 0, opts: { expectedClearBoundaryMs: null } });
+  await send({ op: 'merge', clientIds: ['c', 'a'] });
+  const id = randomUUID();
+  await send({ op: 'preview', id });
+  await send({ op: 'settings-set', section: 'autoResume', value: false });
+  await send({ op: 'restart' });
+  const profile = (await send({ op: 'profile' })).result as { appearance: { uiSize: number } };
+  assert.equal(profile.appearance.uiSize, 18);
+  assert.deepEqual((await send({ op: 'settings', section: 'appearance' })).result, profile.appearance);
+  assert.deepEqual(await queue(), [{ clientId: 'c', text: 'c\n\na' }, { clientId: 'b', text: 'b' }]);
+  assert.deepEqual((await send({ op: 'startup-summary' })).result, { mode: 'disabled', count: 0 });
+  assert.deepEqual((await send({ op: 'interrupted-pending' })).result, ['probe-resident-' + id]);
+  await send({ op: 'settings-reset', section: 'autoResume' });
+  await send({ op: 'restart' });
+  assert.deepEqual((await send({ op: 'startup-summary' })).result, { mode: 'resumed', count: 1 });
+  await send({ op: 'collect', id });
+  assert.deepEqual((await send({ op: 'interrupted-candidates' })).result, []);
+  await finish(1);
+});
