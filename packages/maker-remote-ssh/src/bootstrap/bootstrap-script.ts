@@ -54,6 +54,39 @@ export const REMOTE_INSTALL_ROOT = '$HOME/.xdt-server';
  * ~/.xdt-server/<ver>/node/, 与 CC/CX 共享同一目录不重复下载。
  * stdout 每行带前缀(INSTALL_LOG 等), 失败退出码 6/7(与 bootstrap 对齐)。
  */
+export const SELECT_DOWNLOADER_SH = String.raw`if command -v curl >/dev/null 2>&1; then
+  DL=curl
+else
+  if [ "${'$'}{OLUME_INSTALL_SOCKS:-}" = 1 ]; then
+    # Wget can still serve this HTTPS URL directly when no_proxy covers
+    # its host. Leave the actual request (including redirects) to wget.
+    authority="${'$'}{URL#*://}"
+    authority="${'$'}{authority%%/*}"
+    case "$authority" in
+      \[*\]*) host="${'$'}{authority#\[}"; host="${'$'}{host%%\]*}" ;;
+      *) host="${'$'}{authority%%:*}" ;;
+    esac
+    if ! awk -v host="$host" -v bypass="${'$'}{no_proxy:-}" 'BEGIN {
+      host = tolower(host)
+      n = split(tolower(bypass), domains, ",")
+      for (i = 1; i <= n; i++) {
+        domain = domains[i]
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", domain)
+        sub(/^\./, "", domain)
+        if (domain != "" && (host == domain ||
+            substr(host, length(host) - length(domain)) == "." domain)) exit 0
+      }
+      exit 1
+    }'; then
+      printf 'ERROR install curl on the remote host to download through a SOCKS proxy\n'; exit 7
+    fi
+  fi
+  if ! command -v wget >/dev/null 2>&1; then
+    printf 'ERROR neither curl nor wget found\n'; exit 7
+  fi
+  DL=wget
+fi`;
+
 export const BUNDLED_NODE_INSTALL_SH = String.raw`#!/usr/bin/env bash
 set -u
 SERVER_VER="${'$'}{1:-v1}"
@@ -83,11 +116,7 @@ BASE="node-v${'$'}{NODE_VER}-${'$'}{OS_TAG}-${'$'}{ARCH_TAG}"
 URL="https://nodejs.org/dist/v${'$'}{NODE_VER}/${'$'}{BASE}.tar.gz"
 TMP="$INSTALL_DIR/.node-dl-$$.tar.gz"
 mkdir -p "$INSTALL_DIR"
-DL=""
-if command -v curl >/dev/null 2>&1; then DL="curl"
-elif command -v wget >/dev/null 2>&1; then DL="wget"
-else emit "ERROR neither curl nor wget found; cannot download Node"; exit 7
-fi
+${SELECT_DOWNLOADER_SH}
 emit "NODE_DOWNLOAD $URL"
 if [ "$DL" = "curl" ]; then
   curl -fSL --connect-timeout 15 -o "$TMP" "$URL" 2>/dev/null || { rm -f "$TMP"; emit "ERROR download failed ($DL)"; exit 7; }
@@ -253,11 +282,7 @@ ensure_node() {
 
   # Need a downloader. curl ships with every macOS & most Linux; wget is
   # the common fallback. Bail clearly if neither is present.
-  DL=""
-  if command -v curl >/dev/null 2>&1; then DL="curl"
-  elif command -v wget >/dev/null 2>&1; then DL="wget"
-  else emit "ERROR neither curl nor wget found; cannot download Node"; exit 7
-  fi
+  ${SELECT_DOWNLOADER_SH}
 
   emit "NODE_DOWNLOAD $URL"
   if [ "$DL" = "curl" ]; then
