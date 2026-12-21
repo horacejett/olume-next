@@ -115,7 +115,7 @@ import {
 } from '../secrets/providerSecretStore.js';
 import { hasClaudeNativeLogin, hasClaudeNativeLoginUnbound } from './claude-native-auth.js';
 import { readClaudeNativeLogin } from './claude-native-connection.js';
-import { readClaudeCliLoginStatus } from './claude-native-cli.js';
+import { readClaudeCliLoginStatus } from './claude-native-cli.desktop.js';
 import {
   getGrokAccessToken,
   hasGrokOAuthLogin,

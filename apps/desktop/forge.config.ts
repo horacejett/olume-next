@@ -2099,6 +2099,11 @@ const config: ForgeConfig = {
           target: 'preload',
         },
         {
+          entry: 'src/main/maker-host/claudeCliStatusWorker.ts',
+          config: 'vite.node-worker.config.ts',
+          target: 'preload',
+        },
+        {
           entry: 'src/main/process-monitor/windowsProcessScanWorker.ts',
           config: 'vite.process-scan-worker.config.ts',
           // Windows PowerShell 的进程管道偶发 ENOTCONN；一次性 worker 隔离后

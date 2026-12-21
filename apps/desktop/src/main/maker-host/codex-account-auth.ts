@@ -1,4 +1,6 @@
 import { app } from 'electron';
+import { parseCodexAccountIdentity, type AccountIdentity } from './codex-auth-identity.js';
+export { parseCodexAccountIdentity } from './codex-auth-identity.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -58,11 +60,6 @@ export function codexAccountHome(providerId: string): string {
   return path.join(app.getPath('userData'), 'codex-accounts', owner, providerId);
 }
 
-interface AccountIdentity {
-  principal: string;
-  label: string;
-}
-
 /** Legacy names have no customization flag; recognize only the generated shape. */
 export function codexAccountLoginName(
   name: string,
@@ -81,31 +78,6 @@ export function codexAccountLoginName(
   let next = base;
   for (let suffix = 2; occupiedNames.has(next); suffix++) next = `${base} (${suffix})`;
   return next;
-}
-
-/** Pure parser: never return tokens through account status or IPC. */
-export function parseCodexAccountIdentity(raw: string): AccountIdentity | null {
-  try {
-    const value = JSON.parse(raw);
-    if (typeof value.tokens?.access_token !== 'string' || !value.tokens.access_token) return null;
-    const jwt = value.tokens.id_token ?? value.tokens.access_token;
-    const claims = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
-    const account =
-      value.tokens.account_id ?? claims['https://api.openai.com/auth']?.chatgpt_account_id;
-    const subject = claims.sub;
-    if (typeof account !== 'string' || typeof subject !== 'string') return null;
-    return {
-      principal: createHash('sha256').update(`${subject}\0${account}`).digest('hex'),
-      label:
-        typeof claims.email === 'string'
-          ? claims.email
-          : typeof claims.name === 'string'
-            ? claims.name
-            : 'ChatGPT',
-    };
-  } catch {
-    return null;
-  }
 }
 
 export function codexAccountState(providerId: string): AuthState {

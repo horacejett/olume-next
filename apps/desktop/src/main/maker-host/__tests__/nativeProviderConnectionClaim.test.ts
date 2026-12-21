@@ -67,7 +67,7 @@ vi.mock('../claude-native-connection.js', () => ({
       : null;
   },
 }));
-vi.mock('../claude-native-cli.js', () => ({
+vi.mock('../claude-native-cli.desktop.js', () => ({
   readClaudeCliLoginStatus: async () => {
     h.readClaudeStatus();
     return { loggedIn: h.claudeCredentialPresent };

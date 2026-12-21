@@ -9,6 +9,7 @@ import {
 } from '../../shared/subscriptionAccounts.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { getDesktopProviderService } from '../maker-host/createDesktopProviderService.js';
+import { accountProviderId, readSubscriptionAccountName } from './placement.js';
 import { defaultPool, isOwnedSubscriptionAccountId, readAccountBinding, readPool } from './store.js';
 
 // 只展示当前宿主已授权的订阅连接，不迁移凭据，不运行登录、探测或额度刷新。
@@ -44,6 +45,9 @@ export async function readSubscriptionPool(
   const accounts: SubscriptionAccountView[] = [];
   for (const account of pool.accounts) {
     if (!isOwnedSubscriptionAccountId(account.id)) continue;
+    // 只在本机有分组设置时查询。历史任务已绑定的账户，即使被挪到另一组也能追溯。
+    if (saved && account.id !== bound && accountProviderId(kind, account.id) !== providerId) continue;
+    const label = saved ? readSubscriptionAccountName(kind, account.id) : undefined;
     const source = account.id === 'default' ? selected : providers.find(provider => provider.id === legacy.get(account.id));
     const usable = source && subscriptionKind(source) === kind && !account.linkedLogin && !account.longLivedToken;
     const info = kind === 'openai' ? source?.openAiAccount : source?.subscriptionAccount;
@@ -54,6 +58,8 @@ export async function readSubscriptionPool(
     // 保持上游视图结构，仅投影展示字段。任何目录、凭据、令牌和内部登录记录均不跨 IPC。
     accounts.push({
       id: account.id, paused: account.paused, limit: account.limit, weight: account.weight,
+      ...(account.limitSet ? { limitSet: true } : {}),
+      ...(label ? { label } : {}),
       ...(status === 'ready' && info?.identity ? { identity: info.identity } : {}),
       directory: '', status, running: 0,
     });

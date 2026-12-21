@@ -16,6 +16,19 @@ export * from './interfaces/index.js';
 
 // agents
 export * from './agents/index.js';
+export {
+  CLAUDE_CLI_STATUS_ARGS,
+  CLAUDE_LONG_LIVED_TOKEN_FILE,
+  CLAUDE_OAUTH_TOKEN_DESCRIPTOR,
+  CLAUDE_OAUTH_TOKEN_DESCRIPTOR_ENV,
+  claudeConfigDirectory,
+  claudeLongLivedTokenFile,
+  parseClaudeCliLoginStatus,
+  readClaudeCliLoginStatusBySpawn,
+  type ClaudeCliLoginStatus,
+  type ClaudeLongLivedTokenSource,
+  type ReadClaudeCliStatusOptions,
+} from './agents/claude-code/cli-login-status.js';
 export * from './agents/acp/index.js';
 export { AcpConnection, methodNotFound } from './agents/acp/connection.js';
 export { normalizeInitializeResult } from './agents/acp/protocol.js';

@@ -272,7 +272,7 @@ async function persistCatalog(codexHome: string, content: string): Promise<strin
     throw new Error('Codex home must be absolute');
   }
   const digest = createHash('sha256').update(content).digest('hex');
-  const directory = path.join(codexHome, 'cindy-runtime', 'model-catalogs');
+  const directory = path.join(codexHome, 'olume-runtime', 'model-catalogs');
   const file = path.join(directory, `catalog-${digest}.json`);
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== 'win32') await fs.chmod(directory, 0o700);
@@ -348,6 +348,11 @@ async function catalogWithModels(
 }
 
 /** A guest app-server and its native children receive only the granted catalog. */
+export async function prepareCodexAccountReadCatalog(userDataDir: string): Promise<string[]> {
+  const content = JSON.stringify({ models: [nativeCodexFallbackModel('olume-account-probe', '')] });
+  return buildCodexModelCatalogSpawnArgs(await persistCatalog(userDataDir, content));
+}
+
 export async function prepareCodexGuestModelCatalog(params: {
   binaryPath: string; codexHome: string; modelIds: readonly string[]; baseCatalog?: CodexModelCatalog;
 }): Promise<{ catalogPath: string; extraArgs: string[] }> {
