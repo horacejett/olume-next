@@ -80,6 +80,7 @@ export type IpcErrorCode =
   | 'INVALID_PARAMS'
   | 'NOT_FOUND'
   | 'DB_SCAN_TIMEOUT'
+  | 'RESULT_UNKNOWN'
   | 'INTERNAL'
   | 'ALREADY_EXISTS'
   | 'PRECONDITION_FAILED'
@@ -348,6 +349,7 @@ const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set<IpcErrorCode>([
   'INVALID_PARAMS',
   'NOT_FOUND',
   'DB_SCAN_TIMEOUT',
+  'RESULT_UNKNOWN',
   'INTERNAL',
   'ALREADY_EXISTS',
   'IDENTITY_CONFLICT',

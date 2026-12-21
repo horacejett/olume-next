@@ -1,4 +1,27 @@
 {
+  "downloadProgress": {
+    "bytes": "{{done}} / {{total}}",
+    "eta": "剩餘 {{time}}",
+    "attempt": "第 {{attempt}} 次嘗試",
+    "phase": {
+      "preparing": "正在準備…",
+      "queued": "正在排隊…",
+      "downloading": "正在下載…",
+      "retrying": "正在重試…",
+      "verifying": "正在驗證…",
+      "installing": "正在安裝…",
+      "paused": "已暫停",
+      "completed": "已完成",
+      "failed": "下載失敗",
+      "cancelled": "已取消"
+    },
+    "retry": {
+      "slow": "網路較慢，正在重新連線…",
+      "network": "連線中斷，正在重試…",
+      "timeout": "連線逾時，正在重試…",
+      "server": "伺服器忙碌中，正在重試…"
+    }
+  },
   "peerInbox": {
     "messageSource": "{{name}} 的 OLUME 傳來",
     "messageSourceUnnamed": "一則 OLUME 訊息",
@@ -2691,7 +2714,13 @@
         "busy": "已有 Pi 更新正在進行。",
         "installFailed": "Pi 安裝失敗，仍使用原版本。請檢查網路與磁碟空間後重試。",
         "openFailed": "無法開啟更新說明。",
-        "restartRequired": "Pi {{version}} 已安裝，重新啟動 {{appName}} 後可用。"
+        "restartRequired": "Pi {{version}} 已安裝，重新啟動 {{appName}} 後可用。",
+        "verifying": "正在核對安裝結果…",
+        "selectedRestart": "已選 {{version}}，重新啟動 {{appName}} 後生效",
+        "notApplied": "Pi {{version}} 未安裝，仍使用原版本，可以重試。",
+        "notNewer": "已在使用此版本或更新的 Pi，無需升級。",
+        "versionUnknown": "暫時無法確認目前的 Pi 版本，請稍後再試。",
+        "selectionInvalid": "選定的 Pi 版本不可用，請安裝一個版本來恢復。"
       },
       "openSourceAttribution": "基於 Cindy · Apache-2.0"
     },

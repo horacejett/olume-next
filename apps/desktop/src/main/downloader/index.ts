@@ -103,3 +103,4 @@ export type {
   DownloadRequest,
 } from './types';
 export { DownloadError } from './types';
+export { createDownloadProgressReporter } from './progressReporter';

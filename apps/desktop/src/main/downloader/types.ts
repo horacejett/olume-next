@@ -111,17 +111,27 @@ export type DownloadErrorCode =
   | 'ABORTED'
   | 'INVALID_ARG';
 
+export type DownloadTimeoutReason = 'connect' | 'idle' | 'slow' | 'total';
+
 export class DownloadError extends Error {
   public readonly code: DownloadErrorCode;
   public readonly cause?: Error;
   public readonly httpStatus?: number;
+  public readonly timeoutReason?: DownloadTimeoutReason;
 
-  constructor(code: DownloadErrorCode, message: string, cause?: Error, httpStatus?: number) {
+  constructor(
+    code: DownloadErrorCode,
+    message: string,
+    cause?: Error,
+    httpStatus?: number,
+    timeoutReason?: DownloadTimeoutReason,
+  ) {
     super(message);
     this.name = 'DownloadError';
     this.code = code;
     this.cause = cause;
     this.httpStatus = httpStatus;
+    this.timeoutReason = timeoutReason;
   }
 }
 
