@@ -20,7 +20,7 @@ type Row = Pick<typeof sessions.$inferSelect, 'agentKind' | 'providerId' | 'mode
   | 'lastTurnEndedAt' | 'sdkSessionId' | 'scheduledModelBaseline' | 'orcaRole' | 'orcaRemoteLead'>;
 export type ReadLocalGroupSession = (sessionId: string) => Promise<Row | undefined>;
 
-function localRoute(row?: Row) {
+export function localRoute(row?: Row) {
   if (!row || row.status !== 'active' || row.source !== 'desktop' || row.remoteHostId || row.agentDeviceId
     || row.orcaRole || row.orcaRemoteLead || row.scheduledModelBaseline || !row.model || !row.providerId) return;
   const { agentKind, providerId } = row;

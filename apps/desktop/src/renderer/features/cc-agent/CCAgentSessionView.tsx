@@ -180,6 +180,7 @@ import { resolveSessionInterruptCandidate } from './sessionInterruptBannerModel'
 import { useSessionBinding } from '@/hooks/useSessionBinding';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
 import { useProviders } from '@/hooks/useProviders';
+import { useTaskModelGroups } from '../model-groups/useTaskModelGroups';
 import { useAuth } from '@/contexts/AuthContext';
 import { notifySharedTaskEnded } from '@/features/device-link/SharedTaskEndedNotice';
 import {
@@ -3324,6 +3325,15 @@ function CCAgentSessionContent({
     }
   }, []);
 
+  const taskModelGroups = useTaskModelGroups({
+    sessionId: sessionId && session?.id === sessionId && session.source === 'desktop' && viewVisible && !readOnly
+      && !remoteDeviceId && !session.remoteHostId && !session.agentDeviceId && !pendingAgentDeviceId
+      && !isLocalPluginEngineTask && !session.orcaRole && !session.orcaRemoteLead ? sessionId : null,
+    navigation: sessionNavigationVersionRef,
+    routeKey: JSON.stringify([session?.agentKind, session?.providerId, session?.model, agentSwitchIntent?.target,
+      agentSwitchIntent?.model, agentSwitchIntent?.providerId, session?.runtimePending]),
+  });
+
   // F3: Model switch linkage — 切到不支持 Fast Mode 的模型时自动关闭。
   // Called AFTER server persist succeeds (ChatInput handles the server-first flow).
   // 是否支持来自 capabilities.hasFastMode + availableModels[].supportsFastMode, renderer 不再 startsWith 解析 id。
@@ -6079,6 +6089,8 @@ function CCAgentSessionContent({
                   // session=null 是冷启动 / 直链 GET 尚未回流的合法首帧；显式传 null，
                   // 让 ChatInput 暂不显示 Agent 身份，不能跟随 displayAgentKind 的 cc 回退。
                   runtimeAgentKind={session && !isLocalPluginEngineTask ? dbToMakerAgentKind(session.agentKind) : null}
+                  modelGroups={taskModelGroups.picker}
+                  sessionModelPickRef={taskModelGroups.pick}
                   localPluginEngines={isLocalPluginEngineTask && session ? {
                     choices: [],
                     lockedModelLabel: `${taskPluginEngine?.name ?? 'Antigravity'} · ${taskPluginModel?.displayName ?? session.model}`,

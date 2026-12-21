@@ -807,6 +807,9 @@
       }
     },
     "picker": {
+      "detach": "解除托管",
+      "managedBy": "当前由「{{name}}」持续托管",
+      "detached": "已解除智能路由托管，保留当前模型",
       "bindingUnconfirmed": "未能确认智能路由设置，请在任务中检查当前模型。",
       "chooseUnavailable": "「{{name}}」暂无可用模型。"
     },

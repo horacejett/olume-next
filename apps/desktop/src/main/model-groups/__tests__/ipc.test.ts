@@ -118,6 +118,27 @@ describe('local desktop session binding and subsequent sends', () => {
     expect(readModelGroupSessionBinding(sessionId)).toBeNull();
   });
 
+  it('reads, reselects and detaches a local group without changing the task model', async () => {
+    const get = () => state.handlers.get(MODEL_GROUPS_IPC.GET_SESSION_BINDING)!({}, { sessionId });
+    const detach = () => state.handlers.get(MODEL_GROUPS_IPC.UNBIND_SESSION)!({}, { sessionId });
+    const other = { ...selection, id: 'other' };
+    await write({ routes: [...config.routes, { ...config.routes[0], id: 'other', name: '其他' }] });
+    await bind();
+    await expect(get()).resolves.toMatchObject({ selection, routeName: '工作' });
+    await bind({ selection: other });
+    await expect(get()).resolves.toMatchObject({ selection: other, routeName: '其他' });
+    state.remote = true;
+    await expect(detach()).rejects.toThrow();
+    await expect(get()).rejects.toThrow();
+    state.remote = false;
+    readRow.mockResolvedValueOnce({ ...active, agentDeviceId: 'remote' });
+    await expect(detach()).rejects.toThrow();
+    await expect(get()).resolves.toMatchObject({ selection: other });
+    await expect(detach()).resolves.toEqual({ unbound: true });
+    await expect(get()).resolves.toBeNull();
+    await expect(detach()).resolves.toEqual({ unbound: true });
+  });
+
   it('rejects a different route, a different task source, a remote controller and a deleted group', async () => {
     await expect(bind({ route: backup })).rejects.toThrow();
     await expect(bind({ route: { ...primary, accountId: 'different' } })).rejects.toThrow();

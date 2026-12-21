@@ -496,7 +496,17 @@ function isPointInsideElement(
   );
 }
 
+export type SessionModelPick = (pick: {
+  agent: AgentKind;
+  providerId: string | null;
+  modelId: string;
+  effort?: Effort;
+  fastMode?: boolean | 'ultrafast';
+  agentDeviceId?: string | null;
+}) => Promise<boolean>;
+
 interface ChatInputProps {
+  sessionModelPickRef?: { current: SessionModelPick | null };
   modelGroups?: import('./ModelGroupsPickerSection').ModelGroupsPickerProps;
   localPluginEngines?: import('./ModelSelector').LocalPluginEnginePicker;
   onSend: (
@@ -1230,6 +1240,7 @@ function resolveModelThinkingIntent(input: {
 }
 
 export function ChatInput({
+  sessionModelPickRef,
   modelGroups,
   localPluginEngines,
   onSend,
@@ -8713,6 +8724,43 @@ export function ChatInput({
       performProviderChange(providerId, modelId, effort, expectedRevision, fastMode),
     byModel: (modelId, expectedRevision) => performModelChange(modelId, expectedRevision),
   };
+
+  useEffect(() => {
+    if (!sessionModelPickRef || !sessionId) return;
+    const pick: SessionModelPick = async ({ agent, providerId, modelId, effort, fastMode: targetFastMode, agentDeviceId: targetAgentDeviceId }) => {
+      const targetLocation = targetAgentDeviceId === undefined ? effectiveAgentDeviceId : targetAgentDeviceId;
+      const crossLocation = targetLocation !== effectiveAgentDeviceId;
+      if (crossLocation || providerId === null) {
+        if (!sessionAgentSwitchSupported || remoteHostId) return false;
+        return performAgentSwitchRef.current(agent, modelId, providerId, {
+          ...(effort ? { effort } : {}),
+          ...(targetFastMode !== undefined ? { fastMode: targetFastMode } : {}),
+          agentDeviceId: targetLocation,
+        });
+      }
+      if (!sessionEngineFilter) {
+        if (agent !== runtimeAgentKind) return false;
+        return (await handleProviderChange(providerId, modelId, effort, undefined, targetFastMode)) !== false;
+      }
+      const runtime = sessionEngineFilter.runtimeAgent;
+      const pending = sessionEngineFilter.pendingTarget;
+      const crossEngine = runtime === undefined || agent !== runtime || (pending !== undefined && pending !== runtime);
+      if (crossEngine) {
+        return sessionEngineFilter.onCrossEngineSelect({
+          providerId,
+          modelId,
+          targetAgent: agent,
+          effort: effort ?? '',
+          ...(targetFastMode !== undefined ? { fast: targetFastMode } : {}),
+        });
+      }
+      return (await handleProviderChange(providerId, modelId, effort, undefined, targetFastMode)) !== false;
+    };
+    sessionModelPickRef.current = pick;
+    return () => {
+      if (sessionModelPickRef.current === pick) sessionModelPickRef.current = null;
+    };
+  });
 
   const handleNavigateToProviders = useCallback((target?: ProvidersNavigationTarget) => {
     navigate(providersSettingsPath(target));

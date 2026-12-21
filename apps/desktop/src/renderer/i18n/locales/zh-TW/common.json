@@ -807,6 +807,9 @@
       }
     },
     "picker": {
+      "detach": "解除託管",
+      "managedBy": "目前由「{{name}}」持續託管",
+      "detached": "已解除智慧路由託管，保留目前模型",
       "bindingUnconfirmed": "無法確認智慧路由設定，請在任務中檢查目前的模型。",
       "chooseUnavailable": "「{{name}}」暫無可用模型。"
     },
