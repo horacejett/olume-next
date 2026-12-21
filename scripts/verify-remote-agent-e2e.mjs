@@ -20,7 +20,12 @@ const root = resolve(import.meta.dirname, '..');
 const binDirs = { codex: 'codex-package-bin', claude: 'claude-code-bin', pi: 'pi-bin', ripgrep: 'ripgrep-bin' };
 const windowsOnly = 'enforces a POSIX agent workspace policy on the Windows executor without removing unsupported restrictions';
 // 只设已核验的最低执行数。上游新增用例随原文件一起执行。
-const minimum = { codexHosted: 3, claudeHosted: 8, execServerProjection: 3, groupRelayClaudeFork: 2, piHosted: 4 };
+const minimum = { codexHosted: 5, claudeHosted: 9, execServerProjection: 3, groupRelayClaudeFork: 2, piHosted: 4 };
+// 托管技能曾缺少原生链路验证。仅统计总数无法区分符号链接和普通目录。
+const requiredSkills = {
+  codexHosted: ['directory', 'symlink'].map(kind => 'lists and reads managed Skills with a project skill root that is a ' + kind),
+  claudeHosted: ['advertises managed skills from the controller to the real Claude session'],
+};
 const suites = Object.entries(minimum).map(([name, min]) => ({
   file: `src/main/remote-agent/__tests__/${name}.e2e.test.ts`, name, min,
 }));
@@ -85,6 +90,10 @@ export function validateResults(report, desktop, expected = suites) {
       } else throw new Error(`${name} 存在未通过或意外跳过的用例 ${item.title}`);
     }
     assert(count >= min, `${name} 实际通过 ${count} 项，至少应执行 ${min} 项`);
+    for (const title of requiredSkills[name] ?? []) {
+      assert(result.assertionResults.some(item => item.status === 'passed' && item.title === title),
+        name + ' 缺少托管技能实测 ' + title);
+    }
     passed += count;
     return { file, passed: count, skipped: Number(windowsSkip) };
   });

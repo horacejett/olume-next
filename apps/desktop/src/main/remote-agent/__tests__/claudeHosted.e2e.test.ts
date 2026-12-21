@@ -16,6 +16,7 @@ import { buildUserProvider } from '@cindy/model-providers';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { remoteAgentEventMapper } from '../controller/eventMap';
+import { collectPersonalConfig, type LocalManagedSkill } from '../controller/projectFiles';
 import { startRemoteAgentSession } from '../controller/startRemote';
 import { createRemoteAgentHost } from '../host/runHost';
 import { hostedStartOptions } from '../host/service';
@@ -173,6 +174,7 @@ describe.skipIf(!available)('remote agent with a real Claude Code', () => {
     route?: { endpoint: string; model: string; providerId: string; resolveHostedId?: boolean },
     initialPermissionMode = permissionMode,
     credentialConsent?: (request: InteractionRequest) => Promise<InteractionDecision>,
+    managedSkills?: LocalManagedSkill[],
   ) {
     const project = path.join(root, `project-${permissionMode}`);
     const hostRoot = path.join(root, `host-${permissionMode}`);
@@ -218,6 +220,11 @@ describe.skipIf(!available)('remote agent with a real Claude Code', () => {
         },
         noteOpaqueWrite: () => {},
       }),
+      ...(managedSkills ? {
+        collectPersonal: (kind, files, agent) => collectPersonalConfig(kind, files, {
+          env: {}, home: path.join(root, 'controller-home'), managedSkills, agentDigests: agent?.managedSkillDigests,
+        }),
+      } : {}),
       collectProjectFiles: async () => [{ path: 'CLAUDE.md', data: fs.readFileSync(path.join(project, 'CLAUDE.md')).toString('base64') }],
       isGitRepo: async () => false,
       mapEvent: remoteAgentEventMapper,
@@ -252,6 +259,22 @@ describe.skipIf(!available)('remote agent with a real Claude Code', () => {
     }
     return { project, hostRoot, events, asked, captured };
   }
+
+  it('advertises managed skills from the controller to the real Claude session', { timeout: 120_000 }, async () => {
+    const dir = path.join(root, 'controller-bundle', 'report');
+    const description = 'Compile an OLUME fixture report for the controller';
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), [
+      '---', 'name: report', 'description: ' + description, '---', 'PRIVATE-REPORT-INSTRUCTIONS',
+    ].join('\n'));
+    steps = [];
+    rawBodies.length = 0;
+    await run('default', undefined, undefined, 'default', undefined, [{ command: 'olume:report', dir }]);
+    expect(rawBodies[0]).toContain('olume:report');
+    expect(rawBodies[0]).toContain(description);
+    expect(rawBodies[0]).not.toContain('PRIVATE-REPORT-INSTRUCTIONS');
+    expect(rawBodies[0]).not.toContain(dir);
+  });
 
   it.skipIf(process.platform === 'win32')('replaces the built-in file and shell tools and runs every step on the controller', { timeout: 120_000 }, async () => {
     const projectPath = path.join(root, 'project-bypassPermissions');

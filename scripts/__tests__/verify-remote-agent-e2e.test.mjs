@@ -13,29 +13,32 @@ const desktop = '/fixture/apps/desktop';
 const platform = 'darwin-arm64';
 
 function report(base = desktop) {
-  const suites = { codexHosted: 3, claudeHosted: 8, execServerProjection: 3, groupRelayClaudeFork: 2, piHosted: 4 };
+  const suites = { codexHosted: 5, claudeHosted: 9, execServerProjection: 3, groupRelayClaudeFork: 2, piHosted: 4 };
   const testResults = Object.entries(suites).map(([id, count]) => ({
     name: join(base, 'src/main/remote-agent/__tests__', id + '.e2e.test.ts'),
     status: 'passed',
     assertionResults: Array.from({ length: count }, (_, i) => ({ title: id + i, status: 'passed' })),
   }));
+  testResults[0].assertionResults[0].title = 'lists and reads managed Skills with a project skill root that is a directory';
+  testResults[0].assertionResults[1].title = 'lists and reads managed Skills with a project skill root that is a symlink';
+  testResults[1].assertionResults[0].title = 'advertises managed skills from the controller to the real Claude session';
   testResults[2].assertionResults.push({
     status: 'skipped',
     title: 'enforces a POSIX agent workspace policy on the Windows executor without removing unsupported restrictions',
   });
   return {
     success: true, numFailedTests: 0, numFailedTestSuites: 0, numPendingTestSuites: 0, numTodoTests: 0,
-    numPassedTests: 20, numPendingTests: 1, numTotalTests: 21, testResults,
+    numPassedTests: 23, numPendingTests: 1, numTotalTests: 24, testResults,
   };
 }
 
 test('接受五个文件的逐项报告、Windows 专属跳过和新增实测', () => {
   const data = report();
-  assert.deepEqual(validateResults(data, desktop).map(item => item.passed), [3, 8, 3, 2, 4]);
+  assert.deepEqual(validateResults(data, desktop).map(item => item.passed), [5, 9, 3, 2, 4]);
   data.testResults[1].assertionResults.push({ title: '新增', status: 'passed' });
   data.numPassedTests++;
   data.numTotalTests++;
-  assert.equal(validateResults(data, desktop)[1].passed, 9);
+  assert.equal(validateResults(data, desktop)[1].passed, 10);
 });
 
 test('即使执行器报告成功，也拒绝整组跳过、意外跳过、项数不足或失败', () => {
@@ -54,6 +57,14 @@ test('即使执行器报告成功，也拒绝整组跳过、意外跳过、项�
   short.numPassedTests--;
   short.numTotalTests--;
   assert.throws(() => validateResults(short, desktop), /codexHosted/);
+});
+
+test('即使总数相同，也不能用其他用例替代三个托管技能场景', () => {
+  for (const [file, item] of [[0, 0], [0, 1], [1, 0]]) {
+    const data = report();
+    data.testResults[file].assertionResults[item].title = 'other scenario';
+    assert.throws(() => validateResults(data, desktop), /缺少托管技能实测/);
+  }
 });
 
 test('缺报告、错路径、重复文件或总计不一致均失败', () => {
@@ -123,8 +134,8 @@ function install(cwd) {
 
 function splitReports(base) {
   const all = report(base);
-  const codex = { ...all, numPassedTests: 3, numTotalTests: 3, numPendingTests: 0, testResults: all.testResults.slice(0, 1) };
-  const others = { ...all, numPassedTests: 17, numTotalTests: 18, testResults: all.testResults.slice(1) };
+  const codex = { ...all, numPassedTests: 5, numTotalTests: 5, numPendingTests: 0, testResults: all.testResults.slice(0, 1) };
+  const others = { ...all, numPassedTests: 18, numTotalTests: 19, testResults: all.testResults.slice(1) };
   return [codex, others];
 }
 
