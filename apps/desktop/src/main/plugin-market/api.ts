@@ -1,4 +1,5 @@
 import {
+  normalizePluginWhenToUse,
   assertPluginListOrganizationNamespace,
   parseGetPluginResponse,
   parseListPluginsResponse,
@@ -179,13 +180,16 @@ export class PluginMarketApi {
   }
 
   async detail(pluginId: string): Promise<GetPluginResponse['plugin']> {
-    return parseGetPluginResponse(
+    const { plugin } = parseGetPluginResponse(
       await this.fetcher<unknown>(
         `/api/plugins/${encodeURIComponent(pluginId)}`,
         this.requestOptions(),
       ),
       pluginObjectUrlOptions(),
-    ).plugin;
+    );
+    if (plugin.whenToUse) return plugin;
+    const whenToUse = normalizePluginWhenToUse(plugin.currentRelease.manifest.whenToUse);
+    return whenToUse ? { ...plugin, whenToUse } : plugin;
   }
 
   async download(

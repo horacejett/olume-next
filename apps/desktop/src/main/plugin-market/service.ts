@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import {
+  normalizePluginWhenToUse,
   isValidPluginResourceId,
   isValidPluginNamespace,
   PLUGIN_PREFIX_PATTERN,
@@ -2361,6 +2362,7 @@ export class PluginMarketService {
           ? 'installed'
           : 'update-available';
     const iconKey = entry.iconKey;
+    const whenToUse = normalizePluginWhenToUse(plugin.manifest.whenToUse);
     return {
       pluginId,
       ghostId: plugin.ghostId,
@@ -2369,6 +2371,7 @@ export class PluginMarketService {
       // 显示成另一副样子(视觉欺骗),控制字符可撑破布局。展示投影一律剥掉
       // (保留换行);市场名闸在 discover,这里补齐插件侧同一口径。
       name: stripDirectionalControls(plugin.manifest.name),
+      ...(whenToUse ? { whenToUse } : {}),
       description:
         plugin.manifest.description != null
           ? stripDirectionalControls(plugin.manifest.description)
@@ -2832,6 +2835,7 @@ export class PluginMarketService {
       ...deliveryNamespaceFields(target),
       name: plugin.name,
       description: plugin.description,
+      ...(plugin.whenToUse ? { whenToUse: plugin.whenToUse } : {}),
       author,
       ...(plugin.scope === 'public' && plugin.marketCategory ? { marketCategory: plugin.marketCategory } : {}),
       ...(plugin.scope === 'public' && plugin.publisherKind !== undefined ? { publisherKind: plugin.publisherKind } : {}),

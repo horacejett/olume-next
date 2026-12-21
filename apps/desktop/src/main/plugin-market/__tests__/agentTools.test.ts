@@ -40,6 +40,14 @@ function harness(ghostId = 'mail-suite', name = 'Google Gmail') {
 }
 
 describe('Agent plugin discovery and installation', () => {
+  it('按使用场景查找并返回完整提示，不触发安装', async () => {
+    const h = harness();
+    const whenToUse = '读'.repeat(300);
+    h.detail.whenToUse = whenToUse;
+    expect(await h.tools.search('读读')).toMatchObject({ items: [{ when_to_use: whenToUse }] });
+    expect(h.market.detail).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, null, 'acme'])('preserves delivery namespace %s', async (namespace) => {
     const h = harness();
     if (namespace !== undefined) h.detail.namespace = namespace;

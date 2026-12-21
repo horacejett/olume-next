@@ -1431,6 +1431,14 @@ describe('PluginMarketService migration and defaultInstall', () => {
     expect(runtime.install).not.toHaveBeenCalled();
   });
 
+  it('keeps usage guidance available to both market search and detail', async () => {
+    const whenToUse = '导出一周的任务进度';
+    const item = summary({ whenToUse });
+    const h = harness([item]);
+    await expect(h.service.snapshot()).resolves.toMatchObject({ items: [{ whenToUse }] });
+    await expect(h.service.detail(item.id)).resolves.toMatchObject({ whenToUse });
+  });
+
   it('passes exact server download statistics through snapshots and details', async () => {
     const downloadStatistics = { requestCount: '18446744073709551615', last7DaysRequestCount: '12' };
     const item = { ...summary(), downloadStatistics };

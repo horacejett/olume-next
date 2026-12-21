@@ -12,7 +12,7 @@
  * exception. A present but invalid market ledger is a hard failure, not an
  * absent record. The Host derives the audience from current identity + plugin id.
  */
-import { isValidGhostId, isValidGhostNetworkHostPattern } from '../../shared/ghost.js';
+import { ghostSecretExplicitInjectHosts, isValidGhostId, isValidGhostNetworkHostPattern } from '../../shared/ghost.js';
 import type { GhostManifest } from '../../shared/ghost.js';
 import { hasDeliveryNamespace, parsePluginInstanceId } from '../../shared/pluginIdentity.js';
 import type { PluginMarketInstallationRecord } from '../plugin-market/ledger.js';
@@ -83,7 +83,7 @@ export function declaredOidcTokenHosts(manifest: GhostManifest): string[] {
     ...new Set(
       (manifest.network?.secrets ?? [])
         .filter((secret) => secret.source === 'oidc-token')
-        .flatMap((secret) => secret.inject.hosts ?? [])
+        .flatMap((secret) => ghostSecretExplicitInjectHosts(secret.inject))
         .filter((host) => isValidGhostNetworkHostPattern(host) && !host.startsWith('*.')),
     ),
   ];

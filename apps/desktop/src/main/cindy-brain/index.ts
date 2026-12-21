@@ -383,7 +383,7 @@ import {
   readLegacyEncryptedValue,
   type LegacyMigrationRead,
 } from './legacyMigrationRead.js';
-import { GHOST_SCHEME, ghostExternalLinkUrls } from '../../shared/ghost.js';
+import { GHOST_SCHEME, ghostExternalLinkUrls, ghostSecretExplicitInjectHosts } from '../../shared/ghost.js';
 import { GhostPipeDispatcher } from './pipeDispatcher.js';
 import { GhostCardService, parseCardHeightReport } from './cardService.js';
 import { MailCardService } from './mailCards.js';
@@ -8472,7 +8472,7 @@ export function registerGhostIpc(): void {
         : null;
     const managedSecretStates = managedSecretDecls.map((s) => ({
       key: s.key,
-      saved: isConnectionSecretReady(s.inject.hosts ?? [], connectionResolution),
+      saved: isConnectionSecretReady(ghostSecretExplicitInjectHosts(s.inject), connectionResolution),
     }));
     const isOfficialCindyGithub =
       ghost.manifest.id === 'cindy-github' && isCindyOfficialTrustInfo(ghost.trust);

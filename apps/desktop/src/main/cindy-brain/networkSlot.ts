@@ -55,6 +55,8 @@ import {
   GHOST_MEDIA_HASH_RE,
   GHOST_SECRET_EXCHANGE_TTL_DEFAULT_S,
   ghostNetworkHostMatches,
+  ghostSecretInjections,
+  ghostSecretInjectionScope,
   type GhostConnectionDecl,
   type GhostFetchMethod,
   type GhostSecretOauthDecl,
@@ -1590,7 +1592,7 @@ export class GhostNetworkSlot {
     // 连接声明的注入头同一纪律(跳到另一个连接地址时注入那个地址自己的
     // token,上一跳的绝不跟着走)。
     for (const secret of secrets) {
-      deleteHeaderVariants(headers, secret.inject.header);
+      for (const inject of ghostSecretInjections(secret.inject)) deleteHeaderVariants(headers, inject.header);
     }
     for (const decl of connectionDecls) {
       deleteHeaderVariants(headers, decl.inject.header);
@@ -1602,8 +1604,9 @@ export class GhostNetworkSlot {
       { membershipId: string; audience: string; hostname: string }
     >();
     for (const secret of secrets) {
-      const scope = secret.inject.hosts ?? allHosts;
-      if (!scope.some((pattern) => ghostNetworkHostMatches(pattern, hostname))) continue;
+      const injections = ghostSecretInjections(secret.inject).filter(inject =>
+        ghostSecretInjectionScope(inject, allHosts).some(pattern => ghostNetworkHostMatches(pattern, hostname)));
+      if (injections.length === 0) continue;
       const resolved = await this.resolveSecretValue(instanceKey, secret, hostname, authAccount);
       if ('error' in resolved) {
         return { error: resolved.error, usedExchange, oauthInjected, connectionInjected };
@@ -1614,7 +1617,7 @@ export class GhostNetworkSlot {
         connectionInjected.set(secret.key, resolved.connectionTokenKey);
       }
       // 函数式替换同 performExchange:凭证/令牌含 $ 不得触发特殊序列解释。
-      headers[secret.inject.header] = secret.inject.format.replace('{value}', () => resolved.value);
+      for (const inject of injections) headers[inject.header] = inject.format.replace('{value}', () => resolved.value);
     }
     // 多连接凭证(network.connections):hostname 精确命中某条用户添加的
     // 连接地址时,注入那条连接自己的 token(按声明的 header/format)。命中
