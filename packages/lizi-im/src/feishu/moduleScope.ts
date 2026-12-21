@@ -22,26 +22,32 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IMHost } from '../types.js';
 import { defaultLogger, type Logger } from '../logger.js';
 import { FeishuEventBus } from './events.js';
+import type { FeishuRequestGuard } from './restHttp.js';
 
 export interface FeishuScopeOptions {
   host: IMHost | null;
   log?: Logger;
-  /** host.secrets 键名前缀(伙伴自有连接按连接 id 隔离; 设置页那份为空)。 */
   secretKeyPrefix?: string;
-  /** 是否注册 `feishuBot:*` 设置卡 IPC 并广播状态(只有设置页那份为 true)。 */
   ipc?: boolean;
-  /** 对外开放: 非主人的私聊与群 @ 进业务层(带非主人标记), 命令仍只认主人。 */
-  guests?: boolean;
+  guests?: boolean | ((chatId: string) => boolean);
+  privateGuests?: boolean;
+  shouldAnnounceLifecycle?: () => boolean;
+  redactRestErrors?: boolean;
+  requestGuard?: FeishuRequestGuard;
 }
 
 export interface FeishuScope {
   host: IMHost | null;
   log: Logger;
+  scheduledTopicUpgrade: boolean;
   readonly secretKeyPrefix: string;
   readonly ipc: boolean;
-  readonly guests: boolean;
+  readonly privateGuests: boolean;
+  guestsFor(chatId: string): boolean;
+  readonly shouldAnnounceLifecycle?: () => boolean;
+  readonly redactRestErrors?: boolean;
+  readonly requestGuard?: FeishuRequestGuard;
   readonly events: FeishuEventBus;
-  /** 各模块的实例状态(scopeSlot 按 symbol 懒建)。 */
   readonly slots: Map<symbol, unknown>;
 }
 
@@ -51,21 +57,32 @@ let defaultScope: FeishuScope | null = null;
 export function createFeishuScope(options: FeishuScopeOptions): FeishuScope {
   return {
     host: options.host,
+    scheduledTopicUpgrade: false,
     log: options.log ?? defaultLogger('im:feishu'),
     secretKeyPrefix: options.secretKeyPrefix ?? '',
     ipc: options.ipc !== false,
-    guests: options.guests === true,
+    privateGuests: options.privateGuests === true,
+    guestsFor: (chatId) => {
+      const guests = options.guests;
+      if (typeof guests !== 'function') return guests === true;
+      try {
+        return guests(chatId) === true;
+      } catch {
+        return false;
+      }
+    },
+    shouldAnnounceLifecycle: options.shouldAnnounceLifecycle,
+    redactRestErrors: options.redactRestErrors,
+    requestGuard: options.requestGuard,
     events: new FeishuEventBus(),
     slots: new Map(),
   };
 }
 
-/** 把一个作用域登记为默认作用域(设置页那份 FeishuIM 在构造时调用)。 */
 export function registerDefaultScope(scope: FeishuScope): void {
   defaultScope = scope;
 }
 
-/** 当前作用域: AsyncLocalStorage 里的那份, 否则默认作用域(没有就惰性建一个空壳)。 */
 export function getScope(): FeishuScope {
   const active = als.getStore();
   if (active) return active;
@@ -77,7 +94,6 @@ export function runInScope<T>(scope: FeishuScope, fn: () => T): T {
   return als.run(scope, fn);
 }
 
-/** 把回调绑定到某个作用域(Lark SDK 回调、IPC handler 这类从外部进来的入口)。 */
 export function bindScope<A extends unknown[], R>(
   scope: FeishuScope,
   fn: (...args: A) => R,
@@ -85,7 +101,6 @@ export function bindScope<A extends unknown[], R>(
   return (...args: A) => als.run(scope, () => fn(...args));
 }
 
-/** 某个模块在当前作用域里的状态, 第一次访问时按 create 建。 */
 export function scopeSlot<T>(key: symbol, create: () => T): T {
   const scope = getScope();
   const existing = scope.slots.get(key);
@@ -95,7 +110,6 @@ export function scopeSlot<T>(key: symbol, create: () => T): T {
   return created;
 }
 
-/** 兼容入口: 设置当前(默认)作用域的 host 与 logger。 */
 export function setHost(host: IMHost, log: Logger): void {
   const scope = getScope();
   scope.host = host;

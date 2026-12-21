@@ -134,18 +134,22 @@ export function createMessageHandler(
 
     let notificationSessionId: string | undefined;
     if (event.replyThread && adapter.resolveNotificationReply) {
+      // 飞书用完整的话题标识核对实际回执。通知仍按原消息 ID 查找已绑定任务。
+      const replyScope = event.channelName === 'feishu'
+        ? ['feishu-topic', event.replyThread.rootMessageId, event.replyThread.threadId, event.chatId].join(':')
+        : event.replyThread.rootMessageId;
       try {
         notificationSessionId = (await adapter.resolveNotificationReply(event)) ?? undefined;
       } catch (error) {
         if (isImAccountScopeClosedError(error)) throw error;
         log.warn('notification reply route unavailable');
         await im.sendMarkdownText(event.senderId, adapter.notificationReplyText!.unavailable, {
-          threadTs: event.replyThread.rootMessageId,
+          threadTs: replyScope,
         });
         return;
       }
       if (notificationSessionId) {
-        event = { ...event, scopeKey: event.replyThread.rootMessageId };
+        event = { ...event, scopeKey: replyScope };
         if (pureTextCommandInput && looksLikeSlashCommand(event.text)) {
           await im.sendMarkdownText(event.senderId, adapter.notificationReplyText!.commands, { threadTs: event.scopeKey });
           return;

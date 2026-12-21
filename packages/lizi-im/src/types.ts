@@ -199,6 +199,7 @@ export interface IMUnsupportedEntry {
 }
 
 export interface IMMessageEvent {
+  verifiedOwnerRespondentId?: string;
   /** Optional transport-owned display context for shared permission prompts. */
   interactionSource?: {
     chatName?: string;
@@ -280,7 +281,7 @@ export interface IMMessageEvent {
     unavailableAttachments?: string[];
   };
   /** Native private topic metadata. Root message id and thread id are distinct. */
-  replyThread?: { rootMessageId: string; threadId: string };
+  replyThread?: { rootMessageId: string; threadId: string; parentMessageId?: string };
   /** Channel-specific raw event for debug. */
   raw?: unknown;
   /**
@@ -421,6 +422,6 @@ export interface StreamingTextHandle {
 
 export interface SendFileResult {
   ok: boolean;
-  reason?: 'NOT_FOUND' | 'EMPTY' | 'TOO_LARGE' | 'UPLOAD_FAIL' | 'SEND_FAIL' | 'INVALID_PDF' | 'SCOPE_EXPIRED';
+  reason?: 'NOT_FOUND' | 'EMPTY' | 'TOO_LARGE' | 'UPLOAD_FAIL' | 'SEND_FAIL' | 'INVALID_PDF' | 'SCOPE_EXPIRED' | 'SEND_REJECTED' | `SEND_REJECTED:${number}`;
   messageId?: string;
 }
