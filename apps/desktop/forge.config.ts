@@ -14,6 +14,7 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import type { ForgeArch, ForgeConfig, ForgePlatform } from '@electron-forge/shared-types';
 import { PLUGIN_FILE_EXT, PLUGIN_MIME_TYPE, SHARE_FILE_EXT, SHARE_MIME_TYPE } from './src/shared/fileTypes';
 import { stageLinuxBuildInfo } from './forge-linux';
+import { stageAgentNetNative, verifyPackagedAgentNet } from './forge-agent-net';
 import { stageAgentRuntimes, verifyPackagedAgentRuntimes } from './forge-agent-runtimes';
 import {
   BRAND_IDENTITY,
@@ -806,6 +807,7 @@ function extraResourcesForTarget(targetPlatform: string): string[] {
     'resources/remote-file-service',
     // 自建中转单文件:「部署到我的服务器」经 SSH 上传到用户服务器运行。
     'resources/device-link-relay',
+    'resources/agent-net',
     // .cindy 发布者/审核 Ed25519 公钥信任表(私钥永不进客户端)。
     'resources/ghost-trust.json',
     // 远端 pi manager bundle(Node 单例 daemon,SSH remote 会话的进程持有器)。
@@ -1988,7 +1990,12 @@ const config: ForgeConfig = {
       buildMacXboxGamepadHelper(platform, arch);
       buildWindowsGamepadHelper(platform, arch);
       buildWindowsAtomicRenameHelper(platform, arch);
+      if (platform === 'win32') {
+        const { buildWindowsDirectoryPin } = _require('./native/windows-directory-pin/build.cjs');
+        buildWindowsDirectoryPin(path.join(__dirname, 'resources/tools/windows-directory-pin/directory_pin.node'), arch);
+      }
       buildWindowsTaskbarAddon(platform, arch);
+      stageAgentNetNative(__dirname, platform, arch);
       buildMacVoiceInputModifierShortcutListener(platform, arch);
       buildMacAgentIslandHelper(platform, arch);
       buildMacComputerPermissionGuideHelper(platform, arch);
@@ -2002,6 +2009,7 @@ const config: ForgeConfig = {
     postPackage: async (_forgeConfig, opts) => {
       try {
         for (const buildPath of opts.outputPaths) {
+          verifyPackagedAgentNet(path.join(__dirname, 'resources'), packagedResourcesPath(buildPath, opts.platform));
           verifyPackagedAgentRuntimes(
             path.join(__dirname, 'resources'),
             packagedResourcesPath(buildPath, opts.platform),
