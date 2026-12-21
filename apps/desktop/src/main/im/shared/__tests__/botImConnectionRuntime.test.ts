@@ -105,6 +105,7 @@ import {
   stopBotImConnections,
   __testing,
 } from '../botImConnectionRuntime';
+import * as connectionStore from '../botImConnectionStore';
 import { addBotImConnectionRecord, listBotImConnections, readBotImConnection, secretKeyPrefixFor } from '../botImConnectionStore';
 import { withBotProfileLocks } from '../../../maker-ipc/botProfileLock';
 import { readWechatChannelSettings, writeWechatCompanionBinding, writeWechatWorkingDir } from '../../wechat/channelSettings';
@@ -130,6 +131,7 @@ function fakeTelegram(prefix: string, opts: { connect: boolean }) {
     }),
     dispose: vi.fn(async () => undefined),
     getStatus: () => status,
+    pendingStatus: () => [...handlers][0]!,
     onStatusChange: (handler: StatusHandler) => {
       handlers.add(handler);
       return () => handlers.delete(handler);
@@ -622,6 +624,116 @@ describe('bot im connection runtime', () => {
     expect(listBotImConnections()).toHaveLength(1);
     // 失败不断链: 之后的添加照常排队执行。
     await expect(addBotImConnection({ ...input, token: '2:ABCDEFGHIJKLMNOPQRSTUVWXYZ' })).resolves.toBeTruthy();
+  });
+
+  it('解绑记录写入失败时保留原连接和专线，允许重新解绑', async () => {
+    const { connection } = await addBotImConnection({
+      botId: 'bot-mia', channel: 'telegram', token: 'fixture-token', ownerUserId: '4242',
+    });
+    const inst = created[0]!;
+    const original = new Map(h.secrets);
+    const remove = vi.spyOn(connectionStore, 'removeBotImConnectionRecord').mockRejectedValueOnce(new Error('disk full'));
+    try {
+      await expect(removeBotImConnection(connection.id)).rejects.toThrow('disk full');
+      expect(h.archiveCalls).toEqual([]);
+      expect(inst.im.disconnect).not.toHaveBeenCalled();
+      expect(inst.im.dispose).not.toHaveBeenCalled();
+      expect(inst.orchestrator.unregister).not.toHaveBeenCalled();
+      expect(__testing.instances.has(connection.id)).toBe(true);
+      expect(h.secrets).toEqual(original);
+      await expect(removeBotImConnection(connection.id)).resolves.toMatchObject({ connections: [] });
+      expect(inst.im.dispose).toHaveBeenCalledOnce();
+    } finally {
+      remove.mockRestore();
+    }
+  });
+
+  it('解绑后清理专线时换号只释放旧监听，不在新账号继续操作', async () => {
+    const { connection } = await addBotImConnection({
+      botId: 'bot-mia', channel: 'telegram', token: 'fixture-token', ownerUserId: '4242',
+    });
+    const inst = created[0]!;
+    h.archived = ['lane-1', 'lane-2'];
+    inst.orchestrator.turnRunner.disposeOneSession.mockImplementationOnce(async () => {
+      h.ownerKey = 'owner-b';
+      return undefined;
+    });
+    const before = new Map(h.secrets);
+    h.sent = [];
+    await expect(removeBotImConnection(connection.id)).rejects.toThrow(/ACCOUNT_CHANGED/);
+    expect(inst.orchestrator.turnRunner.disposeOneSession).toHaveBeenCalledTimes(1);
+    expect(inst.im.disconnect).not.toHaveBeenCalled();
+    expect(inst.im.dispose).toHaveBeenCalledOnce();
+    expect(inst.orchestrator.unregister).toHaveBeenCalledOnce();
+    expect(h.secrets).toEqual(before);
+    expect(h.sent).toEqual([]);
+    h.ownerKey = 'owner-a';
+    expect(readBotImConnection(connection.id)).toBeNull();
+  });
+
+  it('同 ID 重新登录时旧实例的延迟关闭和状态回调不能覆盖新实例', async () => {
+    const { connection } = await addBotImConnection({
+      botId: 'bot-mia', channel: 'telegram', token: 'fixture-token', ownerUserId: '4242',
+    });
+    const inst = created[0]!;
+    const staleCallback = inst.im.pendingStatus();
+    inst.im.dispose.mockImplementationOnce(async () => {
+      __testing.instances.delete(connection.id);
+      await startBotImConnections();
+      return undefined;
+    });
+    await stopBotImConnections();
+    h.sent = [];
+    staleCallback({ kind: 'connected', appId: 'stale' });
+    expect(h.sent).toEqual([]);
+    expect(__testing.instances.get(connection.id)?.transport.im).toBe(created[1]!.im);
+    expect(readBotImConnection(connection.id)?.botContextId).toBe('777');
+  });
+
+  it('账号退出后不接受已经进入事件队列的连接状态', async () => {
+    const { connection } = await addBotImConnection({
+      botId: 'bot-mia', channel: 'telegram', token: 'fixture-token', ownerUserId: '4242',
+    });
+    const staleCallback = created[0]!.im.pendingStatus();
+    h.sent = [];
+    deactivateImAccountBoundary();
+    try {
+      staleCallback({ kind: 'connected', appId: 'stale' });
+      expect(h.sent).toEqual([]);
+      expect(readBotImConnection(connection.id)?.botContextId).toBe('777');
+    } finally {
+      activateImAccountBoundary();
+    }
+  });
+
+  it('同一机器人解绑完成前不允许新连接接管，旧监听只释放一次', async () => {
+    const input = { botId: 'bot-mia', channel: 'telegram' as const, token: 'fixture-token', ownerUserId: '4242' };
+    const { connection } = await addBotImConnection(input);
+    const inst = created[0]!;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    inst.im.dispose.mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return undefined;
+    });
+    const removal = removeBotImConnection(connection.id);
+    await entered.promise;
+    const stopping = stopBotImConnections();
+    const adding = addBotImConnection(input);
+    try {
+      await Promise.resolve();
+      expect(inst.im.dispose).toHaveBeenCalledOnce();
+      expect(readBotImConnection(connection.id)).toBeNull();
+      expect(created).toHaveLength(1);
+    } finally {
+      release.resolve();
+    }
+    await Promise.all([removal, stopping]);
+    const next = await adding;
+    expect(inst.orchestrator.unregister).toHaveBeenCalledOnce();
+    expect(next.connection.id).not.toBe(connection.id);
+    expect(__testing.instances.get(next.connection.id)?.transport.im).toBe(created[1]!.im);
   });
 
   it('removes a connection: archives its lanes, disconnects, purges credentials and unregisters', async () => {

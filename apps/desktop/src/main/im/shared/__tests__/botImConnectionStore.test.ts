@@ -130,6 +130,16 @@ describe('bot im connection store', () => {
     expect(listBotImConnections().map((r) => r.id)).toEqual(['aaaaaaaaaaaa', 'bbbbbbbbbbbb']);
   });
 
+  it('等锁期间账号失效时不写入旧路由，也不删除记录', async () => {
+    const { id } = await addBotImConnectionRecord({ botId: 'bot-a', channel: 'feishu' });
+    const before = fs.readFileSync(file(), 'utf8');
+    const check = () => vi.fn<() => void>(() => { throw new Error('owner changed'); })
+      .mockImplementationOnce(() => undefined);
+    await expect(updateBotImConnectionRecord(id, { botContextId: 'expired' }, check())).rejects.toThrow('owner changed');
+    await expect(removeBotImConnectionRecord(id, check())).rejects.toThrow('owner changed');
+    expect(fs.readFileSync(file(), 'utf8')).toBe(before);
+  });
+
   it('removes a record and ignores ids that do not match the id shape', async () => {
     await addBotImConnectionRecord({ botId: 'bot-a', channel: 'telegram' }, { id: () => 'cccccccccccc' });
     expect(await removeBotImConnectionRecord('not-an-id')).toBeNull();
