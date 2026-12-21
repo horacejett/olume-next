@@ -1,3 +1,4 @@
+import { assertModelWrite, matchOperation, type ModelWriteScope } from './ollamaOwnershipCore.js';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -130,8 +131,8 @@ export interface LocalModelService {
     },
   ): Promise<ManagedEnsureResult>;
   discardPaused(name: string): Promise<void>;
-  installRuntime(): Promise<LocalRuntimeStatus>;
-  abortInstall(): Promise<{ ok: true }>;
+  installRuntime(scope?: ModelWriteScope): Promise<LocalRuntimeStatus>;
+  abortInstall(scope?: ModelWriteScope): Promise<{ ok: true }>;
   recommend(): RecommendedLocalModel | null;
   activePull(): LocalModelPullProgress | null;
   activePulls(): LocalModelPullProgress[];
@@ -143,6 +144,7 @@ export interface LocalModelServiceDeps {
   arch?: string;
   totalmem?: () => number;
   fetchImpl?: OllamaFetch;
+  installTransport?: (check: () => void) => Pick<NonNullable<Parameters<typeof installOfficialSidecar>[1]>, 'fetchImpl' | 'request' | 'extract'>;
   streamPull?: typeof streamOllamaPull;
   deleteModel?: (name: string) => Promise<void>;
   purgeCancelledPull?: (opts: {
@@ -252,6 +254,7 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
   }
 
   let startInFlight: Promise<LocalRuntimeStatus> | null = null;
+  let installer: ModelWriteScope | undefined;
   let installInFlight: Promise<LocalRuntimeStatus> | null = null;
   let installAbort: AbortController | null = null;
 
@@ -262,8 +265,12 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
     userDataDir: deps.userDataDir,
   });
 
-  async function installRuntime(): Promise<LocalRuntimeStatus> {
-    if (installInFlight) return installInFlight;
+  async function installRuntime(scope?: ModelWriteScope): Promise<LocalRuntimeStatus> {
+    assertModelWrite(scope);
+    if (installInFlight) {
+      matchOperation(installer?.owner ?? null, scope);
+      return installInFlight;
+    }
     if (!supportsManagedOllamaInstall(platform, arch)) {
       throw new Error('managed ollama install is not available on this system');
     }
@@ -271,8 +278,15 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
       throw new Error('managed ollama install needs a userData directory');
     }
     const userDataDir = deps.userDataDir;
+    installer = scope;
+    const publish = deps.onInstallProgress;
     installAbort = new AbortController();
-    const signal = installAbort.signal;
+    const signal = scope?.signal ? AbortSignal.any([installAbort.signal, scope.signal]) : installAbort.signal;
+    const check = () => {
+      signal.throwIfAborted();
+      if (scope?.beforeDispatch) scope.beforeDispatch();
+      else assertModelWrite(scope);
+    };
     const run = (async () => {
       deps.onStatus?.({
         runtime: 'ollama',
@@ -282,20 +296,26 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
       });
       try {
         await installOfficialSidecar(userDataDir, {
+          ...deps.installTransport?.(check),
           platform,
           arch,
           signal,
-          onProgress: deps.onInstallProgress,
+          check,
+          onProgress: progress => {
+            if (scope?.ownerStillActive?.() !== false) publish?.(progress);
+          },
         });
         if (signal.aborted) throw new Error('aborted');
-        deps.onInstallProgress?.({ phase: 'starting', done: false });
-        const next = await startOfficialOllamaApp({ ...runtimeDeps(), signal });
+        assertModelWrite(scope);
+        publish?.({ phase: 'starting', done: false });
+        const next = await startOfficialOllamaApp({ ...runtimeDeps(), signal, check });
         if (signal.aborted) throw new Error('aborted');
+        assertModelWrite(scope);
         deps.onStatus?.(next);
         if (next.kind === 'ready') {
-          deps.onInstallProgress?.({ phase: 'success', version: next.version, done: true });
+          publish?.({ phase: 'success', version: next.version, done: true });
         } else if (!signal.aborted) {
-          deps.onInstallProgress?.({
+          publish?.({
             phase: 'error',
             done: true,
             error: next.message ?? next.kind,
@@ -303,28 +323,35 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
         }
         return next;
       } catch (error) {
+        assertModelWrite(scope);
         const aborted = signal.aborted || (error instanceof Error && /abort/i.test(error.message));
         const message = error instanceof Error ? error.message : String(error);
-        deps.onInstallProgress?.({
+        publish?.({
           phase: aborted ? 'cancelled' : 'error',
           done: true,
           error: aborted ? undefined : message,
         });
         const next = await probeStatus();
+        assertModelWrite(scope);
         deps.onStatus?.(next);
         if (aborted) throw new PullAbortedError('cancel');
         throw error;
       }
     })().finally(() => {
       installInFlight = null;
+      installer = undefined;
       installAbort = null;
     });
     installInFlight = run;
     return run;
   }
 
-  async function abortInstall(): Promise<{ ok: true }> {
-    installAbort?.abort();
+  async function abortInstall(scope?: ModelWriteScope): Promise<{ ok: true }> {
+    if (installInFlight) {
+      matchOperation(installer?.owner ?? null, scope);
+      assertModelWrite(installer);
+      installAbort?.abort();
+    }
     if (installInFlight) await installInFlight.catch(() => undefined);
     return { ok: true };
   }

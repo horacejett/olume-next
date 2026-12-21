@@ -16,6 +16,7 @@ import {
   type LocalModelVariant,
 } from '@cindy/model-providers';
 import { MANAGED_LLAMACPP_PROVIDER_ID } from './llamaCpp.js';
+import type { DownloadProgress, DownloadProgressPhase } from './downloadProgress.js';
 
 export const MANAGED_OLLAMA_PROVIDER_ID = 'cindy-local-ollama';
 export const MANAGED_LMSTUDIO_PROVIDER_ID = 'cindy-local-lmstudio';
@@ -119,6 +120,22 @@ export interface LocalRuntimeInstallProgress {
   bytesPerSecond?: number;
   done: boolean;
   error?: string;
+  download?: DownloadProgress;
+}
+
+const INSTALL_DOWNLOAD_PHASE: Record<LocalRuntimeInstallPhase, DownloadProgressPhase> = {
+  resolving: 'preparing',
+  downloading: 'downloading',
+  verifying: 'verifying',
+  extracting: 'installing',
+  starting: 'installing',
+  success: 'completed',
+  error: 'failed',
+  cancelled: 'cancelled',
+};
+
+export function downloadPhaseOfInstall(phase: LocalRuntimeInstallPhase): DownloadProgressPhase {
+  return INSTALL_DOWNLOAD_PHASE[phase];
 }
 
 export interface LocalInstalledModel {

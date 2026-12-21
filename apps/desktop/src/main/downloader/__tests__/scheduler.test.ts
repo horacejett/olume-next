@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../integrity', () => ({ computeHash: mocks.computeHash }));
-vi.mock('../transport', () => ({ executeOnce: mocks.executeOnce, assertDownloadUrl: vi.fn() }));
+vi.mock('../transport', () => ({ executeOnce: mocks.executeOnce, assertDownloadUrl: vi.fn(), configureDefaultDownloadRequest: vi.fn() }));
 vi.mock('../retry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../retry')>()),
   withRetry: mocks.withRetry,

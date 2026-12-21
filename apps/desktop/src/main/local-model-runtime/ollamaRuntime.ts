@@ -31,6 +31,7 @@ export interface OllamaRuntimeDeps {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   signal?: AbortSignal;
+  check?: () => void;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -165,6 +166,8 @@ export async function probeOllamaStatus(deps: OllamaRuntimeDeps): Promise<LocalR
 
 export async function startOfficialOllamaApp(deps: OllamaRuntimeDeps): Promise<LocalRuntimeStatus> {
   const current = await probeOllamaStatus(deps);
+  deps.signal?.throwIfAborted();
+  deps.check?.();
   if (
     current.kind === 'ready' ||
     current.kind === 'port-conflict' ||

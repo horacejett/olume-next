@@ -1,3 +1,5 @@
+import '../downloader/transport.desktop.js';
+import { createModelWrites } from './ollamaOwnershipCore.js';
 import { getActiveLocalModelCatalog } from '../maker-host/active-catalog.js';
 import {
   normalizeOllamaPullName,
@@ -76,6 +78,8 @@ export function registerLocalModelHandlers(
     });
   registerManagedSidecarQuitHook((stop) => onQuit('ollama-sidecar', stop, 'sync'));
 
+  const write = createModelWrites(deps.currentOwnerSession, deps.assertTrustedSender);
+  onQuit('ollama-model-writes', write.close, 'async');
   const ownerMatches = (owner: LocalModelOwnerScope | undefined): boolean => {
     if (!deps.currentOwnerSession || !owner) return true;
     const current = deps.currentOwnerSession();
@@ -168,22 +172,20 @@ export function registerLocalModelHandlers(
     return service.abortPull(reason, requirePullName(name));
   });
 
-  registry.handle(MAKER_INVOKE.LOCAL_MODEL_INSTALL, async (event, input: unknown) => {
-    deps.assertTrustedSender(event);
+  registry.handle(MAKER_INVOKE.LOCAL_MODEL_INSTALL, async (event, input: unknown) => write(event, async (scope, check) => {
     if (!input || typeof input !== 'object' || (input as { consent?: unknown }).consent !== true) {
       throwIpcError('INVALID_PARAMS', 'consent is required');
     }
     try {
-      const owner = deps.currentOwnerSession?.();
-      const status = await service.installRuntime();
+      const status = await service.installRuntime(scope);
+      check();
       if (status.kind === 'ready') {
         const result = throwManagedResult(
-          await service.ensureProvider({
-            owner,
-            ownerStillActive: () => ownerMatches(owner),
-          }),
+          await service.ensureProvider(scope),
         );
+        check();
         await deps.refreshCatalog();
+        check();
         deps.broadcastChanged();
         return { ok: true as const, status, created: result.created };
       }
@@ -194,12 +196,11 @@ export function registerLocalModelHandlers(
       }
       throw error;
     }
-  });
+  }));
 
-  registry.handle(MAKER_INVOKE.LOCAL_MODEL_INSTALL_ABORT, async (event) => {
-    deps.assertTrustedSender(event);
-    return service.abortInstall();
-  });
+  registry.handle(MAKER_INVOKE.LOCAL_MODEL_INSTALL_ABORT, async (event) => write(event, async scope => {
+    return service.abortInstall(scope);
+  }));
 
   registry.handle(MAKER_INVOKE.LOCAL_MODEL_ENSURE, async (event) => {
     deps.assertTrustedSender(event);

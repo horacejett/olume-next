@@ -1,11 +1,10 @@
-/** One HTTP attempt. Callers supply policy; queueing/retries live in scheduler.
- * Await disk writes to bound memory even for multi-gigabyte runtime archives. */
-import { requestResponse } from './http';
+// Copyright 2026 XD Inc. Apache-2.0. OLUME 适配 makecindy/cindy v0.1.198 downloader/transport.ts。
 import fs from 'node:fs';
 import path from 'node:path';
 import { DownloadError, type DownloadOptions, type DownloadRequest, type Logger } from './types';
 import {
   partPath,
+  metaPath,
   readMeta,
   writeMeta,
   deletePart,
@@ -15,6 +14,7 @@ import {
 } from './resume';
 import { computeHash, createStreamingHasher } from './integrity';
 import { ProgressTracker } from './progress';
+import { publishPinnedSibling } from '../utils/pinnedDirectory';
 import { replaceFile } from '../utils/replaceFile';
 
 export interface TransportContext {
@@ -30,7 +30,12 @@ export interface TransportContext {
 const DEFAULT_LOW_SPEED_WINDOW_MS = 30_000;
 const DEFAULT_LOW_SPEED_BYTES_PER_SECOND = 4096;
 export const MAX_SLOW_RECONNECTS = 3;
+export class DownloadWriteRefused extends Error {
+  constructor(readonly original: unknown) { super('Download write refused'); }
+}
+
 export interface TransportResult {
+  publishedStat?: fs.BigIntStats;
   size: number;
   sha256: string;
 }
@@ -52,11 +57,9 @@ export function assertDownloadUrl(url: string, opts: DownloadOptions): void {
   }
 }
 
-const electronRequest: DownloadRequest = async (url, init) => ({
-  response: await requestResponse(url, init),
-});
+let defaultRequest: DownloadRequest | undefined;
+export function configureDefaultDownloadRequest(request: DownloadRequest): void { defaultRequest = request; }
 
-/** Resume validators come from the server; cap them before persisting or echoing back. */
 function boundedHeader(response: Response, name: string, max: number): string | null {
   const value = response.headers.get(name);
   return value !== null && value.length <= max ? value : null;
@@ -65,7 +68,8 @@ function boundedHeader(response: Response, name: string, max: number): string | 
 export async function executeOnce(ctx: TransportContext): Promise<TransportResult> {
   const { opts } = ctx;
   const signal = ctx.signal ?? opts.signal;
-  const send = opts.request ?? electronRequest;
+  const send = opts.request ?? defaultRequest;
+  if (!send) throw new DownloadError('INVALID_ARG', 'Download transport is not configured');
   const controller = new AbortController();
   let timedOut: 'connect' | 'idle' | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,23 +90,39 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
         ? new DownloadError('TIMEOUT', 'Download timed out', undefined, undefined, timedOut)
         : new DownloadError('ABORTED', 'Download aborted');
   };
+  let ownedPart: fs.BigIntStats | undefined;
+  let writtenMeta: fs.BigIntStats | undefined;
   function matches(path: string, expected?: fs.BigIntStats) {
     if (!expected || expected.ino === 0n) return false;
     const current = fs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
     return current?.ino === expected.ino && current.dev === expected.dev;
   }
+  function removePart(expected = ownedPart) {
+    if (!opts.assertBeforeWrite || matches(partPath(opts.targetPath), expected)) deletePart(opts.targetPath);
+  }
+  function removeMeta() {
+    if (!opts.assertBeforeWrite || matches(metaPath(opts.targetPath), writtenMeta)) deleteMeta(opts.targetPath);
+  }
+  function beforeWrite() {
+    try { opts.assertBeforeWrite?.(); }
+    catch (error) { discard = true; throw new DownloadWriteRefused(error); }
+  }
   function saveMeta(value: MetaJson) {
+    beforeWrite();
     try {
       writeMeta(opts.targetPath, { ...value, downloadedBytes: loaded, updatedAt: new Date().toISOString() });
+      if (opts.assertBeforeWrite) writtenMeta = fs.lstatSync(metaPath(opts.targetPath), { bigint: true });
       return true;
     } catch { return false; }
   }
   const publish = async (part?: fs.BigIntStats) => {
+    beforeWrite();
     if (part && (!part.isFile() || part.nlink !== 1n || !matches(partPath(opts.targetPath), part)))
       throw new DownloadError('DISK', 'Download temporary file changed');
     if (opts.existingTarget === 'error') {
-      await fs.promises.link(partPath(opts.targetPath), opts.targetPath);
-      deletePart(opts.targetPath);
+      if (part && opts.assertBeforeWrite) await publishPinnedSibling(partPath(opts.targetPath), opts.targetPath, part.ino);
+      else await fs.promises.link(partPath(opts.targetPath), opts.targetPath);
+      removePart(part);
     } else {
       await replaceFile(partPath(opts.targetPath), opts.targetPath);
     }
@@ -119,10 +139,8 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       return await operation;
     } catch (error) {
       checkAbort();
-      // An injected request may refuse a hop deliberately (e.g. the owner was revoked
-      // after DNS resolution); keep that decision instead of retrying it as NETWORK.
+      // 保留请求方给出的明确拒绝，原生异常可能含临时网址，只返回统一错误。
       if (error instanceof DownloadError) throw error;
-      // Native errors may contain signed URLs. Never expose those to callers/logs.
       throw new DownloadError('NETWORK', 'Download network request failed');
     }
   };
@@ -138,21 +156,25 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       opts.resume === false
         ? null
         : decideResumeOffset(opts.targetPath, opts.url, opts.expectedSize, opts.sha256);
+    if (offset !== null && (opts.assertBeforeWrite || offset === opts.expectedSize)) {
+      // 记录上次成功保存的断点，后续整包重取或校验失败时只能清理同一文件。
+      ownedPart = fs.lstatSync(partPath(opts.targetPath), { bigint: true });
+      if (!ownedPart.isFile() || ownedPart.nlink !== 1n) throw new DownloadError('DISK', 'Download temporary file changed');
+      if (opts.assertBeforeWrite) writtenMeta = fs.lstatSync(metaPath(opts.targetPath), { bigint: true, throwIfNoEntry: false });
+    }
     if (offset !== null && opts.expectedSize !== undefined && offset === opts.expectedSize) {
       try {
         opts.onVerifying?.();
       } catch {
-        /* observer only */
       }
-      const resumedPart = fs.lstatSync(partPath(opts.targetPath), { bigint: true });
       const local = await computeHash(partPath(opts.targetPath), controller.signal);
       checkAbort();
       if (local === opts.sha256) {
-        await publish(resumedPart);
+        await publish(ownedPart);
         complete = true;
-        deleteMeta(opts.targetPath);
+        removeMeta();
         ctx.resumedFromBytes = offset;
-        return { size: offset, sha256: local };
+        return { size: offset, sha256: local, ...(opts.assertBeforeWrite && { publishedStat: ownedPart }) };
       }
       offset = null;
     }
@@ -162,11 +184,13 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     )
       offset = null;
     if (offset === null) {
-      deletePart(opts.targetPath);
-      deleteMeta(opts.targetPath);
+      beforeWrite();
+      removePart();
+      removeMeta();
     }
     ctx.resumedFromBytes = offset ?? 0;
     loaded = offset ?? 0;
+    beforeWrite();
     await fs.promises.mkdir(path.dirname(opts.targetPath), { recursive: true });
     checkAbort();
     const headers: Record<string, string> = { 'Accept-Encoding': 'identity' };
@@ -221,12 +245,12 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       response.status === 206 || /\bbytes\b/i.test(response.headers.get('accept-ranges') ?? '');
     if (offset !== null && response.status === 200) {
       serverResumes = false;
-      // Server ignored Range (or If-Range changed): use this full response fresh.
       offset = null;
       loaded = 0;
       ctx.resumedFromBytes = 0;
-      deletePart(opts.targetPath);
-      deleteMeta(opts.targetPath);
+      beforeWrite();
+      removePart();
+      removeMeta();
     }
     if (response.status !== (offset === null ? 200 : 206)) {
       discard = true;
@@ -266,7 +290,16 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       controller.signal,
     );
     await hasher.update(Buffer.alloc(0));
-    file = await fs.promises.open(partPath(opts.targetPath), offset === null ? 'w' : 'a', 0o600);
+    const openMode = offset !== null ? 'a' : opts.assertBeforeWrite ? 'wx' : 'w';
+    beforeWrite();
+    file = await fs.promises.open(partPath(opts.targetPath), openMode, 0o600);
+    if (opts.assertBeforeWrite) {
+      const opened = await file.stat({ bigint: true });
+      if (openMode === 'a' && (opened.dev !== ownedPart?.dev || opened.ino !== ownedPart.ino || opened.nlink !== 1n)) {
+        throw new DownloadError('DISK', 'Download temporary file changed');
+      }
+      ownedPart = opened;
+    }
     const tracker = new ProgressTracker({
       initialLoaded: loaded,
       total: opts.expectedSize ?? total,
@@ -308,6 +341,7 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
         throw new DownloadError('SIZE', 'Download exceeds allowed size');
       }
       armTimer(opts.timeout?.idleMs ?? 30_000, 'idle');
+      beforeWrite();
       await file.writeFile(value);
       await hasher.update(Buffer.from(value));
       loaded += value.byteLength;
@@ -337,18 +371,19 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     try {
       opts.onVerifying?.();
     } catch {
-      /* observer only */
     }
     const sha256 = await hasher.digest();
     if (sha256 !== opts.sha256) throw new DownloadError('CHECKSUM', 'Download SHA-256 mismatch');
+    const publishedStat = opts.assertBeforeWrite ? await file.stat({ bigint: true }) : undefined;
     await file.close();
     file = undefined;
     checkAbort();
-    await publish();
+    await publish(publishedStat);
     complete = true;
-    deleteMeta(opts.targetPath);
-    return { size: loaded, sha256 };
+    removeMeta();
+    return { size: loaded, sha256, ...(publishedStat && { publishedStat }) };
   } catch (error) {
+    if (error instanceof DownloadWriteRefused) throw error;
     checkAbort();
     const failure =
       error instanceof DownloadError
@@ -369,11 +404,13 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
     await file?.close().catch(() => undefined);
     await release?.().catch(() => undefined);
     if (!complete) {
-      if (discard) {
-        deletePart(opts.targetPath);
-        deleteMeta(opts.targetPath);
-      } else if (meta && saveMeta(meta) && serverResumes) {
-        ctx.keptBytes = loaded - meta.downloadedBytes;
+      try {
+        if (!discard && meta && saveMeta(meta) && serverResumes) ctx.keptBytes = loaded - meta.downloadedBytes;
+      } finally {
+        if (discard) {
+          removePart();
+          removeMeta();
+        }
       }
     }
   }

@@ -48,7 +48,7 @@ describe('disabled Cindy Make execution', () => {
         isCallExpression(node) && node.expression.getText(source) === 'ipcMain.handle'
           && node.arguments[0]?.getText(source) === `MAKER_INVOKE.${channel}` ? node.arguments[1] : undefined,
       ), { requireSessionId: (id: string) => id, isDeviceLinkInvoke: () => false,
-        assertReviewExternalInputAllowed: assertExternalInput, assertRemoteInputControlBoundary,
+        assertReviewExternalInputAllowed: assertExternalInput, assertRemoteInputControlBoundary, getCurrentDbClientSnapshot: () => ({}),
         prepareSharedTaskInput, inputCoordinator });
       await expect(handler({}, 'old-make', {})).rejects.toThrow(/\[UNSUPPORTED_CAPABILITY\]/);
     }

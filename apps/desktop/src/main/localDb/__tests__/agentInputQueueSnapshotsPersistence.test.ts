@@ -97,6 +97,75 @@ describe('agent input queue snapshot durability boundary', () => {
       expect(sqlite.prepare('SELECT payload FROM agent_input_queue_snapshots').get()).toEqual({ payload });
     } finally { sqlite.close(); }
   });
+  // makecindy/cindy v0.1.198，Copyright 2026 XD Inc. Apache-2.0。
+  it('reports a queued ACP item as pending and preserves it when restoring', async () => {
+    const sqlite = new Database(':memory:');
+    sqlite.exec(`
+      CREATE TABLE agent_input_queue_snapshots (session_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at INTEGER);
+      CREATE TABLE messages (session_id TEXT, client_id TEXT, role TEXT, rewind_at INTEGER, created_at INTEGER DEFAULT 1);
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, cleared_at INTEGER);
+    `);
+    const sid = 'acp-receipt';
+    const acp = { ...queued('shared acp', 'acp-client'), createOpts: { ...queued().createOpts, agentKind: 'acp' as const } };
+    sqlite.prepare('INSERT INTO agent_input_queue_snapshots VALUES (?, ?, ?)').run(sid, JSON.stringify([acp]), 1);
+    mocks.getDbClient.mockReturnValue({ drizzle: drizzle(sqlite) });
+    try {
+      await expect(readInputDeliveryReceipts(sid, ['acp-client', 'other'])).resolves.toEqual([
+        { clientId: 'acp-client', state: 'pending' },
+        { clientId: 'other', state: 'unknown' },
+      ]);
+      await expect(loadAgentInputQueueSnapshot(sid)).resolves.toEqual([acp]);
+      await awaitAgentInputQueueSnapshotPersistence(sid);
+      expect(sqlite.prepare('SELECT payload FROM agent_input_queue_snapshots WHERE session_id = ?').get(sid)).toEqual({
+        payload: JSON.stringify([acp]),
+      });
+      await expect(readInputDeliveryReceipts(sid, ['acp-client'])).resolves.toEqual([{ clientId: 'acp-client', state: 'pending' }]);
+    } finally { sqlite.close(); }
+  });
+
+  it('混合队列写回后按原顺序恢复 ACP，冷启动计数仍只包括可自动接续的引擎', async () => {
+    const sqlite = new Database(':memory:');
+    sqlite.exec(`
+      CREATE TABLE agent_input_queue_snapshots (session_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at INTEGER);
+      CREATE TABLE messages (session_id TEXT, client_id TEXT, role TEXT, rewind_at INTEGER, created_at INTEGER);
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, cleared_at INTEGER);
+      INSERT INTO sessions VALUES ('acp-mixed', NULL);
+    `);
+    const sid = 'acp-mixed';
+    const mixed = [queued('first'), { ...queued('second'), createOpts: { ...queued().createOpts, agentKind: 'acp' as const } }];
+    mocks.getDbClient.mockReturnValue({
+      drizzle: drizzle(sqlite),
+      query: async (sql: string, params: unknown[]) => sqlite.prepare(sql).all(...params),
+    });
+    try {
+      await saveAgentInputQueueSnapshot(sid, mixed);
+      mocks.epoch += 1;
+      await expect(loadAgentInputQueueSnapshot(sid)).resolves.toEqual(mixed);
+      await expect(loadAgentInputQueueSnapshotCounts([sid])).resolves.toEqual({ [sid]: 1 });
+      await expect(readInputDeliveryReceipts(sid, [mixed[1]!.clientId])).resolves.toEqual([
+        { clientId: mixed[1]!.clientId, state: 'pending' },
+      ]);
+      await saveAgentInputQueueSnapshot(sid, []);
+      await expect(loadAgentInputQueueSnapshot(sid)).resolves.toEqual([]);
+    } finally { sqlite.close(); }
+  });
+
+  it.each(['valid', 'corrupt'])('读取期间切换账号，不返回旧快照也不向新库写入修复结果（%s）', async kind => {
+    const read = deferred<Array<{ payload: string }>>();
+    mocks.getDbClient.mockReturnValue({ drizzle: {
+      select: () => ({ from: () => ({ where: () => ({ limit: () => read.promise }) }) }),
+    } });
+    const pending = loadAgentInputQueueSnapshot('acp-owner-switch');
+    mocks.epoch += 1;
+    const next = installDb();
+    const acp = { ...queued(), createOpts: { ...queued().createOpts, agentKind: 'acp' } };
+    read.resolve([{ payload: kind === 'valid' ? JSON.stringify([acp]) : '{' }]);
+    await expect(pending).rejects.toThrow('DbClient not ready');
+    await awaitAgentInputQueueSnapshotPersistence('acp-owner-switch');
+    expect(next.db.delete).not.toHaveBeenCalled();
+    expect(next.insert).not.toHaveBeenCalled();
+  });
+
   it('reports cleared history as removed while preserving later messages and pending inputs', async () => {
     const sqlite = new Database(':memory:');
     sqlite.exec(`

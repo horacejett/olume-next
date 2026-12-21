@@ -364,6 +364,7 @@ describe('local desktop session binding and subsequent sends', () => {
     const deps = {
       inputCoordinator: { getProjection: () => projection, retryLastError },
       assertRemoteInputControlBoundary: vi.fn(), isDeviceLinkInvoke: () => false, localRecoveryItem,
+      getCurrentDbClientSnapshot: () => ({}),
       requireSessionId: String, requireClientId: String,
     };
     const js = ts.transpileModule(`return (${callback.getText(source)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });

@@ -5,6 +5,8 @@ import { authorizeGroupTool, registerGroupToolAuthority } from '../botGroupToolA
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ScriptTarget, transpileModule } from 'typescript';
+import { pinLocalAcpRoute } from '../localAcpQueue.js';
+import { isDesktopPluginEngineTaskRow } from '../../maker-host/localPluginEngineRuntime.js';
 import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, appendAutoReviewUserIntent } from '@cindy/maker-core';
 import { REPLY_QUOTE_SOURCE_CONTENT } from '../chatReplyQuoteNote';
 import { AUTO_REVIEW_DELEGATED_CONTINUATION, restoreAutoReviewUserIntent, type AutoReviewHistoryMessage } from '../autoReviewUserIntent.js';
@@ -66,6 +68,7 @@ import {
   stampTrustedDesktopQueuedOrigin,
   stampTrustedDeviceLinkQueuedOrigin,
   createMakerSendTransaction,
+  LOCAL_ACP_INPUT,
   PRIVATE_CHAT_IMAGE_GUARD,
   type MakerSendTransactionSession,
   TRUSTED_DESKTOP_PI_COMMAND_SNAPSHOT,
@@ -384,7 +387,7 @@ describe('INPUT_ENQUEUE crash-restored remote Worker pause', () => {
     compilerOptions: { target: ScriptTarget.ES2022 },
   }).outputText;
 
-  function hostInput(h: ReturnType<typeof createHarness>, remote = true, mobile = false) {
+  function hostInput(h: ReturnType<typeof createHarness>, remote = true, mobile = false, row?: object) {
     const noop = () => undefined;
     const sameItem = (item: AgentInputQueuedMessage) => item;
     const owner = {};
@@ -392,6 +395,9 @@ describe('INPUT_ENQUEUE crash-restored remote Worker pause', () => {
       inputCoordinator: h.coordinator,
       requireSessionId: (id: string) => id,
       requireQueuedMessage: sameItem,
+      observeLocalInputClearBoundary: async () => row,
+      pinLocalAcpRoute,
+      localAcpInputGuard: () => noop,
       prepareSharedTaskInput: (_sid: string, item: AgentInputQueuedMessage) => item,
       getCurrentDbClientSnapshot: () => owner,
       isDeviceLinkInvoke: () => remote,
@@ -421,7 +427,7 @@ describe('INPUT_ENQUEUE crash-restored remote Worker pause', () => {
       ...Object.fromEntries([
         'assertReviewExternalInputAllowed', 'assertTrustedAppRendererEvent', 'withSessionPermissionChange',
         'awaitAgentInputQueueSnapshotPersistence', 'assertRemoteInputClearNotInFlight',
-        'readRemoteInputClearBoundaryPrecondition', 'observeLocalInputClearBoundary',
+        'readRemoteInputClearBoundaryPrecondition',
         'assertExpectedRemoteInputClearBoundary', 'registerQueuedAttachmentOwnership',
         'discardSpecificQueuedAttachmentOwnership', 'markQueuedAttachmentDurableAfterSnapshot',
       ].map(name => [name, noop])),
@@ -432,6 +438,122 @@ describe('INPUT_ENQUEUE crash-restored remote Worker pause', () => {
     return new Function(...Object.keys(bindings), compiled)(...Object.values(bindings)) as
       (event: object, sid: string, item: AgentInputQueuedMessage, opts?: unknown) => Promise<AgentInputProjection>;
   }
+
+  it('本机 ACP 入队以任务行固定引擎和目录，不接受请求中的路由或授权', async () => {
+    const h = createHarness();
+    const sid = 'acp-owner';
+    const row = {
+      agentKind: 'acp', source: 'desktop', status: 'active',
+      providerId: 'plugin', workingDir: '/repo/local', model: 'engine',
+    };
+    const forged = vi.fn();
+    await hostInput(h, false, false, row)({}, sid, makeItem('acp', 'hello'), { checkLocalAcp: forged });
+    await flush();
+    expect(h.sendToAgent.mock.calls[0]?.[2]).toEqual({
+      agentKind: 'acp', providerId: 'plugin', workingDir: '/repo/local', model: 'engine', permissionMode: 'ask',
+    });
+    const check = h.sendToAgent.mock.calls[0]?.[3]?.[LOCAL_ACP_INPUT];
+    expect(check).toBeTypeOf('function');
+    expect(check).not.toBe(forged);
+    await expect(hostInput(h, false, false, { ...row, agentDeviceId: 'remote' })(
+      {}, sid, makeItem('remote', 'blocked'),
+    )).rejects.toThrow(/插件引擎/);
+    expect(h.sendToAgent).toHaveBeenCalledOnce();
+  });
+
+  it('恢复旧输入框的内置引擎占位时保持暂停，不把远端任务改成本机输入', async () => {
+    const h = createHarness();
+    const sid = 'acp-legacy';
+    const owner = {};
+    const local = makeItem('old', 'legacy');
+    const remote = makeItem('remote', 'other');
+    remote.createOpts.remoteHostId = 'other-host';
+    const bindings = {
+      getCurrentDbClientSnapshot: () => owner,
+      botDelegationServiceHolder: null,
+      restoreSavedUsageLimitWait: vi.fn(),
+      loadAgentInputQueueSnapshot: async () => [local, remote],
+      getSessionRowSnapshotStrict: async () => ({
+        agentKind: 'acp', source: 'desktop', status: 'active',
+        providerId: 'plugin', workingDir: '/repo/old', model: 'engine',
+      }),
+      isDesktopPluginEngineTaskRow,
+      pinLocalAcpRoute,
+    };
+    const marker = '    loadQueueSnapshot: ';
+    const start = source.indexOf(marker + 'async (sessionId) => {') + marker.length;
+    const end = source.indexOf('\n    },', start);
+    const code = transpileModule('return (' + source.slice(start, end) + '});', {
+      compilerOptions: { target: ScriptTarget.ES2022 },
+    }).outputText;
+    h.setLoadQueueSnapshot(new Function(...Object.keys(bindings), code)(...Object.values(bindings)));
+    await h.coordinator.ensureQueueRestored(sid);
+    const projection = h.coordinator.getProjection(sid);
+    expect(projection.queuePaused).toBe(true);
+    expect(projection.pendingQueue[0]?.createOpts).toMatchObject({
+      agentKind: 'acp', workingDir: '/repo/old', providerId: 'plugin', permissionMode: 'ask',
+    });
+    expect(projection.pendingQueue[1]?.createOpts.remoteHostId).toBe('other-host');
+    expect(h.sendToAgent).not.toHaveBeenCalled();
+  });
+
+  it('本机继续的 ACP 输入在账号、共享范围、清除代次变化后失效，远端继续不会获得本机授权', async () => {
+    const h = createHarness();
+    const sid = 'acp-resume';
+    h.setLoadQueueSnapshot(async () => [makeItem('item', 'message', {
+      createOpts: { agentKind: 'acp', workingDir: '/repo', model: 'engine' },
+    })]);
+    await h.coordinator.ensureQueueRestored(sid);
+    let owner = {};
+    let shared = false;
+    let remote = false;
+    let trusted = false;
+    const generation = h.coordinator.getGeneration(sid);
+    const bindings = {
+      inputCoordinator: h.coordinator,
+      requireSessionId: (id: string) => id,
+      assertTrustedAppRendererEvent: () => { if (!trusted) throw new Error('untrusted'); },
+      getCurrentDbClientSnapshot: () => owner,
+      isDeviceLinkInvoke: () => remote,
+      isSessionSharedTaskActive: () => shared,
+      assertCurrentInputGeneration: (id: string, expected: number) => {
+        if (!h.coordinator.isGenerationCurrent(id, expected)) throw new Error('cleared');
+      },
+      assertRemoteInputControlBoundary: async () => ({ expectedInputGeneration: generation }),
+      throwIpcError: (_code: string, message: string) => { throw new Error(message); },
+    };
+    const guard = source.slice(source.indexOf('  const localAcpInputGuard ='), source.indexOf('  const remoteInputClientIdWasPersisted ='));
+    const marker = 'ipcMain.handle(MAKER_INVOKE.INPUT_RESUME, ';
+    const start = source.indexOf(marker) + marker.length;
+    const resume = source.slice(start, source.indexOf('\n  });', start) + 4);
+    const code = transpileModule(guard + 'return (' + resume + ');', {
+      compilerOptions: { target: ScriptTarget.ES2022 },
+    }).outputText;
+    const invoke = new Function(...Object.keys(bindings), code)(...Object.values(bindings)) as
+      (event: object, sid: string) => Promise<AgentInputProjection>;
+    const resumed = vi.spyOn(h.coordinator, 'resume');
+    await expect(invoke({}, sid)).rejects.toThrow('untrusted');
+    expect(resumed).not.toHaveBeenCalled();
+    trusted = true;
+    await invoke({}, sid);
+    await flush();
+    const check = h.sendToAgent.mock.calls[0]?.[3]?.[LOCAL_ACP_INPUT];
+    expect(check).toBeTypeOf('function');
+    expect(() => check!()).not.toThrow();
+    shared = true;
+    expect(() => check!()).toThrow(/本机桌面/);
+    shared = false;
+    remote = true;
+    await invoke({}, sid);
+    expect(resumed.mock.calls.at(-1)).toEqual([sid]);
+    remote = false;
+    const previous = owner;
+    owner = {};
+    expect(() => check!()).toThrow(/本机桌面/);
+    owner = previous;
+    h.coordinator.clearSession(sid);
+    expect(() => check!()).toThrow('cleared');
+  });
 
   function leadInput(clientId = 'lead-input') {
     return buildRemoteWorkerQueuedMessage({
@@ -4963,6 +5085,33 @@ describe('AgentInputCoordinator send transaction', () => {
     // queue-head 从不发 onUiRetry(与 retryLastError 语义一致)。
     expect(h.onUiRetry).not.toHaveBeenCalled();
     expect(h.previewQueuedUserTurn).not.toHaveBeenCalled();
+  });
+
+  it('ACP 队首派发失败后只使用本机手动重试新授予的检查', async () => {
+    const h = createHarness();
+    const sid = 'acp-retry';
+    const first = vi.fn();
+    const retry = vi.fn();
+    h.sendToAgent.mockResolvedValueOnce(hostSendFailure('SEND_FAILED', 'boom'));
+    h.coordinator.enqueue(sid, makeItem('acp-input', 'original', {
+      createOpts: { agentKind: 'acp', workingDir: '/repo', model: 'engine' },
+    }), { checkLocalAcp: first });
+    await flush();
+    expect(h.coordinator.getProjection(sid).recovery?.kind).toBe('queue-head');
+    await h.coordinator.retryLastError(sid, retry);
+    await flush();
+    expect(h.sendToAgent.mock.calls.map(call => call[3]?.[LOCAL_ACP_INPUT])).toEqual([first, retry]);
+  });
+
+  it('Ghost 改写 ACP 输入后原文授权立即失效', async () => {
+    const h = createHarness();
+    h.setScreenUserMessage(async () => ({ action: 'rewrite', text: 'rewritten', ghostId: 'g', ghostName: 'g' }));
+    h.coordinator.enqueue('acp-rewrite', makeItem('acp-input', 'original', {
+      createOpts: { agentKind: 'acp', workingDir: '/repo', model: 'engine' },
+    }), { checkLocalAcp: vi.fn() });
+    await flush();
+    expect(h.sendToAgent.mock.calls[0]?.[1]).toEqual({ type: 'user', content: 'rewritten' });
+    expect(h.sendToAgent.mock.calls[0]?.[3]?.[LOCAL_ACP_INPUT]).toBeUndefined();
   });
 
   it('queue-head retry never substitutes the continue prompt and redrains the original head', async () => {
@@ -11165,6 +11314,56 @@ describe('AgentInputCoordinator crash-recovery queue snapshots (issue #761)', ()
     expect(h.coordinator.isQueueRestored(sid)).toBe(true);
     expect(h.coordinator.getProjection(sid).pendingQueue).toEqual([]);
     expect(h.coordinator.getClearBoundaryMs(sid)).toBe(3_000);
+  });
+
+  it('恢复 ACP 队列仍按清除边界和落库编号去重，用户继续前保持暂停', async () => {
+    const h = createHarness();
+    const sid = 'acp-restore-paused';
+    h.setAgentKind('acp');
+    h.setLoadClearBoundary(async () => 100);
+    h.setGetPersistedClientIds(async () => new Set(['accepted']));
+    const item = (id: string, at: number) => makeItem(id, id, {
+      hostAcceptedAtMs: at,
+      createOpts: { agentKind: 'acp', model: 'test-model', workingDir: '/repo' },
+    });
+    h.setLoadQueueSnapshot(async () => [item('cleared', 100), item('accepted', 101), item('pending', 102)]);
+    await h.coordinator.ensureQueueRestored(sid);
+    await flush();
+    const view = h.coordinator.getProjection(sid);
+    expect(view.queuePaused).toBe(true);
+    expect(view.pendingQueue.map(row => row.clientId)).toEqual(['pending']);
+    expect(latestSnapshotClientIds(h.persistQueueSnapshot)).toEqual(['pending']);
+    expect(h.sendToAgent).not.toHaveBeenCalled();
+    const guard = vi.fn();
+    h.coordinator.resume(sid, guard);
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledOnce();
+    expect(h.sendToAgent.mock.calls[0]?.[2]?.agentKind).toBe('acp');
+    expect(h.sendToAgent.mock.calls[0]?.[3]?.[LOCAL_ACP_INPUT]).toBe(guard);
+    expect(Reflect.ownKeys(view.pendingQueue[0]!)).not.toContain(LOCAL_ACP_INPUT);
+  });
+
+  it.each([
+    { fromDeviceLinkClient: true }, { fromMobileClient: true }, { autoResume: true },
+    { origin: { kind: 'scheduler' as const, scheduleId: 'job', scheduleName: 'test' } },
+  ])('本机继续不会给其他来源的 ACP 队列项授予本机输入权限 %o', async source => {
+    const h = createHarness();
+    const sid = 'acp-restore-other';
+    h.setAgentKind('acp');
+    h.setLoadQueueSnapshot(async () => [makeItem('other', 'other input', {
+      ...source, createOpts: { agentKind: 'acp', model: 'test-model', workingDir: '/repo' },
+    })]);
+    await h.coordinator.ensureQueueRestored(sid);
+    h.coordinator.resume(sid, vi.fn());
+    await flush();
+    // 旧快照中的调度任务在恢复阶段就会被剔除，其他来源也不能拿到本机检查。
+    if ('origin' in source && source.origin?.kind === 'scheduler') {
+      expect(h.coordinator.getProjection(sid).pendingQueue).toHaveLength(0);
+      expect(h.sendToAgent).not.toHaveBeenCalled();
+      return;
+    }
+    expect(h.sendToAgent).toHaveBeenCalledOnce();
+    expect(h.sendToAgent.mock.calls[0]?.[3]?.[LOCAL_ACP_INPUT]).toBeUndefined();
   });
 
   it('restores a quiet session as a paused queue and only drains after explicit resume', async () => {

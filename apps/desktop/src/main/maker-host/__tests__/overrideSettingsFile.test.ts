@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createOverrideSettingsFile, setPreserveUnreadableSettingsFilesByDefault } from '../override-settings-file.js';
+import {
+  createOverrideSettingsFile, portableOverrideSettings, setPreserveUnreadableSettingsFilesByDefault,
+} from '../override-settings-file.js';
 
 interface TestSettings {
   enabled: boolean;
@@ -793,5 +795,124 @@ describe('the process-wide default for unreadable settings files', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// makecindy/cindy v0.1.198，Copyright 2026 XD Inc.，Apache-2.0。
+// 第十五批回归（unit）：原来只覆盖等锁期间换号。授权方不发布或换号时，更新函数不能执行。
+describe('locked settings publication', () => {
+  it('cannot run a missing, late or replayed publication outside the original lock', async () => {
+    const { dir, file, store } = createTempStore();
+    const edit = vi.fn(() => ({ limit: 9 }));
+    try {
+      let late!: () => void;
+      await expect(store.updateAtomic(edit, {
+        publishLocked: async write => { late = write; },
+      })).rejects.toThrow('Missing settings publication');
+      expect(late).toThrow('Expired settings publication');
+      expect(edit).not.toHaveBeenCalled();
+      expect(fs.existsSync(file)).toBe(false);
+      await store.updateAtomic(edit, {
+        publishLocked: async write => {
+          expect(fs.existsSync(file + '.lock')).toBe(true);
+          write();
+          expect(write).toThrow('Expired settings publication');
+        },
+      });
+      expect(edit).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ limit: 9 });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('rejects a settings scope replacement during authorization before invoking the updater', async () => {
+    let scope = 'a';
+    const { dir, file, store } = createTempStore(undefined, { scopeKey: () => scope });
+    const edit = vi.fn(() => ({ limit: 9 }));
+    try {
+      await expect(store.updateAtomic(edit, {
+        publishLocked: async write => { scope = 'b'; write(); },
+      })).rejects.toThrow('scope changed');
+      expect(edit).not.toHaveBeenCalled();
+      expect(fs.existsSync(file)).toBe(false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// OLUME 第十五批补测（unit）。上游两例只覆盖 updateAtomic 进入时，未覆盖异步准备结束、
+// 更新过程中、临时文件写好后的作用域变化，以及协调提交与可迁移偏好的实际文件结果。
+describe('设置落盘时的作用域和发布回执', () => {
+  it.each(['异步准备结束', '更新函数返回', '临时文件写入'] as const)('%s时切换账号不覆盖原文件，也不通知订阅者', async stage => {
+    let scope = 'a';
+    const { dir, file, store } = createTempStore(undefined, { scopeKey: () => scope });
+    const previous = JSON.stringify({ limit: 7 });
+    const changed = vi.fn();
+    const unsubscribe = store.onChanged(changed);
+    try {
+      fs.writeFileSync(file, previous);
+      if (stage === '异步准备结束') {
+        await expect(store.commitAtomic({ set: { limit: 9 } }, {
+          beforePublish: async () => { scope = 'b'; },
+        })).rejects.toMatchObject({ code: 'SCOPE_CHANGED' });
+      } else {
+        await expect(store.updateAtomic(() => {
+          if (stage === '更新函数返回') scope = 'b';
+          return { limit: 9 };
+        }, {
+          publishLocked: async publish => { publish(); },
+          assertWritable: () => {
+            if (stage !== '临时文件写入') return;
+            const temp = fs.readdirSync(dir).find(name => name.endsWith('.tmp'));
+            if (temp && fs.statSync(path.join(dir, temp)).size > 0) scope = 'b';
+          },
+        })).rejects.toThrow('scope changed');
+      }
+      expect(fs.readFileSync(file, 'utf8')).toBe(previous);
+      expect(fs.readdirSync(dir)).toEqual([path.basename(file)]);
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('协调提交只允许在原锁内发布一次，空变更也要确认原版本', async () => {
+    const { dir, file, store } = createTempStore();
+    try {
+      let late!: () => string;
+      await expect(store.commitAtomic({ set: { limit: 9 } }, {
+        coordinatePublish: async publish => { late = publish; },
+      })).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(late).toThrow('Settings conflict');
+      expect(fs.existsSync(file)).toBe(false);
+      let revision: string | undefined;
+      const saved = await store.commitAtomic({ set: { limit: 9 } }, {
+        coordinatePublish: async publish => {
+          expect(fs.existsSync(file + '.lock')).toBe(true);
+          revision = publish();
+          expect(publish).toThrow('Settings conflict');
+        },
+      });
+      expect(revision).toBe(saved.revision);
+      expect(store.inspect().revision).toBe(revision);
+      await expect(store.commitAtomic({}, {
+        coordinatePublish: async () => {},
+      })).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ limit: 9 });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('可迁移设置重新读取其他写入端的更改，并在授权回调确认后才合并', async () => {
+    const { dir, file, store } = createTempStore();
+    const portable = portableOverrideSettings(store);
+    try {
+      expect(portable.readCustomized()).toEqual({});
+      fs.writeFileSync(file, '{"limit":7}');
+      expect(portable.readCustomized()).toEqual({ limit: 7 });
+      const select = vi.fn(() => ({ enabled: false }));
+      await expect(portable.applyPatch(select, undefined, async () => {})).rejects.toThrow('Missing settings publication');
+      expect(select).not.toHaveBeenCalled();
+      expect(await portable.applyPatch(select, undefined, async publish => { publish(); })).toBe(true);
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ limit: 7, enabled: false });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

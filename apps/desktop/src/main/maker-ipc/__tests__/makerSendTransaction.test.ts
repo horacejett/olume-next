@@ -39,6 +39,7 @@ import { FORWARDED_REQUEST_RECEIPT, formatForwardedRequest } from '../../../shar
 import { appMessageInput, MCP_APP_MESSAGE_GUARD } from '../../mcp-apps/message.js';
 import {
   createMakerSendTransaction,
+  LOCAL_ACP_INPUT,
   restoreTrustedDesktopQueuedOrigin,
   stampTrustedDeviceLinkQueuedOrigin,
   stampTrustedDesktopQueuedOrigin,
@@ -773,6 +774,73 @@ describe('MCP App message authorization', () => {
 });
 
 describe('maker SEND transaction', () => {
+  it('本机继续的 ACP 输入经当前引擎发送，不赋予 Pi 命令身份', async () => {
+    const session = createSession({ agentKind: 'acp' });
+    const guard = vi.fn();
+    const resolveLocalPluginEngine = vi.fn(async (_sid: string, local: boolean) => {
+      if (!local) throw new Error('requires the local desktop');
+      return async () => session;
+    });
+    const { deps } = createDeps({ resolveLocalPluginEngine });
+    const tx = createMakerSendTransaction(deps);
+    await tx.sendToAgentAccepted('session-1', 'hello', { agentKind: 'acp' }, {
+      [LOCAL_ACP_INPUT]: guard, persistUserMessage: { clientId: 'pending', content: 'hello' },
+    });
+    expect(guard).toHaveBeenCalled();
+    expect(session.send).toHaveBeenCalledOnce();
+    const options = vi.mocked(session.send).mock.calls[0]?.[1];
+    expect(options?.[MAIN_OWNED_SEND_CONTEXT]).toBeUndefined();
+    expect(Reflect.ownKeys(options!)).not.toContain(LOCAL_ACP_INPUT);
+    expect(deps.bootstrapSession).not.toHaveBeenCalled();
+  });
+
+  it('ACP 授权在打开引擎后失效时不会提交给模型', async () => {
+    let current = true;
+    const dispatched = vi.fn();
+    const session = createSession({
+      agentKind: 'acp',
+      send: async (_message, options) => {
+        current = false;
+        await options?.beforeProviderStart?.();
+        dispatched();
+        return { accepted: true };
+      },
+    });
+    const { deps } = createDeps({ resolveLocalPluginEngine: async () => async () => session });
+    await expect(createMakerSendTransaction(deps).sendToAgentAccepted('session-1', 'hello', { agentKind: 'acp' }, {
+      [LOCAL_ACP_INPUT]: () => { if (!current) throw new Error('授权失效'); },
+      persistUserMessage: { clientId: 'pending', content: 'hello' },
+    })).rejects.toThrow('授权失效');
+    expect(dispatched).not.toHaveBeenCalled();
+  });
+
+  it('ACP 恢复缺少本机继续或当前引擎时不能回退到内置会话', async () => {
+    const resolveLocalPluginEngine = vi.fn(async () => null);
+    const { deps, session } = createDeps({ resolveLocalPluginEngine });
+    const tx = createMakerSendTransaction(deps);
+    for (const local of [{}, { [LOCAL_ACP_INPUT]: vi.fn() }]) {
+      await expect(tx.sendToAgentAccepted('session-1', 'hello', { agentKind: 'acp' }, {
+        ...local, persistUserMessage: { clientId: 'pending', content: 'hello' },
+      })).rejects.toThrow(/插件引擎/);
+    }
+    expect(session.send).not.toHaveBeenCalled();
+    expect(deps.bootstrapSession).not.toHaveBeenCalled();
+  });
+
+  it('ACP 解析引擎期间切换账号时，在打开引擎前停止', async () => {
+    const open = vi.fn(async () => createSession({ agentKind: 'acp' }));
+    let changed = false;
+    const { deps } = createDeps({ resolveLocalPluginEngine: async () => {
+      changed = true;
+      return open;
+    } });
+    await expect(createMakerSendTransaction(deps).sendToAgentAccepted('session-1', 'hello', { agentKind: 'acp' }, {
+      [LOCAL_ACP_INPUT]: () => { if (changed) throw new Error('账号已变化'); },
+      persistUserMessage: { clientId: 'pending', content: 'hello' },
+    })).rejects.toThrow('账号已变化');
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('rejects a non-local ACP input before restore, route changes or attachments', async () => {
     const resolveLocalPluginEngine = vi.fn(async (_id: string, trusted: boolean) => {
       expect(trusted).toBe(false);

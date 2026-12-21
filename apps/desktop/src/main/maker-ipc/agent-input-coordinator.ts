@@ -51,6 +51,7 @@ import {
 import type { SuppressedTurnErrorOwner } from './autoResumeBookkeeping.js';
 import {
   expiredPrivateChatAccess,
+  LOCAL_ACP_INPUT,
   PRIVATE_CHAT_IMAGE_GUARD,
   type PrivateChatInput,
   restoreTrustedDesktopQueuedOrigin,
@@ -236,6 +237,7 @@ function hasRetryableQueuedContent(item: AgentInputQueuedMessage): boolean {
 }
 
 export interface AgentInputSendOpts extends PrivateChatInput {
+  readonly [LOCAL_ACP_INPUT]?: () => void;
   /** Main-only authorization recheck after async steer preparation, before provider dispatch. */
   beforeProviderStart?: () => Promise<void>;
   /** Main-only App grant, checked by the send/steer transaction at dispatch. */
@@ -1295,6 +1297,7 @@ export class AgentInputCoordinator {
   private readonly quotaScheduleOrigins = new WeakMap<object, NonNullable<AgentInputQueuedMessage['origin']>>();
   private readonly scheduledQuotaRetryItems = new WeakSet<object>();
   private readonly restoredQueueItems = new WeakSet<AgentInputQueuedMessage>();
+  private readonly localAcpInputs = new WeakMap<AgentInputQueuedMessage, () => void>();
   // 仅标记本进程创建的手动续接，避免从外部消息继承恢复意图。
   private readonly manualImageRecoveries = new WeakSet<AgentInputQueuedMessage>();
   // 操作端只能增加本次投递的限制。即使原消息被另一台电脑提升、继续或重试，也不能替换原授权。
@@ -1312,6 +1315,16 @@ export class AgentInputCoordinator {
   private readonly autoResumeDispatchAttempts = new Map<string, number>();
 
   constructor(private readonly deps: AgentInputCoordinatorDeps) {}
+
+  // 只记录当前本机操作确认的普通输入。编辑替换、序列化和自动重试都不会继承。
+  private captureLocalAcpInput(item: AgentInputQueuedMessage, check: () => void): void {
+    if (item.createOpts.agentKind !== 'acp' || item.createOpts.remoteHostId || item.createOpts.orcaRole
+      || item.origin || item.fromMobileClient || item.fromDeviceLinkClient || item.sourceDevice
+      || item.sourcePlugin || item.peerInbox || item.sharedTaskAuthor || item.botTaskCoordination
+      || item.autoResume || item.originalSyntheticTrigger || item.taskActionRequiresAuthorization
+      || item.clientId.startsWith('plugin-task:') || typeof item.autoReviewUserText === 'object') return;
+    this.localAcpInputs.set(item, check);
+  }
 
   private captureImageTrigger(item: AgentInputQueuedMessage | undefined): void {
     if (!item) return;
@@ -1898,6 +1911,7 @@ export class AgentInputCoordinator {
       wasFirst?: boolean;
       sendAtMs?: number;
       resumeRestorePausedQueue?: boolean;
+      checkLocalAcp?: () => void;
       onDuplicate?: () => void;
     },
   ): AgentInputProjection {
@@ -1920,6 +1934,7 @@ export class AgentInputCoordinator {
       return this.getProjection(sessionId);
     }
     item = stampHostAcceptedAt(item, state.clearBoundaryMs);
+    if (opts?.checkLocalAcp) this.captureLocalAcpInput(item, opts.checkLocalAcp);
     this.rememberEnqueuedClientId(state, item.clientId);
     // 真的有一条**新**消息进队了 = 这个会话被别的内容推进(见 deps.onUserEnqueue)。
     // 必须放在幂等去重**之后**: 被去重丢弃的重传(弱网 / 移动端补发)压根没推进任何
@@ -1969,6 +1984,11 @@ export class AgentInputCoordinator {
     // 派发不出去,会话直到重启都处于"全部排队"死锁。用户显式 Stop 的暂停
     // (queuePausedByRestore=false)不受影响;Orca 等 main 侧自动投递不带本 flag。
     if (opts?.resumeRestorePausedQueue && state.queuePaused && state.queuePausedByRestore) {
+      if (opts.checkLocalAcp) {
+        for (const pending of state.pendingQueue) {
+          if (this.restoredQueueItems.has(pending)) this.captureLocalAcpInput(pending, opts.checkLocalAcp);
+        }
+      }
       state.queuePaused = false;
       state.queuePausedByRestore = false;
       log.info('crash-restored paused queue released by explicit user input', {
@@ -1995,7 +2015,9 @@ export class AgentInputCoordinator {
     if (state.recovery?.kind === 'queue-head' && !automaticOrigin) {
       const abandonedClientId = state.recovery.clientId;
       if (isUiContinuationItem(item)) {
-        this.captureImageTrigger(state.pendingQueue[0]);
+        const head = state.pendingQueue[0];
+        this.captureImageTrigger(head);
+        if (opts?.checkLocalAcp && head?.clientId === abandonedClientId) this.captureLocalAcpInput(head, opts.checkLocalAcp);
         state.error = null;
         clearErrorProjectionSignals(state);
         state.stickyError = null;
@@ -3140,11 +3162,14 @@ export class AgentInputCoordinator {
     return this.getProjection(sessionId);
   }
 
-  resume(sessionId: string): AgentInputProjection {
+  resume(sessionId: string, checkLocalAcp?: () => void): AgentInputProjection {
     assertLegacyHistoryWritable(sessionId);
     assertSharedTaskQueueMutation(getDeviceLinkInvokeContext()?.sharedTask, sessionId, 'input.send');
     const state = this.getState(sessionId);
     this.captureImageTrigger(state.pendingQueue[0]);
+    if (checkLocalAcp) {
+      for (const item of state.pendingQueue) this.captureLocalAcpInput(item, checkLocalAcp);
+    }
     const recovery = state.recovery;
     const pausedQueueHeadRecoveryClientId =
       state.queuePaused &&
@@ -3174,8 +3199,8 @@ export class AgentInputCoordinator {
   }
 
   /** 用户点「重试 / 继续任务」。行为见 performRetryLastError。 */
-  async retryLastError(sessionId: string): Promise<AgentInputProjection> {
-    const { projection } = await this.performRetryLastError(sessionId);
+  async retryLastError(sessionId: string, checkLocalAcp?: () => void): Promise<AgentInputProjection> {
+    const { projection } = await this.performRetryLastError(sessionId, { checkLocalAcp });
     return projection;
   }
 
@@ -3215,6 +3240,7 @@ export class AgentInputCoordinator {
     sessionId: string,
     opts?: {
       auto?: boolean;
+      checkLocalAcp?: () => void;
       attemptToken?: number;
       /** 额度重置后自动继续（`continueAfterUsageLimitReset`），以等待令牌复核用户未接手。 */
       usageLimitWait?: { token: number; info: AutoResumeInfo };
@@ -3509,7 +3535,11 @@ export class AgentInputCoordinator {
       );
     }
     if (!automatic) {
-      this.captureImageTrigger(state.pendingQueue[0]);
+      const head = state.pendingQueue[0];
+      this.captureImageTrigger(head);
+      if (opts?.checkLocalAcp && recovery.kind === 'queue-head' && head?.clientId === recovery.clientId) {
+        this.captureLocalAcpInput(head, opts.checkLocalAcp);
+      }
       this.touchUserSend(sessionId);
     }
     this.emit(sessionId);
@@ -5116,6 +5146,7 @@ export class AgentInputCoordinator {
           }
           delete head.agentReferences;
           revokeTrustedDesktopQueuedOrigin(head);
+          this.localAcpInputs.delete(head);
           this.deps.onUserMessageRewritten?.(sessionId, head, {
             ghostId: verdict.ghostId,
             ghostName: verdict.ghostName,
@@ -5144,7 +5175,10 @@ export class AgentInputCoordinator {
       // post-dispatch acknowledgements must remain older than that marker.
       const preVendorDispatchAt = Math.max(0, Date.now() - 1);
       const appMessageGuard = combineInputGuards(queuedAppMessageGuard(head), taskActionInputGuard(sessionId, head));
+      const checkLocalAcp = this.localAcpInputs.get(head);
+      this.localAcpInputs.delete(head);
       const result = await this.deps.sendToAgent(sessionId, makerUserMessage, head.createOpts, {
+        ...(checkLocalAcp ? { [LOCAL_ACP_INPUT]: checkLocalAcp } : {}),
         [PRIVATE_CHAT_IMAGE_GUARD]: queuedImageAccess(head, this.imageTriggers.get(head)),
         ...(appMessageGuard ? { [MCP_APP_MESSAGE_GUARD]: async () => {
           try {
