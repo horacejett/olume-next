@@ -195,6 +195,8 @@ export function looksLikeZip(payload: Buffer): boolean {
 // manifest
 // ---------------------------------------------------------------------------
 
+export type XdtshareAgentKind = 'cc' | 'codex' | 'pi' | 'acp';
+type DesktopAgentKind = Exclude<XdtshareAgentKind, 'acp'>;
 export type XdtshareFidelity = 'full' | 'partial' | 'db-only';
 
 export interface XdtshareManifestEntry {
@@ -210,10 +212,11 @@ export interface XdtshareTranscriptRef {
 }
 
 /** 协同包内单个 Worker 的清单条目;会话数据在 zip 的 orca/workers/<index>/ 下。 */
-export interface XdtshareOrcaWorkerManifest {
+export interface XdtshareOrcaWorkerManifest<Kind extends XdtshareAgentKind = DesktopAgentKind> {
   /** zip 前缀序号(orca/workers/<index>/session.json 等)。 */
   index: number;
-  agentKind: 'cc' | 'codex' | 'pi';
+  agentKind: Kind;
+  providerId?: string | null;
   title: string;
   role: string;
   label: string | null;
@@ -227,18 +230,19 @@ export interface XdtshareOrcaWorkerManifest {
 }
 
 /** manifest 可选 orca 段:lead 的协同关系图(team + Worker 列表)。 */
-export interface XdtshareOrcaManifest {
+export interface XdtshareOrcaManifest<Kind extends XdtshareAgentKind = DesktopAgentKind> {
   teamStatus: 'active' | 'completed' | 'cancelled' | 'failed';
-  workers: XdtshareOrcaWorkerManifest[];
+  workers: XdtshareOrcaWorkerManifest<Kind>[];
 }
 
-export interface XdtshareManifest {
+export interface XdtshareManifest<Kind extends XdtshareAgentKind = DesktopAgentKind> {
   formatVersion: number;
   minReaderVersion: number;
   appVersion: string;
   platform: string;
   exportedAt: string;
-  agentKind: 'cc' | 'codex' | 'pi';
+  agentKind: Kind;
+  providerId?: string | null;
   title: string;
   workspaceKind: 'project' | 'dialogue';
   originalWorkingDir: string | null;
@@ -251,7 +255,7 @@ export interface XdtshareManifest {
   entries: XdtshareManifestEntry[];
   transcripts: XdtshareTranscriptRef[];
   /** 协同包:lead 会话即顶层 session.json,Worker 挂在这里。缺省 = 普通单会话包。 */
-  orca?: XdtshareOrcaManifest;
+  orca?: XdtshareOrcaManifest<Kind>;
 }
 
 const FIDELITIES: ReadonlySet<string> = new Set(['full', 'partial', 'db-only']);
@@ -270,7 +274,9 @@ const ORCA_WORKER_STATUSES: ReadonlySet<string> = new Set(['idle', 'running', 'd
  * minReaderVersion 超过本端 → SHARE_VERSION_UNSUPPORTED。
  * 未知的多余字段一律忽略(additive 前向兼容)。
  */
-export function validateManifest(value: unknown): XdtshareManifest {
+export function validateManifest(value: unknown): XdtshareManifest;
+export function validateManifest(value: unknown, allowAcp: true): XdtshareManifest<XdtshareAgentKind>;
+export function validateManifest(value: unknown, allowAcp = false): XdtshareManifest<XdtshareAgentKind> {
   if (!isRecord(value)) throw invalid('manifest must be an object');
   const formatVersion = expectPositiveInt(value.formatVersion, 'formatVersion');
   const minReaderVersion = expectPositiveInt(value.minReaderVersion, 'minReaderVersion');
@@ -281,7 +287,7 @@ export function validateManifest(value: unknown): XdtshareManifest {
     );
   }
   const agentKind = expectString(value.agentKind, 'agentKind');
-  if (!AGENT_KINDS.has(agentKind)) throw invalid(`unknown agentKind: ${agentKind}`);
+  if (!AGENT_KINDS.has(agentKind) && !(allowAcp && agentKind === 'acp')) throw invalid(`unknown agentKind: ${agentKind}`);
   const workspaceKind = expectString(value.workspaceKind, 'workspaceKind');
   if (!WORKSPACE_KINDS.has(workspaceKind)) throw invalid(`unknown workspaceKind: ${workspaceKind}`);
   const exportFidelity = expectString(value.exportFidelity, 'exportFidelity');
@@ -297,7 +303,7 @@ export function validateManifest(value: unknown): XdtshareManifest {
     };
   });
   const transcripts = validateTranscriptRefs(value.transcripts, 'transcripts');
-  const orca = value.orca == null ? undefined : validateOrcaSection(value.orca);
+  const orca = value.orca == null ? undefined : validateOrcaSection(value.orca, allowAcp);
 
   return {
     formatVersion,
@@ -305,7 +311,10 @@ export function validateManifest(value: unknown): XdtshareManifest {
     appVersion: expectString(value.appVersion, 'appVersion'),
     platform: expectString(value.platform, 'platform'),
     exportedAt: expectString(value.exportedAt, 'exportedAt'),
-    agentKind: agentKind as 'cc' | 'codex' | 'pi',
+    agentKind: agentKind as XdtshareAgentKind,
+    ...(allowAcp && value.providerId !== undefined ? {
+      providerId: value.providerId === null ? null : expectString(value.providerId, 'providerId'),
+    } : {}),
     title: expectString(value.title, 'title'),
     workspaceKind: workspaceKind as 'project' | 'dialogue',
     originalWorkingDir:
@@ -340,14 +349,14 @@ function validateTranscriptRefs(value: unknown, label: string): XdtshareTranscri
   });
 }
 
-function validateOrcaSection(value: unknown): XdtshareOrcaManifest {
+function validateOrcaSection(value: unknown, allowAcp: boolean): XdtshareOrcaManifest<XdtshareAgentKind> {
   if (!isRecord(value)) throw invalid('orca must be an object');
   const teamStatus = expectString(value.teamStatus, 'orca.teamStatus');
   if (!ORCA_TEAM_STATUSES.has(teamStatus)) throw invalid(`unknown orca.teamStatus: ${teamStatus}`);
   const workers = expectArray(value.workers, 'orca.workers').map((raw, i) => {
     if (!isRecord(raw)) throw invalid(`orca.workers[${i}] must be an object`);
     const agentKind = expectString(raw.agentKind, `orca.workers[${i}].agentKind`);
-    if (!AGENT_KINDS.has(agentKind)) {
+    if (!AGENT_KINDS.has(agentKind) && !(allowAcp && agentKind === 'acp')) {
       throw invalid(`unknown orca.workers[${i}].agentKind: ${agentKind}`);
     }
     const status = expectString(raw.status, `orca.workers[${i}].status`);
@@ -357,7 +366,10 @@ function validateOrcaSection(value: unknown): XdtshareOrcaManifest {
     const counts = isRecord(raw.counts) ? raw.counts : {};
     return {
       index: expectNonNegativeInt(raw.index, `orca.workers[${i}].index`),
-      agentKind: agentKind as 'cc' | 'codex' | 'pi',
+      agentKind: agentKind as XdtshareAgentKind,
+      ...(allowAcp && raw.providerId !== undefined ? {
+        providerId: raw.providerId === null ? null : expectString(raw.providerId, 'providerId'),
+      } : {}),
       title: expectString(raw.title, `orca.workers[${i}].title`),
       role: expectString(raw.role, `orca.workers[${i}].role`),
       label: raw.label == null ? null : expectString(raw.label, `orca.workers[${i}].label`),

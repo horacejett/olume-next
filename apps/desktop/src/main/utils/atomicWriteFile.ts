@@ -136,49 +136,72 @@ export function readAtomicFileSync(filePath: string, { repair = true }: { repair
  * 那时它是磁盘上唯一有效的快照，继续写入会让它先被忽略、再在下一次写入时当陈旧
  * 残留删掉。宁可这次写失败让上层看见，也不能把唯一副本换成派生自空数据的内容。
  */
-export function atomicWriteFileSync(filePath: string, contents: string): void {
+export function atomicWriteFileSync(
+  filePath: string,
+  contents: string,
+  { preserveExistingBackup = false, durable = false, beforeWrite }:
+    { preserveExistingBackup?: boolean; durable?: boolean; beforeWrite?: () => void } = {},
+): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${crypto.randomUUID()}.tmp`;
   const backupPath = `${filePath}.bak`;
-  // 上次 temp 落位与恢复都失败时,主文件缺失、.bak 是唯一有效快照:
-  // 先把它恢复回主文件,再写入,避免把缺失主文件读成空后覆盖唯一快照。
-  // 主文件存在时,.bak 才是陈旧残留,直接清理。恢复不了则抛错,不写入。
-  if (restoreBackupIfMainMissing(filePath) === 'not-needed') {
+  beforeWrite?.();
+  if (preserveExistingBackup) {
+    fs.statSync(backupPath, { bigint: true });
+  } else if (restoreBackupIfMainMissing(filePath) === 'not-needed') {
     rmSyncQuiet(backupPath);
   }
+  let created: fs.BigIntStats | null = null;
   try {
-    fs.writeFileSync(tempPath, contents, { mode: 0o600, flag: 'wx' });
+    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
+    const fd = fs.openSync(tempPath, flags, 0o600);
     try {
-      // 主路径:rename 覆盖已存在目标(Windows/POSIX 均原子替换),瞬时锁重试。
-      renameSyncWithRetry(tempPath, filePath);
+      created = fs.fstatSync(fd, { bigint: true });
+      beforeWrite?.();
+      fs.writeFileSync(fd, contents);
+      if (durable) fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    try {
+      renameSyncWithRetry(tempPath, filePath, false, beforeWrite);
+      if (preserveExistingBackup) rmSyncQuiet(backupPath);
       return;
     } catch (error) {
       const code =
         error && typeof error === 'object' && 'code' in error
           ? (error as NodeJS.ErrnoException).code
           : undefined;
-      // 只有"无法覆盖已存在目标"(EPERM/EEXIST)才走备份交换;EBUSY/EACCES 已在
-      // renameSyncWithRetry 里重试过,到这里仍失败就是真失败,直接上抛。
       if (code !== 'EPERM' && code !== 'EEXIST') {
         throw error;
       }
-      // 兜底：备份交换而非直接删目标(两步 rename 都带瞬时锁重试)。
-      renameSyncWithRetry(filePath, backupPath);
+      beforeWrite?.();
+      if (preserveExistingBackup) {
+        fs.rmSync(filePath, { force: true });
+      } else {
+        renameSyncWithRetry(filePath, backupPath);
+      }
       try {
-        renameSyncWithRetry(tempPath, filePath);
+        renameSyncWithRetry(tempPath, filePath, false, beforeWrite);
       } catch (swapError) {
-        // temp 落位失败：从备份恢复旧文件，避免配置全丢。
         try {
           renameSyncWithRetry(backupPath, filePath);
         } catch {
-          // 恢复也失败：.bak 仍在磁盘上,下次写入或启动时可人工/自愈找回。
         }
         throw swapError;
       }
-      // 写入已成功;清 .bak 失败(AV 占用)不能反过来把成功报成失败。
       rmSyncQuiet(backupPath);
     }
   } finally {
-    rmSyncQuiet(tempPath);
+    if (created && sameFile(tempPath, created)) rmSyncQuiet(tempPath);
+  }
+}
+
+function sameFile(target: string, identity: fs.BigIntStats): boolean {
+  try {
+    const current = fs.lstatSync(target, { bigint: true });
+    return current.dev === identity.dev && current.ino === identity.ino;
+  } catch {
+    return false;
   }
 }

@@ -25,6 +25,19 @@ function makeFile(contents = 'old'): string {
   return file;
 }
 
+it('keeps the old receipt and removes staging when the owner changes before publish', () => {
+  const file = makeFile();
+  const dir = path.dirname(file);
+  expect(() => atomicWriteFileSync(file, 'new', {
+    beforeWrite() {
+      const staged = fs.readdirSync(dir).find(name => name.endsWith('.tmp'));
+      if (staged && fs.statSync(path.join(dir, staged)).size > 0) throw new Error('MIGRATION_OWNER_CHANGED');
+    },
+  })).toThrow('MIGRATION_OWNER_CHANGED');
+  expect(fs.readdirSync(dir)).toEqual(['state.json']);
+  expect(readAtomicFileSync(file)).toBe('old');
+});
+
 describe('atomicWriteFileSync', () => {
   it('writes new contents replacing the existing file', () => {
     const file = makeFile();
