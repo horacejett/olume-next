@@ -118,3 +118,39 @@ node apps/desktop/scripts/fixtures/peer-inbox/run.mjs
 - 复跑续批三的桌面命令，39 个文件 2,016 项通过，含 TapDB 禁用检查。复跑上文 HTTP 回环 4 项、`node apps/desktop/scripts/fixtures/peer-inbox/run.mjs` 两项通过。桌面 typecheck、测试规范、差异检查和 code-simplifier 复核通过，8 个变更代码文件 ESLint 为 0。日志见 `.codex-audit/{x-cloud,x-fork-red2,x-unit-red,x-unit-red2,x-unit2,x-wss3,x-tests1,x-loop1,x-tc1,x-lint3,x-hyg2}.log`，移植前记录见 `.codex-audit/x-baseline.md`。
 
 **保留范围**　桌面和独立 BOT 的回环交接通过，正式能力仍为部分完成。没有连接生产环境、正式账户、在用 IM 或付费模型，没有启动原生客户端。未实测物理双机、强制崩溃后引擎接续、Windows、Linux、部署与签名。静态核对仅使用 Node 路径和子进程 API，子进程仅在手动夹具中启动。实际联验使用 macOS 的 OpenSSL、临时文件权限和 Node 22 内置 SQLite。回退前先停领取并核对待确认结果，撤销本批即可，旧版本忽略新增可选字段，不需要更改云端数据结构。
+
+## 续批五 · BOT 与任务收件箱的工具发现和调用
+
+2026-12-21 从原专项干净工作树快进到 `134ee64a0f1014d5505f0c439b9d370a09fcfc5e`。18:26（中国标准时间）再查 GitHub 正式版仍为 [makecindy/cindy v0.1.192](https://github.com/makecindy/cindy/releases/tag/v0.1.192)，本地标签 `olume-audit/v0.1.192` 指向 `1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036`。沿用 XD Inc. 的 Apache-2.0、LICENSE 和 NOTICE。下列包路径均相对各包 `src/`，宿主路径相对 `apps/desktop/src/main/`。本批部分完成，任务视图与本文件前四批的个人消息收件箱独立。
+
+| 操作和上游路径 | OLUME 实现与验证 | 状态 |
+| --- | --- | --- |
+| `packages/lizi-mcps` 的 `lizi_xdtHelperMcpServer.ts`、`xdt-helper/control-catalog.ts` 和 `get_capabilities.ts` 提供按 query、key、name 发现与单项参数 | 移植中文分词、英文词形归并、相关性排序、五项分页、游标与操作说明。仅对本会话实际注册且可见的工具建立目录，覆盖伙伴能力与技能、任务收件箱、归档、历史及其他已注册操作。沿用 `resolveSurface`、远程插件提示过滤与逐次 `authorizeCall`。同连接撤权、恢复、游标过期和切换远端由 `getCapabilitiesTool.test.ts`、`lizi_xdtHelperMcpServer.test.ts` 验证 | adapted-port |
+| `providers.ts` → `lizi_xdtHelperMcpServer.ts` → `xdt-helper/{list_tasks,complete_sessions,open_session}.ts` | 同路径移植及 `taskInboxTools.test.ts` 原有 13 项和 2 项补测。走 `createLiziMcpProviders`、SDK 配置、内存 MCP 连接，检查条件注册、16 KiB 页预算、限定伙伴、带设备前缀的 ID、已处理与归档、部分失败与结果未知。写入回调未配置时无操作可调用 | adapted-port |
+| `_history_devices.ts`、`list_sessions.ts`、`historyDevices.test.ts` | 补入宿主生成本机和另一台电脑的链接、旧端结果补链与查询分组。已有搜索、读取和切换所有者时丢弃结果的测试留用。链接由宿主提供，工具包不拼生产地址 | adapted-port |
+| `bot_skills.ts`、`botSkillsTool.test.ts` | 本地原有 7 项已覆盖同一技能行为，保留角色归属与实例参数。保存提示改为用户明确要求或纠正技能时使用，未承诺每天自动整理。保留本地工作台、例行任务、旧调用别名和远程 Claude/Codex 的插件提示过滤 | adapted-port |
+| `packages/cindy-tools` 的 `ghost/mcpServer.ts`、`__tests__/ghostMcp.test.ts` | `mcp-integrations/mcp-providers.ts` → `getCindyGhostsMcpDeps` → `createCindyGhostsMcpServer`。采用上游严格顶层 schema 与错参反馈，原测检查错误参数不派发，合法嵌套字段、JSON 字符串与附件交接保持可用。既有市场工具条件注册、取消信号、空参数兼容继续覆盖。保留本地说明和派发器 | adapted-port |
+| 上游允许特定无会话插件上下文，完成操作由宿主判定 | 现有调用方无对应可信插件上下文。保留会话要求，打开与批量完成共用 `_inbox_target.ts`，复用原投递前缀解析和历史范围，混合越界批次在写入前整批拒绝。后续若有等价宿主判定再按原测替换 | intentional-divergence |
+| 上游 `mcp-integrations/{mcp-providers,historyToolCallbacks,sessionInboxControl.desktop}.ts` → `localDb/{taskInboxViewCore,completeSessionsCore}.ts` | 当前桌面仅注入已有历史查询、BOT 和归档等回调，未注入 `history.listTasks`、`resolveCallerTaskOwner`、`completeSessions`、`openSession`。缺实时状态投影、`inboxHandledAt`、打开窗口及设备端配套。未改共享 IPC、数据库和网络，实际桌面不公布三项操作，不以归档代替完成 | blocked |
+| 上游完整跨服务控制目录、`scope=runtime` 关键字与偏移、`list_sessions` 的伙伴与活动时间过滤、插件启动工具与平台连接 | `maker-host/agentCapabilityCatalog.ts` 当前只接受 server/category。未将新查询参数静默传给旧宿主，未接通的筛选不重试为全量查询。插件、模型、IM 和网络由其他专项处理，未扩展其接口或授权 | not-started |
+
+**验证与复核**
+
+- 实施前在本树忽略目录用上游源码及同提交的 maker-shared 导出运行原测。补入历史设备组后共 5 文件 266 项通过，其中收件箱 13、历史设备 10、helper 106、技能 7、ghost 130。复用当前 SDK 和 Vitest，未升级依赖。基线和日志在 `.codex-audit/y-baseline.md`、`y-release.log`、`y-up8.log`。原测结果不计入本地通过数。
+- macOS 本地 26 文件 643 项通过，其中 helper 222、ghost 97、桌面宿主 324。测试均为隔离数据、内存连接或宿主夹具。包内类型检查、测试卫生检查及暂存差异检查通过。code-simplifier 复核后合并目标 ID 解析和访问范围判断，保留原授权回调与错误语义。日志为 `y-t5.log`、`y-ghost2.log`、`y-d2.log`、`y-tcall.log`、`y-hyg.log`。
+- 桌面全量类型检查复跑通过。首次失败的原因是快进后工作树缺 agent-net 工作区链接，且已安装的 @discordjs/ws 1.2.3 缺少锁文件指定的补丁。核对工作区清单、版本和补丁 SHA-256 后，在本树忽略目录链接已有的同版本依赖与本树包，未改锁文件、依赖源码或其他工作树。日志为 `y-dtc.log`、`y-dtc2.log`。
+- 以下命令在专项根目录执行，使用 pnpm 10.33.2、Node 22.22.3、Vitest 3.2.7。上游测试配置为本地临时文件。
+
+```sh
+pnpm exec vitest run --config .codex-audit/up-y.config.mjs
+(cd packages/lizi-mcps && pnpm exec vitest run --maxWorkers=2 --minWorkers=1 src/__tests__/{taskInboxTools,botCapabilitiesTool,botSkillsTool,historyDevices,lizi_xdtHelperMcpServer,botWorkbenchTool,botRoutineTools,getCapabilitiesTool,botHistoryScope,botMemoryChain,sessionContext,getChatHistoryTool,getChatHistoryToolContract,getTaskDigestTool,listSessionsTool,archiveSessionsTool,searchChatHistoryTool,toolErrorTelemetry}.test.ts)
+(cd packages/cindy-tools && pnpm exec vitest run --maxWorkers=2 --minWorkers=1 src/__tests__/ghostMcp.test.ts)
+(cd apps/desktop && pnpm exec vitest run --maxWorkers=2 --minWorkers=1 src/main/mcp-integrations/__tests__/{helperSurface,historyDevices,remoteChatHistory,companionCloudHistory,ghostWorkdirGate}.test.ts src/main/maker-host/__tests__/{agentCapabilityCatalog,botToolsetAvailability}.test.ts)
+pnpm --filter @cindy/mcps run build
+pnpm --filter cindy-tools run build
+pnpm --filter desktop run typecheck
+GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene
+git diff --cached --check
+```
+
+**限制与回退**　未启动原生客户端、未实测物理跨设备、Windows、Linux、移动端或打包。静态核对包导出、SDK 入口与已有跨设备回调，未新增平台分支、后台轮询、子进程、持久化、图标或打包资源。未使用真实账户、在用 IM、云生产、付费服务、权限签发、签名或发布。回退本批提交即可恢复旧工具列表和入参处理，无数据迁移。

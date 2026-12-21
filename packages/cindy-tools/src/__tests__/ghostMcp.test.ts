@@ -2232,6 +2232,51 @@ describe('personal community author MCP transport', () => {
     return { client, close: async () => { await client.close(); await server.close(); } };
   }
 
+  it('rejects misplaced ghost_call arguments before invoking the plugin', async () => {
+    const callGhostTool = vi.fn<CindyGhostsMcpDeps['callGhostTool']>(async ({ args }) => ({ ok: true, result: args }));
+    const { client, close } = await connected(fakeDeps({ callGhostTool }));
+    const invoke = (fields: Record<string, unknown>) => client.callTool({
+      name: 'ghost_call', arguments: { ghost_id: 'art', tool: 'gen_image', ...fields },
+    });
+    try {
+      const { tools } = await client.listTools();
+      const schema = tools.find(tool => tool.name === 'ghost_call')?.inputSchema;
+      expect.soft(schema?.additionalProperties).toBe(false);
+      for (const field of ['params', 'parameters']) {
+        expect.soft((await invoke({ [field]: {} })).isError).toBe(true);
+      }
+      for (const fields of [{ arguments: {} }, { args: {}, arguments: null }]) {
+        const result = await invoke(fields);
+        expect(result).toMatchObject({ isError: true, content: [
+          { type: 'text', text: expect.stringMatching(/arguments.*use.*args/i) },
+        ] });
+      }
+      expect(callGhostTool).not.toHaveBeenCalled();
+
+      expect((await invoke({ args: '{}' })).isError).toBeFalsy();
+      expect(callGhostTool).toHaveBeenLastCalledWith(expect.objectContaining({ args: {} }));
+
+      const setupStep = { id: 's', requirement_refs: ['r'], title: 'Connect', description: 'Connect account', action_id: 'a' };
+      const handoff = {
+        namespace: 'local', grant_only: true, attachments: ['attachment'], dir: '/in', save_dir: '/out',
+        setup_plan: { assessment_revision: 1, steps: [setupStep] },
+      };
+      expect((await invoke(handoff)).isError).toBeFalsy();
+      expect(callGhostTool).toHaveBeenLastCalledWith(expect.objectContaining({
+        namespace: 'local', grantOnly: true, attachments: ['attachment'], dir: '/in', saveDir: '/out',
+        setupPlan: expect.objectContaining({ assessmentRevision: 1 }),
+      }));
+
+      const nested = { arguments: { command: ['events'] }, params: {}, parameters: {} };
+      for (const fields of [{}, { args: nested }]) {
+        expect((await invoke(fields)).isError).toBeFalsy();
+        expect(callGhostTool).toHaveBeenLastCalledWith(expect.objectContaining({ args: fields.args ?? {} }));
+      }
+    } finally {
+      await close();
+    }
+  });
+
   it('routes preparation, the same operation, and exact personal reads to the independent Host capability', async () => {
     const communityContribution = vi.fn<NonNullable<CindyGhostsMcpDeps['communityContribution']>>(async () => ({ ok: true, result: {} }));
     const forgePublish = vi.fn();

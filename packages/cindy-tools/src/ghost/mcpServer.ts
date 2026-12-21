@@ -1245,6 +1245,50 @@ export async function handleForgePublishStatus(
   }
 }
 
+const GHOST_CALL_INPUT_SCHEMA = z.strictObject({
+  ghost_id: z.string().describe("目标插件 id(来自 ghost_info / ghost_list 或用户消息附带的工具清单)"),
+  namespace: ghostNamespaceInput,
+  tool: z.string().describe("工具名(来自 ghost_info / ghost_list 该插件的 tools)"),
+  args: z
+    .preprocess(parseStringifiedGhostCallArgs, z.record(z.string(), z.unknown()))
+    .optional()
+    .describe("工具参数(JSON 对象,按该工具的参数 schema;无参可省略)"),
+  grant_only: z
+    .boolean()
+    .optional()
+    .describe(
+      "可选:true = 本次调用只做 attachments 批量交接、不执行工具(tool/args/dir/save_dir 全部被忽略)，上限放宽到 32 项。Ask 可一次确认整批；Auto / Full Access 无需为审批额外预授权，自动交接不建立人工永久授权。" + D_FILE_HANDOFF_PERMISSION,
+    ),
+  attachments: z
+    .array(z.string())
+    .max(32)
+    .optional()
+    .describe(
+      "可选,普通调用 ≤4 项(grant_only 批量交接 ≤32 项):要交给插件处理或收录的图片/媒体文件。地址原样透传即可,四种写法都认:xdt-image://<会话ID>/<文件名>、cindy-media://blobs/<指纹>.<后缀>、消息里给出的本机绝对路径(主机会归一化并验归属),或本机媒体文件(图/视频/音频)的绝对路径。" + D_FILE_HANDOFF_PERMISSION + "不要自己拼地址。主机过户给该插件后以指纹注入 args.attachments。用户明确交出的媒体与当前 Agent / Core 工具刚生成、目标插件工具明确要求接收的结果都可使用;非媒体类型文件改用顶层 dir。",
+    ),
+  dir: z
+    .string()
+    .optional()
+    .describe(
+      "可选:要交给插件上传的本地目录或单个文件的绝对路径(如站点部署的构建产物目录、要传的附件文件)。" + D_FILE_HANDOFF_PERMISSION + "主机收集文件(自动排除 node_modules/.git/.env 等)并以一次性票据注入 args.dir_deposit,插件凭票上传,摸不到路径与字节。仅当目标工具的说明要求交付目录/文件时使用。",
+    ),
+  save_dir: z
+    .string()
+    .optional()
+    .describe(
+      "可选:让插件把下载的文件存进的本地目录绝对路径(如附件下载目标目录)。必须是已存在的目录。" + D_FILE_HANDOFF_PERMISSION + "主机发限时票据注入 args.save_deposit = { token, dir_name },插件凭票让主机把下载字节直接写进该目录(文件名主机消毒、不覆盖已有文件),插件摸不到绝对路径与字节。仅当目标工具的说明要求提供落盘目录时使用。",
+    ),
+  setup_plan: ghostSetupPlanInputSchema
+    .optional()
+    .describe(
+      "可选:当 ghost_info / ghost_list 对目标插件返回 setup.state=required 时,基于该 assessment 编排 Ask 风格配置卡。assessment_revision 必须原样带回;requirement_refs 与 action_id 只能选 Host 给出的引用和动作。每个未满足 any_of 组里的所有可执行选项都必须保留为独立 step,让用户看到完整选择;Host 会拒绝隐藏任一合法配置路径的 plan。成功结果若带 setup.reauthSuggest,插件仍可用,但当前授权未含插件新增权限;通常只在插件返回权限或 scope 错误后,下一次 ghost_call 可携带只引用该 requirement 的单步 setup_plan 弹出重新连接卡,未报错时不要主动打断用户。文案保持克制:单字段配置只写一句必要说明,不要在 intro、step title、description 中重复插件名、字段 label 或 Host hint。Host 会校验并执行动作,配置完成后继续本次 ghost_call;本字段不会进入插件 args。不要提供插件名、icon、URL、凭证值或完成状态。用户取消会返回 SETUP_CANCELLED;无交互面返回 SETUP_REQUIRED + 脱敏 setup,都不要自动重试。",
+    ),
+}, {
+  error: issue => issue.code === "unrecognized_keys" && issue.keys.includes("arguments")
+    ? "Unknown ghost_call field 'arguments'. Use 'args' for plugin parameters."
+    : undefined,
+});
+
 /** 构建 cindy_ghosts MCP server(host 在会话装配时按 provider 惯例创建实例)。 */
 export function createCindyGhostsMcpServer(
   deps: CindyGhostsMcpDeps,
@@ -1336,50 +1380,10 @@ export function createCindyGhostsMcpServer(
     async (input) => handleGhostManual(deps, input),
   );
 
-  server.tool(
+  server.registerTool(
     "ghost_call",
-    D_GHOST_CALL,
-    {
-      ghost_id: z.string().describe("目标插件 id(来自 ghost_info / ghost_list 或用户消息附带的工具清单)"),
-      namespace: ghostNamespaceInput,
-      tool: z.string().describe("工具名(来自 ghost_info / ghost_list 该插件的 tools)"),
-      args: z
-        .preprocess(parseStringifiedGhostCallArgs, z.record(z.string(), z.unknown()))
-        .optional()
-        .describe("工具参数(JSON 对象,按该工具的参数 schema;无参可省略)"),
-      grant_only: z
-        .boolean()
-        .optional()
-        .describe(
-          "可选:true = 本次调用只做 attachments 批量交接、不执行工具(tool/args/dir/save_dir 全部被忽略)，上限放宽到 32 项。Ask 可一次确认整批；Auto / Full Access 无需为审批额外预授权，自动交接不建立人工永久授权。" + D_FILE_HANDOFF_PERMISSION,
-        ),
-      attachments: z
-        .array(z.string())
-        .max(32)
-        .optional()
-        .describe(
-          "可选,普通调用 ≤4 项(grant_only 批量交接 ≤32 项):要交给插件处理或收录的图片/媒体文件。地址原样透传即可,四种写法都认:xdt-image://<会话ID>/<文件名>、cindy-media://blobs/<指纹>.<后缀>、消息里给出的本机绝对路径(主机会归一化并验归属),或本机媒体文件(图/视频/音频)的绝对路径。" + D_FILE_HANDOFF_PERMISSION + "不要自己拼地址。主机过户给该插件后以指纹注入 args.attachments。用户明确交出的媒体与当前 Agent / Core 工具刚生成、目标插件工具明确要求接收的结果都可使用;非媒体类型文件改用顶层 dir。",
-        ),
-      dir: z
-        .string()
-        .optional()
-        .describe(
-          "可选:要交给插件上传的本地目录或单个文件的绝对路径(如站点部署的构建产物目录、要传的附件文件)。" + D_FILE_HANDOFF_PERMISSION + "主机收集文件(自动排除 node_modules/.git/.env 等)并以一次性票据注入 args.dir_deposit,插件凭票上传,摸不到路径与字节。仅当目标工具的说明要求交付目录/文件时使用。",
-        ),
-      save_dir: z
-        .string()
-        .optional()
-        .describe(
-          "可选:让插件把下载的文件存进的本地目录绝对路径(如附件下载目标目录)。必须是已存在的目录。" + D_FILE_HANDOFF_PERMISSION + "主机发限时票据注入 args.save_deposit = { token, dir_name },插件凭票让主机把下载字节直接写进该目录(文件名主机消毒、不覆盖已有文件),插件摸不到绝对路径与字节。仅当目标工具的说明要求提供落盘目录时使用。",
-        ),
-      setup_plan: ghostSetupPlanInputSchema
-        .optional()
-        .describe(
-          "可选:当 ghost_info / ghost_list 对目标插件返回 setup.state=required 时,基于该 assessment 编排 Ask 风格配置卡。assessment_revision 必须原样带回;requirement_refs 与 action_id 只能选 Host 给出的引用和动作。每个未满足 any_of 组里的所有可执行选项都必须保留为独立 step,让用户看到完整选择;Host 会拒绝隐藏任一合法配置路径的 plan。成功结果若带 setup.reauthSuggest,插件仍可用,但当前授权未含插件新增权限;通常只在插件返回权限或 scope 错误后,下一次 ghost_call 可携带只引用该 requirement 的单步 setup_plan 弹出重新连接卡,未报错时不要主动打断用户。文案保持克制:单字段配置只写一句必要说明,不要在 intro、step title、description 中重复插件名、字段 label 或 Host hint。Host 会校验并执行动作,配置完成后继续本次 ghost_call;本字段不会进入插件 args。不要提供插件名、icon、URL、凭证值或完成状态。用户取消会返回 SETUP_CANCELLED;无交互面返回 SETUP_REQUIRED + 脱敏 setup,都不要自动重试。",
-        ),
-    },
-    async (input, extra) =>
-      handleGhostCall(deps, input, extractAgentToolUseId(extra), extra.signal),
+    { description: D_GHOST_CALL, inputSchema: GHOST_CALL_INPUT_SCHEMA },
+    (input, extra) => handleGhostCall(deps, input, extractAgentToolUseId(extra), extra.signal),
   );
 
   server.tool(

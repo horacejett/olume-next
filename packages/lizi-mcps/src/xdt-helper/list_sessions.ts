@@ -145,6 +145,7 @@ export function registerListSessionsTool(
         sessions: page.items.map((s) => {
           const out: Record<string, unknown> = {
             id: s.id,
+            ...(deps.history.sessionUrl ? { sessionUrl: deps.history.sessionUrl(s.id) } : {}),
             title: s.title,
             workingDir: s.workingDir,
             agentKind: s.agentKind,

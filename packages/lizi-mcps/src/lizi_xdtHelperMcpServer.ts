@@ -56,6 +56,11 @@ import {
   registerListWorkdirsTool,
   registerHistoryDevicesTool,
   registerListSessionsTool,
+  registerListTasksTool,
+  registerCompleteSessionsTool,
+  registerOpenSessionTool,
+  type CompleteSessionsDeps,
+  type OpenSessionDeps,
   registerListSessionQueueTool,
   registerUpdateSessionQueuedMessageTool,
   registerSteerSessionQueuedMessageTool,
@@ -104,6 +109,7 @@ import type { ControlResult, LiziMcpLogger } from './types.js';
 import { resolveLiziMcpSessionContext } from './session-context.js';
 import { logToolResultErrorCode } from './tool-error-telemetry.js';
 import { withToolCallAuthority, type ToolCallAuthorizer } from './tool-call-authority.js';
+import { createControlReader } from './xdt-helper/control-catalog.js';
 import { errorPayload, okPayload } from './xdt-helper/_payload.js';
 import {
   registerCreateTeammateTool,
@@ -123,13 +129,16 @@ export type {
 
 const D_LIST_TOOLS =
   `探索当前任务获准使用的 ${BRAND_NAME} 辅助能力。` +
-  '不传 category 先取得可用类目（含每类的用途与作用范围：本机 / 可跨电脑）；只在确有需要时查看一个类目，再用 call_tool 执行。';
+  '不传参数查看类目概览，category 展开类目，query 搜索，key 查能力详情，name 查具体工具参数。每次只选一种，再用 call_tool 执行。';
 
 const D_CALL_TOOL =
   '调用 list_tools 为当前任务返回的一个具体工具。不要猜工具名，也不要把它当成通用命令入口。';
 
 const LIST_TOOLS_INPUT = {
-  category: z.string().optional().describe('list_tools 上一步返回的类目；不传则先取类目概览。'),
+  query: z.string().trim().min(1).max(200).optional().describe('自然语言查 当前任务可用的工具，直接返回下一步调用。'),
+  key: z.string().min(1).max(160).optional().describe('搜索返回的能力 key，读取具体说明。'),
+  name: z.string().min(1).max(160).optional().describe('已发现工具名，只读返回完整参数 schema。'),
+  category: z.string().optional().describe('要查看的类目；不传则取当前任务的可用类目概览。'),
 };
 const CALL_TOOL_INPUT = {
   name: z.string().describe('工具名,从 list_tools 获取(如 get_capabilities)'),
@@ -285,6 +294,10 @@ function toolAllowed(
   return allow.categories.has(tool.category);
 }
 
+function toolSchema(registry: XdtHelperToolRegistry, name: string) {
+  return z.toJSONSchema(z.strictObject(registry.get(name)!.inputShape));
+}
+
 function registerListToolsEntry(
   server: McpServer,
   registry: XdtHelperToolRegistry,
@@ -295,8 +308,24 @@ function registerListToolsEntry(
     'list_tools',
     D_LIST_TOOLS,
     LIST_TOOLS_INPUT,
-    async ({ category }) => {
+    async ({ category, query, key, name }) => {
       const allowed = await allowedSurface();
+      if ([query, key, name, category].filter(value => value !== undefined).length > 1) {
+        return errorPayload('INVALID_ARGS', 'query、key、name、category 只能选一种查询。');
+      }
+      if (query || key) {
+        const tool = registry.get('get_capabilities');
+        if (!tool || !toolAllowed(allowed, tool)) return errorPayload('CAPABILITY_NOT_AVAILABLE', '当前任务不可查询控制目录。');
+        return registry.call('get_capabilities', { scope: 'control', ...(query ? { toolQuery: query } : { key }) });
+      }
+      if (name) {
+        const tool = registry.get(name);
+        if (!tool || tool.name !== name || !toolAllowed(allowed, tool)) {
+          return errorPayload('CAPABILITY_NOT_AVAILABLE', '工具未注册或不属于当前任务。');
+        }
+        const [visible] = withCindyGatedBotToolDescriptions([tool], cindyAvailableForSession(sessionCtx));
+        return okPayload({ tool: { name, description: visible!.description, inputSchema: toolSchema(registry, name) } });
+      }
       if (category) {
         const tools = withCindyGatedBotToolDescriptions(
           registry
@@ -318,7 +347,7 @@ function registerListToolsEntry(
                   name: t.name,
                   description: t.description,
                   ...(t.category === 'bots' || t.category === 'skills' ? {
-                    inputSchema: z.toJSONSchema(z.strictObject(registry.get(t.name)!.inputShape)),
+                    inputSchema: toolSchema(registry, t.name),
                   } : {}),
                 })),
                 hint: '调用具体工具用 call_tool({name, args})。',
@@ -329,7 +358,11 @@ function registerListToolsEntry(
       }
       const counts: Record<string, number> = {};
       const visibleTools = registry.list().filter((tool) => toolAllowed(allowed, tool));
+      const descriptions = { ...HELPER_CATEGORY_DESCRIPTIONS };
       for (const t of visibleTools) {
+        if (t.name === 'list_tasks') descriptions.history += ' 收件箱视图可查本机或指定电脑（list_tasks）。';
+        if (t.name === 'complete_sessions') descriptions.control += ' 标记本机或指定电脑的收件箱任务完成（complete_sessions）。';
+        if (t.name === 'open_session') descriptions.control += ' 在当前电脑打开本机或指定电脑的任务（open_session）。';
         counts[t.category] = (counts[t.category] ?? 0) + 1;
       }
       return {
@@ -341,7 +374,7 @@ function registerListToolsEntry(
               categories: registry.listCategories().filter((c) => (counts[c] ?? 0) > 0).map((c) => ({
                 name: c,
                 tool_count: counts[c] ?? 0,
-                description: HELPER_CATEGORY_DESCRIPTIONS[c as (typeof CATEGORY_ENUM)[number]],
+                description: descriptions[c],
               })),
               hint: '用 list_tools({category}) 查看某类目下的工具列表',
             }),
@@ -816,6 +849,9 @@ export interface XdtHelperMcpDeps {
    * search_chat_history) 会被注册; 不注入则这四个工具不出现在 list_tools 里。
    */
   history?: XdtHelperHistoryDeps;
+  /** 由宿主独立提供。完成不等于归档，无桌面窗口时不注册打开操作。 */
+  completeSessions?: CompleteSessionsDeps['completeSessions'];
+  openSession?: OpenSessionDeps['openSession'];
   /**
    * 本机 session 输入队列的只读查询回调。host 注入后注册 list_session_queue，
    * 并让 list_sessions 为每条 session 附带 queuedCount。
@@ -941,7 +977,19 @@ export function createXdtHelperMcpServer(
   // 'cindy' 类: 自省 (无 host 依赖, 始终注册)。
   registerGetCapabilitiesTool(registry, deps.runtimeCapabilities
     ? (query) => deps.runtimeCapabilities!(resolveLiziMcpSessionContext(sessionCtx), query)
-    : undefined);
+    : undefined, createControlReader({
+      visibleTools: async () => {
+        const allowed = await allowedSurface();
+        return withCindyGatedBotToolDescriptions(
+          registry.list().filter(tool => toolAllowed(allowed, tool)), cindyAvailableForSession(sessionCtx),
+        );
+      },
+      schemaFor: name => toolSchema(registry, name),
+      scopeKey: () => {
+        const ctx = resolveLiziMcpSessionContext(sessionCtx);
+        return JSON.stringify([ctx.sessionId, ctx.sessionInstanceId, ctx.agentKind, ctx.remoteHostId]);
+      },
+    }));
   if (deps.appUpdate) {
     registerAppUpdateTools(registry, {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
@@ -1013,6 +1061,21 @@ export function createXdtHelperMcpServer(
     registerUnarchiveSessionsTool(registry, archiveDeps);
   }
 
+  if (deps.completeSessions) {
+    registerCompleteSessionsTool(registry, {
+      getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
+      history: deps.history,
+      completeSessions: deps.completeSessions,
+    });
+  }
+  if (deps.openSession) {
+    registerOpenSessionTool(registry, {
+      getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
+      history: deps.history,
+      openSession: deps.openSession,
+    });
+  }
+
   // History 类工具: 仅 host 注入了 history 回调时注册。
   if (deps.history) {
     const historyDeps = {
@@ -1025,6 +1088,7 @@ export function createXdtHelperMcpServer(
       ...historyDeps,
       ...(deps.sessionQueue ? { sessionQueue: deps.sessionQueue } : {}),
     });
+    registerListTasksTool(registry, historyDeps);
     registerGetChatHistoryTool(registry, historyDeps);
     registerSearchChatHistoryTool(registry, historyDeps);
     registerGetTaskDigestTool(registry, historyDeps);
