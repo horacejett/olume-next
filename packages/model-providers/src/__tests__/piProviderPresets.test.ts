@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { BUNDLED_CATALOG } from '../builtin.js';
 import { sourceProviderForPreset } from '../providerPresetIdentity.js';
 import { describe, expect, it } from 'vitest';
 import { appendPiProviderPresets } from '../piProviderPresets.js';
@@ -94,4 +96,49 @@ it('selects a direct Messages endpoint for a Messages model and carries its cont
     outbound: 'openai-responses', mode: 'compatibility', localConversion: false,
   });
   expect(provider.models.pi![0].defaultEnabled).toBe(true);
+});
+
+// 取自 OLUME 在引入索引前的随包预设，包含自有渠道适配。
+it('preserves the serialized bundled presets from the linear lookup implementation', () => {
+  expect(createHash('sha256').update(JSON.stringify(BUNDLED_CATALOG.presets)).digest('hex'))
+    .toBe('620d697d734826dd07a71ae522cb65e39c0d1e5e1b5100b562d45691869c1214');
+});
+
+const baseUrl = 'https://example.org/v1';
+const model = { id: 'duplicate', name: 'Original', api: 'openai-completions' } as const;
+
+it.each([
+  [baseUrl, 'https://example.org/v2', 'same', 'openai-responses'],
+  [baseUrl, baseUrl, 'different', 'openai-completions'],
+  [baseUrl, 'https://other.example/v1', 'same', 'openai-completions'],
+  ['invalid', 'invalid', 'same', 'openai-completions'],
+  ['invalid', 'bad', 'same', 'openai-completions'],
+])('selects the first sibling only for compatible origins and headers (%s, %s, %s)', (url, siblingUrl, key, expected) => {
+  const [preset] = appendPiProviderPresets([{
+    id: 'fixture', name: 'Fixture', runtimes: {
+      codex: { baseUrl: url, headers: { key: 'same' }, models: [model] },
+      pi: { baseUrl: siblingUrl, headers: { key }, models: [{ ...model, api: 'openai-responses' }, model] },
+    },
+  }]);
+  expect(preset.runtimes.codex?.models[0].api).toBe(expected);
+});
+
+it.each(['opencode', 'opencode-go', 'google'])('updates only unique same-origin rows for %s', source => {
+  const providers = PROVIDER_MODEL_CATALOG.providers;
+  const previous = providers[source];
+  const row = { ...model, upstream: baseUrl, execution: { pi: { api: 'openai-responses' } } };
+  try {
+    providers[source] = [row, row, { ...row, id: 'unique', upstream: 'bad' },
+      { ...row, id: 'unique', upstream: 'https://example.org/v2' }, { ...row, id: 'invalid', upstream: 'bad' }];
+    const [preset] = appendPiProviderPresets([{
+      id: source === 'google' ? 'google-gemini-api' : source, name: source,
+      runtimes: { pi: { baseUrl, models: [model, { ...model, id: 'unique' }] } },
+    }]);
+    expect(preset.runtimes.pi?.models).toMatchObject([
+      { id: 'duplicate', api: 'openai-completions' },
+      { id: 'unique', piApi: 'openai-responses', route: { baseUrl: 'https://example.org/v2' } },
+    ]);
+  } finally {
+    providers[source] = previous;
+  }
 });
