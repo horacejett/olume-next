@@ -19,6 +19,15 @@ import {
   VENDOR_KEY,
   loadVendor,
   persistVendor,
+  nextVendorAfterToggle,
+  getSidebarFilterChangeSnapshot,
+  subscribeSidebarFilterChanges,
+  persistHideAutomations,
+  persistHideIm,
+  loadHideAutomations,
+  loadHideIm,
+  harnessFilterPredicate,
+  type FilterVendor,
   PROJECTS_KEY,
   GROUP_BY_KEY,
   LAST_ACTIVITY_KEY,
@@ -869,18 +878,106 @@ describe('Harness filter persistence', () => {
   beforeEach(() => installMemoryLocalStorage());
   afterEach(() => uninstallLocalStorage());
 
-  it.each(['all', 'cc', 'codex', 'pi'] as const)(
-    'restores %s from the existing preference key',
-    (vendor) => {
-      persistVendor(vendor);
-      expect(localStorage.getItem(VENDOR_KEY)).toBe(vendor);
-      expect(loadVendor()).toBe(vendor);
-    },
-  );
+  it.each(['cc', 'codex', 'pi'] as const)('keeps the single built-in choice %s in the legacy format', (vendor) => {
+    localStorage.setItem(VENDOR_KEY, vendor);
+    expect(loadVendor()).toEqual([vendor]);
+    persistVendor([vendor]);
+    expect(localStorage.getItem(VENDOR_KEY)).toBe(vendor);
+  });
 
-  it('keeps the all default for absent or unknown harness values', () => {
+  it('restores several harnesses, including one a plugin provides', () => {
+    const selection = ['cc', 'acp-plugin:demo-plugin:engine'];
+    persistVendor(selection);
+    expect(loadVendor()).toEqual(selection);
+    persistVendor('all');
     expect(loadVendor()).toBe('all');
-    localStorage.setItem(VENDOR_KEY, 'unknown');
+  });
+
+  it('keeps the generic plugin-engine selection saved by #13285', () => {
+    localStorage.setItem(VENDOR_KEY, 'acp');
+    expect(loadVendor()).toEqual(['acp']);
+    const matches = harnessFilterPredicate(loadVendor());
+    expect(matches?.({ agentKind: 'acp', providerId: 'acp-plugin:example:engine' })).toBe(true);
+    expect(matches?.({ agentKind: 'cc' })).toBe(false);
+  });
+
+  it.each([null, 'unknown', '[]', '[1, ""]', '["cc"'])('falls back to all for the stored value %s', (raw) => {
+    if (raw !== null) localStorage.setItem(VENDOR_KEY, raw);
     expect(loadVendor()).toBe('all');
+  });
+
+  it('returns to all when the last selected harness is unchecked', () => {
+    expect(nextVendorAfterToggle('all', 'pi')).toEqual(['pi']);
+    expect(nextVendorAfterToggle(['pi'], 'codex')).toEqual(['pi', 'codex']);
+    expect(nextVendorAfterToggle(['pi'], 'pi')).toBe('all');
+  });
+
+  it('matches plugin-harness tasks by their own engine, not by a built-in harness', () => {
+    const engineA = { agentKind: 'acp', providerId: 'acp-plugin:demo-plugin:a' };
+    const engineB = { agentKind: 'acp', providerId: 'acp-plugin:demo-plugin:b' };
+    const claude = { agentKind: 'cc', providerId: 'anthropic' };
+    const visible = (selection: FilterVendor) => {
+      const matches = harnessFilterPredicate(selection);
+      return [engineA, engineB, claude, { agentKind: null }].filter((task) => !matches || matches(task));
+    };
+    expect(harnessFilterPredicate('all')).toBeNull();
+    expect(visible(['cc'])).toEqual([claude, { agentKind: null }]);
+    expect(visible([engineA.providerId])).toEqual([engineA]);
+    expect(visible(['cc', engineB.providerId])).toEqual([engineB, claude, { agentKind: null }]);
+    expect(harnessFilterPredicate([engineA.providerId])?.({ agentKind: 'acp' })).toBe(true);
+    expect(harnessFilterPredicate(['cc'])?.({ agentKind: 'acp' })).toBe(false);
+  });
+});
+
+describe('独立筛选存储', () => {
+  beforeEach(() => installMemoryLocalStorage());
+  afterEach(() => uninstallLocalStorage());
+
+  it('按模式持久化隐藏选项，重置任务列表不改变收件箱', () => {
+    expect(loadHideIm('tasks')).toBe(false);
+    expect(loadHideIm('inbox')).toBe(false);
+    persistHideIm(true, 'tasks');
+    expect(loadHideIm('tasks')).toBe(true);
+    expect(loadHideIm('inbox')).toBe(false);
+    persistHideIm(true, 'inbox');
+    persistHideIm(false, 'tasks');
+    expect(loadHideIm('tasks')).toBe(false);
+    expect(loadHideIm('inbox')).toBe(true);
+  });
+
+  it('notifies subscribers whenever content filter preferences are persisted', () => {
+    const before = getSidebarFilterChangeSnapshot();
+    let calls = 0;
+    const unsubscribe = subscribeSidebarFilterChanges(() => { calls += 1; });
+    persistHideAutomations(true, 'tasks');
+    persistHideIm(true, 'inbox');
+    persistProjects(['local:/repo'], OWNER_ID, 'tasks');
+    persistVendor(['codex'], 'tasks');
+    persistLastActivity('7d', 'tasks');
+    expect(calls).toBe(5);
+    expect(getSidebarFilterChangeSnapshot()).toBe(before + 5);
+    unsubscribe();
+    persistHideAutomations(false, 'tasks');
+    expect(calls).toBe(5);
+  });
+
+  it('损坏的收件箱偏好回退为全部，存储不可用时仍能操作', () => {
+    localStorage.setItem(VENDOR_KEY, 'cc');
+    localStorage.setItem(VENDOR_KEY + '.inbox', '["pi"');
+    localStorage.setItem(ownerKey(PROJECTS_KEY + '.inbox'), '{bad');
+    localStorage.setItem(LAST_ACTIVITY_KEY + '.inbox', 'yesterday');
+    expect(loadVendor('inbox')).toBe('all');
+    expect(loadProjects(OWNER_ID, 'inbox')).toBe('all');
+    expect(loadLastActivity('inbox')).toBe('all');
+    expect(loadVendor('tasks')).toEqual(['cc']);
+    uninstallLocalStorage();
+    persistHideAutomations(true, 'inbox');
+    persistHideIm(true, 'inbox');
+    persistVendor(['pi'], 'inbox');
+    persistProjects(['local:/repo'], OWNER_ID, 'inbox');
+    expect(loadHideAutomations('inbox')).toBe(false);
+    expect(loadHideIm('inbox')).toBe(false);
+    expect(loadVendor('inbox')).toBe('all');
+    expect(loadProjects(OWNER_ID, 'inbox')).toBe('all');
   });
 });

@@ -47,6 +47,9 @@ import { WINDOW_NO_DRAG_STYLE, useManualWindowDrag } from '@/components/layout/w
 import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
 import { useRegisterContentHeader } from '../feature-context';
 import { useSessionLifecycleActions } from './hooks/useSessionLifecycleActions';
+import { useSessionHeaderInboxActions } from './hooks/useSessionHeaderInboxActions';
+import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { SessionSnoozeCustomDialog, SessionSnoozePickerDialog } from './sidebar/SessionSnoozeAction';
 import {
   getSessionDisplayTitle,
   isEmptyDraftSession,
@@ -63,10 +66,6 @@ import { OrcaRemoteLeadBadge } from './OrcaRemoteLeadBadge';
 import { BotTaskOwnerChip } from '@/features/bots/BotTaskOwnerChip';
 import { SessionRenameInput } from './SessionRenameInput';
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
-import {
-  archiveConfirmDescription,
-  loadActiveBoundScheduleNames,
-} from '@/features/scheduler/lib/archiveScheduleWarning';
 import { ScheduleBindingBadge } from './sidebar/ScheduleBindingBadge';
 import { RemoteProjectIcon } from './sidebar/RemoteProjectIcon';
 import { VendorIcon, agentKindToVendor } from '@/components/sidebar/VendorIcon';
@@ -184,6 +183,8 @@ export function SessionContentHeader({
   const navigate = useNavigate();
   const { sessions, patchLocal } = useCCSessions();
   const remoteProjectSessions = useRemoteProjectSessions();
+  // 注册内容可能在切换账号后多留一帧，只有路由重新提交的任务才能使用新账号。
+  const sessionOwner = useMemo(() => getDataOwnerGeneration(), [sessionProp]);
   const routeSessionById = useMemo(
     () => new Map([...sessions, ...remoteProjectSessions].map((s) => [s.id, s])),
     [sessions, remoteProjectSessions],
@@ -194,11 +195,15 @@ export function SessionContentHeader({
   // 发起的 update(main 的 sessions:update 不广播 sessions:patched),改名后
   // 会停留在旧值(Codex review P2)。prop 兜底覆盖 archived 等不在
   // active 桶里的会话。
-  const session = routeSessionById.get(sessionProp.id) ?? sessionProp;
+  // 本机和多台远端可以有相同 id，顶部操作只能复用打开时所在设备的快照。
+  const session = (sessionProp.deviceLinkDeviceId ? remoteProjectSessions : sessions).find(
+    row => row.id === sessionProp.id && row.deviceLinkDeviceId === sessionProp.deviceLinkDeviceId,
+  ) ?? sessionProp;
   const sharedGuest = isSharedTaskPeer(session.deviceLinkDeviceId ?? '');
   const { runningSessionIds } = useSessionRunningStatus(session.id);
   const { confirm: confirmDialog } = useConfirmDialog();
-  const { runSessionAction, unarchiveSession } = useSessionLifecycleActions();
+  const lifecycle = useSessionLifecycleActions();
+  const { runSessionAction } = lifecycle;
 
   const isPinned = session.pinnedAt != null;
   const isArchived = session.status === 'archived';
@@ -236,10 +241,19 @@ export function SessionContentHeader({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
+  const headerActions = useSessionHeaderInboxActions({
+    session,
+    sessionOwner,
+    lifecycle,
+    enabled: !isEditing && !readOnly && !isEmpty && !remoteSyncing,
+    remoteWritesBlocked,
+    localRunning: runningSessionIds.has(session.id),
+  });
+
   useEffect(() => {
     setMenuOpen(false);
     setTagEditorOpen(false);
-  }, [session.id, session.deviceLinkDeviceId]);
+  }, [session.id, session.deviceLinkDeviceId, headerActions.generation]);
   const tagMenu = (
     <TaskTagMenuSection
       session={session}
@@ -457,82 +471,6 @@ export function SessionContentHeader({
 
   /* ---- 导出会话(.cshare)---- 弹窗仅打开时挂载,与 SessionItem 同款。 */
   const [shareExportOpen, setShareExportOpen] = useState(false);
-  /* ---- Archive / Delete / Unarchive ----
-   * 执行序列共用 useSessionLifecycleActions（与 CCAgentSidebarUpper 同一实现）；
-   * 本组件只保留前置检查与确认弹窗。header 操作的恒为当前打开的会话，
-   * activeSessionId 传 session.id —— archive 后跳 /cc-agent/new、delete 后
-   * 优先跳到侧边栏相邻会话，没有相邻项才回新建页。 */
-  const handleArchive = useCallback(async () => {
-    if (remoteWritesBlocked) {
-      showRemoteWriteBlockedToast();
-      return;
-    }
-    // 执行中 / 被 IM 接管中不允许归档 —— 与 sidebar 的 handleActionClick 同规则
-    if (runningSessionIds.has(session.id)) {
-      toast.warning(t('ccAgent.sidebar.archiveBlocked.running'));
-      return;
-    }
-    // 接管查询先发不 await,让它与菜单打开时那次 prefetch 在链路上重叠;
-    // resolveSession 失败降级为「未接管」,不阻断归档(与 sidebar 同口径)。
-    const attachedPromise = window.electronAPI.binding
-      .resolveSession(session.id)
-      .then((binding) => binding.attached)
-      .catch(() => false);
-    if (await attachedPromise) {
-      toast.warning(t('ccAgent.sidebar.archiveBlocked.attached'));
-      return;
-    }
-    // 绑定了 active 自动化:归档后会暂停,需要确认。读本地缓存,排在 worktree 预检之前。
-    const scheduleNames =
-      (await loadActiveBoundScheduleNames([
-        { id: session.id, deviceLinkDeviceId: session.deviceLinkDeviceId },
-      ])).get(session.id) ?? [];
-    // **worktree 预检必须是最后一个前置条件**(codex review):原来这里用 Promise.all
-    // 一起等,dirty 先返回 clean、接管查询还在飞的那段时间就是 clean 结论的失效窗口。
-    // 改成接管结算之后再 resolve —— clean 一律重查(见 worktreeRemovalWarning),
-    // 拿到的是此刻的结论;菜单打开时的 prefetch 仍然热了 git cache。
-    // 预检与确认期间保留当前任务，确定归档后再由 runSessionAction 隐藏并跳离。
-    const preflight = await resolveWorktreeRemovalPreflight(session.id, session.deviceLinkDeviceId);
-    // 归档不弹确认框 —— 可逆操作(菜单里就有「恢复」),与 sidebar 同口径。
-    // 免确认的判据是「**确认**干净」:worktree 脏、或预检失败拿不到结论('unknown')
-    // 都要确认 —— 归档会顺带回收 worktree,不能静默带走改动(greptile review)。
-    // 'unknown' 只弹普通归档确认,不摆 dirty 警告文案(那会谎称有未提交改动)。
-    if (preflight !== 'clean' || scheduleNames.length > 0) {
-      const ok = await confirmDialog({
-        title: t('ccAgent.sidebar.confirmArchive.title'),
-        description: archiveConfirmDescription(t, {
-          dirtyWorktree: preflight === 'dirty',
-          scheduleNames,
-        }),
-        confirmText: t('ccAgent.sidebar.confirmArchive.confirm'),
-        cancelText: t('ccAgent.sidebar.confirmArchive.cancel'),
-      });
-      if (!ok) {
-        return;
-      }
-    }
-    await runSessionAction(session.id, 'archive', {
-      activeSessionId: session.id,
-    });
-  }, [
-    confirmDialog,
-    remoteWritesBlocked,
-    runSessionAction,
-    runningSessionIds,
-    session.deviceLinkDeviceId,
-    session.id,
-    showRemoteWriteBlockedToast,
-    t,
-  ]);
-
-  const handleUnarchive = useCallback(async () => {
-    if (remoteWritesBlocked) {
-      showRemoteWriteBlockedToast();
-      return;
-    }
-    await unarchiveSession(session.id);
-  }, [remoteWritesBlocked, session.id, showRemoteWriteBlockedToast, unarchiveSession]);
-
   const handleDelete = useCallback(async () => {
     if (remoteWritesBlocked) {
       showRemoteWriteBlockedToast();
@@ -712,15 +650,14 @@ export function SessionContentHeader({
             </Tip>
           </DropdownMenuTrigger>
           <SessionTaskMenu
-            key={`${session.deviceLinkDeviceId ?? ''}:${session.id}`}
+            key={`${headerActions.generation}:${session.deviceLinkDeviceId ?? ''}:${session.id}`}
             session={session}
             open={menuOpen}
             writeBlocked={remoteWritesBlocked}
             returnFocus={() => menuTriggerRef.current?.focus()}
             onRename={startEdit}
             onPin={() => void handleTogglePin()}
-            onArchive={() => void handleArchive()}
-            onUnarchive={() => void handleUnarchive()}
+            {...headerActions.menu}
             onDelete={() => void handleDelete()}
             onOpenInNewWindow={handleOpenInNewWindow}
             tags={tagMenu}
@@ -767,6 +704,22 @@ export function SessionContentHeader({
       <TaskMigrationStatus session={session} />
 
       {tagEditorOpen && <TaskTagEditor session={session} onClose={() => setTagEditorOpen(false)} />}
+
+      {headerActions.dialog === 'picker' && (
+        <SessionSnoozePickerDialog
+          session={session}
+          action={headerActions.action}
+          onCustom={headerActions.openCustom}
+          onDismiss={headerActions.dismiss}
+        />
+      )}
+      {headerActions.dialog === 'custom' && (
+        <SessionSnoozeCustomDialog
+          session={session}
+          action={headerActions.action}
+          onDismiss={headerActions.dismiss}
+        />
+      )}
 
       {/* 导出 .cshare 弹窗:仅打开时挂载,与 SessionItem 同款。 */}
       {shareExportOpen && (

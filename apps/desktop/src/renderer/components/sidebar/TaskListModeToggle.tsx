@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 
 import { AttentionDot } from './AttentionDot';
 import { ChromeIconButton } from '@/components/title-bar/ChromeIconButton';
-import { useTaskListMode } from '@/hooks/useTaskListMode';
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
+import { useTaskListModeSwitch } from '@/features/cc-agent/sidebar/TaskInboxIntro';
 
 export const ModeFolderListIcon = createLucideIcon('ModeFolderList', [
   [
@@ -19,34 +20,49 @@ export const ModeFolderListIcon = createLucideIcon('ModeFolderList', [
 
 export function TaskListModeToggle({ hasUnread }: { hasUnread: boolean }) {
   const { t } = useTranslation();
-  const { mode, setMode: switchMode } = useTaskListMode();
+  const { mode, switchMode, intro } = useTaskListModeSwitch();
   const inbox = mode === 'inbox';
   const showUnread = !inbox && hasUnread;
   const label = t(inbox ? 'ccAgent.sidebar.taskListMode.leaveInbox' : 'ccAgent.sidebar.taskListMode.enterInbox');
+  const toggleInboxShortcut = useAppShortcutDisplay('toggle-inbox');
   return (
-    <ChromeIconButton
-      aria-label={label}
-      aria-pressed={inbox}
-      aria-description={showUnread ? t('bots.devicePicker.unread') : undefined}
-      tooltip={label}
-      tooltipSide="bottom"
-      data-task-list-mode-toggle=""
-      data-mode={mode}
-      onClick={() => switchMode(inbox ? 'tasks' : 'inbox')}
-      className="task-mode-toggle relative shrink-0"
-    >
-      <span className="relative grid h-[15px] w-[15px] place-items-center" aria-hidden="true">
-        {inbox ? <ModeFolderListIcon size={15} /> : <ListChecks size={15} />}
-      </span>
-      {showUnread && (
-        <span
-          aria-hidden="true"
-          data-mode-unread="visible"
-          className="task-mode-toggle-dot pointer-events-none absolute right-1 top-1 flex"
-        >
-          <AttentionDot />
+    <>
+      <ChromeIconButton
+        aria-label={label}
+        aria-pressed={inbox}
+        aria-description={showUnread ? t('bots.devicePicker.unread') : undefined}
+        tooltip={toggleInboxShortcut ? <>{label} <kbd className="ml-1 opacity-80">{toggleInboxShortcut}</kbd></> : label}
+        tooltipSide="bottom"
+        data-task-list-mode-toggle=""
+        data-mode={mode}
+        onClick={() => switchMode(inbox ? 'tasks' : 'inbox')}
+        className="task-mode-toggle relative shrink-0"
+      >
+        <span className="relative grid h-[15px] w-[15px] place-items-center" aria-hidden="true">
+          <span
+            data-mode-icon="tasks"
+            className="col-start-1 row-start-1 flex items-center justify-center"
+          >
+            <ModeFolderListIcon size={15} />
+          </span>
+          <span
+            data-mode-icon="inbox"
+            className="col-start-1 row-start-1 flex items-center justify-center"
+          >
+            <ListChecks size={15} />
+          </span>
         </span>
-      )}
-    </ChromeIconButton>
+        {hasUnread && (
+          <span
+            aria-hidden="true"
+            data-mode-unread={showUnread ? 'visible' : 'hidden'}
+            className="task-mode-toggle-dot pointer-events-none absolute right-1 top-1 flex"
+          >
+            <AttentionDot />
+          </span>
+        )}
+      </ChromeIconButton>
+      {intro}
+    </>
   );
 }

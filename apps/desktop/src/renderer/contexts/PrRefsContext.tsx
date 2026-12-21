@@ -75,6 +75,7 @@ interface PrCacheStore {
   subscribe: (listener: () => void) => () => void;
   getRefs: (sessionId: string) => SessionPrRef[];
   getStatus: (sessionId: string, key: string) => PrStatusResult | undefined;
+  getLocalAuthAlertSummary: (localSessionIds: ReadonlySet<string>) => LocalPrAuthAlertSummary;
   /** 单会话状态快照(该会话未变时引用稳定)。 */
   getStatusesForSession: (sessionId: string) => ReadonlyMap<string, PrStatusResult>;
   getSuccessfulStatusesForSession: (sessionId: string) => ReadonlyMap<string, PrStatusResult>;
@@ -86,7 +87,7 @@ interface PrCacheStore {
   /** 单会话 refs 覆盖(空列表 = 删除)。内容未变不通知。 */
   setSessionRefs: (sessionId: string, refs: readonly SessionPrRef[]) => void;
   /** 批量落入指定会话的状态。同会话后写覆盖前写;跨会话互不干扰。 */
-  applyStatuses: (sessionId: string, results: readonly PrStatusResult[]) => void;
+  applyStatuses: (sessionId: string, results: readonly PrStatusResult[], remote: boolean) => void;
   hasRefreshError: (sessionId: string, channel?: 'refs' | 'statuses') => boolean;
   setRefreshError: (sessionId: string, channel: 'refs' | 'statuses', failed: boolean) => void;
   clearAll: () => void;
@@ -94,6 +95,7 @@ interface PrCacheStore {
 
 function createPrCacheStore(): PrCacheStore {
   const refsBySession = new Map<string, SessionPrRef[]>();
+  const remoteStatusSessions = new Set<string>();
   const statusesBySession = new Map<string, Map<string, PrStatusResult>>();
   const statusSnapshots = new Map<string, ReadonlyMap<string, PrStatusResult>>();
   const successfulStatusSnapshots = new Map<string, ReadonlyMap<string, PrStatusResult>>();
@@ -114,6 +116,23 @@ function createPrCacheStore(): PrCacheStore {
     },
     getStatus(sessionId, key) {
       return statusesBySession.get(sessionId)?.get(key);
+    },
+    getLocalAuthAlertSummary(localSessionIds) {
+      const githubKeys = new Set<string>();
+      let githubReason: 'gh-missing' | 'gh-not-logged-in' | undefined;
+      for (const sessionId of localSessionIds) {
+        // 仅汇总仍挂在本机任务上的 PR，避免同名远端任务或已移除的引用误报。
+        const statuses = statusesBySession.get(sessionId);
+        if (!statuses || remoteStatusSessions.has(sessionId)) continue;
+        for (const ref of refsBySession.get(sessionId) ?? EMPTY_REFS) {
+          const key = prStatusKey(ref);
+          const result = statuses.get(key);
+          if (!result || result.ok || (result.reason !== 'gh-missing' && result.reason !== 'gh-not-logged-in')) continue;
+          githubKeys.add(key);
+          if (!githubReason || result.reason === 'gh-missing') githubReason = result.reason;
+        }
+      }
+      return githubReason ? { github: { reason: githubReason, affectedPrCount: githubKeys.size } } : {};
     },
     getStatusesForSession(sessionId) {
       return statusSnapshots.get(sessionId) ?? EMPTY_STATUSES;
@@ -149,13 +168,15 @@ function createPrCacheStore(): PrCacheStore {
       refsBySession.set(sessionId, [...refs]);
       notify();
     },
-    applyStatuses(sessionId, results) {
+    applyStatuses(sessionId, results, remote) {
       let map = statusesBySession.get(sessionId);
       if (!map) {
         map = new Map();
         statusesBySession.set(sessionId, map);
       }
-      let changed = false;
+      let changed = remoteStatusSessions.has(sessionId) !== remote;
+      if (remote) remoteStatusSessions.add(sessionId);
+      else remoteStatusSessions.delete(sessionId);
       for (const result of results) {
         const key = prStatusKey(result);
         const prev = map.get(key);
@@ -194,6 +215,7 @@ function createPrCacheStore(): PrCacheStore {
       refreshErrors.clear();
       refsBySession.clear();
       statusesBySession.clear();
+      remoteStatusSessions.clear();
       statusSnapshots.clear();
       successfulStatusSnapshots.clear();
       notify();
@@ -376,7 +398,7 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
       if (retryTimer) clearTimeout(retryTimer);
       unsubscribe();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- store / fetchStatusesForRefs 均为稳定引用
+    // store 与 fetchStatusesForRefs 均为稳定引用。
   }, [dataOwnerId]);
 
   // 回调身份稳定(空闭包依赖):refs 显式传入或经 store 读,状态写回也走 store。
@@ -409,7 +431,7 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
           : await window.electronAPI.gitContext.getPrStatuses(queries);
         if (gen !== ownerGenRef.current) return; // owner 已切换:旧账号结果整体丢弃
         if (!Array.isArray(results)) return;
-        store.applyStatuses(sessionId, results);
+        store.applyStatuses(sessionId, results, Boolean(deviceId));
         store.setRefreshError(sessionId, 'statuses', false);
       } catch (err) {
         if (gen === ownerGenRef.current) store.setRefreshError(sessionId, 'statuses', true);
@@ -663,4 +685,28 @@ export function usePrStatuses(sessionId: string): PrStatusesContextValue {
 /** 行级动作(value 恒定,订阅不会因 refs/statuses 更新而重渲染)。 */
 export function usePrActions(): PrActionsContextValue {
   return useContext(PrActionsContext);
+}
+
+/** 只读本机 PR 的既有缓存，不触发远端刷新或登录。 */
+export interface LocalPrAuthAlertSummary {
+  github?: { reason: 'gh-missing' | 'gh-not-logged-in'; affectedPrCount: number };
+}
+
+export function useLocalPrAuthAlerts(
+  localSessionIds: ReadonlySet<string>,
+): LocalPrAuthAlertSummary {
+  const store = useContext(PrStoreContext);
+  const previous = useRef<{ key: string; value: LocalPrAuthAlertSummary }>({
+    key: '{}',
+    value: {},
+  });
+  const read = () => {
+    const next = store.getLocalAuthAlertSummary(localSessionIds);
+    const nextKey = JSON.stringify(next);
+    if (nextKey !== previous.current.key) {
+      previous.current = { key: nextKey, value: next };
+    }
+    return previous.current.value;
+  };
+  return useSyncExternalStore(store.subscribe, read, read);
 }

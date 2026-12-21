@@ -48,6 +48,16 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ mode: 'cloud' }) }));
+vi.mock('../../lib/taskArchiveSharing', () => ({ canArchiveUnsharedTask: async () => true }));
+vi.mock('@/hooks/useTaskListMode', () => ({ useTaskListMode: () => ({ mode: 'tasks' }) }));
+vi.mock('@/hooks/useAppShortcut', () => ({ useAppShortcutDisplay: () => '' }));
+vi.mock('../useAutomationScheduleSessionIndex', () => ({ usePublishedAutomationScheduleSessionIndex: () => new Map() }));
+vi.mock('../../sidebar/useInboxWorkingTask', () => ({ useInboxWorkingTask: () => false }));
+vi.mock('../../sidebar/SessionSnoozeAction', () => ({ useSessionSnooze: () => ({ saving: false }) }));
+vi.mock('@/hooks/usePendingAlertAttention', () => ({ refreshPendingAlerts: vi.fn() }));
+vi.mock('@/features/device-link/refreshRemoteSessions', () => ({ readAndSyncRemoteScheduleIndex: vi.fn() }));
+
 vi.mock('@/lib/toast', () => ({
   toast: { error: mocks.toastError, warning: mocks.toastWarning, info: mocks.toastInfo },
 }));
@@ -74,6 +84,7 @@ vi.mock('@/lib/makerChatStore', () => ({
 }));
 
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
+  getSessionDeviceId: vi.fn(),
   remoteProjectsStore: {
     getSessionScheduleBindings: mocks.scheduleBindings,
     getDeviceSessions: mocks.deviceSessions,
@@ -120,8 +131,10 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 import type { Session } from '@/lib/ccAgent.types';
-import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { getDataOwnerGeneration, setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { getOfflineInboxIntent, resetOfflineInboxIntents } from '@/features/device-link/offlineInboxIntentsStore';
+import { getSessionDeviceId } from '@/features/device-link/remoteProjectsStore';
+import { useSessionHeaderInboxActions } from '../useSessionHeaderInboxActions';
 import { useInboxArchiveAction } from '../useInboxArchiveAction';
 import { useSessionLifecycleActions } from '../useSessionLifecycleActions';
 import { beginOfflineArchiveReplayWrite } from '@/features/device-link/offlineInboxIntentsStore';
@@ -805,6 +818,51 @@ describe('收件箱归档与恢复', () => {
         deviceLink: { invoke: mocks.remoteInvoke },
       },
     });
+  });
+
+  it.each([
+    ['clean', false, true],
+    ['dirty', false, false],
+    ['unknown', false, false],
+    ['dirty', false, true],
+    ['unknown', false, true],
+    ['clean', true, false],
+  ] as const)('顶栏归档保留当前任务直到预检及确认完成，状态 %s，有自动化 %s，归档 %s', async (state, scheduled, accept) => {
+    window.history.replaceState(null, '', '#/cc-agent/task?device=host');
+    vi.mocked(getSessionDeviceId).mockReturnValue('host');
+    const preflight = Promise.withResolvers<string>();
+    const decision = Promise.withResolvers<boolean>();
+    mocks.preflight.mockReturnValueOnce(preflight.promise);
+    mocks.confirm.mockReturnValue(decision.promise);
+    if (scheduled) mocks.loadSchedules.mockResolvedValueOnce(new Map([['task', ['每日检查']]]));
+    const { result, unmount } = renderHook(() => useSessionHeaderInboxActions({
+      session: remote, sessionOwner: getDataOwnerGeneration(), lifecycle: useSessionLifecycleActions(),
+      enabled: true, remoteWritesBlocked: false, localRunning: false,
+    }));
+    const stillOpen = () => {
+      expect(mocks.beginPendingStatus).not.toHaveBeenCalled();
+      expect(mocks.setStatus).not.toHaveBeenCalled();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    };
+    try {
+      expect(result.current.menu.onArchive()).toBe(true);
+      await vi.waitFor(() => expect(mocks.preflight).toHaveBeenCalledWith('task', 'host'));
+      stillOpen();
+      await act(async () => { preflight.resolve(state); });
+      if (scheduled || state !== 'clean') {
+        expect(mocks.confirm).toHaveBeenCalledOnce();
+        stillOpen();
+        await act(async () => { decision.resolve(accept); });
+      } else expect(mocks.confirm).not.toHaveBeenCalled();
+      if (accept) {
+        expect(mocks.beginPendingStatus).toHaveBeenCalledExactlyOnceWith('host', 'task', 'archived');
+        expect(mocks.setStatus).toHaveBeenCalledExactlyOnceWith('task', 'archived', { kind: 'device-link', deviceId: 'host' });
+        expect(mocks.navigate).toHaveBeenCalledWith('/cc-agent/new');
+      } else stillOpen();
+    } finally {
+      unmount();
+      vi.mocked(getSessionDeviceId).mockReset();
+    }
   });
 
   it.each(['dirty', 'unknown', 'schedule'])('保留审批并在取消后允许重试 %s', async reason => {

@@ -582,6 +582,41 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     }
   });
 
+  it('收件箱索引只返回失败分类与结束时间，原始报错和预检内容保留在主机', async () => {
+    const harness = createStorageHarness();
+    try {
+      harness.db.run(sql`
+        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at)
+        VALUES ('task-health', 'Health task', 'desktop', 'dialogue', 1, 1)
+      `);
+      await harness.storage.insert(baseSchedule({ id: 'sch-health' }));
+      await harness.storage.insertRun({
+        id: 'run-health', scheduleId: 'sch-health', status: 'failed', firedAt: 20, finishedAt: 42,
+        sessionId: 'task-health', errorMsg: 'schedule route unavailable: private-fixture',
+      });
+      const [run] = await harness.storage.listSidebarIndexRuns();
+      expect(run).toMatchObject({
+        runId: 'run-health', finishedAt: 42, reasonCategory: 'model-unavailable', persistentBlocker: true,
+      });
+      expect(JSON.stringify(run)).not.toContain('private-fixture');
+      expect(run).not.toHaveProperty('errorMsg');
+      expect(run).not.toHaveProperty('failureMessage');
+      await harness.storage.insertRun({
+        id: 'run-check', scheduleId: 'sch-health', status: 'failed', firedAt: 50, finishedAt: 51,
+        sessionId: 'task-health', preRunHookResult: {
+          status: 'failed', decision: 'block', exitCode: 1, durationMs: 1, stdout: '',
+          stderr: 'private-fixture', stdoutTruncated: false, stderrTruncated: false,
+          timedOut: false, aborted: false, transientQuiet: true,
+        },
+      });
+      const check = (await harness.storage.listSidebarIndexRuns()).find((row) => row.runId === 'run-check');
+      expect(check).toMatchObject({ failureKind: 'precheck', preRunTransientQuiet: true });
+      expect(JSON.stringify(check)).not.toContain('private-fixture');
+    } finally {
+      harness.close();
+    }
+  });
+
   it('reuses the sidebar index snapshot until runs change', async () => {
     const harness = createStorageHarness();
     try {

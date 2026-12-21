@@ -1,50 +1,10 @@
-/**
- * useSidebarFilter — Sidebar Filter 状态 hook（F-PJ-10 V0.5.1）
- * ---------------------------------------------------------------------------
- * 封装 Status × Project × Vendor × Last activity 筛选状态，以及主列表整理偏好：
- *   - status   : 'active' | 'archived' | 'all'   → 由后端通过 query 过滤
- *   - projects : 'all' | string[]                 → 客户端 render 阶段过滤(含对话哨兵)
- *   - vendor   : 'all' | 'cc' | 'codex'           → 客户端 render 阶段过滤
- *   - lastActivity : 'all' | '1d' | ...           → 客户端 render 阶段过滤
- *   - groupBy  : 'project' | 'flat'               → 客户端 render 阶段切换主列表分组
- *   - sortBy   : 'recency' | 'created' | 'priority'           → 客户端 render 阶段切换任务排序
- *   - projectOrder : 'activity' | 'custom'        → 按项目分组时的项目行顺序
- *   - manualProjectOrder : string[]               → Project 分组的自定义顺序
- *
- * 持久化：
- *   - localStorage key `cc-agent.sidebar.filter.status`
- *   - owner-scoped localStorage key derived from `cc-agent.sidebar.filter.projects`
- *   - localStorage key `cc-agent.sidebar.filter.vendor`
- *   - localStorage key `cc-agent.sidebar.filter.groupBy`
- *   - localStorage key `cc-agent.sidebar.filter.lastActivity`
- *   - localStorage key `cc-agent.sidebar.filter.sortBy`
- *   - localStorage key `cc-agent.sidebar.filter.projectOrder`
- *   - owner-scoped localStorage key derived from `cc-agent.sidebar.filter.manualProjectOrder`
- *
- * GC（mount 后由编排层在 sessions 首次加载完成时调用一次 `gc(activeWorkingDirs)`）：
- *   - 剔除 projects 数组中已不在 activeWorkingDirs 集合的条目
- *   - 剔除后空 → 自动回退到 'all'
- *
- * 0 选回退：
- *   - 用户取消最后一个勾选 → toggleProject 内部自动写回 'all'
- *
- * 对外暴露：
- *   { status, projects, projectsAsSet, isFilterActive,
- *     setStatus, toggleProject, setProjectsAll, setVendor,
- *     setLastActivity, setGroupBy, setSortBy, setProjectOrder, setManualProjectOrder, gc }
- *
- * ADR 决策：
- *   - ADR-5：Status 走后端 query，Project 走前端过滤（混合策略）
- *   - ADR-6：不接 activeWorkingDirs 入参（避免循环依赖），GC 由编排层显式触发
- *
- * 内部实现策略：
- *   把所有副作用之外的纯逻辑抽到模块级 `helpers/sidebarFilterCore.ts`，便于
- *   在 vitest（node 环境，无 jsdom / @testing-library/react）下直接单测，
- *   不依赖 React 渲染。Hook 只做 `useState` + 持久化副作用。
- */
-
+/** 项目、引擎、活跃时间与隐藏选项按任务列表和收件箱分别保存。状态与排序仍沿用任务列表的偏好。 */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { sidebarModeKey } from '@/hooks/sidebarModeKey';
+import { sidebarOwnerStorageKey } from '@/lib/sidebarOwnerStorage';
+import { useStableCallback } from '@/hooks/useStableCallback';
+import { useTaskListMode, type TaskListMode } from '@/hooks/useTaskListMode';
 import { createLogger } from '@/lib/logger';
 import { isDataOwnerPushStampCurrent } from '@/contexts/dataOwnerGeneration';
 import type { DataOwnerPushStamp } from '../../../../shared/dataOwnerPush';
@@ -55,6 +15,17 @@ import {
 } from '../../../../shared/sidebarSettings';
 
 import {
+  STATUS_KEY,
+  PROJECTS_KEY,
+  VENDOR_KEY,
+  LAST_ACTIVITY_KEY,
+  HIDE_AUTOMATIONS_KEYS,
+  HIDE_IM_KEYS,
+  loadHideAutomations,
+  loadHideIm,
+  persistHideAutomations,
+  persistHideIm,
+  nextVendorAfterToggle,
   loadStatus,
   loadProjects,
   loadVendor,
@@ -118,13 +89,18 @@ export {
 } from './helpers/sidebarFilterCore';
 
 export interface UseSidebarFilterReturn {
+  hideAutomations: boolean;
+  setHideAutomations: (hide: boolean) => void;
+  hideIm: boolean;
+  setHideIm: (hide: boolean) => void;
+  toggleVendor: (key: string) => void;
   /** Status 维度（默认 'active'）。 */
   status: FilterStatus;
   /** Project 维度。'all' = 全部；string[] = 仅显示其中的 normalized workingDir。 */
   projects: FilterProjects;
   /** projects === 'all' 时返回 null，方便 render 阶段做"是否在集合内"判定。 */
   projectsAsSet: Set<string> | null;
-  /** 是否处于"已激活筛选"状态（status !== 'active' || projects !== 'all' || vendor !== 'all'）。 */
+  /** 当前模式有筛选条件，或列表显示偏好不是默认值。 */
   isFilterActive: boolean;
   /** 是否处于会收窄 session 集合的内容过滤态；不包含 groupBy / sortBy 展示偏好。 */
   isSessionContentFiltered: boolean;
@@ -211,10 +187,61 @@ function isExactOwnerStampCurrent(
   );
 }
 
+function useStorageReload(key: string | null, reload: () => void) {
+  const onStorage = useStableCallback((event: StorageEvent) => {
+    if (event.key === null || event.key === key) reload();
+  });
+  useEffect(() => {
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [onStorage]);
+}
+
+function useStoredFilter<T>(key: string | null, load: () => T) {
+  const [value, setValue] = useState(load);
+  useStorageReload(key, () => setValue(load()));
+  return [value, setValue] as const;
+}
+
+function useModeFilterState<T>(
+  mode: TaskListMode, load: (mode: TaskListMode) => T, key: (mode: TaskListMode) => string | null,
+) {
+  const tasks = useStoredFilter(key('tasks'), () => load('tasks'));
+  const inbox = useStoredFilter(key('inbox'), () => load('inbox'));
+  const [value, setValue] = mode === 'inbox' ? inbox : tasks;
+  return [value, setValue, inbox[0]] as const;
+}
+
+export function useSidebarFilterGc(
+  mode: TaskListMode,
+  activeProjectKeys: readonly string[],
+  gc: UseSidebarFilterReturn['gc'],
+): void {
+  const gcDoneRef = useRef<Record<TaskListMode, boolean>>({ tasks: false, inbox: false });
+  useEffect(() => {
+    if (gcDoneRef.current[mode] || !activeProjectKeys.length) return;
+    gc(activeProjectKeys);
+    gcDoneRef.current[mode] = true;
+  }, [mode, activeProjectKeys, gc]);
+}
+
 export function useSidebarFilter(
   hiddenProjectKeys: ReadonlySet<string>,
   initialSnapshot: SidebarSettingsSnapshot,
-): UseSidebarFilterReturn {
+): UseSidebarFilterReturn & {
+  inbox: Pick<UseSidebarFilterReturn, 'projects' | 'projectsAsSet' | 'vendor' | 'lastActivity' | 'hideAutomations' | 'hideIm'>;
+} {
+  const { mode } = useTaskListMode();
+  const [hideAutomations, setHideAutomationsState, inboxHideAutomations] = useModeFilterState(mode, loadHideAutomations, scope => HIDE_AUTOMATIONS_KEYS[scope]);
+  const setHideAutomations = useStableCallback((hide: boolean) => {
+    setHideAutomationsState(hide);
+    persistHideAutomations(hide, mode);
+  });
+  const [hideIm, setHideImState, inboxHideIm] = useModeFilterState(mode, loadHideIm, scope => HIDE_IM_KEYS[scope]);
+  const setHideIm = useStableCallback((hide: boolean) => {
+    setHideImState(hide);
+    persistHideIm(hide, mode);
+  });
   const ownerId = initialSnapshot.dataOwnerId;
   const ownerStamp = useMemo<DataOwnerPushStamp>(
     () => ({
@@ -224,12 +251,13 @@ export function useSidebarFilter(
     [initialSnapshot.dataOwnerId, initialSnapshot.ownerGeneration],
   );
   const [loadedPinned] = useState(() => loadManualPinnedOrder(initialSnapshot));
-  const [status, setStatusState] = useState<FilterStatus>(() => loadStatus());
-  const [projects, setProjectsState] = useState<FilterProjects>(() => loadProjects(ownerId));
-  const [vendor, setVendorState] = useState<FilterVendor>(() => loadVendor());
-  const [lastActivity, setLastActivityState] = useState<FilterLastActivity>(() =>
-    loadLastActivity(),
+  const [status, setStatusState] = useStoredFilter(STATUS_KEY, loadStatus);
+  const [projects, setProjectsState, inboxProjects] = useModeFilterState(
+    mode, scope => loadProjects(ownerId, scope),
+    scope => ownerId ? sidebarOwnerStorageKey(sidebarModeKey(PROJECTS_KEY, scope), ownerId) : null,
   );
+  const [vendor, setVendorState, inboxVendor] = useModeFilterState(mode, loadVendor, scope => sidebarModeKey(VENDOR_KEY, scope));
+  const [lastActivity, setLastActivityState, inboxLastActivity] = useModeFilterState(mode, loadLastActivity, scope => sidebarModeKey(LAST_ACTIVITY_KEY, scope));
   const [groupBy, setGroupByState] = useState<FilterGroupBy>(() => loadGroupBy());
   const [groupDialogue, setGroupDialogueState] = useState<boolean>(() => loadGroupDialogue());
   const [groupDevice, setGroupDeviceState] = useState<boolean>(() => loadGroupDevice());
@@ -385,10 +413,10 @@ export function useSidebarFilter(
     setProjectsState((prev) => {
       const next = removeProjectsFromFilter(prev, hiddenProjectKeys, window.electronAPI.platform);
       if (next === prev) return prev;
-      persistProjects(next, ownerId);
+      persistProjects(next, ownerId, mode);
       return next;
     });
-  }, [hiddenProjectKeys, ownerId]);
+  }, [hiddenProjectKeys, ownerId, mode, projects, setProjectsState]);
 
   useEffect(() => {
     const unsubscribe = window.electronAPI.sidebarSettings.onPinnedOrderChanged(
@@ -422,44 +450,38 @@ export function useSidebarFilter(
     persistStatus(s);
   }, []);
 
-  const toggleProject = useCallback(
-    (workingDir: string) => {
-      setProjectsState((prev) => {
-        const next = nextProjectsAfterToggle(prev, workingDir, window.electronAPI.platform);
-        if (next === prev) return prev;
-        persistProjects(next, ownerId);
-        return next;
-      });
-    },
-    [ownerId],
-  );
+  const toggleProject = useStableCallback((workingDir: string) => {
+    setProjectsState((prev) => {
+      const next = nextProjectsAfterToggle(prev, workingDir, window.electronAPI.platform);
+      if (next === prev) return prev;
+      persistProjects(next, ownerId, mode);
+      return next;
+    });
+  });
 
-  const ensureProjectIncluded = useCallback(
-    (workingDir: string) => {
-      setProjectsState((prev) => {
-        const next = includeProjectInFilter(prev, workingDir, window.electronAPI.platform);
-        if (next === prev) return prev;
-        persistProjects(next, ownerId);
-        return next;
-      });
-    },
-    [ownerId],
-  );
+  const ensureProjectIncluded = useStableCallback((workingDir: string) => {
+    setProjectsState((prev) => {
+      const next = includeProjectInFilter(prev, workingDir, window.electronAPI.platform);
+      if (next === prev) return prev;
+      persistProjects(next, ownerId, mode);
+      return next;
+    });
+  });
 
-  const setProjectsAll = useCallback(() => {
+  const setProjectsAll = useStableCallback(() => {
     setProjectsState((prev) => {
       if (prev === 'all') return prev;
-      persistProjects('all', ownerId);
+      persistProjects('all', ownerId, mode);
       return 'all';
     });
-  }, [ownerId]);
+  });
 
-  const gc = useCallback(
+  const gc = useStableCallback(
     (activeWorkingDirs: readonly string[]) => {
       setProjectsState((prev) => {
         const next = gcProjectsAgainstActive(prev, activeWorkingDirs, window.electronAPI.platform);
         if (next === prev) return prev;
-        persistProjects(next, ownerId);
+        persistProjects(next, ownerId, mode);
         return next;
       });
       setManualProjectOrderState((prev) => {
@@ -475,7 +497,6 @@ export function useSidebarFilter(
         return next;
       });
     },
-    [ownerId],
   );
 
   const projectsAsSet = useMemo<Set<string> | null>(
@@ -483,15 +504,23 @@ export function useSidebarFilter(
     [projects],
   );
 
-  const setVendor = useCallback((v: FilterVendor) => {
+  const setVendor = useStableCallback((v: FilterVendor) => {
     setVendorState(v);
-    persistVendor(v);
-  }, []);
+    persistVendor(v, mode);
+  });
 
-  const setLastActivity = useCallback((next: FilterLastActivity) => {
+  const toggleVendor = useStableCallback((key: string) => {
+    setVendorState((previous) => {
+      const next = nextVendorAfterToggle(previous, key);
+      persistVendor(next, mode);
+      return next;
+    });
+  });
+
+  const setLastActivity = useStableCallback((next: FilterLastActivity) => {
     setLastActivityState(next);
-    persistLastActivity(next);
-  }, []);
+    persistLastActivity(next, mode);
+  });
 
   const setGroupBy = useCallback((next: FilterGroupBy) => {
     setGroupByState(next);
@@ -518,17 +547,17 @@ export function useSidebarFilter(
     persistProjectOrder(next);
   }, []);
 
-  const resetContentFilters = useCallback(() => {
+  const resetContentFilters = useStableCallback(() => {
     setProjectsState((prev) => {
       if (prev === 'all') return prev;
-      persistProjects('all', ownerId);
+      persistProjects('all', ownerId, mode);
       return 'all';
     });
     setVendorState('all');
-    persistVendor('all');
+    persistVendor('all', mode);
     setLastActivityState('all');
-    persistLastActivity('all');
-  }, [ownerId]);
+    persistLastActivity('all', mode);
+  });
 
   const setManualProjectOrder = useCallback(
     (order: readonly string[], activeWorkingDirs: readonly string[]) => {
@@ -602,11 +631,30 @@ export function useSidebarFilter(
   );
 
   const isSessionContentFiltered =
-    status !== 'active' || projects !== 'all' || vendor !== 'all' || lastActivity !== 'all';
+    (mode === 'tasks' && status !== 'active') ||
+    projects !== 'all' || vendor !== 'all' || lastActivity !== 'all' || hideAutomations || hideIm;
 
   const isFilterActive = isSessionContentFiltered || groupBy !== 'project' || sortBy !== 'recency';
 
+  const inbox = useMemo(() => {
+    const visibleProjects = removeProjectsFromFilter(inboxProjects, hiddenProjectKeys, window.electronAPI.platform);
+    return {
+      projects: visibleProjects,
+      projectsAsSet: visibleProjects === 'all' ? null : new Set(visibleProjects),
+      vendor: inboxVendor,
+      lastActivity: inboxLastActivity,
+      hideAutomations: inboxHideAutomations,
+      hideIm: inboxHideIm,
+    };
+  }, [inboxProjects, hiddenProjectKeys, inboxVendor, inboxLastActivity, inboxHideAutomations, inboxHideIm]);
+
   return {
+    inbox,
+    hideAutomations,
+    setHideAutomations,
+    hideIm,
+    setHideIm,
+    toggleVendor,
     status,
     projects,
     projectsAsSet,

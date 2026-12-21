@@ -101,6 +101,9 @@ describe('Sidebar secondary-window lazy feature content', () => {
     button.focus();
     await user.keyboard('{Enter}');
     expect(localStorage.getItem('sidebar.taskListMode')).toBe('inbox');
+    expect(screen.getByRole('dialog', { name: 'featureIntro.taskInbox.title' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
     view.rerender(<Harness isCollapsed />);
     expect(screen.queryByTestId('sidebar-upper')).toBeNull();
     view.rerender(<Harness isCollapsed={false} />);
@@ -109,6 +112,9 @@ describe('Sidebar secondary-window lazy feature content', () => {
     leave.focus();
     await user.keyboard(' ');
     expect(screen.getByTestId('sidebar-upper').textContent).toBe('tasks');
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.keyboard('{Enter}');
   });
 
   it('does not mount hidden task-list content until a secondary sidebar expands', () => {

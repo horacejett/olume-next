@@ -1,6 +1,7 @@
 import { isOfflineArchiveIntent } from '@cindy/maker-shared/offline-inbox-intent';
 import { useOfflineInboxIntent } from '@/features/device-link/offlineInboxIntentsStore';
 import { canQueueOfflineSessionArchive } from '../lib/offlineSessionArchive';
+import { readTaskSharingState } from '../lib/taskArchiveSharing';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -26,6 +27,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
@@ -39,6 +41,7 @@ import {
 } from './TaskMoveSubmenu';
 import { TaskMigrationDialog } from './TaskMigrationDialog';
 import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from './menuStyles';
+import { SessionSnoozeCustomDialog, SessionSnoozeSubmenu, type SnoozeAction } from './SessionSnoozeAction';
 
 // 只有具备按设备排队和撤销能力的侧栏提供此入口，其他菜单保留原有只读限制。
 export const SidebarOfflineArchive = createContext<(
@@ -49,6 +52,15 @@ interface Props {
   session: Session;
   open: boolean;
   writeBlocked: boolean;
+  snoozeAction?: SnoozeAction;
+  snoozeShortcut?: string;
+  taskActionShortcut?: string;
+  allowSnoozeWhenWriteBlocked?: boolean;
+  allowArchiveWhenWriteBlocked?: boolean;
+  allowUnarchiveWhenWriteBlocked?: boolean;
+  onComplete?: () => void;
+  inboxActionBlocked?: boolean;
+  reopenHandled?: boolean;
   sideOffset?: number;
   returnFocus: () => void;
   onRename: () => void;
@@ -65,6 +77,7 @@ interface Props {
 
 type SharingDialog =
   | { kind: 'manage' }
+  | { kind: 'custom-snooze' }
   | { kind: 'migration'; destination?: TaskMoveDestination }
   | { kind: 'browse-project' }
   | SharedTaskExitTarget;
@@ -81,6 +94,15 @@ function ActiveSessionTaskMenu({
   session,
   open,
   writeBlocked,
+  snoozeAction,
+  snoozeShortcut,
+  taskActionShortcut,
+  allowSnoozeWhenWriteBlocked = false,
+  allowArchiveWhenWriteBlocked = false,
+  allowUnarchiveWhenWriteBlocked = false,
+  onComplete,
+  inboxActionBlocked = false,
+  reopenHandled = false,
   sideOffset = 4,
   returnFocus,
   onRename,
@@ -120,16 +142,9 @@ function ActiveSessionTaskMenu({
     let disposed = false;
     const owner = getDataOwnerGeneration();
     setSharing(null);
-    const command = { action: 'state' as const, sessionId: session.id };
     const load = async () => {
       try {
-        const result = (await (session.deviceLinkDeviceId
-          ? window.electronAPI.deviceLink.invoke(
-              session.deviceLinkDeviceId,
-              SHARED_TASK_HOST_CHANNEL,
-              [command],
-            )
-          : window.electronAPI.sharedTask.host(command))) as SharedTaskHostState;
+        const result = await readTaskSharingState({ id: session.id, deviceLinkDeviceId: session.deviceLinkDeviceId });
         if (!disposed && isDataOwnerGenerationCurrent(owner)) setSharing(result);
       } catch {
         /* Management retains its existing retry and upgrade UI. */
@@ -201,7 +216,7 @@ function ActiveSessionTaskMenu({
       });
     else setDialog({ kind: 'manage' });
   };
-  const dismissSharing = () => {
+  const dismissDialog = () => {
     setDialog(null);
     // Restore the row after the confirmation's focus scope has unmounted.
     requestAnimationFrame(returnFocus);
@@ -209,15 +224,21 @@ function ActiveSessionTaskMenu({
   const archived = session.status === 'archived';
   const empty = isEmptyDraftSession(session);
   const ownerActionsBlocked = writeBlocked || guest;
+  const canSnooze = snoozeAction && !archived && !empty && !guest && !inboxActionBlocked &&
+    (!ownerActionsBlocked || allowSnoozeWhenWriteBlocked);
+  useEffect(() => {
+    if (!canSnooze && dialog?.kind === 'custom-snooze') setDialog(null);
+  }, [canSnooze, dialog, setDialog]);
   const offlineArchive = useContext(SidebarOfflineArchive);
   const pendingIntent = useOfflineInboxIntent(session.deviceLinkDeviceId, session.id);
   const queued = isOfflineArchiveIntent(pendingIntent);
   const routeOffline = !guest && offlineArchive && (archived ? queued : canQueueOfflineSessionArchive(session))
     ? () => offlineArchive(session.id, archived ? 'unarchive' : 'archive', session)
     : null;
-  const item = (key: string, action: () => void, disabled = false) => (
+  const item = (key: string, action: () => void, disabled = false, shortcut?: string) => (
     <DropdownMenuItem className={MENU_ITEM_CLASS} disabled={disabled} onSelect={action}>
       {t(`ccAgent.sidebar.sessionMenu.${key}`)}
+      {shortcut && <DropdownMenuShortcut aria-hidden>{shortcut}</DropdownMenuShortcut>}
     </DropdownMenuItem>
   );
   const separator = <DropdownMenuSeparator />;
@@ -242,6 +263,14 @@ function ActiveSessionTaskMenu({
             {!archived &&
               !empty &&
               item(session.pinnedAt != null ? 'unpin' : 'pin', onPin, ownerActionsBlocked)}
+            {canSnooze && (
+              <SessionSnoozeSubmenu
+                session={session}
+                action={snoozeAction}
+                shortcut={snoozeShortcut}
+                onCustom={() => setDialog({ kind: 'custom-snooze' })}
+              />
+            )}
             {item('rename', onRename, ownerActionsBlocked)}
             {tags}
             {separator}
@@ -314,13 +343,29 @@ function ActiveSessionTaskMenu({
               </>
             )}
             {separator}
-            {archived
-              ? item('unarchive', routeOffline ?? onUnarchive, ownerActionsBlocked && !routeOffline)
-              : !empty && item('archived', routeOffline ?? onArchive, ownerActionsBlocked && !routeOffline)}
+            {onComplete && !archived && !empty && !reopenHandled && (
+              <DropdownMenuItem
+                className={MENU_ITEM_CLASS}
+                disabled={!!hosted || inboxActionBlocked || (ownerActionsBlocked && !allowArchiveWhenWriteBlocked)}
+                onSelect={onComplete}
+              >
+                {t('ccAgent.sidebar.inbox.complete')}
+                {taskActionShortcut && <DropdownMenuShortcut aria-hidden>{taskActionShortcut}</DropdownMenuShortcut>}
+              </DropdownMenuItem>
+            )}
+            {archived || reopenHandled
+              ? item('unarchive', routeOffline ?? onUnarchive,
+                  inboxActionBlocked || (ownerActionsBlocked && !routeOffline && !allowUnarchiveWhenWriteBlocked))
+              : !empty && item('archived', routeOffline ?? onArchive,
+                  (!!onComplete && !!hosted) || inboxActionBlocked || (ownerActionsBlocked && !routeOffline && !allowArchiveWhenWriteBlocked),
+                  onComplete ? undefined : taskActionShortcut)}
             {item('delete', onDelete, ownerActionsBlocked)}
           </>
         )}
       </DropdownMenuContent>
+      {canSnooze && dialog?.kind === 'custom-snooze' && (
+        <SessionSnoozeCustomDialog action={snoozeAction} session={session} onDismiss={dismissDialog} />
+      )}
       {dialog?.kind === 'manage' && (
         <SharedTaskButton
           session={session}
@@ -334,14 +379,14 @@ function ActiveSessionTaskMenu({
         <TaskMigrationDialog
           session={session}
           destination={dialog.destination}
-          onDismiss={dismissSharing}
+          onDismiss={dismissDialog}
         />
       )}
       {dialog?.kind === 'browse-project' && session.deviceLinkDeviceId && (
         <AddRemoteProjectDialog
           open
           onOpenChange={(open) => {
-            if (!open) dismissSharing();
+            if (!open) dismissDialog();
           }}
           initialDeviceId={session.deviceLinkDeviceId}
           fixedDeviceId={session.deviceLinkDeviceId}
@@ -357,12 +402,13 @@ function ActiveSessionTaskMenu({
       )}
       {dialog &&
         dialog.kind !== 'browse-project' &&
+        dialog.kind !== 'custom-snooze' &&
         dialog.kind !== 'manage' &&
         dialog.kind !== 'migration' && (
           <SharedTaskExitDialog
             target={dialog}
-            onDismiss={dismissSharing}
-            onComplete={dismissSharing}
+            onDismiss={dismissDialog}
+            onComplete={dismissDialog}
           />
         )}
     </div>

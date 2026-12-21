@@ -7,6 +7,36 @@
     "unavailable": "상태를 확인할 수 없음",
     "limited": "할당량 소진"
   },
+  "featureIntro": {
+    "taskInbox": {
+      "title": "받은 편지함 사용법",
+      "lead": "여러 작업을 동시에 진행할 때는 받은 편지함이 작업을 상태별로 정리해 줍니다. 새 결과나 답변을 기다리는 작업은 처리 대기에서 확인하세요.",
+      "pending": {
+        "title": "처리 대기",
+        "body": "결과가 나왔거나 답변을 기다리는 작업이 여기에 나타납니다."
+      },
+      "done": {
+        "title": "완료",
+        "body": "받은 편지함을 비우는 습관을 들여 보세요. 작업을 처리했으면 완료를 누르세요."
+      },
+      "snooze": {
+        "title": "나중에 처리",
+        "body": "지금 처리할 수 없다면 시간을 고르세요. 그 시간에 처리 대기로 돌아옵니다."
+      },
+      "start": "시작하기",
+      "note": "사이드바 위쪽 버튼으로 언제든 작업 목록으로 돌아갈 수 있습니다."
+    },
+    "close": "닫기"
+  },
+  "shortcuts": {
+    "toast": {
+      "taskArchived": "작업을 보관했습니다",
+      "taskMarkedDone": "이번 라운드를 읽음으로 표시했습니다",
+      "undo": "실행 취소",
+      "noAttentionTasks": "확인이 필요한 작업이 없습니다",
+      "taskCompleted": "작업을 완료로 표시했습니다"
+    }
+  },
   "downloadProgress": {
     "bytes": "{{done}} / {{total}}",
     "eta": "{{time}} 남음",
@@ -6652,6 +6682,22 @@
         "menuAccelerator": "이 조합은 메뉴 단축키로 등록할 수 없습니다"
       },
       "items": {
+        "toggle-inbox": {
+          "label": "받은 편지함 전환",
+          "description": "사이드바를 작업 받은 편지함과 전체 작업 목록 사이에서 전환합니다"
+        },
+        "session-next-attention": {
+          "label": "다음 확인 필요 작업으로 이동",
+          "description": "읽지 않은 결과나 확인 대기 중인 다음 작업으로 이동합니다"
+        },
+        "archive-or-complete-task": {
+          "label": "작업 보관 / 완료",
+          "description": "받은 편지함에서는 완료 처리하고, 일반 목록에서는 현재 작업을 보관합니다"
+        },
+        "snooze-task": {
+          "label": "다시 알림",
+          "description": "다시 알림 시간을 지정해 받은 편지함에서 잠시 숨깁니다"
+        },
         "toggle-sidebar": {
           "label": "사이드바 전환",
           "description": "왼쪽 세션 목록을 접거나 펼칩니다"
@@ -12289,6 +12335,9 @@
     "verificationFailed": "ChatGPT 로그인이 복구되었는지 확인할 수 없습니다. 다시 확인해 주세요."
   },
   "chat": {
+    "subscriptionAccountError": {
+      "legacy": "이 작업에 지정된 구독 계정을 사용할 수 없습니다. 작업을 실행하는 컴퓨터에서 계정의 로그인 및 사용 상태를 확인하거나 다른 모델 연결을 선택하세요. 계정은 자동으로 변경되지 않습니다."
+    },
     "geminiRateLimit": {
       "retried": "Gemini의 권장 대기 시간 후 자동으로 재시도했습니다",
       "title": "Gemini의 분당 입력 한도에 도달했습니다.",
@@ -13645,6 +13694,12 @@
       "filterAria": "사이드바 표시 설정(상태: {{status}}, Harness: {{vendor}}, 최근 활동: {{lastActivity}}, 그룹: {{groupBy}}, 정렬: {{sortBy}}, 프로젝트: {{projects}})",
       "organizeSidebar": "사이드바 표시 설정",
       "filterAllText": "전체",
+      "filterSelectedHarnesses": "{{count}}개 선택됨",
+      "hideHeading": "숨기기",
+      "hideOptions": {
+        "automations": "자동화 작업",
+        "im": "IM 작업"
+      },
       "filterSelectedProjects": "{{count}}개 선택됨",
       "filterStatus": {
         "active": "활성",
@@ -13939,6 +13994,85 @@
         }
       },
       "inbox": {
+        "health": {
+          "regionLabel": "환경 상태 알림",
+          "dismiss": "알림 닫기",
+          "summaryTitle_other": "확인할 환경 문제 {{count}}건",
+          "providerAuthSingleTitle": "{{name}} 연결이 만료되었습니다",
+          "providerAuthSingleDesc": "다시 연결하면 이 제공자의 모델을 계속 사용할 수 있습니다.",
+          "providerAuthMultiTitle_other": "모델 제공자 {{count}}곳의 재연결이 필요합니다",
+          "providerAuthMultiDesc": "대상: {{names}}. 다시 연결하면 복구됩니다.",
+          "githubMissingTitle": "GitHub 미연결",
+          "githubNotLoggedInTitle": "GitHub 연결이 만료되었습니다",
+          "gitlabMissingTitle": "GitLab 미연결",
+          "gitlabNotLoggedInTitle": "GitLab 연결이 만료되었습니다",
+          "prAffectedDesc_other": "PR {{count}}건의 상태 새로고침과 추적에 영향을 줍니다.",
+          "auxiliaryTitle": "보조 모델 체인 이상",
+          "auxiliarySingleDesc": "{{model}}을 사용할 수 없어 제목 생성과 요약이 저하될 수 있습니다.",
+          "auxiliaryMultiDesc_other": "보조 모델 경로 {{count}}건에 이상이 있습니다.",
+          "auxiliaryUnavailableDesc": "사용 가능한 보조 모델이 없어 제목 생성과 요약이 일시 중지되었습니다.",
+          "automationSingleTitle": "자동화 “{{name}}” 실행이 중단되었습니다",
+          "automationMissingPluginDesc": "필수 플러그인 “{{plugin}}”이 없거나 비활성화되었습니다.",
+          "automationPrecheckDesc": "사전 검사에서 차단되어 최근 실행이 중단되었습니다.",
+          "automationFailedDesc": "최근 실행이 실패했습니다. 설정과 로그를 확인하세요.",
+          "automationMultiTitle_other": "자동화 {{count}}건에 이상이 있습니다",
+          "automationMultiDesc": "대상: {{names}}.",
+          "worktreeRecycleSingleTitle": "Worktree “{{name}}” 정리가 일시 중지됨",
+          "worktreeRecycleConflictDesc": "해결되지 않은 Git 병합 충돌로 인해 자동 정리가 중지되었습니다. 충돌을 해결하거나 디렉터리를 유지하세요.",
+          "worktreeRecycleSubmoduleDesc": "초기화된 Git 서브모듈로 인해 자동 정리가 중지되었습니다. 직접 정리하거나 디렉터리를 유지하세요.",
+          "worktreeRecycleMissingDesc": "디렉터리의 Git 정보가 사라졌습니다. 시스템이 정리했거나 이동되었을 수 있습니다. 자동 정리를 중지했습니다. 더 이상 필요하지 않으면 직접 삭제하거나 디렉터리를 유지하세요.",
+          "worktreeRecycleLockedDesc": "Git 잠금 파일(index.lock 또는 locked 등)로 인해 자동 정리가 중지되었습니다. 실행 중인 Git 프로세스가 없는지 확인한 뒤 잔여 잠금 파일을 삭제하고 다시 시도하거나 디렉터리를 유지하세요.",
+          "worktreeRecycleIdentityDesc": "자동 정리를 계속하기 전에 디렉터리 확인이 필요합니다.",
+          "worktreeRecycleStorageDesc": "디스크 공간 또는 권한 문제로 자동 정리가 중단되었습니다.",
+          "worktreeRecycleIntegrityDesc": "백업 검증에 실패하여 디렉터리를 그대로 유지했습니다.",
+          "worktreeRecycleFailedDesc": "자동 정리를 완료하지 못했습니다. 저장소 설정에서 다시 시도하거나 디렉터리를 유지하세요.",
+          "worktreeRecycleMultiTitle_other": "{{count}}개의 worktree 정리가 일시 중지됨",
+          "worktreeRecycleMultiDesc": "대상: {{names}}. 저장소 설정에서 확인하세요.",
+          "actions": {
+            "reconnect": "다시 연결",
+            "openProviders": "제공자 설정 열기",
+            "configureGitlab": "GitLab 설정",
+            "openSettings": "설정 열기",
+            "inspectAutomation": "보기",
+            "viewAutomations": "자동화 보기",
+            "connectGithub": "GitHub 연결",
+            "openGithubPlugin": "GitHub 플러그인 열기",
+            "openWorktreeCleanup": "정리 관리",
+            "resolveWithAi": "AI로 해결"
+          },
+          "automationSubscriptionLimitedUntilDesc": "구독 사용량 한도에 도달했습니다. 예상 초기화: {{resetAt}}.",
+          "automationSubscriptionLimitedDesc": "구독 사용량 한도에 도달했습니다. 다른 모델 소스로 전환하거나 초기화를 기다리세요.",
+          "automationSubscriptionAuthDesc": "연결된 구독 계정에 다시 로그인해야 하거나 현재 사용할 수 없습니다.",
+          "automationPrCheckAuthDesc": "GitHub 로그인이 만료되어 실행 전 검사가 차단되었습니다.",
+          "automationModelUnavailableDesc": "선택한 모델 또는 경로를 현재 사용할 수 없습니다.",
+          "automationSessionRebuildDesc": "이 자동화는 실행 전에 작업을 다시 구성해야 합니다. 「지금 실행」을 선택해 재시도하세요.",
+          "automationPluginEngineDesc": "이 자동화는 플러그인 엔진에서 실행되어 예약 실행을 지원하지 않습니다. 다른 모델로 전환한 뒤 재시도하세요.",
+          "automationAuthExpiredDesc": "작업 권한 승인이 만료되어 다시 확인해야 합니다.",
+          "automationMultiSubscriptionLimitedUntilDesc": "대상: {{names}}. 가장 빠른 초기화 예정: {{resetAt}}.",
+          "automationMultiMixedDesc": "{{reasons}}. 대상: {{names}}.",
+          "reasonSeparator": ", ",
+          "automationMultiSubscriptionLimitedTitle_other": "자동화 {{count}}건이 구독 사용량 한도로 중단되었습니다",
+          "automationMultiSubscriptionAuthTitle_other": "자동화 {{count}}건에 구독 계정 재로그인이 필요합니다",
+          "automationMultiMissingPluginTitle_other": "자동화 {{count}}건에 필요한 플러그인이 없습니다",
+          "automationMultiPrCheckAuthTitle_other": "자동화 {{count}}건이 GitHub 인증 만료로 중단되었습니다",
+          "automationMultiPrecheckTitle_other": "자동화 {{count}}건이 실행 전 검사에서 차단되었습니다",
+          "automationMultiModelUnavailableTitle_other": "자동화 {{count}}건의 모델 경로를 사용할 수 없습니다",
+          "automationMultiSessionRebuildTitle_other": "{{count}}개의 자동화에서 작업 재구성이 필요합니다",
+          "automationMultiPluginEngineTitle_other": "{{count}}개의 자동화는 플러그인 엔진에서 실행할 수 없습니다",
+          "automationMultiAuthExpiredTitle_other": "자동화 {{count}}건의 작업 권한이 만료되었습니다",
+          "automationReasonSegment": {
+            "subscriptionLimited_other": "사용량 한도 {{count}}건",
+            "subscriptionAuth_other": "계정 재로그인 {{count}}건",
+            "missingPlugin_other": "플러그인 누락 {{count}}건",
+            "prCheckAuth_other": "GitHub 인증 {{count}}건",
+            "precheck_other": "사전 검사 {{count}}건",
+            "modelUnavailable_other": "모델 사용 불가 {{count}}건",
+            "sessionRebuild_other": "{{count}}개 작업 재구성",
+            "pluginEngine_other": "{{count}}개 플러그인 엔진 제한",
+            "authExpired_other": "권한 만료 {{count}}건",
+            "execution_other": "실행 실패 {{count}}건"
+          }
+        },
         "thisEvening": "오늘 저녁",
         "tomorrow": "내일",
         "nextWeek": "다음 주",
@@ -14116,6 +14250,9 @@
           }
         },
         "setup": {
+          "connection": {
+            "close": "닫기"
+          },
           "install": "설치하고 계속",
           "connect": "GitHub 로그인",
           "cancel": "취소",
@@ -14422,6 +14559,10 @@
     "persistent": "지속"
   },
   "scheduler": {
+    "aiResolve": {
+      "singlePrompt": "중단된 다음 자동화를 점검하여 근본 원인과 사용 가능한 해결 방안을 찾아 주세요.\n\n자동화: {{name}}\n{{details}}\n\n먼저 자동화, 구독 사용량, 제공자, 로그 도구로 현재 상태와 여유 있는 대안을 확인하세요. 자동화 설정 변경, 모델 경로 전환, 재실행은 바로 진행하지 말고 명확한 진단과 선택지를 제시해 한 번에 확인받은 뒤 실행해 주세요.",
+      "multiPrompt_other": "중단된 다음 자동화 {{count}}건을 점검하여 공통 원인과 개별 상태를 정리하고 해결 방안을 찾아 주세요.\n\n{{details}}\n\n먼저 자동화, 구독 사용량, 제공자, 로그 도구로 현재 상태와 여유 있는 대안을 확인하세요. 자동화 설정 변경, 모델 경로 전환, 재실행은 바로 진행하지 말고 명확한 진단과 선택지를 제시해 한 번에 확인받은 뒤 실행해 주세요."
+    },
     "presentation": {
       "status": {
         "active": "활성",

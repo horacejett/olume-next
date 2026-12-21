@@ -7,6 +7,36 @@
     "unavailable": "Status unavailable",
     "limited": "Quota reached"
   },
+  "featureIntro": {
+    "taskInbox": {
+      "title": "Meet the Inbox",
+      "lead": "When you’re juggling several sessions, the inbox groups them by status. Look in Pending for new results and sessions that need a reply.",
+      "pending": {
+        "title": "Pending",
+        "body": "Sessions show up here when they finish with a result or are waiting for your answer."
+      },
+      "done": {
+        "title": "Done",
+        "body": "Make a habit of clearing your inbox. Click Done when you’ve handled a session."
+      },
+      "snooze": {
+        "title": "Snoozed",
+        "body": "Can’t get to it now? Pick a time and it returns to Pending then."
+      },
+      "start": "Get started",
+      "note": "Switch back to the session list anytime with the button at the top of the sidebar."
+    },
+    "close": "Close"
+  },
+  "shortcuts": {
+    "toast": {
+      "taskArchived": "Session archived",
+      "taskMarkedDone": "Marked as read for this round",
+      "undo": "Undo action",
+      "noAttentionTasks": "No sessions currently waiting for your attention",
+      "taskCompleted": "Session marked complete"
+    }
+  },
   "downloadProgress": {
     "bytes": "{{done}} / {{total}}",
     "eta": "{{time}} left",
@@ -6683,6 +6713,22 @@
         "menuAccelerator": "This combination cannot be registered as a menu shortcut"
       },
       "items": {
+        "toggle-inbox": {
+          "label": "Toggle Session Inbox",
+          "description": "Switch the sidebar between Session Inbox and the full session list"
+        },
+        "session-next-attention": {
+          "label": "Next session needing attention",
+          "description": "Jump to the next unread session or session waiting for your reply"
+        },
+        "archive-or-complete-task": {
+          "label": "Archive or complete session",
+          "description": "Complete the current session in Session Inbox, or archive it in the regular session list"
+        },
+        "snooze-task": {
+          "label": "Snooze session",
+          "description": "Set a reminder time to temporarily hide the current session from Session Inbox"
+        },
         "toggle-sidebar": {
           "label": "Toggle sidebar",
           "description": "Collapse or expand the session list sidebar"
@@ -12324,6 +12370,9 @@
     "verificationFailed": "{{appName}} couldn’t confirm whether the ChatGPT sign-in has recovered. Check again."
   },
   "chat": {
+    "subscriptionAccountError": {
+      "legacy": "The subscription account assigned to this session is unavailable. Check its sign-in and usage status on the computer running the session, or choose another model source. This session does not switch accounts automatically."
+    },
     "geminiRateLimit": {
       "retried": "Retried automatically after the Gemini rate limit",
       "title": "Gemini’s per-minute input token limit was reached.",
@@ -13693,6 +13742,12 @@
       "filterAria": "Sidebar settings (Status: {{status}}, Harness: {{vendor}}, Last activity: {{lastActivity}}, Group by: {{groupBy}}, Sort by: {{sortBy}}, Projects: {{projects}})",
       "organizeSidebar": "Sidebar settings",
       "filterAllText": "all",
+      "filterSelectedHarnesses": "{{count}} selected",
+      "hideHeading": "Hide",
+      "hideOptions": {
+        "automations": "Automation sessions",
+        "im": "IM sessions"
+      },
       "filterSelectedProjects": "{{count}} selected",
       "filterStatus": {
         "active": "Active",
@@ -13987,6 +14042,110 @@
         }
       },
       "inbox": {
+        "health": {
+          "regionLabel": "Environment health alerts",
+          "dismiss": "Dismiss alert",
+          "summaryTitle_one": "{{count}} environment issue needs attention",
+          "summaryTitle_other": "{{count}} environment issues need attention",
+          "providerAuthSingleTitle": "{{name}} sign-in expired",
+          "providerAuthSingleDesc": "Reconnect this provider to resume using its models.",
+          "providerAuthMultiTitle_one": "{{count}} model provider needs reconnection",
+          "providerAuthMultiTitle_other": "{{count}} model providers need reconnection",
+          "providerAuthMultiDesc": "Affected: {{names}}. Reconnect to resume.",
+          "githubMissingTitle": "GitHub not connected",
+          "githubNotLoggedInTitle": "GitHub connection expired",
+          "gitlabMissingTitle": "GitLab not connected",
+          "gitlabNotLoggedInTitle": "GitLab connection expired",
+          "prAffectedDesc_one": "Affects status updates for {{count}} PR.",
+          "prAffectedDesc_other": "Affects status updates for {{count}} PRs.",
+          "auxiliaryTitle": "Auxiliary model chain degraded",
+          "auxiliarySingleDesc": "{{model}} is unavailable; titles and summaries may degrade.",
+          "auxiliaryMultiDesc_one": "{{count}} auxiliary model route is degraded.",
+          "auxiliaryMultiDesc_other": "{{count}} auxiliary model routes are degraded.",
+          "auxiliaryUnavailableDesc": "No usable auxiliary model is available; titles and summaries are paused.",
+          "automationSingleTitle": "Automation “{{name}}” is blocked",
+          "automationMissingPluginDesc": "Required plugin “{{plugin}}” is missing or disabled.",
+          "automationPrecheckDesc": "Pre-run check blocked the latest run.",
+          "automationFailedDesc": "The latest run failed. Review its settings and logs.",
+          "automationMultiTitle_one": "{{count}} automation needs attention",
+          "automationMultiTitle_other": "{{count}} automations need attention",
+          "automationMultiDesc": "Affected: {{names}}.",
+          "worktreeRecycleSingleTitle": "Worktree “{{name}}” cleanup paused",
+          "worktreeRecycleConflictDesc": "Unresolved Git merge conflicts stopped automatic cleanup. Resolve them or keep the directory.",
+          "worktreeRecycleSubmoduleDesc": "Initialized Git submodules stopped automatic cleanup. Remove them or keep the directory.",
+          "worktreeRecycleMissingDesc": "The directory’s Git data is missing, likely cleared by the system or moved. Automatic cleanup stopped. Delete it yourself if you no longer need it, or keep the directory.",
+          "worktreeRecycleLockedDesc": "A Git lock file (such as index.lock or locked) stopped automatic cleanup. Make sure no Git process is running, remove the stale lock file, then retry or keep the directory.",
+          "worktreeRecycleIdentityDesc": "Directory identity needs review before automatic cleanup can continue.",
+          "worktreeRecycleStorageDesc": "Disk space or permissions blocked automatic cleanup.",
+          "worktreeRecycleIntegrityDesc": "Backup verification failed; the directory was kept intact.",
+          "worktreeRecycleFailedDesc": "Automatic cleanup could not finish. Retry or keep the directory in Storage settings.",
+          "worktreeRecycleMultiTitle_one": "{{count}} worktree cleanup paused",
+          "worktreeRecycleMultiTitle_other": "{{count}} worktree cleanups paused",
+          "worktreeRecycleMultiDesc": "Affected: {{names}}. Review in Storage settings.",
+          "actions": {
+            "reconnect": "Reconnect",
+            "openProviders": "Open providers",
+            "configureGitlab": "Configure GitLab",
+            "openSettings": "Open Settings",
+            "inspectAutomation": "View",
+            "viewAutomations": "View automations",
+            "connectGithub": "Connect GitHub",
+            "openGithubPlugin": "Open GitHub plugin",
+            "openWorktreeCleanup": "Manage cleanup",
+            "resolveWithAi": "Resolve with AI"
+          },
+          "automationSubscriptionLimitedUntilDesc": "Subscription usage limit reached. Expected reset: {{resetAt}}.",
+          "automationSubscriptionLimitedDesc": "Subscription usage limit reached. Switch model sources or wait for reset.",
+          "automationSubscriptionAuthDesc": "The linked subscription account needs sign-in or is unavailable.",
+          "automationPrCheckAuthDesc": "GitHub sign-in expired and blocked the pre-run check.",
+          "automationModelUnavailableDesc": "The selected model or route is currently unavailable.",
+          "automationSessionRebuildDesc": "The session must be rebuilt before this automation can run. Choose “Run now” to retry.",
+          "automationPluginEngineDesc": "This automation runs on a plugin engine, where scheduled runs aren’t supported. Switch it to another model and retry.",
+          "automationAuthExpiredDesc": "Action authorization expired and needs confirmation.",
+          "automationMultiSubscriptionLimitedUntilDesc": "Affected: {{names}}. Earliest reset: {{resetAt}}.",
+          "automationMultiMixedDesc": "{{reasons}}. Affected: {{names}}.",
+          "reasonSeparator": ", ",
+          "automationMultiSubscriptionLimitedTitle_one": "{{count}} automation hit its subscription usage limit",
+          "automationMultiSubscriptionLimitedTitle_other": "{{count}} automations hit subscription usage limits",
+          "automationMultiSubscriptionAuthTitle_one": "{{count}} automation needs subscription sign-in",
+          "automationMultiSubscriptionAuthTitle_other": "{{count}} automations need subscription sign-in",
+          "automationMultiMissingPluginTitle_one": "{{count}} automation is missing a required plugin",
+          "automationMultiMissingPluginTitle_other": "{{count}} automations are missing required plugins",
+          "automationMultiPrCheckAuthTitle_one": "{{count}} automation failed GitHub auth check",
+          "automationMultiPrCheckAuthTitle_other": "{{count}} automations failed GitHub auth checks",
+          "automationMultiPrecheckTitle_one": "{{count}} automation was blocked by its pre-run check",
+          "automationMultiPrecheckTitle_other": "{{count}} automations were blocked by pre-run checks",
+          "automationMultiModelUnavailableTitle_one": "{{count}} automation has an unavailable model route",
+          "automationMultiSessionRebuildTitle_one": "{{count}} automation needs its session rebuilt",
+          "automationMultiPluginEngineTitle_one": "{{count}} automation can’t run on a plugin engine",
+          "automationMultiModelUnavailableTitle_other": "{{count}} automations have unavailable model routes",
+          "automationMultiSessionRebuildTitle_other": "{{count}} automations need their sessions rebuilt",
+          "automationMultiPluginEngineTitle_other": "{{count}} automations can’t run on a plugin engine",
+          "automationMultiAuthExpiredTitle_one": "{{count}} automation needs action re-authorization",
+          "automationMultiAuthExpiredTitle_other": "{{count}} automations need action re-authorization",
+          "automationReasonSegment": {
+            "subscriptionLimited_one": "{{count}} usage limit",
+            "subscriptionLimited_other": "{{count}} usage limits",
+            "subscriptionAuth_one": "{{count}} account sign-in",
+            "subscriptionAuth_other": "{{count}} account sign-ins",
+            "missingPlugin_one": "{{count}} missing plugin",
+            "missingPlugin_other": "{{count}} missing plugins",
+            "prCheckAuth_one": "{{count}} GitHub auth",
+            "prCheckAuth_other": "{{count}} GitHub auth",
+            "precheck_one": "{{count}} pre-run check",
+            "precheck_other": "{{count}} pre-run checks",
+            "modelUnavailable_one": "{{count}} model route",
+            "sessionRebuild_one": "{{count}} session rebuild",
+            "pluginEngine_one": "{{count}} plugin engine",
+            "modelUnavailable_other": "{{count}} model routes",
+            "sessionRebuild_other": "{{count}} session rebuilds",
+            "pluginEngine_other": "{{count}} plugin engines",
+            "authExpired_one": "{{count}} expired authorization",
+            "authExpired_other": "{{count}} expired authorizations",
+            "execution_one": "{{count}} run failure",
+            "execution_other": "{{count}} run failures"
+          }
+        },
         "thisEvening": "This evening",
         "tomorrow": "Tomorrow",
         "nextWeek": "Next week",
@@ -14164,6 +14323,9 @@
           }
         },
         "setup": {
+          "connection": {
+            "close": "Close"
+          },
           "install": "Install and continue",
           "connect": "Sign in to GitHub",
           "cancel": "Cancel",
@@ -14470,6 +14632,11 @@
     "persistent": "Persistent"
   },
   "scheduler": {
+    "aiResolve": {
+      "singlePrompt": "Investigate this blocked automation, find the root cause, and identify available fixes:\n\nAutomation: {{name}}\n{{details}}\n\nUse the available automation, subscription usage, provider, and log tools to check current status and healthy alternatives first. Present a clear diagnosis and recommended options so I can confirm in one step before you change automation settings, switch model routes, or re-run it.",
+      "multiPrompt_one": "Investigate this blocked automation, find the root cause, and identify available fixes:\n\n{{details}}\n\nUse the available automation, subscription usage, provider, and log tools to check current status and healthy alternatives first. Present a clear diagnosis and recommended options so I can confirm in one step before you change automation settings, switch model routes, or re-run it.",
+      "multiPrompt_other": "Investigate these {{count}} blocked automations, summarize shared and individual causes, and identify available fixes:\n\n{{details}}\n\nUse the available automation, subscription usage, provider, and log tools to check current status and healthy alternatives first. Present a clear diagnosis and recommended options so I can confirm in one step before you change automation settings, switch model routes, or re-run them."
+    },
     "presentation": {
       "status": {
         "active": "Active",

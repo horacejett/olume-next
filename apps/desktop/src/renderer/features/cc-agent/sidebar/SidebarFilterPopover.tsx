@@ -1,9 +1,8 @@
 /**
  * SidebarFilterPopover — 侧边栏显示设置菜单
  * ---------------------------------------------------------------------------
- * 一级入口：分组 / 任务排序 / 项目排序 / 任务状态 / 筛选 / 显示 / 任务信息。
- * 每行显示当前设置，具体选项在子菜单中；任务排序直接三选一，优先级在前。
- * 分组、排序保持原有语义；筛选只包含项目 / Harness / 最近活跃，不重置任务状态。
+ * 筛选与隐藏独立设置，任务列表和收件箱分别保存。重置筛选不会修改状态、隐藏项和排序。
+ * 收件箱不沿用任务列表的分组、排序或任务状态。
  *
  * 入口仍复用 sliders-horizontal 图标；内容为行式菜单 + 子菜单。
  *
@@ -17,9 +16,17 @@
  */
 
 import { MountedMenuContent } from './MountedMenuContent';
-import type { ReactNode } from 'react';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { TaskListMode } from '@/hooks/useTaskListMode';
+import { ModeFolderListIcon } from '@/components/sidebar/TaskListModeToggle';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { useTaskListModeSwitch } from './TaskInboxIntro';
 import {
   AlignJustify,
+  EyeOff,
+  MessageCircle,
+  Lightbulb,
+  Timer,
   Archive,
   ArrowDownWideNarrow,
   CalendarPlus,
@@ -59,6 +66,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuCheckboxItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -83,10 +92,9 @@ import type {
   FilterProjectOrder,
   FilterSortBy,
   FilterStatus,
-  FilterVendor,
   UseSidebarFilterReturn,
 } from '../hooks/useSidebarFilter';
-import { DIALOGUE_FILTER_KEY, projectFilterIncludes } from '../hooks/helpers/sidebarFilterCore';
+import { BUILTIN_HARNESS_KEYS, DIALOGUE_FILTER_KEY, projectFilterIncludes } from '../hooks/helpers/sidebarFilterCore';
 import { DEFAULT_TASK_INFO_FIELDS } from '../hooks/helpers/sidebarFilterCore';
 import { useTaskInfoFields, type TaskInfoField } from '../hooks/useTaskInfoFields';
 import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from './menuStyles';
@@ -113,11 +121,9 @@ const STATUS_OPTIONS: ReadonlyArray<Option<FilterStatus>> = [
   { value: 'all', labelKey: 'ccAgent.sidebar.taskStatus.all', Icon: Layers },
 ];
 
-const VENDOR_OPTIONS: ReadonlyArray<Option<FilterVendor>> = [
-  { value: 'all', labelKey: 'ccAgent.sidebar.filterVendor.all', Icon: Layers },
-  { value: 'cc', labelKey: 'ccAgent.sidebar.filterVendor.cc', Icon: SquareTerminal },
-  { value: 'codex', labelKey: 'ccAgent.sidebar.filterVendor.codex', Icon: SquareTerminal },
-  { value: 'pi', labelKey: 'ccAgent.sidebar.filterVendor.pi', Icon: SquareTerminal },
+const TASK_LIST_MODE_OPTIONS: ReadonlyArray<{ value: TaskListMode; Icon: LucideIcon }> = [
+  { value: 'tasks', Icon: ModeFolderListIcon },
+  { value: 'inbox', Icon: ListChecks },
 ];
 
 const LAST_ACTIVITY_OPTIONS: ReadonlyArray<Option<FilterLastActivity>> = [
@@ -338,7 +344,8 @@ function CheckMenuItem({
 }) {
   return (
     <Tip text={tip} side="right">
-      <DropdownMenuItem
+      <DropdownMenuCheckboxItem
+        checked={checked}
         disabled={disabled}
         onSelect={(event) => {
           event.preventDefault();
@@ -349,11 +356,96 @@ function CheckMenuItem({
       >
         <MenuItemIcon Icon={Icon} />
         <span className="truncate">{label}</span>
-        {checked && (
-          <Check size={15} className="ml-auto shrink-0 text-[var(--msg-assistant-text)]" />
-        )}
-      </DropdownMenuItem>
+      </DropdownMenuCheckboxItem>
     </Tip>
+  );
+}
+
+type SegmentChoice<T extends string> = { value: T; label: string; Icon?: LucideIcon };
+
+function SegmentedMenuRow<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  heading = false,
+  density = 'xs',
+}: {
+  label: string;
+  value: T;
+  options: ReadonlyArray<SegmentChoice<T>>;
+  onChange: (value: T) => void;
+  heading?: boolean;
+  density?: 'xs' | 'sm';
+}) {
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const pointerFocus = useRef(false);
+  const index = Math.max(0, options.findIndex((option) => option.value === value));
+  const step = (delta: number) => {
+    const next = options[(index + delta + options.length) % options.length];
+    if (next && next.value !== value) onChange(next.value);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    setKeyboardFocus(true);
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    step(event.key === 'ArrowRight' ? 1 : -1);
+  };
+  return (
+    <>
+      {heading && <DropdownMenuLabel>{label}</DropdownMenuLabel>}
+      <DropdownMenuItem
+        aria-label={`${label} ${options[index]?.label ?? ''}`.trim()}
+        onSelect={(event) => {
+          event.preventDefault();
+          step(1);
+        }}
+        onKeyDown={onKeyDown}
+        onFocus={(event) => {
+          if (event.target !== event.currentTarget) return;
+          setKeyboardFocus(!pointerFocus.current);
+          pointerFocus.current = false;
+        }}
+        onBlur={() => {
+          pointerFocus.current = false;
+          setKeyboardFocus(false);
+        }}
+        onPointerMove={() => {
+          pointerFocus.current = true;
+          setKeyboardFocus(false);
+        }}
+        data-keyboard-focus={keyboardFocus ? '' : undefined}
+        className={cn(
+          'h-auto cursor-default gap-2 px-1 py-1 data-[highlighted]:bg-transparent',
+          '[&[data-keyboard-focus]_.cindy-segmented]:outline [&[data-keyboard-focus]_.cindy-segmented]:outline-2 [&[data-keyboard-focus]_.cindy-segmented]:outline-[var(--focus-ring)]',
+        )}
+      >
+        <span className="min-w-0 flex-1" onClick={(event) => event.stopPropagation()}>
+          <SegmentedControl
+            aria-label={label}
+            value={value}
+            onValueChange={onChange}
+            height={density === 'sm' ? 32 : 28}
+            optionHeight={density === 'sm' ? 28 : 24}
+            fullWidth
+            preserveMouseFocus
+            optionClassName="px-2"
+            options={options.map((option) => ({
+              value: option.value,
+              label: option.Icon ? (
+                <>
+                  <option.Icon size={density === 'sm' ? 14 : 12} strokeWidth={1.8} aria-hidden />
+                  {option.label}
+                </>
+              ) : (
+                option.label
+              ),
+            }))}
+          />
+        </span>
+      </DropdownMenuItem>
+    </>
   );
 }
 
@@ -368,6 +460,8 @@ export function SidebarFilterPopover({
   onOpenChange,
 }: SidebarFilterPopoverProps) {
   const { t } = useTranslation();
+  const { mode: taskListMode, switchMode, showIntro: showInboxIntro, intro: inboxIntro } = useTaskListModeSwitch();
+  const inboxMode = taskListMode === 'inbox';
   const localPlatform = window.electronAPI.platform;
   const selectedMachineForOrder = useEffectiveSelectedMachineId();
   const localHostProjectOrder = useLocalHostProjectOrder();
@@ -394,6 +488,11 @@ export function SidebarFilterPopover({
     setProjectsAll,
     resetContentFilters,
     setVendor,
+    toggleVendor,
+    hideAutomations,
+    hideIm,
+    setHideAutomations,
+    setHideIm,
     setLastActivity,
     setGroupBy,
     setGroupDialogue,
@@ -409,7 +508,24 @@ export function SidebarFilterPopover({
   const { mode: mainViewMode, setMode: setMainViewMode } = useSidebarMainViewMode();
 
   const statusValue = optionLabel(STATUS_OPTIONS, status, t);
-  const vendorValue = optionLabel(VENDOR_OPTIONS, vendor, t);
+  const builtinHarnessKeys: readonly string[] = BUILTIN_HARNESS_KEYS;
+  const vendorValue =
+    vendor === 'all'
+      ? t('ccAgent.sidebar.filterVendor.all')
+      : vendor.length === 1 && builtinHarnessKeys.includes(vendor[0])
+        ? t(`ccAgent.sidebar.filterVendor.${vendor[0]}`)
+        : t('ccAgent.sidebar.filterSelectedHarnesses', { count: vendor.length });
+  const harnessChecked = (key: string) => vendor === 'all' || vendor.includes(key);
+
+  const hideChoices = [
+    { key: 'automations', Icon: Timer, checked: hideAutomations, onToggle: () => setHideAutomations(!hideAutomations) },
+    { key: 'im', Icon: MessageCircle, checked: hideIm, onToggle: () => setHideIm(!hideIm) },
+  ];
+  const activeHides = hideChoices.filter((choice) => choice.checked);
+  const hideValue =
+    activeHides
+      .map((choice) => t(`ccAgent.sidebar.hideOptions.${choice.key}`))
+      .join(t('ccAgent.sidebar.taskInfoSummarySeparator')) || t('ccAgent.sidebar.filterSummaryNone');
   const lastActivityValue = optionLabel(LAST_ACTIVITY_OPTIONS, lastActivity, t);
   const groupByValue =
     [
@@ -530,18 +646,28 @@ export function SidebarFilterPopover({
     taskInfoFields.length === DEFAULT_TASK_INFO_FIELDS.length &&
     DEFAULT_TASK_INFO_FIELDS.every((field, index) => taskInfoFields[index] === field);
 
-  const ariaLabel = t('ccAgent.sidebar.filterAria', {
-    status: statusValue,
-    vendor: vendorValue,
-    lastActivity: lastActivityValue,
-    groupBy: groupByValue,
-    sortBy: sortByValue,
-    projects: projectValue,
-  });
+  const ariaLabel = inboxMode
+    ? [
+        t('ccAgent.sidebar.organizeSidebar'),
+        t('ccAgent.sidebar.filterHeading') + ' ' + filterSummary,
+        t('ccAgent.sidebar.hideHeading') + ' ' + hideValue,
+      ].join(' · ')
+    : t('ccAgent.sidebar.filterAria', {
+        status: statusValue,
+        vendor: vendorValue,
+        lastActivity: lastActivityValue,
+        groupBy: groupByValue,
+        sortBy: sortByValue,
+        projects: projectValue,
+      });
+
+  const closeMenu = () => {
+    if (isContextMode) onContextMenuOpenChange?.(false);
+    else onOpenChange?.(false);
+  };
 
   return (
-    // modal={false}:侧栏是常驻面板,整理菜单不该锁住列表滚动、也不该给 body
-    // 加 pointer-events:none 屏蔽其余界面(点外部 / Esc 仍正常关闭)。
+    <>
     <DropdownMenu
       modal={false}
       {...(isContextMode
@@ -574,7 +700,7 @@ export function SidebarFilterPopover({
             <button
               type="button"
               aria-label={ariaLabel}
-              aria-pressed={isFilterActive}
+              aria-pressed={inboxMode ? activeFilterCount + activeHides.length > 0 : isFilterActive}
               className={cn(
                 // 配色与段头其余按钮统一(侧栏 token 对),不用通用 text-tertiary。
                 'relative flex h-7 w-7 items-center justify-center rounded-md',
@@ -583,9 +709,8 @@ export function SidebarFilterPopover({
               )}
             >
               <SlidersHorizontal size={14} strokeWidth={2} />
-              {/* 正在看已归档任务时标一个点,提醒列表不是平常的进行中任务;
-                  段头会让这个按钮常驻显示。 */}
-              {status === 'archived' && <FilterReminderDot />}
+              {/* 归档状态只影响普通任务列表。 */}
+              {!inboxMode && status === 'archived' && <FilterReminderDot />}
             </button>
           </Tip>
         )}
@@ -596,7 +721,7 @@ export function SidebarFilterPopover({
         sideOffset={isContextMode ? 2 : 8}
         // 与窗口边缘留白:菜单向上翻转时不顶死在标题栏上(仓库既有 8~16 的先例)。
         collisionPadding={8}
-        className="w-[248px]"
+        className="w-[288px]"
       >
         {/* 菜单自身的标题行已去掉(2026-08-12 用户裁决,节约高度;与远程机器菜单
             2026-07 的「无标题行」同规)——触发按钮的 tooltip 已经说明这是什么。
@@ -611,82 +736,98 @@ export function SidebarFilterPopover({
         <MountedMenuContent>
           {() => (
             <div className="max-h-[calc(var(--radix-dropdown-menu-content-available-height)-0.75rem)] overflow-x-hidden overflow-y-auto">
-              <MenuSubRow
-                label={t('ccAgent.sidebar.filterGroupByHeading')}
-                value={groupByValue}
-                Icon={SidebarGroupsIcon}
-              >
-                <CheckMenuItem
-                  label={t('ccAgent.sidebar.filterGroupBy.project')}
-                  checked={groupBy === 'project'}
-                  onToggle={() => setGroupBy(groupBy === 'project' ? 'flat' : 'project')}
-                  Icon={Folder}
-                />
-                <CheckMenuItem
-                  label={t('ccAgent.sidebar.filterGroupBy.dialogue')}
-                  checked={groupDialogue}
-                  onToggle={() => setGroupDialogue(!groupDialogue)}
-                  Icon={MessageSquare}
-                />
-                {hasRemoteDevices && (
-                  <CheckMenuItem
-                    label={t('ccAgent.sidebar.filterGroupBy.device')}
-                    checked={groupDevice}
-                    onToggle={() => setGroupDevice(!groupDevice)}
-                    Icon={Monitor}
-                  />
-                )}
-              </MenuSubRow>
-              <MenuSubRow
-                label={t('ccAgent.sidebar.filterTaskSortHeading')}
-                value={sortByValue}
-                Icon={ArrowDownWideNarrow}
-              >
-                {SORT_BY_OPTIONS.map((option) => (
-                  <SelectMenuItem
-                    key={option.value}
-                    label={t(option.menuLabelKey ?? option.labelKey)}
-                    selected={sortBy === option.value}
-                    Icon={option.Icon}
-                    onSelect={() => setSortBy(option.value)}
-                    tip={option.tipKey ? t(option.tipKey) : undefined}
-                  />
-                ))}
-              </MenuSubRow>
-              {groupBy === 'project' && (
+              <SegmentedMenuRow
+                label={t('ccAgent.sidebar.taskListMode.heading')}
+                density="sm"
+                value={taskListMode}
+                options={TASK_LIST_MODE_OPTIONS.map(({ value, Icon }) => ({
+                  value,
+                  Icon,
+                  label: t(`ccAgent.sidebar.taskListMode.${value}`),
+                }))}
+                onChange={(next) => {
+                  if (switchMode(next)) closeMenu();
+                }}
+              />
+              <DropdownMenuSeparator />
+              {!inboxMode && <>
                 <MenuSubRow
-                  label={t('ccAgent.sidebar.filterProjectOrderHeading')}
-                  value={optionLabel(PROJECT_ORDER_OPTIONS, scopedProjectOrder, t)}
-                  Icon={ListOrdered}
+                  label={t('ccAgent.sidebar.filterGroupByHeading')}
+                  value={groupByValue}
+                  Icon={SidebarGroupsIcon}
                 >
-                  {PROJECT_ORDER_OPTIONS.map((option) => (
+                  <CheckMenuItem
+                    label={t('ccAgent.sidebar.filterGroupBy.project')}
+                    checked={groupBy === 'project'}
+                    onToggle={() => setGroupBy(groupBy === 'project' ? 'flat' : 'project')}
+                    Icon={Folder}
+                  />
+                  <CheckMenuItem
+                    label={t('ccAgent.sidebar.filterGroupBy.dialogue')}
+                    checked={groupDialogue}
+                    onToggle={() => setGroupDialogue(!groupDialogue)}
+                    Icon={MessageSquare}
+                  />
+                  {hasRemoteDevices && (
+                    <CheckMenuItem
+                      label={t('ccAgent.sidebar.filterGroupBy.device')}
+                      checked={groupDevice}
+                      onToggle={() => setGroupDevice(!groupDevice)}
+                      Icon={Monitor}
+                    />
+                  )}
+                </MenuSubRow>
+                <MenuSubRow
+                  label={t('ccAgent.sidebar.filterTaskSortHeading')}
+                  value={sortByValue}
+                  Icon={ArrowDownWideNarrow}
+                >
+                  {SORT_BY_OPTIONS.map((option) => (
                     <SelectMenuItem
                       key={option.value}
-                      label={t(option.labelKey)}
-                      selected={scopedProjectOrder === option.value}
+                      label={t(option.menuLabelKey ?? option.labelKey)}
+                      selected={sortBy === option.value}
                       Icon={option.Icon}
-                      onSelect={() => setProjectOrder(option.value)}
+                      onSelect={() => setSortBy(option.value)}
                       tip={option.tipKey ? t(option.tipKey) : undefined}
                     />
                   ))}
                 </MenuSubRow>
-              )}
-              <DropdownMenuSeparator />
-              <MenuSubRow
-                label={t('ccAgent.sidebar.taskStatusHeading')}
-                value={statusValue}
-                Icon={ListChecks}
-              >
-                {STATUS_OPTIONS.map((option) => (
-                  <SelectMenuItem
-                    key={option.value}
-                    label={t(option.labelKey)}
-                    selected={status === option.value}
-                    Icon={option.Icon}
-                    onSelect={() => setStatus(option.value)}
-                  />
-                ))}
-              </MenuSubRow>
+                {groupBy === 'project' && (
+                  <MenuSubRow
+                    label={t('ccAgent.sidebar.filterProjectOrderHeading')}
+                    value={optionLabel(PROJECT_ORDER_OPTIONS, scopedProjectOrder, t)}
+                    Icon={ListOrdered}
+                  >
+                    {PROJECT_ORDER_OPTIONS.map((option) => (
+                      <SelectMenuItem
+                        key={option.value}
+                        label={t(option.labelKey)}
+                        selected={scopedProjectOrder === option.value}
+                        Icon={option.Icon}
+                        onSelect={() => setProjectOrder(option.value)}
+                        tip={option.tipKey ? t(option.tipKey) : undefined}
+                      />
+                    ))}
+                  </MenuSubRow>
+                )}
+                <DropdownMenuSeparator />
+                <MenuSubRow
+                  label={t('ccAgent.sidebar.taskStatusHeading')}
+                  value={statusValue}
+                  Icon={ListChecks}
+                >
+                  {STATUS_OPTIONS.map((option) => (
+                    <SelectMenuItem
+                      key={option.value}
+                      label={t(option.labelKey)}
+                      selected={status === option.value}
+                      Icon={option.Icon}
+                      onSelect={() => setStatus(option.value)}
+                    />
+                  ))}
+                </MenuSubRow>
+              </>}
               <MenuSubRow
                 label={t('ccAgent.sidebar.filterHeading')}
                 value={filterSummary}
@@ -789,13 +930,20 @@ export function SidebarFilterPopover({
                   value={vendorValue}
                   Icon={Bot}
                 >
-                  {VENDOR_OPTIONS.map((option) => (
-                    <SelectMenuItem
-                      key={option.value}
-                      label={t(option.labelKey)}
-                      selected={vendor === option.value}
-                      Icon={option.Icon}
-                      onSelect={() => setVendor(option.value)}
+                  <SelectMenuItem
+                    label={t('ccAgent.sidebar.filterVendor.all')}
+                    selected={vendor === 'all'}
+                    onSelect={() => setVendor('all')}
+                    Icon={Layers}
+                  />
+                  <DropdownMenuSeparator />
+                  {BUILTIN_HARNESS_KEYS.map((key) => (
+                    <CheckMenuItem
+                      key={key}
+                      label={t(`ccAgent.sidebar.filterVendor.${key}`)}
+                      checked={harnessChecked(key)}
+                      onToggle={() => toggleVendor(key)}
+                      Icon={SquareTerminal}
                     />
                   ))}
                 </MenuSubRow>
@@ -830,6 +978,22 @@ export function SidebarFilterPopover({
                     {t('ccAgent.sidebar.filterReset')}
                   </span>
                 </DropdownMenuItem>
+              </MenuSubRow>
+              <MenuSubRow
+                label={t('ccAgent.sidebar.hideHeading')}
+                value={hideValue}
+                valueEmphasized={activeHides.length > 0}
+                Icon={EyeOff}
+              >
+                {hideChoices.map((choice) => (
+                  <CheckMenuItem
+                    key={choice.key}
+                    label={t(`ccAgent.sidebar.hideOptions.${choice.key}`)}
+                    checked={choice.checked}
+                    onToggle={choice.onToggle}
+                    Icon={choice.Icon}
+                  />
+                ))}
               </MenuSubRow>
 
               <DropdownMenuSeparator />
@@ -887,10 +1051,19 @@ export function SidebarFilterPopover({
                   />
                 ))}
               </MenuSubRow>
+              {inboxMode && <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={showInboxIntro} className={MENU_ITEM_CLASS}>
+                  <MenuItemIcon Icon={Lightbulb} />
+                  <span className="truncate">{t('ccAgent.sidebar.taskListMode.inboxTips')}</span>
+                </DropdownMenuItem>
+              </>}
             </div>
           )}
         </MountedMenuContent>
       </DropdownMenuContent>
     </DropdownMenu>
+    {inboxIntro}
+    </>
   );
 }
