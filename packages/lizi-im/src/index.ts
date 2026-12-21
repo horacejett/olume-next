@@ -60,6 +60,26 @@ export type { DownloadResult as FeishuDownloadResult } from './feishu/attachment
 
 export { DiscordIM, createDiscordIM } from './discord/index.js';
 export type { DiscordConfigState, DiscordIMOptions } from './discord/index.js';
+export { DiscordOperationError, discordOperationFailure } from './discord/operations.js';
+export type { DiscordOperations, DiscordHistoryMessage } from './discord/operations.js';
+export type { DiscordFinalTextStorage } from './discord/finalTextOutbox.js';
+export {
+  decodeDiscordLaneUserId,
+  encodeDiscordLaneUserId,
+  EMPTY_DISCORD_CHANNEL_ACCESS,
+  isDiscordLaneAdmitted,
+  isDiscordLaneEnabled,
+  normalizeDiscordChannelAccess,
+} from './discord/lane.js';
+export type {
+  DiscordChannelAccessConfig,
+  DiscordChannelAccessEntry,
+  DiscordChannelAccessStore,
+  DiscordGuildAccessEntry,
+  DiscordGuildMode,
+  DiscordLane,
+} from './discord/lane.js';
+export type { DiscordGuildChannelInfo, DiscordGuildInfo } from './discord/guildDirectory.js';
 
 export { TelegramIM, createTelegramIM } from './telegram/index.js';
 // expressive 档变体池 —— 官方 bot 的 ack 表情复用同一份, 两个 bot 的表情语义

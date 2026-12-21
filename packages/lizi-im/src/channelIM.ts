@@ -96,6 +96,7 @@ export interface RichChannelIM extends TextChannelIM {
     userId: string,
     spec: InteractiveCardSpec,
     opts?: {
+      questionRespondentId?: string;
       threadTs?: string;
       /** 原兜底发送认领本轮暂存 opener, 后续发送不要传。 */
       fallbackOpenerId?: string;
