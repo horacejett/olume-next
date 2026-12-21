@@ -136,10 +136,23 @@ function statMtimeMs(file: string): number | null {
   }
 }
 
-export function readDeviceLinkSettings(): DeviceLinkSettings {
+let cachedPath: string | undefined;
+let lastCheckedAt = -Infinity;
+
+export function readDeviceLinkSettings(forceRead = false, maxAgeMs = 0): DeviceLinkSettings {
   const file = settingsFilePath();
+  if (cachedPath !== file) {
+    cached = null;
+    cachedMtimeMs = null;
+    cachedPath = file;
+  }
+  // 仅高频帧检查使用上游有界缓存。普通读仍检查磁盘，本进程写入立即使缓存失效。
+  const at = performance.now();
+  if (!forceRead && cached && Number.isFinite(maxAgeMs)
+    && at >= lastCheckedAt && at - lastCheckedAt < maxAgeMs) return cached;
+  lastCheckedAt = at;
   const mtimeMs = statMtimeMs(file);
-  if (cached && mtimeMs === cachedMtimeMs) return cached;
+  if (!forceRead && cached && mtimeMs === cachedMtimeMs) return cached;
   try {
     if (mtimeMs !== null) {
       cached = normalize(JSON.parse(fs.readFileSync(file, 'utf-8')));
