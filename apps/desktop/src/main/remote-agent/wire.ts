@@ -27,7 +27,7 @@ import {
   type UserMessage,
 } from '@cindy/maker-core';
 import { projectAutoReviewUserReferences } from '@cindy/maker-shared/auto-review-intent';
-import { REMOTE_AGENT_RELAY_KEY_PATTERN } from '@cindy/device-link';
+import { REMOTE_AGENT_RELAY_KEY_PATTERN, type RemoteAgentKind } from '@cindy/device-link';
 
 import {
   channelForceConfirmMutatingToolCall,
@@ -36,6 +36,7 @@ import {
 
 export const REMOTE_AGENT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_PROJECT_FILES = 512;
+export const REMOTE_AGENT_MAX_PERSONAL_FILES = MAX_PROJECT_FILES;
 const MAX_TEXT = 512 * 1024;
 
 // ─── 通用校验 ────────────────────────────────────────────────────
@@ -167,6 +168,47 @@ export interface RemoteAgentWirePersonal {
   permissions?: { allow?: string[]; deny?: string[]; ask?: string[] };
   /** 个人说明(Codex 的 AGENTS.md 等)：写进给 Agent 的环境说明。 */
   instructions?: string;
+  managedSkills?: RemoteAgentWireManagedSkill[];
+  managedFiles?: RemoteAgentWireFile[];
+}
+
+export interface RemoteAgentWireManagedSkill {
+  command: string;
+  dir: string;
+  digest?: string;
+  reuse?: true;
+}
+
+export const MAX_MANAGED_SKILL_FILES = 2048;
+export const REMOTE_AGENT_SYNC_FILE_BYTES = 512 * 1024;
+export const REMOTE_AGENT_SYNC_TOTAL_BYTES = 4 * 1024 * 1024;
+export const MAX_MANAGED_SKILL_BYTES = 16 * 1024 * 1024;
+export const MAX_MANAGED_SKILLS = 512;
+
+const MANAGED_SKILL_PART = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export function parseManagedSkillCommand(command: string): { plugin: string; skill: string } | null {
+  const [plugin, skill, extra] = command.split(':');
+  return extra === undefined && plugin && skill && MANAGED_SKILL_PART.test(plugin) && MANAGED_SKILL_PART.test(skill)
+    ? { plugin, skill }
+    : null;
+}
+
+export function managedSkillDir(kind: RemoteAgentKind, command: string, forceHash = false): string | null {
+  const parts = parseManagedSkillCommand(command);
+  if (!parts) return null;
+  const ambiguous = forceHash || parts.plugin.includes('-') || parts.skill.includes('-');
+  const name = ambiguous
+    ? `${parts.plugin}-${parts.skill}-${createHash('sha256').update(command).digest('hex').slice(0, 8)}`
+    : `${parts.plugin}-${parts.skill}`;
+  return `${kind === 'claude-code' ? '.claude/skills' : '.agents/skills'}/${name}`;
+}
+
+export function managedSkillPluginLayout(command: string): { root: string; dir: string } | null {
+  const parts = parseManagedSkillCommand(command);
+  if (!parts) return null;
+  const root = `.olume/managed-skills/${parts.plugin}`;
+  return { root, dir: `${root}/skills/${parts.skill}` };
 }
 
 export interface RemoteAgentOpenPayload {
@@ -463,6 +505,30 @@ function decodePersonal(value: unknown): RemoteAgentWirePersonal {
     const rules = (key: string) => (stringArray(value.permissions && (value.permissions as Record<string, unknown>)[key], 1024) ?? []).slice(0, 512);
     const permissions = { allow: rules('allow'), deny: rules('deny'), ask: rules('ask') };
     if (permissions.allow.length || permissions.deny.length || permissions.ask.length) personal.permissions = permissions;
+  }
+  if (Array.isArray(value.managedSkills)) {
+    if (value.managedSkills.length > MAX_MANAGED_SKILLS) throw new Error('REMOTE_AGENT_INVALID');
+    const seen = new Set<string>();
+    personal.managedSkills = value.managedSkills.flatMap((item): RemoteAgentWireManagedSkill[] => {
+      if (!isRecord(item) || typeof item.command !== 'string' || typeof item.dir !== 'string') return [];
+      const parts = parseManagedSkillCommand(item.command);
+      const valid = parts && isSafeProjectFilePath(item.dir) && item.dir.split('/').length === 3
+        && (item.dir.startsWith('.claude/skills/') || item.dir.startsWith('.agents/skills/'));
+      if (!valid || seen.has(item.command) || seen.has(item.dir)) return [];
+      const digest = typeof item.digest === 'string' && /^[0-9a-f]{64}$/.test(item.digest) ? item.digest : undefined;
+      if (item.reuse === true && !digest) return [];
+      seen.add(item.command).add(item.dir);
+      return [{ command: item.command, dir: item.dir, ...(digest ? { digest } : {}), ...(item.reuse === true ? { reuse: true as const } : {}) }];
+    });
+    const managedFiles = Array.isArray(value.managedFiles) ? value.managedFiles : [];
+    if (managedFiles.length > MAX_MANAGED_SKILL_FILES) throw new Error('REMOTE_AGENT_INVALID');
+    const dirs = personal.managedSkills.filter((skill) => !skill.reuse).map((skill) => `${skill.dir}/`);
+    const files = managedFiles.flatMap((item): RemoteAgentWireFile[] => {
+      if (!isRecord(item) || typeof item.path !== 'string' || typeof item.data !== 'string') return [];
+      const filePath = item.path;
+      return isSafeProjectFilePath(filePath) && dirs.some((dir) => filePath.startsWith(dir)) ? [{ path: filePath, data: item.data }] : [];
+    });
+    if (files.length) personal.managedFiles = files;
   }
   return personal;
 }

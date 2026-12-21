@@ -14,6 +14,7 @@ import path from 'node:path';
 import { CodexAgent, type AgentDeps, type AgentEvent, type InteractionRequest, type Logger } from '@cindy/maker-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { collectPersonalConfig } from '../controller/projectFiles';
 import { startRemoteAgentSession } from '../controller/startRemote';
 import { createRemoteAgentHost } from '../host/runHost';
 import { hostedStartOptions } from '../host/service';
@@ -214,6 +215,111 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
     } finally {
       agent.dispose?.();
     }
+  });
+
+  it.each(['directory', 'symlink'])('lists and reads managed Skills with a project skill root that is a %s', { timeout: 180_000 }, async (layout) => {
+    const skill = (dir: string, name: string, description: string) => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\n${description}-BODY\n`);
+      return dir;
+    };
+    const ownPr = skill(path.join(root, 'controller-plugins', 'github', 'pr'), 'pr', 'CONTROLLER-PR');
+    const ownLearn = skill(path.join(root, 'controller-builtin', 'learn'), 'learn', 'CONTROLLER-LEARN');
+    const runnerPr = skill(path.join(root, 'runner-plugins', 'github', 'pr'), 'pr', 'RUNNER-PR');
+    const runnerHome = path.join(root, `codex-home-managed-skills-${layout}`);
+    fs.mkdirSync(path.join(runnerHome, 'skills'), { recursive: true });
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(runnerPr, path.join(runnerHome, 'skills', 'olume-olume-plugin-olume-github%3Apr'), linkType);
+    const project = path.join(root, `project-managed-skills-${layout}`);
+    const hostRoot = path.join(root, `host-managed-skills-${layout}`);
+    const projectSkillRoot = layout === 'symlink' ? '.claude' : '.agents';
+    skill(path.join(project, projectSkillRoot, 'skills', 'release-notes'), 'release-notes', 'PROJECT-SKILL');
+    if (layout === 'symlink') {
+      fs.mkdirSync(path.join(project, '.agents'));
+      const target = process.platform === 'win32' ? path.join(project, '.claude', 'skills') : '../.claude/skills';
+      fs.symlinkSync(target, path.join(project, '.agents', 'skills'), linkType);
+    }
+    const deps = codexDeps(runnerHome);
+    deps.getManagedSkills = async () => [{
+      kind: 'agent-skill', name: 'pr', source: 'skill', scope: 'user', enabled: true,
+      path: fs.realpathSync(path.join(runnerPr, 'SKILL.md')), claudeCommandName: 'olume-plugin-olume-github:pr',
+    }];
+    const agent = new CodexAgent(deps);
+    const host = createRemoteAgentHost({
+      isAgentAvailable: (kind) => kind === 'codex',
+      startHosted: (input) => agent.startSession(hostedStartOptions(input)),
+      isControllerAuthorized: () => true,
+      captureOwner: () => 'owner',
+      isOwnerCurrent: () => true,
+      runsRoot: hostRoot,
+    });
+    const expectedSkills = [
+      ['pr', 'CONTROLLER-PR'],
+      ['learn', 'CONTROLLER-LEARN'],
+      ['release-notes', 'PROJECT-SKILL'],
+    ] as const;
+    const skillList = (body: string) => body.slice(body.indexOf('### Available skills'), body.indexOf('### How to use skills'));
+    steps = expectedSkills.map(([name, description]) => ({
+      kind: 'exec',
+      cmd: () => {
+        const first = requestText(bodies[0]);
+        const listed = new RegExp(`- ${name}: (?:${description} )?\\(file: (r\\d+)/([\\w-]+/SKILL\\.md)\\)`).exec(skillList(first));
+        const dir = [...first.matchAll(/- `(r\d+)` = `([^`]+)`/g)].find((match) => match[1] === listed?.[1])?.[2];
+        if (!listed || !dir || !path.normalize(dir).startsWith(hostRoot + path.sep)
+          || !path.normalize(dir).endsWith(path.join('.agents', 'skills'))) return 'false';
+        if (process.platform === 'win32') return `Get-Content -Raw -LiteralPath '${path.join(dir, listed[2]).replaceAll("'", "''")}'`;
+        return `cat '${dir.replaceAll("'", "'\\''")}/${listed[2]}'`;
+      },
+    }));
+    bodies.length = 0;
+    const handle = await startRemoteAgentSession('codex', {
+      sessionId: `codex-hosted-managed-skills-${layout}`, workingDir: project, model: 'gpt-5.5', permissionMode: 'bypassPermissions',
+    }, {
+      invoke: async (args) => JSON.parse(JSON.stringify(await host.handle('controller-1', JSON.parse(JSON.stringify(args[0]))) ?? null)),
+      rgPath: RG,
+      codexPath: () => CODEX,
+      prepareMcp: async () => ({ servers: new Map(), dispose() {} }),
+      collectProjectFiles: async () => [],
+      collectPersonal: (kind, files, caps) => collectPersonalConfig(kind, files, {
+        home: path.join(root, 'controller-home'),
+        env: { CODEX_HOME: path.join(root, 'controller-home', 'codex') },
+        managedSkills: [{ command: 'olume-plugin-olume-github:pr', dir: ownPr }, { command: 'olume:learn', dir: ownLearn }],
+        ...(caps?.managedSkillDigests ? { agentDigests: caps.managedSkillDigests } : {}),
+      }),
+      isGitRepo: async () => false,
+      newId: randomUUID,
+    });
+    const asked: InteractionRequest[] = [];
+    handle.setInteractionResolver(async (request) => {
+      asked.push(request);
+      return { kind: 'permission', behavior: 'allow' };
+    });
+    const done = (async () => {
+      for await (const event of handle.events()) {
+        if (event.type === 'error' && (event.data as { isTerminal?: boolean }).isTerminal !== false) throw new Error(JSON.stringify(event.data));
+        if (event.type === 'done') return;
+      }
+    })();
+    await handle.send({ type: 'user', content: '/pr' }, { throwOnStartFailure: true });
+    await done;
+    await handle.close({ reason: 'navigation' });
+    agent.dispose?.();
+    host.dispose();
+
+    const first = requestText(bodies[0]);
+    const listed = skillList(first);
+    const last = JSON.parse(bodies.at(-1)!) as { input: Array<{ type: string; output?: string }> };
+    const reads = last.input.filter(item => item.type === 'function_call_output');
+    expect(reads).toHaveLength(expectedSkills.length);
+    for (const [index, [name, description]] of expectedSkills.entries()) {
+      expect(listed.match(new RegExp(`- ${name}: `, 'g'))).toHaveLength(1);
+      expect(reads[index].output?.replaceAll('\r\n', '\n')).toContain(`name: ${name}\ndescription: ${description}\n---\n\n${description}-BODY`);
+    }
+    expect(first).not.toContain('RUNNER-PR');
+    expect(bodies.at(-1)).not.toContain('RUNNER-PR');
+    const managedRoot = /- `r\d+` = `([^`]+[\\/]\.agents[\\/]skills)`/.exec(first)?.[1] ?? '';
+    expect(path.normalize(managedRoot).startsWith(hostRoot + path.sep), managedRoot).toBe(true);
+    expect(asked).toEqual([]);
   });
 
   it('asks on this computer before Codex runs a risky command, and runs only what was approved', { timeout: 180_000 }, async () => {

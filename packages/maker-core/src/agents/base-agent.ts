@@ -1897,6 +1897,7 @@ export interface DeviceHostedSession {
   mirrorRoot?: string;
   /** 任务所在电脑上用户的个人说明(该 Agent 的用户级说明文件)，写进给模型的环境说明。 */
   personalInstructions?: string;
+  controllerManagedSkills?: { claudePluginRoots: string[] };
   /**
    * 任务属于另一个账号(供应商分享的受邀者)。Agent 不加载本机的 hooks、托管技能，也不读取
    * 会话目录之外的说明文件；本机用户自己的配置与可执行配置不进入这个会话。

@@ -88,17 +88,29 @@ import {
   decodeSendOptions,
   decodeUserMessage,
   type RemoteAgentOpenPayload,
+  MAX_MANAGED_SKILL_BYTES,
+  MAX_MANAGED_SKILL_FILES,
+  REMOTE_AGENT_MAX_PERSONAL_FILES,
+  REMOTE_AGENT_SYNC_FILE_BYTES,
+  REMOTE_AGENT_SYNC_TOTAL_BYTES,
+  managedSkillPluginLayout,
+  parseManagedSkillCommand,
+  type RemoteAgentWireFile,
+  type RemoteAgentWireManagedSkill,
+  type RemoteAgentWirePersonal,
   type RemoteAgentWireStartOptions,
   type RemoteAgentWireWorkspace,
 } from '../wire';
 import {
   GUEST_SUPPORTED_AGENTS,
+  guestInstructionAsset,
   confineGuestDirs,
   neutralizeExternalImports,
   sanitizeGuestOpenPayload,
   sanitizeGuestVendorOptions,
   type RemoteAgentControllerTrust,
 } from './guestIsolation';
+import { listManagedSkillFiles, managedSkillDigest } from '../managedSkillDigest';
 import { createRunTunnel, type RunTunnel, type TunnelHttpRequest, type TunnelHttpResponse } from './tunnel';
 import { hostSessionIdFor } from './sessionIdentity.js';
 export { hostSessionIdFor } from './sessionIdentity.js';
@@ -156,6 +168,7 @@ export interface HostedStartInput {
   virtualWorkspace?: boolean;
   /** 控制端的个人说明(写进给 Agent 的环境说明)。 */
   personalInstructions?: string;
+  controllerManagedSkills?: { claudePluginRoots: string[] };
   options: RemoteAgentWireStartOptions;
   workspace: RemoteAgentWireWorkspace;
   /** linkActivity：隧道上的往来记录，Codex 据此判断慢启动是否仍在推进。 */
@@ -200,6 +213,7 @@ export interface RemoteAgentHostDeps {
   imageArtifacts?(hostSessionId: string, request: Extract<RemoteAgentRequest, { op: 'images' }>): Promise<unknown>;
   readLimits?(): RemoteAgentLimits;
   isAgentAvailable(kind: RemoteAgentKind): boolean;
+  managedSkills?(): Promise<Array<{ command: string; dir: string }>>;
   startHosted(input: HostedStartInput): Promise<AgentSessionHandle>;
   forkHosted?(kind: RemoteAgentKind, options: ForkSdkSessionOptions): Promise<ForkSdkSessionResult>;
   /** 本机仍允许该控制端远程控制(总开关打开且未撤销)。 */
@@ -1245,11 +1259,12 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
    * 个人说明放在会话根(最外层，最先加载、优先级最低)。每次打开都按控制端当前内容重建。
    */
   async function prepareShadow(
+    kind: RemoteAgentKind,
     controller: string,
     payload: RemoteAgentOpenPayload,
     hostSessionId: string,
     trust: RemoteAgentControllerTrust,
-  ): Promise<{ shadowDir: string; mirrorRoot: string; shortcutLayout: ExecServerShortcutLayout; sessionRoot: string; extraDirs: string[]; writableDirs: string[]; projectText(text: string): string }> {
+  ): Promise<{ shadowDir: string; mirrorRoot: string; shortcutLayout: ExecServerShortcutLayout; sessionRoot: string; extraDirs: string[]; writableDirs: string[]; projectText(text: string): string; controllerManagedSkills?: HostedStartInput['controllerManagedSkills'] }> {
     const sessionRoot = shadowSessionRoot(controller, hostSessionId);
     /** 受邀者的说明文件：指向会话目录之外的 `@` 引用不再被当作导入(否则会在本机读文件)。 */
     const instructionBytes = (data: Buffer, fileDir: string): Buffer => (
@@ -1368,10 +1383,31 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       await writeNew(path.join(sessionRoot, 'CLAUDE.md'), instructionBytes(Buffer.from(projectText(personal.memory), 'utf8'), sessionRoot));
     }
     // 项目里已有同名文件时以项目为准(只写不存在的)。
-    for (const file of personal.files) {
+    for (const file of [...personal.files, ...(personal.managedFiles ?? [])]) {
       const target = path.join(shadowDir, ...file.path.split('/'));
       if (!inside(target, shadowDir)) continue;
       await writeNew(target, markdownBytes(projectBytes(Buffer.from(file.data, 'base64')), target));
+    }
+    const reused = personal.managedSkills?.filter((skill) => skill.reuse) ?? [];
+    if (reused.length) {
+      const own = await ownManagedSkills(trust === 'guest');
+      for (const skill of reused) {
+        const source = own.get(skill.command);
+        const files = source ? await listManagedSkillFiles(source) : null;
+        if (!source || !files || (await managedSkillDigest(source, files)) !== skill.digest) {
+          deps.log?.warn('remote agent: reused managed skill no longer matches; skipping it', { skill: skill.command });
+          continue;
+        }
+        for (const file of files) {
+          const relative = `${skill.dir}/${file.relative}`;
+          const target = path.join(shadowDir, ...relative.split('/'));
+          if (!inside(target, shadowDir)) continue;
+          const own = { path: relative, data: (await fsp.readFile(file.local)).toString('base64') };
+          for (const asset of trust === 'guest' ? guestInstructionAsset(own) : [own]) {
+            await writeNew(target, markdownBytes(projectBytes(Buffer.from(asset.data, 'base64')), target));
+          }
+        }
+      }
     }
     // 说明文件里 `@` 导入的文件：workspace 相对影子目录(可落在上级目录的镜像里)，session 相对会话目录
     // (个人说明旁边，不进虚拟工作区)。已有同名文件的不覆盖。
@@ -1384,10 +1420,38 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       if (!allowed) continue;
       await writeNew(target, markdownBytes(projectBytes(Buffer.from(file.data, 'base64')), target));
     }
+    let controllerManagedSkills: { claudePluginRoots: string[] } | undefined;
+    if (personal.managedSkills) {
+      const pluginRoots = new Set<string>();
+      for (const skill of kind === 'claude-code' ? personal.managedSkills : []) {
+        const parts = parseManagedSkillCommand(skill.command);
+        const layout = managedSkillPluginLayout(skill.command);
+        if (!parts || !layout || !skill.dir.startsWith('.claude/skills/')) continue;
+        const from = path.join(shadowDir, ...skill.dir.split('/'));
+        try {
+          await fsp.access(path.join(from, 'SKILL.md'));
+        } catch {
+          continue;
+        }
+        const root = path.join(shadowDir, ...layout.root.split('/'));
+        if (!pluginRoots.has(root)) {
+          await fsp.mkdir(path.join(root, '.claude-plugin'), { recursive: true });
+          await fsp.writeFile(path.join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: parts.plugin, version: '1.0.0' }));
+          await fsp.mkdir(path.join(root, 'skills'), { recursive: true });
+          pluginRoots.add(root);
+        }
+        await fsp.rename(from, path.join(shadowDir, ...layout.dir.split('/')));
+      }
+      controllerManagedSkills = {
+        claudePluginRoots: [...pluginRoots],
+      };
+    }
     if (personal.permissions) await mergeLocalPermissions(path.join(shadowDir, '.claude', 'settings.local.json'), Object.fromEntries(Object.entries(personal.permissions).map(([key, rules]) => [key, rules?.map(projectText)])));
     // virtualParent 停在控制端有对应目录的最上一级(与控制端 shadowAliases 逐级映射的范围一致)。
     const shortcutLayout: ExecServerShortcutLayout = { mirrorRoot, mappedRoot: virtualParent, ancestorAbsence, taskAncestorAbsence };
-    return { shadowDir, mirrorRoot, shortcutLayout, sessionRoot, extraDirs: virtualAll.slice(0, extraCount), writableDirs: virtualAll.slice(extraCount), projectText };
+    return { shadowDir, mirrorRoot, shortcutLayout, sessionRoot, extraDirs: virtualAll.slice(0, extraCount), writableDirs: virtualAll.slice(extraCount), projectText,
+      ...(controllerManagedSkills ? { controllerManagedSkills } : {}),
+    };
   }
 
   async function startRun(run: Run, payload: RemoteAgentOpenPayload): Promise<void> {
@@ -1424,7 +1488,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         guestHome = guestHomeFor(guestScopeOf(run.controller, run.relayKey));
         await fsp.mkdir(guestHome, { recursive: true, mode: 0o700 });
       }
-      const { shadowDir, mirrorRoot, shortcutLayout, sessionRoot, extraDirs, writableDirs, projectText } = await timing.measure('shadow-workspace', () =>
+      const { shadowDir, mirrorRoot, shortcutLayout, sessionRoot, extraDirs, writableDirs, projectText, controllerManagedSkills } = await timing.measure('shadow-workspace', () =>
         withShadowLock(hostSessionId, async () => {
           // 断线后旧实例还没清理就重新打开同一任务时，新旧实例共用同一个影子目录：
           // 先结束旧实例再重建，避免删掉旧 Agent 还在使用的目录，或两个实例争用重建后的目录。
@@ -1433,7 +1497,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
               await finishRun(other, 'superseded', 'navigation');
             }
           }
-          return prepareShadow(run.controller, payload, hostSessionId, run.trust);
+          return prepareShadow(run.kind, run.controller, payload, hostSessionId, run.trust);
         }),
       );
       run.workspaceDir = sessionRoot;
@@ -1574,6 +1638,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
           extraDirs,
           writableDirs,
           virtualWorkspace: payload.virtualWorkspace === true,
+          ...(controllerManagedSkills ? { controllerManagedSkills } : {}),
           ...(payload.personal.instructions ? { personalInstructions: projectText(payload.personal.instructions) } : {}),
           // 恢复标识属于提供方；Pi 的标识即使是文件路径，也不能按控制端路径投影。
           options: Object.fromEntries(Object.entries(payload.options).map(([key, value]) => [
@@ -1785,6 +1850,82 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
   // ─── 供应商组：本机是组所在电脑，把受邀者的任务转给组内电脑 ─────────────────
 
   /** 转给组内电脑的打开载荷：已按受邀者复核过；来源换成那台上的供应商，带防转圈标记与受邀者的 relay 键。 */
+  async function ownManagedSkills(guest: boolean): Promise<Map<string, string>> {
+    try {
+      return new Map((await deps.managedSkills?.() ?? [])
+        .filter((skill) => !guest || skill.command.startsWith('olume:'))
+        .map((skill) => [skill.command, skill.dir]));
+    } catch (error) {
+      deps.log?.warn('remote agent: managed skills unavailable', { error: String(error) });
+      return new Map();
+    }
+  }
+
+  async function ownManagedSkillDigests(guest: boolean): Promise<Record<string, string>> {
+    const digests: Record<string, string> = {};
+    for (const [command, dir] of await ownManagedSkills(guest)) {
+      const digest = await managedSkillDigest(dir);
+      if (digest) digests[command] = digest;
+    }
+    return digests;
+  }
+
+  async function adaptManagedSkillsForMember(
+    personal: RemoteAgentWirePersonal,
+    memberDigests: Readonly<Record<string, string>> | undefined,
+    guest: boolean,
+  ): Promise<RemoteAgentWirePersonal> {
+    if (!personal.managedSkills) return personal;
+    const own = await ownManagedSkills(guest);
+    const byteLimit = memberDigests ? MAX_MANAGED_SKILL_BYTES : REMOTE_AGENT_SYNC_TOTAL_BYTES;
+    const sizeOf = (list: readonly RemoteAgentWireFile[]) => list.reduce((sum, file) => sum + Buffer.byteLength(file.data, 'base64'), 0);
+    const skills: RemoteAgentWireManagedSkill[] = [];
+    const filesBySkill = new Map<string, RemoteAgentWireFile[]>();
+    for (const file of personal.managedFiles ?? []) {
+      const skill = personal.managedSkills.find((item) => file.path.startsWith(`${item.dir}/`));
+      if (skill) filesBySkill.set(skill.dir, [...(filesBySkill.get(skill.dir) ?? []), file]);
+    }
+    for (const skill of personal.managedSkills) {
+      if (!skill.reuse) {
+        skills.push(skill);
+        continue;
+      }
+      if (memberDigests && skill.digest && memberDigests[skill.command] === skill.digest) {
+        skills.push(skill);
+        continue;
+      }
+      const source = own.get(skill.command);
+      const list = source ? await listManagedSkillFiles(source) : null;
+      if (!source || !list || (await managedSkillDigest(source, list)) !== skill.digest) continue;
+      if (list.some((file) => file.size > REMOTE_AGENT_SYNC_FILE_BYTES)
+        || list.reduce((sum, file) => sum + file.size, 0) > byteLimit) continue;
+      const files: RemoteAgentWireFile[] = [];
+      for (const file of list) {
+        files.push({ path: `${skill.dir}/${file.relative}`, data: (await fsp.readFile(file.local)).toString('base64') });
+      }
+      skills.push({ command: skill.command, dir: skill.dir, ...(skill.digest ? { digest: skill.digest } : {}) });
+      filesBySkill.set(skill.dir, files);
+    }
+    const kept: RemoteAgentWireManagedSkill[] = [];
+    const managedFiles: RemoteAgentWireFile[] = [];
+    const files = [...personal.files];
+    const limit = memberDigests ? MAX_MANAGED_SKILL_FILES : REMOTE_AGENT_MAX_PERSONAL_FILES;
+    const target = memberDigests ? managedFiles : files;
+    let bytes = memberDigests ? 0 : sizeOf(files);
+    for (const skill of skills) {
+      const skillFiles = filesBySkill.get(skill.dir) ?? [];
+      const skillBytes = sizeOf(skillFiles);
+      if (target.length + skillFiles.length > limit || bytes + skillBytes > byteLimit) continue;
+      target.push(...skillFiles);
+      bytes += skillBytes;
+      kept.push(skill);
+    }
+    const next: RemoteAgentWirePersonal = { ...personal, files, managedSkills: kept };
+    delete next.managedFiles;
+    if (managedFiles.length) next.managedFiles = managedFiles;
+    return next;
+  }
+
   function relayedOpenPayload(run: Run, payload: RemoteAgentOpenPayload, member: GroupRelayMember): RemoteAgentOpenPayload {
     // 「需要换一台」只在受邀者与本机之间：组内电脑不认识也不需要。受邀者自己填的转分享键不转发。
     const { acceptsGroupSwitch: _accepts, groupSwitchToken: _token, reshareKey: _reshare, relayModelAccess: _modelAccess, ...rest } = payload;
@@ -2163,7 +2304,10 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         await deps.groupRelay?.bindFastPolicy?.({ group: groupProviderId, deviceId: current.agentDeviceId,
           sessionId: relaySessionIdFor(run.controller, payload.sessionId), relay: relayKeyFor(run.controller) });
         if (run.closing) return;
-        const started = await backend.client.open(run.kind, relayedOpenPayload(run, payload, current));
+        const relayed = relayedOpenPayload(run, payload, current);
+        relayed.personal = await adaptManagedSkillsForMember(relayed.personal, caps.managedSkills?.digests, run.trust === 'guest');
+        if (run.closing) return;
+        const started = await backend.client.open(run.kind, relayed);
         if (run.closing) {
           await backend.client.close('close', 'navigation').catch(() => undefined);
           return;
@@ -3000,8 +3144,10 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       }
       case 'caps': {
         const guest = trustOf(controller) === 'guest';
+        const managedSkillDigests = await ownManagedSkillDigests(guest);
         const limits = deps.readLimits?.() ?? DEFAULT_REMOTE_AGENT_LIMITS;
         const caps: RemoteAgentCaps = {
+          managedSkills: { digests: managedSkillDigests },
           ...(deps.fastPolicy ? { subscriptionFastPolicy: true as const } : {}),
           version: REMOTE_AGENT_VERSION,
           agents: (['claude-code', 'codex', 'pi'] as const).map((kind) => ({

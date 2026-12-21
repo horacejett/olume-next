@@ -113,6 +113,7 @@ async function makeTempDir(prefix: string): Promise<string> {
 
 interface Fixture {
   guest: boolean;
+  controllerManagedSkills?: boolean;
   codexHomeInstructions?: string;
   resume?: boolean;
   /**
@@ -164,6 +165,7 @@ async function startHosted(fixture: Fixture) {
     await fs.writeFile(path.join(codexHome, 'AGENTS.md'), fixture.codexHomeInstructions);
   }
   const hostSkill = path.join(codexHome, 'skills', 'private', 'SKILL.md');
+  const hostManagedSkill = path.join(codexHome, 'skills', 'olume-olume%3Alearn', 'SKILL.md');
   const systemSkill = path.join(codexHome, 'skills', '.system', 'imagegen', 'SKILL.md');
   const pluginSkill = path.join(codexHome, 'plugins', 'cache', 'personal', 'secret-plugin', '1.0.0', 'skills', 's', 'SKILL.md');
   const guestSkill = path.join(workingDir, '.agents', 'skills', 'guest', 'SKILL.md');
@@ -194,6 +196,9 @@ async function startHosted(fixture: Fixture) {
     getGhostRosterPrompt,
     getContactsPromptState,
     getDisabledSkillPaths,
+    getManagedSkills: async () => [{
+      kind: 'agent-skill', name: 'learn', path: hostManagedSkill, source: 'skill', enabled: true, claudeCommandName: 'olume:learn',
+    }],
     prepareCodexSkills,
     prepareCodexResumeSession,
     resolveCodexThreadStorage,
@@ -313,6 +318,7 @@ async function startHosted(fixture: Fixture) {
     tunnelToken: 'tok',
     mcpServers: ['cindy_contacts'],
     mirrorRoot,
+    ...(fixture.controllerManagedSkills ? { controllerManagedSkills: { claudePluginRoots: [] } } : {}),
     ...(fixture.guest ? { guest: true, guestProvider: SHARED_PROVIDER } : {}),
     ...(guestHome ? { guestHome } : {}),
     ...(fixture.linkActivity ? { linkActivity: fixture.linkActivity } : {}),
@@ -495,6 +501,18 @@ describe('Codex device-hosted guest sessions', () => {
     expect(fixture.getContactsPromptState).not.toHaveBeenCalled();
     expect(fixture.getDisabledSkillPaths).not.toHaveBeenCalled();
     await handle.close();
+  });
+
+  it('turns off this computer managed skills when the task computer brings its own', async () => {
+    for (const controllerManagedSkills of [true, false]) {
+      const fixture = await startHosted({ guest: false, controllerManagedSkills });
+      const handle = await fixture.started;
+      const config = threadParams(fixture.request, Method.ThreadStart).config as Record<string, unknown>;
+      const disabled = (config['skills.config'] as Array<{ path: string; enabled: boolean }> | undefined ?? [])
+        .filter((entry) => !entry.enabled).map((entry) => entry.path);
+      expect(disabled.some((entry) => entry.includes('olume-olume%3Alearn'))).toBe(controllerManagedSkills);
+      await handle.close();
+    }
   });
 
   it('keeps same-account hosted sessions unchanged', async () => {

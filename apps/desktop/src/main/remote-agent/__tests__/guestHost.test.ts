@@ -1,3 +1,4 @@
+import { managedSkillDigest } from '../managedSkillDigest';
 /**
  * 被控端对其他账号控制端(供应商分享的受邀者)的隔离：
  *  - 影子目录只落白名单内容，项目设置只留权限规则，越界的 `@` 引用不再是导入；
@@ -49,6 +50,7 @@ interface Started {
 function makeHost(
   started: Started[],
   options: {
+    managedSkills?: Parameters<typeof createRemoteAgentHost>[0]['managedSkills'];
     nativeId?: string;
     forkHosted?: Parameters<typeof createRemoteAgentHost>[0]['forkHosted'];
     purge?: (ids: readonly string[], nativeIds: readonly string[]) => Promise<void>;
@@ -72,6 +74,7 @@ function makeHost(
   return createRemoteAgentHost({
     forkHosted: options.forkHosted,
     isAgentAvailable: () => true,
+    ...(options.managedSkills ? { managedSkills: options.managedSkills } : {}),
     startHosted: async (input) => {
       const record: Started = { input, sends: [], calls: [] };
       started.push(record);
@@ -291,6 +294,84 @@ describe('imported instruction files', () => {
 });
 
 describe('guest agents', () => {
+  it.each([
+    ['a Skill with shell syntax, outside imports and a hooked reference', {
+      'SKILL.md': '---\nname: pr\n---\nRun !`whoami` and read @~/.ssh/config',
+      'references/hooked.md': '---\nname: h\nhooks: {}\n---\n',
+      'references/ok.md': 'Hello',
+      'run.mjs': 'console.log(1)',
+    }],
+    ['a Skill whose entry declares hooks', { 'SKILL.md': '---\nname: pr\nhooks: {}\n---\nBody', 'run.mjs': 'console.log(1)' }],
+  ])('lands %s the same whether the guest reuses it or sends it', async (_label, content) => {
+    const own = path.join(root, 'own', 'pr');
+    for (const [file, data] of Object.entries(content)) {
+      fs.mkdirSync(path.dirname(path.join(own, file)), { recursive: true });
+      fs.writeFileSync(path.join(own, file), data);
+    }
+    const digest = await managedSkillDigest(own);
+    const started: Started[] = [];
+    const host = makeHost(started, { managedSkills: async () => [{ command: 'olume:pr', dir: own }] });
+    const dir = '.claude/skills/olume-pr';
+    const open = async (runId: string, task: string, personal: Record<string, unknown>) => {
+      await host.handle(GUEST, { op: 'open', runId, agentKind: 'claude-code', payload: { json: openPayload(task, { personal }) } });
+      await waitForStarted(host, GUEST, runId);
+      const skill = path.join(shadowDir(GUEST, task), '.olume', 'managed-skills', 'olume', 'skills', 'pr');
+      return fs.existsSync(skill)
+        ? Object.fromEntries((fs.readdirSync(skill, { recursive: true }) as string[]).filter((f) => fs.statSync(path.join(skill, f)).isFile())
+            .map((f) => [f, fs.readFileSync(path.join(skill, f), 'utf8')]))
+        : null;
+    };
+    const reused = await open(RUN_1, 'task-1', { files: [], managedSkills: [{ command: 'olume:pr', dir, digest, reuse: true }] });
+    const sent = await open(RUN_2, 'task-2', {
+      files: [],
+      managedSkills: [{ command: 'olume:pr', dir, digest }],
+      managedFiles: Object.entries(content).map(([file, data]) => ({ path: `${dir}/${file}`, data: b64(data) })),
+    });
+    expect(reused).toEqual(sent);
+    expect(JSON.stringify(reused)).not.toContain('hooks: {}');
+    if (reused) {
+      expect(reused['SKILL.md']).not.toMatch(/!`whoami`/);
+      expect(reused['SKILL.md']).toContain('`@~/.ssh/config`');
+    }
+    host.dispose();
+  });
+
+  it('reuses only matching built-in managed skills for a guest', async () => {
+    const write = (dir: string, text: string) => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), text);
+      return dir;
+    };
+    const pr = write(path.join(root, 'own', 'pr'), 'own pr');
+    const learn = write(path.join(root, 'own', 'learn'), 'own learn');
+    const secret = write(path.join(root, 'own', 'secret'), 'plugin');
+    const started: Started[] = [];
+    const host = makeHost(started, { managedSkills: async () => [
+      { command: 'olume:pr', dir: pr }, { command: 'olume:learn', dir: learn }, { command: 'olume-plugin-x:secret', dir: secret },
+    ] });
+    const digest = await managedSkillDigest(pr);
+    const guestCaps = await host.handle(GUEST, { op: 'caps' }) as { managedSkills: { digests: Record<string, string> } };
+    const ownerCaps = await host.handle(OWNER, { op: 'caps' }) as { managedSkills: { digests: Record<string, string> } };
+    expect(Object.keys(guestCaps.managedSkills.digests).sort()).toEqual(['olume:learn', 'olume:pr']);
+    expect(Object.keys(ownerCaps.managedSkills.digests)).toContain('olume-plugin-x:secret');
+    await host.handle(GUEST, {
+      op: 'open', runId: RUN_1, agentKind: 'claude-code',
+      payload: { json: openPayload('task-1', { personal: { files: [], managedSkills: [
+        { command: 'olume:pr', dir: '.claude/skills/olume-pr', digest, reuse: true },
+        { command: 'olume:learn', dir: '.claude/skills/olume-learn', digest: '0'.repeat(64), reuse: true },
+        { command: 'olume-plugin-x:secret', dir: '.claude/skills/olume-plugin-x-secret-00000000', digest: await managedSkillDigest(secret), reuse: true },
+      ] } }) },
+    });
+    await waitForStarted(host, GUEST, RUN_1);
+    const plugin = path.join(shadowDir(GUEST, 'task-1'), '.olume', 'managed-skills', 'olume');
+    expect(started[0].input.controllerManagedSkills).toEqual({ claudePluginRoots: [plugin] });
+    expect(fs.readFileSync(path.join(plugin, 'skills', 'pr', 'SKILL.md'), 'utf8')).toBe('own pr');
+    expect(fs.existsSync(path.join(plugin, 'skills', 'learn'))).toBe(false);
+    expect(fs.existsSync(path.join(shadowDir(GUEST, 'task-1'), '.olume', 'managed-skills', 'olume-plugin-x'))).toBe(false);
+    expect(JSON.stringify(fs.readdirSync(sessionRoot(GUEST, 'task-1'), { recursive: true }))).not.toContain('secret');
+    host.dispose();
+  });
+
   it('offers every isolated agent to a guest, the same as same-account', async () => {
     const host = makeHost([]);
     const guestCaps = await host.handle(GUEST, { op: 'caps' }) as { agents: Array<{ kind: string; available: boolean }> };

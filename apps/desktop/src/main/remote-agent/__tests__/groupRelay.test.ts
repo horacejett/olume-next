@@ -1,3 +1,4 @@
+import { managedSkillDigest } from '../managedSkillDigest';
 /**
  * 供应商组替受邀者中转(docs/product-rules/provider-groups.md §4、§9)，三端同进程、经 JSON 往返模拟设备互联：
  * 受邀者 G ⇄ 组所在电脑 O(createRemoteAgentHost + groupRelay) ⇄ 组内电脑 M(createRemoteAgentHost)。
@@ -54,6 +55,7 @@ interface Started {
 }
 
 function fakeAgentHost(name: string, started: Started[], options: {
+  managedSkills?: Parameters<typeof createRemoteAgentHost>[0]['managedSkills'];
   trust: (controller: string) => 'guest' | 'owner';
   guestRelayCapable?: boolean;
   purge?: (hostSessionIds: readonly string[], nativeIds: readonly string[]) => Promise<void>;
@@ -80,6 +82,7 @@ function fakeAgentHost(name: string, started: Started[], options: {
     prepareImageEvent: options.prepareImageEvent,
     imageArtifacts: options.imageArtifacts,
     isAgentAvailable: options.isAgentAvailable ?? (() => true),
+    ...(options.managedSkills ? { managedSkills: options.managedSkills } : {}),
     startHosted: async (input) => {
       if (options.failStart) throw new Error('the agent could not start');
       await options.beforeStart?.(input);
@@ -223,6 +226,7 @@ function setup(options: {
   memberBinder?: Parameters<typeof createRemoteAgentHost>[0]['bindGuestProviderRoute'];
   /** 组所在电脑本机的 Agent 表现(组选中本机这一台时)。 */
   owner?: { failStart?: boolean; onSend?: (record: Started) => void | Promise<void>;
+    managedSkills?: Parameters<typeof createRemoteAgentHost>[0]['managedSkills'];
     prepareImageEvent?: Parameters<typeof createRemoteAgentHost>[0]['prepareImageEvent'];
     modelAccess?: Partial<NonNullable<Parameters<typeof createRemoteAgentHost>[0]['providerAccess']>>;
     directGuestExecution?: Parameters<typeof createRemoteAgentHost>[0]['directGuestExecution'];
@@ -2062,6 +2066,61 @@ describe('provider group reshare consent', () => {
     // 续接使用已有绑定，没有经过 plan，仍必须挡住旧端。
     expect(env.relay.plan).toHaveBeenCalledTimes(1);
     await env.owner.abortAll();
+  });
+
+  it('fills in managed skills the chosen group computer does not have', async () => {
+    const own = (name: string) => {
+      const dir = path.join(root, 'own', name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), name);
+      return dir;
+    };
+    const pr = own('pr');
+    const learn = own('learn');
+    const secret = own('secret');
+    const big = own('big');
+    fs.writeFileSync(path.join(big, 'asset.bin'), Buffer.alloc(600 * 1024, 1));
+    const opens: Array<{ personal: Record<string, unknown> }> = [];
+    let oldMember = false;
+    const env = setup({
+      plans: [{ kind: 'member', ...MEMBER_MINI }, { kind: 'member', ...MEMBER_MINI }],
+      owner: { managedSkills: async () => [
+        { command: 'olume:pr', dir: pr }, { command: 'olume:learn', dir: learn }, { command: 'olume-plugin-x:secret', dir: secret },
+        { command: 'olume:big', dir: big },
+      ] },
+      intercept: async (_agentDeviceId, request, forward) => {
+        if (request.op === 'caps') {
+          const caps = { ...await forward() as Record<string, unknown> };
+          delete caps.managedSkills;
+          return oldMember ? caps : { ...caps, managedSkills: { digests: { 'olume:pr': await managedSkillDigest(pr) } } };
+        }
+        if (request.op === 'open') opens.push((request.payload as { json: { personal: Record<string, unknown> } }).json);
+        return forward();
+      },
+    });
+    const personal = { files: [], managedSkills: [
+      { command: 'olume:pr', dir: '.claude/skills/olume-pr', digest: await managedSkillDigest(pr), reuse: true },
+      { command: 'olume:learn', dir: '.claude/skills/olume-learn', digest: await managedSkillDigest(learn), reuse: true },
+      { command: 'olume:big', dir: '.claude/skills/olume-big', digest: await managedSkillDigest(big), reuse: true },
+      { command: 'olume-plugin-x:secret', dir: '.claude/skills/olume-plugin-x-secret-00000000', digest: await managedSkillDigest(secret), reuse: true },
+    ] };
+    const learnFile = { path: '.claude/skills/olume-learn/SKILL.md', data: Buffer.from('learn').toString('base64') };
+    const first = await openAsGuest(env, C_AT_B, openPayload('task-1', { personal }));
+    expect(opens[0].personal).toMatchObject({
+      files: [],
+      managedSkills: [personal.managedSkills[0], { command: 'olume:learn', dir: '.claude/skills/olume-learn' }],
+      managedFiles: [learnFile],
+    });
+    expect((opens[0].personal.managedSkills as Array<Record<string, unknown>>)[1]).not.toHaveProperty('reuse');
+    await first.client.close('close', 'navigation');
+    oldMember = true;
+    const second = await openAsGuest(env, C_AT_B, openPayload('task-2', { personal }));
+    expect(opens[1].personal.files).toEqual([
+      { path: '.claude/skills/olume-pr/SKILL.md', data: Buffer.from('pr').toString('base64') },
+      learnFile,
+    ]);
+    expect(opens[1].personal).not.toHaveProperty('managedFiles');
+    await second.client.close('close', 'navigation');
   });
 });
 
