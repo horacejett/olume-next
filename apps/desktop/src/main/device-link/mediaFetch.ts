@@ -26,7 +26,7 @@
 import path from 'node:path';
 import { open, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { FILE_INLINE_MAX_BYTES } from '@cindy/device-link';
+import { FILE_INLINE_MAX_BYTES, isScopedPeer } from '@cindy/device-link';
 
 import * as imageCacheStore from '../imageCacheStore.js';
 import * as videoCacheStore from '../videoCacheStore.js';
@@ -37,10 +37,12 @@ import { getSessionFsSnapshot } from '../localDb/ipc/sessions.js';
 import { mimeOf, uploadLocalFile } from './mediaTransfer.js';
 import { createLogger } from '../logger.js';
 import { getDeviceLinkInvokeContext } from './invoke-context.js';
-import { agentNetMediaCacheScope, assertLegacyMediaAllowed, captureAgentNetMediaGuard, isAgentNetMediaReference } from './agentNetMediaRouting.js';
+import { agentNetMediaCacheScope, agentNetMediaDestination, assertLegacyMediaAllowed, captureAgentNetMediaGuard, isAgentNetMediaReference } from './agentNetMediaRouting.js';
 import { sharedTaskMediaId, withSharedTaskMedia } from './sharedTaskMediaContext.js';
 import { assertSharedTaskMedia } from './sharedTaskMediaAccess.js';
-import { fileVersion } from './fileVersion.js';
+import { fileVersion, readFileVersion } from './fileVersion.js';
+import { activeOwnerScopeKey } from '../appSessionState.js';
+import { readPreparedMedia } from './mediaReadCore.js';
 
 const log = createLogger('device-link:mediaFetch');
 
@@ -74,6 +76,8 @@ export interface MediaFetchResult {
    */
   inlineBase64?: string;
   transferRequired?: boolean;
+  playbackBase64?: string;
+  playbackOffset?: number;
   version?: string;
 }
 
@@ -440,60 +444,84 @@ export async function resolveAuthorizedMedia(arg: unknown, maximumBytes?: number
 }
 
 export async function fetchLocalMediaToOss(arg: unknown): Promise<MediaFetchResult> {
+  const scope = activeOwnerScopeKey();
+  const sharedTask = getDeviceLinkInvokeContext()?.sharedTask;
+  const assertCurrent = captureAgentNetMediaGuard(() => {
+    if (scope !== activeOwnerScopeKey()) throw new Error('DEVICE_LINK_SCOPE_CHANGED');
+    if (sharedTask && !sharedTask.isCurrent()) throw new Error('[PERMISSION_DENIED] Media access revoked');
+  });
+  const result = await fetchLocalMediaForOwner(arg, assertCurrent);
+  // 等文件关闭、缩略图渲染和传输后的版本核对全部结束，再向当前请求者交付。
+  assertCurrent();
+  return result;
+}
+
+async function fetchLocalMediaForOwner(arg: unknown, assertCurrent: () => void): Promise<MediaFetchResult> {
   const record =
     arg && typeof arg === 'object'
-      ? (arg as { url?: unknown; skipCache?: unknown; thumbnail?: unknown; prepareOnly?: unknown; metadataOnly?: unknown })
+      ? (arg as {
+          url?: unknown;
+          skipCache?: unknown;
+          thumbnail?: unknown;
+          prepareOnly?: unknown;
+          metadataOnly?: unknown;
+          mediaStart?: unknown;
+          inlineOriginal?: unknown;
+          playbackRange?: unknown;
+        })
       : {};
-  const assertCurrent = captureAgentNetMediaGuard();
+  const peer = agentNetMediaDestination();
   const { absPath, mimeType, uploadExtHint, maxBytes, sourceVersion } = await resolveAuthorizedMedia(arg);
   assertCurrent();
   const url = record.url as string;
   const sharedTask = getDeviceLinkInvokeContext()?.sharedTask;
   const mediaScope = sharedTask?.author.sharedTaskId ?? sharedTaskMediaId();
-  const transportScope = agentNetMediaCacheScope();
-  const checkTransfer = () => {
-    assertCurrent();
-    if (transportScope !== agentNetMediaCacheScope() || (sharedTask && !sharedTask.isCurrent())) {
-      throw new Error('[PERMISSION_DENIED] Media access revoked');
-    }
-  };
-  const cacheKey = (transportScope ? transportScope + '\0' : '') + (mediaScope ? `${mediaScope}:${url}` : url);
   const skipCache = record.skipCache === true;
-  if (record.prepareOnly === true && record.thumbnail !== true) {
+  const prepareLocalFile = async (): Promise<MediaFetchResult> => {
     const file = await open(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
       const before = await file.stat();
       if (!before.isFile()) throw new Error('REMOTE_FILE_NOT_REGULAR');
       if (maxBytes !== null && before.size > maxBytes) throw new Error('REMOTE_FILE_TOO_LARGE');
+      // 由调度层指定接收设备。仅同账号连接使用带内容校验的首帧与分段协议。
+      const personal = peer && !isScopedPeer(peer) && !sharedTask && !mediaScope;
+      const identity = personal ? await readFileVersion(file, absPath, before, sourceVersion) : undefined;
       const result = {
         ossKey: '',
         size: before.size,
-        version: fileVersion(absPath, before, sourceVersion),
+        version: identity?.version ?? fileVersion(absPath, before, sourceVersion),
         mimeType:
           mimeType ??
           mimeOf((uploadExtHint ?? path.extname(absPath)).replace(/^\./, '').toLowerCase()),
       };
+      if (identity && record.metadataOnly === true &&
+          (record.mediaStart !== undefined || record.playbackRange !== undefined)) {
+        const prepared = await readPreparedMedia(record, result, file, identity, absPath, sourceVersion);
+        assertCurrent();
+        if (agentNetMediaDestination() !== peer) throw new Error('DEVICE_LINK_SCOPE_CHANGED');
+        if (prepared) return prepared;
+      }
       if (record.metadataOnly === true || before.size > FILE_INLINE_MAX_BYTES) {
         log.debug(`media:fetch prepare → transfer size=${before.size} mime=${result.mimeType}`);
         return { ...result, transferRequired: true };
       }
       // Bounded read: a growing file cannot allocate an unbounded relay response.
-      const bytes = Buffer.alloc(before.size);
-      let offset = 0;
+      const bytes = identity?.bytes ?? Buffer.alloc(before.size);
+      let offset = identity?.bytes ? bytes.length : 0;
       while (offset < bytes.length) {
         const read = await file.read(bytes, offset, bytes.length - offset, offset);
         if (!read.bytesRead) throw new Error('REMOTE_FILE_CHANGED');
         offset += read.bytesRead;
       }
       const after = await file.stat();
-      if (fileVersion(absPath, after, sourceVersion) !== result.version)
+      if (fileVersion(absPath, after, sourceVersion, identity?.bytes) !== result.version)
         throw new Error('REMOTE_FILE_CHANGED');
       log.debug(`media:fetch prepare → inline size=${before.size} mime=${result.mimeType}`);
       return { ...result, inlineBase64: bytes.toString('base64') };
     } finally {
       await file.close();
     }
-  }
+  };
   if (record.thumbnail === true && canThumbnail(absPath, mimeType)) {
     try {
       // 输入体量护栏:病态大图(> 48MB)解码成本失控,直接放弃缩图走原图路径;
@@ -518,16 +546,37 @@ export async function fetchLocalMediaToOss(arg: unknown): Promise<MediaFetchResu
         url: url.slice(0, 60),
       });
     }
-    // 缩不动(输入超限/产物超限/超时/失败)→ 继续走下面的原图上传路径。
   }
+  if (record.prepareOnly === true) return prepareLocalFile();
 
+  // 仅真正中转或复用上传缓存时才需要解析接收端。
+  assertCurrent();
+  const transportScope = agentNetMediaCacheScope();
+  const checkTransfer = () => {
+    assertCurrent();
+    if (transportScope !== agentNetMediaCacheScope()) {
+      throw new Error('[PERMISSION_DENIED] Media access revoked');
+    }
+  };
+  const cacheKey = (transportScope ? transportScope + '\0' : '') + (mediaScope ? `${mediaScope}:${url}` : url);
   const resolvedMimeType =
     mimeType ?? mimeOf((uploadExtHint ?? path.extname(absPath)).replace(/^\./, '').toLowerCase());
   const streamable = /^(audio|video)\//.test(resolvedMimeType);
   // 播放器可能已清理中转对象，音视频每次取件都重新上传。
   const cacheable = !streamable && (url.startsWith('xdt-image://') || url.startsWith('cindy-media://'));
   const versioned = !cacheable && !streamable;
-  const st = cacheable || versioned ? await stat(absPath) : null;
+  const readIdentity = async () => {
+    const file = await open(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const st = await file.stat();
+      if (!st.isFile()) throw new Error('REMOTE_FILE_NOT_REGULAR');
+      return { stat: st, ...(await readFileVersion(file, absPath, st, sourceVersion)) };
+    } finally {
+      await file.close();
+    }
+  };
+  const beforeUpload = versioned ? await readIdentity() : null;
+  const st = beforeUpload?.stat ?? (cacheable ? await stat(absPath) : null);
   if (cacheable && st) {
     if (!skipCache) {
       const hit = lookupUploadCache(cacheKey, st.size, st.mtimeMs, Date.now());
@@ -562,10 +611,11 @@ export async function fetchLocalMediaToOss(arg: unknown): Promise<MediaFetchResu
   log.debug(`media:fetch ${url.slice(0, 40)} → ossKey=${uploaded.key} size=${uploaded.size}`);
   // Fallback downloads can join the same durable version cache as direct transfers.
   // A changing source remains viewable but must never be indexed under an old version.
-  const afterUpload = versioned ? await stat(absPath).catch(() => null) : null;
-  const version = st && afterUpload && uploaded.size === st.size
-    && fileVersion(absPath, st, sourceVersion) === fileVersion(absPath, afterUpload, sourceVersion)
-    ? fileVersion(absPath, st, sourceVersion) : undefined;
+  const afterUpload = versioned ? await readIdentity().catch(() => null) : null;
+  const version = beforeUpload && afterUpload && uploaded.size === beforeUpload.stat.size
+    && beforeUpload.version === afterUpload.version
+    ? beforeUpload.version : undefined;
+  checkTransfer();
   return { ossKey: uploaded.key, mimeType: uploaded.contentType, size: uploaded.size, ...(version ? { version } : {}) };
 }
 

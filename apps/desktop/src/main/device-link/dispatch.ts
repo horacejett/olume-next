@@ -139,6 +139,7 @@ import { isProviderSharePeer, isSharedTaskPeer, parseProviderSharePeer, PROVIDER
 import { captureSharedTaskPeer, captureSharedTaskPush, assertSharedTaskInvoke, sharedTaskMetadataTopic, sharedTaskAccessFailure } from './sharedTaskDispatch.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
+import { withAgentNetMediaTarget } from './agentNetMediaRouting.js';
 import { fetchLocalMediaToOss } from './mediaFetch';
 import { assertBotHistoryFileAvailable, botHistoryFileUnavailable, fetchBotHistoryFile, getBotHistoryFileKind } from './botHistoryAudio.js';
 import { BOT_IMAGE_UNAVAILABLE, botImageAccess, fetchBotHistoryImage, isBotHistoryImage } from './botHistoryImage.js';
@@ -4745,7 +4746,7 @@ async function executeRemoteInvoke(
       }
     }
     try {
-      const result = await fetchLocalMediaToOss(args[0]);
+      const result = await withAgentNetMediaTarget(src, () => fetchLocalMediaToOss(args[0]));
       return { ok: true, result };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
