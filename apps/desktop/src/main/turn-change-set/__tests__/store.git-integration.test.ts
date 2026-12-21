@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   send: vi.fn(),
   rendererSend: vi.fn(),
+  secondarySend: vi.fn(),
+  untrustedSend: vi.fn(),
+  ownerStamp: { dataOwnerId: 'account-a' as string | null, ownerGeneration: 7 },
   ownerCurrent: true,
   ownerScopeKey: 'owner-a',
 }));
@@ -16,11 +19,15 @@ const mocks = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: { getPath: () => mocks.userDataRoot },
   BrowserWindow: {
-    getAllWindows: () => [{
-      isDestroyed: () => false,
-      webContents: { send: mocks.rendererSend },
-    }],
+    getAllWindows: () => [
+      { trusted: true, webContents: { send: mocks.rendererSend } },
+      { trusted: false, webContents: { send: mocks.untrustedSend } },
+      { trusted: true, webContents: { send: mocks.secondarySend } },
+    ],
   },
+}));
+vi.mock('../../security/trustedAppRenderer.js', () => ({
+  isTrustedAppRendererWindow: (win: { trusted: boolean }) => win.trusted,
 }));
 vi.mock('../../localDb/client/current.js', () => ({
   getDbClient: () => ({ query: mocks.query }),
@@ -28,7 +35,7 @@ vi.mock('../../localDb/client/current.js', () => ({
 vi.mock('../../device-link/broadcast-tap.js', () => ({
   captureDataOwnerBroadcastScope: () => ({
     ownerScopeKey: mocks.ownerScopeKey,
-    ownerStamp: undefined,
+    ownerStamp: mocks.ownerStamp,
   }),
   isDataOwnerBroadcastScopeCurrent: (scope: { ownerScopeKey?: string }) =>
     mocks.ownerCurrent && scope.ownerScopeKey === mocks.ownerScopeKey,
@@ -62,6 +69,9 @@ describe('turn change-set sidecar store', () => {
     mocks.query.mockReset();
     mocks.send.mockReset();
     mocks.rendererSend.mockReset();
+    mocks.secondarySend.mockReset();
+    mocks.untrustedSend.mockReset();
+    mocks.ownerStamp = { dataOwnerId: 'account-a', ownerGeneration: 7 };
     mocks.ownerCurrent = true;
     mocks.ownerScopeKey = 'owner-a';
     mocks.query.mockImplementation(async (sql: string, params?: readonly unknown[]) => {
@@ -116,7 +126,7 @@ describe('turn change-set sidecar store', () => {
     expect(mocks.send).toHaveBeenCalledWith(
       'maker:turn-change-set:updated',
       expect.objectContaining({ sessionId: 'session-1', summary }),
-      undefined,
+      mocks.ownerStamp,
     );
     expect(summary).toMatchObject({
       anchorClientId: 'user-1',
@@ -436,6 +446,9 @@ describe('turn change-set sidecar store', () => {
     await finalizeTurnChangeSet('session-1', 'turn-action', 'complete');
     const [recorded] = await listTurnChangeSets('session-1');
 
+    // 记录动作之后的事件，不可把最初的 applied 推送误当作重新应用的结果。
+    const trusted = [mocks.rendererSend, mocks.secondarySend];
+    for (const send of trusted) send.mockClear();
     const undo = await applyTurnChangeSetAction('session-1', recorded!.id, 'undo');
     expect(await fs.readFile(target, 'utf8')).toBe('old\n');
     expect(undo).toMatchObject({ action: 'undo', changed: true });
@@ -445,6 +458,13 @@ describe('turn change-set sidecar store', () => {
     const reapply = await applyTurnChangeSetAction('session-1', recorded!.id, 'reapply');
     expect(await fs.readFile(target, 'utf8')).toBe('new\n');
     expect(reapply.summary.workspaceState).toBe('applied');
+    for (const send of trusted) {
+      expect(send.mock.calls).toEqual([
+        ['maker:turn-change-set:updated', { sessionId: 'session-1', summary: undo.summary }, mocks.ownerStamp],
+        ['maker:turn-change-set:updated', { sessionId: 'session-1', summary: reapply.summary }, mocks.ownerStamp],
+      ]);
+    }
+    expect(mocks.untrustedSend).not.toHaveBeenCalled();
   });
 
   it('keeps a zero-context deletion reviewable without offering unsafe actions', async () => {
@@ -795,7 +815,8 @@ describe('turn change-set sidecar store', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('does not broadcast a completed turn into a newer data-owner scope', async () => {
+  it.each(['signed-out', 'owner-replaced'])('does not broadcast a completed turn when %s', async state => {
+    if (state === 'signed-out') mocks.ownerStamp = { dataOwnerId: null, ownerGeneration: 7 };
     await beginTurnChangeSet({
       sessionId: 'session-1',
       anchorClientId: 'user-1',
@@ -821,11 +842,14 @@ describe('turn change-set sidecar store', () => {
     });
 
     const finalized = finalizeTurnChangeSet('session-1', 'turn-old-owner', 'complete');
-    mocks.ownerScopeKey = 'owner-b';
+    if (state === 'owner-replaced') mocks.ownerScopeKey = 'owner-b';
     await finalized;
 
     expect(await listTurnChangeSets('session-1')).toHaveLength(1);
     expect(mocks.rendererSend).not.toHaveBeenCalled();
+    expect(mocks.secondarySend).not.toHaveBeenCalled();
+    expect(mocks.untrustedSend).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('reverses and reapplies a pure Codex rename through Git apply', async () => {
