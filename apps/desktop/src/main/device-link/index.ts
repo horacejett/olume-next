@@ -18,6 +18,7 @@ import { configureUserDataDir } from '../userDataPath.js';
 import { bindDesktopNetworkSharing, createDesktopNetworkClient } from './desktopAgentNetTransport.js';
 import { installAgentNetMediaRouting } from './agentNetMedia.js';
 import { openLinkWebSocket } from './linkWebSocket.desktop.js';
+import { flushLinkTraffic } from './linkTraffic.desktop';
 import { tryPeerInvoke, stopFilePeers, stopFilePeerStreams, setFilePeerStreamTransport } from './filePeer';
 import { filePeerSessionStream } from './filePeerSessionRoute.js';
 import { assertBackgroundLinkAccepted, linkOpenCapabilities } from './backgroundLink';
@@ -1445,6 +1446,8 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     setRemoteInvokeBusyChangedListener(null);
     client = null;
   });
+
+  onQuit('device-link-traffic', () => flushLinkTraffic(), 'post-async');
 
   // async 阶段(被 await、先于 post-async 的关库)等 DELETE 真正落盘
   onQuit(
