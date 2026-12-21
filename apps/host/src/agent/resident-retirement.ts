@@ -8,7 +8,7 @@ import { observerOwner } from '../test-support/lifecycle-files.js';
 
 export const rebootFile = 'handover-reboot.sqlite';
 
-export async function beginResidentRetirement(profile: string, check: () => void) {
+export async function beginResidentRetirement(profile: string, check: () => void, connected = () => process.connected) {
   check();
   const lease = acquireHostRuntimeLease(profile, observerOwner);
   if (!lease.held) throw new AdmissionError(lease.reason === 'held-by-other-process'
@@ -21,7 +21,7 @@ export async function beginResidentRetirement(profile: string, check: () => void
   function assertCurrent() {
     check();
     assertHeld(observer);
-    if (!process.connected) throw new AdmissionError('HANDOVER_UNVERIFIED');
+    if (!connected()) throw new AdmissionError('HANDOVER_UNVERIFIED');
   }
   try {
     assertCurrent();
@@ -37,7 +37,7 @@ export async function beginResidentRetirement(profile: string, check: () => void
           assertCurrent();
           return { complete: root === profile, pids: [] };
         },
-        async observedTreeExited() { assertCurrent(); return process.connected; },
+        async observedTreeExited() { assertCurrent(); return connected(); },
         assertRebootWindowCovered() { throw new AdmissionError('HANDOVER_UNVERIFIED'); },
         async transports() { return { telegram: 'unused', discord: 'unused', feishu: 'unused' }; },
       },

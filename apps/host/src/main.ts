@@ -2,7 +2,8 @@ import { isIpcError } from '../../desktop/src/shared/ipc-errors.js';
 import { AdmissionError } from './handover-error.js';
 import { startIsolatedStorage } from './isolated-storage.js';
 
-if (!process.send || process.argv.length !== 2) throw new Error('须通过隔离测试入口启动');
+const serve = process.argv.length === 3 && process.argv[2] === 'serve' && process.env.OLUME_OBSERVER_ID;
+if (!process.send || (!serve && process.argv.length !== 2)) throw new Error('须通过隔离测试入口启动');
 
 function errorCode(error: unknown) {
   return error instanceof AdmissionError || isIpcError(error) ? error.code : 'INTERNAL';
@@ -26,8 +27,13 @@ async function start(): Promise<HostRuntime | null> {
   }
 }
 
-const runtime = await start();
-if (runtime) listen(runtime);
+if (serve) {
+  const { serveIsolatedHost } = await import('./serve.js');
+  await serveIsolatedHost(serve);
+} else {
+  const runtime = await start();
+  if (runtime) listen(runtime);
+}
 
 function listen(runtime: HostRuntime) {
   let stopping = false;

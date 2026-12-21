@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import type { ScanAggregateRow } from '../../../desktop/src/main/localDb/dbSlimmingScanCore.js';
 
-interface HostReply {
+export interface HostReply {
   type: string;
   code?: string;
   pid?: number;

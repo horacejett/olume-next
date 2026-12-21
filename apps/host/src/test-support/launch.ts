@@ -17,16 +17,20 @@ function newHome() {
 }
 
 // 不继承凭据、代理、NODE_OPTIONS 或产品资料路径覆盖。
+export function isolatedEnvironment(home: string, scope?: string, resident = false) {
+  return {
+    SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home,
+    APPDATA: home, LOCALAPPDATA: home, TMPDIR: home, TMP: home, TEMP: home,
+    CODEX_HOME: path.join(home, '.codex'), TSX_DISABLE_CACHE: '1', OLUME_STORAGE_PROBE: '1',
+    OLUME_TEST_SCOPE: scope, OLUME_RESIDENT: resident ? '1' : undefined,
+  };
+}
+
 function launch(home: string, scope?: string, resident = false) {
   const child = fork(new URL('../main.ts', import.meta.url), [], {
     cwd: home, execArgv: ['--import', import.meta.resolve('tsx')],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-    env: {
-      SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home,
-      APPDATA: home, LOCALAPPDATA: home, TMPDIR: home, TMP: home, TEMP: home,
-      CODEX_HOME: path.join(home, '.codex'), TSX_DISABLE_CACHE: '1', OLUME_STORAGE_PROBE: '1',
-      OLUME_TEST_SCOPE: scope, OLUME_RESIDENT: resident ? '1' : undefined,
-    },
+    env: isolatedEnvironment(home, scope, resident),
   });
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     let failure: Error | undefined;
