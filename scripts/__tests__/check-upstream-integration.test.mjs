@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { artifactSource, checkCoverage, checkDelta, checkSource, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
+import { artifactSource, compareFullTree, checkCoverage, checkDelta, checkSource, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
 
 const upstream = '1'.repeat(40);
 const tag = 'v0.1.192';
@@ -176,4 +176,21 @@ test('补丁必须落实到依赖配置、锁和已安装代码，检查不会�
   assert.throws(() => verifyDependencyPatches(cwd, 'HEAD', patches), /锁文件/);
   assert.throws(() => verifyDependencyPatches(cwd, 'HEAD', { [key]: '0'.repeat(64) }), /补丁内容/);
   assert.throws(() => verifyDependencyPatches(cwd, 'HEAD', { 'other': hash }), /缺少依赖/);
+});
+
+test('整树对照覆盖近期增量之外的依赖，并以候选提交为准', t => {
+  const { cwd, git, commit } = fixture(t);
+  writeFileSync(join(cwd, '静态依赖.js'), 'stable');
+  writeFileSync(join(cwd, 'old.js'), 'before');
+  writeFileSync(join(cwd, 'recent.js'), 'recent');
+  git('add', '.');
+  const source = commit('upstream');
+  git('rm', '静态依赖.js', 'recent.js');
+  git('update-index', '--chmod=+x', 'old.js');
+  git('commit', '-m', 'candidate');
+  const candidate = git('rev-parse', 'HEAD');
+  git('checkout', source, '--', '静态依赖.js');
+  const report = compareFullTree(cwd, source, candidate, '模块\t分类\t路径\nm\tnew\trecent.js\n');
+  assert.deepEqual(report, { total: 4, identical: 1, missing: ['静态依赖.js'], changed: ['old.js'] });
+  assert.throws(() => compareFullTree(cwd, upstream, candidate, ''), /failed/i);
 });

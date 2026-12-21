@@ -147,6 +147,32 @@ export function verifyDependencyPatches(cwd, commit, patches, installed = false)
   return entries.length;
 }
 
+function readTree(cwd, commit) {
+  return new Map(git(cwd, 'ls-tree', '-r', '-z', commit).split('\0').filter(Boolean).map(row => {
+    const i = row.indexOf('\t');
+    return [row.slice(i + 1), row.slice(0, i)];
+  }));
+}
+
+// 近期上游没有变化的文件也可能是新补丁的依赖。标记路径差异，不推断功能缺失。
+export function compareFullTree(cwd, upstream, commit, delta) {
+  ensure(sha.test(upstream) && sha.test(commit), '全树核验要求精确提交');
+  const source = readTree(cwd, upstream);
+  const candidate = readTree(cwd, commit);
+  const recent = new Set(delta.trimEnd().split('\n').slice(1).map(row => row.split('\t')[2]));
+  const missing = [];
+  const changed = [];
+  let identical = 0;
+  for (const [path, entry] of source) {
+    if (candidate.get(path) === entry) identical++;
+    else if (!recent.has(path)) {
+      if (candidate.has(path)) changed.push(path);
+      else missing.push(path);
+    }
+  }
+  return { total: source.size, identical, missing, changed };
+}
+
 // 对照归档的 Git 文件模式和对象号。精确复用的库不能只凭旧报告保持已验证状态。
 export function checkDelta(cwd, commit, plan, table, delta) {
   const counts = new Map(table.trim().split('\n').slice(1, -1).map(row => {
@@ -154,10 +180,7 @@ export function checkDelta(cwd, commit, plan, table, delta) {
     return [scope, Number(n)];
   }));
   const exact = new Set(plan.groups.filter(g => g.state === 'verified').flatMap(g => g.scope));
-  const files = new Map(git(cwd, 'ls-tree', '-r', '-z', commit).split('\0').filter(Boolean).map(row => {
-    const i = row.indexOf('\t');
-    return [row.slice(i + 1), row.slice(0, i)];
-  }));
+  const files = readTree(cwd, commit);
   const [header, ...rows] = delta.trimEnd().split('\n');
   ensure(header.split('\t')[4] === '上游' + plan.tag.split('.').at(-1), '增量报告版本不一致');
   const seen = new Set();
@@ -223,7 +246,7 @@ export async function checkLatest(plan) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    'list-delta': { type: 'boolean' }, freeze: { type: 'string' }, 'delivery-dmg': { type: 'string' }, 'team-id': { type: 'string' },
+    'list-delta': { type: 'boolean' }, 'list-tree': { type: 'boolean' }, freeze: { type: 'string' }, 'delivery-dmg': { type: 'string' }, 'team-id': { type: 'string' },
     ref: { type: 'string' }, artifact: { type: 'string' }, online: { type: 'boolean' },
     release: { type: 'boolean' }, installed: { type: 'boolean' }, 'require-parity': { type: 'boolean' },
   } });
@@ -257,6 +280,25 @@ async function main() {
   if (values['list-delta']) {
     for (const row of differences) console.log(['差异', ...row].join('\t'));
   } else if (values['require-parity']) for (const path of unchanged) console.log('复核旧版路径', path);
+  if (online || values['list-tree']) {
+    // 单仓检出可能没有上游提交。不能把未检查当成零差异，显式要求全树时必须拿到对象。
+    let available = true;
+    try { git(root, 'cat-file', '-e', plan.upstream + '^{tree}'); }
+    catch (error) {
+      if (values['list-tree'] || error.status !== 128) throw error;
+      console.warn('未核对全树，当前检出缺少上游 Git 对象', plan.upstream);
+      available = false;
+    }
+    if (available) {
+      const tree = compareFullTree(root, plan.upstream, commit, delta);
+      console.log('上游全树', tree.total, '同路径同内容和模式', tree.identical,
+        '近期增量外未见同路径', tree.missing.length, '增量外内容或模式不同', tree.changed.length);
+      if (values['list-tree']) {
+        for (const path of tree.missing) console.log('增量外\t未见同路径\t' + path);
+        for (const path of tree.changed) console.log('增量外\t内容或模式不同\t' + path);
+      }
+    }
+  }
   console.log('尚未完成的模块组', open.length);
   if (values['require-parity']) for (const item of open) console.log(item);
   if (online) await checkLatest(plan);
