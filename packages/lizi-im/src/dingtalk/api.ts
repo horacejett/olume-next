@@ -260,6 +260,37 @@ export class DingTalkApiClient {
     );
   }
 
+  async downloadFile(
+    downloadCode: string,
+    maxBytes: number,
+    guardedMediaFetcher?: DingTalkMediaFetcher,
+    isCurrent?: () => boolean,
+  ): Promise<Uint8Array> {
+    const normalizedDownloadUrl = await this.getDownloadUrl(downloadCode, isCurrent);
+    if (isCurrent?.() === false) throw new Error("DINGTALK_FILE_DOWNLOAD_STALE");
+    let bytes: Uint8Array;
+    if (guardedMediaFetcher) {
+      try {
+        bytes = (await guardedMediaFetcher(normalizedDownloadUrl, maxBytes)).buffer;
+      } catch {
+        throw new Error("dingtalk guarded media download failed");
+      }
+    } else {
+      const res = await this.fetchTrustedMedia(normalizedDownloadUrl);
+      if (!res.ok)
+        throw new Error(`dingtalk media download failed: HTTP ${res.status}`);
+      if (Number(res.headers.get("content-length") ?? 0) > maxBytes) {
+        await res.body?.cancel();
+        throw new Error("dingtalk media exceeds the file size limit");
+      }
+      bytes = await readBodyLimited(res, maxBytes);
+    }
+    if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) {
+      throw new Error("dingtalk media has an invalid file size");
+    }
+    return bytes;
+  }
+
   async downloadPdf(
     downloadCode: string,
     guardedMediaFetcher: DingTalkMediaFetcher,

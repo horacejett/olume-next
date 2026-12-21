@@ -428,6 +428,50 @@ describe("DingTalkIM", () => {
     }
   });
 
+  it("stages direct-chat files through the host SSRF guard", async () => {
+    const { host, secrets } = makeHost();
+    secrets.set("dingtalk-bot-owner-user-id", "owner-1");
+    const fetchRemoteImage = vi.fn(async () => ({ buffer: Uint8Array.from([1, 2, 3]), mimeType: "application/octet-stream" }));
+    host.media = {
+      getCachedImage: vi.fn(async () => null),
+      cacheImage: vi.fn(async () => { throw new Error("unexpected image cache"); }),
+      resolveMediaUrl: vi.fn(() => null),
+      fetchRemoteImage,
+    };
+    const stage = vi.fn(async () => ({ absPath: "/staged/report.zip", discard: vi.fn(async () => undefined) }));
+    host.files = { stage };
+    const client = new FakeClient();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith("/messageFiles/download")) {
+        return new Response(JSON.stringify({ downloadUrl: "https://files.example-cdn.net/signed" }));
+      }
+      return new Response(JSON.stringify({ accessToken: "test-token", expireIn: 7200 }));
+    });
+    const im = new DingTalkIM(host, { clientFactory: () => client, fetcher });
+    const received: IMMessageEvent[] = [];
+    im.onMessage((event) => received.push(event));
+    try {
+      await im.init();
+      client.emit(directMessage({ msgId: "file-1", msgtype: "file", content: { downloadCode: "file-code", fileName: "report.zip" } }));
+      client.emit(directMessage({ msgId: "video-1", msgtype: "video", content: { downloadCode: "video-code" } }), "callback-2");
+      await vi.waitFor(() => expect(received).toHaveLength(2));
+      expect(fetchRemoteImage).toHaveBeenCalledWith("https://files.example-cdn.net/signed", 20 * 1024 * 1024);
+      expect(stage).toHaveBeenCalledWith({ integration: "dingtalk", buffer: Uint8Array.from([1, 2, 3]), fileName: "report.zip" });
+      expect(received[0]?.attachments).toEqual([
+        { kind: "file", absPath: "/staged/report.zip", originalName: "report.zip", mimeType: "application/octet-stream" },
+      ]);
+      expect(received[1]?.attachments).toEqual([
+        { kind: "file", absPath: "/staged/report.zip", originalName: "dingtalk-video.mp4", mimeType: "video/mp4" },
+      ]);
+
+      fetchRemoteImage.mockRejectedValueOnce(new Error("blocked"));
+      client.emit(directMessage({ msgId: "file-2", msgtype: "file", content: { downloadCode: "file-code", fileName: "x.zip" } }), "callback-3");
+      await vi.waitFor(() => expect(received).toHaveLength(3));
+      expect(received[2]?.attachments).toEqual([]);
+      expect(received[2]?.unsupported).toEqual([{ type: "file", label: "文件（下载失败）：x.zip" }]);
+    } finally { await im.dispose(); }
+  });
+
   it("discards a staged inbound PDF when the originating connection was replaced", async () => {
     const { host, secrets } = makeHost();
     secrets.set("dingtalk-bot-owner-user-id", "owner-1");
