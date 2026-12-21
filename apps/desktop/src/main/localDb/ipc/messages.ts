@@ -1176,6 +1176,7 @@ export async function commitContextRebuild(
     sourceModel?: string | null;
     sourceProviderId?: string | null;
     expectedClearedAt?: number | null;
+    expectedSdkSessionId?: string;
     replacementRoute?: ContextRebuildArgs['replacementRoute'];
   },
 ): Promise<{ updatedAt: number }> {
@@ -1189,8 +1190,8 @@ export async function commitContextRebuild(
       consumed: false,
       reason: meta.reason,
       sourceUserClientId: meta.sourceUserClientId,
-      ...(meta.replacementRoute
-        ? { sourceSdkSessionId: meta.replacementRoute.expectedSdkSessionId }
+      ...(meta.replacementRoute || meta.expectedSdkSessionId
+        ? { sourceSdkSessionId: meta.replacementRoute?.expectedSdkSessionId ?? meta.expectedSdkSessionId }
         : {}),
       ...(meta.sourceAgentKind ? { sourceAgentKind: meta.sourceAgentKind } : {}),
       ...(meta.sourceModel !== undefined ? { sourceModel: meta.sourceModel } : {}),
@@ -1200,11 +1201,14 @@ export async function commitContextRebuild(
     updatedAt: now,
     expectedClearedAt: meta.expectedClearedAt ?? null,
     ...(meta.replacementRoute ? { replacementRoute: meta.replacementRoute } : {}),
+    ...(meta.expectedSdkSessionId !== undefined ? { expectedSdkSessionId: meta.expectedSdkSessionId } : {}),
   });
   return { updatedAt: now };
 }
 
 export async function findLatestContextRebuildMeta(sessionId: string): Promise<{
+  createdAt: number;
+  rowid: number;
   reason?: string;
   sourceUserClientId?: string | null;
   sourceAgentKind?: 'cc' | 'codex' | 'pi';
@@ -1213,7 +1217,7 @@ export async function findLatestContextRebuildMeta(sessionId: string): Promise<{
 } | null> {
   const db = getDbClient().drizzle;
   const [row] = await db
-    .select({ content: messages.content })
+    .select({ content: messages.content, createdAt: messages.createdAt, rowid: messageRowid })
     .from(messages)
     .where(and(eq(messages.sessionId, sessionId), eq(messages.role, 'context_rebuild')))
     .orderBy(desc(messages.createdAt), desc(messageRowid))
@@ -1228,6 +1232,8 @@ export async function findLatestContextRebuildMeta(sessionId: string): Promise<{
       sourceProviderId?: unknown;
     };
     return {
+      createdAt: row.createdAt,
+      rowid: row.rowid,
       reason: typeof parsed.reason === 'string' ? parsed.reason : undefined,
       sourceUserClientId:
         typeof parsed.sourceUserClientId === 'string' ? parsed.sourceUserClientId : null,
@@ -2594,6 +2600,7 @@ export async function listMessagesForAgentHandoff(
   role?: 'user' | 'authorization',
 ): Promise<
   Array<{
+    rowid: number;
     clientId: string;
     role: string;
     content: unknown;
@@ -2679,6 +2686,7 @@ export async function listMessagesForAgentHandoff(
         return null;
       }
       return {
+        rowid: r.rowid,
         clientId: r.clientId,
         role: r.role,
         content,
@@ -2692,6 +2700,7 @@ export async function listMessagesForAgentHandoff(
 
 /** 换窗身份用：不受 handoff 400 行窗口限制，找最近一条非 rewind 的 user。 */
 export async function findLatestUserMessageForRebuild(sessionId: string): Promise<{
+  rowid: number;
   clientId: string;
   role: string;
   content: unknown;
@@ -2709,6 +2718,7 @@ export async function findLatestUserMessageForRebuild(sessionId: string): Promis
   const afterClear = clearedAt === null ? undefined : gt(messages.createdAt, clearedAt);
   const rows = await db
     .select({
+      rowid: messageRowid,
       clientId: messages.clientId,
       role: messages.role,
       content: messages.content,
@@ -2755,6 +2765,7 @@ export async function findLatestUserMessageForRebuild(sessionId: string): Promis
           : '';
     if (isSyntheticTriggerText(text)) continue;
     return {
+      rowid: r.rowid,
       clientId: r.clientId,
       role: r.role,
       content,
