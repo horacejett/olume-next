@@ -18,6 +18,42 @@ function harness() {
 }
 
 describe('permanent Bot model selection', () => {
+  it('reapplies the persisted lane override if saving the companion default fails', async () => {
+    const h = harness();
+    const override = { ...h.state.chain[0]!, model: 'plugin-override' };
+    let current = h.state.current as Parameters<typeof h.apply>[1];
+    const reconcile = createBotModelRouteReconciler({ ownerEpoch: () => 'owner',
+      read: async (_id, _purpose, options) => ({ ...h.state, current,
+        chain: options?.ignorePluginImOverride ? h.state.chain : [override] }),
+      apply: async (_id, route) => { current = route; },
+    });
+    await reconcile('lane');
+    expect(current.model).toBe('plugin-override');
+    await expect(reconcile.restorePluginImDefault('lane', () => {}, async () => { throw new Error('save failed'); }))
+      .rejects.toThrow('save failed');
+    expect(current.model).toBe(h.state.chain[0]?.model);
+    await reconcile('lane');
+    expect(current.model).toBe('plugin-override');
+  });
+
+  it.each(['remote', 'read-only', 'revoked'] as const)('retains the IM override during %s restoration', async reason => {
+    const h = harness();
+    let active = true;
+    const reconcile = createBotModelRouteReconciler({
+      ownerEpoch: () => 'owner', withSessionLock: withSendToSessionLock,
+      read: async () => ({
+        ...h.state, localOnly: true, isReadOnlyCopy: () => reason === 'read-only',
+        chain: reason === 'remote' ? [{ ...h.state.chain[0]!, agentDeviceId: 'remote-computer' }] : h.state.chain,
+      }),
+      apply: async () => { active = false; },
+    });
+    const clear = vi.fn(async () => {});
+    const guard = () => { if (!active) throw new Error('Binding revoked'); };
+    await expect(reconcile.restorePluginImDefault('lane', guard, clear))
+      .rejects.toThrow(reason === 'revoked' ? 'Binding revoked' : 'PRECONDITION_FAILED');
+    expect(clear).not.toHaveBeenCalled();
+  });
+
   it('stops a send instead of retaining the old runtime model when no enabled default remains', async () => {
     const h = harness();
     h.state.chain = [];

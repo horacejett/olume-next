@@ -92,6 +92,22 @@ describe('IM plugin task bridge', () => {
     expect(handler).toHaveBeenCalledTimes(4);
   });
 
+  it('allows only a local model choice or restoration of the BOT default', async () => {
+    const lane = { botId: 'bot', routeKey: 'group' };
+    const route = { agentKind: 'pi', providerId: 'local', model: 'text', effort: 'low', fastMode: false };
+    await tasks.ensureLane({ ...lane, chatType: 'group', routeOverride: { route } });
+    await tasks.setLaneModel({ ...lane, expectedRevision: 1, route });
+    await tasks.setLaneModel({ ...lane, expectedRevision: 2, route: 'plugin-default' });
+    for (const bad of [{ ...route, agentDeviceId: 'remote' }, { ...route, permissionMode: 'auto' }, {}]) {
+      await expect(tasks.setLaneModel({ ...lane, expectedRevision: 1, route: bad })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    }
+    await expect(tasks.ensureLane({ ...lane, chatType: 'group', routeOverride: { route, permissionMode: 'auto' } }))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    delete ghost.targetCapabilityApproved;
+    await expect(tasks.setLaneModel({ ...lane, expectedRevision: 2, route: 'plugin-default' })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(handler).toHaveBeenCalledTimes(3);
+  });
+
   it('denies target revocation before and after dispatch', async () => {
     handler.mockImplementationOnce(async () => {
       delete ghost.targetCapabilityApproved;

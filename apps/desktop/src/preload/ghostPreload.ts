@@ -77,7 +77,7 @@ contextBridge.exposeInMainWorld('cindy', {
     },
   ])),
   tasks: Object.fromEntries(
-    ['capabilities', 'models', 'reportStatus', 'listBindings', 'setPairingCandidates', 'ensureLane', 'listLanes', 'archiveLane', 'resetLane', 'setModel', 'requestWriteAccess', 'startTeam', 'getTeam', 'setTeamPlan', 'releaseWorker', 'create', 'list', 'get', 'send', 'getRun', 'listRuns', 'cancel', 'readMessages', 'setHidden'].map(kind => [
+    ['capabilities', 'models', 'reportStatus', 'listBindings', 'setPairingCandidates', 'ensureLane', 'listLanes', 'archiveLane', 'resetLane', 'setLaneModel', 'setModel', 'requestWriteAccess', 'startTeam', 'getTeam', 'setTeamPlan', 'releaseWorker', 'create', 'list', 'get', 'send', 'getRun', 'listRuns', 'cancel', 'readMessages', 'setHidden'].map(kind => [
       kind, async (req: Record<string, unknown> = {}): Promise<unknown> => {
         const result = await ipcRenderer.invoke('ghost-pipe:send', { ...req, type: 'tasks-request', kind });
         if (result?.ok === true) return result.data;

@@ -368,6 +368,24 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
     readDispatchAdmission,
     assertImTaskDispatch: (pluginId: string, taskId: string, admission: PluginImTaskAdmission) =>
       assertDispatch(pluginId, taskId, undefined, admission),
+    applyImLaneModel: async (pluginId: string, taskId: string, selected: PluginTaskRoute, assertCurrent: () => void | Promise<void>) => {
+      await assertCurrent();
+      deps.assertAuthorized(pluginId);
+      const route = await deps.resolveRoute(pluginId, selected);
+      if (!deps.setModel) return fail('ROUTE_UNAVAILABLE', 'IM lanes require a local model route');
+      const validate = async () => {
+        await assertCurrent();
+        const view = await deps.readSession(taskId, true);
+        if (!view || view.status !== 'active') return fail('TASK_NOT_FOUND', 'Local IM task not found');
+        await assertCurrent();
+        deps.assertCurrent();
+        deps.assertAuthorized(pluginId);
+      };
+      await validate();
+      const result = await deps.setModel(taskId, route, validate);
+      await validate();
+      return result;
+    },
     relocatePlugin: (from: string, to: string) => exclusive(async () => {
       await deps.store.relocatePlugin(from, to);
       deps.assertCurrent();
