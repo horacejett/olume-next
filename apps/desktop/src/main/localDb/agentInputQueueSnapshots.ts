@@ -177,7 +177,7 @@ export async function readInputDeliveryReceipts(
     throw new Error('Input delivery snapshot unavailable');
   }
   // Match restoration's per-entry validation without rewriting the durable snapshot.
-  const pending = new Set(raw.filter(isRestorableQueuedMessage).map((item) => item.clientId));
+  const pending = new Set(raw.filter(item => isRestorableQueuedMessage(item)).map((item) => item.clientId));
   const rows = await owner.client.drizzle.select({
     clientId: messages.clientId, role: messages.role, rewindAt: messages.rewindAt,
     // /clear hides history without deleting rows. Read the boundary with the row
@@ -367,7 +367,9 @@ export async function loadAgentInputQueueSnapshotCounts(
   return counts;
 }
 
-export function isRestorableQueuedMessage(value: unknown): value is AgentInputQueuedMessage {
+// Copyright 2026 XD Inc. Apache-2.0。移植自 makecindy/cindy v0.1.198
+// agentInputQueueSnapshots.ts。ACP 允许按会话读回，不扩大冷启动扫描和跨设备派发范围。
+function isQueuedMessageShape(value: unknown): value is AgentInputQueuedMessage {
   if (!value || typeof value !== 'object') return false;
   const msg = value as AgentInputQueuedMessage;
   return (
@@ -375,10 +377,17 @@ export function isRestorableQueuedMessage(value: unknown): value is AgentInputQu
     typeof msg.text === 'string' &&
     typeof msg.persistedContent === 'string' &&
     !!msg.chatMessage && typeof msg.chatMessage === 'object' &&
-    !!msg.createOpts && typeof msg.createOpts === 'object' &&
-    (msg.createOpts.agentKind === 'claude-code' ||
-      msg.createOpts.agentKind === 'codex' ||
-      msg.createOpts.agentKind === 'pi')
+    !!msg.createOpts && typeof msg.createOpts === 'object'
+  );
+}
+
+export function isRestorableQueuedMessage(value: unknown, scope?: 'network-recovery'): value is AgentInputQueuedMessage {
+  if (!isQueuedMessageShape(value)) return false;
+  return (
+    value.createOpts.agentKind === 'claude-code' ||
+    value.createOpts.agentKind === 'codex' ||
+    value.createOpts.agentKind === 'pi' ||
+    (value.createOpts.agentKind === 'acp' && (scope === undefined || scope === 'network-recovery'))
   );
 }
 
@@ -390,12 +399,14 @@ export function isRestorableQueuedMessage(value: unknown): value is AgentInputQu
 export async function loadAgentInputQueueSnapshot(
   sessionId: string,
 ): Promise<AgentInputQueuedMessage[]> {
-  const db = getDbClient().drizzle;
-  const rows = await db
+  const owner = queueOwner();
+  const rows = await owner.client.drizzle
     .select({ payload: agentInputQueueSnapshots.payload })
     .from(agentInputQueueSnapshots)
     .where(eq(agentInputQueueSnapshots.sessionId, sessionId))
     .limit(1);
+  // OLUME 在返回内容或发起修复写入前，先确认异步查询仍属于当前账号。
+  assertQueueOwner(owner);
   const payload = rows[0]?.payload;
   if (payload === undefined) return [];
   let parsed: unknown;
@@ -409,7 +420,7 @@ export async function loadAgentInputQueueSnapshot(
     void saveAgentInputQueueSnapshot(sessionId, []).catch(() => undefined);
     return [];
   }
-  const validItems = parsed.filter(isRestorableQueuedMessage);
+  const validItems = parsed.filter(item => isRestorableQueuedMessage(item));
   const items = validItems.map(sanitizeQueuedMessageForPersistence);
   if (items.length !== parsed.length) {
     log.warn('dropped malformed rows from queue snapshot', {

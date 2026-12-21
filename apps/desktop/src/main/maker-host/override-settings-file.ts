@@ -1,3 +1,5 @@
+// Copyright 2026 XD Inc. Apache-2.0. 移植自 makecindy/cindy v0.1.198。
+// OLUME 在普通提交和锁内更新的最终写入点也复核原文件与账号作用域。
 import fs from 'node:fs';
 import { renameSyncWithRetry } from '../utils/atomicWriteFile.js';
 import { readBoundedFileNoFollowSync } from '../utils/readBoundedFile.js';
@@ -23,6 +25,7 @@ export interface OverrideSettingsCommitOptions {
   assertCurrent?: () => void;
   assertWritable?: () => void;
   beforePublish?: () => Promise<void>;
+  coordinatePublish?: (publish: () => string) => Promise<void>;
 }
 
 export class OverrideSettingsError extends Error {
@@ -45,6 +48,15 @@ export interface OverrideSettingsState<T> {
   customizedKeys: string[];
 }
 
+export type LockedPublication = (publish: () => void) => Promise<void>;
+
+type AtomicUpdateOptions = {
+  preserveDefaults?: boolean;
+  assertWritable?: () => void;
+  prepareLockedWrite?: () => void;
+  publishLocked?: LockedPublication;
+};
+
 export interface OverrideSettingsFile<T> {
   read(): T;
   readStrict(): T;
@@ -59,7 +71,7 @@ export interface OverrideSettingsFile<T> {
   writePatchAtomic(patch: Partial<T>, options?: { preserveDefaults?: boolean; assertWritable?: () => void }): Promise<void>;
   updateAtomic(
     updater: (current: OverrideSettingsState<T>) => Partial<T> | null,
-    options?: { preserveDefaults?: boolean; assertWritable?: () => void; prepareLockedWrite?: () => void },
+    options?: AtomicUpdateOptions,
   ): Promise<T>;
   reset(): T;
   resetAtomic(options?: { assertWritable?: () => void }): Promise<T>;
@@ -254,25 +266,31 @@ export function createOverrideSettingsFile<T>(options: {
     mutation: OverrideSettingsMutation<T> | OverrideSettingsMutationFactory<T>,
     commitOptions: OverrideSettingsCommitOptions = {},
   ): Promise<OverrideSettingsSnapshot<T> & { status: 'ready' }> {
+    const file = options.filePath();
+    const scope = options.scopeKey?.();
+    const checkScope = () => {
+      if (options.filePath() !== file || options.scopeKey?.() !== scope) throw new OverrideSettingsError('SCOPE_CHANGED');
+    };
     const checkWritable = () => {
       options.assertWritable?.();
       commitOptions.assertWritable?.();
+      checkScope();
     };
-    const file = options.filePath();
-    const scope = options.scopeKey?.();
-    checkWritable();
-    commitOptions.assertCurrent?.();
+    const check = () => {
+      checkWritable();
+      if (commitOptions.assertCurrent) {
+        commitOptions.assertCurrent();
+        checkScope();
+      }
+    };
+    check();
     fs.mkdirSync(pathDirname(file), { recursive: true });
     return withCrossProcessLock(
       `${file}.lock`,
       { label: `${options.label}-settings`, waitMs: 12_000, beforeAttempt: checkWritable },
       async (lock) => {
         if (!lock.held) throw new OverrideSettingsError('BUSY');
-        if (options.filePath() !== file || options.scopeKey?.() !== scope) {
-          throw new OverrideSettingsError('SCOPE_CHANGED');
-        }
-        checkWritable();
-        commitOptions.assertCurrent?.();
+        check();
         let maxBytes = options.maxBytes;
         if (commitOptions.maxGrowthBytes !== undefined) {
           try {
@@ -287,10 +305,28 @@ export function createOverrideSettingsFile<T>(options: {
         if (commitOptions.expectedRevision !== undefined && before.revision !== commitOptions.expectedRevision) {
           throw new OverrideSettingsError('CONFLICT');
         }
+        const coordinate = commitOptions.coordinatePublish;
+        const publish = async (coordinateWrite: NonNullable<typeof coordinate>, revision: string, write?: () => void) => {
+          let open = true;
+          let completed = false;
+          try {
+            await coordinateWrite(() => {
+              if (!open) throw new OverrideSettingsError('CONFLICT');
+              open = false;
+              check();
+              write?.();
+              completed = true;
+              return revision;
+            });
+            if (!completed) throw new OverrideSettingsError('CONFLICT');
+          } finally {
+            open = false;
+          }
+        };
         const change = typeof mutation === 'function' ? mutation(before, clone(cached!.overrides) as Partial<T> & Record<string, unknown>) : mutation;
         if (!Object.keys(change.set ?? {}).length && !change.clear?.length) {
-          checkWritable();
-          commitOptions.assertCurrent?.();
+          if (coordinate) await publish(coordinate, before.revision);
+          else check();
           return before;
         }
         const overrides = { ...cached!.overrides };
@@ -300,10 +336,16 @@ export function createOverrideSettingsFile<T>(options: {
         const prepared = prepareState(overrides, before.defaults);
         const receipt = { ...clone(toPublicState(prepared)), status: 'ready' as const,
           revision: createHmac('sha256', revisionKey).update(stableStringify({ file, scope, defaults: before.defaults, overrides })).digest('base64url') };
+        const serialized = coordinate ? serializeOverrides(overrides, maxBytes, commitOptions.compactIfOversized) : undefined;
         if (commitOptions.beforePublish) await commitOptions.beforePublish();
-        checkWritable();
-        commitOptions.assertCurrent?.();
-        writeOverrides(overrides, prepared, maxBytes, commitOptions.compactIfOversized, checkWritable);
+        if (coordinate) {
+          await publish(coordinate, receipt.revision, () => writeOverrides(
+            overrides, prepared, maxBytes, commitOptions.compactIfOversized, check, serialized,
+          ));
+        } else {
+          check();
+          writeOverrides(overrides, prepared, maxBytes, commitOptions.compactIfOversized, checkWritable);
+        }
         return receipt;
       },
     );
@@ -404,14 +446,20 @@ export function createOverrideSettingsFile<T>(options: {
 
   async function updateAtomic(
     updater: (current: OverrideSettingsState<T>) => Partial<T> | null,
-    writeOptions?: { preserveDefaults?: boolean; assertWritable?: () => void; prepareLockedWrite?: () => void },
+    writeOptions?: AtomicUpdateOptions,
   ): Promise<T> {
+    const file = options.filePath();
+    const scopeKey = options.scopeKey?.();
+    const checkScope = () => {
+      if (options.filePath() !== file || options.scopeKey?.() !== scopeKey) {
+        throw new Error(`${options.label} settings scope changed while waiting for the write lock`);
+      }
+    };
     const checkWritable = () => {
       options.assertWritable?.();
       writeOptions?.assertWritable?.();
+      checkScope();
     };
-    const file = options.filePath();
-    const scopeKey = options.scopeKey?.();
     checkWritable();
     fs.mkdirSync(pathDirname(file), { recursive: true });
     return withCrossProcessLock(
@@ -421,20 +469,37 @@ export function createOverrideSettingsFile<T>(options: {
         if (!status.held) {
           throw new Error(`${options.label} settings are busy in another process`);
         }
-        if (options.filePath() !== file || options.scopeKey?.() !== scopeKey) {
-          throw new Error(
-            `${options.label} settings scope changed while waiting for the write lock`,
-          );
+        const commit = () => {
+          checkWritable();
+          if (writeOptions?.prepareLockedWrite) {
+            writeOptions.prepareLockedWrite();
+            checkScope();
+          }
+          refreshLockedState();
+          const current = readWritableState();
+          const patch = updater(current);
+          if (patch === null) {
+            checkScope();
+            return current.value;
+          }
+          checkWritable();
+          writePatch(patch, writeOptions, checkWritable);
+          return readState().value;
+        };
+        if (!writeOptions?.publishLocked) return commit();
+        let available = true;
+        let result: { value: T } | undefined;
+        try {
+          await writeOptions.publishLocked(() => {
+            if (!available) throw new Error('Expired settings publication');
+            available = false;
+            result = { value: commit() };
+          });
+        } finally {
+          available = false;
         }
-        checkWritable();
-        writeOptions?.prepareLockedWrite?.();
-        refreshLockedState();
-        const current = readWritableState();
-        const patch = updater(current);
-        if (patch === null) return current.value;
-        checkWritable();
-        writePatch(patch, writeOptions, checkWritable);
-        return readState().value;
+        if (!result) throw new Error('Missing settings publication');
+        return result.value;
       },
     );
   }
@@ -450,12 +515,24 @@ export function createOverrideSettingsFile<T>(options: {
     };
   }
 
+  function serializeOverrides(overrides: Record<string, unknown>, maxBytes?: number, compactIfOversized = false) {
+    let serialized = JSON.stringify(overrides, null, 2);
+    if (maxBytes !== undefined && Buffer.byteLength(serialized, 'utf-8') > maxBytes) {
+      if (compactIfOversized) serialized = JSON.stringify(overrides);
+      if (!compactIfOversized || Buffer.byteLength(serialized, 'utf-8') > maxBytes) {
+        throw new Error(`file exceeds ${maxBytes} byte limit`);
+      }
+    }
+    return serialized;
+  }
+
   function writeOverrides(
     overrides: Record<string, unknown>,
     prepared = prepareState(overrides),
     maxBytes = options.maxBytes,
     compactIfOversized = false,
     beforePublish?: () => void,
+    validated?: string,
   ): void {
     if (Object.keys(overrides).length === 0) {
       reset(beforePublish);
@@ -470,13 +547,7 @@ export function createOverrideSettingsFile<T>(options: {
       }
     };
     const tmp = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
-    let serialized = JSON.stringify(overrides, null, 2);
-    if (maxBytes !== undefined && Buffer.byteLength(serialized, 'utf-8') > maxBytes) {
-      if (compactIfOversized) serialized = JSON.stringify(overrides);
-      if (!compactIfOversized || Buffer.byteLength(serialized, 'utf-8') > maxBytes) {
-        throw new Error(`file exceeds ${maxBytes} byte limit`);
-      }
-    }
+    const serialized = validated ?? serializeOverrides(overrides, maxBytes, compactIfOversized);
     fs.mkdirSync(pathDirname(file), { recursive: true });
     checkPublish();
     const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL
@@ -644,7 +715,11 @@ export function createOverrideSettingsFile<T>(options: {
 
 export interface PortableOverrideSettings {
   readCustomized(): Record<string, unknown>;
-  applyPatch(select: (customizedHere: Record<string, unknown>) => Record<string, unknown>, assertWritable?: () => void): Promise<boolean>;
+  applyPatch(
+    select: (customizedHere: Record<string, unknown>) => Record<string, unknown>,
+    assertWritable?: () => void,
+    publishLocked?: LockedPublication,
+  ): Promise<boolean>;
 }
 
 class NothingToWrite extends Error {}
@@ -680,9 +755,11 @@ export function portableOverrideSettings<T>(
   };
   return {
     readCustomized() {
-      return customizedOf(resolve().readState());
+      const current = resolve();
+      current.invalidateIfChanged();
+      return customizedOf(current.readState());
     },
-    async applyPatch(select, assertWritable) {
+    async applyPatch(select, assertWritable, publishLocked) {
       try {
         await resolve().updateAtomic((state) => {
           const known = new Set([
@@ -695,7 +772,7 @@ export function portableOverrideSettings<T>(
           );
           if (Object.keys(values).length === 0) throw new NothingToWrite();
           return values as Partial<T>;
-        }, { preserveDefaults: true, assertWritable });
+        }, { preserveDefaults: true, assertWritable, publishLocked });
         return true;
       } catch (error) {
         if (error instanceof NothingToWrite) return false;

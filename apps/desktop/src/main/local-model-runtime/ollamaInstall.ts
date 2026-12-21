@@ -1,11 +1,21 @@
+// Copyright 2026 XD Inc. Apache-2.0. OLUME 适配 makecindy/cindy v0.1.198 ollamaInstall.ts。
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 
-import { download as downloadFile, cleanup as cleanupDownload } from '../downloader/index.js';
+import {
+  download as downloadFile,
+  cleanup as cleanupDownload,
+  createDownloadProgressReporter,
+  type DownloadOptions,
+} from '../downloader/service.js';
 
-import type { LocalRuntimeInstallProgress } from '../../shared/localModelRuntime.js';
+import {
+  downloadPhaseOfInstall,
+  type LocalRuntimeInstallPhase,
+  type LocalRuntimeInstallProgress,
+} from '../../shared/localModelRuntime.js';
 import {
   isAllowedOllamaDownloadUrl,
   OLLAMA_GITHUB_API_LATEST,
@@ -83,9 +93,11 @@ export async function downloadOfficialAsset(
   opts: {
     signal?: AbortSignal;
     onProgress?: (completed: number, total: number, speedBps?: number) => void;
-  } = {},
+  } & Pick<DownloadOptions, 'onRetry' | 'onVerifying' | 'assertBeforeWrite' | 'request'> = {},
 ): Promise<void> {
   await downloadFile({
+    request: opts.request,
+    assertBeforeWrite: opts.assertBeforeWrite,
     url: asset.url,
     targetPath: destPath,
     sha256: asset.sha256,
@@ -95,6 +107,8 @@ export async function downloadOfficialAsset(
     signal: opts.signal,
     onProgress: ({ loaded, total, speedBps }) =>
       opts.onProgress?.(loaded, total ?? asset.sizeBytes, speedBps),
+    onRetry: opts.onRetry,
+    onVerifying: opts.onVerifying,
   });
 }
 
@@ -157,45 +171,81 @@ export async function installOfficialSidecar(
     download?: typeof downloadOfficialAsset;
     extract?: typeof extractOfficialArchive;
     resolve?: typeof resolveOfficialSidecarAsset;
+    check?: () => void;
+    request?: DownloadOptions['request'];
   } = {},
 ): Promise<{ version: string; binary: string }> {
   const platform = opts.platform ?? process.platform;
   const arch = opts.arch ?? process.arch;
   const emit = (progress: LocalRuntimeInstallProgress) => opts.onProgress?.(progress);
-  emit({ phase: 'resolving', done: false });
+  let installPhase: LocalRuntimeInstallPhase = 'resolving';
+  let version: string | undefined = undefined;
+  const reporter = createDownloadProgressReporter({
+    initialPhase: downloadPhaseOfInstall(installPhase),
+    emit: (download) => {
+      if (opts.signal?.aborted) return;
+      if (download.phase === 'downloading' || download.phase === 'retrying') {
+        installPhase = 'downloading';
+      } else if (download.phase === 'verifying') {
+        installPhase = 'verifying';
+      }
+      emit({
+        phase: installPhase,
+        ...(version ? { version } : {}),
+        ...(download.total !== null ? { total: download.total, completed: download.loaded } : {}),
+        ...(download.percent !== null ? { percent: Math.round(download.percent) } : {}),
+        ...(download.speedBps > 0 ? { bytesPerSecond: download.speedBps } : {}),
+        done: false,
+        download,
+      });
+    },
+  });
+  const step = (phase: LocalRuntimeInstallPhase) => {
+    installPhase = phase;
+    reporter.setPhase(downloadPhaseOfInstall(phase));
+  };
+  emit({ phase: 'resolving', done: false, download: reporter.snapshot() });
   const resolve = opts.resolve ?? resolveOfficialSidecarAsset;
   const asset = await resolve(opts.fetchImpl, platform, arch, opts.signal);
   if (opts.signal?.aborted) throw new Error('aborted');
+  version = asset.version;
   const root = ollamaRuntimeRoot(userDataDir);
-  const archivePath = path.join(root, 'downloads', asset.assetName);
-  const destDir = path.join(root, `v${asset.version}`);
-  try {
-    emit({
-      phase: 'downloading',
-      version: asset.version,
-      total: asset.sizeBytes,
-      completed: 0,
-      percent: 0,
-      done: false,
-    });
-    const download = opts.download ?? downloadOfficialAsset;
-    await download(asset, archivePath, {
-      signal: opts.signal,
-      onProgress: (completed, total, bytesPerSecond) => {
-        emit({
-          phase: 'downloading',
-          version: asset.version,
-          completed,
-          total,
-          percent: total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0,
-          ...(bytesPerSecond && bytesPerSecond > 0 ? { bytesPerSecond } : {}),
-          done: false,
-        });
-      },
-    });
-    emit({ phase: 'verifying', version: asset.version, percent: 100, done: false });
+  opts.check?.();
+  await mkdir(root, { recursive: true });
+  opts.signal?.throwIfAborted();
+  opts.check?.();
+  const attempt = await mkdtemp(path.join(root, 'install-'));
+  const original = await lstat(attempt, { bigint: true });
+  const archivePath = path.join(attempt, path.basename(asset.assetName));
+  const destDir = path.join(attempt, 'runtime');
+  const ownsAttempt = async () => {
+    const now = await lstat(attempt, { bigint: true }).catch(() => null);
+    return now?.isDirectory() && now.dev === original.dev && now.ino === original.ino && now.birthtimeNs === original.birthtimeNs;
+  };
+  const check = async () => {
+    if (!await ownsAttempt()) throw new Error('Ollama installation directory changed');
     if (opts.signal?.aborted) throw new Error('aborted');
-    emit({ phase: 'extracting', version: asset.version, done: false });
+    opts.check?.();
+  };
+  try {
+    await check();
+    installPhase = 'downloading';
+    reporter.reset('downloading', asset.sizeBytes);
+    const download = opts.download ?? downloadOfficialAsset;
+    await check();
+    await download(asset, archivePath, {
+      request: opts.request,
+      assertBeforeWrite: opts.check,
+      signal: opts.signal,
+      onProgress: (completed, total, bytesPerSecond) =>
+        reporter.setBytes(completed, total, bytesPerSecond ?? 0),
+      onRetry: reporter.callbacks.onRetry,
+      onVerifying: reporter.callbacks.onVerifying,
+    });
+    step('verifying');
+    if (opts.signal?.aborted) throw new Error('aborted');
+    await check();
+    step('extracting');
     const extract = opts.extract ?? extractOfficialArchive;
     const binary = await extract(archivePath, destDir, platform, opts.signal);
     if (opts.signal?.aborted) throw new Error('aborted');
@@ -204,17 +254,19 @@ export async function installOfficialSidecar(
       binary,
       sha256: asset.sha256,
     };
-    const manifestPath = sidecarManifestPath(userDataDir);
-    await mkdir(path.dirname(manifestPath), { recursive: true });
-    await writeFile(`${manifestPath}.tmp`, `${JSON.stringify(manifest)}\n`, 'utf8');
-    await rename(`${manifestPath}.tmp`, manifestPath);
+    await check();
+    const next = path.join(attempt, 'current.json');
+    await writeFile(next, `${JSON.stringify(manifest)}\n`, 'utf8');
+    await check();
     await rm(archivePath, { force: true });
+    await check();
+    await rename(next, sidecarManifestPath(userDataDir));
     return { version: asset.version, binary };
   } catch (error) {
-    await cleanupDownload(archivePath);
-    await rm(`${archivePath}.tmp`, { force: true });
-    await rm(archivePath, { force: true });
-    await rm(destDir, { recursive: true, force: true });
+    if (await ownsAttempt()) {
+      await cleanupDownload(archivePath);
+      if (await ownsAttempt()) await rm(attempt, { recursive: true, force: true });
+    }
     throw error;
   }
 }

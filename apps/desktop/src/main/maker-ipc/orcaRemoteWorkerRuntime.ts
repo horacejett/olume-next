@@ -15,6 +15,7 @@ import {
   ORCA_REMOTE_WORKER_RELEASE_CHANNEL,
 } from '@cindy/device-link';
 import { formatAgentMessage, formatOrcaCommunicationMessage } from '@cindy/orca-workflow';
+import type { AgentKind } from '@cindy/maker-core';
 import type { OrcaRemotePendingReport } from '../../shared/orcaRemoteWorker.js';
 
 import type {
@@ -47,7 +48,7 @@ export type RemoteWorkerDispatchResult =
       ok: true;
       mode: 'dispatched' | 'queued';
       /** Accepted input's Agent; queued deliveries retain the pre-enqueue Agent. */
-      agentKind: AgentInputCreateOpts['agentKind'];
+      agentKind: AgentKind;
     }
   | {
       ok: false;
@@ -171,7 +172,7 @@ function textOf(content: unknown): string {
   return '';
 }
 
-function agentKindOf(value: unknown): AgentInputCreateOpts['agentKind'] {
+function agentKindOf(value: unknown): AgentKind {
   return value === 'codex' || value === 'pi' ? value : 'claude-code';
 }
 
@@ -188,7 +189,7 @@ interface RemoteSessionRow {
 }
 
 /** 远端任务的建会话参数取自运行设备的任务记录；本机不知道它的原生会话 id 等运行态。 */
-function createOptsFromRow(row: RemoteSessionRow): AgentInputCreateOpts {
+function createOptsFromRow(row: RemoteSessionRow): AgentInputCreateOpts & { agentKind: AgentKind } {
   const str = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
   return {
     agentKind: agentKindOf(row.agentKind === 'cc' ? 'claude-code' : row.agentKind),

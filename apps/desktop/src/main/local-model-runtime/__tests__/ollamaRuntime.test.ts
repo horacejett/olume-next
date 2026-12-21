@@ -132,3 +132,19 @@ describe('ollamaRuntime', () => {
     await expect(pending).rejects.toThrow('aborted');
   });
 });
+
+it.each(['darwin', 'win32'] as const)('探测期间失去安装权限不会在 %s 启动运行时', async platform => {
+  const openApp = vi.fn();
+  const spawnSidecar = vi.fn();
+  let active = true;
+  await expect(startOfficialOllamaApp({
+    platform, appExists: () => true, env: { LOCALAPPDATA: WIN_LOCAL }, openApp, spawnSidecar,
+    fetchImpl: async () => {
+      active = false;
+      throw new OllamaHttpError('refused', 'down');
+    },
+    check: () => { if (!active) throw new Error('revoked'); },
+  })).rejects.toThrow('revoked');
+  expect(openApp).not.toHaveBeenCalled();
+  expect(spawnSidecar).not.toHaveBeenCalled();
+});

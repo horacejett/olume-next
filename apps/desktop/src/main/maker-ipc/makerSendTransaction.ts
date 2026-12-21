@@ -186,7 +186,8 @@ function isExactPiPackageCommand(text: string): boolean {
 
 function canTrustDesktopPiCommand(item: AgentInputQueuedMessage): boolean {
   const semanticOrigin = item.origin as { kind?: unknown } | undefined;
-  return isExactPiPackageCommand(item.text)
+  return item.createOpts?.agentKind !== 'acp'
+    && isExactPiPackageCommand(item.text)
     && extractPlainText(item.persistedContent) === item.text
     && (item.files?.length ?? 0) === 0
     && (item.mentions?.length ?? 0) === 0
@@ -295,7 +296,11 @@ export function revokeTrustedDesktopQueuedOrigin(item: AgentInputQueuedMessage):
   if ((item.origin as { kind?: unknown } | undefined)?.kind === 'desktop') delete item.origin;
 }
 
+// 本机对 ACP 队列的这一次操作。主进程内传递，不赋予通用桌面或 Pi 命令权限。
+export const LOCAL_ACP_INPUT = Symbol('local-acp-input');
+
 type MakerSendOptions = PrivateChatInput & {
+  readonly [LOCAL_ACP_INPUT]?: () => void;
   peerInbox?: AgentInputQueuedMessage['peerInbox'];
   readonly [PI_CACHE_RECOVERY_EXPECTATION]?: import('@cindy/maker-core').SendOptions[typeof PI_CACHE_RECOVERY_EXPECTATION];
   /** Main-only live card guard, never serialized to queue history or provider options. */
@@ -1133,12 +1138,18 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       assertLegacyHistoryWritable(sessionId);
       const requestedSendOpts = (sendOpts ?? {}) as MakerSendOptions;
       const privateChatInvoke = deps.privateChatInvoke?.();
+      const directDesktop = requestedSendOpts[MAIN_OWNED_SEND_CONTEXT]?.origin.kind === 'desktop';
+      const queuedAcp = !directDesktop && !!requestedSendOpts.persistUserMessage
+        && !!createOpts && typeof createOpts === 'object' && 'agentKind' in createOpts && createOpts.agentKind === 'acp';
+      const checkLocalAcp = queuedAcp ? requestedSendOpts[LOCAL_ACP_INPUT] : undefined;
+      if (queuedAcp && !checkLocalAcp) throwIpcError('PRECONDITION_FAILED', '请从本机桌面继续插件引擎任务。');
+      checkLocalAcp?.();
       const openLocalPluginEngine = deps.resolveLocalPluginEngine ? await deps.resolveLocalPluginEngine(
         sessionId,
-        !requestedSendOpts.peerInbox && (requestedSendOpts[MAIN_OWNED_SEND_CONTEXT]?.origin.kind === 'desktop'
-          || Boolean(readTrustedDesktopQueueReceipt(readPersistUserMessageOption(requestedSendOpts)))),
+        !requestedSendOpts.peerInbox && (directDesktop || !!checkLocalAcp),
         requestedSendOpts.signal,
       ) : null;
+      if (queuedAcp && !openLocalPluginEngine) throwIpcError('PRECONDITION_FAILED', '插件引擎任务已变化。');
       if (!openLocalPluginEngine && deps.prepareExternalInput) await deps.prepareExternalInput(sessionId);
       const dispatchProductTurn = deps.prepareProductTurn?.(sessionId);
       if (!openLocalPluginEngine && !requestedSendOpts.signal?.aborted) {
@@ -1191,6 +1202,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           return toCompatibleMakerSendResult(createHostSendFailure('SEND_FAILED', error.message));
         }
       }
+      checkLocalAcp?.();
       let sess = openLocalPluginEngine ? await openLocalPluginEngine() : deps.getSession(sessionId);
       // Maker keeps a failed Session registered until its real handle cleanup
       // succeeds. It is not a reusable send target: route it through the
@@ -1623,11 +1635,12 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
             if (sentThread) await assertPrivateChatContextCurrent(sentThread);
           }
         : undefined;
-      const assertContextCurrent = so[MCP_APP_MESSAGE_GUARD] || appContext?.text || assertPrivateChatCurrent
+      const assertContextCurrent = checkLocalAcp || so[MCP_APP_MESSAGE_GUARD] || appContext?.text || assertPrivateChatCurrent
         ? async () => {
             await so[MCP_APP_MESSAGE_GUARD]?.();
             await appContext?.assertCurrent();
             if (assertPrivateChatCurrent) await assertPrivateChatCurrent();
+            checkLocalAcp?.();
           }
         : undefined;
       const meta = await deps.getSessionMeta(sessionId).catch(() => null);
@@ -2015,6 +2028,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
               }
             : undefined,
           onDispatching: () => {
+            checkLocalAcp?.();
             peerTurn?.assertCurrent();
             if (resolveScheduledIntent) assertScheduledModes();
             if (persistUserMessage?.shouldBroadcast && !persistUserMessage.shouldBroadcast()) {

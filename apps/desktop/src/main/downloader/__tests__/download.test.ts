@@ -105,6 +105,7 @@ describe('shared verified downloads', () => {
   ] as const)(
     'interrupts stalled %s hashing (timeout=%s) and releases the slot',
     async (mode, timeout) => {
+      vi.useFakeTimers();
       const opts = options();
       if (mode === 'resume') partial(opts);
       else fs.writeFileSync(opts.targetPath, 'abcdef');
@@ -139,7 +140,8 @@ describe('shared verified downloads', () => {
       const next = options('next');
       fetchMock.mockResolvedValueOnce(new Response('next'));
       const queued = download(next);
-      if (!timeout) controller.abort();
+      if (timeout) await vi.advanceTimersByTimeAsync(50);
+      else controller.abort();
       await rejected;
       expect(stalled.destroyed).toBe(true);
       await expect(queued).resolves.toMatchObject({ size: 4 });
@@ -550,4 +552,12 @@ describe('slow and flaky connections', () => {
     });
     expect(events.slice(-2)).toEqual(['progress:3000', 'verifying']);
   });
+});
+
+it.each(['ignored-range', 'bad-checksum'])('受控写入在 %s 后能重新获取并发布完整内容', async reason => {
+  const opts = options();
+  partial(opts, reason === 'ignored-range' ? 'abc' : 'badbad');
+  fetchMock.mockResolvedValueOnce(new Response('abcdef'));
+  await expect(download({ ...opts, assertBeforeWrite: vi.fn() })).resolves.toMatchObject({ resumedFromBytes: 0 });
+  expect(fs.readFileSync(opts.targetPath, 'utf8')).toBe('abcdef');
 });

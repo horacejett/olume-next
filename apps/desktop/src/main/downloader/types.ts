@@ -7,6 +7,8 @@
  * progress / retry / resume signals flow through callbacks on `DownloadOptions`.
  */
 
+import type { BigIntStats } from 'node:fs';
+
 export interface DownloadOptions {
   /** Absolute HTTP(S) URL to fetch. */
   url: string;
@@ -28,6 +30,8 @@ export interface DownloadOptions {
    * not follow redirects: the transport validates every hop with `isUrlAllowed` first.
    */
   request?: DownloadRequest;
+  /** 所属账号或任务失效时阻止写入与发布。 */
+  assertBeforeWrite?: () => void;
   /** Defaults to true. False discards partial data after failure/cancellation. */
   resume?: boolean;
   /** Defaults to replace. Exclusive publication never overwrites an existing file. */
@@ -69,6 +73,7 @@ export interface DownloadResult {
   durationMs: number;
   /** Bytes restored from `.part` before the network request started (0 = full download). */
   resumedFromBytes: number;
+  publishedStat?: BigIntStats;
 }
 
 export interface ProgressEvent {

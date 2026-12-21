@@ -6,6 +6,7 @@ import {
 import { noteSharedChannelSession } from '../im/shared/channelSessionLanes.js';
 import { readPluginTaskMessages } from './pluginTaskMessagesCore.js';
 import { isDesktopPluginEngineTaskRow } from '../maker-host/localPluginEngineRuntime.js';
+import { pinLocalAcpRoute } from './localAcpQueue.js';
 import { openDesktopPluginEngineTask } from '../maker-host/index.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { assertSessionCreationCurrent, currentSessionCreationSignal } from '../localDb/sessionRuntimeCleanup.js';
@@ -20200,10 +20201,21 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     loadClearBoundary: async (sessionId) =>
       (await getSessionRowSnapshotStrict(sessionId))?.clearedAt,
     loadQueueSnapshot: async (sessionId) => {
+      const owner = getCurrentDbClientSnapshot();
       // Rehydrate durable task holds before any entry point can drain restored/new input.
       await botDelegationServiceHolder?.restorePauseForSession(sessionId);
       await restoreSavedUsageLimitWait(sessionId);
-      return loadAgentInputQueueSnapshot(sessionId);
+      const items = await loadAgentInputQueueSnapshot(sessionId);
+      if (!items.length) return items;
+      const row = await getSessionRowSnapshotStrict(sessionId);
+      if (!owner || owner !== getCurrentDbClientSnapshot()) throwIpcError('PRECONDITION_FAILED', '账号已变化。');
+      // 老输入框使用内置引擎占位。仅校正本机插件任务的路由，恢复队列仍需本机明确继续。
+      if (row && isDesktopPluginEngineTaskRow(row)) {
+        for (const item of items) {
+          if (!item.createOpts.remoteHostId && !item.createOpts.orcaRole) pinLocalAcpRoute(item, row);
+        }
+      }
+      return items;
     },
     getPersistedClientIds: getPersistedInputClientIds,
   });
@@ -20714,7 +20726,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
   const requireQueuedMessage = (
     value: unknown,
-    opts?: { allowMissingTrustedContexts?: boolean },
+    opts?: { allowMissingTrustedContexts?: boolean; allowLocalAcp?: boolean },
   ): AgentInputQueuedMessage => {
     if (!value || typeof value !== 'object')
       throwIpcError('INVALID_PARAMS', 'queued message required');
@@ -20734,7 +20746,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (
       msg.createOpts.agentKind !== 'claude-code' &&
       msg.createOpts.agentKind !== 'codex' &&
-      msg.createOpts.agentKind !== 'pi'
+      msg.createOpts.agentKind !== 'pi' &&
+      !(opts?.allowLocalAcp && msg.createOpts.agentKind === 'acp')
     ) {
       throwIpcError('INVALID_PARAMS', 'queued.createOpts.agentKind invalid');
     }
@@ -20806,6 +20819,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   ): Promise<() => void> => {
     const noop = () => {};
     if (!isDeviceLinkInvoke()) return noop;
+    // ACP 只恢复本机队列，不能进入远端内置引擎的标题调度。
+    const { agentKind } = queued.createOpts;
+    if (agentKind === 'acp') return noop;
     // 起名素材:用户写了字就用他的字(可喂标题模型);一个字没写(只贴图 / 只拖
     // 文件 / 只 @ 一个文件 / 只引用一个会话)就用本地合成的描述,只当占位标题。
     const seed = deriveAutoTitleSeed(queued, {
@@ -20831,7 +20847,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       scheduleSessionAutoTitle({
         sessionId: sid,
         text: seed.text,
-        agentKind: queued.createOpts.agentKind,
+        agentKind,
         isUserText: seed.isUserText,
       });
     };
@@ -20992,10 +21008,25 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
   };
 
-  const observeLocalInputClearBoundary = async (sid: string): Promise<void> => {
+  const observeLocalInputClearBoundary = async (sid: string) => {
     const row = await getSessionRowSnapshot(sid);
     const durableRow = await retryPendingInputClearBoundary(sid, false, row);
     inputCoordinator.observeClearBoundary(sid, durableRow?.clearedAt);
+    return row;
+  };
+
+  // 此检查只随本机操作在主进程中传递，不写入快照。任务绑定和插件授权由打开引擎时复核。
+  const localAcpInputGuard = (
+    event: Parameters<typeof assertTrustedAppRendererEvent>[0],
+    sid: string,
+    owner: ReturnType<typeof getCurrentDbClientSnapshot>,
+    generation: number,
+  ) => () => {
+    assertTrustedAppRendererEvent(event);
+    if (!owner || owner !== getCurrentDbClientSnapshot() || isDeviceLinkInvoke() || isSessionSharedTaskActive(sid)) {
+      throwIpcError('PRECONDITION_FAILED', '请从当前账号的本机桌面继续插件引擎任务。');
+    }
+    assertCurrentInputGeneration(sid, generation);
   };
 
   const remoteInputClientIdWasPersisted = async (
@@ -21108,14 +21139,20 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const inputOwner = getCurrentDbClientSnapshot();
       await withSessionPermissionChange(sid, async () => undefined);
       if (!inputOwner || inputOwner !== getCurrentDbClientSnapshot()) throwIpcError('PRECONDITION_FAILED', 'Account changed before input');
-      const parsed = await prepareSharedTaskInput(sid, requireQueuedMessage(item));
+      const parsed = await prepareSharedTaskInput(sid, requireQueuedMessage(item, { allowLocalAcp: !deviceLinkInvoke }));
       // debug 日志：远程发送在被控端各阶段的耗时，不影响任何判定。
       const sendTrace = deviceLinkInvoke ? beginRemoteSendTrace(sid, parsed.clientId) : undefined;
       if (parsed.durableDelivery) await awaitAgentInputQueueSnapshotPersistence(sid);
       assertRemoteInputClearNotInFlight(sid, deviceLinkInvoke);
       const clearBoundaryPrecondition = readRemoteInputClearBoundaryPrecondition(opts);
-      if (!deviceLinkInvoke) await observeLocalInputClearBoundary(sid);
+      const localRow = deviceLinkInvoke ? null : await observeLocalInputClearBoundary(sid);
       const inputGeneration = inputCoordinator.getGeneration(sid);
+      let checkLocalAcp: (() => void) | undefined;
+      if (localRow?.agentKind === 'acp' || parsed.createOpts.agentKind === 'acp') {
+        checkLocalAcp = localAcpInputGuard(event, sid, inputOwner, inputGeneration);
+        checkLocalAcp();
+        pinLocalAcpRoute(parsed, localRow);
+      }
       const isCurrentInputGeneration = () =>
         inputCoordinator.isGenerationCurrent(sid, inputGeneration);
       const assertCurrentInputGeneration = () => {
@@ -21262,6 +21299,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // 本机与远控用户显式输入可放行崩溃恢复暂停，避免「继续任务」再次排进暂停队列。
           // 远端 Orca 派活也经此 IPC。来源盖章会剥掉 wire 的 origin，因此从规范化远控载荷
           // 读取自动投递意图，只用于收紧恢复暂停，不授予来源身份或权限；本机仍按显式输入处理。
+          checkLocalAcp,
           resumeRestorePausedQueue: !(deviceLinkInvoke && isAutomaticInputOriginKind(parsed.origin?.kind)),
           onDuplicate: () => {
             duplicate = true;
@@ -21605,8 +21643,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 
   ipcMain.handle(MAKER_INVOKE.INPUT_RESUME, async (_e, sessionId: unknown, opts?: unknown) => {
     const sid = requireSessionId(sessionId);
-    await assertRemoteInputControlBoundary(sid, isDeviceLinkInvoke(), opts);
-    return inputCoordinator.resume(sid);
+    const remote = isDeviceLinkInvoke();
+    const owner = remote ? null : getCurrentDbClientSnapshot();
+    const { expectedInputGeneration } = await assertRemoteInputControlBoundary(sid, remote, opts);
+    if (remote) return inputCoordinator.resume(sid);
+    assertTrustedAppRendererEvent(_e);
+    if (!owner || owner !== getCurrentDbClientSnapshot()) throwIpcError('PRECONDITION_FAILED', '账号已变化。');
+    assertCurrentInputGeneration(sid, expectedInputGeneration);
+    return inputCoordinator.resume(sid, localAcpInputGuard(_e, sid, owner, expectedInputGeneration));
   });
 
   ipcMain.handle(MAKER_INVOKE.IMAGES_RETRY, async (event, sessionId: unknown, imageId: unknown) => {
@@ -21623,12 +21667,20 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     MAKER_INVOKE.INPUT_RETRY_LAST_ERROR,
     async (_e, sessionId: unknown, opts?: unknown) => {
       const sid = requireSessionId(sessionId);
-      await assertRemoteInputControlBoundary(sid, isDeviceLinkInvoke(), opts);
+      const remote = isDeviceLinkInvoke();
+      const owner = remote ? null : getCurrentDbClientSnapshot();
+      const boundary = await assertRemoteInputControlBoundary(sid, remote, opts);
+      const projection = inputCoordinator.getProjection(sid);
       // 手动换源需要等待切换事务，期间原来的错误可能已取消、自动恢复或被新任务取代。
       if (opts && typeof opts === 'object' && 'confirmedRecoveryClientId' in opts) {
-        const projection = inputCoordinator.getProjection(sid);
         const confirmed = requireClientId(opts.confirmedRecoveryClientId);
         if (localRecoveryItem(projection)?.clientId !== confirmed) return projection;
+      }
+      if (!remote && projection.recovery?.kind === 'queue-head'
+        && projection.pendingQueue[0]?.createOpts.agentKind === 'acp') {
+        const check = localAcpInputGuard(_e, sid, owner, boundary.expectedInputGeneration);
+        check();
+        return inputCoordinator.retryLastError(sid, check);
       }
       return inputCoordinator.retryLastError(sid);
     },
