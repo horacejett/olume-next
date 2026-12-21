@@ -4110,6 +4110,8 @@ interface ElectronAPI {
     get: (options?: import('../shared/modelGroups').ModelGroupGetOptions) => Promise<import('../shared/modelGroups').ModelGroupsConfig>;
     set: (config: import('../shared/modelGroups').ModelGroupsSettingsUpdate) => Promise<import('../shared/modelGroups').ModelGroupsConfig>;
     resolve: (request: import('../shared/modelGroups').ModelGroupResolveRequest) => Promise<import('../shared/modelGroups').ModelGroupResolveResult>;
+    getSessionBinding: (request: { sessionId: string }) => Promise<import('../shared/modelGroups').ModelGroupSessionBindingView | null>;
+    unbindSession: (request: { sessionId: string }) => Promise<{ unbound: boolean }>;
     bindSession: (request: import('../shared/modelGroups').ModelGroupBindSessionRequest) => Promise<import('../shared/modelGroups').ModelGroupBindSessionResult>;
   };
   providerGroup: {

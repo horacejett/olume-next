@@ -10,6 +10,9 @@ import { modelGroupRouteEffort, type ModelGroupSelection, type ModelGroupsConfig
 export interface ModelGroupsPickerProps {
   config: ModelGroupsConfig;
   active: ModelGroupSelection | null;
+  managedMeta?: import('../../../shared/modelGroups').ModelGroupSessionBindingView | null;
+  onDetach?(): Promise<boolean>;
+  detachDisabled?: boolean;
   onSelect(selection: ModelGroupSelection | null): void | boolean | Promise<void | boolean>;
 }
 
@@ -81,11 +84,11 @@ export function ModelGroupsPickerSection({ picker, query, onPicked }: {
     };
   }, []);
   const rows = matches(useModelGroupPickerRows(picker.config), query);
-  const applyChoice = async (selection: ModelGroupSelection) => {
+  const applyChoice = async (selection: ModelGroupSelection | null) => {
     if (selectionInFlight.current) return;
     selectionInFlight.current = true;
     try {
-      const applied = await picker.onSelect(selection);
+      const applied = await (selection ? picker.onSelect(selection) : picker.onDetach?.());
       if (applied !== false && mountedRef.current) onPicked();
     } catch {
       return;
@@ -97,6 +100,28 @@ export function ModelGroupsPickerSection({ picker, query, onPicked }: {
   const title = t('modelGroups.title');
   return (
     <div role="group" aria-label={title}>
+      {picker.onDetach && picker.managedMeta && (
+        <div
+          data-model-group-managed-banner
+          className="mx-2 mb-1 mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle,var(--bg-subtle))] px-2.5 py-1.5 text-12 text-[var(--text-secondary)]"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <ModelGroupIcon size={13} />
+            <span className="min-w-0 truncate">
+              {t('modelGroups.picker.managedBy', { name: picker.managedMeta.routeName })}
+            </span>
+          </span>
+          <button
+            type="button"
+            data-model-group-detach
+            disabled={picker.detachDisabled}
+            onClick={() => void applyChoice(null)}
+            className="shrink-0 rounded px-1.5 py-0.5 text-11 font-medium text-[var(--text-primary)] enabled:hover:bg-[var(--bg-hover)] disabled:text-[var(--text-tertiary)]"
+          >
+            {t('modelGroups.picker.detach')}
+          </button>
+        </div>
+      )}
       <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-2 text-12 font-medium leading-[1.33] text-[var(--cmd-palette-item-meta,var(--text-tertiary))]">
         <span title={title} className="truncate">{title}</span>
       </div>

@@ -5,7 +5,8 @@ import { isDeviceLinkInvoke } from '../device-link/invoke-context.js';
 import { previewLocalBotModelGroup } from '../maker-host/bot-model-chain-settings-store.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { withSendToSessionLock } from '../maker-ipc/sendToSessionLock.js';
-import { confirmLocalGroupSession, type ReadLocalGroupSession } from './localSession.js';
+import { peekModelGroupSessionBinding, projectModelGroupSessionBinding, unbindModelGroupSession } from './sessionBindings.js';
+import { confirmLocalGroupSession, localRoute, type ReadLocalGroupSession } from './localSession.js';
 import { requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
 import { modelGroupsStore, readStoredModelGroupsConfig } from './store.js';
 
@@ -19,7 +20,9 @@ function assertLocal(event: IpcMainInvokeEvent, owner: string): void {
 
 /** 仅接入本机配置。来源合并、远端绑定及配额编辑仍由完整的模型组运行时处理。 */
 export function registerModelGroupsIpc(readSession: ReadLocalGroupSession): void {
-  ipcMain.handle(MODEL_GROUPS_IPC.BIND_SESSION, async (event, raw: unknown) => {
+  const sessionHandler = (channel: string, handle: (
+    sessionId: string, input: Record<string, unknown>, row: Awaited<ReturnType<ReadLocalGroupSession>>,
+  ) => unknown) => ipcMain.handle(channel, async (event, raw: unknown) => {
     const owner = activeOwnerScopeKey();
     assertLocal(event, owner);
     const input = requireObject(raw);
@@ -28,8 +31,23 @@ export function registerModelGroupsIpc(readSession: ReadLocalGroupSession): void
       assertLocal(event, owner);
       const row = await readSession(sessionId);
       assertLocal(event, owner);
-      return confirmLocalGroupSession(sessionId, input, row);
+      return handle(sessionId, input, row);
     });
+  });
+  sessionHandler(MODEL_GROUPS_IPC.BIND_SESSION, confirmLocalGroupSession);
+  sessionHandler(MODEL_GROUPS_IPC.GET_SESSION_BINDING, (sessionId, _, row) => {
+    const current = localRoute(row);
+    return current ? projectModelGroupSessionBinding({
+      binding: peekModelGroupSessionBinding(sessionId), config: readStoredModelGroupsConfig(),
+      current, readTaskAccount: () => undefined, includeAlignment: false,
+    }) : null;
+  });
+  sessionHandler(MODEL_GROUPS_IPC.UNBIND_SESSION, (sessionId, _, row) => {
+    if (!localRoute(row)) throwIpcError('PRECONDITION_FAILED', '请选择本机普通任务。');
+    if (peekModelGroupSessionBinding(sessionId)) {
+      unbindModelGroupSession(sessionId, Date.now(), { throwOnFailure: true });
+    }
+    return { unbound: true };
   });
   ipcMain.handle(MODEL_GROUPS_IPC.GET, (event) => {
     assertLocal(event, activeOwnerScopeKey());

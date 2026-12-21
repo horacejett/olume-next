@@ -808,6 +808,9 @@
       }
     },
     "picker": {
+      "detach": "관리 해제",
+      "managedBy": "“{{name}}”에서 계속 관리 중",
+      "detached": "스마트 라우팅 관리를 해제했습니다. 현재 모델을 유지합니다.",
       "bindingUnconfirmed": "스마트 라우팅 설정을 확인하지 못했습니다. 이 작업의 모델을 확인하세요.",
       "chooseUnavailable": "“{{name}}”에 사용 가능한 모델이 없습니다."
     },

@@ -4156,6 +4156,8 @@ export function ModelSelector({
       setKeepOpenForAgentConfirmation(true);
       try {
         const applied = await onCrossEngineSelect(args);
+        // 这里只处理手动点选模型。组内切换使用 ChatInput 的会话选择事务，随后确认新绑定。
+        if (applied !== false && modelGroups?.active) await modelGroups.onSelect(null);
         // 配置浮层里的切换保持展开；选中模型行成功后才收起。
         setOpenWithoutAutoRefresh(configuring || applied === false);
         return applied !== false;
@@ -4173,7 +4175,7 @@ export function ModelSelector({
       onCrossEngineConfigure: (args: Parameters<typeof onCrossEngineSelect>[0]) =>
         switchEngine(args, true),
     };
-  }, [sessionEngineFilter, setOpenWithoutAutoRefresh]);
+  }, [sessionEngineFilter, setOpenWithoutAutoRefresh, modelGroups]);
 
   const agentKind = vendorKeyToAgentKind(agentIdentity?.vendorKey ?? vendorKey);
   const cc = useAgentCapabilities('claude-code', deviceId);

@@ -5,7 +5,7 @@ import {
 import { createLogger } from '@/lib/logger';
 import {
   MODEL_GROUPS_DEFAULTS, type ModelGroupResolveRequest, type ModelGroupResolveResult,
-  type ModelGroupSelection, type ModelGroupsConfig, type ModelGroupSwitchOffer,
+  type ModelGroupSelection, type ModelGroupsConfig, type ModelGroupSwitchOffer, type ModelGroupSessionBindingView,
 } from '../../../shared/modelGroups';
 import { confirmSessionRoute } from './confirmSessionRoute';
 
@@ -246,5 +246,28 @@ export async function bindModelGroupSession(
   } catch (err) {
     log.warn('model group session binding failed', err);
     return false;
+  }
+}
+
+export async function unbindModelGroupSession(sessionId: string): Promise<boolean> {
+  try {
+    const api = window.electronAPI?.modelGroups;
+    if (!api?.unbindSession) return false;
+    const result = await api.unbindSession({ sessionId });
+    return result?.unbound === true;
+  } catch (err) {
+    log.warn('model group session unbind failed', err);
+    return false;
+  }
+}
+
+export async function getModelGroupSessionBinding(sessionId: string): Promise<ModelGroupSessionBindingView | null> {
+  try {
+    const api = window.electronAPI?.modelGroups;
+    if (!api?.getSessionBinding) return null;
+    return await api.getSessionBinding({ sessionId });
+  } catch (err) {
+    log.warn('model group session binding read failed', err);
+    return null;
   }
 }

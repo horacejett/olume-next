@@ -6407,7 +6407,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }).from(sessions).where(eq(sessions.id, id)).limit(1);
     return row;
   };
-  registerModelGroupsIpc(readLocalGroupSession);
+  registerModelGroupsIpc(async id => {
+    const row = await readLocalGroupSession(id);
+    if (!row || row.remoteHostId || row.agentDeviceId) return row;
+    // 跨引擎选择由下一次发送落实，确认组时只接受 Main 已登记的精确目标。
+    const pending = readPendingAgentSwitchRoute(id) ?? getSessionRuntimeControlSnapshot(id).pending?.profile;
+    if (!pending) return row;
+    if (!pending.model || !pending.providerId || pending.agentDeviceId) return undefined;
+    return {
+      ...row, agentKind: pending.agentKind === 'claude-code' ? 'cc' : pending.agentKind,
+      providerId: pending.providerId, model: pending.model,
+    };
+  });
   setImportProbeConfirmation((sessionId, request, signal) => {
     // Canonical companion tasks exist before a harness is launched. Reuse the
     // same pending resolver and remote/UI routes without starting a model turn.

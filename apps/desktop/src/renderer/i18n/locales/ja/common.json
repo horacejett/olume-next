@@ -807,6 +807,9 @@
       }
     },
     "picker": {
+      "detach": "グループを解除",
+      "managedBy": "モデルグループ「{{name}}」",
+      "detached": "モデルグループを解除しました。",
       "bindingUnconfirmed": "モデルグループの設定を確認できません。タスクのモデルを確認してください。",
       "chooseUnavailable": "「{{name}}」に利用可能なモデルがありません。"
     },
