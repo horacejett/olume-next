@@ -86,8 +86,16 @@ export class ProviderGroupUsageLimitError extends Error {
   }
 }
 
-export function providerGroupUnavailableError(pick: { usageLimit?: ProviderGroupUsageLimit }): Error {
-  return pick.usageLimit ? new ProviderGroupUsageLimitError(pick.usageLimit) : new Error(PROVIDER_GROUP_UNAVAILABLE_ERROR);
+export const PROVIDER_GROUP_FULL_ERROR =
+  '[REMOTE_AGENT_GROUP_FULL] every computer in the provider group that can run this task has reached its concurrency limit';
+
+export function providerGroupUnavailableError(pick: {
+  usageLimit?: ProviderGroupUsageLimit;
+  full?: true;
+}): Error {
+  if (pick.full) return new Error(PROVIDER_GROUP_FULL_ERROR);
+  if (pick.usageLimit) return new ProviderGroupUsageLimitError(pick.usageLimit);
+  return new Error(PROVIDER_GROUP_UNAVAILABLE_ERROR);
 }
 
 /** 远程 Agent 任务结束时本机给的 reason(remote-agent/controller/proxyHandle)：lost = 连续拉不到那台，closed = 那台那边结束了。 */
@@ -226,7 +234,11 @@ export function decideProviderGroupFailure(
   // 本机主动关掉了还在运行的会话(本机的操作，不是那台的问题)。
   if (message.startsWith(SESSION_CLOSED_MID_TURN_MESSAGE)) return { action: 'stay', why: 'local' };
   const code = errorCodeOf(message);
-  if (code === 'REMOTE_AGENT_GROUP_UNAVAILABLE' || code === 'REMOTE_AGENT_GROUP_USAGE_LIMIT') return { action: 'stay', why: 'group-unavailable' };
+  if (
+    code === 'REMOTE_AGENT_GROUP_UNAVAILABLE'
+    || code === 'REMOTE_AGENT_GROUP_USAGE_LIMIT'
+    || code === 'REMOTE_AGENT_GROUP_FULL'
+  ) return { action: 'stay', why: 'group-unavailable' };
   if (phase !== 'run' && code && TASK_STATE_CODES.has(code)) return { action: 'stay', why: 'task-state' };
 
   // ── 换到哪台都一样 ──

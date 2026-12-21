@@ -134,6 +134,15 @@ describe('decideProviderGroupFailure — not that computer’s problem (stay)', 
     }
   });
 
+  it('组内并发已满时不触发配额等待或切换电脑', () => {
+    const error = providerGroupUnavailableError({ full: true, usageLimit: { resetAtMs: null } });
+    expect(error.message).toContain('[REMOTE_AGENT_GROUP_FULL]');
+    expect(error).not.toHaveProperty('limit');
+    for (const phase of PHASES) {
+      expect(decideProviderGroupFailure({ message: error.message }, phase)).toEqual(stay('group-unavailable'));
+    }
+  });
+
   it('the whole group is unavailable', () => {
     expect(decideProviderGroupFailure({ message: PROVIDER_GROUP_UNAVAILABLE_ERROR }, 'run')).toEqual(stay('group-unavailable'));
     const error = providerGroupUnavailableError({ usageLimit: { resetAtMs: 5_000_000 } });
