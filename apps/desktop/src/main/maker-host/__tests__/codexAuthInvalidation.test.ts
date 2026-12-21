@@ -59,6 +59,10 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('@cindy/maker-core', () => ({}));
+// 本组模拟本机 CLI 登录，未绑定的其他用户也未配置官方模型通道。
+vi.mock('../../appCapabilities.js', () => ({
+  getAppCapabilities: () => ({ canUseCindyGateway: false }),
+}));
 
 vi.mock('../../appSessionState.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../appSessionState.js')>();
@@ -140,15 +144,16 @@ it.each([false, true])('preserves successful shared login and native files when 
   await setProviderPresentation('openai', { name: 'My OpenAI', removed: true });
   const nativeBefore = fs.readFileSync(systemAuth, 'utf8');
   if (failPresentation) {
-    const write = fs.writeFileSync;
-    vi.spyOn(fs, 'writeFileSync').mockImplementation((...args: Parameters<typeof fs.writeFileSync>) => {
-      if (String(args[0]).includes('local-codex-provider-prefs.json')) throw new Error('test disk full');
-      return write(...args);
+    const rename = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.basename(String(to)) === 'local-codex-provider-prefs.json') throw new Error('test disk full');
+      return rename(from, to);
     });
   }
   const chmod = vi.spyOn(fs.promises, 'chmod');
   const { DesktopCodexAuthAdapter } = await import('../auth-adapters.js');
   const adapter = new DesktopCodexAuthAdapter();
+  vi.spyOn(adapter, 'ensureGlobalCodexAssets').mockResolvedValue();
   const finishSuccessfulCodexLogin = (
     adapter as unknown as {
       finishSuccessfulCodexLogin(): Promise<{ authenticated: boolean }>;

@@ -16,6 +16,14 @@ export interface AuthLoginOptions {
   onProgress?: (msg: string) => void;
 }
 
+export interface CodexAccountReadRetryIdentity {
+  owner: string;
+  providerId: string;
+  accountId: string;
+  nativeKey: string;
+  accountKey: string;
+}
+
 export interface AuthAdapterOptions {
   /**
    * 本次 agent 子进程期望使用的凭证形态。
