@@ -1773,3 +1773,14 @@ it('keeps the accepted complete V6 snapshot when an old server answers with its 
   expect(result.capabilityEvidence).toBe('fallback');
   expect(writeCache).toHaveBeenCalledWith(expect.stringContaining('Version=6'), expect.any(String));
 });
+
+it("keeps imported connection IDs available to saved-route validators", () => {
+  const connected = buildRegistry(runtimeCatalog(), { openai: true });
+  const original = connected.find(provider => provider.id === "openai")!;
+  const alias = { ...original, id: "openai-old", subscriptionPoolAlias: true as const };
+  const upgraded = [...connected, alias];
+  expect(connectedProvidersForAgent(upgraded, "codex").map(provider => provider.id)).toEqual(["openai", "openai-old"]);
+  expect(connectedProvidersForAgent(upgraded, "codex", { includeSuspended: true }).map(provider => provider.id))
+    .toEqual(["openai", "openai-old"]);
+  expect(sourcesForModel(upgraded, "gpt-5.5", "codex").some(provider => provider.id === "openai-old")).toBe(true);
+});

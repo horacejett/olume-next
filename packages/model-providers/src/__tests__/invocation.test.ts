@@ -820,3 +820,11 @@ describe('resolveModelInvocation — model 候选清单本身先过 chat 准入(
     expect(r.fallbacksApplied).toContain('model:scenario-default');
   });
 });
+
+it('retains an explicitly saved imported connection when composing an invocation', () => {
+  const entries = providers();
+  const original = entries.find(provider => provider.id === 'openai')!;
+  entries.push({ ...original, id: 'openai-old', connected: true, subscriptionPoolAlias: true });
+  const result = resolveModelInvocation({ agentKind: 'codex', model: 'gpt-5.5', providerId: 'openai-old' }, SCENARIO, ctx({ providers: entries }));
+  expect(result.providerId).toBe('openai-old');
+});

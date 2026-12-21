@@ -113,7 +113,7 @@ import {
 } from '@/lib/remoteProviderGroups';
 import { providerGroupDeviceCount, type ProviderGroupConfig } from '../../../shared/providerGroup';
 import { useLocalProviderGroups } from '@/features/provider-group/useLocalProviderGroups';
-import { readProviderShareGroupSize } from '@cindy/device-link';
+import { isScopedPeer, readProviderShareGroupSize } from '@cindy/device-link';
 import { modelPriceDiscountLabelValues, modelPriceDetailRows } from '@/lib/modelPriceFormat';
 import { resolveModelPricePresentation } from '@/lib/modelPricePresentation';
 import {
@@ -144,6 +144,8 @@ import {
   chatEligibleSourcesForModel,
   actualSourceIdForModel,
   effectiveSourceIdForModel,
+  effectiveSubscriptionAccountKeys,
+  listedSourceFolds,
   findCatalogModel,
   nativeDefaultSourceId,
   getModel,
@@ -378,6 +380,27 @@ function ModelOptionsFloatingPanel({
     document.body,
   );
 }
+
+const listedSubscriptions = (
+  providers: readonly ProviderView[],
+  remote: boolean,
+  overrides?: Record<string, boolean>,
+) => providers.flatMap((provider) => {
+  if (!provider.connected || provider.suspended || provider.removed || provider.subscriptionPoolAlias
+    || provider.id === 'xd' || provider.source === 'organization'
+    || provider.subscriptionReadUnavailable || provider.subscriptionReadUnreachable) return [];
+  const keys = effectiveSubscriptionAccountKeys(provider)
+    ?? (provider.openAiAccount?.accountKey ? [provider.openAiAccount.accountKey] : undefined);
+  if (!keys?.length) return [];
+  // 关闭的模型不能用于证明另一台电脑的能力已被覆盖。
+  const models = { ...provider.models };
+  for (const agent of provider.agents) {
+    models[agent] = (models[agent] ?? []).filter((model) => !model.disabled && (remote
+      ? isDeviceModelVisible(overrides, agent, provider.id, model)
+      : isModelEnabled(agent, provider.id, model)));
+  }
+  return [{ ...provider, models, subscriptionAccountKeys: [...keys] }];
+});
 
 function providerDisplayName(p: ProviderView, t: (key: string) => string): string {
   return sharedProviderDisplayName(p, t);
@@ -1667,6 +1690,42 @@ function ModelSelectorContentView({
   /** 正在浏览归的组那一项所在的目录：那一项里的模型显示为正在用的，选中时留在此刻运行的那台。 */
   const browsingBoundGroupEntry =
     stayInGroup && boundEntry !== null && (remoteBrowse?.deviceId ?? null) === boundEntry.deviceId;
+  const runLocationFold = useMemo(() => {
+    const hiddenRemote = new Set<string>();
+    const hiddenLocal = new Set<string>();
+    // 只合并同一订阅下可用模型完全被覆盖的来源，保留独立通道、自定义地址和原有权限。
+    if (providersOverride || excludeChatBridgedCodex || excludeSubscriptionDirect) return { hiddenRemote, hiddenLocal };
+    void visibilityVersion;
+    const taskDeviceId = homeDeviceId ?? (!remoteAgent ? deviceId : undefined);
+    if (isProviderShareAgentDeviceId(taskDeviceId) || isScopedPeer(taskDeviceId)) return { hiddenRemote, hiddenLocal };
+    const taskProviders = taskDeviceId ? (homeDeviceId ? homeDeviceProviders : remoteProviders).providers : localProviders.providers;
+    const others = (remoteAgentDevices ?? []).flatMap((device) => {
+      if (isProviderShareAgentDeviceId(device.deviceId) || isScopedPeer(device.deviceId) || device.deviceId === taskDeviceId) return [];
+      const catalog = remoteDeviceCatalogs.get(device.deviceId);
+      if (!catalog || catalog.loading || catalog.error) return [];
+      const providers = remoteAgentProviders(catalog.providers).filter(provider =>
+        !remoteProviderGroups.hidden.has(remoteProviderEntryKey(device.deviceId, provider.id))
+        && !remoteProviderGroups.groups.has(remoteProviderEntryKey(device.deviceId, provider.id)));
+      return [{ deviceId: device.deviceId, providers: listedSubscriptions(providers, true, catalog.modelVisibilityOverrides) }];
+    });
+    const folds = listedSourceFolds({
+      base: listedSubscriptions(taskProviders, !!taskDeviceId,
+        homeDeviceId ? homeDeviceProviders.modelVisibilityOverrides : remoteProviders.modelVisibilityOverrides),
+      baseExempt: (providerId) => taskDeviceId
+        ? remoteProviderGroups.groups.has(remoteProviderEntryKey(taskDeviceId, providerId))
+        : !!localProviderGroups[providerId],
+      others,
+      current: currentProviderId ? { deviceId: remoteAgentDeviceId, providerId: currentProviderId } : null,
+      honorRunLocation: true,
+    });
+    for (const id of folds.hiddenBase) hiddenLocal.add(id);
+    for (const [otherDeviceId, ids] of folds.hiddenOther)
+      for (const id of ids) hiddenRemote.add(remoteProviderEntryKey(otherDeviceId, id));
+    return { hiddenRemote, hiddenLocal };
+  }, [remoteAgent, deviceId, remoteProviders.providers, remoteProviders.modelVisibilityOverrides, remoteAgentDevices,
+    homeDeviceId, homeDeviceProviders.providers, homeDeviceProviders.modelVisibilityOverrides, localProviders.providers,
+    localProviderGroups, remoteDeviceCatalogs, remoteAgentDeviceId, currentProviderId, remoteProviderGroups,
+    providersOverride, excludeChatBridgedCodex, excludeSubscriptionDirect, visibilityVersion]);
   const remoteAgentGroups = useMemo(() => {
     if (!remoteAgentDevices) return [];
     return remoteAgentDevices.flatMap((device) => {
@@ -1685,12 +1744,15 @@ function ModelSelectorContentView({
         includePaymentRequired: true,
         scope: 'draft',
       });
-      const providerIds = [...new Set(entries.map((entry) => entry.providerId))];
-      return providerIds.length > 0
+      // 保留原始 entries 供已保存的跨机收藏解析，仅收起重复的来源栏。
+      const providerIds = [...new Set(entries.map((entry) => entry.providerId))].filter(
+        (providerId) => !runLocationFold.hiddenRemote.has(remoteProviderEntryKey(device.deviceId, providerId)),
+      );
+      return entries.length > 0
         ? [{ deviceId: device.deviceId, providers: shared, providerIds, entries }]
         : [];
     });
-  }, [remoteAgentDevices, remoteDeviceCatalogs, remoteProviderGroups]);
+  }, [remoteAgentDevices, remoteDeviceCatalogs, remoteProviderGroups, runLocationFold]);
   // 目录还在读或读取失败的其他电脑(分享不算):收藏区里它们的收藏置灰列出,不当作模型已下架。
   const remoteAgentUnavailableDeviceIds = useMemo(
     () =>
@@ -1708,7 +1770,7 @@ function ModelSelectorContentView({
     if (!hasRemoteAgent) return undefined;
     void visibilityVersion;
     const entries = unifiedModelEntries({
-      providers: homeProviders,
+      providers: homeProviders.filter((provider) => !runLocationFold.hiddenLocal.has(provider.id)),
       isVisible: homeDeviceId
         ? (providerId, model, agent) =>
             isDeviceModelVisible(homeModelVisibilityOverrides, agent, providerId, model)
@@ -1721,6 +1783,7 @@ function ModelSelectorContentView({
     hasRemoteAgent,
     homeDeviceId,
     homeProviders,
+    runLocationFold,
     homeModelVisibilityOverrides,
     localProviders.providerOrder,
     visibilityVersion,
@@ -3550,6 +3613,9 @@ function ModelSelectorContentView({
             {...(unifiedAgents ? { agents: unifiedAgents } : {})}
             scope={unifiedScope}
             isVisible={unifiedIsVisible}
+            {...((!remoteAgent || !deviceId || (homeDeviceId && !remoteBrowse)) && runLocationFold.hiddenLocal.size > 0
+              ? { listHiddenProviderIds: runLocationFold.hiddenLocal }
+              : {})}
             {...(unifiedExcludeProvider ? { excludeProvider: unifiedExcludeProvider } : {})}
             {...(unifiedExcludeModel ? { excludeModel: unifiedExcludeModel } : {})}
             sourceVersion={[

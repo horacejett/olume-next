@@ -368,3 +368,17 @@ describe('deriveModelSections', () => {
     expect(sections[0].models.every((m) => m.sourceProviderId === 'xd')).toBe(true);
   });
 });
+
+it.each(['all-for-agent', 'connected-for-agent', 'as-given'] as const)(
+  'hides imported duplicates and retains only their selected model (%s)', providerScope => {
+    const providers = [
+      provider('openai', ['codex'], { codex: [model('test-model')] }),
+      provider('old-openai', ['codex'], { codex: [model('test-model'), model('other')] }, { subscriptionPoolAlias: true }),
+    ];
+    const options = { providers, agent: 'codex' as const, providerScope, dedupe: 'none' as const };
+    expect(deriveModelList(options).map(row => row.sourceProviderId)).toEqual(['openai']);
+    expect(deriveModelList({ ...options, keepSelected: { providerId: 'old-openai', modelId: 'test-model' } })
+      .map(row => [row.sourceProviderId, row.id]))
+      .toEqual([['openai', 'test-model'], ['old-openai', 'test-model']]);
+  },
+);
