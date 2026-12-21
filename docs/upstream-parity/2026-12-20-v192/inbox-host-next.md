@@ -51,3 +51,15 @@ node apps/desktop/scripts/fixtures/peer-inbox/run.mjs
 - 授权需绑定当前云登录、所有者范围、数据库代次和地址。生产签发前仍需完成跨渠道访客上下文、临时审批切换、共享任务索引隔离，以及授权变化后工具列表刷新和各引擎复核。云端还需验收发布、备份恢复和回退。组织同事检索及无聊天地址的国际配置未覆盖。
 - 回环使用真实 HTTPS、WSS、SQLite 迁移、任务创建、IPC 处理函数和回合观察器。授权、模型准入、队列末端及引擎事件用合成输入。队列协调器和发送事务另有行为测试。尚未实测两台原生桌面、进程崩溃后真实引擎恢复、跨端取消、真实 IM、付费模型、Windows、Linux、安装包或签名。静态检查未新增平台路径、Shell 或进程控制，生产代码沿用原生路径工具和桌面主进程打包入口。未改独立云、在用连接、全局审批及生产环境。
 - 回退时先撤销当前授权，停止新领取。需要代码回退时由总控撤销本专项提交，恢复不注入宿主的启动路径。保留按账号隔离的队列与未结算文件供后续核对，避免重发。未变更版本或数据库结构。
+
+## 续批一 · 桌面访客身份与临时审批
+
+2026-12-21 复核 [正式发布](https://github.com/makecindy/cindy/releases/tag/v0.1.192)，仍为 v0.1.192，沿用上文完整上游提交与 Apache-2.0 许可。起点为本专项 `f20a608b3c0c8c3b9249fcd881313ced38845602`。集成基线 `deab3012281179b48a5deb97febe8881e881807d` 仅核对，未改主线。原未通过条件按后续各批逐项校正。
+
+| 行为 | 上游依据与桌面接线 | 状态 |
+| --- | --- | --- |
+| 访客与主人身份隔离 | `maker-host/sharedGuestTurnRegistry.ts` 及其原测 → 同名桌面模块，增加收件箱预约入口。沿 `maker-ipc/register.ts` 的账户、主人输入判定和 `peerInboxCaller.desktop.ts` 的发信租约复核，即使已有渠道主人范围也拒绝访客借权 | adapted-port |
+| 临时审批和恢复 | `im/shared/temporaryTurnPermission.ts`、`maker-ipc/telegramQuestionReply.ts#withImTurnPermissions` → `peer-inbox/peerInboxPermission.ts`。原发送事务与静默续跑均从 Session 预约后进入，保留前台、实例、代次、终态和模式代次检查。只切换当前运行时，未改设置、数据库审批值或其他渠道 | adapted-port |
+| 无法执行策略时拒绝 | 在切换条件不满足、模式不稳定、引擎不支持访客策略时于模型前终止。上游部分路径交由引擎验证，桌面授权未开放期间选择提前拒绝。仍保留 OLUME 来源和领取续签。回退需先撤权再撤销本批，不能改成主人身份重试 | intentional-divergence |
+
+使用真实 `createMakerSendTransaction`、`Session`、内存 MCP，合成引擎、账号与渠道。新增回归先复现 4 处失败，再覆盖换号退出、静默停止后续跑、取消、领取失效、模式切换异常、主人主动改模式、渠道主人范围与新访客重叠。上游 43 项及访客登记原测 15 项通过，后者使用本分支兼容的 maker-core 和 turn-continuation。复跑上文桌面 Vitest 命令时追加 `src/main/maker-host/__tests__/sharedGuestTurnRegistry.test.ts src/main/mcp-integrations/__tests__/imOutboundCaller.test.ts`，29 文件 1,676 项通过。桌面 typecheck、测试规范与差异复核通过，既有 ESLint 25 项，新增 0 项。日志 `.codex-audit/{release2,v2u,v2uguest,g-red,g-tests2,g-tc2,g-hyg,g-lint2}.log`。未改其他 IM 的入口或实测真实模型、IM、原生客户端。尚不能据此开启正式授权。
