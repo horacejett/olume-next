@@ -23,6 +23,8 @@ export type IMSecretReadResult =
 export interface IMHost {
   /** Encrypted KV storage (replaces electron.safeStorage). */
   secrets: {
+    readDiscordBinding?(prefix: string): { token: string | null; ownerUserId: string | null };
+    prepareDiscordBinding?(prefix: string, token: string, ownerUserId: string): ((assertCommit?: () => void) => boolean) | null;
     /** Persist `plaintext` under `name`; returns whether it was written. */
     write(name: string, plaintext: string): boolean;
     /** Read; missing or unavailable returns null. */
@@ -199,6 +201,7 @@ export interface IMUnsupportedEntry {
 }
 
 export interface IMMessageEvent {
+  assertCurrent?(): void;
   verifiedOwnerRespondentId?: string;
   /** Optional transport-owned display context for shared permission prompts. */
   interactionSource?: {
@@ -294,6 +297,8 @@ export interface IMMessageEvent {
 }
 
 export interface IMCardActionEvent {
+  actorIsOwner?: boolean;
+  actorId?: string;
   channelName: string;
   /**
    * Identity of the user who pressed the button. For group cards on lane
