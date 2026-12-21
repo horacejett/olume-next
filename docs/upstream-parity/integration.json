@@ -794,6 +794,174 @@
           "companions: ['photon_rs_bg.wasm', 'theme/dark.json',"
         ]
       ]
+    },
+    {
+      "name": "访客收件箱授权与工具刷新",
+      "id": "56434f061461e1f876f4e25b317574fefb4436f0",
+      "entries": [
+        [
+          "apps/desktop/src/main/peer-inbox/peerInbox.desktop.ts",
+          "changes.notify('peer-inbox');"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/imOutboundMcpServer.ts",
+          "if (!deps.peer || !availability().peer || !ctx.sessionId)"
+        ]
+      ]
+    },
+    {
+      "name": "独立核验网络中继资源",
+      "id": "a2944a99ade40082b2a076bf8be9e2d3085cbc99",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/selfHostedRelayDeploy.ts",
+          "export function readAgentNetRelayBundle(): Buffer {"
+        ]
+      ]
+    },
+    {
+      "name": "固定版本元数据查询限流恢复",
+      "id": "0d906c782f40af5913d80935bb49da837caf8003",
+      "entries": [
+        [
+          "tools/codex-package/update.mjs",
+          "meta = JSON.parse(run('gh', ['api', '--hostname', 'github.com'"
+        ]
+      ]
+    },
+    {
+      "name": "同步内核配套的静态模型目录",
+      "id": "f3e37d2095846dc9604d03976f6bd7d8ffc81f15",
+      "entries": [
+        [
+          "tools/pi/catalog-format.mjs",
+          "function correctCopilotAstraApi(row) {"
+        ],
+        [
+          "tools/pi/catalog-format.mjs",
+          "function withCopilotCarbon(models) {"
+        ]
+      ]
+    },
+    {
+      "name": "桌面传输选择与共享任务准入",
+      "id": "171adc085cd4322edf245fe8671628c72c2c97a5",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "const routedClient: RoutedDeviceLinkClient = createDesktopNetworkClient(connectionOptions, {"
+        ],
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "stopNetworkSharing = bindDesktopNetworkSharing(routedClient, connectionOptions,"
+        ]
+      ]
+    },
+    {
+      "name": "设备附件上传和读取",
+      "id": "86e6e466f242071789eea5ba27d03fe191dcde4c",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/mediaTransfer.ts",
+          "const uploaded = await uploadThroughAgentNet(size, contentType,"
+        ],
+        [
+          "apps/desktop/src/main/device-link/mediaTransfer.ts",
+          "const response = await openMediaStream(key);"
+        ]
+      ]
+    },
+    {
+      "name": "可用消息平台插件入口",
+      "id": "32eaadf0114a5e3dca598e0c4cc201e6aba045eb",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/settings/ImBotSection.tsx",
+          "{imPlugins.length > 0 && <ImPluginEntrancesCard plugins={imPlugins} />}"
+        ]
+      ]
+    },
+    {
+      "name": "将全量追平复核提前到版本化打包",
+      "id": "47a8ac36a1b02f4201fee336734bcf3536cb20d6",
+      "entries": [
+        [
+          "apps/desktop/scripts/package-desktop.mjs",
+          "const scope = releaseScopeArgs(args);"
+        ],
+        [
+          "apps/desktop/scripts/ci/package-lib.mjs",
+          "if (fixScope === undefined) return ['--require-parity'];"
+        ]
+      ]
+    },
+    {
+      "name": "隔离 Host 常驻任务与退出交接",
+      "id": "47b57ef08ec275332cea0d219e5a0a4baf4695d1",
+      "entries": [
+        [
+          "apps/host/src/lifecycle.ts",
+          "retirement ??= await beginResidentRetirement(profile, check);"
+        ],
+        [
+          "apps/host/src/lifecycle.ts",
+          "tasks = createResidentTasks({"
+        ]
+      ]
+    },
+    {
+      "name": "随包 Codex 启动器与版本目录",
+      "id": "764d067a0f111204585ef7512383e886bd6eebcc",
+      "entries": [
+        [
+          "apps/desktop/forge-agent-runtimes.ts",
+          "fs.copyFileSync(path.join(repoRoot, 'tools', 'codex-package', 'codex-path-launcher.sh')"
+        ]
+      ]
+    },
+    {
+      "name": "设备独立会话通道",
+      "id": "d3ff33d7f25fb66c04602d687ba5ace5a33ebb50",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "const primaryFacade = routeSessionPeers(routedClient, sessionLinks, log, {"
+        ]
+      ]
+    },
+    {
+      "name": "原子文件更新重试",
+      "id": "a3872569f5c91c23be5d4f0d9cca28c2db3954e2",
+      "entries": [
+        [
+          "apps/desktop/src/main/utils/atomicWriteFile.ts",
+          "export function renameSyncWithRetry("
+        ]
+      ]
+    },
+    {
+      "name": "已有分享的稳定链路升级",
+      "id": "dc79240caf9c4b43db9ccb0a97eebadcd0453cfe",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "linkedShareUpgrade = createLinkedShareUpgradeController({"
+        ]
+      ]
+    },
+    {
+      "name": "在共享请求发出前再次检查等待者授权",
+      "id": "0fe7bd0f96160b634a48d054b46e6b29ef79a80c",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "entry.waiters.add(waiter);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "entry.waiters.delete(waiter);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -874,7 +1042,7 @@
         "packages/maker-remote-ssh"
       ],
       "state": "open",
-      "note": "独立 Host 临时资料已验排他写入、切换与恢复。常驻任务和用户资料交接未开放。"
+      "note": "临时资料目录内已验常驻任务、退出交接、拒绝旧版写入和中断恢复。完整的用户资料移交、主机系统重启和多端应用验收待完成。"
     },
     {
       "scope": [
@@ -882,7 +1050,7 @@
         "packages/voice-input-core"
       ],
       "state": "open",
-      "note": "H5 0.1.40 已接桌面问答和草稿，移动主线单独发布。真实中继切网、真机语音、跨端会话待验。"
+      "note": "H5 0.1.41 已接问答、草稿、切网恢复和回执隔离，移动主线单独发布。真实中继切网、真机语音、跨端会话待验。"
     },
     {
       "scope": [
@@ -894,7 +1062,7 @@
         "packages/agent-net-relay"
       ],
       "state": "open",
-      "note": "设备路由、传输压缩、RTC 执行端、远程画面和 Windows 输入已整合。节点启用与正式中继尚未联通验收，需核对原生资源和双端切网。"
+      "note": "桌面设备路由、会话分流、已有分享升级和按设备读取媒体已接入。隔离 macOS 打包验证本地网络内核。正式中继、双端切网与大文件流仍待验。"
     },
     {
       "scope": [
@@ -904,7 +1072,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "本机跨引擎恢复、远端额度查询、改绑保护、订阅事件合并和视频模型上限已接。账号池绑定、Host 导入与真实远程执行待验。"
+      "note": "已整合 39 家供应商的 1803 条静态记录，按 Codex 实际版本补拉目录。内核启动已测，仍需账号池、独立 Host 导入、跨端执行联验。"
     },
     {
       "scope": [
@@ -913,7 +1081,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "三款插件六条升级回退路径通过，点名主题变量已接。跨窗口、作者合同与多设备调度仍需联验。"
+      "note": "已补设置搜索和 IM 插件入口。三款插件升级与回退已测。v3.12.0 作者规范、关联 BOT 和跨窗口协作仍在联验。"
     },
     {
       "scope": [
@@ -926,7 +1094,7 @@
         "tools"
       ],
       "state": "open",
-      "note": "已有隔离检查、工作区依赖、全路径差异报告与批次复查。macOS 构建、内核校验与跨平台验收仍在继续。"
+      "note": "已完成隔离 macOS arm64 开发包、内核实跑、临时库启动和插件存储检查。发布前与交付时复查模块范围。正式冻结包签名、公证、跨平台验收仍待完成。"
     },
     {
       "scope": [
