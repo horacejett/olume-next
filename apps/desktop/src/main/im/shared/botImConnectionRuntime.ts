@@ -27,7 +27,7 @@ import { getDbClient } from '../../localDb/client/current';
 import { archiveBotChannelLanes } from '../../localDb/ipc/bots';
 import { botProfiles } from '../../localDb/schema';
 import { withBotProfileLocks } from '../../maker-ipc/botProfileLock';
-import { assertTrustedAppRendererEvent } from '../../security/trustedAppRenderer';
+import { assertTrustedAppRendererEvent, isTrustedAppRendererWindow } from '../../security/trustedAppRenderer';
 import { throwIpcError } from '../../utils/ipcValidate';
 import { ownerScopedImSecrets } from '../ownerScopedStorage';
 import { readWechatChannelSettings, writeWechatCompanionBinding } from '../wechat/channelSettings';
@@ -39,6 +39,7 @@ import {
   type BotImConnectionAddInput,
   type BotImConnectionAddResult,
   type BotImConnectionGroupsPayload,
+  PLUGIN_IM_GROUP_TOOLS_SUPPORTED,
   type BotImConnectionListPayload,
   type BotImConnectionRecord,
   type BotImConnectionRemoveResult,
@@ -82,6 +83,14 @@ export interface BotImSettingsIdentity {
 }
 
 export interface BotImConnectionRuntimeDeps {
+  pluginConnections?: {
+    list(botId?: string): NonNullable<BotImConnectionListPayload['pluginConnections']>;
+    pairingCandidates(): NonNullable<BotImConnectionListPayload['pluginPairingCandidates']>;
+    bind(input: unknown): Promise<void>;
+    has(id: string): boolean;
+    unbind(id: string): Promise<void>;
+    unbindForBot(botId: string): Promise<void>;
+  };
   /** Drain the shared WeChat transport and cancel queued work before clearing its owner. */
   removeWechatCompanionBinding(update: () => void, isCurrent: () => boolean): Promise<void>;
   /** 为一条记录装配传输层 + 编排器(不 init)。渠道尚未支持时抛错。 */
@@ -218,16 +227,22 @@ function toView(record: BotImConnectionRecord): BotImConnectionView {
 
 export function buildBotImConnectionListPayload(): BotImConnectionListPayload {
   const reply = personalFeishuReply();
+  const pluginConnections = deps?.pluginConnections;
   return {
     connections: listBotImConnections().map(toView),
+    ...(pluginConnections ? {
+      pluginConnections: pluginConnections.list(),
+      pluginPairingCandidates: pluginConnections.pairingCandidates(),
+      pluginGroupToolsSupported: PLUGIN_IM_GROUP_TOOLS_SUPPORTED,
+    } : {}),
     ...(reply ? { personalFeishuReply: reply } : {}),
   };
 }
 
-function broadcastChanged(): void {
+export function broadcastBotImConnectionsChanged(): void {
   const payload = buildBotImConnectionListPayload();
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
+    if (!isTrustedAppRendererWindow(win)) continue;
     try {
       win.webContents.send(BOT_IM_CONNECTION_CHANGED_EVENT, payload);
     } catch {
@@ -259,7 +274,7 @@ function instantiate(record: BotImConnectionRecord): LiveInstance {
           log.warn(`bot im connection ${record.id}: persist botContextId failed: ${String(err)}`);
         });
     }
-    broadcastChanged();
+    broadcastBotImConnectionsChanged();
   });
   const live: LiveInstance = { record, transport, offStatus, assertRetryCurrent };
   instances.set(record.id, live);
@@ -521,7 +536,7 @@ async function addBotImConnectionNow(
     await releaseInstance(live);
     purgeSecrets(record);
     await removeBotImConnectionRecord(record.id);
-    broadcastChanged();
+    broadcastBotImConnectionsChanged();
     return throwIpcError('PRECONDITION_FAILED', `CONNECT_FAILED: ${reason}`);
   };
 
@@ -595,7 +610,7 @@ async function addBotImConnectionNow(
   log.info(
     `bot im connection ${record.id} (${record.channel}) added for bot=...${record.botId.slice(-8)} status=${connected.kind}`,
   );
-  broadcastChanged();
+  broadcastBotImConnectionsChanged();
   const list = buildBotImConnectionListPayload();
   const view = list.connections.find((item) => item.id === record.id) ?? toView(live.record);
   return { ...list, connection: view };
@@ -645,7 +660,7 @@ export async function setBotImFeishuReplySetting(input: FeishuReplySettingInput)
   const live = instances.get(id);
   if (live) live.record = readBotImConnection(id) ?? live.record;
   log.info(`bot im connection ${id}: feishu ${setting}=${enabled}`);
-  broadcastChanged();
+  broadcastBotImConnectionsChanged();
   return { enabled };
 }
 
@@ -690,7 +705,7 @@ export async function removeBotImConnection(id: string): Promise<BotImConnection
   purgeSecrets(record);
   await removeBotImConnectionRecord(id);
   log.info(`bot im connection ${id} (${record.channel}) removed archivedLanes=${archivedSessionIds.length}`);
-  broadcastChanged();
+  broadcastBotImConnectionsChanged();
   return { ...buildBotImConnectionListPayload(), archivedSessionIds };
 }
 
@@ -713,6 +728,7 @@ export async function setWechatCompanionBinding(
 
 /** 伙伴被删除 / 归档时带走它的全部连接。 */
 export async function removeBotImConnectionsForBot(botId: string): Promise<void> {
+  await deps?.pluginConnections?.unbindForBot(botId);
   // WeChat shares the personal transport: remove only the teammate assignment,
   // even when there are no dedicated connections. Keep its authorization intact.
   if (readWechatChannelSettings().companionBotId === botId) {
@@ -784,12 +800,21 @@ export function registerBotImConnectionIpc(): void {
   });
   ipcMain.handle('botImConnection:add', (e, payload) => {
     assertTrustedAppRendererEvent(e);
+    const pluginConnections = deps?.pluginConnections;
+    if (payload?.channel === 'plugin') {
+      if (!pluginConnections) throwIpcError('UNSUPPORTED_CAPABILITY', 'IM_PLUGIN_BINDING_UNAVAILABLE');
+      return pluginConnections.bind(payload).then(() => buildBotImConnectionListPayload());
+    }
     return addBotImConnection(parseBotImConnectionAddInput(payload));
   });
   ipcMain.handle('botImConnection:remove', (e, payload) => {
     assertTrustedAppRendererEvent(e);
     const id = (payload as { id?: unknown } | null)?.id;
     if (!isBotImConnectionId(id)) throwIpcError('INVALID_PARAMS', 'id is invalid');
+    const pluginConnections = deps?.pluginConnections;
+    if (pluginConnections?.has(id)) {
+      return pluginConnections.unbind(id).then(() => ({ ...buildBotImConnectionListPayload(), archivedSessionIds: [] }));
+    }
     return removeBotImConnection(id);
   });
   ipcMain.handle('botImConnection:list-groups', (e, payload) => {

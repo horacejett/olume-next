@@ -4,7 +4,7 @@
  * 同一份 `botImConnection.list()` 投影 + `botImConnection:changed` 广播: 添加、移除与
  * 传输层状态变化都走广播刷新。线上类型与语义见 shared/botImConnection.ts。
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type {
   BotImAdoptablePersonalBotsPayload,
@@ -16,10 +16,13 @@ import type {
   BotImConnectionListPayload,
   BotImConnectionRemoveResult,
   BotImGroupActivationMode,
+  BotImPluginBindInput,
   FeishuReplySettingInput,
 } from '../../../shared/botImConnection';
 
-type BotImConnectionApi = Window['electronAPI']['botImConnection'];
+export type BotImConnectionApi = Window['electronAPI']['botImConnection'] & {
+  bindPlugin?: (input: BotImPluginBindInput) => Promise<BotImConnectionListPayload>;
+};
 
 export function botImConnectionApi(): BotImConnectionApi | null {
   // 副窗口 / 旧 preload 没有这个命名空间时整块功能静默隐藏, 不抛错。
@@ -28,30 +31,41 @@ export function botImConnectionApi(): BotImConnectionApi | null {
   return api && typeof api.list === 'function' ? api : null;
 }
 
-export function useBotImConnections(): {
+export function useBotImConnections(api: BotImConnectionApi | null = botImConnectionApi(), scope: unknown = null, refreshKey?: unknown): {
   payload: BotImConnectionListPayload | null;
-  /** 首次读取还在途; 读取失败或没有 IPC 时为 false, payload 保持 null。 */
   loading: boolean;
   apply: (next: BotImConnectionListPayload) => void;
 } {
   const [payload, setPayload] = useState<BotImConnectionListPayload | null>(null);
-  const [loading, setLoading] = useState(() => botImConnectionApi() !== null);
+  const [loading, setLoading] = useState(() => api !== null);
+  const apiRef = useRef(api);
+  const previousScope = useRef(scope);
+  const revision = useRef(0);
+  apiRef.current = api;
+  const apply = useCallback((next: BotImConnectionListPayload) => {
+    revision.current += 1;
+    setPayload(next);
+  }, []);
 
   useEffect(() => {
-    const api = botImConnectionApi();
+    const api = apiRef.current;
+    if (previousScope.current !== scope) {
+      previousScope.current = scope;
+      setPayload(null);
+      setLoading(api !== null);
+    }
     if (!api) return;
     let cancelled = false;
+    const requestedRevision = revision.current;
     const unsubscribe = api.onChanged((next) => {
-      if (!cancelled) setPayload(next);
+      if (!cancelled) apply(next);
     });
     void api
       .list()
       .then((next) => {
-        // 列表在途时先到的广播更新, 不被这份旧快照盖掉。
-        if (!cancelled) setPayload((current) => current ?? next);
+        if (!cancelled && requestedRevision === revision.current) apply(next);
       })
       .catch(() => {
-        // 读不到时按「还没有连接」展示; 下一次广播会补上。
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -60,9 +74,9 @@ export function useBotImConnections(): {
       cancelled = true;
       unsubscribe();
     };
-  }, []);
+  }, [scope, refreshKey, apply]);
 
-  return { payload, loading, apply: setPayload };
+  return { payload, loading, apply };
 }
 
 export function botImConnectionFeishuReplySupported(api: BotImConnectionApi | null): boolean {
@@ -81,6 +95,18 @@ export function addBotImConnection(input: BotImConnectionAddInput): Promise<BotI
   const api = botImConnectionApi();
   if (!api) return Promise.reject(new Error('botImConnection IPC unavailable'));
   return api.add(input);
+}
+
+export function botImPluginBindingSupported(api: BotImConnectionApi | null): boolean {
+  return typeof api?.bindPlugin === 'function';
+}
+
+export function bindBotImPluginConnection(
+  api: BotImConnectionApi | null,
+  input: Omit<BotImPluginBindInput, 'channel'>,
+): Promise<BotImConnectionListPayload> {
+  if (!api?.bindPlugin) return Promise.reject(new Error('botImConnection IPC unavailable'));
+  return api.bindPlugin({ channel: 'plugin', ...input });
 }
 
 export function removeBotImConnection(id: string): Promise<BotImConnectionRemoveResult> {

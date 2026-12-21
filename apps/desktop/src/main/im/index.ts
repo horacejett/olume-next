@@ -1,3 +1,12 @@
+import { ghostInstallApprovalToken } from '../../shared/ghost.js';
+import { getGhostManager, isGhostAvailableForActiveSession } from '../cindy-brain/index.js';
+import { hasPluginTargetApproval } from '../cindy-brain/taskCapability.js';
+import { sendToCurrentGhostLogic } from '../cindy-brain/runtime/electronSandboxAdapter.js';
+import { clearPluginImPairingCandidates } from './shared/pluginImPairingCandidates.js';
+import {
+  bindPluginImConnection, configurePluginImLanes, isActivePluginImConnection, pluginImConnectionViews,
+  pluginImPairingCandidateViews, unbindPluginImConnection, unbindPluginImConnectionsForBot,
+} from './shared/pluginImLaneRuntime.js';
 /**
  * main/im/index.ts
  * ---------------------------------------------------------------------------
@@ -91,6 +100,7 @@ import { resetTelegramGroupContextCursors } from './telegram/groupWindow';
 import { resetChannelGroupContextCursors } from './shared/channelGroupWindow';
 import { getImOrchestrator, listImOrchestrators } from './shared/orchestrator';
 import {
+  broadcastBotImConnectionsChanged,
   configureBotImConnectionRuntime,
   setWechatCompanionBinding,
   registerBotImConnectionIpc as registerBotImConnectionRuntimeIpc,
@@ -242,6 +252,7 @@ export function startImOrchestrators(): void {
   // Keep the synchronous ingress gate closed until startImConnection reaches
   // the authenticated account's initialized DB boundary.
   deactivateImAccountBoundary();
+  clearPluginImPairingCandidates();
 
   ipcMain.on('desktop:cc-prefs-changed', (_e: IpcMainEvent, prefs: unknown) => {
     if (prefs && typeof prefs === 'object') {
@@ -265,7 +276,32 @@ export function startImOrchestrators(): void {
 
   // 伙伴自有 IM 连接: 每条记录一份传输层 + 编排器, 与上面设置页那份并存。
   // 实例在 initializeImConnection 里按记录起, 这里只注入装配方式。
+  configurePluginImLanes({
+    readPlugin: (id) => {
+      const installed = getGhostManager().findInstalledInstance(id);
+      if (!installed) return undefined;
+      return {
+        name: installed.manifest.imEntranceMetadata?.name ?? installed.manifest.name,
+        approval: ghostInstallApprovalToken(installed.approval),
+        enabled: installed.manifest.imEntrance === true && hasPluginTargetApproval(installed)
+          && isGhostAvailableForActiveSession(id),
+      };
+    },
+    changed: broadcastBotImConnectionsChanged,
+    send: (id, message) => {
+      const installed = getGhostManager().findInstalledInstance(id);
+      if (installed && hasPluginTargetApproval(installed)) sendToCurrentGhostLogic(installed, message);
+    },
+  });
   configureBotImConnectionRuntime({
+    pluginConnections: {
+      list: pluginImConnectionViews,
+      pairingCandidates: pluginImPairingCandidateViews,
+      bind: bindPluginImConnection,
+      has: isActivePluginImConnection,
+      unbind: unbindPluginImConnection,
+      unbindForBot: unbindPluginImConnectionsForBot,
+    },
     removeWechatCompanionBinding: (update, isCurrent) => {
       const generation = captureImAccountGeneration();
       if (generation === null) return Promise.reject(new Error('ACCOUNT_CHANGED'));
@@ -750,6 +786,7 @@ const connectionLifecycle = createSerializedConnectionLifecycle({
     // before retaining outbound clients for the bounded card expiry attempt.
     const closingGeneration = captureImAccountGeneration();
     deactivateImAccountBoundary();
+    clearPluginImPairingCandidates();
     if (closingGeneration !== null) {
       await waitForImAccountGenerationIdle(closingGeneration);
     }
@@ -904,6 +941,7 @@ export async function stopImConnection(reason: string): Promise<void> {
   // transport stop: queued/late SDK callbacks are dropped immediately.
   const closingGeneration = captureImAccountGeneration();
   deactivateImAccountBoundary();
+  clearPluginImPairingCandidates();
   if (closingGeneration !== null) {
     // Handlers that passed ingress may still be awaiting DB/session work.
     // Drain their complete account scope before runtime caches and DbClient

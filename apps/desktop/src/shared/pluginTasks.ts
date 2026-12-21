@@ -1,3 +1,5 @@
+export type { PluginImBindingView } from '@cindy/plugin-protocol';
+import type { BotImPluginPairingCandidate, BotImPluginStatusKind } from './botImConnection.js';
 import type { PluginMessageAttachment } from './pluginAttachments.js';
 /** Ordinary local Session API. No Bot/Orca identity or permission override is accepted. */
 export interface PluginTaskRoute {
@@ -74,7 +76,34 @@ export function isPluginTeamPlanWithinBudget(plan: unknown): boolean {
     return typeof json === 'string' && json.length <= PLUGIN_TEAM_PLAN_MAX_JSON_CHARS;
   } catch { return false; }
 }
+export const PLUGIN_TASK_PERMISSION_MODES = ['ask', 'auto', 'bypassPermissions'] as const;
+export type PluginTaskPermissionMode = (typeof PLUGIN_TASK_PERMISSION_MODES)[number];
+
+export interface PluginImLaneRef {
+  botId: string;
+  routeKey: string;
+}
+
+export interface PluginImLaneView extends PluginImLaneRef {
+  sessionId: string;
+  title: string;
+  target: 'channel' | 'canonical';
+  chatType: 'direct' | 'group';
+  isOwnerLane: boolean;
+  revision: number;
+  routeOverride?: PluginTaskRoute;
+  permissionMode?: PluginTaskPermissionMode;
+}
+
+export type PluginImLaneRequest =
+  | { kind: 'listBindings' }
+  | { kind: 'setPairingCandidates'; candidates: BotImPluginPairingCandidate[] }
+  | { kind: 'reportStatus'; botId: string; status: BotImPluginStatusKind; detail?: string };
+
+export type PluginImLaneRequestOf<K extends PluginImLaneRequest['kind']> = Extract<PluginImLaneRequest, { kind: K }>;
+
 export type PluginTaskRequest = (
+  | ({ type: 'tasks-request' } & PluginImLaneRequest)
   | { type: 'tasks-request'; kind: 'capabilities' | 'models' }
   | { type: 'tasks-request'; kind: 'setModel'; taskId: string; expectedRevision: number; route: PluginTaskRoute | 'plugin-default' }
   | {

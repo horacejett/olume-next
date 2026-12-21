@@ -11075,6 +11075,44 @@
         "unbound": "Let {{name}} handle questions sent through the official bot on X.",
         "managed": "A BOT handles X questions. Change the assignment in that BOT’s message platform settings.",
         "riskBody": "X questions use the BOT’s shared memory, tools and workspace, and replies are public. Do not use X for private information. The X thread does not directly use your private chat history."
+      },
+      "edit": {
+        "button": "Edit"
+      },
+      "plugin": {
+        "disabled": "Plugin disabled",
+        "uninstalled": "Plugin uninstalled",
+        "settings": "Plugin settings",
+        "find": "Find plugin",
+        "removeDescription": "This disconnects the plugin from {{name}}. Existing conversation history is kept.",
+        "platforms": "Plugin platforms",
+        "privateChatConfigured": "Private chat access enabled",
+        "privateChatUnconfigured": "Private chat access off",
+        "bind": {
+          "action": "Connect",
+          "title": "Connect {{platform}} to {{name}}?",
+          "description": "The plugin will be able to see the name and connection status of {{name}}.",
+          "privateAccess": "Private chat access is optional. Select only your own private chat. Other chats and groups are excluded.",
+          "senderLabel": "Your account ID",
+          "senderPlaceholder": "Account ID shown in plugin settings",
+          "routeLabel": "Private chat ID",
+          "routePlaceholder": "Private chat ID copied from plugin settings",
+          "pairRequired": "Enter both values or clear both.",
+          "invalid": "Check the format of the account ID and private chat ID.",
+          "failed": "Couldn’t connect {{platform}}.",
+          "unavailable": "This plugin is no longer available to connect.",
+          "openSettings": "Open plugin settings",
+          "candidatesLabel": "Choose a direct chat to authorize",
+          "noPrivateAccess": "Do not authorize a private chat",
+          "manualToggle": "Enter manually",
+          "hideManualToggle": "Hide manual fields"
+        },
+        "edit": {
+          "title": "Edit {{platform}} connection",
+          "description": "Leave both fields blank to turn off private chat access.",
+          "action": "Save",
+          "failed": "Couldn’t save settings for {{platform}}."
+        }
       }
     },
     "voiceMode": {

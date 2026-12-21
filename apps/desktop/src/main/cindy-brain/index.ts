@@ -1,3 +1,6 @@
+import { clearPluginImPairingCandidates } from '../im/shared/pluginImPairingCandidates.js';
+import { pluginImOwnerGuard, relocatePluginImBindings, revokeUninstalledPluginImBindings } from '../im/shared/pluginImConnectionStoreCore.js';
+import { isValidGhostSourceStateArchiveId } from './ghostInstallReceipt.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { PLUGIN_IMPORT_FILTER_EXTENSIONS } from '../../shared/fileTypes.js';
 import { checkGhostSecret } from './runtime/ghostSecretCheck.js';
@@ -1574,6 +1577,12 @@ async function relocateGhostUserData(
     await relocateGhostUserDataResources(fromPart, toPart, {
       userDataPath: ownerScopedUserDataPath,
       assertCurrent,
+      imBindings: (from, to) => {
+        const restore = isValidGhostSourceStateArchiveId(from);
+        const pluginId = restore ? to : from;
+        clearPluginImPairingCandidates(pluginId);
+        return relocatePluginImBindings(pluginId, restore ? from : to, restore, assertCurrent);
+      },
       tasks: (from, to) => {
         if (!pluginTaskRelocator) throw new Error('Plugin task storage is not ready for source archival');
         return pluginTaskRelocator(from, to);
@@ -7852,6 +7861,8 @@ async function uninstallGhostAndCleanupLocked(
     // Library 的 orphaned 标记要在 uninstall 之前取显示名(收走后 list 里就没了)。
     const libraryDisplayName = ghost.manifest.name;
     releaseSync = pluginDeviceSync.beginMutation(storagePart);
+    const assertImOwner = pluginImOwnerGuard();
+    clearPluginImPairingCandidates(storagePart);
     runtime.stop(storagePart);
     await getGhostNodeRuntimeBroker().stopAndWait(storagePart);
     getGhostAgentSlot().clearGhost(storagePart);
@@ -7863,6 +7874,10 @@ async function uninstallGhostAndCleanupLocked(
     if (!uninstallTasks) throw new Error('Plugin task storage is not ready for uninstall');
     await manager.runExclusiveMutation(mutation => uninstallTasks(storagePart, async () => {
       options?.assertCurrent?.();
+      // 本地卸载仍走旧版独占事务，先撤销绑定，避免重装同 ID 后复用授权。
+      const assertCurrent = () => { assertImOwner(); options?.assertCurrent?.(); };
+      await revokeUninstalledPluginImBindings(storagePart, assertCurrent);
+      assertCurrent();
       const result = await mutation.uninstall(relId, { notify: false });
       if ('rejection' in result) throwUninstallError(result.rejection);
     }));
@@ -8036,6 +8051,7 @@ async function setGhostEnabledForUser(id: string, enabled: boolean, expectedInst
     const releaseSync = pluginDeviceSync.beginMutation(storagePart);
     try {
       if (!enabled) {
+        clearPluginImPairingCandidates(storagePart);
         runtime.stop(storagePart); // 沉睡立即熄灯
         getGhostNodeRuntimeBroker().stop(storagePart); // 随包 Node 也立即关闭
         getGhostSubscriptionGateway().dropGhost(storagePart); // 订阅态清零(缓冲/熔断/seq)

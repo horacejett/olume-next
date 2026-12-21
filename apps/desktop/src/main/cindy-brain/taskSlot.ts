@@ -1,12 +1,17 @@
 import { ghostDeclaresHiddenTasks, type InstalledGhost } from '../../shared/ghost.js';
 import type { PluginTaskRequest, PluginTaskResult } from '../../shared/pluginTasks.js';
 import { isPluginTeamPlanWithinBudget } from '../../shared/pluginTasks.js';
-import { hasPluginTaskApproval } from './taskCapability.js';
+import { BOT_IM_PLUGIN_STATUSES, isPluginImExternalId, normalizePluginImPairingCandidates } from '../../shared/botImConnection.js';
+import { isIpcError } from '../../shared/ipc-errors.js';
+import { hasPluginTaskApproval, hasPluginTargetApproval } from './taskCapability.js';
 import { PLUGIN_ATTACHMENT_MAX_BYTES, validPluginMessageAttachments } from '../../shared/pluginAttachments.js';
 
 export const PLUGIN_TASK_OPERATIONS = [
   'capabilities',
   'models',
+  'reportStatus',
+  'listBindings',
+  'setPairingCandidates',
   'setModel',
   'requestWriteAccess',
   'startTeam',
@@ -33,6 +38,9 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
   const allowed: Record<string, string[]> = {
     capabilities: [],
     models: [],
+    reportStatus: ['botId', 'status', 'detail'],
+    listBindings: [],
+    setPairingCandidates: ['candidates'],
     setModel: ['taskId', 'expectedRevision', 'route'],
     create: ['requestKey', 'title', 'route', 'isolatedWorkspace', 'callId', 'hidden'],
     list: ['after', 'limit'],
@@ -55,6 +63,10 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
   if (Object.keys(value).some((key) => !['type', 'kind', 'mobilePageId', ...allowed[kind]].includes(key)))
     return false;
   if (kind === 'requestWriteAccess' && value.mode !== undefined && !['acceptEdits', 'auto'].includes(String(value.mode))) return false;
+  if (kind === 'reportStatus' && !isPluginImExternalId(value.botId)) return false;
+  if (kind === 'setPairingCandidates' && !normalizePluginImPairingCandidates(value.candidates)) return false;
+  if (kind === 'reportStatus' && (!(BOT_IM_PLUGIN_STATUSES as readonly unknown[]).includes(value.status) ||
+    (value.detail !== undefined && (typeof value.detail !== 'string' || value.detail.length > 1024)))) return false;
   const requires = (key: string) => text(value[key], 128);
   if (['create', 'send', 'cancel'].includes(value.kind) && !requires('requestKey')) return false;
   if (['get', 'setModel', 'send', 'listRuns', 'readMessages', 'requestWriteAccess', 'startTeam', 'getTeam', 'setTeamPlan', 'releaseWorker', 'setHidden'].includes(value.kind) && !requires('taskId'))
@@ -162,10 +174,16 @@ export async function handlePluginTaskRequest(
         hiddenTasks: declaresHiddenTasks(),
       },
     };
+  const imBindingRequest = ['listBindings', 'setPairingCandidates', 'reportStatus'].includes(value.kind);
+  const hasImAccess = () => {
+    const ghost = deps.getGhost(pluginId);
+    return ghost?.manifest.imEntrance === true && hasPluginTargetApproval(ghost);
+  };
+  if (imBindingRequest && !hasImAccess()) return error('PERMISSION_DENIED', 'IM_PLUGIN_UNAVAILABLE');
   if (!deps.handler) return error('HOST_NOT_READY', 'Task service is not ready', true);
   try {
     const data = await deps.handler(pluginId, value);
-    if (!permitted()) return error('PERMISSION_DENIED', 'Plugin task capability is unavailable');
+    if (!permitted() || (imBindingRequest && !hasImAccess())) return error('PERMISSION_DENIED', 'Plugin task capability is unavailable');
     return { ok: true, data };
   } catch (err) {
     // Only explicit public errors cross the sandbox boundary, never internal DB/path errors.
@@ -176,6 +194,10 @@ export async function handlePluginTaskRequest(
       typeof err.message === 'string'
     ) {
       return error(err.code, err.message, err.retryable === true);
+    }
+    if (imBindingRequest && isIpcError(err)) {
+      const code = err.code === 'NOT_FOUND' ? 'TASK_NOT_FOUND' : err.code === 'INVALID_PARAMS' ? 'INVALID_REQUEST' : err.code;
+      return error(code, err.message);
     }
     return error(
       'HOST_NOT_READY',

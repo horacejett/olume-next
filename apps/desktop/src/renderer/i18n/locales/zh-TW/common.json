@@ -11039,6 +11039,44 @@
         "unbound": "讓 {{name}} 處理透過 X 官方機器人傳來的提問。",
         "managed": "X 提問由 BOT 處理。可在該 BOT 的訊息平台設定中更改連結。",
         "riskBody": "X 提問會使用 BOT 的共享記憶、能力和工作目錄，回答會公開。請勿透過 X 處理私人資訊。專線不會直接使用 BOT 的私聊記錄。"
+      },
+      "edit": {
+        "button": "編輯"
+      },
+      "plugin": {
+        "disabled": "插件已停用",
+        "uninstalled": "插件已解除安裝",
+        "settings": "插件設定",
+        "find": "尋找插件",
+        "removeDescription": "這會中斷插件與 {{name}} 的連線。現有對話記錄會保留。",
+        "platforms": "插件平台",
+        "privateChatConfigured": "已開啟私聊授權",
+        "privateChatUnconfigured": "未開啟私聊授權",
+        "bind": {
+          "action": "連線",
+          "title": "將{{platform}}連線至 {{name}}？",
+          "description": "連線後，插件可查看 {{name}} 的名稱和綁定狀態。",
+          "privateAccess": "私聊授權為選填。請僅選擇自己的私聊，授權範圍不包括其他私聊與群組。",
+          "senderLabel": "你的帳號 ID",
+          "senderPlaceholder": "在插件設定頁查看的個人帳號 ID",
+          "routeLabel": "私聊對話識別碼",
+          "routePlaceholder": "從插件設定頁複製的私聊識別碼",
+          "pairRequired": "請同時填寫或清除這兩項。",
+          "invalid": "請檢查帳號 ID 和私聊對話識別碼的格式。",
+          "failed": "無法連線至{{platform}}。",
+          "unavailable": "此插件已無法連線。",
+          "openSettings": "開啟插件設定",
+          "candidatesLabel": "選擇要授權的私聊",
+          "noPrivateAccess": "暫不開啟私聊授權",
+          "manualToggle": "手動填寫",
+          "hideManualToggle": "收合手動填寫"
+        },
+        "edit": {
+          "title": "編輯 {{platform}} 連線",
+          "description": "將兩欄留空即可取消私聊授權。",
+          "action": "儲存",
+          "failed": "無法儲存 {{platform}} 的設定。"
+        }
       }
     },
     "voiceMode": {
