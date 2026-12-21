@@ -35,6 +35,7 @@ import {
   HOOK_FEATURE_PROVIDER_BEHAVIOR,
   HOOK_FEATURE_PROVIDER_PREFS,
   HOOK_FEATURE_PROVIDER_TELEGRAM,
+  HOOK_FEATURE_PROVIDER_WECOM,
   HOOK_FEATURE_PROVIDER_X,
   HOOK_FEATURE_SESSION_PICKER,
   HOOK_FEATURE_SESSION_NEW,
@@ -1593,10 +1594,10 @@ const TELEGRAM_PENDING: ProviderBindStatusPayload = {
   actions: ['open_connect_url', 'copy_connect_url', 'cancel'],
 };
 
-const TELEGRAM_CONFIRMED: ProviderBindStatusPayload = {
-  provider: 'telegram' as const,
+const TELEGRAM_CONFIRMED = {
+  provider: 'telegram',
   replyTo: null,
-  state: 'confirmed' as const,
+  state: 'confirmed',
   attemptId: null,
   bindingId: 'binding-telegram-1',
   principalId: 'telegram-user-1',
@@ -1608,7 +1609,7 @@ const TELEGRAM_CONFIRMED: ProviderBindStatusPayload = {
   reason: null,
   remediationUrl: 'https://t.me/cindy_example_bot',
   actions: ['revoke', 'open_provider', 'add_to_group'],
-};
+} satisfies ProviderBindStatusPayload;
 
 describe('Telegram provider capability, binding and prefs', () => {
   it('冷启动与账号重激活都从缓存恢复 Telegram actions', async () => {
@@ -1639,6 +1640,47 @@ describe('Telegram provider capability, binding and prefs', () => {
       'open_provider',
       'add_to_group',
     ]);
+  });
+
+  it('协议支持企微时，Telegram 连接不声明企微能力，也不接收企微的绑定和任务', async () => {
+    const { wss, url } = await startServer();
+    const manager = makeManager(memoryStore({ url, enabled: false, telegramEnabled: true }));
+    cleanups.push(() => manager.dispose());
+    const connected = new Promise<ServerSocket>((resolve) => wss.once('connection', resolve));
+    manager.sync();
+    const sock = await connected;
+    const server = collectFrames(sock);
+    const hello = await server.waitFor('hello');
+    if (hello.type !== 'hello') throw new Error('Expected hello');
+    expect(hello.payload.features).toContain(HOOK_FEATURE_PROVIDER_TELEGRAM);
+    expect(hello.payload.features).not.toContain(HOOK_FEATURE_PROVIDER_WECOM);
+    sock.send(serializeHookMessage(makeWelcome({
+      serverName: 'mixed-server',
+      features: [...TELEGRAM_FEATURES, HOOK_FEATURE_PROVIDER_WECOM],
+    })));
+    sock.send(serializeHookMessage(makeProviderBindState(TELEGRAM_CONFIRMED)));
+    await expect.poll(() => manager.snapshot().telegram.binding?.bindingId).toBe(TELEGRAM_CONFIRMED.bindingId);
+
+    const binding = makeProviderBindState({
+      ...TELEGRAM_CONFIRMED,
+      provider: 'wecom',
+      bindingId: 'binding-wecom',
+      remediationUrl: null,
+    });
+    const frame = serializeHookMessage(binding);
+    expect(parseHookMessage(frame).ok).toBe(true);
+    sock.send(frame);
+    sock.send(serializeHookMessage(makeTaskDispatch({
+      requestId: 'wrong-transport',
+      externalKey: 'wecom:dm:bot-1:user-1:g1',
+      workspace: 'chat',
+      prompt: 'wrong channel',
+      source: { im: 'wecom' },
+    })));
+    expect(await server.waitFor('task.ack')).toMatchObject({
+      payload: { requestId: 'wrong-transport', result: 'rejected', reason: 'invalid' },
+    });
+    expect(manager.snapshot().telegram.binding?.bindingId).toBe(TELEGRAM_CONFIRMED.bindingId);
   });
 
   it('迟到的旧 principal 群派发在读取本地群历史前被拒绝', async () => {
