@@ -53,7 +53,7 @@ vi.mock('../../remote-ssh/index.js', () => ({
   }),
 }));
 
-import { deployRelayToServer, uninstallRelayFromServer, RelayDeployError } from '../selfHostedRelayDeploy';
+import { deployRelayToServer, uninstallRelayFromServer, RelayDeployError, readAgentNetRelayBundle } from '../selfHostedRelayDeploy';
 
 const ok = (stdout: string): Exec => ({ stdout, stderr: '', exitCode: 0 });
 const PROBE_SUDO = 'OS Linux\nARCH x86_64\nROOT sudo\nSYSTEMD yes\nIPV6 no\nFETCH yes\n';
@@ -109,6 +109,26 @@ describe('deployRelayToServer', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     fs.rmSync(appRoot, { recursive: true, force: true });
+  });
+
+  it('独立读取打包的 Agent Net 中继，缺失时不使用旧中继代替', () => {
+    const original = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
+    const resources = path.join(appRoot, 'resources');
+    const directory = path.join(resources, 'agent-net');
+    const file = path.join(directory, 'relay.mjs');
+    try {
+      Object.defineProperty(process, 'resourcesPath', { configurable: true, value: resources });
+      expect(() => readAgentNetRelayBundle()).toThrow('BUNDLE_MISSING');
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(file, '');
+      expect(() => readAgentNetRelayBundle()).toThrow('BUNDLE_MISSING');
+      fs.writeFileSync(file, 'export const version = 2;');
+      expect(readAgentNetRelayBundle().toString()).toBe('export const version = 2;');
+    } finally {
+      fs.rmSync(resources, { recursive: true, force: true });
+      if (original) Object.defineProperty(process, 'resourcesPath', original);
+      else Reflect.deleteProperty(process, 'resourcesPath');
+    }
   });
 
   it('runs every step through sudo -n and checks the relay over https', async () => {

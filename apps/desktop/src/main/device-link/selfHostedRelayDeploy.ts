@@ -99,6 +99,26 @@ export function bundledRelayVersion(): string | null {
   return resolveRelayBundlePath() ? RELAY_VERSION : null;
 }
 
+function agentNetBundlePath(): string | null {
+  const base = app.getAppPath();
+  return [path.join(base, '..', '..', 'packages', 'agent-net-relay', 'dist', 'relay.mjs'),
+    path.join(process.resourcesPath ?? '', 'agent-net', 'relay.mjs')].find((file) => {
+    try {
+      const stat = fs.statSync(file);
+      return stat.isFile() && stat.size > 0;
+    } catch {
+      return false;
+    }
+  }) ?? null;
+}
+
+// Agent Net 与原中继是两个独立产物，不能相互替代或由缺失一方触发另一方部署。
+export function readAgentNetRelayBundle(): Buffer {
+  const agentNetPath = agentNetBundlePath();
+  if (!agentNetPath) throw new RelayDeployError('BUNDLE_MISSING');
+  return fs.readFileSync(agentNetPath);
+}
+
 function parseLines(stdout: string): Map<string, string[]> {
   const result = new Map<string, string[]>();
   for (const line of stdout.split('\n')) {
