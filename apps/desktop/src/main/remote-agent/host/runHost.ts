@@ -1283,13 +1283,13 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       ? ['workspace', ...Array.from({ length: MAX_ANCESTOR_LEVELS }, () => 'p')]
       : mirrorSegments(payload.workspace.workingDir);
     const shadowDir = path.join(mirrorRoot, ...segments);
-    await fsp.rm(sessionRoot, { recursive: true, force: true });
+    await fsp.rm(sessionRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await fsp.mkdir(shadowDir, { recursive: true });
     if (payload.virtualWorkspace) await Promise.all(['home', 'tmp'].map((name) => fsp.mkdir(path.join(mirrorRoot, name), { recursive: true })));
     const foreignPath = payload.workspace.platform === 'win32' ? path.win32 : path.posix;
     const realWorkspace = foreignPath.resolve(payload.workspace.workingDir);
     const virtualByReal = new Map<string, string>();
-    const virtualFor = (raw: string, index: number): string => {
+    const virtualFor = (raw: string): string => {
       const resolved = foreignPath.resolve(raw);
       const key = payload.workspace.platform === 'win32' ? resolved.toLowerCase() : resolved;
       const existing = virtualByReal.get(key);
@@ -1298,12 +1298,12 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       const insideWorkspace = relative === '' || (!relative.startsWith('..') && !foreignPath.isAbsolute(relative));
       const virtual = insideWorkspace
         ? path.join(shadowDir, ...relative.split(/[\\/]+/).filter(Boolean))
-        : path.join(mirrorRoot, 'additional', 'dir-' + index);
+        : path.join(mirrorRoot, 'additional', 'dir-v2-' + createHash('sha256').update(key).digest('hex').slice(0, 24));
       virtualByReal.set(key, virtual);
       return virtual;
     };
     const virtualAll = [...payload.workspace.extraDirs, ...payload.workspace.writableDirs]
-      .map((dir, index) => payload.virtualWorkspace ? virtualFor(dir, index) : dir);
+      .map((dir) => payload.virtualWorkspace ? virtualFor(dir) : dir);
     if (payload.virtualWorkspace) await Promise.all([...new Set(virtualAll)].map((dir) => fsp.mkdir(dir, { recursive: true })));
     const extraCount = payload.workspace.extraDirs.length;
     const pathAliases = [{ from: payload.workspace.workingDir, to: shadowDir }];
