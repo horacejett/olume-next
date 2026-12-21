@@ -1214,6 +1214,27 @@ describe('Bot canonical Session lifecycle', () => {
     } finally { queued.mockRestore(); }
   });
 
+  it('changes the cloud sync switch only through its own trusted write', async () => {
+    const { createBotProfile } = await import('../bots');
+    const created = await createBotProfile({ name: 'Kept local', avatar: '🤖', capabilities: { cloudSync: false } });
+    const read = () => {
+      const row = h.sqlite!.prepare(`SELECT v.capabilities_json AS json FROM bot_profiles p
+        JOIN bot_profile_versions v ON v.bot_id = p.id AND v.version = p.current_version WHERE p.id = ?`)
+        .get(created.id) as { json: string };
+      const config = JSON.parse(row.json) as Record<string, unknown>;
+      return { cloudSync: config.cloudSync, cloudSyncSince: config.cloudSyncSince };
+    };
+    expect(read()).toEqual({ cloudSync: undefined, cloudSyncSince: undefined });
+    await updateStoredBotProfile({ id: created.id }, undefined, undefined, { enabled: false, at: 10, assertCurrent: vi.fn() });
+    expect(read()).toEqual({ cloudSync: false, cloudSyncSince: undefined });
+    await updateStoredBotProfile({ id: created.id, name: 'Still local', capabilities: { cloudSync: true, cloudSyncSince: 1, memory: true } });
+    expect(read()).toEqual({ cloudSync: false, cloudSyncSince: undefined });
+    await updateStoredBotProfile({ id: created.id }, undefined, undefined, { enabled: true, at: 20, assertCurrent: vi.fn() });
+    expect(read()).toEqual({ cloudSync: undefined, cloudSyncSince: 20 });
+    await updateStoredBotProfile({ id: created.id, capabilities: { cloudSync: false } });
+    expect(read()).toEqual({ cloudSync: undefined, cloudSyncSince: 20 });
+  });
+
   it('creates a real gallery portrait when the shared tool entry receives only a name', async () => {
     const { createBotProfile } = await import('../bots');
     const created = await createBotProfile({ name: 'Name only' });

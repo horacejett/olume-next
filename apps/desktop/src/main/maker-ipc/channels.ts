@@ -851,6 +851,7 @@ export const MAKER_INVOKE = {
   /** Move the companion to another computer from any computer (hand over, ask its home, or take over). */
   COMPANION_CLOUD_SWITCH_HOME: 'maker:companion-cloud:switch-home',
   /** Read the companion's 1:1 room (works while its home is offline). */
+  COMPANION_CLOUD_SET_SYNC: 'maker:companion-cloud:set-sync',
   COMPANION_CLOUD_TRANSCRIPT: 'maker:companion-cloud:transcript',
   /** Where a companion can move, seen from this computer. */
   COMPANION_CLOUD_HOME_CHOICES: 'maker:companion-cloud:home-choices',

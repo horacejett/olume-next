@@ -52,6 +52,7 @@ import {
   writeBotModelChainSettings,
 } from '../../maker-host/bot-model-chain-settings-store.js';
 import { extractMessagePreview, sessionCreateToRow, sessionToCamel } from '../mapper.js';
+import { carryCompanionCloudSync } from '../../../shared/companionCloudSync.js';
 import { normalizeBotToolCapabilities } from '../../../shared/botCapabilitySelection.js';
 import type { BotWorkbench } from '../../../shared/botWorkbench.js';
 import {
@@ -1792,6 +1793,7 @@ export async function createBotProfile(raw: unknown) {
     ...(gender ? { gender } : {}),
   });
   // Progress is main-owned; callers can request an invitation, never supply its result.
+  carryCompanionCloudSync(persistedCapabilities, {});
   delete persistedCapabilities.invitation;
   delete persistedCapabilities.templateId;
   if (templateId) persistedCapabilities.templateId = templateId;
@@ -1899,7 +1901,8 @@ export async function prepareImportedBotInvitation(botId: string, requestId: str
 
 /** Shared profile mutation for trusted settings and owner-bound capability selection. */
 export async function updateBotProfile(raw: unknown, expectedVersion?: number,
-  validateAdditions?: (update: BotCapabilityUpdate) => Promise<void>) {
+  validateAdditions?: (update: BotCapabilityUpdate) => Promise<void>,
+  cloudSync?: { enabled: boolean; at: number; assertCurrent: () => void }) {
   const body =
     raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const id = readText(body.id, 'botId', 128, true);
@@ -1989,6 +1992,7 @@ export async function updateBotProfile(raw: unknown, expectedVersion?: number,
     skills: body.skills,
     hasSkills: Object.prototype.hasOwnProperty.call(body, 'skills'),
     capabilityBaseline: body.capabilityBaseline,
+    cloudSync,
   });
   // Template identity survives renames and cannot be replaced through settings.
   const retainedTemplate = typeof previous.templateId === 'string' ? previous.templateId : inferBotTemplatePresetId(version?.identitySource ?? '');
@@ -2044,6 +2048,7 @@ export async function updateBotProfile(raw: unknown, expectedVersion?: number,
   owner.assertCurrent();
   const changesPermissions = body.capabilities != null && typeof body.capabilities === 'object'
     && Object.prototype.hasOwnProperty.call(body.capabilities, 'permissions');
+  cloudSync?.assertCurrent();
   await client.tx('bots.updateProfile', {
     id,
     ...(changesPermissions ? { canonicalPermissionMode: botSessionPermissionMode(normalizedNextConfig) } : {}),

@@ -523,7 +523,7 @@ export function BotSettings({
                 </button>
               ))}
             </div>
-            <BotHomeComputerSetting bot={bot} />
+            <BotHomeComputerSetting bot={bot} cloudSync />
             <CindyMergeSetting bot={bot} />
             <div className="mt-6">
               <BotLifecycleSettings

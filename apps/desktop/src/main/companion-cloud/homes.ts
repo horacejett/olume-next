@@ -129,11 +129,13 @@ export function companionSnapshot(input: {
   humanActorId: string | null;
   actors: Array<HomeActor & { name: string; avatar?: string | null }>;
   demotedBotIds?: string[];
+  localOnly?: CompanionCloudSnapshot['localOnly'];
 }): CompanionCloudSnapshot {
   // Retired actors (deleted on their home) are not companions any more.
   const actors: CompanionCloudActor[] = input.actors.filter(a => a.kind === 'bot' && !a.disabled).map(a => ({
     id: a.id, externalId: a.externalId, name: a.name, avatar: a.avatar ?? null, homeDeviceId: a.homeDeviceId ?? null,
   }));
   return { enabled: input.enabled, selfDeviceId: input.selfDeviceId, humanActorId: input.humanActorId, actors,
+    ...(input.localOnly?.length ? { localOnly: input.localOnly } : {}),
     demotedBotIds: [...(input.demotedBotIds ?? [])].sort() };
 }

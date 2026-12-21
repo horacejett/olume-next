@@ -101,12 +101,37 @@ describe('Chat Server cloud companions', () => {
   });
   afterEach(() => { service.dispose(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
+  it('主力电脑关闭后保留本机 BOT 和旧消息，确认恢复才登记新消息起点', async () => {
+    home = 'desk-1';
+    claimed = true;
+    const saved = new Map<string, { off: boolean; since?: number }>();
+    host.readCloudSync = async () => new Map(saved);
+    host.writeCloudSync = async (id, enabled, at, assertCurrent) => {
+      assertCurrent();
+      saved.set(id, enabled ? { off: false, since: at } : { off: true });
+    };
+    await vi.advanceTimersByTimeAsync(2000);
+    const runtime = activeCompanionCloud()!;
+    expect(await runtime.setCloudSync('local-bot', false)).toEqual({ ok: true });
+    expect(host.homes.snapshot()).toMatchObject({ actors: [], localOnly: [{ botId: 'local-bot' }] });
+    expect(await runtime.readOwnRoomHistory('local-bot')).toBeNull();
+    expect(await runtime.switchHome('local-bot', 'laptop')).toEqual({ ok: false, code: 'NOT_ENABLED' });
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(runtime.isLocalOnly('local-bot')).toBe(true);
+    expect(calls('/actors/' + botActor, 'PATCH')).toHaveLength(0);
+    expect(await runtime.setCloudSync('local-bot', true)).toEqual({ ok: true });
+    expect(saved.get('local-bot')).toEqual({ off: false, since: Date.now() });
+    expect(host.homes.homeOf('local-bot')).toBe('desk-1');
+    expect(runtime.isLocalOnly('local-bot')).toBe(false);
+  });
+
   it('保留同步关闭的本机 BOT，既不登记主力也不读取其远程房间', async () => {
     home = 'laptop';
     host.readCloudSync = async () => new Map([['local-bot', { off: true }]]);
     await vi.advanceTimersByTimeAsync(2000);
     const runtime = activeCompanionCloud()!;
     expect(runtime.isLocalOnly('local-bot')).toBe(true);
+    expect(host.homes.snapshot().localOnly).toEqual([{ botId: 'local-bot' }]);
     expect(await runtime.searchOwnRoom('local-bot', 'tea')).toBeNull();
     expect(await runtime.readOwnRoomHistory('local-bot')).toBeNull();
     expect(await runtime.searchOtherRooms('tea', {})).toEqual({ hits: [], failed: [], incomplete: false });

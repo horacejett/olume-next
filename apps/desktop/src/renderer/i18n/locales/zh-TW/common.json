@@ -10652,6 +10652,22 @@
       "skillUpdated": "已更新技能：{{title}}"
     },
     "cloud": {
+      "sync": {
+        "label": "本機雲端同步",
+        "onHint": "將 BOT 資料和對話同步到雲端。",
+        "offHint": "同步已關閉。雲端保留已有的資料和對話。",
+        "offTitle": "關閉 {{name}} 的雲端同步？",
+        "offDescription": "這台電腦會停止同步資料和對話，也無法移交主力電腦。雲端已有內容會保留。",
+        "offConfirm": "關閉同步",
+        "onTitle": "重新開啟 {{name}} 的雲端同步？",
+        "onDescription": "將同步目前的 BOT 資料和之後的新訊息。關閉期間的訊息會留在本機。",
+        "onConfirm": "開啟同步",
+        "notHere": "請在 {{name}} 的主力電腦上操作。",
+        "offline": "無法連線至雲端，請檢查網路後再試。",
+        "busy": "{{name}} 正在處理其他操作，請稍後再試。",
+        "unavailable": "這台電腦暫時無法切換同步。",
+        "failed": "無法變更同步設定，請再試。"
+      },
       "homeLabel": "主力電腦",
       "thisComputer": "這台電腦",
       "homeOffline": "主力電腦「{{device}}」離線",
