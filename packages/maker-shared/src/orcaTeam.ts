@@ -11,6 +11,24 @@ export const ORCA_PREDEFINED_WORKER_ROLES = ['developer', 'designer', 'reviewer'
 /** 自定义角色名的长度上限(被控端 `maker:worker:create` 同口径校验)。 */
 export const ORCA_WORKER_ROLE_MAX_LENGTH = 32;
 
+export const ORCA_WORKER_LABEL_MAX_LENGTH = 32;
+
+const ORCA_WORKER_LABEL_PATTERN = /^[a-z0-9_-]+$/i;
+
+export function normalizeOrcaWorkerLabel(
+  value: string,
+): { ok: true; value: string } | { ok: false; message: string } {
+  const label = value.trim();
+  if (!label) return { ok: false, message: 'label required' };
+  if (label.length > ORCA_WORKER_LABEL_MAX_LENGTH) {
+    return { ok: false, message: 'label must be 1-32 chars' };
+  }
+  if (!ORCA_WORKER_LABEL_PATTERN.test(label)) {
+    return { ok: false, message: 'label may only contain letters, numbers, hyphens and underscores' };
+  }
+  return { ok: true, value: label.toLowerCase() };
+}
+
 export type OrcaWorkerAgentKind = 'claude-code' | 'codex' | 'pi';
 export type OrcaWorkerPermissionMode = 'auto' | 'bypassPermissions';
 export type OrcaWorkerStatus = 'idle' | 'running' | 'done' | 'error';

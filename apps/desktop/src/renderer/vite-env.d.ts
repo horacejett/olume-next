@@ -1145,6 +1145,7 @@ type ElectronLocalDbSessionListUsageOptions = Omit<
 };
 
 interface ElectronAPI {
+  orcaSuggestWorkerLabels: (roles: readonly string[]) => Promise<import('../shared/orcaWorkerLabelSuggestion').OrcaWorkerLabelSuggestions>;
   localAgent: import('../shared/localAgent').LocalAgentSettingsApi;
   gatewayBinding: import('../shared/gatewayBinding').GatewayBindingApi;
   accountSecurity: import('../shared/accountSecurity').AccountSecurityApi;

@@ -16,7 +16,8 @@ import {
   getCollaborationStartErrorMessage,
   workerAgentDeviceErrorMessage,
 } from '../collaborationErrors';
-import { createWorkerLabel } from '../workerLabel';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { createWorkerLabel, requestWorkerLabelSuggestions, workerRoleForLabel } from '../workerLabel';
 import { useWorkers } from './useWorkers';
 import { clearWorkerAttention } from '../lib/workerAttentionStore';
 
@@ -303,8 +304,13 @@ export function useOrcaWorkerSelection({
         .map((w) => w.label)
         .filter((label): label is string => label !== null);
       const allocatedLabels = [...existingLabels];
+      const owner = getDataOwnerGeneration();
+      const suggestionRequest = requestWorkerLabelSuggestions([form.role]);
+      const suggestions = suggestionRequest ? await suggestionRequest : undefined;
+      if (!isDataOwnerGenerationCurrent(owner)) return;
+      const roleForLabel = workerRoleForLabel(form.role, suggestions);
       for (let attempt = 0; attempt < 1000; attempt += 1) {
-        const label = createWorkerLabel(form.role, allocatedLabels);
+        const label = createWorkerLabel(roleForLabel, allocatedLabels);
         try {
           await orcaWorkflowsFor(leadSessionId).createWorker({
             leadSessionId,

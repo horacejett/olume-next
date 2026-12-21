@@ -559,6 +559,7 @@ import {
   sessions,
   schedules,
 } from '../localDb/schema.js';
+import { registerOrcaWorkerLabelIpc } from './orcaWorkerLabelIpc.desktop.js';
 import { applyModelGroupSwitchOfferCore } from '../model-groups/switchApplyCore.js';
 import { registerLocalGroupSwitchOffers, registerModelGroupsIpc } from '../model-groups/ipc.js';
 import { runLocalGroupBeforeSend } from '../model-groups/localSession.js';
@@ -6404,6 +6405,7 @@ export function registerModelVisibilitySyncIpc(): void {
 }
 
 export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions): void {
+  registerOrcaWorkerLabelIpc(ipcMain, () => getActiveAppSession().mode !== 'signed-out');
   const readLocalGroupSession = async (id: string) => {
     const [row] = await getDbClient().drizzle.select({
       status: sessions.status, source: sessions.source, agentKind: sessions.agentKind,

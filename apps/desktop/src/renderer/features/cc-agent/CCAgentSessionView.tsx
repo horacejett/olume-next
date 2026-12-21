@@ -109,7 +109,7 @@ import { sessionsStore } from '@/lib/sessionsStore';
 import { useStopOrcaCollab } from './hooks/useStopOrcaCollab';
 import { useWorkerProjection, useWorkerProjectionOwner } from './hooks/workerProjectionStore';
 import { CreateWorkerPopover, type CreateWorkerForm } from './CreateWorkerPopover';
-import { createWorkerLabel } from './workerLabel';
+import { createWorkerLabel, requestWorkerLabelSuggestions, workerRoleForLabel } from './workerLabel';
 import { setModelWithWindowConfirmation } from './lib/modelWindowConfirmation';
 import { TakeoverMask } from '@/components/new-chat/TakeoverMask';
 import { WorktreeCreatingOverlay } from '@/components/new-chat/WorktreeCreatingOverlay';
@@ -3219,6 +3219,10 @@ function CCAgentSessionContent({
             })
         : Promise.resolve();
       try {
+        const owner = getDataOwnerGeneration();
+        const suggestionRequest = requestWorkerLabelSuggestions([form.role]);
+        const suggestions = suggestionRequest ? await suggestionRequest : undefined;
+        if (!isDataOwnerGenerationCurrent(owner)) return;
         const workerAgent = form.agent;
         const normalizedWorker = normalizeDbAgentKind(workerAgent);
         setCollabWorker(normalizedWorker === 'cc' ? 'cc' : 'codex');
@@ -3229,7 +3233,7 @@ function CCAgentSessionContent({
         const enableOptions = {
           workerAgent,
           role: form.role,
-          label: createWorkerLabel(form.role, []),
+          label: createWorkerLabel(workerRoleForLabel(form.role, suggestions), []),
           model: form.model,
           effort: form.effort as
             'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | undefined,

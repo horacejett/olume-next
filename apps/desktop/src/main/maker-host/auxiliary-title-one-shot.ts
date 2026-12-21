@@ -57,7 +57,8 @@ type TitleRequest = {
 };
 
 export interface AuxiliaryTextRequest {
-  agentKind: AgentKind;
+  source?: string;
+  agentKind: AgentKind | null;
   prompt: string;
   maxTokens: number;
   timeoutMs: number;
@@ -99,8 +100,9 @@ export async function requestAuxiliaryText(
       && getEffectiveAuxiliaryModelChainSnapshot() === auxiliaryChainSnapshot
       && currentModels === snapshot;
   };
+  const sessionAgent = args.agentKind;
   const beforeSessionAgentDispatch = async () =>
-    !(await isAgentOneShotRouteDisabled(args.agentKind)) && await beforeDispatch();
+    !!sessionAgent && !(await isAgentOneShotRouteDisabled(sessionAgent)) && await beforeDispatch();
   const result = await deps.requestText(args.prompt, {
     maxTokens: args.maxTokens,
     timeoutMs: args.timeoutMs,
@@ -120,11 +122,11 @@ export async function requestAuxiliaryText(
   // chains are explicit routing decisions and must remain fail-closed.
   const canFallbackToSessionAgent = args.sessionAgentFallback !== false
     && auxiliaryChain.source === 'auto'
-    && agentSupportsOneShot(args.agentKind)
+    && !!sessionAgent && agentSupportsOneShot(sessionAgent)
     && await beforeSessionAgentDispatch();
   if (canFallbackToSessionAgent) {
     try {
-      const fallbackText = await getMaker().oneShot(args.agentKind, args.prompt, {
+      const fallbackText = await getMaker().oneShot(sessionAgent, args.prompt, {
         maxTokens: args.maxTokens,
         timeoutMs: args.timeoutMs,
         signal: args.signal,
