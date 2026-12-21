@@ -136,7 +136,7 @@ export class DownloadError extends Error {
 }
 
 export interface RetryConfig {
-  /** Default 6. */
+  /** Default 6 consecutive failures. Resumable progress and slow probes have separate budgets. */
   maxAttempts: number;
   /** Default 1000. */
   baseDelayMs: number;
@@ -151,6 +151,8 @@ export interface TimeoutConfig {
   connectMs: number;
   /** Default 30000 — max gap between data chunks before treating as dead. */
   idleMs: number;
+  lowSpeedWindowMs: number;
+  lowSpeedBytesPerSecond: number;
   /** Optional active budget, including retry waits but excluding queue time. */
   totalMs?: number;
 }
