@@ -13,3 +13,8 @@
 - 新恢复包按实际生产 unit SHA 和发布清单固定，启动宽限期结束后已 arm，健康观察 POLICY_HEALTHY；市场固定审批迁移并只读验证原 CLI 与当前版本。原 SkillHub 管理审批在部署前已指向 0.1.46，此次按范围保持不变，不将其当成本次发布回归；另行修复。
 - 旧版发布助手严格配置解析不兼容生产已批准的双桥接环境声明。经维护者明确授权，应用 [狭义兼容补丁](olume-admin-catalog-compat-2026-12-22.patch)，严格保留其他配置重复项拒绝、固定路径及文件所有权校验和 sudoers 原规则；七项合成边界及实际 unit/release 只读预检通过。旧助手 SHA-256 23eb3473675074141358ddc078d6c366e25b2a06ca4050c2d1da8657ea788fcf，新助手 a53a8bea70f7e538fe6752d6719017b41b7398b9dce37c42237d4d9b87cb933d。原助手、账户发布目录及对应恢复包均留存；不直接覆盖旧 release 目录，不修改真实账户、额度、旧生产或 H5。原版回退保持同一状态兼容，但客户端 LKG 仍按 revision 单调防降级。
 - 发布清单 SHA-256 544022b09bffd6ede2e00285fcd31ca58218e455bc91ad32b4024b04fee5e91c。以上生产产物只来自候选精确提交；本记录和兼容补丁属于后续运维证据提交，不宣称其包含在运行产物中。
+
+
+## 客户端现场复核与维护者决定（2026-12-22 16:01 CST）
+
+安装版 OLUME Next CN 0.0.65 捆绑 Codex 0.159.2，15:58:31 实际刷新自管模型缓存，client_version 为 0.159.2，其可见 GPT-6 代包含 6.1 Terra、6.1 Sol、6 Astra、6 Sol、6 Luna，无 6.2/6.3。客户端 active-catalog 以原生 Codex cache/app-server model/list 实际成员为准；公共 Registry 只补元数据、不得补账号未返回型号。OpenAI 官方 Codex 6.3 目录变更 219674a394f68f29af6b2a10225c5bd176c9b74c，rust-v0.179.0 已包含 6.3/6.2；当前 OLUME 开发主线与 Cindy 的 codex-package pin 均为 0.179.0。维护者确认随现有开发主线发布、不单独打包。发布验收需核对精确安装包的实际 runtime version、原生账号 model/list 的可见 GPT-6.3 Astra，以及经过许可的一次真实任务。公网目录存在并不替代原生账号资格或真实推理验证；不得强行注入模型清单或修改已签名包的运行时。
