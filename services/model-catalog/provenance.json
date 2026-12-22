@@ -140,7 +140,7 @@
     "sourceRevision": "2026-12-22T00:20:00.000Z",
     "olumeRevision": "2026-12-22T07:39:22.000Z",
     "sourcePath": "packages/model-providers/catalog/model-registry.json",
-    "scope": "Only four OpenAI Codex-compatible model/baseModel records; preserve existing models, routing, providers, legacy snapshot and interface definitions.",
+    "scope": "Only four OpenAI Codex-compatible model/baseModel records; keep OLUME medium-first default effort for new entries (not upstream high), preserve all other existing models, routing, providers, legacy snapshot and interface definitions.",
     "modelIds": [
       "openai/gpt-6.3-astra",
       "openai/gpt-6.2-astra",
@@ -148,6 +148,6 @@
       "openai/gpt-6.1-terra"
     ],
     "sourceSha256": "da28c2059de9babd7c1c5630dc3ac14379a0bf3c187dfd362a47c8b7a82de067",
-    "assembledSha256": "80a91f5dfea1d6ec2e73c0bead2a1bf31a8c491b4299447a3aabe72d8fc76872"
+    "assembledSha256": "e62c9c025d0bb247aa2f11f84415e6bf8d63b0292e29ddac520b24847ba07231"
   }
 }

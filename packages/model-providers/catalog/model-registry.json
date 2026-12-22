@@ -4344,7 +4344,7 @@
           "xhigh",
           "max"
         ],
-        "defaultEffort": "high",
+        "defaultEffort": "medium",
         "supportsImageInput": true,
         "mode": "chat",
         "modalities": {
@@ -4473,7 +4473,7 @@
           "xhigh",
           "max"
         ],
-        "defaultEffort": "high",
+        "defaultEffort": "medium",
         "supportsImageInput": true,
         "mode": "chat",
         "modalities": {
@@ -4600,7 +4600,7 @@
           "xhigh",
           "max"
         ],
-        "defaultEffort": "high",
+        "defaultEffort": "medium",
         "supportsImageInput": true,
         "contextWindow": 1050000,
         "maxOutputTokens": 128000,
@@ -4731,7 +4731,7 @@
           "xhigh",
           "max"
         ],
-        "defaultEffort": "high",
+        "defaultEffort": "medium",
         "supportsImageInput": true,
         "description": "OpenAI GPT-6.1 Terra for visual reasoning, computer use and natural writing",
         "mode": "chat",
