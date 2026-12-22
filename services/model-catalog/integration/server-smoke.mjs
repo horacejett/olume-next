@@ -71,14 +71,14 @@ try {
   const etag = v6.headers.get('etag');
   const catalog = await v6.json();
   assert.equal(catalog.modelRegistry.schemaVersion, 6);
-  assert.equal(catalog.modelRegistry.models.length, 139);
+  assert.equal(catalog.modelRegistry.models.length, 143);
   assert.equal(catalog.modelRegistry.interfaceProfiles.length, 67);
   const v5 = await request(`${endpoint}?registrySchemaVersion=5&registryMedia=1&registryLocalRuntimes=1`);
   assert.equal(v5.status, 200);
   const old = await v5.json();
   assert.equal(old.modelRegistry.schemaVersion, 5);
   assert.equal(old.modelRegistry.interfaceProfiles, undefined);
-  assert.equal(old.modelRegistry.models.length, 139);
+  assert.equal(old.modelRegistry.models.length, 143);
   for (const entry of old.modelRegistry.models) {
     assert.equal(entry.nativeApis, undefined);
     for (const route of entry.routes) {
@@ -108,7 +108,7 @@ try {
   const cached = await request(`${endpoint}?registrySchemaVersion=6&registryMedia=1&registryLocalRuntimes=1`, { headers: { 'If-None-Match': etag } });
   assert.equal(cached.status, 304);
   assert.equal(await cached.text(), '');
-  console.info(JSON.stringify({ status: 'passed', entry: 'services/server.ts', schemas: [5, 6], models: 139,
+  console.info(JSON.stringify({ status: 'passed', entry: 'services/server.ts', schemas: [5, 6], models: 143,
     interfaceProfiles: 67, mediaAndLocalRuntimeQueries: true, accountStillProtected: true, coldRestart: true, etag304: true }));
 } finally {
   try { await stop(); } finally { await rm(directory, { recursive: true, force: true }); }

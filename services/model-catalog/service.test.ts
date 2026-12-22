@@ -41,9 +41,15 @@ describe('公共目录真实 HTTP 合同', () => {
     expect(response.headers.get('content-length')).toBe(String(Buffer.byteLength(text)));
     const catalog = parseCatalog(text);
     expect(catalog.modelRegistry).toEqual(PUBLIC_CATALOG.modelRegistry);
-    expect(catalog.modelRegistry?.models).toHaveLength(139);
+    expect(catalog.modelRegistry?.models).toHaveLength(143);
+    for (const id of ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra']) {
+      expect(catalog.modelRegistry?.models.find(model => model.id === 'openai/' + id)?.routes)
+        .toEqual(expect.arrayContaining([expect.objectContaining({ providerId: 'openai', modelId: id, agents: expect.arrayContaining(['codex']) })]));
+      expect(catalog.modelRegistry?.baseModels?.some(model => model.id === 'openai/' + id)).toBe(true);
+    }
+
     expect(catalog.modelRegistry?.interfaceProfiles).toHaveLength(67);
-    expect(catalog.modelRegistry?.baseModels).toHaveLength(156);
+    expect(catalog.modelRegistry?.baseModels).toHaveLength(160);
     expect(catalog.providers.map(provider => provider.id)).toEqual(['xai']);
     expect(catalog.providers.some(provider => provider.auth.method === 'managed')).toBe(false);
     expect(parseListModelsResponse(catalog).ok).toBe(false);

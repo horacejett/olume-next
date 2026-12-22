@@ -149,7 +149,7 @@ describe('原 source 消费者与真实 HTTP/文件缓存互操作', () => {
     const app = await start();
     await loadCatalogWithSource({ baseUrl: app.baseUrl }, fileIO(app));
     const next = structuredClone(PUBLIC_CATALOG) as unknown as Catalog;
-    next.modelRegistry!.updatedAt = '2026-11-03T00:00:00.000Z';
+    next.modelRegistry!.updatedAt = '2026-12-23T00:00:00.000Z';
     next.modelRegistry!.interfaceProfiles![0]!.retired = true;
     app.handle = createPublicModelCatalog(next).handleHttp;
     const updated = await loadCatalogWithSource({ baseUrl: app.baseUrl }, fileIO(app));
@@ -169,7 +169,7 @@ describe('原 source 消费者与真实 HTTP/文件缓存互操作', () => {
     const conflict = await loadCatalogWithSource({ baseUrl: app.baseUrl }, fileIO(app));
     expect(conflict.catalog.modelRegistry).toEqual(initial.catalog.modelRegistry);
     expect(conflict.capabilityEvidence).toBe('fallback');
-    changed.modelRegistry.updatedAt = '2026-11-03T00:00:00.000Z';
+    changed.modelRegistry.updatedAt = '2026-12-23T00:00:00.000Z';
     app.handle = createPublicModelCatalog(changed).handleHttp;
     const recovered = await loadCatalogWithSource({ baseUrl: app.baseUrl }, fileIO(app));
     expect(recovered.capabilityEvidence).toBe('current');
