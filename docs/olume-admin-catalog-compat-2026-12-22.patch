@@ -1,0 +1,47 @@
+--- olume-admin-original.py
++++ olume-admin-catalog-compat.py
+@@ -96,6 +96,35 @@
+     return dict(line.split('=', 1) for line in text.splitlines() if '=' in line)
+ 
+ 
++def unit_text_for_strict_validation(text: str, name: str) -> str:
++    """Only the currently approved two bridge EnvironmentFile entries may repeat.
++
++    Keep ConfigParser strict for every other directive, especially ExecStart.
++    This normalizes the validation copy only, never the real systemd unit.
++    """
++    section = None
++    lines = text.splitlines(keepends=True)
++    env_indices = []
++    for i, line in enumerate(lines):
++        stripped = line.strip()
++        if stripped.startswith('[') and stripped.endswith(']'):
++            section = stripped
++        elif section == '[Service]' and stripped.startswith('EnvironmentFile='):
++            env_indices.append(i)
++    if len(env_indices) <= 1:
++        return text
++    expected = ('EnvironmentFile=/etc/olume-cloud/bot-bridge.env',
++                'EnvironmentFile=/etc/olume-cloud/model-bridge.env')
++    require(name == 'olume-cloud' and tuple(lines[i].strip() for i in env_indices) == expected,
++            'UNIT_ENV_FILES_NOT_APPROVED')
++    for entry in expected:
++        filename = Path(entry.split('=', 1)[1])
++        trusted_path(filename)
++        require(stat.S_ISREG(filename.lstat().st_mode), 'UNIT_ENV_FILE_NOT_REGULAR')
++    lines[env_indices[1]] = '# approved second bridge EnvironmentFile (validation copy only)\n'
++    return ''.join(lines)
++
++
+ def check_unit(name: str) -> dict[str, str]:
+     unit = name + '.service'
+     state = unit_state(unit)
+@@ -110,7 +139,7 @@
+     require(len(text) < 65536 and '\\' not in text, 'UNIT_NOT_APPROVED')
+     parser = configparser.ConfigParser(interpolation=None, strict=True)
+     parser.optionxform = str
+-    parser.read_string(text)
++    parser.read_string(unit_text_for_strict_validation(text, name))
+     service = parser['Service']
+     require(service.get('User') == user and service.get('Group') == group, 'UNIT_IDENTITY_MISMATCH')
+     require([key for key in service if key.startswith('Exec')] == ['ExecStart'], 'UNIT_EXEC_NOT_APPROVED')
