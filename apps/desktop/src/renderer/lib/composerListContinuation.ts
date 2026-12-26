@@ -148,6 +148,13 @@ export function applyListContinuation(view: EditorView): boolean {
     return true;
   }
 
+  if (QUOTE_RE.test(lineText) && $from.depth === 1 && $from.parent.type.name === 'paragraph') {
+    const tr = state.tr.split($from.pos);
+    tr.insertText(continuation.insert);
+    view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+
   const hardBreak = state.schema.nodes.hardBreak;
   if (!hardBreak) return false;
   const tr = state.tr.replaceSelectionWith(hardBreak.create(), false);
