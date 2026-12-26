@@ -1762,6 +1762,7 @@ interface ElectronAPI {
       provider:
         | 'custom-realtime-asr'
         | 'elevenlabs-scribe-realtime'
+        | 'elevenlabs-scribe-v3-live'
         | 'openai-realtime-whisper'
         | 'litellm-gpt-realtime-whisper'
         | 'litellm-qwen3-asr-flash-realtime'
@@ -1781,6 +1782,7 @@ interface ElectronAPI {
       provider:
         | 'custom-realtime-asr'
         | 'elevenlabs-scribe-realtime'
+        | 'elevenlabs-scribe-v3-live'
         | 'openai-realtime-whisper'
         | 'litellm-gpt-realtime-whisper'
         | 'litellm-qwen3-asr-flash-realtime'
