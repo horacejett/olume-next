@@ -7,7 +7,7 @@ import { buildProjectKeyComparisonSet } from '../lib/sidebarProjectVisibility';
 export type SessionMoveTarget =
   | { kind: 'project'; workingDir: string }
   | { kind: 'browseProject' }
-  | { kind: 'newProject' }
+  | { kind: 'newProject'; returnFocus?: () => void }
   | { kind: 'dialogue' };
 
 export function localTaskForMove(rows: readonly Session[], sessionId: string) {

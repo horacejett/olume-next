@@ -15,6 +15,7 @@
  * 不走本 context。
  */
 
+import { CONVERSATION_SEARCH_KEEPALIVE_SELECTOR } from './searchResultTaskMenuModel';
 import {
   createContext,
   useCallback,
@@ -208,8 +209,7 @@ export function ConversationSearchProvider({ children }: { children: ReactNode }
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (!target) return;
-      if (target.closest('[data-conversation-search-surface]')) return;
-      if (target.closest('[data-radix-popper-content-wrapper]')) return;
+      if (target.closest(CONVERSATION_SEARCH_KEEPALIVE_SELECTOR)) return;
       reset();
     };
     document.addEventListener('pointerdown', handlePointerDown, true);

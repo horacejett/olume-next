@@ -41,6 +41,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 import * as sessionService from '@/lib/sessionService';
 import { makerChatStore } from '@/lib/makerChatStore';
+import { makerApiForDevice } from '@/lib/makerTransport';
 import { discardDraft as discardComposerDraft } from '@/lib/composerDraftStore';
 import { cleanupSessionLayoutPrefs } from '@/lib/sessionLayoutPrefs';
 import { sessionsStore, type SessionStatusTransitionToken } from '@/lib/sessionsStore';
@@ -98,6 +99,8 @@ export interface RunSessionActionOptions {
    */
   deleteRedirectRoute?: string | null;
   statusWriteTarget?: sessionService.SessionStatusWriteTarget;
+  /** 搜索结果可在已加载列表和当前设备之外。仅使用明确的来源。 */
+  fromSearchResult?: boolean;
   prepareArchive?: (isCurrent: () => boolean) => Promise<boolean>;
 }
 
@@ -156,8 +159,9 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
     async (
       sessionId: string,
       action: 'delete' | 'archive',
-      { activeSessionId, deleteRedirectRoute, prepareArchive, statusWriteTarget: rowTarget }: RunSessionActionOptions,
+      { activeSessionId, deleteRedirectRoute, prepareArchive, statusWriteTarget: rowTarget, fromSearchResult }: RunSessionActionOptions,
     ) => {
+      if (fromSearchResult && !rowTarget) return;
       const actionStartedAt = performance.now();
       const targetStatus: SessionStatus = action === 'delete' ? 'deleted' : 'archived';
       const owner = getDataOwnerGeneration();
@@ -166,14 +170,24 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
       const isDeviceLinkSession = statusWriteTarget.kind === 'device-link';
       // Preflight/confirmation and write-target resolution may outlive the initial running check.
       const deviceId = statusWriteTarget.kind === 'device-link' ? statusWriteTarget.deviceId : undefined;
+      // 旧缓存和草稿只用 id 作键。搜索必须区分镜像来源，且不能用本机接口清除远端附件。
+      const uniqueOrigin = () => remoteProjectsStore.getSessionDeviceId(sessionId) === deviceId &&
+        (!deviceId || !sessionsStore.findById(sessionId)) &&
+        !remoteProjectsStore.getMergedRemoteSessions().some(row =>
+          row.id === sessionId && row.deviceLinkDeviceId !== deviceId);
+      const initiallyUnique = !fromSearchResult || uniqueOrigin();
+      if (!initiallyUnique) activeSessionId = null;
+      const deviceEpoch = fromSearchResult && deviceId
+        ? remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) : undefined;
+      const isCurrent = () => isDataOwnerGenerationCurrent(owner) &&
+        (deviceEpoch === undefined || !deviceId || remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) === deviceEpoch);
       if (action === 'archive' && deviceId) {
         const pendingUndo = getPendingOfflineArchiveUndo(deviceId, sessionId);
         if (pendingUndo) await pendingUndo.catch(() => {});
-        if (!isDataOwnerGenerationCurrent(owner)) return;
+        if (!isCurrent()) return;
       }
       if (action === 'archive' && archiveBlockedByRunning(sessionId, deviceId)) return;
       if (action === 'archive' && prepareArchive) {
-        const isCurrent = () => isDataOwnerGenerationCurrent(owner);
         try {
           if (!await prepareArchive(isCurrent) || !isCurrent() || archiveBlockedByRunning(sessionId, deviceId)) return;
         } catch (err) {
@@ -237,7 +251,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
             return transition;
           },
         );
-        if (!statusTransition) return;
+        if (!statusTransition || !isCurrent()) return;
         if (!archivedRowStaysInList) {
           leaveArchivedSession();
         }
@@ -245,7 +259,12 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
 
       // 关子进程:排在乐观更新之后 —— 它只是 fire-and-forget 地通知 main 收掉 SDK
       // query,不影响列表,没有理由挤在用户等着看到行消失的那一段前面。
-      makerChatStore.closeSessionQuery(sessionId);
+      if (fromSearchResult) {
+        const maker = deviceId ? makerApiForDevice(deviceId) : window.electronAPI.maker;
+        void maker.closeSession(sessionId).catch((error: unknown) => log.warn('搜索任务关闭失败', error));
+      } else {
+        makerChatStore.closeSessionQuery(sessionId);
+      }
 
       const statusWriteStartedAt = performance.now();
       let statusWriteFinishedAt = statusWriteStartedAt;
@@ -254,7 +273,10 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
         // setStatus 按来源路由(远程走隧道 set-status,本机走原 update);archive 时
         // handler 内部一并 unpin —— 归档列表里不该再保留 pin 标记。
         persisted = await setStatusInOrder(sessionId, targetStatus, statusWriteTarget);
-        if (!isDataOwnerGenerationCurrent(owner)) return;
+        if (!isCurrent()) {
+          if (remoteStatus && isDataOwnerGenerationCurrent(owner)) remoteProjectsStore.rollbackPendingStatus(remoteStatus);
+          return;
+        }
         statusWriteFinishedAt = performance.now();
         if (statusTransition) {
           sessionsStore.completeStatusTransition(statusTransition, persisted);
@@ -297,20 +319,21 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
         patchLocal(sessionId, persisted);
       }
 
-      // MEM-1: Free all in-memory state (messages, base64 images, listeners)
-      // for the deleted/archived session now that the server update succeeded.
-      makerChatStore.purgeSession(sessionId);
-      // composer-draft-per-session: drop any leftover composer draft (text /
-      // attachments) for this session — without this the draft Map would
-      // hold an orphan entry forever.
-      discardComposerDraft(sessionId);
+      const clearById = !fromSearchResult || (!deviceId && initiallyUnique && uniqueOrigin());
+      if (clearById) {
+        makerChatStore.purgeSession(sessionId);
+        discardComposerDraft(sessionId);
+      }
       if (action === 'delete') {
-        void window.electronAPI.cleanupSessionImages(sessionId).catch((err: unknown) => {
-          log.warn('[session delete] cleanup images failed', err);
-        });
-        // RSB 布局偏好(fraction / treeWidth / collapsed)按 sessionId 持久化在
-        // localStorage,删 session 时一起清掉,避免僵尸数据堆积。
-        cleanupSessionLayoutPrefs(sessionId);
+        if (fromSearchResult && deviceId) {
+          // 搜索窗口外的任务也要在成功后立即消失，推送回流可幂等合并。
+          remoteProjectsStore.applyPatch(deviceId, sessionId, { status: 'deleted' });
+        } else {
+          void window.electronAPI.cleanupSessionImages(sessionId).catch((err: unknown) => {
+            log.warn('[session delete] cleanup images failed', err);
+          });
+          if (clearById) cleanupSessionLayoutPrefs(sessionId);
+        }
       }
       if (action === 'archive') {
         const finishedAt = performance.now();
@@ -330,14 +353,13 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
       // sessionsStore 已用任一缓存桶中的完整 row 同步迁移 active / archived / all；
       // 完全找不到 row 时也只合并补查目标桶。这里不再发全局 refresh，避免连续归档
       // 把每次状态写放大成所有已加载桶的一轮 fresh 查询。
-      // 远程归档已由叠加层换桶并落了写库返回的行;远程删除仍由被控端 sessions:patched{status}
-      // 回流(applyPatch 移出分片)驱动,控制端不主动重拉 / 不埋「主动移除」标记(掉线 vs 删除的
-      // 区分见 CCAgentSessionView 优雅退出)。
+      // 远程归档沿用叠加层换桶。普通列表的远程删除等被控端推送，搜索删除已合并到原设备。
 
       // Archive 已在前面乐观跳到 /cc-agent/new,这里只处理 delete。调用方有列表
       // 上下文时会传入按当前可见顺序解析好的 route；否则回落到 /cc-agent
       // 让 CCAgentIndexRedirect 做默认恢复。
-      if (action === 'delete' && sessionId === activeSessionId) {
+      if (action === 'delete' && sessionId === activeSessionId &&
+          (!fromSearchResult || isSessionRemovalRouteCurrent(sessionId, deviceId))) {
         navigate(deleteRedirectRoute ?? '/cc-agent');
       }
       return true;

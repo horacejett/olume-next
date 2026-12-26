@@ -15,6 +15,13 @@ const mocks = vi.hoisted(() => ({
   completeStatusTransition: vi.fn(),
   rollbackStatusTransition: vi.fn(),
   closeSessionQuery: vi.fn(),
+  remoteClose: vi.fn().mockResolvedValue(undefined),
+  localClose: vi.fn().mockResolvedValue(undefined),
+  remotePatch: vi.fn(),
+  makerForDevice: vi.fn(),
+  getDevice: vi.fn(),
+  remoteRows: vi.fn(),
+  localRow: vi.fn(),
   getRunningSnapshot: vi.fn(),
   purgeSession: vi.fn(),
   releaseRemoteArchivedTombstone: vi.fn(),
@@ -74,6 +81,7 @@ vi.mock('@/lib/sessionService', () => ({
   resolveStatusWriteTarget: mocks.resolveStatusWriteTarget,
 }));
 
+vi.mock('@/lib/makerTransport', () => ({ makerApiForDevice: mocks.makerForDevice }));
 vi.mock('@/lib/makerChatStore', () => ({
   makerChatStore: {
     getRunningSnapshot: mocks.getRunningSnapshot,
@@ -86,6 +94,10 @@ vi.mock('@/lib/makerChatStore', () => ({
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
   getSessionDeviceId: vi.fn(),
   remoteProjectsStore: {
+    getSessionDeviceId: mocks.getDevice,
+    getDeviceLifecycleEpoch: () => 1,
+    getMergedRemoteSessions: mocks.remoteRows,
+    applyPatch: mocks.remotePatch,
     getSessionScheduleBindings: mocks.scheduleBindings,
     getDeviceSessions: mocks.deviceSessions,
     beginPendingStatus: mocks.beginPendingStatus,
@@ -108,6 +120,7 @@ vi.mock('@/lib/sessionsBus', () => ({
 
 vi.mock('@/lib/sessionsStore', () => ({
   sessionsStore: {
+    findById: mocks.localRow,
     beginStatusTransition: mocks.beginStatusTransition,
     beginStatusTransitionWhenReady: mocks.beginStatusTransitionWhenReady,
     completeStatusTransition: mocks.completeStatusTransition,
@@ -175,7 +188,7 @@ beforeEach(() => {
   mocks.cleanupSessionImages.mockResolvedValue(undefined);
   Object.defineProperty(window, 'electronAPI', {
     configurable: true,
-    value: { cleanupSessionImages: mocks.cleanupSessionImages },
+    value: { cleanupSessionImages: mocks.cleanupSessionImages, maker: { closeSession: mocks.localClose } },
   });
 });
 
@@ -944,5 +957,57 @@ describe('收件箱归档与恢复', () => {
     expect(getOfflineInboxIntent('host', 'task')).toBeFalsy();
     expect(mocks.setStatus).not.toHaveBeenCalled();
     expect(mocks.remoteInvoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('搜索结果生命周期使用明确来源', () => {
+  beforeEach(() => {
+    mocks.getDevice.mockReturnValue('other-host');
+    mocks.remoteRows.mockReturnValue([{ id: 'session-1', deviceLinkDeviceId: 'other-host' }]);
+    mocks.localRow.mockReturnValue({ id: 'session-1' });
+    mocks.makerForDevice.mockReturnValue({ closeSession: mocks.remoteClose });
+  });
+
+  it.each(['archive', 'delete'] as const)('远端 %s 不关闭或清理本机及另一设备的同 ID 任务', async action => {
+    const { result } = renderHook(() => useSessionLifecycleActions());
+    const target = { kind: 'device-link', deviceId: 'explicit-host' } as const;
+    await act(async () => {
+      await result.current.runSessionAction('session-1', action, {
+        fromSearchResult: true, statusWriteTarget: target, activeSessionId: 'session-1',
+      });
+    });
+    expect(mocks.resolveStatusWriteTarget).not.toHaveBeenCalled();
+    expect(mocks.makerForDevice).toHaveBeenCalledWith('explicit-host');
+    expect(mocks.remoteClose).toHaveBeenCalledWith('session-1');
+    expect(mocks.setStatus).toHaveBeenCalledWith('session-1', action === 'delete' ? 'deleted' : 'archived', target);
+    expect(mocks.closeSessionQuery).not.toHaveBeenCalled();
+    expect(mocks.localClose).not.toHaveBeenCalled();
+    expect(mocks.purgeSession).not.toHaveBeenCalled();
+    expect(mocks.clearComposerDraft).not.toHaveBeenCalled();
+    expect(mocks.cleanupSessionLayoutPrefs).not.toHaveBeenCalled();
+    expect(mocks.cleanupSessionImages).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.patchLocal).not.toHaveBeenCalled();
+    if (action === 'delete') {
+      expect(mocks.remotePatch).toHaveBeenCalledWith('explicit-host', 'session-1', { status: 'deleted' });
+    }
+  });
+
+  it('缺少来源拒绝写入，本机删除只操作本机，保留同 ID 缓存', async () => {
+    const { result } = renderHook(() => useSessionLifecycleActions());
+    const options = { fromSearchResult: true, activeSessionId: 'session-1' };
+    await act(async () => {
+      await result.current.runSessionAction('session-1', 'delete', options);
+      await result.current.runSessionAction('session-1', 'delete', {
+        ...options, statusWriteTarget: { kind: 'local' },
+      });
+    });
+    expect(mocks.resolveStatusWriteTarget).not.toHaveBeenCalled();
+    expect(mocks.setStatus).toHaveBeenCalledOnce();
+    expect(mocks.localClose).toHaveBeenCalledWith('session-1');
+    expect(mocks.makerForDevice).not.toHaveBeenCalled();
+    expect(mocks.clearComposerDraft).not.toHaveBeenCalled();
+    expect(mocks.cleanupSessionImages).toHaveBeenCalledOnce();
+    expect(mocks.navigate).not.toHaveBeenCalled();
   });
 });

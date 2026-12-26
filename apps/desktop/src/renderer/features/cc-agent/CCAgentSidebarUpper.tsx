@@ -140,7 +140,7 @@ import {
   requestConversationSearch,
   useConversationSearchRequest,
 } from '@/state/conversationSearchRequest';
-import { searchDevicesFromSwitcher } from '@/lib/conversationSearchFanout';
+import { searchDevicesFromSwitcher, searchSessionKey } from '@/lib/conversationSearchFanout';
 
 import { emitRefresh, onPatch } from '@/lib/sessionsBus';
 
@@ -294,7 +294,11 @@ import {
   evictDeviceGitSafetySettings,
   prefetchDeviceGitSafetySettings,
 } from '@/hooks/useGitSafetySettings';
-import { useTaskProjectMove } from './sidebar/useTaskProjectMove';
+import { useTaskProjectMove, useTaskProjectOptions } from './sidebar/useTaskProjectMove';
+import { createSearchResultTaskMenuActions, type SearchResultTaskMenuActions } from './sidebar/SearchResultTaskMenu';
+import { buildSearchTaskMenuHandlers, type SearchTaskMenuHandlers } from './sidebar/searchTaskMenuBridge';
+import { useAuth } from '@/contexts/AuthContext';
+import { useInboxArchiveAction } from './hooks/useInboxArchiveAction';
 import {
   requestRemoteSessionStatus,
   useRemoteArchivedFailedDeviceIds,
@@ -466,6 +470,31 @@ export function CCAgentSidebarUpper() {
     [remoteProjectSessionsRaw],
   );
   const remoteDevices = useRemoteDevices();
+  const searchTaskMenuHandlersRef = useRef<SearchTaskMenuHandlers | null>(null);
+  const searchLiveSessionByKey = useMemo(() => {
+    const byKey = new Map<string, Session>();
+    for (const session of sessionsHook.sessions) byKey.set(searchSessionKey(session), session);
+    for (const session of allSessionsForAttention) byKey.set(searchSessionKey(session), session);
+    for (const session of remoteProjectSessions) byKey.set(searchSessionKey(session), session);
+    return byKey;
+  }, [allSessionsForAttention, remoteProjectSessions, sessionsHook.sessions]);
+  const projectOptions = useTaskProjectOptions(hiddenProjectKeys);
+  const searchResultTaskMenu = useMemo<SearchResultTaskMenuActions>(() => {
+    const byDevice = new Map(remoteDevices.map(device => [device.deviceId, device.connected]));
+    return createSearchResultTaskMenuActions({
+      resolveSession: summary => searchLiveSessionByKey.get(searchSessionKey(summary)) ?? null,
+      getRemoteConnectionStatus: deviceId => byDevice.get(deviceId) ? 'connected' : 'disconnected',
+      onAction: (sessionId, action, session, onDeleteSuccess) =>
+        searchTaskMenuHandlersRef.current?.onAction(sessionId, action, session, onDeleteSuccess) ?? Promise.resolve(false),
+      onRename: (sessionId, newTitle, session) =>
+        searchTaskMenuHandlersRef.current?.onRename(sessionId, newTitle, session) ?? Promise.resolve(false),
+      onTogglePin: (sessionId, currentlyPinned, session) =>
+        searchTaskMenuHandlersRef.current?.onTogglePin(sessionId, currentlyPinned, session) ?? Promise.resolve(false),
+      onMoveSession: (sessionId, target, session) =>
+        searchTaskMenuHandlersRef.current?.onMoveSession?.(sessionId, target, session) ?? Promise.resolve(false),
+      projectOptions,
+    });
+  }, [projectOptions, remoteDevices, searchLiveSessionByKey]);
   const selectedMachineId = useEffectiveSelectedMachineId();
   const searchProjectSessions = useMemo(
     () =>
@@ -796,6 +825,8 @@ export function CCAgentSidebarUpper() {
               aria-hidden={filesSession && filesSession.workingDir ? true : undefined}
             >
               <ExpandedView
+                searchResultTaskMenu={searchResultTaskMenu}
+                searchTaskMenuHandlersRef={searchTaskMenuHandlersRef}
                 sessionsHook={sessionsHook}
                 allSessionsForAttention={allSessionsForAttention}
                 allSessionsForNotification={allSessionsForAttentionRaw}
@@ -826,6 +857,7 @@ export function CCAgentSidebarUpper() {
             )}
           >
             <CollapsedView
+              searchResultTaskMenu={searchResultTaskMenu}
               navigate={navigate}
               allSearchProjects={visibleSearchProjects}
               searchableSessionIds={visibleSearchSessionIds}
@@ -850,6 +882,8 @@ type SessionsHook = ReturnType<typeof useCCSessions>;
 /* ============================== Expanded ============================== */
 
 interface ExpandedProps {
+  searchResultTaskMenu: SearchResultTaskMenuActions;
+  searchTaskMenuHandlersRef: React.MutableRefObject<SearchTaskMenuHandlers | null>;
   sessionsHook: SessionsHook;
   allSessionsForAttention: Session[];
   allSessionsForNotification: Session[];
@@ -898,6 +932,8 @@ const CONFIRM_INITIAL: ConfirmState = {
 };
 
 function ExpandedView({
+  searchResultTaskMenu,
+  searchTaskMenuHandlersRef,
   sessionsHook,
   allSessionsForAttention,
   allSessionsForNotification,
@@ -3318,6 +3354,26 @@ function ExpandedView({
     setConfirm(CONFIRM_INITIAL);
   }, []);
 
+  // 搜索两种形态共用常驻视图的项目对话框和生命周期，明确指定操作来源。
+  const { mode: authMode } = useAuth();
+  const runSearchAction = useCallback<typeof runSessionAction>(
+    (id, action, options) => runSessionAction(id, action, { ...options, fromSearchResult: true }),
+    [runSessionAction],
+  );
+  const archiveSearchTask = useInboxArchiveAction({ ...lifecycle, runSessionAction: runSearchAction });
+  useLayoutEffect(() => {
+    searchTaskMenuHandlersRef.current = buildSearchTaskMenuHandlers({
+      authMode, t, patchLocal, promotePin: filter.promotePin, moveSession,
+      viewedSessionId, attachedSessionIds, sharedRowKeys, archiveSearchTask, runSessionAction,
+      confirmDialog, resolveSessionRemovalRedirect,
+    });
+    return () => { searchTaskMenuHandlersRef.current = null; };
+  }, [
+    searchTaskMenuHandlersRef, authMode, t, patchLocal, filter.promotePin, moveSession,
+    viewedSessionId, attachedSessionIds, sharedRowKeys, archiveSearchTask, runSessionAction,
+    confirmDialog, resolveSessionRemovalRedirect,
+  ]);
+
   const handleBulkDelete = useCallback(async () => {
     if (bulkActionPending !== null) return;
     if (selectedSessions.some(isRemoteSessionWriteBlocked)) {
@@ -3766,6 +3822,8 @@ function ExpandedView({
               onContextMenu={(event) => event.stopPropagation()}
             >
               <SearchResultsBody
+                taskMenu={searchResultTaskMenu}
+                statusFilter={search.statusFilter}
                 trimmed={search.trimmed}
                 status={search.status}
                 results={search.results}
@@ -4132,6 +4190,7 @@ function ExpandedView({
 /* ============================== Collapsed ============================== */
 
 interface CollapsedProps {
+  searchResultTaskMenu: SearchResultTaskMenuActions;
   navigate: ReturnType<typeof useNavigate>;
   /** 全量项目(供 rail 搜索图标钮的 ConversationSearchBox 用)。 */
   allSearchProjects: ProjectNode[];
@@ -4157,6 +4216,7 @@ interface CollapsedProps {
  * 段瓷砖聚合灯语(running 呼吸橙 / 最高优先级未读点)。见 sidebar/RailNav.tsx。
  */
 function CollapsedView({
+  searchResultTaskMenu,
   navigate,
   allSearchProjects,
   searchableSessionIds,
@@ -4235,6 +4295,7 @@ function CollapsedView({
         forceSearch={isCollapsed && projectFilterRequest != null}
         renderSearch={({ defaultOpen, onOpenChange }) => (
           <ConversationSearchBox
+            taskMenu={searchResultTaskMenu}
             navigate={navigate}
             allKnownProjects={allSearchProjects}
             allowedSessionIds={searchableSessionIds}

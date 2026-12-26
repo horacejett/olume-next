@@ -6,6 +6,7 @@
  * 纯函数 + 注入依赖,方便单测,不直接碰 store / Electron。
  */
 
+import { sessionTaskProjectDirectory } from '@cindy/maker-shared/worktree-paths';
 import { conversationSearchTitle } from '../../shared/conversationSearch';
 import type {
   ConversationSearchLastActivityFilter,
@@ -247,8 +248,13 @@ export function stampRemoteSearchResponse(
   };
 }
 
+/** 设备名可能是 local，设备和会话 ID 也可能包含分隔符。搜索、补读和写回共享同一来源键。 */
+export function searchSessionKey(session: Pick<ConversationSearchSessionSummary, 'id' | 'deviceLinkDeviceId'>): string {
+  return JSON.stringify([session.deviceLinkDeviceId ?? null, session.id]);
+}
+
 export function conversationSearchResultKey(item: ConversationSearchResultItem): string {
-  return `${item.session.deviceLinkDeviceId ?? 'local'}:${item.session.id}`;
+  return searchSessionKey(item.session);
 }
 
 /** Remote hits from origin pages, before the merged display page is truncated. */
@@ -326,7 +332,8 @@ export function searchCachedSessionsByTitle(
     // The mirror includes companion chat metadata; ordinary search must not expose it.
     if (session.source === 'bot' || (!CINDY_MAKE_ENABLED && isCindyMakeSource(session.source)) || isOrcaWorkerSession(session)) return;
     if (allowed && !allowed.has(session.id)) return;
-    if (!matchesWorkingDirSet(session.workingDir, workingDirs)) return;
+    if (workingDirs && session.workspaceKind === 'dialogue') return;
+    if (!matchesWorkingDirSet(sessionTaskProjectDirectory(session), workingDirs)) return;
     if (!matchesStatus(session.status, filters.status ?? 'all')) return;
     if (
       filters.agentKind &&
@@ -398,7 +405,7 @@ export function remoteIndexedSearchIgnoredWorkingDirs(
   const allowed = normalizeWorkingDirSet(workingDirs);
   if (allowed == null) return false;
   const results = Array.isArray(response?.results) ? response.results : [];
-  return results.some((item) => !matchesWorkingDirSet(item.session.workingDir, allowed));
+  return results.some((item) => !matchesWorkingDirSet(sessionTaskProjectDirectory(item.session), allowed));
 }
 
 export function filterResultsByWorkingDirs(
@@ -415,6 +422,8 @@ export function filterResultsByRequestFilters(
 ): ConversationSearchResponse {
   const filters = request.filters ?? {};
   const allowedDirs = normalizeWorkingDirSet(filters.workingDirs);
+  const ids = normalizeSessionIds(filters.sessionIds);
+  const allowedIds = ids && new Set(ids);
   const activityCutoff = cutoffForLastActivity(filters.lastActivity ?? 'all');
   const status = filters.status ?? 'all';
   const agentKind = filters.agentKind ?? 'all';
@@ -422,7 +431,9 @@ export function filterResultsByRequestFilters(
     ...response,
     results: response.results.filter((item) => {
       if (!CINDY_MAKE_ENABLED && isCindyMakeSource(item.session.source)) return false;
-      if (!matchesWorkingDirSet(item.session.workingDir, allowedDirs)) return false;
+      if (allowedIds && !allowedIds.has(item.session.id)) return false;
+      if (allowedDirs && item.session.workspaceKind === 'dialogue') return false;
+      if (!matchesWorkingDirSet(sessionTaskProjectDirectory(item.session), allowedDirs)) return false;
       if (isOrcaWorkerSession(item.session)) return false;
       if (!matchesStatus(item.session.status, status)) return false;
       if (agentKind !== 'all' && item.session.agentKind !== agentKind) return false;
@@ -491,6 +502,7 @@ export function sessionToSearchSummary(session: Session): ConversationSearchSess
     id: session.id,
     title: session.title,
     workingDir: session.workingDir,
+    projectDir: session.projectDir,
     workspaceKind: session.workspaceKind,
     agentKind: session.agentKind,
     status: session.status,

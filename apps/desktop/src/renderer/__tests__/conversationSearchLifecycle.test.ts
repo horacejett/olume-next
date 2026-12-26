@@ -6,6 +6,8 @@ import { searchConversations } from '@/lib/conversationSearchService';
 import type { ConversationSearchResponse } from '../../shared/conversationSearch';
 import type { ProjectNode } from '@/features/cc-agent/lib/projectGrouping';
 import type { Session } from '@/lib/ccAgent.types';
+import { getDataOwnerGeneration, setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { sessionsStore } from '@/lib/sessionsStore';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import {
   consumeConversationSearchRequest,
@@ -328,5 +330,115 @@ describe('conversation search request lifecycle', () => {
       searchDevices: devices,
     });
     expect(view.result.current.status).toBe('searching');
+  });
+});
+
+// 走实际搜索请求和写后补丁。项目锁尚未收到索引、任务重号和过期响应会使检索范围发生偏移。
+describe('项目菜单操作后的检索范围', () => {
+  const repo = {
+    projectKey: 'local:/repo', workingDir: '/repo', scope: 'local', sessions: [{ id: 'same' }],
+  } as ProjectNode;
+  function mountLocked(projects: ProjectNode[]) {
+    const view = renderHook(() => useConversationSearch({
+      enabled: true, navigate: vi.fn(), allKnownProjects: projects, searchDevices: devices,
+      projectFilterRequest: useConversationSearchRequest(),
+    }));
+    act(() => requestConversationSearch({
+      projectKey: repo.projectKey, projectName: 'repo', sessionIds: ['same'],
+    }));
+    act(() => view.result.current.setQuery('needle'));
+    return view;
+  }
+  async function tick() {
+    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+  }
+
+  it('本机项目不因远端同 ID 丢失查询，混合选择保留两台设备', async () => {
+    remoteProjectsStore.setDeviceSessions('remote', 'Mac', [{ id: 'same' } as Session]);
+    vi.mocked(searchConversations).mockResolvedValue(page());
+    const remote = { ...repo, projectKey: 'device:remote:/repo', deviceLinkDeviceId: 'remote' };
+    const view = mountLocked([repo, remote]);
+    await tick();
+    expect(vi.mocked(searchConversations).mock.lastCall?.[1]?.origins)
+      .toMatchObject([{ kind: 'local', sessionIds: ['same'] }]);
+    act(() => view.result.current.setProjectSelection([repo.projectKey, remote.projectKey]));
+    await tick();
+    expect(vi.mocked(searchConversations).mock.lastCall?.[1]?.origins).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'local', sessionIds: ['same'] }),
+      expect.objectContaining({ kind: 'remote', deviceId: 'remote', workingDirs: ['/repo'] }),
+    ]));
+  });
+
+  it('空项目索引不复用右键时的旧任务清单', async () => {
+    vi.mocked(searchConversations).mockResolvedValue(page());
+    mountLocked([{ ...repo, sessions: [] }]);
+    await tick();
+    expect(vi.mocked(searchConversations).mock.lastCall?.[1]?.origins).toEqual([]);
+  });
+
+  it.each([true, false])('改归属后丢弃迟到的语义响应，索引已到达 %s', async (loaded) => {
+    const old = deferred();
+    vi.mocked(searchConversations).mockResolvedValue(page())
+      .mockResolvedValueOnce(page('same')).mockReturnValueOnce(old.promise);
+    const view = mountLocked(loaded ? [repo] : []);
+    await tick();
+    expect(view.result.current.results[0]?.session.id).toBe('same');
+    act(() => sessionsStore.patchLocal('same', { workspaceKind: 'dialogue', workingDir: '/repo' }));
+    await tick();
+    await act(async () => { old.resolve(page('same')); });
+    expect(view.result.current.results).toEqual([]);
+    expect(vi.mocked(searchConversations).mock.lastCall?.[1]?.origins).toEqual([]);
+    act(() => sessionsStore.patchLocal('added', { workspaceKind: 'project', workingDir: '/repo' }));
+    await tick();
+    expect(vi.mocked(searchConversations).mock.lastCall?.[1]?.origins)
+      .toMatchObject([{ kind: 'local', sessionIds: ['added'] }]);
+  });
+
+  it('远端项目变更只刷新同设备的筛选，标题变更不触发查询', async () => {
+    vi.mocked(searchConversations).mockResolvedValueOnce(page('same', true)).mockResolvedValue(page());
+    const remote = { ...repo, projectKey: 'device:remote:/repo', deviceLinkDeviceId: 'remote' };
+    const view = mount();
+    view.rerender({ projects: [remote], searchDevices: devices });
+    act(() => view.result.current.setProjectSelection([remote.projectKey]));
+    await start(view);
+    act(() => {
+      remoteProjectsStore.applyPatch('other', 'same', { workingDir: '/new' });
+      remoteProjectsStore.applyPatch('remote', 'same', { title: 'renamed' });
+    });
+    await tick();
+    expect(searchConversations).toHaveBeenCalledTimes(1);
+    act(() => remoteProjectsStore.applyPatch('remote', 'same', { workingDir: '/new' }));
+    await tick();
+    expect(searchConversations).toHaveBeenCalledTimes(2);
+    expect(view.result.current.results).toEqual([]);
+  });
+
+  it('设备变更只返回权威行而未收到推送时也刷新原项目', async () => {
+    vi.mocked(searchConversations).mockResolvedValueOnce(page('same', true)).mockResolvedValue(page());
+    const remote = { ...repo, projectKey: 'device:remote:/repo', deviceLinkDeviceId: 'remote' };
+    const view = mount();
+    view.rerender({ projects: [remote], searchDevices: devices });
+    act(() => view.result.current.setProjectSelection([remote.projectKey]));
+    await start(view);
+    act(() => remoteProjectsStore.notifyProjectMove('remote', {
+      id: 'same', workspaceKind: 'project', workingDir: '/elsewhere', status: 'active',
+    } as Session));
+    await tick();
+    expect(view.result.current.results).toEqual([]);
+  });
+
+  it('账户代际切换时清空项目和查询并丢弃上个账户的回包', async () => {
+    const owner = getDataOwnerGeneration();
+    const old = deferred();
+    vi.mocked(searchConversations).mockReturnValue(old.promise);
+    const view = mountLocked([repo]);
+    await tick();
+    act(() => setDataOwnerGeneration('next'));
+    await act(async () => { old.resolve(page('same')); });
+    expect(view.result.current.lockedProjectKey).toBeNull();
+    expect(view.result.current.projectSelection).toBe('all');
+    expect(view.result.current.query).toBe('');
+    expect(view.result.current.results).toEqual([]);
+    act(() => setDataOwnerGeneration(owner.dataOwnerId, owner.generation));
   });
 });

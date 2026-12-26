@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   request: vi.fn(),
   invoke: vi.fn(),
   merge: vi.fn(),
+  moved: vi.fn(),
+  epoch: vi.fn(() => 0),
   destination: vi.fn(),
   browse: vi.fn(),
   list: vi.fn(),
@@ -26,7 +28,9 @@ vi.mock('@/features/device-link/remoteProjectsStore', () => ({
   remoteProjectsStore: {
     captureSessionRead: () => Object.assign(() => true, { mergeActivity: (row: unknown) => row }),
     getDeviceName: () => 'Source Mac',
+    getDeviceLifecycleEpoch: h.epoch,
     mergeDeviceSessions: h.merge,
+    notifyProjectMove: h.moved,
   },
 }));
 const session = {
@@ -120,6 +124,9 @@ it('moves a remote task to a project on its source computer using the host busin
       expect.objectContaining({ workingDir: '/source/another' }),
     ]),
   );
+  expect(h.moved).toHaveBeenCalledWith('A', expect.objectContaining({
+    id: 'task', workingDir: '/source/another',
+  }));
 });
 it('opens the source folder picker and hides offline devices', async () => {
   await mount();
@@ -146,6 +153,23 @@ it('selects a computer project directly and supports moving back to the controll
   });
   expect(h.request.mock.calls.some(([, command]) => command.action === 'start')).toBe(false);
 });
+it('写入期间设备重连时不再向新连接补读同 ID 的任务', async () => {
+  h.epoch.mockReturnValueOnce(1).mockReturnValueOnce(2);
+  await expect(moveRemoteTaskProject(session, '/new')).rejects.toThrow('MIGRATION_FAILED');
+  expect(h.invoke).not.toHaveBeenCalled();
+  expect(h.merge).not.toHaveBeenCalled();
+});
+
+it.each(['receipt', 'detail'])('拒绝来自其他设备的同 ID 回执或详情 %s', async (source) => {
+  if (source === 'receipt') {
+    h.request.mockResolvedValueOnce({ deviceId: 'B', projectMove: { sessionId: session.id } });
+  } else {
+    h.invoke.mockResolvedValueOnce({ ...session, deviceLinkDeviceId: 'B' });
+  }
+  await expect(moveRemoteTaskProject(session, '/new')).rejects.toThrow('MIGRATION_FAILED');
+  expect(h.merge).not.toHaveBeenCalled();
+});
+
 it('does not merge a move response into a different account', async () => {
   h.request.mockImplementationOnce(async () => {
     setDataOwnerGeneration('different-owner');

@@ -20,6 +20,7 @@ import {
 } from '@/contexts/dataOwnerGeneration';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import { toast } from '@/lib/toast';
+import { moveTaskNow } from './taskMoveDispatch';
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from './menuStyles';
 
@@ -38,10 +39,15 @@ export const copyDefaultLabelKey = (session: Pick<Session, 'workspaceKind'>) =>
   session.workspaceKind === 'dialogue' ? 'taskMigration.dialogue' : 'taskMigration.newProject';
 
 /** Same source-host business operation for recent projects, dialogue, and the folder picker. */
-export async function moveRemoteTaskProject(session: Session, workingDir: string | null) {
+export function moveRemoteTaskProject(session: Session, workingDir: string | null): Promise<void> {
+  return moveTaskNow(session.id, session.deviceLinkDeviceId, () => performRemoteTaskProjectMove(session, workingDir));
+}
+
+async function performRemoteTaskProjectMove(session: Session, workingDir: string | null) {
   const device = session.deviceLinkDeviceId;
   if (!device) throw new Error('MIGRATION_FAILED');
   const owner = getDataOwnerGeneration();
+  const epoch = remoteProjectsStore.getDeviceLifecycleEpoch(device);
   const result = await window.electronAPI.deviceLink
     .taskMigration(device, {
       action: 'move-project',
@@ -54,19 +60,26 @@ export async function moveRemoteTaskProject(session: Session, workingDir: string
       throw error;
     });
   if (!isDataOwnerGenerationCurrent(owner)) return;
-  if (result.projectMove?.sessionId !== session.id) throw new Error('MIGRATION_FAILED');
-  // Refresh through the existing remote projection, retaining its push-vs-read race guard.
+  if (result.deviceId !== device || result.projectMove?.sessionId !== session.id ||
+      remoteProjectsStore.getDeviceLifecycleEpoch(device) !== epoch) {
+    throw new Error('MIGRATION_FAILED');
+  }
+  // 补读期间如果收到更晚的推送，以推送内容为准。
   const valid = remoteProjectsStore.captureSessionRead(device, session.id);
   const row = (await window.electronAPI.deviceLink.invoke(device, 'local-db:sessions:get', [
     session.id,
   ])) as Session;
   if (!isDataOwnerGenerationCurrent(owner) || !valid()) return;
-  if (row?.id !== session.id) throw new Error('MIGRATION_FAILED');
+  if (row?.id !== session.id || (row.deviceLinkDeviceId != null && row.deviceLinkDeviceId !== device)) {
+    throw new Error('MIGRATION_FAILED');
+  }
   remoteProjectsStore.mergeDeviceSessions(
     device,
     remoteProjectsStore.getDeviceName(device) ?? device,
     [valid.mergeActivity(row)],
   );
+  // 即使未收到设备推送，按目录搜索的结果也必须跟随本次已确认的移动。
+  remoteProjectsStore.notifyProjectMove(device, row);
 }
 
 export function TaskMoveSubmenu({
@@ -75,12 +88,14 @@ export function TaskMoveSubmenu({
   localProjects,
   onMigration,
   onBrowseRemote,
+  onMenuEscape,
 }: {
   session: Session;
   disabled: boolean;
   localProjects: ReactNode;
   onMigration(destination: TaskMoveDestination): void;
   onBrowseRemote(): void;
+  onMenuEscape?: () => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -160,7 +175,7 @@ export function TaskMoveSubmenu({
         <span className="flex-1">{t('ccAgent.sidebar.sessionMenu.moveToProject')}</span>
         <ChevronRight size={14} className="ml-2 shrink-0 text-[var(--cmd-palette-item-meta)]" />
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent sideOffset={4} className="w-[320px] overflow-hidden">
+      <DropdownMenuSubContent sideOffset={4} onEscapeKeyDown={onMenuEscape} className="w-[320px] overflow-hidden">
         {session.deviceLinkDeviceId ? (
           <>
             {loading && <div className={LOADING_ROW_CLASS}>{t('taskMove.loading')}</div>}
@@ -218,6 +233,7 @@ export function TaskMoveSubmenu({
                     team={session.orcaRole === 'lead'}
                     defaultLabelKey={copyDefaultLabelKey(session)}
                     onSelect={onMigration}
+                    onMenuEscape={onMenuEscape}
                   />
                 ))
               )}
@@ -238,11 +254,13 @@ function DeviceProjects({
   team,
   defaultLabelKey,
   onSelect,
+  onMenuEscape,
 }: {
   device: DeviceLinkDeviceView;
   team: boolean;
   defaultLabelKey: string;
   onSelect(value: TaskMoveDestination): void;
+  onMenuEscape?: () => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -300,7 +318,7 @@ function DeviceProjects({
           <ChevronRight size={14} className="ml-2 shrink-0" />
         )}
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent sideOffset={4} className="w-[320px] overflow-hidden">
+      <DropdownMenuSubContent sideOffset={4} onEscapeKeyDown={onMenuEscape} className="w-[320px] overflow-hidden">
         {error === 'upgrade' ? (
           <div role="status" className="px-3 py-2 text-sm text-[var(--cmd-palette-item-meta)]">
             {t('taskMove.upgradeComputer', { name: device.name })}

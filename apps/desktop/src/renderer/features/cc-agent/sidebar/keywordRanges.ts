@@ -20,7 +20,7 @@ function rangesOverlap(a: KeywordRange, b: KeywordRange): boolean {
   return a.start < b.end && b.start < a.end;
 }
 
-export function keywordRanges(text: string, query: string): KeywordRange[] {
+export function keywordRanges(text: string, query: string, maxMergedRanges?: number): KeywordRange[] {
   const tokens = [...new Set(query.match(/[\p{L}\p{N}]+/gu) ?? [])]
     .map((token) => token.trim())
     .filter((token) => token.length === 0 ? false : true)
@@ -40,12 +40,14 @@ export function keywordRanges(text: string, query: string): KeywordRange[] {
       const end16Raw = foldOffsetToOrig16[index + lowerToken.length - 1];
       // 折叠串与映射表长度一致；防御越界（例如不同 ICU 版本折叠差异）。
       if (start16 === undefined || end16Raw === undefined) break;
-      const next: KeywordRange = {
-        start: start16,
-        end: end16Raw + origEndLen(text, end16Raw),
-      };
-      if (!ranges.some((range) => rangesOverlap(range, next)) && next.end > next.start) {
-        ranges.push(next);
+      const end16 = end16Raw + origEndLen(text, end16Raw);
+      if (maxMergedRanges !== undefined) {
+        if (!addMergedRange(ranges, start16, end16, maxMergedRanges)) return ranges;
+      } else {
+        const next = { start: start16, end: end16 };
+        if (!ranges.some((range) => rangesOverlap(range, next)) && next.end > next.start) {
+          ranges.push(next);
+        }
       }
       index = lowerText.indexOf(lowerToken, index + lowerToken.length);
     }
@@ -77,4 +79,33 @@ function foldWithOrigMap(text: string): { lowerText: string; foldOffsetToOrig16:
     orig16 += ch.length;
   }
   return { lowerText, foldOffsetToOrig16 };
+}
+
+// 路径显示限制高亮段数，相邻命中合并，保留完整路径。
+function addMergedRange(ranges: KeywordRange[], start: number, end: number, limit: number): boolean {
+  let low = 0;
+  let high = ranges.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (ranges[middle].start < start) low = middle + 1;
+    else high = middle;
+  }
+  const before = ranges[low - 1];
+  const after = ranges[low];
+  if ((before && before.end > start) || (after && after.start < end)) return true;
+
+  if (before?.end === start) {
+    if (after?.start === end) {
+      before.end = after.end;
+      ranges.splice(low, 1);
+    } else {
+      before.end = end;
+    }
+  } else if (after?.start === end) {
+    after.start = start;
+  } else {
+    if (ranges.length >= limit) return false;
+    ranges.splice(low, 0, { start, end });
+  }
+  return true;
 }

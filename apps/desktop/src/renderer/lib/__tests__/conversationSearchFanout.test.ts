@@ -94,6 +94,59 @@ const devices = [
   { deviceId: 'dev-b', deviceName: 'Laptop', connected: false },
 ];
 
+it.each(['offline', 'legacy'] as const)('preserves original title offsets in %s search', async mode => {
+  const sessions = [
+    session({ id: 'release', title: '📌 发布 🚀' }),
+    session({ id: 'unrelated', title: '🙂 周报 🪀' }),
+    session({ id: 'city', title: 'İstanbul' }),
+  ];
+  const invokeRemote = vi.fn(async (_device: string, channel: string) => {
+    if (channel === 'local-db:conversations:search') throw new Error('CHANNEL_NOT_ALLOWED');
+    return sessions;
+  });
+  for (const [query, id, indices] of [['🚀', 'release', [6, 7]], ['bul', 'city', [5, 6, 7]]] as const) {
+    const page = await searchConversationsAcrossOrigins({ query }, {
+      origins: [{ kind: 'remote', deviceId: 'dev-a', deviceName: 'Studio', connected: mode === 'legacy', sessionIds: null }],
+      searchLocal: vi.fn(), invokeRemote, listCachedRemoteSessions: () => mode === 'offline' ? sessions : [],
+    });
+    expect(page.results.map(item => [item.session.id, item.titleMatchIndices])).toEqual([[id, indices]]);
+  }
+  expect(invokeRemote).toHaveBeenCalledTimes(mode === 'offline' ? 0 : 4);
+});
+
+it('applies pinned project membership before limiting offline mirror results', async () => {
+  const cached = [
+    session({ id: 'dialogue', title: 'needle', workspaceKind: 'dialogue' }),
+    session({ id: 'project', title: 'needle', workspaceKind: 'project' }),
+  ];
+  const invokeRemote = vi.fn();
+  const page = await searchConversationsAcrossOrigins({ query: 'needle', limit: 1 }, {
+    origins: [{ kind: 'remote', deviceId: 'dev-b', deviceName: 'Laptop', connected: false,
+      sessionIds: null, workingDirs: ['/repo'] }],
+    searchLocal: vi.fn(), invokeRemote, listCachedRemoteSessions: () => cached,
+  });
+  expect(page.results.map(item => item.session.id)).toEqual(['project']);
+  expect(invokeRemote).not.toHaveBeenCalled();
+});
+
+it('reports a bounded online pin page as incomplete after project membership filtering', async () => {
+  const dialogues = Array.from({ length: 50 }, (_, index) =>
+    result(`dialogue-${index}`, 100 - index, { workspaceKind: 'dialogue' }),
+  );
+  const invokeRemote = vi.fn().mockResolvedValue(response(dialogues));
+  const page = await searchConversationsAcrossOrigins({ query: 'needle', limit: 24 }, {
+    origins: [{ kind: 'remote', deviceId: 'dev-a', deviceName: 'Studio', connected: true,
+      sessionIds: null, workingDirs: ['/repo'] }],
+    searchLocal: vi.fn(), invokeRemote, listCachedRemoteSessions: () => [],
+  });
+  expect(page.results).toEqual([]);
+  expect(page.poolCapped).toBe(true);
+  expect(invokeRemote).toHaveBeenCalledTimes(1);
+  expect(invokeRemote).toHaveBeenCalledWith('dev-a', 'local-db:conversations:search', [
+    expect.objectContaining({ filters: expect.objectContaining({ workingDirs: ['/repo'] }) }),
+  ]);
+});
+
 describe('resolveConversationSearchOrigins', () => {
   it('searches local plus every known device when the machine filter is all', () => {
     expect(
@@ -283,6 +336,16 @@ describe('shouldReleaseConversationSearchLock', () => {
 });
 
 describe('merge and stamp', () => {
+  it('设备名为 local 或分隔符出现在 ID 中时，各来源仍能独立操作', () => {
+    const hits = [
+      result('same', 1),
+      result('same', 2, { deviceLinkDeviceId: 'local' }),
+      result('a:b', 3, { deviceLinkDeviceId: 'dev' }),
+      result('b', 4, { deviceLinkDeviceId: 'dev:a' }),
+    ];
+    expect(mergeConversationSearchFanout([response(hits)], 24).results).toHaveLength(4);
+    expect(remoteResultsFromFanoutPages([response(hits)])).toHaveLength(3);
+  });
   it('excludes hidden Make tasks from indexed and reused remote results before limiting', () => {
     const page = response([
       result('make', 100, { source: 'cindy-make', deviceLinkDeviceId: 'dev-a' }),
@@ -300,8 +363,8 @@ describe('merge and stamp', () => {
     });
     const merged = mergeConversationSearchFanout([response([result('same', 3)]), remote], 24);
     expect(merged.results.map((item) => conversationSearchResultKey(item)).sort()).toEqual([
-      'dev-a:same',
-      'local:same',
+      JSON.stringify(['dev-a', 'same']),
+      JSON.stringify([null, 'same']),
     ]);
     expect(
       merged.results.find((item) => item.session.deviceLinkDeviceId === 'dev-a')?.session
@@ -704,6 +767,12 @@ describe('filterResultsByWorkingDirs', () => {
 });
 
 describe('filterResultsByRequestFilters', () => {
+  it('远端忽略限定的任务 ID 时，不显示同目录的其他任务', () => {
+    const page = response([result('other', 2), result('allowed', 1)]);
+    expect(filterResultsByRequestFilters(page, { filters: { sessionIds: ['allowed'] } }).results)
+      .toEqual([page.results[1]]);
+    expect(filterResultsByRequestFilters(page, { filters: { sessionIds: [] } }).results).toEqual([]);
+  });
   it('drops remote hits that ignore status, agent, or activity filters', () => {
     const recent = new Date().toISOString();
     const page = filterResultsByRequestFilters(

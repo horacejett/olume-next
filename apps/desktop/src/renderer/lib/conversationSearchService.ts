@@ -108,7 +108,8 @@ async function searchOneOrigin(
   }
 
   try {
-    const response = await searchRemoteIndexed(origin.deviceId, originRequest, deps.invokeRemote);
+    const remoteRequest = remoteConversationSearchRequest(originRequest);
+    const response = await searchRemoteIndexed(origin.deviceId, remoteRequest, deps.invokeRemote);
     if (remoteIndexedSearchIgnoredWorkingDirs(response, origin.workingDirs)) {
       return finalizeRemoteResponse(
         await searchRemoteLegacyByTitle(origin.deviceId, originRequest, deps),
@@ -116,7 +117,13 @@ async function searchOneOrigin(
         originRequest,
       );
     }
-    return finalizeRemoteResponse(response, origin, originRequest);
+    const page = finalizeRemoteResponse(response, origin, originRequest);
+    // 旧设备可能先按目录截断，响应中仍带有已移回普通对话的任务。
+    if (origin.workingDirs?.length && response.results.length >= (remoteRequest.limit ?? 24)
+        && page.results.length < response.results.length) {
+      return { ...page, poolCapped: true };
+    }
+    return page;
   } catch (error) {
     if (isDeviceLinkNotConnected(error)) {
       return finalizeRemoteResponse(
@@ -145,7 +152,7 @@ async function searchRemoteIndexed(
   request: ConversationSearchRequest,
   invokeRemote: ConversationSearchFanoutDeps['invokeRemote'],
 ): Promise<ConversationSearchResponse> {
-  const response = await invokeRemote(deviceId, 'local-db:conversations:search', [remoteConversationSearchRequest(request)]);
+  const response = await invokeRemote(deviceId, 'local-db:conversations:search', [request]);
   return response as ConversationSearchResponse;
 }
 

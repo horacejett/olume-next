@@ -39,10 +39,30 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import {
+  getDataOwnerGeneration,
+  isDataOwnerGenerationCurrent,
+  subscribeDataOwnerGeneration,
+} from '@/contexts/dataOwnerGeneration';
+import type { Session } from '@/lib/ccAgent.types';
+import { sessionsStore } from '@/lib/sessionsStore';
+import { prefetchDirtyWorktreeForRemoval } from '@/lib/worktreeRemovalWarning';
+import { isSharedTaskPeer } from '@cindy/device-link';
+import { SessionRenameInput } from '../SessionRenameInput';
+import { getSessionDisplayTitle, toStoredSessionTitle } from '../lib/sessionDisplayTitle';
+import {
+  canOpenSearchResultTaskMenu,
+  CONVERSATION_SEARCH_KEEPALIVE_SELECTOR,
+  isSearchableSession,
+  isTaskListSession,
+  useHydratedSearchSession,
+  type SearchResultTaskMenuActions,
+} from './searchResultTaskMenuModel';
 import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from './menuStyles';
 import { searchConversations } from '@/lib/conversationSearchService';
 import {
   mergeConversationSearchFanout,
+  searchSessionKey,
   resolveConversationSearchOrigins,
   shouldReleaseConversationSearchLock,
   type ConversationSearchDevice,
@@ -72,8 +92,8 @@ import { keywordRanges } from './keywordRanges';
 import { FilterReminderDot } from './FilterReminderDot';
 import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
-import { conversationSearchResultKey } from '@/lib/conversationSearchFanout';
 import {
+  projectIdentityKeyForSession,
   projectKeyComparisonKey,
   type ProjectNode as ProjectNodeData,
 } from '../lib/projectGrouping';
@@ -86,6 +106,7 @@ import {
   projectDisplayLabelWithMachine,
 } from '../lib/remoteProjectIdentity';
 
+const OTHER_DIALOG_SELECTOR = '[role="dialog"]:not([data-conversation-search-popover]),[role="alertdialog"]';
 const DEBOUNCE_MS = 250;
 const SEMANTIC_SEARCH_DEBOUNCE_MS = 900;
 const SEARCH_LIMIT = 24;
@@ -217,6 +238,9 @@ export function useConversationSearch({
   const [status, setStatus] = useState<'idle' | 'searching' | 'done' | 'error'>('idle');
   const [response, setResponse] = useState<ConversationSearchResponse | null>(null);
   const requestSeqRef = useRef(0);
+  // 项目索引可能滞后于移动回执，特别是列表窗口外的任务。只在项目搜索期间记录归属变化。
+  const [localMoves, setLocalMoves] = useState<ReadonlyMap<string, string | null>>(() => new Map());
+  const [remoteProjectRevision, setRemoteProjectRevision] = useState(0);
   const projectRequest = projectFilterRequest?.kind === 'session-group' ? null : projectFilterRequest;
   const groupRequest = projectFilterRequest?.kind === 'session-group' ? projectFilterRequest : null;
   const requestProjectKey = projectRequest?.projectKey ?? null;
@@ -249,14 +273,19 @@ export function useConversationSearch({
       selected.size === 1 &&
       selected.has(lockedProjectComparisonKey);
     if (
-      indexedSessionIds.length === 0 &&
+      selectedProjects.length === 0 &&
       !lockedProjectDeviceId &&
       lockedMatchesSelection &&
       lockedProjectSessionIds.length > 0
     ) {
       indexedSessionIds = lockedProjectSessionIds;
     }
-    if (indexedSessionIds.length > 0) return [...new Set(indexedSessionIds)].sort();
+    const members = new Set(indexedSessionIds);
+    for (const [id, projectKey] of localMoves) {
+      if (projectKey && selected.has(projectKey)) members.add(id);
+      else members.delete(id);
+    }
+    if (members.size > 0) return [...members].sort();
     const selectedRemoteOnly =
       selectedProjects.some((project) => project.deviceLinkDeviceId != null) ||
       Boolean(lockedProjectDeviceId && lockedMatchesSelection);
@@ -266,6 +295,7 @@ export function useConversationSearch({
     lockedProjectDeviceId,
     lockedProjectKey,
     lockedProjectSessionIds,
+    localMoves,
     localPlatform,
     projectSelection,
     lockedSessionGroup,
@@ -316,10 +346,37 @@ export function useConversationSearch({
         sessionIds: selectedProjectSessionIds,
         projectTargets: selectedProjectTargets,
         devices: searchDevices,
-        getSessionDeviceId: (sessionId) => remoteProjectsStore.getSessionDeviceId(sessionId),
+        // 本机与 SSH 项目的清单来自本机库。设备项目已有明确的设备和目录，不能用同 ID 覆盖本机来源。
+        getSessionDeviceId: (sessionId) => lockedSessionGroup
+          ? remoteProjectsStore.getSessionDeviceId(sessionId)
+          : undefined,
       }),
-    [machineSelection, searchDevices, selectedProjectSessionIds, selectedProjectTargets],
+    [lockedSessionGroup, machineSelection, searchDevices, selectedProjectSessionIds, selectedProjectTargets],
   );
+  useEffect(() => {
+    if (!enabled || projectSelection === 'all') {
+      setLocalMoves((prev) => prev.size ? new Map() : prev);
+      return;
+    }
+    const stopLocal = sessionsStore.subscribePatches((id, patch, row) => {
+      if (patch.workspaceKind !== 'dialogue' && patch.workingDir === undefined && patch.projectDir === undefined) return;
+      const task = row ?? { ...patch, workingDir: patch.workingDir ?? null };
+      const key = task.workspaceKind === 'dialogue' ? null
+        : projectKeyComparisonKey(projectIdentityKeyForSession(task), localPlatform);
+      setLocalMoves((prev) => prev.get(id) === key ? prev : new Map(prev).set(id, key));
+    });
+    const stopRemote = remoteProjectsStore.subscribePatches((deviceId, _id, patch) => {
+      if (!selectedProjectTargets?.some((target) => target.deviceId === deviceId)) return;
+      if (patch.workspaceKind === undefined && patch.workingDir === undefined && patch.projectDir === undefined) return;
+      // 远端按目录查，移动前后查询参数相同，须显式重查。
+      setRemoteProjectRevision((prev) => prev + 1);
+    });
+    return () => {
+      stopLocal();
+      stopRemote();
+    };
+  }, [enabled, localPlatform, projectSelection, selectedProjectTargets]);
+
   // Store refreshes rebuild arrays even when the actual search scope is unchanged.
   const searchScopeKey = JSON.stringify({
     origins: searchOrigins
@@ -387,6 +444,7 @@ export function useConversationSearch({
       return;
     }
     setStatus('searching');
+    setResponse(null);
     const scope = JSON.parse(searchScopeKey) as {
       origins: ReturnType<typeof resolveConversationSearchOrigins>;
       sessionIds: string[] | null;
@@ -490,6 +548,7 @@ export function useConversationSearch({
     agentFilter,
     lastActivityFilter,
     enabled,
+    remoteProjectRevision,
     searchScopeKey,
     sortBy,
     statusFilter,
@@ -524,6 +583,14 @@ export function useConversationSearch({
     setProjectSelection('all');
   }, [lockedProjectKey, lockedSessionGroup]);
 
+  useEffect(() => subscribeDataOwnerGeneration(() => {
+    requestSeqRef.current += 1;
+    reset();
+    clearLock();
+    setProjectSelection('all');
+    setLocalMoves(new Map());
+  }), [reset, clearLock]);
+
   // A group lock is an explicit snapshot, not a synthetic project. Changing the
   // machine scope releases it, just as leaving a locked project's machine does.
   useEffect(() => {
@@ -545,6 +612,7 @@ export function useConversationSearch({
       item: ConversationSearchResultItem,
       hitOverride?: ConversationSearchResultItem['contentHit'],
     ) => {
+      const owner = getDataOwnerGeneration();
       try {
         const remoteDeviceId = item.session.deviceLinkDeviceId;
         if (remoteDeviceId) {
@@ -565,6 +633,7 @@ export function useConversationSearch({
         // popover 形态:onResultChosen 关闭面板并通知托盘(SidebarActionBar 减 openChildCount),
         // 其 reset() 会清空 query。内联展开态不传 onResultChosen——选中结果后**刻意保留 query**,
         // 结果 overlay 继续显示,用户可连续点开多条结果;只有点搜索区域以外才收起(见 conversationSearchContext)。
+        if (!isDataOwnerGenerationCurrent(owner)) return;
         onResultChosen?.();
         navigate(baseRoute, {
           state: hit
@@ -579,7 +648,7 @@ export function useConversationSearch({
             : undefined,
         });
       } catch {
-        setStatus('error');
+        if (isDataOwnerGenerationCurrent(owner)) setStatus('error');
       }
     },
     [navigate, onResultChosen],
@@ -626,7 +695,11 @@ export function SearchResultsBody({
   maxHeightClass,
   leading,
   leadingCount = 0,
+  taskMenu,
+  statusFilter = 'all',
 }: {
+  taskMenu?: SearchResultTaskMenuActions;
+  statusFilter?: ConversationSearchStatusFilter;
   trimmed: string;
   status: 'idle' | 'searching' | 'done' | 'error';
   results: ConversationSearchResultItem[];
@@ -638,6 +711,58 @@ export function SearchResultsBody({
   leadingCount?: number;
 }) {
   const { t } = useTranslation();
+  const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  const [mutations, setMutations] = useState<{
+    results: ConversationSearchResultItem[];
+    patches: ReadonlyMap<string, Partial<Session>>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!results.length) return;
+    // 上游按本机与设备分别缓存补丁。本地把来源纳入同一行键，删除也只命中该设备。
+    const keys = new Set(results.map(({ session }) => searchSessionKey(session)));
+    const apply = (deviceId: string | undefined, id: string, patch: Partial<Session>) => {
+      const key = searchSessionKey({ id, deviceLinkDeviceId: deviceId });
+      if (!keys.has(key) || !isDataOwnerGenerationCurrent(owner)) return;
+      setMutations((prev) => {
+        const patches = new Map(prev?.results === results ? prev.patches : undefined);
+        patches.set(key, { ...patches.get(key), ...patch, id, deviceLinkDeviceId: deviceId });
+        return { results, patches };
+      });
+    };
+    const stopLocal = sessionsStore.subscribePatches((id, patch) => apply(undefined, id, patch));
+    const stopRemote = remoteProjectsStore.subscribePatches(apply);
+    return () => {
+      stopLocal();
+      stopRemote();
+    };
+  }, [owner, results]);
+
+  const visibleResults = results.flatMap((item) => {
+    const remoteId = item.session.deviceLinkDeviceId ?? undefined;
+    const key = searchSessionKey(item.session);
+    const patch = mutations?.results === results ? mutations.patches.get(key) : undefined;
+    const live = taskMenu?.resolveSession(item.session) ?? null;
+    const liveSession = live && searchSessionKey(live) === key ? live : null;
+    const identity = { ...(liveSession ?? item.session), ...patch };
+    const effectiveStatus = remoteId && !isTaskListSession(identity)
+      ? patch?.status ?? item.session.status
+      : identity.status;
+    if (effectiveStatus === 'deleted' || identity.hiddenAt ||
+        (statusFilter !== 'all' && effectiveStatus !== statusFilter) ||
+        !isSearchableSession({ ...identity, status: effectiveStatus }, statusFilter)) return [];
+    return [(
+      <SearchResultRow
+        key={JSON.stringify([owner.dataOwnerId, owner.generation, key])}
+        item={item}
+        query={trimmed}
+        onSelect={onSelect}
+        taskMenu={taskMenu}
+        liveSession={liveSession}
+        sessionPatch={patch}
+      />
+    )];
+  });
   if (trimmed && leadingCount > 0) {
     return (
       <div className={cn('overflow-y-auto p-2', maxHeightClass)}>
@@ -650,14 +775,7 @@ export function SearchResultsBody({
         ) : status === 'error' ? (
           <ErrorNotice className="m-3" message={t('ccAgent.search.failed')} />
         ) : (
-          results.map((item) => (
-            <SearchResultRow
-              key={conversationSearchResultKey(item)}
-              item={item}
-              query={trimmed}
-              onSelect={onSelect}
-            />
-          ))
+          visibleResults
         )}
       </div>
     );
@@ -682,7 +800,7 @@ export function SearchResultsBody({
       <ErrorNotice className="m-3" message={t('ccAgent.search.failed')} />
     );
   }
-  if (results.length === 0) {
+  if (visibleResults.length === 0) {
     return (
       <div className="px-3 py-6 text-center text-12 text-[var(--cmd-palette-empty)]">
         {t('ccAgent.search.noResults')}
@@ -691,19 +809,13 @@ export function SearchResultsBody({
   }
   return (
     <div className={cn('overflow-y-auto p-2', maxHeightClass)}>
-      {results.map((item) => (
-        <SearchResultRow
-          key={conversationSearchResultKey(item)}
-          item={item}
-          query={trimmed}
-          onSelect={onSelect}
-        />
-      ))}
+      {visibleResults}
     </div>
   );
 }
 
 export interface ConversationSearchBoxProps {
+  taskMenu?: SearchResultTaskMenuActions;
   navigate: NavigateFunction;
   allKnownProjects: ProjectNodeData[];
   allowedSessionIds: readonly string[];
@@ -725,6 +837,7 @@ export interface ConversationSearchBoxProps {
  * 搜索状态与结果渲染复用 useConversationSearch / SearchResultsBody。
  */
 export function ConversationSearchBox({
+  taskMenu,
   navigate,
   allKnownProjects,
   allowedSessionIds,
@@ -844,6 +957,20 @@ export function ConversationSearchBox({
         </Tip>
       </PopoverTrigger>
       <PopoverContent
+        data-conversation-search-popover
+        onContextMenu={(event) => event.stopPropagation()}
+        onInteractOutside={(event) => {
+          const target = event.target as Element | null;
+          if (target?.closest(CONVERSATION_SEARCH_KEEPALIVE_SELECTOR) || document.querySelector(OTHER_DIALOG_SELECTOR)) {
+            event.preventDefault();
+          }
+        }}
+        onEscapeKeyDown={(event) => {
+          const target = event.target as Element | null;
+          if (target?.closest('[data-search-result-rename="true"]') || document.querySelector(OTHER_DIALOG_SELECTOR)) {
+            event.preventDefault();
+          }
+        }}
         align="start"
         side="right"
         sideOffset={8}
@@ -899,6 +1026,8 @@ export function ConversationSearchBox({
           </div>
         </div>
         <SearchResultsBody
+          taskMenu={taskMenu}
+          statusFilter={search.statusFilter}
           trimmed={search.trimmed}
           status={search.status}
           results={search.results}
@@ -1228,26 +1357,65 @@ function nextProjectSelection(
 }
 
 function SearchResultRow({
+  taskMenu,
+  liveSession,
+  sessionPatch,
   item,
   query,
   onSelect,
 }: {
   item: ConversationSearchResultItem;
+  taskMenu?: SearchResultTaskMenuActions;
+  liveSession: Session | null;
+  sessionPatch?: Partial<Session>;
   query: string;
   onSelect: (item: ConversationSearchResultItem, hit?: ConversationSearchResultItem['contentHit']) => void;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editValue, setEditValue] = useState('');
+  const committedRef = useRef(false);
+  const rowButtonRef = useRef<HTMLButtonElement>(null);
+  const remoteConnectionStatus =
+    item.session.deviceLinkDeviceId
+      ? (taskMenu?.getRemoteConnectionStatus?.(item.session.deviceLinkDeviceId) ?? null)
+      : null;
+  const {
+    session: resolvedSession,
+    hydrationStatus,
+    resetHydration,
+    retryHydration,
+    applyOutOfWindowPatch,
+  } = useHydratedSearchSession({
+    summary: item.session,
+    liveSession,
+    sessionPatch,
+    menuOpen: menuPos !== null,
+    remoteConnectionStatus,
+  });
+
+  const canOpenMenu = Boolean(taskMenu) && canOpenSearchResultTaskMenu(item.session, resolvedSession);
+  const owner = getDataOwnerGeneration();
+  const unnamed = t('ccAgent.common.unnamedSession');
+  const renamePrefillTitle = getSessionDisplayTitle(resolvedSession, unnamed, t);
+  const titleMatchIndices = resolvedSession.title === item.session.title ? item.titleMatchIndices : [];
   // 与 main 的匹配串同源:未起名会话在结果行里也不能露出英文哨兵,且 titleMatchIndices
   // 就是按这个串算出来的,换成原始 title 会让高亮下标错位。
-  const displayTitle = conversationSearchTitle(item.session.title, t('ccAgent.common.unnamedSession'));
+  const displayTitle = conversationSearchTitle(resolvedSession.title, unnamed);
+  const highlightedTitle = highlightSegments(displayTitle, titleMatchIndices, {
+    highlightClassName: SEARCH_INLINE_MARK_CLASS,
+  });
   const primaryHit = item.contentHit;
-  const allHits = item.contentHits ?? (primaryHit ? [primaryHit] : []);
+  const allHits = item.contentHits?.length ? item.contentHits : (primaryHit ? [primaryHit] : []);
   const visibleHits = expanded ? allHits : allHits.slice(0, MAX_VISIBLE_HITS_PER_RESULT);
   const hiddenHitCount = Math.max(0, allHits.length - visibleHits.length);
+  const highlightedDir = resolvedSession.workingDir &&
+    renderKeywordHighlights(resolvedSession.workingDir, query, SEARCH_INLINE_MARK_CLASS, MAX_PATH_MARKS);
   const subtitle = primaryHit
     ? renderSnippet(primaryHit.snippet, query) ?? renderKeywordHighlights(primaryHit.preview, query)
-    : item.session.workingDir || '';
+    : highlightedDir;
   const activityIso = item.session.updatedAt;
   const activityText = formatSidebarTime(activityIso, t);
   const sourceText = primaryHit ? searchSourceLabel(primaryHit, t) : t('ccAgent.search.source.titleOnly');
@@ -1257,11 +1425,10 @@ function SearchResultRow({
     sourceText,
     activityText,
     deviceLabel,
-    item.session.companion ? null : item.session.workingDir,
   ].filter(Boolean).join(' · ');
   const tooltip = (
     <div className="space-y-2">
-      <div className="font-medium leading-snug">{displayTitle}</div>
+      <div className="font-medium leading-snug">{highlightedTitle}</div>
       {primaryHit?.preview && (
         <div className="border-t border-[var(--cmd-palette-border)] pt-2 text-12 leading-snug text-[var(--tooltip-text)]">
           {renderSnippet(primaryHit.snippet, query) ?? renderKeywordHighlights(primaryHit.preview, query)}
@@ -1270,47 +1437,143 @@ function SearchResultRow({
     </div>
   );
 
+  const handleStartRename = useCallback(() => {
+    setEditValue(renamePrefillTitle);
+    committedRef.current = false;
+    setIsEditing(true);
+  }, [renamePrefillTitle]);
+
+  const commitTitle = useCallback(
+    (raw: string) => {
+      if (committedRef.current) return;
+      committedRef.current = true;
+      const trimmedTitle = raw.trim();
+      setIsEditing(false);
+      const unchanged =
+        !trimmedTitle ||
+        trimmedTitle === renamePrefillTitle ||
+        trimmedTitle === displayTitle ||
+        trimmedTitle === resolvedSession.title;
+      if (unchanged || !taskMenu || !canOpenMenu || hydrationStatus !== 'ready' ||
+          !isDataOwnerGenerationCurrent(owner) ||
+          (resolvedSession.deviceLinkDeviceId && remoteConnectionStatus !== 'connected')) return;
+      const prevTitle = resolvedSession.title;
+      if (!liveSession && resolvedSession.deviceLinkDeviceId) {
+        applyOutOfWindowPatch({ title: toStoredSessionTitle(resolvedSession, trimmedTitle) });
+      }
+      void Promise.resolve(taskMenu.onRename(resolvedSession.id, trimmedTitle, resolvedSession)).then(
+        (ok) => {
+          if (ok === false && !liveSession && resolvedSession.deviceLinkDeviceId) {
+            applyOutOfWindowPatch({ title: prevTitle });
+          }
+        },
+      );
+    },
+    [
+      applyOutOfWindowPatch,
+      canOpenMenu,
+      hydrationStatus,
+      owner,
+      remoteConnectionStatus,
+      displayTitle,
+      liveSession,
+      renamePrefillTitle,
+      resolvedSession,
+      taskMenu,
+    ],
+  );
+
+  const openTaskMenu = (x: number, y: number) => {
+    if (!canOpenMenu || isEditing || !isDataOwnerGenerationCurrent(owner)) return;
+    resetHydration();
+    const deviceId = resolvedSession.deviceLinkDeviceId;
+    if (!deviceId || (!isSharedTaskPeer(deviceId) && remoteConnectionStatus === 'connected')) {
+      prefetchDirtyWorktreeForRemoval(resolvedSession.id, deviceId);
+    }
+    setMenuPos({ x, y });
+  };
+  const handleCloseMenu = useCallback(() => setMenuPos(null), []);
+  const handleReturnFocus = useCallback(() => rowButtonRef.current?.focus(), []);
+
   return (
     <div
       data-sidebar-session-row="true"
       data-session-id={item.session.id}
+      data-device-id={item.session.deviceLinkDeviceId ?? undefined}
+      onContextMenu={(event) => {
+        if (!canOpenMenu || isEditing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openTaskMenu(event.clientX, event.clientY);
+      }}
+      onKeyDown={(event) => {
+        if (!canOpenMenu || isEditing || menuPos ||
+            (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const bounds = event.currentTarget.getBoundingClientRect();
+        openTaskMenu(bounds.left, bounds.bottom);
+      }}
       className={cn(
         'rounded-lg transition-colors hover:bg-[var(--cmd-palette-item-hover)]',
+        menuPos !== null && 'bg-[var(--cmd-palette-item-hover)]',
       )}
     >
-      <Tip text={tooltip} side="right" delay={250} contentClassName="max-w-[500px] break-words">
-        <button
-          type="button"
-          onClick={() => { void onSelect(item); }}
-          className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left"
-        >
-          <div className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--cmd-palette-item-icon)]">
-            <MessageSquare size={13} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-13 font-medium text-[var(--text-primary)]">
-                {highlightSegments(displayTitle, item.titleMatchIndices)}
-              </span>
-              <Tip text={sourceText} side="top" delay={150}>
-                <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-1.5 py-0.5 text-10 leading-none text-[var(--text-tertiary)]">
-                  {t(`ccAgent.search.kind.${item.matchKind}`)}
-                </span>
-              </Tip>
+      {isEditing ? (
+        <div data-search-result-rename="true" className="flex min-w-0 items-center px-3 py-2.5">
+          <SessionRenameInput
+            sessionId={resolvedSession.id}
+            allowRegeneration={false}
+            value={editValue}
+            onValueChange={setEditValue}
+            onCommit={commitTitle}
+            onCancel={() => {
+              committedRef.current = true;
+              setIsEditing(false);
+              requestAnimationFrame(handleReturnFocus);
+            }}
+            containerClassName="min-w-0 flex-1"
+            inputClassName="h-6 text-13 font-medium text-[var(--text-primary)]"
+          />
+        </div>
+      ) : (
+        <Tip text={tooltip} side="right" delay={250} controlledOpen={menuPos ? false : undefined}
+          resetHoverOnControlChange contentClassName="max-w-[500px] break-words">
+          <button
+            ref={rowButtonRef}
+            type="button"
+            onClick={() => { void onSelect(item); }}
+            className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left"
+          >
+            <div className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--cmd-palette-item-icon)]">
+              <MessageSquare size={13} />
             </div>
-            {meta && (
-              <div className="mt-1 truncate text-11 leading-none text-[var(--text-tertiary)]">
-                {meta}
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-13 font-medium text-[var(--text-primary)]">
+                  {highlightedTitle}
+                </span>
+                <Tip text={sourceText} side="top" delay={150}>
+                  <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-1.5 py-0.5 text-10 leading-none text-[var(--text-tertiary)]">
+                    {t(`ccAgent.search.kind.${item.matchKind}`)}
+                  </span>
+                </Tip>
               </div>
-            )}
-            {visibleHits.length === 0 && subtitle && (
-              <div className="mt-1.5 line-clamp-4 text-12 leading-snug text-[var(--text-secondary)]">
-                {subtitle}
-              </div>
-            )}
-          </div>
-        </button>
-      </Tip>
+              {meta && (
+                <div className="mt-1 truncate text-11 leading-none text-[var(--text-tertiary)]">
+                  {meta}
+                  {primaryHit && !item.session.companion && highlightedDir && <> · {highlightedDir}</>}
+                </div>
+              )}
+              {visibleHits.length === 0 && subtitle && (
+                <div className="mt-1.5 line-clamp-4 text-12 leading-snug text-[var(--text-secondary)]">
+                  {subtitle}
+                </div>
+              )}
+            </div>
+          </button>
+        </Tip>
+      )}
       {visibleHits.length > 0 && (
         <div className="mt-0.5 space-y-1 px-3 pb-2 pl-10">
           {visibleHits.map((hit) => (
@@ -1338,6 +1601,21 @@ function SearchResultRow({
             </button>
           )}
         </div>
+      )}
+      {canOpenMenu && taskMenu && (
+        <taskMenu.MenuComponent
+          session={resolvedSession}
+          isLiveInStore={liveSession !== null}
+          hydrationStatus={hydrationStatus}
+          onRetryHydration={retryHydration}
+          menuPos={menuPos}
+          isEditing={isEditing}
+          actions={taskMenu}
+          onCloseMenu={handleCloseMenu}
+          onStartRename={handleStartRename}
+          onOutOfWindowPatch={applyOutOfWindowPatch}
+          returnFocus={handleReturnFocus}
+        />
       )}
     </div>
   );
@@ -1411,16 +1689,21 @@ function renderSnippet(snippet: string | null | undefined, query: string): React
   });
 }
 
-function renderKeywordHighlights(text: string, query: string): React.ReactNode {
+function renderKeywordHighlights(
+  text: string,
+  query: string,
+  markClass = SEARCH_MARK_CLASS,
+  maxMergedRanges?: number,
+): React.ReactNode {
   if (!text) return '';
-  const ranges = keywordRanges(text, query);
+  const ranges = keywordRanges(text, query, maxMergedRanges);
   if (ranges.length === 0) return text;
   const out: React.ReactNode[] = [];
   let cursor = 0;
   ranges.forEach((range, index) => {
     if (range.start > cursor) out.push(text.slice(cursor, range.start));
     out.push(
-      <mark key={`${index}-${range.start}-${range.end}`} className={SEARCH_MARK_CLASS}>
+      <mark key={`${index}-${range.start}-${range.end}`} className={markClass}>
         {text.slice(range.start, range.end)}
       </mark>,
     );
@@ -1430,8 +1713,9 @@ function renderKeywordHighlights(text: string, query: string): React.ReactNode {
   return out;
 }
 
-const SEARCH_MARK_CLASS =
-  'rounded-[2px] bg-search-match-bg px-0.5 font-medium text-search-match-fg';
+const SEARCH_INLINE_MARK_CLASS = 'rounded-[2px] bg-search-match-bg text-search-match-fg font-semibold';
+const SEARCH_MARK_CLASS = cn(SEARCH_INLINE_MARK_CLASS, 'px-0.5 font-medium');
+const MAX_PATH_MARKS = 8;
 
 const SEARCH_TOOL_BUTTON_CLASS = cn(
   'flex h-7 min-w-0 items-center gap-1.5 rounded-full border border-[var(--border-default)]',

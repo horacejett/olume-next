@@ -57,6 +57,9 @@ interface Props {
   session: Session;
   open: boolean;
   writeBlocked: boolean;
+  statusNotice?: ReactNode;
+  copyOnly?: boolean;
+  onMenuEscape?: () => void;
   snoozeAction?: SnoozeAction;
   snoozeShortcut?: string;
   taskActionShortcut?: string;
@@ -93,12 +96,29 @@ export function SessionTaskMenu(props: Props) {
   const [dialog, setDialog] = useState<SharingDialog | null>(null);
   // Do not mount sharing controls for every idle sidebar row.
   if (!props.open && !dialog) return null;
+  // 搜索结果尚未确认归属时，不挂载共享、标签和移动入口，也不发起它们的查询。
+  if (props.copyOnly) {
+    if (!props.open) return null;
+    return (
+      <DropdownMenuContent
+        align="start"
+        sideOffset={props.sideOffset}
+        onEscapeKeyDown={props.onMenuEscape}
+        className="min-w-32 overflow-hidden"
+        onClick={(event) => event.stopPropagation()}
+      >
+        {props.statusNotice}
+        {props.copy}
+      </DropdownMenuContent>
+    );
+  }
   return <ActiveSessionTaskMenu {...props} dialog={dialog} setDialog={setDialog} />;
 }
 
 function ActiveSessionTaskMenu({
   session,
   open,
+  onMenuEscape,
   writeBlocked,
   snoozeAction,
   snoozeShortcut,
@@ -265,6 +285,7 @@ function ActiveSessionTaskMenu({
       <DropdownMenuContent
         align="start"
         sideOffset={sideOffset}
+        onEscapeKeyDown={onMenuEscape}
         className="min-w-32 overflow-hidden"
         onClick={(event) => event.stopPropagation()}
         onCloseAutoFocus={(event) => {
@@ -303,6 +324,7 @@ function ActiveSessionTaskMenu({
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent
                 sideOffset={4}
+                onEscapeKeyDown={onMenuEscape}
                 className="min-w-40"
               >
                 <DropdownMenuItem
@@ -344,6 +366,7 @@ function ActiveSessionTaskMenu({
                 session={session}
                 disabled={ownerActionsBlocked}
                 localProjects={move}
+                onMenuEscape={onMenuEscape}
                 onMigration={(destination) => setDialog({ kind: 'migration', destination })}
                 onBrowseRemote={() => setDialog({ kind: 'browse-project' })}
               />
