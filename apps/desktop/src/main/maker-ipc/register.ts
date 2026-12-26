@@ -915,6 +915,7 @@ import {
   applyRemoteDirectoryGrantUpdate,
   isPersistedDirectoryGrantSubset,
 } from './remoteDirectoryGrantUpdate.js';
+import { createTaskWritableDirsUpdater } from '../projectDirectoryRuntime.js';
 import { consumeWritableDirectoryPickerGrants } from './writableDirectoryPickerGrant.js';
 import {
   prepareHandoffWorktree,
@@ -4207,7 +4208,7 @@ export function applyDirectoryGrants(
         : (dirs) => sess.setExtraDirs(extraDirsForRuntime(dirs), libraryRootForRuntime(dirs)),
       setWritableDirs: persistOnly
         ? async () => {}
-        : (dirs) => sess.setWritableDirs(dirs),
+        : createTaskWritableDirsUpdater(sess),
     }, {
       validate: async (requested) => {
         if (axis !== 'extraDirs') {

@@ -9,6 +9,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import * as drizzleUtils from 'drizzle-orm/utils';
 
 import * as schema from '../schema.js';
+import type { DbClient } from './DbClient.js';
 import type { DbTransport } from './DbTransport.js';
 
 type AnyObject = Record<PropertyKey, unknown>;
@@ -30,6 +31,13 @@ const fakeSqliteClient = {
 };
 
 const terminalMethods = new Set(['all', 'get', 'run', 'values', 'execute', 'then', 'catch', 'finally']);
+
+export function drizzleForWrite(client: DbClient, preSend?: () => void): DbClient['drizzle'] {
+  if (!preSend) return client.drizzle;
+  if (client.drizzleWithPreSend) return client.drizzleWithPreSend(preSend);
+  preSend();
+  return client.drizzle;
+}
 
 export function createDrizzleProxy(transport: DbTransport | (() => DbTransport)) {
   const db = drizzle(fakeSqliteClient as unknown as Database.Database, { schema });

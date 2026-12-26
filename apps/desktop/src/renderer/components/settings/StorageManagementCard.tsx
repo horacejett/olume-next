@@ -40,6 +40,7 @@ import { FormField } from '@/components/ui/form-field';
 import { Switch } from '@/components/ui/switch';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { DefaultOverrideControls } from './DefaultOverrideControls';
+import { ProjectsRootSection } from './ProjectsRootSection';
 import { DialogueDirectorySection } from './DialogueDirectorySection';
 import {
   DB_SLIMMING_ARCHIVE_AGE_OPTIONS,
@@ -292,6 +293,7 @@ function OwnerStorageManagementCard({ owner }: { owner: DataOwnerGeneration }) {
       </div>
 
       <DialogueDirectorySection />
+      <ProjectsRootSection />
 
       {/* 占用总览 */}
       <div

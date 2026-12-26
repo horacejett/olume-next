@@ -435,6 +435,8 @@ export function useDeviceLinkRemoteProjects(
     const cacheHydrationBlocked = new Set<string>();
     let directoryGeneration = 0;
     /** relay 在线时才跑 anti-entropy；初始状态未知时保守暂停，避免离线失败重试。 */
+    const finishInitialDiscovery = remoteProjectsStore.beginInitialDiscovery();
+    const initialDiscoveryTimer = setTimeout(finishInitialDiscovery, 10_000);
     let linkOnline: boolean | null = null;
     /** push 一旦到达即权威：迟到的 getState 快照不得覆盖更新的 link status。 */
     let linkStatusPushSeen = false;
@@ -1096,6 +1098,8 @@ export function useDeviceLinkRemoteProjects(
       offOfflineInboxReplay?.();
       resetOfflineInboxIntents();
       setRemoteReseedImpl(null);
+      clearTimeout(initialDiscoveryTimer);
+      finishInitialDiscovery();
       setRemoteSessionBootstrapRetryImpl(null);
       wakeRemoteReconcileRef.current = () => undefined;
       periodicReconcile.stop();

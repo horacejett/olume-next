@@ -699,7 +699,25 @@ function stamp(
   return preserveSessionContent(session, stamped);
 }
 
+let initialDiscoverySettled = false;
+let initialDiscoveryGeneration = 0;
+
 const actions = {
+  beginInitialDiscovery(): () => void {
+    const generation = ++initialDiscoveryGeneration;
+    initialDiscoverySettled = false;
+    subs.forEach((fn) => fn());
+    return () => {
+      if (generation !== initialDiscoveryGeneration || initialDiscoverySettled) return;
+      initialDiscoverySettled = true;
+      subs.forEach((fn) => fn());
+    };
+  },
+
+  getInitialDiscoverySettled(): boolean {
+    return initialDiscoverySettled;
+  },
+
   setDeviceScheduleBindings(deviceId: string, bindings: readonly ScheduleBinding[]): void {
     const shard = shards.get(deviceId);
     if (!shard) return;
@@ -1159,6 +1177,8 @@ const actions = {
 
   /** 清空所有远端项目(登出 / device-link stopped / 卸载)。 */
   clear(): void {
+    initialDiscoveryGeneration += 1;
+    initialDiscoverySettled = true;
     resetRunningSchedules();
     // 所有设备 epoch 无条件**自增**(不 clear-to-0,见 snapshotEpoch 注释的 ABA):清空时在途
     // 首拉立即失效;下一轮 bootstrap 拿到更高 epoch,不会与清空前的 epoch 撞值把陈旧 snapshot 盖回。

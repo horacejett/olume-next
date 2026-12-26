@@ -70,6 +70,9 @@ import { setSessionOrdinalBadges } from './sidebar/sessionOrdinalBadges';
 import { useOwnTopNavScrollableRows, useSidebarCollapsedState } from '../feature-context';
 import { SidebarRailNavigation, SidebarTopNav } from '@/components/sidebar/SidebarTopNav';
 import { SidebarFilterPopover } from './sidebar/SidebarFilterPopover';
+import { ProjectSettingsDialog } from './sidebar/ProjectSettingsDialog';
+import { startProjectImportsSubscription, subscribeProjectImportCompletion } from './lib/projectImportStore';
+import { deviceLinkProjectKey } from './lib/projectGrouping';
 import { MainListScopeHeader } from './sidebar/MainListScopeHeader';
 import { SharedTasksSection } from '@/features/device-link/SharedTasksSection';
 import { TeammatesSection } from '@/features/bots/TeammatesSection';
@@ -2763,12 +2766,12 @@ function ExpandedView({
     [handleClearSelection, navigate, t],
   );
 
-  const handleCreateProject = useCallback(async () => {
+  const [creatingProject, setCreatingProject] = useState(false);
+  const handleCreateProject = useCallback(() => setCreatingProject(true), []);
+  const onProjectCreated = useCallback(async (directory: string) => {
     const hiddenProjectKeysAtPickerOpen = new Set(hiddenProjectKeys);
     try {
-      const result = await window.electronAPI.showOpenDirectoryDialog();
-      if (result.canceled || !result.path) return;
-      const localProjectKey = normalizeProjectKey(result.path);
+      const localProjectKey = normalizeProjectKey(directory);
       if (localProjectKey?.startsWith('local:')) {
         const restored = await restoreHiddenProjectIfPresent({
           projectKey: localProjectKey,
@@ -2784,8 +2787,9 @@ function ExpandedView({
         });
         if (restored) return;
       }
+      if (localProjectKey) filter.ensureProjectIncluded(localProjectKey);
       handleClearSelection();
-      patchNewMakerDraft({ workingDir: result.path, remoteHostId: null });
+      patchNewMakerDraft({ workingDir: directory, remoteHostId: null });
       navigate('/cc-agent/new', { state: makeNewMakerRouteState('dialogue') });
     } catch (err) {
       log.warn('create project directory picker failed', err);
@@ -2799,6 +2803,22 @@ function ExpandedView({
     setProjectHidden,
     t,
   ]);
+
+  useEffect(() => {
+    const stopImports = startProjectImportsSubscription();
+    const stopCompletion = subscribeProjectImportCompletion((event) => {
+      filter.ensureProjectIncluded(
+        event.deviceId
+          ? deviceLinkProjectKey(event.deviceId, event.createdDirectory)
+          : `local:${event.createdDirectory}`,
+      );
+      toast.success(t('projectSettings.importCompletedToast', { name: event.job.name }));
+    });
+    return () => {
+      stopImports();
+      stopCompletion();
+    };
+  }, [filter, t]);
 
   /**
    * 新建对话。目标设备两种来源:
@@ -3660,6 +3680,27 @@ function ExpandedView({
 
   return (
     <>
+      {creatingProject && (
+        <ProjectSettingsDialog
+          create
+          navigate={navigate}
+          project={{
+            projectKey: 'local:',
+            scope: 'local',
+            workingDir: '',
+            remoteHostId: null,
+            deviceLinkDeviceId: null,
+            deviceLinkDeviceName: null,
+            deviceLinkConnectionStatus: null,
+            displayName: '',
+            segments: 1,
+            sessions: [],
+            latestActivityAt: '',
+          }}
+          onClose={() => setCreatingProject(false)}
+          onCreated={(directory) => { void onProjectCreated(directory); }}
+        />
+      )}
       {/* 顶部动作(新建 / 搜索 / 自动任务)已上移到 shell 的 SidebarTopNav 常驻列表;
           这里直接从多选操作条 / 列表内容开始。 */}
       {selectedSessionIds.size > 0 && (
@@ -3811,6 +3852,7 @@ function ExpandedView({
             {remoteSessionBootstrapFailures.length > 0 && !hasVisibleSidebarContent ? (
               <>
                 <MainListScopeHeader
+                  onCreateProject={handleCreateProject}
                   filter={filter}
                   allKnownProjects={visibleProjectUniverse}
                   dialogueCount={filterDialogueCount}
@@ -3826,6 +3868,7 @@ function ExpandedView({
             ) : remoteDeviceDirectoryStatus === 'loading' && !hasVisibleSidebarContent ? (
               <>
                 <MainListScopeHeader
+                  onCreateProject={handleCreateProject}
                   filter={filter}
                   allKnownProjects={visibleProjectUniverse}
                   dialogueCount={filterDialogueCount}
@@ -3836,6 +3879,7 @@ function ExpandedView({
             ) : remoteSessionBootstrapLoadingDevices.length > 0 && !hasVisibleSidebarContent ? (
               <>
                 <MainListScopeHeader
+                  onCreateProject={handleCreateProject}
                   filter={filter}
                   allKnownProjects={visibleProjectUniverse}
                   dialogueCount={filterDialogueCount}
@@ -3853,6 +3897,7 @@ function ExpandedView({
               // 范围标题恒在,可从菜单切回「所有 / 本机」,不会被困在占位页。
               <>
                 <MainListScopeHeader
+                  onCreateProject={handleCreateProject}
                   filter={filter}
                   allKnownProjects={visibleProjectUniverse}
                   dialogueCount={filterDialogueCount}
@@ -3883,6 +3928,7 @@ function ExpandedView({
                 {taskListMode === 'inbox' ? (
                   <>
                     <MainListScopeHeader
+                  onCreateProject={handleCreateProject}
                       filter={filter}
                       allKnownProjects={visibleProjectUniverse}
                       dialogueCount={filterDialogueCount}

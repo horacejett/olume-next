@@ -93,6 +93,7 @@ export interface SessionStartFailureContext {
 }
 
 export interface SessionLifecycleHooks {
+  beforeTurn?: (session: Session<EngineKind>, signal?: AbortSignal) => Promise<void>;
   /**
    * Agent 启动前补齐 start options。该步骤属于正确启动的前置条件，失败会阻断创建。
    * 允许直接修改 options；Maker 会把同一个对象传给 agent 和成功钩子。
@@ -1245,6 +1246,7 @@ export class Maker {
 
     if (signal?.aborted) return rejectCancelledStartup();
     const session = new Session({
+      beforeTurn: this.lifecycleHooks.beforeTurn,
       id: meta.id,
       sessionInstanceId,
       agentKind: meta.agentKind,

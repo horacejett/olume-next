@@ -118,6 +118,18 @@ import {
 } from '@/features/device-link/remoteSessionActivityStore';
 import { absorbSessionStarting } from '@/lib/sessionStartingStore';
 import type { DialogueDeviceTarget } from '../../lib/dialogueCreateTarget';
+import { MACHINE_ALL, MACHINE_LOCAL } from '@/features/device-link/selectedMachineStore';
+import { toast } from '@/lib/toast';
+import { extractIpcError } from '@/utils/ipcError';
+import { useAllProjectInfo } from '../../hooks/useProjectInfo';
+import {
+  cancelProjectImportJob,
+  dismissProjectImportJob,
+  retryProjectImportJob,
+  useAllProjectImports,
+  type ScopedProjectImportJob,
+} from '../../lib/projectImportStore';
+import { ProjectImportRow } from './ProjectImportRow';
 import { MainListScopeHeader } from '../MainListScopeHeader';
 import { DeviceSectionHeader } from '../DeviceSectionHeader';
 import { SectionCollapse } from '../SectionCollapse';
@@ -331,6 +343,7 @@ export function ProjectsSection({
   onRemoveFromSidebar,
   onCollapseAll,
   onExpandAll,
+  onCreateProject,
   onCreateInProject,
   onOpenConversationSearch,
   onOpenInExplorer,
@@ -912,6 +925,95 @@ export function ProjectsSection({
   // 仍保留段头,用户才能重新选择目录恢复项目。完全没有 project、未分类与对话
   // 时仍画范围标题行(2026-08-13 第 4 轮 review P1:段头恒在),不画列表树。
   // 早退必须在全部 hooks 之后——rules of hooks。
+  const allProjectInfo = useAllProjectInfo();
+  const allProjectImports = useAllProjectImports();
+  const visibleProjectImports = useMemo<readonly ScopedProjectImportJob[]>(() => {
+    if (selectedMachineId === MACHINE_ALL) return allProjectImports;
+    return allProjectImports.filter((item) =>
+      selectedMachineId.includes(item.deviceId ?? MACHINE_LOCAL),
+    );
+  }, [allProjectImports, selectedMachineId]);
+
+  const ownerStampForImport = useCallback(
+    (deviceId: string | null) =>
+      deviceId ? allProjectInfo.remote.get(deviceId)?.ownerStamp : allProjectInfo.local?.ownerStamp,
+    [allProjectInfo],
+  );
+
+  const handleCancelProjectImport = useCallback(
+    async (deviceId: string | null, importId: string) => {
+      const ownerStamp = ownerStampForImport(deviceId);
+      if (!ownerStamp) return;
+      try {
+        const cancelled = await cancelProjectImportJob(deviceId, importId, ownerStamp);
+        if (!cancelled) {
+          toast.error(t('projectSettings.importActions.cancelFailed'));
+        }
+      } catch {
+        toast.error(t('projectSettings.importActions.cancelFailed'));
+      }
+    },
+    [ownerStampForImport, t],
+  );
+
+  const handleDismissProjectImport = useCallback(
+    async (deviceId: string | null, importId: string) => {
+      const ownerStamp = ownerStampForImport(deviceId);
+      if (!ownerStamp) return;
+      try {
+        const dismissed = await dismissProjectImportJob(deviceId, importId, ownerStamp);
+        if (!dismissed) {
+          toast.error(t('projectSettings.failed'));
+        }
+      } catch {
+        toast.error(t('projectSettings.failed'));
+      }
+    },
+    [ownerStampForImport, t],
+  );
+
+  const handleRetryProjectImport = useCallback(
+    async (deviceId: string | null, job: ScopedProjectImportJob['job']) => {
+      const ownerStamp = ownerStampForImport(deviceId);
+      if (!ownerStamp) return;
+      try {
+        const retried = await retryProjectImportJob(deviceId, job, ownerStamp);
+        if (!retried) {
+          toast.error(t('projectSettings.createFailed'));
+        }
+      } catch (error) {
+        if (extractIpcError(error)?.code !== 'MUTATION_CANCELLED') {
+          toast.error(t('projectSettings.createFailed'));
+        }
+      }
+    },
+    [ownerStampForImport, t],
+  );
+
+  const renderProjectImportRows = (
+    items: readonly ScopedProjectImportJob[],
+    hideRemoteMachineLabel: boolean,
+  ): ReactNode =>
+    items.length > 0 ? (
+      <div className="flex flex-col gap-1">
+        {items.map(({ deviceId, job }) => {
+          const remoteName = deviceId ? remoteDeviceIndex?.get(deviceId)?.name ?? null : null;
+          return (
+            <ProjectImportRow
+              key={`${deviceId ?? 'local'}:${job.id}`}
+              deviceId={deviceId}
+              deviceName={remoteName}
+              hideRemoteMachineLabel={hideRemoteMachineLabel}
+              job={job}
+              onCancel={handleCancelProjectImport}
+              onRetry={handleRetryProjectImport}
+              onDismiss={handleDismissProjectImport}
+            />
+          );
+        })}
+      </div>
+    ) : null;
+
   const hasMainListContent =
     (deviceGroupingActive && deviceSections.length > 0) ||
     allProjectKeysForOrder.length > 0 ||
@@ -1146,6 +1248,7 @@ export function ProjectsSection({
       )}
       {/* 范围标题恒在:无列表内容时仍画这一行,不把设置入口一起摘掉。 */}
       <MainListScopeHeader
+        onCreateProject={onCreateProject}
         filter={filter}
         allKnownProjects={allKnownProjects}
         dialogueCount={dialogueCount}
@@ -1161,6 +1264,7 @@ export function ProjectsSection({
             : null
         }
       />
+      {renderProjectImportRows(visibleProjectImports, false)}
       {hasMainListContent ? (
         <div className="relative flex flex-col gap-1 pt-1 pr-0 pl-3">
           {!deviceGroupingActive &&
@@ -1228,7 +1332,11 @@ export function ProjectsSection({
                 return (
                   <div key={key} className="flex flex-col">
                     {/* 设备分组头:可折叠。在线设备不画状态点;离线设备保留灰点与文字提示。 */}
-                    <DeviceSectionHeader deviceId={section.deviceId} name={name}>
+                    <DeviceSectionHeader
+                      deviceId={section.deviceId}
+                      name={name}
+                      onCreateProject={section.deviceId ? undefined : onCreateProject}
+                    >
                       <button
                         type="button"
                         onClick={() => toggleDeviceSection(key)}

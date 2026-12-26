@@ -1,3 +1,6 @@
+export type CachedAutomaticProjectIcon =
+  import('@cindy/maker-shared/project-alias-sync').AutomaticProjectIcon & { cacheExpiresAt?: number };
+
 /**
  * device-link(跨设备远程控制)的 IPC channel 常量。
  * main / preload / renderer 共用,禁止 hardcode 字符串。

@@ -13,6 +13,9 @@
       "default": "./src/agents/claude-code/cli-login-status.ts"
     },
     "./image-compressor": "./src/agents/shared/image-compressor.ts",
+    "./at-resources": "./src/agents/shared/palette-scanner.ts",
+    "./windows-process-job": "./src/agents/shared/windows-process-job.ts",
+    "./project-root-identity": "./src/agents/shared/project-root-identity.ts",
     "./customization-scanner": "./src/agents/shared/customization-worker-api.ts",
     "./contacts-sync-worker": "./src/contacts/sync/worker-api.ts",
     "./pi-extension-ui": "./src/agents/pi/extension-ui-capabilities.ts",

@@ -1,8 +1,8 @@
 import { isStrictBase64Chars, parseBase64DataUrl } from "./dataUrl.js";
 import { TASK_TAG_COLORS } from "./taskTags.js";
 export const PROJECT_SYMBOLS = [
-  { name: "CindyMark", keywords: "品牌 头像" },
-  { name: "BrandArrow", keywords: "品牌 箭头 cindy" },
+  { name: "CindyMark", keywords: "品牌 OLUME 头像" },
+  { name: "BrandArrow", keywords: "品牌 箭头 OLUME" },
   { name: "Folder", keywords: "文件夹 目录" },
   { name: "FolderOpen", keywords: "" },
   { name: "Code", keywords: "代码 编程" },
