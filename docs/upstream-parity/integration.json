@@ -2,6 +2,7 @@
   "report": "2026-12-26-v206",
   "tag": "v0.1.206",
   "upstream": "ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87",
+  "shippedSkillsCommit": "756e9dc19a27bff8dfc3f13819c10b1b56cb3e9b",
   "required": [
     {
       "name": "桌面联验 20 个提交",

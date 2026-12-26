@@ -64,10 +64,32 @@ export function pendingMobile(plan, remote) {
   return pending;
 }
 
+// 老安装遇到同批号、不同内容时会保留旧技能。比较上次公证包和实际候选，忽略技能目录外的开发说明。
+function checkShippedSkills(cwd, shipped, commit) {
+  ensure(sha.test(shipped), '上次交付必须登记完整源码提交');
+  const version = id => {
+    const code = git(cwd, 'show', id + ':apps/desktop/src/main/maker-host/built-in-skills.ts');
+    const n = Number(/^export const BUILT_IN_SKILLS_BUNDLE_VERSION = (\d+);$/m.exec(code)?.[1]);
+    ensure(Number.isSafeInteger(n) && n > 0, '无法核实内置技能批号 ' + id);
+    return n;
+  };
+  const previous = version(shipped);
+  const candidate = version(commit);
+  if (candidate < previous) return '内置技能批号低于上次交付的 ' + previous;
+  if (candidate === previous && git(cwd, 'diff', '--no-renames', '--name-only', shipped, commit,
+    '--', ':(glob)apps/desktop/resources/system-skills/*/**')) {
+    return '内置技能内容已更新，批号仍为 ' + previous + '，旧安装将保留旧内容';
+  }
+}
+
 export function checkSource(cwd, plan, ref = 'HEAD', remote = '') {
   const commit = git(cwd, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}');
   const errors = [];
   const pending = new Set();
+  if (plan.shippedSkillsCommit) {
+    const problem = checkShippedSkills(cwd, plan.shippedSkillsCommit, commit);
+    if (problem) errors.push(problem);
+  }
   const verified = new Set();
   const included = id => {
     if (verified.has(id)) return true;

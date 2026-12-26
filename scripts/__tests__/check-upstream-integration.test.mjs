@@ -34,6 +34,32 @@ test('已经验收的提交在专项分支并不等于旧版构建包含它', t 
   assert.match(checkSource(cwd, plan, base).errors[0], /专项 未合入/);
 });
 
+test('交付按候选提交核验随包技能升级，未改技能时不要求递增批号', t => {
+  const { cwd, plan, git } = fixture(t);
+  const desktop = join(cwd, 'apps/desktop');
+  const system = join(desktop, 'resources/system-skills');
+  const code = join(desktop, 'src/main/maker-host');
+  mkdirSync(join(system, 'learn'), { recursive: true });
+  mkdirSync(code, { recursive: true });
+  const save = (version, contents) => {
+    writeFileSync(join(system, 'learn/SKILL.md'), contents);
+    writeFileSync(join(code, 'built-in-skills.ts'), 'export const BUILT_IN_SKILLS_BUNDLE_VERSION = ' + version + ';');
+    git('add', 'apps');
+    git('commit', '-qm', contents + version);
+    return git('rev-parse', 'HEAD');
+  };
+  plan.shippedSkillsCommit = save(20, 'v1');
+  writeFileSync(join(system, 'README.md'), '开发说明');
+  save(20, 'v1');
+  assert.deepEqual(checkSource(cwd, plan).errors, []);
+  const stale = save(20, 'v2');
+  save(21, 'v2');
+  assert.deepEqual(checkSource(cwd, plan).errors, []);
+  assert.match(checkSource(cwd, plan, stale).errors.join(' '), /内置技能.*批号/);
+  save(19, 'v1');
+  assert.match(checkSource(cwd, plan).errors.join(' '), /内置技能.*批号/);
+});
+
 test('合入后入口被注释掉，不能按祖先关系报成功', t => {
   const { cwd, plan, commit } = fixture(t);
   const reverted = commit('// register();');
