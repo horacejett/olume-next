@@ -101,7 +101,7 @@ it('selects a direct Messages endpoint for a Messages model and carries its cont
 // 按 OLUME 预设复核，含方舟和硅基流动模板，排除停用候选。
 it('preserves the serialized bundled presets after excluding retired candidates', () => {
   expect(createHash('sha256').update(JSON.stringify(BUNDLED_CATALOG.presets)).digest('hex'))
-    .toBe('5da3bc78294110ca5ec5a889c5817e632d1d45d31655def66633c1032d5b247a');
+    .toBe('0f39a2970a1606f5d9343d29a3f2956dc84a802d56a5286cd798dfbc5f020165');
 });
 
 const baseUrl = 'https://example.org/v1';
