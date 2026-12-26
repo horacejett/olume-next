@@ -74,6 +74,11 @@ export function cachedFeishuGroupAvatar(botAppId: string, chatId: string): strin
   return cache.botAppId === botAppId ? cache.groups.find((group) => group.chatId === chatId)?.avatarUrl ?? null : null;
 }
 
+export function clearFeishuGroupList(im: GroupListPorts): void {
+  if (cache?.im === im) cache = null;
+  if (inflight?.im === im) inflight = null;
+}
+
 export const __testing = {
   resetCache(): void {
     cache = null;

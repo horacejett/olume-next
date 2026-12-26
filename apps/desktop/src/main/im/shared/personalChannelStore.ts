@@ -142,6 +142,14 @@ function withDocumentLock<T>(file: string, mutate: () => T): T {
   }
 }
 
+// A window that listed BOT A before A → B → A must refresh before it
+// may grant anything again, even though the selected identifier matches.
+const replyRevisions = new Map<PersonalChannel, number>();
+
+export function personalReplyRevision(channel: PersonalChannel): number {
+  return replyRevisions.get(channel) ?? 0;
+}
+
 function commitChoice(
   file: string,
   doc: StoredDocument,
@@ -157,6 +165,9 @@ function commitChoice(
     ? { feishuCardGeneration: (doc.feishuCardGeneration ?? 0) + 1 } : {};
   cache = null;
   atomicWriteFileSync(file, `${JSON.stringify({ ...doc, ...generation, channels }, null, 2)}\n`, { beforeWrite: admit });
+  if (previous.companionBotId !== next.companionBotId) {
+    replyRevisions.set(channel, personalReplyRevision(channel) + 1);
+  }
 }
 
 function clearLocked(

@@ -69,7 +69,10 @@ export function imCompanionChatSettingsBotId(channel: ImChatSettingsChannel, bot
   if (!botId) return botId;
   const choice = readPersonalChannelChoiceForAccess(channel);
   if (!choice || isAppSessionBoundaryPending()) return '';
-  const companionId = choice.companionBotId;
+  return imChatSettingsTargetKey(botId, choice.companionBotId);
+}
+
+export function imChatSettingsTargetKey(botId: string, companionId: string | null): string {
   if (!companionId) return botId;
   return 'companion.' + createHash('sha256').update(JSON.stringify([botId, companionId])).digest('hex');
 }

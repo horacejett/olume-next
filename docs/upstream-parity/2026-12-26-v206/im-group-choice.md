@@ -39,8 +39,29 @@ pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
   src/main/__tests__/controlProjects.test.ts src/main/mcp-integrations/__tests__/imOutboundPersonal.test.ts
 ```
 
+## 第三批 · 个人连接与授权撤回
+
+基于 `6fdbb70138`，复用上游 v0.1.206 的 `switchPersonalBotReplyTarget`、飞书群目录、企微群窗口、解除连接处理和两项切换原测。上游按所有平台和独立 Host 拆分的接管运行时与当前桌面不同。本批沿用现有个人连接凭据、接管互斥与账号生命周期，只在个人飞书和企微接入。
+
+- 组合入口为 `im/chatSourcesWiring.ts` 的 `registerPersonalImSettingsIpc()` 和 `registerPersonalImChatSources({ feishuIm, wecomIm })`。前者注册已有可信处理器，后者在当前账号代次挂载两个实例，并返回卸载函数。旧实例晚到的卸载与查询不会影响新实例。
+- 飞书通过当前应用的 `GET /open-apis/im/v1/chats` 读取群目录。企微只看本账号、当前个人机器人对应的 `wecom-personal:<botId>` 本地群窗口，另保留原有本地会话回退，不声称能列出企微所有群。
+- 切换期间复核原账号代次、当前传输层、配置标识、已移交状态和活跃任务。飞书暂停时会清空内存 appId，切换中仅原来源可沿用刚核对的标识。未提供活跃任务检测时拒绝切换。
+- 沿 `im/host.ts` 的个人连接设置、断开和扫码成功事件接入清理，成功接管后也使用同一清理逻辑。明确移除或换身份后，撤销旧连接默认目标、当前目标和现有 BOT 档案对应的成员提问许可。保留模型、项目与审批设置，普通同身份重连保持授权。原存储使用不可反查的目标键，早已物理删除且不再被选中的档案无法从现有键还原，后续要在删除档案前撤销相应配置。
+- 先复现了同一窗口慢查询覆盖较新名单、A → B → A 后旧窗口仍可写入、注册完成前新连接提前读到名单，再验证修复。测试还覆盖切号、同号重新登录、传输暂停后出现任务、同名连接替换、在途断开、撤销后重绑、同身份重连及其他连接许可不变。
+
+### 本批验收
+
+在 `apps/desktop` 内使用隔离临时目录、内存 SQLite、合成 IM 和模拟的 Electron 事件调用真实设置处理器。12 个测试文件合计 156 项通过。对变更的 13 个桌面文件运行 TypeScript 定向检查和 ESLint 均通过。未启动 Electron，未连接真实账号、IM 或生产服务。主线总注册、preload、界面、接收侧和任务执行仍未在本批启用。
+
+```sh
+pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
+  src/main/im/shared/__tests__/{botImConnectionRuntime,chatSettingsService,imSettingsIpc,guestGate,personalChannelCore,turnRunnerCompanionRouting,permissionModeControl,channelGuestToolPolicy}.test.ts \
+  src/main/im/__tests__/{accountBoundary,connectionLifecycle}.test.ts \
+  src/main/__tests__/controlProjects.test.ts src/main/mcp-integrations/__tests__/imOutboundPersonal.test.ts
+```
+
 ## 后续接线
 
-1. 在主进程统一接入原始频道常量、个人连接的群来源和真实回复目标切换，再接 preload 与设置页。保存和恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
+1. 在主进程注册一次设置处理器，每次激活账号后挂载个人连接的群来源，停机时卸载。个人接管配置应通过 `isBusy` 查询对应通道的 `turnRunner.hasActiveWork()`，缺失时不能推断为空闲。再接原始频道常量、preload 与设置页。保存和恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
 2. 接收侧需成组迁移。个人飞书当前未传每群的 `guests` 回调，个人企微的 `acceptOwner` 只允许绑定用户，群发言人固定标为绑定用户。必须同时迁入企微的 `acceptSender`、发言人身份、授权回复和命令限制，在消息进入任务前、排队后及真实执行前复核原连接、账号、回复目标与群权限。
 3. 当前 `turnRunner` 存在 BOT 解析失败回落原通道的路径。访客必须避免发生该回落。还需接入临时权限收紧、会话模式恢复、卡片归属和在途撤权测试。独立 BOT 保持现有入口。联验真实桌面界面与合成通道通过后才更新 #24726 帮助。独立 Host 的权限和配置能力须单独核对。

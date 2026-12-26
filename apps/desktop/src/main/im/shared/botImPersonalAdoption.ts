@@ -25,6 +25,9 @@ import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../../appSessi
 import { createLogger } from '../../logger';
 import { assertTrustedAppRendererEvent } from '../../security/trustedAppRenderer';
 import { throwIpcError } from '../../utils/ipcValidate';
+import { personalConnectionAdopted } from '../personalConnectionLifecycle';
+import { captureImAccountGeneration, isImAccountGenerationCurrent, runInImAccountGeneration } from '../accountBoundary';
+import { imChatSource } from './chatSources';
 import { ownerScopedImSecrets } from '../ownerScopedStorage';
 import {
   BOT_IM_CHANNELS,
@@ -49,6 +52,7 @@ const log = createLogger('im:bot-adopt');
 export interface PersonalBotTransport {
   /** 给人看的身份(Telegram @用户名 / Discord bot 标签等); 读不到为 null。不含凭证。 */
   identity(): string | null;
+  isBusy?(): boolean;
   /** 静默停掉: 让出轮询 / 长连接, 凭证保留, 不通知主人。 */
   stop(): Promise<void>;
   /** 按安全存储里现有的凭证重新起(回滚时恢复原样)。 */
@@ -160,6 +164,74 @@ function readPersonalCredentials(channel: BotImChannel, botId: string): Personal
   }
 }
 
+// 飞书 dispose 会清空内存中的 appId。只在切换中保留已核对的配置标识，
+// 禁止把已清除的凭据或新账号的同名客户端当作旧连接恢复。
+let paused: { channel: BotImChannel; identity: string; source: ReturnType<typeof imChatSource> } | null = null;
+
+export function pausedPersonalBotIdentity(channel: BotImChannel): string | null {
+  return paused?.channel === channel && paused.source === imChatSource(channel) ? paused.identity : null;
+}
+
+export async function switchPersonalBotReplyTarget(
+  channel: BotImChannel,
+  apply: () => void,
+  options?: { allowWhileBusy?: boolean },
+): Promise<void> {
+  const current = deps;
+  const generation = captureImAccountGeneration();
+  if (channel !== 'feishu' && channel !== 'wecom') throwIpcError('INVALID_PARAMS', 'Unsupported channel');
+  if (!current?.isReady() || generation === null) throwIpcError('PRECONDITION_FAILED', 'IM_NOT_READY');
+  if (inFlight) throwIpcError('PRECONDITION_FAILED', 'ADOPT_IN_PROGRESS');
+  const ownerKey = activeOwnerScopeKey();
+  const source = imChatSource(channel);
+  const credentials = readPersonalCredentials(channel, '');
+  if (!credentials) throwIpcError('PRECONDITION_FAILED', 'PERSONAL_BOT_NOT_CONFIGURED');
+  const { identityValue, service } = credentials;
+  const personal = current.personal[channel];
+  const sameOwner = () => !isAppSessionBoundaryPending() && activeOwnerScopeKey() === ownerKey &&
+    isImAccountGenerationCurrent(generation) && deps === current && current.isReady();
+  const sameConnection = () => {
+    if (!sameOwner() || imChatSource(channel) !== source || (source && source.botId() !== identityValue)) return false;
+    const saved = readPersonalCredentials(channel, '');
+    return saved?.identityValue === identityValue && saved.service === service &&
+      !findBotImConnectionByIdentity(channel, identityValue);
+  };
+  const assertCurrent = () => {
+    if (!sameOwner()) throwIpcError('PRECONDITION_FAILED', 'OWNER_SCOPE_CHANGED');
+    if (!sameConnection()) throwIpcError('PRECONDITION_FAILED', 'PERSONAL_BOT_CHANGED');
+    if (!options?.allowWhileBusy) {
+      if (!personal.isBusy) throwIpcError('PRECONDITION_FAILED', 'IM_NOT_READY');
+      if (personal.isBusy()) throwIpcError('PRECONDITION_FAILED', 'PERSONAL_BOT_BUSY');
+    }
+  };
+  assertCurrent();
+  inFlight = true;
+  paused = { channel, identity: identityValue, source };
+  try {
+    await runInImAccountGeneration(generation, async () => {
+      assertCurrent();
+      await personal.stop();
+      try {
+        assertCurrent();
+        apply();
+      } finally {
+        if (sameConnection()) {
+          try {
+            await personal.start();
+          } catch {
+            log.warn(`restart personal ${channel} bot after reply target switch failed`);
+            throwIpcError('PRECONDITION_FAILED', 'PERSONAL_BOT_RESTART_FAILED');
+          }
+        }
+      }
+      if (!sameConnection()) throwIpcError('PRECONDITION_FAILED', 'PERSONAL_BOT_CHANGED');
+    });
+  } finally {
+    paused = null;
+    inFlight = false;
+  }
+}
+
 /** 「消息平台」添加弹窗: 每个渠道的个人 bot 是否配好、可以移过来(只给身份)。 */
 export function listAdoptablePersonalBots(): BotImAdoptablePersonalBotsPayload {
   if (!deps?.isReady() || !ownerScopedImSecrets.isAvailable()) return { bots: [] };
@@ -217,13 +289,18 @@ export async function adoptPersonalBot(input: BotImAdoptPersonalBotInput): Promi
   inFlight = true;
   // 安全存储每次读写都按当前数据主人解析; 后面每次动个人 bot 的凭证 / 传输层前复核仍是同一个账号。
   const ownerKey = activeOwnerScopeKey();
-  const sameOwner = () => !isAppSessionBoundaryPending() && activeOwnerScopeKey() === ownerKey;
+  const generation = captureImAccountGeneration();
+  const source = imChatSource(input.channel);
+  const sameOwner = () => !isAppSessionBoundaryPending() && activeOwnerScopeKey() === ownerKey &&
+    generation !== null && isImAccountGenerationCurrent(generation) && deps === current && imChatSource(input.channel) === source;
   try {
     // 不合格的(伙伴不可用、已被另一位伙伴用着)在停个人 bot 之前就拒绝。
     await assertBotImConnectionAddable(credentials.input, { adoptingSettingsBot: true });
+    if (!sameOwner()) throwIpcError('PRECONDITION_FAILED', 'OWNER_SCOPE_CHANGED');
     const snapshot = snapshotPersonalSecrets(input.channel);
     const personal = current.personal[input.channel];
     await personal.stop();
+    if (!sameOwner()) throwIpcError('PRECONDITION_FAILED', 'OWNER_SCOPE_CHANGED');
     let result: BotImConnectionAddResult;
     try {
       result = await addBotImConnection(credentials.input, {
@@ -257,6 +334,9 @@ export async function adoptPersonalBot(input: BotImAdoptPersonalBotInput): Promi
       await personal.clear();
     } catch (err) {
       log.warn(`personal ${input.channel} bot clear after adoption failed: ${String(err)}`);
+    }
+    if (sameOwner() && (input.channel === 'feishu' || input.channel === 'wecom')) {
+      await personalConnectionAdopted(input.channel);
     }
     log.info(
       `personal ${input.channel} bot moved to connection ${result.connection.id} for bot=...${input.botId.slice(-8)}`,

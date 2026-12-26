@@ -248,6 +248,30 @@ export function writeImChatSettings(
   return keep ? next : null;
 }
 
+// Explicit credential removal invalidates the previous connection's grants,
+// including other reply targets. Keep project routing and model preferences.
+export function revokeImChatMembers(
+  channel: 'feishu' | 'wecom',
+  targetKeys: ReadonlySet<string>,
+  assertCurrent: () => void,
+): void {
+  const doc = readDocumentStrict(channel);
+  let changed = false;
+  for (const key of targetKeys) {
+    const groups = doc.bots[key]?.groups;
+    if (!groups) continue;
+    for (const entry of Object.values(groups)) {
+      if (entry.members !== true && !entry.membersPaused) continue;
+      entry.members = false;
+      entry.membersPaused = false;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  assertCurrent();
+  writeDocument(channel, doc);
+}
+
 export function seedImChatMembers(
   channel: ImChatSettingsChannel,
   botId: string,
