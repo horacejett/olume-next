@@ -3717,6 +3717,44 @@ describe('TelegramIM mandatory group admission', () => {
     im.registerIpc();
   });
 
+  // Desktop settings can approve a group before its first accepted message.
+  // Exercise real polling, replay of an old card and revocation without a restart.
+  it('桌面群审批独立于全响应，拒绝旧按钮、旧设置和重新入群前的授权', async () => {
+    const events: IMMessageEvent[] = [];
+    im.onMessage((event) => events.push(event));
+    await connect();
+    api.pushUpdates([membership(801)]);
+    await drained(801);
+    const [pending] = im.groupApprovals();
+    expect(pending).toMatchObject({ chatId: '-100200', chatName: 'Ops', status: 'pending' });
+    const button = approvalButton();
+    expect(JSON.stringify(pending)).not.toContain(button.split(':').at(-1));
+    expect(im.setGroupApproval('-100200', true, null, pending.revision)).toBe(true);
+    const [allowed] = im.groupApprovals();
+    const current = im.captureGroupAccess('-100200');
+    expect(current()).toBe(true);
+    expect(allowed.status).toBe('approved');
+    expect(im.setGroupApproval('-100200', false, null, pending.revision)).toBe(false);
+    api.pushUpdates([groupMessage({ text: 'allowed', fromId: 222, messageId: 802, mentionBot: true })]);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(im.setGroupApproval('-100200', false, null, allowed.revision)).toBe(true);
+    const [denied] = im.groupApprovals();
+    expect(current()).toBe(false);
+    expect(denied.status).toBe('denied');
+    api.pushUpdates([click(button, 803), groupMessage({ text: 'blocked', fromId: 222, messageId: 804, mentionBot: true }),
+      groupMessage({ text: 'owner', fromId: 111, messageId: 805, mentionBot: true })]);
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    expect(events[1].speaker?.isOwner).toBe(true);
+    api.pushUpdates([membership(806, 222, false)]);
+    await drained(806);
+    expect(im.groupApprovals()).toEqual([]);
+    api.pushUpdates([membership(807)]);
+    await drained(807);
+    expect(im.setGroupApproval('-100200', true, null, denied.revision)).toBe(false);
+    expect(current()).toBe(false);
+    expect(im.groupApprovalOf('-100200')).toBe('pending');
+  });
+
   it('陌生邀请和旧群：阻断普通/全响应/相册消息的数据面和模型，用户本人仍能使用', async () => {
     const messages: IMMessageEvent[] = [];
     const window: TelegramGroupWindowEntry[] = [];

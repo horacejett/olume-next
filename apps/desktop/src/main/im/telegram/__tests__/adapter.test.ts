@@ -18,7 +18,8 @@ vi.mock('../behaviorStore', () => ({
 }));
 
 describe('Telegram group history access scope', () => {
-  const adapter = buildTelegramAdapter({ getOwnerUserId: () => '123' } as never, {} as never);
+  const current = () => true;
+  const adapter = buildTelegramAdapter({ getOwnerUserId: () => '123', captureGroupAccess: () => current } as never, {} as never);
 
   it('clears successful and cancelled status reactions but retains an error signal', () => {
     expect(adapter.terminalReactionEmoji?.('done')).toBeNull();
@@ -148,6 +149,7 @@ describe('Telegram group history access scope', () => {
       speaker: { id: 'u-1', name: 'Guest', isOwner: false },
     } as unknown as IMMessageEvent;
     expect(adapter.groupHistoryAccessFor?.(base)).toEqual({
+      isCurrent: current,
       access: 'lane',
       provider: 'telegram-personal:bot-1',
       lane: { provider: 'telegram-personal:bot-1', chatId: '-100', threadId: '77' },

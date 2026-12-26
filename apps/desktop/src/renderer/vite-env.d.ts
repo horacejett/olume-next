@@ -2380,8 +2380,9 @@ interface ElectronAPI {
     getBehavior: () => Promise<TelegramBotBehavior>;
     setBehavior: (patch: Partial<TelegramBotBehavior>) => Promise<TelegramBotBehavior>;
     listGroups: () => Promise<{
-      groups: Array<{ chatId: string; chatName: string | null; activation: 'mention' | 'always' }>;
+      groups: import('../shared/botImConnection').BotImConnectionGroup[];
     }>;
+    setGroupMembers?: (payload: import('../shared/botImConnection').TelegramGroupMemberPatch) => Promise<import('../shared/botImConnection').TelegramGroupApproval>;
     setGroupActivation: (payload: {
       chatId: string;
       mode: 'mention' | 'always';
@@ -2419,6 +2420,7 @@ interface ElectronAPI {
     listGroups: (payload: {
       id: string;
     }) => Promise<import('../shared/botImConnection').BotImConnectionGroupsPayload>;
+    setGroupMembers?: (payload: import('../shared/botImConnection').TelegramGroupMemberPatch & { id: string }) => Promise<import('../shared/botImConnection').TelegramGroupApproval>;
     setGroupActivation: (payload: {
       id: string;
       chatId: string;

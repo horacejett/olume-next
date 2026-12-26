@@ -1664,9 +1664,19 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     return this.groupAdmission().statusOf(chatId);
   }
 
-  setGroupApproval(chatId: string, approved: boolean, title?: string | null): boolean {
-    if (!this.ownerUserId || !this.botId) return false;
-    return this.groupAdmission().setApproval(chatId, approved, title);
+  groupApprovals() {
+    return !this.ownerUserId || !this.botId || this.disposing ? [] : this.groupAdmission().approvals();
+  }
+
+  captureGroupAccess(chatId: string): () => boolean {
+    const generation = this.configVersion;
+    const current = this.groupAdmission().captureAccess(chatId);
+    return () => !this.disposing && generation === this.configVersion && current();
+  }
+
+  setGroupApproval(chatId: string, approved: boolean, title?: string | null, revision?: string): boolean {
+    if (!this.ownerUserId || !this.botId || this.disposing) return false;
+    return this.groupAdmission().setApproval(chatId, approved, title, revision);
   }
 
   get botContextId(): string {

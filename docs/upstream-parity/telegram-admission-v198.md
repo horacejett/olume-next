@@ -7,7 +7,7 @@
 - `TelegramIM` 的轮询入口先处理成员变更，准入状态落盘后才推进消费游标。其他成员的消息在批准前不能进入群窗口、相册、下载或任务派发。绑定用户仍可使用。私聊审批仅接受绑定用户和有效的当次群申请。
 - 审批请求失败等待下一次入站重试。按群分别计算 60 秒与 Telegram `retry_after` 的较晚时间。此处不涉及独立 Host 的全局重启延迟或模型过载重试。
 - 桌面端按当前账号及连接前缀存储群授权。解绑必须确认删除，任一文件删除失败都返回错误。凭据只删除了一部分时先确保下线，再尝试还原。历史不清空，失效按钮不能恢复授权。
-- 新增 `groupApprovalOf` 与 `setGroupApproval` 供上游桌面相关模块接入。目前通过 Telegram 私聊按钮处理。桌面统一群设置、跨机接管和真实 IM 收发仍需另验。
+- 新增 `groupApprovalOf` 与 `setGroupApproval` 供上游桌面相关模块接入。第一批通过 Telegram 私聊按钮处理。下文记录桌面审批接入进度。
 
 ## 本地验证
 
@@ -25,3 +25,13 @@
 - 在 `packages/lizi-im` 跑 `pnpm exec tsc --noEmit`、`pnpm exec vitest run src/telegram src/feishu --maxWorkers=2`，41 文件 800 项通过。桌面 `src/main/im/telegram`、`src/main/im/feishu`、`ownerScopedStorage.test.ts`、`botChannelsPage.test.tsx` 共 13 文件 161 项通过。连接 Core、Runtime 与 Store 另有 3 文件 44 项通过。五种语言键一致，术语检查无新增违规。有全仓现存翻译和待裁决术语提示。
 - `pnpm --filter desktop typecheck` 通过。补录 Telegram 授权键及其回归后，对连接 Runtime、对应测试、飞书和 Telegram 适配器另做定向 TypeScript 检查通过。
 - 已和 v0.1.206 对照，桌面消息平台统一群设置、飞书及其他通道的按群成员开关、独立 Host 与跨进程接管仍需集成。未操作真实 IM，未实测 Telegram、飞书客户端的收发或群审批通知。
+
+## v0.1.206 桌面 Telegram 群审批
+
+来源为 `olume-audit/v0.1.206`（`ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87`，Apache-2.0）。复用 `ImChatSettingsSection.ChatMembersField` 的复选框和 `chatSettingsService` 将 `members` 写回 Telegram 准入模块的逻辑，移植相应测试。上游统一消息设置依赖独立 Host 和多通道授权模型，当前桌面沿用自有连接的两处入口，未替换整个 Host。
+
+- 个人 Telegram 设置经 `TelegramBotSection → TelegramGroupActivationSettings → telegramBot:list-groups`，BOT 消息平台经 `BotChannelsPage → ConnectionGroups → botImConnection:list-groups`。群列表合并已知群与准入记录，能显示尚未收到第一条获准消息的待批准群。只有自有 Telegram 连接有有效的群申请或决议才显示「允许群成员提问」。勾选批准，待批准时可点「拒绝」，取消勾选撤销授权。绑定用户本人的既有权限保留。
+- 两处分别复用受信的 `set-group-activation` 入口，成员授权与「仅 @ / 全响应」分开写，拒绝混合参数。授权只写连接的准入记录，桌面仅接收群信息、状态和临时版本标识。登出、换绑、退群、旧审批卡和并发决议不能复用过期授权。窗口已打开时，Telegram 私聊的新决定不会主动推送到该窗口，旧操作被拒后可重读。
+- 撤销立即阻止其他成员发起新请求，群历史工具在查询前和返回前均核验发起时的授权。撤销再批准也不会使已失效的历史查询恢复。原有群档案保留，不撤回已交付的内容，不中止已交给模型的推理。
+- 复现了接入前桌面没有审批记录、撤销前后查询仍能返回旧历史的问题。修复后 `packages/lizi-im` 的 `pnpm exec tsc --noEmit` 和 Telegram 15 个测试文件 273 项通过。桌面 Telegram 适配器、BOT 连接 IPC、群历史工具、个人与 BOT 设置共 9 文件 120 项通过。桌面完整类型检查 `pnpm --filter desktop typecheck` 通过。五种语言键集与术语检查通过，仍有既有提示。
+- 离线 Chromium 载入实际个人设置组件、桌面主题和合成群记录，在 560 px 浅色、368 px 深色及减少动态效果下用空格键批准和撤销，确认响应模式保持原值且无横向溢出。未启动 Electron，未登录真实 IM。官方托管连接、其他通道的统一设置、跨机接管和真实多端收发仍需另验。

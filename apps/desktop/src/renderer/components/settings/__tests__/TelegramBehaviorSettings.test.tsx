@@ -68,6 +68,30 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+// The owner may also act in Telegram. A stale desktop write must not appear saved.
+it('keeps a failed personal Telegram grant unchecked and reloads its current status', async () => {
+  const group = { chatId: '-1001', chatName: 'Ops', activation: 'always' };
+  const listGroups = vi.fn()
+    .mockResolvedValueOnce({ groups: [{ ...group, approval: { status: 'pending', revision: 'first' } }] })
+    .mockResolvedValueOnce({ groups: [{ ...group, approval: { status: 'pending', revision: 'first' } }] })
+    .mockResolvedValueOnce({ groups: [{ ...group, approval: { status: 'approved', revision: 'new' } }] });
+  const setGroupMembers = vi.fn().mockRejectedValue(new Error('stale'));
+  Object.assign(window.electronAPI, { telegramBot: { listGroups, setGroupMembers } });
+  render(<TelegramGroupActivationSettings />);
+  const check = () => screen.getByRole('checkbox', { name: /members.label/ }) as HTMLInputElement;
+  await screen.findByText('Ops');
+  fireEvent.click(check());
+  await screen.findByText('settings.telegramBot.groups.members.failed');
+  expect(setGroupMembers).toHaveBeenCalledWith({ chatId: '-1001', revision: 'first', members: true });
+  expect(check().checked).toBe(false);
+  fireEvent.click(screen.getByText('settings.telegramBot.groups.error.retry'));
+  await waitFor(() => expect(check().disabled).toBe(false));
+  fireEvent.click(check());
+  await screen.findByText('settings.telegramBot.groups.members.failed');
+  fireEvent.click(screen.getByText('settings.telegramBot.groups.error.retry'));
+  await waitFor(() => expect(check().checked).toBe(true));
+});
+
 describe('official Telegram behavior settings', () => {
   it('从 hook-control 读取并写入 emoji / 引用设置', async () => {
     render(<TelegramBehaviorSettings source="official" bindingId="binding-1" />);

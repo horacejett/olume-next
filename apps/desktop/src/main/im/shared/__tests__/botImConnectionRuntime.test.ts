@@ -125,7 +125,16 @@ function fakeTelegram(prefix: string, opts: { connect: boolean }) {
     status = next;
     for (const handler of handlers) handler(next);
   };
+  const approvals = [{ chatId: '-1002', chatName: 'Ops', status: 'pending', revision: 'first' }];
   const im = {
+    groupApprovals: () => approvals,
+    setGroupApproval: (chatId: string, members: boolean, _name: unknown, revision: string) => {
+      const entry = approvals.find((value) => value.chatId === chatId && value.revision === revision);
+      if (!entry) return false;
+      entry.status = members ? 'approved' : 'denied';
+      entry.revision += '-next';
+      return true;
+    },
     init: vi.fn(async () => {
       if (h.secrets.has(`${prefix}telegram-bot-token`)) set({ kind: 'connected', appId: '777' });
     }),
@@ -505,6 +514,31 @@ describe('bot im connection runtime', () => {
     expect(getBotFeishuTransport('bot-mia')).toBeNull();
   });
 
+  // Upstream chatSettingsService's Telegram case via our existing renderer IPC.
+  // A pending group has no accepted messages and therefore no group window yet.
+  it('toggles only group membership, rejects stale or mixed writes and leaves activation intact', async () => {
+    const { connection: { id } } = await addBotImConnection({
+      botId: 'bot-mia', channel: 'telegram', token: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef', ownerUserId: '4242',
+    });
+    registerBotImConnectionIpc();
+    const handler = h.ipcHandlers.get('botImConnection:set-group-activation')!;
+    const list = h.ipcHandlers.get('botImConnection:list-groups')!;
+    const change = { id, chatId: '-1002', members: true, revision: 'first' };
+    expect(() => handler({}, { ...change, mode: 'always' })).toThrow(/INVALID_PARAMS/);
+    expect(() => handler({}, { ...change, members: 'false' })).toThrow(/INVALID_PARAMS/);
+    expect(() => handler({}, { ...change, chatId: '-1001' })).toThrow(/PRECONDITION_FAILED/);
+    expect(handler({}, change)).toEqual({ status: 'approved', revision: 'first-next' });
+    expect(() => handler({}, change)).toThrow(/PRECONDITION_FAILED/);
+    expect(readBotImConnection(id)?.groupActivation).toBeUndefined();
+    await handler({}, { id, chatId: change.chatId, mode: 'always' });
+    expect(handler({}, { ...change, members: false, revision: 'first-next' })).toMatchObject({ status: 'denied' });
+    expect(await list({}, { id })).toMatchObject({
+      groups: [{ chatId: '-1001' }, { chatId: '-1002', approval: { status: 'denied' }, activation: 'always' }],
+    });
+    await stopBotImConnections();
+    expect(() => handler({}, change)).toThrow(/PRECONDITION_FAILED/);
+  });
+
   it('lists known groups with their per-connection activation and toggles it live', async () => {
     const added = await addBotImConnection({
       botId: 'bot-mia',
@@ -515,6 +549,7 @@ describe('bot im connection runtime', () => {
     const id = added.connection.id;
     expect((await listBotImConnectionGroups(id)).groups).toEqual([
       { chatId: '-1001', chatName: 'Dev Group', activation: 'mention' },
+      { chatId: '-1002', chatName: 'Ops', activation: 'mention', approval: { status: 'pending', revision: 'first' } },
     ]);
     const on = await setBotImConnectionGroupMode(id, '-1001', 'always');
     expect(on.groups[0]?.activation).toBe('always');

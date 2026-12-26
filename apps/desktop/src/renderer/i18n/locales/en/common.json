@@ -4872,6 +4872,13 @@
         "contactsOn": "People who speak in groups are auto-added to Smart Contacts (master switch is on).",
         "contactsOff": "Smart Contacts is off — people who speak in groups won't be remembered automatically.",
         "contactsEnable": "Turn on",
+        "members": {
+          "label": "Allow group members to ask questions",
+          "hint": "Members can use this BOT and your model quota. When off, only you can ask questions.",
+          "pending": "Pending approval",
+          "deny": "Deny",
+          "failed": "Could not save group access. Reload to try again."
+        },
         "error": {
           "load": "Telegram groups could not be loaded. Check the connection and retry.",
           "save": "The group mode was not saved. The last confirmed mode was restored.",

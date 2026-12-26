@@ -30,6 +30,7 @@ import { withBotProfileLocks } from '../../maker-ipc/botProfileLock';
 import { assertTrustedAppRendererEvent, isTrustedAppRendererWindow } from '../../security/trustedAppRenderer';
 import { throwIpcError } from '../../utils/ipcValidate';
 import { ownerScopedImSecrets } from '../ownerScopedStorage';
+import { saveTelegramGroupMembers, telegramGroupsForSettings } from '../telegram/groupSettings';
 import { readWechatChannelSettings, writeWechatCompanionBinding } from '../wechat/channelSettings';
 import {
   BOT_IM_CONNECTION_CHANGED_EVENT,
@@ -607,15 +608,17 @@ async function addBotImConnectionNow(
 export async function listBotImConnectionGroups(id: string): Promise<BotImConnectionGroupsPayload> {
   const record = readBotImConnection(id);
   if (!record) throwIpcError('NOT_FOUND', 'CONNECTION_NOT_FOUND');
+  const live = instances.get(id);
+  const owner = activeOwnerScopeKey();
   const groups = record.botContextId ? await requireDeps().listKnownGroups(record) : [];
-  const activation = record.groupActivation ?? {};
+  if (activeOwnerScopeKey() !== owner || isAppSessionBoundaryPending() || live !== instances.get(id)) {
+    throwIpcError('PRECONDITION_FAILED', 'IM_ACCOUNT_CHANGED');
+  }
+  live?.assertRetryCurrent();
+  const source = record.channel === 'telegram' && live?.transport.kind === 'telegram' ? live.transport.im : undefined;
   return {
     connectionId: id,
-    groups: groups.map((group) => ({
-      chatId: group.chatId,
-      chatName: group.chatName,
-      activation: activation[group.chatId] === 'always' ? 'always' : 'mention',
-    })),
+    groups: telegramGroupsForSettings(source, groups, record.groupActivation ?? {}),
   };
 }
 
@@ -797,6 +800,14 @@ export function registerBotImConnectionIpc(): void {
     if (!isBotImConnectionId(p.id)) throwIpcError('INVALID_PARAMS', 'id is invalid');
     if (typeof p.chatId !== 'string' || !/^-?\d{1,32}$/.test(p.chatId)) {
       throwIpcError('INVALID_PARAMS', 'chatId is invalid');
+    }
+    if ('members' in p || 'revision' in p) {
+      const live = instances.get(p.id);
+      if (!live || live.transport.kind !== 'telegram' || readBotImConnection(p.id)?.channel !== 'telegram') {
+        throwIpcError('PRECONDITION_FAILED', 'IM_CHAT_MEMBERS_NOT_SAVED');
+      }
+      live.assertRetryCurrent();
+      return saveTelegramGroupMembers(live.transport.im, p);
     }
     const mode = p.mode === 'always' ? 'always' : 'mention';
     return setBotImConnectionGroupMode(p.id, p.chatId, mode);

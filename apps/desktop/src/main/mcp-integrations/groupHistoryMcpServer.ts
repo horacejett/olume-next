@@ -163,12 +163,13 @@ export function createGroupHistoryMcpServer(deps: GroupHistoryMcpDeps): McpServe
     { readOnlyHint: true, destructiveHint: false },
     async ({ query, limit, lane }) => {
       const context = deps.getSessionContext();
-      const scope = readGroupHistoryAccess({
+      const request = {
         sessionId: context.sessionId,
         sessionInstanceId: context.sessionInstanceId,
-      });
-      if (!scope) {
-        return result(
+      };
+      const scope = readGroupHistoryAccess(request);
+      const inactive = () =>
+        result(
           {
             ok: false,
             errorCode: 'NO_ACTIVE_TELEGRAM_SCOPE',
@@ -176,11 +177,12 @@ export function createGroupHistoryMcpServer(deps: GroupHistoryMcpDeps): McpServe
           },
           true,
         );
-      }
+      if (!scope) return inactive();
       const target = resolveTargetLane(scope, lane);
       if ('errorCode' in target) return result({ ok: false, ...target }, true);
       try {
         const hits = await (deps.search ?? searchGroupHistory)({ lane: target, query, limit });
+        if (readGroupHistoryAccess(request) !== scope) return inactive();
         return result(
           fenceHistoryPayload({
             ok: true,

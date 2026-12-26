@@ -19,6 +19,9 @@ import type {
   TelegramHookKnownGroup,
 } from '../../../shared/hookControlIpc';
 
+import type { BotImConnectionGroup } from '../../../shared/botImConnection';
+import { TelegramGroupMembersField } from './TelegramGroupMembersField';
+
 type Behavior = TelegramHookBehavior;
 type SettingsSource = 'personal' | 'official';
 
@@ -489,11 +492,11 @@ export function TelegramGroupActivationSettings({
   bindingId?: string;
 }) {
   const { t } = useTranslation();
-  const [groups, setGroups] = useState<TelegramHookKnownGroup[] | null>(null);
+  const [groups, setGroups] = useState<BotImConnectionGroup[] | null>(null);
   const [error, setError] = useState<'load' | 'save' | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const groupsRef = useRef<TelegramHookKnownGroup[] | null>(null);
-  const confirmedRef = useRef<TelegramHookKnownGroup[] | null>(null);
+  const groupsRef = useRef<BotImConnectionGroup[] | null>(null);
+  const confirmedRef = useRef<BotImConnectionGroup[] | null>(null);
   const pendingWrites = useRef(0);
   const saveFailed = useRef(false);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
@@ -678,27 +681,39 @@ export function TelegramGroupActivationSettings({
         </div>
       ) : (
         groups.map((group) => (
-          <div key={group.chatId} className="cindy-segmented-row">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-12 font-medium text-[var(--settings-section-title)]">
-                {group.chatName || group.chatId}
+          <div key={group.chatId} className="flex min-w-0 flex-col gap-1">
+            <div className="cindy-segmented-row">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-12 font-medium text-[var(--settings-section-title)]">
+                  {group.chatName || group.chatId}
+                </div>
+                <div className="text-11 text-[var(--settings-section-desc)] opacity-70">
+                  {group.chatId}
+                </div>
               </div>
-              <div className="text-11 text-[var(--settings-section-desc)] opacity-70">
-                {group.chatId}
-              </div>
+              <SegmentedControl
+                aria-label={`${group.chatName || group.chatId} · ${t(`${root}.groups.title`)}`}
+                value={group.activation}
+                onValueChange={(mode) => setMode(group.chatId, mode)}
+                height={34}
+                optionHeight={28}
+                optionClassName="text-11"
+                options={(['mention', 'always'] as const).map((mode) => ({
+                  value: mode,
+                  label: t(`${root}.groups.mode.${mode}`),
+                }))}
+              />
             </div>
-            <SegmentedControl
-              aria-label={`${group.chatName || group.chatId} · ${t(`${root}.groups.title`)}`}
-              value={group.activation}
-              onValueChange={(mode) => setMode(group.chatId, mode)}
-              height={34}
-              optionHeight={28}
-              optionClassName="text-11"
-              options={(['mention', 'always'] as const).map((mode) => ({
-                value: mode,
-                label: t(`${root}.groups.mode.${mode}`),
-              }))}
-            />
+            {source === 'personal' && group.approval && window.electronAPI.telegramBot.setGroupMembers ? (
+              <TelegramGroupMembersField
+                key={`${reloadToken}:${group.approval.revision}`}
+                chatId={group.chatId}
+                name={group.chatName || group.chatId}
+                approval={group.approval}
+                onSave={window.electronAPI.telegramBot.setGroupMembers}
+                onReload={() => setReloadToken((value) => value + 1)}
+              />
+            ) : null}
           </div>
         ))
       )}

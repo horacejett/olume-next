@@ -33,6 +33,7 @@ async function callSearch(
     scopeInstanceId?: string;
     contextInstanceId?: string;
     hits?: GroupHistorySearchHit[];
+    duringSearch?: () => void;
   } = {},
 ) {
   const release = scope
@@ -43,8 +44,9 @@ async function callSearch(
       })
     : null;
   const search = vi.fn(
-    async ({ lane }: { lane: GroupHistorySearchLane; query: string; limit?: number }) =>
-      options.hits ?? [
+    async ({ lane }: { lane: GroupHistorySearchLane; query: string; limit?: number }) => {
+      options.duringSearch?.();
+      return options.hits ?? [
         {
           id: 1,
           messageId: 'm-1',
@@ -58,7 +60,8 @@ async function callSearch(
           score: 1,
           source: 'fts' as const,
         } satisfies GroupHistorySearchHit,
-      ],
+      ];
+    },
   );
   const server = createGroupHistoryMcpServer({
     getSessionContext: () => ({
@@ -84,6 +87,21 @@ async function callSearch(
 
 describe('cindy_group_history search permission boundary', () => {
   afterEach(() => resetGroupHistoryAccessForTests());
+
+  // The active turn can outlive membership. Never start a revoked read, and
+  // never return its rows if the operator revoked while the DB was reading.
+  it.each([false, true])('rejects revoked Telegram history (during search: %s)', async (during) => {
+    let allowed = during;
+    const { result, search } = await callSearch(
+      { query: '历史' },
+      { access: 'lane', provider: LANE_A.provider, lane: LANE_A, isCurrent: () => allowed },
+      { duringSearch: () => { allowed = false; } },
+    );
+    expect(search).toHaveBeenCalledTimes(during ? 1 : 0);
+    expect(JSON.stringify(result)).toContain('NO_ACTIVE_TELEGRAM_SCOPE');
+    expect(JSON.stringify(result)).not.toContain('历史正文');
+  });
+
 
   it('guest defaults to the current lane and cannot select another lane', async () => {
     const current = await callSearch(

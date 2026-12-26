@@ -16,6 +16,8 @@ export interface GroupHistoryAccessScope {
   provider: string;
   /** 当前群/topic lane；owner DM 轮次为 null。 */
   lane: GroupHistorySearchLane | null;
+  /** Check the original membership before and after an asynchronous read. */
+  isCurrent?: () => boolean;
 }
 
 interface ActiveAccess {
@@ -62,6 +64,7 @@ export function readGroupHistoryAccess(args: {
   if (!args.sessionId || !args.sessionInstanceId) return null;
   const active = activeBySession.get(args.sessionId);
   if (!active || active.sessionInstanceId !== args.sessionInstanceId) return null;
+  if (active.scope.isCurrent && !active.scope.isCurrent()) return null;
   return active.scope;
 }
 
