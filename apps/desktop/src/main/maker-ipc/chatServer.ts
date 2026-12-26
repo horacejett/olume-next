@@ -480,7 +480,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let refreshActors: Promise<void> | undefined;
   let authRefreshPromise: Promise<boolean> | undefined;
   let authRefreshRetryAt = 0;
-  let upgradedGroups = new Map<string, string>();
+  const upgradedGroups = new Map<string, string>();
   /**
    * Per room, bumped by every local or realtime change notice. A reused snapshot or sidebar
    * summary is only valid for the generation it was read in.
@@ -577,7 +577,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       req.end(data === undefined ? undefined : JSON.stringify(data));
     }).catch(error => {
       const routeTemplate = route.split('?')[0].split('/').map(part =>
-        ['conversations','media','complete','messages','plans','members','snapshot','import','actors','me','executions'].includes(part) || !part ? part : ':id').join('/');
+        ['conversations','media','complete','messages','plans','members','snapshot','bot-access','import','actors','me','executions'].includes(part) || !part ? part : ':id').join('/');
       const operation = data && typeof data === 'object' && 'operationId' in data ? data.operationId : null;
       deps.log?.warn('Chat request failed', { route: routeTemplate, method, durationMs: Date.now() - started,
         ...(typeof operation === 'string' ? { trace: createHash('sha256').update(operation).digest('hex').slice(0, 16) } : {}), ...chatErrorDiagnostic(error) });
@@ -1527,7 +1527,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         operationId: `plan:${sourceId}`, sourceMessageId: sourceId, organizerId: organizer.id, request, steps: decision.steps })).id);
       else if (explicit) await settleExplicitRequest(s.room.id, sourceId, forced && !proposed);
       else await api(`/conversations/${s.room.id}/messages/${sourceId}/continue`, 'POST', { operationId: `discuss:${sourceId}`, ...(groupDiscussionParity ? { automatic: true } : {}) });
-    } catch (error) {
+    } catch {
       if (current() && !controller.signal.aborted) {
         // An organizer failure must not swallow the user's posted request.
         if (explicit) await settleExplicitRequest(s.room.id, sourceId, forced);
@@ -2044,6 +2044,10 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         untrustedJsonBlock({ group: s.room.name, participants: s.members.map(m => ({ name: m.name, kind: m.kind })),
           ...request, ...conversation, sourceMessageId: execution.source_message_id, unavailableAttachments: missingAttachments }),
         execution.access_mode === 'chat' ? 'This group has chat-only access: use only public identity and group messages. Private memory, owner files and tools are unavailable. Explain this boundary when asked to use them.' : 'Your owner has authorized this group to use your existing capabilities. Outputs are visible to every group member.',
+        ...((!run.plan || talk) && execution.access_mode !== 'chat' && run.workingDir && execution.requester_id ? [
+          'To send a file, or an image you made, to the group, link it in your reply as Markdown with a path inside your working directory; it is delivered as a group attachment.',
+          'A path outside your working directory is not uploaded and the group cannot see it: copy the file into your working directory first, then link it.',
+        ] : []),
         ...(talk ? discussionTurnBrief(talk, execution.plan_step!, history) : run.plan ? [run.workspace ? buildPlanStepBrief({ groupName: s.room.name, botName: bot.displayName, request: run.plan.request_text,
           attachments: attachments.map(a => a.name), attachmentsIncluded: true, steps: run.plan.steps, position: execution.plan_step!, workDir: run.workspace.workDir, branch: run.workspace.branch,
           recent: [], userNotes: run.plan.note_message_ids?.length ? { kind: 'more', texts: history.filter(m => run.plan!.note_message_ids!.includes(m.id)).map(bodyText) } : undefined, handoffs: run.plan.steps.filter(step => step.position < execution.plan_step!).flatMap(step => { const result = history.find(m => m.id === step.resultMessageId);
@@ -2379,7 +2383,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       changed(''); return {};
     }),
     manage: input => result(async () => {
-      const target = await resolveGroup(id.parse(input.groupId));
+      const groupId = id.parse(input.groupId);
       const actorAction = z.object({ actorId: id });
       const action = z.discriminatedUnion('type', [
         z.object({ type: z.literal('update'), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
@@ -2395,6 +2399,27 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         z.object({ type: z.literal('dissolve'), expectedRevision: z.number().int().positive() }).strict(),
         z.object({ type: z.literal('archive'), archived: z.boolean(), expectedRevision: z.number().int().positive() }).strict(),
       ]).parse(input.action);
+      if (action.type === 'botAccess') {
+        // The authorization bridge may briefly be busy before a snapshot or write.
+        // A single replay must preserve both the confirmed revision and the operation id.
+        const { actorId, access, expectedRevision } = action;
+        const payload = { operationId: randomUUID(), actorId, access, expectedRevision };
+        const save = async () => {
+          const room = await groupRoom(groupId);
+          await api(`/conversations/${room}/bot-access`, 'POST', payload);
+          changed(room);
+          return {};
+        };
+        try { return await save(); }
+        catch (error) {
+          if (!(error instanceof ChatResponseError) || error.status !== 503
+            || !['ACCOUNT_AUTHORIZATION_UNAVAILABLE', 'GROUP_AUTHORIZATION_UNAVAILABLE'].includes(error.message)) throw error;
+          await new Promise(resolve => setTimeout(resolve, 750));
+          if (!current()) throw new Error('OWNER_CHANGED');
+          return save();
+        }
+      }
+      const target = await resolveGroup(groupId);
       if (action.type === 'avatar') {
         if (!supportsMemberAvatar) throw new Error('CHAT_UNAVAILABLE');
         const snapshot = await groupSnapshot(target);
@@ -2437,7 +2462,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         changed(target); return {};
       }
       const { type, ...payload } = action;
-      const route = type === 'update' || type === 'archive' ? '' : type === 'member' ? '/members' : type === 'botAccess' ? '/bot-access' : `/${type}`;
+      const route = type === 'update' || type === 'archive' ? '' : type === 'member' ? '/members' : `/${type}`;
       const asManager = type === 'update' || type === 'archive' || type === 'transfer' || (type === 'member' && !['leave', 'invite'].includes(action.action));
       const s = await groupSnapshot(target);
       if (action.type === 'member' && action.action === 'invite') assertInvitable(action.actorId);

@@ -196,7 +196,7 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
               <p className="text-12 text-[var(--text-secondary)]">{t(key('companionOf'), { name: member.ownerName })}</p>
             </div>
           </div>
-          <ChatBotAccessField groupId={group.id} member={member} disabled={busy || !!group.dissolvedAt} />
+          <ChatBotAccessField key={group.id} groupId={group.id} member={member} disabled={busy || !!group.dissolvedAt} />
           {member.isOwned && profiles.some(bot => bot.id === member.botId) && <div className="space-y-2">
             <Button size="sm" variant="secondary" onClick={() => {
               const next = new URLSearchParams(searchParams);

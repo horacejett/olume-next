@@ -185,6 +185,50 @@ describe('Chat Server result delivery and refresh', () => {
     service = withChatServer({ listGroups: vi.fn(async () => ({ ok: true, groups: [] })), settleLaneTurn: vi.fn(async () => false), dispose: vi.fn() } as unknown as BotGroupChatService, deps);
   });
   afterEach(() => { service.dispose(); vi.useRealTimers(); vi.unstubAllEnvs(); fixture.config = ''; vi.clearAllMocks(); });
+  describe('群内 BOT 使用权限', () => {
+    const accessRoute = `/conversations/${roomId}/bot-access`;
+    const save = () => service.chatServer!.manage({ groupId: roomId,
+      action: { type: 'botAccess', access: 'tools', actorId: botId, expectedRevision: 3 } });
+    const busy = { status: 503, body: { error: { code: 'ACCOUNT_AUTHORIZATION_UNAVAILABLE' } } };
+    const writes = () => fixture.handle.mock.calls.filter(([path]) => path === accessRoute);
+
+    it.each(['/me', `/conversations/${roomId}/snapshot`, accessRoute])('鉴权短暂不可用时沿用原确认和请求编号恢复 %s', async failed => {
+      let failOnce = true;
+      fixture.handle.mockImplementation(route => {
+        if (route === failed && failOnce) { failOnce = false; return busy; }
+        return response(route);
+      });
+      const pending = save();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(await pending).toEqual({ ok: true });
+      expect(failOnce).toBe(false);
+      const requests = writes();
+      expect(requests).toHaveLength(failed === accessRoute ? 2 : 1);
+      const payload = requests[0]![2];
+      expect(payload).toEqual({ operationId: expect.any(String), access: 'tools', actorId: botId, expectedRevision: 3 });
+      expect(requests.at(-1)).toEqual([accessRoute, 'POST', payload]);
+      expect(fixture.requests.filter(r => r.url.endsWith('/bot-access')).every(r => !r.actor)).toBe(true);
+    });
+
+    it.each([[409, 'REVISION_CONFLICT'], [403, 'OWNER_REQUIRED'], [503, 'OTHER_FAILURE']] as const)(
+      '冲突、拒绝和其他错误原样返回，不重发 %s %s', async (status, code) => {
+        fixture.handle.mockImplementation(route => route === accessRoute ? { status, body: { error: { code } } } : response(route));
+        expect(await save()).toEqual({ ok: false, errorCode: code });
+        expect(writes()).toHaveLength(1);
+      });
+
+    it.each([true, false])('只重试一次，切换账号或关闭会话后不再写入（关闭 %s）', async close => {
+      fixture.handle.mockImplementation(route => route === accessRoute ? busy : response(route));
+      const pending = save();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(writes()).toHaveLength(1);
+      if (close) service.dispose();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(await pending).toEqual({ ok: false, errorCode: close ? 'OWNER_CHANGED' : busy.body.error.code });
+      expect(writes()).toHaveLength(close ? 1 : 2);
+    });
+  });
+
   describe('分工 auto-continue on this computer (bot-group-chat.md §7.4)', () => {
     const planId = '80000000-0000-4000-8000-000000000009';
     const otherHuman = '30000000-0000-4000-8000-000000000002';
@@ -793,7 +837,7 @@ describe('Chat Server result delivery and refresh', () => {
   const imageBlock = { type: 'media', mediaId: '60000000-0000-4000-8000-000000000001' };
   // Regression: a successful local deliver_files receipt used to disappear in a group.
   // Drive the actual claim, lane and settlement, with synthetic owners and a temporary database.
-  it.each(['owner', 'tools', 'chat', 'revoked', 'foreign', 'switch', 'workspace', 'late-revoke'] as const)(
+  it.each(['owner', 'tools', 'chat', 'html-link', 'html-receipt', 'revoked', 'foreign', 'switch', 'workspace', 'late-revoke'] as const)(
     'checks group file delivery at the execution and upload boundaries (%s)', async mode => {
       const { default: Database } = await import('better-sqlite3');
       const { drizzle } = await import('drizzle-orm/better-sqlite3');
@@ -803,15 +847,17 @@ describe('Chat Server result delivery and refresh', () => {
       const work = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'room-output-')));
       const db = new Database(':memory:');
       try {
-        const pdf = path.join(work, 'report.pdf');
-        await fs.writeFile(pdf, '%PDF-1.4\nlocal');
-        const url = 'xdt-file://local/?path=' + encodeURIComponent(pdf);
+        const html = mode === 'html-link' || mode === 'html-receipt';
+        const file = path.join(work, html ? '水泵巡检报告（第一组）.html' : 'report.pdf');
+        const bytes = html ? '<!doctype html><meta charset="utf-8"><p>水泵正常。</p>' : '%PDF-1.4\nlocal';
+        await fs.writeFile(file, bytes);
+        const url = 'xdt-file://local/?path=' + encodeURIComponent(file);
         db.exec('CREATE TABLE sessions(id TEXT, working_dir TEXT, remote_host_id TEXT, status TEXT, cleared_at INTEGER)');
         db.exec('CREATE TABLE messages(session_id TEXT, role TEXT, client_id TEXT, tool_use_id TEXT, created_at INTEGER, content TEXT, agent_meta TEXT, rewind_at INTEGER)');
         db.prepare("INSERT INTO sessions VALUES ('lane', ?, NULL, 'active', NULL)").run(work);
         deliveryDb.snapshot = { client: { drizzle: drizzle(db) } };
         vi.mocked(deps.ensureLane).mockResolvedValue({ ok: true, sessionId: 'lane', workingDir: work });
-        const guest = mode === 'chat' || mode === 'tools' || mode === 'revoked';
+        const guest = html || mode === 'chat' || mode === 'tools' || mode === 'revoked';
         const requester = guest ? '30000000-0000-4000-8000-000000000002' : selfId;
         let revoke = mode === 'revoked';
         fixture.handle.mockImplementation(route => {
@@ -829,17 +875,22 @@ describe('Chat Server result delivery and refresh', () => {
           return response(route);
         });
         await start();
-        const clientId = vi.mocked(deps.dispatch).mock.calls[0]![0].clientId;
+        const { message, clientId } = vi.mocked(deps.dispatch).mock.calls[0]![0];
+        expect(message.includes('it is delivered as a group attachment')).toBe(mode !== 'chat');
         const add = db.prepare("INSERT INTO messages VALUES ('lane', ?, ?, 'tool', ?, ?, NULL, NULL)");
         add.run('user', clientId, 1, 'start');
-        add.run('tool_use', 'tool-call', 2, JSON.stringify({ toolName: 'mcp:cindy:deliver_files' }));
-        add.run('tool_result', 'tool-receipt', 3, JSON.stringify({ ok: true, xdt_delivered_files: [{ url }] }));
-        add.run('assistant', 'final', 4, 'done');
+        if (mode !== 'html-link') {
+          add.run('tool_use', 'tool-call', 2, JSON.stringify({ toolName: 'mcp:cindy:deliver_files' }));
+          add.run('tool_result', 'tool-receipt', 3, JSON.stringify({ ok: true, xdt_delivered_files: [{ url }] }));
+        }
+        const reply = mode === 'html-link' ? '[done](水泵巡检报告（第一组）.html)' : 'done';
+        add.run('assistant', 'final', 4, reply);
         if (mode === 'workspace') db.prepare('UPDATE sessions SET working_dir = ?').run(path.dirname(work));
         const sent: string[] = [];
         fixture.upload.mockImplementation(async (...args: unknown[]) => {
           const attachments = args[2] as import('../chatServerMedia.js').ChatUploadAttachment[];
           if (!attachments.length) return [];
+          if (html) expect(attachments).toMatchObject([{ name: path.basename(file), mimeType: 'application/octet-stream' }]);
           if (mode === 'late-revoke') revoke = true;
           if (mode === 'switch') deliveryDb.snapshot = null;
           await (args[4] as () => Promise<void>)();
@@ -847,9 +898,9 @@ describe('Chat Server result delivery and refresh', () => {
           return [imageBlock];
         });
         await service.settleLaneTurn({ ...terminal, resultMessageClientId: 'final', activeInputClientId: clientId,
-          resultText: mode === 'chat' ? `[report](${url})` : 'done' });
-        const allowed = mode === 'owner' || mode === 'tools';
-        expect(sent).toEqual(allowed ? ['%PDF-1.4\nlocal'] : []);
+          resultText: mode === 'chat' ? `[report](${url})` : reply });
+        const allowed = html || mode === 'owner' || mode === 'tools';
+        expect(sent).toEqual(allowed ? [bytes] : []);
         if (allowed) expect(deliveries()[0]?.[2].content).toEqual([{ type: 'text', text: 'done' }, imageBlock]);
         else if (mode === 'chat') expect(deliveries()[0]?.[2].content).toEqual([{ type: 'text', text: 'report' }]);
         else if (mode === 'workspace') expect(deliveries()[0]?.[2].content).toEqual([{ type: 'text', text: expect.stringContaining('done') }]);
@@ -1459,7 +1510,7 @@ describe('Chat Server result delivery and refresh', () => {
   it.each(['IMAGE_INPUT_UNSUPPORTED', 'private token and path'])('projects a failed execution from its visible source with a safe code %s', async code => {
     const source = { id: execution.source_message_id, seq: '7', authorId: selfId, author: { kind: 'human', name: 'Owner' },
       content: [{ type: 'text', text: 'Question' }], origin: 'user', deleted: false, threadRootId: null, createdAt: '2026-10-03T00:00:00Z' };
-    fixture.handle.mockImplementation((route, method, body) => {
+    fixture.handle.mockImplementation(route => {
       if (route.endsWith('/snapshot')) return { body: { room: room(roomId), members: [], messages: [source], cursor: '7' } };
       if (route.includes('/messages?')) return { body: [source] };
       if (route.endsWith('/executions') || route.includes('/execution-failures?')) return { body: [{ ...execution, status: 'failed', failure_code: code }] };
@@ -1536,7 +1587,7 @@ describe('Chat Server result delivery and refresh', () => {
   it.each([false, true])('does not project failures for paged-out or deleted sources (deleted: %s)', async deleted => {
     const source = { id: execution.source_message_id, seq: '7', authorId: selfId, author: { kind: 'human', name: 'Owner' },
       content: [], origin: 'user', deleted, threadRootId: null, createdAt: '2026-10-03T00:00:00Z' };
-    fixture.handle.mockImplementation((route, method, body) => {
+    fixture.handle.mockImplementation(route => {
       if (route.includes('/messages?')) return { body: deleted ? [source] : [] };
       if (route.endsWith('/executions') || route.includes('/execution-failures?')) return { body: [{ ...execution, status: 'failed', failure_code: 'IMAGE_INPUT_UNSUPPORTED' }] };
       return response(route);
@@ -1575,7 +1626,7 @@ describe('Chat Server result delivery and refresh', () => {
     const source = { id: execution.source_message_id, seq: '7', authorId: selfId, author: { kind: 'human', name: 'Owner' },
       content: [{ type: 'text', text: 'Question' }], origin: 'user', deleted: false, threadRootId: null, createdAt: '2026-10-03T00:00:00Z' };
     let status = 'failed';
-    fixture.handle.mockImplementation((route, method, body) => {
+    fixture.handle.mockImplementation(route => {
       if (route.includes('/messages?')) return { body: [source] };
       if (route.includes('/execution-failures?')) return { status: 404, body: { code: 'NOT_FOUND' } };
       if (route.endsWith('/executions')) return { body: [{ ...execution, status }] };
@@ -1625,7 +1676,7 @@ describe('Chat Server result delivery and refresh', () => {
       fixture.handle.mockImplementation(route => {
         if (route === '/executions/claim') {
           const trigger: Record<string, unknown> = joinedTrigger();
-          let value: Record<string, unknown> = { ...execution, requester_id: selfId, trigger_type: 'member.joined', trigger };
+          const value: Record<string, unknown> = { ...execution, requester_id: selfId, trigger_type: 'member.joined', trigger };
           if (corruption === 'unknown-kind') trigger.type = 'member.left';
           if (corruption === 'null-trigger') value.trigger = null;
           if (corruption === 'missing-trigger') delete value.trigger;
@@ -2262,7 +2313,7 @@ describe('Chat Server result delivery and refresh', () => {
   });
 
   it.each([undefined, '60000000-0000-4000-8000-000000000001'])('does not replace execution requester %s with the source author', async requesterId => {
-    fixture.handle.mockImplementation((route, method, body) => {
+    fixture.handle.mockImplementation(route => {
       if (route === '/executions/claim') {
         const next = claimed ? null : { ...execution, requester_id: requesterId, access_mode: 'owner' };
         claimed = true; return { body: { execution: next } };
@@ -3218,7 +3269,7 @@ describe('Chat Server result delivery and refresh', () => {
       const otherBot = '20000000-0000-4000-8000-000000000002';
       fixture.profiles = [{ id: 'local-bot', displayName: 'Bot', avatar: null, status: 'active' }, { id: 'other-bot', displayName: 'Other', avatar: null, status: 'active' }];
       const pending: string[] = [];
-      fixture.handle.mockImplementation((route, _method, _body) => {
+      fixture.handle.mockImplementation(route => {
         if (route === '/actors') return { body: [{ id: botId, kind: 'bot', externalId: 'local-bot', name: 'Bot' }, { id: otherBot, kind: 'bot', externalId: 'other-bot', name: 'Other' }] };
         if (route === '/executions/claim') { pending.push(route); return new Promise(() => {}); }
         return response(route);

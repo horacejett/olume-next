@@ -208,16 +208,46 @@ it('edits only this member avatar and hides editing on older servers', async () 
 it('lets a member change their own nickname while keeping another owner’s grant read-only', async () => {
   render(<MemoryRouter><ChatGroupSettings group={group()} /></MemoryRouter>);
   expect((screen.getByRole('textbox', { name: key('name') }) as HTMLInputElement).disabled).toBe(true);
-  expect((screen.getByRole('combobox', { name: key('guestAccess') }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getAllByRole('radio') as HTMLButtonElement[]).every(radio => radio.disabled)).toBe(true);
   expect(screen.queryByRole('button', { name: key('configureCapabilities') })).toBeNull();
   fireEvent.change(screen.getByRole('textbox', { name: key('nickname') }), { target: { value: 'Group name' } });
   fireEvent.click(screen.getByRole('button', { name: key('save') }));
   await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: { type: 'nickname', actorId: 'me', nickname: 'Group name' } }));
 });
+it('只在确认成功后更新 BOT 群权限，临时失败保留原设置并允许再次确认', async () => {
+  mocks.manage.mockResolvedValueOnce({ ok: false, errorCode: 'ACCOUNT_AUTHORIZATION_UNAVAILABLE' });
+  render(<MemoryRouter><ChatGroupSettings group={group(true)} /></MemoryRouter>);
+  const chat = screen.getByRole('radio', { name: /accessChatTitle/ });
+  const tools = screen.getByRole('radio', { name: /accessToolsTitle/ });
+  fireEvent.click(chat);
+  expect(mocks.manage).not.toHaveBeenCalled();
+  fireEvent.click(tools);
+  await screen.findByText(key('accessUnavailable'));
+  expect(chat.getAttribute('aria-checked')).toBe('true');
+  expect(tools.getAttribute('aria-checked')).toBe('false');
+  expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: {
+    type: 'botAccess', access: 'tools', actorId: 'bot', expectedRevision: 1,
+  } });
+  fireEvent.click(tools);
+  await waitFor(() => expect(tools.getAttribute('aria-checked')).toBe('true'));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(mocks.confirm).toHaveBeenCalledTimes(2);
+  expect(mocks.refresh).toHaveBeenCalledTimes(2);
+});
+
+it('取消工具授权不触发权限请求', async () => {
+  mocks.confirm.mockResolvedValueOnce(false);
+  render(<MemoryRouter><ChatGroupSettings group={group(true)} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('radio', { name: /accessToolsTitle/ }));
+  await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce());
+  expect(mocks.manage).not.toHaveBeenCalled();
+  expect(screen.getByRole('radio', { name: /accessChatTitle/ }).getAttribute('aria-checked')).toBe('true');
+});
+
 it('lets a companion owner manage a group owned by their companion', async () => {
   render(<MemoryRouter><ChatGroupSettings group={group(true)} /></MemoryRouter>);
   expect((screen.getByRole('textbox', { name: key('name') }) as HTMLInputElement).disabled).toBe(false);
-  expect((screen.getByRole('combobox', { name: key('guestAccess') }) as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getAllByRole('radio') as HTMLButtonElement[]).every(radio => !radio.disabled)).toBe(true);
   expect(screen.getByRole('button', { name: key('configureCapabilities') })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /My name/ }));
   expect(screen.getByRole('button', { name: key('transfer') })).toBeTruthy();
