@@ -320,7 +320,7 @@ function createOutState() {
   return {
     client: null as Lark.Client | null,
     creds: null as BotCredentials | null,
-    lastBoundCreds: null as BotCredentials | null,
+    lastBoundCreds: null as (Pick<BotCredentials, 'appId' | 'service'> & { hostGeneration: unknown }) | null,
     accountEpoch: 0,
     laneAnchors: new Map<string, LaneAnchorState>(),
     legacyTopicLookups: new Set<string>(),
@@ -338,7 +338,10 @@ const S = () => scopeSlot(out_SLOT, createOutState);
 
 function sameBoundAccount(next: BotCredentials): boolean {
   const bound = S().lastBoundCreds;
-  return bound !== null && bound.appId === next.appId && bound.service === next.service;
+  if (!bound || bound.appId !== next.appId || bound.service !== next.service) return false;
+  // 同一飞书应用也可能绑定到不同的宿主账号，暂存卡和回复锚点只能在原登录代次内复用。
+  const account = getScope().host?.accountScope;
+  return !account || (bound.hostGeneration !== null && account.isCurrent(bound.hostGeneration));
 }
 
 function clearAccountScopedOutboundState(): void {
@@ -364,9 +367,13 @@ export function bindClient(c: BotCredentials): void {
   const sdk = getFeishuSdk();
   if (!sdk) throw new Error('[feishu/outbound] SDK not loaded');
   if (!sameBoundAccount(c)) clearAccountScopedOutboundState();
-  S().lastBoundCreds = c;
-  S().creds = c;
   const scope = getScope();
+  S().lastBoundCreds = {
+    appId: c.appId,
+    service: c.service,
+    hostGeneration: scope.host?.accountScope?.capture() ?? null,
+  };
+  S().creds = c;
   const redact = scope.redactRestErrors;
   const createHttp = () => createFeishuRestHttp(
     sdk.defaultHttpInstance as unknown as Lark.HttpInstance,
@@ -1721,6 +1728,7 @@ function realPathIfInode(
     const leaf = fs.statSync(realPath, { bigint: true });
     if (String(leaf.dev) === identity.dev && String(leaf.ino) === identity.ino) return realPath;
   } catch {
+    // 文件已移动或无法核对身份时，放弃这一候选路径。
   }
   return null;
 }
@@ -2057,6 +2065,7 @@ function windowsHandleContainmentNative(
       try {
         api.closeHandle(opened[index]!);
       } catch {
+        // 单个句柄关闭失败也要继续释放其余句柄。
       }
     }
   }
@@ -2185,6 +2194,7 @@ function linuxHandleContainment(
       try {
         fs.closeSync(fd);
       } catch {
+        // 继续释放其余描述符，保留路径核验的原始结果。
       }
     }
   }
@@ -2515,6 +2525,7 @@ async function resolveReplyWithClient(
               children = items.filter((child) => child.upper_message_id === item.message_id);
             }
           } catch {
+            // 子消息不可用时仍呈现已有内容。
           }
         }
         const lines: string[] = [];

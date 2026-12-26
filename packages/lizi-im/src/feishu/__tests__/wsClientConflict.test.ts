@@ -261,6 +261,26 @@ describe('Feishu WebSocket conflict handling', () => {
     },
   );
 
+  it('ignores late callbacks from the previous app after starting its replacement', async () => {
+    const first = wsClient.start(credentials, { announceLifecycle: false });
+    const previous = latestClient().options;
+    previous.onReady?.();
+    await expect(first).resolves.toBe('connected');
+    await wsClient.stop({ announceOffline: false });
+    const next = wsClient.start({ ...credentials, appId: 'cli_new' }, { announceLifecycle: false });
+    const current = latestClient().options;
+    previous.onReady?.();
+    previous.onReconnected?.();
+    expect(wsClient.getCurrentStatus()).toBe('testing');
+    current.onReady?.();
+    await expect(next).resolves.toBe('connected');
+    previous.onReconnecting?.();
+    previous.onError?.(new Error('exceed_conn_limit'));
+    expect(wsClient.getCurrentStatus()).toBe('connected');
+    expect(wsClient.getCurrentBotAppId()).toBe('cli_new');
+    expect(mocks.close).toHaveBeenCalledTimes(1);
+  });
+
   it('does not overwrite a ready callback with an earlier failed startup verdict', async () => {
     const connecting = wsClient.start(credentials, {
       announceLifecycle: false,
