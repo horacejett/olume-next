@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { artifactSource, pendingMobile, upstreamDelta, compareFullTree, checkCoverage, checkDelta, checkSource, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
+import { artifactSource, pendingMobile, upstreamDelta, compareFullTree, checkCoverage, checkDelta, checkSource, verifyMcpSdk, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
 
 const upstream = '1'.repeat(40);
 const tag = 'v0.1.192';
@@ -288,4 +288,23 @@ test('移动主线和历史专项按已核对提交复验，未合入的推进�
   assert.equal(behind[1], 'H5 codex/h5-v184 ' + next);
   assert.match(behind[2], /H5 \u4e3b\u7ebf/);
   assert.deepEqual(pendingMobile(plan, refs + '\n' + next + '\trefs/heads/codex/v192-media'), ['H5 codex/v192-media ' + next]);
+});
+
+test('MCP SDK 按使用方核验声明和实际安装，识别工作区中残留的旧版本', t => {
+  const { cwd, git } = fixture(t);
+  const name = '@modelcontextprotocol/sdk';
+  function write(dir, pkg) {
+    mkdirSync(join(cwd, dir), { recursive: true });
+    writeFileSync(join(cwd, dir, 'package.json'), JSON.stringify(pkg));
+  }
+  for (const dir of ['apps/desktop', 'packages/mcps']) write(dir, { dependencies: { [name]: '^1.32.2' } });
+  git('add', 'apps', 'packages');
+  git('commit', '-m', 'sdk');
+  const rev = git('rev-parse', 'HEAD');
+  assert.equal(verifyMcpSdk(cwd, rev, '1.32.2'), 2);
+  assert.throws(() => verifyMcpSdk(cwd, rev, '1.29.0'), /声明/);
+  write('node_modules/' + name, { name, version: '1.32.2' });
+  assert.equal(verifyMcpSdk(cwd, rev, '1.32.2', true), 2);
+  write('packages/mcps/node_modules/' + name, { name, version: '1.29.0' });
+  assert.throws(() => verifyMcpSdk(cwd, rev, '1.32.2', true), /安装版本不一致 packages\/mcps/);
 });

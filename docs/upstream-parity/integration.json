@@ -3044,6 +3044,80 @@
           "if (event.nativeEvent.isComposing || event.keyCode === 229) return;"
         ]
       ]
+    },
+    {
+      "name": "应用协商、公式校验与 MCP SDK 1.32.2",
+      "id": "53b782d5201a1a0a0b26dd3c5937e4418dcf9b95",
+      "entries": [
+        [
+          "apps/cindy-headless/package.json",
+          "\"@modelcontextprotocol/sdk\": \"^1.32.2\""
+        ],
+        [
+          "apps/desktop/package.json",
+          "\"@modelcontextprotocol/sdk\": \"^1.32.2\""
+        ],
+        [
+          "packages/browser-control-runtime/package.json",
+          "\"@modelcontextprotocol/sdk\": \"^1.32.2\""
+        ],
+        [
+          "packages/cindy-tools/package.json",
+          "\"@modelcontextprotocol/sdk\": \"^1.32.2\""
+        ],
+        [
+          "packages/lizi-mcps/package.json",
+          "\"@modelcontextprotocol/sdk\": \"^1.32.2\""
+        ],
+        [
+          "packages/orca-workflow/package.json",
+          "\"@modelcontextprotocol/sdk\": \"^1.32.2\""
+        ],
+        [
+          "apps/desktop/src/main/mcp-apps/serverProxy.ts",
+          "this.server.registerCapabilities({"
+        ],
+        [
+          "packages/lizi-mcps/src/cindy-docs/make_xlsx.ts",
+          "'单元格只能是字符串、数字、布尔、null,或 { formula, result }"
+        ]
+      ]
+    },
+    {
+      "name": "按需发现 Codex 插件并核对内层权限",
+      "id": "a7990656063acf279158e2ad97d6298d15bf166e",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "progressiveDisclosure: ctx.agentKind === 'codex',"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/mcp-tool-approval-policy.ts",
+          "const inner = unwrapCindyCallToolEnvelope(params);"
+        ],
+        [
+          "packages/cindy-tools/src/ghost/mcpServer.ts",
+          "server.registerTool('call_tool',"
+        ]
+      ]
+    },
+    {
+      "name": "区分同名设备并过滤移动控制端的项目订阅",
+      "id": "eac518612d83801414fd63862cc13635b175332f",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/device-link/useDeviceLinkRemoteProjects.ts",
+          "const controllerOnly = !isOlumeApp(d.app) || isMobilePlatform(d.platform);"
+        ],
+        [
+          "apps/desktop/src/renderer/hooks/useControllableDevices.ts",
+          "const peers = list.filter(isControllableDevice);"
+        ],
+        [
+          "packages/maker-shared/src/deviceList.ts",
+          "export function deviceDisplayName("
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3166,7 +3240,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、托管技能、MCP 回收与本机任务收件箱的打开、处理与归档。执行设备过滤掉手机和 H5。远端收件箱操作与完整来源、计量归并、跨机插件引擎、调度移交、PR、Webhook 与实网回执待验。"
+      "note": "已接跨机任务、回执、远端活动、托管技能、MCP 回收与本机任务收件箱的打开、处理与归档。已区分同名电脑，执行和项目订阅均排除手机与 H5。Codex 已接按需发现插件及逐次授权，宿主另有九个工具待补。远端收件箱操作与完整来源、计量归并、跨机插件引擎、调度移交、PR、Webhook 与实网回执待验。"
     },
     {
       "scope": [
@@ -3256,5 +3330,6 @@
     "tools/claude/latest.json",
     "tools/codex-package/latest.json",
     "tools/pi/latest.json"
-  ]
+  ],
+  "mcpSdk": "1.32.2"
 }

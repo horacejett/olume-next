@@ -3,7 +3,8 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { createReadStream, lstatSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createReadStream, existsSync, lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -167,6 +168,30 @@ export function checkCoverage(plan, table, refs) {
   }
   ensure(modules.length === seen.size, '遗漏模块 ' + modules.filter(name => !seen.has(name)).join('、'));
   return remaining;
+}
+
+// 工作区可有私有安装，单查仓库根目录会漏掉实际运行的旧 SDK。
+export function verifyMcpSdk(cwd, commit, expected, installed = false) {
+  const name = '@modelcontextprotocol/sdk';
+  ensure(/^\d+\.\d+\.\d+$/.test(expected), '缺少 MCP SDK 版本');
+  const matches = git(cwd, 'grep', '-l', '-F', '"' + name + '"', commit, '--',
+    'apps/*/package.json', 'packages/*/package.json');
+  let count = 0;
+  for (const ref of matches.split('\n')) {
+    const spec = JSON.parse(git(cwd, 'show', ref)).dependencies?.[name];
+    if (!spec) continue;
+    const file = ref.slice(commit.length + 1);
+    ensure(spec === '^' + expected, 'MCP SDK 声明与基线不一致 ' + file);
+    if (installed) {
+      const search = createRequire(resolve(cwd, file)).resolve.paths(name);
+      const path = search?.map(dir => join(dir, name, 'package.json')).find(candidate => existsSync(candidate));
+      const pkg = path && read(path);
+      ensure(pkg?.name === name && pkg.version === expected, 'MCP SDK 实际安装版本不一致 ' + file);
+    }
+    count++;
+  }
+  ensure(count > 0, '没有找到 MCP SDK 使用方');
+  return count;
 }
 
 // 全量补丁按锁文件的摘要登记。安装阶段的检查只反向匹配上下文，不改动 node_modules。
@@ -404,6 +429,7 @@ async function main() {
   console.log('尚未完成的模块组', open.length);
   if (values['require-parity']) for (const item of open) console.log(item);
   if (online) await checkLatest(plan);
+  console.log('MCP SDK', plan.mcpSdk, '直接使用方', verifyMcpSdk(root, commit, plan.mcpSdk, values.installed));
   const count = verifyDependencyPatches(root, commit, plan.dependencyPatches, values.installed);
   console.log(values.installed ? '已检查锁定及安装的依赖补丁' : '已检查锁定的依赖补丁', count);
   if (errors.length || (pending.length && (delivery || values.release || values['require-parity'])) || (open.length && values['require-parity'])) {
