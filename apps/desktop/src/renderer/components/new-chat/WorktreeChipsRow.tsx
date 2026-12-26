@@ -34,9 +34,10 @@ import {
   useState,
   useCallback,
   useId,
+  useSyncExternalStore,
   type KeyboardEvent,
 } from 'react';
-import { GitBranch, ChevronDown, Folder, MessageCircle, Search } from 'lucide-react';
+import { GitBranch, History, ChevronDown, Folder, MessageCircle, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -48,6 +49,9 @@ import {
   type FolderPickerOption,
   type FolderPickerSelectSource,
 } from './FolderPickerPopover';
+import { getDataOwnerGeneration, subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { workingDirEquals } from '../../../shared/workingDir';
+import { ProjectHistoryDialog } from './ProjectHistoryDialog';
 import { resolveBranchPick } from './branchPick';
 import { useBranches, useDetectCwd, useSuggestName } from '@/hooks/useWorktreeQueries';
 import { getProjectPickerDisplayName } from '@/hooks/useProjectPickerOptions';
@@ -269,6 +273,11 @@ export function WorktreeChipsRow({
   const branchWorktree = showBranchChip ? (
     <BranchWorktreeChip
       branchLabel={branchLabel}
+      historyRepo={
+        folderPickerMode === 'project' && !deviceLinkDeviceId && !worktreeDisabled &&
+        workingDirEquals(cwd, baseRepo) && branches.branches.includes(branchLabel)
+          ? baseRepo : null
+      }
       branches={branches.branches}
       branchesLoading={branches.loading}
       branchesFailed={branches.failed}
@@ -417,6 +426,7 @@ function FolderChipBig({
 // ── [分支 │ ☑ worktree] 联合控件(对齐 Claude Code,2026-07-29 用户裁决) ──────
 
 export function BranchWorktreeChip({
+  historyRepo,
   branchLabel,
   branchDisplayLabel = branchLabel,
   branchOnly = false,
@@ -434,6 +444,7 @@ export function BranchWorktreeChip({
   onToggle,
   compact,
 }: {
+  historyRepo?: string | null;
   branchLabel: string;
   /** Display text only; branchLabel remains the selection value. */
   branchDisplayLabel?: string;
@@ -462,6 +473,11 @@ export function BranchWorktreeChip({
 
   // 分支菜单内搜索词(2026-08-20 用户裁决:对齐 Codex 分支选择器,菜单顶部加搜索框)。
   // 菜单关闭即清空——搜索只是本次挑选的临时过滤,不是需要记忆的偏好。
+  const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
+  const branchButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(closeHistory, [branchLabel, historyRepo, owner, branchInteractive, closeHistory]);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [branchQuery, setBranchQuery] = useState('');
   const normalizedBranchQuery = branchQuery.trim().toLowerCase();
@@ -536,6 +552,7 @@ export function BranchWorktreeChip({
   const branchSegment = (
     <button
       type="button"
+      ref={branchButton}
       aria-disabled={!branchInteractive}
       tabIndex={branchInteractive ? 0 : -1}
       data-testid="create-agent-branch-chip"
@@ -597,13 +614,19 @@ export function BranchWorktreeChip({
       <PopoverContent
         align="end"
         sideOffset={4}
+        onCloseAutoFocus={(event) => {
+          if (historyOpen) event.preventDefault();
+        }}
         // IME 组合中的 Escape 只是取消候选,不能关弹层(CJK 高频路径)。
         // 注意 Radix 的 Escape 监听挂在 document 捕获阶段,在输入框里
         // stopPropagation 拦不住它,必须在 onEscapeKeyDown 里 preventDefault。
         onEscapeKeyDown={(e) => {
           if (e.isComposing) e.preventDefault();
         }}
-        className="max-h-[280px] w-auto min-w-[200px] overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg"
+        className={cn(
+          'max-h-[280px] w-auto min-w-[200px] overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg',
+          historyRepo && !normalizedBranchQuery && 'scroll-pb-12',
+        )}
       >
         {branchesLoading ? (
           <div className="px-3 py-1.5 text-13 text-muted-foreground">
@@ -703,6 +726,22 @@ export function BranchWorktreeChip({
             >
               {visibleBranches.length === 0 ? t('newChat.branchChip.noMatch') : null}
             </div>
+            {historyRepo && !normalizedBranchQuery && (
+              <div className="sticky bottom-0 mt-1 border-t border-border bg-popover pt-1">
+                <button
+                  type="button"
+                  className="flex min-h-8 w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-13 text-foreground hover:bg-accent active:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  onClick={() => {
+                    setBranchMenuOpen(false);
+                    setHistoryOpen(true);
+                  }}
+                >
+                  <History size={14} aria-hidden />
+                  {t('newChat.projectHistory.open')}
+                  <bdi className="ml-auto max-w-24 truncate text-12 text-muted-foreground" title={branchLabel}>{branchLabel}</bdi>
+                </button>
+              </div>
+            )}
           </>
         )}
       </PopoverContent>
@@ -793,6 +832,14 @@ export function BranchWorktreeChip({
       )}
     >
       {branchArea}
+      {historyOpen && branchInteractive && historyRepo && (
+        <ProjectHistoryDialog
+          baseRepo={historyRepo}
+          branch={branchLabel}
+          onClose={closeHistory}
+          returnFocus={branchButton}
+        />
+      )}
       {!branchOnly && <>
       {/* 悬停激活任一半区时分隔线隐去,让 hover 填充看起来是一体的(对齐 Claude Code)。 */}
       <span

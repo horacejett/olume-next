@@ -563,6 +563,21 @@ describe('gitExec timeoutMs', () => {
     expect(mocks.killProcessTree).not.toHaveBeenCalled();
   });
 
+  // #24940，standard：gitExec 原有用例只检查超时。4 MiB 限额不可沿用 16 MiB 默认值，也不可上调。
+  it.each([
+    [undefined, 16],
+    [4, 4],
+    [32, 16],
+  ] as const)('读取 Git 对象的输出上限只能收紧（请求 %s MiB）', async (requested, expected) => {
+    const state = installExecFileMock();
+    const pending = gitExec(['cat-file', 'blob', 'fixture'], '/repo', {
+      maxBuffer: requested && requested * 1024 * 1024,
+    });
+    state.gitCb!(null, 'content', '');
+    await expect(pending).resolves.toMatchObject({ stdout: 'content' });
+    expect(state.gitOpts).toMatchObject({ maxBuffer: expected * 1024 * 1024 });
+  });
+
   it('正常完成 → 清理定时器,超时到点不再触发终止', async () => {
     setPlatform('linux');
     const state = installExecFileMock();

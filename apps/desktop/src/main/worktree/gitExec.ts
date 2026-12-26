@@ -26,6 +26,7 @@ import {
 } from '../utils/execFileDiagnostics';
 
 const log = createLogger('gitExec');
+const DEFAULT_GIT_MAX_BUFFER = 16 * 1024 * 1024;
 
 export interface GitExecResult {
   stdout: string;
@@ -72,8 +73,10 @@ export interface GitExecOpts {
   repairSafeDirectory?: boolean;
   lowPriority?: boolean;
   assertBeforeSpawn?: () => void;
-  /** 额外的环境变量, 会与 process.env 合并(后者优先级低)。常见: { LC_ALL: 'C' } */
-  extraEnv?: Record<string, string>;
+  /** 覆盖子进程继承的同名变量。传入 undefined 可清除指定变量，不修改主进程环境。 */
+  extraEnv?: Record<string, string | undefined>;
+  /** 允许只读查询收紧输出上限，不放宽默认的 16 MiB。 */
+  maxBuffer?: number;
   /**
    * 超时毫秒数, 到点终止 git 的**整棵进程树**并让 Promise 以 GitExecError 稳定
    * 收口(execFile 内建 timeout 只 SIGTERM 直接的 git 进程, 卡住的 git-remote-http
@@ -267,7 +270,7 @@ function execFileOnce(
     const spawnOptions: ExecFileOptions & { detached: boolean } = {
       cwd,
       // 防止超大输出炸内存。listBranches/listFiles 这类正常情况远低于此。
-      maxBuffer: 16 * 1024 * 1024,
+      maxBuffer: Math.min(opts?.maxBuffer ?? DEFAULT_GIT_MAX_BUFFER, DEFAULT_GIT_MAX_BUFFER),
       env: opts?.extraEnv ? { ...process.env, ...opts.extraEnv } : undefined,
       // POSIX 让 git 自成进程组长:超时收口可对**整组**发信号,连
       // git-remote-http/credential helper 后代一起;Windows 的 detached 语义是

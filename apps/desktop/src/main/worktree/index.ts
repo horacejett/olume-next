@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import { ipcMain as ipcMainType, type IpcMain, shell } from 'electron';
 import * as WorktreeManager from './WorktreeManager';
+import { closeWorktreeProjectQuery, worktreeProjectQuery } from './projectHistory';
 import * as worktreeStore from './worktreeStore';
 import { getWorktreeRestoreStatus, restoreWorktreeForSession } from './restore';
 import { createLogger } from '../logger';
@@ -109,6 +110,10 @@ export function registerWorktreeIpc(ipcMain: IpcMain = ipcMainType): void {
   ipcMain.handle('worktree:suggest-name', async (_e, req: SuggestNameReq) => ({
     name: await WorktreeManager.suggestName(req.baseRepo),
   }));
+
+  // 收到请求即绑定当前窗口和账号，首次异步加载不能跨越切号边界。
+  ipcMain.handle('worktree:project-query', worktreeProjectQuery);
+  ipcMain.handle('worktree:close-project-query', closeWorktreeProjectQuery);
 
   ipcMain.handle('worktree:list-branches', (_e, req: ListBranchesReq) =>
     WorktreeManager.listBranches(req.baseRepo),

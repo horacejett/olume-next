@@ -7,6 +7,7 @@ import { createAccountSecurityBridge } from './accountSecurity';
 import { createWallpaperAssetsBridge } from './wallpaperAssets';
 import type { CompanionImportApi, CompanionImportSelection } from '@cindy/maker-shared/companion-import';
 import { TASK_MIGRATION_LOCAL_CHANNEL } from '@cindy/device-link';
+import type { ProjectHistoryRequest, ProjectHistoryResult } from '../shared/projectHistory.js';
 import type { WorktreeRecycleAction, WorktreeRecycleStatus } from '../shared/worktreeRecycle';
 import {
   FAVORITE_HOST_READY,
@@ -5463,6 +5464,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('worktree:reveal', req),
   worktreeSuggestName: (req: { baseRepo: string }): Promise<unknown> =>
     ipcRenderer.invoke('worktree:suggest-name', req),
+  worktreeProjectQuery: (request: ProjectHistoryRequest): Promise<ProjectHistoryResult> =>
+    ipcRenderer.invoke('worktree:project-query', request),
+  closeWorktreeProjectQuery: (snapshotId: string): Promise<void> =>
+    ipcRenderer.invoke('worktree:close-project-query', snapshotId),
   worktreeListBranches: (req: { baseRepo: string }): Promise<unknown> =>
     ipcRenderer.invoke('worktree:list-branches', req),
   // P1: 删除/归档确认预检(有无 worktree、是否有未提交更改)

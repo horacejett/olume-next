@@ -4565,6 +4565,10 @@ interface ElectronAPI {
   worktreeSuggestName: (req: {
     baseRepo: string;
   }) => Promise<import('@/lib/worktree.types').SuggestNameResp>;
+  worktreeProjectQuery: (
+    request: import('../shared/projectHistory').ProjectHistoryRequest,
+  ) => Promise<import('../shared/projectHistory').ProjectHistoryResult>;
+  closeWorktreeProjectQuery: (snapshotId: string) => Promise<void>;
   worktreeListBranches: (req: {
     baseRepo: string;
   }) => Promise<import('@/lib/worktree.types').ListBranchesResp>;

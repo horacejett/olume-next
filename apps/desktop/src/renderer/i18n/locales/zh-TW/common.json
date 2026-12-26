@@ -12220,6 +12220,28 @@
       "chipTooltip": "在獨立 worktree 中開始這次對話，不影響當前分支",
       "detectFailed": "環境偵測失敗，暫時無法使用 Worktree"
     },
+    "projectHistory": {
+      "open": "查看提交歷史",
+      "title": "提交歷史",
+      "confirmTitle": "允許查看這個專案的提交歷史？",
+      "confirmDetail": "僅於本次預覽中查看提交記錄、變更的檔案名稱和所屬分支，不會簽出或修改檔案。",
+      "confirm": "查看歷史",
+      "loading": "載入中…",
+      "empty": "暫無提交記錄",
+      "failed": "載入失敗，請重試。",
+      "expired": "本次預覽已過期，請重新載入提交歷史。",
+      "reload": "重新載入歷史",
+      "more": "載入更多",
+      "back": "返回提交歷史",
+      "branches": "包含此提交的本機分支",
+      "noBranches": "沒有包含此提交的本機分支",
+      "files": "變更的檔案",
+      "noFiles": "沒有可顯示的檔案變更",
+      "added": "新增",
+      "modified": "修改",
+      "deleted": "刪除",
+      "close": "關閉"
+    },
     "branchChip": {
       "label": "分支",
       "loading": "載入分支中…",
