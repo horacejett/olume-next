@@ -36,6 +36,7 @@ import {
   type GhostControlPointResult,
   type GhostScheduleRunPointData,
   GHOST_ASSISTANT_HOOK_TIMEOUT_MS,
+  GHOST_DID_EVENT_TOPICS,
   GHOST_HOOK_FUSE_THRESHOLD,
   GHOST_HOOK_REWRITE_MAX_CHARS,
   GHOST_HOOK_TIMEOUT_MS,
@@ -212,6 +213,7 @@ export class GhostSubscriptionGateway {
     name: GhostDidEventName,
     data: GhostDidEventData,
   ): void {
+    if (!Object.hasOwn(GHOST_DID_EVENT_TOPICS, name) || GHOST_DID_EVENT_TOPICS[name] !== topic) return;
     for (const ghost of this.deps.listGhosts()) {
       if (!ghost.enabled) continue;
       if (!ghost.manifest.subscribe?.topics?.includes(topic)) continue;

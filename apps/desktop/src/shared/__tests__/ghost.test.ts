@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateGhostManifest as validateProtocolManifest } from '@cindy/plugin-protocol';
+import { GHOST_SUBSCRIBE_TOPICS as protocolTopics, validateGhostManifest as validateProtocolManifest } from '@cindy/plugin-protocol';
 
 import {
   GHOST_CARD_ACTION_ID_RE,
@@ -7,6 +7,9 @@ import {
   GHOST_CINDY_EMBED_MAX_TEXTS,
   GHOST_MANIFEST_SUMMARY_MAX_CHARS,
   GHOST_MAIN_VIEW_ICONS,
+  GHOST_SUBSCRIBE_TOPICS,
+  declaredGhostTaskEventTopics,
+  ghostTopicPermissionItems,
   changedBuiltinOauthClientSecretKeys,
   deriveGhostSessionContext,
   diffGhostPermissionItems,
@@ -2149,6 +2152,64 @@ describe('ghost · subscribe 订阅详单校验(卡槽①,2026-07-12)', () => {
     slots: ['panel', 'subscribe'],
     subscribe,
     ...extra,
+  });
+
+  it('discloses tool execution content separately while retaining legacy topic permissions', () => {
+    const result = validateGhostManifest(withSub({ topics: ['turn', 'tool-execution'] }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(ghostTopicPermissionItems(result.manifest, protocolTopics)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'subscribe:topics', labelKey: 'subscribeTopics' }),
+      expect.objectContaining({ key: 'subscribe:topics:tool-execution', labelKey: 'subscribeToolExecution', detailKey: 'subscribeToolExecutionDetail' }),
+    ]));
+    expect(ghostPermissionItems(result.manifest).filter(item => item.kind === 'subscribe').map(item => item.key))
+      .toEqual(['subscribe:topics']);
+    const old = validateGhostManifest(withSub({ topics: ['turn'] }));
+    expect(old.ok && ghostPermissionItems(old.manifest).some(item => item.key === 'subscribe:topics:tool-execution')).toBe(false);
+  });
+
+  it('retains protocol declarations without granting any dormant or future event', () => {
+    const topics = ['future-topic', 'task-state', 'message', 'tool-execution', 'native-recovery', 'composer-state'];
+    const result = validateGhostManifest(withSub({ topics }));
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.manifest.subscribe?.topics).toEqual(topics);
+    expect(declaredGhostTaskEventTopics(result.manifest)).toEqual([
+      'message', 'task-state', 'tool-execution', 'native-recovery', 'composer-state',
+    ]);
+    expect(GHOST_SUBSCRIBE_TOPICS).toEqual(['turn', 'session', 'activity']);
+    expect(ghostPermissionItems(result.manifest).filter(item => item.kind === 'subscribe')).toEqual([]);
+    const base = validateGhostManifest(withSub({ topics: ['future-topic'] }));
+    if (!base.ok) throw new Error(base.reason);
+    expect(ghostPermissionProjectionFingerprint(result.manifest)).toBe(ghostPermissionProjectionFingerprint(base.manifest));
+    expect(ghostSubscribeAuthorizationWithinCap(base.manifest, result.manifest)).toBe(false);
+    expect(ghostSubscribeAuthorizationWithinCap(result.manifest, base.manifest)).toBe(true);
+    for (const invalid of [['message', 'message'], ['task state'], ['tool-execution', 4]]) {
+      expect(validateGhostManifest(withSub({ topics: invalid })).ok).toBe(false);
+    }
+  });
+
+  it('projects only separately supported event subjects and requires both composer capabilities', () => {
+    const read = (capabilities: string[]) => {
+      const result = validateGhostManifest({
+        schemaVersion: 3, minCindyVersion: '0.1.0', id: 'task-observer', name: 'Task observer', version: '1.0.0',
+        entry: 'main.js', subscribe: { topics: [...protocolTopics] }, mcpApps: { host: { capabilities } },
+      });
+      if (!result.ok) throw new Error(result.reason);
+      return result.manifest;
+    };
+    const manifest = read(['draft', 'context']);
+    const rows = ghostTopicPermissionItems(manifest, protocolTopics);
+    expect(rows.map(item => item.key)).toEqual([
+      'subscribe:topics:message', 'subscribe:topics:task-state', 'subscribe:topics:tool-execution',
+      'subscribe:topics:native-recovery', 'subscribe:topics:composer-state', 'subscribe:topics', 'subscribe:topics:activity',
+    ]);
+    for (const capability of ['draft', 'context']) {
+      expect(ghostTopicPermissionItems(read([capability]), ['composer-state'])).toEqual([]);
+    }
+    expect(ghostTopicPermissionItems(manifest, ['task-state', 'message']).map(item => item.key))
+      .toEqual(['subscribe:topics:message', 'subscribe:topics:task-state']);
+    expect(ghostPermissionItems(manifest).filter(item => item.kind === 'subscribe').map(item => item.key))
+      .toEqual(['subscribe:topics', 'subscribe:topics:activity']);
   });
 
   it('topics 合法值放行并归一化进清单', () => {

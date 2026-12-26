@@ -1,10 +1,10 @@
 import type { CindyGhostsMcpDeps } from 'cindy-tools';
 import {
   GHOST_CONTROL_POINTS,
+  GHOST_DID_EVENT_TOPICS,
   type GhostDidEventData,
   type GhostDidEventName,
   type GhostScheduleRunPointData,
-  type GhostSubscribeTopic,
   type InstalledGhost,
 } from '../../shared/ghost.js';
 import { installedGhostPhysicalRelId, installedGhostStoragePart, isValidPluginStoragePart } from '../../shared/pluginIdentity.js';
@@ -36,26 +36,11 @@ export function readForgeSimulationInstall(sources: Sources, instanceId: string)
 }
 
 const sessionId = 'forge-example-task';
-const topics: Record<GhostDidEventName, GhostSubscribeTopic> = {
-  'did-turn-start': 'turn',
-  'did-turn-end': 'turn',
-  'did-subagent-usage': 'turn',
-  'did-session-created': 'session',
-  'did-session-archived': 'session',
-  'did-session-switched': 'session',
-  'did-session-updated': 'session',
-  'did-thinking-start': 'activity',
-  'did-thinking-end': 'activity',
-  'did-approval-start': 'activity',
-  'did-approval-end': 'activity',
-  'did-user-input-start': 'activity',
-  'did-user-input-end': 'activity',
-};
 
 type SupportedEvent = Extract<EventScenario, { name: GhostDidEventName }>;
 
 function isSupportedEvent(scenario: Scenario): scenario is SupportedEvent {
-  return scenario.kind === 'event' && Object.hasOwn(topics, scenario.name);
+  return scenario.kind === 'event' && Object.hasOwn(GHOST_DID_EVENT_TOPICS, scenario.name);
 }
 
 function eventData(scenario: SupportedEvent): GhostDidEventData {
@@ -153,7 +138,7 @@ export async function simulateForgePlugin(
       }
       return currentInstall() ? { ok: true, wouldDeliver, resultType, failure, timedOut } : authorityChanged();
     }
-    gateway.publish(topics[scenario.name], scenario.name, eventData(scenario));
+    gateway.publish(GHOST_DID_EVENT_TOPICS[scenario.name], scenario.name, eventData(scenario));
     await Promise.resolve();
     return currentInstall() ? { ok: true, wouldDeliver, resultType: 'none' } : authorityChanged();
   } catch (error) {

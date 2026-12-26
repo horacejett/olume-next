@@ -55,6 +55,29 @@ const userPrompt = (answer: boolean | Error) =>
   });
 
 const reviewedDigest = 'a'.repeat(64);
+
+it('prompts only for newly supported topic permissions and leaves dormant declarations inert', async () => {
+  const next: GhostManifest = { ...manifest(['api.weather.test']), subscribe: { topics: ['turn', 'message', 'task-state', 'activity', 'future' as never] } };
+  const before = installed({ ...next, subscribe: { topics: ['turn'] } });
+  const prompt = userPrompt(true);
+  const policy = { mode: 'prompt', prompt, initiator: 'user', origin: 'market' } as const;
+  const dormant: GhostManifest = { ...next, subscribe: { topics: ['turn', 'message', 'task-state'] } };
+  expect(await obtainGhostInstallConsent(policy, before, dormant, reviewedDigest)).toEqual({ mode: 'unprompted' });
+  await expect(obtainGhostInstallConsent({ mode: 'automatic' }, installed(dormant), next, reviewedDigest))
+    .rejects.toSatisfy(isGhostInstallConsentRequiredError);
+  await expect(obtainGhostInstallConsent({ ...policy, prompt: userPrompt(false) }, installed(dormant), next, reviewedDigest))
+    .rejects.toMatchObject({ code: 'MUTATION_CANCELLED' });
+  expect(prompt).not.toHaveBeenCalled();
+  const decision = await obtainGhostInstallConsent(policy, before, next, reviewedDigest);
+  assertGhostInstallConsent(decision, before, next, reviewedDigest);
+  expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ facts: expect.objectContaining({
+    added: [expect.objectContaining({ key: 'subscribe:topics:activity' })],
+  }) }));
+  prompt.mockClear();
+  expect(await obtainGhostInstallConsent(policy, installed(next), next, reviewedDigest)).toEqual({ mode: 'unprompted' });
+  expect(prompt).not.toHaveBeenCalled();
+});
+
 it('records tasks only when that capability was included in explicit install/update consent', async () => {
   const next = {...manifest(['api.weather.test']),agent:{tasks:true as const}};
   const policy = {mode:'prompt' as const,prompt:userPrompt(true),initiator:'user' as const,origin:'market' as const};

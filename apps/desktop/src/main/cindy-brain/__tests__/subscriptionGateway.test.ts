@@ -30,6 +30,10 @@ import {
   GHOST_ASSISTANT_HOOK_TIMEOUT_MS,
   GHOST_HOOK_TIMEOUT_MS,
   GHOST_SUB_QUEUE_MAX,
+  GHOST_DID_EVENT_TOPICS,
+  type GhostDidEventData,
+  type GhostDidEventName,
+  type GhostSubscribeTopic,
   type GhostPipeEventPush,
   type InstalledGhost,
 } from '../../../shared/ghost';
@@ -332,6 +336,59 @@ describe('subscriptionGateway owner boundary', () => {
 });
 
 const TURN_DATA = { sessionId: 's1', agent: 'claude-code' };
+
+describe('subscriptionGateway topic boundaries', () => {
+  const session = { sessionId: 's1' };
+  const block = { ...session, blockId: 'opaque-block' };
+  const interaction = { ...session, requestId: 'opaque-request' };
+  const fixtures = {
+    'did-turn-start': ['turn', TURN_DATA],
+    'did-turn-end': ['turn', { ...TURN_DATA, durationMs: 5, endReason: 'completed' }],
+    'did-subagent-usage': ['turn', { ...TURN_DATA, requests: [
+      { agentRole: 'subagent', subagentId: 'child', usageId: 'row', includedInTurnTotal: false, inputTokens: 2 },
+    ] }],
+    'did-session-created': ['session', session],
+    'did-session-archived': ['session', session],
+    'did-session-switched': ['session', session],
+    'did-session-updated': ['session', { ...session, changes: { title: 'New' } }],
+    'did-thinking-start': ['activity', block],
+    'did-thinking-end': ['activity', block],
+    'did-approval-start': ['activity', interaction],
+    'did-approval-end': ['activity', interaction],
+    'did-user-input-start': ['activity', interaction],
+    'did-user-input-end': ['activity', interaction],
+  } satisfies Record<GhostDidEventName, [GhostSubscribeTopic, GhostDidEventData]>;
+
+  it.each(Object.keys(fixtures) as GhostDidEventName[])('delivers %s only to the declared topic', name => {
+    const [topic, data] = fixtures[name];
+    const other = topic === 'turn' ? 'session' : 'turn';
+    const { gw, sent, running } = makeGateway({
+      listGhosts: () => [ghost('a', { topics: [topic] }), ghost('b', { topics: [other] })],
+    });
+    running.add('a');
+    running.add('b');
+    expect(GHOST_DID_EVENT_TOPICS[name]).toBe(topic);
+    gw.publish(other, name, data);
+    gw.publish(topic, name, data);
+    expect(sent).toMatchObject([{ ghostId: 'a', payload: { name, topic, data, seq: 1 } }]);
+  });
+
+  it.each([
+    ['message', 'did-message-created'], ['task-state', 'did-task-state-changed'],
+    ['tool-execution', 'did-tool-execution'], ['native-recovery', 'did-native-recovery'],
+    ['composer-state', 'did-composer-state-changed'], ['future', 'did-future'],
+    ['turn', 'did-message-created'], ['message', 'did-session-updated'],
+  ])('does not wake subscribers or forward unsupported %s / %s notifications', async (topic, name) => {
+    const { gw, sent, deps, running } = makeGateway({
+      listGhosts: () => [ghost('a', { topics: [topic] }), ghost('b', { topics: [topic] })],
+    });
+    running.add('a');
+    gw.publish(topic as GhostSubscribeTopic, name as GhostDidEventName, session);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent).toEqual([]);
+    expect(deps.wake).not.toHaveBeenCalled();
+  });
+});
 
 describe('session update notifications', () => {
   it('publishes did-session-updated with the changed fields and the resolved workdir', async () => {
