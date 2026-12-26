@@ -1,3 +1,4 @@
+import { isTaskListSession } from '@cindy/maker-shared/session-identity';
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { isSharedTaskPeer } from '@cindy/device-link';
 
@@ -12,25 +13,6 @@ import { DESKTOP_TASK_LIST_SESSION_SOURCES } from '../../../../shared/sessionSou
 import { searchSessionKey } from '@/lib/conversationSearchFanout';
 import type { ConversationSearchSessionSummary } from '../../../../shared/conversationSearch';
 import type { SessionMoveTarget } from './sessionMoveTarget';
-
-// 沿用 Cindy v0.1.206 maker-shared/sessionIdentity 的可见性判断，限搜索模块使用。
-interface TaskListSessionIdentity {
-  orcaRole?: string | null;
-  orcaRemoteLead?: { releasedAt?: number | null } | null;
-  status?: string;
-}
-
-type SessionSearchScope = 'active' | 'archived' | 'all';
-
-export function isTaskListSession(row: TaskListSessionIdentity): boolean {
-  return row.orcaRole !== 'worker' && row.orcaRemoteLead == null;
-}
-
-export function isSearchableSession(row: TaskListSessionIdentity, scope: SessionSearchScope = 'all'): boolean {
-  if (isTaskListSession(row)) return true;
-  if (row.status === 'archived') return scope !== 'active';
-  return row.orcaRole !== 'worker' && row.orcaRemoteLead?.releasedAt != null && scope === 'all';
-}
 
 export const CONVERSATION_SEARCH_KEEPALIVE_SELECTOR =
   '[data-conversation-search-surface],[data-radix-popper-content-wrapper],[role="dialog"],[role="alertdialog"],.modal-scrim';

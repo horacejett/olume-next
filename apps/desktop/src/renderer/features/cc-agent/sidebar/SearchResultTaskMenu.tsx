@@ -1,3 +1,4 @@
+import { isTaskListSession } from '@cindy/maker-shared/session-identity';
 import { useCallback, useState, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isSharedTaskPeer } from '@cindy/device-link';
@@ -19,7 +20,6 @@ import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { SessionShareExportDialog } from './SessionShareExportDialog';
 import { SessionTaskMenu } from './SessionTaskMenu';
 import {
-  isTaskListSession,
   type SearchResultTaskMenuActions,
   type SearchResultTaskMenuProps,
 } from './searchResultTaskMenuModel';

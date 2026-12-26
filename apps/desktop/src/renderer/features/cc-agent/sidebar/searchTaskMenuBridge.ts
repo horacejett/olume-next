@@ -1,5 +1,6 @@
 // 由 Cindy v0.1.206 CCAgentSidebarUpper.buildSearchTaskMenuHandlers 适配。
 // 搜索会返回分页窗口外的任务，命令只能使用已加载的原行，不按裸 ID 重找归属。
+import { isTaskListSession } from '@cindy/maker-shared/session-identity';
 import { isSharedTaskPeer } from '@cindy/device-link';
 import type { useTranslation } from 'react-i18next';
 import type { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -16,7 +17,7 @@ import type { useInboxArchiveAction } from '../hooks/useInboxArchiveAction';
 import type { useSessionLifecycleActions } from '../hooks/useSessionLifecycleActions';
 import { isEmptyDraftSession, toStoredSessionTitle } from '../lib/sessionDisplayTitle';
 import { canArchiveUnsharedTask } from '../lib/taskArchiveSharing';
-import { isTaskListSession, type SearchResultTaskMenuActions } from './searchResultTaskMenuModel';
+import type { SearchResultTaskMenuActions } from './searchResultTaskMenuModel';
 import { sessionRowKey } from './sessionRowKey';
 import type { useTaskProjectMove } from './useTaskProjectMove';
 

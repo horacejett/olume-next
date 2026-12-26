@@ -1,3 +1,4 @@
+import { isSearchableSession, isTaskListSession } from '@cindy/maker-shared/session-identity';
 import { Button } from '@/components/ui/button';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import {
@@ -53,8 +54,6 @@ import { getSessionDisplayTitle, toStoredSessionTitle } from '../lib/sessionDisp
 import {
   canOpenSearchResultTaskMenu,
   CONVERSATION_SEARCH_KEEPALIVE_SELECTOR,
-  isSearchableSession,
-  isTaskListSession,
   useHydratedSearchSession,
   type SearchResultTaskMenuActions,
 } from './searchResultTaskMenuModel';
