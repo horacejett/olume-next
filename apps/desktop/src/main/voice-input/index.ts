@@ -17,6 +17,9 @@ import {
   type DictationDictionaryAdviceResult,
   type EditableRange,
   type SpeechSegment,
+  buildAsrRecognitionHints,
+  hasAsrRecognitionHints,
+  type AsrRecognitionHints,
   type AsrProvider,
   type AudioTrace,
   type DictationRefinementContext,
@@ -79,6 +82,8 @@ import { VolcengineSaucAsrProvider } from './VolcengineSaucAsrProvider.js';
 import {
   CINDY_MANAGED_REFINER_PROVIDER,
   CindyVoiceRunContext,
+  type CindyVoiceAsrConnection,
+  getVoiceApiWebSocketOriginHint,
   isCindyVoiceServiceReady,
 } from './CindyVoiceSessionClient.js';
 import { orderVoiceInputProvidersByHealth } from './VoiceInputProviderHealth.js';
@@ -1121,12 +1126,21 @@ async function prewarmVoiceInputRefiner(profiles: readonly VoiceInputRefinerProf
   await Promise.all(warmups);
 }
 
+// 仅在用户开始听写时附带词典热词。预热和连接测试不读取词典，也不发送历史正文。
+function readCurrentAsrRecognitionHints(): AsrRecognitionHints | undefined {
+  const settings = voiceInputDataStore.getSettings();
+  const hints = buildAsrRecognitionHints({ dictionaryEntries: settings.dictionaryEntries });
+  return hasAsrRecognitionHints(hints) ? hints : undefined;
+}
+
 function buildRealtimeAsrProviderOptions(
   profile: VoiceInputAsrProfile,
   sourceLanguage: string | undefined,
   accessTokenProvider: () => Promise<string | null>,
   proxyBaseUrl?: string,
-  connectionProvider?: () => Promise<{ websocketUrl: string; authorizationToken: string }>,
+  connectionProvider?: () => Promise<CindyVoiceAsrConnection>,
+  proxyHintUrl?: string,
+  recognitionHints?: AsrRecognitionHints,
 ): RealtimeAsrWebSocketProviderOptions {
   if (profile.mode !== 'realtime-websocket' || !profile.realtime) {
     throw new Error(`Voice input provider ${profile.id} is not a realtime ASR provider.`);
@@ -1135,12 +1149,14 @@ function buildRealtimeAsrProviderOptions(
     accessTokenProvider,
     model: profile.model,
     sourceLanguage,
+    recognitionHints,
     pcmSampleRate: profile.realtime.pcmSampleRate,
     protocolProfile: profile.realtime.protocolProfile,
     providerKind: profile.id,
     missingCredentialMessage: profile.missingCredentialMessage,
     errorFallbackMessage: profile.errorFallbackMessage,
     connectionProvider,
+    proxyHintUrl,
   };
   if (profile.realtime.endpointPath && !connectionProvider) {
     if (!proxyBaseUrl) throw new Error(`Proxy base URL is required for voice input provider ${profile.id}.`);
@@ -1153,6 +1169,7 @@ function buildRealtimeAsrProviderOptions(
 function buildCustomRealtimeAsrProviderOptions(
   config: VoiceInputCustomAsrConfig,
   sourceLanguage: string | undefined,
+  recognitionHints?: AsrRecognitionHints,
 ): RealtimeAsrWebSocketProviderOptions {
   const profile = getVoiceInputAsrProfile('custom-realtime-asr');
   const openAiProtocol = config.protocol === 'openai-realtime';
@@ -1166,6 +1183,7 @@ function buildCustomRealtimeAsrProviderOptions(
     model: config.model,
     realtimeUrl: resolveVoiceInputCustomAsrWebsocketUrl(config),
     sourceLanguage,
+    recognitionHints,
     pcmSampleRate: openAiProtocol ? 24_000 : 16_000,
     protocolProfile: openAiProtocol ? 'openai-transcription-manual' : 'qwen-asr-server-vad',
     providerKind: 'custom-realtime-asr',
@@ -1722,6 +1740,7 @@ async function createVoiceInputProvider(
   provider: VoiceInputProviderKind,
   sourceLanguage: string | undefined,
   voiceContext?: CindyVoiceRunContext,
+  recognitionHints?: AsrRecognitionHints,
 ): Promise<AsrProvider> {
   const profile = getVoiceInputAsrProfile(provider);
   if (voiceContext && !isManagedVoiceAsrProfile(profile)) {
@@ -1737,6 +1756,7 @@ async function createVoiceInputProvider(
     return new RealtimeAsrWebSocketProvider(buildCustomRealtimeAsrProviderOptions(
       customAsr,
       sourceLanguage,
+      recognitionHints,
     ));
   }
   if (profile.mode === 'realtime-websocket') {
@@ -1747,6 +1767,10 @@ async function createVoiceInputProvider(
         profile,
         sourceLanguage,
         () => desktopCodexAuthAdapter.getAccessToken(),
+        undefined,
+        undefined,
+        undefined,
+        recognitionHints,
       ));
     }
     if (realtimeConfig.endpointPath) {
@@ -1757,6 +1781,8 @@ async function createVoiceInputProvider(
           () => Promise.resolve(null),
           undefined,
           () => voiceContext.createAsrConnection(provider),
+          getVoiceApiWebSocketOriginHint(),
+          recognitionHints,
         ));
       }
       if (!isVoiceInputByokMode()) {
@@ -1770,8 +1796,10 @@ async function createVoiceInputProvider(
           sourceLanguage,
           () => Promise.resolve(proxyApiKey),
           proxyBaseUrl,
+          undefined,
+          undefined,
+          recognitionHints,
         ),
-        // 这条直连网关的 WebSocket 携带 Cindy AI Key;握手 401 时上报 Key 失效。
         onAuthorizationRejected: reportCindyGatewayKeyRejected,
       });
     }
@@ -1785,9 +1813,11 @@ async function createVoiceInputProvider(
       if (voiceContext) {
         return new VolcengineSaucAsrProvider({
           connectionProvider: () => voiceContext.createAsrConnection(provider),
+          proxyHintUrl: getVoiceApiWebSocketOriginHint(),
           resourceId: nativeConfig.resourceId,
           pcmSampleRate: nativeConfig.pcmSampleRate,
           sourceLanguage,
+          recognitionHints,
           missingCredentialMessage: profile.missingCredentialMessage,
           errorFallbackMessage: profile.errorFallbackMessage,
         });
@@ -1804,9 +1834,9 @@ async function createVoiceInputProvider(
         resourceId: nativeConfig.resourceId,
         pcmSampleRate: nativeConfig.pcmSampleRate,
         sourceLanguage,
+        recognitionHints,
         missingCredentialMessage: profile.missingCredentialMessage,
         errorFallbackMessage: profile.errorFallbackMessage,
-        // 这条直连网关的 WebSocket 携带 Cindy AI Key;握手 401 时上报 Key 失效。
         onAuthorizationRejected: reportCindyGatewayKeyRejected,
       });
     }
@@ -1824,6 +1854,7 @@ async function createVoiceInputProvider(
       baseUrl: proxyBaseUrl,
       model: profile.model,
       sourceLanguage,
+      recognitionHints,
     });
   }
 
@@ -1834,9 +1865,11 @@ async function createVoiceInputProvider(
     const directApiKey = readElevenLabsApiKey();
     if (!directApiKey) throw new Error(profile.missingCredentialMessage);
     return new ElevenLabsScribeProvider({
+      model: profile.model,
       apiKey: directApiKey,
       baseUrl: readElevenLabsBaseUrl(),
       sourceLanguage,
+      recognitionHints,
     });
   }
 
@@ -1909,13 +1942,15 @@ export function registerVoiceInputIpc(): void {
       assertVoiceInputOwnerScopeCurrent(owner, snapshot);
       if (!chain.length || (managed && !isCindyVoiceServiceReady())) throw new Error('ASR unavailable');
       // A fresh managed connection for each rotation; never cross into BYOK implicitly.
-      const context = managed ? new CindyVoiceRunContext(language, undefined) : undefined;
+      const context = managed
+        ? new CindyVoiceRunContext(language, undefined, () => assertVoiceInputOwnerScopeCurrent(owner, snapshot))
+        : undefined;
       return new FallbackAsrProvider(chain.map((kind) => ({
         kind,
         create: () => {
           assertVoiceInputOwnerScopeCurrent(owner, snapshot);
           if (!context && isAsrProfileRouteDisabled(getVoiceInputAsrProfile(kind))) throw new Error('ASR disabled');
-          return createVoiceInputProvider(kind, language, context);
+          return createVoiceInputProvider(kind, language, context, readCurrentAsrRecognitionHints());
         },
       })), { hedgeDelayMs: context ? null : undefined, sharedAccountRateLimit: Boolean(context) });
     },
@@ -2228,6 +2263,7 @@ export function registerVoiceInputIpc(): void {
           // voice-server; the session is registered with the 'auto' marker
           // instead of a concrete provider id.
           canRefine ? CINDY_MANAGED_REFINER_PROVIDER : undefined,
+          () => assertVoiceInputOwnerScopeCurrent(ownerScopeKey),
         )
       : undefined;
     if (startableAsrChain.length === 0) {
@@ -2252,7 +2288,8 @@ export function registerVoiceInputIpc(): void {
           if (!voiceContext && isAsrProfileRouteDisabled(getVoiceInputAsrProfile(kind))) {
             throw new Error('voice ASR provider disabled in settings');
           }
-          return createVoiceInputProvider(kind, asrLanguageHint, voiceContext);
+          assertVoiceInputOwnerScopeCurrent(ownerScopeKey);
+          return createVoiceInputProvider(kind, asrLanguageHint, voiceContext, readCurrentAsrRecognitionHints());
         },
       })), {
         // Managed candidates allocate one voice-server session per provider.
@@ -2395,6 +2432,10 @@ export function registerVoiceInputIpc(): void {
       audioGate,
       pauseRefinementEnabled: true,
       prefetchShortSentence: true,
+      refineRequestBudget: voiceContext ? () => voiceContext.refineRequestBudget() : undefined,
+      sessionRotation: voiceContext
+        ? { getMaxSessionMs: () => voiceContext.maxSessionMs() }
+        : undefined,
       recoveryErrorMessage: voiceContext ? getVoiceInputRateLimitMessage : undefined,
       logger,
       callbacks: {
