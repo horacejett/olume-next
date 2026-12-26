@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mainAsciiPlugin } from './main-ascii';
+import { zodLocaleSideEffectsPlugin } from './zod-locale-side-effects';
 import { defineConfig, loadEnv } from 'vite';
 import { desktopClientBuildEnv } from '../../scripts/shared/client-endpoint-build-env.mjs';
 import { cindyRuntimeSourcePlugin } from './cindy-runtime-source';
@@ -39,6 +40,7 @@ export default defineConfig(({ command, mode }) => {
     esbuild: production ? { charset: 'ascii', supported: { 'template-literal': false } } : undefined,
     plugins: [
       production && mainAsciiPlugin(),
+      zodLocaleSideEffectsPlugin(),
       cindyRuntimeSourcePlugin(path.resolve(configDir, '../..'), mode === 'development'),
     ],
     resolve: {

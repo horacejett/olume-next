@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { mainAsciiPlugin } from './main-ascii';
+import { zodLocaleSideEffectsPlugin } from './zod-locale-side-effects';
 import path from 'node:path';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -326,7 +327,7 @@ export default defineConfig(({ command, mode }) => {
 const rendererConfig = {
   root: path.resolve(__dirname, 'src/renderer'),
   envDir: __dirname,
-  plugins: [react(), pdfjsAssetsPlugin()],
+  plugins: [react(), pdfjsAssetsPlugin(), zodLocaleSideEffectsPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src/renderer'),

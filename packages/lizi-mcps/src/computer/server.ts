@@ -3,6 +3,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { ensureZodDefaultLocale } from '../shared/zodLocale.js';
 import { jsonObjectArg } from '../json-object-arg.js';
 import { resolvePathInsideRoot, PathBoundaryError } from '../shared/assertInsidePath.js';
 import {
@@ -460,6 +461,7 @@ export function createComputerMcpServer(
     if (normalized.conflict) {
       return compatibilityAliasConflictError(name, schema, normalized.conflict);
     }
+    ensureZodDefaultLocale();
     const parsed = schema.safeParse(normalized.args);
     if (!parsed.success) {
       return validationError(name, schema, parsed.error);
@@ -1224,6 +1226,7 @@ export function createComputerMcpServer(
             ),
           };
         }
+        ensureZodDefaultLocale();
         const parsed = z.object(definition.inputShape).strict().safeParse(normalized.args);
         if (!parsed.success) {
           return {

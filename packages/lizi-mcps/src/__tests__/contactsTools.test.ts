@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { z } from 'zod';
 import DatabaseCtor from 'better-sqlite3';
 import { MakerContactsManager } from '@cindy/maker-core';
 
@@ -222,6 +223,23 @@ describe('cindy_contacts tools', () => {
     expect(forced.ok).toBe(true);
     const dupes = parseResult(await registry.call('contacts_find_duplicates', {})).data as unknown[];
     expect(dupes.length).toBeGreaterThan(0);
+  });
+
+  it('restores missing validation messages for contact tools without overwriting a custom locale', async () => {
+    const original = z.config().localeError;
+    const validation = async () => {
+      const result = parseResult(await registry.call('contacts_list', { unknownField: 1 }));
+      expect(result.errorCode).toBe('INVALID_ARGS');
+      return (result.data as { validation_errors: Array<{ message: string }> }).validation_errors[0].message;
+    };
+    try {
+      z.config({ localeError: undefined });
+      expect(await validation()).toContain('unknownField');
+      z.config({ localeError: () => '字段异常' });
+      expect(await validation()).toBe('字段异常');
+    } finally {
+      z.config({ localeError: original });
+    }
   });
 
   it('strict 校验: 未知字段 / 缺必填返回 INVALID_ARGS + schema', async () => {

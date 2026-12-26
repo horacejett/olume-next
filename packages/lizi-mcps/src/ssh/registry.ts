@@ -10,6 +10,7 @@
  */
 
 import { z } from 'zod';
+import { ensureZodDefaultLocale } from '../shared/zodLocale.js';
 
 export type SshToolCategory = 'ssh';
 
@@ -93,6 +94,7 @@ export class SshToolRegistry {
     }
 
     // strict:未知字段直接判失败(而非默默剥掉)，失败分支带 schema + hint 供自纠。
+    ensureZodDefaultLocale();
     const objSchema = z.strictObject(def.inputShape);
     const parsed = objSchema.safeParse(rawArgs ?? {});
     if (!parsed.success) {

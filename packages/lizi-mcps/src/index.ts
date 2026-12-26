@@ -9,6 +9,7 @@
 export const VERSION = '0.0.0';
 
 export * from './types.js';
+export { ensureZodDefaultLocale } from './shared/zodLocale.js';
 export * from './providers.js';
 export type { ToolCallAuthorization, ToolCallAuthorizer } from './tool-call-authority.js';
 

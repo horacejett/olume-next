@@ -21,6 +21,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { z } from 'zod';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
@@ -602,6 +603,33 @@ describe('cindy_scheduler MCP server (in-process smoke)', () => {
     expect(payload.errorCode).toBe('UNKNOWN_TOOL');
     expect(payload.data.available).toContain('schedule_create');
     await h.cleanup();
+  });
+
+  it('restores Zod default English locale when globalConfig.localeError was stripped by a bundler', async () => {
+    const prevLocaleError = z.config().localeError;
+    try {
+      z.config({ localeError: undefined });
+      const res = await h.client.callTool({
+        name: 'call_tool',
+        arguments: { name: 'schedule_list', args: { unknownField: 1 } },
+      });
+      const raw = JSON.parse(((res as { content: Array<{ text: string }> }).content[0]!).text) as {
+        ok: boolean;
+        errorCode?: string;
+        data?: { validation_errors?: Array<{ code?: string; keys?: string[]; message?: string }> };
+      };
+      expect(raw.ok).toBe(false);
+      expect(raw.errorCode).toBe('INVALID_ARGS');
+      expect(raw.data?.validation_errors?.[0]).toMatchObject({
+        code: 'unrecognized_keys',
+        keys: ['unknownField'],
+      });
+      expect(raw.data?.validation_errors?.[0]?.message).toContain('Unrecognized key');
+      expect(raw.data?.validation_errors?.[0]?.message).toContain('unknownField');
+    } finally {
+      z.config({ localeError: prevLocaleError });
+      await h.cleanup();
+    }
   });
 
   it('call_tool(schedule_create, missing required field) returns INVALID_ARGS with schema', async () => {
