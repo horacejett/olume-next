@@ -82,6 +82,34 @@ describe('IM owner-scoped storage', () => {
     fs.rmSync(mocks.root, { recursive: true, force: true });
   });
 
+  // Unit: confirm real file removal, including a backup or legacy copy that could
+  // otherwise be restored by the next read. Only the selected unlink is faulted.
+  it.each(['primary', 'backup', 'legacy'] as const)('reports a failed unlink of the %s secret copy', copy => {
+    setSession('cloud', 'cloud-a');
+    const key = 'telegram-bot-token';
+    expect(ownerScopedImSecrets.write(key, 'invalid-test-token')).toBe(true);
+    const target = __testing.scopedSecretPath(key)!;
+    const blockedPath = copy === 'legacy' ? writeLegacySecret(key, 'invalid-legacy-token')
+      : copy === 'backup' ? `${target}.bak` : target;
+    if (copy === 'backup') fs.renameSync(target, blockedPath);
+
+    const unlink = fs.unlinkSync;
+    const failure = vi.spyOn(fs, 'unlinkSync').mockImplementation((file) => {
+      if (file === blockedPath) throw Object.assign(new Error('synthetic unlink failure'), { code: 'EACCES' });
+      return unlink(file);
+    });
+
+    try {
+      expect(ownerScopedImSecrets.removeConfirmed?.(key)).toBe(false);
+      expect(fs.existsSync(blockedPath)).toBe(true);
+    } finally {
+      failure.mockRestore();
+    }
+
+    expect(ownerScopedImSecrets.removeConfirmed?.(key)).toBe(true);
+    expect(ownerScopedImSecrets.readResult?.(key)).toEqual({ kind: 'missing' });
+  });
+
   it('Discord 授权快照区分当前账户与凭据替换，不读取明文', () => {
     const key = 'discord-owner-user-id';
     expect(() => ownerScopedImSecretRevision(key)).toThrow('IM_ACCOUNT_SCOPE_UNAVAILABLE');
