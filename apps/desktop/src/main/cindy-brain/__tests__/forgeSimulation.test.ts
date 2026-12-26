@@ -88,6 +88,22 @@ it.each(['did-session-archived', 'did-session-updated', 'did-approval-start', 'd
   },
 );
 
+it.each([
+  { name: 'did-message-created', data: { role: 'user', content: 'example' } },
+  { name: 'did-task-state-changed', data: { state: { running: true } } },
+  { name: 'did-tool-execution', data: { eventType: 'start', payload: {} } },
+  { name: 'did-native-recovery', data: { engine: 'pi', nativeEvent: 'retry', metadata: {} } },
+] as const)('rejects $name even for previously approved manifests with dormant declarations', async event => {
+  const ghost: InstalledGhost = {
+    ...approved, manifest: { ...approved.manifest, subscribe: {
+      topics: ['message', 'task-state', 'tool-execution', 'native-recovery', 'composer-state'],
+    } },
+  };
+  await expect(simulateForgePlugin({ instanceId, scenario: { kind: 'event', ...event } }, {
+    isCurrent: () => true, readInstall: () => ghost,
+  })).resolves.toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_SIMULATION' });
+});
+
 it('projects independent child receipts only for turn subscribers', async () => {
   const scenario = {
     kind: 'event', name: 'did-subagent-usage',

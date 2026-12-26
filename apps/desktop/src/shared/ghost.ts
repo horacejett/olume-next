@@ -13,6 +13,9 @@ import { parseMailReader } from '@cindy/maker-shared/mail-message';
 import { parsePluginAuthorizationRequest, type PluginAuthorizationRequest, type PluginAuthorizationResult } from '@cindy/device-link';
 import {
   type GhostRecommendation,
+  getPluginHostUi,
+  GHOST_COMPOSER_STATE_TOPIC,
+  type GhostSubscribeTopic as GhostDeclaredSubscribeTopic,
   GHOST_LOCALES,
   isGhostCindyModelActionsDeclaration,
   GHOST_MANIFEST_SUMMARY_MAX_CHARS,
@@ -652,15 +655,23 @@ export interface GhostCindyNeeds {
 }
 
 /**
- * 订阅槽 did- 旁听主题(卡槽①,2026-07-12 开闸)。v1 全部是**元数据级**:
- * turn = 轮次开始/结束(agent/模型/耗时/用量,不含消息内容);
- * activity = 轮次内思考/审批/等待用户输入的开始结束边界(只含 id 元数据);
- * session = 会话创建/归档/切换(切换 = 用户把哪个会话切到台前,2026-07-13 增)。
- * 正文级主题(消息内容旁听)刻意不开——隐私最重,等真实场景再议,权限文案
- * 也要另分一档。
+ * 本机支持的通知主题。协议清单还会保留新版本的声明，不能据此开放通知。
+ * turn 包括轮次与独立子任务用量，session 包括会话切换与标题变更，
+ * activity 只暴露思考、审批和等待输入的起止时机。
  */
-export const GHOST_SUBSCRIBE_TOPICS = ['turn', 'session', 'activity'] as const;
+export const GHOST_SUBSCRIBE_TOPICS = ['turn', 'session', 'activity'] as const satisfies readonly GhostDeclaredSubscribeTopic[];
 export type GhostSubscribeTopic = (typeof GHOST_SUBSCRIBE_TOPICS)[number];
+
+export const GHOST_TASK_EVENT_TOPICS = ['message', 'task-state', 'tool-execution', 'native-recovery', GHOST_COMPOSER_STATE_TOPIC] as const;
+export type GhostTaskEventTopic = (typeof GHOST_TASK_EVENT_TOPICS)[number];
+export function declaredGhostTaskEventTopics(manifest: Pick<GhostManifest, 'subscribe'>): GhostTaskEventTopic[] {
+  return GHOST_TASK_EVENT_TOPICS.filter(topic => manifest.subscribe?.topics?.includes(topic));
+}
+
+function ghostDeclaresComposerState(manifest: GhostManifest): boolean {
+  const capabilities = getPluginHostUi(manifest)?.capabilities;
+  return capabilities?.includes('draft') === true && capabilities.includes('context');
+}
 
 /**
  * 订阅槽 will- 拦截钩子(真 hook:主机停等裁决)。两个点,一进一出:
@@ -738,7 +749,7 @@ export type GhostSubscribeHook = (typeof GHOST_SUBSCRIBE_HOOKS)[number] | GhostC
  * 拦截(停等裁决);没声明的主题/钩子,网关不挂处理段(接口不存在)。
  */
 export interface GhostSubscribeNeeds {
-  topics?: GhostSubscribeTopic[];
+  topics?: GhostDeclaredSubscribeTopic[];
   hooks?: GhostSubscribeHook[];
 }
 
@@ -2111,6 +2122,39 @@ export function ghostHarnessApprovalKey(harness: GhostHarnessDecl): string {
   ]);
 }
 
+/** Project only topics supported by the host. This is display metadata, never an approval. */
+export function ghostTopicPermissionItems(
+  manifest: GhostManifest,
+  supportedTopics: readonly GhostDeclaredSubscribeTopic[],
+): GhostPermissionItem[] {
+  const topics = manifest.subscribe?.topics?.filter(topic => supportedTopics.includes(topic));
+  if (!topics?.length) return [];
+  const items: GhostPermissionItem[] = [];
+  const labels = {
+    message: 'subscribeMessage', 'task-state': 'subscribeTaskState', 'tool-execution': 'subscribeToolExecution',
+    'native-recovery': 'subscribeNativeRecovery', [GHOST_COMPOSER_STATE_TOPIC]: 'subscribeComposerState',
+  } as const;
+  for (const topic of declaredGhostTaskEventTopics({ subscribe: { topics } })) {
+    if (topic === GHOST_COMPOSER_STATE_TOPIC && !ghostDeclaresComposerState(manifest)) continue;
+    const labelKey = labels[topic];
+    items.push({ key: `subscribe:topics:${topic}`, kind: 'subscribe', labelKey, detailKey: `${labelKey}Detail` });
+  }
+  // turn/session 保留同一历史键，单独声明 activity 只显示独立授权项。
+  // 后者涉及审批和等待输入的时序，升级时必须逐项提示。
+  if (topics.includes('turn') || topics.includes('session')) {
+    items.push({ key: 'subscribe:topics', kind: 'subscribe', labelKey: 'subscribeTopics' });
+  }
+  if (topics.includes('activity')) {
+    items.push({
+      key: 'subscribe:topics:activity',
+      kind: 'subscribe',
+      labelKey: 'subscribeActivity',
+      detailKey: 'subscribeActivityDetail',
+    });
+  }
+  return items;
+}
+
 export function ghostPermissionItems(manifest: GhostManifest): GhostPermissionItem[] {
   const items: GhostPermissionItem[] = [];
   for (const [category, actions] of Object.entries(manifest.cindy ?? {})) {
@@ -2449,33 +2493,7 @@ export function ghostPermissionItems(manifest: GhostManifest): GhostPermissionIt
     items.push({ key: 'routine-events', kind: 'subscribe', labelKey: 'routineEvents', detail: manifest.routineEvents.events.map((event) => `${event.name} (${event.type}: ${event.fields.join(", ")})`).join(', ') });
   }
   if (manifest.subscribe) {
-      // 订阅两档分列:旁听(元数据)常规位;拦截是全部槽里权限最重的一档,
-      // unshift 排到清单最顶(敏感项排最上)。
-      const topics = manifest.subscribe?.topics;
-      if (topics?.length) {
-        // 旧 key 只在真订了 turn / session 时产出:纯 activity 插件不该在确认框里
-        // 多出一行"旁听轮次与会话事件"——网关根本不给它投 turn / session,那行是凭空
-        // 多报的能力,用户可能据此误拒。存量已批准插件必然含 turn 或 session(activity
-        // 是本版新增),所以旧 key 对它们照旧产出,批准状态不 churn。
-        if (topics.includes('turn') || topics.includes('session')) {
-          items.push({ key: 'subscribe:topics', kind: 'subscribe', labelKey: 'subscribeTopics' });
-        }
-        // activity 单列一项(不并进 subscribe:topics):它暴露的是"用户此刻正被要求
-        // 批准某个操作 / 正被问问题"的行为时序,比 turn / session 的统计元数据敏感
-        // 一档,文案也要另讲。更要紧的是权限扩张检测——diffGhostPermissionItems 按
-        // key + detail 比对,若 activity 并进固定的 subscribe:topics,已装插件从
-        // topics:["turn"] 更新到 ["turn","activity"] 时 added 为空,plugin-market
-        // 的复核就不会拦,用户会在毫不知情的情况下多给出审批时序。旧 key 保持原样,
-        // 只声明 turn / session 的存量插件权限清单逐字不变(批准状态不 churn)。
-        if (topics.includes('activity')) {
-          items.push({
-            key: 'subscribe:topics:activity',
-            kind: 'subscribe',
-            labelKey: 'subscribeActivity',
-            detailKey: 'subscribeActivityDetail',
-          });
-        }
-      }
+      items.push(...ghostTopicPermissionItems(manifest, GHOST_SUBSCRIBE_TOPICS));
       if (manifest.subscribe?.hooks?.length) {
         // 拦截钩按点分列(入口=改用户消息、出口=读并重渲 AI 回复,后者更敏感);
         // 整体 unshift 到清单最顶(拦截是全部槽里权限最重的一档),内部保持
@@ -5150,7 +5168,7 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
         }
         list.push(item);
       }
-      if (field === 'topics') subscribe.topics = list as GhostSubscribeTopic[];
+      if (field === 'topics') subscribe.topics = list as GhostDeclaredSubscribeTopic[];
       else subscribe.hooks = list as GhostSubscribeHook[];
     }
     if (Object.keys(subscribe).length === 0) {
@@ -8115,6 +8133,23 @@ export type GhostDidEventName =
   | 'did-session-switched'
   | 'did-session-updated'
   | GhostActivityEventName;
+
+/** 预演与真实通知共用事件归属，防止未知事件或错误的主题绕过声明。 */
+export const GHOST_DID_EVENT_TOPICS = Object.freeze({
+  'did-turn-start': 'turn',
+  'did-turn-end': 'turn',
+  'did-subagent-usage': 'turn',
+  'did-session-created': 'session',
+  'did-session-archived': 'session',
+  'did-session-switched': 'session',
+  'did-session-updated': 'session',
+  'did-thinking-start': 'activity',
+  'did-thinking-end': 'activity',
+  'did-approval-start': 'activity',
+  'did-approval-end': 'activity',
+  'did-user-input-start': 'activity',
+  'did-user-input-end': 'activity',
+} satisfies Record<GhostDidEventName, GhostSubscribeTopic>);
 
 /** did-turn-start 载荷(全元数据,无消息内容)。 */
 export interface GhostEventTurnStartData {
