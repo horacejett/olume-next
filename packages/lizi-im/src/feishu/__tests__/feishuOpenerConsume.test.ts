@@ -86,7 +86,7 @@ vi.mock('../wsClient.js', () => ({
 }));
 
 vi.mock('../storage.js', () => ({
-  readCredentials: () => null,
+  readCredentials: vi.fn(() => null),
   readOwnerOpenId: () => null,
   readLifecycleAnnouncement: () => true,
   writeLifecycleAnnouncement: vi.fn(),
@@ -122,6 +122,8 @@ vi.mock('../moduleScope.js', async (importOriginal) => ({
 import { FeishuIM } from '../index.js';
 import { feishuEvents } from '../events.js';
 import * as streamingText from '../streamingText.js';
+import * as storage from '../storage.js';
+import * as wsClient from '../wsClient.js';
 
 let im: FeishuIM;
 
@@ -423,6 +425,108 @@ describe('FeishuIM opener consumption failure semantics', () => {
     resolvePatch();
     await expect(helpP).resolves.toEqual({ messageId: 'om_help' });
     expect(outboundMocks.sendText).toHaveBeenCalledWith('g/oc_c/omt_t', '/help', undefined);
+  });
+
+  it('非默认实例退订状态、消息和卡片时只移除自身的回调', async () => {
+    const bot = new FeishuIM({} as IMHost, { ipc: false });
+    const listener = vi.fn();
+    const stopDefault = [im.onStatusChange(listener), im.onMessage(listener), im.onCardAction(listener)];
+    const stopBot = [bot.onStatusChange(listener), bot.onMessage(listener), bot.onCardAction(listener)];
+    try {
+      await bot.dispose();
+      for (const off of stopBot) off();
+      await bot.init();
+      for (const event of ['imStatus', 'message', 'cardAction']) {
+        expect(bot.scope.events.listeners(event)).not.toContain(listener);
+        expect(im.scope.events.listeners(event)).toContain(listener);
+      }
+    } finally {
+      for (const off of stopDefault) off();
+      await bot.dispose();
+    }
+  });
+
+  it('同一实例重复启停后恢复暂存卡和退避，迟到回调不消耗新账号的队列', async () => {
+    vi.useFakeTimers();
+    const [oldConnected] = im.scope.events.listeners('imStatus');
+    const observer = vi.fn();
+    const offObserver = im.onStatusChange(observer);
+    await im.dispose();
+    await im.dispose();
+    expect(im.scope.events.listenerCount('imStatus')).toBe(1);
+    outboundMocks.getAccountEpoch.mockReturnValue(1);
+    const entry = { userId: 'ou_new', openerId: 'om_new', markdown: '新回复' };
+    outboundMocks.drainDeferredOpenerConsumes.mockReturnValueOnce([entry]).mockReturnValueOnce([entry]);
+    vi.mocked(streamingText.patchMarkdown).mockRejectedValueOnce(new Error('rate limited'));
+    outboundMocks.recallOwnMessageWith.mockResolvedValueOnce(false);
+
+    // 无凭证时先进入空闲；之后重新绑定，不应叠加内部监听。
+    await im.init();
+    expect(im.scope.events.listenerCount('imStatus')).toBe(2);
+    oldConnected({ kind: 'connected', appId: 'cli_old' });
+    expect(outboundMocks.drainDeferredOpenerConsumes).not.toHaveBeenCalled();
+    vi.mocked(storage.readCredentials).mockReturnValueOnce({
+      appId: 'cli_new', appSecret: 'fixture', service: 'feishu',
+    });
+    vi.mocked(wsClient.start).mockImplementationOnce(async ({ appId }) => {
+      feishuEvents.emit('imStatus', { kind: 'connected', appId });
+      return 'connected';
+    });
+    await im.init();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(observer).toHaveBeenCalledExactlyOnceWith({ kind: 'connected', appId: 'cli_new' });
+    expect(streamingText.patchMarkdown).toHaveBeenCalledExactlyOnceWith('om_new', '新回复');
+    expect(outboundMocks.drainDeferredOpenerConsumes).toHaveBeenCalledTimes(1);
+    expect(outboundMocks.deferOpenerConsume).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(streamingText.patchMarkdown).toHaveBeenCalledTimes(2);
+    expect(outboundMocks.sendInteractive).not.toHaveBeenCalled();
+    offObserver();
+    await im.dispose();
+    expect(im.scope.events.listenerCount('imStatus')).toBe(0);
+  });
+
+  it('退避到期时已切换账号，不得提前取走新账号的暂存卡', async () => {
+    vi.useFakeTimers();
+    outboundMocks.drainDeferredOpenerConsumes.mockReturnValueOnce([
+      { userId: 'ou_old', openerId: 'om_old', markdown: '旧回复' },
+    ]);
+    vi.mocked(streamingText.patchMarkdown).mockRejectedValueOnce(new Error('rate limited'));
+    outboundMocks.recallOwnMessageWith.mockResolvedValueOnce(false);
+    feishuEvents.emit('imStatus', { kind: 'connected', appId: 'cli_old' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outboundMocks.deferOpenerConsume).toHaveBeenCalledTimes(1);
+    outboundMocks.getAccountEpoch.mockReturnValue(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(outboundMocks.drainDeferredOpenerConsumes).toHaveBeenCalledTimes(1);
+    feishuEvents.emit('imStatus', { kind: 'connected', appId: 'cli_new' });
+    expect(outboundMocks.drainDeferredOpenerConsumes).toHaveBeenCalledTimes(2);
+  });
+
+  it('重启后撤权仍只停止一次，已撤权实例不重新连接或排空', async () => {
+    await im.dispose();
+    const controller = new AbortController();
+    const signal = controller.signal;
+    im = new FeishuIM({} as IMHost, {
+      requestGuard: { signal, assertCurrent: () => signal.throwIfAborted() },
+    });
+    await im.dispose();
+    await im.init();
+    await im.init();
+    vi.mocked(wsClient.stop).mockClear();
+    controller.abort();
+    expect(wsClient.stop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      reason: 'request-guard-aborted', announceOffline: false, discardPendingTopicLeases: true,
+    }));
+    await im.dispose();
+    const read = vi.mocked(storage.readCredentials);
+    read.mockClear();
+    await im.init();
+    expect(read).not.toHaveBeenCalled();
+    feishuEvents.emit('imStatus', { kind: 'connected', appId: 'cli' });
+    expect(im.scope.events.listenerCount('imStatus')).toBe(0);
+    expect(outboundMocks.drainDeferredOpenerConsumes).not.toHaveBeenCalled();
+    expect(wsClient.start).not.toHaveBeenCalled();
   });
 
   it('保持连接时重新入队后按退避再排空, 不依赖下一次 connected', async () => {

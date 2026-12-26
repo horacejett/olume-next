@@ -1059,6 +1059,36 @@ describe('feishu outbound lane routing', () => {
     expect(outbound.claimPatchableOpener('g/oc_g/omt_p8')).toBeNull();
   });
 
+  it('同一飞书应用只在同一宿主账号代次保留暂存卡与话题锚点', () => {
+    let generation = 0;
+    const accountScope: NonNullable<IMHost['accountScope']> = {
+      capture: () => generation,
+      isCurrent: token => token === generation,
+      run: (_token, operation) => operation(),
+    };
+    runInScope(createFeishuScope({ host: { accountScope } as IMHost }), () => {
+      outbound.bindClient(creds);
+      const epoch = outbound.getAccountEpoch();
+      outbound.pushReplyAnchor('ou_owner', 'om_old');
+      outbound.pushPatchableOpener('ou_owner', 'om_old', 'om_trigger');
+      outbound.deferOpenerConsume({ userId: 'ou_owner', openerId: 'om_queued', markdown: '旧回复' });
+      outbound.unbindClient();
+      outbound.bindClient(creds);
+      expect(outbound.getAccountEpoch()).toBe(epoch);
+      expect(outbound.getOpenerTrigger('ou_owner')).toBe('om_trigger');
+      expect(outbound.drainDeferredOpenerConsumes()).toHaveLength(1);
+
+      outbound.deferOpenerConsume({ userId: 'ou_owner', openerId: 'om_queued', markdown: '旧回复' });
+      outbound.unbindClient();
+      generation++;
+      outbound.bindClient(creds);
+      expect(outbound.getAccountEpoch()).toBeGreaterThan(epoch);
+      expect(outbound.getOpenerTrigger('ou_owner')).toBeUndefined();
+      expect(outbound.claimPatchableOpener('ou_owner')).toBeNull();
+      expect(outbound.drainDeferredOpenerConsumes()).toHaveLength(0);
+    });
+  });
+
   it('同账号重连(rebind 同凭证)保留 pending opener, 仍可被认领', async () => {
     outbound.pushReplyAnchor('g/oc_g/omt_keep', 'om_opener');
     outbound.pushPatchableOpener('g/oc_g/omt_keep', 'om_opener');

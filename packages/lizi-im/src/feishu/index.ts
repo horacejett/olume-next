@@ -39,7 +39,6 @@ import {
 import * as wsClient from './wsClient.js';
 import * as storage from './storage.js';
 import * as ownerGuard from './ownerGuard.js';
-import { feishuEvents } from './events.js';
 import {
   cancelAppRegistration,
   clearAndDisconnect,
@@ -77,7 +76,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
   /** 本实例的作用域: 所有模块状态、事件总线与凭证键名都挂在它上面。 */
   readonly scope: FeishuScope;
   /** 重连空窗暂存的开场白卡消费在连接就绪后排空(见 deferOpenerConsume)。 */
-  private readonly offImStatus: () => void;
+  private offLifecycle?: () => void;
   /** 串行排空, 避免 connected 与失败重试重叠处理同一条目。 */
   private flushChain: Promise<void> = Promise.resolve();
   /** 正在排空的条目: 兜底发送等它结束, 不另发一份相同终态。 */
@@ -101,8 +100,6 @@ export class FeishuIM extends BaseIM implements ChannelIM {
   private retryFlushTimer: ReturnType<typeof setTimeout> | null = null;
   private retryFlushAttempt = 0;
   private replyFileRecoveryKick?: () => void;
-  private disposed = false;
-  private readonly offRequestGuard?: () => void;
 
   private readonly resultOnlyReplies: () => boolean;
   private readonly reactionsEnabled?: () => boolean;
@@ -138,30 +135,38 @@ export class FeishuIM extends BaseIM implements ChannelIM {
         value: (...args: unknown[]) => runInScope(this.scope, () => method.apply(this, args)),
       });
     }
+    this.attachLifecycle();
+  }
+
+  // 设置页的同一实例可随账号或绑定移交而反复 dispose → init。
+  // 用本轮退订函数识别已失效的回调，只管理 SDK 自身的监听，不移除宿主订阅。
+  private attachLifecycle(): void {
+    if (this.offLifecycle) return;
+    const { events, requestGuard: guard } = this.scope;
     const onImStatus = (status: IMStatus) => {
-      if (status.kind !== 'connected') return;
+      if (this.offLifecycle !== detach || status.kind !== 'connected') return;
       this.resetConnectedFlushRetry();
       void this.flushDeferredOpenerConsumes();
     };
-    this.scope.events.on('imStatus', onImStatus);
-    this.offImStatus = () => this.scope.events.off('imStatus', onImStatus);
-    const guard = options.requestGuard;
-    if (guard) {
-      const onGuardAbort = () => {
-        if (this.disposed) return;
-        void runInScope(this.scope, () => wsClient.stop({
-          announceOffline: false,
-          reason: 'request-guard-aborted',
-          discardPendingTopicLeases: true,
-        })).catch(() => undefined);
-      };
-      if (guard.signal.aborted) {
-        onGuardAbort();
-      } else {
-        guard.signal.addEventListener('abort', onGuardAbort, { once: true });
-        this.offRequestGuard = () => guard.signal.removeEventListener('abort', onGuardAbort);
-      }
-    }
+    const onGuardAbort = () => {
+      if (this.offLifecycle !== detach) return;
+      detach();
+      void runInScope(this.scope, () => wsClient.stop({
+        announceOffline: false,
+        reason: 'request-guard-aborted',
+        discardPendingTopicLeases: true,
+      })).catch(() => undefined);
+    };
+    const detach = () => {
+      this.offLifecycle = undefined;
+      this.resetConnectedFlushRetry();
+      events.off('imStatus', onImStatus);
+      guard?.signal.removeEventListener('abort', onGuardAbort);
+    };
+    this.offLifecycle = detach;
+    events.on('imStatus', onImStatus);
+    if (guard?.signal.aborted) onGuardAbort();
+    else guard?.signal.addEventListener('abort', onGuardAbort, { once: true });
   }
 
   private openerConsumeKey(userId: string, kind: 'markdown' | 'spec'): string {
@@ -241,7 +246,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
    * 用递增延迟 + 次数上限, 避免限流/权限/服务故障持续失败时零延迟 REST 风暴。
    */
   private scheduleConnectedFlushRetry(): void {
-    if (this.disposed || this.retryFlushTimer) return;
+    if (!this.offLifecycle || this.retryFlushTimer) return;
     const delay = CONNECTED_FLUSH_RETRY_DELAYS_MS[this.retryFlushAttempt];
     if (delay === undefined) {
       this.log.warn(
@@ -249,12 +254,15 @@ export class FeishuIM extends BaseIM implements ChannelIM {
       );
       return;
     }
-    this.retryFlushTimer = setTimeout(() => {
+    const epoch = outbound.getAccountEpoch();
+    const timer = setTimeout(() => {
+      if (this.retryFlushTimer !== timer) return;
       this.retryFlushTimer = null;
-      if (this.disposed || !outbound.getBoundClient()) return;
+      if (!this.offLifecycle || outbound.getAccountEpoch() !== epoch || !outbound.getBoundClient()) return;
       this.retryFlushAttempt += 1;
       void this.flushDeferredOpenerConsumes();
     }, delay);
+    this.retryFlushTimer = timer;
   }
 
   private flushDeferredOpenerConsumes(): Promise<void> {
@@ -411,6 +419,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
         this.flushingOpenerConsumes.delete(openerId);
       }
     }
+    if (outbound.getAccountEpoch() !== epoch) return;
     if (requeued) this.scheduleConnectedFlushRetry();
     else this.retryFlushAttempt = 0;
   }
@@ -418,6 +427,8 @@ export class FeishuIM extends BaseIM implements ChannelIM {
   // ── lifecycle ───────────────────────────────────────────────────────────────
 
   async init(): Promise<void> {
+    if (this.scope.requestGuard?.signal.aborted) return;
+    this.attachLifecycle();
     this.log.info('init starting');
     const announceEnabled = storage.readLifecycleAnnouncement();
     wsClient.setLifecycleAnnouncement(announceEnabled);
@@ -447,15 +458,12 @@ export class FeishuIM extends BaseIM implements ChannelIM {
 
   async dispose(strict = false): Promise<void> {
     this.log.info('dispose');
-    this.disposed = true;
-    this.resetConnectedFlushRetry();
+    this.offLifecycle?.();
     for (const timer of this.completedOpenerConsumeTimers.values()) clearTimeout(timer);
     this.completedOpenerConsumeTimers.clear();
     this.completedOpenerConsumes.clear();
     this.pendingFallbackOpenerIds.clear();
     this.notedFallbackStacks.clear();
-    this.offImStatus();
-    this.offRequestGuard?.();
     cancelAppRegistration();
     await this.flushChain.catch(() => undefined);
     await wsClient.stop({
@@ -502,18 +510,18 @@ export class FeishuIM extends BaseIM implements ChannelIM {
   // ── inbound subscriptions ───────────────────────────────────────────────────
 
   onMessage(handler: (e: IMMessageEvent) => void): () => void {
-    feishuEvents.on('message', handler);
-    return () => feishuEvents.off('message', handler);
+    this.scope.events.on('message', handler);
+    return () => this.scope.events.off('message', handler);
   }
 
   onCardAction(handler: (e: IMCardActionEvent) => void): () => void {
-    feishuEvents.on('cardAction', handler);
-    return () => feishuEvents.off('cardAction', handler);
+    this.scope.events.on('cardAction', handler);
+    return () => this.scope.events.off('cardAction', handler);
   }
 
   onStatusChange(handler: (s: IMStatus) => void): () => void {
-    feishuEvents.on('imStatus', handler);
-    return () => feishuEvents.off('imStatus', handler);
+    this.scope.events.on('imStatus', handler);
+    return () => this.scope.events.off('imStatus', handler);
   }
 
   // ── outbound ────────────────────────────────────────────────────────────────
