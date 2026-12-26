@@ -64,11 +64,14 @@ it('requires the exact Forge registry key and matching approval provenance', () 
   expect(readForgeSimulationInstall(manager, instanceId)).toBeNull();
 });
 
-it.each(['did-session-archived', 'did-approval-start', 'did-thinking-end', 'did-user-input-start'] as const)(
+it.each(['did-session-archived', 'did-session-updated', 'did-approval-start', 'did-thinking-end', 'did-user-input-start'] as const)(
   'uses the actual subscription for %s and drops the simulation queue', async name => {
     const release = vi.spyOn(GhostSubscriptionGateway.prototype, 'dropGhost');
     const simulate = (ghost: InstalledGhost) => simulateForgePlugin({
-      instanceId, scenario: { kind: 'event', name, data: {} },
+      instanceId,
+      scenario: name === 'did-session-updated'
+        ? { kind: 'event', name, data: { changes: { title: 'Renamed' } } }
+        : { kind: 'event', name, data: {} },
     }, { isCurrent: () => true, readInstall: () => ghost });
     try {
       await expect(simulate(approved)).resolves.toMatchObject({ ok: true, wouldDeliver: false });

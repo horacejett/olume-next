@@ -493,8 +493,10 @@ export function broadcastSessionPatched(
   sessionId: string,
   patch: Record<string, unknown>,
   ownerScope?: OwnerScope,
+  titleRepeatsInput = false,
 ): void {
   if (ownerScope !== undefined && !isOwnerScopeCurrent(ownerScope)) return;
+  if (!titleRepeatsInput) notifyGhostSessionChange(sessionId, { title: patch.title }, ownerScope === undefined ? undefined : () => isOwnerScopeCurrent(ownerScope));
   const hasCapturedScope = ownerScope !== undefined && ownerScope !== null;
   const ownerStamp = hasCapturedScope ? ownerScope.ownerStamp : getSafeOwnerPushStamp();
   try {
@@ -713,16 +715,32 @@ function notifyGhostSessionStatusChange(
   sessionId: string,
   status: unknown,
   workingDir?: string | null,
+  isCurrent?: () => boolean,
 ): void {
-  if (status === 'active' || status === 'archived') requestSessionArchiveSync();
-  if (status !== 'archived') return;
+  notifyGhostSessionChange(sessionId, { status, workingDir }, isCurrent);
+}
+
+function notifyGhostSessionChange(
+  sessionId: string,
+  change: { status?: unknown; workingDir?: string | null; title?: unknown },
+  isCurrent?: () => boolean,
+): void {
+  if (change.status === 'active' || change.status === 'archived') requestSessionArchiveSync();
+  const archived = change.status === 'archived';
+  const title = change.title;
+  const renamed = typeof title === 'string' && !isProvisionalSession(sessionId);
+  if (!archived && !renamed) return;
   void import('../../cindy-brain/index.js')
-    .then((m) =>
-      m.notifyGhostSessionEvent('archived', {
-        sessionId,
-        ...(workingDir ? { workdir: workingDir } : {}),
-      }),
-    )
+    .then((m) => {
+      if (isCurrent?.() === false) return;
+      if (archived) {
+        m.notifyGhostSessionEvent('archived', {
+          sessionId,
+          ...(change.workingDir ? { workdir: change.workingDir } : {}),
+        });
+      }
+      if (renamed) m.notifyGhostSessionEvent('updated', { sessionId, changes: { title } });
+    })
     .catch(() => {});
 }
 
@@ -1326,6 +1344,7 @@ export async function persistSessionTitleIfStillDraft(
   sessionId: string,
   title: string,
   expectedTitle: string = DEFAULT_DRAFT_SESSION_TITLE,
+  repeatsInput = false,
 ): Promise<boolean> {
   const ownerScope = captureOwnerScope();
   const cleanTitle = normalizeAutoTitle(title);
@@ -1357,7 +1376,7 @@ export async function persistSessionTitleIfStillDraft(
     workspaceKind: updated.workspaceKind,
   });
   if (isOwnerScopeCurrent(ownerScope)) {
-    broadcastSessionPatched(sessionId, { title: cleanTitle }, ownerScope);
+    broadcastSessionPatched(sessionId, { title: cleanTitle }, ownerScope, repeatsInput);
   }
   return true;
 }

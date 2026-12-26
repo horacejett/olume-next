@@ -3144,13 +3144,14 @@ export function runGhostAssistantReplyHook(
  * → did-session-*。任何异常吞掉,绝不影响会话主流程。
  */
 export function notifyGhostSessionEvent(
-  kind: 'created' | 'archived' | 'switched',
-  data: { sessionId: string; workdir?: string },
+  kind: 'created' | 'archived' | 'switched' | 'updated',
+  data: { sessionId: string; workdir?: string; changes?: { title?: string } },
   shouldPublish: () => boolean | Promise<boolean> = () => true,
   onRetry: () => void = () => {},
 ): void {
   void (async () => {
     try {
+      const owner = ghostOwnerScope.capture();
       // 快路径:没人订 session topic 就不查 DB(纯内存判断,调用方零负担)。
       const hasSubscriber = availableGhosts().some(
         (g) => g.enabled && g.manifest.subscribe?.topics?.includes('session'),
@@ -3174,13 +3175,16 @@ export function notifyGhostSessionEvent(
           : data;
       // switched 在异步归一、资格查询完成后再确认一次焦点代次；确认与去重在同一步完成。
       if (!(await shouldPublish())) return;
+      if (!ghostOwnerScope.isCurrent(owner) || !ghostOwnerScope.isStable(owner)) return;
       getGhostSubscriptionGateway().publish(
         'session',
         kind === 'created'
           ? 'did-session-created'
           : kind === 'archived'
             ? 'did-session-archived'
-            : 'did-session-switched',
+            : kind === 'updated'
+              ? 'did-session-updated'
+              : 'did-session-switched',
         payload,
       );
     } catch {
