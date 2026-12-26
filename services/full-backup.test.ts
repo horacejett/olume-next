@@ -399,12 +399,8 @@ test('V4 未迁移数据不能生成当前冷备，显式启动迁移保留旧�
   expect(await f.create(path.join(f.root, 'v5-backup'))).toMatchObject({ status: 'ok' });
 });
 
-// 行为：真实 HTTP/WS 写入四类数据，恢复新目录后仍可登录、查设备/伙伴并下载原附件。
-test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销旧会话并保留身份', async () => {
-  const f = await fixture();
-  const first = await serve(f.env);
-  const tokens = await first.login();
-  const socket = new WebSocket(first.base.replace('http:', 'ws:') + '/api/device-link/ws', { headers: { Authorization: `Bearer ${tokens.accessToken}` } });
+async function registerDesktop(base: string, token: string) {
+  const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/device-link/ws', { headers: { Authorization: `Bearer ${token}` } });
   cleanups.push(async () => { socket.terminate(); });
   await once(socket, 'open');
   const ready = once(socket, 'message');
@@ -412,6 +408,21 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
     deviceName: '冷备份设备', platform: 'darwin', appVersion: 'test', busy: false, remoteControlEnabled: true,
   } }));
   expect(JSON.parse(String((await ready)[0])).kind).toBe('hello-ack');
+}
+
+// 行为：真实 HTTP/WS 写入四类数据，恢复新目录后仍可登录、查设备/伙伴并下载原附件。
+test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销旧会话并保留身份', async () => {
+  const f = await fixture();
+  const first = await serve(f.env);
+  const tokens = await first.login();
+  await registerDesktop(first.base, tokens.accessToken);
+  const hostRoute = '/api/device-link/plugin-automation-host';
+  const key = 'local/notes';
+  const run = { key, action: 'acquire', runId: 'before-restore' };
+  expect((await first.http(hostRoute, { method: 'PUT', headers: {
+    Authorization: 'Bearer ' + tokens.accessToken, 'Content-Type': 'application/json',
+  }, body: JSON.stringify({ key, revision: 0, useThisDevice: true }) })).status).toBe(200);
+  expect(await (await first.request(hostRoute + '/run', tokens.accessToken, run)).json()).toMatchObject({ granted: true });
   const profile = await (await first.request('/v1/me', tokens.accessToken)).json();
   const bot = await (await first.request('/v1/actors', tokens.accessToken, {
     operationId: 'cold-bot', kind: 'bot', externalId: 'cold-bot', name: '冷备份伙伴',
@@ -490,6 +501,12 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
   expect((await (await second.request('/v1/me', renewed.accessToken)).json()).actor.id).toBe(profile.actor.id);
   const devices = await (await second.request('/api/device-link/devices', renewed.accessToken)).json();
   expect(devices.devices[0]).toMatchObject({ deviceId: 'cold-desktop', online: false });
+  expect((await second.request(hostRoute + '/run', tokens.accessToken, run)).status).toBe(401);
+  await registerDesktop(second.base, renewed.accessToken);
+  expect(await (await second.request(hostRoute + '?key=' + encodeURIComponent(key), renewed.accessToken)).json())
+    .toEqual({ revision: 1, selected: false, isPrimary: false, deviceName: null, deviceId: null });
+  expect(await (await second.request(hostRoute + '/run', renewed.accessToken, { ...run, action: 'renew' })).json())
+    .toEqual({ granted: false, validForMs: 0 });
   const restoredMedia = await (await second.request(`/v1/conversations/${room.id}/media/${media.id}`, renewed.accessToken)).json();
   const download = new URL(restoredMedia.url);
   expect(await (await second.http(download.pathname + download.search)).text()).toBe(bytes);
