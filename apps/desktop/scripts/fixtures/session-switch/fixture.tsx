@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MessageStream } from '../../../src/renderer/components/chat/MessageStream';
 import type { ChatMessage } from '../../../src/renderer/lib/makerChatStore';
@@ -58,11 +58,9 @@ const sessions = {
 function Pane({ id }: { id: keyof typeof sessions }) {
   const source = sessions[id];
   const messages = useSyncExternalStore(source.subscribe, source.read);
-  const bottomPadding = 64;
   return (
-    <section data-pane={id} className="wallpaper-message-viewport flex min-w-0 flex-1 flex-col"
-      style={{ '--wallpaper-composer-height': `${bottomPadding}px` } as CSSProperties}>
-      <MessageStream sessionId={id} messages={messages} workingDir="" historyLoaded bottomPadding={bottomPadding} />
+    <section data-pane={id} className="wallpaper-message-viewport flex min-w-0 flex-1 flex-col">
+      <MessageStream sessionId={id} messages={messages} workingDir="" historyLoaded wallpaperViewport bottomPadding={64} />
     </section>
   );
 }

@@ -5366,6 +5366,7 @@ function CCAgentSessionContent({
       hasMoreMessages={hasMoreMessages}
       historyWindowHasIsland={historyWindowHasIsland}
       bottomPadding={overlayHeight}
+      wallpaperViewport
       bottomCenterClearanceOffset={bottomCenterClearanceOffset}
       contentWidth={messageWidth}
       getContentWidth={getMessageWidth}
@@ -5629,7 +5630,6 @@ function CCAgentSessionContent({
            refs, and ResizeObservers are fresh — guarantees per-session isolation. */}
         <div
           className="wallpaper-message-viewport relative min-h-0 flex-1"
-          style={{ '--wallpaper-composer-height': `${overlayHeight}px` } as CSSProperties}
         >
           {/* perf/session-switch 探针纯诊断:仅 DEV 用 Profiler 量 MessageStream commit,
             生产直接渲染 el(见上方 messageStreamEl),不引入多余 Profiler fiber。 */}

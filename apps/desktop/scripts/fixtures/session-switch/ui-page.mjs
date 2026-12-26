@@ -57,9 +57,11 @@ export default {
         styles.push([getComputedStyle(root).maskImage, getComputedStyle(nested).maskImage]);
         delete document.documentElement.dataset[key];
       }
+      styles.push([getComputedStyle(root).maskImage, getComputedStyle(nested).maskImage]);
       nested.remove();
       return styles;
     });
+    assert.deepEqual(masks.pop(), ['none', 'none']);
     for (const [root, nested] of masks) {
       assert.match(root, /64px/);
       assert.equal(nested, 'none');

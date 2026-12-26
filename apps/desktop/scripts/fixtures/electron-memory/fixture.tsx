@@ -73,6 +73,7 @@ function Pane({ id }: { id: string }) {
         isSessionStreaming={snapshot.isStreaming}
         workingDir=""
         historyLoaded
+        wallpaperViewport
         bottomPadding={64}
       />
     </section>

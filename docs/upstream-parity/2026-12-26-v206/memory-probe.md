@@ -19,3 +19,17 @@ node apps/desktop/scripts/benchmark-electron-memory.mjs --active-seconds 3 --pau
 | 空闲结束 | 548.31 | 28.49 |
 
 空闲工作集仍比基线高 222.47 MiB，V8 已用堆回落。此轮只验证测量、视图内容和流式状态，空闲仅 3 秒，不能据此判定长期泄漏或整机内存稳定。数据来自本地，未移用上游结果。原会话切换验收另发现嵌套滚动区的壁纸遮罩错误，需要跟进 #21617。
+
+## 壁纸与会话切换
+
+隔离窗口中从长会话切到双栏协作，再切回短会话，旧 CSS 误将 64 px 的底部渐变也施加给嵌套的滚动区。按 #21617 `f35b74a47c` 与 v0.1.206 接入 `CCAgentSessionView → MessageStream` 的 `wallpaperViewport`，仅主滚动容器带 `data-wallpaper-scroll`。高度取同一个底部留白，CSS 属性不再继承。保留已发布的布局、数据读取、壁纸和头像资产。只补本次实测缺失的遮罩路径，未迁移 #21617 的全部渲染调度。
+
+```sh
+pnpm ui:check --engine electron --page session-switch --theme all --locale zh-CN
+pnpm --dir apps/desktop exec vitest run scripts/__tests__/benchmark-electron-memory.test.mjs src/renderer/__tests__/messageStreamRenderWindowIntegration.test.ts src/renderer/__tests__/messageViewportVirtualization.test.tsx src/renderer/hooks/__tests__/olumeWallpaperOffline.test.tsx src/renderer/features/cc-agent/__tests__/{SplitGroup,OrcaWorkerPanel,RemoteWorkerSessionPane}.test.tsx --maxWorkers=1 --minWorkers=1
+pnpm --dir apps/desktop exec vitest run src/renderer/__tests__/messageStreamRenderWindowIntegration.test.ts -t 50k
+```
+
+原断言保留，并补充无背景下两个容器均无渐变。1280 × 800 简中浅色、深色通过 2/2。动态壁纸、模糊壁纸与桌面背景下仅主滚动区有渐变。短会话、长会话和协作双栏均能看到最后一条，连续快速切换只留下最终目标。检查了两种主题的截图。七个文件常规 144 项通过，默认跳过的 5 万条压力用例单跑通过，五轮中位数 10.17 ms。两个夹具和两个生产入口定向类型检查通过，品牌和测试规范通过。
+
+样式接入后按相同短时参数重跑完整基准，源码摘要 `5b22dc68a98646b448a203bd89adf107e23ffc6ed20c63fd2cae4037e64553a4`。71.243 秒，时序合格，17 阶段 207 样本，100 次切换，五次参考页一致。渲染器工作集基线 326.45 MiB、空闲 552.44 MiB，主动 GC 后堆分别 29.83 和 28.49 MiB。工作集滞留仍需更长空闲和无图片对照，不把短时实测视作内存优化达标。

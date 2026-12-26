@@ -8,6 +8,12 @@
 /* biome-ignore lint/suspicious/noUnknownAtRules: Tailwind directives are expanded by PostCSS. */
 @tailwind utilities;
 
+@property --wallpaper-composer-height {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 200px;
+}
+
 @layer base {
   /* Static defaults and quota bootstrap aliases: generated/tokens.css. */
   body {
@@ -2368,6 +2374,9 @@ html:is([data-theme='cindy-light'], [data-theme='cindy-dark'])[data-desktop-back
 html[data-desktop-background='true'] :is(.wallpaper-composer-zone, .wallpaper-composer-fade) {
   background: transparent;
 }
+html[data-desktop-background='true'] .wallpaper-message-viewport [data-wallpaper-scroll] {
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--wallpaper-composer-height)), transparent calc(100% - var(--wallpaper-composer-height) + 32px));
+}
 html:is([data-theme='cindy-light'], [data-theme='cindy-dark'])[data-desktop-background='true']
   aside.bg-sidebar:not([data-sidebar-peek-drawer]) {
   background: color-mix(in srgb, var(--surface) var(--desktop-background-veil), transparent);
@@ -2466,7 +2475,7 @@ html[data-wallpaper-transition='true'] :is(.wallpaper-composer-zone, .wallpaper-
 }
 /* Fade the message layer itself, so the moving scene remains continuous behind
    the composer. Repainting a static copy there would create a visible seam. */
-html:is([data-wallpaper-motion='dynamic'], [data-wallpaper-blur='true']) .wallpaper-message-viewport [data-scroll-container] {
+html:is([data-wallpaper-motion='dynamic'], [data-wallpaper-blur='true']) .wallpaper-message-viewport [data-wallpaper-scroll] {
   mask-image: linear-gradient(to bottom, black calc(100% - var(--wallpaper-composer-height)), transparent calc(100% - var(--wallpaper-composer-height) + 32px));
 }
 html:is([data-wallpaper-motion='dynamic'], [data-wallpaper-blur='true']) :is(.wallpaper-composer-zone, .wallpaper-composer-fade) {
