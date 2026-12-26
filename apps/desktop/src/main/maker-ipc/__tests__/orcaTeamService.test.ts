@@ -43,7 +43,7 @@ function createWorker(overrides: Partial<OrcaWorkerRecordSnapshot> = {}): OrcaWo
 describe('model Orca cleanup authority', () => {
   const source = readFileSync(new URL('../register.ts', import.meta.url), 'utf8');
   const callbacks = source.slice(source.indexOf('    switchFocus: async ('), source.indexOf('    listAvailableModels: async ('));
-  const disable = source.slice(source.indexOf('  async function clearLeadOrcaRoleState('), source.indexOf('  ipcMain.handle(MAKER_INVOKE.SESSION_DISABLE_ORCA'));
+  const disable = source.slice(source.indexOf('  function leadSessionForRoleCleanup('), source.indexOf('  ipcMain.handle(MAKER_INVOKE.SESSION_DISABLE_ORCA'));
   function compile(bindings: Record<string, unknown>, text = `return ({${callbacks}});`) {
     return new Function(...Object.keys(bindings), ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(bindings));
   }
@@ -144,9 +144,13 @@ describe('model Orca cleanup authority', () => {
         getActiveTeamByLead: async () => team ? { id: 'team-1' } : null,
         getSessionOrcaRole: async () => { if (phase === 'lookup') allowed = false; return 'lead'; },
         listWorkersByLead: async () => { if (phase === 'lookup') allowed = false; return [createWorker()]; },
-        maker: { getSession: () => ({ isTurnRunning: () => false, setVendorOptions: vi.fn() }), closeSession: close },
+        maker: {
+          getEngineSession: () => ({ agentKind: 'codex', setVendorOptions: vi.fn() }),
+          getSession: () => ({ isTurnRunning: () => false, setVendorOptions: vi.fn() }), closeSession: close,
+        },
+        rememberOrcaSessionRole: vi.fn(), acpLeadBriefings: { revoke: vi.fn() },
         orcaTeamService: { clearAutoBridgeState: vi.fn(() => { if (phase === 'before-close') allowed = false; }) },
-                setSessionOrcaRole: vi.fn(), knownNonOrcaSessionIds: new Set(),
+        setSessionOrcaRole: vi.fn(), knownNonOrcaSessionIds: new Set(),
         reconcileInactiveTeamWorkersForLead: vi.fn(async () => { if (phase === 'before-close') allowed = false; return ['worker-session-1']; }),
         recycleSessionWorktreeForStatusChange: vi.fn(), captureSessionRecycleScope: vi.fn(),
         cleanupPendingInteractionsForSession: vi.fn(), forgetKnownOrcaWorkerSession: vi.fn(),
