@@ -15,6 +15,7 @@ import { buildImReplyContextBlock } from '../shared/replyContext';
 import { imChannelNoteDirectSourceFromEvent } from '../shared/channelNote';
 import { createLogger } from '../../logger';
 import { ownerScopedImUserDataPath } from '../ownerScopedStorage';
+import { createWecomGuestTurnPermissionPolicy } from './permissionPolicy';
 import { ui } from './uiText';
 import type { WecomTextInteractions } from './textInteractions';
 
@@ -64,7 +65,8 @@ export function buildWecomAdapter(
   const companionId = (botContextId: string) => typeof options.companionBotId === 'function'
     ? options.companionBotId(botContextId) : options.companionBotId;
   const pdfScopeFor = (event: IMMessageEvent) =>
-    event.protectedContent === true ? undefined : wecomIm.getInboundFileSendScope(event);
+    event.protectedContent === true || (event.speaker && event.speaker.isOwner !== true)
+      ? undefined : wecomIm.getInboundFileSendScope(event);
   // 群 lane → 入站 contextId(窗口 provider 用); 出站终稿按同一身份入窗, 没见过入站的
   // lane(后台轮次转播)回落到已连接的 bot id。
   const laneBotIds = new Map<string, string>();
@@ -134,6 +136,10 @@ export function buildWecomAdapter(
         ? { ...source, toolsHint: '用户要求在当前企业微信会话发送 PDF 时，调用助手的 send_wecom_pdf 工具，传入任务工作区中的 PDF 路径。' }
         : source;
     },
+    turnPermissionPolicyFor: (event) =>
+      typeof options.companionBotId === 'function' && event.speaker && event.speaker.isOwner !== true
+        ? createWecomGuestTurnPermissionPolicy(event.messageId)
+        : undefined,
     channelToolScopeFor: (event) => {
       const connected = pdfScopeFor(event);
       if (!connected?.()) return undefined;

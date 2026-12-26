@@ -144,7 +144,9 @@ import {
   registerPendingExternal,
   rejectAllPending,
 } from './pendingInteractions';
-import { checkChannelDestructiveToolCall } from './channelToolPolicy';
+import { checkChannelDestructiveToolCall, withGuestMemoryConfirmation } from './channelToolPolicy';
+import { IM_CHAT_MEMBER_QUEUE_LIMIT } from '../../../shared/imChatSettings';
+import { imChatIdOfLane } from './chatLanes';
 import { readXdGatewayApiKey } from './apiKey';
 import {
   hasAuthForImRoute,
@@ -331,6 +333,7 @@ interface TurnState {
  * state.queue(否则会被当成 queue[0] 抢走正在跑的 turn 的事件流)。
  */
 interface QueuedSend {
+  guestCapped?: boolean;
   contextSnapshot?: ImContextSnapshot;
   /** 谁、在哪说的(存给界面, 见 ImMessageSource.origin)。 */
   messageOrigin?: ImMessageOrigin;
@@ -493,6 +496,8 @@ type DefaultRouteTargetResolution =
   | { target: null; missingAuth: ImAuthRouteStatus & { agentKind: AgentKind; model: string } };
 
 export interface ImRunAgentTurnArgs {
+  /** Set only after the personal group source, sender and membership were checked. */
+  personalGroupMember?: true;
   beforeProviderStart?: () => Promise<void>;
   isInputCurrent?: () => boolean;
   sourceDescription?: string;
@@ -1027,11 +1032,11 @@ export function createTurnRunner(
     botContextId: string,
     userId: string,
     scopeKey?: string,
-    opts: { createCompanion?: boolean } = {},
+    opts: { createCompanion?: boolean; skipBinding?: boolean } = {},
   ): Promise<RouteTarget | CompanionRouteUnavailable | null> {
     // 优先查 binding 是否命中 — bindingStore.get 走进程内 Map, 同步且 O(1)。
     // threadScoped 渠道的 binding 按 (identity, scopeKey) 维度存(多重接管)。
-    const targetSessionId = bindingStore.get({
+    const targetSessionId = opts.skipBinding ? undefined : bindingStore.get({
       channel,
       botContextId,
       userId,
@@ -1127,11 +1132,34 @@ export function createTurnRunner(
   ): Promise<ImTurnDispatch> {
     const { botContextId, userId, userMessageId, text, attachments, scopeKey } = args;
 
+    const guestCapped = args.personalGroupMember === true;
+    if (guestCapped) {
+      const policy = args.turnPermissionPolicy;
+      const chatId = channel === 'feishu' || channel === 'wecom' ? imChatIdOfLane(channel, userId) : null;
+      if (!chatId || !args.beforeProviderStart || !args.isInputCurrent || args.notificationSessionId ||
+          args.requesterIsOwner !== false || args.queueMode !== 'internal' ||
+          policy?.origin.kind !== 'im' || policy.origin.channel !== channel || policy.confirmationSurface !== 'channel' ||
+          policy.autoReviewContext?.requesterAuthority !== 'guest' || policy.autoReviewContext.source !== 'group' ||
+          !policy.forceConfirmToolCall || (args.channelToolScope && (
+            args.channelToolScope.requesterIsOwner || args.channelToolScope.chatKind !== 'group' ||
+            args.channelToolScope.chatId !== chatId || args.channelToolScope.botId !== botContextId ||
+            args.channelToolScope.channel !== channel || args.channelToolScope.laneUserId !== userId))) {
+        await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
+        return { kind: 'rejected', reason: 'guest_policy_missing' };
+      }
+    }
+    if (args.isInputCurrent?.() === false) {
+      await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
+      return { kind: 'rejected', reason: 'aborted' };
+    }
+
     // 路由分流 — 先查 binding: 命中走 desktop session (接管模式 C),
     // 未命中走渠道默认 session (B' 行为)。这是 /ctr 接管能生效的关键入口。
     const routed = args.notificationSessionId
       ? await resolveNotificationTarget(args.notificationSessionId, scopeKey)
-      : await resolveExistingRouteOrUnavailable(botContextId, userId, scopeKey, { createCompanion: true });
+      : await resolveExistingRouteOrUnavailable(botContextId, userId, scopeKey, {
+          createCompanion: true, skipBinding: guestCapped,
+        });
     if (routed && 'kind' in routed) {
       const notice = companionUnavailableText(routed);
       if (args.queueMode === 'internal' && args.isInputCurrent?.() !== false) {
@@ -1160,6 +1188,18 @@ export function createTurnRunner(
         return { kind: 'rejected', reason: 'missing_auth' };
       }
       target = created.target;
+    }
+    if (args.isInputCurrent?.() === false) {
+      await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
+      return { kind: 'rejected', reason: 'aborted' };
+    }
+    if (guestCapped) {
+      const queuedGuests = sessionStates.get(target.row.id)?.sendQueue
+        .filter((item) => item.guestCapped === true).length ?? 0;
+      if (queuedGuests >= IM_CHAT_MEMBER_QUEUE_LIMIT) {
+        await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
+        return { kind: 'busy', reason: 'guest_queue_full' };
+      }
     }
     const row = target.row;
     const allowedFileRoots = resolveTurnFileRoots(row.workingDir, row.remoteHostId);
@@ -1434,6 +1474,7 @@ export function createTurnRunner(
       replyContext: args.replyContext,
     });
     const item: QueuedSend = {
+      ...(guestCapped ? { guestCapped: true } : {}),
       contextSnapshot: args.contextSnapshot,
       ...(args.messageOrigin ? { messageOrigin: args.messageOrigin } : {}),
       ...(autoReviewReferences ? { autoReviewReferences } : {}),
@@ -1458,7 +1499,8 @@ export function createTurnRunner(
       // Only a resolved BOT route with a verified owner can inherit permissions.
       ...(args.turnPermissionPolicy && !(args.inheritCompanionOwnerPermissions === true
         && args.requesterIsOwner === true && target.botOwned)
-        ? { turnPermissionPolicy: args.turnPermissionPolicy } : {}),
+        ? { turnPermissionPolicy: guestCapped ? withGuestMemoryConfirmation(args.turnPermissionPolicy) : args.turnPermissionPolicy }
+        : {}),
       ...(args.requesterIsOwner === true ? { requesterIsOwner: true } : {}),
       ...(args.onEarlyReject ? { onEarlyReject: args.onEarlyReject } : {}),
       ...(args.protectedContent === true ? { protectedContent: true } : {}),
@@ -1532,7 +1574,7 @@ export function createTurnRunner(
   async function resolveEffectiveTurnPolicy(
     item: QueuedSend,
   ): Promise<TurnPermissionPolicy | undefined> {
-    if (!item.turnPermissionPolicy || !adapter.turnPolicyOptionalForMode) {
+    if (!item.turnPermissionPolicy || !adapter.turnPolicyOptionalForMode || item.guestCapped === true) {
       return item.turnPermissionPolicy;
     }
     try {
@@ -1561,6 +1603,15 @@ export function createTurnRunner(
     { kind: 'accepted'; acceptedAt: number } | { kind: 'busy' | 'rejected'; reason: string }
   > {
     userId = item.turn.userId;
+    if (item.turn.isInputCurrent?.() === false) {
+      // Expired while queued: do not begin a reply or prepare a BOT under the
+      // next account. A later valid request in the same queue must still run.
+      item.turn.terminalKind = 'aborted';
+      await completeTurnCallbackAfterAck(item.turn);
+      settleTurnTerminal(item.turn);
+      if (!finishDeferredDetachIfIdle(state) && state.sendQueue.length > 0) armDispatchRetry(state, userId);
+      return { kind: 'rejected', reason: 'aborted' };
+    }
     const rowId = item.rowId;
     // 过程区耗时基准取真实派发时刻 — TurnState 创建时可能还要在 sendQueue 里
     // 等上一轮跑完, 排队等待不该计入"第 N 步 · 耗时"显示
@@ -1778,6 +1829,7 @@ export function createTurnRunner(
         },
         ...(effectiveTurnPolicy ? { turnPermissionPolicy: effectiveTurnPolicy } : {}),
         beforeProviderStart: async () => {
+          if (item.turn.isInputCurrent?.() === false) throw new ImAccountScopeClosedError();
           const noticeSession = state.makerSession;
           const noticeScope = item.turn.scopeKey;
           bindRuntimeRecoveryNotice(noticeSession, async (text) => {
@@ -2201,7 +2253,7 @@ export function createTurnRunner(
     item: QueuedSend,
     position: number,
   ): Promise<void> {
-    if (adapter.silentQueue) return;
+    if (adapter.silentQueue || item.turn.isInputCurrent?.() === false) return;
     if (adapter.queuedEmoji) {
       item.notified = true;
       replaceAckReaction(item.turn, adapter.queuedEmoji);

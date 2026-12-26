@@ -30,6 +30,7 @@ import { createImSessionRepo, type ImSessionRepo } from './sessionRepo';
 import { createCardBuilders, type ImCardBuilders } from './cardBuilders';
 import { createTurnRunner, type ImTurnRunner } from './turnRunner';
 import { createSlashHandlers } from './slashCommands';
+import type { PersonalGroupAdmission } from './personalGroupAdmission';
 import { createMessageHandler } from './messageHandler';
 import { createCardActionHandler } from './cardActionHandler';
 import type { ImChannelAdapter, ImChannelName } from './types';
@@ -56,6 +57,7 @@ export interface CreateImOrchestratorOptions {
    * 独立键(`<channel>#<connectionId>`), 与设置页那份并存。
    */
   instanceKey?: string;
+  personalGroup?: PersonalGroupAdmission;
   /**
    * 这条连接属于哪位伙伴: 主人私聊进伙伴主任务, 群 / 话题 / 外部私聊进伙伴的隐藏
    * 专线(需 adapter.companionLane)。缺省 = 渠道自己的路由。
@@ -183,7 +185,7 @@ export function createImOrchestrator(
     (sessionId) => turnRunner.vendorOptionsForSession(sessionId),
   );
   const slash = createSlashHandlers(adapter, repo, cards, turnRunner);
-  const attachMessageHandler = createMessageHandler(adapter, slash, turnRunner);
+  const attachMessageHandler = createMessageHandler(adapter, slash, turnRunner, options.personalGroup);
 
   attachMessageHandler(adapter.im);
   if (adapter.output.kind === 'rich-card') {
