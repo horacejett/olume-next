@@ -1,12 +1,14 @@
 // 用 Node 模拟隔离桌面的 fd 3，真实 Host、进程生命周期和临时资料不替换。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createDesktopLauncher } from './desktop-launch.js';
 import { identity } from './host-file-identity.js';
+import { attachDesktopHost } from '../../desktop/src/main/host-delegation.js';
 import { openAttachedSession } from '../../desktop/src/main/hostClientHandoff.js';
 import { selectHostClientStartup } from '../../desktop/src/main/hostClientStartup.js';
 import { createDetachedSandbox } from './test-support/detached.js';
@@ -108,9 +110,8 @@ test('异常退出、回复无效及启动超时均先回收子进程，Host 仍
   assert.equal((await box.openSession()).owner.dataOwnerId, 'isolated-probe');
 });
 
-test('桌面复核真实交接，拒绝目录、实例和账号代次不符，断线与重启后旧接入不可复用', isolated, async t => {
+async function desktopFixture(t: TestContext) {
   const { box, launcher, read, lifetime } = await fixture(t);
-  await launcher.open();
   const api = await box.openSession();
   const home = join(box.control, '..');
   const root = api.prepareClientData!(lifetime.signal, api.assertCurrent)!.root;
@@ -122,6 +123,64 @@ test('桌面复核真实交接，拒绝目录、实例和账号代次不符，�
   assert.ok(startup);
   t.after(() => startup.lifetime.abort());
   const message = () => ({ ...JSON.parse(read('received.json')) as Record<string, unknown>, controllerPid: process.ppid });
+  return { box, launcher, api, startup, message };
+}
+
+// 复用 v0.1.206 host-ipc-proxy.ts 按实例确认的约定，跨父子进程验证声明与只读摘要。
+test('专窗只读父端已确认的恢复结果，提前查询不锁死恢复，也不重复声明', isolated, async t => {
+  const { box, launcher, startup, message } = await desktopFixture(t);
+  const id = randomUUID();
+  const summary = 'local-db:sessions:startup-auto-resume-summary';
+  assert.equal((await box.request('start', id)).type, 'running');
+  await box.restart(undefined, false);
+  const api = await box.openSession();
+  const attach = (input: unknown) => openAttachedSession(startup, input, () => true);
+  async function openWindow() {
+    const { session, allowQueueEdits, startupResumeConfirmation } = await attach(message());
+    const calls: unknown[] = [];
+    const viewer = await attachDesktopHost({
+      ...session,
+      request(path, body, options) {
+        if (path === '/control/attachment') calls.push(body);
+        return session.request(path, body, options);
+      },
+    }, { desktop: true, allowQueueEdits, startupResumeConfirmation }, () => {}, startup.lifetime.signal);
+    assert.deepEqual(calls, [null]);
+    assert.equal(viewer.startupResumeConfirmation, undefined);
+    return viewer;
+  }
+  await launcher.open();
+  const early = await openWindow();
+  assert.deepEqual(await early.invoke(summary), { mode: 'disabled', count: 0 });
+  assert.deepEqual((await box.request('list')).tasks, []);
+  await launcher.close();
+
+  const cli = await attachDesktopHost(api, { allowStartupResume: true }, () => {}, startup.lifetime.signal);
+  const confirmation = cli.startupResumeConfirmation;
+  assert.deepEqual(confirmation, { ...api.owner, instance: api.endpoint.instanceId });
+  await launcher.open(false, confirmation);
+  const viewer = await openWindow();
+  assert.deepEqual(await viewer.invoke(summary), { mode: 'resumed', count: 1 });
+  assert.deepEqual(await viewer.invoke(summary), await cli.invoke(summary));
+  await assert.rejects(viewer.invoke('maker:input:enqueue', id, { text: '写入' }), { code: 'PERMISSION_DENIED' });
+  assert.equal((await box.request('collect', id)).result?.messageCount, 2);
+
+  const denied = /无法核验隔离 Host 的启动身份/;
+  for (const invalid of [
+    true, null, { ...confirmation, instance: randomUUID() }, { ...confirmation, dataOwnerId: 'other' },
+    { ...confirmation, ownerGeneration: api.owner.ownerGeneration + 1 },
+  ]) await assert.rejects(attach({ ...message(), startupResumeConfirmation: invalid }), denied);
+
+  await box.restart(undefined, false);
+  await assert.rejects(viewer.invoke(summary));
+  assert.throws(() => cli.startupResumeConfirmation);
+  await launcher.open();
+  await assert.rejects(attach({ ...message(), startupResumeConfirmation: confirmation }), denied);
+});
+
+test('桌面复核真实交接，拒绝目录、实例和账号代次不符，断线与重启后旧接入不可复用', isolated, async t => {
+  const { box, launcher, api, startup, message } = await desktopFixture(t);
+  await launcher.open();
   const original = message();
   const { owner, endpoint } = api;
   const denied = /无法核验隔离 Host 的启动身份/;

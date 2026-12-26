@@ -43,7 +43,7 @@ export async function startHostClient(startup: HostClientStartup): Promise<void>
   app.once('window-all-closed', close);
   const message = await receiveHostHandoff(pipe, offline, close);
   const connected = () => !pipe.destroyed && !pipe.readableEnded && process.ppid === parent;
-  const { session: host, allowQueueEdits } = await openAttachedSession(startup, message, connected);
+  const { session: host, allowQueueEdits, startupResumeConfirmation } = await openAttachedSession(startup, message, connected);
 
   const initialize = createDesktopReadyInitializer(app, connected, async () => {
     host.assertCurrent();
@@ -88,7 +88,7 @@ export async function startHostClient(startup: HostClientStartup): Promise<void>
       connecting = true;
       try {
         // 首次已提交的主文档主动握手。此前没有安装任何全局业务 handler。
-        binding = await registerHostIpcProxies(contents, host, { allowQueueEdits }, offline);
+        binding = await registerHostIpcProxies(contents, host, { allowQueueEdits, startupResumeConfirmation }, offline);
         host.assertCurrent();
         return { mode: dark ? 'dark' : 'light', allowQueueEdits };
       } catch {

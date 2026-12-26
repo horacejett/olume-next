@@ -274,6 +274,7 @@ test('本机入口持久化移动合并，重启后可见设置和恢复摘要�
   await send({ op: 'settings-resume' });
   assert.deepEqual((await send({ op: 'settings-reset', section: 'layout' })).result, base);
   await send({ op: 'desktop-open', path: 'other' }, false);
+  await send({ op: 'desktop-open', startupResumeConfirmation: true }, false);
   await send({ op: 'desktop-open', allowQueueEdits: 'true' }, false);
   await send({ op: 'desktop-close', pid: 1 }, false);
   assert.deepEqual((await send({ op: 'desktop-close' })).result, { status: 'closed' });
