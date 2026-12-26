@@ -10,14 +10,13 @@
  *
  * 生命周期基线对齐 docs/dev-rules/electron-security-and-process-boundaries.md §3.1
  * (资源用量窗口 controller 为权威基线):
- *   - 预热:主窗首帧稳定后后台创建一扇**未指派**的隐藏窗口(spare);弹出时直接
- *     指派页签给它,用户点击路径只剩「指派 → 首份内容 → show+focus」。指派后再
- *     延迟补一扇 spare。
+ *   - 预热可选。桌面按需创建窗口，不补建常驻备用窗口，避免与主窗冷启动争抢资源。
+ *     有预热窗口时仍可直接指派页签。
  *   - 双阶段就绪:renderer-ready(壳已挂载,可接收指派)→ presentation-ready
  *     (被指派页签的首份内容已提交)后才 show;超时只展示已挂载的 Loading 壳。
  *   - 关闭即销毁而非隐藏复用:页签关掉 / 回到侧边栏后窗口没有可复用的内容,隐藏
  *     保活只会按页签数囤积 renderer;§3.1 的隐藏复用面向「同一内容反复打开」的窗口,
- *     这里由 spare 预热承担「下次弹出不冷启动」。
+ *     可选备用窗口只在启用自动补建时恢复。
  *   - 故障隔离且恢复有界:弹出窗口崩溃 / 加载失败 → 销毁并把页签交回侧边栏
  *     (侧边栏本身就是安全态,不重建 renderer 循环);spare 崩溃最多自动补建一次。
  *
@@ -66,6 +65,8 @@ export interface SidebarTabWindowsControllerDeps {
   notifyTabReturned: (payload: SidebarTabReturnedPayload) => void;
   /** 拖出窗口松手弹窗:首次展示前把窗口放到松手点附近(缺省不动)。 */
   positionWindow?: (win: BrowserWindow, point: { x: number; y: number }) => void;
+  /** 窗口使用/关闭后是否自动在后台补建一扇常驻隐藏 spare(缺省 true,低内存策略下可置 false)。 */
+  enableSpareReplenish?: boolean;
   isQuitting: () => boolean;
   log: ControllerLogger;
 }
@@ -728,7 +729,7 @@ export class SidebarTabWindowsController {
   }
 
   private scheduleSpareReplenish(): void {
-    if (this.disposed || this.replenishTimer) return;
+    if (this.deps.enableSpareReplenish === false || this.disposed || this.replenishTimer) return;
     this.replenishTimer = setTimeout(() => {
       this.replenishTimer = null;
       this.prewarm();

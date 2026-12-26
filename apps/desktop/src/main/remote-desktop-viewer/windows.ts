@@ -108,12 +108,15 @@ type Entry = {
 };
 
 /** Reuses the existing auxiliary-window lifecycle. One window per target plus
- * one unbound prewarmed shell; no capture, link or input during prewarming.
+ * an optional unbound spare; no capture, link or input during prewarming.
  */
 export class RemoteDesktopViewerWindows {
   private entries = new Set<Entry>();
   private locale: SupportedLocale | null = null;
-  constructor(private readonly isOpenSender: (sender: WebContents) => boolean) {}
+  constructor(
+    private readonly isOpenSender: (sender: WebContents) => boolean,
+    private readonly enableSpareReplenish = true,
+  ) {}
   prewarm(): void {
     if (![...this.entries].some((e) => e.connection.target === null))
       this.create().controller.prewarm();
@@ -151,8 +154,7 @@ export class RemoteDesktopViewerWindows {
         ...(target.handoff ? { handoff: target.handoff } : {}),
       });
     entry.controller.open(sender);
-    // The spare shell is created off the next click path, never connects to a peer.
-    this.prewarm();
+    if (this.enableSpareReplenish) this.prewarm();
   }
   setLocale(locale: SupportedLocale): void {
     this.locale = locale;
