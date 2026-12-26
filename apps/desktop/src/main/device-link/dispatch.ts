@@ -144,6 +144,7 @@ import { withAgentNetMediaTarget } from './agentNetMediaRouting.js';
 import { fetchLocalMediaToOss } from './mediaFetch';
 import { assertBotHistoryFileAvailable, botHistoryFileUnavailable, fetchBotHistoryFile, getBotHistoryFileKind } from './botHistoryAudio.js';
 import { admitInboxInvoke, expiredInboxReceipt, inboxReceiptAccess, inboxSendGuard, isInboxInvoke, receiptSendGuard } from './inboxInvoke.js';
+import { DELIVERY_UNAVAILABLE, deliveryAccess, fetchBotDelivery, isBotDelivery } from './botHistoryDelivery.js';
 import { BOT_IMAGE_UNAVAILABLE, botImageAccess, fetchBotHistoryImage, isBotHistoryImage } from './botHistoryImage.js';
 import { MAX_SHARED_TASK_TOPICS, refreshSharedTaskPeer, releaseSharedTaskWatchesOnWorkdirChange } from './sharedTaskDispatch.js';
 import { admitSharedTaskFsWatchTopics } from './sharedTaskFileAccess.js';
@@ -3451,6 +3452,10 @@ async function authorizeRemoteBotResult(
         const read = runInvoke(src, { channel, args }, new RemoteInvokeTiming(), assertCurrent);
         return settleRemoteInvokeWithOrphanDeadline(read, src, channel, args);
       }
+      if (channel === DL_MEDIA_FETCH_CHANNEL && isBotDelivery(args?.[0])) {
+        await deliveryAccess(result.result).verify();
+        return result;
+      }
       if (channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0])) {
         await botImageAccess(result.result).verify();
         return result;
@@ -3487,7 +3492,7 @@ function isBotTopicChannel(channel: string | undefined): boolean {
 
 function needsBotResultCheck(channel?: string, args?: unknown[]): boolean {
   return channel === NAV_INDEX_CHANNEL || isInboxInvoke(channel, args) || hasRemoteBotSessionLookup() || isBotTopicChannel(channel) ||
-    (channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0]));
+    (channel === DL_MEDIA_FETCH_CHANNEL && (isBotHistoryImage(args?.[0]) || isBotDelivery(args?.[0])));
 }
 
 /** Revalidate cached/replayed replies without executing a mutation twice. */
@@ -3605,7 +3610,12 @@ function trySendInvokeResult(
   if (isProviderSharePeer(src) && channel === PROVIDER_SHARE_INSIGHTS_CHANNEL && result.ok
     && !providerShareAccess?.insightsCurrent?.(src, result.result)) result = PROVIDER_SHARE_ACCESS_FAILURE;
   const inboxGuard = result.ok && isInboxInvoke(channel, args) ? inboxSendGuard(channel, result.result) : undefined;
-  const sendGuard = inboxGuard ?? (result.ok && channel === NAV_INDEX_CHANNEL
+  const delivery = result.ok && channel === DL_MEDIA_FETCH_CHANNEL && isBotDelivery(args?.[0]) ? result : undefined;
+  const deliveryGuard = delivery
+    ? receiptSendGuard(() => deliveryAccess(delivery.result).assertCurrent(), {
+        ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: DELIVERY_UNAVAILABLE },
+      }) : undefined;
+  const sendGuard = deliveryGuard ?? inboxGuard ?? (result.ok && channel === NAV_INDEX_CHANNEL
     ? receiptSendGuard(navIndexAccess.get(result), {
         ok: false, error: { code: 'IPC_ERROR', message: '[NOT_FOUND] Session does not exist' },
       })
@@ -4318,7 +4328,8 @@ function isRemoteTaskPage(payload: InvokePayload): boolean {
 
 // 在入站帧进入异步队列前固定连接和账号，翻页过程同样需要校验。
 function captureLinkedAccess(src: string, payload: InvokePayload | undefined, client = activeClient) {
-  if (!payload || (payload.channel !== DL_SESSION_HANDOFF_CHANNEL && payload.channel !== 'maker:subscription-accounts' &&
+  const delivery = payload?.channel === DL_MEDIA_FETCH_CHANNEL && isBotDelivery(payload.args?.[0]);
+  if (!payload || (!delivery && payload.channel !== DL_SESSION_HANDOFF_CHANNEL && payload.channel !== 'maker:subscription-accounts' &&
       payload.channel !== NAV_INDEX_CHANNEL &&
       !isRemoteTaskPage(payload) && !isInboxInvoke(payload.channel, payload.args) &&
       !imageInputChannels.has(payload.channel) &&
@@ -4329,14 +4340,14 @@ function captureLinkedAccess(src: string, payload: InvokePayload | undefined, cl
   const connection = controllerConnectionEpochByDevice.get(src);
   const generation = controllerLinkGenerationByDevice.get(src);
   const navIndex = payload.channel === NAV_INDEX_CHANNEL;
-  const checkInbound = navIndex || isInboxInvoke(payload.channel, payload.args);
+  const checkInbound = delivery || navIndex || isInboxInvoke(payload.channel, payload.args);
   const inbound = acceptedLinkControllers.get(src);
   const linked = client && activeClient === client && !!inbound &&
     broadcastTap.isDataOwnerBroadcastScopeCurrent(owner);
   return () => {
     if (!linked || activeClient !== client || client.getStatus() !== 'online' ||
         !acceptedLinkControllers.has(src) || !isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
-        (navIndex && (!db?.userId || db.userId !== owner.ownerStamp?.dataOwnerId || client.getSelfDeviceId() === src)) ||
+        ((navIndex || delivery) && (!db?.userId || db.userId !== owner.ownerStamp?.dataOwnerId || client.getSelfDeviceId() === src)) ||
         (checkInbound && (!inbound || acceptedLinkControllers.get(src) !== inbound ||
           !broadcastTap.isDataOwnerBroadcastScopeCurrent(inbound.owner) ||
           (client.getInboundSessionToken && (!inbound.token || client.getInboundSessionToken(src) !== inbound.token)))) ||
@@ -4356,7 +4367,8 @@ export async function runInvoke(
   timing = new RemoteInvokeTiming(),
   assertLinkedAccess = captureLinkedAccess(src, payload),
 ): Promise<InvokeResultPayload> {
-  if ((payload?.channel === NAV_INDEX_CHANNEL || isInboxInvoke(payload?.channel, payload?.args)) && !isSameAccountController(src)) {
+  if ((payload?.channel === NAV_INDEX_CHANNEL || isInboxInvoke(payload?.channel, payload?.args) ||
+      (payload?.channel === DL_MEDIA_FETCH_CHANNEL && isBotDelivery(payload.args?.[0]))) && !isSameAccountController(src)) {
     return { ok: false, error: { code: 'ACCESS_REVOKED', message: 'Same-account controller required' } };
   }
   if (isProviderSharePeer(src)) return runProviderShareInvoke(src, payload, timing);
@@ -4769,6 +4781,17 @@ async function executeRemoteInvoke(
   // 上传 OSS 中转 → 回 { ossKey, mimeType, size }。已过三道 gate,等同受信本地访问。
   if (payload.channel === DL_MEDIA_FETCH_CHANNEL) {
     const args = payload.args ?? [];
+    if (isBotDelivery(args[0])) {
+      try {
+        if (args.length !== 1 || !assertLinkedAccess) throw new Error(DELIVERY_UNAVAILABLE);
+        const result = await timing.measure('handler', () => withAgentNetMediaTarget(src, () =>
+          fetchBotDelivery(args[0], src, assertLinkedAccess)));
+        assertLinkedAccess();
+        return { ok: true, result };
+      } catch {
+        return { ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: DELIVERY_UNAVAILABLE } };
+      }
+    }
     if (isBotHistoryImage(args[0])) {
       try {
         if (args.length !== 1 || !assertLinkedAccess) throw new Error(BOT_IMAGE_UNAVAILABLE);

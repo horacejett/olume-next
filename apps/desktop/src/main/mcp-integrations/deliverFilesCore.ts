@@ -16,8 +16,9 @@ interface DeliveryContext {
   statRemote?: StatDeliveryRemote;
 }
 
-const MAX_DELIVERY_BYTES = Math.min(100 * 1024 * 1024, FILE_PEER_MAX_BYTES);
+export const MAX_DELIVERY_BYTES = Math.min(100 * 1024 * 1024, FILE_PEER_MAX_BYTES);
 const blocked = /^(?:[\\/]{2}|[\\/]\?\?[\\/])|[\0\r\n]|(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.ssh|\.gnupg|\.aws|\.kube|\.azure|\.docker|\.netrc|\.npmrc|\.git-credentials|Keychains|id_rsa|id_ed25519)(?:[\\/]|$)/i;
+export const allowedDeliveryPath = (value: string) => !blocked.test(value) && isPathAllowedAgainst(value, getSensitiveMediaBlocklist());
 const outside = (relative: string) => /^(?:\.\.(?:[\\/]|$)|[\\/]|[A-Za-z]:)/.test(relative);
 const failure = (message: string) => ({ ok: false as const, errorCode: 'DELIVERY_FAILED', message });
 
@@ -27,10 +28,9 @@ export function deliveryReference(target: string, size: number, title?: string) 
 
 async function checkLocalFile(input: string, ctx: DeliveryContext, checks: Array<() => boolean>) {
   const candidate = path.resolve(ctx.workingDir, input);
-  const allowed = (value: string) => !blocked.test(value) && isPathAllowedAgainst(value, getSensitiveMediaBlocklist());
-  if (!allowed(candidate)) return failure('不能交付敏感文件。');
+  if (!allowedDeliveryPath(candidate)) return failure('不能交付敏感文件。');
   const target = await fs.realpath(candidate);
-  if (!allowed(target)) return failure('不能交付敏感文件。');
+  if (!allowedDeliveryPath(target)) return failure('不能交付敏感文件。');
   const root = await fs.realpath(ctx.workingDir);
   if (outside(path.relative(root, target))) {
     if (!ctx.isCurrent()) return failure('任务权限已改变。');

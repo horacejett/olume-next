@@ -26,7 +26,7 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
  */
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, readFile, stat } from 'node:fs/promises';
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import path from 'node:path';
 import { net } from 'electron';
@@ -412,6 +412,18 @@ async function putBytesToOss(
   throw new Error(visibleHints ? `OSS 上传失败（${visibleHints}）` : 'OSS 上传失败');
 }
 
+// 已验证的交付文件由调用方持有句柄。换栈重试从零读取同一文件，不再按路径二次打开。
+async function* pinnedChunks(file: FileHandle, size: number) {
+  let offset = 0;
+  while (offset < size) {
+    const bytes = Buffer.alloc(Math.min(64 * 1024, size - offset));
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, offset);
+    if (!bytesRead) throw new Error('MEDIA_SOURCE_CHANGED');
+    offset += bytesRead;
+    yield bytes.subarray(0, bytesRead);
+  }
+}
+
 /**
  * 上传本地文件到 OSS 中转区,返回 { key, size, contentType }。
  * 小文件整体 PUT,大文件磁盘流式 PUT(见文件头策略)。
@@ -425,6 +437,7 @@ export async function uploadLocalFile(
   opts: {
     contentType?: string;
     extHint?: string;
+    pinnedFile?: FileHandle;
     /** Caller budget, rechecked immediately before preparing the OSS upload. */
     maxBytes?: number;
     assertCurrent?: () => void;
@@ -436,7 +449,7 @@ export async function uploadLocalFile(
 ): Promise<UploadResult> {
   opts = { ...opts, assertCurrent: captureAgentNetMediaGuard(opts.assertCurrent) };
   opts.assertCurrent?.();
-  const st = await stat(localPath);
+  const st = await (opts.pinnedFile?.stat() ?? stat(localPath));
   if (!st.isFile()) throw new Error(`不是文件: ${localPath}`);
   const size = st.size;
   if (opts.maxBytes !== undefined) {
@@ -455,7 +468,7 @@ export async function uploadLocalFile(
   opts.assertCurrent?.();
   if (hasAgentNetMediaTarget()) {
     requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
-    const handle = await open(localPath, 'r');
+    const handle = opts.pinnedFile ?? await open(localPath, 'r');
     try {
       const initial = await handle.stat();
       if (!initial.isFile() || initial.size !== size || initial.mtimeMs !== st.mtimeMs
@@ -478,7 +491,7 @@ export async function uploadLocalFile(
       }, opts);
       if (!uploaded) throw new Error('AGENT_NET_MEDIA_TARGET_CHANGED');
       return uploaded;
-    } finally { await handle.close(); }
+    } finally { if (!opts.pinnedFile) await handle.close(); }
   }
   // A presign creates no object, so a result that arrives after cancellation needs no cleanup.
   const { putUrl, key } = await abortable(presignPut(size, ext, contentType, opts.assertCurrent), opts.signal);
@@ -488,7 +501,7 @@ export async function uploadLocalFile(
   const sourcesClosed: Promise<void>[] = [];
 
   try {
-    if (size <= STREAM_THRESHOLD) {
+    if (!opts.pinnedFile && size <= STREAM_THRESHOLD) {
       // 小媒体:读进 Buffer 整体 PUT(成熟稳定路径)。整体 PUT 无中间粒度,
       // 完成时一次性回调。
       let buf: Buffer;
@@ -539,10 +552,9 @@ export async function uploadLocalFile(
       const attempts: StreamAttempt[] = [];
       const bodySource: OssPutBodySource = {
         create(): ReadableStream {
-          const source = createReadStream(
-            localPath,
-            opts.maxBytes !== undefined ? { end: size } : undefined,
-          );
+          const source = opts.pinnedFile
+            ? Readable.from(pinnedChunks(opts.pinnedFile, size), { objectMode: false, signal: opts.signal })
+            : createReadStream(localPath, opts.maxBytes !== undefined ? { end: size } : undefined);
           sourcesClosed.push(new Promise((resolve) => source.once('close', () => resolve())));
           const hasher = createHash('sha256');
           const current: StreamAttempt = {

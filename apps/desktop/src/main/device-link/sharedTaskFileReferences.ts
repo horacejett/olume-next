@@ -33,7 +33,7 @@ function notPublicMain(meta: Record<string, unknown> | null): boolean {
 }
 
 /** Transport success does not override a failure inside the tool's result. */
-function toolResultFailed(content: unknown): boolean {
+export function toolResultFailed(content: unknown): boolean {
   let value = content;
   for (;;) {
     const parsed = typeof value === 'string' ? decode(value) : value;

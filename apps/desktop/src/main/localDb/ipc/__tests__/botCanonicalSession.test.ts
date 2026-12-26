@@ -1861,6 +1861,7 @@ describe('Bot canonical Session lifecycle', () => {
     expect(remoteProfile).toMatchObject({
       dmThreadsSupported: true,
       dmHistoryImagesSupported: true,
+      dmDeliveredFilesSupported: true,
       dmContextImagesSupported: true,
       sessions: expect.arrayContaining([
         { id: first.sessionId, role: 'thread', status: 'active', threadRoot: { rootSessionId: chatId, rootClientId: 'bot-opening:inv-1' } },
