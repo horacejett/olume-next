@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Download } from 'lucide-react';
 import * as QRCode from 'qrcode';
 
 import { Button } from '@/components/ui/button';
@@ -607,6 +608,17 @@ function DeploymentCard({ state, controller }: { state: SelfHostedRelayState; co
             onClick={() => void controller.run({ type: 'deploy', sshHostId: deployment.sshHostId, address: deployment.address, name: deployment.name, replaceExisting: false })}
           >
             {t('settings.remoteControl.relay.deploy.retry')}
+          </Button>
+        ) : null}
+        {deployment.relayVersion ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={controller.busy || running}
+            onClick={() => void controller.run({ type: 'export-agent-net-bootstrap', relayId: deployment.relayId })}
+          >
+            <Download aria-hidden size={14} />
+            {t(`${k}.exportBootstrap`)}
           </Button>
         ) : null}
         {deployment.upgradeAvailable ? (

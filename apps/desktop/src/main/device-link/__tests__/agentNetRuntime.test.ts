@@ -3,8 +3,9 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { AgentNetWorkerSocket, type AgentNetAppSocket } from '@cindy/agent-net';
-import { DeviceLinkRegistrationRemovedError, providerShareHostPeer } from '@cindy/device-link';
-import { createDelegation, createPrivateNetwork, generateIdentity, issueCertificate, publicBytes } from '@cindy/agent-net-relay';
+import { DeviceLinkRegistrationRemovedError, providerShareHostPeer, relayPublicKeyOf } from '@cindy/device-link';
+import { nodeRelayAuthCrypto } from '@cindy/device-link/node-relay-crypto';
+import { createDelegation, createPrivateNetwork, generateIdentity, issueCertificate, publicBytes, verifyCertificate } from '@cindy/agent-net-relay';
 import { MAX_GRANT_LIFETIME_MS, type DelegationRequest } from '@cindy/agent-net-protocol';
 import { AgentNetClient, createTransportModeProof } from '@cindy/agent-net-relay/client';
 import { outboundFetch } from '../../maker-host/outbound-fetch.js';
@@ -415,6 +416,16 @@ it('keeps the V1 credential, stores private keys only through the existing vault
   state.onlyEncrypted = true; expect(agentNetAllowsLegacy()).toBe(false);
   state.enabled = false; expect(agentNetAllowsLegacy()).toBe(true);
   state.onlyEncrypted = false;
+});
+it('reuses the original owner certificate and rejects a different relay without changing the vault', () => {
+  state.secrets = { credential: 'unit-test-only', seed: 'A'.repeat(43) };
+  const first = ensureOwnerAgentNetBootstrap(relayId, 'Selected');
+  expect(first.rootPublicKey).toBe(relayPublicKeyOf(nodeRelayAuthCrypto, state.secrets.seed));
+  expect(verifyCertificate(first.rootPublicKey, first.ownerCertificate, first.ownerCertificate.issuedAt)).toBe(true);
+  state.writes = [];
+  expect(ensureOwnerAgentNetBootstrap(relayId, 'Selected')).toEqual(first);
+  expect(() => ensureOwnerAgentNetBootstrap('another-relay', 'Other')).toThrow('AGENT_NET_IDENTITY_MISMATCH');
+  expect(state.writes).toHaveLength(0);
 });
 it('rejects account-boundary changes and corrupted keys without replacing existing identity', () => {
   const root = generateKeyPairSync('ed25519').privateKey;
