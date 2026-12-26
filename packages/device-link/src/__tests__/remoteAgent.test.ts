@@ -13,6 +13,7 @@ import {
   parseRemoteAgentReadResult,
   parseRemoteAgentReply,
   parseRemoteAgentRequest,
+  parseProviderShareLeaseRequest,
   parseRemoteAgentReshareResult,
   parseRemoteAgentStreamItem,
   remoteAgentErrorCode,
@@ -275,6 +276,53 @@ describe('remote agent channel', () => {
   });
 
   // A delayed usage receipt must identify the exact server grant; a new grant for the same M cannot relabel it.
+  it('parses linked share grants only at the Host lease boundary', () => {
+    const delegateGrant = { op: 'delegate', action: 'grant', shareId: 'share', memberId: 'member', guestDeviceId: 'laptop',
+      providerId: 'openai', model: 'gpt-5', sessionId: runId, generation: runId, linkedShareAgentNet: true };
+    expect(parseProviderShareLeaseRequest(delegateGrant)).toEqual(delegateGrant);
+    expect(() => parseProviderShareLeaseRequest({ ...delegateGrant, action: 'revoke' })).toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseProviderShareLeaseRequest({ ...delegateGrant, linkedShareAgentNet: false })).toThrow('REMOTE_AGENT_INVALID');
+  });
+  it('limits the fast policy in a Host lease to its transferable fields', () => {
+    const generation = '11111111-1111-4111-8111-111111111111';
+    const identity = { shareId: 'share-1', memberId: 'member-1', guestDeviceId: 'guest-pc', sessionId: 'task-1' };
+    const grant = { op: 'delegate', action: 'grant', ...identity, providerId: 'openai', model: 'gpt', generation };
+    expect(parseProviderShareLeaseRequest(grant)).toMatchObject(grant);
+    const fastPolicy = { group: 'group', revision: 3, allowFast: false };
+    expect(parseProviderShareLeaseRequest({ ...grant, fastPolicy })).toMatchObject({ fastPolicy });
+    expect(parseProviderShareLeaseRequest({ ...grant, fastPolicy: { ...fastPolicy,
+      local: true, confirmedAt: Number.MAX_SAFE_INTEGER, binding: { sessionId: 'other-task' } } }))
+      .toEqual({ ...grant, fastPolicy });
+    expect(() => parseProviderShareLeaseRequest({ ...grant, fastPolicy: { ...fastPolicy, allowFast: 'false' } }))
+      .toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseProviderShareLeaseRequest({ ...grant, fastPolicy: { ...fastPolicy, revision: -1 } }))
+      .toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseProviderShareLeaseRequest({ ...grant, generation: undefined })).toThrow('REMOTE_AGENT_INVALID');
+  });
+  it('never downgrades Host-only requests to legacy grants', () => {
+    const grant = { op: 'delegate', action: 'grant', shareId: 'share', memberId: 'member', guestDeviceId: 'laptop',
+      providerId: 'openai', model: 'gpt-5', sessionId: 'main', generation: runId };
+    const revoke = { ...grant, action: 'revoke', generation: undefined };
+    const standby = { agentKind: 'codex', limit: 1, only: true };
+    const admit = { op: 'standby-admit', sourceSessionId: 'main', sessionId: 'child', admissionId: runId,
+      agentKind: 'codex', model: 'gpt-5' };
+    const wire = (request: unknown) => JSON.parse(JSON.stringify(request));
+    for (const request of [grant, revoke, { op: 'direct-release', sessionId: 'main', generation: runId }]) {
+      expect(parseRemoteAgentRequest(wire(request))).toEqual(wire(request));
+      expect(parseProviderShareLeaseRequest(wire(request))).toEqual(wire(request));
+    }
+    for (const request of [{ ...grant, action: 'disarm-standby' }, { ...grant, linkedShareAgentNet: true },
+      { ...grant, standby }, { ...grant, fastPolicy: { group: 'group', revision: 3, allowFast: false } }, admit]) {
+      expect(parseProviderShareLeaseRequest(wire(request))).toEqual(request);
+      expect(() => parseRemoteAgentRequest(wire(request))).toThrow('REMOTE_AGENT_INVALID');
+    }
+    for (const request of [{ ...grant, action: 'unknown' }, { ...grant, action: 'disarm-standby', generation: undefined },
+      { ...admit, sessionId: admit.sourceSessionId }, { ...grant, standby: { ...standby, limit: 0 } },
+      { ...grant, standby: { ...standby, limit: 17 } }, { ...grant, action: 'revoke', standby }]) {
+      expect(() => parseProviderShareLeaseRequest(wire(request))).toThrow('REMOTE_AGENT_INVALID');
+      expect(() => parseRemoteAgentRequest(wire(request))).toThrow('REMOTE_AGENT_INVALID');
+    }
+  });
   it('requires a grant generation on delegated usage and grant installation', () => {
     const generation = '11111111-1111-4111-8111-111111111111';
     const identity = { shareId: 'share-1', memberId: 'member-1', guestDeviceId: 'guest-pc', sessionId: 'task-1' };
