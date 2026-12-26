@@ -196,6 +196,8 @@ import type {
   ImDefaultSettingsPatch,
   ImDefaultSettingsState,
 } from '../shared/imDefaultSettings';
+import type { PersonalReplyTargetChannel } from '../shared/botImConnection';
+import type { ImChatSettingsList, ImChatSettingsPatch, ImChatSettingsView } from '../shared/imChatSettings';
 import type {
   SubagentModelSettingsPatch,
   SubagentModelSettingsState,
@@ -7729,6 +7731,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('maker:im-default-settings:set', patch, channel),
     imDefaultSettingsReset: (channel?: ImDefaultSettingsChannel): Promise<ImDefaultSettingsState> =>
       ipcRenderer.invoke('maker:im-default-settings:reset', channel),
+    imChatSettingsList: (
+      channel: PersonalReplyTargetChannel,
+      options?: { refresh?: boolean; summary?: boolean },
+    ): Promise<ImChatSettingsList> =>
+      ipcRenderer.invoke('maker:im-chat-settings:list', channel, {
+        refresh: options?.refresh === true,
+        summary: options?.summary === true,
+      }),
+    imChatSettingsSet: (
+      channel: PersonalReplyTargetChannel,
+      chatId: string,
+      patch: ImChatSettingsPatch,
+      name: string | null,
+    ): Promise<ImChatSettingsView> => {
+      // Only expose working desktop controls. Do not pass through additional
+      // permission fields, member grants or resumes from a renderer object.
+      if (patch && Object.keys(patch).length === 1) {
+        if ((channel === 'feishu' || channel === 'wecom') && patch.members === false) {
+          return ipcRenderer.invoke('maker:im-chat-settings:set', channel, chatId, { members: false }, name);
+        }
+        if (channel === 'feishu' && typeof patch.receiveTopicVideos === 'boolean') {
+          return ipcRenderer.invoke('maker:im-chat-settings:set', channel, chatId, { receiveTopicVideos: patch.receiveTopicVideos }, name);
+        }
+      }
+      return Promise.reject(new Error('Unsupported group setting'));
+    },
 
     /**
      * 子代理模型覆盖与 Codex 子代理护栏。null 表示不注入覆盖。Claude 字段对新建

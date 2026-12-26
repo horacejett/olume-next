@@ -17,9 +17,10 @@ import { assertTrustedAppRendererEvent } from '../../security/trustedAppRenderer
 import { throwIpcError } from '../../utils/ipcValidate.js';
 import { assertOwnerScopeSettledForWrite } from '../ownerScopedStorage.js';
 import { imChatMemberSettingsBotId } from './guestGate.js';
-import { imChatMembersAllowed } from './chatSettingsStore.js';
+import { imChatMembersAllowed, readImChatSettings } from './chatSettingsStore.js';
 import { imChatSource, readImReplyBotStatus } from './chatSources.js';
 import { readPersonalChannelChoiceForAccess } from './personalChannelStore.js';
+import { MAKER_INVOKE } from '../../maker-ipc/channels.js';
 import { withBotProfileLocks } from '../../maker-ipc/botProfileLock.js';
 import { isIpcError } from '../../../shared/ipc-errors.js';
 import {
@@ -78,7 +79,7 @@ export function captureSettingsCaller(event: IpcMainInvokeEvent, rawChannel: unk
 
 interface ListedGroups {
   assertCurrent(): void;
-  memberAccess: Map<string, boolean>;
+  listed: Map<string, Pick<ImChatSettingsView, 'members' | 'receiveTopicVideos'>>;
 }
 
 export function registerImChatSettingsIpc(): void {
@@ -89,9 +90,11 @@ export function registerImChatSettingsIpc(): void {
     chatId: string,
     assertAccess: () => void,
     write: (check: () => void) => Promise<ImChatSettingsView>,
+    changesVideo = false,
   ) {
     const groups = lists.get(event.sender)?.get(channel);
-    if (!groups?.memberAccess.has(chatId)) throw new ImChatSettingsError('not-configured');
+    const listed = groups?.listed.get(chatId);
+    if (!groups || !listed) throw new ImChatSettingsError('not-configured');
     const assertCurrent = () => {
       assertAccess();
       groups.assertCurrent();
@@ -102,7 +105,7 @@ export function registerImChatSettingsIpc(): void {
     if (!connection) throw new ImChatSettingsError('not-configured');
     const key = imChatMemberSettingsBotId(channel, connection);
     const allowed = chatId !== IM_CHAT_DM_KEY && imChatMembersAllowed(channel, key, chatId);
-    if (groups.memberAccess.get(chatId) !== allowed) throw new ImChatSettingsError('not-configured');
+    if (listed.members !== allowed) throw new ImChatSettingsError('not-configured');
     const choice = readPersonalChannelChoiceForAccess(channel);
     if (!choice) throw new ImChatSettingsError('not-configured');
     const botId = choice.companionBotId;
@@ -113,15 +116,21 @@ export function registerImChatSettingsIpc(): void {
       if (chatId !== IM_CHAT_DM_KEY && allowed !== imChatMembersAllowed(channel, key, chatId)) {
         throw new ImChatSettingsError('not-configured');
       }
+      // A second settings window can change this group after the first read.
+      // Do not let a stale video switch overwrite it or block a member revocation.
+      if (changesVideo && channel === 'feishu' && !botId && chatId !== IM_CHAT_DM_KEY &&
+          listed.receiveTopicVideos !== (readImChatSettings(channel, connection, chatId)?.receiveTopicVideos === true)) {
+        throw new ImChatSettingsError('not-configured');
+      }
       const result = await write(assertCurrent);
       assertCurrent();
-      groups.memberAccess.set(chatId, result.members);
+      groups.listed.set(chatId, { members: result.members, receiveTopicVideos: result.receiveTopicVideos });
       return result;
     });
   }
 
   ipcMain.handle(
-    'maker:im-chat-settings:list',
+    MAKER_INVOKE.IM_CHAT_SETTINGS_LIST,
     async (event, rawChannel: unknown, rawOptions: unknown): Promise<ImChatSettingsList> => {
       const { channel, assertAccess } = captureSettingsCaller(event, rawChannel);
       const options = rawOptions !== null && typeof rawOptions === 'object' ? (rawOptions as Record<string, unknown>) : {};
@@ -130,13 +139,15 @@ export function registerImChatSettingsIpc(): void {
       byChannel.delete(channel);
       try {
         const assertCurrent = captureImChatSettingsScope(channel);
-        const pending: ListedGroups = { assertCurrent, memberAccess: new Map() };
+        const pending: ListedGroups = { assertCurrent, listed: new Map() };
         byChannel.set(channel, pending);
         const result = await listImChatSettingsForUi(channel, { refresh: options.refresh === true, summary: options.summary === true });
         assertAccess();
         assertCurrent();
         if (byChannel.get(channel) !== pending) throw new ImChatSettingsError('not-configured');
-        pending.memberAccess = new Map(result.chats.map(chat => [chat.chatId, chat.members]));
+        for (const { chatId, members, receiveTopicVideos } of result.chats) {
+          pending.listed.set(chatId, { members, receiveTopicVideos });
+        }
         return result;
       } catch (err) {
         rethrow(err);
@@ -144,7 +155,7 @@ export function registerImChatSettingsIpc(): void {
     },
   );
   ipcMain.handle(
-    'maker:im-chat-settings:set',
+    MAKER_INVOKE.IM_CHAT_SETTINGS_SET,
     async (event, rawChannel: unknown, rawChatId: unknown, rawPatch: unknown, rawName: unknown): Promise<ImChatSettingsView> => {
       const { channel, assertAccess } = captureSettingsCaller(event, rawChannel);
       const chatId = parseChatId(channel, rawChatId);
@@ -157,14 +168,14 @@ export function registerImChatSettingsIpc(): void {
       const name = parseName(rawName);
       try {
         return await change(event, channel, chatId, assertAccess,
-          (check) => saveImChatSettings(channel, chatId, patch, name, check));
+          (check) => saveImChatSettings(channel, chatId, patch, name, check), patch.receiveTopicVideos !== undefined);
       } catch (err) {
         rethrow(err);
       }
     },
   );
   ipcMain.handle(
-    'maker:im-chat-settings:resume-members',
+    MAKER_INVOKE.IM_CHAT_SETTINGS_RESUME_MEMBERS,
     async (event, rawChannel: unknown, rawChatId: unknown, rawName: unknown): Promise<ImChatSettingsView> => {
       const { channel, assertAccess } = captureSettingsCaller(event, rawChannel);
       const chatId = parseChatId(channel, rawChatId);

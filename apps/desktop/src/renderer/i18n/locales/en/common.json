@@ -6500,6 +6500,35 @@
       "standbyHint": "Another {{appName}} instance on this computer is using the remote connection. Close it and this instance takes over automatically."
     },
     "imBot": {
+      "chats": {
+        "title": "Group chats",
+        "refresh": "Refresh",
+        "loading": "Loading groups…",
+        "loadFailed": "Couldn’t load groups. Try Refresh in a moment.",
+        "saveFailed": "Couldn’t save group settings",
+        "notConnected": "The bot is offline.",
+        "empty": "The bot isn’t in any group yet. Add it to a group, then come back here.",
+        "listPermission": "Can’t read the bot’s groups. In the Feishu Open Platform, give this app permission to read group information. Groups the bot has already been used in are listed below.",
+        "listUnavailable": "Can’t read the bot’s groups right now. Groups the bot has already been used in are listed below.",
+        "unnamed": "Unnamed group ({{id}})",
+        "expandAria": "Settings for {{name}}",
+        "searchLabel": "Search groups",
+        "searchPlaceholder": "Search by group name",
+        "noMatch": "No groups match “{{query}}”",
+        "emptyLocal": "No groups yet. A group appears here after the linked user @mentions the bot in it.",
+        "shownHint": "Showing {{shown}} of {{total}}. Type a name to filter.",
+        "description": "View Feishu groups and manage topic videos.",
+        "members": {
+          "ownerOnly": "Linked user only",
+          "stored": "Member access saved",
+          "revoke": "Revoke member access",
+          "revokeHint": "Only the linked user can ask questions in this group after revocation."
+        },
+        "topicVideos": {
+          "label": "Include topic videos",
+          "hint": "Reply to a video in a group topic and @mention the bot. OLUME prioritizes that video (up to 30 MB). Sending a video alone does not start a task."
+        }
+      },
       "replyTarget": {
         "label": "Reply mode",
         "task": "Separate tasks",

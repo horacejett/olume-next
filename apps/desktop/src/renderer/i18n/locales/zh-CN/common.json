@@ -4880,8 +4880,8 @@
       "disconnectFailed": "解绑失败：{{message}}",
       "connected": {
         "heading": "企业微信机器人已连接",
-        "awaitingOwner": "请使用你的企业微信账号向机器人发送一条单聊消息，完成 owner 绑定。",
-        "ownerBound": "本机 owner：{{ownerUserId}}"
+        "awaitingOwner": "用你的企业微信账号给机器人发一条私聊消息，完成绑定。",
+        "ownerBound": "已绑定账号：{{ownerUserId}}"
       },
       "disconnectConfirm": {
         "title": "解绑企业微信机器人？",
@@ -6468,6 +6468,35 @@
       "standbyHint": "本机另一 {{appName}} 实例正在使用远程连接。关闭它后，本实例会自动接管。"
     },
     "imBot": {
+      "chats": {
+        "title": "群聊",
+        "refresh": "刷新",
+        "loading": "正在读取群列表…",
+        "loadFailed": "读取群列表失败，请稍后点「刷新」重试。",
+        "saveFailed": "保存群设置失败",
+        "notConnected": "机器人尚未连接。",
+        "empty": "机器人还没有加入任何群。把机器人拉进群后，再来这里设置。",
+        "listPermission": "读不到机器人所在的群：请在飞书开放平台给这个应用开通「获取群组信息」权限。下面先列出机器人用过的群。",
+        "listUnavailable": "暂时读不到机器人所在的群，下面先列出机器人用过的群。",
+        "unnamed": "未命名的群（{{id}}）",
+        "expandAria": "设置「{{name}}」",
+        "searchLabel": "搜索群",
+        "searchPlaceholder": "按群名搜索",
+        "noMatch": "没有找到名字包含「{{query}}」的群",
+        "emptyLocal": "尚未记录群聊。绑定人在群里 @ 机器人后，这里会显示该群。",
+        "shownHint": "已显示前 {{shown}} / {{total}} 个，输入名字可筛选。",
+        "description": "查看飞书群，设置话题视频。",
+        "members": {
+          "ownerOnly": "仅限绑定人",
+          "stored": "已保存成员授权",
+          "revoke": "撤销成员授权",
+          "revokeHint": "撤销后，本群仅限绑定人提问。"
+        },
+        "topicVideos": {
+          "label": "接收话题视频",
+          "hint": "在本群话题里回复视频并 @ 机器人，OLUME 会优先附上该视频（最多 30 MB）。单独发视频不会触发任务。"
+        }
+      },
       "replyTarget": {
         "label": "回复方式",
         "task": "使用独立任务",

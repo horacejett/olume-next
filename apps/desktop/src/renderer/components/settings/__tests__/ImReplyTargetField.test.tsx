@@ -260,3 +260,32 @@ it('keeps the pending switch through WeCom SDK idle and reports restart failure'
   expect(mock.error).toHaveBeenCalledWith(tr + 'updateFailed');
   expect(screen.queryByRole('combobox')).toBeNull();
 });
+
+it.each(['feishu', 'wecom'] as const)('reloads the %s list after busy rejection and after a real target change', async channel => {
+  get.mockResolvedValueOnce({ channel, companionBotId: 'bot-a' });
+  const list = vi.fn().mockResolvedValue({
+    channel, connected: true, source: 'local', listError: null,
+    chats: [{ chatId: 'group', kind: 'group', name: '项目组', members: true, membersPaused: false }],
+  });
+  const save = vi.fn().mockResolvedValue({ chatId: 'group', kind: 'group', name: '项目组', members: false });
+  vi.stubGlobal('electronAPI', { ...host, maker: { imChatSettingsList: list, imChatSettingsSet: save } });
+  let reject!: () => void;
+  set.mockReturnValueOnce(new Promise((_, fail) => { reject = () => fail(new Error('[PRECONDITION_FAILED] PERSONAL_BOT_BUSY')); }));
+  mount(channel);
+  await screen.findByText('项目组');
+  expect(list).toHaveBeenCalledExactlyOnceWith(channel, { refresh: false, summary: true });
+  open();
+  fireEvent.click(await screen.findByText('维修'));
+  await waitFor(() => expect(screen.queryByText('项目组')).toBeNull());
+  await act(async () => reject());
+  await screen.findByText('项目组');
+  expect(mock.error).toHaveBeenCalledWith(tr + 'busy');
+  expect(list).toHaveBeenCalledTimes(2);
+  emit({ channel, companionBotId: 'bot-b' });
+  await screen.findByText('项目组');
+  expect(list).toHaveBeenCalledTimes(3);
+  fireEvent.click(await screen.findByRole('button', { name: 'settings.imBot.chats.expandAria项目组' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'settings.imBot.chats.members.revoke' }));
+  expect(save).toHaveBeenCalledExactlyOnceWith(channel, 'group', { members: false }, '项目组');
+  await screen.findByText('settings.imBot.chats.members.ownerOnly');
+});

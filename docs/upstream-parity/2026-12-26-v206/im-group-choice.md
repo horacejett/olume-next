@@ -1,6 +1,6 @@
 # 飞书与企微个人机器人群提问权限
 
-本批从桌面 `bb531325e924b293e7ebe4b2fde4fec5e63c26dd` 接续，固定对照上游 [v0.1.206](https://github.com/makecindy/cindy/tree/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87)，沿用根目录许可证、版权与来源说明。**已连接的个人飞书、Lark 和企微机器人可在桌面设置中切换回复方式。群提问已能按群保存授权，个人通道仍只接收绑定用户的提问，群授权界面尚未接通。**
+本批从桌面 `bb531325e924b293e7ebe4b2fde4fec5e63c26dd` 接续，固定对照上游 [v0.1.206](https://github.com/makecindy/cindy/tree/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87)，沿用根目录许可证、版权与来源说明。**已连接的个人飞书、Lark 和企微机器人可在桌面设置中切换回复方式。群设置支持查看已知群和撤销已有成员授权。飞书独立任务可按群设置话题视频。个人通道仍只接收绑定用户的提问。**
 
 ## 第一批，目标选择与准入
 
@@ -107,8 +107,33 @@ pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
   src/main/im/shared/__tests__/{personalImBootstrap,imSettingsIpc,personalChannelCore}.test.ts
 ```
 
+## 第六批 · 个人群列表、话题视频和撤销成员授权
+
+基于 `200b606e16064cfa8615710fdeb5985233bea2af`。沿用上游 `ac1bb38cef` 的 `maker-ipc/channels.ts` 三个频道名、`imChatSettingsList` 和 `imChatSettingsSet`、`ImChatSettingsCard` 的群列表与搜索、折叠行、话题视频控件及原测试。保留原有桌面设置布局。当前支持的控件只依赖群摘要，列表调用使用上游 `summary: true`，不触发无关的项目模型解析。
+
+- 桌面「设置 → IM 机器人 → 个人」展开已连接的飞书 / Lark 或企业微信。回复目标读取成功后显示「群聊」。飞书优先读取平台列表，权限不足时提示并保留已知群。企微列出已知群。单独设置过的群靠前，初次最多展示 20 个，搜索覆盖完整列表。设置搜索「飞书话题视频」可定位群设置，原有 Lark 搜索优先级保留。
+- 飞书独立任务需由主进程对这个群返回视频开关。开启后，回复群话题中的视频并 @ 机器人时优先附上视频。单独发视频不触发任务。接收依赖集成线 `d40295d48d` 的 SDK 和 `feishu/adapter.ts`。本次仅改设置链，未改接收规则。企微、BOT 回复、私聊和不支持该项的旧端不显示开关。
+- 只允许撤销已经保存的成员授权，未保存的群显示仅限绑定人。预加载桥只转交这项撤销或飞书话题视频单项变更，不透传权限、项目或成员授权等额外字段。主进程沿用同窗口、当前账号、绑定连接、回复目标与群列表核验。未暴露恢复接口或成员提问开启入口。
+- 复现两个设置窗口先后修改同群视频选择时，第二个窗口可用旧列表覆盖第一个窗口的变更。增加写前版本值比对，过期请求需要刷新。视频状态检查只约束视频写入，不阻塞已有成员授权的撤销。切换回复目标时卸载旧列表，忙碌拒绝后重读原目标。切号后旧列表和保存结果不再覆盖新状态。
+
+### 本批验收
+
+- 临时 SQLite、主进程真实 IPC 处理器、提取执行的 preload 方法与渲染器合成入口，共 13 文件 143 项通过。包含旧列表覆盖问题的先失败后通过用例，并覆盖响应较慢、重读前不可写、切换账号和 BOT、目标忙碌时拒绝与重读、撤销、旧端和专窗。对本次 13 个 TS/TSX 文件按桌面 tsconfig 运行语法、语义检查和 ESLint，均通过。五语 14,848 个键一致，术语检查无新增违规，保留仓内既有告警。
+- `pnpm ui:check --changed=200b606e16 --case settings-search --theme all --engine chromium` 已运行。该用例未覆盖个人卡片，补用独立入口挂载真实飞书、企微设置与群卡。简中浅色和深色、460×920 与 720×880，分别预览两平台、群列表权限不足、视频开关及长列表，共 20 个画面。未启动 Electron，未连接真实 IM、账号或线上服务，其他四种语言未逐屏实测。整仓和正式包由集成线验收。
+
+在 `apps/desktop` 内复跑以下合成测试。
+
+```sh
+pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
+  src/preload/__tests__/{imChatSettings,personalReplyTarget}.test.ts \
+  src/renderer/components/settings/__tests__/{ImChatSettingsSection,ImReplyTargetField,ImBotSection,WechatBotSection,settingsSearchNavigation}.test.tsx \
+  src/renderer/components/settings/__tests__/settingsSearchCatalog.test.ts \
+  src/renderer/features/bots/__tests__/botChannelsPage.test.tsx \
+  src/main/im/shared/__tests__/{chatSettingsService,personalImBootstrap,imSettingsIpc,personalChannelCore}.test.ts
+```
+
 ## 后续接线
 
-1. 接入按群授权的频道常量、preload 与设置页。保存和恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
+1. 个人群成员提问与恢复入口待实际收信和执行都支持后再开放。恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
 2. 已有企微 SDK 的 `acceptSender` 和发言人身份判定，个人飞书与企微尚未接入按群许可的成员回调。需配套验证飞书 SDK 暂停后重启的状态订阅，再接授权回复和命令限制。在消息进入任务前、排队后及真实执行前复核原连接、账号、回复目标与群权限。
 3. 当前 `turnRunner` 已阻止已绑定 BOT 解析失败后回落原通道。开放成员提问前，仍需验证临时权限收紧、会话模式恢复、卡片归属与在途撤权。联验真实桌面界面与合成通道通过后才更新 #24726 帮助。独立 Host 的权限和配置能力须单独核对。

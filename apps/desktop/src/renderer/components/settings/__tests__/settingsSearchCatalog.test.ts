@@ -109,6 +109,9 @@ describe('settings search catalog', () => {
       'imBot.wechat',
     );
     expect(searchSettings(documents, 'Lark')[0]?.entry.id).toBe('imBot.lark');
+    expect(searchSettings(documents, '飞书话题视频')[0]?.entry).toMatchObject({
+      id: 'imBot.feishu.groups', targetId: 'personal-im-feishu-groups', fallbackTargetId: 'personal-im-feishu',
+    });
   });
 
   it('finds common aliases and multi-word queries', () => {

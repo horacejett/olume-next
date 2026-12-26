@@ -4880,8 +4880,8 @@
       "disconnectFailed": "連携解除に失敗しました：{{message}}",
       "connected": {
         "heading": "WeCom ボット接続済み",
-        "awaitingOwner": "WeCom アカウントからボットへ DM を送り、owner を設定してください。",
-        "ownerBound": "このコンピューターの owner：{{ownerUserId}}"
+        "awaitingOwner": "WeCom アカウントからボットに個人メッセージを送ると、アカウントが連携されます。",
+        "ownerBound": "連携アカウント：{{ownerUserId}}"
       },
       "disconnectConfirm": {
         "title": "WeCom ボットの連携を解除しますか？",
@@ -6468,6 +6468,35 @@
       "standbyHint": "このパソコンの別の {{appName}} インスタンスがリモート接続を使用しています。それを閉じると、このインスタンスが自動的に引き継ぎます。"
     },
     "imBot": {
+      "chats": {
+        "title": "グループチャット",
+        "refresh": "再読み込み",
+        "loading": "グループを読み込んでいます…",
+        "loadFailed": "グループを読み込めませんでした。少し待ってから「再読み込み」でやり直してください。",
+        "saveFailed": "グループ設定を保存できませんでした",
+        "notConnected": "ボットが接続されていません。",
+        "empty": "ボットはまだどのグループにも参加していません。グループに追加してから、ここで設定してください。",
+        "listPermission": "ボットが参加しているグループを読み取れません。Feishu Open Platform でこのアプリにグループ情報の取得権限を付与してください。下にはボットを使ったことのあるグループを表示しています。",
+        "listUnavailable": "今はボットが参加しているグループを読み取れません。下にはボットを使ったことのあるグループを表示しています。",
+        "unnamed": "名前のないグループ（{{id}}）",
+        "expandAria": "「{{name}}」の設定",
+        "searchLabel": "グループを検索",
+        "searchPlaceholder": "グループ名で検索",
+        "noMatch": "「{{query}}」を含むグループはありません",
+        "emptyLocal": "グループはまだありません。連携ユーザーがグループでボットを @ メンションすると、ここに表示されます。",
+        "shownHint": "{{total}} 件中 {{shown}} 件を表示。名前を入力して絞り込めます。",
+        "description": "Feishu のグループを表示し、トピックの動画を設定します。",
+        "members": {
+          "ownerOnly": "連携ユーザーのみ",
+          "stored": "メンバーの権限を保存済み",
+          "revoke": "メンバーの権限を取り消す",
+          "revokeHint": "取り消すと、このグループで質問できるのは連携ユーザーだけになります。"
+        },
+        "topicVideos": {
+          "label": "トピックの動画を含める",
+          "hint": "グループのトピックで動画に返信し、ボットを @ メンションすると、OLUME はその動画（最大 30 MB）を優先して添付します。動画を送るだけではタスクは開始されません。"
+        }
+      },
       "replyTarget": {
         "label": "返信方法",
         "task": "個別のタスク",

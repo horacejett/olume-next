@@ -484,3 +484,19 @@ it('retires the personal grant after BOT adoption and leaves other channels unto
     ports.release();
   }
 });
+
+it('requires a fresh read to overwrite the Feishu video setting changed in another window', async () => {
+  const a = renderer();
+  const b = renderer();
+  const update = (ui: ReturnType<typeof renderer>, receiveTopicVideos: boolean) =>
+    ui.call(set, 'feishu', 'oc_1', { receiveTopicVideos }, '项目群');
+  await expect(update(b, true)).rejects.toThrow('PRECONDITION_FAILED');
+  await a.call(list, 'feishu');
+  await b.call(list, 'feishu');
+  await expect(update(a, true)).resolves.toMatchObject({ receiveTopicVideos: true });
+  await expect(update(b, false)).rejects.toThrow('PRECONDITION_FAILED');
+  expect(readImChatSettings('feishu', 'app-1', 'oc_1')?.receiveTopicVideos).toBe(true);
+  await b.call(list, 'feishu');
+  await expect(update(b, false)).resolves.toMatchObject({ receiveTopicVideos: false });
+  await expect(update(b, true)).resolves.toMatchObject({ receiveTopicVideos: true });
+});
