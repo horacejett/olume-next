@@ -2,12 +2,7 @@ import { createRoot } from 'react-dom/client';
 
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
-import 'harmonyos-sans-sc-webfont-splitted';
-
-// Registers the `<model-viewer>` custom element globally. Used by
-// ModelLightbox to preview mivo-generated 3D models. Side-effect-only
-// import — the package self-registers when loaded.
-import '@google/model-viewer';
+import './styles/cjk-webfont.css';
 
 // 在任何 React 组件渲染前先 import 触发 i18next 同步 init —— 否则首屏 useTranslation
 // 拿到的会是 fallback 英文文案再瞬切到目标语言，造成可见闪烁。
@@ -210,20 +205,18 @@ void (async () => {
     import.meta.hot?.dispose(disposeRsbBrowserBridge);
   }
 
-  // 主视图挂载前完成 memory 与 Git safety 真值同步及旧配置迁移，确保用户可交互的
-  // toggle、回退入口不会在镜像迁移完成前和启动快照并发。浮窗不消费这些设置，跳过
-  // 同步以免多个 renderer 争写共享 localStorage。
-  await bootstrapMemorySettingsFromMain();
-  await bootstrapGitSafetySettingsFromMain();
+  // 辅助窗口已分流。App 模块加载与两个互不依赖的配置迁移并行，迁移完成后才允许挂载。
+  const [{ App }] = await Promise.all([
+    import('./App'),
+    bootstrapMemorySettingsFromMain(),
+    bootstrapGitSafetySettingsFromMain(),
+  ]);
 
   // OLUME 长期禁用 TapDB：不加载或调用统计入口，原 SDK 与实现保留便于合并上游。
   // initTapdb();
 
   // 顶层 boundary:App 内 RouterProvider 之上的 provider 链渲染崩溃时兜底
   // (路由子树的崩溃仍由 router.tsx 的 errorElement 就近接住)。
-  // App 必须延迟到辅助窗口分流之后再加载:完整 App 的 useApiKey 等模块会在
-  // ghost/secondary renderer 启动时触发 safe-storage-read,被 main 正确拒绝并制造噪声。
-  const { App } = await import('./App');
   root.render(
     <TopLevelErrorBoundary>
       <App />
