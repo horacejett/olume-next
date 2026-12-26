@@ -1,6 +1,7 @@
 // Copyright 2026 XD Inc. Apache-2.0。适配 makecindy/cindy v0.1.198 的 host-delegation.ts、
 // host-ipc-proxy.ts。只消费启动器已经固定的本机端点，不读环境中的地址、令牌或用户目录。
 import type { AttachedClientDataLayout } from './attachedClientDataCore.js';
+import { HostEventAuthorizationError, startHostEventStream } from '../../../../packages/maker-shared/src/hostEventStream.js';
 import { HOST_CONTRACT_CHANNELS } from '../../../../packages/maker-shared/src/hostChannelContract.js';
 import {
   HOST_IPC_ENTRIES, HOST_STARTUP_RESUME_CAPABILITY, HOST_IPC_REJECTION,
@@ -23,6 +24,7 @@ export interface DesktopHostSession {
   readonly endpoint: EndpointIdentity;
   readonly owner: HostIpcOwnerStamp;
   assertCurrent(): void;
+  openEvents?(query: string, signal: AbortSignal): Promise<Response>;
   prepareClientData?(signal: AbortSignal, assertCurrent: () => void): AttachedClientDataLayout | null;
   request(path: string, body: unknown, options?: HostCallOptions): Promise<unknown>;
   invoke(channel: string, args: readonly unknown[], options?: HostCallOptions): Promise<unknown>;
@@ -193,4 +195,59 @@ export async function attachDesktopHost(
     get clientData() { check(); return layout; },
     invoke: (channel: string, ...args: unknown[]) => guarded(() => invoke(channel, args)),
   };
+}
+
+// v0.1.206 startHostEventBridge。专窗已通过父进程绑定实例与账号；不由事件连接另发恢复声明。
+// 只给绑定窗口发失效通知，回放结束再读当前投影，不给渲染进程传入原始帧。
+export function startHostQueueBridge(session: DesktopHostSession, signal: AbortSignal,
+  checkDocument: () => void, refresh: () => void, revoke: () => void) {
+  const open = session.openEvents;
+  if (!open || signal.aborted) return;
+  const owner = { ...session.owner };
+  let live = false;
+  let replayed = false;
+  let recovery = 0;
+  function current() {
+    if (signal.aborted) return false;
+    try {
+      checkDocument();
+      session.assertCurrent();
+      if (owner.dataOwnerId && matchesHostIpcOwnerStamp(session.owner, owner)) return true;
+    } catch { /* 切号或控制管道关闭时，不能重试旧授权。 */ }
+    revoke();
+    return false;
+  }
+  function invalidate() {
+    if (!current()) return;
+    try { refresh(); } catch { revoke(); }
+  }
+  const stream = startHostEventStream({
+    async open(query, abort) {
+      if (!current()) throw new HostEventAuthorizationError();
+      const response = await open(query, abort);
+      if (!current() || !response.ok || response.headers.get('x-cindy-event-protocol') !== '2') {
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 404 || response.ok) stream.stop(); // 旧 Host 仍可手动刷新。
+        if ([401, 403, 409, 428].includes(response.status)) throw new HostEventAuthorizationError();
+      }
+      return response;
+    },
+    onState(state) {
+      live = state.status === 'connected';
+      if (state.status === 'authorization-required' && !signal.aborted) revoke();
+      if (live && (replayed || state.recovery !== recovery)) {
+        recovery = state.recovery;
+        replayed = false;
+        invalidate();
+      }
+    },
+    onEvent(event) {
+      if (event.type !== 'input_projection' || typeof event.sessionId !== 'string' || !event.sessionId ||
+          !matchesHostIpcOwnerStamp(event.ownerStamp, owner)) return;
+      if (!live) replayed = true;
+      else invalidate();
+    },
+  });
+  if (signal.aborted) stream.stop();
+  else signal.addEventListener('abort', stream.stop, { once: true });
 }

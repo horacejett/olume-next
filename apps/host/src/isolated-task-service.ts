@@ -103,7 +103,7 @@ const visible = and(
   eq(sessions.workspaceKind, 'dialogue'), eq(sessions.source, 'desktop'), isNull(sessions.hiddenAt),
 );
 
-export function createIsolatedTaskService(owner: TaskOwner, root: string) {
+export function createIsolatedTaskService(owner: TaskOwner, root: string, onQueueCommitted?: (sessionId: string) => void) {
   const db = drizzle(owner.db);
   const original = identity(root, true);
   function check() {
@@ -192,14 +192,15 @@ export function createIsolatedTaskService(owner: TaskOwner, root: string) {
     }).sort((a, b) => b.match.score - a.match.score).slice(0, cap);
   }
 
-  function dispatch(channel: string, args: unknown[], allocate: (id: string, now: number) => string) {
+  function dispatch(channel: string, args: unknown[], allocate: (id: string, now: number) => string,
+    notePersisted: (sessionId: string) => void) {
     const call = inputCalls.get(channel);
     const arity = call?.arity ?? (channel === 'local-db:sessions:patch-meta' ? 2 : 1);
     if (!Array.isArray(args) || (args.length !== arity && !(call?.options && args.length === arity + 1))) {
       throwIpcError('INVALID_PARAMS', '任务参数数量无效');
     }
     const [input, patch] = args;
-    if (call) return dispatchPausedInput(db, get(input), channel, args);
+    if (call) return dispatchPausedInput(db, get(input), channel, args, notePersisted);
     switch (channel) {
       case MAKER_INVOKE.CREATE_SESSION: {
         const title = titleOf(requireObject(input).title);
@@ -244,15 +245,17 @@ export function createIsolatedTaskService(owner: TaskOwner, root: string) {
   // 每个请求在同一个同步事务中复核身份。新工作目录在回滚时只允许删除本次新建的空目录。
   const run = owner.db.transaction((channel: string, args: unknown[], allocate: (id: string, now: number) => string) => {
     check();
-    const result = dispatch(channel, args, allocate);
+    let changed: string | undefined;
+    const result = dispatch(channel, args, allocate, id => { changed = id; });
     check();
-    return result;
+    return { result, changed };
   });
   async function invoke(srcDeviceId: string, channel: string, args: unknown[]) {
     if (srcDeviceId !== 'isolated-cli') throwIpcError('PERMISSION_DENIED', '调用端未授权');
     let created: string | undefined;
+    let committed: ReturnType<typeof run>;
     try {
-      return run.immediate(channel, args, (id) => {
+      committed = run.immediate(channel, args, (id) => {
         const dir = path.join(root, 'dialogue-' + taskId(id));
         if (fs.existsSync(dir)) throwIpcError('INVALID_PARAMS', '任务编号已存在');
         fs.mkdirSync(dir, { mode: 0o700 });
@@ -263,6 +266,9 @@ export function createIsolatedTaskService(owner: TaskOwner, root: string) {
       if (created && identity(root, true) === original) fs.rmdirSync(created);
       throw error;
     }
+    // 事务提交后才允许广播，避免只读查询、幂等重试和回滚触发重复刷新。
+    if (committed.changed) onQueueCommitted?.(committed.changed);
+    return committed.result;
   }
   // 保持 daemon 的字符串分发白名单不变，批读仅从认证后的本机 IPC 入口调用。
   return Object.assign(invoke, { desktopList, desktopGet, getMany });

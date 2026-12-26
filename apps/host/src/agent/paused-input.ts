@@ -217,6 +217,7 @@ function setHold(items: PausedInput[], clientId: unknown, raw: unknown, clearBou
 // 沿用任务服务的写事务，任何输入变化都不能启动模型。
 export function dispatchPausedInput(
   db: BetterSQLite3Database, session: { id: string; status: string }, channel: string, args: unknown[],
+  notePersisted: (sessionId: string) => void,
 ) {
   const { id } = session;
   const { items, clearBoundaryMs } = restoreQueue(db, id);
@@ -261,5 +262,6 @@ export function dispatchPausedInput(
     } else throwIpcError('PERMISSION_DENIED', '不支持此队列操作');
   }
   persist(db, id, items);
+  notePersisted(id);
   return projection();
 }

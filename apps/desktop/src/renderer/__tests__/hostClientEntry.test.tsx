@@ -12,6 +12,7 @@ const first = { pendingQueue: [{ clientId: 'a', text: '第一条', held: true }]
 
 function fixture(editable = false) {
   let disconnect = () => {};
+  let invalidate = () => {};
   const unsubscribe = vi.fn();
   const client = {
     connect: vi.fn<HostClientWindowApi['connect']>().mockResolvedValue({
@@ -23,12 +24,16 @@ function fixture(editable = false) {
     remove: vi.fn<HostClientWindowApi['remove']>().mockResolvedValue(empty),
     enqueue: vi.fn<HostClientWindowApi['enqueue']>().mockResolvedValue(first),
     presented: vi.fn(),
+    onQueueChanged(cb) {
+      invalidate = cb;
+      return () => { invalidate = () => {}; };
+    },
     onDisconnect(cb) {
       disconnect = cb;
       return unsubscribe;
     },
   } satisfies HostClientWindowApi;
-  return { client, unsubscribe, disconnect: () => act(() => disconnect()) };
+  return { client, unsubscribe, invalidate: () => act(() => invalidate()), disconnect: () => act(() => disconnect()) };
 }
 
 afterEach(cleanup);
@@ -181,4 +186,55 @@ it('选择入口只能依靠独立 preload，普通窗口拼接查询参数仍�
     vi.doUnmock('../main-entry');
     vi.doUnmock('../remote-desktop-viewer-entry');
   }
+});
+
+// 独立窗口 unit。原先只有按钮刷新。CLI 在窗口保持打开时修改暂停队列，
+// 即使旧读取尚未完成，也只能显示最新投影，不能把后台通知当成用户写操作。
+it('专窗跟随 Host 更新，迟到投影不覆盖新结果，断线或卸载后停止刷新', async () => {
+  const { client, invalidate, disconnect } = fixture();
+  const view = render(<HostClient client={client} />);
+  expect(await screen.findByText('第一条')).toBeTruthy();
+  client.queue.mockResolvedValueOnce(empty);
+  invalidate();
+  expect(await screen.findByText('暂停队列为空')).toBeTruthy();
+  const pending = Promise.withResolvers<HostClientQueue>();
+  client.queue.mockReturnValueOnce(pending.promise);
+  invalidate();
+  await waitFor(() => expect(client.queue).toHaveBeenCalledTimes(3));
+  client.queue.mockResolvedValueOnce({ pendingQueue: [{ clientId: 'b', text: '已更新' }] });
+  invalidate();
+  await act(async () => pending.resolve(first));
+  expect(await screen.findByText('已更新')).toBeTruthy();
+  expect(screen.queryByText('第一条')).toBeNull();
+  expect(client.enqueue).not.toHaveBeenCalled();
+  expect(client.remove).not.toHaveBeenCalled();
+  disconnect();
+  client.queue.mockClear();
+  invalidate();
+  expect(screen.queryByText('已更新')).toBeNull();
+  view.unmount();
+  invalidate();
+  expect(client.queue).not.toHaveBeenCalled();
+});
+
+it('正在提交的写操作只执行一次，刷新保留选中会话和未提交的草稿', async () => {
+  const { client, invalidate } = fixture(true);
+  render(<HostClient client={client} />);
+  fireEvent.click(await screen.findByRole('button', { name: /会话二/ }));
+  expect(await screen.findByText('暂停队列为空')).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '未发送的草稿' } });
+  client.queue.mockResolvedValueOnce(first);
+  invalidate();
+  expect(await screen.findByText('第一条')).toBeTruthy();
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('未发送的草稿');
+  const pending = Promise.withResolvers<HostClientQueue>();
+  client.remove.mockReturnValueOnce(pending.promise);
+  fireEvent.click(screen.getByRole('button', { name: '移除第 1 条' }));
+  client.queue.mockResolvedValueOnce({ pendingQueue: [{ clientId: 'c', text: '新投影' }] });
+  invalidate();
+  await act(async () => pending.resolve(empty));
+  expect(await screen.findByText('新投影')).toBeTruthy();
+  expect(client.queue.mock.calls.at(-1)).toEqual(['二']);
+  expect(client.remove).toHaveBeenCalledTimes(1);
+  expect(client.enqueue).not.toHaveBeenCalled();
 });

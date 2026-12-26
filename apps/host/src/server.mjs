@@ -44,6 +44,67 @@ async function readJson(request, { limit = CONTROL_MAX_BYTES, pathname = '' } = 
   return body;
 }
 
+// Copyright 2026 XD Inc. Apache-2.0。移植 v0.1.206 server.mjs 的 v2 SSE 回放、心跳和隐藏帧。
+// 这里没有浏览器订阅或全局广播，只允许原实例中已授权的原生客户端。
+function serveQueueEvents(request, response, url, deps, isStopping) {
+  if (!deps.events || url.searchParams.get('protocol') !== '2') {
+    send(response, 404, { error: 'not_found' });
+    return;
+  }
+  function activeOwner() {
+    if (isStopping() || !isAuthorized(request.headers.authorization, deps.token)) return false;
+    try {
+      const owner = deps.readSessionOwnerStamp();
+      return !!owner.dataOwnerId && owner.dataOwnerId === request.headers['x-cindy-host-owner'] &&
+        String(owner.ownerGeneration) === request.headers['x-cindy-host-owner-generation'];
+    } catch { return false; }
+  }
+  if (!activeOwner()) {
+    send(response, 409, { error: 'owner_scope_changed' });
+    return;
+  }
+  request.socket.setNoDelay(true);
+  response.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-store, no-transform',
+    'x-accel-buffering': 'no',
+    connection: 'keep-alive',
+    'x-cindy-event-protocol': '2',
+  });
+  const writeEvent = event => {
+    if (response.writableEnded || response.destroyed) return;
+    // 沿用 v206 server.mjs 的慢消费者处理。断开后由客户端按游标重连。
+    if (response.writableLength > 1024 * 1024) { response.end(); return; }
+    const stamp = event.ownerStamp;
+    const visible = event.type === 'input_projection' && typeof event.sessionId === 'string' &&
+      stamp?.dataOwnerId === request.headers['x-cindy-host-owner'] &&
+      String(stamp?.ownerGeneration) === request.headers['x-cindy-host-owner-generation']
+      ? { type: event.type, seq: event.seq, sessionId: event.sessionId, ownerStamp: stamp }
+      : { type: 'host_event_hidden', seq: event.seq };
+    response.write(`id: ${event.seq}\ndata: ${JSON.stringify(visible)}\n\n`);
+  };
+  response.write(': connected\n\n');
+  const since = request.headers['last-event-id'] ?? url.searchParams.get('since');
+  const { events, ...cursor } = deps.events.replay({ since, runtime: url.searchParams.get('runtime') });
+  response.write(`data: ${JSON.stringify({ type: 'host_stream', phase: 'start', ...cursor })}\n\n`);
+  for (const event of events) writeEvent(event);
+  if (response.writableEnded) return;
+  response.write(`data: ${JSON.stringify({ type: 'host_stream', phase: 'ready', ...cursor })}\n\n`);
+  const unsubscribe = deps.events.subscribe(event => {
+    if (!activeOwner()) { response.end(); return; }
+    writeEvent(event);
+  });
+  const keepAlive = setInterval(() => {
+    if (response.writableEnded || response.destroyed) return;
+    if (!activeOwner()) { response.end(); return; }
+    response.write(': ping\n\n');
+  }, 15_000);
+  response.once('close', () => {
+    clearInterval(keepAlive);
+    unsubscribe();
+  });
+}
+
 export function createHostServer(deps) {
   let stopping = false;
   let stopFlight;
@@ -56,7 +117,8 @@ export function createHostServer(deps) {
       response.setHeader('x-frame-options', 'DENY');
       if (!isLoopbackRequest(request)) { send(response, 403, { error: 'origin_not_allowed' }); return; }
       // 浏览器不能借旧的隔离控制接口跳过本机客户端检查。
-      if (request.method === 'POST' && (request.headers.origin !== undefined || request.headers.cookie !== undefined ||
+      const stream = request.method === 'GET' && url.pathname === '/events';
+      if ((request.method === 'POST' || stream) && (request.headers.origin !== undefined || request.headers.cookie !== undefined ||
           !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress))) {
         send(response, 403, { error: 'audience_denied' });
         return;
@@ -67,6 +129,12 @@ export function createHostServer(deps) {
         if (!deps.instanceId || expectedInstance !== deps.instanceId) {
           send(response, 409, { error: 'host_instance_changed' }); return;
         }
+      }
+      if (stream) {
+        if (!isAuthorized(request.headers.authorization, deps.token)) { send(response, 401, { error: 'unauthorized' }); return; }
+        if (!expectedInstance) { send(response, 428, { error: 'host_instance_required' }); return; }
+        serveQueueEvents(request, response, url, deps, () => stopping);
+        return;
       }
       if (request.method === 'GET' && url.pathname === '/health') {
         if (!isAuthorized(request.headers.authorization, deps.token)) {

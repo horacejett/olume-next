@@ -47,19 +47,28 @@ function validateEndpoint(record) {
       || !Number.isSafeInteger(record.pid) || record.pid < 1) throw new Error('Invalid local Host endpoint');
 }
 
-export async function controlRequest(profile, endpoint, pathname, body, timeoutMs = 5_000, headers = {}, signal) {
+function request(profile, endpoint, pathname, body, headers, signal) {
   validateEndpoint(endpoint);
   const token = fs.readFileSync(path.join(profile, 'host-api-token'), 'utf8').trim();
-  const { AbortSignal, fetch } = globalThis;
-  const timeout = AbortSignal.timeout(timeoutMs);
-  const response = await fetch(`${endpoint.baseUrl}${pathname}`, {
+  return globalThis.fetch(`${endpoint.baseUrl}${pathname}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { ...headers, authorization: `Bearer ${token}`,
       ...(endpoint.instanceId ? { 'x-cindy-host-instance': endpoint.instanceId } : {}),
       ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    redirect: 'error', signal,
   });
+}
+
+// 专窗 SSE 的超时和重连由上游 startHostEventStream 维护，仍走原回环校验和实例鉴权。
+export function openControlEvents(profile, endpoint, query, headers, signal) {
+  return request(profile, endpoint, '/events' + query, undefined, headers, signal);
+}
+
+export async function controlRequest(profile, endpoint, pathname, body, timeoutMs = 5_000, headers = {}, signal) {
+  const timeout = globalThis.AbortSignal.timeout(timeoutMs);
+  const response = await request(profile, endpoint, pathname, body, headers,
+    signal ? globalThis.AbortSignal.any([signal, timeout]) : timeout);
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
     const reported = failure?.error;

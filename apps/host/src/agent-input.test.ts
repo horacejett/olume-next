@@ -20,9 +20,10 @@ async function fixture(t: TestContext) {
     fs.rmSync(root, { recursive: true, force: true });
   });
   let current = true;
+  const changed: string[] = [];
   const dispatch = createIsolatedTaskService({
     db, check() { if (!current) throw new Error('writer changed'); },
-  }, root);
+  }, root, id => changed.push(id));
   const id = randomUUID();
   const clientId = randomUUID();
   await dispatch('isolated-cli', MAKER_INVOKE.CREATE_SESSION, [{
@@ -34,7 +35,7 @@ async function fixture(t: TestContext) {
   const payload = () => read.get(id);
   const move = (key: string, index: number, opts?: object) => invoke(MAKER_INVOKE.INPUT_MOVE, key, index, opts);
   const order = () => JSON.parse(payload()!).slice(0, -1).map((item: { clientId: string }) => item.clientId);
-  return { db, id, clientId, invoke, payload, move, order, revoke() { current = false; } };
+  return { db, id, clientId, invoke, payload, move, order, changed, revoke() { current = false; } };
 }
 
 test('写入或删除后、事务提交前失去权限会回滚，保留原快照', async t => {
@@ -43,7 +44,7 @@ test('写入或删除后、事务提交前失去权限会回滚，保留原快�
     ['UPDATE', INPUT_SET_HOLD, {}],
     ['DELETE', MAKER_INVOKE.INPUT_REMOVE],
   ] as const) {
-    const { db, invoke, clientId, payload, revoke } = await fixture(t);
+    const { db, id, invoke, clientId, payload, changed, revoke } = await fixture(t);
     const original = payload();
     assert.ok(original);
     db.function('revoke_writer', { directOnly: false }, () => { revoke(); return 1; });
@@ -51,6 +52,7 @@ test('写入或删除后、事务提交前失去权限会回滚，保留原快�
       BEGIN SELECT revoke_writer(); END;`);
     await assert.rejects(invoke(channel, clientId, ...args), /writer changed/);
     assert.equal(payload(), original);
+    assert.deepEqual(changed, [id]); // 只发布初次成功的入队，回滚不可广播。
   }
 });
 
@@ -305,4 +307,17 @@ test('按当前队列的相邻输入移动，拒绝歧义、自身或已消失�
   assert.equal(payload(), before);
   await move('c', 0, { afterClientId: 'e' });
   assert.deepEqual(order(), ['e', 'c', 'd']);
+});
+
+// 真实 SQLite 写入。只有持久化提交后才通知，不把读取转成新的刷新循环。
+test('重复入队、投影读取及无效移动不会再次通知专窗', async t => {
+  const { id, invoke, clientId, changed, move } = await fixture(t);
+  await invoke(MAKER_INVOKE.INPUT_GET_PROJECTION);
+  await invoke(MAKER_INVOKE.INPUT_ENQUEUE, { clientId, text: 'duplicate' });
+  await move(clientId, 0);
+  assert.deepEqual(changed, [id]);
+  await invoke(INPUT_SET_HOLD, clientId, {});
+  await invoke(INPUT_SET_HOLD, clientId, {});
+  await invoke(MAKER_INVOKE.INPUT_REMOVE, clientId);
+  assert.deepEqual(changed, [id, id, id]);
 });
