@@ -101,7 +101,8 @@ vi.mock('../selfHostedRelayConfig.js', () => ({
     h.config.set(h.owner, structuredClone(value));
   },
   readRelaySecrets: (id: string) => h.secrets.get(id) ?? { credential: 'fake-credential', seed: 'A'.repeat(43) },
-  writeRelaySecrets: vi.fn(), deleteRelaySecrets: h.deleteSecrets,
+  writeRelaySecrets: (id: string, value: { credential: string; seed: string }) => h.secrets.set(id, value),
+  deleteRelaySecrets: h.deleteSecrets,
   activeSelfHostedRelay: () => {
     const active = h.config.get(h.owner)?.active;
     return active ? { ...active, credential: 'fake-credential', signingSeed: 'A'.repeat(43) } : null;
@@ -382,6 +383,20 @@ it('exports only public bootstrap fields for the selected deployment without dep
   expect(h.restart).not.toHaveBeenCalled();
   expect(h.broadcast).toHaveBeenCalledTimes(initialUpdates);
   expect(h.write).not.toHaveBeenCalled();
+});
+
+it('passes the exported owner certificate through the relay verifier and reuses it on a second export', async () => {
+  exportFixture();
+  const runtime = await vi.importActual<typeof import('../agentNetRuntime.js')>('../agentNetRuntime.js');
+  h.bootstrap.mockImplementation(runtime.ensureOwnerAgentNetBootstrap);
+  const { verifyCertificate } = await import('@cindy/agent-net-relay');
+  expect((await command(exportRequest)).error).toBeUndefined();
+  const first = h.files.get('selected.json')!;
+  const { rootPublicKey, ownerCertificate } = JSON.parse(first);
+  expect(verifyCertificate(rootPublicKey, ownerCertificate, Date.now())).toBe(true);
+  expect(ownerCertificate).toMatchObject({ networkId: 'private:' + RELAY_ID, role: 'owner', subject: h.owner, deviceId: 'test-device' });
+  expect((await command(exportRequest)).error).toBeUndefined();
+  expect(h.files.get('selected.json')).toBe(first);
 });
 
 it('cancels bootstrap export before initializing any identity', async () => {
