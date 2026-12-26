@@ -48,7 +48,7 @@ export function registerSshExecTool(
       '更长的任务请 `nohup <cmd> > /tmp/task.log 2>&1 &` 后台跑，再用本工具轮询日志。',
     inputShape: {
       host: z.string().min(1).describe('主机 alias 或 hostname/IP（须已在设置中配置，可用 ssh_list_hosts 查看）'),
-      command: z.string().min(1).describe('要在远端执行的命令（原样传入远端 shell，不要做本地 shell 转义）'),
+      command: z.string().min(1).describe('要在远端执行的命令（不要做本地 shell 转义；多行命令的 CRLF 换行会统一为 LF）'),
       cwd: z.string().min(1).optional().describe('远端工作目录（绝对路径）；引号安全包装由工具负责'),
       timeoutMs: z
         .number()
@@ -57,7 +57,7 @@ export function registerSshExecTool(
         .max(MAX_TIMEOUT_MS)
         .optional()
         .describe(`超时毫秒数，默认 ${DEFAULT_TIMEOUT_MS}`),
-      input: z.string().optional().describe('写入远端命令 stdin 的内容（可选）'),
+      input: z.string().optional().describe('写入远端命令 stdin 的内容（可选，原样透传，不改写换行）'),
     },
     handler: async ({ host, command, cwd, timeoutMs, input }) => {
       let pool;
@@ -78,7 +78,7 @@ export function registerSshExecTool(
         if (!remote) {
           return errorPayload('HOST_NOT_FOUND', `主机 "${hostId}" 已从连接池移除，用 ssh_list_hosts 重新确认。`);
         }
-        const result = await remote.exec(wrapCwd(command, cwd), {
+        const result = await remote.exec(wrapCwd(command.replace(/\r\n/g, '\n'), cwd), {
           input,
           timeoutMs: timeoutMs ?? DEFAULT_TIMEOUT_MS,
           label: `cindy_ssh:ssh_exec(${hostId})`,

@@ -165,7 +165,7 @@ function shellQuote(value: string): string {
 /** cwd 存在时包装成 `cd '<cwd>' && (command)`，引号处理由代码保证。 */
 export function wrapCwd(command: string, cwd?: string): string {
   if (!cwd) return command;
-  return `cd ${shellQuote(cwd)} && (${command})`;
+  return `cd ${shellQuote(cwd)} && (${command}\n)`;
 }
 
 // ── error classification ────────────────────────────────────────────────────
