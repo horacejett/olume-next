@@ -6,6 +6,8 @@
  * 否则 ESM 会先执行语音、诊断和设置初始化。
  */
 
+import { restoreStoredLocale } from './lib/localePreference';
+
 const urlParams = new URLSearchParams(window.location.search);
 const isRemoteDesktopViewer = urlParams.get('remoteDesktopViewer') === '1';
 const isResourceUsageWindow = urlParams.get('resourceUsageWindow') === '1';
@@ -17,11 +19,13 @@ void (hostClient
   ? import('./host-client-entry').then(({ mountHostClient }) => mountHostClient(hostClient))
   : isRemoteDesktopViewer
   ? import('./remote-desktop-viewer-entry')
-  : isResourceUsageWindow
-  ? import('./resource-usage-entry')
-  : isSidebarWindow
-    ? import('./sidebar-window-entry')
-    : import('./main-entry')
+  : Promise.resolve(restoreStoredLocale()).then(() =>
+      isResourceUsageWindow
+        ? import('./resource-usage-entry')
+        : isSidebarWindow
+          ? import('./sidebar-window-entry')
+          : import('./main-entry'),
+    )
 ).catch((error: unknown) => {
   if (hostClient) {
     document.body.textContent = '独立窗口加载失败，请关闭窗口后重新接入。';

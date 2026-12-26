@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { SUPPORTED_LOCALES } from '../../../../shared/locale';
-import { readStoredLocale, writeStoredLocale } from '../../../lib/localePreference';
+import { getEffectiveLocale, readStoredLocale, restoreStoredLocale, writeStoredLocale } from '../../../lib/localePreference';
 import { readPortableRendererPrefs, resolveRendererPrefsItem } from '../rendererPrefs';
 
 class MemoryStorage implements Storage {
@@ -73,6 +73,26 @@ describe('renderer setup preview', () => {
       expect(readStoredLocale()).toBe(before);
       writeStoredLocale(language);
       expect(resolveRendererPrefsItem(item, target, 'owner-a').state).toBe('present');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('restores the saved system preference before starting on a stale origin and preserves it on failed writes', async () => {
+    const target = new MemoryStorage();
+    target.setItem('language', 'ko');
+    const restoreDisplayLanguage = vi.fn().mockResolvedValue('system');
+    const saveDisplayLanguage = vi.fn().mockRejectedValue(new Error('write failed'));
+    vi.stubGlobal('localStorage', target);
+    vi.stubGlobal('window', { electronAPI: { restoreDisplayLanguage, saveDisplayLanguage, preferredSystemLocale: 'ja' } });
+    try {
+      await restoreStoredLocale();
+      expect(restoreDisplayLanguage).toHaveBeenCalledWith('ko');
+      expect(getEffectiveLocale()).toBe('ja');
+      expect(await writeStoredLocale('en')).toBe(false);
+      expect(readStoredLocale()).toBe('system');
+      await expect(writeStoredLocale('en', target, true)).rejects.toThrow('write failed');
+      expect(target.getItem('language')).toBe('system');
     } finally {
       vi.unstubAllGlobals();
     }

@@ -3,6 +3,7 @@ import { appShortcutsPortableSettings } from '../app-shortcuts/portableSettings.
 import { appearancePortableSettings } from '../appearance-settings-store.js';
 import { autoUpdatePortableSettings } from '../auto-update-settings-store.js';
 import { browserBackendPortableSettings } from '../browser-backend-settings-store.js';
+import { displayLanguagePortableSettings } from '../display-language-preference.js';
 import { pluginConcurrencyPortableSettings } from '../cindy-brain/cindyPrefsStore.js';
 import { menubarPortableSettings } from '../menubar/settingsStore.js';
 import { agentResourcePortableSettings } from '../maker-host/agent-resource-settings-store.js';
@@ -35,6 +36,7 @@ export interface SetupSettingsGroup {
 
 export const SETUP_SETTINGS_GROUPS: readonly SetupSettingsGroup[] = [
   { id: 'appearance', settings: appearancePortableSettings },
+  { id: 'displayLanguage', settings: displayLanguagePortableSettings },
   { id: 'windowBehavior', settings: windowBehaviorPortableSettings },
   { id: 'appShortcuts', samePlatformOnly: true, settings: appShortcutsPortableSettings },
   { id: 'menubar', platforms: ['darwin', 'win32'], settings: menubarPortableSettings },
