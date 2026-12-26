@@ -170,6 +170,36 @@ export function checkCoverage(plan, table, refs) {
   return remaining;
 }
 
+// 集成清单只覆盖已经移入的入口。按上游源码反查工具，才能发现从未登记过的新工具。
+// 此处检查源码注册，具体宿主是否可用仍由 SDK 直调与按需发现的行为测试验证。
+export function compareMcpRegistrations(upstream, candidate) {
+  const ts = createRequire(join(root, 'packages/cindy-tools/package.json'))('typescript');
+  function names(source) {
+    const file = ts.createSourceFile('mcpServer.ts', source, ts.ScriptTarget.Latest);
+    ensure(!file.parseDiagnostics.length, '插件 MCP 注册源码无法解析');
+    const tools = new Set();
+    function visit(node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'registerGhostTool') {
+        const [name] = node.arguments;
+        ensure(name && ts.isStringLiteralLike(name) && name.text, '插件 MCP 存在无法静态核对的注册名');
+        ensure(!tools.has(name.text), '插件 MCP 注册名重复 ' + name.text);
+        tools.add(name.text);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(file);
+    ensure(tools.size, '未发现插件 MCP 工具注册，请复核注册入口');
+    return tools;
+  }
+  const expected = names(upstream);
+  const actual = names(candidate);
+  return {
+    total: expected.size,
+    missing: [...expected].filter(name => !actual.has(name)).sort(),
+    extra: [...actual].filter(name => !expected.has(name)).sort(),
+  };
+}
+
 // 工作区可有私有安装，单查仓库根目录会漏掉实际运行的旧 SDK。
 export function verifyMcpSdk(cwd, commit, expected, installed = false) {
   const name = '@modelcontextprotocol/sdk';
@@ -416,6 +446,17 @@ async function main() {
         const expected = upstreamDelta(root, plan.deltaBase.id, plan.upstream,
           plan.deltaBase.tag.split('.').at(-1), plan.tag.split('.').at(-1));
         ensure(delta === expected.delta && table === expected.modules, '差异清单与上游 Git 树不一致，请重新生成并逐组核验');
+      }
+      if (values.installed || values['require-parity']) {
+        const source = ':packages/cindy-tools/src/ghost/mcpServer.ts';
+        const tools = compareMcpRegistrations(git(root, 'show', plan.upstream + source), git(root, 'show', commit + source));
+        console.log('插件 MCP 源码注册名匹配', tools.total - tools.missing.length, '/', tools.total);
+        if (tools.extra.length) console.log('本地附加注册', tools.extra.join('、'));
+        if (tools.missing.length) {
+          const issue = '缺少上游插件 MCP 注册 ' + tools.missing.join('、');
+          if (values['require-parity']) errors.push(issue);
+          else console.warn(issue);
+        }
       }
       const tree = compareFullTree(root, plan.upstream, commit, delta);
       console.log('上游全树', tree.total, '同路径同内容和模式', tree.identical,

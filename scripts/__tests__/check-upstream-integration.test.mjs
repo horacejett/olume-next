@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { artifactSource, pendingMobile, upstreamDelta, compareFullTree, checkCoverage, checkDelta, checkSource, verifyMcpSdk, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
+import { artifactSource, compareMcpRegistrations, pendingMobile, upstreamDelta, compareFullTree, checkCoverage, checkDelta, checkSource, verifyMcpSdk, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
 
 const upstream = '1'.repeat(40);
 const tag = 'v0.1.192';
@@ -307,4 +307,21 @@ test('MCP SDK 按使用方核验声明和实际安装，识别工作区中残留
   assert.equal(verifyMcpSdk(cwd, rev, '1.32.2', true), 2);
   write('packages/mcps/node_modules/' + name, { name, version: '1.29.0' });
   assert.throws(() => verifyMcpSdk(cwd, rev, '1.32.2', true), /安装版本不一致 packages\/mcps/);
+});
+
+test('插件 MCP 逐个核对注册名，同数量的替换、注释与分类表不会掩盖缺项', () => {
+  const common = `if (deps.enabled) registerGhostTool('kept', {}, handle);`;
+  const upstream = common + `registerGhostTool( "missing", {}, handle );`;
+  const target = common + `
+    const categories = { missing: 'market' };
+    // registerGhostTool("missing", {}, handle)
+    registerGhostTool(\`local_only\`, {}, handle);
+  `;
+  assert.deepEqual(compareMcpRegistrations(upstream, target), {
+    total: 2, missing: ['missing'], extra: ['local_only'],
+  });
+  assert.deepEqual(compareMcpRegistrations(upstream, upstream).missing, []);
+  assert.throws(() => compareMcpRegistrations(upstream, common + 'registerGhostTool(name, {}, handle)'), /静态/);
+  assert.throws(() => compareMcpRegistrations(upstream, '// 入口已迁走'), /未发现/);
+  assert.throws(() => compareMcpRegistrations(common + common, target), /重复/);
 });
