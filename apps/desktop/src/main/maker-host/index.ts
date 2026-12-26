@@ -29,6 +29,7 @@ import { clearCodexAccountUsageSnapshot } from '../usageBroadcaster.js';
  */
 
 import { createMediaDownloadContext } from '../cindy-media/mediaDownloadApproval.js';
+import { withLocalSubscriptionAccounts } from '../subscription-accounts/localAgent.js';
 import { isCodexAccountProvider, setCodexAccountRetirement } from './codex-account-auth.js';
 import { ownerCodexThreadLocations, readCodexThreadStorageReadOnly } from './codex-thread-storage.js';
 import { createSessionArchiveSync, prepareArchiveSessions } from './session-archive-sync.js';
@@ -2396,9 +2397,10 @@ export function getMaker(): Maker {
 
     // 装配第二步: 把 agents 引用挂回 manager (manager.enable() 时遍历 setMemory(false))。
     // 保留同一份可变 map，供可选 Pi runtime 在 Maker 构造后动态注册。
+    const localSubscriptionSource = (id: string) => getActiveCatalog().providers.find(provider => provider.id === id);
     const makerAgents: ConstructorParameters<typeof Maker>[0]['agents'] = {
-      'claude-code': claudeAgent,
-      codex: codexAgent,
+      'claude-code': withLocalSubscriptionAccounts(claudeAgent, localSubscriptionSource),
+      codex: withLocalSubscriptionAccounts(codexAgent, localSubscriptionSource),
     };
     makerAgents.acp = buildLocalPluginEngineRuntime({
       logger: desktopMakerLogger,

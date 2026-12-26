@@ -47,6 +47,17 @@ function reachableGroupIds(start: readonly string[], config: ModelGroupsConfig):
   return ids;
 }
 
+/** 首选分时组，再按原有顺序展开可达备用组。候选检查与实际重试必须使用同一顺序。 */
+export function botModelGroupRoutes(groupId: string, active: ModelGroupRoute, config: ModelGroupsConfig) {
+  const routes = [active];
+  for (const id of reachableGroupIds([groupId], config)) {
+    if (id === active.id) continue;
+    const other = config.routes.find(route => route.id === id);
+    if (other) routes.push(expandMergedSources(other, config));
+  }
+  return routes;
+}
+
 export function expandBotModelGroups(chain: readonly BotModelRoute[], config: ModelGroupsConfig, now: number): BotModelRoute[] {
   const seen = new Set<string>();
   const out: BotModelRoute[] = [];
@@ -63,13 +74,8 @@ export function expandBotModelGroups(chain: readonly BotModelRoute[], config: Mo
       push(plain);
       continue;
     }
-    const others = reachableGroupIds([modelGroup], config).filter((id) => id !== target.route.id);
     const segment = [
-      ...members(target.route, modelGroup),
-      ...others.flatMap((id) => {
-        const other = config.routes.find((route) => route.id === id);
-        return members(other ? expandMergedSources(other, config) : undefined, modelGroup);
-      }),
+      ...botModelGroupRoutes(modelGroup, target.route, config).flatMap(route => members(route, modelGroup)),
       { ...plain, modelGroup },
     ];
     for (const route of segment) push(route);

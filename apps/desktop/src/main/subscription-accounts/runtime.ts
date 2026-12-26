@@ -10,6 +10,7 @@ import {
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { getDesktopProviderService } from '../maker-host/createDesktopProviderService.js';
 import { accountProviderId, readEmptySubscriptionProviders, readSubscriptionAccountName } from './placement.js';
+import { localLoad, nativeLocalSource } from './localLoad.js';
 import { apiKeyPoolMembers, poolDispatchOrder } from './apiKeyMembers.js';
 import { defaultPool, isOwnedSubscriptionAccountId, readAccountBinding, readLegacyCodexAccountId, readPool } from './store.js';
 
@@ -65,7 +66,9 @@ export async function readSubscriptionPool(
       ...(account.limitSet ? { limitSet: true } : {}),
       ...(label ? { label } : {}),
       ...(status === 'ready' && info?.identity ? { identity: info.identity } : {}),
-      directory: '', status, running: 0,
+      directory: '', status,
+      running: status === 'ready' && source && nativeLocalSource(source, kind === 'openai' ? 'codex' : 'claude-code')
+        ? localLoad(source.id).running.size : 0,
     });
   }
   const emptyProviders = !assertLinkedAccess && !taskId && providerId === kind ? readEmptySubscriptionProviders(kind) : [];
