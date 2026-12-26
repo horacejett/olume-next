@@ -250,6 +250,8 @@ export function checkDelta(cwd, commit, plan, table, delta) {
     return [scope, Number(n)];
   }));
   const exact = new Set(plan.groups.filter(g => g.state === 'verified').flatMap(g => g.scope));
+  // 子模块仍有差异时，逐字复用的资源清单也要按 Git 对象和文件模式核对。
+  const pinned = new Set(plan.exactDeltaPaths ?? []);
   // 完整复用的包连同旧文件、文件权限和额外文件一起核对，不能只看最近增量。
   for (const [scope, tree] of Object.entries(plan.exactTrees ?? {})) {
     ensure(exact.has(scope) && sha.test(tree) && git(cwd, 'rev-parse', '--verify', commit + ':' + scope) === tree,
@@ -270,7 +272,9 @@ export function checkDelta(cwd, commit, plan, table, delta) {
     seen.add(path);
     counts.set(scope, counts.get(scope) - 1);
     const actual = files.get(path) ?? '-';
-    if (exact.has(scope)) ensure(actual === after, '已验证模块与上游不一致 ' + path);
+    const required = pinned.delete(path);
+    if (required) ensure(after !== '-', '上游已删除复用文件 ' + path);
+    if (required || exact.has(scope)) ensure(actual === after, '已验证模块与上游不一致 ' + path);
     if (actual === after) continue;
     // 新文件在原基线和候选中都不存在。要与旧实现未更新、同名改写、上游删除分开复核。
     let reason = '内容有差异';
@@ -291,6 +295,7 @@ export function checkDelta(cwd, commit, plan, table, delta) {
     }
     differences.push([scope, reason, path]);
   }
+  ensure(!pinned.size, '增量报告缺少复用文件 ' + [...pinned].join('、'));
   for (const [scope, n] of counts) ensure(n === 0, '增量报告遗漏 ' + scope);
   return { total: seen.size, unchanged, missingNew, missingChanged, retained, differences };
 }

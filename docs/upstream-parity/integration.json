@@ -782,13 +782,9 @@
       ]
     },
     {
-      "name": "Pi 图像组件和运行版本",
+      "name": "Pi 随包图像组件",
       "id": "a56be0f4b926989e726d6837b3d379d960c31cd1",
       "entries": [
-        [
-          "tools/pi/latest.json",
-          "\"version\": \"1.10.0\","
-        ],
         [
           "apps/desktop/src/main/agent-binaries/bundled-runtime.ts",
           "companions: ['photon_rs_bg.wasm', 'theme/dark.json',"
@@ -3120,5 +3116,10 @@
       "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d",
       "codex/h5-v198-mobile": "9e2818cdd365e6517ac3a14b9eb1326626038f90"
     }
-  }
+  },
+  "exactDeltaPaths": [
+    "tools/claude/latest.json",
+    "tools/codex-package/latest.json",
+    "tools/pi/latest.json"
+  ]
 }

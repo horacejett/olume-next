@@ -158,6 +158,12 @@ test('已验证的库连同测试和删除项按候选 Git 树复核，缺行或
   assert.throws(() => checkDelta(cwd, approved, plan, table, all.replace('old.test.js', 'entry.js')), /无效/);
   plan.groups[0].state = 'open';
   assert.deepEqual(checkDelta(cwd, base, plan, table, all).unchanged, ['entry.js']);
+  // 未整体完成的 tools 模块也能锁定已复用的随包清单，不能只比较版本字符串。
+  const pinned = { ...plan, exactDeltaPaths: ['entry.js'] };
+  assert.doesNotThrow(() => checkDelta(cwd, approved, pinned, table, all));
+  assert.throws(() => checkDelta(cwd, base, pinned, table, all), /上游不一致 entry.js/);
+  assert.throws(() => checkDelta(cwd, approved, { ...plan, exactDeltaPaths: ['renamed.js'] }, table, all), /缺少.*renamed.js/);
+  assert.throws(() => checkDelta(cwd, approved, { ...plan, exactDeltaPaths: ['old.test.js'] }, table, all), /上游已删除/);
 });
 
 test('新增未引入、历史路径未引入、上游已删除和同路径改写分别列出，复查指定提交而非当前工作树', t => {
