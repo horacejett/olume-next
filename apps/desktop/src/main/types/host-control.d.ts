@@ -9,4 +9,11 @@ declare module '*/control.mjs' {
     headers?: Record<string, string>,
     signal?: AbortSignal,
   ): Promise<unknown>;
+  export function openControlEvents(
+    profile: string,
+    endpoint: Parameters<typeof controlRequest>[1],
+    query: string,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+  ): Promise<Response>;
 }
