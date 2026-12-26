@@ -12261,6 +12261,28 @@
       "toggleAria": "启用 worktree 隔离",
       "chipTooltip": "在独立 worktree 中开始这次对话，不影响当前分支"
     },
+    "projectHistory": {
+      "open": "查看提交历史",
+      "title": "提交历史",
+      "confirmTitle": "允许查看这个项目的提交历史？",
+      "confirmDetail": "仅本次查看提交记录、变更文件名和所属分支，不会检出或修改文件。",
+      "confirm": "查看历史",
+      "loading": "正在加载…",
+      "empty": "暂无提交记录",
+      "failed": "加载失败，请重试。",
+      "expired": "本次预览已过期，请重新加载提交历史。",
+      "reload": "重新加载历史",
+      "more": "加载更多",
+      "back": "返回提交历史",
+      "branches": "包含此提交的本地分支",
+      "noBranches": "暂无包含此提交的本地分支",
+      "files": "变更文件",
+      "noFiles": "没有可显示的文件变更",
+      "added": "新增",
+      "modified": "修改",
+      "deleted": "删除",
+      "close": "关闭"
+    },
     "branchChip": {
       "label": "分支",
       "loading": "加载分支中…",

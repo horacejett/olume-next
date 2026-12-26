@@ -12297,6 +12297,28 @@
       "toggleAria": "Use worktree isolation",
       "chipTooltip": "Start this chat in an isolated worktree without touching the current branch"
     },
+    "projectHistory": {
+      "open": "View commit history",
+      "title": "Commit history",
+      "confirmTitle": "Allow access to this project’s commit history?",
+      "confirmDetail": "Only commits, changed file names and local branches will be shown for this preview. No files will be checked out or modified.",
+      "confirm": "View history",
+      "loading": "Loading…",
+      "empty": "No commits found",
+      "failed": "Couldn’t load this page. Try again.",
+      "expired": "This preview has expired. Reload the history to continue.",
+      "reload": "Reload history",
+      "more": "Load more",
+      "back": "Back to history",
+      "branches": "Local branches containing this commit",
+      "noBranches": "No matching local branches",
+      "files": "Changed files",
+      "noFiles": "No file changes to show",
+      "added": "Added",
+      "modified": "Modified",
+      "deleted": "Deleted",
+      "close": "Close"
+    },
     "branchChip": {
       "label": "Branch",
       "loading": "Loading branches…",

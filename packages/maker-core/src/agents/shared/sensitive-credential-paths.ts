@@ -47,6 +47,30 @@ export const SENSITIVE_CREDENTIAL_PATH_PATTERN_SPECS = [
   // daemon env-file、codex-home 凭证、cc-manager 配置等真值 —— LLM 无合法
   // 读取场景,任一 harness 一律拦截(R5 安全审计 C-1)。
   { source: String.raw`(?:^|[\\/\s'"~])\.xdt-server\b`, flags: "i" },
+  {
+    source: String.raw`(?:^|[\\/\s'"~])owners[\\/][^\\/\s'"]+[\\/]plugin-engine-accounts(?:[\\/\s'"]|$)`,
+    flags: "i",
+  },
+  {
+    source: String.raw`(?:^|[\\/\s'"~])plugin-engine-accounts[\\/][^\\/\s'"]+[\\/][^\\/\s'"]+[\\/]cindy-[a-f0-9]{12}-`,
+    flags: "i",
+  },
+  {
+    source: String.raw`(?:^|[\\/\s'"~])pi-google-ai-ultra(?:[\\/\s'"]|$)`,
+    flags: "i",
+  },
+  {
+    source: String.raw`(?:^|[\\/\s'"~])pi-agent-home[\\/]run-tmp[\\/][^\\/\s'"]+[\\/]auth\.json\b`,
+    flags: "i",
+  },
+  {
+    source: String.raw`(?:^|[\\/\s'"~])\.gemini[\\/]antigravity-cli(?:[\\/\s'"]|$)`,
+    flags: "i",
+  },
+  {
+    source: String.raw`(?:^|[\\/\s'"~])antigravity-oauth-token(?:[\s'"]|$)`,
+    flags: "i",
+  },
 ] as const;
 
 /**
@@ -96,7 +120,19 @@ export const SENSITIVE_CREDENTIAL_GLOB_PATTERNS = [
   "**/.docker/**",
   "**/.azure/**",
   "**/.claude/**",
+  "**/.claude-cindy-*/**",
   "**/.codex/**",
+  "**/.codex-cindy-*/**",
+  "**/.gemini/antigravity-cli",
+  "**/.gemini/antigravity-cli/**",
+  "**/antigravity-oauth-token",
+  "**/pi-google-ai-ultra",
+  "**/pi-google-ai-ultra/**",
+  "**/pi-agent-home/run-tmp/*/auth.json",
+  "**/owners/*/plugin-engine-accounts",
+  "**/owners/*/plugin-engine-accounts/**",
+  "**/plugin-engine-accounts/*/*/cindy-*",
+  "**/plugin-engine-accounts/*/*/cindy-*/**",
   "**/.netrc",
   "**/.npmrc",
   "**/.pgpass",
