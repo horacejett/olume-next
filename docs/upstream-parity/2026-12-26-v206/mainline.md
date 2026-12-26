@@ -430,3 +430,13 @@ gzip -dc "$d/audit/apply.tsv.gz" | grep '整组可应用待验收'
 **跨端验证**　独立云端分支 `ea49fbf18c` 已合并授权与附件回环、模型目录和分享执行，未部署。云仓类型检查、231 项测试和 12 组模型兼容通过。[云端回环](https://github.com/horacejett/olume-next/blob/ea49fbf18c3e8be78f04764735253df2c5f5162e/services/companion-cloud/group-html-delivery.test.ts) 使用两个合成账户，经本机 HTTP 授权、领取、上传、完成、成员下载，核对中文文件名、附件响应头和原始字节。在已部署底本 `66dd629d0d` 的隔离副本上，调用候选桌面上传及 0.0.65 和候选桌面下载逻辑，两种存储均通过。身份与 Electron 网络层为替身。未使用真实账户、真实模型或线上群。
 
 **另线进展**　BOT 线上底本的空闲订阅和执行领取反复加载历史，六组同步刷新合成对照中定时器等待从 2594 毫秒降到 2.70 毫秒。和云端开发分支分开发布，需核对运行中任务及回退。桌面普通任务一次续租失败就可能退出，不在有任务时直接重启服务。[H5 0.1.54](https://github.com/horacejett/olume-mobile/blob/a176502cc200512f5e0b6a28e91f4be467b7c5b2/docs/upstream-parity/2026-12-26-v206/mobile.md#filter-integration) 已合入移动主线，未部署。当前严格对照仍有七组未完成，未生成新签名或公证包。
+
+## 第四十五批
+
+**桌面**　`04dd6d6bc3` 对照上游 v0.1.206 的 [checkLease](https://github.com/makecindy/cindy/blob/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87/apps/desktop/src/main/maker-ipc/chatExecutionCore.ts) 和 [取消回执](https://github.com/makecindy/cindy/blob/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87/apps/desktop/src/main/maker-ipc/chatExecutionSettlement.ts)，移入现有 [群聊执行入口](../../../apps/desktop/src/main/maker-ipc/chatServer.ts)。准备任务和普通回复期间的定时续租遇到短时网络错误或可恢复响应时，下一轮再试。继续使用原任务，只在当前账户仍有效、尚在独立 BOT 的 60 秒租约估算窗口内保留。工具和文件仍需实时核准，发送前的权限检查不跳过。拒绝、撤权和失去租约停止本地执行。群成员请求停止时，执行端提交不带内容的取消回执。丢失回执时复用同一操作，迟到结果不能覆盖已取消状态。
+
+**复验**　从上游准备中断用例移植到当前群聊入口，增加两次临时授权失败或断网后只交付一次、撤权、租约到期、停止和取消重放测试。修复前分两次复现 7 项和 3 项失败。最终 16 个文件 902 项通过，桌面与 Host 集成类型检查、定向 ESLint 和 32 项构建通过。测试使用本地模拟时钟和网络。长期离线、首次派发遭遇服务拒绝以及先前已结束的任务不保证自动续作。
+
+**独立服务**　[云端开发分支 37cf462166](https://github.com/horacejett/olume-next/blob/37cf462166982b709fd4e0d64df9bb96b5a48231/docs/bot-group-polling-2026-12-26.md) 已同步独立 BOT 热修及主线的空闲任务查询优化，536 项通过、无跳过。线上底本 `66dd629d0d`、热修 `93837eb07c`、开发分支三份隔离副本均跑通第四十四批 HTML 文件收发。使用实际桌面媒体读写代码、合成账户及本机 HTTP，未使用真实群、现场文件或付费模型。
+
+**上线边界**　独立 BOT 包在隔离 Ubuntu 上验证了就绪失败自动恢复、同库回退、消息和附件保留。七次生产采样均有连接，无法由连接数推断执行数。旧桌面可能在切换时因一次续租失败放弃任务。线上仍为原版，未上传或重启。应先排空并确认无在途任务，再仅切换独立 BOT。新客户端也未打包签名，七组仍有缺口。

@@ -5423,6 +5423,32 @@
           "await screen.findByText(key('accessUnavailable'));"
         ]
       ]
+    },
+    {
+      "name": "群内 BOT 在有效租约内恢复、停止确认与迟到结果隔离",
+      "id": "04dd6d6bc37373f4033a596a10bbb4f74d558cc1",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/chatServer.ts",
+          "if (current() && getAccessToken() && Date.now() < run.leaseUntil"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/chatServer.ts",
+          "const action = pending.cancelled ? 'cancel' : pending.terminal.outcome === 'error' ? 'fail' : 'complete';"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/chatServer.ts",
+          "if (run) await cancelExecution(run);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/__tests__/chatServer.test.ts",
+          "it('keeps the request when a heartbeat does not get through while its task is prepared'"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/__tests__/chatServer.test.ts",
+          "it.each(['heartbeat', 'complete', 'control'] as const)('群回复收到停止请求后回执取消"
+        ]
+      ]
     }
   ],
   "ports": {
