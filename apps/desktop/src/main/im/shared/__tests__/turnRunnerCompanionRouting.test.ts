@@ -79,7 +79,7 @@ vi.mock('../pendingInteractions', () => ({
 }));
 vi.mock('../apiKey', () => ({ readXdGatewayApiKey: mocks.readXdGatewayApiKey }));
 
-import { createTurnRunner, type ImTurnRunner } from '../turnRunner';
+import { createTurnRunner, type ImRunAgentTurnArgs, type ImTurnRunner } from '../turnRunner';
 import type { ImCardBuilders } from '../cardBuilders';
 import type { ImSessionRepo, ImSessionRow } from '../sessionRepo';
 import type { ImChannelAdapter } from '../types';
@@ -711,5 +711,92 @@ describe('turnRunner: connection handed to a companion bot', () => {
     await runTurn(OWNER);
     expect(companion.resolveSession).not.toHaveBeenCalled();
     expect(harnesses.get('desktop-sess-1')!.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('personal group member prerequisites', () => {
+  function memberRunner() {
+    return createTurnRunner({
+      ...fakeAdapter, channel: 'feishu', turnPolicyOptionalForMode: () => true,
+    }, fakeRepo, fakeCards, {
+      companion: companion as unknown as ImCompanionRouteDeps,
+    });
+  }
+
+  const args: ImRunAgentTurnArgs = {
+    botContextId: BOT_CONTEXT, userId: 'g/oc_local', userMessageId: 'member',
+    text: 'ask', attachments: [], personalGroupMember: true, requesterIsOwner: false,
+    isInputCurrent: () => true, beforeProviderStart: async () => {},
+    turnPermissionPolicy: {
+      origin: { kind: 'im', channel: 'feishu', taskId: 'member' },
+      autoReviewContext: { source: 'group', requesterAuthority: 'guest' },
+      confirmationSurface: 'channel', confirmationTimeoutMs: 30_000,
+      forceConfirmToolCall: () => false,
+    },
+  };
+
+  it('rejects missing policy, owner scope, direct messages and revoked inputs before resolving a route', async () => {
+    const local = memberRunner();
+    await local.runAgentTurn({ ...args, turnPermissionPolicy: undefined });
+    await local.runAgentTurn({
+      ...args, turnPermissionPolicy: { ...args.turnPermissionPolicy!, origin: { kind: 'im', channel: 'wecom' } },
+    });
+    await local.runAgentTurn({ ...args, channelToolScope: {
+      channel: 'feishu', im: {} as never, botId: BOT_CONTEXT, chatId: 'oc_other', laneUserId: 'g/oc_other',
+      chatKind: 'group', triggerMessageId: 'member', threadId: '', requesterIsOwner: false, companion: true,
+    } });
+    await local.runAgentTurn({ ...args, isInputCurrent: undefined });
+    await local.runAgentTurn({ ...args, beforeProviderStart: undefined });
+    await local.runAgentTurn({ ...args, requesterIsOwner: true });
+    await local.runAgentTurn({ ...args, userId: OWNER });
+    await local.runAgentTurn({ ...args, notificationSessionId: 'mimi-main' });
+    await local.runAgentTurn({ ...args, isInputCurrent: () => false });
+    expect(harnesses.size).toBe(0);
+    expect(companion.resolveSession).not.toHaveBeenCalled();
+    expect(mocks.bindingGet).not.toHaveBeenCalled();
+  });
+
+  it('skips desktop takeover, retains guest memory confirmation and checks expiry again on provider start', async () => {
+    const local = memberRunner();
+    let live = true;
+    await local.runAgentTurn({ ...args, isInputCurrent: () => live });
+    expect(mocks.bindingGet).not.toHaveBeenCalled();
+    const send = harnesses.get('lane:im:feishu:777:g:oc_local')!.send;
+    expect(send).toHaveBeenCalledOnce();
+    const opts = send.mock.calls[0]![1];
+    expect(opts.turnPermissionPolicy.autoReviewContext.requesterAuthority).toBe('guest');
+    expect(opts.turnPermissionPolicy.forceConfirmToolCall('mcp__olume_memory__call_tool', { name: 'memory_read', args: {} })).toBe(true);
+    live = false;
+    await expect(opts.beforeProviderStart()).rejects.toThrow();
+  });
+
+  it('skips a revoked item before preparing the BOT and still drains the next permitted request', async () => {
+    const local = memberRunner();
+    let live = true;
+    await local.runAgentTurn(args);
+    await local.runAgentTurn({ ...args, userMessageId: 'expired', isInputCurrent: () => live });
+    await local.runAgentTurn({ ...args, userMessageId: 'still-valid', text: 'valid' });
+    const h = harnesses.get('lane:im:feishu:777:g:oc_local')!;
+    live = false;
+    h.emit({ type: 'done', data: {} } as AgentEvent);
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(h.send.mock.calls[1]![0].content).toContain('valid');
+    expect(companion.prepareSend).toHaveBeenCalledTimes(2);
+  });
+
+  it('limits queued member work per group, leaving the owner and a separate group independent', async () => {
+    const local = memberRunner();
+    for (let i = 0; i < 9; i++) await local.runAgentTurn({ ...args, userMessageId: 'msg-' + i });
+    await local.runAgentTurn({ ...args, userId: 'g/oc_other' });
+    await local.runAgentTurn({
+      ...args, userMessageId: 'owner', personalGroupMember: undefined, requesterIsOwner: true,
+      turnPermissionPolicy: undefined,
+    });
+    expect(harnesses.get('lane:im:feishu:777:g:oc_local')!.send).toHaveBeenCalledOnce();
+    expect(harnesses.get('lane:im:feishu:777:g:oc_other')!.send).toHaveBeenCalledOnce();
+    await expect(local.stopActiveTurn({ botContextId: BOT_CONTEXT, userId: args.userId }))
+      .resolves.toEqual({ stopped: true, droppedQueued: 6 });
+    await expect(local.stopActiveTurn({ botContextId: BOT_CONTEXT, userId: 'g/oc_other' }))
+      .resolves.toEqual({ stopped: true, droppedQueued: 0 });
   });
 });

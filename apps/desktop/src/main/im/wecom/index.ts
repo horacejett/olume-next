@@ -6,6 +6,7 @@
  */
 import type { WecomIM } from '@cindy/im';
 
+import { createPersonalGroupAdmission } from '../shared/personalGroupAdmission';
 import { createImOrchestrator, type ImOrchestrator } from '../shared/orchestrator';
 import type { ImOrchestratorConfig } from '../shared/types';
 import { buildWecomAdapter } from './adapter';
@@ -30,6 +31,9 @@ export function wireWecomOrchestrator(
     }),
     {
       ...(options.instanceKey ? { instanceKey: options.instanceKey } : {}),
+      ...(!options.instanceKey && typeof options.companionBotId === 'function'
+        ? { personalGroup: createPersonalGroupAdmission('wecom', () => wecomIm.getOwnerUserId()) }
+        : {}),
       ...(options.companionBotId ? { companionBotId: options.companionBotId } : {}),
     },
   );

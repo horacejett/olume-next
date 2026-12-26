@@ -132,8 +132,32 @@ pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
   src/main/im/shared/__tests__/{chatSettingsService,personalImBootstrap,imSettingsIpc,personalChannelCore}.test.ts
 ```
 
+## 第七批 · 群消息的发言人核验、排队和撤权
+
+基于 `519cd80570`，对照 `ac1bb38cef`。重新核对 #12576（`b3d301ab8e`）的群准入与命令顺序、#22354（`c23a7cfff9`）的回复目标与群权限、#22387（`03e0800969`）的切换互斥和 #23524（`d899f4d722`）的连续提问规则。复用 `guestGate`、原有群设置和访客记忆确认逻辑，并移入 `messageHandler`、`turnRunner` 的成员准入、排队上限与策略保留。
+
+- 个人飞书与企微的 `wire*Orchestrator` 把账号对应的消息来源交给 `createMessageHandler`。进入队列前核对连接、发言人、群标识及绑定人。绑定人指令照常执行。个人连接没有注入成员准入回调，已有配置也不能自动打开成员收信。独立 BOT 连接不使用此入口。
+- 仅合成测试注入成员回调。没有传输授权、跨群、跨账号、错误回复目标、命令、无访客策略都会被拒绝。成员跳过桌面的 `/ctr` 接管，不提前写入用户消息。队列按上游为每个会话保留最多 5 个待处理成员请求，绑定人与其他群单独处理。撤权发生在读取上下文、等待队列或启动模型期间时，原请求失效。原授权撤销再恢复也不会令旧请求复活，授权代次只在内存中记录。
+- 企业微信沿用 SDK 按原始事件对象维护的 PDF 发送凭据。回复方式切走后再切回，旧凭据仍然失效。飞书把当次授权校验交给上下文读取。按 `c7764cab08` 的 `groupHistoryAccessFor` 源码核对了按消息 ID 回读前、中、后的 `event.assertCurrent` 调用。该提交不在此候选基点，两项合并后仍需一起运行图片回归。
+- 目前桌面没有 #23523 的 `executionPolicyBridgeCore` 和共享判定器，企微沿用该改动前上游 `495bbc8373` 的 `im/wecom/permissionPolicy.ts` 原件（Git blob `285f1b8fe30a9026350d4e36df9de30d7e95c298`）。成员即使在完全访问会话也保留强确认，不能把这项前置视作所有执行引擎的临时权限已支持。
+
+### 本批验收
+
+合成 SDK 混入错误绑定人、发言人缺失、错误群或旧连接时，修改前两个渠道各调用 5 次停止任务，修改后仅确证绑定人的 1 次。开发中还复现并修正了复制企微事件造成 PDF 凭据丢失、撤销后再授权使旧输入恢复、失效排队项仍进入 BOT 准备等问题。以上为合成输入，并不证明真实平台会发送这些错误字段。
+
+17 个定向文件共 516 项通过，按桌面 tsconfig 检查 11 个更改文件通过，ESLint 与 `git diff --check` 通过。未运行 Electron、真实 IM、模型或生产账号。可从 `apps/desktop` 在隔离目录中复跑。
+
+```sh
+pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
+  src/main/im/shared/__tests__/{personalImBootstrap,guestGate,imSettingsIpc,chatSettingsService,personalChannelCore}.test.ts \
+  src/main/im/shared/__tests__/{stopCommandRouting,channelGuestToolPolicy,permissionModeControl,cardActionGroupLaneGuard,earlyUserMessagePersist}.test.ts \
+  src/main/im/shared/__tests__/{turnRunnerCompanionRouting,turnRunnerSendOutcome,turnRunnerThreadRouting}.test.ts \
+  src/main/im/wecom/__tests__/{adapter,pdfDelivery,textInteractions}.test.ts \
+  src/main/im/feishu/__tests__/feishuAdapter.test.ts
+```
+
 ## 后续接线
 
-1. 个人群成员提问与恢复入口待实际收信和执行都支持后再开放。恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
-2. 已有企微 SDK 的 `acceptSender` 和发言人身份判定，个人飞书与企微尚未接入按群许可的成员回调。需配套验证飞书 SDK 暂停后重启的状态订阅，再接授权回复和命令限制。在消息进入任务前、排队后及真实执行前复核原连接、账号、回复目标与群权限。
-3. 当前 `turnRunner` 已阻止已绑定 BOT 解析失败后回落原通道。开放成员提问前，仍需验证临时权限收紧、会话模式恢复、卡片归属与在途撤权。联验真实桌面界面与合成通道通过后才更新 #24726 帮助。独立 Host 的权限和配置能力须单独核对。
+1. 在共享策略与实际执行引擎验证临时权限收紧、会话模式恢复、卡片归属与在途撤权。独立 Host 需要单独核对。继续保留绑定人限制。
+2. 在个人飞书和企微的 SDK、主进程及桌面设置联合验证按群许可与暂停恢复，包括飞书 SDK 重启后的状态订阅。齐备后才能开放成员提问、恢复入口，更新 #24726 帮助。恢复前须由同一窗口读取当前列表。
+3. 项目模型来源尚待接入。旧桌面的会话默认类型无法直接执行 ACP 路由，当前验证的是配置存取。

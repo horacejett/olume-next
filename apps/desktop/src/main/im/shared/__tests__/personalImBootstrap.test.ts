@@ -2,6 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { encodeWecomGroupLane, type IMMessageEvent, type TextChannelIM } from '@cindy/im';
+import type { ImRunAgentTurnArgs, ImTurnRunner } from '../turnRunner';
+import type { ImSlashHandlers } from '../slashCommands';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { getTableConfig } from 'drizzle-orm/sqlite-core';
@@ -13,6 +16,9 @@ const h = vi.hoisted(() => ({
   feishuStop: vi.fn(async () => {}), feishuStart: vi.fn(async () => {}),
   wecomStop: vi.fn(async () => {}), wecomStart: vi.fn(async () => {}),
   fail: vi.fn(),
+  fileScopes: new WeakMap<IMMessageEvent, () => boolean>(),
+  incoming: new Map<string, (event: IMMessageEvent) => void>(),
+  send: vi.fn(async () => true),
   ensure: vi.fn(async (botId: string): Promise<
     { ok: true; sessionId: string } | { ok: false; errorCode: string; message: string }
   > => ({ ok: true, sessionId: botId + '-main' })),
@@ -67,6 +73,11 @@ vi.mock('../../host', () => ({
   wechatCompatibilityPolicy: { start: vi.fn() },
   im: { init: h.imInit, dispose: h.imDispose },
   feishuIm: {
+    onMessage: (cb: (event: IMMessageEvent) => void) => {
+      h.incoming.set('feishu', cb);
+      return () => h.incoming.delete('feishu');
+    },
+    sendText: h.send, sendMarkdownText: h.send,
     dispose: h.feishuStop, init: h.feishuStart,
     getBotAppId: () => 'cli_1', getOwnerOpenId: () => 'owner', getService: () => 'feishu',
     getStatus: () => ({ kind: 'connected', appId: 'cli_1' }),
@@ -74,6 +85,12 @@ vi.mock('../../host', () => ({
     startReplyFileRecovery: vi.fn(), threadKeyForMessage: vi.fn(),
   },
   wecomIm: {
+    getInboundFileSendScope: (event: IMMessageEvent) => h.fileScopes.get(event),
+    onMessage: (cb: (event: IMMessageEvent) => void) => {
+      h.incoming.set('wecom', cb);
+      return () => h.incoming.delete('wecom');
+    },
+    sendText: h.send, sendMarkdownText: h.send,
     dispose: h.wecomStop, init: h.wecomStart,
     getConfigState: () => ({ botId: 'wc_1' }), getOwnerUserId: () => 'owner',
     getStatus: () => ({ kind: 'connected', appId: 'wc_1' }),
@@ -122,9 +139,10 @@ vi.mock('../sessionRepo', () => ({
 vi.mock('../channelDefaultRouteSync', () => ({
   createImChannelDefaultRouteSync: () => ({}), backfillLegacyImDefaultRoutesAtStartup: vi.fn(),
 }));
-vi.mock('../messageHandler', () => ({ createMessageHandler: () => vi.fn() }));
 vi.mock('../cardActionHandler', () => ({ createCardActionHandler: () => vi.fn() }));
-vi.mock('../slashCommands', () => ({ createSlashHandlers: () => ({}) }));
+vi.mock('../slashCommands', () => ({
+  createSlashHandlers: () => ({}), looksLikeSlashCommand: (text: string) => text.startsWith('/'),
+}));
 vi.mock('../cardBuilders', () => ({ createCardBuilders: () => ({}) }));
 vi.mock('../apiKey', () => ({}));
 
@@ -132,6 +150,10 @@ const { registerBotImConnectionIpc, startImOrchestrators, startImConnection, sto
 const { ownerScopedImSecrets } = await import('../../ownerScopedStorage');
 const { markAppContentWindow } = await import('../../../windowFocusClassifier');
 const { getImOrchestrator } = await import('../orchestrator');
+const { createPersonalGroupAdmission } = await import('../personalGroupAdmission');
+const { createPersonalGuestGate, imChatMemberSettingsBotId } = await import('../guestGate');
+const { revokeImChatMembers, writeImChatSettings } = await import('../chatSettingsStore');
+const { createMessageHandler } = await import('../messageHandler');
 const { imChatSource } = await import('../chatSources');
 const { readPersonalChannelChoice } = await import('../personalChannelStore');
 const { sessions, recentWorkdirs, projectAliases, hookGroupMessages } = await import('../../../localDb/schema');
@@ -205,7 +227,7 @@ it('registers before login, switches the actual personal runner and fences old I
     expect(runner.companionBotIdFor?.(id)).toBe('bot-a');
     await expect(runner.resolveRouteTarget('retired', 'owner')).rejects.toMatchObject({ code: 'IM_ACCOUNT_SCOPE_CLOSED' });
     await expect(runner.resolveRouteTarget(id, 'owner')).resolves.toMatchObject({ row: { id: 'bot-a-main' } });
-    const lane = channel === 'feishu' ? 'g/oc_local' : 'group/oc_local';
+    const lane = channel === 'feishu' ? 'g/oc_local' : encodeWecomGroupLane('oc_local');
     await expect(runner.resolveRouteTarget(id, lane)).resolves.toMatchObject({ row: { id: 'bot-a-group' } });
     await expect(select(channel, 'bot-b')).resolves.toMatchObject({ companionBotId: 'bot-b' });
     await expect(runner.resolveRouteTarget(id, 'owner')).resolves.toMatchObject({ row: { id: 'bot-b-main' } });
@@ -333,4 +355,189 @@ it.each(['feishu', 'wecom'] as const)('rejects stale %s requests even if the nex
   h.owner = 'fresh-owner';
   expect(readPersonalChannelChoice(channel).companionBotId).toBeNull();
   await expect(runner.resolveRouteTarget(id, 'owner')).rejects.toMatchObject({ code: 'IM_ACCOUNT_SCOPE_CLOSED' });
+});
+
+function groupEvent(channel: 'feishu' | 'wecom', chatId = 'oc_local', id = 'member'): IMMessageEvent {
+  return {
+    channelName: channel, senderId: channel === 'feishu' ? 'g/' + chatId : encodeWecomGroupLane(chatId),
+    chatId, contextId: channel === 'feishu' ? 'cli_1' : 'wc_1',
+    messageId: 'm-' + id, text: 'question', invoked: true, speaker: { id, name: id, isOwner: id === 'owner' },
+    attachments: [], unsupported: [], assertCurrent() {},
+  };
+}
+
+it.each(['feishu', 'wecom'] as const)('accepts only the verified owner for personal %s groups before processing', async channel => {
+  startImConnection();
+  await vi.waitFor(() => expect(h.startBots).toHaveBeenCalledOnce());
+  const { turnRunner } = getImOrchestrator(channel)!;
+  const stop = vi.spyOn(turnRunner, 'stopActiveTurn').mockResolvedValue({ stopped: false, droppedQueued: 0 });
+  const incoming = h.incoming.get(channel)!;
+  function group(id: string, owner: boolean): IMMessageEvent {
+    return {
+      channelName: channel, senderId: channel === 'feishu' ? 'g/oc_local' : encodeWecomGroupLane('oc_local'),
+      chatId: 'oc_local', contextId: channel === 'feishu' ? 'cli_1' : 'wc_1',
+      messageId: 'm1', text: '!stop', invoked: true, speaker: { id, name: id, isOwner: owner },
+      attachments: [], unsupported: [],
+    };
+  }
+  try {
+    // Even a saved membership flag cannot open a production transport.
+    const member = groupEvent(channel);
+    writeImChatSettings(channel, member.contextId, member.chatId, { members: true }, null);
+    incoming(member);
+    incoming(group('member', false));
+    incoming({ ...group('member', false), text: '/new' });
+    incoming(group('member', true));
+    incoming({ ...group('owner', true), speaker: undefined });
+    incoming({ ...group('owner', true), chatId: 'oc_other' });
+    incoming({ ...group('owner', true), contextId: 'other' });
+    incoming(group('owner', true));
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalled());
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledWith(expect.objectContaining({ botContextId: group('owner', true).contextId }));
+    expect(h.send).toHaveBeenCalledTimes(1);
+  } finally {
+    stop.mockRestore();
+  }
+});
+
+it('retains the original WeCom owner event for PDF delivery and never lends the lease to a member', async () => {
+  startImConnection();
+  await vi.waitFor(() => expect(h.startBots).toHaveBeenCalledOnce());
+  const { adapter, turnRunner } = getImOrchestrator('wecom')!;
+  const owner = groupEvent('wecom', 'oc_local', 'owner');
+  const member = groupEvent('wecom');
+  h.fileScopes.set(owner, () => true);
+  h.fileScopes.set(member, () => true);
+  const prepare = vi.spyOn(adapter as Required<typeof adapter>, 'prepareAgentTurnText').mockResolvedValue(null);
+  const persist = vi.spyOn(turnRunner as Required<typeof turnRunner>, 'persistInboundUserMessageEarly').mockResolvedValue(null);
+  const run = vi.spyOn(turnRunner, 'runAgentTurn').mockResolvedValue(undefined);
+  try {
+    h.incoming.get('wecom')!(owner);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    const args = run.mock.calls[0]![0];
+    const scope = args.channelToolScope;
+    if (!scope || !('pdfDelivery' in scope)) throw new Error('missing PDF scope');
+    expect(scope.pdfDelivery.isConnectionCurrent()).toBe(true);
+    expect(adapter.channelToolScopeFor?.(member)).toBeUndefined();
+    expect(args.isInputCurrent?.()).toBe(true);
+    await select('wecom', 'bot-a');
+    expect(args.isInputCurrent?.()).toBe(false);
+    expect(scope.pdfDelivery.isConnectionCurrent()).toBe(false);
+    await select('wecom', null);
+    expect(scope.pdfDelivery.isConnectionCurrent()).toBe(false);
+  } finally {
+    run.mockRestore();
+    persist.mockRestore();
+    prepare.mockRestore();
+  }
+});
+
+// Only the fixture opts into the guest gate. The desktop bootstrap above still
+// passes no guest gate to either production connection.
+function syntheticMemberHandler(channel: 'feishu' | 'wecom') {
+  const { adapter } = getImOrchestrator(channel)!;
+  const prepare = vi.fn<(event: IMMessageEvent) => Promise<null>>().mockResolvedValue(null);
+  const run = vi.fn<(args: ImRunAgentTurnArgs) => Promise<void>>().mockResolvedValue(undefined);
+  const persist = vi.fn();
+  const stop = vi.fn();
+  const slash = vi.fn();
+  const admission = createPersonalGroupAdmission(channel, () => 'owner', createPersonalGuestGate(channel, () => 'paused'));
+  let deliver!: (event: IMMessageEvent) => void;
+  const localIm = {
+    onMessage: (cb: typeof deliver) => { deliver = cb; return () => {}; },
+    sendMarkdownText: h.send, sendText: h.send,
+  } as unknown as TextChannelIM;
+  createMessageHandler({
+    ...adapter,
+    prepareAgentTurnText: prepare,
+    channelNoteSourceFor: () => null,
+  }, { handleSlashCommand: slash } as unknown as ImSlashHandlers, {
+    runAgentTurn: run, stopActiveTurn: stop, persistInboundUserMessageEarly: persist,
+    companionBotIdFor: getImOrchestrator(channel)!.turnRunner.companionBotIdFor,
+  } as unknown as ImTurnRunner, admission)(localIm);
+  return { deliver, run, stop, persist, prepare, slash, admission };
+}
+
+it.each(['feishu', 'wecom'] as const)('requires %s sender proof, exact target and group before a member request', async channel => {
+  startImConnection();
+  await vi.waitFor(() => expect(h.startBots).toHaveBeenCalledOnce());
+  const { deliver, stop, slash, prepare, run, persist } = syntheticMemberHandler(channel);
+  const event = groupEvent(channel);
+  writeImChatSettings(channel, event.contextId, event.chatId, { members: true }, null);
+  await select(channel, 'bot-a');
+  deliver(event); // only the original target is approved
+  const botKey = imChatMemberSettingsBotId(channel, event.contextId);
+  expect(botKey).not.toBe(event.contextId);
+  writeImChatSettings(channel, botKey, event.chatId, { members: true }, null);
+  deliver({ ...event, assertCurrent: undefined });
+  deliver({ ...event, invoked: false });
+  deliver({ ...event, groupContextLane: { chatId: 'oc_other', threadId: '' } });
+  deliver({ ...event, text: '!stop' });
+  deliver({ ...event, text: '/new' });
+  deliver({ ...event, text: '/ctr' });
+  deliver(groupEvent(channel, 'oc_other'));
+  deliver(event);
+  await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+  expect(stop).not.toHaveBeenCalled();
+  expect(slash).not.toHaveBeenCalled();
+  expect(h.send).not.toHaveBeenCalled();
+  expect(persist).not.toHaveBeenCalled();
+  expect(prepare).toHaveBeenCalledOnce();
+  const args = run.mock.calls[0]![0];
+  expect(args).toMatchObject({
+    personalGroupMember: true, requesterIsOwner: false, userId: event.senderId,
+    turnPermissionPolicy: { autoReviewContext: { source: 'group', requesterAuthority: 'guest' } },
+  });
+  expect(args.channelToolScope?.requesterIsOwner).toBe(false);
+  await expect(args.beforeProviderStart!()).resolves.toBeUndefined();
+  await select(channel, 'bot-b');
+  deliver(event);
+  await select(channel, 'bot-a');
+  expect(args.isInputCurrent?.()).toBe(false);
+  await expect(args.beforeProviderStart!()).rejects.toThrow();
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it.each(['feishu', 'wecom'] as const)('rechecks %s authorization during preparation and before queued work starts', async channel => {
+  startImConnection();
+  await vi.waitFor(() => expect(h.startBots).toHaveBeenCalledOnce());
+  const { deliver, run, prepare, admission } = syntheticMemberHandler(channel);
+  const one = groupEvent(channel);
+  const two = groupEvent(channel, 'oc_other');
+  for (const event of [one, two]) {
+    writeImChatSettings(channel, event.contextId, event.chatId, { members: true }, null);
+  }
+  const pending = Promise.withResolvers<null>();
+  prepare.mockReturnValueOnce(pending.promise);
+  deliver(one);
+  await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+  const duringRead = prepare.mock.calls[0]![0];
+  writeImChatSettings(channel, one.contextId, one.chatId, { members: false }, null);
+  if (channel === 'feishu') expect(() => duringRead.assertCurrent!()).toThrow();
+  pending.resolve(null);
+  let live = true;
+  deliver({ ...two, assertCurrent() { if (!live) throw new Error('expired'); } });
+  await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+  const args = run.mock.calls[0]![0];
+  expect(args.userId).toBe(two.senderId);
+  expect(args.isInputCurrent?.()).toBe(true);
+  live = false;
+  await expect(args.beforeProviderStart!()).rejects.toThrow();
+  expect(args.isInputCurrent?.()).toBe(false);
+  const stillQueued = admission.capture(two)!;
+  writeImChatSettings(channel, two.contextId, two.chatId, { members: false }, null);
+  expect(() => stillQueued.assertCurrent!()).toThrow();
+  writeImChatSettings(channel, two.contextId, two.chatId, { members: true }, null);
+  expect(() => stillQueued.assertCurrent!()).toThrow();
+  const restored = admission.capture(two)!;
+  writeImChatSettings(channel, one.contextId, one.chatId, { members: true }, null);
+  expect(() => restored.assertCurrent!()).not.toThrow();
+  revokeImChatMembers(channel, new Set([two.contextId]), () => {});
+  writeImChatSettings(channel, two.contextId, two.chatId, { members: true }, null);
+  expect(() => restored.assertCurrent!()).toThrow();
+  const owner = admission.capture(groupEvent(channel, two.chatId, 'owner'))!;
+  h.owner = 'other-account';
+  expect(() => owner.assertCurrent!()).toThrow();
+  expect(run).toHaveBeenCalledOnce();
 });

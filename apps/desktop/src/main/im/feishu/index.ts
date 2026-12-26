@@ -13,6 +13,7 @@
 
 import type { FeishuIM } from '@cindy/im';
 
+import { createPersonalGroupAdmission } from '../shared/personalGroupAdmission';
 import { createImOrchestrator, type ImOrchestrator } from '../shared/orchestrator';
 import type { ImOrchestratorConfig } from '../shared/types';
 import { buildFeishuAdapter } from './adapter';
@@ -38,6 +39,9 @@ export function wireFeishuOrchestrator(
     }),
     {
       ...(options.instanceKey ? { instanceKey: options.instanceKey } : {}),
+      ...(!options.instanceKey && typeof options.companionBotId === 'function'
+        ? { personalGroup: createPersonalGroupAdmission('feishu', () => feishuIm.getOwnerOpenId()) }
+        : {}),
       ...(options.companionBotId ? { companionBotId: options.companionBotId } : {}),
     },
   );

@@ -200,6 +200,30 @@ export function imChatMembersAllowed(
   return IM_CHAT_LEGACY_MEMBER_CHANNELS.includes(channel) && !isImChatMembersSeeded(channel, botId, rootPath);
 }
 
+// A revoked grant must not become valid again for an old, queued message
+// if the same account later enables the same group. Track only grants in use,
+// independently of unrelated writes (e.g. another group or its video switch).
+const memberGrants = new Map<ImChatSettingsChannel, { file: string; keys: Map<string, symbol> }>();
+
+export function captureImChatMemberGrant(
+  channel: 'feishu' | 'wecom',
+  botId: string,
+  chatId: string,
+): (() => boolean) | null {
+  if (!imChatMembersAllowed(channel, botId, chatId)) return null;
+  const file = filePath(channel);
+  let grants = memberGrants.get(channel);
+  if (!grants || grants.file !== file) {
+    grants = { file, keys: new Map() };
+    memberGrants.set(channel, grants);
+  }
+  const key = botId + '\n' + chatId;
+  const token = grants.keys.get(key) ?? Symbol();
+  grants.keys.set(key, token);
+  return () => memberGrants.get(channel)?.keys.get(key) === token && filePath(channel) === file &&
+    imChatMembersAllowed(channel, botId, chatId);
+}
+
 function writeDocument(channel: ImChatSettingsChannel, doc: StoredDocument, rootPath?: string): void {
   cache.delete(channel);
   atomicWriteFileSync(filePath(channel, rootPath), `${JSON.stringify(doc, null, 2)}\n`);
@@ -245,6 +269,9 @@ export function writeImChatSettings(
   } else delete bots[botId];
   assertWriter?.();
   writeDocument(channel, { version: VERSION, bots }, rootPath);
+  if (members !== true && memberGrants.get(channel)?.file === filePath(channel, rootPath)) {
+    memberGrants.get(channel)?.keys.delete(botId + '\n' + chatId);
+  }
   return keep ? next : null;
 }
 
@@ -270,6 +297,12 @@ export function revokeImChatMembers(
   if (!changed) return;
   assertCurrent();
   writeDocument(channel, doc);
+  const grants = memberGrants.get(channel);
+  if (grants?.file === filePath(channel)) {
+    for (const key of grants.keys.keys()) {
+      if (targetKeys.has(key.split('\n', 1)[0]!)) grants.keys.delete(key);
+    }
+  }
 }
 
 export function seedImChatMembers(
@@ -304,5 +337,6 @@ export function seedImChatMembers(
 export const __testing = {
   resetCache(): void {
     cache.clear();
+    memberGrants.clear();
   },
 };

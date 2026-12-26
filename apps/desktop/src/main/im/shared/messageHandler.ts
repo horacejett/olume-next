@@ -31,6 +31,7 @@ import { getControlScope, isInControl } from './controlState';
 import { isCommandAuthorized, isStopCommand } from './controlCommands';
 import type { ImSlashHandlers } from './slashCommands';
 import { looksLikeSlashCommand } from './slashCommands';
+import type { PersonalGroupAdmission } from './personalGroupAdmission';
 import type { ImTurnRunner } from './turnRunner';
 import type { ImChannelAdapter } from './types';
 import { describeInteractionSource } from './interactionSource';
@@ -50,6 +51,7 @@ export function createMessageHandler(
   adapter: ImChannelAdapter,
   slash: ImSlashHandlers,
   turnRunner: ImTurnRunner,
+  personalGroup?: PersonalGroupAdmission,
 ): (im: TextChannelIM) => () => void {
   const { ui, channel, threadScoped } = adapter;
   // 富卡渠道(仅 feishu 实现这两个能力): 群主流 @ 开话题的「思考中」开场白卡
@@ -99,8 +101,9 @@ export function createMessageHandler(
     im: TextChannelIM,
     event: IMMessageEvent,
     accountGeneration: ImAccountGeneration,
+    checkEvent = event.assertCurrent,
   ): Promise<void> {
-    event.assertCurrent?.();
+    checkEvent?.();
     log.info(
       `processOne sender=...${event.senderId.slice(-8)} chat=...${event.chatId.slice(-8)} ` +
         `textLen=${event.text.length} att=${event.attachments.length} unsupported=${event.unsupported.length}`,
@@ -132,6 +135,28 @@ export function createMessageHandler(
       );
       return;
     }
+
+    const guest = !!personalGroup && event.speaker?.isOwner === false;
+    const guestPolicy = guest ? adapter.turnPermissionPolicyFor?.(event) : undefined;
+    if (guest && (!personalGroup?.guestGate ||
+        guestPolicy?.autoReviewContext?.requesterAuthority !== 'guest' ||
+        guestPolicy.autoReviewContext.source !== 'group' || !guestPolicy.forceConfirmToolCall)) return;
+
+    if (personalGroup?.guestGate && event.speaker) {
+      if (event.speaker.isOwner === true) {
+        personalGroup.guestGate.ownerSpoke(event);
+      } else if (!(await personalGroup.guestGate.admit(event, async (text) => {
+        await im.sendMarkdownText(event.senderId, text, { threadTs: event.scopeKey });
+      }))) {
+        log.info(
+          `dropped group member message sender=...${event.senderId.slice(-8)} ` +
+            `speaker=...${event.speaker.id.slice(-8)}`,
+        );
+        return;
+      }
+    }
+
+    if (guest) checkEvent?.();
 
     let notificationSessionId: string | undefined;
     if (event.replyThread && adapter.resolveNotificationReply) {
@@ -207,6 +232,7 @@ export function createMessageHandler(
         log.error(`stopActiveTurn threw: ${msg}`);
         reply = ui.agent.sendInternalError(msg);
       }
+      checkEvent?.();
       // 群主流 @ 开话题的首条若是 !stop: 「思考中」开场白卡就地 patch 成
       // stop 回复(消费 pending opener), 不再另发一条; 消费不了再走正常发送。
       // 仅当本条消息**自己**开了话题(groupContextLane 存在)才消费 — 同话题
@@ -263,7 +289,7 @@ export function createMessageHandler(
           }
         : undefined;
       try {
-        event.assertCurrent?.();
+        checkEvent?.();
         await slash.handleSlashCommand(event.text, {
           botContextId: event.contextId,
           userId: event.senderId,
@@ -388,10 +414,10 @@ export function createMessageHandler(
     // 受保护内容时返回 null, 完全退回原行为(见 persistInboundUserMessageEarly)。
     let prePersisted: { sessionId: string; clientId: string } | null = null;
     if (adapter.prepareAgentTurnText) {
-      event.assertCurrent?.();
+      checkEvent?.();
       handedOverAck = event.messageId ? ackProcessingEarly(im, event.messageId) : null;
       try {
-        if (!notificationSessionId) {
+        if (!notificationSessionId && !guest) {
           prePersisted =
             (await turnRunner.persistInboundUserMessageEarly?.({
               botContextId: event.contextId,
@@ -412,7 +438,7 @@ export function createMessageHandler(
         log.warn(`early user-message persist failed (non-fatal): ${msg}`);
       }
       try {
-        event.assertCurrent?.();
+        checkEvent?.();
         prepared = await adapter.prepareAgentTurnText(event);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -422,7 +448,7 @@ export function createMessageHandler(
     const channelNoteSource = await channelNoteSourcePromise;
     const messageOrigin = imMessageOriginFor(event, channelNoteSource);
     // 按事件挂 per-turn 权限策略(telegram 群成员触发 → 破坏性调用强确认)。
-    const turnPermissionPolicy = adapter.turnPermissionPolicyFor?.(event);
+    const turnPermissionPolicy = guestPolicy ?? adapter.turnPermissionPolicyFor?.(event);
     const groupHistoryAccess = adapter.groupHistoryAccessFor?.(event);
     // A channel policy's own identity verdict wins (personal WeChat is always
     // `unknown`); otherwise the control-command owner check applies.
@@ -449,7 +475,11 @@ export function createMessageHandler(
       : '';
     const deliveredReply = prepared?.replyContext ??
       (!adapter.prepareAgentTurnText ? event.replyContext : undefined);
-    const assertCurrent = channelToolScope?.assertCurrent ?? event.assertCurrent;
+    // A transport's own lease must not replace the personal group check.
+    const checkScope = channelToolScope?.assertCurrent;
+    const assertCurrent = personalGroup && checkScope && checkEvent
+      ? () => { checkEvent(); checkScope(); }
+      : checkScope ?? checkEvent;
     const isInputCurrent = () => {
       try {
         assertCurrent?.();
@@ -458,6 +488,18 @@ export function createMessageHandler(
         return false;
       }
     };
+    let scopedTools = channelToolScope;
+    if (personalGroup && assertCurrent && channelToolScope) {
+      scopedTools = { ...channelToolScope, assertCurrent };
+      // PDF delivery can outlive the trigger. Its send lease must also expire
+      // after a switch away and back to the same reply target.
+      if ('pdfDelivery' in scopedTools) {
+        const delivery = scopedTools.pdfDelivery;
+        scopedTools.pdfDelivery = {
+          ...delivery, isConnectionCurrent: () => isInputCurrent() && delivery.isConnectionCurrent(),
+        };
+      }
+    }
     try {
       assertCurrent?.();
       await turnRunner.runAgentTurn({
@@ -483,7 +525,8 @@ export function createMessageHandler(
         ...(event.protectedContent === true ? { protectedContent: true } : {}),
         ...(turnPermissionPolicy ? { turnPermissionPolicy } : {}),
         ...(groupHistoryAccess ? { groupHistoryAccess } : {}),
-        ...(channelToolScope ? { channelToolScope } : {}),
+        ...(guest ? { personalGroupMember: true } : {}),
+        ...(scopedTools ? { channelToolScope: scopedTools } : {}),
         ...(handedOverAck !== undefined ? { ackReactionIdPromise: handedOverAck } : {}),
         // 早期拒绝终态(missing_auth / credential busy): 本条消息自己开了话题
         // 时, 用终态文案收口开场白卡 — 否则「思考中」卡残留且下一条误认领。
@@ -581,6 +624,18 @@ export function createMessageHandler(
       }
       // threadScoped 渠道: 同 thread 串行、跨 thread 并行(scopeKey 进锁键);
       // feishu scopeKey 恒 undefined — 键多一个冒号后缀, 行为不变。
+      let checkEvent: (() => void) | undefined;
+      if (personalGroup) {
+        try {
+          const captured = personalGroup.capture(event);
+          if (!captured) return;
+          event = captured.event;
+          checkEvent = captured.assertCurrent;
+        } catch {
+          log.info(`drop expired personal message channel=${channel}`);
+          return;
+        }
+      }
       const key = `${event.contextId}:${event.senderId}:${threadScoped ? (event.scopeKey ?? '') : ''}`;
       const prev = userLocks.get(key) ?? Promise.resolve();
       const work = prev
@@ -589,7 +644,7 @@ export function createMessageHandler(
         })
         .then(() =>
           runInImAccountGeneration(accountGeneration, () =>
-            processOne(im, event, accountGeneration),
+            processOne(im, event, accountGeneration, checkEvent),
           ).catch((err) => {
             if (isImAccountScopeClosedError(err)) {
               log.info(`drop inbound message from stale account generation channel=${channel}`);
