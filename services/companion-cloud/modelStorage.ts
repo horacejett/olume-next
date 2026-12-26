@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import { openCompanionSqliteStore } from "./sqlite-store.ts";
-import type { Execution, GroupRoom, Owner, Room, State } from "./state.ts";
+import type { Change, Execution, GroupRoom, Owner, Room, State } from "./state.ts";
 import { validateState } from "./state.ts";
 import { acquireStateWriter, openStore, requireValue } from "./store.ts";
 import { historicalRoomActorIds } from "./profileProjection.ts";
@@ -30,8 +30,14 @@ export interface ModelStorage {
   roomOwnerKeys(roomId: string): readonly string[];
   authorizationGroup(ownerKey: string, roomId: string): AuthorizationGroup | undefined;
   invitationRoomRefs(tokenHash: string): readonly ModelRoomRef[];
+  /** 只含身份、账户头及指定房间的成员信息，不能用于写入。 */
+  accessView?(roomId?: string): State;
+  changeIndex?: {
+    first(ownerKey: string): number | undefined;
+    after(ownerKey: string, scope: string, after: number, limit?: number): Change[];
+  };
+  mayHaveWork?(ownerKey: string, actorId: string, receiptKey: string): boolean;
   threadIndex?: {
-    accessView(roomId: string): State;
     history(ownerKey: string, roomId: string, actorId: string): ThreadHistory;
   };
   heartbeat?<T>(roomId: string, executionId: string, renew: (state: State) => {
@@ -191,8 +197,10 @@ export function openSqliteModelStorage(dataDir: string): ModelStorage {
     roomOwnerKeys: storage.roomOwnerKeys,
     authorizationGroup: storage.authorizationGroup,
     invitationRoomRefs: storage.invitationRoomRefs,
+    accessView: roomId => state(key => storage.readAccessOwner(key, roomId)),
+    changeIndex: { first: storage.firstChange, after: storage.changesAfter },
+    mayHaveWork: storage.mayHaveWork,
     threadIndex: {
-      accessView: roomId => state(key => storage.readThreadAccessOwner(key, roomId)),
       history: storage.readThreadHistory,
     },
     referencedMedia: storage.referencedMedia,

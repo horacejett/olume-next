@@ -757,7 +757,6 @@ export function createModel(
     const o = owner(store.read(), ctx.principal);
     const a = actor(o, ctx.actorId);
     const parts = route.split("/").filter(Boolean);
-    if (route === "/actors" && method === "GET") return [o.human, ...o.actors];
     if (route === "/actors" && method === "POST")
       return write(ctx, (o, a) =>
         once(o, a, route, b, () => {
@@ -1892,12 +1891,10 @@ export function createModel(
   }
   function claimExecution(
     ctx: Context,
+    a: Actor,
     route: string,
     b: Record<string, unknown>,
   ): unknown {
-    const state = store.read();
-    const o = owner(state, ctx.principal);
-    const a = actor(o, ctx.actorId);
     home(a, ctx.principal);
     requireValue(
       b.directRoomVersion === 1 || b.accessPolicyVersion === 1,
@@ -1910,6 +1907,10 @@ export function createModel(
     );
     const operation = text(b.operationId, 240);
     const receiptKey = hash(`${a.id}\0${route}\0${operation}`);
+    if (store.mayHaveWork && !store.mayHaveWork(keyOf(ctx.principal), a.id, receiptKey))
+      return { execution: null };
+    const state = store.read();
+    const o = owner(state, ctx.principal);
     function candidates(state: State, o: Owner, a: Actor) {
       return actorRooms(state, o, a.id)
         .filter(({ r }) => r.kind === "group" || b.directRoomVersion === 1)
@@ -2053,29 +2054,35 @@ export function createModel(
       );
     });
   }
-  function changes(ctx: Context, scope: string, after: string) {
-    const caller = owner(store.read(), ctx.principal);
+  function changes(ctx: Context, scope: string, after: string, limit?: number) {
+    const roomId = scope.startsWith("conversation:") ? scope.slice(13) : undefined;
+    const index = store.changeIndex;
+    const state = index && store.accessView ? store.accessView(roomId) : store.read();
+    const caller = owner(state, ctx.principal);
     const a = actor(caller, ctx.actorId);
     let o = caller;
     if (scope !== `actor:${caller.human.id}`) {
-      requireValue(scope.startsWith("conversation:"), 403, "PERMISSION_DENIED");
-      const id = scope.slice(13);
-      o = roomOwner(store.read(), ctx.principal, a, id, "PERMISSION_DENIED");
-      requireRoomAccess(o, room(o, id), a);
+      requireValue(roomId !== undefined, 403, "PERMISSION_DENIED");
+      o = roomOwner(state, ctx.principal, a, roomId, "PERMISSION_DENIED");
+      requireRoomAccess(o, room(o, roomId), a);
     }
     requireValue(/^\d{1,16}$/.test(after) && BigInt(after) <= BigInt(o.seq));
-    const first = o.changes[0];
+    // 已追平时也必须先核对当前成员资格，不能复用上次订阅的权限。
+    if (BigInt(after) === BigInt(o.seq)) return { cursor: String(o.seq), changes: [] };
+    const key = index && store.ownerKeyForHuman(o.human.id);
+    requireValue(!index || key, 500, "INVALID_STORE");
+    const first = index && key ? index.first(key) : o.changes[0]?.seq;
     requireValue(
-      !first || after === "0" || BigInt(after) >= BigInt(first.seq) - 1n,
+      first === undefined || after === "0" || BigInt(after) >= BigInt(first) - 1n,
       409,
       "RESET_REQUIRED",
       { head: String(o.seq) },
     );
     return {
       cursor: String(o.seq),
-      changes: o.changes.filter(
-        (c) => c.scope === scope && BigInt(c.seq) > BigInt(after),
-      ),
+      changes: index && key
+        ? index.after(key, scope, Number(after), limit)
+        : o.changes.filter((c) => c.scope === scope && BigInt(c.seq) > BigInt(after)),
     };
   }
   function changePage(ctx: Context, query: URLSearchParams) {
@@ -2095,7 +2102,7 @@ export function createModel(
     );
     let batch: ReturnType<typeof changes>;
     try {
-      batch = changes(ctx, scope, after);
+      batch = changes(ctx, scope, after, limit + 1);
     } catch (error) {
       // 原持久历史消费者通过此码重新bootstrap，WS保留既有游标错误合同。
       if (error instanceof CloudError && error.code === "INVALID_INPUT")
@@ -2122,7 +2129,7 @@ export function createModel(
     if (method === "GET" && parts[0] === "conversations" &&
         parts.length === 3 && parts[2] === "threads") {
       const roomId = parts[1]!;
-      const state = store.threadIndex?.accessView(roomId) ?? store.read();
+      const state = store.accessView?.(roomId) ?? store.read();
       const caller = state.owners[keyOf(ctx.principal)];
       requireValue(caller, 404, "CONVERSATION_NOT_FOUND");
       const requester = actor(caller, ctx.actorId);
@@ -2147,9 +2154,14 @@ export function createModel(
       if (input.action === "heartbeat")
         return executionHeartbeat(ctx, parts[1]!, parts[3]!, input);
     }
-    const o = owner(store.read(), ctx.principal);
-    actor(o, ctx.actorId);
+    // 此处列表读取依赖个人列表行，其他路由先验证身份，再由各自的读取或写入流程取业务数据。
+    const view = route === "/conversation-list-state"
+      ? store.read()
+      : (store.accessView?.() ?? store.read());
+    const o = owner(view, ctx.principal);
+    const requester = actor(o, ctx.actorId);
     const b = method === "GET" ? {} : object(body);
+    if (route === "/actors" && method === "GET") return [o.human, ...o.actors];
     if (route === "/me" && method === "GET")
       return {
         actor: o.human,
@@ -2198,7 +2210,7 @@ export function createModel(
       });
     }
     if (parts[0] === "invite-links" && method === "POST") {
-      const a = actor(o, ctx.actorId);
+      const a = requester;
       requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
       inviteBody(
         b,
@@ -2294,7 +2306,7 @@ export function createModel(
     if (parts[0] === "conversations")
       return conversationRequest(ctx, route, method, b, query);
     if (route === "/executions/claim" && method === "POST")
-      return claimExecution(ctx, route, b);
+      return claimExecution(ctx, requester, route, b);
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");
   }
   return {
@@ -2406,7 +2418,7 @@ export function createModel(
     },
     refreshProfile(ctx: Context, profile: CloudAccountProfile) {
       assertOwnProfile(ctx.principal, profile);
-      const existing = store.read().owners[keyOf(ctx.principal)]?.human;
+      const existing = (store.accessView?.() ?? store.read()).owners[keyOf(ctx.principal)]?.human;
       if (
         existing?.name === profile.displayName &&
         existing.avatar === profile.avatarUrl

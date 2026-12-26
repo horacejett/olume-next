@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import type { SQLInputValue, StatementSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  type Change,
   type Execution,
   type GroupMember,
   type Message,
@@ -241,6 +242,20 @@ export function openCompanionSqliteStore(filename: string) {
     ownerActors:
       db.prepare(`SELECT kind, parent, key, payload FROM owner_rows WHERE owner_key = ? AND kind = 'actors'
       ORDER BY position, key`),
+    firstChange: db.prepare(`SELECT position FROM owner_rows
+      WHERE owner_key = ? AND kind = 'changes' AND parent = '' ORDER BY position LIMIT 1`),
+    scopeChanges: db.prepare(`SELECT payload FROM owner_rows
+      WHERE owner_key = ? AND kind = 'changes' AND lookup = ? AND number > ?
+      ORDER BY number LIMIT ?`),
+    receipt: db.prepare(`SELECT 1 FROM owner_rows
+      WHERE owner_key = ? AND kind = 'receipts' AND parent = '' AND key = ?`),
+    // 与 plans、groupRounds 的 needsMaintenance 一致，未开始的计划和其他成员的执行也可能需要维护。
+    possibleWork: db.prepare(`SELECT 1 FROM room_rows
+      WHERE owner_key = ? AND room_id = ? AND parent = '' AND kind IN ('executions', 'rounds', 'plans')
+        AND ((kind = 'plans' AND json_extract(payload, '$.status') IN ('proposed', 'running', 'waiting'))
+          OR (kind = 'rounds' AND json_type(payload, '$.deferredUntil') IS NOT NULL)
+          OR (kind = 'executions' AND json_extract(payload, '$.status') IN ('running', 'queued')))
+      LIMIT 1`),
     upsertOwnerRow:
       db.prepare(`INSERT INTO owner_rows (owner_key, kind, parent, key, position, lookup, number, payload)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_key, kind, parent, key) DO UPDATE SET
@@ -387,14 +402,28 @@ export function openCompanionSqliteStore(filename: string) {
       const row = sql.room.get(ownerKey, roomId);
       return row ? getRoom(ownerKey, roomId, row.payload) : undefined;
     },
-    readThreadAccessOwner(ownerKey: string, roomId: string): Owner | undefined {
+    firstChange(ownerKey: string): number | undefined {
+      assertOpen();
+      const first = sql.firstChange.get(ownerKey);
+      return first && Number(first.position);
+    },
+    changesAfter(ownerKey: string, scope: string, after: number, limit = -1): Change[] {
+      assertOpen();
+      return sql.scopeChanges.all(ownerKey, scope, after, limit).map(({ payload }) => decode<Change>(payload));
+    },
+    mayHaveWork(ownerKey: string, actorId: string, receiptKey: string): boolean {
+      assertOpen();
+      if (sql.receipt.get(ownerKey, receiptKey)) return true;
+      return reader.roomRefsForActor(actorId).some(ref => sql.possibleWork.get(ref.ownerKey, ref.roomId));
+    },
+    readAccessOwner(ownerKey: string, roomId?: string): Owner | undefined {
       assertOpen();
       const row = sql.owner.get(ownerKey);
       if (!row) return undefined;
       const caller = decodeOwner(String(row.payload),
         sql.ownerActors.all(ownerKey) as unknown as Parameters<typeof decodeOwner>[1], []);
-      const storedRoom = sql.room.get(ownerKey, roomId);
-      if (storedRoom) {
+      const storedRoom = roomId === undefined ? undefined : sql.room.get(ownerKey, roomId);
+      if (storedRoom && roomId !== undefined) {
         const room = decodeRoom(String(storedRoom.payload), []);
         if (room.kind === "group") room.members = sql.groupMembers
           .all(ownerKey, roomId).map(({ payload }) => decode<GroupMember>(payload));
