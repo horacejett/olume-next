@@ -1230,9 +1230,9 @@ async function processClaimedMessage(
   const parentMessageId = data.message?.parent_id;
   const resolvedReply =
     msgType === 'merge_forward'
-      ? await outbound.resolveReplyMessage(messageId, chatId)
+      ? await outbound.resolveReplyMessage(messageId, chatId, current)
       : (!isGroup || !incomingThreadId) && parentMessageId
-        ? await outbound.resolveReplyMessage(parentMessageId, chatId)
+        ? await outbound.resolveReplyMessage(parentMessageId, chatId, current)
         : null;
 
   if (msgType === 'merge_forward' && !resolvedReply) {

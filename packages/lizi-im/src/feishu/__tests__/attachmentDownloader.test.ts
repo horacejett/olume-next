@@ -101,7 +101,7 @@ const pdfRef: AttachmentRef = { kind: 'file', fileKey: 'file_1', fileName: 'repo
 const videoRef: AttachmentRef = { kind: 'file', fileKey: 'file_v', fileName: 'demo.mp4', video: true };
 
 describe('downloadAttachments: 图片 → 媒体总仓', () => {
-  it('downloads a merged child image using its own message ID', async () => {
+  it('uses the resource owner supplied by the parser in preference to the fallback ID', async () => {
     wireHost({ media: makeMedia(), files: makeFiles() });
     const { client, get } = makeClient(PNG_BYTES, 'image/png');
     const result = await downloadAttachments(client, 'om_envelope', [{ ...imageRef, messageId: 'om_child' }]);

@@ -933,12 +933,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
    * threadId 走 thread 容器。**权限不足/调用失败直接抛错** — 调用方据此
    * 区分「无历史」与「拉取失败」并给 owner 可见提示;turn 降级照跑由调用方兜。
    */
-  fetchChatHistoryPage(args: {
-    chatId: string;
-    threadId?: string;
-    pageToken?: string;
-    pageSize?: number;
-  }): Promise<outbound.ChatHistoryPage> {
+  fetchChatHistoryPage(args: Parameters<typeof outbound.fetchChatHistoryPage>[0]): Promise<outbound.ChatHistoryPage> {
     return outbound.fetchChatHistoryPage(args);
   }
 
@@ -958,6 +953,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
   async downloadMessageAttachments(
     messageId: string,
     refs: AttachmentRef[],
+    isCurrent?: () => boolean,
   ): Promise<DownloadResult> {
     const c = outbound.getBoundClient();
     if (!c) {
@@ -970,7 +966,13 @@ export class FeishuIM extends BaseIM implements ChannelIM {
       };
     }
     // 只供群历史上下文: 图片按可回收缓存写入(只进模型、不落库, 没有任务引用)。
-    return downloadAttachments(c, messageId, refs, { history: true });
+    const current = outbound.captureMessageAccess(isCurrent);
+    const result = await downloadAttachments(c, messageId, refs, { history: true, isCurrent: current });
+    if (!current()) {
+      await result.discard?.();
+      throw new Error('HISTORY_CONNECTION_CHANGED');
+    }
+    return result;
   }
 
   allowsAutomaticReactions(): boolean {
@@ -1032,6 +1034,25 @@ export class FeishuIM extends BaseIM implements ChannelIM {
 
   getMessage(messageId: string): Promise<Record<string, unknown> | null> {
     return outbound.getMessage(messageId);
+  }
+
+  async readHistoryImages(messageId: string, chatId: string, threadId: string, isCurrent?: () => boolean) {
+    const current = outbound.captureMessageAccess(isCurrent);
+    const refs = await outbound.resolveHistoryMessageAttachments(messageId, chatId, threadId, {
+      filter: (ref) =>
+        ref.kind === 'image' ||
+        (ref.kind === 'file' && !ref.video && /\.(png|jpe?g|gif|webp)$/i.test(ref.fileName)),
+      maxCount: 4,
+      isCurrent: current,
+    });
+    if (!current()) throw new Error('HISTORY_CONNECTION_CHANGED');
+    if (refs.length === 0) return [];
+    const result = await this.downloadMessageAttachments(messageId, refs, current);
+    if (!current()) {
+      await result.discard?.();
+      throw new Error('HISTORY_CONNECTION_CHANGED');
+    }
+    return result.attachments;
   }
 
   pinMessage(messageId: string): Promise<void> {
