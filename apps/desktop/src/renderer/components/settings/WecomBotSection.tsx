@@ -10,6 +10,7 @@ import { useWecomGroupNotificationSettings } from '@/hooks/useWecomGroupNotifica
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { ImChannelSettingsCard, useImChannelSettingsSummary } from './ImChannelSettingsCard';
+import { ImChatSettingsCard } from './ImChatSettingsSection';
 import { ImReplyTargetField, replyTargetSummary, useImReplyTarget } from './ImReplyTargetField';
 import { ImDefaultSettingsSection } from './ImDefaultSettingsSection';
 
@@ -125,6 +126,10 @@ export function WecomBotSection({
       {replyTarget.showDefaults && (
         <ImDefaultSettingsSection channel="wecom" embedded onSummaryChange={setRouteSummary} />
       )}
+      {expanded && replyTarget.supported && !replyTarget.pending && !replyTarget.failed &&
+        (!replyTarget.companionBotId || replyTarget.companion) && (
+          <ImChatSettingsCard key={botId} channel="wecom" companionId={replyTarget.companionBotId} />
+        )}
       <div className="h-px w-full bg-[var(--border-default)]" />
 
       {status.kind === 'connected' ? (

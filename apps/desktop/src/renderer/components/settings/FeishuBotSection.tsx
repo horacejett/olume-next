@@ -11,6 +11,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { ImConnectionError, ImReconnectButton } from './ImConnectionRecovery';
 import { savedCredentialsNoteKey, shouldShowSavedCredentialsCard } from './feishuBotPresentation';
 import { ImChannelSettingsCard, useImChannelSettingsSummary } from './ImChannelSettingsCard';
+import { imBotSettings } from './ImBotSection.settings-search';
+import { ImChatSettingsCard } from './ImChatSettingsSection';
 import { ImReplyTargetField, replyTargetSummary, useImReplyTarget } from './ImReplyTargetField';
 import { ImDefaultSettingsSection } from './ImDefaultSettingsSection';
 import { FeishuBotNotificationSection } from './FeishuBotNotificationSection';
@@ -187,6 +189,12 @@ export function FeishuBotSection({
       {replyTarget.showDefaults && (
         <ImDefaultSettingsSection channel="feishu" embedded onSummaryChange={setRouteSummary} />
       )}
+      {expanded && replyTarget.supported && !replyTarget.pending && !replyTarget.failed &&
+        (!replyTarget.companionBotId || replyTarget.companion) && (
+          <div id={imBotSettings.feishuGroups.targetId} className="scroll-mt-4">
+            <ImChatSettingsCard key={appId} channel="feishu" companionId={replyTarget.companionBotId} />
+          </div>
+        )}
       {hasSavedCreds && (
         <>
           <div className="h-px w-full bg-[var(--border-default)]" />

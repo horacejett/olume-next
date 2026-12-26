@@ -16,7 +16,7 @@ export const imBotSettings = {
     targetId: 'personal-im-wecom',
     titleKey: 'settings.wecomBot.title',
     sectionKey: 'settings.imBot.groups.personal',
-    keywordKeys: replyTargetKeywords,
+    keywordKeys: [...replyTargetKeywords, 'settings.imBot.chats.title', 'settings.imBot.chats.members.revoke'],
     aliases: ['WeCom', '企业微信', '企业微信机器人'],
   },
   feishu: {
@@ -27,6 +27,22 @@ export const imBotSettings = {
     sectionKey: 'settings.imBot.groups.personal',
     keywordKeys: replyTargetKeywords,
     aliases: ['Feishu', '飞书', '飞书机器人'],
+  },
+  feishuGroups: {
+    id: 'imBot.feishu.groups',
+    tab: 'im-bot',
+    targetId: 'personal-im-feishu-groups',
+    fallbackTargetId: 'personal-im-feishu',
+    titleKey: 'settings.imBot.chats.title',
+    descriptionKey: 'settings.imBot.chats.description',
+    sectionKey: 'settings.imBot.groups.personal',
+    keywordKeys: [
+      'settings.imBot.chats.searchLabel',
+      'settings.imBot.chats.topicVideos.label',
+      'settings.imBot.chats.topicVideos.hint',
+      'settings.imBot.chats.members.revoke',
+    ],
+    aliases: ['Feishu group settings', 'Lark group settings', '飞书群聊', '飞书话题视频'],
   },
   discordChannels: {
     id: 'imBot.discord.channels',
@@ -134,6 +150,7 @@ export default {
       sectionKey: 'settings.imBot.groups.personal',
       aliases: ['Lark bot'],
     },
+    imBotSettings.feishuGroups,
     {
       id: 'imBot.dingtalk',
       tab: 'im-bot',

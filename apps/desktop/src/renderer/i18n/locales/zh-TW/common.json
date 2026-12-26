@@ -4856,8 +4856,8 @@
       "disconnectFailed": "解綁失敗：{{message}}",
       "connected": {
         "heading": "企業微信機器人已連線",
-        "awaitingOwner": "請使用你的企業微信帳號向機器人傳送一條單聊訊息，完成 owner 繫結。",
-        "ownerBound": "本機 owner：{{ownerUserId}}"
+        "awaitingOwner": "使用你的企業微信帳號私訊機器人，完成綁定。",
+        "ownerBound": "已綁定帳號：{{ownerUserId}}"
       },
       "disconnectConfirm": {
         "title": "解綁企業微信機器人？",
@@ -6444,6 +6444,35 @@
       "standbyHint": "本機另一 {{appName}} 例項正在使用遠端連線。關閉它後，本例項會自動接管。"
     },
     "imBot": {
+      "chats": {
+        "title": "群組",
+        "refresh": "重新整理",
+        "loading": "正在讀取群組列表…",
+        "loadFailed": "讀取群組列表失敗，請稍後點「重新整理」重試。",
+        "saveFailed": "儲存群組設定失敗",
+        "notConnected": "機器人尚未連線。",
+        "empty": "機器人還沒有加入任何群組。把機器人拉進群組後，再來這裡設定。",
+        "listPermission": "讀不到機器人所在的群組：請在飛書開放平台為這個應用開通「獲取群組資訊」權限。下方先列出機器人用過的群組。",
+        "listUnavailable": "暫時讀不到機器人所在的群組，下方先列出機器人用過的群組。",
+        "unnamed": "未命名的群組（{{id}}）",
+        "expandAria": "設定「{{name}}」",
+        "searchLabel": "搜尋群組",
+        "searchPlaceholder": "依群組名稱搜尋",
+        "noMatch": "找不到名稱包含「{{query}}」的群組",
+        "emptyLocal": "尚未記錄群組。綁定者在群組中 @ 機器人後，這裡就會顯示該群組。",
+        "shownHint": "已顯示前 {{shown}} / {{total}} 個，輸入名稱可篩選。",
+        "description": "查看飛書群組，設定話題影片。",
+        "members": {
+          "ownerOnly": "僅限綁定者",
+          "stored": "已儲存成員授權",
+          "revoke": "撤銷成員授權",
+          "revokeHint": "撤銷後，此群組僅限綁定者提問。"
+        },
+        "topicVideos": {
+          "label": "接收話題影片",
+          "hint": "在群組話題中回覆影片並 @ 機器人，OLUME 會優先附上該影片（最多 30 MB）。只傳影片不會觸發任務。"
+        }
+      },
       "replyTarget": {
         "label": "回覆方式",
         "task": "使用獨立任務",
