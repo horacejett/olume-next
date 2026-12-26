@@ -8,6 +8,8 @@ import { MarkdownMermaidBlock } from '@/components/chat/MarkdownMermaidBlock';
 import { prepareShareMessageClone, queryShareableMessageIds } from '@/lib/shareConversationImage';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { _resetComposerSendShortcutPreferenceForTests, COMPOSER_SEND_SHORTCUT_STORAGE_KEY } from '@/hooks/useComposerSendShortcutPreference';
+import { BOT_GROUP_MESSAGE_MAX_CHARS } from '../../../../shared/botGroupChat';
 import { clearDraft, getDraft } from '@/lib/composerDraftStore';
 import { FeatureSidebarSlotProvider, useFeatureContentHeader } from '../../feature-context';
 import { markBotRead, getBotLastReadAt, botGroupReadKey, resetBotReadStateForTests } from '../botReadState';
@@ -116,6 +118,8 @@ vi.mock('../BotGenerationLabel', () => ({
 vi.mock('@/state/agentIslandActivity', () => ({ useAgentIslandActivity: () => mocks.activity }));
 
 beforeAll(() => {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
   // jsdom has no layout; scrolling is a no-op here.
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 0 });
 });
@@ -276,6 +280,7 @@ function renderView() {
 beforeEach(() => {
   mocks.renderGroupMentions = false;
   window.localStorage.clear();
+  _resetComposerSendShortcutPreferenceForTests();
   for (const id of ['g1', 'g2']) clearDraft(botGroupAttachmentScope(id));
   // 话题 reply drafts persist like the group's own; start every test without one.
   for (const root of ['u1', 'b1', 'q1', 'm']) clearDraft(botGroupThreadDraftKey('g1', root));
@@ -1272,6 +1277,122 @@ describe('BotGroupChatView', () => {
       .toEqual(['mimi', 'xiaoman']);
     expect(screen.getAllByTestId('pending-interaction').map((node) => node.textContent))
       .toEqual(['lane-mimi', 'lane-xiaoman']);
+  });
+
+  it.each([
+    ['7. ', '8. ', 'ol'],
+    ['- ', '- ', 'ul'],
+  ])('recognizes %j, continues the list, and sends its original Markdown', async (prefix, next, tag) => {
+    const user = userEvent.setup();
+    renderView();
+    await user.type(await screen.findByRole('textbox'), prefix);
+    const input = screen.getByRole('textbox');
+    expect(document.activeElement).toBe(input);
+    expect(input.querySelectorAll(`${tag} > li`)).toHaveLength(1);
+
+    fireEvent.paste(input, { clipboardData: { items: [], getData: () => '第一项' } });
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(input.querySelectorAll(`${tag} > li`)).toHaveLength(2);
+    expect(mocks.sendBotGroupMessage).not.toHaveBeenCalled();
+
+    fireEvent.paste(input, { clipboardData: { items: [], getData: () => '第二项' } });
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    fireEvent.paste(input, { clipboardData: { items: [], getData: () => '列表之后' } });
+    expect(Array.from(input.querySelectorAll(`${tag} > li`), item => item.textContent)).toEqual(['第一项', '第二项']);
+    expect(input.querySelector(':scope > p')?.textContent).toBe('列表之后');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(mocks.sendBotGroupMessage.mock.calls[0]?.[0].text)
+      .toBe(`${prefix}第一项\n${next}第二项\n列表之后`));
+  });
+
+  it('tells why a paste past the topic reply limit does not fit once the reply holds a folded paste', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({
+      serverBacked: true, messages: [msg({ id: 'u1', content: 'Topic root' })],
+    }) });
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'bots.groupChat.server.startTopic' }));
+    const panel = await screen.findByRole('complementary');
+    const folded = 'line\n'.repeat(23) + 'last';
+    fireEvent.paste(await within(panel).findByRole('textbox'), { clipboardData: { items: [], getData: () => folded } });
+    await waitFor(() => expect(panel.querySelector('[data-pasted-text-chip]')).not.toBeNull());
+    const editor = within(panel).getByRole('textbox');
+    const before = editor.textContent;
+    fireEvent.paste(editor, { clipboardData: { items: [], getData: () => 'x'.repeat(BOT_GROUP_MESSAGE_MAX_CHARS) } });
+    expect(mocks.toastWarning).toHaveBeenCalledWith('bots.groupChat.composer.tooLong');
+    expect(editor.textContent).toBe(before);
+  });
+
+  it('keeps a newline after a folded paste until the configured send shortcut', async () => {
+    localStorage.setItem(COMPOSER_SEND_SHORTCUT_STORAGE_KEY, 'modifier-enter');
+    renderView();
+    const input = await screen.findByRole('textbox');
+    const text = Array.from({ length: 24 }, (_, i) => `line ${i}`).join('\n');
+    fireEvent.paste(input, { clipboardData: { items: [], getData: () => text } });
+    await waitFor(() => expect(document.querySelector('[data-pasted-text-chip]')).not.toBeNull());
+    const editor = screen.getByRole('textbox');
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(mocks.sendBotGroupMessage).not.toHaveBeenCalled();
+    fireEvent.paste(editor, { clipboardData: { items: [], getData: () => 'after newline' } });
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(mocks.sendBotGroupMessage).toHaveBeenCalledTimes(1));
+    expect(mocks.sendBotGroupMessage.mock.calls[0][0].text).toBe(`${text}\nafter newline`);
+  });
+
+  it('folds a long paste and sends every line through the real group outbox', async () => {
+    renderView();
+    const input = await screen.findByRole('textbox');
+    const text = Array.from({ length: 24 }, (_, i) => `log ${i}`).join('\n');
+    fireEvent.paste(input, { clipboardData: { items: [], getData: (type: string) => type === 'text/plain' ? text : '' } });
+    await waitFor(() => expect(document.querySelector('[data-pasted-text-chip]')).not.toBeNull());
+    expect(screen.getByRole('textbox').textContent).not.toContain('log 23');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    await waitFor(() => expect(mocks.sendBotGroupMessage).toHaveBeenCalledTimes(1));
+    expect(mocks.sendBotGroupMessage.mock.calls[0][0].text).toBe(text);
+  });
+
+  it('keeps short pasted text in the native group input', async () => {
+    renderView();
+    const input = await screen.findByRole('textbox');
+    const event = createEvent.paste(input, { clipboardData: { items: [], getData: () => 'short text' } });
+    fireEvent(input, event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.querySelector('[data-pasted-text-chip]')).toBeNull();
+  });
+
+  it.each([2, 3])('keeps a long paste on the selected blank line (end=%i)', async (end) => {
+    renderView();
+    const input = await screen.findByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'a\n\nb' } });
+    input.setSelectionRange(2, end);
+    const text = 'line\n'.repeat(23) + 'last';
+    fireEvent.paste(input, { clipboardData: { items: [], getData: () => text } });
+    await waitFor(() => expect(document.querySelector('[data-pasted-text-chip]')).not.toBeNull());
+    const editor = screen.getByRole('textbox');
+    fireEvent.paste(editor, { clipboardData: { items: [], getData: () => '!' } });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    await waitFor(() => expect(mocks.sendBotGroupMessage).toHaveBeenCalledTimes(1));
+    expect(mocks.sendBotGroupMessage.mock.calls[0][0].text).toBe('a\n' + text + '!' + (end === 2 ? '\nb' : 'b'));
+  });
+
+  it('keeps surrounding text and restores the complete folded draft', async () => {
+    const view = renderView();
+    const input = await screen.findByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'before  after' } });
+    input.setSelectionRange(7, 7);
+    const text = 'x'.repeat(4000);
+    fireEvent.paste(input, { clipboardData: { items: [], getData: () => text } });
+    await waitFor(() => expect(document.querySelector('[data-pasted-text-chip]')).not.toBeNull());
+    expect(screen.getByRole('textbox').textContent).toContain('before ');
+    expect(screen.getByRole('textbox').textContent).toContain(' after');
+    view.unmount();
+    expect(JSON.stringify(getDraft(botGroupAttachmentScope('g1'))?.text)).toContain(`before ${text} after`);
+    renderView();
+    const restored = await screen.findByRole('textbox');
+    fireEvent.keyDown(restored, { key: 'Enter' });
+    await waitFor(() => expect(mocks.sendBotGroupMessage).toHaveBeenCalledTimes(1));
+    expect(mocks.sendBotGroupMessage.mock.calls[0][0].text).toBe(`before ${text} after`);
   });
 
   it('sends with Enter, parses mentions, and re-reads after main accepts', async () => {

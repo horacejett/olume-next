@@ -6,6 +6,7 @@
  * 输入框贴在面板底部，不另画分隔线；卡片自己的描边就是边界。
  */
 import { useEffect, type MouseEvent, type RefObject } from 'react';
+import { botGroupInputElement, type BotGroupTextInput } from './botGroupTextInput';
 
 /** Docked under the message list; no top rule — the card's border is the boundary. */
 export const BOT_GROUP_COMPOSER_DOCK = 'shrink-0 px-5 pb-4 pt-2';
@@ -35,9 +36,9 @@ export const BOT_GROUP_COMPOSER_FOOTER_START = 'flex min-w-0 items-center gap-2'
  * caret. Only while the input has focus is that default suppressed; the click still fires and
  * Tab focus is unchanged (as ChatInput's send button).
  */
-export function keepBotGroupComposerInputFocus(ref: RefObject<HTMLTextAreaElement | null>) {
+export function keepBotGroupComposerInputFocus(ref: RefObject<BotGroupTextInput | null>) {
   return (event: MouseEvent) => {
-    if (ref.current && document.activeElement === ref.current) event.preventDefault();
+    if (ref.current && document.activeElement === botGroupInputElement(ref.current)) event.preventDefault();
   };
 }
 
@@ -53,12 +54,12 @@ export function fitBotGroupComposerInput(element: HTMLTextAreaElement): void {
  * `mounted` re-attaches after the textarea is replaced (e.g. by the share bar and back).
  */
 export function useRefitBotGroupComposerInputOnResize(
-  ref: RefObject<HTMLTextAreaElement | null>,
+  ref: RefObject<BotGroupTextInput | null>,
   mounted = true,
 ): void {
   useEffect(() => {
-    const element = ref.current;
-    if (!mounted || !element || typeof ResizeObserver === 'undefined') return;
+    const element = botGroupInputElement(ref.current);
+    if (!mounted || !(element instanceof HTMLTextAreaElement) || typeof ResizeObserver === 'undefined') return;
     let width = element.clientWidth;
     const observer = new ResizeObserver(() => {
       if (element.clientWidth === width) return;

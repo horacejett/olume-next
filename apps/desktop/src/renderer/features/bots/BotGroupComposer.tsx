@@ -1,5 +1,5 @@
 /**
- * 群聊输入框：纯文本，Enter 发送、Shift+Enter 换行，IME 组合中不发送
+ * 群聊输入框：长粘贴折叠为标签，发送保留全文。Enter 发送、Shift+Enter 换行，IME 组合中不发送
  * （DESIGN.md §14.3）。输入 `@` 弹出点名候选（useBotGroupMentionPicker，主群与话题回复同一套）。
  *
  * 发送时以正文重新解析点名（见 botGroupMentions.ts），clientId 作为幂等键：同一段
@@ -31,6 +31,7 @@
  * 上方；同一段文字、按当次成员解析出的点名目标也不变时，重发沿用同一个 clientId 和点名。
  */
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -93,13 +94,17 @@ import {
 } from './botGroupAttachments';
 import { chatErrorKey } from './chatError';
 import {
-  botGroupErrorKey,
   isActiveBotGroupMember,
   isBotGroupDivisionBlocked,
   type BotGroupComposerPlanState,
 } from './botGroupPresentation';
 import { botGroupApi } from './botGroupStore';
 import { botGroupSendSignature, enqueueBotGroupSend, registerBotGroupComposer } from './botGroupOutbox';
+import { isLongPasteText } from '@/components/new-chat/longPasteText';
+import { getComposerSendShortcutPreference, resolveComposerEnterIntent } from '@/hooks/useComposerSendShortcutPreference';
+import { BotGroupTextEditor } from './BotGroupTextEditor';
+import type { BotGroupInitialPaste, BotGroupTextInput } from './botGroupTextInput';
+import { botGroupListDoc } from './botGroupEditorText';
 import { useBotGroupMentionPicker } from './useBotGroupMentionPicker';
 
 /** 话题 replies also accept the Chat Server's own 「everyone」 spellings. */
@@ -167,6 +172,7 @@ export function BotGroupComposer({
   draftKey,
   members,
   running,
+  canStop = true,
   disabled = false,
   planState = null,
   divisionSteps = false,
@@ -189,6 +195,7 @@ export function BotGroupComposer({
   draftKey: string;
   members: readonly BotGroupMemberView[];
   running: boolean;
+  canStop?: boolean;
   /** Archived group: nothing can be sent. */
   disabled?: boolean;
   /** The group's open plan, for placeholders and the 「安排分工」 gate. */
@@ -217,7 +224,27 @@ export function BotGroupComposer({
 }) {
   const { t } = useTranslation();
   const thread = mode === 'thread';
-  const [text, setText] = useState(() => botGroupDraftText(getDraft(draftKey)?.text));
+  const [{ text, richText, initialPaste, initialListSelection, foldRestoredValue }, setInput] = useState(() => {
+    const text = botGroupDraftText(getDraft(draftKey)?.text);
+    const folded = isLongPasteText(text);
+    return {
+      text,
+      richText: folded || Boolean(botGroupListDoc(text)),
+      initialPaste: null as BotGroupInitialPaste | null,
+      initialListSelection: null as { start: number; end: number } | null,
+      foldRestoredValue: folded,
+    };
+  });
+  const setText = (text: string) => setInput(current => current.text === text ? current : {
+    ...current, text, initialPaste: text ? current.initialPaste : null, foldRestoredValue: false,
+  });
+  const restoreDraftText = useCallback((text: string) => {
+    const folded = isLongPasteText(text);
+    setInput(current => current.text ? current : {
+      text, richText: current.richText || folded || Boolean(botGroupListDoc(text)),
+      initialPaste: null, initialListSelection: null, foldRestoredValue: folded,
+    });
+  }, []);
   const [error, setError] = useState('');
   const [stopping, setStopping] = useState(false);
   /** Thread send in flight; group sends are owned by the outbox. */
@@ -228,7 +255,7 @@ export function BotGroupComposer({
   divisionRef.current = division;
   const groupAttemptRef = useRef<{ clientId: string; signature: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = useRef<BotGroupTextInput | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const allLabel = t('bots.groupChat.mention.all');
   const threadAllLabels = useMemo(() => [allLabel, ...THREAD_ALL_ALIASES], [allLabel]);
@@ -273,7 +300,7 @@ export function BotGroupComposer({
   const tooManyAttachments = attachmentCount > BOT_GROUP_ATTACHMENTS_MAX;
   const canSend =
     !disabled && (trimmed.length > 0 || attachmentCount > 0) && !tooLong && !tooManyAttachments && hasMembers;
-  const showStop = !thread && running && trimmed.length === 0 && attachmentCount === 0;
+  const showStop = !thread && canStop && running && trimmed.length === 0 && attachmentCount === 0;
   const divisionBlocked = isBotGroupDivisionBlocked(planState);
 
   // Picking 引用回复 brings the caret here, ready to type the reply.
@@ -302,9 +329,9 @@ export function BotGroupComposer({
   // Auto-grow; the CSS max height caps it and turns on scrolling. A width change (window
   // resize, the 话题 panel opening) rewraps the text, so the height is fitted again then.
   useLayoutEffect(() => {
-    if (textareaRef.current) fitBotGroupComposerInput(textareaRef.current);
+    if (textareaRef.current instanceof HTMLTextAreaElement) fitBotGroupComposerInput(textareaRef.current);
   }, [text]);
-  useRefitBotGroupComposerInputOnResize(textareaRef);
+  useRefitBotGroupComposerInputOnResize(textareaRef, !richText);
 
   /**
    * 话题 reply: a retry reuses the attempt only for the same text and the same targets
@@ -337,7 +364,7 @@ export function BotGroupComposer({
     const fail = (message: string) => {
       onSendSettled?.(attempt.clientId, { ok: false });
       if (!textRef.current) mention.setTracked(tracked);
-      setText((current) => (current ? current : draft));
+      restoreDraftText(draft);
       setError(message);
     };
     try {
@@ -372,7 +399,7 @@ export function BotGroupComposer({
           if (textRef.current || attachmentsRef.current.length > 0 || divisionRef.current) return false;
           groupAttemptRef.current = { clientId: entry.input.clientId, signature: entry.signature };
           textRef.current = entry.draft;
-          setText(entry.draft);
+          restoreDraftText(entry.draft);
           mention.setTracked([...entry.tracked]);
           const restoredDivision = entry.input.division === true;
           divisionRef.current = restoredDivision;
@@ -387,7 +414,7 @@ export function BotGroupComposer({
         },
         notifyFailed: (errorKey) => toast.error(tRef.current(errorKey)),
       }),
-    [groupId, thread],
+    [groupId, thread, restoreDraftText],
   );
 
   const send = () => {
@@ -443,14 +470,13 @@ export function BotGroupComposer({
   };
 
   /** Files copied in a file manager attach by path; a screenshot or copied image attaches as an image. */
-  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+  const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
     // A 话题 reply carries text only; pasted files stay out of it.
-    if (thread) return;
-    const items = event.clipboardData?.items;
-    if (!items || items.length === 0) return;
+    if (disabled || sendingRef.current) return;
+    const items = thread ? [] : event.clipboardData?.items;
     const filesWithPath: File[] = [];
     let handled = false;
-    for (const item of Array.from(items)) {
+    for (const item of Array.from(items ?? [])) {
       if (item.kind !== 'file') continue;
       const file = item.getAsFile();
       if (!file) continue;
@@ -466,7 +492,55 @@ export function BotGroupComposer({
     }
     if (filesWithPath.length > 0) void attachmentState.addFiles(filesWithPath);
     // The file is an attachment, not text; text in the same paste is dropped, as in a task.
-    if (handled) event.preventDefault();
+    if (handled) { event.preventDefault(); return; }
+    if (sending || richText) return;
+    const pasted = event.clipboardData?.getData?.('text/plain') ?? '';
+    const start = textareaRef.current?.selectionStart ?? text.length;
+    const end = textareaRef.current?.selectionEnd ?? start;
+    const folds = isLongPasteText(pasted);
+    const next = text.slice(0, start) + pasted + text.slice(end);
+    const measured = folds ? next.length : pasted.replace(/\r\n?/g, '\n').length + next.length - pasted.length;
+    const overLimit = thread && measured > BOT_GROUP_MESSAGE_MAX_CHARS;
+    if (overLimit) toast.warning(t('bots.groupChat.composer.tooLong', { max: BOT_GROUP_MESSAGE_MAX_CHARS }));
+    if (folds) {
+      event.preventDefault();
+      if (overLimit) return;
+      setInput(current => ({
+        ...current,
+        richText: true,
+        initialPaste: { before: text.slice(0, start), text: pasted, selected: text.slice(start, end), after: text.slice(end) },
+      }));
+      mention.onChange(next, { start, end, caret: start + pasted.length });
+    }
+  };
+
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (isComposingKey(event) || event.defaultPrevented) return;
+    if (mention.onKeyDown(event)) return;
+    // Esc takes the quote off before anything else it would close; the text stays.
+    if (event.key === 'Escape' && quote && onQuoteChange) {
+      event.preventDefault();
+      onQuoteChange(null);
+      return;
+    }
+    const enterIntent = resolveComposerEnterIntent(event.nativeEvent, getComposerSendShortcutPreference(), {
+      turnRunning: false,
+      platform: window.electronAPI?.platform,
+    });
+    if (enterIntent === 'ignore') {
+      event.preventDefault();
+      return;
+    }
+    if (enterIntent === 'queue') {
+      event.preventDefault();
+      void send();
+      return;
+    }
+    // Backspace at the very start of an empty input takes the 「分工」 tag off.
+    if (event.key === 'Backspace' && division && !text) {
+      event.preventDefault();
+      setDivision(false);
+    }
   };
 
   const stop = async () => {
@@ -515,7 +589,7 @@ export function BotGroupComposer({
   const noop = () => undefined;
 
   return (
-    <div className={cn(BOT_GROUP_COMPOSER_DOCK, thread && 'px-4')}>
+    <div data-bot-group-composer className={cn(BOT_GROUP_COMPOSER_DOCK, thread && 'px-4')}>
       <div className={BOT_GROUP_COMPOSER_COLUMN}>
         {error ? <p role="alert" className="mb-2 text-13 text-[var(--error-fg)]">{error}</p> : null}
         {/* Same floating slot above the card as a task's composer: files that did not attach. */}
@@ -579,40 +653,41 @@ export function BotGroupComposer({
               onUpdate={sending ? noop : attachmentState.updateFile}
             />
           ) : null}
-          <textarea
-            ref={textareaRef}
+          {richText ? <BotGroupTextEditor value={text} initialPaste={initialPaste}
+            initialListSelection={initialListSelection} inputRef={textareaRef}
+            disabled={disabled} readOnly={sending} foldRestoredValue={foldRestoredValue}
+            label={thread ? t('bots.groupChat.server.replyPlaceholder') : t('bots.groupChat.composer.label')}
+            placeholder={placeholder} maxLength={thread ? BOT_GROUP_MESSAGE_MAX_CHARS : undefined}
+            onChange={mention.onChange}
+            onKeyDown={handleInputKeyDown} onPaste={handlePaste}
+            onPasteTooLong={() => toast.warning(t('bots.groupChat.composer.tooLong', { max: BOT_GROUP_MESSAGE_MAX_CHARS }))}
+            onFocus={mention.textareaProps.onFocus} onBlur={mention.textareaProps.onBlur} onSelect={mention.textareaProps.onSelect}
+            ariaProps={{ 'aria-autocomplete': mention.textareaProps['aria-autocomplete'],
+              'aria-controls': mention.textareaProps['aria-controls'], 'aria-activedescendant': mention.textareaProps['aria-activedescendant'] }}
+          /> : <textarea
+            ref={element => { textareaRef.current = element; }}
             value={text}
             rows={1}
             disabled={disabled}
             aria-label={thread ? t('bots.groupChat.server.replyPlaceholder') : t('bots.groupChat.composer.label')}
-            // The Chat Server caps a 话题 reply; the field enforces it as typing does (a pick obeys it too).
             maxLength={thread ? BOT_GROUP_MESSAGE_MAX_CHARS : undefined}
             {...mention.textareaProps}
+            readOnly={sending}
             placeholder={placeholder}
-            onChange={(event) => mention.onChange(event.target.value)}
-            onPaste={handlePaste}
-            onKeyDown={(event) => {
-              if (isComposingKey(event)) return;
-              if (mention.onKeyDown(event)) return;
-              // Esc takes the quote off before anything else it would close; the text stays.
-              if (event.key === 'Escape' && quote && onQuoteChange) {
-                event.preventDefault();
-                onQuoteChange(null);
-                return;
-              }
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault();
-                void send();
-                return;
-              }
-              // Backspace at the very start of an empty input takes the 「分工」 tag off.
-              if (event.key === 'Backspace' && division && !text) {
-                event.preventDefault();
-                setDivision(false);
+            onChange={event => {
+              const { value, selectionStart, selectionEnd } = event.currentTarget;
+              mention.onChange(value);
+              if (!(event.nativeEvent as InputEvent).isComposing && botGroupListDoc(value)) {
+                setInput(current => ({
+                  ...current, richText: true,
+                  initialListSelection: { start: selectionStart, end: selectionEnd },
+                }));
               }
             }}
+            onPaste={handlePaste}
+            onKeyDown={handleInputKeyDown}
             className={BOT_GROUP_COMPOSER_INPUT}
-          />
+          />}
           <div className={BOT_GROUP_COMPOSER_FOOTER}>
             <div className={BOT_GROUP_COMPOSER_FOOTER_START}>
               {footerStart?.(sending)}

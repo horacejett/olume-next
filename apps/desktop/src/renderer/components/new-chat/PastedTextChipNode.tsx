@@ -177,6 +177,8 @@ export const PastedTextChipNode = Node.create<Record<string, never>, Record<stri
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(PastedTextChipNodeView);
+    return ReactNodeViewRenderer(PastedTextChipNodeView, {
+      attrs: { contenteditable: 'false' },
+    });
   },
 });

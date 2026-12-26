@@ -55,7 +55,10 @@
       "fast-uri": "^3.1.4",
       "sharp": "^0.35.0",
       "@esbuild-kit/core-utils>esbuild": "^0.25.0",
-      "builder-util-runtime": "^9.7.0"
+      "builder-util-runtime": "^9.7.0",
+      "prosemirror-model@^1.0.0": "^1.25.13",
+      "prosemirror-view@^1.0.0": "1.42.9",
+      "prosemirror-transform@^1.0.0": "^1.13.0"
     },
     "patchedDependencies": {
       "@discordjs/ws@1.2.3": "dependency-patches/@discordjs__ws@1.2.3.patch",
@@ -63,6 +66,7 @@
       "@electron-forge/plugin-vite@7.11.2": "dependency-patches/@electron-forge__plugin-vite@7.11.2.patch",
       "@terrazzo/parser@2.7.1": "dependency-patches/@terrazzo__parser@2.7.1.patch",
       "sortablejs@1.15.7": "dependency-patches/sortablejs@1.15.7.patch",
+      "prosemirror-view@1.42.9": "dependency-patches/prosemirror-view@1.42.9.patch",
       "harmonyos-sans-sc-webfont-splitted": "dependency-patches/harmonyos-sans-sc-webfont-splitted.patch",
       "react-native@0.85.3": "dependency-patches/react-native@0.85.3.patch",
       "react-native-uitextview@2.2.0": "dependency-patches/react-native-uitextview@2.2.0.patch",

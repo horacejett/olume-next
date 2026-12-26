@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Route, Routes, useSearchParams } from 'react-router-dom';
 import { AppFrame, forbid, mountPage, subscription } from '../../ui-page/harness';
+import { BotGroupComposer } from '../../../src/renderer/features/bots/BotGroupComposer';
 import { BotGroupChatView } from '../../../src/renderer/features/bots/BotGroupChatView';
 import { BotGroupSettingsDrawer } from '../../../src/renderer/features/bots/BotGroupSettingsDrawer';
 import { BOT_GROUP_SETTINGS_PARAM } from '../../../src/renderer/features/bots/botGroupPresentation';
@@ -9,6 +10,7 @@ import { ControlledBanner } from '../../../src/renderer/features/remote-device/C
 
 interface GroupData {
   bodyAnswer?: boolean;
+  replyComposer?: boolean;
   name: string;
   members: Array<{ botId: string; name: string }>;
   messages: number;
@@ -320,9 +322,12 @@ void mountPage({
       <>
         <AppFrame sidebar={sidebar}>
           <div className="min-h-0 flex-1" data-ui-page-subject>
-            <Routes>
+            {data.replyComposer ? <div className="flex h-full flex-col justify-end">
+              <BotGroupComposer groupId="fixture-group" draftKey="fixture-reply" mode="thread"
+                members={[]} running={false} sendReply={forbid('sendReply')} />
+            </div> : <Routes>
               <Route path="/bots/groups/:groupId" element={<BotGroupChatView />} />
-            </Routes>
+            </Routes>}
           </div>
         </AppFrame>
         <ControlledBanner />

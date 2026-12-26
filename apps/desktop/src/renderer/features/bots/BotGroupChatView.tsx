@@ -1,3 +1,4 @@
+import { focusBotGroupComposer } from './botGroupTextInput';
 import { RemoveChatFromListButton } from './RemoveChatFromListButton';
 import { useThreadPanelResize } from './useThreadPanelResize';
 import { cn } from '@/lib/utils';
@@ -626,7 +627,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
       const panel = threadLayoutRef.current?.querySelector('aside');
       if (panel) panel.inert = false;
       if (messageId === threadRootIdRef.current) {
-        (panel?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)') ?? panel?.querySelector<HTMLButtonElement>('header button'))?.focus();
+        focusBotGroupComposer(panel);
       }
     }
     setThreadRootId(messageId);

@@ -41,6 +41,7 @@ import {
   retainBotGroupTrackedMentions,
   type BotGroupTrackedMention,
 } from './botGroupMentions';
+import type { BotGroupMappedEdit, BotGroupTextInput } from './botGroupTextInput';
 import { isActiveBotGroupMember } from './botGroupPresentation';
 
 type MentionOption =
@@ -61,7 +62,7 @@ export function useBotGroupMentionPicker({
   onTextChange: (value: string) => void;
   /** Full roster: active members other than you are offered; everyone but you still resolves. */
   members: readonly BotGroupMemberView[];
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  textareaRef: RefObject<BotGroupTextInput | null>;
   /** Labels that mean 「所有人」 when resolving; the first is the one offered. Defaults to the UI label. */
   allLabels?: readonly string[];
 }) {
@@ -72,6 +73,8 @@ export function useBotGroupMentionPicker({
   const [highlight, setHighlight] = useState(0);
   const [dismissedStart, setDismissedStart] = useState<number | null>(null);
   const [tracked, setTracked] = useState<BotGroupTrackedMention[]>([]);
+  const textRef = useRef(text);
+  textRef.current = text;
   const selectionRef = useRef({ start: 0, end: 0 });
   const pendingCaretRef = useRef<number | null>(null);
   // @ list: glide highlight on the aria-selected option; arrow keys stay in the textarea.
@@ -158,18 +161,24 @@ export function useBotGroupMentionPicker({
   };
 
   /** The textarea's new value; the caret is read from the element, which already has it. */
-  const onChange = (value: string) => {
-    const nextCaret = textareaRef.current?.selectionStart ?? value.length;
-    const editStart = Math.min(selectionRef.current.start, nextCaret);
-    const editEnd = selectionRef.current.end;
+  const onChange = (value: string, edit?: { start: number; end: number; caret: number } | BotGroupMappedEdit) => {
+    const nextCaret = edit?.caret ?? textareaRef.current?.selectionStart ?? value.length;
+    const mapped = edit && 'mapRange' in edit ? edit : undefined;
+    const range = edit && 'start' in edit ? edit : undefined;
+    const editStart = range?.start ?? Math.min(selectionRef.current.start, nextCaret);
+    const editEnd = range?.end ?? selectionRef.current.end;
+    const previousText = textRef.current;
+    textRef.current = value;
+    if (edit && value !== previousText) pendingCaretRef.current = nextCaret;
     onTextChange(value);
     setTracked((current) =>
-      retainBotGroupTrackedMentions(text, value, {
+      retainBotGroupTrackedMentions(previousText, value, {
         members: mentionMembers,
         allLabels: resolveLabels,
         tracked: current,
         editStart,
         editEnd,
+        mapRange: mapped?.mapRange,
       }),
     );
     selectionRef.current = { start: nextCaret, end: nextCaret };
@@ -180,7 +189,7 @@ export function useBotGroupMentionPicker({
   };
 
   /** Arrow keys, Enter / Tab and Esc while the list is open; true when the key was used. */
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>): boolean => {
     if (!open || !query) return false;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
