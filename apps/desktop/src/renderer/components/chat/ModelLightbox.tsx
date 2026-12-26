@@ -11,11 +11,8 @@ import { shouldShowOpenPathError } from '../../../shared/openPathResult';
  *     `xdt-file://` URL is built synchronously via toLocalFileUrl — no IPC,
  *     no poster (model-viewer shows its progress bar during parse).
  *
- * Failure semantics:
- *   - <model-viewer> load/parse failure ('error' event) → toast, lightbox
- *     stays open (poster/backdrop still visible, right-click menu still
- *     works). Without this listener a load failure looks like a frozen 2D
- *     image — the exact symptom of the 2026-06 scheme-privilege regression.
+ * The viewer is lazy-loaded. A failed chunk or model keeps the preview
+ * mounted and exposes a retry without losing the surrounding conversation.
  *
  * Interaction parity with VideoLightbox:
  *   - Esc closes; click on overlay background closes; click on the model
@@ -33,6 +30,13 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 import { extractIpcError } from '@/utils/ipcError';
 import { toLocalFileUrl } from '@/lib/localPathResolver';
+import { Button } from '@/components/ui/button';
+import { useModelViewer } from './useModelViewer';
+import {
+  isRemoteMediaUrl,
+  nextRemoteMediaManualRetryToken,
+  toRemoteMediaManualRetryUrl,
+} from '../../../shared/remoteMediaUrl';
 import { Spinner } from '@/components/ui/spinner';
 import {
   DropdownMenu,
@@ -67,6 +71,19 @@ interface ModelLightboxProps {
   onClose: () => void;
 }
 
+// model-viewer 4.3.1 caches failed reads by src. Change the fragment for future
+// previews after a failure without keeping paths or replaying a device retry.
+let previewGeneration = 0;
+
+function modelPreviewUrl(source: ModelLightboxSource, generation: number, retryToken?: string): string {
+  const url = source.kind === 'local' ? toLocalFileUrl(source.absPath) : source.url;
+  const preview = generation ? `${url}#preview-${generation}` : url;
+  if (!retryToken) return preview;
+  return isRemoteMediaUrl(preview)
+    ? toRemoteMediaManualRetryUrl(preview, retryToken)
+    : `${url}#retry-${retryToken}`;
+}
+
 export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
   const { t } = useTranslation();
   const [isVisible, setIsVisible] = useState(false);
@@ -74,16 +91,20 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
   const onCloseRef = useRef(onClose);
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const lastMenuCloseAt = useRef(0);
-  // blob: cindy-media URL is directly loadable — no IPC.
-  // local: built synchronously — the file is already on disk.
-  const [modelUrl] = useState<string | null>(
-    source.kind === 'local' ? toLocalFileUrl(source.absPath) : source.url,
-  );
-  const modelViewerRef = useRef<HTMLElement | null>(null);
+  const [retryToken, setRetryToken] = useState<string>();
+  const [generation] = useState(() => previewGeneration);
+  const modelUrl = modelPreviewUrl(source, generation, retryToken);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const { viewerReady, modelViewerRef } = useModelViewer(setFailed, retry);
   // FocusScope 挂载焦点的落点:overlay 根(tabIndex=-1 由 FocusScope 合入)。
   const overlayRef = useRef<HTMLDivElement | null>(null);
   // "open" / "reveal" 正在执行时禁用菜单, 避免重复点击。Mirror ChatImageView。
   const [modelPending, setModelPending] = useState<'open' | 'reveal' | null>(null);
+
+  useEffect(() => {
+    if (failed && viewerReady) previewGeneration += 1;
+  }, [failed, viewerReady]);
 
   const poster = source.kind === 'blob' ? source.poster : undefined;
 
@@ -131,20 +152,6 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
       if (container) container.style.overflowY = '';
     };
   }, []);
-
-  // <model-viewer> 加载/解析失败只派发 'error' 事件,UI 会一直停留在 poster
-  // 上——不监听就是"看起来像一张拖不动的静态图"的静默失败(历史上协议特权
-  // 丢失导致 fetch 被拒时正是这个表现)。失败时保留 lightbox(poster 仍可
-  // 看、右键"打开模型"仍可用),toast 告知即可,不自动关闭。
-  useEffect(() => {
-    const el = modelViewerRef.current;
-    if (!el) return;
-    const onError = () => {
-      toast.error(t('chat.media.modelLoadFailed', 'Failed to load 3D model'));
-    };
-    el.addEventListener('error', onError);
-    return () => el.removeEventListener('error', onError);
-  }, [t]);
 
   async function handleModelAction(action: 'open' | 'reveal'): Promise<void> {
     if (modelPending) return;
@@ -251,36 +258,30 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
         onContextMenu={(e) => {
           e.preventDefault();
           setMenuPos({ x: e.clientX, y: e.clientY });
-      }}
+        }}
       >
-        <model-viewer
-          ref={modelViewerRef}
-          // src is omitted until the lazy download resolves — model-viewer
-          // shows the poster (chat thumbnail) until then. Once src lands,
-          // it fetches via xdt-model:// (mivo) or xdt-file:// (local) and
-          // renders.
-          {...(modelUrl ? { src: modelUrl } : {})}
-          {...(poster ? { poster } : {})}
-          alt={t('chat.media.modelPreviewAlt')}
-          // 带内嵌动画的 GLB(如 mivo animate_3d_model 绑定动作的产物)自动
-          // 播放第一条动画轨;静态模型无动画轨时该属性为 no-op。
-          autoplay
-          camera-controls
-          interaction-prompt="none"
-          shadow-intensity={0.8}
-          exposure={1}
-          loading="eager"
-          reveal="auto"
-          style={{
-            width: '100%',
-            height: '100%',
-            backgroundColor: 'transparent',
-          }}
-        />
-        {/* Small loading hint while we wait for the IPC + initial parse.
-            model-viewer's built-in progress bar appears on top of this once
-            src is set, so the spinner only shows during the IPC roundtrip. */}
-        {modelUrl === null ? (
+        {viewerReady ? (
+          <model-viewer
+            key={retry}
+            ref={modelViewerRef}
+            {...(modelUrl ? { src: modelUrl } : {})}
+            {...(poster ? { poster } : {})}
+            alt={t('chat.media.modelPreviewAlt')}
+            autoplay
+            camera-controls
+            interaction-prompt="none"
+            shadow-intensity={0.8}
+            exposure={1}
+            loading="eager"
+            reveal="auto"
+            style={{
+              width: '100%',
+              height: '100%',
+              backgroundColor: 'transparent',
+            }}
+          />
+        ) : null}
+        {!viewerReady && !failed ? (
           <div
             style={{
               position: 'absolute',
@@ -300,6 +301,25 @@ export function ModelLightbox({ source, onClose }: ModelLightboxProps) {
           </div>
         ) : null}
       </div>
+
+      {failed ? (
+        <div
+          className="absolute z-[2] flex flex-col items-center gap-3 rounded-xl bg-[var(--surface)] p-6 text-sm text-[var(--text-secondary)]"
+          role="status"
+        >
+          <span>{t('chat.media.modelLoadFailed')}</span>
+          <Button
+            type="button"
+            onClick={() => {
+              if (viewerReady) setRetryToken(nextRemoteMediaManualRetryToken());
+              setFailed(false);
+              setRetry((value) => value + 1);
+            }}
+          >
+            {t('attachmentPreview.retry')}
+          </Button>
+        </div>
+      ) : null}
 
       <DropdownMenu
         open={menuPos !== null}
