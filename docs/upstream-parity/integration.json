@@ -3824,6 +3824,56 @@
           "return await taskProjects.move(input, workingDir, scope);"
         ]
       ]
+    },
+    {
+      "name": "按实例授权预演插件执行前检查、暂停和超时",
+      "id": "d07fda821e6a88c390a79782f484401c97628d02",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-brain/forgeSimulation.ts",
+          "const result = await gateway.screenControlPoint("
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/forgeSimulation.ts",
+          "gateway.handleVerdict(id,"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/subscriptionGateway.ts",
+          "this.deps.onControlPointFailure?.('timeout');"
+        ],
+        [
+          "packages/cindy-tools/src/ghost/mcpServer.ts",
+          "const result = await deps.forgeSimulate!("
+        ]
+      ]
+    },
+    {
+      "name": "自定义 MCP 首次读取与订阅快照按数据库代次隔离",
+      "id": "d9f1028a3002513521871421f5ec8aae1de2db8a",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/custom-mcp-registry.ts",
+          "export async function ensureCustomMcpProvidersReady(): Promise<void> {"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/piEnvironment.ts",
+          "await ensureCustomMcpProvidersReady();"
+        ],
+        [
+          "apps/desktop/src/main/usageBroadcaster.ts",
+          "if (!owner || getCurrentDbClientSnapshot() !== owner) return;"
+        ]
+      ]
+    },
+    {
+      "name": "插件前置检查菜单的可读性",
+      "id": "bff253e7d4e481141837764d4ded7af9161f992a",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/scheduler/components/PreRunPluginFields.tsx",
+          "contentClassName=\"min-w-[144px]\""
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3903,7 +3953,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。搜索入口、跨机写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。搜索入口、跨机写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。"
     },
     {
       "scope": [
@@ -3954,7 +4004,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。"
+      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。执行前检查可用合成回执预演。其余控制点和预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。"
     },
     {
       "scope": [
