@@ -4139,6 +4139,44 @@ describe('CodexAgent reference directories', () => {
     await handle.close();
   });
 
+  it('SSH project grants: only includes the matching host subset in the Codex profile', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, undefined, { userAgent: 'codex/0.156.0' });
+    const handle = await agent.startSession({
+      sessionId: 'ssh-project', model: 'gpt-6-luna', workingDir: '/repo',
+      remoteHostId: 'build', permissionMode: 'ask',
+    });
+    try {
+      await handle.setExtraDirs!(['/controller/ref', '/srv/ref'], null, { hostId: 'build', directories: ['/srv/ref'] });
+      await handle.setWritableDirs!(['/controller/out', '/srv/out'], { hostId: 'build', directories: ['/srv/out'] });
+      await handle.send({ type: 'user', content: 'use the attached directories' });
+      const requests = host.request.mock.calls.filter(([method]) => method === Method.ThreadStart);
+      const params = requests.at(-1)![1] as Record<string, unknown>;
+      expect(params.runtimeWorkspaceRoots).toEqual(['/repo', '/srv/ref', '/srv/out']);
+      const profile = (params.config as Record<string, { filesystem: Record<string, unknown> }>)['permissions.' + profileName];
+      expect(profile.filesystem['/srv/out']).toBe('write');
+      expect(JSON.stringify(host.request.mock.calls)).not.toContain('/controller/');
+      await expect(handle.setExtraDirs!(['/x'], null, { hostId: 'other', directories: ['/x'] })).rejects.toThrow();
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it('rejects an SSH directory grant in a local Codex session', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, undefined, { userAgent: 'codex/0.156.0' });
+    const handle = await agent.startSession({
+      sessionId: 'local-project', model: 'gpt-6-luna', workingDir: '/repo', permissionMode: 'ask',
+    });
+    try {
+      await expect(handle.setWritableDirs!(['/srv/write'], { hostId: 'build', directories: ['/srv/write'] })).rejects.toThrow();
+      await handle.send({ type: 'user', content: 'check permissions' });
+      expect(JSON.stringify(host.request.mock.calls)).not.toContain('/srv/write');
+    } finally {
+      await handle.close();
+    }
+  });
+
   it('marks only explicitly writable additional roots as write in the thread profile', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, undefined, { codexHome: '/tmp/mock-codex-home' });

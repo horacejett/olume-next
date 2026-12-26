@@ -48,6 +48,7 @@
     "./teammate-project": "./src/teammateProject.ts",
     "./task-snooze-options": "./src/taskSnoozeOptions.ts",
     "./offline-inbox-intent": "./src/offlineInboxIntent.ts",
+    "./project-symbol-icons": "./src/projectSymbolIcons.ts",
     "./project-alias-sync": "./src/projectAliasSync.ts",
     "./live-task-priority": "./src/liveTaskPriority.ts",
     "./math-markdown": "./src/mathMarkdown.ts",

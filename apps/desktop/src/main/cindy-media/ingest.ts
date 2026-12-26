@@ -86,6 +86,7 @@ export interface IngestedMedia {
 export async function ingestMedia(
   params: IngestMediaParams,
   db?: LedgerDb,
+  compensationDb: LedgerDb | undefined = db,
 ): Promise<IngestedMedia> {
   if (params.assertStillValid && !db) {
     throw new Error('cindy-media: guarded ingest requires an explicit database');
@@ -124,7 +125,7 @@ export async function ingestMedia(
       scope: params.refCompensationScope,
       refIds,
       perform: addRefs,
-      compensate: (id) => ledger.removeRefById(id, db),
+      compensate: (id) => ledger.removeRefById(id, compensationDb),
     });
   } else {
     try {

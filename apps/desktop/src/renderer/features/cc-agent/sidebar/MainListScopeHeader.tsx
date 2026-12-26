@@ -7,7 +7,8 @@
  * 无内容或父级占位分支只画这一行。
  */
 import { useState, type ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { FolderPlus, type LucideIcon } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
@@ -32,12 +33,14 @@ export function MainListScopeHeader({
   allKnownProjects,
   dialogueCount = 0,
   hasRemoteDevices,
+  onCreateProject,
   fold = null,
 }: {
   filter: UseSidebarFilterReturn;
   allKnownProjects: ProjectNodeData[];
   dialogueCount?: number;
   hasRemoteDevices: boolean;
+  onCreateProject?: () => void;
   fold?: {
     label: string;
     Icon: LucideIcon;
@@ -45,6 +48,7 @@ export function MainListScopeHeader({
     disabled: boolean;
   } | null;
 }): ReactNode {
+  const { t } = useTranslation();
   const [displaySettingsOpen, setDisplaySettingsOpen] = useState(false);
   return (
     <div className="group/sidebar-header flex h-6 items-center justify-between pr-0 pl-6">
@@ -53,6 +57,18 @@ export function MainListScopeHeader({
       </div>
       <div className="flex items-center gap-0.5 -mt-px">
         <div className="flex items-center gap-0.5 -mt-px">
+          {onCreateProject && (
+            <Tip text={t('projectSettings.createTitle')} side="bottom">
+              <button
+                type="button"
+                onClick={onCreateProject}
+                aria-label={t('projectSettings.createTitle')}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-list-muted)] transition-colors hover:text-[var(--sidebar-nav-text)]"
+              >
+                <FolderPlus size={14} aria-hidden />
+              </button>
+            </Tip>
+          )}
           {fold ? (
             <div className={HEADER_HOVER_ACTION_CLASS}>
               <Tip text={fold.label} side="bottom">

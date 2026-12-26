@@ -10,13 +10,21 @@ vi.mock('electron', () => ({
   ipcMain: { handle: (name: string, fn: Handler) => mocks.handlers.set(name, fn) },
   BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: mocks.send } }] },
 }));
-vi.mock('../../../security/trustedAppRenderer', () => ({ assertTrustedAppRendererEvent: mocks.trust }));
+vi.mock('../../../security/trustedAppRenderer', () => ({ isTrustedAppRendererWindow: () => true, assertTrustedAppRendererEvent: mocks.trust }));
 vi.mock('../../../device-link/invoke-context', () => ({ isDeviceLinkInvoke: mocks.remote }));
 vi.mock('../../../device-link/broadcast-tap', () => ({
   captureDataOwnerBroadcastScope: () => ({ ownerStamp: { dataOwnerId: 'a', ownerGeneration: 2 } }),
   isDataOwnerBroadcastScopeCurrent: mocks.current,
   tapWindowBroadcast: mocks.tap,
 }));
+vi.mock('../../client/current', () => ({ getDbClient: () => ({}) }));
+vi.mock('../projectAliasesCore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../projectAliasesCore')>(),
+  listProjectAliases: async () => [],
+}));
+vi.mock('../../../projectCreation', () => ({ projectCreationRootDetails: async () => ({ path: '/Projects' }) }));
+vi.mock('../../../projectDirectoryStore', () => ({ readProjectDirectories: () => ({}) }));
+vi.mock('../../../projectIconStore', () => ({ readProjectIcons: () => ({}) }));
 vi.mock('../../../projectNotificationMuteStore', () => ({
   readMutedProjects: mocks.read, setProjectNotificationsMuted: mocks.write,
 }));
@@ -38,7 +46,7 @@ it('仅受信任的本机窗口可按当前账号更新静音，设备链接只�
     dataOwnerId: 'a', ownerGeneration: 2,
   });
   mocks.remote.mockReturnValue(true);
-  expect(mocks.handlers.get('sidebar-settings:get-project-aliases')!({}, null))
+  expect(await mocks.handlers.get('sidebar-settings:get-project-aliases')!({}, null))
     .toMatchObject({ aliases: [], mutedProjects: ['local:/work'] });
   await expect(update(change)).rejects.toThrow();
   expect(mocks.write).toHaveBeenCalledTimes(1);

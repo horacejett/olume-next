@@ -93,6 +93,7 @@ export interface SessionStartFailureContext {
 }
 
 export interface SessionLifecycleHooks {
+  beforeTurn?: (session: Session<EngineKind>, signal?: AbortSignal) => Promise<void>;
   /**
    * Agent 启动前补齐 start options。该步骤属于正确启动的前置条件，失败会阻断创建。
    * 允许直接修改 options；Maker 会把同一个对象传给 agent 和成功钩子。
@@ -945,6 +946,9 @@ export class Maker {
         });
       } else handle = await (agent ?? this.requireAgent(opts.agentKind)).startSession({
         ...startOpts,
+        // Persisted task paths belong to the controller. SSH project grants
+        // arrive separately, scoped to the active host, before the first turn.
+        ...(startOpts.remoteHostId ? { extraDirs: [], writableDirs: [] } : {}),
         sessionId: id,
         sessionInstanceId,
         // 强制由 Maker 注入持久化 CAS，不能信任外部 CreateSessionOptions 自带回调。
@@ -1245,6 +1249,7 @@ export class Maker {
 
     if (signal?.aborted) return rejectCancelledStartup();
     const session = new Session({
+      beforeTurn: this.lifecycleHooks.beforeTurn,
       id: meta.id,
       sessionInstanceId,
       agentKind: meta.agentKind,

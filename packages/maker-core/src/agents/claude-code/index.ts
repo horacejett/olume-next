@@ -22,6 +22,7 @@
  * 文件结构对标 codex/index.ts，方便对照阅读。
  */
 
+import { scopedDirectoryGrants, type RemoteDirectoryGrant } from '../shared/host-directory-grants.js';
 import { LIBRARY_READ_ROOT, withLibraryNativeReadContext } from '../shared/library-native-read.js';
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -2986,7 +2987,9 @@ export class ClaudeCodeAgent extends BaseAgent {
       // Claude native Auto sees additionalDirectories as one undifferentiated scope and
       // bypasses canUseTool. Use the scope frozen into the active Query: after revoke,
       // that Query still carries its broader directory allowlist.
-      && !activeQueryHasDirectoryGrants;
+      && !activeQueryHasDirectoryGrants
+      // Rebuild captures its launch mode before the next Query is installed.
+      && mutableExtraDirs.length === 0 && mutableWritableDirs.length === 0;
     const setAutoReviewIntent = (content: AutoReviewUserIntent, source = { authority: currentAutoReviewAuthority }): void => {
       autoReviewActionContext.advance(typeof content !== 'string' && JSON.stringify(currentAutoReviewAuthority ?? null) === JSON.stringify(source.authority ?? null));
       currentAutoReviewIntent = normalizeAutoReviewUserIntent(content);
@@ -3193,8 +3196,8 @@ export class ClaudeCodeAgent extends BaseAgent {
     // SDK additionalDirectories 在 Query 创建时冻结;代际不一致时下一次 send
     // 走 rewind 同款 resume+fork 重建,下一 turn 生效,不用 fresh:true。
     let mutableLibraryRoot: string | null | undefined = opts.remoteHostId || reviewMode ? undefined : (opts[LIBRARY_READ_ROOT] ?? undefined);
-    let mutableExtraDirs: string[] = Array.isArray(opts.extraDirs) ? [...opts.extraDirs] : [];
-    let mutableWritableDirs: string[] = Array.isArray(opts.writableDirs) ? [...opts.writableDirs] : [];
+    let mutableExtraDirs: string[] = !opts.remoteHostId && Array.isArray(opts.extraDirs) ? [...opts.extraDirs] : [];
+    let mutableWritableDirs: string[] = !opts.remoteHostId && Array.isArray(opts.writableDirs) ? [...opts.writableDirs] : [];
     let autoReviewDirectoryGeneration = 0;
     let activeQueryDirectoryGeneration = autoReviewDirectoryGeneration;
     let activeQueryReadonlyDirs = [...mutableExtraDirs];
@@ -3719,6 +3722,9 @@ export class ClaudeCodeAgent extends BaseAgent {
       //    forwarder 把 inputQueue 转成 remoteQuery.send 调用
       //  - rewind/fork 字段 MVP 不支持；fresh rebuild 只换 Query + 不带 resume，
       //    沿用普通 start 语义，可用于 invalid-resume 自愈
+      if (opts.remoteHostId && !this.deps.remoteCcQueryFactory && (mutableExtraDirs.length || mutableWritableDirs.length)) {
+        throw new Error('SSH project directories require a remote Claude session');
+      }
       if (opts.remoteHostId && this.deps.remoteCcQueryFactory) {
         if (extra?.resumeSessionAt || extra?.forkSession) {
           throw new Error(
@@ -3817,6 +3823,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           && !planTurnActive
           && !nativeAutoReviewUnavailable
           && mutableAutoReviewCredentialMode === 'oauth-bearer'
+          && mutableExtraDirs.length === 0 && mutableWritableDirs.length === 0
           && !remoteHasMcpServers
             ? 'auto'
             : requestedRemotePermissionMode;
@@ -3827,6 +3834,9 @@ export class ClaudeCodeAgent extends BaseAgent {
           ...buildClaudeRemoteOrcaCallerGuards(vo.orcaRole === 'worker'),
         ];
 
+        activeQueryDirectoryGeneration = autoReviewDirectoryGeneration;
+        activeQueryReadonlyDirs = [...mutableExtraDirs];
+        activeQueryHasDirectoryGrants = mutableExtraDirs.length > 0 || mutableWritableDirs.length > 0;
         const startParams: Record<string, unknown> = {
           cwd: opts.workingDir,
           model: currentSdkModel,
@@ -3869,12 +3879,9 @@ export class ClaudeCodeAgent extends BaseAgent {
               ...(appendText ? { append: appendText } : {}),
             };
           })(),
-          // **不透传 extraDirs 到远端**: mutableExtraDirs 由 desktop session/draft
-          // 提供, 路径基于 desktop 本地文件系统 (用户拖进来的文件夹), 跟远端机器
-          // 上的路径毫无关系。SDK 把 additionalDirectories 当 cwd 之外的允许范围,
-          // 用 desktop 路径只会让远端 SDK 报"路径不存在 / 不在允许范围"或者更糟,
-          // 误把同名远端路径加进允许范围。远端 cwd 在 startParams.cwd 已传, 别处
-          // 想加额外目录要由远端用户在远端机器上配置, 不在本 PR scope。
+          ...((mutableExtraDirs.length || mutableWritableDirs.length)
+            ? { additionalDirectories: [...new Set([...mutableExtraDirs, ...mutableWritableDirs])] }
+            : {}),
           ...(remoteMcpServers && Object.keys(remoteMcpServers).length > 0 ? { mcpServers: remoteMcpServers } : {}),
           ...(resumeSdkSid ? { resumeSdkSessionId: resumeSdkSid } : {}),
           // includePartialMessages 必须跟本地分支保持一致 — 否则 daemon 端 SDK
@@ -6611,12 +6618,15 @@ export class ClaudeCodeAgent extends BaseAgent {
           }
           rollbackUnacceptedFork?.();
         };
-        if (pendingRewindTo || activeBridgeRewindResumeAt) {
+        const initialDirectoryRebuild =
+          !durableSdkSessionId && activeQueryDirectoryGeneration !== autoReviewDirectoryGeneration;
+        if (pendingRewindTo || activeBridgeRewindResumeAt || initialDirectoryRebuild) {
           const resumeAt = pendingRewindTo ?? activeBridgeRewindResumeAt;
-          if (!resumeAt) {
+          if (!resumeAt && !initialDirectoryRebuild) {
             throw new Error('Claude rewind rebuild missing resume target');
           }
-          const directoryGrantRebuild = pendingRewindTo === durableSdkSessionId;
+          const directoryGrantRebuild =
+            initialDirectoryRebuild || pendingRewindTo === durableSdkSessionId;
           log.debug('send ▶ pendingRewindTo detected — rebuilding sdkQuery with 三件套', {
             resumeSessionAt: directoryGrantRebuild ? undefined : resumeAt,
             resumeSdkSid: durableSdkSessionId,
@@ -6655,7 +6665,8 @@ export class ClaudeCodeAgent extends BaseAgent {
           if (directoryGrantRebuild) {
             rewindTransitionQueries.add(q);
             try {
-              q.close();
+              if (opts.remoteHostId) await q.close();
+              else q.close();
             } catch (e) {
               log.warn('rewind rebuild: q.close threw', { error: String(e) });
             }
@@ -6663,7 +6674,9 @@ export class ClaudeCodeAgent extends BaseAgent {
           const forkSourceId = durableSdkSessionId;
           q = await buildQuery({
             ...(directoryGrantRebuild ? {} : { resumeSessionAt: resumeAt }),
-            forkSession: true,
+            ...(!initialDirectoryRebuild && (!opts.remoteHostId || !directoryGrantRebuild)
+              ? { forkSession: true }
+              : {}),
             permissionMode: snapSdkPermissionMode,
           });
           const rebuiltQuery = q;
@@ -7749,8 +7762,9 @@ export class ClaudeCodeAgent extends BaseAgent {
         return mutablePlanMode || planTurnActive || sdkInPlanMode;
       },
 
-      async setExtraDirs(newDirs: string[], libraryRoot?: string | null) {
+      async setExtraDirs(newDirs: string[], libraryRoot?: string | null, grant?: RemoteDirectoryGrant) {
         if (reviewMode) return;
+        newDirs = scopedDirectoryGrants(opts.remoteHostId, newDirs, grant);
         // 只覆盖 closure。SDK 没有运行时 setAdditionalDirectories 入口, 但 buildQuery
         // 是 turn-by-turn 装配的 (rewind 重启 / fork 都走 buildQuery), 改完下一 turn
         // 自动用新值。当前 in-flight turn 不会变 (允许的 — 用户在 turn 中加目录
@@ -7766,8 +7780,9 @@ export class ClaudeCodeAgent extends BaseAgent {
         extraDirsRebuildAttempted = false;
       },
 
-      async setWritableDirs(newDirs: string[]) {
+      async setWritableDirs(newDirs: string[], grant?: RemoteDirectoryGrant) {
         if (reviewMode) return;
+        newDirs = scopedDirectoryGrants(opts.remoteHostId, newDirs, grant);
         if (
           mutableWritableDirs.length === newDirs.length
           && mutableWritableDirs.every((dir, index) => dir === newDirs[index])

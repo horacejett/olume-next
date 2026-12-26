@@ -1165,6 +1165,9 @@ type ElectronLocalDbSessionListUsageOptions = Omit<
 };
 
 interface ElectronAPI {
+  hostClientMode?: boolean;
+  hostConnection?: { client: 'browser' | 'desktop' };
+  openSettingsNavigation?: (path: string) => Promise<void>;
   orcaSuggestWorkerLabels: (roles: readonly string[]) => Promise<import('../shared/orcaWorkerLabelSuggestion').OrcaWorkerLabelSuggestions>;
   localAgent: import('../shared/localAgent').LocalAgentSettingsApi;
   gatewayBinding: import('../shared/gatewayBinding').GatewayBindingApi;
@@ -3926,6 +3929,11 @@ interface ElectronAPI {
    * 预检(报数)/ 执行清理 / 对账体检。draftUrls 由 renderer 从
    * composerDraftStore 现场收集随参带上(草稿附件是合法零引用,防误删)。
    */
+  projectsRoot: {
+    get(): Promise<import('../shared/projectsRoot').ProjectsRootState>;
+    choose(): Promise<import('../shared/projectsRoot').ProjectsRootState>;
+    reset(): Promise<import('../shared/projectsRoot').ProjectsRootState>;
+  };
   dialogueWorkspace: {
     open(): Promise<{ success: boolean }>;
     get(): Promise<import('../shared/dialogueWorkspaceSettings').DialogueWorkspaceSettingsState>;
@@ -5218,6 +5226,21 @@ interface ElectronAPI {
       ) => Promise<import('@cindy/maker-shared').TaskTagResult>;
     };
     projectAliases: {
+      autoIcon: (input: { projectKey: string }) => Promise<unknown>;
+      iconImage: (input: { projectKey: string }) => Promise<string | null>;
+      cachedAutoIcon?: (input: { deviceId?: string | null; projectKey: string; fetch?: boolean }) => Promise<import('../shared/deviceLinkIpc').CachedAutomaticProjectIcon | null>;
+      cachedIconImage?: (input: { deviceId?: string | null; projectKey: string; icon: string; fetch?: boolean }) => Promise<string | null>;
+      snapshot: (input?: { previewName: string }) => Promise<import('@cindy/maker-shared/project-alias-sync').HostProjectAliasesSnapshot>;
+      updateInfo: (input: {projectKey: string; create?: boolean; asyncImport?: boolean; shallow?: boolean; replaceImportId?: string; repositoryUrl?: string; field: 'name' | 'icon' | 'notificationsMuted' | 'profile'; value: string | boolean | null | {name?: string; icon?: string | null; notificationsMuted?: boolean; directories?: readonly import('@cindy/maker-shared/project-alias-sync').ProjectDirectory[]}; dataOwnerId: string | null; ownerGeneration: number}) => Promise<import('@cindy/maker-shared/project-alias-sync').HostProjectAliasesSnapshot>;
+      listImports?: () => Promise<import('@cindy/maker-shared/project-alias-sync').ProjectImportJob[]>;
+      cancelImport?: (input: { importId: string; dataOwnerId: string | null; ownerGeneration: number }) => Promise<{ ok: boolean }>;
+      dismissImport?: (input: { importId: string; dataOwnerId: string | null; ownerGeneration: number }) => Promise<{ ok: boolean }>;
+      onImportsChanged?: (
+        cb: (
+          payload: import('@cindy/maker-shared/project-alias-sync').ProjectImportsChangedPayload,
+          ownerStamp?: import('../shared/dataOwnerPush').DataOwnerPushStamp,
+        ) => void,
+      ) => () => void;
       inboxMutes: (input: import('./contexts/dataOwnerGeneration').DataOwnerGeneration & {
         projectKey?: string;
         muted?: boolean;
@@ -5561,7 +5584,8 @@ interface ElectronAPI {
   // ── Dialog（v0.6 新增） ────────────────────────────────────────────────────
   dialog: {
     /** 打开系统目录选择对话框，返回用户选中的目录路径（取消时 path=null）。 */
-    showOpenDirectory: (params?: { defaultPath?: string; writableGrantScope?: string }) => Promise<{
+    previewProjectImport: (params: { parent: string; name: string; projectGrantScope: string }) => Promise<string>;
+    showOpenDirectory: (params?: { projectGrantScope?: string; defaultPath?: string; writableGrantScope?: string }) => Promise<{
       success: boolean;
       path: string | null;
     }>;

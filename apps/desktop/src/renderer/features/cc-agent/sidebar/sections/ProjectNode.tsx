@@ -25,6 +25,7 @@ import {
   ChevronDown,
   ChevronRight,
   EllipsisVertical,
+  Settings,
   Folder,
   FolderOpen,
   SquarePen,
@@ -60,6 +61,7 @@ import type { FilterStatus } from '../../hooks/useSidebarFilter';
 import { MENU_ITEM_CLASS } from '../menuStyles';
 import { RemoteProjectIcon } from '../RemoteProjectIcon';
 import { SidebarRightStatusIndicator } from '../SidebarRightStatusIndicator';
+import { ProjectSettingsDialog } from '../ProjectSettingsDialog';
 import { isDeviceLinkWriteBlocked } from '../../lib/remoteSessionWriteGuard';
 import { projectBulkArchiveActionForStatus } from '../../lib/projectBulkArchiveAction';
 import { getRemoteProjectMachineIdentity } from '../../lib/remoteProjectIdentity';
@@ -289,6 +291,7 @@ const ProjectHeader = memo(function ProjectHeader({
   onArchiveAll,
 }: ProjectHeaderProps) {
   const { t } = useTranslation();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const { local: projectInfo } = useAllProjectInfo();
   const inboxMuted = resolveProjectNotificationsMuted(projectInfo, project.projectKey);
   // remote 项目复用本地专属入口（在文件管理器打开 / 复制深链 / 同步 Codex）会按本机
@@ -589,6 +592,15 @@ const ProjectHeader = memo(function ProjectHeader({
         )}
       </div>
 
+      {settingsOpen && (
+        <ProjectSettingsDialog
+          project={project}
+          isPinned={isProjectPinned}
+          onTogglePin={onToggleProjectPin}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
       {/* 右键菜单：与消息流图片右键菜单（ChatImageView）同款 DropdownMenu。 */}
       <DropdownMenu
         open={menuPos !== null}
@@ -618,6 +630,17 @@ const ProjectHeader = memo(function ProjectHeader({
           <MountedMenuContent>
             {() => (
               <>
+                <DropdownMenuItem
+                  className={MENU_ITEM_CLASS}
+                  disabled={isDeviceLink || projectWritesBlocked || (projectInfo?.settingsVersion ?? 0) < 2}
+                  onSelect={() => {
+                    setMenuPos(null);
+                    setSettingsOpen(true);
+                  }}
+                >
+                  <Settings size={14} aria-hidden />
+                  {t('projectSettings.title')}
+                </DropdownMenuItem>
                 {projectInfo && !isDeviceLink && !project.projectKey.startsWith('device:') && (
                   <DropdownMenuItem
                     className={MENU_ITEM_CLASS}

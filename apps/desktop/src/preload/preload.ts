@@ -632,6 +632,7 @@ const fanOutPluginUpdateConsentHoldsChanged = createIpcFanOut(
 );
 // #37: release 端检测到 schema drift 时一次性 toast 提示开发者切回 dev 自动修复
 const fanOutSchemaDriftWarning = createIpcFanOut('local-db:schema-drift-warning');
+const fanOutProjectImportsChanged = createIpcFanOut('sidebar-settings:project-imports-changed');
 const fanOutProjectAliasesChanged = createIpcFanOut('local-db:project-aliases:changed');
 const fanOutSidebarPinnedOrderChanged = createIpcFanOut('sidebar-settings:pinned-order-changed');
 const fanOutSidebarHiddenProjectKeysChanged = createIpcFanOut(
@@ -3924,7 +3925,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ── Dialog（v0.6 新增） ───────────────────────────────────────────────────
   dialog: {
     /** 打开系统目录选择对话框，返回用户选中的目录路径（取消时 path=null）。 */
+    previewProjectImport: (params: { parent: string; name: string; projectGrantScope: string }): Promise<string> =>
+      ipcRenderer.invoke('dialog:preview-project-import', params),
     showOpenDirectory: (params?: {
+      projectGrantScope?: string;
       defaultPath?: string;
       writableGrantScope?: string;
     }): Promise<{
@@ -4639,6 +4643,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 占用统计 / 清理预检(报数)/ 执行清理 / 对账体检。scan 与 cleanup 的
   // draftUrls 由 renderer 从 composerDraftStore 现场收集(main 读不到
   // renderer 内存,草稿附件是合法的零引用 blob,必须随参取证防误删)。
+  projectsRoot: {
+    get: (): Promise<import('../shared/projectsRoot.js').ProjectsRootState> => ipcRenderer.invoke('projects-root:get'),
+    choose: (): Promise<import('../shared/projectsRoot.js').ProjectsRootState> => ipcRenderer.invoke('projects-root:choose'),
+    reset: (): Promise<import('../shared/projectsRoot.js').ProjectsRootState> => ipcRenderer.invoke('projects-root:reset'),
+  },
   dialogueWorkspace: {
     open: (): Promise<{ success: boolean }> => ipcRenderer.invoke('dialogue-workspace:open'),
     get: (): Promise<DialogueWorkspaceSettingsState> =>
@@ -6060,6 +6069,34 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('local-db:task-tags:execute', request),
     },
     projectAliases: {
+      snapshot: (input?: { previewName: string }) => ipcRenderer.invoke('sidebar-settings:get-project-aliases', ...(input ? [input] : [])),
+      autoIcon: (input: unknown) => ipcRenderer.invoke('sidebar-settings:get-project-auto-icon', input),
+      iconImage: (input: unknown) => ipcRenderer.invoke('sidebar-settings:get-project-icon-image', input),
+      cachedAutoIcon: (input: { deviceId?: string | null; projectKey: string; fetch?: boolean }): Promise<import('../shared/deviceLinkIpc').CachedAutomaticProjectIcon | null> =>
+        ipcRenderer.invoke('sidebar-settings:resolve-cached-project-auto-icon', input),
+      cachedIconImage: (input: { deviceId?: string | null; projectKey: string; icon: string; fetch?: boolean }): Promise<string | null> =>
+        ipcRenderer.invoke('sidebar-settings:resolve-cached-project-icon-image', input),
+      updateInfo: (input: unknown) => ipcRenderer.invoke('sidebar-settings:set-project-info', input),
+      listImports: (): Promise<import('@cindy/maker-shared/project-alias-sync').ProjectImportJob[]> =>
+        ipcRenderer.invoke('sidebar-settings:list-project-imports'),
+      cancelImport: (input: {
+        importId: string;
+        dataOwnerId?: string;
+        ownerGeneration?: number;
+      }): Promise<{ ok: boolean }> =>
+        ipcRenderer.invoke('sidebar-settings:cancel-project-import', input),
+      dismissImport: (input: {
+        importId: string;
+        dataOwnerId?: string;
+        ownerGeneration?: number;
+      }): Promise<{ ok: boolean }> =>
+        ipcRenderer.invoke('sidebar-settings:dismiss-project-import', input),
+      onImportsChanged: (
+        cb: (
+          payload: import('@cindy/maker-shared/project-alias-sync').ProjectImportsChangedPayload,
+          ownerStamp?: import('../shared/dataOwnerPush').DataOwnerPushStamp,
+        ) => void,
+      ) => fanOutProjectImportsChanged(cb as IpcCallback),
       inboxMutes: (input: unknown) => ipcRenderer.invoke('local-db:project-aliases:inbox-mutes', input),
       list: (): Promise<unknown> => ipcRenderer.invoke('local-db:project-aliases:list'),
       set: (input: { projectKey: string; alias: string }): Promise<unknown> =>

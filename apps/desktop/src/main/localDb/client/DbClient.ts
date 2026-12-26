@@ -14,6 +14,7 @@ import type { DbTxArgsByName, DbTxName, DbTxResultByName } from './tx/types.js';
 import type { LocalWorktreeReference } from '../worker/worktreeReferences.js';
 
 export interface DbClient {
+  drizzleWithPreSend?(preSend: () => void): DbClient['drizzle'];
   withMaintenanceRead?<T>(operation: (reportCorruption: () => void) => Promise<T>): Promise<T>;
   /** Optional only for legacy transports; callers must preserve on absence. */
   readLocalWorktreeReferences?(): Promise<LocalWorktreeReference[]>;

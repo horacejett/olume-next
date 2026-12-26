@@ -1,3 +1,4 @@
+import { applyProjectDirectoriesForTurn } from '../projectDirectoryRuntime.js';
 import { attachmentPreservation, attachmentStorageRoots } from './oversized-attachment-recovery.js';
 import type { CreatePluginEngineSessionOptions } from '@cindy/maker-core';
 import { buildLocalPluginEngineRuntime, openLocalDesktopPluginEngineTask } from './localPluginEngineRuntime.js';
@@ -348,6 +349,7 @@ import {
 import {
   prepareCcRemoteQueryMcp,
   CC_MCP_DISABLED_FINGERPRINT,
+  ccDirectoryReattachPolicy,
   readCcAppliedFingerprint,
   writeCcAppliedFingerprint,
 } from './cc-remote-mcp.js';
@@ -1634,7 +1636,9 @@ export function getMaker(): Maker {
         // session 也必须重新 forceFresh — 否则豁免让 drift 判定只在「从未
         // fresh 过」时生效, attach 回持旧 Authorization/URL 的 query
         // (codex-connector R27 P1)。fresh 集合只豁免「同代际的重复注入」。
+        const directoryPolicy = ccDirectoryReattachPolicy(startParams, ccAppliedFingerprint);
         const forceFreshQuery =
+          directoryPolicy.forceFresh ||
           ((injectedServerCount > 0 ||
             mcpNeedsFreshStart ||
             staleInvalidatedCcSessions.has(sessionId)) &&
@@ -1656,6 +1660,9 @@ export function getMaker(): Maker {
 
         const { remoteQuery, dispose, detach } = await (async () => {
           try {
+            // Persist before opening so an interrupted start cannot leave a
+            // detachable query with grants and no record of them.
+            if (directoryPolicy.marker) writeCcAppliedFingerprint(sessionId, directoryPolicy.marker);
             return await openCcManagerSession({
               host,
               sessionId,
@@ -1691,8 +1698,8 @@ export function getMaker(): Maker {
         }
         // 注入/禁用代际随 open 成功落盘 (attach 也算 — 它确认了该 query
         // 的 MCP 代际);下次 open 前据此判 drift。
-        const appliedFingerprintToWrite =
-          mcpInjectFingerprint ?? (ccMissingDesiredStale ? CC_MCP_DISABLED_FINGERPRINT : undefined);
+        const appliedFingerprintToWrite = directoryPolicy.marker ? undefined
+          : mcpInjectFingerprint ?? (ccMissingDesiredStale ? CC_MCP_DISABLED_FINGERPRINT : undefined);
         if (appliedFingerprintToWrite) {
           writeCcAppliedFingerprint(sessionId, appliedFingerprintToWrite);
         }
@@ -2978,6 +2985,9 @@ export function getMaker(): Maker {
       // Desktop-specific session 生命周期副作用钩子。maker-core 不知道文件系统细节，
       // 启动前的 Skill 共享与关闭后的清理都由 desktop host 注入。
       lifecycleHooks: {
+        beforeTurn: async (session) => {
+          await applyProjectDirectoriesForTurn(session);
+        },
         prepareStartOptions: async (sessionId, opts) => {
           pendingBotRuntimeSnapshots.delete(sessionId);
           // Agent 在另一台电脑上运行的任务：所有入口(界面、定时任务、IM、协同等)恢复时都以任务

@@ -138,6 +138,23 @@ function createAgent(
   } as unknown as BaseAgent;
 }
 
+it.each(['claude-code', 'codex', 'pi'] as const)('SSH project grants: %s does not restore unscoped startup paths', async (agentKind) => {
+  const start = vi.fn(async () => createHandle({ id: 'ssh-project', agentKind }));
+  const maker = new Maker({
+    agents: { [agentKind]: createAgent(start, agentKind) }, storage: createStorage(), logger: createLogger(),
+  });
+  try {
+    await maker.createSession({
+      id: 'ssh-project', agentKind, remoteHostId: 'build', workingDir: '/srv/project', model: 'm',
+      extraDirs: ['/controller/reference'], writableDirs: ['/controller/output'],
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(start.mock.calls)).not.toContain('/controller/');
+  } finally {
+    await maker.shutdown();
+  }
+});
+
 describe('Maker Pi managed-package skill boundary', () => {
   it('uses the runtime Skill view for host authorization checks', async () => {
     const agent = createAgent(async () => {

@@ -462,7 +462,7 @@ describe('Auto-review wiring: safe builtin tools auto-approve silently', () => {
       'Write',
       { file_path: path.join(referenceDir, 'spec.md') },
       { toolUseID: 'readonly-reference' },
-    )).resolves.toMatchObject({ behavior: 'deny', message: 'Cindy Auto-review denied this tool call: read-only reference' });
+    )).resolves.toMatchObject({ behavior: 'deny', message: 'OLUME Auto-review denied this tool call: read-only reference' });
     expect(reviewedRequest(reviewer)).toMatchObject({
       workspaceRoots: expect.arrayContaining([referenceDir, writableDir]),
       writableRoots: expect.arrayContaining([writableDir]),
@@ -481,7 +481,7 @@ describe('Auto-review wiring: safe builtin tools auto-approve silently', () => {
       'Write',
       { file_path: path.join(writableDir, 'stale-result.txt') },
       { toolUseID: 'revoked-writable' },
-    )).resolves.toMatchObject({ behavior: 'deny', message: 'Cindy Auto-review denied this tool call: read-only reference' });
+    )).resolves.toMatchObject({ behavior: 'deny', message: 'OLUME Auto-review denied this tool call: read-only reference' });
     expect(reviewer).toHaveBeenCalledTimes(2);
     await handle.close();
   });
@@ -837,7 +837,7 @@ describe('Auto-review wiring: lightweight reviewer controls gray actions', () =>
     await handle.setWritableDirs!([]);
     resolveReview!({ verdict: 'allow', reason: 'reviewed before revoke' });
 
-    await expect(pending).resolves.toMatchObject({ behavior: 'deny', message: 'Cindy Auto-review denied this tool call: Directory permissions changed; retry with the current scope.' });
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny', message: 'OLUME Auto-review denied this tool call: Directory permissions changed; retry with the current scope.' });
     expect(permissionRequests(seen)).toHaveLength(0);
     await handle.close();
   });
@@ -914,7 +914,7 @@ describe('Auto-review wiring: lightweight reviewer controls gray actions', () =>
       reviewVerdict: 'block',
     });
     const result = await canUseTool('Bash', { command: 'npm install left-pad' }, { toolUseID: 't5' });
-    expect(result).toMatchObject({ behavior: 'deny', message: 'Cindy Auto-review denied this tool call: reviewed' });
+    expect(result).toMatchObject({ behavior: 'deny', message: 'OLUME Auto-review denied this tool call: reviewed' });
     expect(permissionRequests(seen)).toHaveLength(0);
     await handle.close();
   });
@@ -1067,7 +1067,7 @@ describe('Auto-review wiring: reviewer outages surface once per session', () => 
     const { notices } = startNoticeCollector(handle);
 
     const result = await canUseTool('Bash', { command: 'npm install left-pad' }, { toolUseID: 'n3' });
-    expect(result).toMatchObject({ behavior: 'deny', message: 'Cindy Auto-review denied this tool call: reviewed' });
+    expect(result).toMatchObject({ behavior: 'deny', message: 'OLUME Auto-review denied this tool call: reviewed' });
     await settle();
 
     // 模型判定的 block 按 Auto 本意保持静默 —— 只把 reason 喂给模型,不打扰用户。
