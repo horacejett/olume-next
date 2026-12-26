@@ -811,6 +811,35 @@ test("local restart keeps --local on both process-control stages", () => {
 	]);
 });
 
+test('cold start waits for Forge, then bounds auth/database from the first window', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-cold-start-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const file = path.join(dir, 'status.json');
+	async function simulate(events, policy = { coldBuildTimeoutMs: 600_000 }) {
+		let time = 0;
+		const write = status => fs.writeFileSync(file, JSON.stringify(status));
+		write({ state: 'pending' });
+		return waitForDesktopStartup(file, undefined, { ...policy, now: () => time, wait: async () => {
+			const next = events.shift();
+			assert.ok(next, 'waiter outlived its deadline');
+			time = next.at;
+			if (next.state) write(next);
+		} });
+	}
+	const ordinary = { at: 145_000, state: 'ready', pid: 124 };
+	assert.deepEqual(await simulate([{ at: 121_000 }, ordinary], { coldBuildTimeoutMs: null }), ordinary);
+	const window = { at: 570_000, state: 'window-ready' };
+	const ready = { at: 720_000, state: 'ready', pid: 123 };
+	assert.deepEqual(await simulate([{ at: 200_000 }, window, ready]), ready);
+	await assert.rejects(simulate([window, { at: 700_000 }, { at: 750_000 }]), /after window-ready within 180s/);
+	assert.deepEqual(readDesktopStartupStatus(file), { state: 'abandoned', at: 750_000 });
+	await assert.rejects(simulate([{ at: 600_000 }]), /cold build and first window within 600s/);
+	await assert.rejects(simulate([{ at: 200_000, state: 'failed', code: 'MIGRATE_FAILED', message: 'fixture' }]),
+		error => error.startupStatus?.code === 'MIGRATE_FAILED');
+	assert.equal(fs.existsSync(file), false);
+	await assert.rejects(simulate([{ at: 180_000 }], { coldBuildTimeoutMs: null }), /window\/auth\/database startup within 180s/);
+});
+
 test("desktop readiness status is parsed only after an atomic status file appears", () => {
 	const statusPath = new URL(`./startup-${process.pid}.json`, import.meta.url);
 	try {
