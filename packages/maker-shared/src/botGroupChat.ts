@@ -6,6 +6,7 @@ import type { BotGroupQuoteInput, BotGroupQuoteView } from './botGroupQuote';
 import type { BotGroupTaskCardView } from './botGroupTask';
 
 export * from './botGroupQuote';
+export * from './botGroupAttachmentLinks';
 export * from './botGroupTask';
 
 export const BOT_GROUP_MIN_MEMBERS = 2;

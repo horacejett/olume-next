@@ -478,3 +478,9 @@ describe('one wake-up per room with several failed reads', () => {
     expect(io.filled).not.toHaveBeenCalled();
   });
 });
+
+it('strips inline media references before truncating a thread preview', () => {
+  const prefix = 'x'.repeat(265);
+  const content = [{ type: 'text', text: prefix + ' [查看报告](olume-attachment://report1)' }];
+  expect(threadPreviewText(reply('r', rootA, { content }))).toBe(prefix + ' 查看报告');
+});

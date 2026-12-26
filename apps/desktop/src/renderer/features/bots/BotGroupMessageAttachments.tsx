@@ -5,9 +5,18 @@
  * 文件是同款 chip（文本预览或交系统应用，右键菜单）。服务器附件还没取到这台电脑时，
  * 在原位置显示「正在加载」或「暂时无法加载」，不让附件悄悄消失，也不把它写回正文。
  */
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useChatSessionFile } from '@/components/chat/ChatSessionFileContext';
+import { ImageGalleryContext, type GalleryImage } from '@/components/chat/ImageGalleryContext';
+import { ImageLightbox } from '@/components/chat/ImageLightbox';
+import type { MarkdownInlineAttachmentInfo } from '@/components/chat/MarkdownRenderer';
+import { openHtmlFileByPreference } from '@/components/chat/useOpenWithMenu';
+import { isSafetyDowngradedAttachment, saveChatAttachmentWithToasts } from '@/lib/chatAttachmentSave';
+import { shouldOpenTextLightboxForOrigin } from '@/lib/filePreview';
+import { toast } from '@/lib/toast';
+import { isBrowserOpenablePath } from '../../../shared/browserOpenableExts';
 import { ChatImageView } from '@/components/chat/ChatImageView';
 import { ImageMissingPlaceholder } from '@/components/chat/ImageMissingPlaceholder';
 import { TextLightbox } from '@/components/chat/TextLightbox';
@@ -17,6 +26,95 @@ import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import type { BotGroupAttachment } from '../../../shared/botGroupChat';
 import { botGroupAttachmentRows, type BotGroupAttachmentSlot, type BotGroupPendingSlot } from './botGroupAttachments';
+
+/** Resolve links only against this message's downloaded slots. The href never supplies a path. */
+export function useBotGroupInlineAttachments({ attachments }: {
+  attachments: readonly BotGroupAttachment[];
+}) {
+  const { t } = useTranslation();
+  const sessionFileCtx = useChatSessionFile();
+  const untitled = t('bots.groupChat.files.untitled');
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const [preview, setPreview] = useState<
+    | { kind: 'image'; id: string; src: string }
+    | { kind: 'text'; id: string; path: string; name: string }
+    | null
+  >(null);
+
+  const { gallery, slotById } = useMemo(() => {
+    const rows = botGroupAttachmentRows(attachments);
+    const slots = rows.flatMap((row) => row.kind === 'picture' ? [row.slot] : row.slots);
+    const gallery: GalleryImage[] = slots.flatMap((slot) => slot.kind === 'image'
+      ? [{ src: slot.url, galleryId: slot.attachment.id }] : []);
+    const slotById = new Map<string, BotGroupAttachmentSlot | null>();
+    for (const slot of slots) {
+      const id = slot.attachment.id;
+      slotById.set(id, slotById.has(id) ? null : slot);
+    }
+    return { gallery, slotById };
+  }, [attachments]);
+
+  const resolveInlineAttachment = useCallback(
+    (attachmentId: string): MarkdownInlineAttachmentInfo | null => {
+      const slot = slotById.get(attachmentId);
+      if (!slot) return null;
+      return {
+        name: slot.attachment.name || untitled,
+        ...(slot.kind === 'pending' ? { state: slot.state } : {}),
+      };
+    },
+    [slotById, untitled],
+  );
+
+  const openInlineAttachment = useCallback(
+    (attachmentId: string, trigger: HTMLElement) => {
+      const slot = slotById.get(attachmentId);
+      if (!slot) return;
+      if (slot.kind === 'pending') return;
+      triggerRef.current = trigger;
+      const name = slot.attachment.name || untitled;
+      if (slot.kind === 'image') {
+        setPreview({ kind: 'image', id: attachmentId, src: slot.url });
+        return;
+      }
+      void (async () => {
+        try {
+          const resolvedPath = slot.path;
+          if (isSafetyDowngradedAttachment({ name, path: resolvedPath })) {
+            await saveChatAttachmentWithToasts(sessionFileCtx, { name, path: resolvedPath });
+            return;
+          }
+          if (isBrowserOpenablePath(name) && isBrowserOpenablePath(resolvedPath)) {
+            await openHtmlFileByPreference('', resolvedPath, t, sessionFileCtx, 'external');
+            return;
+          }
+          if (await shouldOpenTextLightboxForOrigin(sessionFileCtx, resolvedPath)) {
+            setPreview({ kind: 'text', id: attachmentId, path: resolvedPath, name });
+          }
+        } catch {
+          toast.error(t('chat.markdownRenderer.openLinkFailed'));
+        }
+      })();
+    },
+    [sessionFileCtx, slotById, t, untitled],
+  );
+
+  const active = preview && slotById.get(preview.id);
+  const previewNode = preview?.kind === 'image' && active?.kind === 'image' && preview.src === active.url ? (
+    <ImageGalleryContext.Provider value={gallery}>
+      <ImageLightbox src={preview.src} galleryId={preview.id} enableGallery onClose={() => setPreview(null)} />
+    </ImageGalleryContext.Provider>
+  ) : preview?.kind === 'text' && active?.kind === 'file' && preview.path === active.path ? (
+    <TextLightbox
+      filePath={preview.path}
+      fileName={preview.name}
+      triggerRef={triggerRef}
+      onClose={() => setPreview(null)}
+    />
+  ) : null;
+
+  return { resolveInlineAttachment, openInlineAttachment, previewNode };
+}
 
 export function BotGroupMessageAttachments({
   attachments,

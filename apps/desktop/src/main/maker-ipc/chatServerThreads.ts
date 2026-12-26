@@ -9,7 +9,7 @@
  * Shares: a share card only names a reply. Its author, text and files always come from
  * the server's copy of that reply, which the server checks against this reader's access.
  */
-import { BOT_GROUP_THREAD_PREVIEW_REPLIES, BOT_GROUP_THREAD_PREVIEW_RESPONDERS, readBotGroupThreadShareCard } from '../../shared/botGroupChat.js';
+import { BOT_GROUP_THREAD_PREVIEW_REPLIES, BOT_GROUP_THREAD_PREVIEW_RESPONDERS, readBotGroupThreadShareCard, stripBotGroupAttachmentLinks } from '../../shared/botGroupChat.js';
 
 export interface ThreadMessage {
   id: string; seq: string; authorId: string; deleted: boolean; threadRootId: string | null;
@@ -238,7 +238,7 @@ export function isShareableThreadReply(message: ThreadMessage): boolean {
 
 /** Reply text for a one-line preview; files are listed separately. */
 export function threadPreviewText(message: ThreadMessage): string {
-  return message.content.flatMap(block => block.type === 'media' ? [] : [block.text ?? block.fallback ?? '']).join(' ')
+  return stripBotGroupAttachmentLinks(message.content.flatMap(block => block.type === 'media' ? [] : [block.text ?? block.fallback ?? '']).join(' '))
     .replace(/\s+/g, ' ').trim().slice(0, 280);
 }
 

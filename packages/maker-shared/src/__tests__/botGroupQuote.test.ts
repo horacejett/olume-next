@@ -29,6 +29,12 @@ const quote = (overrides: Partial<BotGroupQuoteView> = {}): BotGroupQuoteView =>
 });
 
 describe('botGroupQuoteFromMessage', () => {
+  it('keeps only the human label of a group attachment in snapshots and live excerpts', () => {
+    const original = message({ content: '新建 [月报](olume-attachment://monthly)' });
+    expect(botGroupQuoteFromMessage(original).excerpt).toBe('新建 月报');
+    expect(resolveBotGroupQuote(quote(), [original])).toMatchObject({ state: 'live', excerpt: '新建 月报' });
+  });
+
   it('snapshots author, collapsed text, attachments and server order', () => {
     expect(botGroupQuoteFromMessage(message({
       attachments: [{ id: 'a', name: 'plan.pdf', category: 'pdf', mimeType: 'application/pdf', size: 1, url: null, path: null },
