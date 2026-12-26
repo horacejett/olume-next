@@ -1,3 +1,4 @@
+import type { ForgeSimulationScenario } from './ghost/forgeSimulationSchema.js';
 /**
  * cindy-tools 公共类型 —— Cindy 意识系统的内部工具集契约。
  *
@@ -261,6 +262,7 @@ export type CindyForgeInstallResult =
   | {
       ok: true;
       action: 'installed' | 'updated';
+      instanceId?: string;
       id: string;
       name: string;
       version: string;
@@ -504,6 +506,7 @@ export interface CindyGhostsMcpDeps {
    * 只有显式调用本工具才安装；forgePack 本身始终保持纯打包。
    */
   forgeInstall(request: { dir: string; iconSource?: string }): Promise<CindyForgeInstallResult>;
+  forgeSimulate?(request: { instanceId: string; scenario: ForgeSimulationScenario }, signal: AbortSignal): Promise<Record<string, unknown>>;
   /**
    * 消费 forgePack(intent=publish) 签发的一次性票据，把该次打包的确切字节
    * 提交到当前组织发布。立即返回 transferId / uploadId,传输在后台跑。

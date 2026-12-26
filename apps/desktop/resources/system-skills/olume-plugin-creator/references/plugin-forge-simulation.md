@@ -1,0 +1,28 @@
+## 4.6.5 用 Forge 预演订阅事件
+
+在当前账号的本机任务中调用 `ghost_forge_install` 安装自测插件。可以从
+[示例目录](examples/forge-simulation/)
+取 `ghost.json` 和 `main.js`，放入自己的插件源码目录。安装完成后，将回执中的 `instanceId`
+原样传给 `ghost_forge_simulate` 的 `instance_id`。工具校验当前实例的安装来源与批准状态。
+
+### 订阅事件
+
+将示例的 `event.json` 用作 `scenario`。以下调用在示例插件订阅了 `turn` 且启用时，
+返回 `wouldDeliver: true` 和 `resultType: "none"`。
+
+```json
+{
+  "instance_id": "<安装回执的 instanceId>",
+  "scenario": {
+    "kind": "event",
+    "name": "did-turn-end",
+    "data": { "agent": "codex", "durationMs": 450, "endReason": "completed" }
+  }
+}
+```
+
+如需测试插件尚未运行时的投递，在场景中传 `"runtime": "asleep"`。缺省模拟已运行。
+
+支持的[事件订阅](plugin-event-subscriptions.md)包括轮次、会话与活动。会话创建、归档、切换和活动起止事件使用 \`"data": {}\`。预演在内存中完成，任务 ID 与活动 ID 由宿主生成。只使用合成样例，不传入真实会话内容。
+
+\`wouldDeliver\` 表示按当前启用状态与订阅范围预计是否投递。预演不会启动插件，也不会发送真实事件。

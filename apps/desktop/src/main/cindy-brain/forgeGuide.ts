@@ -15,6 +15,7 @@ import media from '../../../resources/system-skills/olume-plugin-creator/referen
 import hostContext from '../../../resources/system-skills/olume-plugin-creator/references/plugin-host-context.md?raw';
 import agentCallContext from '../../../resources/system-skills/olume-plugin-creator/references/plugin-agent-call-context.md?raw';
 import chatCards from '../../../resources/system-skills/olume-plugin-creator/references/plugin-chat-cards.md?raw';
+import forgeSimulation from '../../../resources/system-skills/olume-plugin-creator/references/plugin-forge-simulation.md?raw';
 import eventSubscriptions from '../../../resources/system-skills/olume-plugin-creator/references/plugin-event-subscriptions.md?raw';
 import messageHooks from '../../../resources/system-skills/olume-plugin-creator/references/plugin-message-hooks.md?raw';
 import network from '../../../resources/system-skills/olume-plugin-creator/references/plugin-network.md?raw';
@@ -54,6 +55,7 @@ export const FORGE_GUIDE = [
   agentCallContext,
   chatCards,
   eventSubscriptions,
+  forgeSimulation,
   messageHooks,
   network,
   settings,

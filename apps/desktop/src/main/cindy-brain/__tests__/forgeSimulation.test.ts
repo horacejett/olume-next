@@ -1,0 +1,95 @@
+import { readFileSync } from 'node:fs';
+import { afterEach, expect, it, vi } from 'vitest';
+import { validateGhostManifest, type InstalledGhost } from '../../../shared/ghost.js';
+import { GhostSubscriptionGateway } from '../subscriptionGateway.js';
+import { readForgeSimulationInstall, simulateForgePlugin } from '../forgeSimulation.js';
+import type { PluginInstanceRecord } from '../pluginInstanceRegistry.js';
+
+const fixture = new URL('../../../../resources/system-skills/olume-plugin-creator/references/examples/forge-simulation/', import.meta.url);
+const read = (name: string) => JSON.parse(readFileSync(new URL(name, fixture), 'utf8'));
+const parsed = validateGhostManifest(read('ghost.json'));
+if (!parsed.ok) throw new Error(parsed.reason);
+
+const instanceId = '_ns__local__forge-simulation-example';
+const revision = '00000000-0000-4000-8000-000000000001';
+const approved: InstalledGhost = {
+  manifest: parsed.manifest, dir: '/fixture/_ns/local/forge-simulation-example',
+  namespace: 'local', namespaceState: 'confirmed', instanceKey: instanceId,
+  enabled: true, approval: { state: 'approved', revision },
+};
+const event = read('event.json');
+const point = read('control-point.json');
+
+afterEach(() => vi.useRealTimers());
+
+it('predicts buffered event delivery and refuses unavailable controls', async () => {
+  const deps = { isCurrent: () => true, readInstall: vi.fn(() => approved) };
+  await expect(simulateForgePlugin({ instanceId, scenario: { ...event, runtime: 'asleep' } }, deps))
+    .resolves.toMatchObject({ ok: true, wouldDeliver: true, resultType: 'none' });
+  expect(deps.readInstall).toHaveBeenCalledTimes(3);
+  await expect(simulateForgePlugin({ instanceId, scenario: point }, deps))
+    .resolves.toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_SIMULATION' });
+});
+
+it('requires the exact Forge registry key and matching approval provenance', () => {
+  const packageSha256 = 'a'.repeat(64);
+  const record: PluginInstanceRecord = { instanceKey: instanceId, contentRelId: '_ns/local/forge-simulation-example',
+    ghostId: approved.manifest.id, namespace: 'local', namespaceState: 'confirmed', pluginId: null,
+    source: 'agent-forge', receiptRevision: revision, packageSha256, active: true };
+  const receipt = { id: approved.manifest.id, namespace: 'local', revision, packageSha256, installOrigin: 'agent-forge' as const };
+  const manager = {
+    findInstalledInstance: vi.fn(() => approved),
+    readInstanceForContent: vi.fn(() => record),
+    readApprovedInstallReceipt: vi.fn<Parameters<typeof readForgeSimulationInstall>[0]['readApprovedInstallReceipt']>(() => receipt),
+  };
+  expect(readForgeSimulationInstall(manager, instanceId)).toEqual(approved);
+  expect(readForgeSimulationInstall(manager, approved.manifest.id)).toBeNull();
+  manager.readInstanceForContent.mockReturnValueOnce({ ...record, source: 'market' });
+  expect(readForgeSimulationInstall(manager, instanceId)).toBeNull();
+  manager.readApprovedInstallReceipt.mockReturnValueOnce({ ...receipt, revision: 'stale' });
+  expect(readForgeSimulationInstall(manager, instanceId)).toBeNull();
+  manager.readApprovedInstallReceipt.mockReturnValueOnce({ ...receipt, installOrigin: 'manual' });
+  expect(readForgeSimulationInstall(manager, instanceId)).toBeNull();
+  manager.readInstanceForContent.mockReturnValueOnce({ ...record, active: false });
+  expect(readForgeSimulationInstall(manager, instanceId)).toBeNull();
+  manager.readApprovedInstallReceipt.mockReturnValueOnce({ ...receipt, packageSha256: 'b'.repeat(64) });
+  expect(readForgeSimulationInstall(manager, instanceId)).toBeNull();
+  manager.findInstalledInstance.mockReturnValueOnce({ ...approved, builtin: true });
+  expect(readForgeSimulationInstall(manager, instanceId)).toBeNull();
+  manager.findInstalledInstance.mockReturnValueOnce({ ...approved, namespaceState: 'pending' });
+  expect(readForgeSimulationInstall(manager, instanceId)).toBeNull();
+});
+
+it.each(['did-session-archived', 'did-approval-start', 'did-thinking-end', 'did-user-input-start'] as const)(
+  'uses the actual subscription for %s and drops the simulation queue', async name => {
+    const release = vi.spyOn(GhostSubscriptionGateway.prototype, 'dropGhost');
+    const simulate = (ghost: InstalledGhost) => simulateForgePlugin({
+      instanceId, scenario: { kind: 'event', name, data: {} },
+    }, { isCurrent: () => true, readInstall: () => ghost });
+    try {
+      await expect(simulate(approved)).resolves.toMatchObject({ ok: true, wouldDeliver: false });
+      const subscribed: InstalledGhost = {
+        ...approved, manifest: { ...approved.manifest, subscribe: { topics: ['activity', 'session'] } },
+      };
+      await expect(simulate(subscribed)).resolves.toMatchObject({ ok: true, wouldDeliver: true });
+      await expect(simulate({ ...subscribed, enabled: false })).resolves.toMatchObject({ ok: true, wouldDeliver: false });
+      expect(release).toHaveBeenCalledTimes(3);
+      expect(release).toHaveBeenCalledWith(instanceId);
+    } finally {
+      release.mockRestore();
+    }
+  },
+);
+
+it.each(['abort', 'account', 'approval'] as const)('rejects %s changes while buffered events are in flight', async change => {
+  const stop = new AbortController();
+  let current = true;
+  let live = approved;
+  const pending = simulateForgePlugin({ instanceId, scenario: { ...event, runtime: 'asleep' } }, {
+    isCurrent: () => current, readInstall: () => live,
+  }, stop.signal);
+  if (change === 'abort') stop.abort();
+  if (change === 'account') current = false;
+  if (change === 'approval') live = { ...approved, approval: { state: 'approved', revision: revision.slice(0, -1) + '2' } };
+  await expect(pending).resolves.toMatchObject({ ok: false, errorCode: 'SIMULATION_AUTHORITY_CHANGED' });
+});

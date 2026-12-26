@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { GHOST_MANIFEST_SUMMARY_MAX_CHARS } from "@cindy/plugin-protocol";
 import { z } from "zod";
+import { parseForgeSimulationScenario } from "./forgeSimulationSchema.js";
 
 import type {
   CindyForgeScaffoldTemplate,
@@ -1289,6 +1290,11 @@ const GHOST_CALL_INPUT_SCHEMA = z.strictObject({
     : undefined,
 });
 
+const GHOST_FORGE_SIMULATE_INPUT_SCHEMA = z.strictObject({
+  instance_id: z.string().min(1).max(256).describe("ghost_forge_install 安装回执中的确切 instanceId"),
+  scenario: z.record(z.string(), z.unknown()).describe("合成事件，含 kind、name、data，可选 runtime"),
+});
+
 const pluginSettingValue = z.unknown().pipe(z.json()).describe("符合设置写入规则的 JSON 值。");
 const PLUGIN_TARGET_SHAPE = {
   ghost_id: z.string().min(1).max(32),
@@ -1628,6 +1634,26 @@ export function createCindyGhostsMcpServer(
         ),
     } },
     async (input) => handleForgeInstall(deps, input),
+  );
+
+  if (deps.forgeSimulate) registerGhostTool(
+    "ghost_forge_simulate",
+    {
+      description: "预演当前账号使用 ghost_forge_install 安装的自测插件会否收到轮次、会话或活动事件。传入安装回执的 instanceId 和合成事件，格式见 ghost_forge_guide 第 4.6.5 章。预演在内存中完成，不启动插件。",
+      inputSchema: GHOST_FORGE_SIMULATE_INPUT_SCHEMA,
+    },
+    async ({ instance_id, scenario }, extra) => {
+      const parsed = parseForgeSimulationScenario(scenario);
+      if (!parsed) return textResult({
+        ok: false, errorCode: "INVALID_SIMULATION", message: "合成样例不符合格式或超过 32,768 字符，请参照 Forge 手册第 4.6.5 章。",
+      }, true);
+      try {
+        const result = await deps.forgeSimulate!({ instanceId: instance_id, scenario: parsed }, extra.signal);
+        return textResult(result, result.ok === false);
+      } catch {
+        return textResult({ ok: false, errorCode: "SIMULATION_UNAVAILABLE", message: "当前无法预演该安装实例。" }, true);
+      }
+    },
   );
 
   registerGhostTool(
