@@ -573,6 +573,7 @@ describe('invoke result delta', () => {
       { channel: 'maker:remote-resources:list', args: [{ collectionId: 'bot-groups', limit: 200 }] },
       { channel: 'maker:remote-resources:list', args: [{ collectionId: 'plugins', limit: 200 }] },
       { channel: 'maker:remote-resources:list', args: [{ collectionId: 'skills', limit: 200 }] },
+      { channel: 'maker:schedule:list', args: [] },
       { channel: 'maker:schedule:list-sidebar-index-runs', args: [{ compact: true }] },
       { channel: 'maker:schedule:list-sidebar-index-runs', args: [] },
     ];
@@ -582,7 +583,7 @@ describe('invoke result delta', () => {
         preview: changed && row === 0 ? 'changed' : 'p'.repeat(120),
       }));
       const channel = multiRequests[requestIndex]!.channel;
-      if (channel === 'local-db:sessions:list') return rows;
+      if (channel === 'local-db:sessions:list' || channel === 'maker:schedule:list') return rows;
       if (channel === 'maker:schedule:list-sidebar-index-runs') return { runs: rows, inflightPolicies: [] };
       return makeCollection(changed ? 0 : -1, `${changed ? 'upd' : 'init'}-${requestIndex}`);
     };

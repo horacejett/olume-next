@@ -59,7 +59,7 @@ import { resolveRemoteInvokeTimeoutMs } from '../invokePolicy.js';
 import { InvokeScheduler } from '../invokeScheduler.js';
 import { RemoteListingReadCoalescer } from '../listingReadCoalescer.js';
 import { parseRemoteActionInvokeRequest } from '../remoteResources.js';
-import { SESSION_ACTIVITY_CHANNEL } from '../topics.js';
+import { MAKER_EVENT_BATCH_CHANNEL, SESSION_ACTIVITY_CHANNEL } from '../topics.js';
 import { resolveDesktopIceServers, REMOTE_DESKTOP_ICE_CONFIG_TIMEOUT_MS } from '../remoteDesktopIceConfig.js';
 import { REMOTE_DESKTOP_ICE_SERVERS } from '../remoteDesktopIce.js';
 import { nodeRelayAuthCrypto } from '../nodeRelayCrypto.js';
@@ -18220,6 +18220,35 @@ describe('listing read coalescing and stale read invoke-result retirement', () =
     } finally {
       h.client.stop();
       vi.useRealTimers();
+    }
+  });
+
+  it('labels built-in protocol push channels in stalled queue warnings instead of push:unknown', async () => {
+    const warn = vi.fn();
+    const h = makeHarness({
+      logger: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() },
+      timing: { pingIntervalMs: 600_000, transportRetryIntervalMs: 600_000, stalledLinkPendingMaxAgeMs: 60_000 },
+    });
+    let nowMs = 1_000_000;
+    const clock = vi.spyOn(h.client as unknown as { monotonicNow(): number }, 'monotonicNow')
+      .mockImplementation(() => nowMs);
+    h.client.start();
+    try {
+      await tick();
+      const ws = h.current();
+      ws.ack();
+      await establishInboundReliableLink(h, 'label-stream', 1, 'dev-b');
+      const internals = h.client as unknown as { peerTransport: Map<string, { sendPhase: string }> };
+      internals.peerTransport.get('dev-b')!.sendPhase = 'down';
+      h.client.sendPush('dev-b', MAKER_EVENT_BATCH_CHANNEL, { sessionId: 's1', events: [] });
+      nowMs += 60_001;
+      h.client.sendPush('dev-b', MAKER_EVENT_BATCH_CHANNEL, { sessionId: 's1', events: [] });
+      const warnings = warn.mock.calls.map(([line]) => String(line)).join('\n');
+      expect(warnings).toContain(`trigger=push:${MAKER_EVENT_BATCH_CHANNEL} sendPhase=down`);
+      expect(warnings).toContain(`push:${MAKER_EVENT_BATCH_CHANNEL}=1`);
+    } finally {
+      h.client.stop();
+      clock.mockRestore();
     }
   });
 
