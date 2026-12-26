@@ -2353,8 +2353,10 @@ describe('OLUME MCP transport', () => {
     expect(payload(await list({ name: 'nonexistent' }), true)).toMatchObject({ errorCode: 'NOT_FOUND' });
   });
 
-  it('discloses all 27 OLUME tools consistently with flat tools/list', async ({ onTestFinished }) => {
+  it('discloses all OLUME tools consistently with flat tools/list and dispatches deliver_files', async ({ onTestFinished }) => {
+    const deliverFiles = vi.fn(async (files: { path: string; title?: string }[]) => ({ ok: true, delivered: files }));
     const fullDeps = fakeDeps({
+      deliverFiles,
       forgeSimulate: async () => ({ ok: true }),
       updateMarket: async () => ({ ok: true }),
       uninstallPlugin: async () => ({ ok: true }),

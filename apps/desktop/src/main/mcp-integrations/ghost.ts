@@ -138,6 +138,8 @@ import {
 import { workdirWriteVerdict } from '../cindy-brain/fsSlot.js';
 import * as blobStore from '../cindy-media/blobStore.js';
 import { EvaluationError } from '../cindy-evaluate/errors.js';
+import { callEvaluate, readEvaluationImageFile } from '../cindy-evaluate/service.js';
+import { resolveSafe as resolveCachedImage } from '../imageCacheStore.js';
 import { commitMessageMediaRefs } from '../cindy-media/chatAttachments.js';
 import { callCindyMedia } from '../cindy-media/invocationService.js';
 import type { MediaDownloadContext } from '../cindy-media/mediaDownload.js';
@@ -2097,7 +2099,6 @@ export function getCindyGhostsMcpDeps(
       const owner = getActiveAppSession();
       const grant = sessionContext?.sessionId && sessionContext.sessionInstanceId
         ? hostDeps.getLiveSessionGrantState?.(sessionContext.sessionId, sessionContext.sessionInstanceId) : null;
-      const { callEvaluate, readEvaluationImageFile } = await import('../cindy-evaluate/service.js');
       const imageGrants: Array<() => boolean> = [];
       const assertCurrent = () => {
         const current = getActiveAppSession();
@@ -2114,7 +2115,7 @@ export function getCindyGhostsMcpDeps(
           assertCurrent();
           if (!sessionContext?.workingDir || sessionContext.remoteHostId || grant?.remoteHostId) throw new EvaluationError('PERMISSION_DENIED', '无法读取当前任务的本机图片');
           const candidate = ref.startsWith('cindy-media://') ? blobStore.resolveSafe(ref).absPath
-            : ref.startsWith('xdt-image://') ? (await import('../imageCacheStore.js')).resolveSafe(ref).absPath
+            : ref.startsWith('xdt-image://') ? resolveCachedImage(ref).absPath
             : path.resolve(sessionContext.workingDir, ref);
           const source = classifyLocalAttachmentPath(candidate, sessionContext.workingDir, { mimeForExt: blobStore.mimeForExt });
           if (source.kind === 'not-local' || source.kind === 'unsupported-type' || !source.mimeType.startsWith('image/')) throw new EvaluationError('INVALID_INPUT', '请提供实际存在的图片文件');
