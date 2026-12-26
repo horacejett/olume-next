@@ -655,6 +655,7 @@ describe('feishu group lane adapter hooks', () => {
     downloadMessageAttachments.mockResolvedValueOnce({ attachments: [image], unsupported: [], discard });
     let allowed = true;
     const event = groupEvent({
+      invoked: true,
       speaker: { id: 'ou_guest', name: 'Guest', isOwner: false },
       assertCurrent: () => { if (!allowed) throw new Error('FEISHU_GROUP_ACCESS_REVOKED'); },
       replyContext: { author: 'Alice', text: '转发' },
@@ -680,9 +681,11 @@ describe('feishu group lane adapter hooks', () => {
       const [args] = run.mock.calls[0]!;
       expect(args.contextAttachments).toEqual([image]);
       expect(args.isInputCurrent?.()).toBe(true);
+      expect(args.groupHistoryAccess?.isCurrent?.()).toBe(true);
       allowed = false;
       await expect(args.beforeProviderStart!()).rejects.toThrow('FEISHU_CONTEXT_CHANGED');
       expect(args.isInputCurrent?.()).toBe(false);
+      expect(args.groupHistoryAccess?.isCurrent?.()).toBe(false);
       expect(discard).toHaveBeenCalledTimes(1);
     } finally {
       off();
@@ -1007,6 +1010,44 @@ describe('feishu group lane adapter hooks', () => {
     expect(
       await adapter.channelNoteSourceFor?.(groupEvent({ senderId: 'g/oc_note2', chatId: 'oc_note2' })),
     ).toEqual({ chatKind: 'group', chatId: 'oc_note2', senderId: 'ou_owner', toolsHint });
+  });
+
+  it.each(['feishu', 'lark'] as const)('%s 只授权当前群与话题的实时消息取图并保留成员检查', async service => {
+    let allowed = true;
+    const readHistoryImages = vi.fn<FeishuIM['readHistoryImages']>().mockResolvedValue([]);
+    const im = { ...fakeIm, getService: () => service, readHistoryImages } as unknown as FeishuIM;
+    const scoped = buildFeishuAdapter(im, CONFIG);
+    const event = groupEvent({
+      invoked: true,
+      senderId: 'g/oc_chat1/omt_7',
+      speaker: { id: 'ou_guest', name: '', isOwner: false },
+      assertCurrent: () => { if (!allowed) throw new Error('REVOKED'); },
+    });
+    for (const denied of [
+      { invoked: false }, { protectedContent: true }, { chatId: 'oc_other' },
+      { senderId: 'ou_guest' }, { assertCurrent: undefined }, { contextId: 'cli_other' },
+      { groupContextLane: { chatId: 'oc_chat1', threadId: '' } },
+    ]) expect(scoped.groupHistoryAccessFor!({ ...event, ...denied })).toBeUndefined();
+    const scope = scoped.groupHistoryAccessFor!(event)!;
+    expect(scope.lane).toEqual({ chatId: 'oc_chat1', threadId: 'omt_7', provider: service + '-personal:cli_abc' });
+    await scope.readMessageImages!('om_parent', () => true, vi.fn());
+    expect(readHistoryImages).toHaveBeenCalledExactlyOnceWith('om_parent', 'oc_chat1', 'omt_7', expect.any(Function), expect.any(Function));
+    allowed = false;
+    await expect(scope.readMessageImages!('om_parent', () => true, vi.fn())).rejects.toThrow('HISTORY_CONNECTION_CHANGED');
+    allowed = true;
+    expect(scope.isCurrent!()).toBe(false);
+    expect(readHistoryImages).toHaveBeenCalledTimes(1);
+  });
+
+  it('飞书主人也仅获当前群权限，当前连接或绑定改变即失效', async () => {
+    const scope = adapter.groupHistoryAccessFor!(groupEvent({ invoked: true }))!;
+    expect(scope).toMatchObject({ access: 'lane', lane: { chatId: 'oc_chat1', threadId: '' } });
+    getBotAppId.mockReturnValueOnce('cli_replacement');
+    expect(scope.isCurrent!()).toBe(false);
+    expect(scope.isCurrent!()).toBe(false);
+    const newScope = adapter.groupHistoryAccessFor!(groupEvent({ invoked: true }))!;
+    getOwnerOpenId.mockReturnValueOnce('ou_other');
+    expect(newScope.isCurrent!()).toBe(false);
   });
 
   it('channelToolScopeFor: 作用域钉在触发消息所在的 chat / 话题, 主人身份只认 Main 校验过的 speaker / owner', () => {

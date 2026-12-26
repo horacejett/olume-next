@@ -1,5 +1,5 @@
 /**
- * Telegram 群历史检索的逐 turn 权限租约。
+ * Telegram 群历史检索及飞书原生消息取图的逐轮授权。
  *
  * MCP 工具不信任模型参数或持久 session 配置来判断 owner。个人/官方 Telegram
  * 只在 provider 真正开始当前 turn 前登记作用域，终态、重排或失败时同步释放。
@@ -18,6 +18,12 @@ export interface GroupHistoryAccessScope {
   lane: GroupHistorySearchLane | null;
   /** Check the original membership before and after an asynchronous read. */
   isCurrent?: () => boolean;
+  /** 飞书原生图片仅在本轮当前群和话题内读取，暂存清理延续到模型收到结果前。 */
+  readMessageImages?: (
+    messageId: string,
+    isCurrent: () => boolean,
+    onStaged: (discard: () => Promise<void>) => void,
+  ) => Promise<import('@cindy/im').IMAttachment[]>;
 }
 
 interface ActiveAccess {
@@ -49,7 +55,8 @@ export function beginGroupHistoryAccess(args: {
   activeBySession.set(args.sessionId, {
     sessionInstanceId: args.sessionInstanceId,
     token,
-    scope: args.scope,
+    // 每次登记生成独立身份，复用同一个作用域对象重试时也不会延长旧请求的许可。
+    scope: { ...args.scope },
   });
   return () => {
     const active = activeBySession.get(args.sessionId);

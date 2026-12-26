@@ -65,6 +65,23 @@ beforeEach(() => {
 });
 
 describe('native message image lookup', () => {
+  it('rejects malformed message identifiers before requesting any metadata', async () => {
+    expect(await read('not-a-message')).toEqual([]);
+    expect(larkMocks.request).not.toHaveBeenCalled();
+  });
+
+  it('hands the temporary cache cleanup to the active tool after download', async () => {
+    const discard = vi.fn(async () => {});
+    const onStaged = vi.fn();
+    downloadMock.mockResolvedValueOnce({ attachments: [{ url: 'fixture:image' }], unsupported: [], discard });
+    await FeishuIM.prototype.readHistoryImages.call(
+      { downloadMessageAttachments: downloadMock } as unknown as FeishuIM,
+      'om_image', 'oc_chat', 'omt_topic', () => true, onStaged,
+    );
+    expect(onStaged).toHaveBeenCalledExactlyOnceWith(discard);
+    expect(discard).not.toHaveBeenCalled();
+  });
+
   it('passes the exact resource owner to the existing downloader', async () => {
     expect(await read()).toEqual([{ url: 'olume-media://image' }]);
     expect(downloadMock).toHaveBeenCalledWith('om_image', [

@@ -15,6 +15,7 @@
  * the Settings → "clear credentials" path (feishuBot:clear IPC).
  */
 
+import { isFeishuMessageId } from './codec.js';
 import { ConnectionRetry } from '../connectionRetry.js';
 import type { FileDeliveryPayload } from './fileDeliveryLedger.js';
 import { BaseIM } from '../BaseIM.js';
@@ -1046,7 +1047,14 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     return outbound.resolveTopicVideo(messageId, chatId, threadId);
   }
 
-  async readHistoryImages(messageId: string, chatId: string, threadId: string, isCurrent?: () => boolean) {
+  async readHistoryImages(
+    messageId: string,
+    chatId: string,
+    threadId: string,
+    isCurrent?: () => boolean,
+    onStaged?: (discard: () => Promise<void>) => void,
+  ) {
+    if (!isFeishuMessageId(messageId)) return [];
     const current = outbound.captureMessageAccess(isCurrent);
     const refs = await outbound.resolveHistoryMessageAttachments(messageId, chatId, threadId, {
       filter: (ref) =>
@@ -1062,6 +1070,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
       await result.discard?.();
       throw new Error('HISTORY_CONNECTION_CHANGED');
     }
+    if (result.discard) onStaged?.(result.discard);
     return result.attachments;
   }
 
