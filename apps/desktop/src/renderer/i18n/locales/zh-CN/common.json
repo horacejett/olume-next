@@ -7647,7 +7647,7 @@
         "codeDetail": "在独立沙箱中运行，无法访问你的文件与网络。",
         "resident": "常驻运行(生效后即启动，不调用也保持后台进程)",
         "residentDetail": "空闲时也占用少量内存；停用或卸载后进程立即关闭。",
-        "subscribeTopics": "接收轮次用量或会话标题等动态，不含消息正文",
+        "subscribeTopics": "接收每轮用量或任务标题等动态，不含消息正文",
         "subscribeMessage": "消息内容事件",
         "subscribeMessageDetail": "接收已保存的用户消息和 AI 回复。附件需单独读取。",
         "subscribeToolExecution": "工具执行过程",
