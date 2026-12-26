@@ -518,6 +518,71 @@ function pushFrames(value: unknown): RemoteAgentPushFrame[] {
   });
 }
 
+export type ProviderShareLeaseRequest =
+  | { op: 'standby-admit'; sourceSessionId: string; sessionId: string; admissionId: string; agentKind: RemoteAgentKind; model: string }
+  | Extract<RemoteAgentRequest, { op: 'direct-release' }>
+  | { op: 'delegate'; action: 'grant' | 'revoke' | 'disarm-standby'; shareId: string; memberId: string; guestDeviceId: string;
+      providerId: string; model: string; sessionId: string; generation?: string; cleanupEpoch?: number;
+      linkedShareAgentNet?: true;
+      standby?: { agentKind: RemoteAgentKind; limit: number | null; only?: true };
+      fastPolicy?: Pick<RemoteAgentFastPolicy, 'group' | 'revision' | 'allowFast'> };
+
+// Only the explicit Host lease assembly understands standby, disarm and linked grants.
+// Keep these requests away from consumers that only distinguish grant from revoke.
+export function parseProviderShareLeaseRequest(value: unknown): ProviderShareLeaseRequest {
+  const v = record(value);
+  switch (v.op) {
+    case 'standby-admit': {
+      const id = /^[A-Za-z0-9_-]{1,128}$/;
+      if (typeof v.sessionId !== 'string' || !id.test(v.sessionId) || typeof v.sourceSessionId !== 'string'
+        || !id.test(v.sourceSessionId) || v.sourceSessionId === v.sessionId
+        || typeof v.admissionId !== 'string' || !ID.test(v.admissionId)
+        || typeof v.model !== 'string' || !v.model || v.model.length > 512 || v.model.includes('\0')) invalid();
+      return { op: 'standby-admit', sessionId: v.sessionId, sourceSessionId: v.sourceSessionId, admissionId: v.admissionId,
+        agentKind: oneOf(v.agentKind, REMOTE_AGENT_KINDS), model: v.model };
+    }
+    case 'direct-release':
+      if (typeof v.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(v.sessionId)
+        || typeof v.generation !== 'string' || !ID.test(v.generation)) invalid();
+      return { op: 'direct-release', sessionId: v.sessionId, generation: v.generation };
+    case 'delegate': {
+      const shareId = providerShareId(v.shareId);
+      const memberId = providerShareId(v.memberId);
+      const guestDeviceId = deviceId(v.guestDeviceId);
+      if (typeof v.providerId !== 'string' || !v.providerId || v.providerId.length > 256 || v.providerId.includes('\0')) invalid();
+      if (typeof v.model !== 'string' || !v.model || v.model.length > 512 || v.model.includes('\0')) invalid();
+      if (typeof v.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(v.sessionId)) invalid();
+      if (v.action !== 'revoke' && (typeof v.generation !== 'string' || !ID.test(v.generation))) invalid();
+      if (v.generation !== undefined && (typeof v.generation !== 'string' || !ID.test(v.generation))) invalid();
+      if (v.cleanupEpoch !== undefined) count(v.cleanupEpoch, Number.MAX_SAFE_INTEGER);
+      let fastPolicy: Extract<ProviderShareLeaseRequest, { op: 'delegate' }>['fastPolicy'];
+      if (v.fastPolicy !== undefined) {
+        const p = record(v.fastPolicy);
+        if (typeof p.group !== 'string' || !/^[A-Za-z0-9_.:-]{1,256}$/.test(p.group)
+          || typeof p.allowFast !== 'boolean') invalid();
+        fastPolicy = { group: p.group as string, allowFast: p.allowFast as boolean,
+          revision: count(p.revision, Number.MAX_SAFE_INTEGER) };
+      }
+      let standby: Extract<ProviderShareLeaseRequest, { op: 'delegate' }>['standby'];
+      if (v.standby !== undefined) {
+        const permit = record(v.standby);
+        if (v.action !== 'grant' || (permit.limit !== null && count(permit.limit, 16) < 1)) invalid();
+        standby = { agentKind: oneOf(permit.agentKind, REMOTE_AGENT_KINDS), limit: permit.limit as number | null,
+          ...(permit.only === true ? { only: true as const } : {}) };
+      }
+      if (v.linkedShareAgentNet !== undefined && (v.action !== 'grant' || v.linkedShareAgentNet !== true)) invalid();
+      return { op: 'delegate', action: oneOf(v.action, ['grant', 'revoke', 'disarm-standby'] as const), shareId, memberId, guestDeviceId,
+        providerId: v.providerId, model: v.model, sessionId: v.sessionId,
+        ...(typeof v.generation === 'string' ? { generation: v.generation } : {}),
+        ...(v.cleanupEpoch !== undefined ? { cleanupEpoch: v.cleanupEpoch as number } : {}),
+        ...(v.linkedShareAgentNet === true ? { linkedShareAgentNet: true as const } : {}),
+        ...(fastPolicy ? { fastPolicy } : {}), ...(standby ? { standby } : {}) };
+    }
+    default:
+      return invalid();
+  }
+}
+
 /** 被控端解析控制端请求；不合法一律抛 `REMOTE_AGENT_INVALID`。 */
 export function parseRemoteAgentRequest(value: unknown): RemoteAgentRequest {
   const v = record(value);
@@ -540,10 +605,6 @@ export function parseRemoteAgentRequest(value: unknown): RemoteAgentRequest {
       if (typeof v.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(v.sessionId)
         || typeof v.running !== 'boolean') invalid();
       return { op: 'direct-status', sessionId: v.sessionId, running: v.running };
-    case 'direct-release':
-      if (typeof v.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(v.sessionId)
-        || typeof v.generation !== 'string' || !ID.test(v.generation)) invalid();
-      return { op: 'direct-release', sessionId: v.sessionId, generation: v.generation };
     case 'direct-switch':
       if (typeof v.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(v.sessionId)) invalid();
       return { op: 'direct-switch', sessionId: v.sessionId };
@@ -566,20 +627,14 @@ export function parseRemoteAgentRequest(value: unknown): RemoteAgentRequest {
         guestDeviceId: deviceId(v.guestDeviceId), sessionId: v.sessionId, generation: v.generation,
         usageId: v.usageId, agentKind: oneOf(v.agentKind, REMOTE_AGENT_KINDS), samples };
     }
+    case 'direct-release':
     case 'delegate': {
-      const shareId = providerShareId(v.shareId);
-      const memberId = providerShareId(v.memberId);
-      const guestDeviceId = deviceId(v.guestDeviceId);
-      if (typeof v.providerId !== 'string' || !v.providerId || v.providerId.length > 256 || v.providerId.includes('\0')) invalid();
-      if (typeof v.model !== 'string' || !v.model || v.model.length > 512 || v.model.includes('\0')) invalid();
-      if (typeof v.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(v.sessionId)) invalid();
-      if (v.action === 'grant' && (typeof v.generation !== 'string' || !ID.test(v.generation))) invalid();
-      if (v.generation !== undefined && (typeof v.generation !== 'string' || !ID.test(v.generation))) invalid();
-      if (v.cleanupEpoch !== undefined) count(v.cleanupEpoch, Number.MAX_SAFE_INTEGER);
-      return { op: 'delegate', action: oneOf(v.action, ['grant', 'revoke'] as const), shareId, memberId, guestDeviceId,
-        providerId: v.providerId, model: v.model, sessionId: v.sessionId,
-        ...(typeof v.generation === 'string' ? { generation: v.generation } : {}),
-        ...(v.cleanupEpoch !== undefined ? { cleanupEpoch: v.cleanupEpoch as number } : {}) };
+      const request = parseProviderShareLeaseRequest(v);
+      if (request.op === 'direct-release') return request;
+      // A standby-only permit must never turn into an ordinary grant on older desktops.
+      if (request.op !== 'delegate' || request.action === 'disarm-standby'
+        || request.fastPolicy || request.standby || request.linkedShareAgentNet) invalid();
+      return { ...request, action: request.action };
     }
     case 'fast-policy': {
       if (typeof v.group !== 'string' || !/^[A-Za-z0-9_.:-]{1,256}$/.test(v.group)
