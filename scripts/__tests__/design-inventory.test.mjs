@@ -1018,8 +1018,9 @@ test('裸圆角统计覆盖 React style 对象的 camelCase borderRadius', (t) =
 
 test('renderer 模块图入口双向核对: index.tsx 的参数→入口模块映射必须与 catalog 一致', () => {
   const actualEntries = extractRendererEntries(fs.readFileSync(RENDERER_INDEX_PATH, 'utf8'));
-  // 与源码实况钉死:当前 3 个参数各自加载的入口模块。
+  // 与源码实况钉死:专用 preload 和 3 个 URL 参数各自加载的入口模块。
   assert.deepEqual(Object.fromEntries(actualEntries), {
+    'window.olumeHostClient': './host-client-entry',
     remoteDesktopViewer: './remote-desktop-viewer-entry',
     resourceUsageWindow: './resource-usage-entry',
     sidebarWindow: './sidebar-window-entry',
@@ -1036,6 +1037,20 @@ test('renderer 模块图入口双向核对: index.tsx 的参数→入口模块�
   for (const [param] of covered) {
     assert.ok(actualEntries.has(param), `已失效模块图入口登记: ${param}`);
   }
+});
+
+test('专用窗口不占用 URL 参数，按条件而非声明顺序关联模块', () => {
+  const source = `
+    const side = urlParams.get('sidebarWindow') === '1';
+    const info = urlParams.get('infoWindow') === '1';
+    const attached = window.olumeHostClient;
+    void (attached ? import('./host') : info ? import('./info') : side ? import('./side') : import('./main'));
+  `;
+  assert.deepEqual(Object.fromEntries(extractRendererEntries(source)), {
+    'window.olumeHostClient': './host',
+    infoWindow: './info',
+    sidebarWindow: './side',
+  });
 });
 
 test('extractRendererEntries: 参数保留但分支换入口模块会被发现(fixture)', () => {

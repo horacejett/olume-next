@@ -365,25 +365,21 @@ export function extractViewEntries(mainEntrySource) {
 }
 
 /**
- * 从 renderer/index.tsx 抽出模块图分发入口：`urlParams.get('<param>')` 条件决定
- * 加载哪个 entry 模块（resource-usage / sidebar-window / main）。
- * 返回「参数名 → 入口模块」映射——只核参数名不够：参数保留但分支改加载别的入口
- * 时（换窗口实现），catalog 的 productionEntry / styleRoots 仍指向旧窗口，
- * --check 却照样通过。映射核对与路由组件核对同构。
+ * \u5206\u53d1\u6761\u4ef6\u53ef\u4ee5\u6765\u81ea URL \u53c2\u6570\u6216\u4e13\u7528 preload\u3002\u6309\u53d8\u91cf\u8ffd\u8e2a\u5404\u4e2a\u5206\u652f\uff0c
+ * \u9632\u6b62\u58f0\u660e\u987a\u5e8f\u548c\u5165\u53e3\u987a\u5e8f\u4e0d\u540c\uff0c\u6216\u65b0\u589e\u72ec\u7acb\u7a97\u53e3\u540e\u9519\u914d\u5176\u4ed6\u7a97\u53e3\u3002
  */
 export function extractRendererEntries(indexSource) {
   const source = stripJsComments(indexSource);
-  // 分发是嵌套三元链：参数条件先集中声明，import 分支按链序展开
-  // `param1 ? import(a) : param2 ? import(b) : ... : import(main)`。
-  // 从后往前配对：非 fallback 的 import 与最近的未消费参数按序对应（链序一致），
-  // 最末的 main 入口是 fallback、无参数，自然不参与映射。
-  const params = [...source.matchAll(/urlParams\.get\('([^']+)'\)/g)].map((m) => m[1]);
-  const imports = [...source.matchAll(/import\('([^']+)'\)/g)].map((m) => m[1]);
+  const selectors = new Map();
+  for (const [, name, param, bridge] of source.matchAll(
+    /\bconst\s+(\w+)\s*=\s*(?:urlParams\.get\(['"]([^'"]+)['"]\)|window\.(\w+))/g,
+  )) {
+    selectors.set(name, param ?? 'window.' + bridge);
+  }
   const mappings = new Map();
-  const conditionalImports = imports.slice(0, params.length);
-  conditionalImports.forEach((entryModule, index) => {
-    if (params[index]) mappings.set(params[index], entryModule);
-  });
+  for (const [, name, entry] of source.matchAll(/(\w+)\s*\?\s*import\(['"]([^'"]+)['"]\)/g)) {
+    mappings.set(selectors.get(name) ?? name, entry);
+  }
   return mappings;
 }
 
@@ -807,6 +803,24 @@ export function catalogSurfaces() {
       ],
       routerPaths: [],
       rendererEntryModules: { resourceUsageWindow: './resource-usage-entry' },
+    },
+    {
+      id: 'desktop.window.host-client',
+      platform: 'desktop',
+      title: '独立 Host 会话窗口',
+      productionEntry: '专用 preload 暴露 window.olumeHostClient → renderer/host-client-entry.tsx',
+      reachableComponents: ['HostClient', 'Workspace', 'OlumeMark', 'Button', 'Textarea'],
+      styleRoots: [
+        'apps/desktop/src/renderer/host-client-entry.tsx',
+        'apps/desktop/src/renderer/host-client.css',
+        'apps/desktop/src/renderer/components/icons/OlumeMark.tsx',
+        'apps/desktop/src/renderer/components/ui/button.tsx',
+        'apps/desktop/src/renderer/components/ui/input.tsx',
+        'apps/desktop/src/renderer/styles/globals.css',
+        'apps/desktop/src/renderer/styles/generated/tokens.css',
+      ],
+      routerPaths: [],
+      rendererEntryModules: { 'window.olumeHostClient': './host-client-entry' },
     },
     {
       id: 'desktop.window.remote-desktop',
