@@ -6,6 +6,8 @@
 
 ## 未发布
 
+- 群聊 WebSocket 在认证成功后声明 20 秒心跳，主动发送原生 ping，回收无响应连接。独立 BOT 的本机预检新增仅供隔离演练的暂停领取与交接验证。[新旧设备和同库回退](docs/upstream-parity/cloud-v206/bot-heartbeat-drain.md)
+
 - 独立 BOT 本机存储工具新增只读 `work-counts`，聚合观察排队、运行、待取消、过期和延期工作。零值无法排除在途请求。[预检与切换限制](docs/bot-work-counts-2026-12-26.md)
 
 - 减少群聊空闲时重复读取消息历史的开销，保留授权检查和任务回执。覆盖待办查询、撤权与延期任务。[验证及独立发布条件](docs/bot-group-polling-2026-12-26.md)
