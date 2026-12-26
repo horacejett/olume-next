@@ -13,7 +13,8 @@
 
 import { z } from 'zod';
 import { throwIpcError } from '../utils/ipcValidate.js';
-import type { CustomMcpListContext } from '../../shared/customMcp.js';
+import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
+import type { CustomMcpInitializeIssue, CustomMcpListContext } from '../../shared/customMcp.js';
 import { BOT_MODEL_CHAIN_MAX, type BotModelRoute } from '../../shared/botModelChain.js';
 import type { BotProfileRuntimeDeps } from './botProfileRuntime.js';
 import {
@@ -29,6 +30,8 @@ import { MAKER_INVOKE } from './channels.js';
 import type { IpcHandlerRegistry } from './ipcHandlerRegistry.js';
 
 export interface McpHandlerDeps {
+  readInitializeIssue?(id: string): CustomMcpInitializeIssue | undefined;
+  isSessionBoundaryPending?(): boolean;
   /** Same registered runtime catalog used by Bot capability tools and hydration. */
   listMcpServers(context: { agentKind: CustomMcpListContext['agentKind']; remoteHostId?: string }): ReturnType<NonNullable<BotProfileRuntimeDeps['listMcpServers']>>;
   resolveBotContext(sessionId: string, chain?: BotModelRoute[]): Promise<{
@@ -56,6 +59,12 @@ export interface McpHandlerDeps {
   getReservedMcpIds?(): string[];
 }
 
+// 只向设置页投影分类和 HTTP 状态码。剔除远端错误、响应头、请求地址等额外字段。
+const initializeIssueSchema = z.object({
+  category: z.enum(['oauth', 'unauthorized', 'server', 'network']),
+  httpStatus: z.number().int().min(100).max(599).optional(),
+});
+
 const listContextSchema = z.object({
   agentKind: z.enum(['claude-code', 'codex', 'pi']),
   botSessionId: z.string().min(1).optional(),
@@ -74,14 +83,33 @@ export function registerMcpHandlers(registry: IpcHandlerRegistry, deps: McpHandl
     const parsed = context === undefined ? undefined : listContextSchema.safeParse(context);
     if (parsed && !parsed.success) throwIpcError('INVALID_PARAMS', 'Invalid MCP catalog context');
     const input = parsed?.data;
+    const owner = getCurrentDbClientSnapshot();
+    const assertCurrent = () => {
+      if (deps.isSessionBoundaryPending?.() || owner !== getCurrentDbClientSnapshot()) {
+        throwIpcError('PRECONDITION_FAILED', '账号已变化，请重新加载自定义 MCP。');
+      }
+    };
+    assertCurrent();
     const runtime = input?.botSessionId
       ? await deps.resolveBotContext(input.botSessionId, input.modelChain)
       : input ? { agentKind: input.agentKind } : undefined;
-    if (input?.botSessionId && !runtime) throwIpcError('NOT_FOUND', 'Canonical Bot task not found');
+    if (input?.botSessionId) {
+      assertCurrent();
+      if (!runtime) throwIpcError('NOT_FOUND', 'Canonical Bot task not found');
+    }
     const servers = await listCustomMcpServers();
-    if (!runtime) return { servers };
+    assertCurrent();
+    if (!runtime) return {
+      servers: servers.map((server) => {
+        const issue = deps.readInitializeIssue?.(server.id);
+        if (!issue) return server;
+        const parsedIssue = initializeIssueSchema.safeParse(issue);
+        return parsedIssue.success ? { ...server, initializeIssue: parsedIssue.data } : server;
+      }),
+    };
     const { agentKind } = runtime;
     const catalog = await deps.listMcpServers(runtime);
+    assertCurrent();
     const available = new Set(catalog
       .filter((entry) => entry.source === 'custom' && entry.available !== false)
       .map((entry) => entry.name));

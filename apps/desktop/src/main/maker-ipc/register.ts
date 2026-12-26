@@ -58,6 +58,7 @@ import { registerMcpAppsIpc } from '../mcp-apps/ipc.js';
 import { createAppMessageSender } from '../mcp-apps/messageSender.js';
 import { MCP_APP_MESSAGE_GUARD, type McpAppMessageGuard } from '../mcp-apps/message.js';
 import { mcpAppModelContext } from '../mcp-apps/runtime.js';
+import { readInitializeIssue, setInitializeIssueListener } from '../mcp-apps/serverProxy.js';
 import { prepareCompanionImportDeletion } from '../bot-import/host.js';
 import { createBotMessageTransport } from './botMessageTransport.js';
 import { MANAGED_LLAMACPP_PROVIDER_ID, llamaCppModelPreset, llamaCppMaxContextSize } from '../../shared/llamaCpp.js';
@@ -7659,7 +7660,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 
   // 自定义 MCP 服务器 CRUD —— CRUD 成功后刷新三个 agent 的 mcpProviders 数组
   // （下次新建会话生效）并广播 MCP_CHANGED 让设置页列表 live 刷新。
+  const broadcastMcpChanged = () => broadcastToAllWindows(MAKER_PUSH.MCP_CHANGED, {});
+  setInitializeIssueListener(broadcastMcpChanged);
   registerMcpHandlers(createElectronIpcHandlerRegistry(), {
+    readInitializeIssue: (id) => readInitializeIssue(getCurrentDbClientSnapshot(), id),
+    isSessionBoundaryPending: isAppSessionBoundaryPending,
     listMcpServers: listBotRuntimeMcpServers,
     resolveBotContext: async (sessionId, chain) => {
       const route = await reconcileBotModelRoute.preview(sessionId, chain);
@@ -7668,7 +7673,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       return meta ? { agentKind: route.agentKind, remoteHostId: meta.remoteHostId } : null;
     },
     refreshProviders: () => refreshCustomMcpProviders(),
-    broadcastChanged: () => broadcastToAllWindows(MAKER_PUSH.MCP_CHANGED, {}),
+    broadcastChanged: broadcastMcpChanged,
     // 内置 server 名对自定义 MCP 是保留名：撞名会在装配层顶替内置 server 并继承
     // 它在 MCP 审批策略里的信任，所以 CRUD 阶段就拒收。
     getReservedMcpIds: () => getBuiltinMcpServerNames(),

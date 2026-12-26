@@ -8335,6 +8335,12 @@
       "save": "Save",
       "editAria": "Edit",
       "deleteAria": "Delete",
+      "initialize": {
+        "oauth": "Bearer authorization required. Check the OAuth token.",
+        "unauthorized": "Unauthorized. Check credentials.",
+        "server": "Server error. Try again later.",
+        "network": "Connection failed. Check the network and URL."
+      },
       "addCustom": {
         "title": "Add MCP server",
         "subtitle": "Enter a remote MCP endpoint (http/sse)"
@@ -11039,6 +11045,7 @@
       "unavailableHint": "Unavailable on this computer or execution target. Configure its connection or system access first.",
       "configure": "Open configuration",
       "empty_toolset": "No built-in tools are available on this execution target.",
+      "mcpLoadFailed": "Couldn’t load the MCP server list.",
       "empty_mcp": "No custom MCP servers have been added.",
       "empty_skill": "No skills are available to select.",
       "inputHandoff": {
