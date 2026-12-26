@@ -18,6 +18,7 @@ import {
   setSchedulerReady,
   resetSchedulerReady,
 } from "./src/main/maker-ipc/schedule.ts";
+import { DrizzleScheduleStorage } from "./src/main/scheduler-host/storage.ts";
 import { GhostScheduleSlot } from "./src/main/cindy-brain/scheduleSlot.ts";
 import { PluginDeviceSync } from "./src/main/cindy-brain/deviceSyncSlot.ts";
 import { createPluginAutomationHostAccess } from "./src/main/cindy-brain/pluginAutomationHostAccessCore.ts";
@@ -48,6 +49,7 @@ vi.mock("./src/main/appSessionState.js", () => ({
     return () => state.listeners.delete(listener);
   },
 }));
+vi.mock("./src/main/localDb/ipc/sessions.js", () => ({ broadcastSessionPatched: vi.fn() }));
 vi.mock("./src/main/localDb/client/current.js", () => ({
   getCurrentDbClientUserId: () => "test-owner",
   getDbClient: () => ({ drizzle: state.db }),
@@ -138,7 +140,7 @@ async function signedIn() {
   return { server, socket, account: pluginAutomationAccount(key) };
 }
 
-function plugin(db: DatabaseSync) {
+function plugin(db: DatabaseSync, selected: InstalledGhost = ghost) {
   db.exec(
     "CREATE TABLE schedules(id TEXT,name TEXT,status TEXT,primary_host_key TEXT); INSERT INTO schedules VALUES('other','Other','active','public/notes')",
   );
@@ -152,8 +154,8 @@ function plugin(db: DatabaseSync) {
   const access = createPluginAutomationHostAccess({ account: pluginAutomationAccount, confirm, t: (s) => s });
   const service = new PluginDeviceSync({
     scope: () => String(state.generation),
-    getGhost: () => ghost,
-    listGhosts: () => [ghost],
+    getGhost: () => selected,
+    listGhosts: () => [selected],
     keys: { prepare: vi.fn(), getIdentity: vi.fn(), getPeerPublicKey: vi.fn(), pinPeerPublicKey: vi.fn() },
     deliver: vi.fn(),
     automationHost: (...args) => access(...args, true),
@@ -162,10 +164,59 @@ function plugin(db: DatabaseSync) {
   return {
     service,
     confirm,
-    read: () => service.handle(ghost.instanceKey!, { op: "automationHost" }),
+    read: () => service.handle(selected.instanceKey!, { op: "automationHost" }),
     choose: (revision: number, useThisDevice: boolean, extra: Record<string, unknown> = {}) =>
-      service.handle(ghost.instanceKey!, { op: "selectAutomationHost", revision, useThisDevice, ...extra }),
+      service.handle(selected.instanceKey!, {
+        op: "selectAutomationHost",
+        revision,
+        useThisDevice,
+        ...extra,
+      }),
   };
+}
+
+async function saveDraft(
+  h: ReturnType<typeof makeHarness>,
+  selected: InstalledGhost,
+  instance: string,
+  preRunCheck = false,
+) {
+  const drafts: GhostScheduleDraftPush[] = [];
+  const slot = new GhostScheduleSlot({
+    getGhost: () => selected,
+    sendToWindow: (payload) => {
+      drafts.push(payload);
+      return true;
+    },
+  });
+  expect(
+    slot.handleRequest(instance, {
+      name: "测试",
+      prompt: "核对本地笔记",
+      primaryDeviceOnly: true,
+      primaryHostKey: "public/other",
+      ...(preRunCheck ? { preRunCheck: true } : {}),
+    }),
+  ).toEqual({ ok: true });
+  const intent = readPluginScheduleCreateIntent(
+    pluginScheduleNavigationState({ kind: "plugin-schedule-draft", ...drafts[0] }),
+  )!;
+  const input = buildScheduleInput(makeForm(buildPluginScheduleFormOverrides(intent)));
+  expect(input.primaryHostKey).toBe(key);
+  expect(h.storage.schedules.size).toBe(0);
+  registerScheduleHandlers();
+  // 创建入口只应调用内存调度器。若绕过引擎访问桌面持久库，立即失败。
+  setSchedulerReady(
+    h.scheduler,
+    new DrizzleScheduleStorage(() => {
+      throw Error("合成任务禁止访问桌面持久库");
+    }),
+  );
+  const saved = await state.handlers.get("maker:schedule:create")!({}, input);
+  expect(saved.primaryHostKey).toBe(key);
+  expect(await h.scheduler.get(saved.id)).toMatchObject({ primaryHostKey: key });
+  expect(state.actions).toEqual([]);
+  return { saved, draft: drafts[0], input };
 }
 
 test("插件确认、草稿、表单、IPC 保存和调度器走同一组织键，实际续租后释放", async () => {
@@ -201,39 +252,12 @@ test("插件确认、草稿、表单、IPC 保存和调度器走同一组织键�
       ok: false,
       errorCode: "TARGET_UNAVAILABLE",
     });
-    const drafts: GhostScheduleDraftPush[] = [];
-    const slot = new GhostScheduleSlot({
-      getGhost: () => ghost,
-      sendToWindow: (payload) => {
-        drafts.push(payload);
-        return true;
-      },
-    });
-    expect(
-      slot.handleRequest(ghost.instanceKey!, {
-        name: "测试",
-        prompt: "核对本地笔记",
-        primaryDeviceOnly: true,
-        primaryHostKey: "public/other",
-      }),
-    ).toEqual({ ok: true });
-    const intent = readPluginScheduleCreateIntent(
-      pluginScheduleNavigationState({ kind: "plugin-schedule-draft", ...drafts[0] }),
-    )!;
-    const input = buildScheduleInput(makeForm(buildPluginScheduleFormOverrides(intent)));
-    expect(input.primaryHostKey).toBe(key);
-    expect(h.storage.schedules.size).toBe(0);
-    registerScheduleHandlers();
-    setSchedulerReady(h.scheduler, h.storage);
-    const saved = await state.handlers.get("maker:schedule:create")!({}, input);
-    expect(saved.primaryHostKey).toBe(key);
-    expect(await h.scheduler.get(saved.id)).toMatchObject({ primaryHostKey: key });
-    expect(state.actions).toEqual([]);
+    const { saved } = await saveDraft(h, ghost, ghost.instanceKey!);
     db.prepare("INSERT INTO schedules VALUES(?,?,?,?)").run(
       saved.id,
       saved.name,
       saved.status,
-      saved.primaryHostKey,
+      saved.primaryHostKey ?? null,
     );
     expect(await p.read()).toMatchObject({ localSchedule: "active" });
     await h.scheduler.runNow(saved.id);
@@ -322,8 +346,7 @@ test.each(["登出", "从另一台电脑移除设备"])(
   },
 );
 
-test("另一台电脑接管后须等旧任务中止并释放，才能执行一次", async () => {
-  const { server, running, pending } = await beginLongRun();
+async function takeOver(server: Awaited<ReturnType<typeof fixture>>) {
   const second = await server.login("alice", "computer-b");
   await connect(server.base, second.accessToken);
   // 第二台用独立身份发出 HTTP。第一台继续保持原会话，直到守卫收到续租失败并释放。
@@ -337,6 +360,12 @@ test("另一台电脑接管后须等旧任务中止并释放，才能执行一�
   expect(await selected.json()).toMatchObject({ deviceId: "computer-b", revision: 2, isPrimary: true });
   const busy = await send("/run", "POST", { action: "acquire", runId: "early" });
   expect(await busy.json()).toMatchObject({ granted: false });
+  return second;
+}
+
+test("另一台电脑接管后须等旧任务中止并释放，才能执行一次", async () => {
+  const { server, running, pending } = await beginLongRun();
+  const second = await takeOver(server);
   await pending;
   expect(running.signal.aborted).toBe(true);
   expect(state.actions.map((a) => [a.action, a.granted])).toEqual([

@@ -17,7 +17,10 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const revision = "f061e070be0244cd6bd2ee7c16f15838bd397871";
+const baseline = process.argv.includes("--baseline");
+const revision = baseline
+  ? "f061e070be0244cd6bd2ee7c16f15838bd397871"
+  : "4351931a7f77d1456ab0f46edbd05f4d73f1d050";
 assert(process.argv[2], "请指定已安装依赖且包含候选提交的本地桌面仓");
 const repo = resolve(process.argv[2]);
 const work = join(root, ".codex-audit");
@@ -49,9 +52,20 @@ const tests = [
   "renderer/features/scheduler/lib/__tests__/scheduleFormLogic",
   "main/maker-ipc/__tests__/scheduleIntervalJsonBoundary",
   "main/maker-ipc/__tests__/scheduleReadiness",
+  ...(baseline
+    ? []
+    : [
+        "main/cindy-brain/__tests__/ghostInstallConsent",
+        "main/cindy-brain/__tests__/ghostInstallReceipt",
+        "main/cindy-brain/__tests__/subscriptionGateway",
+        "main/cindy-brain/__tests__/scheduleControlPointGate",
+        "main/scheduler-host/__tests__/schedulerQueueWiring",
+      ]),
 ].map((name) => "src/" + name + ".test.ts");
 try {
-  for (const commit of ["08e511529b", "14a73c5a29"]) git("merge-base", "--is-ancestor", commit, revision);
+  const required = ["08e511529bc05881aa2ca053c3be25f303ad0857", "14a73c5a293064ccd45866329a9e551700da34ec"];
+  if (!baseline) required.push("9ea7489e8713563fe0e22f2c53d7c8649d5cbbdc");
+  for (const commit of required) git("merge-base", "--is-ancestor", commit, revision);
   for (const file of ["LICENSE", "NOTICE", "pnpm-lock.yaml"]) {
     assert.equal(git("rev-parse", revision + ":" + file), git("hash-object", join(repo, file)), file);
   }
@@ -70,6 +84,8 @@ try {
     "apps/desktop/resources",
     "tools",
     "apps/desktop/package.json",
+    "apps/desktop/env.d.ts",
+    "apps/desktop/tsconfig.json",
     "packages",
     "package.json",
     "scripts/shared",
@@ -113,7 +129,8 @@ try {
   const form = join(cwd, "src/renderer/features/scheduler/lib/__tests__");
   writeFileSync(
     join(form, "candidate-form.ts"),
-    fragment(join(form, "scheduleFormLogic.test.ts"), "function makeForm(", "const hasKey =") +
+    "import type { ScheduleFormState } from '../scheduleFormLogic';\n" +
+      fragment(join(form, "scheduleFormLogic.test.ts"), "function makeForm(", "const hasKey =") +
       "\nexport {makeForm};\n",
   );
   // 旧云端保持原版 501，禁止用手写成功回执掩盖版本不兼容。
@@ -142,7 +159,63 @@ try {
     linkWorkspace(root, legacy, links);
   }
   const loop = "candidate-loopback.test.ts";
-  writeFileSync(join(cwd, loop), readFileSync(new URL("./candidate-loopback.ts", import.meta.url)));
+  let suite = readFileSync(new URL("./candidate-loopback.ts", import.meta.url), "utf8");
+  if (!baseline) {
+    // 按原有作用域装入桌面接线，避免为测试重写门控顺序。旧候选没有这些入口。
+    const main = join(cwd, "src/main");
+    const hooks = fragment(
+      join(main, "cindy-brain/index.ts"),
+      "export async function screenGhostControlPoint(",
+      "/**",
+    );
+    const deps = fragment(
+      join(main, "bootstrap-electron.ts"),
+      "screenControlPoint: screenGhostControlPoint,",
+      "      maker,",
+    );
+    const runner = fragment(
+      join(main, "scheduler-host/index.ts"),
+      "  const baseRunner: ScheduleRunner",
+      "  // 双开让位开关",
+    );
+    assert(hooks.includes("export function resolveGhostControlPointPlugin("));
+    assert(deps.includes("resolvePreRunPlugin:"));
+    assert(runner.includes("withPluginAutomationHost(baseRunner, pluginAutomationAccount)"));
+    const control = readFileSync(new URL("./candidate-control.ts", import.meta.url), "utf8");
+    suite +=
+      "\n" +
+      control
+        .replace("// @control-hooks", () => hooks.replaceAll("export ", ""))
+        .replace("// @control-deps", () => deps)
+        .replace("// @control-runner", () => runner);
+  }
+  writeFileSync(join(cwd, loop), suite);
+  if (process.argv.includes("--typecheck")) {
+    // 桌面和云仓各有自己的依赖树。只在导出目录恢复工作区链接，按云宿主的 Node 22 类型检查。
+    linkWorkspace(repo, source, "apps/desktop/node_modules/cindy-tools");
+    const mime = "packages/remote-file-service/node_modules/mime";
+    symlinkSync(join(repo, mime), join(source, mime), "junction");
+    const types = join(cwd, "candidate-types.json");
+    writeFileSync(
+      types,
+      JSON.stringify({
+        extends: "./tsconfig.json",
+        compilerOptions: {
+          noEmit: true,
+          allowImportingTsExtensions: true,
+          types: ["node", "vitest/globals"],
+          typeRoots: [join(root, "node_modules/@types"), join(source, "node_modules")],
+        },
+        include: [loop, "env.d.ts", "src/**/*.d.ts"],
+      }),
+    );
+    execFileSync(
+      process.execPath,
+      ["--max-old-space-size=12288", join(repo, "node_modules/typescript/bin/tsc"), "-p", types],
+      { cwd, env, stdio: "inherit" },
+    );
+    console.log("候选回环类型检查通过");
+  }
   const config = join(dir, "vitest.config.mjs");
   writeFileSync(
     config,

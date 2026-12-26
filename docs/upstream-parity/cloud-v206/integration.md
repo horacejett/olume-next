@@ -2,6 +2,8 @@
 
 2026-12-26，macOS arm64。两项独立云改动在隔离环境通过。桌面候选沿用现有接口即可，无需为这两个专项追加代码。正式安装保护、伙伴工作提示仍关闭，云服务未部署。
 
+新增[运行前插件检查与租约联验](schedule-control.md)。默认命令已固定到桌面 `4351931a7f`，本页原快照使用 `--baseline` 复验。
+
 ## 来源与范围
 
 - 云仓基线 `650b7827a1775cd37ca051d10e285de1d0aa8764`。伙伴修复 `c85b9c1fb90246fe33aa486e60d2c8e3cd3fe329` 与插件主机 `3220378ccb034bc943bf0ce617386aa96eb5daac` 在 `c4007716a55cdbaa961882db851f3f08a24229c9` 合并。云仓单独递增 patch，未修改桌面、依赖、生产配置或数据。
@@ -27,7 +29,7 @@
 在有 Git 历史及已按各自锁文件安装依赖的云仓执行。Node 22.22.3、pnpm 10.33.2、Vitest 3.2.7。`CANDIDATE_DESKTOP` 指向含上述候选和历史提交的桌面仓，候选锁文件 blob 为 `c14f68e0837ffeccd30411e6850574576ea5ae6d`。`OLUME_CLIENT_SOURCE` 指向保留历史引用与依赖的桌面仓。`OLUME_V180_SOURCE`、`OLUME_V192_SOURCE`、`OLUME_V206_SOURCE` 指向相应上游导出源码根，含所需工作区链接。使用本地源码，临时 HOME 和回环服务，无需正式登录。
 
 ```sh
-node docs/upstream-parity/cloud-v206/candidate.mjs "$CANDIDATE_DESKTOP"
+node docs/upstream-parity/cloud-v206/candidate.mjs "$CANDIDATE_DESKTOP" --baseline
 node docs/upstream-parity/cloud-v192-desktop/verify.mjs "$CANDIDATE_DESKTOP" --candidate
 env -u NODE_USE_ENV_PROXY pnpm exec vitest run --maxWorkers=2 --testTimeout=30000 --hookTimeout=60000 \
   services/companion-cloud services/bot-worker.test.ts services/bot-auth-bridge.test.ts \
