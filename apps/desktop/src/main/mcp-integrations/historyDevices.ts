@@ -3,12 +3,12 @@ import {
   DeviceLinkError,
   type InvokeResultPayload,
 } from '@cindy/device-link';
-import { isCindyApp, isMobilePlatform } from '@cindy/maker-shared/device-list';
+import { isOlumeApp, isMobilePlatform } from '@cindy/maker-shared/device-list';
 import type { HistoryRemoteDeps, HostDeviceEntry, HostDevicesResult } from '@cindy/mcps';
 import type { DeviceLinkDeviceView } from '../../shared/deviceLinkIpc.js';
 import { classifyRemoteHistoryError } from './remoteChatHistory.js';
 
-// 沿用 Cindy v0.1.198 设备目录。HarmonyOS 仅在此查询排除，保持其他控制入口的现有范围。
+// 与设备切换列表共用平台和应用筛选，不能将移动网页列为执行电脑。
 export function projectHostDevices(devices: readonly DeviceLinkDeviceView[]): HostDeviceEntry[] {
   const result: HostDeviceEntry[] = devices
     .filter((d) => {
@@ -16,7 +16,7 @@ export function projectHostDevices(devices: readonly DeviceLinkDeviceView[]): Ho
       // 保留 local 和 all 的路由含义，拒绝能改变 device::session 解析结果的远端标识。
       const id = d.deviceId;
       if (!id || id.trim() !== id || id === 'local' || id === 'all' || id.includes('::')) return false;
-      return isCindyApp(d.app) && !isMobilePlatform(d.platform) && d.platform !== 'harmonyos';
+      return isOlumeApp(d.app) && !isMobilePlatform(d.platform);
     })
     .map((d) => ({
       deviceId: d.isSelf ? 'local' : d.deviceId,

@@ -4,6 +4,7 @@ import {
   deviceAccessState,
   isControllableDevice,
   platformLabel,
+  toDeviceListItem,
   toDeviceListItems,
   type DeviceListDeviceLike,
   visibleDeviceListItems,
@@ -32,6 +33,10 @@ describe('shared device list presentation model', () => {
     expect(isControllableDevice(device({ isSelf: true }))).toBe(false);
     expect(isControllableDevice(device({ platform: 'ios' }))).toBe(false);
     expect(isControllableDevice(device({ platform: 'android' }))).toBe(false);
+    expect(toDeviceListItem(device({ platform: 'harmonyos' }))).toMatchObject({ state: 'ready', canOpen: false });
+    expect(toDeviceListItem(device({ platform: 'web' })).canOpen).toBe(false);
+    expect(isControllableDevice(device({ app: 'olume' }))).toBe(true);
+    expect(isControllableDevice(device({ app: 'other-client' }))).toBe(false);
   });
 
   it('uses user-facing platform labels', () => {
@@ -40,6 +45,7 @@ describe('shared device list presentation model', () => {
     expect(platformLabel('linux')).toBe('Linux');
     expect(platformLabel('ios')).toBe('iOS');
     expect(platformLabel('android')).toBe('Android');
+    expect(platformLabel('harmonyos')).toBe('HarmonyOS');
     expect(platformLabel(null)).toBe('Unknown');
   });
 
@@ -59,6 +65,9 @@ describe('shared device list presentation model', () => {
       device({ deviceId: 'self', isSelf: true }),
       device({ deviceId: 'phone', platform: 'ios' }),
       device({ deviceId: 'tablet', platform: 'android' }),
+      device({ deviceId: 'harmony-phone', platform: 'harmonyos', remoteControlEnabled: false }),
+      device({ deviceId: 'h5', platform: 'web', remoteControlEnabled: false }),
+      device({ deviceId: 'other', app: 'other-client' }),
       device({ deviceId: 'disabled', name: 'Charlie', remoteControlEnabled: false }),
       device({ deviceId: 'busy', name: 'Alpha', busy: true }),
       device({ deviceId: 'revoked', name: 'Delta' }),

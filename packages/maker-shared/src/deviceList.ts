@@ -14,6 +14,7 @@ export interface DeviceListDeviceLike {
   name: string;
   online: boolean;
   platform: string | null;
+  app?: string;
   remoteControlEnabled: boolean;
 }
 
@@ -43,19 +44,20 @@ export interface DeviceListPresentation {
 }
 
 export function isControllableDevice(device: DeviceListDeviceLike): boolean {
-  return device.online && device.remoteControlEnabled && !device.isSelf && !isMobilePlatform(device.platform);
+  return device.online && device.remoteControlEnabled && !device.isSelf && isOlumeApp(device.app) && !isMobilePlatform(device.platform);
 }
 
-// Cindy v0.1.198 同账号设备协议。旧版目录可缺少应用标识。
-export function isCindyApp(app: string | null | undefined): boolean {
-  return app == null || app === 'cindy';
+// 兼容未标注应用的设备目录和旧版协议。应用标识只用于展示筛选，不能代替账号授权。
+export function isOlumeApp(app: string | null | undefined): boolean {
+  return app == null || app === 'olume' || app === 'cindy';
 }
 
 /**
  * Mobile clients can control desktop hosts, but they cannot be controlled as remote targets.
  */
 export function isMobilePlatform(platform: string | null | undefined): boolean {
-  return platform === 'ios' || platform === 'android';
+  // H5 使用 web 上报，是控制端。这里不参与服务端或 IPC 的授权判断。
+  return platform === 'ios' || platform === 'android' || platform === 'harmonyos' || platform === 'web';
 }
 
 /**
@@ -76,7 +78,7 @@ export function toDeviceListItems<TDevice extends DeviceListDeviceLike>(
 ): DeviceListItem<TDevice>[] {
   return devices
     .map((device) => toDeviceListItem(device, now, revokedDevices, localizer))
-    .filter((item) => item.state !== 'self' && !isMobilePlatform(item.device.platform))
+    .filter((item) => item.state !== 'self' && isOlumeApp(item.device.app) && !isMobilePlatform(item.device.platform))
     .map((item, index) => ({ index, item }))
     .sort((a, b) => compareDeviceListItems(a.item, b.item) || a.index - b.index)
     .map(({ item }) => item);
@@ -121,7 +123,7 @@ export function toDeviceListItem<TDevice extends DeviceListDeviceLike>(
   return {
     device,
     state,
-    canOpen: state === 'ready' || state === 'busy',
+    canOpen: isControllableDevice(device) && (state === 'ready' || state === 'busy'),
     statusLabel: deviceStatusLabel(state, localizer),
     statusDetail: deviceStatusDetail(device, state, now, localizer),
   };
@@ -190,6 +192,7 @@ export function platformLabel(platform: string | null): string {
   if (platform === 'linux') return 'Linux';
   if (platform === 'ios') return 'iOS';
   if (platform === 'android') return 'Android';
+  if (platform === 'harmonyos') return 'HarmonyOS';
   return platform || 'Unknown';
 }
 

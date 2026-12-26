@@ -54,6 +54,7 @@ describe('desktop history discovery/transport', () => {
       device('other-app', { app: 'other-client' }),
       device('local'), device('all'), device('other::mac'), device(' mac '),
       device('phone-harmony', { platform: 'harmonyos' }),
+      device('h5', { platform: 'web', remoteControlEnabled: false }),
       device('phone', { platform: 'ios' }),
       device('disabled', { controlEnabled: false }),
       device('sleeping', { online: false }),
@@ -180,12 +181,13 @@ describe('desktop history discovery/transport', () => {
   });
 
   // Cindy v0.1.198 原测，和既有历史查询共用同一份授权设备目录。
-  it('projects host_devices entries with online and remote availability flags, excluding phones and non-Cindy apps', () => {
+  it('projects host_devices entries with online and remote availability flags, excluding mobile controllers and unrelated apps', () => {
     expect(projectHostDevices([
       device('self', { isSelf: true, online: false }),
-      device('mac'),
+      device('mac', { app: 'olume' }),
       device('phone-android', { platform: 'android' }),
       device('phone-harmony', { platform: 'harmonyos' }),
+      device('h5', { platform: 'web', remoteControlEnabled: false }),
       device('other-app', { app: 'other-client' }),
       device('disabled', { remoteControlEnabled: false }),
       device('sleeping', { online: false }),
