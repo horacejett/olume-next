@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { sharedTaskHostPeer } from '@cindy/device-link';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -283,7 +284,7 @@ describe('OrcaWorkerPanel worker on another computer', () => {
     expect(mocks.sessionViewProps).toMatchObject({ sessionIdProp: 'proxy-1' });
   });
 
-  it('offers execution devices only for a confirmed local Lead and local Agent', () => {
+  it('offers execution devices for a confirmed local or controlled Lead with its own Agent', () => {
     const { rerender } = render(
       <OrcaWorkerPanel leadSessionId="lead-1" deviceId={null} agentDeviceId={null} viewVisible />,
     );
@@ -291,6 +292,10 @@ describe('OrcaWorkerPanel worker on another computer', () => {
     rerender(<OrcaWorkerPanel leadSessionId="lead-1" deviceId={null} agentDeviceId={null} sshRemote viewVisible />);
     expect(mocks.createProps.executionDevicesEnabled).toBe(false);
     rerender(<OrcaWorkerPanel leadSessionId="lead-1" deviceId="dev-1" agentDeviceId={null} viewVisible />);
+    expect(mocks.createProps.executionDevicesEnabled).toBe(true);
+    rerender(<OrcaWorkerPanel leadSessionId="lead-1" deviceId={sharedTaskHostPeer('st-1', 'dev-1')} agentDeviceId={null} viewVisible />);
+    expect(mocks.createProps.executionDevicesEnabled).toBe(false);
+    rerender(<OrcaWorkerPanel leadSessionId="lead-1" deviceId="dev-1" agentDeviceId="agent-pc" viewVisible />);
     expect(mocks.createProps.executionDevicesEnabled).toBe(false);
     rerender(<OrcaWorkerPanel leadSessionId="lead-1" deviceId={null} agentDeviceId="agent-pc" viewVisible />);
     expect(mocks.createProps.executionDevicesEnabled).toBe(false);

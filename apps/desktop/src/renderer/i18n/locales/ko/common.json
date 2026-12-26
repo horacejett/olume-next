@@ -16777,6 +16777,8 @@
       "initialTaskPlaceholder": "이 Worker 에게 보낼 선택적 첫 작업",
       "enableCollabTitle": "협업 시작",
       "enableCollabSubmit": "협업 시작",
+      "leadComputer": "Lead의 컴퓨터",
+      "deviceUnavailable": "사용 불가",
       "executionDeviceLabel": "실행 기기",
       "thisComputer": "이 기기",
       "deviceOnline": "온라인",

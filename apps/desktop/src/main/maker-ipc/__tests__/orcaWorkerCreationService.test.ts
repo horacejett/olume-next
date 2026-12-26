@@ -355,6 +355,7 @@ describe('Worker running on another device (execution device)', () => {
     const result = await service.createWorker({
       leadSessionId: 'lead-1', role: '转写', label: 'transcribe', agent: 'claude-code',
       executionDeviceId: 'mac-mini', workingDir: '/Users/demo/Interviews', model: 'only-on-device',
+      providerId: 'hidden-provider',
     });
     expect(result).toMatchObject({
       ok: true,
@@ -365,6 +366,7 @@ describe('Worker running on another device (execution device)', () => {
     expect(deps.openRemoteWorker).toHaveBeenCalledWith(expect.objectContaining({
       deviceId: 'mac-mini', workerId: 'worker-1', teamId: 'team-1', leadSessionId: 'lead-1',
       label: 'transcribe', role: '转写', agent: 'claude-code', model: 'only-on-device',
+      providerId: 'hidden-provider',
       permissionMode: 'auto', workingDir: '/Users/demo/Interviews', title: 'Worker · 转写 · transcribe',
     }));
     expect(deps.addOrUpdateWorker).not.toHaveBeenCalled();

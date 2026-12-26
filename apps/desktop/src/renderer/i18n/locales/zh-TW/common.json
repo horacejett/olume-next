@@ -16776,6 +16776,8 @@
       "initialTaskPlaceholder": "給這個 Worker 的可選第一條任務",
       "enableCollabTitle": "開啟協同",
       "enableCollabSubmit": "開啟協同",
+      "leadComputer": "Lead 所在電腦",
+      "deviceUnavailable": "暫不可用",
       "executionDeviceLabel": "執行裝置",
       "thisComputer": "本機",
       "deviceOnline": "線上",

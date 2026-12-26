@@ -71,6 +71,23 @@ describe('enableRemoteCollabForSession', () => {
     expect(enableOrca).toHaveBeenCalledWith('lead-1', expect.objectContaining({ agentDeviceId: 'office' }));
   });
 
+  // #16149. The execution computer owns this provider, not the remote Lead.
+  // The real handoff must retain all three fields and refuse peers without permission support.
+  it('passes the execution computer, model source and folder through capability-checked handoff', async () => {
+    const options = {
+      workerAgent: 'codex' as const, executionDeviceId: 'work-pc', workingDir: '/worker',
+      providerId: 'hidden-provider', model: 'codex/gpt-5.5',
+    };
+    getCapabilities.mockResolvedValue({ supportsOrcaWorkerPermissionMode: false });
+    await expect(enableRemoteCollabForSession({ ...params, options })).rejects.toThrow('DEVICE_LINK_CHANNEL_NOT_ALLOWED');
+    expect(enableOrca).not.toHaveBeenCalled();
+    getCapabilities.mockClear().mockResolvedValue({ supportsOrcaWorkerPermissionMode: true });
+    enableOrca.mockResolvedValue({ workerSessionId: 'worker-1' });
+    await expect(enableRemoteCollabForSession({ ...params, options })).resolves.toEqual({ focusWorkerSessionId: 'worker-1' });
+    expect(getCapabilities).toHaveBeenCalledExactlyOnceWith('dev-1', 'claude-code');
+    expect(enableOrca).toHaveBeenCalledExactlyOnceWith('lead-1', expect.objectContaining(options));
+  });
+
   it('成功路径:回传 worker session,并 fire-and-forget 刷镜像', async () => {
     enableOrca.mockResolvedValue({
       workerSessionId: 'worker-1',

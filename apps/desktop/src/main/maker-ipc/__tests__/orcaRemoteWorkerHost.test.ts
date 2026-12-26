@@ -84,6 +84,8 @@ describe('orca remote worker host', () => {
     const { host, deps } = setup();
     const result = await host.open({
       ...request,
+      model: 'claude-opus-5-5',
+      providerId: 'hidden-provider',
       leadDeviceId: 'spoofed',
       leadDeviceName: 'spoofed',
     });
@@ -95,7 +97,9 @@ describe('orca remote worker host', () => {
       effort: 'medium',
     });
     expect(deps.openSession).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: 'w_remote_1', permissionMode: 'auto' }),
+      expect.objectContaining({
+        sessionId: 'w_remote_1', permissionMode: 'auto', model: 'claude-opus-5-5', providerId: 'hidden-provider',
+      }),
       {
         leadDeviceId: 'dev-xdpc',
         leadDeviceName: 'XD-PC',

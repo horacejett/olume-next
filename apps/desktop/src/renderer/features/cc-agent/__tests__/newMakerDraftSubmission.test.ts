@@ -11,6 +11,7 @@ import { resolveDraftModelGroup } from '../../model-groups/draftModelGroupRoutin
 import * as draftEffort from '../newMakerDraftModelPrefs';
 import { resolveDeviceLinkSubmission } from '../deviceLinkCreateArgs';
 import { parseRemoteWorktreeCreateResult } from '../remotePrecreatedWorktree';
+import { deviceDisplayName } from '@/lib/deviceName';
 import { create as createSessionViaIpc } from '@/lib/sessionService';
 import type { Effort } from '@/lib/userPreferences.types';
 import type { AgentSkillCommand } from '@cindy/maker-core';
@@ -208,6 +209,7 @@ async function submit(options: {
     effectiveRemoteHostId: options.remoteHostId, effectiveAgentDeviceId: options.agentDeviceId,
     effectiveWorkingDir: hasWorktree ? baseRepo : options.remoteHostId ? '/remote/project' : null,
     effectiveExtraDirs: [], effectiveWritableDirs: [], effectiveFastMode: false, effectivePlanMode: false,
+    deviceDisplayName,
     effectiveDeviceLinkDeviceId: options.deviceId, effectiveDeviceLinkDeviceName: options.deviceId, catalogDeviceId: options.deviceId,
     agentCatalogProviders: providers, deviceProvidersLoading: false,
     matchNavigationCommandName: () => null,

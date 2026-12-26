@@ -1,3 +1,4 @@
+import { setCurrentAuthDeviceId, useCurrentAuthDeviceId } from '@/lib/authDeviceIdStore';
 import { resetTaskTagCatalogCache } from '@/features/task-tags/taskTagEvents';
 import {
   createContext,
@@ -384,6 +385,7 @@ export function AuthProvider({
       setIsAuthenticated(state.isAuthenticated);
       setIsCanary(state.isCanary);
       setDeviceId(state.deviceId);
+      setCurrentAuthDeviceId(state.deviceId);
       setHasAccountDeletionReceipt(state.hasAccountDeletionReceipt);
       setAccountDeletionRestored(state.accountDeletionRestored);
       setCredentialStoreUnavailable(state.credentialStoreUnavailable);
@@ -746,12 +748,12 @@ export function AuthProvider({
 }
 
 /**
- * 本机设备 id（与 device-link 的本机 deviceId 同源）；不在 AuthProvider 内（独立预览、
- * 单测）或尚未初始化时为 null。只读展示用途（如判断一条消息是不是本机发出的），
+ * 本机设备 id（与 device-link 的本机 deviceId 同源）；初始化前为 null。
+ * 供视图判断设备归属，
  * 不抛错，便于在任意聊天视图里调用。
  */
 export function useOptionalAuthDeviceId(): string | null {
-  return useContext(AuthContext)?.deviceId ?? null;
+  return useCurrentAuthDeviceId() ?? null;
 }
 
 /** 当前登录的账号(昵称、头像)；不在 AuthProvider 内或未登录时为 null。只读展示用途，不抛错。 */
