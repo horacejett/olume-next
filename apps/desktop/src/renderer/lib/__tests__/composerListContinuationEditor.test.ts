@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
+import { serializeEditorContent } from '@/components/new-chat/composerContentSerialization';
 import { Editor } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import Paragraph from '@tiptap/extension-paragraph';
@@ -44,6 +45,18 @@ afterEach(() => {
 });
 
 describe('applyListContinuation on a real editor', () => {
+  it('continues a top-level quote into its own paragraph without changing the sent text', () => {
+    const ed = makeEditor(['> 引用']);
+    expect(applyListContinuation(ed.view)).toBe(true);
+    expect(ed.state.doc.childCount).toBe(2);
+    expect(docText(ed)).toBe('> 引用\n> ');
+
+    expect(applyListBackspace(ed.view)).toBe(true);
+    ed.commands.insertContent('评论');
+    expect(ed.state.doc.childCount).toBe(2);
+    expect(serializeEditorContent(ed).text).toBe('> 引用\n评论');
+  });
+
   it('continues an ordered list with the incremented prefix', () => {
     const ed = makeEditor(['1. test']);
     expect(applyListContinuation(ed.view)).toBe(true);

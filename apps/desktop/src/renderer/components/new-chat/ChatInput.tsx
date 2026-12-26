@@ -42,6 +42,8 @@ import {
   ComposerBulletList,
   ComposerListItem,
   ComposerOrderedList,
+  handleComposerListTab,
+  handleComposerTextPaste,
   handleStructuredListBackspace,
   handleStructuredListBreak,
   hasTrailingPlainListParagraph,
@@ -2330,7 +2332,7 @@ export function ChatInput({
     editable: !composerEditorLocked,
     extensions: [
       Document,
-      Paragraph,
+      Paragraph.configure({ HTMLAttributes: { dir: 'auto' } }),
       Text,
       ComposerListItem,
       ComposerBulletList,
@@ -2430,7 +2432,7 @@ export function ChatInput({
         }
         return false;
       },
-      handlePaste(view, event) {
+      handlePaste(view, event, slice) {
         if (composerMutationLockedRef.current) return true;
         onComposerTypingRef.current?.();
         // Intercept clipboard file/folder/image. Three sources to handle,
@@ -2625,19 +2627,7 @@ export function ChatInput({
           }
           return true;
         }
-        // When clipboard carries both HTML and plain text (common when
-        // copying links from Feishu / Slack / Notion / Claude Code), the
-        // HTML payload looks like <a href="...">Page Title</a>. Default
-        // ProseMirror parsing strips the <a> tag (no Link mark installed)
-        // and keeps only the visible text — turning the URL into a title.
-        // Force plain text in this case so the raw URL is preserved.
-        // (自家 chip 标记的 HTML 已在管线第 0 步交回 ProseMirror,不会走到这。)
-        if (html && text) {
-          event.preventDefault();
-          view.dispatch(view.state.tr.insertText(text));
-          return true;
-        }
-        return false;
+        return text ? handleComposerTextPaste(view, text, html, slice) : false;
       },
       handleDrop(_view, event) {
         // Session-link drops are inserted by the outer composer drop handler.
@@ -2677,6 +2667,11 @@ export function ChatInput({
         // but we expose a ref-based escape hatch via `panelBridgeRef`.
         const bridge = panelBridgeRef.current;
         if (bridge?.captureKey(event)) {
+          event.preventDefault();
+          return true;
+        }
+
+        if (handleComposerListTab(view, event)) {
           event.preventDefault();
           return true;
         }
