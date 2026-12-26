@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 const data = 'window.__uiPage.ctx.data';
-const profiles = ['Cindy', 'Writer', 'Researcher', 'Designer', 'Translator', 'Reviewer'].map((name, index) => ({
+const profiles = ['OLUME', 'Writer', 'Researcher', 'Designer', 'Translator', 'Reviewer'].map((name, index) => ({
   id: `mate-${index + 1}`, name, avatar: '', avatarColor: 'violet', channel: 'local',
   status: 'active', enabled: true, skills: [], capabilities: {}, createdAt: 0,
   lastMessageAt: 600 - index, lastMessagePreview: 'Ready',
@@ -17,10 +17,10 @@ export default {
   stubs: {
     'src/renderer/contexts/AuthContext': { partial: 'export const useAuth=()=>({dataOwnerId:"ui-fixture"});' },
     'src/renderer/features/bots/botStore': { partial: `export const useBotProfiles=()=>${data}.profiles; export const useBotUnreadCounts=()=>({});` },
-    'src/renderer/features/bots/useRemoteBots': `export const useRemoteBots=()=>${data}.remoteBots;`,
+    'src/renderer/features/bots/useRemoteBots': { partial: `export const useRemoteBots=()=>${data}.remoteBots;` },
     'src/renderer/features/bots/companionCloudStore': { partial: 'const snapshot={enabled:false,actors:[],demotedBotIds:[]}; export const useCompanionCloud=()=>snapshot;' },
     'src/renderer/features/bots/botGroupStore': { partial: 'export const useBotGroupList=()=>({groups:[],loaded:true});' },
-    'src/renderer/features/device-link/useDeviceLinkDeviceList': 'export const useDeviceLinkDeviceList=()=>[];',
+    'src/renderer/features/device-link/useDeviceLinkDeviceList': { partial: 'export const useDeviceLinkDeviceList=()=>[]; export const useDeviceLinkDeviceListRequestState=()=>({status:"ready",error:null});' },
     'src/renderer/state/agentIslandActivity': { partial: 'const activity=new Map(); export const useAgentIslandActivityMap=()=>activity;' },
     'src/renderer/features/bots/BotCreateMenu': 'export const BotCreateMenu=()=>null;',
     'src/renderer/features/bots/BotDeleteDialog': 'export const BotDeleteDialog=()=>null;',
@@ -35,10 +35,10 @@ export default {
   ].map(([name, route]) => {
     const merged = name === 'merged-cindy';
     const localProfiles = merged
-      ? profiles.map((bot, index) => index === 5 ? { ...bot, id: 'cindy-default', name: 'Cindy', templateId: 'cindy' } : bot)
+      ? profiles.map((bot, index) => index === 5 ? { ...bot, id: 'cindy-default', name: 'OLUME', templateId: 'cindy' } : bot)
       : name === 'remote' ? profiles.slice(0, 5) : profiles;
     const remoteBots = name === 'remote' || merged ? [{
-      id: merged ? 'cindy-default' : 'mate-6', name: merged ? 'Cindy' : 'Reviewer',
+      id: merged ? 'cindy-default' : 'mate-6', name: merged ? 'OLUME' : 'Reviewer',
       deviceId: 'remote-device', deviceName: 'Studio', online: true, avatar: '', avatarColor: 'violet',
       preview: 'Ready', activityAt: 595, sessionId: 'remote-session',
     }] : [];

@@ -37,6 +37,7 @@ const loaderFor = (file) =>
           : 'ts';
 const CONTENT_TYPES = {
   '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -137,9 +138,42 @@ function boundaries(stubs, replaced, overlay) {
   };
 }
 
-// esbuild 的输入键保留 Vite 查询后缀；覆盖范围与摘要必须读取真实文件路径。
+const isPageSource = (file) =>
+  !file.startsWith('(disabled):') && !file.startsWith('ui-stub:') &&
+  !file.startsWith('ui-worker:') && file !== 'ui-page-entry.ts';
+
+// 覆盖范围与摘要使用真实路径，去掉预览命名空间、导入属性和 Vite 查询后缀。
 const sourcePath = (file) =>
-  path.resolve(root, file.replace(/ with \{[^}]*\}$/, '').replace(/\?(?:inline|raw)$/, ''));
+  path.resolve(root, file.replace(/^ui-(?:url|inline):/, '').replace(/ with \{[^}]*\}$/, '').replace(/\?(?:inline|raw)$/, ''));
+
+export function urlAssets(overlay) {
+  return {
+    name: 'ui-page-url-assets',
+    setup(build) {
+      build.onResolve({ filter: /\?(?:url|inline)$/ }, async (args) => {
+        const inline = args.path.endsWith('?inline');
+        const resolved = await build.resolve(args.path.replace(/\?(?:url|inline)$/, ''), {
+          kind: args.kind,
+          importer: args.importer,
+          resolveDir: args.resolveDir,
+        });
+        return resolved.errors.length || resolved.external
+          ? resolved
+          : { path: resolved.path, namespace: inline ? 'ui-inline' : 'ui-url', warnings: resolved.warnings };
+      });
+      build.onLoad({ filter: /.*/, namespace: 'ui-inline' }, async (args) => ({
+        contents: overlay?.get(args.path) ?? await readFile(args.path),
+        loader: 'text',
+        watchFiles: [args.path],
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'ui-url' }, async (args) => ({
+        contents: overlay?.get(args.path) ?? await readFile(args.path),
+        loader: 'file',
+        watchFiles: [args.path],
+      }));
+    },
+  };
+}
 
 function entryContents(definition) {
   const entry = path.resolve(definition.dir, definition.entry);
@@ -149,7 +183,7 @@ function entryContents(definition) {
   };
 }
 
-const common = (definition, plugins) => ({
+const common = (definition, plugins, overlay) => ({
   absWorkingDir: root,
   bundle: true,
   write: false,
@@ -171,7 +205,7 @@ const common = (definition, plugins) => ({
     'process.env.NODE_ENV': '"production"',
   },
   logLevel: 'silent',
-  plugins,
+  plugins: [urlAssets(overlay), ...plugins],
 });
 
 const globalsPath = path.join(renderer, 'styles/globals.css');
@@ -217,7 +251,7 @@ export async function scanPage(definition) {
   return {
     inputs: [
       ...Object.keys(result.metafile.inputs)
-        .filter((file) => !file.startsWith('ui-stub:') && file !== 'ui-page-entry.ts')
+        .filter(isPageSource)
         .map(sourcePath),
       ...(await sharedStyleInputs()),
     ],
@@ -234,12 +268,12 @@ export async function buildPage(definition, overlay) {
   const replaced = {};
   const { contents, entry } = entryContents(definition);
   const result = await esbuild.build({
-    ...common(definition, [boundaries(stubTable(definition), replaced, overlay)]),
+    ...common(definition, [boundaries(stubTable(definition), replaced, overlay)], overlay),
     stdin: { contents, resolveDir: root, sourcefile: 'ui-page-entry.ts', loader: 'ts' },
     entryNames: 'page',
   });
   const inputs = Object.keys(result.metafile.inputs)
-    .filter((file) => !file.startsWith('ui-stub:') && file !== 'ui-page-entry.ts')
+    .filter(isPageSource)
     .map(sourcePath);
   // Tailwind scans exactly the imported source (and overlay text in compare mode).
   const config = loadConfig(configPath);
@@ -257,7 +291,7 @@ export async function buildPage(definition, overlay) {
     { from: globalsPath },
   );
   const styles = await esbuild.build({
-    ...common(definition, overlay ? [boundaries(new Map(), {}, overlay)] : []),
+    ...common(definition, overlay ? [boundaries(new Map(), {}, overlay)] : [], overlay),
     stdin: { contents: globals.css, loader: 'css', resolveDir: path.dirname(globalsPath) },
     entryNames: 'styles',
   });
