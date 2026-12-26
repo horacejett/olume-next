@@ -4,16 +4,31 @@ import type { InstalledGhost } from '../../shared/ghost.js';
 import { installedGhostStoragePart } from '../../shared/pluginIdentity.js';
 import type { GhostPipeDispatcher } from './pipeDispatcher.js';
 
-export const agentPluginOperationSchema = z.object({
-  kind: z.literal('settings'),
-  operation: z.discriminatedUnion('action', [
-    z.object({ action: z.literal('list') }).strict(),
-    z.object({ action: z.literal('get'), key: z.string().min(1).max(64) }).strict(),
-    z.object({ action: z.literal('update'), key: z.string().min(1).max(64), value: z.json(), revision: z.string().min(1).max(128) }).strict(),
-  ]),
-}).strict();
+export const agentPluginOperationSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('inspect'), observeRuntime: z.literal(true).optional() }).strict(),
+  z.object({
+    kind: z.literal('automation-host'),
+    operation: z.discriminatedUnion('action', [
+      z.object({ action: z.literal('read') }).strict(),
+      z.object({ action: z.literal('select'), revision: z.number().int().nonnegative().max(2147483646) }).strict(),
+    ]),
+  }).strict(),
+  z.object({
+    kind: z.literal('settings'),
+    operation: z.discriminatedUnion('action', [
+      z.object({ action: z.literal('list') }).strict(),
+      z.object({ action: z.literal('get'), key: z.string().min(1).max(64) }).strict(),
+      z.object({ action: z.literal('update'), key: z.string().min(1).max(64), value: z.json(), revision: z.string().min(1).max(128) }).strict(),
+    ]),
+  }).strict(),
+]);
 
 export type AgentPluginOperation = z.infer<typeof agentPluginOperationSchema>;
+
+export function isAgentWrite(request: AgentPluginOperation): boolean {
+  return (request.kind === 'automation-host' && request.operation.action === 'select') ||
+    (request.kind === 'settings' && request.operation.action === 'update');
+}
 
 export function unconfirmedSettingsUpdate() {
   return {
@@ -29,6 +44,8 @@ export async function executePluginSettings(
   operation: Extract<AgentPluginOperation, { kind: 'settings' }>['operation'],
   current: () => boolean,
   call: GhostPipeDispatcher['callGhostTool'],
+  // 目标机可以保存已提交的回执供同一控制端重连查阅，发起任务仍须再次验权。
+  canRetainCommit = current,
 ): Promise<Record<string, unknown>> {
   const settings = (ghost.manifest.agentSettings ?? []).filter(item =>
     pluginToolVisible(ghost.manifest, item.readTool, 'model'));
@@ -77,7 +94,7 @@ export async function executePluginSettings(
       throw error;
     }
     // 插件可能已经持久化新值。撤权后不向旧调用交付值或 revision，也不暗示可以直接重试。
-    if (!current()) return unconfirmedSettingsUpdate();
+    if (!canRetainCommit()) return unconfirmedSettingsUpdate();
     if (!updated.ok) return { ok: false, errorCode: updated.errorCode };
     if (typeof updated.result === 'object' && updated.result !== null &&
         'errorCode' in updated.result && updated.result.errorCode === 'SETTING_REVISION_CHANGED') {

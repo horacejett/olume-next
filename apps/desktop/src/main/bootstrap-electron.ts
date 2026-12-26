@@ -2554,7 +2554,7 @@ setRemotePluginManagementServices({
     snapshot: () => getPluginMarketService().snapshot({ discoveryOnly: true }),
     detail: id => getPluginMarketService().detail(id),
     install: async (id, options, prompt, assertCurrent, assertScope) => {
-      await getPluginMarketService().install(id, options, { consent: { prompt, initiator: 'user' }, assertCurrent, assertScope });
+      return getPluginMarketService().install(id, options, { consent: { prompt, initiator: 'user' }, assertCurrent, assertScope });
     },
   },
 });

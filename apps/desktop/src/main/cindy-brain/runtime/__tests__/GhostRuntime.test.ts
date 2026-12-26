@@ -231,3 +231,16 @@ it.each(['ready', 'failed', 'replaced'] as const)('waits for the same sandbox lo
   }
   runtime.destroyAll();
 });
+
+it('matches the exact approved installation when reporting a running version', async () => {
+  const { runtime, handles } = setup();
+  const ghost = chipGhost();
+  expect(runtime.isRunningInstall(ghost)).toBe(false);
+  await runtime.spawn(ghost);
+  expect(runtime.isRunningInstall(ghost)).toBe(true);
+  expect(runtime.isRunningInstall({ ...ghost, manifest: { ...ghost.manifest, version: '2.0.0' } })).toBe(false);
+  expect(runtime.isRunningInstall({ ...ghost, approval: { state: 'approved', revision: 'updated' } })).toBe(false);
+  handles[0].simulateGone();
+  expect(runtime.isRunningInstall(ghost)).toBe(false);
+  runtime.destroyAll();
+});

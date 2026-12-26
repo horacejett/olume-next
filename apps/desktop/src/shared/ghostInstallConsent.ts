@@ -65,7 +65,12 @@ export interface GhostInstallConsentRequest {
   origin: GhostInstallConsentOrigin;
   /** 自定义市场名称（用户添加来源时起的名字，按原样展示）。 */
   originLabel?: string;
+  runningEngineTurnCount?: number;
   facts: GhostInstallConsentFacts;
+}
+
+export function validRunningEngineTurnCount(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
 /** 与插件详情页「权限」区同口径：Agent 工具不算权限。 */

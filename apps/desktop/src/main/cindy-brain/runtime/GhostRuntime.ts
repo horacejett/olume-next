@@ -1,4 +1,4 @@
-import type { InstalledGhost } from '../../../shared/ghost.js';
+import { ghostInstallApprovalToken, type InstalledGhost } from '../../../shared/ghost.js';
 import { installedGhostStoragePart } from '../../../shared/pluginIdentity.js';
 
 /**
@@ -55,11 +55,21 @@ interface GhostRuntimeOptions {
 }
 
 interface RuntimeEntry {
+  identity?: string;
   state: GhostRuntimeState;
   handle: SandboxHandle | null;
   loading: Promise<void> | null;
   /** 熔断窗口内的崩溃时间戳(旧的滚动淘汰)。 */
   crashTimestamps: number[];
+}
+
+function sandboxIdentity(ghost: InstalledGhost): string {
+  return JSON.stringify([
+    ghost.dir,
+    ghostInstallApprovalToken(ghost.approval),
+    ghost.manifest.version,
+    ghost.namespace ?? null,
+  ]);
 }
 
 export class GhostRuntime {
@@ -74,6 +84,11 @@ export class GhostRuntime {
 
   stateOf(id: string): GhostRuntimeState {
     return this.entries.get(id)?.state ?? 'off';
+  }
+
+  isRunningInstall(ghost: InstalledGhost): boolean {
+    const entry = this.entries.get(installedGhostStoragePart(ghost));
+    return entry?.state === 'running' && entry.identity === sandboxIdentity(ghost);
   }
 
   listStates(): Record<string, GhostRuntimeState> {
@@ -95,6 +110,7 @@ export class GhostRuntime {
     const blocked = this.options.startBlockedReason?.(id) ?? null;
     if (blocked !== null) return { ok: false, reason: blocked };
 
+    entry.identity = sandboxIdentity(ghost);
     this.setState(id, entry, 'starting');
     // 沙箱创建本身也可能同步 throw(如 app 未 ready、窗口创建失败):同样按
     // 一次崩溃记账并返回结构化失败,绝不让 state 卡死在 starting(review P0)。

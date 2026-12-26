@@ -679,6 +679,7 @@ describe('nodeRuntimeBroker · Electron utilityProcess 适配', () => {
 describe('nodeRuntimeBroker · 进程生命周期', () => {
   it('第一次请求才启动，同一插件后续请求复用同一个进程', async () => {
     const ghost = fakeGhost();
+    ghost.approval = { state: 'approved', revision: '00000000-0000-4000-8000-000000000001' };
     const children: FakeNodeProcess[] = [];
     const broker = new GhostNodeRuntimeBroker({
       getGhost: () => ghost,
@@ -700,7 +701,11 @@ describe('nodeRuntimeBroker · 进程生命周期', () => {
     });
     expect(children).toHaveLength(1);
     expect(broker.stateOf('node-ghost')).toBe('running');
+    expect(broker.isRunningInstall(ghost)).toBe(true);
+    expect(broker.isRunningInstall({ ...ghost, manifest: { ...ghost.manifest, version: '2.0.0' } })).toBe(false);
+    expect(broker.isRunningInstall({ ...ghost, approval: { state: 'approved', revision: 'updated' } })).toBe(false);
     broker.destroyAll();
+    expect(broker.isRunningInstall(ghost)).toBe(false);
   });
 
 

@@ -2,6 +2,8 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import * as community from '../plugin-contributions/host.js';
 import { contributionOwnerKey, assertContributionOwner, getPreparedContribution } from '../plugin-contributions/prepared.js';
 import { createPluginMarketAgentTools } from '../plugin-market/agentTools.js';
+import { createRemotePluginAgent } from './remotePluginAgent.js';
+import type { PluginUninstallConfirmation } from '../../shared/pluginManagement.js';
 import type { GhostInstallConsentPrompt } from '../cindy-brain/ghostInstallConsent.js';
 import {
   createTaskInstallConsentPrompt,
@@ -503,6 +505,9 @@ interface LocalSettingsToolCall {
 export interface CindyGhostsHostDeps {
   pluginDevices?: {
     getLocalDeviceId(): string;
+    deviceLabel?(id: string): string;
+    captureTarget?(deviceId: string): () => void;
+    invoke?: Parameters<typeof createRemotePluginAgent>[0]['invoke'];
     captureCaller(context: LiziMcpSessionContext): () => void;
     withAccountAccess<R>(sessionId: string, work: () => Promise<R>): Promise<R>;
   };
@@ -1758,13 +1763,13 @@ export function getCindyGhostsMcpDeps(
 ): CindyGhostsMcpDeps {
   const resolveSessionContext = (): LiziMcpSessionContext | undefined =>
     getLiziMcpSessionContext() ?? sessionCtx;
-  const installConsentPrompt = (): GhostInstallConsentPrompt => {
+  const installConsentPrompt = (targetDevice?: string, signal?: AbortSignal): GhostInstallConsentPrompt => {
     const context = resolveSessionContext();
     return createTaskInstallConsentPrompt(
       context?.sessionId && context.sessionInstanceId
         ? { sessionId: context.sessionId, sessionInstanceId: context.sessionInstanceId }
         : null,
-      hostDeps.requestHostPermission,
+      hostDeps.requestHostPermission, targetDevice, signal,
     );
   };
   const marketTools = hostDeps.pluginMarket && createPluginMarketAgentTools({
@@ -1814,7 +1819,9 @@ export function getCindyGhostsMcpDeps(
     write: boolean,
     signal: AbortSignal | undefined,
     work: (
+      remote: ReturnType<typeof createRemotePluginAgent> | null,
       assertCurrent: () => void,
+      label: string,
       targetId: string,
       context: LiziMcpSessionContext,
     ) => Promise<Record<string, unknown>>,
@@ -1827,9 +1834,17 @@ export function getCindyGhostsMcpDeps(
     const owner = getActiveAppSession();
     const from = pluginDevices.getLocalDeviceId();
     const targetId = !device || device === 'local' ? from : device;
-    if (targetId !== from) return { ok: false, errorCode: 'REMOTE_UNSUPPORTED' };
+    const isRemote = targetId !== from;
+    if (isRemote && (!pluginDevices.captureTarget || !pluginDevices.invoke)) {
+      return { ok: false, errorCode: 'REMOTE_UNSUPPORTED' };
+    }
+    let remoteOperationId: unknown;
     try {
       const callerCurrent = pluginDevices.captureCaller(context);
+      const targetCurrent = isRemote ? pluginDevices.captureTarget!(targetId) : undefined;
+      const label = isRemote
+        ? (pluginDevices.deviceLabel?.(targetId) ?? targetId).replace(/[\r\n]+/g, ' ')
+        : t('settings.ghosts.remote.thisComputer');
       const authority = write ? hostDeps.getLiveSessionGrantState?.(context.sessionId, context.sessionInstanceId) : null;
       const assertAccountCurrent = () => {
         const now = getActiveAppSession();
@@ -1845,14 +1860,26 @@ export function getCindyGhostsMcpDeps(
             workdirWriteVerdict(authority.permissionMode, false) === 'deny')) {
           throwIpcError('PERMISSION_DENIED', 'The task or account is no longer authorized');
         }
+        targetCurrent?.();
       };
       const assertCurrent = () => { signal?.throwIfAborted(); assertAuthority(); };
-      return await pluginDevices.withAccountAccess(context.sessionId, async () => {
+      const reply = await pluginDevices.withAccountAccess(context.sessionId, async () => {
         assertCurrent();
-        const result = await work(assertCurrent, targetId, context);
+        const remote = targetCurrent ? createRemotePluginAgent({
+          device: targetId, assertCurrent: assertAuthority, signal, invoke: pluginDevices.invoke!,
+          assertCleanupCurrent: () => { assertAccountCurrent(); targetCurrent(); },
+        }) : null;
+        const result = await work(remote, assertCurrent, label, targetId, context);
+        if (remote) remoteOperationId = result.operation_id;
         return { ...result, request_device_id: from, execution_device_id: targetId };
       });
+      if (isRemote) assertCurrent();
+      return reply;
     } catch (error) {
+      if (typeof remoteOperationId === 'string') {
+        return { ok: false, errorCode: 'REMOTE_RESULT_UNKNOWN', operation_id: remoteOperationId,
+          request_device_id: from, execution_device_id: targetId };
+      }
       const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
         ? error.code : signal?.aborted ? 'MUTATION_CANCELLED' : 'PLUGIN_MANAGEMENT_UNAVAILABLE';
       return { ok: false, errorCode: code, request_device_id: from, execution_device_id: targetId };
@@ -1860,10 +1887,11 @@ export function getCindyGhostsMcpDeps(
   };
   const pluginSettings: NonNullable<CindyGhostsMcpDeps['pluginSettings']> = async (target, operation, signal) => {
     let canReturn: (() => boolean) | undefined;
-    const result = await runDeviceOperation(target.device, operation.action === 'update', signal, async (assertCurrent, _targetId, context) => {
+    const result = await runDeviceOperation(target.device, operation.action === 'update', signal, async (remote, assertCurrent, _label, _targetId, context) => {
       const parsed = agentPluginOperationSchema.safeParse({ kind: 'settings', operation });
-      if (!parsed.success) return { ok: false, errorCode: 'INVALID_PARAMS' };
+      if (!parsed.success || parsed.data.kind !== 'settings') return { ok: false, errorCode: 'INVALID_PARAMS' };
       const { ghostId, namespace } = target;
+      if (remote) return remote.plugin({ ghostId, namespace }, parsed.data);
       const resolved = resolveInstalledGhost(getGhostManager().list(), ghostId, namespace);
       if (resolved.status !== 'unique' || resolved.ghost.namespaceState !== 'confirmed' || resolved.ghost.namespace !== namespace) {
         return { ok: false, errorCode: resolved.status === 'ambiguous' ? 'GHOST_AMBIGUOUS' : 'GHOST_NOT_FOUND' };
@@ -1903,20 +1931,17 @@ export function getCindyGhostsMcpDeps(
       uninstallGhostAndCleanup(id, { assertCurrent })),
   );
   const uninstallPlugin: NonNullable<CindyGhostsMcpDeps['uninstallPlugin']> = ({ device, ...target }, signal) =>
-    runDeviceOperation(device, true, signal, async (assertCurrent, targetId, context) => {
+    runDeviceOperation(device, true, signal, async (remote, assertCurrent, label, targetId, context) => {
       const requestPermission = hostDeps.requestHostPermission;
       if (!requestPermission) return { ok: false, errorCode: 'CONFIRMATION_UNAVAILABLE' };
-      const prepared = prepareAgentPluginUninstall(target, assertCurrent);
-      if (!prepared.ok) return prepared;
-      const installation = prepared.target;
-      const confirm = async (confirmationSignal?: AbortSignal) => {
+      const confirm = async (installation: PluginUninstallConfirmation, confirmationSignal?: AbortSignal) => {
         assertCurrent();
         const timeout = AbortSignal.timeout(HOST_CONFIRM_TIMEOUT_MS);
         const decision = await requestPermission(context.sessionId!, context.sessionInstanceId!, {
           kind: 'permission', requestId: randomUUID(), toolName: 'ghost_plugin_uninstall',
           input: { ...installation, device: targetId },
           title: t('settings.ghosts.remote.uninstallOn')
-            .replace('{{device}}', () => t('settings.ghosts.remote.thisComputer'))
+            .replace('{{device}}', () => label)
             .replace('{{name}}', () => `${installation.instance_id} (${installation.installed_version})`),
           description: t('settings.ghosts.uninstallConfirm.description'),
           metadata: { hostOwnedConfirmation: 'ghost-plugin-uninstall' },
@@ -1924,7 +1949,11 @@ export function getCindyGhostsMcpDeps(
         assertCurrent();
         return !timeout.aborted && decision?.kind === 'permission' && decision.behavior === 'allow';
       };
-      if (!await confirm(signal)) return { ok: false, errorCode: 'MUTATION_CANCELLED' };
+      if (remote) return remote.uninstall(target, (remoteSignal, installation) =>
+        installation ? confirm(installation, remoteSignal) : Promise.resolve(false));
+      const prepared = prepareAgentPluginUninstall(target, assertCurrent);
+      if (!prepared.ok) return prepared;
+      if (!await confirm(prepared.target, signal)) return { ok: false, errorCode: 'MUTATION_CANCELLED' };
       await prepared.commit(assertCurrent);
       return { ok: true, status: 'uninstalled', ...prepared.target };
     });
@@ -1945,10 +1974,18 @@ export function getCindyGhostsMcpDeps(
   };
   const mcpDeps = {
     ...(pluginDevices ? { uninstallPlugin, pluginSettings } : {}),
+    ...(pluginDevices?.captureTarget && pluginDevices.invoke ? {
+      pluginOperationReceipt: (device: string, operationId: string, signal?: AbortSignal) =>
+        runDeviceOperation(device, false, signal, async remote => remote
+          ? remote.inspectOperation(operationId)
+          : { ok: false, errorCode: 'REMOTE_DEVICE_REQUIRED' }),
+    } : {}),
     ...(marketTools ? {
       ...(pluginDevices ? {
         updateMarket: (request: Parameters<NonNullable<CindyGhostsMcpDeps['updateMarket']>>[0], signal?: AbortSignal) =>
-          runDeviceOperation(request.device, true, signal, async assertCurrent => marketTools.update(request, signal, assertCurrent)),
+          runDeviceOperation(request.device, true, signal, async (remote, assertCurrent, label) => remote
+            ? remote.update(request, installConsentPrompt(label, signal))
+            : marketTools.update(request, signal, assertCurrent)),
       } : {}),
       searchMarket: (query: string) => marketTools.search(query),
       installMarket: (request: { pluginId: string; releaseId: string }, signal?: AbortSignal) => marketTools.install(request, signal),

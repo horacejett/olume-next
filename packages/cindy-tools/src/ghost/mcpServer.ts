@@ -1312,7 +1312,7 @@ const GHOST_PLUGIN_UNINSTALL_INPUT_SCHEMA = z.object({
   ...PLUGIN_TARGET_SHAPE,
   namespace: PLUGIN_TARGET_SHAPE.namespace.optional().describe("安装实例的命名空间。公共插件填 null，本地开发插件填 local，组织插件填组织标识。插件 ID 唯一或已提供 instance_id 时可省略。"),
   instance_id: z.string().min(1).max(256).optional().describe("桌面端返回的安装实例 ID，用于区分同名或旧版插件。"),
-  device: PLUGIN_TARGET_SHAPE.device.describe("留空表示当前电脑。"),
+  device: PLUGIN_TARGET_SHAPE.device.describe("留空表示当前电脑，远程操作请填写 list_machines 返回的设备 ID。"),
 });
 
 const GHOST_PLUGIN_SETTINGS_INPUT_SCHEMA = z.object({
@@ -1322,6 +1322,11 @@ const GHOST_PLUGIN_SETTINGS_INPUT_SCHEMA = z.object({
     z.object({ action: z.literal("get"), key: z.string().min(1).max(64) }).strict(),
     z.object({ action: z.literal("update"), key: z.string().min(1).max(64), value: pluginSettingValue, revision: z.string().min(1).max(128) }).strict(),
   ]),
+});
+
+const GHOST_PLUGIN_OPERATION_INPUT_SCHEMA = z.object({
+  device: z.string().min(1).max(256),
+  operation_id: z.string().min(1).max(128),
 });
 
 /** 构建 cindy_ghosts MCP server(host 在会话装配时按 provider 惯例创建实例)。 */
@@ -1427,7 +1432,7 @@ export function createCindyGhostsMcpServer(
   if (deps.updateMarket) registerGhostTool(
     "ghost_market_update",
     {
-      description: "更新当前电脑上已安装的指定插件。使用市场返回的 plugin_id、release_id、ghost_id 和 namespace，已确认的公共插件填 null。保留原安装来源。installed_version 表示安装版本，loaded_version 为空表示尚未确认运行版本。",
+      description: "更新指定电脑上已安装的插件。使用市场返回的 plugin_id、release_id、ghost_id 和 namespace，已确认的公共插件填 null。保留原安装来源。installed_version 表示安装版本，loaded_version 为空表示尚未确认运行版本。收到 REMOTE_RESULT_UNKNOWN 时使用 ghost_plugin_operation 查询原操作回执。",
       inputSchema: GHOST_MARKET_UPDATE_INPUT_SCHEMA,
     },
     async ({ plugin_id, release_id, ghost_id, namespace, device }, extra) => {
@@ -1441,7 +1446,7 @@ export function createCindyGhostsMcpServer(
   );
 
   if (deps.uninstallPlugin) registerGhostTool("ghost_plugin_uninstall", {
-    description: "卸载当前电脑上的一个插件，包括已停用的插件。确认具体实例后移除插件并清理私有数据。若存在同名插件，根据候选列表确认目标实例。",
+    description: "卸载指定电脑上的一个插件，包括已停用的插件。确认具体实例后移除插件并清理私有数据。若存在同名插件，根据候选列表确认目标实例。收到 REMOTE_RESULT_UNKNOWN 时使用 ghost_plugin_operation 查询原操作回执。",
     annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: GHOST_PLUGIN_UNINSTALL_INPUT_SCHEMA,
   }, async ({ ghost_id, namespace, instance_id, device }, extra) => {
@@ -1452,11 +1457,23 @@ export function createCindyGhostsMcpServer(
   if (deps.pluginSettings) registerGhostTool(
     "ghost_plugin_settings",
     {
-      description: "查看或更新当前电脑上插件声明的设置。先列出可用项和写入规则，修改时传入读取到的 revision。",
+      description: "查看或更新指定电脑上插件声明的设置。先列出可用项和写入规则，修改时传入读取到的 revision。收到 REMOTE_RESULT_UNKNOWN 时使用 ghost_plugin_operation 查询原操作回执。",
       inputSchema: GHOST_PLUGIN_SETTINGS_INPUT_SCHEMA,
     },
     async ({ ghost_id, namespace, device, operation }, extra) => {
       const result = await deps.pluginSettings!({ ghostId: ghost_id, namespace, device }, operation, extra.signal);
+      return textResult(result, result.ok === false);
+    },
+  );
+
+  if (deps.pluginOperationReceipt) registerGhostTool(
+    "ghost_plugin_operation",
+    {
+      description: "使用原目标电脑的设备 ID 和 operation_id 查询插件操作回执。远程写入结果不明时先核对回执，避免重复操作。",
+      inputSchema: GHOST_PLUGIN_OPERATION_INPUT_SCHEMA,
+    },
+    async ({ device, operation_id }, extra) => {
+      const result = await deps.pluginOperationReceipt!(device, operation_id, extra.signal);
       return textResult(result, result.ok === false);
     },
   );

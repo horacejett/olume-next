@@ -11,6 +11,15 @@ const ghostId = z.string().refine(isValidGhostId);
 const instanceId = z.string().max(256).refine(isPluginInstanceKey);
 const selectorSchema = z.object({ ghostId, namespace, instanceId: instanceId.optional() }).strict();
 
+export const agentPluginUninstallRequestSchema = z.object({
+  kind: z.literal('uninstall'), target: selectorSchema,
+}).strict();
+export type AgentPluginUninstallRequest = z.infer<typeof agentPluginUninstallRequestSchema>;
+
+export const pluginUninstallConfirmationSchema = z.object({
+  ghost_id: ghostId, instance_id: instanceId, namespace, installed_version: z.string().min(1),
+}).strict();
+
 type PluginSelector = Omit<PluginUninstallTarget, 'device'>;
 type CommitUninstall = (assertCurrent: () => void) => Promise<void>;
 export type PrepareAgentPluginUninstall = (
