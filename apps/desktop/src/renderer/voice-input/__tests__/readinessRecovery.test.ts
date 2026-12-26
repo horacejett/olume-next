@@ -93,6 +93,17 @@ describe('resolveVoiceInputReadinessRecovery', () => {
     });
   });
 
+  it('returns to voice settings to replace an unavailable transcription provider', () => {
+    expect(resolveVoiceInputReadinessRecovery({
+      auth: 'api-key',
+      provider: 'custom-realtime-asr',
+      failureReason: 'custom-asr-provider-unavailable',
+    }, 'byok')).toEqual({
+      messageKey: 'settings.voiceInput.serviceSource.credentialError.customAsrProviderUnavailable',
+      settingsTab: 'voice-input',
+    });
+  });
+
   it('explains why Codex sign-in cannot power realtime ASR', () => {
     expect(
       resolveVoiceInputReadinessRecovery(

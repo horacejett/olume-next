@@ -1,11 +1,46 @@
 import type { SettingsSearchModule } from './settingsSearchTypes';
 
+export const customAsrProtocols = [
+  {
+    value: 'openai-realtime',
+    labelKey: 'settings.voiceInput.serviceSource.customAsr.protocol.openai',
+  },
+  {
+    value: 'qwen-realtime',
+    labelKey: 'settings.voiceInput.serviceSource.customAsr.protocol.qwen',
+  },
+  {
+    value: 'openai-http-batch',
+    labelKey: 'settings.voiceInput.serviceSource.customAsr.protocol.openaiHttpBatch',
+  },
+] as const;
+
+export const customAsrProtocolSetting = {
+  id: 'voiceInput.customAsrProtocol',
+  tab: 'voice-input',
+  targetId: 'settings-voice-customAsrProtocol',
+  fallbackTargetId: 'settings-voice-serviceSource',
+  titleKey: 'settings.voiceInput.serviceSource.customAsr.protocol.label',
+  descriptionKey: 'settings.voiceInput.serviceSource.customAsr.protocol.hint',
+  keywordKeys: [
+    ...customAsrProtocols.map(({ labelKey }) => labelKey),
+    'settings.voiceInput.serviceSource.customAsr.httpUrl.label',
+    'settings.voiceInput.serviceSource.customAsr.providerSource.label',
+    'settings.voiceInput.serviceSource.customAsr.providerSource.hint',
+    'settings.voiceInput.serviceSource.customAsr.providerSource.ariaLabel',
+    'settings.voiceInput.serviceSource.customAsr.providerSource.standalone',
+    'settings.voiceInput.serviceSource.customAsr.providerSource.standaloneHint',
+  ],
+  sectionKey: 'settings.tabs.voiceInput',
+} as const;
+
 /** Static search metadata owned by this settings module; no component mounting or IPC. */
 export default {
   id: 'voice-input',
   order: 6,
   entries: [
     { id: 'voiceInput', tab: 'voice-input', targetId: 'settings-panel-voice-input', titleKey: 'settings.tabs.voiceInput', sectionKey: 'settings.sections.voiceInput' },
+    customAsrProtocolSetting,
     { id: 'settings.voiceInput.language.label', fallbackTargetId: 'settings-panel-voice-input', tab: 'voice-input', targetId: 'settings-search-settings-voiceInput-language-label', titleKey: 'settings.voiceInput.language.label', sectionKey: 'settings.tabs.voiceInput', descriptionKey: 'settings.voiceInput.language.hint' },
     { id: 'settings.voiceInput.microphone.label', fallbackTargetId: 'settings-panel-voice-input', tab: 'voice-input', targetId: 'settings-search-settings-voiceInput-microphone-label', titleKey: 'settings.voiceInput.microphone.label', sectionKey: 'settings.tabs.voiceInput', descriptionKey: 'settings.voiceInput.microphone.hint' },
     { id: 'settings.voiceInput.refinement.enabled.label', fallbackTargetId: 'settings-panel-voice-input', tab: 'voice-input', targetId: 'settings-search-settings-voiceInput-refinement-enabled-label', titleKey: 'settings.voiceInput.refinement.enabled.label', sectionKey: 'settings.tabs.voiceInput', descriptionKey: 'settings.voiceInput.refinement.enabled.hint' },
