@@ -1,7 +1,7 @@
 {
-  "report": "2026-12-21-v198",
-  "tag": "v0.1.198",
-  "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
+  "report": "2026-12-26-v206",
+  "tag": "v0.1.206",
+  "upstream": "ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87",
   "required": [
     {
       "name": "桌面联验 20 个提交",
@@ -2664,6 +2664,112 @@
           "return withDesktopSubscriptionWriter(async () => {"
         ]
       ]
+    },
+    {
+      "name": "桌面窗口材质验收排除锁屏和无效样本",
+      "id": "4ab9cf653dfb48d39abf4c0419fa6723ded76ee1",
+      "entries": [
+        [
+          "apps/desktop/scripts/desktop-blur.verify.mjs",
+          "if (!captureAllowed()) continue;"
+        ],
+        [
+          "apps/desktop/scripts/desktop-blur.verify.mjs",
+          "assertVisualEvidence(visual);"
+        ]
+      ]
+    },
+    {
+      "name": "远程文件导出隔离接收设备和撤权清理",
+      "id": "4d08ee7f94307462e692d8fbc3d6c8489f3f6850",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/mediaFetch.ts",
+          "const job = mediaFileExport(peer, request.transferId);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/mediaFetch.ts",
+          "return { ...metadata, ...startMediaFileExport({"
+        ],
+        [
+          "apps/desktop/src/main/device-link/mediaFileExportCore.ts",
+          "if (!accepted && result) source.discard(result.ossKey);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "invalidateRemoteControlAccess();"
+        ],
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "noteControllerAccessDenied(deviceId);"
+        ]
+      ]
+    },
+    {
+      "name": "三种模型协议转换及桌面入口",
+      "id": "f86914f364335362579aedee9f8c245cc198c103",
+      "entries": [
+        [
+          "packages/anthropic-responses-bridge/src/handler.ts",
+          "export function createResponsesHandler("
+        ],
+        [
+          "packages/responses-anthropic-bridge/src/handler.ts",
+          "export function createResponsesAnthropicHandler("
+        ],
+        [
+          "packages/responses-chat-bridge/src/handler.ts",
+          "export function createResponsesChatHandler("
+        ],
+        [
+          "apps/desktop/src/main/maker-host/claude-provider-bridge.ts",
+          "return createResponsesHandler({"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/codex-proxy-host.ts",
+          "const handler = createResponsesChatHandler({"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/codex-proxy-host.ts",
+          "const handler = createResponsesAnthropicHandler({"
+        ]
+      ]
+    },
+    {
+      "name": "关闭聊天索引后停止新请求与重试",
+      "id": "e6d1886f40907a81d359002309b40b9577a7bd79",
+      "entries": [
+        [
+          "apps/desktop/src/main/embedders/chat-history-embedder.ts",
+          "isPaused: () => !_enabled,"
+        ],
+        [
+          "apps/desktop/src/main/embedding-host/EmbeddingWorker.ts",
+          "sendBlocked ||= this.aborted || isProviderSuspended(source) || isProviderPaused(source);"
+        ],
+        [
+          "packages/embedding-client/src/client.ts",
+          "if (!canSend()) throw lastErr"
+        ]
+      ]
+    },
+    {
+      "name": "本机订阅运行名额、限额和备用链复核",
+      "id": "11af2240870462a0152eb2a18d99c2c284d0eb42",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "'claude-code': withLocalSubscriptionAccounts(claudeAgent, localSubscriptionSource),"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "codex: withLocalSubscriptionAccounts(codexAgent, localSubscriptionSource),"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/bot-model-chain-settings-store.ts",
+          "const usage = localSubscriptionFacts(assertOwner);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -2731,10 +2837,12 @@
         "packages/lizi-mcps",
         "packages/lizi-im",
         "packages/cindy-tools",
-        "packages/wechat-ilink"
+        "packages/wechat-ilink",
+        "i18n",
+        "packages/voice-input-core"
       ],
       "state": "open",
-      "note": "企微、钉钉已进行本地 SDK 回环。BOT 解绑持久化、重登和实例清理已接入。仍需真实 IM 收发、跨进程接管、群准入、重试冷却、钉钉富卡与跨机接收。"
+      "note": "企微、钉钉已做本机 SDK 回环。已接入 BOT 解绑与重登、聊天索引停发。语音核心、国际化、群准入、重试、跨进程接管、钉钉富卡和真实 IM 收发仍需核对。"
     },
     {
       "scope": [
@@ -2752,7 +2860,7 @@
         "apps/mobile"
       ],
       "state": "open",
-      "note": "H5 0.1.46 已接会话历史缓存、账户隔离、容量回收、创建重试与媒体交付前复核。新建页模型缓存、项目任务、首条消息附件、远程文件与视频仍需对照。未部署，真机录音、跨设备切网与播放待验。"
+      "note": "H5 0.1.46 已接会话历史缓存、账户隔离、容量回收、创建重试与媒体交付前复核。新建页模型缓存、项目任务、首条消息附件、远程文件与视频仍需对照。未部署，真机录音、跨设备切网与播放待验。 独立仓的核对基线仍为 v0.1.198，尚未完成 v0.1.206 的增量复核。"
     },
     {
       "scope": [
@@ -2765,17 +2873,18 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "私有中继、原生传输、任务复制、媒体首包和视频分段已用本地测试验证。共享与旧链接保留审批，直加界面与服务、大文件任务式导出、视频转码、系统保存和真实跨设备切网待验。"
+      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。直加、视频转码、系统保存、H5 接收端和跨机实测待验。"
     },
     {
       "scope": [
         "packages/model-providers",
         "packages/model-compat",
         "packages/maker-pi-manager",
-        "packages/anthropic-compat-proxy"
+        "packages/anthropic-compat-proxy",
+        "packages/responses-chat-bridge"
       ],
       "state": "open",
-      "note": "已接本机订阅读取、身份隔离、账号命名、排序和空组清理，恢复历史连接独立归属。完整订阅调度、登录凭据管理、混合组、跨机组和真实模型调用待验。"
+      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。"
     },
     {
       "scope": [
@@ -2798,20 +2907,21 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "核对 macOS 签名资源、四个 CLI、原生网络、登录项、触控板、桌面模糊和订阅状态线程。桌面双窗、物理触控、Windows ARM64 整包、更新器、正式签名、公证与验票待验。"
+      "note": "核对 macOS 签名资源、四个 CLI、原生网络、登录项、触控板、桌面模糊和订阅状态线程。桌面双窗、物理触控、Windows ARM64 整包、更新器、正式签名、公证与验票待验。 已核对锁屏与空白样本拦截，仍需追踪输入法补丁和命令行工具新版本。"
     },
     {
       "scope": [
         "packages/browser-control-runtime",
         "packages/orca-workflow",
         "packages/anthropic-responses-bridge",
-        "packages/voice-input-core",
         "packages/slack-hook-protocol",
         "packages/file-browser-core",
-        "packages/remote-file-service"
+        "packages/remote-file-service",
+        "packages/responses-anthropic-bridge",
+        "packages/embedding-client"
       ],
       "state": "verified",
-      "note": "七个公用库核对完整增量。消息中继协议、工作流、响应桥、文件搜索和远程文件服务核对完整 Git 树。专属品牌和应用接入另验。"
+      "note": "八个公用库核对完整增量。其中七个核对完整 Git 树，浏览器控制运行库核对增量。品牌和应用接入另验。"
     },
     {
       "scope": [
@@ -2829,7 +2939,7 @@
       "note": "保留许可与来源。产品文档和站点维护 OLUME 自有品牌与链接。"
     }
   ],
-  "delta": "delta-184-198.tsv.gz",
+  "delta": "delta-184-206.tsv.gz",
   "dependencyPatches": {
     "@discordjs/ws@1.2.3": "f731540319fbe939d0246a95c0fee75540b9a87476f8941c7d7db42470dbbb44",
     "@earendil-works/pi-ai@0.85.1": "63d1fd030fcce30cb4c41c935e2e720a94781429b5d20c35a8b8ad7c07c9697b",
@@ -2841,17 +2951,20 @@
   },
   "exactTrees": {
     "packages/slack-hook-protocol": "24fc18ab8fb77d0b2255ec048305d0dd736535d7",
-    "packages/anthropic-responses-bridge": "4123c84c14d78eed5241d2ea38e619248a5950da",
+    "packages/anthropic-responses-bridge": "1e35cc5bab36608072ce11c29b7df92c99ce1cfc",
     "packages/file-browser-core": "15274448c832ec519e0a794c3328e98e57d2f0a1",
     "packages/remote-file-service": "c46eb247c40e98d00a6ff4592056ae1105cf324d",
-    "packages/orca-workflow": "f1f8b35c02e7217b56ef792a8885108f03537605"
+    "packages/orca-workflow": "f1f8b35c02e7217b56ef792a8885108f03537605",
+    "packages/responses-anthropic-bridge": "c1a6719736fc791624cd6adb0fea5529324e115f",
+    "packages/embedding-client": "0d31ab73a3e3544ab2678bd4a5ccea9c34ec0c67"
   },
   "deltaBase": {
     "tag": "v0.1.184",
     "id": "5703027da876b87484cb7f8fc37086b9fae8e332"
   },
   "carryMarkers": [
-    "v192"
+    "v192",
+    "v198"
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",

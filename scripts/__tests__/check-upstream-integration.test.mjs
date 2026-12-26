@@ -275,5 +275,11 @@ test('移动主线和历史专项按已核对提交复验，未合入的推进�
   assert.match(pendingMobile(plan, refs.replace(main, next))[0], /H5 主线/);
   assert.match(pendingMobile(plan, '')[0], /不可读/);
   assert.match(pendingMobile({ ...plan, upstream: next }, refs)[0], /上游基线/);
+  // \u5347\u7ea7\u5bf9\u7167\u57fa\u7ebf\u65f6\uff0c\u4ecd\u8981\u5217\u51fa\u4e3b\u7ebf\u548c\u5df2\u6838\u5bf9\u5206\u652f\u5404\u81ea\u7684\u65b0\u589e\u63d0\u4ea4\u3002
+  const behind = pendingMobile({ ...plan, upstream: next }, refs.replace(old, next).replace(main, next));
+  assert.equal(behind.length, 3);
+  assert.match(behind[0], /\u4e0a\u6e38\u57fa\u7ebf/);
+  assert.equal(behind[1], 'H5 codex/h5-v184 ' + next);
+  assert.match(behind[2], /H5 \u4e3b\u7ebf/);
   assert.deepEqual(pendingMobile(plan, refs + '\n' + next + '\trefs/heads/codex/v192-media'), ['H5 codex/v192-media ' + next]);
 });

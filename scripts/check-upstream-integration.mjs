@@ -46,9 +46,10 @@ function specialistMarkers(plan) {
 // H5 独立发版。只在跨项目追平时要求复核远端，桌面单项修复不依赖移动仓权限。
 export function pendingMobile(plan, remote) {
   const { mobile } = plan;
-  if (!sha.test(mobile?.main ?? '') || mobile.upstream !== plan.upstream) return ['H5 上游基线或主线待核对'];
+  if (!sha.test(mobile?.main ?? '')) return ['H5 上游基线或主线待核对'];
   const markers = specialistMarkers(plan);
   const pending = [];
+  if (mobile.upstream !== plan.upstream) pending.push('H5 上游基线或主线待核对');
   let main;
   for (const row of remote.trim().split('\n')) {
     const [tip, ref] = row.split('\t');
