@@ -198,6 +198,7 @@ export const ProjectNode = memo(function ProjectNode({
     >
       <ProjectHeader
         project={project}
+        sessionVariant={sessionVariant}
         statusFilter={statusFilter}
         isCollapsed={isCollapsed}
         collapsedAttentionTone={collapsedAttentionTone}
@@ -224,12 +225,7 @@ export const ProjectNode = memo(function ProjectNode({
           SessionItem 的 root 是 role="button" 而非 <button> 标签,默认 filter 拦不下来。 */}
       <SectionCollapse collapsed={isCollapsed} data-no-drag>
         {/* 组间留白由外层树的 4px gap 承担，组内任务保持 2px 间隔。 */}
-        <div
-          className={cn(
-            'flex flex-col gap-0.5 pt-0.5 pr-0',
-            sessionVariant === 'list' ? 'pl-2' : 'pl-0',
-          )}
-        >
+        <div className="flex flex-col gap-0.5 pt-0.5">
           <SessionEntryList
             sessions={displaySessions ?? project.sessions}
             activeSessionId={activeSessionId}
@@ -261,6 +257,7 @@ export const ProjectNode = memo(function ProjectNode({
 
 type ProjectHeaderProps = Pick<
   ProjectNodeProps,
+  | 'sessionVariant'
   | 'project'
   | 'statusFilter'
   | 'isCollapsed'
@@ -282,6 +279,7 @@ type ProjectHeaderProps = Pick<
 >;
 
 const ProjectHeader = memo(function ProjectHeader({
+  sessionVariant = 'text',
   lamp,
   project,
   statusFilter,
@@ -406,13 +404,11 @@ const ProjectHeader = memo(function ProjectHeader({
           // pl-3:树容器 pl-3(12) + 本行 pl-3(12) = 图标左缘 24px,与顶部四行图标
           // (容器 pl-3 + 行 px-3)、段标题(pl-6)同一左对齐线(2026-07 用户定稿)。
           // gap-2.5(10px)与顶部导航行同款 → 项目名与「新建/自动化」同一文字列;
-          // font-normal:与顶部导航行同粗细(2026-07 用户定稿,原 font-medium 偏重)。
-          // 文字色与文件夹图标同款 meta 灰(比会话标题的 foreground 淡一档,
-          // 2026-07 用户定稿:项目行作分组容器退后半步,让会话行更突出)。
           // h-8 + rounded-full:hover 底与顶部导航行 / 会话行同款药丸形,三处
           // 高度、圆角、左右边界(同容器 w-full)完全一致(2026-07 用户定稿)。
-          'group flex h-8 w-full items-center gap-2.5 rounded-full pl-3 pr-2',
-          'text-sm font-normal text-[var(--sidebar-list-muted)]',
+          'group flex h-8 w-full items-center gap-2.5 rounded-full pl-3',
+          sessionVariant === 'list' ? 'pr-2.5' : 'pr-2',
+          'text-sm font-semibold text-[var(--sidebar-nav-text)]',
           // 整行点击 = toggle 折叠，常态用 pointer。即便支持手动拖拽排序也不显示
           // grab 光标——只有真正进入拖拽时（SortableList onStart 给 body 挂
           // .xdt-sorting → 全局 grabbing）才切到拖动光标，避免"hover 上去就像在拖动"。
