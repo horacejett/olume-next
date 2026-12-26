@@ -5404,7 +5404,7 @@
       "entries": [
         [
           "apps/desktop/src/main/maker-ipc/chatServer.ts",
-          "To send a file, or an image you made, to the group"
+          "'To send a file, or an image you made, to the group, link it in your reply as Markdown with a path inside your working directory; it is delivered as a group attachment.',"
         ],
         [
           "apps/desktop/src/main/maker-ipc/chatServer.ts",
@@ -5491,6 +5491,18 @@
     "v206-cloud-handoff-lease": {
       "id": "8fee1ee3720ece95b55a7ce43d0ca004dd7bad7d",
       "reason": "独立云分支仅含上游两端单向交接租约的回环实测与记录。桌面交接操作及撤权仍须集成和联验。"
+    },
+    "v206-cloud-model-compat": {
+      "id": "72f24eb89b445283d41a82ee2aec9ff22522d69a",
+      "reason": "云端模型目录与授权投影由独立服务实现，原提交已并入云端 dd442efa54。桌面保留设备订阅与目录显示的验收。"
+    },
+    "v206-cloud-shared-execution": {
+      "id": "a51fb0e7646dbe780b27e0937c740aaf3c1817be",
+      "reason": "独立云服务三端回环测试，已并入云端 dd442efa54。不能替代桌面 Host 真实分享任务。"
+    },
+    "v206-cloud-model-sharing": {
+      "id": "dd442efa54464d1058bb498595e14e8e5ddc537f",
+      "reason": "独立云模型目录与跨版本分享合同的集成校验，部署另验。客户端仍须验证真实双机、重连和撤权。"
     }
   },
   "groups": [
@@ -5633,7 +5645,7 @@
     "v198"
   ],
   "mobile": {
-    "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
+    "upstream": "ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87",
     "main": "a176502cc200512f5e0b6a28e91f4be467b7c5b2",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
