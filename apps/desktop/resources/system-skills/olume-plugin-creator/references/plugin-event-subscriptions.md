@@ -71,6 +71,14 @@ cindy.onHostMessage(function (msg) {
     return;
   }
 
+  if (msg.name === 'did-session-updated') {
+    // 任务标题在本机落库后变化(用户重命名、首轮自动起名、AI 改名都算)。
+    // 自动起名若直接取自首条消息或附件名,不会投递。
+    // msg.data = { sessionId, workdir?, changes: { title } }。改名成同名也会投递。
+    // 典型用法:刷新统计面板里的任务名缓存,不必等下一轮对话再重查。
+    return;
+  }
+
   // ── will-user-message 钩子:3 秒内必须回裁决,否则主机按放行处理 ──
   // 语义 = "主机停下来交给你做,做完继续":你可以在这窗口里做任何事(记账、
   // 经 network 过合规接口…),然后用三种动作之一收尾:

@@ -8079,6 +8079,7 @@ export type GhostDidEventName =
   | 'did-session-created'
   | 'did-session-archived'
   | 'did-session-switched'
+  | 'did-session-updated'
   | GhostActivityEventName;
 
 /** did-turn-start 载荷(全元数据,无消息内容)。 */
@@ -8106,6 +8107,12 @@ export interface GhostEventTurnEndData extends GhostEventTurnStartData {
 export interface GhostEventSessionData {
   sessionId: string;
   workdir?: string;
+}
+
+export interface GhostEventSessionUpdatedData extends GhostEventSessionData {
+  changes: {
+    title?: string;
+  };
 }
 
 /**
@@ -8136,7 +8143,7 @@ export type GhostEventActivityData = GhostEventThinkingData | GhostEventInteract
 
 /** 所有 did- 旁听事件共享的安全元数据载荷。 */
 export type GhostDidEventData =
-  GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSessionData | GhostEventActivityData;
+  GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
 
 export type GhostMessageHookData = { sessionId: string; text: string; model?: string };
 

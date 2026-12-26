@@ -34,6 +34,16 @@ import {
   type InstalledGhost,
 } from '../../../shared/ghost';
 import { installedGhostStoragePart } from '../../../shared/pluginIdentity.js';
+import { createGhostProductionCallbacks } from './ghostProductionCallbacksFixture.js';
+
+const createSessionNotification = createGhostProductionCallbacks<{
+  notifyGhostSessionEvent(
+    kind: 'created' | 'archived' | 'switched' | 'updated',
+    data: { sessionId: string; changes?: { title?: string | null } },
+    claim: () => Promise<boolean>,
+    releaseRaw: (resetPrimary?: boolean) => void,
+  ): void;
+}>({ functions: ['notifyGhostSessionEvent'] });
 
 describe('did-session-switched primary session resolution', () => {
   it('allows ordinary sessions and Orca leads, but never workers or background sessions', () => {
@@ -322,6 +332,43 @@ describe('subscriptionGateway owner boundary', () => {
 });
 
 const TURN_DATA = { sessionId: 's1', agent: 'claude-code' };
+
+describe('session update notifications', () => {
+  it('publishes did-session-updated with the changed fields and the resolved workdir', async () => {
+    const subscriber = ghost('a', { topics: ['session'] });
+    const { gw, sent, running } = makeGateway({ listGhosts: () => [subscriber] });
+    running.add('a');
+    const { notifyGhostSessionEvent } = createSessionNotification({
+      availableGhosts: () => [subscriber],
+      ghostOwnerScope: { capture: () => 1, isCurrent: () => true, isStable: () => true },
+      getGhostSubscriptionGateway: () => gw,
+      isGhostEligibleSession: async () => ({ outcome: 'eligible', workdir: '/work' }),
+    });
+    notifyGhostSessionEvent('updated', { sessionId: 'A', changes: { title: 'New' } }, async () => true, () => {});
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload).toMatchObject({
+      topic: 'session', name: 'did-session-updated', data: { sessionId: 'A', workdir: '/work', changes: { title: 'New' } },
+    });
+  });
+
+  it('drops a title when the owner changes during qualification', async () => {
+    const subscriber = ghost('a', { topics: ['session'] });
+    const { gw, sent, running } = makeGateway({ listGhosts: () => [subscriber] });
+    running.add('a');
+    let current = true;
+    const { notifyGhostSessionEvent } = createSessionNotification({
+      availableGhosts: () => [subscriber],
+      ghostOwnerScope: { capture: () => 1, isCurrent: () => current, isStable: () => current },
+      getGhostSubscriptionGateway: () => gw,
+      isGhostEligibleSession: async () => ({ outcome: 'eligible' }),
+    });
+    notifyGhostSessionEvent('updated', { sessionId: 'A', changes: { title: 'New' } }, async () => true, () => {});
+    current = false;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sent).toHaveLength(0);
+  });
+});
 
 describe('did- 旁听扇出', () => {
   it('does not deliver an old buffered event after its physical key has been reused', async () => {

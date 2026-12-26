@@ -23,7 +23,7 @@
  */
 
 import type { AgentKind } from '@cindy/maker-core';
-import { normalizeAutoTitle } from '@cindy/maker-shared/session-title';
+import { AUTO_TITLE_MAX_CHARS, normalizeAutoTitle } from '@cindy/maker-shared/session-title';
 
 import {
   getOverwritableAutoTitle,
@@ -74,7 +74,30 @@ export interface SessionAutoTitleDeps {
   ) => Promise<OverwritableAutoTitleTarget | null>;
   generateTitle: (message: string, agentKind: AgentKind, sessionId?: string) => Promise<string | null>;
   /** 条件写:仅当当前标题等于 expectedTitle 时才落库(默认期望草稿占位)。 */
-  persistTitle: (sessionId: string, title: string, expectedTitle?: string) => Promise<boolean>;
+  persistTitle: (sessionId: string, title: string, expectedTitle?: string, repeatsInput?: boolean) => Promise<boolean>;
+}
+
+function endsWithInputOpening(cleanTitle: string, input: string, atLimit: boolean): boolean {
+  const opening = input.replace(/\s+/g, ' ').toLowerCase().replace(/^[^\p{L}\p{N}\p{M}]+/u, '');
+  const title = cleanTitle.replace(/[^\p{L}\p{N}\p{M}]+$/u, '');
+  return [...title.matchAll(/^[^\p{L}\p{N}\p{M}]*|[^\p{L}\p{N}\p{M}]+/gu)].some(({ 0: separator, index }) => {
+    if (index > 0 && (!separator.trim() || /^['’._/&@+#-]$/.test(separator))) return false;
+    const excerpt = title.slice(index + separator.length);
+    if (!excerpt || !opening.startsWith(excerpt)) return false;
+    if (excerpt.includes(' ') || !/^[a-z0-9]{2}/.test(opening.slice(excerpt.length - 1))) return true;
+    return atLimit && title === cleanTitle && separator.length > 0 &&
+      /^[\p{L}\p{N}\p{M}]+$/u.test(excerpt) && Array.from(excerpt).length > AUTO_TITLE_MAX_CHARS / 2;
+  });
+}
+
+function titleRepeatsInput(title: string, input: string): boolean {
+  const normalizedTitle = normalizeAutoTitle(title);
+  const cleanTitle = normalizedTitle.toLowerCase();
+  const cleanInput = normalizeAutoTitle(input).toLowerCase();
+  const atLimit = Array.from(normalizedTitle).length === AUTO_TITLE_MAX_CHARS;
+  if (cleanInput.startsWith(cleanTitle) || endsWithInputOpening(cleanTitle, input, atLimit)) return true;
+  if (/^[a-z]+$/.test(cleanInput)) return new RegExp(`(?<![a-z])${cleanInput}(?![a-z])`).test(cleanTitle);
+  return cleanTitle.includes(cleanInput);
 }
 
 const defaultDeps: SessionAutoTitleDeps = {
@@ -215,7 +238,7 @@ async function runUnsynchronized(
   // 1) 立即占位。失败(用户抢先改名 / 写库异常)不中断后续智能起名。
   let placeholderPersisted = false;
   try {
-    placeholderPersisted = await deps.persistTitle(request.sessionId, placeholder, target.title);
+    placeholderPersisted = await deps.persistTitle(request.sessionId, placeholder, target.title, true);
   } catch (err) {
     log.warn('auto-title placeholder write failed (continuing)', {
       sessionId: request.sessionId,
@@ -317,7 +340,9 @@ async function runUnsynchronized(
 
   let smartPersisted = false;
   try {
-    smartPersisted = await deps.persistTitle(request.sessionId, generated, expectedForSmart);
+    smartPersisted = await deps.persistTitle(
+      request.sessionId, generated, expectedForSmart, titleRepeatsInput(generated, seedText),
+    );
   } catch (err) {
     log.warn('auto-title smart write failed', {
       sessionId: request.sessionId,

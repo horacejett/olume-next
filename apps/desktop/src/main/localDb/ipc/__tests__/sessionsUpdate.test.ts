@@ -1,3 +1,5 @@
+import { notifyGhostSessionEvent } from '../../../cindy-brain/index.js';
+import { runSessionAutoTitle, __resetSessionAutoTitleStateForTest } from '../../../maker-ipc/sessionAutoTitle.js';
 import { createIpcError } from '../../../../shared/ipc-errors.js';
 import { runDeviceLinkInvokeContext } from '../../../device-link/invoke-context.js';
 import { completeRemoteInboxOnDesktop } from '../../completeSessions.desktop.js';
@@ -215,11 +217,14 @@ vi.mock('../../../maker-host/index.js', () => ({
 vi.mock('../../../turn-change-set/store.js', () => ({
   removeTurnChangeSetsForSession: vi.fn(async () => undefined),
 }));
+vi.mock('../../../maker-ipc/title.js', () => ({ generateMakerSessionTitle: vi.fn() }));
 vi.mock('../../../cindy-brain/index.js', () => ({
   notifyGhostSessionEvent: vi.fn(),
 }));
 
 import {
+  getOverwritableAutoTitle,
+  persistSessionTitleIfStillDraft,
   applyAgentSwitchToSessionRow,
   broadcastSessionPatched,
   deleteBotProfileAndDetachSessionsInDb,
@@ -639,6 +644,119 @@ describe('本机任务项目入口', () => {
 });
 
 describe('local-db:sessions:update handler wiring', () => {
+  it.each([
+    ['local-db:sessions:update', (title: string) => invokeUpdate('codex-local', { title })],
+    ['local-db:sessions:patch-meta', (title: string) => patchSessionMetaInDb('codex-local', { title })],
+  ])('notifies plugins with did-session-updated after a title change via %s', async (_path, rename) => {
+    await rename('Renamed');
+    await vi.dynamicImportSettled();
+    expect(notifyGhostSessionEvent).toHaveBeenCalledWith('updated', { sessionId: 'codex-local', changes: { title: 'Renamed' } });
+  });
+
+  describe('automatic titles copied from the first message', () => {
+    const long = '0123456789ABCDEFGHIJ0123456789KLMNOPQRST tail';
+    const opening = 'Celadon lighthouse seven and more words beyond forty';
+    const pluginTitles = () => vi.mocked(notifyGhostSessionEvent).mock.calls
+      .filter(([kind]) => kind === 'updated').map(([, data]) => data.changes?.title);
+    const windowTitles = () => h.tapWindowBroadcast.mock.calls
+      .filter(([channel]) => channel === 'local-db:sessions:patched')
+      .map(([, payload]) => (payload as { patch: { title?: string } }).patch.title);
+    const storedTitle = () => (h.sqlite!.prepare("SELECT title FROM sessions WHERE id = 'codex-local'").get() as { title: string }).title;
+    const autoTitle = (generated: string | null) => ({
+      runSessionAutoTitle: (request: Parameters<typeof runSessionAutoTitle>[0]) =>
+        runSessionAutoTitle(request, {
+          resolveOverwritableTitle: getOverwritableAutoTitle,
+          generateTitle: async () => generated,
+          persistTitle: persistSessionTitleIfStillDraft,
+        }),
+    });
+    beforeEach(() => {
+      __resetSessionAutoTitleStateForTest();
+      h.sqlite!.prepare("UPDATE sessions SET title = 'New Maker' WHERE id = 'codex-local'").run();
+      vi.mocked(notifyGhostSessionEvent).mockClear();
+      h.tapWindowBroadcast.mockClear();
+    });
+
+    it.each([
+      { name: 'short text', text: 'Celadon lighthouse seven', isUserText: true },
+      { name: 'long text', text: long, isUserText: true },
+      { name: 'an attachment name', text: 'private-plan.pdf', isUserText: false },
+    ])('shows $name in the app without sending it to plugins', async ({ text, isUserText }) => {
+      await autoTitle(null).runSessionAutoTitle({ sessionId: 'codex-local', text, agentKind: 'codex', isUserText });
+      await vi.dynamicImportSettled();
+      expect(storedTitle()).toBe(text.slice(0, 40));
+      expect(windowTitles()).toEqual([text.slice(0, 40)]);
+      expect(pluginTitles()).toEqual([]);
+    });
+
+    it('sends only the generated title to plugins', async () => {
+      await autoTitle('Release notes').runSessionAutoTitle({ sessionId: 'codex-local', text: long, agentKind: 'codex' });
+      await vi.dynamicImportSettled();
+      expect(windowTitles()).toEqual([long.slice(0, 40), 'Release notes']);
+      expect(pluginTitles()).toEqual(['Release notes']);
+    });
+
+    it.each([
+      { text: long, generated: '0123456789abcdefghij' },
+      { text: 'Hello there', generated: 'Reply: Hello there' },
+      { text: 'hi', generated: 'Shipping reply: Hi' },
+      { text: 'fix', generated: 'Prefix (fix) cleanup' },
+      { text: 'fix', generated: '登录fix记录' },
+      { text: 'Login page fail', generated: 'Login page failure' },
+      { text: '修复', generated: '登录修复记录' },
+      { text: '1', generated: 'Option 1 selected' },
+    ])('withholds the generated title $generated when it repeats the message', async ({ text, generated }) => {
+      await autoTitle(generated).runSessionAutoTitle({ sessionId: 'codex-local', text, agentKind: 'codex' });
+      await vi.dynamicImportSettled();
+      expect(storedTitle()).toBe(generated);
+      expect(windowTitles()).toEqual([text.slice(0, 40), generated]);
+      expect(pluginTitles()).toEqual([]);
+    });
+
+    it.each([
+      { text: 'hi', generated: 'Shipping checklist' },
+      { text: 'fix', generated: 'Prefix cleanup' },
+      { text: 'a', generated: 'Greeting and planning' },
+    ])('sends $generated when $text only matches letters inside its words', async ({ text, generated }) => {
+      await autoTitle(generated).runSessionAutoTitle({ sessionId: 'codex-local', text, agentKind: 'codex' });
+      await vi.dynamicImportSettled();
+      expect(storedTitle()).toBe(generated);
+      expect(windowTitles()).toEqual([text, generated]);
+      expect(pluginTitles()).toEqual([generated]);
+    });
+
+    it('still reports a manual rename to a labeled excerpt', async () => {
+      await autoTitle('Reply: Celadon lighthouse seven').runSessionAutoTitle({ sessionId: 'codex-local', text: opening, agentKind: 'codex' });
+      await patchSessionMetaInDb('codex-local', { title: 'Reply: Celadon lighthouse' });
+      await vi.dynamicImportSettled();
+      expect(pluginTitles()).toEqual(['Reply: Celadon lighthouse']);
+    });
+
+    it('still reports a manual rename to the same words', async () => {
+      await autoTitle(null).runSessionAutoTitle({ sessionId: 'codex-local', text: 'Hello there', agentKind: 'codex' });
+      await patchSessionMetaInDb('codex-local', { title: 'Hello there' });
+      await vi.dynamicImportSettled();
+      expect(pluginTitles()).toEqual(['Hello there']);
+    });
+  });
+
+  it('does not notify plugins of a title change after its owner is retired', async () => {
+    h.captureOwnerScope = true;
+    const { captureDataOwnerBroadcastScope } = await import('../../../device-link/broadcast-tap.js');
+    const scope = captureDataOwnerBroadcastScope();
+    broadcastSessionPatched('codex-local', { title: 'Renamed' }, scope);
+    h.ownerCurrent = false;
+    await vi.dynamicImportSettled();
+    expect(notifyGhostSessionEvent).not.toHaveBeenCalledWith('updated', expect.anything());
+  });
+
+  it('keeps plugins unaware of patches that leave the title alone', async () => {
+    await patchSessionMetaInDb('codex-local', { pinnedAt: new Date().toISOString() });
+    broadcastSessionPatched('codex-local', { contextTokens: 10 });
+    await vi.dynamicImportSettled();
+    expect(notifyGhostSessionEvent).not.toHaveBeenCalledWith('updated', expect.anything());
+  });
+
   // integration：真实 IPC 终态写入必须连到接口快照生命周期；此前只有通用附件清理断言。
   // 最小输入为同一任务 archive → delete，目录默认值在中间变化。
   it('归档保留接口快照，删除后不再恢复旧选择', async () => {
