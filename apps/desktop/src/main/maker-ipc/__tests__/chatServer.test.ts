@@ -2654,6 +2654,98 @@ describe('Chat Server result delivery and refresh', () => {
     expect(deps.dispatch).toHaveBeenCalledOnce();
   });
 
+  // v0.1.206 chatServer.test.ts: keep the same request when renewals fail during preparation.
+  it('keeps the request when a heartbeat does not get through while its task is prepared', async () => {
+    let release!: () => void;
+    let failures = 0;
+    deps.ensureLane = vi.fn(() => new Promise<{ ok: true; sessionId: string }>(resolve => {
+      failures = 2;
+      release = () => resolve({ ok: true, sessionId: 'lane' });
+    }));
+    const previous = fixture.handle.getMockImplementation()!;
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (method === 'POST' && body?.action === 'heartbeat' && failures > 0) { failures--; return { status: 503, body: { error: { code: 'UNAVAILABLE' } } }; }
+      return previous(route, method, body);
+    });
+    fixture.profiles = [{ id: 'local-bot', displayName: 'Bot', avatar: null, status: 'active' }];
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(failures).toBe(0);
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(deps.dispatch).toHaveBeenCalledOnce();
+  });
+
+  it.each(['ACCOUNT_AUTHORIZATION_UNAVAILABLE', 'ECONNRESET'] as const)('群回复遇到短暂 %s 恢复后只交付一次', async code => {
+    await start();
+    let beats = 0;
+    fixture.handle.mockImplementation((route, _method, body) => {
+      if (body?.action === 'heartbeat' && ++beats <= 2) {
+        if (code === 'ECONNRESET') throw new Error(code);
+        return { status: 503, body: { error: { code } } };
+      }
+      return response(route);
+    });
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(beats).toBe(3);
+    expect(deps.abortLane).not.toHaveBeenCalled();
+    expect(await service.settleLaneTurn(terminal)).toBe(true);
+    expect(deliveries()).toHaveLength(1);
+    expect(deps.dispatch).toHaveBeenCalledOnce();
+  });
+
+  it.each([[403, 'PERMISSION_DENIED'], [409, 'STALE_EXECUTOR'], [409, 'STOP_REQUESTED']] as const)(
+    '群回复临时失败后收到 %s %s 立即停止', async (status, code) => {
+      await start();
+      let beats = 0;
+      fixture.handle.mockImplementation((route, _method, body) => {
+        if (body?.action === 'heartbeat') return ++beats === 1
+          ? { status: 503, body: { error: { code: 'GROUP_AUTHORIZATION_UNAVAILABLE' } } }
+          : { status, body: { error: { code } } };
+        return response(route);
+      });
+      await vi.advanceTimersByTimeAsync(13_000);
+      expect(deps.abortLane).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(deps.abortLane).toHaveBeenCalledExactlyOnceWith('lane');
+      expect(deliveries()).toHaveLength(0);
+    });
+
+  it('群回复持续无法续租时按最近一次成功心跳到期停止', async () => {
+    await start();
+    await vi.advanceTimersByTimeAsync(13_000);
+    fixture.handle.mockImplementation((route, _method, body) => {
+      if (body?.action === 'heartbeat') throw new Error('REQUEST_TIMEOUT');
+      return response(route);
+    });
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(deps.abortLane).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(deps.abortLane).toHaveBeenCalledExactlyOnceWith('lane');
+    expect(deliveries()).toHaveLength(0);
+  });
+
+  it.each(['heartbeat', 'complete', 'control'] as const)('群回复收到停止请求后回执取消，不能再投递内容（%s）', async trigger => {
+    await start();
+    let attempts = 0;
+    fixture.handle.mockImplementation((route, _method, body) => {
+      if (route.endsWith('/executions')) return { body: [execution] };
+      if (body?.action === trigger) return { status: 409, body: { error: { code: 'STOP_REQUESTED' } } };
+      if (body?.action === 'cancel' && ++attempts === 1) throw new Error('ECONNRESET');
+      return response(route);
+    });
+    if (trigger === 'complete') await service.settleLaneTurn(terminal);
+    if (trigger === 'control') expect(await service.stopRound(roomId)).toMatchObject({ ok: true });
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(deps.abortLane).toHaveBeenCalledExactlyOnceWith('lane');
+    const cancels = fixture.handle.mock.calls.filter(([, , body]) => body?.action === 'cancel');
+    expect(cancels).toHaveLength(2);
+    expect(cancels[0]![2]).not.toHaveProperty('content');
+    expect(cancels[1]![2]).toEqual(cancels[0]![2]);
+    expect(await service.settleLaneTurn({ ...terminal, resultText: 'Late result' })).toBe(false);
+    expect(deliveries()).toHaveLength(trigger === 'complete' ? 1 : 0);
+    expect(deps.dispatch).toHaveBeenCalledOnce();
+  });
+
   it('does not let an earlier heartbeat failure delete a pending terminal result', async () => {
     let rejectHeartbeat: (error: Error) => void = () => {};
     let heartbeatCount = 0, completes = 0;
