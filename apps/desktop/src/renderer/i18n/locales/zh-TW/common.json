@@ -161,6 +161,7 @@
     }
   },
   "subscriptionAccounts": {
+    "pluginLoginTimeout": "登入逾時，請重新登入。",
     "rename": "重新命名「{{name}}」",
     "empty": "{{name}}（空白群組）",
     "deleteEmpty": "刪除空白群組「{{name}}」？",

@@ -3,6 +3,8 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { validateGhostManifest, type InstalledGhost } from '../../../shared/ghost.js';
+import { pluginLoginErrorKeys } from '../../../shared/subscriptionAccounts.js';
+import { createGhostProductionCallbacks } from './ghostProductionCallbacksFixture.js';
 import type { NodeWorkerProcess } from '../nodeRuntimeBroker.js';
 import {
   configurePluginHarnessRegistry,
@@ -423,6 +425,61 @@ describe('plugin harness registry', () => {
     }
     reply = { state: 'signed-out', verification: { url: page } };
     expect(await read()).toEqual({ state: 'signed-out' });
+  });
+
+  it('keeps a host login timeout through the account bridge and maps it to the timeout notice', async () => {
+    let owner = 'owner-a:1';
+    let install = 'approved:1';
+    const broker = { handleRequest: vi.fn() };
+    const buildRegistryDeps = createGhostProductionCallbacks<{
+      registryDeps: PluginHarnessRegistryDeps;
+    }>({
+      callbacks: { registryDeps: ['configurePluginHarnessRegistry'] },
+    });
+    const { registryDeps } = buildRegistryDeps({
+      availableGhosts: () => [],
+      isGhostAvailableForActiveSession: () => false,
+      publishedHarnessesStore: () => ({ read: () => ({}) }),
+      currentGhostAppContext: () => ({ context: { locale: 'en' } }),
+      ghostInstallMutationTargetFor: () => install,
+      captureDataOwnerBroadcastScope: () => owner,
+      isDataOwnerBroadcastScopeCurrent: (scope: string) => scope === owner,
+      isAppSessionBoundaryPending: () => false,
+      sendToGhostLogic: () => false,
+      getGhostNodeRuntimeBroker: () => broker,
+      log: { warn: vi.fn() },
+    });
+    const r = setup([ghost()], {
+      harnesses: [{ id: 'dsh', available: true, accounts: { methods: [{ id: 'web', label: 'Web', kind: 'browser' }] } }],
+    }, 'en', { callAccount: registryDeps.callAccount });
+    const errorKey = (result: Awaited<ReturnType<typeof r.registry.loginAccount>>) =>
+      result.ok ? undefined : pluginLoginErrorKeys.get(result.error);
+
+    broker.handleRequest.mockResolvedValueOnce({ ok: false, errorCode: 'TIMEOUT', message: 'private broker detail' });
+    const hostTimeout = await r.registry.loginAccount('dsh-plugin:dsh', undefined, 'web');
+    expect(hostTimeout).toEqual({ ok: false, error: 'timeout' });
+    expect(errorKey(hostTimeout)).toBe('subscriptionAccounts.pluginLoginTimeout');
+
+    broker.handleRequest.mockResolvedValueOnce({ ok: true, result: { ok: false, error: 'timeout', message: 'private plugin detail' } });
+    const pluginTimeout = await r.registry.loginAccount('dsh-plugin:dsh', undefined, 'web');
+    expect(pluginTimeout).toMatchObject({ ok: false, error: 'timeout' });
+    expect(errorKey(pluginTimeout)).toBe('subscriptionAccounts.pluginLoginTimeout');
+
+    broker.handleRequest.mockResolvedValueOnce({ ok: false, errorCode: 'PROCESS_EXITED', message: 'private broker detail' });
+    expect(await r.registry.loginAccount('dsh-plugin:dsh', undefined, 'web')).toEqual({ ok: false, error: 'failed' });
+    // OLUME binds the local engine to the approved installation as well as the owner generation.
+    broker.handleRequest.mockImplementationOnce(async () => {
+      owner = 'owner-b:2';
+      return { ok: false, errorCode: 'TIMEOUT' };
+    });
+    expect(await r.registry.loginAccount('dsh-plugin:dsh', undefined, 'web')).toEqual({ ok: false, error: 'failed' });
+    broker.handleRequest.mockImplementationOnce(async () => {
+      install = 'approved:2';
+      return { ok: false, errorCode: 'TIMEOUT' };
+    });
+    expect(await r.registry.loginAccount('dsh-plugin:dsh', undefined, 'web')).toEqual({ ok: false, error: 'failed' });
+    broker.handleRequest.mockResolvedValueOnce({ ok: false, errorCode: 'TIMEOUT' });
+    expect(await r.registry.readAccountStatus('dsh-plugin:dsh')).toBeNull();
   });
 
   it('lists only enabled, approved, declared, receipt-approved engines with a known protocol', () => {

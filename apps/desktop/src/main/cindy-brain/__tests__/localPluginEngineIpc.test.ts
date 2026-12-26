@@ -76,6 +76,19 @@ describe('local plugin engine IPC', () => {
     }
   });
 
+  it('preserves a timeout from the plugin registry in the local account login result', async () => {
+    const fixture = setup();
+    try {
+      fixture.callAccount.mockResolvedValueOnce({ ok: false, error: 'timeout' });
+      await expect(fixture.invoke(PLUGIN_ENGINES_INVOKE.LOCAL_ACCOUNT_LOGIN, key))
+        .resolves.toEqual({ ok: false, error: 'timeout' });
+      expect(fixture.callAccount).toHaveBeenCalledTimes(1);
+      expect(fixture.openExternal).not.toHaveBeenCalled();
+    } finally {
+      fixture.stop();
+    }
+  });
+
   it('starts Google authorization only on a trusted request and drops a late result after an owner switch', async () => {
     const fixture = setup();
     try {

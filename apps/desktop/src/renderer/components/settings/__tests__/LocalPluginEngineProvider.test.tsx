@@ -47,6 +47,28 @@ it('renders the reported models and only begins Google sign-in after a click', a
   expect(refreshPluginEngines).toHaveBeenCalledWith(engine.ghostId);
 });
 
+it.each([
+  ['timeout', 'subscriptionAccounts.pluginLoginTimeout'],
+  ['timeout: fixture detail', 'settings.pluginEngine.loginFailed'],
+  ['failed', 'settings.pluginEngine.loginFailed'],
+])('maps only exact local login errors for %s and clears the notice on retry', async (error, key) => {
+  const getLocalPluginEngineAccount = vi.fn(async () => ({ state: 'signed-out' }));
+  const loginLocalPluginEngineAccount = vi.fn()
+    .mockResolvedValueOnce({ ok: false, error, message: 'private plugin detail' })
+    .mockResolvedValueOnce({ ok: false, error: 'cancelled' });
+  vi.stubGlobal('electronAPI', { maker: { getLocalPluginEngineAccount, loginLocalPluginEngineAccount } });
+  render(<LocalPluginEngineProvider engine={engine} />);
+
+  const login = () => screen.findByRole('button', { name: 'settings.pluginEngine.googleSignIn' });
+  fireEvent.click(await login());
+  expect((await screen.findByRole('alert')).textContent).toBe(key);
+  expect(loginLocalPluginEngineAccount).toHaveBeenCalledExactlyOnceWith(engine.key);
+  expect(getLocalPluginEngineAccount).toHaveBeenCalledTimes(1);
+  fireEvent.click(await login());
+  await login();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('shows the CLI installation hint before exposing Google sign-in', () => {
   const getLocalPluginEngineAccount = vi.fn();
   vi.stubGlobal('electronAPI', { maker: { getLocalPluginEngineAccount } });

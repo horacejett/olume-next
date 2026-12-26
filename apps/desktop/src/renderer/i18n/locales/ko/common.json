@@ -161,6 +161,7 @@
     }
   },
   "subscriptionAccounts": {
+    "pluginLoginTimeout": "로그인 시간이 초과되었습니다. 다시 로그인하세요.",
     "rename": "{{name}} 이름 변경",
     "empty": "{{name}} (빈 그룹)",
     "deleteEmpty": "빈 그룹 ‘{{name}}’을 삭제하시겠습니까?",
