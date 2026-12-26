@@ -220,6 +220,7 @@ export function createModel(
   readAccountAuthorization?: ReadAccountAuthorization,
   storage?: ModelStorage,
   features: ModelFeatures = {},
+  claimsPaused?: () => boolean,
 ) {
   const store = storage ?? openJsonModelStorage(dataDir);
   const allowThreadRead = roomReadBudget(now, 4, 8);
@@ -2199,6 +2200,8 @@ export function createModel(
                 botId: a.id,
               });
             }
+          // 外部授权可能跨过暂停边界。在幂等回放和超时回收之后，签发新租约之前复核。
+          if (claimsPaused?.()) return { execution: null };
           const found = findQueued(state, all, b.executionId);
           if (!found) return { execution: null };
           const { host, r, e } = found;

@@ -1,3 +1,4 @@
+import { networkInterfaces } from 'node:os';
 import { BotAuthBridgeError, createBotAuthClient } from './bot-auth-bridge.ts';
 import { botOwnerKey } from './bot-owner-key.ts';
 import {
@@ -33,7 +34,12 @@ async function main() {
       bridgeOperation(() => client.canUseHomeDevice(principal, deviceId)),
     check: () => client.check(),
   }, botOwnerKey);
-  const starting = createBotWorker({ ...config, authorization });
+  // 仅限没有外部网络接口的隔离演练，普通启动不创建任何控制通道。
+  const isolatedDrain = process.argv.includes('--isolated-drain');
+  if (isolatedDrain && (!process.connected || !process.send || process.platform !== 'linux' ||
+      Object.values(networkInterfaces()).flat().some(address => !address?.internal)))
+    throw new Error('BOT_DRAIN_REQUIRES_ISOLATED_IPC');
+  const starting = createBotWorker({ ...config, authorization, isolatedDrain });
   let stopping = false;
   let stopHealth: (() => void) | undefined;
   const stop = () => {
@@ -48,6 +54,29 @@ async function main() {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   const worker = await starting;
+  const { drain } = worker;
+  if (drain) {
+    const disconnected = () => {
+      if (drain.disconnect()) stop();
+    };
+    if (!process.connected) disconnected();
+    else {
+      process.once('disconnect', disconnected);
+      process.on('message', async message => {
+        try {
+          const result = await drain.control(message);
+          if (process.connected) process.send?.(result, error => {
+            if (error) disconnected();
+          });
+        } catch {
+          process.exitCode = 1;
+          stop();
+        }
+      });
+      // 释放监听后，进程不因 IPC 仍连接而滞留。
+      process.channel?.unref();
+    }
+  }
   worker.server.on('error', () => {
     console.error('OLUME BOT 服务监听失败。');
     process.exitCode = 1;

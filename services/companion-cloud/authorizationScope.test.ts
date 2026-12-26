@@ -94,3 +94,32 @@ test("写完标记后授权桥返回当前账户已停用，不能完成删除�
   bridge.disabled.clear();
   expect((await h.call("/actors")).data).toContainEqual(expect.objectContaining({ id: bot, disabled: false }));
 });
+
+test("暂停签发时已领取的群任务可交付，访客或伙伴主人撤权仍阻止回执与续租", async () => {
+  const bridge = mockAccountBridge();
+  let paused = false;
+  const { h, room, bot } = await guestFixture({ ...bridge.options, claimsPaused: () => paused });
+  expect((await guestPost(h, room, bot)).status).toBe(200);
+  const operation = randomUUID();
+  paused = true;
+  expect((await guestClaim(h, bot, operation)).data.execution).toBeNull();
+  paused = false;
+  const first = (await guestClaim(h, bot, operation)).data.execution as Execution;
+  paused = true;
+  expect((await guestFinish(h, first, "heartbeat")).status).toBe(200);
+  const result = await guestFinish(h, first, "complete", {
+    content: [{ type: "text", text: "在途结果" }],
+  });
+  expect(result.data).toMatchObject({ id: first.id, status: "succeeded" });
+  paused = false;
+  expect((await guestPost(h, room, bot)).status).toBe(200);
+  const next = (await guestClaim(h, bot)).data.execution as Execution;
+  paused = true;
+  bridge.disabled.add(key("two"));
+  expect((await guestFinish(h, next, "heartbeat")).status).toBe(409);
+  expect((await guestFinish(h, next)).status).toBe(409);
+  bridge.disabled.clear();
+  bridge.disabled.add(key("one"));
+  expect((await guestFinish(h, next, "heartbeat")).status).toBe(401);
+  expect((await guestFinish(h, next)).status).toBe(401);
+});

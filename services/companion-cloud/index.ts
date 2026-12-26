@@ -42,6 +42,8 @@ export interface CompanionCloudOptions extends ModelFeatures {
   ) => Promise<T>;
   /** 仅由独立 BOT 宿主选择；账户内嵌路径沿用默认存储。 */
   openStorage?: (dataDir: string) => ModelStorage;
+  /** 仅独立宿主可暂停新租约，不能由客户端声明。 */
+  claimsPaused?: () => boolean;
   realtimeLimits?: Partial<RealtimeLimits>;
   objects?: ObjectOptions;
   readAccountProfile?: CloudReadAccountProfile;
@@ -115,6 +117,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       companionInstallRetirement: options.companionInstallRetirement === true && !!options.readAccountAuthorization,
       peerInbox: options.peerInbox === true && !!options.readAccountAuthorization,
     },
+    options.claimsPaused,
   );
   let closed = false;
   async function authenticate(token: string) {
@@ -339,6 +342,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
   let closing: Promise<void> | undefined;
   return {
     collectObjects: () => objects?.collect(),
+    hasPendingTransfers: () => objects?.hasPendingTransfers() ?? false,
     handleHttp,
     handleUpgrade: realtime.handleUpgrade,
     close() {
