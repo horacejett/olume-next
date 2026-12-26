@@ -29,6 +29,25 @@ describe('provider share usage store', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it.each(['legacy', 'private', 'linked', 'unknown', 'missing'])(
+    'only restores scoped delegation receipts after restart (%s)', async kind => {
+      const file = path.join(dir, 'delegated.json');
+      const store = createProviderShareUsageStore(file);
+      const route = { ...directRoute(Date.now()), memberJoinedAt: 'first',
+        ...(kind === 'missing' ? {} : { delegationSource: kind + ':' + 'a'.repeat(64) }),
+        ...(kind === 'linked' ? { linkedShareAgentNet: true as const } : {}) };
+      const { ownerScope, ownerDeviceId, shareId, memberId } = route;
+      await store.reconcileMemberGenerations(ownerScope, ownerDeviceId, [{ shareId, members: [{ memberId, joinedAt: 'first' }] }]);
+      await store.registerDirectReceiptRoute(route);
+      await store.commitDirectReceiptRoute(route);
+      const resumed = createProviderShareUsageStore(file);
+      expect(resumed.listActiveDirectReceiptRoutes('other')).toEqual([]);
+      const [saved] = resumed.listActiveDirectReceiptRoutes(ownerScope);
+      expect(saved.generation).toBe(route.generation);
+      expect(saved.delegationSource).toBe(kind === 'unknown' ? undefined : route.delegationSource);
+      expect(saved.linkedShareAgentNet).toBe(kind === 'linked' ? true : undefined);
+    });
+
   // Unit, real ledger entry: personal ratios must isolate identity/provider/date and exclude cache.
   // Existing range tests do not cover midnight recovery or a failed ledger becoming a false 0%.
   it('reconstructs only one member/provider over seven local dates and advances at midnight', async () => {
