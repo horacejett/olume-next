@@ -901,6 +901,19 @@ describe('设置落盘时的作用域和发布回执', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('迁移预览不清理损坏的原文件，也不将其当作空设置', () => {
+    const { dir, file, store } = createTempStore(undefined, { preserveUnreadableFile: false });
+    const portable = portableOverrideSettings(store);
+    try {
+      const malformed = '{"enabled":';
+      fs.writeFileSync(file, malformed);
+      expect.soft(() => portable.readCustomized()).toThrow();
+      expect(fs.readFileSync(file, 'utf8')).toBe(malformed);
+      fs.writeFileSync(file, '{"limit":7}');
+      expect(portable.readCustomized()).toEqual({ limit: 7 });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('可迁移设置重新读取其他写入端的更改，并在授权回调确认后才合并', async () => {
     const { dir, file, store } = createTempStore();
     const portable = portableOverrideSettings(store);

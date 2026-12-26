@@ -13,7 +13,7 @@ import {
 } from '../../shared/providerOrder.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { desktopMakerLogger } from './logger-adapter.js';
-import { createOverrideSettingsFile } from './override-settings-file.js';
+import { createOverrideSettingsFile, portableOverrideSettings } from './override-settings-file.js';
 
 const log = desktopMakerLogger.child('provider-order-store');
 const OLUME_AI_PROVIDER_ID = 'xd';
@@ -80,3 +80,5 @@ export function stageProviderOrderClear(providerId: string): () => boolean {
 }
 
 export const __testing = { normalize, reset: () => store.reset() };
+
+export const providerOrderPortableSettings = portableOverrideSettings(store);

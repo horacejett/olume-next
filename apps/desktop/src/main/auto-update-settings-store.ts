@@ -17,6 +17,7 @@ import path from 'node:path';
 import { desktopMakerLogger } from './maker-host/logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './maker-host/override-settings-file.js';
 
@@ -71,3 +72,7 @@ export function resetAutoUpdateSettings(): AutoUpdateSettings {
 }
 
 export const __testing = { normalize };
+
+export const autoUpdatePortableSettings = portableOverrideSettings(store, {
+  omitKeys: ['scheduledRelaunch'],
+});

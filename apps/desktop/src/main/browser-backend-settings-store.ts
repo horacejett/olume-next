@@ -70,6 +70,7 @@ import path from 'node:path';
 import { desktopMakerLogger } from './maker-host/logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './maker-host/override-settings-file.js';
 import type { BackendKind } from './mcp-integrations/browser-backend/index.js';
@@ -140,3 +141,7 @@ export function resetBrowserBackendSettings(): BrowserBackendSettings {
 }
 
 export const __testing = { normalize, DEFAULTS };
+
+export const browserBackendPortableSettings = portableOverrideSettings(store, {
+  omitKeys: ['useRealProfile'],
+});

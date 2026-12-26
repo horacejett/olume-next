@@ -13,6 +13,7 @@ import {
 import { desktopMakerLogger } from './logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './override-settings-file.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
@@ -112,3 +113,5 @@ export function resetSubagentModelSettings(): SubagentModelSettings {
 }
 
 export const __testing = { normalize };
+
+export const subagentModelPortableSettings = portableOverrideSettings(store);

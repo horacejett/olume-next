@@ -5438,6 +5438,7 @@ export function setGoalDeferredResumeCancelObserver(
  */
 function notifyGoalIdleAfterTurnSettled(sessionId: string): void {
   goalIdleObserver?.(sessionId);
+  void orcaTeamServiceForEvents?.notifyLeadIdle(sessionId);
 }
 
 let goalStopObserver: ((sessionId: string) => void | Promise<void>) | null = null;
@@ -5931,6 +5932,7 @@ const sessionBindings = createSessionBindingLifecycle<WiredSession, WiredSession
 
 /** Called only when the outgoing Maker is actually discarded, not on any error status. */
 export function releaseSessionBindingsForOwnerBoundary(): void {
+  orcaTeamServiceForEvents?.discardMountedLeadReports();
   sessionBindings.releaseForOwnerBoundary();
 }
 
@@ -6012,7 +6014,10 @@ function cleanupClosedSessionRuntime(session: WiredSession): void {
   }
   gitSnapshotCoordinator?.onSessionClosed(session.id);
   clearOrcaMcpHydrated(session.id);
-  if (session.agentKind === 'acp') acpLeadBriefings.revoke(session.id);
+  if (session.agentKind === 'acp') {
+    orcaTeamServiceForEvents?.discardMountedLeadReports(session.id);
+    acpLeadBriefings.revoke(session.id);
+  }
   knownNonOrcaSessionIds.delete(session.id);
   lastReportedCostUsdBySession.delete(session.id);
   lastReportedModelUsageBySession.delete(session.id);
@@ -12874,7 +12879,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       }),
     ensureCanonicalSession: async (botId, beforeRecovery) => {
       if (!botDelegationServiceHolder) {
-        return { ok: false as const, errorCode: 'DELEGATION_UNAVAILABLE', message: '伙伴消息服务尚未就绪' };
+        return { ok: false as const, errorCode: 'DELEGATION_UNAVAILABLE', message: 'BOT 消息服务尚未就绪' };
       }
       return botDelegationServiceHolder.ensureCanonicalSession(botId, beforeRecovery);
     },
@@ -14869,8 +14874,25 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   });
   const dispatchOrEnqueueOrcaInterAgentMessage: OrcaInterAgentDispatcher['dispatchOrEnqueueOrcaInterAgentMessage'] =
     async (params) => {
+      const mountedReport = params.source === 'worker' && params.autoBridge && params.reportClientId;
+      const owner = mountedReport && mountedLeadDeps.owner();
+      const live = mountedReport && mountedLeadDeps.live(params.targetSessionId);
       try {
         await assertReviewExternalInputAllowed(params.targetSessionId);
+        if (mountedReport) {
+          // Keep the same target across the async review boundary, before
+          // captureMountedAcpLead takes over the in-flight authority checks.
+          const assertTarget = () => {
+            if (!owner || !live || mountedLeadDeps.owner() !== owner || mountedLeadDeps.live(params.targetSessionId) !== live) {
+              throw new Error('协同任务已变更。');
+            }
+          };
+          assertTarget();
+          if (!inputCoordinator.isQueueRestored(params.targetSessionId)) {
+            await inputCoordinator.ensureQueueRestored(params.targetSessionId);
+            assertTarget();
+          }
+        }
       } catch (error) {
         return {
           ok: false,
@@ -15449,7 +15471,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         isSessionTurnDispatchBoundaryBusy(
           sessionTurnActivityTracker,
           leadSessionId,
-          maker.getSession(leadSessionId),
+          maker.getEngineSession(leadSessionId),
         )
       ) {
         return;
@@ -15596,9 +15618,24 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       inputCoordinator.mergeQueuedMessagesAtomically(sessionId, clientIds, buildReplacement).merged,
     steerStoredQueuedMessage: steerStoredControlMessage,
     moveQueuedMessage: moveStoredControlMessage,
-    sendAutoBridgeToLead: async (leadSessionId, message, workerId) => {
+    captureMountedLeadReport: (leadSessionId) => {
+      const live = mountedLeadDeps.live(leadSessionId);
+      if (live?.agentKind !== 'acp' || live.remoteHostId || live.agentDeviceId) return;
+      const owner = mountedLeadDeps.owner();
+      return {
+        reportClientId: createId(),
+        status: () => {
+          if (!owner || mountedLeadDeps.owner() !== owner || mountedLeadDeps.live(leadSessionId) !== live
+            || live.getStatus() !== 'active') return 'expired';
+          if (live.isTurnRunning() || inputCoordinator.shouldQueueNewTurn(leadSessionId)) return 'busy';
+          return sendToSessionLocks.get(leadSessionId) ?? 'ready';
+        },
+      };
+    },
+    sendAutoBridgeToLead: async (leadSessionId, message, workerId, reportClientId) => {
       const result = await dispatchInterAgentMessage({
         targetSessionId: leadSessionId,
+        reportClientId,
         rawContent: message,
         source: 'worker',
         senderLabel: 'Worker',
@@ -15609,7 +15646,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           context: `worker_auto_bridge/${leadSessionId}/${workerId}`,
         },
       });
-      return { accepted: result.ok };
+      return {
+        accepted: result.ok,
+        mountedLeadBusy: !result.ok && result.mountedLeadBusy === true,
+      };
     },
     log,
   }));

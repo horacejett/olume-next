@@ -38,7 +38,8 @@ import {
 
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { captureImAccountGeneration, isImAccountGenerationCurrent, isImAccountScopeClosedError } from '../accountBoundary';
+import { BOT_INACTIVE_INPUT_MESSAGE } from '../../maker-ipc/botSessionInputGuard';
+import { ImAccountScopeClosedError, captureImAccountGeneration, isImAccountGenerationCurrent, isImAccountScopeClosedError } from '../accountBoundary';
 import { bindRuntimeRecoveryNotice } from './runtimeRecoveryNotice';
 import { bindInputHandoffChannelNotice } from './inputHandoffChannelNotice';
 import { isImSubagentEvent } from './agentEventScope';
@@ -472,6 +473,21 @@ export interface RouteTarget {
   botOwned?: { botId: string; lane: 'canonical' | 'channel' };
 }
 
+interface CompanionRouteUnavailable {
+  kind: 'companion-unavailable';
+  errorCode: string;
+  message: string;
+}
+
+const COMPANION_INACTIVE_ERROR_CODES = new Set(['TARGET_BOT_INACTIVE', 'BOT_UNAVAILABLE']);
+const COMPANION_TRANSIENT_ERROR_CODES = new Set(['TARGET_CANONICAL_UNAVAILABLE', 'SESSION_UNAVAILABLE']);
+const COMPANION_TRANSIENT_RETRY_DELAYS_MS = [200, 600] as const;
+
+function companionUnavailableReason(unavailable: CompanionRouteUnavailable): string {
+  if (COMPANION_INACTIVE_ERROR_CODES.has(unavailable.errorCode)) return BOT_INACTIVE_INPUT_MESSAGE;
+  return '请稍后再试。';
+}
+
 type DefaultRouteTargetResolution =
   | { target: RouteTarget; missingAuth?: never }
   | { target: null; missingAuth: ImAuthRouteStatus & { agentKind: AgentKind; model: string } };
@@ -585,6 +601,7 @@ export type ImTurnDispatch =
     }
   | {
       kind: 'busy' | 'rejected';
+      notice?: string;
       reason: string;
     };
 
@@ -647,6 +664,7 @@ export interface ImTurnRunner {
   prewireAttachedSession(botContextId: string, userId: string, scopeKey?: string): Promise<void>;
   /** 接管 detach 清理(原 detachFeishuFromSession)— binding cleanup hook 调用。 */
   detachFromSession(sessionId: string): void;
+  hasActiveWork?(): boolean;
   disposeAllSessions(): Promise<void>;
   disposeOneSession(sessionId: string): Promise<void>;
   /** Get the live Maker Session for a given DB session id, or null. */
@@ -658,10 +676,10 @@ export interface ImTurnRunner {
   companionBotIdFor?(botContextId: string): string | null;
   /**
    * 连接已交给伙伴时的 `/new`: 群 / 话题 → 归档当前专线并新开一条('rotated');
-   * 主人私聊 → 不轮换伙伴主任务('owner-dm')。未交出或伙伴当前解析不出 →
-   * 'unbound', 调用方走原有 `/new`。
+   * 主人私聊保持 BOT 主任务。未绑定时沿用通道的 `/new`，解析失败则返回提示。
+   * 若处理途中切换账号或绑定目标，中断本次操作。
    */
-  rotateCompanionLane?(botContextId: string, userId: string): Promise<'unbound' | 'owner-dm' | 'rotated'>;
+  rotateCompanionLane?(botContextId: string, userId: string): Promise<'unbound' | 'owner-dm' | 'rotated' | { unavailable: string }>;
   /**
    * 只读: 连接交给伙伴后这条消息会落到的任务行(主人私聊 → 主任务; 群 / 话题 / 外部
    * 用户 → 专线)。不建行、不恢复主任务; 未交出或还没有这条任务时返回 null。
@@ -831,10 +849,10 @@ export function createTurnRunner(
     userId: string,
     scopeKey?: string,
   ): Promise<RouteTarget | null> {
-    const existing = await resolveExistingRouteTarget(botContextId, userId, scopeKey, {
+    const existing = await resolveExistingRouteOrUnavailable(botContextId, userId, scopeKey, {
       createCompanion: true,
     });
-    if (existing) return existing;
+    if (existing) return routeTargetOnly(existing);
     return (await createAuthenticatedDefaultRouteTarget(botContextId, userId, scopeKey)).target;
   }
 
@@ -864,22 +882,22 @@ export function createTurnRunner(
     return deps.companion.readBinding(botContextId);
   }
 
-  /**
-   * 连接已交给伙伴时的落点: 主人私聊 → 伙伴主任务; 群 / 话题 / 陌生人私聊 →
-   * 伙伴的 channel 专线。未交出返回 null。伙伴解析不出(资料缺失 / 暂停 / 没有可用
-   * 模型 / 主任务服务未就绪)时也返回 null, 由调用方走原有渠道路由 —— 主人不能
-   * 因为伙伴出问题就收不到任何回复; 每个连接只告警一次。
-   *
-   * create=false(停止、提前落库、接管预接线)只找已有任务, 不建行; 伙伴可用但
-   * 还没有这条任务时返回 'absent'(调用方不能回落到渠道自己的旧行 —— 那不是这条
-   * 消息会去的地方)。
-   */
+  function trackCompanionBinding(botContextId: string, botId: string) {
+    const generation = captureImAccountGeneration();
+    return () => {
+      if (generation === null || !isImAccountGenerationCurrent(generation) || companionBotIdFor(botContextId) !== botId) {
+        throw new ImAccountScopeClosedError();
+      }
+    };
+  }
+
+  // 已绑定 BOT 的任务不可用时，消息不能转到通道默认会话。只读查询不重试、不建行。
   async function resolveCompanionRouteTarget(
     botContextId: string,
     userId: string,
     scopeKey: string | undefined,
     create: boolean,
-  ): Promise<RouteTarget | 'absent' | null> {
+  ): Promise<RouteTarget | CompanionRouteUnavailable | 'absent' | null> {
     const companion = deps.companion;
     const botId = companionBotIdFor(botContextId);
     if (!companion || !botId || !adapter.companionLane) return null;
@@ -892,76 +910,125 @@ export function createTurnRunner(
             routeKey: companionLaneRouteKey(channel, botContextId, lane),
             title: adapter.sessions.defaultTitle(userId),
           };
-    let resolved: Awaited<ReturnType<ImCompanionRouteDeps['resolveSession']>>;
-    try {
-      resolved = await companion.resolveSession({ botId, target, create });
-    } catch (err) {
-      resolved = {
-        ok: false,
-        errorCode: 'RESOLVE_FAILED',
-        message: err instanceof Error ? err.message : String(err),
-      };
-    }
-    if (!resolved) return 'absent';
-    if (resolved.ok) {
-      const row = await repo.peekSessionById(resolved.sessionId);
-      if (row) {
-        companionFallbackWarned.delete(botContextId);
-        return {
-          row,
-          attached: false,
-          scopeKey,
-          created: resolved.created,
-          botOwned: { botId, lane: target.kind },
+    const checkBinding = trackCompanionBinding(botContextId, botId);
+    let failure: { errorCode: string; message: string };
+    for (let attempt = 0; ; attempt += 1) {
+      checkBinding();
+      let resolved: Awaited<ReturnType<ImCompanionRouteDeps['resolveSession']>>;
+      try {
+        resolved = await companion.resolveSession({ botId, target, create });
+      } catch (err) {
+        if (isImAccountScopeClosedError(err)) throw err;
+        resolved = {
+          ok: false,
+          errorCode: 'RESOLVE_FAILED',
+          message: err instanceof Error ? err.message : String(err),
         };
       }
-      resolved = { ok: false, errorCode: 'SESSION_UNAVAILABLE', message: 'companion session row missing' };
+      checkBinding();
+      if (!resolved) {
+        if (create && adapter.requiresCompanionLane?.(userId)) throw new Error('GROUP_RECIPIENT_UNAVAILABLE');
+        if (!create) return 'absent';
+        resolved = { ok: false, errorCode: 'SESSION_UNAVAILABLE', message: 'no session returned' };
+      }
+      if (resolved.ok) {
+        const row = await repo.peekSessionById(resolved.sessionId);
+        checkBinding();
+        if (row) {
+          companionFallbackWarned.delete(botContextId);
+          return {
+            row,
+            attached: false,
+            scopeKey,
+            created: resolved.created,
+            botOwned: { botId, lane: target.kind },
+          };
+        }
+        resolved = { ok: false, errorCode: 'SESSION_UNAVAILABLE', message: 'companion session row missing' };
+      }
+      failure = resolved;
+      if (adapter.requiresCompanionLane?.(userId)) throw new Error('GROUP_RECIPIENT_UNAVAILABLE');
+      const delay = COMPANION_TRANSIENT_RETRY_DELAYS_MS[attempt];
+      if (!create || delay === undefined || !COMPANION_TRANSIENT_ERROR_CODES.has(failure.errorCode)) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
     }
     if (!companionFallbackWarned.has(botContextId)) {
       companionFallbackWarned.add(botContextId);
       log.warn(
         `connection bound to companion bot=...${botId.slice(-8)} but its ${target.kind} task is unavailable ` +
-          `(${resolved.errorCode}: ${resolved.message}) — falling back to the channel's own routing`,
+          `(${failure.errorCode}) — rejecting instead of using the channel's own routing`,
       );
     }
-    return null;
+    return { kind: 'companion-unavailable', errorCode: failure.errorCode, message: failure.message };
+  }
+
+  function routeTargetOnly<T extends RouteTarget>(
+    target: T | CompanionRouteUnavailable | 'absent' | null,
+  ): T | null {
+    return target && target !== 'absent' && !('kind' in target) ? target : null;
   }
 
   async function peekCompanionRouteTarget(
     botContextId: string,
     userId: string,
+    scopeKey?: string,
   ): Promise<ImSessionRow | null> {
-    const target = await resolveCompanionRouteTarget(botContextId, userId, undefined, false);
-    return target && target !== 'absent' ? target.row : null;
+    const target = await resolveCompanionRouteTarget(botContextId, userId, scopeKey, false);
+    return routeTargetOnly(target)?.row ?? null;
   }
 
   async function rotateCompanionLane(
     botContextId: string,
     userId: string,
-  ): Promise<'unbound' | 'owner-dm' | 'rotated'> {
+    scopeKey?: string,
+  ): Promise<'unbound' | 'owner-dm' | 'rotated' | { unavailable: string }> {
     const companion = deps.companion;
     const botId = companionBotIdFor(botContextId);
     if (!companion || !botId || !adapter.companionLane) return 'unbound';
     const lane = adapter.companionLane(userId);
+    const settle = (
+      target: Awaited<ReturnType<typeof resolveCompanionRouteTarget>>,
+      ok: 'owner-dm' | 'rotated',
+    ): 'unbound' | 'owner-dm' | 'rotated' | { unavailable: string } => {
+      if (target && target !== 'absent' && 'kind' in target) {
+        return { unavailable: companionUnavailableText(target) };
+      }
+      return routeTargetOnly(target) ? ok : 'unbound';
+    };
     if (lane.kind === 'owner-dm') {
-      // 伙伴主任务是长期时间线, `/new` 不换它(cindy-bots-runtime §3.1)。只有伙伴确实
-      // 接得住时才这样回; 解析不出时退回原有 `/new`, 与消息路由的回落一致。
-      const current = await resolveCompanionRouteTarget(botContextId, userId, undefined, true);
-      return current && current !== 'absent' ? 'owner-dm' : 'unbound';
+      return settle(await resolveCompanionRouteTarget(botContextId, userId, scopeKey, true), 'owner-dm');
     }
     const routeKey = companionLaneRouteKey(channel, botContextId, lane);
+    const checkBinding = trackCompanionBinding(botContextId, botId);
+    checkBinding();
     const archived = await companion.archiveLane(routeKey);
-    for (const sessionId of archived) await disposeOneSession(sessionId);
-    const fresh = await resolveCompanionRouteTarget(botContextId, userId, undefined, true);
-    return fresh && fresh !== 'absent' ? 'rotated' : 'unbound';
+    checkBinding();
+    for (const sessionId of archived) {
+      await disposeOneSession(sessionId);
+      checkBinding();
+    }
+    return settle(await resolveCompanionRouteTarget(botContextId, userId, scopeKey, true), 'rotated');
+  }
+
+  function companionUnavailableText(unavailable: CompanionRouteUnavailable): string {
+    const reason = companionUnavailableReason(unavailable);
+    return ui.agent.companionUnavailable?.(reason) ?? reason;
   }
 
   async function resolveExistingRouteTarget(
     botContextId: string,
     userId: string,
     scopeKey?: string,
-    opts: { createCompanion?: boolean } = {},
   ): Promise<RouteTarget | null> {
+    return routeTargetOnly(await resolveExistingRouteOrUnavailable(botContextId, userId, scopeKey));
+  }
+
+  async function resolveExistingRouteOrUnavailable(
+    botContextId: string,
+    userId: string,
+    scopeKey?: string,
+    opts: { createCompanion?: boolean } = {},
+  ): Promise<RouteTarget | CompanionRouteUnavailable | null> {
     // 优先查 binding 是否命中 — bindingStore.get 走进程内 Map, 同步且 O(1)。
     // threadScoped 渠道的 binding 按 (identity, scopeKey) 维度存(多重接管)。
     const targetSessionId = bindingStore.get({
@@ -1041,7 +1108,18 @@ export function createTurnRunner(
     return dispatchAgentTurnInternal(args);
   }
 
-  async function dispatchAgentTurnInternal(
+  // Count the route lookup and retries before a turn has a session queue.
+  let pendingDispatches = 0;
+  async function dispatchAgentTurnInternal(args: Parameters<typeof dispatchToRoute>[0]): Promise<ImTurnDispatch> {
+    pendingDispatches += 1;
+    try {
+      return await dispatchToRoute(args);
+    } finally {
+      pendingDispatches -= 1;
+    }
+  }
+
+  async function dispatchToRoute(
     args: ImRunAgentTurnArgs & {
       queueMode: 'internal' | 'external';
       beforeProviderStart?: () => Promise<void>;
@@ -1051,9 +1129,23 @@ export function createTurnRunner(
 
     // 路由分流 — 先查 binding: 命中走 desktop session (接管模式 C),
     // 未命中走渠道默认 session (B' 行为)。这是 /ctr 接管能生效的关键入口。
-    let target = args.notificationSessionId
+    const routed = args.notificationSessionId
       ? await resolveNotificationTarget(args.notificationSessionId, scopeKey)
-      : await resolveExistingRouteTarget(botContextId, userId, scopeKey, { createCompanion: true });
+      : await resolveExistingRouteOrUnavailable(botContextId, userId, scopeKey, { createCompanion: true });
+    if (routed && 'kind' in routed) {
+      const notice = companionUnavailableText(routed);
+      if (args.queueMode === 'internal' && args.isInputCurrent?.() !== false) {
+        try {
+          const consumed = (await args.onEarlyReject?.('companion_unavailable', notice)) ?? false;
+          if (!consumed) await sendTextClaimingOpener(userId, notice, scopeKey);
+        } catch (err) {
+          log.warn(`companion unavailable notice failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      await waitForAckCleanupBounded(discardHandedOverAck(userMessageId, args.ackReactionIdPromise));
+      return { kind: 'rejected', reason: 'companion_unavailable', notice };
+    }
+    let target: RouteTarget | null = routed;
     if (!target) {
       const created = await createAuthenticatedDefaultRouteTarget(botContextId, userId, scopeKey);
       if (!created.target) {
@@ -1363,8 +1455,7 @@ export function createTurnRunner(
       queueMode: args.queueMode,
       ...(args.beforeProviderStart ? { beforeProviderStart: args.beforeProviderStart } : {}),
       ...(args.onRouteResolved ? { onRouteResolved: args.onRouteResolved } : {}),
-      // Binding presence is insufficient: unavailable companions fall back to
-      // channel-owned sessions, which must retain the mandatory policy.
+      // Only a resolved BOT route with a verified owner can inherit permissions.
       ...(args.turnPermissionPolicy && !(args.inheritCompanionOwnerPermissions === true
         && args.requesterIsOwner === true && target.botOwned)
         ? { turnPermissionPolicy: args.turnPermissionPolicy } : {}),
@@ -4639,6 +4730,21 @@ export function createTurnRunner(
     getAuthStatusForRoute: (row) => checkImRouteAuthDetailed(row, undefined, authCheckDeps()),
     prewireAttachedSession,
     detachFromSession,
+    hasActiveWork() {
+      if (pendingDispatches > 0 || wiringInFlight.size > 0) return true;
+      for (const state of sessionStates.values()) {
+        if (
+          state.queue.length > 0 ||
+          state.sendQueue.length > 0 ||
+          state.scheduledTranspond !== null ||
+          state.pendingTranspondFinals > 0 ||
+          state.dispatchRetryTimer !== null
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
     disposeAllSessions,
     disposeOneSession,
     getMakerSessionById,

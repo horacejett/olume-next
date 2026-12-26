@@ -20,6 +20,16 @@ void mountPage({
       deployment: null, deployJob: null, bundledRelayVersion: '0.3.0',
       joinLink: null, pendingRequests: [], join: { status: 'idle' },
     };
+    const exportCommands: SelfHostedRelayCommand[] = [];
+    if (ctx.case === 'export' || ctx.case === 'incomplete') {
+      ctx.data.exportCommands = exportCommands;
+      state.deployment = {
+        relayId: String(ctx.data.relayId), sshHostId: 'test-server', name: 'Office',
+        address: 'relay.example.org', baseUrl: 'https://relay.example.org',
+        relayVersion: ctx.case === 'export' ? '0.3.0' : '', deployedAt: '2026-12-26',
+        active: false, upgradeAvailable: false,
+      };
+    }
     if (ctx.case === 'owner') {
       state.mode = 'self-hosted';
       state.relay = { name: '研发办公室', baseUrl: 'http://192.0.2.8:47820', role: 'owner', origin: 'host' };
@@ -35,6 +45,10 @@ void mountPage({
       selfHostedRelay: {
         onChanged: subscription('relay'),
         command: async (command: SelfHostedRelayCommand) => {
+          if (command.type === 'export-agent-net-bootstrap') {
+            exportCommands.push(command);
+            return { state: structuredClone(state), error: 'BOOTSTRAP_SAVE_FAILED' };
+          }
           if (command.type === 'enable-host') {
             state.mode = 'self-hosted';
             state.relay = { name: '本机', baseUrl: `http://127.0.0.1:${command.port}`, role: 'owner', origin: 'host' };

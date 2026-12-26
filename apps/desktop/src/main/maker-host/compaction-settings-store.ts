@@ -18,6 +18,7 @@ import path from 'node:path';
 import { desktopMakerLogger } from './logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './override-settings-file.js';
 import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
@@ -212,3 +213,5 @@ export const __testing = {
     piStores.clear();
   },
 };
+
+export const compactionPortableSettings = portableOverrideSettings(() => currentStore());

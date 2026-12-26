@@ -6326,6 +6326,7 @@
           "PAIR_PROOF_INVALID": "This device's request can't be verified, so it can't be approved. Create a new join link.",
           "NOT_OWNER": "Only the computer that deployed or started this relay can manage it.",
           "BUSY": "A deployment is in progress. Please wait.",
+          "BOOTSTRAP_SAVE_FAILED": "Couldn’t save the bootstrap file. Choose a writable location and try again.",
           "INVALID_ADDRESS": "Enter a public IP or domain, without http:// or a port.",
           "NO_DEPLOYMENT": "Nothing has been deployed to a server yet.",
           "OWNER_MISMATCH": "The relay returned a certificate that the owner in the join link didn't issue. You may be connected to a fake relay, so joining stopped."
@@ -6377,6 +6378,7 @@
           "uninstallTitle": "Uninstall the relay from your server?",
           "uninstallDescription": "The relay and its device records are deleted from the server, and devices using it disconnect. If you deploy again, every device needs to join again.",
           "forget": "Remove from this computer only",
+          "exportBootstrap": "Export Agent-Net bootstrap file",
           "forgetTitle": "Remove from this computer only?",
           "forgetDescription": "The relay keeps running on the server, but this computer stops managing it and can't add devices to it anymore. Do this only if you no longer use that server."
         }

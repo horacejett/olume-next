@@ -67,7 +67,7 @@ export function createImCompanionRouteDeps(ownerBotId: string | (() => string | 
       if (target.kind === 'canonical') {
         const service = tryGetBotDelegationService();
         if (!service) {
-          return { ok: false, errorCode: 'DELEGATION_UNAVAILABLE', message: '伙伴消息服务尚未就绪' };
+          return { ok: false, errorCode: 'DELEGATION_UNAVAILABLE', message: 'BOT 消息服务尚未就绪' };
         }
         const ensured = await service.ensureCanonicalSession(botId);
         return ensured.ok

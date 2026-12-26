@@ -15,7 +15,7 @@
  */
 
 import { desktopMakerLogger } from '../maker-host/logger-adapter.js';
-import { createOverrideSettingsFile } from '../maker-host/override-settings-file.js';
+import { createOverrideSettingsFile, portableOverrideSettings } from '../maker-host/override-settings-file.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { assertGhostPrefsWritable, relocateGhostPreferenceMaps } from './ghostPreferenceRelocation.js';
 
@@ -130,3 +130,7 @@ export const __testing = {
     store = createStore();
   },
 };
+
+export const pluginConcurrencyPortableSettings = portableOverrideSettings(() => store, {
+  omitKeys: ['overrides'],
+});

@@ -1228,7 +1228,7 @@ export class WechatIM extends BaseIM implements RichChannelIM {
         await this.#requireStore().releaseDispatch(task.bindingEpoch, task.id);
         await delay(IDLE_PUMP_DELAY_MS);
       } else {
-        await this.#commitPreDispatchFailure(task, dispatch.reason);
+        await this.#commitPreDispatchFailure(task, dispatch.reason, dispatch.notice);
       }
       return;
     }
@@ -1388,7 +1388,7 @@ export class WechatIM extends BaseIM implements RichChannelIM {
       return;
     }
     if (companion && /^\/(?:permission|model|project)(?:\s|$)/.test(command)) {
-      await this.#commitSimpleReply(task, `请在 ${BRAND_NAME} 中打开这位伙伴：模型在伙伴设置中调整，权限在对话输入框下方切换。`);
+      await this.#commitSimpleReply(task, `请在 ${BRAND_NAME} 中打开 BOT 设置调整模型，或在对话输入框下方切换权限。`);
       return;
     }
     if (/^\/permission(?:\s|$)/.test(command)) {
@@ -1415,8 +1415,12 @@ export class WechatIM extends BaseIM implements RichChannelIM {
       case '/new': {
         if (companion) {
           const result = await runtime.runner.rotateCompanionLane?.(botContextId, task.peerId);
+          if (result && typeof result === 'object') {
+            await this.#commitSimpleReply(task, result.unavailable);
+            return;
+          }
           if (result === 'owner-dm') {
-            await this.#commitSimpleReply(task, `这里与伙伴共用同一条长期任务，记录和记忆会保留。需要整理上下文时，请在 ${BRAND_NAME} 中重启伙伴。`);
+            await this.#commitSimpleReply(task, `当前对话与 BOT 主任务共用上下文。如需整理上下文，请在 ${BRAND_NAME} 中重启 BOT。`);
             return;
           }
         }
@@ -1527,9 +1531,9 @@ export class WechatIM extends BaseIM implements RichChannelIM {
     }
   }
 
-  async #commitPreDispatchFailure(task: WechatTask, reason: string): Promise<void> {
+  async #commitPreDispatchFailure(task: WechatTask, reason: string, notice?: string): Promise<void> {
     const companion = this.#turnRuntime?.runner.companionBotIdFor?.(this.#epoch?.credentials.ilinkBotId ?? '');
-    const text = wechatPreDispatchFailureText(reason, Boolean(companion));
+    const text = notice ?? wechatPreDispatchFailureText(reason, Boolean(companion));
     const chunks = chunkWechatText(text);
     await this.#requireStore().commitPreDispatchFailure({
       bindingEpoch: task.bindingEpoch,
@@ -2093,8 +2097,8 @@ export function wechatPreDispatchFailureText(reason: string, companion = false):
     reason.includes(WECHAT_TURN_PERMISSION_POLICY_UNSUPPORTED)
     || reason.includes('unsupported_turn_permission')
   )) {
-    return '这条消息需要逐次权限确认，但伙伴当前的模型或权限模式不支持，消息无法启动。\n'
-      + `请主人在 ${BRAND_NAME} 中打开这位伙伴，检查伙伴设置中的模型，并在对话输入框下方选择默认权限或自动审批。`;
+    return '这条消息需要逐次权限确认，但 BOT 当前的模型或权限模式不支持，消息无法启动。\n'
+      + `请主人在 ${BRAND_NAME} 中打开 BOT 设置检查模型，并在对话输入框下方选择默认权限或自动审批。`;
   }
   if (reason.includes(`${WECHAT_TURN_PERMISSION_POLICY_UNSUPPORTED}:agent`)) {
     // 当前权限模式若是换 Agent 后仍不兼容的档位(bypassPermissions / acceptEdits),

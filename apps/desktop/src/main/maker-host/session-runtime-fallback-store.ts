@@ -4,6 +4,7 @@ import path from 'node:path';
 import { desktopMakerLogger } from './logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './override-settings-file.js';
 
@@ -43,3 +44,5 @@ export function writeSessionRuntimeFallbackEnabled(enabled: boolean): void {
 export function resetSessionRuntimeFallbackSettings(): SessionRuntimeFallbackSettings {
   return store.reset();
 }
+
+export const sessionRuntimeFallbackPortableSettings = portableOverrideSettings(store);

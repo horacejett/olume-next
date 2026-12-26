@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { portableAppearanceOptions } from './appearance/portableAppearanceCore.js';
 import path from 'node:path';
 import { readCustomWallpaperUrl } from './custom-wallpaper-settings.js';
 
@@ -11,6 +12,7 @@ import {
 import { desktopMakerLogger } from './maker-host/logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './maker-host/override-settings-file.js';
 
@@ -67,3 +69,5 @@ export const __testing = {
   normalize: normalizeAppearanceSettings,
   settingsFilePath,
 };
+
+export const appearancePortableSettings = portableOverrideSettings(store, portableAppearanceOptions);

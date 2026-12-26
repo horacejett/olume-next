@@ -34,6 +34,7 @@ export type SelfHostedRelayCommand =
    * `replaceExisting`:服务器上已有不属于这台电脑的中转时,清掉它重新部署。
    */
   | { type: 'deploy'; sshHostId: string; address: string; name: string; replaceExisting: boolean }
+  | { type: 'export-agent-net-bootstrap'; relayId: string }
   /** 把服务器上的中转升级到这个版本 OLUME 自带的版本(保留已加入的设备)。 */
   | { type: 'upgrade-deployment' }
   /** 从服务器卸载中转;`removeData` 同时删除设备档案(已加入的设备需要重新加入)。 */
@@ -122,6 +123,7 @@ export type SelfHostedRelayErrorCode =
   /** 已有部署任务在进行。 */
   | 'BUSY'
   | 'INVALID_ADDRESS'
+  | 'BOOTSTRAP_SAVE_FAILED'
   | 'NO_DEPLOYMENT';
 
 export interface SelfHostedRelayPairRequestView {
@@ -151,6 +153,7 @@ export interface SelfHostedRelayDeployJobView {
 }
 
 export interface SelfHostedRelayDeploymentView {
+  relayId: string;
   sshHostId: string;
   address: string;
   baseUrl: string;
@@ -194,6 +197,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const SSH_HOST_ID_PATTERN = /^[A-Za-z0-9._@:-]{1,128}$/;
+const RELAY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function relayIdOf(raw: Record<string, unknown>): string | null {
+  return typeof raw.relayId === 'string' && RELAY_ID_PATTERN.test(raw.relayId) ? raw.relayId : null;
+}
 
 /** 访问地址:域名或 IP(不带协议、端口、路径)。 */
 export function normalizeRelayAddress(value: string): string | null {
@@ -246,6 +254,10 @@ export function parseSelfHostedRelayCommand(raw: unknown): SelfHostedRelayComman
       const name = raw.name.trim();
       if (!address || !name || name.length > 64) return null;
       return { type: 'deploy', sshHostId: raw.sshHostId, address, name, replaceExisting: raw.replaceExisting };
+    }
+    case 'export-agent-net-bootstrap': {
+      const relayId = relayIdOf(raw);
+      return relayId ? { type: raw.type, relayId } : null;
     }
     case 'uninstall-deployment':
       if (typeof raw.removeData !== 'boolean') return null;

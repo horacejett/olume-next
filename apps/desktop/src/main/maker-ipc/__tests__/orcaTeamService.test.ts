@@ -47,6 +47,122 @@ describe('model Orca cleanup authority', () => {
   function compile(bindings: Record<string, unknown>, text = `return ({${callbacks}});`) {
     return new Function(...Object.keys(bindings), ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(bindings));
   }
+  // Exercise the actual review, queue, owner and idle adapters without loading Electron.
+  function mountedReportHarness() {
+    let owner = {};
+    let live = { agentKind: 'acp', getStatus: () => 'active', isTurnRunning: () => false };
+    let queued = false;
+    let restored = false;
+    const locks = new Map<string, Promise<unknown>>();
+    const review = vi.fn(async () => {});
+    const dispatch = vi.fn(async (_params: { reportClientId: string; rawContent: string }) =>
+      queued || locks.size ? { ok: false, mountedLeadBusy: true } : { ok: true },
+    );
+    const inputCoordinator = {
+      shouldQueueNewTurn: () => queued,
+      isQueueRestored: () => restored,
+      ensureQueueRestored: vi.fn(async () => { restored = true; }),
+    };
+    const funcs = source.slice(source.indexOf('  const dispatchOrEnqueueOrcaInterAgentMessage:'),
+      source.indexOf('  dispatchInterAgentMessageHolder = dispatchOrEnqueueOrcaInterAgentMessage;'));
+    const adapter = source.slice(source.indexOf('    captureMountedLeadReport:'),
+      source.indexOf('    log,', source.indexOf('    captureMountedLeadReport:')));
+    const callbacks = compile({
+      assertReviewExternalInputAllowed: review,
+      mountedLeadDeps: { owner: () => owner, live: () => live },
+      inputCoordinator, sendToSessionLocks: locks, createId: () => 'stable-report-id',
+      orcaInterAgentDispatcher: { dispatchOrEnqueueOrcaInterAgentMessage: dispatch },
+      createHostSendFailure: (code: string) => ({ code }),
+    }, funcs + 'const dispatchInterAgentMessage = dispatchOrEnqueueOrcaInterAgentMessage; return ({' + adapter + '});');
+    const harness = createDeps(callbacks);
+    const notify = source.slice(source.indexOf('function notifyGoalIdleAfterTurnSettled('),
+      source.indexOf('let goalStopObserver:'));
+    const settle = compile({ orcaTeamServiceForEvents: harness.service, goalIdleObserver: null },
+      notify + 'return notifyGoalIdleAfterTurnSettled;');
+    const start = async () => {
+      await harness.service.sendToWorker({
+        callerLeadSessionId: 'lead-1', targetSessionId: 'worker-session-1', message: '分析 issue',
+      });
+      await harness.service.handleWorkerTerminalTurn({
+        sessionId: 'worker-session-1', status: 'done', finalText: '原始结果',
+      });
+    };
+    return {
+      ...harness, start, review, dispatch, settle, inputCoordinator, locks,
+      changeOwner() { owner = {}; },
+      replaceLead() { live = { ...live }; },
+      queue(value: boolean) { queued = value; },
+    };
+  }
+
+  it('wakes the original pending report from the actual idle adapter even after a seen acknowledgement', async () => {
+    const h = mountedReportHarness();
+    h.queue(true);
+    await h.start();
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    await expect(h.service.idleWorker({
+      callerLeadSessionId: 'lead-1', workerId: 'worker-1', expectedStatus: 'done',
+    })).resolves.toMatchObject({ ok: true });
+    await h.service.handleWorkerTerminalTurn({
+      sessionId: 'worker-session-1', status: 'done', finalText: '重复结果',
+    });
+    h.queue(false);
+    h.settle('lead-1');
+    h.settle('lead-1');
+    await vi.waitFor(() => expect(h.service.hasPendingWorkerReports('lead-1')).toBe(false));
+    expect(h.inputCoordinator.ensureQueueRestored).toHaveBeenCalledTimes(1);
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
+    expect(h.dispatch.mock.calls[1][0]).toEqual(h.dispatch.mock.calls[0][0]);
+    expect(h.dispatch.mock.calls[1][0]).toMatchObject({
+      reportClientId: 'stable-report-id', rawContent: expect.stringContaining('原始结果'),
+    });
+  });
+
+  it.each(['owner', 'instance', 'team', 'disband', 'closed', 'owner boundary', 'manual stop', 'review'] as const)(
+    'discards stale busy reports on %s', async reason => {
+      const h = mountedReportHarness();
+      h.queue(true);
+      await h.start();
+      h.queue(false);
+      if (reason === 'owner') h.changeOwner();
+      if (reason === 'instance') h.replaceLead();
+      if (reason === 'team') h.setWorker({ ...h.getWorker(), teamId: 'other' });
+      if (reason === 'disband') h.service.clearAutoBridgeState('worker-session-1');
+      if (reason === 'closed') h.service.discardMountedLeadReports('lead-1');
+      if (reason === 'owner boundary') h.service.discardMountedLeadReports();
+      if (reason === 'manual stop') h.setManualInterrupt('stop');
+      if (reason === 'review') h.review.mockImplementationOnce(async () => { h.changeOwner(); });
+      await h.service.notifyLeadIdle('lead-1');
+      expect(h.dispatch).toHaveBeenCalledTimes(1);
+      expect(h.service.hasPendingWorkerReports('lead-1')).toBe(false);
+    },
+  );
+
+  it('retries after a send lock with no turn and no terminal event', async () => {
+    const h = mountedReportHarness();
+    let release!: () => void;
+    h.locks.set('lead-1', new Promise<void>(resolve => { release = resolve; }));
+    await h.start();
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    h.locks.clear();
+    release();
+    await vi.waitFor(() => expect(h.dispatch).toHaveBeenCalledTimes(2));
+    expect(h.service.hasPendingWorkerReports('lead-1')).toBe(false);
+  });
+
+  it.each(['accepted', 'unknown', 'denied'] as const)('does not retry %s mounted results', async outcome => {
+    const h = mountedReportHarness();
+    if (outcome === 'unknown') h.dispatch.mockRejectedValueOnce(new Error('result unavailable'));
+    if (outcome === 'denied') h.dispatch.mockResolvedValueOnce({ ok: false });
+    await h.start();
+    await h.service.notifyLeadIdle('lead-1');
+    await h.service.handleWorkerTerminalTurn({
+      sessionId: 'worker-session-1', status: 'done', finalText: '重复结果',
+    });
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    expect(h.service.hasPendingWorkerReports('lead-1')).toBe(false);
+  });
+
   it.each(['idleWorker', 'archiveWorker'].flatMap(action => ['revoked', 'close-error', 'healthy'].map(outcome => ({ action, outcome }))))(
     'preserves $action close semantics after abort: $outcome', async ({ action, outcome }) => {
       let allowed = true;
@@ -1576,6 +1692,40 @@ describe('OrcaTeamService', () => {
 
     expect(service.hasPendingWorkerReports('lead-1')).toBe(true);
     expect(onLeadWorkerReportsSettled).not.toHaveBeenCalled();
+  });
+
+  it('delivers a busy mounted Lead report on idle without another Worker terminal', async () => {
+    let busy = true;
+    const send = vi.fn<OrcaTeamServiceDeps['sendAutoBridgeToLead']>(async () =>
+      busy ? { accepted: false, mountedLeadBusy: true } : { accepted: true },
+    );
+    const onLeadWorkerReportsSettled = vi.fn();
+    const { service } = createDeps({
+      sendAutoBridgeToLead: send, onLeadWorkerReportsSettled,
+      captureMountedLeadReport: () => ({
+        reportClientId: 'worker-report-1',
+        status: () => busy ? 'busy' : 'ready',
+      }),
+    });
+    await service.sendToWorker({
+      callerLeadSessionId: 'lead-1', targetSessionId: 'worker-session-1', message: '分析 issue',
+    });
+    await service.handleWorkerTerminalTurn({
+      sessionId: 'worker-session-1', status: 'done', finalText: '结果',
+    });
+    expect(service.hasPendingWorkerReports('lead-1')).toBe(true);
+    await service.notifyLeadIdle('lead-1');
+    busy = false;
+    await service.notifyLeadIdle('another-lead');
+    expect(send).toHaveBeenCalledTimes(1);
+    await Promise.all([service.notifyLeadIdle('lead-1'), service.notifyLeadIdle('lead-1')]);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    expect(send.mock.calls[1]).toEqual(['lead-1', expect.stringContaining('结果'), 'worker-1', 'worker-report-1']);
+    expect(service.hasPendingWorkerReports('lead-1')).toBe(false);
+    expect(onLeadWorkerReportsSettled).toHaveBeenCalledTimes(1);
+    await service.notifyLeadIdle('lead-1');
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('restores a report for an already done Worker and retries until Lead accepts it', async () => {
