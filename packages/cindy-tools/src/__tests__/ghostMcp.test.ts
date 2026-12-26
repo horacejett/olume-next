@@ -1289,6 +1289,8 @@ describe("cindy_ghosts · server 构建", () => {
       "ghost_manual",
       "ghost_my_plugins",
       "media",
+      "model_decisions",
+      "model_rerank",
     ]);
     const infoDescription = server._registeredTools.ghost_info?.description ?? "";
     expect(infoDescription).toContain("精准查询单个当前可用插件");
@@ -2260,6 +2262,33 @@ describe('OLUME MCP transport', () => {
     return parsePayload(result);
   }
 
+  it('discovers and invokes decision and rerank models through progressive media tools', async ({ onTestFinished }) => {
+    const callEvaluate = vi.fn(async () => ({ ok: true, models: [] }));
+    const { client, close } = await connected(fakeDeps({ progressiveDisclosure: true, callEvaluate }));
+    onTestFinished(close);
+    const tools = payload(await client.callTool({ name: 'list_tools', arguments: { category: 'media' } })).tools;
+    for (const api of ['decisions', 'rerank']) {
+      const name = 'model_' + api;
+      expect(tools).toContainEqual(expect.objectContaining({ name }));
+      const details = payload(await client.callTool({ name: 'list_tools', arguments: { name } }));
+      expect(JSON.stringify(details)).toContain('list_models');
+      expect(JSON.stringify(details)).not.toMatch(/cindy/i);
+      expect(payload(await client.callTool({ name: 'call_tool', arguments: { name, args: { action: 'list_models' } } })))
+        .toEqual({ ok: true, models: [] });
+      expect(callEvaluate).toHaveBeenLastCalledWith({ action: 'list_models', api }, expect.any(AbortSignal));
+    }
+    payload(await client.callTool({ name: 'call_tool', arguments: {
+      name: 'model_rerank', args: { action: 'request', model_id: 'rerank', query: 'q', documents: ['a', 'b'], top_n: 1 },
+    } }));
+    expect(callEvaluate).toHaveBeenLastCalledWith({
+      action: 'rerank', model_id: 'rerank', query: 'q', documents: ['a', 'b'], top_n: 1,
+    }, expect.any(AbortSignal));
+    expect(payload(await client.callTool({ name: 'call_tool', arguments: {
+      name: 'model_rerank', args: { action: 'request', top_n: -1 },
+    } }), true)).toMatchObject({ errorCode: 'INVALID_ARGS' });
+    expect(callEvaluate).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps progressive tools/list small and discloses categories, matches and full tool definitions', async ({ onTestFinished }) => {
     const deps = fakeDeps({ searchMarket: async () => ({ ok: true, plugins: [] }) });
     const flat = await connected(deps);
@@ -2275,7 +2304,7 @@ describe('OLUME MCP transport', () => {
     expect(payload(await list())).toMatchObject({ ok: true, categories: [
       { name: 'plugins', tool_count: 4 },
       { name: 'market', tool_count: 1 },
-      { name: 'media', tool_count: 1 },
+      { name: 'media', tool_count: 3 },
       { name: 'forge', tool_count: 6 },
       { name: 'contribution', tool_count: 6 },
     ] });
@@ -2294,7 +2323,7 @@ describe('OLUME MCP transport', () => {
     expect(payload(await list({ name: 'nonexistent' }), true)).toMatchObject({ errorCode: 'NOT_FOUND' });
   });
 
-  it('discloses all 23 OLUME tools consistently with flat tools/list', async ({ onTestFinished }) => {
+  it('discloses all 25 OLUME tools consistently with flat tools/list', async ({ onTestFinished }) => {
     const fullDeps = fakeDeps({
       updateMarket: async () => ({ ok: true }),
       uninstallPlugin: async () => ({ ok: true }),
@@ -2310,7 +2339,7 @@ describe('OLUME MCP transport', () => {
 
     const flatList = await flat.client.listTools();
     const progressiveList = await progressive.client.listTools();
-    expect(flatList.tools).toHaveLength(23);
+    expect(flatList.tools).toHaveLength(25);
     expect(progressiveList.tools.map(tool => tool.name).sort()).toEqual(['call_tool', 'list_tools']);
     expect(progressiveList.tools.find(tool => tool.name === 'list_tools')?.annotations).toEqual({
       readOnlyHint: true,
@@ -2682,5 +2711,26 @@ it('advertises uninstall as destructive and forwards only the selected instance 
     expect(uninstallPlugin).toHaveBeenCalledExactlyOnceWith({
       ghostId: 'weather', namespace: null, instanceId: 'weather', device: 'desktop-b',
     }, expect.any(AbortSignal));
+  } finally { await client.close(); await server.close(); }
+});
+
+it('routes model_decisions and model_rerank through MCP and returns their structured answer', async () => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const callEvaluate = vi.fn(async () => ({ ok: true, answers: { q: true }, estimated_cost: null }));
+  const server = createCindyGhostsMcpServer(fakeDeps({ callEvaluate }));
+  const client = new Client({ name: 'evaluation-test', version: '1' });
+  const [ct, st] = InMemoryTransport.createLinkedPair(); await server.connect(st); await client.connect(ct);
+  try {
+    const args = { model_id: 'example-decision', questions: { q: { type: 'noul', instructions: 'Check' } }, state: 'text' };
+    const result = await client.callTool({ name: 'model_decisions', arguments: { action: 'request', ...args } });
+    expect(callEvaluate).toHaveBeenCalledWith({ action: 'decisions', ...args }, expect.any(AbortSignal));
+    expect(result).toMatchObject({ content: [{ type: 'text', text: expect.stringContaining('"q":true') }] });
+    await client.callTool({ name: 'model_rerank', arguments: { action: 'list_models', model_id: 'ignored' } });
+    expect(callEvaluate).toHaveBeenLastCalledWith({ action: 'list_models', api: 'rerank' }, expect.any(AbortSignal));
+    await client.callTool({ name: 'model_decisions', arguments: { action: 'list_models', include_remote: true } });
+    expect(callEvaluate).toHaveBeenLastCalledWith({ action: 'list_models', api: 'decisions', include_remote: true }, expect.any(AbortSignal));
+    await client.callTool({ name: 'model_decisions', arguments: { action: 'request', ...args, provider_id: 'openai', agent_device_id: 'dev-mac' } });
+    expect(callEvaluate).toHaveBeenLastCalledWith({ action: 'decisions', ...args, provider_id: 'openai', agent_device_id: 'dev-mac' }, expect.any(AbortSignal));
   } finally { await client.close(); await server.close(); }
 });

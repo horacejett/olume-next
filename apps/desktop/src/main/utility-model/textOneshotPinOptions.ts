@@ -173,7 +173,7 @@ function displayOrderedModels(models: readonly CatalogModel[]): CatalogModel[] {
 }
 
 /** Product-facing provider name for the picker; keep the catalog id stable. */
-function displayProviderName(provider: Provider): string {
+export function displayProviderName(provider: Provider): string {
   return provider.id === 'xd' ? 'OLUME AI' : provider.name;
 }
 

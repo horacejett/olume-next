@@ -13,11 +13,14 @@ import { currentLoad, localLoad, nativeLocalSource } from './localLoad.js';
 
 // v0.1.198 subscription-accounts/runtime.ts 和 agent.ts 的本机生命周期。
 // 使用宿主已选定的独立连接，不重写 providerId、凭据、目录或会话恢复参数。
-function localLease(providerId: string, provider: 'anthropic' | 'openai') {
+export function localLease(providerId: string, provider: 'anthropic' | 'openai') {
   const state = localLoad(providerId);
   const token = Symbol();
   let released = false;
   return {
+    assertDispatchable() {
+      if (released || !currentLoad(providerId, state)) throw new Error('Subscription account changed');
+    },
     running(active: boolean) {
       if (active && !released && currentLoad(providerId, state)) state.running.add(token);
       else state.running.delete(token);

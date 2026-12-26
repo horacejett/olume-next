@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import type {
   CindyForgeScaffoldTemplate,
+  CindyEvaluateToolRequest,
   CindyGhostInfo,
   CindyGhostSetupAllowedAction,
   CindyGhostSetupAssessment,
@@ -146,6 +147,25 @@ const D_MEDIA = [
   "模型 id、endpoint、Authorization 和 wire model 均由 Host 管理，不要写进 body，不要猜测或覆盖。",
   "Guide 缺失、能力不匹配或当前客户端不支持协议时，结果会带稳定 errorCode、retryable、outcomeKnown 和 allowedActions；可按 allowedActions 换模型、改用其它已授权工具或仍存在的旧链路，不要把 INTERNAL 当成协议能力结论。",
   "prepare 返回的 invocation_id 是一次性付费提交令牌；request 超时或返回 SUBMISSION_OUTCOME_UNKNOWN 时不要自动重提，以免重复扣费。",
+].join("\n");
+
+const D_EVALUATION_BILLING = "每次调用都会使用用户的 OLUME AI 额度，结果附带估算费用 estimated_cost（缺少价格时为 null）；请求超时或返回 outcomeKnown=false 时不要自动重提，以免重复扣费。";
+const D_EVALUATION_MODELS = "先用 action=list_models 查可用模型，结果同时说明返回字段的含义；model_id、provider_id 用它返回的值。";
+
+const D_DECISIONS = [
+  "调用决策模型，对 state 中的材料回答是否题、单选、等级评分和图片框选，只返回概率、选项、分数或坐标，不生成文字或理由。",
+  "仅在用户明确要求使用决策模型，或需要把概率、分数作为数据交付（例如给一批材料逐条打标签、写入表格）时使用。其他判断由 Agent 自己完成，包括用户直接提出的问题，以及工作中的理解意图、选择做法、检查结果对不对、决定下一步；不要把这些判断交给本工具，也不要先调用本工具再根据分数决定。",
+  "OLUME AI 的决策模型（source=olume）每次调用都会使用用户的 OLUME AI 额度，结果附带估算费用 estimated_cost（缺少价格时为 null）；请求超时或返回 outcomeKnown=false 时不要自动重提，以免重复扣费。source=own 的模型走用户自己的供应商，不使用 OLUME AI 额度。",
+  D_EVALUATION_MODELS,
+  "优先选择 execution_mode=native，并用 capabilities 核对图片、box 和题数上限。llm_simulated 用普通聊天接口生成 JSON，明显更慢、更贵且概率未经原生校准。只有模拟可用时选轻量模型并告知用户，避免高频或静默批量调用。",
+  "图片放在 state 顶层数组的 image_url.url，传受管地址或本机路径，不要自行转 Base64。",
+].join("\n");
+
+const D_RERANK = [
+  "调用重排模型，按 query 给 documents 中的每段文本打相关度分数，只返回分数和下标，不生成文字。",
+  "仅在用户明确要求使用重排模型，或需要把相关度分数作为数据交付时使用。Agent 自己阅读材料、挑选相关内容、决定引用哪些段落时直接自己判断；不要把这些判断交给本工具，也不要先调用本工具再根据分数决定。",
+  D_EVALUATION_BILLING,
+  D_EVALUATION_MODELS,
 ].join("\n");
 
 const D_GHOST_FORGE_GUIDE = [
@@ -1245,6 +1265,32 @@ export async function handleForgePublishStatus(
   }
 }
 
+const EVALUATION_MODEL_FIELDS = {
+  model_id: z.string().max(256).optional().describe("list_models 返回的模型 id；只有一个可用模型时可省略"),
+  provider_id: z.string().max(128).optional().describe("list_models 返回的 provider_id"),
+};
+
+const MODEL_DECISIONS_INPUT_SCHEMA = z.object({
+  action: z.enum(["list_models", "request"]),
+  ...EVALUATION_MODEL_FIELDS,
+  include_remote: z.boolean().optional().describe("list_models 时传 true，同时查询已授权的远程决策模型，需要主机支持"),
+  agent_device_id: z.string().max(128).optional().describe("使用远程供应商时，传入 list_models 返回的 agent_device_id"),
+  questions: z.record(z.string(), z.object({
+    type: z.enum(["noul", "choice", "score", "box"]).describe("noul 是否题；choice 单选；score 按等级打分；box 在图片中框出目标，需要图片且仅部分模型支持"),
+    instructions: z.string().describe("这道题要判断的内容"),
+    criteria: z.unknown().optional().describe("noul 可省略，或 {\"true\":\"成立的标准\",\"false\":\"不成立的标准\"}；choice 必填 {\"选项ID\":\"选项说明\"}；score 必填，按从低到高排列的等级说明数组，如 [\"平静\",\"不满\",\"愤怒\"]；box 省略"),
+  })).optional().describe("request 必填：键是自定的问题 ID，answers 用同一 ID 返回"),
+  state: z.unknown().optional().describe("request 必填的判断材料：字符串、对象或数组。图片仅放在顶层数组的 {type:'image_url',image_url:{url:'本机路径或受管地址'}} 中"),
+});
+
+const MODEL_RERANK_INPUT_SCHEMA = z.object({
+  action: z.enum(["list_models", "request"]),
+  ...EVALUATION_MODEL_FIELDS,
+  query: z.string().optional().describe("request 必填：用来衡量相关度的问题或查询"),
+  documents: z.array(z.string()).optional().describe("request 必填：候选文本；结果中的 index 是这里的下标（从 0 开始）"),
+  top_n: z.number().int().positive().optional().describe("可选：只返回最相关的前 N 条，不超过 documents 数量"),
+});
+
 const GHOST_CALL_INPUT_SCHEMA = z.strictObject({
   ghost_id: z.string().describe("目标插件 id(来自 ghost_info / ghost_list 或用户消息附带的工具清单)"),
   namespace: ghostNamespaceInput,
@@ -1505,6 +1551,32 @@ export function createCindyGhostsMcpServer(
     "ghost_call",
     { description: D_GHOST_CALL, inputSchema: GHOST_CALL_INPUT_SCHEMA },
     (input, extra) => handleGhostCall(deps, input, extractAgentToolUseId(extra), extra.signal),
+  );
+
+  const callEvaluation = async (request: CindyEvaluateToolRequest, signal: AbortSignal) => {
+    if (!deps.callEvaluate) return textResult({ ok: false, errorCode: "UNAVAILABLE", message: "当前主机不支持决策和重排" }, true);
+    const result = await deps.callEvaluate(request, signal);
+    return textResult(result, result.ok === false);
+  };
+
+  registerGhostTool(
+    "model_decisions",
+    { description: D_DECISIONS, inputSchema: MODEL_DECISIONS_INPUT_SCHEMA },
+    async ({ action, ...input }, extra) => callEvaluation(
+      action === "list_models"
+        ? { action, api: "decisions", ...(input.include_remote === true ? { include_remote: true } : {}) }
+        : { action: "decisions", ...input },
+      extra.signal,
+    ),
+  );
+
+  registerGhostTool(
+    "model_rerank",
+    { description: D_RERANK, inputSchema: MODEL_RERANK_INPUT_SCHEMA },
+    async ({ action, ...input }, extra) => callEvaluation(
+      action === "list_models" ? { action, api: "rerank" } : { action: "rerank", ...input },
+      extra.signal,
+    ),
   );
 
   registerGhostTool(
