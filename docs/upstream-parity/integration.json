@@ -4459,6 +4459,74 @@
           "const calls = () => page.evaluate(() => window.__uiPage.ctx.data.exportCommands);"
         ]
       ]
+    },
+    {
+      "name": "飞书、企微按群设置和回复目标处理器，未启用群成员提问",
+      "id": "6fdbb701382cbc591dde5ee367326c8eddb06146",
+      "entries": [
+        [
+          "apps/desktop/src/main/im/shared/chatSettingsIpc.ts",
+          "export function registerImChatSettingsIpc()"
+        ],
+        [
+          "apps/desktop/src/main/im/shared/personalChannelIpc.ts",
+          "export function registerPersonalChannelIpc("
+        ]
+      ]
+    },
+    {
+      "name": "已绑定的 BOT 暂不可用时隔离消息与新建会话请求",
+      "id": "65529a675c6bbecf2fd54f98993a8a4ffd5af011",
+      "entries": [
+        [
+          "apps/desktop/src/main/im/shared/turnRunner.ts",
+          "async function resolveExistingRouteOrUnavailable("
+        ],
+        [
+          "apps/desktop/src/main/im/shared/turnRunner.ts",
+          "if (pendingDispatches > 0 || wiringInFlight.size > 0) return true;"
+        ],
+        [
+          "apps/desktop/src/main/im/shared/slashCommands.ts",
+          "await safeSendText(ctx, companionNew.unavailable);"
+        ],
+        [
+          "apps/desktop/src/main/im/wechat/WechatIM.ts",
+          "await this.#commitPreDispatchFailure(task, dispatch.reason, dispatch.notice);"
+        ]
+      ]
+    },
+    {
+      "name": "接收端新机迁移设置差异、技能和来源预览，未开放远程写入",
+      "id": "f8363c2fd1a08505d6aa83d607d70d45a0538838",
+      "entries": [
+        [
+          "apps/desktop/src/main/setup-migration/service.ts",
+          "export function createSetupMigrationService("
+        ],
+        [
+          "apps/desktop/src/main/setup-migration/plan.ts",
+          "export function buildSetupPlan("
+        ],
+        [
+          "apps/desktop/src/main/setup-migration/settingsGroups.ts",
+          "export const SETUP_SETTINGS_GROUPS:"
+        ]
+      ]
+    },
+    {
+      "name": "企微 SDK 按群复核成员消息及撤销，保留主人审批",
+      "id": "32131d6472434efd4081a96481f4fa00fc8bc3a1",
+      "entries": [
+        [
+          "packages/lizi-im/src/wecom/index.ts",
+          "private admitsMember("
+        ],
+        [
+          "packages/lizi-im/src/wecom/index.ts",
+          "const sender = await this.acceptSender(body);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -4538,7 +4606,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。 Chromium 已验证窄栏标题与 PR 换行。本机已授权、已挂载协同工具的 ACP 主会话可接收自动回报，远端与冷启动待补。 已验证本机主会话在同一进程由忙转空闲时只补交一次未受理的回报。已引入个人飞书和企微按群、按回复 BOT 的授权存储与准入判断，通道未启用。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。 Chromium 已验证窄栏标题与 PR 换行。本机已授权、已挂载协同工具的 ACP 主会话可接收自动回报，远端与冷启动待补。 已验证本机主会话在同一进程由忙转空闲时只补交一次未受理的回报。已引入个人飞书和企微按群、按回复 BOT 的授权存储与准入判断，通道未启用。 已接绑定任务不可用时的重试和中止，已移入企微 SDK 对成员及附件的复核。按群设置处理器、来源和运行时仍待联通，未打开真实成员准入。"
     },
     {
       "scope": [
@@ -4549,7 +4617,7 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。已用隔离 Host 与桌面代理验证只读专窗可获同一实例已确认的恢复结果。已接同一实例暂停队列跨进程变更通知。正式桌面启动、其余跨进程广播、用量归并、真实任务与跨机恢复未完成。 旧 Host 技能回退已引入安装和启停适配器，独立 Host 实际通道、设置向导与执行写入待接。"
+      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。已用隔离 Host 与桌面代理验证只读专窗可获同一实例已确认的恢复结果。已接同一实例暂停队列跨进程变更通知。正式桌面启动、其余跨进程广播、用量归并、真实任务与跨机恢复未完成。 旧 Host 技能回退已引入安装和启停适配器，独立 Host 实际通道、设置向导与执行写入待接。 接收方已移入新机差异预览和 24 个设置组，完整的设备授权、写入与回执未接。"
     },
     {
       "scope": [
