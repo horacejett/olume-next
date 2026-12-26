@@ -506,6 +506,7 @@ interface MessageStreamProps {
   historyWindowHasIsland?: boolean;
   /** Dynamic bottom padding (px) to reserve space for the input overlay */
   bottomPadding?: number;
+  wallpaperViewport?: boolean;
   /** Distance from the chat viewport bottom to the topmost occupied bottom-center layer. */
   bottomCenterClearanceOffset?: number;
   /** Content width — shared with the input overlay so chat stream + input
@@ -3076,6 +3077,7 @@ export function MessageStream({
   hasMoreMessages: fullHasMoreMessages,
   historyWindowHasIsland = false,
   bottomPadding,
+  wallpaperViewport,
   bottomCenterClearanceOffset,
   contentWidth,
   getContentWidth,
@@ -6535,6 +6537,8 @@ export function MessageStream({
             <div
               ref={scrollRef}
               data-scroll-container=""
+              data-wallpaper-scroll={wallpaperViewport ? '' : undefined}
+              style={wallpaperViewport ? { '--wallpaper-composer-height': `${resolvedBottomPadding}px` } as CSSProperties : undefined}
               className="h-full w-full overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]"
               onScroll={handleScroll}
               onPointerDownCapture={() => refreshViewportAnchor()}
