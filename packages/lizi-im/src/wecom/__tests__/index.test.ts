@@ -292,6 +292,218 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+describe("WecomIM optional group admission", () => {
+  const frame = (id: string, sender = "guest", text = "hello") =>
+    message({ id, sender, text, chatId: "team" });
+
+  function setup(admitMember?: (chatId: string) => boolean, bound = true) {
+    const { host, secrets } = createHost();
+    if (bound) secrets.set("wecom-owner-user-id", "owner");
+    const client = new FakeClient();
+    const im = new WecomIM(host, { clientFactory: () => client as never, admitMember });
+    const events: IMMessageEvent[] = [];
+    im.onMessage((event) => events.push(event));
+    return { client, host, im, events };
+  }
+
+  it("does not bind from a group, accept a guest DM or ask the host about either", async () => {
+    const admit = vi.fn(() => true);
+    const { im, client, events } = setup(admit, false);
+    await im.init();
+    client.emit("message.text", frame("before"));
+    await flush();
+    expect(im.getOwnerUserId()).toBe("");
+    expect(im.presetOwnerUserId("owner")).toBe(true);
+    client.emit("message.text", message({ id: "dm", sender: "guest", text: "hello" }));
+    client.emit("message.text", frame("empty", "  "));
+    client.emit("message.text", message({ id: "invalid", sender: "guest", text: "hi", chatId: " " }));
+    await flush();
+    expect(events).toEqual([]);
+    expect(admit).not.toHaveBeenCalled();
+    await im.dispose();
+  });
+
+  it.each(["default", "denied", "throws"])("keeps the owner callback when admission is %s", async (policy) => {
+    const { im, client, events } = setup(policy === "default" ? undefined : () => {
+      if (policy === "throws") throw new Error("host unavailable");
+      return false;
+    });
+    await im.init();
+    const owner = frame("owner", "owner");
+    client.emit("message.text", frame("denied"));
+    client.emit("message.text", owner);
+    client.emit("message.text", frame("another"));
+    await flush();
+    expect(events.map((event) => event.messageId)).toEqual(["owner"]);
+    expect(im.getInboundFileSendScope(events[0])?.()).toBe(true);
+    await im.sendMarkdownText(events[0].senderId, "reply");
+    expect(client.replyStream.mock.calls.map(([reply]) => reply)).toEqual([owner]);
+    await im.dispose();
+  });
+
+  it("reserves approval interception and file scopes for the owner and rechecks queued member replies", async () => {
+    let allowed = true;
+    const { im, client, events } = setup(() => allowed);
+    const intercept = vi.fn((event: IMMessageEvent) => event.text === "允许");
+    im.onTextMessageIntercept(intercept);
+    await im.init();
+    const owner = frame("owner", "owner");
+    client.emit("message.text", owner);
+    client.emit("message.text", frame("guest", "guest", "允许"));
+    await flush();
+    expect(events).toHaveLength(2);
+    const member = events[1];
+    expect(member.speaker).toMatchObject({ id: "guest", isOwner: false });
+    expect(member.verifiedOwnerRespondentId).toBeUndefined();
+    expect(decodeWecomLane(member.senderId)).toEqual({ kind: "group", targetId: "team" });
+    expect(intercept.mock.calls.map(([event]) => event.messageId)).toEqual(["owner"]);
+    expect(im.getInboundFileSendScope(member)).toBeUndefined();
+    expect(() => member.assertCurrent!()).not.toThrow();
+    allowed = false;
+    expect(() => member.assertCurrent!()).toThrow();
+    await im.sendMarkdownText(events[0].senderId, "reply");
+    expect(client.replyStream.mock.calls.map(([reply]) => reply)).toEqual([owner]);
+    client.emit("message.text", frame("confirm", "owner", "允许"));
+    await flush();
+    expect(intercept.mock.calls.map(([event]) => event.messageId)).toEqual(["owner", "confirm"]);
+    expect(events).toHaveLength(2);
+    await im.dispose();
+  });
+
+  it("does not accept callbacks while disconnected or carry them into a new authentication", async () => {
+    const { im, client, events } = setup(() => true);
+    await im.init();
+    client.emit("message.text", frame("queued"));
+    client.emit("disconnected", "transport gone");
+    client.emit("message.text", frame("offline"));
+    client.emit("authenticated");
+    client.emit("message.text", frame("fresh"));
+    await flush();
+    expect(events.map((event) => event.messageId)).toEqual(["fresh"]);
+    client.disconnect();
+    client.emit("message.text", frame("offline-again"));
+    await flush();
+    expect(events.map((event) => event.messageId)).toEqual(["fresh"]);
+    await im.dispose();
+  });
+
+  it("keeps an earlier owner reply available until an admitted image has finished staging", async () => {
+    const { im, client, host, events } = setup(() => true);
+    const pending = deferred<void>();
+    const discard = vi.fn(async () => {});
+    const cacheImage = vi.fn(async () => {
+      await pending.promise;
+      return { absPath: "/staged/image", url: "fixture:image", discard };
+    });
+    host.media = { getCachedImage: vi.fn(async () => null), cacheImage, resolveMediaUrl: () => null };
+    await im.init();
+    const owner = frame("owner", "owner");
+    client.emit("message.text", owner);
+    const image = {
+      body: { ...frame("photo").body, msgtype: "image", image: { url: "https://example.invalid/image" } },
+    };
+    client.emit("message.image", image);
+    await vi.waitFor(() => expect(cacheImage).toHaveBeenCalledOnce());
+    await im.sendMarkdownText(events[0].senderId, "first");
+    expect(client.replyStream.mock.calls[0][0]).toBe(owner);
+    pending.resolve();
+    await flush();
+    expect(events[1]).toMatchObject({
+      messageId: "photo", speaker: { isOwner: false },
+      attachments: [{ kind: "image", absPath: "/staged/image" }],
+    });
+    expect(im.getInboundFileSendScope(events[1])).toBeUndefined();
+    await im.sendMarkdownText(events[1].senderId, "second");
+    expect(client.replyStream.mock.calls[1][0]).toBe(image);
+    expect(discard).not.toHaveBeenCalled();
+    await im.dispose();
+  });
+
+  it.each(["revoked", "owner changed", "reconnected"])("rolls back both mixed images when %s during staging", async (reason) => {
+    let allowed = true;
+    const { im, client, host, events } = setup(() => allowed);
+    const pending = deferred<void>();
+    const discard = [vi.fn(async () => {}), vi.fn(async () => {})];
+    let staged = 0;
+    host.media = {
+      getCachedImage: vi.fn(async () => null),
+      cacheImage: vi.fn(async () => {
+        const index = staged++;
+        if (index === 1) await pending.promise;
+        return { absPath: "/staged/" + index, url: "fixture:" + index, discard: discard[index] };
+      }),
+      resolveMediaUrl: () => null,
+    };
+    await im.init();
+    const owner = frame("owner", "owner");
+    client.emit("message.text", owner);
+    const item = { msgtype: "image", image: { url: "https://example.invalid/image" } };
+    client.emit("message.mixed", {
+      body: { ...frame("images").body, msgtype: "mixed", mixed: { msg_item: [item, item] } },
+    });
+    await vi.waitFor(() => expect(staged).toBe(2));
+    if (reason === "revoked") allowed = false;
+    else if (reason === "owner changed") im.presetOwnerUserId("next-owner");
+    else {
+      client.emit("disconnected", "transport gone");
+      client.emit("authenticated");
+    }
+    pending.resolve();
+    await flush();
+    expect(discard[0]).toHaveBeenCalledOnce();
+    expect(discard[1]).toHaveBeenCalledOnce();
+    expect(events.map((event) => event.messageId)).toEqual(["owner"]);
+    if (reason === "revoked") {
+      await im.sendMarkdownText(events[0].senderId, "reply");
+      expect(client.replyStream.mock.calls.map(([reply]) => reply)).toEqual([owner]);
+    }
+    await im.dispose();
+  });
+
+  it("does not reuse or download a cached group image after revocation", async () => {
+    let allowed = true;
+    const { im, client, host, events } = setup(() => allowed);
+    const reuse = vi.fn();
+    host.media = {
+      getCachedImage: async (_integration, _token, options) => {
+        allowed = false;
+        if (options?.shouldReuse?.() !== false) reuse();
+        return null;
+      },
+      cacheImage: vi.fn(),
+      resolveMediaUrl: () => null,
+    };
+    await im.init();
+    client.emit("message.image", {
+      body: { ...frame("cached").body, msgtype: "image", image: { url: "https://example.invalid/image" } },
+    });
+    await flush();
+    expect(reuse).not.toHaveBeenCalled();
+    expect(client.downloadFile).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+    await im.dispose();
+  });
+
+  it("discards a group PDF staged after revocation", async () => {
+    let allowed = true;
+    const { im, client, host, events } = setup(() => allowed);
+    const discard = vi.fn(async () => {});
+    client.downloadFile.mockResolvedValueOnce({ buffer: Buffer.from("PDF"), filename: "report.pdf" });
+    host.files = { stage: async () => {
+      allowed = false;
+      return { absPath: "/staged/report.pdf", discard };
+    } };
+    await im.init();
+    client.emit("message.file", {
+      body: { ...frame("pdf").body, msgtype: "file", file: { url: "https://example.invalid/report" } },
+    });
+    await flush();
+    expect(discard).toHaveBeenCalledOnce();
+    expect(events).toEqual([]);
+    await im.dispose();
+  });
+});
+
 describe("WecomIM routing and ownership", () => {
   it("keeps a quote-only invocation empty and does not claim quoted media was delivered", async () => {
     const { host, secrets } = createHost();
@@ -339,6 +551,30 @@ describe("WecomIM routing and ownership", () => {
 
     expect(secrets.get("wecom-owner-user-id")).toBe("owner");
     expect(received.map((event) => event.text)).toEqual(["hello"]);
+    expect(received[0].verifiedOwnerRespondentId).toBe("owner");
+  });
+
+  it("admits other members only in host-allowed groups and marks them as non-owners", async () => {
+    const { host, secrets } = createHost();
+    secrets.set("wecom-owner-user-id", "owner");
+    const client = new FakeClient();
+    const allowed = vi.fn((chatId: string) => chatId === "chat-open");
+    const im = new WecomIM(host, { clientFactory: () => client as never, admitMember: allowed });
+    const received: IMMessageEvent[] = [];
+    im.onMessage((event) => received.push(event));
+
+    await im.init();
+    client.emit("message.text", message({ id: "g1", sender: "member", text: "open", chatId: "chat-open" }));
+    client.emit("message.text", message({ id: "g2", sender: "member", text: "closed", chatId: "chat-closed" }));
+    client.emit("message.text", message({ id: "d1", sender: "member", text: "dm" }));
+    client.emit("message.text", message({ id: "g3", sender: "owner", text: "mine", chatId: "chat-closed" }));
+    await flush();
+
+    expect(received.map((event) => [event.text, event.speaker?.isOwner])).toEqual([
+      ["open", false],
+      ["mine", true],
+    ]);
+    await im.dispose();
   });
 
   it("routes owner group messages through an encoded lane and active fallback uses chatid", async () => {
