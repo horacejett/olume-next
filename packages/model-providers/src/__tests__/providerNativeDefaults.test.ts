@@ -38,6 +38,7 @@ describe('supplier import follows Gateway native model defaults', () => {
 
   // #7005: route context overrides must also bound the inherited output sent to Pi adapters.
   it.each([
+    ['moonshot-kimi-code', 'k3.2-flash', 1_048_576],
     ['moonshot-kimi-code', 'k3.1-pro', 262_144],
     ['moonshot-kimi-code', 'k3', 262_144],
     ['moonshot-kimi-code', 'k3-256k', 262_144],

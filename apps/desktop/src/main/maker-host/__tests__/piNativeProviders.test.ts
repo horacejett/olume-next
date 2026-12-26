@@ -565,6 +565,30 @@ describe('buildPiNativeProvidersFromConfigs', () => {
     },
   );
 
+  it.each(['anthropic-messages', 'openai-completions', 'openai-responses'] as const)(
+    'launches Kimi K3.2 Flash through the selected V6 %s interface with official efforts', (api) => {
+      const config = { id: 'kimi-k32-v6', name: 'Kimi', runtimes: { pi: {
+        catalogPresetId: 'moonshot-kimi-code', baseUrl: 'https://api.kimi.com/coding',
+        wireProtocol: 'anthropic-messages' as const,
+        models: [{ id: 'k3.2-flash', name: 'Kimi K3.2 Flash', interfaceId: `moonshot-kimi-code-${api}` }],
+      } } };
+      const provider = buildUserProvider(config);
+      const catalog = { ...BUNDLED_CATALOG, providers: [...BUNDLED_CATALOG.providers, provider] };
+      const result = buildPiNativeProvidersFromConfigs([config], () => 'fixture-key', undefined, undefined, catalog);
+      const projected = result.providers[0].models[0];
+      expect(projected.api ?? result.providers[0].api).toBe(api);
+      expect(projected.baseUrl ?? result.providers[0].baseUrl).toBe(api === 'anthropic-messages' ? 'https://api.kimi.com/coding' : 'https://api.kimi.com/coding/v1');
+      expect(projected).toMatchObject({
+        wireId: 'k3.2-flash',
+        contextWindow: 1_048_576,
+        maxTokens: 1_048_576,
+        input: ['text', 'image'],
+        reasoning: true,
+        thinkingLevelMap: { minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' },
+      });
+    },
+  );
+
   it.each(['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'])(
     'sends the Google Gemini API preset %s to the native /v1beta root', (id) => {
       const preset = BUNDLED_CATALOG.presets!.find(p => p.id === 'google-gemini-api')!;
@@ -1210,7 +1234,10 @@ describe('buildPiNativeProvidersFromConfigs', () => {
     expect(anthropicModels.length).toBeGreaterThan(0);
     expect(anthropicModels.every((model) => model.api === 'anthropic-messages')).toBe(true);
     expect(resolvePiBundledApiByModelId(catalog ?? undefined, 'glm-5.2')).toBe('openai-completions');
-    expect(catalog?.get('zai')?.get('glm-5.2')).toMatchObject({
+    const zaiBaseUrl = 'https://api.z.ai/api/coding/paas/v4';
+    expect(catalog?.get('qwen-token-plan')?.get('glm-5.2')?.api).toBe('openai-completions');
+    expect(resolvePiBundledModelById(catalog ?? undefined, 'glm-5.2', zaiBaseUrl)).toBeUndefined();
+    expect(catalog?.get('zai')?.get('glm-5.3')).toMatchObject({
       api: 'openai-completions',
       baseUrl: 'https://api.z.ai/api/coding/paas/v4',
     });
