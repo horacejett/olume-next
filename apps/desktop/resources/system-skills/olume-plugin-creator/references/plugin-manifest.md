@@ -281,7 +281,8 @@ node 详单**不接受** `command` / `args` / `shell` / `env` 或其它自造字
 文生视频 / `edit`=图生视频,参考图怎么用由 `refMode` 决定:首尾帧 1–2 张,
 或多张参考图,详见 §4 的 cindy-request 视频段)、`media`(`deposit`=把手里的
 媒体字节存进媒体库,§4.0.1)、`text`(`oneshot`=快问快答,§4.0.2)、
-`embed`(`text`=文本转向量,§4.0.3)、`search`(`web`=OLUME 托管
+`embed`(`text`=文本转向量,§4.0.3)、`models`(`decisions`=在桌面页面请求用户选择决策模型,§4.0.3c)、
+`search`(`web`=OLUME 托管
 公网搜索,见 §4 的 `search_web` 段)。
 详单里没申请的动作,运行时点单直接被拒。`search.web` 只能由真实 tool-call
 触发,还必须同时声明至少一个 `tools` 条目。旧 v2 包的 model slot/字段仍兼容，

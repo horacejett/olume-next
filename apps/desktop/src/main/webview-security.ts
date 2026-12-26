@@ -151,7 +151,7 @@ export function applyWebviewHardening(
  *      路径的分区已在 will-attach 阶段经 resolveGhostWebviewAttach 验明正身);
  *   2. **不允许 popup**(浏览器 guest 需要 window.open 路由成新 tab;意识面板
  *      没有任何弹窗需求,直接掐死)。
- *   3. 覆写为宿主的决策模型选择桥,子框架不暴露接口。
+ *   3. 移除页面传入的 preload。仅本机插件通过入口核验后加载宿主选模桥。
  * 纯函数,单测直接喂恶意输入断言。
  */
 export function applyGhostWebviewHardening(
@@ -173,7 +173,7 @@ export function applyGhostWebviewHardening(
   webPreferences.allowRunningInsecureContent = false;
   webPreferences.webviewTag = false;
   webPreferences.plugins = false;
-  webPreferences.preload = path.join(__dirname, 'ghostPagePreload.js');
+  delete webPreferences.preload;
 }
 
 type GhostWebviewAttachResolver = typeof resolveGhostWebviewAttach;
@@ -210,6 +210,7 @@ export function authorizeGhostWebviewAttach(
   params.partition = resolved.partition;
   webPreferences.partition = resolved.partition;
   applyGhostWebviewHardening(webPreferences, params);
+  webPreferences.preload = path.join(__dirname, 'ghostPagePreload.js');
   return {
     id: resolved.ghost.manifest.id,
     instanceId,

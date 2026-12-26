@@ -44,6 +44,7 @@ Use when implementing plugin code, calling host APIs or declaring access to reso
 - [插件读取宿主公开上下文（§4.1）](references/plugin-host-context.md)
 - [插件处理 Agent 在途调用：网络与工作目录（§4.2）](references/plugin-agent-call-context.md)
 - [插件读取可用 Agent 模型列表（§4.0.3a）](references/plugin-agent-models.md)
+- [桌面插件选择决策模型 pickDecisionModel（§4.0.3c）](references/plugin-decisions-rerank.md)
 - [插件接入媒体模型与生成结果（§4.0.4）](references/plugin-media.md)
 - [插件联网与凭证代发 network（§4.7）](references/plugin-network.md)
 - [插件文件操作与持久作品库 fs / library（§4.10）](references/plugin-files-and-library.md)
