@@ -18,6 +18,7 @@ import {
   type MaterializedDictionary,
 } from '@cindy/voice-input-core';
 
+import { inspectSettingsJson } from '../maker-host/inspect-settings-json.js';
 import { createLogger } from '../logger.js';
 import { ownerScopedUserDataPath, getActiveAppSession } from '../appSessionState.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
@@ -79,6 +80,22 @@ export class VoiceInputDataStore {
 
   getSnapshot(): VoiceInputDataSnapshot {
     return cloneSnapshot(this.load());
+  }
+
+  /** Check collisions without loading, hydrating or saving the voice dictionary. */
+  inspectShortcut(): VoiceInputSettings['shortcut'] {
+    if (this.state && this.stateOwnerId === getActiveAppSession().dataOwnerId) {
+      const shortcut = this.state.settings.shortcut;
+      return shortcut ? { ...shortcut, modifiers: { ...shortcut.modifiers } } : null;
+    }
+    const result = inspectSettingsJson(getDataFilePath(), raw => {
+      const settings = raw.settings;
+      const candidate = settings && typeof settings === 'object' && 'shortcut' in settings
+        ? { shortcut: settings.shortcut } : {};
+      return normalizeVoiceInputSettings(candidate, process.platform).shortcut;
+    });
+    if (result.status !== 'ready') throw new Error('Unable to read voice shortcut');
+    return result.value;
   }
 
   getSettings(): VoiceInputSettings {

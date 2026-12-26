@@ -52,3 +52,24 @@
 ### 剩余接线
 
 下一批沿上表连接 `register.ts` 的实际读取端口、`rendererPrefsHost.ts`、同账号设备来源确认与调用边界、可信窗口归属、写入回执、Host 路径和渲染入口。恢复上游 `service.ts` 中执行、撤销和恢复部分时保留本批的损坏文件、读取失败与换号回归，恢复原始的完整 `service.test.ts`，将三项同设备清单合并测试从合成回执改回真实 `service.apply`。来源权限、安装确认和写入回执全部验证后才接入远程调用。
+
+## 本机设置组补齐
+
+专项 `codex/v206-setup-settings`，起点 `f8363c2fd1`，基准 `olume-audit/v0.1.206` 的 `ac1bb38cef`。沿用上游 #14433 的桌面存储适配和 #16838 的旧格式读取与锁内合并。现有桌面接收端已登记 26/29 组。此数字只统计可进入清单的设置组，尚未开放同账号远程迁移。
+
+| 待核对组 | 本次接入与证据 | 余项 |
+| --- | --- | --- |
+| `appShortcuts` | 同平台进入预览。应用到隔离目录时，`AppShortcutStore.portableSettings` 重新读取旧式键值表或 v1 文件，保留本机键位，按现有冲突规则跳过无效、保留键及语音组合。发布时同步菜单缓存与通知。 | 当前注册表没有上游全局快捷键。仍需 #16483 的系统占用检查、#22829 的 Host 写权及 #23083 的逐项回执与重试。 |
+| `lspMode` | 使用实际桌面 `lsp-mode-settings.json` 和启停缓存。本机读取损坏文件时，迁移预览保留原文。 | #21379、#22829 的独立 Host 权限和资料目录尚未接入。Host 接管时不使用桌面迁移句柄。 |
+| `displayLanguage` | 本地的 `writeStoredLocale` 和 `readStoredLocale` 消费渲染端 `language`，用此入口验证五种语言及跟随系统。接收端对本版未提供的语言保留原选择。 | 尚无上游 `8c6db7e2e9` 的主进程 `display-language.json` 与启动恢复协议，不另行登记一个无人读取的设置组。 |
+| `pluginEnginePrefs` | `shared/pluginEngines.ts` 有 `SET_PREFS` 声明，本机 `localPluginEngineIpc.ts` 未接偏好存储。 | 按 `0d10e07b1a` 补供应商设置、引擎运行和偏好写入后再接。不能把任务偏好当作引擎配置。 |
+| `screenshotTranslation` | 现有截图功能无上游截图翻译语言存储和消费端。 | 先接 `3bec635f14` 的截图翻译入口与 `shared/screenshotTranslation.ts`。 |
+
+### 专项测试
+
+- `settingsActivation.test.ts` 经两个合成用户目录 的 `handleRemote`、`preview` 验证同平台、跨平台及已有选择。缺登记时预览为空，锁内换号原会写入，现已拒绝。接管、损坏文件、缓存刷新与语音词典不被改写均覆盖。Unit 单独运行 1.90 秒。
+- `AppShortcutStore.test.ts` 移植原键位合并测试并覆盖老文件和发布后又编辑的时序。原普通单键写入测试未覆盖这些场景。Unit 单独运行 296 毫秒。
+- `rendererPrefs.test.ts` 复用上游白名单测试，另用内存 Storage 驱动真实语言读写，更高版本的语言此前会被错误标成可迁入。Unit 单独运行 170 毫秒。
+- 桌面 Vitest 共 18 个文件 236 项通过，含设置迁移、快捷键、语音设置、语言、覆盖文件和输入事件。变更的 11 个 TS 文件依桌面 tsconfig 做语法及语义检查通过。品牌术语及测试卫生通过。
+
+仅使用合成数据和隔离目录。未启用生产 IPC、远程白名单、远端写入或真实双机连接。未执行整仓检查、Electron、签名和发包。语音快捷键检查优先使用本机已加载的当前账号设置，否则沿用现有只读设置检查的读取预算，无法可靠判断时不覆盖语音组合。

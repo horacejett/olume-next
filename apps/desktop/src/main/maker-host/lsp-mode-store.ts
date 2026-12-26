@@ -21,6 +21,9 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { activeOwnerScopeKey } from '../appSessionState.js';
+import { isHostClientMode } from '../host-client-mode.js';
+import { createOverrideSettingsFile, portableOverrideSettings } from './override-settings-file.js';
 import { desktopMakerLogger } from './logger-adapter.js';
 
 const log = desktopMakerLogger.child('lsp-mode-store');
@@ -78,3 +81,20 @@ export function writeLspModeEnabled(enabled: boolean): void {
   cached = next;
   log.info('lsp mode setting written', { enabled });
 }
+
+// Portable adapter for the existing Desktop singleton. An attached client has no
+// local authority over a separate Host profile.
+const portableStore = createOverrideSettingsFile<LspModeSettings>({
+  filePath: () => {
+    if (isHostClientMode()) throw new Error('Host owns LSP settings');
+    return settingsFilePath();
+  },
+  defaults: DEFAULTS, scopeKey: activeOwnerScopeKey,
+  normalize(raw) {
+    if (typeof (raw as Record<string, unknown>).enabled !== 'boolean') throw new Error('Invalid LSP settings');
+    return normalize(raw);
+  },
+  log, label: 'lsp-mode', preserveUnreadableFile: true,
+});
+portableStore.onChanged(() => { cached = null; });
+export const lspModePortableSettings = portableOverrideSettings(portableStore);

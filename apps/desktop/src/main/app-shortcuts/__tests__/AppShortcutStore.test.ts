@@ -251,4 +251,98 @@ describe('AppShortcutStore', () => {
       expect.objectContaining({ code: 'KeyB', ctrl: true, meta: false }),
     );
   });
+
+  // Unit · #14433. The ordinary setter cannot cover a source map merged into
+  // an occupied target, or a newer menu edit before the publication resolves.
+  it('exports and merges portable shortcuts while keeping local overrides and dropping invalid or conflicting combos', async () => {
+    const onChanged = vi.fn();
+    const source = new AppShortcutStore({ getFilePath: () => path.join(dir, 'source.json'), platform: 'darwin' });
+    const target = new AppShortcutStore({ getFilePath: () => path.join(dir, 'target.json'), platform: 'darwin', onChanged });
+    expect(source.setOverride('toggle-sidebar', combo('KeyJ', { meta: true }))).toBeNull();
+    expect(source.setOverride('open-terminal', combo('KeyU', { meta: true }))).toBeNull();
+    expect(target.setOverride('toggle-sidebar', combo('KeyK', { meta: true, shift: true }))).toBeNull();
+    onChanged.mockClear();
+
+    const exported = source.portableSettings().readCustomized();
+    expect(exported).toEqual({
+      'toggle-sidebar': combo('KeyJ', { meta: true }),
+      'open-terminal': combo('KeyU', { meta: true }),
+    });
+
+    const written = await target.portableSettings().applyPatch(() => ({
+      ...exported,
+      'save-file': combo('KeyK', { meta: true, shift: true }),
+      'unknown-shortcut': combo('KeyP', { meta: true }),
+    }));
+    expect(written).toBe(true);
+    expect(target.getOverrides()).toEqual({
+      'toggle-sidebar': combo('KeyK', { meta: true, shift: true }),
+      'open-terminal': combo('KeyU', { meta: true }),
+    });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks the latest file, voice shortcut and publication scope without overwriting existing choices', async () => {
+    const onChanged = vi.fn();
+    const voice = combo('KeyU', { meta: true });
+    const target = new AppShortcutStore({
+      getFilePath: filePath, platform: 'darwin', onChanged,
+    });
+    const portable = target.portableSettings(() => voice);
+    expect(portable.readCustomized()).toEqual({});
+    const other = makeStore();
+    expect(other.setOverride('toggle-sidebar', null)).toBeNull();
+    const before = fs.readFileSync(filePath(), 'utf8');
+    expect(portable.readCustomized()).toEqual({ 'toggle-sidebar': null });
+    expect(await portable.applyPatch(() => ({ 'toggle-sidebar': voice, 'open-terminal': voice }))).toBe(false);
+    await expect(portable.applyPatch(() => ({ 'open-terminal': null }), undefined, async publish => {
+      const { setHostClientMode } = await import('../../host-client-mode.js');
+      try { setHostClientMode(true); publish(); } finally { setHostClientMode(false); }
+    })).rejects.toThrow(/Host/);
+    expect(fs.readFileSync(filePath(), 'utf8')).toBe(before);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(await portable.applyPatch(() => ({ 'open-terminal': null }))).toBe(true);
+    expect(makeStore().getOverrides()).toEqual({ 'toggle-sidebar': null, 'open-terminal': null });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { format: 'bare', file: { 'toggle-sidebar': null, future: true }, migrate: false },
+    { format: 'migrated legacy', file: { 'toggle-sidebar': null, future: true }, migrate: true },
+    { format: 'versioned', file: { version: 1, overrides: { 'toggle-sidebar': null }, future: true }, migrate: false },
+  ])('keeps existing overrides when merging a $format file', async ({ file, migrate }) => {
+    const store = makeStore('darwin');
+    fs.writeFileSync(filePath(), JSON.stringify(file));
+    if (migrate) {
+      expect(await store.portableSettings().applyPatch(() => ({ 'save-file': null }))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(filePath(), 'utf8'))).toMatchObject({ version: 1, 'toggle-sidebar': null });
+    }
+
+    const expected = migrate ? { 'toggle-sidebar': null, 'save-file': null } : { 'toggle-sidebar': null };
+    expect(store.portableSettings().readCustomized()).toEqual(expected);
+    expect(makeStore().getOverrides()).toEqual(expected);
+    expect(JSON.parse(fs.readFileSync(filePath(), 'utf8'))).toMatchObject({ future: true });
+  });
+
+  it('publishes under the write lock and never overwrites newer menu state after an awaited acknowledgement', async () => {
+    const target = makeStore();
+    const portable = target.portableSettings();
+    expect(await portable.applyPatch(() => ({ 'open-terminal': null }), undefined, async publish => {
+      publish();
+      expect(target.getOverrides()).toEqual({ 'open-terminal': null });
+      expect(target.setOverride('toggle-sidebar', null)).toBeNull();
+    })).toBe(true);
+    expect(target.getOverrides()).toEqual({ 'open-terminal': null, 'toggle-sidebar': null });
+    expect(makeStore().getOverrides()).toEqual(target.getOverrides());
+  });
+
+  it('preserves malformed or incompatible files instead of treating them as empty', async () => {
+    const portable = makeStore().portableSettings();
+    for (const bytes of ['{', '{"version":2,"overrides":{}}', '{"overrides":{"unknown-id":null}}']) {
+      fs.writeFileSync(filePath(), bytes);
+      expect(() => portable.readCustomized()).toThrow();
+      await expect(portable.applyPatch(() => ({ 'open-terminal': null }))).rejects.toThrow();
+      expect(fs.readFileSync(filePath(), 'utf8')).toBe(bytes);
+    }
+  });
 });

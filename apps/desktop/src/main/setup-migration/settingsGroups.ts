@@ -1,4 +1,5 @@
 import type { PortableOverrideSettings } from '../maker-host/override-settings-file.js';
+import { appShortcutsPortableSettings } from '../app-shortcuts/portableSettings.js';
 import { appearancePortableSettings } from '../appearance-settings-store.js';
 import { autoUpdatePortableSettings } from '../auto-update-settings-store.js';
 import { browserBackendPortableSettings } from '../browser-backend-settings-store.js';
@@ -9,6 +10,7 @@ import { collaborationPortableSettings } from '../maker-host/collaboration-setti
 import { compactionPortableSettings } from '../maker-host/compaction-settings-store.js';
 import { gitSafetyPortableSettings } from '../maker-host/git-safety-settings-store.js';
 import { goalPortableSettings } from '../maker-host/goal-settings-store.js';
+import { lspModePortableSettings } from '../maker-host/lsp-mode-store.js';
 import { memoryPortableSettings } from '../maker-host/memory-settings-store.js';
 import { modelCatalogOverridePortableSettings } from '../maker-host/model-catalog-override-store.js';
 import { modelDisablePortableSettings } from '../maker-host/model-disable-store.js';
@@ -34,6 +36,7 @@ export interface SetupSettingsGroup {
 export const SETUP_SETTINGS_GROUPS: readonly SetupSettingsGroup[] = [
   { id: 'appearance', settings: appearancePortableSettings },
   { id: 'windowBehavior', settings: windowBehaviorPortableSettings },
+  { id: 'appShortcuts', samePlatformOnly: true, settings: appShortcutsPortableSettings },
   { id: 'menubar', platforms: ['darwin', 'win32'], settings: menubarPortableSettings },
   { id: 'browserBackend', settings: browserBackendPortableSettings },
   { id: 'collaboration', settings: collaborationPortableSettings },
@@ -42,6 +45,7 @@ export const SETUP_SETTINGS_GROUPS: readonly SetupSettingsGroup[] = [
   { id: 'goal', settings: goalPortableSettings },
   { id: 'memory', settings: memoryPortableSettings },
   { id: 'compaction', settings: compactionPortableSettings },
+  { id: 'lspMode', settings: lspModePortableSettings },
   { id: 'sharedGlobalSkills', settings: sharedGlobalSkillsPortableSettings },
   { id: 'silentEncryptedRetry', settings: silentEncryptedRetryPortableSettings },
   { id: 'silentStopAutoResume', settings: silentStopAutoResumePortableSettings },

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ root: '', owner: 'a' }));
-vi.mock('electron', () => ({ app: { getPath: () => h.root } }));
+vi.mock('electron', () => ({ app: { getPath: () => h.root }, BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock('../../appSessionState.js', () => ({
   getActiveAppSession: () => ({ dataOwnerId: h.owner }),
   activeOwnerScopeKey: () => h.owner,
@@ -18,6 +18,8 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
   const fixtures = {
     'a/provider-order-prefs.json': { providerOrder: ['xd', 'custom'] },
     'b/provider-order-prefs.json': { providerOrder: ['another'] },
+    'lsp-mode-settings.json': { enabled: true },
+    'app-shortcuts.v1.json': { version: 1, overrides: { 'toggle-sidebar': null } },
     'appearance-settings.json': { wallpaperId: 'custom', customWallpaperUrl: 'local-only', uiFamily: 'Font' },
     'browser-backend-settings.json': { kind: 'rsb-webview', useRealProfile: true },
     'update-channel-settings.json': { enableBeta: false },
@@ -31,6 +33,8 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
   expect(contents()).toEqual(before);
   const readAll = () => Object.fromEntries(SETUP_SETTINGS_GROUPS.map(group => [group.id, group.settings.readCustomized()]));
   const a = readAll();
+  expect(a.lspMode).toEqual({ enabled: true });
+  expect(a.appShortcuts).toEqual({ 'toggle-sidebar': null });
   expect(a.appearance).toEqual({ uiFamily: 'Font' });
   expect(a.browserBackend).toEqual({ kind: 'rsb-webview' });
   expect(a.windowBehavior).toEqual({ swallowActivationClick: true });
@@ -39,4 +43,107 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
   h.owner = 'b';
   expect(readAll().providerOrder).toEqual({ providerOrder: ['another'] });
   expect(contents()).toEqual(before);
+});
+
+// Unit · #14433. A mock settings map cannot detect missing live registrations,
+// stale desktop caches or account/Host takeover in the locked publication.
+it('新机预览只在同平台列出应用快捷键，跨平台仍可预览 LSP', async () => {
+  h.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-keys-'));
+  const parent = h.root;
+  onTestFinished(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const from = path.join(parent, 'from');
+  h.root = path.join(parent, 'to');
+  for (const dir of [from, h.root]) fs.mkdirSync(dir);
+  const sourceKeys = '{"version":1,"overrides":{"toggle-sidebar":null}}';
+  fs.writeFileSync(path.join(from, 'app-shortcuts.v1.json'), sourceKeys);
+  fs.writeFileSync(path.join(from, 'lsp-mode-settings.json'), '{"enabled":true}');
+  const { harness } = await import('./serviceHarness.js');
+  const { SETUP_SETTINGS_GROUPS } = await import('../settingsGroups.js');
+  const groups = SETUP_SETTINGS_GROUPS.filter(group => ['appShortcuts', 'lspMode'].includes(group.id));
+  const source = harness();
+  source.deps.source.settingsGroups = groups;
+  const preview = async (platform: NodeJS.Platform) => harness({
+    platform, settingsGroups: groups,
+    invokeRemote: async (_, request) => {
+      const target = h.root;
+      h.root = from;
+      try { return await source.service.handleRemote(request); } finally { h.root = target; }
+    },
+  }).service.preview('dev-old', 7);
+  const same = await preview('darwin');
+  expect(same.settings.map(({ id, state }) => [id, state])).toEqual([['appShortcuts', 'ready'], ['lspMode', 'ready']]);
+  expect((await preview('win32')).settings.map(group => group.id)).toEqual(['lspMode']);
+  expect(fs.readdirSync(h.root)).toEqual([]);
+  fs.writeFileSync(path.join(h.root, 'lsp-mode-settings.json'), '{"enabled":false}');
+  expect((await preview('darwin')).settings).toMatchObject([{ state: 'ready' }, { id: 'lspMode', state: 'kept' }]);
+  expect(fs.readFileSync(path.join(from, 'app-shortcuts.v1.json'), 'utf8')).toBe(sourceKeys);
+});
+
+it('快捷键迁移只检查当前账号的语音组合，不播种词典或上传其它设置', async () => {
+  h.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-voice-'));
+  onTestFinished(() => fs.rmSync(h.root, { recursive: true, force: true }));
+  for (const owner of ['a', 'b']) fs.mkdirSync(path.join(h.root, owner));
+  h.owner = 'a';
+  const voiceFile = path.join(h.root, 'a', 'voice-input-data.v1.json');
+  const combo = { code: 'KeyJ', key: 'j', meta: true, ctrl: true, alt: false, shift: true };
+  const voice = JSON.stringify({
+    settings: { shortcut: { code: 'KeyJ', key: 'j', modifiers: combo }, dictionary: ['only-here'] },
+    history: [{ text: 'private' }],
+  });
+  fs.writeFileSync(voiceFile, voice);
+  const { SETUP_SETTINGS_GROUPS } = await import('../settingsGroups.js');
+  const portable = SETUP_SETTINGS_GROUPS.find(group => group.id === 'appShortcuts')!.settings;
+  const select = () => ({ 'toggle-sidebar': combo });
+  expect(await portable.applyPatch(select)).toBe(false);
+  expect(fs.readFileSync(voiceFile, 'utf8')).toBe(voice);
+  expect(fs.readdirSync(path.dirname(voiceFile))).toEqual(['voice-input-data.v1.json']);
+  expect(portable.readCustomized()).toEqual({});
+  h.owner = 'b';
+  expect(await portable.applyPatch(select)).toBe(true);
+  expect(fs.readdirSync(path.join(h.root, 'b'))).toEqual([]);
+  expect(portable.readCustomized()).toEqual(select());
+});
+
+it('本机 LSP 缓存跟随迁移写入，Host 接管后旧句柄停止读写，保留损坏原文', async () => {
+  h.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-lsp-'));
+  onTestFinished(() => fs.rmSync(h.root, { recursive: true, force: true }));
+  const file = path.join(h.root, 'lsp-mode-settings.json');
+  const { lspModePortableSettings: portable, readLspModeSettings, writeLspModeEnabled } = await import('../../maker-host/lsp-mode-store.js');
+  const { setHostClientMode } = await import('../../host-client-mode.js');
+  onTestFinished(() => setHostClientMode(false));
+  expect(portable.readCustomized()).toEqual({});
+  writeLspModeEnabled(false);
+  expect(portable.readCustomized()).toEqual({ enabled: false });
+  expect(await portable.applyPatch(() => ({ enabled: true }))).toBe(true);
+  expect(readLspModeSettings()).toEqual({ enabled: true });
+  const before = fs.readFileSync(file, 'utf8');
+  await expect(portable.applyPatch(() => ({ enabled: false }), undefined, async publish => {
+    setHostClientMode(true);
+    publish();
+  })).rejects.toThrow(/Host/);
+  expect(() => portable.readCustomized()).toThrow(/Host/);
+  await expect(portable.applyPatch(() => ({ enabled: false }))).rejects.toThrow(/Host/);
+  expect(fs.readFileSync(file, 'utf8')).toBe(before);
+  setHostClientMode(false);
+  for (const bytes of ['{', '{"enabled":1}']) {
+    fs.writeFileSync(file, bytes);
+    expect(() => portable.readCustomized()).toThrow();
+    await expect(portable.applyPatch(() => ({ enabled: false }))).rejects.toThrow();
+    expect(fs.readFileSync(file, 'utf8')).toBe(bytes);
+  }
+});
+
+it('应用快捷键和 LSP 写入若在锁内换号则均不落盘', async () => {
+  h.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-account-'));
+  onTestFinished(() => fs.rmSync(h.root, { recursive: true, force: true }));
+  const { SETUP_SETTINGS_GROUPS } = await import('../settingsGroups.js');
+  for (const [id, values] of [['appShortcuts', { 'toggle-sidebar': null }], ['lspMode', { enabled: true }]] as const) {
+    const group = SETUP_SETTINGS_GROUPS.find(item => item.id === id)!;
+    h.owner = 'a';
+    await expect(group.settings.applyPatch(() => values, undefined, async publish => {
+      h.owner = 'b';
+      publish();
+    })).rejects.toThrow(/scope changed/);
+    expect(fs.readdirSync(h.root)).toEqual([]);
+  }
 });
