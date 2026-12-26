@@ -95,6 +95,35 @@ export type ProviderShareListing<T> = T[] & {
   authorityConfirmed?(sourceKey: string): boolean;
 };
 
+function listing<T>(value: Record<string, unknown>, parse: (value: unknown) => T): ProviderShareListing<T> {
+  const result: ProviderShareListing<T> = list(value.shares).map(parse);
+  if (value.unavailableShareIds !== undefined) Object.defineProperty(result, 'unavailableShareIds', {
+    value: list(value.unavailableShareIds).map(providerShareIdentifier), enumerable: false });
+  if (value.authorityIncomplete === true) Object.defineProperty(result, 'authorityIncomplete', { value: true, enumerable: false });
+  if (value.retainedShareIds !== undefined) Object.defineProperty(result, 'retainedShareIds', {
+    value: list(value.retainedShareIds).map(providerShareIdentifier), enumerable: false });
+  const budget = (value: unknown): number => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0
+      || value > PROVIDER_SHARE_AUTHORITY_GRACE_MS) throw new Error('Invalid provider share budget');
+    return value;
+  };
+  if (value.shareBudgets !== undefined) Object.defineProperty(result, 'shareBudgets', {
+    value: list(value.shareBudgets).map(raw => {
+      const item = row(raw);
+      return { shareId: providerShareIdentifier(item.shareId), remainingMs: budget(item.remainingMs) };
+    }), enumerable: false,
+  });
+  if (value.retryAfterMs !== undefined) Object.defineProperty(result, 'retryAfterMs', {
+    value: budget(value.retryAfterMs), enumerable: false });
+  if (typeof value.authorityCurrent === 'function') Object.defineProperty(result, 'authorityCurrent', {
+    value: value.authorityCurrent, enumerable: false });
+  if (typeof value.authoritySource === 'function') Object.defineProperty(result, 'authoritySource', {
+    value: value.authoritySource, enumerable: false });
+  if (typeof value.authorityConfirmed === 'function') Object.defineProperty(result, 'authorityConfirmed', {
+    value: value.authorityConfirmed, enumerable: false });
+  return result;
+}
+
 export interface ProviderShareApiOptions {
   /** Desktop serverApiFetch / Mobile apiFetch; no independent auth or retry stack. */
   request(path: string, options: { method: 'GET' | 'POST'; body?: unknown; isCurrent(): boolean }): Promise<unknown>;
@@ -273,9 +302,9 @@ export function createProviderShareApi(options: ProviderShareApiOptions) {
   }
   const segment = (value: string) => `/${encodeURIComponent(providerShareIdentifier(value))}`;
   return {
-    async listOwned(): Promise<ProviderShareOwned[]> {
+    async listOwned(): Promise<ProviderShareListing<ProviderShareOwned>> {
       const value = await request('');
-      return list(value.shares).map(parseOwned);
+      return listing(value, parseOwned);
     },
     async createLink(input: { providerId: string; providerLabel: string; deviceName: string; identityCard: string; directJoin?: boolean }) {
       const value = await request('/links', 'POST', {
@@ -323,9 +352,9 @@ export function createProviderShareApi(options: ProviderShareApiOptions) {
     async withdraw(requestId: string) {
       await request(`/requests${segment(requestId)}/withdraw`, 'POST', {});
     },
-    async listReceived(): Promise<ProviderShareReceived[]> {
+    async listReceived(): Promise<ProviderShareListing<ProviderShareReceived>> {
       const value = await request('/received');
-      return list(value.shares).map(parseReceived);
+      return listing(value, parseReceived);
     },
     async leave(memberId: string) {
       await request(`/received${segment(memberId)}/leave`, 'POST', {});

@@ -22,6 +22,23 @@ const frame = (dst: string): Envelope => ({ v: PROTOCOL_VERSION, kind: 'invoke',
 const BOTH = { sharedTask: true, providerShare: true };
 const TOKEN = 'a'.repeat(43);
 
+it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, 120_001])('rejects an invalid membership continuity budget (%s)', async remainingMs => {
+  const api = createProviderShareApi({ captureScope: () => ({ isCurrent: () => true }),
+    request: async () => ({ shares: [], shareBudgets: [{ shareId: 'share-1', remainingMs }] }) });
+  await expect(api.listOwned()).rejects.toThrow('Invalid provider share budget');
+});
+
+it('preserves a revocable local authority receipt without serializing it', async () => {
+  let current = true;
+  const api = createProviderShareApi({ captureScope: () => ({ isCurrent: () => true }),
+    request: async () => ({ shares: [], authorityCurrent: () => current }) });
+  const snapshot = await api.listOwned();
+  expect(snapshot.authorityCurrent?.()).toBe(true);
+  current = false;
+  expect(snapshot.authorityCurrent?.()).toBe(false);
+  expect(JSON.stringify(snapshot)).toBe('[]');
+});
+
 describe('provider share local handles', () => {
   it('round-trips host and guest keys and never collides with shared-task keys or device ids', () => {
     const host = providerShareHostPeer('share-1', 'desktop');
