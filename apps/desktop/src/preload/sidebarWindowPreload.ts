@@ -313,6 +313,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 意识面板注册与运行所需的最小 bridge。右侧栏独立窗口会复用
   // ghostPanels/GhostChipPanelBody，但不暴露安装、卸载、开发运行时或权限管理能力。
   ghosts: {
+    onModelPickerRequest: (cb: (request: import('../shared/pluginModelPicker').PluginModelPickerPresentation, stamp?: unknown) => void) =>
+      onPayloadWithMetadata('ghosts:model-picker:request', cb),
+    onModelPickerDismissed: (cb: (payload: { requestId: string }) => void) =>
+      onPayload('ghosts:model-picker:dismissed', cb),
+    resolveModelPicker: (
+      requestId: string,
+      route: null,
+      options?: {
+        cleared?: true;
+        decisionChoice?: import('../shared/pluginModelPicker').PluginDecisionModelPickerChoice;
+      },
+    ) =>
+      ipcRenderer.invoke('ghosts:model-picker:resolve', {
+        requestId,
+        route,
+        ...(options?.cleared ? { cleared: true } : {}),
+        ...(options?.decisionChoice ? { decisionChoice: options.decisionChoice } : {}),
+      }),
     listSync: (): { ghosts: unknown[] } => ipcRenderer.sendSync('ghosts:list'),
     reload: (id: string): Promise<{ state: string }> => ipcRenderer.invoke('ghosts:reload', id),
     openRetirement: (id: string): Promise<{ ok: true }> =>

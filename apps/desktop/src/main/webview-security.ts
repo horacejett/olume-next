@@ -44,6 +44,7 @@ import {
 } from '../shared/appShortcuts';
 import { getAppShortcutStore } from './app-shortcuts/index.js';
 import {
+  attachGhostPageModelPicker,
   handleGhostExternalLinkNavigation,
   handleGhostPreviewNavigation,
   noteGhostUserGesture,
@@ -145,11 +146,12 @@ export function applyWebviewHardening(
 
 /**
  * 意识面板 webview 的加固(docs/dev-rules/plugin-security-and-authoring.md):与浏览器 webview
- * 同一套安全锁,区别两处——
+ * 同一套安全锁,区别三处——
  *   1. **保留意识专属分区**(浏览器路径是强制覆盖为 BROWSER_PARTITION;意识
  *      路径的分区已在 will-attach 阶段经 resolveGhostWebviewAttach 验明正身);
  *   2. **不允许 popup**(浏览器 guest 需要 window.open 路由成新 tab;意识面板
  *      没有任何弹窗需求,直接掐死)。
+ *   3. 覆写为宿主的决策模型选择桥,子框架不暴露接口。
  * 纯函数,单测直接喂恶意输入断言。
  */
 export function applyGhostWebviewHardening(
@@ -171,7 +173,7 @@ export function applyGhostWebviewHardening(
   webPreferences.allowRunningInsecureContent = false;
   webPreferences.webviewTag = false;
   webPreferences.plugins = false;
-  delete webPreferences.preload;
+  webPreferences.preload = path.join(__dirname, 'ghostPagePreload.js');
 }
 
 type GhostWebviewAttachResolver = typeof resolveGhostWebviewAttach;
@@ -184,7 +186,7 @@ export function authorizeGhostWebviewAttach(
   webPreferences: Record<string, unknown>,
   params: Record<string, string>,
   resolver: GhostWebviewAttachResolver = resolveGhostWebviewAttach,
-): { id: string; instanceId: string; owner: { mode: AppSessionMode; dataOwnerId: string }; isCurrent(): boolean } | null {
+): { id: string; instanceId: string; owner: { mode: AppSessionMode; dataOwnerId: string }; isCurrent(currentUrl?: string): boolean } | null {
   let resolved: ReturnType<GhostWebviewAttachResolver> = null;
   try {
     resolved = resolver(params.partition, params.src);
@@ -212,11 +214,11 @@ export function authorizeGhostWebviewAttach(
     id: resolved.ghost.manifest.id,
     instanceId,
     owner: resolved.owner,
-    isCurrent: () => {
+    isCurrent: (currentUrl = entryUrl) => {
       const active = getActiveAppSession();
       if (active.generation !== generation || active.mode !== owner.mode || active.dataOwnerId !== owner.dataOwnerId) return false;
       try {
-        const current = resolver(partitionClaim, entryUrl);
+        const current = resolver(partitionClaim, currentUrl);
         return current !== null && current.owner.mode === owner.mode && current.owner.dataOwnerId === owner.dataOwnerId
           && installedGhostStoragePart(current.ghost) === instanceId && current.ghost.dir === directory
           && current.ghost.manifest.version === version && ghostInstallApprovalToken(current.ghost.approval) === approval;
@@ -1062,12 +1064,14 @@ export function installWebviewHardener(): void {
         // 崩溃豁免登记(lifecycle 的全局 render-process-gone 守卫据此放行,
         // 面板错误接管态负责用户侧收尾)。
         registerGhostWebContents(guestContents.id);
+        attachGhostPageModelPicker(contents, guestContents, authorized.instanceId, () =>
+          !guestContents.isDestroyed() && authorized.isCurrent(guestContents.getURL()));
         installNativeTrackpad(contents, guestContents, () => {
           if (!isGhostGuestOwnerActive(authorized.owner)) return false;
           return authorized.isCurrent();
         });
         // 意识面板零弹窗、零跳转:window.open 全拒,导航锁死在自己协议同源内。
-        // 两个声明式例外(都是拦下导航、主机代办,面板侧依旧零桥):
+        // 两个声明式例外(均由主机拦下导航并代办,不通过模型选择桥):
         //   - /preview/ 预览链接 → 主窗口弹 lightbox(cindy-brain/previewGate.ts);
         //   - https 外链 → 外链闸(声明/授信直开,其余二次确认)转系统浏览器。
         installGhostGuestNavigationHandlers(

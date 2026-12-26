@@ -107,6 +107,29 @@ describe('GhostInstallReceiptStore cleanup', () => {
   });
 
 
+  it('keeps legacy model declarations inert and round trips only explicit model grants', async () => {
+    const receipt = createSetupReceipt();
+    receipt.manifest.cindy = { image: ['generate'] };
+    await store.write(receipt);
+    const file = path.join(stateRoot, 'hello.json');
+    const historical = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    historical.manifest.cindy.models = {};
+    await fs.promises.writeFile(file, JSON.stringify(historical));
+    expect(store.read('hello')).toMatchObject({ state: 'approved', receipt: { enabled: true,
+      manifest: { cindy: { image: ['generate'] } } } });
+    receipt.manifest.cindy.models = ['decisions'];
+    await store.write(receipt);
+    const old = store.read('hello');
+    if (old.state !== 'approved') throw new Error('legacy receipt rejected');
+    expect(old.receipt.approvedCindyModelActions).toBeUndefined();
+    await fs.promises.writeFile(file, JSON.stringify({
+      ...JSON.parse(await fs.promises.readFile(file, 'utf8')),
+      approvedCindyModelActions: ['rerank', 'media_request', 'decisions'],
+    }));
+    expect(store.read('hello')).toMatchObject({ state: 'approved', receipt: { enabled: true,
+      approvedCindyModelActions: ['decisions'], revision: receipt.revision } });
+  });
+
   function createSetupReceipt(): GhostInstallReceipt {
     const parsed = validateGhostManifest({
       schemaVersion: 2,

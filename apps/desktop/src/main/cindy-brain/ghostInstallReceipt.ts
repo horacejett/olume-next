@@ -19,6 +19,8 @@ import {
   GHOST_LOCALE_MAX_BYTES,
   GHOST_SKILL_MD_MAX_BYTES,
   declaredGhostHarnesses,
+  declaredGhostCindyModelActions,
+  type GhostCindyModelsAction,
   ghostManifestToAuthorFormat,
   isValidGhostId,
   validateGhostManifestLocaleResource,
@@ -128,6 +130,7 @@ export interface GhostInstallReceipt {
   approvedControlPoints?: string[];
   /** Explicit engine approvals. Missing on older receipts. */
   approvedHarnesses?: string[];
+  approvedCindyModelActions?: GhostCindyModelsAction[];
   schemaVersion: typeof RECEIPT_SCHEMA_VERSION;
   id: string;
   /** Missing is a pre-namespace receipt. null is root; a string is an organization. */
@@ -1264,6 +1267,12 @@ function approvedControlPointsField(raw: unknown, manifest: GhostManifest): { ap
   return points.length > 0 ? { approvedControlPoints: points.sort() } : {};
 }
 
+/** 仅投影收据已授权且本次清单仍声明的能力。 */
+export function approvedCindyModelActionsField(raw: unknown, manifest: GhostManifest): { approvedCindyModelActions?: GhostCindyModelsAction[] } {
+  const approved = Array.isArray(raw) ? declaredGhostCindyModelActions(manifest).filter(action => raw.includes(action)) : [];
+  return approved.length ? { approvedCindyModelActions: approved } : {};
+}
+
 /**
  * 只保留本次批准 manifest 仍声明、且本 Host 能运行(协议已知)的引擎 id;空列表省略字段。
  * 批准只来自安装/更新确认里显示过的 `harnesses` 权限行,清单本身不能补写批准。
@@ -1277,6 +1286,7 @@ export function approvedHarnessesField(raw: unknown, manifest: GhostManifest): {
 export function createGhostInstallReceipt(input: {
   approvedControlPoints?: readonly string[];
   approvedHarnesses?: readonly string[];
+  approvedCindyModelActions?: readonly string[];
   taskCapabilityApproved?: true;
   targetCapabilityApproved?: true;
   manifest: GhostManifest;
@@ -1309,6 +1319,7 @@ export function createGhostInstallReceipt(input: {
     skillContentSha256: input.skillContentSha256,
     ...(input.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
     ...(input.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+    ...approvedCindyModelActionsField(input.approvedCindyModelActions, input.manifest),
     ...approvedControlPointsField(input.approvedControlPoints, input.manifest),
     ...approvedHarnessesField(input.approvedHarnesses, input.manifest),
     ...(input.packageSha256 ? { packageSha256: input.packageSha256 } : {}),
@@ -1506,6 +1517,7 @@ function validateReceipt(
       skillContentSha256,
       ...(value.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
       ...(value.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+      ...approvedCindyModelActionsField(value.approvedCindyModelActions, manifestResult.manifest),
       ...approvedControlPointsField(value.approvedControlPoints, manifestResult.manifest),
       ...approvedHarnessesField(value.approvedHarnesses, manifestResult.manifest),
       ...(typeof value.packageSha256 === 'string' ? { packageSha256: value.packageSha256 } : {}),

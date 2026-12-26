@@ -109,6 +109,7 @@ import {
 } from './pluginInstanceRegistryService.js';
 import {
   assertManagedPluginParentSync,
+  approvedCindyModelActionsField,
   approvedHarnessesField,
   createGhostInstallReceipt,
   effectiveInstallOrigin,
@@ -2977,6 +2978,7 @@ export class GhostManager {
           approval: { state: 'approved', revision: receipt.revision },
           ...(receipt.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
           ...(receipt.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+          ...approvedCindyModelActionsField(receipt.approvedCindyModelActions, receipt.manifest),
           ...approvedControlPointsProjection(receipt),
           ...approvedHarnessesField(receipt.approvedHarnesses, receipt.manifest),
           trust: receipt.trust,
@@ -3856,6 +3858,7 @@ export class GhostManager {
     opts?: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedCindyModelActions?: readonly string[];
       approvedControlPoints?: readonly string[];
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
@@ -3883,6 +3886,7 @@ export class GhostManager {
     opts?: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedCindyModelActions?: readonly string[];
       approvedControlPoints?: readonly string[];
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
@@ -4058,6 +4062,7 @@ export class GhostManager {
           enabled: initiallyEnabled,
           ...(opts?.taskCapabilityApproved === true && approvedManifest.agent?.tasks === true ? {taskCapabilityApproved:true as const} : {}),
           ...(opts?.targetCapabilityApproved === true && approvedManifest.agent?.tasks === true && approvedManifest.agent.targets === true ? {targetCapabilityApproved:true as const} : {}),
+          approvedCindyModelActions: opts?.approvedCindyModelActions,
           approvedControlPoints: opts?.approvedControlPoints,
           approvedHarnesses: opts?.approvedHarnesses,
           trust,
@@ -4183,6 +4188,7 @@ export class GhostManager {
     opts: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedCindyModelActions?: readonly string[];
       approvedControlPoints?: readonly string[];
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
@@ -4204,6 +4210,7 @@ export class GhostManager {
     opts: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedCindyModelActions?: readonly string[];
       approvedControlPoints?: readonly string[];
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
@@ -4449,6 +4456,11 @@ export class GhostManager {
         manifest: approvedManifest,
         localeResources,
         enabled,
+        approvedCindyModelActions: [
+          ...(opts.approvedCindyModelActions ?? []),
+          ...((archiveId === undefined && approvalResult.state === 'approved')
+            ? approvalResult.receipt.approvedCindyModelActions ?? [] : []),
+        ],
         approvedControlPoints: [
           ...(opts.approvedControlPoints ?? []),
           ...(archiveId === undefined && approvalResult.state === 'approved' ? approvalResult.receipt.approvedControlPoints ?? [] : []),

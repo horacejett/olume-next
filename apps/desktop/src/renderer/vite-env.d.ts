@@ -1591,6 +1591,16 @@ interface ElectronAPI {
     /** badge 槽:用户侧熄灭未读(打开面板 = 明确已读)。seenAt = 当时看到的那条
      *  的点亮时刻,main 据此条件删除,避免陈旧清除抹掉更新的未读。 */
     clearUnread: (id: string, seenAt?: number) => Promise<{ ok: boolean }>;
+    onModelPickerRequest: (callback: (request: import('../shared/pluginModelPicker').PluginModelPickerPresentation, stamp?: unknown) => void) => () => void;
+    onModelPickerDismissed: (callback: (request: { requestId: string }) => void) => () => void;
+    resolveModelPicker: (
+      requestId: string,
+      route: null,
+      options?: {
+        cleared?: true;
+        decisionChoice?: import('../shared/pluginModelPicker').PluginDecisionModelPickerChoice;
+      },
+    ) => Promise<{ handled: boolean; accepted: boolean }>;
     /** confirm 槽:插件请求弹主机同款确认框(main 已资格审+净化+限速+单飞)。
      *  main 只投单个窗口,所以收到即本窗口负责弹;答案用 resolveConfirm 回包。
      *  confirmText/cancelText 为 null 时用 renderer 自己的缺省文案(跟语言走)。 */

@@ -14,6 +14,7 @@ import { parsePluginAuthorizationRequest, type PluginAuthorizationRequest, type 
 import {
   type GhostRecommendation,
   GHOST_LOCALES,
+  isGhostCindyModelActionsDeclaration,
   GHOST_MANIFEST_SUMMARY_MAX_CHARS,
   GHOST_OAUTH_SCOPES_MAX,
   isValidCindyVersion,
@@ -606,6 +607,20 @@ export type GhostCindyEmbedAction = (typeof GHOST_CINDY_EMBED_ACTIONS)[number];
 export const GHOST_CINDY_SEARCH_ACTIONS = ['web'] as const;
 export type GhostCindySearchAction = (typeof GHOST_CINDY_SEARCH_ACTIONS)[number];
 
+// Only the page picker is approved here. A future execution grant must be reviewed separately.
+export const GHOST_CINDY_MODELS_ACTIONS = ['decisions'] as const;
+export type GhostCindyModelsAction = (typeof GHOST_CINDY_MODELS_ACTIONS)[number];
+
+export function declaredGhostCindyModelActions(manifest: GhostManifest): GhostCindyModelsAction[] {
+  const actions = manifest.cindy?.models;
+  return isGhostCindyModelActionsDeclaration(actions) ? GHOST_CINDY_MODELS_ACTIONS.filter(action => actions.includes(action)) : [];
+}
+
+export function ghostCindyModelActionApproved(ghost: InstalledGhost | null | undefined, action: GhostCindyModelsAction): boolean {
+  return ghost?.enabled === true && ghost.approval?.state === 'approved' &&
+    ghost.approvedCindyModelActions?.includes(action) === true && declaredGhostCindyModelActions(ghost.manifest).includes(action);
+}
+
 /**
  * cindy 槽能力详单(卡槽⑤配套,原名模型槽,2026-07-11 设计定案):声明"这个意识被允许
  * 向主机点哪几类代办"——类目与动作之外只有**意图级**字段(oneshotModel 偏好,
@@ -626,6 +641,7 @@ export interface GhostCindyNeeds {
   embed?: GhostCindyEmbedAction[];
   /** 搜索类:web=Cindy 托管的公网搜索(主机固定路由，意识不经手网关凭证)。 */
   search?: GhostCindySearchAction[];
+  models?: GhostCindyModelsAction[];
   /**
    * 快问快答偏好模型(目录模型 id,如 "codex/gpt-5.5";须与 text 含 "oneshot"
    * 成对)。主机能从当前供应商目录解析到(且用户未停用)就用它,解析不到按
@@ -1742,6 +1758,7 @@ export interface InstalledGhost {
   /** Explicit approval only. Missing on older installations. */
   approvedControlPoints?: GhostControlPointId[];
   approvedHarnesses?: string[];
+  approvedCindyModelActions?: GhostCindyModelsAction[];
   manifest: GhostManifest;
   /** 安装目录绝对路径(userData/brain/<id> 或 userData/brain/_ns/<org>/<id>)。 */
   dir: string;
@@ -1988,6 +2005,7 @@ const GHOST_CINDY_PERM_LABEL: Record<string, string> = {
   'media.deposit': 'cindyMediaDeposit',
   'text.oneshot': 'cindyTextOneshot',
   'embed.text': 'cindyEmbedText',
+  'models.decisions': 'cindyModelsDecisions',
   'search.web': 'cindySearchWeb',
 };
 
@@ -2002,6 +2020,7 @@ const GHOST_CINDY_PERM_DETAIL: Record<string, string> = {
   // 向量:用户要知道的是"文字会被送去算向量"(计费面)与"结果不落主机"
   // (向量归意识自己保管)。单次条数上限一并插值,同 deposit 的口径。
   'embed.text': 'cindyEmbedTextDetail',
+  'models.decisions': 'cindyModelsDecisionsDetail',
   'search.web': 'cindySearchWebDetail',
 };
 
@@ -2096,6 +2115,7 @@ export function ghostPermissionItems(manifest: GhostManifest): GhostPermissionIt
   const items: GhostPermissionItem[] = [];
   for (const [category, actions] of Object.entries(manifest.cindy ?? {})) {
     if (category === 'oneshotModel') continue; // 偏好模型是标量意图,不是能力键
+    if (category === 'models' && !isGhostCindyModelActionsDeclaration(actions)) continue;
     if (!Array.isArray(actions)) continue;
     for (const action of actions) {
       if (typeof action !== 'string') continue;
@@ -2718,7 +2738,14 @@ export function diffInstalledGhostPermissionItems(
   if (installed.approval.state === 'approved') {
     // A historical manifest can contain declarations that never got approved.
     const harnesses = installed.manifest.harnesses?.filter(harness => installed.approvedHarnesses?.includes(harness.id));
-    return diffGhostPermissionItems({ ...installed.manifest, harnesses, subscribe: withoutUnapprovedControlPoints(installed) }, next);
+    return diffGhostPermissionItems({
+      ...installed.manifest,
+      harnesses,
+      subscribe: withoutUnapprovedControlPoints(installed),
+      cindy: installed.manifest.cindy ? { ...installed.manifest.cindy,
+        models: declaredGhostCindyModelActions(installed.manifest).filter(action => installed.approvedCindyModelActions?.includes(action)),
+      } : undefined,
+    }, next);
   }
   return {
     added: ghostPermissionItems(next),
@@ -4498,7 +4525,7 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
     if (!slots.includes('cindy')) {
       return { ok: false, reason: '声明了 cindy 能力详单但 slots 未包含 "cindy"' };
     }
-    cindy = unknownDeclarationFields(cindyRaw, ['image', 'video', 'media', 'text', 'embed', 'search', 'oneshotModel']);
+    cindy = unknownDeclarationFields(cindyRaw, ['image', 'video', 'media', 'text', 'embed', 'models', 'search', 'oneshotModel']);
     // oneshotModel(快问快答偏好模型)是标量键不是类目:先摘出,不进类目循环。
     // 只验形态不验存在——目录随主机演进,声明式字段永不构成硬依赖。
     const oneshotModelRaw = cindyRaw.oneshotModel;
@@ -4522,11 +4549,16 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
       media: GHOST_CINDY_MEDIA_ACTIONS,
       text: GHOST_CINDY_TEXT_ACTIONS,
       embed: GHOST_CINDY_EMBED_ACTIONS,
+      models: GHOST_CINDY_MODELS_ACTIONS,
       search: GHOST_CINDY_SEARCH_ACTIONS,
     };
     for (const [category, actionsRaw] of Object.entries(cindyRaw)) {
       if (category === 'oneshotModel') continue;
       if (!Object.hasOwn(actionTable, category)) continue;
+      if (category === 'models' && preserveHistoricalTasks && !isGhostCindyModelActionsDeclaration(actionsRaw)) {
+        Object.assign(cindy, { models: actionsRaw });
+        continue;
+      }
       if (!Array.isArray(actionsRaw) || actionsRaw.length === 0) {
         return { ok: false, reason: `cindy.${category} 必须是非空数组` };
       }
@@ -4550,6 +4582,7 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
       else if (category === 'media') cindy.media = actions as GhostCindyMediaAction[];
       else if (category === 'text') cindy.text = actions as GhostCindyTextAction[];
       else if (category === 'embed') cindy.embed = actions as GhostCindyEmbedAction[];
+      else if (category === 'models') cindy.models = actions as GhostCindyModelsAction[];
       else if (category === 'search') cindy.search = actions as GhostCindySearchAction[];
       else
         return {

@@ -19,6 +19,7 @@ import { matchesModelName } from '@/lib/modelDisplayNames';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { favoritesSyncFailureI18nKey } from './favoritesSyncFailure';
 import { Check, Loader2, TriangleAlert } from 'lucide-react';
+import { SearchInput } from '@/components/ui/search-input';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -140,6 +141,9 @@ export interface UnifiedModelPanelProps {
    */
   sourceVersion: string;
   modelGroupsView?: ReactNode;
+  onQueryChange?: (query: string) => void;
+  pinnedTop?: ReactNode;
+  pinnedTopHasRows?: boolean;
   query: string;
   /** 当前选中的 (来源, 模型);providerId 为 null = 跟随默认路由。 */
   selected: { providerId: string | null; modelId: string };
@@ -373,6 +377,9 @@ export function UnifiedModelPanel({
   excludeModel,
   sourceVersion,
   modelGroupsView,
+  onQueryChange,
+  pinnedTop,
+  pinnedTopHasRows = false,
   query,
   selected,
   selectedFavoriteUid = null,
@@ -1310,7 +1317,9 @@ export function UnifiedModelPanel({
       <UnifiedModelRail
         providerUsage={providerUsage}
         {...(providerGroupUsage ? { providerGroupUsage } : {})}
-        items={railItems}
+        items={onQueryChange && selectionPolicy === 'official'
+          ? railItems.filter(item => item.kind !== 'favorites')
+          : railItems}
         active={effectiveRail}
         onSelect={handleRailSelect}
         providers={providers}
@@ -1331,6 +1340,17 @@ export function UnifiedModelPanel({
       />
 
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {onQueryChange ? (
+          <div data-model-search-row className="w-0 min-w-full shrink-0 p-2 pb-1.5">
+            <SearchInput
+              surface="panel"
+              value={query}
+              onChange={onQueryChange}
+              placeholder={t('newChat.modelSelector.search.placeholderAll')}
+              aria-label={t('newChat.modelSelector.search.placeholderAll')}
+            />
+          </div>
+        ) : null}
         <div
           ref={highlightListRef}
           role="listbox"
@@ -1362,6 +1382,7 @@ export function UnifiedModelPanel({
           }}
         >
           <MenuHighlightLayer />
+          {effectiveRail.kind === 'all' ? pinnedTop : null}
           {/* 「跟随会话」行(opt-in,仅 scheduler heartbeat):置于最顶,不属于任何分组。 */}
           {followSession && (
             <>
@@ -1425,7 +1446,7 @@ export function UnifiedModelPanel({
             )
           ) : catalogNotice ? (
             catalogNotice
-          ) : !hasRows && !groupSection ? (
+          ) : !hasRows && !groupSection && !(effectiveRail.kind === 'all' && pinnedTopHasRows) ? (
             <div className="px-3 py-6 text-center text-13 text-[var(--text-tertiary)]">
               {/* ★ 视图的空态是引导语,不是「没有匹配」(设计稿 favEmpty;★ 常驻后必经)。 */}
               {effectiveRail.kind === 'favorites' && !query.trim()

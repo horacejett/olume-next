@@ -10,6 +10,7 @@ import {
   abortAllGhostInstallConsentPrompts,
   assertGhostInstallConsent,
   confirmedTaskCapability,
+  confirmedCindyModelActions,
   confirmedControlPoints,
   confirmedHarnesses,
   type GhostInstallConsentPrompt,
@@ -341,6 +342,20 @@ it('records target consent only when the independent capability was shown', asyn
   const unrelated = await obtainGhostInstallConsent(policy, alreadyDeclared, expanded, reviewedDigest);
   assertGhostInstallConsent(unrelated, alreadyDeclared, expanded, reviewedDigest);
   expect(confirmedTaskCapability(unrelated, alreadyDeclared, expanded, 'targets')).toBeUndefined();
+});
+
+it('requires confirmation for predeclared model APIs without re-confirming existing capabilities', async () => {
+  const next = { ...manifest(['api.example.test']), cindy: { image: ['generate'], models: ['decisions'] } } as GhostManifest;
+  const old = installed(next);
+  const prompt = vi.fn<GhostInstallConsentPrompt>(async () => true);
+  const policy = { mode: 'prompt' as const, prompt, initiator: 'user' as const, origin: 'market' as const };
+  const decision = await obtainGhostInstallConsent(policy, old, next, reviewedDigest);
+  expect(prompt.mock.calls[0][0].facts).toMatchObject({ kind: 'update', added: [{ key: 'cindy:models.decisions' }] });
+  expect(confirmedCindyModelActions(decision, old, next)).toEqual(['decisions']);
+  expect(confirmedCindyModelActions({ mode: 'unprompted' }, old, next)).toEqual([]);
+  expect(confirmedCindyModelActions({ mode: 'exempt', reason: 'server-default-install' }, old, next)).toEqual([]);
+  expect(await obtainGhostInstallConsent(policy, { ...old, approvedCindyModelActions: ['decisions'] }, next, reviewedDigest))
+    .toEqual({ mode: 'unprompted' });
 });
 
 it('records control points only when shown, and re-shows declared points the user never approved', async () => {

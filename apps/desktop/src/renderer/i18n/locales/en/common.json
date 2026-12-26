@@ -7635,6 +7635,8 @@
         "cindyMediaDepositDetail": "This lets AI work on material you paste or drop into the plugin. Saved items are recorded under this plugin, use at most {{quota}}, and are cleaned up when you uninstall it.",
         "cindyTextOneshot": "Can ask {{appName}}'s fast lane a question and receive a text answer",
         "cindyTextOneshotDetail": "Uses the system's lightweight utility model chain (the same lane as auto titles). No Agent involved and no file access. Model charges may apply.",
+        "cindyModelsDecisions": "Can ask you to select a decision model",
+        "cindyModelsDecisionsDetail": "The plugin receives only the selected model and its source.",
         "cindyEmbedText": "Can send text to be turned into vectors (for semantic search)",
         "cindyEmbedTextDetail": "Text is sent to the system embedding model and turned into numbers, up to {{max}} items per call. Model charges may apply. The vectors go only to the plugin — nothing is written to your own library.",
         "cindySearchWeb": "Can search the public web with {{appName}} AI",
@@ -7951,6 +7953,12 @@
       },
       "confirm": {
         "dialogTitle": "Plugin “{{name}}” needs your confirmation"
+      },
+      "modelPicker": {
+        "unavailable": "This model configuration is unavailable. Choose again and confirm.",
+        "otherOptions": "Other options",
+        "loadingRemote": "Loading remote & shared providers…",
+        "remoteSearchResults": "Remote & shared providers"
       },
       "workspace": {
         "dialogTitle": "Choose a project folder",
