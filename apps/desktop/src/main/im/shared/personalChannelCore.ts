@@ -91,7 +91,7 @@ export function createPersonalChannelCore(deps: PersonalChannelCoreDeps) {
         deps.writeChoice(channel, { companionBotId: botId as string | null });
       });
     });
-    deps.log.info(`personal ${channel} bot now replies as ${botId ? 'teammate' : 'Cindy'}`);
+    deps.log.info(`personal ${channel} bot now replies as ${botId ? 'BOT' : 'OLUME'}`);
     return broadcast(channel, ownerKey);
   }
 

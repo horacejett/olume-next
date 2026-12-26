@@ -2,7 +2,7 @@ import { and, eq, like, sql } from 'drizzle-orm';
 
 import type { ImChatSettingsChannel } from '../../../shared/imChatSettings.js';
 import { getDbClient } from '../../localDb/client/current.js';
-import { sessions } from '../../localDb/schema.js';
+import { botProfiles, sessions } from '../../localDb/schema.js';
 import { imChatIdOfLane } from './chatLanes.js';
 
 export interface ImChatEntry {
@@ -36,6 +36,12 @@ export function unregisterImChatSource(channel: ImChatSettingsChannel, source: I
 
 export function imChatSource(channel: ImChatSettingsChannel): ImChatSource | null {
   return sources.get(channel) ?? null;
+}
+
+export async function readImReplyBotStatus(botId: string): Promise<string | null> {
+  const [row] = await getDbClient().drizzle.select({ status: botProfiles.status })
+    .from(botProfiles).where(eq(botProfiles.id, botId)).limit(1);
+  return row?.status ?? null;
 }
 
 export function imChatEntriesOfWindow(rows: ReadonlyArray<{ chatId: string; chatName: string | null }>): ImChatEntry[] {

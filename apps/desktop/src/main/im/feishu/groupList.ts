@@ -1,25 +1,11 @@
 import type { FeishuIM } from '@cindy/im';
 
-const MAX_AVATAR_URL_LENGTH = 2048;
+import { safeImAvatarUrl } from '../../../shared/imChatSettings.js';
+import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../../appSessionState.js';
+import type { ImChatEntry } from '../shared/chatSources.js';
 
-export function safeImAvatarUrl(value: unknown): string | null {
-  if (typeof value !== 'string' || !value || value.length > MAX_AVATAR_URL_LENGTH) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password) return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-
-export interface ImChatEntry {
-  chatId: string;
-  name: string | null;
-  avatarUrl: string | null;
-  kind: 'group' | 'channel';
-}
-
+export { safeImAvatarUrl };
+export type { ImChatEntry };
 
 const GROUP_LIST_CACHE_MS = 30_000;
 const GROUP_LIST_MAX_PAGES = 10;
@@ -27,10 +13,14 @@ const GROUP_LIST_PAGE_SIZE = 100;
 
 type GroupListPorts = Pick<FeishuIM, 'callApi'>;
 
-let cache: { botAppId: string; at: number; groups: ImChatEntry[] } | null = null;
-let inflight: { botAppId: string; promise: Promise<ImChatEntry[]> } | null = null;
+let cache: { owner: string; im: GroupListPorts; botAppId: string; at: number; groups: ImChatEntry[] } | null = null;
+let inflight: { owner: string; im: GroupListPorts; botAppId: string; promise: Promise<ImChatEntry[]> } | null = null;
 
-async function fetchBotGroups(im: GroupListPorts): Promise<ImChatEntry[]> {
+function assertCurrent(owner: string): void {
+  if (isAppSessionBoundaryPending() || owner !== activeOwnerScopeKey()) throw new Error('IM_ACCOUNT_CHANGED');
+}
+
+async function fetchBotGroups(im: GroupListPorts, owner: string): Promise<ImChatEntry[]> {
   const groups: ImChatEntry[] = [];
   let pageToken: string | null = null;
   for (let page = 0; page < GROUP_LIST_MAX_PAGES; page += 1) {
@@ -42,6 +32,7 @@ async function fetchBotGroups(im: GroupListPorts): Promise<ImChatEntry[]> {
         ...(pageToken ? { page_token: pageToken } : {}),
       },
     });
+    assertCurrent(owner);
     const data = (res.data ?? {}) as {
       items?: Array<{ chat_id?: unknown; name?: unknown; avatar?: unknown }>;
       has_more?: unknown;
@@ -59,15 +50,18 @@ async function fetchBotGroups(im: GroupListPorts): Promise<ImChatEntry[]> {
 }
 
 export async function feishuBotGroups(im: GroupListPorts, botAppId: string, refresh = false): Promise<ImChatEntry[]> {
-  if (!refresh && cache && cache.botAppId === botAppId && Date.now() - cache.at < GROUP_LIST_CACHE_MS) {
+  const owner = activeOwnerScopeKey();
+  assertCurrent(owner);
+  if (!refresh && cache && cache.owner === owner && cache.im === im && cache.botAppId === botAppId && Date.now() - cache.at < GROUP_LIST_CACHE_MS) {
     return cache.groups;
   }
-  if (inflight && inflight.botAppId === botAppId) return inflight.promise;
-  const promise = fetchBotGroups(im).then((groups) => {
-    cache = { botAppId, at: Date.now(), groups };
+  if (inflight && inflight.owner === owner && inflight.im === im && inflight.botAppId === botAppId) return inflight.promise;
+  const promise = fetchBotGroups(im, owner).then((groups) => {
+    assertCurrent(owner);
+    if (inflight?.promise === promise) cache = { owner, im, botAppId, at: Date.now(), groups };
     return groups;
   });
-  inflight = { botAppId, promise };
+  inflight = { owner, im, botAppId, promise };
   try {
     return await promise;
   } finally {
@@ -76,7 +70,8 @@ export async function feishuBotGroups(im: GroupListPorts, botAppId: string, refr
 }
 
 export function cachedFeishuGroupAvatar(botAppId: string, chatId: string): string | null {
-  return cache?.botAppId === botAppId ? cache.groups.find((group) => group.chatId === chatId)?.avatarUrl ?? null : null;
+  if (isAppSessionBoundaryPending() || cache?.owner !== activeOwnerScopeKey()) return null;
+  return cache.botAppId === botAppId ? cache.groups.find((group) => group.chatId === chatId)?.avatarUrl ?? null : null;
 }
 
 export const __testing = {
