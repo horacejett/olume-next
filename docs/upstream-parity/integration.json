@@ -2770,6 +2770,112 @@
           "const usage = localSubscriptionFacts(assertOwner);"
         ]
       ]
+    },
+    {
+      "name": "听写连接轮换、断线与尾句恢复",
+      "id": "d653768fb63d27cc70af52d07087c5a80afe6b65",
+      "entries": [
+        [
+          "apps/desktop/src/main/voice-input/index.ts",
+          "connectionProvider: () => voiceContext.createAsrConnection(provider),"
+        ],
+        [
+          "apps/desktop/src/main/voice-input/index.ts",
+          "sessionRotation: voiceContext"
+        ],
+        [
+          "apps/desktop/src/main/voice-input/RealtimeAsrWebSocketProvider.ts",
+          "dynamicConnection.onUpgradeResponse?.(response.headers);"
+        ],
+        [
+          "packages/voice-input-core/src/VoiceInputController.ts",
+          "void rotateSession.call(this.asr)"
+        ]
+      ]
+    },
+    {
+      "name": "Telegram 群准入、审批回执与解绑确认",
+      "id": "18870ef89086674b19e8ee7ed5ea38866e3128ea",
+      "entries": [
+        [
+          "packages/lizi-im/src/telegram/index.ts",
+          "if (!this.groupAdmission().allows(m.chat.id)) {"
+        ],
+        [
+          "packages/lizi-im/src/telegram/index.ts",
+          "if (await this.groupAdmission().handleCallback(q, api,"
+        ],
+        [
+          "packages/lizi-im/src/telegram/index.ts",
+          "if (!this.groupAdmission().clear() || !this.removeDisconnectSecrets()) {"
+        ],
+        [
+          "apps/desktop/src/main/im/ownerScopedStorage.ts",
+          "removeConfirmed(name) {"
+        ]
+      ]
+    },
+    {
+      "name": "Telegram、飞书私聊准入和群历史授权回收",
+      "id": "e7b91752b2687007c3019bc2abedc8a015fc993a",
+      "entries": [
+        [
+          "packages/lizi-im/src/telegram/index.ts",
+          "if (String(m.from.id) !== this.ownerUserId) {"
+        ],
+        [
+          "packages/lizi-im/src/feishu/wsClient.ts",
+          "if (!ownerGuard.check(senderOpenId)) {"
+        ],
+        [
+          "apps/desktop/src/main/im/telegram/adapter.ts",
+          "!(event.speaker ? event.speaker.isOwner : event.senderId === telegramIm.getOwnerUserId())"
+        ],
+        [
+          "apps/desktop/src/main/im/shared/botImConnectionRuntime.ts",
+          "'telegram-group-admission-v1',"
+        ]
+      ]
+    },
+    {
+      "name": "隔离 Host 的本机委托、会话身份与主题回退",
+      "id": "33d4c3c4027acd824804e144f5353d715dc60838",
+      "entries": [
+        [
+          "apps/host/src/cli.ts",
+          "const desktop = local ? await attachDesktopHost(api,"
+        ],
+        [
+          "apps/desktop/src/main/host-delegation.ts",
+          "if (!verifyHostAttachmentIdentity(reply, endpoint, expectedRelease)) {"
+        ],
+        [
+          "apps/desktop/src/main/host-delegation.ts",
+          "!matchesHostIpcOwnerStamp(auth, owner)) ownerChanged();"
+        ],
+        [
+          "apps/desktop/src/main/host-ipc-proxy.ts",
+          "return projectHostQueue(channel, args, reply);"
+        ],
+        [
+          "apps/desktop/src/main/window-theme-mode-store.ts",
+          "if (layout !== undefined) return readAttachedWindowThemeSnapshot(layout, nativeTheme.shouldUseDarkColors);"
+        ]
+      ]
+    },
+    {
+      "name": "独立窗口共用桌面可见度归一化与重置",
+      "id": "dff218e740a52b75477badd4ea5cc910d0d58f8e",
+      "entries": [
+        [
+          "apps/host/src/appearanceSettingsCore.ts",
+          "const desktop = normalizeDesktop(value);"
+        ],
+        [
+          "apps/host/src/appearanceSettingsCore.ts",
+          "if (rawValue === undefined || rawValue === null || next[key] === undefined) delete result[key];"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -2838,11 +2944,10 @@
         "packages/lizi-im",
         "packages/cindy-tools",
         "packages/wechat-ilink",
-        "i18n",
-        "packages/voice-input-core"
+        "i18n"
       ],
       "state": "open",
-      "note": "企微、钉钉已做本机 SDK 回环。已接入 BOT 解绑与重登、聊天索引停发。语音核心、国际化、群准入、重试、跨进程接管、钉钉富卡和真实 IM 收发仍需核对。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。统一群设置、跨进程接管、真实消息收发、国际化及新输入法补丁仍需复核。"
     },
     {
       "scope": [
@@ -2853,7 +2958,7 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "独立 Host 已实现本机队列编辑、设置和三条 IPC，重启仅恢复合成预览。桌面正式委托、身份交接、跨进程设置广播与流量回写、普通任务调度和跨机恢复仍待完成。"
+      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。正式桌面启动、跨进程广播、用量归并、真实任务与跨机恢复未完成。"
     },
     {
       "scope": [
@@ -2918,10 +3023,11 @@
         "packages/file-browser-core",
         "packages/remote-file-service",
         "packages/responses-anthropic-bridge",
-        "packages/embedding-client"
+        "packages/embedding-client",
+        "packages/voice-input-core"
       ],
       "state": "verified",
-      "note": "八个公用库核对完整增量。其中七个核对完整 Git 树，浏览器控制运行库核对增量。品牌和应用接入另验。"
+      "note": "九个公用库核对完整增量。七个核对完整 Git 树，浏览器控制与语音输入核心核对增量，保留产品提示词。应用接入另验。"
     },
     {
       "scope": [
