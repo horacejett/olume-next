@@ -2975,7 +2975,7 @@
         ],
         [
           "apps/desktop/src/main/localDb/completeSessionsCore.ts",
-          "const updated = await deps.patchInboxHandled(sessionId, expectedActivity);"
+          ": await deps.patchInboxHandled(sessionId, expectedActivity);"
         ],
         [
           "apps/desktop/src/main/localDb/completeSessionsCore.ts",
@@ -3155,7 +3155,7 @@
       "entries": [
         [
           "apps/desktop/src/main/device-link/dispatch.ts",
-          "const assertAccess = handoff || taskPage ? assertLinkedAccess : assertTopicAccess;"
+          "const assertAccess = inbox?.assertCurrent ?? (taskAction || taskPage ? assertLinkedAccess : assertTopicAccess);"
         ],
         [
           "apps/desktop/src/main/localDb/ipc/sessions.ts",
@@ -3178,6 +3178,130 @@
         [
           "apps/desktop/src/main/index.ts",
           "import { startHostClient } from './hostClientWindow.js';"
+        ]
+      ]
+    },
+    {
+      "name": "本人跨机收件箱的打开、完成和回执授权",
+      "id": "bed8eab27b41c6d022ffeb2d3af1fa78bb2342db",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "ensureRemoteInboxLink,"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "openSession: createDesktopOpenSessionHandler(inboxControl),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "completeSessions: createDesktopCompleteSessionsHandler(inboxControl),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/sessionInboxControl.desktop.ts",
+          "const response = await deps.invokeRemote(deviceId, 'local-db:sessions:get', [sessionId, { openInbox: true }], {"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/sessionInboxControl.desktop.ts",
+          "if (!openReadyMainWindowSession(sessionId, assertCurrent, deviceId)) {"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/sessionStatusRemote.ts",
+          "reply = await deps.invoke(deviceId, 'local-db:sessions:patch-meta', [sessionId, { completeInbox: true }], {"
+        ],
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "export function captureRemoteControlTargetAccess(deviceId: string): () => void {"
+        ],
+        [
+          "apps/desktop/src/main/device-link/inboxInvoke.ts",
+          "receipts.set(receipt, { assertCurrent, verify });"
+        ],
+        [
+          "apps/desktop/src/main/localDb/ipc/sessions.ts",
+          "const completion = resolveInboxCompletionIntent(p, getDeviceLinkInvokeContext(), opts.completeInbox);"
+        ],
+        [
+          "apps/desktop/src/main/localDb/completeSessionsCore.ts",
+          "? await deps.patchInboxHandled(sessionId, expectedActivity, { markSilent: true })"
+        ],
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "const inboxGuard = result.ok && isInboxInvoke(channel, args) ? inboxSendGuard(channel, result.result) : undefined;"
+        ],
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "return { ok: true, result: inbox ? await inbox.project(decorated) : decorated };"
+        ]
+      ]
+    },
+    {
+      "name": "收件箱与移动分页合并后的权限路径",
+      "id": "f7720eeb668ae8f5a3ab9f12a41a11f44aabcfb2",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "!isRemoteTaskPage(payload) && !isInboxInvoke(payload.channel, payload.args) &&"
+        ],
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "assertTaskActionAccess: taskAction ? assertAccess : undefined,"
+        ],
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "if (taskPage) assertAccess?.();"
+        ]
+      ]
+    },
+    {
+      "name": "本机插件更新、卸载确认和设置读写",
+      "id": "f4d190b9d704dfad0bce488b011ad75a1b49b4d1",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "captureCaller: ({ sessionId, sessionInstanceId }) => {"
+        ],
+        [
+          "packages/cindy-tools/src/ghost/mcpServer.ts",
+          "if (deps.uninstallPlugin) registerGhostTool(\"ghost_plugin_uninstall\", {"
+        ],
+        [
+          "packages/cindy-tools/src/ghost/mcpServer.ts",
+          "if (deps.pluginSettings) registerGhostTool("
+        ],
+        [
+          "packages/cindy-tools/src/ghost/mcpServer.ts",
+          "\"ghost_market_update\","
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/ghost.ts",
+          "...(pluginDevices ? { uninstallPlugin, pluginSettings } : {}),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/ghost.ts",
+          "uninstallGhostAndCleanup(id, { assertCurrent })),"
+        ],
+        [
+          "apps/desktop/src/main/plugin-market/agentTools.ts",
+          "tools.install(request, signal, request, assertTarget),"
+        ]
+      ]
+    },
+    {
+      "name": "插件写入后复验原调用权限",
+      "id": "ec183d7d7b956c0fc27ffe414fe794e3dfd584c2",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-brain/agentPluginManagement.ts",
+          "if (!current()) return unconfirmedSettingsUpdate();"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/agentPluginManagement.ts",
+          "may_have_committed: true,"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/ghost.ts",
+          "if (canReturn && (!result.ok || !canReturn())) {"
         ]
       ]
     }
@@ -3302,7 +3426,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、托管技能、MCP 回收与本机任务收件箱的打开、处理与归档。已区分同名电脑，执行和项目订阅均排除手机与 H5。Codex 已接按需发现插件及逐次授权，宿主另有九个工具待补。远端收件箱操作与完整来源、计量归并、跨机插件引擎、调度移交、PR、Webhook 与实网回执待验。"
+      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游仍有六个工具缺对应注册，远程插件管理、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。"
     },
     {
       "scope": [
