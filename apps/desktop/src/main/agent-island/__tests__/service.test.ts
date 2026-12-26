@@ -869,6 +869,43 @@ describe('AgentIslandService native publishing', () => {
     }
   });
 
+  it('publishes task state on phase transitions without duplicating title-only activity changes', async () => {
+    const { AgentIslandService } = await import('../service.js');
+    const { getSafeDataOwnerPushStamp } = await import('../../device-link/broadcast-tap.js');
+    const { setTaskChangeListener } = await import('../../localDb/taskEvents.js');
+    const owner = { dataOwnerId: 'task-owner', ownerGeneration: 2 };
+    const stamp = vi.mocked(getSafeDataOwnerPushStamp).mockReturnValue(owner);
+    const listener = vi.fn();
+    const service = new AgentIslandService({
+      getMainWindow: () => null,
+      nativeHost: {
+        failed: false,
+        headless: true,
+        publish: () => true,
+        suspend: () => undefined,
+      },
+    });
+    try {
+      service.setEnabled(false);
+      setTaskChangeListener(listener);
+      service.handleUserPrompt({ sessionId: 'state-only', agentKind: 'codex' }, 'hello');
+      service.handleSessionMetadataPatch('state-only', { title: 'title only' });
+      expect(listener).toHaveBeenCalledExactlyOnceWith({
+        kind: 'state', sessionId: 'state-only', state: {
+          activity: expect.objectContaining({ phase: 'running' }), changedAtMs: expect.any(Number),
+        },
+      }, owner);
+      service.resetRuntimeState();
+      expect(listener).toHaveBeenLastCalledWith({
+        kind: 'state', sessionId: 'state-only', state: { activity: null, changedAtMs: expect.any(Number) },
+      }, owner);
+    } finally {
+      setTaskChangeListener(undefined);
+      stamp.mockReturnValue(undefined);
+      service.resetRuntimeState();
+    }
+  });
+
   it('exposes the canonical snapshot and emits per-session transition edges', async () => {
     const { AgentIslandService } = await import('../service.js');
     const service = new AgentIslandService({

@@ -94,7 +94,7 @@ export async function simulateForgePlugin(
   if (!isSupportedEvent(scenario) && scenario.name !== 'will-schedule-run') {
     return {
       ok: false, errorCode: 'UNSUPPORTED_SIMULATION',
-      message: '当前桌面端支持自动化前置检查、轮次、会话和活动事件预演。可用事件见 Forge 手册第 4.6.5 章。',
+      message: '当前桌面端支持自动化前置检查、轮次、会话、任务状态和活动事件预演。可用事件见 Forge 手册第 4.6.5 章。',
     };
   }
   let running = scenario.kind === 'control-point' || scenario.runtime !== 'asleep';
@@ -103,6 +103,7 @@ export async function simulateForgePlugin(
   let timedOut = false;
   const gateway = new GhostSubscriptionGateway({
     listGhosts: () => ownerCurrent() ? [pinned] : [],
+    findGhostForDelivery: id => id === instanceId ? currentInstall() : null,
     isRunning: id => id === instanceId && running,
     wake: async () => { running = true; },
     sendToGhost(id, envelope) {

@@ -1,4 +1,4 @@
-import { ghostPermissionItems, type InstalledGhost } from '../../shared/ghost.js';
+import { GHOST_APPROVABLE_EVENT_TOPICS, ghostPermissionItems, ghostTaskEventApproved, type GhostApprovableEventTopic, type InstalledGhost } from '../../shared/ghost.js';
 import type { GhostInstallConsentFacts } from '../../shared/ghostInstallConsent.js';
 
 /** One automatic attempt per owner/install identity. Only Host UI may retry. */
@@ -33,6 +33,24 @@ export function hasPluginTargetApproval(ghost: InstalledGhost | null | undefined
   return hasPluginTaskApproval(ghost) && ghost?.manifest.agent?.targets === true && ghost.targetCapabilityApproved === true;
 }
 
+export type PluginTaskCapability = 'tasks' | 'targets' | `event:${GhostApprovableEventTopic}`;
+
+export function pluginEventTopic(capability: string): GhostApprovableEventTopic | undefined {
+  return GHOST_APPROVABLE_EVENT_TOPICS.find(topic => capability === `event:${topic}`);
+}
+
+export function pluginDeclaresCapability(manifest: InstalledGhost['manifest'], capability: PluginTaskCapability): boolean {
+  const topic = pluginEventTopic(capability);
+  if (topic) return manifest.subscribe?.topics?.includes(topic) === true;
+  return (capability === 'tasks' || capability === 'targets') && manifest.agent?.tasks === true;
+}
+
+export function pluginCapabilityApproval(capability: PluginTaskCapability): (ghost: InstalledGhost | null | undefined) => boolean {
+  const topic = pluginEventTopic(capability);
+  if (topic) return ghost => !!ghost?.enabled && ghostTaskEventApproved(ghost, topic);
+  return capability === 'targets' ? hasPluginTargetApproval : hasPluginTaskApproval;
+}
+
 /** Reuse Host permission UI; no plugin-supplied confirmation or manifest flag is authority. */
 export async function ensurePluginTaskApproval(
   id: string,
@@ -42,21 +60,22 @@ export async function ensurePluginTaskApproval(
     confirm(facts: GhostInstallConsentFacts): Promise<boolean>;
     approve(id: string, revision: string, isCurrent: () => boolean): Promise<boolean>;
   },
-  capability: 'tasks' | 'targets' = 'tasks',
+  capability: PluginTaskCapability = 'tasks',
 ): Promise<boolean> {
   const ghost = deps.getGhost(id);
   if (!deps.isCurrent()) return false;
-  if ((capability === 'targets' ? hasPluginTargetApproval : hasPluginTaskApproval)(ghost)) return true;
+  if (pluginCapabilityApproval(capability)(ghost)) return true;
   if (
     !ghost?.enabled ||
-    ghost.manifest.agent?.tasks !== true ||
+    !pluginDeclaresCapability(ghost.manifest, capability) ||
     ghost.approval?.state !== 'approved' ||
-    (capability === 'targets' && (!hasPluginTaskApproval(ghost) || ghost.manifest.agent.targets !== true))
+    (capability === 'targets' && (!hasPluginTaskApproval(ghost) || ghost.manifest.agent?.targets !== true))
   )
     return false;
   const revision = ghost.approval.revision;
   const permissions = ghostPermissionItems(ghost.manifest).filter((item) => item.kind !== 'tool');
-  const added = permissions.filter((item) => item.key === `agent:${capability}`);
+  const topic = pluginEventTopic(capability);
+  const added = permissions.filter((item) => item.key === (topic ? `subscribe:topics:${topic}` : `agent:${capability}`));
   if (added.length !== 1) return false;
   const confirmed = await deps.confirm({
     kind: 'update',

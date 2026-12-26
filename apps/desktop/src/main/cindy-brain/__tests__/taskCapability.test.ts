@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ensurePluginTaskApproval, hasPluginTaskApproval, hasPluginTargetApproval, PluginTaskApprovalGate } from '../taskCapability.js';
+import { ensurePluginTaskApproval, pluginCapabilityApproval, pluginEventTopic, hasPluginTaskApproval, hasPluginTargetApproval, PluginTaskApprovalGate } from '../taskCapability.js';
+import { createGhostProductionCallbacks } from './ghostProductionCallbacksFixture.js';
+import { ghostInstallApprovalToken } from '../../../shared/ghost.js';
 import { handlePluginTaskRequest } from '../taskSlot.js';
 import type { InstalledGhost } from '../../../shared/ghost.js';
 
@@ -44,6 +46,77 @@ describe('explicit task capability approval', () => {
     await gate.request('p', 'new-owner:r2', false, other);
     expect(other).toHaveBeenCalledTimes(3);
   });
+  it('runs the desktop retry callback with a trusted sender, exact physical key and unchanged owner/revision', async () => {
+    const g = legacy();
+    g.instanceKey = '_ns__team__p';
+    g.manifest.subscribe = { topics: ['task-state'] };
+    let ownerGeneration = 1;
+    let trusted = true;
+    const confirm = vi.fn(async () => true)
+      .mockImplementationOnce(async () => { ownerGeneration++; return true; })
+      .mockImplementationOnce(async () => { g.approval = { state: 'approved', revision: 'new' }; return true; })
+      .mockImplementationOnce(async () => { trusted = false; return true; })
+      .mockResolvedValueOnce(false);
+    const broadcast = vi.fn();
+    const approveTaskCapability = vi.fn(async () => true);
+    const { request } = createGhostProductionCallbacks<{
+      request(event: unknown, id: string, capability: string): Promise<{ granted: boolean }>;
+    }>({
+      functions: ['requestPluginTaskApproval'],
+      callbacks: { request: ['ipcMain.handle', 'ghosts:request-task-approval'] },
+    })({
+      taskApprovalGate: new PluginTaskApprovalGate(), pluginEventTopic, pluginCapabilityApproval,
+      ensurePluginTaskApproval, ghostInstallApprovalToken,
+      getActiveDataOwnerPushStamp: () => ({ dataOwnerId: 'current', ownerGeneration }),
+      getGhostManager: () => ({ list: () => [g], approveTaskCapability }),
+      findGhostForInstanceId: () => g, requireGhostAvailableForActiveSession: vi.fn(),
+      broadcastGhostsChanged: broadcast, createWindowGhostInstallConsentPrompt: () => confirm,
+      throwIpcError: (code: string) => { throw new Error(code); },
+      assertTrustedAppRendererEvent: () => { if (!trusted) throw new Error('untrusted'); },
+    });
+    const event = { sender: { isDestroyed: () => false } };
+    const ask = () => request(event, '_ns__team__p', 'event:task-state');
+    await expect(request(event, 'p', 'event:message')).rejects.toThrow('INVALID_PARAMS');
+    expect(await request(event, 'p', 'event:task-state')).toEqual({ granted: false });
+    expect(confirm).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) expect(await ask()).toEqual({ granted: false });
+    await expect(ask()).rejects.toThrow('untrusted');
+    trusted = true;
+    expect(await ask()).toEqual({ granted: false });
+    expect(approveTaskCapability).not.toHaveBeenCalled();
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(await ask()).toEqual({ granted: true });
+    expect(approveTaskCapability).toHaveBeenCalledExactlyOnceWith('_ns__team__p', 'new', expect.any(Function), 'event:task-state');
+    expect(broadcast).toHaveBeenCalledExactlyOnceWith([g]);
+  });
+
+  it('requires a current first-use approval for state independent of task control and content', async () => {
+    const ghost = legacy();
+    ghost.manifest.slots = ['subscribe'];
+    delete ghost.manifest.agent;
+    ghost.manifest.subscribe = { topics: ['task-state', 'message'] };
+    expect(pluginEventTopic('event:message')).toBeUndefined();
+    let active = true;
+    const approve = vi.fn(async () => { ghost.approvedEventTopics = ['task-state']; return true; });
+    const confirm = vi.fn(async () => false).mockImplementationOnce(async () => { active = false; return true; })
+      .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const request = () => ensurePluginTaskApproval('p', {
+      getGhost: () => ghost, isCurrent: () => active, confirm, approve,
+    }, 'event:task-state');
+    expect(await request()).toBe(false);
+    active = true;
+    expect(await request()).toBe(false);
+    expect(approve).not.toHaveBeenCalled();
+    expect(await request()).toBe(true);
+    expect(await request()).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      added: [expect.objectContaining({ key: 'subscribe:topics:task-state' })],
+    }));
+    expect(approve).toHaveBeenCalledOnce();
+    expect(hasPluginTaskApproval(ghost)).toBe(false);
+  });
+
   it('does not treat a preserved unknown declaration as consent', async () => {
     const ghost = legacy();
     const handler = vi.fn();

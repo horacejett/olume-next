@@ -38,6 +38,8 @@ import {
   type InstalledGhost,
 } from '../../../shared/ghost';
 import { installedGhostStoragePart } from '../../../shared/pluginIdentity.js';
+import { GhostTaskEventIndex } from '../taskEventIndex.js';
+import { publishTaskChange, setTaskChangeListener } from '../../localDb/taskEvents.js';
 import { createGhostProductionCallbacks } from './ghostProductionCallbacksFixture.js';
 
 const createSessionNotification = createGhostProductionCallbacks<{
@@ -351,6 +353,7 @@ describe('subscriptionGateway topic boundaries', () => {
     'did-session-archived': ['session', session],
     'did-session-switched': ['session', session],
     'did-session-updated': ['session', { ...session, changes: { title: 'New' } }],
+    'did-task-state-changed': ['task-state', { ...session, state: { status: 'archived' } }],
     'did-thinking-start': ['activity', block],
     'did-thinking-end': ['activity', block],
     'did-approval-start': ['activity', interaction],
@@ -363,7 +366,10 @@ describe('subscriptionGateway topic boundaries', () => {
     const [topic, data] = fixtures[name];
     const other = topic === 'turn' ? 'session' : 'turn';
     const { gw, sent, running } = makeGateway({
-      listGhosts: () => [ghost('a', { topics: [topic] }), ghost('b', { topics: [other] })],
+      listGhosts: () => [
+        { ...ghost('a', { topics: [topic] }), approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['task-state'] },
+        ghost('b', { topics: [other] }),
+      ],
     });
     running.add('a');
     running.add('b');
@@ -378,7 +384,7 @@ describe('subscriptionGateway topic boundaries', () => {
     ['tool-execution', 'did-tool-execution'], ['native-recovery', 'did-native-recovery'],
     ['composer-state', 'did-composer-state-changed'], ['future', 'did-future'],
     ['turn', 'did-message-created'], ['message', 'did-session-updated'],
-  ])('does not wake subscribers or forward unsupported %s / %s notifications', async (topic, name) => {
+  ])('does not wake subscribers or forward unsupported or unapproved %s / %s notifications', async (topic, name) => {
     const { gw, sent, deps, running } = makeGateway({
       listGhosts: () => [ghost('a', { topics: [topic] }), ghost('b', { topics: [topic] })],
     });
@@ -387,6 +393,122 @@ describe('subscriptionGateway topic boundaries', () => {
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(sent).toEqual([]);
     expect(deps.wake).not.toHaveBeenCalled();
+  });
+});
+
+describe('task notification consent', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+  afterEach(() => vi.useRealTimers());
+  const owner = { dataOwnerId: 'owner', ownerGeneration: 1 };
+  const subscriber = (): InstalledGhost => ({ ...ghost('reader', { topics: ['message', 'task-state'] }),
+    approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['task-state'] });
+
+  // Unit, #9801 scope reduction: lifecycle events reuse immediate delivery and
+  // the existing cold queue; they add no timer and must not fold a finished turn.
+  it('delivers running, completed and running immediately in order without a timer', () => {
+    const g = subscriber(), { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g });
+    running.add('reader');
+    const index = new GhostTaskEventIndex(); index.replace([g], owner);
+    for (const phase of ['running', 'completed', 'running'])
+      index.publish({ kind: 'state', sessionId: 'task', state: { activity: { phase } } }, owner, () => gw);
+    expect(sent.map(item => (item.payload as any).data.state.activity.phase)).toEqual(['running', 'completed', 'running']);
+    expect(sent.map(item => (item.payload as any).seq)).toEqual([1, 2, 3]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('uses the existing 100-event cold queue and dropped marker without a timer', async () => {
+    const g = subscriber();
+    let finishWake!: () => void;
+    const wake = vi.fn(() => new Promise<void>(resolve => { finishWake = resolve; }));
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g, wake });
+    for (let n = 0; n < 103; n++) gw.publishIndexed([g], 'task-state', 'did-task-state-changed', { sessionId: 'task', state: { changedAtMs: n } });
+    expect(sent).toHaveLength(0); expect(wake).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    running.add('reader'); finishWake();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent).toHaveLength(100); expect(sent[0]!.payload).toMatchObject({ seq: 4, dropped: 3 });
+    gw.dropGhost('reader'); expect(vi.getTimerCount()).toBe(0);
+  });
+  // State-only permission must never deliver tool/activity prose or title-derived labels.
+  it('keeps state-only subscriptions free of action summaries and workflow text', async () => {
+    const g = { ...subscriber(), approvedEventTopics: ['task-state'] } as InstalledGhost;
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g });
+    running.add('reader');
+    const index = new GhostTaskEventIndex(); index.replace([g], owner);
+    index.publish({ kind: 'state', sessionId: 'task', state: { changedAtMs: 10, activity: {
+      sessionId: 'task', phase: 'running', attention: false, currentActionSummary: 'private command arguments',
+      workflow: { key: 'title:private', label: 'private task title' },
+    } } }, owner, () => gw);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent[0]!.payload).toMatchObject({ data: { state: { changedAtMs: 10, activity: { sessionId: 'task', phase: 'running', attention: false } } } });
+    expect(JSON.stringify(sent)).not.toContain('private');
+  });
+
+  it('connects the actual owner-scoped listener only after approval and drops it on revoke', () => {
+    const g = subscriber();
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g });
+    running.add('reader');
+    let pending = false;
+    const index = new GhostTaskEventIndex();
+    const { refreshTaskEventSubscriptions } = createGhostProductionCallbacks<{
+      refreshTaskEventSubscriptions(ghosts: InstalledGhost[]): void;
+    }>({ functions: ['refreshTaskEventSubscriptions'] })({
+      taskEventIndex: index, setTaskChangeListener, getGhostOwnerPushStamp: () => owner,
+      isGhostOwnerStampCurrent: (stamp: typeof owner) => stamp.ownerGeneration === owner.ownerGeneration,
+      isAppSessionBoundaryPending: () => pending, isProvisionalSession: (id: string) => id === 'unsent',
+      getGhostSubscriptionGateway: () => gw,
+    });
+    const state = { kind: 'state', sessionId: 'task', state: { status: 'archived', title: 'never' } } as const;
+    try {
+      refreshTaskEventSubscriptions([{ ...g, approvedEventTopics: undefined }]);
+      expect(index.subscribedKinds()).toEqual([]);
+      publishTaskChange(state, owner);
+      refreshTaskEventSubscriptions([g]);
+      pending = true;
+      publishTaskChange(state, owner);
+      pending = false;
+      publishTaskChange({ ...state, sessionId: 'unsent' }, owner);
+      publishTaskChange(state, null);
+      publishTaskChange(state, { ...owner, ownerGeneration: 2 });
+      publishTaskChange(state, { ...owner, dataOwnerId: 'other' });
+      expect(sent).toEqual([]);
+      publishTaskChange(state, owner);
+      refreshTaskEventSubscriptions([]);
+      publishTaskChange(state, owner);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.payload).toMatchObject({ data: { state: { status: 'archived' } } });
+      expect(JSON.stringify(sent)).not.toContain('never');
+    } finally { setTaskChangeListener(undefined); }
+  });
+
+  it.each(['revision', 'uninstalled', 'revoked', 'disabled', 'undeclared', 'instance', 'namespace', 'runtime', 'owner', 'unreadable'] as const)('drops buffered state when %s changes before wake completes', async change => {
+    const g = subscriber() as InstalledGhost;
+    let live: InstalledGhost | null = g;
+    let wake!: () => void;
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery: () => {
+        if (running.has('reader') && change === 'unreadable') throw new Error('retired receipt');
+        return live;
+      },
+      isRunningInstall: () => change !== 'runtime',
+      ownerScope: {
+        capture: () => owner,
+        isCurrent: () => !(running.has('reader') && change === 'owner'),
+        isStable: () => !(running.has('reader') && change === 'owner'),
+      },
+      wake: () => new Promise<void>(resolve => { wake = resolve; }) });
+    gw.publishIndexed([g], 'task-state', 'did-task-state-changed', { sessionId: 'task', state: { status: 'archived' } });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    live = change === 'uninstalled' ? null : { ...g,
+      ...(change === 'revision' ? { approval: { state: 'approved', revision: 'r2' } } : {}),
+      ...(change === 'revoked' ? { approvedEventTopics: [] } : {}),
+      ...(change === 'instance' ? { instanceKey: '_ns__acme__reader', dir: '/fake/_ns/acme/reader' } : {}),
+      ...(change === 'namespace' ? { namespace: 'acme' } : {}),
+      ...(change === 'undeclared' ? { manifest: { ...g.manifest, subscribe: undefined } } : {}),
+      ...(change === 'disabled' ? { enabled: false } : {}),
+    };
+    running.add('reader'); wake();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent).toEqual([]);
   });
 });
 

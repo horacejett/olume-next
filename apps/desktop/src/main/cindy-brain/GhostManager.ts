@@ -107,10 +107,12 @@ import {
   collectRootInstallCensusCandidates,
   PluginInstanceRegistryService,
 } from './pluginInstanceRegistryService.js';
+import { pluginDeclaresCapability, pluginEventTopic, type PluginTaskCapability } from './taskCapability.js';
 import {
   assertManagedPluginParentSync,
   approvedCindyModelActionsField,
   approvedHarnessesField,
+  approvedEventTopicsField,
   createGhostInstallReceipt,
   effectiveInstallOrigin,
   legacyFirstPartyEligibilityAfterUpdate,
@@ -2981,6 +2983,7 @@ export class GhostManager {
           ...approvedCindyModelActionsField(receipt.approvedCindyModelActions, receipt.manifest),
           ...approvedControlPointsProjection(receipt),
           ...approvedHarnessesField(receipt.approvedHarnesses, receipt.manifest),
+          ...approvedEventTopicsField(receipt.approvedEventTopics, receipt.manifest),
           trust: receipt.trust,
           ...(!retired && receipt.manifest.skill?.items.length
             ? {
@@ -3171,20 +3174,23 @@ export class GhostManager {
   }
 
   /** Called only after Host permission UI confirms this exact installed revision. */
-  async approveTaskCapability(id: string, revision: string, isCurrent: () => boolean, capability: 'tasks' | 'targets' = 'tasks'): Promise<boolean> {
+  async approveTaskCapability(id: string, revision: string, isCurrent: () => boolean, capability: PluginTaskCapability = 'tasks'): Promise<boolean> {
     return this.runExclusiveMutation(async () => {
       const relId = this.approvalRelIdFor(id);
       if (!relId) return false;
       const approval = this.readApproval(relId);
       if (!isCurrent() || approval.state !== 'approved' || approval.receipt.revision !== revision ||
-          approval.receipt.manifest.agent?.tasks !== true ||
-          (capability === 'targets' && (approval.receipt.manifest.agent.targets !== true || approval.receipt.taskCapabilityApproved !== true)) ||
+          !pluginDeclaresCapability(approval.receipt.manifest, capability) ||
+          (capability === 'targets' && (approval.receipt.manifest.agent?.targets !== true || approval.receipt.taskCapabilityApproved !== true)) ||
           !findInstalledGhostByInstanceId(this.list(), id)?.enabled) return false;
       const field = capability === 'targets' ? 'targetCapabilityApproved' : 'taskCapabilityApproved';
-      if (approval.receipt[field] !== true) {
+      const topic = pluginEventTopic(capability);
+      if (topic ? !approval.receipt.approvedEventTopics?.includes(topic) : approval.receipt[field] !== true) {
         const expired = new Error('Task capability approval owner changed');
         try {
-          await this.receiptStore.write({ ...approval.receipt, [field]: true }, {
+          await this.receiptStore.write({ ...approval.receipt, ...(topic
+            ? { approvedEventTopics: [...approval.receipt.approvedEventTopics ?? [], topic] }
+            : { [field]: true }) }, {
             relId,
             assertCurrent: () => { if (!isCurrent()) throw expired; },
           });
@@ -3860,6 +3866,7 @@ export class GhostManager {
       targetCapabilityApproved?: true;
       approvedCindyModelActions?: readonly string[];
       approvedControlPoints?: readonly string[];
+      approvedEventTopics?: readonly string[];
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
@@ -3888,6 +3895,7 @@ export class GhostManager {
       targetCapabilityApproved?: true;
       approvedCindyModelActions?: readonly string[];
       approvedControlPoints?: readonly string[];
+      approvedEventTopics?: readonly string[];
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
@@ -4064,6 +4072,7 @@ export class GhostManager {
           ...(opts?.targetCapabilityApproved === true && approvedManifest.agent?.tasks === true && approvedManifest.agent.targets === true ? {targetCapabilityApproved:true as const} : {}),
           approvedCindyModelActions: opts?.approvedCindyModelActions,
           approvedControlPoints: opts?.approvedControlPoints,
+          approvedEventTopics: opts?.approvedEventTopics,
           approvedHarnesses: opts?.approvedHarnesses,
           trust,
           // 指纹取自包投影而不是刚发布的 finalDir:发布后被换的字节应当在快照
@@ -4190,6 +4199,7 @@ export class GhostManager {
       targetCapabilityApproved?: true;
       approvedCindyModelActions?: readonly string[];
       approvedControlPoints?: readonly string[];
+      approvedEventTopics?: readonly string[];
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
@@ -4212,6 +4222,7 @@ export class GhostManager {
       targetCapabilityApproved?: true;
       approvedCindyModelActions?: readonly string[];
       approvedControlPoints?: readonly string[];
+      approvedEventTopics?: readonly string[];
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
@@ -4464,6 +4475,10 @@ export class GhostManager {
         approvedControlPoints: [
           ...(opts.approvedControlPoints ?? []),
           ...(archiveId === undefined && approvalResult.state === 'approved' ? approvalResult.receipt.approvedControlPoints ?? [] : []),
+        ],
+        approvedEventTopics: [
+          ...(opts.approvedEventTopics ?? []),
+          ...(archiveId === undefined && approvalResult.state === 'approved' ? approvalResult.receipt.approvedEventTopics ?? [] : []),
         ],
         approvedHarnesses: [
           ...(opts.approvedHarnesses ?? []),
@@ -4879,6 +4894,7 @@ export class GhostManager {
         trust,
         skillContentSha256,
         packageSha256,
+        approvedEventTopics: current.state === 'approved' ? current.receipt.approvedEventTopics : undefined,
         ...(current.state === 'approved' && current.receipt.taskCapabilityApproved === true &&
           approvedManifest.agent?.tasks === true ? { taskCapabilityApproved: true as const } : {}),
         ...(current.state === 'approved' && current.receipt.targetCapabilityApproved === true &&

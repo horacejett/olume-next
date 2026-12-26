@@ -23,7 +23,10 @@
 
 如需测试插件尚未运行时的投递，在场景中传 `"runtime": "asleep"`。缺省模拟已运行。
 
-支持的[事件订阅](plugin-event-subscriptions.md)包括轮次、会话与活动。会话创建、归档、切换和活动起止事件使用 `"data": {}`。预演在内存中完成，任务 ID 与活动 ID 由宿主生成。只使用合成样例，不传入真实会话内容。
+支持的[事件订阅](plugin-event-subscriptions.md)包括轮次、会话、任务状态与活动。会话创建、归档、切换和活动起止事件使用 `"data": {}`。预演在内存中完成，任务 ID 与活动 ID 由宿主生成。只使用合成样例，不传入真实会话内容。
+
+预演任务状态变化时，将 `"name": "did-task-state-changed"` 搭配 `"data": { "state": { "status": "active" } }`。
+插件须声明 `task-state`，并由用户授权接收任务状态。仅有旧清单声明时，预演返回 `wouldDeliver: false`。
 
 `wouldDeliver` 表示按当前启用状态与订阅范围预计是否投递。预演不会启动插件，也不会发送真实事件。
 

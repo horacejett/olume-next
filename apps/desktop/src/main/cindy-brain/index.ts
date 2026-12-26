@@ -90,7 +90,7 @@ import { PluginDownloadSlot } from './downloadSlot.js';
 import { createDownloader } from '../downloader/index.js';
 import { handlePluginTaskRequest, type PluginTaskHandler } from './taskSlot.js';
 import { PluginTargetSlot, type PluginTargetAdapter } from './pluginTargetSlot.js';
-import { ensurePluginTaskApproval, hasPluginTaskApproval, hasPluginTargetApproval, PluginTaskApprovalGate } from './taskCapability.js';
+import { ensurePluginTaskApproval, pluginCapabilityApproval, pluginEventTopic, type PluginTaskCapability, hasPluginTaskApproval, hasPluginTargetApproval, PluginTaskApprovalGate } from './taskCapability.js';
 import {
   registerGhostCardRemoteProvider,
   persistGhostCardWithRemoteChange,
@@ -128,20 +128,25 @@ import { isDeepStrictEqual } from 'node:util';
 import type { GhostInstallConsentFacts } from '../../shared/ghostInstallConsent.js';
 
 const taskApprovalGate = new PluginTaskApprovalGate();
-function requestPluginTaskApproval(id: string, isCurrent: () => boolean, confirm: (facts: GhostInstallConsentFacts) => Promise<boolean>, explicit = false, capability: 'tasks' | 'targets' = 'tasks'): Promise<boolean> {
-  const ghost = findGhostForInstanceId(id);
+function requestPluginTaskApproval(id: string, isCurrent: () => boolean, confirm: (facts: GhostInstallConsentFacts) => Promise<boolean>, explicit = false, capability: PluginTaskCapability = 'tasks'): Promise<boolean> {
+  const lookup = (instanceId: string) => {
+    const ghost = findGhostForInstanceId(instanceId);
+    if (ghost && pluginEventTopic(capability) && installedGhostStoragePart(ghost) !== instanceId) return null;
+    return ghost;
+  };
+  const ghost = lookup(id);
   if (!isCurrent()) return Promise.resolve(false);
-  if ((capability === 'targets' ? hasPluginTargetApproval : hasPluginTaskApproval)(ghost)) return Promise.resolve(true);
+  if (pluginCapabilityApproval(capability)(ghost)) return Promise.resolve(true);
   const owner = getActiveDataOwnerPushStamp();
   const manager = getGhostManager();
   const revision = ghostInstallApprovalToken(ghost?.approval);
   const active = () => {
     const current = getActiveDataOwnerPushStamp();
     return isCurrent() && owner.dataOwnerId === current.dataOwnerId && owner.ownerGeneration === current.ownerGeneration &&
-      ghostInstallApprovalToken(findGhostForInstanceId(id)?.approval) === revision;
+      ghostInstallApprovalToken(lookup(id)?.approval) === revision;
   };
   return taskApprovalGate.request(`${capability}:${id}`, JSON.stringify([owner.dataOwnerId, owner.ownerGeneration, revision]), explicit, () => ensurePluginTaskApproval(id, {
-    getGhost: findGhostForInstanceId, isCurrent: active, confirm,
+    getGhost: lookup, isCurrent: active, confirm,
     approve: (pluginId, expected, current) => manager.approveTaskCapability(pluginId, expected, current, capability),
   }, capability));
 }
@@ -360,6 +365,9 @@ import {
   withSharedSkillRootsLock,
 } from '../authBoundaryQuarantine.js';
 import { type GhostOwnerScope } from './ghostOwnerScope.js';
+import { GhostTaskEventIndex } from './taskEventIndex.js';
+import { setTaskChangeListener } from '../localDb/taskEvents.js';
+import { isProvisionalSession } from '../localDb/provisionalSessions.js';
 import {
   assertTrustedAppRendererEvent,
   isTrustedAppRendererEvent,
@@ -475,6 +483,7 @@ import {
   confirmedTaskCapability,
   confirmedCindyModelActions,
   confirmedControlPoints,
+  confirmedEventTopics,
   confirmedHarnesses,
   obtainGhostInstallConsent,
   type GhostInstallConsentDecision,
@@ -1356,6 +1365,8 @@ export function suspendCindyAccountGhosts(): void {
  * setup writes, and post-dispatch cleanup cannot cross into the next owner.
  */
 export async function interruptGhostCallsForAccountBoundary(): Promise<void> {
+  taskEventIndex.replace([]);
+  setTaskChangeListener(undefined);
   pluginDownloads.abortAll();
   cancelActiveGhostOauthFlow();
   await getBotAuthorizationService()?.dispose();
@@ -1396,6 +1407,8 @@ function listGhostOwnerProjectionRoots(): string[] {
 
 /** Stop every sandbox and revoke private and legacy skill projections before changing the active data owner. */
 export async function suspendAllGhosts(): Promise<void> {
+  taskEventIndex.replace([]);
+  setTaskChangeListener(undefined);
   runtimeSingleton?.destroyAll();
   resetNodeRuntimeBrokerForAccountBoundary();
   brainRootCache = null;
@@ -2595,6 +2608,17 @@ export const GHOST_ASSISTANT_REWRITTEN_CHANNEL = 'ghosts:assistant-message-rewri
  *  assistant 消息 clientId)推达,renderer 见 byCallId 出现该键即判定气泡被自绘替换。 */
 export const GHOST_ASSISTANT_PENDING_CHANNEL = 'ghosts:assistant-message-pending';
 
+const taskEventIndex = new GhostTaskEventIndex();
+
+function refreshTaskEventSubscriptions(ghosts: InstalledGhost[]): void {
+  taskEventIndex.replace(ghosts, getGhostOwnerPushStamp());
+  setTaskChangeListener((event, owner) => {
+    if (!isAppSessionBoundaryPending() && isGhostOwnerStampCurrent(owner) && !isProvisionalSession(event.sessionId)) {
+      taskEventIndex.publish(event, owner, getGhostSubscriptionGateway);
+    }
+  }, taskEventIndex.subscribedKinds());
+}
+
 let subscriptionGatewaySingleton: GhostSubscriptionGateway | null = null;
 
 export async function screenGhostControlPoint(
@@ -2641,6 +2665,12 @@ export function getGhostSubscriptionGateway(): GhostSubscriptionGateway {
   if (!subscriptionGatewaySingleton) {
     subscriptionGatewaySingleton = new GhostSubscriptionGateway({
       listGhosts: availableGhosts,
+      findGhostForDelivery: (instanceId) => {
+        if (isAppSessionBoundaryPending()) return null;
+        const ghost = getGhostManager().findInstalledInstance(instanceId);
+        return ghost && isGhostAvailableForActiveSession(ghost.manifest.id) ? ghost : null;
+      },
+      isRunningInstall: (ghost) => runtimeSingleton?.isRunningInstall(ghost) === true,
       isRunning: (id) => {
         const ghost = findGhostForInstanceId(id);
         return getGhostRuntime().stateOf(ghost ? installedGhostStoragePart(ghost) : id) === 'running';
@@ -2649,8 +2679,8 @@ export function getGhostSubscriptionGateway(): GhostSubscriptionGateway {
         const r = await getGhostRuntime().spawn(ghost);
         if (!r.ok) throw new Error(r.reason);
       },
-      sendToGhost: (ghostId, payload) => {
-        const ghost = findGhostForInstanceId(ghostId);
+      sendToGhost: (ghostId, payload, synchronousInstall) => {
+        const ghost = synchronousInstall ?? findGhostForInstanceId(ghostId);
         // 适配:底层返回 false 表示投递失败(网关契约是抛错 → 走缓冲/熔断)。
         if (!sendToGhostLogic(ghost ? installedGhostStoragePart(ghost) : ghostId, payload)) {
           throw new Error('ghost pipe send failed');
@@ -7267,6 +7297,7 @@ async function installAndDockLocked(
   const result = await manager.install(lizFilePath, {
     approvedCindyModelActions: confirmedCindyModelActions(opts.consent.decision, installedBefore, opts.consent.manifest),
     approvedControlPoints: confirmedControlPoints(opts.consent.decision, installedBefore, opts.consent.manifest),
+    approvedEventTopics: confirmedEventTopics(opts.consent.decision, installedBefore, opts.consent.manifest),
     approvedHarnesses: confirmedHarnesses(opts.consent.decision, installedBefore, opts.consent.manifest),
     taskCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest),
     targetCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest, 'targets'),
@@ -7449,6 +7480,7 @@ async function updateLocalGhostPackageLocked(
           manager.update(cindyFilePath, {
           approvedCindyModelActions: confirmedCindyModelActions(consent, previousGhost, inspected.manifest),
           approvedControlPoints: confirmedControlPoints(consent, previousGhost, inspected.manifest),
+          approvedEventTopics: confirmedEventTopics(consent, previousGhost, inspected.manifest),
           approvedHarnesses: confirmedHarnesses(consent, previousGhost, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest, 'targets'),
@@ -7916,6 +7948,7 @@ async function installOrUpdateMarketGhostPackageLocked(
         manager.update(cindyFilePath, {
           approvedCindyModelActions: confirmedCindyModelActions(expected.consent, installed, inspected.manifest),
           approvedControlPoints: confirmedControlPoints(expected.consent, installed, inspected.manifest),
+          approvedEventTopics: confirmedEventTopics(expected.consent, installed, inspected.manifest),
           approvedHarnesses: confirmedHarnesses(expected.consent, installed, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest, 'targets'),
@@ -8814,7 +8847,10 @@ export function registerGhostIpc(): void {
   // 旧凭证迁移保持 best-effort，不阻塞其他插件；任一迁移异常会把本 owner scope
   // 保持为 retry-pending，避免被 coordinator 误记为完成。
   const activateGhostsAndMigrateLegacyAccounts = (): 'completed' | 'retry-pending' => {
-    for (const ghost of manager.list()) spawnIfResident(ghost);
+    const installed = manager.list();
+    // A clean launch may perform no writes and emit no auth change.
+    refreshTaskEventSubscriptions(installed);
+    for (const ghost of installed) spawnIfResident(ghost);
     void manager.reconcilePendingRootNamespaces(false).catch((error) => {
       log.warn('namespace migration reconcile failed', {
         err: error instanceof Error ? error.message : String(error),
@@ -10057,15 +10093,18 @@ export function registerGhostIpc(): void {
   });
 
   // 启用 / 停用(停用 = 面板休眠,布局位置保留;详见 GhostManager.setEnabled)。
-  ipcMain.handle('ghosts:request-task-approval', async (event, id: unknown) => {
+  ipcMain.handle('ghosts:request-task-approval', async (event, id: unknown, capability: unknown) => {
     assertTrustedAppRendererEvent(event);
     if (typeof id !== 'string' || !id.trim()) throwIpcError('INVALID_PARAMS', 'id must be a non-empty string');
+    const eventTopic = typeof capability === 'string' ? pluginEventTopic(capability) : undefined;
+    if (capability !== undefined && !eventTopic) throwIpcError('INVALID_PARAMS', 'unknown plugin capability');
     requireGhostAvailableForActiveSession(id);
     const isCurrent = () => {
       try { assertTrustedAppRendererEvent(event); return !event.sender.isDestroyed(); } catch { return false; }
     };
     const granted = await requestPluginTaskApproval(id, isCurrent, facts =>
-      createWindowGhostInstallConsentPrompt(event.sender)({ purpose: 'task-capability', initiator: 'user', origin: 'local-file', facts }), true);
+      createWindowGhostInstallConsentPrompt(event.sender)({ purpose: 'task-capability', initiator: 'user', origin: 'local-file', facts }), true,
+      eventTopic ? `event:${eventTopic}` : 'tasks');
     if (granted) broadcastGhostsChanged(getGhostManager().list());
     return { granted };
   });
@@ -10567,6 +10606,7 @@ function broadcastGhostsChanged(
   },
 ): void {
   if (!opts?.projectionOnly) {
+    refreshTaskEventSubscriptions(ghosts);
     getGhostSetupManifestTracker().note(ghosts);
     sweepRevokedGhostUnread(ghosts, rosterAuthoritative);
     reconcilePluginHarnesses();

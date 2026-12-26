@@ -32,6 +32,7 @@ import {
   GHOST_CONTROL_POINTS,
   ghostControlPointActive,
   ghostInstallApprovalToken,
+  ghostTaskEventApproved,
   type GhostControlPointId,
   type GhostControlPointResult,
   type GhostScheduleRunPointData,
@@ -59,7 +60,7 @@ import {
 import { isGhostOwnerScopeUsable, type GhostOwnerScope } from './ghostOwnerScope.js';
 import { getDbClient } from '../localDb/client/current.js';
 import * as localDbSchema from '../localDb/schema.js';
-import { findInstalledGhostByInstanceId, installedGhostStoragePart } from '../../shared/pluginIdentity.js';
+import { findInstalledGhostByInstanceId, installedGhostMutationTargetToken, installedGhostStoragePart } from '../../shared/pluginIdentity.js';
 
 /** block 理由展示上限(超长截断,防意识用理由塞小作文)。 */
 const BLOCK_REASON_MAX_CHARS = 200;
@@ -139,12 +140,14 @@ export type GhostAssistantScreenResult =
 export interface GhostSubscriptionGatewayDeps {
   /** 当前已装且启用的意识清单(现读跟随装卸/启停热更)。 */
   listGhosts(): InstalledGhost[];
+  findGhostForDelivery?(id: string): InstalledGhost | null;
+  isRunningInstall?(ghost: InstalledGhost): boolean;
   /** 意识电子脑是否在跑。 */
   isRunning(ghostId: string): boolean;
   /** 按需拉起电子脑(幂等;失败 reject)。 */
   wake(ghost: InstalledGhost): Promise<void>;
   /** 管子下行投递(electronSandboxAdapter.sendToGhostLogic;失败抛/返 false)。 */
-  sendToGhost(ghostId: string, payload: GhostPipeEventPush): void;
+  sendToGhost(ghostId: string, payload: GhostPipeEventPush, synchronousInstall?: InstalledGhost): void;
   now(): number;
   /** 钩子熔断回调(通知 renderer + 日志;每意识只触发一次)。 */
   onHookFused?(ghost: InstalledGhost, ownerStamp?: unknown): void;
@@ -202,6 +205,7 @@ interface PendingHook {
 export class GhostSubscriptionGateway {
   private readonly entries = new Map<string, SubEntry>();
   private readonly pendingHooks = new Map<string, PendingHook>();
+  private readonly contentRecipients = new WeakMap<GhostPipeEventPush, InstalledGhost>();
 
   constructor(private readonly deps: GhostSubscriptionGatewayDeps) {}
 
@@ -214,10 +218,38 @@ export class GhostSubscriptionGateway {
     data: GhostDidEventData,
   ): void {
     if (!Object.hasOwn(GHOST_DID_EVENT_TOPICS, name) || GHOST_DID_EVENT_TOPICS[name] !== topic) return;
-    for (const ghost of this.deps.listGhosts()) {
-      if (!ghost.enabled) continue;
-      if (!ghost.manifest.subscribe?.topics?.includes(topic)) continue;
-      this.dispatchTo(ghost, topic, name, data);
+    this.publishIndexed(this.deps.listGhosts(), topic, name, data);
+  }
+
+  publishIndexed(ghosts: InstalledGhost[], topic: GhostSubscribeTopic, name: GhostDidEventName, data: GhostDidEventData): void {
+    if (!Object.hasOwn(GHOST_DID_EVENT_TOPICS, name) || GHOST_DID_EVENT_TOPICS[name] !== topic) return;
+    for (const candidate of ghosts) {
+      if (!candidate.enabled || !candidate.manifest.subscribe?.topics?.includes(topic)) continue;
+      if (topic !== 'task-state') {
+        this.dispatchTo(candidate, topic, name, data);
+        continue;
+      }
+      if (!ghostTaskEventApproved(candidate, topic)) continue;
+      const ghost = this.liveRecipient(installedGhostStoragePart(candidate), candidate);
+      if (ghost) this.dispatchTo(ghost, topic, name, data);
+    }
+  }
+
+  private liveRecipient(id: string, recipient: InstalledGhost, requireRunning = false): InstalledGhost | null {
+    try {
+      const live = this.deps.findGhostForDelivery
+        ? this.deps.findGhostForDelivery(id)
+        : this.deps.listGhosts().find(item => installedGhostStoragePart(item) === id);
+      // The gateway already binds the owner scope. Compare path, physical key, delivery
+      // namespace and receipt revision, including a namespace stamped in place.
+      if (!live?.enabled || installedGhostStoragePart(live) !== id ||
+          !ghostTaskEventApproved(live, 'task-state') ||
+          installedGhostMutationTargetToken(live, '') !== installedGhostMutationTargetToken(recipient, '') ||
+          (requireRunning && this.deps.isRunningInstall && !this.deps.isRunningInstall(live))) return null;
+      return live;
+    } catch {
+      // A retired or unreadable receipt must not abort notification for other installs.
+      return null;
     }
   }
 
@@ -265,6 +297,7 @@ export class GhostSubscriptionGateway {
       ts: this.deps.now(),
       data,
     };
+    if (topic === 'task-state') this.contentRecipients.set(evt, ghost);
 
     // 直投条件:在跑 + 缓冲已清 + 无唤醒在途——三者缺一都排队,否则新事件
     // 会插到缓冲里旧事件前面(seq 乱序)。投递失败(刚崩窗口期)同样回落缓冲。
@@ -286,9 +319,15 @@ export class GhostSubscriptionGateway {
       this.invalidateOwner(ghostId, e);
       return false;
     }
+    // Buffered events are bound to one install. A changed/revoked recipient consumes
+    // the entry without delivery, so later approval cannot replay stale state.
+    const recipient = this.contentRecipients.get(evt);
+    const live = recipient ? this.liveRecipient(ghostId, recipient, true) : null;
+    if (recipient && !live) return true;
     const payload = e.pendingDropped > 0 ? { ...evt, dropped: e.pendingDropped } : evt;
     try {
-      this.deps.sendToGhost(ghostId, payload);
+      if (live) this.deps.sendToGhost(ghostId, payload, live);
+      else this.deps.sendToGhost(ghostId, payload);
       e.pendingDropped = 0;
       return true;
     } catch {

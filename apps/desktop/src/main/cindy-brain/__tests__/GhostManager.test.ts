@@ -25,6 +25,9 @@ import {
   installedFileModeFromZip,
   unixPermissionsForRepackedEntry,
 } from '../ghostZipPermissions';
+import { assertGhostInstallConsent, confirmedEventTopics, obtainGhostInstallConsent } from '../ghostInstallConsent.js';
+import { GhostTaskEventIndex } from '../taskEventIndex.js';
+import { GhostSubscriptionGateway } from '../subscriptionGateway.js';
 import { signGhostPackage } from '../ghostSignature';
 import { GhostInstallReceiptStore, hashApprovedSkillContent } from '../ghostInstallReceipt';
 import { forgeInstallOriginForMembership } from '../forgeOidcInstallConfirmBridge';
@@ -396,6 +399,94 @@ describe('hashApprovedSkillContent · item.dir 路径段校验', () => {
 });
 
 describe('GhostManager · 存量插件一次性迁移(§5 升级无感)', () => {
+  it.each(['fresh', 'legacy'] as const)('matches %s consent to a real package, receipt and status delivery', async path => {
+    const owner = { dataOwnerId: 'fixture', ownerGeneration: 1 };
+    const index = new GhostTaskEventIndex();
+    const sendToGhost = vi.fn();
+    const gw = new GhostSubscriptionGateway({
+      listGhosts: () => manager.list(),
+      findGhostForDelivery: id => manager.findInstalledInstance(id) ?? null,
+      isRunning: () => true, wake: async () => {}, sendToGhost,
+      now: Date.now, newHookId: () => 'unused', resolveMessageHookContext: () => ({}),
+    });
+    const publish = () => index.publish({ kind: 'state', sessionId: 'example', state: { status: 'archived' } }, owner, () => gw);
+    const raw = { ...goodManifest(), slots: ['tool', 'subscribe'], subscribe: { topics: ['task-state', 'message'] } };
+    if (path === 'legacy') {
+      await manager.install(await makeCindy('historical.cindy', raw, { 'main.js': '// old' }));
+      index.replace(manager.list(), owner);
+      publish();
+      expect(sendToGhost).not.toHaveBeenCalled();
+    }
+    const prompt = vi.fn(async () => true);
+    for (const version of ['1.0.1', '1.0.2']) {
+      const manifest = { ...raw, version };
+      const validated = validateGhostManifest(manifest);
+      if (!validated.ok) throw new Error(validated.reason);
+      const pkg = await makeCindy(version + '.cindy', manifest, { 'main.js': '// ' + version });
+      const digest = crypto.createHash('sha256').update(await fs.promises.readFile(pkg)).digest('hex');
+      const previous = manager.list()[0];
+      const decision = await obtainGhostInstallConsent(
+        version === '1.0.1' ? { mode: 'prompt', prompt, initiator: 'user', origin: 'local-file' } : { mode: 'automatic' },
+        previous, validated.manifest, digest);
+      assertGhostInstallConsent(decision, previous, validated.manifest, digest);
+      const opts = { approvedEventTopics: confirmedEventTopics(decision, previous, validated.manifest), expectedPackageSha256: digest };
+      expect(opts.approvedEventTopics).toEqual(version === '1.0.1' ? ['task-state'] : []);
+      const result = previous
+        ? await manager.update(pkg, { ...opts, expectedInstalledApproval: ghostInstallApprovalToken(previous.approval) })
+        : await manager.install(pkg, opts);
+      expect(result).toHaveProperty('ghost.approvedEventTopics', ['task-state']);
+      publish(); // No replay to a newly approved or replaced install through the previous index.
+      expect(sendToGhost).not.toHaveBeenCalled();
+      index.replace(manager.list(), owner);
+      publish();
+      expect(sendToGhost).toHaveBeenCalledOnce();
+      sendToGhost.mockClear();
+    }
+    expect(prompt).toHaveBeenCalledOnce();
+    const installed = manager.list()[0]!;
+    expect(await manager.setEnabled(installedGhostPhysicalRelId(installed), false,
+      ghostInstallApprovalToken(installed.approval))).toEqual({ ok: true });
+    publish();
+    expect(sendToGhost).not.toHaveBeenCalled();
+  });
+
+  // Unit installer contract: previously unknown content topics do not inherit metadata consent.
+  it('persists explicit event topic consent and removes it on update/uninstall', async () => {
+    const manifest = { ...goodManifest(), slots: ['tool', 'subscribe'], subscribe: { topics: ['session', 'message', 'task-state'] } };
+    const pkg = await makeCindy('content-events.cindy', manifest, { 'main.js': '// content' });
+    await manager.install(pkg);
+    const selected = manager.list()[0]!;
+    if (selected.approval.state !== 'approved') throw new Error('fixture not approved');
+    const id = installedGhostStoragePart(selected);
+    expect(selected.approvedEventTopics).toBeUndefined();
+    expect(await manager.approveTaskCapability(id, selected.approval.revision, () => false, 'event:task-state')).toBe(false);
+    expect(await manager.approveTaskCapability(id, selected.approval.revision, () => true, 'event:task-state')).toBe(true);
+    expect(manager.list()[0]?.approvedEventTopics).toEqual(['task-state']);
+    const update = await makeCindy('content-events-update.cindy', { ...manifest, version: '1.0.1', subscribe: { topics: ['session', 'message'] } }, { 'main.js': '// updated' });
+    const result = await manager.update(update, { expectedInstalledApproval: ghostInstallApprovalToken(selected.approval) });
+    expect(result).not.toHaveProperty('ghost.approvedEventTopics');
+    await manager.uninstall(installedGhostPhysicalRelId(selected));
+    expect(manager.list()).toEqual([]);
+    expect(await manager.approveTaskCapability(id, selected.approval.revision, () => true, 'event:task-state')).toBe(false);
+    expect(await manager.install(pkg)).toHaveProperty('ghost');
+    expect(manager.list()[0]?.approvedEventTopics).toBeUndefined();
+  });
+
+  it.each([null, 'acme'] as const)('binds state subscription approval to the selected instance %s', async (namespace) => {
+    const manifest = { ...goodManifest(), slots: ['tool', 'subscribe'], subscribe: { topics: ['session', 'task-state'] } };
+    const pkg = await makeCindy('tasks.cindy', manifest, { 'main.js': '// plugin' });
+    await manager.install(pkg);
+    await manager.install(pkg, { namespace: 'acme' });
+    const selected = manager.list().find(ghost => (ghost.namespace ?? null) === namespace)!;
+    const other = manager.list().find(ghost => ghost.dir !== selected.dir)!;
+    const instanceId = installedGhostStoragePart(selected);
+    if (selected.approval.state !== 'approved' || other.approval.state !== 'approved') throw new Error('fixture not approved');
+    expect(await manager.approveTaskCapability(instanceId, other.approval.revision, () => true, 'event:task-state')).toBe(false);
+    expect(await manager.approveTaskCapability(instanceId, selected.approval.revision, () => true, 'event:task-state')).toBe(true);
+    expect(manager.list().find(ghost => installedGhostStoragePart(ghost) === instanceId)?.approvedEventTopics).toEqual(['task-state']);
+    expect(manager.list().find(ghost => installedGhostStoragePart(ghost) !== instanceId)?.approvedEventTopics).toBeUndefined();
+  });
+
   it.each([null, 'acme'] as const)('binds task approval to the selected instance %s', async (namespace) => {
     const manifest = { ...goodManifest(), slots: ['tool', 'agent'], agent: { tasks: true } };
     const pkg = await makeCindy('tasks.cindy', manifest, { 'main.js': '// plugin' });
