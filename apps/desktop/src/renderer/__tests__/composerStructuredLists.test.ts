@@ -224,10 +224,10 @@ describe('composer structured list input rules', () => {
 
     const css = readFileSync(resolve(__dirname, '..', 'styles', 'globals.css'), 'utf8');
     const baseListRule = css.match(
-      /\[data-chat-input-root\]\s+\.ProseMirror\s+:is\(ul,\s*ol\)\s*\{([\s\S]*?)\r?\n\s*\}/,
+      /:is\(\[data-chat-input-root\],\s*\[data-bot-group-composer\]\)\s+\.ProseMirror\s+:is\(ul,\s*ol\)\s*\{([\s\S]*?)\r?\n\s*\}/,
     )?.[1];
     const cjkMarkerRule = css.match(
-      /\[data-chat-input-root\]\s+\.ProseMirror\s+ol\[data-marker='、'\]\s*\{([\s\S]*?)\r?\n\s*\}/,
+      /:is\(\[data-chat-input-root\],\s*\[data-bot-group-composer\]\)\s+\.ProseMirror\s+ol\[data-marker='、'\]\s*\{([\s\S]*?)\r?\n\s*\}/,
     )?.[1];
     expect(baseListRule).toContain('--composer-list-marker-extra: 0em;');
     expect(baseListRule).toContain(
@@ -775,7 +775,7 @@ describe('composer live plain-list promotion', () => {
     expect(editor.state.doc.lastChild?.type.name).toBe('paragraph');
   });
 
-  it('keeps optional CJK spacing during live promotion', () => {
+  it('leaves a CJK ordinal row literal when it lands outside input rules', () => {
     const editor = makeEditor({
       type: 'doc',
       content: [
@@ -787,7 +787,8 @@ describe('composer live plain-list promotion', () => {
     });
     selectDocumentEnd(editor);
 
-    expect(promoteTrailingPlainListParagraph(editor.view)).toBe(true);
+    expect(promoteTrailingPlainListParagraph(editor.view)).toBe(false);
+    expect(editor.state.doc.firstChild?.type.name).toBe('paragraph');
     expect(serializeEditorContent(editor).text).toBe('3、 项目');
   });
 
@@ -1625,7 +1626,7 @@ describe('composer structured list serialization', () => {
   });
 
   it('preserves nested markers and projects atom ranges into wire offsets', () => {
-    const href = 'cindy://session/session-a?message=message-a';
+    const href = 'olume-next://session/session-a?message=message-a';
     const editor = makeEditor({
       type: 'doc',
       content: [
@@ -1733,8 +1734,8 @@ describe('composer structured list serialization', () => {
   });
 
   it('serializes browser-tab and desktop-window chips as structured non-file references', () => {
-    const tabHref = 'cindy://browser-tab/tab-1?url=https%3A%2F%2Fexample.com%2Fdocs';
-    const windowHref = 'cindy://desktop-window/11/22?app=Code.exe';
+    const tabHref = 'olume-next://browser-tab/tab-1?url=https%3A%2F%2Fexample.com%2Fdocs';
+    const windowHref = 'olume-next://desktop-window/11/22?app=Code.exe';
     const editor = makeEditor({
       type: 'doc',
       content: [
@@ -1782,7 +1783,7 @@ describe('composer structured list serialization', () => {
   });
 
   it('serializes Plugin business resources as opaque structured references', () => {
-    const href = 'cindy://plugin-resource/issues/search_issues/ISSUE-1';
+    const href = 'olume-next://plugin-resource/issues/search_issues/ISSUE-1';
     const editor = makeEditor({
       type: 'doc',
       content: [{
@@ -1834,7 +1835,7 @@ describe('composer structured list serialization', () => {
     });
 
     const serialized = serializeEditorContent(editor);
-    const href = 'cindy://bot/bot-dash-1';
+    const href = 'olume-next://bot/bot-dash-1';
     expect(serialized.text).toBe(`[Dash Bot](${href})`);
     expect(serialized.mentions).toEqual([]);
     expect(serialized.agentReferences).toEqual([{
@@ -1849,7 +1850,7 @@ describe('composer structured list serialization', () => {
 
   // 近况里点一条待办插进来的 chip：发出去要带稳定 Todo ID，不能被当成文件提及。
   it('serializes a teammate Todo chip as a structured reference carrying its id', () => {
-    const href = 'cindy://bot-todo/bot-1/todo-7';
+    const href = 'olume-next://bot-todo/bot-1/todo-7';
     const editor = makeEditor({
       type: 'doc',
       content: [{

@@ -13,10 +13,11 @@ import {
   LONG_PASTE_CHAR_THRESHOLD,
   LONG_PASTE_MAX_CHARS,
 } from '../components/new-chat/pastePipeline';
+import { DEEP_LINK_PRIMARY_SCHEME } from '../../shared/deepLinkSchemes';
 
-const SESSION_URL = 'xdt-maker://session/ee59672a-5591-48a7-a44d-aa97e3808c64';
-const PROJECT_URL = 'xdt-maker://project/%2FUsers%2Fdash%2FCode%2FTools%2Fxdt-maker';
-const WORKDIR = '/Users/alice/Code/Tools/xdt-maker';
+const SESSION_URL = 'olume-next://session/ee59672a-5591-48a7-a44d-aa97e3808c64';
+const PROJECT_URL = 'olume-next://project/%2FUsers%2Fdash%2FCode%2FTools%2Folume-next';
+const WORKDIR = '/Users/alice/Code/Tools/olume-next';
 const WIN_WORKDIR = 'C:\\Code\\XDMaker';
 
 describe('isLongPasteText / countPasteLines', () => {
@@ -56,7 +57,7 @@ describe('isLongPasteText / countPasteLines', () => {
 describe('segmentPastedContent — deep links', () => {
   it('returns null when nothing is transformable', () => {
     expect(segmentPastedContent('普通文本 https://example.com')).toBeNull();
-    expect(segmentPastedContent('xdt-maker://other/foo')).toBeNull();
+    expect(segmentPastedContent('olume-next://other/foo')).toBeNull();
   });
 
   it('splits bare session and project links out of surrounding text', () => {
@@ -117,35 +118,34 @@ describe('segmentPastedContent — deep links', () => {
   });
 
   it('leaves malformed deep links as plain text', () => {
-    expect(segmentPastedContent('xdt-maker://session/')).toBeNull();
-    expect(segmentPastedContent('xdt-maker://project/')).toBeNull();
+    expect(segmentPastedContent('olume-next://session/')).toBeNull();
+    expect(segmentPastedContent('olume-next://project/')).toBeNull();
   });
 
-  // 双 scheme 收敛:主 scheme cindy:// 与历史 xdt-maker://(上方全部用例)
-  // 走同一条分段管线。
-  it('segments primary-scheme cindy:// links (bare + markdown, mixed with legacy)', () => {
-    const cindySession = 'cindy://session/ee59672a-5591-48a7-a44d-aa97e3808c64';
-    const cindyProject = 'cindy://project/%2Ftmp%2Fx';
-    expect(segmentPastedContent(`看 ${cindySession} 和 [主仓](${cindyProject})`)).toEqual([
+  it('segments OLUME links and leaves unrelated schemes as plain text', () => {
+    expect(DEEP_LINK_PRIMARY_SCHEME).toBe('olume-next');
+    const session = 'olume-next://session/8ea19389-455a-4bc5-922d-492458a1d8aa';
+    const project = 'olume-next://project/%2Ftmp%2Fx';
+    expect(segmentPastedContent(`看 ${session} 和 [主仓](${project})`)).toEqual([
       { kind: 'text', text: '看 ' },
-      { kind: 'session', href: cindySession, label: null },
+      { kind: 'session', href: session, label: null },
       { kind: 'text', text: ' 和 ' },
-      { kind: 'project', href: cindyProject, label: '主仓' },
+      { kind: 'project', href: project, label: '主仓' },
     ]);
-    expect(segmentPastedContent(`${SESSION_URL} 与 ${cindySession}`)).toEqual([
+    expect(segmentPastedContent(`${SESSION_URL} 与 ${session}`)).toEqual([
       { kind: 'session', href: SESSION_URL, label: null },
       { kind: 'text', text: ' 与 ' },
-      { kind: 'session', href: cindySession, label: null },
+      { kind: 'session', href: session, label: null },
     ]);
-    expect(segmentPastedContent('cindy://session/')).toBeNull();
-    expect(segmentPastedContent('cindy://other/foo')).toBeNull();
+    expect(segmentPastedContent('other-app://session/example')).toBeNull();
+    expect(segmentPastedContent('olume-next://other/foo')).toBeNull();
   });
 
   it('rejects legacy project links with raw delimiters instead of prefix-matching (review P2)', () => {
     // 旧编码(普通 encodeURIComponent)放行 `'()`,历史已复制的链接可能含
     // 裸字符;白名单在此截断会得到「合法但指错项目」的前缀——整段降级纯文本。
-    expect(segmentPastedContent('xdt-maker://project/%2Ftmp%2Ffoo(copy)')).toBeNull();
-    expect(segmentPastedContent("xdt-maker://project/%2FJohn's%20Repo")).toBeNull();
+    expect(segmentPastedContent('olume-next://project/%2Ftmp%2Ffoo(copy)')).toBeNull();
+    expect(segmentPastedContent("olume-next://project/%2FJohn's%20Repo")).toBeNull();
   });
 
   it('still matches a bare project link wrapped in prose parentheses', () => {
@@ -313,7 +313,7 @@ describe('pastedProjectChipAttrs / serializeProjectChipText', () => {
     });
     expect(pastedProjectChipAttrs({ kind: 'project', href: PROJECT_URL, label: null })).toEqual({
       kind: 'project',
-      label: 'xdt-maker',
+      label: 'olume-next',
       path: PROJECT_URL,
       titled: false,
     });
@@ -324,7 +324,7 @@ describe('pastedProjectChipAttrs / serializeProjectChipText', () => {
       serializeProjectChipText({ kind: 'project', label: '主仓', path: PROJECT_URL, titled: true }),
     ).toBe(`[主仓](${PROJECT_URL})`);
     expect(
-      serializeProjectChipText({ kind: 'project', label: 'xdt-maker', path: PROJECT_URL, titled: false }),
+      serializeProjectChipText({ kind: 'project', label: 'olume-next', path: PROJECT_URL, titled: false }),
     ).toBe(PROJECT_URL);
   });
 });

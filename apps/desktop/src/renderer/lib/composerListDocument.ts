@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/core';
 
 type ListKind = 'bullet' | 'ordered';
-type OrderedMarker = '.' | ')' | '、';
+type OrderedMarker = '.' | ')';
 
 interface ListMarker {
   kind: ListKind;
@@ -17,7 +17,7 @@ interface ComposerLine {
 }
 
 const BULLET_RE = /^([-+*•])([ \t]+)/;
-const ORDERED_RE = /^([1-9]\d{0,8})([.)、])([ \t]*)/;
+const ORDERED_RE = /^([1-9]\d{0,8})([.)])([ \t]+)/;
 
 function inlineNodeText(node: JSONContent): string {
   if (node.type === 'text') return node.text ?? '';
@@ -63,9 +63,6 @@ function splitParagraphLines(paragraph: JSONContent): ComposerLine[] {
 }
 
 function parseListMarker(text: string): ListMarker | null {
-  // Only unindented rows are promoted here. Indented rows may be nested
-  // Markdown, and the visual fallback remains responsible for those until
-  // their parent item is also represented structurally.
   if (/^[ \t]/.test(text)) return null;
 
   const bullet = text.match(BULLET_RE);
@@ -80,16 +77,11 @@ function parseListMarker(text: string): ListMarker | null {
 
   const ordered = text.match(ORDERED_RE);
   if (ordered) {
-    const marker = ordered[2] as OrderedMarker;
-    if (marker !== '、' && ordered[3].length === 0) return null;
     return {
       kind: 'ordered',
-      // CJK ordered markers are valid with or without a following space.
-      // Keep that space in the item body so serialization preserves the
-      // user's original form without adding another list attribute.
-      prefixLength: marker === '、' ? ordered[1].length + marker.length : ordered[0].length,
-      marker,
-      separator: marker === '、' ? '' : ordered[3],
+      prefixLength: ordered[0].length,
+      marker: ordered[2] as OrderedMarker,
+      separator: ordered[3],
       start: Number(ordered[1]),
     };
   }
@@ -130,7 +122,7 @@ function listFromLines(
   });
   const attrs =
     marker.kind === 'ordered'
-      ? marker.separator === ' ' && marker.marker !== '、'
+      ? marker.separator === ' '
         ? { start: marker.start ?? 1, marker: marker.marker }
         : { start: marker.start ?? 1, marker: marker.marker, separator: marker.separator }
       : marker.marker === '-' && marker.separator === ' '
@@ -177,9 +169,16 @@ function isFenceClosing(text: string, state: FenceState): boolean {
   return pattern.test(text);
 }
 
+export function composerListIndent(prefix: string): string {
+  let width = 0;
+  for (const character of prefix) width += character === '\t' ? 4 - (width % 4) : 1;
+  return ' '.repeat(width);
+}
+
 function paragraphToBlocks(
   paragraph: JSONContent,
   initialFence: FenceState | null,
+  listContinuations: boolean,
 ): { blocks: JSONContent[]; fence: FenceState | null } {
   const lines = splitParagraphLines(paragraph);
   let scannedFence: FenceState | null = initialFence;
@@ -201,6 +200,7 @@ function paragraphToBlocks(
   let plainLines: ComposerLine[] = [];
   let listLines: ComposerLine[] = [];
   let listMarker: ListMarker | null = null;
+  let continuationIndent = '';
   let fence = initialFence;
 
   const flushPlain = () => {
@@ -213,6 +213,7 @@ function paragraphToBlocks(
     blocks.push(listFromLines(listLines, listMarker, paragraph.attrs));
     listLines = [];
     listMarker = null;
+    continuationIndent = '';
   };
 
   for (const line of lines) {
@@ -221,6 +222,13 @@ function paragraphToBlocks(
       plainLines.push(line);
       if (isFenceClosing(line.text, fence)) fence = null;
       continue;
+    }
+    if (continuationIndent && line.text.startsWith(continuationIndent)) {
+      const continuation = stripPrefix(line.content, continuationIndent.length);
+      if (continuation) {
+        listLines.at(-1)!.content.push({ type: 'hardBreak' }, ...continuation);
+        continue;
+      }
     }
     const opening = fenceOpening(line.text);
     if (opening) {
@@ -245,6 +253,7 @@ function paragraphToBlocks(
     flushPlain();
     listMarker ??= marker;
     listLines.push(line);
+    if (listContinuations) continuationIndent = composerListIndent(line.text.slice(0, marker.prefixLength));
   }
   flushList();
   flushPlain();
@@ -278,22 +287,14 @@ function mergeLists(left: JSONContent, right: JSONContent): JSONContent {
   };
 }
 
-/**
- * Promote plain Markdown list rows at composer document boundaries to the
- * structured list nodes used by the editor.
- *
- * This is deliberately a one-way normalization: malformed rows, indented
- * nested rows, and paragraphs containing inline atoms that obscure the marker
- * remain plain text and can still use the compatibility renderer.
- */
-export function normalizeComposerDocumentJSON(document: JSONContent): JSONContent {
+export function normalizeComposerDocumentJSON(document: JSONContent, { listContinuations = false } = {}): JSONContent {
   if (document.type !== 'doc' || !Array.isArray(document.content)) return document;
 
   const normalized: JSONContent[] = [];
   let fence: FenceState | null = null;
   for (const node of stripHostCapabilityChips(document).content!) {
     const result: { blocks: JSONContent[]; fence: FenceState | null } =
-      node.type === 'paragraph' ? paragraphToBlocks(node, fence) : { blocks: [node], fence };
+      node.type === 'paragraph' ? paragraphToBlocks(node, fence, listContinuations) : { blocks: [node], fence };
     fence = result.fence;
     for (const block of result.blocks) {
       const previous = normalized.at(-1);
@@ -307,7 +308,6 @@ export function normalizeComposerDocumentJSON(document: JSONContent): JSONConten
   return { ...document, content: normalized };
 }
 
-/** Drop retired routing atoms from old drafts, retaining text, files and other mentions. */
 export function stripHostCapabilityChips(document: JSONContent): JSONContent {
   if (!document || typeof document !== 'object' || !Array.isArray(document.content)) {
     return document;
