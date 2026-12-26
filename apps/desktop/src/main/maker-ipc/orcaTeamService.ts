@@ -251,6 +251,18 @@ export interface WorkerTerminalTurnCapture {
   autoBridgeIdentity: object | null;
 }
 
+interface MountedLeadReportTarget {
+  reportClientId: string;
+  /** A send lock is a wake-up edge in its own right, even when no turn starts. */
+  status(): 'expired' | 'busy' | 'ready' | Promise<unknown>;
+}
+
+interface MountedLeadReport extends MountedLeadReportTarget {
+  teamId: string;
+  text: string;
+  waitingOn?: Promise<unknown>;
+}
+
 /** service 的 I/O 边界。register.ts 只负责把 DB、Maker、IPC broadcast 作为依赖组合进来。 */
 export interface OrcaTeamServiceDeps {
   captureControlAuthority?(leadSessionId: string): Promise<() => Promise<void>>;
@@ -314,11 +326,13 @@ export interface OrcaTeamServiceDeps {
   }>;
   /** Synchronous coordinator projection used when the stop adapter cannot return a result. */
   getWorkerQueuePaused(sessionId: string): boolean;
+  captureMountedLeadReport?(leadSessionId: string): MountedLeadReportTarget | undefined;
   sendAutoBridgeToLead(
     leadSessionId: string,
     message: string,
     workerId: string,
-  ): Promise<{ accepted: boolean }>;
+    reportClientId?: string,
+  ): Promise<{ accepted: boolean; mountedLeadBusy?: boolean }>;
   /**
    * 读取目标 session 输入队列的当前快照(pendingQueue + steering 中的 clientId)。
    * 实现方(register.ts)须先 ensureQueueRestored 再读,保证崩溃恢复条目可见。
@@ -424,6 +438,8 @@ export interface OrcaTeamService {
   ): Promise<void>;
   /** True while an accepted worker task still owes this Lead its report. */
   hasPendingWorkerReports(leadSessionId: string): boolean;
+  notifyLeadIdle(leadSessionId: string): Promise<void>;
+  discardMountedLeadReports(leadSessionId?: string): void;
   restoreWorkerPendingReport(sessionId: string, input: { workerId: string; leadSessionId: string }): void;
   handleWorkerTurnStarted(sessionId: string): Promise<void>;
   captureWorkerTerminalTurn(sessionId: string): WorkerTerminalTurnCapture;
@@ -440,7 +456,9 @@ interface AutoBridgeState {
   leadSessionId: string;
   capturedText: string;
   retryAfterRejectedDelivery: boolean;
+  mountedReport?: MountedLeadReport;
   deferred?: {
+    teamId: string;
     status: 'done' | 'error';
     finalText: string;
     diagnostic?: string;
@@ -609,6 +627,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     if (autoBridge.get(sessionId) !== current) return false;
     if (previous) {
       autoBridge.set(sessionId, previous);
+      if (previous.mountedReport) void notifyLeadIdle(previous.leadSessionId);
     } else {
       deletePendingReport(sessionId);
     }
@@ -625,9 +644,50 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     }
   }
 
+  function readyForReport(sessionId: string, state: AutoBridgeState, report: MountedLeadReport): boolean {
+    const status = report.status();
+    if (status === 'ready') return true;
+    if (status === 'expired') deletePendingReport(sessionId);
+    else if (status !== 'busy' && report.waitingOn !== status) {
+      report.waitingOn = status;
+      const wake = () => {
+        if (autoBridge.get(sessionId) === state && report.waitingOn === status) {
+          void notifyLeadIdle(state.leadSessionId);
+        }
+      };
+      void status.then(wake, wake);
+    }
+    return false;
+  }
+
+  async function notifyLeadIdle(leadSessionId: string): Promise<void> {
+    for (const [sessionId, state] of autoBridge) {
+      const report = state.mountedReport;
+      if (!report || state.leadSessionId !== leadSessionId) continue;
+      try {
+        await withWorkerTransition(state.workerId, async () => {
+          if (autoBridge.get(sessionId) !== state || state.inFlight || !readyForReport(sessionId, state, report)) return;
+          const link = await deps.getWorkerLinkBySessionId(sessionId);
+          if (autoBridge.get(sessionId) !== state || !readyForReport(sessionId, state, report)) return;
+          if (!link || link.workerId !== state.workerId || link.teamId !== report.teamId
+            || link.leadSessionId !== leadSessionId || link.workerSessionId !== sessionId
+            || deps.getManualInterrupt(sessionId)) {
+            deletePendingReport(sessionId);
+            return;
+          }
+          await sendWorkerReport(sessionId, state, report.text, false);
+        });
+      } catch (err) {
+        deps.log.warn('orca mounted lead idle report failed', {
+          sessionId, err: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
   async function bridgeWorkerCompletion(
     sessionId: string,
-    turn: { status: 'done' | 'error'; finalText: string; diagnostic?: string },
+    turn: { teamId: string; status: 'done' | 'error'; finalText: string; diagnostic?: string },
   ): Promise<'accepted' | 'deferred' | 'rejected' | 'skipped'> {
     const state = autoBridge.get(sessionId);
     if (!state) return 'skipped';
@@ -635,11 +695,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       state.deferred = turn;
       return 'deferred';
     }
-    if (state.inFlight) return 'skipped';
+    if (state.inFlight || state.mountedReport) return 'skipped';
 
-    state.inFlight = true;
-    state.retryAfterRejectedDelivery = false;
-    const version = state.version;
     const finalText =
       turn.finalText.trim() ||
       state.capturedText.trim() ||
@@ -650,12 +707,22 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
         ? '[Auto-bridged: worker 异常终止]'
         : '[Auto-bridged: worker 已完成，系统自动回传结果]';
     const bridgeText = `${header}\n\n${finalText}`;
+    const target = deps.captureMountedLeadReport?.(state.leadSessionId);
+    if (target) state.mountedReport = { ...target, teamId: turn.teamId, text: bridgeText };
+    return sendWorkerReport(sessionId, state, bridgeText, true);
+  }
+
+  async function sendWorkerReport(
+    sessionId: string, state: AutoBridgeState, bridgeText: string, firstAttempt: boolean,
+  ): Promise<'accepted' | 'rejected' | 'skipped'> {
+    state.inFlight = true;
+    state.retryAfterRejectedDelivery = false;
+    const version = state.version;
+    const report = state.mountedReport;
     try {
-      const result = await deps.sendAutoBridgeToLead(
-        state.leadSessionId,
-        bridgeText,
-        state.workerId,
-      );
+      const result = report
+        ? await deps.sendAutoBridgeToLead(state.leadSessionId, bridgeText, state.workerId, report.reportClientId)
+        : await deps.sendAutoBridgeToLead(state.leadSessionId, bridgeText, state.workerId);
       const latest = autoBridge.get(sessionId);
       if (latest !== state || latest.version !== version) return 'skipped';
       if (result.accepted) {
@@ -663,13 +730,24 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
         return 'accepted';
       }
       latest.inFlight = false;
-      latest.retryAfterRejectedDelivery = true;
+      if (report) {
+        // Only an explicit pre-accept busy rejection is replayable. A later
+        // failure can follow a committed DB write or an accepted engine input.
+        if (!result.mountedLeadBusy) deletePendingReport(sessionId);
+        else if (readyForReport(sessionId, state, report) && firstAttempt) {
+          // Idle may have raced the first rejection. Never poll on rejection.
+          void notifyLeadIdle(state.leadSessionId);
+        }
+      } else {
+        latest.retryAfterRejectedDelivery = true;
+      }
       return 'rejected';
     } catch (err) {
       const latest = autoBridge.get(sessionId);
       if (latest === state && latest.version === version) {
         latest.inFlight = false;
-        latest.retryAfterRejectedDelivery = true;
+        if (report) deletePendingReport(sessionId);
+        else latest.retryAfterRejectedDelivery = true;
       }
       deps.log.warn('orca auto-bridge failed', {
         sessionId,
@@ -1319,7 +1397,10 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
         }
       }
       await assertAfterIdle();
-      clearRuntimeState(worker.sessionId);
+      // A renderer "seen" acknowledgement does not cancel a report owed to a busy Lead.
+      if (!params.expectedStatus || !autoBridge.get(worker.sessionId)?.mountedReport) {
+        clearRuntimeState(worker.sessionId);
+      }
       if (!params.expectedStatus) {
         await closeWorkerSessionBestEffort(worker.sessionId, 'idleWorker', opts?.assertCurrent);
       }
@@ -1772,6 +1853,14 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       });
     },
     hasPendingWorkerReports,
+    notifyLeadIdle,
+    discardMountedLeadReports(leadSessionId) {
+      for (const [sessionId, state] of autoBridge) {
+        if (state.mountedReport && (!leadSessionId || state.leadSessionId === leadSessionId)) {
+          deletePendingReport(sessionId);
+        }
+      }
+    },
     restoreWorkerPendingReport(sessionId, input) {
       if (autoBridge.has(sessionId)) return;
       const state = setPending(sessionId, input);
@@ -1879,9 +1968,12 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           }
 
           const state = autoBridge.get(params.sessionId);
+          // A duplicate terminal must not replace the original text or replay a pending report.
+          if (state?.mountedReport) return;
           if (worker.status === 'done' || worker.status === 'error' || worker.status === 'idle') {
             if (state?.retryAfterRejectedDelivery === true) {
               await bridgeWorkerCompletion(params.sessionId, {
+                teamId: link.teamId,
                 status: params.status,
                 finalText: params.finalText,
                 diagnostic: params.diagnostic,
@@ -1910,6 +2002,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           await deps.updateWorkerStatus(link.workerId, params.status);
           deps.broadcastOrcaWorkerChanged(link.leadSessionId);
           await bridgeWorkerCompletion(params.sessionId, {
+            teamId: link.teamId,
             status: params.status,
             finalText: params.finalText,
             diagnostic: params.diagnostic,
