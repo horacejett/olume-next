@@ -3,6 +3,8 @@
  */
 
 import Database from 'better-sqlite3';
+import { createOwnDecisionModels, listReadySystemOneModels } from '../../cindy-evaluate/ownModelsCore.js';
+import { createSystemOneDecisions } from '../../cindy-evaluate/systemOneDecisionsCore.js';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,7 +23,7 @@ import {
   updateCustomProviderIfUnchanged,
   validateCustomProviderConfig,
 } from '../custom-provider-store.js';
-import { buildUserProvider, mergeDiscoveredRuntimeModels, parseModelsListResponse,
+import { BUNDLED_CATALOG, buildUserProvider, mergeDiscoveredRuntimeModels, parseModelsListResponse,
   type CustomProviderConfig } from '@cindy/model-providers';
 import { mapCodexAppServerModelsToCatalog } from '../codex-model-discovery.js';
 
@@ -196,6 +198,63 @@ describe('custom provider updates through the runtime database proxy', () => {
     } finally {
       clearCurrentDbClient(worker);
       await worker.dispose();
+    }
+  });
+  it('keeps an explicit decision model type and System One protocol through storage and catalog building', async () => {
+    mountDb();
+    const config: CustomProviderConfig = {
+      id: 'local-system-one', name: 'Local System One', auth: { method: 'apiKey' },
+      runtimes: { codex: {
+        baseUrl: 'http://127.0.0.1:18743/v1', wireProtocol: 'openai-responses', headers: { Authorization: 'Bearer fixture' },
+        models: [{ id: 'system-one-local', name: 'System One', mode: 'evaluation', nativeApi: 'typesafe-system-one' }],
+      } },
+    };
+    try {
+      expect(validateCustomProviderConfig(config)).toEqual({ ok: true });
+      await createCustomProvider(config);
+      const restored = (await getCustomProvider(config.id))!;
+      expect(restored.runtimes.codex!.models[0]).toMatchObject({
+        id: 'system-one-local', mode: 'evaluation', nativeApi: 'typesafe-system-one',
+      });
+      const provider = buildUserProvider(restored);
+      expect(provider.models.codex![0]).toMatchObject({
+        id: 'system-one-local', mode: 'evaluation', nativeApi: 'typesafe-system-one',
+      });
+      expect(provider.models.codex![0].userModelConfig).toMatchObject({
+        mode: 'evaluation', nativeApi: 'typesafe-system-one',
+      });
+      expect(provider.routing.codex?.upstream).toBe('http://127.0.0.1:18743/v1');
+      const catalog = { ...BUNDLED_CATALOG, providers: [provider] };
+      const disabledModels: Record<string, boolean> = {};
+      const own = createOwnDecisionModels({
+        catalog: () => catalog, disableOverrides: () => ({ disabledModels }),
+        providerOrder: () => [], hasCredential: () => true, visibilityOverride: () => undefined,
+      });
+      const ready = listReadySystemOneModels(catalog, {}, () => true);
+      expect(ready).toEqual([{ providerId: provider.id, id: 'system-one-local' }]);
+      expect(provider.models.codex![0].defaultEnabled).toBe(true);
+      const model = own.resolve(ready[0].id, ready[0].providerId)!;
+      expect(model).toMatchObject({ nativeAuth: 'systemone', nativeEndpoint: 'http://127.0.0.1:18743/v1/systemone' });
+      const dispatched = vi.fn();
+      const run = createSystemOneDecisions({
+        resolve: own.resolve,
+        readHeaders: () => ({ Authorization: 'Bearer fixture' }),
+        fetch: async (url, init, beforeDispatch) => {
+          beforeDispatch?.();
+          dispatched(url, JSON.parse(String(init.body)).model);
+          return Response.json({ answers: [{ name: 'q0', type: 'predicate', probability: 0.8 }] });
+        },
+      });
+      const args = { model, questions: { ask: { type: 'noul', instructions: 'Is it a request?' } },
+        state: 'Please send the report', context: { assertCurrent: () => {}, readImage: vi.fn() } };
+      await expect(run(args)).resolves.toMatchObject({ ok: true, answers: { ask: { noul: 0.8 } } });
+      expect(dispatched).toHaveBeenCalledWith('http://127.0.0.1:18743/v1/systemone', 'system-one-local');
+      disabledModels[provider.id + ':' + model.id] = true;
+      await expect(run(args)).resolves.toMatchObject({ ok: false });
+      expect(dispatched).toHaveBeenCalledOnce();
+    } finally {
+      if (client) clearCurrentDbClient(client);
+      raw?.close(); raw = null; client = null;
     }
   });
 });

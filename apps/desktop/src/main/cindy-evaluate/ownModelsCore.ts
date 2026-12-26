@@ -64,8 +64,7 @@ const ONESHOT_ROUTE_AGENTS: readonly AgentKind[] = ['codex', 'claude-code', 'pi'
 function systemOneTarget(provider: Provider, agentKind: AgentKind, model: CatalogModel): { endpoint: string; authMode: 'api_key' | 'none' } | undefined {
   if (provider.source !== 'user') return undefined;
   const config = model.userModelConfig;
-  // An imported catalog may include a newer protocol than this build's editor exposes.
-  const protocol: string | null | undefined = config?.nativeApi ?? model.nativeApi;
+  const protocol = config?.nativeApi ?? model.nativeApi;
   const mode = config?.mode ?? model.mode;
   if (protocol !== SYSTEM_ONE_DECISION_PROTOCOL || mode !== 'evaluation') return undefined;
   const routing = provider.routing[agentKind];
@@ -82,6 +81,40 @@ function systemOneTarget(provider: Provider, agentKind: AgentKind, model: Catalo
   } catch {
     return undefined;
   }
+}
+
+function* readySystemOneTargets(
+  providers: readonly Provider[],
+  overrides: ModelDisableOverrides,
+  hasCredential: OwnDecisionModelPorts['hasCredential'],
+  providerId?: string,
+) {
+  for (const provider of providers) {
+    if (provider.id === 'xd' || provider.source !== 'user') continue;
+    if (providerId !== undefined && providerId !== provider.id) continue;
+    if (isProviderDisabled(overrides, provider.id)) continue;
+    for (const agentKind of ONESHOT_ROUTE_AGENTS) {
+      if (!provider.agents.includes(agentKind)) continue;
+      let ready: boolean | undefined;
+      for (const model of provider.models[agentKind] ?? []) {
+        if (isModelDisabled(overrides, provider.id, model.id)) continue;
+        const target = systemOneTarget(provider, agentKind, model);
+        if (!target) continue;
+        ready ??= hasCredential(provider, agentKind);
+        if (!ready) break;
+        yield { provider, agentKind, model, target };
+      }
+    }
+  }
+}
+
+export function listReadySystemOneModels(
+  catalog: Pick<Catalog, 'providers'>,
+  overrides: ModelDisableOverrides,
+  hasCredential: OwnDecisionModelPorts['hasCredential'],
+): { providerId: string; id: string }[] {
+  return Array.from(readySystemOneTargets(catalog.providers, overrides, hasCredential),
+    ({ provider, model }) => ({ providerId: provider.id, id: model.id }));
 }
 
 function nativeAuth(provider: Provider, agentKind: AgentKind, modelId: string): NativeAuthTarget | undefined {
@@ -140,25 +173,14 @@ export function createOwnDecisionModels(ports: OwnDecisionModelPorts) {
       add(provider, option.agentKind, option.modelId, option.modelName, option.group, option.icon,
         option.subscription, option.defaultEnabled, nativeAuth(provider, option.agentKind, option.modelId));
     }
-    for (const provider of applyProviderOrder(catalog.providers, order && order.length > 0 ? order : ['xd'])) {
-      if (provider.id === 'xd' || provider.source !== 'user') continue;
-      if (filters.providerId !== undefined && filters.providerId !== provider.id) continue;
-      if (isProviderDisabled(overrides, provider.id)) continue;
-      for (const agentKind of ONESHOT_ROUTE_AGENTS) {
-        if (!provider.agents.includes(agentKind)) continue;
-        const routing = provider.routing[agentKind];
-        if (!routing || routing.disabled) continue;
-        if (!ports.hasCredential(provider, agentKind)) continue;
-        for (const model of provider.models[agentKind] ?? []) {
-          if (isModelDisabled(overrides, provider.id, model.id)) continue;
-          const target = systemOneTarget(provider, agentKind, model);
-          if (!target) continue;
-          const modelName = model.name || model.id;
-          add(provider, agentKind, model.id, modelName, displayProviderName(provider), model.icon,
-            provider.access?.kind === 'subscription', model.defaultEnabled,
-            { auth: 'systemone', authMode: target.authMode, endpoint: target.endpoint });
-        }
-      }
+    const ordered = applyProviderOrder(catalog.providers, order && order.length > 0 ? order : ['xd']);
+    for (const { provider, agentKind, model, target } of readySystemOneTargets(
+      ordered, overrides, ports.hasCredential, filters.providerId,
+    )) {
+      const modelName = model.name || model.id;
+      add(provider, agentKind, model.id, modelName, displayProviderName(provider), model.icon,
+        provider.access?.kind === 'subscription', model.defaultEnabled,
+        { auth: 'systemone', authMode: target.authMode, endpoint: target.endpoint });
     }
     return [...models.values()].sort((a, b) => decisionsNativeFirst(a, b) || Number(b.subscription) - Number(a.subscription));
   }

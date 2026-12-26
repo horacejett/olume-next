@@ -120,6 +120,8 @@ const CAPABILITY_CATEGORIES = new Set<ModelCategory>([
   'stt',
   'realtime',
   'embedding',
+  'decision',
+  'rerank',
   'compression',
   'other',
 ]);
@@ -232,7 +234,7 @@ export function buildUnionRows(provider: ProviderView,
     name: string;
     disabled?: boolean;
     availability?: CatalogModel['availability'];
-    group: 'image' | 'video' | 'embedding' | 'audio' | 'tts' | 'stt' | 'realtime';
+    group: 'image' | 'video' | 'embedding' | 'audio' | 'tts' | 'stt' | 'realtime' | 'decision' | 'rerank';
     displayPricing?: CatalogModel['displayPricing'];
     currency?: CatalogModel['currency'];
     costDiscount?: number;
@@ -240,6 +242,7 @@ export function buildUnionRows(provider: ProviderView,
     modalities?: CatalogModel['modalities'];
     defaultEnabled?: boolean;
   }> = [
+    ...(provider.evaluationModels ?? []).map(m => ({ ...m, group: m.mode === 'rerank' ? 'rerank' as const : 'decision' as const })),
     ...(provider.imageModels ?? []).map((m) => ({ ...m, group: 'image' as const })),
     ...(provider.videoModels ?? []).map((m) => ({ ...m, group: 'video' as const })),
     ...(provider.audioModels ?? []).map((m) => ({
@@ -303,10 +306,16 @@ export function buildUnionRows(provider: ProviderView,
   });
 }
 
+function isEvaluationRow(row: UnionModelRow, userProvider: boolean): boolean {
+  if (!isCapabilityRow(row, userProvider)) return false;
+  const kind = rowCategory(row);
+  return kind === 'decision' || kind === 'rerank';
+}
+
 function rowHasVisibilitySwitch(row: UnionModelRow, userProvider: boolean): boolean {
   if (!isCapabilityRow(row, userProvider)) return true;
   return managementKindsOfRow(row, userProvider).some(
-    (kind) => kind === 'image' || kind === 'video',
+    (kind) => kind === 'image' || kind === 'video' || kind === 'decision' || kind === 'rerank',
   );
 }
 
@@ -669,10 +678,16 @@ export function UnifiedModelList({
     [unionRows, rowDisabledEffective],
   );
 
+  const canReenableRow = useCallback(
+    (row: UnionModelRow) =>
+      isEvaluationRow(row, provider.source === 'user') ? !provider.suspended : selectionAvailable,
+    [provider.source, provider.suspended, selectionAvailable],
+  );
+
   /** 写停用轴:乐观覆盖 + IPC;失败回滚并提示(错误 = 发生了什么 + 下一步)。 */
   const setRowDisabled = useCallback(
     (row: UnionModelRow, disabled: boolean) => {
-      if (!disabled && !selectionAvailable) return Promise.resolve(false);
+      if (!disabled && !canReenableRow(row)) return Promise.resolve(false);
       setPendingDisabled((prev) => ({ ...prev, [row.id]: disabled }));
       return window.electronAPI.maker
         .setModelDisable({
@@ -697,7 +712,7 @@ export function UnifiedModelList({
           return false;
         });
     },
-    [provider.id, selectionAvailable, t],
+    [provider.id, canReenableRow, t],
   );
 
   const deleteInstalledModel = useCallback(
@@ -796,8 +811,9 @@ export function UnifiedModelList({
             ),
           )
         : searched;
-    const active = matched.filter((r) => !rowDisabledEffective(r));
-    const disabled = matched.filter((r) => rowDisabledEffective(r));
+    const evaluationRow = (r: UnionModelRow) => isEvaluationRow(r, provider.source === 'user');
+    const active = matched.filter((r) => evaluationRow(r) || !rowDisabledEffective(r));
+    const disabled = matched.filter((r) => !evaluationRow(r) && rowDisabledEffective(r));
     /**
      * 未启用(显示轴关闭)的对话行沉到列表底部,与「已停用」并列成区。
      *
@@ -809,7 +825,7 @@ export function UnifiedModelList({
      *   - **没有显示开关的能力行**(音频/向量)不参与这个判定;
      *   - **付费锁定行**的开关本就不可动,沉底只会让用户以为是自己关的;
      */
-    const sinkHidden = (r: UnionModelRow) => rowState(r).hidden;
+    const sinkHidden = (r: UnionModelRow) => !evaluationRow(r) && rowState(r).hidden;
     const hidden = active.filter(sinkHidden);
     const shown = active.filter((r) => !sinkHidden(r));
     const repByRow = new Map<string, UnionModelRow>();
@@ -851,7 +867,7 @@ export function UnifiedModelList({
   ]);
   useEffect(() => {
     if (!focusedRow) return;
-    const groupKey = rowDisabledEffective(focusedRow)
+    const groupKey = rowDisabledEffective(focusedRow) && !isEvaluationRow(focusedRow, provider.source === 'user')
       ? DISABLED_GROUP_KEY
       : hiddenRows.some((row) => row.id === focusedRow.id)
         ? HIDDEN_GROUP_KEY
@@ -860,12 +876,13 @@ export function UnifiedModelList({
     setCollapsedMap((previous) =>
       previous[groupKey] === false ? previous : { ...previous, [groupKey]: false },
     );
-  }, [focusedRow, groups, hiddenRows, rowDisabledEffective]);
+  }, [focusedRow, groups, hiddenRows, rowDisabledEffective, provider.source]);
   const showGroupHeaders = groups.length > 1;
   const showSearch = unionRows.length > 8;
 
   const selectableRows = unionRows.filter(
     (row) =>
+      !isEvaluationRow(row, provider.source === 'user') &&
       rowHasVisibilitySwitch(row, provider.source === 'user') &&
       !isRowPaymentRequired(row) &&
       !rowDisabledEffective(row),
@@ -888,6 +905,34 @@ export function UnifiedModelList({
   const showVisibilityWriteFailure = useCallback(() => {
     toast.error(t('settings.providers.models.visibilityWriteFailed'));
   }, [t]);
+
+  const capabilityRowOn = useCallback(
+    (row: UnionModelRow): boolean => {
+      const userProvider = provider.source === 'user';
+      if (rowDisabledEffective(row)) return false;
+      return rowHasVisibilitySwitch(row, userProvider)
+        ? rowAnyEnabled(provider.id, row, userProvider)
+        : true;
+    },
+    [provider, rowDisabledEffective, visibilityVersion],
+  );
+  const toggleCapabilityRow = useCallback(
+    async (row: UnionModelRow) => {
+      const userProvider = provider.source === 'user';
+      if (capabilityRowOn(row)) {
+        await setRowDisabled(row, true);
+        return;
+      }
+      if (rowDisabledEffective(row) && !(await setRowDisabled(row, false))) return;
+      if (rowHasVisibilitySwitch(row, userProvider) && !rowAnyEnabled(provider.id, row, userProvider)) {
+        const targets = modelVisibilityTargets(provider, row, true);
+        if ((await setModelVisibilities(provider.id, targets, true)) === false) {
+          showVisibilityWriteFailure();
+        }
+      }
+    },
+    [capabilityRowOn, provider, rowDisabledEffective, setRowDisabled, showVisibilityWriteFailure],
+  );
 
   /** 开启只选推荐引擎；关闭清掉该行所有引擎的显示。写入始终使用各引擎真实模型 ID。 */
   const toggleRow = useCallback(
@@ -964,6 +1009,8 @@ export function UnifiedModelList({
     const rep = row.byAgent[row.avail[0]]!;
     const capability = isCapabilityRow(row, provider.source === 'user');
     const state = rowState(row);
+    const evaluation = isEvaluationRow(row, provider.source === 'user');
+    const capabilityOn = evaluation && capabilityRowOn(row);
     const anyOn = state.selected;
     const brand = modelBrand(rep);
     const explicitIcon = resolveModelIconKind(rep.icon);
@@ -1087,7 +1134,19 @@ export function UnifiedModelList({
         {capability && !rowHasVisibilitySwitch(row, provider.source === 'user') && (
           <span className="w-9 shrink-0" />
         )}
-        {rowHasVisibilitySwitch(row, provider.source === 'user') && (
+        {evaluation ? (
+          <Switch
+            data-capability-enable-switch
+            disabled={
+              paymentRequired ||
+              (!capabilityOn &&
+                (!canReenableRow(row) || (!rowDisabledEffective(row) && !state.canSelect)))
+            }
+            checked={capabilityOn}
+            onCheckedChange={() => void toggleCapabilityRow(row)}
+            aria-label={localizedModelName(rep.name, t)}
+          />
+        ) : rowHasVisibilitySwitch(row, provider.source === 'user') && (
           <Switch
             disabled={!state.canSelect}
             checked={anyOn}

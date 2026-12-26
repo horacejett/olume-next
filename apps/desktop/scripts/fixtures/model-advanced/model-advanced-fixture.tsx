@@ -32,6 +32,10 @@ void mountPage({
     },
   } },
   render: ctx => {
+    if (ctx.case === 'decision-connection') return <ProviderConnectionDialog
+      initial={{ id: 'system-one', name: 'System One', auth: { method: 'none' },
+        runtimes: { codex: { baseUrl: 'http://127.0.0.1:18743/v1', wireProtocol: 'openai-responses', models: [] } } }}
+      onSaved={() => {}} onClose={() => {}} />;
     if (ctx.case === 'interface-connection') return <ProviderConnectionDialog
       initial={interfaceConfig} onSaved={()=>{}} onClose={()=>{}}/>;
     if (ctx.case.startsWith('interface-')) {

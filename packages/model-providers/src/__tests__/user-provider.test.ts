@@ -1808,3 +1808,13 @@ describe('imported model native engine defaults', () => {
     expect(provider.models.codex?.[0]?.defaultEnabled).toBe(true);
   });
 });
+
+it('keeps explicit System One models available without opting into a chat harness or overriding a saved opt-out', () => {
+  const model = { id: 'system-one', name: 'Classifier', mode: 'evaluation', nativeApi: 'typesafe-system-one' as const };
+  const provider = buildUserProvider({
+    id: 'local-decisions', name: 'Decisions', auth: { method: 'none' },
+    runtimes: { codex: { baseUrl: 'http://127.0.0.1:18743/v1', wireProtocol: 'openai-responses',
+      models: [model, { ...model, id: 'hidden', defaultEnabled: false }] } },
+  });
+  expect(provider.models.codex!.map(model => model.defaultEnabled)).toEqual([true, false]);
+});

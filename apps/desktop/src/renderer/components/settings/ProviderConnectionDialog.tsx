@@ -163,7 +163,7 @@ function defaultWireFor(agent: DialogAgentKind): ProviderWireProtocol {
 function modelTypeLabelKey(mode: string | undefined): string {
   if (mode === 'chat') return 'settings.providers.models.kindFilter.chat';
   const category: Record<string, string> = {
-    image_generation: 'image', video_generation: 'video', audio_speech: 'tts',
+    evaluation: 'decision', image_generation: 'image', video_generation: 'video', audio_speech: 'tts',
     audio_transcription: 'stt', audio_generation: 'audio', realtime: 'realtime', embedding: 'embedding',
   };
   return mode && category[mode] ? `newChat.modelSelector.category.${category[mode]}`
@@ -2746,13 +2746,17 @@ export function ProviderConnectionDialog({
                   </FormField>
                   <FormField id={fieldId(`${activeTab}:manualModelMode`)}
                     label={t('settings.providers.custom.fields.modelType')}
-                    hint={t('settings.providers.connection.manualModelTypeHint')}>
+                    hint={t(manualModelMode === 'evaluation'
+                      ? 'settings.providers.connection.manualDecisionHint'
+                      : 'settings.providers.connection.manualModelTypeHint')}>
                     {(control) => (
                       <Select {...control} label={t('settings.providers.custom.fields.modelType')}
+                        data-settings-search-action="Choose the type for manually entered models in the current provider draft"
                         value={manualModelMode} onValueChange={setManualModelMode}
                         options={[
                           { value: 'inherit', label: t('settings.providers.connection.modelTypeAutomatic') },
                           { value: 'chat', label: t('settings.providers.models.kindFilter.chat') },
+                          { value: 'evaluation', label: t('newChat.modelSelector.category.decision') },
                           ...([
                             ['image_generation', 'image'], ['video_generation', 'video'],
                             ['audio_speech', 'tts'], ['audio_transcription', 'stt'],
@@ -2765,9 +2769,21 @@ export function ProviderConnectionDialog({
                     const ids = [...new Set(manualModel.split(/[,\n]/).map((id) => id.trim()).filter(Boolean))];
                     patch(activeTab, (runtime) => ({ ...runtime, models: [
                       ...runtime.models.filter((model) => model.id.trim()).map(model =>
-                        ids.includes(model.id) ? { ...model, mode: manualModelMode === 'inherit' ? undefined : manualModelMode } : model),
+                        ids.includes(model.id)
+                          ? {
+                              ...model,
+                              mode: manualModelMode === 'inherit' ? undefined : manualModelMode,
+                              nativeApi: manualModelMode === 'evaluation' ? 'typesafe-system-one' as const
+                                : model.nativeApi === 'typesafe-system-one' ? undefined : model.nativeApi,
+                            }
+                          : model),
                       ...ids.filter((id) => !runtime.models.some((model) => model.id === id))
-                        .map((id) => ({ id, name: id, ...(manualModelMode === 'inherit' ? {} : { mode: manualModelMode }) })),
+                        .map((id) => ({
+                          id,
+                          name: id,
+                          ...(manualModelMode === 'inherit' ? {} : { mode: manualModelMode }),
+                          ...(manualModelMode === 'evaluation' ? { nativeApi: 'typesafe-system-one' as const } : {}),
+                        })),
                     ] }));
                     setManualModel('');
                     setManualModelMode('inherit');
