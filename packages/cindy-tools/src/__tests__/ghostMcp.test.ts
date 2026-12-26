@@ -2294,8 +2294,9 @@ describe('OLUME MCP transport', () => {
     expect(payload(await list({ name: 'nonexistent' }), true)).toMatchObject({ errorCode: 'NOT_FOUND' });
   });
 
-  it('discloses all 23 OLUME tools consistently with flat tools/list', async ({ onTestFinished }) => {
+  it('discloses all 24 OLUME tools consistently with flat tools/list', async ({ onTestFinished }) => {
     const fullDeps = fakeDeps({
+      forgeSimulate: async () => ({ ok: true }),
       updateMarket: async () => ({ ok: true }),
       uninstallPlugin: async () => ({ ok: true }),
       pluginSettings: async () => ({ ok: true }),
@@ -2310,7 +2311,7 @@ describe('OLUME MCP transport', () => {
 
     const flatList = await flat.client.listTools();
     const progressiveList = await progressive.client.listTools();
-    expect(flatList.tools).toHaveLength(23);
+    expect(flatList.tools).toHaveLength(24);
     expect(progressiveList.tools.map(tool => tool.name).sort()).toEqual(['call_tool', 'list_tools']);
     expect(progressiveList.tools.find(tool => tool.name === 'list_tools')?.annotations).toEqual({
       readOnlyHint: true,

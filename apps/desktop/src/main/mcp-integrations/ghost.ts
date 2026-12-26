@@ -96,6 +96,7 @@ import {
   pluginStoragePart,
   resolveInstalledGhost,
 } from '../../shared/pluginIdentity.js';
+import { readForgeSimulationInstall, simulateForgePlugin } from '../cindy-brain/forgeSimulation.js';
 import { HOST_CONFIRM_TIMEOUT_MS } from '../maker-ipc/hostConfirmTiming.js';
 import { bindAgentPluginUninstall, createAgentPluginUninstallPreparer } from '../cindy-brain/agentPluginUninstall.js';
 import { agentPluginOperationSchema, executePluginSettings, unconfirmedSettingsUpdate } from '../cindy-brain/agentPluginManagement.js';
@@ -2880,6 +2881,7 @@ export function getCindyGhostsMcpDeps(
         return {
           ok: true,
           action: installed.action,
+          instanceId: installedGhostStoragePart(installed.ghost),
           id: installed.ghost.manifest.id,
           name: installed.ghost.manifest.name,
           version: installed.ghost.manifest.version,
@@ -2904,6 +2906,35 @@ export function getCindyGhostsMcpDeps(
         };
       }
     },
+    ...(pluginDevices ? {
+      async forgeSimulate(request: Parameters<NonNullable<CindyGhostsMcpDeps['forgeSimulate']>>[0], signal: AbortSignal) {
+        const owner = getActiveAppSession();
+        const context = resolveSessionContext();
+        if (!owner.dataOwnerId || isAppSessionBoundaryPending() || !context?.sessionId ||
+            !context.sessionInstanceId || context.remoteHostId) {
+          return { ok: false, errorCode: 'SIMULATION_PERMISSION_DENIED', message: '请在当前账号拥有的本机任务中运行 Forge 模拟。' };
+        }
+        let assertCaller: () => void;
+        try { assertCaller = pluginDevices.captureCaller(context); }
+        catch { return { ok: false, errorCode: 'SIMULATION_AUTHORITY_CHANGED' }; }
+        const isCurrent = () => {
+          const live = getActiveAppSession();
+          if (signal.aborted || isAppSessionBoundaryPending() || owner.generation !== live.generation ||
+              owner.mode !== live.mode || owner.dataOwnerId !== live.dataOwnerId) return false;
+          try { assertCaller(); return true; }
+          catch { return false; }
+        };
+        const result = await pluginDevices.withAccountAccess(context.sessionId, () => simulateForgePlugin(request, {
+          isCurrent,
+          readInstall: id => {
+            if (ghostVisibilityDeps.isDisabledForWorkdir(id, context.workingDir ?? null)) return null;
+            const ghost = readForgeSimulationInstall(getGhostManager(), id);
+            return ghost && isGhostAvailableForActiveSession(id) ? ghost : null;
+          },
+        }, signal));
+        return isCurrent() ? result : { ok: false, errorCode: 'SIMULATION_AUTHORITY_CHANGED' };
+      },
+    } : {}),
     async forgePublish({ token }): Promise<CindyForgePublishResult> {
       const boundaryPending = isAppSessionBoundaryPending();
       const consumed = consumeForgePackForPublish(getForgePackStagingController(), {

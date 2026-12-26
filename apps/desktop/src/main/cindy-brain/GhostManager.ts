@@ -929,6 +929,13 @@ export class GhostManager {
     return this.instanceRegistryService.recordForAddress(id);
   }
 
+  readInstanceForContent(relId: string): Readonly<PluginInstanceRecord> | null {
+    this.ensureCurrentOwnerContextSync();
+    const record = this.instanceRecordForAddress(relId);
+    if (this.instanceRegistryService.isBlocked()) throw new Error('Plugin instance registry is unavailable');
+    return record?.contentRelId === relId ? { ...record } : null;
+  }
+
   /** Author management must not turn an unreadable installation scan into "not installed". */
   assertContributionReadAvailable(ghostId?: string): void {
     this.ensureCurrentOwnerContextSync();
