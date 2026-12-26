@@ -23,7 +23,7 @@ const authorized: InstalledGhost = {
 };
 const pluginId = installedGhostStoragePart(authorized);
 
-function controlHarness() {
+function controlPorts() {
   const availableGhosts = () => [authorized];
   const getGhostOwnerPushStamp = () => state.generation;
   const isGhostOwnerStampCurrent = (owner: number) => state.generation === owner;
@@ -54,9 +54,27 @@ function controlHarness() {
     // @control-deps
   };
   // @control-runner
-  const h = makeHarness({ runnerImpl: runner.fire, resolvePreRunPlugin: deps.resolvePreRunPlugin });
-  _scheduler = h.scheduler;
-  return { h, sent: sent.promise, gateway, wake, sendToGhost, promptRunner, scriptRunner, notifier, log };
+  return {
+    runner,
+    resolvePreRunPlugin: deps.resolvePreRunPlugin,
+    attach(scheduler: typeof _scheduler) {
+      _scheduler = scheduler;
+    },
+    sent: sent.promise,
+    gateway,
+    wake,
+    sendToGhost,
+    promptRunner,
+    scriptRunner,
+    notifier,
+    log,
+  };
+}
+function controlHarness() {
+  const ports = controlPorts();
+  const h = makeHarness({ runnerImpl: ports.runner.fire, resolvePreRunPlugin: ports.resolvePreRunPlugin });
+  ports.attach(h.scheduler);
+  return { h, ...ports };
 }
 
 // 只运行固定的合成回复。Worker 通过结构化消息接收事件，不执行插件代码。
@@ -84,6 +102,15 @@ async function reply(
   }
 }
 
+function waitForCheck(sent: Promise<GhostPipeEventPush>, running: Promise<unknown>) {
+  return Promise.race([
+    sent,
+    running.then(() => {
+      throw Error("收到插件检查前调度已结束");
+    }),
+  ]);
+}
+
 const cases = [
   { mode: "allow", status: "success" },
   { mode: "skip", status: "skipped" },
@@ -104,12 +131,7 @@ test.each(cases)("运行前插件检查与云端租约 $mode → $status", async
     expect(input.preRunPlugin).toEqual(preRunPlugin);
     expect(await h.scheduler.get(saved.id)).toMatchObject({ primaryHostKey: key, preRunPlugin });
     const running = h.scheduler.runNow(saved.id);
-    const msg = await Promise.race([
-      sent,
-      running.then(() => {
-        throw Error("收到插件检查前调度已结束");
-      }),
-    ]);
+    const msg = await waitForCheck(sent, running);
     expect(msg).toMatchObject({
       name: point,
       hookId: expect.any(String),

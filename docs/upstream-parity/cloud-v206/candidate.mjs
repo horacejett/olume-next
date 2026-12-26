@@ -1,4 +1,5 @@
 // 只读导出桌面 Git 快照，云端、客户端和合成数据都在本机。禁止回退到桌面工作树源码。
+import { buildSender } from "./candidate-mixed.mjs";
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
@@ -18,9 +19,16 @@ import assert from "node:assert/strict";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const baseline = process.argv.includes("--baseline");
-const revision = baseline
-  ? "f061e070be0244cd6bd2ee7c16f15838bd397871"
-  : "4351931a7f77d1456ab0f46edbd05f4d73f1d050";
+const coldOnly = process.argv.includes("--cold-only");
+const mixed = process.argv.includes("--mixed");
+const cold = coldOnly || mixed || process.argv.includes("--cold");
+assert(!baseline || !cold, "旧候选没有本轮冷恢复入口");
+const revisions = {
+  cold: "e9feb7e392d302244e48da6df0acd622ff89a8ce",
+  baseline: "f061e070be0244cd6bd2ee7c16f15838bd397871",
+  integration: "4351931a7f77d1456ab0f46edbd05f4d73f1d050",
+};
+const revision = revisions[cold ? "cold" : baseline ? "baseline" : "integration"];
 assert(process.argv[2], "请指定已安装依赖且包含候选提交的本地桌面仓");
 const repo = resolve(process.argv[2]);
 const work = join(root, ".codex-audit");
@@ -61,6 +69,15 @@ const tests = [
         "main/cindy-brain/__tests__/scheduleControlPointGate",
         "main/scheduler-host/__tests__/schedulerQueueWiring",
       ]),
+  ...(cold
+    ? [
+        "main/device-link/__tests__/offlineInboxIntentStore",
+        "renderer/features/device-link/__tests__/offlineInboxReplay",
+        "main/maker-ipc/__tests__/sessionHandoffIpc",
+        "main/localDb/__tests__/agentInputQueueSnapshotsPersistence",
+        "main/scheduler-host/__tests__/storage.db",
+      ]
+    : []),
 ].map((name) => "src/" + name + ".test.ts");
 try {
   const required = ["08e511529bc05881aa2ca053c3be25f303ad0857", "14a73c5a293064ccd45866329a9e551700da34ec"];
@@ -82,6 +99,9 @@ try {
     revision,
     "apps/desktop/src",
     "apps/desktop/resources",
+    ...(cold
+      ? ["apps/desktop/drizzle", "apps/desktop/native/sqlite-vec/" + process.platform + "-" + process.arch]
+      : []),
     "tools",
     "apps/desktop/package.json",
     "apps/desktop/env.d.ts",
@@ -189,6 +209,38 @@ try {
         .replace("// @control-deps", () => deps)
         .replace("// @control-runner", () => runner);
   }
+  if (cold) {
+    if (mixed) {
+      buildSender({ repo, cwd, git, fragment });
+      env.OLUME_COLD_MIXED = "1";
+    }
+    const patch = fragment(
+      join(cwd, "src/main/localDb/ipc/sessions.ts"),
+      "async function writeSessionPatch(",
+      "async function setTerminalSessionStatus(",
+    );
+    assert(patch.includes("inboxHandledWhere("));
+    const queued = fragment(
+      join(cwd, "src/main/localDb/__tests__/agentInputQueueSnapshotsPersistence.test.ts"),
+      "function queued(",
+      "function installDb(",
+    );
+    // 只装入主进程的真实异常映射，避免启动整机 IPC 依赖的其他设备服务。
+    const ipc = join(cwd, "src/main/device-link/ipc.ts");
+    const errors =
+      fragment(ipc, "const DEVICE_LINK_CODE_MAP:", "/**") +
+      fragment(ipc, "function rethrowDeviceLinkError(", "/** ServerApiError");
+    const validate = fragment(
+      join(cwd, "src/main/maker-ipc/register.ts"),
+      "validate: async (deviceId, input) => {",
+      "\n  });\n\n  initializeBotAuthorizationHost",
+    );
+    assert(validate.includes("'validate-task-action'"));
+    const relay = readFileSync(new URL("./candidate-relay.ts", import.meta.url), "utf8");
+    const recovery = readFileSync(new URL("./candidate-cold.ts", import.meta.url), "utf8");
+    suite +=
+      "\n" + patch + queued + errors + relay + recovery.replace("// @validate-handoff", () => validate);
+  }
   writeFileSync(join(cwd, loop), suite);
   if (process.argv.includes("--typecheck")) {
     // 桌面和云仓各有自己的依赖树。只在导出目录恢复工作区链接，按云宿主的 Node 22 类型检查。
@@ -238,19 +290,27 @@ try {
         },
       }),
   );
-  execFileSync(
-    process.execPath,
-    [
-      join(repo, "node_modules/vitest/vitest.mjs"),
-      "run",
-      "--config",
-      config,
-      "--no-cache",
-      "--maxWorkers=2",
-      "--minWorkers=1",
-    ],
-    { cwd, env, stdio: "inherit" },
-  );
+  const command = [
+    join(repo, "node_modules/vitest/vitest.mjs"),
+    "run",
+    "--config",
+    config,
+    "--no-cache",
+    "--maxWorkers=2",
+    "--minWorkers=1",
+  ];
+  if (cold) {
+    // 每段都是独立 Node 进程。仅保留本次临时目录，不传递登录令牌、对象或内存中的授权。
+    const epoch = String(Date.now());
+    for (const phase of ["write", "takeover", "disconnect", "replay", "verify"]) {
+      execFileSync(process.execPath, [...command, loop, "-t", "冷恢复"], {
+        cwd,
+        env: { ...env, OLUME_COLD_PHASE: phase, OLUME_COLD_EPOCH: epoch },
+        stdio: "inherit",
+      });
+    }
+  }
+  if (!coldOnly) execFileSync(process.execPath, command, { cwd, env, stdio: "inherit" });
 } finally {
   rmSync(data, { recursive: true, force: true });
   rmSync(dir, { recursive: true, force: true });

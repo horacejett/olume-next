@@ -28,7 +28,7 @@ import type { InstalledGhost, GhostScheduleDraftPush } from "./src/shared/ghost.
 import type { FireContext, Schedule, ScheduleRunner } from "@cindy/maker-scheduler";
 
 const state = vi.hoisted(() => ({
-  handlers: new Map<string, (event: unknown, input: unknown) => Promise<Schedule>>(),
+  handlers: new Map<string, (event: unknown, input: unknown, extra?: unknown) => Promise<unknown>>(),
   url: "",
   token: "",
   deviceId: "computer-a",
@@ -51,6 +51,11 @@ vi.mock("./src/main/appSessionState.js", () => ({
 }));
 vi.mock("./src/main/localDb/ipc/sessions.js", () => ({ broadcastSessionPatched: vi.fn() }));
 vi.mock("./src/main/localDb/client/current.js", () => ({
+  getCurrentDbClientSnapshot: () => ({
+    client: { drizzle: state.db },
+    userId: "test-owner",
+    clientEpoch: state.generation,
+  }),
   getCurrentDbClientUserId: () => "test-owner",
   getDbClient: () => ({ drizzle: state.db }),
 }));
@@ -68,11 +73,12 @@ vi.mock("./src/main/authManager.js", () => ({
 }));
 vi.mock("./src/main/i18n.js", () => ({ getResolvedMainLocale: () => "zh-CN" }));
 vi.mock("./src/main/logger.js", () => ({
+  maskPath: (path: string) => path,
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("electron", () => ({
   ipcMain: {
-    handle: (name: string, handler: (event: unknown, input: unknown) => Promise<Schedule>) =>
+    handle: (name: string, handler: (event: unknown, input: unknown, extra?: unknown) => Promise<unknown>) =>
       state.handlers.set(name, handler),
   },
   BrowserWindow: { getAllWindows: () => [] },
@@ -98,7 +104,7 @@ vi.mock("electron", () => ({
 }));
 vi.mock("./src/main/cindy-brain/index.js", () => ({ getGhostManager: () => null }));
 vi.mock("./src/main/device-link/broadcast-tap.js", () => ({ tapWindowBroadcast: vi.fn() }));
-vi.mock("./src/main/device-link/invoke-context.js", () => ({ isDeviceLinkInvoke: () => false }));
+
 vi.mock("./src/main/agent-island/service.js", () => ({ getAgentIslandService: () => null }));
 vi.mock("./src/main/maker-host/session-provider-store.js", () => ({ getSessionProvider: vi.fn() }));
 vi.mock("./src/main/maker-host/active-catalog.js", () => ({ getActiveCatalog: vi.fn() }));
@@ -131,8 +137,8 @@ afterEach(() => {
   expect(state.listeners.size).toBe(0);
 });
 
-async function signedIn() {
-  const server = await fixture();
+async function signedIn(directory?: string) {
+  const server = await fixture(directory);
   const alice = await server.login("alice", state.deviceId);
   state.url = server.base;
   state.token = alice.accessToken;
@@ -150,6 +156,10 @@ function plugin(db: DatabaseSync, selected: InstalledGhost = ghost) {
       .all(...params)
       .map((row) => Object.values(row)),
   }));
+  return automationPlugin(selected);
+}
+
+function automationPlugin(selected: InstalledGhost) {
   const confirm = vi.fn(async () => true);
   const access = createPluginAutomationHostAccess({ account: pluginAutomationAccount, confirm, t: (s) => s });
   const service = new PluginDeviceSync({
@@ -175,12 +185,7 @@ function plugin(db: DatabaseSync, selected: InstalledGhost = ghost) {
   };
 }
 
-async function saveDraft(
-  h: ReturnType<typeof makeHarness>,
-  selected: InstalledGhost,
-  instance: string,
-  preRunCheck = false,
-) {
+function prepareDraft(selected: InstalledGhost, instance: string, preRunCheck: boolean, persistent = false) {
   const drafts: GhostScheduleDraftPush[] = [];
   const slot = new GhostScheduleSlot({
     getGhost: () => selected,
@@ -201,8 +206,27 @@ async function saveDraft(
   const intent = readPluginScheduleCreateIntent(
     pluginScheduleNavigationState({ kind: "plugin-schedule-draft", ...drafts[0] }),
   )!;
-  const input = buildScheduleInput(makeForm(buildPluginScheduleFormOverrides(intent)));
+  const input = buildScheduleInput(
+    makeForm({
+      ...buildPluginScheduleFormOverrides(intent),
+      ...(persistent ? { persistentSession: true, useWorktree: false } : {}),
+    }),
+  );
   expect(input.primaryHostKey).toBe(key);
+  return { input, draft: drafts[0] };
+}
+
+async function createFromDraft(input: ReturnType<typeof buildScheduleInput>) {
+  return (await state.handlers.get("maker:schedule:create")!({}, input)) as Schedule;
+}
+
+async function saveDraft(
+  h: ReturnType<typeof makeHarness>,
+  selected: InstalledGhost,
+  instance: string,
+  preRunCheck = false,
+) {
+  const { input, draft } = prepareDraft(selected, instance, preRunCheck);
   expect(h.storage.schedules.size).toBe(0);
   registerScheduleHandlers();
   // 创建入口只应调用内存调度器。若绕过引擎访问桌面持久库，立即失败。
@@ -212,11 +236,11 @@ async function saveDraft(
       throw Error("合成任务禁止访问桌面持久库");
     }),
   );
-  const saved = await state.handlers.get("maker:schedule:create")!({}, input);
+  const saved = await createFromDraft(input);
   expect(saved.primaryHostKey).toBe(key);
   expect(await h.scheduler.get(saved.id)).toMatchObject({ primaryHostKey: key });
   expect(state.actions).toEqual([]);
-  return { saved, draft: drafts[0], input };
+  return { saved, draft, input };
 }
 
 test("插件确认、草稿、表单、IPC 保存和调度器走同一组织键，实际续租后释放", async () => {

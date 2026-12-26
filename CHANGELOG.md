@@ -6,6 +6,8 @@
 
 ## 未发布
 
+- 增加同账户两台电脑的调度接管、交接队列和离线完成冷恢复验收。用 v206 原发送端复验双向回连与禁止回连两种情况。现有桌面缺单向交接租约，受限时只查询能力。未更改服务与正式协商。[五次独立启动与混合版本验证](docs/upstream-parity/cloud-v206/cold-handoff.md)
+
 - 独立云验收新增 5 项运行前插件检查，覆盖允许、跳过、阻止、暂停与等待期间换机。复验同号重放、并发争租和释放后再领租，保留原候选入口。仅改验证脚本和记录。[运行前检查与租约联验](docs/upstream-parity/cloud-v206/schedule-control.md)
 - 0.1.55 候选在关闭协商、重启或冷恢复后，拒绝用失效的认领回执确认主力。未协商过安装保护的旧端仍有同机误停用风险。未开启正式协商。[冷恢复证据](docs/upstream-parity/cloud-v206/recovery.md)
 - 0.1.55 候选支持插件自动化按账号和插件指定一台执行电脑。切换后旧电脑不能续租，新电脑须等旧任务释放或租期届满。撤权和重新登记后须重新选择。仅完成隔离回环验证，未部署。[接口](docs/upstream-parity/cloud-v206/automation-host.md)及[候选联验](docs/upstream-parity/cloud-v206/integration.md)
