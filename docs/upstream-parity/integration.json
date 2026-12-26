@@ -5397,6 +5397,32 @@
           "if (handleComposerListTab(view, event)) {"
         ]
       ]
+    },
+    {
+      "name": "群内 BOT 权限、鉴权恢复与原始 HTML 附件",
+      "id": "dba80cf32374acde2d03eec203f61d15af076dea",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/chatServer.ts",
+          "To send a file, or an image you made, to the group"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/chatServer.ts",
+          "const payload = { operationId: randomUUID(), actorId, access, expectedRevision };"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/ChatBotAccessField.tsx",
+          "if (result.ok) setChosen(access);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/__tests__/chatServer.test.ts",
+          "const html = mode === 'html-link' || mode === 'html-receipt';"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/__tests__/ChatGroupSettings.test.tsx",
+          "await screen.findByText(key('accessUnavailable'));"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -5608,7 +5634,7 @@
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
-    "main": "1bfae2fd42c76534e7f010ee91857215ea591006",
+    "main": "a176502cc200512f5e0b6a28e91f4be467b7c5b2",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
@@ -5620,7 +5646,9 @@
       "codex/h5-v206-entry-audit": "3cee405580b72ae950a94f9bc73b505736d38b4a",
       "codex/h5-v206-search-audio": "99c6ab3cc55335530c04286da642d82c04edcdde",
       "codex/h5-v206-recovery": "1b9d4de5317a65b9040ed5bcc111f976ce89938b",
-      "codex/h5-v206-queue-history": "5471a45fbb08390b72ef38cf0685eb5bc0f68aaa"
+      "codex/h5-v206-queue-history": "5471a45fbb08390b72ef38cf0685eb5bc0f68aaa",
+      "codex/h5-v206-device-recovery": "978b364cbf48498449b96c19dbc7e2fba39b198d",
+      "codex/h5-v206-filter-recovery": "b27ecac32156db2050bc17cd0b733fe385c1e2fd"
     }
   },
   "exactDeltaPaths": [
