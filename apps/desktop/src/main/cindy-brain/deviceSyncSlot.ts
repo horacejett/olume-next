@@ -3,7 +3,7 @@ export { PLUGIN_SYNC_CHANNEL } from '@cindy/device-link';
 import { randomUUID } from 'node:crypto';
 import type { InstalledGhost } from '../../shared/ghost.js';
 import { ghostInstallApprovalToken } from '../../shared/ghost.js';
-import { installedGhostStoragePart } from '../../shared/pluginIdentity.js';
+import { installedGhostStoragePart, pluginAutomationHostKey } from '../../shared/pluginIdentity.js';
 import {
   encryptContactsSyncBytes,
   decryptContactsSyncBytes,
@@ -17,6 +17,8 @@ import type { ContactsSyncKeyStore } from '../contacts-sync/keyStore.js';
  */
 const MAX_BYTES = PLUGIN_SYNC_MAX_BYTES;
 const TIMEOUT_MS = 30_000;
+const MAX_GLOBAL_IN_FLIGHT = 32;
+const MAX_PER_PLUGIN_HOST_IN_FLIGHT = 2;
 type Identity = { namespace: string | null; id: string };
 type Packet = {
   version: 1;
@@ -31,8 +33,27 @@ export interface PluginSyncTransport {
   allowed(peer: string): boolean;
   send(peer: string, frame: unknown): void;
 }
+export interface AutomationHostSelectionChoice {
+  revision: number;
+  useThisDevice: boolean;
+  targetDeviceId?: string;
+  targetDeviceName?: string | null;
+  clearAnyDevice?: boolean;
+}
+export function supportsPluginAutomationHost(ghost: InstalledGhost | null): boolean {
+  return Boolean(
+    ghost && (
+      ghost.manifest.agent?.schedule === true ||
+      ghost.manifest.launch === 'resident' ||
+      ghost.manifest.node?.lifecycle === 'resident' ||
+      ghost.manifest.agent?.tasks === true ||
+      ghost.manifest.agent?.targets === true
+    ),
+  );
+}
 interface Deps {
   scope(): string;
+  automationHost?(ghost: InstalledGhost, key: string, choice: AutomationHostSelectionChoice | null, current: () => boolean): Promise<unknown>;
   keys: Pick<
     ContactsSyncKeyStore,
     'prepare' | 'getIdentity' | 'getPeerPublicKey' | 'pinPeerPublicKey'
@@ -41,6 +62,12 @@ interface Deps {
   listGhosts(): InstalledGhost[];
   deliver(ghost: InstalledGhost, message: unknown, isCurrent: () => boolean): Promise<boolean>;
 }
+type HostRequest = {
+  instance: string;
+  selecting: boolean;
+  current(): boolean;
+  promise: Promise<unknown>;
+};
 type Pending = {
   peer: string;
   plugin: Identity;
@@ -77,6 +104,7 @@ export class PluginDeviceSync {
   private active = false;
   private generation = 0;
   private scope = '';
+  private readonly hostRequests = new Set<HostRequest>();
   private readonly pending = new Map<string, Pending>();
   private readonly incoming = new Map<string, Incoming>();
   private readonly keyReplies = new Map<string, number>();
@@ -175,8 +203,33 @@ export class PluginDeviceSync {
     };
   }
   private atCapacity(instance: string): boolean {
-    return this.pending.size + this.incoming.size >= 32 ||
+    return this.pending.size + this.incoming.size + this.hostRequests.size >= MAX_GLOBAL_IN_FLIGHT ||
       [...this.pending.values(), ...this.incoming.values()].filter(p => p.instance === instance).length >= 2;
+  }
+  private atHostCapacity(instance: string): boolean {
+    return this.pending.size + this.incoming.size + this.hostRequests.size >= MAX_GLOBAL_IN_FLIGHT ||
+      [...this.hostRequests].filter(p => p.instance === instance).length >= MAX_PER_PLUGIN_HOST_IN_FLIGHT;
+  }
+  private handleHostRequest(ghost: InstalledGhost, instance: string, key: string,
+    choice: AutomationHostSelectionChoice | null, current: () => boolean): Promise<unknown> {
+    const active = [...this.hostRequests].find(r => r.instance === instance && r.current());
+    if (active?.selecting) return Promise.resolve(error('SYNC_BUSY'));
+    if (active && !choice) return active.promise;
+    if (this.atHostCapacity(instance)) return Promise.resolve(error('SYNC_BUSY'));
+    if (active) active.current = () => false;
+    const request: HostRequest = { instance, selecting: !!choice, current, promise: Promise.resolve() };
+    this.hostRequests.add(request);
+    request.promise = (async () => {
+      try {
+        const result = await this.deps.automationHost!(ghost, key, choice, () => request.current());
+        return request.current() ? result : error('SYNC_RESULT_UNKNOWN');
+      } catch {
+        return error('AUTOMATION_HOST_UNAVAILABLE');
+      } finally {
+        this.hostRequests.delete(request);
+      }
+    })();
+    return request.promise;
   }
   async handle(instance: string, raw: unknown): Promise<unknown> {
     if (this.scope !== this.deps.scope()) this.reset();
@@ -191,6 +244,38 @@ export class PluginDeviceSync {
         peers: this.active ? (this.transport?.peers() ?? []) : [],
         maxBytes: MAX_BYTES,
       };
+    if (raw.op === 'automationHost' || raw.op === 'selectAutomationHost') {
+      const ghost = this.deps.getGhost(instance);
+      if (!supportsPluginAutomationHost(ghost) || !this.deps.automationHost) return error('UNSUPPORTED_CAPABILITY');
+      const current = this.capture(instance);
+      if (!current?.()) return error('SYNC_OFFLINE');
+      const key = pluginAutomationHostKey(plugin.namespace, plugin.id);
+      let choice: AutomationHostSelectionChoice | null = null;
+      if (raw.op === 'selectAutomationHost') {
+        if (typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 0 || typeof raw.useThisDevice !== 'boolean') {
+          return error('INVALID_PARAMS');
+        }
+        const targetDeviceId = raw.targetDeviceId;
+        if (targetDeviceId !== undefined && (raw.useThisDevice || typeof targetDeviceId !== 'string' ||
+          targetDeviceId.length < 1 || targetDeviceId.length > 128 || targetDeviceId.includes('\0') || /[\uD800-\uDFFF]/u.test(targetDeviceId))) {
+          return error('INVALID_PARAMS');
+        }
+        const clearAnyDevice = raw.clearAnyDevice;
+        if (clearAnyDevice !== undefined && (typeof clearAnyDevice !== 'boolean' || (clearAnyDevice && (raw.useThisDevice || targetDeviceId !== undefined)))) {
+          return error('INVALID_PARAMS');
+        }
+        const targetDeviceName = typeof targetDeviceId === 'string'
+          ? (this.transport?.peers().find(p => p.deviceId === targetDeviceId)?.deviceName ?? null)
+          : undefined;
+        choice = {
+          revision: raw.revision,
+          useThisDevice: raw.useThisDevice,
+          ...(typeof targetDeviceId === 'string' ? { targetDeviceId, targetDeviceName } : {}),
+          ...(clearAnyDevice ? { clearAnyDevice: true } : {}),
+        };
+      }
+      return this.handleHostRequest(ghost!, instance, key, choice, current);
+    }
     if (raw.op === 'reply') {
       const p = typeof raw.requestId === 'string' ? this.incoming.get(raw.requestId) : null;
       if (!p || p.instance !== instance) return error('SYNC_REQUEST_EXPIRED');

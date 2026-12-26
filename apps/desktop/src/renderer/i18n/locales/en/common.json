@@ -7808,7 +7808,11 @@
         "viewAllPermissions": "See All",
         "permissionsDialogDescription": "All {{count}} permissions requested by this Plugin",
         "closeDialog": "Close Dialog",
-        "resetPlacement": "Reset to default position"
+        "resetPlacement": "Reset to default position",
+        "automationHostSelect": "Use this computer for {{name}}’s automatic tasks?",
+        "automationHostSelectOther": "Use {{device}} as the automation host for {{name}}?",
+        "automationHostClear": "Clear the primary computer for {{name}}’s automatic tasks?",
+        "automationHostClearCurrent": "Clear the current automation host for {{name}}?"
       },
       "contents": {
         "mainView": "Main view",

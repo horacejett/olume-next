@@ -1,6 +1,8 @@
 import { isValidPluginNamespace } from '@cindy/plugin-protocol';
 import { ghostInstallApprovalToken, ghostPartition, isValidGhostId, type GhostInstallApproval } from './ghost.js';
 
+export const LOCAL_PLUGIN_NAMESPACE = 'local';
+
 interface InstalledGhostIdentitySource {
   manifest: { id: string };
   dir?: string;
@@ -26,6 +28,11 @@ type PluginNamespaceState =
 export interface PluginLogicalIdentity {
   namespace: string | null;
   ghostId: string;
+}
+
+export function pluginAutomationHostKey(namespace: string | null, ghostId: string): string {
+  const channel = namespace === null ? 'public' : namespace === LOCAL_PLUGIN_NAMESPACE ? 'local' : 'org.' + namespace;
+  return channel + '/' + ghostId;
 }
 
 export function resolvePluginNamespaceState(raw: unknown): PluginNamespaceState {

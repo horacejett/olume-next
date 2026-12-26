@@ -60,6 +60,11 @@ export interface ApiFetchOptions {
    * 读取端点，不能把新区域 token 发到首次请求的旧区域。
    */
   baseUrl: string | (() => string);
+  /** Revalidate the owner and endpoint on each attempt, including a retry after refresh. */
+  beforeHop?: (resolvedBaseUrl: string) => void;
+  /** Recheck authority after request preparation, immediately before transport. */
+  beforeDispatch?: () => void;
+  signal?: AbortSignal;
   /** Abort the request after this many milliseconds; 0 disables the deadline. */
   timeoutMs?: number;
   /** Keep upstream response/network details out of local logs for sensitive flows. */
@@ -93,6 +98,8 @@ async function rawFetch<T>(apiPath: string, opts: ApiFetchOptions): Promise<RawR
   if (!baseUrl.trim()) {
     throw new ServerApiError('UNSUPPORTED_CAPABILITY', 0, 'Service is not configured.');
   }
+  opts.signal?.throwIfAborted();
+  opts.beforeHop?.(baseUrl);
   const url = baseUrl + apiPath;
   const method = opts.method ?? 'GET';
   const headers: Record<string, string> = {
@@ -113,12 +120,16 @@ async function rawFetch<T>(apiPath: string, opts: ApiFetchOptions): Promise<RawR
   const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const body = opts.bodyFactory ? opts.bodyFactory() : opts.body;
+    const signal = controller && opts.signal
+      ? AbortSignal.any([controller.signal, opts.signal]) : opts.signal ?? controller?.signal;
+    signal?.throwIfAborted();
+    opts.beforeDispatch?.();
     const response = await net.fetch(url, {
       method,
       headers,
       cache: opts.cache,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: controller?.signal,
+      signal,
     });
     let data: T | null = null;
     try {
@@ -152,6 +163,7 @@ async function rawFetch<T>(apiPath: string, opts: ApiFetchOptions): Promise<RawR
  */
 export async function serverApiFetch<T>(apiPath: string, opts: ApiFetchOptions): Promise<T> {
   let result = await rawFetch<T>(apiPath, opts);
+  opts.signal?.throwIfAborted();
   let refreshedAndRetried = false;
   const firstCode = readErrorCode(result.data) ?? statusToCode(result.status);
 
@@ -165,6 +177,7 @@ export async function serverApiFetch<T>(apiPath: string, opts: ApiFetchOptions):
     if (refreshed) {
       refreshedAndRetried = true;
       result = await rawFetch<T>(apiPath, opts);
+      opts.signal?.throwIfAborted();
     }
   }
 

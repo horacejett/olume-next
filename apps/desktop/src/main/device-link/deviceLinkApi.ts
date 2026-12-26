@@ -18,6 +18,18 @@ export function officialDeviceLinkApiBase(): string {
   return getClientEndpoint('deviceLinkApiBaseUrl');
 }
 
+export function createOfficialDeviceLinkApiFetch({ getClientEndpoint, serverApiFetch }: {
+  getClientEndpoint(key: 'deviceLinkApiBaseUrl'): string;
+  serverApiFetch: typeof import('../serverApiClient.js').serverApiFetch;
+}) {
+  return function officialDeviceLinkApiFetch<T>(
+    apiPath: string,
+    opts: Omit<ApiFetchOptions, 'baseUrl' | 'token' | 'authorization'> = {},
+  ): Promise<T> {
+    return serverApiFetch<T>(apiPath, { ...opts, baseUrl: () => getClientEndpoint('deviceLinkApiBaseUrl') });
+  };
+}
+
 export function deviceLinkApiFetch<T>(
   apiPath: string,
   opts: Omit<ApiFetchOptions, 'baseUrl' | 'token' | 'authorization'> = {},

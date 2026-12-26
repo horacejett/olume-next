@@ -39,6 +39,23 @@ describe('serverApiFetch', () => {
     vi.clearAllMocks();
   });
 
+  it('revalidates automation ownership before retrying a write after refresh', async () => {
+    const beforeDispatch = vi.fn();
+    let current = true;
+    const beforeHop = vi.fn(() => { if (!current) throw new Error('Owner changed'); });
+    mocks.refresh.mockImplementationOnce(async () => {
+      current = false;
+      return true;
+    });
+    mocks.netFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'TOKEN_EXPIRED' } }), { status: 401 }));
+    await expect(serverApiFetch('/api/device-link/plugin-automation-host', {
+      baseUrl: 'https://devices.example.test', method: 'PUT', beforeHop, beforeDispatch,
+    })).rejects.toThrow('Owner changed');
+    expect(beforeHop).toHaveBeenCalledTimes(2);
+    expect(beforeDispatch).toHaveBeenCalledOnce();
+    expect(mocks.netFetch).toHaveBeenCalledOnce();
+  });
+
   // Unit: exercise the real quota reader through the HTTP client. Previously its
   // mocked client hid recurring warnings for a successful legacy fallback.
   it.each([

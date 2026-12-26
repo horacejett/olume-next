@@ -7777,7 +7777,11 @@
         "viewAllPermissions": "더 보기",
         "permissionsDialogDescription": "이 Plugin이 요청하는 전체 {{count}}개 권한",
         "closeDialog": "대화 상자 닫기",
-        "resetPlacement": "기본 위치로 복원"
+        "resetPlacement": "기본 위치로 복원",
+        "automationHostSelect": "이 컴퓨터를 {{name}} 자동 작업의 기본 기기로 지정할까요?",
+        "automationHostSelectOther": "「{{device}}」을(를) {{name}} 자동 작업의 기본 기기로 지정할까요?",
+        "automationHostClear": "이 컴퓨터의 {{name}} 자동 작업 기본 기기 지정을 해제할까요?",
+        "automationHostClearCurrent": "{{name}} 자동 작업에 현재 지정된 기본 기기를 해제할까요?"
       },
       "contents": {
         "mainView": "메인 보기",

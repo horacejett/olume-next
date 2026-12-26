@@ -7776,7 +7776,11 @@
         "viewAllPermissions": "さらに表示",
         "permissionsDialogDescription": "この Plugin が要求する全 {{count}} 項目の権限",
         "closeDialog": "ダイアログを閉じる",
-        "resetPlacement": "既定の位置に戻す"
+        "resetPlacement": "既定の位置に戻す",
+        "automationHostSelect": "このコンピュータで「{{name}}」の自動タスクを実行しますか？",
+        "automationHostSelectOther": "「{{device}}」で「{{name}}」の自動タスクを実行しますか？",
+        "automationHostClear": "「{{name}}」の自動タスク用コンピュータの指定を解除しますか？",
+        "automationHostClearCurrent": "「{{name}}」の自動タスクに現在指定されているコンピュータを解除しますか？"
       },
       "contents": {
         "mainView": "メインビュー",

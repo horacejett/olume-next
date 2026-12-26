@@ -108,6 +108,7 @@ import { agentPluginOperationSchema, executePluginSettings, unconfirmedSettingsU
 import { withCardToken } from '../cindy-brain/cardService.js';
 import { drainGhostCallMedia } from '../cindy-brain/ghostMediaLedger.js';
 import {
+  executeAgentPluginOperation,
   findGhostForInstanceId,
   uninstallGhostAndCleanup,
   getGhostCardService,
@@ -1933,6 +1934,54 @@ export function getCindyGhostsMcpDeps(
     }
     return result;
   };
+  const pluginAutomationHost: NonNullable<CindyGhostsMcpDeps['pluginAutomationHost']> = (target, operation, signal) => {
+    const parsed = agentPluginOperationSchema.safeParse({ kind: 'automation-host', operation });
+    if (!parsed.success || parsed.data.kind !== 'automation-host') return Promise.resolve({ ok: false, errorCode: 'INVALID_PARAMS' });
+    const request = parsed.data;
+    const select = request.operation.action === 'select' ? request.operation : null;
+    return runDeviceOperation(target.device, select !== null, signal, async (remote, assertCurrent, label, targetId, context) => {
+      const { ghostId, namespace } = target;
+      const confirmSelection = select ? async (confirmationSignal = signal) => {
+        assertCurrent();
+        if (!context?.sessionId || !context.sessionInstanceId || !hostDeps.requestHostPermission) {
+          return false;
+        }
+        const decision = await hostDeps.requestHostPermission(context.sessionId, context.sessionInstanceId, {
+          kind: 'permission', requestId: randomUUID(), toolName: 'ghost_automation_host',
+          input: { ghost_id: ghostId, namespace, device: targetId, revision: select.revision },
+          title: t('settings.ghosts.detail.automationHostSelect').replace('{{name}}', () => ghostId),
+          description: label,
+          metadata: { hostOwnedConfirmation: 'ghost-automation-host' },
+        }, confirmationSignal ?? new AbortController().signal);
+        if (!decision || decision.kind !== 'permission' || decision.behavior !== 'allow') return false;
+        assertCurrent();
+        return true;
+      } : undefined;
+      if (remote) return remote.plugin({ ghostId, namespace }, request, confirmSelection);
+      const resolved = resolveInstalledGhost(getGhostManager().list(), ghostId, namespace);
+      if (resolved.status !== 'unique' || resolved.ghost.namespaceState !== 'confirmed' || resolved.ghost.namespace !== namespace) {
+        return { ok: false, errorCode: resolved.status === 'ambiguous' ? 'GHOST_AMBIGUOUS' : 'GHOST_NOT_FOUND' };
+      }
+      const id = installedGhostStoragePart(resolved.ghost);
+      const workdir = context.workingDir;
+      if (ghostVisibilityDeps.isDisabledForWorkdir(id, workdir ?? null)) {
+        return { ok: false, errorCode: 'GHOST_DISABLED_IN_WORKDIR' };
+      }
+      const approval = ghostInstallApprovalToken(resolved.ghost.approval);
+      const current = () => {
+        try {
+          assertCurrent();
+          const live = classifyInstalledGhostVisibility(resolved.ghost, workdir ?? null, ghostVisibilityDeps);
+          return live.ok && live.ghost.approval.state === 'approved' && ghostInstallApprovalToken(live.ghost.approval) === approval;
+        } catch { return false; }
+      };
+      if (!current()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+      if (confirmSelection && !await confirmSelection()) return { ok: false, errorCode: 'MUTATION_CANCELLED' };
+      if (!current()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+      const reply = await executeAgentPluginOperation(resolved.ghost, request, current);
+      return current() ? reply : { ok: false, errorCode: select ? 'AUTOMATION_HOST_RESULT_UNKNOWN' : 'PERMISSION_DENIED' };
+    });
+  };
   const prepareAgentPluginUninstall = createAgentPluginUninstallPreparer(
     () => getGhostManager().list(),
     ghost => bindAgentPluginUninstall(ghost, findGhostForInstanceId, (id, _approval, assertCurrent) =>
@@ -1981,7 +2030,7 @@ export function getCindyGhostsMcpDeps(
     return { context: context!, assert: () => assert(), assertAccepted: () => assert(true) };
   };
   const mcpDeps = {
-    ...(pluginDevices ? { uninstallPlugin, pluginSettings } : {}),
+    ...(pluginDevices ? { uninstallPlugin, pluginSettings, pluginAutomationHost } : {}),
     ...(pluginDevices?.captureTarget && pluginDevices.invoke ? {
       pluginOperationReceipt: (device: string, operationId: string, signal?: AbortSignal) =>
         runDeviceOperation(device, false, signal, async remote => remote

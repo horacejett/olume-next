@@ -1375,6 +1375,14 @@ const GHOST_PLUGIN_OPERATION_INPUT_SCHEMA = z.object({
   operation_id: z.string().min(1).max(128),
 });
 
+const GHOST_AUTOMATION_HOST_INPUT_SCHEMA = z.object({
+  ...PLUGIN_TARGET_SHAPE,
+  operation: z.discriminatedUnion("action", [
+    z.object({ action: z.literal("read") }).strict(),
+    z.object({ action: z.literal("select"), revision: z.number().int().nonnegative().max(2147483646) }).strict(),
+  ]),
+});
+
 /** 构建 cindy_ghosts MCP server(host 在会话装配时按 provider 惯例创建实例)。 */
 export function createCindyGhostsMcpServer(
   deps: CindyGhostsMcpDeps,
@@ -1520,6 +1528,18 @@ export function createCindyGhostsMcpServer(
     },
     async ({ device, operation_id }, extra) => {
       const result = await deps.pluginOperationReceipt!(device, operation_id, extra.signal);
+      return textResult(result, result.ok === false);
+    },
+  );
+
+  if (deps.pluginAutomationHost) registerGhostTool(
+    "ghost_automation_host",
+    {
+      description: "查询插件自动化主机，或将指定电脑设为主机。先读取目标电脑的 revision，选择主机时带上该值。更换主机不会新建或启动定时任务。留空表示本机，也可传入 list_machines 返回的设备 ID。",
+      inputSchema: GHOST_AUTOMATION_HOST_INPUT_SCHEMA,
+    },
+    async ({ ghost_id, namespace, device, operation }, extra) => {
+      const result = await deps.pluginAutomationHost!({ ghostId: ghost_id, namespace, device }, operation, extra.signal);
       return textResult(result, result.ok === false);
     },
   );

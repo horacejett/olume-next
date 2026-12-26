@@ -7776,7 +7776,11 @@
         "viewAllPermissions": "查看更多",
         "permissionsDialogDescription": "该插件申请的全部 {{count}} 项权限",
         "closeDialog": "关闭弹窗",
-        "resetPlacement": "恢复默认位置"
+        "resetPlacement": "恢复默认位置",
+        "automationHostSelect": "将这台电脑设为「{{name}}」的自动化主机？",
+        "automationHostSelectOther": "将「{{device}}」设为「{{name}}」的自动化主机？",
+        "automationHostClear": "取消这台电脑作为「{{name}}」的自动化主机？",
+        "automationHostClearCurrent": "取消「{{name}}」当前的自动化主机？"
       },
       "contents": {
         "mainView": "主视图",

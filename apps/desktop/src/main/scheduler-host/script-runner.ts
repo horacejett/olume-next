@@ -203,6 +203,7 @@ export class ScriptScheduleRunner {
     }
 
     if (schedule.preRunHook?.command?.trim()) {
+      if (schedule.primaryHostKey) ctx.assertFireContext?.();
       const hook = await executePreRunHook({
         command: schedule.preRunHook.command,
         timeoutMs: schedule.preRunHook.timeoutMs,
@@ -264,6 +265,7 @@ export class ScriptScheduleRunner {
     const startedAt = Date.now();
     let child: ChildProcess;
     try {
+      if (schedule.primaryHostKey) ctx.assertFireContext?.();
       child = spawn(config.command, {
         shell: true,
         cwd: schedule.workingDir,

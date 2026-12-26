@@ -1,3 +1,4 @@
+import { primaryHostTargetIsRemote, skipPrimaryHostRun } from './pluginAutomationHostGuard.js';
 import { beginQuietScheduledOutput, hidesScheduledTranscript } from './silent-output.js';
 import { untrustedJsonBlock } from '../../shared/untrustedPrompt.js';
 import {
@@ -892,6 +893,14 @@ export class MakerScheduleRunner implements ScheduleRunner {
       }
     }
 
+    if (schedule.primaryHostKey && schedule.targetSessionId) {
+      const target = await this.getSessionRow(schedule.targetSessionId);
+      ctx.assertFireContext?.();
+      if (primaryHostTargetIsRemote(schedule, target)) {
+        return skipPrimaryHostRun(ctx, '持久任务已转移到其他电脑，已跳过本次任务。', schedule.targetSessionId);
+      }
+    }
+
     // 1.5 前置检查脚本(Pre-run Hook):放在 worktree 创建 / session 创建
     // 之前 —— 被拦截的轮次除了跑一个脚本什么都不做,零 token 零副作用。
     // exit 0 放行;exit 2 跳过(写留痕消息后返回 skipped,engine 落 'skipped' run);
@@ -1064,6 +1073,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
         this.deps.maker.getSessionMeta(sessionId).catch(() => null),
         this.getSessionRow(sessionId),
       ]);
+      if (primaryHostTargetIsRemote(schedule, row)) {
+        return skipPrimaryHostRun(ctx, '持久任务已转移到其他电脑，已跳过本次任务。', sessionId);
+      }
       const archived = !row || row.status === 'archived' || row.status === 'deleted';
       if (archived) {
         holder.releaseAgentSwitchLock?.();
@@ -1270,7 +1282,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 新建任务的 Agent 在另一台电脑运行:模型与来源属于那台的已授权目录,本机的默认路由、
     // 停用轴与能力表都不适用,统一交给 resolveModelSelection 按那台目录解析。绑定的任务
     // 仍存在时运行位置跟随它(heartbeat 分支由 acquirePendingAgentSwitch 按任务所在位置解析)。
-    const agentDeviceId = isHeartbeat ? heartbeatAgentDeviceId : schedule.agentDeviceId?.trim();
+    const agentDeviceId = isHeartbeat ? heartbeatAgentDeviceId :
+      schedule.primaryHostKey ? (schedule.modelAgentDeviceId ?? schedule.agentDeviceId)?.trim() : schedule.agentDeviceId?.trim();
+    if (primaryHostTargetIsRemote(schedule, { agentDeviceId })) {
+      return skipPrimaryHostRun(ctx, '自动化任务要求在选定电脑上运行。', sessionId);
+    }
     if (agentDeviceId && followsNewTaskDefault) {
       throw new Error('schedule route unavailable: a remote agent location requires an explicit model');
     }
@@ -1613,6 +1629,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
     holder.sessionId = session.id;
     holder.keepAlive = isHeartbeat || !!schedule.persistentSession;
     holder.headlessGhostSetupTurn = createHeadlessGhostSetupTurnGuard(session.id);
+    if (primaryHostTargetIsRemote(schedule, session)) {
+      return skipPrimaryHostRun(ctx, '自动化任务要求在选定电脑上运行。', session.id);
+    }
     assertAgentLocation(session, agentDeviceId);
 
     // 4.4.1 heartbeat 模型 / effort 同步：schedule 上的选择与绑定 session 当前值
@@ -2067,6 +2086,12 @@ export class MakerScheduleRunner implements ScheduleRunner {
         ctx.signal.removeEventListener('abort', onAbort);
         return this.deferFire(schedule, session.id, 'routine-dispatch-invalidated');
       }
+      if (schedule.primaryHostKey) {
+        ctx.assertFireContext?.();
+        if (primaryHostTargetIsRemote(schedule, session)) {
+          return skipPrimaryHostRun(ctx, '自动化任务要求在选定电脑上运行。', session.id);
+        }
+      }
       const sendResult = await session.send(outgoingMessage as never, {
         origin,
         ...(isHeartbeat || schedule.source === 'bot' || agentDeviceId
@@ -2096,6 +2121,12 @@ export class MakerScheduleRunner implements ScheduleRunner {
             }
           : {}),
         onDispatching: () => {
+          if (schedule.primaryHostKey) {
+            ctx.assertFireContext?.();
+            if (primaryHostTargetIsRemote(schedule, session)) {
+              throw new RoutineDispatchDeferredError('自动化主机已变更。');
+            }
+          }
           const expected = routinePermissions ?? heartbeatPermissions;
           if (
             expected &&
