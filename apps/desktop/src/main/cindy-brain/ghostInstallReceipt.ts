@@ -23,6 +23,7 @@ import {
   isValidGhostId,
   validateGhostManifestLocaleResource,
   validateNormalizedGhostManifest,
+  isGhostControlPointId,
   type GhostManifest,
   type GhostManifestLocaleResource,
   type GhostTrustInfo,
@@ -124,6 +125,7 @@ export interface GhostInstallReceipt {
   /** Explicit Host confirmation; absent on older receipts, never inferred from manifest. */
   taskCapabilityApproved?: true;
   targetCapabilityApproved?: true;
+  approvedControlPoints?: string[];
   /** Explicit engine approvals. Missing on older receipts. */
   approvedHarnesses?: string[];
   schemaVersion: typeof RECEIPT_SCHEMA_VERSION;
@@ -1253,6 +1255,15 @@ export function readLegacyInstallTrust(dir: string): GhostTrustInfo | null {
   }
 }
 
+/** 将用户授权与本次清单声明取交集，旧收据没有授权。 */
+function approvedControlPointsField(raw: unknown, manifest: GhostManifest): { approvedControlPoints?: string[] } {
+  if (!Array.isArray(raw)) return {};
+  const declared = new Set(manifest.subscribe?.hooks ?? []);
+  const points = [...new Set(raw.filter((item): item is string => typeof item === 'string'
+    && isGhostControlPointId(item) && declared.has(item)))];
+  return points.length > 0 ? { approvedControlPoints: points.sort() } : {};
+}
+
 /**
  * 只保留本次批准 manifest 仍声明、且本 Host 能运行(协议已知)的引擎 id;空列表省略字段。
  * 批准只来自安装/更新确认里显示过的 `harnesses` 权限行,清单本身不能补写批准。
@@ -1264,6 +1275,7 @@ export function approvedHarnessesField(raw: unknown, manifest: GhostManifest): {
 }
 
 export function createGhostInstallReceipt(input: {
+  approvedControlPoints?: readonly string[];
   approvedHarnesses?: readonly string[];
   taskCapabilityApproved?: true;
   targetCapabilityApproved?: true;
@@ -1297,6 +1309,7 @@ export function createGhostInstallReceipt(input: {
     skillContentSha256: input.skillContentSha256,
     ...(input.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
     ...(input.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+    ...approvedControlPointsField(input.approvedControlPoints, input.manifest),
     ...approvedHarnessesField(input.approvedHarnesses, input.manifest),
     ...(input.packageSha256 ? { packageSha256: input.packageSha256 } : {}),
     ...(input.iconDataUrl ? { iconDataUrl: input.iconDataUrl } : {}),
@@ -1493,6 +1506,7 @@ function validateReceipt(
       skillContentSha256,
       ...(value.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
       ...(value.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+      ...approvedControlPointsField(value.approvedControlPoints, manifestResult.manifest),
       ...approvedHarnessesField(value.approvedHarnesses, manifestResult.manifest),
       ...(typeof value.packageSha256 === 'string' ? { packageSha256: value.packageSha256 } : {}),
       ...(typeof value.iconDataUrl === 'string' ? { iconDataUrl: value.iconDataUrl } : {}),

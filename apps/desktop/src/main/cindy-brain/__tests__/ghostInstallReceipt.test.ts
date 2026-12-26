@@ -68,6 +68,22 @@ describe('GhostInstallReceiptStore cleanup', () => {
     expect(store.listPendingMutationIdsSync().state).toBe('unreadable');
   });
 
+  it('persists only a declared, explicitly confirmed schedule control point', async () => {
+    const base = createSetupReceipt();
+    const parsed = validateGhostManifest({ schemaVersion: 3, minCindyVersion: '0.1.61', id: 'hello', name: 'Hello', version: '1.0.0',
+      entry: 'main.js', subscribe: { hooks: ['will-schedule-run'] } });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const input = { ...base, manifest: parsed.manifest, localeResources: {}, skillContentSha256: {} };
+    await store.write(createGhostInstallReceipt(input));
+    const old = store.read('hello');
+    if (old.state !== 'approved') throw new Error('fixture not approved');
+    expect(old.receipt.approvedControlPoints).toBeUndefined();
+    const approvedControlPoints = ['will-schedule-run', 'will-schedule-run', 'will-user-message'];
+    await store.write(createGhostInstallReceipt({ ...input, approvedControlPoints }));
+    expect(store.read('hello')).toMatchObject({ state: 'approved', receipt: { approvedControlPoints: ['will-schedule-run'] } });
+    expect(createGhostInstallReceipt({ ...input, manifest: base.manifest, approvedControlPoints }).approvedControlPoints).toBeUndefined();
+  });
+
   // 测试价值：真实 receipt 写读只保留本次 manifest 仍声明、协议可运行的引擎 id；没有该字段的旧 receipt
   // 照常是已批准安装，只是不授予引擎（plugin-security-and-authoring.md §5，最小输入为缺字段的旧 receipt；unit）。
   it('round trips approved task engines and keeps older receipts approved without them', async () => {

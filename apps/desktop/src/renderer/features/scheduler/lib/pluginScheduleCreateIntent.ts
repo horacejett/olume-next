@@ -34,6 +34,7 @@ export interface PluginScheduleCreateIntent {
   /** 建议触发间隔 ms(main 已钳到 30 分钟之上);缺省 = 用面板默认频率。 */
   intervalMs?: number;
   primaryHostKey?: string;
+  preRunPlugin?: { pluginId: string; onFailure: 'allow' };
 }
 
 export function pluginScheduleNavigationState(intent: PluginScheduleCreateIntent): {
@@ -66,6 +67,8 @@ export function readPluginScheduleCreateIntent(
     typeof value.prompt !== 'string' ||
     !value.prompt ||
     (value.primaryHostKey !== undefined && typeof value.primaryHostKey !== 'string') ||
+    (value.preRunPlugin !== undefined && (!value.preRunPlugin || typeof value.preRunPlugin.pluginId !== 'string' ||
+      !value.preRunPlugin.pluginId || value.preRunPlugin.onFailure !== 'allow')) ||
     (value.intervalMs !== undefined &&
       (typeof value.intervalMs !== 'number' ||
         !Number.isFinite(value.intervalMs) ||
@@ -114,6 +117,8 @@ export function buildPluginScheduleFormOverrides(
     name: intent.name,
     prompt: intent.prompt,
     executionMode: 'agent',
+    ...(intent.preRunPlugin ? { preRunHookEnabled: true, preRunSource: 'plugin' as const,
+      preRunPluginId: intent.preRunPlugin.pluginId, preRunPluginOnFailure: intent.preRunPlugin.onFailure } : {}),
     ...(intent.primaryHostKey ? { primaryHostKey: intent.primaryHostKey } : {}),
     ...(intent.intervalMs !== undefined ? { intervalMs: intent.intervalMs } : {}),
     timezone: systemTimeZone(),

@@ -33,13 +33,14 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { hasDeliveryNamespace, pluginAutomationHostKey } from '../../shared/pluginIdentity.js';
+import { hasDeliveryNamespace, installedGhostStoragePart, pluginAutomationHostKey } from '../../shared/pluginIdentity.js';
 
 import {
   GHOST_SCHEDULE_DRAFT_MIN_INTERVAL_MS,
   GHOST_SCHEDULE_DRAFT_MIN_INTERVAL_SUGGESTION_MS,
   GHOST_SCHEDULE_DRAFT_NAME_MAX_CHARS,
   GHOST_SCHEDULE_DRAFT_PROMPT_MAX_CHARS,
+  ghostControlPointActive,
   type GhostPipeScheduleDraftResult,
   type GhostScheduleDraftPush,
   type InstalledGhost,
@@ -155,6 +156,10 @@ export class GhostScheduleSlot {
       return fail('INVALID_REQUEST', 'schedule-request 载荷必须是对象');
     }
     const request = payload as Record<string, unknown>;
+    if (request.preRunCheck !== undefined && typeof request.preRunCheck !== 'boolean')
+      return fail('INVALID_REQUEST', '前置检查参数格式不正确。');
+    if (request.preRunCheck === true && !ghostControlPointActive(ghost, 'will-schedule-run'))
+      return fail('PERMISSION_DENIED', '请先在安装或更新时授权插件进行自动化前置检查。');
     if (request.mobilePageId !== undefined && (typeof request.mobilePageId !== 'string' || request.mobilePageId.length > 128)) return fail('INVALID_REQUEST', 'Invalid mobile page context');
     if (typeof request.name !== 'string' || request.name.trim().length === 0) {
       return fail('INVALID_REQUEST', 'name 必填且必须是非空字符串(预填的任务名)');
@@ -229,9 +234,10 @@ export class GhostScheduleSlot {
       ...(ghost.iconDataUrl ? { iconDataUrl: ghost.iconDataUrl } : {}),
       name,
       prompt: prompt + address,
+      ...(request.preRunCheck === true ? { preRunPlugin: { pluginId: installedGhostStoragePart(ghost), onFailure: 'allow' as const } } : {}),
       ...(intervalMs !== undefined ? { intervalMs } : {}),
     };
-    const delivered = !primaryHostKey && typeof request.mobilePageId === 'string'
+    const delivered = !primaryHostKey && !draft.preRunPlugin && typeof request.mobilePageId === 'string'
       ? this.deps.sendToMobile?.(request.mobilePageId, draft) : this.deps.sendToWindow(draft);
     if (!delivered) {
       return fail('HOST_NOT_READY', '当前没有可用的宿主窗口');

@@ -24,6 +24,7 @@ import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { useWecomGroupNotificationSettings } from '@/hooks/useWecomGroupNotificationSettings';
 import type { Schedule, CreateScheduleInput, ScheduleTemplate, UpdateScheduleInput } from '@cindy/maker-scheduler';
 import { applyTemplateParams } from '@cindy/maker-scheduler/template-engine';
+import { PreRunPluginFields } from './PreRunPluginFields';
 import { ScriptCapabilityMultiSelect } from './ScriptCapabilityMultiSelect';
 
 import {
@@ -224,6 +225,8 @@ export function ScheduleFormDialog({
   // 仅编辑已存在的 project schedule 时才进入"项目自动化"模式（写 schedules.json + 锁项目 + 隐藏模板）；
   // 普通新建（包括项目分组"+"带 workingDir 预填）一律走用户级路径，UI 与顶部"新建自动化"对齐。
   const isProjectAutomationMode = editProjectSchedule;
+  const usePluginSource = form.preRunSource === 'plugin' && !isProjectAutomationMode;
+  const setPreRunPluginId = useCallback((pluginId: string) => setField('preRunPluginId', pluginId), [setField]);
   const projectWorkingDir = editProjectSchedule ? (initial?.workingDir ?? null) : null;
   const isTemplateMode = mode === 'gallery' || !!selectedTemplate;
   // script/agent 双执行模式的唯一判别常量——所有条件渲染共用,避免散拷漂移
@@ -1109,7 +1112,7 @@ export function ScheduleFormDialog({
                   {t('scheduler.editor.preRunHook.enable')}
                 </button>
                 <Tip
-                  text={t('scheduler.editor.preRunHook.tooltip')}
+                  text={t(usePluginSource ? 'scheduler.editor.preRunPlugin.tooltip' : 'scheduler.editor.preRunHook.tooltip')}
                   side="top"
                   contentClassName="z-[10020]"
                 >
@@ -1126,13 +1129,38 @@ export function ScheduleFormDialog({
                     <Info size={13} />
                   </span>
                 </Tip>
-                {form.preRunHookEnabled && (
+                {form.preRunHookEnabled && !isProjectAutomationMode && (
+                  <SegmentedControl
+                    aria-label={t('scheduler.editor.preRunPlugin.sourceLabel')}
+                    value={form.preRunSource ?? 'script'}
+                    options={(['script', 'plugin'] as const).map((source) => ({
+                      value: source,
+                      label: t(`scheduler.editor.preRunPlugin.source.${source}`),
+                    }))}
+                    onValueChange={(source) => {
+                      setHookTestResult(null);
+                      setField('preRunSource', source);
+                    }}
+                  />
+                )}
+                {form.preRunHookEnabled && !usePluginSource && (
                   <span className="text-xs leading-none text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
                     {t('scheduler.editor.preRunHook.protocol')}
                   </span>
                 )}
               </div>
-              {form.preRunHookEnabled && (
+              {form.preRunHookEnabled && usePluginSource && (
+                <PreRunPluginFields
+                  point="will-schedule-run"
+                  pluginId={form.preRunPluginId ?? ''}
+                  onFailure={form.preRunPluginOnFailure ?? 'block'}
+                  onPluginChange={setPreRunPluginId}
+                  onFailureChange={(action) =>
+                    setField('preRunPluginOnFailure', action)
+                  }
+                />
+              )}
+              {form.preRunHookEnabled && !usePluginSource && (
                 <>
                   <div className="flex items-center gap-2">
                     <input

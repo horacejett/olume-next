@@ -7666,6 +7666,8 @@
         "subscribeHooks": "Can read, block, or rewrite the messages you send",
         "subscribeHooksDetail": "Reviews each message before sending: it may block it or rewrite the text before it goes out; blocked messages can be edited and resent.",
         "subscribeAssistantReply": "Can read and rewrite the AI's replies",
+        "subscribeScheduleRun": "Can check chosen automations before they run",
+        "subscribeScheduleRunDetail": "Automations where you choose it under Pre-run check ask it first. It sees the automation's name and instructions and can skip or stop that run, but can't approve anything for you.",
         "subscribeAssistantReplyDetail": "Processes each AI reply after it completes: it may polish or rewrite the text (replacing it directly, without keeping the original), or replace the reply bubble with its own rendered card (in that case the original text is kept and can be viewed with one tap).",
         "card": "Renders message cards",
         "cardExternalLink": "Cards may declare external links that open your browser after confirmation",
@@ -15170,6 +15172,25 @@
         "archivedBinding": "Bound session archived — restore it before saving or select another session",
         "selectPlaceholder": "— Select a session —"
       },
+      "preRunPlugin": {
+        "sourceLabel": "Check with",
+        "source": {
+          "script": "Script",
+          "plugin": "Plugin"
+        },
+        "tooltip": "The selected plugin can check the task name and instructions before each run and decide whether to proceed, skip or stop. Actions that require your approval still need it.",
+        "choose": "Choose a plugin",
+        "unavailable": "Unavailable plugin",
+        "unavailableHint": "This plugin is no longer available. Until you choose another one, runs follow “If the plugin fails”.",
+        "hint": "The plugin can let the run go ahead, skip this run, or stop it. It can never approve anything for you.",
+        "empty": "No plugin can check runs yet. Install a plugin that supports pre-run checks and allow it when you install or update it.",
+        "onFailureLabel": "If the plugin fails",
+        "onFailure": {
+          "allow": "Run as usual",
+          "skip": "Skip this run",
+          "block": "Stop and mark as failed"
+        }
+      },
       "preRunHook": {
         "label": "Pre-run check",
         "enable": "Enable",
@@ -15224,6 +15245,7 @@
         "selectProject": "Select a project directory",
         "modelUnavailable": "Model {{model}} is no longer available. Select another model.",
         "reasoningInvalid": "Reasoning must be one of {{values}}",
+        "preRunPluginRequired": "Choose a plugin for the pre-run check",
         "preRunHookCommandRequired": "Enter the pre-run check command",
         "templateParamRequired": "Enter {{label}}",
         "templateApplyFailed": "Could not apply the template. Check the parameters and try again."

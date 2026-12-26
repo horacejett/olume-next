@@ -999,3 +999,22 @@ describe('missingRequiredTemplateParamLabel', () => {
     } as ScheduleTemplate, { suite: '' })).toBeNull();
   });
 });
+
+describe('plugin pre-run check serialization', () => {
+  const plugin = { pluginId: 'notes', onFailure: 'skip' as const };
+  const select = { preRunHookEnabled: true, preRunSource: 'plugin' as const,
+    preRunPluginId: plugin.pluginId, preRunPluginOnFailure: plugin.onFailure, preRunHookCommand: 'echo ok' };
+  it('keeps a saved script alongside the plugin only when the existing task contains both', () => {
+    const only = buildScheduleInput(makeForm(select));
+    expect(only.preRunPlugin).toEqual(plugin);
+    expect(only.preRunHook).toBeUndefined();
+    const combined = buildScheduleInput(makeForm({ ...select, preRunKeepScript: true }));
+    expect(combined.preRunPlugin).toEqual(plugin);
+    expect(combined.preRunHook?.command).toBe('echo ok');
+  });
+  it('clears explicitly disabled plugins without altering unbound tasks', () => {
+    expect(buildScheduleInput(makeForm({ ...select, preRunHookEnabled: false })).preRunPlugin).toBeNull();
+    expect(buildScheduleInput(makeForm({ ...select, preRunSource: 'script' })).preRunPlugin).toBeNull();
+    expect(buildScheduleInput(makeForm())).not.toHaveProperty('preRunPlugin');
+  });
+});

@@ -10,7 +10,7 @@
  * 每条安装路径都必须显式交出一个策略：用户或 Agent 发起的安装走 `prompt`，后台自动
  * 更新走 `automatic`（需要确认就跳过，不替用户点头），只有服务端默认安装走 `exempt`。
  */
-import { declaredGhostHarnesses, type GhostManifest, type InstalledGhost } from '../../shared/ghost.js';
+import { declaredGhostControlPoints, GHOST_CONTROL_POINTS, type GhostControlPointId, declaredGhostHarnesses, type GhostManifest, type InstalledGhost } from '../../shared/ghost.js';
 import {
   evaluateGhostInstallConsent,
   ghostInstallConsentKey,
@@ -60,6 +60,18 @@ export function confirmedTaskCapability(
   const facts = evaluateGhostInstallConsent(installed, next);
   const shown = facts?.kind === 'install' ? facts.permissions : facts?.added;
   return shown?.some(item => item.key === `agent:${capability}`) ? true : undefined;
+}
+
+export function confirmedControlPoints(
+  decision: GhostInstallConsentDecision,
+  installed: InstalledGhost | null | undefined,
+  next: GhostManifest,
+): GhostControlPointId[] {
+  const declared = declaredGhostControlPoints(next);
+  if (decision.mode !== 'confirmed') return [];
+  const facts = evaluateGhostInstallConsent(installed, next);
+  const shown = new Set((facts?.kind === 'install' ? facts.permissions : facts?.added ?? []).map(item => item.key));
+  return declared.filter(point => shown.has(GHOST_CONTROL_POINTS[point].permissionKey));
 }
 
 /**
