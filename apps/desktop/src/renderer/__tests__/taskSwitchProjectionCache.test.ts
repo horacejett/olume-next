@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildCachedRenderItems, buildRenderItems } from '@/components/chat/MessageStream';
+import { extractCachedRenderedMarkdownImageTargets } from '@/components/chat/markdownImageTargets';
+import { buildCachedRenderItems, buildRenderItems, buildMessageStreamRenderProjection } from '@/components/chat/MessageStream';
 import { extractAnchorCardId, extractGhostCardId, extractToolResultMedia } from '@/components/chat/AgentActionRow';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import type { ChatMessage } from '@/lib/makerChatStore';
@@ -33,14 +34,21 @@ describe('tool result metadata reuse', () => {
     expect(parse.mock.calls.filter(([text]) => text === content)).toHaveLength(2);
   });
 
-  it('evicts old entries by count and total retained text', () => {
+  it('evicts old entries by count and total retained text without caching non-xdt outputs', () => {
     const oldest = '{"xdt_card_id":"old"}';
     const parse = vi.spyOn(JSON, 'parse');
     extractGhostCardId(oldest);
     for (let i = 0; i < 512; i++) extractGhostCardId(`{"xdt_card_id":"${i}"}`);
     extractGhostCardId(oldest);
     expect(parse.mock.calls.filter(([text]) => text === oldest)).toHaveLength(2);
+    // Ordinary non-xdt outputs short-circuit without entering or displacing the cache.
     for (let i = 0; i < 3; i++) extractGhostCardId(String(i) + ' '.repeat(12 * 1024 * 1024));
+    extractGhostCardId(oldest);
+    expect(parse.mock.calls.filter(([text]) => text === oldest)).toHaveLength(2);
+    // Large xdt_-bearing payloads still obey the total retained character cap.
+    for (let i = 0; i < 3; i++) {
+      extractGhostCardId(JSON.stringify({ xdt_card_id: `big-${i}`, text: ' '.repeat(2 * 1024 * 1024) }));
+    }
     extractGhostCardId(oldest);
     expect(parse.mock.calls.filter(([text]) => text === oldest)).toHaveLength(3);
   });
@@ -56,6 +64,109 @@ describe('tool result metadata reuse', () => {
 });
 
 const rows = (id: string): ChatMessage[] => [{ clientId: id, role: 'assistant', content: id }];
+
+describe('loaded message window', () => {
+  it('does not pin image-free replies, avoids >256 scan thrashing, and prunes evicted window entries', () => {
+    const mdCache = new Map();
+    for (let i = 0; i < 300; i += 1) {
+      const prose = `Assistant reply ${i}: ${'x'.repeat(2048)}`;
+      expect(extractCachedRenderedMarkdownImageTargets(prose, mdCache, `m-${i}`)).toEqual([]);
+    }
+    expect(mdCache.size).toBe(0);
+
+    // Loading >256 image-bearing replies must keep every loaded reply cached
+    // across sequential scans (no LRU thrashing) and prune evicted entries once
+    // messages leave the loaded window.
+    const loadedMessages: ChatMessage[] = Array.from({ length: 280 }, (_, i) => ({
+      id: `id-${i}`,
+      clientId: `img-${i}`,
+      role: 'assistant',
+      content: `![img-${i}](https://example.com/${i}.png)`,
+      createdAt: `2026-12-01T00:00:${String(i % 60).padStart(2, '0')}.000Z`,
+    }));
+    const fullProjection = buildMessageStreamRenderProjection({
+      historyView: null,
+      historySnapshot: null,
+      historyLiveMessages: [],
+      isSessionStreaming: false,
+      generatedFilesItemCache: new Map(),
+      renderOptions: { markdownImageTargetCache: mdCache },
+      buildRaw: () =>
+        buildRenderItems(loadedMessages, undefined, undefined, {
+          markdownImageTargetCache: mdCache,
+        }),
+    });
+    expect(fullProjection.items.length).toBe(280);
+    expect(mdCache.size).toBe(280);
+    const firstMdEntry = mdCache.get('img-0');
+    expect(firstMdEntry).toBeDefined();
+
+    for (const message of loadedMessages) {
+      extractCachedRenderedMarkdownImageTargets(message.content, mdCache, message.clientId);
+    }
+    expect(mdCache.get('img-0')).toBe(firstMdEntry);
+
+    // Once older messages are trimmed from the loaded window, stale cache entries are evicted.
+    const trimmedMessages = loadedMessages.slice(100);
+    buildMessageStreamRenderProjection({
+      historyView: null,
+      historySnapshot: null,
+      historyLiveMessages: [],
+      isSessionStreaming: false,
+      generatedFilesItemCache: new Map(),
+      renderOptions: { markdownImageTargetCache: mdCache },
+      buildRaw: () =>
+        buildRenderItems(trimmedMessages, undefined, undefined, {
+          markdownImageTargetCache: mdCache,
+        }),
+    });
+    expect(mdCache.size).toBe(180);
+    expect(mdCache.has('img-0')).toBe(false);
+    expect(mdCache.has('img-100')).toBe(true);
+
+    expect(extractCachedRenderedMarkdownImageTargets('plain', mdCache, 'img-100')).toEqual([]);
+    expect(mdCache.has('img-100')).toBe(false);
+  });
+
+  it('does not suppress the tool image after an edit, owner change or a new context for the same IDs', () => {
+    const cache = new Map();
+    const url = 'xdt-image://local/image.png';
+    const original: ChatMessage[] = [
+      { role: 'user', clientId: 'prompt', content: 'show' },
+      { role: 'tool_use', clientId: 'tool', toolUseId: 'call', toolName: 'image_generate', content: '' },
+      { role: 'tool_result', clientId: 'result', toolUseId: 'call', content: JSON.stringify({ xdt_image_url: url }) },
+      { role: 'assistant', clientId: 'answer', content: '![image](' + url + ')' },
+    ];
+    const render = (messages: ChatMessage[], sessionId = 'one') =>
+      buildCachedRenderItems(messages, undefined, undefined, { sessionId, markdownImageTargetCache: cache });
+    const initial = render(original);
+    expect(initial.items.some(item => item.type === 'tool_media')).toBe(false);
+    expect(cache.has('answer')).toBe(true);
+    const edited = original.map(row => row.role === 'assistant' ? { ...row, content: 'plain' } : row);
+    expect(render(edited).items.some(item => item.type === 'tool_media')).toBe(true);
+    expect(cache.has('answer')).toBe(false);
+
+    const second = render(original, 'two');
+    expect(second).not.toBe(initial);
+    expect(second.items.some(item => item.type === 'tool_media')).toBe(false);
+    setDataOwnerGeneration('other');
+    expect(render(original, 'two')).not.toBe(second);
+    expect(render(edited, 'two').items.some(item => item.type === 'tool_media')).toBe(true);
+  });
+
+  it('parses each history artifact timestamp once even across separate turns', () => {
+    const parse = vi.spyOn(Date, 'parse');
+    const createdAt = '2026-01-01T12:00:59Z';
+    const messages: ChatMessage[] = Array.from({ length: 12 }, (_, i) => ({
+      clientId: 'user-' + i, role: 'user', content: 'text', createdAt: '2026-01-01T12:00:00Z',
+    }));
+    buildRenderItems(messages, undefined, undefined, {
+      workingDir: '/repo',
+      historyArtifacts: [{ path: '/repo/report.pdf', createdAt, source: 'tool' }],
+    });
+    expect(parse.mock.calls.filter(([value]) => value === createdAt)).toHaveLength(1);
+  });
+});
 
 describe('history projection across message-view mounts', () => {
   it('reuses recent projections, evicts the least recent and clears on owner change', () => {
