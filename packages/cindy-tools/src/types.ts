@@ -354,6 +354,20 @@ export type CindyMediaToolRequest =
   | { action: 'request'; invocationId: string; body: Record<string, unknown> }
   | { action: 'poll'; invocationId: string };
 
+export interface CindyEvaluateToolRequest {
+  action: 'list_models' | 'decisions' | 'rerank';
+  api?: 'decisions' | 'rerank';
+  include_remote?: boolean;
+  model_id?: string;
+  provider_id?: string;
+  agent_device_id?: string;
+  questions?: Record<string, unknown>;
+  state?: unknown;
+  query?: string;
+  documents?: string[];
+  top_n?: number;
+}
+
 export type PluginManagementTarget = { ghostId: string; namespace: string | null; device?: string };
 export type PluginUninstallTarget = Omit<PluginManagementTarget, 'namespace'> & {
   namespace?: string | null;
@@ -380,6 +394,7 @@ export interface CindyGhostsMcpDeps {
   /** Host-owned connection card. No URLs or credentials may be supplied by the model. */
   connectAccount?(target: { kind: 'plugin'; id: string; namespace?: string | null; reauthorize?: boolean } | { kind: 'host'; id: 'grok'; reauthorize?: boolean }, signal?: AbortSignal): Promise<Record<string, unknown>>;
   /** Cindy Core 原生媒体调用器；能力本身不依赖任何插件。 */
+  callEvaluate?(request: CindyEvaluateToolRequest, signal?: AbortSignal): Promise<Record<string, unknown>>;
   callMedia?(request: CindyMediaToolRequest): Promise<Record<string, unknown>>;
   /**
    * 现查"已装且唤醒"的意识清单(总机不缓存——装/卸/唤醒/沉睡即时反映,

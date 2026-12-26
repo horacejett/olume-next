@@ -50,6 +50,7 @@ import { toolAutoReviewAction, type PermissionMode, type ReviewableAction, type 
 import {
   getLiziMcpSessionContext,
   type LiziMcpSessionContext,
+  authorizedSessionPathStillBound,
   type SessionPathAuthorization,
   type SessionPathAuthorizationRequest,
 } from '@cindy/mcps';
@@ -134,6 +135,7 @@ import {
 } from '../plugin-publisher/host.js';
 import { workdirWriteVerdict } from '../cindy-brain/fsSlot.js';
 import * as blobStore from '../cindy-media/blobStore.js';
+import { EvaluationError } from '../cindy-evaluate/errors.js';
 import { commitMessageMediaRefs } from '../cindy-media/chatAttachments.js';
 import { callCindyMedia } from '../cindy-media/invocationService.js';
 import type { MediaDownloadContext } from '../cindy-media/mediaDownload.js';
@@ -2085,6 +2087,47 @@ export function getCindyGhostsMcpDeps(
       if (final.state !== 'ready') return { ok: false, errorCode: 'SETUP_REQUIRED' };
       return { ok: true, status: 'ready', ghostId: target.id,
         message: 'Host setup is ready. No plugin business operation was executed. Platform permissions are verified only by the requested operation.' };
+    },
+    callEvaluate: async (request, signal) => {
+      const sessionContext = resolveSessionContext();
+      const owner = getActiveAppSession();
+      const grant = sessionContext?.sessionId && sessionContext.sessionInstanceId
+        ? hostDeps.getLiveSessionGrantState?.(sessionContext.sessionId, sessionContext.sessionInstanceId) : null;
+      const { callEvaluate, readEvaluationImageFile } = await import('../cindy-evaluate/service.js');
+      const imageGrants: Array<() => boolean> = [];
+      const assertCurrent = () => {
+        const current = getActiveAppSession();
+        if (isAppSessionBoundaryPending() || owner.generation !== current.generation ||
+            owner.mode !== current.mode || owner.dataOwnerId !== current.dataOwnerId) {
+          throw new EvaluationError('ACCOUNT_CHANGED', '调用期间账号发生变化');
+        }
+        if (grant?.isCurrent?.() !== true) throw new EvaluationError('PERMISSION_DENIED', '当前任务或权限已变化');
+        if (imageGrants.some(isCurrent => !isCurrent())) throw new EvaluationError('PERMISSION_DENIED', '图片文件授权已变化');
+      };
+      return callEvaluate(request, {
+        sessionId: sessionContext?.sessionId, signal, assertCurrent,
+        readImage: async ref => {
+          assertCurrent();
+          if (!sessionContext?.workingDir || sessionContext.remoteHostId || grant?.remoteHostId) throw new EvaluationError('PERMISSION_DENIED', '无法读取当前任务的本机图片');
+          const candidate = ref.startsWith('cindy-media://') ? blobStore.resolveSafe(ref).absPath
+            : ref.startsWith('xdt-image://') ? (await import('../imageCacheStore.js')).resolveSafe(ref).absPath
+            : path.resolve(sessionContext.workingDir, ref);
+          const source = classifyLocalAttachmentPath(candidate, sessionContext.workingDir, { mimeForExt: blobStore.mimeForExt });
+          if (source.kind === 'not-local' || source.kind === 'unsupported-type' || !source.mimeType.startsWith('image/')) throw new EvaluationError('INVALID_INPUT', '请提供实际存在的图片文件');
+          const target = source.absPath;
+          const authorization = await authorizeDesktopSessionPath({ ...sessionContext,
+            path: target, toolName: 'evaluate.decisions', operation: 'read',
+          }, hostDeps.getLiveSessionGrantState);
+          if (!authorization.allowed) throw new EvaluationError('PERMISSION_DENIED', '当前任务没有读取此图片的权限');
+          if (authorization.isCurrent) imageGrants.push(authorization.isCurrent);
+          assertCurrent();
+          if (!await authorizedSessionPathStillBound(sessionContext.workingDir, target)) throw new EvaluationError('PERMISSION_DENIED', '图片路径已变化');
+          const bytes = await readEvaluationImageFile(target);
+          assertCurrent();
+          if (!await authorizedSessionPathStillBound(sessionContext.workingDir, target)) throw new EvaluationError('PERMISSION_DENIED', '图片路径已变化');
+          return bytes;
+        },
+      });
     },
     callMedia: async (request) => {
       const sessionContext = resolveSessionContext();

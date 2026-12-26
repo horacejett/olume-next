@@ -142,6 +142,8 @@ vi.mock('../../logger.js', () => ({
 }));
 // Claude 走建线闭包 ctx；Codex / Pi 用此 mock 模拟 HTTP bridge 的 ALS 恢复。
 vi.mock('@cindy/mcps', () => ({
+  authorizedSessionPathStillBound: async (dir: string, file: string) =>
+    (await vi.importActual<typeof import('@cindy/mcps')>('@cindy/mcps')).authorizedSessionPathStillBound(dir, file),
   getLiziMcpSessionContext: () => alsSessionContextMock(),
 }));
 
@@ -4041,5 +4043,122 @@ describe('personal contribution account surface', () => {
     }), expect.any(AbortSignal));
     expect(result).toMatchObject(restrict ? { ok: false, errorCode: 'PERMISSION_DENIED' } : { ok: true });
     expect(communitySubmitMock).toHaveBeenCalledTimes(restrict ? 0 : 1);
+  });
+});
+
+const evaluation = vi.hoisted(() => ({ sent: vi.fn(), beforeSend: vi.fn(), finished: vi.fn() }));
+vi.mock('../../cindy-evaluate/service.js', async () => {
+  const { createEvaluationService, readEvaluationImageFile } = await import('../../cindy-evaluate/evaluationServiceCore.js');
+  return {
+    readEvaluationImageFile,
+    ...createEvaluationService({
+      ownerGeneration: () => 7,
+      listModels: api => [{ id: api, name: api, provider_id: 'xd' }],
+      ownModels: { list: () => [], resolve: () => undefined },
+      gatewayConnection: () => ({ baseUrl: 'https://fixture.invalid/v1', apiKey: 'fixture-only', onUnauthorized: vi.fn() }),
+      requestUtilityText: async () => { throw new Error('No implicit fallback'); },
+      refreshGatewayModels: async () => {},
+      priceQuote: async () => undefined,
+      prepareBilling: async () => Object.assign(async () => {}, { finish: evaluation.finished }),
+      fetch: async (url, init, beforeDispatch) => {
+        evaluation.beforeSend();
+        beforeDispatch();
+        evaluation.sent(url, JSON.parse(String(init.body)));
+        return Response.json(url.endsWith('/rerank')
+          ? { results: [{ index: 1, relevance_score: 0.9 }] }
+          : { answers: { match: { type: 'noul', noul: 0.8 } } });
+      },
+    }),
+  };
+});
+
+describe('model evaluation SDK loopback', () => {
+  const decisions = {
+    action: 'request', model_id: 'decisions', state: '示例',
+    questions: { match: { type: 'noul', instructions: '判断是否匹配' } },
+  };
+  const rerank = { action: 'request', model_id: 'rerank', query: '示例', documents: ['a', 'b'], top_n: 1 };
+  beforeEach(() => {
+    evaluation.beforeSend.mockReset();
+    evaluation.sent.mockReset();
+    evaluation.finished.mockReset();
+  });
+
+  it.each([false, true])('routes both model APIs to the selected host (progressive=%s)', async progressiveDisclosure => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const deps = makeDeps(progressiveDisclosure ? 'codex' : 'claude-code');
+    const server = createCindyGhostsMcpServer({ ...deps, progressiveDisclosure });
+    const client = new Client({ name: 'model-evaluation', version: '1' });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    await client.connect(ct);
+    try {
+      const invoke = async (name: string, args: Record<string, unknown>) => {
+        const result = await client.callTool(progressiveDisclosure
+          ? { name: 'call_tool', arguments: { name, args } }
+          : { name, arguments: args });
+        expect(JSON.stringify(result)).not.toContain('fixture-only');
+        return JSON.parse((result.content as { text: string }[])[0].text);
+      };
+      expect(await invoke('model_decisions', { action: 'list_models' })).toMatchObject({
+        ok: true, models: [{ id: 'decisions', source: 'olume' }],
+      });
+      expect(await invoke('model_decisions', decisions)).toMatchObject({ ok: true, answers: { match: { noul: 0.8 } } });
+      expect(await invoke('model_rerank', rerank)).toMatchObject({ ok: true, results: [{ index: 1, relevance_score: 0.9 }] });
+      expect(evaluation.sent.mock.calls).toEqual([
+        ['https://fixture.invalid/api/alpha/decisions', { model: 'decisions', state: decisions.state, questions: decisions.questions }],
+        ['https://fixture.invalid/v1/rerank', { model: 'rerank', query: '示例', documents: ['a', 'b'], top_n: 1 }],
+      ]);
+      expect(evaluation.finished).toHaveBeenCalledTimes(2);
+      expect(await invoke('model_decisions', { ...decisions, agent_device_id: 'another-device' }))
+        .toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' });
+      expect(evaluation.sent).toHaveBeenCalledTimes(2);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('rechecks the captured grant after proxy discovery and releases pending billing', async () => {
+    let current = true;
+    liveGrantStateMock.mockReturnValue({ permissionMode: 'auto', remoteHostId: null, isCurrent: () => current });
+    evaluation.beforeSend.mockImplementationOnce(() => { current = false; });
+    const deps = makeDeps('pi');
+    expect(await deps.callEvaluate!({ ...rerank, action: 'rerank' })).toMatchObject({
+      ok: false, errorCode: 'PERMISSION_DENIED', outcomeKnown: true,
+    });
+    expect(evaluation.sent).not.toHaveBeenCalled();
+    expect(evaluation.finished).toHaveBeenCalledOnce();
+  });
+
+  it('sends a normalized authorized image without disclosing its desktop path', async () => {
+    const { default: sharp } = await import('sharp');
+    const file = path.join(fs.realpathSync(tmpUserData), 'evaluation.webp');
+    await sharp({ create: { width: 300, height: 300, channels: 3, background: '#336699' } }).webp().toFile(file);
+    const deps = makeDeps();
+    const input = { ...decisions, action: 'decisions' as const, state: [{ type: 'image_url', image_url: { url: file } }] };
+    confirmRequestMock.mockResolvedValueOnce({ confirmed: false, allowDirs: false });
+    expect(await deps.callEvaluate!(input)).toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(evaluation.sent).not.toHaveBeenCalled();
+    liveGrantStateMock.mockReturnValue({ permissionMode: 'bypassPermissions', remoteHostId: null, isCurrent: () => true });
+    expect(await deps.callEvaluate!(input)).toMatchObject({ ok: true });
+    expect(evaluation.sent).toHaveBeenCalledOnce();
+    const payload = evaluation.sent.mock.calls[0][1];
+    expect(JSON.stringify(payload)).not.toContain(file);
+    expect(payload.state[0].image_url.url).toMatch(/^data:image\/jpeg;base64,/);
+    expect(input.state[0].image_url.url).toBe(file);
+  });
+
+  it('does not read a local image for SSH or dispatch after a session disappears', async () => {
+    const deps = makeDeps('codex');
+    liveGrantStateMock.mockReturnValue({ permissionMode: 'auto', remoteHostId: 'ssh-a', isCurrent: () => true });
+    expect(await deps.callEvaluate!({
+      ...decisions, action: 'decisions', state: [{ type: 'image_url', image_url: { url: 'image.png' } }],
+    })).toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    liveGrantStateMock.mockReturnValue(null);
+    expect(await deps.callEvaluate!({ ...rerank, action: 'rerank' }))
+      .toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(evaluation.sent).not.toHaveBeenCalled();
   });
 });

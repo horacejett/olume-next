@@ -43,5 +43,6 @@ export type {
   PluginUninstallTarget,
   PluginSettingsAction,
   CindyMediaCapability,
+  CindyEvaluateToolRequest,
   CindyMediaToolRequest,
 } from './types.js';
