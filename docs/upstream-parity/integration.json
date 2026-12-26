@@ -3660,6 +3660,86 @@
           "...(form.primaryHostKey ? { primaryHostKey: form.primaryHostKey } : {}),"
         ]
       ]
+    },
+    {
+      "name": "辅助窗口首帧预热恢复和关闭检查",
+      "id": "635d83ef4f91b42ccb9ed395340aefe0c88f9f8d",
+      "entries": [
+        [
+          "apps/desktop/src/main/resource-usage-window/controller.ts",
+          "if (this.prewarmAwaitingRenderer) {"
+        ],
+        [
+          "apps/desktop/src/main/resource-usage-window/controller.ts",
+          "this.prewarmAwaitingRenderer = !this.pendingOpen;"
+        ],
+        [
+          "apps/desktop/src/main/resource-usage-window/ipc.ts",
+          "controller.markRendererReady(event.sender);"
+        ]
+      ]
+    },
+    {
+      "name": "从群聊及话题打开本条消息的文件",
+      "id": "34f2a0b765c22dd0de9b0eab49f3e17ecb9568e4",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/chat/MarkdownRenderer.tsx",
+          "const inlineAttachmentId = resolveInlineAttachment ? parseBotGroupAttachmentLinkHref(href) : null;"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/BotGroupTimelineItem.tsx",
+          "const inline = useBotGroupInlineAttachments({ attachments });"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/BotGroupThreadViews.tsx",
+          "const inline = useBotGroupInlineAttachments({ attachments: available ? share.attachments : [] });"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/chatServer.ts",
+          "const bodyText = (m: Message) => readBotGroupThreadShareCard(m) ? '' : stripBotGroupAttachmentLinks(contentText(m, true));"
+        ]
+      ]
+    },
+    {
+      "name": "按就绪窗口和数据归属加载 BOT 列表",
+      "id": "88e0b4b4b9a97845f08eeaa075832dadbc153b5e",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/bots/useBotUnreadSync.ts",
+          "if (lastMountedOwner.current !== owner) {"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/botStore.ts",
+          "} while (flight.refreshPending && isDataOwnerGenerationCurrent(flight.owner));"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/botStore.ts",
+          "profiles = keepUnchangedProfiles(previous, profiles);"
+        ]
+      ]
+    },
+    {
+      "name": "决策模型配置、分类与服务准入",
+      "id": "4a96e59746cdc5293e6dc3c050d6b609d81a1213",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/settings/ProviderConnectionDialog.tsx",
+          "...(manualModelMode === 'evaluation' ? { nativeApi: 'typesafe-system-one' as const } : {}),"
+        ],
+        [
+          "packages/model-providers/src/user-provider.ts",
+          "if (model.userModelConfig?.mode === 'evaluation' && model.userModelConfig.nativeApi === 'typesafe-system-one') continue;"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/createDesktopProviderService.ts",
+          "...listReadySystemOneModels(getDesktopSelectableCatalog(), readModelDisableOverrides(), hasOneshotProviderCredential),"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/providerHandlers.ts",
+          "for (const m of provider.evaluationModels ?? []) known.add(m.id);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3739,7 +3819,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。任务头菜单、列表项目列、任务建项目、跨机编辑和真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。群内直跳链接与真实多端待验。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。任务头菜单、列表项目列、任务建项目、跨机编辑和真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。"
     },
     {
       "scope": [
@@ -3781,7 +3861,7 @@
         "packages/responses-chat-bridge"
       ],
       "state": "open",
-      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。访客、模型池、在线目录与计费未验。"
+      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。插件页面选择器、访客、模型池、在线目录与计费待补或待验。"
     },
     {
       "scope": [
@@ -3804,7 +3884,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗预热超时与登录前数据库告警待核。"
+      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗预热超时后可恢复首帧，登录前数据库告警待核。"
     },
     {
       "scope": [
