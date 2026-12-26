@@ -29,7 +29,9 @@ import type { createLogger } from '../logger';
 import type { DbClient } from '../localDb/client/DbClient';
 import {
   getProvider,
+  isProviderPaused,
   isProviderSuspended,
+  listPausedProviderSources,
   listSuspendedProviderSources,
   setProviderSuspended,
   type EmbeddingJobForProvider,
@@ -182,11 +184,13 @@ export class EmbeddingWorker {
     this.suspendedWarned = false;
 
     const now = Date.now();
-    const suspendedSources = listSuspendedProviderSources();
+    const excludedSources = [
+      ...new Set([...listSuspendedProviderSources(), ...listPausedProviderSources()]),
+    ];
     const sourceFilter =
-      suspendedSources.length === 0
+      excludedSources.length === 0
         ? ''
-        : ` AND source NOT IN (${suspendedSources.map(() => '?').join(',')})`;
+        : ` AND source NOT IN (${excludedSources.map(() => '?').join(',')})`;
 
     // 1. 取一批 pending job。暂停的 consumer source 在 SQL 层排除,避免它的旧 job
     // 占满 LIMIT 后饿死仍可用的插件 source。
@@ -196,7 +200,7 @@ export class EmbeddingWorker {
           WHERE status = 'pending' AND scheduled_at <= ?${sourceFilter}
           ORDER BY scheduled_at ASC
           LIMIT ?`,
-      [now, ...suspendedSources, BATCH_SIZE],
+      [now, ...excludedSources, BATCH_SIZE],
     );
 
     this.lastTickAt = now;
@@ -223,7 +227,7 @@ export class EmbeddingWorker {
       // 退出检查点: stop() 已触发就立即收手, 不再碰 DB (让出锁给 db.backup)。
       if (this.aborted) return;
       // query 后 availability 可能变化;动态 gate 防止快照里的旧 source 继续下单。
-      if (isProviderSuspended(source)) continue;
+      if (isProviderSuspended(source) || isProviderPaused(source)) continue;
       const provider = getProvider(source);
       if (!provider) {
         // 没注册的 Provider 不动 status, 让用户 / 后续注册路径自然处理
@@ -247,8 +251,8 @@ export class EmbeddingWorker {
         }));
         texts = await provider.getTextsForJobs(arg);
       } catch (err) {
-        if (isProviderSuspended(source)) continue;
         // Provider 抛错: 整批走可重试错误 (与 embedding API 失败同语义)
+        if (isProviderSuspended(source) || isProviderPaused(source)) continue;
         this.opts.log.error(
           JSON.stringify({
             event: 'embeddingWorker.provider.failed',
@@ -266,7 +270,7 @@ export class EmbeddingWorker {
       }
       // 退出检查点: getTextsForJobs 的 await 期间可能已触发 stop(), 写库前再确认。
       if (this.aborted) return;
-      if (isProviderSuspended(source)) continue;
+      if (isProviderSuspended(source) || isProviderPaused(source)) continue;
       const textByRowid = new Map(texts.map((t) => [t.rowid, t.text]));
 
       // 3a. text === null 的 job 直接 done (不调 API)
@@ -282,6 +286,11 @@ export class EmbeddingWorker {
       if (liveJobs.length === 0) continue;
 
       // 4. 按 model_id 分组调 embed
+      let sendBlocked = false;
+      const canSend = (): boolean => {
+        sendBlocked ||= this.aborted || isProviderSuspended(source) || isProviderPaused(source);
+        return !sendBlocked;
+      };
       const byModel = groupBy(liveJobs, (j) => j.model_id);
       for (const [modelId, modelJobs] of byModel.entries()) {
         // 逐模型停用(PR #744 review 第十九轮):该 embedding 模型被点名停用时本组
@@ -296,9 +305,13 @@ export class EmbeddingWorker {
           );
           continue;
         }
+        if (!canSend()) break;
         const inputs = modelJobs.map((j) => textByRowid.get(j.rowid) as string);
         try {
-          const res = await this.opts.getClient().embed({ texts: inputs, model: modelId as never });
+          const res = await this.opts.getClient().embed(
+            { texts: inputs, model: modelId as never },
+            canSend,
+          );
           if (res.embeddings.length !== modelJobs.length) {
             throw new Error(
               `embedding count mismatch: got ${res.embeddings.length}, want ${modelJobs.length}`,
@@ -323,7 +336,7 @@ export class EmbeddingWorker {
           );
         } catch (err) {
           // availability 可能在网络往返期间丢失;保留 pending,不要把它记成失败重试。
-          if (isProviderSuspended(source)) break;
+          if (!canSend()) break;
           const code = err instanceof EmbeddingError ? err.code : 'UNKNOWN';
           const msg = err instanceof Error ? err.message : String(err);
           this.opts.log.error(
@@ -356,13 +369,12 @@ export class EmbeddingWorker {
           // 成本有界:模型级场景熔断后不再产生新探针;输入级场景每 (source, model)
           // 每 tick 至多一次。
           const terminal =
-            code === 'INVALID_MODEL' && !this.aborted
-              ? await this.probeModelLevelInvalidModel(source, modelId as string)
+            code === 'INVALID_MODEL'
+              ? await this.probeModelLevelInvalidModel(source, modelId as string, canSend)
               : false;
           // 探针是一次网络往返,期间可能已触发 stop() —— 与 embed 后的检查点同款,
           // abort 后绝不再开写事务;该批 job 保持 pending,下次启动续跑。
-          if (this.aborted) return;
-          if (isProviderSuspended(source)) break;
+          if (!canSend()) break;
           const fc = await this.recordFailureBatch(modelJobs, `[${code}] ${msg}`, terminal);
           failCount += fc;
           if (terminal && !isProviderSuspended(source)) {
@@ -379,6 +391,7 @@ export class EmbeddingWorker {
           }
         }
       }
+      if (this.aborted) return;
     }
 
     this.opts.log.info(
@@ -391,21 +404,16 @@ export class EmbeddingWorker {
     );
   }
 
-  /**
-   * INVALID_MODEL 的模型级/输入级仲裁探针(review #3674 P1)。
-   * 返回 true = 端点对极小合法输入也报 INVALID_MODEL,确认模型级失配,
-   * 调方可安全终态化并熔断;其余一律 false(探针成功 = 输入级;探针遇到
-   * 别的错误 = 不下结论,fail-open 交回既有 backoff)。
-   * 探针文本带时间戳后缀绕开 client 的 LRU 缓存 —— 命中旧缓存的"成功"
-   * 证明不了端点现在的状态。本地 catalog 白名单外的模型在 client 入口
-   * 同步抛 INVALID_MODEL,探针不打网络、零成本得出模型级结论。
-   */
-  private async probeModelLevelInvalidModel(source: string, modelId: string): Promise<boolean> {
+  private async probeModelLevelInvalidModel(
+    source: string,
+    modelId: string,
+    canSend: () => boolean,
+  ): Promise<boolean> {
     try {
       await this.opts.getClient().embed({
-        texts: [`cindy embedding probe ${Date.now()}`],
+        texts: [`OLUME embedding probe ${Date.now()}`],
         model: modelId as never,
-      });
+      }, canSend);
       this.opts.log.warn(
         JSON.stringify({
           event: 'embeddingWorker.invalidModelProbe.requestLevel',

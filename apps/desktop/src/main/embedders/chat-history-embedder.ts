@@ -11,8 +11,7 @@
  *      (chat_embedding_started_at), 之后再 toggle 永不重置
  *
  * 设计取舍:
- *   - 不做"动态注册 / 取消注册 Provider": 入队前的 enabled 守卫已经决定性 ——
- *     关掉就不会新入队, 旧的 pending job 也能继续做完不浪费 (用户花的钱)
+ *   - 关闭聊天索引后暂停读取和新请求，保留积压任务。已发出的请求仍可完成。
  *   - 不做 backfill: cutoff 之前的历史消息永不补嵌入, 这是产品决策
  *   - hook 调用方使用 fire-and-forget (void onMessageCreated(...).catch(...));
  *     本模块内部也保证不抛出错让 createMessage IPC 路径变慢
@@ -81,9 +80,7 @@ let _cutoffLoaded = false;
 /**
  * 启动期一次性: 注册 Provider 与 vec 表元信息。
  *
- * Provider 注册是幂等的 (registerProvider 内部 Map.set 覆盖, 重复注册等价于 last-write-wins,
- * 但本进程只有一处调用), 即使后续 enabled=false 也不会取消注册 —— 这样旧 pending
- * job 不会因为开关切换而被 Worker 跳过。
+ * 开关仅控制聊天来源。其他插件可继续使用同一索引服务。
  */
 export function setupChatHistoryEmbedder(deps: ChatHistoryEmbedderDeps): void {
   _deps = deps;
@@ -98,6 +95,7 @@ export function setupChatHistoryEmbedder(deps: ChatHistoryEmbedderDeps): void {
 
   deps.service.registerProvider({
     source: SOURCE,
+    isPaused: () => !_enabled,
     getTextsForJobs: async (jobs) => {
       if (jobs.length === 0) return [];
       // sourceId 是 messages.id (string cuid)。SQLite IN-list 用 ? 占位符拼接,

@@ -26,6 +26,7 @@ export interface EmbeddingProvider {
    * 分组后调对应 Provider。
    */
   source: string;
+  isPaused?(): boolean;
   /**
    * 一批 jobs → 一批文本。返回数组必须与 jobs 同长, 按 rowid 对齐。
    *
@@ -53,6 +54,14 @@ export function getProvider(source: string): EmbeddingProvider | undefined {
 
 export function listProviderSources(): string[] {
   return Array.from(providers.keys());
+}
+
+export function isProviderPaused(source: string): boolean {
+  return providers.get(source)?.isPaused?.() === true;
+}
+
+export function listPausedProviderSources(): string[] {
+  return listProviderSources().filter(isProviderPaused);
 }
 
 /** Pause queued work for a consumer source without unregistering its provider. */
