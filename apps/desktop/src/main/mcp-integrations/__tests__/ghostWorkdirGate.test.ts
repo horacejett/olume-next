@@ -3498,8 +3498,12 @@ describe('local Agent plugin uninstall', () => {
     });
     expect(f.requestHostPermission).toHaveBeenLastCalledWith('uninstall-task', 'uninstall-instance', expect.objectContaining({
       metadata: { hostOwnedConfirmation: 'ghost-plugin-uninstall' },
+      title: expect.stringContaining(t('settings.ghosts.remote.thisComputer')),
       input: { ghost_id: target.ghostId, instance_id: target.instanceId, installed_version: '1.0.0', device: 'desktop-a' },
     }), expect.any(AbortSignal));
+    expect(f.requestHostPermission.mock.lastCall?.[2]).toEqual(expect.objectContaining({
+      title: expect.not.stringContaining('desktop-a'),
+    }));
     expect(f.commit).toHaveBeenCalledOnce();
   });
 
@@ -3555,7 +3559,7 @@ describe('local plugin settings task authorization', () => {
   const owner = { sessionId: 'settings-task', sessionInstanceId: 'settings-instance' };
   const read = { action: 'get', key: 'digest' } as const;
 
-  function fixture() {
+  function fixture(afterOperation?: () => void) {
     const ghost: InstalledGhost = {
       ...manualOnlyGhost(), namespace: target.namespace, namespaceState: 'confirmed',
       dir: path.join(tmpUserData, '_ns', target.namespace, target.ghostId),
@@ -3576,7 +3580,11 @@ describe('local plugin settings task authorization', () => {
       pluginDevices: {
         getLocalDeviceId: () => 'test-device',
         captureCaller: () => () => {},
-        withAccountAccess: (_sessionId, work) => work(),
+        withAccountAccess: async (_sessionId, work) => {
+          const result = await work();
+          afterOperation?.();
+          return result;
+        },
       },
       getLiveSessionGrantState: liveGrantStateMock,
     });
@@ -3609,6 +3617,44 @@ describe('local plugin settings task authorization', () => {
       ? { ok: true, value: 'before', revision: 'r1' } : { ok: true, value: 'after', revision: 'r2' });
     expect(new Set(seen).size).toBe(action === 'get' ? 1 : 2);
     for (const id of seen) expect(cards.inFlightCallInfoOf(id)).toBeNull();
+  });
+
+  it.each(['during-write', 'during-reply', 'account-postcheck', 'cancelled-write'] as const)(
+    'does not disclose a completed settings write to a revoked caller (%s)', async phase => {
+      let authorized = true;
+      const controller = new AbortController();
+      const { settings } = fixture(() => {
+        if (phase === 'during-reply') authorized = false;
+        if (phase === 'account-postcheck') throw new Error('Account changed');
+      });
+      liveGrantStateMock.mockReturnValue({ permissionMode: 'auto', isCurrent: () => authorized });
+      dispatchMock.mockResolvedValueOnce({ ok: true, result: { value: 'before', revision: 'r1' } });
+      dispatchMock.mockImplementationOnce(async () => {
+        if (phase === 'during-write') authorized = false;
+        if (phase === 'cancelled-write') controller.abort();
+        return { ok: true, result: { ok: true, value: 'private-updated-value', revision: 'private-new-revision' } };
+      });
+      const result = await settings(target, { action: 'update', key: 'digest', value: 'new', revision: 'r1' }, controller.signal);
+      expect(dispatchMock).toHaveBeenCalledTimes(2);
+      expect(result).toMatchObject({ ok: false, errorCode: 'SETTING_UPDATE_UNCONFIRMED', may_have_committed: true });
+      expect(JSON.stringify(result)).not.toContain('private-');
+      expect(result).not.toHaveProperty('value');
+      expect(result).not.toHaveProperty('revision');
+    },
+  );
+
+  it('never writes when the task is revoked during the revision check', async () => {
+    const { settings } = fixture();
+    let authorized = true;
+    liveGrantStateMock.mockReturnValue({ permissionMode: 'auto', isCurrent: () => authorized });
+    dispatchMock.mockImplementationOnce(async () => {
+      authorized = false;
+      return { ok: true, result: { value: 'before', revision: 'r1' } };
+    });
+    const result = await settings(target, { action: 'update', key: 'digest', value: 'new', revision: 'r1' });
+    expect(dispatchMock).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ ok: false, errorCode: 'SETTING_READ_UNAVAILABLE' });
+    expect(result).not.toHaveProperty('may_have_committed');
   });
 
   it('rejects stale revisions, undeclared keys and unsupported remote settings before a write', async () => {

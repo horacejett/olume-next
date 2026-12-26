@@ -98,7 +98,7 @@ import {
 } from '../../shared/pluginIdentity.js';
 import { HOST_CONFIRM_TIMEOUT_MS } from '../maker-ipc/hostConfirmTiming.js';
 import { bindAgentPluginUninstall, createAgentPluginUninstallPreparer } from '../cindy-brain/agentPluginUninstall.js';
-import { agentPluginOperationSchema, executePluginSettings } from '../cindy-brain/agentPluginManagement.js';
+import { agentPluginOperationSchema, executePluginSettings, unconfirmedSettingsUpdate } from '../cindy-brain/agentPluginManagement.js';
 import { withCardToken } from '../cindy-brain/cardService.js';
 import { drainGhostCallMedia } from '../cindy-brain/ghostMediaLedger.js';
 import {
@@ -1857,8 +1857,9 @@ export function getCindyGhostsMcpDeps(
       return { ok: false, errorCode: code, request_device_id: from, execution_device_id: targetId };
     }
   };
-  const pluginSettings: NonNullable<CindyGhostsMcpDeps['pluginSettings']> = (target, operation, signal) =>
-    runDeviceOperation(target.device, operation.action === 'update', signal, async (assertCurrent, _targetId, context) => {
+  const pluginSettings: NonNullable<CindyGhostsMcpDeps['pluginSettings']> = async (target, operation, signal) => {
+    let canReturn: (() => boolean) | undefined;
+    const result = await runDeviceOperation(target.device, operation.action === 'update', signal, async (assertCurrent, _targetId, context) => {
       const parsed = agentPluginOperationSchema.safeParse({ kind: 'settings', operation });
       if (!parsed.success) return { ok: false, errorCode: 'INVALID_PARAMS' };
       const { ghostId, namespace } = target;
@@ -1873,16 +1874,28 @@ export function getCindyGhostsMcpDeps(
       }
       const approval = ghostInstallApprovalToken(resolved.ghost.approval);
       const current = () => {
-        try { assertCurrent(); } catch { return false; }
-        const live = classifyInstalledGhostVisibility(resolved.ghost, workdir ?? null, ghostVisibilityDeps);
-        return live.ok && live.ghost.approval.state === 'approved' && ghostInstallApprovalToken(live.ghost.approval) === approval;
+        try {
+          assertCurrent();
+          const live = classifyInstalledGhostVisibility(resolved.ghost, workdir ?? null, ghostVisibilityDeps);
+          return live.ok && live.ghost.approval.state === 'approved' && ghostInstallApprovalToken(live.ghost.approval) === approval;
+        } catch { return false; }
       };
       if (!current()) return { ok: false, errorCode: 'PLUGIN_UNAVAILABLE' };
-      return executePluginSettings(resolved.ghost, parsed.data.operation, current,
+      const reply = await executePluginSettings(resolved.ghost, parsed.data.operation, current,
         ({ tool, args, timeoutMs }) => mcpDeps.callGhostTool({ ghostId, namespace, tool, args, signal }, {
           target: resolved.ghost, context, timeoutMs, isCurrent: current,
         }));
+      if (reply.ok || reply.may_have_committed) canReturn = current;
+      return reply;
     });
+    // withAccountAccess 在任务返回后还会异步核对账户，此时输入或插件权限也可能已变更。
+    if (canReturn && (!result.ok || !canReturn())) {
+      return operation.action === 'update'
+        ? unconfirmedSettingsUpdate()
+        : { ok: false, errorCode: 'SETTING_READ_UNAVAILABLE' };
+    }
+    return result;
+  };
   const prepareAgentPluginUninstall = createAgentPluginUninstallPreparer(
     () => getGhostManager().list(),
     ghost => bindAgentPluginUninstall(ghost, findGhostForInstanceId, (id, _approval, assertCurrent) =>
@@ -1902,7 +1915,7 @@ export function getCindyGhostsMcpDeps(
           kind: 'permission', requestId: randomUUID(), toolName: 'ghost_plugin_uninstall',
           input: { ...installation, device: targetId },
           title: t('settings.ghosts.remote.uninstallOn')
-            .replace('{{device}}', () => targetId)
+            .replace('{{device}}', () => t('settings.ghosts.remote.thisComputer'))
             .replace('{{name}}', () => `${installation.instance_id} (${installation.installed_version})`),
           description: t('settings.ghosts.uninstallConfirm.description'),
           metadata: { hostOwnedConfirmation: 'ghost-plugin-uninstall' },

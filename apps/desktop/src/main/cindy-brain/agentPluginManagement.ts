@@ -15,6 +15,15 @@ export const agentPluginOperationSchema = z.object({
 
 export type AgentPluginOperation = z.infer<typeof agentPluginOperationSchema>;
 
+export function unconfirmedSettingsUpdate() {
+  return {
+    ok: false,
+    errorCode: 'SETTING_UPDATE_UNCONFIRMED',
+    may_have_committed: true,
+    message: '设置可能已保存。请先重新读取设置，再决定是否修改。',
+  };
+}
+
 export async function executePluginSettings(
   ghost: InstalledGhost,
   operation: Extract<AgentPluginOperation, { kind: 'settings' }>['operation'],
@@ -57,10 +66,18 @@ export async function executePluginSettings(
     const snapshot = decode(before.result);
     if (!snapshot?.revision) return { ok: false, errorCode: 'SETTING_REVISION_UNSUPPORTED' };
     if (snapshot.revision !== operation.revision) return { ok: false, errorCode: 'SETTING_REVISION_CHANGED' };
-    const updated = await call({
-      ghostId: installedGhostStoragePart(ghost), tool: setting.updateTool,
-      args: { key: setting.key, value: operation.value, revision: operation.revision }, isCurrent: current,
-    });
+    let updated: Awaited<ReturnType<typeof call>>;
+    try {
+      updated = await call({
+        ghostId: installedGhostStoragePart(ghost), tool: setting.updateTool,
+        args: { key: setting.key, value: operation.value, revision: operation.revision }, isCurrent: current,
+      });
+    } catch (error) {
+      if (!current()) return unconfirmedSettingsUpdate();
+      throw error;
+    }
+    // 插件可能已经持久化新值。撤权后不向旧调用交付值或 revision，也不暗示可以直接重试。
+    if (!current()) return unconfirmedSettingsUpdate();
     if (!updated.ok) return { ok: false, errorCode: updated.errorCode };
     if (typeof updated.result === 'object' && updated.result !== null &&
         'errorCode' in updated.result && updated.result.errorCode === 'SETTING_REVISION_CHANGED') {
@@ -68,12 +85,12 @@ export async function executePluginSettings(
     }
     if (typeof updated.result !== 'object' || updated.result === null ||
         !('ok' in updated.result) || updated.result.ok !== true) {
-      return { ok: false, errorCode: 'SETTING_UPDATE_UNCONFIRMED' };
+      return unconfirmedSettingsUpdate();
     }
     const committed = decode(updated.result);
     return committed?.revision && committed.revision !== operation.revision
       ? { ok: true, key: setting.key, scope: setting.scope, ...committed }
-      : { ok: false, errorCode: 'SETTING_UPDATE_UNCONFIRMED' };
+      : unconfirmedSettingsUpdate();
   }
   const read = await invoke(setting.readTool, { key: setting.key });
   if (!current() || !read.ok || typeof read.result !== 'object' || read.result === null ||
