@@ -6379,6 +6379,9 @@
       "allowControl": "允许同账号设备控制本机",
       "allowControlHint": "开启后，使用同一账号登录的其它设备无需逐次确认即可控制本机；本机会显示远程控制提示，可随时断开。",
       "keepAwake": "保持电脑唤醒",
+      "pluggedInMode": "{{mode}}（接通电源时）",
+      "keepAwakeOnBattery": "使用电池时保持唤醒",
+      "batteryHint": "关闭后，使用电池时将遵循系统的睡眠设置。",
       "keepAwakeHint": "开启后本机不会进入休眠，后台的 Agent 与定时任务可持续运行(仍可关闭显示器 / 锁屏)。",
       "linkStatus": {
         "stopped": "未连接",

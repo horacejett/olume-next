@@ -103,7 +103,7 @@ export const DEVICE_LINK_PUSH = {
   CONTROL_TARGET_CHANGED: 'device-link:control-target-changed',
   /**
    * 「保持电脑唤醒」开关在另一个共享 userData 的实例里被翻转,main 侧已跟随。
-   * payload: { keepAwake: boolean } —— renderer 据此同步开关显示状态。
+   * payload: KeepAwakeState —— renderer 据此同步开关显示状态。
    */
   KEEP_AWAKE_CHANGED: 'device-link:keep-awake-changed',
   /** 同机单持有者仲裁角色变化。payload: { standby: boolean }。 */
@@ -151,14 +151,17 @@ export interface DeviceLinkDeviceInfo {
   modelLabel?: string;
 }
 
-/** GET_STATE 返回值 */
-export interface DeviceLinkState {
-  remoteControlEnabled: boolean;
-  /**
-   * 「保持电脑唤醒」开关(本机本地偏好)。开启后 main 启动 powerSaveBlocker
-   * (prevent-app-suspension):系统不休眠、后台 agent 持续运行,但允许显示器熄屏 / 锁屏。
-   */
+export type KeepAwakePowerSource = 'ac' | 'battery';
+
+export interface KeepAwakeState {
   keepAwake: boolean;
+  keepAwakeOnBattery?: boolean;
+  hasBattery?: boolean;
+}
+
+/** GET_STATE 返回值 */
+export interface DeviceLinkState extends KeepAwakeState {
+  remoteControlEnabled: boolean;
   linkStatus: DeviceLinkStatus;
   /** 当前连接问题(null = 无;变化走 CONNECTION_ISSUE push) */
   connectionIssue: DeviceLinkConnectionIssue | null;

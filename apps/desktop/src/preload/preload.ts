@@ -38,7 +38,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { createChatFolderUpload } from './chatFolderUpload';
 import { DESKTOP_LOCAL, type RemoteDesktopApi } from '../shared/remoteDesktop';
 import { SELF_HOSTED_RELAY_IPC, type SelfHostedRelayApi } from '../shared/selfHostedRelay';
-import { DEVICE_LINK_INVOKE, DEVICE_LINK_PUSH } from '../shared/deviceLinkIpc';
+import { DEVICE_LINK_INVOKE, DEVICE_LINK_PUSH, type KeepAwakePowerSource, type KeepAwakeState } from '../shared/deviceLinkIpc';
 import { PROVIDER_SHARE_IPC, type ProviderShareCommand } from '../shared/providerShare';
 import { PROVIDER_GROUP_IPC, type ProviderGroupCommand } from '../shared/providerGroup';
 import {
@@ -4922,6 +4922,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getState: (): Promise<{
       remoteControlEnabled: boolean;
       keepAwake: boolean;
+      keepAwakeOnBattery?: boolean;
+      hasBattery?: boolean;
       linkStatus: 'stopped' | 'connecting' | 'online';
       connectionIssue: {
         kind: 'auth-failed' | 'device-removed' | 'replaced' | 'too-many-connections' | 'version-mismatch' | 'unstable';
@@ -4937,8 +4939,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }> => ipcRenderer.invoke('device-link:get-state'),
     setEnabled: (enabled: boolean): Promise<{ remoteControlEnabled: boolean }> =>
       ipcRenderer.invoke('device-link:set-enabled', enabled),
-    setKeepAwake: (enabled: boolean): Promise<{ keepAwake: boolean }> =>
-      ipcRenderer.invoke('device-link:set-keep-awake', enabled),
+    setKeepAwake: (enabled: boolean, source?: KeepAwakePowerSource): Promise<Partial<KeepAwakeState>> =>
+      ipcRenderer.invoke('device-link:set-keep-awake', enabled, source),
     setDeviceControlEnabled: (
       deviceId: string,
       enabled: boolean,
@@ -5005,7 +5007,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onAccessRevoked: fanOutDeviceLinkAccessRevoked,
     /** 控制端本地偏好:某目标设备是否允许被本机主动控制 */
     onControlTargetChanged: fanOutDeviceLinkControlTargetChanged,
-    /** 「保持电脑唤醒」在其它共享 userData 实例被翻转后推送,payload: { keepAwake: boolean } */
+    /** 「保持电脑唤醒」在其它共享 userData 实例被翻转后推送,payload: KeepAwakeState */
     onKeepAwakeChanged: fanOutDeviceLinkKeepAwakeChanged,
     /** 同机单持有者仲裁角色变化,payload: { standby: boolean }。 */
     onOwnershipChanged: fanOutDeviceLinkOwnershipChanged,

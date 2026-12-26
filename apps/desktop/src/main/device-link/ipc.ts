@@ -51,6 +51,8 @@ import {
   DEVICE_LINK_PUSH,
   type DeviceLinkDeviceView,
   type DeviceLinkState,
+  type KeepAwakePowerSource,
+  type KeepAwakeState,
 } from '../../shared/deviceLinkIpc';
 import {
   getDeviceLinkStatus,
@@ -131,6 +133,7 @@ import {
 } from './subscriptionRefcount';
 import { createLogger } from '../logger';
 import { onQuit } from '../lifecycle';
+import { getKeepAwakeState } from './keepAwakePowerMonitor';
 import { createDeviceLinkIpcDiagnostics } from './ipcDiagnostics';
 import { getAppCapabilities } from '../appCapabilities.js';
 
@@ -150,7 +153,7 @@ type DeviceLinkServerDeviceView = Omit<DeviceLinkDeviceView, 'controlEnabled'> &
 export interface DeviceLinkIpcDeps {
   getState(): DeviceLinkState;
   setEnabled(enabled: boolean): Promise<void>;
-  setKeepAwake(enabled: boolean): Promise<void>;
+  setKeepAwake(enabled: boolean, source?: KeepAwakePowerSource): Promise<void>;
   apiFetch<T>(path: string, opts?: { method?: string; body?: unknown }): Promise<T>;
   openLink(deviceId: string): Promise<LinkAcceptPayload>;
   closeLink(deviceId: string): void;
@@ -201,7 +204,7 @@ export function defaultDeps(): DeviceLinkIpcDeps {
       const s = readDeviceLinkSettings();
       return {
         remoteControlEnabled: s.remoteControlEnabled,
-        keepAwake: s.keepAwake,
+        ...getKeepAwakeState(s),
         linkStatus: getDeviceLinkStatus(),
         connectionIssue: getDeviceLinkConnectionIssue(),
         standby: isDeviceLinkStandby(),
@@ -322,6 +325,8 @@ export function handleGetState(deps: DeviceLinkIpcDeps): DeviceLinkState {
   return {
     remoteControlEnabled: false,
     keepAwake: state.keepAwake,
+    ...(state.keepAwakeOnBattery !== undefined ? { keepAwakeOnBattery: state.keepAwakeOnBattery } : {}),
+    ...(state.hasBattery !== undefined ? { hasBattery: state.hasBattery } : {}),
     linkStatus: 'stopped',
     connectionIssue: null,
     // 无 device-link 能力(未登录 / 本地会话)不是“被本机另一实例占用”,按 false 上报。
@@ -347,11 +352,17 @@ export async function handleSetEnabled(
 export async function handleSetKeepAwake(
   deps: DeviceLinkIpcDeps,
   enabled: unknown,
-): Promise<{ keepAwake: boolean }> {
+  source?: unknown,
+): Promise<Partial<KeepAwakeState>> {
   if (typeof enabled !== 'boolean') {
     throwIpcError('INVALID_PARAMS', 'enabled must be a boolean');
   }
-  await deps.setKeepAwake(enabled);
+  if (source !== undefined && source !== 'ac' && source !== 'battery') {
+    throwIpcError('INVALID_PARAMS', 'source must be ac or battery');
+  }
+  if (source === undefined) await deps.setKeepAwake(enabled);
+  else await deps.setKeepAwake(enabled, source);
+  if (source === 'battery') return { keepAwakeOnBattery: enabled };
   return { keepAwake: enabled };
 }
 
@@ -1665,9 +1676,10 @@ export function registerDeviceLinkIpc(deps: DeviceLinkIpcDeps = defaultDeps()): 
     assertTrustedAppRendererEvent(e);
     return gated(handleSetEnabled)(deps, enabled);
   });
-  ipcMain.handle(DEVICE_LINK_INVOKE.SET_KEEP_AWAKE, (_e, enabled: unknown) =>
-    handleSetKeepAwake(deps, enabled),
-  );
+  ipcMain.handle(DEVICE_LINK_INVOKE.SET_KEEP_AWAKE, (e, enabled: unknown, source?: unknown) => {
+    assertTrustedAppRendererEvent(e);
+    return handleSetKeepAwake(deps, enabled, source);
+  });
   ipcMain.handle(DEVICE_LINK_INVOKE.SET_DEVICE_CONTROL_ENABLED, (e, payload: unknown) => {
     assertTrustedAppRendererEvent(e);
     requireDeviceLinkCapability();

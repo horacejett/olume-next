@@ -6411,6 +6411,9 @@
       "allowControl": "Allow same-account devices to control this machine",
       "allowControlHint": "When enabled, other devices signed in with the same account can control this machine without per-connection approval. A visible indicator is shown while being controlled, and you can disconnect at any time.",
       "keepAwake": "Keep computer awake",
+      "pluggedInMode": "{{mode}} (plugged in)",
+      "keepAwakeOnBattery": "Keep awake on battery power",
+      "batteryHint": "Turn this off to follow the system sleep settings on battery power.",
       "keepAwakeHint": "When enabled, this machine won't go to sleep, so background agents and scheduled tasks keep running (you can still turn off the display or lock the screen).",
       "linkStatus": {
         "stopped": "Not connected",

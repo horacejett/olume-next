@@ -44,6 +44,7 @@ export interface DeviceLinkSettings {
    * 本机本地偏好,与被控授权无关。
    */
   keepAwake: boolean;
+  keepAwakeOnBattery?: boolean;
   /** 被撤销访问权限的控制端 deviceId 列表(逐设备黑名单)。 */
   revokedControllers: string[];
   /** 关闭远控或撤销设备后，即使马上重新授权，旧导出也不能继续。 */
@@ -140,6 +141,7 @@ function normalize(raw: unknown): DeviceLinkSettings {
     remoteDesktopEnabled: r.remoteDesktopEnabled === true,
     remoteControlEnabled: r.remoteControlEnabled === true,
     keepAwake: r.keepAwake === true,
+    ...(typeof r.keepAwakeOnBattery === 'boolean' ? { keepAwakeOnBattery: r.keepAwakeOnBattery } : {}),
     revokedControllers: Array.isArray(r.revokedControllers)
       ? r.revokedControllers.filter((x): x is string => typeof x === 'string')
       : [],
@@ -321,6 +323,7 @@ function writeMergedOnce<K extends keyof DeviceLinkSettings>(
   key: K,
   updater: (current: DeviceLinkSettings[K]) => DeviceLinkSettings[K],
   tag: string,
+  preserveBattery = false,
 ): DeviceLinkSettings[K] {
   // 强制丢缓存取盘上最新基线(mtime 粒度粗时缓存可能骗过 read)
   cached = null;
@@ -328,6 +331,7 @@ function writeMergedOnce<K extends keyof DeviceLinkSettings>(
   const current = readDeviceLinkSettings();
   const nextValue = updater(current[key]);
   const next: DeviceLinkSettings = { ...current, [key]: nextValue };
+  if (key === 'keepAwake' && preserveBattery) next.keepAwakeOnBattery ??= current.keepAwake;
   if (key === 'remoteControlEnabled') {
     if (current.remoteControlEnabled && nextValue === false) {
       next.remoteControlRevocationVersion = (current.remoteControlRevocationVersion ?? 0) + 1;
@@ -384,6 +388,7 @@ function writeMergedOnce<K extends keyof DeviceLinkSettings>(
 export function updateDeviceLinkSetting<K extends keyof DeviceLinkSettings>(
   key: K,
   updater: (current: DeviceLinkSettings[K]) => DeviceLinkSettings[K],
+  preserveBattery = false,
 ): Promise<DeviceLinkSettings[K]> {
   // 同进程写者先排队(异步 acquire 之间会交错),队内再抢跨进程锁
   const task = writeChain.then(async () => {
@@ -399,7 +404,7 @@ export function updateDeviceLinkSetting<K extends keyof DeviceLinkSettings>(
     let written: DeviceLinkSettings[K];
     try {
       // 临界区保持全同步(无 await):进程内不可分割,跨进程由锁保护
-      written = writeMergedOnce(file, key, updater, 'locked');
+      written = writeMergedOnce(file, key, updater, 'locked', preserveBattery);
     } finally {
       unlock();
     }
@@ -418,8 +423,9 @@ export function updateDeviceLinkSetting<K extends keyof DeviceLinkSettings>(
 export function writeDeviceLinkSetting<K extends keyof DeviceLinkSettings>(
   key: K,
   value: DeviceLinkSettings[K],
+  { preserveBattery = false }: { preserveBattery?: boolean } = {},
 ): Promise<void> {
-  return updateDeviceLinkSetting(key, () => value).then(() => undefined);
+  return updateDeviceLinkSetting(key, () => value, preserveBattery).then(() => undefined);
 }
 
 export function readLastKnownDeviceNames(): Record<string, string> {

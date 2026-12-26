@@ -86,7 +86,7 @@ function BehaviorRow({
 
 export function WindowBehaviorSection() {
   const { enabled, setEnabled } = useSwallowActivationClickSettings();
-  const { keepAwake, setKeepAwake } = useKeepAwakeSetting();
+  const { keepAwake, keepAwakeOnBattery, hasBattery, saving, setKeepAwake } = useKeepAwakeSetting();
   const loginItem = useLoginItemSetting();
   const menubar = useMenubarSetting();
   const { t } = useTranslation();
@@ -136,21 +136,43 @@ export function WindowBehaviorSection() {
     ? ['minimize', 'quit']
     : ['tray', 'quit'];
 
+  const awakeLabel = hasBattery
+    ? t('settings.devices.pluggedInMode', { mode: t('settings.devices.keepAwake') })
+    : t('settings.devices.keepAwake');
+
   const rows: { key: string; node: ReactNode }[] = [
     {
       key: 'keep-awake',
       node: (
         <BehaviorRow
           id="settings-search-settings-devices-keepAwake"
-          label={t('settings.devices.keepAwake')}
+          label={awakeLabel}
           hint={t('settings.devices.keepAwakeHint')}
           checked={keepAwake}
-          onCheckedChange={(v) => void setKeepAwake(v)}
-          ariaLabel={t('settings.devices.keepAwake')}
+          disabled={saving}
+          onCheckedChange={(v) => void setKeepAwake(v, hasBattery ? { announce: false, source: 'ac' } : {})}
+          ariaLabel={awakeLabel}
         />
       ),
     },
   ];
+
+  if (hasBattery) {
+    rows.push({
+      key: 'keep-awake-on-battery',
+      node: (
+        <BehaviorRow
+          id="settings-search-settings-devices-keepAwakeOnBattery"
+          label={t('settings.devices.keepAwakeOnBattery')}
+          hint={t('settings.devices.batteryHint')}
+          checked={keepAwakeOnBattery ?? keepAwake}
+          disabled={saving}
+          onCheckedChange={(v) => void setKeepAwake(v, { announce: false, source: 'battery' })}
+          ariaLabel={t('settings.devices.keepAwakeOnBattery')}
+        />
+      ),
+    });
+  }
 
   if (loginItem.supported) {
     rows.push({

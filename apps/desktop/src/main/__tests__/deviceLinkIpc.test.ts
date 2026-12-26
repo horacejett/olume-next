@@ -207,15 +207,25 @@ describe('device-link IPC handlers', () => {
     capabilities.endpoint = '';
     const deps = makeDeps();
     registerDeviceLinkIpc(deps);
-    const invoke = async (channel: string, payload?: unknown) => {
+    const invoke = async (channel: string, payload?: unknown, source?: unknown) => {
       const handler = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === channel)?.[1];
       if (!handler) throw new Error('Missing registered handler');
-      return handler({} as never, payload);
+      return handler({} as never, payload, source);
     };
     expect(await invoke(DEVICE_LINK_INVOKE.GET_STATE)).toMatchObject({ linkStatus: 'stopped', remoteControlEnabled: false });
     await expect(invoke(DEVICE_LINK_INVOKE.LIST_DEVICES)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(deps.apiFetch).not.toHaveBeenCalled();
-    await expect(invoke(DEVICE_LINK_INVOKE.SET_KEEP_AWAKE, true)).resolves.toEqual({ keepAwake: true });
+    const trusted = vi.spyOn(trustedRenderer, 'assertTrustedAppRendererEvent').mockImplementation(() => {});
+    try {
+      trusted.mockImplementationOnce(() => { throw new Error('PERMISSION_DENIED'); });
+      await expect(invoke(DEVICE_LINK_INVOKE.SET_KEEP_AWAKE, true, 'battery')).rejects.toThrow('PERMISSION_DENIED');
+      expect(deps.setKeepAwake).not.toHaveBeenCalled();
+      await expect(invoke(DEVICE_LINK_INVOKE.SET_KEEP_AWAKE, true)).resolves.toEqual({ keepAwake: true });
+      await expect(invoke(DEVICE_LINK_INVOKE.SET_KEEP_AWAKE, false, 'battery')).resolves.toEqual({ keepAwakeOnBattery: false });
+      expect(deps.setKeepAwake).toHaveBeenLastCalledWith(false, 'battery');
+    } finally {
+      trusted.mockRestore();
+    }
     capabilities.endpoint = 'https://relay.test.invalid';
     await expect(invoke(DEVICE_LINK_INVOKE.LIST_DEVICES)).resolves.toEqual({ devices: [] });
     expect(deps.apiFetch).toHaveBeenCalledTimes(1);
@@ -308,12 +318,14 @@ describe('device-link IPC handlers', () => {
     expect(handleGetState(deps).standby).toBe(true);
   });
 
-  it('getState: local/signed-out sessions only expose keepAwake', () => {
+  it('getState: local/signed-out sessions expose sleep settings without device-link account state', () => {
     capabilities.canUseDeviceLink = false;
     const deps = makeDeps({
       getState: () => ({
         remoteControlEnabled: true,
         keepAwake: true,
+        keepAwakeOnBattery: false,
+        hasBattery: true,
         linkStatus: 'online',
         connectionIssue: {
           kind: 'auth-failed',
@@ -332,6 +344,8 @@ describe('device-link IPC handlers', () => {
     expect(handleGetState(deps)).toEqual({
       remoteControlEnabled: false,
       keepAwake: true,
+      keepAwakeOnBattery: false,
+      hasBattery: true,
       linkStatus: 'stopped',
       connectionIssue: null,
       standby: false,
@@ -359,9 +373,15 @@ describe('device-link IPC handlers', () => {
     // 关闭开关的正向路径:透传 false + 返回 { keepAwake: false }
     await expect(handleSetKeepAwake(deps, false)).resolves.toEqual({ keepAwake: false });
     expect(deps.setKeepAwake).toHaveBeenCalledWith(false);
+    await expect(handleSetKeepAwake(deps, true, 'battery')).resolves.toEqual({ keepAwakeOnBattery: true });
+    expect(deps.setKeepAwake).toHaveBeenCalledWith(true, 'battery');
+    await expect(handleSetKeepAwake(deps, false, 'ac')).resolves.toEqual({ keepAwake: false });
+    expect(deps.setKeepAwake).toHaveBeenCalledWith(false, 'ac');
 
     await expect(handleSetKeepAwake(deps, 'yes')).rejects.toThrowError(/\[INVALID_PARAMS\]/);
     await expect(handleSetKeepAwake(deps, undefined)).rejects.toThrowError(/\[INVALID_PARAMS\]/);
+    await expect(handleSetKeepAwake(deps, true, 'both')).rejects.toThrowError(/\[INVALID_PARAMS\]/);
+    expect(deps.setKeepAwake).toHaveBeenCalledTimes(4);
   });
 
   it('setDeviceControlEnabled:维护本机控制偏好,关闭时断开该设备 link 并广播', async () => {

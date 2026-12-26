@@ -4203,6 +4203,8 @@ interface ElectronAPI {
     getState: () => Promise<{
       remoteControlEnabled: boolean;
       keepAwake: boolean;
+      keepAwakeOnBattery?: boolean;
+      hasBattery?: boolean;
       linkStatus: 'stopped' | 'connecting' | 'online';
       connectionIssue: DeviceLinkConnectionIssuePayload | null;
       standby: boolean;
@@ -4212,7 +4214,10 @@ interface ElectronAPI {
       unresponsiveDeviceIds: string[];
     }>;
     setEnabled: (enabled: boolean) => Promise<{ remoteControlEnabled: boolean }>;
-    setKeepAwake: (enabled: boolean) => Promise<{ keepAwake: boolean }>;
+    setKeepAwake: (
+      enabled: boolean,
+      source?: import('../shared/deviceLinkIpc').KeepAwakePowerSource,
+    ) => Promise<Partial<import('../shared/deviceLinkIpc').KeepAwakeState>>;
     setDeviceControlEnabled: (
       deviceId: string,
       enabled: boolean,
@@ -4277,7 +4282,7 @@ interface ElectronAPI {
       }) => void,
     ) => () => void;
     /** 「保持电脑唤醒」在其它共享 userData 实例被翻转后推送 */
-    onKeepAwakeChanged: (cb: (payload: { keepAwake: boolean }) => void) => () => void;
+    onKeepAwakeChanged: (cb: (payload: import('../shared/deviceLinkIpc').KeepAwakeState) => void) => () => void;
     /** Main 本地投影:单个 peer 的恢复作废旧内容就绪证据，不代表 relay 离线。 */
     onPeerLinkReopened?: (cb: (payload: { deviceId: string }) => void) => () => void;
     onPeerLinkReset?: (cb: (payload: { deviceId: string }) => void) => () => void;

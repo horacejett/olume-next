@@ -104,6 +104,8 @@ import {
   writeDeviceLinkSetting,
 } from './settings-store';
 import { keepAwakeController } from './power-blocker';
+import { getKeepAwakeState, watchKeepAwakePowerSource } from './keepAwakePowerMonitor';
+import type { KeepAwakePowerSource, KeepAwakeState } from '../../shared/deviceLinkIpc';
 import { MAKER_PUSH } from '../maker-ipc/channels.js';
 import { createDnsFallbackLookup } from './dnsFallbackLookup';
 import {
@@ -534,7 +536,7 @@ let appliedSettingsSnapshot: {
  * —— 否则在 A 实例关掉开关后,B 实例仍持有 blocker,机器不休眠而 UI 显示已关。
  * 初始化时设为盘上初值,本实例自己改写时即时更新,轮询检测外部实例的改写。
  */
-let appliedKeepAwake: boolean | null = null;
+let appliedKeepAwake: KeepAwakeState | undefined;
 /** 退出路径的持有权 DELETE 完成信号:sync 阶段发起,async 阶段 disposer await(见 onQuit 注释) */
 let pendingQuitOwnershipRelease: Promise<void> | null = null;
 type OpenLinkWaiter = { guard?: () => void };
@@ -719,9 +721,14 @@ let stopNetworkWatch: (() => void) | null = null;
 
 export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): void {
   // 「保持电脑唤醒」按持久化偏好在启动时应用(与登录 / relay 无关,幂等)。
-  const initialKeepAwake = readDeviceLinkSettings().keepAwake;
-  keepAwakeController.apply(initialKeepAwake);
-  appliedKeepAwake = initialKeepAwake;
+  const initialSettings = readDeviceLinkSettings();
+  if (!client) {
+    const stopWatching = watchKeepAwakePowerSource(() => {
+      if (appliedKeepAwake) applyKeepAwakeSettings(readDeviceLinkSettings());
+    });
+    onQuit('keep-awake-power-monitor', stopWatching);
+  }
+  applyKeepAwakeSettings(initialSettings);
 
   if (client) {
     log.warn('initDeviceLinkService called twice, ignoring');
@@ -1707,11 +1714,20 @@ export async function setRemoteControlEnabled(enabled: boolean): Promise<void> {
  * 切换「保持电脑唤醒」:落盘 + 立即 start/stop 本机 powerSaveBlocker。
  * 与被控授权 / relay 连接无关,是纯本机本地偏好。
  */
-export async function setKeepAwakeEnabled(enabled: boolean): Promise<void> {
-  await writeDeviceLinkSetting('keepAwake', enabled);
-  keepAwakeController.apply(enabled);
-  appliedKeepAwake = enabled; // 同步基线,避免随后轮询把自己的改写当成外部变更重复应用
-  log.info(`keep-awake ${enabled ? 'enabled' : 'disabled'}`);
+export async function setKeepAwakeEnabled(enabled: boolean, source?: KeepAwakePowerSource): Promise<void> {
+  if (source === 'battery') await writeDeviceLinkSetting('keepAwakeOnBattery', enabled);
+  else await writeDeviceLinkSetting('keepAwake', enabled, { preserveBattery: source === 'ac' });
+  applyKeepAwakeSettings(readDeviceLinkSettings());
+}
+
+function applyKeepAwakeSettings(settings: ReturnType<typeof readDeviceLinkSettings>): void {
+  const next = getKeepAwakeState(settings);
+  const previous = appliedKeepAwake;
+  if (previous?.keepAwake === next.keepAwake && previous.keepAwakeOnBattery === next.keepAwakeOnBattery
+    && previous.hasBattery === next.hasBattery) return;
+  keepAwakeController.apply(next.keepAwake, next.keepAwakeOnBattery);
+  appliedKeepAwake = next;
+  if (previous) broadcast(DEVICE_LINK_PUSH.KEEP_AWAKE_CHANGED, next);
 }
 
 /** 被控端:控制端展示名(链路/presence 优先,其次本机缓存);都没有时返回 undefined。 */
@@ -1866,13 +1882,7 @@ function pollExternalSettingsChange(): void {
  * 基线相等时直接短路。本实例自己的修改在 setKeepAwakeEnabled 里已即时应用并同步基线。
  */
 function pollExternalKeepAwakeChange(): void {
-  const { keepAwake } = readDeviceLinkSettings();
-  if (keepAwake === appliedKeepAwake) return;
-  appliedKeepAwake = keepAwake;
-  keepAwakeController.apply(keepAwake);
-  log.info(`keep-awake ${keepAwake ? 'enabled' : 'disabled'} (external settings change)`);
-  // 推送给本进程 renderer，使设置页开关跟随显示（防止 UI 与实际状态脱节）。
-  broadcast(DEVICE_LINK_PUSH.KEEP_AWAKE_CHANGED, { keepAwake });
+  applyKeepAwakeSettings(readDeviceLinkSettings());
 }
 
 // ─── 控制端 API(供 device-link:invoke / remote-control IPC 调用)──────────────
