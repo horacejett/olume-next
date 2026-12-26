@@ -9,7 +9,7 @@
  * 只 mock electron(app)+ logger;subscriptions 用真实模块(注册控制端订阅)。
  */
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, renameSync, symlinkSync, utimesSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import Database from 'better-sqlite3';
@@ -22,6 +22,9 @@ import { createDbClientForHandle } from '../../localDb/client/createDbClientForH
 import * as appSession from '../../appSessionState.js';
 import * as current from '../../localDb/client/current.js';
 import * as media from '../../cindy-media/privateChatImage.js';
+import * as relay from '../deviceLinkApi.js';
+import * as capabilities from '../../appCapabilities.js';
+import { deliverFiles, deliveryReference } from '../../mcp-integrations/deliverFilesCore.js';
 import * as transfer from '../mediaTransfer.js';
 import { resolveSafe } from '../../cindy-media/blobStore.js';
 import {
@@ -354,6 +357,273 @@ describe('同账号收件箱回执', () => {
     expect(h.read).toHaveBeenCalledOnce();
     expect(h.client.sendInvokeResult).toHaveBeenLastCalledWith('ctrl', 'request', expect.objectContaining({ ok: false }));
     expect(JSON.stringify(h.client.sendInvokeResult.mock.calls.at(-1))).not.toContain('原任务');
+  });
+});
+
+// 通过真实收件入口、内存 SQLite 和交付工具，覆盖本人 BOT 取件及跨请求的授权边界。
+describe('本人 BOT 交付原件', () => {
+  async function fixture(size = 65_536) {
+    const db = new Database(':memory:');
+    const userData = mkdtempSync(path.join(os.tmpdir(), 'olume-delivery-'));
+    const owner = path.join(userData, 'owners', 'owner');
+    const workspace = path.join(owner, 'bots', 'bot', 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    const name = '巡检（签字） + 1.pdf';
+    const source = path.join(workspace, name);
+    const bytes = Buffer.alloc(size, 65);
+    bytes.write('%PDF-1.7');
+    writeFileSync(source, bytes);
+    const pathSpy = vi.spyOn(app, 'getPath').mockReturnValue(userData);
+    const scope = vi.spyOn(appSession, 'activeOwnerScopeKey').mockReturnValue('owner:1');
+    const ownerPath = vi.spyOn(appSession, 'ownerScopedUserDataPath').mockReturnValue(owner);
+    const stamp = vi.spyOn(appSession, 'getActiveDataOwnerPushStamp').mockReturnValue({ dataOwnerId: 'owner', ownerGeneration: 1 });
+    const account = vi.spyOn(appSession, 'getActiveAppSession').mockReturnValue({ mode: 'cloud', generation: 1, dataOwnerId: 'owner' });
+    const snapshot = { userId: 'owner', clientEpoch: 1, client: createDbClientForHandle({ db }) };
+    const database = vi.spyOn(current, 'getCurrentDbClientSnapshot').mockReturnValue(snapshot);
+    const client = {
+      ...mkClient(), getConnectionEpoch: vi.fn(() => 3), getPeerLinkGeneration: vi.fn(() => 5),
+      getSelfDeviceId: () => 'host', needsLinkRecovery: vi.fn(() => false),
+      getInboundSessionToken: vi.fn(() => Symbol.for('initial')),
+    };
+    const presign = vi.spyOn(relay, 'deviceLinkApiFetch').mockResolvedValue({ putUrl: 'https://relay.invalid/put', key: 'object.pdf' });
+    const capability = vi.spyOn(capabilities, 'requireAppCapability').mockImplementation(() => {});
+    const uploads: Buffer[] = [];
+    const put = vi.fn(async (url: unknown, options: RequestInit) => {
+      expect(url).toBe('https://relay.invalid/put');
+      uploads.push(Buffer.from(await new Response(options.body).arrayBuffer()));
+      return new Response(null, { status: 200 });
+    });
+    vi.stubGlobal('fetch', put);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      for (const spy of [pathSpy, scope, ownerPath, stamp, account, database, presign, capability]) spy.mockRestore();
+      db.close();
+      rmSync(userData, { recursive: true, force: true });
+      __testing.reset();
+    });
+    const files = [{ path: name, title: '巡检附件' }];
+    const receipt = await deliverFiles(files, {
+      workingDir: workspace, isCurrent: () => true, authorize: async () => ({ allowed: false, reason: '禁止' }),
+    });
+    expect(receipt.ok).toBe(true);
+    db.exec(`
+      CREATE TABLE sessions(id TEXT PRIMARY KEY, source TEXT DEFAULT 'bot', status TEXT DEFAULT 'active', working_dir TEXT,
+        hidden_at INTEGER, cleared_at INTEGER, remote_host_id TEXT, agent_device_id TEXT, orca_role TEXT,
+        feishu_open_id TEXT, feishu_bot_app_id TEXT, im_bot_context_id TEXT, im_user_id TEXT);
+      CREATE TABLE bot_profiles(id TEXT PRIMARY KEY, status TEXT DEFAULT 'active', hidden_at INTEGER, canonical_session_id TEXT);
+      CREATE TABLE bot_session_links(id TEXT PRIMARY KEY, session_id TEXT, bot_id TEXT, role TEXT, route_key TEXT, archived_at INTEGER);
+      CREATE TABLE bot_delegations(child_session_id TEXT, target_bot_id TEXT);
+      CREATE TABLE messages(id TEXT PRIMARY KEY, session_id TEXT, role TEXT, tool_use_id TEXT, content TEXT, agent_meta TEXT, created_at INTEGER, rewind_at INTEGER);
+      INSERT INTO bot_profiles(id,canonical_session_id) VALUES('bot','root');
+      INSERT INTO bot_session_links VALUES('l1','root','bot','canonical',NULL,NULL);
+    `);
+    db.prepare("INSERT INTO sessions(id,working_dir) VALUES('root',?)").run(workspace);
+    const now = Date.now();
+    db.prepare(`INSERT INTO messages VALUES('call','root','tool_use','run',?,NULL,?,NULL),
+      ('result','root','tool_result','run',?,NULL,?,NULL)`).run(
+      JSON.stringify({ toolName: 'mcp__cindy__deliver_files', toolUseId: 'run', input: { files } }), now,
+      JSON.stringify(JSON.stringify(receipt)), now);
+    __testing.setActiveClient(client as never);
+    const accept = (src = 'mobile') => __testing.handleLinkOpen(client as never, src, 'open', undefined);
+    accept();
+    const url = (overrides = {}) => 'olume-bot-delivery://history?' + new URLSearchParams({
+      botId: 'bot', sessionId: 'root', toolUseMessageId: 'call', messageId: 'result', deliveryIndex: '0', name, ...overrides,
+    });
+    const payload = (arg: unknown) => ({ channel: DL_MEDIA_FETCH_CHANNEL, args: [arg] });
+    const read = (arg: unknown, src = 'mobile') => runInvoke(src, payload(arg));
+    const invoke = (id: string) => __testing.handleInvoke(client as never, 'mobile', id, payload({ url: url(), prepareOnly: true }));
+    return { db, source, uploads, bytes, client, account, url, read, invoke, accept, presign, put, receipt, now };
+  }
+
+  it('按调用和回执主键返回本人原件，64 KiB 仍内联，不公开路径或标题', async () => {
+    const h = await fixture();
+    const request = { url: h.url(), prepareOnly: true };
+    const metadata = await h.read({ ...request, metadataOnly: true });
+    expect(metadata).toEqual({ ok: true, result: {
+      ossKey: '', mimeType: 'application/pdf', size: h.bytes.length, transferRequired: true,
+      version: expect.stringMatching(/^[0-9a-f]{64}$/),
+    } });
+    const version = metadata.ok && (metadata.result as { version: string }).version;
+    await expect(h.read(request)).resolves.toEqual({ ok: true, result: {
+      ossKey: '', mimeType: 'application/pdf', size: h.bytes.length, inlineBase64: h.bytes.toString('base64'), version,
+    } });
+    h.db.exec(`UPDATE sessions SET status='archived'; UPDATE bot_session_links SET role='history', archived_at=1;
+      UPDATE bot_profiles SET canonical_session_id='new'; INSERT INTO sessions(id) VALUES('new');
+      INSERT INTO bot_session_links VALUES('l2','new','bot','canonical',NULL,NULL)`);
+    await expect(h.read(request)).resolves.toMatchObject({ ok: true });
+    expect(h.presign).not.toHaveBeenCalled();
+  });
+
+  it('拒绝未建立连接、其他设备类型、指定路径、错配调用和包含额外参数的请求', async () => {
+    const h = await fixture();
+    const request = { url: h.url(), prepareOnly: true };
+    for (const src of ['other', sharedTaskGuestPeer('task', 'member', 'mobile'), providerShareGuestPeer('share', 'member', 'mobile')]) {
+      await expect(h.read(request, src)).resolves.toMatchObject({ ok: false });
+    }
+    for (const override of [{ botId: 'other' }, { sessionId: 'other' }, { messageId: 'call' },
+      { toolUseMessageId: 'other' }, { deliveryIndex: '1' }, { deliveryIndex: '00' }, { name: 'other.pdf' },
+      { name: '../out.pdf' }, { path: h.source }]) {
+      await expect(h.read({ ...request, url: h.url(override) })).resolves.toMatchObject({ ok: false });
+    }
+    for (const arg of [{ url: h.url() }, { ...request, path: h.source }, { ...request, thumbnail: true },
+      { ...request, url: h.url() + '&name=extra' }, { ...request, url: h.url() + '#file' }]) {
+      await expect(h.read(arg)).resolves.toMatchObject({ ok: false });
+    }
+    expect(h.presign).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "UPDATE bot_profiles SET hidden_at=100", "UPDATE bot_profiles SET status='archived'",
+    "UPDATE bot_profiles SET canonical_session_id='another'", "UPDATE bot_session_links SET role='channel'",
+    "UPDATE bot_session_links SET role='group'", "UPDATE bot_session_links SET role='thread'",
+    "UPDATE bot_session_links SET route_key='delegation:1'", "INSERT INTO bot_delegations VALUES('root','bot')",
+    "UPDATE sessions SET source='desktop'", "UPDATE sessions SET remote_host_id='ssh'",
+    "UPDATE sessions SET agent_device_id='worker'", "UPDATE sessions SET im_user_id='usr'",
+    "UPDATE sessions SET cleared_at=(SELECT created_at FROM messages WHERE id='call')",
+    "UPDATE messages SET rewind_at=20 WHERE id='result'", "UPDATE messages SET rewind_at=20 WHERE id='call'",
+    "UPDATE messages SET tool_use_id='wrong' WHERE id='call'", "UPDATE messages SET created_at=1 WHERE id='result'",
+    "UPDATE messages SET content=json_object('toolName','ghost_call') WHERE role='tool_use'",
+    "UPDATE messages SET agent_meta=json_object('toolResultIsError',1) WHERE id='result'",
+    "UPDATE messages SET agent_meta=json_object('sharedTaskAuthor','guest') WHERE id='call'",
+  ])('拒绝非本人或已失效的交付凭据 %s', async change => {
+    const h = await fixture();
+    h.db.exec(change);
+    await expect(h.read({ url: h.url(), prepareOnly: true })).resolves.toMatchObject({ ok: false });
+    expect(h.presign).not.toHaveBeenCalled();
+  });
+
+  it('拒绝套成功外壳的失败、夹带保存副本、内容错配与工作区外的同名文件', async () => {
+    const h = await fixture();
+    if (!h.receipt.ok) throw new Error('missing receipt');
+    const outside = path.join(path.dirname(path.dirname(h.source)), path.basename(h.source));
+    writeFileSync(outside, h.bytes);
+    for (const override of [
+      { error: 'failed' }, { isError: true }, { result: { success: false } },
+      { xdt_saved_files: h.receipt.xdt_delivered_files }, { toolUseId: 'other' },
+      { xdt_delivered_files: [deliveryReference(outside, h.bytes.length)] },
+      { xdt_delivered_files: [deliveryReference(h.source, h.bytes.length - 1)] },
+    ]) {
+      h.db.prepare("UPDATE messages SET content=? WHERE id='result'").run(JSON.stringify({ ...h.receipt, ...override }));
+      await expect(h.read({ url: h.url(), prepareOnly: true })).resolves.toMatchObject({ ok: false });
+    }
+  });
+
+  it.each(['硬链接', '软链接', '原件被替换'])('不按原路径交付%s', async reason => {
+    const h = await fixture();
+    const other = h.source + '.copy';
+    if (reason === '硬链接') linkSync(h.source, other);
+    else if (reason === '软链接') {
+      renameSync(h.source, other);
+      symlinkSync(other, h.source);
+    } else {
+      writeFileSync(h.source, Buffer.alloc(h.bytes.length));
+      utimesSync(h.source, new Date(), new Date(h.now + 10_000));
+    }
+    await expect(h.read({ url: h.url(), prepareOnly: true })).resolves.toMatchObject({ ok: false });
+  });
+
+  it.each(['清空', '换号', '连接更替', '文件替换', '撤权'])('背压中的重试和重复请求在%s后不得回放字节', async reason => {
+    const h = await fixture(1024);
+    h.client.sendInvokeResult.mockImplementationOnce(() => { throw new DeviceLinkError('BACKPRESSURE', 'full'); });
+    await h.invoke('retry');
+    const sent = h.client.sendInvokeResult.mock.calls;
+    expect(sent[0]?.[2]).toMatchObject({ ok: true });
+    if (reason === '清空') h.db.exec('UPDATE sessions SET cleared_at = (SELECT max(created_at) FROM messages)');
+    if (reason === '换号') h.account.mockReturnValue({ mode: 'cloud', generation: 2, dataOwnerId: 'other' });
+    if (reason === '连接更替') h.client.getInboundSessionToken.mockReturnValue(Symbol('rejoined'));
+    if (reason === '文件替换') writeFileSync(h.source, Buffer.alloc(h.bytes.length));
+    if (reason === '撤权') deviceLinkSettings.value.revokedControllers.push('mobile');
+    if (['换号', '连接更替', '撤权'].includes(reason)) expect(sent[0]?.[3].isAuthorized()).toBe(false);
+    __testing.flushRemoteInvokeResultOutbox();
+    await vi.waitFor(() => expect(sent[1]?.[2]).toMatchObject({ ok: false }));
+    await h.invoke('retry');
+    expect(sent.slice(1).every(args => args[2].ok === false)).toBe(true);
+  });
+
+  it('同名 BOT 文件只能从当前有效回执指定的下标读取，不能拼接另一工具的结果', async () => {
+    const h = await fixture(4);
+    const dir = path.join(path.dirname(h.source), 'second');
+    mkdirSync(dir);
+    const second = path.join(dir, path.basename(h.source));
+    writeFileSync(second, 'ABCD');
+    const result = await deliverFiles([{ path: h.source }, { path: second }], {
+      workingDir: path.dirname(h.source), isCurrent: () => true, authorize: async () => ({ allowed: false, reason: '禁止' }),
+    });
+    expect(result.ok).toBe(true);
+    const now = Date.now();
+    h.db.prepare("UPDATE messages SET content=? WHERE id='call'").run(JSON.stringify({
+      toolName: 'cindy_mcp_call_tool', input: { server: 'cindy', tool: 'deliver_files', args: {
+        files: [{ path: h.source }, { path: second }],
+      } },
+    }));
+    h.db.prepare("UPDATE messages SET content=?, created_at=? WHERE id='result'").run(JSON.stringify(result), now);
+    const request = { url: h.url({ deliveryIndex: '1' }), prepareOnly: true };
+    await expect(h.read(request)).resolves.toMatchObject({ ok: true, result: { inlineBase64: Buffer.from('ABCD').toString('base64') } });
+    h.db.exec("UPDATE messages SET rowid=3 WHERE id='result'");
+    h.db.prepare(`INSERT INTO messages(rowid,id,session_id,role,tool_use_id,content,created_at)
+      VALUES(2,'another','root','tool_use','run',?,?)`).run(JSON.stringify({ toolName: 'shell' }), now);
+    await expect(h.read(request)).resolves.toMatchObject({ ok: false });
+  });
+
+  async function exporting(beforeStart?: (h: Awaited<ReturnType<typeof fixture>>) => void) {
+    const h = await fixture(65_537);
+    beforeStart?.(h);
+    const url = h.url();
+    const meta = await h.read({ url, prepareOnly: true, metadataOnly: true });
+    expect(meta).toMatchObject({ ok: true, result: { supportsFileExport: true, transferRequired: true, size: h.bytes.length } });
+    const version = meta.ok && (meta.result as { version: string }).version;
+    await expect(h.read({ url, prepareOnly: true })).resolves.toMatchObject({ ok: false });
+    await expect(h.read({ url, fileExport: { action: 'start', version: '0'.repeat(64) } })).resolves.toMatchObject({ ok: false });
+    const started = await h.read({ url, fileExport: { action: 'start', version } });
+    expect(started).toMatchObject({ ok: true, result: { transferId: expect.any(String) } });
+    const transferId = started.ok && (started.result as { transferId: string }).transferId;
+    const command = (action: string) => ({ url, fileExport: { action, transferId } });
+    return { ...h, version, command };
+  }
+
+  it('超出内联阈值时按原交付键传输，普通任务、其他设备和已结束的导出不能复用', async () => {
+    const h = await exporting();
+    const status = h.command('status');
+    h.accept('second');
+    await expect(h.read(status, 'second')).resolves.toMatchObject({ ok: false });
+    await expect(h.read({ fileExport: status.fileExport })).resolves.toMatchObject({ ok: false });
+    await expect(h.read(status)).resolves.toMatchObject({ ok: true, result: {
+      ossKey: 'object.pdf', mimeType: 'application/pdf', size: h.bytes.length, version: h.version,
+    } });
+    expect(h.put).toHaveBeenCalledOnce();
+    expect(h.uploads[0]).toEqual(h.bytes);
+    await expect(h.read(h.command('accept'))).resolves.toMatchObject({ ok: true });
+    await expect(h.read(status)).resolves.toMatchObject({ ok: false });
+  });
+
+  it('签发上传凭据时本地路径发生替换，不能读取替换后的文件或交付旧对象', async () => {
+    const h = await exporting(state => {
+      state.presign.mockImplementationOnce(async () => {
+        renameSync(state.source, state.source + '.bak');
+        writeFileSync(state.source, Buffer.alloc(state.bytes.length, 90));
+        return { putUrl: 'https://relay.invalid/put', key: 'object.pdf' };
+      });
+    });
+    await vi.waitFor(() => expect(h.uploads.length).toBe(1));
+    expect(h.uploads[0]).toEqual(h.bytes);
+    await expect(h.read(h.command('status'))).resolves.toMatchObject({ ok: false });
+    await vi.waitFor(() => expect(h.presign.mock.calls.some(([,opts]) => opts?.method === 'DELETE')).toBe(true));
+  });
+
+  it('交付撤回后不能取回导出对象，未完成下载的对象应回收', async () => {
+    const h = await exporting();
+    await vi.waitFor(() => expect(h.uploads.length).toBe(1));
+    h.db.exec("UPDATE messages SET rewind_at=10 WHERE id='result'");
+    await expect(h.read(h.command('status'))).resolves.toMatchObject({ ok: false });
+    await vi.waitFor(() => expect(h.presign.mock.calls.some(([,opts]) => opts?.method === 'DELETE')).toBe(true));
+  });
+
+  it('取消导出后回收未领取的对象，不能再确认', async () => {
+    const h = await exporting();
+    await expect(h.read(h.command('status'))).resolves.toMatchObject({ ok: true });
+    await expect(h.read(h.command('cancel'))).resolves.toMatchObject({ ok: true });
+    await expect(h.read(h.command('accept'))).resolves.toMatchObject({ ok: false });
+    expect(h.presign.mock.calls.some(([,opts]) => opts?.method === 'DELETE')).toBe(true);
   });
 });
 

@@ -1427,6 +1427,7 @@ async function readRemoteBotProfile(client: ReturnType<typeof getDbClient>, botI
     canonicalSessionId: canonicalResolution.canonicalSessionId ?? undefined,
     dmThreadsSupported: true,
     dmHistoryImagesSupported: true,
+    dmDeliveredFilesSupported: true,
     dmContextImagesSupported: true,
     sessions: personalSessions.map(({ routeKey, ...row }) => ({ ...row,
       ...(row.role === 'thread' ? { threadRoot: parseBotDmThreadRouteKey(routeKey) } : {}),
