@@ -393,6 +393,9 @@ export class GhostSubscriptionGateway {
   }
 
   private invalidateOwner(ghostId: string, e: SubEntry): void {
+    // A wake already queued before teardown can settle after the next owner
+    // has installed the same key. It no longer owns that sandbox or its hooks.
+    if (this.entries.get(ghostId) !== e) return;
     e.buffer.length = 0;
     e.pendingDropped = 0;
     e.ownerScope = undefined;
@@ -832,7 +835,12 @@ export class GhostSubscriptionGateway {
     });
   }
 
-  /** 意识停用/抽离时清态(缓冲、熔断、seq 全部归零;待决钩子按超时自然收口)。 */
+  /** 切号前同步作废所有旧实例。新账号可能使用相同的物理键。 */
+  dropAllForAccountBoundary(): void {
+    for (const id of this.entries.keys()) this.dropGhost(id);
+  }
+
+  /** 停用或移除时清空队列、熔断和序号，立即结清待决钩子。 */
   dropGhost(ghostId: string): void {
     const entry = this.entries.get(ghostId);
     if (entry) entry.buffer.length = 0;
