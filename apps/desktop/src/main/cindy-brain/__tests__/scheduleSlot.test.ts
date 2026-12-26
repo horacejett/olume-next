@@ -72,6 +72,35 @@ const validReq = {
 };
 
 describe('GhostScheduleSlot 资格审', () => {
+  it('suggests only the calling instance’s approved check and never adopts an existing schedule', () => {
+    const ghost = scheduleGhost({ namespace: null });
+    ghost.manifest.subscribe = { hooks: ['will-schedule-run'] };
+    const { slot, pushes } = makeSlot({ getGhost: () => ghost });
+    expect(slot.handleRequest('sched-ghost', { ...validReq, preRunCheck: true })).toMatchObject({ ok: false });
+    expect(pushes).toHaveLength(0);
+    ghost.approval = { state: 'approved', revision: 'v1' };
+    ghost.approvedControlPoints = ['will-schedule-run'];
+    expect(slot.handleRequest('sched-ghost', { ...validReq, preRunCheck: true })).toEqual({ ok: true });
+    expect(pushes[0].preRunPlugin).toEqual({ pluginId: 'sched-ghost', onFailure: 'allow' });
+  });
+  it('retains both the primary-computer binding and the approved no-model check', () => {
+    const ghost = scheduleGhost({ namespace: null, namespaceState: 'confirmed' });
+    ghost.manifest.deviceSync = true;
+    ghost.manifest.subscribe = { hooks: ['will-schedule-run'] };
+    ghost.approval = { state: 'approved', revision: 'v1' };
+    ghost.approvedControlPoints = ['will-schedule-run'];
+    const sendToMobile = vi.fn(() => true);
+    const { slot, pushes } = makeSlot({ getGhost: () => ghost, sendToMobile });
+    expect(slot.handleRequest('sched-ghost', {
+      ...validReq, primaryDeviceOnly: true, preRunCheck: true, mobilePageId: 'controller',
+    })).toEqual({ ok: true });
+    expect(pushes[0]).toMatchObject({
+      primaryHostKey: 'public/sched-ghost',
+      preRunPlugin: { pluginId: 'sched-ghost', onFailure: 'allow' },
+    });
+    expect(sendToMobile).not.toHaveBeenCalled();
+  });
+
   it('derives the execution binding from an approved device-sync plugin, never from draft input', () => {
     const ghost = scheduleGhost({ namespace: 'acme', namespaceState: 'confirmed' });
     const sendToMobile = vi.fn(() => true);

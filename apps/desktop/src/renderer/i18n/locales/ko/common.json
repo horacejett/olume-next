@@ -7634,6 +7634,8 @@
         "subscribeHooks": "보내는 메시지를 읽고 차단하거나 고쳐 쓸 수 있음",
         "subscribeHooksDetail": "전송 전에 각 메시지를 검토합니다. 차단하거나 본문을 고쳐 쓴 뒤 전송할 수 있으며, 차단된 메시지는 수정 후 다시 보낼 수 있습니다.",
         "subscribeAssistantReply": "AI의 답변을 읽고 다시 쓸 수 있음",
+        "subscribeScheduleRun": "선택한 자동화가 실행되기 전에 확인할 수 있음",
+        "subscribeScheduleRunDetail": "'사전 검사'에서 이 플러그인을 선택한 자동화는 실행 전에 먼저 확인합니다. 자동화의 이름과 지시를 볼 수 있고 이번 실행을 건너뛰거나 중지할 수 있지만 대신 승인할 수는 없습니다.",
         "subscribeAssistantReplyDetail": "AI 답변이 완료될 때마다 처리합니다. 본문을 다듬거나 고쳐 쓸 수 있고(직접 교체되어 원문은 남지 않음), 답변 말풍선을 직접 렌더링한 카드로 교체할 수도 있습니다(카드로 교체된 경우 원문이 보존되며 한 번의 탭으로 확인할 수 있습니다).",
         "card": "메시지 카드 렌더링",
         "cardExternalLink": "카드에서 외부 링크를 선언할 수 있으며, 확인 후 브라우저에서 열립니다",
@@ -15093,6 +15095,25 @@
         "archivedBinding": "연결된 세션이 보관되었습니다. 복원한 후 저장하거나 다른 세션을 선택하세요",
         "selectPlaceholder": "— 세션 선택 —"
       },
+      "preRunPlugin": {
+        "sourceLabel": "확인 방법",
+        "source": {
+          "script": "스크립트",
+          "plugin": "플러그인"
+        },
+        "tooltip": "실행할 때마다 선택한 플러그인에 먼저 확인합니다. 플러그인은 실행 진행, 이번 실행 건너뛰기, 중지 중 하나를 고를 수 있지만 사용자의 확인이 필요한 일을 대신 승인할 수는 없습니다.",
+        "choose": "플러그인 선택",
+        "unavailable": "사용할 수 없는 플러그인",
+        "unavailableHint": "이 플러그인은 더 이상 사용할 수 없습니다. 다른 플러그인을 고르기 전까지는 '플러그인 오류 시' 설정대로 처리합니다.",
+        "hint": "플러그인은 실행 진행, 이번 실행 건너뛰기, 중지 중 하나를 고를 수 있습니다. 대신 승인할 수는 없습니다.",
+        "empty": "사전 검사에 쓸 수 있는 플러그인이 아직 없습니다. 사전 검사를 지원하는 플러그인을 설치하고, 설치하거나 업데이트할 때 허용하세요.",
+        "onFailureLabel": "플러그인 오류 시",
+        "onFailure": {
+          "allow": "평소대로 실행",
+          "skip": "이번 실행 건너뛰기",
+          "block": "중지하고 실패로 기록"
+        }
+      },
       "preRunHook": {
         "label": "사전 검사",
         "enable": "사용",
@@ -15147,6 +15168,7 @@
         "selectProject": "프로젝트 디렉토리를 선택하세요",
         "modelUnavailable": "모델 {{model}}을 더 이상 사용할 수 없습니다. 다른 모델을 선택하세요.",
         "reasoningInvalid": "Reasoning은 {{values}} 중 하나여야 합니다",
+        "preRunPluginRequired": "사전 검사에 쓸 플러그인을 선택하세요",
         "preRunHookCommandRequired": "사전 검사 스크립트 명령을 입력하세요",
         "templateParamRequired": "{{label}}을(를) 입력하세요",
         "templateApplyFailed": "템플릿을 적용할 수 없습니다. 매개변수를 확인한 후 다시 시도하세요."

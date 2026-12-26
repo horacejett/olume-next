@@ -1633,6 +1633,7 @@ interface ElectronAPI {
     onScheduleDraft: (
       callback: (payload: {
         primaryHostKey?: string;
+        preRunPlugin?: { pluginId: string; onFailure: 'allow' };
         requestId: string;
         ghostId: string;
         ghostName: string;
