@@ -2572,6 +2572,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ── 伙伴自有 IM 机器人连接(Telegram / 飞书, 伙伴设置「消息平台」页)──
   // 凭证只进 main 的安全存储, 不回传; 记录按连接 id 管理。
   botImConnection: {
+    getPersonalReplyTarget: async (payload: { channel: import('../shared/botImConnection').PersonalReplyTargetChannel }) => {
+      const state: import('../shared/botImConnection').PersonalChannelState = await ipcRenderer.invoke('imPersonalChannel:get', payload);
+      if (state.channel !== payload.channel) throw new Error('PERSONAL_BOT_CHANGED');
+      return { channel: state.channel, companionBotId: state.companionBotId };
+    },
+    setPersonalReplyTarget: async (payload: { channel: import('../shared/botImConnection').PersonalReplyTargetChannel; companionBotId: string | null }) => {
+      const state: import('../shared/botImConnection').PersonalChannelState = await ipcRenderer.invoke('imPersonalChannel:set-companion', payload);
+      if (state.channel !== payload.channel) throw new Error('PERSONAL_BOT_CHANGED');
+      return { channel: state.channel, companionBotId: state.companionBotId };
+    },
+    onPersonalReplyTargetChanged: (listener: (state: import('../shared/botImConnection').PersonalReplyTargetState) => void): (() => void) => {
+      const handler = (_event: unknown, state: import('../shared/botImConnection').PersonalChannelState) => {
+        if (state.channel !== 'feishu' && state.channel !== 'wecom') return;
+        listener({ channel: state.channel, companionBotId: state.companionBotId });
+      };
+      ipcRenderer.on('imPersonalChannel:changed', handler);
+      return () => { ipcRenderer.removeListener('imPersonalChannel:changed', handler); };
+    },
     list: (): Promise<import('../shared/botImConnection').BotImConnectionListPayload> =>
       ipcRenderer.invoke('botImConnection:list'),
     add: (

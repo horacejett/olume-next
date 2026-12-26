@@ -11,6 +11,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { ImConnectionError, ImReconnectButton } from './ImConnectionRecovery';
 import { savedCredentialsNoteKey, shouldShowSavedCredentialsCard } from './feishuBotPresentation';
 import { ImChannelSettingsCard, useImChannelSettingsSummary } from './ImChannelSettingsCard';
+import { ImReplyTargetField, replyTargetSummary, useImReplyTarget } from './ImReplyTargetField';
 import { ImDefaultSettingsSection } from './ImDefaultSettingsSection';
 import { FeishuBotNotificationSection } from './FeishuBotNotificationSection';
 
@@ -99,6 +100,8 @@ export function FeishuBotSection({
   const displayStatus = isReconnecting ? 'testing' : status;
   const canSave = appId.trim().length > 0 && appSecret.trim().length > 0 && !isSaving;
 
+  const replyTarget = useImReplyTarget('feishu', hasSavedCreds && displayStatus === 'connected' ? appId : null);
+
   const handleClearClick = useCallback(async () => {
     const confirmed = await confirm({
       title: t('settings.feishuBot.clearConfirm.title'),
@@ -120,9 +123,9 @@ export function FeishuBotSection({
       title={t('settings.feishuBot.title')}
       description={t('settings.feishuBot.description')}
       routeSummary={
-        routeSummary
+        replyTargetSummary(replyTarget, t) ?? (routeSummary
           ? `${t(`settings.imBot.defaults.agents.${routeSummary.agentKind}`)} · ${routeSummary.model}`
-          : null
+          : null)
       }
       expanded={expanded}
       onToggle={onToggle}
@@ -180,7 +183,10 @@ export function FeishuBotSection({
         />
       )}
       <div className="h-px w-full bg-[var(--border-default)]" />
-      <ImDefaultSettingsSection channel="feishu" embedded onSummaryChange={setRouteSummary} />
+      {replyTarget.supported && <div><ImReplyTargetField target={replyTarget} setting="feishu" /></div>}
+      {replyTarget.showDefaults && (
+        <ImDefaultSettingsSection channel="feishu" embedded onSummaryChange={setRouteSummary} />
+      )}
       {hasSavedCreds && (
         <>
           <div className="h-px w-full bg-[var(--border-default)]" />

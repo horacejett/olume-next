@@ -6476,6 +6476,28 @@
       "standbyHint": "Another {{appName}} instance on this computer is using the remote connection. Close it and this instance takes over automatically."
     },
     "imBot": {
+      "replyTarget": {
+        "label": "Reply mode",
+        "task": "Separate tasks",
+        "taskDescription": "Keep a separate task for each chat without BOT memory.",
+        "taskHint": "Use a separate task for each chat or choose a BOT to reply.",
+        "companionHint": "Direct messages continue your conversation with {{name}}. Each group has a separate task.",
+        "openCompanion": "Memory and settings for {{name}}",
+        "summary": "Replies from {{name}}",
+        "missingCompanion": "BOT unavailable",
+        "unavailableHint": "Choose another BOT or switch to separate tasks.",
+        "busy": "Wait for queued messages and running tasks to finish before switching.",
+        "updateFailed": "Could not switch reply mode. Check the connection and BOT status, then try again.",
+        "group": "Choose a BOT",
+        "searchPlaceholder_one": "Search {{count}} BOT",
+        "searchPlaceholder_other": "Search {{count}} BOTs",
+        "noMatch": "No results for “{{query}}”",
+        "newBot": "Create BOT…",
+        "loadFailed": "Could not load the current reply mode.",
+        "retry": "Reload",
+        "loading": "Loading reply mode…",
+        "companionSettingsHint": "Memories, personality, model and permissions"
+      },
       "beta": "Beta",
       "groups": {
         "cindy": "Official",

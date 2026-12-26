@@ -15,6 +15,14 @@ export type { BotImPluginPairingCandidate } from '@cindy/plugin-protocol';
 export const BOT_IM_CHANNELS = ['telegram', 'feishu', 'wecom', 'dingtalk', 'discord'] as const;
 export type BotImChannel = (typeof BOT_IM_CHANNELS)[number];
 
+export const PERSONAL_REPLY_TARGET_CHANNELS = ['feishu', 'wecom'] as const;
+export type PersonalReplyTargetChannel = (typeof PERSONAL_REPLY_TARGET_CHANNELS)[number];
+
+export interface PersonalReplyTargetState {
+  channel: PersonalReplyTargetChannel;
+  companionBotId: string | null;
+}
+
 export interface PersonalChannelState {
   channel: BotImChannel | 'wechat';
   projectDir: string | null;

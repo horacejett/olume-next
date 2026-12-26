@@ -10,6 +10,7 @@ import { useWecomGroupNotificationSettings } from '@/hooks/useWecomGroupNotifica
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { ImChannelSettingsCard, useImChannelSettingsSummary } from './ImChannelSettingsCard';
+import { ImReplyTargetField, replyTargetSummary, useImReplyTarget } from './ImReplyTargetField';
 import { ImDefaultSettingsSection } from './ImDefaultSettingsSection';
 
 const STATUS_KEY: Record<WecomBotTransportStatus['kind'], string> = {
@@ -71,6 +72,8 @@ export function WecomBotSection({
   const wecomGroup = useWecomGroupNotificationSettings();
   const [webhookUrl, setWebhookUrl] = useState('');
 
+  const replyTarget = useImReplyTarget('wecom', status.kind === 'connected' ? botId : null);
+
   const handleDisconnect = useCallback(async () => {
     const approved = await confirm({
       title: t('settings.wecomBot.disconnectConfirm.title'),
@@ -87,9 +90,9 @@ export function WecomBotSection({
       title={t('settings.wecomBot.title')}
       description={t('settings.wecomBot.description')}
       routeSummary={
-        routeSummary
+        replyTargetSummary(replyTarget, t) ?? (routeSummary
           ? `${t(`settings.imBot.defaults.agents.${routeSummary.agentKind}`)} · ${routeSummary.model}`
-          : null
+          : null)
       }
       expanded={expanded}
       onToggle={onToggle}
@@ -118,7 +121,10 @@ export function WecomBotSection({
         </span>
       }
     >
-      <ImDefaultSettingsSection channel="wecom" embedded onSummaryChange={setRouteSummary} />
+      {replyTarget.supported && <div><ImReplyTargetField target={replyTarget} setting="wecom" /></div>}
+      {replyTarget.showDefaults && (
+        <ImDefaultSettingsSection channel="wecom" embedded onSummaryChange={setRouteSummary} />
+      )}
       <div className="h-px w-full bg-[var(--border-default)]" />
 
       {status.kind === 'connected' ? (
