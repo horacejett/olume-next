@@ -6,9 +6,9 @@
 
 云服务和移动 H5 独立发布，版本及验收持续记录在交接正本。 [独立发行记录](docs/olume/HANDOVER.md#2-目录分支版本与证据位置)
 
-每轮开发都追平 Cindy 的最新正式发布。无冲突的上游源码和测试原样引入。上游同类实现完整覆盖所需行为时，默认替换 OLUME 自研实现。有缺口时以它为底座，用现有 OLUME 代码补齐。只有实质冲突需要维护者决策。 [开发规则](AGENTS.md) · [上游升级流程](docs/olume/iterations/release-readiness.md#7-u01-可重复上游升级流程)
+每轮开发先核对 Cindy 最新正式发布，在隔离工作树整版试合，再按模块处理实际差异。主线集中验收，桌面、H5、云和官方插件独立发版。范围明确的里程碑须披露剩余工作。无冲突的上游源码和测试原样引入。上游同类实现完整覆盖所需行为时，默认替换 OLUME 自研实现。有缺口时以它为底座，用现有 OLUME 代码补齐。只有实质冲突需要维护者决策。 [开发规则](AGENTS.md) · [上游升级流程](docs/olume/iterations/release-readiness.md#7-u01-可重复上游升级流程)
 
-**当前桌面发行包**为国内 Apple 芯片 0.0.63，已签名、公证和装订。 [安装包验收](docs/olume/iterations/live-bot-group-invitation-2026-12-08.md#0063-补丁包验收) · [项目状态](docs/olume/PROJECT-STATE.md)
+**当前桌面发行包**为国内 Apple 芯片 0.0.65，已签名、公证和装订。 [安装包验收](docs/upstream-parity/2026-12-20-v192/README.md) · [项目状态](docs/olume/PROJECT-STATE.md)
 
 - [官网](https://olume.ai) · [中国大陆站](https://olume.cn)
 - [项目状态与接续：原则、进展、决策与下一步](docs/olume/PROJECT-STATE.md)
