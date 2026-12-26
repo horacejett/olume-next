@@ -486,6 +486,9 @@ export interface CodexLocalCredentialModeSwitchContext {
 }
 
 export interface RefreshLocalModelsOptions {
+  assertCurrent?: () => void;
+  assertDeliveryCurrent?: () => void;
+  signal?: AbortSignal;
   providerId?: string;
   /**
    * Bind model discovery to a specific local credential route.
@@ -498,6 +501,16 @@ export interface RefreshLocalModelsOptions {
    * 捕获监听器,让调用方按发起时的登录代际决定是否采用。
    */
   onSupportedModels?: (models: unknown[]) => void;
+}
+
+export function assertModelRefreshCurrent(options?: RefreshLocalModelsOptions): void {
+  options?.signal?.throwIfAborted();
+  options?.assertCurrent?.();
+}
+
+export function assertModelRefreshDeliveryCurrent(options?: RefreshLocalModelsOptions): void {
+  options?.signal?.throwIfAborted();
+  (options?.assertDeliveryCurrent ?? options?.assertCurrent)?.();
 }
 
 export interface ClaudeSubagentTaskRegistration {

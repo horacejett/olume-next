@@ -326,6 +326,27 @@ it('detaches a selected local group when choosing a concrete model again', async
   expect(onSelect).toHaveBeenCalledWith(null);
 });
 
+it.each(['openai', 'extra-codex'])('selects Astra through the refreshed subscription %s', async providerId => {
+  const previous = providersRef.providers;
+  const builtin = providerId === 'openai';
+  providersRef.providers = [{
+    id: providerId, name: 'OpenAI', source: builtin ? 'builtin' : 'user', agents: ['codex'], connected: true,
+    auth: builtin ? { method: 'oauth' } : { method: 'oauth', native: 'codex' }, routing: { codex: {} },
+    models: { codex: [
+      { id: 'gpt-6.1-sol', name: 'GPT-6.1-Sol', contextWindow: 200_000, efforts: ['high'], defaultEffort: 'high' },
+      { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', contextWindow: 200_000, efforts: ['high'], defaultEffort: 'high' },
+    ] },
+  }];
+  try {
+    const change = vi.fn();
+    renderPanel({ currentProviderId: providerId, modelId: 'gpt-6.1-sol', vendorKey: 'codex', onProviderChange: change });
+    await act(async () => { fireEvent.click(rowFor('GPT-6.3-Astra')); });
+    expect(change).toHaveBeenCalledWith(providerId, 'gpt-6.3-astra', 'high', false);
+  } finally {
+    providersRef.providers = previous;
+  }
+});
+
 it('selects the original mixed-case MiniMax ID from a custom connection', async ({ onTestFinished }) => {
   const ids = ['minimax-m4', 'MiniMax-M3.1-Flash', 'kimi-k3', 'glm-5.3', 'gemini-4-pro'];
   const previous = providersRef.providers;

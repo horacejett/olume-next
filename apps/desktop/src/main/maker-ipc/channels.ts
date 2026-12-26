@@ -548,7 +548,7 @@ export const MAKER_INVOKE = {
    */
   PROVIDER_MODELS_REFRESH: 'maker:provider:models-refresh',
   /**
-   * Renderer 上报自动刷新时机；只接受 providers-open / model-selector-open，
+   * Renderer 上报自动刷新时机，允许 providers-open / model-selector-open / network-restored。
    * Main 统一处理连接状态、冷却与 in-flight 去重。前台恢复不经 Renderer IPC。
    */
   PROVIDER_MODELS_AUTO_REFRESH: 'maker:provider:models-auto-refresh',

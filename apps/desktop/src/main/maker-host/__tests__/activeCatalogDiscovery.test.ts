@@ -7,7 +7,7 @@
  * OSS 文件)生效,用 fixture 模拟。
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { mapCodexModelsToCatalog } from '../codexModelMapping.js';
+import { mapCodexAppServerModelsToCatalog, mapCodexModelsToCatalog } from '../codexModelMapping.js';
 
 import {
   BUNDLED_CATALOG,
@@ -352,6 +352,38 @@ describe('active-catalog discovered augment', () => {
     expect(afterAuth.contextWindow).toBe(272000);
     expect(afterAuth.contextWindowMax).toBeUndefined();
     expect(afterAuth.supportsImageInput).toBeUndefined();
+  });
+
+  it('keeps Astra specific to the native account that returned it and honors hidden snapshots', () => {
+    const slug = 'gpt-6.3-astra';
+    const item = {
+      id: slug, model: slug, displayName: 'GPT-6.3-Astra', hidden: false, description: '', isDefault: true,
+      supportedReasoningEfforts: [{ reasoningEffort: 'high' as const, description: '' }],
+      defaultReasoningEffort: 'high' as const, additionalSpeedTiers: [], serviceTiers: [],
+    };
+    const models = mapCodexAppServerModelsToCatalog([item]);
+    const independent = buildUserProvider({
+      id: 'openai-extra', name: 'Independent', auth: { method: 'oauth', native: 'codex' },
+      runtimes: { codex: {
+        baseUrl: 'https://chatgpt.com/backend-api/codex',
+        models: models.map(({ id, name, discoveredMetadata }) => ({ id, name, discoveredMetadata })),
+      } },
+    }, { modelRegistry: BUNDLED_CATALOG.modelRegistry });
+    setActiveCatalog({ ...BUNDLED_CATALOG, providers: [...BUNDLED_CATALOG.providers, independent] });
+    setDiscoveredCodexModels(mapCodexAppServerModelsToCatalog([{ ...item, hidden: true }]), { source: 'list' });
+    const model = (id: string) => getActiveCatalog().providers.find(provider => provider.id === id)
+      ?.models.codex?.find(entry => entry.id === slug);
+    expect(model(independent.id)).toMatchObject({ defaultEnabled: true, nativeApi: 'openai-responses' });
+    expect(model('openai')).toBeUndefined();
+    const gateway = model('xd');
+    setDiscoveredCodexModels(models, { source: 'list' });
+    expect(model('openai')).toMatchObject({ defaultEnabled: true, nativeApi: 'openai-responses' });
+    expect(openaiIds('claude-code')).toContain('chatgpt/' + slug);
+    expect(openaiIds('pi')).toContain('chatgpt/' + slug);
+    expect(model('xd')).toEqual(gateway);
+    setDiscoveredCodexModels([], { source: 'list' });
+    expect(model('openai')).toBeUndefined();
+    expect(model(independent.id)).toBeDefined();
   });
 
   it('adds newly discovered ChatGPT models to all three Harnesses', () => {

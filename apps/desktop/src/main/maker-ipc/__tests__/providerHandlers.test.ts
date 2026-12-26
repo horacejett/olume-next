@@ -998,7 +998,7 @@ describe('provider:models-refresh handler', () => {
 });
 
 describe('provider:models-auto-refresh handler', () => {
-  it('guards the sender and forwards an allowed renderer trigger', async () => {
+  it.each(['model-selector-open', 'network-restored'])('guards the sender and forwards %s', async trigger => {
     const harness = new IpcHarness();
     const assertTrustedSender = vi.fn();
     const requestModelsAutoRefresh = vi.fn(async () => {});
@@ -1008,10 +1008,10 @@ describe('provider:models-auto-refresh handler', () => {
     );
 
     await expect(
-      harness.invoke(MAKER_INVOKE.PROVIDER_MODELS_AUTO_REFRESH, 'model-selector-open'),
+      harness.invoke(MAKER_INVOKE.PROVIDER_MODELS_AUTO_REFRESH, trigger),
     ).resolves.toEqual({ ok: true });
     expect(assertTrustedSender).toHaveBeenCalledOnce();
-    expect(requestModelsAutoRefresh).toHaveBeenCalledWith('model-selector-open');
+    expect(requestModelsAutoRefresh).toHaveBeenCalledWith(trigger);
   });
 
   it('rejects foreground and unknown renderer triggers', async () => {
@@ -1022,7 +1022,7 @@ describe('provider:models-auto-refresh handler', () => {
     await expect(
       harness.invoke(MAKER_INVOKE.PROVIDER_MODELS_AUTO_REFRESH, 'foreground'),
     ).rejects.toThrow(
-      '[INVALID_PARAMS] trigger must be one of: providers-open, model-selector-open',
+      '[INVALID_PARAMS] trigger must be one of: providers-open, model-selector-open, network-restored',
     );
     expect(deps.requestModelsAutoRefresh).not.toHaveBeenCalled();
   });

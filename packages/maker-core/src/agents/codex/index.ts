@@ -73,6 +73,8 @@ import {
   type OneShotOptions,
   type PinnedSkillInvocation,
   type RefreshLocalModelsOptions,
+  assertModelRefreshCurrent,
+  assertModelRefreshDeliveryCurrent,
   type SendOptions,
   type TurnPermissionPolicy,
 } from '../base-agent.js';
@@ -3171,6 +3173,7 @@ assertRouteCurrent();
    * 不能只读 models_cache.json：OAuth 登录前会清旧 cache，model/list 也是 cache ready barrier。
    */
   override async refreshLocalModels(options?: RefreshLocalModelsOptions): Promise<boolean> {
+    assertModelRefreshCurrent(options);
     const credentialMode = options?.credentialMode;
     if (!credentialMode) return this.refreshLocalModelsWithinDeadline(options);
 
@@ -3224,7 +3227,9 @@ assertRouteCurrent();
         })
         : (await this.getUtilityHost()).host,
     }), async (host) => {
+      assertModelRefreshCurrent(options);
       const init = await host.ensureStarted();
+      assertModelRefreshCurrent(options);
       if (init.codexHome && !options?.providerId) this.codexHome = init.codexHome;
 
       const models: CodexModelListResponse['data'] = [];
@@ -3232,6 +3237,7 @@ assertRouteCurrent();
       let cursor: string | null = null;
       try {
         do {
+          assertModelRefreshCurrent(options);
           const page: CodexModelListResponse = await host.request<CodexModelListResponse>(
             Method.ModelList,
             {
@@ -3263,9 +3269,11 @@ assertRouteCurrent();
 
       // Auth 切换 / logout 可能在分页请求期间 retire 旧 host。旧账号的迟到响应绝不能
       // 覆盖新账号目录；只有仍登记为当前 local host 的结果才允许交给宿主。
+      assertModelRefreshCurrent(options);
       if (this.hosts.get(key) !== host || !this.deps.onCodexLocalModelsListed) return false;
       if (options?.providerId) await this.deps.onCodexLocalModelsListed(models, options.providerId);
       else await this.deps.onCodexLocalModelsListed(models);
+      assertModelRefreshDeliveryCurrent(options);
       return true;
     });
   }

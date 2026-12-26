@@ -8,6 +8,7 @@
  */
 import { createLogger } from '@/lib/logger';
 import { createCoalescedRefresh } from '@/lib/coalescedRefresh';
+import { isWindowHidden } from '@/lib/hiddenAnimationGate';
 import {
   getModelVisibilityInitializationFailure,
   migrateModelVisibilityDefaults,
@@ -68,6 +69,16 @@ function failed(owner: DataOwnerGeneration, reason: LocalCatalogFailureReason): 
   }, RECOVERY_DELAYS_MS[recoveryAttempt]);
 }
 
+function isRecoveryVisible(): boolean {
+  return document.visibilityState === 'visible' && !isWindowHidden();
+}
+
+function requestNetworkRestoredRefresh(): void {
+  const maker = window.electronAPI?.maker;
+  if (typeof maker?.requestProviderModelsAutoRefresh !== 'function') return;
+  Promise.resolve(maker.requestProviderModelsAutoRefresh('network-restored')).catch(() => {});
+}
+
 /** Main-window lifecycle owns recovery. Never leave polling behind after unmount/HMR. */
 export function startLocalCatalogRecovery(): () => void {
   recoveryOwners += 1;
@@ -82,13 +93,18 @@ export function startLocalCatalogRecovery(): () => void {
   const onVisible = (): void => {
     if (document.visibilityState === 'visible') retry();
   };
+  const onOnline = (): void => {
+    if (!isRecoveryVisible()) return;
+    requestNetworkRestoredRefresh();
+    retry();
+  };
   window.addEventListener('focus', retry);
-  window.addEventListener('online', retry);
+  window.addEventListener('online', onOnline);
   document.addEventListener('visibilitychange', onVisible);
   return () => {
     recoveryOwners -= 1;
     window.removeEventListener('focus', retry);
-    window.removeEventListener('online', retry);
+    window.removeEventListener('online', onOnline);
     document.removeEventListener('visibilitychange', onVisible);
     if (!recoveryOwners) cancelRecovery();
   };
