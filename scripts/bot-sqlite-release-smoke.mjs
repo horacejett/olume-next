@@ -9,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const [baseline, candidate, baselineCommit, candidateCommit] = process.argv.slice(2);
+const [baseline, candidate, baselineCommit, candidateCommit, probe, probeCommit] = process.argv.slice(2);
+assert.ok(process.argv.length === 6 || (process.argv.length === 8 && probe && probeCommit));
 assert.equal(process.platform, "linux");
 assert.ok(process.getuid() > 0);
 assert.ok(Object.values(os.networkInterfaces()).flat().every(address => address.internal),
@@ -81,10 +82,11 @@ function runCli(directory, entry, args, input, expectedStatus = 0) {
   }
 }
 
-async function request(origin, route, { token, body, status = 200, method } = {}) {
+async function request(origin, route, { token, body, status = 200, method, actor } = {}) {
   const response = await fetch(origin + route, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
+      ...(actor ? { "X-Chat-Actor": actor } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
@@ -156,6 +158,7 @@ function transferRoute(url) {
 try {
   const artifacts = await Promise.all([
     verifyRelease(baseline, baselineCommit), verifyRelease(candidate, candidateCommit),
+    ...(probe ? [verifyRelease(probe, probeCommit)] : []),
   ]);
   step = "account-bootstrap-and-authorization";
   await mkdir(home, { mode: 0o700 });
@@ -218,9 +221,53 @@ try {
   const databaseIdentities = await Promise.all([databaseIdentity(sqliteFile), databaseIdentity(objectDb)]);
   worker = await startBot();
   pidHistory.baselineBot = worker.pid;
-  assert.equal((await call("/me")).capabilities.groupThreadIndex, undefined);
+  const baselineIndex = (await call("/me")).capabilities.groupThreadIndex;
+  if (!probe) assert.equal(baselineIndex, undefined);
   const history = route + "/messages?threadRootId=" + root.id;
   assert.equal((await call(history))[0].id, before.id);
+
+  // 可选第三份包只提供预检 CLI，不启动它的服务。故意在有租约时切换，仅用于隔离回归。
+  function inspect(expected = {}) {
+    const result = spawnSync(process.execPath, ["--no-warnings", path.join(probe, "bot-storage.mjs"),
+      "work-counts", botData], {
+      encoding: "utf8", timeout: 2000, maxBuffer: 1024, env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: workspace },
+    });
+    assert.equal(result.status, Object.keys(expected).length ? 2 : 0);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(JSON.parse(result.stdout), {
+      queued: 0, running: 0, stopping: 0, expired: 0, expiredStopping: 0, deferred: 0, due: 0, ...expected,
+    });
+    cliChecks.push("work-counts:" + (Object.keys(expected)[0] ?? "idle"));
+  }
+  async function startLease() {
+    inspect();
+    const actor = (await call("/actors", { body: {
+      operationId: randomUUID(), kind: "bot", externalId: "synthetic", name: "合成伙伴",
+    } })).id;
+    await call("/actors/" + actor, { method: "PATCH", body: {
+      homeDeviceId: "release-host", expectedHomeDeviceId: null,
+    } });
+    const direct = await call("/conversations", { body: {
+      operationId: randomUUID(), kind: "direct", name: "预检演练", participants: [actor], sourceId: actor,
+    } });
+    const directRoute = "/conversations/" + direct.id;
+    await call(directRoute + "/messages", { body: {
+      operationId: randomUUID(), content: [{ type: "text", text: "跨版本执行" }],
+    } });
+    inspect({ queued: 1 });
+    const executorId = "synthetic-worker";
+    const { execution } = await call("/executions/claim", {
+      actor, body: { operationId: randomUUID(), executorId, directRoomVersion: 1 },
+    });
+    assert.equal(execution.status, "running");
+    inspect({ running: 1 });
+    const endpoint = directRoute + "/executions/" + execution.id;
+    const report = action => call(endpoint, {
+      actor, body: { operationId: randomUUID(), executorId, action, epoch: execution.epoch },
+    });
+    return { endpoint, report };
+  }
+  const lease = probe && await startLease();
 
   step = "candidate-with-same-sqlite";
   await stop(worker);
@@ -228,6 +275,12 @@ try {
   await selectRelease(candidate);
   worker = await startBot();
   pidHistory.candidateBot = worker.pid;
+  if (lease) {
+    inspect({ running: 1 });
+    assert.equal((await lease.report("heartbeat")).status, "running");
+    await call(lease.endpoint + "/control", { body: { operationId: randomUUID(), action: "stop" } });
+    inspect({ stopping: 1 });
+  }
   assert.equal((await call("/me")).capabilities.groupThreadIndex, 1);
   await call(route + "/threads", { token: "synthetic-invalid", status: 401 });
   await call(route + "/threads", { token: outsider, status: 404 });
@@ -254,7 +307,12 @@ try {
   await selectRelease(baseline);
   worker = await startBot();
   pidHistory.rollbackBot = worker.pid;
-  assert.equal((await call("/me")).capabilities.groupThreadIndex, undefined);
+  if (lease) {
+    inspect({ stopping: 1 });
+    assert.equal((await lease.report("cancel")).status, "cancelled");
+    inspect();
+  }
+  assert.equal((await call("/me")).capabilities.groupThreadIndex, baselineIndex);
   assert.deepEqual((await call(history)).map(message => message.id), [added.id, before.id]);
   const attachment = await call(`${route}/media/${upload.id}`);
   assert.equal(await (await fetch(transferRoute(attachment.url), { signal: AbortSignal.timeout(2500) })).text(), "hello");

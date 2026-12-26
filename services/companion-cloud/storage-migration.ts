@@ -19,7 +19,7 @@ const ROLLBACK_FILENAME = 'state.json.rollback';
 type StorageOperation = 'import' | 'check' | 'export-rollback';
 const present = (filename: string) => lstatSync(filename, { throwIfNoEntry: false }) !== undefined;
 
-function requirePrivateFile(filename: string) {
+export function requirePrivateFile(filename: string) {
   const info = lstatSync(filename);
   requireValue(info.isFile() && info.nlink === 1 && !(info.mode & 0o077) &&
     info.uid === process.getuid?.() && info.size > 0, 500, 'BOT_STORAGE_FILE_UNAPPROVED');
@@ -70,13 +70,17 @@ function exportRollback(directory: string, objects: string | undefined, store: R
   }
 }
 
-/** 在停写目录中生成新库或回退文件。使用与 BOT 主存储相同的写锁。 */
-export function migrateBotStorage(operation: StorageOperation, directory: string) {
+export function requirePrivateDirectory(directory: string) {
   requireValue(path.isAbsolute(directory) && path.normalize(directory) === directory &&
     realpathSync(directory) === directory, 500, 'BOT_STORAGE_DIRECTORY_UNAPPROVED');
   const info = lstatSync(directory);
   requireValue(info.isDirectory() && !(info.mode & 0o077) &&
     info.uid === process.getuid?.(), 500, 'BOT_STORAGE_DIRECTORY_UNAPPROVED');
+}
+
+/** 在停写目录中生成新库或回退文件。使用与 BOT 主存储相同的写锁。 */
+export function migrateBotStorage(operation: StorageOperation, directory: string) {
+  requirePrivateDirectory(directory);
   const lock = path.join(directory, '.writer.lock');
   const fd = openSync(lock, 'wx', 0o600);
   const sqlite = path.join(directory, BOT_SQLITE_FILENAME);
