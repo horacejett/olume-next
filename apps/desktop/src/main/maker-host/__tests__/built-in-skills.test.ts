@@ -182,7 +182,7 @@ describe('built-in Skills', () => {
       expect(fs.statSync(path.join(plugin.absolutePath, relative)).isFile()).toBe(true);
     }
     const references = path.join(plugin.absolutePath, 'references');
-    const chapters = fs.readdirSync(references).sort();
+    const chapters = fs.readdirSync(references).filter(file => file.endsWith('.md')).sort();
     // The legacy tool and native Skill loaders consume the same shipped bytes,
     // even though capability filenames no longer encode the legacy chapter order.
     let remainingGuide = FORGE_GUIDE;
@@ -190,6 +190,9 @@ describe('built-in Skills', () => {
       const chapter = fs.readFileSync(path.join(references, file), 'utf8');
       expect(remainingGuide).toContain(chapter);
       remainingGuide = remainingGuide.replace(chapter, '');
+    }
+    for (const example of ['ghost.json', 'main.js', 'manifest-invalid.json', 'event.json', 'control-point.json']) {
+      expect(fs.statSync(path.join(references, 'examples/forge-simulation', example)).isFile()).toBe(true);
     }
     expect(remainingGuide.trim()).toBe('');
     expect(new Set(referencePaths.map((file) => path.basename(file)))).toEqual(new Set(chapters));
