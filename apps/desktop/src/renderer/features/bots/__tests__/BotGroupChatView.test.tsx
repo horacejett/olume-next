@@ -3028,6 +3028,26 @@ describe('BotGroupChatView', () => {
       expect(textBubbles[0].contains(screen.getByAltText('草图.png'))).toBe(true);
     });
 
+    it('opens only this message’s uploaded file and preserves old label-only attachments', async () => {
+      mocks.renderGroupMentions = true;
+      const asset = { id: 'report1', name: 'report.pdf', category: 'file' as const,
+        mimeType: 'application/pdf', size: 12, url: null, path: '/tmp/room/report.pdf' };
+      mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true, messages: [
+        msg({ id: 'b1', authorKind: 'bot', authorBotId: 'xiaoman', authorName: '小满',
+          content: '[查看报告](olume-attachment://report1)', attachments: [asset] }),
+        msg({ id: 'b2', sequence: 2, content: '[其他消息](olume-attachment://report1) [无效地址](olume-attachment://../bad) [本地地址](file:///tmp/bad)' }),
+        msg({ id: 'b3', sequence: 3, content: '旧版报告', attachments: [{ ...asset, id: 'report2' }] }),
+      ] }) });
+      renderView();
+      const ready = await screen.findByRole('button', { name: '查看报告' });
+      for (const label of ['其他消息', '无效地址', '本地地址', '旧版报告']) {
+        expect(screen.getByText(label).closest('button, a')).toBeNull();
+      }
+      expect(screen.getAllByTestId('bot-group-message-attachments')).toHaveLength(2);
+      fireEvent.click(ready);
+      await waitFor(() => expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith(asset.path));
+    });
+
     it('keeps a server attachment in place while it loads or fails, beside the sender’s own text and someone else’s', async () => {
       mocks.getBotGroup.mockResolvedValue({
         ok: true,
@@ -3471,6 +3491,26 @@ describe('thread previews and posting to the main chat', () => {
     expect(mocks.thread).toHaveBeenCalledWith(expect.objectContaining({ rootId: 'u1' }));
     await user.keyboard('{Escape}');
     expect(document.activeElement).toBe(card);
+  });
+
+  it('resolves a shared reply from its verified source, never from the sharing message', async () => {
+    mocks.renderGroupMentions = true;
+    const file = { id: 'pdf1', name: 'report.pdf', category: 'file' as const,
+      mimeType: 'application/pdf', size: 12, url: null, path: '/tmp/topic/report.pdf' };
+    const rootFile = { ...file, path: '/tmp/main/other.pdf' };
+    mocks.getBotGroup.mockResolvedValue({ ok: true, group: group([
+      msg({ id: 'u1', content: '话题' }),
+      msg({ id: 's1', sequence: 2, isSelf: false, attachments: [rootFile],
+        threadShare: share({ content: '[话题报告](olume-attachment://pdf1)', attachments: [file] }) }),
+      msg({ id: 's2', sequence: 3, isSelf: false, attachments: [rootFile],
+        threadShare: share({ messageId: 'gone', status: 'unavailable',
+          content: '[撤回报告](olume-attachment://pdf1)', attachments: [file] }) }),
+    ]) });
+    renderView();
+    const open = await screen.findByRole('button', { name: '话题报告' });
+    expect(screen.queryByText('撤回报告')).toBeNull();
+    fireEvent.click(open);
+    await waitFor(() => expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith(file.path));
   });
 
   it('keeps the original author and the sharer apart, and jumps from a share to its reply', async () => {

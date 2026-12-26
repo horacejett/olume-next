@@ -49,7 +49,7 @@ import {
   type ChatGroupThreadListPage, type ChatServerResult,
   type BotGroupDetail, type BotGroupSpeaker, type BotGroupPlanView, type BotGroupFailure, type BotGroupMessageView, type BotGroupAttachment, type ChatServerApi,
   botGroupQuoteAttachmentName, botGroupQuoteExcerpt, botGroupQuoteFromMessage, buildBotGroupQuoteCard, readBotGroupQuote, readBotGroupQuoteCard, type BotGroupQuoteView,
-  readBotGroupTaskCard, botGroupMessageSummaryText,
+  readBotGroupTaskCard, botGroupMessageSummaryText, stripBotGroupAttachmentLinks,
 } from '../../shared/botGroupChat.js';
 import type { BotGroupChatService, BotGroupChatServiceDeps, BotGroupLaneTerminal, BotGroupTaskPostInput, BotGroupTaskPostResult } from './botGroupChatService.js';
 import { readPersistedReplyText } from './botGroupChatService.js';
@@ -186,7 +186,7 @@ const contentText = (m: Message, forModel: boolean) => m.deleted ? '（消息已
   .flatMap(b => b.type !== 'media' ? [b.text ?? b.fallback ?? ''] : forModel ? [b.text ?? b.fallback ?? `[附件: ${b.caption ?? '文件'}]`] : []).join('\n');
 /** What a Bot reads: each attachment stays a `[附件: …]` line beside the text. */
 // A share's fallback is an old-client display only, never authoritative model context.
-const bodyText = (m: Message) => readBotGroupThreadShareCard(m) ? '' : contentText(m, true);
+const bodyText = (m: Message) => readBotGroupThreadShareCard(m) ? '' : stripBotGroupAttachmentLinks(contentText(m, true));
 /** What people read: attachments render from the media blocks (`messageViews`), not as text. */
 const displayText = (m: Message) => contentText(m, false);
 // The server makes a caption optional; an unnamed attachment still needs a visible name.

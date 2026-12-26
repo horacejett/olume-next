@@ -18,6 +18,8 @@ import { RichAnswer } from './RichAnswer';
 import { Tip } from '@/components/ui/tooltip';
 import { useImageLoadFailure } from './useImageLoadFailure';
 import { ChatLoadingImage } from './ChatLoadingImage';
+import { parseBotGroupAttachmentLinkHref } from '../../../shared/botGroupChat';
+import { Spinner } from '@/components/ui/spinner';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { CHAT_CODE_CLASS, CHAT_CODE_SURFACE_CLASS, CHAT_ICON_BUTTON_CLASS } from './chatChrome';
 import { createElement, memo, useId, useCallback, useEffect, useRef, useState, useMemo, isValidElement, type HTMLAttributes, type ReactNode } from 'react';
@@ -347,7 +349,14 @@ const previewSafeUrlTransform: UrlTransform = (url, key) => {
   return defaultUrlTransform(url);
 };
 
+export interface MarkdownInlineAttachmentInfo {
+  name: string;
+  state?: 'loading' | 'unavailable';
+}
+
 interface MarkdownRendererProps {
+  resolveInlineAttachment?: (attachmentId: string) => MarkdownInlineAttachmentInfo | null;
+  onOpenInlineAttachment?: (attachmentId: string, trigger: HTMLElement) => void;
   groupMentionSegments?: BotGroupMentionSegments;
   renderRichAnswers?: boolean;
   /** F1: session cwd used to resolve relative paths in markdown links.
@@ -1764,6 +1773,8 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   currentSessionId,
   currentSessionTitle,
   allowPrivilegedLinks = true,
+  resolveInlineAttachment,
+  onOpenInlineAttachment,
   groupMentionSegments,
   emitSourceLines = false,
 }: MarkdownRendererProps) {
@@ -1843,6 +1854,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
   // only change on session switch or when the message list gains a new user
   // attachment. So in steady-state streaming, the components object is still
   // recreated rarely.
+  const { t } = useTranslation();
   const components = useMemo<Components>(
     () => ({
       ...baseComponents,
@@ -1948,6 +1960,49 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         const safeProps = omitMarkdownInternalProps(rawProps);
         delete safeProps[BARE_PATH_ATTR];
         delete safeProps[RAW_LOCAL_LINK_HREF_PROP];
+        const inlineAttachmentId = resolveInlineAttachment ? parseBotGroupAttachmentLinkHref(href) : null;
+        if (inlineAttachmentId !== null) {
+          const info = resolveInlineAttachment?.(inlineAttachmentId);
+          const caption = nodeToText(children).trim();
+          const label = caption && !parseBotGroupAttachmentLinkHref(caption)
+            ? children : info?.name || t('bots.groupChat.files.untitled');
+          if (!info || info.state || !onOpenInlineAttachment) {
+            const loading = info?.state === 'loading';
+            const status = t(loading ? 'bots.groupChat.files.loading' : 'bots.groupChat.files.unavailable');
+            return (
+              <span
+                role={loading ? 'status' : undefined}
+                data-testid="markdown-inline-attachment"
+                data-state={loading ? 'loading' : 'unavailable'}
+                title={info?.name}
+                className="[overflow-wrap:anywhere]"
+              >
+                {loading && <Spinner size={12} aria-hidden className="mr-1 inline-block align-[-0.125em]" />}
+                <span>{label}</span> · {status}
+              </span>
+            );
+          }
+          return (
+            <button
+              type="button"
+              data-testid="markdown-inline-attachment"
+              data-attachment-id={inlineAttachmentId}
+              data-state="ready"
+              title={info.name}
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenInlineAttachment(inlineAttachmentId, event.currentTarget);
+              }}
+              className={cn(
+                'inline appearance-none rounded-sm border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                MARKDOWN_LINK_CLASS,
+              )}
+            >
+              <FileTypeIcon name={info.name} size={14} className="mr-1 inline-block align-[-0.125em]" />
+              {label}
+            </button>
+          );
+        }
         const targetHref =
           allowPrivilegedLinks && typeof rawLocalHref === 'string' ? rawLocalHref : href;
         if (allowPrivilegedLinks && href != null && hasDeepLinkPathPrefix(href, 'session-card/')) {
@@ -2012,9 +2067,21 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
       currentSessionId,
       currentSessionTitle,
       allowPrivilegedLinks,
+      resolveInlineAttachment,
+      onOpenInlineAttachment,
+      t,
       remoteMediaOrigin,
     ],
   );
+
+  const baseUrlTransform = allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform;
+  const urlTransform = useMemo<UrlTransform>(() => {
+    if (!resolveInlineAttachment) return baseUrlTransform;
+    return (url, key, node) => {
+      if (key === 'href' && parseBotGroupAttachmentLinkHref(url)) return url.trim();
+      return baseUrlTransform(url, key, node);
+    };
+  }, [baseUrlTransform, resolveInlineAttachment]);
 
   return (
     <div className="msg-markdown select-text">
@@ -2029,9 +2096,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
             }
             rehypePlugins={rehypePlugins}
             components={components}
-            urlTransform={
-              allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform
-            }
+            urlTransform={urlTransform}
             wordFadeState={wordFadeState}
             emitSourceLines={emitSourceLines}
             wholeDocument={streamingChunks.length === 1}
@@ -2042,7 +2107,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
           remarkPlugins={allowPrivilegedLinks ? REMARK_PLUGINS_PRIVILEGED : REMARK_PLUGINS}
           rehypePlugins={rehypePlugins}
           components={components}
-          urlTransform={allowPrivilegedLinks ? trustedUrlTransform : previewSafeUrlTransform}
+          urlTransform={urlTransform}
           skipHtml
         >
           {renderedContent}

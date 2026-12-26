@@ -4,6 +4,7 @@
  * card, confirmations and result are posted there as the teammate's own messages,
  * each carrying one of these cards. Older clients read the `fallback` line.
  */
+import { stripBotGroupAttachmentLinks } from './botGroupAttachmentLinks';
 import type { BotGroupMessageView } from './botGroupChat';
 import { readBotCollaborationMeta, type BotCollaborationMeta } from './botCollaboration';
 
@@ -34,7 +35,7 @@ export interface BotGroupTaskCard {
 
 /** Preview/quote text without duplicating a task card in the message body. */
 export function botGroupMessageSummaryText(message: Pick<BotGroupMessageView, 'content' | 'task' | 'deleted'>): string {
-  return message.content.trim() || (message.deleted ? '' : message.task?.title.trim() ?? '');
+  return stripBotGroupAttachmentLinks(message.content).trim() || (message.deleted ? '' : message.task?.title.trim() ?? '');
 }
 
 const TITLE_MAX = 120;

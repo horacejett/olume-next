@@ -17,6 +17,7 @@ import type {
   BotGroupThreadPreviewReply,
   BotGroupThreadShareView,
 } from '../../../shared/botGroupChat';
+import { useBotGroupInlineAttachments } from './BotGroupMessageAttachments';
 import { BotAvatar } from './BotAvatar';
 
 const key = (name: string) => `bots.groupChat.server.thread.${name}`;
@@ -126,6 +127,7 @@ export function BotGroupThreadShareQuote({ share, members, attachments, onOpenTh
   const relative = useRelativeTime(createdAt, { hovered: false });
   const member = memberFor(members, share.authorBotId);
   const available = share.status === 'available';
+  const inline = useBotGroupInlineAttachments({ attachments: available ? share.attachments : [] });
   return (
     <figure className={cn('flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5',
       inset ? 'rounded-lg bg-[var(--surface)]' : 'max-w-[560px] rounded-xl border border-[var(--border-default)]')}>
@@ -142,7 +144,9 @@ export function BotGroupThreadShareQuote({ share, members, attachments, onOpenTh
           </figcaption>
           {share.content.trim() ? (
             <blockquote className={`min-w-0 break-words text-[var(--msg-assistant-text)] ${CHAT_BODY_CLASS}`}>
-              <MarkdownRenderer workingDir="" content={share.content} allowPrivilegedLinks={false} />
+              <MarkdownRenderer workingDir="" content={share.content} allowPrivilegedLinks={false}
+                resolveInlineAttachment={inline.resolveInlineAttachment} onOpenInlineAttachment={inline.openInlineAttachment} />
+              {inline.previewNode}
             </blockquote>
           ) : null}
           {attachments}

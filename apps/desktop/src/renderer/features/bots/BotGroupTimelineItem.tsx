@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { SHARE_MESSAGE_ATTR, SHARE_SESSION_ATTR } from '@/lib/shareConversationImage';
 import { cn } from '@/lib/utils';
 import type {
+  BotGroupAttachment,
   BotGroupMention,
   BotGroupMemberView,
   BotGroupPlanStepView,
@@ -38,7 +39,7 @@ import type {
   BotGroupQuoteDisplay,
   BotGroupQuoteView,
 } from '../../../shared/botGroupChat';
-import { isBotGroupRuntimeFailureCode } from '../../../shared/botGroupChat';
+import { isBotGroupRuntimeFailureCode, stripBotGroupAttachmentLinks } from '../../../shared/botGroupChat';
 import { BotAvatar } from './BotAvatar';
 import { BotGroupMentionCard, botGroupMentionMember } from './BotGroupMentionCard';
 import { BOT_GROUP_HUMAN_BROADCAST_LABELS, BOT_GROUP_BOT_BROADCAST_LABELS, botGroupMentionTone, matchesBotGroupMentionLabel, splitBotGroupMentionSegments } from './botGroupMentions';
@@ -50,7 +51,7 @@ import {
   BotGroupPlanEndDivider,
   type BotGroupPlanCardAction,
 } from './BotGroupPlan';
-import { BotGroupMessageAttachments } from './BotGroupMessageAttachments';
+import { BotGroupMessageAttachments, useBotGroupInlineAttachments } from './BotGroupMessageAttachments';
 import { BotGroupQuoteBlock } from './BotGroupQuote';
 import { BotGroupRuntimeFailureNotice } from './BotGroupRuntimeFailureNotice';
 import { BotGroupTaskCard } from './BotGroupTaskCard';
@@ -66,7 +67,8 @@ const MENTION_CARD_OPEN_MS = 250;
 const NO_MENTIONS: BotGroupMention = { all: false, botIds: [] };
 const MENTION_CARD_CLOSE_MS = 150;
 
-function BotGroupMessageText({ content, mentionLabels, members, mentions, serverBacked, authorKind, self, selfActorId }: {
+function BotGroupMessageText({ attachments, content, mentionLabels, members, mentions, serverBacked, authorKind, self, selfActorId }: {
+  attachments: readonly BotGroupAttachment[];
   authorKind?: BotGroupAuthorKind; content: string; mentionLabels: readonly string[]; members: readonly BotGroupMemberView[];
   /** Who the message mentioned; decides whose card a highlighted name opens. */
   mentions: BotGroupMention;
@@ -74,6 +76,7 @@ function BotGroupMessageText({ content, mentionLabels, members, mentions, server
   self: boolean;
   selfActorId?: string;
 }) {
+  const inline = useBotGroupInlineAttachments({ attachments });
   const ref = useRef<HTMLDivElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<HTMLElement | null>(null);
@@ -125,8 +128,10 @@ function BotGroupMessageText({ content, mentionLabels, members, mentions, server
     <div ref={ref} className="relative min-w-0 break-words [&_[data-bot-group-mention-member]]:cursor-pointer" onPointerMove={onPointerMove}
       onPointerLeave={() => { if (pendingRef.current || card) scheduleClose(); }}>
       {botGroupBodyParts(content, authorKind).map((part, index) => part.kind === 'markdown'
-        ? <MarkdownRenderer key={index} workingDir="" content={part.content} groupMentionSegments={groupMentionSegments} allowPrivilegedLinks={false} />
-        : <p key={index} className="whitespace-pre-wrap break-words">{part.content}</p>)}
+        ? <MarkdownRenderer key={index} workingDir="" content={part.content} groupMentionSegments={groupMentionSegments} allowPrivilegedLinks={false}
+            resolveInlineAttachment={inline.resolveInlineAttachment} onOpenInlineAttachment={inline.openInlineAttachment} />
+        : <p key={index} className="whitespace-pre-wrap break-words">{stripBotGroupAttachmentLinks(part.content)}</p>)}
+      {inline.previewNode}
       <BotGroupMentionCard member={card?.member ?? null} anchor={card?.anchor ?? null}
         onPointerEnter={keepOpen} onPointerLeave={scheduleClose} />
     </div>
@@ -330,7 +335,7 @@ function BotGroupTimelineItemImpl(props: BotGroupTimelineItemProps) {
       onQuote={props.onQuote ? () => props.onQuote!(message.id) : undefined}
       onReply={props.onOpenThread ? () => props.onOpenThread!(message.id) : undefined}
       onChanged={props.onChanged}
-      copyText={share ? share.status === 'available' ? share.content : '' : undefined}
+      copyText={stripBotGroupAttachmentLinks(share ? (share.status === 'available' ? share.content : '') : message.content)}
       replyCountShown={Boolean(threadPreview)}
       menuActions={props.menuActions}
     />
@@ -360,7 +365,7 @@ function BotGroupTimelineItemImpl(props: BotGroupTimelineItemProps) {
                     className={`relative flex max-w-full flex-col gap-2 rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-3.5 py-2 text-[var(--msg-user-text)] ${CHAT_BODY_CLASS}`}
                   >
                     {quote}
-                    {hasText ? <BotGroupMessageText content={message.content} self={self} selfActorId={props.selfActorId} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} /> : null}
+                    {hasText ? <BotGroupMessageText attachments={message.attachments ?? []} content={message.content} self={self} selfActorId={props.selfActorId} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} /> : null}
                     <BotGroupMessageAttachments attachments={message.attachments ?? []} align="start" />
                     {actions}
                   </div>
@@ -473,7 +478,7 @@ function BotGroupTimelineItemImpl(props: BotGroupTimelineItemProps) {
                   {shareBody}
                   {!share && hasText ? (
                     <div className="min-w-0">
-                      <BotGroupMessageText authorKind={message.authorKind} content={message.content} self={self} selfActorId={props.selfActorId} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} />
+                      <BotGroupMessageText attachments={message.attachments ?? []} authorKind={message.authorKind} content={message.content} self={self} selfActorId={props.selfActorId} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} />
                     </div>
                   ) : null}
                   {/* A task this teammate started from the group, under what it said about it; mine is live
