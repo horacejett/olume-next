@@ -42,7 +42,10 @@ interface MixedSender {
       inboundAccessBlock?(): "remote-control" | null;
     },
   ): ReturnType<typeof createRemoteSessionHandoff>;
-  validate(context: { controllerDeviceId: string }, value: unknown): Promise<{ valid: boolean }>;
+  validate(
+    context: { controllerDeviceId: string; captureAccess(deviceId: string): () => void },
+    value: unknown,
+  ): Promise<{ valid: boolean }>;
 }
 const mixedModule = "./mixed-sender.mjs";
 const mixedSender: MixedSender | undefined = process.env.OLUME_COLD_MIXED

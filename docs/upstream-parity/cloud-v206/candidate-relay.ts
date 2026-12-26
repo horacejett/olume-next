@@ -66,7 +66,22 @@ async function withRelay(run: (link: LocalLink) => Promise<void>) {
           ]);
         await assertRemoteBotInvocationAllowed(args, channel);
         if (id === firstDevice && mixedSender) {
-          const result = await mixedSender.validate({ controllerDeviceId: src }, args[0]);
+          const captureAccess = (deviceId: string) => {
+            const token = client.getInboundSessionToken(src);
+            const check = () => {
+              if (
+                deviceId !== src ||
+                !token ||
+                client.getStatus() !== "online" ||
+                client.getInboundSessionToken(src) !== token
+              ) {
+                throw Error("回执校验连接已改变");
+              }
+            };
+            check();
+            return check;
+          };
+          const result = await mixedSender.validate({ controllerDeviceId: src, captureAccess }, args[0]);
           client.sendInvokeResult(src, requestId, { ok: true, result });
           return;
         }

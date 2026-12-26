@@ -1,0 +1,19 @@
+{
+  "0.159.2": {
+    "blob": "77e0389c56000ca19df5029278c30c3e9528af51",
+    "listed": ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"]
+  },
+  "0.180.0": {
+    "blob": "4a770ec93bc3850a64b7335cd47bcae47e129a5e",
+    "listed": [
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6-astra",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-sol",
+      "gpt-6-luna"
+    ]
+  }
+}
