@@ -10,6 +10,8 @@ import type { ClaudeSubscriptionUsageSnapshot } from '../../shared/claudeSubscri
 
 const mocks = vi.hoisted(() => ({
   queryOne: vi.fn(),
+  warn: vi.fn(),
+  clientEpoch: 1,
   exec: vi.fn(async () => undefined),
   getCurrentDbClientUserId: vi.fn(() => 'user-1'),
   tapWindowBroadcast: vi.fn(),
@@ -22,7 +24,7 @@ vi.mock('../device-link/broadcast-tap.js', () => ({
   tapWindowBroadcast: mocks.tapWindowBroadcast,
 }));
 vi.mock('../logger', () => ({
-  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: mocks.warn, error: vi.fn() }),
 }));
 vi.mock('../localDb/dailySpend', () => ({
   incrementDailySpend: vi.fn(),
@@ -32,10 +34,25 @@ vi.mock('../localDb/dailySpend', () => ({
 vi.mock('../localDb/dailyModelUsage', () => ({
   incrementDailyModelUsage: vi.fn(),
 }));
-vi.mock('../localDb/client/current', () => ({
-  getDbClient: () => ({ queryOne: mocks.queryOne, exec: mocks.exec, drizzle: {} }),
-  getCurrentDbClientUserId: mocks.getCurrentDbClientUserId,
-}));
+vi.mock('../localDb/client/current', () => {
+  const client = { queryOne: mocks.queryOne, exec: mocks.exec, drizzle: {} };
+  let current: { userId: string; clientEpoch: number; client: typeof client } | null = null;
+  return {
+    getDbClient: () => {
+      if (!mocks.getCurrentDbClientUserId()) throw new Error('DbClient not ready');
+      return client;
+    },
+    getCurrentDbClientUserId: mocks.getCurrentDbClientUserId,
+    getCurrentDbClientSnapshot: () => {
+      const userId = mocks.getCurrentDbClientUserId();
+      if (!userId) return null;
+      if (!current || current.userId !== userId || current.clientEpoch !== mocks.clientEpoch) {
+        current = { userId, clientEpoch: mocks.clientEpoch, client };
+      }
+      return current;
+    },
+  };
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -47,9 +64,75 @@ describe('claude subscription snapshot hydration race', () => {
   beforeEach(() => {
     vi.resetModules();
     mocks.queryOne.mockReset();
+    mocks.warn.mockReset();
+    mocks.clientEpoch = 1;
     mocks.exec.mockReset().mockResolvedValue(undefined);
     mocks.getCurrentDbClientUserId.mockReturnValue('user-1');
     mocks.tapWindowBroadcast.mockReset();
+  });
+
+  it('defers signed-out credential cleanup and loads the new owner on first read without a DB warning', async () => {
+    const broadcaster = await import('../usageBroadcaster');
+    mocks.getCurrentDbClientUserId.mockReturnValue(null as unknown as string);
+    const reader = createClaudeSubscriptionUsageReader({
+      readAccount: () => null, now: () => 1, fetchSnapshot: async () => 'empty', onRefreshError: mocks.warn,
+      clearSnapshot: broadcaster.clearClaudeSubscriptionUsageSnapshot,
+      readCachedSnapshot: broadcaster.readClaudeSubscriptionUsageSnapshot,
+      recordSnapshot: broadcaster.recordClaudeSubscriptionUsageSnapshot,
+    });
+    await reader.syncForCredentialChange();
+    expect(mocks.warn).not.toHaveBeenCalled();
+    expect(mocks.exec).not.toHaveBeenCalled();
+    expect(mocks.queryOne).not.toHaveBeenCalled();
+    mocks.getCurrentDbClientUserId.mockReturnValue('user-2');
+    mocks.queryOne.mockResolvedValue({ snapshot: JSON.stringify({ updatedAt: 123 }) });
+    expect(await broadcaster.readClaudeSubscriptionUsageSnapshot()).toMatchObject({ updatedAt: 123 });
+  });
+
+  it('still reports a real deletion failure for a ready database', async () => {
+    const broadcaster = await import('../usageBroadcaster');
+    mocks.exec.mockRejectedValueOnce(new Error('database read-only'));
+    await broadcaster.clearClaudeSubscriptionUsageSnapshot();
+    expect(mocks.warn).toHaveBeenCalledWith('clearClaudeSubscriptionUsageSnapshot failed:', 'database read-only');
+  });
+
+  it('does not publish a slow old-owner read, wait for it or reuse its result after login', async () => {
+    const broadcaster = await import('../usageBroadcaster');
+    const old = deferred<{ snapshot: string }>();
+    mocks.queryOne.mockReturnValueOnce(old.promise).mockResolvedValue({ snapshot: JSON.stringify({ updatedAt: 2 }) });
+    const first = broadcaster.readClaudeSubscriptionUsageSnapshot();
+    mocks.getCurrentDbClientUserId.mockReturnValue('user-2');
+    const second = broadcaster.readClaudeSubscriptionUsageSnapshot();
+    expect(mocks.queryOne).toHaveBeenCalledTimes(2);
+    old.resolve({ snapshot: JSON.stringify({ updatedAt: 1 }) });
+    expect(await first).toBeNull();
+    expect(await second).toMatchObject({ updatedAt: 2 });
+  });
+
+  it('drops a delayed SDK update after replacing the same owner database', async () => {
+    const broadcaster = await import('../usageBroadcaster');
+    const old = deferred<null>();
+    mocks.queryOne.mockReturnValueOnce(old.promise);
+    const write = broadcaster.recordClaudeSubscriptionUsageSnapshot({ source: 'unified-headers', updatedAt: 1 });
+    mocks.clientEpoch += 1;
+    old.resolve(null);
+    await write;
+    expect(mocks.tapWindowBroadcast).not.toHaveBeenCalled();
+    expect(mocks.exec).not.toHaveBeenCalled();
+  });
+
+  it('never compensates an old write with a delete in the new account', async () => {
+    const broadcaster = await import('../usageBroadcaster');
+    const started = deferred<void>();
+    const write = deferred<void>();
+    mocks.exec.mockImplementationOnce(async () => { started.resolve(); await write.promise; });
+    const record = broadcaster.recordClaudeSubscriptionUsageSnapshot({ source: 'unified-headers', updatedAt: 1 });
+    await started.promise;
+    mocks.getCurrentDbClientUserId.mockReturnValue('user-2');
+    await broadcaster.clearClaudeSubscriptionUsageSnapshot();
+    write.resolve();
+    await record;
+    expect(mocks.exec.mock.calls).toHaveLength(2);
   });
 
   async function startRead() {
