@@ -9,7 +9,7 @@ import { hasLiveSessionReference, loadLiveSessionPathKeys } from './liveSessionR
 import {
   newRecycleRecord, readRecycleRecord, writeRecycleRecord, worktreeGeneration,
 } from './recycleJournal';
-import { createRecoveryArchive, inventoryWorktree, sameWorktreeFiles, verifyRecoveryArchive } from './recoveryArchive';
+import { createRecoveryArchive, inventoryWorktree, sameRestoredWorktreeFiles, sameWorktreeFiles, verifyRecoveryArchive } from './recoveryArchive';
 import { physicalWorktreeKey, withWorktreeResourceLock } from './resourceLock';
 import { isManagedWorktreePath } from './safety';
 import { assertManagedResourcePath, assertWorktreeGitIdentity } from './resourceSafety';
@@ -210,7 +210,7 @@ async function recycleManagedWorktreeInSlot(meta: WorktreeMeta, options: Managed
         // bytes still covered by this generation's authenticated recovery archive.
         if (await directoryIdentity(meta.path) !== identity) return defer('remove-unconfirmed');
         if (!(await canRemove())) return defer('referenced-before-fallback');
-        if (!sameWorktreeFiles(await inventoryWorktree(meta.path), record.archive.files, true)) return defer('residual-files-changed');
+        if (!sameRestoredWorktreeFiles(await inventoryWorktree(meta.path), record.archive.files, true)) return defer('residual-files-changed');
         await assertManagedResourcePath(meta, store.getAllPaths());
         let hasGit = true;
         try { await fs.lstat(path.join(meta.path, '.git')); } catch (error) {

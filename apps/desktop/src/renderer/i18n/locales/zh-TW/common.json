@@ -1915,7 +1915,7 @@
       "displayName": "顯示名稱",
       "saveName": "儲存名稱",
       "modelSwitchAria": "啟用 {{model}}",
-      "pluginDefault": "外掛程式預設值",
+      "pluginDefault": "插件預設值",
       "saveFailed": "無法儲存設定，請再試一次。",
       "modelSource": "本機 Google 帳號",
       "modelUnavailable": "所選的 Antigravity 模型暫時無法使用。",

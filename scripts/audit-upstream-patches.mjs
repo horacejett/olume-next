@@ -1,7 +1,8 @@
 // Read only committed Git objects. No checkout, merge, network or application startup.
 // Usage and interpretation: docs/upstream-parity/2026-12-15-v180/README.md
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
@@ -270,6 +271,65 @@ table("recent.tsv", [
   header.slice(0, -1),
   ...rows.slice(-recentCount).map((r) => r.slice(0, -1)),
 ]);
+
+// A byte comparison cannot tell whether unrelated local changes leave the
+// upstream hunk intact. Check the complete first-parent patch, including tests,
+// against the committed candidate in a disposable index. Never apply it here.
+if (process.argv.slice(8).includes("--check-apply")) {
+  const dir = mkdtempSync(join(tmpdir(), "olume-patch-index-"));
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
+  const flags = ["--no-replace-objects", "--no-lazy-fetch"];
+  const results = [["提交", "PR", "源码及测试", "文件数", "主题"]];
+  // In a partial clone, avoid dispatching a diff for each absent historical blob.
+  const objects = new Set();
+  for (const { changes } of patches) {
+    for (const { old, value } of changes) {
+      if (old) objects.add(old.split(":")[1]);
+      if (value) objects.add(value.split(":")[1]);
+    }
+  }
+  const available = new Set(
+    execFileSync("git", ["-C", upstream, ...flags, "cat-file", "--batch-check=%(objectname)"], {
+      input: [...objects].join("\n") + "\n",
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+    }).split("\n"),
+  );
+  try {
+    execFileSync("git", [...flags, "read-tree", candidate], { env });
+    for (const { id, pr, changes, title } of patches) {
+      if (!changes.some(({ path }) => kind(path) === "源码")) continue;
+      let status;
+      if (changes.every(({ path }) => current.get(path) === tip.get(path))) {
+        status = "路径内容已同末版";
+      } else if (changes.some(({ path, value }) => value !== tip.get(path))) {
+        status = "与后续变更成组复核";
+      } else if (changes.some(({ path, old }) => !!old !== current.has(path))) {
+        status = "路径或增删冲突";
+      } else if (changes.some(({ old, value }) =>
+        [old, value].some((entry) => entry && !available.has(entry.split(":")[1])),
+      )) {
+        status = "需补取上游对象";
+      } else {
+        const diff = execFileSync("git", [
+          "-C", upstream, ...flags, "diff", "--no-renames", "--no-ext-diff",
+          "--no-textconv", "--binary", "--src-prefix=a/", "--dst-prefix=b/",
+          id + "^1", id, "--",
+        ], { maxBuffer: 256 * 1024 * 1024 });
+        const check = spawnSync("git", [...flags, "apply", "--check", "--cached", "--whitespace=nowarn", "-"], {
+          env, input: diff,
+        });
+        if (check.error) throw check.error;
+        if (check.status !== 0 && check.status !== 1) throw new Error(id + " " + check.stderr);
+        status = check.status === 0 ? "整组可应用待验收" : "上下文需适配";
+      }
+      results.push([id, pr, status, changes.length, title]);
+    }
+    table("apply.tsv.gz", results);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 const versions = [
   [

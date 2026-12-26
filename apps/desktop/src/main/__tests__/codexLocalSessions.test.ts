@@ -5,12 +5,27 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const electronMock = vi.hoisted(() => ({ userData: '', region: 'global' as 'global' | 'cn' }));
+const electronMock = vi.hoisted(() => ({ userData: '', legacyProfile: false, region: 'global' as 'global' | 'cn' }));
 const dbMock = vi.hoisted(() => ({ current: null as Database.Database | null }));
 
 vi.mock('../../shared/brandRegion.js', () => ({
   get CURRENT_CINDY_REGION() { return electronMock.region; },
 }));
+
+// Only the fixture opts into an old profile. Production has no implicit legacy roots.
+vi.mock('@cindy/maker-shared/brand-identity', async importOriginal => {
+  const actual = await importOriginal<typeof import('@cindy/maker-shared/brand-identity')>();
+  return {
+    ...actual,
+    allUserDataDirNames(region: 'cn' | 'global') {
+      if (!electronMock.legacyProfile) return actual.allUserDataDirNames(region);
+      return actual.allUserDataDirNames(region, {
+        ...actual.BRAND_IDENTITY,
+        legacyUserDataDirNamesByRegion: { cn: ['olume-legacy-fixture'], global: [], dev: [] },
+      });
+    },
+  };
+});
 
 vi.mock('electron', () => ({
   app: {
@@ -263,6 +278,7 @@ function rolloutLineWithImage(id: string, text: string, timestamp: string): stri
 }
 
 beforeEach(() => {
+  electronMock.legacyProfile = false;
   electronMock.region = 'global';
   originalCodexHome = process.env.CODEX_HOME;
   rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-local-sessions-'));
@@ -1593,7 +1609,8 @@ describe('prepareExternalCodexSessionForResume orphan rollout synthesis', () => 
 
   it('adopts a legacy branded Codex HOME and remains resumable after the old directory is removed', async () => {
     electronMock.region = 'cn';
-    const legacyUserData = path.join(path.dirname(targetUserData), 'xdt-maker');
+    electronMock.legacyProfile = true;
+    const legacyUserData = path.join(path.dirname(targetUserData), 'olume-legacy-fixture');
     const legacyHome = path.join(legacyUserData, 'codex-home');
     const sourceRollout = path.join(
       legacyHome,
@@ -1638,8 +1655,13 @@ describe('prepareExternalCodexSessionForResume orphan rollout synthesis', () => 
     expect(fs.readFileSync(adopted.rolloutPath, 'utf-8')).toBe(sourceContents);
   });
 
-  it('does not implicitly adopt China-edition legacy state in the Global edition', async () => {
-    const legacyHome = path.join(path.dirname(targetUserData), 'xdt-maker', 'codex-home');
+  it.each([
+    { region: 'global', legacyProfile: true },
+    { region: 'cn', legacyProfile: false },
+  ] as const)('does not adopt an unregistered profile in $region', async ({ region, legacyProfile }) => {
+    electronMock.region = region;
+    electronMock.legacyProfile = legacyProfile;
+    const legacyHome = path.join(path.dirname(targetUserData), 'olume-legacy-fixture', 'codex-home');
     const sourceRollout = path.join(legacyHome, 'sessions', 'legacy.jsonl');
     fs.mkdirSync(path.dirname(sourceRollout), { recursive: true });
     fs.writeFileSync(sourceRollout, 'LEGACY_ROLLOUT');
@@ -1660,7 +1682,8 @@ describe('prepareExternalCodexSessionForResume orphan rollout synthesis', () => 
 
   it('repairs a pre-existing external rollout pointer without overwriting current thread metadata', async () => {
     electronMock.region = 'cn';
-    const legacyHome = path.join(path.dirname(targetUserData), 'xdt-maker', 'codex-home');
+    electronMock.legacyProfile = true;
+    const legacyHome = path.join(path.dirname(targetUserData), 'olume-legacy-fixture', 'codex-home');
     const sourceRollout = path.join(legacyHome, 'sessions', `rollout-2026-07-14-${threadId}.jsonl`);
     const sourceDbPath = createStateDb(legacyHome);
     fs.mkdirSync(path.dirname(sourceRollout), { recursive: true });
@@ -2075,7 +2098,8 @@ describe('prepareExternalCodexSessionForResume orphan rollout synthesis', () => 
 
   it('prioritizes the legacy rollout already referenced by target state over a newer linked external copy', async () => {
     electronMock.region = 'cn';
-    const legacyHome = path.join(path.dirname(targetUserData), 'xdt-maker', 'codex-home');
+    electronMock.legacyProfile = true;
+    const legacyHome = path.join(path.dirname(targetUserData), 'olume-legacy-fixture', 'codex-home');
     const legacyRollout = path.join(legacyHome, 'sessions', `rollout-2026-07-14-${threadId}.jsonl`);
     fs.mkdirSync(path.dirname(legacyRollout), { recursive: true });
     fs.writeFileSync(legacyRollout, 'LEGACY_ROLLOUT');
@@ -2178,7 +2202,8 @@ describe('prepareExternalCodexSessionForResume orphan rollout synthesis', () => 
 
   it('synthesizes into the current HOME when legacy state survives but its rollout is missing', async () => {
     electronMock.region = 'cn';
-    const legacyHome = path.join(path.dirname(targetUserData), 'xdt-maker', 'codex-home');
+    electronMock.legacyProfile = true;
+    const legacyHome = path.join(path.dirname(targetUserData), 'olume-legacy-fixture', 'codex-home');
     const missingSourceRollout = path.join(
       legacyHome,
       'sessions',

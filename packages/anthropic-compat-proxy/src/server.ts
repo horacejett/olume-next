@@ -912,7 +912,7 @@ function forward(
     path: upstreamPath,
     headers: {
       ...actualHeaders,
-      host: actualTarget.hostname,
+      host: formatHostHeader(actualTarget.hostname, actualTarget.port, actualTarget.protocol),
       'content-length': String(bodyBytes),
     },
     timeout: UPSTREAM_SOCKET_TIMEOUT_MS,
@@ -927,8 +927,6 @@ function forward(
       upstreamOptions.hostname = outboundProxy.target.hostname;
       upstreamOptions.port = outboundProxy.target.port;
       upstreamOptions.path = `http://${formatAuthority(actualTarget.hostname, actualTarget.port)}${upstreamPath}`;
-      (upstreamOptions.headers as Record<string, string>).host =
-        formatHostHeader(actualTarget.hostname, actualTarget.port, actualTarget.protocol);
       if (outboundProxy.target.authHeader) {
         (upstreamOptions.headers as Record<string, string>)['proxy-authorization'] = outboundProxy.target.authHeader;
       }
@@ -1480,8 +1478,11 @@ function forward(
     const STREAM_GATE_PENDING_CAP_BYTES = 64 * 1024;
     const STREAM_GATE_INFERRED_EVENT_CAP_BYTES = 8 * 1024 * 1024;
     const SSE_EVENT_MARKER_RE = /(^|\r?\n)(event|data):/;
-    const SSE_PREFIX_RE = /^\uFEFF?(?:(?:|:[^\r\n]*)\r?\n)*(?:event|data):/;
-    const SSE_DATA_FIELD_RE = /(?:^\uFEFF?|\r?\n)data:/;
+    const SSE_PREFIX_RE = /^(?:(?:|:[^\r\n]*)\r?\n)*(?:event|data):/;
+    const SSE_DATA_FIELD_RE = /(?:^|\r?\n)data:/;
+    const streamGateDecoder = gateStreamValidity && !isCompressed && (isSse || canInferSse)
+      ? new TextDecoder()
+      : null;
     let streamGateCommitted = false;
     const pendingChunks: Buffer[] = [];
     let pendingBytes = 0;
@@ -1630,9 +1631,9 @@ function forward(
       if (!streamGateCommitted) {
         pendingChunks.push(chunk);
         pendingBytes += chunk.length;
+        if (streamGateDecoder) pendingText += streamGateDecoder.decode(chunk, { stream: true });
         if (!isSse) {
           if (canInferSse) {
-            pendingText += chunk.toString('utf8');
             const hasSsePrefix = pendingText.startsWith('event:')
               || pendingText.startsWith('data:')
               || SSE_PREFIX_RE.test(pendingText);
@@ -1689,7 +1690,6 @@ function forward(
           commitStreamResponse();
           return;
         }
-        pendingText += chunk.toString('utf8');
         if (SSE_EVENT_MARKER_RE.test(pendingText)) {
           commitStreamResponse();
         } else if (pendingBytes > STREAM_GATE_PENDING_CAP_BYTES) {
@@ -2885,13 +2885,13 @@ export async function createAnthropicCompatProxy(opts: ProxyOptions): Promise<Pr
     }
     const requestDeclaredStream =
       isRecord(parsedForRewrite) && parsedForRewrite.stream === true;
-    const requestedIds = collectToolUseIdsForResponseRewrite(parsedForRewrite);
     const isKimiRequest =
       decision?.compatibilityProfiles !== undefined
         ? decision.compatibilityProfiles.includes('kimi-tool-ids-v1')
         : isRecord(parsedForRewrite) && typeof parsedForRewrite.model === 'string'
         ? /(^|[/_-])(kimi|k3(?:\.\d+)?)([/_-]|$)/i.test(parsedForRewrite.model)
         : false;
+    const requestedIds = collectToolUseIdsForResponseRewrite(parsedForRewrite, { isKimiRequest });
 
     let responseToolUseIds: Set<string> | null = null;
     if (threadId) {

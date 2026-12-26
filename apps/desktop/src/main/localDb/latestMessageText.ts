@@ -208,6 +208,7 @@ export async function latestMessage(
   const conds = [
     eq(messages.sessionId, sessionId),
     eq(messages.role, role),
+    sql`${messages.role} IN ('user', 'assistant')`,
     isNull(messages.rewindAt),
   ];
   if (clearedAt != null) conds.push(gt(messages.createdAt, clearedAt));
@@ -240,6 +241,7 @@ export async function latestNonEmptyMessageText(
   const conds = [
     eq(messages.sessionId, sessionId),
     eq(messages.role, role),
+    sql`${messages.role} IN ('user', 'assistant')`,
     isNull(messages.rewindAt),
   ];
   if (clearedAt != null) conds.push(gt(messages.createdAt, clearedAt));

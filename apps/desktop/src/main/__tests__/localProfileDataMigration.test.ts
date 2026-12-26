@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import originalFs from 'original-fs';
+
+import * as atomicFile from '../utils/atomicWriteFile.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -60,16 +62,17 @@ describe('adoptLocalProfileDatabase', () => {
     const source = path.join(root, 'cindy-local-v1.db');
     const target = path.join(root, 'cindy-owner-a.db');
     await fs.writeFile(source, 'local-db');
-    const writeFile = originalFs.writeFileSync;
-    const failReceipt = vi.spyOn(originalFs, 'writeFileSync').mockImplementation((...args) => {
-      if (String(args[0]).includes('.model-visibility-adoption.v1.json')) {
+    const publishMarker = atomicFile.atomicWriteFileSync;
+    const failReceipt = vi.spyOn(atomicFile, 'atomicWriteFileSync').mockImplementation((...args) => {
+      if (args[0] === target + '.model-visibility-adoption.v1.json') {
         throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
       }
-      return writeFile.apply(originalFs, args);
+      return publishMarker(...args);
     });
     expect((await adoptLocalProfileDatabase('owner-a', deps)).status).toBe('failed');
     await expect(fs.access(target)).rejects.toThrow();
     expect(await fs.readFile(source, 'utf8')).toBe('local-db');
+    expect(failReceipt).toHaveBeenCalledWith(target + '.model-visibility-adoption.v1.json', expect.any(String));
     failReceipt.mockRestore();
     expect((await adoptLocalProfileDatabase('owner-a', deps)).status).toBe('adopted');
     expect(readModelVisibilityAdoption(target)).toBe('adopted');
@@ -93,12 +96,12 @@ describe('adoptLocalProfileDatabase', () => {
     await fs.writeFile(path.join(root, 'cindy-local-v1.db'), 'local-db');
     let receiptWritesAfterPublication = 0;
     let published = false;
-    const writeFile = originalFs.writeFileSync;
-    vi.spyOn(originalFs, 'writeFileSync').mockImplementation((...args) => {
-      if (published && String(args[0]).includes('.model-visibility-adoption.v1.json')) {
+    const publishMarker = atomicFile.atomicWriteFileSync;
+    vi.spyOn(atomicFile, 'atomicWriteFileSync').mockImplementation((...args) => {
+      if (published && args[0] === receipt) {
         receiptWritesAfterPublication += 1;
       }
-      return writeFile.apply(originalFs, args);
+      return publishMarker(...args);
     });
     const publish = mode === 'link' ? deps.fs.link : deps.fs.copyNoReplace;
     const capturePublication = async (source: string, destination: string) => {

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import * as tar from 'tar';
 import { pinTransferEntry } from '../device-link/remoteAttachmentCore.js';
-import { inventoryWorktree, sameWorktreeFiles } from '../worktree/recoveryArchiveIO.js';
+import { inventoryWorktree, sameRestoredWorktreeFiles } from '../worktree/recoveryArchiveIO.js';
 import { selectPortableEntries } from './portableEntries.js';
 import { assertMemoryCapacity } from './resources.js';
 import { checkGitDescription, reservedTaskPath } from './taskGitCore.js';
@@ -127,6 +127,6 @@ export async function restorePeerWorkspace(
   const expected = Object.fromEntries(entries.map(([name, entry]) => [
     name.split('/').join(path.sep), { ...entry, mode: entry.mode & modeMask },
   ]));
-  if (!sameWorktreeFiles(await inventoryWorktree(dir, unpackedBytes), expected)) invalid();
+  if (!sameRestoredWorktreeFiles(await inventoryWorktree(dir, unpackedBytes), expected)) invalid();
   check();
 }

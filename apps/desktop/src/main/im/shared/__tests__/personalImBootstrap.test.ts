@@ -80,6 +80,17 @@ vi.mock('../../host', () => ({
     sendText: h.send, sendMarkdownText: h.send,
     dispose: h.feishuStop, init: h.feishuStart,
     getBotAppId: () => 'cli_1', getOwnerOpenId: () => 'owner', getService: () => 'feishu',
+    captureMessageAccess: (isCurrent: () => boolean) => {
+      let valid = true;
+      return () => {
+        try {
+          valid &&= isCurrent();
+        } catch {
+          valid = false;
+        }
+        return valid;
+      };
+    },
     getStatus: () => ({ kind: 'connected', appId: 'cli_1' }),
     callApi: async () => ({ data: { items: [{ chat_id: 'oc_local', name: '群聊' }] } }),
     startReplyFileRecovery: vi.fn(), threadKeyForMessage: vi.fn(),
@@ -489,11 +500,13 @@ it.each(['feishu', 'wecom'] as const)('requires %s sender proof, exact target an
     personalGroupMember: true, requesterIsOwner: false, userId: event.senderId,
     turnPermissionPolicy: { autoReviewContext: { source: 'group', requesterAuthority: 'guest' } },
   });
+  if (channel === 'feishu') expect(args.groupHistoryAccess?.isCurrent?.()).toBe(true);
   expect(args.channelToolScope?.requesterIsOwner).toBe(false);
   await expect(args.beforeProviderStart!()).resolves.toBeUndefined();
   await select(channel, 'bot-b');
   deliver(event);
   await select(channel, 'bot-a');
+  if (channel === 'feishu') expect(args.groupHistoryAccess?.isCurrent?.()).toBe(false);
   expect(args.isInputCurrent?.()).toBe(false);
   await expect(args.beforeProviderStart!()).rejects.toThrow();
   expect(run).toHaveBeenCalledOnce();

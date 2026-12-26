@@ -44,7 +44,7 @@ import { Transform, type TransformCallback } from 'node:stream';
  * `mcp__cindy_memory__call_tool_5` —— MCP 工具名带下划线,实测 MCP id 当前为
  * `call_<random>` 无撞车风险,此处按威胁面放宽防御,Fable-5 review P1-E)。
  */
-const MINTED_TOOL_USE_ID_RE = /^[A-Za-z][A-Za-z0-9_-]*_\d+$/;
+const MINTED_TOOL_USE_ID_RE = /^[A-Za-z][A-Za-z0-9_-]*_(\d+)$/;
 
 /** SSE data 行前缀。 */
 const SSE_DATA_PREFIX = 'data: ';
@@ -66,6 +66,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isMintedToolUseId(id: string, isKimiRequest: boolean): boolean {
+  const match = MINTED_TOOL_USE_ID_RE.exec(id);
+  if (!match) return false;
+  const name = id.slice(0, id.length - match[1].length - 1);
+  return isKimiRequest || name !== 'call';
+}
+
 /**
  * 从已解析请求体收集响应改写的判定集合。
  *
@@ -73,8 +80,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  *          否则(纯 Anthropic / 无 tool 调用 / 非 messages 请求)→ null
  *          (调用方据此完全跳过响应改写)。
  */
-export function collectToolUseIdsForResponseRewrite(body: unknown): Set<string> | null {
+export function collectToolUseIdsForResponseRewrite(
+  body: unknown,
+  options: { isKimiRequest?: boolean } = {},
+): Set<string> | null {
   if (!isRecord(body) || !Array.isArray(body.messages)) return null;
+  const isKimiRequest = options.isKimiRequest === true;
   let ids: Set<string> | null = null;
   let hasMintedShape = false;
   for (const msg of body.messages) {
@@ -83,7 +94,7 @@ export function collectToolUseIdsForResponseRewrite(body: unknown): Set<string> 
       if (!isRecord(block) || block.type !== 'tool_use') continue;
       if (typeof block.id !== 'string' || block.id.length === 0) continue;
       (ids ??= new Set()).add(block.id);
-      if (MINTED_TOOL_USE_ID_RE.test(block.id)) hasMintedShape = true;
+      if (isMintedToolUseId(block.id, isKimiRequest)) hasMintedShape = true;
     }
   }
   return hasMintedShape ? ids : null;

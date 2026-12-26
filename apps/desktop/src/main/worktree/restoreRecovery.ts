@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 
 import { GitExecError, gitExec } from './gitExec';
 import { readRecycleRecord, writeRecycleRecord, worktreeGeneration } from './recycleJournal';
-import { extractRecoveryArchive, inventoryWorktree, sameWorktreeFiles, verifyRecoveryArchive } from './recoveryArchive';
+import { extractRecoveryArchive, inventoryWorktree, sameRestoredWorktreeFiles, verifyRecoveryArchive } from './recoveryArchive';
 import { physicalWorktreeKey, withWorktreeResourceLock } from './resourceLock';
 import { hasLiveSessionReference, loadLiveSessionPathKeys } from './liveSessionRefs';
 import { assertManagedResourceLocation, assertManagedResourcePath, assertWorktreeGitIdentity } from './resourceSafety';
@@ -88,7 +88,7 @@ export async function restoreRecordedWorktree(sessionId: string, worktreePath: s
         return true;
       }
       await assertManagedResourcePath(record.meta, [worktreePath]);
-      if (!sameWorktreeFiles(await inventoryWorktree(worktreePath), record.archive.files, true)) return false;
+      if (!sameRestoredWorktreeFiles(await inventoryWorktree(worktreePath), record.archive.files, true)) return false;
     }
     if (hasLiveSessionReference(record.meta, await loadLiveSessionPathKeys({ excludeSessionId: sessionId }))) return false;
     await verifyRecoveryArchive(record.archive);

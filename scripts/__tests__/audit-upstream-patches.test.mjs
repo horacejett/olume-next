@@ -119,4 +119,34 @@ test("补丁回放按合并后结果计数，区分旧代码、历史版本、�
   assert.equal(paths["local.ts"].复核后主线, "本地独有");
   assert.equal(git("rev-parse", "HEAD"), current);
   assert.equal(git("status", "--porcelain", "--untracked-files=no"), "");
+
+  // A branding change far from the hunk must not hide an applicable patch.
+  git("switch", "-qc", "source", base);
+  write("probe.ts", "heading\n1\n2\n3\n4\n5\nconst timeout = 5000;\n");
+  const probeBase = commit("probe base");
+  write("probe.ts", "heading\n1\n2\n3\n4\n5\nconst timeout = 20000;\n");
+  write("probe.test.ts", "expect timeout");
+  const probeTip = commit("fix: cold start (#16885)");
+  git("switch", "-qc", "branded", probeBase);
+  write("probe.ts", "local heading\n1\n2\n3\n4\n5\nconst timeout = 5000;\n");
+  const branded = commit("branded");
+  write("versions.tsv", ["A\t" + probeBase, "B\t" + probeTip].join("\n"));
+  write("probe.ts", "user edit");
+  git("add", "probe.ts");
+  const indexBefore = git("write-tree");
+  const check = () => execFileSync(
+    process.execPath,
+    [audit, ".", "versions.tsv", branded, branded, git("rev-parse", "HEAD"), "out", "--check-apply"],
+    { cwd: dir },
+  );
+  check();
+  assert.equal(table("apply.tsv.gz")[0].源码及测试, "整组可应用待验收");
+  assert.equal(git("write-tree"), indexBefore);
+  assert.equal(git("show", ":probe.ts"), "user edit");
+  assert.equal(git("rev-parse", "HEAD"), branded);
+  write("probe.test.ts", "custom test");
+  git("add", "probe.test.ts");
+  git("commit", "-qm", "user test");
+  check();
+  assert.equal(table("apply.tsv.gz")[0].源码及测试, "路径或增删冲突");
 });
