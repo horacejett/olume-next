@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceError } from '../apps/account-service/src/contracts.ts';
+import type { GatewayModel } from '../apps/account-service/src/gateway-model-catalog.ts';
 import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
 import type { ModelAuthorizationRequest } from '../apps/account-service/src/service.ts';
 import { startModelAuthBridge } from './model-auth-bridge.ts';
@@ -136,6 +137,10 @@ describe('独立模型 worker HTTP 合同', () => {
       ['qwen3-vl-plus', 262_144, 32_768],
       ['glm-5.2', 1_048_576, 131_072],
       ['kimi-k2.6', 262_144, 16_384],
+      ['gpt-6.3-astra', 1_050_000, 128_000],
+      ['gpt-6.2-astra', 1_050_000, 128_000],
+      ['gpt-6.2-sol', 1_050_000, 128_000],
+      ['gpt-6.1-terra', 1_050_000, 128_000],
       ['gpt-5.6-sol', 1_050_000, 128_000],
       ['gpt-5.6-terra', 1_050_000, 128_000],
       ['gpt-5.6-luna', 1_050_000, 128_000],
@@ -159,6 +164,30 @@ describe('独立模型 worker HTTP 合同', () => {
         id, agents: ['pi'], contextWindow, maxOutputTokens,
       })),
     });
+  });
+
+  it('Astra 仅在当前账户获准且协议兼容时出现在官方 Pi，撤权后刷新移除', async () => {
+    const id = 'gpt-6.3-astra';
+    let data: GatewayModel[] = [];
+    const app = await setup({ upstream: async (url) => {
+      expect(new URL(String(url)).pathname).toBe('/v1/models');
+      return Response.json({ data });
+    } });
+    const read = async () => {
+      const response = await app.request('/api/model-access/models?schemaVersion=5', { headers: accountHeaders });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    await expect(read()).resolves.toMatchObject({ models: [] });
+    data = [{ id, supported_endpoint_types: ['anthropic'] }];
+    await expect(read()).resolves.toMatchObject({ models: [] });
+    data = [{ id, supported_endpoint_types: ['openai'], context_length: 65536, max_output_tokens: 8192 }];
+    await expect(read()).resolves.toMatchObject({ models: [{
+      id, name: 'GPT-6.3 Astra', agents: ['pi'], contextWindow: 65536, maxOutputTokens: 8192,
+      perAgent: { pi: { wireProtocol: 'openai-completions' } },
+    }] });
+    data = [];
+    await expect(read()).resolves.toMatchObject({ models: [] });
   });
 
   it('区分登录失效、缺绑定和未配置，原样保留目录、调用说明和余额合同', async () => {
