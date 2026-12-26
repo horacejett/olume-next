@@ -7,6 +7,7 @@ import { requestUtilityText } from '../utility-model/oneShotCandidates.js';
 import { getGatewayModelPricing, getModelPriceQuote } from '../usage/modelPricing.js';
 import { prepareGatewayMediaBilling } from '../usage/gatewayMediaBilling.js';
 import { withAuxiliaryUsage } from './nativeUsage.js';
+import { listRemoteDecisionModels, callRemoteDecisions } from './remoteDecisions.js';
 import { createEvaluationService, type EvaluationServicePorts } from './evaluationServiceCore.js';
 import { listEvaluationModels } from './models.js';
 import { listOwnDecisionModels, resolveOwnDecisionModel } from './ownModels.js';
@@ -52,4 +53,7 @@ export function createDesktopEvaluation(remote?: EvaluationServicePorts['remote'
   });
 }
 
-export const callEvaluate = createDesktopEvaluation().callEvaluate;
+export const callEvaluate = createDesktopEvaluation({
+  list: listRemoteDecisionModels,
+  call: callRemoteDecisions,
+}).callEvaluate;

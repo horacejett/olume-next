@@ -175,6 +175,7 @@ export type {
 
 export {
   modelDisableKey,
+  remoteProviderDisableKey,
   isModelDisabled,
   isModelDisabledWithUniqueLegacyBasename,
   isProviderDisabled,

@@ -86,8 +86,8 @@ export async function runOpenAiNativeDecisions(options: {
       credentialStillCurrent = () => JSON.stringify(readApiKeyHeaders(model)) === JSON.stringify(headers);
     } else {
       // A local subscription is pinned to its existing provider. Do not
-      // substitute the system account for a pool or another device.
-      if (mode === 'subscription_pool' || options.remote) return evaluationFailure('UNSUPPORTED_CAPABILITY', '请选择本机已连接的 OpenAI 订阅');
+      // substitute the system account for a pool or another user's device.
+      if (mode === 'subscription_pool' || (options.remote && !options.remote.ownComputer)) return evaluationFailure('UNSUPPORTED_CAPABILITY', '请选择本机已连接的 OpenAI 订阅');
       lease = localLease(model.provider_id, 'openai');
       assertCurrent();
       lease?.assertDispatchable();

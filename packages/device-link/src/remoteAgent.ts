@@ -17,6 +17,11 @@
 export const REMOTE_AGENT_CHANNEL = 'maker:remote-agent:v1';
 export const REMOTE_AGENT_VERSION = 1;
 
+export const REMOTE_DECISION_MAX_QUESTIONS = 400;
+export const REMOTE_TEXT_DECISION_MAX_QUESTIONS = 40;
+export const REMOTE_DECISION_MAX_QUESTION_CHARS = 65_536;
+export const REMOTE_DECISION_MAX_STATE_CHARS = 98_304;
+export const REMOTE_NATIVE_DECISION_MAX_STATE_BYTES = 768 * 1024;
 export const REMOTE_AGENT_KINDS = ['claude-code', 'codex', 'pi'] as const;
 export type RemoteAgentKind = (typeof REMOTE_AGENT_KINDS)[number];
 
@@ -180,6 +185,11 @@ export type RemoteAgentRequest =
   /** Authenticated group owner updates only its own task speed constraints, never model grants. */
   | ({ op: 'fast-policy' } & RemoteAgentFastPolicy)
   | ({ op: 'fork' } & RemoteAgentForkRequest)
+  | { op: 'decisions'; action: 'list'; relay?: string; reshareKey?: string }
+  | { op: 'decisions'; action: 'start'; requestId: string; providerId: string; model: string;
+      questions: Record<string, unknown>; state: unknown; executionMode?: 'native'; relay?: string; reshareKey?: string }
+  | { op: 'decisions'; action: 'read'; requestId: string; relay?: string }
+  | { op: 'decisions'; action: 'release'; requestId: string; relay?: string }
   /** Native image recovery is scoped to the caller's task; never accepts file paths. */
   | { op: 'images'; sessionId: string; relay?: string; action: 'list'; offset: number }
   | { op: 'images'; sessionId: string; relay?: string; action: 'read'; imageId: string; offset: number }
@@ -301,6 +311,7 @@ export interface RemoteAgentForkResult {
 export interface RemoteAgentCaps {
   /** Preserves external-application tools and runtime storage across every relay. */
   localApplication?: boolean;
+  decisions?: boolean;
   nativeHistoryTransfer?: boolean;
   /** Executor accepts bounded same-account group-owner delegation for a shared guest. */
   directGuestExecution?: boolean;
@@ -404,6 +415,11 @@ function invalid(): never {
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid();
   return value as Record<string, unknown>;
+}
+
+function text(value: unknown, max = 4096): string {
+  if (typeof value !== 'string' || !value.length || value.length > max || value.includes('\0')) invalid();
+  return value;
 }
 
 function id(value: unknown): string {
@@ -594,10 +610,6 @@ export function parseRemoteAgentRequest(value: unknown): RemoteAgentRequest {
         revision: count(v.revision, Number.MAX_SAFE_INTEGER), ...(binding ? { binding } : {}) };
     }
     case 'fork': {
-      const text = (value: unknown, max = 4096): string => {
-        if (typeof value !== 'string' || !value.length || value.length > max || value.includes('\0')) invalid();
-        return value as string;
-      };
       const sessionId = (value: unknown): string => {
         const valueText = text(value, 128);
         if (!/^[A-Za-z0-9_-]+$/.test(valueText)) invalid();
@@ -626,6 +638,59 @@ export function parseRemoteAgentRequest(value: unknown): RemoteAgentRequest {
       if (v.acceptsForkFailed === true) result.acceptsForkFailed = true;
       if (result.sourceSessionId === result.newSessionId) invalid();
       return { op: 'fork', ...result };
+    }
+    case 'decisions': {
+      const action = oneOf(v.action, ['list', 'start', 'read', 'release'] as const);
+      if (action === 'list') {
+        const result: Extract<RemoteAgentRequest, { op: 'decisions'; action: 'list' }> = { op: 'decisions', action };
+        for (const field of ['relay', 'reshareKey'] as const) {
+          if (v[field] === undefined) continue;
+          const key = text(v[field], 64);
+          if (!REMOTE_AGENT_RELAY_KEY_PATTERN.test(key)) invalid();
+          result[field] = key;
+        }
+        if (result.reshareKey && !result.relay) invalid();
+        return result;
+      }
+      const requestId = id(v.requestId);
+      if (action === 'read' || action === 'release') {
+        const result: Extract<RemoteAgentRequest, { op: 'decisions'; action: 'read' | 'release' }> = { op: 'decisions', action, requestId };
+        if (v.relay !== undefined) {
+          const key = text(v.relay, 64);
+          if (!REMOTE_AGENT_RELAY_KEY_PATTERN.test(key)) invalid();
+          result.relay = key;
+        }
+        return result;
+      }
+      const questions = record(v.questions);
+      const questionKeys = Object.keys(questions);
+      const executionMode = v.executionMode === undefined ? undefined : oneOf(v.executionMode, ['native'] as const);
+      const maxQuestions = executionMode === 'native' ? REMOTE_DECISION_MAX_QUESTIONS : REMOTE_TEXT_DECISION_MAX_QUESTIONS;
+      if (!questionKeys.length || questionKeys.length > maxQuestions) invalid();
+      if (JSON.stringify(questions).length > REMOTE_DECISION_MAX_QUESTION_CHARS) invalid();
+      if (v.state === null || (typeof v.state !== 'string' && typeof v.state !== 'object')) invalid();
+      let state: string;
+      try {
+        state = typeof v.state === 'string' ? v.state : JSON.stringify(v.state);
+      } catch {
+        invalid();
+      }
+      if (executionMode === 'native'
+        ? new TextEncoder().encode(state).length > REMOTE_NATIVE_DECISION_MAX_STATE_BYTES
+        : state.length > REMOTE_DECISION_MAX_STATE_CHARS) invalid();
+      const result: Extract<RemoteAgentRequest, { op: 'decisions'; action: 'start' }> = {
+        op: 'decisions', action, requestId, providerId: text(v.providerId, 512),
+        model: text(v.model, 512), questions, state: v.state,
+        ...(executionMode ? { executionMode } : {}),
+      };
+      for (const field of ['relay', 'reshareKey'] as const) {
+        if (v[field] === undefined) continue;
+        const key = text(v[field], 64);
+        if (!REMOTE_AGENT_RELAY_KEY_PATTERN.test(key)) invalid();
+        result[field] = key;
+      }
+      if (result.reshareKey && !result.relay) invalid();
+      return result;
     }
     case 'images': {
       // Same task-id contract as the open payload, including non-UUID internal tasks.
@@ -816,6 +881,7 @@ export function parseRemoteAgentCaps(value: unknown): RemoteAgentCaps {
     ...(v.virtualWorkspace === true ? { virtualWorkspace: true } : {}),
     ...(v.localApplication === true ? { localApplication: true } : {}),
     ...(v.nativeFork === true ? { nativeFork: true } : {}),
+    ...(v.decisions === true ? { decisions: true } : {}),
     ...(v.nativeHistoryTransfer === true ? { nativeHistoryTransfer: true } : {}),
     ...(v.imageRecovery === true ? { imageRecovery: true } : {}),
     ...(v.imageRecoveryRelay === true ? { imageRecoveryRelay: true } : {}),

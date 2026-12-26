@@ -90,7 +90,7 @@ vi.mock('../../device-link/providerShareUsageStore.js', async (original) => ({
 }));
 vi.mock('../../remote-agent/host/runHost.js', () => ({
   createRemoteAgentHost: (deps: RemoteAgentHostDeps) => { state.hostDeps = deps; return {
-    dispose() {}, issueDirectGroupSwitchToken: () => randomUUID(),
+    dispose() {}, revalidateDecisions: vi.fn(), issueDirectGroupSwitchToken: () => randomUUID(),
   }; },
 }));
 vi.mock('../../remote-agent/controller/runClient.js', () => ({
