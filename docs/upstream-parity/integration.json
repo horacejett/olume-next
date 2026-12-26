@@ -3126,7 +3126,7 @@
       "entries": [
         [
           "apps/host/src/cli.ts",
-          "return launcher.open(body.allowQueueEdits);"
+          "return launcher.open(body.allowQueueEdits, desktop?.startupResumeConfirmation);"
         ],
         [
           "apps/desktop/src/main/index.ts",
@@ -3138,7 +3138,7 @@
         ],
         [
           "apps/desktop/src/main/hostClientWindow.ts",
-          "binding = await registerHostIpcProxies(contents, host, { allowQueueEdits }, offline);"
+          "binding = await registerHostIpcProxies(contents, host, { allowQueueEdits, startupResumeConfirmation }, offline);"
         ],
         [
           "apps/desktop/src/preload/hostClientPreload.ts",
@@ -4119,12 +4119,16 @@
       "id": "989ac9c1b879e4b0f6181c88c4a57c5a672bca65",
       "entries": [
         [
-          "apps/host/src/cli.ts",
-          "return launcher.open(body.allowQueueEdits, desktop?.startupResumeConfirmation);"
+          "apps/desktop/src/main/hostClientHandoff.ts",
+          "if (confirmation !== undefined && (!isHostIpcOwnerStamp(confirmation) || !matchesHostIpcOwnerStamp(confirmation, owner) ||"
         ],
         [
-          "apps/desktop/src/main/hostClientWindow.ts",
-          "binding = await registerHostIpcProxies(contents, host, { allowQueueEdits, startupResumeConfirmation }, offline);"
+          "apps/desktop/src/main/hostClientHandoff.ts",
+          "!('instance' in confirmation) || confirmation.instance !== endpoint.instanceId)) reject();"
+        ],
+        [
+          "apps/desktop/src/main/host-delegation.ts",
+          "if (channel === STARTUP_SUMMARY && !confirmed) return { mode: 'disabled', count: 0 };"
         ],
         [
           "apps/desktop/src/main/host-delegation.ts",
