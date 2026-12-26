@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IMCardActionEvent, IMHost, IMMessageEvent } from '../../types.js';
 import { TelegramApiError, type TelegramApiClient, type TgUpdate } from '../api.js';
 import { encodeCallbackData, encodeMessageId } from '../codec.js';
-import { TelegramIM, type TelegramGroupWindowEntry } from '../index.js';
+import { TelegramIM, type TelegramBehaviorConfig, type TelegramGroupWindowEntry } from '../index.js';
 import { PROCESSING_REACTION_POOL } from '../reactionPool.js';
 
 const BOT = { id: 999, is_bot: true, first_name: 'Cindy', username: 'my_cindy_bot' };
@@ -240,6 +240,574 @@ async function connect(): Promise<void> {
 }
 
 describe('TelegramIM', () => {
+  function groupQuotedSince(from: number): Array<number | undefined> {
+    return api.calls
+      .slice(from)
+      .filter(
+        (c) =>
+          (c.method === 'sendMessage' || c.method === 'sendRichMessage') &&
+          String(c.params.chat_id) === '-100200',
+      )
+      .map((c) => (c.params.reply_parameters as { message_id?: number } | undefined)?.message_id);
+  }
+
+  async function connectAllQuoteGroup(): Promise<{ events: IMMessageEvent[] }> {
+    await im.dispose();
+    im = new TelegramIM(ctx.host, {
+      apiFactory: () => api,
+      behavior: () => ({ emojiReactions: 'off', replyQuoteGroup: 'all', replyQuoteDm: 'off' }),
+    });
+    im.registerIpc();
+    const events: IMMessageEvent[] = [];
+    im.onMessage((e) => events.push(e));
+    await connect();
+    return { events };
+  }
+
+  it.each(['ended', 'other-lane', 'owner-changed'])(
+    '拒绝失效的回复轮次，不改投当前会话（%s）',
+    async (reason) => {
+      await connect();
+      const turn = im.beginOutboundTurn(OWNER_ID);
+      if (reason === 'ended') im.endOutboundTurn(turn);
+      if (reason === 'owner-changed') await im.setConfig({ ownerUserId: '222' });
+      const target = reason === 'other-lane' ? '222' : OWNER_ID;
+      const mark = api.calls.length;
+      await expect(im.startStreamingText(target, 'stale', { turn })).rejects.toMatchObject({
+        code: 'IM_OUTPUT_INVALIDATED',
+      });
+      expect(api.calls.slice(mark).filter((c) => c.method === 'sendMessage')).toEqual([]);
+      im.endOutboundTurn(turn);
+    },
+  );
+
+  it('队列提示遵守关闭引用的设置，并忽略其他群的消息编号', async () => {
+    const { events } = await connectAllQuoteGroup();
+    api.pushUpdates([groupMessage({ text: 'A 问', fromId: 222, messageId: 71, mentionBot: true })]);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    const mark = api.calls.length;
+    await im.sendMarkdownText(events[0].senderId, '排队中', { replyToMessageId: encodeMessageId('-300', '81') });
+    await im.sendMarkdownText(OWNER_ID, '排队中', { replyToMessageId: encodeMessageId(OWNER_ID, '82') });
+    const replies = api.calls.slice(mark).filter((call) => call.method === 'sendMessage');
+    expect(replies.map((call) => call.params.reply_parameters)).toEqual([undefined, undefined]);
+  });
+
+  describe('同群并发轮次的引用归属', () => {
+    type QuoteMode = TelegramBehaviorConfig['replyQuoteGroup'];
+    const LONG_ANSWER = 'Q'.repeat(4_500);
+
+    async function twoAskers(
+      opts: { quote?: QuoteMode; rich?: boolean; threadId?: number } = {},
+    ): Promise<string> {
+      await im.dispose();
+      im = new TelegramIM(ctx.host, {
+        apiFactory: () => api,
+        behavior: () => ({
+          emojiReactions: 'off',
+          replyQuoteGroup: opts.quote ?? 'first',
+          replyQuoteDm: 'off',
+        }),
+      });
+      im.registerIpc();
+      const events: IMMessageEvent[] = [];
+      im.onMessage((e) => events.push(e));
+      if (opts.rich !== true) {
+        const originalCall = api.call.bind(api);
+        api.call = (async (method: string, params?: Record<string, unknown>, signal?: AbortSignal) => {
+          if (method === 'sendRichMessage') throw new TelegramApiError(method, 404, 'Not Found');
+          return originalCall(method, params, signal);
+        }) as FakeApi['call'];
+      }
+      await connect();
+      const thread = opts.threadId === undefined ? {} : { threadId: opts.threadId };
+      api.pushUpdates([
+        groupMessage({ text: 'A 问', fromId: 111, messageId: 60, mentionBot: true, ...thread }),
+        groupMessage({ text: 'B 问', fromId: 222, messageId: 61, mentionBot: true, ...thread }),
+      ]);
+      await vi.waitFor(() => expect(events).toHaveLength(2));
+      expect(events[1].senderId).toBe(events[0].senderId);
+      return events[0].senderId;
+    }
+
+    it.each([
+      { quote: 'first' as const, threadId: undefined, expected: [60, 60, undefined, 61] },
+      { quote: 'first' as const, threadId: 77, expected: [60, 60, undefined, 61] },
+      { quote: 'all' as const, threadId: undefined, expected: [60, 60, 60, 61] },
+      { quote: 'off' as const, threadId: undefined, expected: [undefined, undefined, undefined, undefined] },
+    ])(
+      '有进度的多段 HTML 终稿只用本轮引用($quote 档, 话题 $threadId)',
+      async ({ quote, threadId, expected }) => {
+        const lane = await twoAskers({ quote, ...(threadId === undefined ? {} : { threadId }) });
+        const mark = api.calls.length;
+        const turnA = im.beginOutboundTurn(lane);
+        const a = await im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+        const turnB = im.beginOutboundTurn(lane);
+        await a.finalize(LONG_ANSWER);
+        const b = await im.startStreamingText(lane, 'B 首帧', { turn: turnB });
+        expect(groupQuotedSince(mark)).toEqual(expected);
+        b.close();
+      },
+    );
+
+    it.each([
+      { quote: 'first' as const, expected: [60, undefined, 61] },
+      { quote: 'all' as const, expected: [60, 60, 61] },
+    ])('没有进度的多段 HTML 终稿同样挂回本轮($quote 档)', async ({ quote, expected }) => {
+      const lane = await twoAskers({ quote });
+      const mark = api.calls.length;
+      const a = await im.startStreamingText(lane, undefined, { turn: im.beginOutboundTurn(lane) });
+      const turnB = im.beginOutboundTurn(lane);
+      await a.finalize(LONG_ANSWER);
+      const b = await im.startStreamingText(lane, 'B 首帧', { turn: turnB });
+      expect(groupQuotedSince(mark)).toEqual(expected);
+      b.close();
+    });
+
+    it.each(['first', 'all'] as const)(
+      '无归属的独立流式与主动消息不借用活动轮次的引用(%s 档)',
+      async (quote) => {
+        const lane = await twoAskers({ quote });
+        const mark = api.calls.length;
+        const turnA = im.beginOutboundTurn(lane);
+        const stray = await im.startStreamingText(lane);
+        await stray.finalize(LONG_ANSWER);
+        await im.sendOutboundMarkdown(lane, '主动消息');
+        const a = await im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+        expect(groupQuotedSince(mark)).toEqual([undefined, undefined, undefined, 60]);
+        a.close();
+      },
+    );
+
+    it('另一轮先开始时, 迟到的首条进度仍挂回本轮', async () => {
+      const lane = await twoAskers();
+      const mark = api.calls.length;
+      const turnA = im.beginOutboundTurn(lane);
+      const turnB = im.beginOutboundTurn(lane);
+      const a = await im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+      const b = await im.startStreamingText(lane, 'B 首帧', { turn: turnB });
+      expect(groupQuotedSince(mark)).toEqual([60, 61]);
+      a.close();
+      b.close();
+    });
+
+    it.each([true, false])('不带轮次令牌的流式终稿也不借用后来的轮次(Rich 可用=%s)', async (rich) => {
+      const lane = await twoAskers({ rich });
+      const mark = api.calls.length;
+      const a = await im.startStreamingText(lane);
+      const turnB = im.beginOutboundTurn(lane);
+      await a.finalize('A 的答案');
+      const b = await im.startStreamingText(lane, 'B 首帧', { turn: turnB });
+      expect(groupQuotedSince(mark)).toEqual([60, 61]);
+      b.close();
+    });
+
+    it('本轮引用已用掉时, HTML 终稿既不重挂也不借用另一轮', async () => {
+      const lane = await twoAskers();
+      const turnA = im.beginOutboundTurn(lane);
+      await im.sendText(lane, 'A 的提示');
+      const mark = api.calls.length;
+      const turnB = im.beginOutboundTurn(lane);
+      const a = await im.startStreamingText(lane, undefined, { turn: turnA });
+      await a.finalize('A 的答案');
+      const b = await im.startStreamingText(lane, 'B 首帧', { turn: turnB });
+      expect(groupQuotedSince(mark)).toEqual([undefined, 61]);
+      b.close();
+    });
+  });
+
+  it('进度编辑被限流: 冷却期不重发、只补最新帧, 终稿不等进度冷却', async () => {
+    await connect();
+    const originalCall = api.call.bind(api);
+    const edits: string[] = [];
+    let limited = true;
+    api.call = (async (method: string, params?: Record<string, unknown>, signal?: AbortSignal) => {
+      if (method === 'editMessageText') {
+        edits.push(String(params?.text));
+        if (limited) throw new TelegramApiError(method, 429, 'Too Many Requests: retry after 22', 22);
+      }
+      return originalCall(method, params, signal);
+    }) as FakeApi['call'];
+    const finals = (): number => api.calls.filter((c) => c.method === 'sendRichMessage').length;
+
+    const handle = await im.startStreamingText(OWNER_ID, '首帧');
+    vi.useFakeTimers();
+    try {
+      handle.replace('第 1 帧');
+      await vi.advanceTimersByTimeAsync(1_500);
+      handle.replace('第 2 帧');
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(edits).toEqual(['第 1 帧']);
+      handle.replace('第 3 帧');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(edits).toEqual(['第 1 帧', '第 3 帧']);
+
+      limited = false;
+      await handle.finalize('最终答案');
+      expect(finals()).toBe(1);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(edits).toHaveLength(2);
+      expect(finals()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('首条进度发送被限流: 流式句柄照常可用, 冷却后以最新帧新发一条', async () => {
+    await connect();
+    api.failNextCall('sendMessage', new TelegramApiError('sendMessage', 429, 'Too Many Requests', 22));
+    const before = api.calls.length;
+    const texts = (): unknown[] =>
+      api.calls.slice(before).filter((c) => c.method === 'sendMessage').map((c) => c.params.text);
+    vi.useFakeTimers();
+    try {
+      const handle = await im.startStreamingText(OWNER_ID, '首帧');
+      handle.replace('最新帧');
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(texts()).toEqual(['首帧']);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(texts()).toEqual(['首帧', '最新帧']);
+      expect(handle.messageId).not.toBe('');
+      handle.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('首帧被限流后的引用归属', () => {
+    const flood = () => new TelegramApiError('sendMessage', 429, 'Too Many Requests', 22);
+
+    async function twoAskers(): Promise<string> {
+      await im.dispose();
+      im = new TelegramIM(ctx.host, {
+        apiFactory: () => api,
+        behavior: () => ({ emojiReactions: 'off', replyQuoteGroup: 'first', replyQuoteDm: 'off' }),
+      });
+      im.registerIpc();
+      const events: IMMessageEvent[] = [];
+      im.onMessage((e) => events.push(e));
+      await connect();
+      api.pushUpdates([
+        groupMessage({ text: 'A 问', fromId: 222, messageId: 60, mentionBot: true }),
+        groupMessage({ text: 'B 问', fromId: 333, messageId: 61, mentionBot: true }),
+      ]);
+      await vi.waitFor(() => expect(events).toHaveLength(2));
+      expect(events[1].senderId).toBe(events[0].senderId);
+      return events[0].senderId;
+    }
+
+    const quotedSince = (from: number): Array<[string, number | undefined]> =>
+      api.calls
+        .slice(from)
+        .filter((c) => c.method === 'sendMessage' || c.method === 'sendRichMessage')
+        .map((c) => [
+          c.method,
+          (c.params.reply_parameters as { message_id?: number } | undefined)?.message_id,
+        ]);
+
+    it('另一轮已开始: 重发仍引用原轮, 也不消耗另一轮的引用', async () => {
+      const lane = await twoAskers();
+      const mark = api.calls.length;
+      vi.useFakeTimers();
+      try {
+        const turnA = im.beginOutboundTurn(lane);
+        api.failNextCall('sendMessage', flood());
+        const startingA = im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+        await vi.advanceTimersByTimeAsync(0);
+        const turnB = im.beginOutboundTurn(lane);
+        await vi.advanceTimersByTimeAsync(22_000);
+        const a = await startingA;
+        const b = await im.startStreamingText(lane, 'B 首帧', { turn: turnB });
+        expect(quotedSince(mark).map(([, id]) => id)).toEqual([60, 60, 61]);
+        a.close();
+        b.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([true, false])(
+      '冷却期直接发终稿(Rich 可用=%s): 引用原轮, 另一轮照常领到自己的引用',
+      async (richAvailable) => {
+        const lane = await twoAskers();
+        if (!richAvailable) {
+          const originalCall = api.call.bind(api);
+          api.call = (async (method: string, params?: Record<string, unknown>, signal?: AbortSignal) => {
+            if (method === 'sendRichMessage') throw new TelegramApiError(method, 404, 'Not Found');
+            return originalCall(method, params, signal);
+          }) as FakeApi['call'];
+        }
+        const finalMethod = richAvailable ? 'sendRichMessage' : 'sendMessage';
+        const mark = api.calls.length;
+        const turnA = im.beginOutboundTurn(lane);
+        api.failNextCall('sendMessage', flood());
+        const a = await im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+        const turnB = im.beginOutboundTurn(lane);
+        await a.finalize('A 的答案');
+        const b = await im.startStreamingText(lane, 'B 首帧', { turn: turnB });
+        expect(quotedSince(mark)).toEqual([
+          ['sendMessage', 60],
+          [finalMethod, 60],
+          ['sendMessage', 61],
+        ]);
+        b.close();
+      },
+    );
+
+    it('冷却期终稿送达后, 原轮的引用视为已用掉', async () => {
+      const lane = await twoAskers();
+      const turnA = im.beginOutboundTurn(lane);
+      api.failNextCall('sendMessage', flood());
+      const a = await im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+      await a.finalize('A 的答案');
+      const mark = api.calls.length;
+      await im.sendText(lane, '同轮后续');
+      expect(quotedSince(mark)).toEqual([['sendMessage', undefined]]);
+    });
+
+    it('没有归属的独立流式: 重发和终稿都不借用活动轮次的引用', async () => {
+      const lane = await twoAskers();
+      const originalCall = api.call.bind(api);
+      api.call = (async (method: string, params?: Record<string, unknown>, signal?: AbortSignal) => {
+        if (method === 'sendRichMessage') throw new TelegramApiError(method, 404, 'Not Found');
+        return originalCall(method, params, signal);
+      }) as FakeApi['call'];
+      const turnA = im.beginOutboundTurn(lane);
+      const mark = api.calls.length;
+      api.failNextCall('sendMessage', flood());
+      const stray = await im.startStreamingText(lane, '转播首帧');
+      await stray.finalize('转播内容');
+      const a = await im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+      expect(quotedSince(mark).map(([, id]) => id)).toEqual([undefined, undefined, 60]);
+      a.close();
+    });
+
+    it.each([
+      { scope: '无归属令牌', turnScoped: false, richAvailable: true },
+      { scope: '无归属令牌', turnScoped: false, richAvailable: false },
+      { scope: '带归属令牌', turnScoped: true, richAvailable: false },
+    ])(
+      '引用已被同轮用掉($scope, Rich 可用=$richAvailable): 冷却期终稿不重新挂回旧引用',
+      async ({ turnScoped, richAvailable }) => {
+        const lane = await twoAskers();
+        if (!richAvailable) {
+          const originalCall = api.call.bind(api);
+          api.call = (async (method: string, params?: Record<string, unknown>, signal?: AbortSignal) => {
+            if (method === 'sendRichMessage') throw new TelegramApiError(method, 404, 'Not Found');
+            return originalCall(method, params, signal);
+          }) as FakeApi['call'];
+        }
+        const turn = im.beginOutboundTurn(lane);
+        if (!turnScoped) im.endOutboundTurn(turn);
+        const a = await im.startStreamingText(lane, undefined, turnScoped ? { turn } : undefined);
+        await im.sendText(lane, 'A 的提示');
+        const mark = api.calls.length;
+        api.failNextCall('sendMessage', flood());
+        a.replace('A 首帧');
+        await vi.waitFor(() => expect(quotedSince(mark)).toHaveLength(1), { timeout: 4_000 });
+        await a.finalize('A 的答案');
+        expect(quotedSince(mark)).toEqual([
+          ['sendMessage', undefined],
+          [richAvailable ? 'sendRichMessage' : 'sendMessage', undefined],
+        ]);
+      },
+    );
+
+    it.each([true, false])(
+      '首帧被限流后引用被同群另一条消息用掉(Rich 可用=%s): 终稿不再引用同一条',
+      async (richAvailable) => {
+        const lane = await twoAskers();
+        if (!richAvailable) {
+          const originalCall = api.call.bind(api);
+          api.call = (async (method: string, params?: Record<string, unknown>, signal?: AbortSignal) => {
+            if (method === 'sendRichMessage') throw new TelegramApiError(method, 404, 'Not Found');
+            return originalCall(method, params, signal);
+          }) as FakeApi['call'];
+        }
+        const turnA = richAvailable ? undefined : im.beginOutboundTurn(lane);
+        const mark = api.calls.length;
+        api.failNextCall('sendMessage', flood());
+        const a = await im.startStreamingText(lane, 'A 首帧', turnA ? { turn: turnA } : undefined);
+        await im.sendText(lane, 'A 的提示');
+        await a.finalize('A 的答案');
+        expect(quotedSince(mark)).toEqual([
+          ['sendMessage', 60],
+          ['sendMessage', 60],
+          [richAvailable ? 'sendRichMessage' : 'sendMessage', undefined],
+        ]);
+      },
+    );
+
+    it('首帧被限流后引用被同群另一条消息用掉: 首帧重发也不再引用同一条', async () => {
+      const lane = await twoAskers();
+      const turnA = im.beginOutboundTurn(lane);
+      const mark = api.calls.length;
+      vi.useFakeTimers();
+      try {
+        api.failNextCall('sendMessage', flood());
+        const startingA = im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+        await vi.advanceTimersByTimeAsync(0);
+        await im.sendText(lane, 'A 的提示');
+        await vi.advanceTimersByTimeAsync(22_000);
+        const a = await startingA;
+        expect(quotedSince(mark).map(([, id]) => id)).toEqual([60, 60, undefined]);
+        a.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('引用已被同轮用掉: 重发不再引用, 也不借用另一轮', async () => {
+      const lane = await twoAskers();
+      const turnA = im.beginOutboundTurn(lane);
+      await im.sendText(lane, 'A 的提示');
+      const mark = api.calls.length;
+      vi.useFakeTimers();
+      try {
+        api.failNextCall('sendMessage', flood());
+        const startingA = im.startStreamingText(lane, 'A 首帧', { turn: turnA });
+        await vi.advanceTimersByTimeAsync(0);
+        const turnB = im.beginOutboundTurn(lane);
+        await vi.advanceTimersByTimeAsync(22_000);
+        const a = await startingA;
+        const b = await im.startStreamingText(lane, 'B 首帧', { turn: turnB });
+        expect(quotedSince(mark).map(([, id]) => id)).toEqual([undefined, undefined, 61]);
+        a.close();
+        b.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("issue #1558 群 'all' 档: 交互卡前收口后 B 的排队提示挂回 B 自己, A 续流仍挂回 A, B 的 turn 领到 B", async () => {
+    const { events } = await connectAllQuoteGroup();
+    api.pushUpdates([groupMessage({ text: 'A 问', fromId: 222, messageId: 70, mentionBot: true })]);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    const lane = events[0].senderId;
+
+    const turnA = im.beginOutboundTurn(lane);
+    const first = await im.startStreamingText(lane, undefined, { turn: turnA });
+    await first.finalize('A 等待确认');
+
+    api.pushUpdates([groupMessage({ text: 'B 问', fromId: 333, messageId: 71, mentionBot: true })]);
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    let mark = api.calls.length;
+    await im.sendMarkdownText(lane, '你排在第 1 位', { replyToMessageId: events[1].messageId });
+    expect(groupQuotedSince(mark)).toEqual([71]);
+
+    mark = api.calls.length;
+    const resumed = await im.startStreamingText(lane, undefined, { turn: turnA });
+    await resumed.finalize('A 的续答');
+    const quotedA = groupQuotedSince(mark);
+    expect(quotedA.length).toBeGreaterThan(0);
+    expect(quotedA.every((id) => id === 70)).toBe(true);
+    im.endOutboundTurn(turnA);
+    im.endOutboundTurn(turnA);
+
+    mark = api.calls.length;
+    const turnB = im.beginOutboundTurn(lane);
+    const b = await im.startStreamingText(lane, undefined, { turn: turnB });
+    await b.finalize('B 的答案');
+    const quotedB = groupQuotedSince(mark);
+    expect(quotedB.length).toBeGreaterThan(0);
+    expect(quotedB.every((id) => id === 71)).toBe(true);
+    im.endOutboundTurn(turnB);
+  });
+
+  it("issue #1558 私聊 'first' 档: 首段流式消耗槽位后, 同 turn 交互续流的终稿仍挂回原提问", async () => {
+    await im.dispose();
+    im = new TelegramIM(ctx.host, {
+      apiFactory: () => api,
+      behavior: () => ({ emojiReactions: 'off', replyQuoteGroup: 'first', replyQuoteDm: 'first' }),
+    });
+    im.registerIpc();
+    const events: IMMessageEvent[] = [];
+    im.onMessage((e) => events.push(e));
+    await connect();
+    api.pushUpdates([privateMessage('提问', 111, 500)]);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    const dmQuotedSince = (from: number) =>
+      api.calls
+        .slice(from)
+        .filter((c) => (c.method === 'sendMessage' || c.method === 'sendRichMessage') && c.params.chat_id === OWNER_ID)
+        .map((c) => (c.params.reply_parameters as { message_id?: number } | undefined)?.message_id);
+
+    const turn = im.beginOutboundTurn(OWNER_ID);
+    const first = await im.startStreamingText(OWNER_ID, undefined, { turn });
+    await first.finalize('第一段(交互前)');
+    let mark = api.calls.length;
+    const resumed = await im.startStreamingText(OWNER_ID, undefined, { turn });
+    await resumed.finalize('交互后的续答');
+    const quoted = dmQuotedSince(mark);
+    expect(quoted.length).toBeGreaterThan(0);
+    expect(quoted[quoted.length - 1]).toBe(500);
+    im.endOutboundTurn(turn);
+
+    api.pushUpdates([privateMessage('再问', 111, 501)]);
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    mark = api.calls.length;
+    const turn2 = im.beginOutboundTurn(OWNER_ID);
+    const h2 = await im.startStreamingText(OWNER_ID, undefined, { turn: turn2 });
+    await h2.finalize('第二轮答案');
+    const quoted2 = dmQuotedSince(mark);
+    expect(quoted2[quoted2.length - 1]).toBe(501);
+    im.endOutboundTurn(turn2);
+  });
+
+  it("issue #1558: begin → end → 无新入站再 begin(SESSION_RUNNING 回队重试), 流式仍挂回原提问", async () => {
+    const { events } = await connectAllQuoteGroup();
+    api.pushUpdates([groupMessage({ text: 'A 问', fromId: 222, messageId: 80, mentionBot: true })]);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    const lane = events[0].senderId;
+
+    const first = im.beginOutboundTurn(lane);
+    im.endOutboundTurn(first);
+    const retry = im.beginOutboundTurn(lane);
+    const mark = api.calls.length;
+    const h = await im.startStreamingText(lane, undefined, { turn: retry });
+    await h.finalize('重试后的答案');
+    const quoted = groupQuotedSince(mark);
+    expect(quoted.length).toBeGreaterThan(0);
+    expect(quoted.every((id) => id === 80)).toBe(true);
+    im.endOutboundTurn(retry);
+  });
+
+  it('issue #1558: 活动 turn 期间无归属的独立流式(调度转播)不领取队列、不改向 turn 目标', async () => {
+    const { events } = await connectAllQuoteGroup();
+    api.pushUpdates([groupMessage({ text: 'A 问', fromId: 222, messageId: 70, mentionBot: true })]);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    const lane = events[0].senderId;
+
+    const turnA = im.beginOutboundTurn(lane);
+    const a = await im.startStreamingText(lane, undefined, { turn: turnA });
+    a.replace('A 的第一段');
+    await vi.waitFor(() => expect(groupQuotedSince(0)).toEqual([70]), { timeout: 3_000, interval: 50 });
+
+    api.pushUpdates([groupMessage({ text: 'C 问', fromId: 444, messageId: 72, mentionBot: true })]);
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+
+    let mark = api.calls.length;
+    const stray = await im.startStreamingText(lane);
+    await stray.finalize('调度转播内容');
+    const quotedStray = groupQuotedSince(mark);
+    expect(quotedStray.length).toBeGreaterThan(0);
+    expect(quotedStray.every((id) => id === undefined)).toBe(true);
+
+    mark = api.calls.length;
+    await a.finalize('A 的最终答案');
+    const quotedA = groupQuotedSince(mark);
+    expect(quotedA.length).toBeGreaterThan(0);
+    expect(quotedA.every((id) => id === 70)).toBe(true);
+    im.endOutboundTurn(turnA);
+
+    mark = api.calls.length;
+    const turnC = im.beginOutboundTurn(lane);
+    const c = await im.startStreamingText(lane, undefined, { turn: turnC });
+    await c.finalize('C 的答案');
+    expect(groupQuotedSince(mark).every((id) => id === 72)).toBe(true);
+    im.endOutboundTurn(turnC);
+  });
+
   it.each(['startup', 'poll'])('honors the full rate-limit wait during %s', async (phase) => {
     vi.useFakeTimers();
     ctx.host.secrets.write('telegram-bot-token', '999:saved-token');

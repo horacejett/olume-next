@@ -19,6 +19,7 @@
  * (im/telegram/groupWindow.ts), 包内不落盘。
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -176,7 +177,13 @@ type GroupWindowHandler = (entry: TelegramGroupWindowEntry) => void;
  * 回挂目标的请求级凭据: 记住本次出站真正带上的那个目标身份。
  * null = 本次没挂回(无需提交)。提交必须凭它校身份, 不能按 userId 当前槽位盲删。
  */
-type ReplyTargetLease = { userId: string; messageId: string } | null;
+interface ReplyTarget {
+  readonly userId: string;
+  readonly messageId: string;
+  spent: boolean;
+}
+
+type LeasedReplyTarget = { params: TelegramReplyParams; lease: ReplyTarget | null };
 
 /**
  * 流式回合的身份快照(建 handle 时拍下)。终稿补送必须绑定它 —— 补送是一次**全新**
@@ -194,7 +201,7 @@ interface StreamRoundIdentity {
    */
   ownerUserId: string;
   /** 本轮回挂目标(此刻还没被任何出站消耗)。 */
-  replyTargetId: string | null;
+  replyTarget: ReplyTarget | null;
 }
 
 type TelegramReplyParams =
@@ -424,6 +431,8 @@ export interface TelegramConfigState {
   saveErrorStatus?: IMStatus;
 }
 
+type RateLimitHandling = 'wait' | 'throw';
+
 export class TelegramIM extends BaseIM implements ChannelIM {
   private readonly messageHandlers = new Set<MessageHandler>();
   private readonly cardActionHandlers = new Set<CardActionHandler>();
@@ -507,7 +516,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
    */
   private readonly pendingReplyTargets = new Map<string, Array<{ id: string; at: number }>>();
   /** 当前轮的回挂目标(claimTurnReplyTarget 领取; 'first' 用后即耗, 'all' 整轮保留)。 */
-  private readonly turnReplyTargets = new Map<string, string>();
+  private readonly turnReplyTargets = new Map<string, ReplyTarget>();
   /**
    * 活动流式回合计数(userId → 未收口的 handle 数) —— 回挂目标槽位的**归属权**。
    *
@@ -518,6 +527,8 @@ export class TelegramIM extends BaseIM implements ChannelIM {
    * 所以领取要看归属: 回合活着就由它持有, 收口(finalize/close)后才允许替换。
    */
   private readonly activeStreamRounds = new Map<string, number>();
+  private readonly outboundTurns = new Map<string, { userId: string; replyTarget: ReplyTarget | null }>();
+  private readonly activeOutboundTurns = new Map<string, number>();
   /**
    * 群里收到的媒体消息(`${botId}:${chatId}:${messageId}` → 原消息), 插入序即时间序,
    * 超出 GROUP_MEDIA_POOL_MAX 淘汰最旧, 超龄不取。受保护群不入池。不随轮次出池:
@@ -615,10 +626,8 @@ export class TelegramIM extends BaseIM implements ChannelIM {
       return;
     }
     // 换代先行: 在途 poll 循环据 configVersion 自行退出, 不会把下线状态覆盖回去。
-    this.configVersion += 1;
+    this.advanceConfigVersion();
     this.clearAllTypingLoops();
-    this.pendingReplyTargets.clear();
-    this.turnReplyTargets.clear();
     this.groupMediaPool.clear();
     await this.stopPolling();
     if (!this.botId) this.botId = botIdFromToken(token);
@@ -647,7 +656,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
       this.setStatus({ kind: 'idle' });
       return false;
     }
-    this.configVersion += 1;
+    this.advanceConfigVersion();
     await this.stopPolling();
     return this.connect(token);
   }
@@ -673,11 +682,8 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     this.disposing = true;
     // 在途的 429 退避等待就此收口 —— 否则一个最长一分钟的定时器会活过 dispose。
     this.lifetimeAbort.abort();
-    this.configVersion += 1;
+    this.advanceConfigVersion();
     this.clearAllTypingLoops();
-    // 回挂配对是连接期内存态 — 换代/断开后旧目标一律作废, 不跨代错配。
-    this.pendingReplyTargets.clear();
-    this.turnReplyTargets.clear();
     this.groupMediaPool.clear();
     await this.stopPolling();
     // bot 身份是上一个账号的连接期产物: 登出/换账号后必须清干净, 否则下一个
@@ -748,7 +754,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
 
     const nextOwnerUserId = ownerUserId || this.ownerUserId;
     if (token) {
-      this.configVersion += 1;
+      this.advanceConfigVersion();
       await this.stopPolling();
       this.ownerUserId = nextOwnerUserId;
       // 手动填 token 点连接 = 明确要在这台机器上用, 清掉遗留的下线标志,
@@ -776,7 +782,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
         if (!restored) return configResult(this.status);
         const previous = previousToken?.trim();
         if (previous) {
-          this.configVersion += 1;
+          this.advanceConfigVersion();
           await this.connect(previous);
         }
         return configResult(failedStatus);
@@ -789,7 +795,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
         () => this.configVersion === noticeConfigVersion && this.ownerUserId === nextOwnerUserId,
       );
     } else if (nextOwnerUserId !== this.ownerUserId) {
-      this.configVersion += 1;
+      this.advanceConfigVersion();
       this.ownerUserId = nextOwnerUserId;
     }
     return configResult();
@@ -800,7 +806,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
    * 设置卡经 `telegramBot:disconnect` 调用; 伙伴自有连接移除时由宿主直接调用。
    */
   async disconnect(): Promise<{ status: IMStatus }> {
-    this.configVersion += 1;
+    this.advanceConfigVersion();
     const disconnectedOwnerUserId = this.ownerUserId;
     // 下线态 this.api 已被 stopPolling 置空,但解绑仍要用它清命令菜单、发解绑
     // 通知 —— 不复活的话「先下线再解绑」会让 /help 等失效命令永久留在 Telegram
@@ -1181,15 +1187,20 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     }
   }
 
-  async sendMarkdownText(userId: string, markdown: string): Promise<{ messageId: string }> {
-    // 与 sendText/卡片同口径: 独立 markdown 输出(slash 命令回复等)也要
-    // 认领回挂目标, 否则命令回复不挂回、队列残留错配到下一轮。
-    this.claimTurnReplyTargetIfIdle(userId);
+  async sendMarkdownText(
+    userId: string,
+    markdown: string,
+    opts?: { threadTs?: string; fallbackOpenerId?: string; replyToMessageId?: string },
+  ): Promise<{ messageId: string }> {
+    const explicit = this.explicitReplyTargetIn(userId, opts?.replyToMessageId);
+    if (explicit === undefined) this.claimTurnReplyTargetIfIdle(userId);
     const chunks = chunkTelegramSource(markdown);
     let firstMessageId = '';
     const allImageUrls: string[] = [];
     for (const chunk of chunks) {
-      const { messageId, imageUrls } = await this.sendRenderedChunk(userId, chunk);
+      const reuseReplyTargetId =
+        explicit === undefined ? undefined : firstMessageId === '' ? explicit : null;
+      const { messageId, imageUrls } = await this.sendRenderedChunk(userId, chunk, reuseReplyTargetId);
       if (!firstMessageId) firstMessageId = messageId;
       allImageUrls.push(...imageUrls);
     }
@@ -1284,15 +1295,24 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     await this.editHtml(chatId, nativeId, html, undefined);
   }
 
-  async startStreamingText(userId: string, initial?: string): Promise<StreamingTextHandle> {
-    // DM 与群/topic 共用同一条流式呈现: send + editMessageText 覆盖同一条
-    // 消息, 过程区(工具时间线)与正文一起原地刷新；定稿始终新发，避免最终答案
-    // 被过程载体的迟到更新或群 relay 替换。
-    // 私聊曾走 sendMessageDraft 草稿通道 —— 草稿只能承载一行纯文本, 工具调用
-    // 在私聊里因此整体不可见, 与群聊形成两套体验(Chris 2026-08 点名);
-    // 呈现规则不再按 DM / 群分叉。
-    // 一轮输出开始: 从待配对队列领取本轮的回挂目标(见 claimTurnReplyTarget), 并占住
-    // 槽位归属直到本回合收口 —— 期间的排队提示等独立出站不得把它改向新消息。
+  async startStreamingText(
+    userId: string,
+    initial?: string,
+    opts?: { threadTs?: string; turn?: string },
+  ): Promise<StreamingTextHandle> {
+    const turn = opts?.turn !== undefined ? this.outboundTurns.get(opts.turn) : undefined;
+    if (opts?.turn !== undefined && turn?.userId !== userId) {
+      throw Object.assign(new Error('Telegram output turn is no longer current.'), {
+        code: 'IM_OUTPUT_INVALIDATED',
+      });
+    }
+    if (turn) {
+      this.beginStreamRound(userId);
+      return this.startTrackedStreaming(userId, initial, turn.replyTarget);
+    }
+    if (this.hasActiveOutboundTurn(userId)) {
+      return this.createStreamingHandle(userId, initial, { detached: true });
+    }
     this.claimTurnReplyTarget(userId);
     this.beginStreamRound(userId);
     return this.startTrackedStreaming(userId, initial);
@@ -1301,14 +1321,18 @@ export class TelegramIM extends BaseIM implements ChannelIM {
   private async startTrackedStreaming(
     userId: string,
     initial?: string,
+    turnReplyTarget?: ReplyTarget | null,
   ): Promise<StreamingTextHandle> {
+    const generation = this.configVersion;
     try {
-      const handle = await this.createStreamingHandle(userId, initial);
-      return this.trackStreamRound(userId, handle);
+      const handle = await this.createStreamingHandle(
+        userId,
+        initial,
+        turnReplyTarget === undefined ? undefined : { detached: false, turnReplyTarget },
+      );
+      return this.trackStreamRound(userId, handle, generation);
     } catch (err) {
-      // 建 handle 就失败 → 本回合没有 finalize/close 可依靠, 当场退归属, 否则槽位
-      // 会被一个不存在的回合永久锁住。
-      this.endStreamRound(userId);
+      this.endStreamRound(userId, generation);
       throw err;
     }
   }
@@ -1316,39 +1340,44 @@ export class TelegramIM extends BaseIM implements ChannelIM {
   private createStreamingHandle(
     userId: string,
     initial?: string,
+    mode?: { detached: boolean; turnReplyTarget?: ReplyTarget | null },
   ): Promise<StreamingTextHandle> {
-    // 建 handle 时拍下本轮身份。回挂目标此刻还没被任何出站消耗
-    // (claimTurnReplyTarget 刚领完) —— 'first' 档下过程消息一发就把槽位耗掉了,
-    // 补送若重新 lease 会拿到空目标, 那条答案在群里就脱离了提问脉络。
+    const detached = mode?.detached === true;
+    const turnScoped = mode?.turnReplyTarget !== undefined;
     const round: StreamRoundIdentity = {
       generation: this.configVersion,
       api: this.api,
       ownerUserId: this.ownerUserId,
-      replyTargetId: this.turnReplyTargets.get(userId) ?? null,
+      replyTarget: detached
+        ? null
+        : mode?.turnReplyTarget !== undefined
+          ? mode.turnReplyTarget
+          : (this.turnReplyTargets.get(userId) ?? null),
     };
+    const roundTargetId = round.replyTarget?.messageId ?? null;
+    const leaseRoundReply = (): LeasedReplyTarget =>
+      this.leaseReplyTarget(userId, round.replyTarget);
+    let firstFrameTried = false;
     return startTelegramStreaming(
       {
-        // 本轮**每一个**触达 Telegram 的出站入口都先核验回合身份 —— 一个不漏。
-        // 逐个核验不可省成"补送时查一次": 换 owner 可能发生在任意一次 await 之后,
-        // 而 owner-only 变更**不换 api 客户端**, 剩下的出站照样能成功。
-        // 覆盖面: send / repost(HTML 新消息) / sendFinal(Rich 新消息)、edit(过程
-        // 载体)、deleteMessage
-        // (失权后连清理都不该再碰对方的聊天)、uploadImages(内部逐次再核验)。
-        // 正常轮次里这些核验恒为空操作。
         send: async (markdown) => {
           this.assertRoundStillLive(round);
-          const { messageId } = await this.sendRenderedChunk(userId, markdown);
+          firstFrameTried = true;
+          const { messageId } = await this.sendRenderedChunk(
+            userId,
+            markdown,
+            undefined,
+            { recordEcho: false, rateLimit: 'throw', leased: leaseRoundReply() },
+          );
           return messageId;
         },
-        repost: async (markdown) => {
-          // 核验必须在发之前: 补送是全新的 callSend, 按当前世代重新取 api —— 换
-          // owner 那条分支不 stopPolling、api 对象不变, 于是旧回合的答案会照发给
-          // **已失去授权的旧 userId**。核验失败就抛, 由 finalize 抛回原始编辑错误。
+        sendFinalChunk: async (markdown, part, reuseReplyTarget) => {
           this.assertRoundStillLive(round);
           const { messageId } = await this.sendRenderedChunk(
             userId,
             markdown,
-            round.replyTargetId,
+            part === 0 && reuseReplyTarget ? roundTargetId : undefined,
+            { leased: leaseRoundReply() },
           );
           return messageId;
         },
@@ -1356,12 +1385,9 @@ export class TelegramIM extends BaseIM implements ChannelIM {
           this.assertRoundStillLive(round);
           const { chatId, messageId: nativeId } = decodeMessageId(messageId);
           const { html } = markdownToTelegramHtml(markdown);
-          await this.editHtml(chatId, nativeId, html, undefined);
+          await this.editHtml(chatId, nativeId, html, undefined, 'throw');
         },
         uploadImages: async (messageId, imageUrls, imageOpts) => {
-          // 图片是多次真实出站(分组 sendMediaGroup、整组失败回落逐张 sendPhoto),
-          // 每次之间都有 await —— 所以核验要下沉到每次调用前, 只在批次开头查一次
-          // 挡不住"第一组传完才换主人"这个窗口。
           this.assertRoundStillLive(round);
           await this.uploadImages(
             messageId,
@@ -1374,11 +1400,16 @@ export class TelegramIM extends BaseIM implements ChannelIM {
         extractImageUrls: (markdown) => markdownToTelegramHtml(markdown).imageUrls,
         sendFinal: async (markdown, reuseReplyTarget) => {
           this.assertRoundStillLive(round);
-          return this.sendRichFinal(
+          const sent = await this.sendRichFinal(
             userId,
             markdown,
-            reuseReplyTarget ? round.replyTargetId : undefined,
+            turnScoped || reuseReplyTarget ? roundTargetId : undefined,
+            leaseRoundReply(),
           );
+          if (sent !== null && firstFrameTried && !reuseReplyTarget) {
+            this.commitReplyTarget(round.replyTarget);
+          }
+          return sent;
         },
         deleteMessage: async (messageId) => {
           this.assertRoundStillLive(round);
@@ -2368,7 +2399,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     while (queue && queue.length > 0 && queue[0].at < cutoff) queue.shift();
     const next = queue?.shift();
     if (queue && queue.length === 0) this.pendingReplyTargets.delete(userId);
-    if (next) this.turnReplyTargets.set(userId, next.id);
+    if (next) this.turnReplyTargets.set(userId, { userId, messageId: next.id, spent: false });
     else this.turnReplyTargets.delete(userId);
   }
 
@@ -2387,6 +2418,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
   private claimTurnReplyTargetIfIdle(userId: string): void {
     const queue = this.pendingReplyTargets.get(userId);
     if (!queue || queue.length === 0) return;
+    if (this.hasActiveOutboundTurn(userId)) return;
     const current = this.turnReplyTargets.get(userId);
     if (current !== undefined) {
       // 流式回合持有期间一律不接管: 排队提示这类独立出站不得把正在输出的
@@ -2394,7 +2426,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
       // 沿用回合目标或不挂回 —— 但 B 的目标因此留在队列里, B 自己的回合能领到。
       if (this.hasActiveStreamRound(userId)) return;
       // 无活动回合 = 槽位是上一轮残留; 队列里有更新的 id 即证明它过时。
-      if (!hasNewerTrigger(queue, current)) return;
+      if (!hasNewerTrigger(queue, current.messageId)) return;
     }
     this.claimTurnReplyTarget(userId);
   }
@@ -2403,11 +2435,51 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     return (this.activeStreamRounds.get(userId) ?? 0) > 0;
   }
 
+  beginOutboundTurn(userId: string): string {
+    const queue = this.pendingReplyTargets.get(userId);
+    if (queue && queue.length > 0) this.claimTurnReplyTarget(userId);
+    const token = randomUUID();
+    this.outboundTurns.set(token, { userId, replyTarget: this.turnReplyTargets.get(userId) ?? null });
+    this.activeOutboundTurns.set(userId, (this.activeOutboundTurns.get(userId) ?? 0) + 1);
+    return token;
+  }
+
+  endOutboundTurn(token: string): void {
+    const userId = this.outboundTurns.get(token)?.userId;
+    if (userId === undefined) return;
+    this.outboundTurns.delete(token);
+    const next = (this.activeOutboundTurns.get(userId) ?? 0) - 1;
+    if (next > 0) this.activeOutboundTurns.set(userId, next);
+    else this.activeOutboundTurns.delete(userId);
+  }
+
+  private hasActiveOutboundTurn(userId: string): boolean {
+    return (this.activeOutboundTurns.get(userId) ?? 0) > 0;
+  }
+
+  private advanceConfigVersion(): void {
+    this.configVersion += 1;
+    this.pendingReplyTargets.clear();
+    this.turnReplyTargets.clear();
+    this.activeStreamRounds.clear();
+    this.outboundTurns.clear();
+    this.activeOutboundTurns.clear();
+  }
+
+  private explicitReplyTargetIn(userId: string, encodedOrNative: string | undefined): string | null | undefined {
+    if (encodedOrNative === undefined) return undefined;
+    const behavior = this.behaviorOf();
+    if ((decodeLaneUserId(userId) ? behavior.replyQuoteGroup : behavior.replyQuoteDm) === 'off') return null;
+    if (/^\d+$/.test(encodedOrNative)) return encodedOrNative;
+    return sourceMessageIdIn(String(this.targetOf(userId).chat_id), encodedOrNative);
+  }
+
   private beginStreamRound(userId: string): void {
     this.activeStreamRounds.set(userId, (this.activeStreamRounds.get(userId) ?? 0) + 1);
   }
 
-  private endStreamRound(userId: string): void {
+  private endStreamRound(userId: string, generation: number): void {
+    if (generation !== this.configVersion) return;
     const next = (this.activeStreamRounds.get(userId) ?? 0) - 1;
     if (next > 0) this.activeStreamRounds.set(userId, next);
     else this.activeStreamRounds.delete(userId);
@@ -2417,19 +2489,23 @@ export class TelegramIM extends BaseIM implements ChannelIM {
    * 给流式 handle 包上回合归属的生命周期: finalize / close 任一到达即收口(只计
    * 一次)。收口后槽位失去保护, 残留目标可被下一条入站消息覆盖领取(自愈)。
    */
-  private trackStreamRound(userId: string, inner: StreamingTextHandle): StreamingTextHandle {
+  private trackStreamRound(
+    userId: string,
+    inner: StreamingTextHandle,
+    generation: number,
+  ): StreamingTextHandle {
     let ended = false;
     const end = (): void => {
       if (ended) return;
       ended = true;
-      this.endStreamRound(userId);
+      this.endStreamRound(userId, generation);
     };
     const wrapped: StreamingTextHandle = {
       get messageId() {
         return inner.messageId;
       },
       append: (delta) => inner.append(delta),
-      replace: (fullText) => inner.replace(fullText),
+      replace: (fullText, options) => inner.replace(fullText, options),
       finalize: async (finalText) => {
         try {
           await inner.finalize(finalText);
@@ -2460,13 +2536,12 @@ export class TelegramIM extends BaseIM implements ChannelIM {
    * 会让重试那条丢掉引用('first' 档于是整轮不再挂回)。旧 sendRichFinal 就是这么
    * 做的, DM 改走经典路径后该语义必须留在共用发送入口上。
    */
-  private leaseReplyTarget(userId: string): {
-    params: TelegramReplyParams;
-    lease: ReplyTargetLease;
-  } {
-    const target = this.turnReplyTargets.get(userId);
-    if (!target) return { params: {}, lease: null };
-    return { params: replyParamsFor(target), lease: { userId, messageId: target } };
+  private leaseReplyTarget(
+    userId: string,
+    target: ReplyTarget | null | undefined = this.turnReplyTargets.get(userId),
+  ): LeasedReplyTarget {
+    if (!target || target.spent) return { params: {}, lease: null };
+    return { params: replyParamsFor(target.messageId), lease: target };
   }
 
   /**
@@ -2477,13 +2552,13 @@ export class TelegramIM extends BaseIM implements ChannelIM {
    * 答案于是丢引用(群里就是一条与提问脉络不上的回答)。不匹配 = 本次与当前槽位无关,
    * 什么都不做。
    */
-  private commitReplyTarget(lease: ReplyTargetLease): void {
+  private commitReplyTarget(lease: ReplyTarget | null): void {
     if (!lease) return;
-    if (this.turnReplyTargets.get(lease.userId) !== lease.messageId) return;
-    // 群 'all' 档: 目标保留整轮(下一轮 claim 时被替换/清除), 每条出站都挂回。
     const keepForAll =
       decodeLaneUserId(lease.userId) !== null && this.behaviorOf().replyQuoteGroup === 'all';
-    if (!keepForAll) this.turnReplyTargets.delete(lease.userId);
+    if (keepForAll) return;
+    lease.spent = true;
+    if (this.turnReplyTargets.get(lease.userId) === lease) this.turnReplyTargets.delete(lease.userId);
   }
 
 
@@ -2520,12 +2595,21 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     };
   }
 
-  private async callSend<T>(method: string, params: Record<string, unknown>, assertCurrent?: () => void): Promise<T> {
+  private async callSend<T>(
+    method: string,
+    params: Record<string, unknown>,
+    assertCurrent?: () => void,
+    rateLimit: RateLimitHandling = 'wait',
+  ): Promise<T> {
     const api = this.requireApi();
     const generation = this.configVersion;
     const abortSignal = this.outboundAbortSignal();
     if (typeof params.chat_id === 'string' || typeof params.chat_id === 'number') {
       this.stopTypingLoopsForChat(String(params.chat_id));
+    }
+    if (rateLimit === 'throw') {
+      assertCurrent?.();
+      return api.call<T>(method, params);
     }
     return callWithTelegramRateLimitRetry(() => {
       assertCurrent?.();
@@ -2615,12 +2699,13 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     userId: string,
     markdown: string,
     reuseReplyTargetId?: string | null,
+    leased?: LeasedReplyTarget,
   ): Promise<string | null> {
     if (this.richSendDisabled || !markdown.trim()) return null;
     const reusing = reuseReplyTargetId !== undefined;
     const { params: replyParams, lease } = reusing
       ? { params: replyParamsFor(reuseReplyTargetId), lease: null }
-      : this.leaseReplyTarget(userId);
+      : (leased ?? this.leaseReplyTarget(userId));
     try {
       const sent = await this.callSend<TgMessage>('sendRichMessage', {
         ...this.targetOf(userId),
@@ -2632,9 +2717,6 @@ export class TelegramIM extends BaseIM implements ChannelIM {
       return encodeMessageId(String(sent.chat.id), String(sent.message_id));
     } catch (err) {
       if (err instanceof TelegramApiError && err.errorCode >= 400 && err.errorCode < 500) {
-        // 4xx = Telegram 完整应答后拒绝了这条 Rich, 它没有落地, HTML 补发不会
-        // 造成重复。404 另外表示方法本身不可用 —— 实例级熔断, 后续不再尝试。
-        // 429(退避重试后仍限流)同样在此: 抛出去只会让答案永久停在过程消息。
         if (err.errorCode === 404) {
           this.richSendDisabled = true;
         }
@@ -2656,14 +2738,14 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     userId: string,
     markdownChunk: string,
     reuseReplyTargetId?: string | null,
+    opts?: { recordEcho?: boolean; rateLimit?: RateLimitHandling; leased?: LeasedReplyTarget },
   ): Promise<{ messageId: string; imageUrls: string[] }> {
     const target = this.targetOf(userId);
     const reusing = reuseReplyTargetId !== undefined;
     const { params: replyParams, lease } = reusing
       ? { params: replyParamsFor(reuseReplyTargetId), lease: null }
-      : this.leaseReplyTarget(userId);
+      : (opts?.leased ?? this.leaseReplyTarget(userId));
     const { html, imageUrls } = markdownToTelegramHtml(markdownChunk);
-    // HTML 被拒(400)回落原 markdown 纯文本 —— 判据与官方 msg.op 出站同源。
     const sent = await sendTelegramHtmlWithFallback(html, markdownChunk, (text, parseHtml) =>
       this.callSend<TgMessage>('sendMessage', {
         ...target,
@@ -2671,10 +2753,12 @@ export class TelegramIM extends BaseIM implements ChannelIM {
         text,
         ...(parseHtml ? { parse_mode: 'HTML' } : {}),
         link_preview_options: LINK_PREVIEW_OPTIONS,
-      }),
+      }, undefined, opts?.rateLimit),
     );
     this.commitReplyTarget(lease);
-    this.recordOwnEcho(userId, markdownChunk, sent);
+    if (opts?.recordEcho !== false) {
+      this.recordOwnEcho(userId, markdownChunk, sent);
+    }
     return {
       messageId: encodeMessageId(String(sent.chat.id), String(sent.message_id)),
       imageUrls,
@@ -2708,10 +2792,8 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     nativeMessageId: string,
     html: string,
     replyMarkup: unknown,
+    rateLimit?: RateLimitHandling,
   ): Promise<void> {
-    // not modified 视为成功; HTML parse 失败(400)剥标签退回纯文本编辑(宁可丢格式
-    // 不丢内容)。判据与官方 msg.op 出站同源(outboundPolicy.ts)。回落那次同样要带上
-    // reply_markup: 省略的话清空键盘的意图会被丢掉。
     await editTelegramHtmlWithFallback(html, async (text, parseHtml) => {
       await this.callSend('editMessageText', {
         chat_id: chatId,
@@ -2720,7 +2802,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
         ...(parseHtml ? { parse_mode: 'HTML' } : {}),
         link_preview_options: LINK_PREVIEW_OPTIONS,
         ...(replyMarkup !== undefined ? { reply_markup: replyMarkup } : {}),
-      });
+      }, undefined, rateLimit);
     });
   }
 
@@ -3043,10 +3125,8 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     this.ownerUserId = previousOwnerUserId?.trim() || previousRuntimeOwnerUserId;
     if (tokenRestored && ownerRestored) return true;
 
-    this.configVersion += 1;
+    this.advanceConfigVersion();
     this.clearAllTypingLoops();
-    this.pendingReplyTargets.clear();
-    this.turnReplyTargets.clear();
     await this.stopPolling();
     this.ensureOfflineOrRemoveToken();
     this.setStatus({ kind: 'error', reason: SECRET_WRITE_FAILED_REASON, code: 'secret-unavailable' });
