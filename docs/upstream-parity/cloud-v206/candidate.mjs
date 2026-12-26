@@ -20,7 +20,8 @@ import assert from "node:assert/strict";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const baseline = process.argv.includes("--baseline");
 const coldOnly = process.argv.includes("--cold-only");
-const mixed = process.argv.includes("--mixed");
+const integrated = process.argv.includes("--integrated");
+const mixed = integrated || process.argv.includes("--mixed");
 const cold = coldOnly || mixed || process.argv.includes("--cold");
 assert(!baseline || !cold, "旧候选没有本轮冷恢复入口");
 const revisions = {
@@ -211,7 +212,7 @@ try {
   }
   if (cold) {
     if (mixed) {
-      buildSender({ repo, cwd, git, fragment });
+      buildSender({ repo, cwd, git, fragment, integrated });
       env.OLUME_COLD_MIXED = "1";
     }
     const patch = fragment(
@@ -261,11 +262,24 @@ try {
         include: [loop, "env.d.ts", "src/**/*.d.ts"],
       }),
     );
-    execFileSync(
-      process.execPath,
-      ["--max-old-space-size=12288", join(repo, "node_modules/typescript/bin/tsc"), "-p", types],
-      { cwd, env, stdio: "inherit" },
-    );
+    // 两仓 model-providers 同名同版本，TypeScript 会合并不同的声明。
+    // 仅在类型检查期间区分临时副本的包标识，运行前恢复原清单。
+    const manifest = join(source, "packages/model-providers/package.json");
+    const original = readFileSync(manifest, "utf8");
+    const pkg = JSON.parse(original);
+    const cloudPkg = JSON.parse(readFileSync(join(root, "packages/model-providers/package.json"), "utf8"));
+    const collides = pkg.name === cloudPkg.name && pkg.version === cloudPkg.version;
+    try {
+      if (collides)
+        writeFileSync(manifest, JSON.stringify({ ...pkg, version: pkg.version + "-desktop-audit" }));
+      execFileSync(
+        process.execPath,
+        ["--max-old-space-size=12288", join(repo, "node_modules/typescript/bin/tsc"), "-p", types],
+        { cwd, env, stdio: "inherit" },
+      );
+    } finally {
+      if (collides) writeFileSync(manifest, original);
+    }
     console.log("候选回环类型检查通过");
   }
   const config = join(dir, "vitest.config.mjs");

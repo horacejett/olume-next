@@ -4,6 +4,8 @@
 
 此处的授权限于供应商分享 `providerShare`。同账号整机远控、`sharedTask` 单任务授权和跨机交接的 `taskActionLease` 各有独立边界。客户端完整运行入口仍 **部分完成**。上游 `HOST_PROVIDER_SHARE_TASK_EXECUTOR_NOTES` 明示执行器无生产导入者，OLume 候选也只提供显式装配。回环通过不能据此开放产品入口。
 
+[整合验证](model-sharing-integration.md)在以下 8 项基础上增加失联重试、同会话重复交接、迟到回包三项。当前脚本共 11 项。
+
 ## 版本与来源
 
 - [makecindy/cindy v0.1.206](https://github.com/makecindy/cindy/tree/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87) 固定 `ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87`，本地引用 `olume-audit/v0.1.206`。版权归 2026 XD Inc.，Apache-2.0。运行时核对原版 LICENSE、NOTICE、锁文件、关键模块及原测的 Git 对象。保留仓库许可与来源说明。

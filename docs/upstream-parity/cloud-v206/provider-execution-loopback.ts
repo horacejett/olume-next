@@ -493,6 +493,7 @@ async function setup(failAborts = 0) {
     reads,
     abortGuests,
     capabilities,
+    link,
     time,
     check,
     issue,
@@ -534,6 +535,97 @@ test("名额由属主分配，执行机先核权再回答能力，释放后回�
   expect(s.issue.calls).toEqual(["", "/revoke"]);
   expect(await s.check()).toEqual({ active: false });
   expect(s.time.pending()).toBe(0);
+});
+
+test("属主临时失联期间不签发名额，重连并读完新名单后可以重试", async () => {
+  const s = await setup();
+  const before = s.view.lastReadFinished();
+  s.owner.stop();
+  await vi.waitFor(() => expect(s.abortGuests).toHaveBeenCalledOnce());
+  expect(s.gate.open()).toBe(false);
+  await expect(s.handoff()).rejects.toThrow();
+  expect(s.issue.calls).toEqual([]);
+  expect(s.active()).toEqual([]);
+  expect(s.grant()).toBeNull();
+  s.owner.start();
+  await vi.waitFor(
+    () => {
+      expect(s.view.lastReadFinished()).toBeGreaterThan(before);
+      expect(s.gate.open()).toBe(true);
+    },
+    { timeout: 5000 },
+  );
+  await s.handoff();
+  expect(s.grant()?.phase).toBe("granted");
+  expect(s.issue.calls).toEqual([""]);
+  await s.release();
+  expect(await s.check()).toEqual({ active: false });
+});
+
+// 属主保留不同代次的回执记录，执行权只认云端当前代。释放最新代时一并清理。
+async function checkReplacement(s: Awaited<ReturnType<typeof setup>>, previous: string) {
+  const current = s.grant() ?? unexpected();
+  current.assertCurrent();
+  expect(current.generation).not.toBe(previous);
+  expect(
+    s
+      .active()
+      .map((row) => row.generation)
+      .sort(),
+  ).toEqual([previous, current.generation].sort());
+  expect(await s.check(previous)).toEqual({ active: false });
+  expect(await s.check(current.generation)).toMatchObject({ active: true, generation: current.generation });
+  return current;
+}
+
+test("同一会话重复交接沿用原电脑，只有新代可执行，重复释放只回收一次", async () => {
+  const s = await setup();
+  await s.handoff();
+  const first = s.grant() ?? unexpected();
+  await s.handoff();
+  const current = await checkReplacement(s, first.generation);
+  expect(s.inbound.at(-1)).toMatchObject({
+    op: "allocate",
+    preferredExecutorDeviceId: first.executorDeviceId,
+  });
+  expect(current.executorPeer).toBe(first.executorPeer);
+  expect(() => first.assertCurrent()).toThrow();
+  await s.release();
+  await s.release();
+  expect(s.inbound.filter((row) => row.op === "direct-release")).toEqual([
+    { op: "direct-release", sessionId: "session-one", generation: current.generation },
+  ]);
+  expect(s.active()).toEqual([]);
+  expect(await s.check()).toEqual({ active: false });
+  expect(s.time.pending()).toBe(0);
+});
+
+test("首次交接回包晚于第二次，撤回旧代不能覆盖新授权", async () => {
+  const s = await setup();
+  // 在实际 WS 回包送到来宾后暂缓交给执行器，避免网络超时被误判为迟到。
+  const send = s.link.send.bind(s.link);
+  const held = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  vi.spyOn(s.link, "send").mockImplementationOnce(async (...args) => {
+    const result = await send(...args);
+    held.resolve();
+    await reply.promise;
+    return result;
+  });
+  const pending = expect(s.handoff()).rejects.toThrow();
+  await held.promise;
+  const first = s.active()[0] ?? unexpected();
+  try {
+    await s.handoff();
+  } finally {
+    reply.resolve();
+  }
+  await pending;
+  expect(s.inbound.at(-1)).toMatchObject({ op: "direct-release", generation: first.generation });
+  await checkReplacement(s, first.generation);
+  await s.release();
+  expect(s.active()).toEqual([]);
+  expect(await s.check()).toEqual({ active: false });
 });
 
 test("一个名额用满后拒绝第二个会话，空闲只复查需求，恢复后按原电脑续租，旧撤销不伤新代", async () => {

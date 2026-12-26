@@ -19,10 +19,13 @@ import { fileURLToPath } from "node:url";
 
 const base = "ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87";
 const hostRevision = "4fa2aba8b4dc936a925fc0812a52ebf41eb886b1";
+const desktopMain = "92758c795e0db252f4b9ddbae94e6af3581a365d";
+const desktopCandidate = "378ab54673f573e26bcc5df30349efd6f45787bc";
 const options = process.argv.slice(2);
 assert(
-  options.every((flag) => ["--host", "--loop-only"].includes(flag)),
-  "参数只接受 --host 和 --loop-only",
+  options.every((flag) => ["--host", "--integrated", "--loop-only"].includes(flag)) &&
+    !(options.includes("--host") && options.includes("--integrated")),
+  "可选 --loop-only，版本参数 --host 与 --integrated 只能选一个",
 );
 const { OLUME_CLIENT_SOURCE: client, OLUME_V206_SOURCE: source } = process.env;
 assert(client && source, "请指定 OLUME_CLIENT_SOURCE 和 OLUME_V206_SOURCE");
@@ -91,14 +94,10 @@ function git(...args) {
   return execFileSync("git", ["-C", resolve(client), ...args], { env, encoding: "utf8" });
 }
 // 仅替换来宾、名单及 Device Link。属主直接分配与日志保留上游实装。
-function useHostCandidate() {
+function useHostCandidate(revision) {
   const archive = join(temp, "candidate.tar");
   const packages = ["packages/device-link", "packages/device-link-protocol"];
-  git(
-    "archive",
-    "--format=tar",
-    "--output=" + archive,
-    hostRevision,
+  const paths = [
     ...packages,
     "packages/maker-shared/src/deviceLinkRevocation.ts",
     "packages/maker-shared/src/branding.ts",
@@ -113,7 +112,15 @@ function useHostCandidate() {
       (name) => "apps/host/" + wave + name + ".ts",
     ),
     "apps/host/" + assembly + "task-executor.ts",
-  );
+  ];
+  if (revision === desktopCandidate) {
+    // 只有实际导出的每个文件都相同，才共用一次回环结果。
+    for (const ref of [desktopMain, desktopCandidate]) {
+      git("diff", "--exit-code", "--no-ext-diff", hostRevision, ref, "--", ...paths);
+      console.log("分享导出路径与专项版相同", ref);
+    }
+  }
+  git("archive", "--format=tar", "--output=" + archive, revision, ...paths);
   for (const path of packages) rmSync(join(root, path), { recursive: true });
   execFileSync("tar", ["-xf", archive], { cwd: root, env });
 }
@@ -173,9 +180,13 @@ try {
       ...tests,
     ]);
   }
-  const candidate = options.includes("--host");
-  if (candidate) useHostCandidate();
-  console.log("来宾与重连核心", candidate ? hostRevision : base, "属主分配与日志", base);
+  const revision = options.includes("--integrated")
+    ? desktopCandidate
+    : options.includes("--host")
+      ? hostRevision
+      : base;
+  if (revision !== base) useHostCandidate(revision);
+  console.log("来宾与重连核心", revision, "属主分配与日志", base);
   const loop = "provider-execution-loopback.test.ts";
   copyFileSync(new URL("./provider-execution-loopback.ts", import.meta.url), join(cwd, loop));
   const config = join(temp, "vitest.config.mjs");

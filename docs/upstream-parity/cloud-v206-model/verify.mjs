@@ -24,10 +24,15 @@ import { createNewApiAdapter } from "../../../apps/account-service/src/new-api.t
 const cloud = fileURLToPath(new URL("../../../", import.meta.url));
 assert(process.argv[2], "请提供含指定 Git 对象和已有依赖的桌面仓路径");
 const desktop = resolve(process.argv[2]);
-const clients = {
-  "0.159.2": "756e9dc19a27bff8dfc3f13819c10b1b56cb3e9b",
-  "0.180.0": "38137551369cc49fe04d36310b57d34444844b10",
-};
+const clients = [
+  ["0.159.2", "756e9dc19a27bff8dfc3f13819c10b1b56cb3e9b"],
+  ...(process.argv.includes("--integrated")
+    ? [
+        ["0.180.0", "92758c795e0db252f4b9ddbae94e6af3581a365d"],
+        ["0.180.0", "378ab54673f573e26bcc5df30349efd6f45787bc"],
+      ]
+    : [["0.180.0", "38137551369cc49fe04d36310b57d34444844b10"]]),
+];
 const previous = "c15965f7779850361578b75bda9d4f40fca56092";
 const baseline = "d900407761a9c9db81c808b12d5005503c9f44e4";
 const deployedWorker = "305d39f8192a5a8dcd15d2af0d01c1bbe6d3313c";
@@ -327,11 +332,12 @@ try {
   let active = candidate.createPublicModelCatalog();
   const base = await listen(
     createServer((req, res) => {
+      if (!active) return res.writeHead(503).end();
       if (!active.handleHttp(req, res)) res.writeHead(404).end();
     }),
   );
   await checkPublic(base);
-  for (const [version, rev] of Object.entries(clients)) {
+  for (const [version, rev] of clients) {
     const d = await client(version, rev);
     const cache = new Map();
     for (const [label, publicModule, worker] of states) {
@@ -345,6 +351,7 @@ try {
       await checkRoster(d, version);
       const route = await checkGateway(d, await gateway(worker), worker === candidate, worker === old);
       console.log(
+        rev.slice(0, 10),
         version,
         label,
         source.revision,
@@ -355,6 +362,17 @@ try {
         route.path,
       );
     }
+    // 两种来源都已撤权。临时失联时保留目录，缓存不得重新授予执行权。
+    active = null;
+    const offline = await d.refresh(base, cache);
+    assert.deepEqual(offline, { source: "cache", revision: "2026-12-22T07:39:22.000Z" });
+    checkSubscription(d, false);
+    assert.equal(d.inspect("xd", "pi", name).selected, false);
+    active = candidate.createPublicModelCatalog();
+    const restored = await d.refresh(base, cache);
+    assert.deepEqual(restored, { ...offline, source: "remote" });
+    checkSubscription(d, false);
+    assert.equal(d.inspect("xd", "pi", name).selected, false);
     active = before.createPublicModelCatalog();
     const rollback = await d.refresh(base, cache);
     assert.equal(rollback.revision, "2026-12-22T07:39:22.000Z");
