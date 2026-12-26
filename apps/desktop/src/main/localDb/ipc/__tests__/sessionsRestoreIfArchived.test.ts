@@ -4,6 +4,7 @@
  * 确认框期间会话可能被删除、由其他入口恢复或移动项目；真实 IPC handler 必须用
  * 一条条件 UPDATE 同时校验 archived 状态和项目身份，不能用 get + update 两步校验。
  */
+import { providerShareGuestPeer, sharedTaskGuestPeer } from '@cindy/device-link';
 import Database from 'better-sqlite3';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +19,9 @@ type SessionRouteLockMock = SessionRouteLock &
   MockInstance<(sessionId: string, task: () => Promise<unknown>) => Promise<unknown>>;
 
 const h = vi.hoisted(() => ({
+  captureOwner: false,
+  ownerCurrent: true,
+  clientEpoch: 1,
   db: null as ReturnType<typeof drizzle> | null,
   sqlite: null as InstanceType<typeof import('better-sqlite3')> | null,
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -40,8 +44,10 @@ vi.mock('electron', () => ({
 vi.mock('../../../logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
+const dbClient = vi.hoisted(() => ({ get drizzle() { return h.db; } }));
 vi.mock('../../client/current', () => ({
-  getDbClient: () => ({ drizzle: h.db }),
+  getDbClient: () => dbClient,
+  getCurrentDbClientSnapshot: () => ({ client: dbClient, userId: 'test-user', clientEpoch: h.clientEpoch }),
   getCurrentDbClientUserId: () => 'test-user',
 }));
 vi.mock('../../dialogueWorkspace', () => ({ ensureDialogueWorkspaceDir: vi.fn() }));
@@ -51,6 +57,8 @@ vi.mock('../../../git-context/prRefsStore', () => ({
 vi.mock('../../../imageCacheStore', () => ({ removeSession: vi.fn(async () => undefined) }));
 vi.mock('../recentWorkdirs', () => ({ upsertRecentWorkdir: vi.fn(async () => undefined) }));
 vi.mock('../../../device-link/broadcast-tap.js', () => ({
+  captureDataOwnerBroadcastScope: () => h.captureOwner ? { ownerStamp: { dataOwnerId: 'test-user', ownerGeneration: 1 } } : null,
+  isDataOwnerBroadcastScopeCurrent: () => h.ownerCurrent,
   getSafeDataOwnerPushStamp: vi.fn(() => undefined),
   tapWindowBroadcast: h.tapWindowBroadcast,
 }));
@@ -187,6 +195,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.routeLock.mockImplementation(async (_sessionId, task) => task());
   h.resourceLock.mockImplementation(async (_resources, task) => task());
+  h.captureOwner = false;
+  h.ownerCurrent = true;
+  h.clientEpoch = 1;
   h.handlers.clear();
   createDb();
   setSessionRouteLockImplementation(h.routeLock);
@@ -397,6 +408,113 @@ describe('bounded reconciliation read', () => {
     await expect(batch({}, ['target'])).rejects.toThrow();
     await expect(runDeviceLinkInvokeContext({ controllerDeviceId: 'phone', channel: 'local-db:sessions:get-many' },
       () => batch({}, Array.from({ length: 33 }, () => 'target')))).rejects.toThrow('INVALID_PARAMS');
+  });
+});
+
+describe('account device task pages', () => {
+  beforeEach(() => { h.captureOwner = true; });
+
+  async function page(options: Record<string, unknown>, controllerDeviceId = 'phone', limit = 200) {
+    const { runDeviceLinkInvokeContext } = await import('../../../device-link/invoke-context.js');
+    const channel = 'local-db:sessions:list';
+    return runDeviceLinkInvokeContext({ controllerDeviceId, channel }, () =>
+      h.handlers.get(channel)!({}, limit, 'active', { fresh: true, taskPage: true, ...options })) as Promise<{
+        sessions: Array<{ id: string; updatedAt: string }>;
+        nextCursor: { id: string; updatedAt: number } | null;
+      }>;
+  }
+
+  it('continues across tied timestamps without skipping rows or using an appended pin as the cursor', async () => {
+    const insert = h.sqlite!.prepare("INSERT INTO sessions (id,status,source,created_at,updated_at,list_preview,list_message_count,pinned_at) VALUES (?,'active','desktop',1,?,'cached',0,?)");
+    const ids = Array.from({ length: 1001 }, (_, n) => `task-${String(n).padStart(4, '0')}`);
+    for (const [index, id] of ids.entries()) insert.run(id, Math.floor(index / 11), null);
+    insert.run('pin-old', 0, 50);
+    insert.run('pin-new', 1000, 51);
+    h.sqlite!.prepare("INSERT INTO sessions (id,status,source,created_at,updated_at) VALUES ('hidden','active','bot',1,2000)").run();
+    let result = await page({ includePinned: true });
+    expect(result.sessions.map(row => row.id)).toEqual([...ids.slice(-200).reverse(), 'pin-new', 'pin-old']);
+    expect(result.nextCursor).toEqual({ id: 'task-0801', updatedAt: Math.floor(801 / 11) });
+    const rest: string[] = [];
+    for (let index = 0; index < 5; index++) {
+      expect(result.nextCursor).not.toBeNull();
+      result = await page({ before: result.nextCursor });
+      rest.push(...result.sessions.map(row => row.id));
+    }
+    expect(rest).toEqual(ids.slice(0, -200).reverse());
+    expect(result.nextCursor).toBeNull();
+    const legacy = await page({ taskPage: false, includePinned: true });
+    expect(Array.isArray(legacy)).toBe(true);
+    expect(legacy).toHaveLength(201);
+  });
+
+  it('uses visible rows to decide whether a full page is the last one', async () => {
+    const { setRemoteBotSessionLookup } = await import('../../../device-link/remoteBotSessionBoundary.js');
+    const insert = h.sqlite!.prepare("INSERT INTO sessions (id,status,source,created_at,updated_at) VALUES (?,'active','desktop',1,?)");
+    for (let n = 0; n < 7; n++) insert.run('row-' + n, n);
+    setRemoteBotSessionLookup(async id => ['row-4', 'row-5', 'row-6'].includes(id) ? 'hidden' : 'ordinary');
+    try {
+      const first = await page({ includePinned: true }, 'phone', 2);
+      expect(first.sessions.map(row => row.id)).toEqual(['row-3', 'row-2']);
+      expect(first.nextCursor).toEqual({ id: 'row-2', updatedAt: 2 });
+      const last = await page({ before: first.nextCursor }, 'phone', 2);
+      expect(last.sessions.map(row => row.id)).toEqual(['row-1', 'row-0']);
+      expect(last.nextCursor).toBeNull();
+    } finally {
+      setRemoteBotSessionLookup(null);
+    }
+  });
+
+  it('does not return a page after a change of account while checking visibility', async () => {
+    const { setRemoteBotSessionLookup } = await import('../../../device-link/remoteBotSessionBoundary.js');
+    h.sqlite!.prepare("INSERT INTO sessions (id,status,source,created_at,updated_at) VALUES ('visible','active','desktop',1,2)").run();
+    setRemoteBotSessionLookup(async () => {
+      h.ownerCurrent = false;
+      return 'ordinary';
+    });
+    try {
+      await expect(page({ includePinned: true })).rejects.toThrow('PRECONDITION_FAILED');
+    } finally {
+      setRemoteBotSessionLookup(null);
+    }
+  });
+
+  it('keeps remote IM attachment state without listing hidden, provisional, ACP or deleted rows', async () => {
+    const { markProvisionalSession, resetProvisionalSessionsForTest } = await import('../../provisionalSessions.js');
+    h.sqlite!.exec(`
+      CREATE TABLE im_bindings (target_session_id TEXT);
+      INSERT INTO im_bindings VALUES ('attached');
+      INSERT INTO sessions (id,status,source,created_at,updated_at,agent_kind,hidden_at) VALUES
+        ('deleted','deleted','desktop',1,6,'cc',NULL), ('hidden','active','desktop',1,5,'cc',1),
+        ('acp','active','desktop',1,4,'acp',NULL), ('draft','active','desktop',1,3,'cc',NULL),
+        ('attached','active','desktop',1,2,'cc',NULL), ('ordinary','active','desktop',1,1,'cc',NULL);
+    `);
+    markProvisionalSession('draft');
+    try {
+      const first = await page({ includePinned: true }, 'phone', 1);
+      expect(first.sessions).toMatchObject([{ id: 'attached', imAttached: true }]);
+      const last = await page({ before: first.nextCursor }, 'phone', 1);
+      expect(last.sessions).toMatchObject([{ id: 'ordinary', imAttached: false }]);
+      expect(last.nextCursor).toBeNull();
+    } finally {
+      resetProvisionalSessionsForTest();
+    }
+  });
+
+  it('does not enable scoped peers, untrusted callers, ID lookups, or malformed cursors', async ({ onTestFinished }) => {
+    vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', '');
+    vi.stubGlobal('MAIN_WINDOW_VITE_NAME', 'main_window');
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const before = { updatedAt: 1, id: 'target' };
+    await expect(page({ before }, providerShareGuestPeer('share', 'member', 'desktop'))).rejects.toThrow('PERMISSION_DENIED');
+    await expect(page({ before }, sharedTaskGuestPeer('share', 'member', 'desktop'))).rejects.toThrow('PERMISSION_DENIED');
+    await expect(page({ before }, '')).rejects.toThrow('PERMISSION_DENIED');
+    await expect(page({ before, taskPage: false })).rejects.toThrow('PERMISSION_DENIED');
+    await expect(page({ ids: ['target'] })).rejects.toThrow('PERMISSION_DENIED');
+    await expect(page({ usageHistory: true })).rejects.toThrow('PERMISSION_DENIED');
+    await expect(h.handlers.get('local-db:sessions:list')!({}, 200, 'active', { taskPage: true, before })).rejects.toThrow('PERMISSION_DENIED');
+    for (const options of [{ before, includePinned: true }, { before: {} }, { before: { id: '', updatedAt: 1 } }, { before: { id: 'target', updatedAt: -1 } }]) {
+      await expect(page(options)).rejects.toThrow('INVALID_PARAMS');
+    }
   });
 });
 

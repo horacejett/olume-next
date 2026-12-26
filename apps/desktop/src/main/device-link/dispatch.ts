@@ -4280,10 +4280,16 @@ const imageInputChannels = new Set([
   'maker:input:update-content', 'maker:input:update-text', 'maker:input:retry-last-error', 'maker:input:resume',
 ]);
 
-// 在入站帧进入异步队列前固定连接和账号。任务交接始终校验，普通任务只在引用私聊图片时校验。
+function isRemoteTaskPage(payload: InvokePayload): boolean {
+  const options = payload.args?.[2];
+  return payload.channel === 'local-db:sessions:list' && !!options && typeof options === 'object' &&
+    'taskPage' in options && options.taskPage === true;
+}
+
+// 在入站帧进入异步队列前固定连接和账号，翻页过程同样需要校验。
 function captureLinkedAccess(src: string, payload: InvokePayload | undefined, client = activeClient) {
   if (!payload || (payload.channel !== DL_SESSION_HANDOFF_CHANNEL && payload.channel !== 'maker:subscription-accounts' &&
-      !imageInputChannels.has(payload.channel) &&
+      !isRemoteTaskPage(payload) && !imageInputChannels.has(payload.channel) &&
       !(payload.channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(payload.args?.[0])))) return;
   const owner = broadcastTap.captureDataOwnerBroadcastScope();
   const db = getCurrentDbClientSnapshot();
@@ -4905,7 +4911,8 @@ async function executeRemoteInvoke(
         throw new Error('[ACCESS_REVOKED] Remote control is no longer allowed');
       }
     } : undefined;
-    const assertAccess = handoff ? assertLinkedAccess : assertTopicAccess;
+    const taskPage = isRemoteTaskPage(payload);
+    const assertAccess = handoff || taskPage ? assertLinkedAccess : assertTopicAccess;
     assertAccess?.();
     if (topic || hasRemoteBotSessionLookup()) await timing.measure('authorizeBefore', () => assertRemoteBotInvocationAllowed(args, payload.channel));
     const listingCapabilities = payload.channel === 'maker:provider:list'
@@ -4973,6 +4980,7 @@ async function executeRemoteInvoke(
       ? await providerGroupRemoteHandler.decorateProviderList(projected)
       : projected;
     if (!broadcastTap.isDataOwnerBroadcastScopeCurrent(invocationOwner)) throw new Error('[NOT_FOUND] Session does not exist');
+    if (taskPage) assertAccess?.();
     return { ok: true, result: decorated };
   } catch (err) {
     // 被控端 handler 的 throwIpcError `[CODE] message` 原样透传,
