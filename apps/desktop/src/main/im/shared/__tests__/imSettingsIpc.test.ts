@@ -8,6 +8,7 @@ import { getTableConfig } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
+  adopted: false,
   root: '', owner: 'owner-a', pending: false, hidden: [] as string[],
   handlers: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
   windows: [] as Array<{ webContents: unknown }>,
@@ -28,6 +29,7 @@ vi.mock('../../../appSessionState', () => ({
   getActiveDataOwnerPushStamp: () => ({ dataOwnerId: h.owner, ownerGeneration: 1 }),
   ownerScopedUserDataPath: (...parts: string[]) => path.join(h.root, 'owners', h.owner, ...parts),
 }));
+vi.mock('../botImConnectionRuntime', () => ({ findBotImConnectionByIdentity: () => h.adopted }));
 vi.mock('../../../sidebarSettingsStore', () => ({
   loadSidebarSettingsSnapshot: () => ({ hiddenProjectKeys: h.hidden }),
 }));
@@ -46,7 +48,7 @@ vi.mock('../../../localDb/client/current', () => ({
 
 const { markAppContentWindow } = await import('../../../windowFocusClassifier');
 const { setHostClientMode } = await import('../../../host-client-mode');
-const { recentWorkdirs, projectAliases, sessions } = await import('../../../localDb/schema');
+const { recentWorkdirs, projectAliases, sessions, hookGroupMessages } = await import('../../../localDb/schema');
 const { registerImChatSettingsIpc } = await import('../chatSettingsIpc');
 const { registerPersonalChannelIpc } = await import('../personalChannelIpc');
 const { registerImChatSource } = await import('../chatSources');
@@ -81,9 +83,10 @@ beforeEach(async () => {
   h.owner = 'owner-a';
   h.pending = false;
   h.hidden = [];
+  h.adopted = false;
   h.root = await fs.mkdtemp(path.join(os.tmpdir(), 'im-personal-ipc-'));
   const raw = new Database(':memory:');
-  for (const table of [sessions, recentWorkdirs, projectAliases]) {
+  for (const table of [sessions, recentWorkdirs, projectAliases, hookGroupMessages]) {
     const config = getTableConfig(table);
     raw.exec(`CREATE TABLE "${config.name}" (${config.columns.map(col => `"${col.name}" ${col.getSQLType()}`).join(', ')})`);
   }
@@ -104,6 +107,7 @@ afterEach(async () => {
   h.handlers.clear();
   h.windows.length = 0;
   switchTarget.mockClear();
+  vi.restoreAllMocks();
   setHostClientMode(false);
   vi.unstubAllGlobals();
   client.drizzle.$client.close();
@@ -193,4 +197,290 @@ it('refuses a revoked sender while the connection is switching its reply target'
   await expect(ui.call(select, { channel: 'wecom', companionBotId: 'bot-b' })).rejects.toThrow();
   expect(readPersonalChannelChoice('wecom').companionBotId).toBeNull();
   await expect(renderer().call(list, 'telegram')).rejects.toThrow('INVALID_PARAMS');
+});
+
+async function installPersonalSources() {
+  const { registerPersonalImChatSources, registerPersonalImSettingsIpc } = await import('../../chatSourcesWiring');
+  const { routePersonalConnectionCall } = await import('../../personalConnectionLifecycle');
+  const { configureBotImPersonalAdoption } = await import('../botImPersonalAdoption');
+  const { ownerScopedImSecrets } = await import('../../ownerScopedStorage');
+  const saved = new Map([
+    ['feishu_bot_app_id', 'cli_1'], ['feishu_bot_app_secret', 'fixture'],
+    ['wecom-bot-id', 'wc_1'], ['wecom-bot-secret', 'fixture'],
+  ]);
+  vi.spyOn(ownerScopedImSecrets, 'read').mockImplementation(key => saved.get(key) ?? null);
+  const links = { feishu: 'cli_1' as string | null, wecom: 'wc_1' as string | null };
+  const transport = (channel: keyof typeof links) => ({
+    identity: () => links[channel], isBusy: vi.fn(() => false),
+    stop: vi.fn(async () => { if (channel === 'feishu') links.feishu = null; }),
+    start: vi.fn(async () => { links[channel] = saved.get(channel === 'feishu' ? 'feishu_bot_app_id' : 'wecom-bot-id') ?? null; }),
+    clear: vi.fn(async () => {}),
+  });
+  const feishu = transport('feishu');
+  const wecom = transport('wecom');
+  configureBotImPersonalAdoption({
+    isReady: () => true, telegramGroupActivation: () => undefined,
+    personal: { feishu, wecom, dingtalk: wecom, discord: wecom, telegram: wecom },
+  });
+  const groups = (id: string) => ({ data: { items: [{ chat_id: id, name: '项目群' }] } });
+  const callApi = vi.fn(async () => groups('oc_1'));
+  const attach = () => registerPersonalImChatSources({
+    feishuIm: { getBotAppId: () => links.feishu, getStatus: () => ({ kind: 'connected' }), callApi },
+    wecomIm: { getConfigState: () => ({ botId: links.wecom }), getStatus: () => ({ kind: 'connected' }) },
+  });
+  h.handlers.clear();
+  registerPersonalImSettingsIpc();
+  const release = attach();
+  return { attach, release, links, saved, feishu, wecom, groups, callApi, routePersonalConnectionCall };
+}
+
+describe.each(['feishu', 'wecom'] as const)('%s personal connection wiring', channel => {
+  it('loads real source entries, switches a personal transport, then rejects old grants after removal', async () => {
+    const ports = await installPersonalSources();
+    const ui = renderer();
+    const id = ports.links[channel]!;
+    const target = { channel, companionBotId: 'bot-a' };
+    const disconnect = channel === 'feishu' ? 'feishuBot:clear' : 'wecomBot:disconnect';
+    const idKey = channel === 'feishu' ? 'feishu_bot_app_id' : 'wecom-bot-id';
+    for (const [provider, chat] of [['wecom-personal:wc_1', 'oc_1'], ['wecom-personal:wc_2', 'oc_other']]) {
+      client.drizzle.$client.prepare('INSERT INTO hook_group_messages (provider, chat_id, chat_name, sent_at) VALUES (?, ?, ?, 1)')
+        .run(provider, chat, '项目群');
+    }
+    try {
+      h.adopted = true;
+      await expect(ui.call(select, target)).rejects.toThrow('PERSONAL_BOT_CHANGED');
+      expect(ports[channel].stop).not.toHaveBeenCalled();
+      h.adopted = false;
+      await expect(ui.call(select, target)).resolves.toMatchObject(target);
+      expect(ports[channel].start).toHaveBeenCalledOnce();
+      const result = await ui.call(list, channel) as { chats: { chatId: string }[] };
+      expect(result.chats.map(chat => chat.chatId)).toContain('oc_1');
+      expect(result.chats.map(chat => chat.chatId)).not.toContain('oc_other');
+      if (channel === 'feishu') expect(ports.callApi).toHaveBeenCalledWith(expect.objectContaining({ path: '/open-apis/im/v1/chats' }));
+      await ui.call(set, channel, 'oc_1', { members: true });
+      const key = imChatMemberSettingsBotId(channel, id);
+      expect(readImChatSettings(channel, key, 'oc_1')?.members).toBe(true);
+      await ui.call(set, channel, 'oc_1', { members: false });
+      expect(readImChatSettings(channel, key, 'oc_1')?.members).toBe(false);
+      await ports.routePersonalConnectionCall(disconnect, async () => {
+        ports.links[channel] = null;
+        ports.saved.delete(idKey);
+        return { ok: true };
+      });
+      expect(readPersonalChannelChoice(channel).companionBotId).toBeNull();
+      await ports.routePersonalConnectionCall(channel === 'feishu' ? 'feishuBot:save' : 'wecomBot:set-config', () => {
+        ports.links[channel] = id;
+        ports.saved.set(idKey, id);
+      });
+      await ui.call(select, target);
+      await expect(ui.call(set, channel, 'oc_1', { members: true })).rejects.toThrow('PRECONDITION_FAILED');
+      expect(readImChatSettings(channel, key, 'oc_1')?.members).toBe(false);
+    } finally {
+      ports.release();
+    }
+  });
+});
+
+it('does not apply or restart after the same account signs out and signs in while stopping', async () => {
+  const ports = await installPersonalSources();
+  const { activateImAccountBoundary, deactivateImAccountBoundary } = await import('../../accountBoundary');
+  ports.feishu.stop.mockImplementationOnce(async () => {
+    deactivateImAccountBoundary();
+    activateImAccountBoundary();
+  });
+  try {
+    await expect(renderer().call(select, { channel: 'feishu', companionBotId: 'bot-a' })).rejects.toThrow();
+    expect(readPersonalChannelChoice('feishu').companionBotId).toBeNull();
+    expect(ports.feishu.start).not.toHaveBeenCalled();
+  } finally {
+    ports.release();
+  }
+});
+
+it('does not replace a newer group list or unregister the next same-ID source on late cleanup', async () => {
+  const ports = await installPersonalSources();
+  const ui = renderer();
+  const first = Promise.withResolvers<ReturnType<typeof ports.groups>>();
+  ports.callApi.mockReturnValueOnce(first.promise);
+  const oldList = ui.call(list, 'feishu');
+  await vi.waitFor(() => expect(ports.callApi).toHaveBeenCalledOnce());
+  const release = ports.attach();
+  ports.release();
+  try {
+    await ui.call(list, 'feishu');
+    first.resolve(ports.groups('oc_retired'));
+    await expect(oldList).rejects.toThrow('PRECONDITION_FAILED');
+    await expect(ui.call(set, 'feishu', 'oc_retired', { members: true })).rejects.toThrow('PRECONDITION_FAILED');
+    await expect(ui.call(set, 'feishu', 'oc_1', { members: true })).resolves.toMatchObject({ members: true });
+  } finally {
+    release();
+  }
+});
+
+it('rejects a slow group list when a second read in the same window has replaced it', async () => {
+  const ui = renderer();
+  const entry = (chatId: string) => [{ chatId, kind: 'group' as const, name: null, avatarUrl: null }];
+  const late = Promise.withResolvers<ReturnType<typeof entry>>();
+  const remote = vi.fn(async () => entry('oc_new')).mockReturnValueOnce(late.promise);
+  registerImChatSource('feishu', { botId: () => 'app-1', connected: () => true, remote });
+  const first = ui.call(list, 'feishu');
+  await vi.waitFor(() => expect(remote).toHaveBeenCalledOnce());
+  await ui.call(list, 'feishu');
+  late.resolve(entry('oc_old'));
+  await expect(first).rejects.toThrow('PRECONDITION_FAILED');
+  await expect(ui.call(set, 'feishu', 'oc_old', { members: true })).rejects.toThrow('PRECONDITION_FAILED');
+  await expect(ui.call(set, 'feishu', 'oc_new', { members: true })).resolves.toMatchObject({ members: true });
+});
+
+it('rejects old windows even when the reply target is changed back to the same BOT', async () => {
+  const ports = await installPersonalSources();
+  const ui = renderer();
+  const channel = 'feishu';
+  try {
+    await ui.call(select, { channel, companionBotId: 'bot-a' });
+    await ui.call(list, channel);
+    await ui.call(select, { channel, companionBotId: 'bot-b' });
+    await ui.call(select, { channel, companionBotId: 'bot-a' });
+    await expect(ui.call(set, channel, 'oc_1', { members: true })).rejects.toThrow('PRECONDITION_FAILED');
+  } finally {
+    ports.release();
+  }
+});
+
+it('revokes grants for the removed identity only, preserving same-ID reconnects and approval settings', async () => {
+  const ports = await installPersonalSources();
+  const { writeImChatSettings } = await import('../chatSettingsStore');
+  const ui = renderer();
+  const channel = 'feishu';
+  try {
+    writeImChatSettings(channel, 'cli_1', 'oc_1', { members: true, permissionMode: 'ask' }, null);
+    writeImChatSettings(channel, 'cli_2', 'oc_1', { members: true }, null);
+    const keys = ['cli_1'];
+    for (const companionBotId of ['bot-a', 'bot-b']) {
+      await ui.call(select, { channel, companionBotId });
+      await ui.call(list, channel);
+      await ui.call(set, channel, 'oc_1', { members: true });
+      keys.push(imChatMemberSettingsBotId(channel, 'cli_1'));
+    }
+    await ports.routePersonalConnectionCall('feishuBot:save', async () => ({ ok: true }));
+    expect(readPersonalChannelChoice(channel).companionBotId).toBe('bot-b');
+    for (const key of keys) expect(readImChatSettings(channel, key, 'oc_1')?.members).toBe(true);
+    await ports.routePersonalConnectionCall('feishuBot:save', async () => {
+      ports.saved.set('feishu_bot_app_id', 'cli_new');
+      ports.links.feishu = 'cli_new';
+    });
+    expect(readPersonalChannelChoice(channel).companionBotId).toBeNull();
+    for (const key of keys) expect(readImChatSettings(channel, key, 'oc_1')?.members).toBe(false);
+    expect(readImChatSettings(channel, 'cli_1', 'oc_1')?.permissionMode).toBe('ask');
+    expect(readImChatSettings(channel, 'cli_2', 'oc_1')?.members).toBe(true);
+  } finally {
+    ports.release();
+  }
+});
+
+it('does not clear a newer connection when a disconnect completes after the account boundary', async () => {
+  const ports = await installPersonalSources();
+  const { activateImAccountBoundary, deactivateImAccountBoundary } = await import('../../accountBoundary');
+  const ui = renderer();
+  const channel = 'wecom';
+  let release = () => {};
+  try {
+    await ui.call(select, { channel, companionBotId: 'bot-a' });
+    const old = ports.routePersonalConnectionCall('wecomBot:disconnect', async () => {
+      deactivateImAccountBoundary();
+      h.owner = 'owner-b';
+      activateImAccountBoundary();
+      release = ports.attach();
+      await ui.call(select, { channel, companionBotId: 'bot-b' });
+    });
+    await expect(old).rejects.toThrow('PERSONAL_BOT_CHANGED');
+    expect(readPersonalChannelChoice(channel).companionBotId).toBe('bot-b');
+  } finally {
+    release();
+    ports.release();
+  }
+});
+
+it('will not grant access using an unconfirmed replacement, then cleans up only on successful registration', async () => {
+  const ports = await installPersonalSources();
+  const { personalConnectionRegistered } = await import('../../personalConnectionLifecycle');
+  const channel = 'feishu';
+  const ui = renderer();
+  try {
+    await ui.call(select, { channel, companionBotId: 'bot-a' });
+    await ui.call(list, channel);
+    await ui.call(set, channel, 'oc_1', { members: true });
+    const key = imChatMemberSettingsBotId(channel, 'cli_1');
+    ports.saved.set('feishu_bot_app_id', 'cli_2');
+    ports.links.feishu = 'cli_2';
+    await personalConnectionRegistered('feishuBot:registration-status', { status: 'pending' });
+    expect(readImChatSettings(channel, key, 'oc_1')?.members).toBe(true);
+    await expect(ui.call(list, channel)).resolves.toMatchObject({ connected: false, chats: [] });
+    await personalConnectionRegistered('feishuBot:registration-status', { status: 'success' });
+    expect(readImChatSettings(channel, key, 'oc_1')?.members).toBe(false);
+    expect(readPersonalChannelChoice(channel).companionBotId).toBeNull();
+    await expect(ui.call(list, channel)).resolves.toMatchObject({ connected: true });
+  } finally {
+    ports.release();
+  }
+});
+
+it('rejects switching to a busy reply target after stop, restoring only the old transport', async () => {
+  const ports = await installPersonalSources();
+  ports.wecom.stop.mockImplementationOnce(async () => { ports.wecom.isBusy.mockReturnValue(true); });
+  try {
+    await expect(renderer().call(select, { channel: 'wecom', companionBotId: 'bot-a' })).rejects.toThrow('PERSONAL_BOT_BUSY');
+    expect(readPersonalChannelChoice('wecom').companionBotId).toBeNull();
+    expect(ports.wecom.start).toHaveBeenCalledOnce();
+  } finally {
+    ports.release();
+  }
+});
+
+it('discards an in-flight credential replacement when a new source has already attached', async () => {
+  const ports = await installPersonalSources();
+  const ui = renderer();
+  const channel = 'feishu';
+  const retire = Promise.withResolvers<void>();
+  try {
+    await ui.call(select, { channel, companionBotId: 'bot-a' });
+    await ui.call(list, channel);
+    const changing = ports.routePersonalConnectionCall('feishuBot:save', () => retire.promise);
+    await expect(ui.call(set, channel, 'oc_1', { members: true })).rejects.toThrow();
+    const release = ports.attach();
+    try {
+      retire.resolve();
+      await expect(changing).rejects.toThrow('PERSONAL_BOT_CHANGED');
+      expect(readPersonalChannelChoice(channel).companionBotId).toBe('bot-a');
+      await expect(ui.call(list, channel)).resolves.toMatchObject({ connected: true });
+    } finally {
+      release();
+    }
+  } finally {
+    ports.release();
+  }
+});
+
+it('retires the personal grant after BOT adoption and leaves other channels untouched', async () => {
+  const ports = await installPersonalSources();
+  const { personalConnectionAdopted } = await import('../../personalConnectionLifecycle');
+  const { writeImChatSettings } = await import('../chatSettingsStore');
+  try {
+    const ui = renderer();
+    for (const channel of ['wecom', 'feishu'] as const) {
+      await ui.call(select, { channel, companionBotId: 'bot-a' });
+      const key = imChatMemberSettingsBotId(channel, ports.links[channel]!);
+      writeImChatSettings(channel, key, 'oc_1', { members: true }, null);
+    }
+    const key = imChatMemberSettingsBotId('wecom', 'wc_1');
+    ports.saved.delete('wecom-bot-id');
+    ports.links.wecom = null;
+    await personalConnectionAdopted('wecom');
+    expect(readImChatSettings('wecom', key, 'oc_1')?.members).toBe(false);
+    expect(readPersonalChannelChoice('wecom').companionBotId).toBeNull();
+    expect(readPersonalChannelChoice('feishu').companionBotId).toBe('bot-a');
+    expect(readImChatSettings('feishu', imChatMemberSettingsBotId('feishu', 'cli_1'), 'oc_1')?.members).toBe(true);
+  } finally {
+    ports.release();
+  }
 });

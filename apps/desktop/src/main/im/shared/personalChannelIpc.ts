@@ -7,6 +7,7 @@ import { withBotProfileLocks } from '../../maker-ipc/botProfileLock';
 import { isTrustedAppRendererWindow } from '../../security/trustedAppRenderer';
 import { throwIpcError } from '../../utils/ipcValidate';
 import { assertOwnerScopeSettledForWrite } from '../ownerScopedStorage.js';
+import { switchPersonalBotReplyTarget } from './botImPersonalAdoption';
 import { captureSettingsCaller } from './chatSettingsIpc';
 import { captureImChatSettingsScope } from './chatSettingsService';
 import { imChatSource, readImReplyBotStatus } from './chatSources';
@@ -32,7 +33,11 @@ function settledOwnerAdmission(): () => void {
   return () => assertOwnerScopeSettledForWrite(ownerKey);
 }
 
-function createCore(switchReplyTarget: PersonalChannelCoreDeps['switchReplyTarget'], assertCurrent: () => void) {
+function createCore(
+  switchReplyTarget: PersonalChannelCoreDeps['switchReplyTarget'],
+  assertCurrent: () => void,
+  committed?: () => void,
+) {
   return createPersonalChannelCore({
     activeOwnerKey: () => activeOwnerScopeKey(),
     assertOwnerSettled: (ownerKey) => assertOwnerScopeSettledForWrite(ownerKey),
@@ -47,7 +52,10 @@ function createCore(switchReplyTarget: PersonalChannelCoreDeps['switchReplyTarge
     projectAlias: (dir) => imProjectAliasForDir(dir),
     projectModel: async (alias) => (await resolveImProjectRoute(alias))?.model ?? null,
     readChoice: (channel) => readPersonalChannelChoice(channel),
-    writeChoice: (channel, patch) => { writePersonalChannelChoice(channel, patch, undefined, assertCurrent); },
+    writeChoice: (channel, patch) => {
+      writePersonalChannelChoice(channel, patch, undefined, assertCurrent);
+      committed?.();
+    },
     clearChoice: (channel) => clearPersonalChannelChoice(channel, undefined, settledOwnerAdmission()),
     clearCompanion: (channel, botId) => clearPersonalChannelCompanion(channel, botId, undefined, settledOwnerAdmission()),
     listChannelsForCompanion: (botId) => listPersonalChannelsForCompanion(botId),
@@ -55,6 +63,7 @@ function createCore(switchReplyTarget: PersonalChannelCoreDeps['switchReplyTarge
     withBotLocks: (botIds, run) => withBotProfileLocks(botIds, run),
     switchReplyTarget,
     emitChanged: (state) => {
+      assertCurrent();
       for (const window of BrowserWindow.getAllWindows()) {
         if (isTrustedAppRendererWindow(window)) window.webContents.send('imPersonalChannel:changed', state);
       }
@@ -63,24 +72,40 @@ function createCore(switchReplyTarget: PersonalChannelCoreDeps['switchReplyTarge
   });
 }
 
-export function registerPersonalChannelIpc(switchReplyTarget: PersonalChannelCoreDeps['switchReplyTarget']): void {
+export async function clearPersonalChannelState(
+  channel: 'feishu' | 'wecom', ownerKey: string, assertCurrent: () => void,
+): Promise<void> {
+  const admit = () => {
+    assertOwnerScopeSettledForWrite(ownerKey);
+    assertCurrent();
+  };
+  admit();
+  if (clearPersonalChannelChoice(channel, undefined, admit)) {
+    await createCore(switchPersonalBotReplyTarget, admit).broadcastState(channel);
+  }
+}
+
+export function registerPersonalChannelIpc(switchReplyTarget: PersonalChannelCoreDeps['switchReplyTarget'] = switchPersonalBotReplyTarget): void {
   setControlProjectCatalogSource(() => readImProjectCatalog(() => loadSidebarSettingsSnapshot().hiddenProjectKeys));
   for (const action of ['get', 'set-project', 'set-companion'] as const) {
     ipcMain.handle(`imPersonalChannel:${action}`, async (event, payload: unknown) => {
       const request = payload as { channel?: unknown; projectDir?: unknown; companionBotId?: unknown } | null;
       const { channel, assertAccess } = captureSettingsCaller(event, request?.channel);
       try {
-        const assertScope = captureImChatSettingsScope(channel);
-        const core = createCore(switchReplyTarget, () => {
+        let assertScope = captureImChatSettingsScope(channel);
+        const assertCurrent = () => {
           assertAccess();
           assertScope();
+        };
+        const core = createCore(switchReplyTarget, assertCurrent, () => {
+          assertScope = captureImChatSettingsScope(channel);
         });
         const state = action === 'get'
           ? await core.readState(channel)
           : action === 'set-project'
             ? await core.setProject(channel, request?.projectDir)
             : await core.setCompanion(channel, request?.companionBotId);
-        assertAccess();
+        assertCurrent();
         return state;
       } catch (error) {
         if (isIpcError(error)) throw error;

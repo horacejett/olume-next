@@ -111,6 +111,7 @@ import { withBotProfileLocks } from '../../../maker-ipc/botProfileLock';
 import { readWechatChannelSettings, writeWechatCompanionBinding, writeWechatWorkingDir } from '../../wechat/channelSettings';
 import {
   adoptPersonalBot,
+  switchPersonalBotReplyTarget,
   configureBotImPersonalAdoption,
   __testing as adoptionTesting,
   type PersonalBotTransport,
@@ -987,6 +988,73 @@ describe('bot im connection runtime', () => {
       });
       return personal;
     }
+
+    it('does not assume an older transport with no active-work probe is idle', async () => {
+      const personal = personalTransports();
+      h.secrets.set('feishu_bot_app_id', 'cli_1');
+      h.secrets.set('feishu_bot_app_secret', 'sec_1');
+      const apply = vi.fn();
+      await expect(switchPersonalBotReplyTarget('feishu', apply)).rejects.toThrow(/IM_NOT_READY/);
+      expect(personal.feishu.stop).not.toHaveBeenCalled();
+      expect(apply).not.toHaveBeenCalled();
+    });
+
+    it('cancels a personal reply-target switch when the account changes during stop', async () => {
+      const start = vi.fn(async () => undefined);
+      configureBotImPersonalAdoption({
+        isReady: () => true,
+        telegramGroupActivation: () => undefined,
+        personal: {
+          ...personalTransports(),
+          feishu: {
+            identity: () => 'cli_1',
+            isBusy: () => false,
+            stop: async () => { h.ownerKey = 'owner-b'; },
+            start,
+            clear: vi.fn(async () => undefined),
+          },
+        },
+      });
+      h.secrets.set('feishu_bot_app_id', 'cli_1');
+      h.secrets.set('feishu_bot_app_secret', 'sec_1');
+      const apply = vi.fn();
+
+      await expect(switchPersonalBotReplyTarget('feishu', apply)).rejects.toThrow(/OWNER_SCOPE_CHANGED/);
+      expect(apply).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it('blocks reply-target switching while a personal bot has active or queued work unless allowWhileBusy is set', async () => {
+      let busy = true;
+      const stop = vi.fn(async () => undefined);
+      const start = vi.fn(async () => undefined);
+      configureBotImPersonalAdoption({
+        isReady: () => true,
+        telegramGroupActivation: () => undefined,
+        personal: {
+          ...personalTransports(),
+          feishu: { identity: () => 'cli_1', isBusy: () => busy, stop, start, clear: vi.fn(async () => undefined) },
+        },
+      });
+      h.secrets.set('feishu_bot_app_id', 'cli_1');
+      h.secrets.set('feishu_bot_app_secret', 'sec_1');
+      const apply = vi.fn();
+
+      await expect(switchPersonalBotReplyTarget('feishu', apply)).rejects.toThrow(/PERSONAL_BOT_BUSY/);
+      expect(stop).not.toHaveBeenCalled();
+      expect(apply).not.toHaveBeenCalled();
+
+      await switchPersonalBotReplyTarget('feishu', apply, { allowWhileBusy: true });
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledTimes(1);
+
+      busy = false;
+      await switchPersonalBotReplyTarget('feishu', apply);
+      expect(stop).toHaveBeenCalledTimes(2);
+      expect(apply).toHaveBeenCalledTimes(2);
+      expect(start).toHaveBeenCalledTimes(2);
+    });
 
     it('moves Telegram with its owner and group activation, then empties the personal bot', async () => {
       const personal = personalTransports();

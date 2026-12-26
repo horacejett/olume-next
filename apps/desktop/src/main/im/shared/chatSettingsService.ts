@@ -26,7 +26,7 @@ import {
 import { listProjectsForControl } from './controlProjects.js';
 import { ensureImChatMembersSeeded, imChatMemberSettingsBotId, imCompanionChatSettingsBotId, resetImChatMemberStreak } from './guestGate.js';
 import { imProjectAliasForDir, imProjectPermissionMode, syncImProjectWorkspaces } from './imProjectPorts.js';
-import { readPersonalChannelChoice } from './personalChannelStore.js';
+import { personalReplyRevision, readPersonalChannelChoice } from './personalChannelStore.js';
 import { projectToken } from './projectToken.js';
 
 const log = createLogger('im/chat-settings-service');
@@ -138,11 +138,12 @@ export function captureImChatSettingsScope(channel: ImChatSettingsChannel): () =
   const owner = activeOwnerScopeKey();
   const source = imChatSource(channel);
   const botId = source?.botId();
+  const revision = personalReplyRevision(channel);
   const target = botId && imCompanionChatSettingsBotId(channel, botId);
   if (isAppSessionBoundaryPending() || (botId && !target)) throw new ImChatSettingsError('not-configured');
   return () => {
     if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner ||
-        imChatSource(channel) !== source || source?.botId() !== botId ||
+        imChatSource(channel) !== source || source?.botId() !== botId || personalReplyRevision(channel) !== revision ||
         (botId && imCompanionChatSettingsBotId(channel, botId) !== target)) {
       throw new ImChatSettingsError('not-configured');
     }

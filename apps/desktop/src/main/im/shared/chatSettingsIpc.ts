@@ -130,10 +130,13 @@ export function registerImChatSettingsIpc(): void {
       byChannel.delete(channel);
       try {
         const assertCurrent = captureImChatSettingsScope(channel);
+        const pending: ListedGroups = { assertCurrent, memberAccess: new Map() };
+        byChannel.set(channel, pending);
         const result = await listImChatSettingsForUi(channel, { refresh: options.refresh === true, summary: options.summary === true });
         assertAccess();
         assertCurrent();
-        byChannel.set(channel, { assertCurrent, memberAccess: new Map(result.chats.map(chat => [chat.chatId, chat.members])) });
+        if (byChannel.get(channel) !== pending) throw new ImChatSettingsError('not-configured');
+        pending.memberAccess = new Map(result.chats.map(chat => [chat.chatId, chat.members]));
         return result;
       } catch (err) {
         rethrow(err);

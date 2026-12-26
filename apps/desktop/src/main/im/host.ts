@@ -63,6 +63,7 @@ import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { imHostAccountScope } from './accountScopeBridge';
 import { ownerScopedImSecrets } from './ownerScopedStorage';
+import { personalConnectionRegistered, routePersonalConnectionCall } from './personalConnectionLifecycle';
 import { captureImAccountGeneration, isImAccountGenerationCurrent } from './accountBoundary';
 import { getDbClient } from '../localDb/client/current';
 import { WechatIM, WECHAT_AUTH_BASE_URL } from './wechat/WechatIM';
@@ -176,10 +177,13 @@ const host: IMHost = {
       // 不会漏鉴权(review P1 — 不受信 WebContents 不得读 owner id/换 token)。
       ipcMain.handle(channel, (e, payload) => {
         assertTrustedAppRendererEvent(e);
-        return handler(payload);
+        return routePersonalConnectionCall(channel, () => handler(payload));
       });
     },
     broadcast(channel, payload) {
+      if (channel === 'feishuBot:registration-status' || channel === 'wecomBot:registration-status') {
+        void personalConnectionRegistered(channel, payload).catch(() => log.warn('personal IM registration cleanup failed'));
+      }
       for (const w of BrowserWindow.getAllWindows()) {
         if (!w.isDestroyed()) w.webContents.send(channel, payload);
       }
