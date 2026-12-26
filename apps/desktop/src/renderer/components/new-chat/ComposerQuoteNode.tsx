@@ -97,6 +97,8 @@ export const ComposerQuoteNode = Node.create<Record<string, never>, Record<strin
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(ComposerQuoteNodeView);
+    return ReactNodeViewRenderer(ComposerQuoteNodeView, {
+      attrs: { contenteditable: 'false' },
+    });
   },
 });
