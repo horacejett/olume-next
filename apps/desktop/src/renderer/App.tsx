@@ -24,6 +24,7 @@ import { SplashScreen } from '@/components/splash/SplashScreen';
 import { LoginFirstLaunchLightGateBridge } from '@/components/login/LoginFirstLaunchLightGateBridge';
 import { LoginBrandStage } from '@/components/login/LoginBrandStage';
 import { StartupLogSupport } from '@/components/log-support/StartupLogSupport';
+import { scheduleBotRoutePreload } from '@/features/bots/botRoutePreload';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { isSidebarWindow } from '@/lib/sidebarWindow';
 import { ToastContainer } from '@/components/ui/toast';
@@ -234,6 +235,11 @@ export function App() {
   // MainLayout / SidebarWindowLayout 挂载期间声明所有权, 本兜底让路给壳层的
   // 焦点分派消费点 (右侧栏 tab 优先)。见 useCloseWindowShortcut.ts。
   useCloseWindowFallbackShortcut();
+
+  useEffect(() => {
+    if (isSecondaryWindow() || isSidebarWindow()) return;
+    return scheduleBotRoutePreload();
+  }, []);
 
   // F-PSI-4: install the single global CC Agent IPC listener exactly once,
   // regardless of which session view mounts first. The store itself is

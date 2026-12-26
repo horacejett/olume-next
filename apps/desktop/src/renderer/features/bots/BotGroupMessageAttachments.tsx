@@ -19,7 +19,7 @@ import { toast } from '@/lib/toast';
 import { isBrowserOpenablePath } from '../../../shared/browserOpenableExts';
 import { ChatImageView } from '@/components/chat/ChatImageView';
 import { ImageMissingPlaceholder } from '@/components/chat/ImageMissingPlaceholder';
-import { TextLightbox } from '@/components/chat/TextLightbox';
+import { TextLightbox } from '@/components/chat/lazyPreviewLightboxes';
 import { UserAttachmentChip } from '@/components/chat/UserAttachmentChip';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { Spinner } from '@/components/ui/spinner';

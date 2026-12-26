@@ -11,6 +11,8 @@ import {
   setSidebarNavigationPrefs,
 } from '../sidebarNavigationPrefs';
 
+const preloadPluginPage = vi.hoisted(() => vi.fn());
+vi.mock('@/features/plugin/GhostPluginRoute', () => ({ preloadPluginPage }));
 const OWNER = 'owner-1';
 const searchMock = vi.hoisted(() => ({ query: '', lockedProjectKey: null as string | null }));
 type MainViewMock = { ghostId: string; instanceId: string; title: string; icon: 'globe'; manifest: { name: string } };
@@ -65,6 +67,7 @@ function seedKnownPlugins(ids: string[]) {
   navigationTesting.resetArrivals();
 }
 beforeEach(() => {
+  preloadPluginPage.mockClear();
   searchMock.query = '';
   searchMock.lockedProjectKey = null;
   mainViewsMock.routeCapable = [];
@@ -749,4 +752,16 @@ describe('Plugins joining the sidebar', () => {
     expect(getSidebarNavigationPrefs('owner-2').visible).toEqual(['automations']);
     expect(getSidebarNavigationPrefs(OWNER).visible).toEqual(['automations', 'plugins', 'search']);
   });
+});
+
+it('requests an early plugin load only on intent at the sidebar entry', () => {
+  render(<Harness initialPath="/cc-agent/session-1" />);
+  const plugins = screen.getByRole('button', { name: 'sidebar.tabs.plugins' });
+  expect(preloadPluginPage).not.toHaveBeenCalled();
+  fireEvent.focus(screen.getByRole('button', { name: 'ccAgent.layout.automations' }));
+  expect(preloadPluginPage).not.toHaveBeenCalled();
+  fireEvent.mouseEnter(plugins);
+  expect(preloadPluginPage).toHaveBeenCalledTimes(1);
+  fireEvent.focus(plugins);
+  expect(preloadPluginPage).toHaveBeenCalledTimes(2);
 });

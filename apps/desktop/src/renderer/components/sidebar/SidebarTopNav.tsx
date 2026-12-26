@@ -24,6 +24,7 @@
  * (伙伴的 rail 入口由 CollapsedView 提供)。
  */
 
+import { preloadPluginPage } from '@/features/plugin/GhostPluginRoute';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
   CirclePlus,
@@ -104,6 +105,7 @@ export interface SidebarNavigationAction {
   label: string;
   icon: LucideIcon;
   onSelect: () => void;
+  onIntent?: () => void;
   active: boolean;
   showDot: boolean;
   dotTone?: DotTone;
@@ -140,6 +142,7 @@ function useSidebarNavigationActions(
       label: t('sidebar.tabs.plugins'),
       icon: SIDEBAR_NAVIGATION_ITEM_ICONS.plugins,
       onSelect: () => navigateToView('plugins'),
+      onIntent: preloadPluginPage,
       active: activeKey === 'plugins',
       showDot: hasGhostUnread || reviewUnread.length > 0,
       dotTone: reviewUnread.some(item => item.status === 'rejected') ? 'error' : hasRetirementUnread ? 'awaiting' : 'done',
@@ -292,7 +295,13 @@ function SidebarNavigationMoreMenu({
           if (!action) return null;
           const Icon = action.icon;
           return (
-            <DropdownMenuItem key={id} onSelect={action.onSelect} className="gap-2.5">
+            <DropdownMenuItem
+              key={id}
+              onSelect={action.onSelect}
+              onMouseEnter={action.onIntent}
+              onFocus={action.onIntent}
+              className="gap-2.5"
+            >
               <Icon size={16} strokeWidth={1.8} />
               {action.label}
               {action.showDot && <AttentionDot size={6} tone={action.dotTone} className="ml-auto" />}
@@ -382,6 +391,8 @@ export function SidebarRailNavigation({
             dotTone={action.dotTone}
             badge={<EntryCountBadge count={action.count} />}
             onClick={action.onSelect}
+            onMouseEnter={action.onIntent}
+            onFocus={action.onIntent}
           />
         );
       })}
@@ -460,6 +471,8 @@ export function SidebarTopNav({
     return (
       <button
         onClick={action.onSelect}
+        onMouseEnter={action.onIntent}
+        onFocus={action.onIntent}
         className={cn(ROW_CLASS, action.active && ROW_ACTIVE_CLASS)}
         aria-label={action.label}
         aria-current={action.active ? 'page' : undefined}

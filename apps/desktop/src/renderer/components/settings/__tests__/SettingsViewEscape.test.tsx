@@ -3,7 +3,7 @@
  * 再按一次才退出设置。各分区内容与本测试无关，统一替换为空壳。
  * @vitest-environment jsdom
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,10 +20,17 @@ vi.mock('@/lib/useCindyVersions', () => ({
   useCindyVersions: () => ({ state: 'idle' }),
 }));
 
-const { Stub } = vi.hoisted(() => ({ Stub: () => null }));
+const { Stub, slowSection } = vi.hoisted(() => ({
+  Stub: () => null,
+  slowSection: { promise: null as Promise<void> | null, attempts: 0 },
+}));
+vi.mock('../GatewayBindingSection', () => ({ GatewayBindingSection: Stub }));
 vi.mock('../UserProfileCard', () => ({ UserProfileCard: Stub }));
 vi.mock('../VoiceInputSection', () => ({ VoiceInputSection: Stub }));
-vi.mock('../AppearanceSection', () => ({ AppearanceSection: Stub }));
+vi.mock('../AppearanceSection', () => ({ AppearanceSection: () => {
+  if (slowSection.promise) { slowSection.attempts += 1; throw slowSection.promise; }
+  return null;
+} }));
 vi.mock('../SubagentModelSection', () => ({ SubagentModelSection: Stub }));
 vi.mock('../AuxiliaryModelSection', () => ({ AuxiliaryModelSection: Stub }));
 vi.mock('../VisionBridgeSection', () => ({ VisionBridgeSection: Stub }));
@@ -50,7 +57,7 @@ vi.mock('../StreamFadeSection', () => ({ StreamFadeSection: Stub }));
 vi.mock('../TipsSection', () => ({ TipsSection: Stub }));
 vi.mock('../ExperimentalSection', () => ({ ExperimentalSection: Stub }));
 vi.mock('../GitSafetySection', () => ({ GitSafetySection: Stub }));
-vi.mock('../SessionImportSection', () => ({ SessionImportSection: Stub }));
+vi.mock('../LegacyOlumeImportSettings', () => ({ LegacyOlumeImportSettings: Stub }));
 vi.mock('../AgentResourceSection', () => ({ AgentResourceSection: Stub }));
 vi.mock('../CollaborationSection', () => ({ CollaborationSection: Stub }));
 vi.mock('../BuiltinToolsSection', () => ({ BuiltinToolsSection: Stub }));
@@ -61,7 +68,6 @@ vi.mock('../SettingsCatalogPanel', () => ({ SettingsCatalogPanel: Stub }));
 vi.mock('@/features/billing/BillingPage', () => ({ BillingSettingsSection: Stub }));
 vi.mock('@/features/bots/BotsGlobalSettingsSection', () => ({ BotsGlobalSettingsSection: Stub }));
 vi.mock('../usage/UsageHistorySection', () => ({ UsageHistorySection: Stub }));
-vi.mock('../SettingsSidebarNav', () => ({ SettingsSidebarNav: Stub }));
 vi.mock('../ImBotSection', () => ({
   ImBotSection: Stub,
   isImBotSettingsGroup: (value: unknown) => value === 'cindy' || value === 'personal',
@@ -123,9 +129,32 @@ afterEach(() => {
 });
 
 describe('SettingsView Escape', () => {
-  it('returns from the Pi extensions page to General before leaving Settings', () => {
+  it.each(['escape', 'general'] as const)('cancels a pending section with %s without blanking the current page', async (action) => {
+    let release!: () => void;
+    slowSection.promise = new Promise<void>((resolve) => { release = resolve; });
+    slowSection.attempts = 0;
+    try {
+      await act(async () => { renderSettings('/settings'); });
+      fireEvent.click(screen.getByRole('tab', { name: 'settings.tabs.appearance' }));
+      await waitFor(() => expect(slowSection.attempts).toBeGreaterThan(0));
+      expect(screen.getByRole('tabpanel').id).toBe('settings-panel-general');
+      if (action === 'escape') pressEscape();
+      else fireEvent.click(screen.getByRole('tab', { name: 'settings.tabs.general' }));
+      const destination = action === 'escape' ? '/' : '/settings';
+      await waitFor(() => expect(location()).toBe(destination));
+      await act(async () => { slowSection.promise = null; release(); });
+      expect(location()).toBe(destination);
+      if (action === 'general') expect(screen.getByRole('tabpanel').id).toBe('settings-panel-general');
+      else expect(screen.getByText('Home')).toBeTruthy();
+    } finally {
+      slowSection.promise = null;
+      release();
+    }
+  });
+
+  it('returns from the Pi extensions page to General before leaving Settings', async () => {
     renderSettings('/settings?openPanel=pi-extensions');
-    expect(screen.getByText('PI packages')).toBeTruthy();
+    expect(await screen.findByText('PI packages')).toBeTruthy();
 
     pressEscape();
     expect(location()).toBe('/settings');
@@ -136,9 +165,9 @@ describe('SettingsView Escape', () => {
     expect(screen.getByText('Home')).toBeTruthy();
   });
 
-  it('closes the Help panel before leaving Settings', () => {
+  it('closes the Help panel before leaving Settings', async () => {
     renderSettings('/settings?tab=help');
-    fireEvent.click(screen.getByRole('button', { name: 'Ask help' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask help' }));
     expect(
       screen.getByRole('complementary', { name: 'Help assistant' }).getAttribute('aria-hidden'),
     ).not.toBe('true');

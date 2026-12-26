@@ -30,6 +30,7 @@ vi.mock('react-i18next', () => ({
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  preloadBotChatRoute: vi.fn(),
   observeSession: vi.fn(),
   profiles: [] as unknown[],
   remoteBots: [] as import('../remoteBotRoster').RemoteBot[],
@@ -76,7 +77,9 @@ vi.mock('react-router-dom', async importOriginal => ({
     ? `/bots/remote/${mocks.params.deviceId}/${mocks.params.botId}`
     : mocks.params.botId ? `/bots/${mocks.params.botId}` : '/bots', search: '', hash: '' }),
 }));
+vi.mock('../botRoutePreload', () => ({ preloadBotChatRoute: mocks.preloadBotChatRoute }));
 vi.mock('../botStore', () => ({
+  getBotProfiles: () => mocks.profiles,
   useBotProfiles: () => mocks.profiles,
   useBotUnreadCounts: () => mocks.unread,
   refreshBotProfiles: mocks.refreshBotProfiles,
@@ -140,6 +143,7 @@ beforeEach(() => {
   resetBotMarketEntryHintForTest();
   resetBotReadStateForTests();
   mocks.navigate.mockReset();
+  mocks.preloadBotChatRoute.mockReset();
   mocks.observeSession.mockReset();
   mocks.refreshBotProfiles.mockReset();
   mocks.setBotHidden.mockReset();
@@ -320,12 +324,18 @@ describe('teammate host labels', () => {
     expect(screen.getByText('Mac-Studio')).toBeTruthy();
     expect(screen.getByText('Local preview')).toBeTruthy();
     const remoteRow = screen.getByText('Remote preview').closest('button')!;
+    expect(mocks.preloadBotChatRoute).not.toHaveBeenCalled();
+    fireEvent.mouseEnter(remoteRow);
+    expect(mocks.preloadBotChatRoute).toHaveBeenLastCalledWith('remote');
+    fireEvent.focus(screen.getByText('Local preview').closest('button')!);
+    expect(mocks.preloadBotChatRoute).toHaveBeenLastCalledWith('home');
+    expect(mocks.navigate).not.toHaveBeenCalled();
     fireEvent.click(remoteRow);
     expect(mocks.navigate).toHaveBeenCalledWith('/bots/remote/remote-device/remote-bot');
 
     mocks.remoteBots = mocks.remoteBots.map((bot) => ({ ...bot, online: false, deviceName: ' ' }));
     view.rerender(<TeammatesSection />);
-    expect(screen.getByText('bots.remote.offline · remote-device')).toBeTruthy();
+    expect(screen.getByText('bots.remote.offline · another computer')).toBeTruthy();
     expect(screen.queryByText('bots.remote.offline · bots.remote.thisDevice')).toBeNull();
   });
 
@@ -351,8 +361,8 @@ describe('teammate host labels', () => {
       activityAt: 1, sessionId: 'remote-session', online: true,
     }));
     const view = await renderSidebar();
-    expect(screen.getByText('Shared Mac (host-a)')).toBeTruthy();
-    expect(screen.getByText('Shared Mac (host-b)')).toBeTruthy();
+    expect(screen.getByText('Shared Mac (1)')).toBeTruthy();
+    expect(screen.getByText('Shared Mac (2)')).toBeTruthy();
     expect(view.container.innerHTML).not.toContain('local-device');
     mocks.remoteBots = mocks.remoteBots.map((entry) => ({ ...entry, deviceName: entry.deviceId === 'host-a' ? 'Studio' : 'Mini' }));
     view.rerender(<TeammatesSection />);
