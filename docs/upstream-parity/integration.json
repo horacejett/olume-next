@@ -4215,6 +4215,150 @@
           "export function scheduleBotRoutePreload(): () => void {"
         ]
       ]
+    },
+    {
+      "name": "窄侧栏保留任务标题并为 PR 信息换行",
+      "id": "30741f0e34ab84f46d6e8442943e1ab60483208d",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/SessionItem.tsx",
+          "showPrInfo && 'sidebar-pr-row sidebar-pr-row--compact',"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/SessionCard.tsx",
+          "cardInfoPrRef && 'sidebar-pr-row',"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/sessionPrRow.css",
+          "@container sidebar-pr (max-width: 12rem) or ((max-width: 19rem) and style(--sidebar-pr-details: multiple)) {"
+        ]
+      ]
+    },
+    {
+      "name": "插件账号登录超时沿本机模型设置入口准确返回",
+      "id": "f95c59307c3b861bd2d8e511841135d7dfa77319",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-brain/index.ts",
+          "if (method === 'accountLogin' && response.errorCode === 'TIMEOUT') return { ok: false, error: 'timeout' };"
+        ],
+        [
+          "apps/desktop/src/renderer/components/settings/LocalPluginEngineProvider.tsx",
+          "setLoginErrorKey(pluginLoginErrorKeys.get(result.error) ?? 'settings.pluginEngine.loginFailed');"
+        ]
+      ]
+    },
+    {
+      "name": "已挂载协同工具的本机 ACP 主会话复用现有实例处理回报",
+      "id": "bf0ba5cc7a089b0782740c4fb6954c0c9262a7a8",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "captureMountedAcpLead: (id, workerId) => captureMountedAcpLead(id, workerId, mountedLeadDeps),"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts",
+          "const liveAcpHasOrcaTools = live?.agentKind === 'acp' && !live.agentDeviceId"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/orcaMountedAcpLead.ts",
+          "await deps.assertCollabEnabled(id);"
+        ]
+      ]
+    },
+    {
+      "name": "按当前安装和逐项授权投递任务状态变化",
+      "id": "0750ff346f0eae0774564a8069b8b67e20dc1343",
+      "entries": [
+        [
+          "apps/desktop/src/shared/ghost.ts",
+          "'did-task-state-changed': 'task-state',"
+        ],
+        [
+          "apps/desktop/src/main/localDb/ipc/sessions.ts",
+          "publishTaskChange({ kind: 'state', sessionId, state: { status: patch.status } }, ownerStamp);"
+        ],
+        [
+          "apps/desktop/src/main/agent-island/service.ts",
+          "publishTaskChange({ kind: 'state', sessionId, state: {"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/index.ts",
+          "approvedEventTopics: confirmedEventTopics(opts.consent.decision, installedBefore, opts.consent.manifest),"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/subscriptionGateway.ts",
+          "!ghostTaskEventApproved(live, 'task-state') ||"
+        ]
+      ]
+    },
+    {
+      "name": "保留项目标题的分组层级，任务列表不额外缩进",
+      "id": "d11c5458ecf11e515bd0024e1df583b6efe022c6",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectNode.tsx",
+          "'text-sm font-semibold text-[var(--sidebar-nav-text)]',"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectNode.tsx",
+          "<div className=\"flex flex-col gap-0.5 pt-0.5\">"
+        ]
+      ]
+    },
+    {
+      "name": "换号清退消息等待并保护新账号同名实例",
+      "id": "852648002a9c39f64355ac5ea464a95cbaad8af4",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-brain/index.ts",
+          "subscriptionGatewaySingleton?.dropAllForAccountBoundary();"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/index.ts",
+          "if (r.state === 'starting' && !await runtime.waitUntilRunning(installedGhostStoragePart(ghost))) {"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/subscriptionGateway.ts",
+          "if (this.entries.get(ghostId) !== e) return;"
+        ]
+      ]
+    },
+    {
+      "name": "在发送前复核团队成员和协同授权",
+      "id": "b3f74a7888b913417f28bdb85837157030acc34d",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/orcaInterAgentDispatcher.ts",
+          "await deps.createDbMessage(session.id, row, { beforePublish: assertCurrent });"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/orcaInterAgentDispatcher.ts",
+          "onDispatching: assertCurrentSync,"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/orcaInterAgentDispatcher.ts",
+          "const clientId = mountedLead && params.reportClientId ? params.reportClientId : deps.createId();"
+        ]
+      ]
+    },
+    {
+      "name": "已挂载的本机主会话恢复空闲后处理一次未受理回报",
+      "id": "eac1fcbfa3e0dd724adf52421ab3ede03faa00d3",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "void orcaTeamServiceForEvents?.notifyLeadIdle(sessionId);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "orcaTeamServiceForEvents?.discardMountedLeadReports();"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/orcaTeamService.ts",
+          "if (!result.mountedLeadBusy) deletePendingReport(sessionId);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -4294,7 +4438,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。 Chromium 已验证窄栏标题与 PR 换行。本机已授权、已挂载协同工具的 ACP 主会话可接收自动回报，远端与冷启动待补。 已验证本机主会话在同一进程由忙转空闲时只补交一次未受理的回报。个人飞书和企微按群、按回复 BOT 设置成员提问待接。"
     },
     {
       "scope": [
@@ -4305,14 +4449,14 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。已用隔离 Host 与桌面代理验证只读专窗可获同一实例已确认的恢复结果。已接同一实例暂停队列跨进程变更通知。正式桌面启动、其余跨进程广播、用量归并、真实任务与跨机恢复未完成。"
+      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。已用隔离 Host 与桌面代理验证只读专窗可获同一实例已确认的恢复结果。已接同一实例暂停队列跨进程变更通知。正式桌面启动、其余跨进程广播、用量归并、真实任务与跨机恢复未完成。 本机旧 Host 的技能回退迁移仍需核验和接入。"
     },
     {
       "scope": [
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载、文本分页、提问历史索引与跨页定位、计划模式触控修复、本人普通任务交付卡与原件保存。0.1.48 合入本人 BOT 当前及归档会话原件保存，已用桌面录制回执回放。搜索入口的过期身份待核。已核对 v0.1.206 增量中的通道声明，整体验收仍停留在 v0.1.198。未部署，真机录音、跨设备切网与播放待验。"
+      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载、文本分页、提问历史索引与跨页定位、计划模式触控修复、本人普通任务交付卡与原件保存。0.1.48 合入本人 BOT 当前及归档会话原件保存，已用桌面录制回执回放。0.1.49 已验证 BOT 当前窗口的搜索跳转和归档原件取件。窗口外定位及历史音频待验。已核对 v0.1.206 增量中的通道声明，整体验收仍停留在 v0.1.198。未部署，真机录音、跨设备切网与播放待验。"
     },
     {
       "scope": [
@@ -4325,7 +4469,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人 BOT 文件按回执取件已用隔离数据验证。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。 已验证同账号提问索引、清空失效与撤权，以及本机合成群附件上传取回。 独立云候选已在本地验证安装条件与冷恢复的混合版本回环，正式协商保持关闭，真实双机与已安装旧版仍待验。 已接入本机按电源类型保持唤醒，离开模式和隐私屏联动待补。"
+      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人 BOT 文件按回执取件已用隔离数据验证。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。 已验证同账号提问索引、清空失效与撤权，以及本机合成群附件上传取回。 独立云候选已在本地验证安装条件与冷恢复的混合版本回环，正式协商保持关闭，真实双机与已安装旧版仍待验。 已接入本机按电源类型保持唤醒，离开模式和隐私屏联动待补。 独立云 d900407761 已复核交接冷恢复，桌面单向交接授权租约待接。 已有自建中转独立导出 Agent-Net 初始化文件待接。"
     },
     {
       "scope": [
@@ -4336,7 +4480,7 @@
         "packages/responses-chat-bridge"
       ],
       "state": "open",
-      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。"
+      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。"
     },
     {
       "scope": [
@@ -4345,7 +4489,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。执行前检查可用合成回执预演。会话改名已接入订阅和预演，不向插件提供首条输入充当的标题。已接入独立子代理用量，预演支持 13/17 种事件。其余控制点和预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。 预演与真实发送共用 3 个已启用主题，另 5 个待补逐主题授权证据和接线。"
+      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。执行前检查可用合成回执预演。会话改名已接入订阅和预演，不向插件提供首条输入充当的标题。已接入独立子代理用量，预演支持 14/17 种事件。其余控制点和预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。 已批准的当前安装可接收任务状态。预演与真实发送共用 4 个主题。消息、工具执行、原生恢复和输入框状态暂未接入。 已复核切号后同名插件等待、通知与首次唤醒。"
     },
     {
       "scope": [
@@ -4422,7 +4566,7 @@
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
-    "main": "60284a6fbb663073ff8e990a7c975e7871f95797",
+    "main": "d00739e08a9aa5790f2ef7e6a05e775570baf176",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
@@ -4430,7 +4574,8 @@
       "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d",
       "codex/h5-v198-mobile": "21dc74c23366c1c9def6897990d972626f460479",
       "codex/h5-v206-mobile": "4c80080384b0b5facaf38ab47c91bd279440df3d",
-      "codex/h5-v206-bot-delivery": "8ca6e6ebcff91c6da10c8742d691c699994ff721"
+      "codex/h5-v206-bot-delivery": "8ca6e6ebcff91c6da10c8742d691c699994ff721",
+      "codex/h5-v206-entry-audit": "3cee405580b72ae950a94f9bc73b505736d38b4a"
     }
   },
   "exactDeltaPaths": [
