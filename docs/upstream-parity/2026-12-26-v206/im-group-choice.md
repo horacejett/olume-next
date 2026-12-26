@@ -1,6 +1,6 @@
 # 飞书与企微个人机器人群提问权限
 
-本批从桌面 `bb531325e924b293e7ebe4b2fde4fec5e63c26dd` 接续，固定对照上游 [v0.1.206](https://github.com/makecindy/cindy/tree/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87)，沿用根目录许可证、版权与来源说明。**桌面主进程已接入个人飞书、企微的设置处理器、回复目标和路由。群提问已能按群保存授权，个人通道仍只接收绑定用户的提问，尚未接通设置界面。**
+本批从桌面 `bb531325e924b293e7ebe4b2fde4fec5e63c26dd` 接续，固定对照上游 [v0.1.206](https://github.com/makecindy/cindy/tree/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87)，沿用根目录许可证、版权与来源说明。**已连接的个人飞书、Lark 和企微机器人可在桌面设置中切换回复方式。群提问已能按群保存授权，个人通道仍只接收绑定用户的提问，群授权界面尚未接通。**
 
 ## 第一批，目标选择与准入
 
@@ -80,8 +80,35 @@ pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
   src/main/__tests__/controlProjects.test.ts src/main/mcp-integrations/__tests__/imOutboundPersonal.test.ts
 ```
 
+## 第五批 · 已连接的个人机器人切换回复方式
+
+基于 `0770d895ff`，从上游 v0.1.206 移入 `ImReplyTargetField`、个人回复目标 IPC 的三项桥接、搜索词和配套类型。上游的多应用设置页面还依赖其他平台、项目与群配置。本批保留桌面已有设置卡片，把选择器嵌入已接通的个人飞书、Lark 和企微入口。
+
+- 打开「设置 → IM 机器人 → 个人」并展开已连接的「飞书 / Lark 机器人」或「企业微信智能机器人」，在「回复方式」选择独立任务或现有 BOT。菜单可新建 BOT，超过 8 个可用 BOT 时可按名称和描述搜索。选中 BOT 后，原对话默认设置让位给该 BOT 的记忆与设置入口。切回独立任务后恢复原配置入口。
+- 桥接只投影平台和目标标识。旧 preload、独立 Host 和未连接的机器人不显示选择器。读取失败可重试，目标已移除或停用时可另选。排队或执行中保留原目标，并提示稍后切换。
+- 复现了企微暂停传输触发 `idle` 后，重启失败的提示被旧请求清理逻辑丢弃。现切换中的请求跨过同一连接的暂时离线，切号或卸载仍会丢弃旧结果。较迟的首次读取或写回不能覆盖较新的跨窗口通知。除忙碌拒绝外，写入失败后仍在线时会重读主进程记录，避免已经保存但重启失败时显示错误目标。
+- 未添加群成员提问、项目选择或其他平台的设置入口。真实飞书 SDK 重新连接由独立专项验证。
+
+### 本批验收
+
+- 10 个文件 104 项通过。复用上游 `WecomBotSection.test.tsx` 收起展开保留通知草稿用例，对本地真实卡片补充切换、搜索、中文输入法、忙碌、目标丢失、切号、订阅释放和重启失败测试。单独提取并执行 preload 的三个方法，核对 IPC 参数、订阅过滤与解绑。主进程沿用第四批的编排测试，三层均使用合成数据。
+- 对 9 个 TypeScript 文件按桌面 tsconfig 定向检查通过。`pnpm check:i18n` 与 `pnpm check:i18n-glossary` 均通过，保留脚本警告。ESLint 仅报告 `shared/botImConnection.ts` 原有的 `isPluginImExternalId` 控制字符正则。以父提交原文件重新运行相同检查，命中同一规则 `no-control-regex`，未改外部插件 ID 校验。
+- 运行 `pnpm ui:check --changed=0770d895ff --case settings-search --theme all --engine chromium`，已有页面未覆盖个人机器人卡片。补用独立临时入口，挂载真实卡片、下拉菜单、翻译和主题。中文明暗两套界面分别在 460×920 和 720×880 覆盖飞书、企微、目标不可用、读取失败及长列表搜索，另在 520×880 覆盖繁中、英文、日文、韩文两类错误与双主题，合计 36 个 Chromium 场景通过通用检查。检查截图后去掉重复分隔线，并加深选择器说明文字的对比度。
+- 未启动 Electron，未接入真实 IM、账号、网络或模型，未在真实客户端创建 BOT 或发消息。整仓类型和打包由主线统一验证。
+
+在 `apps/desktop` 内复跑定向测试。
+
+```sh
+pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
+  src/preload/__tests__/personalReplyTarget.test.ts \
+  src/renderer/components/settings/__tests__/{ImReplyTargetField,ImBotSection,WechatBotSection,settingsSearchNavigation}.test.tsx \
+  src/renderer/components/settings/__tests__/settingsSearchCatalog.test.ts \
+  src/renderer/features/bots/__tests__/botChannelsPage.test.tsx \
+  src/main/im/shared/__tests__/{personalImBootstrap,imSettingsIpc,personalChannelCore}.test.ts
+```
+
 ## 后续接线
 
-1. 接入频道常量、preload 与设置页。保存和恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
+1. 接入按群授权的频道常量、preload 与设置页。保存和恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
 2. 已有企微 SDK 的 `acceptSender` 和发言人身份判定，个人飞书与企微尚未接入按群许可的成员回调。需配套验证飞书 SDK 暂停后重启的状态订阅，再接授权回复和命令限制。在消息进入任务前、排队后及真实执行前复核原连接、账号、回复目标与群权限。
 3. 当前 `turnRunner` 已阻止已绑定 BOT 解析失败后回落原通道。开放成员提问前，仍需验证临时权限收紧、会话模式恢复、卡片归属与在途撤权。联验真实桌面界面与合成通道通过后才更新 #24726 帮助。独立 Host 的权限和配置能力须单独核对。

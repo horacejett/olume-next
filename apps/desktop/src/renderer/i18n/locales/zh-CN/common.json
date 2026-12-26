@@ -4588,7 +4588,7 @@
       "lifecycleAnnouncement": {
         "label": "上下线通知",
         "cellLabel": "消息通知",
-        "hint": "上下线时向 Bot 发送通知消息"
+        "hint": "上线或下线时向 BOT 发送通知"
       },
       "sessionNotification": {
         "label": "任务完成通知",
@@ -6444,6 +6444,28 @@
       "standbyHint": "本机另一 {{appName}} 实例正在使用远程连接。关闭它后，本实例会自动接管。"
     },
     "imBot": {
+      "replyTarget": {
+        "label": "回复方式",
+        "task": "使用独立任务",
+        "taskDescription": "每个对话使用自己的任务，不共享 BOT 记忆。",
+        "taskHint": "每个对话使用独立任务，也可以选择一个 BOT 回复。",
+        "companionHint": "私聊接续你与 {{name}} 的对话。每个群使用单独的任务。",
+        "openCompanion": "{{name}} 的记忆和设置",
+        "summary": "由 {{name}} 回复",
+        "missingCompanion": "原 BOT 不可用",
+        "unavailableHint": "选择其他 BOT 或改用独立任务。",
+        "busy": "还有消息在排队或任务正在执行，结束后可切换回复方式。",
+        "updateFailed": "无法切换回复方式，请检查机器人连接和 BOT 状态后重试。",
+        "group": "选择 BOT",
+        "searchPlaceholder_one": "搜索 {{count}} 个 BOT",
+        "searchPlaceholder_other": "搜索 {{count}} 个 BOT",
+        "noMatch": "没有找到“{{query}}”",
+        "newBot": "新建 BOT…",
+        "loadFailed": "无法读取当前回复方式。",
+        "retry": "重新加载",
+        "loading": "正在读取回复方式…",
+        "companionSettingsHint": "管理 BOT 的记忆、性格、模型和权限。"
+      },
       "beta": "Beta",
       "groups": {
         "cindy": "官方",

@@ -6444,6 +6444,28 @@
       "standbyHint": "本機另一 {{appName}} 例項正在使用遠端連線。關閉它後，本例項會自動接管。"
     },
     "imBot": {
+      "replyTarget": {
+        "label": "回覆方式",
+        "task": "使用獨立任務",
+        "taskDescription": "每個對話使用自己的任務，不共用 BOT 記憶。",
+        "taskHint": "每個對話使用獨立任務，也可以選擇一個 BOT 回覆。",
+        "companionHint": "私訊接續你與 {{name}} 的對話。每個群組使用單獨的任務。",
+        "openCompanion": "{{name}} 的記憶與設定",
+        "summary": "由 {{name}} 回覆",
+        "missingCompanion": "原 BOT 無法使用",
+        "unavailableHint": "選擇其他 BOT 或改用獨立任務。",
+        "busy": "仍有訊息排隊或任務執行中，結束後即可切換回覆方式。",
+        "updateFailed": "無法切換回覆方式，請檢查機器人連線與 BOT 狀態後再試。",
+        "group": "選擇 BOT",
+        "searchPlaceholder_one": "搜尋 {{count}} 個 BOT",
+        "searchPlaceholder_other": "搜尋 {{count}} 個 BOT",
+        "noMatch": "找不到「{{query}}」",
+        "newBot": "新增 BOT…",
+        "loadFailed": "無法讀取目前的回覆方式。",
+        "retry": "重新載入",
+        "loading": "正在讀取回覆方式…",
+        "companionSettingsHint": "記得的事、個性、模型和權限都在這裡改"
+      },
       "beta": "Beta",
       "groups": {
         "cindy": "官方",

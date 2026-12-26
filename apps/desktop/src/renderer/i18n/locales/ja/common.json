@@ -6444,6 +6444,28 @@
       "standbyHint": "このパソコンの別の {{appName}} インスタンスがリモート接続を使用しています。それを閉じると、このインスタンスが自動的に引き継ぎます。"
     },
     "imBot": {
+      "replyTarget": {
+        "label": "返信方法",
+        "task": "個別のタスク",
+        "taskDescription": "BOT の記憶を共有せず、会話ごとに別のタスクを使います。",
+        "taskHint": "会話ごとに個別のタスクを使うか、返信する BOT を選びます。",
+        "companionHint": "個人メッセージは {{name}} との会話に続きます。グループごとに個別のタスクを使います。",
+        "openCompanion": "{{name}} の記憶と設定",
+        "summary": "{{name}} が返信",
+        "missingCompanion": "BOT が利用できません",
+        "unavailableHint": "別の BOT を選ぶか、個別のタスクに切り替えてください。",
+        "busy": "待機中のメッセージと実行中のタスクが完了してから切り替えてください。",
+        "updateFailed": "返信方法を切り替えられません。接続と BOT の状態を確認してから再試行してください。",
+        "group": "BOT を選択",
+        "searchPlaceholder_one": "{{count}} 個の BOT を検索",
+        "searchPlaceholder_other": "{{count}} 個の BOT を検索",
+        "noMatch": "「{{query}}」に一致する BOT はありません",
+        "newBot": "BOT を作成…",
+        "loadFailed": "現在の返信方法を読み込めません。",
+        "retry": "再読み込み",
+        "loading": "返信方法を読み込んでいます…",
+        "companionSettingsHint": "覚えていること、性格、モデル、権限"
+      },
       "beta": "Beta",
       "groups": {
         "cindy": "公式",

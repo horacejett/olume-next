@@ -1,7 +1,33 @@
 import { showCindyGroup } from './imBotVisibility';
 import type { SettingsSearchModule } from './settingsSearchTypes';
 
+const replyTargetKeywords = [
+  'settings.imBot.replyTarget.label',
+  'settings.imBot.replyTarget.taskHint',
+  'settings.imBot.replyTarget.taskDescription',
+  'settings.imBot.replyTarget.companionSettingsHint',
+  'settings.imBot.replyTarget.group',
+] as const;
+
 export const imBotSettings = {
+  wecom: {
+    id: 'imBot.wecom',
+    tab: 'im-bot',
+    targetId: 'personal-im-wecom',
+    titleKey: 'settings.wecomBot.title',
+    sectionKey: 'settings.imBot.groups.personal',
+    keywordKeys: replyTargetKeywords,
+    aliases: ['WeCom', '企业微信', '企业微信机器人'],
+  },
+  feishu: {
+    id: 'imBot.feishu',
+    tab: 'im-bot',
+    targetId: 'personal-im-feishu',
+    titleKey: 'settings.feishuBot.title',
+    sectionKey: 'settings.imBot.groups.personal',
+    keywordKeys: replyTargetKeywords,
+    aliases: ['Feishu', '飞书', '飞书机器人'],
+  },
   discordChannels: {
     id: 'imBot.discord.channels',
     fallbackTargetId: 'personal-im-discord',
@@ -98,22 +124,8 @@ export default {
       sectionKey: 'settings.imBot.groups.personal',
       aliases: ['WeChat', '微信', '个人微信'],
     },
-    {
-      id: 'imBot.wecom',
-      tab: 'im-bot',
-      targetId: 'personal-im-wecom',
-      titleKey: 'settings.wecomBot.title',
-      sectionKey: 'settings.imBot.groups.personal',
-      aliases: ['WeCom', '企业微信', '企业微信机器人'],
-    },
-    {
-      id: 'imBot.feishu',
-      tab: 'im-bot',
-      targetId: 'personal-im-feishu',
-      titleKey: 'settings.feishuBot.title',
-      sectionKey: 'settings.imBot.groups.personal',
-      aliases: ['Feishu', '飞书', '飞书机器人'],
-    },
+    imBotSettings.wecom,
+    imBotSettings.feishu,
     {
       id: 'imBot.lark',
       tab: 'im-bot',
