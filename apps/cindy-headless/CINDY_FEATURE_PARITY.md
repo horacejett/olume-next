@@ -13,9 +13,9 @@ alone is not sufficient.
 | --- | --- | --- |
 | 评测与运行时 | 筛选任务前校验所有历史通过率。拒绝超过 Node 定时器上限的超时时间。会话关闭成功、失败或超时后都释放定时器。 | `benchmark.test.ts`、`cli.test.ts`、`host.test.ts` |
 | 模型与网关 | 配置和命令行支持 `persistent`，Pi 拒绝该档位，默认仍为 `high`。IPv6 回环地址可以使用 HTTP。 | `profile-generation.test.ts`、`gateway-config.test.ts` |
-| 产品身份与运行环境 | 三套提示词与 OLUME 桌面端一致。示例从仓库工具清单取值，Claude Code 为 `2.1.352`、Codex 为 `0.174.0`、Pi 为 `1.10.0`。保留兼容的程序名、环境变量及提供商标识。 | `prompt-parity.test.ts`、`production-profile-parity.test.ts` |
+| 产品身份与运行环境 | 三套提示词与 OLUME 桌面端一致。示例从仓库工具清单取值，Claude Code 为 `2.1.358`、Codex 为 `0.174.0`、Pi 为 `1.11.0`。保留兼容的程序名、环境变量及提供商标识。 | `prompt-parity.test.ts`、`production-profile-parity.test.ts` |
 
-无界面 Linux 发行包使用 `tools/codex/latest.json` 中的独立命令行版本。桌面工作台使用 `tools/codex-package/latest.json` 中的完整目录包，版本为 `0.179.0`。支持的推理档位仍取决于模型与实际运行程序。此次验证仅覆盖隔离环境中的源码、配置和命令行，未调用在线模型或发布 Linux 发行包。
+无界面 Linux 发行包使用 `tools/codex/latest.json` 中的独立命令行版本。桌面工作台使用 `tools/codex-package/latest.json` 中的完整目录包，版本为 `0.180.0`。支持的推理档位仍取决于模型与实际运行程序。此次验证仅覆盖隔离环境中的源码、配置和命令行，未调用在线模型或发布 Linux 发行包。
 
 ## Upstream integration audit: 2026-10-12
 
