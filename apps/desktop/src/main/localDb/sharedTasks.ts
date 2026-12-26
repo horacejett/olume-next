@@ -1,6 +1,15 @@
+import { sql } from 'drizzle-orm';
 import { parseSharedTaskSnapshot, type SharedTaskIdentity, type SharedTaskSnapshot } from '@cindy/device-link';
 import type { DbClient } from './client/DbClient.js';
 import { CLOSE_SHARED_TASKS_FOR_SESSION_SQL, PREPARE_SHARED_TASKS_FOR_SESSION_SQL } from './sharedTaskClosureSql.js';
+
+// 单个共享 ID 的关闭不可逆。内存宿主尚未恢复时也不能把开放中的任务当作私有。
+export function inboxTargetNotShared() {
+  return sql<number>`NOT EXISTS (
+    SELECT 1 FROM shared_task_events WHERE session_id = sessions.id
+    GROUP BY shared_task_id HAVING MAX(terminal) IS NOT 1
+  )`;
+}
 
 let closureMarker = 0;
 

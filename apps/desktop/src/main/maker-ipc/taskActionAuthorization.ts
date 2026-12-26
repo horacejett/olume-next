@@ -25,6 +25,8 @@ export const TASK_ACTION_TOOLS: ReadonlySet<string> = new Set([
   'advance_session_task_route',
   'archive_sessions',
   'unarchive_sessions',
+  'complete_sessions',
+  'open_session',
   'rename_sessions',
   'move_session',
 ]);
@@ -188,6 +190,19 @@ export class TaskActionAuthorizationError extends Error {
   }
 }
 
+const REVOKED_MESSAGES: ReadonlySet<string> = new Set([
+  'TASK_ACTION_AUTHORIZATION_EXPIRED',
+  'TASK_ACTION_AUTHORIZATION_REQUIRED',
+  'OWNER_SCOPE_CHANGED',
+]);
+
+export function taskActionRevocationCode(error: unknown): string | undefined {
+  if (error instanceof TaskActionAuthorizationError) return 'TASK_ACTION_AUTHORIZATION_EXPIRED';
+  if (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'GROUP_AUTHORIZATION_REQUIRED')
+    return 'GROUP_AUTHORIZATION_REQUIRED';
+  return error instanceof Error && REVOKED_MESSAGES.has(error.message) ? error.message : undefined;
+}
+
 /** Capture once; late callbacks must not pick up another invocation's authority. */
 export function captureTaskActionSyncGuard(): (() => void) | undefined {
   const current = actionContext.getStore();
@@ -198,9 +213,9 @@ export function captureTaskActionSyncGuard(): (() => void) | undefined {
   };
 }
 
-export function hasTaskActionAuthorization(callerSessionId?: string): boolean {
+export function hasTaskActionAuthorization(callerSessionId?: string, tool?: string): boolean {
   const current = actionContext.getStore();
-  return !!current && (!callerSessionId || current.sessionId === callerSessionId);
+  return !!current && (!callerSessionId || current.sessionId === callerSessionId) && (!tool || current.tool === tool);
 }
 
 /** Used by authenticated handoff transport, never returned to the model. */

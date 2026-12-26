@@ -49,7 +49,7 @@
  * turn 主流程。
  */
 
-import { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 
 import { getCurrentDbClientSnapshot, getDbClient } from './client/current';
 import type { TurnInboxPolicy } from '../../shared/liveTaskPriority';
@@ -307,6 +307,7 @@ export async function ackSessionTurnEndedDurable(
 export async function ackSessionTurnEndedIfUnchanged(
   sessionId: string,
   expectedStartedAt: number,
+  scope?: { client: DbClient; assertCommit(): void; where: SQL },
 ): Promise<boolean> {
   if (_quitFrozen) return false;
   const endedAt = Date.now();
@@ -314,11 +315,14 @@ export async function ackSessionTurnEndedIfUnchanged(
   let landed = false;
   await chainWrite(sessionId, async () => {
     try {
-      const db = getDbClient().drizzle;
-      await db
+      const db = (scope?.client ?? getDbClient()).drizzle;
+      scope?.assertCommit();
+      const result = await db
         .update(sessions)
         .set({ lastTurnEndedAt: sql`MAX(COALESCE(${sessions.lastTurnEndedAt}, 0), ${endedAt})` })
-        .where(and(eq(sessions.id, sessionId), eq(sessions.activeTurnStartedAt, expectedStartedAt)));
+        .where(and(eq(sessions.id, sessionId), eq(sessions.activeTurnStartedAt, expectedStartedAt), scope?.where))
+        .run();
+      if (scope && result.changes === 0) return;
       // 读回校验:CAS 未命中(新 turn 已启动)或写失败都算未处置,调用方据此回报 failed。
       const [row] = await db
         .select({
@@ -331,6 +335,7 @@ export async function ackSessionTurnEndedIfUnchanged(
         row?.startedAt === expectedStartedAt &&
         row.endedAt != null &&
         row.endedAt >= expectedStartedAt;
+      scope?.assertCommit();
       if (landed && _onTurnEndedPersisted && row?.endedAt != null) {
         notifyTurnEndedPersisted(sessionId, row.endedAt, notifyContext);
       }
@@ -398,7 +403,7 @@ export function _setBootAtMsForTests(ms: number): void {
  * 启动首拉消费它(见下方两条腿消费周期的说明);但 startedAt < bootAt 的守卫让它
  * 在任何时刻调用都不会把运行中的会话算进来,批量处置因此也可以安全复用。
  */
-export async function listInterruptedPendingRows(client: DbClient = getDbClient()): Promise<
+export async function listInterruptedPendingRows(client: DbClient = getDbClient(), ids?: string[]): Promise<
   { sessionId: string; startedAt: number }[]
 > {
   const rows = await client.drizzle
@@ -407,6 +412,7 @@ export async function listInterruptedPendingRows(client: DbClient = getDbClient(
     .where(
       and(
         eq(sessions.status, 'active'),
+        ids ? inArray(sessions.id, ids) : undefined,
         // 只统计桌面 sidebar 可见来源(含 feishu/slack 等 IM 渠道)——
         // 不可见来源的红点无处展示也无法清除。
         inArray(sessions.source, DESKTOP_TASK_LIST_SESSION_SOURCES),
@@ -459,12 +465,8 @@ export async function listInterruptedPendingSessionIds(): Promise<string[]> {
  *  4. 必须走 `.select().from()` builder(同上函数的 ⚠️):生产 worker 模式的
  *     drizzleProxy 只路由带 toSQL 的 builder,裸 `.all(sql)` 会被静默吞掉。
  */
-export async function listErrorTailPendingRows(): Promise<
-  { sessionId: string; clientId: string }[]
-> {
-  const db = getDbClient().drizzle;
-  const rows = await db
-    .select({ sessionId: messages.sessionId, clientId: messages.clientId })
+export function pendingErrorTailIds(db: DbClient['drizzle'], ids?: string[]) {
+  return db.select({ rowid: sql<number>`"messages".rowid`.as('rowid') })
     .from(sessions)
     // 从每个可见会话按既有 (session_id, created_at) 索引取尾行,再用 rowid 定点读取。
     // 不能从全局 error 候选出发:SQLite 可能选 rewind_at 索引扫描全部未 rewind 消息 (#6513)。
@@ -479,6 +481,7 @@ export async function listErrorTailPendingRows(): Promise<
     .where(
       and(
         eq(sessions.status, 'active'),
+        ids ? inArray(sessions.id, ids) : undefined,
         inArray(sessions.source, DESKTOP_TASK_LIST_SESSION_SOURCES),
         isNull(sessions.hiddenAt),
         // 先取可见尾行,再判 role/dismissed;不能回退到更早的未处理 error。
@@ -488,8 +491,14 @@ export async function listErrorTailPendingRows(): Promise<
           OR json_extract(${messages.content}, '$.dismissed') IS NOT 1)`,
       ),
     );
-  // 尾行判定保证每会话最多一行(同毫秒同 rowid 不可能并存)。
-  return rows;
+}
+
+export async function listErrorTailPendingRows(): Promise<
+  { sessionId: string; clientId: string }[]
+> {
+  const db = getDbClient().drizzle;
+  return db.select({ sessionId: messages.sessionId, clientId: messages.clientId }).from(messages)
+    .where(inArray(sql<number>`"messages".rowid`, pendingErrorTailIds(db)));
 }
 
 /** Native Make failures use the same unresolved-alert projection, not synthetic error rows. */

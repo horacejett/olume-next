@@ -67,9 +67,9 @@ function makeTaskListResult(overrides: Partial<HistoryTaskListResult> = {}): His
   };
 }
 
-async function connectServer(deps: XdtHelperMcpDeps) {
+async function connectServer(deps: XdtHelperMcpDeps, context: LiziMcpSessionContext = DEFAULT_CTX) {
   const provider = createLiziMcpProviders({ enabled: ['cindy_helper'], xdtHelper: deps })[0];
-  const config = provider?.toClaudeSdkConfig(DEFAULT_CTX);
+  const config = provider?.toClaudeSdkConfig(context);
   if (!config || typeof config !== 'object' || !('instance' in config) || !(config.instance instanceof McpServer)) {
     throw new Error('宿主未挂载 cindy_helper');
   }
@@ -87,6 +87,89 @@ async function connectServer(deps: XdtHelperMcpDeps) {
 }
 
 describe('收件箱 MCP 入口与宿主范围', () => {
+  // 移植上游 lizi_xdtHelperMcpServer 的设备发现用例，走当前桌面实际导出的 MCP 接口。
+  it('设备发现保留离线、过期和部分结果，不接受额外参数或回传内部错误', async () => {
+    const directory = {
+      devices: [
+        { deviceId: 'local', deviceName: 'MacBook', local: true, online: true, available: true },
+        { deviceId: 'studio-1', deviceName: 'Studio', local: false, online: false, available: false,
+          unavailableReason: 'REMOTE_DEVICE_OFFLINE' as const },
+      ],
+      crossDeviceAvailable: true, stale: true, partial: true,
+    };
+    const listDevices = vi.fn(async () => directory);
+    const h = await connectServer({ hostServices: { listDevices } });
+    const call = async (args = {}) =>
+      parse(await h.client.callTool({ name: 'call_tool', arguments: { name: 'host_devices', args } }));
+    try {
+      const detail = parse(await h.client.callTool({ name: 'list_tools', arguments: { name: 'host_devices' } }));
+      expect(detail).toMatchObject({ ok: true });
+      expect(await call()).toMatchObject({ ok: true, ...directory });
+      expect(await call({ device: 'studio-1' })).toMatchObject({ errorCode: 'INVALID_ARGS' });
+      expect(listDevices).toHaveBeenCalledOnce();
+      listDevices.mockRejectedValueOnce(new Error('PERMISSION_DENIED'));
+      expect(await call()).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
+      listDevices.mockRejectedValueOnce(new Error('internal relay url'));
+      const failed = await call();
+      expect(failed).toMatchObject({ errorCode: 'DEVICE_DISCOVERY_FAILED' });
+      expect(JSON.stringify(failed)).not.toContain('internal relay url');
+    } finally { await h.close(); }
+  });
+
+  it.each([{ ...DEFAULT_CTX, remoteHostId: 'peer-1' }, { ...DEFAULT_CTX, sessionId: undefined }])(
+    '远端和匿名调用不得读取同账号设备 %#', async context => {
+      const listDevices = vi.fn();
+      const h = await connectServer({ hostServices: { listDevices } }, context);
+      try {
+        expect(parse(await h.client.callTool({ name: 'call_tool', arguments: { name: 'host_devices', args: {} } })))
+          .toMatchObject({ errorCode: 'CAPABILITY_NOT_AVAILABLE' });
+        expect(listDevices).not.toHaveBeenCalled();
+      } finally { await h.close(); }
+    },
+  );
+
+  it('远端 Pi 任务不可调用本机操作，查询过程中更换请求也不能借用权限', async () => {
+    const openSession = vi.fn();
+    const completeSessions = vi.fn();
+    const deps = { openSession, completeSessions };
+    const remote = await connectServer(deps, { ...DEFAULT_CTX, agentKind: 'pi', remoteHostId: 'peer' });
+    try {
+      for (const name of ['open_session', 'complete_sessions']) {
+        expect(parse(await remote.client.callTool({ name: 'call_tool', arguments: { name, args: {} } })))
+          .toMatchObject({ errorCode: 'CAPABILITY_NOT_AVAILABLE' });
+      }
+    } finally { await remote.close(); }
+    let current = true;
+    const local = await connectServer({
+      ...deps, captureInboxCaller: () => () => current,
+      resolveSurface: async () => { current = false; return 'default'; },
+    });
+    try {
+      expect(parse(await local.client.callTool({
+        name: 'call_tool', arguments: { name: 'open_session', args: { session_id: 'target' } },
+      }))).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
+    } finally { await local.close(); }
+    expect(openSession).not.toHaveBeenCalled();
+    expect(completeSessions).not.toHaveBeenCalled();
+  });
+
+  it('设备目录返回前桥接请求改属时，不能把结果交给另一任务', async () => {
+    let sessionId = 'original';
+    const h = await connectServer({
+      captureInboxCaller: () => () => true,
+      hostServices: { listDevices: () => {
+        sessionId = 'replacement';
+        return { devices: [], crossDeviceAvailable: true };
+      } },
+    }, { ...DEFAULT_CTX, getSessionContext: () => ({ ...DEFAULT_CTX, sessionId }) });
+    try {
+      const result = parse(await h.client.callTool({ name: 'call_tool', arguments: { name: 'host_devices', args: {} } }));
+      expect(sessionId).toBe('replacement');
+      expect(result).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
+      expect(result).not.toHaveProperty('devices');
+    } finally { await h.close(); }
+  });
+
   it('缺少回调时不把归档当作完成，也不在搜索与详情中暴露收件箱', async () => {
     const setSessionsStatus = vi.fn();
     const h = await connectServer({

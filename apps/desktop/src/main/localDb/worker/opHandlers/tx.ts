@@ -1,5 +1,6 @@
 import { fastModeToStorage } from '@cindy/maker-shared';
 import { runPluginUsageTransaction } from './pluginUsageTx.js';
+import { assertInboxArchiveCurrent, INBOX_ARCHIVE_SOURCES } from './inboxArchiveGuard.js';
 import { runTaskTagsTransaction } from './taskTagsTx.js';
 import { recordMediaSpend } from './mediaSpendTx.js';
 import { batchAutoReviewProjection, readAutoReviewProjectionTransaction } from '../../autoReviewProjection.js';
@@ -2148,6 +2149,7 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
     "UPDATE sessions SET status = ?, snoozed_until = NULL, snoozed_at = NULL, archived_at = CASE WHEN ? = 'archived' THEN CASE WHEN status = 'archived' THEN archived_at ELSE ? END ELSE NULL END, last_turn_inbox_policy = CASE WHEN ? THEN NULL ELSE last_turn_inbox_policy END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source, archived_at AS archivedAt",
   );
   const transaction = db.transaction(() => {
+    assertInboxArchiveCurrent(db, payload, sessionIds, INBOX_ARCHIVE_SOURCES);
     const applied: Array<{
       sessionId: string;
       title: string | null;

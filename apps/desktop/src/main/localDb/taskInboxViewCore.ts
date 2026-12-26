@@ -21,6 +21,7 @@ import { sessionProjectDirectory } from '@cindy/maker-shared/worktree-paths';
 import { parseSessionCreatedBy, type SessionCreatedBy } from '../../shared/sessionOrigin.js';
 import { isTeammateTaskSession } from '../../shared/sessionSource.js';
 import type { DbClient } from './client/DbClient.js';
+import { inboxTargetNotShared } from './sharedTasks.js';
 import { remoteVisibleSessionSql } from './ipc/botRemoteVisibility.js';
 import {
   botDelegations,
@@ -68,6 +69,7 @@ export interface TaskInboxRow {
   title: string | null;
   status: string;
   source: string;
+  imChannel?: string | null;
   workspaceKind: string | null;
   workingDir: string | null;
   projectDir: string | null;
@@ -469,12 +471,13 @@ const companionNameSql = sql<string | null>`(
   LIMIT 1
 )`;
 
-// OLUME 0136 尚未持久化上游的独立项目与派出来源列。按实际库读取，兼容已有该列的库。
+// OLUME 0136 尚未持久化上游的渠道、独立项目与派出来源列。按实际库读取，兼容已有该列的库。
 // 缺少来源时只采用明确的委派记录。sessions.parent_session_id 表示分叉，与派出无关。
-async function inboxSessionColumns(db: DbClient['drizzle']) {
+export async function inboxSessionColumns(db: DbClient['drizzle']) {
   const columns = await db.select({ name: sql<string>`name` }).from(sql`pragma_table_info('sessions')`);
   const names = new Set(columns.map(column => column.name));
   return {
+    imChannel: names.has('im_channel') ? sql<string | null>`sessions.im_channel` : sql<null>`NULL`,
     projectDir: names.has('project_dir') ? sql<string | null>`sessions.project_dir` : sql<null>`NULL`,
     createdBySession: names.has('created_by_session') ? sql<string | null>`sessions.created_by_session` : sql<null>`NULL`,
   };
@@ -514,6 +517,7 @@ export async function queryVisibleTaskInboxRows(
       status: sessions.status,
       source: sessions.source,
       ...imRouteColumns(sessions),
+      imChannel: columns.imChannel,
       workspaceKind: sessions.workspaceKind,
       workingDir: sessions.workingDir,
       projectDir: columns.projectDir,
@@ -1077,8 +1081,14 @@ export async function queryVisibleOpenSessionTarget(
     .where(
       and(
         eq(sessions.id, sessionId),
-        ne(sessions.status, 'deleted'),
+        inArray(sessions.status, ['active', 'archived']),
         isNull(sessions.hiddenAt),
+        or(ordinaryTaskSourceFilter(), eq(sessions.source, 'bot')),
+        ne(sessions.source, 'shared'),
+        inboxTargetNotShared(),
+        isNull(sessions.orcaRemoteLead),
+        isNull(sessions.remoteHostId),
+        isNull(sessions.agentDeviceId),
         or(isNull(sessions.orcaRole), ne(sessions.orcaRole, 'worker')),
         sql.raw(remoteVisibleSessionSql('sessions')),
       ),

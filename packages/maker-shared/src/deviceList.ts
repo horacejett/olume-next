@@ -46,6 +46,11 @@ export function isControllableDevice(device: DeviceListDeviceLike): boolean {
   return device.online && device.remoteControlEnabled && !device.isSelf && !isMobilePlatform(device.platform);
 }
 
+// Cindy v0.1.198 同账号设备协议。旧版目录可缺少应用标识。
+export function isCindyApp(app: string | null | undefined): boolean {
+  return app == null || app === 'cindy';
+}
+
 /**
  * Mobile clients can control desktop hosts, but they cannot be controlled as remote targets.
  */

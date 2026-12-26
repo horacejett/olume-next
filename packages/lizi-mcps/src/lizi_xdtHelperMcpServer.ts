@@ -106,6 +106,7 @@ import type { XdtHelperHistoryDeps } from './xdt-helper/_history_types.js';
 import type { SessionQueueDeps } from './xdt-helper/list_session_queue.js';
 import type { SessionControlDeps } from './xdt-helper/session_control.js';
 import type { ControlResult, LiziMcpLogger } from './types.js';
+import { registerHostServiceTools, type HostServicesToolCallbacks } from './xdt-helper/host_services.js';
 import { resolveLiziMcpSessionContext } from './session-context.js';
 import { logToolResultErrorCode } from './tool-error-telemetry.js';
 import { withToolCallAuthority, type ToolCallAuthorizer } from './tool-call-authority.js';
@@ -147,7 +148,7 @@ const CALL_TOOL_INPUT = {
 
 // list_tools 入口类目: cindy(自省) / control(会话控制面) / history(聊天历史) / feedback(官方反馈提交) / handoff(session 间 handoff)。
 // 协同 team 工具已拆到独立 cindy_orca server(插件开关 gate)。
-const CATEGORY_ENUM = ['cindy', 'auth', 'control', 'history', 'feedback', 'handoff', 'skills', 'app_update', 'bots'] as const;
+const CATEGORY_ENUM = ['cindy', 'auth', 'discovery', 'control', 'history', 'feedback', 'handoff', 'skills', 'app_update', 'bots'] as const;
 
 /**
  * 类目概览里每个类目的一句话用途 + 作用范围(本机 / 可跨电脑)。只陈述事实:模型在概览
@@ -157,7 +158,8 @@ const CATEGORY_ENUM = ['cindy', 'auth', 'control', 'history', 'feedback', 'hando
 export const HELPER_CATEGORY_DESCRIPTIONS: Record<(typeof CATEGORY_ENUM)[number], string> = {
   cindy: `${BRAND_NAME} 能力说明与当前任务信息；get_capabilities({key:"self-management"}) 是管理自己的任务、定时任务、项目、伙伴的工具索引。本机。`,
   auth: '供应商授权登录（Grok 设备码）。本机。',
-  control: '管理任务与项目：归档/取消归档支持本机与跨电脑（deviceId::sessionId）；改名、移动、标签、排队消息、插话、停止、运行设置、项目列表与增删改仅本机。',
+  discovery: '只读查询同账号电脑及远控可用状态。仅限本机任务。',
+  control: '管理任务与项目：打开与完成收件箱任务仅限本机。归档/取消归档支持本机与跨电脑（deviceId::sessionId）；改名、移动、标签、排队消息、插话、停止、运行设置、项目列表与增删改仅本机。',
   history: '查询任务、工作目录、聊天记录、任务摘要与输入队列。任务列表、搜索、读取聊天记录、任务摘要（get_task_digest）可跨电脑（device 参数 / deviceId::sessionId）；其余本机。',
   feedback: `向 ${BRAND_NAME} 官方提交反馈。`,
   handoff: '给已有任务发消息可跨电脑（target_session_id 传 deviceId::sessionId）。新建普通任务默认在本机，宿主支持跨电脑新建时，可用 device 指定任务和文件所在电脑。',
@@ -252,6 +254,7 @@ interface HelperSurfaceAllow {
   /** null means every registered category. An empty set means none. */
   categories: ReadonlySet<string> | null;
   wecomPdf?: boolean;
+  remote?: boolean;
 }
 
 const WECOM_PDF_TOOL = 'send_wecom_pdf';
@@ -290,6 +293,7 @@ function toolAllowed(
   tool: { name: string; category: string },
 ): boolean {
   if (tool.name === WECOM_PDF_TOOL && !allow.wecomPdf) return false;
+  if (allow.remote && (tool.name === 'open_session' || tool.name === 'complete_sessions')) return false;
   if (!allow.categories) return true;
   return allow.categories.has(tool.category);
 }
@@ -361,8 +365,8 @@ function registerListToolsEntry(
       const descriptions = { ...HELPER_CATEGORY_DESCRIPTIONS };
       for (const t of visibleTools) {
         if (t.name === 'list_tasks') descriptions.history += ' 收件箱视图可查本机或指定电脑（list_tasks）。';
-        if (t.name === 'complete_sessions') descriptions.control += ' 标记本机或指定电脑的收件箱任务完成（complete_sessions）。';
-        if (t.name === 'open_session') descriptions.control += ' 在当前电脑打开本机或指定电脑的任务（open_session）。';
+        if (t.name === 'complete_sessions') descriptions.control += ' 将本机收件箱任务标记为完成（complete_sessions）。';
+        if (t.name === 'open_session') descriptions.control += ' 在当前电脑打开本机任务（open_session）。';
         counts[t.category] = (counts[t.category] ?? 0) + 1;
       }
       return {
@@ -390,9 +394,10 @@ function registerCallToolEntry(
   registry: XdtHelperToolRegistry,
   telemetry: {
     logger?: LiziMcpLogger;
-    getSessionId: () => string | undefined;
     authorizeCall?: ToolCallAuthorizer;
     captureWecomPdf: () => WecomPdfSender | undefined;
+    captureInboxCaller?: XdtHelperMcpDeps['captureInboxCaller'];
+    getContext: () => XdtHelperMcpSessionCtx;
   },
   allowedSurface: () => Promise<HelperSurfaceAllow>,
 ): void {
@@ -401,12 +406,26 @@ function registerCallToolEntry(
     D_CALL_TOOL,
     CALL_TOOL_INPUT,
     async ({ name, args }) => {
+      // 入口的上下文可能来自请求作用域。核对实时归属，不能把新请求的 sessionId 交给旧操作。
+      let current: (() => boolean) | undefined;
+      if (telemetry.captureInboxCaller && (name === 'host_devices' || name === 'complete_sessions' || name === 'open_session')) {
+        const caller = telemetry.getContext();
+        const checkInput = telemetry.captureInboxCaller(caller, name);
+        current = () => {
+          const live = telemetry.getContext();
+          return live.sessionId === caller.sessionId && live.sessionInstanceId === caller.sessionInstanceId &&
+            live.remoteHostId === caller.remoteHostId && checkInput();
+        };
+      }
+      const denied = () => errorPayload('PERMISSION_DENIED', '当前调用无权使用此工具。');
+      if (current && !current()) return denied();
       // Capture the original turn before task authorization can yield.
       const send = name === WECOM_PDF_TOOL ? telemetry.captureWecomPdf() : undefined;
       if (name === WECOM_PDF_TOOL && !send) {
         return errorPayload('CAPABILITY_NOT_AVAILABLE', '请从企业微信会话发起 PDF 发送。');
       }
       const allowed = await allowedSurface();
+      if (current && !current()) return denied();
       const definition = registry.get(name);
       if (definition && !toolAllowed(allowed, definition)) {
         return errorPayload(
@@ -417,12 +436,16 @@ function registerCallToolEntry(
       const result = definition
         ? await withToolCallAuthority(
           telemetry.authorizeCall,
-          { sessionId: telemetry.getSessionId(), server: 'cindy_helper', tool: name, args },
-          () => registry.call(name, args, send ? wecomPdfHandler(send) : undefined),
+          { sessionId: telemetry.getContext().sessionId, server: 'cindy_helper', tool: name, args },
+          async () => {
+            if (current && !current()) return denied();
+            return registry.call(name, args, send ? wecomPdfHandler(send) : undefined);
+          },
         )
         : errorPayload('UNKNOWN_TOOL', 'Unknown helper tool.', {
             available: registry.list().filter((tool) => toolAllowed(allowed, tool)).map((tool) => tool.name),
           });
+      if (name === 'host_devices' && current && !current()) return denied();
       // errorCode 遥测:UNKNOWN_TOOL / INVALID_ARGS / 业务 errorCode 返回给模型自纠
       // 之前在这里落一条日志,否则 agent 犯错→自纠 的事件在日志里完全不存在。
       logToolResultErrorCode({
@@ -430,7 +453,7 @@ function registerCallToolEntry(
         server: 'cindy_helper',
         tool: name,
         result,
-        sessionId: telemetry.getSessionId(),
+        sessionId: telemetry.getContext().sessionId,
       });
       return result;
     },
@@ -849,6 +872,12 @@ export interface XdtHelperMcpDeps {
    * search_chat_history) 会被注册; 不注入则这四个工具不出现在 list_tools 里。
    */
   history?: XdtHelperHistoryDeps;
+  hostServices?: HostServicesToolCallbacks;
+  /** 在首次异步检查前绑定本次输入，避免旧请求借用下一轮的授权。 */
+  captureInboxCaller?: (
+    context: XdtHelperMcpSessionCtx,
+    tool: 'host_devices' | 'open_session' | 'complete_sessions',
+  ) => () => boolean;
   /** 由宿主独立提供。完成不等于归档，无桌面窗口时不注册打开操作。 */
   completeSessions?: CompleteSessionsDeps['completeSessions'];
   openSession?: OpenSessionDeps['openSession'];
@@ -958,9 +987,11 @@ export function createXdtHelperMcpServer(
     // Remote Pi retains the regular helper surface, but a remote task cannot
     // check the local desktop updater; keep that unavailable tool undiscoverable.
     if (context.remoteHostId) defaultCategories.delete('app_update');
+    if (context.remoteHostId || !sessionId) defaultCategories.delete('discovery');
     const allow = (categories: ReadonlySet<string>): HelperSurfaceAllow => ({
       categories,
       wecomPdf: Boolean(captureWecomPdf()),
+      remote: !!context.remoteHostId,
     });
     if (!sessionId) return allow(remoteBotOnly ? new Set() : defaultCategories);
     if (!deps.resolveSurface) return allow(remoteBotOnly ? new Set(['auth', 'cindy']) : defaultCategories);
@@ -1061,6 +1092,9 @@ export function createXdtHelperMcpServer(
     registerUnarchiveSessionsTool(registry, archiveDeps);
   }
 
+  if (deps.hostServices) {
+    registerHostServiceTools(registry, deps.hostServices, () => resolveLiziMcpSessionContext(sessionCtx));
+  }
   if (deps.completeSessions) {
     registerCompleteSessionsTool(registry, {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
@@ -1186,8 +1220,9 @@ export function createXdtHelperMcpServer(
     logger: deps.logger,
     // per-call 解析:codex HTTP bridge 的 server factory 阶段 ctx 是空的,
     // tool-call 阶段由 AsyncLocalStorage 恢复,所以 sessionId 必须调用时再取。
-    getSessionId: () => resolveLiziMcpSessionContext(sessionCtx).sessionId,
     captureWecomPdf,
+    getContext: () => resolveLiziMcpSessionContext(sessionCtx),
+    captureInboxCaller: deps.captureInboxCaller,
     ...(deps.authorizeCall ? { authorizeCall: deps.authorizeCall } : {}),
   }, allowedSurface);
 

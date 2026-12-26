@@ -36,16 +36,17 @@ export interface CompleteSessionsDeps {
     deviceId: string | null;
     sessionIds: string[];
     callerSessionId?: string;
+    callerSessionInstanceId?: string;
   }): Promise<CompleteSessionsResult>;
 }
 
 const DESCRIPTION =
   `批量将 ${BRAND_NAME} 任务在收件箱里标记「完成」，与界面收件箱「完成」按钮同一规则：` +
   '普通任务会归档（可逆、不删数据，可用 unarchive_sessions 恢复）；' +
-  '已置顶或绑定启用中自动化的任务保持活跃、不归档也不回收工作目录，改为写入已处理时间移出「待处理」回到置顶区或进行中。' +
+  '已置顶、渠道绑定可确认或绑定启用中自动化的任务保持活跃、不归档也不回收工作目录，改为写入已处理时间移出「待处理」回到置顶区或进行中。' +
   '如果某条任务在提交前有新活动到达，会返回 PRECONDITION_FAILED 留在待处理中避免误清。' +
-  '每批 1–50 个本机任务或同一台远程电脑的 deviceId::sessionId（来自 list_tasks / list_sessions），不能混传多台电脑；普通任务不能归档当前调用任务本身。' +
-  '本机与远程均按顺序写入，首次失败即停止并返回已完成、失败及未执行项；REMOTE_RESULT_UNKNOWN 表示失败项可能已生效，先查询状态再决定是否重试。' +
+  '当前桌面每批可完成 1–50 个本机任务，不支持跨机、共享、受管或运行中的任务。普通任务不能归档调用任务本身。' +
+  '预检通过后按顺序写入，首次失败即停止并返回已完成、失败及未执行项。' +
   '失败码: NOT_FOUND / PRECONDITION_FAILED / NO_SESSION_CONTEXT / HOST_NOT_READY / INVALID_ARGS / REMOTE_*。';
 
 export function registerCompleteSessionsTool(
@@ -58,7 +59,7 @@ export function registerCompleteSessionsTool(
     description: DESCRIPTION,
     inputShape: {
       session_ids: stringArrayParam(z.array(z.string().min(1)).min(1).max(MAX_BATCH_SIZE)).describe(
-        `同一台电脑的 session id 列表；远程用 deviceId::sessionId（来自 list_tasks / list_sessions）。一次最多 ${MAX_BATCH_SIZE} 个。`,
+        `本机任务 ID 列表，可从 list_tasks 或 list_sessions 查询。一次最多 ${MAX_BATCH_SIZE} 个。`,
       ),
     },
     handler: async ({ session_ids }) => {
@@ -96,6 +97,7 @@ export function registerCompleteSessionsTool(
         deviceId: targetDeviceId,
         sessionIds: ids,
         callerSessionId: ctx.sessionId,
+        ...(ctx.sessionInstanceId ? { callerSessionInstanceId: ctx.sessionInstanceId } : {}),
       });
       const qualify = (id: string) => (targetDeviceId ? `${targetDeviceId}::${id}` : id);
       const changed = result.changed.map((item) => ({

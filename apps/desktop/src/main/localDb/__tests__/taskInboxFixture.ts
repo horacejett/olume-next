@@ -7,6 +7,11 @@ export function createTaskInboxFixture() {
   const raw = new Database(':memory:');
   for (const table of [
     schema.sessions,
+    schema.taskTags,
+    schema.sessionTaskTags,
+    schema.pluginTaskRequests,
+    schema.imBindings,
+    schema.sharedTaskEvents,
     schema.messages,
     schema.botProfiles,
     schema.botProfileVersions,

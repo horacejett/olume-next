@@ -86,6 +86,10 @@ CREATE TABLE sessions (
   fast_mode INTEGER NOT NULL DEFAULT 0,
   cleared_at INTEGER,
   pinned_at INTEGER,
+  hidden_at INTEGER,
+  orca_remote_lead TEXT,
+  feishu_open_id TEXT,
+  feishu_bot_app_id TEXT,
   snoozed_until INTEGER, snoozed_at INTEGER, archived_at INTEGER, inbox_handled_at INTEGER, last_activity_at INTEGER,
   user_send_at INTEGER,
   agent_kind TEXT NOT NULL DEFAULT 'cc',
@@ -112,6 +116,8 @@ CREATE TABLE sessions (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE schedules (status TEXT, target_session_id TEXT);
+CREATE TABLE bot_session_links (session_id TEXT, bot_id TEXT);
 CREATE TABLE shared_task_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
   shared_task_id TEXT NOT NULL,
@@ -1885,6 +1891,97 @@ describe('db worker tx handlers', () => {
         await expect(read()).resolves.toEqual([{
           status: 'active', snoozed_at: null, snoozed_until: null, archived_at: null,
         }]);
+      }, { useInlineWorker });
+    },
+  );
+
+  it.each([false, true])(
+    '收件箱归档在写入时拒绝新活动、受管任务和绑定变化，保留原有状态 (inline=%s)',
+    async (useInlineWorker) => {
+      await withClient(async (client) => {
+        const archive = (id: string, inboxExpectedActivity: string | null) => client.tx('sessions.setStatus', {
+          sessionIds: [id], status: 'archived', closeSharedTasks: true, inboxExpectedActivity,
+        });
+        const original = new Date(1).toISOString();
+        const conflict = { code: 'PRECONDITION_FAILED' };
+        await seedSession(client, 'inbox');
+        await client.exec("UPDATE sessions SET snoozed_until = 7 WHERE id = 'inbox'");
+        await expect(archive('inbox', null)).rejects.toMatchObject(conflict);
+        const changes = [
+          'last_activity_at = 2', 'user_send_at = 2', 'pinned_at = 1', 'hidden_at = 1',
+          "status = 'archived'", "status = 'deleted'", "orca_role = 'worker'", "orca_remote_lead = '{}'",
+          "remote_host_id = 'host'", "agent_device_id = 'device'",
+          "source = 'bot'", "source = 'shared'", "source = 'plugin'", "source = 'feishu-hook'",
+          "source = 'slack'", "im_default_route = '{}'", "im_bot_context_id = 'bot'", "im_user_id = 'user'",
+          "feishu_open_id = 'open'", "feishu_bot_app_id = 'app'",
+        ];
+        for (const [index, change] of changes.entries()) {
+          const id = `changed-${index}`;
+          await seedSession(client, id);
+          await client.exec('UPDATE sessions SET ' + change + ' WHERE id = ?', [id]);
+          await expect(archive(id, original), change).rejects.toMatchObject(conflict);
+        }
+        await client.exec("INSERT INTO bot_session_links VALUES ('inbox', 'bot')");
+        await expect(archive('inbox', original)).rejects.toMatchObject(conflict);
+        await client.exec('DELETE FROM bot_session_links');
+        await client.exec("INSERT INTO im_bindings VALUES ('slack', 'bot', 'user', '', 'inbox', 1, NULL)");
+        await expect(archive('inbox', original)).rejects.toMatchObject(conflict);
+        await client.exec('DELETE FROM im_bindings');
+        await client.exec('ALTER TABLE sessions ADD COLUMN im_channel TEXT');
+        await client.exec("UPDATE sessions SET im_channel = 'slack' WHERE id = 'inbox'");
+        await expect(archive('inbox', original)).rejects.toMatchObject(conflict);
+        expect(await client.queryOne("SELECT status, archived_at, snoozed_until FROM sessions WHERE id = 'inbox'"))
+          .toEqual({ status: 'active', archived_at: null, snoozed_until: 7 });
+        await client.exec("UPDATE sessions SET im_channel = NULL, last_activity_at = 2 WHERE id = 'inbox'");
+        await expect(archive('inbox', new Date(2).toISOString())).resolves.toMatchObject([{ status: 'archived' }]);
+      }, { useInlineWorker });
+    },
+  );
+
+  it.each([false, true])(
+    '收件箱归档拒绝仍在跟进或共享的任务，解除后允许重试 (inline=%s)',
+    async (useInlineWorker) => {
+      await withClient(async (client) => {
+        await seedSession(client, 'lead', { userSendAt: null });
+        await seedSession(client, 'worker', { orcaRole: 'worker' });
+        const archive = () => client.tx('sessions.setStatus', {
+          sessionIds: ['lead'], status: 'archived', closeSharedTasks: true, inboxExpectedActivity: null,
+        });
+        const conflict = { code: 'PRECONDITION_FAILED' };
+        await client.exec("INSERT INTO schedules VALUES ('active', 'lead')");
+        await expect(archive()).rejects.toMatchObject(conflict);
+        await client.exec("UPDATE schedules SET target_session_id = 'worker'");
+        await client.exec("INSERT INTO orca_teams (id, lead_session_id, created_at, updated_at) VALUES ('team', 'lead', 1, 1)");
+        await client.exec("INSERT INTO orca_workers (id, team_id, session_id, created_at, updated_at) VALUES ('w', 'team', 'worker', 1, 1)");
+        await expect(archive()).rejects.toMatchObject(conflict);
+        await client.exec("UPDATE orca_workers SET execution_device_id = 'remote'");
+        await client.exec(`INSERT INTO shared_task_events (shared_task_id, session_id, revision, kind, terminal, recorded_at)
+          VALUES ('old', 'lead', 1, 'authority', 0, 1), ('old', 'lead', 2, 'authority', 1, 2),
+                 ('new', 'lead', 1, 'authority', 0, 3)`);
+        await expect(archive()).rejects.toMatchObject(conflict);
+        expect(await client.query("SELECT id FROM shared_task_events WHERE kind = 'local-close'")).toEqual([]);
+        await client.exec("UPDATE shared_task_events SET terminal = 1 WHERE shared_task_id = 'new'");
+        await expect(archive()).resolves.toMatchObject([{ sessionId: 'lead', status: 'archived' }]);
+      }, { useInlineWorker });
+    },
+  );
+
+  it.each([false, true])(
+    '收件箱归档仅接受单项和有效时间，普通批量归档仍按原规则处理 (inline=%s)',
+    async (useInlineWorker) => {
+      await withClient(async (client) => {
+        await seedSession(client, 'pinned', { pinnedAt: 2 });
+        await seedSession(client, 'other');
+        const request = { sessionIds: ['pinned', 'other'], status: 'archived' as const };
+        const invalid = { code: 'INVALID_ARGS' };
+        await expect(client.tx('sessions.setStatus', { ...request, inboxExpectedActivity: null })).rejects.toMatchObject(invalid);
+        await expect(client.tx('sessions.setStatus', {
+          sessionIds: ['other'], status: 'active', inboxExpectedActivity: null,
+        })).rejects.toMatchObject(invalid);
+        await expect(client.tx('sessions.setStatus', {
+          sessionIds: ['other'], status: 'archived', inboxExpectedActivity: 'invalid',
+        })).rejects.toMatchObject(invalid);
+        await expect(client.tx('sessions.setStatus', request)).resolves.toHaveLength(2);
       }, { useInlineWorker });
     },
   );

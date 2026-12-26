@@ -370,6 +370,7 @@ async function writeSessionPatch(
   setObj: ReturnType<typeof sessionPatchToRow>,
   status: unknown,
   inboxHandled?: string | null | { reopen: string },
+  inboxGuard?: SQL,
 ): Promise<void> {
   if (Object.keys(setObj).length === 0) return;
   const deletedIsTerminal = status === 'active' || status === 'archived';
@@ -384,7 +385,7 @@ async function writeSessionPatch(
     .update(sessions)
     .set(effectiveSetObj)
     .where(
-      inboxHandled !== undefined ? inboxHandledWhere(sessionId, inboxHandled) : deletedIsTerminal
+      inboxHandled !== undefined ? and(inboxHandledWhere(sessionId, inboxHandled), inboxGuard) : deletedIsTerminal
         ? and(eq(sessions.id, sessionId), ne(sessions.status, 'deleted'))
         : eq(sessions.id, sessionId),
     )
@@ -2540,7 +2541,7 @@ export async function patchSessionMetaInDb(
     snoozedUntil?: string | null;
     inboxHandled?: string | null | { reopen: string };
   },
-  options: { routeLockHeld?: boolean; signal?: AbortSignal; beforeWrite?: () => void } = {},
+  options: { routeLockHeld?: boolean; signal?: AbortSignal; beforeWrite?: () => void; inboxGuard?: SQL } = {},
 ): Promise<ReturnType<typeof sessionToCamel>> {
   const ownerScope = captureOwnerScope();
   validateSnoozeTime(patch.snoozedUntil);
@@ -2604,7 +2605,7 @@ export async function patchSessionMetaInDb(
       // All asynchronous preparation has finished. Once this write is issued,
       // cancellation does not roll back a committed lifecycle transition.
       if (options.signal?.aborted) throwIpcError('PRECONDITION_FAILED', 'Session send aborted');
-      await writeSessionPatch(db, sessionId, setObj, patch.status, patch.inboxHandled);
+      await writeSessionPatch(db, sessionId, setObj, patch.status, patch.inboxHandled, options.inboxGuard);
     }
     const row = await selectSessionWithCount(db, sessionId);
     if (!row) throwIpcError('NOT_FOUND', 'Session 不存在');
@@ -2622,6 +2623,8 @@ export async function patchSessionMetaInDb(
     options.beforeWrite?.();
     assertArchiveReady();
   });
+  // 收件箱已提交时，保留结果但不向新账号的窗口或后台服务发布。
+  if (options.inboxGuard && !isOwnerScopeCurrent(ownerScope)) return updated;
   if (updated.status === 'deleted' && isOwnerScopeCurrent(ownerScope)) {
     clearSessionAttention(sessionId, 'explicit');
   }
@@ -2801,6 +2804,7 @@ export async function setSessionsStatusInDb(
   sessionIds: string[],
   status: 'active' | 'archived',
   beforeMutation?: () => Promise<void>,
+  inboxExpectedActivity?: string | null,
 ): Promise<SessionStatusChangeRow[]> {
   if (sessionIds.length === 0) return [];
   const ownerScope = captureOwnerScope();
@@ -2823,7 +2827,7 @@ export async function setSessionsStatusInDb(
       }
       await beforeMutation?.();
       const rows = await dbClient.tx('sessions.setStatus', status === 'archived'
-        ? { sessionIds, status, closeSharedTasks: true }
+        ? { sessionIds, status, closeSharedTasks: true, ...(inboxExpectedActivity !== undefined && { inboxExpectedActivity }) }
         : { sessionIds, status }).catch((err) => {
           const code = (err as { code?: string }).code;
           const message = err instanceof Error ? err.message : String(err);

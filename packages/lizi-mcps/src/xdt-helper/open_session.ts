@@ -18,12 +18,13 @@ export interface OpenSessionDeps {
     sessionId: string;
     deviceId: string | null;
     callerSessionId?: string;
+    callerSessionInstanceId?: string;
   }): Promise<OpenSessionResult>;
 }
 
 const DESCRIPTION =
-  `在当前电脑的 ${BRAND_NAME} 桌面主窗口中打开并切换到指定的可见任务或伙伴对话。` +
-  '支持本机任务 ID 或同账号其他电脑的 deviceId::sessionId（来自 list_tasks / list_sessions）。' +
+  `在当前电脑的 ${BRAND_NAME} 桌面主窗口中打开并切换到指定的可见任务或 BOT 对话。` +
+  '本机使用 list_tasks 或 list_sessions 返回的任务 ID。跨机打开需要宿主支持，当前桌面仅支持本机。' +
   '只切换界面导航，不发送消息、不修改任务状态。无桌面窗口的宿主（如无界面云主机）不提供本工具。';
 
 export function registerOpenSessionTool(
@@ -39,7 +40,7 @@ export function registerOpenSessionTool(
         .string()
         .min(1)
         .max(512)
-        .describe('要打开的任务 ID；另一台电脑上的任务传 deviceId::sessionId（来自 list_tasks / list_sessions）。'),
+        .describe('要打开的本机任务 ID，可从 list_tasks 或 list_sessions 查询。'),
     },
     handler: async ({ session_id }) => {
       const parsed = parseInboxTarget(session_id);
@@ -59,6 +60,7 @@ export function registerOpenSessionTool(
         sessionId: parsed.sessionId,
         deviceId: parsed.deviceId,
         callerSessionId: ctx.sessionId,
+        ...(ctx.sessionInstanceId ? { callerSessionInstanceId: ctx.sessionInstanceId } : {}),
       });
       if (!result.ok) {
         if (result.errorCode === 'HOST_NOT_READY') {

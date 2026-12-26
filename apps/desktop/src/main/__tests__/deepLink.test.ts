@@ -11,6 +11,8 @@ import { app, type BrowserWindow } from 'electron';
 import { previewProviderImport } from '../provider-import/providerImport';
 import { registerWindowsDeepLinkName } from '../deepLinkWindowsRegistration';
 import { DEEP_LINK_SCHEMES } from '../../shared/deepLinkSchemes';
+import { beginAppSessionBoundary, commitVolatileAppSession } from '../appSessionState';
+import { markAppContentWindow } from '../windowFocusClassifier';
 
 // 解析和主窗口交接使用合成 Electron 对象，不初始化真实 app 或注册系统协议。
 vi.mock('electron', () => ({
@@ -18,6 +20,9 @@ vi.mock('electron', () => ({
   BrowserWindow: class {},
 }));
 vi.mock('../deepLinkWindowsRegistration', () => ({ registerWindowsDeepLinkName: vi.fn() }));
+vi.mock('../maker-host/override-settings-file.js', () => ({
+  createOverrideSettingsFile: () => ({ read: () => ({ activeMode: 'signed-out' }) }),
+}));
 
 // logger 依赖 electron-log + app path, 在测试里要么 mock 要么吞日志。给个 noop logger。
 const logs = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
@@ -40,6 +45,7 @@ import {
   OPEN_SHARE_FILE_FLAG,
   focusMainWindow,
   handleIncomingDeepLink,
+  openReadyMainWindowSession,
   openMainWindowVoiceSettings,
   setDeepLinkMainWindow,
   takePendingDeepLink,
@@ -227,6 +233,123 @@ describe('user-initiated main-window focus', () => {
 
     expect(calls).toEqual(['show', 'restore', 'app.focus', 'moveTop', 'window.focus']);
     setDeepLinkMainWindow(null);
+  });
+});
+
+describe('MCP 本机任务打开', () => {
+  const url = 'http://localhost:5173';
+  beforeEach(() => {
+    vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', url);
+    vi.stubGlobal('MAIN_WINDOW_VITE_NAME', 'main_window');
+    commitVolatileAppSession('cloud', 'owner-a');
+  });
+
+  afterEach(() => {
+    setDeepLinkMainWindow(null);
+    commitVolatileAppSession('signed-out');
+    vi.unstubAllGlobals();
+  });
+
+  function createWindow() {
+    const webContents = {
+      mainFrame: { url, parent: null },
+      isDestroyed: vi.fn(() => false),
+      isCrashed: vi.fn(() => false),
+      isLoading: vi.fn(() => false),
+      send: vi.fn(),
+    };
+    const focus = vi.fn();
+    const win = {
+      isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
+      focus, moveTop: vi.fn(), setAlwaysOnTop: vi.fn(), webContents,
+    } as unknown as BrowserWindow;
+    markAppContentWindow(win);
+    setDeepLinkMainWindow(win);
+    const mount = () => takePendingDeepLinkFromRenderer({
+      sender: win.webContents, senderFrame: win.webContents.mainFrame,
+    });
+    return { focus, webContents, mount };
+  }
+
+  it('只向已订阅导航的主窗口发一次，聚焦后再次核对任务授权', () => {
+    const { focus, webContents, mount } = createWindow();
+    const guard = vi.fn();
+    expect(openReadyMainWindowSession('task', guard)).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+    expect(mount()).toBeNull();
+    guard.mockClear();
+    expect(openReadyMainWindowSession('task', guard)).toBe(true);
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(webContents.send).toHaveBeenCalledExactlyOnceWith('deep-link:navigate', { type: 'session', id: 'task' });
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it('窗口缺失或未就绪时不缓存 MCP 请求，也不覆盖外部深链', () => {
+    setDeepLinkMainWindow(null);
+    handleIncomingDeepLink('olume-next://session/external-task', 'open-url');
+    expect(openReadyMainWindowSession('task', vi.fn())).toBe(false);
+    const { mount, webContents, focus } = createWindow();
+    expect(mount()).toEqual({ type: 'session', id: 'external-task' });
+    for (const unavailable of [webContents.isLoading, webContents.isDestroyed, webContents.isCrashed]) {
+      unavailable.mockReturnValueOnce(true);
+      expect(openReadyMainWindowSession('task', vi.fn())).toBe(false);
+    }
+    webContents.mainFrame.url = 'https://outside.invalid/';
+    expect(openReadyMainWindowSession('task', vi.fn())).toBe(false);
+    Object.defineProperty(webContents.mainFrame, 'url', { get() { throw new Error('Render frame was disposed'); } });
+    expect(openReadyMainWindowSession('task', vi.fn())).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+    expect(webContents.send).not.toHaveBeenCalled();
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it('切换中或已切换账号时拒绝旧页面，等新页面订阅后才能重试', () => {
+    const { mount, webContents, focus } = createWindow();
+    mount();
+    const release = beginAppSessionBoundary();
+    try {
+      expect(openReadyMainWindowSession('old', vi.fn())).toBe(false);
+    } finally {
+      release();
+    }
+    commitVolatileAppSession('signed-out');
+    expect(mount()).toBeNull();
+    expect(openReadyMainWindowSession('old', vi.fn())).toBe(false);
+    commitVolatileAppSession('cloud', 'owner-b');
+    expect(openReadyMainWindowSession('new', vi.fn())).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+    expect(mount()).toBeNull();
+    expect(openReadyMainWindowSession('new', vi.fn())).toBe(true);
+    expect(webContents.send).toHaveBeenCalledExactlyOnceWith('deep-link:navigate', { type: 'session', id: 'new' });
+  });
+
+  it('聚焦时账号代次变化、主页面重载或授权失效都不发送', () => {
+    const { mount, webContents, focus } = createWindow();
+    mount();
+    focus.mockImplementationOnce(() => commitVolatileAppSession('cloud', 'owner-a', true));
+    expect(openReadyMainWindowSession('task', vi.fn())).toBe(false);
+    focus.mockImplementationOnce(() => { webContents.mainFrame = { url, parent: null }; });
+    expect(openReadyMainWindowSession('task', vi.fn())).toBe(false);
+    expect(mount()).toBeNull();
+    const guard = vi.fn<() => void>(() => { throw new Error('expired'); }).mockImplementationOnce(() => undefined);
+    expect(() => openReadyMainWindowSession('task', guard)).toThrow('expired');
+    expect(webContents.send).not.toHaveBeenCalled();
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it('窗口关闭或发送失败时不交给后来的主窗口', () => {
+    const { focus, webContents, mount } = createWindow();
+    mount();
+    webContents.send.mockImplementationOnce(() => { throw new Error('closed'); });
+    expect(openReadyMainWindowSession('task', vi.fn())).toBe(false);
+    const next = createWindow();
+    expect(next.mount()).toBeNull();
+    next.focus.mockImplementationOnce(() => setDeepLinkMainWindow(null));
+    expect(openReadyMainWindowSession('task', vi.fn())).toBe(false);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(next.webContents.send).not.toHaveBeenCalled();
+    expect(takePendingDeepLink()).toBeNull();
   });
 });
 

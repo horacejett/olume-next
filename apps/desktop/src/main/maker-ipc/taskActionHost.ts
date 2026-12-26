@@ -108,12 +108,16 @@ export function createDesktopTaskActionAuthorizer(deps: {
         const input = deps.input(sessionId);
         const scheduled = !caller.botId && caller.source !== 'bot' &&
           deps.getSession(sessionId)?.getCurrentTurnOrigin()?.kind === 'scheduler';
+        // 收件箱操作即使来自普通任务，也要保留本轮确认依据供写入和导航前复核。
+        const inboxAction = call.tool === 'open_session' || call.tool === 'complete_sessions';
+        if (inboxAction && (caller.source === 'shared' || input.permission?.planModeEnabled ||
+            input.permission?.permissionMode === 'plan')) throw new Error('TASK_ACTION_AUTHORIZATION_REQUIRED');
         // User-authored ordinary work retains the existing Agent permission flow.
         if (
           !caller.botId &&
           caller.source !== 'bot' &&
           caller.source !== 'scheduler' &&
-          !input.automatic && !scheduled
+          !input.automatic && !scheduled && !inboxAction
         )
           return null;
         if (caller.botId && (caller.botStatus !== 'active' || caller.archivedAt !== null))
@@ -138,7 +142,7 @@ export function createDesktopTaskActionAuthorizer(deps: {
           && permission.planModeEnabled === false
           && permission.isCurrent?.() === true;
         const assertPermissionCurrent = () => {
-          if (runtimePermissionApplies && permission?.isCurrent?.() !== true)
+          if ((runtimePermissionApplies || (inboxAction && permission)) && permission?.isCurrent?.() !== true)
             throw new Error('TASK_ACTION_AUTHORIZATION_EXPIRED');
         };
         const useRuntimePermissions = ownerInput || runtimePermissionApplies;
@@ -225,6 +229,9 @@ export function createDesktopTaskActionAuthorizer(deps: {
           const [fresh] = await db.drizzle
             .select({
               status: sessions.status,
+              source: sessions.source,
+              botId: botSessionLinks.botId,
+              role: botSessionLinks.role,
               clearedAt: sessions.clearedAt,
               botStatus: botProfiles.status,
               archivedAt: botSessionLinks.archivedAt,
@@ -237,6 +244,8 @@ export function createDesktopTaskActionAuthorizer(deps: {
           if (
             !fresh ||
             fresh.status === 'deleted' ||
+            (inboxAction && (fresh.status !== 'active' || fresh.source !== caller.source ||
+              fresh.botId !== caller.botId || fresh.role !== caller.role)) ||
             fresh.clearedAt !== caller.clearedAt ||
             (caller.botId && (fresh.botStatus !== 'active' || fresh.archivedAt !== null))
           )

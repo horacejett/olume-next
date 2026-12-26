@@ -269,6 +269,9 @@ describe('collab send outcome semantics', () => {
     const orcaProvider = providers.find((provider) => provider.name === 'cindy_orca');
     expect(mockState.capturedProvidersConfig?.xdtHelper).toMatchObject({
       botCapabilities,
+      openSession: expect.any(Function),
+      completeSessions: expect.any(Function),
+      hostServices: { listDevices: expect.any(Function) },
       history: {
         listTasks: expect.any(Function),
         resolveCallerTaskOwner: expect.any(Function),

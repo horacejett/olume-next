@@ -43,6 +43,7 @@ import { z } from 'zod';
 export type XdtHelperToolCategory =
   | 'cindy'
   | 'auth'
+  | 'discovery'
   | 'history'
   | 'control'
   | 'feedback'
