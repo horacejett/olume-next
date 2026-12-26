@@ -344,6 +344,31 @@ try {
   }
 
   if (isolatedDrain) {
+    step = "isolated-active-websocket";
+    const socket = new WebSocket("ws://127.0.0.1:8793/v1/ws");
+    const wait = event => once(socket, event, { signal: AbortSignal.timeout(3000) });
+    const receive = async () => JSON.parse((await wait("message"))[0].data);
+    await wait("open");
+    const ready = receive();
+    socket.send(JSON.stringify({ type: "auth", token: host }));
+    const handshake = await ready;
+    assert.equal(handshake.type, "ready");
+    assert.equal(handshake.heartbeatSeconds, 20);
+    assert.equal((await control(worker, "commit", "busy", await pause())).reason, "traffic");
+    // 等待跨过一个服务端 ping 和 pong 期限，排空被拒后原连接仍须能订阅和确认。
+    await sleep(29_000);
+    assert.equal(socket.readyState, WebSocket.OPEN);
+    const changes = receive();
+    const scope = "actor:" + handshake.actorId;
+    socket.send(JSON.stringify({ type: "subscribe", scope, after: "0" }));
+    const batch = await changes;
+    assert.equal(batch.type, "changes");
+    assert.equal(batch.scope, scope);
+    socket.send(JSON.stringify({ type: "ack", scope, cursor: batch.cursor }));
+    const closed = wait("close");
+    socket.close();
+    await closed;
+
     step = "paused-lease-and-clean-handoff";
     const paused = await pause();
     assert.equal((await lease.report("heartbeat")).status, "running");
@@ -442,7 +467,7 @@ try {
     status: "ok", artifacts, pids: pidHistory, healthChecks: healthy,
     cliChecks, unchangedCompanionAndObjectDb: true, candidateWritesSurvived: true,
     ...(isolatedDrain
-      ? { isolatedDrain: true, failedActivationHeld: true, staleGenerationsRejected: true }
+      ? { isolatedDrain: true, websocketPreserved: true, failedActivationHeld: true, staleGenerationsRejected: true }
       : { mediaVerified: true }),
     continuingAfterRollback: true,
   }));
