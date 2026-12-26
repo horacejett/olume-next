@@ -1,3 +1,4 @@
+import { SUPPORTED_LOCALES } from '../../../shared/locale';
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import {
   isPortableRendererPrefKey,
@@ -37,6 +38,11 @@ export function diffPortableRendererPrefs(
   let sameCount = 0;
   for (const [key, value] of Object.entries(values)) {
     if (!isMovablePrefKey(key, ownerId) || typeof value !== 'string' || value.length > MAX_VALUE_LENGTH) continue;
+    // Only offer languages that the local renderer can actually activate.
+    if (key === 'language' && value !== 'system' && !(SUPPORTED_LOCALES as readonly string[]).includes(value)) {
+      keptCount += 1;
+      continue;
+    }
     const current = storage.getItem(key);
     if (current === null) {
       applyCount += 1;

@@ -1,3 +1,5 @@
+import type { VoiceInputShortcut } from './voiceInputData';
+
 /**
  * 应用级快捷键 registry —— 全部应用级快捷键的单一事实来源。
  *
@@ -445,6 +447,11 @@ function collidesWithNonRebindableDefault(
   return false;
 }
 
+export function appShortcutOverridesOf(file: unknown): unknown {
+  if (!file || typeof file !== 'object' || Array.isArray(file)) return undefined;
+  return 'overrides' in file || 'version' in file ? (file as { overrides?: unknown }).overrides : file;
+}
+
 /**
  * 规整 override 集合: 丢弃未知 id、不可改绑 id、当前平台不可用 id、非法
  * combo、与不可改绑快捷键默认组合撞键的存量 combo。null 值 (删除绑定) 原样
@@ -782,6 +789,20 @@ export function appShortcutCombosEqual(a: AppShortcutCombo, b: AppShortcutCombo)
     a.alt === b.alt &&
     a.shift === b.shift
   );
+}
+
+export function voiceInputShortcutToAppShortcutCombo(
+  shortcut: VoiceInputShortcut,
+): AppShortcutCombo | null {
+  if (shortcut.trigger === 'modifier' || shortcut.modifiers.fn) return null;
+  return {
+    code: shortcut.code,
+    key: shortcut.key,
+    meta: shortcut.modifiers.meta,
+    ctrl: shortcut.modifiers.ctrl,
+    alt: shortcut.modifiers.alt,
+    shift: shortcut.modifiers.shift,
+  };
 }
 
 const OVERLAPPING_SCOPE_PAIRS = new Set(['browser:workdir-doc', 'composer:workdir-doc']);

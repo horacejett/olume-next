@@ -1,8 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isHostClientMode } from '../host-client-mode.js';
+import { isSettingsRecord } from '../maker-host/inspect-settings-json.js';
+import { createOverrideSettingsFile, OverrideSettingsError, type PortableOverrideSettings } from '../maker-host/override-settings-file.js';
 import { createLogger } from '../logger.js';
 import {
+  appShortcutCombosEqual,
+  appShortcutOverridesOf,
   comboToElectronAccelerator,
   findAppShortcutConflict,
   getAppShortcutDefinition,
@@ -59,6 +64,36 @@ export class AppShortcutStore {
 
   constructor(private readonly options: AppShortcutStoreOptions) {}
 
+  private hostFile(scopeKey?: () => string) {
+    return createOverrideSettingsFile<Record<string, unknown>>({
+      filePath: () => {
+        if (isHostClientMode()) throw new Error('Host owns app shortcuts');
+        return this.options.getFilePath();
+      },
+      defaults: {}, scopeKey,
+      normalize: raw => {
+        if (!isSettingsRecord(raw)) throw new Error('Invalid shortcuts');
+        if (raw.version !== undefined && raw.version !== 1) throw new Error('Invalid shortcut version');
+        if (raw.overrides !== undefined && !isSettingsRecord(raw.overrides)) throw new Error('Invalid shortcuts');
+        for (const [id, combo] of Object.entries(raw.overrides ?? {})) {
+          if (!isAppShortcutId(id) || (combo !== null && !normalizeAppShortcutCombo(combo))) throw new Error('Invalid shortcut');
+        }
+        if (appShortcutOverridesOf(raw) !== raw || !Object.keys(raw).length) return { ...raw };
+        return { version: 1, overrides: normalizeAppShortcutOverrides(raw, this.options.platform) };
+      },
+      preserveUnreadableFile: true, maxBytes: 64 * 1024, log, logLoadedValue: false, label: 'app-shortcuts',
+    });
+  }
+
+  private applyPublishedOverrides(stored: unknown): boolean {
+    this.overrides = normalizeAppShortcutOverrides(stored, this.options.platform);
+    const snapshot = { ...this.overrides };
+    let applicationFailed = false;
+    try { this.options.onChanged?.(snapshot); } catch { applicationFailed = true; }
+    for (const listener of this.changeListeners) { try { listener(snapshot); } catch { applicationFailed = true; } }
+    return applicationFailed;
+  }
+
   /** main 内部订阅 (如菜单重建); 返回取消订阅函数。 */
   subscribe(listener: (overrides: AppShortcutOverrides) => void): () => void {
     this.changeListeners.add(listener);
@@ -87,13 +122,18 @@ export class AppShortcutStore {
    * combo 传 null = 删除绑定 (该快捷键禁用), 跳过组合键校验。
    */
   setOverride(id: unknown, combo: unknown): AppShortcutOverrideRejection | null {
+    const reason = this.validateOverride(id, combo, this.load());
+    if (reason) return reason;
+    this.replaceOverrides({ ...this.load(), [id as AppShortcutId]: combo === null ? null : normalizeAppShortcutCombo(combo)! });
+    return null;
+  }
+
+  private validateOverride(id: unknown, combo: unknown, current: AppShortcutOverrides): AppShortcutOverrideRejection | null {
     if (!isAppShortcutId(id)) return 'unknown-id';
     const def = getAppShortcutDefinition(id);
     if (!def.rebindable) return 'not-rebindable';
     if (!isAppShortcutAvailableOnPlatform(id, this.options.platform)) return 'platform-unavailable';
     if (combo === null) {
-      const current = this.load();
-      this.replaceOverrides({ ...current, [id]: null });
       return null;
     }
     const normalized = normalizeAppShortcutCombo(combo);
@@ -111,13 +151,11 @@ export class AppShortcutStore {
     ) {
       return 'menu-inexpressible';
     }
-    const current = this.load();
     // 跨 id 冲突兜底 (renderer 已前置校验, 这里防多窗口并发 / 直调 IPC):
     // 与重叠 scope 域内其它 id 的生效组合撞键则拒绝。
     if (findAppShortcutConflict(id, normalized, current, this.options.platform)) {
       return 'conflict';
     }
-    this.replaceOverrides({ ...current, [id]: normalized });
     return null;
   }
 
@@ -138,17 +176,64 @@ export class AppShortcutStore {
     this.replaceOverrides({});
   }
 
+  /**
+   * New-computer setup (docs/product-rules/new-device-setup-migration.md):
+   * per-shortcut override handle, validated through this store's own platform & conflict rules.
+   */
+  portableSettings(
+    getVoiceShortcut?: () => AppShortcutCombo | null,
+    scopeKey?: () => string,
+  ): PortableOverrideSettings {
+    return {
+      readCustomized: () => {
+        const snapshot = this.hostFile().inspect();
+        if (snapshot.status !== 'ready') throw new OverrideSettingsError('UNREADABLE');
+        const overrides = normalizeAppShortcutOverrides(snapshot.value.overrides, this.options.platform);
+        const out: Record<string, unknown> = {};
+        for (const [id, combo] of Object.entries(overrides)) {
+          if (isAppShortcutId(id) && combo !== undefined) {
+            out[id] = combo === null ? null : { ...combo };
+          }
+        }
+        return out;
+      },
+      applyPatch: async (select, assertWritable, publishLocked) => {
+        const file = this.hostFile(scopeKey);
+        file.onChanged(() => { this.applyPublishedOverrides(file.read().overrides); });
+        let changed = false;
+        await file.updateAtomic((state) => {
+          const current = normalizeAppShortcutOverrides(state.value.overrides, this.options.platform);
+          const customizedHere: Record<string, unknown> = {};
+          for (const [id, combo] of Object.entries(current)) {
+            if (combo !== undefined) customizedHere[id] = combo === null ? null : { ...combo };
+          }
+          const requested = select(customizedHere);
+          const next: AppShortcutOverrides = { ...current };
+          let voice: AppShortcutCombo | null | undefined;
+          for (const [id, rawCombo] of Object.entries(requested)) {
+            if (Object.prototype.hasOwnProperty.call(current, id)) continue;
+            if (!isAppShortcutId(id) || this.validateOverride(id, rawCombo, next) !== null) continue;
+            const combo = normalizeAppShortcutCombo(rawCombo);
+            if (combo && voice === undefined) voice = getVoiceShortcut?.() ?? null;
+            if (combo && voice && appShortcutCombosEqual(combo, voice)) continue;
+            next[id] = combo;
+            changed = true;
+          }
+          if (!changed) return null;
+          return { version: 1, overrides: next };
+        }, { preserveDefaults: true, assertWritable, publishLocked });
+        return changed;
+      },
+    };
+  }
+
   private load(): AppShortcutOverrides {
     if (this.overrides) return this.overrides;
     const filePath = this.options.getFilePath();
     try {
       const raw = fs.readFileSync(filePath, 'utf-8');
       const parsed = JSON.parse(raw) as unknown;
-      const overridesRaw =
-        parsed && typeof parsed === 'object'
-          ? (parsed as { overrides?: unknown }).overrides
-          : undefined;
-      this.overrides = normalizeAppShortcutOverrides(overridesRaw, this.options.platform);
+      this.overrides = normalizeAppShortcutOverrides(appShortcutOverridesOf(parsed), this.options.platform);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         log.warn('app shortcut overrides read failed, using defaults', {
