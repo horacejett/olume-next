@@ -818,7 +818,6 @@ export function createModel(
     const a = actor(o, ctx.actorId);
     const parts = route.split("/").filter(Boolean);
     const principal = installationPrincipal(ctx.principal);
-    if (route === "/actors" && method === "GET") return [o.human, ...o.actors];
     if (route === "/actors" && method === "POST")
       return write(ctx, (o, a) => {
         const registration = once(o, a, route, b, () => {
@@ -2077,13 +2076,13 @@ export function createModel(
     const ids = b.botIds.map(id => text(id));
     requireValue(ids.every(id => id.trim().length > 0));
     requireValue(new Set(ids).size === ids.length);
-    const state = store.read();
+    const state = store.accessView?.() ?? store.read();
     const account = state.owners[keyOf(ctx.principal)];
     requireValue(!ctx.actorId || ctx.actorId === account?.human.id, 403, "PERMISSION_DENIED");
     const homeBots = new Map(account?.actors.filter(a =>
       !a.disabled && a.homeDeviceId === ctx.principal.deviceId,
     ).map(a => [a.id, a]));
-    return { state, account, ids, homeBots };
+    return { ids, homeBots, fullState: store.accessView ? undefined : state };
   }
   const workVersions = { directRoomVersion: 1, planVersion: 1, memberJoinedVersion: 1 };
   // 只给出领取提示。延期排程、过期回收和实际租约都留在 claim 事务内。
@@ -2115,12 +2114,10 @@ export function createModel(
   }
   function claimExecution(
     ctx: Context,
+    a: Actor,
     route: string,
     b: Record<string, unknown>,
   ): unknown {
-    const state = store.read();
-    const o = owner(state, ctx.principal);
-    const a = actor(o, ctx.actorId);
     home(a, ctx.principal);
     requireValue(
       b.directRoomVersion === 1 || b.accessPolicyVersion === 1,
@@ -2133,6 +2130,10 @@ export function createModel(
     );
     const operation = text(b.operationId, 240);
     const receiptKey = hash(`${a.id}\0${route}\0${operation}`);
+    if (store.mayHaveWork && !store.mayHaveWork(keyOf(ctx.principal), a.id, receiptKey))
+      return { execution: null };
+    const state = store.read();
+    const o = owner(state, ctx.principal);
     const rooms = actorRooms(state, o, a.id);
     const all = candidates(rooms, a, b);
     const maintenance =
@@ -2227,31 +2228,37 @@ export function createModel(
       );
     });
   }
-  function changes(ctx: Context, scope: string, after: string, resetAhead = false) {
-    const caller = owner(store.read(), ctx.principal);
+  function changes(ctx: Context, scope: string, after: string, resetAhead = false, limit?: number) {
+    const roomId = scope.startsWith("conversation:") ? scope.slice(13) : undefined;
+    const index = store.changeIndex;
+    const state = index && store.accessView ? store.accessView(roomId) : store.read();
+    const caller = owner(state, ctx.principal);
     const a = actor(caller, ctx.actorId);
     let o = caller;
     if (scope !== `actor:${caller.human.id}`) {
-      requireValue(scope.startsWith("conversation:"), 403, "PERMISSION_DENIED");
-      const id = scope.slice(13);
-      o = roomOwner(store.read(), ctx.principal, a, id, "PERMISSION_DENIED");
-      requireRoomAccess(o, room(o, id), a);
+      requireValue(roomId !== undefined, 403, "PERMISSION_DENIED");
+      o = roomOwner(state, ctx.principal, a, roomId, "PERMISSION_DENIED");
+      requireRoomAccess(o, room(o, roomId), a);
     }
     requireValue(/^\d{1,16}$/.test(after));
     if (resetAhead) requireValue(BigInt(after) <= BigInt(o.seq), 409, "CURSOR_AHEAD");
     else requireValue(BigInt(after) <= BigInt(o.seq));
-    const first = o.changes[0];
+    // 已追平时也必须先核对当前成员资格，不能复用上次订阅的权限。
+    if (BigInt(after) === BigInt(o.seq)) return { cursor: String(o.seq), changes: [] };
+    const key = index && store.ownerKeyForHuman(o.human.id);
+    requireValue(!index || key, 500, "INVALID_STORE");
+    const first = index && key ? index.first(key) : o.changes[0]?.seq;
     requireValue(
-      !first || after === "0" || BigInt(after) >= BigInt(first.seq) - 1n,
+      first === undefined || after === "0" || BigInt(after) >= BigInt(first) - 1n,
       409,
       "RESET_REQUIRED",
       { head: String(o.seq) },
     );
     return {
       cursor: String(o.seq),
-      changes: o.changes.filter(
-        (c) => c.scope === scope && BigInt(c.seq) > BigInt(after),
-      ),
+      changes: index && key
+        ? index.after(key, scope, Number(after), limit)
+        : o.changes.filter((c) => c.scope === scope && BigInt(c.seq) > BigInt(after)),
     };
   }
   function changePage(ctx: Context, query: URLSearchParams) {
@@ -2269,7 +2276,7 @@ export function createModel(
         limit >= 1 &&
         limit <= 100,
     );
-    const batch = changes(ctx, scope, after, true);
+    const batch = changes(ctx, scope, after, true, limit + 1);
     const page = batch.changes.slice(0, limit);
     const hasMore = batch.changes.length > page.length;
     return {
@@ -2290,7 +2297,7 @@ export function createModel(
     if (method === "GET" && parts[0] === "conversations" &&
         parts.length === 3 && (parts[2] === "threads" || parts[2] === "search")) {
       const roomId = parts[1]!;
-      const state = store.threadIndex?.accessView(roomId) ?? store.read();
+      const state = store.accessView?.(roomId) ?? store.read();
       const caller = state.owners[keyOf(ctx.principal)];
       requireValue(caller, 404, "CONVERSATION_NOT_FOUND");
       const requester = actor(caller, ctx.actorId);
@@ -2320,11 +2327,18 @@ export function createModel(
       return threadIndexPage(history, requester.id, pagination, message => publicMessage(message, requester.id));
     }
     if (route === "/executions/availability" && method === "POST") {
-      const { state, account, ids, homeBots } = workTargets(ctx, body);
+      const { ids, homeBots, fullState } = workTargets(ctx, body);
+      const key = keyOf(ctx.principal);
+      let state = fullState;
       return { items: ids.map(botId => {
         const bot = homeBots.get(botId);
-        const pending = account && bot && pendingWorkId(state, actorRooms(state, account, bot.id), bot);
-        return { botId, enabled: Boolean(bot), pending: Boolean(pending) };
+        // 仅筛掉确定空闲的 BOT，候选仍按当前主力、成员权限、延期与过期租约完整判断。
+        if (!bot || store.mayHaveWork?.(key, botId) === false)
+          return { botId, enabled: Boolean(bot), pending: false };
+        state ??= store.read();
+        const account = state.owners[key];
+        const pending = account && pendingWorkId(state, actorRooms(state, account, bot.id), bot);
+        return { botId, enabled: true, pending: Boolean(pending) };
       }) };
     }
     // 初始化身份只写一次，随后 GET 不落盘。
@@ -2336,10 +2350,17 @@ export function createModel(
       if (input.action === "heartbeat")
         return executionHeartbeat(ctx, parts[1]!, parts[3]!, input);
     }
-    const state = store.read();
+    // 收件箱和会话列表依赖账户明细，身份校验与轮询只取轻量视图。
+    const state = route === "/conversation-list-state" || parts[0] === "inbox"
+      ? store.read()
+      : (store.accessView?.() ?? store.read());
     const o = owner(state, ctx.principal);
     const requester = actor(o, ctx.actorId);
     const b = method === "GET" ? {} : object(body);
+    if (route === "/actors" && method === "GET") {
+      installationPrincipal(ctx.principal);
+      return [o.human, ...o.actors];
+    }
     if (parts[0] === "inbox") {
       requireValue(inbox, 404, "INBOX_UNAVAILABLE");
       requireValue(requester.kind === "human", 403, "HUMAN_REQUIRED");
@@ -2412,7 +2433,7 @@ export function createModel(
       });
     }
     if (parts[0] === "invite-links" && method === "POST") {
-      const a = actor(o, ctx.actorId);
+      const a = requester;
       requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
       inviteBody(
         b,
@@ -2508,7 +2529,7 @@ export function createModel(
     if (parts[0] === "conversations")
       return conversationRequest(ctx, route, method, b, query);
     if (route === "/executions/claim" && method === "POST")
-      return claimExecution(ctx, route, b);
+      return claimExecution(ctx, requester, route, b);
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");
   }
   return {
@@ -2645,7 +2666,7 @@ export function createModel(
     },
     refreshProfile(ctx: Context, profile: CloudAccountProfile) {
       assertOwnProfile(ctx.principal, profile);
-      const existing = store.read().owners[keyOf(ctx.principal)]?.human;
+      const existing = (store.accessView?.() ?? store.read()).owners[keyOf(ctx.principal)]?.human;
       if (
         existing?.name === profile.displayName &&
         existing.avatar === profile.avatarUrl
