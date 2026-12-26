@@ -1,7 +1,8 @@
 import { createRequire } from 'node:module';
 
 const desktopRequire = createRequire(new URL('../../apps/desktop/package.json', import.meta.url));
-export const FORGE_DEV_MAX_OLD_SPACE = 4096;
+// OLUME 冷构建主进程和预加载脚本时实测超过 4 GiB。仅恢复 Forge start 的开发预算。
+export const FORGE_DEV_MAX_OLD_SPACE = 6144;
 export const DESKTOP_DEV_MAX_OLD_SPACE = 12288;
 
 const MAX_OLD_SPACE_OPTION = /(?:^|\s)--max[-_]old[-_]space[-_]size(?:=|\s)/;

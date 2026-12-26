@@ -13,6 +13,9 @@ import Combine
 import CoreText
 import SwiftUI
 
+// SDK 27 也以 State 命名宏。命令行工具未附带该宏，明确使用原有 SwiftUI 属性包装器。
+private typealias ViewState<Value> = SwiftUI.State<Value>
+
 // MARK: - Protocol
 
 struct MBSettings: Codable, Equatable {
@@ -1080,7 +1083,7 @@ struct IconButton: View {
   var help: String? = nil
   var rotation: Double = 0
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
 
   var body: some View {
     Button(action: action) {
@@ -1109,7 +1112,7 @@ struct InkPillButton: View {
   var brandMark = false
   var replayToken = 0
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
 
   var body: some View {
     // The style draws the pill itself; the label only names the button for VoiceOver.
@@ -1162,7 +1165,7 @@ private struct InkPillStyle: ButtonStyle {
 struct BrandPromptMark: View {
   let replayToken: Int
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var shown = true
+  @ViewState private var shown = true
 
   var body: some View {
     LogoView(svg: Logos.cindySentinel, size: 11)
@@ -1271,20 +1274,20 @@ struct TubeView: View {
   let fillToken: Int
   var height: CGFloat = 104
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var shown = true
+  @ViewState private var shown = true
   /// Set while the opening slosh plays; the wave clock runs for every tube meanwhile.
-  @State private var openedAt: Date?
+  @ViewState private var openedAt: Date?
   // The standing ripple of a source in use eases between levels on the wave clock itself
   // (not through SwiftUI's animator, which a per-frame clock would fight and make pop).
-  @State private var rippleFrom: CGFloat = 0
-  @State private var rippleGoal: CGFloat = 0
-  @State private var rippleChangedAt: Date = .distantPast
+  @ViewState private var rippleFrom: CGFloat = 0
+  @ViewState private var rippleGoal: CGFloat = 0
+  @ViewState private var rippleChangedAt: Date = .distantPast
   /// Keeps the clock alive while a ripple change eases in or out.
-  @State private var rippleEasing = false
+  @ViewState private var rippleEasing = false
   /// Drawn anew every time the panel opens, so no two openings slosh the same way.
-  @State private var slosh = SloshProfile.random()
-  @State private var nudgedAt: Date?
-  @State private var nudgeDirection: CGFloat = 1
+  @ViewState private var slosh = SloshProfile.random()
+  @ViewState private var nudgedAt: Date?
+  @ViewState private var nudgeDirection: CGFloat = 1
 
   private static let inset: CGFloat = 3
   private static let outerRadius: CGFloat = 13
@@ -1589,11 +1592,11 @@ struct MainPage: View {
   @ObservedObject var store: MenubarStore
   let view: MBView
   let controller: StatusController
-  @State private var offset: CGFloat = 0
-  @State private var contentHeight: CGFloat = 0
-  @State private var topHeight: CGFloat = 0
-  @State private var footHeight: CGFloat = 0
-  @State private var viewportHeight: CGFloat = 0
+  @ViewState private var offset: CGFloat = 0
+  @ViewState private var contentHeight: CGFloat = 0
+  @ViewState private var topHeight: CGFloat = 0
+  @ViewState private var footHeight: CGFloat = 0
+  @ViewState private var viewportHeight: CGFloat = 0
 
   var body: some View {
     VStack(spacing: 0) {
@@ -1835,7 +1838,7 @@ enum WordmarkAsset {
 
 struct RefreshButton: View {
   @ObservedObject var store: MenubarStore
-  @State private var angle: Double = 0
+  @ViewState private var angle: Double = 0
 
   var body: some View {
     IconButton(systemName: "arrow.clockwise", label: store.s("refresh"), help: store.s("refresh") + " ⌘R", rotation: angle) {
@@ -1929,7 +1932,7 @@ struct UnmeasuredSources: View {
 struct UnmeasuredRow: View {
   let cell: MBCell
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
 
   private var status: String {
     [cell.valueLabel, cell.when]
@@ -1973,7 +1976,7 @@ struct CellView: View {
   let fillToken: Int
   var tubeHeight: CGFloat = 96
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
 
   var body: some View {
     Button(action: action) {
@@ -2053,7 +2056,7 @@ struct CountUpText: View {
   let replayToken: Int
   var delay: Double = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var progress: Double = 1
+  @ViewState private var progress: Double = 1
 
   var body: some View {
     if let parts = CountUpParts(text) {
@@ -2225,7 +2228,7 @@ struct TaskRow: View {
   let task: MBTask
   let share: Double
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -2334,7 +2337,7 @@ struct ShareFill: View {
 struct TaskIcon: View {
   let svg: String
   let running: Bool
-  @State private var pulse = false
+  @ViewState private var pulse = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -2361,7 +2364,7 @@ struct BreathingDot: View {
   let animate: Bool
   var color: Color = Palette.ink2
   var size: CGFloat = 5
-  @State private var dim = false
+  @ViewState private var dim = false
 
   var body: some View {
     Circle()
@@ -2379,7 +2382,7 @@ struct MoreRow: View {
   let label: String
   let value: String
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
 
   var body: some View {
     Button(action: action) {
@@ -2403,7 +2406,7 @@ struct MoreRow: View {
 struct MonthCard: View {
   @ObservedObject var store: MenubarStore
   let view: MBView
-  @State private var hovering = false
+  @ViewState private var hovering = false
 
   var body: some View {
     let scope = view.settings.scope
@@ -2615,7 +2618,7 @@ struct RingsView: View {
   let fillToken: Int
   var size: CGFloat = 196
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var shown = true
+  @ViewState private var shown = true
 
   var body: some View {
     // Line width follows the ring size so the nested rings keep the same proportions.
@@ -2653,10 +2656,10 @@ struct DetailPage: View {
   @ObservedObject var store: MenubarStore
   let detail: MBDetail
   let controller: StatusController
-  @State private var offset: CGFloat = 0
-  @State private var contentHeight: CGFloat = 0
-  @State private var headerHeight: CGFloat = 0
-  @State private var footerHeight: CGFloat = 0
+  @ViewState private var offset: CGFloat = 0
+  @ViewState private var contentHeight: CGFloat = 0
+  @ViewState private var headerHeight: CGFloat = 0
+  @ViewState private var footerHeight: CGFloat = 0
 
   /// Back and the action stay put; only the body between them scrolls when the screen is short.
   var body: some View {
@@ -2799,10 +2802,10 @@ struct UsagePage: View {
   @ObservedObject var store: MenubarStore
   let view: MBView
   let controller: StatusController
-  @State private var selection: Int?
-  @State private var offset: CGFloat = 0
-  @State private var contentHeight: CGFloat = 0
-  @State private var headerHeight: CGFloat = 0
+  @ViewState private var selection: Int?
+  @ViewState private var offset: CGFloat = 0
+  @ViewState private var contentHeight: CGFloat = 0
+  @ViewState private var headerHeight: CGFloat = 0
 
   private var scope: String { view.settings.scope }
   private var scopeData: MBScopeData? { view.usage.scopes[scope] ?? view.usage.scopes["all"] }
@@ -3046,7 +3049,7 @@ struct UsageTaskRow: View {
   let task: MBTask
   let runningLabel: String
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -3114,10 +3117,10 @@ struct ManagePage: View {
   @ObservedObject var store: MenubarStore
   let view: MBView
   let controller: StatusController
-  @State private var offset: CGFloat = 0
-  @State private var contentHeight: CGFloat = 0
-  @State private var headerHeight: CGFloat = 0
-  @State private var dragging: String?
+  @ViewState private var offset: CGFloat = 0
+  @ViewState private var contentHeight: CGFloat = 0
+  @ViewState private var headerHeight: CGFloat = 0
+  @ViewState private var dragging: String?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -3310,7 +3313,7 @@ struct ChoiceChip: View {
   let label: String
   let selected: Bool
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
 
   var body: some View {
     Button(action: action) {
@@ -3366,8 +3369,8 @@ struct ManageRow: View {
   let row: MBManageRow
   let showDivider: Bool
   let dragging: Bool
-  @State private var hovering = false
-  @State private var shake: CGFloat = 0
+  @ViewState private var hovering = false
+  @ViewState private var shake: CGFloat = 0
 
   var body: some View {
     HStack(spacing: 9) {

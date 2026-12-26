@@ -41,7 +41,7 @@ test('limits only Forge start and passes through debugging, profile and region a
   const env = { NODE_OPTIONS: '--trace-warnings' };
   const launch = desktopDevLaunch('electron-forge', args, env);
   assert.equal(launch.command, process.execPath);
-  assert.equal(launch.args[0], '--max-old-space-size=4096');
+  assert.equal(launch.args[0], '--max-old-space-size=6144');
   assert.match(launch.args[1].replaceAll('\\', '/'), /@electron-forge\/cli\/dist\/electron-forge\.js$/);
   assert.deepEqual(launch.args.slice(2), args);
   assert.equal(withDesktopDevNodeOptions(env).NODE_OPTIONS, '--trace-warnings --max-old-space-size=12288');

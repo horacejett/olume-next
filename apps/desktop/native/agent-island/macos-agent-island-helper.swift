@@ -3,6 +3,9 @@ import Foundation
 import QuartzCore
 import SwiftUI
 
+// SDK 27 也以 State 命名宏。命令行工具未附带该宏，明确使用原有 SwiftUI 属性包装器。
+private typealias ViewState<Value> = SwiftUI.State<Value>
+
 private let agentIslandSoundIds: Set<String> = [
   "startup-chime",
   "ring-chime",
@@ -135,8 +138,8 @@ private func agentIslandMascotLerp(_ keyframes: [(CGFloat, CGFloat)], at pct: CG
 struct PululuMascotView: View {
   let size: CGFloat
   let state: AgentIslandMascotAnimationState
-  @State private var alive = false
-  @State private var timelineStart = Date().timeIntervalSinceReferenceDate
+  @ViewState private var alive = false
+  @ViewState private var timelineStart = Date().timeIntervalSinceReferenceDate
   @Environment(\.agentIslandMascotAnimationsActive) private var animationsActive
   @Environment(\.agentIslandMascotAnimationEpoch) private var animationEpoch
 
@@ -854,8 +857,8 @@ struct SpriteMascotView: View {
   let size: CGFloat
   let state: AgentIslandMascotAnimationState
   let config: SpriteMascotConfig
-  @State private var alive = false
-  @State private var timelineStart = Date().timeIntervalSinceReferenceDate
+  @ViewState private var alive = false
+  @ViewState private var timelineStart = Date().timeIntervalSinceReferenceDate
   @Environment(\.agentIslandMascotAnimationsActive) private var animationsActive
   @Environment(\.agentIslandMascotAnimationEpoch) private var animationEpoch
   private static let keyboardHighlightColor = Color.white
@@ -2858,7 +2861,7 @@ struct IdleIslandView: View {
 struct IdleCreateConversationRow: View {
   let strings: AgentIslandStrings
   let action: () -> Void
-  @State private var isHovered = false
+  @ViewState private var isHovered = false
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -2991,7 +2994,7 @@ struct ExpandedIslandToolbarControls: View {
   let strings: AgentIslandStrings
   let soundEnabled: Bool
   let eventSink: ([String: Any]) -> Void
-  @State private var controlsVisible = false
+  @ViewState private var controlsVisible = false
 
   var body: some View {
     HStack(spacing: 5) {
@@ -3038,7 +3041,7 @@ struct ExpandedIslandToolbarButton: View {
   let help: String
   var iconOpacity: Double = 0.60
   let action: () -> Void
-  @State private var isHovered = false
+  @ViewState private var isHovered = false
 
   var body: some View {
     Button(action: action) {
@@ -3184,7 +3187,7 @@ struct AgentIslandWaveText: View {
   var lineSpacing: CGFloat = 0
   var bandWidth: CGFloat = agentIslandTextWaveBandWidth
 
-  @State private var phase: CGFloat = -agentIslandTextWaveBandWidth
+  @ViewState private var phase: CGFloat = -agentIslandTextWaveBandWidth
 
   var body: some View {
     baseText
@@ -3261,7 +3264,7 @@ struct ExpandedSessionsView: View {
   let mascotSkin: String
   let runningMascotNamespace: Namespace.ID
   let eventSink: ([String: Any]) -> Void
-  @State private var lastReportedContentHeight: CGFloat = 0
+  @ViewState private var lastReportedContentHeight: CGFloat = 0
 
   private var allSessions: [AgentIslandSession] {
     // The main process owns session priority and freezes this order while expanded.
@@ -3409,7 +3412,7 @@ struct ExpandedSessionRow: View, Equatable {
   let onFocus: () -> Void
   let onPermissionAction: (AgentIslandPermissionAction, String) -> Void
   let onCompletionAction: (String, String) -> Void
-  @State private var isHovered = false
+  @ViewState private var isHovered = false
 
   static func == (lhs: ExpandedSessionRow, rhs: ExpandedSessionRow) -> Bool {
     // Callbacks are intentionally excluded: onFocus is keyed by sessionId and
@@ -3531,10 +3534,10 @@ struct CompletedSessionSwipeRow<Content: View>: View {
   let onFocus: () -> Void
   let onAction: (String, String) -> Void
   @ViewBuilder let content: () -> Content
-  @State private var offset: CGFloat = 0
-  @State private var armed = false
-  @State private var commitRequestId: String?
-  @State private var collapsed = false
+  @ViewState private var offset: CGFloat = 0
+  @ViewState private var armed = false
+  @ViewState private var commitRequestId: String?
+  @ViewState private var collapsed = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private let reveal: CGFloat = 80
   private var settleAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86) }
@@ -3902,7 +3905,7 @@ struct PermissionActionButton: View {
   let systemImage: String
   let role: Role
   let action: () -> Void
-  @State private var isHovered = false
+  @ViewState private var isHovered = false
 
   var body: some View {
     Button(action: action) {
@@ -4339,7 +4342,7 @@ struct AgentIslandSessionVendorIcon: View {
   let running: Bool
   let highlighted: Bool
   var size: CGFloat = 20
-  @State private var isBreathing = false
+  @ViewState private var isBreathing = false
   @Environment(\.agentIslandMascotAnimationsActive) private var animationsActive
 
   private var vendor: AgentIslandSessionVendor {
@@ -4461,7 +4464,7 @@ struct AgentIslandCompanionStatusAvatar: View {
   let session: AgentIslandSession
   let companion: AgentIslandCompanion
   let size: CGFloat
-  @State private var isBreathing = false
+  @ViewState private var isBreathing = false
   @Environment(\.agentIslandMascotAnimationsActive) private var animationsActive
 
   private var running: Bool { isRunningSession(session) }
