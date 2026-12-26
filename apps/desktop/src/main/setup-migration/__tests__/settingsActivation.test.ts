@@ -19,6 +19,7 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
     'a/provider-order-prefs.json': { providerOrder: ['xd', 'custom'] },
     'b/provider-order-prefs.json': { providerOrder: ['another'] },
     'lsp-mode-settings.json': { enabled: true },
+    'display-language.json': { language: 'system' },
     'app-shortcuts.v1.json': { version: 1, overrides: { 'toggle-sidebar': null } },
     'appearance-settings.json': { wallpaperId: 'custom', customWallpaperUrl: 'local-only', uiFamily: 'Font' },
     'browser-backend-settings.json': { kind: 'rsb-webview', useRealProfile: true },
@@ -33,6 +34,7 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
   expect(contents()).toEqual(before);
   const readAll = () => Object.fromEntries(SETUP_SETTINGS_GROUPS.map(group => [group.id, group.settings.readCustomized()]));
   const a = readAll();
+  expect(a.displayLanguage).toEqual({ language: 'system' });
   expect(a.lspMode).toEqual({ enabled: true });
   expect(a.appShortcuts).toEqual({ 'toggle-sidebar': null });
   expect(a.appearance).toEqual({ uiFamily: 'Font' });
@@ -41,6 +43,7 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
   expect(a.updateChannel).toEqual({ enableBeta: false });
   expect(a.providerOrder).toEqual({ providerOrder: ['xd', 'custom'] });
   h.owner = 'b';
+  expect(readAll().displayLanguage).toEqual({ language: 'system' });
   expect(readAll().providerOrder).toEqual({ providerOrder: ['another'] });
   expect(contents()).toEqual(before);
 });
@@ -133,11 +136,11 @@ it('本机 LSP 缓存跟随迁移写入，Host 接管后旧句柄停止读写，
   }
 });
 
-it('应用快捷键和 LSP 写入若在锁内换号则均不落盘', async () => {
+it('迁移应用快捷键、LSP 或显示语言时若在锁内换号则均不落盘', async () => {
   h.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-account-'));
   onTestFinished(() => fs.rmSync(h.root, { recursive: true, force: true }));
   const { SETUP_SETTINGS_GROUPS } = await import('../settingsGroups.js');
-  for (const [id, values] of [['appShortcuts', { 'toggle-sidebar': null }], ['lspMode', { enabled: true }]] as const) {
+  for (const [id, values] of [['appShortcuts', { 'toggle-sidebar': null }], ['lspMode', { enabled: true }], ['displayLanguage', { language: 'ja' }]] as const) {
     const group = SETUP_SETTINGS_GROUPS.find(item => item.id === id)!;
     h.owner = 'a';
     await expect(group.settings.applyPatch(() => values, undefined, async publish => {
@@ -146,4 +149,31 @@ it('应用快捷键和 LSP 写入若在锁内换号则均不落盘', async () =>
     })).rejects.toThrow(/scope changed/);
     expect(fs.readdirSync(h.root)).toEqual([]);
   }
+});
+
+it('语言已由主进程保存时只预览一份，旧来源仍可通过渲染偏好迁入', async () => {
+  h.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-locale-'));
+  onTestFinished(() => fs.rmSync(h.root, { recursive: true, force: true }));
+  const { harness } = await import('./serviceHarness.js');
+  const { SETUP_SETTINGS_GROUPS } = await import('../settingsGroups.js');
+  const group = SETUP_SETTINGS_GROUPS.find(item => item.id === 'displayLanguage')!;
+  const source = harness();
+  source.deps.source.readRendererPrefs = async () => ({ language: 'ko', theme: 'light' });
+  const preview = () => harness({
+    settingsGroups: [group],
+    invokeRemote: (_, request) => source.service.handleRemote(request),
+  }).service.preview('dev-old', 7);
+  expect((await preview()).rendererPrefs?.values).toEqual({ language: 'ko', theme: 'light' });
+  source.deps.source.settingsGroups = [{ ...group, settings: { readCustomized: () => ({ language: 'system' }), applyPatch: vi.fn() } }];
+  const incoming = await preview();
+  expect(incoming.settings).toMatchObject([{ id: 'displayLanguage', state: 'ready' }]);
+  expect(incoming.rendererPrefs?.values).toEqual({ theme: 'light' });
+  source.deps.source.settingsGroups = [{ ...group, settings: { readCustomized: () => ({ language: 'fr' }), applyPatch: vi.fn() } }];
+  const unsupported = await preview();
+  expect(unsupported.settings).toMatchObject([{ id: 'displayLanguage', state: 'unavailable' }]);
+  expect(unsupported.rendererPrefs?.values).toEqual({ theme: 'light' });
+  fs.writeFileSync(path.join(h.root, 'display-language.json'), '{"language":"ja"}');
+  source.deps.source.settingsGroups = [];
+  expect((await preview()).rendererPrefs?.values).toEqual({ theme: 'light' });
+  expect(fs.readFileSync(path.join(h.root, 'display-language.json'), 'utf8')).toBe('{"language":"ja"}');
 });

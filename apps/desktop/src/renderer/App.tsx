@@ -442,7 +442,7 @@ export function App() {
     <ThemeProvider>
       <FontSettingsProvider>
         <WallpaperSettingsProvider>
-          <LocaleProvider>
+          <LocaleProvider syncHostOnMount={!isSecondaryWindow() && !isSidebarWindow()}>
             <ConfirmDialogProvider>
               <EnvCheckProvider>
                 <AuthProvider>

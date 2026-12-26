@@ -11,6 +11,7 @@ import {
   type SetupSnapshotProvider,
 } from '@cindy/device-link';
 
+import { isLocalePreference, LOCALE_STORAGE_KEY } from '../../shared/locale.js';
 import type { GhostInstallConsentFacts } from '../../shared/ghostInstallConsent.js';
 import type {
   SetupMigrationAccessItem,
@@ -174,7 +175,7 @@ export function buildSetupPlan(input: SetupPlanInputs): SetupMigrationPlan {
     if (!target) continue;
     if (target.platforms && !target.platforms.includes(input.platform)) continue;
     if (target.samePlatformOnly && snapshot.platform !== input.platform) continue;
-    if (target.customized === null) {
+    if (target.customized === null || (group.id === 'displayLanguage' && !isLocalePreference(group.values.language))) {
       settings.push({ key: 'settings:' + group.id, id: group.id, changeCount: 0, keptCount: 0, state: 'unavailable', reason: 'invalid' });
       continue;
     }
@@ -192,8 +193,14 @@ export function buildSetupPlan(input: SetupPlanInputs): SetupMigrationPlan {
 
   let rendererPrefs: SetupMigrationRendererPrefsItem | null = null;
   if (snapshot.rendererPrefs) {
+    // A restored desktop language is mirrored into localStorage. Offer that
+    // mirror only on the legacy path, never as a second conflicting choice.
+    const language = input.settings.find(group => group.id === 'displayLanguage');
+    const hasProfileLanguage = language && (language.customized === null ||
+      isLocalePreference(language.customized.language) || settings.some(group => group.id === language.id));
     const values = Object.fromEntries(
-      Object.entries(snapshot.rendererPrefs).filter(([key]) => isPortableRendererPrefKey(key)),
+      Object.entries(snapshot.rendererPrefs).filter(([key]) =>
+        isPortableRendererPrefKey(key) && !(key === LOCALE_STORAGE_KEY && hasProfileLanguage)),
     );
     rendererPrefs = {
       key: 'renderer-prefs',

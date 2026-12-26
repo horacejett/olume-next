@@ -9,6 +9,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import { SelectParts as Select } from '@/components/ui/select';
 
 import { cn } from '@/lib/utils';
+import { toast } from '@/lib/toast';
 import { useLocale } from '@/hooks/useLocale';
 import { SUPPORTED_LOCALES, type LocalePreference } from '@/i18n';
 
@@ -22,6 +23,9 @@ const LANGUAGE_OPTIONS: ReadonlyArray<LocalePreference> = [
 export function LanguageSection() {
   const { t } = useTranslation();
   const { locale, setLocale } = useLocale();
+  const saveLanguage = async (preference: LocalePreference) => {
+    if (await setLocale(preference) === false) toast.error(t('settings.agentResource.saveFailed'));
+  };
 
   return (
     <div className="flex flex-col gap-[14px]">
@@ -48,7 +52,7 @@ export function LanguageSection() {
           </p>
         </div>
 
-        <Select.Root value={locale} onValueChange={(value) => setLocale(value as LocalePreference)}>
+        <Select.Root value={locale} onValueChange={(value) => void saveLanguage(value as LocalePreference)}>
           <Select.Trigger
             aria-label={t('settings.language.ariaLabel')}
             className={cn(

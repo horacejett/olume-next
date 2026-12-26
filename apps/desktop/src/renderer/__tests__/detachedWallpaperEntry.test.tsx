@@ -96,6 +96,7 @@ it.each(['sidebar'] as const)(
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     vi.stubGlobal('electronAPI', {
       platform: 'win32',
+      ghosts: {}, // Detached preload without optional model picker callbacks.
       onWindowHiddenChange: (fn: typeof hiddenChanged) => {
         hiddenChanged = fn;
         fn(true);

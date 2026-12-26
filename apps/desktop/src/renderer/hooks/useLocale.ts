@@ -2,7 +2,7 @@
  * useLocale —— 显示语言偏好 + 实际生效语言。
  *
  * 设计上和 useTheme 镜像：
- *   - 偏好持久化在 localStorage (key='language')，不经 server。
+ *   - 语言随本机配置保存。主进程确认后镜像到当前窗口，不经云服务。
  *   - 'system' = 运行时跟 OS 走，由 main 进程读取 OS 首选语言列表并解析。
  *   - 切换语言时同步 i18next.changeLanguage 触发 react-i18next 重渲染，
  *     同步 <html lang="...">，并通知 main 刷新 macOS 原生菜单文案。
@@ -33,8 +33,9 @@ interface LocaleContextValue {
   locale: LocalePreference;
   /** 实际生效的语言 ('system' 已解析为 OS 语言)。 */
   effectiveLocale: SupportedLocale;
-  /** 设置偏好 —— 持久化到 localStorage、刷 i18next、刷 <html lang>。 */
-  setLocale: (next: LocalePreference) => void;
+  /** 先持久化偏好，再刷新菜单、i18next 和 <html lang>。 */
+  setLocale: (next: LocalePreference) => boolean | Promise<boolean>;
+  setDisplayLocale: (next: SupportedLocale) => void;
 }
 
 const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
@@ -52,7 +53,6 @@ function applyLocale(loc: SupportedLocale): void {
   if (typeof document !== 'undefined') {
     document.documentElement.lang = loc;
   }
-  syncApplicationMenuLocale(loc);
 }
 
 /**
@@ -68,27 +68,34 @@ export function bootstrapInitialLocale(): SupportedLocale {
   return effectiveLocale;
 }
 
-export function LocaleProvider({ children }: { children: ReactNode }) {
+export function LocaleProvider({ children, syncHostOnMount = false }: { children: ReactNode; syncHostOnMount?: boolean }) {
   const [locale, setLocaleState] = useState<LocalePreference>(readStoredLocale);
   const [effectiveLocale, setEffectiveLocale] = useState<SupportedLocale>(getEffectiveLocale);
 
   const setLocale = useCallback((next: LocalePreference) => {
-    setLocaleState(next);
-    writeStoredLocale(next);
-    const eff = effectiveOf(next);
-    setEffectiveLocale(eff);
-    applyLocale(eff);
+    const apply = (saved: boolean) => {
+      if (saved || !window.electronAPI?.saveDisplayLanguage) {
+        setLocaleState(next);
+        const effective = effectiveOf(next);
+        setEffectiveLocale(effective);
+        syncApplicationMenuLocale(effective);
+      }
+      return saved;
+    };
+    const saved = writeStoredLocale(next);
+    return typeof saved === 'boolean' ? apply(saved) : saved.then(apply);
   }, []);
 
-  // 首次 mount 时确保 i18next + <html lang> 与 state 一致 (state 来自 localStorage,
-  // 而 i18n.init 默认用的是 DEFAULT_LOCALE，两者可能不同)。
-  // 仅 mount 一次：locale 后续变化都走 setLocale 路径。
   useEffect(() => {
     applyLocale(effectiveLocale);
   }, [effectiveLocale]);
 
+  useEffect(() => {
+    if (syncHostOnMount) syncApplicationMenuLocale(getEffectiveLocale());
+  }, [syncHostOnMount]);
+
   const value = useMemo<LocaleContextValue>(
-    () => ({ locale, effectiveLocale, setLocale }),
+    () => ({ locale, effectiveLocale, setLocale, setDisplayLocale: setEffectiveLocale }),
     [locale, effectiveLocale, setLocale],
   );
 
