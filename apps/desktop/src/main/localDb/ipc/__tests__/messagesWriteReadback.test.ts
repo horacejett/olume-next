@@ -231,6 +231,19 @@ describe('message write paths avoid large-content readback', () => {
     expect(h.mediaRefCalls).toEqual([{ sessionId: 's1', role: 'tool_result', content }]);
   });
 
+  it('publishes a guarded Worker report once when delivery retries after acceptance', async () => {
+    const { onMessageCreated } = await import('../../../embedders/chat-history-embedder');
+    vi.mocked(onMessageCreated).mockClear();
+    const body = { clientId: 'worker-report-1', role: 'user' as const, content: 'Worker result' };
+    const beforePublish = vi.fn(async () => {});
+    const original = await createMessage('s1', body, { beforePublish });
+    const retry = await createMessage('s1', body, { beforePublish });
+    expect(retry.id).toBe(original.id);
+    expect(h.sqlite!.prepare('SELECT count(*) FROM messages').pluck().get()).toBe(1);
+    expect(beforePublish).toHaveBeenCalledTimes(2);
+    expect(onMessageCreated).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])('rolls back a publication revoked during commit before delivery hooks (lostReceipt=%s)', async lostReceipt => {
     const { tapWindowBroadcast } = await import('../../../device-link/broadcast-tap');
     const { onMessageCreated } = await import('../../../embedders/chat-history-embedder');

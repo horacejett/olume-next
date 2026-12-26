@@ -13,7 +13,8 @@ function ordinaryUserMessage(content: string): { type: 'user'; content: string }
 }
 
 describe('Orca Worker report delivery to a mounted local ACP Lead', () => {
-  it('keeps a live ACP Lead that already mounted Orca tools across Worker report auto-bridge', async () => {
+  it.each(['approval', 'team', 'owner', 'publication', 'after acceptance', 'final dispatch'] as const)(
+    'rechecks %s and keeps a live ACP Lead across Worker report auto-bridge', async change => {
     const id = 'acp-mounted-lead';
     const workDir = path.join(os.tmpdir(), 'acp-mounted-lead-fixture');
     const nativeId = 'native-history-id';
@@ -68,7 +69,21 @@ describe('Orca Worker report delivery to a mounted local ACP Lead', () => {
       expect(live.hasAcceptedMcpServer('cindy_orca')).toBe(true);
       expect(isOrcaMcpHydrated(id)).toBe(true);
       const report = { source: 'worker' as const, rawContent: 'finished', workerId: 'worker-1', autoBridge: true as const };
-      const createDbMessage = vi.fn(async () => {});
+      let activeTeam = 'team';
+      let interrupt = false;
+      const rows = new Set<string>();
+      const createDbMessage = vi.fn(async (_sessionId: string, body: { clientId: string }, opts?: { beforePublish?: () => Promise<void> }) => {
+        if (rows.has(body.clientId)) return;
+        await opts?.beforePublish?.();
+        rows.add(body.clientId);
+        if (interrupt && change === 'publication') activeTeam = 'other';
+        try {
+          await opts?.beforePublish?.();
+        } catch (error) {
+          rows.delete(body.clientId);
+          throw error;
+        }
+      });
       const readApproval = vi.fn(() => 'approval');
       let dbOwner = {};
       const gate = {
@@ -80,19 +95,26 @@ describe('Orca Worker report delivery to a mounted local ACP Lead', () => {
         readApproval,
         assertCollabEnabled: async () => {},
         readWorkerLink: async () => ({ teamId: 'team', workerId: 'worker-1', leadSessionId: id }),
-        readActiveTeamId: async () => 'team',
+        readActiveTeamId: async () => activeTeam,
       };
       const buildCreateOptsForQueuedSession = vi.fn(async () => { throw new Error('unexpected queue'); });
       const cold = vi.fn(async () => { throw new Error('unexpected cold send'); });
       let busy = false;
+      let revokeWhenBusy = false;
       let revokeUnderLock = false;
+      const abortDirectTurnChangeSet = vi.fn();
+      let sequence = 0;
       const dispatcher = createOrcaInterAgentDispatcher({
-        createId: () => 'generated-id',
+        createId: () => 'generated-' + ++sequence,
         getSessionMeta: async () => null,
         getSessionRowSnapshot: async () => ({ title: null, status: 'active', userSendAt: null }),
         getLiveSession: () => undefined,
         captureMountedAcpLead: (targetId, workerId) => captureMountedAcpLead(targetId, workerId, gate),
-        shouldQueueNewTurn: () => busy, hasSendToSessionLock: () => false,
+        shouldQueueNewTurn: () => {
+          if (revokeWhenBusy) readApproval.mockReturnValue('revoked');
+          return busy;
+        },
+        hasSendToSessionLock: () => false,
         withSendToSessionLock: async (_id, run) => {
           if (revokeUnderLock) readApproval.mockReturnValue('revoked');
           return run();
@@ -102,18 +124,33 @@ describe('Orca Worker report delivery to a mounted local ACP Lead', () => {
         reserveNextQueuedMessage: async () => false,
         sendToSessionInternal: cold,
         createDbMessage,
-        beginDirectTurnChangeSet: async () => {}, abortDirectTurnChangeSet: () => {},
+        beginDirectTurnChangeSet: async () => {
+          await Promise.resolve();
+          if (!interrupt) return;
+          if (change === 'approval') readApproval.mockReturnValue('revoked');
+          if (change === 'team') activeTeam = 'other';
+          if (change === 'owner') dbOwner = {};
+        },
+        abortDirectTurnChangeSet,
         resolveWorkerSenderLabel: async (_workerId, fallback) => fallback,
         isSessionRunningError: () => false,
       });
       const dispatch = (bridge = true) => dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
-        ...report, autoBridge: bridge ? true : undefined,
+        ...report, autoBridge: bridge ? true : undefined, reportClientId: 'report-1',
+        onAccepted: async () => {
+          if (interrupt && change === 'after acceptance') activeTeam = 'other';
+        },
         targetSessionId: id, senderLabel: 'Worker', meta: { source: 'orca', context: 'report' },
       });
       await expect(dispatch(false)).resolves.toMatchObject({ ok: false });
       busy = true;
-      await expect(dispatch()).resolves.toMatchObject({ ok: false, dispatchOutcome: { code: 'SESSION_RUNNING' } });
-      busy = false;
+      await expect(dispatch()).resolves.toMatchObject({ ok: false, mountedLeadBusy: true, dispatchOutcome: { code: 'SESSION_RUNNING' } });
+      revokeWhenBusy = true;
+      const noRetry = await dispatch();
+      expect(noRetry).toMatchObject({ ok: false, dispatchOutcome: { code: 'SEND_FAILED' } });
+      expect(noRetry).not.toHaveProperty('mountedLeadBusy');
+      busy = revokeWhenBusy = false;
+      readApproval.mockReturnValue('approval');
       await expect(captureMountedAcpLead(id, 'other', gate)).resolves.toBeNull();
       await expect(captureMountedAcpLead(id, report.workerId, { ...gate, readActiveTeamId: async () => 'other' })).resolves.toBeNull();
       for (const denied of [
@@ -138,11 +175,31 @@ describe('Orca Worker report delivery to a mounted local ACP Lead', () => {
       expect(createDbMessage).not.toHaveBeenCalled();
       expect(history).toHaveLength(1);
       readApproval.mockReturnValue('approval');
+      // Race the real Session.send reservation with an owner, approval or team change.
+      interrupt = true;
+      const send = live.send.bind(live);
+      const wrapper = vi.spyOn(live, 'send').mockImplementation((msg, options) => send(msg, {
+        ...options,
+        onDispatching: () => {
+          if (change === 'final dispatch') readApproval.mockReturnValue('revoked');
+          options?.onDispatching?.();
+        },
+      }));
+      const denied = await dispatch();
+      wrapper.mockRestore();
+      expect(denied).toMatchObject({ ok: false });
+      expect(denied).not.toHaveProperty('mountedLeadBusy');
+      expect(history).toHaveLength(1);
+      expect(abortDirectTurnChangeSet).toHaveBeenCalledExactlyOnceWith(id);
+      if (change !== 'after acceptance' && change !== 'final dispatch') expect(rows.size).toBe(0);
+      interrupt = false;
+      activeTeam = 'team';
+      readApproval.mockReturnValue('approval');
       await expect(dispatch()).resolves.toMatchObject({ ok: true, mode: 'dispatched', agentKind: 'acp' });
       expect(clearHydrated).not.toHaveBeenCalled();
       expect(buildCreateOptsForQueuedSession).not.toHaveBeenCalled();
       expect(cold).not.toHaveBeenCalled();
-      expect(createDbMessage).toHaveBeenCalledTimes(1);
+      expect([...rows]).toEqual(['report-1']);
       await vi.waitFor(() => expect(live.isTurnRunning()).toBe(false));
       expect(calls.filter(call => call.method === 'session/new')).toHaveLength(1);
       expect(calls.filter(call => call.method === 'session/resume')).toEqual([]);

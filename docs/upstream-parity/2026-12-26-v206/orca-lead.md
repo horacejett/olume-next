@@ -18,3 +18,13 @@
 - 桌面 Vitest 单 worker 跑 `src/main/maker-ipc/__tests__/orca`、`makerSendTransaction`、`pluginStartTeamAdmission`、`localPluginEngineSession` 和 `makerEventHotPathOrdering`，29 文件 1,637 项通过。maker-core 的 `acp-session.test.ts` 254 项通过。含 Claude Code、Codex、Pi 和远程原回归。
 - 12 个变更 TS 文件按桌面配置做语义与语法检查通过。品牌术语和测试卫生检查通过，对照 `origin/codex/olume-foundation`。未改版本、公共台账及安装包。
 - 本批覆盖已运行且已装好工具的本机 ACP Lead 的自动回报。未放开冷启动、通用插件队列、远端插件或额外的外部输入授权。没有运行 Electron、真实插件或在线模型，整仓类型检查及应用级验证由桌面集成任务统一进行。
+
+## 再验写库期间的授权变化
+
+在 `e1483a5ffb2366b8f4c404dd56dab46a312bc50f` 上复验 #24992 移植后的本机路径。原来的第一次检查早于 `onAccepted`，等待 Git 变更集、消息发布与接受回调期间仍能撤销授权。合成 ACP 对端的 6 组测试先复现错误投递，再验证以下修正。
+
+- 仅本机已挂载的 ACP 主会话先准备变更集，再用消息库现成的 `beforePublish` 在发布前后确认授权，发布期间撤权会回滚对应行。复用 `resolveAutoReviewUserIntent` 在异步准备全部完成后重新验证团队、Worker 归属及权限，返回空值保留原审查意图。最后用同步 `onDispatching` 再核对账号、引擎、工具与批准包。
+- 同步授权拒绝与既有生命周期观察器共用“确认未发送”处理。原先同样的拒绝会误入 250 毫秒尾包等待，单测复现重试误报 `SESSION_RUNNING`。未改变真实引擎错误的等待时间。
+- 只有主会话在受理前明确忙碌且复核通过，才返回 `mountedLeadBusy`。已发布后、发往引擎前发生变化的历史记录保留，使用上游 `reportClientId` 复用同一条记录，避免再次发布、重复登记。标识由空闲补投专项负责生成并传入，分发器自身不启动补投。未授权、已受理或状态不明的失败不会被标记为可自动补投。
+- 合成测试覆盖变更集等待期间换账号、换团队和撤销插件批准，提交时换团队，受理回调结束时换团队，以及调用引擎前一刻撤销批准。6 个场景均未向 ACP 发送被拒绝的请求。恢复授权并显式重试后每份回报仅产生一次有效提示。另用内存 SQLite 验证同一回报重复调用只生成一条历史和一次消息创建回调。
+- 桌面 29 个测试文件 1,628 项、maker-core 两个文件 406 项通过，6 个 TS 文件语义和语法检查通过。未启动 Electron 或使用真实账号与在线模型。

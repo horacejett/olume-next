@@ -49,13 +49,22 @@ export async function captureMountedAcpLead(id: string, workerId: string, deps: 
   const live = deps.live(id);
   const owner = deps.owner();
   if (!owner || !live || live.agentKind !== 'acp') return null;
+  const provider = parsePluginEngineProviderId(live.providerId);
+  if (!provider) return null;
+  const approval = deps.readApproval(provider.ghostId, provider.harnessId);
+  if (!approval) return null;
   const link = await deps.readWorkerLink(workerId);
   if (!link || link.workerId !== workerId || link.leadSessionId !== id || deps.owner() !== owner) return null;
   const current = () => deps.owner() === owner && deps.live(id) === live && isOrcaMcpHydrated(id)
-    && readKnownOrcaSessionRole(id) === 'lead';
+    && readKnownOrcaSessionRole(id) === 'lead' && live.getStatus() === 'active'
+    && live.hasAcceptedMcpServer('cindy_orca') === true
+    && deps.readApproval(provider.ghostId, provider.harnessId) === approval;
   if (!current() || await approvedMountedAcpLead(id, link.teamId, deps) !== live || !current()) return null;
   return {
     session: live,
+    assertCurrentSync: () => {
+      if (!current()) throw new Error('协同任务或插件授权已变更。');
+    },
     assertCurrent: async () => {
       if (current()) {
         const [lead, worker] = await Promise.all([
