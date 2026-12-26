@@ -9,7 +9,7 @@ const r = await cindy.request({ kind: 'app-context' });
 // → { ok:true, context:{ region:'cn'|'global', locale:'zh-CN'|'en'|'ja'|'ko' } }
 ```
 
-`settingsHtml` / panel 没有 preload 桥,读取同一份上下文走同源只读端点:
+设置页和面板通过同源只读端点获取同一份上下文。
 
 ```js
 const r = await (await fetch('/app-context')).json();

@@ -40,6 +40,8 @@ import {
   LOGIN_CAPTCHA_PARTITION,
 } from '../../shared/webviewPartition';
 import { getEffectiveAppShortcuts, type AppShortcutId } from '../../shared/appShortcuts';
+import { GHOST_SCHEME } from '../../shared/ghost';
+import { REMOTE_PLUGIN_SETTINGS_PARTITION } from '../../shared/remotePluginSettings';
 import { CURRENT_APP_ID } from '../../shared/brandRegion';
 import * as appSessionState from '../appSessionState';
 import { installNativeTrackpad } from '../nativeTrackpad';
@@ -344,12 +346,21 @@ describe('applyGhostWebviewHardening(意识面板 webview)', () => {
     expect(webPreferences.allowRunningInsecureContent).toBe(false);
     expect(webPreferences.webviewTag).toBe(false);
     expect(webPreferences.plugins).toBe(false);
-    expect(webPreferences.preload).toMatch(/[\\/]ghostPagePreload\.js$/);
+    expect(webPreferences).not.toHaveProperty('preload');
     // 与浏览器路径的两点差异:分区保留、popup 掐死
     expect(params.partition).toBe('cindy-ghost-owner:cloud:0123456789abcdefabcd:art');
     expect('allowpopups' in params).toBe(false);
     expect('disablewebsecurity' in params).toBe(false);
     expect('webpreferences' in params).toBe(false);
+  });
+
+  it('keeps remote plugin settings free of local model picker APIs', () => {
+    const prefs: Record<string, unknown> = { preload: '/tmp/untrusted.js' };
+    applyGhostWebviewHardening(prefs, {
+      src: `${GHOST_SCHEME}://demo/settings.html`, partition: REMOTE_PLUGIN_SETTINGS_PARTITION + 'view-id',
+    });
+    expect(prefs).not.toHaveProperty('preload');
+    expect(prefs).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false });
   });
 
   it('把 Renderer claim 覆盖为 Main 核准的 owner partition', () => {
@@ -381,6 +392,7 @@ describe('applyGhostWebviewHardening(意识面板 webview)', () => {
       'cindy-ghost://same-ghost/panel.html',
     );
     expect(params.partition).toBe('cindy-ghost-owner:cloud:opaque-owner-a:same-ghost');
+    expect(webPreferences.preload).toMatch(/[\\/]ghostPagePreload\.js$/);
     expect(webPreferences.partition).toBe(
       'cindy-ghost-owner:cloud:opaque-owner-a:same-ghost',
     );

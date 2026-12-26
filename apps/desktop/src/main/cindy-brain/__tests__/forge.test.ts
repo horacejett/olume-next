@@ -1422,7 +1422,8 @@ describe('scaffoldGhostDir', () => {
       { dir, template: 'plain', id: 'agenda', name: '日程助手', description, whenToUse: ` ${whenToUse} ` },
       { sessionWorkdir: workDir },
     );
-    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.message);
+    expect(result.nextSteps.join(' ')).toContain('.olume');
     expect(await packGhostDir(dir)).toMatchObject({ ok: true, manifest: { description, whenToUse } });
   });
 

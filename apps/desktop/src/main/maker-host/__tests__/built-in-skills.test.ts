@@ -198,6 +198,24 @@ describe('built-in Skills', () => {
     expect(new Set(referencePaths.map((file) => path.basename(file)))).toEqual(new Set(chapters));
   });
 
+  it('upgrades a previous authoring Skill to include the shipped decision picker guide', async () => {
+    const input = fixture();
+    const previous = await prepareBuiltInSkills({ ...input, bundleVersion: 20 });
+    expect(previous.projectionSafe).toBe(true);
+    const next = await prepareBuiltInSkills({
+      ...input, bundleVersion: 21,
+      bundledRoot: path.resolve(__dirname, '../../../../resources/system-skills'),
+    });
+    expect(next.warnings).toEqual([]);
+    expect(next.projectionSafe).toBe(true);
+    const creator = next.descriptors.find(skill => skill.name === 'olume-plugin-creator')!;
+    const reference = 'references/plugin-decisions-rerank.md';
+    expect(fs.readFileSync(path.join(creator.absolutePath, 'SKILL.md'), 'utf8')).toContain('(' + reference + ')');
+    const chapter = fs.readFileSync(path.join(creator.nativeClaudePath, reference), 'utf8');
+    expect(chapter).toContain('pickDecisionModel');
+    expect(FORGE_GUIDE).toContain(chapter);
+  });
+
   // Unit: existing installations have only the two previous built-ins. Updating
   // must add the creator automatically and retain the other Skills' stable paths.
   it.each(['success', 'missing-source'] as const)('upgrades a two-Skill bundle without losing existing Skills (%s)', async (mode) => {
