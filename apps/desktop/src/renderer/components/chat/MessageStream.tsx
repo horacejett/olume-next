@@ -56,7 +56,7 @@ import {
   type HistoryChatMessage,
 } from '@/lib/makerChatStore';
 import { isCindyMakeCompletionMessage, isCindyMakePreparationMessage } from '@/lib/cindyMakeComposer';
-import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { getDataOwnerGeneration, subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { createPortal, flushSync } from 'react-dom';
 import { GitFork } from 'lucide-react';
 import { SelectionQuoteButton } from './SelectionQuoteButton';
@@ -1523,6 +1523,17 @@ function ghostSummonInstanceId(ghostId: string, namespace: unknown): string | nu
     : id;
 }
 
+function artifactTimeLowerBound(times: readonly number[], value: number): number {
+  let low = 0;
+  let high = times.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (times[mid] < value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 export function buildRenderItems(
   allMessages: ChatMessage[],
   taskUpdates?: ReadonlyMap<string, AgentTaskUpdate>,
@@ -1617,33 +1628,9 @@ export function buildRenderItems(
 
   // Agent 最终正文中的 Markdown 图片是首选排版；tool_result 媒体仍保留为
   // 确定性兜底。只有同一真实 user turn 内确实嵌入了同一 URL，才压掉兜底卡。
-  const inlineImageUrlsByTurnStart = new Map<number, ReadonlySet<string>>();
-  const recordTurnInlineImages = (lo: number, hi: number): void => {
-    if (hi <= lo) return;
-    const urls = new Set<string>();
-    for (const message of messages.slice(lo, hi)) {
-      if (message.role !== 'assistant' || message.systemCardType || message.isStreaming) continue;
-      const imageTargets = opts?.markdownImageTargetCache
-        ? extractCachedRenderedMarkdownImageTargets(
-            message.content,
-            opts.markdownImageTargetCache,
-            message.clientId,
-          )
-        : extractRenderedMarkdownImageTargets(message.content);
-      for (const url of imageTargets) urls.add(url);
-    }
-    inlineImageUrlsByTurnStart.set(lo, urls);
-  };
+  const inlineImageUrlsByTurnStart = new Map<number, Set<string>>();
   let inlineTurnStart = 0;
-  for (let index = 0; index <= messages.length; index += 1) {
-    const message = messages[index];
-    const isBoundary = message ? isRenderTurnBoundary(message) : false;
-    if (isBoundary && index > inlineTurnStart) {
-      recordTurnInlineImages(inlineTurnStart, index);
-      inlineTurnStart = index;
-    }
-    if (index === messages.length) recordTurnInlineImages(inlineTurnStart, index);
-  }
+  let hasPlanCall = false;
 
   // ── Pass 0: build toolUseId → tool_result.content lookup ──
   // Plan/task rendering and regular tool result pairing both need a stable
@@ -1655,10 +1642,23 @@ export function buildRenderItems(
   // 卡槽③:已被某条 tool_result 认领的卡(xdt_card_id)——活卡锚定要跳过
   // 这些,防止 settle 后同一张卡又被别的 in-flight 行启发式抢走。
   const settledCardIds = new Set<string>();
-  for (const m of messages) {
-    if (m.role === 'tool_result' && typeof m.toolUseId === 'string' && m.toolUseId.length > 0) {
+  for (let index = 0; index < messages.length; index += 1) {
+    const m = messages[index];
+    if (isRenderTurnBoundary(m)) inlineTurnStart = index;
+    if (m.role === 'assistant' && !m.systemCardType && !m.isStreaming) {
+      const targets = opts?.markdownImageTargetCache
+        ? extractCachedRenderedMarkdownImageTargets(m.content, opts.markdownImageTargetCache, m.clientId)
+        : extractRenderedMarkdownImageTargets(m.content);
+      if (targets.length) {
+        const urls = inlineImageUrlsByTurnStart.get(inlineTurnStart) ?? new Set<string>();
+        for (const url of targets) urls.add(url);
+        inlineImageUrlsByTurnStart.set(inlineTurnStart, urls);
+      }
+    } else if (m.role === 'tool_use' && !hasPlanCall) {
+      hasPlanCall = isAgentPlanToolName(m.toolName ?? '');
+    } else if (m.role === 'tool_result' && typeof m.toolUseId === 'string' && m.toolUseId.length > 0) {
       resultByToolUseId.set(m.toolUseId, m.content);
-      const resultMs = Date.parse(m.createdAt ?? '');
+      const resultMs = m.createdAt ? Date.parse(m.createdAt) : NaN;
       if (Number.isFinite(resultMs)) resultTsByToolUseId.set(m.toolUseId, resultMs);
       const cardId = extractGhostCardId(m.content);
       if (cardId) settledCardIds.add(cardId);
@@ -1668,9 +1668,10 @@ export function buildRenderItems(
   // ── Pass 1: group plan events into timeline cards ──
   // 分组与 composer 兜底胶囊共用 maker-shared 的同一口径。历史窗口不完整时
   // Task* 计划先不画半张卡，等更早页补齐后再由同一 stable key 插入。
-  const planInsertAt = findMessageTodoInsertions(messages, {
-    taskHistoryMayBeIncomplete: opts?.historyWindowIncomplete === true,
-  });
+  // 只有计划工具行能插入计划卡。无计划时不再给所有工具结果建第二份索引。
+  const planInsertAt: ReturnType<typeof findMessageTodoInsertions> = hasPlanCall
+    ? findMessageTodoInsertions(messages, { taskHistoryMayBeIncomplete: opts?.historyWindowIncomplete === true })
+    : new Map();
   // findMessageTodoInsertions 负责完整历史时间线，不会自行裁掉分页窗口里的半截
   // Task session。不能只检查整窗「最新」计划：后面若已有可解析的新 session，
   // 较早的半截 Task 卡仍会漏出来。逐个 Task insertion 用其前缀复核，等 prepend
@@ -1745,14 +1746,13 @@ export function buildRenderItems(
   }
 
   const isOrcaCommunicationTool = (toolName: string): boolean => {
+    if (toolName === 'send_to_lead' || toolName === 'read_lead' || toolName === 'lead_status') return true;
+    if (!toolName.startsWith('mcp')) return false;
     const normalized = toolName.replace(/^mcp__/, 'mcp:').replace(/__/g, ':');
     return (
       normalized === 'mcp:orca_worker_bridge:send_to_lead' ||
       normalized === 'mcp:orca_worker_bridge:read_lead' ||
-      normalized === 'mcp:orca_worker_bridge:lead_status' ||
-      toolName === 'send_to_lead' ||
-      toolName === 'read_lead' ||
-      toolName === 'lead_status'
+      normalized === 'mcp:orca_worker_bridge:lead_status'
     );
   };
 
@@ -1875,11 +1875,26 @@ export function buildRenderItems(
     pendingSegmentGhostCards = [];
   };
 
+  const historyArtifacts = opts?.historyArtifacts ?? [];
+  type TimedArtifact = { artifact: (typeof historyArtifacts)[number]; index: number; time: number };
+  const datedArtifacts: TimedArtifact[] = [];
+  const undatedArtifacts: TimedArtifact[] = [];
+  historyArtifacts.forEach((artifact, index) => {
+    const time = Date.parse(artifact.createdAt);
+    const entry = { artifact, index, time };
+    if (Number.isFinite(time)) datedArtifacts.push(entry);
+    else undatedArtifacts.push(entry);
+  });
+  datedArtifacts.sort((a, b) => a.time - b.time);
+  const artifactTimes = datedArtifacts.map((entry) => entry.time);
+
   let turnStartIdx = 0;
   // 已在遍历工具行，只对可能有交接回执的轮次配对。隐藏的子代理工具仍从原始切片读取。
   let mayHaveHandoff = hasSubagentInternalMessages;
   const flushTurnChanges = (lo: number, hi: number): void => {
     if (hi <= lo) return;
+    // 隐藏子代理的媒体和回信也依赖本轮切片，不能按有无工作目录一概跳过。
+    if (!mayHaveHandoff && !opts?.workingDir && !opts?.turnChangeSets?.length) return;
     const anchorClientId = messages[lo]?.clientId;
     if (!anchorClientId) return;
     const changeSets = (opts?.turnChangeSets ?? []).filter(
@@ -1965,10 +1980,11 @@ export function buildRenderItems(
     if (workingDir) {
       const start = Date.parse(messages[lo]?.createdAt ?? '');
       const end = Date.parse(messages[hi]?.createdAt ?? '');
-      const artifacts = (opts?.historyArtifacts ?? []).filter((artifact) => {
-        const time = Date.parse(artifact.createdAt);
-        return !(Number.isFinite(start) && time < start || Number.isFinite(end) && time >= end);
-      });
+      const lower = Number.isFinite(start) ? artifactTimeLowerBound(artifactTimes, start) : 0;
+      const upper = Number.isFinite(end) ? artifactTimeLowerBound(artifactTimes, end) : datedArtifacts.length;
+      const artifacts = [...datedArtifacts.slice(lower, upper), ...undatedArtifacts]
+        .sort((a, b) => a.index - b.index)
+        .map((entry) => entry.artifact);
       const editedPaths = new Set(artifacts.filter((file) => file.exclude && file.ready)
         .map((file) => pathKey(resolveToolFilePath(file.path, workingDir))));
       for (const artifact of artifacts) {
@@ -2065,7 +2081,7 @@ export function buildRenderItems(
 
       // Plan tools (TodoWrite / update_plan / Task*)由流内计划卡取代。只有
       // session 的最新快照所在行插卡；中间更新只刷新同一 stable-key 卡片。
-      if (isAgentPlanToolName(toolName)) {
+      if (hasPlanCall && isAgentPlanToolName(toolName)) {
         const insertion = planInsertAt.get(i);
         // 与悬浮胶囊保持一致：单步清单不占计划 UI；没有可画卡片时也不切开
         // 周围工具段，保留旧的紧凑聚组语义。
@@ -2296,18 +2312,17 @@ export function buildRenderItems(
         // C),只比 B 的早结束时间会把 C 误判成空洞、把一段连续工作切碎,段产物(tool_media)
         // 也跟着挪到错误的边界上(#676 review codex P1)。groupWorkRuns 的 prevEndMs 早就是
         // 单调取 max 的,这里补齐同一口径。
-        if (pendingToolCalls.length > 0) {
-          const currentCallMs = messageTs(msg);
-          if (
-            pendingSegmentEndMs !== null &&
-            currentCallMs !== null &&
-            currentCallMs - pendingSegmentEndMs > HISTORY_GAP_SPLIT_MS
-          ) {
-            flushSegment();
-          }
+        const currentCallMs = messageTs(msg);
+        if (
+          pendingToolCalls.length > 0 &&
+          pendingSegmentEndMs !== null &&
+          currentCallMs !== null &&
+          currentCallMs - pendingSegmentEndMs > HISTORY_GAP_SPLIT_MS
+        ) {
+          flushSegment();
         }
         pendingToolCalls.push(msg);
-        notePendingSegmentEnd(messageTs(msg));
+        notePendingSegmentEnd(currentCallMs);
         if (mainResult !== undefined) {
           // result 到了就算 settled,即便内容被隐藏不进 resultMap。
           pendingSettledIds.add(msg.clientId);
@@ -2337,7 +2352,8 @@ export function buildRenderItems(
         if (!hideRowForCard) {
           pendingSettledIds.add(msg.clientId);
           // adjacency 配对同样要留下 result 时间戳(段结束时间用)。
-          const adjacencyTs = Date.parse(messages[j].createdAt ?? '');
+          const createdAt = messages[j].createdAt;
+          const adjacencyTs = createdAt ? Date.parse(createdAt) : NaN;
           if (Number.isFinite(adjacencyTs)) {
             notePendingSegmentEnd(adjacencyTs);
             const known = pendingResultTsMap.get(msg.clientId);
@@ -2598,6 +2614,7 @@ export function buildMessageStreamRenderProjection({
         keys.add(item.key);
         return true;
       });
+      pruneMarkdownImageTargetCache(unique, renderOptions?.markdownImageTargetCache);
       return {
         items: reuseGeneratedFilesRenderItems(unique, generatedFilesItemCache),
         singleResultMap: results,
@@ -2640,10 +2657,32 @@ export function buildMessageStreamRenderProjection({
     );
   }
   const built = buildRaw();
+  pruneMarkdownImageTargetCache(built.items, renderOptions?.markdownImageTargetCache);
   return {
     items: reuseGeneratedFilesRenderItems(built.items, generatedFilesItemCache),
     singleResultMap: built.singleResultMap,
   };
+}
+
+function pruneMarkdownImageTargetCache(
+  items: readonly RenderItem[],
+  cache: MarkdownImageTargetCache | undefined,
+): void {
+  if (!cache || cache.size === 0) return;
+  const liveIds = new Set<string>();
+  const collect = (node: RenderItem | WorkGroupChildItem) => {
+    if (node.type === 'work_group') {
+      for (const child of node.children) collect(child);
+      return;
+    }
+    if (node.type === 'message' && node.message.role === 'assistant') {
+      liveIds.add(node.message.clientId);
+    }
+  };
+  for (const item of items) collect(item);
+  for (const key of cache.keys()) {
+    if (!liveIds.has(key)) cache.delete(key);
+  }
 }
 
 type GeneratedFilesRenderItemRef = Extract<RenderItem, { type: 'generated_files' }>;
@@ -3290,24 +3329,29 @@ export function MessageStream({
 
   // A plain text-only stream update replaces its row in the previous projection.
   // Every structural/metadata change still runs the complete history rules below.
-  const generatedFilesItemCacheRef = useRef(
-    new Map<string, Extract<RenderItem, { type: 'generated_files' }>>(),
+  const renderOwner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration, getDataOwnerGeneration);
+  const generatedFilesItemCache = useMemo(
+    () => new Map<string, Extract<RenderItem, { type: 'generated_files' }>>(),
+    [sessionId, renderOwner],
   );
   // Completed assistant bodies are immutable for the rest of a turn, while
   // the active tail keeps changing on every stream batch. Keep this cache at
   // MessageStream scope so history pagination and live deltas can share the
   // parsed image targets without retaining state beyond the session mount.
-  const markdownImageTargetCacheRef = useRef<MarkdownImageTargetCache>(new Map());
+  const markdownImageTargetCache = useMemo<MarkdownImageTargetCache>(
+    () => new Map(),
+    [sessionId, renderOwner],
+  );
   const { items: ungroupedRenderItems, singleResultMap } = useMemo(() => buildMessageStreamRenderProjection({
     historyView, historySnapshot, historyLiveMessages, isSessionStreaming, handoff,
     taskUpdates, ghostCardSnapshot,
     historyProjection,
-    generatedFilesItemCache: generatedFilesItemCacheRef.current,
+    generatedFilesItemCache,
     renderOptions: {
       sessionId, reopenAskClientId, turnChangeSets, workingDir,
       botSessionId: simplifiedBotConversation ? sessionId : undefined,
       activeVoiceCallId,
-      markdownImageTargetCache: markdownImageTargetCacheRef.current,
+      markdownImageTargetCache,
       cindyMakeSessionId, cindyMakeCompletionInComposer, subagentRunStatuses,
     },
     buildRaw: () => streamProjection(
@@ -3341,7 +3385,7 @@ export function MessageStream({
           workingDir,
           botSessionId: simplifiedBotConversation ? sessionId : undefined,
           activeVoiceCallId,
-          markdownImageTargetCache: markdownImageTargetCacheRef.current,
+          markdownImageTargetCache,
           cindyMakeSessionId,
           cindyMakeCompletionInComposer,
           subagentRunStatuses,
@@ -3371,6 +3415,8 @@ export function MessageStream({
     sessionId,
     streamProjection,
     historyProjection,
+    generatedFilesItemCache,
+    markdownImageTargetCache,
   ]);
   const assistantsWithFollowingUserBoundary = useMemo(
     () => collectAssistantsWithFollowingUserBoundary(visibleMetadataMessages),
