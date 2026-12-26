@@ -4971,6 +4971,32 @@
           "provider.id !== selectedSource?.providerId"
         ]
       ]
+    },
+    {
+      "name": "独立 Host 来宾断线保护和执行电脑续租装配",
+      "id": "4fa2aba8b4dc936a925fc0812a52ebf41eb886b1",
+      "entries": [
+        [
+          "apps/host/src/agent/wave4/providerShareReconnectGateCore.ts",
+          "export function createProviderShareReconnectGate("
+        ],
+        [
+          "apps/host/src/agent/wave4/providerShareTaskExecutorCore.ts",
+          "export function createProviderShareTaskExecutorCore("
+        ],
+        [
+          "apps/host/src/assembly/provider-share-reconnect.ts",
+          "export function createHostShareReconnect<"
+        ],
+        [
+          "apps/host/src/assembly/provider-share-task-executor.ts",
+          "export function createHostShareTaskExecutor("
+        ],
+        [
+          "apps/desktop/src/main/remote-agent/__tests__/hostShareGuestRecovery.test.ts",
+          "it('中止重试完成前拒绝新申请，随后固定原执行电脑续租并释放最后一代名额'"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -5065,7 +5091,7 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。已用隔离 Host 与桌面代理验证只读专窗可获同一实例已确认的恢复结果。已接同一实例暂停队列跨进程变更通知。正式桌面启动、其余跨进程广播、用量归并、真实任务与跨机恢复未完成。 旧 Host 技能回退已引入安装和启停适配器，独立 Host 实际通道、设置向导与执行写入待接。 接收方已移入新机差异预览和 26 个设置组，缺主进程语言、截图翻译与插件引擎偏好，设备授权、实际写入与回执未接。"
+      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。已用隔离 Host 与桌面代理验证只读专窗可获同一实例已确认的恢复结果。已接同一实例暂停队列跨进程变更通知。正式桌面启动、其余跨进程广播、用量归并、真实任务与跨机恢复未完成。 旧 Host 技能回退已引入安装和启停适配器，独立 Host 实际通道、设置向导与执行写入待接。 接收方已移入新机差异预览和 26 个设置组，缺主进程语言、截图翻译与插件引擎偏好，设备授权、实际写入与回执未接。 已按 #24993 和 #24978 接入来宾中止重试、名单复核和原执行电脑续租的隔离实现，三端本机回环通过。尚未在正式 Host 启动时装配，重启恢复与真实任务待验。"
     },
     {
       "scope": [
