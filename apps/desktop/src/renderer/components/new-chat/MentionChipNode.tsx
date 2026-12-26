@@ -116,12 +116,10 @@ function MentionChipNodeView({ node, selected }: NodeViewProps) {
         ? attrs.sourceLabel
         : displayLabel(attrs);
     const target = attrs.kind === 'session' ? parseSessionDeepLinkHref(attrs.path) : null;
-    if (!target?.messageClientId) {
-      setTooltip(fallback);
-      return;
-    }
+    setTooltip(fallback);
+    if (!target?.messageClientId) return;
     let cancelled = false;
-    void resolvePastedSessionMessageText(target.sessionId, target.messageClientId)
+    void resolvePastedSessionMessageText(target.sessionId, target.messageClientId, target.deviceId)
       .then((text) => {
         if (!cancelled) setTooltip(text?.trim() || fallback);
       })

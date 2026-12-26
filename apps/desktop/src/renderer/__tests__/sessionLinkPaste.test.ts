@@ -135,6 +135,18 @@ describe('resolveSessionMessageReferencesForSend', () => {
     });
   });
 
+  // Unit: 旧发送快照测试只覆盖本机。两个同名远程消息在提交瞬间仍需保留各自来源。
+  it('hydrates only the device declared by each frozen reference and rejects ambiguous targets', async () => {
+    const references = ['mac', 'pc', '%ZZ', 'mac&device=pc'].map(device => ({
+      kind: 'message' as const, start: 0, end: MESSAGE_URL.length, href: MESSAGE_URL + '&device=' + device,
+      sessionId: 'ee59672a-5591-48a7-a44d-aa97e3808c64', messageClientId: 'client-message-12345678',
+    }));
+    const resolved = await resolveSerializedSessionMessageReferencesForSend(
+      references, async (_id, _client, deviceId?: string | null) => deviceId ?? 'local',
+    );
+    expect(resolved.map(ref => ref.kind === 'message' && ref.text)).toEqual(['mac', 'pc', undefined, undefined]);
+  });
+
   it('hydrates an immutable click-time reference snapshot without mutating later composer state', async () => {
     const frozenReferences = [
       {
