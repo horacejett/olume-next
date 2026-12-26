@@ -40,6 +40,8 @@ import { ErrorNotice } from '@/components/ui/error-notice';
 
 import {
   forwardRef,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -47,6 +49,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ListTree, Save, Table2 } from 'lucide-react';
@@ -78,7 +81,6 @@ import type { FileContent } from './hooks/useFileContent';
 import { useDelayedFlag } from './hooks/useDelayedFlag';
 import { DrawioPreview } from './DrawioPreview';
 import { ImagePreview } from './ImagePreview';
-import { PdfPreview } from './PdfPreview';
 import { UnrenderablePlaceholder } from './UnrenderablePlaceholder';
 import { DocSearchBar } from './DocSearchBar';
 import { setActiveFileBodyHandle } from './lib/activeFileBodyHandle';
@@ -103,6 +105,18 @@ import {
   normalizeBaseline,
   type MarkdownAutosaveHandle,
 } from './lib/markdownAutosave';
+
+const LazyPdfPreview = lazy(() =>
+  import('./PdfPreview').then((module) => ({ default: module.PdfPreview })),
+);
+
+function PdfPreview(props: ComponentProps<typeof LazyPdfPreview>) {
+  return (
+    <Suspense fallback={null}>
+      <LazyPdfPreview {...props} />
+    </Suspense>
+  );
+}
 
 const MARKDOWN_AUTOSAVE_DELAY_MS = 900;
 const CONTEXT_MENU_VIEWPORT_PADDING = 8;

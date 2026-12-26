@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSyncExternalStore } from 'react';
@@ -23,54 +23,55 @@ import { useSettingsSectionTarget } from './useSettingsSectionTarget';
 import { useSettingsEscape } from './useSettingsEscape';
 import { UserProfileCard } from './UserProfileCard';
 import { GatewayBindingSection } from './GatewayBindingSection';
-import { VoiceInputSection } from './VoiceInputSection';
-import { AppearanceSection } from './AppearanceSection';
-import { SubagentModelSection } from './SubagentModelSection';
-import { AuxiliaryModelSection } from './AuxiliaryModelSection';
-import { VisionBridgeSection } from './VisionBridgeSection';
-import { ProvidersSection } from './ProvidersSection';
-import { McpServersSection } from './McpServersSection';
-import { RemoteControlSection } from './RemoteControlSection';
-import { LocalAgentSection } from './LocalAgentSection';
-import { SharedTaskDialog } from '@/features/device-link/SharedTaskDialog';
 import { NotificationSection } from './NotificationSection';
 import { WindowBehaviorSection } from './WindowBehaviorSection';
 import { ComposerSendShortcutSection } from './ComposerSendShortcutSection';
-import { KeyboardShortcutsSection } from './KeyboardShortcutsSection';
-import { AgentIslandSection } from './AgentIslandSection';
 import { LanguageSection } from './LanguageSection';
 import { LogoutSection } from './LogoutSection';
 import { ImBotSection, isImBotSettingsGroup, type ImBotSettingsGroup } from './ImBotSection';
-import { AboutSection } from './AboutSection';
-import { WorktreeRecycleCard } from './WorktreeRecycleCard';
-import { StorageManagementCard } from './StorageManagementCard';
-import { UserPromptSection } from './UserPromptSection';
-import { MemorySection } from './MemorySection';
-import { CompactionSection } from './CompactionSection';
 import { TerminalShellSection } from './TerminalShellSection';
 import { LinkOpenSection } from './LinkOpenSection';
-import { StreamFadeSection } from './StreamFadeSection';
 import { TipsSection } from './TipsSection';
 import { ExperimentalSection } from './ExperimentalSection';
 import { GitSafetySection } from './GitSafetySection';
-import { LegacyOlumeImportSettings } from './LegacyOlumeImportSettings';
-import { HelpSection } from './HelpSection';
 import { HelpAssistantPanel } from './HelpAssistantPanel';
 import { AgentResourceSection } from './AgentResourceSection';
-import { PiPackagesSection } from './PiPackagesSection';
 import { CollaborationSection } from './CollaborationSection';
-import { BuiltinToolsSection } from './BuiltinToolsSection';
-import { ContactsSection } from './contacts/ContactsSection';
-import { ComputerUseSection } from './ComputerUseSection';
 import { useAuth } from '@/contexts/AuthContext';
-import { SettingsCatalogPanel } from './SettingsCatalogPanel';
 import { getLastWorkingDir, subscribeToLastWorkingDir } from '@/state/lastWorkingDir';
-import { BillingSettingsSection } from '@/features/billing/BillingPage';
 import { BotsGlobalSettingsSection } from '@/features/bots/BotsGlobalSettingsSection';
 import { canAccessBillingSettings } from './billingVisibility';
 import { canAccessUsageSettings } from './usageVisibility';
-import { UsageHistorySection } from './usage/UsageHistorySection';
 import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion';
+
+const VoiceInputSection = lazy(() => import('./VoiceInputSection').then(module => ({ default: module.VoiceInputSection })));
+const AppearanceSection = lazy(() => import('./AppearanceSection').then(module => ({ default: module.AppearanceSection })));
+const SubagentModelSection = lazy(() => import('./SubagentModelSection').then(module => ({ default: module.SubagentModelSection })));
+const AuxiliaryModelSection = lazy(() => import('./AuxiliaryModelSection').then(module => ({ default: module.AuxiliaryModelSection })));
+const VisionBridgeSection = lazy(() => import('./VisionBridgeSection').then(module => ({ default: module.VisionBridgeSection })));
+const ProvidersSection = lazy(() => import('./ProvidersSection').then(module => ({ default: module.ProvidersSection })));
+const McpServersSection = lazy(() => import('./McpServersSection').then(module => ({ default: module.McpServersSection })));
+const RemoteControlSection = lazy(() => import('./RemoteControlSection').then(module => ({ default: module.RemoteControlSection })));
+const LocalAgentSection = lazy(() => import('./LocalAgentSection').then(module => ({ default: module.LocalAgentSection })));
+const SharedTaskDialog = lazy(() => import('@/features/device-link/SharedTaskDialog').then(module => ({ default: module.SharedTaskDialog })));
+const KeyboardShortcutsSection = lazy(() => import('./KeyboardShortcutsSection').then(module => ({ default: module.KeyboardShortcutsSection })));
+const AgentIslandSection = lazy(() => import('./AgentIslandSection').then(module => ({ default: module.AgentIslandSection })));
+const AboutSection = lazy(() => import('./AboutSection').then(module => ({ default: module.AboutSection })));
+const WorktreeRecycleCard = lazy(() => import('./WorktreeRecycleCard').then(module => ({ default: module.WorktreeRecycleCard })));
+const StorageManagementCard = lazy(() => import('./StorageManagementCard').then(module => ({ default: module.StorageManagementCard })));
+const UserPromptSection = lazy(() => import('./UserPromptSection').then(module => ({ default: module.UserPromptSection })));
+const MemorySection = lazy(() => import('./MemorySection').then(module => ({ default: module.MemorySection })));
+const CompactionSection = lazy(() => import('./CompactionSection').then(module => ({ default: module.CompactionSection })));
+const StreamFadeSection = lazy(() => import('./StreamFadeSection').then(module => ({ default: module.StreamFadeSection })));
+const LegacyOlumeImportSettings = lazy(() => import('./LegacyOlumeImportSettings').then(module => ({ default: module.LegacyOlumeImportSettings })));
+const HelpSection = lazy(() => import('./HelpSection').then(module => ({ default: module.HelpSection })));
+const PiPackagesSection = lazy(() => import('./PiPackagesSection').then(module => ({ default: module.PiPackagesSection })));
+const BuiltinToolsSection = lazy(() => import('./BuiltinToolsSection').then(module => ({ default: module.BuiltinToolsSection })));
+const ComputerUseSection = lazy(() => import('./ComputerUseSection').then(module => ({ default: module.ComputerUseSection })));
+const SettingsCatalogPanel = lazy(() => import('./SettingsCatalogPanel').then(module => ({ default: module.SettingsCatalogPanel })));
+const BillingSettingsSection = lazy(() => import('@/features/billing/BillingPage').then(module => ({ default: module.BillingSettingsSection })));
+const UsageHistorySection = lazy(() => import('./usage/UsageHistorySection').then(module => ({ default: module.UsageHistorySection })));
+const ContactsSection = lazy(() => import('./contacts/ContactsSection').then(module => ({ default: module.ContactsSection })));
 
 const DEFAULT_SETTINGS_MENU_WIDTH = 260;
 
@@ -82,6 +83,7 @@ export function SettingsView() {
   const navigate = useNavigate();
   const outletContext = useOutletContext<SettingsOutletContext | null>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [isTabPending, startTransition] = useTransition();
   const { t } = useTranslation();
   const [searchActivation, setSearchActivation] = useState(0);
   const { mode, dataOwnerId, user } = useAuth();
@@ -130,14 +132,14 @@ export function SettingsView() {
     // 计费页不可见时它的深链意图(intent=topup)也一并作废,不留在 URL 上等着
     // 用户切到别的 tab 再被误消费。
     next.delete('intent');
-    setSearchParams(next, { replace: true });
+    startTransition(() => setSearchParams(next, { replace: true }));
   }, [canAccessBilling, rawTab, searchParams, setSearchParams]);
 
   useEffect(() => {
     if (rawTab !== 'cindy-make') return;
     const next = new URLSearchParams(searchParams);
     next.delete('tab');
-    setSearchParams(next, { replace: true });
+    startTransition(() => setSearchParams(next, { replace: true }));
   }, [rawTab, searchParams, setSearchParams]);
 
   // 「IM 机器人」官方/个人已纵向同页展示；?imGroup=cindy|personal 只负责把
@@ -153,13 +155,18 @@ export function SettingsView() {
   // 切分区后外层滚动容器回顶:滚动偏移是容器的、不随内层 key 重挂归零,
   // 长页滚到底再切短页会停在中段(review 反馈)。瞬时回顶,不做平滑。
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const [contentScrollEl, setContentScrollEl] = useState<HTMLDivElement | null>(null);
+  const attachContentScrollRef = useCallback((node: HTMLDivElement | null) => {
+    contentScrollRef.current = node;
+    setContentScrollEl(node);
+  }, []);
   useEffect(() => {
     contentScrollRef.current?.scrollTo({ top: 0 });
   }, [activeTab, piExtensionsPanelOpen]);
 
   const handleSelectTab = useCallback(
     (tab: SettingsTab) => {
-      if (tab === activeTab && !piExtensionsPanelOpen) return;
+      if (tab === activeTab && !piExtensionsPanelOpen && !isTabPending) return;
       const next = new URLSearchParams(searchParams);
       next.delete('openPanel');
       next.delete('ghost');
@@ -176,9 +183,9 @@ export function SettingsView() {
       } else {
         next.set('tab', tab);
       }
-      setSearchParams(next, { replace: true });
+      startTransition(() => setSearchParams(next, { replace: true }));
     },
-    [activeTab, piExtensionsPanelOpen, searchParams, setSearchParams],
+    [activeTab, isTabPending, piExtensionsPanelOpen, searchParams, setSearchParams],
   );
 
   const handleSelectSearchResult = useCallback(
@@ -191,7 +198,7 @@ export function SettingsView() {
       if (tab === 'general') next.delete('tab');
       else next.set('tab', tab);
       next.set('section', sectionId);
-      setSearchParams(next, { replace: true });
+      startTransition(() => setSearchParams(next, { replace: true }));
     },
     [searchParams, setSearchParams],
   );
@@ -200,14 +207,14 @@ export function SettingsView() {
     const next = new URLSearchParams(searchParams);
     next.delete('tab');
     next.set('openPanel', 'pi-extensions');
-    setSearchParams(next, { replace: true });
+    startTransition(() => setSearchParams(next, { replace: true }));
   }, [searchParams, setSearchParams]);
 
   const handleClosePiExtensions = useCallback(() => {
     const next = new URLSearchParams(searchParams);
     next.delete('tab');
     next.delete('openPanel');
-    setSearchParams(next, { replace: true });
+    startTransition(() => setSearchParams(next, { replace: true }));
   }, [searchParams, setSearchParams]);
 
   // 设置是主窗口里的路由，Esc 与左上角返回按钮走同一出口，不关窗。
@@ -230,7 +237,7 @@ export function SettingsView() {
     setHelpAssistantOpen(true);
     const next = new URLSearchParams(searchParams);
     next.delete('openPanel');
-    setSearchParams(next, { replace: true });
+    startTransition(() => setSearchParams(next, { replace: true }));
   }, [activeTab, searchParams, setSearchParams]);
 
   const visibleTabIds = useMemo(
@@ -253,7 +260,7 @@ export function SettingsView() {
   const searchEntry = piExtensionsPanelOpen || (requestedEntry?.isVisible && !requestedEntry.isVisible(searchContext))
     ? null : requestedEntry;
   const searchNavigation = useMemo(() => ({ entry: searchEntry, activation: searchActivation }), [searchEntry, searchActivation]);
-  useSettingsSectionTarget(searchEntry?.targetId ?? null, contentScrollRef, searchParams.toString() + ':' + searchActivation, searchEntry?.fallbackTargetId);
+  useSettingsSectionTarget(searchEntry?.targetId ?? null, contentScrollEl, searchParams.toString() + ':' + searchActivation, searchEntry?.fallbackTargetId);
 
   // 旧「工具密钥」「第三方平台」深链落到设置里的插件分区,不再离开设置。
   if (shouldRedirectLegacyPluginTabs) {
@@ -310,8 +317,9 @@ export function SettingsView() {
             右侧贴 46px 标题栏起排，不跟随左侧页头高度下移。
             scrollbar-gutter:stable —— 所有分区都预留同一滚动条槽位；即使
             Session Import 自身不滚动，也要保持与普通滚动页相同的内容宽度。 */}
+        <Suspense fallback={<div role="status" className="px-4 py-6 text-sm text-[var(--text-secondary)]">{t('ccAgent.common.loading')}</div>}>
         <div
-          ref={contentScrollRef}
+          ref={attachContentScrollRef}
           className={cn(
             'flex h-full min-h-0 min-w-0 flex-1 flex-col pl-4 pr-6 [scrollbar-gutter:stable]',
             // providers 与 import / ghosts 同属「内部自己滚」:模型列表要贴着窗口底,
@@ -726,6 +734,7 @@ export function SettingsView() {
             )}
           </div>
         </div>
+        </Suspense>
       </div>
       <HelpAssistantPanel open={helpAssistantOpen} onClose={() => setHelpAssistantOpen(false)} />
     </div>

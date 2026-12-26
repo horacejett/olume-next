@@ -49,6 +49,7 @@ import { BotGroupSidebarRow } from './BotGroupSidebarRow';
 import { BotGroupSidebarAvatar } from './BotGroupAvatars';
 import { refreshBotGroups, useBotGroupList } from './botGroupStore';
 import { BOT_GROUP_SETTINGS_PARAM } from './botGroupPresentation';
+import { preloadBotChatRoute } from './botRoutePreload';
 import { chatErrorKey } from './chatError';
 import { subscribeBotReadState, getBotLastReadAtMap, isBotGroupUnread } from './botReadState';
 import { withoutBotHiddenLanes } from './botGroupLane';
@@ -475,6 +476,16 @@ export function TeammatesSection() {
 
   const ToggleIcon = collapsed ? ChevronRight : ChevronDown;
   const toggleLabel = collapsed ? t('bots.list.sectionExpand') : t('bots.list.sectionCollapse');
+  const preloadEntryIntent = (entry: (typeof visibleChats)[number], selected: boolean) => {
+    if (selected) return;
+    if (entry.kind === 'group') {
+      preloadBotChatRoute('group');
+      return;
+    }
+    const bot = 'bot' in entry ? entry.bot : currentCindy?.bot;
+    if (!bot) return;
+    preloadBotChatRoute('deviceId' in bot ? 'remote' : 'home');
+  };
   const openChat = (entry: (typeof visibleChats)[number]) => {
     if (entry.kind === 'group') navigate(`/bots/groups/${encodeURIComponent(entry.group.id)}`);
     else if (entry.kind === 'cindy') { if (currentCindy) navigate(currentCindy.route); }
@@ -554,6 +565,8 @@ export function TeammatesSection() {
                   <Tip key={key} text={name} side="bottom">
                     <button
                       type="button"
+                      onMouseEnter={() => preloadEntryIntent(entry, selected)}
+                      onFocus={() => preloadEntryIntent(entry, selected)}
                       onClick={() => openChat(entry)}
                       aria-label={unread && !selected ? `${name} · ${t('bots.list.unread', { count: 1 })}` : name}
                       aria-current={selected ? 'page' : undefined}
@@ -645,6 +658,8 @@ export function TeammatesSection() {
                 const deviceName = botDeviceLabel({ deviceId: bot.deviceId, name: bot.deviceName }, rosterDevices);
                 return (
                   <button key={remoteBotKey(bot)} type="button" aria-current={selected ? 'page' : undefined}
+                    onMouseEnter={() => { if (!selected) preloadBotChatRoute('remote'); }}
+                    onFocus={() => { if (!selected) preloadBotChatRoute('remote'); }}
                     onClick={() => navigate(`/bots/remote/${encodeURIComponent(bot.deviceId)}/${encodeURIComponent(bot.id)}`)}
                     className={cn('flex w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', selected ? 'bg-sidebar-item-active text-sidebar-item-active-foreground' : 'text-[var(--sidebar-nav-text)] hover:bg-sidebar-item-hover')}>
                     <span className="relative shrink-0"><BotAvatar bot={bot} size="md" /><BotConnectionStatus online={bot.online} connectionKnown={bot.connectionKnown} deviceName={deviceName} quiet={isCloudCompanionRemote(cloud, bot)} /></span>
@@ -703,6 +718,8 @@ export function TeammatesSection() {
                       保持同一套几何基线。 */}
                   <button
                     type="button"
+                    onMouseEnter={() => { if (!selected) preloadBotChatRoute('home'); }}
+                    onFocus={() => { if (!selected) preloadBotChatRoute('home'); }}
                     onClick={() => navigate(`/bots/${bot.id}`)}
                     aria-current={selected ? 'page' : undefined}
                     onContextMenu={(event) => {

@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { AgentIslandSessionActivity } from '../../../shared/agentIsland';
 import type { BotGroupSummary } from '../../../shared/botGroupChat';
+import { preloadBotChatRoute } from './botRoutePreload';
 import { BotGenerationLabel } from './BotGenerationLabel';
 import { BotGroupSidebarAvatar } from './BotGroupAvatars';
 import { isBotGroupLaneSession } from './botGroupLane';
@@ -186,6 +187,8 @@ export function BotGroupSidebarRow({
       key={group.id}
       type="button"
       data-bot-group-id={group.id}
+      onMouseEnter={() => { if (!selected) preloadBotChatRoute('group'); }}
+      onFocus={() => { if (!selected) preloadBotChatRoute('group'); }}
       aria-current={selected ? 'page' : undefined}
       onClick={() => onOpenGroup(group.id)}
       onContextMenu={onContextMenu}

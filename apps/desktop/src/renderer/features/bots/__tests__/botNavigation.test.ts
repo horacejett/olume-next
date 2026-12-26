@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createCachedModuleLoader } from '../botRoutePreload';
 import type { BotProfile } from '../botStore';
 import {
   botEntryTarget,
@@ -112,7 +113,7 @@ describe('伙伴创建兼容旧创建链接', () => {
   const sidebar = readFileSync(resolve(__dirname, '..', 'TeammatesSection.tsx'), 'utf8');
 
   it('挂在 /bots/roster,且静态段排在 :botId 之前', () => {
-    expect(router).toContain("{ path: 'roster', element: <BotRosterView /> }");
+    expect(router).toMatch(/path: 'roster',\s*lazy: \(\) => import\('@\/features\/bots\/BotRosterView'\)/);
     expect(router.indexOf("path: 'roster'")).toBeLessThan(router.indexOf("path: ':botId'"));
   });
 
@@ -181,5 +182,28 @@ describe('Bot task route recovery', () => {
     expect(source).not.toContain('deliverPendingBotWelcome');
     expect(source).not.toContain('messageService.create');
     expect(source).toContain("if (gate.kind !== 'ready'");
+  });
+});
+
+describe('createCachedModuleLoader', () => {
+  it('deduplicates concurrent loads and clears the cache after failure so retries succeed', async () => {
+    let attempt = 0;
+    const importer = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error('transient chunk error');
+      return { loaded: attempt };
+    });
+    const loader = createCachedModuleLoader(importer);
+
+    await expect(loader.load()).rejects.toThrow('transient chunk error');
+    expect(importer).toHaveBeenCalledTimes(1);
+
+    const [first, second] = await Promise.all([loader.load(), loader.load()]);
+    expect(first).toBe(second);
+    expect(first).toEqual({ loaded: 2 });
+    expect(importer).toHaveBeenCalledTimes(2);
+
+    loader.preload();
+    expect(importer).toHaveBeenCalledTimes(2);
   });
 });
