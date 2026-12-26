@@ -96,9 +96,14 @@ import {
   pluginStoragePart,
   resolveInstalledGhost,
 } from '../../shared/pluginIdentity.js';
+import { HOST_CONFIRM_TIMEOUT_MS } from '../maker-ipc/hostConfirmTiming.js';
+import { bindAgentPluginUninstall, createAgentPluginUninstallPreparer } from '../cindy-brain/agentPluginUninstall.js';
+import { agentPluginOperationSchema, executePluginSettings, unconfirmedSettingsUpdate } from '../cindy-brain/agentPluginManagement.js';
 import { withCardToken } from '../cindy-brain/cardService.js';
 import { drainGhostCallMedia } from '../cindy-brain/ghostMediaLedger.js';
 import {
+  findGhostForInstanceId,
+  uninstallGhostAndCleanup,
   getGhostCardService,
   getGhostManager,
   getGhostPipeDispatcher,
@@ -487,7 +492,19 @@ export interface ToolResultImageDescription {
   description: string | null;
 }
 
+interface LocalSettingsToolCall {
+  target: InstalledGhost;
+  context: LiziMcpSessionContext;
+  isCurrent(): boolean;
+  timeoutMs?: number;
+}
+
 export interface CindyGhostsHostDeps {
+  pluginDevices?: {
+    getLocalDeviceId(): string;
+    captureCaller(context: LiziMcpSessionContext): () => void;
+    withAccountAccess<R>(sessionId: string, work: () => Promise<R>): Promise<R>;
+  };
   pluginMarket?: Pick<PluginMarketService, 'snapshot' | 'detail' | 'install'>;
   createMediaDownloadContext?: (sessionId: string, sessionInstanceId: string) => MediaDownloadContext | undefined;
   /** 当前 Desktop 版本；Forge scaffold 用它生成具体插件包的默认最低版本。 */
@@ -1756,6 +1773,7 @@ export function getCindyGhostsMcpDeps(
       const resolved = resolveInstalledGhost(getGhostManager().list(), ghostId, namespace);
       return {
         exists: resolved.status === 'unique',
+        ...(resolved.status === 'unique' ? { ghost: resolved.ghost } : {}),
         errorCode: visibility.ok ? null : visibility.errorCode,
       };
     },
@@ -1789,6 +1807,126 @@ export function getCindyGhostsMcpDeps(
       return { assertCurrent, release: () => undefined, consentPrompt: installConsentPrompt() };
     },
   });
+  const pluginDevices = hostDeps.pluginDevices;
+  const runDeviceOperation = async (
+    device: string | undefined,
+    write: boolean,
+    signal: AbortSignal | undefined,
+    work: (
+      assertCurrent: () => void,
+      targetId: string,
+      context: LiziMcpSessionContext,
+    ) => Promise<Record<string, unknown>>,
+  ): Promise<Record<string, unknown>> => {
+    if (!pluginDevices) return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' };
+    const context = resolveSessionContext();
+    if (!context?.sessionId || !context.sessionInstanceId || context.remoteHostId) {
+      return { ok: false, errorCode: 'PERMISSION_DENIED' };
+    }
+    const owner = getActiveAppSession();
+    const from = pluginDevices.getLocalDeviceId();
+    const targetId = !device || device === 'local' ? from : device;
+    if (targetId !== from) return { ok: false, errorCode: 'REMOTE_UNSUPPORTED' };
+    try {
+      const callerCurrent = pluginDevices.captureCaller(context);
+      const authority = write ? hostDeps.getLiveSessionGrantState?.(context.sessionId, context.sessionInstanceId) : null;
+      const assertAccountCurrent = () => {
+        const now = getActiveAppSession();
+        if (isAppSessionBoundaryPending() || owner.generation !== now.generation ||
+            owner.mode !== now.mode || owner.dataOwnerId !== now.dataOwnerId) {
+          throwIpcError('PERMISSION_DENIED', 'The task or account is no longer authorized');
+        }
+      };
+      const assertAuthority = () => {
+        callerCurrent();
+        assertAccountCurrent();
+        if (write && (!authority?.permissionMode || authority.isCurrent?.() !== true ||
+            workdirWriteVerdict(authority.permissionMode, false) === 'deny')) {
+          throwIpcError('PERMISSION_DENIED', 'The task or account is no longer authorized');
+        }
+      };
+      const assertCurrent = () => { signal?.throwIfAborted(); assertAuthority(); };
+      return await pluginDevices.withAccountAccess(context.sessionId, async () => {
+        assertCurrent();
+        const result = await work(assertCurrent, targetId, context);
+        return { ...result, request_device_id: from, execution_device_id: targetId };
+      });
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+        ? error.code : signal?.aborted ? 'MUTATION_CANCELLED' : 'PLUGIN_MANAGEMENT_UNAVAILABLE';
+      return { ok: false, errorCode: code, request_device_id: from, execution_device_id: targetId };
+    }
+  };
+  const pluginSettings: NonNullable<CindyGhostsMcpDeps['pluginSettings']> = async (target, operation, signal) => {
+    let canReturn: (() => boolean) | undefined;
+    const result = await runDeviceOperation(target.device, operation.action === 'update', signal, async (assertCurrent, _targetId, context) => {
+      const parsed = agentPluginOperationSchema.safeParse({ kind: 'settings', operation });
+      if (!parsed.success) return { ok: false, errorCode: 'INVALID_PARAMS' };
+      const { ghostId, namespace } = target;
+      const resolved = resolveInstalledGhost(getGhostManager().list(), ghostId, namespace);
+      if (resolved.status !== 'unique' || resolved.ghost.namespaceState !== 'confirmed' || resolved.ghost.namespace !== namespace) {
+        return { ok: false, errorCode: resolved.status === 'ambiguous' ? 'GHOST_AMBIGUOUS' : 'GHOST_NOT_FOUND' };
+      }
+      const id = installedGhostStoragePart(resolved.ghost);
+      const workdir = context.workingDir;
+      if (ghostVisibilityDeps.isDisabledForWorkdir(id, workdir ?? null)) {
+        return { ok: false, errorCode: 'GHOST_DISABLED_IN_WORKDIR' };
+      }
+      const approval = ghostInstallApprovalToken(resolved.ghost.approval);
+      const current = () => {
+        try {
+          assertCurrent();
+          const live = classifyInstalledGhostVisibility(resolved.ghost, workdir ?? null, ghostVisibilityDeps);
+          return live.ok && live.ghost.approval.state === 'approved' && ghostInstallApprovalToken(live.ghost.approval) === approval;
+        } catch { return false; }
+      };
+      if (!current()) return { ok: false, errorCode: 'PLUGIN_UNAVAILABLE' };
+      const reply = await executePluginSettings(resolved.ghost, parsed.data.operation, current,
+        ({ tool, args, timeoutMs }) => mcpDeps.callGhostTool({ ghostId, namespace, tool, args, signal }, {
+          target: resolved.ghost, context, timeoutMs, isCurrent: current,
+        }));
+      if (reply.ok || reply.may_have_committed) canReturn = current;
+      return reply;
+    });
+    // withAccountAccess 在任务返回后还会异步核对账户，此时输入或插件权限也可能已变更。
+    if (canReturn && (!result.ok || !canReturn())) {
+      return operation.action === 'update'
+        ? unconfirmedSettingsUpdate()
+        : { ok: false, errorCode: 'SETTING_READ_UNAVAILABLE' };
+    }
+    return result;
+  };
+  const prepareAgentPluginUninstall = createAgentPluginUninstallPreparer(
+    () => getGhostManager().list(),
+    ghost => bindAgentPluginUninstall(ghost, findGhostForInstanceId, (id, _approval, assertCurrent) =>
+      uninstallGhostAndCleanup(id, { assertCurrent })),
+  );
+  const uninstallPlugin: NonNullable<CindyGhostsMcpDeps['uninstallPlugin']> = ({ device, ...target }, signal) =>
+    runDeviceOperation(device, true, signal, async (assertCurrent, targetId, context) => {
+      const requestPermission = hostDeps.requestHostPermission;
+      if (!requestPermission) return { ok: false, errorCode: 'CONFIRMATION_UNAVAILABLE' };
+      const prepared = prepareAgentPluginUninstall(target, assertCurrent);
+      if (!prepared.ok) return prepared;
+      const installation = prepared.target;
+      const confirm = async (confirmationSignal?: AbortSignal) => {
+        assertCurrent();
+        const timeout = AbortSignal.timeout(HOST_CONFIRM_TIMEOUT_MS);
+        const decision = await requestPermission(context.sessionId!, context.sessionInstanceId!, {
+          kind: 'permission', requestId: randomUUID(), toolName: 'ghost_plugin_uninstall',
+          input: { ...installation, device: targetId },
+          title: t('settings.ghosts.remote.uninstallOn')
+            .replace('{{device}}', () => t('settings.ghosts.remote.thisComputer'))
+            .replace('{{name}}', () => `${installation.instance_id} (${installation.installed_version})`),
+          description: t('settings.ghosts.uninstallConfirm.description'),
+          metadata: { hostOwnedConfirmation: 'ghost-plugin-uninstall' },
+        }, confirmationSignal ? AbortSignal.any([confirmationSignal, timeout]) : timeout);
+        assertCurrent();
+        return !timeout.aborted && decision?.kind === 'permission' && decision.behavior === 'allow';
+      };
+      if (!await confirm(signal)) return { ok: false, errorCode: 'MUTATION_CANCELLED' };
+      await prepared.commit(assertCurrent);
+      return { ok: true, status: 'uninstalled', ...prepared.target };
+    });
   const contributionAuthority = async (write: boolean) => {
     const context = resolveSessionContext();
     const owner = contributionOwnerKey();
@@ -1804,8 +1942,13 @@ export function getCindyGhostsMcpDeps(
     await assert();
     return { context: context!, assert: () => assert(), assertAccepted: () => assert(true) };
   };
-  return {
+  const mcpDeps = {
+    ...(pluginDevices ? { uninstallPlugin, pluginSettings } : {}),
     ...(marketTools ? {
+      ...(pluginDevices ? {
+        updateMarket: (request: Parameters<NonNullable<CindyGhostsMcpDeps['updateMarket']>>[0], signal?: AbortSignal) =>
+          runDeviceOperation(request.device, true, signal, async assertCurrent => marketTools.update(request, signal, assertCurrent)),
+      } : {}),
       searchMarket: (query: string) => marketTools.search(query),
       installMarket: (request: { pluginId: string; releaseId: string }, signal?: AbortSignal) => marketTools.install(request, signal),
     } : {}),
@@ -2098,8 +2241,8 @@ export function getCindyGhostsMcpDeps(
       grantOnly,
       setupPlan,
       signal,
-    }) {
-      const sessionContext = resolveSessionContext();
+    }, settingsCall?: LocalSettingsToolCall): ReturnType<CindyGhostsMcpDeps['callGhostTool']> {
+      const sessionContext = settingsCall?.context ?? resolveSessionContext();
       const sessionIdForConfirm = sessionContext?.sessionId ?? null;
       const sessionInstanceIdForGrant = sessionContext?.sessionInstanceId ?? null;
       const sessionWorkdir = sessionContext?.workingDir ?? null;
@@ -2110,12 +2253,17 @@ export function getCindyGhostsMcpDeps(
         namespace,
       );
       if (!initialVisibility.ok) return initialVisibility;
+      if (settingsCall && (!settingsCall.isCurrent() ||
+          installedGhostStoragePart(initialVisibility.ghost) !== installedGhostStoragePart(settingsCall.target))) {
+        return { ok: false, errorCode: 'PERMISSION_DENIED', message: '该插件或当前任务的授权已变更。' };
+      }
       const target = { ...initialVisibility.ghost };
       const instanceId = installedGhostStoragePart(target);
       const approvalToken = ghostInstallApprovalToken(target.approval);
       const grantTarget: GhostGrantTarget = {
         approvalToken,
         isCurrent: () => {
+          if (settingsCall && !settingsCall.isCurrent()) return false;
           const visibility = classifyInstalledGhostVisibility(target, sessionWorkdir, ghostVisibilityDeps);
           return visibility.ok && ghostInstallApprovalToken(visibility.ghost.approval) === approvalToken;
         },
@@ -2472,7 +2620,7 @@ export function getCindyGhostsMcpDeps(
       // 据此配对取卡;没供过 = 结果零变化,模型永远看不到内部 UUID)。
       const callId = randomUUID();
       const cardService = getGhostCardService();
-      const callSessionContext = resolveSessionContext();
+      const callSessionContext = settingsCall?.context ?? resolveSessionContext();
       cardService.registerCall(callId, {
         ghostId: instanceId,
         logicalGhostId: pluginStoragePart(installedGhostLogicalIdentity(target)),
@@ -2487,14 +2635,31 @@ export function getCindyGhostsMcpDeps(
       });
       // GhostToolCallResult 与 CindyGhostCallResult 同构(错误码枚举一致),
       // 原样透传;类型层若有漂移 tsc 会拦。
-      const result = await getGhostPipeDispatcher().callGhostTool({
-        ghostId: instanceId,
-        tool,
-        args: mergedArgs,
-        callId,
-        signal,
-        sessionId: callSessionContext?.sessionId,
-      });
+      const revokeCall = () => { cardService.finalizeCall(callId); };
+      if (settingsCall) {
+        if (signal?.aborted) { revokeCall(); signal.throwIfAborted(); }
+        signal?.addEventListener('abort', revokeCall, { once: true });
+      }
+      let result: Awaited<ReturnType<ReturnType<typeof getGhostPipeDispatcher>['callGhostTool']>>;
+      try {
+        result = await getGhostPipeDispatcher().callGhostTool({
+          ghostId: instanceId,
+          tool,
+          args: mergedArgs,
+          callId,
+          signal,
+          sessionId: callSessionContext?.sessionId,
+          ...(settingsCall ? { isCurrent: grantTarget.isCurrent } : {}),
+          ...(settingsCall?.timeoutMs !== undefined ? { timeoutMs: settingsCall.timeoutMs } : {}),
+        });
+        if (settingsCall) return result;
+      } finally {
+        if (settingsCall) {
+          signal?.removeEventListener('abort', revokeCall);
+          revokeCall();
+          drainGhostCallMedia(instanceId, callId);
+        }
+      }
       // 收口取账(ghostMediaLedger):本次调用期间主机实际入库的媒体地址。
       // 失败也 drain(清账防泄漏),但只在成功结果上附带——cindy-tools 层
       // 在意识未声明媒体字段时以 xdt_media_produced 注入,兜底 IM/hook 送达。
@@ -2817,5 +2982,6 @@ export function getCindyGhostsMcpDeps(
       };
     },
     logger: log,
-  };
+  } satisfies CindyGhostsMcpDeps;
+  return mcpDeps;
 }

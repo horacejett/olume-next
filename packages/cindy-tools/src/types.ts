@@ -352,13 +352,29 @@ export type CindyMediaToolRequest =
   | { action: 'request'; invocationId: string; body: Record<string, unknown> }
   | { action: 'poll'; invocationId: string };
 
-/** host 注入的依赖:总机的全部真实能力都在这几个回调里。 */
+export type PluginManagementTarget = { ghostId: string; namespace: string | null; device?: string };
+export type PluginUninstallTarget = Omit<PluginManagementTarget, 'namespace'> & {
+  namespace?: string | null;
+  instanceId?: string;
+};
+
+export type PluginSettingsAction =
+  | { action: 'list' }
+  | { action: 'get'; key: string }
+  | { action: 'update'; key: string; value: unknown; revision: string };
+
+/** 宿主按需注入实际可用的工具操作。 */
 export interface CindyGhostsMcpDeps {
   /** Codex 仅公开发现和调用入口，其他客户端保留各工具的注册形式。 */
   progressiveDisclosure?: boolean;
-  /** Cindy's own catalog, separate from installed plugins and provider app marketplaces. */
+  /** OLUME 插件市场，和已安装插件列表、供应商应用市场分开。 */
   searchMarket?(query: string): Promise<Record<string, unknown>>;
   installMarket?(request: { pluginId: string; releaseId: string }, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  updateMarket?(request: {
+    pluginId: string; releaseId: string; ghostId: string; namespace: string | null; device?: string;
+  }, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  uninstallPlugin?(target: PluginUninstallTarget, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  pluginSettings?(target: PluginManagementTarget, operation: PluginSettingsAction, signal?: AbortSignal): Promise<Record<string, unknown>>;
   /** Host-owned connection card. No URLs or credentials may be supplied by the model. */
   connectAccount?(target: { kind: 'plugin'; id: string; namespace?: string | null; reauthorize?: boolean } | { kind: 'host'; id: 'grok'; reauthorize?: boolean }, signal?: AbortSignal): Promise<Record<string, unknown>>;
   /** Cindy Core 原生媒体调用器；能力本身不依赖任何插件。 */

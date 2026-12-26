@@ -301,6 +301,19 @@ describe('按需拉起', () => {
     expect(h.dispatcher.pendingCount()).toBe(0);
   });
 
+  it('checks the settings task again after spawning and before sending', async () => {
+    const h = makeHarness({ state: 'off' });
+    let current = true;
+    h.deps.spawn.mockImplementation(async () => {
+      current = false;
+      return { ok: true as const };
+    });
+    await expect(h.dispatcher.callGhostTool({ ...CALL, isCurrent: () => current }))
+      .resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(h.deps.sendToGhost).not.toHaveBeenCalled();
+    expect(h.dispatcher.pendingCount()).toBe(0);
+  });
+
   it('owner changes while spawn is pending: stops the runtime and never dispatches', async () => {
     let generation = 1;
     const invalidated = vi.fn();

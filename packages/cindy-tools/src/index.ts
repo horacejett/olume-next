@@ -39,6 +39,9 @@ export type {
   CindyGhostSetupRequirementState,
   CindyGhostToolInfo,
   CindyGhostsMcpDeps,
+  PluginManagementTarget,
+  PluginUninstallTarget,
+  PluginSettingsAction,
   CindyMediaCapability,
   CindyMediaToolRequest,
 } from './types.js';

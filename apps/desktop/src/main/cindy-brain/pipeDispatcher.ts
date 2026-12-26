@@ -194,6 +194,7 @@ export class GhostPipeDispatcher {
     callId?: string;
     /** 仅供可信宿主内部调用方收短等待时间；插件不能控制该值。 */
     timeoutMs?: number;
+    isCurrent?: () => boolean;
     /** Trusted caller's MCP cancellation; not a plugin-controlled field. */
     signal?: AbortSignal;
     /** Trusted Host session attribution, never accepted from plugin input. */
@@ -237,6 +238,10 @@ export class GhostPipeDispatcher {
     }
     if (!this.ownerScopeUsable(storagePart, ownerScopeSnapshot)) {
       return this.ownerBoundaryResult();
+    }
+
+    if (request.isCurrent && !request.isCurrent()) {
+      return { ok: false, errorCode: 'PERMISSION_DENIED', message: '插件工具的调用授权已变更。' };
     }
 
     // ── 派发 + 配对等待 ────────────────────────────────────────────────
