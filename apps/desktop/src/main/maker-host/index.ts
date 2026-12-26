@@ -192,6 +192,7 @@ import { registerUsagePricing, clearUsagePricing } from './model-usage-pricing.j
 import { getSessionFastMode } from './session-effort-store.js';
 import { createSshDaemonTransport, probeSshCodexDaemon } from './codex-remote-transport.js';
 import { isIpcError } from '../../shared/ipc-errors.js';
+import { getRemoteFileBrowser } from '../file-browser/remote-deps.js';
 import { getRemoteSshPool, broadcastSilentInstallStatus, ensureRemoteAgentInstalledOrInstall } from '../remote-ssh/index.js';
 import {
   getRemoteAgentProxyEnv,
@@ -1139,6 +1140,8 @@ export function getMaker(): Maker {
         }
         return session.askUserQuestionAsync(questions);
       },
+      statRemoteDelivery: (host: string, workdir: string, relPath: string, beforeSend: () => void) =>
+        getRemoteFileBrowser().request(host, 'stat', { workdir, relPath }, { beforeSend }),
       // 只读活跃 Session 的运行时真相。权限切换是 runtime-first、DB-second，
       // 因此插件过户自动放行不得回退 sessions.permission_mode；会话不再 active
       // 时同样 fail closed。闭包在 MCP tool-call 时执行，此时 _maker 已装配完成。
@@ -1163,6 +1166,7 @@ export function getMaker(): Maker {
             return surface !== 'restricted' && db === getCurrentDbClientSnapshot()
               && current();
           },
+          workingDir: snapshot?.workingDir ?? undefined,
           permissionMode: session.stablePermissionModeState?.mode ?? null,
           remoteHostId: session.remoteHostId,
           isCurrent: () => !!snapshot && !snapshot.planModeEnabled && snapshot.permissionMode !== 'plan'

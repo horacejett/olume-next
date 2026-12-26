@@ -464,6 +464,35 @@ describe("cindy_ghosts · ghost_info(单插件精准查询)", () => {
   });
 });
 
+describe("deliver_files", () => {
+  it("dispatches deliver_files directly and rejects out-of-range batches before reaching the host", async () => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const result = { ok: true, xdt_delivered_files: [{ url: "xdt-file://local/?path=%2Ftask%2Fa.pdf", size: 15 }] };
+    const deliverFiles = vi.fn(async () => result);
+    const server = createCindyGhostsMcpServer(fakeDeps({ deliverFiles }));
+    const client = new Client({ name: "delivery", version: "1" });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    await client.connect(ct);
+    try {
+      const send = (files: unknown[]) => client.callTool({ name: "deliver_files", arguments: { files } });
+      const files = [{ path: "a.pdf", title: "报告" }];
+      const receipt = await send(files);
+      expect(receipt.content).toMatchObject([{ text: JSON.stringify(result) }]);
+      expect(deliverFiles).toHaveBeenCalledWith(files);
+      for (const invalid of [[], [{ path: "" }], Array(21).fill(files[0])]) {
+        expect((await send(invalid)).isError).toBe(true);
+      }
+      expect(deliverFiles).toHaveBeenCalledTimes(1);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+});
+
 describe("cindy_ghosts · ghost_manual(随包手册按需读取)", () => {
   it("根索引与正文都使用固定信封", async () => {
     expect(
@@ -1272,6 +1301,7 @@ describe("cindy_ghosts · server 构建", () => {
     expect(server._registeredTools.ghost_list?.description).toContain("扩展 OLUME 能力的 .olume 能力包");
     expect(server._registeredTools.ghost_forge_guide?.description).toContain("olume-plugin-creator");
     expect(Object.keys(server._registeredTools).sort()).toEqual([
+      "deliver_files",
       "ghost_call",
       "ghost_cancel_plugin_review",
       "ghost_contribution_prepare",
@@ -2275,7 +2305,7 @@ describe('OLUME MCP transport', () => {
     expect(payload(await list())).toMatchObject({ ok: true, categories: [
       { name: 'plugins', tool_count: 4 },
       { name: 'market', tool_count: 1 },
-      { name: 'media', tool_count: 1 },
+      { name: 'media', tool_count: 2 },
       { name: 'forge', tool_count: 6 },
       { name: 'contribution', tool_count: 6 },
     ] });
@@ -2294,8 +2324,10 @@ describe('OLUME MCP transport', () => {
     expect(payload(await list({ name: 'nonexistent' }), true)).toMatchObject({ errorCode: 'NOT_FOUND' });
   });
 
-  it('discloses all 23 OLUME tools consistently with flat tools/list', async ({ onTestFinished }) => {
+  it('discloses all OLUME tools consistently with flat tools/list and dispatches deliver_files', async ({ onTestFinished }) => {
+    const deliverFiles = vi.fn(async (files: { path: string; title?: string }[]) => ({ ok: true, delivered: files }));
     const fullDeps = fakeDeps({
+      deliverFiles,
       updateMarket: async () => ({ ok: true }),
       uninstallPlugin: async () => ({ ok: true }),
       pluginSettings: async () => ({ ok: true }),
@@ -2310,7 +2342,7 @@ describe('OLUME MCP transport', () => {
 
     const flatList = await flat.client.listTools();
     const progressiveList = await progressive.client.listTools();
-    expect(flatList.tools).toHaveLength(23);
+    expect(flatList.tools).toHaveLength(24);
     expect(progressiveList.tools.map(tool => tool.name).sort()).toEqual(['call_tool', 'list_tools']);
     expect(progressiveList.tools.find(tool => tool.name === 'list_tools')?.annotations).toEqual({
       readOnlyHint: true,
@@ -2338,6 +2370,13 @@ describe('OLUME MCP transport', () => {
         },
       });
     }
+
+    const delivered = payload(await progressive.client.callTool({
+      name: 'call_tool',
+      arguments: { name: 'deliver_files', args: { files: [{ path: 'a.txt' }] } },
+    }));
+    expect(delivered).toEqual({ ok: true, delivered: [{ path: 'a.txt' }] });
+    expect(deliverFiles).toHaveBeenCalledExactlyOnceWith([{ path: 'a.txt' }]);
   });
 
   it('dispatches progressive calls with request metadata and cancellation and rejects invalid or recursive calls', async ({ onTestFinished }) => {

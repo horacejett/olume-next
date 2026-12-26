@@ -7,6 +7,7 @@ import { agentNetMediaDestination, withAgentNetMediaTarget, installAgentNetMedia
  * 以及图片上传去重缓存(命中复用 / skipCache / 源文件变化 / TTL / 非图片不缓存)。
  */
 import os from 'node:os';
+import { deliverFiles } from '../../mcp-integrations/deliverFilesCore.js';
 import path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -1196,4 +1197,34 @@ describe('same-account media first response and versioned playback', () => {
     statMock.mockResolvedValue({ isFile: () => true, size: 524289, mtimeMs: 1000 });
     expect(await invoke(request)).toMatchObject({ transferRequired: true });
   });
+});
+
+// Integration: a delivery receipt must survive the actual device-link path
+// decoder and inline file reader. No object-storage request is necessary.
+it('returns the original bytes for a delivered PDF with reserved characters', async () => {
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  const { extractTurnFiles } = await import('@cindy/maker-shared/payload-summary');
+  const { projectMobileToolResult } = await import('../mobileToolProjection.js');
+  const workingDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'delivery-device-')));
+  try {
+    const name = '原件 (1) #2 + 3.pdf';
+    const original = Buffer.from('%PDF-1.4\n%test\n%%EOF');
+    await fs.writeFile(path.join(workingDir, name), original);
+    statMock.mockImplementation(fs.stat);
+    realpathMock.mockImplementation(fs.realpath);
+    openMock.mockImplementation(fs.open);
+    const receipt = await deliverFiles([{ path: name }], {
+      workingDir, isCurrent: () => true, authorize: async () => ({ allowed: false, reason: 'denied' }),
+    });
+    const projected = projectMobileToolResult(JSON.stringify(receipt));
+    const refs = extractTurnFiles('mcp:cindy:deliver_files', String(projected));
+    expect(refs).toMatchObject([{ name, size: original.length }]);
+    const result = await fetchLocalMediaToOss({ url: refs[0]!.url, prepareOnly: true });
+    expect(Buffer.from(result.inlineBase64!, 'base64')).toEqual(original);
+    expect(result.mimeType).toBe('application/pdf');
+    expect(uploadLocalFile).not.toHaveBeenCalled();
+    expect(materializeSshRemoteMedia).not.toHaveBeenCalled();
+  } finally {
+    await fs.rm(workingDir, { recursive: true, force: true });
+  }
 });

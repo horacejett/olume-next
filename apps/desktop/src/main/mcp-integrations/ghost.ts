@@ -32,6 +32,7 @@ import { isBotAuthorizationSession } from '../maker-ipc/botAuthorizationHost.js'
  */
 
 import fs from 'node:fs';
+import { deliverFiles, deliveryReference, type StatDeliveryRemote } from './deliverFilesCore.js';
 import { publishImage } from '../cindy-media/publishImage.js';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -77,6 +78,7 @@ import { classifyLocalAttachmentPath } from '../cindy-brain/ghostLocalPathGrant.
 import { toolNotFoundMessage } from '../cindy-brain/pipeDispatcher.js';
 import { getSessionFsSnapshot } from '../localDb/ipc/sessions.js';
 import {
+  activeOwnerScopeKey,
   getActiveAppSession,
   isAppSessionBoundaryPending,
   type ActiveAppSession,
@@ -474,6 +476,7 @@ async function packForgeSource(
 export interface GhostGrantLiveSessionState {
   /** Rechecks accepted account input and the existing plugin-managed helper surface. */
   contributionAccountAllowed?: (acceptedOperation?: boolean) => Promise<boolean>;
+  workingDir?: string;
   permissionMode: PermissionMode | null;
   remoteHostId: string | null;
   /** Includes the captured permission/Plan generations and forbids active or unknown Plan. */
@@ -509,6 +512,7 @@ export interface CindyGhostsHostDeps {
   createMediaDownloadContext?: (sessionId: string, sessionInstanceId: string) => MediaDownloadContext | undefined;
   /** 当前 Desktop 版本；Forge scaffold 用它生成具体插件包的默认最低版本。 */
   getAppVersion?: () => string;
+  statRemoteDelivery?: (...args: [...Parameters<StatDeliveryRemote>, beforeSend: () => void]) => ReturnType<StatDeliveryRemote>;
   /**
    * 现读活跃 Maker Session 的运行时状态。不得回退 DB:权限热切换先作用于
    * runtime、后持久化,DB 在合法窗口内会滞后;缺失/异常必须 fail closed。
@@ -2085,6 +2089,31 @@ export function getCindyGhostsMcpDeps(
       return { ok: true, status: 'ready', ghostId: target.id,
         message: 'Host setup is ready. No plugin business operation was executed. Platform permissions are verified only by the requested operation.' };
     },
+    deliverFiles: async (files) => {
+      const context = resolveSessionContext();
+      const live = requireLiveSessionInstance(context?.sessionId, context?.sessionInstanceId, hostDeps.getLiveSessionGrantState);
+      if (!live.ok || !context?.workingDir) return { ok: false, message: '当前任务不可用。' };
+      const owner = activeOwnerScopeKey();
+      const initial = hostDeps.getLiveSessionGrantState?.(live.sessionId, live.sessionInstanceId);
+      const isCurrent = () => !isAppSessionBoundaryPending() && owner === activeOwnerScopeKey()
+        && initial?.isCurrent?.() === true && initial.workingDir === context.workingDir
+        && (initial.remoteHostId ?? null) === (context.remoteHostId ?? null)
+        && requireLiveSessionInstance(live.sessionId, live.sessionInstanceId, hostDeps.getLiveSessionGrantState).ok;
+      const statRemote = hostDeps.statRemoteDelivery;
+      return deliverFiles(files, {
+        sessionId: live.sessionId,
+        workingDir: context.workingDir,
+        remoteHostId: context.remoteHostId,
+        isCurrent,
+        statRemote: statRemote && ((host, root, rel) => statRemote(host, root, rel, () => {
+          if (!isCurrent()) throwIpcError('PERMISSION_DENIED', GRANT_AUTHORIZATION_CHANGED_MESSAGE);
+        })),
+        authorize: (target) => authorizeDesktopSessionPath({
+          ...context, sessionId: live.sessionId, sessionInstanceId: live.sessionInstanceId,
+          path: target, toolName: 'deliver_files', operation: 'read',
+        }, hostDeps.getLiveSessionGrantState),
+      });
+    },
     callMedia: async (request) => {
       const sessionContext = resolveSessionContext();
       const sessionId = sessionContext?.sessionId;
@@ -2274,6 +2303,8 @@ export function getCindyGhostsMcpDeps(
       // 不做半成品授权。全链路见 grantAttachmentUrls。
       let mergedArgs = args;
       // 文件交接的原授权要贯穿后续目录审批、上下文查询和最终派发。
+      const savedFiles: ReturnType<typeof deliveryReference>[] = [];
+      const saveOwner = saveDir !== undefined ? activeOwnerScopeKey() : undefined;
       const handoffChecks: Array<() => boolean> = [grantTarget.isCurrent];
       const handoffExpired = () => handoffChecks.some((isCurrent) => !isCurrent());
       const handoffDenied = { ok: false as const, errorCode: 'PERMISSION_DENIED' as const,
@@ -2517,6 +2548,9 @@ export function getCindyGhostsMcpDeps(
           dirAbs: saveConfirm.userGranted ? saveConfirm.approvedRealPath : saveDir,
           workdirAbs: sessionWorkdir,
           userGranted: saveConfirm.userGranted,
+          onSaved: (target, size) => {
+            if (savedFiles.length < 20 && size > 0) savedFiles.push(deliveryReference(target, size));
+          },
           ...(saveConfirm.userGranted ? { expectedRealPath: saveConfirm.approvedRealPath } : {}),
         });
         if (!saveDeposited.ok) {
@@ -2671,6 +2705,9 @@ export function getCindyGhostsMcpDeps(
       const base = producedMedia.length > 0
         ? { ...finalized, ...advisory, producedMedia }
         : { ...finalized, ...advisory };
+      const withSavedFiles = () => savedFiles.length && !callSessionContext?.remoteHostId
+        && !isAppSessionBoundaryPending() && saveOwner === activeOwnerScopeKey() && !handoffExpired()
+        ? { ...base, xdt_saved_files: savedFiles } : base;
       // 视觉桥工具结果图片描述(最佳努力,不阻塞):把工具返回的 cindy-media://
       // 图片 URL 转成文字描述,附加为 xdt_media_descriptions——纯文本模型
       // (deepseek 等)拿不到 image block,只能看到 URL 文本,易幻觉编造图片
@@ -2690,7 +2727,7 @@ export function getCindyGhostsMcpDeps(
           // 不泄漏给模型）；有图但全部失败 → 发「视觉桥不可用」UI 警告（fire-and-forget，
           // 不阻塞工具结果，也不改返回结构）。
           if (mediaDescriptions.xdt_media_descriptions?.length) {
-            return { ...base, xdt_media_descriptions: mediaDescriptions.xdt_media_descriptions };
+            return { ...withSavedFiles(), xdt_media_descriptions: mediaDescriptions.xdt_media_descriptions };
           }
           // 预算超时中止（aborted）不是后端不可用：不告警，避免把慢后端/长图误报成故障。
           if (!mediaDescriptions.aborted && mediaDescriptions.attemptedCount > 0 && sessionContext?.sessionId) {
@@ -2698,7 +2735,7 @@ export function getCindyGhostsMcpDeps(
           }
         }
       }
-      return base;
+      return withSavedFiles();
     },
     async forgeGuide(): Promise<string> {
       return FORGE_GUIDE;

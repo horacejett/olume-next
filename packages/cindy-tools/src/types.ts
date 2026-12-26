@@ -207,6 +207,7 @@ export type CindyGhostCallResult =
        * 能拿到产物地址(2026-07-16 实踩:意识画卡后删媒体字段,IM 用户
        * 收不到生成图)。
        */
+      xdt_saved_files?: { url: string; size: number }[];
       producedMedia?: string[];
       /**
        * 工具结果图片的文字描述(可选,host 视觉桥最佳努力附加)。纯文本模型
@@ -378,6 +379,7 @@ export interface CindyGhostsMcpDeps {
   /** Host-owned connection card. No URLs or credentials may be supplied by the model. */
   connectAccount?(target: { kind: 'plugin'; id: string; namespace?: string | null; reauthorize?: boolean } | { kind: 'host'; id: 'grok'; reauthorize?: boolean }, signal?: AbortSignal): Promise<Record<string, unknown>>;
   /** Cindy Core 原生媒体调用器；能力本身不依赖任何插件。 */
+  deliverFiles?(files: { path: string; title?: string }[]): Promise<Record<string, unknown>>;
   callMedia?(request: CindyMediaToolRequest): Promise<Record<string, unknown>>;
   /**
    * 现查"已装且唤醒"的意识清单(总机不缓存——装/卸/唤醒/沉睡即时反映,
