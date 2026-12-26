@@ -248,6 +248,20 @@ describe('desktop MCP approval policy', () => {
     );
   });
 
+  it('requires fresh approval for lifecycle mutations and settings values, including wrapped calls', () => {
+    for (const [name, args, policy] of [
+      ['ghost_market_update', { ghost_id: 'mail', plugin_id: 'a', release_id: 'v2' }, 'prompt-each-time'],
+      ['ghost_plugin_uninstall', { ghost_id: 'mail', namespace: null }, 'prompt-each-time'],
+      ['ghost_plugin_settings', { ghost_id: 'mail', operation: { action: 'list' } }, 'auto-approve'],
+      ['ghost_plugin_settings', { ghost_id: 'mail', operation: { action: 'get' } }, 'prompt-each-time'],
+      ['ghost_plugin_settings', { ghost_id: 'mail', operation: { action: 'update' } }, 'prompt-each-time'],
+    ] as const) {
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolName: name, toolParams: args })).toBe(policy);
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolName: 'call_tool', toolParams: { name, args } })).toBe(policy);
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolParams: args })).toBe('prompt-each-time');
+    }
+  });
+
   it('applies the existing approval policy to discovered tools even when Codex omits the outer name', () => {
     expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolName: 'list_tools' })).toBe('auto-approve');
     for (const [name, args] of [

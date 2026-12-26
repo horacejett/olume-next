@@ -6,6 +6,7 @@ import {
   type GhostSecretCheckDecl,
 } from '@cindy/plugin-protocol';
 export { ghostSecretInjections, ghostSecretInjectionScope, ghostSecretExplicitInjectHosts } from '@cindy/plugin-protocol';
+import { parseGhostAgentSettings, type GhostAgentSetting } from '@cindy/plugin-protocol';
 import { parsePluginImEntrance, parseGhostRoutineEvents, type GhostRoutineEvents } from '@cindy/plugin-protocol';
 import { activeGhostHarnesses, parseGhostHarnesses, type GhostHarnessDecl } from '@cindy/plugin-protocol';
 import { parseMailReader } from '@cindy/maker-shared/mail-message';
@@ -1528,6 +1529,7 @@ export interface GhostManifest {
   mailReader?: import('@cindy/maker-shared/mail-message').MailReaderDeclaration;
   /** 注册给 agent 的工具声明；字段本身就是能力声明。 */
   tools?: GhostToolDecl[];
+  agentSettings?: GhostAgentSetting[];
   /** `@` 面板入口由已安装插件的 command 提供；不支持资源搜索字段。 */
   /**
    * Cindy 代办能力及范围。v2 清单里的旧字段名 model 在兼容校验层收入本字段。
@@ -6096,6 +6098,9 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
         ? { showTaskPreferences: raw.showTaskPreferences as boolean }
         : {}),
       ...(tools !== undefined ? { tools } : {}),
+      ...(prepared.schemaVersion === 3 && raw.agentSettings !== undefined
+        ? { agentSettings: parseGhostAgentSettings(raw.agentSettings, tools) }
+        : {}),
       ...(raw.mail === true ? { mail: true as const } : {}),
       ...(mailReader ? { mailReader: { ...(raw.mailReader as Record<string, unknown>), ...mailReader } } : {}),
       ...(card !== undefined || prepared.v3BaseCard || slots.includes('card')

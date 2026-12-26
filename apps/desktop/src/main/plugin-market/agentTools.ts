@@ -1,3 +1,4 @@
+import { ghostInstallApprovalToken, type InstalledGhost } from '../../shared/ghost.js';
 import type { GhostInstallConsentPrompt } from '../cindy-brain/ghostInstallConsent.js';
 import type { PluginMarketService } from './service.js';
 import type { PluginMarketItem } from '../../shared/pluginMarket.js';
@@ -12,9 +13,13 @@ import {
 
 interface InstalledState {
   exists: boolean;
+  ghost?: Pick<InstalledGhost, 'manifest' | 'namespace' | 'namespaceState' | 'approval' | 'enabled'>;
   /** null means the installed plugin is callable in this task. */
   errorCode: string | null;
 }
+
+interface MarketSelection { pluginId: string; releaseId: string }
+interface UpdateTarget { ghostId: string; namespace: string | null }
 
 export interface PluginMarketAgentDeps {
   market: Pick<PluginMarketService, 'snapshot' | 'detail' | 'install'>;
@@ -46,9 +51,9 @@ function catalogItem(item: PluginMarketItem, installed: InstalledState) {
   };
 }
 
-/** Narrow Agent adapter: live catalog discovery and first install, with no credential projection. */
+/** Narrow Agent adapter: live catalog discovery, install and update, with no credential projection. */
 export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
-  return {
+  const tools = {
     async search(query: string): Promise<Record<string, unknown>> {
       const assertCurrent = deps.captureRead();
       const snapshot = await deps.market.snapshot({ discoveryOnly: true });
@@ -73,27 +78,36 @@ export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
         ],
       };
     },
-    async install(request: { pluginId: string; releaseId: string }, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    async install(request: MarketSelection, signal?: AbortSignal, target?: UpdateTarget, assertTarget?: () => void): Promise<Record<string, unknown>> {
       let release: (() => void) | undefined;
       try {
         const authority = deps.captureInstall(signal);
         release = authority.release;
         authority.assertCurrent();
+        assertTarget?.();
         const detail = await deps.market.detail(request.pluginId);
         authority.assertCurrent();
-        if (detail.releaseId !== request.releaseId) {
+        assertTarget?.();
+        if (detail.releaseId !== request.releaseId ||
+            (target && (target.ghostId !== detail.ghostId || target.namespace !== detail.namespace))) {
           throwIpcError('PRECONDITION_FAILED', 'Plugin release changed after selection');
         }
         const installed = deps.installedState(detail.ghostId, detail.namespace);
-        if (installed.exists) return {
+        if (!target && installed.exists) return {
           ok: true, status: 'already-installed',
           plugin: catalogItem(detail, installed),
           ghost_id: detail.ghostId,
         };
+        const previous = target ? installed.ghost : undefined;
+        if (target && (!previous || previous.namespaceState !== 'confirmed' ||
+            previous.namespace !== target.namespace || detail.installState !== 'update-available')) {
+          throwIpcError('PRECONDITION_FAILED', 'No update is available for the selected installed plugin and source');
+        }
         // Recheck at the service's final commit boundary, including concurrent local imports.
         const assertCurrent = () => {
           authority.assertCurrent();
-          if (deps.installedState(detail.ghostId, detail.namespace).exists) {
+          assertTarget?.();
+          if (!target && deps.installedState(detail.ghostId, detail.namespace).exists) {
             throwIpcError('PRECONDITION_FAILED', 'Plugin appeared during installation; inspect it before continuing');
           }
         };
@@ -103,6 +117,7 @@ export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
           {
             expectedReleaseId: request.releaseId,
             expectedManifest: detail.manifest,
+            ...(previous ? { expectedInstalledApproval: ghostInstallApprovalToken(previous.approval) } : {}),
             allowSourceReplacement: false,
           },
           { consent: { prompt: authority.consentPrompt, initiator: 'agent' }, assertCurrent },
@@ -110,17 +125,22 @@ export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
         // Once committed, cancellation cannot turn the durable installation
         // into a failure. The live check runs at package placement instead.
         return {
-          ok: true, status: 'installed', ghost_id: result.ghost.manifest.id,
+          ok: true, status: target ? 'updated' : 'installed', ghost_id: result.ghost.manifest.id,
           ...deliveryNamespaceFields(result.ghost),
           name: result.ghost.manifest.name, version: result.ghost.manifest.version,
           enabled: result.ghost.enabled,
+          ...(previous ? {
+            previous_version: previous.manifest.version,
+            installed_version: result.ghost.manifest.version,
+            loaded_version: null,
+          } : {}),
           next: 'Inspect ghost_info for the real tools and setup. Installation is not account connection or task completion.',
         };
       } catch (error) {
         if (isIpcError(error) && error.code === 'MUTATION_CANCELLED') {
           return {
             ok: false, errorCode: 'MUTATION_CANCELLED',
-            message: 'The user declined this plugin installation. Do not retry unless the user asks for it again.',
+            message: target ? '用户已取消更新。' : 'The user declined this plugin installation. Do not retry unless the user asks for it again.',
           };
         }
         // The service raises catalog-level outages as IPC errors; detail/download
@@ -135,11 +155,18 @@ export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
           };
         }
         return {
-          ok: false, errorCode: isIpcError(error) ? error.code : 'INSTALL_UNAVAILABLE',
-          message: 'Installation was not confirmed. Inspect the selected plugin before retrying; do not claim an account connection or completed work.',
+          ok: false, errorCode: isIpcError(error) ? error.code : target ? 'UPDATE_UNAVAILABLE' : 'INSTALL_UNAVAILABLE',
+          message: target ? '未确认更新结果，请先检查已安装的插件版本。' : 'Installation was not confirmed. Inspect the selected plugin before retrying; do not claim an account connection or completed work.',
         };
       } finally { release?.(); }
     },
+  };
+
+  return {
+    search: tools.search,
+    install: (request: MarketSelection, signal?: AbortSignal) => tools.install(request, signal),
+    update: (request: MarketSelection & UpdateTarget, signal?: AbortSignal, assertTarget?: () => void) =>
+      tools.install(request, signal, request, assertTarget),
   };
 }
 

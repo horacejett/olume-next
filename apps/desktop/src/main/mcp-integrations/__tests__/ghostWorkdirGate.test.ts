@@ -25,6 +25,9 @@ import type {
 import { t } from '../../i18n';
 import { Session } from '@cindy/maker-core';
 import { resolveGhostFsSessionSnapshot } from '../../maker-ipc/ghostFsSessionSnapshot';
+import { GhostCardService } from '../../cindy-brain/cardService';
+import type { GhostPipeDispatcher } from '../../cindy-brain/pipeDispatcher';
+import { installedGhostStoragePart } from '../../../shared/pluginIdentity';
 import { createIpcError } from '../../../shared/ipc-errors';
 import type { CindyGhostsHostDeps } from '../ghost';
 import type { GhostInstallConsentPrompt } from '../../cindy-brain/ghostInstallConsent';
@@ -152,7 +155,10 @@ vi.mock('../../maker-ipc/botAuthorizationService.js', () => ({
 const WORKDIR = '/proj/alpha';
 const listMock = vi.fn<() => unknown[]>(() => []);
 const activeSessionAvailableMock = vi.fn<(ghostId: string) => boolean>(() => true);
-const dispatchMock = vi.fn(async () => ({ ok: true as const, result: 'done' }));
+const dispatchMock = vi.fn<GhostPipeDispatcher['callGhostTool']>(async () => ({ ok: true, result: 'done' }));
+const cardRegisterMock = vi.fn();
+const cardFinalizeMock = vi.fn<(callId: string) => boolean>(() => false);
+const uninstallMock = vi.fn(async (_id: string, options: { assertCurrent: () => void }) => { options.assertCurrent(); });
 const setupAssessmentMock = vi.fn((_ghostId: string): GhostSetupAssessment => {
   void _ghostId;
   return {
@@ -183,6 +189,8 @@ const sessionSnapshotMock = vi.fn(async (): Promise<{
 }));
 vi.mock('../../cindy-brain/index.js', () => ({
   getGhostManager: () => ({ list: listMock, managedRootDirs: () => [] }),
+  findGhostForInstanceId: (id: string) => listMock().find(ghost => installedGhostStoragePart(ghost as InstalledGhost) === id),
+  uninstallGhostAndCleanup: uninstallMock,
   ghostForgeForbiddenRootDirs: () => [],
   listAvailableGhostsForAuthorization: () => listMock(),
   findAvailableGhostForAuthorization: (id: string) =>
@@ -191,7 +199,7 @@ vi.mock('../../cindy-brain/index.js', () => ({
   acquireGhostMutationLeaseForMcp: acquireMutationLeaseMock,
   installOrUpdateLocalGhostPackageFromForge: forgeInstallPackageMock,
   getGhostPipeDispatcher: () => ({ callGhostTool: dispatchMock }),
-  getGhostCardService: () => ({ registerCall: () => {}, finalizeCall: () => null }),
+  getGhostCardService: () => ({ registerCall: cardRegisterMock, finalizeCall: cardFinalizeMock }),
   getGhostSetupAssessment: setupAssessmentMock,
   isGhostAvailableForActiveSession: activeSessionAvailableMock,
 }));
@@ -219,7 +227,9 @@ vi.mock('../../cindy-brain/ghostGrantConfirmBridge.js', () => ({
 vi.mock('../../cindy-brain/ghostLocalPathGrant.js', () => ({
   classifyLocalAttachmentPath: classifyLocalAttachmentPathMock,
 }));
-vi.mock('../../cindy-brain/cardService.js', () => ({ withCardToken: (r: unknown) => r }));
+vi.mock('../../cindy-brain/cardService.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../cindy-brain/cardService.js')>(), withCardToken: (r: unknown) => r,
+}));
 vi.mock('../../cindy-brain/forge.js', () => ({
   FORGE_GUIDE: 'guide',
   packGhostDir: packGhostDirMock,
@@ -3394,8 +3404,284 @@ it.each([false, true])('only marks a teammate setup plan as reauthorization with
   }, setupPlan);
 });
 
+describe('plugin lifecycle SDK loopback', () => {
+  it.each([false, true])('dispatches all three tools through desktop handlers (progressive=%s)', async progressiveDisclosure => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const initial = manualOnlyGhost();
+    const ghost: InstalledGhost = {
+      ...initial, namespace: null, namespaceState: 'confirmed',
+      manifest: { ...initial.manifest, manual: undefined, tools: [{ name: 'status', description: 'Status' }],
+        agentSettings: [{ key: 'status', scope: 'device', readTool: 'status' }] },
+    };
+    listMock.mockReturnValue([ghost]);
+    uninstallMock.mockClear();
+    dispatchMock.mockResolvedValueOnce({ ok: true, result: { value: 'ready', revision: '1' } });
+    const deps = getCindyGhostsMcpDeps({ sessionId: 'desktop', sessionInstanceId: 'i', agentKind: 'claude-code', workingDir: WORKDIR }, {
+      pluginMarket: {
+        detail: async () => ({ ghostId: ghost.manifest.id, namespace: null, releaseId: 'r2', installState: 'update-available' }),
+        install: async (_: string, _options: unknown, context: { assertCurrent(): void }) => {
+          context.assertCurrent();
+          const updated = { ...ghost, manifest: { ...ghost.manifest, version: '2.0.0' } };
+          listMock.mockReturnValue([updated]);
+          return { ghost: updated };
+        },
+      } as unknown as CindyGhostsHostDeps['pluginMarket'],
+      requestHostPermission: async () => ({ kind: 'permission', behavior: 'allow' }),
+      getLiveSessionGrantState: liveGrantStateMock,
+      pluginDevices: {
+        getLocalDeviceId: () => 'here',
+        captureCaller: () => () => {},
+        withAccountAccess: (_sessionId, work) => work(),
+      },
+    });
+    const server = createCindyGhostsMcpServer({ ...deps, progressiveDisclosure });
+    const client = new Client({ name: 'plugin-lifecycle', version: '1' });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    await client.connect(ct);
+    try {
+      const target = { ghost_id: ghost.manifest.id, namespace: null };
+      const invoke = async (name: string, extra: Record<string, unknown>) => {
+        const args = { ...target, ...extra };
+        const result = await client.callTool(progressiveDisclosure
+          ? { name: 'call_tool', arguments: { name, args } }
+          : { name, arguments: args });
+        const payload = JSON.parse((result.content as { text: string }[])[0].text);
+        expect(payload).toMatchObject({ ok: true, execution_device_id: 'here' });
+        return payload;
+      };
+      expect(await invoke('ghost_market_update', { plugin_id: 'catalog', release_id: 'r2' }))
+        .toMatchObject({ status: 'updated', previous_version: '1.0.0', installed_version: '2.0.0' });
+      expect(await invoke('ghost_plugin_settings', { operation: { action: 'get', key: 'status' } }))
+        .toMatchObject({ value: 'ready', scope: 'device' });
+      expect(await invoke('ghost_plugin_uninstall', {}))
+        .toMatchObject({ status: 'uninstalled', installed_version: '2.0.0' });
+      expect(uninstallMock).toHaveBeenCalledOnce();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
+describe('local Agent plugin uninstall', () => {
+  function fixture() {
+    const ghost = { ...manualOnlyGhost(), enabled: false };
+    listMock.mockReturnValue([ghost]);
+    const commit = uninstallMock.mockClear();
+    const requestHostPermission = vi.fn<NonNullable<CindyGhostsHostDeps['requestHostPermission']>>();
+    const owner = { sessionId: 'uninstall-task', sessionInstanceId: 'uninstall-instance' };
+    let callerCurrent = true;
+    const deps = getCindyGhostsMcpDeps({ ...owner, agentKind: 'claude-code', workingDir: WORKDIR }, {
+      getLiveSessionGrantState: liveGrantStateMock,
+      requestHostPermission,
+      pluginDevices: {
+        getLocalDeviceId: () => 'desktop-a',
+        captureCaller: () => () => { if (!callerCurrent) throw createIpcError('PERMISSION_DENIED', 'Task input changed'); },
+        withAccountAccess: (_sessionId, work) => work(),
+      },
+    });
+    return { deps, ghost, commit, requestHostPermission, revokeCaller: () => { callerCurrent = false; } };
+  }
+
+  it('still requires exact host confirmation in Full Access and can remove a disabled legacy installation', async () => {
+    const f = fixture();
+    liveGrantStateMock.mockReturnValue({ permissionMode: 'bypassPermissions', isCurrent: () => true });
+    const target = { ghostId: f.ghost.manifest.id, instanceId: installedGhostStoragePart(f.ghost) };
+    f.requestHostPermission.mockResolvedValueOnce({ kind: 'permission', behavior: 'deny' });
+    await expect(f.deps.uninstallPlugin!(target)).resolves.toMatchObject({ ok: false, errorCode: 'MUTATION_CANCELLED' });
+    expect(f.commit).not.toHaveBeenCalled();
+    f.requestHostPermission.mockResolvedValueOnce({ kind: 'permission', behavior: 'allow' });
+    await expect(f.deps.uninstallPlugin!(target)).resolves.toMatchObject({
+      ok: true, status: 'uninstalled', instance_id: target.instanceId, execution_device_id: 'desktop-a',
+    });
+    expect(f.requestHostPermission).toHaveBeenLastCalledWith('uninstall-task', 'uninstall-instance', expect.objectContaining({
+      metadata: { hostOwnedConfirmation: 'ghost-plugin-uninstall' },
+      input: { ghost_id: target.ghostId, instance_id: target.instanceId, installed_version: '1.0.0', device: 'desktop-a' },
+    }), expect.any(AbortSignal));
+    expect(f.commit).toHaveBeenCalledOnce();
+  });
+
+  it('returns exact candidates and refuses a protected or absent installation before asking', async () => {
+    const f = fixture();
+    const ghostId = f.ghost.manifest.id;
+    listMock.mockReturnValue([null, 'org-acme'].map(namespace => ({
+      ...f.ghost, namespace, namespaceState: 'confirmed', builtin: namespace === null,
+      dir: namespace ? path.join(tmpUserData, '_ns', namespace, ghostId) : f.ghost.dir,
+    })));
+    await expect(f.deps.uninstallPlugin!({ ghostId })).resolves.toMatchObject({
+      ok: false, errorCode: 'GHOST_AMBIGUOUS',
+      candidates: [{ namespace: null, instance_id: ghostId }, { namespace: 'org-acme', instance_id: '_ns__org-acme__' + ghostId }],
+    });
+    await expect(f.deps.uninstallPlugin!({ ghostId, namespace: null }))
+      .resolves.toMatchObject({ ok: false, errorCode: 'GHOST_PROTECTED' });
+    await expect(f.deps.uninstallPlugin!({ ghostId, namespace: 'other' }))
+      .resolves.toMatchObject({ ok: false, errorCode: 'GHOST_NOT_FOUND' });
+    expect(f.requestHostPermission).not.toHaveBeenCalled();
+    expect(f.commit).not.toHaveBeenCalled();
+  });
+
+  it('does not uninstall a replacement plugin or fall back to this computer for a remote target', async () => {
+    const f = fixture();
+    const target = { ghostId: f.ghost.manifest.id };
+    await expect(f.deps.uninstallPlugin!({ ...target, device: 'other' })).resolves.toMatchObject({ ok: false, errorCode: 'REMOTE_UNSUPPORTED' });
+    expect(f.requestHostPermission).not.toHaveBeenCalled();
+    expect(f.commit).not.toHaveBeenCalled();
+    f.requestHostPermission.mockImplementationOnce(async () => {
+      listMock.mockReturnValue([{ ...f.ghost, manifest: { ...f.ghost.manifest, version: '2.0.0' } }]);
+      return { kind: 'permission', behavior: 'allow' };
+    });
+    await expect(f.deps.uninstallPlugin!(target)).resolves.toMatchObject({ ok: false, errorCode: 'PRECONDITION_FAILED' });
+  });
+
+  it('rejects Plan mode and revocation while waiting for confirmation before commit', async () => {
+    const f = fixture();
+    const target = { ghostId: f.ghost.manifest.id };
+    liveGrantStateMock.mockReturnValueOnce({ permissionMode: 'plan', isCurrent: () => true });
+    await expect(f.deps.uninstallPlugin!(target)).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(f.requestHostPermission).not.toHaveBeenCalled();
+    f.requestHostPermission.mockImplementationOnce(async () => {
+      f.revokeCaller();
+      return { kind: 'permission', behavior: 'allow' };
+    });
+    await expect(f.deps.uninstallPlugin!(target)).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(f.commit).not.toHaveBeenCalled();
+  });
+});
+
+describe('local plugin settings task authorization', () => {
+  const target = { ghostId: 'art', namespace: 'org-settings' };
+  const owner = { sessionId: 'settings-task', sessionInstanceId: 'settings-instance' };
+  const read = { action: 'get', key: 'digest' } as const;
+
+  function fixture() {
+    const ghost: InstalledGhost = {
+      ...manualOnlyGhost(), namespace: target.namespace, namespaceState: 'confirmed',
+      dir: path.join(tmpUserData, '_ns', target.namespace, target.ghostId),
+      manifest: { ...manualOnlyGhost().manifest, id: target.ghostId, manual: undefined,
+        tools: [{ name: 'read_digest', description: 'Read' }, { name: 'write_digest', description: 'Update' }],
+        agentSettings: [{ key: 'digest', scope: 'device', readTool: 'read_digest', updateTool: 'write_digest' }],
+      },
+    };
+    listMock.mockReturnValue([ghost]);
+    const instance = installedGhostStoragePart(ghost);
+    const cards = new GhostCardService({
+      hasCardSlot: () => false, sanitize: () => ({ ok: true, html: '' }),
+      persist: async () => {}, broadcast: () => {},
+    });
+    cardRegisterMock.mockImplementation(cards.registerCall.bind(cards));
+    cardFinalizeMock.mockImplementation(cards.finalizeCall.bind(cards));
+    const deps = getCindyGhostsMcpDeps({ ...owner, agentKind: 'claude-code', workingDir: WORKDIR }, {
+      pluginDevices: {
+        getLocalDeviceId: () => 'test-device',
+        captureCaller: () => () => {},
+        withAccountAccess: (_sessionId, work) => work(),
+      },
+      getLiveSessionGrantState: liveGrantStateMock,
+    });
+    return { cards, instance, settings: deps.pluginSettings! };
+  }
+
+  afterEach(() => {
+    cardRegisterMock.mockReset();
+    cardFinalizeMock.mockReset();
+    dispatchMock.mockReset();
+  });
+
+  it.each(['get', 'update'] as const)('binds local %s to the approved task only while each plugin call runs', async action => {
+    const { cards, instance, settings } = fixture();
+    const seen: string[] = [];
+    const dispatch: GhostPipeDispatcher['callGhostTool'] = async ({ ghostId, callId, tool }) => {
+      const binding = callId ? cards.inFlightCallInfoOf(callId) : null;
+      if (!callId || binding?.ghostId !== instance || ghostId !== instance || binding.sessionId !== owner.sessionId ||
+          binding.sessionInstanceId !== owner.sessionInstanceId || binding.remoteHostId !== null) {
+        return { ok: false, errorCode: 'PERMISSION_DENIED', message: 'No active task binding' };
+      }
+      for (const previous of seen) expect(cards.inFlightCallInfoOf(previous)).toBeNull();
+      seen.push(callId);
+      return { ok: true, result: tool === 'read_digest' ? { value: 'before', revision: 'r1' }
+        : { ok: true, value: 'after', revision: 'r2' } };
+    };
+    dispatchMock.mockImplementationOnce(dispatch).mockImplementationOnce(dispatch);
+    const operation = action === 'get' ? read : { action, key: 'digest', value: 'after', revision: 'r1' } as const;
+    await expect(settings(target, operation)).resolves.toMatchObject(action === 'get'
+      ? { ok: true, value: 'before', revision: 'r1' } : { ok: true, value: 'after', revision: 'r2' });
+    expect(new Set(seen).size).toBe(action === 'get' ? 1 : 2);
+    for (const id of seen) expect(cards.inFlightCallInfoOf(id)).toBeNull();
+  });
+
+  it('rejects stale revisions, undeclared keys and unsupported remote settings before a write', async () => {
+    const { settings } = fixture();
+    await expect(settings(target, { action: 'list' })).resolves.toMatchObject({ ok: true, settings: [{ key: 'digest', writable: true }] });
+    await expect(settings({ ...target, device: 'other' }, read)).resolves.toMatchObject({ ok: false, errorCode: 'REMOTE_UNSUPPORTED' });
+    await expect(settings(target, { action: 'get', key: 'secret' })).resolves.toMatchObject({ ok: false, errorCode: 'SETTING_NOT_DECLARED' });
+    expect(dispatchMock).not.toHaveBeenCalled();
+    dispatchMock.mockResolvedValueOnce({ ok: true, result: { value: 'edited', revision: 'r3' } });
+    await expect(settings(target, { action: 'update', key: 'digest', value: 'old', revision: 'r1' }))
+      .resolves.toMatchObject({ ok: false, errorCode: 'SETTING_REVISION_CHANGED' });
+    expect(dispatchMock).toHaveBeenCalledOnce();
+    expect(dispatchMock).toHaveBeenCalledWith(expect.objectContaining({ tool: 'read_digest', timeoutMs: 10_000 }));
+  });
+
+  it('ends task authority on cancellation while the settings tool is still pending', async () => {
+    const { cards, settings } = fixture();
+    const stop = new AbortController();
+    let started!: (id: string | undefined) => void;
+    const dispatched = new Promise<string | undefined>(resolve => { started = resolve; });
+    let finish!: () => void;
+    const settled = new Promise<void>(resolve => { finish = resolve; });
+    dispatchMock.mockImplementationOnce(async request => {
+      started(request.callId);
+      await settled;
+      return { ok: true, result: { value: 'before', revision: 'r1' } };
+    });
+    const pending = settings(target, read, stop.signal);
+    try {
+      const id = await Promise.race([dispatched, pending.then(() => undefined)]);
+      expect(cards.inFlightCallInfoOf(id ?? '')).toMatchObject(owner);
+      stop.abort();
+      expect(cards.inFlightCallInfoOf(id!)).toBeNull();
+    } finally {
+      finish();
+      await pending;
+    }
+  });
+});
+
 describe('market install live authority', () => {
   type InstallContext = { consent: { prompt: GhostInstallConsentPrompt; initiator: string }; assertCurrent?: () => void };
+  it('binds an update to the initiating task through commit and never treats a remote request as local', async () => {
+    const ghost: InstalledGhost = { ...manualOnlyGhost(), namespace: null, namespaceState: 'confirmed' };
+    const request = { ghostId: ghost.manifest.id, namespace: null, pluginId: 'catalog', releaseId: 'r2' };
+    listMock.mockReturnValue([ghost]);
+    let current = true;
+    const placed = vi.fn();
+    const market = {
+      detail: vi.fn(async () => ({ ...request, installState: 'update-available' })),
+      install: vi.fn(async (_id: string, _options: unknown, context: InstallContext) => {
+        current = false;
+        context.assertCurrent?.();
+        placed();
+        return { ghost };
+      }),
+    };
+    const deps = getCindyGhostsMcpDeps({ sessionId: 'task', sessionInstanceId: 'i', agentKind: 'claude-code', workingDir: WORKDIR }, {
+      pluginMarket: market as unknown as CindyGhostsHostDeps['pluginMarket'],
+      getLiveSessionGrantState: liveGrantStateMock,
+      pluginDevices: {
+        getLocalDeviceId: () => 'here',
+        captureCaller: () => () => { if (!current) throw createIpcError('PERMISSION_DENIED', 'Task input changed'); },
+        withAccountAccess: (_sessionId, work) => work(),
+      },
+    });
+    await expect(deps.updateMarket!({ ...request, device: 'elsewhere' })).resolves.toMatchObject({ ok: false, errorCode: 'REMOTE_UNSUPPORTED' });
+    expect(market.detail).not.toHaveBeenCalled();
+    await expect(deps.updateMarket!(request)).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(market.install).toHaveBeenCalledOnce();
+    expect(placed).not.toHaveBeenCalled();
+  });
+
   function marketHarness(
     agentKind: TestAgentKind = 'claude-code',
     requestHostPermission?: CindyGhostsHostDeps['requestHostPermission'],

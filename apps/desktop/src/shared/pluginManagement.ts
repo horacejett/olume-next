@@ -2,6 +2,16 @@ import type { InstalledGhost } from './ghost';
 import type { GhostInstallConsentRequest } from './ghostInstallConsent';
 import type { PluginMarketSnapshot } from './pluginMarket';
 
+export interface PluginUninstallIdentity {
+  ghost_id: string;
+  instance_id: string;
+  namespace?: string | null;
+}
+
+export interface PluginUninstallConfirmation extends PluginUninstallIdentity {
+  installed_version: string;
+}
+
 export interface PluginManagementProject {
   /** Host-owned identity, never a controller filesystem path. */
   id: string;

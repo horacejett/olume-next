@@ -17,6 +17,11 @@ function harness(ghostId = 'mail-suite', name = 'Google Gmail') {
   const snapshot: PluginMarketSnapshot = {
     items: [detail], unavailableReason: null, customSourceNames: [], unavailableCustomSourceNames: [],
   };
+  const previous = {
+    manifest: { ...detail.manifest, version: '0.9.0' },
+    namespace: null, namespaceState: 'confirmed',
+    approval: { state: 'approved', revision: '12345678-1234-4234-8234-123456789012' },
+  } as const;
   const state = { installed: false, errorCode: null as string | null, current: true };
   const assertCurrent = vi.fn(() => {
     if (!state.current) throwIpcError('PERMISSION_DENIED', 'scope changed');
@@ -32,7 +37,8 @@ function harness(ghostId = 'mail-suite', name = 'Google Gmail') {
     }),
   };
   const tools = createPluginMarketAgentTools({
-    market, installedState: () => ({ exists: state.installed, errorCode: state.errorCode }),
+    market, installedState: () => ({ exists: state.installed, errorCode: state.errorCode,
+      ...(state.installed ? { ghost: { ...previous, enabled: true } } : {}) }),
     captureRead: () => assertCurrent,
     captureInstall: () => { assertCurrent(); return { assertCurrent, release, consentPrompt }; },
   });
@@ -46,6 +52,24 @@ describe('Agent plugin discovery and installation', () => {
     h.detail.whenToUse = whenToUse;
     expect(await h.tools.search('读读')).toMatchObject({ items: [{ when_to_use: whenToUse }] });
     expect(h.market.detail).not.toHaveBeenCalled();
+  });
+
+  it('updates the selected installed release through the native transaction and reports observed versions', async () => {
+    const h = harness();
+    h.detail.namespace = null;
+    h.detail.installState = 'update-available';
+    h.state.installed = true;
+    const request = { pluginId: 'catalog-id', releaseId: 'release-1', ghostId: 'mail-suite', namespace: null };
+    expect(await h.tools.update(request)).toMatchObject({
+      ok: true, status: 'updated', previous_version: '0.9.0', installed_version: '1.0.0', loaded_version: null,
+    });
+    expect(h.market.install).toHaveBeenCalledWith('catalog-id', {
+      expectedReleaseId: 'release-1', expectedManifest: h.detail.manifest,
+      expectedInstalledApproval: 'approved:12345678-1234-4234-8234-123456789012', allowSourceReplacement: false,
+    }, expect.objectContaining({ consent: { prompt: h.consentPrompt, initiator: 'agent' } }));
+    expect(await h.tools.update({ ...request, namespace: 'other-org' }))
+      .toMatchObject({ ok: false, errorCode: 'PRECONDITION_FAILED' });
+    expect(h.market.install).toHaveBeenCalledOnce();
   });
 
   it.each([undefined, null, 'acme'])('preserves delivery namespace %s', async (namespace) => {

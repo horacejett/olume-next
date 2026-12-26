@@ -2294,8 +2294,11 @@ describe('OLUME MCP transport', () => {
     expect(payload(await list({ name: 'nonexistent' }), true)).toMatchObject({ errorCode: 'NOT_FOUND' });
   });
 
-  it('discloses all 20 OLUME tools consistently with flat tools/list', async ({ onTestFinished }) => {
+  it('discloses all 23 OLUME tools consistently with flat tools/list', async ({ onTestFinished }) => {
     const fullDeps = fakeDeps({
+      updateMarket: async () => ({ ok: true }),
+      uninstallPlugin: async () => ({ ok: true }),
+      pluginSettings: async () => ({ ok: true }),
       searchMarket: async () => ({ ok: true, plugins: [] }),
       installMarket: async () => ({ ok: true }),
       connectAccount: async () => ({ ok: true }),
@@ -2307,7 +2310,7 @@ describe('OLUME MCP transport', () => {
 
     const flatList = await flat.client.listTools();
     const progressiveList = await progressive.client.listTools();
-    expect(flatList.tools).toHaveLength(20);
+    expect(flatList.tools).toHaveLength(23);
     expect(progressiveList.tools.map(tool => tool.name).sort()).toEqual(['call_tool', 'list_tools']);
     expect(progressiveList.tools.find(tool => tool.name === 'list_tools')?.annotations).toEqual({
       readOnlyHint: true,
@@ -2606,4 +2609,78 @@ describe("cindy_ghosts · ghost_call(args 兼容桥接层字符串化入参)", (
     });
     expect(schema.required ?? []).not.toContain("args");
   });
+});
+
+it('routes plugin management with an exact device and namespace through the MCP entry point', async () => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const updateMarket = vi.fn(async () => ({ ok: true }));
+  const pluginSettings = vi.fn(async () => ({ ok: true }));
+  const server = createCindyGhostsMcpServer(fakeDeps({ updateMarket, pluginSettings }));
+  const client = new Client({ name: 'device-plugin-management', version: '1' });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await server.connect(st);
+  await client.connect(ct);
+  try {
+    const target = { ghost_id: 'weather', namespace: null, device: 'test-device-b' };
+    const install = { ...target, plugin_id: 'market-weather', release_id: 'r2' };
+    expect((await client.callTool({ name: 'ghost_market_update', arguments: { ...install, namespace: undefined } })).isError).toBe(true);
+    await client.callTool({ name: 'ghost_market_update', arguments: install });
+    expect(updateMarket).toHaveBeenCalledExactlyOnceWith({
+      ghostId: 'weather', namespace: null, device: 'test-device-b', pluginId: 'market-weather', releaseId: 'r2',
+    }, expect.any(AbortSignal));
+    const tool = (await client.listTools()).tools.find(entry => entry.name === 'ghost_plugin_settings');
+    expect(tool?.inputSchema.properties?.operation).toEqual(expect.objectContaining({
+      oneOf: expect.arrayContaining([expect.objectContaining({
+        properties: expect.objectContaining({
+          action: expect.objectContaining({ const: 'update' }),
+          value: { description: expect.any(String) },
+        }),
+        required: expect.arrayContaining(['value']),
+      })]),
+    }));
+    const update = { action: 'update', key: 'digest', revision: 'r1' };
+    for (const value of [false, 0, '', null, [{ a: 1 }], { nested: [null, { enabled: false }] }]) {
+      const settings = { ...update, value };
+      const result = await client.callTool({ name: 'ghost_plugin_settings', arguments: { ...target, operation: settings } });
+      expect(result.isError).toBeFalsy();
+      expect(pluginSettings).toHaveBeenLastCalledWith({
+        ghostId: 'weather', namespace: null, device: 'test-device-b',
+      }, settings, expect.any(AbortSignal));
+    }
+    pluginSettings.mockClear();
+    for (const operation of [update, { ...update, value: true, revision: '' }]) {
+      const result = await client.callTool({ name: 'ghost_plugin_settings', arguments: { ...target, operation } });
+      expect(result.isError).toBe(true);
+    }
+    expect(pluginSettings).not.toHaveBeenCalled();
+  } finally { await client.close(); await server.close(); }
+});
+
+it('advertises uninstall as destructive and forwards only the selected instance and device', async () => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const uninstallPlugin = vi.fn(async () => ({ ok: false, errorCode: 'GHOST_AMBIGUOUS', candidates: [
+    { ghost_id: 'weather', namespace: null, instance_id: 'weather' },
+    { ghost_id: 'weather', namespace: 'local', instance_id: '_ns__local__weather' },
+  ] }));
+  const server = createCindyGhostsMcpServer(fakeDeps({ uninstallPlugin }));
+  const client = new Client({ name: 'uninstall-plugin', version: '1' });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await server.connect(st);
+  await client.connect(ct);
+  try {
+    expect((await client.listTools()).tools.find(tool => tool.name === 'ghost_plugin_uninstall'))
+      .toMatchObject({ annotations: { destructiveHint: true } });
+    const result = await client.callTool({ name: 'ghost_plugin_uninstall', arguments: {
+      ghost_id: 'weather', namespace: null, instance_id: 'weather', device: 'desktop-b',
+    } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0].text)).toMatchObject({
+      errorCode: 'GHOST_AMBIGUOUS', candidates: [{ namespace: null }, { namespace: 'local' }],
+    });
+    expect(uninstallPlugin).toHaveBeenCalledExactlyOnceWith({
+      ghostId: 'weather', namespace: null, instanceId: 'weather', device: 'desktop-b',
+    }, expect.any(AbortSignal));
+  } finally { await client.close(); await server.close(); }
 });

@@ -213,7 +213,21 @@ export function getDesktopMcpToolApprovalPolicy(
       return getDesktopMcpToolApprovalPolicy({ ...context, toolName: inner.name, toolParams: inner.args });
     }
   }
-  if (serverName === 'cindy' && toolName === 'ghost_market_install') return 'prompt-each-time';
+  if (serverName === 'cindy' && (toolName === 'ghost_market_install' || toolName === 'ghost_market_update' ||
+      toolName === 'ghost_plugin_uninstall')) return 'prompt-each-time';
+  if (serverName === 'cindy' && !toolName) {
+    const input = readJsonObject(toolParams);
+    if (input && (('plugin_id' in input && 'release_id' in input) ||
+        ('ghost_id' in input && ('operation' in input ||
+          Object.keys(input).every(key => ['ghost_id', 'namespace', 'instance_id', 'device'].includes(key)))))) {
+      return 'prompt-each-time';
+    }
+  }
+  if (serverName === 'cindy' && toolName === 'ghost_plugin_settings') {
+    const operation = readJsonObject(readJsonObject(toolParams)?.operation);
+    if (operation?.action === 'list') return 'auto-approve';
+    return 'prompt-each-time';
+  }
   // This bridge multiplexes independent imported connections and commands with
   // their credentials. A server-wide grant for one tool must not authorize other
   // tools/connections. Use the existing per-call policy, including when Codex

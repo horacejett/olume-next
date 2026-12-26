@@ -121,7 +121,7 @@ import {
 } from '../localDb/ipc/sessions.js';
 import { getInputHandoffService } from '../input-handoff/service.js';
 import { isInputHandoffDisabledForSession } from '../input-handoff/botPolicy.js';
-import { isIpcError } from '../../shared/ipc-errors.js';
+import { createIpcError, isIpcError } from '../../shared/ipc-errors.js';
 import type { PluginRegistry } from '../maker-host/plugins/plugin-registry.js';
 import { getDesktopContactsManager } from '../maker-host/maker-contacts-host.js';
 import { broadcastContactsChanged } from '../maker-host/contacts-change-broadcast.js';
@@ -1501,6 +1501,23 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       instance: createCindyGhostsMcpServer({
         ...getCindyGhostsMcpDeps(ctx, {
           pluginMarket: getPluginMarketService(),
+          pluginDevices: {
+            getLocalDeviceId: getDeviceId,
+            captureCaller: ({ sessionId, sessionInstanceId }) => {
+              if (!sessionId || !sessionInstanceId) throw createIpcError('PERMISSION_DENIED', 'Plugin management requires an active task');
+              const inputId = getSessionInputProvenance(sessionId).input?.clientId;
+              const current = () => {
+                if (!inputId || getSessionInputProvenance(sessionId).input?.clientId !== inputId ||
+                    !isActiveInputAccountScoped(sessionId) || !deps.isCurrentLocalSessionInstance?.(sessionId, sessionInstanceId) ||
+                    readChannelToolScope({ sessionId, sessionInstanceId })?.requesterIsOwner === false) {
+                  throw createIpcError('PERMISSION_DENIED', 'Plugin management requires the account owner’s task input');
+                }
+              };
+              current();
+              return current;
+            },
+            withAccountAccess: (sessionId, work) => withAccountDataAccess(sessionId, work),
+          },
           getAppVersion: deps.getAppVersion,
           getLiveSessionGrantState: deps.getLiveSessionGrantState,
           requestHostPermission: deps.requestHostPermission,
