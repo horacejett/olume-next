@@ -1,10 +1,32 @@
+import { tokenizer, tokTypes } from 'acorn';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mainAsciiPlugin } from './main-ascii';
 import { zodLocaleSideEffectsPlugin } from './zod-locale-side-effects';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { desktopClientBuildEnv } from '../../scripts/shared/client-endpoint-build-env.mjs';
 import { cindyRuntimeSourcePlugin } from './cindy-runtime-source';
+
+function verifyRendererDefinesPlugin(): Plugin {
+  const rendererDefine = /^[A-Z][A-Z0-9_]*_VITE_(?:DEV_SERVER_URL|NAME)$/;
+  return {
+    name: 'olume-verify-renderer-defines',
+    generateBundle(_options, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk' || !chunk.code.includes('_VITE_')) continue;
+        for (const token of tokenizer(chunk.code, { ecmaVersion: 'latest' })) {
+          if (token.type !== tokTypes.name) continue;
+          const identifier = 'value' in token && typeof token.value === 'string'
+            ? token.value
+            : chunk.code.slice(token.start, token.end);
+          if (rendererDefine.test(identifier)) {
+            this.error(`Unresolved Forge renderer define ${identifier} in ${chunk.fileName}`);
+          }
+        }
+      }
+    },
+  };
+}
 
 const configDir = path.dirname(fileURLToPath(import.meta.url));
 // 登录 scenario fixtures 的生产空 stub(implementation-plan Step 0 WHAT4 生产排除
@@ -40,6 +62,7 @@ export default defineConfig(({ command, mode }) => {
     esbuild: production ? { charset: 'ascii', supported: { 'template-literal': false } } : undefined,
     plugins: [
       production && mainAsciiPlugin(),
+      production && verifyRendererDefinesPlugin(),
       zodLocaleSideEffectsPlugin(),
       cindyRuntimeSourcePlugin(path.resolve(configDir, '../..'), mode === 'development'),
     ],
