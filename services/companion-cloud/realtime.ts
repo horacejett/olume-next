@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import { BOT_CLOUD_WEB_SOCKET_PATH } from "../bot-worker-routing.ts";
+import { keepAlive } from "../speech-cloud/upstream/keepAlive.ts";
 import type { CompanionCloudOptions } from "./index.ts";
 import type { ReadAccountAuthorization } from "./invitationAccount.ts";
 import type { Change } from "./state.ts";
@@ -10,6 +11,7 @@ import type { createModel } from "./model.ts";
 import { createWorkReadBudget, type WorkSubscription } from "./workNotifications.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 
+const HEARTBEAT_SECONDS = 20;
 const RESTART_CLOSE_TIMEOUT_MS = 250;
 const WORK_READ_TIMEOUT_MS = 500;
 const MAX_NOTIFIED_EXECUTIONS = 512;
@@ -98,6 +100,7 @@ export function createRealtime(options: {
 
   function attach(ws: WebSocket) {
     let active = true;
+    let stopHeartbeat: (() => void) | undefined;
     let token: string | undefined;
     let principal: CloudPrincipal | undefined;
     let ownerKey: string | undefined;
@@ -257,7 +260,9 @@ export function createRealtime(options: {
           new URLSearchParams(),
         ) as { actor: { id: string } };
         clearTimeout(deadline);
-        send({ type: "ready", actorId: me.actor.id });
+        // v0.1.206 以 ready 的间隔计算静默上限。旧端也会自动回应原生 ping。
+        if (send({ type: "ready", actorId: me.actor.id, heartbeatSeconds: HEARTBEAT_SECONDS }))
+          stopHeartbeat = keepAlive(ws, () => ws.terminate(), HEARTBEAT_SECONDS * 1000);
         return;
       }
       const identity = await check();
@@ -336,6 +341,7 @@ export function createRealtime(options: {
       active = false;
       clearTimeout(deadline);
       clearInterval(timer);
+      stopHeartbeat?.();
       unlisten();
       token = undefined;
       scopes.clear();
