@@ -1,3 +1,4 @@
+import { gitDriverIsolationArgs, snapshotGitIsolationArgs } from '../git-snapshot/gitIsolationArgs.js';
 import { WINDOWS_CLONE_CANCELLED, windowsCloneCommand } from './windowsCloneJob.js';
 import { observeCloneProgress } from './cloneProgress.js';
 import type { ProjectCloneProgress } from '@cindy/maker-shared/project-alias-sync';
@@ -497,7 +498,6 @@ async function localReviewArgs(args: readonly string[], opts: GitRunOptions): Pr
   if (!getDeviceLinkInvokeContext()?.sharedTask) {
     return opts.readOnly ? ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', ...args] : args;
   }
-  const { gitDriverIsolationArgs, snapshotGitIsolationArgs } = await import('../git-snapshot/isolatedGitExec.js');
   const base = snapshotGitIsolationArgs(process.platform === 'win32' ? 'NUL' : '/dev/null');
   const keys = await runGitOnce([...base, 'config', '--null', '--name-only', '--list'], { cwd: opts.cwd });
   const command = args[0] === 'diff' ? ['diff', '--no-textconv', '--no-ext-diff', ...args.slice(1)] : args;

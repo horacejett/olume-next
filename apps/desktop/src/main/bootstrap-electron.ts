@@ -1002,7 +1002,8 @@ import { registerMakerBinaryVersionIpc } from './maker-ipc/binary-version.js';
 import { registerCrossAgentConvertIpc } from './cross-agent-convert/ipc.js';
 import { registerFileBrowserIpc } from './file-browser/index.js';
 import { disposeHtmlPreviews } from './file-browser/html-preview-ipc.js';
-import { disposeRemoteFileBrowser } from './file-browser/remote-deps.js';
+import { disposeRemoteFileBrowser, getRemoteFileBrowser } from './file-browser/remote-deps.js';
+import { setupProjectIconRuntime } from './projectAutomaticIcon.desktop.js';
 import { registerFileBrowserDeviceOp } from './file-browser/device-op.js';
 import { registerSearchIpc } from './file-browser/search/index.js';
 import { registerVoiceInputIpc } from './voice-input/index.js';
@@ -7149,6 +7150,7 @@ const registerIpcHandlers = () => {
   );
   pluginMarketPeriodicSyncTimer.unref();
   // ── Dialog: 目录选择器（v0.6 新增，与旧 show-open-directory-dialog 并存） ──
+  setupProjectIconRuntime(getRemoteFileBrowser);
   setProjectIconCacheResolver(projectIconCache);
   ipcMain.handle(
     'dialog:show-open-directory',

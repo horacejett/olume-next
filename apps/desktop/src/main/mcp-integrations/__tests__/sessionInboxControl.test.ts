@@ -106,7 +106,8 @@ vi.mock('../imOutboundAdapters.js', () => ({}));
 vi.mock('../imOutboundPersonal.desktop.js', () => ({}));
 vi.mock('../../../../../../packages/lizi-mcps/src/browser/index.js', () => ({}));
 vi.mock('../../im/wecom/pdfDelivery.js', () => ({ captureWecomPdfSender: () => undefined }));
-vi.mock('../../maker-host/outbound-fetch.js', () => ({ outboundFetch: vi.fn() }));
+const guardedOutboundFetch = vi.hoisted(() => vi.fn());
+vi.mock('../../maker-host/outbound-fetch.js', () => ({ outboundFetch: vi.fn(), guardedOutboundFetch }));
 vi.mock('../../cindy-make/manager.js', () => ({}));
 vi.mock('../../cindy-make/taskManagement.js', () => ({}));
 vi.mock('../../maker-ipc/botTodoAccess.js', () => ({}));
@@ -196,6 +197,7 @@ afterEach(async () => {
   clearCurrentDbClient();
   if (raw?.open) raw.close();
   if (state.root) rmSync(state.root, { recursive: true, force: true });
+  expect(guardedOutboundFetch).not.toHaveBeenCalled();
 });
 
 async function call(name: string, args: Record<string, unknown> = {}) {

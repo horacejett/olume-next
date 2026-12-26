@@ -45,6 +45,7 @@ vi.mock('../projectIconDiscovery.js', async (importOriginal) => ({
   discoverProjectIcon: h.discover,
 }));
 import { resolveAutomaticProjectIcon, resolveLocalAutomaticProjectIconEntry } from '../projectAutomaticIcon';
+import { setupProjectIconRuntime } from '../projectAutomaticIcon.desktop';
 const artwork = {
   image: 'data:image/png;base64,YQ==',
   source: 'icon.png',
@@ -62,6 +63,31 @@ beforeEach(() => {
   h.bytes.mockResolvedValue(artwork.image);
   h.clean.mockResolvedValue(undefined);
 });
+it('only reads a known remote project on its own host and checks ownership again before sending', async () => {
+  const request = vi.fn().mockResolvedValue({ eof: true, size: 1, dataBase64: 'YQ==' });
+  const resolveBrowser = vi.fn(() => ({ request }));
+  setupProjectIconRuntime(resolveBrowser);
+  const projectKey = 'remote:ssh-a:/repo';
+  const images: Array<Buffer | null> = [];
+  h.discover.mockImplementation(async (io: IconDiscoveryIO) => {
+    images.push(await io.read('icon.png'));
+    return null;
+  });
+  await resolveAutomaticProjectIcon({ projectKey });
+  expect(resolveBrowser).not.toHaveBeenCalled();
+  h.query.mockResolvedValue([{ workingDir: '/repo', projectDir: null, remoteHostId: 'ssh-a' }]);
+  await resolveAutomaticProjectIcon({ projectKey });
+  expect(images).toEqual([Buffer.from('a')]);
+  expect(request).toHaveBeenCalledExactlyOnceWith(
+    'ssh-a', 'readFileChunk', { workdir: '/repo', relPath: 'icon.png', offset: 0, length: 1024 * 1024 },
+    { beforeSend: expect.any(Function) },
+  );
+  const { beforeSend } = request.mock.calls[0]![3];
+  expect(beforeSend).not.toThrow();
+  h.owner = { dataOwnerId: 'b', ownerGeneration: 2 };
+  expect(beforeSend).toThrow('PRECONDITION_FAILED');
+});
+
 it('deduplicates callers, persists thumbnails separately from overrides and reuses cache', async () => {
   const [a, b] = await Promise.all([
     resolveAutomaticProjectIcon({ projectKey: 'local:/repo' }),

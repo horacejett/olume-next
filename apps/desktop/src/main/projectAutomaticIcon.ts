@@ -42,6 +42,7 @@ const runtime: {
     host: string,
     workdir: string,
     relPath: string,
+    beforeSend: () => void,
   ) => Promise<{ eof: boolean; size: number; dataBase64: string }>;
 } = { fetch: guardedOutboundFetch };
 export function configureProjectIconRuntime(ports: Partial<typeof runtime>) {
@@ -213,7 +214,7 @@ export async function resolveLocalAutomaticProjectIconEntry(
         if (!localIconPath(relative)) return null;
         if (host) {
           if (!runtime.readRemote) return null;
-          const result = await runtime.readRemote(host, directory, relative);
+          const result = await runtime.readRemote(host, directory, relative, check);
           check();
           return result.eof && result.size <= 1024 * 1024
             ? Buffer.from(result.dataBase64, 'base64')

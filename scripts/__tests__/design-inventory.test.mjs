@@ -860,6 +860,14 @@ test('主窗口壳纳入全局基础样式 globals.css', () => {
   assert.ok(generated.bareColors > 3, `globals.css 并入后裸色应高于 3(实际 ${generated.bareColors})`);
 });
 
+test('主窗口壳登记项目导入、设置和目录授权入口', () => {
+  const shell = catalogSurfaces().find((surface) => surface.id === 'desktop.shell.main-layout');
+  for (const component of ['ProjectNode', 'ProjectImportRow', 'ProjectSettingsDialog', 'ProjectDirectoriesEditor']) {
+    assert.ok(shell.reachableComponents.includes(component), component);
+    assert.ok(shell.styleRoots.some((file) => file.endsWith('/' + component + '.tsx')), component);
+  }
+});
+
 test('主窗口壳纳入 MainLayout 直接挂载的全局浮层', () => {
   // MainLayout.tsx:1548,1601,1611,1615 直接渲染四个全局浮层,触发时都是生产可见 UI。
   const catalog = catalogSurfaces();
