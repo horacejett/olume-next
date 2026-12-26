@@ -120,7 +120,9 @@ import { formatIslandToolDetail } from '../../agent-island/toolDetail';
 import { createLocalizedToolRowWording } from '../../agent-island/toolWording';
 import { dismissErrorMessage, rebroadcastAgentSwitchBoundary } from './messages';
 import { SESSION_READ_BATCH_LIMIT } from '../../../shared/sessionRead';
-import { isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
+import { isScopedPeer } from '@cindy/device-link';
+import { getDeviceLinkInvokeContext, isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
+import { readRemoteTaskPage } from './remoteTaskPage.js';
 import {
   assertTrustedAppRendererEvent,
   isTrustedAppRendererWindow,
@@ -1463,7 +1465,24 @@ export function registerSessionIpc(
       // not let an untrusted renderer turn the new branch into a full-table
       // session disclosure.
       if (usageHistory) assertTrustedAppRendererEvent(event);
+      const taskPage = options && typeof options === 'object' && 'taskPage' in options && options.taskPage === true;
+      const peer = taskPage ? getDeviceLinkInvokeContext() : null;
+      if (taskPage && (!peer?.controllerDeviceId || peer.channel !== 'local-db:sessions:list' ||
+          peer.sharedTask || isScopedPeer(peer.controllerDeviceId))) {
+        throwIpcError('PERMISSION_DENIED', 'An account-owned link is required');
+      }
+      const owner = taskPage ? broadcastTap.captureDataOwnerBroadcastScope() : null;
       const snapshot = readCurrentDbClientSnapshot();
+      const assertCurrent = () => {
+        const current = readCurrentDbClientSnapshot();
+        if (!owner || !snapshot || snapshot.userId !== owner.ownerStamp?.dataOwnerId ||
+            !broadcastTap.isDataOwnerBroadcastScopeCurrent(owner) || current?.client !== snapshot.client ||
+            current.userId !== snapshot.userId || current.clientEpoch !== snapshot.clientEpoch) {
+          throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
+        }
+        peer?.assertTopicAccess?.();
+      };
+      if (taskPage) assertCurrent();
       const db = snapshot?.client.drizzle ?? getDbClient().drizzle;
       const userId = snapshot?.userId ?? readCurrentDbClientUserId();
       const clientEpoch = snapshot?.clientEpoch ?? 0;
@@ -1481,8 +1500,7 @@ export function registerSessionIpc(
       const rawBefore = options && typeof options === 'object' ? (options as { before?: unknown }).before : undefined;
       let before: { updatedAt: number; id: string } | undefined;
       if (rawBefore !== undefined) {
-        // Pagination is local renderer-only until remote capability negotiation exists.
-        assertTrustedAppRendererEvent(event);
+        if (!taskPage) assertTrustedAppRendererEvent(event);
         const value = requireObject(rawBefore, 'before');
         if (typeof value.updatedAt !== 'number' || !Number.isSafeInteger(value.updatedAt) || value.updatedAt < 0
           || typeof value.id !== 'string' || !value.id || value.id.length > 200 || usageHistory || includePinned) {
@@ -1494,7 +1512,7 @@ export function registerSessionIpc(
       const rawIds = options && typeof options === 'object' ? (options as { ids?: unknown }).ids : undefined;
       let ids: string[] | undefined;
       if (rawIds !== undefined) {
-        // Exact-subset pagination remains local-only, like the continuation cursor.
+        // Exact-subset pagination remains local-only.
         assertTrustedAppRendererEvent(event);
         if (!Array.isArray(rawIds) || rawIds.length > 10_000 || usageHistory || includePinned) {
           throwIpcError('INVALID_PARAMS', 'Invalid session list IDs');
@@ -1513,20 +1531,43 @@ export function registerSessionIpc(
       //      listSessions 行为一致：'all' 白名单 ['active','archived']）
       const statusFilter: 'active' | 'archived' | null =
         status === 'active' || status === 'archived' ? status : null;
+      // 按 DESKTOP_VISIBLE_SESSION_SOURCES 白名单过滤 — 包含 IM 渠道
+      // (feishu/slack/discord)与本机自动化(scheduler/learn/shared);
+      // feishu 会话以「对话」分组展示(workspaceKind='dialogue')。/review 审查任务
+      // 只从来源任务的审查卡片打开,不进普通任务列表(用量历史仍包含)。
+      // 插件后台隐藏任务(hidden_at 非空)同样不进任务列表,只在插件详情页「后台任务」
+      // 查看与接手;手机/远控经 device-link 调同一 handler,口径一致。
+      const sourceFilter = and(
+        inArray(sessions.source, DESKTOP_TASK_LIST_SESSION_SOURCES),
+        isNull(sessions.hiddenAt),
+      );
+      const statusWhere = () =>
+        statusFilter ? eq(sessions.status, statusFilter) : ne(sessions.status, 'deleted');
+      if (taskPage) {
+        const page = await readRemoteTaskPage({
+          limit: Math.min(cap, 200), before, includePinned,
+          resolveContextWindow: opts.resolveContextWindow,
+          assertCurrent,
+          async read(size, cursor, pins) {
+            assertCurrent();
+            // 置顶仅附加在首页，不占普通任务的窗口，也不参与续页游标。
+            let rows = await selectSessionListRows(db, and(sourceFilter, statusWhere(), isNull(sessions.pinnedAt)), size, cursor);
+            assertCurrent();
+            if (pins) {
+              const pinnedRows = await selectSessionListRows(db, and(sourceFilter, statusWhere(), isNotNull(sessions.pinnedAt)), null);
+              assertCurrent();
+              rows = mergeSessionListRows(rows, pinnedRows);
+            }
+            scheduleSessionListProjectionBackfill(rows);
+            return rows;
+          },
+        });
+        const attached = await selectImAttachedSessionIds(db, page.sessions.map(row => row.id));
+        assertCurrent();
+        return { ...page, sessions: page.sessions.map(row => ({ ...row, imAttached: attached.has(row.id) })) };
+      }
       const loadRows = async () => {
         if (ids?.length === 0) return [];
-        // 按 DESKTOP_VISIBLE_SESSION_SOURCES 白名单过滤 — 包含 IM 渠道
-        // (feishu/slack/discord)与本机自动化(scheduler/learn/shared);
-        // feishu 会话以「对话」分组展示(workspaceKind='dialogue')。/review 审查任务
-        // 只从来源任务的审查卡片打开,不进普通任务列表(用量历史仍包含)。
-        // 插件后台隐藏任务(hidden_at 非空)同样不进任务列表,只在插件详情页「后台任务」
-        // 查看与接手;手机/远控经 device-link 调同一 handler,口径一致。
-        const sourceFilter = and(
-          inArray(sessions.source, DESKTOP_TASK_LIST_SESSION_SOURCES),
-          isNull(sessions.hiddenAt),
-        );
-        const statusWhere = () =>
-          statusFilter ? eq(sessions.status, statusFilter) : ne(sessions.status, 'deleted');
         const rows = await selectSessionListRows(db, and(sourceFilter, statusWhere(), ids ? inArray(sessions.id, ids) : undefined), cap, before);
 
         let mergedRows = rows;

@@ -197,6 +197,41 @@ describe('BOT 私聊原图', () => {
     expect(h.read).not.toHaveBeenCalled();
   });
 
+  it.each(['撤权', '连接换代', '同账号数据库换代', '切号', '游标对应的任务隐藏'])('本人任务续页在途%s时不回传任务或游标', async reason => {
+    const h = fixture();
+    const channel = 'local-db:sessions:list';
+    const owner = vi.spyOn(appSession, 'activeOwnerScopeKey').mockReturnValue('cloud:owner:1');
+    onTestFinished(() => owner.mockRestore());
+    const request = { channel, args: [1, 'active', { fresh: true, taskPage: true, before: { id: 'newer', updatedAt: 2 } }] };
+    const page = { sessions: [{ id: 'earlier-task' }], nextCursor: { id: 'earlier-task', updatedAt: 1 } };
+    let invalidate = false;
+    setRemoteBotSessionLookup(async id =>
+      invalidate && id === 'earlier-task' && reason === '游标对应的任务隐藏' ? 'hidden' : 'ordinary');
+    const read = vi.fn(() => {
+      const context = getDeviceLinkInvokeContext();
+      if (!context?.assertTopicAccess) throw new Error('missing account check');
+      context.assertTopicAccess();
+      if (invalidate) {
+        if (reason === '撤权') deviceLinkSettings.value.revokedControllers = ['mobile'];
+        if (reason === '连接换代') h.client.getPeerLinkGeneration.mockReturnValue(6);
+        if (reason === '同账号数据库换代') h.database.mockReturnValue({ ...h.snapshot, clientEpoch: 2 });
+        if (reason === '切号') owner.mockReturnValue('cloud:other:2');
+      }
+      return page;
+    });
+    registry.register(channel, read);
+    for (const peer of ['other', providerShareGuestPeer('s', 'member', 'mobile'), sharedTaskGuestPeer('t', 'member', 'mobile')]) {
+      await expect(runInvoke(peer, request)).resolves.toMatchObject({ ok: false });
+    }
+    expect(read).not.toHaveBeenCalled();
+    await expect(runInvoke('mobile', request)).resolves.toEqual({ ok: true, result: page });
+    invalidate = true;
+    const result = await runInvoke('mobile', request);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('earlier-task');
+  });
+
   it('同账号读取订阅状态必须沿用当前设备连接，设备换代后不能继续取快照', async () => {
     const { client } = fixture();
     const channel = 'maker:subscription-accounts';

@@ -432,7 +432,15 @@ export async function projectRemoteSessionResult(channel: string, value: unknown
     });
   }
   const row = record(value);
-  if (row && !row.id && Array.isArray(row.sessions)) return { ...row, sessions: await projectRemoteSessionResult(channel, row.sessions) };
+  if (row && !row.id && Array.isArray(row.sessions)) {
+    const sessions = await projectRemoteSessionResult(channel, row.sessions) as unknown[];
+    // 队列或缓存回放时末行可能已隐藏；旧游标同样带有该行 ID，不得单独回传。
+    const cursor = channel === 'local-db:sessions:list' && record(row.nextCursor);
+    if (cursor && !sessions.some(item => record(item)?.id === cursor.id)) {
+      throw new Error('[NOT_FOUND] Session does not exist');
+    }
+    return { ...row, sessions };
+  }
   if (row && Array.isArray(row.items)) {
     const items = await projectRemoteSessionResult(channel, row.items) as unknown[];
     return { ...row, items, ...(items.length !== row.items.length ? { revision: items.map((item) => record(item)?.revision ?? '').join('|') } : {}) };
