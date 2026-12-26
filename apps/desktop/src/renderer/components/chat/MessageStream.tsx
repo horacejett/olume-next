@@ -3,6 +3,7 @@ import { scrollRangeIntoView } from '@/lib/scrollRangeIntoView';
 import { historyAfter } from './historyAfter';
 import { readMailCard } from '@cindy/maker-shared/ghost-card-form';
 import { animateFocusScroll } from './animateFocusScroll';
+import { attachReplyAccess, collectReplyAccessPrompts, ReplyAccessFooter } from './ReplyAccessNotice';
 import { simplifyBotRenderItems } from '@/features/bots/botConversationPresentation';
 import { isVisibleVoiceCallMessage } from '@/features/bots/voice/voiceCallPresentation';
 import { MessageViewport, type MessageViewportApi } from './MessageViewport';
@@ -1875,6 +1876,8 @@ export function buildRenderItems(
   };
 
   let turnStartIdx = 0;
+  // 已在遍历工具行，只对可能有交接回执的轮次配对。隐藏的子代理工具仍从原始切片读取。
+  let mayHaveHandoff = hasSubagentInternalMessages;
   const flushTurnChanges = (lo: number, hi: number): void => {
     if (hi <= lo) return;
     const anchorClientId = messages[lo]?.clientId;
@@ -1938,6 +1941,10 @@ export function buildRenderItems(
     }
 
     const slice = originalTurnSlice(lo, hi);
+    if (mayHaveHandoff) {
+      const replyAccess = collectReplyAccessPrompts(slice);
+      if (replyAccess.length) items.push({ type: 'reply_access', key: `reply-access-${anchorClientId}`, replyAccess });
+    }
     const generatedByPath = new Map<string, GeneratedFileRef>();
     if (opts?.botSessionId) {
       for (const changeSet of changeSets) {
@@ -2029,6 +2036,7 @@ export function buildRenderItems(
       flushSegment();
       flushTurnChanges(turnStartIdx, i);
       turnStartIdx = i;
+      mayHaveHandoff = hasSubagentInternalMessages;
     }
 
     // 活问题由输入区处理。重启后只恢复本机指定的那张过期卡片，已答记录照常展示。
@@ -2043,6 +2051,7 @@ export function buildRenderItems(
 
     if (msg.role === 'tool_use') {
       const toolName = msg.toolName ?? '';
+      if (toolName.endsWith('call_tool') || toolName.endsWith('send_to_session')) mayHaveHandoff = true;
 
       // F7: AskUserQuestion / ExitPlanMode are filtered out entirely. They
       // do NOT cut the current tool_segment — surrounding tools stay
@@ -3398,9 +3407,9 @@ export function MessageStream({
       ),
       forkOrigin,
     );
-    return simplifiedBotConversation
+    return attachReplyAccess(simplifiedBotConversation
       ? simplifyBotRenderItems(grouped, isSessionStreaming, visibleGeneratedFileKeys)
-      : grouped;
+      : grouped);
   }, [
     ungroupedRenderItems,
     isSessionStreaming,
@@ -6584,6 +6593,15 @@ export function MessageStream({
                       );
                     }
 
+                    if (item.type === 'reply_access') {
+                      if (remoteHostId || sessionFileValue.origin.kind !== 'local') return null;
+                      return (
+                        <div key={item.key} data-render-item-key={item.key}>
+                          <ReplyAccessFooter replyAccess={item.replyAccess} hostSessionId={sessionId} />
+                        </div>
+                      );
+                    }
+
                     if (item.type === 'generated_files') {
                       return (
                         <GeneratedFilesCard
@@ -7142,6 +7160,7 @@ const MessageItem = memo(function MessageItem({
             failedSamplingAttempt={message.failedSamplingAttempt}
             ghostReplyPending={message.ghostReplyPending}
             simplifiedBotConversation={simplifiedBotConversation}
+            replyAccess={message.replyAccess}
             botLearning={message.botLearning}
             botStarterOptions={message.botStarterOptions}
             starterOptionsLocked={starterOptionsLocked}

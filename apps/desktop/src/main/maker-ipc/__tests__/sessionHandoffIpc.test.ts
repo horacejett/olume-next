@@ -1,18 +1,26 @@
+import { PluginFollowUpLookupError } from '../pluginFollowUpLookupError.js';
 import { createRemoteSessionOpener } from '../remoteSessionCreation.js';
 import { captureAgentRequest } from '../forwardedRequest.js';
 import { createRemoteSessionHandoff } from '../../mcp-integrations/sessionHandoffRemote.js';
-import { validateRemoteTaskActionReceipt } from '../remoteTaskActionReceipt.js';
+import {
+  assertRemoteTaskActionReceiptCurrent,
+  issueRemoteTaskActionReceipt,
+  releaseRemoteTaskActionReceipt,
+  RemoteTaskActionSourceControlDisabled,
+  validateRemoteTaskActionReceipt,
+} from '../remoteTaskActionReceipt.js';
 import { admitTaskAction, bindTaskActionInput, settleTaskActionInput, taskActionInputGuard } from '../taskActionAuthorization.js';
 import type { AgentInputQueuedMessage } from '../../../shared/agentInputQueue.js';
 import { SUPPORTED_LOCALES } from '../../../shared/locale.js';
 import { formatForwardedRequest } from '../../../shared/forwardedRequest.js';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   buildMessageSourceNote,
   messageSourceSenderFromMeta,
 } from '@cindy/maker-shared/message-source';
 import { DL_SESSION_HANDOFF_CHANNEL } from '@cindy/device-link';
 import {
+  captureSessionHandoffAccess,
   createSessionHandoffHandler,
   registerSessionHandoffIpc,
   type SessionHandoffSendResult,
@@ -21,6 +29,7 @@ import {
   runDeviceLinkInvokeContext,
   type DeviceLinkInvokeContext,
 } from '../../device-link/invoke-context.js';
+import { beginAppSessionBoundary } from '../../appSessionState.js';
 import { setRemoteBotSessionLookup } from '../../device-link/remoteBotSessionBoundary.js';
 
 type IpcHandler = (event: unknown, value: unknown) => Promise<unknown>;
@@ -43,6 +52,21 @@ function setup(
   const send = vi.fn<Parameters<typeof createSessionHandoffHandler>[0]['send']>(async () => result);
   return { send, handle: createSessionHandoffHandler({ send, validate: async () => true }) };
 }
+
+function registerReceiver(
+  deps: Parameters<typeof registerSessionHandoffIpc>[0],
+  assertTaskActionAccess = (): void => {},
+) {
+  onTestFinished(registerSessionHandoffIpc(deps));
+  const handler = handlers.get(DL_SESSION_HANDOFF_CHANNEL)!;
+  setRemoteBotSessionLookup(async () => 'ordinary');
+  onTestFinished(() => setRemoteBotSessionLookup(null));
+  return (value: unknown, controllerDeviceId = 'device-A') => runDeviceLinkInvokeContext(
+    { controllerDeviceId, channel: DL_SESSION_HANDOFF_CHANNEL, assertTaskActionAccess },
+    () => handler({}, value),
+  );
+}
+
 const request = {
   taskActionReceipt: 'receipt-one',
   sessionId: 'local-task',
@@ -194,7 +218,7 @@ describe('maker:session:handoff (receiving computer)', () => {
     });
     setRemoteBotSessionLookup(async () => 'ordinary');
     try {
-      registerSessionHandoffIpc({ create: createRemoteSessionOpener(deps), send, validate });
+      onTestFinished(registerSessionHandoffIpc({ create: createRemoteSessionOpener(deps), send, validate }));
       const deliver = createRemoteSessionHandoff({
         captureAccess: () => () => {},
         invoke: async (_device, _channel, args) => ({ ok: true, result: await within('controller', args[0]) }),
@@ -357,7 +381,7 @@ describe('maker:session:handoff (receiving computer)', () => {
       targetTitle: null,
       targetLastUserSendAt: null,
     }));
-    registerSessionHandoffIpc({ send, validate: async () => true });
+    onTestFinished(registerSessionHandoffIpc({ send, validate: async () => true }));
     const handler = handlers.get(DL_SESSION_HANDOFF_CHANNEL)!;
     const within = (context: Partial<DeviceLinkInvokeContext>) =>
       runDeviceLinkInvokeContext(context as DeviceLinkInvokeContext, () => handler({}, request));
@@ -388,6 +412,231 @@ describe('maker:session:handoff (receiving computer)', () => {
     } finally {
       setRemoteBotSessionLookup(null);
     }
+  });
+
+  // 单元/协议：旧接收器只有反向校验。没有当前账号与设备的守卫，不能接收租约或续租。
+  it('does not negotiate or accept leases without an access guard', async () => {
+    const { send } = setup();
+    const within = registerReceiver({ send, validate: async () => true });
+    expect(await within({ action: 'task-action-capability' })).toEqual({ taskActionVersion: 1 });
+    expect(await within({ ...request, taskActionLease: 1 })).toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' });
+    await expect(within({ action: 'task-action-lease', revoke: ['other'] })).rejects.toThrow('UNSUPPORTED_CAPABILITY');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('admits a leased hand-off without calling the sender back and stops it once the sender revokes', async () => {
+    const { send } = setup({ ok: true, agentKind: 'codex', wakeKind: 'queued', targetTitle: null, targetLastUserSendAt: null });
+    const validate = vi.fn(async () => true);
+    const within = registerReceiver({ send, validate, captureAccess: captureSessionHandoffAccess });
+    expect(await within({ action: 'task-action-capability' })).toEqual({ taskActionVersion: 1, taskActionLease: 1 });
+    const leased = (receipt: string) => ({ ...request, taskActionReceipt: receipt, taskActionLease: 1,
+      sender: { ...request.sender, replyUnavailable: true, messageClientId: ' msg-1 ' } });
+    expect(await within({ action: 'task-action-lease', renew: [], revoke: ['revoke-first'] }))
+      .toEqual({ settled: [], unknown: [] });
+    expect(await within(leased('revoke-first'))).toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' });
+    expect(send).not.toHaveBeenCalled();
+    expect(await within(leased('lease-1'))).toMatchObject({ ok: true, wakeKind: 'queued' });
+    expect(await within(leased('lease-2'))).toMatchObject({ ok: true });
+    expect(validate).not.toHaveBeenCalled();
+    const [[first], [second]] = send.mock.calls;
+    expect(first.origin).toMatchObject({
+      senderSessionId: 'device-A::sender-1', replyUnavailable: true, senderMessageClientId: 'msg-1',
+    });
+    await expect(first.taskActionDeliveryGuard!()).resolves.toBeUndefined();
+
+    expect(await within({ action: 'task-action-lease', renew: ['lease-2'], revoke: ['lease-1'] }))
+      .toEqual({ settled: [], unknown: [] });
+    await expect(first.taskActionDeliveryGuard!()).rejects.toThrow('TASK_ACTION_AUTHORIZATION_EXPIRED');
+
+    const queued = { clientId: second.clientId!, text: second.message, origin: second.origin } as AgentInputQueuedMessage;
+    const target = second.targetSessionId;
+    bindTaskActionInput(target, queued, second.taskActionDeliveryGuard);
+    await expect(taskActionInputGuard(target, queued)!()).resolves.toBeUndefined();
+    // 持久化只保留需要授权的标记，不能通过恢复队列继承上次运行的租约。
+    const restored = JSON.parse(JSON.stringify(queued)) as AgentInputQueuedMessage;
+    await expect(taskActionInputGuard(target, restored)!()).rejects.toThrow('TASK_ACTION_AUTHORIZATION_REQUIRED');
+    await settleTaskActionInput(queued);
+    await expect(taskActionInputGuard(target, queued)!()).rejects.toThrow('TASK_ACTION_AUTHORIZATION_EXPIRED');
+    expect(await within({ action: 'task-action-lease', renew: ['lease-2', 'other'], revoke: [] }))
+      .toEqual({ settled: ['lease-2'], unknown: ['other'] });
+    expect(await within(leased('lease-2'))).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+    expect(send).toHaveBeenCalledTimes(2);
+    await expect(within({ action: 'task-action-lease', renew: 'lease-2' })).rejects.toThrow('Invalid task action lease ids');
+  });
+
+  // 单元/时序：撤权可早于队列恢复完成。排队后的等待也要复查最初的账号和连接。
+  it('checks the original access across lease waits and refuses revoked queue admissions', async () => {
+    let current = true;
+    const check = () => { if (!current) throw new Error('ACCESS_REVOKED'); };
+    const { send } = setup();
+    const within = registerReceiver({ send, captureAccess: captureSessionHandoffAccess }, check);
+    const leased = { ...request, taskActionLease: 1 };
+    const revoke = { action: 'task-action-lease', revoke: [request.taskActionReceipt] };
+    expect(await within(leased)).toMatchObject({ ok: true });
+    const guard = send.mock.calls[0]![0].taskActionDeliveryGuard!;
+    await within(revoke, 'other-controller');
+    await expect(guard.beforeEnqueue!()).resolves.toBeUndefined();
+    const waiting = guard();
+    current = false;
+    await expect(waiting).rejects.toThrow('ACCESS_REVOKED');
+    await expect(within(revoke)).rejects.toThrow('ACCESS_REVOKED');
+    current = true;
+    await expect(guard.beforeEnqueue!()).resolves.toBeUndefined();
+    await within(revoke);
+    await expect(guard.beforeEnqueue!()).rejects.toThrow('TASK_ACTION_AUTHORIZATION_EXPIRED');
+  });
+
+  // 单元/会话边界：换账号后控制端和回执 ID 可能复用，旧队列的迟到结算不能撤销新条目。
+  it('discards previous claims and isolates late settlements after account changes', async () => {
+    const { send } = setup();
+    const within = registerReceiver({ send, captureAccess: captureSessionHandoffAccess });
+    const leased = { ...request, taskActionLease: 1 };
+    const renew = { action: 'task-action-lease', renew: [request.taskActionReceipt] };
+    expect(await within(leased)).toMatchObject({ ok: true });
+    const previous = send.mock.calls[0]![0].taskActionDeliveryGuard!;
+    const outbound = issueRemoteTaskActionReceipt({
+      deviceId: 'device-A', sessionId: request.sessionId, senderSessionId: request.sender.sessionId, message: request.message,
+    }, () => {}, { lease: true });
+    onTestFinished(() => releaseRemoteTaskActionReceipt(outbound));
+    await expect(assertRemoteTaskActionReceiptCurrent(outbound)).resolves.toBeUndefined();
+    const finishBoundary = beginAppSessionBoundary();
+    finishBoundary();
+    await expect(assertRemoteTaskActionReceiptCurrent(outbound)).rejects.toThrow('TASK_ACTION_AUTHORIZATION_EXPIRED');
+    expect(await within(renew)).toEqual({ settled: [], unknown: [request.taskActionReceipt] });
+    expect(await within(leased)).toMatchObject({ ok: true });
+    await expect(previous()).rejects.toThrow('TASK_ACTION_AUTHORIZATION_EXPIRED');
+    await previous.onSettled!();
+    const current = send.mock.calls[1]![0].taskActionDeliveryGuard!;
+    await expect(current()).resolves.toBeUndefined();
+    expect(await within(renew)).toEqual({ settled: [], unknown: [] });
+  });
+
+  // 单元/协议：探测后目标可能转为共享或群任务。重查期间的相同回执也不能二次入队。
+  it('rechecks lease eligibility after claiming and before delivering to an existing target', async () => {
+    const { send } = setup();
+    const pending = Promise.withResolvers<boolean>();
+    const started = Promise.withResolvers<void>();
+    const canLeaseTarget = vi.fn(async (id: string) => id === request.sessionId)
+      .mockImplementationOnce(async () => false)
+      .mockImplementationOnce(async () => true)
+      .mockImplementationOnce(() => { started.resolve(); return pending.promise; });
+    const within = registerReceiver({ send, captureAccess: captureSessionHandoffAccess, canLeaseTarget });
+    const probe = { action: 'task-action-capability', sessionId: request.sessionId };
+    expect(await within({ action: probe.action })).not.toHaveProperty('taskActionLease');
+    expect(await within(probe)).not.toHaveProperty('taskActionLease');
+    expect(await within(probe)).toHaveProperty('taskActionLease', 1);
+    const leased = { ...request, taskActionLease: 1 };
+    const initial = within(leased);
+    await started.promise;
+    expect(await within(leased)).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+    expect(canLeaseTarget).toHaveBeenLastCalledWith(request.sessionId, false);
+    pending.resolve(false);
+    expect(await initial).toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' });
+    expect(await within({ action: 'task-action-lease', renew: [request.taskActionReceipt] }))
+      .toEqual({ settled: [request.taskActionReceipt], unknown: [] });
+    canLeaseTarget.mockRejectedValueOnce(new Error('lookup failed'));
+    expect(await within({ ...leased, taskActionReceipt: 'second' }))
+      .toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' });
+    expect(send).not.toHaveBeenCalled();
+    expect(await within({ ...leased, taskActionReceipt: 'third' })).toMatchObject({ ok: true });
+    const guard = send.mock.calls[0]![0].taskActionDeliveryGuard!;
+    canLeaseTarget.mockResolvedValue(false);
+    await expect(guard.beforeEnqueue!()).rejects.toThrow('TASK_ACTION_AUTHORIZATION_EXPIRED');
+    await expect(guard()).rejects.toThrow('TASK_ACTION_AUTHORIZATION_EXPIRED');
+  });
+
+  it.each(['accepted', 'revoked', 'shared'])('rechecks the first leased message after remote creation (%s)', async status => {
+    const { id, deps, rows } = creationFixture();
+    const { send } = setup();
+    const validate = vi.fn(async () => false);
+    const canLeaseTarget = vi.fn(async (_id: string, allowCreate: boolean) => allowCreate || status !== 'shared');
+    let receiptId: string | undefined;
+    const within = registerReceiver({
+      create: createRemoteSessionOpener({
+        ...deps,
+        openSessionCommit: async (row, assertCurrent) => {
+          await deps.openSessionCommit(row, assertCurrent);
+          if (status === 'revoked') await within({ action: 'task-action-lease', revoke: [receiptId] });
+        },
+      }),
+      send, validate, canLeaseTarget, captureAccess: captureSessionHandoffAccess,
+    });
+    const deliver = createRemoteSessionHandoff({
+      captureAccess: () => () => {},
+      inboundAccessBlock: () => 'remote-control',
+      invoke: async (_device, _channel, args) => {
+        const wire = args[0] as { taskActionReceipt?: string };
+        receiptId = wire.taskActionReceipt;
+        return { ok: true, result: await within(wire) };
+      },
+    });
+    onTestFinished(() => { if (receiptId) releaseRemoteTaskActionReceipt(receiptId); });
+    const result = await deliver({ deviceId: 'target', sessionId: id }, {
+      message: 'hello', sender: async () => request.sender, create: async () => ({ permissionMode: 'plan' }),
+    });
+    expect(rows.get(id)).toMatchObject({ title: 'hello', permissionMode: 'plan' });
+    expect(canLeaseTarget).toHaveBeenNthCalledWith(1, id, true);
+    if (status !== 'revoked') expect(canLeaseTarget).toHaveBeenLastCalledWith(id, false);
+    expect(validate).not.toHaveBeenCalled();
+    if (status !== 'accepted') {
+      expect(result).toMatchObject({ ok: false, errorCode: 'CREATED_NOT_DELIVERED' });
+      expect(send).not.toHaveBeenCalled();
+    } else {
+      expect(result).toMatchObject({ ok: true, wakeKind: 'created', replyAccess: 'remote-control' });
+      const input = send.mock.calls[0]![0];
+      expect(input.origin).toMatchObject({ senderSessionId: 'device-A::sender-1', replyUnavailable: true });
+      await input.taskActionDeliveryGuard!.onSettled!();
+    }
+    expect(await within({ action: 'task-action-lease', renew: [receiptId] }))
+      .toEqual({ settled: [receiptId], unknown: [] });
+  });
+
+  // 读回执失败不能重复入队。明确拒收可结算，未知写入要保留交付守卫。
+  it.each(['lookup', 'rejected', 'unknown'])('retains the lease claim on a %s outcome', async outcome => {
+    const { send } = setup();
+    const sendTaskReturn = vi.fn(async (): Promise<SessionHandoffSendResult> => {
+      if (outcome === 'lookup') throw new PluginFollowUpLookupError('unavailable');
+      return { ok: false, errorCode: outcome === 'rejected' ? 'ARCHIVED' : 'DELIVERY_UNKNOWN', message: 'failed' };
+    });
+    const within = registerReceiver({ send, sendTaskReturn, captureAccess: captureSessionHandoffAccess });
+    const leased = { ...request, taskActionLease: 1 };
+    expect(await within(leased)).toMatchObject({ ok: false, errorCode: outcome === 'rejected' ? 'ARCHIVED' : 'DELIVERY_UNKNOWN' });
+    expect(await within({ action: 'task-action-lease', renew: [request.taskActionReceipt] }))
+      .toEqual({ settled: outcome === 'unknown' ? [] : [request.taskActionReceipt], unknown: [] });
+    expect(await within(leased)).toMatchObject({ ok: false, errorCode: 'DELIVERY_UNKNOWN' });
+    expect(sendTaskReturn).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses unsupported lease versions and does not downgrade other delivery modes', async () => {
+    const { send } = setup();
+    const validate = vi.fn(async () => true);
+    const handle = createSessionHandoffHandler({ send, validate, captureAccess: () => () => {} });
+    for (const patch of [
+      { taskActionLease: '1' }, { taskActionLease: 2 }, { delivery: 'steer' }, { delivery: 'unknown' },
+      { silent: true }, { silent: 'false' },
+      { sender: { ...request.sender, kind: 'plugin' } }, { sender: { ...request.sender, groupReplyUnavailable: true } },
+    ]) {
+      expect(await handle('device-A', { ...request, taskActionLease: 1, ...patch }))
+        .toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' });
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(validate).not.toHaveBeenCalled();
+  });
+
+  it('explains a disabled reverse channel only on initial legacy validation', async () => {
+    const { send } = setup();
+    const handle = createSessionHandoffHandler({
+      send,
+      validate: async (_device, _receipt, _assertAccess, explain) => {
+        if (explain) throw new RemoteTaskActionSourceControlDisabled();
+        return false;
+      },
+    });
+    expect(await handle('device-A', request)).toMatchObject({
+      ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('已关闭远程控制'),
+    });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('returns the local delivery failure as data so the sender can tell it was not delivered', async () => {

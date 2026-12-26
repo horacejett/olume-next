@@ -55,6 +55,52 @@ function parse(result: XdtHelperToolResult) {
 }
 
 describe('send_to_session tool', () => {
+  it('tells the agent when replies cannot come back and when a send to an older computer did not go out', async () => {
+    const registry = new XdtHelperToolRegistry();
+    const sendToRemoteSession = vi.fn<SendToRemoteSessionCallback>()
+      .mockResolvedValueOnce({ ok: true, agentKind: 'codex', wakeKind: 'queued', targetTitle: 'Remote', targetLastUserSendAt: null,
+        replyAccess: 'remote-control', replyAccessPrompt: true })
+      .mockResolvedValueOnce({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: 'not sent', replyAccess: 'controller-revoked' });
+    registerSendToSessionTool(registry, {
+      getSessionContext: () => ({ sessionId: 'source', workingDir: '/fixture', agentKind: 'codex' }),
+      sendToSession: vi.fn(), sendToRemoteSession,
+    });
+    const sent = parse(await registry.call('send_to_session', { target_session_id: `studio::${UUID}`, message: 'hi' }));
+    expect(sent).toMatchObject({ ok: true, target_device_id: 'studio', reply_access: 'remote_control_off', reply_access_prompt: true });
+    expect(sent.reply_access_note).toContain('get_chat_history');
+    const refused = parse(await registry.call('send_to_session', { target_session_id: `studio::${UUID}`, message: 'hi' }));
+    expect(refused).toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_CAPABILITY',
+      data: { target_device_id: 'studio', reply_access: 'controller_revoked' } });
+    expect(refused.data).not.toHaveProperty('reply_access_prompt');
+    expect(refused.data.reply_access_note).toContain('不要自行重试');
+    expect(refused.data.reply_access_note).toContain('在设置中');
+    expect(refused.data.reply_access_note).not.toContain('下方的提示');
+  });
+
+  it('跨机建档和拒发回执分别提示回信状态，不把提示作为授权', async () => {
+    const { registry, sendToSession } = setup();
+    sendToSession.mockResolvedValueOnce({
+      ok: true, targetSessionId: `studio::${UUID}`, targetDeviceId: 'studio',
+      agentKind: 'codex', wakeKind: 'created', targetTitle: 'Remote', targetLastUserSendAt: null,
+      replyAccess: 'controller-revoked', replyAccessPrompt: true,
+    }).mockResolvedValueOnce({
+      ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: '未发送',
+      replyAccess: 'remote-control', replyAccessPrompt: true,
+    });
+    const request = { device: 'studio', message: 'hi' };
+    expect(parse(await registry.call('send_to_session', request))).toMatchObject({
+      ok: true, target_device_id: 'studio', reply_access: 'controller_revoked', reply_access_prompt: true,
+      reply_access_note: expect.stringContaining('get_chat_history'),
+    });
+    expect(parse(await registry.call('send_to_session', request))).toMatchObject({
+      ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', data: {
+        target_device_id: 'studio', reply_access: 'remote_control_off', reply_access_prompt: true,
+        reply_access_note: expect.stringContaining('不要自行重试'),
+      },
+    });
+    expect(sendToSession).toHaveBeenCalledTimes(2);
+  });
+
   it('注册到 handoff 类目, 不混入 control(改名场景选错隔离的核心)', () => {
     const { registry } = setup();
     const handoff = registry.list('handoff').map((t) => t.name);

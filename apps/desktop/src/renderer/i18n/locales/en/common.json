@@ -12622,6 +12622,19 @@
     "verificationFailed": "{{appName}} couldn’t confirm whether the ChatGPT sign-in has recovered. Check again."
   },
   "chat": {
+    "botStartedTasks": {
+      "replyAccess": {
+        "offSent": "Message sent, but this computer doesn't allow control from devices on the same account, so replies can't come back.",
+        "offNotSent": "Message not sent. To send it, first allow devices on the same account to control this computer.",
+        "revokedSent": "Message sent, but you revoked that computer's control of this one, so replies can't come back.",
+        "revokedNotSent": "Message not sent. First restore the other computer’s permission to control this one.",
+        "allow": "Allow control",
+        "restore": "Restore control",
+        "grantedSent": "Allowed. Replies can now come back here.",
+        "grantedNotSent": "Allowed. Ask this session to send it again.",
+        "failed": "Couldn't change the setting. Try again later."
+      }
+    },
     "subscriptionAccountError": {
       "legacy": "The subscription account assigned to this session is unavailable. Check its sign-in and usage status on the computer running the session, or choose another model source. This session does not switch accounts automatically."
     },

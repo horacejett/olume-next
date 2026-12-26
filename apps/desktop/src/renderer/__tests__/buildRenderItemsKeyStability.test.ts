@@ -39,6 +39,7 @@ import {
   shouldBlockAssistantFork,
   type RenderItem,
 } from '../components/chat/MessageStream';
+import { attachReplyAccess } from '../components/chat/ReplyAccessNotice';
 import { shouldHandleNavigationKey } from '../components/chat/useNavigationKeyListener';
 import { handleStreamEvent, EMPTY_SESSION_STATE, makerChatStore, type ChatMessage } from '@/lib/makerChatStore';
 import type { TurnChangeSetSummary } from '../../shared/turnChangeSet';
@@ -56,6 +57,24 @@ const mkAssistant = (id: string, content = 'ok'): ChatMessage => ({
   clientId: id,
   role: 'assistant',
   content,
+});
+
+it('跨机回信提示只附在同轮最终回答，没有回答时保留独立提示', () => {
+  const messages: ChatMessage[] = [
+    mkUser('first'),
+    mkAssistant('earlier'),
+    mkUser('second'),
+    { clientId: 'call', role: 'tool_use', toolName: 'mcp__cindy_helper__call_tool',
+      toolUseId: 'send', toolInput: { name: 'send_to_session' }, content: '' },
+    { clientId: 'receipt', role: 'tool_result', toolUseId: 'send',
+      content: JSON.stringify({ ok: true, target_device_id: 'studio', reply_access: 'remote_control_off', reply_access_prompt: true }) },
+  ];
+  const pending = attachReplyAccess(buildRenderItems(messages).items);
+  expect(pending.at(-1)).toMatchObject({ type: 'reply_access', replyAccess: [{ deviceId: 'studio', delivered: true }] });
+  const done = attachReplyAccess(buildRenderItems([...messages, mkAssistant('summary')]).items);
+  expect(done.at(-1)).toMatchObject({ type: 'message', message: { clientId: 'summary',
+    replyAccess: [{ deviceId: 'studio', block: 'remote-control', delivered: true }] } });
+  expect(done.some(item => item.type === 'reply_access')).toBe(false);
 });
 
 it('keeps persistent Cindy Make progress visible in the message timeline', () => {

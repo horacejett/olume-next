@@ -369,6 +369,9 @@ export interface AgentInputQueuedMessage {
          */
         kind: 'session';
         senderSessionId: string;
+        senderMessageClientId?: string;
+        /** 发送机不接受回信。只供来源说明使用，不参与授权。 */
+        replyUnavailable?: true;
         pluginReply?: MessageSourcePluginReply;
         /** 原始可编辑正文；单独保留以兼容未来可能加入的派发包装。 */
         displayText: string;
