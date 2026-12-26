@@ -36,9 +36,11 @@ function fixture() {
     INSERT INTO orca_workers VALUES ('worker','team');`);
   const db = { drizzle: drizzle(sqlite), queryOne: async (sql: string, args: unknown[]) => sqlite.prepare(sql).get(...args) } as unknown as DbClient;
   let current: DbClient | undefined = db;
+  const snapshot = (client?: DbClient) => client && { client };
+  let account = snapshot(db);
   let pending = false;
   let execution = { executing: false, input: null as null | { clientId: string; authoredText?: string; autoResume?: boolean; retrySourceClientId?: string; originKind?: string } };
-  const deps = { ...surfaces, sessions, botSessionLinks, eq, tryGetDbClient: () => current,
+  const deps = { ...surfaces, sessions, botSessionLinks, eq, tryGetDbClient: () => current, getCurrentDbClientSnapshot: () => account,
     getSessionInputProvenance: () => execution,
     isAppSessionBoundaryPending: () => pending };
   const resolve = new Function(...Object.keys(deps), wired)(...Object.values(deps)) as
@@ -53,13 +55,28 @@ function fixture() {
   }).outputText;
   const searchSessions = new Function(...Object.keys(searchDeps), searchWired)(...Object.values(searchDeps)) as
     (query: string, opts: { callerSessionId: string; sessionId?: string }) => Promise<unknown[]>;
-  const accessSource = source.slice(source.indexOf('  const withAccountDataAccess ='), source.indexOf('  const providers ='));
+  const accessSource = source.slice(source.indexOf('  const captureAccountAccess ='), source.indexOf('  const isInboxCallerBlocked ='));
   const accessJs = ts.transpileModule(`${accessSource}\nreturn withAccountDataAccess;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const withAccountDataAccess = new Function(...Object.keys(deps), accessJs)(...Object.values(deps));
-  return { sqlite, db, resolve, searchSessions, searchSessionsFn, withAccountDataAccess, setCurrent: (next?: DbClient) => { current = next; },
+  return { sqlite, db, resolve, searchSessions, searchSessionsFn, withAccountDataAccess, setCurrent: (next?: DbClient) => { current = next; account = snapshot(next); },
     setExecution: (next: typeof execution) => { execution = next; },
     setPending: () => { pending = true; } };
 }
+
+it('rejects an in-flight read when the same client is attached in a new account snapshot', async () => {
+  const f = fixture();
+  try {
+    const read = vi.fn(async () => {
+      f.setCurrent(f.db);
+      return 'old snapshot';
+    });
+    await expect(f.withAccountDataAccess('user', read)).rejects.toThrow('Account changed');
+    expect(read).toHaveBeenCalledOnce();
+    await expect(f.withAccountDataAccess('user', async () => 'current')).resolves.toBe('current');
+  } finally {
+    f.sqlite.close();
+  }
+});
 
 it.each(['lead', 'worker'])('restricts owned %s and preserves explicit revocation, legacy tasks and Bots', async sessionId => {
   const f = fixture();

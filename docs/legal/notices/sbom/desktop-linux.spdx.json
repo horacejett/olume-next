@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "cindy-desktop-linux",
-  "documentNamespace": "https://cindy.app/spdx/desktop-linux/bd5d5c4ea870c21132e0d1114d5ba0c947fedda89aa490c03904b65c491cb673",
+  "documentNamespace": "https://cindy.app/spdx/desktop-linux/d8a9c2e2231de62aa25dc569f2ecdfaa7ffc0053e5e98591ca3237ea924843a2",
   "creationInfo": {
-    "created": "2026-10-16T03:37:01Z",
+    "created": "2026-12-26T03:06:46Z",
     "creators": [
       "Tool: scripts/generate-third-party-notices.mjs"
     ]
@@ -2144,8 +2144,8 @@
     },
     {
       "name": "@modelcontextprotocol/sdk",
-      "SPDXID": "SPDXRef-Package-5d5fbd6fc6e1950f",
-      "versionInfo": "1.29.0",
+      "SPDXID": "SPDXRef-Package-ccb6ba5052631017",
+      "versionInfo": "1.32.2",
       "downloadLocation": "https://github.com/modelcontextprotocol/typescript-sdk",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
@@ -2155,7 +2155,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40modelcontextprotocol/sdk@1.29.0"
+          "referenceLocator": "pkg:npm/%40modelcontextprotocol/sdk@1.32.2"
         }
       ]
     },
@@ -16434,7 +16434,7 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-5d5fbd6fc6e1950f"
+      "relatedSpdxElement": "SPDXRef-Package-ccb6ba5052631017"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
