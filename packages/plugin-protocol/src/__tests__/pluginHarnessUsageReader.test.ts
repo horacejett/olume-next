@@ -42,6 +42,7 @@ describe('plugin engine usage reads', () => {
       { force: true },
     );
     expect(await failedRefresh.result).toEqual(usage);
+    expect(failedRefresh.lastReadFailed).toBe(true);
     expect(reader.peek(owner, null, ENGINE)).toEqual(usage);
 
     reader.invalidate(owner, null, ENGINE);
@@ -55,6 +56,7 @@ describe('plugin engine usage reads', () => {
 
     const refreshed = reader.read(owner, null, ENGINE, async () => empty, { force: true });
     expect(await refreshed.result).toEqual(usage);
+    expect(refreshed.lastReadFailed).toBe(true);
     expect(reader.peek(owner, null, ENGINE)).toEqual(usage);
   });
 });

@@ -23,7 +23,7 @@ const mock = vi.hoisted(() => ({
   scheduler: {
     runNow: vi.fn(async (): Promise<{ runId: string; deferred?: boolean }> => ({ runId: 'execution' })),
     pause: vi.fn(async () => ({}) as Schedule),
-    delete: vi.fn(async () => {}),
+    delete: vi.fn(async () => undefined),
   },
 }));
 vi.mock('../../bot-autonomy/hub.js', () => ({ currentFollowUpEvents: async (botId: string, input: RoutineRun['events']) => {
