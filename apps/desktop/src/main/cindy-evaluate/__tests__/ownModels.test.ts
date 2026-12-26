@@ -1,5 +1,6 @@
 import type { CatalogModel, ModelDisableOverrides, Provider } from '@cindy/model-providers';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { listReadySystemOneModels } from '../ownModelsCore.js';
 import { listOwnDecisionModels, readOwnDecisionRouteHeaders, resolveOwnDecisionModel } from '../ownModels.js';
 
 const mocks = vi.hoisted(() => ({
@@ -62,10 +63,10 @@ it.each([
 const systemOneModel = (id: string, mode = 'evaluation'): CatalogModel => ({
   ...chat(id),
   mode,
-  nativeApi: 'typesafe-system-one' as unknown as CatalogModel['nativeApi'],
+  nativeApi: 'typesafe-system-one',
   userModelConfig: {
     id, name: id, mode,
-    nativeApi: 'typesafe-system-one' as unknown as NonNullable<CatalogModel['userModelConfig']>['nativeApi'],
+    nativeApi: 'typesafe-system-one',
   },
 });
 const systemOneProvider = (): Provider => ({
@@ -73,6 +74,29 @@ const systemOneProvider = (): Provider => ({
   auth: { method: 'apiKey' }, access: { kind: 'api' },
   routing: { codex: { upstream: 'http://127.0.0.1:18743/v1', authStrategy: 'api-key-header' } },
   models: { codex: [systemOneModel('system-one-local')] },
+});
+
+it('projects only ready System One identifiers for the active owner without exposing endpoints or credentials', () => {
+  const first = systemOneProvider();
+  const other = { ...systemOneProvider(), id: 'other' };
+  const sameModel = 'system-one-local';
+  const credentials = vi.fn((provider: Provider) => provider.id === first.id);
+  const ready = () => listReadySystemOneModels({ providers: mocks.providers }, mocks.overrides ?? {}, credentials);
+  mocks.providers = [first, other, { ...other, id: 'xd' }];
+  expect(ready()).toEqual([{ providerId: first.id, id: sameModel }]);
+  expect(credentials).toHaveBeenCalledTimes(2);
+  mocks.overrides = { disabledModels: { [first.id + ':' + sameModel]: true } };
+  expect(ready()).toEqual([]);
+  mocks.overrides = { disabledProviders: { [first.id]: true } };
+  expect(ready()).toEqual([]);
+  mocks.overrides = undefined;
+  mocks.providers = [other];
+  expect(ready()).toEqual([]);
+  credentials.mockReturnValue(true);
+  expect(ready()).toEqual([{ providerId: other.id, id: sameModel }]);
+  other.routing.codex!.disabled = true;
+  expect(ready()).toEqual([]);
+  expect(listOwnDecisionModels()).toEqual([]);
 });
 
 it('lists an explicitly configured System One decision model as native and resolves its endpoint', () => {

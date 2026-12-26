@@ -360,7 +360,7 @@ export interface CatalogModel {
    * 厂商分组 id —— 决定模型在选择器右栏的分组归属（替代渲染层按 id 前缀硬猜）。
    * 当前取值与渲染层 ModelCategory 对齐：'anthropic' | 'gpt' | 'gpt-budget' | 'grok' |
    * 'google' | 'china' | 'ungrouped' | 'image' | 'video' | 'tts' | 'stt' | 'realtime' |
-   * 'embedding' | 'compression' | 'other'。
+   * 'embedding' | 'decision' | 'compression' | 'other'。
    * 缺省时渲染层回退到 id 前缀归类（categorize）。新增未知分组需在渲染层补 i18n 标签。
    */
   group?: string;
@@ -618,6 +618,8 @@ export interface Provider {
   videoModels?: ProviderMediaModel[];
   /** Speech, transcription and realtime audio; each entry retains its explicit mode. */
   audioModels?: ProviderMediaModel[];
+  /** Non-chat decision and reranking endpoints. */
+  evaluationModels?: ProviderMediaModel[];
   /**
    * 视频能力的默认选型(与 videoModels 配套;值必须是 videoModels 里的 id;
    * 语义同 imageDefaults:standard 必填,draft/best 缺省回落 standard)。

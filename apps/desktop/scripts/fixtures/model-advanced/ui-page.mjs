@@ -5,6 +5,7 @@ export default {
   real:'ModelAdvancedDrawer, ProviderConnectionDialog, buildUnionRows, buildUserProvider, interface/preference writes, themes and translations',
   notCovered:'Account entitlement and live model calls; host context result and speed availability are fixture inputs',
   cases:{
+    'decision-connection': { about: 'Manually add a local System One model, then verify the saved protocol' },
     'interface-connection': { about: 'Editing a connection preserves explicit interface choices for all three engines' },
     'interface-codex': { about: 'Codex V6 explicit/automatic interface selection', data: { agent: 'codex', label: 'Codex' } },
     'interface-claude': { about: 'Claude V6 explicit/automatic interface selection', data: { agent: 'claude-code', label: 'Claude Code' } },
@@ -16,6 +17,25 @@ export default {
     unavailable:{about:'Account has not enabled Ultrafast'},
   },
   async check(page,ui) {
+    if (ui.case === 'decision-connection') {
+      await page.getByLabel(await ui.t('settings.providers.connection.manualModel'), { exact: true }).fill('system-one-local');
+      const combo = page.getByRole('combobox', { name: await ui.t('settings.providers.custom.fields.modelType') });
+      await combo.press('ArrowDown');
+      const name = await ui.t('newChat.modelSelector.category.decision');
+      assert.notEqual(name, 'newChat.modelSelector.category.decision');
+      await page.getByRole('option', { name, exact: true }).click();
+      await page.getByText(await ui.t('settings.providers.connection.manualDecisionHint'), { exact: true }).waitFor();
+      await ui.capture('decision-connection');
+      await page.getByRole('button', { name: await ui.t('settings.providers.custom.fields.addModel'), exact: true }).click();
+      await page.getByRole('button', { name: await ui.t('settings.providers.custom.save'), exact: true }).click();
+      await page.waitForFunction(() => window.modelInterfaceWrites.length === 1);
+      const saved = await page.evaluate(() => window.modelInterfaceWrites[0]);
+      const [model] = saved.runtimes.codex.models;
+      assert.equal(model.id, 'system-one-local');
+      assert.equal(model.mode, 'evaluation');
+      assert.equal(model.nativeApi, 'typesafe-system-one');
+      return;
+    }
     if (ui.case === 'interface-connection') {
       await page.getByLabel(await ui.t('settings.providers.custom.fields.name'), { exact: true }).fill('Kimi renamed');
       await page.getByRole('button', { name: await ui.t('settings.providers.custom.save'), exact: true }).click();

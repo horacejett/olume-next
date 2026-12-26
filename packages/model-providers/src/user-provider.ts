@@ -710,6 +710,8 @@ export function buildUserProvider(
   // Selection/import membership does not opt the user into compatibility harnesses.
   // Keep explicit configuration defaults; visibility preferences remain a separate override.
   for (const agent of agents) for (const model of models[agent] ?? []) {
+    // Explicit System One models use the decision endpoint, independently of the chat harness.
+    if (model.userModelConfig?.mode === 'evaluation' && model.userModelConfig.nativeApi === 'typesafe-system-one') continue;
     if (!providerMediaField(model.mode) && model.userModelConfig?.defaultEnabled === undefined) {
       model.defaultEnabled = nativeModelAgents({ id: config.id, routing, source: 'user' }, { [agent]: model }).includes(agent);
     }

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ProviderView } from '@cindy/model-providers';
-import { UnifiedModelList } from '../components/settings/UnifiedModelList';
+import { buildUnionRows, UnifiedModelList } from '../components/settings/UnifiedModelList';
 import {
   __resetForTest,
   isModelEnabled,
@@ -74,6 +74,7 @@ beforeEach(async () => {
           canInitialize: true,
         }),
         syncModelVisibility: vi.fn(async () => undefined),
+        setModelDisable: vi.fn(async () => ({ ok: true })),
       },
     },
   });
@@ -140,4 +141,51 @@ it('waits for the shared lock and reports asynchronous write failures', async ()
     await waitFor(() => expect(writeFailure).toHaveBeenCalledWith('settings.providers.models.visibilityWriteFailed'));
     expect(enabled('pi')).toBe(true);
   } finally { vi.unstubAllGlobals(); }
+});
+
+// Unit: executable decision/rerank rows have only an execution-disable switch, not
+// a chat-selector visibility preference; they must not be filed as hidden chat models.
+it('keeps available non-chat evaluation models in their own groups', () => {
+  render(<UnifiedModelList provider={{ ...provider, models: {},
+    evaluationModels: [{ id: 'example-decision', name: 'Decision', mode: 'evaluation' }, { id: 'example-rerank', name: 'Rerank', mode: 'rerank' }],
+    availableMediaModelIds: ['example-decision', 'example-rerank'],
+  }} />);
+  expect(screen.queryByText('settings.providers.models.hiddenGroup')).toBeNull();
+  expect(screen.getAllByText('newChat.modelSelector.category.rerank').length).toBeGreaterThan(0);
+});
+
+it.each(['evaluation', 'rerank'] as const)('standalone %s models have one enable switch that writes access', async mode => {
+  const entry = { id: `example-${mode}`, name: 'Standalone model', mode,
+    availability: 'available' as const, modalities: { input: [], output: [] } };
+  const view = { ...provider, models: {}, evaluationModels: [entry], availableMediaModelIds: [entry.id] };
+  await setModelVisibility('claude-code', 'xd', entry.id, true);
+  render(<UnifiedModelList provider={view} focusModelId={entry.id} />);
+  const toggle = await screen.findByRole('switch', { name: entry.name });
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expect((toggle as HTMLButtonElement).disabled).toBe(false);
+  await act(async () => { fireEvent.click(toggle); });
+  const row = buildUnionRows(view)[0];
+  expect(window.electronAPI.maker.setModelDisable).toHaveBeenLastCalledWith(
+    { kind: 'model', providerId: 'xd', modelIds: [entry.id], disabled: true });
+  expect(screen.getByRole('switch', { name: entry.name }).getAttribute('aria-checked')).toBe('false');
+  expect(isModelEnabled('claude-code', 'xd', row.byAgent['claude-code']!)).toBe(true);
+  await act(async () => { fireEvent.click(screen.getByRole('switch', { name: entry.name })); });
+  expect(window.electronAPI.maker.setModelDisable).toHaveBeenLastCalledWith(
+    { kind: 'model', providerId: 'xd', modelIds: [entry.id], disabled: false });
+  expect(screen.getByRole('switch', { name: entry.name }).getAttribute('aria-checked')).toBe('true');
+});
+
+it('a function-type model turned off by the old visibility record stays off until switched on', async () => {
+  const entry = { id: 'example-legacy', name: 'Standalone model', mode: 'rerank' as const,
+    availability: 'available' as const, modalities: { input: [], output: [] } };
+  const view = { ...provider, models: {}, evaluationModels: [entry], availableMediaModelIds: [entry.id] };
+  await setModelVisibility('claude-code', 'xd', entry.id, false);
+  render(<UnifiedModelList provider={view} focusModelId={entry.id} />);
+  const toggle = await screen.findByRole('switch', { name: entry.name });
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  await act(async () => { fireEvent.click(toggle); });
+  const row = buildUnionRows(view)[0];
+  await waitFor(() => expect(isModelEnabled('claude-code', 'xd', row.byAgent['claude-code']!)).toBe(true));
+  expect(window.electronAPI.maker.setModelDisable).not.toHaveBeenCalled();
+  expect(screen.getByRole('switch', { name: entry.name }).getAttribute('aria-checked')).toBe('true');
 });

@@ -37,6 +37,26 @@ afterEach(() => {
 });
 
 describe('XD 网关权威模型清单重建', () => {
+  it('projects only the active official decision and rerank catalog and drops it on owner change', () => {
+    setActiveCatalog(BUNDLED_CATALOG);
+    const official = () => getActiveCatalog().providers.find(provider => provider.id === 'xd')!;
+    setXdGatewayModels([
+      { id: 'decision', mode: 'evaluation', agents: [], name: 'Decision' },
+      { id: 'sort', mode: 'rerank', agents: [], availability: 'requires_payment' },
+    ]);
+    expect(official().evaluationModels).toMatchObject([
+      { id: 'decision', name: 'Decision', mode: 'evaluation' },
+      { id: 'sort', name: 'sort', mode: 'rerank', availability: 'requires_payment' },
+    ]);
+    expect(Object.values(official().models).flat()).toEqual([]);
+    expect(getActiveCatalog().providers.filter(provider => provider.id !== 'xd')
+      .every(provider => !provider.evaluationModels?.length)).toBe(true);
+    setXdGatewayModels([]);
+    expect(official().evaluationModels).toBeUndefined();
+    setXdGatewayModels([{ id: 'new', mode: 'evaluation', agents: [] }]);
+    expect(official().evaluationModels).toMatchObject([{ id: 'new' }]);
+  });
+
   it('defaults every maintained GPT route to 272K while retaining capacity and smaller/non-GPT windows', () => {
     const ids = [
       'codex/gpt-6-astra',

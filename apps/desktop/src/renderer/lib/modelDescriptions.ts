@@ -25,6 +25,7 @@ const families: ReadonlyArray<readonly [RegExp, string]> = [
   [/^deepseek-/, 'reasoning'],
   [/^qwen(?:\d|[-/])/, 'writingAndCoding'],
   [/^kimi-.*-code(?:-|$)/, 'coding'],
+  [/^k3(?:\.\d+)?(?:-|$)/, 'coding'],
   [/^kimi-/, 'readingAndWriting'],
   [/^glm-/, 'writingAndCoding'],
   [/^(?:doubao-)?seed-\d/, 'everydayWork'],
@@ -32,10 +33,34 @@ const families: ReadonlyArray<readonly [RegExp, string]> = [
   [/^minimax-/, 'coding'],
   [/^mimo-.*-flash(?:-|$)/, 'everydayWork'],
   [/^mimo-/, 'reasoning'],
+  [/^(?:spark-x|xing|seed-oss-)\d/, 'everydayWork'],
+  [/^ling-.*flash(?:-|$)/, 'quickAnswers'],
+  [/^longcat-/, 'reasoning'],
+  [/^paddleocr-vl(?:-|$)/, 'readingAndWriting'],
+  [/^gui-plus(?:-|$)/, 'reasoning'],
+  [/^step-.*-flash(?:-|$)/, 'quickAnswers'],
+  [/^step-\d/, 'reasoning'],
+  [/^stepaudio-\d+(?:\.\d+)*-realtime$/, 'realtime'],
+  [/^(?:stepaudio-\d+(?:\.\d+)*-chat|step-audio-(?:\d|r\d))/, 'everydayWork'],
+  [/^macaron-.*-coding(?:-|$)/, 'coding'],
+  [/^(?:macaron-v\d|gemma[-:]?\d|ling-\d|xsparkx\d)/, 'everydayWork'],
+  [/^xopkimi.*code$/, 'coding'],
+  [/^xopkimi/, 'readingAndWriting'],
+  [/^(?:xopglm|x(?:op\d*|s)?qwen)/, 'writingAndCoding'],
+  [/^(?:xophunyuan|xoppaddleocr|xopdeepseekocr)/, 'readingAndWriting'],
+  [/^xopdeepseek.*flash/, 'everydayWork'],
+  [/^(?:xopdeepseek|xdeepseekr|nemotron-\d|mistral-large-\d)/, 'reasoning'],
+  [/^xminimaxm\d/, 'coding'],
+  [/^(?:beam|ergo|inkling-2-small)$/, 'everydayWork'],
+  [/^tongyi-(?:intent-detect|xiaomi-analysis)(?:-|$)/, 'reasoning'],
+  [/^unisound-u\d/, 'everydayWork'],
   [/^muse-spark-/, 'everydayWork'],
   [/^muse-wonder-/, 'complexWork'],
   [/^grok-(?:build|code)-/, 'coding'],
   [/^grok-/, 'reasoning'],
+  [/^agnes-video-\d/, 'video'],
+  [/^agnes-.*-flash(?:-|$)/, 'everydayWork'],
+  [/^agnes-/, 'reasoning'],
 ];
 
 const categoryKeys: Readonly<Record<string, string>> = {
@@ -54,7 +79,7 @@ export function modelDescriptionKey(model: { id: string; group?: string; mode?: 
     ? inferredCategory : classifyModel(model);
   if (Object.hasOwn(categoryKeys, category)) return categoryKeys[category];
   // An explicitly non-chat/unknown mode must not inherit a chat-family blurb.
-  if (category === 'other' || category === 'audio') return undefined;
+  if (category === 'other' || category === 'audio' || category === 'decision' || category === 'rerank') return undefined;
   let id = model.id.toLowerCase().split('/').at(-1) ?? '';
   // Registry internal XD IDs have flattened route prefixes. Wire IDs usually don't.
   if (model.id.startsWith('xd/')) {

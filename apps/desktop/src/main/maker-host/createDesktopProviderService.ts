@@ -45,6 +45,9 @@ import {
 
 import { createLogger } from '../logger.js';
 import { codexAccountState } from './codex-account-auth.js';
+import { listEvaluationModels } from '../cindy-evaluate/models.js';
+import { listReadySystemOneModels } from '../cindy-evaluate/ownModelsCore.js';
+import { hasOneshotProviderCredential } from '../utility-model/oneshotProviderUsability.js';
 import { listReadyProviderMediaModels } from '../cindy-media/providerMediaRuntime.js';
 import {
   filterEnabledGatewayMediaModels,
@@ -1106,6 +1109,11 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
     customApiKeyConnected: (provider) =>
       hasCustomProviderCredential(provider, readCustomProviderKey),
     getAvailableMediaModels: () => [
+      ...listReadySystemOneModels(getDesktopSelectableCatalog(), readModelDisableOverrides(), hasOneshotProviderCredential),
+      ...(readClaudeApiKey() != null
+        ? [...listEvaluationModels('decisions', { includeHidden: true }), ...listEvaluationModels('rerank', { includeHidden: true })]
+            .map(model => ({ providerId: model.provider_id, id: model.id }))
+        : []),
       ...listReadyProviderMediaModels(),
       ...(getAppCapabilities().canUseCindyGateway && readClaudeApiKey() != null
         ? filterEnabledGatewayMediaModels(
