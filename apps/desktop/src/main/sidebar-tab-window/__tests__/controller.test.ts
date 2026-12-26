@@ -234,6 +234,23 @@ describe('SidebarTabWindowsController', () => {
     expect(win.focus).toHaveBeenCalledTimes(2);
   });
 
+  // #15605（unit）：原用例只断言默认补窗。桌面不预热时，弹出后立刻合回，
+  // 跨过补窗延迟仍应没有第二个隐藏 renderer，再弹出时照常按需创建。
+  it('does not replenish a spare after a tab returns when the desktop opens on demand', () => {
+    const h = makeHarness({ enableSpareReplenish: false });
+    h.controller.open(request('tab-a'));
+    const win = h.created[0];
+    h.controller.markRendererReady(h.wc(win));
+    h.controller.markPresentationReady(h.wc(win));
+    h.controller.mergeBack(h.wc(win), 'tab-a', null);
+    vi.advanceTimersByTime(2_000);
+    expect(win.isDestroyed()).toBe(true);
+    expect(h.created).toHaveLength(1);
+    expect(h.controller.open(request('tab-b'))).toBe(true);
+    expect(h.created).toHaveLength(2);
+    expect(h.created[1].show).not.toHaveBeenCalled();
+  });
+
   it('returns the tab to the sidebar with its snapshot on merge-back and destroys the window', () => {
     const h = makeHarness();
     h.controller.open(request('tab-a'));

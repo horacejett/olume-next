@@ -320,6 +320,25 @@ it.each([
   );
   expect(preventDefault).toHaveBeenCalledOnce();
 });
+// #15605（unit）：默认预热路径未覆盖关闭自动补窗的桌面入口。首次打开一台设备
+// 只建一个窗口，内容就绪后再显示，再次打开同一设备无需额外的隐藏窗口。
+it('opens and reuses just the requested viewer with spare replenishment off', () => {
+  const sender = { id: 100 } as Electron.WebContents;
+  manager = new RemoteDesktopViewerWindows((value) => value === sender, false);
+  manager.register();
+  expect(fixture.windows).toHaveLength(0);
+  const target = { deviceId: 'a', name: 'A' };
+  manager.open(sender, target);
+  const win = fixture.windows[0];
+  call(REMOTE_VIEWER.READY, win);
+  expect(win.isVisible()).toBe(false);
+  call(REMOTE_VIEWER.PRESENTED, win);
+  expect(win.isVisible()).toBe(true);
+  manager.open(sender, target);
+  expect(fixture.windows).toHaveLength(1);
+  expect(fixture.calls).toHaveLength(0);
+});
+
 it('prewarms without network or focus, reuses the target window and cleans only its lease', async () => {
   const sender: any = { id: 100 };
   manager = new RemoteDesktopViewerWindows((value) => value === sender);
