@@ -391,7 +391,22 @@ it('全新签出进程仅在专用模式接收已核验的合成身份，失效�
     state.local.ownerGeneration = 2;
     await expect(win.bind(probe.session)).rejects.toMatchObject({ code: 'OWNER_CHANGED' });
     state.local.ownerGeneration = 0;
-    const binding = await win.bind(probe.session, false, false, offline);
+    const startupResumeConfirmation = { ...probe.session.owner, instance: probe.session.endpoint.instanceId };
+    const connect = () => registerHostIpcProxies(win.sender as unknown as WebContents, probe.session,
+      { allowQueueEdits: false, startupResumeConfirmation }, offline);
+    // 适配 v0.1.206 batch5g4b3a1-session-reads.test.ts。旧 Host 没有能力时保持 disabled，
+    // 已确认且摘要契约不匹配时返回 none。两个分支均不能重新声明恢复。
+    probe.request.mockResolvedValueOnce({ ...probe.attachment, capabilities: [] });
+    const older = await connect();
+    expect(await win.call(summary)).toEqual({ mode: 'disabled', count: 0 });
+    expect(probe.invoke).not.toHaveBeenCalled();
+    older.revoke();
+    offline.mockClear();
+    const binding = await connect();
+    probe.invoke.mockRejectedValueOnce(Object.assign(new Error('old'), { contractUnavailable: true }));
+    expect(await win.call(summary)).toEqual({ mode: 'none', count: 0 });
+    expect(await win.call(summary)).toEqual({ mode: 'resumed', count: 1 });
+    expect(probe.request.mock.calls.filter(c => c[0] === '/control/attachment').map(c => c[1])).toEqual([null, null]);
     expect(await win.call(list)).toEqual(['host']);
     await expect(win.call(move)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(offline).not.toHaveBeenCalled();

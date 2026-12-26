@@ -4,6 +4,7 @@ import { accessSync, constants, lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import type { StartupResumeConfirmation } from '../../desktop/src/main/host-delegation.js';
 import { identity } from './host-file-identity.js';
 import type { createDetachedSandbox } from './test-support/detached.js';
 import { isolatedEnvironment } from './test-support/launch.js';
@@ -107,7 +108,7 @@ export function createDesktopLauncher(
   let current: ReturnType<typeof supervise> | undefined;
   let watched: string | undefined;
   let opening = false;
-  async function start(allowQueueEdits: boolean) {
+  async function start(allowQueueEdits: boolean, startupResumeConfirmation?: StartupResumeConfirmation) {
     await current?.close();
     signal.throwIfAborted();
     const client = await box.openSession();
@@ -115,7 +116,7 @@ export function createDesktopLauncher(
     if (!layout) throw new Error('无法准备隔离桌面目录');
     const hello = {
       protocol: 1, controllerPid: process.pid, endpoint: client.endpoint, owner: client.owner,
-      scope: layout.scope, allowQueueEdits, controlIdentity: identity(box.control, true),
+      scope: layout.scope, allowQueueEdits, startupResumeConfirmation, controlIdentity: identity(box.control, true),
       tokenIdentity: identity(join(box.control, 'host-api-token')),
       endpointIdentity: identity(join(box.control, 'host-endpoint.json')),
     };
@@ -140,10 +141,10 @@ export function createDesktopLauncher(
     }
   }
   return {
-    async open(allowQueueEdits = false) {
+    async open(allowQueueEdits = false, startupResumeConfirmation?: StartupResumeConfirmation) {
       if (opening || current?.state === 'connected') throw new Error('隔离桌面已启动，请先关闭');
       opening = true;
-      try { return await start(allowQueueEdits); } finally { opening = false; }
+      try { return await start(allowQueueEdits, startupResumeConfirmation); } finally { opening = false; }
     },
     // 合并保留第一条的 ID，不能让旧窗口按该 ID 移除被 CLI 合并后的新内容。
     assertCliQueueWritable() {

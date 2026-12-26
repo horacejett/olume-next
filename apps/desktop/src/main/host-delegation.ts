@@ -28,10 +28,15 @@ export interface DesktopHostSession {
   invoke(channel: string, args: readonly unknown[], options?: HostCallOptions): Promise<unknown>;
 }
 
+// v0.1.206 host-ipc-proxy.ts 的实例确认记录。隔离窗口与控制器分进程，
+// 只把已确认的实例和账号代次通过父进程管道交接，不把恢复声明权交给窗口。
+export type StartupResumeConfirmation = HostIpcOwnerStamp & { readonly instance: string };
+
 export interface DesktopHostPolicy {
   readonly allowQueueEdits?: boolean;
   readonly allowSettingsEdits?: boolean;
   readonly allowStartupResume?: boolean;
+  readonly startupResumeConfirmation?: StartupResumeConfirmation;
   readonly expectedRelease?: CutoverReleaseIdentity;
   readonly desktop?: boolean;
 }
@@ -81,6 +86,8 @@ export async function attachDesktopHost(
   const allowSettingsEdits = policy.allowSettingsEdits === true;
   const allowQueueEdits = policy.allowQueueEdits === true;
   const allowStartupResume = policy.allowStartupResume === true;
+  const inherited = options.desktop && policy.startupResumeConfirmation?.instance === endpoint.instanceId &&
+    matchesHostIpcOwnerStamp(policy.startupResumeConfirmation, owner);
   let disconnected = false;
   const check = () => {
     if (disconnected) throwIpcError('CONNECTION_FAILED', '独立 Host 已断开，请重新接入');
@@ -114,7 +121,8 @@ export async function attachDesktopHost(
   check();
   const layout = session.prepareClientData?.(signal, check) ?? null;
   check();
-  const confirmed = allowStartupResume && offered && await attachment(true);
+  // 未声明时读取摘要会锁定 disabled。只接收同实例的确认，不能把能力探测当成声明。
+  const confirmed = offered && (inherited || (allowStartupResume && await attachment(true)));
 
   async function invoke(channel: string, args: unknown[]) {
     if (channel === APPEARANCE_GET) {
@@ -178,6 +186,10 @@ export async function attachDesktopHost(
 
   return {
     owner: Object.freeze(owner),
+    get startupResumeConfirmation(): StartupResumeConfirmation | undefined {
+      check();
+      return confirmed && !inherited ? { ...owner, instance: endpoint.instanceId } : undefined;
+    },
     get clientData() { check(); return layout; },
     invoke: (channel: string, ...args: unknown[]) => guarded(() => invoke(channel, args)),
   };

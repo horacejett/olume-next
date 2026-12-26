@@ -61,11 +61,14 @@ export async function openAttachedSession(startup: HostClientStartup, message: u
   if (!message || typeof message !== 'object') reject();
   const input = message as Record<string, unknown>;
   const { home, layout, parent } = startup;
-  const { endpoint, owner, allowQueueEdits } = input;
+  const { endpoint, owner, allowQueueEdits, startupResumeConfirmation: confirmation } = input;
   if (input.protocol !== 1 || input.controllerPid !== parent || input.scope !== layout.scope ||
       typeof allowQueueEdits !== 'boolean' || !isHostIpcOwnerStamp(owner) || owner.dataOwnerId !== 'isolated-probe' ||
       !isLoopbackHostEndpoint(endpoint) || Object.keys(endpoint).some(key => !['pid', 'instanceId', 'baseUrl'].includes(key)) ||
       endpoint.pid === parent || endpoint.pid === process.pid) reject();
+
+  if (confirmation !== undefined && (!isHostIpcOwnerStamp(confirmation) || !matchesHostIpcOwnerStamp(confirmation, owner) ||
+      !('instance' in confirmation) || confirmation.instance !== endpoint.instanceId)) reject();
 
   const fixed = Object.freeze({ ...endpoint });
   const control = join(home, 'olume-host-control');
@@ -99,5 +102,6 @@ export async function openAttachedSession(startup: HostClientStartup, message: u
     ...client,
     prepareClientData: () => layout,
   };
-  return { session, allowQueueEdits };
+  const startupResumeConfirmation = confirmation === undefined ? undefined : { ...owner, instance: fixed.instanceId };
+  return { session, allowQueueEdits, startupResumeConfirmation };
 }

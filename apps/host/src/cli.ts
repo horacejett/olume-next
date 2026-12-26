@@ -116,7 +116,7 @@ async function tasks(local: boolean) {
           if (body.allowQueueEdits !== undefined && typeof body.allowQueueEdits !== 'boolean') {
             throw new Error('allowQueueEdits 必须是布尔值');
           }
-          return launcher.open(body.allowQueueEdits);
+          return launcher.open(body.allowQueueEdits, desktop?.startupResumeConfirmation);
         case 'desktop-close':
           only();
           if (!launcher) throw new Error('隔离桌面仅供本机入口使用');
