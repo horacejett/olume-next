@@ -24,6 +24,29 @@ import { isProvisionalSession } from '../../localDb/provisionalSessions';
 import { DESKTOP_TASK_LIST_SESSION_SOURCES } from '../../../shared/sessionSource.js';
 import { normalizeWorkingDirForGrouping } from '../../../shared/workingDir.js';
 
+export interface ControlProjectCatalog {
+  projects: ReadonlyArray<{ path: string; name: string; lastUsedAtMs?: number }>;
+  isRemoved(directory: string): boolean;
+  isCurrent?(): boolean;
+}
+
+let catalogSource: (() => Promise<ControlProjectCatalog | null>) | null = null;
+
+export function setControlProjectCatalogSource(
+  source: (() => Promise<ControlProjectCatalog | null>) | null,
+): void {
+  catalogSource = source;
+}
+
+async function readCatalog(): Promise<ControlProjectCatalog | null> {
+  if (!catalogSource) return null;
+  try {
+    return await catalogSource();
+  } catch {
+    return null;
+  }
+}
+
 function attachableSessionPredicate() {
   return or(
     isNull(sessions.orcaRole),
@@ -68,7 +91,11 @@ function normalizeWorkingDir(raw: string | null | undefined): string | null {
  *   - 否则升到 `parent/basename` (2 段); 仍冲突也接受 (飞书按钮 label 容量有限,
  *     再升 3 段意义不大)
  */
-export async function listProjectsForControl(): Promise<ControlProject[]> {
+export async function listProjectsForControl(
+  options: { projectsOnly?: boolean; all?: boolean } = {},
+): Promise<ControlProject[]> {
+  const catalog = options.projectsOnly ? await readCatalog() : null;
+  if (options.projectsOnly && (!catalog || catalog.isCurrent?.() === false)) return [];
   const db = getDbClient().drizzle;
   const rows = await db
     .select({
@@ -88,6 +115,7 @@ export async function listProjectsForControl(): Promise<ControlProject[]> {
       ),
     );
 
+  if (catalog?.isCurrent?.() === false) return [];
   // 按 normalize 后 dir 聚合最大 sortTime; 同时记录"最新那条会话"的 title,
   // 供下方 UUID 默认目录回退到标题显示。
   const latestByDir = new Map<string, number>();
@@ -101,6 +129,21 @@ export async function listProjectsForControl(): Promise<ControlProject[]> {
     if (!latestByDir.has(dir) || t > (latestByDir.get(dir) ?? 0)) {
       latestByDir.set(dir, t);
       latestTitleByDir.set(dir, r.title);
+    }
+  }
+
+  const sidebarNameByDir = new Map<string, string>();
+  if (catalog !== null) {
+    for (const project of catalog.projects) {
+      const dir = normalizeWorkingDir(project.path);
+      if (!dir || catalog.isRemoved(dir) || sidebarNameByDir.has(dir)) continue;
+      sidebarNameByDir.set(dir, project.name);
+      if (!latestByDir.has(dir)) latestByDir.set(dir, project.lastUsedAtMs ?? 0);
+    }
+    if (options.projectsOnly) {
+      for (const dir of [...latestByDir.keys()]) {
+        if (!sidebarNameByDir.has(dir)) latestByDir.delete(dir);
+      }
     }
   }
 
@@ -119,13 +162,17 @@ export async function listProjectsForControl(): Promise<ControlProject[]> {
     const segs = dir.split('/').filter(Boolean);
     const basename = segs[segs.length - 1] ?? dir;
     const collides = (basenameCount.get(basename) ?? 0) > 1;
-    let displayName = collides
-      ? segs.slice(Math.max(0, segs.length - 2)).join('/') || basename
-      : basename;
+    const sidebarName = sidebarNameByDir.get(dir);
+    let displayName =
+      sidebarName !== undefined && sidebarName !== basename
+        ? sidebarName
+        : collides
+          ? segs.slice(Math.max(0, segs.length - 2)).join('/') || basename
+          : basename;
     // 没选项目文件夹的会话, 默认工作目录形如 `.../dialogues/<date>/<sessionId>`,
     // basename 是一串 UUID。此时回退到该会话标题显示, 与桌面 UI 侧边栏保持一致,
     // 避免飞书工作区列表里出现裸 UUID。
-    if (UUID_RE.test(basename)) {
+    if (!catalog && UUID_RE.test(basename)) {
       const title = latestTitleByDir.get(dir);
       if (title && title.trim() !== '') displayName = title;
     }
@@ -137,7 +184,7 @@ export async function listProjectsForControl(): Promise<ControlProject[]> {
   });
 
   projects.sort((a, b) => b.latestActivityMs - a.latestActivityMs);
-  return projects.slice(0, MAX_PROJECTS);
+  return options.all ? projects : projects.slice(0, MAX_PROJECTS);
 }
 
 /**

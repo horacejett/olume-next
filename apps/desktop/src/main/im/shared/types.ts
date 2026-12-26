@@ -1,3 +1,6 @@
+import type { ProviderView } from '@cindy/model-providers';
+import type { ImChatRoute } from '../../../shared/imChatSettings';
+import type { ResolvedImSessionDefaults } from '../defaultSessionSettings';
 import type { ImContextSnapshot } from '../../../shared/imMessageSource';
 /**
  * main/im/shared/types.ts
@@ -62,6 +65,19 @@ export interface ImOrchestratorConfig {
 /**
  * 渠道的 session 行策略 — sessionRepo 共用 DB 逻辑, 渠道差异收敛到这里。
  */
+export interface ImDefaultResolutionOptions {
+  dryRun?: boolean;
+  newTask?: true;
+}
+
+export interface ImLaneProjectDefaults {
+  fingerprint: string;
+  permissionMode: PermissionMode | null;
+  resolve(providerSnapshot?: ProviderView[] | null, options?: ImDefaultResolutionOptions): Promise<ResolvedImSessionDefaults>;
+}
+
+export type ImLaneRouteOverride = ImChatRoute;
+
 export interface ImSessionNamespace {
   /** sessions.source 列值。 */
   source: ImChannelName;
@@ -100,7 +116,14 @@ export interface ImSessionNamespace {
    * 返回 null/缺省 = 用渠道默认。只影响**新建**行(含 `/new` 重开上下文);
    * 已存在行的权限归 owner 管(`/permission`)。
    */
-  permissionModeFor?(userId: string): PermissionMode | null;
+  permissionModeFor?(
+    userId: string,
+    projectPermissionMode?: PermissionMode | null,
+    botContextId?: string,
+  ): PermissionMode | null;
+  routeOverrideFor?(botContextId: string, userId: string): ImLaneRouteOverride | null;
+  laneWorkingDirFor?(botContextId: string, userId: string): Promise<string | null | undefined>;
+  laneProjectDefaultsFor?(botContextId: string, userId: string, workingDir: string): ImLaneProjectDefaults | null;
   /**
    * 建行/复活行后异步解析正式标题(飞书群 lane → 拉群名拼 `[飞书·群] {群名}`)。
    * 返回 null/缺省 = 保持 defaultTitle。幂等(值稳定), 失败不阻塞建行。
