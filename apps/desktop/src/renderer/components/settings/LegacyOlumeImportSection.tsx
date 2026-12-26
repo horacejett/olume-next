@@ -1,8 +1,15 @@
 import { LegacyOlumeAgentHistory } from './LegacyOlumeAgentHistory';
 import { LegacyOlumeProviderDrafts } from './LegacyOlumeProviderDrafts';
 import { LegacyOlumeScheduleDrafts } from './LegacyOlumeScheduleDrafts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import { LegacyPiStatus } from '@/components/LegacyPiStatus';
+import {
+  getDataOwnerGeneration,
+  isDataOwnerGenerationCurrent,
+  subscribeDataOwnerGeneration,
+  type DataOwnerGeneration,
+} from '@/contexts/dataOwnerGeneration';
 import { Button } from '@/components/ui/button';
 import { emitRefresh } from '@/lib/sessionsBus';
 import type {
@@ -33,13 +40,22 @@ function issueKey(code: LegacyImportError | undefined): string {
   if (code === 'BUSY') return 'busy';
   return 'failed';
 }
-export function LegacyOlumeImportSection({
-  api: suppliedApi,
-  onOpen,
-}: {
+interface LegacyImportProps {
   api?: LegacyOlumeImportApi;
   onOpen: (id: string) => void;
-}) {
+}
+
+export function LegacyOlumeImportSection(props: LegacyImportProps) {
+  const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  // 切换账号时同时销毁选择、预览、收据和草稿，避免等待异步刷新时显示旧项目名。
+  return <OwnerImports key={`${owner.dataOwnerId}:${owner.generation}`} owner={owner} {...props} />;
+}
+
+function OwnerImports({
+  api: suppliedApi,
+  onOpen,
+  owner,
+}: LegacyImportProps & { owner: DataOwnerGeneration }) {
   const { t, i18n } = useTranslation('legacyOlumeImport');
   const api = useMemo(() => suppliedApi ?? window.electronAPI.legacyOlumeImport, [suppliedApi]);
   const [token, setToken] = useState<string>();
@@ -50,6 +66,7 @@ export function LegacyOlumeImportSection({
   const busy = operation !== undefined;
   const [error, setError] = useState<LegacyImportError>();
   const alive = useRef(true);
+  const currentOwner = () => alive.current && isDataOwnerGenerationCurrent(owner);
   const tokenRef = useRef(token);
   tokenRef.current = token;
   useEffect(() => {
@@ -57,7 +74,7 @@ export function LegacyOlumeImportSection({
     void api
       .request({ action: 'list' })
       .then((reply) => {
-        if (alive.current) {
+        if (alive.current && isDataOwnerGenerationCurrent(owner)) {
           if (reply.ok)
             setReceipts((current) => [
               ...(reply.receipts ?? []).filter(
@@ -69,20 +86,21 @@ export function LegacyOlumeImportSection({
         }
       })
       .catch(() => {
-        if (alive.current) setError('IMPORT_FAILED');
+        if (alive.current && isDataOwnerGenerationCurrent(owner)) setError('IMPORT_FAILED');
       });
     return () => {
       alive.current = false;
       if (tokenRef.current)
         void api.request({ action: 'cancel', token: tokenRef.current }).catch(() => {});
     };
-  }, [api]);
+  }, [api, owner]);
   const run = async (request: LegacyImportRequest) => {
+    if (!currentOwner()) return;
     setOperation(request.action);
     setError(undefined);
     try {
       let reply = await api.request(request);
-      if (!alive.current) return;
+      if (!currentOwner()) return;
       const choosingSource = request.action === 'choose' || request.action === 'choose-default';
       if (choosingSource && reply.ok && reply.token) {
         setToken(reply.token);
@@ -92,7 +110,7 @@ export function LegacyOlumeImportSection({
         setOperation('scan');
         reply = await api.request({ action: 'scan', token: reply.token });
       }
-      if (!alive.current) return;
+      if (!currentOwner()) return;
       if (!reply.ok) {
         setError(reply.code);
         if (['SOURCE_CHANGED', 'PREVIEW_EXPIRED', 'OWNER_CHANGED'].includes(reply.code))
@@ -111,14 +129,15 @@ export function LegacyOlumeImportSection({
         }
       }
     } catch {
-      if (alive.current) setError('IMPORT_FAILED');
+      if (currentOwner()) setError('IMPORT_FAILED');
     } finally {
-      if (alive.current) setOperation(undefined);
+      if (currentOwner()) setOperation(undefined);
     }
   };
   const cancel = async () => {
-    if (!token) return;
+    if (!token || !currentOwner()) return;
     await api.request({ action: 'cancel', token }).catch(() => {});
+    if (!currentOwner()) return;
     setPreview(undefined);
     setError('CANCELLED');
   };
@@ -270,10 +289,13 @@ export function LegacyOlumeImportSection({
       {receipts.length > 0 && (
         <section className="space-y-3" aria-label={t('imports')}>
           <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('imports')}</h3>
+          {receipts.some((item) => item.kind === 'agent' && item.state === 'committed' && !item.pi) && (
+            <p className="text-13 leading-relaxed text-[var(--text-secondary-mid)]">{t('pi.upgradeHint')}</p>
+          )}
           <div className={SETTINGS_CARD_CLASS}>
             {receipts.map((receipt, index) => (
               <div key={receipt.id} className={`${SETTINGS_ROW_CLASS} flex-wrap`}>
-                <div className="min-w-0 flex-1 space-y-1">
+                <div className="min-w-0 flex-[1_1_14rem] space-y-1">
                   <p className="text-13 font-medium">
                     {receipt.kind === 'agent'
                       ? t('agents.unnamed', { number: index + 1 })
@@ -283,9 +305,22 @@ export function LegacyOlumeImportSection({
                   <p className={SETTINGS_ROW_HINT_CLASS}>
                     {t('counts', { messages: receipt.messages, attachments: receipt.attachments })}
                   </p>
+                  {receipt.pi && receipt.state !== 'undone' && <LegacyPiStatus pi={receipt.pi} />}
+                  {receipt.piUpgrade === true && (
+                    <p className="text-12 leading-relaxed text-[var(--text-secondary-mid)]">{t('pi.undoHint')}</p>
+                  )}
                 </div>
+                {receipt.piUpgrade === true && (
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => void run({ action: 'undo-pi-upgrade', id: receipt.id })}
+                  >
+                    {t('pi.undo')}
+                  </Button>
+                )}
                 {receipt.state === 'committed' && (
-                  <Button disabled={busy} onClick={() => onOpen(receipt.id)}>
+                  <Button disabled={busy} onClick={() => { if (currentOwner()) onOpen(receipt.id); }}>
                     {t('open')}
                   </Button>
                 )}

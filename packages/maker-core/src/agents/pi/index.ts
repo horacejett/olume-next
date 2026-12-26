@@ -33,7 +33,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { piSupportedEfforts } from '@cindy/model-providers/pi-thinking-levels';
 import { readPiGlobalContext } from './global-context.js';
-import { scanPiSessionJsonl } from './session-jsonl-scan.js';
+import { canResumeLegacyPiTranscript, isLegacyPiTranscript, scanPiSessionJsonl } from './session-jsonl-scan.js';
 
 /**
  * 轮 40-w4-t5 CRITICAL:远端 agentHome 是 POSIX 路径($HOME/... 或展开后的
@@ -413,6 +413,8 @@ function assertRemotePiContextProfileAvailable(
     '[REMOTE_PI_CONTEXT_PROFILE_UNAVAILABLE] remote Pi sessions cannot use this OpenAI context profile because its model-id rewrite is available only in the Desktop local subscription adapter; pick the XD gateway or a BYOM provider reachable from the SSH host',
   );
 }
+// Copyright 2026 XD Inc. Apache-2.0。沿用 makecindy/cindy ac1bb38cef9b 的严格恢复与长历史超时。
+const PI_RESUME_TIMEOUT_MS = 60_000;
 const PI_IMAGE_INPUT_UNSUPPORTED_CODE = 'PI_IMAGE_INPUT_UNSUPPORTED';
 /** 手动压缩 = 一次完整 LLM 摘要调用(大上下文 + 网关排队),远超默认 30s RPC 超时。 */
 const PI_COMPACT_TIMEOUT_MS = 600_000;
@@ -6557,6 +6559,8 @@ export class PiAgent extends BaseAgent {
       };
     };
     let runtimeCaptureStage: 'ready' | 'switch_session' = 'ready';
+    const legacyPi = !remote && opts.resumeSessionId &&
+      isLegacyPiTranscript(agentHome, opts.resumeSessionId);
     try {
       // Resume:pi 的会话钥匙是 session JSONL 绝对路径(get_state.sessionFile),
       // 落库 sdk_session_id 存的就是它;切换失败走 invalid-resume CAS 协定。
@@ -6569,7 +6573,14 @@ export class PiAgent extends BaseAgent {
         } catch {
           resumeFileExists = false;
         }
+        if (legacyPi && (!opts.sessionId || !resumeFileExists ||
+            !await canResumeLegacyPiTranscript(opts.resumeSessionId, opts.sessionId, opts.workingDir))) {
+          throw new Error('LEGACY_PI_RESUME_FAILED');
+        }
         if (!resumeFileExists) {
+          if (opts.vendorOptions?._cindyRequireNativeResume === true) {
+            throw new Error('Native Pi history is unavailable; refusing an empty replacement');
+          }
           // 轮 25 CRITICAL:session 文件缺失 = 历史数据已不存在, fresh 是唯一
           // 合理选择 —— 不因 onInvalidResumeSession 的 CAS 结果(防并发覆盖的
           // claude 语义)拒绝 fallback。CAS 仍执行(清 DB 残留 id), 但返回值
@@ -6583,10 +6594,12 @@ export class PiAgent extends BaseAgent {
           const switched = await proc.request({
             type: 'switch_session',
             sessionPath: opts.resumeSessionId,
-          });
+          }, { timeoutMs: PI_RESUME_TIMEOUT_MS });
           if (!switched.success) {
-            // 轮 25 CRITICAL:switch 失败也允许 fallback(同文件缺失理由)——
-            // CAS 结果不作门禁, fresh 比卡死强。CAS 仍执行清 DB 残留。
+            if (legacyPi) throw new Error('LEGACY_PI_RESUME_FAILED');
+            if (opts.vendorOptions?._cindyRequireNativeResume === true) {
+              throw new Error('Native Pi history could not be restored: switch_session failed');
+            }
             // 轮 42 P2(codex-connector):fresh fallback 前**必须**检查 CAS 结果
             // —— 并发 owner 已把 sdk_session_id 替换成更新的 resume 身份时,
             // 直接 fresh 新建会话会把新 handle 写回同 session row, 覆盖并发者
@@ -6670,6 +6683,10 @@ export class PiAgent extends BaseAgent {
         // 轮 40-w4-t4:不再用 pi-${Date.now()} 掩盖 —— 拿不到真实 session 身份
         // 就 fail-closed(伪 id 会让 resume 指向不存在的路径)。
         throw new Error('pi get_state returned no sessionFile/sessionId — refusing to start');
+      }
+      if (legacyPi && (stateData.sessionFile !== opts.resumeSessionId ||
+          (stateData.sessionId && stateData.sessionId !== opts.sessionId))) {
+        throw new Error('LEGACY_PI_RESUME_FAILED');
       }
       sdkSessionId = validateSdkSessionId(stateData.sessionFile || stateData.sessionId!);
       queue.push({ type: 'session_id', data: sdkSessionId, source: 'pi' });

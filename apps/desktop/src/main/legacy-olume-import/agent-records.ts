@@ -48,6 +48,8 @@ function identifier(value: unknown): string {
 /** 仅生成既有消息的展示数据。任何未知活动类型都不会成为可执行请求或被静默丢弃。 */
 export class AgentArchiveRecords {
   readonly messages: Segment[] = [];
+  interrupted = false;
+  hasChildren = false;
   private readonly calls = new Map<string, { id: string; resolved: boolean }>();
   private readonly ids = new Set<string>();
   private time: number;
@@ -55,6 +57,7 @@ export class AgentArchiveRecords {
     createdAt: number,
     private readonly candidate: LegacyAgentCandidate,
     private readonly limits: ScanLimits,
+    private readonly pi = false,
   ) {
     this.time = createdAt;
   }
@@ -144,12 +147,18 @@ export class AgentArchiveRecords {
         return;
       case 'tool_result':
         if (role !== 'user') throw new ReadFailure('UNSUPPORTED_MESSAGE');
-        if (value._olumeComputerUseImages !== undefined)
-          throw new ReadFailure('AGENT_ATTACHMENT_UNVERIFIED');
+        if (value._olumeComputerUseImages !== undefined) {
+          if (!this.pi) throw new ReadFailure('AGENT_ATTACHMENT_UNVERIFIED');
+          this.warn('AGENT_ATTACHMENT_UNVERIFIED');
+          this.note('tool image omitted', true);
+        }
         this.result(value.tool_use_id, value.content, value.is_error);
         return;
       case 'image':
-        throw new ReadFailure('AGENT_ATTACHMENT_UNVERIFIED');
+        if (!this.pi) throw new ReadFailure('AGENT_ATTACHMENT_UNVERIFIED');
+        this.warn('AGENT_ATTACHMENT_UNVERIFIED');
+        this.note('inline image omitted', true);
+        return;
       default:
         throw new ReadFailure('UNSUPPORTED_MESSAGE');
     }
@@ -168,13 +177,22 @@ export class AgentArchiveRecords {
   append(value: unknown): void {
     if (!record(value)) throw new ReadFailure('INVALID_RECORD');
     if (hasStoredTruncation(value)) throw new ReadFailure('TRUNCATED_HISTORY');
-    if (value._partial || value.isReplay || value.isSynthetic || value.parent_tool_use_id)
+    if (value.isReplay || value.isSynthetic ||
+        (!this.pi && (value._partial || value.parent_tool_use_id)))
       throw new ReadFailure('AGENT_CONTEXT_REVIEW_REQUIRED');
     const rawTime = value._createdAt ?? value.createdAt;
     if (rawTime !== undefined && !timestamp(rawTime)) throw new ReadFailure('INVALID_RECORD');
     if (rawTime === undefined || Number(rawTime) < this.time)
       this.warn('AGENT_TIMELINE_NORMALIZED');
     this.time = Math.max(this.time, Number(rawTime ?? this.time));
+    // 子任务、半截回复和异常不接入父任务的消息/工具序列。原记录仍在只读 JSONL。
+    if (this.pi && (value.parent_tool_use_id || value._partial || (value.type === 'assistant' && value.error))) {
+      this.hasChildren ||= Boolean(value.parent_tool_use_id);
+      this.interrupted ||= Boolean(value._partial || value.error);
+      this.warn('AGENT_CONTEXT_REVIEW_REQUIRED');
+      this.note(value.parent_tool_use_id ? 'subtask record' : 'interrupted response', { type: value.type });
+      return;
+    }
     const id = value.uuid ?? value.id;
     if (id !== undefined) {
       const key = identifier(id);
@@ -214,8 +232,17 @@ export class AgentArchiveRecords {
     if (value.error !== undefined) this.note('assistant error', value.error);
   }
   finish(): void {
-    if ([...this.calls.values()].some((call) => !call.resolved))
-      throw new ReadFailure('AGENT_TOOL_SEQUENCE');
+    for (const call of this.calls.values()) {
+      if (call.resolved) continue;
+      if (!this.pi) throw new ReadFailure('AGENT_TOOL_SEQUENCE');
+      this.interrupted = true;
+      this.warn('AGENT_TOOL_SEQUENCE');
+      // 仅给历史展示行配对，不能让新版等待旧工具的回复或请求继续执行。
+      this.add({
+        role: 'tool_result', toolUseId: call.id,
+        text: '[OLume Agent archive · 工具已中断，未恢复执行]',
+      });
+    }
     if (!this.messages.length) throw new ReadFailure('EMPTY_HISTORY');
   }
 }

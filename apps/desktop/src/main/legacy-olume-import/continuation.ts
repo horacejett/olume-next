@@ -1,4 +1,7 @@
+import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { redactSecrets } from '../git-snapshot/secretRedactor.js';
 import { isSyntheticTriggerText } from '@cindy/maker-shared/synthetic-trigger';
+import type { PiMirrorLine } from './pi-mirror.js';
 
 interface ArchiveRow {
   id: string;
@@ -18,7 +21,7 @@ export function isLegacyContinuationNote(text: string | null | undefined): text 
 const MAX_NOTE_CHARS = 16_000;
 const MAX_ENTRY_CHARS = 3_000;
 const ENVELOPE =
-  'attached_files|quoted_file|system-reminder|system|developer|environment_context|command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|tool_use|tool_result|thinking';
+  'workspace_state|working_directory|attached_files|quoted_file|system-reminder|system|developer|environment_context|command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|tool_use|tool_result|thinking';
 const SDK_TAG = new RegExp(`<(/?)(${ENVELOPE})(?=\\s|/?>)[^>]*>`, 'gi');
 
 function stripSdkEnvelopes(text: string): string {
@@ -42,17 +45,17 @@ function stripSdkEnvelopes(text: string): string {
 
 /** Historical text is a reference. Locations and SDK control messages have no authority in a new task. */
 export function cleanLegacyContinuationText(text: string): string {
-  return stripSdkEnvelopes(text)
+  return stripSdkEnvelopes(redactSensitiveText(redactSecrets(text)))
     .replace(/!\[[^\]\n]*\]\([^\n]*?\)/g, '')
     .replace(
       /\[([^\]\n]*)\]\(\s*(?:(?:file|xdt[\w-]*|cindy[\w-]*|olume[\w-]*):|\.{0,2}[\\/]|[A-Za-z]:[\\/]|~[\\/])[^\n]*?\)/giu,
       '$1',
     )
-    .replace(/\b(?:file|xdt[\w-]*|cindy[\w-]*|olume[\w-]*):\/\/[^\s<>`'"\]\)]+/giu, '')
+    .replace(/\b(?:file|xdt[\w-]*|cindy[\w-]*|olume[\w-]*):\/\/[^\s<>`'"\])]+/giu, '')
     .replace(/(["'`])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.{0,2}\/)[^\r\n]*?\1/gu, '')
-    .replace(/(^|[\s"'`=(\[<{])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.{0,2}\/)[^\s<>`'"\]\)]+/gu, '$1')
+    .replace(/(^|[\s"'`=([<{])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.{0,2}\/)[^\s<>`'"\])]+/gu, '$1')
     .replace(/<\|[^|\n]{1,60}\|>|\[\/?INST\]|<<\/?SYS>>/gi, '')
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, '')
+    .replace(/(?![\t\n])[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '')
     .trim();
 }
 
@@ -103,11 +106,23 @@ function archivedText(row: ArchiveRow, agentArchive: boolean): string | null {
   return cleanLegacyContinuationText(text) || null;
 }
 
-export function buildLegacyContinuationNote(rows: readonly ArchiveRow[], agentArchive: boolean) {
+function orderedDialogue(rows: readonly ArchiveRow[]) {
   const order = (row: ArchiveRow) => Number(row.id.slice(row.id.lastIndexOf('-') + 1));
-  const eligible = rows
+  return rows
     .filter((row) => row.role === 'user' || row.role === 'assistant')
     .sort((a, b) => order(a) - order(b) || a.created_at - b.created_at);
+}
+
+export function piDialogue(rows: readonly ArchiveRow[]) {
+  return orderedDialogue(rows).flatMap<PiMirrorLine>(row => {
+    const text = archivedText(row, true);
+    if (!text || (row.role !== 'user' && row.role !== 'assistant')) return [];
+    return [{ role: row.role, text, timestamp: row.created_at }];
+  });
+}
+
+export function buildLegacyContinuationNote(rows: readonly ArchiveRow[], agentArchive: boolean) {
+  const eligible = orderedDialogue(rows);
   const recent: string[] = [];
   let remaining = MAX_NOTE_CHARS;
   let truncated = false;

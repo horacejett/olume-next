@@ -467,6 +467,8 @@ export function ErrorBanner({
     hasSpecialGuidance = false;
   } else if (isCodexResumeNotReadyProjectionError(error)) {
     displayError = t('chat.errorBanner.codexResumeNotReady');
+  } else if (/(?:^|:\s*)LEGACY_PI_RESUME_FAILED\s*$/.test(error)) {
+    displayError = t('legacyOlumeImport:pi.resumeFailed');
   } else if (isPiImageInputUnsupportedError(error)) {
     displayError = t('ipcError.PI_IMAGE_INPUT_UNSUPPORTED');
   } else if (isCredentialSwitchBusy) {

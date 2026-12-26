@@ -42,7 +42,10 @@ it('Given 可读和损坏候选 When 选择导入 Then 仅提交可读 key 且�
   render(
     <LegacyOlumeAgentHistory
       candidates={[
-        candidate,
+        {
+          ...candidate,
+          pi: { state: 'ready', projectName: '水泵', hasDirectory: true, child: false, interrupted: false },
+        },
         {
           ...candidate,
           key: 'agent:2',
@@ -58,6 +61,8 @@ it('Given 可读和损坏候选 When 选择导入 Then 仅提交可读 key 且�
   );
   expect((screen.getAllByRole('radio')[1] as HTMLInputElement).disabled).toBe(true);
   expect(screen.getByText(/agents.reasons.tools/)).toBeTruthy();
+  expect(screen.getByText('pi.ready')).toBeTruthy();
+  expect(screen.getByText('水泵')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'agents.import' }));
   expect(imported).toHaveBeenCalledWith('agent:1');
 });
