@@ -32,7 +32,7 @@ const VERSIONS_DIRECTORY = '.versions';
 const ACTIVE_BUNDLE_LINK = '.active';
 const BUILT_IN_SKILL_MUTATION_WAIT_MS = 5_000;
 /** Increment whenever shipped built-in Skill bytes change between releases. */
-export const BUILT_IN_SKILLS_BUNDLE_VERSION = 20;
+export const BUILT_IN_SKILLS_BUNDLE_VERSION = 21;
 const PLUGIN_CREATOR_FIRST_BUNDLE_VERSION = 13;
 const FIRST_DEFAULT_SKILL_BUNDLE_VERSION = new Map<string, number>([
   ...OLUME_DEFAULT_SKILL_NAMES.map((name) => [name, 19] as const),

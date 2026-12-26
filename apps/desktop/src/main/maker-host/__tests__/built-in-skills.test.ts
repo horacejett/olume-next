@@ -203,7 +203,7 @@ describe('built-in Skills', () => {
     const previous = await prepareBuiltInSkills({ ...input, bundleVersion: 20 });
     expect(previous.projectionSafe).toBe(true);
     const next = await prepareBuiltInSkills({
-      ...input, bundleVersion: 21,
+      ...input,
       bundledRoot: path.resolve(__dirname, '../../../../resources/system-skills'),
     });
     expect(next.warnings).toEqual([]);
