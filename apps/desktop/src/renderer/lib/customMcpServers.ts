@@ -14,7 +14,7 @@
 
 import { customMcpSecretStorageKey } from '@/../shared/providerSecrets';
 
-import type { CustomMcpConfig } from '@/../shared/customMcp';
+import type { CustomMcpConfig, CustomMcpListEntry } from '@/../shared/customMcp';
 
 /** 读取该 MCP 本机已存的明文 token；无 / 读失败返回 null。用于编辑态回填。 */
 export async function readCustomMcpToken(mcpId: string): Promise<string | null> {
@@ -27,7 +27,7 @@ export async function readCustomMcpToken(mcpId: string): Promise<string | null> 
 }
 
 /** 列出全部自定义 MCP。 */
-export async function listCustomMcpServers(): Promise<CustomMcpConfig[]> {
+export async function listCustomMcpServers(): Promise<CustomMcpListEntry[]> {
   const res = await window.electronAPI.maker.listCustomMcpServers();
   return res.servers;
 }

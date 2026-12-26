@@ -27,14 +27,108 @@ import {
   type ServerRequest,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { McpProviderContext } from '@cindy/maker-core';
+import type { CustomMcpInitializeIssue } from '../../shared/customMcp.js';
 import type { McpAppRecord } from '../../shared/mcpApps.js';
-import { AppConnection, type AppServerConfig } from './connection.js';
+import {
+  AppConnection,
+  hasBearerChallenge,
+  mcpAppInitializeDiagnostic,
+  type AppServerConfig,
+  type McpAppInitializeDiagnostic,
+} from './connection.js';
 import { appServerRevision } from './host.js';
-import { getMcpAppsHost, readAppServer } from './runtime.js';
+import { appServerRegistration, getMcpAppsHost, readAppServer } from './runtime.js';
 import { toolVisibleTo, uiToolUri } from './protocol.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('mcp-apps');
+
+// 上游 #24900 的桌面代理在本树与 MCP facade 共用入口。诊断只留在当前注册的内存中。
+interface InitializeIssueEntry {
+  owner: object;
+  revision: string;
+  issue: CustomMcpInitializeIssue;
+}
+const latestInitialize = new WeakMap<object, symbol>();
+const issues = new WeakMap<object, InitializeIssueEntry>();
+let notify: (() => void) | undefined;
+
+export function setInitializeIssueListener(listener: (() => void) | undefined) {
+  notify = listener;
+}
+
+export function readInitializeIssue(owner: object | null, id: string) {
+  const registration = appServerRegistration(id);
+  const entry = registration && issues.get(registration);
+  if (!entry || entry.owner !== owner) return;
+  const config = readAppServer(id);
+  if (config && appServerRevision(config) === entry.revision) return { ...entry.issue };
+  issues.delete(registration);
+}
+
+function beginInitialize(
+  owner: object,
+  registration: object | undefined,
+  id: string,
+  revision: string,
+) {
+  // 多个会话可能并发连接同一服务。旧请求的成功和失败都不能覆盖较新的握手结果。
+  const attempt = Symbol();
+  if (registration) latestInitialize.set(registration, attempt);
+  return (issue?: CustomMcpInitializeIssue) => {
+    if (
+      !registration ||
+      appServerRegistration(id) !== registration ||
+      latestInitialize.get(registration) !== attempt
+    )
+      return;
+    const previous = issues.get(registration);
+    if (issue) {
+      if (
+        previous?.owner === owner &&
+        previous.revision === revision &&
+        previous.issue.category === issue.category &&
+        previous.issue.httpStatus === issue.httpStatus
+      )
+        return;
+      issues.set(registration, { owner, revision, issue });
+    } else if (!issues.delete(registration)) return;
+    // 设置窗口可能已被关闭。列表刷新失败时仍向模型交付真实的握手结果。
+    try {
+      notify?.();
+    } catch {
+      log.warn('无法通知设置窗口刷新 MCP 初始化状态');
+    }
+  };
+}
+
+function initializeFailureData(error: unknown): McpAppInitializeDiagnostic | undefined {
+  if (error instanceof Error && error.message.startsWith('MCP_APP_')) return undefined;
+  const diagnostic = mcpAppInitializeDiagnostic(error);
+  if (!diagnostic) return undefined;
+  return {
+    ...(diagnostic.httpStatus !== undefined ? { httpStatus: diagnostic.httpStatus } : {}),
+    category: diagnostic.category,
+    hasAuthChallenge: diagnostic.hasAuthChallenge,
+  };
+}
+
+/** 只有设置页能给出明确提示的失败才进入列表。Bearer 质询原文不跨进程。 */
+function settingsIssue(
+  { category, httpStatus }: McpAppInitializeDiagnostic,
+  error: unknown,
+): CustomMcpInitializeIssue | undefined {
+  switch (category) {
+    case 'unauthorized':
+      return { category: hasBearerChallenge(error) ? 'oauth' : 'unauthorized', httpStatus };
+    case 'http_server_error':
+      return { category: 'server', httpStatus };
+    case 'network_error':
+      return { category: 'network' };
+    default:
+      return undefined;
+  }
+}
 
 /** Tool-result root metadata belongs to Views, including results retrieved from tasks. */
 function modelToolResult<T extends { _meta?: unknown }>(result: T) {
@@ -98,13 +192,18 @@ class AppProxyServer extends McpServer {
             // upstream capabilities are advertised to the model client.
             const upstream = await this.readInitialize();
             message = { ...message, result: { ...message.result, ...upstream } };
-          } catch {
+          } catch (error) {
+            const data = initializeFailureData(error);
             // A failed response send is only reported out of band by the SDK.
             // Return an initialize error instead of leaving the client waiting.
             message = {
               jsonrpc: '2.0',
               id: message.id,
-              error: { code: ErrorCode.InternalError, message: 'MCP_APP_INITIALIZE_FAILED' },
+              error: {
+                code: ErrorCode.InternalError,
+                message: 'MCP_APP_INITIALIZE_FAILED',
+                ...(data ? { data } : {}),
+              },
             };
           }
         } else if (isJSONRPCErrorResponse(message) && message.id !== undefined) {
@@ -124,6 +223,7 @@ export function createAppServerProxy(
   context: McpProviderContext,
 ): McpServer {
   const config = readConfig();
+  const registration = appServerRegistration(config.id);
   // Main-only live checks use a process-private key, independent of the vault.
   // Never persist this fingerprint or expose it as an App-card revision.
   const liveRevision = appServerRevision(config);
@@ -196,7 +296,18 @@ export function createAppServerProxy(
     };
   };
   const server: AppProxyServer = new AppProxyServer(config.id, async () => {
-    const client = await currentClient();
+    registerOnUse();
+    const report = beginInitialize(owner, registration, config.id, liveRevision);
+    const client = await connection.getClient().catch((error: unknown) => {
+      const data = initializeFailureData(error);
+      if (data) {
+        assertCurrent();
+        report(settingsIssue(data, error));
+      }
+      throw error;
+    });
+    assertCurrent();
+    report();
     return {
       capabilities: client.getServerCapabilities() ?? {},
       instructions: client.getInstructions(),

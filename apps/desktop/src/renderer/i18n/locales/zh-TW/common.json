@@ -8349,6 +8349,12 @@
       "save": "儲存",
       "editAria": "編輯",
       "deleteAria": "刪除",
+      "initialize": {
+        "oauth": "需要 Bearer 授權，請檢查 OAuth 權杖。",
+        "unauthorized": "未授權，請檢查憑證。",
+        "server": "伺服器出錯，請稍後再試。",
+        "network": "連線失敗，請檢查網路與網址。"
+      },
       "addCustom": {
         "title": "新增 MCP 伺服器",
         "subtitle": "填寫遠端 MCP 端點(http/sse)"
@@ -11050,6 +11056,7 @@
       "unavailableHint": "本機或目前執行環境暫不可用，請先設定連線或系統授權。",
       "configure": "前往設定",
       "empty_toolset": "目前執行環境沒有可用的內建工具。",
+      "mcpLoadFailed": "無法載入 MCP 服務清單。",
       "empty_mcp": "尚未新增自訂 MCP 服務。",
       "empty_skill": "暫無可選的技能。",
       "inputHandoff": {

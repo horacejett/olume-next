@@ -1,6 +1,10 @@
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/sse.js';
 import {
   ToolListChangedNotificationSchema,
   ResourceListChangedNotificationSchema,
@@ -24,6 +28,86 @@ export interface AppServerConfig {
   url: string;
   transport: 'http' | 'sse';
   headers?: Record<string, string>;
+}
+
+export type McpAppInitializeFailureCategory =
+  'unauthorized' | 'http_client_error' | 'http_server_error' | 'http_redirect' | 'network_error';
+
+/** 只把固定分类、状态码和是否有鉴权质询交给 SDK。 */
+export interface McpAppInitializeDiagnostic {
+  httpStatus?: number;
+  category: McpAppInitializeFailureCategory;
+  hasAuthChallenge: boolean;
+}
+
+const bearerChallenges = new WeakSet<object>();
+
+/** 跳过带引号的参数，避免把 Basic realm 里的 “, Bearer” 当作 OAuth。 */
+function includesBearerScheme(header: string): boolean {
+  let quoted = false;
+  let start = 0;
+  for (let i = 0; i <= header.length; i++) {
+    if (quoted && header[i] === '\\') i++;
+    else if (header[i] === '"') quoted = !quoted;
+    else if (!quoted && (header[i] === ',' || i === header.length)) {
+      if (/^\s*Bearer(?!\s*=)(?:\s|$)/i.test(header.slice(start, i))) return true;
+      start = i + 1;
+    }
+  }
+  return false;
+}
+
+export function hasBearerChallenge(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && bearerChallenges.has(error);
+}
+
+const initializeDiagnostics = new WeakMap<object, McpAppInitializeDiagnostic>();
+
+function categoryForHttpStatus(status: number): McpAppInitializeFailureCategory | undefined {
+  if (status === 401) return 'unauthorized';
+  if (status >= 400 && status < 500) return 'http_client_error';
+  if (status >= 500 && status < 600) return 'http_server_error';
+  if (status >= 300 && status < 400) return 'http_redirect';
+  return undefined;
+}
+
+function diagnosticFromInitializeFailure(
+  error: unknown,
+  recordedStatus: number | undefined,
+  recordedHasAuthChallenge: boolean,
+  networkFailed: boolean,
+): McpAppInitializeDiagnostic | undefined {
+  const errorCode =
+    error instanceof StreamableHTTPError || error instanceof SseError ? error.code : undefined;
+  if (errorCode !== undefined && Number.isInteger(errorCode)) {
+    const category = categoryForHttpStatus(errorCode);
+    if (category) {
+      return {
+        httpStatus: errorCode,
+        category,
+        hasAuthChallenge: recordedStatus === errorCode ? recordedHasAuthChallenge : false,
+      };
+    }
+  }
+  if (
+    networkFailed ||
+    (error instanceof SseError && (errorCode === 0 || errorCode === undefined))
+  ) {
+    return { category: 'network_error', hasAuthChallenge: false };
+  }
+  if (recordedStatus !== undefined) {
+    const category = categoryForHttpStatus(recordedStatus);
+    if (category) {
+      return { httpStatus: recordedStatus, category, hasAuthChallenge: recordedHasAuthChallenge };
+    }
+  }
+  return undefined;
+}
+
+export function mcpAppInitializeDiagnostic(error: unknown): McpAppInitializeDiagnostic | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const attached = initializeDiagnostics.get(error);
+  return attached ? { ...attached } : undefined;
 }
 
 /** Credentials and the MCP client always stay in Main, never in a View. */
@@ -90,16 +174,50 @@ export class AppConnection {
       this.client = client;
       const requestInit = { headers: this.config.headers };
       const url = new URL(this.config.url);
+      // 仅记录当前握手最后一次请求的有限信息。之后的工具调用不参与诊断。
+      let initializeHttpStatus: number | undefined;
+      let initializeHasAuthChallenge = false;
+      let initializeNetworkFailed = false;
+      let initializePending = true;
+      let bearerChallenge = false;
+      const trackedFetch: FetchLike = async (input, init) => {
+        try {
+          const response = await fetch(input, init);
+          if (initializePending) {
+            const method = init?.method?.toUpperCase() ?? 'GET';
+            const tolerated405 = this.config.transport === 'http' && method === 'GET' && response.status === 405;
+            if (!response.ok && !tolerated405) {
+              initializeHttpStatus = response.status;
+              const challenge = response.headers.get('www-authenticate');
+              initializeHasAuthChallenge = challenge !== null;
+              bearerChallenge = response.status === 401 && includesBearerScheme(challenge ?? '');
+            } else {
+              initializeHttpStatus = undefined;
+              initializeHasAuthChallenge = false;
+            }
+            initializeNetworkFailed = false;
+          }
+          return response;
+        } catch (error) {
+          if (initializePending) {
+            initializeHttpStatus = undefined;
+            initializeHasAuthChallenge = false;
+            initializeNetworkFailed = true;
+          }
+          throw error;
+        }
+      };
       const transport =
         this.config.transport === 'sse'
           ? new SSEClientTransport(url, {
               requestInit,
+              fetch: trackedFetch,
               eventSourceInit: {
                 fetch: (input, init) =>
-                  fetch(input, { ...init, headers: { ...this.config.headers, ...init?.headers } }),
+                  trackedFetch(input, { ...init, headers: { ...this.config.headers, ...init?.headers } }),
               },
             })
-          : new StreamableHTTPClientTransport(url, { requestInit });
+          : new StreamableHTTPClientTransport(url, { requestInit, fetch: trackedFetch });
       // A transport loss retires only this attempt. A later independent request
       // may connect again; requests already sent are never replayed here.
       const retire = () => {
@@ -109,6 +227,7 @@ export class AppConnection {
       };
       client.onclose = retire;
       this.connecting = client.connect(transport, { timeout: 30_000 }).then(() => {
+        initializePending = false;
         if (this.closed || this.client !== client) throw new Error('MCP_APP_CONNECTION_CLOSED');
         for (const schema of [
           ToolListChangedNotificationSchema,
@@ -126,9 +245,26 @@ export class AppConnection {
           this.listeners.forEach((listener) => listener(message));
         };
         return client;
-      }).catch(async (error) => {
+      }).catch(async (error: unknown) => {
+        initializePending = false;
         retire();
         await client.close().catch(() => {});
+        if (
+          error &&
+          typeof error === 'object' &&
+          !(error instanceof Error && error.message === 'MCP_APP_CONNECTION_CLOSED')
+        ) {
+          const diagnostic = diagnosticFromInitializeFailure(
+            error,
+            initializeHttpStatus,
+            initializeHasAuthChallenge,
+            initializeNetworkFailed,
+          );
+          if (diagnostic) initializeDiagnostics.set(error, diagnostic);
+          if (diagnostic?.httpStatus === 401 && diagnostic.hasAuthChallenge && bearerChallenge) {
+            bearerChallenges.add(error);
+          }
+        }
         throw error;
       });
     }

@@ -8349,6 +8349,12 @@
       "save": "保存",
       "editAria": "编辑",
       "deleteAria": "删除",
+      "initialize": {
+        "oauth": "需要 Bearer 授权，请检查 OAuth 令牌。",
+        "unauthorized": "未授权，请检查凭据。",
+        "server": "服务器出错，请稍后重试。",
+        "network": "连接失败，请检查网络和地址。"
+      },
       "addCustom": {
         "title": "添加 MCP 服务器",
         "subtitle": "填写远程 MCP 端点(http/sse)"
@@ -11050,6 +11056,7 @@
       "unavailableHint": "本机或当前执行环境暂不可用，请先配置连接或系统授权。",
       "configure": "前往配置",
       "empty_toolset": "当前执行环境没有可用的内置工具。",
+      "mcpLoadFailed": "无法加载 MCP 服务列表。",
       "empty_mcp": "尚未添加自定义 MCP 服务。",
       "empty_skill": "暂无可选的技能。",
       "inputHandoff": {

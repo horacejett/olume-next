@@ -36,7 +36,14 @@ export interface CustomMcpListContext {
   modelChain?: BotModelRoute[];
 }
 
+/** 仅供设置页显示的临时故障分类，不随配置保存。 */
+export interface CustomMcpInitializeIssue {
+  category: 'oauth' | 'unauthorized' | 'server' | 'network';
+  httpStatus?: number;
+}
+
 export interface CustomMcpListEntry extends CustomMcpConfig {
+  initializeIssue?: CustomMcpInitializeIssue;
   /** Present only when a runtime context was requested. */
   available?: boolean;
 }

@@ -2,15 +2,22 @@
  * mcp:custom:* IPC handlers —— 内存 db + IpcHarness 直接 invoke handler body。
  */
 
+import { createServer } from 'node:http';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { McpProvider } from '@cindy/maker-core';
 
 import type { DbClient } from '../../localDb/client/DbClient.js';
-import { clearCurrentDbClient, setCurrentDbClient } from '../../localDb/client/current.js';
+import { clearCurrentDbClient, getCurrentDbClientSnapshot, setCurrentDbClient } from '../../localDb/client/current.js';
 import * as schema from '../../localDb/schema.js';
 import { createCustomMcpServer, listCustomMcpServers, listCustomMcpRuntimeGenerations } from '../../maker-host/custom-mcp-store.js';
+import { McpAppsHost } from '../../mcp-apps/host.js';
+import { readAppServer, setMcpAppsHost } from '../../mcp-apps/runtime.js';
+import { readInitializeIssue, setInitializeIssueListener } from '../../mcp-apps/serverProxy.js';
 import { buildBotMcpCatalog } from '../../maker-host/botMcpCatalog.js';
 import {
   getBuiltinMcpServerNames,
@@ -86,6 +93,168 @@ afterEach(() => {
 });
 
 describe('mcp:custom:* CRUD handlers', () => {
+  it('only attaches temporary initialization issues to the settings list', async () => {
+    mountDb();
+    await createCustomMcpServer(validConfig);
+    const harness = new IpcHarness();
+    const issue = { category: 'oauth', httpStatus: 401 } as const;
+    registerMcpHandlers(harness, makeDeps({ readInitializeIssue: id => id === validConfig.id ? issue : undefined }));
+    expect(await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST)).toEqual({
+      servers: [{ ...validConfig, initializeIssue: issue }],
+    });
+    expect(await listCustomMcpServers()).toEqual([validConfig]);
+    expect(await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST, { agentKind: 'codex' })).toEqual({
+      agentKind: 'codex', servers: [{ ...validConfig, available: false }],
+    });
+  });
+
+  it('向设置列表投影临时故障时只保留分类和有效的 HTTP 状态码', async () => {
+    mountDb();
+    await createCustomMcpServer(validConfig);
+    const harness = new IpcHarness();
+    const issue = { category: 'server' as const, httpStatus: 502, detail: 'PRIVATE_RESPONSE' };
+    registerMcpHandlers(harness, makeDeps({ readInitializeIssue: () => issue }));
+    const list = () => harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST);
+    expect(await list()).toStrictEqual({
+      servers: [{ ...validConfig, initializeIssue: { category: 'server', httpStatus: 502 } }],
+    });
+    for (const status of [502.5, 600, NaN]) {
+      issue.httpStatus = status;
+      expect(await list()).toStrictEqual({ servers: [validConfig] });
+    }
+    Object.assign(issue, { category: 'PRIVATE_RESPONSE', httpStatus: 502 });
+    expect(await list()).toStrictEqual({ servers: [validConfig] });
+  });
+
+  it('正在切号或列表读取期间重新登录同一账号时拒绝旧快照', async () => {
+    mountDb();
+    await createCustomMcpServer(validConfig);
+    const harness = new IpcHarness();
+    const readIssue = vi.fn();
+    let pending = true;
+    registerMcpHandlers(harness, makeDeps({
+      isSessionBoundaryPending: () => pending, readInitializeIssue: readIssue,
+    }));
+    await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST)).rejects.toThrow(/PRECONDITION_FAILED/);
+    pending = false;
+    const loading = harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST);
+    setCurrentDbClient(client!, 'test-user');
+    await expect(loading).rejects.toThrow(/PRECONDITION_FAILED/);
+    clearCurrentDbClient();
+    await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST)).rejects.toThrow(/DbClient not ready/);
+    expect(readIssue).not.toHaveBeenCalled();
+  });
+
+  it('解析 BOT 任务期间切号不会再查询新账号的配置和能力', async () => {
+    mountDb();
+    const harness = new IpcHarness();
+    const deps = makeDeps({
+      resolveBotContext: async () => {
+        setCurrentDbClient(client!, 'next-user');
+        return { agentKind: 'codex' };
+      },
+    });
+    registerMcpHandlers(harness, deps);
+    await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST, {
+      agentKind: 'codex', botSessionId: 'old-task',
+    })).rejects.toThrow(/PRECONDITION_FAILED/);
+    expect(deps.listMcpServers).not.toHaveBeenCalled();
+  });
+
+  it('BOT 目录等待期间切号不会把旧账号配置返回给新账号', async () => {
+    mountDb();
+    await createCustomMcpServer(validConfig);
+    const harness = new IpcHarness();
+    registerMcpHandlers(harness, makeDeps({
+      listMcpServers: async () => {
+        setCurrentDbClient(client!, 'next-user');
+        return [];
+      },
+    }));
+    await expect(harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST, { agentKind: 'codex' }))
+      .rejects.toThrow(/PRECONDITION_FAILED/);
+  });
+
+  it('本机 HTTP 握手失败触发空通知，设置可读分类，重试去重且换端点后失效', async () => {
+    mountDb();
+    const providers: McpProvider[] = [];
+    registerCustomMcpArrays(providers);
+    const host = new McpAppsHost({
+      owner: () => getCurrentDbClientSnapshot() ?? undefined,
+      config: readAppServer,
+      readCard: async () => { throw new Error('未创建卡片'); },
+      writeCard: vi.fn(), authorizeTool: vi.fn(), sendMessage: vi.fn(),
+    });
+    setMcpAppsHost(host);
+    const harness = new IpcHarness();
+    const changed = vi.fn();
+    const deps = makeDeps({
+      refreshProviders: refreshCustomMcpProviders,
+      readInitializeIssue: id => readInitializeIssue(getCurrentDbClientSnapshot(), id),
+      broadcastChanged: changed,
+    });
+    registerMcpHandlers(harness, deps);
+    const list = () => harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST);
+    const connect = async () => {
+      const sdk = providers[0]?.toClaudeSdkConfig?.({
+        agentKind: 'claude-code', sessionId: 'test-task', workingDir: '',
+      });
+      if (!sdk || typeof sdk !== 'object' || !('instance' in sdk) || !(sdk.instance instanceof McpServer)) {
+        throw new Error('未注册自定义 MCP 代理');
+      }
+      const model = new Client({ name: 'model', version: '1' });
+      const [local, remote] = InMemoryTransport.createLinkedPair();
+      try {
+        await sdk.instance.connect(remote);
+        await expect(model.connect(local)).rejects.toThrow(/MCP_APP_INITIALIZE_FAILED/);
+      } finally {
+        await model.close();
+        await sdk.instance.close();
+      }
+    };
+
+    let status = 401;
+    const listener = createServer((_req, res) => {
+      if (status === 401) res.setHeader('WWW-Authenticate', 'Bearer realm="PRIVATE_CHALLENGE"');
+      res.writeHead(status).end('PRIVATE_RESPONSE');
+    });
+    await new Promise<void>((resolve, reject) => {
+      listener.once('error', reject).listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      setInitializeIssueListener(changed);
+      const address = listener.address();
+      if (!address || typeof address === 'string') throw new Error('本机测试服务不可用');
+      const config = { ...validConfig, url: `http://127.0.0.1:${address.port}/mcp` };
+      await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_CREATE, config);
+      changed.mockClear();
+      await connect();
+      await connect();
+      expect(changed.mock.calls).toStrictEqual([[]]);
+      expect(await list()).toStrictEqual({
+        servers: [{ ...config, initializeIssue: { category: 'oauth', httpStatus: 401 } }],
+      });
+      expect(await listCustomMcpServers()).toStrictEqual([config]);
+      expect(await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST, { agentKind: 'codex' })).toStrictEqual({
+        agentKind: 'codex', servers: [{ ...config, available: false }],
+      });
+      status = 503;
+      await connect();
+      expect(changed.mock.calls).toStrictEqual([[], []]);
+      expect(await list()).toStrictEqual({
+        servers: [{ ...config, initializeIssue: { category: 'server', httpStatus: 503 } }],
+      });
+      const updated = { ...config, url: config.url + '/updated' };
+      await harness.invoke(MAKER_INVOKE.MCP_CUSTOM_UPDATE, updated);
+      expect(await list()).toStrictEqual({ servers: [updated] });
+    } finally {
+      setInitializeIssueListener(undefined);
+      listener.closeAllConnections();
+      await new Promise<void>(resolve => listener.close(() => resolve()));
+      await host.reset();
+    }
+  });
+
   it.each(['claude-code', 'codex', 'pi'] as const)(
     'projects registered MCP availability for %s while preserving the configuration list',
     async (agentKind) => {
