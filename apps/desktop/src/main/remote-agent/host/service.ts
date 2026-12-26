@@ -48,6 +48,8 @@ import { bindHostedSessionProvider, hasHostedSessionModelAccess } from '../../ma
 import { hostedProviderOffersModel } from '../../maker-host/guest-provider-route-store.js';
 import { isRemoteProviderInvocationAllowed } from '../../maker-host/remote-provider-access-store.js';
 import { createGuestProviderRouteBinder, guestProviderModelIds, resolveGuestProviderId, resolveSharedProviderId } from './providerAccess';
+import { configureRemoteDecisionsAccess } from '../../cindy-evaluate/remoteDecisions.js';
+import { desktopRemoteDecisionAccess } from '../../cindy-evaluate/remoteDecisionAccess.js';
 import { createRemoteAgentHost, type GroupRelayLoad, type HostedStartInput, type RemoteAgentHost, type RunUsageRecord } from './runHost';
 import { purgeClaudeHostedSessionArtifacts, purgeClaudeHostedTranscripts, purgePiHostedSubagentRuns } from './transcripts';
 import { captureGeneratedImageStorage, generatedImageErrorCode, handleGeneratedImageArtifacts, prepareGeneratedImageTransport } from '../../cindy-media/generatedImageStorage';
@@ -825,6 +827,7 @@ export function installRemoteAgentHost(options: {
     void reconcileDirectJournal();
   });
   stopDirectModelWatch = remoteModelAccess.subscribe(() => {
+    host?.revalidateDecisions();
     for (const [key, route] of directRoutes) {
       if (!remoteModelAccess.allowsDelegatedExecution(route.groupProviderId, route.model, route.memberId)) revokeDirectRoute(key, route);
     }
@@ -841,6 +844,7 @@ export function installRemoteAgentHost(options: {
   });
   stopDirectSettingsWatch = onDeviceLinkSettingChanged((changed) => {
     if (changed !== 'remoteControlEnabled' && changed !== 'revokedControllers') return;
+    host?.revalidateDecisions();
     const settings = readDeviceLinkSettings();
     for (const [key, route] of directRoutes) {
       if (!settings.remoteControlEnabled || settings.revokedControllers.includes(route.executorDeviceId)) {
@@ -867,6 +871,17 @@ export function installRemoteAgentHost(options: {
   }, 60_000);
   (directRouteSweep as { unref?: () => void }).unref?.();
   host = createRemoteAgentHost({
+    decisions: {
+      list: async (_controller, isGuest, isAllowed) => {
+        if (isGuest) return [];
+        const { listHostedDecisionModels } = await import('../../cindy-evaluate/remoteDecisionHost.js');
+        return listHostedDecisionModels({ isGuest: false, isAllowed });
+      },
+      run: async (request, assertAllowed, signal, onUsage, ownComputer) => {
+        const { runHostedDecision } = await import('../../cindy-evaluate/remoteDecisionHost.js');
+        return runHostedDecision({ ...request, assertAllowed, signal, onUsage, ownComputer });
+      },
+    },
     nativeHistory: createNativeHistoryTransfer(path.join(options.userDataDir, 'native-history-transfers'), nativeHistoryStorage(options.userDataDir)),
     fastPolicy: receiveGroupFastPolicy,
     prepareImageEvent: (sessionId, event, upstream, retainForRecovery) => prepareGeneratedImageTransport(`remote:${sessionId}`, event, { upstream, retainForRecovery, invoke: remoteBackgroundInvoke }),
@@ -1443,6 +1458,7 @@ export function installRemoteAgentHost(options: {
     runsRoot: path.join(options.userDataDir, 'remote-agent'),
     log,
   });
+  configureRemoteDecisionsAccess(desktopRemoteDecisionAccess);
   const current = host;
   const purgeMemberControllers = createProviderShareMemberPurger({
     userDataDir: options.userDataDir, usage, current,
@@ -1477,6 +1493,7 @@ export function resolveRemoteAgentHostClaudeSessionId(sdkSessionId: string): str
 
 /** 退出时结束全部远程 Agent 任务。 */
 export function disposeRemoteAgentHost(): void {
+  configureRemoteDecisionsAccess(undefined);
   if (delegationCheckTimer) clearInterval(delegationCheckTimer);
   delegationCheckTimer = undefined;
   if (directRouteSweep) clearInterval(directRouteSweep);

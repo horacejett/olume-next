@@ -379,3 +379,48 @@ it('negotiates native-history transfer without making mutations retryable on old
   expect(isRemoteAgentReadInvoke(REMOTE_AGENT_CHANNEL, [request])).toBe(false);
   expect(isPeerResetRetryableInvoke(REMOTE_AGENT_CHANNEL, [request])).toBe(false);
 });
+
+describe('remote decisions request', () => {
+  const start = {
+    op: 'decisions', action: 'start', requestId: runId, providerId: 'openai',
+    model: 'gpt-6-luna', questions: { q: { type: 'noul', instructions: 'Check' } }, state: { text: 'hello' },
+  };
+
+  it('parses list, start, read, release requests and bounds sizes', () => {
+    expect(parseRemoteAgentRequest({ op: 'decisions', action: 'list' })).toEqual({ op: 'decisions', action: 'list' });
+    expect(parseRemoteAgentRequest({ ...start, extraField: 'ignored' })).toEqual(start);
+    expect(isRemoteAgentReadInvoke(REMOTE_AGENT_CHANNEL, [start])).toBe(false);
+    expect(isPeerResetRetryableInvoke(REMOTE_AGENT_CHANNEL, [start])).toBe(false);
+    expect(parseRemoteAgentRequest({ op: 'decisions', action: 'read', requestId: runId })).toEqual({ op: 'decisions', action: 'read', requestId: runId });
+    expect(parseRemoteAgentRequest({ op: 'decisions', action: 'read', requestId: runId, relay: 'a'.repeat(32) }))
+      .toEqual({ op: 'decisions', action: 'read', requestId: runId, relay: 'a'.repeat(32) });
+    expect(parseRemoteAgentRequest({ op: 'decisions', action: 'release', requestId: runId })).toEqual({ op: 'decisions', action: 'release', requestId: runId });
+    expect(parseRemoteAgentRequest({ op: 'decisions', action: 'release', requestId: runId, relay: 'b'.repeat(32) }))
+      .toEqual({ op: 'decisions', action: 'release', requestId: runId, relay: 'b'.repeat(32) });
+    expect(() => parseRemoteAgentRequest({ op: 'decisions', action: 'read', requestId: runId, relay: '../bad' })).toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseRemoteAgentRequest({ op: 'decisions', action: 'release', requestId: runId, relay: 'short' })).toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseRemoteAgentRequest({ ...start, questions: {} })).toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseRemoteAgentRequest({ ...start, state: null })).toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseRemoteAgentRequest({ ...start, state: 'x'.repeat(98_305) })).toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseRemoteAgentRequest({ ...start, reshareKey: 'a'.repeat(32) })).toThrow('REMOTE_AGENT_INVALID');
+  });
+
+  it('parses optional decisions capability on caps', () => {
+    const caps = { version: 1, maxRuns: 10, uploadChunkBytes: 1024, maxPayloadBytes: 8192 };
+    expect(parseRemoteAgentCaps(caps).decisions).toBeUndefined();
+    expect(parseRemoteAgentCaps({ ...caps, decisions: true }).decisions).toBe(true);
+    expect(parseRemoteAgentCaps({ ...caps, decisions: 'true' }).decisions).toBeUndefined();
+  });
+
+  it('preserves the optional native request flag with 400 questions and bounded image material', () => {
+    const questions = Object.fromEntries(Array.from({ length: 400 }, (_, index) => [`q${index}`, { type: 'noul', instructions: 'Check' }]));
+    const state = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(100_000) } }];
+    expect(parseRemoteAgentRequest({ ...start, executionMode: 'native', questions, state }))
+      .toEqual({ ...start, executionMode: 'native', questions, state });
+    expect(() => parseRemoteAgentRequest({ ...start, questions })).toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseRemoteAgentRequest({ ...start, executionMode: 'native', questions: { ...questions, extra: start.questions.q } }))
+      .toThrow('REMOTE_AGENT_INVALID');
+    expect(() => parseRemoteAgentRequest({ ...start, executionMode: 'native', state: '图'.repeat(300_000) }))
+      .toThrow('REMOTE_AGENT_INVALID');
+  });
+});

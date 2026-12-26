@@ -620,3 +620,46 @@ it('retains the sanitized 401 explanation when credential recovery cannot replac
   expect(await callEvaluate({ action: 'rerank', query: 'q', documents: ['d'] }, context)).toMatchObject({ errorCode: 'CONNECTION_UNAVAILABLE', message: expect.stringContaining('expired [redacted]'), outcomeKnown: true });
   expect(mocks.fetch).toHaveBeenCalledOnce();
 });
+
+it('routes the installed desktop service through Device Link only for an explicit remote selection', async ({ onTestFinished }) => {
+  const { configureRemoteDecisionsAccess } = await import('../remoteDecisions.js');
+  const sent: string[] = [];
+  const location = { agentDeviceId: 'peer', name: '办公电脑' };
+  const model = { id: 'chosen', providerId: 'provider', modelName: 'Chosen', name: 'Chosen', subscription: false };
+  onTestFinished(() => configureRemoteDecisionsAccess(undefined));
+  configureRemoteDecisionsAccess({
+    captureOwner: () => () => true,
+    captureTarget: () => () => {},
+    listLocations: async () => [location],
+    readDisableOverrides: () => ({}),
+    findReceivedShare: () => null,
+    invoke: async (id, channel, args, options) => {
+      expect(id).toBe(location.agentDeviceId);
+      expect(channel).toBe('maker:remote-agent:v1');
+      options?.preSend?.();
+      const command = args[0] as { op: string; action?: string };
+      sent.push(command.action ?? command.op);
+      if (command.op === 'caps') return { ok: true, result: {
+        version: 1, maxRuns: 8, uploadChunkBytes: 1024, maxPayloadBytes: 8192, decisions: true,
+      } };
+      if (command.action === 'list') return { ok: true, result: { models: [model] } };
+      if (command.action === 'start') return { ok: true, result: { accepted: true } };
+      if (command.action === 'read') return { ok: true, result: {
+        state: 'complete', model: model.id, providerId: model.providerId, answers: { ask: { type: 'noul', noul: 0.91 } },
+      } };
+      return { ok: true, result: {} };
+    },
+  });
+  const direct = evaluationService.callEvaluate;
+  await direct({ action: 'list_models', api: 'decisions' }, context);
+  expect(sent).toEqual([]);
+  const listed = await direct({ action: 'list_models', api: 'decisions', include_remote: true }, context);
+  expect(listed.models).toContainEqual(expect.objectContaining({ agent_device_id: 'peer', id: 'chosen', source: 'remote' }));
+  expect(await direct({ action: 'decisions', agent_device_id: 'peer', provider_id: 'provider', model_id: 'chosen',
+    questions: { ask: { type: 'noul', instructions: '是否匹配' } }, state: '样例',
+  }, context)).toMatchObject({ ok: true, source: 'remote', answers: { ask: { noul: 0.91 } } });
+  expect(sent).toEqual(['caps', 'list', 'caps', 'list', 'start', 'read', 'release']);
+  expect(mocks.fetch).not.toHaveBeenCalled();
+  expect(mocks.utility).not.toHaveBeenCalled();
+  expect(mocks.billing).not.toHaveBeenCalled();
+});

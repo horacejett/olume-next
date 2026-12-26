@@ -1,7 +1,4 @@
-// v0.1.206, packages/device-link/src/remoteAgent.ts. The local execution
-// contract is shared with those transports, independent of remote availability.
-const REMOTE_DECISION_MAX_QUESTIONS = 400;
-const REMOTE_TEXT_DECISION_MAX_QUESTIONS = 40;
+import { REMOTE_DECISION_MAX_QUESTIONS, REMOTE_TEXT_DECISION_MAX_QUESTIONS } from '@cindy/device-link';
 import type { DecisionModelExecution } from '../../shared/decisionModels.js';
 
 export const OPENAI_DECISION_MODEL = 'gpt-6-luna';

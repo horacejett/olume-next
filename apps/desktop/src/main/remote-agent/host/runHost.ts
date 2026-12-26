@@ -4,6 +4,8 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { GeneratedImageUpstream } from '../../cindy-media/generatedImageJournal';
 import { remoteAgentStartupTiming } from '../startupTiming';
 import { parseProviderSharePeer, providerShareGuestPeer } from '@cindy/device-link';
+import { createRemoteDecisionJobs, type RemoteDecisionOutcome, type RemoteDecisionUsage } from '../../cindy-evaluate/remoteDecisionJobs.js';
+import type { RemoteHostedDecisionModel } from '../../cindy-evaluate/remoteDecisionClient.js';
 import { DEFAULT_REMOTE_AGENT_LIMITS, type RemoteAgentLimits, type RemoteAgentLimitUsage } from '../../../shared/remoteAgentLimits.js';
 /**
  * 远程 Agent 运行服务(被控端：提供 Agent 登录、订阅与供应商的电脑)。
@@ -210,6 +212,13 @@ export interface RemoteAgentHostDeps {
   fastPolicy?(controller: string, command: import('@cindy/device-link').RemoteAgentFastPolicy): Promise<unknown>;
   /** Prepare native bytes; retain recovery ownership only for receipted controllers. */
   prepareImageEvent?(hostSessionId: string, event: AgentEvent, upstream: GeneratedImageUpstream | undefined, retainForRecovery: boolean): Promise<AgentEvent>;
+  decisions?: {
+    list(controller: string, isGuest: boolean, isAllowed: (providerId: string, model: string) => boolean,
+      options?: { relay?: string; reshareKey?: string }): Promise<RemoteHostedDecisionModel[]> | RemoteHostedDecisionModel[];
+    run(request: { providerId: string; model: string; questions: Record<string, unknown>; state: unknown; executionMode?: 'native' },
+      assertAllowed: () => void, signal: AbortSignal,
+      onUsage: (usage: RemoteDecisionUsage) => void, ownComputer: boolean): Promise<RemoteDecisionOutcome>;
+  };
   imageArtifacts?(hostSessionId: string, request: Extract<RemoteAgentRequest, { op: 'images' }>): Promise<unknown>;
   readLimits?(): RemoteAgentLimits;
   isAgentAvailable(kind: RemoteAgentKind): boolean;
@@ -682,6 +691,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       fail('REMOTE_AGENT_BUSY', '[TOTAL_LIMIT] remote task limit for the provider computer reached');
     }
   }
+  const remoteDecisionJobs = createRemoteDecisionJobs();
   const trustOf = (controller: string): RemoteAgentControllerTrust => deps.controllerTrust?.(controller) ?? 'owner';
   /** 按控制端分开存放的目录名(影子工作区、附件与受邀者目录)。 */
   const controllerDir = (controller: string) => createHash('sha256').update(controller).digest('hex').slice(0, 16);
@@ -3142,6 +3152,54 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         }
         return result;
       }
+      case 'decisions': {
+        const decisions = deps.decisions;
+        if (!decisions || !deps.providerAccess) fail('REMOTE_AGENT_UNSUPPORTED', 'remote decisions are unavailable');
+        // Direct same-account only. A guest/relay needs separate member
+        // accounting and revocation; it must not fall through to owner access.
+        if (request.relay || trustOf(controller) !== 'owner' || parseProviderSharePeer(controller)) failProviderNotAllowed();
+        if (request.action === 'read') return remoteDecisionJobs.read(controller, request.requestId);
+        if (request.action === 'release') {
+          remoteDecisionJobs.release(controller, request.requestId);
+          return {};
+        }
+        const owner = deps.captureOwner();
+        const current = () => !disposed && deps.isOwnerCurrent(owner) && deps.isControllerAuthorized(controller)
+          && trustOf(controller) === 'owner';
+        const isAllowed = (providerId: string, model: string) => {
+          try { return current() && deps.providerAccess?.isAllowed(providerId, controller, model) === true; }
+          catch { return false; }
+        };
+        if (request.action === 'list') {
+          if (!current()) failProviderNotAllowed();
+          const models = await decisions.list(controller, false, isAllowed);
+          if (!current()) failProviderNotAllowed();
+          return { models: models.filter(item => isAllowed(item.providerId, item.id)) };
+        }
+        const assertAllowed = () => {
+          if (!isAllowed(request.providerId, request.model)) failProviderNotAllowed();
+        };
+        remoteDecisionJobs.start(controller, request.requestId, assertAllowed, async (signal, reportUsage) => {
+          let observedUsage = false;
+          const recordDecisionUsage = (usage: RemoteDecisionUsage) => {
+            observedUsage = true;
+            reportUsage(usage);
+            if (!usage.samples.length || !deps.isOwnerCurrent(owner)) return;
+            try {
+              deps.recordOwnerUsage?.(controller, {
+                kind: usage.kind, providerId: request.providerId,
+                memberKey: PROVIDER_GROUP_LOCAL_MEMBER_KEY, samples: usage.samples,
+              });
+            } catch {
+              deps.log?.warn('remote decision usage record failed', { requestId: request.requestId });
+            }
+          };
+          const outcome = await decisions.run(request, assertAllowed, signal, recordDecisionUsage, true);
+          if (!observedUsage && outcome.usage) recordDecisionUsage(outcome.usage);
+          return outcome;
+        });
+        return { accepted: true };
+      }
       case 'caps': {
         const guest = trustOf(controller) === 'guest';
         const managedSkillDigests = await ownManagedSkillDigests(guest);
@@ -3160,6 +3218,8 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
           maxPayloadBytes: REMOTE_AGENT_MAX_PAYLOAD_BYTES,
           virtualWorkspace: true,
           localApplication: true,
+          ...(!guest && !parseProviderSharePeer(controller) && deps.decisions && deps.providerAccess
+            ? { decisions: true } : {}),
           ...(deps.forkHosted ? { nativeFork: true } : {}),
           ...(!guest && deps.nativeHistory ? { nativeHistoryTransfer: true } : {}),
           ...(deps.imageArtifacts ? { imageRecovery: true, imageRecoveryRelay: true } : {}),
@@ -3591,10 +3651,13 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
     },
     /** 远程控制关闭 / 退出时结束全部任务。 */
     async abortAll(reason: RemoteAgentTeardownReason = 'navigation'): Promise<void> {
+      remoteDecisionJobs.revoke(() => true);
       await Promise.all([...runs.values()].map((run) => finishRun(run, 'aborted', reason)));
     },
+    revalidateDecisions: () => remoteDecisionJobs.revalidate(),
     /** Old execution hosts cannot retain a newly introduced member restriction. */
     async revalidateModelAccess(): Promise<void> {
+      remoteDecisionJobs.revalidate();
       await Promise.all([...runs.values()]
         .filter(run => run.relay && !run.relay.modelAccess && run.providerId
           && deps.providerAccess?.restricted?.(run.providerId, run.controller, run.sessionId))
@@ -3602,6 +3665,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
     },
     /** 立即结束某个控制端的全部任务(例如分享被关闭)，不等巡检周期。 */
     async abortControllers(match: (controller: string) => boolean): Promise<void> {
+      remoteDecisionJobs.revoke(match);
       await Promise.all([...runs.values()]
         .filter((run) => match(run.controller))
         .map((run) => finishRun(run, 'access-revoked', 'navigation')));
@@ -3650,10 +3714,11 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
     },
     /** 测试与诊断用。 */
     runCount(): number {
-      return [...runs.values()].filter((run) => run.closedAt === undefined).length;
+      return [...runs.values()].filter((run) => run.closedAt === undefined).length + remoteDecisionJobs.activeCount();
     },
     dispose(): void {
       if (sweepTimer) clearInterval(sweepTimer);
+      remoteDecisionJobs.dispose();
       sweepTimer = null;
       disposed = true;
       if (forgetRetryTimer) clearTimeout(forgetRetryTimer);
