@@ -104,6 +104,7 @@ export interface SubagentLiveCardTracker {
    */
   drainRunningForShutdown(): SubagentLiveCardUpdate[];
   /** 会话收口时清空(与 descendant MCP context 注销同点调用)。 */
+  getThreadModel(threadId: string): { model: string; confirmed: boolean } | undefined;
   clear(): void;
   /** 诊断/测试用:当前跟踪的子代理卡数。 */
   readonly size: number;
@@ -941,6 +942,29 @@ export function createSubagentLiveCardTracker(opts: {
         out.push(snapshot(card));
       }
       return out;
+    },
+
+    getThreadModel(threadId: string): { model: string; confirmed: boolean } | undefined {
+      const taskId = taskIdByThread.get(threadId);
+      const thread = taskId !== undefined ? cards.get(taskId)?.threads.get(threadId) : undefined;
+      if (thread?.model) {
+        return {
+          model: thread.model,
+          confirmed:
+            thread.modelSource === 'runtime' ||
+            (lockSubagentModel && thread.modelSource === 'configured'),
+        };
+      }
+      const pendingModel = pendingThreadModels.get(threadId);
+      if (pendingModel?.model) {
+        return {
+          model: pendingModel.model,
+          confirmed:
+            pendingModel.source === 'runtime' ||
+            (lockSubagentModel && pendingModel.source === 'configured'),
+        };
+      }
+      return undefined;
     },
 
     clear(): void {

@@ -315,7 +315,8 @@ export function prepareSessionEvent(
       turnContinuationId: event.turnContinuationId,
     });
   }
-  if (event.type === 'account_usage' && event.source === 'codex' && !session.remoteHostId) {
+  if (event.type === 'account_usage' && event.source === 'codex' && !session.remoteHostId
+      && (event.data as { type?: unknown } | undefined)?.type !== 'codex/usage_receipt') {
     pendingCodexAccountUsageSnapshot = event.data;
   }
   if (event.type === 'status') {

@@ -35,6 +35,7 @@ import type { AgentEvent, AgentTaskUpdateEventData, UsageSnapshot } from '../../
 import type { AsyncQueue } from '../shared/async-queue.js';
 import { attachLiveGeneration } from '../shared/live-generation-snapshot.js';
 import { TokenSpeedMeter } from '../shared/token-speed.js';
+import { MODEL_SUBAGENT_USAGE } from '../shared/tool-lifecycle.js';
 import { RequestUsageTracker, type UsageSegment } from '../shared/usage-tracker.js';
 import {
   UPSTREAM_OVERLOAD_REASON,
@@ -1391,4 +1392,9 @@ function ensureThinkingBlock(
     });
   }
   return block;
+}
+
+export function piSubagentUsage(taskId: string, segmentId: string, includedInTurnTotal: boolean) {
+  const childId = JSON.stringify([taskId, segmentId.replace(/:\d+$/, '')]);
+  return { [MODEL_SUBAGENT_USAGE]: { childId, includedInTurnTotal } };
 }

@@ -1310,6 +1310,13 @@ describe('production Session event pipeline', () => {
     await h.dispose();
   });
 
+  it('does not write a child receipt as a Codex quota snapshot', async () => {
+    const h = harness();
+    h.emit(event('account_usage', { type: 'codex/usage_receipt', isSubagent: true }));
+    expect(effects.fn('recordCodexAccountUsageSnapshot')).not.toHaveBeenCalled();
+    await h.dispose();
+  });
+
   it.each([null, 'ssh-host'])(
     'only records local Codex account snapshots (remote=%s)',
     async (remoteHostId) => {

@@ -33,6 +33,7 @@ import type { UsageSnapshot } from '../../types/events.js';
  * band from the turn aggregate overcharges turns made of many smaller calls.
  */
 export interface UsageSegment {
+  requestBoundaryUnknown?: true;
   /** Stable only within the owning turn; used to merge split provider frames. */
   id?: string;
   /** Actual model for this request when the provider exposes it. */

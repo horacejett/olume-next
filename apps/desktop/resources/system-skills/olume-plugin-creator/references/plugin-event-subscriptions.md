@@ -104,11 +104,13 @@ cindy.onHostMessage(function (msg) {
 
 硬规则(主机代码强制):
 - **旁听 topic**:`turn`(轮次开始/结束,带 agent / 模型 / 耗时 / token 用量)、
-  `session`(会话创建 / 归档 / 切换——切换 = 用户把哪个会话切到台前,连续停留
+  `session`(会话创建 / 改名 / 归档 / 切换——切换 = 用户把哪个会话切到台前,连续停留
   同一会话不重发)、`activity`(思考 / 审批 / 等待用户输入的开始结束边界)。
   activity 只带 `sessionId` + `blockId` 或 `requestId`;**不会给 reasoning、工具
   input、命令、文件内容、计划正文、问题内容或答案**。旧插件不声明 activity 时行为
   完全不变;没声明的 topic 主机不投;
+- `turn` 主题的 `did-subagent-usage` 单独报告 Codex 子线程和 Pi 后台子代理的独立用量。读取 `data.sessionId`、`data.agent` 和 `data.requests[]`。这些分段带 `includedInTurnTotal: false`，可能在父回合结束后到达。按会话计入一次，不要归给收到事件时正在运行的回合。
+- 同一宿主进程和会话内，子代理明细用匿名的 `subagentId` 分组，用 `usageId` 去重。二者都不能代替 `requestId`。宿主不提供原始线程、工具调用或供应商消息 ID。
 - **只覆盖你自己的主会话**:orca worker、后台自动化会话不投(与你无关的噪音)。
   粒度到**轮次**:主会话里由 `/goal` 自动续跑、定时任务、hook 渠道发起的轮次不投,
   **连它们触发的审批与提问也不投**。

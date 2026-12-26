@@ -557,6 +557,7 @@ import {
   GhostSubscriptionGateway,
   GhostActivityTracker,
   GhostTurnTranslator,
+  isIndependentChildUsageReceipt,
   createGhostPrimarySessionFocusTracker,
   createGhostSessionFocusTracker,
   GhostTapPendingQueue,
@@ -2818,6 +2819,7 @@ export function createGhostSessionTap(sessionId: string): {
         agent: info.agentKind ?? 'unknown',
         now: () => Date.now(),
         sink: {
+          subagentUsage: (d) => gw.publish('turn', 'did-subagent-usage', d),
           turnStart: (d) => {
             gw.publish('turn', 'did-turn-start', d);
             activity?.beginTurn();
@@ -2852,7 +2854,9 @@ export function createGhostSessionTap(sessionId: string): {
       if (disposed) return;
       // 记来源要在过滤**之前**:自动化轮次的事件正是"当前轮次不是用户发起"的唯一线索。
       origin.noteEvent(ev);
-      if (ev.turnOrigin?.kind && ev.turnOrigin.kind !== 'user') return;
+      const isChildReceipt = ev.type === 'account_usage' && isIndependentChildUsageReceipt(ev.data);
+      const isUserTurn = !ev.turnOrigin?.kind || ev.turnOrigin.kind === 'user' || isChildReceipt;
+      if (!isUserTurn) return;
       if (state === 'eligible') {
         activity?.handleEvent(ev);
         translator?.handleEvent(ev);
