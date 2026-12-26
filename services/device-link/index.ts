@@ -38,6 +38,7 @@ import {
   text,
 } from "./protocol.ts";
 import { createTurnCredentialIssuer, type TurnConfiguration } from "./turn.ts";
+import { AUTOMATION_HOST, createAutomationHosts } from "./plugin-automation-host.ts";
 import { frameBytes } from "./frame-bytes.ts";
 
 import {
@@ -204,6 +205,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
   const sockets = new Set<Connection>();
   const routes = new Map<string, Connection>();
   const removing = new Set<string>();
+  const automationHosts = createAutomationHosts(options.dataDirectory, directory,
+    identity => !removing.has(deviceKey(identity)) && options.isSessionActive(identity));
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: WS_MAX_PAYLOAD_BYTES,
@@ -748,7 +751,22 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       }
       try {
         const delegationAction = providerDelegationAction(pathname);
-        if (tasks && (pathname === SHARED_TASK_PATH || pathname.startsWith(SHARED_TASK_PATH + "/"))) {
+        if (pathname === AUTOMATION_HOST || pathname === AUTOMATION_HOST + "/run") {
+          const method = request.method ?? "";
+          if (pathname === AUTOMATION_HOST ? method !== "GET" && method !== "PUT" : method !== "POST")
+            throw Error("BAD_REQUEST");
+          const query = new URL(request.url!, "http://localhost").searchParams;
+          if (method === "GET" ? query.size !== 1 || !query.has("key") : query.size !== 0)
+            throw Error("BAD_REQUEST");
+          const generation = directory.get(principal)?.authorization?.generation;
+          const input = method === "GET" ? { key: query.get("key") } : await readBody(request);
+          const current = method === "GET" ? principal : await authenticate(token);
+          if (deviceKey(current) !== deviceKey(principal) || current.sessionId !== principal.sessionId)
+            throw Error("UNAUTHORIZED");
+          if (generation !== directory.get(current)?.authorization?.generation)
+            throw new RelayError("FORBIDDEN", "请求期间设备登记已变更");
+          json(response, 200, automationHosts(current, method, input));
+        } else if (tasks && (pathname === SHARED_TASK_PATH || pathname.startsWith(SHARED_TASK_PATH + "/"))) {
           const original = principal;
           const input = request.method === "POST" ? await readBody(request, { maxBytes: 16 * 1024 }) : undefined;
           principal = await authenticate(token);

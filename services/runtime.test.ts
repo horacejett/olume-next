@@ -816,13 +816,13 @@ test('APNs 配置与推送密文故障不影响登录，推送拒绝注册并保
   ]);
 });
 
-async function connect(base: string, token: string) {
+async function connect(base: string, token: string, platform = 'darwin') {
   const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/device-link/ws', { headers: { Authorization: `Bearer ${token}` } });
   cleanup.push(async () => { socket.terminate(); });
   await once(socket, 'open');
   const ready = once(socket, 'message');
   socket.send(JSON.stringify({ v: 1, kind: 'hello', payload: {
-    deviceName: '合成电脑', platform: 'darwin', appVersion: 'test', busy: false, remoteControlEnabled: true,
+    deviceName: '合成电脑', platform, appVersion: 'test', busy: false, remoteControlEnabled: true,
   } }));
   const [message] = await ready;
   expect(JSON.parse(String(message)).kind).toBe('hello-ack');
@@ -838,6 +838,40 @@ async function assertLoginAndDevice(f: Awaited<ReturnType<typeof fixture>>, devi
   expect((await listed.json()).devices).toContainEqual(expect.objectContaining({ deviceId, online: true }));
   return pair;
 }
+
+test('插件主机沿用统一宿主的 PKCE 会话，重启保留选机，退出和同名设备重登不能续租', async () => {
+  const before = await fixture();
+  const alice = await assertLoginAndDevice(before, 'automation-pc');
+  const bob = await before.login('bob', 'automation-pc');
+  await connect(before.base, bob.accessToken);
+  const endpoint = '/api/device-link/plugin-automation-host';
+  const key = 'org.acme/contacts';
+  const query = endpoint + '?key=' + encodeURIComponent(key);
+  const run = { key, action: 'acquire', runId: 'synthetic' };
+  const phone = await before.login('alice', 'automation-mobile');
+  await connect(before.base, phone.accessToken, 'ios');
+  expect((await before.request(query, phone.accessToken)).status).toBe(403);
+  expect((await before.http(query)).status).toBe(401);
+  const result = await before.http(endpoint, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${alice.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, revision: 0, useThisDevice: true }),
+  });
+  expect(await result.json()).toMatchObject({ revision: 1, deviceId: 'automation-pc', isPrimary: true });
+  expect(await (await before.request(query, bob.accessToken)).json()).toMatchObject({ revision: 0, selected: false });
+  expect(await (await before.request(endpoint + '/run', alice.accessToken, run)).json()).toMatchObject({ granted: true });
+  await before.runtime.close();
+
+  const after = await fixture(before.root);
+  const renew = (token: string) => after.request(endpoint + '/run', token, { ...run, action: 'renew' });
+  expect(await (await renew(alice.accessToken)).json()).toMatchObject({ granted: true });
+  expect((await after.request('/api/auth/logout', alice.accessToken, {})).status).toBe(200);
+  expect((await renew(alice.accessToken)).status).toBe(401);
+  const replacement = await assertLoginAndDevice(after, 'automation-pc');
+  expect(await (await after.request(query, replacement.accessToken)).json())
+    .toMatchObject({ revision: 1, selected: false, deviceId: null });
+  expect(await (await renew(replacement.accessToken)).json()).toEqual({ granted: false, validForMs: 0 });
+});
 
 test('同端口登录签发的身份可访问设备和伙伴，退出立即同时撤销并断开中继', async () => {
   const f = await fixture();
