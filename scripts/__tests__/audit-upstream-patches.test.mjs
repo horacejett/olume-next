@@ -149,4 +149,15 @@ test("补丁回放按合并后结果计数，区分旧代码、历史版本、�
   git("commit", "-qm", "user test");
   check();
   assert.equal(table("apply.tsv.gz")[0].源码及测试, "路径或增删冲突");
+  // Matching an added test alone must never certify a missing production hunk.
+  write("probe.test.ts", "expect timeout");
+  commit("test only");
+  check();
+  assert.equal(table("apply.tsv.gz")[0].源码及测试, "路径或增删冲突");
+  write("probe.ts", "local heading\n1\n2\n3\n4\n5\nconst timeout = 20000;\n");
+  const applied = commit("apply fix under local brand");
+  check();
+  assert.equal(table("apply.tsv.gz")[0].源码及测试, "整组已匹配待核入口");
+  assert.equal(git("rev-parse", "HEAD"), applied);
+  assert.equal(git("write-tree"), git("rev-parse", "HEAD^{tree}"));
 });

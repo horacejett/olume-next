@@ -299,12 +299,17 @@ if (process.argv.slice(8).includes("--check-apply")) {
     execFileSync("git", [...flags, "read-tree", candidate], { env });
     for (const { id, pr, changes, title } of patches) {
       if (!changes.some(({ path }) => kind(path) === "源码")) continue;
+      const forward = changes.every(({ path, old }) => !!old === current.has(path));
+      // Only an exact added file may be removed by reversing the whole patch.
+      const reverse = changes.every(({ path, old, value }) =>
+        !!value === current.has(path) && (old || current.get(path) === value),
+      );
       let status;
       if (changes.every(({ path }) => current.get(path) === tip.get(path))) {
         status = "路径内容已同末版";
       } else if (changes.some(({ path, value }) => value !== tip.get(path))) {
         status = "与后续变更成组复核";
-      } else if (changes.some(({ path, old }) => !!old !== current.has(path))) {
+      } else if (!forward && !reverse) {
         status = "路径或增删冲突";
       } else if (changes.some(({ old, value }) =>
         [old, value].some((entry) => entry && !available.has(entry.split(":")[1])),
@@ -316,12 +321,17 @@ if (process.argv.slice(8).includes("--check-apply")) {
           "--no-textconv", "--binary", "--src-prefix=a/", "--dst-prefix=b/",
           id + "^1", id, "--",
         ], { maxBuffer: 256 * 1024 * 1024 });
-        const check = spawnSync("git", [...flags, "apply", "--check", "--cached", "--whitespace=nowarn", "-"], {
-          env, input: diff,
-        });
-        if (check.error) throw check.error;
-        if (check.status !== 0 && check.status !== 1) throw new Error(id + " " + check.stderr);
-        status = check.status === 0 ? "整组可应用待验收" : "上下文需适配";
+        const applies = (...direction) => {
+          const check = spawnSync("git", [
+            ...flags, "apply", "--check", "--cached", "--whitespace=nowarn", ...direction, "-",
+          ], { env, input: diff });
+          if (check.error) throw check.error;
+          if (check.status !== 0 && check.status !== 1) throw new Error(id + " " + check.stderr);
+          return check.status === 0;
+        };
+        if (forward && applies()) status = "整组可应用待验收";
+        else if (reverse && applies("--reverse")) status = "整组已匹配待核入口";
+        else status = forward ? "上下文需适配" : "路径或增删冲突";
       }
       results.push([id, pr, status, changes.length, title]);
     }
