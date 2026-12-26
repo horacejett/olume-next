@@ -825,6 +825,8 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
           )}
           <div className={cn(
             'flex items-center',
+            cardInfoPrRef && 'sidebar-pr-row',
+            cardInfoPrRef && cardInfoPieces.length > 1 && 'sidebar-pr-row--detailed',
             showInlineProjectIcon && cardInfoPrRef
               ? 'gap-x-[clamp(1px,calc(100%_-_112px),6px)]'
               : 'gap-1.5',
@@ -836,7 +838,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
               data-split-group-drag-handle={splitDragHandleActive ? 'true' : undefined}
               data-no-drag={splitDragHandleActive ? 'true' : undefined}
               draggable={splitDragHandleActive}
-              className="relative flex h-[22px] min-w-0 flex-1 items-center gap-0"
+              className="sidebar-pr-heading relative flex h-[22px] min-w-0 flex-1 items-center gap-0"
             >
               <span className={cn(
                 'flex shrink-0 items-center',
@@ -860,7 +862,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
                 />
               ) : (
                 <div className={cn(
-                  'flex min-w-0 flex-1 items-center overflow-x-clip',
+                  'flex min-w-0 flex-1 items-center overflow-x-clip sidebar-pr-title',
                   showInlineProjectIcon && cardInfoPrRef
                     ? 'gap-x-[clamp(1px,calc(25%_-_5px),4px)]'
                     : 'gap-1',
@@ -929,8 +931,9 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
 
             {/* 时间槽位:hover/菜单打开让位给 More/Archive(逻辑同对话列表)。
                 Agent 身份图标留在标题左侧，状态指示器改由下方右下角承担。 */}
-            {!isEditing && (
+            {(!isEditing || cardInfoPrRef) && (
               <TimeActionsSlot
+                isEditing={isEditing}
                 navigationOnly={navigationOnly}
                 pieces={cardInfoPieces}
                 prRef={cardInfoPrRef}
@@ -950,7 +953,6 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
                 onArchiveNow={() => onAction(session.id, 'archive-now')}
                 canUnarchive={!remoteWritesBlocked}
                 onUnarchive={handleUnarchiveSelect}
-                yieldToOrdinalBadge={ordinalBadgeLabel != null}
                 ordinalBadgeLabel={ordinalBadgeLabel}
               />
             )}
@@ -1213,12 +1215,8 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
         </div>
       )}
 
-      {/* mod+1..9 序号徽标(按住修饰键浮现,见 sessionOrdinalBadges):贴右上
-          时间槽位置(TimeActionsSlot 同步让位),卡片多行故不垂直居中;z-20
-          压过 hover 操作钮,pointer-events-none 不挡点击。前景色与时间同色系,
-          kbd 内 text-current + currentColor 底自动跟随。编辑态让位给重命名
-          输入框。 */}
-      {!isEditing && !archivePending && ordinalBadgeLabel != null && (
+      {/* 瀑布流卡片的快捷键固定在右上角，列表行由 TimeActionsSlot 渲染。 */}
+      {variant === 'card' && !isEditing && !archivePending && ordinalBadgeLabel != null && (
         <span
           className={cn(
             'pointer-events-none absolute right-2 top-2 z-20 flex',
@@ -1279,6 +1277,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
  *  交互逻辑与对话列表(SessionItem)一致。Agent 身份 / 草稿由左侧 SessionStatusIcon 承担；
  *  list 的右下状态指示器由 SidebarRightStatusIndicator 单独承担。 */
 function TimeActionsSlot({
+  isEditing,
   navigationOnly = false,
   pieces,
   prRef,
@@ -1294,9 +1293,9 @@ function TimeActionsSlot({
   onOpenMenu,
   onArchiveNow,
   onUnarchive,
-  yieldToOrdinalBadge = false,
   ordinalBadgeLabel,
 }: {
+  isEditing: boolean;
   navigationOnly?: boolean;
   pieces: readonly SessionInfoPiece[];
   prRef?: SessionPrRef;
@@ -1313,21 +1312,20 @@ function TimeActionsSlot({
   onArchiveNow: () => void;
   onUnarchive: () => void;
   /** mod+1..9 序号徽标出现时让位:徽标独占右缘,不与时间/badge 并排。 */
-  yieldToOrdinalBadge?: boolean;
   ordinalBadgeLabel?: string | null;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="group/slot relative ml-auto flex h-[22px] shrink-0 items-center justify-end">
+    <div inert={isEditing} className="sidebar-pr-slot group/slot relative ml-auto flex h-[22px] shrink-0 items-center justify-end">
       <div className="grid h-[22px] grid-cols-[max-content] items-center justify-items-end">
         {/* 默认内容:worktree + 信息槽;hover / 菜单打开 / archivePending 时淡出让位给操作钮。 */}
         <div
           className={cn(
             // duration 与操作钮的渐显同拍(120ms),让位/回归一进一出同步。
-            'col-start-1 row-start-1 flex items-center gap-1 transition-opacity duration-[120ms]',
+            'sidebar-pr-meta col-start-1 row-start-1 flex items-center gap-1 transition-opacity duration-[120ms]',
             !navigationOnly && !archivePending &&
               'group-hover/card:opacity-0 group-hover/card:w-0 group-hover/card:overflow-hidden group-focus-within/slot:opacity-0 group-focus-within/slot:w-0 group-focus-within/slot:overflow-hidden',
-            (menuOpen || yieldToOrdinalBadge) && 'opacity-0 w-0 overflow-hidden',
+            (menuOpen || ordinalBadgeLabel != null) && 'opacity-0 w-0 overflow-hidden',
             // 确认胶囊覆盖同一槽位时立即隐藏日期，避免 120ms 淡出期间文字叠在一起。
             archivePending && 'invisible opacity-0 w-0 overflow-hidden',
           )}
@@ -1355,8 +1353,12 @@ function TimeActionsSlot({
             {t('ccAgent.sidebar.sessionMenu.archived')}
           </Button>
         )}
-        {yieldToOrdinalBadge && ordinalBadgeLabel ? (
-          <span aria-hidden className="invisible col-start-1 row-start-1 inline-flex">
+        {ordinalBadgeLabel != null && !archivePending && !menuOpen ? (
+          <span className={cn(
+            'pointer-events-none z-20 col-start-1 row-start-1 inline-flex',
+            'group-hover/card:invisible group-focus-within/slot:invisible',
+            isActive ? 'text-sidebar-item-active-foreground' : 'text-[var(--text-tertiary)]',
+          )}>
             <SessionOrdinalBadgeKbd label={ordinalBadgeLabel} />
           </span>
         ) : null}

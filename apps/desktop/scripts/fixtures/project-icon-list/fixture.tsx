@@ -1,5 +1,6 @@
 import { setProjectSettings, useProjectSettings } from '../../../src/renderer/state/headerProjectMenu';
 import { ProjectSettingsDialog } from '../../../src/renderer/features/cc-agent/sidebar/ProjectSettingsDialog';
+import { setSessionOrdinalBadges } from '../../../src/renderer/features/cc-agent/sidebar/sessionOrdinalBadges';
 import { SessionEntryList } from '../../../src/renderer/features/cc-agent/sidebar/SessionEntryList';
 import { sessionRowKey } from '../../../src/renderer/features/cc-agent/sidebar/sessionRowKey';
 import { useState } from 'react';
@@ -15,6 +16,15 @@ if (!crypto.randomUUID) {
 }
 setDataOwnerGeneration('fixture', 1);
 const noop = () => {};
+// 这里只挂载任务列表，模拟外层侧栏按下和松开修饰键时发布的快捷键序号。
+if (ctx.data.flat) {
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Control') setSessionOrdinalBadges(new Map([['demo-3-0', 'Ctrl+5']]));
+  });
+  window.addEventListener('keyup', event => {
+    if (event.key === 'Control') setSessionOrdinalBadges(null);
+  });
+}
 const examples = [
   ['OLUME', null, ['完善项目设置界面，让桌面和手机保持一致', '检查手机端交互']],
   ['移动客户端', ctx.data.gradient ? 'symbol:Smartphone:gradient-ocean' : 'symbol:Smartphone:blue', ['适配窄屏布局']],
@@ -30,6 +40,7 @@ const projects = examples.map(([name, icon, tasks], i) => ({
   deviceLinkConnectionStatus: null, segments: 1, latestActivityAt: '',
   sessions: tasks.map((title, j) => ({id:`demo-${i}-${j}`, title, status:'active', source:'manual',
     createdAt:new Date().toISOString(), updatedAt:new Date().toISOString(), agentKind:'codex',
+    ...(i === 3 && ctx.data.flat ? { preview: '确认文案后可以发布', totalTokenUsage: 240000, totalCostUsd: 12.34 } : {}),
     pinnedAt:null, sdkSessionId:null, remoteHostId:null, deviceLinkDeviceId:null, workspaceKind:'project',
     workingDir:`/Projects/${name}`, _count:{messages:5}} as Session)),
 }));

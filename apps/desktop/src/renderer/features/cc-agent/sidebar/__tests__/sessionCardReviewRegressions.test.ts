@@ -203,17 +203,12 @@ describe('SessionCard review regressions', () => {
     expect(sessionCardSource).toContain(
       "'hidden group-hover/card:flex group-focus-within/slot:flex'",
     );
-    expect(sessionItemSource).toContain('invisible col-start-1 row-start-1 inline-flex');
-    expect(sessionItemSource).toContain('<SessionOrdinalBadgeKbd label={ordinalBadgeLabel} />');
+    for (const source of [sessionItemSource, sessionCardSource]) {
+      expect(source).toContain('pointer-events-none z-20 col-start-1 row-start-1 inline-flex');
+      expect(source).toContain('<SessionOrdinalBadgeKbd label={ordinalBadgeLabel} />');
+      expect(source).not.toContain('invisible col-start-1 row-start-1 inline-flex');
+    }
     expect(sessionOrdinalBadgeSource).toContain('rounded-[4px]');
-    expect(sessionCardSource).toContain('invisible col-start-1 row-start-1 inline-flex');
-    expect(sessionCardSource).toContain('<SessionOrdinalBadgeKbd label={ordinalBadgeLabel} />');
-    expect(sessionItemSource).not.toContain(
-      'invisible col-start-1 row-start-1 inline-flex h-6 items-center px-1.5 py-[2px] text-11 leading-none',
-    );
-    expect(sessionCardSource).not.toContain(
-      'invisible col-start-1 row-start-1 inline-flex h-5 items-center px-1.5 py-[2px] text-11 leading-none',
-    );
   });
 
   it('keeps card info anchored to the bottom meta row and lets pinned meta truncate beside the status indicator', () => {

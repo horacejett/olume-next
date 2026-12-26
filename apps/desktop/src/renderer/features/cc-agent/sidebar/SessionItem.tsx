@@ -1,3 +1,4 @@
+import './sessionPrRow.css';
 import { SessionTaskMenu } from './SessionTaskMenu';
 import { TaskTagMenuSection, TaskTagEditor, TaskTagDots } from '@/features/task-tags/TaskTags';
 import { Button } from '@/components/ui/button';
@@ -454,6 +455,7 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   const leftIconRunning = sessionActivity.currentTurnActive === true;
   const rightStatusKind = resolveSidebarRightStatus(sessionActivity);
   const showRightStatus = rightStatusKind !== 'time';
+  const showPrInfo = infoPrRef != null && !showRightStatus;
   const remoteIconKind = session.deviceLinkDeviceId
     ? 'device-link'
     : session.remoteHostId
@@ -1037,6 +1039,8 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
         // 自动任务行 Agent → Timer 延续原 Clock 的 6px,Timer → 标题也为 6px。
         // rounded-full:hover/active 底与顶部导航行、项目行同款药丸形。
         'group relative flex h-8 w-full items-center rounded-full',
+        showPrInfo && 'sidebar-pr-row sidebar-pr-row--compact',
+        showPrInfo && infoPieces.length > 1 && 'sidebar-pr-row--detailed',
         !isEditing && hasAutomationMeta ? 'gap-1.5' : 'gap-2.5',
         'select-none',
         // 缩进 + padding(见文件头注释的文字列对齐口径):
@@ -1127,7 +1131,7 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
           data-no-drag={splitDragHandleActive ? 'true' : undefined}
           draggable={splitDragHandleActive}
           className={cn(
-            'min-w-0 flex flex-1 items-center overflow-x-clip',
+            'min-w-0 flex flex-1 items-center overflow-x-clip sidebar-pr-title',
             showInlineProjectIcon && infoPrRef
               ? 'gap-x-[clamp(1px,calc(25%_-_5px),6px)]'
               : 'gap-1.5',
@@ -1200,8 +1204,8 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
           完整菜单仍走右键。槽宽跟可见内容走:平时信息槽有多宽占多宽,「任务信息 =
           无」且无状态、无 worktree 时宽度归零。hover / 菜单打开时按钮入流,
           槽宽取信息层与按钮的较大值——不再绝对定位盖到标题上。 */}
-      {!isEditing && (
-        <div className="group/slot relative ml-auto flex h-6 shrink-0 items-center justify-end">
+      {(!isEditing || showPrInfo) && (
+        <div inert={isEditing} className="sidebar-pr-slot group/slot relative ml-auto flex h-6 shrink-0 items-center justify-end">
           {/* 任务信息同步 fade-out:hover/菜单打开/archivePending 时
               一起让位,确保只有 action buttons 占住右侧。fade 容器复用同一份条件,
               避免两个元素 fade 时机不一致产生闪烁。
@@ -1212,7 +1216,7 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
           <div className="grid h-6 grid-cols-[max-content] items-center justify-items-end">
             <div
               className={cn(
-                'col-start-1 row-start-1 flex items-center gap-1',
+                'sidebar-pr-meta col-start-1 row-start-1 flex items-center gap-1',
                 // duration 与 action 按钮组的渐显同拍(120ms),让位/回归一进一出同步。
                 'transition-opacity duration-[120ms]',
                 !navigationOnly && !archivePending &&
@@ -1254,8 +1258,13 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
                 className="invisible col-start-1 row-start-1 inline-block h-6 w-14"
               />
             )}
-            {ordinalBadgeLabel != null && (
-              <span aria-hidden className="invisible col-start-1 row-start-1 inline-flex">
+            {/* 序号随信息槽一起换行，直接占用自身宽度，避免绝对定位盖住标题。 */}
+            {ordinalBadgeLabel != null && !archivePending && !menuPos && (
+              <span className={cn(
+                'pointer-events-none z-20 col-start-1 row-start-1 inline-flex',
+                'group-hover:invisible group-focus-within/slot:invisible',
+                isActive ? 'text-sidebar-item-active-foreground' : 'text-sidebar-action-icon',
+              )}>
                 <SessionOrdinalBadgeKbd label={ordinalBadgeLabel} />
               </span>
             )}
@@ -1323,22 +1332,6 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
             )}
           </div>
         </div>
-      )}
-
-      {/* mod+1..9 序号徽标(按住修饰键浮现,见 sessionOrdinalBadges):绝对定位
-          在右侧时间槽位置(与行 pr-2 对齐),时间/badge 容器同步让位淡出;
-          z-20 压过 hover 操作钮,pointer-events-none 不挡点击。前景色给到
-          容器:普通行次级灰、active 反色行用 active foreground,kbd 内
-          text-current + currentColor 底自动跟随。编辑态让位给重命名输入框。 */}
-      {!isEditing && ordinalBadgeLabel != null && (
-        <span
-          className={cn(
-            'pointer-events-none absolute inset-y-0 right-2 z-20 flex items-center',
-            isActive ? 'text-sidebar-item-active-foreground' : 'text-sidebar-action-icon',
-          )}
-        >
-          <SessionOrdinalBadgeKbd label={ordinalBadgeLabel} />
-        </span>
       )}
 
       {/* 右键菜单：与 ProjectNode 同款 coordinate-anchored DropdownMenu —

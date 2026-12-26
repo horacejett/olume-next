@@ -1,0 +1,106 @@
+/* 由任务行的可用宽度决定是否换行，窗口宽度无法反映侧栏拖动。
+   PR 信息和操作共用一个槽位，悬停或键盘聚焦时保持行高不变。 */
+.sidebar-pr-row {
+  container: sidebar-pr / inline-size;
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.sidebar-pr-row .sidebar-title-marquee {
+  min-width: min(100%, 3 * var(--text-sm));
+}
+
+.sidebar-pr-slot[inert] {
+  display: none;
+}
+
+.sidebar-pr-row--compact {
+  height: auto;
+  min-height: 2rem;
+  padding-block: 0.25rem;
+  border-radius: 1rem;
+}
+
+/* 一组身份徽标、两字标题和 PR 需要约 12rem。另选了时间、用量等字段时提前换行。 */
+.sidebar-pr-row--detailed {
+  --sidebar-pr-details: multiple;
+}
+
+@container sidebar-pr (max-width: 12rem) or ((max-width: 19rem) and style(--sidebar-pr-details: multiple)) {
+  /* 改名时锁定原有信息高度，避免下方任务跟随输入框跳动。 */
+  .sidebar-pr-slot[inert] {
+    display: flex;
+    visibility: hidden;
+  }
+
+  .sidebar-pr-slot {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  /* 时间、费用和 PR 同时显示时按字段折行，操作浮现时保留信息层高度。 */
+  .sidebar-pr-heading,
+  .sidebar-pr-slot,
+  .sidebar-pr-slot > .grid {
+    height: auto;
+    min-height: 22px;
+  }
+
+  .sidebar-pr-slot > .grid {
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 保持折行宽度，覆盖悬停期间的 w-0，不触发额外换行。 */
+  .sidebar-pr-meta {
+    min-width: 100%;
+    justify-content: flex-end;
+  }
+
+  /* 淡出的信息仍参与布局，隐藏时让出全部点击区域。 */
+  .sidebar-pr-row:hover .sidebar-pr-meta,
+  .sidebar-pr-slot:focus-within .sidebar-pr-meta,
+  .sidebar-pr-meta.opacity-0 {
+    pointer-events: none;
+  }
+
+  .sidebar-pr-meta > span {
+    line-height: 1rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0;
+  }
+
+  /* 改名框和常态标题均预留 24px，切换时不移动后续任务。 */
+  .sidebar-pr-row--compact .sidebar-pr-slot,
+  .sidebar-pr-row--compact .sidebar-pr-title {
+    min-height: 1.5rem;
+  }
+
+  /* 标题优先使用余量。固定标识过多时换行，不能挤掉定时任务按钮和图标。 */
+  .sidebar-pr-title {
+    flex-wrap: wrap;
+    gap: 0.125rem;
+  }
+
+  .sidebar-title-marquee {
+    flex: 1 1 calc(3 * var(--text-sm));
+    max-width: max-content;
+  }
+
+  [data-project-source] {
+    flex: 1 1 14px;
+    max-width: max-content;
+  }
+}
+
+/* 两项都开启时，极窄行用项目图标及其完整名称提示，避免露出半个字。 */
+@container sidebar-pr (max-width: 9rem) {
+  [data-project-source]:has(> :nth-child(2)) {
+    flex: 0 0 14px;
+  }
+
+  [data-project-source] > .truncate:not(:first-child) {
+    display: none;
+  }
+}
