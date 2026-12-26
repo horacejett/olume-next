@@ -16,6 +16,7 @@ import { execFile, type ChildProcess, type ExecFileOptions } from 'node:child_pr
 import os from 'node:os';
 import path from 'node:path';
 
+import { isLowPriorityGitScope } from './gitPriority';
 import { killProcessTree } from '../scheduler-host/proc-util';
 import { withCrossProcessLock } from '../device-link/crossProcessLock';
 import { createLogger } from '../logger';
@@ -67,6 +68,10 @@ export class GitExecError extends Error {
 }
 
 export interface GitExecOpts {
+  /** Read-only maintenance must not extend the global safe.directory list. */
+  repairSafeDirectory?: boolean;
+  lowPriority?: boolean;
+  assertBeforeSpawn?: () => void;
   /** 额外的环境变量, 会与 process.env 合并(后者优先级低)。常见: { LC_ALL: 'C' } */
   extraEnv?: Record<string, string>;
   /**
@@ -229,6 +234,8 @@ function execFileOnce(
     const remaining = remainingDeadlineMs(opts?.deadlineAtMs, args);
     const timeoutMs = remaining === undefined ? opts?.timeoutMs
       : Math.min(remaining, opts?.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : remaining);
+    opts?.assertBeforeSpawn?.();
+    const lowPriority = opts?.lowPriority ?? isLowPriorityGitScope();
     const diagnostic = beginExecFileDiagnostic('worktree.git');
     // 超时不走 execFile 内建 timeout:它只终止直接子进程,且回调要等 stdout/stderr
     // 流关闭——被后代进程继承并占住时回调可能远超 deadline 才来。这里自管定时器,
@@ -334,7 +341,16 @@ function execFileOnce(
           resolveWithResult({ stdout: stdoutStr, stderr: stderrStr });
         },
       );
-      if (child.pid !== undefined) opts?.onSpawn?.(child.pid);
+      if (child.pid !== undefined) {
+        if (lowPriority) {
+          try {
+            os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+          } catch {
+            // A short-lived probe can exit before the priority change.
+          }
+        }
+        opts?.onSpawn?.(child.pid);
+      }
     } catch (error) {
       const cause = error instanceof Error ? error : new Error(String(error));
       rejectWithGitError(
@@ -646,7 +662,7 @@ export async function gitExec(
     // spawn ENOENT(git 未安装) 也走 GitExecError, 这里不该重试
     if (err.cause?.code === 'ENOENT') throw err;
 
-    if (/dubious ownership/i.test(err.stderr)) {
+    if (opts?.repairSafeDirectory !== false && /dubious ownership/i.test(err.stderr)) {
       const dubiousPath = extractDubiousPath(err.stderr) ?? cwd;
       if (dubiousPath) {
         try {

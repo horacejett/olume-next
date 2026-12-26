@@ -7,9 +7,11 @@
  */
 
 import { createLogger } from '../logger';
+import { snapshotNoHooksArgs } from './isolatedGitExec';
 import { gitExec, GitExecError } from '../worktree/gitExec';
 
 const log = createLogger('git-snapshot');
+const cleanupGitOpts = { timeoutMs: 5_000, lowPriority: true, repairSafeDirectory: false };
 
 export const SAVEPOINT_REF_NAMESPACE = 'refs/cindy/savepoints/';
 
@@ -48,7 +50,11 @@ export async function readSavepointTip(
 }
 
 /** Deletes the session's savepoint chain ref. Best-effort and silent. */
-export async function deleteSavepointRef(repoRoot: string, sessionId: string): Promise<void> {
+export async function deleteSavepointRef(
+  repoRoot: string,
+  sessionId: string,
+  evidence?: { expectedSha: string; isCurrent: () => boolean },
+): Promise<void> {
   let ref: string;
   try {
     ref = savepointRefForSession(sessionId);
@@ -56,7 +62,12 @@ export async function deleteSavepointRef(repoRoot: string, sessionId: string): P
     return;
   }
   try {
-    await gitExec(['update-ref', '-d', ref], repoRoot);
+    const noHooksArgs = await snapshotNoHooksArgs();
+    if (evidence && !evidence.isCurrent()) return;
+    // A newer tip is no longer the orphan whose owner we checked.
+    const expected = evidence ? [evidence.expectedSha] : [];
+    // Never follow a symbolic ref out of the savepoint namespace.
+    await gitExec([...noHooksArgs, 'update-ref', '--no-deref', '-d', ref, ...expected], repoRoot, cleanupGitOpts);
   } catch (err) {
     log.debug('[savepoint-refs] delete ref failed (ignored)', {
       sessionId,
@@ -72,6 +83,7 @@ export async function listSavepointRefs(
   const { stdout } = await gitExec(
     ['for-each-ref', '--format=%(refname)%00%(objectname)', SAVEPOINT_REF_NAMESPACE],
     repoRoot,
+    cleanupGitOpts,
   );
   const out: Array<{ sessionId: string; sha: string }> = [];
   for (const line of stdout.split('\n')) {

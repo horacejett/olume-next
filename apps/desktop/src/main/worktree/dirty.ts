@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { gitExec } from './gitExec';
+import { isLowPriorityGitScope } from './gitPriority';
 import { createLogger } from '../logger';
 
 const log = createLogger('worktree:dirty');
@@ -10,7 +11,11 @@ const log = createLogger('worktree:dirty');
 /** git status --porcelain 非空 = dirty。git 执行失败时保守视为 dirty（不删）。 */
 export async function isWorktreeDirty(worktreePath: string): Promise<boolean> {
   try {
-    const { stdout } = await gitExec(['status', '--porcelain'], worktreePath);
+    const { stdout } = isLowPriorityGitScope()
+      ? await gitExec(['status', '--porcelain'], worktreePath, {
+        timeoutMs: 5_000, repairSafeDirectory: false, extraEnv: { GIT_OPTIONAL_LOCKS: '0' },
+      })
+      : await gitExec(['status', '--porcelain'], worktreePath);
     return stdout.trim().length > 0;
   } catch {
     return true;

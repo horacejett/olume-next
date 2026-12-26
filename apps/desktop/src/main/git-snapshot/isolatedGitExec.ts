@@ -61,6 +61,11 @@ async function discoveredDriverIsolationArgs(
   return gitDriverIsolationArgs(stdout);
 }
 
+export async function snapshotNoHooksArgs(): Promise<string[]> {
+  const hooksPath = await getEmptyHooksDir();
+  return ['-c', `core.hooksPath=${hooksPath.replace(/\\/g, '/')}`];
+}
+
 export async function isolatedGitExec(
   args: readonly string[],
   cwd?: string,
