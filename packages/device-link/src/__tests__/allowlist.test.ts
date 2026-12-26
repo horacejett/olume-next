@@ -105,6 +105,10 @@ describe('REMOTE_INVOKE_ALLOWLIST', () => {
     }
   });
 
+  it('allows the read-only session nav-index query for message navigation rail', () => {
+    expect(REMOTE_INVOKE_ALLOWLIST.has('local-db:messages:nav-index')).toBe(true);
+  });
+
   it('放行订阅价值历史汇总只读聚合(远程会话底部 $ chip 的历史初值查被控端)', () => {
     expect(REMOTE_INVOKE_ALLOWLIST.has('local-db:messages:estimatedSessionValue')).toBe(true);
   });

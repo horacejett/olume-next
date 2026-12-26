@@ -127,7 +127,7 @@ import { requestPluginOauth, invalidatePluginOauth } from '../plugin-oauth/runti
 import { dispatchLocalInvoke } from './invoke-registry';
 import {
   assertRemoteBotInvocationAllowed, projectRemoteSessionResult, projectRemoteBotPush,
-  hasRemoteBotSessionLookup, setRemoteBotSessionLookup,
+  hasRemoteBotSessionLookup, setRemoteBotSessionLookup, NAV_INDEX_CHANNEL,
 } from './remoteBotSessionBoundary.js';
 import { getControllerPlatform } from './controllerPlatform';
 import { getDeviceLinkInvokeContext, runDeviceLinkInvokeContext } from './invoke-context';
@@ -143,7 +143,7 @@ import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import { withAgentNetMediaTarget } from './agentNetMediaRouting.js';
 import { fetchLocalMediaToOss } from './mediaFetch';
 import { assertBotHistoryFileAvailable, botHistoryFileUnavailable, fetchBotHistoryFile, getBotHistoryFileKind } from './botHistoryAudio.js';
-import { admitInboxInvoke, expiredInboxReceipt, inboxReceiptAccess, inboxSendGuard, isInboxInvoke } from './inboxInvoke.js';
+import { admitInboxInvoke, expiredInboxReceipt, inboxReceiptAccess, inboxSendGuard, isInboxInvoke, receiptSendGuard } from './inboxInvoke.js';
 import { BOT_IMAGE_UNAVAILABLE, botImageAccess, fetchBotHistoryImage, isBotHistoryImage } from './botHistoryImage.js';
 import { MAX_SHARED_TASK_TOPICS, refreshSharedTaskPeer, releaseSharedTaskWatchesOnWorkdirChange } from './sharedTaskDispatch.js';
 import { admitSharedTaskFsWatchTopics } from './sharedTaskFileAccess.js';
@@ -1034,6 +1034,8 @@ interface CachedRemoteInvokeResult {
   fingerprint: string;
 }
 const completedRemoteInvokeResults = new Map<string, CachedRemoteInvokeResult>();
+// 索引是只读快照。重放时沿用首次受理的授权，重查同一页以覆盖删除、撤回和清空。
+const navIndexAccess = new WeakMap<InvokeResultPayload, () => void>();
 let completedRemoteInvokeResultBytes = 0;
 interface InFlightRemoteInvoke {
   channel?: string;
@@ -3437,11 +3439,18 @@ function sanitizeMessageInvokeResult(
 }
 
 async function authorizeRemoteBotResult(
-  channel: string | undefined, args: unknown[] | undefined, result: InvokeResultPayload,
+  src: string, channel: string | undefined, args: unknown[] | undefined, result: InvokeResultPayload,
 ): Promise<InvokeResultPayload> {
   return withRemoteDbAdmission(channel, async () => {
     if (!result.ok) return result;
     try {
+      if (channel === NAV_INDEX_CHANNEL) {
+        const assertCurrent = navIndexAccess.get(result);
+        if (!assertCurrent || !args) throw new Error('Missing navigation read authorization');
+        assertCurrent();
+        const read = runInvoke(src, { channel, args }, new RemoteInvokeTiming(), assertCurrent);
+        return settleRemoteInvokeWithOrphanDeadline(read, src, channel, args);
+      }
       if (channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0])) {
         await botImageAccess(result.result).verify();
         return result;
@@ -3477,7 +3486,7 @@ function isBotTopicChannel(channel: string | undefined): boolean {
 }
 
 function needsBotResultCheck(channel?: string, args?: unknown[]): boolean {
-  return isInboxInvoke(channel, args) || hasRemoteBotSessionLookup() || isBotTopicChannel(channel) ||
+  return channel === NAV_INDEX_CHANNEL || isInboxInvoke(channel, args) || hasRemoteBotSessionLookup() || isBotTopicChannel(channel) ||
     (channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0]));
 }
 
@@ -3491,7 +3500,7 @@ async function sendAuthorizedInvokeResultSafe(
   const [client, src] = args;
   const epoch = remoteInvokeLinkEpoch.get(src) ?? 0;
   const owner = broadcastTap.captureDataOwnerBroadcastScope();
-  args[3] = await authorizeRemoteBotResult(args[4], args[5], args[3]);
+  args[3] = await authorizeRemoteBotResult(src, args[4], args[5], args[3]);
   if (activeClient !== client || (remoteInvokeLinkEpoch.get(src) ?? 0) !== epoch || !broadcastTap.isDataOwnerBroadcastScopeCurrent(owner)) return true;
   const admission = currentRemoteInvokeAdmissionFailure(src);
   if (admission) args[3] = admission;
@@ -3596,7 +3605,12 @@ function trySendInvokeResult(
   if (isProviderSharePeer(src) && channel === PROVIDER_SHARE_INSIGHTS_CHANNEL && result.ok
     && !providerShareAccess?.insightsCurrent?.(src, result.result)) result = PROVIDER_SHARE_ACCESS_FAILURE;
   const inboxGuard = result.ok && isInboxInvoke(channel, args) ? inboxSendGuard(channel, result.result) : undefined;
-  if (inboxGuard && !inboxGuard.isAuthorized()) result = inboxGuard.revokedPayload;
+  const sendGuard = inboxGuard ?? (result.ok && channel === NAV_INDEX_CHANNEL
+    ? receiptSendGuard(navIndexAccess.get(result), {
+        ok: false, error: { code: 'IPC_ERROR', message: '[NOT_FOUND] Session does not exist' },
+      })
+    : undefined);
+  if (sendGuard && !sendGuard.isAuthorized()) result = sendGuard.revokedPayload;
   if (result.ok && channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0])) {
     try {
       botImageAccess(result.result).assertCurrent();
@@ -3606,7 +3620,7 @@ function trySendInvokeResult(
   }
   let candidate = result;
   try {
-    if (inboxGuard) client.sendInvokeResult(src, requestId, candidate, inboxGuard);
+    if (sendGuard) client.sendInvokeResult(src, requestId, candidate, sendGuard);
     else client.sendInvokeResult(src, requestId, candidate);
     return { sent: true, result: candidate };
   } catch (err) {
@@ -3634,7 +3648,9 @@ function trySendInvokeResult(
       }
       candidate = channel === 'local-db:sessions:get-many'
         ? { ok: false, error: { code: 'IPC_ERROR', message: '[PRECONDITION_FAILED] REMOTE_SESSION_BATCH_TOO_LARGE' } }
-        : { ok: false, error: { code, message } };
+        : channel === NAV_INDEX_CHANNEL
+          ? { ok: false, error: { code: 'IPC_ERROR', message: '[PRECONDITION_FAILED] REMOTE_NAV_INDEX_TOO_LARGE' } }
+          : { ok: false, error: { code, message } };
       try {
         client.sendInvokeResult(src, requestId, candidate);
         return { sent: true, result: candidate };
@@ -3768,7 +3784,7 @@ function flushAuthorizedBotOutboxEntry(key: string, queued: QueuedRemoteInvokeRe
   botInvokeOutboxChecks.add(key);
   const owner = broadcastTap.captureDataOwnerBroadcastScope();
   const epoch = remoteInvokeLinkEpoch.get(queued.src) ?? 0;
-  void authorizeRemoteBotResult(queued.channel, queued.args, queued.result).then((result) => {
+  void authorizeRemoteBotResult(queued.src, queued.channel, queued.args, queued.result).then((result) => {
     if (remoteInvokeResultOutbox.get(key) !== queued || activeClient !== client ||
         (remoteInvokeLinkEpoch.get(queued.src) ?? 0) !== epoch || !broadcastTap.isDataOwnerBroadcastScopeCurrent(owner)) return;
     sendInvokeResultSafe(client, queued.src, queued.requestId,
@@ -4303,6 +4319,7 @@ function isRemoteTaskPage(payload: InvokePayload): boolean {
 // 在入站帧进入异步队列前固定连接和账号，翻页过程同样需要校验。
 function captureLinkedAccess(src: string, payload: InvokePayload | undefined, client = activeClient) {
   if (!payload || (payload.channel !== DL_SESSION_HANDOFF_CHANNEL && payload.channel !== 'maker:subscription-accounts' &&
+      payload.channel !== NAV_INDEX_CHANNEL &&
       !isRemoteTaskPage(payload) && !isInboxInvoke(payload.channel, payload.args) &&
       !imageInputChannels.has(payload.channel) &&
       !(payload.channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(payload.args?.[0])))) return;
@@ -4311,14 +4328,16 @@ function captureLinkedAccess(src: string, payload: InvokePayload | undefined, cl
   const epoch = remoteInvokeLinkEpoch.get(src);
   const connection = controllerConnectionEpochByDevice.get(src);
   const generation = controllerLinkGenerationByDevice.get(src);
-  const inbox = isInboxInvoke(payload.channel, payload.args);
+  const navIndex = payload.channel === NAV_INDEX_CHANNEL;
+  const checkInbound = navIndex || isInboxInvoke(payload.channel, payload.args);
   const inbound = acceptedLinkControllers.get(src);
   const linked = client && activeClient === client && !!inbound &&
     broadcastTap.isDataOwnerBroadcastScopeCurrent(owner);
   return () => {
     if (!linked || activeClient !== client || client.getStatus() !== 'online' ||
         !acceptedLinkControllers.has(src) || !isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
-        (inbox && (!inbound || acceptedLinkControllers.get(src) !== inbound ||
+        (navIndex && (!db?.userId || db.userId !== owner.ownerStamp?.dataOwnerId || client.getSelfDeviceId() === src)) ||
+        (checkInbound && (!inbound || acceptedLinkControllers.get(src) !== inbound ||
           !broadcastTap.isDataOwnerBroadcastScopeCurrent(inbound.owner) ||
           (client.getInboundSessionToken && (!inbound.token || client.getInboundSessionToken(src) !== inbound.token)))) ||
         !db || getCurrentDbClientSnapshot() !== db || !broadcastTap.isDataOwnerBroadcastScopeCurrent(owner) ||
@@ -4337,7 +4356,7 @@ export async function runInvoke(
   timing = new RemoteInvokeTiming(),
   assertLinkedAccess = captureLinkedAccess(src, payload),
 ): Promise<InvokeResultPayload> {
-  if (isInboxInvoke(payload?.channel, payload?.args) && !isSameAccountController(src)) {
+  if ((payload?.channel === NAV_INDEX_CHANNEL || isInboxInvoke(payload?.channel, payload?.args)) && !isSameAccountController(src)) {
     return { ok: false, error: { code: 'ACCESS_REVOKED', message: 'Same-account controller required' } };
   }
   if (isProviderSharePeer(src)) return runProviderShareInvoke(src, payload, timing);
@@ -4930,6 +4949,7 @@ async function executeRemoteInvoke(
       ? admitInboxInvoke(src, payload.channel, args, assertLinkedAccess, () => activeClient?.getSelfDeviceId() ?? null)
       : undefined;
     const taskAction = payload.channel === DL_SESSION_HANDOFF_CHANNEL || !!inbox;
+    const navIndex = payload.channel === NAV_INDEX_CHANNEL;
     const assertTopicAccess = topic ? () => {
       if (!isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
           activeClient !== topicClient || (remoteInvokeLinkEpoch.get(src) ?? 0) !== topicEpoch ||
@@ -4937,11 +4957,12 @@ async function executeRemoteInvoke(
         throw new Error('[ACCESS_REVOKED] Remote control is no longer allowed');
       }
     } : undefined;
-    const taskPage = isRemoteTaskPage(payload);
+    const taskPage = isRemoteTaskPage(payload) || navIndex;
     const assertAccess = inbox?.assertCurrent ?? (taskAction || taskPage ? assertLinkedAccess : assertTopicAccess);
     assertAccess?.();
-    if (topic || hasRemoteBotSessionLookup()) await timing.measure('authorizeBefore', () => assertRemoteBotInvocationAllowed(args, payload.channel));
+    if (topic || navIndex || hasRemoteBotSessionLookup()) await timing.measure('authorizeBefore', () => assertRemoteBotInvocationAllowed(args, payload.channel));
     inbox?.assertCurrent();
+    if (navIndex) assertLinkedAccess?.();
     const listingCapabilities = payload.channel === 'maker:provider:list'
       ? invokeControllerCapabilities(payload)
       : [];
@@ -4984,7 +5005,7 @@ async function executeRemoteInvoke(
       ),
     ));
     handlerCompleted = true;
-    if (topic || hasRemoteBotSessionLookup()) await timing.measure('authorizeAfter', () => assertRemoteBotInvocationAllowed(args, payload.channel));
+    if (topic || navIndex || hasRemoteBotSessionLookup()) await timing.measure('authorizeAfter', () => assertRemoteBotInvocationAllowed(args, payload.channel));
     assertAccess?.();
     if (!broadcastTap.isDataOwnerBroadcastScopeCurrent(invocationOwner)) throw new Error('[NOT_FOUND] Session does not exist');
     if (getDeviceLinkInvokeContext()?.sharedTask?.isCurrent() === false &&
@@ -5008,6 +5029,11 @@ async function executeRemoteInvoke(
       : projected;
     if (!broadcastTap.isDataOwnerBroadcastScopeCurrent(invocationOwner)) throw new Error('[NOT_FOUND] Session does not exist');
     if (taskPage) assertAccess?.();
+    if (navIndex && assertLinkedAccess) {
+      const page: InvokeResultPayload = { ok: true, result: decorated };
+      navIndexAccess.set(page, assertLinkedAccess);
+      return page;
+    }
     return { ok: true, result: inbox ? await inbox.project(decorated) : decorated };
   } catch (err) {
     // 被控端 handler 的 throwIpcError `[CODE] message` 原样透传,

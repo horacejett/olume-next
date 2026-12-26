@@ -139,8 +139,21 @@ function botIdForResource(id: string): string {
   return /^(?:settings|todos|working):([^/]+)/.exec(id)?.[1] ?? id;
 }
 
+export const NAV_INDEX_CHANNEL = 'local-db:messages:nav-index';
+
 /** Resolve channel-specific Bot IDs before checking generic Session references. */
 export async function assertRemoteBotInvocationAllowed(args: unknown[], channel = ''): Promise<void> {
+  if (channel === NAV_INDEX_CHANNEL) {
+    const id = args[0];
+    if (!Array.isArray(args) || args.length > 2 || typeof id !== 'string' || !id.trim()) {
+      throw new Error('[INVALID_PARAMS] Invalid navigation session ID');
+    }
+    if (!lookup) throw new Error('[HOST_NOT_READY] History visibility is not ready');
+    if (await readSingleAccess(lookup, id, 'session') === 'hidden') {
+      throw new Error('[NOT_FOUND] Session does not exist');
+    }
+    return;
+  }
   if (channel === 'local-db:bots:dm-thread:list' || channel === 'local-db:bots:dm-thread:ensure') {
     const body = record(args[0]);
     const botId = body?.botId;

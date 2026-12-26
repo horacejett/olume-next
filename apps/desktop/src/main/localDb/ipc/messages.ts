@@ -8,6 +8,8 @@ import { assertLegacyHistoryWritable } from '../../legacy-olume-import/guard.js'
  */
 
 import { ipcMain, BrowserWindow } from 'electron';
+import { isScopedPeer } from '@cindy/device-link';
+import { parseNavIndexPageOptions, readSessionNavIndex } from '../messageNavIndex';
 import {
   and,
   asc,
@@ -351,6 +353,40 @@ export function registerMessageIpc(
 ): void {
   ipcMain.handle('local-db:messages:list', (_e, sessionId: unknown, opts: unknown) =>
     readMessagesList(sessionId, opts));
+
+  // 来宾沿用既有历史读取授权。索引只能由可信窗口或已验明的同账号控制端读取。
+  ipcMain.handle('local-db:messages:nav-index', async (event, sessionId: unknown, opts?: unknown) => {
+    const peer = getDeviceLinkInvokeContext();
+    if (!peer) {
+      assertTrustedAppRendererEvent(event);
+    } else if (!peer.controllerDeviceId || peer.channel !== 'local-db:messages:nav-index' ||
+        peer.sharedTask || isScopedPeer(peer.controllerDeviceId) || !peer.assertTopicAccess) {
+      throwIpcError('PERMISSION_DENIED', 'An account-owned link is required');
+    }
+
+    const sid = requireString(sessionId, 'sessionId');
+    const options = parseNavIndexPageOptions(opts);
+    const owner = broadcastTap.captureDataOwnerBroadcastScope();
+    const snapshot = getCurrentDbClientSnapshot();
+    if (!snapshot?.userId || snapshot.userId !== owner.ownerStamp?.dataOwnerId) {
+      throwIpcError('PRECONDITION_FAILED', 'Session owner unavailable');
+    }
+    const assertCurrent = () => {
+      if (getCurrentDbClientSnapshot() !== snapshot || !broadcastTap.isDataOwnerBroadcastScopeCurrent(owner)) {
+        throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
+      }
+      peer?.assertTopicAccess?.();
+    };
+    const page = await readSessionNavIndex(sid, options, snapshot.client, {
+      remote: !!peer,
+      isCurrent: () => {
+        assertCurrent();
+        return true;
+      },
+    });
+    assertCurrent();
+    return page;
+  });
 
   const historyView = createHistoryViewReader({
     list: readMessagesList,

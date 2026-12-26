@@ -40,19 +40,23 @@ export function expiredInboxReceipt(channel: string | undefined): InvokeResultPa
 
 // 已进入可靠传输队列的帧仍可能因背压延迟。沿用 v206 的发送守卫，失效后只能发无内容的错误回执。
 export function inboxSendGuard(channel: string | undefined, result: unknown) {
+  return receiptSendGuard(() => inboxReceiptAccess(result).assertCurrent(), expiredInboxReceipt(channel));
+}
+
+export function receiptSendGuard(assertCurrent: (() => void) | undefined, revokedPayload: InvokeResultPayload) {
   let valid = true;
   return {
     isAuthorized: () => {
-      if (!valid) return false;
+      if (!valid || !assertCurrent) return false;
       try {
-        inboxReceiptAccess(result).assertCurrent();
+        assertCurrent();
         return true;
       } catch {
         valid = false;
         return false;
       }
     },
-    revokedPayload: expiredInboxReceipt(channel),
+    revokedPayload,
   };
 }
 
