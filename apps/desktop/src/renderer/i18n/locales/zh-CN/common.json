@@ -3610,6 +3610,7 @@
         "disconnected": "未连接",
         "connecting": "正在连接…",
         "rename": "重命名",
+        "hidden": "已隐藏",
         "suspended": "已停用",
         "unconfigured": "未配置"
       },
@@ -4409,6 +4410,8 @@
         "cta": "登录 {{appName}}"
       },
       "menu": {
+        "showProvider": "在模型选择器中显示",
+        "hideProvider": "在模型选择器中隐藏",
         "disableProvider": "停用此供应商",
         "enableProvider": "启用此供应商"
       },
@@ -12084,6 +12087,8 @@
         "railRemoteProvider": "{{provider}} · {{device}}",
         "remoteLoading": "正在读取那台电脑的模型…",
         "remoteFavoriteUnavailable": "{{source}} · 暂时读不到那台电脑的模型",
+        "hiddenGroup": "已隐藏（{{count}}）",
+        "hiddenGroupHint": "已隐藏的供应商和模型仍然可以选用",
         "favoritesGroup": "收藏",
         "favoritesSaveFailed": "未能保存收藏更改",
         "favoritesCleanupFailed": "未能清理已失效的分享模型收藏",

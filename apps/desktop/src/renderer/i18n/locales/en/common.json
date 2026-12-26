@@ -3640,6 +3640,7 @@
         "disconnected": "Not connected",
         "connecting": "Connecting…",
         "rename": "Rename",
+        "hidden": "Hidden",
         "suspended": "Disabled",
         "unconfigured": "Not configured"
       },
@@ -4441,6 +4442,8 @@
         "cta": "Sign in to {{appName}}"
       },
       "menu": {
+        "showProvider": "Show in Model Picker",
+        "hideProvider": "Hide from Model Picker",
         "disableProvider": "Disable This Provider",
         "enableProvider": "Enable This Provider"
       },
@@ -12120,6 +12123,8 @@
         "railRemoteProvider": "{{provider}} · {{device}}",
         "remoteLoading": "Loading models from that computer…",
         "remoteFavoriteUnavailable": "{{source}} · Can't read that computer's models right now",
+        "hiddenGroup": "Hidden ({{count}})",
+        "hiddenGroupHint": "Hidden providers and models can still be chosen",
         "favoritesGroup": "Favorites",
         "favoritesSaveFailed": "Could not save favorite changes",
         "favoritesCleanupFailed": "Could not remove favorites for revoked provider shares",
