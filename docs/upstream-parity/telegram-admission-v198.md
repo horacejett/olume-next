@@ -15,3 +15,13 @@
 - 在 `packages/lizi-im` 执行 `pnpm exec tsc --noEmit` 和 `pnpm exec vitest run src/telegram --maxWorkers=3`，15 个文件 271 项通过。
 - 在 `apps/desktop` 执行 `pnpm exec vitest run src/main/im/__tests__/ownerScopedStorage.test.ts src/main/im/telegram --maxWorkers=2`，6 个文件 51 项通过。使用内存 API、临时目录和故障注入，不接入用户账号或在线通道。
 - 桌面完整类型检查 `pnpm --filter desktop typecheck` 通过。
+
+## BOT 私聊与旧授权
+
+- 对照上游 `92d2ce114ff` 与 v0.1.206（`ac1bb38cef9b`）的实际入口。旧版桌面 `im/host.ts` 对所有 BOT 连接直接打开 Telegram `guestDm` 和飞书 `privateGuests`。用户没有独立授权入口，访客任务还会共用 BOT 的文件和记忆。本次覆盖 v192 飞书记录中保留访客私聊的决定。
+- Telegram `processInboundMessage` 路径和飞书 `im.message.receive_v1` 在附件下载和任务派发前检查绑定用户。飞书首次私聊认领与原群聊配置保持原样。Telegram 给未绑定用户的拒绝提示仍按用户限频。桌面 `messageHandler` 调用 `buildTelegramAdapter().groupHistoryAccessFor` 时也验证身份，兼容旧专线且不授予访客跨群检索权限。原有历史不删除。群准入后使用该 BOT 的配置、资料、记忆与模型额度，只有可信群应获准。
+- 额外修正 OLUME 的移交和离线移除。上游 v0.1.206 的 `botImConnectionRuntimeCore.ts` 与本地旧清单都没有群授权键。直接复用原有 `SECRET_KEYS_BY_CHANNEL` 的快照、回滚和清理流程，给 Telegram 补齐授权键。停连接保留授权，移除不留旧授权，个人移交成功后新 BOT 重新申请，失败时恢复旧记录。保持存储本身的错误处理，未改其他通道。
+- 新增测试先在旧实现复现 4 个私信或历史授权失败及 3 个记录生命周期失败。绑定用户、已批准群与旧专线的原可用行为继续回归。桌面消息平台说明同步现有五个语言版本。独立帮助源文件 `apps/desktop/help-knowledge/teammates.md` 在本分支不存在，内置生成文件未找到对应旧文。
+- 在 `packages/lizi-im` 跑 `pnpm exec tsc --noEmit`、`pnpm exec vitest run src/telegram src/feishu --maxWorkers=2`，41 文件 800 项通过。桌面 `src/main/im/telegram`、`src/main/im/feishu`、`ownerScopedStorage.test.ts`、`botChannelsPage.test.tsx` 共 13 文件 161 项通过。连接 Core、Runtime 与 Store 另有 3 文件 44 项通过。五种语言键一致，术语检查无新增违规。有全仓现存翻译和待裁决术语提示。
+- `pnpm --filter desktop typecheck` 通过。补录 Telegram 授权键及其回归后，对连接 Runtime、对应测试、飞书和 Telegram 适配器另做定向 TypeScript 检查通过。
+- 已和 v0.1.206 对照，桌面消息平台统一群设置、飞书及其他通道的按群成员开关、独立 Host 与跨进程接管仍需集成。未操作真实 IM，未实测 Telegram、飞书客户端的收发或群审批通知。

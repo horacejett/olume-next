@@ -67,9 +67,8 @@ export interface FeishuIMOptions {
   secretKeyPrefix?: string;
   /** 是否注册 `feishuBot:*` 设置卡 IPC 并广播状态(缺省 true; 第二份实例必须关掉)。 */
   ipc?: boolean;
-  /** 群内访客与私聊分别授权，命令仍只认主人。 */
+  /** 仅控制群成员消息准入，私聊和命令只认绑定用户。 */
   guests?: boolean | ((chatId: string) => boolean);
-  privateGuests?: boolean;
   resultOnlyReplies?: () => boolean;
   reactionsEnabled?: () => boolean;
 }
@@ -118,7 +117,6 @@ export class FeishuIM extends BaseIM implements ChannelIM {
       secretKeyPrefix: options.secretKeyPrefix ?? '',
       ipc: options.ipc !== false,
       guests: options.guests,
-      privateGuests: options.privateGuests,
       redactRestErrors: options.redactRestErrors,
       requestGuard: options.requestGuard,
       shouldAnnounceLifecycle: options.shouldAnnounceLifecycle,
