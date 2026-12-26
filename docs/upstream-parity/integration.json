@@ -3740,6 +3740,24 @@
           "for (const m of provider.evaluationModels ?? []) known.add(m.id);"
         ]
       ]
+    },
+    {
+      "name": "开发态启动等待与超时退出",
+      "id": "4f7bc6f59d7ee3c2714c62908cb05c641b29a236",
+      "entries": [
+        [
+          "scripts/restart-desktop-remote.mjs",
+          "const startupReadyTimeoutMs = 180_000;"
+        ],
+        [
+          "scripts/restart-desktop-remote.mjs",
+          "await waitForDesktopStartup(startupStatusPath);"
+        ],
+        [
+          "scripts/restart-desktop-remote.mjs",
+          "writeDesktopStartupStatus(statusPath, { state: 'abandoned', at: now() });"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3884,7 +3902,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗预热超时后可恢复首帧，登录前数据库告警待核。"
+      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗预热超时后可恢复首帧，登录前数据库告警待核。普通开发启动按上游等待 180 秒，监护终端模式未接。"
     },
     {
       "scope": [
