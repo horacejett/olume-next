@@ -23,6 +23,7 @@ import { sharedGlobalSkillsPortableSettings } from '../maker-host/shared-global-
 import { silentEncryptedRetryPortableSettings } from '../maker-host/silent-encrypted-retry-store.js';
 import { silentStopAutoResumePortableSettings } from '../maker-host/silent-stop-auto-resume-store.js';
 import { subagentModelPortableSettings } from '../maker-host/subagent-model-settings-store.js';
+import { screenshotTranslationPortableSettings } from '../region-screenshot/translationPreferences.js';
 import { updateChannelPortableSettings } from '../updateChannelStore.js';
 import { modelPriceOverridePortableSettings } from '../usage/modelPriceOverrideStore.js';
 import { auxiliaryModelPortableSettings } from '../utility-model/auxiliary-model-settings-store.js';
@@ -41,6 +42,7 @@ export const SETUP_SETTINGS_GROUPS: readonly SetupSettingsGroup[] = [
   { id: 'windowBehavior', settings: windowBehaviorPortableSettings },
   { id: 'appShortcuts', samePlatformOnly: true, settings: appShortcutsPortableSettings },
   { id: 'menubar', platforms: ['darwin', 'win32'], settings: menubarPortableSettings },
+  { id: 'screenshotTranslation', settings: screenshotTranslationPortableSettings },
   { id: 'browserBackend', settings: browserBackendPortableSettings },
   { id: 'collaboration', settings: collaborationPortableSettings },
   { id: 'agentResource', settings: agentResourcePortableSettings },

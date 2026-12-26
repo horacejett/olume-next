@@ -173,11 +173,16 @@ it('本机 LSP 缓存跟随迁移写入，Host 接管后旧句柄停止读写，
   }
 });
 
-it('迁移应用快捷键、LSP 或显示语言时若在锁内换号则均不落盘', async () => {
+it('迁移应用快捷键、LSP、截图翻译或显示语言时若在锁内换号则均不落盘', async () => {
   h.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-account-'));
   onTestFinished(() => fs.rmSync(h.root, { recursive: true, force: true }));
   const { SETUP_SETTINGS_GROUPS } = await import('../settingsGroups.js');
-  for (const [id, values] of [['appShortcuts', { 'toggle-sidebar': null }], ['lspMode', { enabled: true }], ['displayLanguage', { language: 'ja' }]] as const) {
+  for (const [id, values] of [
+    ['appShortcuts', { 'toggle-sidebar': null }],
+    ['lspMode', { enabled: true }],
+    ['displayLanguage', { language: 'ja' }],
+    ['screenshotTranslation', { targetLanguage: 'fr' }],
+  ] as const) {
     const group = SETUP_SETTINGS_GROUPS.find(item => item.id === id)!;
     h.owner = 'a';
     await expect(group.settings.applyPatch(() => values, undefined, async publish => {
@@ -213,4 +218,64 @@ it('语言已由主进程保存时只预览一份，旧来源仍可通过渲染�
   source.deps.source.settingsGroups = [];
   expect((await preview()).rendererPrefs?.values).toEqual({ theme: 'light' });
   expect(fs.readFileSync(path.join(h.root, 'display-language.json'), 'utf8')).toBe('{"language":"ja"}');
+});
+
+// Unit · #24964. The preference store alone does not verify cross-platform setup,
+// selection of only the language, or the notification after the target commits.
+it('截图翻译跨平台只带目标语言，保留接收端已有选择，未提交的设置不通知', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-screenshot-'));
+  onTestFinished(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const from = path.join(parent, 'from');
+  h.root = path.join(parent, 'to');
+  for (const dir of [from, h.root]) fs.mkdirSync(dir);
+  const filename = 'screenshot-translation-settings.json';
+  fs.writeFileSync(path.join(from, filename), JSON.stringify({ targetLanguage: 'pt-BR', other: 'local-only' }));
+  const { harness } = await import('./serviceHarness.js');
+  const { SETUP_SETTINGS_GROUPS } = await import('../settingsGroups.js');
+  const group = SETUP_SETTINGS_GROUPS.find(item => item.id === 'screenshotTranslation')!;
+  expect(group).toBeDefined();
+  const { readScreenshotTranslationPreference, onScreenshotTranslationPreferenceChanged } =
+    await import('../../region-screenshot/translationPreferences.js');
+  const { resolveScreenshotTranslationLanguage } = await import('../../../shared/screenshotTranslation.js');
+  const source = harness();
+  source.deps.source.settingsGroups = [group];
+  let projected: Record<string, unknown> = {};
+  const preview = () => harness({
+    platform: 'win32', settingsGroups: [group],
+    invokeRemote: async (_, request) => {
+      const target = h.root;
+      h.root = from;
+      try {
+        const response = await source.service.handleRemote(request);
+        if ('settings' in response) projected = response.settings[0]?.values ?? {};
+        return response;
+      } finally { h.root = target; }
+    },
+  }).service.preview('dev-old', 7);
+  const changed = vi.fn();
+  onTestFinished(onScreenshotTranslationPreferenceChanged(changed));
+  const incoming = await preview();
+  expect(incoming.settings).toMatchObject([{ id: 'screenshotTranslation', state: 'ready', changeCount: 1 }]);
+  expect(projected).toEqual({ targetLanguage: 'pt-BR' });
+  expect(fs.readdirSync(h.root)).toEqual([]);
+  const write = (values: Record<string, unknown>) => group.settings.applyPatch(() => values);
+  expect(await write({ targetLanguage: 'not-a-language' })).toBe(false);
+  expect(changed).not.toHaveBeenCalled();
+  expect(await write({ ...projected, other: 'ignore' })).toBe(true);
+  expect(JSON.parse(fs.readFileSync(path.join(h.root, filename), 'utf8'))).toEqual({ targetLanguage: 'pt-BR' });
+  expect(resolveScreenshotTranslationLanguage(readScreenshotTranslationPreference(), 'ko')).toBe('pt-BR');
+  expect(changed.mock.calls).toEqual([['pt-BR']]);
+  fs.writeFileSync(path.join(h.root, filename), '{"targetLanguage":"ja"}');
+  expect((await preview()).settings).toMatchObject([{ state: 'kept', keptCount: 1, changeCount: 0 }]);
+  expect(readScreenshotTranslationPreference()).toBe('ja');
+  for (const values of [{ targetLanguage: 'unsupported' }, { targetLanguage: 'de', other: 'unexpected' }]) {
+    source.deps.source.settingsGroups = [{ ...group, settings: { readCustomized: () => values, applyPatch: vi.fn() } }];
+    expect((await preview()).settings).toMatchObject([{ state: 'unavailable', reason: 'invalid' }]);
+  }
+  const { setHostClientMode } = await import('../../host-client-mode.js');
+  onTestFinished(() => setHostClientMode(false));
+  setHostClientMode(true);
+  await expect(write({ targetLanguage: 'fr' })).rejects.toThrow(/Host owns/);
+  expect(changed.mock.calls).toEqual([['pt-BR']]);
+  expect(fs.readFileSync(path.join(h.root, filename), 'utf8')).toBe('{"targetLanguage":"ja"}');
 });

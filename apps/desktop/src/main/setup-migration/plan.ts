@@ -12,6 +12,7 @@ import {
 } from '@cindy/device-link';
 
 import { isLocalePreference, LOCALE_STORAGE_KEY } from '../../shared/locale.js';
+import { isScreenshotTranslationLanguage } from '../../shared/screenshotTranslation.js';
 import type { GhostInstallConsentFacts } from '../../shared/ghostInstallConsent.js';
 import type {
   SetupMigrationAccessItem,
@@ -175,7 +176,10 @@ export function buildSetupPlan(input: SetupPlanInputs): SetupMigrationPlan {
     if (!target) continue;
     if (target.platforms && !target.platforms.includes(input.platform)) continue;
     if (target.samePlatformOnly && snapshot.platform !== input.platform) continue;
-    if (target.customized === null || (group.id === 'displayLanguage' && !isLocalePreference(group.values.language))) {
+    if (target.customized === null ||
+        (group.id === 'displayLanguage' && !isLocalePreference(group.values.language)) ||
+        (group.id === 'screenshotTranslation' && (!isScreenshotTranslationLanguage(group.values.targetLanguage) ||
+          Object.keys(group.values).length !== 1))) {
       settings.push({ key: 'settings:' + group.id, id: group.id, changeCount: 0, keptCount: 0, state: 'unavailable', reason: 'invalid' });
       continue;
     }
