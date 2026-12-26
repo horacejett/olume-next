@@ -166,6 +166,33 @@ describe('execution devices', () => {
     expect(isExecutionDeviceCandidate(device({ platform: 'ios' }))).toBe(false);
   });
 
+  it('routes same-name computers by ID without probing H5 or other apps', async () => {
+    const { workers, remoteInvoke } = setup({
+      devices: [
+        device({ deviceId: 'b', name: 'Studio', platform: null }),
+        device({ deviceId: 'a', name: 'Studio', app: 'olume' }),
+        device({ deviceId: 'h5', platform: 'web' }),
+        device({ deviceId: 'other', app: 'other' }),
+      ],
+    });
+    const result = await workers.listExecutionDevices();
+    expect(result.map(d => [d.deviceId, d.name])).toEqual([['a', 'Studio (1)'], ['b', 'Studio (2)']]);
+    expect(workers.deviceName('b')).toBe('Studio (2)');
+    for (const deviceId of ['h5', 'other']) {
+      await expect(workers.openRemoteWorker({ ...openInput, deviceId })).resolves.toMatchObject({
+        ok: false, errorCode: 'REMOTE_AGENT_DEVICE_UNREACHABLE',
+      });
+    }
+    expect(remoteInvoke.mock.calls.map(([id]) => id).sort()).toEqual(['a', 'b']);
+    try {
+      await expect(workers.openRemoteWorker({ ...openInput, deviceId: result[1].deviceId }))
+        .resolves.toMatchObject({ ok: true });
+      expect(remoteInvoke).toHaveBeenCalledWith('b', 'maker:orca:remote-worker:open', expect.anything());
+    } finally {
+      workers.stop();
+    }
+  });
+
   it('lists outdated devices as unsupported and leaves out devices that did not answer', async () => {
     const { workers } = setup({
       devices: [

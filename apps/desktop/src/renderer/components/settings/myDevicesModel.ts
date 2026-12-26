@@ -9,7 +9,7 @@
  *    受顶部「允许被控」总开关闸门约束:总开关关 → 置灰(黑名单状态仍保留)。
  */
 
-import { isMobilePlatform } from '@cindy/maker-shared/device-list';
+import { isOlumeApp, isMobilePlatform } from '@cindy/maker-shared/device-list';
 
 /**
  * 该平台的设备是否「可被控制」(能作为远程控制目标)。
@@ -20,8 +20,8 @@ import { isMobilePlatform } from '@cindy/maker-shared/device-list';
  * 都按可被控处理 —— 否则切换栏(只排除 ios/android)把 null-platform 桌面设备当可控、能连上,设置页却因
  * 白名单漏了 null 而藏掉「我控制它」,出现「能连不能管」的不一致。
  */
-export function canBeControlledPlatform(platform: string | null): boolean {
-  return !isMobilePlatform(platform);
+export function canBeControlledPlatform(platform: string | null, app?: string): boolean {
+  return isOlumeApp(app) && !isMobilePlatform(platform);
 }
 
 /**

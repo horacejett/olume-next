@@ -34,6 +34,7 @@ import { evictTaskTagCatalog } from '../task-tags/taskTagEvents';
 
 import { useEffect, useRef } from 'react';
 import { isSharedTaskPeer } from '@cindy/device-link';
+import { isOlumeApp, isMobilePlatform } from '@cindy/maker-shared/device-list';
 import { projectScheduleEvent } from '@cindy/maker-shared/schedule-events';
 import { historyTurnEnded } from '@cindy/maker-shared/message-window';
 import { useAuth } from '@/contexts/AuthContext';
@@ -440,6 +441,8 @@ export function useDeviceLinkRemoteProjects(
     let linkStatusPushSeen = false;
     /** 当前合格设备:deviceId → 友好名 */
     const eligible = new Map<string, string>();
+    // Legacy presence can omit platform or app. It cannot promote a known controller into a host.
+    const directoryKinds = new Map<string, Pick<DeviceLinkDeviceView, 'app' | 'platform'>>();
     /** 本机主动关闭控制的目标设备(控制端本地偏好)。 */
     let disabledControlDeviceIds = new Set<string>();
     let controlTargetPushSeen = false;
@@ -674,8 +677,12 @@ export function useDeviceLinkRemoteProjects(
       online: boolean;
       remoteControlEnabled: boolean;
       isSelf: boolean;
+      platform?: string | null;
+      app?: string;
     }): void => {
+      const controllerOnly = !isOlumeApp(d.app) || isMobilePlatform(d.platform);
       const ok =
+        !controllerOnly &&
         !d.isSelf &&
         d.online &&
         d.remoteControlEnabled &&
@@ -704,7 +711,7 @@ export function useDeviceLinkRemoteProjects(
           isSelf: d.isSelf,
           online: d.online,
           remoteControlEnabled: d.remoteControlEnabled,
-          disabledControl: disabledControlDeviceIds.has(d.deviceId),
+          disabledControl: controllerOnly || disabledControlDeviceIds.has(d.deviceId),
         });
         if (action === 'ignore') return;
         cancelDeviceReseeds(d.deviceId);
@@ -739,13 +746,8 @@ export function useDeviceLinkRemoteProjects(
         .then(({ devices }) => {
           if (disposed || generation !== directoryGeneration) return;
           for (const d of devices) {
-            applyDevice({
-              deviceId: d.deviceId,
-              name: d.name,
-              online: d.online,
-              remoteControlEnabled: d.remoteControlEnabled,
-              isSelf: d.isSelf,
-            });
+            directoryKinds.set(d.deviceId, { app: d.app, platform: d.platform });
+            applyDevice(d);
           }
           // 权威列表里**根本没有**的分片必须在这里收掉:applyDevice 只对返回的设备跑,
           // 账号里已删除的设备(冷启动时由缓存种进来的)否则永远没人评估,会作为
@@ -920,7 +922,14 @@ export function useDeviceLinkRemoteProjects(
       });
 
     const offPresence = window.electronAPI.deviceLink.onPresenceChanged((snap) => {
+      const known = directoryKinds.get(snap.deviceId);
+      const kind = {
+        app: snap.app ?? known?.app,
+        platform: snap.platform || known?.platform || null,
+      };
+      directoryKinds.set(snap.deviceId, kind);
       applyDevice({
+        ...kind,
         deviceId: snap.deviceId,
         name: snap.deviceName,
         online: snap.online,
@@ -1050,6 +1059,7 @@ export function useDeviceLinkRemoteProjects(
     });
 
     const offRemoval = subscribeDeviceLinkDeviceRemoval((deviceId) => {
+      directoryKinds.delete(deviceId);
       // Deletion is authoritative even if the directory is unavailable or a cold read is in flight.
       directoryGeneration += 1;
       cacheHydrationBlocked.add(deviceId);

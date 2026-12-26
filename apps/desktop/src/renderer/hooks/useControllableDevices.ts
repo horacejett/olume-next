@@ -9,7 +9,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { isMobilePlatform } from '@cindy/maker-shared/device-list';
+import { deviceDisplayName } from '@/lib/deviceName';
+import { isControllableDevice as isControllableDesktop, isOlumeApp, isMobilePlatform } from '@cindy/maker-shared/device-list';
 
 export interface ControllableDevice {
   deviceId: string;
@@ -23,20 +24,13 @@ export interface ControllableDevice {
  * 纯函数,供 hook 过滤 + 单测复用(守住这条准入,避免误把离线 / 未开被控 / 本机 / 手机列进去)。
  */
 export function isControllableDevice(d: DeviceLinkDeviceView): boolean {
-  return (
-    d.online &&
-    d.remoteControlEnabled &&
-    d.controlEnabled &&
-    !d.isSelf &&
-    !isMobilePlatform(d.platform)
-  );
+  return d.controlEnabled && isControllableDesktop(d);
 }
 
 /** 把设备全量列表(含本机/离线/未开被控)收敛成可控目标视图。纯函数,便于单测整条 transform。 */
 export function toControllableDevices(list: readonly DeviceLinkDeviceView[]): ControllableDevice[] {
-  return list
-    .filter(isControllableDevice)
-    .map((d) => ({ deviceId: d.deviceId, name: d.name, platform: d.platform }));
+  const peers = list.filter(isControllableDevice);
+  return peers.map((d) => ({ deviceId: d.deviceId, name: deviceDisplayName(d.deviceId, d.name, peers), platform: d.platform }));
 }
 
 /**
@@ -81,15 +75,14 @@ export interface SelectableDevice extends ControllableDevice {
 export function isSelectableDevice(d: DeviceLinkDeviceView): boolean {
   // 手机端是控制端而非被控端。即便旧版本或异常 presence 报出 remoteControlEnabled=true，
   // 也不能把 iOS / Android 暴露成新建对话的运行目标。
-  if (d.isSelf || !d.controlEnabled || isMobilePlatform(d.platform)) return false;
+  if (d.isSelf || !d.controlEnabled || !isOlumeApp(d.app) || isMobilePlatform(d.platform)) return false;
   return d.online ? d.remoteControlEnabled : true;
 }
 
 /** 设备全量列表 → 切换器视图(含离线)。纯函数,便于单测整条 transform。 */
 export function toSelectableDevices(list: readonly DeviceLinkDeviceView[]): SelectableDevice[] {
-  return list
-    .filter(isSelectableDevice)
-    .map((d) => ({ deviceId: d.deviceId, name: d.name, platform: d.platform, online: d.online }));
+  const peers = list.filter(isSelectableDevice);
+  return peers.map((d) => ({ deviceId: d.deviceId, name: deviceDisplayName(d.deviceId, d.name, peers), platform: d.platform, online: d.online }));
 }
 
 /** 同 sameControllableList,但把 online 也纳入比较(掉线/上线必须触发重渲染)。 */

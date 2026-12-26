@@ -46,7 +46,34 @@ function device(deviceId: string, name: string, isSelf = false): DeviceLinkDevic
 describe('MyDevicesPanel device identity', () => {
   afterEach(cleanup);
 
-  it('shows the reported versions and complete identities of same-name devices', () => {
+  it('opens the chosen duplicate by ID and never offers an H5 client as a computer', () => {
+    const s = settings();
+    s.devices = [
+      { ...device('pc-b', 'Studio'), platform: 'linux', online: true },
+      { ...device('pc-a', 'Studio'), platform: null, online: true },
+      { ...device('phone', 'H5'), platform: 'web', online: true },
+      { ...device('abcdef1200000000', 'abcdef12'), platform: 'linux' },
+    ];
+    const openRemoteDesktop = vi.fn(async () => undefined);
+    vi.stubGlobal('electronAPI', { openRemoteDesktop });
+    try {
+      render(createElement(MyDevicesPanel, { s }));
+      const row = (id: string) => within(document.querySelector<HTMLElement>(`[data-device-id="${id}"]`)!);
+      expect(row('pc-b').getByText('Studio (2)')).toBeTruthy();
+      fireEvent.click(row('pc-b').getByRole('button', { name: 'remoteDesktop.title' }));
+      expect(openRemoteDesktop).toHaveBeenCalledExactlyOnceWith({ deviceId: 'pc-b', name: 'Studio (2)' });
+      expect(row('phone').queryByRole('button', { name: 'remoteDesktop.title' })).toBeNull();
+      expect(row('phone').getAllByRole('switch')).toHaveLength(1);
+      fireEvent.click(row('abcdef1200000000').getByRole('button', { name: 'settings.devices.rename' }));
+      expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');
+      fireEvent.click(screen.getByRole('button', { name: 'settings.devices.renameConfirm' }));
+      expect(s.rename).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows versions and compact names without exposing device fingerprints', () => {
     const s = settings();
     s.devices = [
       { ...device('self', 'Mac Studio', true), appVersion: '0.1.76' },
@@ -58,7 +85,8 @@ describe('MyDevicesPanel device identity', () => {
 
     for (const d of s.devices) {
       const row = document.querySelector(`[data-device-id="${d.deviceId}"]`);
-      expect(row?.textContent).toContain(d.deviceId);
+      expect(row?.textContent).not.toContain(d.deviceId);
+      if (!d.isSelf && d.name === 'Mac Studio') expect(row?.textContent).toMatch(/Mac Studio \(\d\)/);
       if (d.appVersion) expect(row?.textContent).toContain(`${d.isSelf ? 'OLUME ' : 'v'}${d.appVersion}`);
       else {
         expect(row?.textContent).not.toContain('Cindy null');

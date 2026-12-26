@@ -1,3 +1,4 @@
+import { deviceDisplayName } from '@/lib/deviceName';
 /**
  * switcherDevices —— 机器切换栏设备列表 + 三态分类(纯函数,可单测)。
  * ---------------------------------------------------------------------------
@@ -13,7 +14,7 @@
 
 import type { RemoteDeviceSummary } from './remoteProjectsStore';
 import { isSharedTaskPeer } from '@cindy/device-link';
-import { compareDevicesByName, isMobilePlatform } from '@cindy/maker-shared/device-list';
+import { compareDevicesByName, isOlumeApp, isMobilePlatform } from '@cindy/maker-shared/device-list';
 
 export type DeviceConnectionStatus = 'connected' | 'connecting' | 'rejected';
 
@@ -40,7 +41,7 @@ export function buildSwitcherDevices({
   const list = fullList ?? [];
   const nameById = new Map<string, string>();
   const selfIds = new Set<string>();
-  const mobileIds = new Set<string>();
+  const controllerOnlyIds = new Set<string>();
   const onlineControllable = new Set<string>();
   for (const d of list) {
     nameById.set(d.deviceId, d.name);
@@ -49,8 +50,8 @@ export function buildSwitcherDevices({
       continue;
     }
     // 手机等移动端无法被控,永不进列表(即便异常上报 remoteControlEnabled=true 也挡掉)。
-    if (isMobilePlatform(d.platform)) {
-      mobileIds.add(d.deviceId);
+    if (!isOlumeApp(d.app) || isMobilePlatform(d.platform)) {
+      controllerOnlyIds.add(d.deviceId);
       continue;
     }
     // controlEnabled 是本机「是否允许主动控制该设备」的本地偏好;关掉的设备不进切换栏
@@ -70,12 +71,12 @@ export function buildSwitcherDevices({
   // 候选 = 已连接 ∪ 被拒 ∪ 在线可控(连接中),排除本机与移动端。
   const candidates = new Set<string>([...cached.keys(), ...revoked, ...onlineControllable]);
   for (const id of selfIds) candidates.delete(id);
-  for (const id of mobileIds) candidates.delete(id);
+  for (const id of controllerOnlyIds) candidates.delete(id);
 
+  for (const id of candidates) if (isSharedTaskPeer(id)) candidates.delete(id);
+  const nameSources = [...candidates].map((deviceId) => ({ deviceId, name: nameById.get(deviceId) }));
   const devices: SwitcherDevice[] = [];
   for (const deviceId of candidates) {
-    // Shared tasks belong to task navigation, never the device selector.
-    if (isSharedTaskPeer(deviceId)) continue;
     const cachedDevice = cached.get(deviceId);
     let status: DeviceConnectionStatus = 'connecting';
     if (revoked.has(deviceId)) {
@@ -83,7 +84,7 @@ export function buildSwitcherDevices({
     } else if (cachedDevice && cachedDevice.connected !== false) {
       status = 'connected';
     }
-    devices.push({ deviceId, name: nameById.get(deviceId) || deviceId, status });
+    devices.push({ deviceId, name: deviceDisplayName(deviceId, nameById.get(deviceId), nameSources), status });
   }
 
   // 统一按稳定身份(名字 → deviceId)排,不含状态/在线/时间 → 状态抖动不改变顺序

@@ -15,6 +15,10 @@ describe('canBeControlledPlatform（手机不展示「我控制它」）', () =>
   });
 
   it('手机 / 平板不可被控制', () => {
+    expect(canBeControlledPlatform('web')).toBe(false);
+    expect(canBeControlledPlatform('harmonyos')).toBe(false);
+    expect(canBeControlledPlatform(null, 'other')).toBe(false);
+    expect(canBeControlledPlatform(null, 'olume')).toBe(true);
     expect(canBeControlledPlatform('ios')).toBe(false);
     expect(canBeControlledPlatform('android')).toBe(false);
   });

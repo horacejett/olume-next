@@ -1,3 +1,4 @@
+import { deviceDisplayName } from '@/lib/deviceName';
 import { isLegacyOlumeHistorySession } from '../../../shared/legacyOlumeImport.js';
 import { LegacyHistoryContinuation } from './LegacyHistoryContinuation';
 import { CompanionVoicePanel } from '../bots/voice/CompanionVoicePanel';
@@ -6208,7 +6209,7 @@ function CCAgentSessionContent({
                       : botChatIdentity
                       ? t(botChatIdentity.deviceId ? 'bots.devicePicker.remotePlaceholder' : botComposerPlaceholderKey(botChatIdentity.name), {
                           name: botChatIdentity.name,
-                          device: botChatIdentity.deviceName || botChatIdentity.deviceId,
+                          device: deviceDisplayName(botChatIdentity.deviceId ?? '', botChatIdentity.deviceName),
                         })
                       : t('ccAgent.layout.chatPlaceholder')
                   }

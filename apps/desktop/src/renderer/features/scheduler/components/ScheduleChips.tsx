@@ -1,3 +1,4 @@
+import { deviceDisplayName } from '@/lib/deviceName';
 import { Button } from '@/components/ui/button';
 import { useModelPickerAgents } from '@/hooks/useAvailableAgents';
 import * as React from 'react';
@@ -1167,7 +1168,7 @@ function ModelEffortChipContent({
   const deviceProviders = useDeviceProviders(agentDeviceId ?? undefined);
   const { providers, loading: providersLoading } = agentDeviceId ? deviceProviders : localProviders;
   const agentDeviceName = agentDeviceId
-    ? (remoteAgent?.devices.find((device) => device.deviceId === agentDeviceId)?.name || agentDeviceId)
+    ? deviceDisplayName(agentDeviceId, undefined, remoteAgent?.devices ?? [])
     : null;
   const xdConnected = providers.some((p) => p.id === 'xd' && p.connected);
   const availableModels = caps.capabilities?.availableModels;
