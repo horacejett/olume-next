@@ -856,7 +856,7 @@ export function signMacAppWithIdentity(
   });
 }
 
-const NOTARYTOOL_TIMEOUT_MS = 1800000;
+const NOTARY_LOG_TIMEOUT_MS = 30 * 60 * 1000;
 
 function spawnOutputText(value) {
   if (Buffer.isBuffer(value)) return value.toString('utf8');
@@ -895,7 +895,8 @@ function runNotarytool(operation, args, identity, { spawnCommand, logger }) {
   try {
     result = spawnCommand('/usr/bin/xcrun', args, {
       encoding: 'utf8',
-      timeout: NOTARYTOOL_TIMEOUT_MS,
+      // Apple 的等待时限从上传完成后开始。慢速上传由传输层处理。
+      ...(operation === 'log' ? { timeout: NOTARY_LOG_TIMEOUT_MS } : {}),
     });
   } catch (error) {
     const message = redactApplePassword(error?.message ?? error, identity.applePassword);
@@ -963,6 +964,13 @@ function notaryCredentialArgs(identity) {
   return ['--apple-id', identity.appleId, '--password', identity.applePassword, '--team-id', identity.teamId];
 }
 
+function checkPendingNotarization(submission) {
+  if (submission?.status === 'In Progress') {
+    const reference = submission.id ? '，提交号 ' + submission.id : '';
+    throw new Error('Apple 公证仍在处理' + reference + '。请先查询原提交。');
+  }
+}
+
 function printNotarizationFailureLog(submissionId, status, identity, dependencies) {
   const { logger } = dependencies;
   if (!submissionId) {
@@ -993,15 +1001,15 @@ function submitMacNotarization(artifactPath, identity, dependencies) {
   // 密码方式保留用于既有 CI；本机可用钥匙串，避免密码出现在进程参数中。
   const submitArgs = [
     'notarytool', 'submit', artifactPath, ...notaryCredentialArgs(identity),
-    '--wait', '--output-format', 'json',
+    '--wait', '--timeout', '30m', '--output-format', 'json',
   ];
   let submitResult;
   try {
     submitResult = runNotarytool('submit', submitArgs, identity, dependencies);
   } catch (error) {
-    // notarytool 自己以非 0 退出:原始输出已由 runNotarytool 打过一遍,这里再尽力从
-    // stdout 里救出 submission id 去拉 Apple 的详细失败原因。zip 保留不删。
+    // 非零退出也可能带有 Apple 回执。保留提交号，区分等待超时与终态失败。
     const salvaged = tryParseNotarytoolSubmitResponse(error?.notarytoolStdout ?? '');
+    checkPendingNotarization(salvaged);
     if (salvaged && salvaged.status !== 'Accepted') {
       printNotarizationFailureLog(salvaged.id, salvaged.status, identity, dependencies);
     }
@@ -1019,6 +1027,7 @@ function submitMacNotarization(artifactPath, identity, dependencies) {
       (submission.id ? ` (${submission.id})` : ''),
   );
 
+  checkPendingNotarization(submission);
   if (submission.status !== 'Accepted') {
     printNotarizationFailureLog(submission.id, submission.status, identity, dependencies);
     throw new Error(
