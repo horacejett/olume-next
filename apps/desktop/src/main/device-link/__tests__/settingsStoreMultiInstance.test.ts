@@ -21,6 +21,8 @@ import {
   writeDeviceLinkSetting,
 } from '../settings-store';
 
+import { createRemoteControlAccess } from '../remoteControlAccessCore.js';
+
 const FILE = 'device-link-settings.json';
 
 /** 模拟另一实例写盘:直接覆盖文件并强制 mtime 前进(规避文件系统 mtime 粒度)。 */
@@ -153,4 +155,43 @@ it('热点帧检查有界缓存，普通读取与本实例授权撤销立即生�
   expect(readDeviceLinkSettings(false, 5_000).agentNetEnabled).toBe(true);
   await writeDeviceLinkSetting('agentNetEnabled', false);
   expect(readDeviceLinkSettings(false, 5_000).agentNetEnabled).toBeFalsy();
+});
+
+it('旧配置按当前授权读取，设备与全局撤销后重新授权不会复活旧导出', async () => {
+  externalWrite({ remoteControlEnabled: true, revokedControllers: ['blocked'] }, 16_000);
+  const access = createRemoteControlAccess({ readDeviceLinkSettings });
+  const global = access.remoteControlAccessGeneration();
+  const phone = access.deviceAccessGeneration('phone');
+  expect(phone).toBe(0);
+  expect(access.isControllerAccessAllowed('phone')).toBe(true);
+  expect(access.isControllerAccessAllowed('blocked')).toBe(false);
+  await writeDeviceLinkSetting('revokedControllers', ['blocked', 'phone']);
+  await writeDeviceLinkSetting('revokedControllers', ['blocked']);
+  expect(access.isControllerAccessAllowed('phone')).toBe(true);
+  expect(access.deviceAccessGeneration('phone')).toBeGreaterThan(phone);
+  expect(access.deviceAccessGeneration('other')).toBe(0);
+  expect(access.remoteControlAccessGeneration()).toBe(global);
+
+  await writeDeviceLinkSetting('remoteControlEnabled', false);
+  await writeDeviceLinkSetting('remoteControlEnabled', true);
+  await writeDeviceLinkSetting('keepAwake', true);
+  expect(access.remoteControlAccessGeneration()).toBeGreaterThan(global);
+  expect(readDeviceLinkSettings(true)).toMatchObject({
+    revokedControllers: ['blocked'], remoteControlRevocationVersion: 1,
+    controllerRevocationSeq: 1, controllerRevocationVersions: { phone: 1 },
+  });
+});
+
+it('外部实例快速撤销后恢复，保留最近设备的代次并淘汰最早的记录', async () => {
+  externalWrite({ remoteControlEnabled: true, revokedControllers: [] }, 18_000);
+  const access = createRemoteControlAccess({ readDeviceLinkSettings });
+  const previous = access.deviceAccessGeneration('dev-1');
+  const versions = Object.fromEntries(Array.from({ length: 4097 }, (_, i) => ['dev-' + (i + 1), i + 1]));
+  externalWrite({ remoteControlEnabled: true, revokedControllers: [], controllerRevocationVersions: versions }, 20_000);
+  const settings = readDeviceLinkSettings();
+  expect(Object.keys(settings.controllerRevocationVersions!)).toHaveLength(4096);
+  expect(settings.controllerRevocationFloor).toBe(1);
+  expect(access.deviceAccessGeneration('dev-1')).toBeGreaterThan(previous);
+  expect(access.deviceAccessGeneration('dev-4097')).toBe(4097);
+  expect(access.deviceAccessGeneration('constructor')).toBe(1);
 });

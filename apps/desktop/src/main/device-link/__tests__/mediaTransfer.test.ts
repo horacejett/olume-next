@@ -108,6 +108,32 @@ describe('uploadLocalFile — 小文件整体 PUT', () => {
     okPut();
   });
 
+  it('签名尚未返回时换号，拒绝跨账号重试和上传', async () => {
+    let current = true;
+    const assertCurrent = () => { if (!current) throw new Error('DEVICE_LINK_SCOPE_CHANGED'); };
+    apiFetch.mockImplementationOnce(async (_path, options) => {
+      expect(options.bodyFactory()).toEqual(options.body);
+      current = false;
+      expect(options.bodyFactory).toThrow('DEVICE_LINK_SCOPE_CHANGED');
+      return { putUrl: 'https://oss.example/put', key: KEY };
+    });
+    await expect(uploadLocalFile('/tmp/a.png', { assertCurrent })).rejects.toThrow('DEVICE_LINK_SCOPE_CHANGED');
+    expect(undiciFetchMock).not.toHaveBeenCalled();
+    expect(netFetchMock).not.toHaveBeenCalled();
+  });
+
+  it('换号后不切换传输栈重试，也不以新账号清理旧对象', async () => {
+    let current = true;
+    const assertCurrent = () => { if (!current) throw new Error('DEVICE_LINK_SCOPE_CHANGED'); };
+    undiciFetchMock.mockImplementationOnce(async () => {
+      current = false;
+      throw new TypeError('fetch failed');
+    });
+    await expect(uploadLocalFile('/tmp/a.png', { assertCurrent })).rejects.toThrow('DEVICE_LINK_SCOPE_CHANGED');
+    expect(netFetchMock).not.toHaveBeenCalled();
+    expect(apiFetch).not.toHaveBeenCalledWith(DEL_PATH, expect.anything());
+  });
+
   it('presign-put 带 size/ext/contentType + relay baseUrl,PUT body 为 ArrayBuffer + Content-Length + acl:private', async () => {
     const r = await uploadLocalFile('/tmp/a.png');
     // presign 走 relay base URL

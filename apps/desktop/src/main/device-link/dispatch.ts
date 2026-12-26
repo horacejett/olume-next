@@ -120,6 +120,7 @@ import { mapHistoryViewMessages, type HistoryMessageSource, type HistoryViewItem
 import { createLogger } from '../logger';
 import { projectMobileMessagePage, projectMobileToolPush } from './mobileToolProjection';
 import { normalizeSessionProviderId } from '../maker-host/session-provider-store.js';
+import { invalidateRemoteControlAccess, noteControllerAccessDenied } from './remoteControlAccess.js';
 import { readDeviceLinkSettings } from './settings-store';
 import { PLUGIN_OAUTH_CHANNEL, PROVIDER_GROUP_REMOTE_CHANNEL } from '@cindy/device-link';
 import { requestPluginOauth, invalidatePluginOauth } from '../plugin-oauth/runtime.js';
@@ -2479,6 +2480,7 @@ export function dropAllControllers(
   client: PeerLinks,
   reason: 'user' | 'toggle-off' | 'shutdown',
 ): void {
+  invalidateRemoteControlAccess();
   stopFilePeers();
   remoteAgentHandler?.abortAll();
   remoteDesktop.stop(
@@ -2633,6 +2635,7 @@ export function forgetControllerInvokeState(deviceId: string): void {
 
 /** 显式撤销时清理短时离线队列与 remembered topic，避免恢复后重放撤权期间数据。 */
 export function purgeRevokedController(deviceId: string): void {
+  noteControllerAccessDenied(deviceId);
   stopFilePeers(deviceId);
   remoteDesktop.stop(deviceId, undefined, 'authorization-lost');
   const changed = deactivateControllerState(deviceId);
