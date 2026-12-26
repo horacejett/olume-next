@@ -97,7 +97,7 @@ pnpm ui:check --changed=4f342e6010 --theme all --engine chromium --browser "$CH"
 pnpm ui:check --page project-icon-list --case all --theme all --engine chromium --browser "$CH" --timeout 15000
 ```
 
-1. 五种语言公共资源触发 43 页 **620/620** 场景通过，226 条提示。此轮在最后的同 ID、隐藏与别名修正前运行。报告列出 16 个未覆盖文件，含上层侧栏、任务头和移动调度。未将该数字作为整窗或全部改动的验证。最终版本重跑项目列表 **16/16**，2 条仅供读屏的 `p.sr-only` 描述裁切提示。查看了 144、172、360 像素和浅深色行，验证图标、PR、自动化入口及字段开关。144 像素压力场景下同时展示多标识和长 PR 时标题可能被完全挤掉，关闭部分显示项可恢复标题。桌面实际侧栏默认宽 260，最窄展开宽 180。
+1. 五种语言公共资源触发 43 页 **620/620** 场景通过，226 条提示。此轮在最后的同 ID、隐藏与别名修正前运行。报告列出 16 个未覆盖文件，含上层侧栏、任务头和移动调度。未将该数字作为整窗或全部改动的验证。最终版本重跑项目列表 **16/16**，2 条仅供读屏的 `p.sr-only` 描述裁切提示。查看了 144、172、360 像素和浅深色行，验证图标、PR、自动化入口及字段开关。144 像素下多标识和长 PR 曾挤掉标题，已在[窄行专项](narrow-title.md)修复并通过 Chromium 浅深色复测。桌面实际侧栏默认宽 260，最窄展开宽 180。
 2. 使用仓库 `buildPage/mountPage` 挂载真实任务头、项目菜单、设置和移动弹窗。930×690，简体中文，浅深色，开启减少动态效果。Enter 打开项目菜单与设置，Esc 关闭，在任务菜单按右方向键展开子菜单。当前项目禁用，缺失与隐藏目录排除。新建输入自动聚焦，Esc 无写入。重名保留内容，更改目录、空格切换记住位置、改名并再次提交。移入显示别名的项目时核对原路径，打开任务设置，移回对话，再浏览目录。macOS 及模拟 win32、linux 分支共 6 次回放通过，后两者另验文件管理器文案。
 3. 另挂载真实 `SessionEntryList` 的普通行和卡片行。右键打开后用键盘分别新建和移动，注入同 ID 异机行、隐藏及缺失目录和项目别名，核对调用目标和成功补丁。两主题通过。组件回放均使用模拟 Electron 接口、账户和目录，阻断外部请求，无页面异常或外部请求。未加载完整的 `CCAgentSidebarUpper`，写盘与授权由独立服务测试覆盖。
 4. 本地证据保存在未纳入版本管理的 `.codex-audit/v206-project-entries/`。原测见 `header/up2.log`、`column/orig-r.log`、`service/orig.log`、`orig4.log`，本机见 `final83.log`、`type-verified.log`、`build.log`、`ui-changed/changed-Xm3Qdp/summary.json`、`ui-final/project-icon-list-mrX9vc/summary.json`、`{component,rows,platform}-results.json`，回放脚本为 `replay-{ui,rows,platforms}.sh`。截图、脚本、临时库和构建目录不随提交分发。

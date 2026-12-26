@@ -26,7 +26,7 @@
 - **intentional-divergence** 详情未就绪、离线、共享访客、来源不明等结果只允许复制链接或重试。BOT、审查和 Worker 等非普通任务不授予普通任务写权限。右键不改当前来源，不排入离线队列，不主动关闭共享。SSH 和设备任务不能借用本机移动授权。共享状态无法复核时拒绝破坏性操作。要放开需先有可按来源授权、撤销和恢复的入口。
 - **intentional-divergence** 搜索改名在 `C/SessionRenameInput` 禁用仅凭任务 ID 的 AI 生成标题，其他入口保持原行为。待生成接口支持指定设备后可恢复。无正文时同一路径只展示一次，有正文时保留元信息。要恢复上游双行展示只需回退该行渲染。
 - **not-started** 搜索结果拖入分屏或新窗、Ctrl/Cmd 点击及中键打开新窗、标为未读、合并置顶筛选、行标签圆点和完整高级查询语法仍有差距。已有菜单新窗口命令保留。跨设备复制及真实远端任务的停止、后台等待和异常恢复没有端到端验收。
-- **blocked** 窄行压力测试仍有标题被挤掉的问题。上游 [7212af6522，#18459](https://github.com/makecindy/cindy/commit/7212af6522bb681e809edb0e6570778a9d0da245) 处理图标与 PR 标识。复核 `SessionItem`、`SessionCard` 和 144/172 像素截图，未找到可直接移植的标题修补。未重排现有侧栏。复现见 `ui-results/project-icon-list-IVcHka/project-icon-list.minimum-list.light.zh-CN.144x420/project-and-pr.png`。
+- **verified**　[窄栏标题与 PR 布局](narrow-title.md) 已在 Chromium 验收。原 144 像素压力场景里的标题曾被挤掉，见`ui-results/project-icon-list-IVcHka/project-icon-list.minimum-list.light.zh-CN.144x420/project-and-pr.png`。修复后，列表与紧凑布局的标题分别保留 60 和 63 像素，PR 信息换行。已复测浅深色、菜单、快捷键与改名。桌面安装包未验。
 
 ## 回放和检查
 
