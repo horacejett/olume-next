@@ -139,3 +139,24 @@ it('does not select or close a new presentation after a dismissed stat request f
   expect(props.onProjectAdded).not.toHaveBeenCalled();
   expect(props.onOpenChange).not.toHaveBeenCalled();
 });
+
+it.each([{ isComposing: true }, { keyCode: 229 }])('leaves Enter and Escape to the input method in a remote path for %j', async (composing) => {
+  mocks.devices = [{ deviceId: 'B', name: 'Work PC' }];
+  const onOpenChange = vi.fn();
+  render(<AddRemoteProjectDialog open fixedDeviceId="B" initialDeviceId="B" onOpenChange={onOpenChange} onProjectAdded={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('radio', { name: 'newChat.addRemoteProject.tabBrowse' }));
+  const input = await screen.findByPlaceholderText('~/projects/my-repo') as HTMLInputElement;
+  await waitFor(() => expect(input.value).toBe('~'));
+  mocks.listDir.mockClear();
+  fireEvent.change(input, { target: { value: '/srv/xiang mu' } });
+  fireEvent.keyDown(input, { key: 'Enter', ...composing });
+  fireEvent.keyDown(input, { key: 'Escape', ...composing });
+  expect(mocks.listDir).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(input.value).toBe('/srv/xiang mu');
+  fireEvent.change(input, { target: { value: '/srv/项目' } });
+  await act(async () => { fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 }); });
+  expect(mocks.listDir).toHaveBeenCalledExactlyOnceWith('/srv/项目');
+  fireEvent.keyDown(input, { key: 'Escape', keyCode: 27 });
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+});

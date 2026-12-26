@@ -335,6 +335,26 @@ afterEach(() => {
 });
 
 describe('AddProviderWizard — preset 直达', () => {
+  it('adds a typed model only after the input method has committed its text', async () => {
+    window.electronAPI.maker.listProviderPresets = vi.fn(async () => ({ presets: [{
+      id: 'empty-mixed-api', name: 'Relay', runtimes: { codex: { baseUrl: 'https://relay.example/v1', models: [] } },
+    }] }));
+    renderWizard('empty-mixed-api');
+    fireEvent.change(await screen.findByPlaceholderText('sk-…'), { target: { value: 'fake-test-key' } });
+    fireEvent.click(screen.getByText('settings.providers.wizard.next'));
+    const input = await screen.findByPlaceholderText('settings.providers.wizard.manualModelPlaceholder') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'qwen ma x' } });
+    expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(true);
+    expect(input.value).toBe('qwen ma x');
+    fireEvent.change(input, { target: { value: 'qwen-max' } });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+    expect(input.value).toBe('');
+    fireEvent.click(screen.getByText('settings.providers.wizard.finish'));
+    await waitFor(() => expect(createCustomProvider).toHaveBeenCalledOnce());
+    expect(vi.mocked(createCustomProvider).mock.calls[0][0].runtimes.codex!.models.map(model => model.id)).toEqual(['qwen-max']);
+  });
+
   it('adds llama.cpp immediately without checking, installing or starting the runtime', async () => {
     let finish!: () => void;
     vi.mocked(window.electronAPI.maker.llamaCppEnsure).mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
