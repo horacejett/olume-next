@@ -423,6 +423,7 @@ export interface MakerSendTransactionSession {
   /** Codex host-owned evidence: a provider turn crossed acceptance on this runtime. */
   codexThreadMayHaveRollout?: boolean;
   isTurnRunning(): boolean;
+  hasAcceptedMcpServer?(name: string): boolean | undefined;
   listBackgroundTasks?(): ReadonlyArray<unknown>;
   send(message: UserMessage | string, opts?: SessionSendOptions): Promise<SessionSendResult>;
 }

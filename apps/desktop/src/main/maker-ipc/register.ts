@@ -5,6 +5,7 @@ import {
 } from '../im/shared/pluginImLaneRuntime.js';
 import { noteSharedChannelSession } from '../im/shared/channelSessionLanes.js';
 import { readPluginTaskMessages } from './pluginTaskMessagesCore.js';
+import { approvedMountedAcpLead, captureMountedAcpLead, type MountedAcpLeadDeps } from './orcaMountedAcpLead.js';
 import { isDesktopPluginEngineTaskRow } from '../maker-host/localPluginEngineRuntime.js';
 import { pinLocalAcpRoute } from './localAcpQueue.js';
 import { openDesktopPluginEngineTask } from '../maker-host/index.js';
@@ -44,7 +45,7 @@ import { notifyAgentIslandBotGroupChanged } from '../localDb/agentIslandSessionP
 import { ghostDeclaresHiddenTasks } from '../../shared/ghost.js';
 import { hasAcceptedUserTaskInput } from './pluginTaskInput.js';
 import { controlOwnedSessionExecution, isSameSessionExecution, withdrawOwnedSessionInputs } from './sessionExecutionOwnership.js';
-import { showMobilePluginTaskPermission, setPluginTaskHandler, setPluginTargetAdapter, assertPluginTargetQueuedDelivery, getPluginTaskSourceSessionId, setPluginTaskUninstaller, setPluginTaskRelocator, pluginTargetAuthorizationRevision, isPluginTaskAuthorized, getPluginTaskInstallRevision, pluginTaskAuthorizationRevision } from '../cindy-brain/index.js';
+import { getGhostNodeRuntimeBroker, showMobilePluginTaskPermission, setPluginTaskHandler, setPluginTargetAdapter, assertPluginTargetQueuedDelivery, getPluginTaskSourceSessionId, setPluginTaskUninstaller, setPluginTaskRelocator, pluginTargetAuthorizationRevision, isPluginTaskAuthorized, getPluginTaskInstallRevision, pluginTaskAuthorizationRevision } from '../cindy-brain/index.js';
 import { listPluginTargetCandidates, resolvePluginTargetSession } from './pluginTargetCandidates.js';
 import { createPluginTargetStore } from './pluginTargetStore.js';
 import { collectPluginAttachmentPayloadTexts, withPluginMessageAttachments } from '../cindy-media/pluginMessageAttachments.js';
@@ -1042,8 +1043,11 @@ import {
   knownNonOrcaSessionIds,
   markOrcaMcpHydratedIfNeeded,
   markKnownNonOrcaIfApplicable,
+  rememberOrcaSessionRole,
 } from './orcaMcpHydrationCache.js';
 import {
+  acpLeadBriefings,
+  applyLeadVendorOptions,
   applyOrcaInstructions,
   synthesizeOrcaVendorOptionsFromDb,
 } from './orcaSessionStartOptions.js';
@@ -6008,6 +6012,7 @@ function cleanupClosedSessionRuntime(session: WiredSession): void {
   }
   gitSnapshotCoordinator?.onSessionClosed(session.id);
   clearOrcaMcpHydrated(session.id);
+  if (session.agentKind === 'acp') acpLeadBriefings.revoke(session.id);
   knownNonOrcaSessionIds.delete(session.id);
   lastReportedCostUsdBySession.delete(session.id);
   lastReportedModelUsageBySession.delete(session.id);
@@ -6325,7 +6330,7 @@ type SendToSessionDispatchSession = {
 
 /** Starts exact turn capture at the accepted, durable user-message boundary. */
 export async function beginTurnChangeSetAtDispatch(
-  session: SendToSessionDispatchSession,
+  session: Pick<WiredSession, 'id' | 'workDir' | 'agentKind' | 'remoteHostId'>,
   anchorClientId: string,
 ): Promise<void> {
   await waitForTurnChangeSetSeal(session.id);
@@ -14790,7 +14795,21 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return queued;
   }
 
+  const mountedLeadDeps: MountedAcpLeadDeps = {
+    owner: () => isAppSessionBoundaryPending() || isDeviceLinkInvoke() ? null : getCurrentDbClientSnapshot(),
+    live: id => maker.getEngineSession(id),
+    readTask: getSessionRowSnapshotStrict,
+    readMeta: id => maker.getEngineSessionMeta(id),
+    readApproval: (ghostId, harnessId) => getGhostNodeRuntimeBroker().readHarnessApprovalKey(ghostId, harnessId),
+    assertCollabEnabled: async id => {
+      await assertLeadCollabProjectEnabled(id);
+      await captureOrcaPluginAuthority(id, maker.getEngineSession(id)?.isTurnRunning());
+    },
+    readWorkerLink: workerId => getWorkerLink({ workerId }),
+    readActiveTeamId: async id => (await getActiveTeamByLead(id))?.id,
+  };
   const orcaInterAgentDispatcher: OrcaInterAgentDispatcher = createOrcaInterAgentDispatcher({
+    captureMountedAcpLead: (id, workerId) => captureMountedAcpLead(id, workerId, mountedLeadDeps),
     readAutoReviewHistory: sessionId => readAutoReviewHistory(sessionId),
     createId,
     getSessionMeta: (sessionId) => maker.getSessionMeta(sessionId).catch(() => null),
@@ -14828,7 +14847,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     sendToSessionInternal,
     createDbMessage,
     beginDirectTurnChangeSet: async (sessionId, clientId) => {
-      const liveSession = maker.getSession(sessionId);
+      const liveSession = maker.getEngineSession(sessionId);
       if (!liveSession) {
         throw new Error('Target session became unavailable before direct turn dispatch.');
       }
@@ -15028,6 +15047,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
   );
 
+  function leadSessionForRoleCleanup(id: string) {
+    const lead = maker.getEngineSession(id);
+    if (lead?.agentKind === 'acp' && (lead.remoteHostId || lead.agentDeviceId || isDeviceLinkInvoke() || isAppSessionBoundaryPending())) return;
+    rememberOrcaSessionRole(id, null);
+    acpLeadBriefings.revoke(id);
+    return lead;
+  }
+
   /**
    * clearLeadOrcaRoleState — 把一个 Lead session 的协同身份彻底清干净:DB orca_role=null
    * (setSessionOrcaRole 会同时广播 { orcaRole: null } patch,renderer 的 collabEnabled 翻 false)、
@@ -15039,7 +15066,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     await setSessionOrcaRole(leadSessionId, null);
     knownNonOrcaSessionIds.delete(leadSessionId);
 
-    const leadSess = maker.getSession(leadSessionId);
+    const leadSess = leadSessionForRoleCleanup(leadSessionId);
     if (leadSess) {
       await assertCurrent?.();
       try {
@@ -15458,7 +15485,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ok: true,
         mode: result.mode,
         clientId: result.clientId,
-        ...(result.agentKind ? { agentKind: result.agentKind } : {}),
+        ...(result.agentKind && result.agentKind !== 'acp' ? { agentKind: result.agentKind } : {}),
         dispatchOutcome: result.dispatchOutcome,
         targetTitle: result.targetTitle ?? null,
         targetLastUserSendAt: result.targetLastUserSendAt ?? null,
@@ -15576,6 +15603,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         source: 'worker',
         senderLabel: 'Worker',
         workerId,
+        autoBridge: true,
         meta: {
           source: 'maker-ipc/auto-bridge',
           context: `worker_auto_bridge/${leadSessionId}/${workerId}`,
@@ -15642,14 +15670,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     catch { return false; }
   };
 
-  const captureOrcaPluginAuthority = async (leadSessionId: string) => {
+  const captureOrcaPluginAuthority = async (leadSessionId: string, mountedLeadRunning = false) => {
     // All Orca lifecycle/control paths already retain this guard through lookup,
     // preparation and acceptance. Bind the originating call even outside its ALS.
     const assertActionCurrent = captureTaskActionGuard();
     const epoch = getCurrentDbClientSnapshot();
     if (!epoch) throw new PluginTaskError('HOST_NOT_READY', 'Task storage unavailable', true);
     const input = inputCoordinator.getAcceptedInputProvenance(leadSessionId);
-    const executing = !!input || !!maker.getSession(leadSessionId)?.isTurnRunning();
+    const executing = !!input || mountedLeadRunning || !!maker.getSession(leadSessionId)?.isTurnRunning();
     const store = createPluginTaskStore(epoch.client);
     const receipt = await store.get(leadSessionId);
     // Retry continues the original input; only a new accepted user message
@@ -15901,20 +15929,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     clearKnownNonOrcaSession: (sessionId) => {
       knownNonOrcaSessionIds.delete(sessionId);
     },
-    setLeadVendorOptions: async ({ leadSessionId, teamId, workerId, workerSessionId }) => {
-      const leadSess = maker.getSession(leadSessionId);
-      if (!leadSess) return;
-      await leadSess.setVendorOptions({
-        orcaRole: 'lead',
-        orcaWorkflowId: teamId,
-        orcaLeadSessionId: leadSessionId,
-        ...(workerId && workerSessionId
-          ? { initialWorker: { workerId, sessionId: workerSessionId } }
-          : {}),
-      });
+    setLeadVendorOptions: async input => {
+      const live = maker.getEngineSession(input.leadSessionId);
+      if (!live) return;
+      if (live.agentKind === 'acp' && await approvedMountedAcpLead(input.leadSessionId, input.teamId, mountedLeadDeps) !== live) return;
+      await applyLeadVendorOptions(acpLeadBriefings, input, live, clearOrcaMcpHydrated);
     },
     clearLeadVendorOptions: async (leadSessionId) => {
-      const leadSess = maker.getSession(leadSessionId);
+      const leadSess = leadSessionForRoleCleanup(leadSessionId);
       if (!leadSess) return;
       await leadSess.setVendorOptions({
         orcaRole: null,

@@ -4,7 +4,7 @@ import {
 } from '@cindy/orca-workflow';
 import { AUTO_REVIEW_DELEGATED_CONTINUATION, AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT } from '@cindy/maker-core';
 import { restoreAutoReviewUserIntent, type AutoReviewHistoryMessage } from './autoReviewUserIntent.js';
-import type { AgentKind, SessionSendOptions, SessionSendResult, UserMessage } from '@cindy/maker-core';
+import type { AgentKind, EngineKind, SessionSendOptions, SessionSendResult, UserMessage } from '@cindy/maker-core';
 
 import type {
   AgentInputCreateOpts,
@@ -40,7 +40,7 @@ export type DispatchOrcaInterAgentMessageResult =
       ok: true;
       mode: OrcaInterAgentDispatchMode;
       /** Runtime that accepted the message; queued messages have not switched yet. */
-      agentKind?: AgentKind;
+      agentKind?: EngineKind;
       clientId: string;
       dispatchOutcome: CollabDispatchSuccessOutcome | CollabDispatchQueuedOutcome;
       targetTitle?: string | null;
@@ -62,6 +62,8 @@ export interface DispatchOrcaInterAgentMessageParams {
   source: OrcaInterAgentMessageSource;
   senderLabel: string;
   workerId?: string;
+  /** Set only by the host's completed Worker report path. */
+  autoBridge?: true;
   /** 发送方显式选择；缺省排队。steer 只在目标正在运行时插进当前 turn。 */
   delivery?: 'queue' | 'steer';
   /** Synchronous reserve boundary hook; must return before drain is scheduled. */
@@ -79,7 +81,7 @@ export interface DispatchOrcaInterAgentMessageParams {
 /** Orca dispatcher 只依赖 maker-core session 的最小发送接口，避免绑定完整 Maker 实例。 */
 interface PersistedUserMessageSession {
   id: string;
-  agentKind?: AgentKind;
+  agentKind?: EngineKind;
   isTurnRunning?: () => boolean;
   getTurnGeneration?: () => number;
   capabilities?: { sameTurnSteer: { supported: boolean } };
@@ -154,6 +156,10 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
   createId: () => string;
   getSessionMeta: (sessionId: string) => Promise<TSessionMeta | null>;
   getSessionRowSnapshot: (sessionId: string) => Promise<OrcaInterAgentSessionRowSnapshot | null>;
+  captureMountedAcpLead?: (sessionId: string, workerId: string) => Promise<{
+    session: PersistedUserMessageSession;
+    assertCurrent(): Promise<void>;
+  } | null>;
   getLiveSession: (sessionId: string) => PersistedUserMessageSession | null | undefined;
   /** Apply a deferred route while the per-session send lock is held. */
   applyPendingAgentSwitch?: (sessionId: string) => Promise<void>;
@@ -335,11 +341,14 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
   const dispatchOrEnqueueOrcaInterAgentMessage = async (
     params: DispatchOrcaInterAgentMessageParams,
   ): Promise<DispatchOrcaInterAgentMessageResult> => {
-    const [meta, dbRow] = await Promise.all([
+    const [meta, dbRow, mountedLead] = await Promise.all([
       deps.getSessionMeta(params.targetSessionId).catch(() => null),
       deps.getSessionRowSnapshot(params.targetSessionId),
+      params.source === 'worker' && params.autoBridge && params.workerId
+        ? deps.captureMountedAcpLead?.(params.targetSessionId, params.workerId).catch(() => null)
+        : null,
     ]);
-    if (!meta || !dbRow) {
+    if ((!meta && !mountedLead) || !dbRow || (meta && mountedLead)) {
       return {
         ok: false,
         dispatchOutcome: {
@@ -417,6 +426,12 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         ? { steerFallbackReason: steerFallbackReason ?? 'INPUT_BOUNDARY_BUSY' }
         : {};
     const enqueueQueuedMessage = async (logEvent: string): Promise<DispatchOrcaInterAgentMessageResult> => {
+      // A mounted plugin cannot be reconstructed by the built-in queue. Leave the report pending.
+      if (!meta) return failureResult({
+        ...createHostSendFailure('SESSION_RUNNING', '协同主会话正在处理其他消息。'),
+        source: params.meta.source,
+        context: params.meta.context,
+      });
       const createOpts = await deps.buildCreateOptsForQueuedSession(params.targetSessionId, meta);
       const queued = buildQueuedOrcaInterAgentMessage({
         clientId,
@@ -453,7 +468,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
 
     // 插话只由发送方显式选择（delivery=steer），且只对正在运行的目标尝试；空闲目标照常直发。
     const liveTurn = deps.getLiveSession(params.targetSessionId);
-    if (params.delivery === 'steer' && liveTurn?.isTurnRunning?.() === true) {
+    if (meta && params.delivery === 'steer' && liveTurn?.isTurnRunning?.() === true) {
       if (
         !deps.steerControlInput || !liveTurn.capabilities?.sameTurnSteer.supported ||
         !liveTurn.getTurnGeneration || liveTurn.remoteHostId
@@ -519,7 +534,8 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
       }
     }
 
-    const shouldQueue = deps.shouldQueueNewTurn(params.targetSessionId)
+    const shouldQueue = mountedLead?.session.isTurnRunning?.() === true
+      || deps.shouldQueueNewTurn(params.targetSessionId)
       || deps.hasSendToSessionLock(params.targetSessionId)
       || deps.getLiveSession(params.targetSessionId)?.isTurnRunning?.() === true;
     if (shouldQueue) {
@@ -579,14 +595,14 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
       const dispatchLive = async (): Promise<DispatchOrcaInterAgentMessageResult | null> => {
         // Orca delivery bypasses the ordinary renderer send transaction. Apply
         // the same deferred route boundary before reading the live session.
-        await deps.applyPendingAgentSwitch?.(params.targetSessionId);
+        if (!mountedLead) await deps.applyPendingAgentSwitch?.(params.targetSessionId);
         // Cross-engine preparation may retain the intent without throwing. Never
         // deliver to the old runtime, or bypass an unfinished recovery by resuming.
         if (deps.hasPendingAgentSwitch?.(params.targetSessionId)) {
           throw new Error('Agent switch is still pending; retry the send after recovery');
         }
-        await deps.prepareUnhealthySession?.(params.targetSessionId);
-        const live = deps.getLiveSession(params.targetSessionId);
+        if (!mountedLead) await deps.prepareUnhealthySession?.(params.targetSessionId);
+        const live = mountedLead?.session ?? deps.getLiveSession(params.targetSessionId);
         if (!live) return null;
         const [origin, agentMessageText] = await Promise.all([
           resolveOrigin(),
@@ -594,6 +610,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         ]);
         const result = await sendPersistedUserMessageToSession(deps, {
           session: live,
+          assertCurrent: mountedLead?.assertCurrent,
           dbContent: persistedContent,
           agentMessage: { type: 'user', content: agentMessageText },
           clientId,
@@ -791,6 +808,7 @@ async function sendPersistedUserMessageToSession<TSessionMeta>(
   deps: OrcaInterAgentDispatcherDeps<TSessionMeta>,
   params: {
     session: PersistedUserMessageSession;
+    assertCurrent?(): Promise<void>;
     dbContent: string;
     agentMessage: UserMessage;
     clientId?: string;
@@ -815,6 +833,7 @@ async function sendPersistedUserMessageToSession<TSessionMeta>(
         [AUTO_REVIEW_SOURCE_CONTENT]: '',
         [AUTO_REVIEW_USER_INTENT]: humanIntent,
         [AUTO_REVIEW_DELEGATED_CONTINUATION]: true,
+        ...(params.assertCurrent ? { beforeProviderStart: params.assertCurrent } : {}),
         onAccepted: async () => {
           // maker-core 会在 vendor handle.send 前 await 此 hook；必须先落库，再运行 accepted 副作用。
           await deps.createDbMessage(session.id, {

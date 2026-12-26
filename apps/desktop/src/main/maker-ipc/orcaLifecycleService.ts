@@ -114,6 +114,7 @@ export interface OrcaLifecycleDeps {
   setSessionOrcaRole(sessionId: string, role: 'lead' | null): Promise<void>;
   clearKnownNonOrcaSession(sessionId: string): void;
   setLeadVendorOptions(params: {
+    newTeam?: true;
     leadSessionId: string;
     teamId: string;
     workerId?: string;
@@ -349,16 +350,14 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
   }
 
   async function activateLeadTeam(params: {
+    newTeam?: true;
     leadSessionId: string;
     teamId: string;
   }, assertCurrent: () => Promise<void>): Promise<void> {
     await deps.setSessionOrcaRole(params.leadSessionId, 'lead');
     await assertCurrent();
     deps.clearKnownNonOrcaSession(params.leadSessionId);
-    await deps.setLeadVendorOptions({
-      leadSessionId: params.leadSessionId,
-      teamId: params.teamId,
-    });
+    await deps.setLeadVendorOptions(params);
   }
 
   async function startTeam(params: OrcaStartTeamParams, assertCurrent?: () => Promise<void>): Promise<OrcaStartTeamResult> {
@@ -384,7 +383,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
     initializingTeamIds.add(team.id);
     try {
       await assertAdmission();
-      await activateLeadTeam({ leadSessionId: params.leadSessionId, teamId: team.id }, assertAdmission);
+      await activateLeadTeam({ leadSessionId: params.leadSessionId, teamId: team.id, newTeam: true }, assertAdmission);
       await assertAdmission();
     } catch (err) {
       return failCreatedTeamOnly({ teamId: team.id, leadSessionId: params.leadSessionId, err });
@@ -456,6 +455,7 @@ export function createOrcaLifecycleService(deps: OrcaLifecycleDeps): OrcaLifecyc
       await deps.setLeadVendorOptions({
         leadSessionId: params.leadSessionId,
         teamId: team.id,
+        newTeam: true,
         workerId: created.workerId,
         workerSessionId: created.workerSessionId,
       });

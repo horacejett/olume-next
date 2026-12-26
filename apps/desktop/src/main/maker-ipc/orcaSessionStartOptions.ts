@@ -1,16 +1,20 @@
+import type { EngineKind } from '@cindy/maker-core';
+import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import {
   parseOrcaInitialWorkerRef,
   renderOrcaLeadSystemPrompt,
   renderOrcaWorkerSystemPrompt,
 } from '@cindy/orca-workflow';
 
-import { getSessionOrcaRole, getWorkerLink, getRemoteOrcaSession } from '../localDb/orcaTeamStore.js';
+import { getActiveTeamByLead, getSessionOrcaRole, getWorkerLink, getRemoteOrcaSession } from '../localDb/orcaTeamStore.js';
 import type { OrcaRemoteLead } from '../../shared/orcaRemoteWorker.js';
 import { createLogger } from '../logger.js';
 import type { MakerSessionCreateOpts } from './sessionRequest.js';
 import {
   knownNonOrcaSessionIds,
+  markOrcaMcpHydratedIfNeeded,
   readOrcaRoleFromVendorOptions,
+  rememberOrcaSessionRole,
 } from './orcaMcpHydrationCache.js';
 
 type OrcaRole = 'lead' | 'worker';
@@ -105,10 +109,9 @@ export async function synthesizeOrcaVendorOptionsFromDb(
   return false;
 }
 
-/** Inject the role-specific Orca instructions into the stable session startup prompt. */
-export function applyOrcaInstructions(o: MakerSessionCreateOpts): boolean {
+export function renderOrcaRoleInstructions(o: Pick<MakerSessionCreateOpts, 'id' | 'vendorOptions'>): string | null {
   const vendorOptions = o.vendorOptions;
-  if (!vendorOptions) return false;
+  if (!vendorOptions) return null;
   const role = vendorOptions.orcaRole;
   let prompt: string | null = null;
   if (role === 'lead') {
@@ -138,6 +141,92 @@ export function applyOrcaInstructions(o: MakerSessionCreateOpts): boolean {
       });
     }
   }
+  return prompt;
+}
+
+export function createAcpLeadBriefingHandoff(deps: {
+  currentOwner(): string | null;
+  readActiveTeamId(sessionId: string): Promise<string | undefined>;
+  readRole(sessionId: string): Promise<OrcaRole | null>;
+}) {
+  const pendingBySession = new Map<string, { owner: string; teamId: string }>();
+  function makeReader(id: string, pending: { owner: string; teamId: string }, text: string) {
+    return () => {
+      if (pendingBySession.get(id) !== pending || pending.owner !== deps.currentOwner()) return;
+      return { text, onSent: () => {
+        if (pendingBySession.get(id) === pending) pendingBySession.delete(id);
+      } };
+    };
+  }
+  return {
+    hasPending(id: string) {
+      const pending = pendingBySession.get(id);
+      return pending !== undefined && pending.owner === deps.currentOwner();
+    },
+    stage(id: string, teamId: string, text?: string) {
+      const owner = deps.currentOwner();
+      if (owner === null) return;
+      const pending = { owner, teamId };
+      pendingBySession.set(id, pending);
+      return text ? makeReader(id, pending, text) : undefined;
+    },
+    revoke(id: string) { pendingBySession.delete(id); },
+    async forStart(id: string, text: string) {
+      const pending = pendingBySession.get(id);
+      if (!pending || deps.currentOwner() !== pending.owner) return;
+      const teamId = await deps.readActiveTeamId(id);
+      const role = teamId === pending.teamId ? await deps.readRole(id) : null;
+      if (pendingBySession.get(id) !== pending || deps.currentOwner() !== pending.owner) return;
+      if (role === 'lead') return makeReader(id, pending, text);
+      pendingBySession.delete(id);
+    },
+  };
+}
+
+type AcpLeadBriefingHandoff = ReturnType<typeof createAcpLeadBriefingHandoff>;
+
+export const acpLeadBriefings = createAcpLeadBriefingHandoff({
+  currentOwner: () => isAppSessionBoundaryPending() ? null : activeOwnerScopeKey(),
+  readActiveTeamId: async id => (await getActiveTeamByLead(id))?.id,
+  readRole: getSessionOrcaRole,
+});
+
+export async function applyLeadVendorOptions(
+  handoff: AcpLeadBriefingHandoff,
+  input: { leadSessionId: string; teamId: string; newTeam?: true; admittedLeadAgentKind?: EngineKind;
+    workerId?: string; workerSessionId?: string },
+  live: { agentKind: EngineKind; workDir: string; agentDeviceId?: string | null; remoteHostId?: string | null;
+    hasAcceptedMcpServer?(name: string): boolean | undefined;
+    setVendorOptions(patch: Record<string, unknown>): Promise<void> } | null | undefined,
+  clearOrcaMcpHydrated: (sessionId: string) => void,
+): Promise<void> {
+  const { leadSessionId, teamId, workerId, workerSessionId } = input;
+  const agentKind = live?.agentKind ?? input.admittedLeadAgentKind;
+  if (agentKind === 'acp' && (isAppSessionBoundaryPending() || live?.agentDeviceId || live?.remoteHostId)) return;
+  const liveAcpHasOrcaTools = live?.agentKind === 'acp' && !live.agentDeviceId
+    && live.hasAcceptedMcpServer?.('cindy_orca') === true;
+  const patch: Record<string, unknown> = {
+    orcaRole: 'lead', orcaWorkflowId: teamId, orcaLeadSessionId: leadSessionId,
+    ...(workerId && workerSessionId ? { initialWorker: { workerId, sessionId: workerSessionId } } : {}),
+  };
+  if (agentKind === 'acp' && input.newTeam) {
+    if (!liveAcpHasOrcaTools) clearOrcaMcpHydrated(leadSessionId);
+    const briefing = live ? renderOrcaRoleInstructions({
+      id: leadSessionId, vendorOptions: patch,
+    }) : undefined;
+    const read = handoff.stage(leadSessionId, teamId, briefing ?? undefined);
+    if (read) patch.pluginEngineRoleBriefing = read;
+  }
+  if (live) {
+    await live.setVendorOptions(patch);
+    if (liveAcpHasOrcaTools) markOrcaMcpHydratedIfNeeded(leadSessionId, { vendorOptions: patch });
+    else rememberOrcaSessionRole(leadSessionId, 'lead');
+  }
+}
+
+/** Inject the role-specific Orca instructions into the stable session startup prompt. */
+export function applyOrcaInstructions(o: MakerSessionCreateOpts): boolean {
+  const prompt = renderOrcaRoleInstructions(o);
   if (!prompt) return false;
   if (o.userPrompt && `\n\n${o.userPrompt}\n\n`.includes(`\n\n${prompt}\n\n`)) return true;
   o.userPrompt = o.userPrompt ? `${o.userPrompt}\n\n${prompt}` : prompt;

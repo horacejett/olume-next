@@ -1741,6 +1741,10 @@ export class Session<Kind extends EngineKind = AgentKind> {
     return this.handle.getUsageSnapshot();
   }
 
+  hasAcceptedMcpServer(name: string): boolean | undefined {
+    return this.handle.hasAcceptedMcpServer?.(name);
+  }
+
   /** Return the current per-session Pi runtime capability snapshot, if exposed. */
   getRuntimeCapabilities(): PiRuntimeCapabilityManifest | undefined {
     return this.handle.getRuntimeCapabilities?.();
