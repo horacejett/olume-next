@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 
+const relayId = '6f1c2a4e-8b3d-4c5e-9f60-718293a4b5c6';
+
 export default {
   name: 'self-hosted-relay', entry: './fixture.tsx', viewport: { width: 760, height: 850 },
-  real: 'RelayServicePanel、useSelfHostedRelayState、表单校验、加入取消、配对审批、五语言及主题',
-  notCovered: 'IPC 为内存合同；旧设备与 SSH 子面板被替代；无真实账号、安全存储、网络、SSH 或手机扫码',
+  real: 'RelayServicePanel、useSelfHostedRelayState、表单校验、加入取消、配对审批、导出初始化文件、五语言及主题',
+  notCovered: 'IPC 为内存合同，不写入文件；旧设备与 SSH 子面板被替代；无真实账号、安全存储、网络、SSH 或手机扫码',
   stubs: {
     'src/renderer/contexts/AuthContext': `export const useAuth=()=>({mode:'cloud'});`,
     'src/renderer/hooks/useDeviceLinkSettings': `export const useDeviceLinkSettings=()=>({devices:[]});`,
@@ -18,6 +20,8 @@ export default {
     host: { about: '本机中转端口校验与启用' },
     join: { about: '加入等待与取消' },
     owner: { about: '主人查看并审批新设备' },
+    export: { about: '键盘发起当前中转的初始化文件导出并显示保存错误', data: { relayId } },
+    incomplete: { about: '未完成部署时无导出入口', data: { relayId } },
     failed: { about: 'SSH 部署证书失败提示' },
   },
   async ready(page) {
@@ -57,6 +61,19 @@ export default {
       await ui.capture('waiting');
       await (await button('join.cancel')).click();
       assert.equal(await page.getByText('654321', { exact: true }).count(), 0);
+    } else if (ui.case === 'export' || ui.case === 'incomplete') {
+      await main.getByText('Office', { exact: true }).waitFor();
+      const calls = () => page.evaluate(() => window.__uiPage.ctx.data.exportCommands);
+      const action = await button('server.exportBootstrap');
+      assert.deepEqual(await calls(), []);
+      if (ui.case === 'incomplete') {
+        assert.equal(await action.count(), 0);
+        return;
+      }
+      await action.press('Enter');
+      await main.getByText(await ui.t(`${k}.errors.BOOTSTRAP_SAVE_FAILED`), { exact: true }).waitFor();
+      assert.deepEqual(await calls(), [{ type: 'export-agent-net-bootstrap', relayId }]);
+      await ui.capture('save-error');
     } else if (ui.case === 'owner') {
       await (await button('requests.approve')).waitFor();
       await ui.capture('approval');
