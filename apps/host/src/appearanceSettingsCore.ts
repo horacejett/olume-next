@@ -3,7 +3,7 @@
 // 沿用 OLUME 桌面现有的字体、缩放和办公背景，不引入媒体导入、图标或插件资源。
 import {
   DEFAULT_APPEARANCE_SETTINGS as desktopDefaults, normalizeAppearanceSettings as normalizeDesktop,
-  SELECTABLE_WALLPAPER_IDS, clampAppearanceWallpaperVisibility, type AppearanceSettings as DesktopAppearance,
+  SELECTABLE_WALLPAPER_IDS, type AppearanceSettings as DesktopAppearance,
 } from '../../desktop/src/shared/appearanceSettings.js';
 import { requireObject, throwIpcError } from '../../desktop/src/main/utils/ipcValidate.js';
 
@@ -12,7 +12,6 @@ interface AppearanceSettings extends DesktopAppearance {
   motion: number;
   terminalSize: number;
   terminalFamily: string;
-  desktopVisibility?: number;
 }
 
 const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
@@ -40,8 +39,6 @@ function normalizeAppearanceSettings(value: Record<string, unknown>): Appearance
     terminalFamily: typeof value.terminalFamily === 'string' ? value.terminalFamily.trim().slice(0, 256) : '',
     terminalSize: typeof value.terminalSize === 'number' && Number.isFinite(value.terminalSize)
       ? Math.min(24, Math.max(10, Math.round(value.terminalSize))) : 13,
-    ...(typeof value.desktopVisibility === 'number' && Number.isFinite(value.desktopVisibility)
-      ? { desktopVisibility: clampAppearanceWallpaperVisibility(value.desktopVisibility) } : {}),
   };
 }
 
