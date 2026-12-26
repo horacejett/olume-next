@@ -573,6 +573,17 @@ export async function revParseCommit(repoDir: string, ref: string): Promise<stri
   }
 }
 
+async function verifyWorktreeSource(baseRepo: string, ref: string) {
+  try {
+    const { stdout } = await gitExec(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], baseRepo);
+    return { ref, commit: stdout.trim() };
+  } catch (error) {
+    if (error instanceof GitExecError && error.exitCode === 1 && !error.timedOut
+      && !error.stderr.trim() && !error.stdout.trim()) return null;
+    throw error;
+  }
+}
+
 /**
  * 列出已被本仓库占用的名字: store 里 sessionId → name + 当前/历史托管分支去前缀。
  * 用于 nameGenerator 冲突避让 + create 阶段二次校验。
@@ -1120,24 +1131,28 @@ async function createWorktreeInner(req: CreateWorktreeReq, options?: { trackBack
     }
     const baseRepo = cwdInfo.repoRoot ?? path.resolve(req.baseRepo);
 
-    // 2. branches — sourceBranch 既可以是本地分支(常规 schedule),也可以是
-    //    任意 commit-ish。
-    //    本地分支命中优先,否则用 rev-parse 校验是不是合法 commit-ish。
-    const { branches } = await timed('list branches', () => listBranches(baseRepo));
-    if (!branches.includes(req.sourceBranch)) {
-      try {
-        await gitExec(['rev-parse', '--verify', `${req.sourceBranch}^{commit}`], baseRepo);
-      } catch {
-        return {
-          ok: false,
-          error: {
-            kind: 'unknown',
-            message: `源分支 "${req.sourceBranch}" 不存在`,
-            hint: '请刷新分支列表或选择其他源分支',
-          },
-        };
+    // 2. 上游 v0.1.206 的检出前查询。短名优先选本地分支，未命中才回退到其他 commit-ish。
+    const sourceBranch = req.sourceBranch;
+    const verifiedSource = await timed('verify source', async () => {
+      if (!sourceBranch.startsWith('refs/') && sourceBranch !== 'HEAD' && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sourceBranch)) {
+        const localRef = `refs/heads/${sourceBranch}`;
+        const local = await verifyWorktreeSource(baseRepo, localRef);
+        if (local) return local;
       }
+      return verifyWorktreeSource(baseRepo, sourceBranch);
+    });
+    if (!verifiedSource) {
+      return {
+        ok: false,
+        error: {
+          kind: 'unknown',
+          message: `源分支 "${sourceBranch}" 不存在`,
+          hint: '请刷新分支列表或选择其他源分支',
+        },
+      };
     }
+
+    const checkoutSource = verifiedSource.ref;
 
     // 3. 路径冲突避让
     const taken = await timed('collect taken names', () => getTakenNames(baseRepo));
@@ -1175,7 +1190,7 @@ async function createWorktreeInner(req: CreateWorktreeReq, options?: { trackBack
       //    对齐 CC Desktop: 大型仓库的全 checkout 可能耗时数十秒, 改成只建 worktree 元数据,
       //    后续 stageCheckout 同步拉关键文件, 全 checkout 后台跑。
       const branch = getBranchName(name);
-      const addArgs = buildWorktreeAddArgs(branch, worktreePath, req.sourceBranch);
+      const addArgs = buildWorktreeAddArgs(branch, worktreePath, checkoutSource);
       try {
         await timed('git worktree add', () => gitExec(addArgs, baseRepo));
       } catch (err) {

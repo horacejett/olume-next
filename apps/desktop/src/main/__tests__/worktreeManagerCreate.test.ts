@@ -24,7 +24,12 @@ const includeMock = vi.hoisted(() => vi.fn(async () => []));
 
 vi.mock('../worktree/gitExec', () => ({
   gitExec: (...args: unknown[]) => gitExecMock(...args),
-  GitExecError: class GitExecError extends Error {},
+  GitExecError: class GitExecError extends Error {
+    constructor(opts?: { stderr?: string } | string) {
+      super(typeof opts === 'string' ? opts : (opts?.stderr ?? 'git failed'));
+      if (typeof opts === 'object') Object.assign(this, opts);
+    }
+  },
   globalSafeDirectoryLockPath: () => path.join(profile.root, 'git-config.lock'),
   safeDirectorySpellings: (value: string) => [value],
 }));
@@ -104,6 +109,61 @@ describe('createWorktree naming authority', () => {
       sourceBranch: 'main',
     });
   }
+
+  it('checks the source directly and only lists branches for name collisions', async () => {
+    const result = await manager.createWorktree(
+      { sessionId: 'direct-source', baseRepo, name: 'direct', sourceBranch: 'main' },
+    );
+    expect(result.ok).toBe(true);
+    const commands = gitExecMock.mock.calls.map(([args]) => args);
+    expect(commands.filter(args => args.includes('--verify'))).toEqual([
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', 'refs/heads/main^{commit}'],
+    ]);
+    expect(commands.find(args => args.includes('add'))?.at(-1)).toBe('refs/heads/main');
+    expect(commands.filter(args => args[0] === 'branch')).toEqual([['branch', '--all', '--format=%(refname)']]);
+  });
+
+  it('rejects a missing source before adding any worktree', async () => {
+    const { GitExecError } = await import('../worktree/gitExec');
+    const previousGit = gitExecMock.getMockImplementation()!;
+    gitExecMock.mockImplementation((args: string[], ...rest: unknown[]) => {
+      if (args.includes('--verify')) throw new GitExecError({ args, exitCode: 1, stderr: '', stdout: '' });
+      return previousGit(args, ...rest);
+    });
+    await expect(manager.createWorktree({
+      sessionId: 'no-source', baseRepo, name: 'missing', sourceBranch: 'missing',
+    })).resolves.toMatchObject({ ok: false, error: { message: '源分支 "missing" 不存在' } });
+    expect(gitExecMock.mock.calls.some(([args]) => args.includes('add'))).toBe(false);
+  });
+
+  it.each([
+    { exitCode: 1, stderr: 'ambiguous object name', expected: { rawStderr: 'ambiguous object name' } },
+    { exitCode: 128, stderr: 'permission denied', expected: { kind: 'permission-denied' } },
+    { exitCode: null, stderr: 'timed out', timedOut: true, expected: { rawStderr: 'timed out' } },
+  ])('preserves source probe failure: $stderr', async ({ expected, ...failure }) => {
+    const { GitExecError } = await import('../worktree/gitExec');
+    const previousGit = gitExecMock.getMockImplementation()!;
+    gitExecMock.mockImplementation((args: string[], ...rest: unknown[]) => {
+      if (args.includes('--verify')) throw new GitExecError({ args, stdout: '', ...failure });
+      return previousGit(args, ...rest);
+    });
+    await expect(create('broken')).resolves.toMatchObject({ ok: false, error: expected });
+    expect(gitExecMock.mock.calls.filter(([args]) => args.includes('--verify'))).toHaveLength(1);
+    expect(gitExecMock.mock.calls.some(([args]) => args.includes('add'))).toBe(false);
+  });
+
+  it('still accepts a tag when there is no local branch with that name', async () => {
+    const { GitExecError } = await import('../worktree/gitExec');
+    const previousGit = gitExecMock.getMockImplementation()!;
+    gitExecMock.mockImplementation((args: string[], ...rest: unknown[]) => {
+      if (args.includes('refs/heads/v1^{commit}')) throw new GitExecError({ args, exitCode: 1, stderr: '', stdout: '' });
+      return previousGit(args, ...rest);
+    });
+    await expect(manager.createWorktree({
+      sessionId: 'tag-source', baseRepo, name: 'from-tag', sourceBranch: 'v1',
+    })).resolves.toMatchObject({ ok: true });
+    expect(gitExecMock.mock.calls.find(([args]) => args.includes('add'))?.[0].at(-1)).toBe('v1');
+  });
 
   it('records the background checkout child and holds its lease until completion', async () => {
     const previousGit = gitExecMock.getMockImplementation()!;
