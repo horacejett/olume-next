@@ -28,6 +28,7 @@
  * matching the pattern in `ensureRemoteAgentInstalledOrInstall` (index.ts).
  */
 
+import { createSshUpgradeRegistry } from './remoteSshUpgradeCore.js';
 import { app } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -101,95 +102,14 @@ export function getLocalCcMgrBundleVersion(): string {
   return CC_MGR_BUNDLE_VERSION;
 }
 
-interface PendingCcMgrUpgrade {
-  hostId: string;
-  /** daemon-reported version (sha256:12) */
-  currentVersion: string;
-  /** desktop-packaged bundle version (the upgrade target) */
-  availableVersion: string;
-  /** 轮 22:哪个 daemon 需要升级 —— 'cc' | 'pi'。banner/force-upgrade 按此分流。 */
-  agent: 'cc' | 'pi';
-}
+const upgrades = createSshUpgradeRegistry(broadcastCcMgrUpgradeAvailable);
+export const { listPendingCcMgrUpgrades, getPendingCcMgrUpgrade, dismissPendingCcMgrUpgrade } = upgrades;
+export const clearPendingUpgrade = dismissPendingCcMgrUpgrade;
+const clearPending = dismissPendingCcMgrUpgrade;
+const { setPending } = upgrades;
 
-type PendingAgent = 'cc' | 'pi';
-
-/**
- * Per-host per-agent pending-upgrade state(轮 22-F2 MEDIUM 修复):同一 host
- * 上 cc 与 pi 两个 daemon 可能同时有版本差 —— 按 hostId 单键 + 单 agent 会
- * 后写覆盖前者。改为 hostId → { cc?, pi? } 双槽, 各自独立 set/clear/broadcast。
- *
- * Set when silent-install probe detects a version mismatch but skips
- * auto-upgrade (because alive sessions would be killed by daemon restart);
- * cleared when user accepts upgrade or explicitly dismisses.
- *
- * Survives only desktop session lifetime — on restart, next silent-install
- * probe re-detects and re-broadcasts.
- */
-const pendingUpgrade = new Map<string, Partial<Record<PendingAgent, PendingCcMgrUpgrade>>>();
-
-/** Snapshot for `list-pending` IPC — renderer calls this on mount to sync state
- *  it might have missed before subscribing to the broadcast. */
-export function listPendingCcMgrUpgrades(): PendingCcMgrUpgrade[] {
-  return Array.from(pendingUpgrade.values()).flatMap((m) => Object.values(m));
-}
-
-export function getPendingCcMgrUpgrade(hostId: string, agent: PendingAgent): PendingCcMgrUpgrade | null {
-  return pendingUpgrade.get(hostId)?.[agent] ?? null;
-}
-
-/**
- * User-explicit dismiss — clears pending state for this host + agent. Banner won't
- * re-appear within this desktop session unless silent install runs again and
- * versions still don't match (e.g. user reconnects host, sends new message).
- */
-export function dismissPendingCcMgrUpgrade(hostId: string, agent: PendingAgent = 'cc'): void {
-  const entry = pendingUpgrade.get(hostId);
-  if (entry && entry[agent]) {
-    delete entry[agent];
-    if (Object.keys(entry).length === 0) pendingUpgrade.delete(hostId);
-    broadcastCcMgrUpgradeAvailable({ hostId, available: null, agent });
-  }
-}
-
-/** 升级成功 / 版本对齐后清除该 host 的该 agent pending(不广播? 广播 available:null 让 banner 消失)。 */
-export function clearPendingUpgrade(hostId: string, agent: PendingAgent): void {
-  dismissPendingCcMgrUpgrade(hostId, agent);
-}
-
-function setPending(p: PendingCcMgrUpgrade): void {
-  const entry = pendingUpgrade.get(p.hostId) ?? {};
-  const prev = entry[p.agent];
-  // Idempotent: skip broadcast if state unchanged (same currentVer + availableVer).
-  if (prev && prev.currentVersion === p.currentVersion && prev.availableVersion === p.availableVersion) {
-    return;
-  }
-  entry[p.agent] = p;
-  pendingUpgrade.set(p.hostId, entry);
-  broadcastCcMgrUpgradeAvailable({
-    hostId: p.hostId,
-    available: {
-      currentVersion: p.currentVersion,
-      availableVersion: p.availableVersion,
-    },
-    agent: p.agent,
-  });
-}
-
-/**
- * 轮 22:pi-manager 版本差 + daemon 活 → 记 pending(与 cc-mgr 共用 banner 通道)。
- * 由 pi-manager-client 的 ensurePiManagerInstalled 在 defer 分支调用。
- */
 export function setPendingPiUpgrade(hostId: string, currentVersion: string, availableVersion: string): void {
   setPending({ hostId, currentVersion, availableVersion, agent: 'pi' });
-}
-
-function clearPending(hostId: string, agent: PendingAgent = 'cc'): void {
-  const entry = pendingUpgrade.get(hostId);
-  if (entry && entry[agent]) {
-    delete entry[agent];
-    if (Object.keys(entry).length === 0) pendingUpgrade.delete(hostId);
-    broadcastCcMgrUpgradeAvailable({ hostId, available: null, agent });
-  }
 }
 
 /**
@@ -641,13 +561,7 @@ export function clearCcManagerInstallCache(hostId?: string): void {
   } else {
     ccManagerInstalledCache.clear();
     claudeBinaryPathCache.clear();
-    // 轮 22-F2:全量清理按 (hostId, agent) 双键遍历广播(每个 agent 独立清)。
-    for (const [id, entry] of pendingUpgrade) {
-      for (const agent of Object.keys(entry) as PendingAgent[]) {
-        broadcastCcMgrUpgradeAvailable({ hostId: id, available: null, agent });
-      }
-    }
-    pendingUpgrade.clear();
+    upgrades.clearAll();
   }
 }
 
