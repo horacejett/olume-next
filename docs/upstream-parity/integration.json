@@ -3118,6 +3118,68 @@
           "export function deviceDisplayName("
         ]
       ]
+    },
+    {
+      "name": "独立 Host 授权窗口",
+      "id": "27ccd471ac94c68aab52f358d5e90ced6f759fcb",
+      "entries": [
+        [
+          "apps/host/src/cli.ts",
+          "return launcher.open(body.allowQueueEdits);"
+        ],
+        [
+          "apps/desktop/src/main/index.ts",
+          "return startHostClient(hostStartup);"
+        ],
+        [
+          "apps/desktop/src/main/hostClientStartup.ts",
+          "if (packaged || platform !== 'darwin' || flags.length !== 1 || flags[0] !== flag ||"
+        ],
+        [
+          "apps/desktop/src/main/hostClientWindow.ts",
+          "binding = await registerHostIpcProxies(contents, host, { allowQueueEdits }, offline);"
+        ],
+        [
+          "apps/desktop/src/preload/hostClientPreload.ts",
+          "contextBridge.exposeInMainWorld('olumeHostClient', api);"
+        ],
+        [
+          "apps/desktop/forge.config.ts",
+          "entry: 'src/preload/hostClientPreload.ts',"
+        ]
+      ]
+    },
+    {
+      "name": "本人远控分页",
+      "id": "45b7cb6a676809a77ff4ceac7b9de93536d03f24",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "const assertAccess = handoff || taskPage ? assertLinkedAccess : assertTopicAccess;"
+        ],
+        [
+          "apps/desktop/src/main/localDb/ipc/sessions.ts",
+          "const page = await readRemoteTaskPage({"
+        ],
+        [
+          "apps/desktop/src/main/localDb/ipc/remoteTaskPage.ts",
+          "nextCursor: tasks.length > input.limit ? { id: tail.id, updatedAt: Date.parse(tail.updatedAt) } : null,"
+        ],
+        [
+          "apps/desktop/src/main/device-link/remoteBotSessionBoundary.ts",
+          "if (cursor && !sessions.some(item => record(item)?.id === cursor.id)) {"
+        ]
+      ]
+    },
+    {
+      "name": "主进程独立窗口静态依赖",
+      "id": "97a562364576c91cef1885b79373d2b763a9aca9",
+      "entries": [
+        [
+          "apps/desktop/src/main/index.ts",
+          "import { startHostClient } from './hostClientWindow.js';"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3200,14 +3262,14 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。正式桌面启动、跨进程广播、用量归并、真实任务与跨机恢复未完成。"
+      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。正式桌面启动、跨进程广播、用量归并、真实任务与跨机恢复未完成。"
     },
     {
       "scope": [
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。当前基线为 v0.1.198，v0.1.206 增量尚在核对。未部署，真机录音、跨设备切网与播放待验。"
+      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载与文本分页。当前基线为 v0.1.198，v0.1.206 增量尚在核对。未部署，真机录音、跨设备切网与播放待验。"
     },
     {
       "scope": [
@@ -3220,7 +3282,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。直加、视频转码、系统保存、H5 接收端和跨机实测待验。"
+      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。"
     },
     {
       "scope": [
@@ -3317,13 +3379,14 @@
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
-    "main": "21dc74c23366c1c9def6897990d972626f460479",
+    "main": "f96b5924acaf95f7598e02a29b6a791c64ffbd96",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
       "codex/h5-v192-offline-drafts": "3c04f476366115efe7a48b441aefe4575ac2e5b4",
       "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d",
-      "codex/h5-v198-mobile": "21dc74c23366c1c9def6897990d972626f460479"
+      "codex/h5-v198-mobile": "21dc74c23366c1c9def6897990d972626f460479",
+      "codex/h5-v206-mobile": "f96b5924acaf95f7598e02a29b6a791c64ffbd96"
     }
   },
   "exactDeltaPaths": [
