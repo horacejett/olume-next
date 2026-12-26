@@ -4,6 +4,8 @@ import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { taskDirectory } from './test-support/control-scope.js';
 import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
+import { readAttachedWindowThemeSnapshot } from '../../desktop/src/main/windowThemeSnapshotCore.js';
+import { attachDesktopHost } from '../../desktop/src/main/host-delegation.js';
 import { createDetachedSandbox } from './test-support/detached.js';
 
 const usage = `OLUME 隔离任务
@@ -21,6 +23,7 @@ const usage = `OLUME 隔离任务
   {"op":"move","clientId":"输入编号","targetIndex":0}
   {"op":"merge","clientIds":["相邻编号一","相邻编号二"]}
   {"op":"startup-summary"}
+  {"op":"window-theme","systemIsDark":false}
   {"op":"interrupted-pending"}
   {"op":"interrupted-candidates"}
   {"op":"hold","clientId":"输入编号"}
@@ -29,6 +32,7 @@ const usage = `OLUME 隔离任务
   {"op":"edit","clientId":"输入编号","text":"核对修订记录"}
   {"op":"remove","clientId":"输入编号"}
   {"op":"list"}
+  {"op":"get-many","ids":["任务 UUID"]}
   {"op":"search","query":"记录"}
   {"op":"rename","id":"任务 UUID","title":"新标题"}
   {"op":"tags","request":{"action":"list"}}
@@ -49,7 +53,8 @@ async function tasks(local: boolean) {
   const daemon = bridge && new bridge.RemoteDaemonServer({ rootDir: taskDirectory(dirname(box.control)) });
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const inputLines = lines[Symbol.asyncIterator]();
-  const stop = () => lines.close();
+  const lifetime = new AbortController();
+  const stop = () => { lifetime.abort(); lines.close(); };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   lines.once('SIGINT', stop);
@@ -59,27 +64,30 @@ async function tasks(local: boolean) {
       if ((daemon && daemon.upstreamPid !== host.pid) || host.pid === process.pid) throw new Error('独立 Host 身份不匹配');
       return host.pid;
     }
-    let hostPid = verifiedPid(await box.attach(instanceId));
-    let api = await box.openSession();
+    // 独立本机路径与桌面共享启动握手，不在核验账号和实例前提前声明恢复。
+    async function connect(restart = false) {
+      const host = restart ? await box.restart(instanceId, !local) : await box.attach(instanceId, !local);
+      const hostPid = verifiedPid(host);
+      const api = await box.openSession();
+      const desktop = local ? await attachDesktopHost(api,
+        { allowQueueEdits: true, allowStartupResume: true, allowSettingsEdits: true },
+        () => lifetime.signal.throwIfAborted(), lifetime.signal) : undefined;
+      return { hostPid, api, desktop };
+    }
+    let { hostPid, api, desktop } = await connect();
     let sessionId: string | undefined;
     let previewId: string | undefined;
-    // 移植 maker-shared/src/hostChannelContract.ts 的本地对话和输入参数。
+    // 新建、改名和标签仍是隔离入口自己的动作，不向窗口授权。
     function invoke(channel: string, ...args: unknown[]) {
       if (daemon) return daemon.routeInboundInvoke('isolated-cli', channel, args);
-      const [id, item, text] = args;
+      const [id, item] = args;
       switch (channel) {
         case MAKER_INVOKE.CREATE_SESSION: return api.request('/api/sessions/create', id);
-        case 'local-db:sessions:list': return api.request('/api/sessions/list', id);
-        case 'local-db:sessions:get': return api.request('/api/sessions/get', { sessionId: id });
         case 'local-db:sessions:patch-meta': return api.request('/api/sessions/update', { sessionId: id, patch: item });
-        case 'local-db:conversations:search': return api.request('/api/conversations/search', { request: id });
         case 'local-db:task-tags:execute': return api.request('/api/task-tags/execute', { request: id });
-        case MAKER_INVOKE.INPUT_GET_PROJECTION: return api.request('/api/input/projection', { sessionId: id });
-        case MAKER_INVOKE.INPUT_ENQUEUE: return api.request('/api/input/enqueue', { sessionId: id, item });
-        case MAKER_INVOKE.INPUT_REMOVE: return api.request('/api/input/remove', { sessionId: id, clientId: item });
-        case MAKER_INVOKE.INPUT_UPDATE_TEXT:
-          return api.request('/api/input/update-text', { sessionId: id, clientId: item, newText: text });
-        default: throw new Error('不支持的本机任务操作');
+        default:
+          if (!desktop) throw new Error('不支持的本机任务操作');
+          return desktop.invoke(channel, ...args);
       }
     }
     async function execute(input: unknown) {
@@ -94,6 +102,10 @@ async function tasks(local: boolean) {
         return id;
       }
       switch (op) {
+        case 'window-theme':
+          only('systemIsDark');
+          if (!desktop || typeof body.systemIsDark !== 'boolean') throw new Error('需要本机接入和系统主题');
+          return readAttachedWindowThemeSnapshot(desktop.clientData, body.systemIsDark);
         case 'profile':
           only();
           return api.request('/api/profile', {});
@@ -103,12 +115,15 @@ async function tasks(local: boolean) {
           return box.local('settings', { action: 'get', ...body });
         case 'settings-set':
           only('section', 'value');
+          if (desktop && body.section === 'appearance') return desktop.invoke('appearance-settings:set-patch', body.value);
+          if (desktop && body.section === 'layout') return desktop.invoke('layout:set', body.value);
           if (body.section === 'appearance') return api.request('/api/settings/appearance/set', { patch: body.value });
           if (body.section === 'layout') return api.request('/api/settings/layout/set', { layout: body.value });
           return box.local('settings', { action: 'set', ...body });
         case 'settings-reset':
           only('section', 'fields');
           if (body.fields === undefined && (body.section === 'appearance' || body.section === 'layout')) {
+            if (desktop) return desktop.invoke(body.section === 'layout' ? 'layout:reset' : 'appearance-settings:reset');
             return api.request('/api/settings/' + body.section + '/reset', {});
           }
           return box.local('settings', { action: 'reset', ...body });
@@ -133,32 +148,39 @@ async function tasks(local: boolean) {
           return invoke(MAKER_INVOKE.INPUT_ENQUEUE, idOr(sessionId), { clientId, text: body.text });
         }
         case 'hold':
-        case 'release': {
-          only('id', 'clientId');
-          if (typeof body.clientId !== 'string' || !body.clientId.trim()) throw new Error('需要输入编号');
-          return api.request('/api/input/set-hold', {
-            sessionId: idOr(sessionId), clientId: op === 'hold' ? body.clientId : null,
-            options: op === 'hold' ? {} : { releaseClientId: body.clientId },
-          });
+        case 'release':
+        case 'release-all': {
+          if (op === 'release-all') only('id');
+          else {
+            only('id', 'clientId');
+            if (typeof body.clientId !== 'string' || !body.clientId.trim()) throw new Error('需要输入编号');
+          }
+          const id = idOr(sessionId);
+          const clientId = op === 'hold' ? body.clientId : null;
+          const options = op === 'release' ? { releaseClientId: body.clientId } : {};
+          return desktop ? desktop.invoke('maker:input:set-hold', id, clientId, options)
+            : api.request('/api/input/set-hold', { sessionId: id, clientId, options });
         }
-        case 'release-all':
-          only('id');
-          return api.request('/api/input/set-hold', { sessionId: idOr(sessionId), clientId: null, options: {} });
         case 'move':
         case 'merge': {
           const move = op === 'move';
           if (move) only('id', 'clientId', 'targetIndex', 'opts');
           else only('id', 'clientIds', 'opts');
           const args = move ? [idOr(sessionId), body.clientId, body.targetIndex] : [idOr(sessionId), body.clientIds];
+          const channel = move ? MAKER_INVOKE.INPUT_MOVE : 'maker:input:merge';
+          if (desktop) return desktop.invoke(channel, ...args, body.opts, desktop.owner);
           if (body.opts !== undefined) args.push(body.opts);
-          return api.invoke(move ? MAKER_INVOKE.INPUT_MOVE : 'maker:input:merge', args);
+          return api.invoke(channel, args);
         }
         case 'startup-summary':
           only();
+          if (desktop) return desktop.invoke('local-db:sessions:startup-auto-resume-summary');
           return api.invoke('local-db:sessions:startup-auto-resume-summary', []);
         case 'interrupted-pending':
         case 'interrupted-candidates':
           only();
+          if (desktop) return desktop.invoke(op === 'interrupted-pending'
+            ? 'local-db:sessions:interrupted-pending' : 'local-db:sessions:interrupted-resume-candidates');
           return api.request('/api/sessions/' + op, {});
         case 'queue':
           only('id');
@@ -170,11 +192,18 @@ async function tasks(local: boolean) {
           only('id', 'clientId');
           return invoke(MAKER_INVOKE.INPUT_REMOVE, idOr(sessionId), body.clientId);
         case 'list':
+          only('limit', 'status');
+          if (desktop) return desktop.invoke('local-db:sessions:list', body.limit, body.status);
           return invoke('local-db:sessions:list', body);
+        case 'get-many':
+          only('ids');
+          if (!desktop) throw new Error('批量查询仅供本机入口使用');
+          return desktop.invoke('local-db:sessions:get-many', body.ids);
         case 'search':
           return invoke('local-db:conversations:search', body);
         case 'get':
           only('id');
+          if (desktop) return desktop.invoke('local-db:sessions:get', idOr(sessionId), desktop.owner);
           return invoke('local-db:sessions:get', idOr(sessionId));
         case 'rename':
           only('id', 'title');
@@ -203,8 +232,7 @@ async function tasks(local: boolean) {
           return box.request(op, idOr(previewId));
         case 'restart':
           only();
-          hostPid = verifiedPid(await box.restart(instanceId));
-          api = await box.openSession();
+          ({ hostPid, api, desktop } = await connect(true));
           return { type: 'restarted' };
         default:
           throw new Error('未知命令，请查看 --help');
@@ -223,6 +251,7 @@ async function tasks(local: boolean) {
       }
     }
   } finally {
+    lifetime.abort();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     lines.close();

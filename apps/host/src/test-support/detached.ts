@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import { once } from 'node:events';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
-import { openHostIpcSession } from '../host-ipc-client.js';
-import { HOST_STARTUP_RESUME_CAPABILITY } from '../host-ipc-registry.js';
+import { prepareAttachedClientDataDir } from '../../../desktop/src/main/attachedClientDataCore.js';
+import type { DesktopHostSession } from '../../../desktop/src/main/host-delegation.js';
+import { verifyHostAttachmentIdentity } from '../../../desktop/src/main/hostAttachConsistencyCore.js';
+import { openHostIpcSession, type HostIpcSession } from '../host-ipc-client.js';
+import { HOST_STARTUP_RESUME_CAPABILITY, matchesHostIpcOwnerStamp } from '../host-ipc-registry.js';
 import { identity } from '../agent/wave4/databaseScanGrants.js';
 import { readOrCreateApiToken } from '../api-token.mjs';
 import { controlRequest, readHostEndpoint, readHostProcessStatus, requestHostStop } from '../control.mjs';
@@ -89,8 +92,7 @@ export function createDetachedSandbox() {
       const confirmation = await controlRequest(control, endpoint, '/control/attachment', {
         capabilities: declare ? [HOST_STARTUP_RESUME_CAPABILITY] : [],
       });
-      if (confirmation?.protocol !== 1 || confirmation.instanceId !== attached.instanceId ||
-          confirmation.pid !== attached.pid || confirmation.ready !== true ||
+      if (!verifyHostAttachmentIdentity(confirmation, endpoint) ||
           (declare && !confirmation.capabilities?.includes(HOST_STARTUP_RESUME_CAPABILITY))) {
         throw new Error('独立 Host 未确认本次接入');
       }
@@ -145,9 +147,22 @@ export function createDetachedSandbox() {
   }
   return {
     control, request, local, stop, disconnect, waitForExit,
-    openSession: () => openHostIpcSession(control, () => pinned().endpoint),
+    async openSession(): Promise<DesktopHostSession & HostIpcSession> {
+      const host = pinned();
+      const client = await openHostIpcSession(control, () => pinned().endpoint);
+      if (!matchesHostIpcOwnerStamp(host.stamp, client.owner)) throw new Error('独立 Host 身份与运行状态不符');
+      return {
+        ...client,
+        prepareClientData(signal, assertCurrent) {
+          return prepareAttachedClientDataDir({
+            appDataDir: home, profileDir: settingsDirectory(home), region: 'dev', platform: process.platform,
+            sameDirectoryCutover: true, signal, assertCurrent,
+          });
+        },
+      };
+    },
     attach: (daemonInstance?: string, declare = true) => queueLaunch(daemonInstance, false, declare),
-    restart: (daemonInstance?: string) => queueLaunch(daemonInstance, true),
+    restart: (daemonInstance?: string, declare = true) => queueLaunch(daemonInstance, true, declare),
     async dispose() {
       disposed = true;
       await pending;

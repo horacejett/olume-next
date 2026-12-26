@@ -3,10 +3,15 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { dirname, join } from 'node:path';
+import Database from 'better-sqlite3';
+import { lifecycleFiles, lifecycleProfile } from './test-support/lifecycle-files.js';
 import { RemoteDaemonServer } from '../../remote-daemon/src/edge/daemonServer.js';
 import { settingsDirectory, taskDirectory } from './test-support/control-scope.js';
 import { test as nodeTest, type TestContext } from 'node:test';
 import { controlRequest, publishHostEndpoint, readHostEndpoint, readHostProcessStatus, requestHostStop } from './control.mjs';
+import { attachDesktopHost } from '../../desktop/src/main/host-delegation.js';
+import { readAttachedWindowThemeSnapshot } from '../../desktop/src/main/windowThemeSnapshotCore.js';
+import { WINDOW_THEME_FILE } from '../../desktop/src/main/attachedClientDataCore.js';
 import { createDetachedSandbox } from './test-support/detached.js';
 
 const test = process.platform === 'win32' ? nodeTest.skip : nodeTest;
@@ -181,6 +186,7 @@ test('独立 Host 只在本代客户端声明接续后恢复，旧实例与未�
 
 // 由 v0.1.198 hostIpcRegistry.ts 原函数与 makerInputEdit.ts、sessionReads.ts 原描述计算。
 const UPSTREAM_ENTRIES = [
+  { channel: 'local-db:sessions:get-many', fingerprint: '5d748fd7239f0922' },
   { channel: 'local-db:sessions:startup-auto-resume-summary', fingerprint: '9e59c7636b620903' },
   { channel: 'maker:input:merge', fingerprint: '0b89779e2064ab20' },
   { channel: 'maker:input:move', fingerprint: '374a146428591219' },
@@ -227,12 +233,19 @@ test('本机协议先验实例、合同、身份和参数，队列未获准时�
   const read = (stamp: typeof owner) => client.request('/api/sessions/get', { sessionId, owner: stamp });
   await assert.rejects(read(other), /409/);
   assert.deepEqual(await read(owner), { owner, session: await client.request('/api/sessions/get', { sessionId }) });
+  const contractFor = (channel: string) => ({
+    'x-cindy-ipc-contract': UPSTREAM_ENTRIES.find(item => item.channel === channel)!.fingerprint,
+  });
+  const batchPath = '/api/ipc/local-db%3Asessions%3Aget-many';
+  const batchContract = contractFor('local-db:sessions:get-many');
+  await assert.rejects(post(batchPath, { args: [[sessionId]], owner: other }, batchContract), /409.*owner_scope_changed/);
+  await assert.rejects(post(batchPath, { args: [[sessionId]], owner, pending: [sessionId] }, batchContract), /400.*INVALID_PARAMS/);
   const input = (name: string, params = {}) => client.request('/api/input/' + name, { sessionId, ...params });
   for (const clientId of ['a', 'b', 'c']) await input('enqueue', { item: { clientId, text: clientId } });
   const original = await input('projection');
   const path = '/api/ipc/maker%3Ainput%3Amove';
   const args = [sessionId, 'c', 0];
-  const contract = { 'x-cindy-ipc-contract': UPSTREAM_ENTRIES[2]!.fingerprint };
+  const contract = contractFor('maker:input:move');
   await assert.rejects(post('/api/ipc/%', { args, owner }), /404.*channel_unknown/);
   await assert.rejects(post('/api/ipc/maker%3Anope', { args, owner }), /404.*channel_unknown/);
   await assert.rejects(post(path, { args, owner }), /409.*contract_mismatch/);
@@ -260,6 +273,151 @@ test('本机协议先验实例、合同、身份和参数，队列未获准时�
   });
 });
 
+// Copyright 2026 XD Inc. Apache-2.0。适配 v0.1.198 ipc-bindings/batch5g4b3a1-session-reads.test.ts。
+test('本机批读按首次出现的顺序返回可见对话和启动时仍待处理的预览', { timeout: 30_000 }, async t => {
+  const box = fixture(t);
+  await box.attach();
+  const client = await box.openSession();
+  const channel = 'local-db:sessions:get-many';
+  const first = randomUUID();
+  const archived = randomUUID();
+  for (const id of [first, archived]) {
+    await client.request('/api/sessions/create', {
+      id, title: '批量读取', workspaceKind: 'dialogue', agentKind: 'claude-code', model: 'fixture',
+    });
+  }
+  await client.request('/api/sessions/update', { sessionId: archived, patch: { status: 'archived' } });
+  const read = (id: string) => client.request('/api/sessions/get', { sessionId: id });
+  const expected = [await read(archived), await read(first)];
+  assert.deepEqual(await client.invoke(channel, [[archived, randomUUID(), first, archived]]), expected);
+  assert.deepEqual(await client.invoke(channel, [[]]), []);
+  assert.deepEqual(await client.invoke(channel, [Array(32).fill(first)]), [expected[1]]);
+  for (const ids of [Array(33).fill(first), [' '], [first, 'not-a-uuid'], ['probe-resident-invalid']]) {
+    await assert.rejects(client.invoke(channel, [ids]), /400.*INVALID_PARAMS/);
+  }
+
+  const job = randomUUID();
+  const preview = 'probe-resident-' + job;
+  await box.local('settings', { action: 'set', section: 'autoResume', value: false });
+  await box.request('start', job);
+  assert.deepEqual(await client.invoke(channel, [[preview]]), []);
+  // 等独立 Host 彻底退出，再向同一合成库补入没有访问权限的行。
+  await box.stop();
+  const excluded = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  const db = new Database(lifecycleFiles(lifecycleProfile(dirname(box.control)))[0]!, { fileMustExist: true });
+  try {
+    db.prepare(`INSERT INTO sessions(id, workspace_kind, source, status, hidden_at, created_at, updated_at) VALUES
+      (?, 'dialogue', 'desktop', 'active', 1, 0, 0),
+      (?, 'dialogue', 'desktop', 'deleted', NULL, 0, 0),
+      (?, 'dialogue', 'shared', 'active', NULL, 0, 0),
+      (?, 'project', 'desktop', 'active', NULL, 0, 0)`).run(...excluded);
+  } finally {
+    db.close();
+  }
+  const host = await box.attach();
+  await assert.rejects(client.invoke(channel, [[first]]), /身份已更换/);
+  const next = await box.openSession();
+  assert.deepEqual(await next.request('/api/sessions/interrupted-pending', null), [preview]);
+  assert.deepEqual(await next.invoke(channel, [[...excluded, first]]), [expected[1]]);
+  const rows = await next.invoke(channel, [[archived, preview, first, preview, 'probe-resident-' + randomUUID()]]);
+  assert.ok(Array.isArray(rows));
+  assert.equal(typeof rows[1]?.createdAt, 'number');
+  assert.equal(typeof rows[1]?.updatedAt, 'number');
+  const firstRow = rows[2];
+  assert.ok(firstRow && typeof firstRow.createdAt === 'number' && typeof firstRow.updatedAt === 'number');
+  assert.deepEqual(rows, [expected[0], {
+    id: preview, title: '隔离后台预览', status: 'active', createdAt: rows[1].createdAt, updatedAt: rows[1].updatedAt,
+  }, expected[1]]);
+  await t.test('桌面显式请求时只投影列表、单读和批读所需的会话字段，CLI 保留原摘要', async () => {
+    const { dataOwnerId, ownerGeneration } = next.owner;
+    const headers = {
+      'x-olume-host-session-view': 'desktop',
+      'x-cindy-host-owner': dataOwnerId!,
+      'x-cindy-host-owner-generation': String(ownerGeneration),
+    };
+    const list = (body: unknown) => controlRequest(box.control, host, '/api/sessions/list', body, 5000, headers);
+    const get = (sessionId: string) => controlRequest(box.control, host, '/api/sessions/get', { sessionId }, 5000, headers);
+    // 旧接口仍使用数字超时，不能静默当作默认值。已撤销的调用不应发送清单或业务请求。
+    await assert.rejects(next.request('/api/sessions/list', null, -1), { code: 'ERR_OUT_OF_RANGE' });
+    await assert.rejects(next.invoke(channel, [[first]], -1), { code: 'ERR_OUT_OF_RANGE' });
+    const signal = AbortSignal.abort();
+    await assert.rejects(next.request('/api/sessions/list', null, { signal }), { name: 'AbortError' });
+    await assert.rejects(next.invoke(channel, [[first]], { signal }), { name: 'AbortError' });
+    const plain = await next.request('/api/sessions/get', { sessionId: first });
+    assert.deepEqual(await next.request('/api/sessions/list', null), [plain]);
+    await assert.rejects(next.request('/api/sessions/list', { status: 'all' }), /400.*INVALID_PARAMS/);
+    await assert.rejects(next.request('/api/sessions/list', { options: { fresh: true } }), /400.*INVALID_PARAMS/);
+    const active = await get(first);
+    assert.deepEqual(active, {
+      id: first, title: '批量读取', status: 'active', source: 'desktop', agentKind: 'cc', workspaceKind: 'dialogue',
+      createdAt: new Date(firstRow.createdAt).toISOString(), updatedAt: new Date(firstRow.updatedAt).toISOString(),
+      activeTurnStartedAt: null, lastTurnEndedAt: null, interruptedTurnStartedAt: null,
+      clearedAt: null, pinnedAt: null, archivedAt: null, userSendAt: null, lastActivityAt: null,
+    });
+    const saved = await get(archived);
+    assert.equal(saved.status, 'archived');
+    assert.equal(new Date(saved.archivedAt).toISOString(), saved.archivedAt);
+    assert.deepEqual(await list({ status: 'active' }), [active]);
+    assert.deepEqual(await list({ status: 'archived' }), [saved]);
+    const all = await list(null);
+    assert.deepEqual(all, await list({ status: 'all', options: { fresh: true } }));
+    assert.deepEqual(new Set(all.map((row: { id: string }) => row.id)), new Set([first, archived]));
+    assert.deepEqual(await list({ limit: 1 }), all.slice(0, 1));
+    for (const options of [{ includePinned: true }, { usageHistory: true }, { ids: [first] }, { before: {} }, { fresh: 1 }]) {
+      await assert.rejects(list({ options }), /400.*INVALID_PARAMS/);
+    }
+    await assert.rejects(list({ status: 'deleted' }), /400.*INVALID_PARAMS/);
+    const batch = await controlRequest(box.control, host, '/api/ipc/local-db%3Asessions%3Aget-many',
+      { owner: next.owner, args: [[...excluded, first, archived, preview]] }, 5000,
+      { 'x-olume-host-session-view': 'desktop', 'x-cindy-ipc-contract': '5d748fd7239f0922' });
+    assert.deepEqual(batch.result.slice(0, 2), [active, saved]);
+    const desktop = await attachDesktopHost(next, { desktop: true }, () => {}, new AbortController().signal);
+    assert.deepEqual(await desktop.invoke('local-db:sessions:list', 20, 'all', { fresh: true }), all);
+    assert.deepEqual(await desktop.invoke('local-db:sessions:get', first, desktop.owner), active);
+    assert.deepEqual(await desktop.invoke(channel, [...excluded, first, archived, preview]), batch.result);
+    await assert.rejects(desktop.invoke('maker:input:move', first, 'x', 0), { code: 'PERMISSION_DENIED' });
+    const restored = batch.result[2];
+    assert.equal(restored.id, preview);
+    assert.equal(typeof restored.activeTurnStartedAt, 'number');
+    assert.equal(restored.interruptedTurnStartedAt, restored.activeTurnStartedAt);
+    assert.equal(restored.lastTurnEndedAt, null);
+  });
+  await box.request('cancel', job);
+  assert.deepEqual(await next.invoke(channel, [[preview]]), []);
+});
+
+test('本机附着只读当前实例的主题，重启后旧接入失效，新接入保留客户端优先级', { timeout: 25_000 }, async t => {
+  const box = fixture(t);
+  const profile = settingsDirectory(dirname(box.control));
+  const hostFile = join(profile, WINDOW_THEME_FILE);
+  const lifetime = new AbortController();
+  const connect = async () => attachDesktopHost(await box.openSession(), { desktop: true }, () => {}, lifetime.signal);
+  await box.attach(undefined, false);
+  fs.writeFileSync(hostFile, JSON.stringify({ mode: 'dark' }));
+  const desktop = await connect();
+  const layout = desktop.clientData;
+  if (process.platform === 'linux') {
+    assert.equal(layout, null);
+    return;
+  }
+  assert.ok(layout);
+  assert.equal(layout.profileDir, profile);
+  const local = join(layout.root, WINDOW_THEME_FILE);
+  assert.deepEqual(readAttachedWindowThemeSnapshot(layout, false), { mode: 'dark' });
+  assert.equal(fs.existsSync(local), false);
+  fs.writeFileSync(local, '{');
+  assert.deepEqual(readAttachedWindowThemeSnapshot(layout, false), { mode: 'system' });
+  fs.writeFileSync(local, JSON.stringify({ mode: 'light' }));
+  await box.restart(undefined, false);
+  assert.throws(() => desktop.clientData, { code: 'CONNECTION_FAILED' });
+  assert.deepEqual(readAttachedWindowThemeSnapshot(layout, false), { mode: 'system' });
+  const current = (await connect()).clientData;
+  assert.deepEqual(readAttachedWindowThemeSnapshot(current, false), { mode: 'light' });
+  lifetime.abort();
+  assert.deepEqual(readAttachedWindowThemeSnapshot(current, false), { mode: 'system' });
+  assert.equal(fs.readFileSync(hostFile, 'utf8'), JSON.stringify({ mode: 'dark' }));
+});
+
 // 同一份队列通过两个真实入口读取。daemon 继续沿用既有权限，不继承本机新增的编辑能力。
 test('守护进程桥不接受本机专用操作，已授权本机编辑结果可由桥接客户端重读', { timeout: 20_000 }, async t => {
   const box = createDetachedSandbox();
@@ -277,6 +435,10 @@ test('守护进程桥不接受本机专用操作，已授权本机编辑结果�
   await client.request('/api/sessions/create', {
     id, title: '本机合成队列', workspaceKind: 'dialogue', agentKind: 'claude-code', model: 'fixture',
   });
+  await assert.rejects(daemon.routeInboundInvoke('isolated-cli', 'local-db:sessions:get-many', [[id]]), /不支持隔离任务/);
+  await assert.rejects(daemon.routeInboundInvoke('isolated-cli', 'local-db:sessions:list', [{ status: 'all' }]), /任务状态无效/);
+  assert.deepEqual(await daemon.routeInboundInvoke('isolated-cli', 'local-db:sessions:get', [id]),
+    await client.request('/api/sessions/get', { sessionId: id }));
   const invoke = (name: string, ...args: unknown[]) =>
     daemon.routeInboundInvoke('isolated-cli', 'maker:input:' + name, [id, ...args]);
   const first = await invoke('enqueue', { clientId: 'a', text: '甲' });

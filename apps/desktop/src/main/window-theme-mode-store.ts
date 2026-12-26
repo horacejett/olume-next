@@ -5,17 +5,15 @@ import path from 'node:path';
 import { desktopMakerLogger } from './maker-host/logger-adapter.js';
 import { createOverrideSettingsFile } from './maker-host/override-settings-file.js';
 import { isAppThemeMode, type AppThemeMode } from './resolved-app-theme.js';
+import { WINDOW_THEME_FILE, WINDOW_THEME_MAX_BYTES, type AttachedClientDataLayout } from './attachedClientDataCore.js';
+import {
+  DEFAULTS, MAX_FAMILY_ID_LENGTH, normalize, readAttachedWindowThemeSnapshot,
+  resolveSnapshotForSystem, type WindowThemeSnapshot,
+} from './windowThemeSnapshotCore.js';
 
 const log = desktopMakerLogger.child('window-theme-mode-store');
 
-export interface WindowThemeSnapshot {
-  mode: AppThemeMode;
-  resolvedIsDark?: boolean;
-  systemIsDark?: boolean;
-  familyId?: string;
-  systemModeFollowsSystem?: boolean;
-  needsTransparentWindow?: boolean;
-}
+export type { WindowThemeSnapshot } from './windowThemeSnapshotCore.js';
 
 export interface WindowThemeVibrancyPayload {
   familyId: string;
@@ -25,9 +23,6 @@ export interface WindowThemeVibrancyPayload {
   wallpaperCovered?: boolean;
   desktopBlur?: number | null;
 }
-
-const DEFAULTS: WindowThemeSnapshot = { mode: 'system' };
-const MAX_FAMILY_ID_LENGTH = 512;
 
 export function parseWindowThemeVibrancyPayload(raw: unknown): WindowThemeVibrancyPayload | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -61,57 +56,8 @@ export function parseWindowThemeVibrancyPayload(raw: unknown): WindowThemeVibran
   };
 }
 
-function normalize(raw: unknown): WindowThemeSnapshot {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULTS };
-  const value = raw as Record<string, unknown>;
-  const normalized: WindowThemeSnapshot = {
-    mode: isAppThemeMode(value.mode) ? value.mode : DEFAULTS.mode,
-  };
-  if (typeof value.resolvedIsDark === 'boolean') {
-    normalized.resolvedIsDark = value.resolvedIsDark;
-  }
-  if (typeof value.systemIsDark === 'boolean') {
-    normalized.systemIsDark = value.systemIsDark;
-  }
-  if (
-    typeof value.familyId === 'string'
-    && value.familyId.trim().length > 0
-    && value.familyId.length <= MAX_FAMILY_ID_LENGTH
-  ) {
-    normalized.familyId = value.familyId;
-  }
-  if (typeof value.systemModeFollowsSystem === 'boolean') {
-    normalized.systemModeFollowsSystem = value.systemModeFollowsSystem;
-  }
-  if (typeof value.needsTransparentWindow === 'boolean') {
-    normalized.needsTransparentWindow = value.needsTransparentWindow;
-  }
-  return normalized;
-}
-
-function resolveSnapshotForSystem(
-  snapshot: WindowThemeSnapshot,
-  currentSystemIsDark: boolean,
-): WindowThemeSnapshot {
-  if (snapshot.mode !== 'system') return snapshot;
-  if (
-    snapshot.resolvedIsDark !== undefined
-    && (
-      snapshot.systemModeFollowsSystem === false
-      || snapshot.systemIsDark === currentSystemIsDark
-    )
-  ) {
-    return {
-      ...snapshot,
-      mode: snapshot.resolvedIsDark ? 'dark' : 'light',
-    };
-  }
-  const { resolvedIsDark: _staleResolvedTheme, ...currentSystemSnapshot } = snapshot;
-  return currentSystemSnapshot;
-}
-
 function settingsFilePath(): string {
-  return path.join(app.getPath('userData'), 'window-theme-mode.json');
+  return path.join(app.getPath('userData'), WINDOW_THEME_FILE);
 }
 
 const store = createOverrideSettingsFile<WindowThemeSnapshot>({
@@ -120,11 +66,12 @@ const store = createOverrideSettingsFile<WindowThemeSnapshot>({
   normalize,
   log,
   label: 'window-theme-mode',
-  maxBytes: 4 * 1024,
+  maxBytes: WINDOW_THEME_MAX_BYTES,
   preserveUnreadableFile: true,
 });
 
-export function readWindowThemeSnapshot(): WindowThemeSnapshot {
+export function readWindowThemeSnapshot(layout?: AttachedClientDataLayout | null): WindowThemeSnapshot {
+  if (layout !== undefined) return readAttachedWindowThemeSnapshot(layout, nativeTheme.shouldUseDarkColors);
   return resolveSnapshotForSystem(store.read(), nativeTheme.shouldUseDarkColors);
 }
 

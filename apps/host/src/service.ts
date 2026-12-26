@@ -8,7 +8,7 @@ import { INPUT_SET_HOLD } from './agent/paused-input.js';
 import { isHostIpcOwnerStamp, matchesHostIpcOwnerStamp } from './agent/task-write-admission.js';
 import {
   checkHostIpcArgs, findHostIpcEntry, hostIpcFingerprint, HOST_IPC_CONTRACT_HEADER,
-  HOST_IPC_ENTRIES, HOST_IPC_PATH_PREFIX, HOST_IPC_PROTOCOL, HOST_IPC_REJECTION,
+  HOST_IPC_ENTRIES, HOST_IPC_PATH_PREFIX, HOST_IPC_PROTOCOL, HOST_IPC_REJECTION, HOST_SESSION_VIEW_HEADER,
 } from './host-ipc-registry.js';
 import type { createIsolatedTaskService } from './isolated-task-service.js';
 import type { startLifecycle } from './lifecycle.js';
@@ -68,6 +68,10 @@ export function createHostService(
     if (Object.keys(body).some(key => key !== 'args' && key !== 'owner') || !isHostIpcOwnerStamp(body.owner)) return invalid();
     if (!matchesHostIpcOwnerStamp(body.owner, owner)) return stale();
     if (!Array.isArray(body.args) || checkHostIpcArgs(entry, body.args)) return invalid();
+    if (channel === 'local-db:sessions:get-many') {
+      const result = await dispatch.getMany(body.args[0], () => resume('interrupted-pending'), headers[HOST_SESSION_VIEW_HEADER] === 'desktop');
+      return ok({ ok: true, result });
+    }
     const result = channel === 'local-db:sessions:startup-auto-resume-summary'
       ? await resume('startup-summary')
       : await task(channel, ...body.args);
@@ -76,6 +80,7 @@ export function createHostService(
 
   async function route(request: HostRequest, check: () => void): Promise<HostReply> {
     const { pathname, body, headers } = request;
+    const desktop = headers[HOST_SESSION_VIEW_HEADER] === 'desktop';
     if (pathname === '/api/auth/state') return ok({ ...owner, canEnterApp: !!owner.dataOwnerId });
     if (pathname.startsWith(HOST_IPC_PATH_PREFIX)) return ipc(request);
     // 复用上游带代次的回环读写约定，不把控制字段混入业务数据。
@@ -92,7 +97,7 @@ export function createHostService(
       case '/api/conversations/search':
         return ok(await task('local-db:conversations:search', body.request));
       case '/api/sessions/list':
-        return ok(await task('local-db:sessions:list', body));
+        return ok(desktop ? dispatch.desktopList(body) : await task('local-db:sessions:list', body));
       case '/api/sessions/create':
         return ok(await task(MAKER_INVOKE.CREATE_SESSION, body), 201);
       case '/api/sessions/update':
@@ -100,7 +105,7 @@ export function createHostService(
         return ok(await task('local-db:sessions:patch-meta', id, body.patch));
       case '/api/sessions/get':
         return readScopedHostSession({
-          getSession: key => task('local-db:sessions:get', key),
+          getSession: key => desktop ? dispatch.desktopGet(key) : task('local-db:sessions:get', key),
           readSessionOwnerStamp: () => { check(); return owner; },
         }, body, true);
       case '/api/sessions/interrupted-pending':

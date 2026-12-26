@@ -3,12 +3,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, or, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { hasPendingSessionInterruption } from '../../../packages/maker-shared/src/sessionActivity.js';
 import type { TaskTagRequest } from '../../../packages/maker-shared/src/taskTags.js';
 import { fuzzyTitleMatch } from '../../desktop/src/main/localDb/conversationSearch.pure.js';
 import { sessionCreateToRow, sessionPatchToRow } from '../../desktop/src/main/localDb/mapper.js';
 import { sessions } from '../../desktop/src/main/localDb/schema.js';
+import { getSessionInterruptionBootAt } from '../../desktop/src/main/localDb/sessionInterruptionBoot.js';
+import { normalizeDbAgentKind } from '../../desktop/src/shared/agentKindConversion.js';
+import { SESSION_READ_BATCH_LIMIT } from '../../desktop/src/shared/sessionRead.js';
 import { requireObject, requireString, throwIpcError } from '../../desktop/src/main/utils/ipcValidate.js';
 import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
 import { dispatchPausedInput, INPUT_MERGE, INPUT_SET_HOLD } from './agent/paused-input.js';
@@ -62,6 +66,39 @@ const summary = {
   id: sessions.id, title: sessions.title, status: sessions.status,
   createdAt: sessions.createdAt, updatedAt: sessions.updatedAt,
 };
+// v0.1.198 localDb/mapper.sessionToCamel、sessionInterruptionBoot.readBootInterruption。
+// 本机隔离入口只读桌面展示所需列。完整投影还含路径、运行参数和消息，不在此入口查询。
+const desktopColumns = {
+  ...summary, workspaceKind: sessions.workspaceKind, agentKind: sessions.agentKind, source: sessions.source,
+  clearedAt: sessions.clearedAt, pinnedAt: sessions.pinnedAt, archivedAt: sessions.archivedAt,
+  userSendAt: sessions.userSendAt, lastActivityAt: sessions.lastActivityAt,
+  activeTurnStartedAt: sessions.activeTurnStartedAt, lastTurnEndedAt: sessions.lastTurnEndedAt,
+};
+
+function msToIso(ms: number | null) {
+  return ms === null ? null : new Date(ms).toISOString();
+}
+
+function desktopSession(row: Pick<typeof sessions.$inferSelect, keyof typeof desktopColumns>) {
+  const session = {
+    ...row,
+    agentKind: normalizeDbAgentKind(row.agentKind),
+    createdAt: new Date(row.createdAt).toISOString(), updatedAt: new Date(row.updatedAt).toISOString(),
+    clearedAt: msToIso(row.clearedAt), pinnedAt: msToIso(row.pinnedAt), archivedAt: msToIso(row.archivedAt),
+    userSendAt: msToIso(row.userSendAt), lastActivityAt: msToIso(row.lastActivityAt),
+  };
+  const started = row.activeTurnStartedAt;
+  const interrupted = started !== null && started < getSessionInterruptionBootAt()
+    && hasPendingSessionInterruption({ ...session, interruptedTurnStartedAt: started });
+  return { ...session, interruptedTurnStartedAt: interrupted ? started : null };
+}
+
+function listLimit(limit: unknown, fallback: number) {
+  return typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+    ? Math.min(Math.max(Math.floor(limit), 1), 1000)
+    : fallback;
+}
+
 const visible = and(
   eq(sessions.workspaceKind, 'dialogue'), eq(sessions.source, 'desktop'), isNull(sessions.hiddenAt),
 );
@@ -78,12 +115,74 @@ export function createIsolatedTaskService(owner: TaskOwner, root: string) {
     if (!row || row.status === 'deleted') throwIpcError('NOT_FOUND', '找不到对话任务');
     return row;
   }
+  function desktopRows(where: SQL | undefined, limit: number) {
+    check();
+    const rows = db.select(desktopColumns).from(sessions).where(where)
+      .orderBy(desc(sessions.updatedAt), desc(sessions.id)).limit(limit).all();
+    check();
+    return rows.map(desktopSession);
+  }
+
+  function desktopGet(id: unknown) {
+    const [row] = desktopRows(and(visible, ne(sessions.status, 'deleted'), eq(sessions.id, taskId(id))), 1);
+    if (!row) throwIpcError('NOT_FOUND', '找不到对话任务');
+    return row;
+  }
+
+  // v0.1.198 localDb/ipc/sessions.ts。直接读库，没有可绕过的缓存或合并请求。
+  function desktopList(input: unknown) {
+    const { limit, status, options } = fields(input, ['limit', 'status', 'options']);
+    if (options !== undefined) {
+      const { fresh } = fields(options, ['fresh']);
+      if (fresh !== undefined && typeof fresh !== 'boolean') throwIpcError('INVALID_PARAMS', '刷新选项无效');
+    }
+    if (status !== undefined && status !== 'all' && status !== 'active' && status !== 'archived') {
+      throwIpcError('INVALID_PARAMS', '任务状态无效');
+    }
+    const match = status === 'active' || status === 'archived' ? eq(sessions.status, status) : ne(sessions.status, 'deleted');
+    return desktopRows(and(visible, match), listLimit(limit, 20));
+  }
+
+  // Copyright 2026 XD Inc. Apache-2.0。移植 v0.1.198 session-reads.ts、sessionBatchReads.ts
+  // 与 sessionQueries.selectSessionsByIds 的去重和顺序。批读只返回本机单读的摘要，不返回路径或消息。
+  async function getMany(value: unknown, readPending: () => Promise<unknown>, desktop: boolean) {
+    if (!Array.isArray(value) || value.length > SESSION_READ_BATCH_LIMIT) {
+      throwIpcError('INVALID_PARAMS', '批量会话编号无效');
+    }
+    const ids = [...new Set(value.map(id => requireString(id, 'sessionId')))];
+    if (!ids.length) return [];
+    const ordinary: string[] = [];
+    const previews: string[] = [];
+    const prefix = 'probe-resident-';
+    for (const id of ids) {
+      if (id.startsWith(prefix)) {
+        taskId(id.slice(prefix.length));
+        previews.push(id);
+      } else {
+        ordinary.push(taskId(id));
+      }
+    }
+    // 预览的权限由本代 Host 的 taskStore 与启动快照共同决定，调用端不能提供候选清单。
+    const pending = previews.length ? await readPending() : [];
+    if (!Array.isArray(pending)) throwIpcError('PRECONDITION_FAILED', '无法核对预览归属');
+    const where = or(
+      and(visible, ne(sessions.status, 'deleted'), inArray(sessions.id, ordinary)),
+      inArray(sessions.id, previews.filter(id => pending.includes(id))),
+    );
+    check();
+    const rows = desktop ? desktopRows(where, ids.length) : db.select(summary).from(sessions).where(where).all();
+    check();
+    const result = new Map(rows.map(row => [row.id, row]));
+    return ids.flatMap(id => {
+      const row = result.get(id);
+      return row ? [row] : [];
+    });
+  }
+
   function list(body: Record<string, unknown>, query?: string) {
     const status = body.status ?? 'active';
     if (status !== 'active' && status !== 'archived') throwIpcError('INVALID_PARAMS', '任务状态无效');
-    const cap = typeof body.limit === 'number' && Number.isFinite(body.limit) && body.limit > 0
-      ? Math.min(Math.max(Math.floor(body.limit), 1), 1000)
-      : 1000;
+    const cap = listLimit(body.limit, 1000);
     const rows = db.select(summary).from(sessions).where(and(visible, eq(sessions.status, status)))
       .orderBy(desc(sessions.updatedAt), desc(sessions.id));
     if (!query) return rows.limit(cap).all();
@@ -149,7 +248,7 @@ export function createIsolatedTaskService(owner: TaskOwner, root: string) {
     check();
     return result;
   });
-  return async (srcDeviceId: string, channel: string, args: unknown[]) => {
+  async function invoke(srcDeviceId: string, channel: string, args: unknown[]) {
     if (srcDeviceId !== 'isolated-cli') throwIpcError('PERMISSION_DENIED', '调用端未授权');
     let created: string | undefined;
     try {
@@ -164,5 +263,7 @@ export function createIsolatedTaskService(owner: TaskOwner, root: string) {
       if (created && identity(root, true) === original) fs.rmdirSync(created);
       throw error;
     }
-  };
+  }
+  // 保持 daemon 的字符串分发白名单不变，批读仅从认证后的本机 IPC 入口调用。
+  return Object.assign(invoke, { desktopList, desktopGet, getMany });
 }
