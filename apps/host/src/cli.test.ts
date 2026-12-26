@@ -9,6 +9,10 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { controlDirectory } from './test-support/control-scope.js';
+import { readHostEndpoint } from './control.mjs';
+import { openHostIpcSession } from './host-ipc-client.js';
+import { attachDesktopHost, startHostQueueBridge } from '../../desktop/src/main/host-delegation.js';
 import { isolatedEnvironment } from './test-support/launch.js';
 
 function launch(t: TestContext, args: string[] = ['tasks']) {
@@ -43,7 +47,7 @@ function launch(t: TestContext, args: string[] = ['tasks']) {
     assert.deepEqual(fs.readdirSync(home).filter(name => name.startsWith('olume-test-home-')), []);
     return stderr;
   }
-  return { send, finish, child };
+  return { send, finish, child, home };
 }
 
 const isolated = { timeout: 40_000, skip: process.platform === 'win32' };
@@ -319,4 +323,49 @@ test('本机入口持久化移动合并，重启后可见设置和恢复摘要�
   await send({ op: 'collect', id });
   assert.deepEqual((await send({ op: 'interrupted-candidates' })).result, []);
   await finish(1);
+});
+
+// 实际 CLI、独立 Host、跨进程 SSE 与桌面代理，专用进程 tier。旧测试只由 CLI 自己读取。
+// 先注册只读观察，再通过真实 CLI 入队、暂缓、移除。只等事件，不能靠轮询读取。
+test('CLI 修改暂停队列后专窗通过同一个 Host 的事件重读，切换实例即失效', isolated, async t => {
+  const { home, send, finish } = launch(t, ['local']);
+  const id = randomUUID();
+  const { hostPid } = await send({ op: 'create', id, title: '队列联验' });
+  const homes = fs.readdirSync(home).filter(name => name.startsWith('olume-test-home-'));
+  assert.equal(homes.length, 1);
+  const profile = controlDirectory(path.join(home, homes[0]!));
+  const pinned = readHostEndpoint(profile);
+  assert.equal(pinned.pid, hostPid);
+  const session = await openHostIpcSession(profile, () => {
+    const current = readHostEndpoint(profile);
+    assert.deepEqual(current, pinned);
+    return pinned;
+  });
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  const view = await attachDesktopHost(session, { desktop: true }, session.assertCurrent, lifetime.signal);
+  const read = async () => (await view.invoke('maker:input:get-projection', id) as { pendingQueue: unknown[] }).pendingQueue;
+  let notification = Promise.withResolvers<void>();
+  const offline = Promise.withResolvers<void>();
+  startHostQueueBridge(session, lifetime.signal, session.assertCurrent, () => notification.resolve(), () => {
+    lifetime.abort();
+    offline.resolve();
+  });
+  await notification.promise;
+  assert.deepEqual(await read(), []);
+  const item = { clientId: 'text-1', text: '本地通知' };
+  for (const [command, expected] of [
+    [{ op: 'enqueue', ...item }, [item]],
+    [{ op: 'hold', clientId: item.clientId }, [{ ...item, held: true }]],
+    [{ op: 'remove', clientId: item.clientId }, []],
+  ] as const) {
+    notification = Promise.withResolvers<void>();
+    await send(command);
+    await notification.promise;
+    assert.deepEqual(await read(), expected);
+  }
+  await send({ op: 'restart' });
+  await offline.promise;
+  await assert.rejects(read());
+  await finish(0);
 });

@@ -1,6 +1,7 @@
 // Copyright 2026 XD Inc. Apache-2.0。适配 makecindy/cindy v0.1.198 host-ipc-proxy.ts 的
 // registerHostIpcProxies。使用 WebContents 自有的 IPC 注册器，原有全局和远程处理器不参与委托。
 import { BrowserWindow, type WebContents } from 'electron';
+import { HOST_CLIENT_QUEUE_CHANGED } from '../shared/hostClientWindow.js';
 import { isIpcError } from '../shared/ipc-errors.js';
 import { isHostClientMode } from './host-client-mode.js';
 import { getActiveDataOwnerPushStamp, isAppSessionBoundaryPending, onAppSessionInvalidated } from './appSessionState.js';
@@ -12,7 +13,7 @@ import { isTrustedAppRendererEvent, isTrustedAppRendererWindow } from './securit
 import { throwIpcError } from './utils/ipcValidate.js';
 import { matchesHostIpcOwnerStamp } from '../../../../packages/maker-shared/src/hostIpcRegistry.js';
 import {
-  attachDesktopHost, DELEGATED_CHANNELS, type DesktopHostPolicy, type DesktopHostSession,
+  attachDesktopHost, startHostQueueBridge, DELEGATED_CHANNELS, type DesktopHostPolicy, type DesktopHostSession,
 } from './host-delegation.js';
 
 interface Binding {
@@ -132,6 +133,10 @@ export async function registerHostIpcProxies(
     }
     proxy = await attachDesktopHost(session, { ...policy, desktop: true }, checkDocument, lifetime.signal);
     checkDocument();
+    if (isolated) {
+      startHostQueueBridge(session, lifetime.signal, checkDocument, () => sender.send(HOST_CLIENT_QUEUE_CHANGED), revoke);
+      checkDocument();
+    }
     return { revoke, readWindowThemeSnapshot: () => readWindowThemeSnapshot(currentProxy().clientData) };
   } catch (error) {
     revoke();

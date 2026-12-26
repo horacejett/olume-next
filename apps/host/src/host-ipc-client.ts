@@ -5,7 +5,7 @@ import {
   HOST_SESSION_VIEW_HEADER,
 } from './host-ipc-registry.js';
 import type { DesktopHostSession, HostCallOptions } from '../../desktop/src/main/host-delegation.js';
-import { controlRequest } from './control.mjs';
+import { controlRequest, openControlEvents } from './control.mjs';
 
 // 保留旧调用者按毫秒指定超时的接口，桌面额外传递撤销信号及视图选项。
 export interface HostIpcSession {
@@ -60,6 +60,18 @@ export async function openHostIpcSession(profile: string, pinned: () => Endpoint
   };
   return {
     endpoint: Object.freeze({ ...endpoint }), owner, assertCurrent,
+    async openEvents(query, signal) {
+      signal.throwIfAborted();
+      assertCurrent();
+      const response = await openControlEvents(profile, endpoint, query, headers, signal);
+      try {
+        assertCurrent();
+        return response;
+      } catch (error) {
+        await response.body?.cancel().catch(() => {});
+        throw error;
+      }
+    },
     request(pathname, body, input?: HostCallOptions | number) {
       const { timeoutMs, signal, desktop } = callOptions(input);
       const projected = desktop && (pathname === '/api/sessions/list' || pathname === '/api/sessions/get');

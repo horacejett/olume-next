@@ -431,3 +431,54 @@ it('控制文件身份失效时通知专用窗口清屏，旧请求不得进入�
   expect(offline).toHaveBeenCalledTimes(1);
   await expect(win.call(list)).rejects.toMatchObject({ code: 'CONNECTION_CANCELLED' });
 });
+
+// 专用 WebContents unit。旧测试只检查请求返回值，未覆盖跨进程事件送达时的文档撤销。
+it('暂停队列只通知已绑定的专窗，不转发正文，失联和旧代次不再投递', async () => {
+  const previous = state.local;
+  const { session } = fixture({ ...owner, dataOwnerId: 'isolated-probe' });
+  const win = windowFixture();
+  const offline = vi.fn();
+  let input!: ReadableStreamDefaultController<Uint8Array>;
+  let canceled!: AbortSignal;
+  const body = new ReadableStream<Uint8Array>({ start(controller) { input = controller; } });
+  const connected = Promise.withResolvers<void>();
+  function frame(payload: object) {
+    input.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(payload) + '\n\n'));
+  }
+  const control = { type: 'host_stream', runtime: 'run-a', seq: 0, reason: 'initial' };
+  const queue = { type: 'input_projection', sessionId: 'session', ownerStamp: session.owner, projection: { text: '正文' } };
+  try {
+    state.local = { dataOwnerId: null, ownerGeneration: 0 };
+    setHostClientMode(true);
+    const prompt = () => { connected.resolve(); };
+    win.sender.send.mockImplementation(prompt);
+    const binding = await registerHostIpcProxies(win.sender as unknown as WebContents, {
+      ...session, async openEvents(_query, signal) {
+        canceled = signal;
+        return new Response(body, { headers: { 'x-cindy-event-protocol': '2' } });
+      },
+    }, {}, offline);
+    frame({ ...control, phase: 'start' });
+    frame({ ...control, phase: 'ready' });
+    await connected.promise;
+    const changed = Promise.withResolvers<void>();
+    win.sender.send.mockImplementation(() => changed.resolve());
+    frame({ ...queue, seq: 1, ownerStamp: owner });
+    frame({ ...queue, seq: 2 });
+    await changed.promise;
+    expect(win.sender.send.mock.calls).toEqual([['host-client:queue-changed'], ['host-client:queue-changed']]);
+    const revoked = Promise.withResolvers<void>();
+    offline.mockImplementation(() => revoked.resolve());
+    state.local.ownerGeneration++;
+    frame({ ...queue, seq: 3 });
+    await revoked.promise;
+    expect(canceled.aborted).toBe(true);
+    expect(win.sender.send.mock.calls).toHaveLength(2);
+    await expect(win.call(list)).rejects.toMatchObject({ code: 'CONNECTION_CANCELLED' });
+    binding.revoke();
+    expect(offline).toHaveBeenCalledTimes(1);
+  } finally {
+    setHostClientMode(false);
+    state.local = previous;
+  }
+});

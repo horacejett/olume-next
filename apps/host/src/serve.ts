@@ -7,6 +7,7 @@ import { readOrCreateApiToken } from './api-token.mjs';
 import { publishHostEndpoint } from './control.mjs';
 import { startLifecycle } from './lifecycle.js';
 import { waitForMaintenanceRelease } from './maintenance-release.js';
+import { createEventHub } from './events.mjs';
 import { createHostServer } from './server.mjs';
 import { createProfileSettings } from './profile-settings.js';
 import { createHostService } from './service.js';
@@ -52,7 +53,15 @@ export async function serveIsolatedHost(observerId: string) {
       const instanceId = runtime.stamp.instance;
       const token = readOrCreateApiToken(verifyControlScope());
       const rootDir = taskDirectory(dirname(directory));
-      const dispatch = createIsolatedTaskService(runtime.bindTaskOwner(), rootDir);
+      const taskOwner = runtime.bindTaskOwner();
+      const events = process.env.OLUME_TASK_DAEMON ? undefined : createEventHub();
+      const { dataOwnerId, ownerGeneration } = runtime.stamp;
+      const ownerStamp = { dataOwnerId, ownerGeneration };
+      // v0.1.206 agent/input-queue.mjs。隔离专窗只消费投影变更通知，
+      // 不把文本和执行参数保存在回放历史，内容统一从已授权的查询接口读取。
+      const dispatch = createIsolatedTaskService(taskOwner, rootDir, sessionId => {
+        events?.publish({ type: 'input_projection', sessionId, ownerStamp });
+      });
       const api = createHostService(runtime, settings, dispatch);
       if (process.env.OLUME_TASK_DAEMON) {
         const { attachHostToRemoteDaemon } = await import('./remote-daemon-bridge.js');
@@ -67,7 +76,13 @@ export async function serveIsolatedHost(observerId: string) {
         if (!bridge) throw new Error('隔离任务桥接失败');
       }
       server = createHostServer({
-        instanceId, token, requestStop,
+        instanceId, token, requestStop, events,
+        readSessionOwnerStamp() {
+          verifyControlScope();
+          if (!connected()) throw new Error('控制进程已退出');
+          taskOwner.check();
+          return ownerStamp;
+        },
         declareStartupResume: runtime.declareStartupResume,
         api: {
           manifest: api.manifest,

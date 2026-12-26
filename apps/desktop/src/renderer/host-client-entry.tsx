@@ -1,5 +1,5 @@
 // 复用独立窗口的主题和组件，避免引入主应用的登录、语音及本地存储初始化。
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CirclePause, LockKeyhole, MessageSquare, Plus, RefreshCw, Unplug } from 'lucide-react';
 import type { HostClientListItem, HostClientQueue, HostClientWindowApi } from '../shared/hostClientWindow';
@@ -38,7 +38,11 @@ function summaryLabel({ mode, count }: Snapshot['summary']) {
 
 export function HostClient({ client }: { client: HostClientWindowApi }) {
   const [snapshot, setSnapshot] = useState<Snapshot | 'offline' | null>(null);
+  const [revision, setRevision] = useState(0);
   const disconnected = useRef(false);
+  const update = useCallback((next: Snapshot) => {
+    if (!disconnected.current) setSnapshot(next);
+  }, []);
   const presented = useRef(false);
 
   useEffect(() => {
@@ -48,6 +52,10 @@ export function HostClient({ client }: { client: HostClientWindowApi }) {
       if (active) setSnapshot('offline');
     };
     const unsubscribe = client.onDisconnect(offline);
+    // 先订阅，再握手和读取首屏，避免两次读取之间的提交丢失。
+    const unsubscribeQueue = client.onQueueChanged(() => {
+      if (active && !disconnected.current) setRevision(n => n + 1);
+    });
     async function connect() {
       const { mode, allowQueueEdits } = await client.connect();
       if (!active || disconnected.current) return;
@@ -56,7 +64,7 @@ export function HostClient({ client }: { client: HostClientWindowApi }) {
       if (active && !disconnected.current) setSnapshot(result);
     }
     void connect().catch(offline);
-    return () => { active = false; unsubscribe(); };
+    return () => { active = false; unsubscribeQueue(); unsubscribe(); };
   }, [client]);
 
   useEffect(() => {
@@ -74,14 +82,13 @@ export function HostClient({ client }: { client: HostClientWindowApi }) {
     </main>;
   }
 
-  return <Workspace client={client} snapshot={snapshot} update={next => {
-    if (!disconnected.current) setSnapshot(next);
-  }} />;
+  return <Workspace client={client} snapshot={snapshot} revision={revision} update={update} />;
 }
 
-function Workspace({ client, snapshot, update }: {
+function Workspace({ client, snapshot, revision, update }: {
   client: HostClientWindowApi;
   snapshot: Snapshot;
+  revision: number;
   update: (next: Snapshot) => void;
 }) {
   const { selected, sessions, pendingQueue, editable, summary } = snapshot;
@@ -93,6 +100,20 @@ function Workspace({ client, snapshot, update }: {
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+
+  // 自动刷新只重读投影。操作期间合并到最新通知，保留选中项和草稿；
+  // 未确认的写入仍需用户核对，不能让迟到的读取覆盖它或触发重放。
+  const applied = useRef(0);
+  useEffect(() => {
+    if (busy || error || revision === applied.current) return;
+    let stale = false;
+    void load(client, editable, selected?.id).then(next => {
+      if (stale) return;
+      applied.current = revision;
+      update(next);
+    }).catch(() => { if (!stale) setError(true); });
+    return () => { stale = true; };
+  }, [busy, error, revision, client, editable, selected?.id, update]);
 
   // 一次只提交一次动作。更新请求失败时保留草稿，不能自动重放写入。
   async function run(action: () => Promise<Snapshot>, resetDraft = false) {
