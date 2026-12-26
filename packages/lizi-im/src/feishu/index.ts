@@ -31,6 +31,7 @@ import type {
 } from '../types.js';
 
 import {
+  bindScope,
   createFeishuScope,
   registerDefaultScope,
   runInScope,
@@ -926,6 +927,11 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     opts?: Parameters<typeof outbound.sendFile>[3],
   ): Promise<SendFileResult> {
     return outbound.sendFile(userId, absPath, displayName, opts);
+  }
+
+  /** 绑定本轮读取的连接与登录代次，在桌面回调中仍回到当前 BOT 的作用域。 */
+  captureMessageAccess(isCurrent?: () => boolean): () => boolean {
+    return bindScope(this.scope, outbound.captureMessageAccess(isCurrent));
   }
 
   /**

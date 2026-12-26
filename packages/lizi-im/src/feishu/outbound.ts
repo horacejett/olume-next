@@ -2630,9 +2630,12 @@ export async function fetchChatHistoryPage(args: {
   pageSize?: number;
   excludeMessageId?: string;
   mergeForwardReadBudget?: { remaining: number };
+  isCurrent?: () => boolean;
 }): Promise<ChatHistoryPage> {
   const c = S().client;
   if (!c) throw new Error('feishu client not bound');
+  const current = captureMessageAccess(args.isCurrent);
+  if (!current()) throw new Error('HISTORY_CONNECTION_CHANGED');
   const res = await c.im.v1.message.list({
     params: {
       container_id_type: args.threadId ? 'thread' : 'chat',
@@ -2643,6 +2646,7 @@ export async function fetchChatHistoryPage(args: {
       ...(args.pageToken ? { page_token: args.pageToken } : {}),
     },
   });
+  if (!current()) throw new Error('HISTORY_CONNECTION_CHANGED');
   if (res.code !== 0) {
     throw new Error(`im.message.list failed: code=${res.code} msg=${res.msg ?? 'unknown'}`);
   }
@@ -2658,7 +2662,8 @@ export async function fetchChatHistoryPage(args: {
     let attachments: AttachmentRef[] = [];
     if (msgType === 'merge_forward') {
       const exhausted = readBudget.remaining <= 0;
-      const resolved = exhausted ? null : await resolveReplyWithClient(c, item.message_id, args.chatId, readBudget);
+      const resolved = exhausted ? null : await resolveReplyWithClient(c, item.message_id, args.chatId, readBudget, current);
+      if (!current()) throw new Error('HISTORY_CONNECTION_CHANGED');
       text = resolved?.replyContext.text ?? (exhausted ? '[合并转发消息：读取预算已用完]' : '[合并转发消息：读取失败]');
       attachments = resolved?.attachments ?? [];
     } else if (

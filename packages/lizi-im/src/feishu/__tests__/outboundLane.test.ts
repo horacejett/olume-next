@@ -715,6 +715,21 @@ describe('feishu outbound lane routing', () => {
     });
   });
 
+  it('群历史读取嵌套转发时撤权，不再读取下一层或交付已读内容', async () => {
+    let allowed = true;
+    const root = { message_id: 'om_bundle', chat_id: 'oc_group1', thread_id: '', msg_type: 'merge_forward' };
+    larkMocks.list.mockResolvedValueOnce({ code: 0, data: { items: [root] } });
+    larkMocks.getMessage.mockImplementationOnce(async () => {
+      allowed = false;
+      return { code: 0, data: { items: [root, {
+        message_id: 'om_nested', upper_message_id: 'om_bundle', msg_type: 'merge_forward',
+      }] } };
+    });
+    await expect(outbound.fetchChatHistoryPage({ chatId: 'oc_group1', isCurrent: () => allowed }))
+      .rejects.toThrow('HISTORY_CONNECTION_CHANGED');
+    expect(larkMocks.getMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('excludes the trigger and other topics before expanding merged history', async () => {
     larkMocks.list.mockResolvedValueOnce({ code: 0, data: { items: [
       { message_id: 'om_trigger', chat_id: 'oc_group1', thread_id: '', msg_type: 'merge_forward' },
