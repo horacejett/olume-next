@@ -5,6 +5,22 @@ import {
 
 afterEach(() => setRemoteBotSessionLookup(null));
 
+it('索引只查询目标会话的历史可见性，授权未初始化或 BOT 隐藏时拒绝', async () => {
+  const channel = 'local-db:messages:nav-index';
+  const args = ['target', { sessionIds: ['unrelated'] }];
+  await expect(assertRemoteBotInvocationAllowed(args, channel)).rejects.toThrow('HOST_NOT_READY');
+  const single = vi.fn(async () => 'ordinary' as const);
+  const batch = vi.fn(async () => new Map([['target', 'hidden' as const]]));
+  setRemoteBotSessionLookup(single, batch);
+  await expect(assertRemoteBotInvocationAllowed(args, channel)).rejects.toThrow('NOT_FOUND');
+  expect(batch).toHaveBeenCalledWith(['target'], 'session');
+  expect(single).not.toHaveBeenCalled();
+  for (const invalid of [[], [' '], [{ sessionId: 'target' }], ['target', {}, 'extra']]) {
+    await expect(assertRemoteBotInvocationAllowed(invalid, channel)).rejects.toThrow('INVALID_PARAMS');
+  }
+  expect(batch).toHaveBeenCalledOnce();
+});
+
 it.each([false, true])('rechecks parent references on repeated history delivery (batch=%s)', async (useBatch) => {
   let parentAccess: 'visible' | 'hidden' | 'missing' = 'visible';
   const single = vi.fn(async (id: string) => id === 'parent' ? parentAccess : 'ordinary' as const);

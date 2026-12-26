@@ -342,6 +342,7 @@ const CORE_INVOKE_CHANNELS: readonly string[] = [
   'local-db:messages:around',
   // 以 message clientId 定位上下文,供移动端轻量跳转 / fork 来源定位；只读,与 messages:around 同安全级。
   'local-db:messages:around-client-id',
+  'local-db:messages:nav-index',
   // 订阅形态会话「本会话价值」历史汇总(assistant agent_meta 估算值求和):只读聚合,
   // 无 sender 依赖、无副作用,与 messages:list 同安全级。控制端底部 $ chip 的历史初值
   // 必须查被控端(查本机是空库恒 0);老被控端无此 channel → CHANNEL_NOT_ALLOWED →

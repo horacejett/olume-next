@@ -16,6 +16,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { app } from 'electron';
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
+import { readSessionNavIndex } from '../../localDb/messageNavIndex.js';
 import { createTaskInboxFixture } from '../../localDb/__tests__/taskInboxFixture.js';
 import { createDbClientForHandle } from '../../localDb/client/createDbClientForHandle.js';
 import * as appSession from '../../appSessionState.js';
@@ -141,6 +142,97 @@ describe('同账号收件箱回执', () => {
     });
     return { db, snapshot, owner, database, account, client, accept, open, complete, read, write };
   }
+
+  function navHost() {
+    const h = inboxHost();
+    const channel = 'local-db:messages:nav-index';
+    const request = { channel, args: ['target', { limit: 1 }] };
+    const owner = vi.spyOn(appSession, 'getActiveDataOwnerPushStamp')
+      .mockReturnValue({ dataOwnerId: 'owner', ownerGeneration: 1 });
+    onTestFinished(() => owner.mockRestore());
+    h.db.exec(`INSERT INTO messages (id, client_id, session_id, role, content, created_at)
+      VALUES ('m1', 'q1', 'target', 'user', '"原提问"', 3)`);
+    setRemoteBotSessionLookup(async () => 'ordinary');
+    const index = vi.fn(async () => {
+      const ctx = getDeviceLinkInvokeContext()!;
+      ctx.assertTopicAccess!();
+      return readSessionNavIndex('target', { limit: 1 }, h.snapshot.client, { remote: true });
+    });
+    registry.register(channel, index);
+    const replay = () => __testing.handleInvoke(h.client as never, 'ctrl', 'nav', request);
+    return { ...h, request, index, replay };
+  }
+
+  it('会话索引拒绝未建链设备、自机和两类来宾，不能借用普通消息的免建链资格', async () => {
+    const h = navHost();
+    h.accept('host');
+    for (const peer of ['ctrl', 'host', sharedTaskGuestPeer('s', 'm', 'ctrl'), providerShareGuestPeer('p', 'm', 'ctrl')]) {
+      expect(await runInvoke(peer, h.request)).toMatchObject({ ok: false });
+    }
+    expect(h.index).not.toHaveBeenCalled();
+    h.accept();
+    await expect(runInvoke('ctrl', h.request)).resolves.toMatchObject({
+      ok: true, result: { entries: [{ id: 'q1', preview: '原提问' }] },
+    });
+  });
+
+  it.each(['切号', '换库', '重新握手', '断线', '撤权', '隐藏 BOT', '关闭远控'] as const)(
+    '会话索引在%s后不能借旧请求读取新库或重放提问', async reason => {
+      const h = navHost();
+      h.accept();
+      await h.replay();
+      expect(h.client.sendInvokeResult.mock.calls[0][2]).toMatchObject({ ok: true, result: { entries: [{ id: 'q1' }] } });
+      if (reason === '切号') h.owner.mockReturnValue('other:2');
+      if (reason === '换库') h.database.mockReturnValue({ ...h.snapshot, clientEpoch: 2 });
+      if (reason === '重新握手') {
+        h.client.getInboundSessionToken.mockReturnValue(Symbol('next'));
+        h.accept();
+      }
+      if (reason === '断线') h.client.needsLinkRecovery.mockReturnValue(true);
+      if (reason === '撤权') deviceLinkSettings.value.revokedControllers.push('ctrl');
+      if (reason === '隐藏 BOT') setRemoteBotSessionLookup(async () => 'hidden');
+      if (reason === '关闭远控') deviceLinkSettings.value.remoteControlEnabled = false;
+      await h.replay();
+      expect(h.index).toHaveBeenCalledOnce();
+      expect(h.client.sendInvokeResult.mock.calls.at(-1)?.[2]).toMatchObject({ ok: false });
+      expect(JSON.stringify(h.client.sendInvokeResult.mock.calls.at(-1))).not.toContain('原提问');
+    },
+  );
+
+  it.each(['删除', '撤回', '清空', '任务删除'] as const)('同一索引请求在%s后重放需读取新页', async reason => {
+    const h = navHost();
+    h.accept();
+    await h.replay();
+    expect(h.client.sendInvokeResult.mock.calls[0][2]).toMatchObject({ ok: true, result: { entries: [{ id: 'q1' }] } });
+    if (reason === '删除') h.db.exec('DELETE FROM messages');
+    if (reason === '撤回') h.db.exec('UPDATE messages SET rewind_at = 4');
+    if (reason === '清空') h.db.exec('UPDATE sessions SET cleared_at = 4');
+    if (reason === '任务删除') h.db.exec("UPDATE sessions SET status = 'deleted'");
+    await h.replay();
+    expect(h.index).toHaveBeenCalledTimes(2);
+    expect(h.client.sendInvokeResult.mock.calls.at(-1)?.[2]).toMatchObject({ ok: true, result: {
+      entries: [], hasMore: false, nextCursor: null, clearedAtMs: reason === '清空' ? 4 : null,
+    } });
+  });
+
+  it('索引背压重发重读提问，可靠队列写帧前撤权不下发预览', async () => {
+    const h = navHost();
+    h.accept();
+    h.client.sendInvokeResult.mockImplementationOnce(() => { throw new DeviceLinkError('BACKPRESSURE', 'full'); });
+    await h.replay();
+    expect(__testing.remoteInvokeResultOutboxSize()).toBe(1);
+    h.db.prepare('UPDATE messages SET content = ?').run(JSON.stringify('更正后'));
+    __testing.flushRemoteInvokeResultOutbox();
+    await vi.waitFor(() => expect(__testing.remoteInvokeResultOutboxSize()).toBe(0));
+    const [, , payload, guard] = h.client.sendInvokeResult.mock.calls.at(-1)!;
+    expect(payload).toMatchObject({ ok: true, result: { entries: [{ preview: '更正后' }] } });
+    expect(guard.isAuthorized()).toBe(true);
+    deviceLinkSettings.value.revokedControllers.push('ctrl');
+    expect(guard.isAuthorized()).toBe(false);
+    deviceLinkSettings.value.revokedControllers.length = 0;
+    expect(guard.isAuthorized()).toBe(false);
+    expect(guard.revokedPayload).toMatchObject({ ok: false, error: { code: 'IPC_ERROR' } });
+  });
 
   it('未建链、自机、访客、分享通道、伪造参数均不能到达处理函数', async () => {
     const h = inboxHost();
@@ -1882,6 +1974,18 @@ it('lets a controller fall back to individual reads when a detail batch exceeds 
     { ok: true, result: [{ id: 'large' }] }, 'local-db:sessions:get-many')).toBe(true);
   expect(client.sendInvokeResult).toHaveBeenLastCalledWith('ctrl-1', 'batch', {
     ok: false, error: { code: 'IPC_ERROR', message: '[PRECONDITION_FAILED] REMOTE_SESSION_BATCH_TOO_LARGE' },
+  });
+});
+
+
+// 上游 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）超帧原测。
+it('lets a controller fall back to paged history when a nav-index response exceeds the frame budget', () => {
+  const client = mkClient();
+  client.sendInvokeResult.mockImplementationOnce(() => { throw tooLarge(); });
+  expect(__testing.sendInvokeResultSafe(client as never, 'ctrl-1', 'nav',
+    { ok: true, result: [{ id: 'large-nav' }] }, 'local-db:messages:nav-index')).toBe(true);
+  expect(client.sendInvokeResult).toHaveBeenLastCalledWith('ctrl-1', 'nav', {
+    ok: false, error: { code: 'IPC_ERROR', message: '[PRECONDITION_FAILED] REMOTE_NAV_INDEX_TOO_LARGE' },
   });
 });
 

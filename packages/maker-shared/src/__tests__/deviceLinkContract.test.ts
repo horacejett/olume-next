@@ -40,6 +40,7 @@ describe('device-link shared contract', () => {
     expect(MOBILE_REMOTE_INVOKE_CHANNELS).toContain('maker:input:compact');
     expect(MOBILE_REMOTE_INVOKE_CHANNELS).toContain('local-db:conversations:search');
     expect(MOBILE_REMOTE_INVOKE_CHANNELS).toContain('local-db:messages:around-client-id');
+    expect(isMobileRemoteInvokeChannel('local-db:messages:nav-index')).toBe(true);
     expect(MOBILE_REMOTE_INVOKE_CHANNELS).toContain('maker:message:delete');
     expect(MOBILE_REMOTE_INVOKE_CHANNELS).toContain('maker:get-session-tree');
     expect(MOBILE_REMOTE_INVOKE_CHANNELS).toContain('maker:navigate-session-tree');

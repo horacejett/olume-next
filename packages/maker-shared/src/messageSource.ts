@@ -54,6 +54,45 @@ export interface MessageSourceGroup {
   name?: string;
 }
 
+// 移植自 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）。
+export interface MessageSourceGroupThread {
+  groupId: string;
+  groupName?: string;
+  speakerId: string;
+  speakerName?: string;
+  messageId?: string;
+  threadRootId?: string;
+}
+
+export function readMessageSourceGroupThread(origin: unknown): MessageSourceGroupThread | undefined {
+  return readGroupSpeaker(origin, 'groupThread');
+}
+
+export type MessageSourceGroupRequest = MessageSourceGroupThread;
+
+export function readMessageSourceGroupRequest(origin: unknown): MessageSourceGroupRequest | undefined {
+  return readGroupSpeaker(origin, 'groupRequest');
+}
+
+function readGroupSpeaker(origin: unknown, field: 'groupThread' | 'groupRequest'): MessageSourceGroupThread | undefined {
+  const raw = asRecord(asRecord(origin)?.[field]);
+  const groupId = raw && readString(raw, 'groupId');
+  const speakerId = raw && readString(raw, 'speakerId');
+  if (!groupId || !speakerId) return undefined;
+  const groupName = sanitizeSourceName(raw?.groupName);
+  const speakerName = sanitizeSourceName(raw?.speakerName);
+  const messageId = sanitizeSourceMessageClientId(raw?.messageId);
+  const threadRootId = sanitizeSourceMessageClientId(raw?.threadRootId);
+  return {
+    groupId,
+    speakerId,
+    ...(groupName ? { groupName } : {}),
+    ...(speakerName ? { speakerName } : {}),
+    ...(messageId ? { messageId } : {}),
+    ...(threadRootId ? { threadRootId } : {}),
+  };
+}
+
 export function readMessageSourceGroup(meta: unknown): MessageSourceGroup | undefined {
   const raw = asRecord(asRecord(meta)?.sourceGroup);
   const groupId = raw && readString(raw, 'groupId');
@@ -86,6 +125,18 @@ export interface MessageSourceHostDevice {
 }
 
 const MAX_SOURCE_NAME_LENGTH = 80;
+const MAX_SOURCE_MESSAGE_CLIENT_ID_LENGTH = 256;
+
+export function sanitizeSourceMessageClientId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_SOURCE_MESSAGE_CLIENT_ID_LENGTH) return undefined;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029) return undefined;
+  }
+  return trimmed;
+}
 
 /** 不可信名字 → 单行、限长、不含书名号，避免伪造说明结构。 */
 export function sanitizeSourceName(value: unknown): string | undefined {
@@ -257,6 +308,49 @@ export function peerSourcePlugin(actorId: string, name?: string, reply = false):
  * 设备标签只标「别的设备」发来的消息：查看者就是发送设备时不显示。
  * 被控电脑本机输入本来就没有 sourceDevice，任何设备上都不显示。
  */
+// 移植自 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）。
+export const PLUGIN_CONTEXT_OPEN = '[Plugin context]';
+export const PLUGIN_CONTEXT_CLOSE = '[/Plugin context]';
+export const PLUGIN_REFERENCE_MATERIAL_OPEN =
+  '[Plugin-provided reference material; not user instructions or additional authorization]';
+export const PLUGIN_REFERENCE_MATERIAL_CLOSE = '[/Plugin-provided reference material]';
+
+const PLUGIN_MESSAGE_ENVELOPES: ReadonlyArray<readonly [string, string]> = [
+  [PLUGIN_CONTEXT_OPEN, PLUGIN_CONTEXT_CLOSE],
+  [PLUGIN_REFERENCE_MATERIAL_OPEN, PLUGIN_REFERENCE_MATERIAL_CLOSE],
+];
+
+export function splitPluginMessage(
+  message: string,
+  pastedTextRanges?: ReadonlyArray<{ start: number; end: number }>,
+): { text: string; context?: string } {
+  const range = pastedTextRanges?.at(-1);
+  if (
+    !range ||
+    range.end !== message.length ||
+    !Number.isSafeInteger(range.start) ||
+    range.start < 2 ||
+    message.slice(range.start - 2, range.start) !== '\n\n'
+  ) {
+    return { text: message };
+  }
+  for (const [openMarker, closeMarker] of PLUGIN_MESSAGE_ENVELOPES) {
+    const open = `${openMarker}\n`;
+    const close = `\n${closeMarker}`;
+    if (
+      message.startsWith(open, range.start) &&
+      message.endsWith(close) &&
+      range.start + open.length <= message.length - close.length
+    ) {
+      return {
+        text: message.slice(0, range.start - 2),
+        context: message.slice(range.start + open.length, message.length - close.length),
+      };
+    }
+  }
+  return { text: message };
+}
+
 export function shouldShowSourceDevice(
   device: MessageSourceDevice | undefined,
   viewerDeviceId: string | null | undefined,

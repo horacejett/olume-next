@@ -267,6 +267,27 @@ interface TestSessionRow {
 }
 
 describe('db worker tx handlers', () => {
+  it.each([false, true])('提问索引通过数据库线程读取，重开数据库后按原游标续读（inline=%s）', async useInlineWorker => {
+    const { readSessionNavIndex } = await import('../../messageNavIndex.js');
+    await withClient(async (client, reopen) => {
+      await seedSession(client, 'nav');
+      await client.exec(`INSERT INTO messages(id, client_id, session_id, role, content, created_at)
+        VALUES ('1', 'q1', 'nav', 'user', '"较早的提问"', 100),
+               ('2', 'q2', 'nav', 'user', '"较新的提问"', 100)`);
+      const first = await readSessionNavIndex('nav', { limit: 1 }, client, { remote: true });
+      expect(first.entries.map(row => row.id)).toEqual(['q2']);
+      expect(first.nextCursor).toEqual({ createdAt: 100, rowid: 2 });
+      const next = await reopen();
+      const options = { before: first.nextCursor, clearedAtMs: first.clearedAtMs };
+      const older = await readSessionNavIndex('nav', options, next, { remote: true });
+      expect(older.entries.map(row => row.id)).toEqual(['q1']);
+      await next.exec('UPDATE sessions SET cleared_at=? WHERE id=?', [100, 'nav']);
+      expect(await readSessionNavIndex('nav', options, next, { remote: true })).toEqual({
+        entries: [], hasMore: false, nextCursor: null, clearedAtMs: 100,
+      });
+    }, { useInlineWorker });
+  });
+
   it.each([false, true])('persists bounded authority through the real worker transport (inline=%s)', async useInlineWorker => {
     await withClient(async client => {
       await seedSession(client, 'authority');

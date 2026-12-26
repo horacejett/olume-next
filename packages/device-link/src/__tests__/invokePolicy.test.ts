@@ -58,6 +58,13 @@ describe('remote invoke policy boundaries', () => {
     expect(isCompletedInvokeRetryableReadChannel(channel)).toBe(false);
   });
 
+  it('提问索引只允许在对端重置后重新读取，不跨写入复用旧页', () => {
+    const channel = 'local-db:messages:nav-index';
+    expect(isPeerResetRetryableReadChannel(channel)).toBe(true);
+    expect(isCompletedInvokeRetryableReadChannel(channel)).toBe(false);
+    expect(canCoalesceRemoteListing({ channel, args: ['s'] })).toBe(false);
+  });
+
   it('allows retrying a read without sharing a snapshot from before a write', () => {
     expect(isPeerResetRetryableReadChannel('local-db:sessions:get')).toBe(true);
     expect(isPeerResetRetryableReadChannel('local-db:sessions:get-many')).toBe(true);

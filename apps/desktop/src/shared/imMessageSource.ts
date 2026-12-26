@@ -1,3 +1,5 @@
+import type { MessageSourcePluginRelay } from '@cindy/maker-shared/message-source';
+
 /** Displayable context captured from the same filtered prefixes used for this turn.
  * Never includes persona/system instructions or binary history attachments.
  */
@@ -56,6 +58,35 @@ export function createLocalImSource(
   origin?: ImMessageOrigin,
 ): ImMessageSource {
   return { im, userText, contentFormat: 'user-text', contextSnapshot, ...(origin ? { origin } : {}) };
+}
+
+// 移植自 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）。
+export function createPluginRelayImSource(
+  relay: MessageSourcePluginRelay,
+  message: { text: string; context?: string },
+): ImMessageSource {
+  const origin: ImMessageOrigin | undefined = relay.sender.isOwner
+    ? undefined
+    : {
+        chat: { kind: relay.chatType, ...(relay.chatName ? { name: relay.chatName } : {}) },
+        sender: { id: relay.sender.id, name: relay.sender.name, isOwner: false },
+      };
+  return createLocalImSource(relay.platform, message.text, pluginRelayGroupContext(message.context), origin);
+}
+
+const GROUP_CHAT_CONTEXT_TAG = '<group_chat_context>';
+
+function pluginRelayGroupContext(context: string | undefined): ImContextSnapshot {
+  let block = '';
+  if (context?.startsWith(GROUP_CHAT_CONTEXT_TAG)) {
+    block = context;
+  } else if (context) {
+    const at = context.indexOf(`\n${GROUP_CHAT_CONTEXT_TAG}`);
+    if (at >= 0) block = context.slice(at + 1);
+  }
+  if (!block) return {};
+  const { groupContext } = captureImContext({ groupPrefix: block });
+  return groupContext ? { groupContext } : {};
 }
 
 /** Only call on a host-generated prefix, never search arbitrary message bodies. */

@@ -16,11 +16,349 @@ export interface PendingInteractionLike {
   persistId?: string;
 }
 
+// 移植自 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）。
+export interface AskQuestionOption {
+  label: string;
+  description?: string;
+  preview?: string;
+  recommended?: boolean;
+}
+
+export interface AskQuestionResponder {
+  kind: 'owner' | 'shared_member' | 'im_guest';
+  memberId?: string;
+  displayName?: string;
+}
+
 export interface AskQuestion {
+  id?: string;
   question: string;
   header?: string;
-  options?: Array<{ label: string; description?: string }>;
+  options?: AskQuestionOption[];
   multiSelect?: boolean;
+  answerConstraints?: AskAnswerConstraints;
+}
+
+export type AskQuestionItemStatus = 'answered' | 'skipped' | 'unanswered' | 'withdrawn';
+
+export interface ClassifiedAskQuestionItem {
+  question: AskQuestion;
+  key: string;
+  status: AskQuestionItemStatus;
+  answerItems: string[];
+}
+
+export interface AskUserCardClassification {
+  kind: 'answered' | 'partial' | 'skipped' | 'unanswered' | 'withdrawn';
+  items: ClassifiedAskQuestionItem[];
+  answeredCount: number;
+  skippedCount: number;
+  unansweredCount: number;
+  withdrawnCount: number;
+  unansweredQuestions: AskQuestion[];
+  withdrawalReason?: string;
+  answeredBy?: AskQuestionResponder;
+  canFollowUp: boolean;
+}
+
+const NATIVE_REPLY_OPEN = '<send_user_message_question_reply>\n';
+const NATIVE_REPLY_CLOSE = '\n</send_user_message_question_reply>';
+const LATE_ANSWER_CONTEXT = `\n\n<cindy_question_context>\nThis is a delayed answer to an earlier question. Check the current task state and whether the question still applies before acting; do not repeat work already completed. This context is added by Cindy, not part of the user's answer or new authorization.\n</cindy_question_context>`;
+
+export const ASYNC_QUESTION_REPLY_CLIENT_ID_PREFIX = 'question-reply:';
+export const ASYNC_QUESTION_ANSWERED_CLIENT_ID_PREFIX = `${ASYNC_QUESTION_REPLY_CLIENT_ID_PREFIX}answered:`;
+export const ASYNC_QUESTION_FOLLOWUP_CLIENT_ID_PREFIX = `${ASYNC_QUESTION_REPLY_CLIENT_ID_PREFIX}followup:`;
+
+export function isAsyncQuestionReplyClientId(clientId: unknown): boolean {
+  return typeof clientId === 'string' && clientId.startsWith(ASYNC_QUESTION_REPLY_CLIENT_ID_PREFIX);
+}
+
+export function isAnsweredAsyncQuestionClientId(clientId: unknown): boolean {
+  return typeof clientId === 'string' && clientId.startsWith(ASYNC_QUESTION_ANSWERED_CLIENT_ID_PREFIX);
+}
+
+export function answeredAsyncQuestionRequestId(clientId: unknown): string | null {
+  if (!isAnsweredAsyncQuestionClientId(clientId)) return null;
+  const rest = (clientId as string).slice(ASYNC_QUESTION_ANSWERED_CLIENT_ID_PREFIX.length);
+  if (!rest) return null;
+  const sep = rest.lastIndexOf(':');
+  return sep > 0 ? rest.slice(0, sep) : rest;
+}
+
+export function queuedAsyncQuestionReplyRequestId(clientId: string): string | undefined {
+  if (!isAsyncQuestionReplyClientId(clientId) || isAnsweredAsyncQuestionClientId(clientId)
+    || clientId.startsWith(ASYNC_QUESTION_FOLLOWUP_CLIENT_ID_PREFIX)) return undefined;
+  const end = clientId.lastIndexOf(':');
+  if (end <= ASYNC_QUESTION_REPLY_CLIENT_ID_PREFIX.length || end === clientId.length - 1) return undefined;
+  return clientId.slice(ASYNC_QUESTION_REPLY_CLIENT_ID_PREFIX.length, end);
+}
+
+export type AsyncQuestionPlacementRole =
+  | { kind: 'answered-ask'; requestId: string; optimisticTail?: boolean }
+  | { kind: 'answer-reply'; requestId: string }
+  | null;
+
+export function placeAnsweredAsyncQuestionsAtReplies<T>(
+  rows: readonly T[],
+  classify: (row: T) => AsyncQuestionPlacementRole,
+  relocate?: (askRow: T, replyRow: T | null) => T,
+): readonly T[] {
+  const replyIndexByRequestId = new Map<string, number>();
+  const roles = new Array<AsyncQuestionPlacementRole>(rows.length);
+  let hasAnsweredAsk = false;
+  for (let index = 0; index < rows.length; index += 1) {
+    const role = classify(rows[index]);
+    roles[index] = role;
+    if (role?.kind === 'answer-reply' && role.requestId && !replyIndexByRequestId.has(role.requestId)) {
+      replyIndexByRequestId.set(role.requestId, index);
+    } else if (role?.kind === 'answered-ask' && role.requestId) {
+      hasAnsweredAsk = true;
+    }
+  }
+  if (!hasAnsweredAsk) return rows;
+
+  const movedIndexes = new Set<number>();
+  const afterReply = new Map<number, T[]>();
+  const tail: T[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    const role = roles[index];
+    if (role?.kind !== 'answered-ask' || !role.requestId) continue;
+    const replyIndex = replyIndexByRequestId.get(role.requestId);
+    if (replyIndex !== undefined && replyIndex > index) {
+      movedIndexes.add(index);
+      const bucket = afterReply.get(replyIndex);
+      const placed = relocate ? relocate(rows[index], rows[replyIndex]) : rows[index];
+      if (bucket) bucket.push(placed);
+      else afterReply.set(replyIndex, [placed]);
+    } else if (replyIndex === undefined && role.optimisticTail === true && index < rows.length - 1) {
+      movedIndexes.add(index);
+      tail.push(relocate ? relocate(rows[index], null) : rows[index]);
+    }
+  }
+  if (movedIndexes.size === 0) return rows;
+
+  const result: T[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    if (!movedIndexes.has(index)) result.push(rows[index]);
+    const inserted = afterReply.get(index);
+    if (inserted) result.push(...inserted);
+  }
+  if (tail.length > 0) result.push(...tail);
+  return result;
+}
+
+function readableQuestionReplies(replies: readonly { question: string; answer: string }[]): string {
+  return replies.map(({ question, answer }) => {
+    const quoted = question.split('\n').map((line) => `> ${line}`).join('\n');
+    return answer ? `${quoted}\n\n${answer}` : quoted;
+  }).join('\n\n');
+}
+
+export function parseAsyncQuestionReplyWireText(
+  text: string,
+): { displayText: string; hasAuthoredAnswer: boolean; isNativeFormat: boolean } | null {
+  const hasLateContext = text.endsWith(LATE_ANSWER_CONTEXT);
+  const body = hasLateContext ? text.slice(0, -LATE_ANSWER_CONTEXT.length) : text;
+  if (body.startsWith(NATIVE_REPLY_OPEN) && body.endsWith(NATIVE_REPLY_CLOSE)) {
+    try {
+      const replies: unknown = JSON.parse(body.slice(NATIVE_REPLY_OPEN.length, -NATIVE_REPLY_CLOSE.length));
+      if (
+        Array.isArray(replies) &&
+        replies.length > 0 &&
+        replies.every(
+          (reply): reply is { question: string; answer: string } =>
+            isRecord(reply) && typeof reply.question === 'string' && typeof reply.answer === 'string',
+        )
+      ) {
+        return {
+          displayText: readableQuestionReplies(replies),
+          hasAuthoredAnswer: replies.some((reply) => reply.answer.trim().length > 0),
+          isNativeFormat: true,
+        };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (!hasLateContext || !body) return null;
+  const hasAuthoredAnswer = body.split('\n').some((line) => line.length > 0 && !line.startsWith('> '));
+  return { displayText: body, hasAuthoredAnswer, isNativeFormat: false };
+}
+
+export function asyncQuestionReplyDisplayText(text: string): string {
+  const parsed = parseAsyncQuestionReplyWireText(text);
+  if (parsed) return parsed.displayText;
+  return text.endsWith(LATE_ANSWER_CONTEXT) ? text.slice(0, -LATE_ANSWER_CONTEXT.length) : text;
+}
+
+export function codexImportUserContentForDisplay(clientId: string, content: unknown): unknown {
+  if (!clientId?.startsWith('import:imp-codex-') && !clientId?.startsWith('codex-import:')) return content;
+  const message = typeof content === 'string' ? { text: content } : content;
+  if (!isRecord(message) || typeof message.text !== 'string') return content;
+  const reply = parseAsyncQuestionReplyWireText(message.text);
+  return reply?.isNativeFormat ? { ...message, text: reply.displayText } : message;
+}
+
+export function normalizeAskQuestionResponder(value: unknown): AskQuestionResponder | undefined {
+  if (!isRecord(value)) return undefined;
+  const kind = value.kind;
+  if (kind !== 'owner' && kind !== 'shared_member' && kind !== 'im_guest') return undefined;
+  const memberId = readString(value.memberId) ?? undefined;
+  const displayName = readString(value.displayName) ?? undefined;
+  return {
+    kind,
+    ...(memberId ? { memberId } : {}),
+    ...(displayName ? { displayName } : {}),
+  };
+}
+
+export function normalizeAskSkippedKeys(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    keys.push(trimmed);
+  }
+  return keys.length > 0 ? keys : undefined;
+}
+
+export function askQuestionOptions(question: AskQuestion | undefined): AskQuestionOption[] {
+  return question?.answerConstraints?.choices ? [...(question.options ?? [])] : visibleAskOptions(question?.options);
+}
+
+function parseAskAnswerArray(answer: string, options?: readonly AskQuestionOption[]): string[] | undefined {
+  const trimmed = answer.trim();
+  if (!trimmed.startsWith('[') || options?.length === 0) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      if (options) {
+        const offered = (value: unknown) => options.some(({ label }) => label === value);
+        if (offered(answer) || parsed.length !== 2 || !offered(parsed[0])) return undefined;
+      }
+      return parsed.map(String);
+    }
+  } catch {
+    // 普通文本也可以以左方括号开头，保留原始回答。
+  }
+  return undefined;
+}
+
+export function parseAskAnswerItems(answer: string, question?: AskQuestion): string[] {
+  if (!answer.trim()) return [];
+  const options = question && !question.multiSelect ? askQuestionOptions(question) : undefined;
+  const parsed = parseAskAnswerArray(answer, options);
+  return parsed ? parsed.filter((s) => s.trim() !== '') : [answer];
+}
+
+export function classifyAskUserCard(input: {
+  status?: string;
+  questions?: readonly AskQuestion[];
+  legacyQuestion?: string;
+  legacyReply?: string | null;
+  answers?: Record<string, string> | null;
+  skippedKeys?: readonly string[];
+  withdrawalReason?: string;
+  answeredBy?: AskQuestionResponder;
+}): AskUserCardClassification {
+  const answers = input.answers ?? {};
+  const explicitSkipped = input.skippedKeys ? new Set(normalizeAskSkippedKeys(input.skippedKeys) ?? []) : null;
+  const withdrawalReason = typeof input.withdrawalReason === 'string' && input.withdrawalReason.trim()
+    ? input.withdrawalReason.trim()
+    : undefined;
+  const answeredBy = normalizeAskQuestionResponder(input.answeredBy);
+
+  const questions: AskQuestion[] = input.questions && input.questions.length > 0
+    ? [...input.questions]
+    : input.legacyQuestion?.trim()
+      ? [{ question: input.legacyQuestion.trim() }]
+      : [];
+
+  const items: ClassifiedAskQuestionItem[] = questions.map((question) => {
+    // 新卡片可用 ID 区分同名问题，仍保留旧版提交回答时的文本键。
+    const key = question.id || question.question;
+    const hasIdKey = Boolean(question.id && Object.prototype.hasOwnProperty.call(answers, question.id));
+    const hasTextKey = Object.prototype.hasOwnProperty.call(answers, question.question);
+    const raw = hasIdKey
+      ? answers[question.id!]
+      : hasTextKey
+        ? answers[question.question]
+        : (questions.length === 1 && input.questions?.length !== 1 && typeof input.legacyReply === 'string'
+          ? input.legacyReply
+          : undefined);
+    const answerItems = typeof raw === 'string' ? parseAskAnswerItems(raw, question) : [];
+
+    let status: AskQuestionItemStatus;
+    if (answerItems.length > 0) {
+      status = 'answered';
+    } else if (withdrawalReason) {
+      status = 'withdrawn';
+    } else if (
+      input.status === 'answered' &&
+      (
+        (explicitSkipped !== null && (
+          explicitSkipped.has(key) ||
+          explicitSkipped.has(question.question) ||
+          (question.id ? explicitSkipped.has(question.id) : false)
+        )) ||
+        (explicitSkipped === null && (hasIdKey || hasTextKey))
+      )
+    ) {
+      status = 'skipped';
+    } else {
+      status = 'unanswered';
+    }
+
+    return { question, key, status, answerItems };
+  });
+
+  let answeredCount = 0;
+  let skippedCount = 0;
+  let unansweredCount = 0;
+  let withdrawnCount = 0;
+  const unansweredQuestions: AskQuestion[] = [];
+  for (const item of items) {
+    if (item.status === 'answered') answeredCount += 1;
+    else if (item.status === 'skipped') skippedCount += 1;
+    else if (item.status === 'withdrawn') withdrawnCount += 1;
+    else {
+      unansweredCount += 1;
+      unansweredQuestions.push(item.question);
+    }
+  }
+
+  let kind: AskUserCardClassification['kind'];
+  if (items.length > 0 && answeredCount === items.length) {
+    kind = 'answered';
+  } else if (answeredCount > 0 && unansweredCount === 0) {
+    kind = 'answered';
+  } else if ((answeredCount > 0 || skippedCount > 0) && unansweredCount > 0) {
+    kind = 'partial';
+  } else if (withdrawnCount > 0) {
+    kind = 'withdrawn';
+  } else if (skippedCount > 0 && unansweredCount === 0) {
+    kind = 'skipped';
+  } else {
+    kind = 'unanswered';
+  }
+
+  return {
+    kind,
+    items,
+    answeredCount,
+    skippedCount,
+    unansweredCount,
+    withdrawnCount,
+    unansweredQuestions,
+    ...(withdrawalReason ? { withdrawalReason } : {}),
+    ...(answeredBy ? { answeredBy } : {}),
+    canFollowUp: unansweredQuestions.length > 0 && kind !== 'withdrawn',
+  };
 }
 
 /** A late answer is ordinary user input, with the original question attached. */
