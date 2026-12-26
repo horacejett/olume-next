@@ -123,6 +123,7 @@ import { SESSION_READ_BATCH_LIMIT } from '../../../shared/sessionRead';
 import { isScopedPeer } from '@cindy/device-link';
 import { getDeviceLinkInvokeContext, isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
 import { readRemoteTaskPage } from './remoteTaskPage.js';
+import { resolveInboxCompletionIntent } from '../completeSessionsCore.js';
 import {
   assertTrustedAppRendererEvent,
   isTrustedAppRendererWindow,
@@ -184,6 +185,7 @@ export interface SessionRecycleScope {
 }
 
 export interface RegisterSessionIpcOpts {
+  completeInbox?(sessionId: string, assertAccess: () => void): Promise<unknown>;
   isBusyForArchive?: (sessionId: string) => boolean;
   /** Use the same live catalog as runtime usage, without writing during reads. */
   resolveContextWindow?: (session: ContextWindowSession) => number | null;
@@ -2102,9 +2104,17 @@ export function registerSessionIpc(
   // sdkSessionId/orcaRole/clearedAt…),故意不进 allowlist;这个 handler 只放行白名单内的
   // 用户可编辑元数据,是「写库必须经业务 handler、不开裸写」原则下的窄能力(规则 9/13)。
   // 仅被隧道(远程操作)调到 —— 本机操作走 sessions:update + renderer 乐观更新。
-  ipcMain.handle('local-db:sessions:patch-meta', async (_e, id: unknown, patch: unknown) => {
+  ipcMain.handle('local-db:sessions:patch-meta', async (_e, id: unknown, patch: unknown, ...extra: unknown[]) => {
     const sid = requireString(id, 'id');
     const p = requireObject(patch, 'patch');
+    // Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）。完成是独立操作，不能成为通用可写字段。
+    const completion = resolveInboxCompletionIntent(p, getDeviceLinkInvokeContext(), opts.completeInbox);
+    if (completion) {
+      if (sid.trim() !== sid || sid.includes('::') || extra.length) {
+        throwIpcError('INVALID_PARAMS', 'Invalid inbox completion target');
+      }
+      return completion.complete(sid, completion.assertAccess);
+    }
     const updated = await patchSessionMetaInDb(
       sid,
       p as Parameters<typeof patchSessionMetaInDb>[1],
@@ -2507,6 +2517,9 @@ export async function updateSessionInDb(
             snoozedAt: broadcastSnoozedAt,
           }),
           ...(inboxHandled !== undefined && { inboxHandledAt: updated.inboxHandledAt }),
+          ...(inboxHandled !== undefined && setObj.lastTurnInboxPolicy !== undefined && {
+            lastTurnInboxPolicy: updated.lastTurnInboxPolicy,
+          }),
         }, ownerScope);
       }
     }
@@ -2582,7 +2595,14 @@ export async function patchSessionMetaInDb(
     snoozedUntil?: string | null;
     inboxHandled?: string | null | { reopen: string };
   },
-  options: { routeLockHeld?: boolean; signal?: AbortSignal; beforeWrite?: () => void; inboxGuard?: SQL } = {},
+  options: {
+    routeLockHeld?: boolean;
+    signal?: AbortSignal;
+    beforeWrite?: () => void;
+    inboxGuard?: SQL;
+    markSilent?: boolean;
+    onInboxCommit?: () => void;
+  } = {},
 ): Promise<ReturnType<typeof sessionToCamel>> {
   const ownerScope = captureOwnerScope();
   validateSnoozeTime(patch.snoozedUntil);
@@ -2611,6 +2631,9 @@ export async function patchSessionMetaInDb(
   const dbClient = getDbClient();
   const db = dbClient.drizzle;
   const setObj = sessionPatchToRow(patch, { bumpUpdatedAt: false });
+  if (options.markSilent && (patch.inboxHandled === null || typeof patch.inboxHandled === 'string')) {
+    setObj.lastTurnInboxPolicy = 'silent';
+  }
   // 控制端远程改名走这条,与本机改名同口径(同样先记号后写库)。
   if (patch.title !== undefined) noteUserTitleWritten(sessionId);
   let deletedSideChats: SessionsSetTerminalStatusResult['deletedSideChats'] | undefined;
@@ -2647,6 +2670,7 @@ export async function patchSessionMetaInDb(
       // cancellation does not roll back a committed lifecycle transition.
       if (options.signal?.aborted) throwIpcError('PRECONDITION_FAILED', 'Session send aborted');
       await writeSessionPatch(db, sessionId, setObj, patch.status, patch.inboxHandled, options.inboxGuard);
+      options.onInboxCommit?.();
     }
     const row = await selectSessionWithCount(db, sessionId);
     if (!row) throwIpcError('NOT_FOUND', 'Session 不存在');
@@ -2701,7 +2725,9 @@ export async function patchSessionMetaInDb(
         snoozedUntil: updated.snoozedUntil, snoozedAt: updated.snoozedAt,
       }),
       ...(inboxHandled !== undefined && { inboxHandledAt: updated.inboxHandledAt }),
-      ...(patch.status === 'active' && { lastTurnInboxPolicy: updated.lastTurnInboxPolicy }),
+      ...((patch.status === 'active' || setObj.lastTurnInboxPolicy !== undefined) && {
+        lastTurnInboxPolicy: updated.lastTurnInboxPolicy,
+      }),
     }, ownerScope);
   }
   if (patch.pinnedAt !== undefined && updated.pinnedAt != null) {
@@ -2846,6 +2872,7 @@ export async function setSessionsStatusInDb(
   status: 'active' | 'archived',
   beforeMutation?: () => Promise<void>,
   inboxExpectedActivity?: string | null,
+  onInboxCommit?: () => void,
 ): Promise<SessionStatusChangeRow[]> {
   if (sessionIds.length === 0) return [];
   const ownerScope = captureOwnerScope();
@@ -2877,6 +2904,7 @@ export async function setSessionsStatusInDb(
           }
           throw err;
       });
+      onInboxCommit?.();
       for (const item of rows) {
           cleanupSessionRuntimeForTerminalStatus(item.sessionId, item.status);
           if (item.status === 'archived') {

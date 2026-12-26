@@ -30,6 +30,7 @@ export function assertInboxArchiveCurrent(
   const row = db.prepare(`
     SELECT s.source FROM sessions s
     WHERE s.id = ? AND s.status = 'active' AND s.pinned_at IS NULL AND s.hidden_at IS NULL
+      AND NULLIF(TRIM(s.worktree_path), '') IS NULL
       AND COALESCE(s.last_activity_at, s.user_send_at) IS ?
       AND s.orca_role IS NOT 'worker' AND s.orca_remote_lead IS NULL
       AND s.remote_host_id IS NULL AND s.agent_device_id IS NULL

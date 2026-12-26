@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isHandledImTask } from '@cindy/maker-shared/live-task-priority';
+import { isHandledCompletedTask } from '@cindy/maker-shared/live-task-priority';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { useStableCallback } from '@/hooks/useStableCallback';
 import type { Session } from '@/lib/ccAgent.types';
@@ -72,7 +72,7 @@ export function useSidebarInboxCommands({
     if (!inbox || !current || sessionRowKey(session) !== sessionRowKey(current)) return false;
     // 隐藏行由顶部的 useInboxWorkingTask 独立判定，提交时仍由生命周期复核运行与接管状态。
     if (getInboxWorkingRow(sessionRowKey(current))) return false;
-    const archived = current.status === 'archived' || isHandledImTask(current);
+    const archived = current.status === 'archived' || isHandledCompletedTask(current);
     if (archived !== (action === 'unarchive')) return false;
     void perform(current, action, false);
     return true;
@@ -83,7 +83,7 @@ export function useSidebarInboxCommands({
     if (command.type === 'archive-or-complete-task') {
       const session = currentTask();
       if (!session || session.status !== 'active' || isEmptyDraftSession(session)) return false;
-      if (inbox && (isHandledImTask(session) || getInboxWorkingRow(sessionRowKey(session)) !== false)) return false;
+      if (inbox && (isHandledCompletedTask(session) || getInboxWorkingRow(sessionRowKey(session)) !== false)) return false;
       void perform(session, inbox ? 'complete' : 'archive', true);
       return true;
     }

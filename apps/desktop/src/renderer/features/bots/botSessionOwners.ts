@@ -151,6 +151,21 @@ export function remoteBotRouteForSession(
   };
 }
 
+// Cindy v0.1.206 MainLayout（Apache-2.0，Copyright 2026 XD Inc.）。设备已指定，
+// 只看该端的伙伴，普通任务由 SessionRouteOriginGate 确认来源后再挂载。
+export function remoteSessionEntryRoute(
+  remoteBots: readonly RemoteBotSessionCandidate[],
+  sessionId: string,
+  deviceId: string,
+  provisionalDraftId?: string | null,
+): string | null {
+  // CCAgentSessionView 先处理未发送草稿，再检查任务来源。不能让同名草稿截走远端请求。
+  if (provisionalDraftId === sessionId) return null;
+  const target = remoteBotRouteForSession(remoteBots.filter(bot => bot.deviceId === deviceId), sessionId, true)?.route
+    ?? `/cc-agent/${encodeURIComponent(sessionId)}`;
+  return `${target}${target.includes('?') ? '&' : '?'}device=${encodeURIComponent(deviceId)}`;
+}
+
 type LoadedBotProfilesReader = () => readonly BotProfile[] | null;
 let loadedBotProfilesReader: LoadedBotProfilesReader | null = null;
 
@@ -194,8 +209,11 @@ export async function resolveBotRouteForSessionEntry(
 }
 
 export interface SessionEntryNavigatorDeps {
+  captureOwner?: () => () => boolean;
+  canOpenLocal?: (sessionId: string) => boolean;
+  isRemoteDevice?: (deviceId: string) => Promise<boolean>;
   /** The target from the projection already in memory; null when it does not know the Session. */
-  readKnownBotRoute: (sessionId: string) => BotSessionEntryTarget | null;
+  readKnownBotRoute: (sessionId: string, localOnly?: boolean) => BotSessionEntryTarget | null;
   /** Re-reads the projection for a Session it did not know (see resolveBotRouteForSessionEntry). */
   resolveBotRoute: (sessionId: string) => Promise<BotSessionEntryTarget | null>;
   /** `islandEntryId` is handed to a route whose gate disposes the card (gateConsumesAlert). */
@@ -203,11 +221,11 @@ export interface SessionEntryNavigatorDeps {
   /** Asks main to dispose the card of this island click (see BotSessionEntryTarget). */
   consumeAlert: (sessionId: string, islandEntryId: string) => void;
   /** `isLatest` lets the ordinary path drop its own late async route result too. */
-  openOrdinary: (sessionId: string, messageClientId: string | undefined, isLatest: () => boolean) => void;
+  openOrdinary: (sessionId: string, messageClientId: string | undefined, isLatest: () => boolean, deviceId?: string) => void;
 }
 
 export interface SessionEntryNavigator {
-  (sessionId: string, messageClientId?: string, islandEntryId?: string): void;
+  (sessionId: string, messageClientId?: string, islandEntryId?: string, deviceId?: string): void;
   /** Report every location the router has committed (`pathname + search`). */
   locationCommitted: (path: string) => void;
 }
@@ -255,31 +273,47 @@ export function createSessionEntryNavigator(
       throw error;
     }
   };
-  const open = (sessionId: string, messageClientId?: string, islandEntryId?: string) => {
+  const open = (sessionId: string, messageClientId?: string, islandEntryId?: string, deviceId?: string) => {
     const entry = ++sequence;
     pending = null;
     committedSinceOpen = new Set();
-    const isLatest = () => sequence === entry;
-    const known = deps.readKnownBotRoute(sessionId);
-    // Background tasks keep their ordinary page with message anchors and visible-session reporting.
-    if (known && !known.route.startsWith('/cc-agent/')) {
-      openBotTarget(entry, sessionId, known, islandEntryId);
+    const ownerCurrent = deps.captureOwner?.() ?? (() => true);
+    const isLatest = () => sequence === entry && ownerCurrent();
+    // 只有明确核实为本机的设备链接可以走本地路径。来源查询失败、切号或用户离开时停止。
+    if (deviceId !== undefined) {
+      if (!deviceId || deviceId === 'local' || deviceId === 'all' || !deps.isRemoteDevice) return;
+      const stillHere = () => isLatest() && committedSinceOpen.size === 0;
+      void deps.isRemoteDevice(deviceId).then(remote => {
+        if (!stillHere()) return;
+        if (remote) deps.openOrdinary(sessionId, messageClientId, stillHere, deviceId);
+        else if (deps.canOpenLocal?.(sessionId)) openLocal(true);
+      }).catch(() => undefined);
       return;
     }
-    let movedToBotPage = false;
-    deps.openOrdinary(sessionId, messageClientId, () => isLatest() && !movedToBotPage);
-    if (known) return;
-    const ordinaryRoute = `/cc-agent/${encodeURIComponent(sessionId)}`;
-    void deps.resolveBotRoute(sessionId).then((target) => {
-      if (!isLatest() || !target || target.route.startsWith('/cc-agent/')) return;
-      // Correct only this entry's own landing: the ordinary page, or the Bot page the ordinary
-      // path already resolved to. Any other committed location means the user moved on.
-      for (const path of committedSinceOpen) {
-        if (path !== ordinaryRoute && path !== target.route) return;
+    openLocal(false);
+
+    function openLocal(localOnly: boolean) {
+      const known = localOnly ? deps.readKnownBotRoute(sessionId, true) : deps.readKnownBotRoute(sessionId);
+      // Background tasks keep their ordinary page with message anchors and visible-session reporting.
+      if (known && !known.route.startsWith('/cc-agent/')) {
+        openBotTarget(entry, sessionId, known, islandEntryId);
+        return;
       }
-      movedToBotPage = true;
-      openBotTarget(entry, sessionId, target, islandEntryId);
-    });
+      let movedToBotPage = false;
+      deps.openOrdinary(sessionId, messageClientId, () => isLatest() && !movedToBotPage);
+      if (known) return;
+      const ordinaryRoute = `/cc-agent/${encodeURIComponent(sessionId)}`;
+      void deps.resolveBotRoute(sessionId).then((target) => {
+        if (!isLatest() || !target || target.route.startsWith('/cc-agent/')) return;
+        // Correct only this entry's own landing: the ordinary page, or the Bot page the ordinary
+        // path already resolved to. Any other committed location means the user moved on.
+        for (const path of committedSinceOpen) {
+          if (path !== ordinaryRoute && path !== target.route) return;
+        }
+        movedToBotPage = true;
+        openBotTarget(entry, sessionId, target, islandEntryId);
+      });
+    }
   };
   return Object.assign(open, {
     locationCommitted: (path: string) => {

@@ -1,4 +1,5 @@
-// 改编自 Cindy v0.1.198 的同名文件（Apache-2.0，Copyright 2026 XD Inc.）。
+// 改编自 Cindy v0.1.206 的同名文件（Apache-2.0，Copyright 2026 XD Inc.）。
+import { providerShareHostPeer, sharedTaskHostPeer } from '@cindy/device-link';
 import { taskInboxSection } from '@cindy/maker-shared/live-task-priority';
 import { registerInboxHookBinding, isBoundInboxSession } from '../../hook-control/inboxBinding.js';
 import type Database from 'better-sqlite3';
@@ -10,8 +11,10 @@ import type { DbClient } from '../client/DbClient.js';
 import { TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE } from '../archiveBusyGuard.js';
 import {
   assertInboxCompletionTargetCurrent,
+  assertRemoteInboxCompletionCurrent,
   completeSessionsInCore,
   markHandledInboxRunsRead,
+  resolveInboxCompletionIntent,
 } from '../completeSessionsCore.js';
 import { sessions } from '../schema.js';
 import { createTaskInboxFixture } from './taskInboxFixture.js';
@@ -20,6 +23,48 @@ import {
   queryVisibleOpenSessionTarget,
   queryVisibleTaskInboxRows,
 } from '../taskInboxViewCore.js';
+
+describe('resolveInboxCompletionIntent', () => {
+  const context = {
+    controllerDeviceId: 'desktop',
+    channel: 'local-db:sessions:patch-meta',
+    assertTaskActionAccess: vi.fn(),
+  };
+  const intent = { completeInbox: true };
+
+  it('leaves ordinary metadata patches alone and returns the registered capability only for the standalone intent', () => {
+    const complete = vi.fn();
+    expect(resolveInboxCompletionIntent({ status: 'archived' }, null, undefined)).toBeNull();
+    expect(resolveInboxCompletionIntent(intent, context, complete)).toEqual({
+      controllerDeviceId: context.controllerDeviceId, complete, assertAccess: context.assertTaskActionAccess,
+    });
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    null,
+    { ...context, controllerDeviceId: '' },
+    { ...context, controllerDeviceId: 'all' },
+    { ...context, controllerDeviceId: 'local' },
+    { ...context, controllerDeviceId: 'office::desktop' },
+    { ...context, controllerDeviceId: ' desktop ' },
+    { ...context, channel: 'local-db:sessions:get' },
+    { ...context, assertTaskActionAccess: undefined },
+    { ...context, sharedTask: true },
+    { ...context, controllerDeviceId: sharedTaskHostPeer('task', 'desktop') },
+    { ...context, controllerDeviceId: providerShareHostPeer('share', 'desktop') },
+  ])('rejects non-account callers before inspecting the intent or capability (%j)', source => {
+    expect(() => resolveInboxCompletionIntent({ completeInbox: false }, source, undefined)).toThrow('[PERMISSION_DENIED]');
+  });
+
+  it.each([{ completeInbox: false }, { completeInbox: true, status: 'archived' }])('rejects malformed intents (%j)', patch => {
+    expect(() => resolveInboxCompletionIntent(patch, context, undefined)).toThrow('[INVALID_PARAMS] Invalid inbox completion intent');
+  });
+
+  it('preserves the legacy unsupported-field response when the capability is absent', () => {
+    expect(() => resolveInboxCompletionIntent(intent, context, undefined)).toThrow('[INVALID_PARAMS] field not allowed in patch-meta: completeInbox');
+  });
+});
 
 describe('completeSessionsInCore + taskInboxViewCore DB queries', () => {
   let sqlite: Database.Database;
@@ -135,6 +180,78 @@ describe('completeSessionsInCore + taskInboxViewCore DB queries', () => {
       expect(result.changed.map(row => row.mode)).toEqual(['handled', 'handled', 'archived', 'handled']);
     } finally {
       release();
+    }
+  });
+
+  it('marks worktree tasks handled with markSilent instead of archiving and reopens on new activity', async () => {
+    insertSession('wt-task', { working_dir: '/repo/.cindy-worktrees/feat-x' });
+    sqlite.prepare('UPDATE sessions SET worktree_path = ? WHERE id = ?').run('/repo/.cindy-worktrees/feat-x', 'wt-task');
+    const archiveSession = vi.fn(async () => ({ title: null, workingDir: '/repo/.cindy-worktrees/feat-x' }));
+    const handledOpts: Array<{ markSilent?: boolean } | undefined> = [];
+    const result = await completeSessionsInCore(['wt-task'], {
+      db,
+      archiveSession,
+      patchInboxHandled: async (id, activity, options) => {
+        handledOpts.push(options);
+        const stamp = Date.parse(activity!);
+        sqlite.prepare("UPDATE sessions SET inbox_handled_at = ?, last_turn_inbox_policy = 'silent' WHERE id = ?")
+          .run(stamp, id);
+        return { title: 'Task wt-task', workingDir: '/repo/.cindy-worktrees/feat-x', inboxHandledAt: activity };
+      },
+    });
+    expect(result.changed).toEqual([
+      {
+        sessionId: 'wt-task',
+        title: 'Task wt-task',
+        workingDir: '/repo/.cindy-worktrees/feat-x',
+        mode: 'handled',
+        inboxHandledAt: expect.any(String),
+      },
+    ]);
+    expect(handledOpts).toEqual([{ markSilent: true }]);
+    expect(archiveSession).not.toHaveBeenCalled();
+    const [row] = await db.select().from(sessions);
+    expect(
+      taskInboxSection(
+        {
+          status: row!.status,
+          worktreePath: row!.worktreePath,
+          lastTurnInboxPolicy: row!.lastTurnInboxPolicy,
+          inboxHandledAt: row!.inboxHandledAt ? new Date(row!.inboxHandledAt).toISOString() : null,
+          lastActivityAt: new Date(row!.lastActivityAt!).toISOString(),
+        },
+        { waiting: false, running: false },
+        Date.now(),
+      ),
+    ).toBe('archived');
+  });
+
+  it('重新出示回执前复核任务身份、处理时间、新活动、水位和共享状态', async () => {
+    insertSession('done', { pinned_at: 1, last_activity_at: 2 });
+    sqlite.exec("UPDATE sessions SET inbox_handled_at = 4 WHERE id = 'done'");
+    const item = {
+      sessionId: 'done', title: 'Task done', workingDir: '/repo', mode: 'handled' as const,
+      inboxHandledAt: new Date(4).toISOString(),
+    };
+    const verify = () => assertRemoteInboxCompletionCurrent(db, 'done', item);
+    await expect(verify()).resolves.toBeUndefined();
+    await expect(assertRemoteInboxCompletionCurrent(db, 'done', { ...item, sessionId: 'another' })).rejects.toThrow();
+    await expect(assertRemoteInboxCompletionCurrent(db, 'done', { ...item, mode: 'archived' })).rejects.toThrow();
+    for (const mutation of [
+      "UPDATE sessions SET title = 'renamed'",
+      "UPDATE sessions SET working_dir = '/different'",
+      "UPDATE sessions SET inbox_handled_at = 5",
+      "UPDATE sessions SET inbox_handled_at = NULL",
+      "UPDATE sessions SET last_activity_at = 6",
+      "UPDATE sessions SET status = 'archived'",
+      "UPDATE sessions SET hidden_at = 8",
+      "UPDATE sessions SET agent_kind = 'acp'",
+      "INSERT INTO shared_task_events(shared_task_id, session_id, terminal) VALUES ('shared', 'done', 0)",
+    ]) {
+      sqlite.exec('SAVEPOINT incoming');
+      sqlite.exec(mutation);
+      await expect(verify()).rejects.toThrow();
+      sqlite.exec('ROLLBACK TO incoming; RELEASE incoming');
     }
   });
 
@@ -321,9 +438,10 @@ describe('completeSessionsInCore + taskInboxViewCore DB queries', () => {
     sqlite.exec("UPDATE sessions SET last_activity_at = NULL WHERE id = 'next'");
     const activity = '2026-12-11T07:59:59.000Z';
     const recheck = () => assertInboxCompletionTargetCurrent(db, 'next', 'archived', activity);
-    await expect(recheck()).resolves.toBeUndefined();
+    await expect(recheck()).resolves.toMatchObject({ row: { id: 'next', status: 'active' } });
     for (const mutation of [
       "UPDATE sessions SET user_send_at = user_send_at + 1 WHERE id = 'next'",
+      "UPDATE sessions SET worktree_path = '/repo/wt' WHERE id = 'next'",
       "UPDATE sessions SET pinned_at = 1 WHERE id = 'next'",
       "UPDATE sessions SET hidden_at = 1 WHERE id = 'next'",
       "INSERT INTO schedules (status, target_session_id) VALUES ('active', 'next')",
@@ -355,7 +473,7 @@ describe('completeSessionsInCore + taskInboxViewCore DB queries', () => {
       changed: [{ sessionId: 'first', title: '已归档' }],
       error: { sessionId: 'next', cause: { code: 'PRECONDITION_FAILED' } },
     });
-    await expect(assertInboxCompletionTargetCurrent(db, 'next', 'handled', activity)).resolves.toBeUndefined();
+    await expect(assertInboxCompletionTargetCurrent(db, 'next', 'handled', activity)).resolves.toMatchObject({ row: { id: 'next', pinnedAt: 1 } });
     sqlite.exec("UPDATE sessions SET pinned_at = NULL WHERE id = 'next'");
     await expect(assertInboxCompletionTargetCurrent(db, 'next', 'handled', activity))
       .rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });

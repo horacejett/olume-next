@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isSharedTaskPeer } from '@cindy/device-link';
-import { isHandledImTask } from '@cindy/maker-shared/live-task-priority';
+import { isHandledCompletedTask } from '@cindy/maker-shared/live-task-priority';
 import { isOfflineArchiveIntent } from '@cindy/maker-shared/offline-inbox-intent';
 
 import {
@@ -50,7 +50,7 @@ export function useSessionHeaderInboxActions({
   const working = useInboxWorkingTask(session, inbox, localRunning);
   const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
   const archived = session.status === 'archived';
-  const reopenHandled = inbox && isHandledImTask(session);
+  const reopenHandled = inbox && isHandledCompletedTask(session);
   const disabled = !enabled || !isDataOwnerGenerationCurrent(sessionOwner) ||
     !session.id || isSharedTaskPeer(session.deviceLinkDeviceId) ||
     session.status === 'deleted' || working;

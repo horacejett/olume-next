@@ -51,11 +51,11 @@ const sidebar = { current: document.createElement('div') };
 const key = (code: string, extra: KeyboardEventInit = {}) =>
   fireKey(document.body, { code, ctrlKey: true, ...extra });
 
-function Harness({ filtered = false } = {}) {
+function Harness({ filtered = false, current = task } = {}) {
   const { mode } = useTaskListMode();
   useInboxShortcuts(expand);
   useSidebarInboxCommands({
-    inbox: mode === 'inbox', viewedId: task.id, sessions: filtered ? [next] : [task, next], inboxSource: [task, next],
+    inbox: mode === 'inbox', viewedId: current.id, sessions: filtered ? [next] : [current, next], inboxSource: [current, next],
     sidebar, urgentSet: new Set([task.id, next.id]), sidebarNotifications: new Set(), remoteWaitingRows: new Set(),
     onAction: action, onOpen: openTask, canOpen, settleMarkedRead: settle,
   });
@@ -95,6 +95,17 @@ describe('桌面收件箱快捷键与会话顶部共用动作', () => {
     act(() => { key('KeyE'); });
     expect(action).toHaveBeenCalledExactlyOnceWith('current', 'archive', task);
     await waitFor(() => expect(toast.info).toHaveBeenCalledWith('shortcuts.toast.taskArchived', expect.anything()));
+  });
+
+  it('已完成工作树只接受恢复命令，快捷键不重复完成', () => {
+    const session: Session = {
+      ...task, worktreePath: '/repo/task', lastTurnInboxPolicy: 'silent', inboxHandledAt: '2026-12-24T08:00:00Z',
+    };
+    render(<Harness current={session} />);
+    expect(key('KeyE').defaultPrevented).toBe(false);
+    expect(dispatchInboxTaskCommand({ session, action: 'complete' })).toBe(false);
+    expect(dispatchInboxTaskCommand({ session, action: 'unarchive' })).toBe(true);
+    expect(action).toHaveBeenCalledExactlyOnceWith(session.id, 'unarchive', session);
   });
 
   it('完成可撤销，撤销失败或切换账号时不重新打开任务', async () => {

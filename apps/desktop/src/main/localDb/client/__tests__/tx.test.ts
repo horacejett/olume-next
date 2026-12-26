@@ -67,6 +67,7 @@ CREATE TABLE sessions (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL DEFAULT 'New Maker',
   working_dir TEXT,
+  worktree_path TEXT,
   model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
   scheduled_model_baseline TEXT,
   provider_id TEXT,
@@ -1910,7 +1911,7 @@ describe('db worker tx handlers', () => {
         const changes = [
           'last_activity_at = 2', 'user_send_at = 2', 'pinned_at = 1', 'hidden_at = 1',
           "status = 'archived'", "status = 'deleted'", "orca_role = 'worker'", "orca_remote_lead = '{}'",
-          "remote_host_id = 'host'", "agent_device_id = 'device'",
+          "remote_host_id = 'host'", "agent_device_id = 'device'", "worktree_path = '/repo/wt'",
           "source = 'bot'", "source = 'shared'", "source = 'plugin'", "source = 'feishu-hook'",
           "source = 'slack'", "im_default_route = '{}'", "im_bot_context_id = 'bot'", "im_user_id = 'user'",
           "feishu_open_id = 'open'", "feishu_bot_app_id = 'app'",

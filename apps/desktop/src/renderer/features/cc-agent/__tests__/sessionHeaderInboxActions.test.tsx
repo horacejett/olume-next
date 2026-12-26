@@ -116,6 +116,17 @@ describe('会话顶部收件箱动作', () => {
     expect(state.fallback).not.toHaveBeenCalled();
   });
 
+  it('工作树完成后顶部菜单只提供恢复，不再响应完成快捷键', async () => {
+    const session: Session = {
+      ...task, worktreePath: '/repo/task', lastTurnInboxPolicy: 'silent', inboxHandledAt: '2026-12-24T08:00:00Z',
+    };
+    render(header(session));
+    expect(shortcut('archive-or-complete-task')).toBe(false);
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'unarchive' }));
+    expect(state.fallback).toHaveBeenCalledExactlyOnceWith(session.id, 'unarchive', session);
+  });
+
   it('无侧栏时完成、归档和恢复都使用当前任务，主窗口优先消费快捷键', async () => {
     const view = render(header());
     const primary = vi.fn(() => true);

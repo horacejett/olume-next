@@ -19,6 +19,7 @@ import {
   findBotProfileForSession,
   pickRemoteBotForSession,
   remoteBotRouteForSession,
+  remoteSessionEntryRoute,
   resolveBotRouteForSessionEntry,
   type BotSessionEntryTarget,
 } from '../botSessionOwners';
@@ -160,6 +161,100 @@ describe('伙伴归属表', () => {
     expect(botRouteForOwnedSession([bot], 's-legacy-lane')).toEqual({ route: '/bots/bot-a', consumesAlert: true });
   });
 
+});
+
+// 移植自 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）。
+// 设备判断失效时必须停止，不能回退本机。
+describe('远程任务导航', () => {
+  it('链接明确来自当前设备时仅查询本机归属，已有远端同名绑定则终止', async () => {
+    const readKnownBotRoute = vi.fn(() => ({ route: '/bots/local', consumesAlert: false }));
+    const openBotRoute = vi.fn();
+    const open = createSessionEntryNavigator({
+      isRemoteDevice: async () => false, canOpenLocal: id => id === 'mine', readKnownBotRoute,
+      resolveBotRoute: vi.fn(), openBotRoute, consumeAlert: vi.fn(), openOrdinary: vi.fn(),
+    });
+    open('mine', undefined, undefined, 'self');
+    await Promise.resolve();
+    open('conflict', undefined, undefined, 'self');
+    await Promise.resolve();
+    expect(openBotRoute).toHaveBeenCalledOnce();
+    expect(readKnownBotRoute).toHaveBeenCalledWith('mine', true);
+    expect(readKnownBotRoute).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])('routes an explicit device without letting a same-id local Bot win (remote=%s)', async (remote) => {
+    const openOrdinary = vi.fn();
+    const openBotRoute = vi.fn();
+    const readKnownBotRoute = vi.fn(() => ({ route: '/bots/local', consumesAlert: false }));
+    const open = createSessionEntryNavigator({
+      isRemoteDevice: async () => remote,
+      readKnownBotRoute,
+      resolveBotRoute: vi.fn(),
+      openBotRoute, consumeAlert: vi.fn(), openOrdinary,
+    });
+    open('same', 'message-1', undefined, 'device-1');
+    await Promise.resolve();
+    if (remote) {
+      expect(openOrdinary).toHaveBeenCalledWith('same', 'message-1', expect.any(Function), 'device-1');
+      expect(readKnownBotRoute).not.toHaveBeenCalled();
+      expect(openBotRoute).not.toHaveBeenCalled();
+    } else {
+      expect(openOrdinary).not.toHaveBeenCalled();
+      expect(readKnownBotRoute).not.toHaveBeenCalled();
+      expect(openBotRoute).not.toHaveBeenCalled();
+    }
+  });
+
+  it('drops a delayed device lookup after a newer entry has opened', async () => {
+    let resolveDevice!: (remote: boolean) => void;
+    const openOrdinary = vi.fn();
+    const open = createSessionEntryNavigator({
+      isRemoteDevice: () => new Promise((resolve) => { resolveDevice = resolve; }),
+      readKnownBotRoute: () => null, resolveBotRoute: async () => null,
+      openBotRoute: vi.fn(), consumeAlert: vi.fn(), openOrdinary,
+    });
+    open('old', undefined, undefined, 'other-mac');
+    open('new');
+    resolveDevice(true);
+    await Promise.resolve();
+    expect(openOrdinary).toHaveBeenCalledTimes(1);
+    expect(openOrdinary).toHaveBeenCalledWith('new', undefined, expect.any(Function));
+  });
+
+  it.each(['切号', '其他导航', '设备查询失败', '没有设备校验'] as const)('遇到%s后取消远程打开', async scenario => {
+    let current = true;
+    const openOrdinary = vi.fn();
+    const readKnownBotRoute = vi.fn(() => ({ route: '/bots/local', consumesAlert: false }));
+    const open = createSessionEntryNavigator({
+      captureOwner: () => () => current,
+      isRemoteDevice: scenario === '没有设备校验' ? undefined : async () => {
+        if (scenario === '设备查询失败') throw new Error('设备已失效');
+        return true;
+      },
+      readKnownBotRoute, resolveBotRoute: vi.fn(), openBotRoute: vi.fn(), consumeAlert: vi.fn(), openOrdinary,
+    });
+    open('same', undefined, undefined, 'studio');
+    if (scenario === '切号') current = false;
+    if (scenario === '其他导航') open.locationCommitted('/settings');
+    await Promise.resolve();
+    expect(openOrdinary).not.toHaveBeenCalled();
+    expect(readKnownBotRoute).not.toHaveBeenCalled();
+  });
+
+  it('普通远程任务与本机草稿冲突时不进入本机草稿页', () => {
+    expect(remoteSessionEntryRoute([], 'same', 'studio', 'same')).toBeNull();
+  });
+
+  it('远程伙伴只按指定设备匹配，其他电脑有同名伙伴时仍走限定设备的普通任务地址', () => {
+    const bots = [
+      { id: 'other', deviceId: 'other', sessionId: 'same', online: true },
+      { id: 'human-helper', deviceId: 'studio', sessionId: 'same', online: false },
+    ];
+    expect(remoteSessionEntryRoute(bots, 'same', 'studio'))
+      .toBe('/bots/remote/studio/human-helper/session/same?companionChat=1&device=studio');
+    expect(remoteSessionEntryRoute(bots, 'same', 'third')).toBe('/cc-agent/same?device=third');
+    expect(remoteSessionEntryRoute([], 'a?device=x', 'studio')).toBe('/cc-agent/a%3Fdevice%3Dx?device=studio');
+  });
 });
 
 describe('通知入口在伙伴投影未加载时的路由', () => {

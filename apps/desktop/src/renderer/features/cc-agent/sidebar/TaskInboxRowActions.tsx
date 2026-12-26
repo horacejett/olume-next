@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Undo2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { isHandledImTask } from '@cindy/maker-shared/live-task-priority';
+import { isHandledCompletedTask } from '@cindy/maker-shared/live-task-priority';
 import { isOfflineArchiveIntent } from '@cindy/maker-shared/offline-inbox-intent';
 import { isSharedTaskPeer } from '@cindy/device-link';
 import { Tip } from '@/components/ui/tooltip';
@@ -23,7 +23,7 @@ export function TaskInboxRowActions({ session, onAction }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const intent = useOfflineInboxIntent(session.deviceLinkDeviceId, session.id);
-  const archived = session.status === 'archived' || isHandledImTask(session);
+  const archived = session.status === 'archived' || isHandledCompletedTask(session);
   if (isSharedTaskPeer(session.deviceLinkDeviceId ?? '')) return null;
   if (archived && isRemoteSessionWriteBlocked(session) && !isOfflineArchiveIntent(intent)) return null;
   const label = t(archived ? 'ccAgent.sidebar.inbox.restore' : 'ccAgent.sidebar.inbox.complete');

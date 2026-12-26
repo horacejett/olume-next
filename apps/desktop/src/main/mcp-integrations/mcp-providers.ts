@@ -73,7 +73,6 @@ import {
   tryGetBotDirectMessageService,
   tryGetOrcaCollabService,
   isSessionInTurn,
-  isSessionTurnPendingCompletion,
   getSessionInputProvenance,
   getTaskActionInputState,
   getTaskActionSession,
@@ -87,9 +86,8 @@ import { createDesktopCompleteSessionsHandler, createDesktopOpenSessionHandler }
 import { createDesktopHostDevicesReader, isHostDevicesSessionBlocked, type HostDeviceDirectorySnapshot } from './historyDevices.js';
 import { getAppCapabilities } from '../appCapabilities.js';
 import { isSharedGuestTurnActive } from '../maker-host/sharedGuestTurnRegistry.js';
-import { getClaudeSessionBackgroundActivity } from '../maker-host/claude-session-background-activity.js';
 import { inboxTargetNotShared } from '../localDb/sharedTasks.js';
-import { isProvisionalSession } from '../localDb/provisionalSessions.js';
+import { isTaskBusyForArchive } from '../localDb/inboxBusy.desktop.js';
 import { createHistoryToolCallbacks } from './historyToolCallbacks.js';
 import { isSessionSharedTaskActive } from '../device-link/sharedTaskDispatch.js';
 import { authorizeGroupTool } from '../maker-ipc/botGroupToolAuthorization.js';
@@ -161,6 +159,8 @@ export interface DesktopMcpProvidersDeps {
     options?: { preSend?: () => void; onRequestWritten?: () => void },
   ) => ReturnType<ChatHistoryReaderDeps['invokeRemote']>;
   historyRemote?: import('@cindy/mcps').HistoryRemoteDeps;
+  ensureRemoteInboxLink?(deviceId: string, preSend: () => void): Promise<void>;
+  captureRemoteControlTargetAccess?(deviceId: string): () => void;
   machineDirectory?: { listDeviceDirectory(): Promise<HostDeviceDirectorySnapshot> };
   /** 插件文件交接只认活跃 Session 的实时权限；缺失时由 ghost.ts fail closed。 */
   getLiveSessionGrantState?: (
@@ -374,11 +374,13 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     isCurrentLocalSessionInstance: deps.isCurrentLocalSessionInstance,
     isCallerBlocked: isInboxCallerBlocked,
     isShared: isSessionSharedTaskActive,
-    isBusyForArchive: (id: string) => {
-      const live = getTaskActionSession(id);
-      return isSessionInTurn(id) || !!live?.isTurnRunning() || (live?.listBackgroundTasks().length ?? 0) > 0
-        || isSessionTurnPendingCompletion(id) || getClaudeSessionBackgroundActivity(id) || isProvisionalSession(id);
-    },
+    isBusyForArchive: isTaskBusyForArchive,
+    historyRemote: deps.historyRemote,
+    listDeviceDirectory: deps.machineDirectory?.listDeviceDirectory,
+    invokeRemote: deps.invokeRemote,
+    canUseDeviceLink: () => getAppCapabilities().canUseDeviceLink,
+    ensureRemoteInboxLink: deps.ensureRemoteInboxLink,
+    captureRemoteControlTargetAccess: deps.captureRemoteControlTargetAccess,
   };
   const readDevices = createDesktopHostDevicesReader({
     withAccountDataAccess: async (sessionId, operation) => {

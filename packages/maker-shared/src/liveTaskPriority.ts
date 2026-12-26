@@ -45,6 +45,7 @@ export interface TaskInboxState {
   lastActivityAt?: string | null;
   inboxHandledAt?: string | null;
   imInboxBound?: boolean;
+  worktreePath?: string | null;
   lastTurnInboxPolicy?: TurnInboxPolicy | null;
 }
 
@@ -64,6 +65,20 @@ export function taskInboxHandled(task: TaskInboxState): boolean {
 
 export function isHandledImTask(task: TaskInboxState): boolean {
   return task.status === 'active' && task.imInboxBound === true && !!task.inboxHandledAt && taskInboxHandled(task);
+}
+
+export function isHandledWorktreeTask(task: TaskInboxState): boolean {
+  return (
+    task.status === 'active' &&
+    Boolean(task.worktreePath?.trim()) &&
+    parseTurnInboxPolicy(task.lastTurnInboxPolicy) === 'silent' &&
+    !!task.inboxHandledAt &&
+    taskInboxHandled(task)
+  );
+}
+
+export function isHandledCompletedTask(task: TaskInboxState): boolean {
+  return isHandledImTask(task) || isHandledWorktreeTask(task);
 }
 
 export function isTeammateOwnInboxTask(session: {
@@ -94,6 +109,9 @@ export function taskInboxSection(
   if (signals.waiting) return 'inbox';
   if (signals.running) return 'working';
   const turnInboxPolicy = signals.turnInboxPolicy ?? parseTurnInboxPolicy(task.lastTurnInboxPolicy);
+  if (turnInboxPolicy === 'silent' && !signals.following && !signals.teammate && isHandledWorktreeTask(task)) {
+    return 'archived';
+  }
   if (signals.teammate || turnInboxPolicy === 'silent' ||
       (signals.projectMuted && turnInboxPolicy !== 'notify')) return null;
   if (signals.unread) return 'inbox';

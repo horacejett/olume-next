@@ -1,8 +1,4 @@
-/**
- * deepLinkSchemes:双 scheme(cindy 主 + 历史 xdt-maker)收敛单点的行为契约。
- * 生成一律主 scheme;解析两种 scheme 都认;切片按实际命中前缀长度。
- */
-
+// OLume 只注册自己的系统链接，生成和识别均遵循同一品牌配置。
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -23,12 +19,11 @@ import {
 } from '../deepLinkSchemes';
 
 describe('deepLinkSchemes constants', () => {
-  it('primary scheme is cindy and legacy xdt-maker is still recognized', () => {
-    expect(DEEP_LINK_PRIMARY_SCHEME).toBe('cindy');
-    expect(DEEP_LINK_SCHEMES[0]).toBe('cindy');
-    expect(DEEP_LINK_SCHEMES).toContain('xdt-maker');
-    expect(DEEP_LINK_URL_PREFIX).toBe('cindy://');
-    expect(DEEP_LINK_URL_PREFIXES).toContain('xdt-maker://');
+  it('registers only the OLume Next scheme', () => {
+    expect(DEEP_LINK_PRIMARY_SCHEME).toBe('olume-next');
+    expect(DEEP_LINK_SCHEMES).toEqual(['olume-next']);
+    expect(DEEP_LINK_URL_PREFIX).toBe('olume-next://');
+    expect(DEEP_LINK_URL_PREFIXES).toEqual(['olume-next://']);
   });
 
   it('regex scheme group matches every registered scheme', () => {
@@ -41,11 +36,18 @@ describe('deepLinkSchemes constants', () => {
 });
 
 describe('matchDeepLinkPrefix / isDeepLinkUrl', () => {
-  it('matches both primary and legacy prefixes', () => {
-    expect(matchDeepLinkPrefix('cindy://session/a')).toBe('cindy://');
-    expect(matchDeepLinkPrefix('xdt-maker://session/a')).toBe('xdt-maker://');
-    expect(isDeepLinkUrl('cindy://project/x')).toBe(true);
-    expect(isDeepLinkUrl('xdt-maker://project/x')).toBe(true);
+  it('matches OLume session and project links', () => {
+    expect(matchDeepLinkPrefix('olume-next://session/a')).toBe('olume-next://');
+    expect(isDeepLinkUrl('olume-next://project/x')).toBe(true);
+  });
+
+  it.each(['cindy', 'xdt-maker'])('rejects upstream links using %s', (scheme) => {
+    const url = `${scheme}://session/abc?device=d`;
+    expect(matchDeepLinkPrefix(url)).toBeNull();
+    expect(isDeepLinkProtocol(`${scheme}:`)).toBe(false);
+    expect(isDeepLinkUrl(url)).toBe(false);
+    expect(textContainsDeepLink(`见 ${url}`)).toBe(false);
+    expect(stripDeepLinkPathPrefix(url, 'session/')).toBeNull();
   });
 
   it('rejects other schemes, including in-process resource schemes', () => {
@@ -57,36 +59,36 @@ describe('matchDeepLinkPrefix / isDeepLinkUrl', () => {
 });
 
 describe('isDeepLinkProtocol', () => {
-  it('accepts WHATWG URL.protocol values for both schemes only', () => {
-    expect(isDeepLinkProtocol('cindy:')).toBe(true);
-    expect(isDeepLinkProtocol('xdt-maker:')).toBe(true);
+  it('accepts only the registered WHATWG URL.protocol value', () => {
+    expect(isDeepLinkProtocol('olume-next:')).toBe(true);
     expect(isDeepLinkProtocol('https:')).toBe(false);
-    expect(isDeepLinkProtocol('cindy')).toBe(false); // 必须带冒号
+    expect(isDeepLinkProtocol('olume-next')).toBe(false); // 必须带冒号
   });
 });
 
 describe('textContainsDeepLink', () => {
-  it('detects either scheme anywhere in free text', () => {
-    expect(textContainsDeepLink('见 cindy://session/abc 这个任务')).toBe(true);
-    expect(textContainsDeepLink('老链接 xdt-maker://session/abc 仍可点')).toBe(true);
+  it('detects OLume links anywhere in free text', () => {
+    expect(textContainsDeepLink('见 olume-next://session/abc 这个任务')).toBe(true);
     expect(textContainsDeepLink('普通文本 https://example.com')).toBe(false);
   });
 });
 
 describe('stripDeepLinkPathPrefix / hasDeepLinkPathPrefix', () => {
-  it('slices by the actually matched prefix length (schemes differ in length)', () => {
-    expect(stripDeepLinkPathPrefix('cindy://session/abc?m=1', 'session/')).toBe('abc?m=1');
-    expect(stripDeepLinkPathPrefix('xdt-maker://session/abc?m=1', 'session/')).toBe('abc?m=1');
+  it('retains the device and message query after the session prefix', () => {
+    expect(stripDeepLinkPathPrefix('olume-next://session/abc?m=1', 'session/')).toBe('abc?m=1');
+    expect(stripDeepLinkPathPrefix('olume-next://session/abc?device=d&message=m', 'session/')).toBe(
+      'abc?device=d&message=m',
+    );
   });
 
   it('returns null on path-type mismatch and empty string on empty rest', () => {
-    expect(stripDeepLinkPathPrefix('cindy://project/x', 'session/')).toBeNull();
+    expect(stripDeepLinkPathPrefix('olume-next://project/x', 'session/')).toBeNull();
     expect(stripDeepLinkPathPrefix('https://x/session/a', 'session/')).toBeNull();
-    expect(stripDeepLinkPathPrefix('cindy://session/', 'session/')).toBe('');
-    expect(hasDeepLinkPathPrefix('xdt-maker://session-card/a?wake=created', 'session-card/')).toBe(
+    expect(stripDeepLinkPathPrefix('olume-next://session/', 'session/')).toBe('');
+    expect(hasDeepLinkPathPrefix('olume-next://session-card/a?wake=created', 'session-card/')).toBe(
       true,
     );
-    expect(hasDeepLinkPathPrefix('cindy://session/a', 'session-card/')).toBe(false);
+    expect(hasDeepLinkPathPrefix('olume-next://session/a', 'session-card/')).toBe(false);
   });
 });
 
@@ -108,6 +110,6 @@ describe('isDeepLinkProviderConnectId', () => {
 
 describe('buildDeepLink', () => {
   it('always generates with the primary scheme', () => {
-    expect(buildDeepLink('session/abc')).toBe('cindy://session/abc');
+    expect(buildDeepLink('session/abc')).toBe('olume-next://session/abc');
   });
 });

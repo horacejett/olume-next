@@ -1,4 +1,6 @@
-// 改编自 Cindy v0.1.198 的同名文件（Apache-2.0，Copyright 2026 XD Inc.）。
+// 改编自 Cindy v0.1.206 的同名文件（Apache-2.0，Copyright 2026 XD Inc.）。
+import { isScopedPeer } from '@cindy/device-link';
+import { taskInboxHandled } from '@cindy/maker-shared/live-task-priority';
 import { eq, inArray, sql } from 'drizzle-orm';
 
 import { DESKTOP_TASK_LIST_SESSION_SOURCES } from '../../shared/sessionSource.js';
@@ -9,6 +11,33 @@ import type { DbClient } from './client/DbClient.js';
 import { botSessionLinks, imBindings, sessions } from './schema.js';
 import { inboxTargetNotShared } from './sharedTasks.js';
 import { inboxSessionColumns, queryFollowingSessionIds } from './taskInboxViewCore.js';
+
+export function resolveInboxCompletionIntent<T>(
+  patch: Record<string, unknown>,
+  context: {
+    controllerDeviceId: string;
+    channel?: string;
+    sharedTask?: unknown;
+    assertTaskActionAccess?: () => void;
+  } | null,
+  complete: T | undefined,
+): { controllerDeviceId: string; complete: T; assertAccess: () => void } | null {
+  if (!('completeInbox' in patch)) return null;
+  const id = context?.controllerDeviceId;
+  if (!context || !id || typeof id !== 'string' || id.trim() !== id || id === 'local' || id === 'all' ||
+      id.includes('::') || isScopedPeer(id) ||
+      context.channel !== 'local-db:sessions:patch-meta' || context.sharedTask != null ||
+      typeof context.assertTaskActionAccess !== 'function') {
+    throwIpcError('PERMISSION_DENIED', 'Same-account controller required');
+  }
+  context.assertTaskActionAccess();
+  if (Array.isArray(patch) || !Object.hasOwn(patch, 'completeInbox') ||
+      patch.completeInbox !== true || Object.keys(patch).length !== 1) {
+    throwIpcError('INVALID_PARAMS', 'Invalid inbox completion intent');
+  }
+  if (!complete) throwIpcError('INVALID_PARAMS', 'field not allowed in patch-meta: completeInbox');
+  return { controllerDeviceId: id, complete, assertAccess: context.assertTaskActionAccess };
+}
 
 export async function markHandledInboxRunsRead<T>(sessionId: string, assertCommit: () => void, deps: {
   list(): Promise<readonly { sessionId?: string | null; runId: string; readAt?: unknown; status: string }[]>;
@@ -39,10 +68,12 @@ export interface CompleteSessionsCoreDeps {
   callerSessionId?: string;
   beforeMutation?(sessionId: string): Promise<void>;
   isShared?(sessionId: string): boolean;
+  preserveHandled?: boolean;
   isBusyForArchive?: (sessionId: string) => boolean;
   patchInboxHandled(
     sessionId: string,
     expectedActivity: string | null,
+    options?: { markSilent?: boolean },
   ): Promise<{ title: string | null; workingDir: string | null; inboxHandledAt: string | null }>;
   onMarkedHandled?(sessionId: string): Promise<void> | void;
   archiveSession(
@@ -62,6 +93,7 @@ async function readCompletionTargets(db: DbClient['drizzle'], sessionIds: readon
       id: sessions.id,
       status: sessions.status,
       source: sessions.source,
+      agentKind: sessions.agentKind,
       hiddenAt: sessions.hiddenAt,
       privateTarget: inboxTargetNotShared(),
       orcaRole: sessions.orcaRole,
@@ -75,6 +107,8 @@ async function readCompletionTargets(db: DbClient['drizzle'], sessionIds: readon
       attached: sql<number>`EXISTS (SELECT 1 FROM ${imBindings} WHERE ${imBindings.targetSessionId} = ${sessions.id})`,
       title: sessions.title,
       workingDir: sessions.workingDir,
+      worktreePath: sessions.worktreePath,
+      inboxHandledAt: sessions.inboxHandledAt,
       projectDir: columns.projectDir,
       pinnedAt: sessions.pinnedAt,
       lastActivityAt: sessions.lastActivityAt,
@@ -114,8 +148,12 @@ async function readCompletionTargets(db: DbClient['drizzle'], sessionIds: readon
     if (row.attached || (row.status === 'active' && hasRoute && (!bound || incomplete))) {
       throwIpcError('PRECONDITION_FAILED', '请先确认任务的消息渠道绑定状态。');
     }
-    const keepActive = bound || row.pinnedAt != null || followingIds.has(id);
-    return { row, keepActive, expectedActivity: msToIso(row.lastActivityAt ?? row.userSendAt) };
+    const keepActiveForInboxRule = bound || row.pinnedAt != null || followingIds.has(id);
+    const markSilent = !keepActiveForInboxRule && Boolean(row.worktreePath?.trim());
+    const expectedActivity = msToIso(row.lastActivityAt ?? row.userSendAt);
+    const inboxHandledAt = msToIso(row.inboxHandledAt);
+    const handledAt = taskInboxHandled({ lastActivityAt: expectedActivity, inboxHandledAt }) ? inboxHandledAt : null;
+    return { row, keepActive: keepActiveForInboxRule || markSilent, markSilent, expectedActivity, handledAt };
   };
 }
 
@@ -125,13 +163,32 @@ export async function assertInboxCompletionTargetCurrent(
   sessionId: string,
   mode: CompleteSessionChangeRow['mode'],
   expectedActivity: string | null,
-): Promise<void> {
+  options: { markSilent?: boolean; preserveHandled?: boolean } = {},
+) {
   const target = await readCompletionTargets(db, [sessionId]);
-  const current = target(sessionId);
-  if (current.row.status !== 'active' || current.keepActive !== (mode === 'handled') ||
-      current.expectedActivity !== expectedActivity) {
+  const { row, keepActive, markSilent, expectedActivity: activity, handledAt } = target(sessionId);
+  const retry = options.preserveHandled === true && handledAt != null;
+  if (row.status !== 'active' || (keepActive || retry) !== (mode === 'handled') ||
+      activity !== expectedActivity || (options.markSilent !== undefined && markSilent !== options.markSilent)) {
     throwIpcError('PRECONDITION_FAILED', '任务状态已变化，请重新查询后再操作。');
   }
+  return { row, handledAt };
+}
+
+/** 新回执和重试缓存共用可见性、状态和活动水位校验；调用方还要复核当前连接与账号。 */
+export async function assertRemoteInboxCompletionCurrent(
+  db: DbClient['drizzle'],
+  sessionId: string,
+  item: CompleteSessionChangeRow,
+): Promise<void> {
+  const getTarget = await readCompletionTargets(db, [sessionId]);
+  const { row, handledAt } = getTarget(sessionId);
+  if (item.sessionId === sessionId && row.agentKind !== 'acp' &&
+      item.title === row.title && item.workingDir === row.workingDir) {
+    if (item.mode === 'archived' && row.status === 'archived') return;
+    if (item.mode === 'handled' && row.status === 'active' && handledAt && item.inboxHandledAt === handledAt) return;
+  }
+  throwIpcError('PRECONDITION_FAILED', '任务状态已变化，请重新查询完成结果。');
 }
 
 export async function completeSessionsInCore(
@@ -155,7 +212,7 @@ export async function completeSessionsInCore(
   }
 
   const changed: CompleteSessionChangeRow[] = [];
-  for (const { row, keepActive, expectedActivity } of targets) {
+  for (const { row, keepActive, markSilent, expectedActivity, handledAt } of targets) {
     const sessionId = row.id;
     try {
       await deps.beforeMutation?.(sessionId);
@@ -169,8 +226,11 @@ export async function completeSessionsInCore(
         continue;
       }
       assertTaskNotBusyForArchive(sessionId, deps.isBusyForArchive);
-      if (keepActive) {
-        const updated = await deps.patchInboxHandled(sessionId, expectedActivity);
+      // 同一完成请求重试时，即使已取消置顶或关注也不应升级成归档。
+      if (keepActive || (deps.preserveHandled && handledAt)) {
+        const updated = markSilent
+          ? await deps.patchInboxHandled(sessionId, expectedActivity, { markSilent: true })
+          : await deps.patchInboxHandled(sessionId, expectedActivity);
         await deps.onMarkedHandled?.(sessionId);
         changed.push({
           sessionId,
