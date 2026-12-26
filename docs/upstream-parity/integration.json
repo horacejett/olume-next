@@ -4591,6 +4591,10 @@
     "v206-plugin-automation-host": {
       "id": "3220378ccb034bc943bf0ce617386aa96eb5daac",
       "reason": "独立云服务分支的设备租约接口。桌面租约调度已接入，服务合入、跨端联验和发布另验。"
+    },
+    "v206-cloud-handoff-lease": {
+      "id": "8fee1ee3720ece95b55a7ce43d0ca004dd7bad7d",
+      "reason": "独立云分支仅含上游两端单向交接租约的回环实测与记录。桌面交接操作及撤权仍须集成和联验。"
     }
   },
   "groups": [
