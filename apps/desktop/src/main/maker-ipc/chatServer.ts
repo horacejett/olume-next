@@ -33,6 +33,7 @@ import { registerGroupToolAuthority, GroupToolAuthorizationError } from './botGr
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import WebSocket from 'ws';
+import { CHAT_SOCKET_DEFAULT_HEARTBEAT_SECONDS, CHAT_SOCKET_HANDSHAKE_TIMEOUT_MS, chatReconnectDelayMs, watchChatSocketLiveness, type ChatSocketLiveness } from './chatSocketLiveness.js';
 import { z } from 'zod';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import { getDbClient } from '../localDb/client/current.js';
@@ -481,6 +482,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let socket: WebSocket | undefined;
   let reconnect: ReturnType<typeof setTimeout> | undefined;
   let reconnectDelay = 500;
+  let socketLiveness: ChatSocketLiveness | undefined;
+  let legacyProbe: ReturnType<typeof setInterval> | undefined;
   let refreshActors: Promise<void> | undefined;
   let authRefreshPromise: Promise<boolean> | undefined;
   let authRefreshRetryAt = 0;
@@ -919,9 +922,12 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     if (!current()) return;
     const url = new URL(`${config.baseUrl}/v1/ws`);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(url); socket = ws;
+    const ws = new WebSocket(url, { handshakeTimeout: CHAT_SOCKET_HANDSHAKE_TIMEOUT_MS }); socket = ws;
+    let liveness: ChatSocketLiveness | undefined;
     ws.on('open', () => {
       if (!current() || socket !== ws) { ws.close(); return; }
+      liveness = watchChatSocketLiveness(ws, { onDead: reason => deps.log?.warn('Chat realtime socket stopped responding; reconnecting', { reason }) });
+      socketLiveness = liveness;
       ws.send(JSON.stringify({ type: 'auth', token: getAccessToken() }));
     });
     ws.on('message', raw => {
@@ -929,6 +935,15 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       try {
         const event = JSON.parse(String(raw));
         if (event.type === 'ready') {
+          liveness?.ready(event.heartbeatSeconds);
+          // OLUME servers predating heartbeatSeconds answer WS pings but never initiate them.
+          clearInterval(legacyProbe);
+          if (liveness && event.heartbeatSeconds == null) {
+            legacyProbe = setInterval(() => {
+              if (current() && socket === ws && ws.readyState === WebSocket.OPEN) liveness?.probe();
+            }, CHAT_SOCKET_DEFAULT_HEARTBEAT_SECONDS * 1000);
+            legacyProbe.unref?.();
+          }
           if (companionHome && snapshotConnection > 0) void refreshHomes();
           memberJoinedClaims = true;
           reconnectDelay = 500; connected = true;
@@ -1029,11 +1044,26 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     });
     ws.on('error', () => ws.close());
     ws.on('close', () => {
-      if (!current() || socket !== ws) return;
+      liveness?.dispose();
+      if (socketLiveness === liveness) socketLiveness = undefined;
+      if (socket !== ws) return;
+      clearInterval(legacyProbe);
+      if (!current() || reconnect) return;
       connected = false;
-      reconnect = setTimeout(connect, reconnectDelay);
+      reconnect = setTimeout(() => { reconnect = undefined; connect(); }, chatReconnectDelayMs(reconnectDelay));
       reconnectDelay = Math.min(reconnectDelay * 2, 15000);
     });
+  }
+  function connectivityChanged(): void {
+    if (!current()) return;
+    if (reconnect) {
+      clearTimeout(reconnect);
+      reconnect = undefined;
+      reconnectDelay = 500;
+      connect();
+      return;
+    }
+    if (socket?.readyState === WebSocket.OPEN) socketLiveness?.probe();
   }
   async function readSnapshot(roomId: string) {
     id.parse(roomId); await ensureRegistered();
@@ -2364,6 +2394,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     ? setInterval(() => { for (const run of running.values()) void checkLease(run); }, 15000)
     : undefined;
   timer?.unref(); heartbeat?.unref();
+  const stopConnectivityWatch = config.baseUrl ? deps.watchConnectivity?.(connectivityChanged) : undefined;
   const safe = <T>(fn: () => Promise<T>): Promise<T | BotGroupFailure> => fn().catch(error => {
     deps.log?.warn('Chat group action failed', chatErrorDiagnostic(error));
     return chatGroupFailure(error instanceof z.ZodError ? new Error('INVALID_PARAMS') : error);
@@ -3112,7 +3143,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     continuePlan: input => safe(() => actPlan(input, 'continue')), retryPlan: input => safe(() => actPlan(input, 'retry')),
     editPlanStep: input => safe(() => actPlan(input, 'reassign')),
     dispose: () => {
-      disposed = true; threads.dispose(); clearInterval(timer); clearInterval(heartbeat); clearTimeout(reconnect); clearTimeout(claimTrigger); socket?.close();
+      disposed = true; threads.dispose(); clearInterval(timer); clearInterval(heartbeat); clearTimeout(reconnect); clearTimeout(claimTrigger);
+      stopConnectivityWatch?.(); clearInterval(legacyProbe); socketLiveness?.dispose(); socket?.close();
       companion?.dispose(); companion = undefined; deps.companionCloud?.homes.reset();
       for (const refresh of attachmentRefreshes.values()) clearTimeout(refresh);
       attachmentRefreshes.clear();

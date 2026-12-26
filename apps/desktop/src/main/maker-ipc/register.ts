@@ -65,6 +65,8 @@ import { MANAGED_LLAMACPP_PROVIDER_ID, llamaCppModelPreset, llamaCppMaxContextSi
 import { getManagedLlamaCppService } from '../local-model-runtime/llamaCppService.js';
 import { ensureManagedLlamaCppProvider } from '../local-model-runtime/managedLlamaCppProvider.js';
 import { setBotRemoteMessageService } from './botRemoteMessageReceiver.js';
+import { watchNetworkChanges } from '../device-link/networkChanges.js';
+import { onPowerMonitorEvent } from '../powerMonitorHub.js';
 import { handleListDevices, defaultDeps as deviceDirectoryDeps } from '../device-link/ipc.js';
 import { configureBotAutonomyHost, getBotAutonomyGlance, noteBotAutonomyInputProjection } from '../bot-autonomy/hub.js';
 import { getHostSourceDevice, getSelfDeviceId, remoteBackgroundInvoke, remoteInvoke as invokeBotPeer } from '../device-link/index.js';
@@ -13139,6 +13141,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       });
     },
     log,
+    watchConnectivity: (onChange) => {
+      const stopNetworkWatch = watchNetworkChanges(onChange);
+      const stopResumeWatch = onPowerMonitorEvent('resume', onChange);
+      return () => { stopNetworkWatch(); stopResumeWatch(); };
+    },
   };
   botGroupChatServiceHolder = withChatServer(createBotGroupChatService(botGroupChatDeps), botGroupChatDeps);
   unsubscribeCompanionCloudBroadcast?.();

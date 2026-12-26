@@ -67,9 +67,10 @@ vi.mock('node:https', async () => ({ request: (await import('node:http')).reques
 vi.mock('ws', async () => {
   const { EventEmitter } = await import('node:events');
   return { default: class extends EventEmitter {
-    static OPEN = 1; readyState = 0; send = vi.fn();
+    static OPEN = 1; readyState = 0; send = vi.fn(); ping = vi.fn();
     constructor(url: URL) { super(); fixture.wsUrls.push(String(url)); fixture.sockets.push(this as unknown as import('ws').WebSocket); }
     close() { this.emit('close'); }
+    terminate = vi.fn(() => { this.emit('close'); });
   } };
 });
 import { ChatResponseError, REACTION_REVISION_MESSAGE_LIMIT, splitChatMessageText, withChatServer } from '../chatServer.js';
@@ -3355,6 +3356,147 @@ describe('Chat Server result delivery and refresh', () => {
         changes: [{ type: 'execution.changed', entityId: execution.id, data: { status: 'queued', botId } }] }));
       await vi.advanceTimersByTimeAsync(110_000);
       expect(claims()).toBe(limited);
+    });
+
+    describe('realtime socket liveness', () => {
+      let connectivityChanged: (() => void) | undefined;
+      const stopConnectivity = vi.fn();
+      function withConnectivityWatch() {
+        service.dispose();
+        connectivityChanged = undefined;
+        stopConnectivity.mockClear();
+        deps.watchConnectivity = onChange => { connectivityChanged = onChange; return stopConnectivity; };
+        service = withChatServer({ listGroups: vi.fn(async () => ({ ok: true, groups: [] })), settleLaneTurn: vi.fn(async () => false), dispose: vi.fn() } as unknown as BotGroupChatService, deps);
+      }
+      async function openSocket(ready = true) {
+        await vi.advanceTimersByTimeAsync(2000);
+        const socket = fixture.sockets.at(-1)! as unknown as import('ws').WebSocket & { ping: ReturnType<typeof vi.fn>; terminate: ReturnType<typeof vi.fn> };
+        Object.defineProperty(socket, 'readyState', { value: 1 });
+        socket.emit('open');
+        if (ready) socket.emit('message', JSON.stringify({ type: 'ready', heartbeatSeconds: 20 }));
+        await vi.advanceTimersByTimeAsync(0);
+        return socket;
+      }
+
+      it('keeps a socket that hears server heartbeats and replaces one that has been silent for two missed heartbeats', async () => {
+        const socket = await openSocket();
+        for (let beat = 0; beat < 5; beat += 1) {
+          await vi.advanceTimersByTimeAsync(20_000);
+          socket.emit('ping');
+        }
+        await vi.advanceTimersByTimeAsync(44_999);
+        expect(socket.terminate).not.toHaveBeenCalled();
+        expect(fixture.sockets).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(socket.terminate).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(fixture.sockets).toHaveLength(2);
+      });
+
+      it('replaces an opened socket that never becomes ready', async () => {
+        const socket = await openSocket(false);
+        await vi.advanceTimersByTimeAsync(14_999);
+        expect(socket.terminate).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(socket.terminate).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(fixture.sockets).toHaveLength(2);
+      });
+
+      it('probes after a network change and replaces the socket only when the probe goes unanswered', async () => {
+        withConnectivityWatch();
+        const socket = await openSocket();
+        connectivityChanged!();
+        expect(socket.ping).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1_000);
+        socket.emit('pong');
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(socket.terminate).not.toHaveBeenCalled();
+
+        connectivityChanged!();
+        connectivityChanged!();
+        expect(socket.ping).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(4_999);
+        expect(socket.terminate).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(socket.terminate).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(fixture.sockets).toHaveLength(2);
+      });
+
+      it('stops watching connectivity when the service is disposed', () => {
+        withConnectivityWatch();
+        const watched = service;
+        service = withChatServer({ listGroups: vi.fn(async () => ({ ok: true, groups: [] })), settleLaneTurn: vi.fn(async () => false), dispose: vi.fn() } as unknown as BotGroupChatService, { ...deps, watchConnectivity: undefined });
+        expect(stopConnectivity).not.toHaveBeenCalled();
+        watched.dispose();
+        expect(stopConnectivity).toHaveBeenCalledOnce();
+      });
+
+      it('reconnects at once when the network comes back during a reconnect wait', async () => {
+        withConnectivityWatch();
+        const socket = await openSocket();
+        socket.emit('close');
+        expect(fixture.sockets).toHaveLength(1);
+        connectivityChanged!();
+        expect(fixture.sockets).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(fixture.sockets).toHaveLength(2);
+      });
+
+      it('未声明服务端心跳的群聊连接由客户端探测，空闲时保持在线，关闭后停止探测', async () => {
+        const socket = await openSocket(false);
+        socket.ping.mockImplementation(() => socket.emit('pong'));
+        socket.emit('message', JSON.stringify({ type: 'ready' }));
+        await vi.advanceTimersByTimeAsync(121_000);
+        expect(socket.ping).toHaveBeenCalledTimes(6);
+        expect(socket.terminate).not.toHaveBeenCalled();
+        expect(fixture.sockets).toHaveLength(1);
+        service.dispose();
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(socket.ping).toHaveBeenCalledTimes(6);
+        expect(fixture.sockets).toHaveLength(1);
+      });
+
+      it('旧服务探测未获回应时仅重连本群聊链路，过期连接的事件不干扰新连接', async () => {
+        const socket = await openSocket(false);
+        socket.emit('message', JSON.stringify({ type: 'ready' }));
+        await vi.advanceTimersByTimeAsync(25_500);
+        expect(socket.ping).toHaveBeenCalledOnce();
+        expect(socket.terminate).toHaveBeenCalledOnce();
+        expect(fixture.sockets).toHaveLength(2);
+        socket.emit('pong');
+        socket.emit('close');
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fixture.sockets).toHaveLength(2);
+      });
+
+      it('切网时不探测正在连接的套接字，探测同步失败也能恢复', async () => {
+        withConnectivityWatch();
+        await vi.advanceTimersByTimeAsync(2_000);
+        const socket = fixture.sockets.at(-1)!;
+        connectivityChanged!();
+        expect(socket.ping).not.toHaveBeenCalled();
+        Object.defineProperty(socket, 'readyState', { value: 1 });
+        socket.emit('open');
+        vi.mocked(socket.ping).mockImplementationOnce(() => { throw new Error('network changed'); });
+        expect(() => connectivityChanged!()).not.toThrow();
+        expect(socket.terminate).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(fixture.sockets).toHaveLength(2);
+      });
+
+      it('spreads reconnect attempts below the backoff ceiling', async () => {
+        const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+        try {
+          const socket = await openSocket();
+          socket.emit('close');
+          await vi.advanceTimersByTimeAsync(249);
+          expect(fixture.sockets).toHaveLength(1);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(fixture.sockets).toHaveLength(2);
+        } finally { random.mockRestore(); }
+      });
     });
 
     it('claims for several owned companions at once', async () => {
