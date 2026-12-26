@@ -8,7 +8,7 @@
  *   - Claude/Codex 在 prepare 成功后优先读 getReadyBinaryPath(),必要时可读受管缓存；
  *     Pi 是可选资产，只允许使用本次 prepare 成功的路径，失败时不能复用旧缓存。
  *   - Claude/Codex 按 binaryPath 缓存结果；Pi 现读，以反映受管／原生更新。
- *   - 5s 超时, 失败时返回 { error }。
+ *   - 同一路径共用在途探测，20s 超时, 失败时返回 { error }。
  *   - checkLatest 分别查询当前托管通道和厂商公开版本；普通调用不等网络。
  */
 
@@ -59,6 +59,19 @@ interface AgentBinaryVersionOptions {
 }
 
 const versionCache = new Map<string, string>();
+const inflightProbes = new Map<string, Promise<string>>();
+
+function readBinaryVersionCoalesced(binaryPath: string): Promise<string> {
+  const existing = inflightProbes.get(binaryPath);
+  if (existing) return existing;
+  const probe = readBinaryVersionOutput(binaryPath).finally(() => {
+    if (inflightProbes.get(binaryPath) === probe) {
+      inflightProbes.delete(binaryPath);
+    }
+  });
+  inflightProbes.set(binaryPath, probe);
+  return probe;
+}
 
 // About renders one request per managed agent. Share only the in-flight manifest
 // lookup so opening the page does not issue identical requests, while a later
@@ -129,9 +142,11 @@ async function probeLocalVersion(
 ): Promise<Omit<AgentBinaryVersionResult, 'latestVersion' | 'updateAvailable' | 'latestCheckFailed'>> {
   const binaryPath = resolveBinaryPath(agentKind);
   // 执行前复核路径确为受管二进制(CodeQL js/command-line-injection 防御纵深)
-  if (!binaryPath || !isVettedAgentBinaryPath(agentKind, binaryPath)) {
+  const unavailable = () => {
+    if (binaryPath) versionCache.delete(binaryPath);
     return { kind: agentKind, binaryPath: null, version: null, error: 'binary_not_ready' };
-  }
+  };
+  if (!binaryPath || !isVettedAgentBinaryPath(agentKind, binaryPath)) return unavailable();
 
   // Pi is always live. checkLatest also skips the process cache so an in-place
   // self-update is compared against the manifest instead of a stale --version.
@@ -141,12 +156,17 @@ async function probeLocalVersion(
   }
 
   try {
-    const output = await readBinaryVersionOutput(binaryPath);
+    const output = await readBinaryVersionCoalesced(binaryPath);
+    // The ready path may have changed during a slow first launch.
+    if (resolveBinaryPath(agentKind) !== binaryPath || !isVettedAgentBinaryPath(agentKind, binaryPath)) {
+      return unavailable();
+    }
     const version = output.trim().split(/\r?\n/, 1)[0]?.trim();
     if (!version) throw new Error('empty --version output');
     if (agentKind !== 'pi') versionCache.set(binaryPath, version);
     return { kind: agentKind, binaryPath, version };
   } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return unavailable();
     const message = err instanceof Error ? err.message : String(err);
     log.warn(`${agentKind} --version failed: ${message}`);
     return { kind: agentKind, binaryPath, version: null, error: message };

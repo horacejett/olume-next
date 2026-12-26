@@ -100,24 +100,24 @@ function useAgentBinaryVersion(kind: UpdatableAgentKind): { state: AgentVersionS
       .then(
         (latest) => {
           if (!mounted.current) return;
-          const failed = latest.latestCheckFailed;
-          setState((prev) => ({
-            ...prev,
-            loading: false,
-            version: latest.version,
-            error: latest.error,
-            // Keep the last known channel version and check time so the menu
-            // still shows what we last saw. Do not keep Update enabled: a
-            // harness relaunch re-checks the manifest, so a stale
-            // updateAvailable can confirm a version that is not installable
-            // while offline.
-            latestVersion: failed ? prev.latestVersion : latest.latestVersion,
-            updateAvailable: failed ? false : latest.updateAvailable,
-            upstreamRelease: failed ? prev.upstreamRelease : latest.upstreamRelease,
-            checkFailed: failed,
-            checkedAt: failed ? prev.checkedAt : Date.now(),
-            checking: false,
-          }));
+          const probeFailed = !latest.version && latest.error !== 'binary_not_ready';
+          const failed = latest.latestCheckFailed || probeFailed;
+          setState((prev) => {
+            const keepPreviousVersion = probeFailed && Boolean(prev.version);
+            return {
+              ...prev,
+              loading: false,
+              version: keepPreviousVersion ? prev.version : latest.version,
+              error: keepPreviousVersion ? prev.error : latest.error,
+              // Old versions are display-only. A failed recheck cannot authorize an update.
+              latestVersion: failed ? prev.latestVersion : latest.latestVersion,
+              updateAvailable: failed ? false : latest.updateAvailable,
+              upstreamRelease: failed ? prev.upstreamRelease : latest.upstreamRelease,
+              checkFailed: failed,
+              checkedAt: failed ? prev.checkedAt : Date.now(),
+              checking: false,
+            };
+          });
         },
         () => {
           if (mounted.current) {

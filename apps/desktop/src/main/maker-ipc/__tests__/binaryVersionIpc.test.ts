@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   publicFetch: vi.fn(),
   execFile: vi.fn(),
   versions: new Map<string, string>(),
+  vetted: vi.fn(() => true),
   trust: vi.fn(),
   isDeviceLink: vi.fn(() => false),
 }));
@@ -43,7 +44,7 @@ vi.mock('../../manifestService.js', () => ({
 vi.mock('../../agent-binaries/index.js', () => ({
   getReadyBinaryPath: (kind: string) => `/managed/${kind}`,
   getCachedBinaryStatus: () => ({ binaryReady: false, binaryPath: null }),
-  isVettedAgentBinaryPath: () => true,
+  isVettedAgentBinaryPath: h.vetted,
 }));
 
 const { registerMakerBinaryVersionIpc } = await import('../binary-version.js');
@@ -86,6 +87,7 @@ describe('maker:agent:binary-version', () => {
     h.handlers.clear();
     h.fetchManifest.mockReset();
     h.publicFetch.mockReset().mockRejectedValue(new Error('offline'));
+    h.vetted.mockReset().mockReturnValue(true);
     h.versions.clear();
     h.trust.mockReset().mockImplementation(() => {});
     h.isDeviceLink.mockReset().mockReturnValue(false);
@@ -325,6 +327,75 @@ describe('maker:agent:binary-version', () => {
         updateAvailable: false,
       });
     }
+  });
+
+  it('coalesces concurrent probes for the same binary into a single subprocess', async () => {
+    const callbacks: Array<(error: Error | null, stdout: string, stderr: string) => void> = [];
+    h.fetchManifest.mockResolvedValue(null);
+    h.execFile.mockImplementation((
+      _binaryPath: string,
+      _args: string[],
+      _options: unknown,
+      callback: (error: Error | null, stdout: string, stderr: string) => void,
+    ) => {
+      callbacks.push(callback);
+    });
+
+    const first = invoke('claude-code', { checkLatest: true });
+    const second = invoke('claude-code', { checkLatest: true });
+    await vi.waitFor(() => expect(callbacks).toHaveLength(1));
+    expect(h.execFile).toHaveBeenCalledTimes(1);
+
+    callbacks[0](null, '2.1.337 (Claude Code)', '');
+    await expect(first).resolves.toMatchObject({ version: '2.1.337 (Claude Code)' });
+    await expect(second).resolves.toMatchObject({ version: '2.1.337 (Claude Code)' });
+  });
+
+  it('shares a failed in-flight probe, isolates other paths and allows a fresh recheck', async () => {
+    h.fetchManifest.mockResolvedValue(null);
+    let fail: (() => void) | undefined;
+    h.execFile.mockImplementation((file, _args, _options, callback) => {
+      if (file === '/managed/codex' && !fail) {
+        fail = () => callback(Object.assign(new Error('killed'), { killed: true }), '', '');
+      } else {
+        callback(null, '1.2.3', '');
+      }
+    });
+    const first = invoke('codex', { checkLatest: true });
+    const second = invoke('codex', { checkLatest: true });
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    await expect(invoke('claude-code', { checkLatest: true })).resolves.toMatchObject({ version: '1.2.3' });
+    fail!();
+    for (const result of await Promise.all([first, second])) {
+      expect(result).toMatchObject({ version: null, error: expect.stringContaining('timed out'), updateAvailable: false });
+    }
+    await expect(invoke('codex', { checkLatest: true })).resolves.toMatchObject({ version: '1.2.3' });
+    expect(h.execFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('discards the result and display cache when the selected executable is invalidated during the probe', async () => {
+    h.fetchManifest.mockResolvedValue({ codexPackage: installable('2.0.0') });
+    h.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+      h.vetted.mockReturnValue(false);
+      callback(null, 'codex-cli 1.0.0', '');
+    });
+    await expect(invoke('codex', { checkLatest: true })).resolves.toMatchObject({
+      version: null, error: 'binary_not_ready', updateAvailable: false,
+    });
+    h.vetted.mockReturnValue(true);
+    h.versions.set('/managed/codex', 'codex-cli 2.0.0');
+    await expect(invoke('codex')).resolves.toMatchObject({ version: 'codex-cli 2.0.0' });
+    expect(h.execFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats a missing executable as not ready rather than a transient check failure', async () => {
+    h.fetchManifest.mockResolvedValue({ codexPackage: installable('2.0.0') });
+    h.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+      callback(Object.assign(new Error('missing'), { code: 'ENOENT' }), '', '');
+    });
+    await expect(invoke('codex', { checkLatest: true })).resolves.toMatchObject({
+      version: null, error: 'binary_not_ready', updateAvailable: false,
+    });
   });
 
   it('rejects malformed options', async () => {

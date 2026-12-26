@@ -32,7 +32,12 @@ import fs from 'node:fs';
 import { app, BrowserWindow } from 'electron';
 
 import { createBinaryProvisioner } from './factory.js';
-import { probeBinaryVersion } from './binary-version-probe.js';
+import {
+  BinaryVersionTimeoutError,
+  parseBinaryVersionOutput,
+  probeBinaryVersion,
+  readBinaryVersionOutput,
+} from './binary-version-probe.js';
 import { findDevBinary } from './dev-fallback.js';
 import { findBundledRuntime } from './bundled-runtime.js';
 import {
@@ -352,8 +357,46 @@ export function getCachedBinaryStatus(kind: AgentBinaryKind): CachedBinaryStatus
 
 // ── 主入口: prepare ──────────────────────────────────────────────────────────
 
-function getBundledRuntime(kind: AgentBinaryKind) {
-  return app.isPackaged ? findBundledRuntime(process.resourcesPath, getPlatformKey(), kind) : null;
+function getBundledRuntime(kind: AgentBinaryKind, onMissing?: (filename: string) => void) {
+  return app.isPackaged ? findBundledRuntime(process.resourcesPath, getPlatformKey(), kind, onMissing) : null;
+}
+
+// The cache lookup also searches Linux fallback directories. Skip it when there
+// is no bundled candidate or an explicit update has already won arbitration.
+function canUseBundle(kind: AgentBinaryKind, binaryPath: string): boolean {
+  const cached = getCachedBinaryStatus(kind);
+  return !cached.binaryReady || cached.binaryPath === binaryPath;
+}
+
+// The managed installer tolerates an unavailable local version. A bundled runtime
+// must match its own manifest, even if About already showed a version at this path.
+async function verifyBundledRuntime(
+  kind: AgentBinaryKind,
+  bundled: NonNullable<ReturnType<typeof getBundledRuntime>>,
+  signal?: AbortSignal,
+): Promise<VendorRuntimeState['error']> {
+  const aborted = { code: 'bundled_runtime_aborted', message: '已取消随包内核验证' };
+  const missing = { code: 'bundled_runtime_missing', message: '随包内核文件缺失' };
+  const invalid = { code: 'bundled_runtime_invalid', message: '随包内核验证失败' };
+  if (signal?.aborted) return aborted;
+  try {
+    const output = await readBinaryVersionOutput(bundled.binaryPath, signal);
+    if (signal?.aborted) return aborted;
+    // During a cold start the executable, companion files or manifest can change.
+    const current = getBundledRuntime(kind);
+    if (!current) return missing;
+    if (
+      current.binaryPath !== bundled.binaryPath ||
+      current.version !== bundled.version ||
+      parseBinaryVersionOutput(output, '') !== bundled.version
+    ) return invalid;
+  } catch (error) {
+    if (signal?.aborted) return aborted;
+    if (error instanceof BinaryVersionTimeoutError) {
+      return { code: 'bundled_runtime_timeout', message: '随包内核版本检查超时' };
+    }
+    return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? missing : invalid;
+  }
 }
 
 export async function prepare(
@@ -362,7 +405,14 @@ export async function prepare(
 ): Promise<PrepareResult> {
   const cfg = CONFIG[kind];
   const { step, totalSteps, broadcastProgress = true, broadcastFailure = true } = opts;
-  const bundled = getBundledRuntime(kind);
+  const bundled = getBundledRuntime(kind, (file) => {
+    // Keep the managed fallback and its own error if the package is incomplete.
+    createLogger(`agent-binaries/${kind}`).warn(`随包内核文件缺失 (bundled_runtime_missing): ${file}`);
+  });
+  const previousBundle = bundledStates.get(kind)?.binaryPath;
+  if (previousBundle && previousBundle === lastReadyPath.get(kind) && previousBundle !== bundled?.binaryPath) {
+    lastReadyPath.delete(kind);
+  }
   bundledStates.delete(kind);
 
   if (kind === 'pi') {
@@ -389,20 +439,19 @@ export async function prepare(
 
   // 仅为首次安装补齐本地资源；已有受管版本、显式检查及升级标记仍走原仲裁链。
   opts = { ...opts, checkForUpdates: resolveUpdateCheck(kind, opts.checkForUpdates) };
-  const cached = getCachedBinaryStatus(kind);
-  if (bundled && !opts.checkForUpdates && (!cached.binaryReady || cached.binaryPath === bundled.binaryPath)) {
-    if (await probeBinaryVersion(bundled.binaryPath, opts.signal) !== bundled.version) {
+  if (bundled && !opts.checkForUpdates && canUseBundle(kind, bundled.binaryPath)) {
+    const error = await verifyBundledRuntime(kind, bundled, opts.signal);
+    if (error) {
       lastReadyPath.delete(kind);
-      bundledStates.set(kind, {
-        status: 'failed', error: { code: 'bundled_runtime_invalid', message: '随包内核验证失败' },
-      });
+      bundledStates.set(kind, { status: 'failed', error });
+      createLogger(`agent-binaries/${kind}`).warn(`随包内核验证未通过：${error.code}`);
       if (broadcastFailure) {
         broadcastBinaryDownloadProgress({
-          progress: 0, failed: true, error: 'bundled_runtime_invalid',
+          progress: 0, failed: true, error: error.code,
           step, totalSteps, vendor: cfg.vendorTag,
         });
       }
-      return { ready: false, error: 'bundled_runtime_invalid', downloaded: false };
+      return { ready: false, error: error.code, downloaded: false };
     }
     lastReadyPath.set(kind, bundled.binaryPath);
     bundledStates.set(kind, { status: 'ready', installedVersion: bundled.version, binaryPath: bundled.binaryPath });
@@ -707,8 +756,7 @@ export async function peekNeedsDownload(
   if (!app.isPackaged) return false;
   opts = { ...opts, checkForUpdates: resolveUpdateCheck(kind, opts.checkForUpdates) };
   const bundled = getBundledRuntime(kind);
-  const cached = getCachedBinaryStatus(kind);
-  if (bundled && !opts.checkForUpdates && (!cached.binaryReady || cached.binaryPath === bundled.binaryPath)) return false;
+  if (bundled && !opts.checkForUpdates && canUseBundle(kind, bundled.binaryPath)) return false;
   // Linux(cc/codex):manifest 有段 → 走通用 CDN peek(与 mac/win 同口径);
   // 无段(旧 canary / 首发渠道)→ 只看私有 fallback 是否已就位(fs 快查)。
   // peek 时 manifest 未缓存则做一次跨 vendor 的短超时探测(3s,single-flight +
