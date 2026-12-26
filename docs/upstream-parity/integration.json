@@ -3304,6 +3304,134 @@
           "if (canReturn && (!result.ok || !canReturn())) {"
         ]
       ]
+    },
+    {
+      "name": "项目设置、本机仓库导入与默认存储位置",
+      "id": "99723f1df6c5808b7f395198b8b16b9ba1c4ee2c",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSidebarUpper.tsx",
+          "const stopImports = startProjectImportsSubscription();"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectNode.tsx",
+          "<ProjectSettingsDialog"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectsSection.tsx",
+          "<ProjectImportRow"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/ProjectSettingsDialog.tsx",
+          "{!conflict && (<ProjectDirectoriesEditor"
+        ],
+        [
+          "apps/desktop/src/renderer/components/settings/StorageManagementCard.tsx",
+          "<ProjectsRootSection />"
+        ],
+        [
+          "apps/desktop/src/main/projectImportCore.ts",
+          "export function startAsyncProjectImport(input: StartAsyncProjectImportInput): ProjectImportJob {"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "await applyProjectDirectoriesForTurn(session);"
+        ]
+      ]
+    },
+    {
+      "name": "项目目录逐轮授权、主机隔离与撤销",
+      "id": "8a76bea602e4169d766f6d3f569d765af3456d0f",
+      "entries": [
+        [
+          "apps/desktop/src/main/projectDirectoryRuntime.ts",
+          "await assertProjectDirectoryIdentities(key, projectDefaults, assertCurrent);"
+        ],
+        [
+          "apps/desktop/src/main/projectDirectoryRuntime.ts",
+          "const legacyRead = row.remoteHostId ? [] : parseLegacy(row.extraDirs);"
+        ],
+        [
+          "apps/desktop/src/main/projectDirectoryRuntime.ts",
+          "const legacyWrite = row.remoteHostId ? [] : parseLegacy(row.writableDirs);"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/cc-remote-mcp.ts",
+          "forceFresh: granted || previous === CC_DIRECTORY_GRANTS,"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "if (directoryPolicy.marker) writeCcAppliedFingerprint(sessionId, directoryPolicy.marker);"
+        ],
+        [
+          "packages/maker-core/src/agents/shared/host-directory-grants.ts",
+          "return grant.directories.filter(dir => dirs.includes(dir));"
+        ],
+        [
+          "packages/maker-core/src/agents/claude-code/index.ts",
+          "newDirs = scopedDirectoryGrants(opts.remoteHostId, newDirs, grant);"
+        ],
+        [
+          "packages/maker-core/src/agents/codex/index.ts",
+          "newDirs = scopedDirectoryGrants(opts.remoteHostId, newDirs, grant);"
+        ],
+        [
+          "packages/maker-core/src/agents/pi/index.ts",
+          "dirs = scopedDirectoryGrants(opts.remoteHostId, dirs, grant);"
+        ]
+      ]
+    },
+    {
+      "name": "会话链接来源、引用与预览",
+      "id": "111663a0e58474c5109d6b2e1100e64a3f639640",
+      "entries": [
+        [
+          "apps/desktop/src/main/deepLink.ts",
+          "const deviceId = parseSessionQueryParam(rawValue, 'device');"
+        ],
+        [
+          "apps/desktop/src/renderer/lib/deepLink.ts",
+          "const deviceId = parseSessionQueryParam(rest, 'device');"
+        ],
+        [
+          "apps/desktop/src/renderer/lib/sessionMessageText.ts",
+          "rows = await aroundMessagesByClientIdForDevice(deviceId, sessionId, clientId, { radius: 0 });"
+        ],
+        [
+          "apps/desktop/src/renderer/components/chat/SessionLinkChip.tsx",
+          "resolveSessionMessageText(sessionId, messageClientId, targetDeviceId)"
+        ],
+        [
+          "apps/desktop/src/renderer/components/new-chat/MentionChipNode.tsx",
+          "void resolvePastedSessionMessageText(target.sessionId, target.messageClientId, target.deviceId)"
+        ],
+        [
+          "apps/desktop/src/renderer/components/new-chat/sessionLinkPaste.ts",
+          "const value = await resolveMessageText(reference.sessionId, reference.messageClientId, target.deviceId);"
+        ]
+      ]
+    },
+    {
+      "name": "项目图标读取前复核与静态加载",
+      "id": "0db860a008e519188b06eb6998274395d9393021",
+      "entries": [
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "setupProjectIconRuntime(getRemoteFileBrowser);"
+        ],
+        [
+          "apps/desktop/src/main/projectAutomaticIcon.ts",
+          "const result = await runtime.readRemote(host, directory, relative, check);"
+        ],
+        [
+          "apps/desktop/src/main/projectAutomaticIcon.desktop.ts",
+          "{ beforeSend },"
+        ],
+        [
+          "apps/desktop/src/main/git-review/gitRunner.ts",
+          "import { gitDriverIsolationArgs, snapshotGitIsolationArgs } from '../git-snapshot/gitIsolationArgs.js';"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3375,7 +3503,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。任务头菜单、列表项目列、任务建项目、跨机编辑和真机 SSH 待验或待补。"
     },
     {
       "scope": [
