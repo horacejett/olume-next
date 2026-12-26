@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { REMOTE_DESKTOP_CHANNEL, type RemoteDesktopCapabilities } from '@cindy/device-link';
-import { isMobilePlatform } from '@cindy/maker-shared/device-list';
+import { isOlumeApp, isMobilePlatform } from '@cindy/maker-shared/device-list';
 import { extractIpcError } from '@/utils/ipcError';
 import {
   useDeviceLinkDeviceList,
@@ -85,7 +85,7 @@ export function useRemoteDesktopAvailability(deviceId: string) {
       ? directoryStatus === 'loading'
         ? null
         : 'remoteDesktop.shortcut.checkFailed'
-      : device.isSelf || isMobilePlatform(device.platform)
+      : device.isSelf || !isOlumeApp(device.app) || isMobilePlatform(device.platform)
         ? 'remoteDesktop.shortcut.unsupported'
         : !device.online
           ? 'remoteDesktop.shortcut.offline'

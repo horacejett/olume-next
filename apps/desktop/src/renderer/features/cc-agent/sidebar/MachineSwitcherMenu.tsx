@@ -72,7 +72,8 @@ import {
   DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu';
 import { useDeviceLinkDeviceList } from '@/features/device-link/useDeviceLinkDeviceList';
-import { isMobilePlatform } from '@cindy/maker-shared/device-list';
+import { deviceDisplayName } from '@/lib/deviceName';
+import { isOlumeApp, isMobilePlatform } from '@cindy/maker-shared/device-list';
 import {
   isMachineSelected,
   MACHINE_ALL,
@@ -97,7 +98,13 @@ export function MachineSwitcherMenu({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { devices, selectedDeviceId, select, toggle } = useMachineSwitcher();
-  const desktopTargets=(useDeviceLinkDeviceList()??[]).filter(device=>!device.isSelf&&!isMobilePlatform(device.platform));
+  const peers = (useDeviceLinkDeviceList() ?? []).filter(
+    (device) => !device.isSelf && isOlumeApp(device.app) && !isMobilePlatform(device.platform),
+  );
+  const desktopTargets = peers.map((device) => ({
+    ...device,
+    name: deviceDisplayName(device.deviceId, device.name, peers),
+  }));
   // 设备列表只看当前是否真有可展示的远程设备。hasRemote 还会把「目录已空、
   // raw 仍记着远端」算进去——那是旧逃生口,标题恒在后会误画出「所有 / 本机」。
   const showDeviceList = devices.length > 0;

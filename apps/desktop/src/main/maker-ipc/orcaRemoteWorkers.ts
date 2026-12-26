@@ -18,7 +18,7 @@ import {
   type OrcaExecutionDeviceView,
   type OrcaRemoteWorkerOpenResult as DeviceOpenResult,
 } from '@cindy/device-link';
-import { isMobilePlatform } from '@cindy/maker-shared/device-list';
+import { deviceDisplayName, isControllableDevice } from '@cindy/maker-shared/device-list';
 import type { AgentKind } from '@cindy/maker-core';
 
 import type { DeviceLinkDeviceView } from '../../shared/deviceLinkIpc.js';
@@ -107,13 +107,7 @@ function codeOf(err: unknown): string | null {
 }
 
 export function isExecutionDeviceCandidate(device: DeviceLinkDeviceView): boolean {
-  return (
-    device.online &&
-    device.remoteControlEnabled &&
-    device.controlEnabled &&
-    !device.isSelf &&
-    !isMobilePlatform(device.platform)
-  );
+  return device.controlEnabled && isControllableDevice(device);
 }
 
 export function createOrcaRemoteWorkers(deps: OrcaRemoteWorkersDeps) {
@@ -191,8 +185,13 @@ export function createOrcaRemoteWorkers(deps: OrcaRemoteWorkersDeps) {
   });
 
   async function refreshDeviceNames(): Promise<DeviceLinkDeviceView[]> {
+    const owner = ownerToken();
     const { devices } = await deps.listDevices();
-    for (const device of devices) if (device.name) deviceNames.set(device.deviceId, device.name);
+    assertOwner(owner);
+    const peers = devices.filter(isExecutionDeviceCandidate);
+    for (const device of devices) {
+      deviceNames.set(device.deviceId, deviceDisplayName(device.deviceId, device.name, '另一台电脑', peers));
+    }
     return devices;
   }
 
@@ -292,6 +291,7 @@ export function createOrcaRemoteWorkers(deps: OrcaRemoteWorkersDeps) {
 
   async function restore(owner: unknown): Promise<void> {
     if (activeOwner !== owner) {
+      deviceNames.clear();
       releases.clear();
       opening.clear();
     }
@@ -334,6 +334,7 @@ export function createOrcaRemoteWorkers(deps: OrcaRemoteWorkersDeps) {
 
     stop(): void {
       activeOwner = Symbol('stopped');
+      deviceNames.clear();
       runtime.stop();
       if (releaseRetryTimer) clearInterval(releaseRetryTimer);
       releaseRetryTimer = null;
@@ -351,7 +352,7 @@ export function createOrcaRemoteWorkers(deps: OrcaRemoteWorkersDeps) {
             : [
                 {
                   deviceId: device.deviceId,
-                  name: device.name,
+                  name: nameOf(device.deviceId),
                   platform: device.platform,
                   supported: supported[index] === true,
                 },
@@ -371,7 +372,7 @@ export function createOrcaRemoteWorkers(deps: OrcaRemoteWorkersDeps) {
         return {
           ok: false,
           errorCode: 'REMOTE_AGENT_DEVICE_UNREACHABLE',
-          message: `${device?.name ?? '指定的电脑'} 当前不可用：需要在线，且已开启「允许远程控制」。`,
+          message: `${device ? nameOf(device.deviceId) : '指定的电脑'} 当前不可用：需要在线，且已开启「允许远程控制」。`,
         };
       }
       const name = nameOf(input.deviceId);

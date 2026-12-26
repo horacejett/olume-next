@@ -1,3 +1,4 @@
+import { deviceDisplayName } from '@/lib/deviceName';
 import { resolveProjectNotificationsMuted } from '@cindy/maker-shared/project-alias-sync';
 import { useAllProjectInfo, setInboxProjectMuted } from '../../hooks/useProjectInfo';
 import { MountedMenuContent } from '../MountedMenuContent';
@@ -485,7 +486,7 @@ const ProjectHeader = memo(function ProjectHeader({
             <span className="min-w-0 max-w-full shrink truncate">{project.displayName}</span>
           )}
           {!isEditingName && isDeviceLink ? (
-            <Tip text={remoteIdentity?.displayLabel ?? project.deviceLinkDeviceId ?? ''}>
+            <Tip text={remoteIdentity?.displayLabel ?? deviceDisplayName(project.deviceLinkDeviceId ?? '', project.deviceLinkDeviceName)}>
               <RemoteProjectIcon
                 kind="device-link"
                 connectionStatus={project.deviceLinkConnectionStatus}

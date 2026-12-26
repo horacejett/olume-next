@@ -31,6 +31,20 @@ function dev(over: Partial<DeviceLinkDeviceView>): DeviceLinkDeviceView {
 }
 
 describe('isControllableDevice', () => {
+  it('keeps legacy computer IDs for routing but excludes mobile, web and other apps', () => {
+    const peers = [
+      dev({ deviceId: 'a', name: 'Studio', platform: null }),
+      dev({ deviceId: 'b', name: 'Studio', app: 'olume' }),
+      dev({ deviceId: 'other', app: 'other' }),
+      dev({ deviceId: 'mobile', platform: 'harmonyos' }),
+      dev({ deviceId: 'h5', platform: 'web' }),
+    ];
+    for (const devices of [toSelectableDevices(peers), toControllableDevices(peers)]) {
+      expect(devices.map(d => [d.deviceId, d.name])).toEqual([['a', 'Studio (1)'], ['b', 'Studio (2)']]);
+    }
+    expect(isSelectableDevice(dev({ online: false, app: 'other' }))).toBe(false);
+  });
+
   it('在线 + 已开被控 + 非本机 → 可控', () => {
     expect(isControllableDevice(dev({}))).toBe(true);
     // busy(对方正忙)仍可作为项目目标。

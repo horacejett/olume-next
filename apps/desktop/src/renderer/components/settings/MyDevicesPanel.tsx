@@ -1,3 +1,5 @@
+import { deviceDisplayName } from '@/lib/deviceName';
+import { deviceDisplayName as readableName } from '@cindy/maker-shared/device-list';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { Button } from '@/components/ui/button';
 /**
@@ -242,11 +244,9 @@ export function MyDevicesPanel({
 
   const handleRename = async (deviceId: string) => {
     const name = editingName.trim();
-    const currentName =
-      (self?.deviceId === deviceId ? self : others.find((d) => d.deviceId === deviceId))
-        ?.name.trim() ?? '';
+    const current = self?.deviceId === deviceId ? self : others.find((d) => d.deviceId === deviceId);
     setEditingId(null);
-    if (name && name === currentName) return;
+    if (name === readableName(deviceId, current?.name, '')) return;
     await s.rename(deviceId, name || null);
   };
 
@@ -353,7 +353,7 @@ export function MyDevicesPanel({
                 </div>
               ) : (
                 <span className="truncate text-13 font-medium text-[var(--text-primary)]">
-                  {self?.name || t('settings.devices.thisDevice')}
+                  {readableName(self?.deviceId ?? '', self?.name, t('settings.devices.thisDevice'))}
                 </span>
               )}
               <span className="text-11 text-[var(--text-tertiary)]">
@@ -363,11 +363,6 @@ export function MyDevicesPanel({
                     })
                   : `${t('settings.devices.thisDevice')} · ${t(`settings.devices.linkStatus.${s.linkStatus}`)}`}
               </span>
-              {self ? (
-                <span className="break-all text-11 text-[var(--text-tertiary)]">
-                  {self.deviceId}
-                </span>
-              ) : null}
               {activeConnectionIssue ? (
                 <span className="text-11 text-[var(--error-fg)]">
                   {t(`settings.devices.connectionIssue.${activeConnectionIssue.kind}`)}
@@ -384,7 +379,7 @@ export function MyDevicesPanel({
                 type="button"
                 onClick={() => {
                   setEditingId(self.deviceId);
-                  setEditingName(self.name);
+                  setEditingName(readableName(self.deviceId, self.name, ''));
                 }}
                 aria-label={t('settings.devices.rename')}
                 className="shrink-0 rounded-md p-1.5 text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-primary)]"
@@ -420,6 +415,7 @@ export function MyDevicesPanel({
           </li>
         ) : (
           others.map((d) => {
+            const displayName = deviceDisplayName(d.deviceId, d.name, s.devices ?? []);
             const peerRevoked = revokedByPeer.has(d.deviceId);
             const control = controlToggleState(d);
             const inbound = inboundToggleState(s.enabled, revokedControllers.has(d.deviceId));
@@ -481,23 +477,20 @@ export function MyDevicesPanel({
                       </div>
                     ) : (
                       <span className="truncate text-13 font-medium text-[var(--text-primary)]">
-                        {d.name}
+                        {displayName}
                       </span>
                     )}
                     <span className="break-words text-11 text-[var(--text-tertiary)]">
                       {deviceSubtitle(d, t, { isControlling })}
                     </span>
-                    <span className="break-all text-11 text-[var(--text-tertiary)]">
-                      {d.deviceId}
-                    </span>
                   </div>
                   {editingId !== d.deviceId && (
                     <div className="flex shrink-0 items-center gap-1">
-                      {canBeControlledPlatform(d.platform) && !peerRevoked && (
+                      {canBeControlledPlatform(d.platform, d.app) && !peerRevoked && (
                         <button type="button" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--surface-chip)] disabled:opacity-40"
                           disabled={!d.online || !d.remoteControlEnabled || !d.controlEnabled}
                           title={t('remoteDesktop.title')} aria-label={t('remoteDesktop.title')}
-                          onClick={() => void window.electronAPI.openRemoteDesktop({deviceId:d.deviceId,name:d.name}).catch(() => toast.error(t('remoteDesktop.connectionError')))}>
+                          onClick={() => void window.electronAPI.openRemoteDesktop({deviceId:d.deviceId,name:displayName}).catch(() => toast.error(t('remoteDesktop.connectionError')))}>
                           <Monitor size={16}/>
                         </button>
                       )}
@@ -505,7 +498,7 @@ export function MyDevicesPanel({
                         type="button"
                         onClick={() => {
                           setEditingId(d.deviceId);
-                          setEditingName(d.name);
+                          setEditingName(readableName(d.deviceId, d.name, ''));
                         }}
                         aria-label={t('settings.devices.rename')}
                         className="rounded-md p-1.5 text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-primary)]"
@@ -528,7 +521,7 @@ export function MyDevicesPanel({
                 {/* 两个方向控件。手机等「不可被控」的设备、以及对方已拒绝本机的设备,都不展示「我控制它」
                     (前者永远控不了;后者避免让用户看到一个控不了的选中态而纠结)。 */}
                 <div className="mt-3 flex flex-col gap-3 border-t border-[var(--border-default)] pt-3">
-                  {canBeControlledPlatform(d.platform) && !peerRevoked && (
+                  {canBeControlledPlatform(d.platform, d.app) && !peerRevoked && (
                     <ControlRow
                       label={t('settings.remoteControl.myDevices.controlIt')}
                       reason={controlReason}
@@ -537,7 +530,7 @@ export function MyDevicesPanel({
                         checked={control.checked}
                         onCheckedChange={(v) => void s.setDeviceControlEnabled(d.deviceId, v)}
                         aria-label={t('settings.remoteControl.deviceControlToggleAria', {
-                          name: d.name,
+                          name: displayName,
                         })}
                       />
                     </ControlRow>
@@ -553,7 +546,7 @@ export function MyDevicesPanel({
                       disabled={inbound.disabled}
                       onCheckedChange={(v) => void onInboundChange(d.deviceId, v)}
                       aria-label={t('settings.remoteControl.myDevices.allowInboundAria', {
-                        name: d.name,
+                        name: displayName,
                       })}
                     />
                   </ControlRow>
@@ -569,7 +562,7 @@ export function MyDevicesPanel({
           if (!open && !deletePending.current) setDeleteTarget(null);
         }}
         presentation="standard"
-        title={t('settings.devices.deleteTitle', { name: deleteTarget?.name ?? '' })}
+        title={t('settings.devices.deleteTitle', { name: deleteTarget ? deviceDisplayName(deleteTarget.deviceId, deleteTarget.name, s.devices ?? []) : '' })}
         description={t('settings.devices.deleteMessage')}
         confirmText={t('settings.devices.delete')}
         confirmVariant="destructive"

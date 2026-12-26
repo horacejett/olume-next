@@ -1,3 +1,4 @@
+import { deviceDisplayName } from '@/lib/deviceName';
 import { ProviderShareQuotaViewingContext, useProviderShareQuotaViewing } from '@/features/provider-share/useProviderShareWeeklyQuota';
 import { SpeedIcon } from './SpeedIcon';
 import { ComposerEffortTrigger, type ComposerEffortShortcut } from './ComposerEffortTrigger';
@@ -1823,7 +1824,7 @@ function ModelSelectorContentView({
       const groupSize = groupMembers ? providerGroupDeviceCount(groupMembers) : readProviderShareGroupSize(provider);
       const values = {
         provider: provider ? providerDisplayName(provider, t) : providerId,
-        device: device?.name || targetDeviceId,
+        device: deviceDisplayName(targetDeviceId, device?.name, remoteAgentDevices ?? []),
       };
       return groupSize != null
         ? t('newChat.modelSelector.unified.railRemoteProviderGroup', {
@@ -1869,12 +1870,11 @@ function ModelSelectorContentView({
         );
         return {
           kind: 'running',
-          deviceName: homeDeviceId ? remoteAgent?.homeDeviceName || homeDeviceId : null,
+          deviceName: homeDeviceId ? deviceDisplayName(homeDeviceId, remoteAgent?.homeDeviceName) : null,
           usage: provider ? { provider, scope: { deviceId: homeDeviceId ?? null } } : null,
         };
       }
-      const deviceName =
-        remoteAgentDevices?.find((device) => device.deviceId === location)?.name || location;
+      const deviceName = deviceDisplayName(location, undefined, remoteAgentDevices ?? []);
       // 别人分享的电脑：分享者的配额不对受邀者开放(模型列表里那一项本来也不显示)。
       if (isProviderShareAgentDeviceId(location)) return { kind: 'running', deviceName, usage: null };
       const provider = remoteDeviceCatalogs
@@ -3410,9 +3410,7 @@ function ModelSelectorContentView({
     const remoteBrowseDevice: UnifiedSelectionAgentDevice = remoteBrowse
       ? {
           deviceId: remoteBrowse.deviceId,
-          name:
-            remoteAgentDevices?.find((device) => device.deviceId === remoteBrowse.deviceId)?.name ||
-            remoteBrowse.deviceId,
+          name: deviceDisplayName(remoteBrowse.deviceId, undefined, remoteAgentDevices ?? []),
         }
       : null;
     // 选中直通带上这一行属于哪台电脑(仅远程 Agent 入口);落点不同由调用方连运行位置一起换。
@@ -3428,9 +3426,7 @@ function ModelSelectorContentView({
     const currentAgentDevice: UnifiedSelectionAgentDevice = remoteAgentDeviceId
       ? {
           deviceId: remoteAgentDeviceId,
-          name:
-            remoteAgentDevices?.find((device) => device.deviceId === remoteAgentDeviceId)?.name ||
-            remoteAgentDeviceId,
+          name: deviceDisplayName(remoteAgentDeviceId, undefined, remoteAgentDevices ?? []),
         }
       : null;
     // 已建任务浏览的不是 Agent 落点那台的目录:选中的行要连运行位置一起换,同引擎 / 跨引擎
@@ -3470,7 +3466,7 @@ function ModelSelectorContentView({
       const rowEffortValue = rowEffort === '' ? undefined : rowEffort;
       const agentDevice = {
         deviceId: targetDeviceId,
-        name: remoteAgentDevices?.find((device) => device.deviceId === targetDeviceId)?.name || targetDeviceId,
+        name: deviceDisplayName(targetDeviceId, undefined, remoteAgentDevices ?? []),
       };
       const dismissIfApplied = (applied: boolean) => {
         if (applied) {

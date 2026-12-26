@@ -121,6 +121,24 @@ afterEach(() => {
 });
 
 describe('multi-device recovery lifecycle', () => {
+  it('does not bootstrap a controller-only device via the directory or a later presence', async () => {
+    const list = vi.mocked(window.electronAPI.deviceLink.listDevices);
+    list.mockResolvedValue({ devices: [
+      { ...peers[0], app: 'other', platform: 'darwin' },
+      { ...peers[1], platform: 'web' },
+    ] as DeviceLinkDeviceView[] });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(list).toHaveBeenCalled();
+    for (const peer of peers) {
+      listeners.onPresenceChanged({ ...peer, deviceName: peer.name });
+    }
+    listeners.onPresenceChanged({ ...peers[0], deviceName: 'H5', deviceId: 'new', platform: 'web' });
+    await settle();
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   // 从冷启动恢复真实 hook 和离线队列，远程调用由设备专属替身接收。
   it.each(['main', 'sidebar'] as const)('恢复已持久化的稍后处理，只有主窗口在设备上线后写回 (%s)', async (role) => {
     setDataOwnerGeneration('test-owner', 3);

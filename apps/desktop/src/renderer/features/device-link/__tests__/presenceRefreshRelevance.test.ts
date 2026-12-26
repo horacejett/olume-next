@@ -42,6 +42,10 @@ function presence(over: Partial<DeviceLinkPresenceSnapshot> = {}): DeviceLinkPre
 }
 
 describe('shouldRefreshForPresence · 必须重拉', () => {
+  it('refreshes when the app changes, but tolerates old presence without an app', () => {
+    expect(shouldRefreshForPresence([view()], presence({ app: 'other' }), 'ready')).toBe(true);
+    expect(shouldRefreshForPresence([view({ app: 'olume' })], presence(), 'ready')).toBe(false);
+  });
   it('尚无首份目录(devices === null)', () => {
     expect(shouldRefreshForPresence(null, presence(), 'ready')).toBe(true);
   });
