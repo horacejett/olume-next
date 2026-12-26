@@ -4,13 +4,20 @@ import { expect, it, vi } from 'vitest';
 import { DeviceLinkError, FILE_PEER_CHANNEL, type DeviceLinkClient } from '@cindy/device-link';
 import { routeSessionPeers, type AgentNetSessionLinks } from '@cindy/agent-net';
 import { ensureInvokeLinkReady, invokeWithClosedLinkRecovery } from '../linkRecovery';
+import {
+  expireProviderMetadataFreshness, invalidateProviderMetadataContinuity, invokeProviderMetadataContinuity,
+} from '../providerMetadataContinuity';
+
+const account = vi.hoisted(() => ({ owner: 'owner-a' }));
+vi.mock('../../appSessionState.js', () => ({ activeOwnerScopeKey: () => account.owner, isAppSessionBoundaryPending: () => false }));
+vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => 'https://example.invalid' }));
 
 // Run the production adapter with only its host dependencies injected, without
 // importing Electron startup. The shared-client tests cover actual queue admission.
 const source = ts.createSourceFile('index.ts', readFileSync(new URL('../index.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
-const declaration = source.statements.find((node): node is ts.FunctionDeclaration =>
-  ts.isFunctionDeclaration(node) && node.name?.text === 'remoteInvoke')!;
-const compiled = ts.transpileModule(declaration.getText(source).replace(/^export /, ''), {
+const declarations = source.statements.filter((node): node is ts.FunctionDeclaration =>
+  ts.isFunctionDeclaration(node) && ['remoteInvoke', 'remoteInvokeLive', 'getRemoteLinkCloseEpoch'].includes(node.name?.text ?? ''));
+const compiled = ts.transpileModule(declarations.map(node => node.getText(source).replace(/^export /, '')).join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
@@ -19,6 +26,7 @@ type PeerInvoke = (peer: string, channel: string, args: unknown[]) => Promise<un
 function loadRemoteInvoke(overrides: Record<string, unknown>) {
   const dependencies = {
     DeviceLinkError, FILE_PEER_CHANNEL, ensureInvokeLinkReady, invokeWithClosedLinkRecovery,
+    invokeProviderMetadataContinuity, revokedByRemote: new Set<string>(),
     assertNotStandby: () => {},
     assertRemoteControlTargetEnabled: () => {},
     openLinkCloseEpochs: new Map<string, number>(),
@@ -194,7 +202,7 @@ it('rejects instead of throwing when a stored direct-connection invoke outlives 
 
 const withOpenLinkDecls = source.statements.filter((node): node is ts.FunctionDeclaration =>
   ts.isFunctionDeclaration(node) && [
-    'openRemoteLink', 'remoteInvoke', 'remoteBackgroundInvoke',
+    'openRemoteLink', 'remoteInvoke', 'remoteInvokeLive', 'remoteBackgroundInvoke',
     'backgroundInvokeDevice', 'closeRemoteLink',
     'getRemoteLinkCloseEpoch', 'captureRemoteControlTargetAccess', 'ensureRemoteInboxLink',
   ].includes(node.name?.text ?? ''));
@@ -206,6 +214,7 @@ const withOpenLinkCode = ts.transpileModule(
 function loadOpenLinkAdapters(overrides: Record<string, unknown>) {
   const dependencies = {
     DeviceLinkError, FILE_PEER_CHANNEL, ensureInvokeLinkReady, invokeWithClosedLinkRecovery,
+    invokeProviderMetadataContinuity, invalidateProviderMetadataContinuity,
     parseProviderSharePeer: () => null,
     activeOwnerScopeKey: () => 'owner', isAppSessionBoundaryPending: () => false,
     resolveRemoteAgentTargetWhenReady: async (id: string) => id,
@@ -481,3 +490,96 @@ it.each(['禁用', '撤权', '关闭', '重连', '离线', '链接换代', '等�
     expect(client.openLink).toHaveBeenCalledOnce();
   },
 );
+
+it('refreshes a reconnecting catalog through live adapters and keeps a connected sibling untouched', async () => {
+  invalidateProviderMetadataContinuity();
+  const catalogs = new Map([['desk', 'old'], ['laptop', 'steady']]);
+  const invoke = vi.fn(async (peer: string) => ({ ok: true, result: {
+    providers: [{ id: catalogs.get(peer) }], providerContinuity: { stale: false, remainingMs: 30 * 60_000 },
+  } }));
+  const remoteInvoke = loadRemoteInvoke({ client: { invoke } });
+  const background = loadBackgroundInvoke({ remoteInvoke, client: { isLinkReady: () => true } });
+  const read = async (peer: string) => (await background(peer, 'maker:provider:list', [])).result.providers[0].id;
+  expect(await read('desk')).toBe('old');
+  expect(await read('laptop')).toBe('steady');
+  catalogs.set('desk', 'new');
+  expect(await read('desk')).toBe('old');
+  expireProviderMetadataFreshness(undefined, ['laptop']);
+  expect(await Promise.all([read('desk'), read('desk'), read('laptop')])).toEqual(['new', 'new', 'steady']);
+  expect(invoke.mock.calls.map(([peer]) => peer)).toEqual(['desk', 'laptop', 'desk']);
+});
+
+it('does not cache a legacy response or serve a scoped peer from the ordinary catalog', async () => {
+  invalidateProviderMetadataContinuity();
+  let supportsContinuity = false;
+  const invoke = vi.fn(async () => ({ ok: true, result: {
+    providers: [{ id: 'test' }],
+    ...(supportsContinuity ? { providerContinuity: { stale: false, remainingMs: 30 * 60_000 } } : {}),
+  } }));
+  const read = loadRemoteInvoke({ client: { invoke }, isScopedPeer: (id: string) => id === 'shared' });
+  await read('desk', 'maker:provider:list', []);
+  await read('desk', 'maker:provider:list', []);
+  supportsContinuity = true;
+  await read('shared', 'maker:provider:list', []);
+  await read('shared', 'maker:provider:list', []);
+  expect(invoke).toHaveBeenCalledTimes(4);
+});
+
+it.each(['revoked', 'disabled', 'standby', 'caller', 'account'] as const)(
+  'does not return a remembered catalog or a delayed refresh after %s', async change => {
+    invalidateProviderMetadataContinuity();
+    const revokedByRemote = new Set<string>();
+    let changed = false;
+    const check = (kind: string) => { if (changed && kind === change) throw new Error('stopped'); };
+    const catalog = { ok: true, result: {
+      providers: [{ id: 'old' }], providerContinuity: { stale: false, remainingMs: 30 * 60_000 },
+    } };
+    let complete!: () => void;
+    const invoke = vi.fn(async () => catalog).mockImplementationOnce(async () => catalog)
+      .mockImplementationOnce(() => new Promise<typeof catalog>(resolve => { complete = () => resolve(catalog); }));
+    const send = loadRemoteInvoke({ client: { invoke }, revokedByRemote,
+      assertNotStandby: () => check('standby'), assertRemoteControlTargetEnabled: () => check('disabled') });
+    const read = () => send('desk', 'maker:provider:list', [], { preSend: () => check('caller') });
+    try {
+      await read();
+      expect((await read()).ok).toBe(true);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expireProviderMetadataFreshness('desk');
+      const pending = read();
+      await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+      changed = true;
+      if (change === 'revoked') revokedByRemote.add('desk');
+      if (change === 'account') account.owner = 'owner-b';
+      complete();
+      await expect(pending).rejects.toThrow();
+      if (change === 'account') {
+        await read();
+        expect(invoke).toHaveBeenCalledTimes(3);
+      } else {
+        await expect(read()).rejects.toThrow();
+        expect(invoke).toHaveBeenCalledTimes(2);
+      }
+    } finally { account.owner = 'owner-a'; invalidateProviderMetadataContinuity(); }
+  },
+);
+
+it('discards a closed peer’s snapshot before re-opening and does not reuse it after a refusal', async () => {
+  invalidateProviderMetadataContinuity();
+  const snapshot = { ok: true, result: {
+    providers: [{ id: 'old' }], providerContinuity: { stale: false, remainingMs: 30 * 60_000 },
+  } };
+  const denial = { ok: false, error: { code: 'PERMISSION_DENIED', message: 'Access revoked' } };
+  const invoke = vi.fn().mockResolvedValueOnce(snapshot).mockResolvedValueOnce(denial)
+    .mockRejectedValueOnce(new DeviceLinkError('NOT_CONNECTED', 'offline'));
+  const closeLink = vi.fn();
+  const { remoteBackgroundInvoke, closeRemoteLink } = loadOpenLinkAdapters({
+    client: { invoke, closeLink, isLinkReady: () => true, needsLinkRecovery: () => false },
+  });
+  const read = () => remoteBackgroundInvoke('desk', 'maker:provider:list', []);
+  await expect(read()).resolves.toMatchObject({ ok: true, result: { providers: [{ id: 'old' }] } });
+  closeRemoteLink('desk');
+  expect(closeLink).toHaveBeenCalledWith('desk', 'user');
+  await expect(read()).resolves.toEqual(denial);
+  await expect(read()).rejects.toThrow('offline');
+  expect(invoke).toHaveBeenCalledTimes(3);
+});
