@@ -365,8 +365,8 @@ function registerListToolsEntry(
       const descriptions = { ...HELPER_CATEGORY_DESCRIPTIONS };
       for (const t of visibleTools) {
         if (t.name === 'list_tasks') descriptions.history += ' 收件箱视图可查本机或指定电脑（list_tasks）。';
-        if (t.name === 'complete_sessions') descriptions.control += ' 将本机收件箱任务标记为完成（complete_sessions）。';
-        if (t.name === 'open_session') descriptions.control += ' 在当前电脑打开本机任务（open_session）。';
+        if (t.name === 'complete_sessions') descriptions.control += ' 将本机或同账号电脑的收件箱任务标记为完成（complete_sessions）。';
+        if (t.name === 'open_session') descriptions.control += ' 在当前电脑打开本机或同账号电脑的任务（open_session）。';
         counts[t.category] = (counts[t.category] ?? 0) + 1;
       }
       return {

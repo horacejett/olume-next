@@ -1917,6 +1917,43 @@ export function getRemoteLinkCloseEpoch(deviceId: string): number {
   return openLinkCloseEpochs.get(deviceId) ?? 0;
 }
 
+/** 整次收件箱操作绑定同一连接。首次建链由 ensureRemoteInboxLink 负责，重连后须重新发起。 */
+export function captureRemoteControlTargetAccess(deviceId: string): () => void {
+  const originalClient = client;
+  const connection = originalClient?.connectionFor(deviceId);
+  const connectionEpoch = connection?.getConnectionEpoch();
+  const closeEpoch = getRemoteLinkCloseEpoch(deviceId);
+  let linkGeneration: number | undefined;
+  return () => {
+    assertRemoteControlTargetEnabled(deviceId);
+    if (revokedByRemote.has(deviceId)) throw new DeviceLinkError('ACCESS_REVOKED', 'access revoked by target device');
+    if (!originalClient || client !== originalClient || !connection || connection.getStatus() !== 'online' ||
+        connection !== client.connectionFor(deviceId) || connection.getConnectionEpoch() !== connectionEpoch ||
+        getRemoteLinkCloseEpoch(deviceId) !== closeEpoch) {
+      throw new DeviceLinkError('NOT_CONNECTED', 'Remote task link changed');
+    }
+    if (linkGeneration !== undefined && (!client.isLinkReady(deviceId) || client.needsLinkRecovery(deviceId) ||
+        client.getPeerLinkGeneration(deviceId) !== linkGeneration)) {
+      throw new DeviceLinkError('LINK_NOT_OPEN', 'Remote inbox link changed');
+    }
+    if (client.isLinkReady(deviceId) && client.hasActiveOutboundLink?.(deviceId) && !client.needsLinkRecovery(deviceId)) {
+      linkGeneration ??= client.getPeerLinkGeneration(deviceId);
+    }
+  };
+}
+
+/** 新设备可接受无链路的轻量读取，收件箱必须先取得被控端对本机的 link-accept。 */
+export async function ensureRemoteInboxLink(deviceId: string, preSend: () => void): Promise<void> {
+  preSend();
+  if (!client?.isLinkReady(deviceId) || !client.hasActiveOutboundLink?.(deviceId) || client.needsLinkRecovery(deviceId)) {
+    await openRemoteLink(deviceId, { observed: false, preSend });
+    preSend();
+  }
+  if (!client?.isLinkReady(deviceId) || client.needsLinkRecovery(deviceId)) {
+    throw new DeviceLinkError('LINK_NOT_OPEN', 'Remote inbox link unavailable');
+  }
+}
+
 /**
  * 控制端:向目标设备发起控制链路(link-open → link-accept)。
  *

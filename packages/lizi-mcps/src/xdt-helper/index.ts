@@ -123,7 +123,7 @@ export {
   registerListWorkdirsTool,
   type ListWorkdirsToolDeps,
 } from './list_workdirs.js';
-export { registerCompleteSessionsTool, type CompleteSessionsDeps } from './complete_sessions.js';
+export { registerCompleteSessionsTool, type CompleteSessionsDeps, type CompleteSessionItem, type CompleteSessionsResult } from './complete_sessions.js';
 export { registerOpenSessionTool, type OpenSessionDeps } from './open_session.js';
 export { registerListTasksTool, type ListTasksToolDeps } from './list_tasks.js';
 export {

@@ -3,7 +3,8 @@ import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 
-import { openMainWindowSession, setDeepLinkMainWindow } from '../../main/deepLink';
+import { isSessionDeviceId } from '../../shared/deepLinkSchemes';
+import { handleIncomingDeepLink, openMainWindowSession, setDeepLinkMainWindow } from '../../main/deepLink';
 
 vi.mock('electron', () => ({ app: { focus: vi.fn() }, BrowserWindow: class {} }));
 vi.mock('../../main/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() }) }));
@@ -21,12 +22,13 @@ const compiled = ts.transpileModule(`const bridge = {${source.slice(start, end)}
 
 function connect() {
   let listener: ((payload: unknown) => void) | undefined;
-  const bridge = new Function('fanOutDeepLinkNavigate', 'isDeepLinkProviderConnectId', `${compiled}; return bridge;`)(
+  const bridge = new Function('fanOutDeepLinkNavigate', 'isDeepLinkProviderConnectId', 'isSessionDeviceId', `${compiled}; return bridge;`)(
     (callback: (payload: unknown) => void) => {
       listener = callback;
       return () => { listener = undefined; };
     },
     () => false,
+    isSessionDeviceId,
   ) as { onDeepLinkNavigate(callback: (payload: unknown) => void): () => void };
   const received: unknown[] = [];
   bridge.onDeepLinkNavigate((payload) => received.push(payload));
@@ -55,6 +57,17 @@ describe('Agent Island click id across the preload deep-link bridge', () => {
       { type: 'session', id: 'lane-1', islandEntryId: '42' },
       { type: 'session', id: 'plain-1' },
     ]);
+  });
+
+  it('保留已指定的远程设备，丢弃来源无效的整条导航，不能降级到本机', () => {
+    const { received, deliver } = connect();
+    for (const deviceId of [null, 1, '', '  ', 'local', 'all', 'bad::host', 'x'.repeat(257)]) {
+      deliver({ type: 'session', id: 'same', deviceId });
+    }
+    const remote = { type: 'session', id: 'same', deviceId: 'studio', messageClientId: 'm-1' };
+    deliver(remote);
+    handleIncomingDeepLink('olume-next://session/same?message=m-1&device=studio', 'open-url');
+    expect(received).toEqual([remote, remote]);
   });
 
   it('drops a malformed click id but still navigates', () => {

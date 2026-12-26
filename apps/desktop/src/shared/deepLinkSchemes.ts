@@ -1,13 +1,8 @@
 /**
  * deepLinkSchemes — 深链 scheme 的 main / renderer 共用单点。
  *
- * scheme 事实源在 `@cindy/maker-shared/brand-identity`(`BRAND_IDENTITY.primaryScheme`
- * + `legacySchemes`,2026-07 品牌翻转后为 cindy 主 + xdt-maker 历史);本模块把它
- * 派生成解析 / 生成两侧需要的形态,双端(src/main、src/renderer)只从这里取值,
- * 不再各自硬编码字面量:
- *  - **生成**:新链接一律用主 scheme(`buildDeepLink` / `DEEP_LINK_URL_PREFIX`);
- *  - **解析**:主 + 历史 scheme 都认(`matchDeepLinkPrefix` / 正则 scheme 组),
- *    存量消息里的 `xdt-maker://` 老链接永远可点。
+ * 从 maker-shared 的品牌配置派生主进程和渲染进程共用的链接前缀。
+ * 生成使用主协议，解析只认已注册协议。OLume 当前只注册 olume-next。
  *
  * ⚠️ 边界:这里只管**深链**(OS 级注册的 `<scheme>://session|project|focus/...`)。
  * `xdt-image://` / `xdt-file://` 等进程内资源 scheme 是 B 类永久标识符,与品牌
@@ -22,7 +17,7 @@ export const DEEP_LINK_PRIMARY_SCHEME: string = BRAND_IDENTITY.primaryScheme;
 /** 解析 / OS 注册需要认的全部 scheme(主 + 历史),主 scheme 恒为首位。 */
 export const DEEP_LINK_SCHEMES: readonly string[] = allDeepLinkSchemes();
 
-/** 生成侧 URL 前缀:`cindy://`。 */
+/** 生成侧 URL 前缀:`olume-next://`。 */
 export const DEEP_LINK_URL_PREFIX = `${DEEP_LINK_PRIMARY_SCHEME}://`;
 
 /** 解析侧要认的全部 URL 前缀(与 DEEP_LINK_SCHEMES 同序,主前缀恒为首位)。 */
@@ -49,7 +44,7 @@ export function isDeepLinkProviderConnectId(value: unknown): value is string {
 }
 
 /**
- * 内嵌进匹配正则的 scheme 备选组源(非捕获):`(?:cindy|xdt-maker)`。
+ * 内嵌进匹配正则的 scheme 备选组源(非捕获):`(?:olume-next)`。
  * scheme 里的 `-` 在组内是字面量,其余字符按正则元字符防御性转义
  * (scheme 值来自 brand-identity,理论上永远是 [a-z-],转义只是兜底)。
  */
@@ -58,7 +53,7 @@ export const DEEP_LINK_SCHEME_RE_GROUP = `(?:${DEEP_LINK_SCHEMES.map((scheme) =>
 ).join('|')})`;
 
 /**
- * url 若以任一深链前缀(`cindy://` / `xdt-maker://`)开头,返回命中的前缀;
+ * url 若以任一深链前缀开头,返回命中的前缀;
  * 否则 null。解析端一律用它取前缀长度切片,**禁止**按固定字面量长度切
  * (双 scheme 长度不同,写死长度会切错)。
  */
@@ -70,12 +65,18 @@ export function matchDeepLinkPrefix(url: string): string | null {
   return null;
 }
 
+// 对齐新窗口 IPC parseOptionalDeviceLinkDeviceId 的长度和边界，不把错误来源改投本机。
+export function isSessionDeviceId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value &&
+    value !== 'local' && value !== 'all' && !value.includes('::');
+}
+
 /** url 是否是本产品深链(任一 scheme)。 */
 export function isDeepLinkUrl(url: string): boolean {
   return matchDeepLinkPrefix(url) !== null;
 }
 
-/** WHATWG `URL.protocol`(形如 `cindy:`,带冒号)是否属于本产品深链 scheme。 */
+/** WHATWG `URL.protocol`(形如 `olume-next:`,带冒号)是否属于本产品深链 scheme。 */
 export function isDeepLinkProtocol(protocol: string): boolean {
   return DEEP_LINK_SCHEMES.some((scheme) => protocol === `${scheme}:`);
 }
@@ -87,9 +88,9 @@ export function textContainsDeepLink(text: string): boolean {
 
 /**
  * 剥掉「任一 scheme 前缀 + 指定路径前缀」,返回剩余部分;不匹配 → null。
- * 例:stripDeepLinkPathPrefix('xdt-maker://session/abc?x=1', 'session/')
- * → 'abc?x=1';stripDeepLinkPathPrefix('cindy://project/x', 'session/') → null。
- * 注意剩余部分可能是空串(`cindy://session/`),调用方自行判空。
+ * 例:stripDeepLinkPathPrefix('olume-next://session/abc?x=1', 'session/')
+ * → 'abc?x=1';stripDeepLinkPathPrefix('olume-next://project/x', 'session/') → null。
+ * 注意剩余部分可能是空串(`olume-next://session/`),调用方自行判空。
  */
 export function stripDeepLinkPathPrefix(url: string, pathPrefix: string): string | null {
   const schemePrefix = matchDeepLinkPrefix(url);

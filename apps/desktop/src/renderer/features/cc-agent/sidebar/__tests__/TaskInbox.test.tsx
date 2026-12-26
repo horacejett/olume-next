@@ -630,6 +630,31 @@ describe('clearing Pending', () => {
     onSessionClick: () => {}, onRename: () => {}, onTogglePin: () => {}, onScheduleAction: () => {},
   });
 
+  it('工作树完成后显示在已完成分区，清除静默并收到新活动后回到收件箱', () => {
+    const completed = task('wt', {
+      worktreePath: '/repo/task', lastTurnInboxPolicy: 'silent', inboxHandledAt: '2026-12-24T08:00:00Z',
+    });
+    const view = render(<TaskInbox {...base([completed])} />);
+    const sections = () => Array.from(view.container.querySelectorAll('section'), section =>
+      section.querySelector('[data-testid="row"]')?.textContent ?? null);
+    expect(sections()).toEqual([null, null, null, 'wt']);
+
+    const active = { ...completed, lastTurnInboxPolicy: null, lastActivityAt: '2026-12-24T08:01:00Z' };
+    view.rerender(<TaskInbox {...base([active])} />);
+    expect(sections()).toEqual(['wt', null, null, null]);
+  });
+
+  it('已完成的工作树行显示恢复操作', async () => {
+    const { TaskInboxRowActions } = await vi.importActual<typeof import('../TaskInboxRowActions')>('../TaskInboxRowActions');
+    const completed = task('wt', {
+      worktreePath: '/repo/task', lastTurnInboxPolicy: 'silent', inboxHandledAt: '2026-12-24T08:00:00Z',
+    });
+    const onAction = vi.fn();
+    render(<TaskInboxRowActions session={completed} onAction={onAction} />);
+    await userEvent.click(screen.getByRole('button', { name: 'ccAgent.sidebar.inbox.restore' }));
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('wt', 'unarchive');
+  });
+
   it('shows the cleared encouragement without confetti on Done and restores on cancel', async () => {
     let finish!: (result: 'handled') => void;
     const props = base([task('a')], () => new Promise<'handled'>(resolve => { finish = resolve; }));

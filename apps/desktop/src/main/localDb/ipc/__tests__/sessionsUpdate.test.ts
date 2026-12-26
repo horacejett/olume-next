@@ -1,3 +1,6 @@
+import { createIpcError } from '../../../../shared/ipc-errors.js';
+import { runDeviceLinkInvokeContext } from '../../../device-link/invoke-context.js';
+import { completeRemoteInboxOnDesktop } from '../../completeSessions.desktop.js';
 import { TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE } from '../../archiveBusyGuard.js';
 import { BUNDLED_CATALOG, buildUserProvider } from '@cindy/model-providers';
 import { configureSessionModelInterfaceStorage, sessionModelInterface } from '../../../maker-host/session-model-interface.js';
@@ -83,6 +86,8 @@ const h = vi.hoisted(() => ({
   ),
   captureOwnerScope: false,
   ownerCurrent: true,
+  userId: 'owner-a',
+  dbReplaced: false,
   requestRecycle: vi.fn(async () => undefined),
   routeLock: vi.fn(async <T>(_sessionId: string, task: () => Promise<T>): Promise<T> =>
     task(),
@@ -113,6 +118,8 @@ vi.mock('@cindy/maker-core/pi-subagent-runs', () => ({
   clearPiSubagentDeletedTombstone: h.clearPiSubagentDeletedTombstone,
 }));
 vi.mock('../../../appSessionState', () => ({
+  activeOwnerScopeKey: () => h.ownerCurrent ? 'owner-a' : 'another-owner',
+  isAppSessionBoundaryPending: () => false,
   getActiveAppSession: () => ({ dataOwnerId: 'owner-a', generation: 1 }),
   ownerScopedUserDataPath: (...parts: string[]) => path.join(h.userDataDir!, ...parts),
 }));
@@ -120,7 +127,8 @@ vi.mock('../../../logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 vi.mock('../../client/current', () => ({
-  getCurrentDbClientSnapshot: () => h,
+  getCurrentDbClientSnapshot: () => h.dbReplaced ? { ...h } : h,
+  isDbClientNotReadyError: () => false,
   getDbClient: () => h.client,
   getCurrentDbClientUserId: () => 'test-user',
 }));
@@ -157,7 +165,9 @@ vi.mock('../../../security/trustedAppRenderer.js', () => ({
     !w.isDestroyed() && w.trusted !== false,
 }));
 vi.mock('../../agentIslandSessionPatch', () => ({ notifyAgentIslandSessionPatch: vi.fn() }));
-vi.mock('../../../messagePersistBroadcaster', () => ({ noteSessionClearBoundary: vi.fn() }));
+vi.mock('../../../messagePersistBroadcaster', () => ({ noteSessionClearBoundary: vi.fn(), whenTurnErrorPersisted: vi.fn() }));
+vi.mock('../../../scheduler-host/index.js', () => ({ getScheduleStorageIfInitialized: () => null }));
+vi.mock('../messages.js', () => ({ broadcastMessageRow: vi.fn() }));
 vi.mock('../../toolResultCompaction.js', () => ({
   compactSessionToolResultsBestEffort: h.compactSessionToolResultsBestEffort,
 }));
@@ -363,6 +373,7 @@ beforeEach(() => {
   h.upsertRecentWorkdir.mockImplementation(async () => true);
   h.captureOwnerScope = false;
   h.ownerCurrent = true;
+  h.dbReplaced = false;
   h.requestRecycle.mockResolvedValue(undefined);
   h.handlers.clear();
   h.windows = [];
@@ -1901,6 +1912,148 @@ describe('terminal intent during session creation', () => {
 
 });
 
+// 移植 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.），通过受控端真实 IPC 和内存数据库核验回执。
+describe('同账号设备完成收件箱任务', () => {
+  const sessionId = 'codex-local';
+  const channel = 'local-db:sessions:patch-meta';
+  let shared: boolean;
+  let busy: boolean;
+  let connected: boolean;
+  const complete = (id = sessionId) => runDeviceLinkInvokeContext({
+    controllerDeviceId: 'desktop', channel,
+    assertTaskActionAccess: () => {
+      if (!connected) throw createIpcError('PERMISSION_DENIED', '已断线');
+    },
+  }, () => invokePatchMeta(id, { completeInbox: true }));
+
+  beforeEach(() => {
+    shared = busy = false;
+    connected = true;
+    h.captureOwnerScope = true;
+    h.sqlite!.exec(`
+      ALTER TABLE messages ADD COLUMN agent_kind TEXT;
+      CREATE TABLE schedules (status TEXT, target_session_id TEXT);
+      CREATE TABLE orca_teams (id TEXT, lead_session_id TEXT, status TEXT);
+      CREATE TABLE orca_workers (session_id TEXT, team_id TEXT, execution_device_id TEXT);
+      CREATE TABLE bot_session_links (session_id TEXT);
+      CREATE TABLE im_bindings (target_session_id TEXT);
+      CREATE TABLE shared_task_events (shared_task_id TEXT, session_id TEXT, revision INTEGER,
+        kind TEXT, terminal INTEGER, snapshot TEXT, recorded_at INTEGER,
+        PRIMARY KEY (shared_task_id, kind, revision));
+    `);
+    Object.assign(h.client!, { tx: async (name: string, args: unknown) => runDbTransaction(h.sqlite!, { name, args }) });
+    registerSessionIpc(undefined, {
+      completeInbox: (id, assertAccess) => completeRemoteInboxOnDesktop(id, assertAccess, {
+        isShared: () => shared,
+        isBusyForArchive: () => busy,
+      }),
+    });
+  });
+
+  it('拒绝本地调用、没有分发器授权的来源、跨设备 ID 和混合字段', async () => {
+    await expect(invokePatchMeta(sessionId, { completeInbox: true })).rejects.toThrow('[PERMISSION_DENIED]');
+    await expect(runDeviceLinkInvokeContext({ controllerDeviceId: 'desktop', channel },
+      () => invokePatchMeta(sessionId, { completeInbox: true }))).rejects.toThrow('[PERMISSION_DENIED]');
+    await expect(complete('other::task')).rejects.toThrow('[INVALID_PARAMS]');
+    await expect(runDeviceLinkInvokeContext({ controllerDeviceId: 'desktop', channel, assertTaskActionAccess: vi.fn() },
+      () => invokePatchMeta(sessionId, { completeInbox: true, status: 'archived' }))).rejects.toThrow('[INVALID_PARAMS]');
+    expect(h.requestRecycle).not.toHaveBeenCalled();
+  });
+
+  it('置顶任务仅处理并清理已观察到的错误，断线重试不刷新处理时间或清理新告警', async () => {
+    h.sqlite!.prepare('UPDATE sessions SET pinned_at = ? WHERE id = ?').run(1, sessionId);
+    const addError = h.sqlite!.prepare('INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    addError.run('error-message', 'error-client', sessionId, 'error', JSON.stringify({ message: 'test error' }), 1);
+    const result = await complete();
+    expect(result).toMatchObject({ ok: true, changed: [{ sessionId, mode: 'handled', inboxHandledAt: expect.any(String) }] });
+    expect(h.sqlite!.prepare('SELECT status, inbox_handled_at IS NOT NULL AS handled FROM sessions WHERE id = ?').get(sessionId))
+      .toEqual({ status: 'active', handled: 1 });
+    const error = h.sqlite!.prepare("SELECT json_extract(content, '$.dismissed') AS dismissed FROM messages WHERE id = ?");
+    expect(error.get('error-message')).toEqual({ dismissed: 1 });
+    h.sqlite!.prepare('UPDATE sessions SET inbox_handled_at = 4 WHERE id = ?').run(sessionId);
+    // 处理后取消置顶也不能让相同请求误归档。
+    h.sqlite!.prepare('UPDATE sessions SET pinned_at = NULL WHERE id = ?').run(sessionId);
+    addError.run('new', 'client', sessionId, 'error', JSON.stringify({ message: 'new error' }), 5);
+    await expect(complete()).resolves.toMatchObject({
+      ok: true, changed: [{ sessionId, mode: 'handled', inboxHandledAt: new Date(4).toISOString() }],
+    });
+    expect(error.get('new')).toEqual({ dismissed: null });
+    h.sqlite!.prepare('UPDATE sessions SET pinned_at = 1, last_activity_at = 6 WHERE id = ?').run(sessionId);
+    await expect(complete()).resolves.toMatchObject({ ok: true, changed: [{ sessionId, mode: 'handled' }] });
+    expect(error.get('new')).toEqual({ dismissed: 1 });
+    expect(h.requestRecycle).not.toHaveBeenCalled();
+  });
+
+  it('只为工作树保留的任务静默处理并广播，未回收目录', async () => {
+    h.sqlite!.prepare("UPDATE sessions SET worktree_path = '/repo/wt' WHERE id = ?").run(sessionId);
+    await expect(complete()).resolves.toMatchObject({ ok: true, changed: [{ sessionId, mode: 'handled' }] });
+    expect(h.sqlite!.prepare('SELECT status, last_turn_inbox_policy AS policy FROM sessions WHERE id = ?').get(sessionId))
+      .toEqual({ status: 'active', policy: 'silent' });
+    expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
+      sessionId, patch: { inboxHandledAt: expect.any(String), lastTurnInboxPolicy: 'silent' },
+    }, { dataOwnerId: 'owner-a', generation: 1 });
+    expect(h.requestRecycle).not.toHaveBeenCalled();
+  });
+
+  it('拒绝历史上仍以 desktop 来源存储的 ACP 任务', async () => {
+    h.sqlite!.prepare("UPDATE sessions SET agent_kind = 'acp' WHERE id = ?").run(sessionId);
+    await expect(complete()).resolves.toMatchObject({
+      ok: false, errorCode: 'NOT_FOUND', failedSessionId: sessionId, changed: [],
+    });
+    expect(h.requestRecycle).not.toHaveBeenCalled();
+  });
+
+  it('普通任务归档，已归档任务重试不二次回收', async () => {
+    const receipt = { ok: true, changed: [{ sessionId, mode: 'archived' }] };
+    await expect(complete()).resolves.toMatchObject(receipt);
+    await expect(complete()).resolves.toMatchObject(receipt);
+    expect(h.requestRecycle).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['账号切换', () => { h.ownerCurrent = false; }, 'OWNER_CHANGED'],
+    ['同账号更换数据库', () => { h.dbReplaced = true; }, 'OWNER_CHANGED'],
+    ['断线', () => { connected = false; }, 'PERMISSION_DENIED'],
+    ['开始共享', () => { shared = true; }, 'PERMISSION_DENIED'],
+    ['任务开始运行', () => { busy = true; }, 'PRECONDITION_FAILED'],
+    ['共享索引未恢复', () => {
+      h.sqlite!.prepare("INSERT INTO shared_task_events(shared_task_id, session_id, terminal) VALUES ('share', ?, 0)").run(sessionId);
+    }, 'NOT_FOUND'],
+  ] as const)('锁内重验拒绝%s', async (_label, change, errorCode) => {
+    setSessionRouteLockImplementation(async (_id, task) => {
+      change();
+      return task();
+    });
+    await expect(complete()).resolves.toMatchObject({
+      ok: false, changed: [], failedSessionId: sessionId, remainingSessionIds: [], errorCode,
+    });
+    expect(h.requestRecycle).not.toHaveBeenCalled();
+    expect(h.sqlite!.prepare('SELECT status, inbox_handled_at AS handled FROM sessions WHERE id = ?').get(sessionId))
+      .toEqual({ status: 'active', handled: null });
+  });
+
+  it('写入后回执查询失败时不宣称拒绝，也不泄漏目标信息', async () => {
+    h.sqlite!.prepare('UPDATE sessions SET pinned_at = 1 WHERE id = ?').run(sessionId);
+    const query = vi.spyOn(sessionQueries, 'selectSessionWithCount').mockRejectedValueOnce(new Error('db worker RPC queue overloaded'));
+    try {
+      const result = await complete();
+      expect(result).toMatchObject({ ok: false, errorCode: 'REMOTE_RESULT_UNKNOWN', changed: [] });
+      expect(JSON.stringify(result)).not.toContain('overloaded');
+      expect(h.sqlite!.prepare('SELECT inbox_handled_at IS NOT NULL AS handled FROM sessions WHERE id = ?').get(sessionId))
+        .toEqual({ handled: 1 });
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it('写后撤权遮蔽已提交结果，不能向新账号返回标题与目录', async () => {
+    h.tapWindowBroadcast.mockImplementationOnce(() => { connected = false; });
+    const result = await complete();
+    expect(result).toMatchObject({ ok: false, errorCode: 'REMOTE_RESULT_UNKNOWN', changed: [] });
+    expect(JSON.stringify(result)).not.toContain('/old/dir');
+  });
+});
+
 describe('task snooze persistence', () => {
   it.each([invokeUpdate, invokePatchMeta])('saves deferral without activity or lifecycle effects', async (invoke) => {
     const snoozedUntil = new Date(Date.now() + 3600000).toISOString();
@@ -1921,12 +2074,15 @@ describe('task snooze persistence', () => {
   });
 
   it.each([invokeUpdate, invokePatchMeta])('returns a handled task to pending without unarchiving or clearing a newer completion through %o', async invoke => {
-    h.sqlite!.prepare('UPDATE sessions SET inbox_handled_at = 4 WHERE id = ?').run('codex-local');
+    h.sqlite!.prepare("UPDATE sessions SET inbox_handled_at = 4, last_turn_inbox_policy = 'silent' WHERE id = ?").run('codex-local');
     const reopen = (time: number) => invoke('codex-local', { inboxHandled: { reopen: new Date(time).toISOString() } });
     await expect(reopen(3)).rejects.toThrow('[PRECONDITION_FAILED]');
     await reopen(4);
-    expect(h.sqlite!.prepare('SELECT status, inbox_handled_at AS handled FROM sessions WHERE id = ?').get('codex-local'))
-      .toEqual({ status: 'active', handled: null });
+    expect(h.sqlite!.prepare('SELECT status, inbox_handled_at AS handled, last_turn_inbox_policy AS policy FROM sessions WHERE id = ?').get('codex-local'))
+      .toEqual({ status: 'active', handled: null, policy: null });
+    expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
+      sessionId: 'codex-local', patch: { inboxHandledAt: null, lastTurnInboxPolicy: null },
+    });
   });
 
   it.each([invokeUpdate, invokePatchMeta])('records inbox Done with the host clock through %o', async (invoke) => {

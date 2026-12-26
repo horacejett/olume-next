@@ -13,6 +13,9 @@ import { registerRoutinesIpc } from '../../routines/service.js';
 
 import { ipcMain } from 'electron';
 
+import { isSessionSharedTaskActive } from '../../device-link/sharedTaskDispatch.js';
+import { completeRemoteInboxOnDesktop } from '../completeSessions.desktop.js';
+import { isTaskBusyForArchive } from '../inboxBusy.desktop.js';
 import { closeDb, ensureReady, getCurrentUserId } from '../index';
 import { getCurrentDbClientUserId, tryGetDbClient } from '../client/current';
 import {
@@ -235,6 +238,10 @@ export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
   });
 
   registerSessionIpc(getCurrentDbClientUserId, {
+    completeInbox: (id, assertAccess) => completeRemoteInboxOnDesktop(id, assertAccess, {
+      isBusyForArchive: isTaskBusyForArchive,
+      isShared: isSessionSharedTaskActive,
+    }),
     resolveContextWindow: opts.resolveContextWindow,
     closeIdleSessionForMove: opts.closeIdleSessionForMove,
     isBusyForArchive: opts.isSessionTurnPendingCompletion,

@@ -1,16 +1,17 @@
-// 改编自 Cindy v0.1.198（Apache-2.0，Copyright 2026 XD Inc.）。
+// 改编自 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）。
 import type { CompleteSessionsDeps } from '@cindy/mcps';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import { isIpcError } from '../../shared/ipc-errors.js';
+import { createIpcError, isIpcError } from '../../shared/ipc-errors.js';
+import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { clearSessionAttention } from '../appBadgeService.js';
 import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../device-link/broadcast-tap.js';
 import { taskActionRevocationCode } from '../maker-ipc/taskActionAuthorization.js';
 import { getScheduleStorageIfInitialized } from '../scheduler-host/index.js';
 import { assertTaskNotBusyForArchive } from './archiveBusyGuard.js';
-import { isDbClientNotReadyError } from './client/current.js';
+import { getCurrentDbClientSnapshot, isDbClientNotReadyError } from './client/current.js';
 import type { DbClient } from './client/DbClient.js';
 import {
-  assertInboxCompletionTargetCurrent, completeSessionsInCore, markHandledInboxRunsRead,
+  assertInboxCompletionTargetCurrent, assertRemoteInboxCompletionCurrent, completeSessionsInCore, markHandledInboxRunsRead,
 } from './completeSessionsCore.js';
 import { inboxHandledWhere } from './inboxHandled.js';
 import { broadcastMessageRow } from './ipc/messages.js';
@@ -22,7 +23,9 @@ import { inboxTargetNotShared } from './sharedTasks.js';
 
 export interface InboxAccess {
   client: DbClient;
-  callerSessionId: string;
+  /** 受控端只有设备授权，本机工具必须提供调用会话。 */
+  callerSessionId?: string;
+  onInboxCommit?(): void;
   assertCurrent(id: string): void;
   verify(ids: string[]): Promise<void>;
   isShared(id: string): boolean;
@@ -49,7 +52,7 @@ function assertWritable(access: InboxAccess, sessionId: string) {
   assertTaskNotBusyForArchive(sessionId, access.isBusyForArchive);
 }
 
-async function markHandled(access: InboxAccess, sessionId: string, activity: string | null) {
+async function markHandled(access: InboxAccess, sessionId: string, activity: string | null, markSilent: boolean) {
   const { client } = access;
   const owner = captureDataOwnerBroadcastScope();
   const assertCommit = () => assertWritable(access, sessionId);
@@ -60,17 +63,24 @@ async function markHandled(access: InboxAccess, sessionId: string, activity: str
     storage?.listSidebarIndexRuns().catch(() => []),
   ]);
   await access.verify([sessionId]);
-  await assertInboxCompletionTargetCurrent(client.drizzle, sessionId, 'handled', activity);
+  const { row, handledAt } = await assertInboxCompletionTargetCurrent(client.drizzle, sessionId, 'handled', activity, {
+    markSilent, preserveHandled: !access.callerSessionId,
+  });
   assertCommit();
+  // 远端可能在收到回执前断线。持锁重读，重试不刷新时间，也不消掉后来的告警。
+  if (!access.callerSessionId && handledAt) {
+    return { title: row.title, workingDir: row.workingDir, inboxHandledAt: handledAt };
+  }
   const inboxGuard = and(
     inboxTargetNotShared(), isNull(sessions.hiddenAt), isNull(sessions.orcaRemoteLead),
+    access.callerSessionId ? undefined : sql`agent_kind IS NOT 'acp'`,
     isNull(sessions.remoteHostId), isNull(sessions.agentDeviceId),
     sql`orca_role IS NOT 'worker' AND source NOT IN ('bot', 'shared', 'plugin', 'review', 'side-chat')
       AND NOT EXISTS (SELECT 1 FROM bot_session_links WHERE session_id = sessions.id)
       AND NOT EXISTS (SELECT 1 FROM im_bindings WHERE target_session_id = sessions.id)`,
   );
   const updated = await patchSessionMetaInDb(sessionId, { inboxHandled: activity }, {
-    routeLockHeld: true, beforeWrite: assertCommit, inboxGuard,
+    routeLockHeld: true, beforeWrite: assertCommit, inboxGuard, markSilent, onInboxCommit: access.onInboxCommit,
   });
   const inboxHandledAt = updated.inboxHandledAt ?? null;
   const result = { title: updated.title ?? null, workingDir: updated.workingDir ?? null, inboxHandledAt };
@@ -119,22 +129,24 @@ export async function completeSessionsOnDesktop(
   const { changed, error } = await completeSessionsInCore(sessionIds, {
     db,
     callerSessionId: access.callerSessionId,
+    preserveHandled: !access.callerSessionId,
     isShared: access.isShared,
     isBusyForArchive: access.isBusyForArchive,
     beforeMutation: id => access.verify([id]),
-    patchInboxHandled: (id, activity) => withSessionRouteLock(id, () => markHandled(access, id, activity)),
+    patchInboxHandled: (id, activity, options) =>
+      withSessionRouteLock(id, () => markHandled(access, id, activity, options?.markSilent === true)),
     archiveSession: async (id, activity) => {
       const [row] = await setSessionsStatusInDb([id], 'archived', async () => {
         await access.verify([id]);
-        await assertInboxCompletionTargetCurrent(db, id, 'archived', activity);
+        await assertInboxCompletionTargetCurrent(db, id, 'archived', activity, { preserveHandled: !access.callerSessionId });
         assertWritable(access, id);
-      }, activity);
+      }, activity, access.onInboxCommit);
       return row;
     },
   });
   // 提交后再切号或换输入时保留已处理的 ID，不能把旧账号的标题和目录带到新一轮。
   try {
-    access.assertCurrent(access.callerSessionId);
+    if (access.callerSessionId) access.assertCurrent(access.callerSessionId);
   } catch {
     for (const item of changed) {
       item.title = null;
@@ -148,4 +160,56 @@ export async function completeSessionsOnDesktop(
       ? sessionIds.filter(id => id !== error.sessionId)
       : sessionIds.slice(sessionIds.indexOf(error.sessionId) + 1),
   };
+}
+
+/** 受控端只接受分发器已授权的单个本机任务，按当前账号重新取数和判定。 */
+export async function completeRemoteInboxOnDesktop(
+  sessionId: string,
+  assertAccess: () => void,
+  deps: Pick<InboxAccess, 'isShared' | 'isBusyForArchive'>,
+): ReturnType<CompleteSessionsDeps['completeSessions']> {
+  const failure = (errorCode: string, message: string) => ({
+    ok: false as const, changed: [], failedSessionId: sessionId, remainingSessionIds: [], errorCode, message,
+  });
+  const unknownOutcome = () => failure('REMOTE_RESULT_UNKNOWN', '无法确认目标电脑的处理结果，请重新查询任务。');
+  let committed = false;
+  try {
+    const snapshot = getCurrentDbClientSnapshot();
+    if (!snapshot || isAppSessionBoundaryPending()) return failure('HOST_NOT_READY', '目标电脑尚未就绪。');
+    const owner = activeOwnerScopeKey();
+    const assertCurrent = (id: string) => {
+      if (!snapshot.userId || isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner ||
+          getCurrentDbClientSnapshot() !== snapshot || snapshot.userId !== getActiveAppSession().dataOwnerId) {
+        throw createIpcError('OWNER_CHANGED', 'Host account changed before inbox completion');
+      }
+      try {
+        assertAccess();
+      } catch {
+        throw createIpcError('PERMISSION_DENIED', '当前设备授权已失效。');
+      }
+      if (id !== sessionId || deps.isShared(id)) throw createIpcError('PERMISSION_DENIED', '无法操作这个任务。');
+    };
+    const db = snapshot.client.drizzle;
+    const verify = async () => {
+      assertCurrent(sessionId);
+      const [target] = await db.select({ id: sessions.id }).from(sessions)
+        .where(and(eq(sessions.id, sessionId), sql`agent_kind IS NOT 'acp'`, inboxTargetNotShared()));
+      assertCurrent(sessionId);
+      if (!target) throw createIpcError('NOT_FOUND', '找不到可操作的目标任务。');
+    };
+    const result = await completeSessionsOnDesktop([sessionId], {
+      ...deps, client: snapshot.client, assertCurrent, verify, onInboxCommit: () => { committed = true; },
+    });
+    if (!result.ok) {
+      if (committed || result.errorCode === 'INTERNAL') return unknownOutcome();
+      return failure(result.errorCode, '目标电脑拒绝完成这个任务。');
+    }
+    // 回执也受当前授权约束。包括无写入的幂等重试，都要确认结果仍属于同一任务。
+    assertCurrent(sessionId);
+    await assertRemoteInboxCompletionCurrent(db, sessionId, result.changed[0]);
+    assertCurrent(sessionId);
+    return result;
+  } catch (error) {
+    return committed ? unknownOutcome() : failure(inboxFailure(error).errorCode, '无法在目标电脑上完成这个任务。');
+  }
 }

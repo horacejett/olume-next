@@ -40,7 +40,7 @@
 
 import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
-import { parseProviderShareInvitationIntent, parseSharedTaskInvitationIntent } from '@cindy/device-link';
+import { isScopedPeer, parseProviderShareInvitationIntent, parseSharedTaskInvitationIntent } from '@cindy/device-link';
 import { createLogger } from './logger';
 import { registerWindowsDeepLinkName } from './deepLinkWindowsRegistration';
 import { getDataOwnerLifetime } from './appSessionState.js';
@@ -51,6 +51,7 @@ import {
   DEEP_LINK_SCHEMES,
   DEEP_LINK_URL_PREFIX,
   isDeepLinkProviderConnectId,
+  isSessionDeviceId,
   matchDeepLinkPrefix,
 } from '../shared/deepLinkSchemes';
 import { cancelProviderImport, createProviderImportDraftFromRest } from './provider-import/providerImport';
@@ -74,10 +75,11 @@ export type DeepLinkPayload =
   /** 供应商分享链接：原样交给 Renderer 的申请弹窗，由主进程命令再解析与核对区域。 */
   | { type: 'provider-share-join'; link: string }
   /**
+   * deviceId 是导航来源，不授予目标电脑的读写权限。
    * islandEntryId 只由主进程的灵动岛点击写入(URL 解析从不产生它),标识这一次点击,
    * 供 renderer 在导航落地后申请处置被点的那张卡。
    */
-  | { type: 'session'; id: string; messageClientId?: string; islandEntryId?: string }
+  | { type: 'session'; id: string; deviceId?: string; messageClientId?: string; islandEntryId?: string }
   | { type: 'project'; workingDir: string }
   /**
    * 由 --open-folder argv 触发的 "新建对话 + 预填工作目录"。
@@ -146,11 +148,14 @@ export function parseDeepLink(url: string): DeepLinkPayload | null {
   }
   if (!decoded) return null;
   if (type === 'session') {
-    // session 深链支持消息锚点 `?message=<clientId>`(其余 type 维持剥 query 语义)。
-    const messageClientId = parseSessionMessageParam(rawValue);
-    return messageClientId
-      ? { type: 'session', id: decoded, messageClientId }
-      : { type: 'session', id: decoded };
+    const messageClientId = parseSessionQueryParam(rawValue, 'message');
+    const deviceId = parseSessionQueryParam(rawValue, 'device');
+    if (deviceId === null || (deviceId !== undefined && !validDeviceSession(decoded, deviceId))) return null;
+    return {
+      type: 'session', id: decoded,
+      ...(messageClientId ? { messageClientId } : {}),
+      ...(deviceId ? { deviceId } : {}),
+    };
   }
   if (type === 'project') {
     return { type: 'project', workingDir: decoded };
@@ -200,29 +205,33 @@ function parseSettingsConnectParam(rawValue: string): string | null | typeof INV
   return null;
 }
 
-/**
- * 从 session 深链的原始 value(`<id>?message=...#...`)里抽 `message` 参数。
- * 值为空 / 解码失败 → null(锚点非法不拖累 sessionId 本身的解析)。
- */
-function parseSessionMessageParam(rawValue: string): string | null {
-  const hashIdx = rawValue.indexOf('#');
-  const noHash = hashIdx >= 0 ? rawValue.slice(0, hashIdx) : rawValue;
+// 改编自 Cindy v0.1.206（Apache-2.0，Copyright 2026 XD Inc.）。
+// 未携带参数返回 undefined，带有错误值返回 null。错误的消息锚点可忽略，歧义设备不能忽略。
+function parseSessionQueryParam(rawValue: string, key: 'message' | 'device'): string | null | undefined {
+  const noHash = rawValue.split('#', 1)[0];
   const queryIdx = noHash.indexOf('?');
-  if (queryIdx < 0) return null;
-  const query = noHash.slice(queryIdx + 1);
-  for (const pair of query.split('&')) {
+  if (queryIdx < 0) return undefined;
+  let value: string | undefined;
+  for (const pair of noHash.slice(queryIdx + 1).split('&')) {
     const eqIdx = pair.indexOf('=');
-    if (eqIdx <= 0 || pair.slice(0, eqIdx) !== 'message') continue;
-    const rawParam = pair.slice(eqIdx + 1);
-    if (!rawParam) return null;
+    if (pair === key) return null;
+    if (eqIdx <= 0 || pair.slice(0, eqIdx) !== key) continue;
+    if (value !== undefined) return null;
     try {
-      const decoded = decodeURIComponent(rawParam);
-      return decoded || null;
+      value = decodeURIComponent(pair.slice(eqIdx + 1));
+      if (!value) return null;
+      if (key === 'message') return value;
     } catch {
       return null;
     }
   }
-  return null;
+  return value;
+}
+
+function validDeviceSession(sessionId: string, deviceId: string): boolean {
+  // 固定页面优先于动态路由，点段会在地址解析时被折叠。
+  return isSessionDeviceId(deviceId) && !isScopedPeer(deviceId) && !!sessionId &&
+    !['.', '..', 'boot', 'new', 'new-dialogue', 'scheduled'].includes(sessionId.toLowerCase());
 }
 
 /**
@@ -453,7 +462,8 @@ export function openMainWindowSession(
 }
 
 /** MCP 只允许同步交给当前账号的主页面，不把授权过的任务留给下次登录。 */
-export function openReadyMainWindowSession(sessionId: string, assertCurrent: () => void): boolean {
+export function openReadyMainWindowSession(sessionId: string, assertCurrent: () => void, deviceId?: string): boolean {
+  if (deviceId !== undefined && !validDeviceSession(sessionId, deviceId)) return false;
   const win = mainWindowRef;
   const receiver = navigationReceiver;
   if (!win || !receiver) return false;
@@ -473,7 +483,7 @@ export function openReadyMainWindowSession(sessionId: string, assertCurrent: () 
       return false;
     }
   };
-  const payload: DeepLinkPayload = { type: 'session', id: sessionId };
+  const payload: DeepLinkPayload = { type: 'session', id: sessionId, ...(deviceId ? { deviceId } : {}) };
   return whenReady(focusMainWindow) && whenReady(() => sendMainWindowMessage('deep-link:navigate', payload));
 }
 

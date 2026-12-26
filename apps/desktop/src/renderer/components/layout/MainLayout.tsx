@@ -101,6 +101,7 @@ import { useSidebarPeek } from '@/hooks/useSidebarPeek';
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { useRetainedRightSidebarMount } from '@/hooks/useRetainedRightSidebarMount';
 import { useRightSidebarResize } from '@/hooks/useRightSidebarResize';
+import { useOptionalAuthDeviceId } from '@/contexts/AuthContext';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
@@ -128,12 +129,13 @@ import {
   requestRightSidebarVisibility,
   shouldAnimateSidebarVisibilityRequest,
 } from '@/features/right-sidebar/lib/sidebarCommands';
+import { getProvisionalDraftTaskId } from '@/features/cc-agent/lib/provisionalDraftTaskId';
 import { requestSessionSwitch } from '@/features/cc-agent/lib/sessionSwitchCommands';
 import { makeFolderPickerNewMakerRouteState } from '@/features/cc-agent/lib/newMakerRouteState';
 import { makeGenericNewMakerRouteState } from '@/features/cc-agent/lib/genericNewMakerRouteState';
 import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { canonicalBotSessionId, ensureBotProfilesLoaded, getBotProfiles, useBotProfiles } from '@/features/bots/botStore';
-import { botRouteForOwnedSession, createSessionEntryNavigator, findBotProfileForSession, remoteBotRouteForSession, resolveBotRouteForSessionEntry } from '@/features/bots/botSessionOwners';
+import { botRouteForOwnedSession, createSessionEntryNavigator, findBotProfileForSession, remoteBotRouteForSession, remoteSessionEntryRoute, resolveBotRouteForSessionEntry } from '@/features/bots/botSessionOwners';
 import { cloudRemoteBots, withoutShadowedBots } from '@/features/bots/companionCloudPresentation';
 import { getCompanionCloudSnapshot } from '@/features/bots/companionCloudStore';
 import { readRemoteBots } from '@/features/bots/useRemoteBots';
@@ -566,17 +568,23 @@ function MainLayoutContent() {
   const currentPathRef = useRef(`${location.pathname}${location.search}`);
   currentPathRef.current = `${location.pathname}${location.search}`;
   const navigateToOrdinarySession = useCallback(
-    (sessionId: string, messageClientId?: string, isLatest: () => boolean = () => true) => {
+    (sessionId: string, messageClientId?: string, isLatest: () => boolean = () => true, deviceId?: string) => {
       // device-link 远程会话本地无 row:resolveSessionRoute 内部的 sessionService.get
       // 会 miss → 远程 Orca lead/worker 被当普通会话路由,CCAgentSessionView 再
       // redirect 到 orca 路由时会丢 searchJump 锚点。传入远程镜像的 session 对象,
       // 让 Orca 路由一步到位(Codex review P2,与 SessionLinkChip 同款处理)。
-      const deviceId = remoteProjectsStore.getSessionDeviceId(sessionId);
-      const remoteSession = remoteProjectsStore.getVisibleMergedRemoteSessions()
-        .find((s) => s.id === sessionId && s.deviceLinkDeviceId === deviceId) ?? null;
-      void resolveSessionRoute(sessionId, remoteSession).then((target) => {
-        if (!isLatest()) return;
-        const visibleSession = resolveAgentIslandVisibleSessionFromRouteTarget(target);
+      const resolveUnqualified = () => {
+        const origin = remoteProjectsStore.getSessionDeviceId(sessionId);
+        const remoteSession = remoteProjectsStore.getVisibleMergedRemoteSessions()
+          .find((s) => s.id === sessionId && s.deviceLinkDeviceId === origin) ?? null;
+        return resolveSessionRoute(sessionId, remoteSession);
+      };
+      // 显式指定了远端，不能由本机同名任务或伙伴投影改写来源。
+      const route = deviceId !== undefined
+        ? Promise.resolve(remoteSessionEntryRoute(readRemoteBots(), sessionId, deviceId, getProvisionalDraftTaskId()))
+        : resolveUnqualified();
+      void route.then((target) => {
+        if (!target || !isLatest()) return;
         if (messageClientId) {
           // 带消息锚点:即使已在目标路由也要 navigate——新的 location.state 才能
           // 触发 CCAgentSessionView 的 searchJump 消费 effect(定位 + 高亮)。
@@ -602,6 +610,8 @@ function MainLayoutContent() {
         // document.hasFocus() 守卫、竞态期不会上报,首个权限卡片会退回"必须先点窗口才收起"
         // 的旧 bug。worker deep link 直接按 route query 上报 [Lead, Worker]，普通会话
         // 上报单个 session；窗口 focus 稳定后 owner 组件继续维护同一份可见集合。
+        if (deviceId !== undefined) return;
+        const visibleSession = resolveAgentIslandVisibleSessionFromRouteTarget(target);
         if (isAgentIslandSupported()) {
           void window.electronAPI.agentIsland?.setVisibleSession?.(visibleSession);
         }
@@ -609,15 +619,32 @@ function MainLayoutContent() {
     },
     [navigate],
   );
-  const sessionEntryDepsRef = useRef({ navigate, navigateToOrdinarySession });
-  sessionEntryDepsRef.current = { navigate, navigateToOrdinarySession };
+  const selfDeviceId = useOptionalAuthDeviceId();
+  const sessionEntryDepsRef = useRef({ navigate, navigateToOrdinarySession, selfDeviceId });
+  sessionEntryDepsRef.current = { navigate, navigateToOrdinarySession, selfDeviceId };
   // One navigator for the layout's lifetime: its sequence must span re-renders so a
   // late lookup for an earlier notification cannot override a newer click.
   const [navigateToSession] = useState(() => createSessionEntryNavigator({
-    readKnownBotRoute: (sessionId) => {
+    captureOwner: () => {
+      const owner = getDataOwnerGeneration();
+      return () => isDataOwnerGenerationCurrent(owner);
+    },
+    isRemoteDevice: async (deviceId) => {
+      const self = sessionEntryDepsRef.current.selfDeviceId;
+      if (!getDataOwnerGeneration().dataOwnerId || !self) throw new Error('设备尚未就绪');
+      if (self === deviceId) return false;
+      const { devices } = await window.electronAPI.deviceLink.listDevices();
+      const targets = devices.filter(device => device.deviceId === deviceId);
+      if (targets.length !== 1 || targets[0].isSelf || !targets[0].online ||
+          !targets[0].remoteControlEnabled || !targets[0].controlEnabled) throw new Error('远程设备不可用');
+      return true;
+    },
+    canOpenLocal: sessionId => !remoteProjectsStore.getSessionDeviceId(sessionId),
+    readKnownBotRoute: (sessionId, localOnly) => {
       const cloud = getCompanionCloudSnapshot();
       const profiles = getBotProfiles();
       const local = botRouteForOwnedSession(profiles, sessionId);
+      if (localOnly) return local;
       const owner = findBotProfileForSession(profiles, sessionId);
       if (local && (!owner || local.route !== `/bots/${encodeURIComponent(owner.id)}`
         || withoutShadowedBots([owner], cloud).length)) return local;
@@ -641,8 +668,8 @@ function MainLayoutContent() {
     // 群专线没有可处置报错的横幅:目标地址提交后请 main
     // 处置这次点击的那张卡(main 只认最近一次点击与当时的卡片身份,见 BotSessionEntryTarget)。
     consumeAlert: requestIslandEntryAlertDisposal,
-    openOrdinary: (sessionId, messageClientId, isLatest) =>
-      sessionEntryDepsRef.current.navigateToOrdinarySession(sessionId, messageClientId, isLatest),
+    openOrdinary: (sessionId, messageClientId, isLatest, deviceId) =>
+      sessionEntryDepsRef.current.navigateToOrdinarySession(sessionId, messageClientId, isLatest, deviceId),
   }));
   navigateToSessionRef.current = navigateToSession;
   // 已提交的地址交给入口导航器:灵动岛卡片的处置等到目标地址真正提交后才发。
@@ -719,7 +746,7 @@ function MainLayoutContent() {
   const handleDeepLinkPayload = useCallback(
     (
       payload:
-        | { type: 'session'; id: string; messageClientId?: string; islandEntryId?: string }
+        | { type: 'session'; id: string; deviceId?: string; messageClientId?: string; islandEntryId?: string }
         | { type: 'project'; workingDir: string }
         | { type: 'new-session'; workingDir: string }
         | { type: 'share-import'; filePath: string }
@@ -748,7 +775,7 @@ function MainLayoutContent() {
         return;
       }
       if (payload.type === 'session') {
-        navigateToSession(payload.id, payload.messageClientId, payload.islandEntryId);
+        navigateToSession(payload.id, payload.messageClientId, payload.islandEntryId, payload.deviceId);
         return;
       }
       if (payload.type === 'project') {

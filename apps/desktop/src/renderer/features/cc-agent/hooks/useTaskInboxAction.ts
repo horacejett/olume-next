@@ -4,7 +4,7 @@ import { canArchiveUnsharedTask } from '../lib/taskArchiveSharing';
 import { canQueueOfflineSessionArchive } from '../lib/offlineSessionArchive';
 import { useTranslation } from 'react-i18next';
 import { isSharedTaskPeer } from '@cindy/device-link';
-import { isHandledImTask } from '@cindy/maker-shared/live-task-priority';
+import { isHandledCompletedTask } from '@cindy/maker-shared/live-task-priority';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { queueOfflineInboxComplete } from '@/features/device-link/offlineInboxIntentsStore';
 import { getSessionDeviceId, remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
@@ -89,7 +89,7 @@ export function useTaskInboxAction({ lifecycle, attachedSessionIds, viewedSessio
           return;
         }
       }
-      if (action === 'unarchive' && isHandledImTask(session)) {
+      if (action === 'unarchive' && isHandledCompletedTask(session)) {
         if (await markCompletedTaskHandled(sessionId, session, true)) return 'handled';
         if (current()) toast.error(t('ccAgent.sidebar.unarchiveFailed'));
         return;

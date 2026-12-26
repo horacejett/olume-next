@@ -143,6 +143,7 @@ import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import { withAgentNetMediaTarget } from './agentNetMediaRouting.js';
 import { fetchLocalMediaToOss } from './mediaFetch';
 import { assertBotHistoryFileAvailable, botHistoryFileUnavailable, fetchBotHistoryFile, getBotHistoryFileKind } from './botHistoryAudio.js';
+import { admitInboxInvoke, expiredInboxReceipt, inboxReceiptAccess, inboxSendGuard, isInboxInvoke } from './inboxInvoke.js';
 import { BOT_IMAGE_UNAVAILABLE, botImageAccess, fetchBotHistoryImage, isBotHistoryImage } from './botHistoryImage.js';
 import { MAX_SHARED_TASK_TOPICS, refreshSharedTaskPeer, releaseSharedTaskWatchesOnWorkdirChange } from './sharedTaskDispatch.js';
 import { admitSharedTaskFsWatchTopics } from './sharedTaskFileAccess.js';
@@ -425,7 +426,7 @@ function providerShareGuestAccess(controller: string): ReturnType<ProviderShareA
 
 /** Empty invalidation only, scoped to the currently authorized shared provider. Never subscribe guests to owner topics. */
 export function notifyProviderShareCatalogChanged(providerId: string): void {
-  for (const peer of acceptedLinkControllers) {
+  for (const peer of acceptedLinkControllers.keys()) {
     const catalogAccess = providerShareAccess?.catalogGuestAccess
       ? providerShareAccess.catalogGuestAccess(peer) : providerShareGuestAccess(peer);
     if (!isProviderSharePeer(peer) || catalogAccess?.providerId !== providerId) continue;
@@ -1062,7 +1063,10 @@ const remoteInvokeLinkEpoch = new Map<string, number>();
 /** Controllers that have demonstrated topic-subscription support in this process/account epoch. */
 const topicSubscriptionControllers = new Set<string>();
 /** 已成功 accept、尚未显式 close 的控制端；可无 active topic(现代重连等待 subscribe)。 */
-const acceptedLinkControllers = new Set<string>();
+const acceptedLinkControllers = new Map<string, {
+  token?: symbol;
+  owner: broadcastTap.DataOwnerBroadcastScope;
+}>();
 /**
  * 当前 active controller 所属的 relay connection generation。
  * DEVICE_OFFLINE 事件带 generation，旧 socket 的迟到事实不能清掉新链路。
@@ -1139,6 +1143,11 @@ function readConnectionEpoch(client: PeerLinks): number | undefined {
 }
 
 function markControllerLinkActive(client: PeerLinks, deviceId: string): void {
+  const token = client.getInboundSessionToken?.(deviceId);
+  const previous = acceptedLinkControllers.get(deviceId);
+  if (!previous || !token || previous.token !== token) {
+    acceptedLinkControllers.set(deviceId, { token, owner: broadcastTap.captureDataOwnerBroadcastScope() });
+  }
   const epoch = readConnectionEpoch(client);
   if (epoch !== undefined) controllerConnectionEpochByDevice.set(deviceId, epoch);
   const candidate = client as PeerLinks & {
@@ -2492,7 +2501,7 @@ export function dropAllControllers(
   const controllerIds = new Set([
     ...subscriptions.getControllerIds(),
     ...topicSubscriptionControllers,
-    ...acceptedLinkControllers,
+    ...acceptedLinkControllers.keys(),
     ...reportedControllerNameByDevice.keys(),
   ]);
   for (const dst of controllerIds) {
@@ -2599,7 +2608,7 @@ export function deactivateAllControllers(reason: string): void {
   const controllerIds = new Set([
     ...subscriptions.getControllerIds(),
     ...topicSubscriptionControllers,
-    ...acceptedLinkControllers,
+    ...acceptedLinkControllers.keys(),
     ...controllerConnectionEpochByDevice.keys(),
     ...controllerLinkGenerationByDevice.keys(),
     ...reportedControllerNameByDevice.keys(),
@@ -2819,7 +2828,6 @@ function handleLinkOpen(
       return;
     }
     markControllerLinkActive(client, src);
-    acceptedLinkControllers.add(src);
     flushRemoteInvokeResultOutbox(src);
     return;
   }
@@ -2864,7 +2872,6 @@ function handleLinkOpen(
       return;
     }
     markControllerLinkActive(client, src);
-    acceptedLinkControllers.add(src);
     topicSubscriptionControllers.add(src);
     subscriptions.updateControllerMetadata(src, sharedTask.author.displayName, sanitizeControllerCapabilities(payload?.capabilities));
     flushRemoteInvokeResultOutbox(src);
@@ -2920,7 +2927,6 @@ function handleLinkOpen(
   }
   markControllerLinkActive(client, src);
   subscriptions.clearHistoryViews(src);
-  acceptedLinkControllers.add(src);
   if (knownModernController) {
     subscriptions.updateControllerMetadata(src, name, capabilities);
   } else {
@@ -3444,6 +3450,10 @@ async function authorizeRemoteBotResult(
         await assertBotHistoryFileAvailable(args?.[0]);
       }
       await assertRemoteBotInvocationAllowed(args ?? [], channel);
+      if (isInboxInvoke(channel, args)) {
+        await inboxReceiptAccess(result.result).verify();
+        return result;
+      }
       return {
         ok: true,
         result: await projectRemoteSessionResult(
@@ -3452,6 +3462,7 @@ async function authorizeRemoteBotResult(
         ),
       };
     } catch (err) {
+      if (isInboxInvoke(channel, args)) return expiredInboxReceipt(channel);
       const message = err instanceof Error ? err.message : String(err);
       if (isDbWorkerOverloadedError(message) && isCompletedInvokeRetryableReadChannel(channel)) {
         return { ok: false, error: { code: 'BACKPRESSURE', message } };
@@ -3466,7 +3477,7 @@ function isBotTopicChannel(channel: string | undefined): boolean {
 }
 
 function needsBotResultCheck(channel?: string, args?: unknown[]): boolean {
-  return hasRemoteBotSessionLookup() || isBotTopicChannel(channel) ||
+  return isInboxInvoke(channel, args) || hasRemoteBotSessionLookup() || isBotTopicChannel(channel) ||
     (channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0]));
 }
 
@@ -3584,6 +3595,8 @@ function trySendInvokeResult(
   // 开关撤销和关后重开都使旧投影失效；关系仍有效不代表可继续发送旧额度。
   if (isProviderSharePeer(src) && channel === PROVIDER_SHARE_INSIGHTS_CHANNEL && result.ok
     && !providerShareAccess?.insightsCurrent?.(src, result.result)) result = PROVIDER_SHARE_ACCESS_FAILURE;
+  const inboxGuard = result.ok && isInboxInvoke(channel, args) ? inboxSendGuard(channel, result.result) : undefined;
+  if (inboxGuard && !inboxGuard.isAuthorized()) result = inboxGuard.revokedPayload;
   if (result.ok && channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0])) {
     try {
       botImageAccess(result.result).assertCurrent();
@@ -3593,7 +3606,8 @@ function trySendInvokeResult(
   }
   let candidate = result;
   try {
-    client.sendInvokeResult(src, requestId, candidate);
+    if (inboxGuard) client.sendInvokeResult(src, requestId, candidate, inboxGuard);
+    else client.sendInvokeResult(src, requestId, candidate);
     return { sent: true, result: candidate };
   } catch (err) {
     const code = err instanceof DeviceLinkError ? err.code : 'INTERNAL';
@@ -4283,18 +4297,23 @@ const imageInputChannels = new Set([
 // 在入站帧进入异步队列前固定连接和账号。任务交接始终校验，普通任务只在引用私聊图片时校验。
 function captureLinkedAccess(src: string, payload: InvokePayload | undefined, client = activeClient) {
   if (!payload || (payload.channel !== DL_SESSION_HANDOFF_CHANNEL && payload.channel !== 'maker:subscription-accounts' &&
-      !imageInputChannels.has(payload.channel) &&
+      !isInboxInvoke(payload.channel, payload.args) && !imageInputChannels.has(payload.channel) &&
       !(payload.channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(payload.args?.[0])))) return;
   const owner = broadcastTap.captureDataOwnerBroadcastScope();
   const db = getCurrentDbClientSnapshot();
   const epoch = remoteInvokeLinkEpoch.get(src);
   const connection = controllerConnectionEpochByDevice.get(src);
   const generation = controllerLinkGenerationByDevice.get(src);
-  const linked = client && activeClient === client && acceptedLinkControllers.has(src) &&
+  const inbox = isInboxInvoke(payload.channel, payload.args);
+  const inbound = acceptedLinkControllers.get(src);
+  const linked = client && activeClient === client && !!inbound &&
     broadcastTap.isDataOwnerBroadcastScopeCurrent(owner);
   return () => {
     if (!linked || activeClient !== client || client.getStatus() !== 'online' ||
         !acceptedLinkControllers.has(src) || !isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
+        (inbox && (!inbound || acceptedLinkControllers.get(src) !== inbound ||
+          !broadcastTap.isDataOwnerBroadcastScopeCurrent(inbound.owner) ||
+          (client.getInboundSessionToken && (!inbound.token || client.getInboundSessionToken(src) !== inbound.token)))) ||
         !db || getCurrentDbClientSnapshot() !== db || !broadcastTap.isDataOwnerBroadcastScopeCurrent(owner) ||
         remoteInvokeLinkEpoch.get(src) !== epoch || connection === undefined || generation === undefined ||
         client.getConnectionEpoch() !== connection || client.getPeerLinkGeneration(src) !== generation ||
@@ -4311,6 +4330,9 @@ export async function runInvoke(
   timing = new RemoteInvokeTiming(),
   assertLinkedAccess = captureLinkedAccess(src, payload),
 ): Promise<InvokeResultPayload> {
+  if (isInboxInvoke(payload?.channel, payload?.args) && !isSameAccountController(src)) {
+    return { ok: false, error: { code: 'ACCESS_REVOKED', message: 'Same-account controller required' } };
+  }
   if (isProviderSharePeer(src)) return runProviderShareInvoke(src, payload, timing);
   if (!isSharedTaskPeer(src)) return runAuthorizedInvoke(src, payload, timing, assertLinkedAccess);
   const sharedTask = captureSharedTaskPeer(src);
@@ -4561,7 +4583,7 @@ export async function revokeProviderShareControllers(
   const guarded = (controller: string) => isProviderSharePeer(controller) && match(controller);
   const client = activeClient;
   const ids = new Set([
-    ...acceptedLinkControllers,
+    ...acceptedLinkControllers.keys(),
     ...controllerConnectionEpochByDevice.keys(),
     ...pendingSharedTaskOpens.keys(),
   ]);
@@ -4897,7 +4919,10 @@ async function executeRemoteInvoke(
     const topic = isBotTopicChannel(payload.channel);
     const topicClient = activeClient;
     const topicEpoch = topic ? remoteInvokeLinkEpoch.get(src) ?? 0 : 0;
-    const handoff = payload.channel === DL_SESSION_HANDOFF_CHANNEL;
+    const inbox = isInboxInvoke(payload.channel, args)
+      ? admitInboxInvoke(src, payload.channel, args, assertLinkedAccess, () => activeClient?.getSelfDeviceId() ?? null)
+      : undefined;
+    const taskAction = payload.channel === DL_SESSION_HANDOFF_CHANNEL || !!inbox;
     const assertTopicAccess = topic ? () => {
       if (!isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
           activeClient !== topicClient || (remoteInvokeLinkEpoch.get(src) ?? 0) !== topicEpoch ||
@@ -4905,9 +4930,10 @@ async function executeRemoteInvoke(
         throw new Error('[ACCESS_REVOKED] Remote control is no longer allowed');
       }
     } : undefined;
-    const assertAccess = handoff ? assertLinkedAccess : assertTopicAccess;
+    const assertAccess = inbox?.assertCurrent ?? (taskAction ? assertLinkedAccess : assertTopicAccess);
     assertAccess?.();
     if (topic || hasRemoteBotSessionLookup()) await timing.measure('authorizeBefore', () => assertRemoteBotInvocationAllowed(args, payload.channel));
+    inbox?.assertCurrent();
     const listingCapabilities = payload.channel === 'maker:provider:list'
       ? invokeControllerCapabilities(payload)
       : [];
@@ -4923,8 +4949,8 @@ async function executeRemoteInvoke(
         // 来源展示名快照:presence / 目录权威名优先,其次控制帧自报名;只用于归属展示。
         controllerName: resolveControllerName(src, undefined),
         historyView,
-        assertTopicAccess: handoff ? undefined : assertTopicAccess ?? assertLinkedAccess,
-        assertTaskActionAccess: handoff ? assertAccess : undefined,
+        assertTopicAccess: taskAction ? undefined : assertTopicAccess ?? assertLinkedAccess,
+        assertTaskActionAccess: taskAction ? assertAccess : undefined,
       },
       // provider:list 的首参只承载隧道能力协商，不进入本机 IPC handler。
       () =>
@@ -4973,10 +4999,13 @@ async function executeRemoteInvoke(
       ? await providerGroupRemoteHandler.decorateProviderList(projected)
       : projected;
     if (!broadcastTap.isDataOwnerBroadcastScopeCurrent(invocationOwner)) throw new Error('[NOT_FOUND] Session does not exist');
-    return { ok: true, result: decorated };
+    return { ok: true, result: inbox ? await inbox.project(decorated) : decorated };
   } catch (err) {
     // 被控端 handler 的 throwIpcError `[CODE] message` 原样透传,
     // 控制端 renderer 继续用 extractIpcError 解码
+    if (handlerCompleted && payload.channel === 'local-db:sessions:patch-meta' && isInboxInvoke(payload.channel, payload.args)) {
+      return expiredInboxReceipt(payload.channel);
+    }
     const message = err instanceof Error ? err.message : String(err);
     if (isDbWorkerOverloadedError(message) && (!handlerCompleted || isCompletedInvokeRetryableReadChannel(payload.channel))) {
       return { ok: false, error: { code: 'BACKPRESSURE', message } };

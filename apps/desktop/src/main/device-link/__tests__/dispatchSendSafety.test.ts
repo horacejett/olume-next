@@ -16,6 +16,8 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { app } from 'electron';
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
+import { createTaskInboxFixture } from '../../localDb/__tests__/taskInboxFixture.js';
+import { createDbClientForHandle } from '../../localDb/client/createDbClientForHandle.js';
 import * as appSession from '../../appSessionState.js';
 import * as current from '../../localDb/client/current.js';
 import * as media from '../../cindy-media/privateChatImage.js';
@@ -100,6 +102,167 @@ beforeEach(() => {
     revokedControllers: [],
   };
   __testing.reset();
+});
+
+// 真实 dispatch 和 SQLite，替换 IPC 副作用，用重复请求和背压重放核对授权与写入次数。
+describe('同账号收件箱回执', () => {
+  function inboxHost() {
+    const db = createTaskInboxFixture();
+    db.exec(`INSERT INTO sessions (id, source, status, title, created_at, updated_at, last_activity_at)
+             VALUES ('target', 'desktop', 'active', '原任务', 1, 2, 2)`);
+    const snapshot = { userId: 'owner', clientEpoch: 1, client: createDbClientForHandle({ db }) };
+    const database = vi.spyOn(current, 'getCurrentDbClientSnapshot').mockReturnValue(snapshot);
+    const owner = vi.spyOn(appSession, 'activeOwnerScopeKey').mockReturnValue('owner:1');
+    const account = vi.spyOn(appSession, 'getActiveAppSession')
+      .mockReturnValue({ mode: 'cloud', generation: 1, dataOwnerId: 'owner' });
+    const client = {
+      ...mkClient(), getConnectionEpoch: vi.fn(() => 3), getPeerLinkGeneration: vi.fn(() => 5),
+      getSelfDeviceId: () => 'host', needsLinkRecovery: vi.fn(() => false),
+      getInboundSessionToken: vi.fn(() => Symbol.for('initial')),
+    };
+    __testing.setActiveClient(client as never);
+    const accept = (src = 'ctrl') => __testing.handleLinkOpen(client as never, src, 'link', undefined);
+    const open = { channel: 'local-db:sessions:get', args: ['target', { openInbox: true }] };
+    const complete = { channel: 'local-db:sessions:patch-meta', args: ['target', { completeInbox: true }] };
+    const read = vi.fn(() => ({ id: 'target', status: 'active', source: 'desktop', title: '原任务', private: '私有字段' }));
+    const write = vi.fn(() => {
+      getDeviceLinkInvokeContext()!.assertTaskActionAccess!();
+      db.exec("UPDATE sessions SET status = 'archived' WHERE id = 'target'");
+      return { ok: true, changed: [{ sessionId: 'target', mode: 'archived', title: '原任务', workingDir: null }] };
+    });
+    registry.register(open.channel, read);
+    registry.register(complete.channel, write);
+    onTestFinished(() => {
+      registry.reset();
+      database.mockRestore();
+      owner.mockRestore();
+      account.mockRestore();
+      db.close();
+    });
+    return { db, snapshot, owner, database, account, client, accept, open, complete, read, write };
+  }
+
+  it('未建链、自机、访客、分享通道、伪造参数均不能到达处理函数', async () => {
+    const h = inboxHost();
+    for (const peer of ['ctrl', sharedTaskGuestPeer('s', 'm', 'ctrl'), providerShareGuestPeer('p', 'm', 'ctrl')]) {
+      expect(await runInvoke(peer, h.open)).toMatchObject({ ok: false });
+      expect(await runInvoke(peer, h.complete)).toMatchObject({ ok: false });
+    }
+    h.accept('host');
+    expect(await runInvoke('host', h.complete)).toMatchObject({ ok: false });
+    h.accept();
+    for (const args of [['target', { openInbox: true, deviceId: 'ctrl' }], ['target', { openInbox: false }],
+      ['foreign::target', { openInbox: true }], ['target', { openInbox: true }, 'extra']]) {
+      expect(await runInvoke('ctrl', { channel: h.open.channel, args })).toMatchObject({ ok: false });
+    }
+    expect(h.read).not.toHaveBeenCalled();
+    expect(h.write).not.toHaveBeenCalled();
+  });
+
+  it('旧账号已接受的连接不能访问新账号数据', async () => {
+    const h = inboxHost();
+    h.accept();
+    h.owner.mockReturnValue('owner:2');
+    expect(await runInvoke('ctrl', h.open)).toMatchObject({ ok: false });
+    expect(await runInvoke('ctrl', h.complete)).toMatchObject({ ok: false });
+    expect(h.read).not.toHaveBeenCalled();
+    expect(h.write).not.toHaveBeenCalled();
+  });
+
+  it.each(['撤权', '换库', '换账号', '连接换代', '断线', '重新握手', '控制开关关闭'] as const)(
+    '受控端落库前发生%s，拒绝写入', async reason => {
+      const h = inboxHost();
+      h.accept();
+      const write = vi.fn();
+      registry.register(h.complete.channel, () => {
+        const verify = getDeviceLinkInvokeContext()!.assertTaskActionAccess!;
+        verify();
+        if (reason === '撤权') deviceLinkSettings.value.revokedControllers.push('ctrl');
+        if (reason === '换库') h.database.mockReturnValue({ ...h.snapshot, clientEpoch: 2 });
+        if (reason === '换账号') h.account.mockReturnValue({ mode: 'cloud', generation: 2, dataOwnerId: 'other' });
+        if (reason === '连接换代') h.client.getConnectionEpoch.mockReturnValue(4);
+        if (reason === '断线') h.client.needsLinkRecovery.mockReturnValue(true);
+        if (reason === '重新握手') h.client.getInboundSessionToken.mockReturnValue(Symbol('new'));
+        if (reason === '控制开关关闭') deviceLinkSettings.value.remoteControlEnabled = false;
+        verify();
+        write();
+      });
+      expect(await runInvoke('ctrl', h.complete)).toMatchObject({ ok: false });
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['隐藏', '改名', '换库', '重新握手', '改回活跃', '账号代次'] as const)(
+    '已处理请求在%s后重放不重写，不返回旧内容', async reason => {
+      const h = inboxHost();
+      h.accept();
+      const replay = () => __testing.handleInvoke(h.client as never, 'ctrl', 'request', h.complete);
+      await replay();
+      await replay();
+      expect(h.client.sendInvokeResult).toHaveBeenLastCalledWith('ctrl', 'request', {
+        ok: true, result: { deviceId: 'host', ok: true, changed: [{ sessionId: 'target', mode: 'archived', title: '原任务', workingDir: null }] },
+      }, expect.objectContaining({ isAuthorized: expect.any(Function) }));
+      if (reason === '隐藏') h.db.exec('UPDATE sessions SET hidden_at = 4');
+      if (reason === '改名') h.db.exec("UPDATE sessions SET title = '新任务'");
+      if (reason === '换库') h.database.mockReturnValue({ ...h.snapshot, clientEpoch: 2 });
+      if (reason === '重新握手') h.client.getInboundSessionToken.mockReturnValue(Symbol('new'));
+      if (reason === '改回活跃') h.db.exec("UPDATE sessions SET status = 'active'");
+      if (reason === '账号代次') h.owner.mockReturnValue('owner:2');
+      await replay();
+      expect(h.write).toHaveBeenCalledOnce();
+      expect(h.client.sendInvokeResult).toHaveBeenCalledTimes(3);
+      expect(h.client.sendInvokeResult).toHaveBeenLastCalledWith('ctrl', 'request', expect.objectContaining({ ok: false }));
+      expect(JSON.stringify(h.client.sendInvokeResult.mock.calls.at(-1))).not.toContain('原任务');
+    },
+  );
+
+  it('写入后连接变更只报结果未知，不把旧标题作为回执', async () => {
+    const h = inboxHost();
+    h.accept();
+    registry.register(h.complete.channel, () => {
+      const result = h.write();
+      h.client.getInboundSessionToken.mockReturnValue(Symbol('next'));
+      return result;
+    });
+    const result = await runInvoke('ctrl', h.complete);
+    expect(h.write).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ ok: false, error: { message: expect.stringContaining('[REMOTE_RESULT_UNKNOWN]') } });
+    expect(JSON.stringify(result)).not.toContain('原任务');
+  });
+
+  it('已排入可靠发送队列的回执在写帧前再次检查授权，重新启用也不能恢复旧内容', async () => {
+    const h = inboxHost();
+    h.accept();
+    await __testing.handleInvoke(h.client as never, 'ctrl', 'pending', h.complete);
+    const guard = h.client.sendInvokeResult.mock.calls[0][3];
+    expect(guard?.isAuthorized()).toBe(true);
+    deviceLinkSettings.value.revokedControllers.push('ctrl');
+    expect(guard.isAuthorized()).toBe(false);
+    deviceLinkSettings.value.revokedControllers.length = 0;
+    expect(guard.isAuthorized()).toBe(false);
+    expect(guard.revokedPayload).toMatchObject({ ok: false, error: { message: expect.stringContaining('REMOTE_RESULT_UNKNOWN') } });
+    expect(JSON.stringify(guard.revokedPayload)).not.toContain('原任务');
+    expect(h.write).toHaveBeenCalledOnce();
+  });
+
+  it.each(['隐藏', '改名', '改为受管任务'] as const)('背压后目标%s，重发打开回执不泄漏原任务', async reason => {
+    const h = inboxHost();
+    h.accept();
+    h.client.sendInvokeResult.mockImplementationOnce(() => { throw new DeviceLinkError('BACKPRESSURE', 'full'); });
+    await __testing.handleInvoke(h.client as never, 'ctrl', 'request', h.open);
+    expect(h.client.sendInvokeResult).toHaveBeenCalledWith('ctrl', 'request', {
+      ok: true, result: { deviceId: 'host', id: 'target', title: '原任务', status: 'active', source: 'desktop' },
+    }, expect.objectContaining({ isAuthorized: expect.any(Function) }));
+    expect(__testing.remoteInvokeResultOutboxSize()).toBe(1);
+    if (reason === '隐藏') h.db.exec('UPDATE sessions SET hidden_at = 4');
+    if (reason === '改名') h.db.exec("UPDATE sessions SET title = '新任务'");
+    if (reason === '改为受管任务') h.db.exec("UPDATE sessions SET agent_kind = 'acp'");
+    __testing.flushRemoteInvokeResultOutbox();
+    await vi.waitFor(() => expect(__testing.remoteInvokeResultOutboxSize()).toBe(0));
+    expect(h.read).toHaveBeenCalledOnce();
+    expect(h.client.sendInvokeResult).toHaveBeenLastCalledWith('ctrl', 'request', expect.objectContaining({ ok: false }));
+    expect(JSON.stringify(h.client.sendInvokeResult.mock.calls.at(-1))).not.toContain('原任务');
+  });
 });
 
 describe('BOT 私聊原图', () => {

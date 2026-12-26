@@ -236,7 +236,7 @@ describe('user-initiated main-window focus', () => {
   });
 });
 
-describe('MCP 本机任务打开', () => {
+describe('MCP 任务打开', () => {
   const url = 'http://localhost:5173';
   beforeEach(() => {
     vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', url);
@@ -283,6 +283,40 @@ describe('MCP 本机任务打开', () => {
     expect(focus).toHaveBeenCalledOnce();
     expect(webContents.send).toHaveBeenCalledExactlyOnceWith('deep-link:navigate', { type: 'session', id: 'task' });
     expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it('远程任务保留已核验的来源，仅在当前页面授权有效时投递，不排队', () => {
+    const { mount, webContents } = createWindow();
+    const guard = vi.fn();
+    expect(openReadyMainWindowSession('same', guard, 'studio')).toBe(false);
+    expect(mount()).toBeNull();
+    expect(openReadyMainWindowSession('same', guard, 'studio')).toBe(true);
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(webContents.send).toHaveBeenCalledExactlyOnceWith('deep-link:navigate', {
+      type: 'session', id: 'same', deviceId: 'studio',
+    });
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it('保留会话窗口支持的 256 字符设备 ID', () => {
+    const deviceId = 'x'.repeat(256);
+    expect(parseDeepLink(buildSessionDeepLink('task', { deviceId }))).toEqual({ type: 'session', id: 'task', deviceId });
+  });
+
+  it.each(['', 'other::self', ' studio', 'local', 'all', 'x'.repeat(257)])('远程来源无效时不聚焦或打开同名本机任务 %#', deviceId => {
+    const { mount, webContents, focus } = createWindow();
+    mount();
+    expect(openReadyMainWindowSession('same', vi.fn(), deviceId)).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+    expect(webContents.send).not.toHaveBeenCalled();
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it.each(['.', '..', 'boot', 'new', 'NEW-dialogue', 'scheduled'])('远程任务不能打开保留路径 %s', sessionId => {
+    const { mount, webContents } = createWindow();
+    mount();
+    expect(openReadyMainWindowSession(sessionId, vi.fn(), 'studio')).toBe(false);
+    expect(webContents.send).not.toHaveBeenCalled();
   });
 
   it('窗口缺失或未就绪时不缓存 MCP 请求，也不覆盖外部深链', () => {
@@ -400,7 +434,7 @@ describe('收件箱任务链接', () => {
   ])('任务 %s 的链接固定到来源设备', (key, localDeviceId, sessionId, deviceId) => {
     const url = buildHistorySessionDeepLink(key, localDeviceId);
     expect(url.startsWith('olume-next://session/')).toBe(true);
-    expect(parseDeepLink(url)).toEqual({ type: 'session', id: sessionId });
+    expect(parseDeepLink(url)).toEqual({ type: 'session', id: sessionId, deviceId });
     expect(new URL(url).searchParams.get('device')).toBe(deviceId);
     expect(url).not.toContain('::');
   });
@@ -408,7 +442,7 @@ describe('收件箱任务链接', () => {
   it('任务标识中的标点和查询字符不会改变链接中的设备或生成消息锚点', () => {
     const id = "一.(a)!*'?device=else#message=2";
     const url = buildHistorySessionDeepLink('other::' + id, 'host');
-    expect(parseDeepLink(url)).toEqual({ type: 'session', id });
+    expect(parseDeepLink(url)).toEqual({ type: 'session', id, deviceId: 'other' });
     expect([...new URL(url).searchParams]).toEqual([['device', 'other']]);
     expect(url).not.toMatch(/[.!'()*]/);
   });
@@ -483,20 +517,23 @@ describe('parseDeepLink', () => {
     });
   });
 
-  it('tolerates the device-frozen link format when routing a click', () => {
-    // 远程会话深链带 `?device=`(renderer 生成);main 端点击路由按 sessionId
-    // 导航即可,未知参数不拖累 session / message 解析。
-    expect(parseDeepLink(buildSessionDeepLink('abc-123', { deviceId: 'dev-1' }))).toEqual({
-      type: 'session',
-      id: 'abc-123',
+  it('设备来源与消息锚点一起回传，冷启动 argv 也保留原始来源', () => {
+    const deviceId = 'dev-1';
+    expect(parseDeepLink(buildSessionDeepLink('abc-123', { deviceId }))).toEqual({
+      type: 'session', id: 'abc-123', deviceId,
     });
-    expect(
-      parseDeepLink(buildSessionMessageDeepLink('abc-123', 'm1', { deviceId: 'dev-1' })),
-    ).toEqual({
-      type: 'session',
-      id: 'abc-123',
-      messageClientId: 'm1',
-    });
+    const target = { type: 'session', id: 'abc-123', deviceId, messageClientId: 'm & 2' };
+    expect(parseDeepLink(buildSessionMessageDeepLink('abc-123', 'm & 2', { deviceId }))).toEqual(target);
+    const link = findDeepLinkInArgv(['OLUME.exe', '--', 'olume-next://session/abc-123?device=dev-1&message=m%20%26%202']);
+    setDeepLinkMainWindow(null);
+    handleIncomingDeepLink(link!, 'cold-start-argv');
+    expect(takePendingDeepLink()).toEqual(target);
+    expect(takePendingDeepLink()).toBeNull();
+  });
+
+  it.each(['device', 'device=', 'device=%ZZ', 'device=all', 'device=mac&device=pc', 'device=a%3A%3Ab',
+    'device=' + 'a'.repeat(257)])('不能把非法设备链接当成同名本机任务 %s', query => {
+    expect(parseDeepLink('olume-next://session/same?' + query)).toBeNull();
   });
 
   it('ignores empty or malformed message anchor but keeps session id', () => {

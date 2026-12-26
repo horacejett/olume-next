@@ -129,6 +129,17 @@ it('拒绝运行、接管、无法读取绑定和跨账号的迟到结果', asyn
   expect(mocks.archive).not.toHaveBeenCalled();
 });
 
+it('重新打开已完成工作树时只向原设备提交处理水位，不触发会话归档', async () => {
+  const { act } = setup();
+  const session: Session = { ...remote, worktreePath: '/repo/task', lastTurnInboxPolicy: 'silent', inboxHandledAt: now };
+  mocks.patch.mockResolvedValueOnce({ inboxHandledAt: null });
+  expect(await act(task.id, 'unarchive', session)).toBe('handled');
+  expect(mocks.patch).toHaveBeenCalledExactlyOnceWith(task.id, { inboxHandled: { reopen: now } }, {
+    kind: 'device-link', deviceId: 'host',
+  });
+  expect(mocks.archive).not.toHaveBeenCalled();
+});
+
 it('恢复已处理会话携带旧水位，迟到的恢复不能覆盖新完成', async () => {
   const { act } = setup();
   const handled = { ...task, imInboxBound: true, inboxHandledAt: now };

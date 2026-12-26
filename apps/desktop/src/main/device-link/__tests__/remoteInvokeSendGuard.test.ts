@@ -196,6 +196,7 @@ const withOpenLinkDecls = source.statements.filter((node): node is ts.FunctionDe
   ts.isFunctionDeclaration(node) && [
     'openRemoteLink', 'remoteInvoke', 'remoteBackgroundInvoke',
     'backgroundInvokeDevice', 'closeRemoteLink',
+    'getRemoteLinkCloseEpoch', 'captureRemoteControlTargetAccess', 'ensureRemoteInboxLink',
   ].includes(node.name?.text ?? ''));
 const withOpenLinkCode = ts.transpileModule(
   withOpenLinkDecls.map(node => node.getText(source).replace(/^export /, '')).join('\n'),
@@ -229,8 +230,10 @@ function loadOpenLinkAdapters(overrides: Record<string, unknown>) {
   };
   return new Function(
     ...Object.keys(dependencies),
-    withOpenLinkCode + '; return { remoteBackgroundInvoke, closeRemoteLink };',
+    withOpenLinkCode + '; return { remoteBackgroundInvoke, closeRemoteLink, captureRemoteControlTargetAccess, ensureRemoteInboxLink };',
   )(...Object.values(dependencies)) as {
+    captureRemoteControlTargetAccess: (id: string) => () => void;
+    ensureRemoteInboxLink: (id: string, guard: () => void) => Promise<void>;
     remoteBackgroundInvoke: (
       deviceId: string,
       channel: string,
@@ -438,5 +441,43 @@ it.each(['both-valid', 'first-revoked', 'both-revoked'] as const)(
       expect(openLink).not.toHaveBeenCalled();
       expect(invokedChannels).toEqual([]);
     }
+  },
+);
+
+it.each(['禁用', '撤权', '关闭', '重连', '离线', '链接换代', '等待恢复'] as const)(
+  '收件箱首次发起时先建链，%s后旧请求和回执失效',
+  async reason => {
+    let epoch = 1;
+    let generation = 0;
+    let online = true;
+    let enabled = true;
+    let recovery = false;
+    const revokedByRemote = new Set<string>();
+    const openLinkCloseEpochs = new Map<string, number>();
+    const connection = { getConnectionEpoch: () => epoch, getStatus: () => online ? 'online' : 'offline' };
+    const client = {
+      connectionFor: () => connection, isLinkReady: () => generation > 0,
+      needsLinkRecovery: () => recovery, getPeerLinkGeneration: () => generation,
+      hasActiveOutboundLink: () => generation > 0,
+      openLink: vi.fn(async () => { generation++; return {}; }),
+    };
+    const { captureRemoteControlTargetAccess, ensureRemoteInboxLink } = loadOpenLinkAdapters({
+      client, revokedByRemote, openLinkCloseEpochs,
+      assertRemoteControlTargetEnabled: () => { if (!enabled) throw new Error('disabled'); },
+    });
+    const check = captureRemoteControlTargetAccess('mac');
+    await ensureRemoteInboxLink('mac', check);
+    await ensureRemoteInboxLink('mac', check);
+    expect(client.openLink).toHaveBeenCalledOnce();
+    if (reason === '禁用') enabled = false;
+    if (reason === '撤权') revokedByRemote.add('mac');
+    if (reason === '关闭') openLinkCloseEpochs.set('mac', 1);
+    if (reason === '重连') epoch++;
+    if (reason === '离线') online = false;
+    if (reason === '链接换代') generation++;
+    if (reason === '等待恢复') recovery = true;
+    expect(check).toThrow();
+    await expect(ensureRemoteInboxLink('mac', check)).rejects.toThrow();
+    expect(client.openLink).toHaveBeenCalledOnce();
   },
 );

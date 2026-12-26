@@ -394,6 +394,29 @@ describe('readTaskInboxViewFromDb teammate ownership and archived view', () => {
     }
   });
 
+  it('shows a completed worktree only in archived until the next non-silent activity', async () => {
+    raw = createTaskInboxFixture();
+    const db = drizzle(raw, { schema });
+    raw.prepare(`
+      INSERT INTO sessions (id, title, status, source, workspace_kind, working_dir, worktree_path,
+        inbox_handled_at, last_turn_inbox_policy, created_at, updated_at, last_activity_at, user_send_at)
+      VALUES ('wt', '工作树', 'active', 'desktop', 'project', '/repo/task', '/repo/task', ?, 'silent', ?, ?, ?, ?)
+    `).run(H1, H2, H1, H2, H2);
+    const read = (view: 'all' | 'archived' | 'inbox') => readTaskInboxViewFromDb(
+      db,
+      { view, remoteVisibleOnly: true, sessionIds: ['wt'] },
+      { now: () => NOW, createActivityReader: () => async (id) => idleActivity(id) },
+    );
+
+    expect(await read('all')).toMatchObject({ counts: { archived: 1, inbox: 0 }, tasks: [] });
+    const done = await read('archived');
+    expect(done.tasks).toMatchObject([{ id: 'wt', section: 'archived' }]);
+    expect(done.tasks[0]).not.toHaveProperty('archived');
+
+    raw.prepare("UPDATE sessions SET last_activity_at = ?, last_turn_inbox_policy = NULL WHERE id = 'wt'").run(NOW);
+    expect(await read('inbox')).toMatchObject({ counts: { archived: 0, inbox: 1 }, tasks: [{ id: 'wt' }] });
+  });
+
   it('includes dispatched, delegated, responsibility, channel, routine, cross-device, and archived tasks for a teammate', async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'task-inbox-core-'));
     const botDir = path.join(tempDir, 'bots', 'bot-cindy');

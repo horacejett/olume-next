@@ -73,6 +73,7 @@ export interface TaskInboxRow {
   workspaceKind: string | null;
   workingDir: string | null;
   projectDir: string | null;
+  worktreePath?: string | null;
   remoteHostId?: string | null;
   summary: string | null;
   scheduledPreviewRun?: string | null;
@@ -521,6 +522,7 @@ export async function queryVisibleTaskInboxRows(
       workspaceKind: sessions.workspaceKind,
       workingDir: sessions.workingDir,
       projectDir: columns.projectDir,
+      worktreePath: sessions.worktreePath,
       remoteHostId: sessions.remoteHostId,
       summary: includeContent ? sessions.summary : sql<null>`NULL`,
       scheduledPreviewRun: includeContent ? scheduledPreviewRun(false) : sql<null>`NULL`,
@@ -712,6 +714,7 @@ export async function projectTaskInboxView<V extends TaskInboxViewMode = TaskInb
                 lastActivityAt: toIso(row.lastActivityAt),
                 inboxHandledAt: toIso(row.inboxHandledAt),
                 imInboxBound: isBoundInboxSession(row),
+                worktreePath: row.worktreePath ?? null,
                 lastTurnInboxPolicy: parseTurnInboxPolicy(row.lastTurnInboxPolicy),
               },
               {
@@ -1069,11 +1072,22 @@ export async function readTaskInboxViewFromDb(
 export async function queryVisibleOpenSessionTarget(
   db: DbClient['drizzle'],
   sessionId: string,
-): Promise<{ id: string; title: string | null; companionRole: string | null; companionName: string | null } | null> {
+): Promise<{
+  id: string;
+  title: string | null;
+  source: string;
+  status: string;
+  agentKind: string | null;
+  companionRole: string | null;
+  companionName: string | null;
+} | null> {
   const [row] = await db
     .select({
       id: sessions.id,
       title: sessions.title,
+      source: sessions.source,
+      status: sessions.status,
+      agentKind: sessions.agentKind,
       companionRole: companionRoleSql,
       companionName: companionNameSql,
     })
