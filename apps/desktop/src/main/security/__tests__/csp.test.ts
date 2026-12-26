@@ -130,6 +130,14 @@ describe('buildContentSecurityPolicy — dev', () => {
 });
 
 describe('buildContentSecurityPolicy — prod', () => {
+  it('独立 Host 窗口只加载打包脚本，禁止动态求值、网络和子窗口嵌入', () => {
+    const policy = parsePolicy(buildContentSecurityPolicy({ ...PROD_CTX, hostClient: true }));
+    expect(policy['script-src']).toEqual(["'self'"]);
+    for (const directive of ['default-src', 'connect-src', 'frame-src', 'frame-ancestors', 'form-action']) {
+      expect(policy[directive]).toEqual(["'none'"]);
+    }
+  });
+
   it('script-src blocks inline + remote script (the primary XSS hardening) but allows eval for vendored drawio', () => {
     const d = parsePolicy(buildContentSecurityPolicy(PROD_CTX));
     expect(d['script-src']).toEqual(["'self'", "'unsafe-eval'", "'wasm-unsafe-eval'"]);

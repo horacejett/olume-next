@@ -11,13 +11,14 @@ import { beforeAll, expect, it, vi } from 'vitest';
 import { ipcMain } from 'electron';
 import { dispatchLocalInvoke, installInvokeCapture } from '../device-link/invoke-registry.js';
 import { runDeviceLinkInvokeContext } from '../device-link/invoke-context.js';
+import { setHostClientMode } from '../host-client-mode.js';
 import { registerHostIpcProxies } from '../host-ipc-proxy.js';
 import type { DesktopHostSession } from '../host-delegation.js';
 
 type Listener = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown;
 const state = vi.hoisted(() => ({
   global: new Map<string, Listener>(),
-  local: { dataOwnerId: 'owner', ownerGeneration: 3 },
+  local: { dataOwnerId: 'owner' as string | null, ownerGeneration: 3 },
   invalidations: new Set<() => void>(),
   pending: false,
 }));
@@ -71,26 +72,26 @@ function windowFixture() {
   async function call(channel: string, ...args: unknown[]) {
     return (handlers.get(channel) ?? state.global.get(channel))!(event, ...args);
   }
-  function bind(session: DesktopHostSession, edit = true, settings = false) {
+  function bind(session: DesktopHostSession, edit = true, settings = false, onInvalidated?: () => void) {
     return registerHostIpcProxies(sender as unknown as WebContents, session,
-      { allowQueueEdits: edit, allowSettingsEdits: settings, allowStartupResume: true });
+      { allowQueueEdits: edit, allowSettingsEdits: settings, allowStartupResume: true }, onInvalidated);
   }
   return { handlers, event, sender, call, bind };
 }
 
-function fixture() {
+function fixture(ownerStamp = owner) {
   const endpoint = { instanceId: randomUUID(), baseUrl: 'http://127.0.0.1:9123', pid: 97 };
   const attachment = { ...endpoint, ready: true, protocol: 1, capabilities: ['startup-resume-v1'] };
   const request = vi.fn<DesktopHostSession['request']>(async path => {
     if (path === '/control/attachment') return attachment;
-    if (path === '/api/auth/state') return { canEnterApp: true, ...owner };
+    if (path === '/api/auth/state') return { canEnterApp: true, ...ownerStamp };
     if (path === '/api/sessions/get') return { owner, session: { id: 'task' } };
     return ['host'];
   });
   const invoke = vi.fn<DesktopHostSession['invoke']>(async channel =>
     channel === summary ? { mode: 'resumed', count: 1 }
       : { sessionId: 'task', queuePaused: true, turnInProgress: false, pendingQueue: [] });
-  const session = { endpoint, request, invoke, owner, assertCurrent: vi.fn() };
+  const session = { endpoint, request, invoke, owner: ownerStamp, assertCurrent: vi.fn() };
   return { session, attachment, request, invoke };
 }
 
@@ -372,4 +373,46 @@ it('外观写入期间切换账号，旧结果不推送给新页面，也不自�
   await expect(pending).rejects.toMatchObject({ code: 'CONNECTION_CANCELLED' });
   expect(win.sender.send).not.toHaveBeenCalled();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('全新签出进程仅在专用模式接收已核验的合成身份，失效后旧窗口不能复用', async () => {
+  const initial = state.local;
+  const probe = fixture({ ...owner, dataOwnerId: 'isolated-probe' });
+  const win = windowFixture();
+  const offline = vi.fn();
+  try {
+    state.local = { dataOwnerId: null, ownerGeneration: 0 };
+    await expect(win.bind(probe.session)).rejects.toMatchObject({ code: 'OWNER_CHANGED' });
+    setHostClientMode(true);
+    state.local = initial;
+    await expect(win.bind(fixture().session)).rejects.toMatchObject({ code: 'OWNER_CHANGED' });
+    state.local = { dataOwnerId: null, ownerGeneration: 0 };
+    await expect(win.bind(fixture().session)).rejects.toMatchObject({ code: 'OWNER_CHANGED' });
+    state.local.ownerGeneration = 2;
+    await expect(win.bind(probe.session)).rejects.toMatchObject({ code: 'OWNER_CHANGED' });
+    state.local.ownerGeneration = 0;
+    const binding = await win.bind(probe.session, false, false, offline);
+    expect(await win.call(list)).toEqual(['host']);
+    await expect(win.call(move)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(offline).not.toHaveBeenCalled();
+    state.local.ownerGeneration++;
+    await expect(win.call(list)).rejects.toMatchObject({ code: 'OWNER_CHANGED' });
+    await expect(win.call(list)).rejects.toMatchObject({ code: 'CONNECTION_CANCELLED' });
+    binding.revoke();
+    expect(offline).toHaveBeenCalledTimes(1);
+  } finally {
+    setHostClientMode(false);
+    state.local = initial;
+  }
+});
+
+it('控制文件身份失效时通知专用窗口清屏，旧请求不得进入普通桌面', async () => {
+  const { session } = fixture();
+  const win = windowFixture();
+  const offline = vi.fn();
+  await win.bind(session, false, false, offline);
+  session.assertCurrent.mockImplementation(() => { throw new Error('已失效'); });
+  await expect(win.call(list)).rejects.toMatchObject({ code: 'CONNECTION_FAILED' });
+  expect(offline).toHaveBeenCalledTimes(1);
+  await expect(win.call(list)).rejects.toMatchObject({ code: 'CONNECTION_CANCELLED' });
 });

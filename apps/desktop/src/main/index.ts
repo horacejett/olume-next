@@ -18,6 +18,8 @@ import { ensureSystemBinPathForMachineId } from './deviceId.js';
 import { configureWindowsDirectoryPin } from './utils/pinnedDirectory.js';
 import { configureLinuxPasswordStore } from './linuxPasswordStore.js';
 import { recognizeLinuxUserInstallation, linuxUserDesktopName } from './linuxInstallation.js';
+import { selectHostClientStartup } from './hostClientStartup.js';
+import { applyAttachedClientElectronPaths } from './attachedClientDataCore.js';
 import { prepareCindyVersionStartup, dispatchCindyVersionStartup } from './cindy-make/versionStartup.js';
 
 if (process.platform === 'win32') {
@@ -47,11 +49,22 @@ const regionUserDataDirName = resolveRegionUserDataDirName({
   argv: process.argv,
   envUserDataDir: process.env.XDT_USER_DATA_DIR,
 });
-if (regionUserDataDirName) {
+function prepareHostStartup() {
+  try {
+    const startup = selectHostClientStartup(process.argv, process.env, app.isPackaged, process.platform);
+    if (startup) applyAttachedClientElectronPaths(app, startup.layout);
+    return startup;
+  } catch {
+    stderr.write('隔离 Host 启动参数或目录无效，已停止启动。\n');
+    exit(1);
+  }
+}
+const hostStartup = prepareHostStartup();
+if (!hostStartup && regionUserDataDirName) {
   app.setPath('userData', path.join(app.getPath('appData'), regionUserDataDirName));
 }
 // A verified version handoff retains the launching original's profile and keychain identity.
-prepareCindyVersionStartup();
+if (!hostStartup) prepareCindyVersionStartup();
 
 // Node happy-eyeballs(autoSelectFamily)默认每个地址只给 250ms 完成 TCP 握手,
 // VPN/高 RTT 链路上直连海外端点(platform.claude.com 换 token、订阅模式模型流量等)
@@ -60,12 +73,14 @@ prepareCindyVersionStartup();
 // 进程级默认值,兜住 main 里所有不走自建 dispatcher 的 fetch / net.connect。
 setDefaultAutoSelectFamilyAttemptTimeout(2500);
 
-initLogger();
-const log = createLogger('fix-path');
-log.debug(`[fix-path] before PATH=${process.env.PATH ?? ''}`);
-fixPath();
-ensureMacPackageManagerPath();
-log.debug(`[fix-path] after PATH=${process.env.PATH ?? ''}`);
+if (!hostStartup) {
+  initLogger();
+  const log = createLogger('fix-path');
+  log.debug(`[fix-path] before PATH=${process.env.PATH ?? ''}`);
+  fixPath();
+  ensureMacPackageManagerPath();
+  log.debug(`[fix-path] after PATH=${process.env.PATH ?? ''}`);
+}
 
 // Guarantee /usr/sbin:/sbin are on PATH before anything resolves the device id.
 // A Finder/Dock-launched GUI process inherits a minimal PATH without them, so
@@ -177,7 +192,7 @@ if (devFlags.endpointsCdn) {
   process.env.XDT_ENDPOINTS_CDN = '1';
   stderr.write(`[${BRAND_NAME}] dev endpoints via CDN (--endpoints-cdn)\n`);
 }
-if (devFlags.userDataDirOverride) {
+if (devFlags.userDataDirOverride && !hostStartup) {
   // 同步回 env,让读 env 的下游(日志、诊断)与实际生效目录一致。
   process.env.XDT_USER_DATA_DIR = devFlags.userDataDirOverride;
   app.setPath('userData', devFlags.userDataDirOverride);
@@ -230,7 +245,7 @@ if (devFlags.invalidIsolationName !== null) {
       ' (allowed: A-Za-z0-9_-, max 32 chars); falling back to the DEFAULT sandbox\n',
   );
 }
-if (devFlags.needsIsolatedDeviceId) {
+if (devFlags.needsIsolatedDeviceId && !hostStartup) {
   // 必须在 authManager 模块加载(bootstrap 动态 import)之前落到 env——它在模块
   // 顶层读一次 XDT_DEVICE_ID_OVERRIDE ?? machineIdSync()。机器指纹极小概率取不到
   // (machineIdSync 抛),兜底用固定串:跨机器同账号双沙箱会撞,但比静默回落物理机
@@ -260,7 +275,7 @@ const desktopDevInstanceOptions = (() => {
     ? path.resolve(app.getAppPath())
     : path.resolve(app.getAppPath(), '..', '..');
   let commit: string | null = null;
-  if (!app.isPackaged) {
+  if (!app.isPackaged && !hostStartup) {
     try {
       commit = execFileSync('git', ['rev-parse', 'HEAD'], {
         cwd: rootDir,
@@ -299,6 +314,11 @@ if (!process.env.XDT_BROWSER_RUNTIME_DIR) {
 refreshBrowserRuntimeConfigDir();
 
 async function dispatch(): Promise<void> {
+  if (hostStartup) {
+    // 普通 bootstrap 在模块加载期间即注册本地写入，断开时也不能回落到它。
+    const { startHostClient } = await import('./hostClientWindow.js');
+    return startHostClient(hostStartup);
+  }
   if (await dispatchCindyVersionStartup()) return;
   const cleanupDevInstance = await beginDesktopDevInstance(desktopDevInstanceOptions);
   // Windows updater forceQuit() ends in process.exit(0), which bypasses Electron will-quit.

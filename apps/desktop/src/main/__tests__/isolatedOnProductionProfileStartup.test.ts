@@ -16,10 +16,11 @@ describe('isolated-on-production-profile startup refuse', () => {
   it('main process fail-closes before applying userData or isolated deviceId', () => {
     const refuseIdx = indexSource.indexOf('if (devFlags.isolatedOnProductionProfile)');
     const setPathIdx = indexSource.indexOf("app.setPath('userData', devFlags.userDataDirOverride)");
-    const deviceIdx = indexSource.indexOf('if (devFlags.needsIsolatedDeviceId)');
+    const deviceIdx = indexSource.indexOf('if (devFlags.needsIsolatedDeviceId && !hostStartup)');
     expect(refuseIdx).toBeGreaterThan(-1);
     expect(setPathIdx).toBeGreaterThan(refuseIdx);
     expect(deviceIdx).toBeGreaterThan(refuseIdx);
+    expect(indexSource.indexOf('if (devFlags.userDataDirOverride && !hostStartup)')).toBeGreaterThan(refuseIdx);
     expect(indexSource).toContain("appDataDir: app.getPath('appData')");
     expect(indexSource).toContain("isolated: devFlags.profileKind === 'isolated-sandbox'");
     expect(indexSource).toContain('isolationIntent: devFlags.isolated');

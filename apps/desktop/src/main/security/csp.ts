@@ -66,6 +66,8 @@ const CUSTOM_MEDIA_SCHEMES = [
 export interface CspContext {
   /** Isolated capture document: no arbitrary network, subframes or application UI. */
   desktopCapture?: boolean;
+  /** 专用 Host 窗口只需本地脚本与主题样式，禁用绘图预览和网络。 */
+  hostClient?: boolean;
   /** True when the renderer is served by the Vite dev server (needs eval + ws). */
   isDev: boolean;
   /** Vite dev-server origin (dev only); added to connect-src. `null` in prod. */
@@ -96,6 +98,9 @@ export function parseOrigin(url: string | null | undefined): string | null {
  */
 export function buildContentSecurityPolicy(ctx: CspContext): string {
   const { isDev, devServerOrigin } = ctx;
+  if (ctx.hostClient) {
+    return "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  }
   if (ctx.desktopCapture) {
     return "default-src 'none'; script-src 'self'; connect-src 'none'; img-src blob: data:; media-src blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
   }
