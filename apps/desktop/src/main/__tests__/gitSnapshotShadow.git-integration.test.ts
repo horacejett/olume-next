@@ -499,6 +499,35 @@ describe('savepointRefs', () => {
     expect(savepointRefForSession('Ok_id-123')).toBe(`${SAVEPOINT_REF_NAMESPACE}Ok_id-123`);
   });
 
+  it('retains a moved tip and a switched owner, then clears only the expected ref without hooks', async () => {
+    const first = await commitSeed();
+    const ref = savepointRefForSession(SESSION);
+    await gitExec(['update-ref', ref, first], repoPath);
+    await gitExec(['commit', '--allow-empty', '--no-gpg-sign', '-m', 'new tip'], repoPath);
+    const second = await head();
+    await gitExec(['update-ref', ref, second], repoPath);
+    await deleteSavepointRef(repoPath, SESSION, { expectedSha: first, isCurrent: () => true });
+    expect(await readSavepointTip(repoPath, SESSION)).toBe(second);
+    await deleteSavepointRef(repoPath, SESSION, { expectedSha: second, isCurrent: () => false });
+    expect(await readSavepointTip(repoPath, SESSION)).toBe(second);
+    const hooks = path.join(repoPath, '.git', 'proof-hooks');
+    await fs.mkdir(hooks);
+    await fs.writeFile(path.join(hooks, 'reference-transaction'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    await gitExec(['config', 'core.hooksPath', hooks], repoPath);
+    await deleteSavepointRef(repoPath, SESSION, { expectedSha: second, isCurrent: () => true });
+    expect(await readSavepointTip(repoPath, SESSION)).toBeNull();
+    expect(await head()).toBe(second);
+    expect(await fs.readFile(path.join(repoPath, 'seed.txt'), 'utf8')).toBe('seed\n');
+  }, REAL_GIT_TEST_TIMEOUT_MS);
+
+  it('never follows a symbolic savepoint alias into the current branch', async () => {
+    const expectedSha = await commitSeed();
+    const currentBranch = (await gitStdout(['symbolic-ref', 'HEAD'])).trim();
+    await gitExec(['symbolic-ref', savepointRefForSession(SESSION), currentBranch], repoPath);
+    await deleteSavepointRef(repoPath, SESSION, { expectedSha, isCurrent: () => true });
+    expect(await head()).toBe(expectedSha);
+  }, REAL_GIT_TEST_TIMEOUT_MS);
+
   it('lists refs for multiple sessions and deletes them idempotently', async () => {
     await commitSeed();
     await writeRepoFile('a.txt', 'v1\n');

@@ -59,7 +59,7 @@ import {
   patchSessionMetaInDb,
   recycleSessionWorktreeForStatusChange,
 } from './localDb/ipc/sessions';
-import { tryGetDbClient } from './localDb/client/current';
+import { getCurrentDbClientSnapshot } from './localDb/client/current';
 import {
   app,
   BrowserWindow,
@@ -4167,6 +4167,8 @@ const createWindow = () => {
     refreshWindowsAppBadge();
     if (!app.isPackaged || isCindyVersionLaunchPending())
       markDesktopDevWindowReady(mainWindow.webContents.getOSProcessId());
+    worktreeMaintenanceReadyWindows.add(mainWindow);
+    startReadyWorktreeMaintenance();
     void runComputerUseSmokeIfRequested();
     // 资源用量窗口不应与主窗口首帧争 CPU。主窗口可见后再后台完成 BrowserWindow、
     // renderer 和首份进程快照预热；回调绑定当代主窗口，重建/退出后不会创建孤儿窗。
@@ -6516,11 +6518,6 @@ const registerIpcHandlers = () => {
         '[bootstrap-electron] safe.directory cleanup reconcile failed (non-fatal):',
         err,
       );
-    });
-    // 同窗口的 shadow savepoint 对账:owning session 已删除的孤儿保存点链
-    // (refs/cindy/savepoints/<sid>)启动期补删。fire-and-forget,不阻塞启动。
-    void reconcileSavepointRefsForDeletedSessions().catch((err) => {
-      console.error('[bootstrap-electron] savepoint reconcile failed (non-fatal):', err);
     });
 
     // Scheduler / Goal / Learn 统一由 localDb onReady 在 provider readiness settle 后启动。
@@ -10783,27 +10780,45 @@ if (
 }
 
 let worktreeRuntimeCloseReady = false;
-let lastWorktreeMaintenanceDb: ReturnType<typeof tryGetDbClient> = null;
+let lastWorktreeMaintenanceDb: ReturnType<typeof getCurrentDbClientSnapshot> = null;
+const worktreeMaintenanceReadyWindows = new WeakSet<BrowserWindow>();
 
-/** Worktree maintenance needs both storage and runtime-close services. */
+/** The main window, runtime-close services and the owner's database can arrive in any order. */
 function startReadyWorktreeMaintenance(): void {
+  const win = mainWindowRef;
+  const db = getCurrentDbClientSnapshot();
+  if (!win || win.isDestroyed() || !worktreeMaintenanceReadyWindows.has(win)
+    || !worktreeRuntimeCloseReady || !getMakerIfReady() || !db || isQuitting) return;
+  // The DB can arrive before the account transition commits. Pin the owner on the
+  // first ready pass, then reject a changed generation even if the same account returns.
+  let owner: string | undefined;
+  const isReady = () => {
+    if (isQuitting || mainWindowRef !== win || win.isDestroyed() || !worktreeRuntimeCloseReady
+      || !getMakerIfReady() || isAppSessionBoundaryPending() || getCurrentDbClientSnapshot() !== db
+      || getActiveAppSession().dataOwnerId !== db.userId) return false;
+    const scope = activeOwnerScopeKey();
+    owner ??= scope;
+    return owner === scope;
+  };
   startWorktreeRecycleMaintenance({
-    isReady: () =>
-      worktreeRuntimeCloseReady && getMakerIfReady() !== null && tryGetDbClient() !== null,
+    isReady,
+    onReady: async () => {
+      if (!isReady() || db === lastWorktreeMaintenanceDb) return;
+      await auditRegisteredWorktrees(isReady).catch((error) =>
+        dbClientLog.warn('worktree audit postponed', error),
+      );
+      if (!isReady()) return;
+      await WorktreePool.recoverPool(isReady).catch((error) =>
+        dbClientLog.warn('worktree pool recovery postponed', error),
+      );
+      if (!isReady()) return;
+      await reconcileSavepointRefsForDeletedSessions({ isCurrent: isReady });
+      if (isReady()) lastWorktreeMaintenanceDb = db;
+    },
     recycleCurrentSession: (sessionId, status) =>
       recycleSessionWorktreeForStatusChange(sessionId, status),
-    onAttemptComplete: auditRegisteredWorktrees,
+    onAttemptComplete: () => auditRegisteredWorktrees(isReady),
   });
-  const db = tryGetDbClient();
-  if (worktreeRuntimeCloseReady && getMakerIfReady() && db && db !== lastWorktreeMaintenanceDb) {
-    lastWorktreeMaintenanceDb = db;
-    void auditRegisteredWorktrees().catch((error) =>
-      dbClientLog.warn('worktree audit postponed', error),
-    );
-    void WorktreePool.recoverPool().catch((error) =>
-      dbClientLog.warn('worktree pool recovery postponed', error),
-    );
-  }
 }
 
 onQuit('remote-desktop-viewer', () => remoteDesktopViewerWindows.reset(), 'sync');

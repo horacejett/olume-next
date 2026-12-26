@@ -25,7 +25,7 @@ vi.mock('../worktree/recycleJournal', () => ({
   worktreeGeneration: () => 'one',
   watchRecycleJournal: watch,
 }));
-import { WorktreeRecycleMaintenance } from '../worktree/recycleMaintenance';
+import { WorktreeRecycleMaintenance, startWorktreeRecycleMaintenance, stopWorktreeRecycleMaintenance, WORKTREE_RECYCLE_STARTUP_DELAY_MS } from '../worktree/recycleMaintenance';
 import { notifyWorktreeRecycleOpportunity, notifyWorktreeRecycleRecordChanged } from '../worktree/recycleEvents';
 import { worktreeResourceId } from '../worktree/resourceLock';
 
@@ -60,7 +60,89 @@ describe('durable worktree maintenance', () => {
     client.readLocalWorktreeReferences.mockReset().mockImplementation(async () => state.rows);
     maintenance = new WorktreeRecycleMaintenance({ isReady: () => ready, recycleCurrentSession: closeAndRecycle });
   });
-  afterEach(() => { maintenance.stop(); vi.useRealTimers(); });
+  afterEach(() => { maintenance.stop(); stopWorktreeRecycleMaintenance(); vi.useRealTimers(); });
+
+  it('returns during the startup grace without scanning and coalesces repeated starts and events', async () => {
+    const onReady = vi.fn(async () => {});
+    maintenance.options.onReady = onReady;
+    expect(WORKTREE_RECYCLE_STARTUP_DELAY_MS).toBe(60_000);
+    expect(startWorktreeRecycleMaintenance(maintenance.options)).toBeUndefined();
+    notifyWorktreeRecycleOpportunity(state.records[0].meta.path);
+    startWorktreeRecycleMaintenance(maintenance.options);
+    await vi.advanceTimersByTimeAsync(WORKTREE_RECYCLE_STARTUP_DELAY_MS - 1);
+    expect(onReady).not.toHaveBeenCalled();
+    expect(watch).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(client.readLocalWorktreeReferences).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(closeAndRecycle).toHaveBeenCalledExactlyOnceWith('owner', 'archived');
+  });
+
+  it('contains deferred startup failures and cancels remaining work on shutdown', async () => {
+    const onReady = vi.fn(async () => { throw new Error('disk unavailable'); });
+    maintenance.options.onReady = onReady;
+    await expect(maintenance.start(30_000)).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(list).not.toHaveBeenCalled();
+    maintenance.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not start delayed cleanup if the main window or database is no longer ready', async () => {
+    await maintenance.start(30_000);
+    ready = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(list).not.toHaveBeenCalled();
+    expect(watch).not.toHaveBeenCalled();
+    ready = true;
+    await maintenance.start(30_000);
+    expect(closeAndRecycle).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a watcher failure before registration resolves retryable', async () => {
+    watch.mockImplementationOnce(async (_onChange, onError) => {
+      onError(Object.assign(new Error('temporarily unavailable'), { code: 'EBUSY' }));
+      return closeWatch;
+    });
+    state.records = [];
+    await maintenance.start();
+    expect(closeWatch).toHaveBeenCalledTimes(1);
+    expect(watch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(watch).toHaveBeenCalledTimes(2);
+    expect(client.readLocalWorktreeReferences).not.toHaveBeenCalled();
+  });
+
+  it('does not scan if the ready callback loses its window while awaiting storage', async () => {
+    maintenance.options.onReady = async () => { ready = false; };
+    await maintenance.start();
+    expect(list).not.toHaveBeenCalled();
+    expect(watch).not.toHaveBeenCalled();
+  });
+
+  it('does not recycle a session that is active in any database', async () => {
+    state.rows.push({ id: 'owner', status: 'active', source: 'desktop', currentDatabase: false });
+    await maintenance.start();
+    expect(closeAndRecycle).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('refuses an out-of-account removal if readiness is lost during the final evidence read', async () => {
+    state.rows[0].currentDatabase = false;
+    remove.mockImplementationOnce(async (_meta, options) => {
+      read.mockImplementationOnce(async () => { ready = false; return state.records[0]; });
+      return options.canRemove();
+    });
+    await maintenance.start();
+    expect(remove).toHaveBeenCalledOnce();
+    await expect(remove.mock.results[0].value).resolves.toBe(false);
+    expect(closeAndRecycle).not.toHaveBeenCalled();
+  });
 
   it('waits for both database and runtime services without polling readiness', async () => {
     ready = false; await maintenance.start();

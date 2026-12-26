@@ -6,6 +6,8 @@
  * 收口)+ 宽限期整组 SIGKILL 兜底、正常完成清理定时器、超时后迟到回调不覆盖结果。
  */
 
+import os from 'node:os';
+import { runWithLowPriorityGit } from '../gitPriority';
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -780,6 +782,15 @@ describe('gitExec dubious-ownership safe.directory', () => {
     expect(calls).toHaveLength(expectedCalls);
   });
 
+  it('does not repair safe.directory during read-only startup probes', async () => {
+    const { calls, cbs } = installSequenceMock();
+    const probe = gitExec(['rev-parse', '--git-dir'], '/repo', { repairSafeDirectory: false });
+    cbs[0](new Error('dubious'), '', "fatal: detected dubious ownership in repository at '/repo'");
+    await expect(probe).rejects.toBeInstanceOf(GitExecError);
+    expect(calls).toEqual([['rev-parse', '--git-dir']]);
+    expect(mocks.withCrossProcessLock).not.toHaveBeenCalled();
+  });
+
   it('首次 dubious ownership → 幂等加入 safe.directory 后重试一次', async () => {
     const { calls, cbs } = installSequenceMock();
 
@@ -888,5 +899,63 @@ describe('safe.directory path spelling', () => {
     setPlatform('win32');
     expect(safeDirectorySpellings('C:\\repo\\s1')).toEqual(['C:/repo/s1', 'C:\\repo\\s1']);
     expect(safeDirectorySpellings('C:/repo/s1')).toEqual(['C:/repo/s1']);
+  });
+});
+
+describe('lowPriority OS process scheduling', () => {
+  it.each(['darwin', 'win32'] as const)(
+    'lowers spawned git priority on %s when lowPriority is enabled or inside runWithLowPriorityGit',
+    async (platform) => {
+      setPlatform(platform);
+      const prioritySpy = vi.spyOn(os, 'setPriority').mockImplementation(() => {});
+      try {
+        const normal = installExecFileMock();
+        const pNormal = gitExec(['status'], '/repo');
+        normal.gitCb!(null, '', '');
+        await pNormal;
+        expect(prioritySpy).not.toHaveBeenCalled();
+
+        const explicit = installExecFileMock();
+        const pExplicit = gitExec(['status'], '/repo', { lowPriority: true });
+        expect(prioritySpy).toHaveBeenCalledWith(4242, os.constants.priority.PRIORITY_BELOW_NORMAL);
+        explicit.gitCb!(null, '', '');
+        await pExplicit;
+
+        prioritySpy.mockClear();
+        await runWithLowPriorityGit(async () => {
+          const scoped = installExecFileMock();
+          const pScoped = gitExec(['worktree', 'prune'], '/repo');
+          expect(prioritySpy).toHaveBeenCalledWith(4242, os.constants.priority.PRIORITY_BELOW_NORMAL);
+          scoped.gitCb!(null, '', '');
+          await pScoped;
+
+          prioritySpy.mockClear();
+          const optedOut = installExecFileMock();
+          const pOptOut = gitExec(['status'], '/repo', { lowPriority: false });
+          expect(prioritySpy).not.toHaveBeenCalled();
+          optedOut.gitCb!(null, '', '');
+          await pOptOut;
+        });
+      } finally {
+        prioritySpy.mockRestore();
+      }
+    },
+  );
+
+  it('swallows os.setPriority failures (e.g. ESRCH when child exits immediately)', async () => {
+    setPlatform('darwin');
+    const esrch = Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+    const prioritySpy = vi.spyOn(os, 'setPriority').mockImplementation(() => {
+      throw esrch;
+    });
+    try {
+      const state = installExecFileMock();
+      const p = gitExec(['status'], '/repo', { lowPriority: true });
+      state.gitCb!(null, 'ok', '');
+      await expect(p).resolves.toEqual({ stdout: 'ok', stderr: '' });
+      expect(prioritySpy).toHaveBeenCalledOnce();
+    } finally {
+      prioritySpy.mockRestore();
+    }
   });
 });

@@ -1,73 +1,102 @@
 /**
  * shadow savepoint 链的生命周期清理。
  *
- * 唯一删除驱动是启动期对账:遍历会话工作目录对应的 repo,清掉当前账号 DB 里
- * status='deleted' 的会话的 ref。刻意**没有**会话删除时的即时清理——覆盖导入等
- * 流程会把旧会话瞬态置为 deleted、失败后经 journal 恢复原状态,任何由 status
- * 变化触发的 ref 删除都与这类回滚竞态(ref 删了即不可逆);启动期不存在进行中
- * 的瞬态软删流程,对账时的 deleted 才是稳定终态。归档会话的 ref 保留:归档可
- * 恢复,恢复后文件回退仍要可用(与 worktree 对账"archived 不回收"同口径)。
+ * 仅在窗口、运行时和账号数据库就绪后启动一次。会话状态变化不会触发删除。
+ * 仅清理当前账号库明确标为 deleted 的保存点引用，保留归档、未知会话和扫描中
+ * 发生状态切换的会话。切号或引用头部变化也会中止相应清理。
  *
  * v1 不主动跑 git gc:删 ref 后保存点对象不可达,由用户仓库自身的 gc 策略
  * 回收;后续增强再考虑对空闲 repo 触发 git gc --auto。
  */
 
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
 import { inArray, isNotNull } from 'drizzle-orm';
 
 import { getDbClient } from '../localDb/client/current';
 import { sessions } from '../localDb/schema';
 import { createLogger } from '../logger';
+import { isExistingDirectory } from '../worktree/existingDirectory';
+import { createGitUnavailableCheck } from '../worktree/gitAvailability';
 import { gitExec } from '../worktree/gitExec';
+import { createConsecutiveTimeoutBreaker, isGitTimeoutError } from '../worktree/gitProbeBreaker';
 import { gitPathOutput } from '../worktree/gitPathOutput';
 import { deleteSavepointRef, listSavepointRefs } from './savepointRefs';
 
 const log = createLogger('git-snapshot');
 
-/** 启动期对账最多探测的 distinct 工作目录数,避免超大会话库拖慢启动。 */
 const RECONCILE_MAX_WORKDIRS = 200;
+const RECONCILE_MAX_DISTINCT_SCAN = 1_000;
+const RECONCILE_GIT_OPTS = {
+  timeoutMs: 5_000,
+  lowPriority: true,
+  repairSafeDirectory: false,
+  extraEnv: { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' },
+};
 
-/**
- * 判定与 maker-host 的 defaultDetectRepoRoot 同口径:git 可用、是仓库、
- * 非 linked worktree(linked worktree 会话全链路不产生保存点链)。
- * 刻意不用 WorktreeManager.detectCwd:保持只依赖 gitExec / localDb 叶子模块,
- * 避免经 WorktreeManager → worktreeStore 绕回 localDb/ipc/sessions 的模块环。
- */
-async function resolveSavepointRepoRoot(workingDir: string): Promise<string | null> {
+export interface SavepointCleanupDeps {
+  /** Captured owner, database and main window must remain current across awaits. */
+  isCurrent?: () => boolean;
+  isDirectory?: (dirPath: string) => Promise<boolean>;
+}
+
+type ResolveRepoRootResult =
+  | { kind: 'repo'; repoRoot: string }
+  | { kind: 'skip' }
+  | { kind: 'git-missing' };
+
+async function resolveSavepointRepoRoot(
+  workingDir: string,
+  isGitUnavailable: (err: unknown) => Promise<boolean>,
+): Promise<ResolveRepoRootResult> {
+  const probeOpts = RECONCILE_GIT_OPTS;
   try {
-    const repoRoot = gitPathOutput((await gitExec(['rev-parse', '--show-toplevel'], workingDir)).stdout);
-    if (!repoRoot) return null;
-    const [gitDir, commonDir] = await Promise.all([
-      gitExec(['rev-parse', '--git-dir'], workingDir),
-      gitExec(['rev-parse', '--git-common-dir'], workingDir),
-    ]);
-    // rev-parse 输出的相对路径以命令的 cwd(workingDir)为基准,与
-    // WorktreeManager.detectCwd 同口径;用 repoRoot 作基准会在子目录场景
-    // 下解析错。
+    let repoRoot = '';
+    let gitDirRaw = '';
+    let commonDirRaw = '';
+    const combined = await gitExec(
+      ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'],
+      workingDir,
+      probeOpts,
+    );
+    const recordSeparator = process.platform === 'win32' ? /\r?\n/ : '\n';
+    const lines = gitPathOutput(combined.stdout).split(recordSeparator);
+    if (lines.length === 3) {
+      [repoRoot, gitDirRaw, commonDirRaw] = lines;
+    } else {
+      repoRoot = gitPathOutput((await gitExec(['rev-parse', '--show-toplevel'], workingDir, probeOpts)).stdout);
+      if (!repoRoot) return { kind: 'skip' };
+      const [gitDir, commonDir] = await Promise.all([
+        gitExec(['rev-parse', '--git-dir'], workingDir, probeOpts),
+        gitExec(['rev-parse', '--git-common-dir'], workingDir, probeOpts),
+      ]);
+      gitDirRaw = gitPathOutput(gitDir.stdout);
+      commonDirRaw = gitPathOutput(commonDir.stdout);
+    }
+    if (!repoRoot || !gitDirRaw || !commonDirRaw) return { kind: 'skip' };
     const isInsideWorktree =
-      path.resolve(workingDir, gitPathOutput(gitDir.stdout)) !==
-      path.resolve(workingDir, gitPathOutput(commonDir.stdout));
-    if (isInsideWorktree) return null;
-    return repoRoot;
-  } catch {
-    // git 不可用 / 非仓库 / 目录已被删除:都视为无可清理的保存点。
-    return null;
+      path.resolve(workingDir, gitDirRaw) !==
+      path.resolve(workingDir, commonDirRaw);
+    if (isInsideWorktree) return { kind: 'skip' };
+    return { kind: 'repo', repoRoot };
+  } catch (err) {
+    if (isGitTimeoutError(err)) throw err;
+    if (await isGitUnavailable(err)) return { kind: 'git-missing' };
+    return { kind: 'skip' };
   }
 }
 
-/**
- * 启动期对账:清掉 owning session 在当前账号 DB 里已标记 deleted 的保存点 ref。
- *
- * 行缺失的 ref 保留(可能属于本机另一账号的会话,localDb 按账号隔离,无法证明
- * 是孤儿)。只扫描当前会话表里仍出现的工作目录;所有会话行都已物理清除的 repo
- * 无从定位,其残留 ref 留待该目录再次被会话使用时的下一轮对账。DB 查询失败
- * 整体跳过,宁可保留也不误删。
- */
-export async function reconcileSavepointRefsForDeletedSessions(): Promise<void> {
+export async function reconcileSavepointRefsForDeletedSessions(
+  deps?: SavepointCleanupDeps,
+): Promise<void> {
+  const isCurrent = deps?.isCurrent ?? (() => true);
+  if (!isCurrent()) return;
+  const isDirectory = deps?.isDirectory ?? isExistingDirectory;
+  let db: ReturnType<typeof getDbClient>['drizzle'];
   let rows: Array<{ id: string; status: string | null; workingDir: string | null }>;
   try {
-    const db = getDbClient().drizzle;
+    db = getDbClient().drizzle;
     rows = await db
       .select({ id: sessions.id, status: sessions.status, workingDir: sessions.workingDir })
       .from(sessions)
@@ -79,45 +108,59 @@ export async function reconcileSavepointRefsForDeletedSessions(): Promise<void> 
     return;
   }
 
+  if (!isCurrent()) return;
+  const protectedIds = new Set(rows.filter((row) => row.status !== 'deleted').map((row) => row.id));
   const workDirs: string[] = [];
   const seenDirs = new Set<string>();
   for (const row of rows) {
     if (!row.workingDir || seenDirs.has(row.workingDir)) continue;
     seenDirs.add(row.workingDir);
     workDirs.push(row.workingDir);
-    if (workDirs.length >= RECONCILE_MAX_WORKDIRS) break;
+    if (workDirs.length >= RECONCILE_MAX_DISTINCT_SCAN) break;
   }
 
   const seenRepoRoots = new Set<string>();
+  const isGitUnavailable = createGitUnavailableCheck(gitExec, RECONCILE_GIT_OPTS);
+  const probes = createConsecutiveTimeoutBreaker();
+  let probedExistingDirs = 0;
+  let checkedDirs = 0;
   for (const workingDir of workDirs) {
+    if (!isCurrent()) return;
+    if (probes.tripped) {
+      log.info('[savepoint-cleanup] stopping background scan after repeated Git timeouts', { probedExistingDirs });
+      break;
+    }
+    if (probedExistingDirs >= RECONCILE_MAX_WORKDIRS) break;
+    if (++checkedDirs % 128 === 0) await setImmediate();
     try {
-      const repoRoot = await resolveSavepointRepoRoot(workingDir);
-      if (!repoRoot || seenRepoRoots.has(repoRoot)) continue;
+      if (!(await isDirectory(workingDir))) continue;
+      if (!isCurrent()) return;
+      probedExistingDirs += 1;
+      const probe = await probes.run(() => resolveSavepointRepoRoot(workingDir, isGitUnavailable));
+      if (probe.skipped || !isCurrent()) break;
+      const resolved = probe.value;
+      if (resolved.kind === 'git-missing') break;
+      if (resolved.kind !== 'repo') continue;
+      const { repoRoot } = resolved;
+      if (seenRepoRoots.has(repoRoot)) continue;
       seenRepoRoots.add(repoRoot);
 
       const refs = await listSavepointRefs(repoRoot);
       if (refs.length === 0) continue;
 
-      const db = getDbClient().drizzle;
+      if (!isCurrent()) return;
       const owners = await db
         .select({ id: sessions.id, status: sessions.status })
         .from(sessions)
         .where(inArray(sessions.id, refs.map((ref) => ref.sessionId)));
-      // 只删当前账号 DB 里能证明 status='deleted' 的 ref。行缺失**不是**孤儿
-      // 证据:localDb 按账号隔离,同一仓库可能挂着另一账号会话的链,误删即
-      // 永久丢那个账号的回退历史。代价是行被物理清除的会话 ref 无人回收——
-      // 与"宁可保留也不误删"的模块口径一致。
       const deletableIds = new Set(
         owners.filter((owner) => owner.status === 'deleted').map((owner) => owner.id),
       );
 
       for (const ref of refs) {
-        if (!deletableIds.has(ref.sessionId)) continue;
-        await deleteSavepointRef(repoRoot, ref.sessionId);
-        log.info('[savepoint-cleanup] orphan savepoint chain removed', {
-          sessionId: ref.sessionId,
-          repoRoot,
-        });
+        if (protectedIds.has(ref.sessionId) || !deletableIds.has(ref.sessionId)) continue;
+        if (!isCurrent()) return;
+        await deleteSavepointRef(repoRoot, ref.sessionId, { expectedSha: ref.sha, isCurrent });
       }
     } catch (err) {
       log.debug('[savepoint-cleanup] reconcile for workdir failed (continuing)', {

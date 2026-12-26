@@ -227,6 +227,45 @@ describe('WorktreePool safety', () => {
     expect(storeMap.has(meta.sessionId)).toBe(true);
   });
 
+  it('keeps the same pooled checkout on a repeated recovery instead of draining it as a duplicate', async () => {
+    const meta = makeMeta(baseRepo, 'ready', '2026-05-26T00:00:00.000Z');
+    fsSync.mkdirSync(meta.path, { recursive: true });
+    storeMap.set(meta.sessionId, meta);
+    await pool.recoverPool();
+    await pool.recoverPool();
+    expect(isWorktreeDirtyMock).toHaveBeenCalledOnce();
+    expect(recyclePoolMock).not.toHaveBeenCalled();
+    expect(storeMap.has(meta.sessionId)).toBe(true);
+  });
+
+  it('abandons a recovery pass if the owner changes while checking a directory', async () => {
+    const meta = makeMeta(baseRepo, 'ready', '2026-05-26T00:00:00.000Z');
+    fsSync.mkdirSync(meta.path, { recursive: true });
+    storeMap.set(meta.sessionId, meta);
+    let ready = true;
+    isWorktreeDirtyMock.mockImplementationOnce(async () => { ready = false; return false; });
+    await pool.recoverPool(() => ready);
+    expect(ready).toBe(false);
+    await pool.drainOne(baseRepo);
+    expect(recyclePoolMock).not.toHaveBeenCalled();
+    expect(storeMap.has(meta.sessionId)).toBe(true);
+  });
+
+  it('preserves duplicate checkouts if readiness is lost before the final removal proof', async () => {
+    const metas = ['one', 'two'].map((id, i) => makeMeta(baseRepo, id, `2026-05-26T00:0${i}:00.000Z`));
+    for (const meta of metas) {
+      fsSync.mkdirSync(meta.path, { recursive: true });
+      storeMap.set(meta.sessionId, meta);
+    }
+    let ready = true;
+    readRecycleRecordMock.mockImplementationOnce(async () => { ready = false; return null; });
+    await pool.recoverPool(() => ready);
+    expect(recyclePoolMock).toHaveBeenCalledOnce();
+    expect(ready).toBe(false);
+    expect(gitExecMock).not.toHaveBeenCalled();
+    expect(storeMap.size).toBe(2);
+  });
+
   it('does not recover a live session worktree into the reusable pool', async () => {
     const meta = makeMeta(baseRepo, 'session-1', '2026-05-26T00:00:00.000Z');
     fsSync.mkdirSync(meta.path, { recursive: true });
