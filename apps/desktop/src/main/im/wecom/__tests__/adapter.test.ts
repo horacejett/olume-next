@@ -9,6 +9,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ImAccountScopeClosedError } from '../../accountBoundary';
 import type { IMMessageEvent, WecomIM } from '@cindy/im';
 import { encodeWecomGroupLane } from '@cindy/im';
 
@@ -86,6 +87,30 @@ describe('wecom group window', () => {
     speaker: { id: 'zhangsan', name: 'zhangsan', isOwner: true },
     attachments: [],
     unsupported: [],
+  });
+
+  it('invalidates existing PDF scopes when a personal connection changes reply target', () => {
+    let target: string | null = null;
+    const im = { getInboundFileSendScope: () => () => true } as unknown as WecomIM;
+    let closed = false;
+    const adapter = buildWecomAdapter(im, interactions, CONFIG, {
+      companionBotId: () => {
+        if (closed) throw new ImAccountScopeClosedError();
+        return target;
+      },
+    });
+    const event = groupEvent('pdf', '发送报告 PDF');
+    expect(adapter.channelToolScopeFor?.(event)).toMatchObject({ companion: false });
+    target = 'bot-a';
+    const scope = adapter.channelToolScopeFor?.(event);
+    if (!scope || !('pdfDelivery' in scope)) throw new Error('missing PDF scope');
+    expect(scope.companion).toBe(true);
+    expect(scope.pdfDelivery.isConnectionCurrent()).toBe(true);
+    target = 'bot-b';
+    expect(scope.pdfDelivery.isConnectionCurrent()).toBe(false);
+    target = 'bot-a';
+    closed = true;
+    expect(scope.pdfDelivery.isConnectionCurrent()).toBe(false);
   });
 
   it('keeps PDF delivery out of protected and stale events', () => {

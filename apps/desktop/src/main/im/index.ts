@@ -70,6 +70,10 @@ import { ipcMain, BrowserWindow, dialog, type IpcMainEvent } from 'electron';
 import { and, eq, like, ne, sql } from 'drizzle-orm';
 
 import { getDbClient } from '../localDb/client/current';
+import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState';
+import { registerPersonalImChatSources, registerPersonalImSettingsIpc } from './chatSourcesWiring';
+import { imChatSource } from './shared/chatSources';
+import { readPersonalChannelChoiceForAccess } from './shared/personalChannelStore';
 import {
   captureSessionRuntimeControlOwnerEpoch,
   sessionRuntimeControlOwnerEpochMatches,
@@ -120,6 +124,7 @@ import type { ImDefaultSettingsChannel } from '../../shared/imDefaultSettings';
 import { createSerializedConnectionLifecycle } from './connectionLifecycle';
 import {
   activateImAccountBoundary,
+  ImAccountScopeClosedError,
   captureImAccountGeneration,
   deactivateImAccountBoundary,
   isImAccountGenerationCurrent,
@@ -145,6 +150,7 @@ import {
 export function registerBotImConnectionIpc(): void {
   registerBotImConnectionRuntimeIpc();
   registerBotImPersonalAdoptionIpc();
+  registerPersonalImSettingsIpc();
 }
 export {
   registerTelegramBotConfigIpc,
@@ -160,6 +166,39 @@ export {
 const log = createLogger('main:im');
 
 let wired = false;
+let connectionEpoch = 0;
+let releasePersonalSources: (() => void) | undefined;
+let personalRoutesReady = false;
+
+function closePersonalSources(): void {
+  personalRoutesReady = false;
+  releasePersonalSources?.();
+  releasePersonalSources = undefined;
+}
+
+function personalCompanion(channel: 'feishu' | 'wecom') {
+  return (botContextId?: string) => {
+    // The source checks both owner generation and connection identity. Check
+    // these before treating a missing choice as the default personal route.
+    const sourceId = imChatSource(channel)?.botId();
+    // A file recovery probe has no incoming event. A stale source authorizes nothing.
+    if (botContextId === undefined && !sourceId) return null;
+    if (!sourceId || (botContextId !== undefined && sourceId !== botContextId)) throw new ImAccountScopeClosedError();
+    const choice = readPersonalChannelChoiceForAccess(channel);
+    if (!choice) throw new ImAccountScopeClosedError();
+    return choice.companionBotId;
+  };
+}
+
+function personalChannelBusy(channel: 'feishu' | 'wecom'): boolean {
+  const instance = getImOrchestrator(channel);
+  const im = channel === 'feishu' ? feishuIm : wecomIm;
+  if (!personalRoutesReady || !instance?.adapter.companionLane || instance.adapter.im !== im ||
+      !instance.turnRunner.companionBotIdFor || !instance.turnRunner.hasActiveWork) {
+    throwIpcError('PRECONDITION_FAILED', 'IM_NOT_READY');
+  }
+  return instance.turnRunner.hasActiveWork() !== false;
+}
 
 export interface DesktopCcPrefs {
   model: string;
@@ -268,12 +307,12 @@ export function startImOrchestrators(): void {
     }
   });
 
-  wireFeishuOrchestrator(feishuIm, FEISHU_CONFIG);
+  wireFeishuOrchestrator(feishuIm, FEISHU_CONFIG, { companionBotId: personalCompanion('feishu') });
   wireDiscordOrchestrator(discordIm, DISCORD_CONFIG);
   wireTelegramOrchestrator(telegramIm, TELEGRAM_CONFIG);
   wireDingTalkOrchestrator(dingtalkIm, DINGTALK_CONFIG);
   wireWechatOrchestrator(wechatIm, WECHAT_CONFIG);
-  wireWecomOrchestrator(wecomIm, WECOM_CONFIG);
+  wireWecomOrchestrator(wecomIm, WECOM_CONFIG, { companionBotId: personalCompanion('wecom') });
 
   // 伙伴自有 IM 连接: 每条记录一份传输层 + 编排器, 与上面设置页那份并存。
   // 实例在 initializeImConnection 里按记录起, 这里只注入装配方式。
@@ -398,12 +437,14 @@ export function startImOrchestrators(): void {
       },
       feishu: {
         identity: () => feishuIm.getBotAppId() ?? (ownerScopedImSecrets.read('feishu_bot_app_id')?.trim() || null),
+        isBusy: () => personalChannelBusy('feishu'),
         stop: () => feishuIm.dispose(),
         start: () => feishuIm.init(),
         clear: () => feishuIm.clearCredentials(),
       },
       wecom: {
         identity: () => wecomIm.getConfigState().botId,
+        isBusy: () => personalChannelBusy('wecom'),
         stop: () => wecomIm.dispose(),
         start: () => wecomIm.init(),
         clear: async () => {
@@ -628,7 +669,17 @@ export function startImOrchestrators(): void {
 }
 
 async function initializeImConnection(): Promise<void> {
+  const epoch = connectionEpoch;
+  const owner = activeOwnerScopeKey();
+  const current = () => {
+    if (epoch !== connectionEpoch || !connectionLifecycle.isStarted()) return false;
+    // If the owner changed before stop was signalled, fail this start so
+    // onStartError releases its sources and the next owner may retry.
+    if (owner !== activeOwnerScopeKey() || isAppSessionBoundaryPending()) throw new ImAccountScopeClosedError();
+    return true;
+  };
   await reconcileOwnerScopedImWorkingDirs();
+  if (!current()) return;
   // 个人 Telegram 群窗口不做自动清理(Chris 2026-07-30: 本地群消息库即 bot
   // 的长期记忆, 永久保留, 清理只按用户明确指令执行)。
   try {
@@ -637,13 +688,14 @@ async function initializeImConnection(): Promise<void> {
     const msg = err instanceof Error ? err.message : String(err);
     log.error(`bindingStore.preload failed (non-fatal): ${msg}`);
   }
+  if (!current()) return;
+  const db = getDbClient().drizzle;
   // 存量 feishu 会话行补 workspaceKind='dialogue' —— 2026-07 起 feishu 会话
   // 进侧边栏「对话」分组(sessionSource.ts 白名单 + feishu adapter 声明),
   // 此前落库的行还是默认 'project', 不补会以 im-working-dir/{botAppId}
   // 聚成一个假项目组。幂等一次性 UPDATE; 不 bump updatedAt(避免重排列表)。
   try {
-    await getDbClient()
-      .drizzle.update(sessions)
+    await db.update(sessions)
       .set({ workspaceKind: 'dialogue' })
       .where(and(eq(sessions.source, 'feishu'), ne(sessions.workspaceKind, 'dialogue')));
   } catch (err) {
@@ -656,8 +708,7 @@ async function initializeImConnection(): Promise<void> {
   // synthetic `discord-{appId}` working directory. Idempotent and deliberately
   // does not bump updatedAt, so the migration does not reorder the sidebar.
   try {
-    await getDbClient()
-      .drizzle.update(sessions)
+    await db.update(sessions)
       .set({ workspaceKind: 'dialogue' })
       .where(and(eq(sessions.source, 'discord'), ne(sessions.workspaceKind, 'dialogue')));
   } catch (err) {
@@ -666,18 +717,21 @@ async function initializeImConnection(): Promise<void> {
   }
   // 存量 feishu 会话的旧默认标题 `飞书 · {后6位}` 迁到新风格 `[飞书·DM] {后6位}`。
   try {
-    await getDbClient()
-      .drizzle.update(sessions)
+    await db.update(sessions)
       .set({ title: sql`'[飞书·DM] ' || substr(${sessions.title}, 6)` })
       .where(and(eq(sessions.source, 'feishu'), like(sessions.title, '飞书 · %')));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     log.warn(`feishu sessions title backfill failed (non-fatal): ${msg}`);
   }
+  // A logout may already have closed ingress while the local DB was loading.
+  if (!current()) return;
   activateImAccountBoundary();
+  releasePersonalSources = registerPersonalImChatSources({ feishuIm, wecomIm });
   await im.init();
-  // 伙伴自有连接跟在设置页那份后面起; 各自失败只记日志。
+  if (!current()) return;
   await startBotImConnections();
+  if (current()) personalRoutesReady = true;
 }
 
 /**
@@ -789,6 +843,7 @@ const connectionLifecycle = createSerializedConnectionLifecycle({
     // before retaining outbound clients for the bounded card expiry attempt.
     const closingGeneration = captureImAccountGeneration();
     deactivateImAccountBoundary();
+    closePersonalSources();
     clearPluginImPairingCandidates();
     if (closingGeneration !== null) {
       await waitForImAccountGenerationIdle(closingGeneration);
@@ -818,6 +873,9 @@ const connectionLifecycle = createSerializedConnectionLifecycle({
     }
   },
   onStartError: (err) => {
+    deactivateImAccountBoundary();
+    closePersonalSources();
+    if (err instanceof ImAccountScopeClosedError) return;
     const msg = err instanceof Error ? err.message : String(err);
     log.error(`IM connection start failed: ${msg}`);
   },
@@ -943,7 +1001,9 @@ export async function stopImConnection(reason: string): Promise<void> {
   // This is intentionally synchronous and happens before the serialized
   // transport stop: queued/late SDK callbacks are dropped immediately.
   const closingGeneration = captureImAccountGeneration();
+  connectionEpoch += 1;
   deactivateImAccountBoundary();
+  closePersonalSources();
   clearPluginImPairingCandidates();
   if (closingGeneration !== null) {
     // Handlers that passed ingress may still be awaiting DB/session work.

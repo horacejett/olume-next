@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
 vi.mock('../../localDb/client/current', () => ({ getDbClient: () => h.db }));
 vi.mock('../../maker-ipc/sessionRuntimeControl.js', () => ({}));
 vi.mock('../host', () => ({}));
+vi.mock('../chatSourcesWiring', () => ({}));
 // 与上游启动用例保持一致，只观察默认路由回填，不初始化 BOT 通道和收件箱。
 vi.mock('../shared/botImConnectionRuntime', () => ({}));
 vi.mock('../shared/botImPersonalAdoption', () => ({}));

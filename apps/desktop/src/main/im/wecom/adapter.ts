@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { IMMessageEvent, WecomIM } from '@cindy/im';
 import { decodeWecomLane } from '@cindy/im';
 
+import { isImAccountScopeClosedError } from '../accountBoundary';
 import { captureImContext } from '../../../shared/imMessageSource';
 import type { ImChannelAdapter, ImOrchestratorConfig } from '../shared/types';
 import {
@@ -51,7 +52,7 @@ function replyContextParts(event: IMMessageEvent): {
 
 export interface WecomAdapterOptions {
   /** 伙伴自有连接: 主人私聊进伙伴主任务, 群按 lane 一条专线。 */
-  companionBotId?: string;
+  companionBotId?: string | ((botContextId?: string) => string | null);
 }
 
 export function buildWecomAdapter(
@@ -60,6 +61,8 @@ export function buildWecomAdapter(
   config: ImOrchestratorConfig,
   options: WecomAdapterOptions = {},
 ): ImChannelAdapter {
+  const companionId = (botContextId: string) => typeof options.companionBotId === 'function'
+    ? options.companionBotId(botContextId) : options.companionBotId;
   const pdfScopeFor = (event: IMMessageEvent) =>
     event.protectedContent === true ? undefined : wecomIm.getInboundFileSendScope(event);
   // 群 lane → 入站 contextId(窗口 provider 用); 出站终稿按同一身份入窗, 没见过入站的
@@ -132,12 +135,22 @@ export function buildWecomAdapter(
         : source;
     },
     channelToolScopeFor: (event) => {
-      const isConnectionCurrent = pdfScopeFor(event);
-      if (!isConnectionCurrent?.()) return undefined;
+      const connected = pdfScopeFor(event);
+      if (!connected?.()) return undefined;
+      const target = companionId(event.contextId);
+      const isConnectionCurrent = () => {
+        if (!connected()) return false;
+        try {
+          return companionId(event.contextId) === target;
+        } catch (err) {
+          if (isImAccountScopeClosedError(err)) return false;
+          throw err;
+        }
+      };
       const chatId = groupChatIdOf(event.senderId);
       return {
         channel: 'wecom',
-        companion: Boolean(options.companionBotId),
+        companion: Boolean(target),
         botId: event.contextId,
         laneUserId: event.senderId,
         chatId: chatId ?? event.chatId,
