@@ -137,8 +137,8 @@ export function buildTelegramAdapter(
     terminalReactionEmoji: (kind) => (kind === 'error' ? '👎' : null),
     // /project: 从 Telegram 把当前会话切到 desktop 项目目录(bot 原生会话)。
     projectSwitching: true,
-    // 伙伴自有连接: 主人私聊进主任务; 群 / topic 按 lane 一条专线; 对外开放后的
-    // 陌生人私聊(transport guestDm)按用户一条专线。
+    // 伙伴自有连接: 主人私聊进主任务; 群 / topic 按 lane 一条专线。
+    // guest-dm 路由保留兼容旧专线；新陌生私信由 transport 在派发前拒绝。
     companionLane: (userId) => {
       const lane = decodeTelegramLaneUserId(userId);
       if (lane) return { kind: 'group', chatId: lane.chatId, threadId: lane.threadId };
@@ -216,11 +216,17 @@ export function buildTelegramAdapter(
     // 必须确认, 把伙伴设成 Auto 或 Ask。
     turnPolicyOptionalForMode: (mode, policy) =>
       mode === 'bypassPermissions' && (companion || ownerGroupTurnPolicies.has(policy)),
-    groupHistoryAccessFor: (event): GroupHistoryAccessScope => {
+    groupHistoryAccessFor: (event): GroupHistoryAccessScope | undefined => {
       const lane = decodeTelegramLaneUserId(event.senderId);
+      // Keep the verified identity check even though transport rejects guest DMs;
+      // a DM alone is never proof of ownership (including legacy guest lanes).
+      if (
+        !lane &&
+        !(event.speaker ? event.speaker.isOwner : event.senderId === telegramIm.getOwnerUserId())
+      ) return undefined;
       const provider = `telegram-personal:${event.contextId}`;
       return {
-        // 跨 lane 检索只给 DM(!lane, 上游已保证 DM 非 owner 不进业务链路)。
+        // 跨 lane 检索只给通过主人身份检查的 DM。
         // 群轮次一律 lane-only —— 与上面 turnPermissionPolicyFor 的 2026-07-30
         // 裁决同一信任模型: 群窗口/引用块把成员可控文本注入 owner 触发的轮次,
         // 注入可借 owner 轮次把其它 lane 的历史检索出来回帖泄漏。owner 要跨
@@ -231,8 +237,7 @@ export function buildTelegramAdapter(
       };
     },
     // 群里发言人已由 prepareAgentTurnText 的 `[发言人]` 行写明(含主人标记), 渠道说明不再重复。
-    // 私聊按 lane 判定(不按 speaker 有无猜): 伙伴自有 bot 对外开放后外部用户的私聊也带
-    // speaker, 说明里写明是谁、不是主人。末尾点一句本轮有 Bot API 工具可用。
+    // 私聊按 lane 判定，兼容带 speaker 的旧访客专线，保留非主人身份。
     channelNoteSourceFor: (event) => ({
       ...(decodeTelegramLaneUserId(event.senderId)
         ? imChannelNoteSourceFromEvent(event, { omitSender: true })

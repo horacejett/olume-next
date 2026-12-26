@@ -736,6 +736,22 @@ describe('bot im connection runtime', () => {
     expect(__testing.instances.get(next.connection.id)?.transport.im).toBe(created[1]!.im);
   });
 
+  // Unit: the regular connected transport calls disconnect(). After a stop,
+  // only the connection ledger can remove the stored group approval.
+  it('removes only the stopped connection’s Telegram group admission record', async () => {
+    const added = await addBotImConnection({ botId: 'bot-mia', channel: 'telegram', token: '1:ABCDEFGHIJKLMNOPQRSTUVWXYZ', ownerUserId: '4242' });
+    const key = 'telegram-group-admission-v1';
+    const scoped = `${secretKeyPrefixFor(added.connection.id)}${key}`;
+    h.secrets.set(key, 'personal');
+    h.secrets.set(scoped, 'bot');
+    await stopBotImConnections();
+    expect(__testing.instances.size).toBe(0);
+    expect(h.secrets.get(scoped)).toBe('bot');
+    await removeBotImConnection(added.connection.id);
+    expect(h.secrets.has(scoped)).toBe(false);
+    expect(h.secrets.get(key)).toBe('personal');
+  });
+
   it('removes a connection: archives its lanes, disconnects, purges credentials and unregisters', async () => {
     const added = await addBotImConnection({ botId: 'bot-mia', channel: 'telegram', token: '1:ABCDEFGHIJKLMNOPQRSTUVWXYZ', ownerUserId: '4242' });
     h.archived = ['lane-1', 'lane-2'];
@@ -941,6 +957,7 @@ describe('bot im connection runtime', () => {
       const personal = personalTransports();
       h.secrets.set('telegram-bot-token', '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ');
       h.secrets.set('telegram-owner-user-id', '42');
+      h.secrets.set('telegram-group-admission-v1', 'personal-group-grants');
       const result = await adoptPersonalBot({ botId: 'bot-mia', channel: 'telegram' });
       const prefix = secretKeyPrefixFor(result.connection.id);
       expect(personal.telegram.stop.mock.invocationCallOrder[0]).toBeLessThan(created[0]!.im.setConfig.mock.invocationCallOrder[0]!);
@@ -948,6 +965,8 @@ describe('bot im connection runtime', () => {
       expect(listBotImConnections()[0]?.groupActivation).toEqual({ '-1001': 'always' });
       expect(h.secrets.has('telegram-bot-token')).toBe(false);
       expect(h.secrets.has('telegram-owner-user-id')).toBe(false);
+      expect(h.secrets.has('telegram-group-admission-v1')).toBe(false);
+      expect(h.secrets.has(`${prefix}telegram-group-admission-v1`)).toBe(false);
       expect(h.secrets.get(`${prefix}telegram-bot-token`)).toBe('123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ');
       expect(personal.telegram.clear).toHaveBeenCalledOnce();
       expect(personal.telegram.start).not.toHaveBeenCalled();
@@ -958,10 +977,12 @@ describe('bot im connection runtime', () => {
       connectOutcome = false;
       h.secrets.set('telegram-bot-token', '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ');
       h.secrets.set('telegram-owner-user-id', '42');
+      h.secrets.set('telegram-group-admission-v1', 'personal-group-grants');
       const before = new Map(h.secrets);
       // Whatever the stop did to the stored keys, a failed move puts them back as they were.
       personal.telegram.stop.mockImplementation(async () => {
         h.secrets.delete('telegram-owner-user-id');
+        h.secrets.delete('telegram-group-admission-v1');
       });
       await expect(adoptPersonalBot({ botId: 'bot-mia', channel: 'telegram' })).rejects.toThrow(/CONNECT_FAILED/);
       expect(new Map(h.secrets)).toEqual(before);

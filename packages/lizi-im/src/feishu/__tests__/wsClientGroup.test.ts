@@ -529,17 +529,20 @@ describe('feishu group inbound gate', () => {
     });
   });
 
-  it('BOT 明确允许访客私聊时保留来源，仍按非主人处理', async () => {
-    await runInScope(createFeishuScope({ host: null, guests: true, privateGuests: true }), async () => {
+  it('BOT 不能通过旧 privateGuests 选项接收未绑定用户的私信', async () => {
+    const legacyOptions = { host: null, guests: true, privateGuests: true };
+    await runInScope(createFeishuScope(legacyOptions), async () => {
       try {
         await connect();
         const events = collectEvents();
         const dm = groupMessage({ sender: STRANGER, messageId: 'om_private_guest', text: '进度如何' });
         dm.message.chat_type = 'p2p';
         await mocks.eventHandlers['im.message.receive_v1']!(dm);
-        expect(events).toHaveLength(1);
-        expect(events[0]).toMatchObject({ senderId: STRANGER, speaker: { id: STRANGER, isOwner: false } });
-        expect(events[0].verifiedOwnerRespondentId).toBeUndefined();
+        expect(events).toHaveLength(0);
+        dm.sender.sender_id.open_id = OWNER;
+        dm.message.message_id = 'om_owner_private';
+        await mocks.eventHandlers['im.message.receive_v1']!(dm);
+        expect(events.map((event) => event.senderId)).toEqual([OWNER]);
       } finally {
         await wsClient.stop({ announceOffline: false, reason: 'test-cleanup' });
         feishuEvents.removeAllListeners('message');

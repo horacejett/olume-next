@@ -114,6 +114,7 @@ const TELEGRAM_SECRET_KEYS = [
   'telegram-bot-runtime-active',
   'telegram-updates-offset',
   'telegram-bot-offline',
+  'telegram-group-admission-v1',
 ] as const;
 const FEISHU_SECRET_KEYS = [
   'feishu_bot_app_id',

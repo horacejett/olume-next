@@ -253,7 +253,7 @@ export function feishuToolsHint(service: 'feishu' | 'lark'): string {
 }
 
 export interface FeishuAdapterOptions {
-  /** 伙伴自有连接: 私聊按主人 / 外部用户分落点(transport 对外开放时才会有外部私聊)。 */
+  /** BOT 自有连接。保留旧访客专线的身份标记。 */
   companionBotId?: string;
 }
 
@@ -371,8 +371,7 @@ export function buildFeishuAdapter(
     processingEmoji: REACTION_PROCESSING,
     queuedEmoji: 'OneSecond',
     buildVendorOptions: (userId) => ({ feishuChatId: userId, source: 'feishu' }),
-    // 伙伴自有连接: TOFU 认定的主人私聊进主任务; 群 / 话题按 lane 一条专线; 对外开放
-    // 后的外部用户私聊(transport guests)按用户一条专线。
+    // BOT 自有连接中，绑定用户私聊进主任务。guest-dm 保留兼容旧专线，新陌生私信在派发前拒绝。
     companionLane: (userId) => {
       const lane = decodeFeishuLaneUserId(userId);
       if (lane) return { kind: 'group', chatId: lane.chatId, threadId: lane.threadId };
@@ -404,7 +403,7 @@ export function buildFeishuAdapter(
     channelNoteSourceFor: async (event) => {
       const lane = decodeFeishuLaneUserId(event.senderId);
       const toolsHint = feishuToolsHint(feishuIm.getService());
-      // 私聊: 主人只写 chat_id; 对外开放后外部用户的私聊写明发言人、不是主人。
+      // 私聊中绑定用户只写 chat_id，旧访客专线保留发言人和非主人标记。
       if (!lane) return { ...imChannelNoteDirectSourceFromEvent(event), toolsHint };
       const chatName = cachedChatNameForNote(feishuIm, lane.chatId);
       return {
