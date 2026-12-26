@@ -55,6 +55,7 @@ import {
   validateGhostManifestLocaleResource,
   validateNormalizedGhostManifest,
   withGhostResolvedLocale,
+  declaredGhostControlPoints,
   type GhostManifest,
   type GhostManifestLocaleResource,
   type GhostTrustInfo,
@@ -678,6 +679,12 @@ function unchangedApprovedHarnesses(previous: GhostInstallReceipt, next: GhostMa
     .filter(harness => approved.has(harness.id)).map(ghostHarnessApprovalKey));
   return declaredGhostHarnesses(next)
     .filter(harness => declarations.has(ghostHarnessApprovalKey(harness))).map(harness => harness.id);
+}
+
+function approvedControlPointsProjection(receipt: Pick<GhostInstallReceipt, 'approvedControlPoints' | 'manifest'>) {
+  const approved = new Set(receipt.approvedControlPoints ?? []);
+  const points = declaredGhostControlPoints(receipt.manifest).filter((point) => approved.has(point));
+  return points.length > 0 ? { approvedControlPoints: points } : {};
 }
 
 export class GhostManager {
@@ -2972,6 +2979,7 @@ export class GhostManager {
           ...(receipt.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
           ...(receipt.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
           ...approvedCindyModelActionsField(receipt.approvedCindyModelActions, receipt.manifest),
+          ...approvedControlPointsProjection(receipt),
           ...approvedHarnessesField(receipt.approvedHarnesses, receipt.manifest),
           trust: receipt.trust,
           ...(!retired && receipt.manifest.skill?.items.length
@@ -3851,6 +3859,7 @@ export class GhostManager {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
       approvedCindyModelActions?: readonly string[];
+      approvedControlPoints?: readonly string[];
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
@@ -3878,6 +3887,7 @@ export class GhostManager {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
       approvedCindyModelActions?: readonly string[];
+      approvedControlPoints?: readonly string[];
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
@@ -4053,6 +4063,7 @@ export class GhostManager {
           ...(opts?.taskCapabilityApproved === true && approvedManifest.agent?.tasks === true ? {taskCapabilityApproved:true as const} : {}),
           ...(opts?.targetCapabilityApproved === true && approvedManifest.agent?.tasks === true && approvedManifest.agent.targets === true ? {targetCapabilityApproved:true as const} : {}),
           approvedCindyModelActions: opts?.approvedCindyModelActions,
+          approvedControlPoints: opts?.approvedControlPoints,
           approvedHarnesses: opts?.approvedHarnesses,
           trust,
           // 指纹取自包投影而不是刚发布的 finalDir:发布后被换的字节应当在快照
@@ -4178,6 +4189,7 @@ export class GhostManager {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
       approvedCindyModelActions?: readonly string[];
+      approvedControlPoints?: readonly string[];
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
@@ -4199,6 +4211,7 @@ export class GhostManager {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
       approvedCindyModelActions?: readonly string[];
+      approvedControlPoints?: readonly string[];
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
@@ -4447,6 +4460,10 @@ export class GhostManager {
           ...(opts.approvedCindyModelActions ?? []),
           ...((archiveId === undefined && approvalResult.state === 'approved')
             ? approvalResult.receipt.approvedCindyModelActions ?? [] : []),
+        ],
+        approvedControlPoints: [
+          ...(opts.approvedControlPoints ?? []),
+          ...(archiveId === undefined && approvalResult.state === 'approved' ? approvalResult.receipt.approvedControlPoints ?? [] : []),
         ],
         approvedHarnesses: [
           ...(opts.approvedHarnesses ?? []),

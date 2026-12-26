@@ -76,7 +76,7 @@ const InboxSessionRow = memo(function InboxSessionRow({
   return (
     <div className="flex min-w-0 items-center gap-1 pr-2" data-inbox-row={sessionRowKey(session)} data-inbox-device={session.deviceLinkDeviceId}>
       <div className="min-w-0 flex-1">
-        <SessionEntryRows {...rows} onAction={dispatch} navigationOnly
+        <SessionEntryRows {...rows} onAction={dispatch} navigationOnly inboxMode
           onSessionClick={onOpenSession ? () => onOpenSession(session) : rows.onSessionClick}
           entries={[{ kind: 'session', session }]} showFirstDivider={false} />
       </div>

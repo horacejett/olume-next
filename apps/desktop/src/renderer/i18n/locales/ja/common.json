@@ -468,6 +468,20 @@
     "uploadDetails": "アップロード内容を確認"
   },
   "taskMove": {
+    "running": {
+      "description": "このターンが終わると {{name}} に移動できます。終わるのを待つか、今すぐ停止できます。",
+      "wait": "このターンが終わったら移動"
+    },
+    "dialog": {
+      "running": "タスクは実行中です",
+      "whenRunning": {
+        "stop": "今すぐ停止して移動"
+      }
+    },
+    "banner": {
+      "waiting": "このターンが終わると、タスクは {{name}} に移動します。",
+      "cancel": "移動をキャンセル"
+    },
     "upgradeComputer": "このコンピューターの {{appName}} はタスクの移動に対応していません。「{{name}}」の {{appName}} を更新してください。",
     "sourceProjects": "タスクのコンピューターのプロジェクト",
     "otherComputers": "別のコンピューターにコピー",
@@ -7636,6 +7650,8 @@
         "subscribeHooks": "送信するメッセージの読み取り・ブロック・書き換えが可能",
         "subscribeHooksDetail": "送信前に各メッセージを審査します。ブロックしたり、本文を書き換えてから送信することがあります。ブロックされたメッセージは編集して再送信できます。",
         "subscribeAssistantReply": "AI の返信を読み取り・書き換え可能",
+        "subscribeScheduleRun": "選んだ自動化の実行前にチェックできます",
+        "subscribeScheduleRunDetail": "「事前チェック」でこのプラグインを選んだ自動化は、実行前に先に確認します。自動化の名前と指示を参照でき、今回をスキップまたは停止できますが、代わりに承認することはできません。",
         "subscribeAssistantReplyDetail": "AI の返信が完了するたびに処理します。本文を推敲・書き換えたり(直接置き換えられ、原文は残りません)、返信の吹き出しを独自に描画したカードに差し替えることがあります(カード差し替えの場合は原文が保持され、ワンタップで確認できます)。",
         "card": "メッセージカードを描画",
         "cardExternalLink": "カード内で外部リンクを宣言でき、確認後にブラウザで開きます",
@@ -13990,7 +14006,18 @@
       "taskInfoHeading": "セッション情報",
       "taskInfoSummaryNone": "なし",
       "taskInfoSummarySeparator": "、",
+      "taskInfoSection": {
+        "identity": "タスクの目印",
+        "meta": "右側の情報 · 選択した順に表示"
+      },
       "taskInfo": {
+        "project": "プロジェクトアイコン",
+        "projectName": "プロジェクト名",
+        "projectPinnedHint": "ピン留めでは常に表示",
+        "harness": "Harness アイコン",
+        "automation": "自動化アイコン",
+        "teammate": "BOT のアバター",
+        "remote": "リモートデバイスアイコン",
         "time": "時間",
         "pr": "PR ステータス",
         "worktree": "worktree",
@@ -14154,6 +14181,10 @@
         }
       },
       "sessionMenu": {
+        "newProject": "新規プロジェクト…",
+        "moveToProjectWorktreeBlocked": "このタスクの作業ディレクトリは worktree のため、まだ他のプロジェクトへは移動できません",
+        "muteNotifications": "通知をミュート",
+        "unmuteNotifications": "通知のミュートを解除",
         "moreActions": "その他のアクション",
         "rename": "名前変更",
         "unarchive": "アーカイブ解除",
@@ -14369,7 +14400,35 @@
         "leaveInbox": "タスク一覧モードに切り替え",
         "inboxTips": "受信トレイの使い方"
       },
+      "newProjectDialog": {
+        "title": "新規プロジェクト",
+        "description": "プロジェクトフォルダーを作成し、このタスクを新しいプロジェクトへ移動します。",
+        "descriptionMoveFiles": "プロジェクトフォルダーを作成してこのタスクのファイルを移し、タスクを新しいプロジェクトへ移動します。",
+        "nameLabel": "プロジェクト名",
+        "namePlaceholder": "例: my-app",
+        "targetPath": "{{path}} を作成します",
+        "location": "場所",
+        "locationInferred": "既存のプロジェクトをもとに提案しています",
+        "locationWillCreate": "このフォルダーはまだないため、作成されます",
+        "changeLocation": "変更…",
+        "remember": "今後の新規プロジェクトもここに作成する",
+        "cancel": "キャンセル",
+        "create": "プロジェクトを作成",
+        "nameTaken": "同じ名前のフォルダーがすでにあります",
+        "nameInvalid": "名前に \\ / : * ? \" < > | は使えません。末尾をピリオドや空白にすることもできません",
+        "loadFailed": "プロジェクトの場所を読み込めませんでした",
+        "failed": "プロジェクトの作成に失敗しました",
+        "done": "プロジェクトを作成し、タスクを移動しました"
+      },
       "projectAction": {
+        "menu": "「{{name}}」のプロジェクトメニュー",
+        "addFolderAsProject": "このフォルダをプロジェクトとして追加",
+        "hideProject": "プロジェクトを非表示",
+        "hideProjectTitle": "プロジェクト一覧で「{{name}}」を非表示にしますか？",
+        "hideProjectDescription": "{{path}} のファイルとタスク履歴は保持されます。アーカイブ済みのタスクも含め、過去のタスクは検索から開けます。",
+        "hideProjectFailed": "プロジェクトを非表示にできませんでした。",
+        "openInFinder": "Finder で開く",
+        "openInFileManager": "ファイルマネージャーで開く",
         "rename": "プロジェクト名を変更",
         "pin": "プロジェクトをピン留め",
         "unpin": "プロジェクトのピン留めを解除",
@@ -15103,6 +15162,25 @@
         "archivedBinding": "連携先セッションはアーカイブされています。復元してから保存するか、別のセッションを選択してください",
         "selectPlaceholder": "— セッションを選択 —"
       },
+      "preRunPlugin": {
+        "sourceLabel": "チェック方法",
+        "source": {
+          "script": "スクリプト",
+          "plugin": "プラグイン"
+        },
+        "tooltip": "実行のたびに、選んだプラグインに先に確認します。プラグインは実行を続ける・今回はスキップ・停止のいずれかを選べますが、あなたの確認が必要なことを代わりに承認することはできません。",
+        "choose": "プラグインを選択",
+        "unavailable": "使用できないプラグイン",
+        "unavailableHint": "このプラグインは使用できなくなりました。別のプラグインを選ぶまで、「プラグインでエラーが起きたとき」の設定に従います。",
+        "hint": "プラグインは実行を続ける・今回はスキップ・停止のいずれかを選べます。あなたの代わりに承認することはできません。",
+        "empty": "事前チェックに使えるプラグインがまだありません。事前チェックに対応したプラグインをインストールし、インストールまたは更新時に許可してください。",
+        "onFailureLabel": "プラグインでエラーが起きたとき",
+        "onFailure": {
+          "allow": "通常どおり実行",
+          "skip": "今回はスキップ",
+          "block": "停止して失敗として記録"
+        }
+      },
       "preRunHook": {
         "label": "事前チェック",
         "enable": "有効化",
@@ -15157,6 +15235,7 @@
         "selectProject": "プロジェクトディレクトリを選択してください",
         "modelUnavailable": "モデル {{model}} は利用できません。別のモデルを選択してください",
         "reasoningInvalid": "Reasoning は {{values}} のいずれかである必要があります",
+        "preRunPluginRequired": "事前チェックのプラグインを選んでください",
         "preRunHookCommandRequired": "事前チェックスクリプトのコマンドを入力してください",
         "templateParamRequired": "{{label}}を入力してください",
         "templateApplyFailed": "テンプレートを適用できませんでした。パラメータを確認して再試行してください。"

@@ -14,7 +14,7 @@
  *   - buildScheduleInput:表单 → CreateScheduleInput(原 toInput 迁入)
  */
 
-import type { Schedule, CreateScheduleInput, ScheduleTemplate, ScheduleWorkspaceKind, ScriptCapability } from '@cindy/maker-scheduler';
+import type { Schedule, CreateScheduleInput, PreRunPluginFailureAction, ScheduleTemplate, ScheduleWorkspaceKind, ScriptCapability } from '@cindy/maker-scheduler';
 import {
   effectiveSourceIdForModel,
   getModel,
@@ -173,6 +173,10 @@ export interface ScheduleFormState {
   /** 前置检查脚本开关。false = 未启用,保存时 preRunHook 清空(写 NULL)。 */
   primaryHostKey?: string;
   preRunHookEnabled: boolean;
+  preRunSource?: 'script' | 'plugin';
+  preRunKeepScript?: boolean;
+  preRunPluginId?: string;
+  preRunPluginOnFailure?: PreRunPluginFailureAction;
   /** 前置检查脚本命令(经系统 shell 执行;exit 0 放行 / exit 2 跳过本轮)。 */
   preRunHookCommand: string;
   /** 前置检查超时(秒,文本输入,无 UI 入口)。空/非法 → 不限时。 */
@@ -518,10 +522,11 @@ export function parsePreRunHookTimeoutMs(sec: string): number | undefined {
 }
 
 export function buildPreRunHook(
-  form: Pick<ScheduleFormState, 'preRunHookEnabled' | 'preRunHookCommand' | 'preRunHookTimeoutSec'>,
+  form: Pick<ScheduleFormState, 'preRunHookEnabled' | 'preRunHookCommand' | 'preRunHookTimeoutSec' | 'preRunSource' | 'preRunKeepScript'>,
 ): CreateScheduleInput['preRunHook'] {
   const command = form.preRunHookCommand.trim();
   if (!form.preRunHookEnabled || !command) return undefined;
+  if (form.preRunSource === 'plugin' && !form.preRunKeepScript) return undefined;
   // 显式填写的超时原样落库;空 / 非法 → undefined = 不限时(与 main 侧
   // resolvePreRunHookTimeoutMs 语义一致)。不再对任何值做"等于默认就不落库"
   // 的过滤——默认超时已移除,undefined 的含义是不限时而非跟随默认。
@@ -531,6 +536,14 @@ export function buildPreRunHook(
   };
 }
 
+
+export function buildPreRunPlugin(
+  form: Pick<ScheduleFormState, 'preRunHookEnabled' | 'preRunSource' | 'preRunPluginId' | 'preRunPluginOnFailure'>,
+): CreateScheduleInput['preRunPlugin'] {
+  const pluginId = form.preRunPluginId?.trim();
+  if (!form.preRunHookEnabled || form.preRunSource !== 'plugin' || !pluginId) return null;
+  return { pluginId, onFailure: form.preRunPluginOnFailure ?? 'block' };
+}
 
 export function buildScriptConfig(
   form: Pick<ScheduleFormState, 'executionMode' | 'scriptCommand' | 'scriptTimeoutSec' | 'scriptCapabilities'>,
@@ -587,6 +600,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     silentWhenIdle: !isScript && form.silentWhenIdle,
     targetSessionId: hasRealBinding(form) ? form.targetSessionId.trim() : undefined,
     preRunHook: buildPreRunHook(form),
+    ...(form.preRunPluginId || form.preRunSource === 'plugin' ? { preRunPlugin: buildPreRunPlugin(form) } : {}),
     ...(form.primaryHostKey ? { primaryHostKey: form.primaryHostKey } : {}),
     notify: {
       desktop: form.notifyDesktop,

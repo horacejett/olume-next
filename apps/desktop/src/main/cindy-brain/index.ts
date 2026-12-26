@@ -171,6 +171,11 @@ import {
   GHOST_NETWORK_MAX_CONNECTIONS_PER_DECL,
   GHOST_NOTIFY_MIN_INTERVAL_MS,
   approvedGhostHarnesses,
+  ghostControlPointActive,
+  type GhostControlPointFailureAction,
+  type GhostControlPointId,
+  type GhostControlPointResult,
+  type GhostScheduleRunPointData,
   ghostInstallApprovalToken,
   ghostNetworkAuthorizationWithinCap,
   ghostNodeSecretAuthorizationWithinCap,
@@ -468,7 +473,9 @@ import {
   abortAllGhostInstallConsentPrompts,
   assertGhostInstallConsent,
   confirmedTaskCapability,
-  confirmedCindyModelActions, confirmedHarnesses,
+  confirmedCindyModelActions,
+  confirmedControlPoints,
+  confirmedHarnesses,
   obtainGhostInstallConsent,
   type GhostInstallConsentDecision,
   type GhostInstallConsentPrompt,
@@ -2588,6 +2595,42 @@ export const GHOST_ASSISTANT_REWRITTEN_CHANNEL = 'ghosts:assistant-message-rewri
 export const GHOST_ASSISTANT_PENDING_CHANNEL = 'ghosts:assistant-message-pending';
 
 let subscriptionGatewaySingleton: GhostSubscriptionGateway | null = null;
+
+export async function screenGhostControlPoint(
+  point: GhostControlPointId,
+  data: GhostScheduleRunPointData,
+  target: { pluginId: string; onFailure: GhostControlPointFailureAction },
+  signal?: AbortSignal,
+): Promise<GhostControlPointResult> {
+  const owner = getGhostOwnerPushStamp();
+  const lifetime = new AbortController();
+  const unsubscribe = onAppSessionInvalidated(() => lifetime.abort());
+  const current = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+  try {
+    const result = await getGhostSubscriptionGateway().screenControlPoint(point, data, target, current);
+    current.throwIfAborted();
+    if (!isGhostOwnerStampCurrent(owner)) throw new DOMException('账户已切换', 'AbortError');
+    return result;
+  } catch (err) {
+    current.throwIfAborted();
+    if ((err instanceof Error && err.name === 'AbortError') || !isGhostOwnerStampCurrent(owner)) throw err;
+    log.warn('ghost control point screen failed', { point });
+    if (target.onFailure === 'allow') return { action: 'allow' };
+    return { action: target.onFailure, ghostId: target.pluginId, ghostName: target.pluginId, reason: '', failure: true };
+  } finally {
+    unsubscribe();
+  }
+}
+
+export function resolveGhostControlPointPlugin(point: GhostControlPointId, pluginId: string): string {
+  const resolved = resolvePluginInstanceQuery(availableGhosts(), pluginId);
+  if (resolved.status === 'ambiguous') throwIpcError('INVALID_PARAMS', '有多个同名插件，请选定具体插件。');
+  if (resolved.status !== 'unique') throwIpcError('NOT_FOUND', '未找到前置检查插件。');
+  if (!ghostControlPointActive(resolved.ghost, point)) {
+    throwIpcError('INVALID_PARAMS', '请启用插件，并在安装或更新时授权前置检查。');
+  }
+  return installedGhostStoragePart(resolved.ghost);
+}
 
 /**
  * 订阅网关单例(卡槽①):did- 旁听扇出与 will- 拦截裁决的装配点。
@@ -7215,6 +7258,7 @@ async function installAndDockLocked(
   // 则走 manager.update 延续既有状态。保留 false 缺省以兼容内部受控调用方。
   const result = await manager.install(lizFilePath, {
     approvedCindyModelActions: confirmedCindyModelActions(opts.consent.decision, installedBefore, opts.consent.manifest),
+    approvedControlPoints: confirmedControlPoints(opts.consent.decision, installedBefore, opts.consent.manifest),
     approvedHarnesses: confirmedHarnesses(opts.consent.decision, installedBefore, opts.consent.manifest),
     taskCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest),
     targetCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest, 'targets'),
@@ -7396,6 +7440,7 @@ async function updateLocalGhostPackageLocked(
         () =>
           manager.update(cindyFilePath, {
           approvedCindyModelActions: confirmedCindyModelActions(consent, previousGhost, inspected.manifest),
+          approvedControlPoints: confirmedControlPoints(consent, previousGhost, inspected.manifest),
           approvedHarnesses: confirmedHarnesses(consent, previousGhost, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest, 'targets'),
@@ -7862,6 +7907,7 @@ async function installOrUpdateMarketGhostPackageLocked(
       result = await withActiveOwnerGhostOauthMutationLock(installedGhostStoragePart(installed), () =>
         manager.update(cindyFilePath, {
           approvedCindyModelActions: confirmedCindyModelActions(expected.consent, installed, inspected.manifest),
+          approvedControlPoints: confirmedControlPoints(expected.consent, installed, inspected.manifest),
           approvedHarnesses: confirmedHarnesses(expected.consent, installed, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest, 'targets'),

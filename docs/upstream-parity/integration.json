@@ -3758,6 +3758,72 @@
           "writeDesktopStartupStatus(statusPath, { state: 'abandoned', at: now() });"
         ]
       ]
+    },
+    {
+      "name": "插件执行前检查的授权、选择、运行与回执",
+      "id": "9ea7489e8713563fe0e22f2c53d7c8649d5cbbdc",
+      "entries": [
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "screenControlPoint: screenGhostControlPoint,"
+        ],
+        [
+          "apps/desktop/src/renderer/features/scheduler/components/ScheduleFormDialog.tsx",
+          "<PreRunPluginFields"
+        ],
+        [
+          "apps/desktop/src/main/scheduler-host/index.ts",
+          "const stopped = await screenScheduleRun(deps.screenControlPoint,"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/subscriptionGateway.ts",
+          "this.deps.sendToGhost(ghostId, { type: 'event', name: point, hookId,"
+        ]
+      ]
+    },
+    {
+      "name": "工作树维护等待窗口、账号和数据库就绪",
+      "id": "98d1da1a70bcd0eee6426ca5acf3253ab2bb68a7",
+      "entries": [
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "function startReadyWorktreeMaintenance(): void {"
+        ],
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "await reconcileSavepointRefsForDeletedSessions({ isCurrent: isReady });"
+        ],
+        [
+          "apps/desktop/src/main/worktree/recycleMaintenanceCore.ts",
+          "export async function auditRegisteredWorktrees("
+        ]
+      ]
+    },
+    {
+      "name": "侧栏与任务头的项目菜单、本机新建和归属变更",
+      "id": "cee557987a2a6925e4e3c3ee622fd90abf395204",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/SessionContentHeader.tsx",
+          "<SessionProjectMenuButton"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/useTaskProjectMove.tsx",
+          "const moved = await window.electronAPI.createProjectFromTask.move("
+        ],
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "const scope = captureTaskProjectWindow(event,"
+        ],
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "return await taskProjects.create(input, undefined, scope);"
+        ],
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "return await taskProjects.move(input, workingDir, scope);"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3837,7 +3903,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。任务头菜单、列表项目列、任务建项目、跨机编辑和真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。搜索入口、跨机写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。"
     },
     {
       "scope": [
@@ -3855,7 +3921,7 @@
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载、文本分页、提问历史索引与跨页定位、计划模式触控修复。当前基线为 v0.1.198，v0.1.206 增量尚在核对。未部署，真机录音、跨设备切网与播放待验。"
+      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载、文本分页、提问历史索引与跨页定位、计划模式触控修复、本人普通任务交付卡与原件保存。BOT 和更早记录仍待接。当前基线为 v0.1.198，v0.1.206 增量尚在核对。未部署，真机录音、跨设备切网与播放待验。"
     },
     {
       "scope": [
@@ -3868,7 +3934,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。 已验证同账号提问索引、清空失效与撤权，以及本机合成群附件上传取回。 云端安装条件与冷恢复需跨版本联验。"
+      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。 已验证同账号提问索引、清空失效与撤权，以及本机合成群附件上传取回。 独立云候选已在本地验证安装条件与冷恢复的混合版本回环，正式协商保持关闭，真实双机与已安装旧版仍待验。"
     },
     {
       "scope": [
@@ -3888,7 +3954,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。预演事件覆盖、执行前控制、云端与双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。"
+      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。"
     },
     {
       "scope": [
@@ -3902,7 +3968,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗预热超时后可恢复首帧，登录前数据库告警待核。普通开发启动按上游等待 180 秒，监护终端模式未接。"
+      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗预热超时后可恢复首帧，登录前数据库告警待核。普通开发启动按上游等待 180 秒，监护终端模式未接。开发态遇到一次渲染器超时，自动重载后恢复。"
     },
     {
       "scope": [
@@ -3965,14 +4031,14 @@
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
-    "main": "4a3da450b56c32e72ababa0331e55437f621b86d",
+    "main": "a0aeabc61ee54b2a099a5c053f74498d9d01b64e",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
       "codex/h5-v192-offline-drafts": "3c04f476366115efe7a48b441aefe4575ac2e5b4",
       "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d",
       "codex/h5-v198-mobile": "21dc74c23366c1c9def6897990d972626f460479",
-      "codex/h5-v206-mobile": "4a3da450b56c32e72ababa0331e55437f621b86d"
+      "codex/h5-v206-mobile": "a0aeabc61ee54b2a099a5c053f74498d9d01b64e"
     }
   },
   "exactDeltaPaths": [

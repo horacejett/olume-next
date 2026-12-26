@@ -11,7 +11,7 @@ function currentScope() {
   return activeOwnerScopeKey();
 }
 
-async function resolveCurrentProjectsRoot() {
+export async function resolveCurrentProjectsRoot() {
   const scope = currentScope();
   const root = await projectCreationRootDetails();
   const exists = await stat(root.path).then(

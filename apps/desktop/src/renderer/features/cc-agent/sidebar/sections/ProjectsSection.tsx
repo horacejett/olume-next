@@ -917,6 +917,7 @@ export function ProjectsSection({
         allKnownProjects,
         t('ccAgent.sidebar.dialogues'),
         t('settings.cindyMake.title'),
+        sessionRowKey,
       ),
     [flattenedSessionsForSourceLabels, allKnownProjects, t],
   );

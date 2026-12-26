@@ -70,6 +70,9 @@ import { setSessionOrdinalBadges } from './sidebar/sessionOrdinalBadges';
 import { useOwnTopNavScrollableRows, useSidebarCollapsedState } from '../feature-context';
 import { SidebarRailNavigation, SidebarTopNav } from '@/components/sidebar/SidebarTopNav';
 import { SidebarFilterPopover } from './sidebar/SidebarFilterPopover';
+import { setProjectSettings, useHeaderProjectMenu, useProjectSettings } from '@/state/headerProjectMenu';
+import { AddFolderAsProjectDialog } from './sidebar/AddFolderAsProject';
+import { HeaderProjectDropdown } from './sidebar/HeaderProjectDropdown';
 import { ProjectSettingsDialog } from './sidebar/ProjectSettingsDialog';
 import { startProjectImportsSubscription, subscribeProjectImportCompletion } from './lib/projectImportStore';
 import { deviceLinkProjectKey } from './lib/projectGrouping';
@@ -191,6 +194,7 @@ import {
   buildProjectKeyComparisonSet,
   findProjectRepresentativeKey,
   isProjectHidden,
+  isSessionInProject,
   projectKeyComparisonSetHas,
   sidebarSessionsWithHiddenProjectsAsDialogues,
   visibleSidebarProjects,
@@ -268,7 +272,7 @@ import {
 } from './lib/sidebarCollapseConfig';
 import { getSessionListCollapseView } from './lib/sessionListCollapse';
 import { hasSessionSelectionModifier, type SessionClickModifiers } from './sidebar/SessionItem';
-import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
+import { localTaskForMove, type SessionMoveTarget } from './sidebar/sessionMoveTarget';
 import {
   DIALOGUE_FILTER_KEY,
   harnessFilterPredicate,
@@ -284,14 +288,13 @@ import {
   projectKeyFromPinnedEntryId,
 } from './lib/pinnedSidebarOrder';
 import { createLogger } from '@/lib/logger';
-import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { evictDeviceCapabilities, prefetchDeviceCapabilities } from '@/hooks/useAgentCapabilities';
 import { evictDeviceProviders, prefetchDeviceProviders } from '@/hooks/useDeviceProviders';
 import {
   evictDeviceGitSafetySettings,
   prefetchDeviceGitSafetySettings,
 } from '@/hooks/useGitSafetySettings';
-import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
+import { useTaskProjectMove } from './sidebar/useTaskProjectMove';
 import {
   requestRemoteSessionStatus,
   useRemoteArchivedFailedDeviceIds,
@@ -926,7 +929,6 @@ function ExpandedView({
     setProjectHidden,
     initialSnapshot: sidebarSettingsSnapshot,
   } = hiddenProjects;
-  const projectPickerOptions = useProjectPickerOptions();
 
   // 自动化任务本身仍在顶部 Automations 入口管理；自动化任务 fire 后创建出的
   // session 是普通会话,按 project/dialogue 与普通排序/红点逻辑进入 sidebar。
@@ -1331,7 +1333,7 @@ function ExpandedView({
     },
     [scheduleSessionIndex, remoteScheduleIndex],
   );
-  const { effectiveRunningSessionIds, displayRunningSessionIds } = useSessionDisplayRunningState(
+  const { displayRunningSessionIds } = useSessionDisplayRunningState(
     sessions,
     runningSessionIds,
   );
@@ -2914,7 +2916,7 @@ function ExpandedView({
     (project: ProjectNode) => {
       const targetProjectKey = project.projectKey;
       const inProject = (s: (typeof sessions)[number]): boolean =>
-        projectIdentityKeyForSession(s) === targetProjectKey && s.status !== 'deleted';
+        s.status !== 'deleted' && isSessionInProject(s, targetProjectKey, localPlatform);
       const navigateToProjectSession = (id: string) => {
         if (project.scope === 'remote') {
           navigate(`/cc-agent/${id}`);
@@ -2939,7 +2941,7 @@ function ExpandedView({
       }
       toast.warning(t('ccAgent.sidebar.browseEmpty'));
     },
-    [activeSessionId, sessions, navigate, t],
+    [activeSessionId, sessions, localPlatform, navigate, t],
   );
 
   /* ---- Rename handler ---- */
@@ -3072,96 +3074,19 @@ function ExpandedView({
     [filter, t],
   );
 
-  // Event-only state: metadata updates recreate the collapsed Set even when
-  // membership is unchanged. Do not propagate that identity to every task row.
-  const collapsedProjectsForMoveRef = useRef(collapse.collapsed);
-  useLayoutEffect(() => {
-    collapsedProjectsForMoveRef.current = collapse.collapsed;
-  }, [collapse.collapsed]);
-  const handleMoveSession = useCallback(
-    async (sessionId: string, target: SessionMoveTarget) => {
-      const session = sessionsByIdRef.current.get(sessionId);
-      if (!session) return;
-      if (session.remoteHostId || session.deviceLinkDeviceId) {
-        toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRemoteUnsupported'));
-        return;
-      }
-      if (effectiveRunningSessionIds.has(sessionId)) {
-        toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRunningBlocked'));
-        return;
-      }
-      try {
-        const binding = await window.electronAPI.binding.resolveSession(sessionId);
-        if (binding.attached) {
-          toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectAttachedBlocked'));
-          return;
-        }
-      } catch {
-        // resolveSession 失败时不阻断移动；它只是 IM 接管保护的额外检查。
-      }
-
-      let targetWorkingDir = target.kind === 'project' ? target.workingDir : undefined;
-      if (target.kind === 'browseProject') {
-        try {
-          const result = await window.electronAPI.showOpenDirectoryDialog();
-          if (result.canceled || !result.path) return;
-          targetWorkingDir = result.path;
-        } catch (err) {
-          log.warn('[session move to project] directory picker failed', err);
-          toast.error(t('ccAgent.sidebar.sessionMenu.moveToProjectFailed'));
-          return;
-        }
-      }
-
-      const oldPatch = {
-        workingDir: session.workingDir,
-        workspaceKind: session.workspaceKind,
-      };
-      if (target.kind !== 'dialogue' && !targetWorkingDir) return;
-      const nextPatch =
-        target.kind === 'dialogue'
-          ? { workspaceKind: 'dialogue' as const }
-          : { workingDir: targetWorkingDir, workspaceKind: 'project' as const };
-      patchLocal(sessionId, nextPatch);
-      let expandedProjectKey: string | null = null;
-      let wasExpandedProjectCollapsed = false;
-      if (targetWorkingDir) {
-        const normalized = normalizeWorkingDir(targetWorkingDir);
-        if (normalized) {
-          expandedProjectKey = projectIdentityKey('local', normalized, null);
-          wasExpandedProjectCollapsed = collapsedProjectsForMoveRef.current.has(expandedProjectKey);
-          collapse.expand(expandedProjectKey);
-        }
-      }
-      try {
-        await sessionService.update(sessionId, nextPatch);
-        if (target.kind !== 'dialogue') {
-          void recentWorkdirsStore.forceRefresh().catch(() => undefined);
-        }
-        toast.success(
-          t(
-            target.kind === 'dialogue'
-              ? 'ccAgent.sidebar.sessionMenu.moveToDialogueDone'
-              : 'ccAgent.sidebar.sessionMenu.moveToProjectDone',
-          ),
-        );
-      } catch (err) {
-        log.error('[session move]', err);
-        patchLocal(sessionId, oldPatch);
-        if (expandedProjectKey && wasExpandedProjectCollapsed) {
-          collapse.setCollapsed(expandedProjectKey, true);
-        }
-        toast.error(
-          t(
-            target.kind === 'dialogue'
-              ? 'ccAgent.sidebar.sessionMenu.moveToDialogueFailed'
-              : 'ccAgent.sidebar.sessionMenu.moveToProjectFailed',
-          ),
-        );
-      }
+  const { moveSession, projectDialog, projectOptions: projectPickerOptions } = useTaskProjectMove(
+    patchLocal,
+    hiddenProjectKeys,
+    (directory) => {
+      const normalized = normalizeWorkingDir(directory);
+      if (normalized) collapse.expand(projectIdentityKey('local', normalized, null));
     },
-    [collapse.expand, collapse.setCollapsed, effectiveRunningSessionIds, patchLocal, t],
   );
+  const handleMoveSession = useStableCallback(async (sessionId: string, target: SessionMoveTarget) => {
+    // 远端行可能与本机行同 ID，移动操作只取当前本机任务。
+    const session = localTaskForMove(sessionsRef.current, sessionId);
+    if (session) await moveSession(session, target);
+  });
 
   /* ---- Delete / Archive / Unarchive action handlers ----
    * delete 走 ConfirmDialog —— 不可逆，必须确认；
@@ -3648,6 +3573,18 @@ function ExpandedView({
     viewedSessionId,
     navigate,
   });
+  const settingsProject = useProjectSettings();
+  useEffect(() => () => setProjectSettings(null), []);
+  const headerMenu = useHeaderProjectMenu();
+  const headerProjectKey = headerMenu && findProjectRepresentativeKey(
+    projectUniverse.projects,
+    headerMenu.project.projectKey,
+    localPlatform,
+  );
+  const headerProject = headerMenu && (
+    projectUniverse.projects.find((project) => project.projectKey === headerProjectKey)
+      ?? headerMenu.project
+  );
   const handleArchiveAllInProject = useCallback(
     (project: ProjectNode) => archiveSessionGroup({ kind: 'project', project }),
     [archiveSessionGroup],
@@ -4133,6 +4070,30 @@ function ExpandedView({
         onConfirm={handleConfirm}
         onCancel={handleCancelConfirm}
       />
+      {projectDialog}
+      {settingsProject && (
+        <ProjectSettingsDialog
+          key={settingsProject.projectKey}
+          project={settingsProject}
+          isPinned={projectKeyComparisonSetHas(pinnedProjectComparisonKeys, settingsProject.projectKey, localPlatform)}
+          onTogglePin={handleToggleProjectPin}
+          onClose={() => setProjectSettings(null)}
+        />
+      )}
+      <AddFolderAsProjectDialog navigate={navigate} />
+      {headerMenu && headerProject && (
+        <HeaderProjectDropdown
+          project={headerProject}
+          statusFilter={filter.status}
+          request={headerMenu}
+          onCreateInProject={handleCreateInProject}
+          onSettings={setProjectSettings}
+          onOpenConversationSearch={handleOpenConversationSearch}
+          onBrowseFiles={handleBrowseFiles}
+          onOpenInExplorer={handleOpenInExplorer}
+          onArchiveAll={handleArchiveAllInProject}
+        />
+      )}
       {/* 折叠 rail 的项目/对话二级面板 —— 瓷砖在 CollapsedView(RailNav),内容在
           本视图渲染(portal 不受隐藏 wrapper 影响):零复制复用展开态全套会话
           行为(hover 操作钮 / 右键菜单 / 重命名 / 移动 / schedule 操作 / 折叠上限

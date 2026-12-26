@@ -468,6 +468,20 @@
     "uploadDetails": "查看上传内容"
   },
   "taskMove": {
+    "running": {
+      "description": "这一轮结束后才能移到 {{name}}。可以等它结束，也可以立即停止。",
+      "wait": "这一轮结束后再移"
+    },
+    "dialog": {
+      "running": "任务正在运行",
+      "whenRunning": {
+        "stop": "立即停止并移走"
+      }
+    },
+    "banner": {
+      "waiting": "这一轮结束后，任务将移到 {{name}}。",
+      "cancel": "取消移动"
+    },
     "upgradeComputer": "这台电脑的 {{appName}} 版本暂不支持移动任务。请更新「{{name}}」上的 {{appName}} 后再试。",
     "sourceProjects": "任务所在电脑的项目",
     "otherComputers": "复制到其他电脑",
@@ -7636,6 +7650,8 @@
         "subscribeHooks": "可读取、拦截或改写你发出的消息",
         "subscribeHooksDetail": "发送前先经它审阅：可拦下消息，也可能改写正文后再发出；被拦的消息可编辑后重发。",
         "subscribeAssistantReply": "可读取并重写 AI 的回复",
+        "subscribeScheduleRun": "可在你选定的自动化运行前做检查",
+        "subscribeScheduleRunDetail": "在选定的自动化运行前，插件可以读取任务名称和指令，并决定本次运行、跳过或停止。",
         "subscribeAssistantReplyDetail": "AI 每轮回复完成后先经它处理：可润色改写正文(直接替换，不留原文)，或用自绘卡片替换回复气泡(卡片替换时原文保留，可一键查看)。",
         "card": "渲染消息卡片",
         "cardExternalLink": "卡片内可声明外链，经你确认后打开浏览器",
@@ -13990,7 +14006,18 @@
       "taskInfoHeading": "任务信息",
       "taskInfoSummaryNone": "无",
       "taskInfoSummarySeparator": "、",
+      "taskInfoSection": {
+        "identity": "任务标识",
+        "meta": "右侧信息 · 按勾选顺序显示"
+      },
       "taskInfo": {
+        "project": "项目图标",
+        "projectName": "项目名称",
+        "projectPinnedHint": "置顶始终显示",
+        "harness": "Harness 图标",
+        "automation": "自动化图标",
+        "teammate": "BOT 头像",
+        "remote": "远程设备图标",
         "time": "时间",
         "pr": "PR 状态",
         "worktree": "worktree",
@@ -14154,6 +14181,10 @@
         }
       },
       "sessionMenu": {
+        "newProject": "新建项目…",
+        "moveToProjectWorktreeBlocked": "该任务的工作目录是 worktree，暂不支持移动到其他项目",
+        "muteNotifications": "消息免打扰",
+        "unmuteNotifications": "允许消息通知",
         "moreActions": "更多",
         "rename": "重命名",
         "unarchive": "取消归档",
@@ -14369,7 +14400,35 @@
         "leaveInbox": "切换到任务列表模式",
         "inboxTips": "收件箱使用技巧"
       },
+      "newProjectDialog": {
+        "title": "新建项目",
+        "description": "新建一个项目文件夹，并把这个任务移到新项目。",
+        "descriptionMoveFiles": "新建一个项目文件夹，把这个任务里的文件搬进去，并把任务移到新项目。",
+        "nameLabel": "项目名称",
+        "namePlaceholder": "例如 my-app",
+        "targetPath": "将创建 {{path}}",
+        "location": "位置",
+        "locationInferred": "根据你现有的项目推荐",
+        "locationWillCreate": "这个文件夹还不存在，确认后会自动创建",
+        "changeLocation": "更改…",
+        "remember": "以后新建项目都放这里",
+        "cancel": "取消",
+        "create": "新建项目",
+        "nameTaken": "已有同名文件夹，换一个名称",
+        "nameInvalid": "名称不能包含 \\ / : * ? \" < > |，也不能以点或空格结尾",
+        "loadFailed": "无法读取项目位置",
+        "failed": "新建项目失败",
+        "done": "已新建项目并移入任务"
+      },
       "projectAction": {
+        "menu": "「{{name}}」项目菜单",
+        "addFolderAsProject": "将此文件夹添加为项目",
+        "hideProject": "隐藏项目",
+        "hideProjectTitle": "从项目列表隐藏「{{name}}」？",
+        "hideProjectDescription": "{{path}} 中的文件和任务历史都会保留。你可以在「搜索」中打开以前的任务，包括已归档的任务。",
+        "hideProjectFailed": "未能隐藏项目。",
+        "openInFinder": "在访达中打开",
+        "openInFileManager": "在文件管理器中打开",
         "rename": "重命名项目",
         "pin": "置顶项目",
         "unpin": "取消置顶项目",
@@ -15103,6 +15162,25 @@
         "archivedBinding": "绑定任务已归档，请恢复该任务后再保存，或重新选择",
         "selectPlaceholder": "— 选择一个任务 —"
       },
+      "preRunPlugin": {
+        "sourceLabel": "检查方式",
+        "source": {
+          "script": "脚本",
+          "plugin": "插件"
+        },
+        "tooltip": "运行前由所选插件检查任务名称与指令，决定本次运行、跳过或停止。",
+        "choose": "选择插件",
+        "unavailable": "插件不可用",
+        "unavailableHint": "所选插件已不可用。更换前将按「插件出错时」的设置执行。",
+        "hint": "插件可检查任务名称和指令。涉及授权的操作仍需单独确认。",
+        "empty": "暂无可用插件。请安装支持前置检查的插件，并在安装或更新时授权。",
+        "onFailureLabel": "插件出错时",
+        "onFailure": {
+          "allow": "照常运行",
+          "skip": "跳过本次",
+          "block": "停止并记为失败"
+        }
+      },
       "preRunHook": {
         "label": "前置检查",
         "enable": "启用",
@@ -15157,6 +15235,7 @@
         "selectProject": "请选择项目目录",
         "modelUnavailable": "模型 {{model}} 已不可用，请重新选择",
         "reasoningInvalid": "Reasoning 必须是 {{values}} 之一",
+        "preRunPluginRequired": "请为前置检查选择插件",
         "preRunHookCommandRequired": "请填写前置检查脚本命令",
         "templateParamRequired": "请填写{{label}}",
         "templateApplyFailed": "无法应用模板，请检查参数后重试"

@@ -1,3 +1,4 @@
+import { sessionRowKey } from '../sessionRowKey';
 /**
  * PinnedSection — Sidebar 顶部的 Pinned 段
  * ---------------------------------------------------------------------------
@@ -209,6 +210,7 @@ export function PinnedSection({
         allKnownProjects,
         t('ccAgent.sidebar.dialogues'),
         t('settings.cindyMake.title'),
+        sessionRowKey,
       ),
     [visibleSessions, allKnownProjects, t],
   );
@@ -249,6 +251,7 @@ export function PinnedSection({
           (selectedSessionIds?.has(next.session.id) ?? false));
       return (
         <SessionCard
+          pinnedRow
           session={session}
           variant={mode === 'list' ? 'list' : 'card'}
           isFirst={index === 0}
@@ -264,7 +267,7 @@ export function PinnedSection({
           onTogglePin={onTogglePin}
           onMoveSession={onMoveSession}
           projectOptions={projectOptions}
-          sourceLabel={sourceLabelMap.get(session.id)}
+          sourceLabel={sourceLabelMap.get(sessionRowKey(session))}
         />
       );
     },
@@ -411,6 +414,7 @@ export function PinnedSection({
                   renderProject(entry.project, entry.displaySessions, collapsed, 'text')
                 ) : (
                   <SessionItem
+                    pinnedRow
                     session={entry.session}
                     isActive={entry.session.id === activeSessionId}
                     isRunning={runningSessionIds.has(entry.session.id)}
@@ -423,7 +427,7 @@ export function PinnedSection({
                     onTogglePin={onTogglePin}
                     onMoveSession={onMoveSession}
                     projectOptions={projectOptions}
-                    sourceLabel={sourceLabelMap.get(entry.session.id)}
+                    sourceLabel={sourceLabelMap.get(sessionRowKey(entry.session))}
                   />
                 )
               }

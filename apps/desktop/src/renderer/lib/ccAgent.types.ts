@@ -346,6 +346,7 @@ export interface Session {
   userId: string;
   title: string;
   workingDir: string | null;
+  projectDir?: string | null;
   /**
    * 侧边栏/产品归属语义。
    * - project: workingDir 是项目目录, 参与 Projects 分组。

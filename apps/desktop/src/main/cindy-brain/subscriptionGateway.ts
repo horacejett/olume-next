@@ -25,6 +25,12 @@ import { isTurnContinuationBoundaryEvent } from '@cindy/maker-shared/turn-contin
 import { eq } from 'drizzle-orm';
 
 import {
+  GHOST_CONTROL_POINTS,
+  ghostControlPointActive,
+  ghostInstallApprovalToken,
+  type GhostControlPointId,
+  type GhostControlPointResult,
+  type GhostScheduleRunPointData,
   GHOST_ASSISTANT_HOOK_TIMEOUT_MS,
   GHOST_HOOK_FUSE_THRESHOLD,
   GHOST_HOOK_REWRITE_MAX_CHARS,
@@ -46,14 +52,14 @@ import {
 import { isGhostOwnerScopeUsable, type GhostOwnerScope } from './ghostOwnerScope.js';
 import { getDbClient } from '../localDb/client/current.js';
 import * as localDbSchema from '../localDb/schema.js';
-import { installedGhostStoragePart } from '../../shared/pluginIdentity.js';
+import { findInstalledGhostByInstanceId, installedGhostStoragePart } from '../../shared/pluginIdentity.js';
 
 /** block 理由展示上限(超长截断,防意识用理由塞小作文)。 */
 const BLOCK_REASON_MAX_CHARS = 200;
 
 /** 单意识裁决(askOne 归一化产物;null = 本轮失败已计熔断)。 */
 type HookVerdict = {
-  action: 'allow' | 'block' | 'rewrite' | 'render';
+  action: 'allow' | 'block' | 'skip' | 'rewrite' | 'render';
   reason?: string;
   text?: string;
   html?: string;
@@ -167,6 +173,9 @@ interface SubEntry {
   pendingDropped: number;
   /** 唤醒在途标记(合并并发 kick,避免重复 spawn)。 */
   waking: boolean;
+  /** 调度控制点独立计数，不影响消息钩子。 */
+  pointFails: number;
+  pointFused: boolean;
   /** 钩子连续失败数(超时/投递失败;成功裁决清零)。 */
   hookFails: number;
   /** 熔断:钩子降级为不再询问(旁听不受影响)。意识重启不自动复位,
@@ -177,6 +186,7 @@ interface SubEntry {
 
 /** 待决钩子(hookId → 归属意识与 resolver)。 */
 interface PendingHook {
+  controlPoint?: boolean;
   ghostId: string;
   resolve(verdict: HookVerdict | null): void;
 }
@@ -210,6 +220,8 @@ export class GhostSubscriptionGateway {
         buffer: [],
         pendingDropped: 0,
         waking: false,
+        pointFails: 0,
+        pointFused: false,
         hookFails: 0,
         hookFused: false,
         ownerScope: undefined,
@@ -495,6 +507,135 @@ export class GhostSubscriptionGateway {
     return { action: 'allow' };
   }
 
+  /** 仅向已授权的指定实例投递。自动化控制点的熔断与消息钩子独立。 */
+  async screenControlPoint(
+    point: GhostControlPointId,
+    data: GhostScheduleRunPointData,
+    target: { pluginId: string; onFailure: 'allow' | 'skip' | 'block' },
+    signal?: AbortSignal,
+  ): Promise<GhostControlPointResult> {
+    signal?.throwIfAborted();
+    const ownerScope = this.captureOwnerScope();
+    if (!this.ownerScopeUsable(ownerScope)) throw new DOMException('账户已切换', 'AbortError');
+    const spec = GHOST_CONTROL_POINTS[point];
+    const findTarget = () => findInstalledGhostByInstanceId(this.deps.listGhosts(), target.pluginId);
+    const ghost = findTarget();
+    const failed = (ghostId: string, ghostName: string, why: string): GhostControlPointResult => {
+      this.deps.log?.warn('control point unanswered', { ghostId, point, onFailure: target.onFailure, why });
+      if (target.onFailure === 'allow') return { action: 'allow' };
+      return { action: target.onFailure, ghostId, ghostName, reason: '', failure: true };
+    };
+    if (!ghost || !ghostControlPointActive(ghost, point)) {
+      return failed(target.pluginId, ghost?.manifest.name ?? target.pluginId, ghost ? 'inactive' : 'missing');
+    }
+    const ghostId = installedGhostStoragePart(ghost);
+    const e = this.entry(ghostId);
+    const controlApproval = ghostInstallApprovalToken(ghost.approval);
+    const currentTarget = () => {
+      const current = findTarget();
+      return this.ownerScopeUsable(ownerScope) && !!current && ghostControlPointActive(current, point)
+        && ghostInstallApprovalToken(current.approval) === controlApproval;
+    };
+    const verdict = e.pointFused ? null : await this.askControlPoint(ghost, e, point, data,
+      spec.timeoutMs, ownerScope, currentTarget, signal);
+    signal?.throwIfAborted();
+    if (!this.ownerScopeUsable(ownerScope)) throw new DOMException('账户已切换', 'AbortError');
+    if (!currentTarget()) return failed(ghostId, ghost.manifest.name, 'changed');
+    if (!verdict) return failed(ghostId, ghost.manifest.name, e.pointFused ? 'fused' : 'unanswered');
+    if ((verdict.action === 'skip' || verdict.action === 'block') &&
+        (spec.actions as readonly string[]).includes(verdict.action)) {
+      this.deps.log?.info('control point stopped', { ghostId, point, action: verdict.action });
+      return {
+        action: verdict.action,
+        ghostId,
+        ghostName: ghost.manifest.name,
+        reason: (verdict.reason ?? '').slice(0, BLOCK_REASON_MAX_CHARS),
+        failure: false,
+      };
+    }
+    return { action: 'allow' };
+  }
+
+  private watchHookDeliveryPause(
+    signal: AbortSignal,
+    hookId: string,
+    resolve: (verdict: HookVerdict | null) => void,
+  ): () => void {
+    const onPause = () => {
+      if (this.pendingHooks.delete(hookId)) resolve(null);
+    };
+    signal.addEventListener('abort', onPause, { once: true });
+    if (signal.aborted) onPause();
+    return () => signal.removeEventListener('abort', onPause);
+  }
+
+  private async askControlPoint(
+    ghost: InstalledGhost,
+    e: SubEntry,
+    point: GhostControlPointId,
+    data: GhostScheduleRunPointData,
+    timeoutMs: number,
+    ownerScope: unknown,
+    currentTarget: () => boolean,
+    signal?: AbortSignal,
+  ): Promise<HookVerdict | null> {
+    const ghostId = installedGhostStoragePart(ghost);
+    const hookId = this.deps.newHookId?.() ?? randomUUID();
+    const deadline = this.deps.now() + timeoutMs;
+    let resolveVerdict!: (v: HookVerdict | null) => void;
+    const verdictPromise = new Promise<HookVerdict | null>((resolve) => {
+      resolveVerdict = resolve;
+    });
+    this.pendingHooks.set(hookId, { ghostId, resolve: resolveVerdict, controlPoint: true });
+    const stopWatching = signal && this.watchHookDeliveryPause(signal, hookId, resolveVerdict);
+    const timer = setTimeout(() => {
+      if (this.pendingHooks.delete(hookId)) resolveVerdict(null);
+    }, timeoutMs);
+    timer.unref?.();
+    let deliverFailure: string | null = null;
+    void (async () => {
+      if (signal?.aborted) return;
+      if (!this.deps.isRunning(ghostId)) {
+        const wokeBeforeDeadline = await Promise.race([
+          this.deps.wake(ghost).then(() => true),
+          verdictPromise.then(() => false),
+        ]);
+        if (!wokeBeforeDeadline) return;
+      }
+      if (!this.ownerScopeUsable(ownerScope)) {
+        this.invalidateOwner(ghostId, e);
+        return;
+      }
+      if (!this.pendingHooks.has(hookId)) return;
+      if (!currentTarget()) {
+        this.pendingHooks.delete(hookId);
+        resolveVerdict(null);
+        return;
+      }
+      this.deps.sendToGhost(ghostId, { type: 'event', name: point, hookId, ts: this.deps.now(), deadline, data });
+    })().catch((err) => {
+      if (this.pendingHooks.delete(hookId)) {
+        deliverFailure = `deliver: ${err instanceof Error ? err.message : String(err)}`;
+        resolveVerdict(null);
+      }
+    });
+    const verdict = await verdictPromise;
+    clearTimeout(timer);
+    stopWatching?.();
+    if (verdict === null) {
+      if (!this.ownerScopeUsable(ownerScope) || signal?.aborted || !currentTarget()) return null;
+      e.pointFails += 1;
+      this.deps.log?.warn('ghost control point failed', { ghostId, point, why: deliverFailure ?? 'timeout', fails: e.pointFails });
+      if (e.pointFails >= GHOST_HOOK_FUSE_THRESHOLD && !e.pointFused) {
+        e.pointFused = true;
+        this.deps.log?.warn('ghost control points fused; failures follow user policy', { ghostId });
+      }
+      return null;
+    }
+    e.pointFails = 0;
+    return verdict;
+  }
+
   /** 问一个意识:唤醒(如需)+ 投递 + 等裁决,整体套一只超时闸。
    *  返回 null = 本轮失败(已计入熔断),外层按放行继续。 */
   private async askOne(
@@ -623,9 +764,11 @@ export class GhostSubscriptionGateway {
     if (typeof payload !== 'object' || payload === null) return;
     const p = payload as Record<string, unknown>;
     if (p.type !== 'event-verdict' || typeof p.hookId !== 'string') return;
-    if (p.action !== 'allow' && p.action !== 'block' && p.action !== 'rewrite' && p.action !== 'render') return;
     const pending = this.pendingHooks.get(p.hookId);
     if (!pending || pending.ghostId !== ghostId) return;
+    if (p.action !== 'allow' && p.action !== 'block' && p.action !== 'skip'
+        && p.action !== 'rewrite' && p.action !== 'render') return;
+    if (pending.controlPoint ? p.action === 'rewrite' || p.action === 'render' : p.action === 'skip') return;
     this.pendingHooks.delete(p.hookId);
     pending.resolve({
       action: p.action,

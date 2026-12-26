@@ -192,6 +192,31 @@ const r = await cindy.agent.requestSchedule({
 什么时候**不该**用它:一次性的事，用快问快答(§4.0.2)或普通任务接口
 (§4.11.3)。这个加档是给"长期定期刷新"用的,每条任务都会反复产生模型费用。
 
+#### 自动化前置检查
+
+如需在运行前检查数据是否更新，在 `ghost.json` 的 `subscribe.hooks` 中声明
+`will-schedule-run`。用户在安装或更新时授权并启用插件后，可以在自动化的「前置检查」
+中选择该插件。调用上面的 `requestSchedule` 时可传入 `preRunCheck: true`，
+将当前插件预填到创建面板。缺少授权时请求返回 `PERMISSION_DENIED`。
+预填时的异常处理为照常运行，用户可在保存前改为跳过或停止。
+
+插件会在运行前收到 `event`，在 `deadline` 指定的时间戳前用原 `hookId` 回复一次。
+`data` 包含 `scheduleId`、`runId`、`name`、`prompt`、`executionMode`、`trigger`
+和 `firedAt`。脚本模式的 `prompt` 为空字符串。续跑和 BOT 例行任务不触发该检查。
+
+下面的 `host` 指插件的宿主接口，`decide` 由插件实现，返回 `allow`（运行）、
+`skip`（跳过本次）或 `block`（停止并记录失败）。超时或插件不可用时按用户设置处理。
+
+```js
+function listenForSchedule(host, decide) {
+  return host.onHostMessage(async (msg) => {
+    if (msg.type !== 'event' || msg.name !== 'will-schedule-run') return;
+    const { action, reason } = await decide(msg.data, msg.deadline);
+    await host.send({ type: 'event-verdict', hookId: msg.hookId, action, reason });
+  });
+}
+```
+
 ### 4.11.3 新建任务与继续任务（普通 Session）
 
 先按业务选择：

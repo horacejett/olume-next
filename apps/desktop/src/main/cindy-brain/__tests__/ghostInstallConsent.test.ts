@@ -11,6 +11,7 @@ import {
   assertGhostInstallConsent,
   confirmedTaskCapability,
   confirmedCindyModelActions,
+  confirmedControlPoints,
   confirmedHarnesses,
   type GhostInstallConsentPrompt,
   isGhostInstallConsentRequiredError,
@@ -355,4 +356,20 @@ it('requires confirmation for predeclared model APIs without re-confirming exist
   expect(confirmedCindyModelActions({ mode: 'exempt', reason: 'server-default-install' }, old, next)).toEqual([]);
   expect(await obtainGhostInstallConsent(policy, { ...old, approvedCindyModelActions: ['decisions'] }, next, reviewedDigest))
     .toEqual({ mode: 'unprompted' });
+});
+
+it('records control points only when shown, and re-shows declared points the user never approved', async () => {
+  const point = 'will-schedule-run' as const;
+  const next = {...manifest(['api.weather.test']),slots:['network','subscribe'],subscribe:{hooks:[point]}} as GhostManifest;
+  const policy = {mode:'prompt' as const,prompt:userPrompt(true),initiator:'user' as const,origin:'market' as const};
+  const fresh = await obtainGhostInstallConsent(policy,null,next,reviewedDigest);
+  expect(confirmedControlPoints(fresh,null,next)).toEqual([point]);
+  expect(confirmedControlPoints({mode:'unprompted'},null,next)).toEqual([]);
+  expect(confirmedControlPoints({mode:'exempt',reason:'server-default-install'},null,next)).toEqual([]);
+  const preDeclared = installed(next);
+  const update = await obtainGhostInstallConsent(policy,preDeclared,next,reviewedDigest);
+  expect(update).toMatchObject({mode:'confirmed'});
+  expect(confirmedControlPoints(update,preDeclared,next)).toEqual([point]);
+  const approvedBefore = {...installed(next),approvedControlPoints:[point]};
+  expect(await obtainGhostInstallConsent(policy,approvedBefore,next,reviewedDigest)).toEqual({mode:'unprompted'});
 });

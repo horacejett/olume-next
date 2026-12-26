@@ -25,9 +25,13 @@ const intent: PluginScheduleCreateIntent = {
 
 describe('readPluginScheduleCreateIntent', () => {
   it('retains the account binding when a saved draft crosses the route and the editor', () => {
-    const bound = { ...intent, primaryHostKey: 'public/notes' };
+    const bound = { ...intent, primaryHostKey: 'public/notes',
+      preRunPlugin: { pluginId: 'notes', onFailure: 'allow' as const } };
     const restored = readPluginScheduleCreateIntent(pluginScheduleNavigationState(bound))!;
-    expect(buildPluginScheduleFormOverrides(restored)).toMatchObject({ primaryHostKey: bound.primaryHostKey });
+    expect(buildPluginScheduleFormOverrides(restored)).toMatchObject({
+      primaryHostKey: bound.primaryHostKey, preRunHookEnabled: true,
+      preRunPluginId: 'notes', preRunPluginOnFailure: 'allow',
+    });
   });
 
   it('往返:navigationState → read 得回原 intent', () => {

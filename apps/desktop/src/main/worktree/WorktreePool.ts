@@ -324,21 +324,24 @@ export async function releaseWorktree(sessionId: string): Promise<'pooled' | 'pr
  * 按 createdAt 从旧到新淘汰 clean 条目，dirty 条目永远不淘汰。
  * 允许因全部 dirty 而超限（不能因历史残留拒绝新工作）。
  */
-async function evictIfOverLimit(liveSessionPathKeys?: LiveSessionPathKeys): Promise<void> {
+async function evictIfOverLimit(
+  liveSessionPathKeys?: LiveSessionPathKeys,
+  isCurrent: () => boolean = () => true,
+): Promise<void> {
   if (store.getAll().length <= MAX_WORKTREES) return;
 
   const liveRefs =
     liveSessionPathKeys === undefined ? await loadLiveSessionPathKeys() : liveSessionPathKeys;
 
   // 每轮重新读 store 取最旧的 clean 候选，避免 stale snapshot 问题
-  while (store.getAll().length > MAX_WORKTREES) {
+  while (isCurrent() && store.getAll().length > MAX_WORKTREES) {
     const candidate = await findOldestCleanCandidate(liveRefs);
-    if (!candidate) break; // 剩余全是 dirty / 池中在用，允许超限
+    if (!candidate || !isCurrent()) break; // 剩余全是 dirty / 池中在用，允许超限
 
-    const drained = await drainEntry(candidate)
+    const drained = await drainEntry(candidate, isCurrent)
       .then(() => true)
       .catch(() => false);
-    if (drained) await store.del(candidate.sessionId);
+    if (drained && isCurrent()) await store.del(candidate.sessionId);
     else break;
   }
 }
@@ -383,17 +386,18 @@ async function findOldestCleanCandidate(
 
 // ── drain ────────────────────────────────────────────────────────────────────
 
-async function drainEntry(meta: WorktreeMeta): Promise<void> {
+async function drainEntry(meta: WorktreeMeta, isCurrent: () => boolean = () => true): Promise<void> {
   const removed = await recycleManagedWorktree(meta, {
     canRemove: async () => {
-      if (!meta.ephemeral || hasLiveSessionReference(meta, await loadLiveSessionPathKeys({ contextPath: meta.path }))) return false;
+      if (!isCurrent() || !meta.ephemeral || hasLiveSessionReference(meta, await loadLiveSessionPathKeys({ contextPath: meta.path }))) return false;
       try { await fs.lstat(meta.path); } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return isCurrent();
         return false;
       }
       const recovery = await readRecycleRecord(meta.path);
-      return recovery?.phase === 'removing' && Boolean(recovery.archive && recovery.snapshot)
+      const removable = recovery?.phase === 'removing' && Boolean(recovery.archive && recovery.snapshot)
         || !(await isWorktreeDirty(meta.path));
+      return removable && isCurrent();
     },
   });
   if (!removed) throw new Error('pooled worktree was preserved');
@@ -432,7 +436,8 @@ export function parkAll(): void {
  * 路径已不存在的清除 store 条目。
  * 最后执行数量上限淘汰。
  */
-export async function recoverPool(): Promise<void> {
+export async function recoverPool(isCurrent: () => boolean = () => true): Promise<void> {
+  if (!isCurrent()) return;
   const all = store.getAll();
   const liveSessionPathKeys = await loadLiveSessionPathKeys();
 
@@ -440,17 +445,23 @@ export async function recoverPool(): Promise<void> {
   const sorted = all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   for (const meta of sorted) {
+    if (!isCurrent()) return;
+    const key = repoKey(meta.baseRepo);
+    // Reopening the window or reselecting an account must not drain an already pooled checkout.
+    if (inflight.has(key) || pool.get(key)?.meta.sessionId === meta.sessionId) continue;
     if (!meta.ephemeral || hasLiveSessionReference(meta, liveSessionPathKeys)) continue;
     // 1. 路径是否还存在
     try {
       await fs.access(meta.path);
     } catch (error) {
+      if (!isCurrent()) return;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') continue;
       log.info(`[WorktreePool] stale store entry removed: ${meta.path}`);
-      await drainEntry(meta).catch(() => undefined);
+      await drainEntry(meta, isCurrent).catch(() => undefined);
       continue;
     }
 
+    if (!isCurrent()) return;
     // 2. 哨兵: 用户声明保留，不入池不清理
     if (hasKeepSentinel(meta.path)) {
       log.info(
@@ -461,6 +472,8 @@ export async function recoverPool(): Promise<void> {
 
     // 3. 检查 dirty
     const dirty = await isWorktreeDirty(meta.path);
+    if (!isCurrent()) return;
+    if (inflight.has(key) || pool.get(key)?.meta.sessionId === meta.sessionId) continue;
     if (dirty) {
       log.warn(
         `[WorktreePool] preserved dirty worktree at ${meta.path} (session ${meta.sessionId})`,
@@ -470,7 +483,6 @@ export async function recoverPool(): Promise<void> {
 
     // 4. clean + ephemeral → 入池（最新的先入池，后续同 repo 的被 drain）
     if (meta.ephemeral) {
-      const key = repoKey(meta.baseRepo);
       if (!pool.has(key)) {
         if (hasLiveSessionReference(meta, liveSessionPathKeys)) {
           logPreservedLiveSessionWorktree(meta);
@@ -482,10 +494,10 @@ export async function recoverPool(): Promise<void> {
         if (hasLiveSessionReference(meta, liveSessionPathKeys)) {
           logPreservedLiveSessionWorktree(meta);
         } else {
-          const drained = await drainEntry(meta)
+          const drained = await drainEntry(meta, isCurrent)
             .then(() => true)
             .catch(() => false);
-          if (drained) await store.del(meta.sessionId);
+          if (drained && isCurrent()) await store.del(meta.sessionId);
         }
       }
     }
@@ -493,5 +505,5 @@ export async function recoverPool(): Promise<void> {
     // （可能属于仍有效的用户 session，由正常 session 生命周期管理）
   }
 
-  await evictIfOverLimit(liveSessionPathKeys);
+  if (isCurrent()) await evictIfOverLimit(liveSessionPathKeys, isCurrent);
 }

@@ -68,12 +68,15 @@ import { ScriptScheduleRunner } from './script-runner';
 import { SchedulerScriptCapabilityBroker } from './script-capability-broker';
 import { DesktopNotifier } from './notifier';
 import { sendFeishuSessionNotification } from '../im/feishu/notificationOrigin';
+import { screenScheduleRun } from '../cindy-brain/scheduleControlPointGate.js';
 import { withScheduleLock } from './scheduleLock';
 import { wecomGroupNotificationService } from '../wecomGroupNotification';
 import { runSchedulerStartup } from './scheduler-startup-lifecycle';
 import { getRoutineEngine, stopRoutines } from '../routines/service.js';
 
 export interface StartSchedulerDeps {
+  screenControlPoint?: Parameters<typeof screenScheduleRun>[0];
+  resolvePreRunPlugin?: (pluginId: string) => string;
   maker: Maker;
   getDb: () => SchedulerDrizzleDb;
   getMainWindow: () => BrowserWindow | null;
@@ -180,11 +183,25 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
   });
   const baseRunner: ScheduleRunner = {
     fire: (schedule, ctx) =>
-      withScheduleLock(schedule.id, ctx.signal, () =>
-        schedule.executionMode === 'script'
+      withScheduleLock(schedule.id, ctx.signal, async () => {
+        if (schedule.preRunPlugin) {
+          if (!deps.screenControlPoint) throw new Error('当前设备不支持插件前置检查。');
+          const stopped = await screenScheduleRun(deps.screenControlPoint, schedule, ctx, async (errorMsg) => {
+            if (_scheduler?.isRunAbandoned(ctx.runId)) return;
+            ctx.onRunnerNotified?.('failure');
+            await notifier.notify(schedule, {
+              id: ctx.runId, scheduleId: schedule.id, firedAt: ctx.firedAt, finishedAt: Date.now(),
+              status: 'failed', errorMsg,
+            });
+          });
+          ctx.signal.throwIfAborted();
+          ctx.assertFireContext?.();
+          if (stopped) return stopped;
+        }
+        return schedule.executionMode === 'script'
           ? scriptRunner.fire(schedule, ctx)
-          : promptRunner.fire(schedule, ctx),
-      ),
+          : promptRunner.fire(schedule, ctx);
+      }),
   };
 
   const runner = withPluginAutomationHost(baseRunner, pluginAutomationAccount);
@@ -201,6 +218,7 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
   const passive = !app.isPackaged && process.env.XDT_SCHEDULER_PASSIVE === '1';
 
   const scheduler = new Scheduler({
+    resolvePreRunPlugin: deps.resolvePreRunPlugin,
     didSystemSuspendSince,
     storage,
     runner,

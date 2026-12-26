@@ -1,3 +1,4 @@
+import { GHOST_CONTROL_POINTS } from '../../../../shared/ghost';
 /**
  * useScheduleForm — Form state machine（new / edit 共用）
  * ---------------------------------------------------------------------------
@@ -57,6 +58,9 @@ const DEFAULT_FORM: ScheduleFormState = {
   persistentSession: false,
   silentWhenIdle: false,
   preRunHookEnabled: false,
+  preRunSource: 'script',
+  preRunPluginId: '',
+  preRunPluginOnFailure: GHOST_CONTROL_POINTS['will-schedule-run'].defaultOnFailure,
   preRunHookCommand: '',
   preRunHookTimeoutSec: '',
   notifyDesktop: true,
@@ -277,7 +281,11 @@ export function makeFormFromSchedule(s: Schedule | null): ScheduleFormState {
     targetSessionId: s.targetSessionId ?? '',
     persistentSession: !!s.persistentSession,
     silentWhenIdle: !!s.silentWhenIdle,
-    preRunHookEnabled: !!s.preRunHook?.command,
+    preRunHookEnabled: !!s.preRunHook?.command || !!s.preRunPlugin,
+    preRunSource: s.preRunPlugin ? 'plugin' : 'script',
+    preRunKeepScript: !!s.preRunPlugin && !!s.preRunHook?.command,
+    preRunPluginId: s.preRunPlugin?.pluginId ?? '',
+    preRunPluginOnFailure: s.preRunPlugin?.onFailure ?? GHOST_CONTROL_POINTS['will-schedule-run'].defaultOnFailure,
     preRunHookCommand: s.preRunHook?.command ?? '',
     preRunHookTimeoutSec: s.preRunHook?.timeoutMs
       ? String(Math.round(s.preRunHook.timeoutMs / 1000))
@@ -470,7 +478,10 @@ export function useScheduleForm(initial: Schedule | null = null): UseScheduleFor
     }
     // script 模式保留已有前置检查;切换时命令留空不创建 hook,
     // 否则用户明明看不到该区块也点不到那个开关,却被挡在保存之外。
-    if (form.executionMode !== 'script' && form.preRunHookEnabled && !form.preRunHookCommand.trim()) {
+    if (form.executionMode !== 'script' && form.preRunHookEnabled && form.preRunSource === 'plugin' && !form.preRunPluginId?.trim()) {
+      return { key: 'scheduler.editor.validation.preRunPluginRequired' };
+    }
+    if (form.executionMode !== 'script' && form.preRunHookEnabled && form.preRunSource !== 'plugin' && !form.preRunHookCommand.trim()) {
       return { key: 'scheduler.editor.validation.preRunHookCommandRequired' };
     }
     return null;

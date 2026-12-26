@@ -19,7 +19,7 @@ import { setSessionOpeningModelAdmission, type SessionOpenBody } from '../../ses
  * 通过 mock electron ipcMain 捕获真实 handler + 内存 sqlite 全列 sessions 表做集成断言。
  */
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { mkdir, readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -95,6 +95,11 @@ const h = vi.hoisted(() => ({
   runtimeCleanup: vi.fn(),
   compactSessionToolResultsBestEffort: vi.fn(async () => undefined),
   userDataDir: null as string | null,
+  taskWorktree: null as string | null,
+  hiddenProjects: [] as string[],
+  attached: false,
+  setProjectHidden: vi.fn(),
+  writeRoot: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -121,6 +126,7 @@ vi.mock('../../../appSessionState', () => ({
   activeOwnerScopeKey: () => h.ownerCurrent ? 'owner-a' : 'another-owner',
   isAppSessionBoundaryPending: () => false,
   getActiveAppSession: () => ({ dataOwnerId: 'owner-a', generation: 1 }),
+  getActiveDataOwnerPushStamp: () => ({ dataOwnerId: h.ownerCurrent ? 'owner-a' : 'other', ownerGeneration: 1 }),
   ownerScopedUserDataPath: (...parts: string[]) => path.join(h.userDataDir!, ...parts),
 }));
 vi.mock('../../../logger', () => ({
@@ -130,12 +136,32 @@ vi.mock('../../client/current', () => ({
   getCurrentDbClientSnapshot: () => h.dbReplaced ? { ...h } : h,
   isDbClientNotReadyError: () => false,
   getDbClient: () => h.client,
+  tryGetDbClient: () => h.client,
   getCurrentDbClientUserId: () => 'test-user',
 }));
 vi.mock('../../botProfileDeletionStore.js', () => ({
   commitBotProfileDeletion: h.commitBotProfileDeletion,
 }));
-vi.mock('../../dialogueWorkspace', () => ({ ensureDialogueWorkspaceDir: vi.fn() }));
+vi.mock('../../dialogueWorkspace', async (actual) => ({
+  ...await actual<typeof import('../../dialogueWorkspace')>(),
+  ensureDialogueWorkspaceDir: vi.fn(),
+}));
+vi.mock('../../../dialogue-workspace-settings.js', () => ({
+  dialogueWorkspaceRoots: () => [path.join(h.userDataDir!, 'dialogues')],
+}));
+vi.mock('../../../worktree/worktreeStore.js', () => ({
+  get: () => h.taskWorktree ? { path: h.taskWorktree } : null,
+}));
+vi.mock('../../../im/binding.js', () => ({ bindingStore: { findByTarget: () => h.attached } }));
+vi.mock('../../../projectRootHandlers.js', () => ({
+  resolveCurrentProjectsRoot: async () => ({ path: h.userDataDir, source: 'setting', exists: true }),
+}));
+vi.mock('../../../projects-root-settings.js', () => ({ writeProjectsRootDirectory: h.writeRoot }));
+vi.mock('../../../sidebarSettingsStore.js', () => ({
+  loadSidebarSettingsSnapshot: () => ({ hiddenProjectKeys: h.hiddenProjects }),
+  setLocalProjectHidden: h.setProjectHidden,
+}));
+vi.mock('../projectAliases.js', () => ({ broadcastProjectAliasesChanged: vi.fn() }));
 vi.mock('../../../git-context/prRefsStore', () => ({
   recomputePrRefsForSession: vi.fn(async () => undefined),
 }));
@@ -146,7 +172,10 @@ vi.mock('../../../device-link/sharedTaskRuntime.js', () => ({
   rollbackPreparedSharedTaskClosure: h.rollbackSharedTaskClosure,
   finalizePreparedSharedTaskClosure: h.finalizeSharedTaskClosure,
 }));
-vi.mock('../recentWorkdirs', () => ({ upsertRecentWorkdir: h.upsertRecentWorkdir }));
+vi.mock('../recentWorkdirs', async (actual) => ({
+  normalizeRecentWorkdirPath: (await actual<typeof import('../recentWorkdirs')>()).normalizeRecentWorkdirPath,
+  upsertRecentWorkdir: h.upsertRecentWorkdir,
+}));
 vi.mock('../../../device-link/broadcast-tap.js', () => ({
   captureDataOwnerBroadcastScope: vi.fn(() =>
     h.captureOwnerScope ? { ownerStamp: { dataOwnerId: 'owner-a', generation: 1 } } : null,
@@ -412,6 +441,201 @@ afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
     h.userDataDir = null;
   }
+});
+
+// integration，v206 本机任务归属。纯迁移测试未覆盖登记后重入发送锁、工作树和写库前的权限变化。
+describe('本机任务项目入口', () => {
+  const scope = () => ({ document: {}, assertCurrent: vi.fn(), assertDelivery: vi.fn() });
+  const open = async () => {
+    const { createLocalProjectFromTaskHandlers } = await import('../../../createProjectFromTaskHost.js');
+    return createLocalProjectFromTaskHandlers({ isSessionBusy: (id) => id === 'busy', chooseDirectory: async () => null });
+  };
+  const read = (id: string) => h.sqlite!.prepare('SELECT working_dir, workspace_kind FROM sessions WHERE id = ?').get(id);
+  beforeEach(() => {
+    setSessionRouteLockImplementation(withSendToSessionLock);
+    Object.assign(h.client!, {
+      tx: async (name: string, args: unknown, transferList?: unknown[], preSend?: () => void) => {
+        void transferList;
+        preSend?.();
+        return runDbTransaction(h.sqlite!, { name, args });
+      },
+    });
+    h.taskWorktree = null;
+    h.hiddenProjects = [];
+    h.attached = false;
+    h.sqlite!.exec(`
+      CREATE TABLE orca_teams (id TEXT, lead_session_id TEXT, status TEXT);
+      CREATE TABLE orca_workers (session_id TEXT, team_id TEXT);
+      CREATE TABLE bot_session_links (session_id TEXT, bot_id TEXT);
+    `);
+  });
+  it('在持有发送锁时迁移对话文件，登记新项目、切换工作目录并保留消息', async () => {
+    const host = await open();
+    const dialogue = path.join(h.userDataDir!, 'dialogues', '2026-12-26', 'codex-local');
+    await mkdir(dialogue, { recursive: true });
+    await writeFile(path.join(dialogue, 'draft.txt'), '正文');
+    h.sqlite!.prepare("UPDATE sessions SET working_dir = ?, title = '计划' WHERE id = 'codex-local'").run(dialogue);
+    h.sqlite!.exec("INSERT INTO messages(id, client_id, session_id, role, content, created_at) VALUES ('m', 'c', 'codex-local', 'user', '保留', 1)");
+    expect(await host.prepare('codex-local')).toMatchObject({ suggestedName: '计划', movesFiles: true });
+    const result = await host.create({ sessionId: 'codex-local', name: '计划', parentDir: h.userDataDir }, undefined, scope());
+    expect(result.movedEntries).toBe(1);
+    expect(await readFile(path.join(result.workingDir, 'draft.txt'), 'utf8')).toBe('正文');
+    expect(await readdir(dialogue)).toEqual([]);
+    expect(read('codex-local')).toEqual({ working_dir: result.workingDir, workspace_kind: 'project' });
+    expect(h.sqlite!.prepare('SELECT path FROM recent_workdirs').all()).toEqual([{ path: result.workingDir }]);
+    expect(h.sqlite!.prepare('SELECT content FROM messages').all()).toEqual([{ content: '保留' }]);
+    expect(h.closeIdleSessionForMove).toHaveBeenCalledExactlyOnceWith('codex-local');
+    expect(h.setProjectHidden).toHaveBeenCalledWith(result.workingDir, false, expect.objectContaining({ dataOwnerId: 'owner-a' }), expect.any(Function));
+    expect(h.writeRoot).not.toHaveBeenCalled();
+    await rename(result.workingDir, result.workingDir + '-old');
+    await mkdir(result.workingDir);
+    await expect(host.move('pi-local', result.workingDir, scope())).rejects.toMatchObject({
+      code: 'WRITABLE_DIRECTORY_TARGET_CHANGED',
+    });
+    expect(read('pi-local')).toEqual({ working_dir: '/old/dir', workspace_kind: 'dialogue' });
+  });
+
+  it('禁止把项目建在待迁出的目录内，不移动现有内容', async () => {
+    const host = await open();
+    const dialogue = path.join(h.userDataDir!, 'dialogues', '2026-12-26', 'codex-local');
+    const nested = path.join(dialogue, 'notes');
+    await mkdir(nested, { recursive: true });
+    await writeFile(path.join(dialogue, 'draft.txt'), '保留草稿');
+    h.sqlite!.prepare("UPDATE sessions SET working_dir = ? WHERE id = 'codex-local'").run(dialogue);
+    for (const directory of [dialogue, nested]) {
+      const origin = { ...scope(), chooseDirectory: async () => directory };
+      const parentDir = await host.chooseParentForDocument(origin);
+      await expect(host.create({ sessionId: 'codex-local', name: '新建', parentDir }, undefined, origin))
+        .rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    }
+    expect(await readFile(path.join(dialogue, 'draft.txt'), 'utf8')).toBe('保留草稿');
+    expect(await readdir(nested)).toEqual([]);
+    expect(read('codex-local')).toMatchObject({ working_dir: dialogue, workspace_kind: 'dialogue' });
+    expect(h.setProjectHidden).not.toHaveBeenCalled();
+  });
+
+  it('对话指向另一任务目录时只更改归属，原文件保持原位', async () => {
+    const host = await open();
+    const other = path.join(h.userDataDir!, 'dialogues', '2026-12-26', 'other-task');
+    await mkdir(other, { recursive: true });
+    await writeFile(path.join(other, 'draft.txt'), '其他任务');
+    h.sqlite!.prepare("UPDATE sessions SET working_dir = ? WHERE id = 'codex-local'").run(other);
+    expect(await host.prepare('codex-local')).toMatchObject({ movesFiles: false });
+    const result = await host.create({ sessionId: 'codex-local', name: '独立项目', parentDir: h.userDataDir }, undefined, scope());
+    expect(result.movedEntries).toBe(0);
+    expect(await readdir(result.workingDir)).toEqual([]);
+    expect(await readFile(path.join(other, 'draft.txt'), 'utf8')).toBe('其他任务');
+  });
+
+  it('拒绝通过替换后的对话目录链接迁出文件', async () => {
+    const host = await open();
+    const dialogue = path.join(h.userDataDir!, 'dialogues', '2026-12-26', 'codex-local');
+    await mkdir(path.dirname(dialogue), { recursive: true });
+    const other = path.join(h.userDataDir!, 'external');
+    await mkdir(other);
+    await writeFile(path.join(other, 'draft.txt'), '外部文件');
+    await symlink(other, dialogue, 'junction');
+    h.sqlite!.prepare("UPDATE sessions SET working_dir = ? WHERE id = 'codex-local'").run(dialogue);
+    await expect(host.create({ sessionId: 'codex-local', name: 'blocked', parentDir: h.userDataDir }, undefined, scope()))
+      .rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    expect(await readFile(path.join(other, 'draft.txt'), 'utf8')).toBe('外部文件');
+    expect(existsSync(path.join(h.userDataDir!, 'blocked'))).toBe(false);
+    expect(h.setProjectHidden).not.toHaveBeenCalled();
+  });
+
+  it('拒绝未选择目录、跨窗口复用、取消或同路径替换，允许本窗口选择后重试', async () => {
+    const host = await open();
+    const target = path.join(h.userDataDir!, 'picked');
+    await mkdir(target);
+    const first = { ...scope(), chooseDirectory: async () => target };
+    const second = scope();
+    await expect(host.chooseParentForDocument(second)).resolves.toBeNull();
+    await expect(host.move('codex-local', target, first)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(host.chooseParentForDocument(first)).resolves.toBe(target);
+    await expect(host.move('codex-local', target, second)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await rename(target, target + '-old');
+    await mkdir(target);
+    await expect(host.move('codex-local', target, first)).rejects.toThrow('Directory changed');
+    expect(h.closeSession).not.toHaveBeenCalled();
+    await host.chooseParentForDocument(first);
+    expect(await host.move('codex-local', target, first)).toEqual({
+      workingDir: normalizeWorkingDirForStorage(target), workspaceKind: 'project',
+    });
+    expect(read('codex-local')).toEqual({ working_dir: normalizeWorkingDirForStorage(target), workspace_kind: 'project' });
+  });
+
+  it('允许已有可见任务所在项目，拒绝隐藏项目并在运行时关闭后复核', async () => {
+    const host = await open();
+    const target = normalizeWorkingDirForStorage(h.userDataDir!)!;
+    h.sqlite!.prepare("UPDATE sessions SET workspace_kind = 'project', working_dir = ? WHERE id = 'pi-local'").run(target);
+    const hide = () => { h.hiddenProjects = [`local:${target}`]; };
+    hide();
+    await expect(host.move('codex-local', target, scope())).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    h.hiddenProjects = [];
+    h.closeIdleSessionForMove.mockImplementationOnce(async () => { hide(); return true; });
+    await expect(host.move('codex-local', target, scope())).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(read('codex-local')).toEqual({ working_dir: '/old/dir', workspace_kind: 'dialogue' });
+    h.hiddenProjects = [];
+    await host.move('codex-local', target, scope());
+    expect(read('codex-local')).toEqual({ working_dir: target, workspace_kind: 'project' });
+  });
+
+  it('切换窗口后在提交 SQL 前撤销归属写入，不登记目录', async () => {
+    const host = await open();
+    const target = path.join(h.userDataDir!, 'picked');
+    await mkdir(target);
+    let current = true;
+    const document = {
+      ...scope(),
+      chooseDirectory: async () => target,
+      assertCurrent: () => {
+        if (!current) throw createIpcError('PRECONDITION_FAILED', '窗口已切换');
+      },
+    };
+    await host.chooseParentForDocument(document);
+    Object.assign(h.client!, {
+      drizzleWithPreSend(check: () => void) {
+        current = false;
+        check();
+        return h.db!;
+      },
+    });
+    await expect(host.move('codex-local', target, document)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    expect(read('codex-local')).toEqual({ working_dir: '/old/dir', workspace_kind: 'dialogue' });
+    expect(h.sqlite!.prepare('SELECT path FROM recent_workdirs').all()).toEqual([]);
+  });
+
+  it('工作树绑定生效时拒绝切换根目录和创建项目，仍允许移回对话，回收后允许迁移', async () => {
+    const host = await open();
+    const target = normalizeWorkingDirForStorage(h.userDataDir!)!;
+    h.taskWorktree = path.join(target, '.cindy-worktrees', 'task');
+    h.sqlite!.prepare("UPDATE sessions SET workspace_kind = 'project', worktree_path = ? WHERE id = 'cc-local'").run(h.taskWorktree);
+    h.sqlite!.prepare('INSERT INTO recent_workdirs VALUES (?, 1)').run(target);
+    await expect(host.move('cc-local', target, scope())).rejects.toThrow(/cannot be moved outside its worktree/i);
+    await expect(host.create({ sessionId: 'cc-local', name: 'blocked', parentDir: target }, undefined, scope()))
+      .rejects.toThrow(/cannot be moved outside its worktree/i);
+    expect(existsSync(path.join(target, 'blocked'))).toBe(false);
+    await host.move('cc-local', null, scope());
+    expect(read('cc-local')).toEqual({ working_dir: '/old/dir', workspace_kind: 'dialogue' });
+    expect(h.relocate).not.toHaveBeenCalled();
+    h.taskWorktree = null;
+    await host.move('cc-local', target, scope());
+    expect(read('cc-local')).toEqual({ working_dir: target, workspace_kind: 'project' });
+    expect(h.relocate).toHaveBeenCalledOnce();
+  });
+
+  it.each(['cc-remote', 'bot-local', 'review-local', 'worker', 'attached'])('拦截受限任务 %s，未触碰文件或运行时', async (kind) => {
+    const host = await open();
+    if (kind === 'worker') {
+      h.sqlite!.exec("INSERT INTO orca_teams VALUES ('team', 'codex-local', 'active'); INSERT INTO orca_workers VALUES ('busy', 'team')");
+    }
+    h.attached = kind === 'attached';
+    const id = kind === 'worker' || h.attached ? 'codex-local' : kind;
+    await expect(host.create({ sessionId: id, name: 'blocked', parentDir: h.userDataDir }, undefined, scope())).rejects.toThrow();
+    expect(existsSync(path.join(h.userDataDir!, 'blocked'))).toBe(false);
+    expect(h.closeSession).not.toHaveBeenCalled();
+    expect(h.setProjectHidden).not.toHaveBeenCalled();
+  });
 });
 
 describe('local-db:sessions:update handler wiring', () => {

@@ -146,11 +146,12 @@ export function applyWebviewHardening(
 
 /**
  * 意识面板 webview 的加固(docs/dev-rules/plugin-security-and-authoring.md):与浏览器 webview
- * 同一套安全锁,区别两处——
+ * 同一套安全锁,区别三处——
  *   1. **保留意识专属分区**(浏览器路径是强制覆盖为 BROWSER_PARTITION;意识
  *      路径的分区已在 will-attach 阶段经 resolveGhostWebviewAttach 验明正身);
  *   2. **不允许 popup**(浏览器 guest 需要 window.open 路由成新 tab;意识面板
  *      没有任何弹窗需求,直接掐死)。
+ *   3. 覆写为宿主的决策模型选择桥,子框架不暴露接口。
  * 纯函数,单测直接喂恶意输入断言。
  */
 export function applyGhostWebviewHardening(
@@ -1070,7 +1071,7 @@ export function installWebviewHardener(): void {
           return authorized.isCurrent();
         });
         // 意识面板零弹窗、零跳转:window.open 全拒,导航锁死在自己协议同源内。
-        // 两个声明式例外(都是拦下导航、主机代办,面板侧依旧零桥):
+        // 两个声明式例外(均由主机拦下导航并代办,不通过模型选择桥):
         //   - /preview/ 预览链接 → 主窗口弹 lightbox(cindy-brain/previewGate.ts);
         //   - https 外链 → 外链闸(声明/授信直开,其余二次确认)转系统浏览器。
         installGhostGuestNavigationHandlers(

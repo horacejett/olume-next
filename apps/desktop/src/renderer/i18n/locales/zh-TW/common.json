@@ -468,6 +468,20 @@
     "uploadDetails": "查看上傳內容"
   },
   "taskMove": {
+    "running": {
+      "description": "這一輪結束後才能移到 {{name}}。可以等它結束，也可以立即停止。",
+      "wait": "這一輪結束後再移"
+    },
+    "dialog": {
+      "running": "任務正在執行",
+      "whenRunning": {
+        "stop": "立即停止並移走"
+      }
+    },
+    "banner": {
+      "waiting": "這一輪結束後，任務將移到 {{name}}。",
+      "cancel": "取消移動"
+    },
     "upgradeComputer": "這台電腦的 {{appName}} 版本暫不支援移動任務。請更新「{{name}}」上的 {{appName}} 後再試。",
     "sourceProjects": "任務所在電腦的專案",
     "otherComputers": "複製到其他電腦",
@@ -7636,6 +7650,8 @@
         "subscribeHooks": "可讀取、攔截或改寫你發出的訊息",
         "subscribeHooksDetail": "傳送前先經它審閱：可攔下訊息，也可能改寫正文後再發出；被攔的訊息可編輯後重發。",
         "subscribeAssistantReply": "可讀取並重寫 AI 的回覆",
+        "subscribeScheduleRun": "可在你選定的自動化執行前做檢查",
+        "subscribeScheduleRunDetail": "在「前置檢查」裡選了它的自動化，執行前會先詢問它。它看得到這項自動化的名稱和指令，可以讓這次跳過或停止，但不能替你核准。",
         "subscribeAssistantReplyDetail": "AI 每輪迴復完成後先經它處理：可潤色改寫正文(直接替換，不留原文)，或用自繪卡片替換回復氣泡(卡片替換時原文保留，可一鍵檢視)。",
         "card": "渲染訊息卡片",
         "cardExternalLink": "卡片內可宣告外鏈，經你確認後開啟瀏覽器",
@@ -13990,7 +14006,18 @@
       "taskInfoHeading": "任務資訊",
       "taskInfoSummaryNone": "無",
       "taskInfoSummarySeparator": "、",
+      "taskInfoSection": {
+        "identity": "任務標識",
+        "meta": "右側資訊 · 按勾選順序顯示"
+      },
       "taskInfo": {
+        "project": "專案圖示",
+        "projectName": "專案名稱",
+        "projectPinnedHint": "置頂始終顯示",
+        "harness": "Harness 圖示",
+        "automation": "自動化圖示",
+        "teammate": "BOT 頭像",
+        "remote": "遠端裝置圖示",
         "time": "時間",
         "pr": "PR 狀態",
         "worktree": "worktree",
@@ -14154,6 +14181,10 @@
         }
       },
       "sessionMenu": {
+        "newProject": "新建專案…",
+        "moveToProjectWorktreeBlocked": "此任務的工作目錄是 worktree，暫不支援移動到其他專案",
+        "muteNotifications": "訊息免打擾",
+        "unmuteNotifications": "允許訊息通知",
         "moreActions": "更多",
         "rename": "重新命名",
         "unarchive": "取消歸檔",
@@ -14369,7 +14400,35 @@
         "leaveInbox": "切換到任務列表模式",
         "inboxTips": "收件匣使用技巧"
       },
+      "newProjectDialog": {
+        "title": "新建專案",
+        "description": "新建一個專案資料夾，並把這個任務移到新專案。",
+        "descriptionMoveFiles": "新建一個專案資料夾，把這個任務裡的檔案搬進去，並把任務移到新專案。",
+        "nameLabel": "專案名稱",
+        "namePlaceholder": "例如 my-app",
+        "targetPath": "將建立 {{path}}",
+        "location": "位置",
+        "locationInferred": "依你現有的專案推薦",
+        "locationWillCreate": "這個資料夾還不存在，確認後會自動建立",
+        "changeLocation": "變更…",
+        "remember": "以後新建專案都放這裡",
+        "cancel": "取消",
+        "create": "新建專案",
+        "nameTaken": "已有同名資料夾，換一個名稱",
+        "nameInvalid": "名稱不能包含 \\ / : * ? \" < > |，也不能以句點或空格結尾",
+        "loadFailed": "無法讀取專案位置",
+        "failed": "新建專案失敗",
+        "done": "已新建專案並移入任務"
+      },
       "projectAction": {
+        "menu": "「{{name}}」專案選單",
+        "addFolderAsProject": "將此資料夾新增為專案",
+        "hideProject": "隱藏專案",
+        "hideProjectTitle": "從專案清單隱藏「{{name}}」？",
+        "hideProjectDescription": "{{path}} 中的檔案和任務紀錄都會保留。你可以在「搜尋」中開啟先前的任務，包括已歸檔的任務。",
+        "hideProjectFailed": "無法隱藏專案。",
+        "openInFinder": "在 Finder 中開啟",
+        "openInFileManager": "在檔案管理員中開啟",
         "rename": "重新命名專案",
         "pin": "置頂專案",
         "unpin": "取消置頂專案",
@@ -15103,6 +15162,25 @@
         "archivedBinding": "繫結任務已歸檔，請恢復該任務後再儲存，或重新選擇",
         "selectPlaceholder": "— 選擇一個任務 —"
       },
+      "preRunPlugin": {
+        "sourceLabel": "檢查方式",
+        "source": {
+          "script": "指令碼",
+          "plugin": "插件"
+        },
+        "tooltip": "每次執行前先詢問你選的插件：它可以放行、跳過這次或停止這次執行，不能替你核准任何需要你確認的事。",
+        "choose": "選擇插件",
+        "unavailable": "插件無法使用",
+        "unavailableHint": "這個插件已經無法使用。改選其他插件前，執行時依「插件出錯時」的設定處理。",
+        "hint": "插件可以放行、跳過這次或停止這次執行，不能替你核准任何事。",
+        "empty": "還沒有能做執行前檢查的插件。安裝支援執行前檢查的插件，並在安裝或更新時允許。",
+        "onFailureLabel": "插件出錯時",
+        "onFailure": {
+          "allow": "照常執行",
+          "skip": "跳過這次",
+          "block": "停止並記為失敗"
+        }
+      },
       "preRunHook": {
         "label": "前置檢查",
         "enable": "啟用",
@@ -15157,6 +15235,7 @@
         "selectProject": "請選擇專案目錄",
         "modelUnavailable": "模型 {{model}} 已不可用，請重新選擇",
         "reasoningInvalid": "Reasoning 必須是 {{values}} 之一",
+        "preRunPluginRequired": "請為前置檢查選擇插件",
         "preRunHookCommandRequired": "請填寫前置檢查指令碼命令",
         "templateParamRequired": "請填寫{{label}}",
         "templateApplyFailed": "無法套用模板，請檢查參數後重試"

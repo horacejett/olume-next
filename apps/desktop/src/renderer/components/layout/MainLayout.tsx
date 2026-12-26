@@ -698,7 +698,7 @@ function MainLayoutContent() {
   useEffect(() => {
     const unsubscribe = window.electronAPI.ghosts?.onScheduleDraft?.((payload) => {
       if (!payload || typeof payload !== 'object') return;
-      const { requestId, ghostId, ghostName, name, prompt, intervalMs, primaryHostKey } = payload;
+      const { requestId, ghostId, ghostName, name, prompt, intervalMs, primaryHostKey, preRunPlugin } = payload;
       if (
         typeof requestId !== 'string' ||
         !requestId ||
@@ -717,6 +717,7 @@ function MainLayoutContent() {
         state: pluginScheduleNavigationState({
           kind: 'plugin-schedule-draft',
           ...(typeof primaryHostKey === 'string' ? { primaryHostKey } : {}),
+          ...(preRunPlugin ? { preRunPlugin } : {}),
           requestId,
           ghostId,
           ghostName,

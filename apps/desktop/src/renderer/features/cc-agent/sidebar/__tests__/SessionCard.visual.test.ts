@@ -12,6 +12,8 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TASK_INFO_KEY, type TaskInfoField } from '../../hooks/helpers/sidebarFilterCore';
+import type { Session } from '@/lib/ccAgent.types';
 import { cindyMakeState } from '@/lib/cindyMakeState';
 import en from '@/i18n/locales/en/common.json';
 import zhCN from '@/i18n/locales/zh-CN/common.json';
@@ -230,6 +232,19 @@ function renderCase(caseId: string, overrides: Record<string, unknown> = {}) {
 }
 
 /** 取本次渲染的行根元素(带 data-sidebar-session-row 标记)。 */
+function withTaskInfoFields(fields: readonly TaskInfoField[], fn: () => void): void {
+  const previous = localStorage.getItem(TASK_INFO_KEY);
+  try {
+    localStorage.setItem(TASK_INFO_KEY, JSON.stringify({ version: 4, fields }));
+    act(() => window.dispatchEvent(new StorageEvent('storage', { key: TASK_INFO_KEY })));
+    fn();
+  } finally {
+    if (previous === null) localStorage.removeItem(TASK_INFO_KEY);
+    else localStorage.setItem(TASK_INFO_KEY, previous);
+    act(() => window.dispatchEvent(new StorageEvent('storage', { key: TASK_INFO_KEY })));
+  }
+}
+
 function sessionRowEl(): HTMLElement {
   const el = screen
     .getByTestId('visual-case')
@@ -464,13 +479,8 @@ describe('SessionCard visual cases', () => {
         isRunning: false,
         session: { ...visualCase.session, source: 'cindy-make' },
       });
-      expect(sessionRowEl().querySelector('.session-status-breathing')).not.toBeNull();
+      expect(sessionRowEl().querySelector('[data-sidebar-right-status="running"]')).not.toBeNull();
       expect(screen.getByText('cindyMake.code.phases.dependencies')).toBeTruthy();
-      if (variant === 'list') {
-        expect(
-          sessionRowEl().querySelector('[data-sidebar-right-status="running"]'),
-        ).not.toBeNull();
-      }
 
       cleanup();
       mocks.pendingPluginSetupSessionIds.add(visualCase.session.id);
@@ -685,127 +695,90 @@ describe('SessionCard visual cases', () => {
     expect(screen.getByText('等待插件设置')).toBeTruthy();
   });
 
-  it('uses the unified Timer for automation cases without a bound schedule', () => {
-    renderCase('automation-timer');
-    expect(screen.getByRole('button', { name: '查看自动化任务' }).getAttribute('title')).toBeNull();
-    expect(
-      screen.getByRole('button', { name: '查看自动化任务' }).querySelector('.lucide-timer'),
-    ).not.toBeNull();
+  it('uses the unified Timer for automation cases without a bound schedule when automation field is enabled', () => {
+    withTaskInfoFields(['time', 'project', 'automation'], () => {
+      renderCase('automation-timer');
+      expect(screen.getByRole('button', { name: '查看自动化任务' }).getAttribute('title')).toBeNull();
+      expect(
+        screen.getByRole('button', { name: '查看自动化任务' }).querySelector('.lucide-timer'),
+      ).not.toBeNull();
+    });
   });
 
   it('stops keyboard activation on the automation title action from opening the card', () => {
-    const visualCase = sessionCardVisualCases.find((item) => item.id === 'automation-timer');
-    if (!visualCase) throw new Error('Missing automation visual case');
-    const onClick = vi.fn();
+    withTaskInfoFields(['time', 'project', 'automation'], () => {
+      const visualCase = sessionCardVisualCases.find((item) => item.id === 'automation-timer');
+      if (!visualCase) throw new Error('Missing automation visual case');
+      const onClick = vi.fn();
 
-    render(
-      createElement(SessionCard, {
-        session: visualCase.session,
-        isActive: false,
-        isRunning: false,
-        isAttached: false,
-        hasAttentionNotification: false,
-        isSelected: false,
-        onClick,
-        onAction: vi.fn(),
-        onRename: vi.fn(),
-        onTogglePin: vi.fn(),
-        projectOptions: [],
-      }),
-    );
+      render(
+        createElement(SessionCard, {
+          session: visualCase.session,
+          isActive: false,
+          isRunning: false,
+          isAttached: false,
+          hasAttentionNotification: false,
+          isSelected: false,
+          onClick,
+          onAction: vi.fn(),
+          onRename: vi.fn(),
+          onTogglePin: vi.fn(),
+          projectOptions: [],
+        }),
+      );
 
-    fireEvent.keyDown(screen.getByRole('button', { name: '查看自动化任务' }), { key: 'Enter' });
-    expect(onClick).not.toHaveBeenCalled();
+      fireEvent.keyDown(screen.getByRole('button', { name: '查看自动化任务' }), { key: 'Enter' });
+      expect(onClick).not.toHaveBeenCalled();
+    });
   });
 
   it('stops keyboard activation on the schedule badge from opening the card', () => {
-    const visualCase = sessionCardVisualCases.find((item) => item.id === 'schedule-bound-active');
-    if (!visualCase) throw new Error('Missing schedule visual case');
-    mocks.boundSchedulesBySession.set(visualCase.session.id, [
-      scheduleForCase(visualCase.session.id, 'active'),
-    ]);
-    const onClick = vi.fn();
+    withTaskInfoFields(['time', 'project', 'automation'], () => {
+      const visualCase = sessionCardVisualCases.find((item) => item.id === 'schedule-bound-active');
+      if (!visualCase) throw new Error('Missing schedule visual case');
+      mocks.boundSchedulesBySession.set(visualCase.session.id, [
+        scheduleForCase(visualCase.session.id, 'active'),
+      ]);
+      const onClick = vi.fn();
 
-    render(
-      createElement(SessionCard, {
-        session: visualCase.session,
-        isActive: false,
-        isRunning: false,
-        isAttached: false,
-        hasAttentionNotification: false,
-        isSelected: false,
-        onClick,
-        onAction: vi.fn(),
-        onRename: vi.fn(),
-        onTogglePin: vi.fn(),
-        projectOptions: [],
-      }),
-    );
+      render(
+        createElement(SessionCard, {
+          session: visualCase.session,
+          isActive: false,
+          isRunning: false,
+          isAttached: false,
+          hasAttentionNotification: false,
+          isSelected: false,
+          onClick,
+          onAction: vi.fn(),
+          onRename: vi.fn(),
+          onTogglePin: vi.fn(),
+          projectOptions: [],
+        }),
+      );
 
-    fireEvent.keyDown(screen.getByRole('button', { name: '查看自动化任务' }), { key: 'Enter' });
-    expect(onClick).not.toHaveBeenCalled();
+      fireEvent.keyDown(screen.getByRole('button', { name: '查看自动化任务' }), { key: 'Enter' });
+      expect(onClick).not.toHaveBeenCalled();
+    });
   });
 
   it('uses the same Timer while bound schedules provide the binding metadata', () => {
-    renderCase('schedule-bound-active');
-    const root = screen.getByTestId('visual-case');
-    const automationButton = within(root).getByRole('button', { name: '查看自动化任务' });
-    expect(automationButton.getAttribute('title')).not.toBe('由自动化创建');
-    expect(automationButton.querySelector('.lucide-timer')).not.toBeNull();
+    withTaskInfoFields(['time', 'project', 'automation'], () => {
+      renderCase('schedule-bound-active');
+      const root = screen.getByTestId('visual-case');
+      const automationButton = within(root).getByRole('button', { name: '查看自动化任务' });
+      expect(automationButton.getAttribute('title')).not.toBe('由自动化创建');
+      expect(automationButton.querySelector('.lucide-timer')).not.toBeNull();
+    });
   });
 
   it('moves the automation action to the card meta row while list keeps it in the title prefix', () => {
-    const visualCase = sessionCardVisualCases.find((item) => item.id === 'automation-timer');
-    if (!visualCase) throw new Error('Missing automation visual case');
+    withTaskInfoFields(['time', 'project', 'automation'], () => {
+      const visualCase = sessionCardVisualCases.find((item) => item.id === 'automation-timer');
+      if (!visualCase) throw new Error('Missing automation visual case');
 
-    const commonProps = {
-      session: visualCase.session,
-      isActive: false,
-      isRunning: false,
-      isAttached: false,
-      hasAttentionNotification: false,
-      isSelected: false,
-      onClick: vi.fn(),
-      onAction: vi.fn(),
-      onRename: vi.fn(),
-      onTogglePin: vi.fn(),
-      projectOptions: [],
-    };
-
-    // card 变体(评审定稿):标题纯文字,自动化标志下沉到底部 meta 行。
-    const { container: cardContainer } = render(createElement(SessionCard, commonProps));
-    const cardTitle = Array.from(cardContainer.querySelectorAll('div')).find((node) =>
-      node.className.includes('[-webkit-line-clamp:2]'),
-    );
-    expect(cardTitle?.textContent).toContain('自动化日报巡检');
-    // 标题里不再有自动化图标……
-    expect(cardTitle?.querySelector('[aria-label="查看自动化任务"]')).toBeNull();
-    // ……但它仍在卡片内(底部 meta 行)。
-    expect(cardContainer.querySelector('[aria-label="查看自动化任务"]')).not.toBeNull();
-    cleanup();
-
-    // list 变体保持原有标题前缀契约不变:自动化图标仍在标题里。
-    const { container: listContainer } = render(
-      createElement(SessionCard, { ...commonProps, variant: 'list' }),
-    );
-    const listTitleRow = Array.from(listContainer.querySelectorAll<HTMLElement>('div')).find(
-      (node) =>
-        node.className.includes('h-[22px]') &&
-        node.textContent?.includes('自动化日报巡检') &&
-        node.querySelector('[aria-label="查看自动化任务"]'),
-    );
-    expect(listTitleRow?.textContent).toContain('自动化日报巡检');
-    expect(listTitleRow?.querySelector('[aria-label="查看自动化任务"]')).not.toBeNull();
-  });
-
-  it('keeps the list title row height stable while the rename editor overlays it', () => {
-    const visualCase = sessionCardVisualCases.find((item) => item.id === 'short-idle-cc');
-    if (!visualCase) throw new Error('Missing idle visual case');
-
-    const { container } = render(
-      createElement(SessionCard, {
+      const commonProps = {
         session: visualCase.session,
-        variant: 'list',
         isActive: false,
         isRunning: false,
         isAttached: false,
@@ -816,33 +789,78 @@ describe('SessionCard visual cases', () => {
         onRename: vi.fn(),
         onTogglePin: vi.fn(),
         projectOptions: [],
-      }),
-    );
+      };
 
-    const card = container.querySelector<HTMLElement>('[data-sidebar-session-row="true"]')!;
-    const titleRow = Array.from(card.querySelectorAll<HTMLElement>('div')).find(
-      (node) =>
-        node.className.includes('h-[22px]') && node.textContent?.includes(visualCase.session.title),
-    );
-    expect(titleRow).toBeTruthy();
-    const statusIconSlot = Array.from(titleRow!.querySelectorAll<HTMLElement>('span')).find(
-      (node) => node.className.includes('w-3') && node.querySelector('svg'),
-    );
-    expect(statusIconSlot).toBeTruthy();
+      const { container: cardContainer } = render(createElement(SessionCard, commonProps));
+      const cardTitle = Array.from(cardContainer.querySelectorAll('div')).find((node) =>
+        node.className.includes('[-webkit-line-clamp:2]'),
+      );
+      expect(cardTitle?.textContent).toContain('自动化日报巡检');
+      expect(cardTitle?.querySelector('[aria-label="查看自动化任务"]')).toBeNull();
+      expect(cardContainer.querySelector('[aria-label="查看自动化任务"]')).not.toBeNull();
+      cleanup();
 
-    fireEvent.doubleClick(card);
+      const { container: listContainer } = render(
+        createElement(SessionCard, { ...commonProps, variant: 'list' }),
+      );
+      const listTitleRow = Array.from(listContainer.querySelectorAll<HTMLElement>('div')).find(
+        (node) =>
+          node.className.includes('h-[22px]') &&
+          node.textContent?.includes('自动化日报巡检') &&
+          node.querySelector('[aria-label="查看自动化任务"]'),
+      );
+      expect(listTitleRow?.textContent).toContain('自动化日报巡检');
+      expect(listTitleRow?.querySelector('[aria-label="查看自动化任务"]')).not.toBeNull();
+    });
+  });
 
-    const input = card.querySelector<HTMLInputElement>('input')!;
-    const editor = input.parentElement!;
-    expect(editor.parentElement).toBe(titleRow);
-    expect(editor.classList.contains('relative')).toBe(true);
-    expect(editor.classList.contains('self-stretch')).toBe(true);
-    expect(input.classList.contains('absolute')).toBe(true);
-    expect(input.classList.contains('inset-x-0')).toBe(true);
-    expect(input.classList.contains('top-1/2')).toBe(true);
-    expect(input.classList.contains('-translate-y-1/2')).toBe(true);
-    expect(input.classList.contains('h-6')).toBe(true);
-    expect(titleRow!.contains(statusIconSlot!)).toBe(true);
+  it('keeps the list title row height stable while the rename editor overlays it', () => {
+    withTaskInfoFields(['time', 'harness', 'project'], () => {
+      const visualCase = sessionCardVisualCases.find((item) => item.id === 'short-idle-cc');
+      if (!visualCase) throw new Error('Missing idle visual case');
+
+      const { container } = render(
+        createElement(SessionCard, {
+          session: visualCase.session,
+          variant: 'list',
+          isActive: false,
+          isRunning: false,
+          isAttached: false,
+          hasAttentionNotification: false,
+          isSelected: false,
+          onClick: vi.fn(),
+          onAction: vi.fn(),
+          onRename: vi.fn(),
+          onTogglePin: vi.fn(),
+          projectOptions: [],
+        }),
+      );
+
+      const card = container.querySelector<HTMLElement>('[data-sidebar-session-row="true"]')!;
+      const titleRow = Array.from(card.querySelectorAll<HTMLElement>('div')).find(
+        (node) =>
+          node.className.includes('h-[22px]') && node.textContent?.includes(visualCase.session.title),
+      );
+      expect(titleRow).toBeTruthy();
+      const statusIconSlot = Array.from(titleRow!.querySelectorAll<HTMLElement>('span')).find(
+        (node) => node.className.includes('w-3') && node.querySelector('svg'),
+      );
+      expect(statusIconSlot).toBeTruthy();
+
+      fireEvent.doubleClick(card);
+
+      const input = card.querySelector<HTMLInputElement>('input')!;
+      const editor = input.parentElement!;
+      expect(editor.parentElement).toBe(titleRow);
+      expect(editor.classList.contains('relative')).toBe(true);
+      expect(editor.classList.contains('self-stretch')).toBe(true);
+      expect(input.classList.contains('absolute')).toBe(true);
+      expect(input.classList.contains('inset-x-0')).toBe(true);
+      expect(input.classList.contains('top-1/2')).toBe(true);
+      expect(input.classList.contains('-translate-y-1/2')).toBe(true);
+      expect(input.classList.contains('h-6')).toBe(true);
+      expect(titleRow!.contains(statusIconSlot!)).toBe(true);
+    });
   });
 
   it('keeps the card title flow box mounted while the rename editor overlays it without a duplicate status icon', () => {
@@ -1013,6 +1031,163 @@ describe('SessionCard visual cases', () => {
     },
   );
 
+  describe('置顶和普通任务的项目标识', () => {
+    const baseSession = sessionCardVisualCases.find((item) => item.id === 'short-idle-cc')!.session;
+    const pinnedProjectTask: Session = {
+      ...baseSession,
+      id: 'pinned-inbox-task',
+      title: '置顶项目任务',
+      pinnedAt: '2026-11-26T00:00:00.000Z',
+      workspaceKind: 'project',
+      workingDir: '/workspace/OLUME',
+      source: 'scheduler',
+    };
+    const baseProps = {
+      isActive: false,
+      isRunning: false,
+      isAttached: false,
+      hasAttentionNotification: false,
+      isSelected: false,
+      sourceLabel: 'OLUME',
+      onClick: vi.fn(),
+      onAction: vi.fn(),
+      onRename: vi.fn(),
+      onTogglePin: vi.fn(),
+      projectOptions: [],
+    };
+    const renderVariant = (
+      variant: 'text' | 'list' | 'card',
+      overrides: Record<string, unknown> = {},
+    ) =>
+      render(
+        variant === 'text'
+          ? createElement(SessionItem, { ...baseProps, session: pinnedProjectTask, ...overrides })
+          : createElement(SessionCard, { ...baseProps, session: pinnedProjectTask, variant, ...overrides }),
+      );
+
+    it.each(['text', 'list'] as const)(
+      '%s: 协同任务图标等同于 Harness 图标，且项目分组内仍遵循项目图标开关',
+      (variant) => {
+        const orcaProjectTask: Session = {
+          ...pinnedProjectTask,
+          id: 'orca-lead-task',
+          title: '多智能体协同任务',
+          source: 'desktop',
+          orcaRole: 'lead',
+        };
+        const { container, unmount } = renderVariant(variant, {
+          session: orcaProjectTask,
+          sourceLabel: undefined,
+          inboxMode: false,
+        });
+        expect(container.querySelector('[data-project-monogram]')).toBeNull();
+        expect(container.querySelector('.lucide-users-round')).toBeNull();
+        unmount();
+
+        withTaskInfoFields(['time', 'project'], () => {
+          const projectView = renderVariant(variant, {
+            session: orcaProjectTask,
+            sourceLabel: undefined,
+            inboxMode: false,
+          });
+          expect(projectView.container.querySelector('[data-project-monogram]')).not.toBeNull();
+          expect(projectView.container.querySelector('.lucide-users-round')).toBeNull();
+          projectView.unmount();
+        });
+
+        withTaskInfoFields(['time', 'harness'], () => {
+          const harnessView = renderVariant(variant, {
+            session: orcaProjectTask,
+            sourceLabel: undefined,
+            inboxMode: false,
+          });
+          expect(harnessView.container.querySelector('.lucide-users-round')).not.toBeNull();
+          harnessView.unmount();
+        });
+      },
+    );
+
+    it.each(['text', 'list', 'card'] as const)(
+      '%s: 显示项目图标时，任务运行中直接在项目图标外呈现素雅细环，卡片模式不再并排重复转圈',
+      (variant) => {
+        const defaultRunningView = renderVariant(variant, {
+          session: pinnedProjectTask,
+          sourceLabel: 'OLUME',
+          inboxMode: false,
+          isRunning: true,
+          pinnedRow: true,
+        });
+        expect(defaultRunningView.container.querySelector('[data-project-icon-running="true"]')).not.toBeNull();
+        expect(defaultRunningView.container.querySelectorAll('[data-sidebar-right-status="running"]')).toHaveLength(1);
+        defaultRunningView.unmount();
+
+        withTaskInfoFields(['time', 'project'], () => {
+          const runningView = renderVariant(variant, {
+            session: pinnedProjectTask,
+            sourceLabel: 'OLUME',
+            inboxMode: false,
+            isRunning: true,
+          });
+          const ring = runningView.container.querySelector('[data-project-icon-running="true"]');
+          expect(ring).not.toBeNull();
+          expect(ring?.getAttribute('data-size')).toBe(variant === 'card' ? 'sm' : null);
+          expect(runningView.container.querySelectorAll('[data-sidebar-right-status="running"]')).toHaveLength(1);
+          if (variant === 'card') {
+            const rightStatus = runningView.container.querySelector('[data-sidebar-right-status="running"]');
+            expect(rightStatus?.getAttribute('role')).toBe('img');
+            expect(ring?.getAttribute('data-sidebar-right-status')).toBeNull();
+          }
+          runningView.unmount();
+
+          const idleView = renderVariant(variant, {
+            session: pinnedProjectTask,
+            sourceLabel: 'OLUME',
+            inboxMode: false,
+            isRunning: false,
+          });
+          expect(idleView.container.querySelector('[data-project-icon-running="true"]')).toBeNull();
+          idleView.unmount();
+
+          const dialogueTask: Session = {
+            ...pinnedProjectTask,
+            id: 'pinned-dialogue-running',
+            workspaceKind: 'dialogue',
+            workingDir: '',
+          };
+          const dialogueView = renderVariant(variant, {
+            session: dialogueTask,
+            sourceLabel: '对话',
+            inboxMode: false,
+            isRunning: true,
+          });
+          expect(dialogueView.container.querySelector('[data-project-icon-running="true"]')).toBeNull();
+          expect(dialogueView.container.querySelector('.session-status-breathing')).not.toBeNull();
+          dialogueView.unmount();
+        });
+      },
+    );
+  });
+
+  it('shows a single running indicator with Harness hidden in pinned cards and list rows', () => {
+    const previous = localStorage.getItem(TASK_INFO_KEY);
+    try {
+      localStorage.setItem(TASK_INFO_KEY, JSON.stringify({ version: 2, fields: [] }));
+      act(() => window.dispatchEvent(new StorageEvent('storage', { key: TASK_INFO_KEY })));
+      for (const variant of ['card', 'list'] as const) {
+        for (const isRunning of [true, false]) {
+          const view = renderCase('running-loading', { variant, isRunning });
+          expect(view.container.querySelectorAll('[data-sidebar-right-status="running"]'))
+            .toHaveLength(isRunning ? 1 : 0);
+          view.unmount();
+        }
+      }
+    } finally {
+      if (previous === null) localStorage.removeItem(TASK_INFO_KEY);
+      else localStorage.setItem(TASK_INFO_KEY, previous);
+      act(() => window.dispatchEvent(new StorageEvent('storage', { key: TASK_INFO_KEY })));
+    }
+  });
+
   it('keeps running card mode on the stable preview while list mode can show live detail', () => {
     const visualCase = sessionCardVisualCases.find((item) => item.id === 'running-loading');
     if (!visualCase) throw new Error('Missing running visual case');
@@ -1170,14 +1345,14 @@ describe('SessionCard visual cases', () => {
     expect(container.querySelector('[data-sidebar-right-status="done"]')).toBeNull();
   });
 
-  it('keeps the attention dot on the status icon in card mode', () => {
+  it.each([false, true])('shows exactly one attention indicator in card mode (pinned %s)', (pinned) => {
     const visualCase = sessionCardVisualCases.find((item) => item.id === 'attention-dot');
     if (!visualCase) throw new Error('Missing attention visual case');
     mocks.attentionKindBySession.set(visualCase.session.id, 'done');
 
     const { container } = render(
       createElement(SessionCard, {
-        session: visualCase.session,
+        session: { ...visualCase.session, pinnedAt: pinned ? '2026-11-26T00:00:00Z' : null },
         isActive: false,
         isRunning: false,
         isAttached: false,
@@ -1191,12 +1366,12 @@ describe('SessionCard visual cases', () => {
       }),
     );
 
-    expect(container.querySelector('[data-sidebar-right-status]')).toBeNull();
+    expect(container.querySelectorAll('[data-sidebar-right-status="done"]')).toHaveLength(pinned ? 1 : 0);
     expect(
-      Array.from(container.querySelectorAll('span')).some((node) =>
+      Array.from(container.querySelectorAll('span')).filter((node) =>
         node.className.includes('bg-[var(--card-status-done)]'),
       ),
-    ).toBe(true);
+    ).toHaveLength(pinned ? 0 : 1);
   });
   it.each(['card', 'list'] as const)('keeps %s status scoped to the task origin', (variant) => {
     const base = sessionCardVisualCases[0];
@@ -1208,7 +1383,7 @@ describe('SessionCard visual cases', () => {
       isRunning: false,
       hasAttentionNotification: false,
     });
-    expect(sessionRowEl().querySelector('.session-status-breathing')).toBeNull();
+    expect(sessionRowEl().querySelector('[data-sidebar-right-status="running"]')).toBeNull();
     view.unmount();
 
     // The remote row must not fall back to a same-ID local activity either.
@@ -1219,9 +1394,9 @@ describe('SessionCard visual cases', () => {
       isRunning: false,
       hasAttentionNotification: false,
     });
-    expect(sessionRowEl().querySelector('.session-status-breathing')).toBeNull();
+    expect(sessionRowEl().querySelector('[data-sidebar-right-status="running"]')).toBeNull();
     act(() => applyRemoteSessionActivity('target', { sessionId: session.id, phase: 'running' }));
-    expect(sessionRowEl().querySelector('.session-status-breathing')).not.toBeNull();
+    expect(sessionRowEl().querySelector('[data-sidebar-right-status="running"]')).not.toBeNull();
     act(() =>
       applyRemoteSessionActivity('other', {
         sessionId: session.id,
@@ -1229,7 +1404,7 @@ describe('SessionCard visual cases', () => {
         attention: false,
       }),
     );
-    expect(sessionRowEl().querySelector('.session-status-breathing')).not.toBeNull();
+    expect(sessionRowEl().querySelector('[data-sidebar-right-status="running"]')).not.toBeNull();
     act(() =>
       applyRemoteSessionActivity('target', {
         sessionId: session.id,
@@ -1237,7 +1412,7 @@ describe('SessionCard visual cases', () => {
         attention: false,
       }),
     );
-    expect(sessionRowEl().querySelector('.session-status-breathing')).toBeNull();
+    expect(sessionRowEl().querySelector('[data-sidebar-right-status="running"]')).toBeNull();
   });
 
   describe('任务标签紧跟标题常显', () => {

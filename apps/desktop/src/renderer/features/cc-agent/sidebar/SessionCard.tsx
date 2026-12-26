@@ -32,7 +32,7 @@ import type {
   ReactNode,
   RefObject,
 } from 'react';
-import { Archive, ChevronRight, Crown, EllipsisVertical, Undo } from 'lucide-react';
+import { Archive, ChevronRight, Crown, EllipsisVertical, MessageSquare, Undo } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { withSidebarNavigation, type SidebarNavigationProps } from './sidebarNavigation';
 
@@ -73,6 +73,8 @@ import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { SessionShareExportDialog } from './SessionShareExportDialog';
 import { SessionRenameInput } from '../SessionRenameInput';
 import { SidebarTitleMarquee, type SessionItemProps } from './SessionItem';
+import { resolveSidebarRowIdentity } from './sidebarRowIdentity';
+import { ResolvedProjectIcon } from './ResolvedProjectIcon';
 import { RemoteProjectIcon } from './RemoteProjectIcon';
 import { isRemoteSessionWriteBlocked } from '../lib/remoteSessionWriteGuard';
 import { prefetchDirtyWorktreeForRemoval } from '@/lib/worktreeRemovalWarning';
@@ -140,6 +142,8 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   projectOptions = [],
   matchIndices,
   sourceLabel,
+  pinnedRow,
+  inboxMode = false,
   variant = 'card',
   isFirst = false,
   hideBottomDivider = false,
@@ -149,7 +153,6 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   const { t } = useTranslation();
   const followers = useSessionFollowers(session);
   // 标题后常显的标记:任务标签色球与「伙伴在跟进」头像。浮出操作钮与归档确认胶囊按它让位。
-  const hasTitleMarks = !!session.tags?.length || followers.length > 0;
   const cindyMakeActivity = useCindyMakeActivity(session);
   const cindyMakePreparing = cindyMakeActivity === 'building' ? undefined : cindyMakeActivity;
   // mod+1..9 序号徽标:模块 store 按 sessionId 精准订阅,非按住态恒为 null。
@@ -191,6 +194,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   const leftIconRunning = sessionActivity.currentTurnActive === true;
   const rightStatusKind = resolveSidebarRightStatus(sessionActivity);
   const isPinned = session.pinnedAt != null;
+  const inPinnedSection = isPinned || pinnedRow;
   const isEmpty = isEmptyDraftSession(session);
   const activityIso = session.updatedAt;
   const remoteIconKind = session.deviceLinkDeviceId
@@ -201,6 +205,29 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   const remoteIconConnectionStatus = session.deviceLinkDeviceId
     ? (session.deviceLinkConnectionStatus ?? 'connected')
     : null;
+  const { fields: taskInfoFields } = useTaskInfoFields(inboxMode ? 'inbox' : undefined);
+  const rowIdentity = resolveSidebarRowIdentity({
+    session,
+    taskInfoFields,
+    pinnedRow,
+    inboxMode,
+    sourceLabel,
+    isAttached,
+    remoteIconKind,
+    remoteIconConnectionStatus,
+  });
+  const {
+    projectDir: rowProjectDir,
+    showLeftProjectIcon,
+    showLeftDialogueIcon,
+    hasLeftSlotIcon,
+    showInlineProjectIcon,
+    showInlineProjectName,
+    showHarness,
+    showAutomation,
+    showTeammate,
+    showRemoteIcon,
+  } = rowIdentity;
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
   const tagMenu = (
     <TaskTagMenuSection
@@ -214,8 +241,9 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
   const isAutomationGenerated = isAutomationGeneratedSession(session);
   const boundSchedules = useSessionBoundSchedules(session.id, session.deviceLinkDeviceId);
-  const showScheduleBindingBadge = boundSchedules.length > 0;
-  const showAutomationTimer = !showScheduleBindingBadge && isAutomationGenerated;
+  const hasTitleMarks = !!session.tags?.length || (showTeammate && followers.length > 0);
+  const showScheduleBindingBadge = showAutomation && boundSchedules.length > 0;
+  const showAutomationTimer = showAutomation && !showScheduleBindingBadge && isAutomationGenerated;
   const displayTitle = getSessionDisplayTitle(
     session,
     t(
@@ -277,7 +305,6 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
         ? 1
         : 2;
   // 任务信息复选(C / C' 期):卡片右下角信息槽内容,与整理菜单同源共享状态。
-  const { fields: taskInfoFields } = useTaskInfoFields();
   const cardPrRefs = usePrRefsForSession(session.id);
   const cardInfoPrRef = taskInfoFields.includes('pr') ? cardPrRefs[0] : undefined;
   const cardInfoWorktree = useTaskInfoWorktree(session, taskInfoFields.includes('worktree'));
@@ -292,7 +319,11 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   );
   // 勾选 pr 且行渲染时注册为 PR 消费者:注册即拉取(远程会话含引用补拉),
   // 此后 Provider 周期/聚焦统一刷新,失败自愈(与 SessionItem 同一条路径)。
+  const showCardRightStatus = inPinnedSection && rightStatusKind !== 'time';
+  const hasCardInfoMeta =
+    cardInfoPieces.length > 0 || cardInfoPrRef != null || cardInfoWorktree != null;
   const { registerPrConsumer } = usePrActions();
+
   const wantsPrInfo = taskInfoFields.includes('pr');
   const remoteDeviceId = session.deviceLinkDeviceId;
   useEffect(() => {
@@ -503,6 +534,10 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   const handleMoveToProjectBrowse = useCallback(() => {
     onMoveSession?.(session.id, { kind: 'browseProject' });
   }, [onMoveSession, session.id]);
+  const handleMoveToNewProject = useCallback(() => {
+    onMoveSession?.(session.id, { kind: 'newProject' });
+  }, [onMoveSession, session.id]);
+
   const handleMoveToDialogue = useCallback(() => {
     onMoveSession?.(session.id, { kind: 'dialogue' });
   }, [onMoveSession, session.id]);
@@ -567,17 +602,52 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   const moveToProjectSubmenu = canMoveToProject ? (
     <SessionProjectMoveSubmenu
       projectOptions={projectOptions}
-      currentWorkingDir={session.workspaceKind === 'project' ? session.workingDir : null}
+      currentSession={session}
       isDialogue={session.workspaceKind === 'dialogue'}
       onSelectProject={handleMoveToProjectSelect}
       onBrowseProject={handleMoveToProjectBrowse}
+      onNewProject={handleMoveToNewProject}
       onMoveToDialogue={handleMoveToDialogue}
     />
   ) : null;
 
+  const leftIdentityIconKind = showLeftProjectIcon && rowProjectDir
+    ? 'project' as const
+    : showLeftDialogueIcon
+      ? 'dialogue' as const
+      : undefined;
+  const renderLeftIdentityIcon = (iconSize: number) =>
+    showLeftProjectIcon && rowProjectDir ? (
+      <span
+        className={cn(
+          'inline-flex shrink-0 items-center justify-center',
+          !isActive && !leftIconRunning && 'opacity-90 saturate-[0.88] group-hover/card:opacity-100 group-hover/card:saturate-100',
+        )}
+      >
+        <ResolvedProjectIcon
+          directory={rowProjectDir}
+          remoteHostId={session.remoteHostId}
+          deviceId={session.deviceLinkDeviceId}
+          name={sourceLabel}
+          size={iconSize}
+        />
+      </span>
+    ) : showLeftDialogueIcon ? (
+      <MessageSquare size={Math.max(12, iconSize - 2)} strokeWidth={1.75} aria-hidden className="shrink-0" />
+    ) : undefined;
+  const listIdentityIcon = renderLeftIdentityIcon(16);
+  const cardIdentityIcon = renderLeftIdentityIcon(13);
+
+  const alignListBodyToIconRail =
+    hasLeftSlotIcon && !showScheduleBindingBadge && !showAutomationTimer;
   const statusIconNode = (
-    <span className={CARD_TITLE_STATUS_SLOT_CLASS} aria-hidden>
+    <span className={cn(CARD_TITLE_STATUS_SLOT_CLASS, 'empty:hidden', hasLeftSlotIcon && '!w-4')}>
       <SessionStatusIcon
+        hasSeparateStatusIndicator={rightStatusKind !== 'time'}
+        hideHarness={!showHarness}
+        hideArchivedIcon={inboxMode}
+        identityIcon={listIdentityIcon}
+        identityIconKind={leftIdentityIconKind}
         session={session}
         isRunning={leftIconRunning}
         isAttached={isAttached}
@@ -630,11 +700,6 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
       {showScheduleBindingBadge || showAutomationTimer ? (
         <span className={CARD_TITLE_META_SLOT_CLASS}>{renderAutomationMeta(10)}</span>
       ) : null}
-      <span
-        className="inline-block"
-        style={{ width: showScheduleBindingBadge || showAutomationTimer ? 7 : 6 }}
-        aria-hidden
-      />
     </>
   );
 
@@ -731,7 +796,12 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
       {variant === 'list' ? (
         // ── list 变体:扁平 Telegram 风行 ── 第 1 行标题 + 右上角时间(hover 让位
         // 给 More/Archive 操作钮,逻辑同对话列表);下方最多 2 行预览。无卡片描边底色。
-        <div className="relative px-2.5 py-2">
+        <div className={cn(
+          'relative py-2',
+          showInlineProjectIcon && cardInfoPrRef
+            ? 'pl-[clamp(3px,calc(100%_-_117px),12px)] pr-[clamp(2px,calc(100%_-_118px),10px)]'
+            : 'pl-3 pr-2.5',
+        )}>
           {/* 浅分割线:左右内缩(inset-x-2.5,短于圆角高亮方块、不触其圆角)。每行底部
               一条 → 覆盖"行间分割 + 列表底";首行额外补一条顶线 → 列表顶。本行高亮
               (active/选中/hover)时整条隐藏——不在圆角方块上/下方露出横线。 */}
@@ -753,7 +823,12 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
               )}
             />
           )}
-          <div className="flex items-center gap-1.5">
+          <div className={cn(
+            'flex items-center',
+            showInlineProjectIcon && cardInfoPrRef
+              ? 'gap-x-[clamp(1px,calc(100%_-_112px),6px)]'
+              : 'gap-1.5',
+          )}>
             {/* 标题槽固定 22px，对齐文字模式 14px 标题的一行高。改名框本身是 24px，
                 编辑时绝对定位居中覆盖文字槽位，不参与布局计算，避免整条任务被撑高。
                 状态 / Agent / 自动化图标始终留在文字槽左侧，编辑态也不改变标题起点。 */}
@@ -763,7 +838,10 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
               draggable={splitDragHandleActive}
               className="relative flex h-[22px] min-w-0 flex-1 items-center gap-0"
             >
-              <span className="flex shrink-0 items-center">{titlePrefixNode}</span>
+              <span className={cn(
+                'flex shrink-0 items-center',
+                showScheduleBindingBadge || showAutomationTimer ? 'mr-[7px]' : 'has-[>:not(:empty)]:mr-1.5',
+              )}>{titlePrefixNode}</span>
               {isEditing ? (
                 <SessionRenameInput
                   sessionId={session.id}
@@ -781,7 +859,12 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
                   activeForeground={isActive}
                 />
               ) : (
-                <div className="flex min-w-0 flex-1 items-center gap-1">
+                <div className={cn(
+                  'flex min-w-0 flex-1 items-center overflow-x-clip',
+                  showInlineProjectIcon && cardInfoPrRef
+                    ? 'gap-x-[clamp(1px,calc(25%_-_5px),4px)]'
+                    : 'gap-1',
+                )}>
                   <SidebarTitleMarquee
                     title={displayTitle}
                     className={cn(
@@ -802,8 +885,8 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
                   </SidebarTitleMarquee>
                   {/* 任务标签常显、紧跟标题，不属于任务信息复选。 */}
                   <TaskTagDots tags={session.tags} />
-                  <BotFollowMark followers={followers} />
-                  {remoteIconKind && (
+                  {showTeammate && <BotFollowMark followers={followers} />}
+                  {showRemoteIcon && remoteIconKind && (
                     <RemoteProjectIcon
                       kind={remoteIconKind}
                       size={12}
@@ -816,18 +899,28 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
                       }
                     />
                   )}
-                  {/* Agent 在另一台电脑运行(任务在本机)的标识在 Agent 图标上(信号波纹)。 */}
-                  {sourceLabel ? (
+                  {showInlineProjectIcon || showInlineProjectName ? (
                     <span
                       title={sourceLabel}
+                      data-project-source
                       className={cn(
-                        'min-w-0 truncate text-xs font-normal',
+                        'inline-flex min-w-0 items-center gap-1 text-xs font-normal',
+                        showInlineProjectIcon && 'min-w-[14px]',
                         isActive
                           ? 'text-sidebar-item-active-foreground/70'
                           : 'text-[var(--cmd-palette-item-meta)]',
                       )}
                     >
-                      {sourceLabel}
+                      {showInlineProjectIcon && rowProjectDir && (
+                        <ResolvedProjectIcon
+                          directory={rowProjectDir}
+                          remoteHostId={session.remoteHostId}
+                          deviceId={session.deviceLinkDeviceId}
+                          name={sourceLabel}
+                          size={14}
+                        />
+                      )}
+                      {showInlineProjectName && sourceLabel && <span className="truncate">{sourceLabel}</span>}
                     </span>
                   ) : null}
                 </div>
@@ -872,6 +965,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
             draggable={splitDragHandleActive}
             className={cn(
               'mt-1 overflow-hidden text-xs leading-[1.45]',
+              alignListBodyToIconRail && 'pl-[22px]',
               '[display:-webkit-box] [-webkit-line-clamp:1] [-webkit-box-orient:vertical]',
               rightStatusKind !== 'time' && 'pr-5',
               awaitingText
@@ -1001,7 +1095,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
             {!isEditing && hasTitleMarks ? (
               <span className="flex h-[1.22em] shrink-0 items-center gap-1.5 text-12">
                 <TaskTagDots tags={session.tags} />
-                <BotFollowMark followers={followers} />
+                {showTeammate && <BotFollowMark followers={followers} />}
               </span>
             ) : null}
             {/* 归档确认胶囊的隐形同款占位:与胶囊同文案同样式,按实际宽度让位。
@@ -1066,20 +1160,26 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
           <div
             className={cn(
               'mt-[6px] flex items-center gap-1.5',
+              inPinnedSection && 'h-4',
               'text-11 font-medium leading-none tabular-nums',
               isActive ? 'text-sidebar-item-active-foreground' : 'text-[var(--text-tertiary)]',
             )}
           >
             <SessionStatusIcon
+              hasSeparateStatusIndicator={showCardRightStatus}
+              hideHarness={!showHarness}
+              identityIcon={cardIdentityIcon}
+              identityIconKind={leftIdentityIconKind}
               session={session}
               isRunning={leftIconRunning}
               isAttached={isAttached}
               hasAttentionNotification={hasAttentionNotification}
               isActive={isActive}
               size={11}
+              showAttentionDot={!inPinnedSection}
             />
             {renderAutomationMeta(11)}
-            {remoteIconKind && (
+            {showRemoteIcon && remoteIconKind && (
               <RemoteProjectIcon
                 kind={remoteIconKind}
                 size={11}
@@ -1097,10 +1197,18 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
               worktree={cardInfoWorktree ?? undefined}
               isActive={isActive}
               className={cn(
-                'ml-auto shrink-0 text-11 font-medium leading-none',
+                'ml-auto text-11 font-medium leading-none',
+                inPinnedSection ? 'min-w-0' : 'shrink-0',
                 !isActive && 'text-[var(--cmd-palette-item-meta)]',
               )}
             />
+            {showCardRightStatus && (
+              <SidebarRightStatusIndicator
+                kind={rightStatusKind}
+                isActive={isActive}
+                className={cn('shrink-0', !hasCardInfoMeta && 'ml-auto')}
+              />
+            )}
           </div>
         </div>
       )}

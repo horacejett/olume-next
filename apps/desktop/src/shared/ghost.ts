@@ -674,7 +674,63 @@ export type GhostSubscribeTopic = (typeof GHOST_SUBSCRIBE_TOPICS)[number];
  * 在场,冷启动延迟不可接受),校验强制。
  */
 export const GHOST_SUBSCRIBE_HOOKS = ['will-user-message', 'will-assistant-message'] as const;
-export type GhostSubscribeHook = (typeof GHOST_SUBSCRIBE_HOOKS)[number];
+export const GHOST_CONTROL_POINTS = {
+  'will-schedule-run': {
+    actions: ['allow', 'skip', 'block'],
+    failureActions: ['allow', 'skip', 'block'],
+    defaultOnFailure: 'block',
+    timeoutMs: 30_000,
+    permissionKey: 'subscribe:hooks:schedule-run',
+    labelKey: 'subscribeScheduleRun',
+    detailKey: 'subscribeScheduleRunDetail',
+  },
+} as const;
+
+export type GhostControlPointId = keyof typeof GHOST_CONTROL_POINTS;
+export type GhostControlPointFailureAction = 'allow' | 'skip' | 'block';
+
+export function isGhostControlPointId(value: unknown): value is GhostControlPointId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(GHOST_CONTROL_POINTS, value);
+}
+
+export function declaredGhostControlPoints(manifest: Pick<GhostManifest, 'subscribe'>): GhostControlPointId[] {
+  return (manifest.subscribe?.hooks ?? []).filter(isGhostControlPointId);
+}
+
+export function ghostControlPointActive(
+  ghost: Pick<InstalledGhost, 'enabled' | 'manifest' | 'approval' | 'approvedControlPoints'>,
+  point: GhostControlPointId,
+): boolean {
+  return ghost.enabled && ghost.approval?.state === 'approved' && declaredGhostControlPoints(ghost.manifest).includes(point) &&
+    ghost.approvedControlPoints?.includes(point) === true;
+}
+
+export interface GhostControlPointCandidate {
+  pluginId: string;
+  name: string;
+}
+
+export interface GhostScheduleRunPointData {
+  scheduleId: string;
+  runId: string;
+  name: string;
+  prompt: string;
+  executionMode: 'agent' | 'script';
+  trigger: 'manual' | 'cron' | 'interval' | 'once';
+  firedAt: number;
+}
+
+export type GhostControlPointResult =
+  | { action: 'allow' }
+  | {
+      action: 'skip' | 'block';
+      ghostId: string;
+      ghostName: string;
+      reason: string;
+      failure: boolean;
+    };
+
+export type GhostSubscribeHook = (typeof GHOST_SUBSCRIBE_HOOKS)[number] | GhostControlPointId;
 
 /**
  * 订阅槽详单(与 slots 含 'subscribe' 成对;有槽无详单允许装入但零事件——
@@ -1700,6 +1756,7 @@ export interface InstalledGhost {
   /** Independent Host consent for cross-task/companion target access. */
   targetCapabilityApproved?: true;
   /** Explicit approval only. Missing on older installations. */
+  approvedControlPoints?: GhostControlPointId[];
   approvedHarnesses?: string[];
   approvedCindyModelActions?: GhostCindyModelsAction[];
   manifest: GhostManifest;
@@ -2441,6 +2498,15 @@ export function ghostPermissionItems(manifest: GhostManifest): GhostPermissionIt
             detailKey: 'subscribeAssistantReplyDetail',
           });
         }
+        for (const point of declaredGhostControlPoints(manifest)) {
+          const spec = GHOST_CONTROL_POINTS[point];
+          hookItems.push({
+            key: spec.permissionKey,
+            kind: 'subscribe',
+            labelKey: spec.labelKey,
+            detailKey: spec.detailKey,
+          });
+        }
         items.unshift(...hookItems);
       }
     // v2 有槽无详单已在归一化时丢弃，因此这里不存在零事件能力。
@@ -2652,6 +2718,14 @@ export function diffGhostPermissionItems(
   };
 }
 
+function withoutUnapprovedControlPoints(installed: InstalledGhost): GhostManifest['subscribe'] {
+  const subscribe = installed.manifest.subscribe;
+  if (!subscribe?.hooks) return subscribe;
+  const hooks = subscribe.hooks.filter((hook) =>
+    !isGhostControlPointId(hook) || installed.approvedControlPoints?.includes(hook) === true);
+  return { ...subscribe, hooks: hooks.length ? hooks : undefined };
+}
+
 /**
  * Compare an installed Plugin with a candidate package without trusting a
  * mutable live manifest. Legacy or invalid installs have no approved baseline,
@@ -2667,6 +2741,7 @@ export function diffInstalledGhostPermissionItems(
     return diffGhostPermissionItems({
       ...installed.manifest,
       harnesses,
+      subscribe: withoutUnapprovedControlPoints(installed),
       cindy: installed.manifest.cindy ? { ...installed.manifest.cindy,
         models: declaredGhostCindyModelActions(installed.manifest).filter(action => installed.approvedCindyModelActions?.includes(action)),
       } : undefined,
@@ -6868,6 +6943,7 @@ export type GhostPipePreviewResult =
  */
 export interface GhostPipeScheduleDraftRequest {
   primaryDeviceOnly?: boolean;
+  preRunCheck?: boolean;
   type: 'schedule-request';
   mobilePageId?: string;
   /** 预填的自动化名称(净化后按 GHOST_SCHEDULE_DRAFT_NAME_MAX_CHARS 截断)。 */
@@ -6916,6 +6992,7 @@ export type GhostPipeScheduleDraftResult =
  */
 export interface GhostScheduleDraftPush {
   primaryHostKey?: string;
+  preRunPlugin?: { pluginId: string; onFailure: 'allow' };
   /** 本次请求 id(renderer 去重用:重复推送不叠开多个面板)。 */
   requestId: string;
   ghostId: string;
@@ -8103,6 +8180,14 @@ export type GhostMessageHookData = { sessionId: string; text: string; model?: st
  * GhostPipeEventVerdict,不回视为放行。
  */
 export type GhostPipeEventPush =
+  | {
+      type: 'event';
+      name: GhostControlPointId;
+      hookId: string;
+      ts: number;
+      deadline: number;
+      data: GhostScheduleRunPointData;
+    }
   | GhostPipeDownloadProgress
   | {
       type: 'event';
@@ -8209,7 +8294,7 @@ export type GhostPipeEventPush =
 export interface GhostPipeEventVerdict {
   type: 'event-verdict';
   hookId: string;
-  action: 'allow' | 'block' | 'rewrite' | 'render';
+  action: 'allow' | 'block' | 'skip' | 'rewrite' | 'render';
   /** block 时展示的理由。 */
   reason?: string;
   /** rewrite 时的新正文(替换消息正文;其它 action 忽略)。 */

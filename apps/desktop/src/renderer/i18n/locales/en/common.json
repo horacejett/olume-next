@@ -468,6 +468,20 @@
     "uploadDetails": "What gets uploaded"
   },
   "taskMove": {
+    "running": {
+      "description": "The session can move to {{name}} once this turn ends. You can wait for it or stop it now.",
+      "wait": "Move when this turn ends"
+    },
+    "dialog": {
+      "running": "The session is running",
+      "whenRunning": {
+        "stop": "Stop now and move it"
+      }
+    },
+    "banner": {
+      "waiting": "This session moves to {{name}} when this turn ends.",
+      "cancel": "Cancel move"
+    },
     "upgradeComputer": "This computer’s {{appName}} version does not support moving tasks. Update {{appName}} on “{{name}}” to use this feature.",
     "sourceProjects": "Projects on the task’s computer",
     "otherComputers": "Copy to another computer",
@@ -7668,6 +7682,8 @@
         "subscribeHooks": "Can read, block, or rewrite the messages you send",
         "subscribeHooksDetail": "Reviews each message before sending: it may block it or rewrite the text before it goes out; blocked messages can be edited and resent.",
         "subscribeAssistantReply": "Can read and rewrite the AI's replies",
+        "subscribeScheduleRun": "Can check chosen automations before they run",
+        "subscribeScheduleRunDetail": "Automations where you choose it under Pre-run check ask it first. It sees the automation's name and instructions and can skip or stop that run, but can't approve anything for you.",
         "subscribeAssistantReplyDetail": "Processes each AI reply after it completes: it may polish or rewrite the text (replacing it directly, without keeping the original), or replace the reply bubble with its own rendered card (in that case the original text is kept and can be viewed with one tap).",
         "card": "Renders message cards",
         "cardExternalLink": "Cards may declare external links that open your browser after confirmation",
@@ -14039,7 +14055,18 @@
       "taskInfoHeading": "Session info",
       "taskInfoSummaryNone": "None",
       "taskInfoSummarySeparator": ", ",
+      "taskInfoSection": {
+        "identity": "Session markers",
+        "meta": "Right-side details · shown in the order you select"
+      },
       "taskInfo": {
+        "project": "Project icon",
+        "projectName": "Project name",
+        "projectPinnedHint": "Always shown in Pinned",
+        "harness": "Harness icon",
+        "automation": "Automation icon",
+        "teammate": "BOT avatar",
+        "remote": "Remote device icon",
         "time": "Time",
         "pr": "PR status",
         "worktree": "worktree",
@@ -14203,6 +14230,10 @@
         }
       },
       "sessionMenu": {
+        "newProject": "New project…",
+        "moveToProjectWorktreeBlocked": "This session’s working directory is a worktree, so it can’t be moved to another project yet",
+        "muteNotifications": "Mute notifications",
+        "unmuteNotifications": "Allow notifications",
         "moreActions": "More actions",
         "rename": "Rename",
         "unarchive": "Unarchive",
@@ -14443,7 +14474,35 @@
         "leaveInbox": "Switch to session list mode",
         "inboxTips": "Inbox tips"
       },
+      "newProjectDialog": {
+        "title": "New project",
+        "description": "Creates a project folder and moves this session to the new project.",
+        "descriptionMoveFiles": "Creates a project folder, moves this session's files into it, and moves the session to the new project.",
+        "nameLabel": "Project name",
+        "namePlaceholder": "e.g. my-app",
+        "targetPath": "Will create {{path}}",
+        "location": "Location",
+        "locationInferred": "Suggested from your existing projects",
+        "locationWillCreate": "This folder doesn't exist yet and will be created",
+        "changeLocation": "Change…",
+        "remember": "Use this location for new projects",
+        "cancel": "Cancel",
+        "create": "Create Project",
+        "nameTaken": "A folder with this name already exists",
+        "nameInvalid": "Names can't contain \\ / : * ? \" < > | or end with a period or space",
+        "loadFailed": "Couldn't load the project location",
+        "failed": "Failed to create project",
+        "done": "Project created and session moved"
+      },
       "projectAction": {
+        "menu": "Project menu for {{name}}",
+        "addFolderAsProject": "Add folder as project",
+        "hideProject": "Hide project",
+        "hideProjectTitle": "Hide {{name}} from the project list?",
+        "hideProjectDescription": "Files in {{path}} and session history are kept. Use Search to open previous sessions, including archived ones.",
+        "hideProjectFailed": "Could not hide the project.",
+        "openInFinder": "Open in Finder",
+        "openInFileManager": "Open in file manager",
         "rename": "Rename project",
         "pin": "Pin project",
         "unpin": "Unpin project",
@@ -15178,6 +15237,25 @@
         "archivedBinding": "Bound session archived — restore it before saving or select another session",
         "selectPlaceholder": "— Select a session —"
       },
+      "preRunPlugin": {
+        "sourceLabel": "Check with",
+        "source": {
+          "script": "Script",
+          "plugin": "Plugin"
+        },
+        "tooltip": "The selected plugin can check the task name and instructions before each run and decide whether to proceed, skip or stop. Actions that require your approval still need it.",
+        "choose": "Choose a plugin",
+        "unavailable": "Unavailable plugin",
+        "unavailableHint": "This plugin is no longer available. Until you choose another one, runs follow “If the plugin fails”.",
+        "hint": "The plugin can let the run go ahead, skip this run, or stop it. It can never approve anything for you.",
+        "empty": "No plugin can check runs yet. Install a plugin that supports pre-run checks and allow it when you install or update it.",
+        "onFailureLabel": "If the plugin fails",
+        "onFailure": {
+          "allow": "Run as usual",
+          "skip": "Skip this run",
+          "block": "Stop and mark as failed"
+        }
+      },
       "preRunHook": {
         "label": "Pre-run check",
         "enable": "Enable",
@@ -15232,6 +15310,7 @@
         "selectProject": "Select a project directory",
         "modelUnavailable": "Model {{model}} is no longer available. Select another model.",
         "reasoningInvalid": "Reasoning must be one of {{values}}",
+        "preRunPluginRequired": "Choose a plugin for the pre-run check",
         "preRunHookCommandRequired": "Enter the pre-run check command",
         "templateParamRequired": "Enter {{label}}",
         "templateApplyFailed": "Could not apply the template. Check the parameters and try again."

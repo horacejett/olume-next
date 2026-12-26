@@ -1,3 +1,5 @@
+import { createLocalProjectFromTaskHandlers } from './createProjectFromTaskHost.js';
+import { captureTaskProjectWindow } from './taskProjectWindow.js';
 import { createProjectsRootSettingsHandlers } from './projectRootHandlers.js';
 import { configureProjectDirectoryProbe } from './projectDirectoryValidation.js';
 import { isPluginPackagePath } from '../shared/fileTypes.js';
@@ -59,7 +61,7 @@ import {
   patchSessionMetaInDb,
   recycleSessionWorktreeForStatusChange,
 } from './localDb/ipc/sessions';
-import { tryGetDbClient } from './localDb/client/current';
+import { getCurrentDbClientSnapshot } from './localDb/client/current';
 import {
   app,
   BrowserWindow,
@@ -1166,6 +1168,8 @@ import {
   setGhostNodeRuntimeStartAttemptContextReader,
   suspendAllGhosts,
   waitForGhostMutations,
+  screenGhostControlPoint,
+  resolveGhostControlPointPlugin,
 } from './cindy-brain/index.js';
 import { setCodexImageAuthBinding } from './cindy-brain/codexImageAuthBinding.js';
 import { configureMailAttachmentHost } from './cindy-brain/mailAttachmentUpload.js';
@@ -1334,6 +1338,8 @@ async function attemptStartSchedulerOnce(): Promise<void> {
     await restoreUsageLimitWaits();
     if (getGoalTeardownGeneration() !== goalGenBefore) return;
     const scheduler = await startScheduler({
+      screenControlPoint: screenGhostControlPoint,
+      resolvePreRunPlugin: (pluginId) => resolveGhostControlPointPlugin('will-schedule-run', pluginId),
       maker,
       getDb: () => getDbClient().drizzle,
       getMainWindow: () => mainWindowRef,
@@ -4163,6 +4169,8 @@ const createWindow = () => {
     refreshWindowsAppBadge();
     if (!app.isPackaged || isCindyVersionLaunchPending())
       markDesktopDevWindowReady(mainWindow.webContents.getOSProcessId());
+    worktreeMaintenanceReadyWindows.add(mainWindow);
+    startReadyWorktreeMaintenance();
     void runComputerUseSmokeIfRequested();
     // 资源用量窗口不应与主窗口首帧争 CPU。主窗口可见后再后台完成 BrowserWindow、
     // renderer 和首份进程快照预热；回调绑定当代主窗口，重建/退出后不会创建孤儿窗。
@@ -6513,11 +6521,6 @@ const registerIpcHandlers = () => {
         err,
       );
     });
-    // 同窗口的 shadow savepoint 对账:owning session 已删除的孤儿保存点链
-    // (refs/cindy/savepoints/<sid>)启动期补删。fire-and-forget,不阻塞启动。
-    void reconcileSavepointRefsForDeletedSessions().catch((err) => {
-      console.error('[bootstrap-electron] savepoint reconcile failed (non-fatal):', err);
-    });
 
     // Scheduler / Goal / Learn 统一由 localDb onReady 在 provider readiness settle 后启动。
     // DB 与 splash 无论谁先完成，上方 configured 信号都会解开同一条后台链；
@@ -8820,20 +8823,18 @@ const registerIpcHandlers = () => {
       });
     }
 
-    const projectsRootHandlers = createProjectsRootSettingsHandlers({
-      chooseDirectory: async () => {
-        const options: Electron.OpenDialogOptions = {
-          title: t('settings.about.storage.projectsRootChoose'),
-          properties: ['openDirectory', 'createDirectory'],
-        };
-        const ownerWindow = BrowserWindow.getFocusedWindow() ?? mainWindowRef;
-        const result =
-          ownerWindow && !ownerWindow.isDestroyed()
-            ? await dialog.showOpenDialog(ownerWindow, options)
-            : await dialog.showOpenDialog(options);
-        return result.canceled ? null : (result.filePaths[0] ?? null);
-      },
-    });
+    const chooseProjectsFolder = async (ownerWindow: BrowserWindow | null) => {
+      const options: Electron.OpenDialogOptions = {
+        title: t('settings.about.storage.projectsRootChoose'),
+        properties: ['openDirectory', 'createDirectory'],
+      };
+      const result = ownerWindow && !ownerWindow.isDestroyed()
+        ? await dialog.showOpenDialog(ownerWindow, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    };
+    const chooseDirectory = () => chooseProjectsFolder(BrowserWindow.getFocusedWindow() ?? mainWindowRef);
+    const projectsRootHandlers = createProjectsRootSettingsHandlers({ chooseDirectory });
     for (const action of ['get', 'choose', 'reset'] as const) {
       ipcMain.handle('projects-root:' + action, async (event) => {
         assertTrustedAppRendererEvent(event);
@@ -8843,6 +8844,39 @@ const registerIpcHandlers = () => {
           if (isIpcError(error)) throw error;
           dbClientLog.warn('projects root settings request failed', { action });
           throwIpcError('INTERNAL', 'projects root settings request failed');
+        }
+      });
+    }
+
+    const taskProjects = createLocalProjectFromTaskHandlers({
+      isSessionBusy: (id) => isSessionInTurn(id) || isSessionTurnPendingCompletion(id),
+      chooseDirectory,
+    });
+    for (const action of ['prepare', 'chooseParent', 'create', 'move'] as const) {
+      ipcMain.handle('create-project-from-task:' + action, async (event, input: unknown, workingDir: unknown) => {
+        try {
+          const scope = captureTaskProjectWindow(event, () => {
+            const owner = BrowserWindow.fromWebContents(event.sender);
+            if (!owner || owner.isDestroyed()) throwIpcError('CONNECTION_CANCELLED', '任务窗口已关闭');
+            return chooseProjectsFolder(owner);
+          });
+          switch (action) {
+            case 'prepare': {
+              const prepared = await taskProjects.prepare(input);
+              scope.assertDelivery();
+              return prepared;
+            }
+            case 'chooseParent':
+              return await taskProjects.chooseParentForDocument(scope);
+            case 'create':
+              return await taskProjects.create(input, undefined, scope);
+            case 'move':
+              return await taskProjects.move(input, workingDir, scope);
+          }
+        } catch (error) {
+          if (isIpcError(error)) throw error;
+          dbClientLog.warn('任务项目操作失败', { action, code: (error as NodeJS.ErrnoException)?.code });
+          throwIpcError('INTERNAL', '任务项目操作失败');
         }
       });
     }
@@ -10779,27 +10813,45 @@ if (
 }
 
 let worktreeRuntimeCloseReady = false;
-let lastWorktreeMaintenanceDb: ReturnType<typeof tryGetDbClient> = null;
+let lastWorktreeMaintenanceDb: ReturnType<typeof getCurrentDbClientSnapshot> = null;
+const worktreeMaintenanceReadyWindows = new WeakSet<BrowserWindow>();
 
-/** Worktree maintenance needs both storage and runtime-close services. */
+/** The main window, runtime-close services and the owner's database can arrive in any order. */
 function startReadyWorktreeMaintenance(): void {
+  const win = mainWindowRef;
+  const db = getCurrentDbClientSnapshot();
+  if (!win || win.isDestroyed() || !worktreeMaintenanceReadyWindows.has(win)
+    || !worktreeRuntimeCloseReady || !getMakerIfReady() || !db || isQuitting) return;
+  // The DB can arrive before the account transition commits. Pin the owner on the
+  // first ready pass, then reject a changed generation even if the same account returns.
+  let owner: string | undefined;
+  const isReady = () => {
+    if (isQuitting || mainWindowRef !== win || win.isDestroyed() || !worktreeRuntimeCloseReady
+      || !getMakerIfReady() || isAppSessionBoundaryPending() || getCurrentDbClientSnapshot() !== db
+      || getActiveAppSession().dataOwnerId !== db.userId) return false;
+    const scope = activeOwnerScopeKey();
+    owner ??= scope;
+    return owner === scope;
+  };
   startWorktreeRecycleMaintenance({
-    isReady: () =>
-      worktreeRuntimeCloseReady && getMakerIfReady() !== null && tryGetDbClient() !== null,
+    isReady,
+    onReady: async () => {
+      if (!isReady() || db === lastWorktreeMaintenanceDb) return;
+      await auditRegisteredWorktrees(isReady).catch((error) =>
+        dbClientLog.warn('worktree audit postponed', error),
+      );
+      if (!isReady()) return;
+      await WorktreePool.recoverPool(isReady).catch((error) =>
+        dbClientLog.warn('worktree pool recovery postponed', error),
+      );
+      if (!isReady()) return;
+      await reconcileSavepointRefsForDeletedSessions({ isCurrent: isReady });
+      if (isReady()) lastWorktreeMaintenanceDb = db;
+    },
     recycleCurrentSession: (sessionId, status) =>
       recycleSessionWorktreeForStatusChange(sessionId, status),
-    onAttemptComplete: auditRegisteredWorktrees,
+    onAttemptComplete: () => auditRegisteredWorktrees(isReady),
   });
-  const db = tryGetDbClient();
-  if (worktreeRuntimeCloseReady && getMakerIfReady() && db && db !== lastWorktreeMaintenanceDb) {
-    lastWorktreeMaintenanceDb = db;
-    void auditRegisteredWorktrees().catch((error) =>
-      dbClientLog.warn('worktree audit postponed', error),
-    );
-    void WorktreePool.recoverPool().catch((error) =>
-      dbClientLog.warn('worktree pool recovery postponed', error),
-    );
-  }
 }
 
 onQuit('remote-desktop-viewer', () => remoteDesktopViewerWindows.reset(), 'sync');
