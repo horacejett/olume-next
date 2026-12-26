@@ -775,6 +775,8 @@ const fanOutGhostBadge = createIpcFanOut('ghosts:badge');
 const fanOutGhostUnreadSnapshot = createIpcFanOut('ghosts:unread-snapshot');
 // 意识确认弹窗(confirm 槽:renderer 用主机同款 ConfirmDialog 弹,答案回 main)。
 // main 只投单个窗口(不广播),所以这里落地的窗口就是该弹框的唯一归属。
+const fanOutGhostModelPickerRequest = createIpcFanOut('ghosts:model-picker:request');
+const fanOutGhostModelPickerDismissed = createIpcFanOut('ghosts:model-picker:dismissed');
 const fanOutGhostConfirmRequest = createIpcFanOut('ghosts:confirm-request');
 const fanOutGhostConfirmDismissed = createIpcFanOut('ghosts:confirm-dismissed');
 const fanOutForgeOidcInstallConfirmRequest = createIpcFanOut('forge-oidc-install:confirm-request');
@@ -1540,6 +1542,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onNotify: fanOutGhostNotify,
     onBadge: fanOutGhostBadge,
     onUnreadSnapshot: fanOutGhostUnreadSnapshot,
+    onModelPickerRequest: fanOutGhostModelPickerRequest,
+    onModelPickerDismissed: fanOutGhostModelPickerDismissed,
+    resolveModelPicker: (
+      requestId: string,
+      route: null,
+      options?: {
+        cleared?: true;
+        decisionChoice?: import('../shared/pluginModelPicker').PluginDecisionModelPickerChoice;
+      },
+    ) =>
+      ipcRenderer.invoke('ghosts:model-picker:resolve', {
+        requestId,
+        route,
+        ...(options?.cleared ? { cleared: true } : {}),
+        ...(options?.decisionChoice ? { decisionChoice: options.decisionChoice } : {}),
+      }),
     onConfirmRequest: fanOutGhostConfirmRequest,
     onConfirmDismissed: fanOutGhostConfirmDismissed,
     // 确认弹窗回包(confirm 槽):renderer 把用户的点击送回 main 结算那条挂起的

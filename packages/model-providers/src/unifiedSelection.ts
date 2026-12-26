@@ -440,6 +440,7 @@ export interface UnifiedAgentCapability extends Pick<CatalogModel, 'displayPrici
    * 一律用它,不要用行的归一化 `modelId`。
    */
   wireModelId: string;
+  discoveredSource?: import("./modelSource.js").DiscoveredModelSource;
   /** 该 (provider, agent) 条目声明的思考档;空数组 = 不可调。 */
   efforts: readonly Effort[];
   /**
@@ -502,6 +503,7 @@ function capabilityOf(
   return {
     agent,
     wireModelId: model.id,
+    ...(model.discoveredSource ? { discoveredSource: model.discoveredSource } : {}),
     ...(model.displayPricing && model.currency ? {
       displayPricing: model.displayPricing, currency: model.currency, costDiscount: model.costDiscount,
     } : {}),
@@ -682,6 +684,12 @@ export function unifiedModelEntries(opts: UnifiedModelEntriesOptions): UnifiedMo
      */
     kept: boolean;
   }
+  const magpieProviders = new Set<string>();
+  for (const provider of providers) {
+    const models = Object.values(provider.models).flatMap(models => models ?? []);
+    if (!models.some(model => model.opaqueModelId || model.discoveredSource?.kind === 'magpie')) continue;
+    magpieProviders.add(provider.id);
+  }
   const drafts = new Map<string, Draft>();
   const order: string[] = [];
 
@@ -760,7 +768,7 @@ export function unifiedModelEntries(opts: UnifiedModelEntriesOptions): UnifiedMo
       includePaymentRequired,
     });
     for (const row of rows) {
-      const keyModelId = unifiedModelKeyId(row.id);
+      const keyModelId = magpieProviders.has(row.sourceProviderId) ? row.id : unifiedModelKeyId(row.id);
       const key = entryKey(row.sourceProviderId, keyModelId);
       const kept = isKeptRow(agent, row.sourceProviderId, row.id);
       const hit = drafts.get(key);

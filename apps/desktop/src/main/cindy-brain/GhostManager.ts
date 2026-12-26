@@ -108,6 +108,7 @@ import {
 } from './pluginInstanceRegistryService.js';
 import {
   assertManagedPluginParentSync,
+  approvedCindyModelActionsField,
   approvedHarnessesField,
   createGhostInstallReceipt,
   effectiveInstallOrigin,
@@ -2970,6 +2971,7 @@ export class GhostManager {
           approval: { state: 'approved', revision: receipt.revision },
           ...(receipt.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
           ...(receipt.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+          ...approvedCindyModelActionsField(receipt.approvedCindyModelActions, receipt.manifest),
           ...approvedHarnessesField(receipt.approvedHarnesses, receipt.manifest),
           trust: receipt.trust,
           ...(!retired && receipt.manifest.skill?.items.length
@@ -3848,6 +3850,7 @@ export class GhostManager {
     opts?: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedCindyModelActions?: readonly string[];
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
@@ -3874,6 +3877,7 @@ export class GhostManager {
     opts?: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedCindyModelActions?: readonly string[];
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
@@ -4048,6 +4052,7 @@ export class GhostManager {
           enabled: initiallyEnabled,
           ...(opts?.taskCapabilityApproved === true && approvedManifest.agent?.tasks === true ? {taskCapabilityApproved:true as const} : {}),
           ...(opts?.targetCapabilityApproved === true && approvedManifest.agent?.tasks === true && approvedManifest.agent.targets === true ? {targetCapabilityApproved:true as const} : {}),
+          approvedCindyModelActions: opts?.approvedCindyModelActions,
           approvedHarnesses: opts?.approvedHarnesses,
           trust,
           // 指纹取自包投影而不是刚发布的 finalDir:发布后被换的字节应当在快照
@@ -4172,6 +4177,7 @@ export class GhostManager {
     opts: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedCindyModelActions?: readonly string[];
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
@@ -4192,6 +4198,7 @@ export class GhostManager {
     opts: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedCindyModelActions?: readonly string[];
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
@@ -4436,6 +4443,11 @@ export class GhostManager {
         manifest: approvedManifest,
         localeResources,
         enabled,
+        approvedCindyModelActions: [
+          ...(opts.approvedCindyModelActions ?? []),
+          ...((archiveId === undefined && approvalResult.state === 'approved')
+            ? approvalResult.receipt.approvedCindyModelActions ?? [] : []),
+        ],
         approvedHarnesses: [
           ...(opts.approvedHarnesses ?? []),
           ...((archiveId === undefined && approvalResult.state === 'approved')

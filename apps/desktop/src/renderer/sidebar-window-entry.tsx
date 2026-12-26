@@ -20,6 +20,7 @@ import './themes/colors';
 import './styles/globals.css';
 
 import { TopLevelErrorBoundary } from './components/error/TopLevelErrorBoundary';
+import { PluginModelPickerHost } from './cindy-brain/PluginModelPickerHost';
 import { SidebarWindowLayout } from './components/layout/SidebarWindowLayout';
 import { SidebarTabWindowLayout } from './components/layout/SidebarTabWindowLayout';
 import { isSidebarTabWindow } from './lib/sidebarTabWindow';
@@ -49,6 +50,7 @@ createRoot(rootElement).render(
       <ConfirmDialogProvider>
         <AuthProvider enableSessionExpiredPrompt={false}>
           <WallpaperSettingsProvider>
+            <PluginModelPickerHost />
             {isSidebarTabWindow() ? <SidebarTabWindowLayout /> : <SidebarWindowLayout />}
           </WallpaperSettingsProvider>
         </AuthProvider>

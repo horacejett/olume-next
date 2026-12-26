@@ -7589,6 +7589,8 @@
         "cindyMediaDepositDetail": "用於讓你在插件裡貼上或拖入的素材也能被 AI 加工。存入的內容記在這個插件名下，最多佔用 {{quota}}，解除安裝插件時一併清理。",
         "cindyTextOneshot": "可向 {{appName}} 的快速通道提問並獲得文字回答",
         "cindyTextOneshotDetail": "走系統的輕量任務模型鏈(與自動起標題同一條通道)，不動用 Agent、碰不到你的檔案，可能產生模型費用。",
+        "cindyModelsDecisions": "可請求選擇決策模型",
+        "cindyModelsDecisionsDetail": "由你選擇模型。外掛程式僅取得所選模型與來源的資訊。",
         "cindyEmbedText": "可把文字送去算成向量（用於語義檢索）",
         "cindyEmbedTextDetail": "文字會送到系統的向量模型算成一串數字，單次最多 {{max}} 條，可能產生模型費用。算出的向量只交給插件自己保管，不寫入你的資料庫。",
         "cindySearchWeb": "可使用 {{appName}} AI 搜尋公網",
@@ -7903,6 +7905,12 @@
       },
       "confirm": {
         "dialogTitle": "插件「{{name}}」請你確認"
+      },
+      "modelPicker": {
+        "unavailable": "這個模型設定暫時無法使用，請重新選擇後確認。",
+        "otherOptions": "其他選項",
+        "loadingRemote": "正在讀取遠端與分享供應商…",
+        "remoteSearchResults": "遠端與分享供應商"
       },
       "workspace": {
         "dialogTitle": "選擇專案資料夾",

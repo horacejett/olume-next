@@ -44,6 +44,7 @@ import {
 } from '../shared/appShortcuts';
 import { getAppShortcutStore } from './app-shortcuts/index.js';
 import {
+  attachGhostPageModelPicker,
   handleGhostExternalLinkNavigation,
   handleGhostPreviewNavigation,
   noteGhostUserGesture,
@@ -171,7 +172,7 @@ export function applyGhostWebviewHardening(
   webPreferences.allowRunningInsecureContent = false;
   webPreferences.webviewTag = false;
   webPreferences.plugins = false;
-  delete webPreferences.preload;
+  webPreferences.preload = path.join(__dirname, 'ghostPagePreload.js');
 }
 
 type GhostWebviewAttachResolver = typeof resolveGhostWebviewAttach;
@@ -184,7 +185,7 @@ export function authorizeGhostWebviewAttach(
   webPreferences: Record<string, unknown>,
   params: Record<string, string>,
   resolver: GhostWebviewAttachResolver = resolveGhostWebviewAttach,
-): { id: string; instanceId: string; owner: { mode: AppSessionMode; dataOwnerId: string }; isCurrent(): boolean } | null {
+): { id: string; instanceId: string; owner: { mode: AppSessionMode; dataOwnerId: string }; isCurrent(currentUrl?: string): boolean } | null {
   let resolved: ReturnType<GhostWebviewAttachResolver> = null;
   try {
     resolved = resolver(params.partition, params.src);
@@ -212,11 +213,11 @@ export function authorizeGhostWebviewAttach(
     id: resolved.ghost.manifest.id,
     instanceId,
     owner: resolved.owner,
-    isCurrent: () => {
+    isCurrent: (currentUrl = entryUrl) => {
       const active = getActiveAppSession();
       if (active.generation !== generation || active.mode !== owner.mode || active.dataOwnerId !== owner.dataOwnerId) return false;
       try {
-        const current = resolver(partitionClaim, entryUrl);
+        const current = resolver(partitionClaim, currentUrl);
         return current !== null && current.owner.mode === owner.mode && current.owner.dataOwnerId === owner.dataOwnerId
           && installedGhostStoragePart(current.ghost) === instanceId && current.ghost.dir === directory
           && current.ghost.manifest.version === version && ghostInstallApprovalToken(current.ghost.approval) === approval;
@@ -1062,6 +1063,8 @@ export function installWebviewHardener(): void {
         // 崩溃豁免登记(lifecycle 的全局 render-process-gone 守卫据此放行,
         // 面板错误接管态负责用户侧收尾)。
         registerGhostWebContents(guestContents.id);
+        attachGhostPageModelPicker(contents, guestContents, authorized.instanceId, () =>
+          !guestContents.isDestroyed() && authorized.isCurrent(guestContents.getURL()));
         installNativeTrackpad(contents, guestContents, () => {
           if (!isGhostGuestOwnerActive(authorized.owner)) return false;
           return authorized.isCurrent();

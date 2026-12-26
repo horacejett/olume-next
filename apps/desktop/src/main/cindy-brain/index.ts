@@ -446,7 +446,10 @@ import {
 import { isGhostUnreadProjectable, selectRevokedGhostUnreadIds } from './ghostUnreadProjection.js';
 import { GhostConfirmSlot } from './confirmSlot.js';
 import { capturePluginInteraction } from './pluginInteractionCommandsCore.js';
-import { createPluginWindowReplies } from './pluginWindowRepliesCore.js';
+import { GhostModelPicker } from './ghostModelPicker.js';
+import { installGhostPageModelPicker } from './ghostPageModelPicker.js';
+import { listDecisionPickerLocalModels, listDecisionPickerRemoteModels } from '../cindy-evaluate/decisionPickerModels.js';
+import { createPluginWindowReplies, resolvePluginWindowReply } from './pluginWindowRepliesCore.js';
 import { GHOST_CONFIRM_TIMEOUT_MS } from '../../shared/ghost.js';
 import { onWebContentsEvent, onceWebContentsEvent, subscribeWebContentsEvents } from '../webContentsEventHubCore.js';
 import {
@@ -465,7 +468,7 @@ import {
   abortAllGhostInstallConsentPrompts,
   assertGhostInstallConsent,
   confirmedTaskCapability,
-  confirmedHarnesses,
+  confirmedCindyModelActions, confirmedHarnesses,
   obtainGhostInstallConsent,
   type GhostInstallConsentDecision,
   type GhostInstallConsentPrompt,
@@ -3753,7 +3756,7 @@ function onMainDocumentChange(cancel: () => void) {
 
 function captureInteraction(sender: WebContents, instance?: string) {
   if (!observingInteractionOwner) {
-    onAppSessionInvalidated(() => { interactionGeneration++; });
+    onAppSessionInvalidated(() => { interactionGeneration++; modelPickerSingleton?.cancel(); });
     observingInteractionOwner = true;
   }
   const document = pluginDocument(sender);
@@ -3768,16 +3771,49 @@ function captureInteraction(sender: WebContents, instance?: string) {
   });
 }
 
-function issuePluginReply(sender: WebContents, kind: 'forge' | 'confirm', id: string, instance: string) {
+function issuePluginReply(
+  sender: WebContents, kind: 'forge' | 'confirm' | 'picker', id: string, instance: string,
+  timeout = GHOST_CONFIRM_TIMEOUT_MS, current?: () => boolean,
+) {
   const check = captureInteraction(sender, instance);
   windowReplies.issue(sender.mainFrame, kind, id, () => {
     try {
       check();
-      return kind === 'forge' || findGhostForInstanceId(instance)?.enabled === true;
+      return (current?.() ?? true) && (kind === 'forge' || findGhostForInstanceId(instance)?.enabled === true);
     } catch {
       return false;
     }
-  }, GHOST_CONFIRM_TIMEOUT_MS);
+  }, timeout);
+}
+
+let modelPickerSingleton: GhostModelPicker | null = null;
+export function attachGhostPageModelPicker(host: WebContents, guest: WebContents, instanceId: string, isCurrent: () => boolean): void {
+  const ownerStamp = getGhostOwnerPushStamp();
+  installGhostPageModelPicker({
+    host, guest, instanceId,
+    isCurrent: () => {
+      const win = !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : null;
+      if (!ownerStamp || !win || !isTrustedAppRendererWindow(win) || !isGhostOwnerStampCurrent(ownerStamp) || !isCurrent()) return false;
+      try {
+        captureGhostMutationOwner();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    picker: getGhostModelPicker,
+    issueReply: (requestId, current) => issuePluginReply(host, 'picker', requestId, instanceId, 90_000, current),
+    push: (channel, payload) => sendGhostContentsPush(host, channel, payload, ownerStamp),
+  });
+}
+function getGhostModelPicker(): GhostModelPicker {
+  return modelPickerSingleton ??= new GhostModelPicker({
+    getGhost: findGhostForInstanceId,
+    installation: ghostInstallMutationTargetFor,
+    target: () => null,
+    listLocalDecisionModels: listDecisionPickerLocalModels,
+    listRemoteDecisionModels: listDecisionPickerRemoteModels,
+  });
 }
 
 function trackInstallConsentRequester(contents: WebContents): void {
@@ -7178,6 +7214,7 @@ async function installAndDockLocked(
   // 初始启用态由入口显式传入；当前用户导入与市场首装都传 true，覆盖更新
   // 则走 manager.update 延续既有状态。保留 false 缺省以兼容内部受控调用方。
   const result = await manager.install(lizFilePath, {
+    approvedCindyModelActions: confirmedCindyModelActions(opts.consent.decision, installedBefore, opts.consent.manifest),
     approvedHarnesses: confirmedHarnesses(opts.consent.decision, installedBefore, opts.consent.manifest),
     taskCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest),
     targetCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest, 'targets'),
@@ -7358,6 +7395,7 @@ async function updateLocalGhostPackageLocked(
         instanceId,
         () =>
           manager.update(cindyFilePath, {
+          approvedCindyModelActions: confirmedCindyModelActions(consent, previousGhost, inspected.manifest),
           approvedHarnesses: confirmedHarnesses(consent, previousGhost, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest, 'targets'),
@@ -7823,6 +7861,7 @@ async function installOrUpdateMarketGhostPackageLocked(
       // the strict lock through package swap, receipt commit, and compensation.
       result = await withActiveOwnerGhostOauthMutationLock(installedGhostStoragePart(installed), () =>
         manager.update(cindyFilePath, {
+          approvedCindyModelActions: confirmedCindyModelActions(expected.consent, installed, inspected.manifest),
           approvedHarnesses: confirmedHarnesses(expected.consent, installed, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest, 'targets'),
@@ -9167,6 +9206,16 @@ export function registerGhostIpc(): void {
       return getGhostConfirmSlot().handleRequest(id, payload);
     }
     throwIpcError('INVALID_PARAMS', '未知的管子消息类型');
+  });
+
+  ipcMain.handle('ghosts:model-picker:resolve', async (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    return resolvePluginWindowReply('ghosts:model-picker:resolve', raw, {
+      document: event.senderFrame,
+      replies: windowReplies,
+      picker: (id, route, opts) => getGhostModelPicker().resolve(event.sender.id, id, route, opts),
+      form: () => false, forge: () => false,
+    }, () => { captureGhostMutationOwner(); });
   });
 
   // 普通确认与 Forge 均只接收最初展示请求的可信主文档回执。

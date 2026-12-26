@@ -344,7 +344,7 @@ describe('applyGhostWebviewHardening(意识面板 webview)', () => {
     expect(webPreferences.allowRunningInsecureContent).toBe(false);
     expect(webPreferences.webviewTag).toBe(false);
     expect(webPreferences.plugins).toBe(false);
-    expect('preload' in webPreferences).toBe(false);
+    expect(webPreferences.preload).toMatch(/[\\/]ghostPagePreload\.js$/);
     // 与浏览器路径的两点差异:分区保留、popup 掐死
     expect(params.partition).toBe('cindy-ghost-owner:cloud:0123456789abcdefabcd:art');
     expect('allowpopups' in params).toBe(false);
@@ -680,9 +680,11 @@ describe('Ghost handover attach lifetime', () => {
       partition: 'cindy-ghost-owner:cloud:owner-a:_ns__acme__helper',
       owner: { mode: 'cloud', dataOwnerId: 'owner-a' },
     };
-    const resolver = vi.fn(() => approved);
+    const resolver = vi.fn((_partition: string, src: string) => src === 'cindy-ghost://helper/panel.html' ? approved : null);
     const attach = authorizeGhostWebviewAttach({}, { partition: 'cindy-ghost-_ns__acme__helper', src: 'cindy-ghost://helper/panel.html' }, resolver as never);
     expect(attach?.isCurrent()).toBe(true);
+    expect(attach?.isCurrent('cindy-ghost://other/panel.html')).toBe(false);
+    expect(attach?.isCurrent('https://example.invalid/')).toBe(false);
     resolver.mockReturnValue({ ...approved, ghost: { ...approved.ghost, approval: { state: 'approved', revision: 'receipt-b' } } });
     expect(attach?.isCurrent()).toBe(false);
     resolver.mockReturnValue(approved);
