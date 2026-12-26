@@ -136,6 +136,10 @@ vi.mock('../../appSessionState.js', () => ({
   ownerScopedUserDataPath: (file: string) => path.join(temporary, state.owner, file),
   isAppSessionBoundaryPending: () => false,
 }));
+vi.mock('../../cindy-evaluate/remoteDecisionAccess.js', () => ({ desktopRemoteDecisionAccess: {} }));
+vi.mock('../../cindy-evaluate/remoteDecisionHost.js', () => ({
+  listHostedDecisionModels: vi.fn(), runHostedDecision: vi.fn(),
+}));
 vi.mock('../../maker-host/active-catalog.js', () => ({
   getActiveCatalog: () => ({
     providers: [

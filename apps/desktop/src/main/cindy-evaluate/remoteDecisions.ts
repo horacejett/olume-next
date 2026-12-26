@@ -178,7 +178,6 @@ export async function callRemoteDecisions(options: {
     : isProviderDisabled(ports.readDisableOverrides(), remoteProviderDisableKey(agentDeviceId, providerId)) ? '该远程供应商已停用' : undefined;
   const denied = routeDenial();
   if (denied) return evaluationFailure('MODEL_NOT_AUTHORIZED', denied);
-  let assertTarget: (() => void) | undefined;
   if (ports.captureTarget) {
     // The desktop directory only returns peers the owner can control.
     const locations = await ports.listLocations();
@@ -186,16 +185,17 @@ export async function callRemoteDecisions(options: {
       return evaluationFailure('MODEL_NOT_AUTHORIZED', '当前账号没有这台电脑的远程控制权限');
     }
   }
-  const assertRoute = () => {
+  const assertAccess = (assertTarget?: () => void) => {
     assertCurrent();
     if (ports !== access || !isCurrent()) throw new EvaluationError('ACCOUNT_CHANGED', '调用期间账号发生变化');
     assertTarget?.();
     const denial = routeDenial();
     if (denial) throw new EvaluationError('MODEL_NOT_AUTHORIZED', denial);
   };
-  assertRoute();
-  const capReply = await ports.invoke(agentDeviceId, REMOTE_AGENT_CHANNEL, [{ op: 'caps' }], { preSend: assertRoute });
-  assertRoute();
+  const assertDiscovery = () => assertAccess();
+  assertDiscovery();
+  const capReply = await ports.invoke(agentDeviceId, REMOTE_AGENT_CHANNEL, [{ op: 'caps' }], { preSend: assertDiscovery });
+  assertDiscovery();
   if (!capReply.ok) {
     return evaluationFailure('CONNECTION_UNAVAILABLE', '远程电脑当前离线或未开启远程控制');
   }
@@ -208,7 +208,8 @@ export async function callRemoteDecisions(options: {
   if (caps.decisions !== true) {
     return evaluationFailure('MODEL_NOT_AUTHORIZED', '目标电脑的 OLUME 版本还不支持远程决策，请先更新目标电脑的 OLUME');
   }
-  assertTarget = ports.captureTarget?.(agentDeviceId);
+  const assertTarget = ports.captureTarget?.(agentDeviceId);
+  const assertRoute = () => assertAccess(assertTarget);
   assertRoute();
   let remoteModel: RemoteHostedDecisionModel | undefined;
   try {
