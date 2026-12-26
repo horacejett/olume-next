@@ -75,6 +75,7 @@ type TextInterceptor = (event: IMMessageEvent) => boolean;
 type WecomFrame = WsFrame<BaseMessage>;
 
 interface PendingFrame {
+  current: () => boolean;
   frame: WecomFrame;
   receivedAt: number;
 }
@@ -108,6 +109,8 @@ export interface WecomIMOptions {
    * 第二份实例必须关掉, 由宿主自己的 IPC 按实例分发。
    */
   ipc?: boolean;
+  /** 宿主逐群授权，仅限已绑定主人的群聊，默认只接受主人。 */
+  admitMember?: (chatId: string) => boolean;
 }
 
 export interface WecomConfigState {
@@ -174,6 +177,8 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   private announcedOnline = false;
   private lastAuthFailureReason = "";
   private generation = 0;
+  // SDK 在同一 client 上自动重连，不能沿用断开前的回调与在途归档。
+  private authenticatedSession?: symbol;
   private registrationRunId = 0;
   private pendingRegistration?: AbortController;
   private registrationLease?: WecomRuntimeLease;
@@ -905,6 +910,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     this.connectionOwnership = undefined;
     const client = this.client;
     this.client = null;
+    this.authenticatedSession = undefined;
     if (client) this.drain.retire(client);
     this.pendingFrames.clear();
     this.clearPendingResponses();
@@ -975,6 +981,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     client.on("authenticated", () => {
       if (!this.isCurrent(client, generation)) return;
       serverConflict = false;
+      this.authenticatedSession = Symbol();
       this.lastAuthFailureReason = "";
       ready?.resolve();
       this.setStatus({ kind: "connected", appId: botId });
@@ -985,10 +992,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     });
     client.on("reconnecting", () => {
       if (!this.isCurrent(client, generation)) return;
+      this.authenticatedSession = undefined;
       this.setStatus({ kind: "connecting" });
     });
     client.on("disconnected", (reason) => {
       if (!this.isCurrent(client, generation)) return;
+      this.authenticatedSession = undefined;
       ready?.reject(new Error("WECOM_CONNECTION_FAILED"));
       this.log.warn("connection disconnected", sanitizeReason(reason));
       if (serverConflict) return;
@@ -1012,6 +1021,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     });
     client.on("event.disconnected_event", () => {
       if (!this.isCurrent(client, generation)) return;
+      this.authenticatedSession = undefined;
       serverConflict = true;
       this.setStatus({ kind: "conflict", appId: botId });
     });
@@ -1141,12 +1151,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     client: WSClient,
     generation: number,
   ): Promise<void> {
-    await this.emitInbound(frame, client, generation, async () => {
+    await this.emitInbound(frame, client, generation, async (current) => {
       const image = frame.body?.image;
       if (!image) return unsupportedPayload("image", "图片内容缺失");
       const staged = await this.downloadImage(
         client,
-        generation,
+        current,
         frame.body!.msgid,
         0,
         image,
@@ -1167,7 +1177,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     client: WSClient,
     generation: number,
   ): Promise<void> {
-    await this.emitInbound(frame, client, generation, async () => {
+    await this.emitInbound(frame, client, generation, async (current) => {
       const text: string[] = [];
       const attachments: IMAttachment[] = [];
       const unsupported: IMUnsupportedEntry[] = [];
@@ -1175,6 +1185,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       for (const [index, item] of (
         frame.body?.mixed?.msg_item ?? []
       ).entries()) {
+        if (!current()) break;
         if (item.msgtype === "text") {
           if (item.text?.content) text.push(item.text.content);
           continue;
@@ -1182,7 +1193,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
         if (item.msgtype === "image" && item.image) {
           const staged = await this.downloadImage(
             client,
-            generation,
+            current,
             frame.body!.msgid,
             index,
             item.image,
@@ -1223,7 +1234,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     client: WSClient,
     generation: number,
   ): Promise<void> {
-    await this.emitInbound(frame, client, generation, async () => {
+    await this.emitInbound(frame, client, generation, async (current) => {
       const file = frame.body?.file;
       if (!file) return unsupportedPayload("file", "文件内容缺失");
       // 文件名要下载后才知道, 三类去处都不可用时才免下载。
@@ -1232,7 +1243,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       }
       try {
         const downloaded = await client.downloadFile(file.url, file.aeskey);
-        if (!this.isCurrent(client, generation)) {
+        if (!current()) {
           return unsupportedPayload("file:stale", "文件下载已取消");
         }
         // 去处只由共用判据决定: 以文件消息发来的图片/音视频同样只进媒体总仓, 总仓
@@ -1272,7 +1283,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
             this.log.warn("failed to cache inbound media file", { code: errorCode(error), kind: classified.kind });
             return unsupportedPayload("file:cache-failed", "无法保存媒体文件");
           }
-          if (!this.isCurrent(client, generation)) {
+          if (!current()) {
             await this.discardStagedMedia(stored.discard);
             return unsupportedPayload("file:stale", "文件下载已取消");
           }
@@ -1299,7 +1310,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
           files,
           buffer: downloaded.buffer,
           filename: downloaded.filename,
-          shouldKeep: () => this.isCurrent(client, generation),
+          shouldKeep: current,
         });
         return {
           text: "",
@@ -1319,7 +1330,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     client: WSClient,
     generation: number,
   ): Promise<void> {
-    await this.emitInbound(frame, client, generation, async () => {
+    await this.emitInbound(frame, client, generation, async (current) => {
       const video = frame.body?.video;
       if (!video) return unsupportedPayload("video", "视频内容缺失");
       const cacheMedia = this.host.media?.cacheMedia;
@@ -1328,7 +1339,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       }
       try {
         const downloaded = await client.downloadFile(video.url, video.aeskey);
-        if (!this.isCurrent(client, generation)) {
+        if (!current()) {
           return unsupportedPayload("video:stale", "视频下载已取消");
         }
         const originalName = safeWecomFilename(downloaded.filename, ".mp4");
@@ -1339,7 +1350,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
           // 原生视频消息: 文件名无可识别扩展名时按消息类型取默认 MIME, 不交出 octet-stream。
           mimeType: nativeMediaMime(originalName, "av", "video/mp4"),
         });
-        if (!this.isCurrent(client, generation)) {
+        if (!current()) {
           await this.discardStagedMedia(stored.discard);
           return unsupportedPayload("video:stale", "视频下载已取消");
         }
@@ -1368,44 +1379,51 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     frame: WecomFrame,
     client: WSClient,
     generation: number,
-    normalize: () => Promise<{
+    normalize: (current: () => boolean) => Promise<{
       text: string;
       attachments: IMAttachment[];
       unsupported: IMUnsupportedEntry[];
       discard?: () => Promise<void>;
     }>,
   ): Promise<void> {
-    if (!this.isCurrent(client, generation)) return;
+    const session = this.authenticatedSession;
+    if (!session || !client.isConnected || !this.isCurrent(client, generation)) return;
     const body = frame.body;
-    if (!body || !body.msgid || !body.from?.userid || this.hasSeen(body.msgid))
-      return;
+    if (!body?.msgid || !body.from?.userid?.trim()) return;
 
-    const isOwner = await this.acceptOwner(body);
-    if (!isOwner) {
-      if (["image", "mixed", "file"].includes(body.msgtype)) {
-        this.log.debug("ignored unauthorized inbound media", { type: body.msgtype, group: body.chattype === "group" });
-      }
-      return;
-    }
-    if (!this.isCurrent(client, generation)) return;
+    const owner = this.ownerUserId || body.from.userid.trim();
+    const chatId = body.chatid;
+    const sender = await this.acceptSender(body);
+    if (!sender) return this.logRejectedMedia(body);
+    // 读缓存、下载、暂存和交付共用同一份准入。一次失效后不能在重连或重新授权时复活。
+    let valid = true;
+    const current = (): boolean => {
+      valid &&= session === this.authenticatedSession
+        && client.isConnected && this.isCurrent(client, generation) && owner === this.ownerUserId
+        && (sender === "owner" || this.admitsMember(chatId));
+      return valid;
+    };
+    if (!current() || this.hasSeen(body.msgid)) return;
     const lane =
       body.chattype === "group" && body.chatid
         ? encodeWecomGroupLane(body.chatid)
         : body.from.userid;
-    this.enqueueFrame(lane, frame);
+    const receivedAt = this.now();
 
     let normalized: Awaited<ReturnType<typeof normalize>>;
     try {
-      normalized = await normalize();
+      normalized = await normalize(current);
     } catch (error) {
       this.log.warn("failed to normalize inbound message", safeError(error));
       normalized = unsupportedPayload(body.msgtype, `${body.msgtype} 处理失败`);
     }
-    if (!this.isCurrent(client, generation)) {
+    if (!current()) {
       await this.discardStagedMedia(normalized.discard);
       return;
     }
 
+    // 只有完整、仍获准的消息才能占用被动回调，超时仍从标准化前计算。
+    this.enqueueFrame(lane, { frame, receivedAt, current });
     const quoted = quoteContext(body);
     const event: IMMessageEvent = {
       channelName: this.name,
@@ -1422,22 +1440,23 @@ export class WecomIM extends BaseIM implements TextChannelIM {
             speaker: {
               id: body.from.userid,
               name: body.from.userid,
-              isOwner: true,
+              isOwner: sender === "owner",
             },
           }
+        : body.chattype === "single" && sender === "owner" ? { verifiedOwnerRespondentId: body.from.userid }
         : {}),
       ...(quoted ? { replyContext: quoted } : {}),
     };
-    if (
-      event.text.trim() &&
-      event.attachments.length === 0 &&
-      [...this.textInterceptors].some((handler) => handler(event))
-    ) {
-      return;
+    if (sender === "owner") {
+      // 宿主的文本审批按群 lane 等待，群成员不能替主人作答。
+      if (event.text.trim() && event.attachments.length === 0 &&
+        [...this.textInterceptors].some((handler) => handler(event))) return;
+      if (body.from.userid === owner) this.inboundFileSendScopes.set(event, current);
+    } else {
+      event.assertCurrent = () => {
+        if (!current()) throw new Error("WECOM_GROUP_ACCESS_REVOKED");
+      };
     }
-    const ownerUserId = body.from.userid;
-    this.inboundFileSendScopes.set(event, () => ownerUserId === this.ownerUserId
-      && client.isConnected && this.isCurrent(client, generation));
     for (const handler of this.messageHandlers) handler(event);
   }
 
@@ -1447,6 +1466,26 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       await discard();
     } catch (error) {
       this.log.warn("failed to discard stale inbound media", safeError(error));
+    }
+  }
+
+  private logRejectedMedia(body: BaseMessage): void {
+    if (["image", "mixed", "file"].includes(body.msgtype)) {
+      this.log.debug("ignored unauthorized inbound media", { type: body.msgtype, group: body.chattype === "group" });
+    }
+  }
+
+  private async acceptSender(body: BaseMessage): Promise<"owner" | "member" | null> {
+    if (await this.acceptOwner(body)) return "owner";
+    return body.chattype === "group" && this.admitsMember(body.chatid) ? "member" : null;
+  }
+
+  private admitsMember(chatId: string | undefined): boolean {
+    if (!this.ownerUserId || !chatId?.trim()) return false;
+    try {
+      return this.options.admitMember?.(chatId) === true;
+    } catch {
+      return false;
     }
   }
 
@@ -1472,7 +1511,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
 
   private async downloadImage(
     client: WSClient,
-    generation: number,
+    current: () => boolean,
     messageId: string,
     index: number,
     image: { url: string; aeskey?: string },
@@ -1482,12 +1521,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     const token = `${messageId}:${index}`;
     // 缓存索引暂时不可用时仍从企微取原图。
     const cached = await media.getCachedImage("wecom", token, {
-      shouldReuse: () => this.isCurrent(client, generation),
+      shouldReuse: current,
     }).catch((error: unknown) => {
       this.log.warn("inbound image cache lookup failed; downloading again", { code: errorCode(error) });
       return null;
     });
-    if (!this.isCurrent(client, generation)) return imageIssue("stale", "图片下载已取消");
+    if (!current()) return imageIssue("stale", "图片下载已取消");
     if (cached) {
       return {
         attachment: {
@@ -1509,7 +1548,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       this.log.warn("failed to download inbound image", { code: errorCode(error) });
       return imageIssue("download-failed", "图片下载失败");
     }
-    if (!this.isCurrent(client, generation)) return imageIssue("stale", "图片下载已取消");
+    if (!current()) return imageIssue("stale", "图片下载已取消");
     if (downloaded.buffer.length === 0) return imageIssue("empty", "图片内容为空");
     if (downloaded.buffer.length > MAX_MEDIA_BYTES) return imageIssue("oversize", "图片超过大小上限");
     try {
@@ -1523,7 +1562,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
         mimeType,
         staging: true,
       });
-      if (!this.isCurrent(client, generation)) {
+      if (!current()) {
         await this.discardStagedMedia(stored.discard);
         return imageIssue("stale", "图片下载已取消");
       }
@@ -1647,9 +1686,17 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     frame: WecomFrame,
     operation: () => Promise<void>,
   ): void {
+    const session = this.authenticatedSession;
+    const owner = this.ownerUserId;
     const body = frame.body;
+    if (!session || !this.client?.isConnected || typeof body?.from?.userid !== "string" || !body.from.userid.trim()) return;
+    // 排队期间新放开的群不能倒收此前未获准的消息。
+    if (body.chattype === "group") {
+      if (typeof body.chatid !== "string" || !body.chatid.trim()) return;
+      if (body.from.userid.trim() !== owner && !this.admitsMember(body.chatid)) return this.logRejectedMedia(body);
+    }
     const lane =
-      body?.chattype === "group" && body.chatid
+      body.chattype === "group" && body.chatid
         ? `group:${body.chatid}`
         : `single:${body?.from?.userid ?? "unknown"}`;
     const previous = this.inboundTails.get(lane) ?? Promise.resolve();
@@ -1657,7 +1704,9 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       .catch(() => {
         // One malformed message must not block later messages in the lane.
       })
-      .then(operation)
+      .then(() => {
+        if (session === this.authenticatedSession && (!owner || owner === this.ownerUserId)) return operation();
+      })
       .catch((error) => {
         this.log.warn("inbound message processing failed", safeError(error));
       });
@@ -1668,9 +1717,9 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     });
   }
 
-  private enqueueFrame(lane: string, frame: WecomFrame): void {
+  private enqueueFrame(lane: string, pending: PendingFrame): void {
     const queue = this.pendingFrames.get(lane) ?? [];
-    queue.push({ frame, receivedAt: this.now() });
+    queue.push(pending);
     while (queue.length > CALLBACK_QUEUE_CAPACITY) queue.shift();
     this.pendingFrames.set(lane, queue);
   }
@@ -1715,7 +1764,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   private liveFrames(lane: string): PendingFrame[] {
     const minimum = this.now() - CALLBACK_TTL_MS;
     return (this.pendingFrames.get(lane) ?? []).filter(
-      (item) => item.receivedAt >= minimum,
+      (item) => item.receivedAt >= minimum && item.current(),
     );
   }
 
