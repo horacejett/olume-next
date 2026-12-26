@@ -15,12 +15,11 @@ import {
 } from './refCompensationJournal';
 import { sniffMediaMime } from './sniffMediaMime';
 import {
+  TASK_IMAGE_MAX_BYTES as MAX_IMAGE_BYTES,
   hasLocalTaskImages,
   isPathWithin,
   materializeTaskImageMarkdown,
 } from './taskImageMarkdown';
-
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export function claudeScratchpadTempBase(platform: NodeJS.Platform = process.platform): string {
   // Claude uses /tmp on Unix, including macOS where os.tmpdir() differs.

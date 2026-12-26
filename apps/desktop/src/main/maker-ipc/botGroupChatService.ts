@@ -92,7 +92,7 @@ type DispatchResult =
   | { ok: true; targetSessionId: string; wakeKind: string }
   | { ok: false; errorCode: string; message: string };
 
-type LaneResult = { ok: true; sessionId: string } | { ok: false; errorCode: string; message: string };
+type LaneResult = { ok: true; sessionId: string; workingDir?: string } | { ok: false; errorCode: string; message: string };
 
 interface TurnExecution {
   instanceId: string;

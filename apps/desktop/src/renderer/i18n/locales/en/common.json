@@ -10301,6 +10301,10 @@
       "threadClosed": "This BOT conversation has ended · view only"
     },
     "groupChat": {
+      "assistant": {
+        "filesOutsideWorkingDir": "Some files were outside the working directory and were not sent.",
+        "filesUnavailable": "Some attachments could not be sent."
+      },
       "migrationPending": "Some earlier history is still uploading. It will retry automatically; this chat remains available.",
       "memberSeparator": ", ",
       "ownerOf": "{{name}}’s owner",

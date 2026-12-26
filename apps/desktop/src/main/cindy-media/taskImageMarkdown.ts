@@ -7,6 +7,8 @@ import type { Definition } from 'mdast';
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
+export const TASK_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+
 export interface TaskImageReference {
   raw: string;
   identifier?: string;

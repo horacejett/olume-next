@@ -10266,6 +10266,10 @@
       "threadClosed": "本輪 BOT 對話已結束 · 僅供查看"
     },
     "groupChat": {
+      "assistant": {
+        "filesOutsideWorkingDir": "部分檔案位於工作目錄之外，未傳送。",
+        "filesUnavailable": "部分附件無法傳送。"
+      },
       "migrationPending": "部分舊記錄尚未上傳完成，將自動重試。目前群聊可繼續使用。",
       "memberSeparator": "、",
       "ownerOf": "{{name}} 的主人",
