@@ -6835,6 +6835,7 @@ export type GhostPipePreviewResult =
  * scheduleSlot 完成,沙箱给什么都要重新过一遍。
  */
 export interface GhostPipeScheduleDraftRequest {
+  primaryDeviceOnly?: boolean;
   type: 'schedule-request';
   mobilePageId?: string;
   /** 预填的自动化名称(净化后按 GHOST_SCHEDULE_DRAFT_NAME_MAX_CHARS 截断)。 */
@@ -6882,6 +6883,7 @@ export type GhostPipeScheduleDraftResult =
  * 文本字段已由主机净化 + 截断;频率建议已钳到最小间隔之上。
  */
 export interface GhostScheduleDraftPush {
+  primaryHostKey?: string;
   /** 本次请求 id(renderer 去重用:重复推送不叠开多个面板)。 */
   requestId: string;
   ghostId: string;

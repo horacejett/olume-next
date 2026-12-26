@@ -259,6 +259,7 @@ export function makeFormFromSchedule(s: Schedule | null): ScheduleFormState {
     scriptCapabilities: [...(s.scriptConfig?.capabilities ?? [])],
     cronExpr: s.cronExpr,
     intervalMs: s.intervalMs,
+    primaryHostKey: s.primaryHostKey,
     timezone: s.timezone,
     recurring: s.recurring,
     manual: s.manual,

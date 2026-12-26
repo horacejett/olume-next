@@ -24,6 +24,12 @@ const intent: PluginScheduleCreateIntent = {
 };
 
 describe('readPluginScheduleCreateIntent', () => {
+  it('retains the account binding when a saved draft crosses the route and the editor', () => {
+    const bound = { ...intent, primaryHostKey: 'public/notes' };
+    const restored = readPluginScheduleCreateIntent(pluginScheduleNavigationState(bound))!;
+    expect(buildPluginScheduleFormOverrides(restored)).toMatchObject({ primaryHostKey: bound.primaryHostKey });
+  });
+
   it('往返:navigationState → read 得回原 intent', () => {
     expect(readPluginScheduleCreateIntent(pluginScheduleNavigationState(intent))).toEqual(intent);
   });
@@ -45,6 +51,7 @@ describe('readPluginScheduleCreateIntent', () => {
     ['缺 ghostId', { pluginScheduleDraft: { ...intent, ghostId: '' } }],
     ['缺 ghostName', { pluginScheduleDraft: { ...intent, ghostName: '' } }],
     ['缺 name', { pluginScheduleDraft: { ...intent, name: '' } }],
+    ['主机绑定类型无效', { pluginScheduleDraft: { ...intent, primaryHostKey: 123 } }],
     ['缺 prompt', { pluginScheduleDraft: { ...intent, prompt: '' } }],
     ['intervalMs 非数字', { pluginScheduleDraft: { ...intent, intervalMs: 'soon' } }],
     ['intervalMs 为 0', { pluginScheduleDraft: { ...intent, intervalMs: 0 } }],
