@@ -1442,7 +1442,7 @@ export function ScheduleFormDialog({
                         });
                       }}
                       agentDeviceId={selectedAgentDeviceId}
-                      remoteLocation={legacyRebuild || isProjectAutomationMode ? 'none' : isBound ? 'locked' : 'any'}
+                      remoteLocation={form.primaryHostKey || legacyRebuild || isProjectAutomationMode ? 'none' : isBound ? 'locked' : 'any'}
                       onFollowSession={() => selectModelConfiguration(null,
                         boundSessionReference?.agentKind === 'cc' ? 'claude-code' : boundSessionReference?.agentKind)}
                       agentKind={form.agentKind}

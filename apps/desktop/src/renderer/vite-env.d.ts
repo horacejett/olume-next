@@ -1629,6 +1629,7 @@ interface ElectronAPI {
      */
     onScheduleDraft: (
       callback: (payload: {
+        primaryHostKey?: string;
         requestId: string;
         ghostId: string;
         ghostName: string;

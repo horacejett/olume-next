@@ -343,6 +343,14 @@ function makeForm(overrides: Partial<ScheduleFormState> = {}): ScheduleFormState
 const hasKey = (obj: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(obj, key);
 
+describe('plugin automation host binding', () => {
+  it('preserves the host key on save and omits it from ordinary schedules', () => {
+    const primaryHostKey = 'org.acme/notes';
+    expect(buildScheduleInput(makeForm({ primaryHostKey }))).toMatchObject({ primaryHostKey });
+    expect(buildScheduleInput(makeForm({}))).not.toHaveProperty('primaryHostKey');
+  });
+});
+
 describe('schedule timing mode conversion', () => {
   it('preserves the authoritative interval when cronExpr is stale', () => {
     const input = buildScheduleInput(makeForm({

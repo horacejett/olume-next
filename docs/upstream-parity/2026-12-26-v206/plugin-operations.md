@@ -39,3 +39,19 @@ pnpm --filter cindy-tools exec tsc --noEmit
 pnpm --filter desktop exec vitest run --maxWorkers 2 src/main/cindy-brain/__tests__/{deviceSyncSlot,remoteAgentOperations,remotePluginManagement,pluginAutomationAccount}.test.ts src/main/mcp-integrations/__tests__/ghostWorkdirGate.test.ts src/main/maker-host/__tests__/mcpToolApprovalPolicy.test.ts src/main/__tests__/serverApiClient.test.ts src/main/scheduler-host/__tests__/{pluginAutomationHostGuard,runnerModelSelection,scriptRunner}.test.ts
 pnpm --filter cindy-tools exec vitest run --maxWorkers 2 src/__tests__/{forgeSimulationSchema,ghostMcp,forgeAuthorManifest}.test.ts
 ```
+
+## 第三批 · 从插件草稿到保存
+
+- 上游 `primaryDeviceOnly` 还需要在创建草稿时生成绑定。复用已装插件的命名空间、插件 ID 及设备同步声明，不信任插件传入的 `primaryHostKey`。未确认身份或未声明设备同步时不能请求该模式。绑定主机的草稿只交给桌面主窗口，用户在创建面板保存后才建立任务。
+- 入口为 `ghostPreload.ts` 中的 `agent.requestSchedule` → `ghost-pipe:send` 的 `schedule-request` → `GhostScheduleSlot` → `MainLayout` → `pluginScheduleCreateIntent` → `useScheduleForm` 和 `buildScheduleInput` → `maker:schedule:create` → `Scheduler.create`。沿用桌面现有模型选择器的本机选项限制，执行时再按第二批规则检查授权和主机租约。普通任务不附加绑定，原任务编辑保留绑定。未改 H5 或已存在的任务数据。
+- 独立缺口为上游 `preRunCheck` 对应的插件执行前检查 `will-schedule-run`，还依赖插件控制点授权、诊断和调度执行器。主机选择与任务绑定不会启用这项检查。未验证真实 Electron 窗口、生产双端、云端租约或真实插件执行。
+
+### 本地验证
+
+桌面 5 套 180 项、IPC 2 套 30 项，调度引擎 455 项。另有一次本机临时回环，使用模拟 Electron 和内存存储，从插件草稿、真实表单转换、IPC 保存处理器到 Scheduler 和租约守卫，核对注入其他插件主机键无效，点击保存前没有写入，保存不会自动获取租约，触发时才按正确的组织插件键获取并释放租约。渲染窗口事件和网络在此回环中由合成数据代替。
+
+```sh
+pnpm --filter desktop typecheck
+pnpm --filter desktop exec vitest run --maxWorkers 2 src/main/cindy-brain/__tests__/scheduleSlot.test.ts src/renderer/features/scheduler/lib/__tests__/{pluginScheduleCreateIntent,scheduleFormLogic}.test.ts src/renderer/__tests__/schedulerTemplateEntry.test.ts src/renderer/features/scheduler/hooks/__tests__/useScheduleForm.interval.test.ts src/main/maker-ipc/__tests__/{scheduleIntervalJsonBoundary,scheduleReadiness}.test.ts
+pnpm --filter @cindy/maker-scheduler exec vitest run --maxWorkers 1 src/__tests__/scheduler.test.ts
+```

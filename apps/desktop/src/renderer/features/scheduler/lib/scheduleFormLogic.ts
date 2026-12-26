@@ -171,6 +171,7 @@ export interface ScheduleFormState {
   /** 静默运行:true → 成功 run 默认不提醒;AI 主动上报时才按通知渠道提醒。 */
   silentWhenIdle: boolean;
   /** 前置检查脚本开关。false = 未启用,保存时 preRunHook 清空(写 NULL)。 */
+  primaryHostKey?: string;
   preRunHookEnabled: boolean;
   /** 前置检查脚本命令(经系统 shell 执行;exit 0 放行 / exit 2 跳过本轮)。 */
   preRunHookCommand: string;
@@ -586,6 +587,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     silentWhenIdle: !isScript && form.silentWhenIdle,
     targetSessionId: hasRealBinding(form) ? form.targetSessionId.trim() : undefined,
     preRunHook: buildPreRunHook(form),
+    ...(form.primaryHostKey ? { primaryHostKey: form.primaryHostKey } : {}),
     notify: {
       desktop: form.notifyDesktop,
       feishu: form.notifyFeishu,
