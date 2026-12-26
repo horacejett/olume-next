@@ -5549,6 +5549,138 @@
           "test('桌面 MCP Apps Host 回环握手与设置列表符合新版合同"
         ]
       ]
+    },
+    {
+      "name": "整版三方合并演练与缺失前置核验",
+      "id": "cc8f13e56d598f78d8d2860e7f34ed8bdc981c93",
+      "entries": [
+        [
+          "scripts/evaluate-upstream-merge.mjs",
+          "const data = run(dir, [\"merge-tree\", \"--write-tree\", \"--name-only\""
+        ],
+        [
+          "scripts/__tests__/evaluate-upstream-merge.test.mjs",
+          "test(\"unrelated histories distinguish missing predecessors, local changes and real conflicts\""
+        ]
+      ]
+    },
+    {
+      "name": "调度写入重试与归属、时区和插件用量读取",
+      "id": "9bfca76e7fa6701c56768c1222362b6f36a6dc0e",
+      "entries": [
+        [
+          "apps/desktop/src/main/scheduler-host/storage.ts",
+          "private async withQueueOverloadRetry<T>("
+        ],
+        [
+          "apps/desktop/src/main/scheduler-host/index.ts",
+          "if (storage !== _storage || startupDb !== deps.getDb())"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/schedule.ts",
+          "timezone: requireString(overrides.timezone ?? template.timezone ?? resolveSystemTimezone()"
+        ],
+        [
+          "packages/plugin-protocol/src/pluginHarnessUsageReader.ts",
+          "export function createPluginHarnessUsageReader()"
+        ]
+      ]
+    },
+    {
+      "name": "Telegram 进度限流与并发引用",
+      "id": "c4299e2c64817d1ab4dfd8e83678a3e8667314ad",
+      "entries": [
+        [
+          "apps/desktop/src/main/im/shared/turnRunner.ts",
+          "beginOutboundTurnFor(item.turn);"
+        ],
+        [
+          "packages/lizi-im/src/telegram/streamingText.ts",
+          "this.flusher = createSingleFlightFlusher({"
+        ],
+        [
+          "apps/desktop/src/main/hook-control/telegramTurnCarrier.ts",
+          "if (closed || turnStopped || !isClientFinalEligible(input))"
+        ]
+      ]
+    },
+    {
+      "name": "采用共享会话检索和订阅额度窗口",
+      "id": "f1b84c98c464b9db61da91a2d26191cc6fb85270",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/ConversationSearchBox.tsx",
+          "import { isSearchableSession, isTaskListSession } from '@cindy/maker-shared/session-identity';"
+        ],
+        [
+          "apps/desktop/src/renderer/lib/subscriptionPlanLabel.ts",
+          "export { formatClaudeSubscriptionPlanLabel, formatCodexPlanLabel } from '@cindy/maker-shared/subscription-usage';"
+        ],
+        [
+          "apps/desktop/src/shared/claudeSubscriptionUsage.ts",
+          "const normalizedWindowSource = new WeakMap"
+        ]
+      ]
+    },
+    {
+      "name": "按编码字节分批读取历史记录",
+      "id": "dbbd8b266efdb5b9f25fd4731d9559982fff606f",
+      "entries": [
+        [
+          "apps/desktop/src/main/localDb/chatHistoryReader.ts",
+          "const budget = new HistoryPageBudget();"
+        ],
+        [
+          "apps/desktop/src/main/localDb/historyPageBudget.ts",
+          "tryAdd(item: unknown): boolean {"
+        ]
+      ]
+    },
+    {
+      "name": "模型历史恢复、音频兼容和 Kimi 多接口",
+      "id": "1a92ca652bbb55c6a080e3ec718fdcebd59df586",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/codex-proxy-host.ts",
+          "const emptyResponsesAssistantRecoveryRule = createEmptyResponsesAssistantMessageRecoveryRule({"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/pi-provider-transport.ts",
+          "const content = sanitizePiAssistantContent(value.content);"
+        ],
+        [
+          "packages/model-providers/catalog/providers.json",
+          "\"id\": \"k3.2-flash\","
+        ]
+      ]
+    },
+    {
+      "name": "跨设备模型目录版本与读取隔离",
+      "id": "4c0cdf26eb35c99ce517feaab68064e93a835846",
+      "entries": [
+        [
+          "packages/device-link/src/metadataContinuity.ts",
+          "if (entry?.flight && (scope.joinPending === false || entry.flightRevision !== scope.revision))"
+        ]
+      ]
+    },
+    {
+      "name": "桌面按连接刷新供应商目录",
+      "id": "1f8bafec2493d463904eafa0cf520866d34c1b5e",
+      "entries": [
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "return invokeProviderMetadataContinuity(deviceId, channel, args,"
+        ],
+        [
+          "apps/desktop/src/main/device-link/index.ts",
+          "handleProviderMetadataSourcePush(env);"
+        ],
+        [
+          "apps/desktop/src/main/device-link/__tests__/remoteInvokeSendGuard.test.ts",
+          "it('does not cache a legacy response or serve a scoped peer from the ordinary catalog'"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -5629,14 +5761,6 @@
     "v206-cloud-model-sharing": {
       "id": "dd442efa54464d1058bb498595e14e8e5ddc537f",
       "reason": "独立云模型目录与跨版本分享合同的集成校验，部署另验。客户端仍须验证真实双机、重连和撤权。"
-    },
-    "parity-v206-merge-eval": {
-      "id": "cc8f13e56d598f78d8d2860e7f34ed8bdc981c93",
-      "reason": "整版合并演练工具和报告仅供下一轮移植评估，不装入 0.0.66。"
-    },
-    "parity-v206-scheduler-advance": {
-      "id": "9bfca76e7fa6701c56768c1222362b6f36a6dc0e",
-      "reason": "0.0.66 运行代码冻结后并行的调度与插件协议变更。暂留独立分支，待主线复核用量兼容、桌面调度及跨模块类型后接入，不纳入本次验收。"
     }
   },
   "groups": [
@@ -5652,7 +5776,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。 Chromium 已验证窄栏标题与 PR 换行。本机已授权、已挂载协同工具的 ACP 主会话可接收自动回报，远端与冷启动待补。 已验证本机主会话在同一进程由忙转空闲时只补交一次未受理的回报。已引入个人飞书和企微按群、按回复 BOT 的授权存储与准入判断，通道未启用。 已接绑定任务不可用时的重试和中止，已移入企微 SDK 对成员及附件的复核。已移入名录和切换身份时的授权撤销，飞书在异步获取引用及附件后会复核群许可。个人飞书、企微已接主进程回复路由，飞书重启恢复状态监听。已接个人连接的回复目标和设置页。已接群列表、存量成员授权撤销和飞书话题视频。已核验个人群绑定人并接入临时权限、撤权与审批处理，访客仅合成输入，个人连接仍未启用群成员收信。真实平台、其他活动实例及独立 Host 待联验。桌面已接自定义 HTTP 批量语音转写，真实设备和服务待验。 新增启动语言恢复、设置预览去重、SSH 命令换行修正和飞书嵌套转发 SDK。飞书桌面引用与群历史下载已接，话题视频已有按群偏好读取逻辑。飞书和 Lark 已接本轮同群同话题按消息 ID 取图。窗口切换、远程设置写入和其他渠道离线取图仍待核实。已接桌面外部工具的初始化错误分类，独立 Host 尚缺此入口。 本机新任务分支菜单可查提交历史，尚未扩展到 Agent、IM 和远程执行。 旧版 Pi 可核验镜像后原生接续，已验任务重开与长历史。镜像损坏走明确文字交接。会话背景和超长输入前缀已验隔离页面。 群聊已接静默重连、旧服务心跳和唤醒探测，本机检出可区分同名分支与标签。真实公网及 Agent 检出前查询待验或待接。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。 Chromium 已验证窄栏标题与 PR 换行。本机已授权、已挂载协同工具的 ACP 主会话可接收自动回报，远端与冷启动待补。 已验证本机主会话在同一进程由忙转空闲时只补交一次未受理的回报。已引入个人飞书和企微按群、按回复 BOT 的授权存储与准入判断，通道未启用。 已接绑定任务不可用时的重试和中止，已移入企微 SDK 对成员及附件的复核。已移入名录和切换身份时的授权撤销，飞书在异步获取引用及附件后会复核群许可。个人飞书、企微已接主进程回复路由，飞书重启恢复状态监听。已接个人连接的回复目标和设置页。已接群列表、存量成员授权撤销和飞书话题视频。已核验个人群绑定人并接入临时权限、撤权与审批处理，访客仅合成输入，个人连接仍未启用群成员收信。真实平台、其他活动实例及独立 Host 待联验。桌面已接自定义 HTTP 批量语音转写，真实设备和服务待验。 新增启动语言恢复、设置预览去重、SSH 命令换行修正和飞书嵌套转发 SDK。飞书桌面引用与群历史下载已接，话题视频已有按群偏好读取逻辑。飞书和 Lark 已接本轮同群同话题按消息 ID 取图。窗口切换、远程设置写入和其他渠道离线取图仍待核实。已接桌面外部工具的初始化错误分类，独立 Host 尚缺此入口。 本机新任务分支菜单可查提交历史，尚未扩展到 Agent、IM 和远程执行。 旧版 Pi 可核验镜像后原生接续，已验任务重开与长历史。镜像损坏走明确文字交接。会话背景和超长输入前缀已验隔离页面。 群聊已接静默重连、旧服务心跳和唤醒探测，本机检出可区分同名分支与标签。真实公网及 Agent 检出前查询待验或待接。 个人与官方 Telegram 进度合并、限流、并发引用已接入，实发待验。历史按字节预算分页，首条超大消息可完整返回。"
     },
     {
       "scope": [
@@ -5683,7 +5807,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人 BOT 文件按回执取件已用隔离数据验证。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。 已验证同账号提问索引、清空失效与撤权，以及本机合成群附件上传取回。 独立云候选已在本地验证安装条件与冷恢复的混合版本回环，正式协商保持关闭，真实双机与已安装旧版仍待验。 已接入本机按电源类型保持唤醒，离开模式和隐私屏联动待补。 独立云 d900407761 已复核交接冷恢复，8fee1ee372 与集成桌面已通过本人普通会话单向交接的 4 组本机中继回环，回信提示经 Chromium 联验。真实双机、完整冷恢复与独立 Host 待验。现有自建中转可在桌面独立导出 Agent-Net 初始化文件，本机回环导入、重启和重复导入通过。新机快照和分块传输已验证，两个远程通道仍关闭。 直读流兼容和分享限流已接。桌面包与 H5 跨设备播放仍待验。 原生与通用链已按上游分批发送 UDP 候选。公网双机及用户 VPN 待验。 租约与旧授权入口隔离，桌面保留委托来源，公网双机待核实。 本机设置迁移已登记 29/29 组，跨设备授权、落盘与回执仍未接通。"
+      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人 BOT 文件按回执取件已用隔离数据验证。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。 已验证同账号提问索引、清空失效与撤权，以及本机合成群附件上传取回。 独立云候选已在本地验证安装条件与冷恢复的混合版本回环，正式协商保持关闭，真实双机与已安装旧版仍待验。 已接入本机按电源类型保持唤醒，离开模式和隐私屏联动待补。 独立云 d900407761 已复核交接冷恢复，8fee1ee372 与集成桌面已通过本人普通会话单向交接的 4 组本机中继回环，回信提示经 Chromium 联验。真实双机、完整冷恢复与独立 Host 待验。现有自建中转可在桌面独立导出 Agent-Net 初始化文件，本机回环导入、重启和重复导入通过。新机快照和分块传输已验证，两个远程通道仍关闭。 直读流兼容和分享限流已接。桌面包与 H5 跨设备播放仍待验。 原生与通用链已按上游分批发送 UDP 候选。公网双机及用户 VPN 待验。 租约与旧授权入口隔离，桌面保留委托来源，公网双机待核实。 本机设置迁移已登记 29/29 组，跨设备授权、落盘与回执仍未接通。 新旧目录响应按连接与授权分别验证。独立常驻宿主、旧端信任时限上报和完整传输调度待补。"
     },
     {
       "scope": [
@@ -5694,7 +5818,7 @@
         "packages/responses-chat-bridge"
       ],
       "state": "open",
-      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。 已接本机隐藏供应商及折叠选择，远程团队已接执行电脑选择与本机隐藏供应商的显式选模，真实双机和第三台设备仍待验。 已接本机独立 Codex 订阅刷新并复核账号切换，真实账号池、跨 Host 清单与执行待验。 代理支持可确认对应关系的重复工具回执重试，已验本机 HTTP 和 SSE。"
+      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。 已接本机隐藏供应商及折叠选择，远程团队已接执行电脑选择与本机隐藏供应商的显式选模，真实双机和第三台设备仍待验。 已接本机独立 Codex 订阅刷新并复核账号切换，真实账号池、跨 Host 清单与执行待验。 代理支持可确认对应关系的重复工具回执重试，已验本机 HTTP 和 SSE。 检索与订阅套餐复用共享规则。Claude 接口和响应头聚合已按窗口记录来源与时间，未用真实订阅验证。 已接 Codex 恢复、Pi 空白历史及 Kimi 多接口，未变更云端目录。"
     },
     {
       "scope": [
@@ -5703,7 +5827,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。执行前检查可用合成回执预演。会话改名已接入订阅和预演，不向插件提供首条输入充当的标题。已接入独立子代理用量，预演支持 14/17 种事件。其余控制点和预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。 已批准的当前安装可接收任务状态。预演与真实发送共用 4 个主题。消息、工具执行、原生恢复和输入框状态暂未接入。 已复核切号后同名插件等待、通知与首次唤醒。"
+      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。执行前检查可用合成回执预演。会话改名已接入订阅和预演，不向插件提供首条输入充当的标题。已接入独立子代理用量，预演支持 14/17 种事件。其余控制点和预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。 已批准的当前安装可接收任务状态。预演与真实发送共用 4 个主题。消息、工具执行、原生恢复和输入框状态暂未接入。 已复核切号后同名插件等待、通知与首次唤醒。 调度队列重试、时区与插件用量读取已接入，Webhook、静默复检、过期清理与市场字段仍需完成端到端接线。"
     },
     {
       "scope": [
@@ -5717,7 +5841,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗口、远程桌面和独立侧栏改为首次使用时创建。隔离登录页未再发现数据库未就绪报错。已接打包校验、远程采集重试、随包技能批号核对。普通开发启动按上游等待 180 秒，监护终端模式未接。开发态曾多次触发 30 秒自动重载。取消三窗预热后隔离冷启动样本首屏 26.176 秒，未重载，仍需复核稳定性。 已接设置、预览和二级路由按需加载，仍保留首次加载和搜索定位验证。 首次随包检查同步上游 20 秒启动探测，保留错误版本和缺件拦截。Windows 虚拟机与安装验证待补。"
+      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗口、远程桌面和独立侧栏改为首次使用时创建。隔离登录页未再发现数据库未就绪报错。已接打包校验、远程采集重试、随包技能批号核对。普通开发启动按上游等待 180 秒，监护终端模式未接。开发态曾多次触发 30 秒自动重载。取消三窗预热后隔离冷启动样本首屏 26.176 秒，未重载，仍需复核稳定性。 已接设置、预览和二级路由按需加载，仍保留首次加载和搜索定位验证。 首次随包检查同步上游 20 秒启动探测，保留错误版本和缺件拦截。Windows 虚拟机与安装验证待补。 补充整版合并演练。对无共同历史的仓库显式提供共同版本参照，仅用于预演。"
     },
     {
       "scope": [
