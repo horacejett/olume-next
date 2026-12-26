@@ -400,7 +400,9 @@ export function AddRemoteProjectDialog({
             height: noTargets ? undefined : 660,
             maxHeight: '88vh',
           }}
-          onEscapeKeyDown={busy ? (e) => e.preventDefault() : undefined}
+          onEscapeKeyDown={(e) => {
+            if (busy || e.isComposing || e.keyCode === 229) e.preventDefault();
+          }}
           onInteractOutside={busy ? (e) => e.preventDefault() : undefined}
           onOpenAutoFocus={(e) => {
             // Radix 默认聚焦内容区首个可聚焦元素(这里是关闭 X)。覆盖成聚焦目标选择器,
@@ -616,7 +618,8 @@ export function AddRemoteProjectDialog({
                           value={path}
                           onChange={(e) => setPath(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.nativeEvent.isComposing && adapter) {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                            if (e.key === 'Enter' && adapter) {
                               void refreshList(adapter, path);
                             }
                           }}

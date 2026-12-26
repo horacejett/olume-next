@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ProjectNode,
@@ -106,5 +106,24 @@ describe('project lamp after upstream sidebar merge', () => {
     const header = container.querySelector('[data-project-header]')!;
     expect(header.querySelectorAll('.rounded-full').length).toBe(0);
     expect(header.querySelector('.session-status-breathing')).toBeNull();
+  });
+});
+
+describe('project alias input method', () => {
+  it.each([{ isComposing: true }, { keyCode: 229 }])('preserves an uncommitted project name for %j', (composing) => {
+    const inputProps = props();
+    const { container } = render(<ProjectNode {...inputProps} />);
+    fireEvent.doubleClick(container.querySelector('[data-project-header]')!);
+    const input = screen.getByLabelText('ccAgent.sidebar.projectAlias.inputLabel') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'xiang mu' } });
+    fireEvent.keyDown(input, { key: 'Enter', ...composing });
+    fireEvent.keyDown(input, { key: 'Escape', ...composing });
+    expect(input.isConnected).toBe(true);
+    expect(input.value).toBe('xiang mu');
+    expect(inputProps.onRenameProject).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '项目' } });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+    expect(inputProps.onRenameProject).toHaveBeenCalledExactlyOnceWith(inputProps.project, '项目');
+    expect(inputProps.onToggle).not.toHaveBeenCalled();
   });
 });

@@ -461,7 +461,8 @@ const ProjectHeader = memo(function ProjectHeader({
               onBlur={() => void commitRename()}
               onKeyDown={(e) => {
                 e.stopPropagation();
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === 'Enter') {
                   e.preventDefault();
                   void commitRename();
                 }
