@@ -26,7 +26,7 @@
 import path from 'node:path';
 import { open, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { FILE_INLINE_MAX_BYTES, isScopedPeer } from '@cindy/device-link';
+import { FILE_INLINE_MAX_BYTES, FILE_PEER_MAX_BYTES, isScopedPeer, validFileVersion, type MediaFileExportRequest } from '@cindy/device-link';
 
 import * as imageCacheStore from '../imageCacheStore.js';
 import * as videoCacheStore from '../videoCacheStore.js';
@@ -34,14 +34,16 @@ import * as cindyMediaBlobStore from '../cindy-media/blobStore.js';
 import { getSensitiveMediaBlocklist, isPathAllowedAgainst } from '../filePathPolicy.js';
 import { materializeSshRemoteMedia } from '../file-browser/ssh-media.js';
 import { getSessionFsSnapshot } from '../localDb/ipc/sessions.js';
-import { mimeOf, uploadLocalFile } from './mediaTransfer.js';
+import { mimeOf, removeRemote, uploadLocalFile } from './mediaTransfer.js';
 import { createLogger } from '../logger.js';
 import { getDeviceLinkInvokeContext } from './invoke-context.js';
 import { agentNetMediaCacheScope, agentNetMediaDestination, assertLegacyMediaAllowed, captureAgentNetMediaGuard, isAgentNetMediaReference } from './agentNetMediaRouting.js';
 import { sharedTaskMediaId, withSharedTaskMedia } from './sharedTaskMediaContext.js';
 import { assertSharedTaskMedia } from './sharedTaskMediaAccess.js';
 import { fileVersion, readFileVersion } from './fileVersion.js';
-import { activeOwnerScopeKey } from '../appSessionState.js';
+import { activeOwnerScopeKey, onAppSessionInvalidated } from '../appSessionState.js';
+import { mediaFileExport, startMediaFileExport } from './mediaFileExportCore.js';
+import { onRemoteControlAccessChanged, deviceAccessGeneration, remoteControlAccessGeneration, isControllerAccessAllowed } from './remoteControlAccess.js';
 import { readPreparedMedia } from './mediaReadCore.js';
 
 const log = createLogger('device-link:mediaFetch');
@@ -76,6 +78,9 @@ export interface MediaFetchResult {
    */
   inlineBase64?: string;
   transferRequired?: boolean;
+  supportsFileExport?: true;
+  transferId?: string;
+  uploaded?: number;
   playbackBase64?: string;
   playbackOffset?: number;
   version?: string;
@@ -468,9 +473,32 @@ async function fetchLocalMediaForOwner(arg: unknown, assertCurrent: () => void):
           mediaStart?: unknown;
           inlineOriginal?: unknown;
           playbackRange?: unknown;
+          videoCompat?: unknown;
+          fileExport?: MediaFileExportRequest;
         })
       : {};
+  const request = record.fileExport;
   const peer = agentNetMediaDestination();
+  const canExport = peer && !isScopedPeer(peer) && !getDeviceLinkInvokeContext()?.sharedTask && !sharedTaskMediaId();
+  if (request !== undefined) {
+    if (!canExport || !request || typeof request !== 'object') throw new Error('FILE_EXPORT_UNAVAILABLE');
+    if (request.action !== 'start') {
+      const job = mediaFileExport(peer, request.transferId);
+      const empty = { ossKey: '', size: 0, mimeType: '' };
+      if (request.action === 'status') return { ...empty, ...await job.poll() };
+      if (request.action === 'accept') await job.accept();
+      else if (request.action === 'cancel') job.cancel();
+      else throw new Error('FILE_EXPORT_UNAVAILABLE');
+      return empty;
+    }
+    if (!validFileVersion(request.version) || record.thumbnail || record.prepareOnly || record.videoCompat)
+      throw new Error('FILE_EXPORT_UNAVAILABLE');
+  }
+  const localFile = canExport && typeof record.url === 'string' && /^xdt-file:\/\/open\?path=[^&#]+$/.test(record.url);
+  if (request && !localFile) throw new Error('FILE_EXPORT_UNAVAILABLE');
+  const generation = request && peer
+    ? { global: remoteControlAccessGeneration(), device: deviceAccessGeneration(peer) }
+    : null;
   const { absPath, mimeType, uploadExtHint, maxBytes, sourceVersion } = await resolveAuthorizedMedia(arg);
   assertCurrent();
   const url = record.url as string;
@@ -484,8 +512,7 @@ async function fetchLocalMediaForOwner(arg: unknown, assertCurrent: () => void):
       if (!before.isFile()) throw new Error('REMOTE_FILE_NOT_REGULAR');
       if (maxBytes !== null && before.size > maxBytes) throw new Error('REMOTE_FILE_TOO_LARGE');
       // 由调度层指定接收设备。仅同账号连接使用带内容校验的首帧与分段协议。
-      const personal = peer && !isScopedPeer(peer) && !sharedTask && !mediaScope;
-      const identity = personal ? await readFileVersion(file, absPath, before, sourceVersion) : undefined;
+      const identity = canExport ? await readFileVersion(file, absPath, before, sourceVersion) : undefined;
       const result = {
         ossKey: '',
         size: before.size,
@@ -494,7 +521,7 @@ async function fetchLocalMediaForOwner(arg: unknown, assertCurrent: () => void):
           mimeType ??
           mimeOf((uploadExtHint ?? path.extname(absPath)).replace(/^\./, '').toLowerCase()),
       };
-      if (identity && record.metadataOnly === true &&
+      if (identity && !request && record.metadataOnly === true &&
           (record.mediaStart !== undefined || record.playbackRange !== undefined)) {
         const prepared = await readPreparedMedia(record, result, file, identity, absPath, sourceVersion);
         assertCurrent();
@@ -503,7 +530,9 @@ async function fetchLocalMediaForOwner(arg: unknown, assertCurrent: () => void):
       }
       if (record.metadataOnly === true || before.size > FILE_INLINE_MAX_BYTES) {
         log.debug(`media:fetch prepare → transfer size=${before.size} mime=${result.mimeType}`);
-        return { ...result, transferRequired: true };
+        const supportsExport = localFile && !record.videoCompat && !record.thumbnail &&
+          before.size > FILE_INLINE_MAX_BYTES && before.size <= FILE_PEER_MAX_BYTES;
+        return { ...result, transferRequired: true, ...(supportsExport ? { supportsFileExport: true as const } : {}) };
       }
       // Bounded read: a growing file cannot allocate an unbounded relay response.
       const bytes = identity?.bytes ?? Buffer.alloc(before.size);
@@ -522,6 +551,39 @@ async function fetchLocalMediaForOwner(arg: unknown, assertCurrent: () => void):
       await file.close();
     }
   };
+  if (request && peer && generation) {
+    const transportScope = agentNetMediaCacheScope();
+    const owner = assertCurrent;
+    const check = () => {
+      owner();
+      if (generation.global !== remoteControlAccessGeneration() || generation.device !== deviceAccessGeneration(peer)
+        || !isControllerAccessAllowed(peer) || transportScope !== agentNetMediaCacheScope()) throw new Error('ACCESS_REVOKED');
+    };
+    const metadata = await prepareLocalFile();
+    if (!metadata.supportsFileExport || metadata.version !== request.version) throw new Error('FILE_PEER_CHANGED');
+    return { ...metadata, ...startMediaFileExport({
+      peer, metadata, assertCurrent: check,
+      onRevoke: cancel => {
+        const unsubscribeSession = onAppSessionInvalidated(cancel);
+        const unsubscribeAccess = onRemoteControlAccessChanged(scope => {
+          if (scope === 'all' || scope.deviceId === peer) cancel();
+        });
+        return () => {
+          unsubscribeAccess();
+          unsubscribeSession();
+        };
+      },
+      upload: (signal, onProgress) => uploadLocalFile(absPath, {
+        assertCurrent: owner, signal, onProgress, maxBytes: metadata.size, extHint: uploadExtHint,
+      }),
+      verify: async () => {
+        const current = await resolveAuthorizedMedia({ url });
+        if (absPath !== current.absPath || (await prepareLocalFile()).version !== metadata.version)
+          throw new Error('FILE_PEER_CHANGED');
+      },
+      discard: key => { void removeRemote(key, owner); },
+    }) };
+  }
   if (record.thumbnail === true && canThumbnail(absPath, mimeType)) {
     try {
       // 输入体量护栏:病态大图(> 48MB)解码成本失控,直接放弃缩图走原图路径;

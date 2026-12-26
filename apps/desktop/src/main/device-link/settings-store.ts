@@ -46,11 +46,60 @@ export interface DeviceLinkSettings {
   keepAwake: boolean;
   /** 被撤销访问权限的控制端 deviceId 列表(逐设备黑名单)。 */
   revokedControllers: string[];
+  /** 关闭远控或撤销设备后，即使马上重新授权，旧导出也不能继续。 */
+  remoteControlRevocationVersion?: number;
+  controllerRevocationSeq?: number;
+  controllerRevocationFloor?: number;
+  controllerRevocationVersions?: Record<string, number>;
   /** 本机主动关闭控制的目标设备 deviceId 列表(控制端本地偏好)。 */
   disabledControlDeviceIds: string[];
   /** deviceId → last known non-placeholder display name, local-only cache. */
   lastKnownDeviceNames: Record<string, string>;
 }
+
+const maxControllerRevocationVersions = 4096;
+
+function normalizeRevocationVersion(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) return undefined;
+  return raw;
+}
+
+function normalizeControllerRevocationState(
+  rawSeq: unknown,
+  rawFloor: unknown,
+  rawVersions: unknown,
+): {
+  seq: number | undefined;
+  floor: number | undefined;
+  versions: Record<string, number> | undefined;
+} {
+  let floor = normalizeRevocationVersion(rawFloor) ?? 0;
+  const entries: Array<[string, number]> = [];
+  if (rawVersions && typeof rawVersions === 'object' && !Array.isArray(rawVersions)) {
+    for (const [deviceId, version] of Object.entries(rawVersions as Record<string, unknown>)) {
+      if (!deviceId || typeof version !== 'number' || !Number.isSafeInteger(version) || version <= 0) continue;
+      entries.push([deviceId, version]);
+    }
+  }
+  entries.sort((a, b) => a[1] - b[1]);
+  while (entries.length > maxControllerRevocationVersions) {
+    const [, evictedVersion] = entries.shift()!;
+    if (evictedVersion > floor) floor = evictedVersion;
+  }
+  let maxVersion = floor;
+  const out = new Map<string, number>();
+  for (const [deviceId, version] of entries) {
+    if (version > maxVersion) maxVersion = version;
+    out.set(deviceId, version);
+  }
+  const seq = Math.max(normalizeRevocationVersion(rawSeq) ?? 0, maxVersion);
+  return {
+    seq: seq > 0 ? seq : undefined,
+    floor: floor > 0 ? floor : undefined,
+    versions: out.size > 0 ? Object.fromEntries(out) : undefined,
+  };
+}
+
 
 const DEFAULTS: DeviceLinkSettings = {
   remoteDesktopEnabled: false,
@@ -68,11 +117,25 @@ function settingsFilePath(): string {
 function normalize(raw: unknown): DeviceLinkSettings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULTS };
   const r = raw as Record<string, unknown>;
+  const {
+    seq: controllerRevocationSeq,
+    floor: controllerRevocationFloor,
+    versions: controllerRevocationVersions,
+  } = normalizeControllerRevocationState(
+    r.controllerRevocationSeq,
+    r.controllerRevocationFloor,
+    r.controllerRevocationVersions,
+  );
+  const remoteControlRevocationVersion = normalizeRevocationVersion(r.remoteControlRevocationVersion);
   const peerPathPreferences = normalizePeerPathPreferences(r.peerPathPreferences);
   return {
     ...(r.agentNetEnabled === true ? { agentNetEnabled: true } : {}),
     ...(r.agentNetOnlyEncrypted === true ? { agentNetOnlyEncrypted: true } : {}),
     ...(r.agentNetRemoved === true ? { agentNetRemoved: true } : {}),
+    ...(remoteControlRevocationVersion ? { remoteControlRevocationVersion } : {}),
+    ...(controllerRevocationSeq ? { controllerRevocationSeq } : {}),
+    ...(controllerRevocationFloor ? { controllerRevocationFloor } : {}),
+    ...(controllerRevocationVersions ? { controllerRevocationVersions } : {}),
     ...(peerPathPreferences ? { peerPathPreferences } : {}),
     remoteDesktopEnabled: r.remoteDesktopEnabled === true,
     remoteControlEnabled: r.remoteControlEnabled === true,
@@ -264,7 +327,44 @@ function writeMergedOnce<K extends keyof DeviceLinkSettings>(
   cachedMtimeMs = null;
   const current = readDeviceLinkSettings();
   const nextValue = updater(current[key]);
-  const next = { ...current, [key]: nextValue };
+  const next: DeviceLinkSettings = { ...current, [key]: nextValue };
+  if (key === 'remoteControlEnabled') {
+    if (current.remoteControlEnabled && nextValue === false) {
+      next.remoteControlRevocationVersion = (current.remoteControlRevocationVersion ?? 0) + 1;
+    }
+  } else if (key === 'revokedControllers') {
+    const prevRevoked = new Set(current.revokedControllers);
+    const nextRevoked = Array.isArray(nextValue)
+      ? nextValue.filter((x): x is string => typeof x === 'string')
+      : [];
+    const added = [...new Set(nextRevoked)].filter((id) => id && !prevRevoked.has(id));
+    if (added.length > 0) {
+      const sortedExisting = Object.entries(current.controllerRevocationVersions ?? {}).sort(
+        (a, b) => a[1] - b[1],
+      );
+      const versions = new Map<string, number>(sortedExisting);
+      let floor = current.controllerRevocationFloor ?? 0;
+      let seq = Math.max(current.controllerRevocationSeq ?? 0, floor);
+      for (const v of versions.values()) {
+        if (v > seq) seq = v;
+      }
+      for (const deviceId of added) {
+        seq += 1;
+        versions.delete(deviceId);
+        while (versions.size >= maxControllerRevocationVersions) {
+          const [evictedId, evictedVersion] = versions.entries().next().value!;
+          versions.delete(evictedId);
+          if (evictedVersion > floor) floor = evictedVersion;
+        }
+        versions.set(deviceId, seq);
+      }
+      next.controllerRevocationSeq = seq;
+      if (floor > 0) next.controllerRevocationFloor = floor;
+      if (versions.size > 0) {
+        next.controllerRevocationVersions = Object.fromEntries(versions);
+      }
+    }
+  }
   const tmp = `${file}.${process.pid}.${tag}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
   fs.renameSync(tmp, file);

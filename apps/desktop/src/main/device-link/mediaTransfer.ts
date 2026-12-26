@@ -120,12 +120,16 @@ async function presignPut(
   size: number,
   ext: string,
   contentType: string,
+  assertCurrent?: () => void,
 ): Promise<PresignPutResponse> {
   assertLegacyMediaAllowed();
   requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
+  const body = { size, ext, contentType, ...(sharedTaskMediaId() ? { sharedTaskId: sharedTaskMediaId() } : {}) };
   return deviceLinkApiFetch<PresignPutResponse>(PRESIGN_PUT_PATH, {
     method: 'POST',
-    body: { size, ext, contentType, ...(sharedTaskMediaId() ? { sharedTaskId: sharedTaskMediaId() } : {}) },
+    body,
+    // OLUME 的请求层在 401 重试时也会调用 bodyFactory，换号后不得重签旧任务。
+    ...(assertCurrent && { bodyFactory: () => { assertCurrent(); return body; } }),
   });
 }
 
@@ -297,6 +301,7 @@ async function putBytesToOss(
   bodySource: OssPutBodySource,
   contentType: string,
   signal?: AbortSignal,
+  assertCurrent?: () => void,
 ): Promise<void> {
   const host = hostOf(putUrl);
   const headers: Record<string, string> = {
@@ -310,6 +315,7 @@ async function putBytesToOss(
     let body: OssPutBody;
     try {
       if (bodySource.verify) await bodySource.verify();
+      assertCurrent?.();
       body = bodySource.create();
     } catch (err) {
       throw new NonRetriableOssPutError(err);
@@ -475,7 +481,8 @@ export async function uploadLocalFile(
     } finally { await handle.close(); }
   }
   // A presign creates no object, so a result that arrives after cancellation needs no cleanup.
-  const { putUrl, key } = await abortable(presignPut(size, ext, contentType), opts.signal);
+  const { putUrl, key } = await abortable(presignPut(size, ext, contentType, opts.assertCurrent), opts.signal);
+  opts.assertCurrent?.();
   let sha256: string;
   // One per streaming attempt (a transport retry opens the file again): all must release it.
   const sourcesClosed: Promise<void>[] = [];
@@ -515,6 +522,7 @@ export async function uploadLocalFile(
         { create: () => exactArrayBuffer(buf) },
         contentType,
         opts.signal,
+        opts.assertCurrent,
       );
       opts.onProgress?.(size);
     } else {
@@ -548,6 +556,8 @@ export async function uploadLocalFile(
           };
           const counter = new Transform({
             transform(chunk: Buffer, _enc, cb) {
+              try { opts.assertCurrent?.(); }
+              catch (error) { current.sourceError = error; cb(error as Error); return; }
               current.sent += chunk.length;
               if (opts.maxBytes !== undefined && current.sent > size) {
                 const error = new Error('REMOTE_FILE_TOO_LARGE');
@@ -581,7 +591,7 @@ export async function uploadLocalFile(
         // 已缓冲的数据,每次换栈上传都漏一个。
         dispose: () => attempts.at(-1)?.dispose(),
       };
-      await putBytesToOss(putUrl, bodySource, contentType, opts.signal);
+      await putBytesToOss(putUrl, bodySource, contentType, opts.signal, opts.assertCurrent);
       const uploadedAttempt = attempts.at(-1);
       if (!uploadedAttempt || uploadedAttempt.sent !== size) {
         // Cleanup is centralized below so transport and source-stream errors use the same path.
@@ -592,10 +602,11 @@ export async function uploadLocalFile(
       if (!uploadedAttempt.sha256) throw new Error('上传流未读完，无法确认字节摘要');
       sha256 = uploadedAttempt.sha256;
     }
+    opts.assertCurrent?.();
   } catch (error) {
     // Cleanup is best-effort after every post-presign transfer failure; a cancelled upload
     // does not wait for it.
-    const removing = removeRemote(key);
+    const removing = removeRemote(key, opts.assertCurrent);
     // A cancelled upload skips the network wait but still returns only after the file is closed,
     // so the caller can delete it at once (Windows cannot remove an open file).
     await (opts.signal?.aborted ? Promise.all(sourcesClosed) : removing);
@@ -730,8 +741,10 @@ export const { downloadToFile } = createMediaDownload({
 
 /** 删除中转对象(relay 校验 ownership 后删 OSS;对象不存在幂等)。失败仅 warn 不抛——
  *  清理是 best-effort,失败让 OSS 生命周期规则兜底,不应阻断主流程。 */
-export async function removeRemote(key: string): Promise<void> {
+export async function removeRemote(key: string, assertCurrent?: () => void): Promise<void> {
   try {
+    // 换号后不能使用新账号清理旧账号的临时对象，交由原存储生命周期回收。
+    assertCurrent?.();
     requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
     if (isAgentNetMediaReference(key)) {
       await removeThroughAgentNet(key);
@@ -740,6 +753,7 @@ export async function removeRemote(key: string): Promise<void> {
     await deviceLinkApiFetch<{ deleted: boolean }>(DELETE_PATH, {
       method: 'DELETE',
       body: { key },
+      ...(assertCurrent && { bodyFactory: () => { assertCurrent(); return { key }; } }),
       // Best-effort (the OSS lifecycle rule is the backstop): never let an unresponsive relay
       // hold up the upload failure or copy cancellation waiting on it.
       timeoutMs: REMOVE_REMOTE_TIMEOUT_MS,
