@@ -77,7 +77,10 @@ describe('local catalog recovery lifecycle', () => {
     mocks.cachedProviders.mockReturnValue(null);
     events = new EventTarget();
     vi.stubGlobal('window', events);
-    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+    vi.stubGlobal('document', Object.assign(new EventTarget(), {
+      visibilityState: 'visible',
+      documentElement: { hasAttribute: () => false, setAttribute: vi.fn(), removeAttribute: vi.fn() },
+    }));
     stop = startLocalCatalogRecovery();
   });
 
@@ -194,6 +197,26 @@ describe('local catalog recovery lifecycle', () => {
     mocks.initializeVisibility.mockResolvedValue(true);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(mocks.commitProviders).toHaveBeenCalledOnce();
+  });
+
+  it('retries failed model sources only when the window is visible and online', () => {
+    const requestProviderModelsAutoRefresh = vi.fn().mockResolvedValue(undefined);
+    Object.assign(window, { electronAPI: { maker: { requestProviderModelsAutoRefresh } } });
+    mocks.cachedProviders.mockReturnValue(snapshot);
+    events.dispatchEvent(new Event('focus'));
+    Object.assign(document, { visibilityState: 'hidden' });
+    events.dispatchEvent(new Event('online'));
+    Object.assign(document, { visibilityState: 'visible' });
+    Object.assign(window, { __xdtHiddenAnimationGateLastHidden: true });
+    events.dispatchEvent(new Event('online'));
+    expect(requestProviderModelsAutoRefresh).not.toHaveBeenCalled();
+    Object.assign(window, { __xdtHiddenAnimationGateLastHidden: false });
+    events.dispatchEvent(new Event('online'));
+    expect(requestProviderModelsAutoRefresh).toHaveBeenCalledExactlyOnceWith('network-restored');
+    stop();
+    stop = () => {};
+    events.dispatchEvent(new Event('online'));
+    expect(requestProviderModelsAutoRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('removes retry timers and window listeners when the owning UI is disposed', async () => {

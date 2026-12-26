@@ -5812,6 +5812,23 @@ describe('CodexAgent.refreshLocalModels', () => {
       .toEqual(['gpt-5.6', 'gpt-5.5']);
   });
 
+  it.each([null, 'next'])('rejects late model/list pages after an account change (cursor %s)', async nextCursor => {
+    const onCodexLocalModelsListed = vi.fn();
+    const agent = new CodexAgent(createDeps({}, { onCodexLocalModelsListed }));
+    let current = true;
+    const host = installFakeHost(agent, (method) => {
+      if (method !== Method.ModelList) return undefined;
+      current = false;
+      return { data: [{ id: 'gpt-6.3-astra', model: 'gpt-6.3-astra' }], nextCursor };
+    });
+    (agent as unknown as { hosts: Map<string, unknown> }).hosts.set('local', host);
+    await expect(agent.refreshLocalModels({
+      assertCurrent: () => { if (!current) throw new Error('Account changed'); },
+    })).rejects.toThrow('Account changed');
+    expect(host.request.mock.calls.filter(([method]) => method === Method.ModelList)).toHaveLength(1);
+    expect(onCodexLocalModelsListed).not.toHaveBeenCalled();
+  });
+
   it('rejects a repeated cursor without publishing a partial snapshot', async () => {
     const onCodexLocalModelsListed = vi.fn();
     const agent = new CodexAgent(createDeps({}, { onCodexLocalModelsListed }));
@@ -8018,6 +8035,7 @@ describe('CodexAgent send', () => {
           if (request.method !== Method.TurnStart) return write(line);
           efforts.push(request.params.effort);
           const { threadId } = request.params;
+          expect(request.params.model).toBe('gpt-6.3-astra');
           transport.emitMockLine({ id: request.id, result: { turn: { id: 'turn-persistent' } } });
           transport.emitMockLine({ method: 'turn/started', params: { threadId, turn: { id: 'turn-persistent', status: 'inProgress' } } });
           transport.emitMockLine({ method: 'turn/completed', params: { threadId, turn: { id: 'turn-persistent', status: 'completed' } } });
@@ -8040,6 +8058,7 @@ describe('CodexAgent send', () => {
     };
 
     try {
+      expect(await runTurn('codex-rs/0.180.0')).toBe('persistent');
       expect(await runTurn('codex-rs/0.177.1')).toBe('persistent');
       expect(await runTurn('codex-rs/0.176.9')).toBe('ultra');
     } finally {

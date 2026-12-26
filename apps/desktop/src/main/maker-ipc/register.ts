@@ -1234,6 +1234,7 @@ import {
 } from '../maker-host/provider-route.js';
 import { refreshXaiModelsFromHttp } from '../maker-host/model-discovery/xai.js';
 import { refreshBuiltinProviderModels, refreshModelsWithCatalog } from '../maker-host/provider-model-refresh.js';
+import { refreshStandaloneCodexModels } from '../maker-host/standaloneCodexRefresh.js';
 import {
   configureProviderModelAutoRefresh,
   refreshProviderModelsManually,
@@ -7257,6 +7258,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     refreshCatalog: async () => {
       await refreshActiveCatalogFromSource();
     },
+    refreshStandaloneCodex: (providerId, assertCurrent) =>
+      refreshStandaloneCodexModels(providerId, assertCurrent, options =>
+        maker.refreshAgentLocalModels('codex', options)),
     refreshProvider: (providerId) =>
       refreshBuiltinProviderModels(providerId, {
         refreshXd: options.refreshXdGatewayModels,
@@ -7329,10 +7333,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       }
       if (isCodexAccountProvider(spec.savedProviderId)) {
         if (spec.agent !== 'codex') throw new Error('Codex account model discovery requires Codex');
+        const generation = getActiveAppSession().generation;
         const applied = await refreshModelsWithCatalog({
           refreshCatalog: refreshActiveCatalogFromSource,
           refreshModels: () => maker.refreshAgentLocalModels('codex', {
             credentialMode: 'oauth-bearer', providerId: spec.savedProviderId!,
+            assertCurrent: () => {
+              if (isAppSessionBoundaryPending() || getActiveAppSession().generation !== generation) {
+                throw new Error('Account changed during model discovery');
+              }
+            },
           }),
           getScopeKey: () => getActiveAppSession().generation,
         });
