@@ -269,7 +269,8 @@ export function writeImChatSettings(
   } else delete bots[botId];
   assertWriter?.();
   writeDocument(channel, { version: VERSION, bots }, rootPath);
-  if (members !== true && memberGrants.get(channel)?.file === filePath(channel, rootPath)) {
+  if ((members !== true || (previous?.permissionMode ?? null) !== next.permissionMode) &&
+      memberGrants.get(channel)?.file === filePath(channel, rootPath)) {
     memberGrants.get(channel)?.keys.delete(botId + '\n' + chatId);
   }
   return keep ? next : null;

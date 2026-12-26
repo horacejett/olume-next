@@ -39,6 +39,8 @@ import {
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { BOT_INACTIVE_INPUT_MESSAGE } from '../../maker-ipc/botSessionInputGuard';
+import { prepareBotPermissionDispatch } from '../../maker-ipc/botPermissionDispatch';
+import { beginTemporaryImPermission, temporaryImPermissionForDispatch, withImPermissionAttempt } from './temporaryTurnPermission';
 import { ImAccountScopeClosedError, captureImAccountGeneration, isImAccountGenerationCurrent, isImAccountScopeClosedError } from '../accountBoundary';
 import { bindRuntimeRecoveryNotice } from './runtimeRecoveryNotice';
 import { bindInputHandoffChannelNotice } from './inputHandoffChannelNotice';
@@ -57,6 +59,14 @@ import { hasSessionPermissionUpdates } from '@cindy/maker-core';
  */
 const GROUP_APPROVAL_OWNER_DM_NOTE =
   '🔐 群聊里的任务需要你授权。授权卡不会发到群里，在这里确认即可。';
+
+function groupApprovalOwnerDmOptions(sourceMessageId?: string) {
+  return {
+    deliverToOwnerDm: true,
+    ownerDmNote: GROUP_APPROVAL_OWNER_DM_NOTE,
+    ...(sourceMessageId !== undefined ? { ownerDmSourceMessageId: sourceMessageId } : {}),
+  };
+}
 
 import { eq } from 'drizzle-orm';
 import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';
@@ -334,6 +344,8 @@ interface TurnState {
  */
 interface QueuedSend {
   guestCapped?: boolean;
+  memberMode?: 'ask' | 'auto';
+  memberLane?: { botId: string; routeKey: string };
   contextSnapshot?: ImContextSnapshot;
   /** 谁、在哪说的(存给界面, 见 ImMessageSource.origin)。 */
   messageOrigin?: ImMessageOrigin;
@@ -498,6 +510,7 @@ type DefaultRouteTargetResolution =
 export interface ImRunAgentTurnArgs {
   /** Set only after the personal group source, sender and membership were checked. */
   personalGroupMember?: true;
+  memberMode?: 'ask' | 'auto';
   beforeProviderStart?: () => Promise<void>;
   isInputCurrent?: () => boolean;
   sourceDescription?: string;
@@ -1149,7 +1162,7 @@ export function createTurnRunner(
       }
     }
     if (args.isInputCurrent?.() === false) {
-      await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
+      if (!guestCapped) await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
       return { kind: 'rejected', reason: 'aborted' };
     }
 
@@ -1190,10 +1203,22 @@ export function createTurnRunner(
       target = created.target;
     }
     if (args.isInputCurrent?.() === false) {
-      await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
+      if (!guestCapped) await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
       return { kind: 'rejected', reason: 'aborted' };
     }
+    let memberLane: QueuedSend['memberLane'];
     if (guestCapped) {
+      const boundBot = companionBotIdFor(botContextId);
+      if (boundBot || target.botOwned) {
+        const lane = adapter.companionLane?.(userId);
+        if (!boundBot || target.botOwned?.botId !== boundBot || target.botOwned.lane !== 'channel' ||
+            (channel !== 'wecom' && channel !== 'feishu') || lane?.kind !== 'group' ||
+            lane.chatId !== imChatIdOfLane(channel, userId)) {
+          await discardHandedOverAck(userMessageId, args.ackReactionIdPromise);
+          return { kind: 'rejected', reason: 'aborted' };
+        }
+        memberLane = { botId: boundBot, routeKey: companionLaneRouteKey(channel, botContextId, lane) };
+      }
       const queuedGuests = sessionStates.get(target.row.id)?.sendQueue
         .filter((item) => item.guestCapped === true).length ?? 0;
       if (queuedGuests >= IM_CHAT_MEMBER_QUEUE_LIMIT) {
@@ -1474,7 +1499,7 @@ export function createTurnRunner(
       replyContext: args.replyContext,
     });
     const item: QueuedSend = {
-      ...(guestCapped ? { guestCapped: true } : {}),
+      ...(guestCapped ? { guestCapped: true, memberMode: args.memberMode ?? 'auto', memberLane } : {}),
       contextSnapshot: args.contextSnapshot,
       ...(args.messageOrigin ? { messageOrigin: args.messageOrigin } : {}),
       ...(autoReviewReferences ? { autoReviewReferences } : {}),
@@ -1815,7 +1840,12 @@ export function createTurnRunner(
         return { kind: 'rejected', reason: 'aborted' };
       }
 
-      const sendResult = await state.makerSession.send(outgoingMessage as typeof item.userMessage, {
+      const session = state.makerSession;
+      const isCurrent = () => sessionStates.get(rowId) === state && state.makerSession === session &&
+        state.queue.includes(item.turn) && item.turn.isInputCurrent?.() === true;
+      let assertReserved: (() => void) | undefined;
+      let assertAccepted: (() => void) | undefined;
+      const send = () => session.send(outgoingMessage as typeof item.userMessage, {
         planMode: false,
         // IM owns successful replies, including turns in an attached desktop task.
         origin: { kind: 'user', surface: 'im' },
@@ -1828,6 +1858,29 @@ export function createTurnRunner(
           ...(item.autoReviewReferences ? { autoReviewReferences: item.autoReviewReferences } : {}),
         },
         ...(effectiveTurnPolicy ? { turnPermissionPolicy: effectiveTurnPolicy } : {}),
+        ...(item.guestCapped ? {
+          afterTurnReserved: async () => {
+            await beginTemporaryImPermission(session, cleanup => {
+              item.turn.hostTurnLeaseRelease = cleanup;
+            }, err => {
+              log.warn(`temporary IM permission cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
+            }, { mode: item.memberMode, enforceTurnPolicy: true, isCurrent });
+            if (item.memberLane) {
+              assertReserved = await prepareBotPermissionDispatch(session, item.memberLane);
+              assertReserved();
+            }
+          },
+          onDispatching: () => {
+            const limit = temporaryImPermissionForDispatch(session);
+            const live = session.stablePermissionModeState;
+            if (!isCurrent() || !limit || !live || limit.mode !== live.mode || limit.generation !== live.generation) {
+              throw new ImAccountScopeClosedError();
+            }
+            if (item.memberLane && (!assertReserved || !assertAccepted)) throw new ImAccountScopeClosedError();
+            assertReserved?.();
+            assertAccepted?.();
+          },
+        } : {}),
         beforeProviderStart: async () => {
           if (item.turn.isInputCurrent?.() === false) throw new ImAccountScopeClosedError();
           const noticeSession = state.makerSession;
@@ -1846,7 +1899,7 @@ export function createTurnRunner(
           // 终态,堵死"热切到 bypass 让 bridge 直接放行、策略连冒泡机会都没有"的绕过。
           // 两个 surface 都需要:channel 与 desktop 的策略同样必须扛住热切。
           if (effectiveTurnPolicy) {
-            item.turn.hostTurnLeaseRelease = state.makerSession.acquireTurnLease();
+            item.turn.hostTurnLeaseRelease ??= state.makerSession.acquireTurnLease();
           }
           if (item.groupHistoryAccess) {
             item.turn.groupHistoryAccessRelease = beginGroupHistoryAccess({
@@ -1864,15 +1917,27 @@ export function createTurnRunner(
               scope: item.channelToolScope,
             });
           }
+          const permissionGuard = (request: Extract<InteractionRequest, { kind: 'permission' }>): InteractionDecision | null => {
+            const guard = checkChannelDestructiveToolCall(request.toolName, request.input);
+            return guard.destructive
+              ? { kind: 'permission', behavior: 'deny', reason: `[destructiveGuard] ${guard.reason}` }
+              : null;
+          };
+          // Text replies and unbound cards can reach the group. A personal
+          // member's approvals stay on Desktop unless the owner DM is proven.
+          const canDeliverMemberCard = () => isCurrent() && channel === 'feishu' && output.kind === 'rich-card' &&
+            output.im.routesOwnerDmCard?.(userId) === true;
           item.turn.interactionRouteLease =
-            effectiveTurnPolicy?.confirmationSurface === 'desktop'
+            effectiveTurnPolicy && (effectiveTurnPolicy.confirmationSurface === 'desktop' || (item.guestCapped && !canDeliverMemberCard()))
               ? beginInteractionRoute(state.makerSession, {
+                  ...(item.guestCapped ? { isCurrent, permissionGuard } : {}),
                   route: {
                     sessionId: rowId,
                     turnId: item.turn.turnId,
                     origin: effectiveTurnPolicy.origin,
                     interactionSurface: 'desktop',
-                    requesterAuthority: item.requesterIsOwner === true ? 'owner' : 'unknown',
+                    ...(item.guestCapped ? { sourceDescription: item.turn.sourceDescription } : {}),
+                    requesterAuthority: item.guestCapped ? 'guest' : item.requesterIsOwner === true ? 'owner' : 'unknown',
                     ...(effectiveTurnPolicy.confirmationTimeoutMs
                       ? {
                           timeoutMs: effectiveTurnPolicy.confirmationTimeoutMs,
@@ -1892,7 +1957,7 @@ export function createTurnRunner(
                     origin: effectiveTurnPolicy?.origin ?? { kind: 'im', channel },
                     interactionSurface: 'channel-card',
                     sourceDescription: item.turn.sourceDescription,
-                    requesterAuthority: item.requesterIsOwner === true ? 'owner' : 'unknown',
+                    requesterAuthority: item.guestCapped ? 'guest' : item.requesterIsOwner === true ? 'owner' : 'unknown',
                     ...(effectiveTurnPolicy?.confirmationTimeoutMs
                       ? { timeoutMs: effectiveTurnPolicy.confirmationTimeoutMs }
                       : {}),
@@ -1905,13 +1970,10 @@ export function createTurnRunner(
                     userId,
                     item.turn.scopeKey,
                     effectiveTurnPolicy?.confirmationTimeoutMs,
+                    item.guestCapped ? canDeliverMemberCard : undefined,
                   ),
-                  permissionGuard: (request) => {
-                    const guard = checkChannelDestructiveToolCall(request.toolName, request.input);
-                    return guard.destructive
-                      ? { kind: 'permission', behavior: 'deny', reason: `[destructiveGuard] ${guard.reason}` }
-                      : null;
-                  },
+                  permissionGuard,
+                  ...(item.guestCapped ? { isCurrent } : {}),
                   // 文本渠道自己认领掉的不动卡片(它本来就没有卡);其余走
                   // dropInteractionCard —— 作废 pending 的同时把那张卡收口。
                   onCancel: (requestId, decision) =>
@@ -1924,6 +1986,7 @@ export function createTurnRunner(
                     ),
                 });
           await item.beforeProviderStart?.();
+          if (item.guestCapped && !isCurrent()) throw new ImAccountScopeClosedError();
           acceptedAt = Date.now();
         },
         // B' 阶段: 把渠道用户消息也写本地 messages 表 — 跟 desktop renderer
@@ -1971,8 +2034,15 @@ export function createTurnRunner(
             await beginTurnChangeSetAtDispatch(state.makerSession, persisted.clientId);
             turnChangeSetStarted = true;
           }
+          // Archiving or replacing the channel link during acceptance is
+          // independent of a permission edit. Check the actual lane again.
+          if (item.memberLane) {
+            if (!isCurrent()) throw new ImAccountScopeClosedError();
+            assertAccepted = await prepareBotPermissionDispatch(session, item.memberLane);
+          }
         },
       });
+      const sendResult = await (item.guestCapped ? withImPermissionAttempt(session, send) : send());
       if (pendingHandoff && sendResult.accepted) {
         agentHandoffPending.consume(rowId);
       }
@@ -2009,7 +2079,14 @@ export function createTurnRunner(
       if (isImAccountScopeClosedError(err)) {
         const index = state.queue.indexOf(item.turn);
         if (index >= 0) state.queue.splice(index, 1);
-        throw err;
+        if (!item.guestCapped) throw err;
+        // Revocation can race the reserved turn, even after the interaction
+        // route is installed. Drain and restore without sending a stale reply.
+        item.turn.terminalKind = 'aborted';
+        await completeTurnCallbackAfterAck(item.turn);
+        settleTurnTerminal(item.turn);
+        if (!finishDeferredDetachIfIdle(state) && state.sendQueue.length > 0) armDispatchRetry(state, userId);
+        return { kind: 'rejected', reason: 'aborted' };
       }
       const turnPolicyFailureReason = classifyTurnPermissionPolicySendFailure(err, item, state);
       if (turnPolicyFailureReason) {
@@ -2859,13 +2936,13 @@ export function createTurnRunner(
       .catch(() => null)
       .then(async (reactionId) => {
         // 已被下一次状态切换或收口接管：把现有 token 交给接管者清理。
-        if (turn.ackReactionIdPromise !== next) return reactionId;
+        if (turn.ackReactionIdPromise !== next || turn.isInputCurrent?.() === false) return reactionId;
         try {
           if (reactionId) await im.removeMessageReaction?.(messageId, reactionId);
         } catch {
           return reactionId;
         }
-        if (turn.ackReactionIdPromise !== next) return null;
+        if (turn.ackReactionIdPromise !== next || turn.isInputCurrent?.() === false) return null;
         try {
           return await reactToMessageAutomatically(im, messageId, emoji);
         } catch {
@@ -2907,7 +2984,7 @@ export function createTurnRunner(
     turn.ackReactionIdPromise = null;
     try {
       const reactionId = await promise;
-      if (!reactionId) return;
+      if (!reactionId || turn.isInputCurrent?.() === false) return;
       // 真正跑完的 turn 可把"已收到"替换成结果表情(telegram: 👍/👎;
       // setMessageReaction 整组替换, 旧 ack 一并被顶掉)。
       const terminalEmoji =
@@ -4199,6 +4276,7 @@ export function createTurnRunner(
     userId: string,
     scopeKey?: string,
     confirmationTimeoutMs?: number,
+    canDeliverMemberCard?: () => boolean,
   ) {
     return async (rawReq: InteractionRequest, sharedPermission?: SharedPermission): Promise<InteractionDecision> => {
       // Redact BEFORE anything channel-facing sees the request. This listener
@@ -4304,6 +4382,8 @@ export function createTurnRunner(
         return { kind, behavior: 'deny', reason: denyReason ?? 'no_card' };
       }
 
+      const ownerDmSourceMessageId =
+        sessionStates.get(localSessionId)?.queue[0]?.userMessageId ?? undefined;
       if (req.kind === 'permission' && sharedPermission) {
         const permissionSpec = spec;
         const permissionUi = adapter.ui.cards.permission;
@@ -4314,9 +4394,13 @@ export function createTurnRunner(
           permission: sharedPermission,
           send: async () => {
             await finalizeActiveStream(localSessionId);
+            if (canDeliverMemberCard && !canDeliverMemberCard()) {
+              sharedPermission.settle({ kind: 'permission', behavior: 'deny', reason: 'interaction_route_released' });
+              throw new ImAccountScopeClosedError();
+            }
             const sent = await output.im.sendInteractiveCard(userId, permissionSpec, {
               threadTs: scopeKey,
-              deliverToOwnerDm: true,
+              ...(canDeliverMemberCard ? groupApprovalOwnerDmOptions(ownerDmSourceMessageId) : { deliverToOwnerDm: true }),
             });
             if (!sharedPermission.decision && userId.startsWith('g/') && permissionUi.dmRoutedNotice) {
               const notice = permissionUi.dmRoutedNotice;
@@ -4331,7 +4415,9 @@ export function createTurnRunner(
               ? hasSessionPermissionUpdates(decision) ? permissionUi.resolvedAllowAlways : permissionUi.resolvedAllowOnce
               : isExpiredPermissionDecision(decision) ? '⌛ 本次确认已失效' : permissionUi.resolvedDeny,
           ),
-          update: (messageId, card) => output.im.updateInteractiveCard(messageId, card),
+          update: async (messageId, card) => {
+            if (!canDeliverMemberCard || canDeliverMemberCard()) await output.im.updateInteractiveCard(messageId, card);
+          },
           onError: () => log.warn('shared permission card delivery/update failed'),
         });
       }
@@ -4343,22 +4429,15 @@ export function createTurnRunner(
       // into a card chronologically older than the "✅ 已选择" patch.
       // 深链身份必须在 finalizeActiveStream **之后**照样可用: 它取自本 turn 的
       // userMessageId(业务事实), 与流式 handle 生命周期无关 —— 传输层猜不出这个。
-      const ownerDmSourceMessageId =
-        sessionStates.get(localSessionId)?.queue[0]?.userMessageId ?? undefined;
       await finalizeActiveStream(localSessionId);
+      if (canDeliverMemberCard && !canDeliverMemberCard()) throw new ImAccountScopeClosedError();
 
       let messageId: string;
       try {
         const result = await output.im.sendInteractiveCard(userId, spec, {
           threadTs: scopeKey,
           // 同上: 只有 permission 卡转宿主私聊
-          ...(req.kind === 'permission'
-            ? {
-                deliverToOwnerDm: true,
-                ownerDmNote: GROUP_APPROVAL_OWNER_DM_NOTE,
-                ...(ownerDmSourceMessageId !== undefined ? { ownerDmSourceMessageId } : {}),
-              }
-            : {}),
+          ...(req.kind === 'permission' ? groupApprovalOwnerDmOptions(ownerDmSourceMessageId) : {}),
         });
         messageId = result.messageId;
       } catch (err) {

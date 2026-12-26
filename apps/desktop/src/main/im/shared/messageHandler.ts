@@ -102,6 +102,7 @@ export function createMessageHandler(
     event: IMMessageEvent,
     accountGeneration: ImAccountGeneration,
     checkEvent = event.assertCurrent,
+    memberMode?: 'ask' | 'auto',
   ): Promise<void> {
     checkEvent?.();
     log.info(
@@ -525,7 +526,7 @@ export function createMessageHandler(
         ...(event.protectedContent === true ? { protectedContent: true } : {}),
         ...(turnPermissionPolicy ? { turnPermissionPolicy } : {}),
         ...(groupHistoryAccess ? { groupHistoryAccess } : {}),
-        ...(guest ? { personalGroupMember: true } : {}),
+        ...(guest ? { personalGroupMember: true, memberMode } : {}),
         ...(scopedTools ? { channelToolScope: scopedTools } : {}),
         ...(handedOverAck !== undefined ? { ackReactionIdPromise: handedOverAck } : {}),
         // 早期拒绝终态(missing_auth / credential busy): 本条消息自己开了话题
@@ -625,12 +626,14 @@ export function createMessageHandler(
       // threadScoped 渠道: 同 thread 串行、跨 thread 并行(scopeKey 进锁键);
       // feishu scopeKey 恒 undefined — 键多一个冒号后缀, 行为不变。
       let checkEvent: (() => void) | undefined;
+      let memberMode: 'ask' | 'auto' | undefined;
       if (personalGroup) {
         try {
           const captured = personalGroup.capture(event);
           if (!captured) return;
           event = captured.event;
           checkEvent = captured.assertCurrent;
+          memberMode = captured.memberMode;
         } catch {
           log.info(`drop expired personal message channel=${channel}`);
           return;
@@ -644,7 +647,7 @@ export function createMessageHandler(
         })
         .then(() =>
           runInImAccountGeneration(accountGeneration, () =>
-            processOne(im, event, accountGeneration, checkEvent),
+            processOne(im, event, accountGeneration, checkEvent, memberMode),
           ).catch((err) => {
             if (isImAccountScopeClosedError(err)) {
               log.info(`drop inbound message from stale account generation channel=${channel}`);

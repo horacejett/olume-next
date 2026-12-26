@@ -44,6 +44,37 @@ function makeSession() {
 }
 
 describe('session interaction router', () => {
+  it.each(['desktop', 'channel-card'] as const)('invalidates pending and future member approvals on %s', async surface => {
+    const host = makeSession();
+    let current = true;
+    let approve!: (decision: InteractionDecision) => void;
+    const pending = new Promise<InteractionDecision>(resolve => { approve = resolve; });
+    const desktop = vi.fn<InteractionHandler>(async () => pending);
+    const channel = vi.fn<InteractionHandler>(async () => pending);
+    installDesktopInteractionHandler(host.session, desktop);
+    const common = { sessionId: host.session.id, turnId: 'member-turn', origin: { kind: 'im', channel: 'wecom' } } as const;
+    const lease = beginInteractionRoute(host.session, {
+      isCurrent: () => current,
+      permissionGuard: (req) => req.requestId === 'destructive'
+        ? { kind: 'permission', behavior: 'deny', reason: 'blocked' } : null,
+      ...(surface === 'desktop'
+        ? { route: { ...common, interactionSurface: surface } }
+        : { route: { ...common, interactionSurface: surface }, handle: channel }),
+    });
+    try {
+      await expect(host.dispatch(permission('destructive'))).resolves.toMatchObject({ behavior: 'deny', reason: 'blocked' });
+      expect(desktop).not.toHaveBeenCalled();
+      expect(channel).not.toHaveBeenCalled();
+      const request = host.dispatch(permission('pending'));
+      current = false;
+      approve({ kind: 'permission', behavior: 'allow' });
+      await expect(request).resolves.toMatchObject({ behavior: 'deny' });
+      await expect(host.dispatch(permission('later'))).resolves.toMatchObject({ behavior: 'deny' });
+      expect(desktop).toHaveBeenCalledOnce();
+      expect(channel).toHaveBeenCalledTimes(surface === 'desktop' ? 0 : 1);
+    } finally { lease.release(); }
+  });
+
   it('routes Host download permissions through the active channel without replacing the listener', async () => {
     const host = makeSession();
     const desktop = vi.fn<InteractionHandler>((_request, shared) => shared!.result);

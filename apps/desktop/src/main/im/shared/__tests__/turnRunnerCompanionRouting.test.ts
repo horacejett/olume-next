@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   onSilentStopSettled: vi.fn(() => vi.fn()),
   rejectAllPending: vi.fn(() => []),
   dbSelect: vi.fn(),
+  currentSnapshot: vi.fn((): object | null => null),
 }));
 
 vi.mock('../../../logger', () => ({ createLogger: () => mocks.logger }));
@@ -53,6 +54,7 @@ vi.mock('../../../maker-host/createDesktopProviderService', () => ({
   getDesktopProviderService: () => ({ listProviders: mocks.listProviders }),
 }));
 vi.mock('../../../localDb/client/current', () => ({
+  getCurrentDbClientSnapshot: mocks.currentSnapshot,
   getDbClient: vi.fn(() => ({ drizzle: { select: mocks.dbSelect, update: vi.fn() } })),
 }));
 vi.mock('../../../localDb/schema', () => ({ sessions: {} }));
@@ -99,12 +101,16 @@ function makeSessionHarness(sessionId: string): SessionHarness {
       _message: Parameters<Session['send']>[0],
       opts?: Parameters<Session['send']>[1],
     ): Promise<SessionSendResult> => {
+      await opts?.afterTurnReserved?.();
+      if (opts?.afterTurnReserved) await opts.beforeProviderStart?.();
       await opts?.onAccepted?.();
+      opts?.onDispatching?.();
       return { accepted: true } as SessionSendResult;
     },
   );
   const session = {
     id: sessionId,
+    stablePermissionModeState: { mode: 'ask', generation: 0 },
     workDir: '/tmp/wd',
     agentKind: 'claude-code',
     instanceId: `${sessionId}-instance`,
@@ -716,6 +722,14 @@ describe('turnRunner: connection handed to a companion bot', () => {
 
 describe('personal group member prerequisites', () => {
   function memberRunner() {
+    mocks.currentSnapshot.mockReturnValue({ client: {
+      query: async (sql: string, [id]: [string]) => {
+        if (!botRows.has(id)) return [];
+        return sql.includes('AS routeKey')
+          ? [{ mode: 'ask', role: 'channel', routeKey: id.slice('lane:'.length) }]
+          : [{ botId: binding }];
+      },
+    } });
     return createTurnRunner({
       ...fakeAdapter, channel: 'feishu', turnPolicyOptionalForMode: () => true,
     }, fakeRepo, fakeCards, {

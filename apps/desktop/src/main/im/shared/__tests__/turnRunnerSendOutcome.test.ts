@@ -3,11 +3,15 @@
  * 工厂化改写)— 断言逐条保留, 用 feishu 真实文案包 + 假 adapter 注入, 行为契约
  * 与重构前一致(characterization)。
  */
+import { encodeWecomGroupLane } from '@cindy/im';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createFeishuGroupTurnPermissionPolicy } from '../../feishu/permissionPolicy';
+import { createWecomGuestTurnPermissionPolicy } from '../../wecom/permissionPolicy';
+import { withGuestMemoryConfirmation } from '../channelToolPolicy';
 import {
   Maker,
   Session,
@@ -93,6 +97,7 @@ const mocks = vi.hoisted(() => ({
   resolveXdtImageUrl: vi.fn(),
   generateAndPersistFbotTitle: vi.fn(),
   desktopSessionRows: vi.fn(),
+  currentSnapshot: vi.fn((): object | null => null),
   materializeLocalMarkdownImages: vi.fn(),
   peekGoalInactiveNote: vi.fn(async (): Promise<string | null> => null),
 }));
@@ -114,6 +119,7 @@ vi.mock('../../../maker-host/provider-route', () => ({
 }));
 
 vi.mock('../../../localDb/client/current', () => ({
+  getCurrentDbClientSnapshot: mocks.currentSnapshot,
   getDbClient: vi.fn(() => ({
     drizzle: {
       select: vi.fn(() => ({
@@ -182,6 +188,7 @@ vi.mock('../pendingInteractions', () => ({
   cancelPending: mocks.cancelPending,
   registerPending: mocks.registerPending,
   registerPendingExternal: mocks.registerPendingExternal,
+  forgetSharedPending: vi.fn(),
   rejectAllPending: mocks.rejectAllPending,
 }));
 
@@ -198,7 +205,7 @@ vi.mock('../fbotTitle', () => ({
   generateAndPersistFbotTitle: mocks.generateAndPersistFbotTitle,
 }));
 
-import { getActiveInteractionRoute } from '../../../maker-ipc/interactionRouter';
+import { getActiveInteractionRoute, installDesktopInteractionHandler, requestHostInteraction } from '../../../maker-ipc/interactionRouter';
 import { readChannelToolScope, type ChannelToolScope } from '../channelToolScope';
 import { createTurnRunner, type ImRunAgentTurnArgs, type ImTurnRunner } from '../turnRunner';
 import {
@@ -1094,6 +1101,179 @@ describe('turnRunner send outcome policy (feishu adapter characterization)', () 
     await flushMicrotasks();
     expect(isHeadlessGhostSetupTurn('feishu-session')).toBe(false);
   });
+
+  it.each([
+    ['feishu', 'auto', 'done'], ['wecom', 'auto', 'done'],
+    ['feishu', 'auto', 'no-owner-route'], ['feishu', 'auto', 'dm-lost'],
+    ['feishu', 'auto', 'bot'], ['wecom', 'auto', 'bot'],
+    ['feishu', 'auto', 'bot-archived'], ['wecom', 'auto', 'bot-archived'],
+    ['feishu', 'ask', 'done'], ['wecom', 'ask', 'done'],
+    ['feishu', 'auto', 'revoked'], ['wecom', 'auto', 'revoked'],
+    ['feishu', 'ask', 'switch-failure'], ['wecom', 'ask', 'setup-failure'],
+    ['feishu', 'auto', 'user-change'], ['wecom', 'auto', 'error'],
+  ] as const)('retains the %s member policy at %s through %s in a real Session', async (channel, memberMode, ending) => {
+    const terminal = deferred<void>();
+    const ended = deferred<void>();
+    const restoreStarted = deferred<void>();
+    const restoreReady = deferred<void>();
+    let mode = 'bypassPermissions';
+    let current = true;
+    let running = false;
+    const handle = {
+      id: 'pi', agentKind: 'pi', model: 'm',
+      validateSendOptions: vi.fn((options) => {
+        if (options.turnPermissionPolicy && mode === 'bypassPermissions') {
+          throw new TurnPermissionPolicyUnsupportedError('pi', mode);
+        }
+      }),
+      setPermissionMode: vi.fn(async (next: string) => {
+        if (ending === 'switch-failure') throw new Error('switch failed');
+        if (next === 'bypassPermissions') {
+          restoreStarted.resolve();
+          await restoreReady.promise;
+        }
+        mode = next;
+      }),
+      send: vi.fn(async () => { running = true; }),
+      close: vi.fn(async () => { ended.resolve(); }),
+      isTurnRunning: () => running, setInteractionResolver() {},
+      async *events() {
+        await terminal.promise;
+        running = false;
+        yield ending === 'error'
+          ? { type: 'error', data: { message: 'failed' }, source: 'pi' } as AgentEvent
+          : { type: 'done', data: { status: 'completed' }, source: 'pi' } as AgentEvent;
+        await ended.promise;
+      },
+    } as unknown as AgentSessionHandle;
+    const session = new Session({ id: 'feishu-session', agentKind: 'pi', workDir: '/repo',
+      handle, permissionMode: 'bypassPermissions', turnStallMs: 0,
+      logger: { ...mocks.logger, trace() {}, fatal() {}, child() { return this; } },
+      capabilities: {
+        permissionModes: [{ id: 'ask' }, { id: 'auto' }, { id: 'bypassPermissions' }],
+        setPermissionModeMidSession: { supported: true },
+        turnPermissionPolicy: { supported: { supported: true }, unsupportedPermissionModes: ['bypassPermissions'] },
+      } as unknown as Capabilities,
+    });
+    mocks.getMaker.mockReturnValue(createMakerHarness(session));
+    const routesOwnerDmCard = vi.fn(() => channel === 'feishu' && ending !== 'no-owner-route');
+    const im = { ...mocks.feishuIm, routesOwnerDmCard } as unknown as ChannelIM;
+    const linked = ending === 'bot' || ending === 'bot-archived';
+    let active = true;
+    const routeKey = `im:${channel}:cli_test_bot:g:oc_test`;
+    const query = vi.fn(async (sql: string) => {
+      if (!active) return [];
+      return sql.includes('AS routeKey')
+        ? [{ role: 'channel', routeKey, mode: 'bypassPermissions' }]
+        : [{ botId: 'bot-link' }];
+    });
+    if (linked) {
+      mocks.currentSnapshot.mockReturnValue({ client: { query } });
+      mocks.peekSessionById.mockResolvedValue(await mocks.findActiveSession());
+    }
+    const localRunner = createTurnRunner({
+      ...fakeAdapter, channel, im, output: { kind: 'rich-card', im },
+      companionLane: () => ({ kind: 'group', chatId: 'oc_test', threadId: '' }),
+      onUserMessagePersisted: async () => { if (ending === 'bot-archived') active = false; },
+    }, fakeRepo, { ...fakeCards, buildResolvedPermissionCard: vi.fn() }, linked ? {
+      companion: {
+        readBinding: () => 'bot-link', prepareSend: async () => null, archiveLane: async () => [],
+        resolveSession: async ({ target }) => {
+          expect(target).toMatchObject({ kind: 'channel', routeKey });
+          return { ok: true, sessionId: session.id, created: false };
+        },
+      },
+    } : {});
+    const policy = channel === 'feishu'
+      ? createFeishuGroupTurnPermissionPolicy('guest-real-session', false)
+      : createWecomGuestTurnPermissionPolicy('guest-real-session');
+    try {
+      await localRunner.runAgentTurn({
+        botContextId: 'cli_test_bot', userId: channel === 'feishu' ? 'g/oc_test' : encodeWecomGroupLane('oc_test'),
+        userMessageId: 'guest-real-session', text: 'guest request', attachments: [],
+        turnPermissionPolicy: policy, requesterIsOwner: false,
+        beforeProviderStart: async () => {
+          if (ending === 'setup-failure') throw new Error('setup failed');
+          if (ending === 'revoked') current = false;
+        },
+        personalGroupMember: true, memberMode, isInputCurrent: () => current,
+        ackReactionIdPromise: Promise.resolve('receipt'),
+      });
+      if (ending === 'revoked') expect(mocks.feishuIm.removeMessageReaction).not.toHaveBeenCalled();
+      if (linked) expect(query).toHaveBeenCalled();
+      if (ending === 'bot-archived') expect(active).toBe(false);
+      if (ending === 'revoked' || ending === 'setup-failure' || ending === 'switch-failure' || ending === 'bot-archived') {
+        expect(handle.send).not.toHaveBeenCalled();
+        expect(getActiveInteractionRoute(session)).toBeNull();
+        restoreReady.resolve();
+        await waitForAssertion(() => expect(session.isTurnRunning()).toBe(false));
+        expect(mode).toBe('bypassPermissions');
+        return;
+      }
+      expect(handle.send).toHaveBeenCalledOnce();
+      expect(handle.validateSendOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ turnPermissionPolicy: withGuestMemoryConfirmation(policy) }),
+      );
+      const sentPolicy = vi.mocked(handle.validateSendOptions!).mock.calls[0]![0]!.turnPermissionPolicy!;
+      const privateCard = channel === 'feishu' && ending !== 'no-owner-route';
+      expect(getActiveInteractionRoute(session)).toMatchObject({
+        requesterAuthority: 'guest', interactionSurface: privateCard ? 'channel-card' : 'desktop',
+      });
+      if (ending === 'done' || ending === 'no-owner-route' || ending === 'dm-lost') {
+        const reply = deferred<InteractionDecision>();
+        const desktop = vi.fn(async () => reply.promise);
+        installDesktopInteractionHandler(session, desktop);
+        const spec = { title: '确认', body: '仅绑定人可以确认', buttons: [] };
+        mocks.buildPermissionCard.mockReturnValue(spec);
+        mocks.feishuIm.sendInteractiveCard.mockResolvedValue({ messageId: 'owner-dm' });
+        if (ending === 'dm-lost') routesOwnerDmCard.mockReturnValue(false);
+        const permission = requestHostInteraction(session, {
+          kind: 'permission', requestId: 'guest-approval', toolName: 'bash', input: { command: 'pnpm test' },
+        }, new AbortController().signal);
+        expect(desktop).toHaveBeenCalledOnce();
+        if (ending === 'dm-lost') {
+          await expect(permission).resolves.toMatchObject({ behavior: 'deny' });
+          expect(mocks.feishuIm.sendInteractiveCard).not.toHaveBeenCalled();
+          reply.resolve({ kind: 'permission', behavior: 'allow' });
+        } else {
+          if (privateCard) {
+            await waitForAssertion(() => expect(mocks.feishuIm.sendInteractiveCard).toHaveBeenCalledExactlyOnceWith(
+              'g/oc_test', spec, expect.objectContaining({
+                deliverToOwnerDm: true, ownerDmSourceMessageId: 'guest-real-session', ownerDmNote: expect.any(String),
+              }),
+            ));
+          }
+          reply.resolve({ kind: 'permission', behavior: 'allow' });
+          await expect(permission).resolves.toMatchObject({ behavior: 'allow' });
+          if (!privateCard) expect(mocks.feishuIm.sendInteractiveCard).not.toHaveBeenCalled();
+        }
+      }
+      expect(sentPolicy.forceConfirmToolCall('mcp__olume_memory__call_tool', { name: 'memory_read', args: {} }))
+        .toBe(true);
+      expect(mode).toBe(memberMode);
+      if (ending === 'user-change') {
+        await session.setPermissionMode('ask');
+        terminal.resolve();
+        await waitForAssertion(() => expect(session.isTurnRunning()).toBe(false));
+        expect(session.permissionModeState).toEqual({ mode: 'ask', generation: 2 });
+        return;
+      }
+      terminal.resolve();
+      await restoreStarted.promise;
+      expect(session.isTurnRunning()).toBe(true);
+      restoreReady.resolve();
+      await waitForAssertion(() => expect(session.isTurnRunning()).toBe(false));
+      expect(mode).toBe('bypassPermissions');
+      expect(session.permissionModeState).toEqual({ mode: 'bypassPermissions', generation: 2 });
+    } finally {
+      terminal.resolve();
+      restoreReady.resolve();
+      mocks.currentSnapshot.mockReturnValue(null);
+      await localRunner.disposeAllSessions();
+      await session.close();
+    }
+  });
+
 
   it('holds a host turn lease and applies channel policy timeout/state metadata', async () => {
     const h = setupSession(async () => ({ accepted: true }));
