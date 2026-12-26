@@ -49,6 +49,8 @@ export type DispatchOrcaInterAgentMessageResult =
     }
   | {
       ok: false;
+      /** Only a confirmed pre-admission busy refusal can wait for the mounted Lead to settle. */
+      mountedLeadBusy?: true;
       dispatchOutcome: CollabDispatchFailureOutcome;
     };
 
@@ -64,6 +66,8 @@ export interface DispatchOrcaInterAgentMessageParams {
   workerId?: string;
   /** Set only by the host's completed Worker report path. */
   autoBridge?: true;
+  /** Stable host-generated identity of this Worker report across delivery attempts. */
+  reportClientId?: string;
   /** 发送方显式选择；缺省排队。steer 只在目标正在运行时插进当前 turn。 */
   delivery?: 'queue' | 'steer';
   /** Synchronous reserve boundary hook; must return before drain is scheduled. */
@@ -159,6 +163,7 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
   captureMountedAcpLead?: (sessionId: string, workerId: string) => Promise<{
     session: PersistedUserMessageSession;
     assertCurrent(): Promise<void>;
+    assertCurrentSync(): void;
   } | null>;
   getLiveSession: (sessionId: string) => PersistedUserMessageSession | null | undefined;
   /** Apply a deferred route while the per-session send lock is held. */
@@ -204,6 +209,7 @@ export interface OrcaInterAgentDispatcherDeps<TSessionMeta> {
       content: string;
       agentMeta?: Record<string, unknown>;
     },
+    opts?: { beforePublish: () => Promise<void> },
   ) => Promise<unknown>;
   beginDirectTurnChangeSet: (sessionId: string, clientId: string) => Promise<void>;
   abortDirectTurnChangeSet: (sessionId: string) => void;
@@ -369,7 +375,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
       };
     }
 
-    const clientId = deps.createId();
+    const clientId = mountedLead && params.reportClientId ? params.reportClientId : deps.createId();
     // worker 回报的前缀要带发件 worker 的 role,需要反查;只查一次,文本与来源标签共用。
     let workerRolePromise: Promise<string | undefined> | undefined;
     const resolveRole = (): Promise<string | undefined> =>
@@ -427,11 +433,26 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
         : {};
     const enqueueQueuedMessage = async (logEvent: string): Promise<DispatchOrcaInterAgentMessageResult> => {
       // A mounted plugin cannot be reconstructed by the built-in queue. Leave the report pending.
-      if (!meta) return failureResult({
-        ...createHostSendFailure('SESSION_RUNNING', '协同主会话正在处理其他消息。'),
-        source: params.meta.source,
-        context: params.meta.context,
-      });
+      if (!meta) {
+        try {
+          await mountedLead!.assertCurrent();
+        } catch {
+          return failureResult({
+            ...createHostSendFailure('SEND_FAILED', '协同任务或插件授权已变更。'),
+            source: params.meta.source,
+            context: params.meta.context,
+          });
+        }
+        return {
+          ok: false,
+          mountedLeadBusy: true,
+          dispatchOutcome: {
+            ...createHostSendFailure('SESSION_RUNNING', '协同主会话正在处理其他消息。'),
+            source: params.meta.source,
+            context: params.meta.context,
+          },
+        };
+      }
       const createOpts = await deps.buildCreateOptsForQueuedSession(params.targetSessionId, meta);
       const queued = buildQueuedOrcaInterAgentMessage({
         clientId,
@@ -608,9 +629,16 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
           resolveOrigin(),
           buildAgentMessageText(),
         ]);
+        let admissionStarted = false;
         const result = await sendPersistedUserMessageToSession(deps, {
           session: live,
-          assertCurrent: mountedLead?.assertCurrent,
+          ...(mountedLead ? {
+            assertCurrent: async () => {
+              admissionStarted = true;
+              await mountedLead.assertCurrent();
+            },
+            assertCurrentSync: mountedLead.assertCurrentSync,
+          } : {}),
           dbContent: persistedContent,
           agentMessage: { type: 'user', content: agentMessageText },
           clientId,
@@ -632,7 +660,7 @@ export function createOrcaInterAgentDispatcher<TSessionMeta>(
             ...(live.agentKind ? { agentKind: live.agentKind } : {}),
             dispatchOutcome: result.dispatchOutcome, ...dispatchReceipt };
         }
-        if (result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'SESSION_RUNNING') {
+        if (!admissionStarted && result.dispatchOutcome.kind === 'host-send' && result.dispatchOutcome.code === 'SESSION_RUNNING') {
           await rollbackAcceptedForRequeue();
           return enqueueQueuedMessage('orca inter-agent message queued after SESSION_RUNNING race');
         }
@@ -809,6 +837,7 @@ async function sendPersistedUserMessageToSession<TSessionMeta>(
   params: {
     session: PersistedUserMessageSession;
     assertCurrent?(): Promise<void>;
+    assertCurrentSync?(): void;
     dbContent: string;
     agentMessage: UserMessage;
     clientId?: string;
@@ -818,7 +847,10 @@ async function sendPersistedUserMessageToSession<TSessionMeta>(
     onAccepted?: () => void | Promise<void>;
   },
 ): Promise<CollabDirectDispatchResult> {
-  const { session, dbContent, agentMessage, clientId = deps.createId(), source, context, origin, onAccepted } = params;
+  const {
+    session, dbContent, agentMessage, clientId = deps.createId(), source, context, origin, onAccepted,
+    assertCurrent, assertCurrentSync,
+  } = params;
   let turnChangeSetStarted = false;
   const humanIntent = restoreAutoReviewUserIntent(await deps.readAutoReviewHistory?.(session.id) ?? []);
   const pendingHandoff = await deps.peekPendingHandoff?.(session.id);
@@ -833,17 +865,33 @@ async function sendPersistedUserMessageToSession<TSessionMeta>(
         [AUTO_REVIEW_SOURCE_CONTENT]: '',
         [AUTO_REVIEW_USER_INTENT]: humanIntent,
         [AUTO_REVIEW_DELEGATED_CONTINUATION]: true,
-        ...(params.assertCurrent ? { beforeProviderStart: params.assertCurrent } : {}),
+        ...(assertCurrent ? {
+          beforeProviderStart: assertCurrent,
+          // Session awaits this after accepted hooks and vision processing. Preserve the restored intent.
+          resolveAutoReviewUserIntent: async () => {
+            await assertCurrent();
+            return undefined;
+          },
+          onDispatching: assertCurrentSync,
+        } : {}),
         onAccepted: async () => {
-          // maker-core 会在 vendor handle.send 前 await 此 hook；必须先落库，再运行 accepted 副作用。
-          await deps.createDbMessage(session.id, {
+          const row = {
             clientId,
-            role: 'user',
+            role: 'user' as const,
             content: dbContent,
             agentMeta: { ...(origin ? { origin } : {}), autoReviewUserText: { kind: 'delegated-continuation' }, delivery: 'turn' },
-          });
-          await deps.beginDirectTurnChangeSet(session.id, clientId);
-          turnChangeSetStarted = true;
+          };
+          if (assertCurrent) {
+            // Git snapshots may wait. Keep the message invisible until both publication checks pass.
+            await deps.beginDirectTurnChangeSet(session.id, clientId);
+            turnChangeSetStarted = true;
+            assertCurrentSync?.();
+            await deps.createDbMessage(session.id, row, { beforePublish: assertCurrent });
+          } else {
+            await deps.createDbMessage(session.id, row);
+            await deps.beginDirectTurnChangeSet(session.id, clientId);
+            turnChangeSetStarted = true;
+          }
           await runAcceptedCallback(onAccepted, session.id, clientId, deps.log ?? defaultLog);
         },
       });

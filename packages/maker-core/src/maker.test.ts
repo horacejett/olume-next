@@ -3288,6 +3288,21 @@ describe('Session turn send guard', () => {
     expect(calls).toEqual(['accepted', 'dispatching', 'vendor']);
   });
 
+  it('allows an immediate retry when onDispatching vetoes a turn before the vendor sees it', async () => {
+    const handle = createHandle({ id: 'thread-1' });
+    handle.send = vi.fn(async () => {});
+    const session = new Session({
+      id: 'session-1', agentKind: 'codex', workDir: '/repo', handle,
+      capabilities: createAgent(async () => handle).capabilities, logger: createLogger(),
+    });
+    await expect(session.send('pending', {
+      onDispatching: () => { throw new Error('permission changed'); },
+    })).rejects.toThrow('permission changed');
+    expect(handle.send).not.toHaveBeenCalled();
+    await expect(session.send('authorized retry')).resolves.toEqual({ accepted: true });
+    expect(handle.send).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the reservation while onAccepted is awaiting', async () => {
     let releaseAccepted!: () => void;
     const acceptedReady = new Promise<void>((resolve) => {

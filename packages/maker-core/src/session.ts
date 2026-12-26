@@ -1039,8 +1039,8 @@ export class Session<Kind extends EngineKind = AgentKind> {
       this.startEventLoopIfNeeded();
       try {
         this.beginTurnControl(reservedTurnGeneration);
-        onDispatching?.();
         try {
+          onDispatching?.();
           turnLifecycleObserver?.onDispatching?.();
         } catch (error) {
           // Host authorization rejected synchronously, before handle.send could
