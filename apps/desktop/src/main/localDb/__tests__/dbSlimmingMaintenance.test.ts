@@ -857,7 +857,7 @@ describe('runDbSlimmingMaintenance', () => {
     const write = fs.writeFileSync.bind(fs);
     let injected = false;
     const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
-      if (!injected && String(file).startsWith(`${dbSlimmingRequestPath(tmpDir)}.`) && String(data).includes('"displacedRollbackVerified":true')) {
+      if (!injected && typeof file === 'number' && String(data).includes('"displacedRollbackVerified":true')) {
         injected = true;
         throw Object.assign(new Error('rollback checkpoint is unavailable'), { code: 'EACCES' });
       }
@@ -965,7 +965,7 @@ describe('runDbSlimmingMaintenance', () => {
     const originalWriteFileSync = fs.writeFileSync.bind(fs);
     const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((candidate, data, options) => {
       if (
-        String(candidate).startsWith(`${dbSlimmingRequestPath(tmpDir)}.`) &&
+        typeof candidate === 'number' &&
         String(data).includes('"phase":"rollback-completed"')
       ) {
         throw Object.assign(new Error('rollback marker is unavailable'), { code: 'EACCES' });
