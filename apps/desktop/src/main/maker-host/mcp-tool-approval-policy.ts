@@ -23,6 +23,7 @@ import type {
   McpToolApprovalContext,
   McpToolApprovalPolicy,
 } from '@cindy/maker-core';
+import { unwrapCindyCallToolEnvelope } from '@cindy/maker-shared/cindy-call-tool';
 import { canAutoApproveContactsMcpTool } from '@cindy/mcps';
 import { ORCA_TASK_ACTION_TOOLS, TASK_ACTION_TOOLS } from '../maker-ipc/taskActionAuthorization.js';
 
@@ -46,6 +47,7 @@ import { ORCA_TASK_ACTION_TOOLS, TASK_ACTION_TOOLS } from '../maker-ipc/taskActi
  * 声明，避免"静态白名单放行、动态策略却要弹窗"这类自相矛盾。
  */
 const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
+  'cindy::list_tools',
   'cindy::ghost_list',
   // 免审查询会以 ASLEEP / DISABLED 区分已安装插件的不可见原因；这是有意
   // 接受的存在性披露，只读元数据不因此回退为逐次审批或统一成 NOT_FOUND。
@@ -202,6 +204,14 @@ export function getDesktopMcpToolApprovalPolicy(
   // 精确只读规则此时不命中；helper 等敏感 server 在下方按 payload 单独判定。
   if (toolName && READ_ONLY_MCP_TOOLS.has(`${serverName}::${toolName}`)) {
     return 'auto-approve';
+  }
+  if (serverName === 'cindy' && (toolName === 'call_tool' || toolName === undefined)) {
+    const params = readJsonObject(toolParams);
+    if (toolName === 'call_tool' || (!!params && 'name' in params)) {
+      const inner = unwrapCindyCallToolEnvelope(params);
+      if (!inner) return 'prompt-each-time';
+      return getDesktopMcpToolApprovalPolicy({ ...context, toolName: inner.name, toolParams: inner.args });
+    }
   }
   if (serverName === 'cindy' && toolName === 'ghost_market_install') return 'prompt-each-time';
   // This bridge multiplexes independent imported connections and commands with

@@ -9576,6 +9576,11 @@ assertRouteCurrent();
       const toolTitle = stringFromMeta(meta, 'tool_title');
       const innerToolName = mcpInnerToolName(params);
       const toolUseId = activeMcpToolUseId(params);
+      const approvalContext = mcpToolApprovalContext(params);
+      const isCindyMultiplexedCall = approvalContext.serverName === 'cindy' && (
+        approvalContext.toolName === 'call_tool'
+        || !approvalContext.toolName
+      );
       const requestId = `mcp-elicitation:${params.serverName}:${params.turnId ?? params.threadId}:${++mcpElicitationSeq}`;
       const decision = await awaitApprovalDecision(
         params.threadId,
@@ -9588,10 +9593,11 @@ assertRouteCurrent();
           ...(toolUseId ? { toolUseId } : {}),
           toolName: `mcp:${params.serverName}`,
           input: policyPermissionInput,
-          title: `Allow Codex to use ${innerToolName ?? toolTitle ?? params.serverName}?`,
+          // 聚合调用由共享授权界面按真实插件、工具与目标设备生成标题。
+          ...(!isCindyMultiplexedCall ? { title: `Allow Codex to use ${innerToolName ?? toolTitle ?? params.serverName}?` } : {}),
           description: params.message,
           suggestions:
-            approvalPolicy !== 'prompt-each-time' && mcpElicitationAllowsSession(params)
+            !isCindyMultiplexedCall && approvalPolicy !== 'prompt-each-time' && mcpElicitationAllowsSession(params)
               ? codexSessionApprovalSuggestions()
               : undefined,
         },
@@ -9614,7 +9620,7 @@ assertRouteCurrent();
         return { action: 'accept', content: null, _meta: null };
       }
       if (decision.decision === 'acceptForSession') {
-        return approvalPolicy === 'prompt-each-time'
+        return isCindyMultiplexedCall || approvalPolicy === 'prompt-each-time'
           ? { action: 'accept', content: null, _meta: null }
           : { action: 'accept', content: null, _meta: { persist: 'session' } };
       }

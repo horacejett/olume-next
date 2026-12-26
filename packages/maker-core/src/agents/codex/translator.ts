@@ -1,3 +1,4 @@
+import { unwrapCindyCallTool } from './cindy-call-tool.js';
 import { nativeToolMediaFields, type NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
 /**
  * Codex app-server v2 Notification → maker-core 语义 AgentEvent 翻译器。
@@ -1529,7 +1530,9 @@ function handleMcpToolCall(
   queue: AsyncQueue<AgentEvent>,
   ctx: CodexTranslateContext,
 ): void {
-  const toolName = `mcp:${item.server}:${item.tool}`;
+  const unwrapped = unwrapCindyCallTool(item.server, item.tool, item.arguments);
+  const toolName = unwrapped ? `mcp:cindy:${unwrapped.name}` : `mcp:${item.server}:${item.tool}`;
+  const input = unwrapped?.args ?? (item.arguments as Record<string, unknown>) ?? {};
 
   if (phase === 'started') {
     if (ctx.rt.emittedToolUse.has(item.id)) return;
@@ -1539,7 +1542,7 @@ function handleMcpToolCall(
       data: {
         toolUseId: item.id,
         toolName,
-        input: (item.arguments as Record<string, unknown>) ?? {},
+        input,
       },
       source: 'codex',
     });
@@ -1551,7 +1554,7 @@ function handleMcpToolCall(
       ctx.rt.emittedToolUse.add(item.id);
       queue.push({
         type: 'tool_use',
-        data: { toolUseId: item.id, toolName, input: (item.arguments as Record<string, unknown>) ?? {} },
+        data: { toolUseId: item.id, toolName, input },
         source: 'codex',
       });
     }

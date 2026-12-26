@@ -1,3 +1,4 @@
+import { unwrapCindyCallToolEnvelope } from './cindyCallTool.js';
 export interface MessageNormalizeSourceMessageLike {
   id?: string | null;
   clientId?: string | null;
@@ -82,6 +83,13 @@ export function parseMessageToolUse(message: MessageNormalizeSourceMessageLike):
       // Reuse the Codex display format: valid server IDs can contain "__".
       toolName = `mcp:${server}:${tool}`;
       input = args ?? {};
+    }
+  }
+  if (toolName === 'mcp:cindy:call_tool' || toolName === 'mcp__cindy__call_tool') {
+    const unwrapped = unwrapCindyCallToolEnvelope(input);
+    if (unwrapped) {
+      toolName = `mcp:cindy:${unwrapped.name}`;
+      input = unwrapped.args;
     }
   }
   return {

@@ -974,4 +974,33 @@ describe('interaction shared model', () => {
       terminal: false,
     });
   });
+  it('names the exact plugin operation and device while preserving nested input for review', () => {
+    const args = { ghost_id: 'feishu', device: 'dev-work', tool: 'call_tool', args: { name: 'read_messages', args: { limit: 5 } } };
+    const envelope = { name: 'ghost_call', args };
+    for (const toolParams of [envelope, JSON.stringify(envelope)]) {
+      const request = { toolName: 'mcp:cindy', input: { serverName: 'cindy', toolName: 'call_tool', toolParams } };
+      const review = buildPermissionReviewPresentation(request);
+      expect(review.title).toContain('feishu · read_messages · dev-work');
+      expect(review.summary.detail).toContain('feishu · read_messages · dev-work');
+      expect(JSON.parse(review.code)).toEqual(args);
+      expect(review.toolName).toBe(request.toolName);
+    }
+    expect(permissionTitle({ toolName: 'mcp__cindy__call_tool', input: { name: 'media', args: {} } }))
+      .toContain('mcp:olume:media');
+  });
+
+  it('does not unwrap malformed permission requests', () => {
+    for (const input of [
+      { name: 'ghost_call', args: {}, extra: true },
+      { name: ' ghost_call', args: {} },
+      { name: 'call_tool', args: {} },
+      { name: 'list_tools', args: {} },
+      { name: 'ghost_start_demo', args: {} },
+      { name: 'deliver_files', args: [] },
+    ]) {
+      const review = buildPermissionReviewPresentation({ toolName: 'mcp:cindy:call_tool', input });
+      expect(review.title).toContain('mcp:olume:call_tool');
+      expect(JSON.parse(review.code)).toEqual(input);
+    }
+  });
 });
