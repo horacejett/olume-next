@@ -11,6 +11,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import os from 'node:os';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const scopeMocks = vi.hoisted(() => ({
@@ -28,6 +29,12 @@ vi.mock('electron', () => ({
   app: {
     getPath: vi.fn(() => path.join(os.tmpdir(), 'xdt-feishu-adapter-test')),
   },
+}));
+
+vi.mock('../../../appSessionState', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../../appSessionState')>()),
+  ownerScopedUserDataPath: (...parts: string[]) =>
+    scopeMocks.join(scopeMocks.root, 'owners', scopeMocks.owner, ...parts),
 }));
 
 vi.mock('../../ownerScopedStorage', () => ({
@@ -58,6 +65,7 @@ import type {
   IMStatus,
 } from '@cindy/im';
 import { getResolvedMainLocale, setMainLocale } from '../../../i18n';
+import { writeImChatSettings } from '../../shared/chatSettingsStore';
 import { buildFeishuAdapter, feishuToolsHint } from '../adapter';
 import { formatHistoryTime } from '../groupContext';
 import { createMessageHandler } from '../../shared/messageHandler';
@@ -81,7 +89,11 @@ const sendMarkdownText = vi.fn<(_userId: string, _text: string) => Promise<{ mes
 );
 const getChatName = vi.fn<(chatId: string) => Promise<string | null>>(async () => null);
 const getStatus = vi.fn<() => IMStatus>(() => ({ kind: 'connected', appId: 'cli_abc' }));
+const getBotAppId = vi.fn<() => string | null>(() => 'cli_abc');
+const resolveTopicVideo = vi.fn<FeishuIM['resolveTopicVideo']>();
 const fakeIm = {
+  getBotAppId,
+  resolveTopicVideo,
   captureMessageAccess: (isCurrent: () => boolean) => {
     let valid = true;
     return () => {
@@ -410,6 +422,120 @@ describe('feishu group lane adapter hooks', () => {
     expect(personal!.forceConfirmToolCall('Write', { file_path: 'a.md', content: 'x' })).toBe(true);
     expect(teammate.turnPolicyOptionalForMode?.('bypassPermissions', guestPolicy!)).toBe(true);
     expect(teammate.turnPolicyOptionalForMode?.('auto', guestPolicy!)).toBe(false);
+  });
+
+  it('only prioritizes an explicitly quoted topic video in an opted-in group and never downloads it twice', async () => {
+    const previous = scopeMocks.root;
+    scopeMocks.root = await fs.mkdtemp(path.join(os.tmpdir(), 'feishu-video-'));
+    const event = groupEvent({ senderId: 'g/oc_chat1/omt_topic', invoked: true, feishuTopicParentId: 'om_clip' });
+    const ref = { kind: 'file' as const, fileName: 'clip.mp4', fileKey: 'file_clip', messageId: 'om_clip', video: true };
+    const video = { kind: 'file' as const, originalName: ref.fileName, absPath: '/fixtures/clip.mp4', mimeType: 'video/mp4' };
+    const prepare = () => adapter.prepareAgentTurnText!(event);
+    try {
+      downloadMessageAttachments.mockClear();
+      fetchChatHistoryPage.mockClear();
+      resolveTopicVideo.mockReset();
+      writeImChatSettings('feishu', 'cli_abc', 'oc_chat1', { members: false }, null);
+      expect(await prepare()).toBeNull();
+      writeImChatSettings('feishu', 'cli_abc', 'oc_chat1', { receiveTopicVideos: true }, null);
+      await adapter.prepareAgentTurnText!({ ...event, invoked: false });
+      await adapter.prepareAgentTurnText!({ ...event, protectedContent: true });
+      await adapter.prepareAgentTurnText!({ ...event, senderId: 'g/oc_other/omt_topic', chatId: 'oc_other' });
+      await adapter.prepareAgentTurnText!({ ...event, senderId: 'ou_owner' });
+      await adapter.prepareAgentTurnText!({ ...event, senderId: 'g/oc_other/omt_topic' });
+      await adapter.prepareAgentTurnText!({ ...event, contextId: 'cli_other' });
+      await buildFeishuAdapter(fakeIm, CONFIG, { companionBotId: (id) => id === event.contextId ? 'bot-guest' : null })
+        .prepareAgentTurnText!(event);
+      expect(resolveTopicVideo).not.toHaveBeenCalled();
+      fetchChatHistoryPage.mockClear();
+      resolveTopicVideo.mockResolvedValue({
+        replyContext: { messageId: 'om_clip', author: 'user', text: '[文件: clip.mp4]' }, attachments: [ref],
+      });
+      downloadMessageAttachments.mockResolvedValueOnce({ attachments: [video], unsupported: [] });
+      fetchChatHistoryPage.mockResolvedValueOnce(historyPage([
+        historyEntry({ threadId: 'omt_topic', messageId: 'om_clip', attachments: [ref] }),
+      ]));
+      scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
+      const result = await prepare();
+      expect(resolveTopicVideo).toHaveBeenCalledExactlyOnceWith('om_clip', 'oc_chat1', 'omt_topic');
+      expect(fetchChatHistoryPage).not.toHaveBeenCalled();
+      expect(downloadMessageAttachments).toHaveBeenCalledExactlyOnceWith('om_clip', [ref], expect.any(Function));
+      expect(result?.contextAttachments).toEqual([video]);
+      expect(result?.replyContext?.attachmentCount).toBe(1);
+      for (const type of ['oversize', 'download_failed:file']) {
+        downloadMessageAttachments.mockResolvedValueOnce({ attachments: [], unsupported: [{ type, label: 'private detail' }] });
+        scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
+        const failed = await prepare();
+        expect(failed?.agentText).toContain(type === 'oversize' ? '超过 30' : '没有下载权限');
+        expect(failed?.agentText).not.toContain('private detail');
+        expect(failed?.contextAttachments).toBeUndefined();
+      }
+      fetchChatHistoryPage.mockReset();
+      writeImChatSettings('feishu', 'cli_abc', 'oc_chat1', { receiveTopicVideos: false }, null);
+      expect(await prepare()).toBeNull();
+      expect(resolveTopicVideo).toHaveBeenCalledTimes(3);
+    } finally {
+      scopeMocks.utilityText.mockClear();
+      downloadMessageAttachments.mockReset();
+      resolveTopicVideo.mockReset();
+      fetchChatHistoryPage.mockReset();
+      const root = scopeMocks.root;
+      scopeMocks.root = previous;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['resolve', 'download', 'dispatch'])('话题视频在 %s 时关闭接收，未交付的附件及时清理', async stage => {
+    const previous = scopeMocks.root;
+    scopeMocks.root = await fs.mkdtemp(path.join(os.tmpdir(), 'feishu-video-'));
+    const event = groupEvent({ senderId: 'g/oc_chat1/omt_topic', invoked: true, feishuTopicParentId: 'om_clip' });
+    const receive = (enabled: boolean) => writeImChatSettings('feishu', 'cli_abc', 'oc_chat1', { receiveTopicVideos: enabled }, null);
+    const discard = vi.fn(async () => {});
+    try {
+      receive(true);
+      downloadMessageAttachments.mockClear();
+      resolveTopicVideo.mockImplementationOnce(async () => {
+        if (stage === 'resolve') receive(false);
+        return {
+          replyContext: { messageId: 'om_clip', author: 'user', text: '[文件: clip.mp4]' },
+          attachments: [{ kind: 'file', fileName: 'clip.mp4', fileKey: 'file_clip', messageId: 'om_clip', video: true }],
+        };
+      });
+      fetchChatHistoryPage.mockClear();
+      if (stage === 'resolve') {
+        expect(await adapter.prepareAgentTurnText!(event)).toBeNull();
+        expect(fetchChatHistoryPage).not.toHaveBeenCalled();
+        expect(downloadMessageAttachments).not.toHaveBeenCalled();
+        return;
+      }
+      scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
+      downloadMessageAttachments.mockImplementationOnce(async () => {
+        if (stage === 'download') receive(false);
+        return {
+          attachments: [{ kind: 'file', originalName: 'clip.mp4', absPath: '/fixtures/clip.mp4', mimeType: 'video/mp4' }],
+          unsupported: [], discard,
+        };
+      });
+      const prepared = adapter.prepareAgentTurnText!(event);
+      if (stage === 'download') {
+        await expect(prepared).rejects.toThrow('FEISHU_CONTEXT_CHANGED');
+      } else {
+        expect((await prepared)?.contextAttachments).toHaveLength(1);
+        const check = adapter.channelToolScopeFor!(event)!.assertCurrent;
+        receive(false);
+        expect(() => check!()).toThrow('FEISHU_CONTEXT_CHANGED');
+        receive(true);
+        expect(() => check!()).toThrow('FEISHU_CONTEXT_CHANGED');
+      }
+      expect(discard).toHaveBeenCalledTimes(1);
+    } finally {
+      scopeMocks.utilityText.mockClear();
+      downloadMessageAttachments.mockReset();
+      resolveTopicVideo.mockReset();
+      const root = scopeMocks.root;
+      scopeMocks.root = previous;
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   it('prepareAgentTurnText: 群 lane 拉历史拼上下文前缀(带时间标注), 剔除触发消息', async () => {

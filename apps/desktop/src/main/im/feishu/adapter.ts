@@ -31,6 +31,7 @@ import { imChannelNoteDirectSourceFromEvent } from '../shared/channelNote';
 import type { FeishuToolScope } from '../shared/channelToolScope';
 import type { ImChannelAdapter, ImOrchestratorConfig } from '../shared/types';
 import { readImDefaultSettings } from '../defaultSettingsStore';
+import { readImChatSettings } from '../shared/chatSettingsStore';
 import { claimLegacyImPath, ownerScopedImUserDataPath } from '../ownerScopedStorage';
 import { createLogger } from '../../logger';
 import {
@@ -268,17 +269,19 @@ async function withFeishuContext(
   const discards: Array<() => Promise<void>> = [];
   const rollback = () => Promise.allSettled(discards.splice(0).map(async discard => discard()));
   let downloading = false;
+  let mediaPermission: (() => boolean) | undefined;
   const current = im.captureMessageAccess(() => {
     event.assertCurrent?.();
     if (!downloading) return true;
     const status = im.getStatus();
-    return status.kind === 'connected' && status.appId === event.contextId;
+    return status.kind === 'connected' && status.appId === event.contextId && mediaPermission?.() !== false;
   });
   const assertCurrent = () => {
     if (!current()) throw new Error('FEISHU_CONTEXT_CHANGED');
   };
-  const download: FeishuIM['downloadMessageAttachments'] = async (id, refs) => {
+  const download: FeishuIM['downloadMessageAttachments'] = async (id, refs, allowed) => {
     downloading = true;
+    mediaPermission ??= allowed;
     assertCurrent();
     const result = await im.downloadMessageAttachments(id, refs, current);
     if (result.discard) discards.push(result.discard);
@@ -510,8 +513,22 @@ export function buildFeishuAdapter(
       // 普通群主流「回复某条消息并 @bot」已经由 transport 精确解析 parent_id。
       // 成功时只给模型这条引用和当前问题，避免同页里无关的近期文字/图片再次
       // 抢走“这个”的指代；解析失败时 replyContext 缺省，继续走下面的旧群历史。
-      if (event.replyContext) {
-        const reply = { ...event.replyContext, text: boundFeishuReplyText(event.replyContext.text) };
+      const parentId = event.feishuTopicParentId;
+      const canReadVideo = () => !companionId(event.contextId) && feishuIm.getBotAppId() === event.contextId &&
+        readImChatSettings('feishu', event.contextId, event.chatId)?.receiveTopicVideos === true;
+      let videoReply = null;
+      if (parentId && lane?.threadId && lane.chatId === event.chatId && !event.groupContextLane &&
+          event.invoked && !event.replyContext && !event.protectedContent && canReadVideo()) {
+        assertCurrent();
+        videoReply = await feishuIm.resolveTopicVideo(parentId, lane.chatId, lane.threadId);
+        assertCurrent();
+        // 读取父消息期间关闭接收时，不能再通过旧历史窗口下载同一视频。
+        if (!canReadVideo()) return null;
+      }
+      const quoted = event.replyContext ?? videoReply?.replyContext;
+      const quotedAttachments = videoReply?.attachments ?? event.feishuReplyAttachments;
+      if (quoted) {
+        const reply = { ...quoted, text: boundFeishuReplyText(quoted.text) };
         const filtered = await shouldFilterReplyContext({ question: event.text, reply });
         const safeReply: typeof reply = filtered
           ? {
@@ -521,7 +538,7 @@ export function buildFeishuAdapter(
             }
           : reply;
         const contextAttachments: IMAttachment[] = [];
-        if (!filtered && event.feishuReplyAttachments?.length) {
+        if (!filtered && quotedAttachments?.length) {
           let images = event.attachments.filter((a) => a.kind === 'image').length;
           let files = event.attachments.filter((a) => a.kind !== 'image').length;
           const unavailable: string[] = [];
@@ -538,7 +555,7 @@ export function buildFeishuAdapter(
             unavailableChars += size;
           };
           for (const note of safeReply.unavailableAttachments ?? []) addUnavailable(note);
-          for (const ref of event.feishuReplyAttachments) {
+          for (const ref of quotedAttachments) {
             const overLimit = ref.kind === 'image' ? images++ >= HISTORY_IMAGE_MAX : files++ >= HISTORY_FILE_MAX;
             if (!ref.messageId || overLimit) {
               omitted++;
@@ -546,7 +563,14 @@ export function buildFeishuAdapter(
             }
             const label = ref.kind === 'image' ? '引用图片' : `引用文件 ${ref.fileName.slice(0, 80)}`;
             try {
-              const downloaded = await download(ref.messageId, [ref]);
+              const downloaded = await download(ref.messageId, [ref], videoReply ? canReadVideo : undefined);
+              if (videoReply) {
+                const video = downloaded.attachments.find((att) => att.mimeType?.startsWith('video/'));
+                if (video) contextAttachments.push(video);
+                else addUnavailable(downloaded.unsupported.some((item) => item.type === 'oversize')
+                  ? '引用视频超过 30 MB' : '引用视频不可用或没有下载权限');
+                continue;
+              }
               contextAttachments.push(...downloaded.attachments);
               for (const entry of downloaded.unsupported) addUnavailable(`${label}：${entry.label}`);
               if (!downloaded.attachments.length && !downloaded.unsupported.length) {
@@ -554,7 +578,7 @@ export function buildFeishuAdapter(
               }
             } catch {
               assertCurrent();
-              addUnavailable(`${label}：下载失败`);
+              addUnavailable(videoReply ? '引用视频不可用或没有下载权限' : `${label}：下载失败`);
             }
           }
           if (omitted) unavailable.push(`另有 ${omitted} 项未能提供，已省略详情。`);

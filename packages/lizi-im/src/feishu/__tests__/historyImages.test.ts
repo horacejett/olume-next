@@ -336,6 +336,54 @@ describe('native message image lookup', () => {
   });
 });
 
+describe('话题视频从父消息到媒体缓存', () => {
+  it.each(['正常接收', '获取元数据时切号', '缓存时撤销'])('%s', async phase => {
+    const discard = vi.fn(async () => {});
+    let generation = 0;
+    let allowed = true;
+    const cacheMedia = vi.fn(async () => {
+      if (phase === '缓存时撤销') allowed = false;
+      return { absPath: '/stage/clip.mp4', mimeType: 'video/mp4', url: 'fixture:video', discard };
+    });
+    const im = new FeishuIM({
+      media: { cacheMedia },
+      accountScope: { capture: () => generation, isCurrent: (value: unknown) => value === generation },
+    } as unknown as IMHost, { ipc: false });
+    runInScope(im.scope, () => outbound.bindClient({ appId: 'cli_topic', appSecret: 'fixture', service: 'feishu' }));
+    const current = im.captureMessageAccess(() => allowed);
+    larkMocks.message.mockImplementationOnce(async () => {
+      if (phase === '获取元数据时切号') generation++;
+      return { code: 0, data: { items: [{
+        message_id: 'om_parent', chat_id: 'oc_chat', thread_id: 'omt_topic', msg_type: 'file',
+        body: { content: JSON.stringify({ file_key: 'file_video', file_name: 'clip.MP4' }) },
+      }] } };
+    });
+    const reply = await im.resolveTopicVideo('om_parent', 'oc_chat', 'omt_topic');
+    if (phase === '获取元数据时切号') {
+      expect(reply).toBeNull();
+      expect(larkMocks.resource).not.toHaveBeenCalled();
+      return;
+    }
+    larkMocks.resource.mockResolvedValueOnce({
+      getReadableStream: () => Readable.from([Buffer.from('fixture')]),
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    const pending = im.downloadMessageAttachments('om_parent', reply!.attachments!, current);
+    if (phase === '缓存时撤销') {
+      await expect(pending).rejects.toThrow('HISTORY_CONNECTION_CHANGED');
+      expect(discard).toHaveBeenCalledTimes(1);
+    } else {
+      const result = await pending;
+      expect(result.attachments).toMatchObject([{ originalName: 'clip.MP4', mimeType: 'video/mp4', url: 'fixture:video' }]);
+      expect(discard).not.toHaveBeenCalled();
+    }
+    expect(larkMocks.resource).toHaveBeenCalledExactlyOnceWith({
+      path: { message_id: 'om_parent', file_key: 'file_video' }, params: { type: 'file' },
+    });
+    expect(cacheMedia).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('合并转发附件从消息解析到暂存', () => {
   const bundle = {
     message_id: 'om_bundle', chat_id: 'oc_chat', thread_id: 'omt_topic', msg_type: 'merge_forward',

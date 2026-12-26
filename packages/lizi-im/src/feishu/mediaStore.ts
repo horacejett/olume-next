@@ -7,11 +7,17 @@
  * `xdt-image://feishu-media-*` 地址的读取仍由 mediaCache.ts 负责。
  */
 
+export class VideoSizeLimitError extends Error {}
+
 /** Drain a Node `Readable` into a Buffer. */
-export async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
+export async function streamToBuffer(stream: NodeJS.ReadableStream, videoLimit?: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
+  let bytes = 0;
   for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buffer.byteLength;
+    if (videoLimit !== undefined && bytes > videoLimit) throw new VideoSizeLimitError();
+    chunks.push(buffer);
   }
   return Buffer.concat(chunks);
 }
