@@ -1,4 +1,22 @@
 {
+  "pi": {
+    "ready": "Pi conversation verified",
+    "missing": "Pi history missing. Only conversation text is available.",
+    "invalid": "Pi history incomplete. Only conversation text is available.",
+    "mismatch": "Pi history differs from the archive. Only conversation text is available.",
+    "child": "Linked subtasks",
+    "interrupted": "Interrupted actions will stay stopped",
+    "boundary": "New tasks start without previous permissions or attachments.",
+    "directory": "Select the project folder again to grant access.",
+    "choose": "Choose project and continue",
+    "text": "Only conversation text was carried over. Pi history wasn’t restored.",
+    "resumeFailed": "Pi couldn’t restore the conversation. Your message wasn’t sent. Check the Pi history on this computer and try again.",
+    "reused": "Opened the existing task without changing its folder. Choose “Move task” in the sidebar to switch projects.",
+    "reselect": "Couldn’t confirm the project folder. Choose “Move task” in the sidebar to select it again.",
+    "upgradeHint": "To add Pi continuation data, select the same copy of your old data and archive the matching Agent history again.",
+    "undo": "Remove Pi continuation data",
+    "undoHint": "Removing this data keeps the original archive and any tasks already created."
+  },
   "agents": {
     "thinking": "Archived thinking",
     "title": "Agent history archives",

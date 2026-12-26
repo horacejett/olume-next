@@ -1,4 +1,5 @@
-import { createReadStream } from 'node:fs';
+import { constants, createReadStream, promises as fs } from 'node:fs';
+import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 const ENTRY_PREFIX_CHARS = 4096;
@@ -131,4 +132,38 @@ export async function scanPiSessionJsonl(sessionFile: string): Promise<PiSession
       finish(scan);
     });
   });
+}
+
+// 仅匹配桌面旧版接续写入器分配的文件。普通 Pi、SSH 与派生分支继续使用各自的恢复规则。
+export function isLegacyPiTranscript(agentHome: string, file: string): boolean {
+  const directory = path.dirname(file);
+  return path.dirname(directory) === path.join(agentHome, 'sessions', 'legacy') &&
+    /^[a-f0-9]{64}$/.test(path.basename(directory)) &&
+    path.basename(file).startsWith('legacy-');
+}
+
+// 空文件和错误目录都可能被原生引擎当成可用会话。核对本机持久化的任务身份和当前目录。
+export async function canResumeLegacyPiTranscript(file: string, sessionId: string, cwd: string): Promise<boolean> {
+  try {
+    const stat = await fs.lstat(file);
+    if (!path.basename(file).startsWith('legacy-' + sessionId + '-') || !stat.isFile() || stat.nlink !== 1 || stat.size === 0) return false;
+    const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const opened = await handle.stat();
+      if (opened.dev !== stat.dev || opened.ino !== stat.ino) return false;
+      let first = true;
+      for await (const line of handle.readLines({ autoClose: false })) {
+        const entry = recordOf(JSON.parse(line));
+        if (!first) return entry?.type === 'message' && typeof entry.id === 'string';
+        if (entry?.type !== 'session' || entry.version !== 3 || entry.id !== sessionId ||
+            typeof entry.cwd !== 'string' || path.relative(cwd, entry.cwd)) return false;
+        first = false;
+      }
+      return false;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
 }

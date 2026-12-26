@@ -9,7 +9,9 @@ import { buildLooseUrl } from '../session-share/mediaUrlRewrite.pure.js';
 import type { LegacyHistoryContinuation, LegacyImportReceipt } from '../../shared/legacyOlumeImport.js';
 import type { BotModelRoute } from '../../shared/botModelChain.js';
 import { digest, literalHistory, type HistoryPlan } from './history.js';
-import { buildLegacyContinuationNote, cleanLegacyContinuationText } from './continuation.js';
+import { piDialogueDigest, piSummaryForDisplay, type PiEvidence } from './pi-evidence.js';
+import { writePiContinuation } from './pi-transcript.js';
+import { buildLegacyContinuationNote, cleanLegacyContinuationText, piDialogue } from './continuation.js';
 
 import { ImportFailure } from './errors.js';
 import { ReadFailure } from './reader.js';
@@ -17,6 +19,7 @@ import { assertSeparateSource } from './isolation.js';
 export interface ImportScope {
   key: string;
   journalRoot: string;
+  piSessionsRoot?: string;
   db: Pick<DbClient, 'queryOne' | 'exec' | 'tx'>;
   assertCurrent(): void;
   assertSourceIsolated(root: string): void;
@@ -35,6 +38,8 @@ export interface ImportScope {
 interface Journal extends LegacyImportReceipt {
   version: 1;
   sourceDigest: string;
+  piEvidence?: PiEvidence;
+  priorPiEvidence?: PiEvidence;
   workingDir: string;
   targetDigest?: string;
   undoing?: boolean;
@@ -162,21 +167,28 @@ function save(scope: ImportScope, job: Journal): void {
     }
   }
 }
-function read(scope: ImportScope, id: string): Journal | undefined {
+function read(scope: ImportScope, id: string, repair = true): Journal | undefined {
   scope.assertCurrent();
-  const raw = readAtomicFileSync(journalPath(scope, id));
+  const raw = readAtomicFileSync(journalPath(scope, id), { repair });
   if (!raw) return;
   if (raw.length > 32_768) throw new ImportFailure('TARGET_UNAVAILABLE');
   const job = JSON.parse(raw) as Journal;
   if (
     job.version !== 1 ||
     job.id !== id ||
+    (job.kind !== undefined && job.kind !== 'agent') ||
+    !Number.isSafeInteger(job.messages) || !Number.isSafeInteger(job.attachments) ||
+    (job.piEvidence !== undefined && job.kind !== 'agent') ||
+    (job.piUpgrade !== undefined && (job.piUpgrade !== true || !job.piEvidence)) ||
+    (job.priorPiEvidence !== undefined && !job.piUpgrade) ||
     !/^[a-f0-9]{64}$/.test(job.sourceDigest) ||
     !path.isAbsolute(job.workingDir) ||
     !['preparing', 'committed', 'undone', 'interrupted', 'modified'].includes(job.state) ||
     (job.targetDigest !== undefined && !/^[a-f0-9]{64}$/.test(job.targetDigest))
   )
     throw new ImportFailure('TARGET_UNAVAILABLE');
+  if (job.piEvidence !== undefined) piSummaryForDisplay(job.piEvidence);
+  if (job.priorPiEvidence !== undefined) piSummaryForDisplay(job.priorPiEvidence);
   return job;
 }
 function view(job: Journal): LegacyImportReceipt {
@@ -186,8 +198,32 @@ function view(job: Journal): LegacyImportReceipt {
     messages: job.messages,
     attachments: job.attachments,
     ...(job.kind ? { kind: job.kind } : {}),
+    ...(job.piEvidence ? { pi: piSummaryForDisplay(job.piEvidence) } : {}),
+    ...(job.piUpgrade && job.state !== 'undone' ? { piUpgrade: true } : {}),
   };
 }
+// 查看归档时只读当前账号下的一份回执，避免遍历或触发其他任务的撤销补偿。
+export function inspectHistoryReceipt(scope: ImportScope, id: string) {
+  const job = read(scope, id, false);
+  return job && view(job);
+}
+
+// 旧版只读归档的补充只存在于原子回执。没有库表迁移，也不回写原归档目录。
+export async function undoPiUpgrade(scope: ImportScope, id: string) {
+  if (!ID.test(id)) throw new ImportFailure('INVALID_REQUEST');
+  return scope.lock(id, async () => {
+    const job = read(scope, id);
+    if (!job?.piUpgrade || !job.piEvidence || job.kind !== 'agent' || job.undoing || job.state === 'undone')
+      throw new ImportFailure('INVALID_REQUEST');
+    if (job.priorPiEvidence) job.piEvidence = job.priorPiEvidence;
+    else delete job.piEvidence;
+    delete job.priorPiEvidence;
+    delete job.piUpgrade;
+    save(scope, job);
+    return view(job);
+  });
+}
+
 async function reconcile(scope: ImportScope, job: Journal): Promise<Journal> {
   const target = await snapshot(scope, job.id);
   if (target) {
@@ -213,6 +249,10 @@ async function softDelete(scope: ImportScope, id: string, expected: string): Pro
   if (result.changes !== 1) throw new ImportFailure('TARGET_CHANGED');
 }
 
+function archiveKey(owner: string, identity: string) {
+  return `legacy-olume-${digest(`${owner}:${identity}`).slice(0, 32)}`;
+}
+
 /** Owner-scoped deterministic UUIDv8 for a single writable copy of an imported task. */
 function continuationId(owner: string, archiveId: string): string {
   const hex = digest(JSON.stringify(['olume-history-continuation', owner, archiveId]));
@@ -223,7 +263,7 @@ function continuationId(owner: string, archiveId: string): string {
 export async function continueHistory(
   scope: ImportScope,
   archiveId: string,
-  chooseModel: () => Promise<BotModelRoute | undefined> | undefined,
+  chooseModel: (preferPi: boolean) => Promise<BotModelRoute | undefined> | undefined,
 ): Promise<LegacyHistoryContinuation> {
   if (!ID.test(archiveId)) throw new ImportFailure('INVALID_REQUEST');
   return scope.lock(archiveId, async () => {
@@ -237,7 +277,7 @@ export async function continueHistory(
       throw new ImportFailure('TARGET_CHANGED');
     }
     const archive = JSON.parse(source.snapshot) as {
-      session: { title: string; updated_at: number; working_dir: string; model: string; sdk_session_id: string | null };
+      session: { title: string; created_at: number; updated_at: number; working_dir: string; model: string; sdk_session_id: string | null };
       messages: Parameters<typeof buildLegacyContinuationNote>[0];
     };
     if (archive.session.working_dir !== job.workingDir || archive.session.model !== 'legacy-history' ||
@@ -246,6 +286,10 @@ export async function continueHistory(
       throw new ImportFailure('TARGET_CHANGED');
     }
 
+    if (job.piEvidence) {
+      const identity = digest(JSON.stringify(['agent', job.piEvidence.sourceId, archive.session.created_at]));
+      if (archiveKey(scope.key, identity) !== archiveId) throw new ImportFailure('TARGET_CHANGED');
+    }
     const id = continuationId(scope.key, archiveId);
     const markerId = `${id}:legacy-history-continuation`;
     const reuse = async () => {
@@ -256,26 +300,43 @@ export async function continueHistory(
       scope.assertCurrent();
       if (!target) return;
       if (target.status !== 'active' && target.status !== 'archived') throw new ImportFailure('TARGET_UNAVAILABLE');
-      const marker = JSON.parse(target.content ?? '{}') as { legacyArchiveId?: string; truncated?: boolean };
+      const marker = JSON.parse(target.content ?? '{}') as {
+        legacyArchiveId?: string; truncated?: boolean; pi?: 'native' | 'text';
+      };
       if (marker?.legacyArchiveId !== archiveId || typeof marker.truncated !== 'boolean') throw new ImportFailure('TARGET_CHANGED');
-      return { id, truncated: marker.truncated };
+      if (marker.pi !== undefined && marker.pi !== 'native' && marker.pi !== 'text')
+        throw new ImportFailure('TARGET_CHANGED');
+      const pi = marker.pi ?? (job.piEvidence ? 'text' : undefined);
+      return { id, truncated: marker.truncated, ...(pi ? { pi, reused: true as const } : {}) };
     };
     const existing = await reuse();
     if (existing) return existing;
 
     const note = buildLegacyContinuationNote(archive.messages, job.kind === 'agent');
     if (!note) throw new ImportFailure('EMPTY_HISTORY');
-    const route = await chooseModel();
+    const evidence = job.kind === 'agent' ? job.piEvidence : undefined;
+    const route = await chooseModel(evidence?.summary.state === 'ready' && !!scope.piSessionsRoot);
     scope.assertCurrent();
     if (!route || route.agentDeviceId) throw new ImportFailure('MODEL_REQUIRED');
     if (!scope.continuationWorkspace) throw new ImportFailure('TARGET_UNAVAILABLE');
-    const confirmed = await snapshot(scope, archiveId);
-    if (!confirmed || confirmed.status !== source.status || confirmed.snapshot !== source.snapshot) {
-      throw new ImportFailure('TARGET_CHANGED');
-    }
-
     const now = Date.now();
     const workingDir = scope.continuationWorkspace(id, archive.session.updated_at);
+    const lines = evidence?.summary.state === 'ready' && route.harness === 'pi' && scope.piSessionsRoot
+      ? piDialogue(archive.messages) : [];
+    // 不能把被修改的数据库行或不同任务的镜像写进新引擎。历史原文只取自同账号的归档。
+    if (lines.length && piDialogueDigest(lines) !== evidence?.dialogueDigest)
+      throw new ImportFailure('TARGET_CHANGED');
+    const native = lines.length && scope.piSessionsRoot
+      ? await writePiContinuation({ root: scope.piSessionsRoot, id, cwd: workingDir, lines, assertCurrent: scope.assertCurrent })
+      : undefined;
+    const pi = evidence ? (native ? 'native' : 'text') : undefined;
+    const result: LegacyHistoryContinuation = {
+      id, truncated: !native && note.truncated, ...(pi ? { pi } : {}),
+    };
+    const marker = {
+      ...(native ? { consumed: true, truncated: false } : { ...note, consumed: false }),
+      sourceUserClientId: null, legacyArchiveId: archiveId, pi,
+    };
     const params: SessionImportShareArgs = {
       session: {
         id,
@@ -288,7 +349,7 @@ export async function continueHistory(
         permissionMode: 'ask',
         providerId: route.providerId,
         status: 'active',
-        sdkSessionId: null,
+        sdkSessionId: native?.sdkSessionId ?? null,
         totalTokenUsage: 0,
         totalCostUsd: 0,
         contextTokens: 0,
@@ -305,11 +366,11 @@ export async function continueHistory(
         createdAt: now,
         updatedAt: now,
       },
-      messages: [{
+      messages: [...(native?.messages ?? []), {
         id: markerId,
         clientId: markerId,
         role: 'context_rebuild',
-        content: JSON.stringify({ ...note, consumed: false, sourceUserClientId: null, legacyArchiveId: archiveId }),
+        content: JSON.stringify(marker),
         toolUseId: null,
         agentMeta: null,
         agentKind: null,
@@ -317,20 +378,32 @@ export async function continueHistory(
         rewindAt: now,
       }],
     };
-    scope.assertCurrent();
+    try {
+      // 原生文件写入可能耗时。提交前再次校验账号和归档快照。
+      const confirmed = await snapshot(scope, archiveId);
+      if (!confirmed || confirmed.status !== source.status || confirmed.snapshot !== source.snapshot)
+        throw new ImportFailure('TARGET_CHANGED');
+    } catch (error) {
+      await native?.discard();
+      throw error;
+    }
     try {
       await scope.db.tx('session.importShare', params);
     } catch (error) {
       // A lost database receipt is indistinguishable from a failure until the atomic marker is read.
       scope.assertCurrent();
       const committed = await reuse();
-      if (!committed) throw error;
+      if (!committed) {
+        // 仅在同一账号确认没有目标行时撤回本次生成的文件。提交结果不明时不删。
+        await native?.discard();
+        throw error;
+      }
       scope.changed(id);
       return committed;
     }
     scope.assertCurrent();
     scope.changed(id);
-    return { id, truncated: note.truncated };
+    return result;
   });
 }
 
@@ -341,7 +414,7 @@ export async function importHistory(
   check: () => void,
   verify: () => Promise<void>,
 ): Promise<LegacyImportReceipt> {
-  const id = `legacy-olume-${digest(`${scope.key}:${plan.identity}`).slice(0, 32)}`;
+  const id = archiveKey(scope.key, plan.identity);
   return scope.lock(id, async () => {
     scope.assertCurrent();
     let job = read(scope, id);
@@ -360,7 +433,26 @@ export async function importHistory(
         ).size;
       }
       if (job.state === 'modified') throw new ImportFailure('TARGET_CHANGED');
-      if (job.state === 'committed' || job.state === 'undone') return view(job);
+      if (job.state === 'undone') return view(job);
+      if (job.state === 'committed') {
+        // 重新选择同一副本可为已提交的旧归档补证，保留既有 ID、消息、修改时间及附件引用。
+        const repaired = job.piEvidence?.summary.state !== 'ready' && plan.piEvidence?.summary.state === 'ready';
+        if (job.kind === 'agent' && plan.kind === 'agent' && plan.piEvidence && (!job.piEvidence || repaired)) {
+          await verify();
+          const current = await snapshot(scope, id);
+          if (!current || digest(current.snapshot) !== job.targetDigest || current.status === 'deleted')
+            throw new ImportFailure('TARGET_CHANGED');
+          await verify();
+          // 只保留首次补充前的快照，多次重试仍能一步撤回到最初状态。
+          if (job.piEvidence && !job.piUpgrade) job.priorPiEvidence = job.piEvidence;
+          job.piEvidence = plan.piEvidence;
+          job.piUpgrade = true;
+          save(scope, job);
+        } else if (job.piEvidence && JSON.stringify(job.piEvidence) !== JSON.stringify(plan.piEvidence)) {
+          throw new ImportFailure('SOURCE_CHANGED');
+        }
+        return view(job);
+      }
       await scope.removeRefs(id);
       check();
     } else {
@@ -379,6 +471,9 @@ export async function importHistory(
     }
     await check();
     job.state = 'preparing';
+    job.piEvidence = plan.piEvidence;
+    delete job.piUpgrade;
+    delete job.priorPiEvidence;
     save(scope, job);
     try {
       // 独立归档目录不会覆盖已有文件；重试只接受内容摘要一致的文件。
@@ -442,7 +537,7 @@ export async function importHistory(
           } else {
             files.push({ name: attachment.name, path: target.filePath });
           }
-          const label = attachment.name.replace(/[\r\n]/g, ' ').replace(/[\\`*_\[\]<>]/g, '\\$&');
+          const label = attachment.name.replace(/[\r\n]/g, ' ').replace(/[\\`*_[\]<>]/g, '\\$&');
           links.push(`[${label}](${target.url})`);
         }
         const body = `${literalHistory(message.text)}${links.length ? `\n\n${links.join('\n\n')}` : ''}`;
@@ -508,14 +603,16 @@ export async function importHistory(
           contextWindow: 0,
           fastMode: false,
           planModeEnabled: false,
-          agentKind: 'cc',
+          agentKind: plan.piEvidence ? 'pi' : 'cc',
           source: 'desktop',
           extraDirs: '[]',
           codexHistoryHasProductPrompt: null,
           clearedAt: null,
-          userSendAt: plan.createdAt,
+          userSendAt: plan.piEvidence
+            ? plan.messages.findLast(message => message.role === 'user')?.createdAt ?? null
+            : plan.createdAt,
           createdAt: plan.createdAt,
-          updatedAt: now,
+          updatedAt: plan.piEvidence?.updatedAt ?? now,
         },
         messages,
       };

@@ -13,7 +13,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LegacyImportController, type LegacyImportHost } from '../controller.js';
 import { ImportFailure } from '../errors.js';
-import type { ImportScope } from '../jobs.js';
+import { importHistory, type ImportScope } from '../jobs.js';
 import { tx } from '../../localDb/worker/opHandlers/tx.js';
 import { registerCjkSeg } from '../../localDb/registerCjkSeg.js';
 import * as schema from '../../localDb/schema.js';
@@ -21,7 +21,7 @@ import { createTables } from './targetFixture.js';
 import type { LegacyImportReply, LegacyImportReceipt } from '../../../shared/legacyOlumeImport.js';
 import { assertSeparateSource } from '../isolation.js';
 import { writePreflightReport } from '../export.js';
-import { digest } from '../plan.js';
+import { digest, prepareSource } from '../plan.js';
 import { assertLegacyHistoryWritable } from '../guard.js';
 import { sdkHistory } from './agentFixture.js';
 
@@ -827,5 +827,281 @@ describe('旧 OLume Chat 导入闭环', () => {
       reasons: ['UNSUPPORTED_MESSAGE'],
     });
     expect(count('sessions')).toBe(0);
+  });
+});
+
+// tier: db。M02 的旧用例只检查交接摘要，不能识别镜像串任务、二次执行、目录越权与重启丢失。
+describe('旧 Pi 任务从只读归档接续到当前账号', () => {
+  const id = 'chat-one';
+  const answer = '首条回答' + '测试长历史。'.repeat(3_000) + '末尾结论';
+  const prompt = '查看水泵\n<attached_files>旧附件内容</attached_files>\n/old/private';
+  const jsonl = (values: unknown[]) => values.map(value => JSON.stringify(value)).join('\n');
+  function preparePi(withTools = true) {
+    const archive = writeAgent();
+    scope.piSessionsRoot = path.join(root, 'pi-agent-home', 'sessions', 'legacy', digest(scope.key));
+    const index = path.join(source, 'agent-sessions.json');
+    const meta = {
+      id, agentBackend: 'pi', sdkSessionId: id, title: '水泵维修记录', createdAt: 1000, updatedAt: 1900,
+      workspaceId: 'work', parentSessionId: 'parent', rootSessionId: 'main-task',
+      permissionMode: 'allow-all', attachedDirectories: ['/old/private'], stoppedByUser: true,
+      sourceAutomationId: '禁止恢复', channelId: '历史渠道', botId: '旧助手',
+    };
+    fs.writeFileSync(index, JSON.stringify({ version: 2, sessions: [meta] }));
+    fs.writeFileSync(path.join(source, 'agent-workspaces.json'), JSON.stringify({
+      version: 2, workspaces: [{ id: 'work', name: '设备车间', slug: 'plant' }],
+    }));
+    const question = {
+      type: 'user', uuid: 'u1', _createdAt: 1100, message: { content: [{ type: 'text', text: prompt }] },
+      attachments: [{ filename: 'image.png', localPath: id + '/image.png', size: png.length }],
+    };
+    const history = [
+      question,
+      { type: 'assistant', uuid: 'a1', _createdAt: 1200, message: { content: [{ type: 'text', text: answer }] } },
+      { type: 'assistant', uuid: 'a2', _createdAt: 1300, message: {
+        content: [{ type: 'tool_use', id: 'old-call', name: 'Task', input: { command: '禁止执行' } }],
+      } },
+      { type: 'assistant', uuid: 'child', _createdAt: 1350, parent_tool_use_id: 'old-call',
+        message: { content: [{ type: 'text', text: '子任务的私有内容' }] } },
+    ];
+    fs.writeFileSync(archive, jsonl(withTools ? history : history.slice(0, 2)));
+    const directory = path.join(source, 'agent-pi-sessions', id, '--old-项目 目录--');
+    fs.mkdirSync(directory, { recursive: true });
+    const mirror = path.join(directory, '1970-01-01T00-00-01-000Z_chat-one.jsonl');
+    const bytes = jsonl([
+      { kind: 'header', id, version: 4, createdAt: 1000, cwd: '/old/项目 目录',
+        metadata: { app: 'OLume', olumeSessionId: id } },
+      { kind: 'entry', type: 'message', id: 'q', parentId: null, lane: 'main', seq: 1, timestamp: 1100,
+        message: { role: 'user', content: prompt } },
+      { kind: 'entry', type: 'message', id: 'a', parentId: 'q', lane: 'main', seq: 2, timestamp: 1200,
+        message: { role: 'assistant', content: [{ type: 'text', text: answer }], model: '旧模型' } },
+    ]);
+    fs.writeFileSync(mirror, bytes);
+    return { archive, mirror, bytes };
+  }
+
+  function restart() {
+    db.close();
+    db = new Database(path.join(root, 'target.sqlite'));
+    registerCjkSeg(db);
+    ledger = drizzle(db, { schema });
+    controller = new LegacyImportController(host);
+  }
+
+  it('原 ID 可追溯，长对话写入新会话，重启和重复选择复用唯一副本，附件、子任务和中断工具留在归档', async () => {
+    const { mirror, bytes } = preparePi();
+    await chooseScan();
+    ok(await controller.handle(1, { action: 'export', token }));
+    expect(exported).not.toMatch(/chat-one|水泵维修记录|设备车间|项目 目录|旧附件|历史渠道/);
+    const receipt = await importedAgent();
+    expect(receipt).toMatchObject({
+      kind: 'agent', state: 'committed', attachments: 1,
+      pi: { state: 'ready', child: true, interrupted: true, hasDirectory: true, projectName: '设备车间' },
+    });
+    expect(await importedAgent()).toEqual(receipt);
+    expect(fs.readFileSync(mirror, 'utf8')).toBe(bytes);
+    const old = db.prepare('SELECT * FROM sessions WHERE id = ?').get(receipt.id);
+    expect(old).toMatchObject({
+      title: '水泵维修记录', created_at: 1000, updated_at: 1900, user_send_at: 1100, agent_kind: 'pi',
+      sdk_session_id: null, model: 'legacy-history', permission_mode: 'ask',
+    });
+    const receiptPath = path.join(scope.journalRoot, receipt.id + '.json');
+    const journal = fs.readFileSync(receiptPath, 'utf8');
+    expect(JSON.parse(journal).piEvidence).toMatchObject({
+      sourceId: id, parentSessionId: 'parent', rootSessionId: 'main-task', workspaceId: 'work',
+    });
+    expect(journal).not.toMatch(/\/old|项目 目录|历史渠道|旧模型|禁止执行/);
+    const info = await controller.handle(1, { action: 'inspect-history', id: receipt.id });
+    expect(info).toEqual({ ok: true, receipts: [receipt] });
+    expect(fs.readFileSync(receiptPath, 'utf8')).toBe(journal);
+    fs.renameSync(source, path.join(root, 'detached'));
+    restart();
+    const action = { action: 'continue-history', id: receipt.id };
+    ackLost = true;
+    const reply = await controller.handle(1, action);
+    ok(reply);
+    const newId = reply.continuation!.id;
+    expect(reply.continuation).toMatchObject({ pi: 'native', truncated: false });
+    const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(newId) as {
+      working_dir: string; sdk_session_id: string;
+    };
+    expect(session).toMatchObject({
+      agent_kind: 'pi', permission_mode: 'ask', provider_id: 'synthetic-provider', model: 'synthetic-model',
+      extra_dirs: '[]', workspace_kind: 'dialogue', source: 'desktop',
+    });
+    expect(path.dirname(session.sdk_session_id)).toBe(scope.piSessionsRoot);
+    const transcript = fs.readFileSync(session.sdk_session_id, 'utf8');
+    expect(JSON.parse(transcript.split('\n')[0])).toMatchObject({
+      type: 'session', version: 3, id: newId, cwd: session.working_dir,
+    });
+    expect(transcript).toContain(answer);
+    expect(transcript).not.toMatch(/\/old|chat-one|旧附件|禁止执行|禁止恢复|子任务的私有内容|旧模型|allow-all|tool_use/);
+    const rows = db.prepare('SELECT role,content,created_at FROM messages WHERE session_id = ? ORDER BY rowid')
+      .all(newId) as { role: string; content: string; created_at: number }[];
+    expect(rows.map(row => row.role)).toEqual(['user', 'assistant', 'context_rebuild']);
+    expect(rows.slice(0, 2).map(row => row.created_at)).toEqual([1100, 1200]);
+    expect(JSON.parse(rows[2].content)).toMatchObject({ consumed: true, legacyArchiveId: receipt.id });
+    expect(rows[2].content).not.toContain('handoff');
+    expect(db.prepare('SELECT * FROM sessions WHERE id = ?').get(receipt.id)).toEqual(old);
+    restart();
+    expect(await controller.handle(1, action)).toMatchObject({ continuation: { id: newId, pi: 'native', reused: true } });
+    expect(count('sessions')).toBe(2);
+    expect(fs.readdirSync(scope.piSessionsRoot!)).toEqual([path.basename(session.sdk_session_id)]);
+    expect(fs.readFileSync(session.sdk_session_id, 'utf8')).toBe(transcript);
+  });
+
+  it('同一已提交的旧归档可以补充、撤回并再次补充 Pi 证据，不覆盖旧消息、撤销状态或已建任务', async () => {
+    preparePi(false);
+    // 以原 M02 入口写入无 Pi 证据、没有未配对工具的 cc 占位归档。
+    const { reader, agents } = await prepareSource(source, new AbortController().signal);
+    const plan = agents.get('agent:1')!;
+    const receipt = await importHistory(scope, { ...plan, piEvidence: undefined },
+      scope.assertCurrent, () => reader.verify());
+    const journalPath = path.join(scope.journalRoot, receipt.id + '.json');
+    const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+    const original = db.prepare('SELECT * FROM sessions WHERE id = ?').get(receipt.id);
+    expect(original).toMatchObject({ agent_kind: 'cc', sdk_session_id: null });
+    const prior = db.prepare('SELECT * FROM messages WHERE session_id = ?').all(receipt.id);
+    restart();
+    await chooseScan();
+    const upgrade = await importedAgent();
+    expect(upgrade).toMatchObject({ id: receipt.id, piUpgrade: true, pi: { state: 'ready' } });
+    expect(await importedAgent()).toEqual(upgrade);
+    expect(db.prepare('SELECT * FROM sessions WHERE id = ?').get(receipt.id)).toEqual(original);
+    const continued = await controller.handle(1, { action: 'continue-history', id: receipt.id });
+    ok(continued);
+    const action = { action: 'undo-pi-upgrade', id: receipt.id };
+    expect(await controller.handle(1, action)).toMatchObject({ ok: true });
+    expect(JSON.parse(fs.readFileSync(journalPath, 'utf8'))).toEqual(journal);
+    expect(db.prepare('SELECT * FROM messages WHERE session_id = ?').all(receipt.id)).toEqual(prior);
+    expect(await controller.handle(1, { action: 'continue-history', id: receipt.id }))
+      .toMatchObject({ continuation: { id: continued.continuation!.id, reused: true } });
+    expect(await importedAgent()).toEqual(upgrade);
+    ok(await controller.handle(1, { action: 'undo', id: receipt.id }));
+    expect((await importedAgent()).state).toBe('undone');
+    expect(await controller.handle(1, action)).toMatchObject({ ok: false });
+    expect(count('sessions')).toBe(2);
+  });
+
+  it('选择后改动镜像拒绝提交，再预检按缺损降级，原附件和工具不进入文本交接', async () => {
+    const { mirror } = preparePi();
+    await chooseScan();
+    fs.appendFileSync(mirror, '\n{"kind":');
+    expect(await controller.handle(1, { action: 'import-agent', token, key: 'agent:1' }))
+      .toEqual({ ok: false, code: 'SOURCE_CHANGED' });
+    expect(count('sessions')).toBe(0);
+    await chooseScan();
+    const receipt = await importedAgent();
+    expect(receipt.pi?.state).toBe('invalid');
+    const reply = await controller.handle(1, { action: 'continue-history', id: receipt.id });
+    ok(reply);
+    expect(reply.continuation).toMatchObject({ pi: 'text', truncated: true });
+    const row = db.prepare('SELECT content FROM messages WHERE session_id = ?').get(reply.continuation!.id) as { content: string };
+    expect(row.content).not.toMatch(/禁止执行|旧附件内容|子任务的私有内容|\/old|旧助手/);
+    expect(fs.existsSync(scope.piSessionsRoot!)).toBe(false);
+  });
+
+  it.each([
+    ['普通对话', 'ready', 'native'],
+    ['长历史、附件与中断的子任务', 'ready', 'native'],
+    ['缺镜像', 'missing', 'text'],
+    ['文件残缺', 'invalid', 'text'],
+    ['同 ID 不同正文', 'mismatch', 'text'],
+  ])('隔离默认目录 %s，首次接续与再次重开返回同一份任务', async (scenario, state, mode) => {
+    const { mirror, bytes, archive } = preparePi(scenario === '长历史、附件与中断的子任务');
+    if (scenario === '普通对话') {
+      for (const file of [archive, mirror])
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(answer, '简短建议'));
+    }
+    if (state === 'missing') fs.unlinkSync(mirror);
+    if (state === 'invalid') fs.writeFileSync(mirror, bytes + '\n{');
+    if (state === 'mismatch') fs.writeFileSync(mirror, bytes.replace('首条回答', '无关内容'));
+    fs.renameSync(source, path.join(root, '.olume'));
+    const selected = await controller.handle(1, { action: 'choose-default' });
+    ok(selected);
+    token = selected.token!;
+    const preview = await controller.handle(1, { action: 'scan', token });
+    ok(preview);
+    expect(preview.preview?.agents[0]).toMatchObject({ eligible: true, pi: { state } });
+    const receipt = await importedAgent();
+    expect(receipt.pi?.state).toBe(state);
+    expect(await importedAgent()).toEqual(receipt);
+    restart();
+    const action = { action: 'continue-history', id: receipt.id };
+    const created = await controller.handle(1, action);
+    ok(created);
+    expect(created.continuation).toMatchObject({ pi: mode, truncated: mode === 'text' });
+    restart();
+    expect(await controller.handle(1, action)).toMatchObject({
+      continuation: { id: created.continuation!.id, pi: mode, reused: true },
+    });
+    expect(count('sessions')).toBe(2);
+    expect(fs.existsSync(scope.piSessionsRoot!)).toBe(mode === 'native');
+  });
+
+  it('补齐镜像后可升级。查看备份回执不修复文件、不透传额外字段，撤回恢复缺镜像状态', async () => {
+    const { mirror, bytes } = preparePi(false);
+    fs.unlinkSync(mirror);
+    await chooseScan();
+    const original = await importedAgent();
+    expect(original.pi?.state).toBe('missing');
+    const file = path.join(scope.journalRoot, original.id + '.json');
+    const journal = fs.readFileSync(file, 'utf8');
+    const stored = JSON.parse(journal);
+    stored.piEvidence.summary.path = '/old';
+    stored.piEvidence.summary.projectName = '/old';
+    fs.renameSync(file, file + '.bak');
+    fs.writeFileSync(file + '.bak', JSON.stringify(stored));
+    const inspect = { action: 'inspect-history', id: original.id };
+    const preview = await controller.handle(1, inspect);
+    ok(preview);
+    expect(JSON.stringify(preview)).not.toContain('/old');
+    expect(fs.existsSync(file)).toBe(false);
+    fs.unlinkSync(file + '.bak');
+    fs.writeFileSync(file, journal);
+    fs.writeFileSync(mirror, bytes);
+    await chooseScan();
+    const updated = await importedAgent();
+    expect(updated).toMatchObject({ pi: { state: 'ready' }, piUpgrade: true });
+    expect(await importedAgent()).toEqual(updated);
+    restart();
+    expect(await controller.handle(1, { action: 'undo-pi-upgrade', id: original.id }))
+      .toEqual({ ok: true, receipts: [original] });
+    expect(fs.readFileSync(file, 'utf8')).toBe(journal);
+    expect(count('sessions')).toBe(1);
+  });
+
+  it('无本机模型时允许重试，只有其他引擎可用时告知文本交接，不建立 Pi 文件', async () => {
+    preparePi(false);
+    await chooseScan();
+    const original = await importedAgent();
+    const action = { action: 'continue-history', id: original.id };
+    host.historyContinuationModel = async () => undefined;
+    expect(await controller.handle(1, action)).toEqual({ ok: false, code: 'MODEL_REQUIRED' });
+    expect(count('sessions')).toBe(1);
+    host.historyContinuationModel = async (_, preferPi) => {
+      expect(preferPi).toBe(true);
+      return { harness: 'claude', providerId: 'local', model: 'test-model', effort: 'low', fastMode: false };
+    };
+    const reply = await controller.handle(1, action);
+    ok(reply);
+    expect(reply.continuation).toMatchObject({ pi: 'text', truncated: true });
+    expect(fs.existsSync(scope.piSessionsRoot!)).toBe(false);
+  });
+
+  it('新任务事务失败撤回本次原生文件，可重试。错误账号和旧路径参数不得写入', async () => {
+    preparePi();
+    await chooseScan();
+    const receipt = await importedAgent();
+    const action = { action: 'continue-history', id: receipt.id };
+    expect(await controller.handle(1, { ...action, workingDir: '/old' })).toEqual({ ok: false, code: 'INVALID_REQUEST' });
+    generation++;
+    expect(await controller.handle(1, action)).toEqual({ ok: false, code: 'OWNER_CHANGED' });
+    generation = 1;
+    const write = scope.db.tx;
+    scope.db.tx = async () => { throw new Error('synthetic rollback'); };
+    expect(await controller.handle(1, action)).toMatchObject({ ok: false });
+    expect(fs.readdirSync(scope.piSessionsRoot!)).toEqual([]);
+    scope.db.tx = write;
+    expect(await controller.handle(1, action)).toMatchObject({ continuation: { pi: 'native' } });
   });
 });

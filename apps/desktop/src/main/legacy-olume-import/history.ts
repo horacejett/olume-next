@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto';
+import path from 'node:path';
+import type { PiEvidence } from './pi-evidence.js';
 
 export function digest(value: string | Uint8Array): string {
   return createHash('sha256').update(value).digest('hex');
 }
+export function legacyPiSessionsRoot(userData: string, ownerId: string) {
+  return path.join(userData, 'pi-agent-home', 'sessions', 'legacy', digest(ownerId));
+}
+
 export interface ChatAttachment {
   name: string;
   relative: string;
@@ -27,6 +33,7 @@ export interface AgentSegment {
 }
 export interface HistoryPlan {
   kind?: 'agent';
+  piEvidence?: PiEvidence;
   key: string;
   sourceRoot: string;
   identity: string;

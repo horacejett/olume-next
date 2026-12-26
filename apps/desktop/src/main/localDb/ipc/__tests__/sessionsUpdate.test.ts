@@ -20,7 +20,7 @@ import { setSessionOpeningModelAdmission, type SessionOpenBody } from '../../ses
  *
  * 通过 mock electron ipcMain 捕获真实 handler + 内存 sqlite 全列 sessions 表做集成断言。
  */
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -546,6 +546,43 @@ describe('本机任务项目入口', () => {
     expect(await readFile(path.join(other, 'draft.txt'), 'utf8')).toBe('外部文件');
     expect(existsSync(path.join(h.userDataDir!, 'blocked'))).toBe(false);
     expect(h.setProjectHidden).not.toHaveBeenCalled();
+  });
+
+  it('旧 Pi 接续经当前窗口重选项目，原生转录与数据库同步移动，源项目不存在仍能重选', async () => {
+    const { legacyPiSessionsRoot } = await import('../../../legacy-olume-import/history.js');
+    const { writePiContinuation } = await import('../../../legacy-olume-import/pi-transcript.js');
+    const host = await open();
+    const id = '10000000-0000-8000-8000-000000000001';
+    h.captureOwnerScope = true;
+    h.userDataDir = realpathSync(h.userDataDir!);
+    const cwd = path.join(h.userDataDir, '旧位置');
+    const target = path.join(h.userDataDir, '重选项目');
+    await mkdir(cwd);
+    await mkdir(target);
+    const root = legacyPiSessionsRoot(h.userDataDir, h.userId);
+    const { sdkSessionId } = await writePiContinuation({
+      root, id, cwd, lines: [{ role: 'user', timestamp: 1000, text: '旧对话的可见消息' }], assertCurrent() {},
+    });
+    const before = await readFile(sdkSessionId, 'utf8');
+    h.sqlite!.prepare("UPDATE sessions SET id = ?, working_dir = ?, sdk_session_id = ? WHERE id = 'pi-local'")
+      .run(id, cwd, sdkSessionId);
+    const selection = { ...scope(), chooseDirectory: async () => target };
+    await host.chooseParentForDocument(selection);
+    await rm(cwd, { recursive: true });
+    await expect(host.move(id, target, scope())).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await readdir(root)).toEqual([path.basename(sdkSessionId)]);
+    await host.move(id, target, selection);
+    const after = h.sqlite!.prepare('SELECT working_dir, sdk_session_id FROM sessions WHERE id = ?').get(id) as {
+      working_dir: string; sdk_session_id: string;
+    };
+    expect(h.closeIdleSessionForMove).toHaveBeenCalledWith(id);
+    expect(after.working_dir).toBe(normalizeWorkingDirForStorage(target));
+    expect(after.sdk_session_id).not.toBe(sdkSessionId);
+    expect(path.dirname(after.sdk_session_id)).toBe(root);
+    const [header, ...content] = (await readFile(after.sdk_session_id, 'utf8')).split('\n');
+    expect(JSON.parse(header)).toMatchObject({ id, cwd: after.working_dir });
+    expect(content).toEqual(before.split('\n').slice(1));
+    expect(await readFile(sdkSessionId, 'utf8')).toBe(before);
   });
 
   it('拒绝未选择目录、跨窗口复用、取消或同路径替换，允许本窗口选择后重试', async () => {

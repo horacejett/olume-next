@@ -18,12 +18,10 @@ import {
 // jsdom 没有布局引擎，也尚未实现 checkVisibility；只补本组需要的 CSS 显隐语义。
 Object.defineProperty(HTMLElement.prototype, 'checkVisibility', {
   configurable: true,
-  value(this: HTMLElement) {
-    for (let element: HTMLElement | null = this; element; element = element.parentElement) {
-      const style = getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden') return false;
-    }
-    return true;
+  value(this: HTMLElement): boolean {
+    const style = getComputedStyle(this);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    return this.parentElement?.checkVisibility() ?? true;
   },
 });
 
@@ -317,6 +315,22 @@ describe('ErrorBanner OpenAI connection recovery', () => {
 
     expect(screen.getByText('chat.errorBanner.codexResumeNotReady')).toBeTruthy();
     expect(screen.queryByText(error)).toBeNull();
+  });
+
+  // 真实宿主会给 Pi 启动失败加上阶段前缀。适配器测试无法验证横幅是否泄露原始错误码或误禁重试。
+  // tier: unit。最小输入是首次启动、重建或无前缀的失败消息与一条待发内容。
+  it.each([
+    'LAZY_CREATE_FAILED: LEGACY_PI_RESUME_FAILED',
+    'REHYDRATE_FAILED: LEGACY_PI_RESUME_FAILED',
+    'LEGACY_PI_RESUME_FAILED',
+  ])('旧 Pi 对话恢复失败时显示本地化提示并保留重试入口（%s）', (error) => {
+    const onRetry = vi.fn();
+    render(<ErrorBanner error={error} retryText="待发送" onRetry={onRetry} agentKind="pi" />);
+
+    expect(screen.getByText('legacyOlumeImport:pi.resumeFailed')).toBeTruthy();
+    expect(screen.queryByText(/LEGACY_PI_RESUME_FAILED/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'chat.errorBanner.retry' }));
+    expect(onRetry).toHaveBeenCalledExactlyOnceWith('待发送');
   });
 
   it('replaces an unsettled account boundary error with retry guidance', () => {

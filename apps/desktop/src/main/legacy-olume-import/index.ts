@@ -1,3 +1,4 @@
+import { readPiMirror } from './pi-mirror.js';
 import {
   inspectAutomation,
   inspectHistory,
@@ -376,6 +377,15 @@ class Scanner {
         const text = await this.reader.read(`${directory}/${value.id}.jsonl`);
         const result = inspectHistory(text, category === 'agent', this.reader.limits);
         item.history = result.assessment;
+        if (category === 'agent' && result.assessment.historyReadable === 'candidate') {
+          const mirror = await readPiMirror(this.reader, value, text);
+          if (mirror) {
+            item.history.nativeResume = mirror.state === 'ready' ? 'pi-conversion' : 'text-only';
+            result.reasons = result.reasons.filter(reason =>
+              reason !== 'CONTEXT_REBUILD_NOT_IMPLEMENTED' &&
+              !(mirror.state === 'ready' && reason === 'NATIVE_RESUME_UNVERIFIED'));
+          }
+        }
         item.reasons.push(...result.reasons);
         if (result.assessment.historyReadable === 'no')
           item.status = result.assessment.corruptLines ? 'corrupt' : 'unsupported';
@@ -415,6 +425,12 @@ class Scanner {
       const stat = await this.reader.stat(file);
       if (directory !== stat.isDirectory()) throw new ReadFailure('SPECIAL_FILE_REJECTED');
       this.report.recognized = true;
+      if (file === 'agent-pi-sessions') {
+        source.status = 'recognized';
+        source.records = (await this.reader.list(file)).length;
+        this.add(category, 'needs-conversion', ['HISTORY_CONVERSION_REQUIRED']);
+        return;
+      }
       source.status = 'unsupported';
       source.reasons.push('SCHEMA_NOT_IMPLEMENTED');
       this.add(category, 'unsupported', ['SCHEMA_NOT_IMPLEMENTED']);

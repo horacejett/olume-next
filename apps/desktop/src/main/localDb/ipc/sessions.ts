@@ -3,6 +3,7 @@ import { isDesktopPluginEngineTaskRow } from '../../maker-host/localPluginEngine
 import { removeSessionModelInterface } from '../../maker-host/session-model-interface.js';
 import { captureSessionCreationCancellation } from '../sessionRuntimeCleanup.js';
 import { ensureOpenedProjectGit, openSession } from '../sessionOpening.js';
+import { legacyPiSessionsRoot } from '../../legacy-olume-import/history.js';
 import { assertLegacyHistoryWritable } from '../../legacy-olume-import/guard.js';
 import {
   claimOwnedProvisionalSession,
@@ -2299,6 +2300,7 @@ export async function updateSessionInDb(
               .select({
                 workingDir: sessions.workingDir,
                 agentKind: sessions.agentKind,
+                sdkSessionId: sessions.sdkSessionId,
                 remoteHostId: sessions.remoteHostId,
               })
               .from(sessions)
@@ -2355,6 +2357,30 @@ export async function updateSessionInDb(
       setObj.summary = null;
       setObj.listPreview = null;
       setObj.listPreviewRole = null;
+    }
+    // Pi 会从 JSONL 头恢复 cwd。仅为本账号的旧版接续任务生成副本，新路径随目录一并落库。
+    if (movingLocalNonClaudeSession && beforeMove.agentKind === 'pi' && beforeMove.sdkSessionId &&
+        path.basename(beforeMove.sdkSessionId).startsWith('legacy-' + sid + '-') &&
+        beforeMove.workingDir && typeof p.workingDir === 'string') {
+      const snapshot = readCurrentDbClientSnapshot();
+      const userData = app.getPath('userData');
+      if (!snapshot?.userId || snapshot.userId !== ownerScope?.ownerStamp?.dataOwnerId)
+        throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
+      const assertCurrent = () => {
+        moveGuard?.assertCurrent();
+        const current = readCurrentDbClientSnapshot();
+        if (!isOwnerScopeCurrent(ownerScope) || current?.client !== dbClient ||
+            current.clientEpoch !== snapshot.clientEpoch || current.userId !== snapshot.userId ||
+            app.getPath('userData') !== userData) throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
+      };
+      const { relocateLegacyPiTranscript } = await import('../../legacy-olume-import/pi-transcript.js');
+      const file = await relocateLegacyPiTranscript({
+        root: legacyPiSessionsRoot(userData, snapshot.userId), id: sid, sdkSessionId: beforeMove.sdkSessionId,
+        from: beforeMove.workingDir, cwd: p.workingDir, assertCurrent,
+      });
+      assertCurrent();
+      p.sdkSessionId = file;
+      setObj.sdkSessionId = file;
     }
     // 在提交新 cwd 前完成现有 CC 迁移,与 Pi/Codex 的 runtime 关闭同处提交前。
     // 迁移只复制、不删除旧转录:切账号或写库失败时旧 cwd 仍可恢复；提交后

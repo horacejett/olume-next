@@ -14,6 +14,7 @@ import {
   dialogueWorkspaceRootDir,
   ensureDialogueWorkspaceDir,
 } from '../localDb/dialogueWorkspace.js';
+import { legacyPiSessionsRoot } from './history.js';
 import { withSessionRouteLock } from '../localDb/sessionRouteLock.js';
 import { emitSessionListChangedLocally } from '../localDb/ipc/sessionCreatedBroadcast.js';
 import { resolveSafe } from '../cindy-media/blobStore.js';
@@ -49,11 +50,14 @@ function capture(): ImportScope {
   const owner = activeOwnerScopeKey();
   const workspaceRoot = dialogueWorkspaceRootDir();
   const journalRoot = ownerScopedUserDataPath('legacy-olume-import');
-  const targets = [journalRoot, path.join(app.getPath('userData'), 'cindy-media'), workspaceRoot];
+  const userData = app.getPath('userData');
+  const piSessionsRoot = legacyPiSessionsRoot(userData, session.dataOwnerId);
+  const targets = [journalRoot, path.join(userData, 'cindy-media'), workspaceRoot, piSessionsRoot];
   let sourceRoot: string | undefined;
   const assertCurrent = () => {
     if (
       owner !== activeOwnerScopeKey() ||
+      app.getPath('userData') !== userData ||
       isAppSessionBoundaryPending() ||
       getCurrentDbClientSnapshot()?.clientEpoch !== snapshot.clientEpoch ||
       dialogueWorkspaceRootDir() !== workspaceRoot
@@ -64,6 +68,7 @@ function capture(): ImportScope {
   return {
     key: session.dataOwnerId,
     journalRoot,
+    piSessionsRoot,
     db: snapshot.client,
     assertCurrent,
     assertSourceIsolated: (root) => {
@@ -135,7 +140,7 @@ function capture(): ImportScope {
 }
 const controller = new LegacyImportController({
   capture,
-  historyContinuationModel: async (scope) => {
+  historyContinuationModel: async (scope, preferPi) => {
     const { inspectAppDefaultModel } = await import('../maker-ipc/appDefaultModelControl.js');
     scope.assertCurrent();
     const { current, available } = await inspectAppDefaultModel();
@@ -145,6 +150,10 @@ const controller = new LegacyImportController({
       ? local.find((route) => route.harness === current.harness
           && route.providerId === current.providerId && route.model === current.model)
       : undefined;
+    if (preferPi && preferred?.harness !== 'pi') {
+      const pi = local.find(route => route.harness === 'pi');
+      if (pi) return pi;
+    }
     return preferred ?? local[0];
   },
   schedules: async (scope) => {

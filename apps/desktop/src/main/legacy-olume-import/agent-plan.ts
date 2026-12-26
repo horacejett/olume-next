@@ -1,5 +1,7 @@
 import type { LegacyAgentCandidate, PreflightReport } from '../../shared/legacyOlumeImport.js';
 import { digest, type ChatAttachment, type HistoryPlan } from './history.js';
+import { readPiMirror } from './pi-mirror.js';
+import { legacyProjectNames, piEvidence } from './pi-evidence.js';
 import { AgentArchiveRecords, timestamp } from './agent-records.js';
 import {
   ReadOnlySource,
@@ -36,6 +38,7 @@ export async function prepareAgents(
     }
   }
   const indexDigest = digest(indexText);
+  let projects: Map<string, string> | undefined;
   for (const [offset, meta] of index.sessions.entries()) {
     const candidate: LegacyAgentCandidate = {
       key: `agent:${offset + 1}`,
@@ -66,7 +69,8 @@ export async function prepareAgents(
       const lines = archive.split('\n');
       if (lines.length - Number(archive.endsWith('\n')) > reader.limits.maxLines)
         throw new ReadFailure('LIMIT_EXCEEDED');
-      const records = new AgentArchiveRecords(meta.createdAt, candidate, reader.limits);
+      const mirror = await readPiMirror(reader, meta, archive);
+      const records = new AgentArchiveRecords(meta.createdAt, candidate, reader.limits, Boolean(mirror));
       const files = new Map<string, ChatAttachment>();
       const paths = new Set<string>();
       for (const [line, text] of lines.entries()) {
@@ -115,11 +119,16 @@ export async function prepareAgents(
       }
       records.finish();
       if (meta.stoppedByUser === true) records.note('session stoppedByUser', true);
+      if (mirror) projects ??= await legacyProjectNames(reader, report);
+      const evidence = mirror && projects
+        ? piEvidence({ ...meta, id: meta.id, createdAt: meta.createdAt }, mirror, records, projects) : undefined;
+      if (evidence) candidate.pi = evidence.summary;
       candidate.messages = records.messages.length;
       candidate.attachments = files.size;
       candidate.eligible = true;
       plans.set(candidate.key, {
         kind: 'agent',
+        piEvidence: evidence,
         key: candidate.key,
         sourceRoot: reader.root,
         identity: digest(JSON.stringify(['agent', meta.id, meta.createdAt])),

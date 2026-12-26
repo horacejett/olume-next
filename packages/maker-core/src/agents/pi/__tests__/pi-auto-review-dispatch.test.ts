@@ -66,6 +66,8 @@ const captured = vi.hoisted(() => ({
   runtimeProvider: null as string | null,
   runtimeModel: null as string | null,
   closed: false,
+  failSwitchSession: false,
+  resumedFile: undefined as string | undefined,
 }));
 
 /** 追加提示词走 configHome 内的文件(见 pi/index.ts 的 --append-system-prompt),argv 不再内联长文本。 */
@@ -145,6 +147,7 @@ vi.mock('../rpc-client.js', () => ({
         return { success: true, data: { contextWindow: 200_000 } };
       }
       if (cmd.type === 'switch_session') {
+        if (captured.failSwitchSession) return { success: false, error: 'history unavailable' };
         captured.runtimeProvider = captured.launchProvider;
         captured.runtimeModel = captured.launchModel;
         return { success: true, data: {} };
@@ -183,7 +186,7 @@ vi.mock('../rpc-client.js', () => ({
           captured.failNextGetState = false;
           throw new Error('pi rpc timeout after 5000ms: get_state');
         }
-        return { success: true, data: { sessionFile: '/mock/session.jsonl', model: {
+        return { success: true, data: { sessionFile: captured.resumedFile ?? '/mock/session.jsonl', model: {
               provider: captured.runtimeProvider,
               id: captured.runtimeModel,
               contextWindow: 200000,
@@ -280,6 +283,8 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
     captured.runtimeProvider = null;
     captured.runtimeModel = null;
     captured.closed = false;
+    captured.resumedFile = undefined;
+    captured.failSwitchSession = false;
     agentHome = mkdtempSync(path.join(tmpdir(), 'pi-dispatch-home-'));
     cwd = mkdtempSync(path.join(tmpdir(), 'pi-dispatch-cwd-'));
     managedRipgrepPath = path.join(
@@ -3810,6 +3815,65 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
       ]),
     );
     expect(agent.capabilities.availableModels.map((model) => model.id)).toEqual(['m']);
+    await handle.close();
+  });
+
+  // Copyright 2026 XD Inc. Apache-2.0。移植自 makecindy/cindy ac1bb38cef9b。
+  it.each(['missing', 'switch-failed'])('strict history resume preserves the binding on %s', async (failure) => {
+    const agent = new PiAgent(buildDeps());
+    const resumeFile = path.join(agentHome, 'strict-history.jsonl');
+    if (failure === 'switch-failed') writeFileSync(resumeFile, '{}\n');
+    captured.failSwitchSession = failure === 'switch-failed';
+    const invalidResume = vi.fn(async () => true);
+    try {
+      await expect(agent.startSession({ sessionId: 'strict-history', workingDir: cwd,
+        model: 'm', providerId: 'openai', resumeSessionId: resumeFile,
+        onInvalidResumeSession: invalidResume,
+        vendorOptions: { _cindyRequireNativeResume: true },
+      })).rejects.toThrow('Native Pi history');
+      expect(invalidResume).not.toHaveBeenCalled();
+      expect(captured.closed).toBe(true);
+    } finally { captured.failSwitchSession = false; }
+  });
+
+  it.each(['成功', '文件丢失', '空文件', '目录不符', '切换失败', '返回另一条会话'])(
+    '本地旧 Pi 迁移任务恢复 %s 时不允许丢失原生上下文或清空绑定', async scenario => {
+      const id = '10000000-0000-8000-8000-000000000001';
+      const directory = path.join(agentHome, 'sessions', 'legacy', '1'.repeat(64));
+      mkdirSync(directory, { recursive: true });
+      const file = path.join(directory, 'legacy-' + id + '-20000000-0000-4000-8000-000000000002.jsonl');
+      const header = { type: 'session', id, version: 3, cwd: scenario === '目录不符' ? agentHome : cwd };
+      const first = { type: 'message', id: 'entry', parentId: null, message: { role: 'user', content: '历史引用' } };
+      if (scenario !== '文件丢失') {
+        writeFileSync(file, scenario === '空文件' ? '' : JSON.stringify(header) + '\n' + JSON.stringify(first) + '\n');
+      }
+      captured.resumedFile = scenario === '返回另一条会话' ? undefined : file;
+      captured.failSwitchSession = scenario === '切换失败';
+      const invalidResume = vi.fn(async () => true);
+      const pending = new PiAgent(buildDeps()).startSession({
+        sessionId: id, workingDir: cwd, model: 'm', providerId: 'openai', resumeSessionId: file,
+        onInvalidResumeSession: invalidResume,
+      });
+      if (scenario === '成功') {
+        const handle = await pending;
+        expect(captured.requests).toContainEqual({ type: 'switch_session', sessionPath: file });
+        await handle.close();
+      } else {
+        await expect(pending).rejects.toThrow('LEGACY_PI_RESUME_FAILED');
+      }
+      expect(invalidResume).not.toHaveBeenCalled();
+      expect(captured.closed).toBe(true);
+      expect(captured.requests.some(command => command.type === 'prompt')).toBe(false);
+    },
+  );
+
+  it('普通 Pi 任务缺文件仍按原规则清理旧标识并新建', async () => {
+    const invalidResume = vi.fn(async () => true);
+    const missing = path.join(agentHome, 'missing.jsonl');
+    const handle = await new PiAgent(buildDeps()).startSession({
+      sessionId: 'plain', workingDir: cwd, model: 'm', resumeSessionId: missing, onInvalidResumeSession: invalidResume,
+    });
+    expect(invalidResume).toHaveBeenCalledWith(missing);
     await handle.close();
   });
 

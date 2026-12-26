@@ -5,7 +5,7 @@ import type { LegacyImportReply, LegacyImportRequest } from '../../shared/legacy
 import { record, ReadFailure, safeReason } from './reader.js';
 import { prepareSource, type SourcePlan } from './plan.js';
 import { ImportFailure } from './errors.js';
-import { continueHistory, importHistory, listImports, undoImport, type ImportScope } from './jobs.js';
+import { continueHistory, importHistory, inspectHistoryReceipt, listImports, undoImport, undoPiUpgrade, type ImportScope } from './jobs.js';
 import type { BotModelRoute } from '../../shared/botModelChain.js';
 import {
   rebuildSchedule,
@@ -16,7 +16,7 @@ import {
 export interface LegacyImportHost {
   capture(): ImportScope;
   schedules?(scope: ImportScope): Promise<ScheduleRebuildHost>;
-  historyContinuationModel?(scope: ImportScope): Promise<BotModelRoute | undefined>;
+  historyContinuationModel?(scope: ImportScope, preferPi?: boolean): Promise<BotModelRoute | undefined>;
   choose(sender: number, action: 'choose' | 'choose-default'): Promise<string | undefined>;
   export(
     sender: number,
@@ -75,6 +75,8 @@ function request(value: unknown): LegacyImportRequest {
     import: ['token', 'key'],
     'import-agent': ['token', 'key'],
     'continue-history': ['id'],
+    'inspect-history': ['id'],
+    'undo-pi-upgrade': ['id'],
     list: [],
     undo: ['id'],
   };
@@ -112,9 +114,16 @@ export class LegacyImportController {
   async handle(sender: number, input: unknown): Promise<LegacyImportReply> {
     try {
       const message = request(input);
+      if (message.action === 'inspect-history') {
+        const receipt = inspectHistoryReceipt(this.host.capture(), message.id);
+        return { ok: true, receipts: receipt ? [receipt] : [] };
+      }
+      if (message.action === 'undo-pi-upgrade') {
+        return { ok: true, receipts: [await undoPiUpgrade(this.host.capture(), message.id)] };
+      }
       if (message.action === 'continue-history') {
         const scope = this.host.capture();
-        const continuation = await continueHistory(scope, message.id, () => this.host.historyContinuationModel?.(scope));
+        const continuation = await continueHistory(scope, message.id, (preferPi) => this.host.historyContinuationModel?.(scope, preferPi));
         return { ok: true, continuation };
       }
       if (
@@ -343,7 +352,8 @@ export class LegacyImportController {
         const current = await prepareSource(selected.root, selected.controller.signal);
         selected.scope.assertCurrent();
         const plan = current[kind].get(message.key);
-        if (!plan || plan.identity !== previous.identity || plan.digest !== previous.digest)
+        if (!plan || plan.identity !== previous.identity || plan.digest !== previous.digest ||
+          JSON.stringify(plan.piEvidence) !== JSON.stringify(previous.piEvidence))
           throw new ImportFailure('SOURCE_CHANGED');
         const check = () => {
           selected.scope.assertCurrent();

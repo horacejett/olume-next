@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LegacyAgentCandidate, Reason } from '../../../shared/legacyOlumeImport';
+import { LegacyPiStatus } from '@/components/LegacyPiStatus';
 import { Button } from '../ui/button';
 import {
   SETTINGS_CARD_CLASS,
@@ -57,7 +58,7 @@ export function LegacyOlumeAgentHistory({
     <section className="space-y-3" aria-label={t('agents.title')}>
       <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('agents.title')}</h3>
       <p className={SETTINGS_ROW_HINT_CLASS}>{t('agents.hint')}</p>
-      <fieldset className={SETTINGS_CARD_CLASS} disabled={disabled} aria-label={t('agents.select')}>
+      <fieldset className={`${SETTINGS_CARD_CLASS} min-w-0`} disabled={disabled} aria-label={t('agents.select')}>
         {candidates.map((item, index) => (
           <label key={item.key} className={`${SETTINGS_ROW_CLASS} items-start gap-3`}>
             <input
@@ -84,6 +85,7 @@ export function LegacyOlumeAgentHistory({
                     })
                   : t('agents.blocked')}
               </p>
+              {item.pi && <LegacyPiStatus pi={item.pi} />}
               {item.reasons.map((reason) => {
                 const issue = item.issues.find((value) => value.reason === reason);
                 return (

@@ -62,6 +62,7 @@ function identity(stat: BigIntStats): string {
 export class ReadOnlySource {
   bytesRead = 0;
   private operations = 0;
+  private readonly piFolders = new Set<string>();
   private readonly observed = new Map<string, string | null>();
   private readonly ancestors = new Map<string, string>();
 
@@ -82,7 +83,7 @@ export class ReadOnlySource {
       typeof this.root !== 'string' ||
       !path.isAbsolute(this.root) ||
       /^[\\/]{2}/.test(this.root) ||
-      /[\x00-\x1f]/.test(this.root) ||
+      /\p{Cc}/u.test(this.root) ||
       /^(?:[a-z]+:\/\/|\/dev(?:\/|$)|\/proc(?:\/|$))/i.test(this.root) ||
       (process.platform !== 'win32' && this.root.includes('\\')) ||
       (process.platform === 'win32' && this.root.slice(2).includes(':')) ||
@@ -110,7 +111,9 @@ export class ReadOnlySource {
     this.check();
     if (++this.operations > this.limits.maxFiles * 10) throw new ReadFailure('LIMIT_EXCEEDED');
     const parts = relative.split('/');
-    if (!parts.length || parts.some((part) => !safeSegment(part)))
+    // Pi 的第三级目录由 cwd 编码，可带中文和空格。只接受本次从该任务下枚举到的原名。
+    const knownPiFolder = this.piFolders.has(parts.slice(0, 3).join('/'));
+    if (!parts.length || parts.some((part, index) => !(knownPiFolder && index === 2) && !safeSegment(part)))
       throw new ReadFailure('PATH_REJECTED');
     for (const [entry, expected] of this.ancestors) {
       const current = await lstat(entry, { bigint: true });
@@ -208,6 +211,12 @@ export class ReadOnlySource {
       entries.push(entry.name);
     }
     await this.stat(relative);
+    const [root, id, extra] = relative.split('/');
+    if (root === 'agent-pi-sessions' && safeSegment(id) && extra === undefined) {
+      for (const name of entries) {
+        if (/^--[^/\\:*?"<>|\p{Cc}]*--$/u.test(name)) this.piFolders.add(relative + '/' + name);
+      }
+    }
     return entries.sort();
   }
 

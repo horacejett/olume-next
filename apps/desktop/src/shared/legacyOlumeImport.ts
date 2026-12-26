@@ -90,7 +90,7 @@ export interface Dependency {
 export interface HistoryAssessment {
   historyReadable: 'candidate' | 'partial' | 'no';
   contextRebuild: 'candidate' | 'blocked';
-  nativeResume: 'unverified';
+  nativeResume: 'unverified' | 'pi-conversion' | 'text-only';
   recognizedMessages: number;
   unsupportedMessages: number;
   corruptLines: number;
@@ -173,7 +173,15 @@ export interface LegacyChatCandidate {
   eligible: boolean;
   reasons: Reason[];
 }
+export interface LegacyPiSummary {
+  state: 'ready' | 'missing' | 'invalid' | 'mismatch';
+  projectName?: string;
+  hasDirectory: boolean;
+  child: boolean;
+  interrupted: boolean;
+}
 export interface LegacyAgentCandidate extends LegacyChatCandidate {
+  pi?: LegacyPiSummary;
   tools: number;
   thinking: number;
   events: number;
@@ -187,6 +195,8 @@ export interface LegacyImportPreview {
   schedules: LegacyScheduleCandidate[];
 }
 export interface LegacyImportReceipt {
+  pi?: LegacyPiSummary;
+  piUpgrade?: boolean;
   kind?: 'agent';
   id: string;
   state: 'preparing' | 'committed' | 'undone' | 'interrupted' | 'modified';
@@ -194,6 +204,8 @@ export interface LegacyImportReceipt {
   attachments: number;
 }
 export interface LegacyHistoryContinuation {
+  pi?: 'native' | 'text';
+  reused?: true;
   id: string;
   truncated: boolean;
 }
@@ -224,6 +236,8 @@ export type LegacyImportRequest =
   | { action: 'export'; token: string }
   | { action: 'import'; token: string; key: string }
   | { action: 'import-agent'; token: string; key: string }
+  | { action: 'inspect-history'; id: string }
+  | { action: 'undo-pi-upgrade'; id: string }
   | { action: 'continue-history'; id: string }
   | { action: 'list' }
   | { action: 'undo'; id: string };
