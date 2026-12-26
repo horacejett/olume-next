@@ -6,6 +6,7 @@ import { taskDirectory } from './test-support/control-scope.js';
 import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
 import { readAttachedWindowThemeSnapshot } from '../../desktop/src/main/windowThemeSnapshotCore.js';
 import { attachDesktopHost } from '../../desktop/src/main/host-delegation.js';
+import { createDesktopLauncher } from './desktop-launch.js';
 import { createDetachedSandbox } from './test-support/detached.js';
 
 const usage = `OLUME 隔离任务
@@ -24,6 +25,8 @@ const usage = `OLUME 隔离任务
   {"op":"merge","clientIds":["相邻编号一","相邻编号二"]}
   {"op":"startup-summary"}
   {"op":"window-theme","systemIsDark":false}
+  {"op":"desktop-open","allowQueueEdits":false}
+  {"op":"desktop-close"}
   {"op":"interrupted-pending"}
   {"op":"interrupted-candidates"}
   {"op":"hold","clientId":"输入编号"}
@@ -39,6 +42,7 @@ const usage = `OLUME 隔离任务
   {"op":"preview"}
   {"op":"restart"}
   {"op":"collect"}
+仅 local 在 macOS 可显式打开已构建的隔离桌面。默认只读，allowQueueEdits 为 true 时仅由窗口编辑暂停队列。
 还支持 get、archive、restore、jobs、cancel。id 缺省时使用本次最近创建的任务或预览编号。
 设置分为 appearance、layout 和 autoResume。settings-pause 暂停 Host 写设置，重启后保持，settings-resume 重新读取后接管。
 重启时保留设置和队列。autoResume 默认开启，关闭后用 preview 和原编号手动恢复未完成的预览。
@@ -54,6 +58,7 @@ async function tasks(local: boolean) {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const inputLines = lines[Symbol.asyncIterator]();
   const lifetime = new AbortController();
+  const launcher = local ? createDesktopLauncher(box, lifetime.signal) : undefined;
   const stop = () => { lifetime.abort(); lines.close(); };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
@@ -101,7 +106,21 @@ async function tasks(local: boolean) {
         if (typeof id !== 'string' || !id) throw new Error('需要任务编号');
         return id;
       }
+      if (typeof op === 'string' && ['enqueue', 'hold', 'release', 'release-all', 'move', 'merge', 'edit', 'remove'].includes(op)) {
+        launcher?.assertCliQueueWritable();
+      }
       switch (op) {
+        case 'desktop-open':
+          only('allowQueueEdits');
+          if (!launcher) throw new Error('隔离桌面仅供本机入口使用');
+          if (body.allowQueueEdits !== undefined && typeof body.allowQueueEdits !== 'boolean') {
+            throw new Error('allowQueueEdits 必须是布尔值');
+          }
+          return launcher.open(body.allowQueueEdits);
+        case 'desktop-close':
+          only();
+          if (!launcher) throw new Error('隔离桌面仅供本机入口使用');
+          return launcher.close();
         case 'window-theme':
           only('systemIsDark');
           if (!desktop || typeof body.systemIsDark !== 'boolean') throw new Error('需要本机接入和系统主题');
@@ -232,6 +251,7 @@ async function tasks(local: boolean) {
           return box.request(op, idOr(previewId));
         case 'restart':
           only();
+          launcher?.offline();
           ({ hostPid, api, desktop } = await connect(true));
           return { type: 'restarted' };
         default:
@@ -255,6 +275,7 @@ async function tasks(local: boolean) {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     lines.close();
+    await launcher?.close();
     try { await box.disconnect(); } finally {
       try { await daemon?.close(); } finally { await box.dispose(); }
     }

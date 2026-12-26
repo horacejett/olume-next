@@ -1,5 +1,5 @@
 // Copyright 2026 XD Inc. Apache-2.0。适配 makecindy/cindy v0.1.198 attachedClientDataCore.ts。
-// 只接受启动器的临时目录和一次附着的生命周期，不改 Electron 的全局路径。
+// 只接受启动器的临时目录和一次附着的生命周期。普通窗口不切换目录。
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +17,23 @@ export interface AttachedClientDataLayout {
   readonly root: string;
   readonly sessionDataDir: string;
   readonly crashDumpsDir: string;
+}
+
+// v0.1.206 applyAttachedClientElectronPaths。受控进程只持有自己的布局，不改变普通应用。
+export function applyAttachedClientElectronPaths(
+  appPaths: { setPath(name: 'userData' | 'sessionData' | 'crashDumps', directory: string): void },
+  layout: AttachedClientDataLayout,
+): void {
+  assertAttachedClientDataCurrent(layout);
+  appPaths.setPath('userData', layout.root);
+  appPaths.setPath('sessionData', layout.sessionDataDir);
+  appPaths.setPath('crashDumps', layout.crashDumpsDir);
+}
+
+export function assertAttachedClientDataCurrent(layout: AttachedClientDataLayout): void {
+  const check = checks.get(layout);
+  if (!check) rejectDirectory();
+  check();
 }
 
 const checks = new WeakMap<AttachedClientDataLayout, () => void>();
@@ -44,6 +61,7 @@ export function prepareAttachedClientDataDir(input: {
   platform: NodeJS.Platform;
   sameDirectoryCutover: boolean;
   expectedScope?: string;
+  requireExisting?: boolean;
   signal: AbortSignal;
   assertCurrent: () => void;
 }): AttachedClientDataLayout | null {
@@ -64,7 +82,7 @@ export function prepareAttachedClientDataDir(input: {
   }
   function ensureIsolatedChildDir(parent: string, name: string) {
     const target = path.join(parent, name);
-    if (!lstatSync(target, { throwIfNoEntry: false })) mkdirSync(target, { mode: 0o700 });
+    if (!input.requireExisting && !lstatSync(target, { throwIfNoEntry: false })) mkdirSync(target, { mode: 0o700 });
     pin(target);
     return target;
   }

@@ -11,7 +11,11 @@ const isRemoteDesktopViewer = urlParams.get('remoteDesktopViewer') === '1';
 const isResourceUsageWindow = urlParams.get('resourceUsageWindow') === '1';
 const isSidebarWindow = urlParams.get('sidebarWindow') === '1';
 
-void (isRemoteDesktopViewer
+// 只有专用 preload 暴露此接口，URL 参数不能选择 Host 身份。
+const hostClient = window.olumeHostClient;
+void (hostClient
+  ? import('./host-client-entry').then(({ mountHostClient }) => mountHostClient(hostClient))
+  : isRemoteDesktopViewer
   ? import('./remote-desktop-viewer-entry')
   : isResourceUsageWindow
   ? import('./resource-usage-entry')
@@ -19,6 +23,11 @@ void (isRemoteDesktopViewer
     ? import('./sidebar-window-entry')
     : import('./main-entry')
 ).catch((error: unknown) => {
+  if (hostClient) {
+    document.body.textContent = '独立窗口加载失败，请关闭窗口后重新接入。';
+    hostClient.presented(false);
+    return;
+  }
   // 入口加载失败发生在 React boundary 之前，仍通过统一 renderer logger 落盘。
   window.electronAPI?.logToMain?.(
     'error',

@@ -17,17 +17,22 @@ function hasReleaseFields(value: Partial<Record<'version' | 'commit' | 'region',
   return value.version !== undefined || value.commit !== undefined || value.region !== undefined;
 }
 
+export function isLoopbackHostEndpoint(input: unknown): input is EndpointIdentity {
+  const endpoint = input as EndpointIdentity;
+  if (typeof endpoint?.instanceId !== 'string' || !INSTANCE_PATTERN.test(endpoint.instanceId)
+    || !Number.isSafeInteger(endpoint.pid) || endpoint.pid < 1
+    || typeof endpoint.baseUrl !== 'string' || !LOOPBACK_ORIGIN_PATTERN.test(endpoint.baseUrl)) return false;
+  const url = URL.parse(endpoint.baseUrl);
+  return !!url && url.origin === endpoint.baseUrl && Number(url.port) > 0;
+}
+
 // 仅核对受控管道已经固定的端点和附着响应，不读取用户目录，也不授予资料接管权限。
 export function verifyHostAttachmentIdentity(
   body: unknown,
   endpoint: EndpointIdentity,
   expectedRelease?: CutoverReleaseIdentity,
 ): boolean {
-  if (typeof endpoint?.instanceId !== 'string' || !INSTANCE_PATTERN.test(endpoint.instanceId)
-    || !Number.isSafeInteger(endpoint.pid) || endpoint.pid < 1
-    || typeof endpoint.baseUrl !== 'string' || !LOOPBACK_ORIGIN_PATTERN.test(endpoint.baseUrl)) return false;
-  const url = URL.parse(endpoint.baseUrl);
-  if (!url || url.origin !== endpoint.baseUrl || Number(url.port) < 1) return false;
+  if (!isLoopbackHostEndpoint(endpoint)) return false;
 
   if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
   const reply = body as Record<string, unknown>;

@@ -89,6 +89,8 @@ test('CLI 拒绝越界输入，标签批处理失败不产生部分写入，后�
   const { send, finish } = launch(t);
   const id = randomUUID();
   await send('not-json', false);
+  await send({ op: 'desktop-open' }, false);
+  await send({ op: 'desktop-close' }, false);
   await send({ op: 'create', title: '目录', workingDir: '..' }, false);
   await send({ op: 'create', id: '../outside', title: '目录' }, false);
   await send({ op: 'create', id, title: '长'.repeat(201) }, false);
@@ -271,6 +273,10 @@ test('本机入口持久化移动合并，重启后可见设置和恢复摘要�
   assert.deepEqual((await send(appearance)).result, defaults);
   await send({ op: 'settings-resume' });
   assert.deepEqual((await send({ op: 'settings-reset', section: 'layout' })).result, base);
+  await send({ op: 'desktop-open', path: 'other' }, false);
+  await send({ op: 'desktop-open', allowQueueEdits: 'true' }, false);
+  await send({ op: 'desktop-close', pid: 1 }, false);
+  assert.deepEqual((await send({ op: 'desktop-close' })).result, { status: 'closed' });
   await send({ op: 'window-theme', systemIsDark: 1 }, false);
   await send({ op: 'window-theme', systemIsDark: true, path: 'other' }, false);
   await send({ op: 'settings-set', section: 'appearance', value: { uiSize: 18 } });

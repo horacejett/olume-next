@@ -28,10 +28,7 @@ import { preparePackagedNodePty } from './forge-node-pty';
 import { prunePackagedRuntime, prunePackagedMigrationSnapshots } from './forge-prune-runtime';
 import { copyRuntimeDependencyTrees as copyRuntimeTrees } from './forge-runtime-deps';
 import { packagedResourcesPath, stagePackagedThirdPartyNotices } from './forge-third-party-notices';
-import {
-  swiftTargetTriple,
-  swiftTargetTriplesForForgeArch,
-} from './src/main/remote-desktop/swiftTarget';
+import { swiftTargetTriplesForForgeArch } from './src/main/remote-desktop/swiftTarget';
 import { READ_SHEET_RUNTIME_PACKAGES } from '../../packages/lizi-mcps/src/cindy-docs/readSheetRuntimeDeps';
 import { reviewPdfRuntimePackages } from './src/main/reviewer/reviewPdfRuntimeDeps';
 import {
@@ -2215,6 +2212,12 @@ const config: ForgeConfig = {
         {
           // 资源用量独立窗不加载主应用的通用 bridge 与模块级同步初始化。
           entry: 'src/preload/resourceUsagePreload.ts',
+          config: 'vite.preload.config.ts',
+          target: 'preload',
+        },
+        {
+          // 仅独立 Host 客户端窗口加载，不能加载主窗口的通用桥。
+          entry: 'src/preload/hostClientPreload.ts',
           config: 'vite.preload.config.ts',
           target: 'preload',
         },

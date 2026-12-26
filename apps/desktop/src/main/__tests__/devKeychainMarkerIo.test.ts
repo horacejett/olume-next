@@ -183,7 +183,7 @@ describe('createKeychainMarkerIo', () => {
     expect(io.profileHasData()).toBe(true);
   });
 
-  it('proof-only isolated-auth profile 仍认领 CindyDev 身份', () => {
+  it('proof-only isolated-auth profile 仍认领 OLUMENextDev 身份', () => {
     fs.writeFileSync(join(profileDir, ISOLATED_AUTH_LAUNCH_PROOF_FILE), '{}\n');
     fs.writeFileSync(
       join(profileDir, `${ISOLATED_AUTH_LAUNCH_PROOF_FILE}.123-${'b'.repeat(64)}.tmp`),
@@ -199,7 +199,7 @@ describe('createKeychainMarkerIo', () => {
         hasDirOverride: true,
         io,
       }),
-    ).toEqual({ kind: 'rename', appName: 'CindyDev' });
-    expect(io.readMarker()).toEqual({ kind: 'present', value: 'CindyDev\n' });
+    ).toEqual({ kind: 'rename', appName: 'OLUMENextDev' });
+    expect(io.readMarker()).toEqual({ kind: 'present', value: 'OLUMENextDev\n' });
   });
 });

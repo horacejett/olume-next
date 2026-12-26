@@ -1,5 +1,5 @@
 // OLUME 修改自 Cindy v0.1.192（Apache-2.0），每个预览仅绑定一份临时身份库，禁用文档授权和写入。
-import { lstatSync, realpathSync } from 'node:fs';
+import { identity } from '../../host-file-identity.js';
 import { requireObject } from '../../../../desktop/src/main/utils/ipcValidate.js';
 import { createIpcError } from '../../../../desktop/src/shared/ipc-errors.js';
 import {
@@ -11,12 +11,7 @@ function changed(): never {
   throw createIpcError('PRECONDITION_FAILED', '原始数据库预览已失效');
 }
 
-export function identity(file: string, directory = false): string {
-  const stat = lstatSync(file, { bigint: true });
-  if (!stat.ino || (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1n)
-      || realpathSync.native(file) !== file) changed();
-  return [stat.dev, stat.ino, stat.birthtimeNs].join('/');
-}
+export { identity } from '../../host-file-identity.js';
 
 interface PreviewScope {
   profile: string;
