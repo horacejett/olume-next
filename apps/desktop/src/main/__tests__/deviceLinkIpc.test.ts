@@ -521,6 +521,22 @@ describe('device-link IPC handlers', () => {
     },
   );
 
+  // Cindy v0.1.198 的部分目录与过期目录用例。旧服务未传标记时仍走已有刷新流程。
+  it.each([{ partial: true }, { stale: true }])('设备目录透传应用与状态 %j，不覆盖可信名称和在线快照', async flags => {
+    const device = {
+      deviceId: 'dev-1', name: 'Peer', selfName: 'Host.local', platform: 'darwin', lastSeenAt: null,
+      online: true, busy: false, remoteControlEnabled: true, app: 'other-client', isSelf: false,
+    };
+    const deps = makeDeps({ apiFetch: vi.fn().mockResolvedValue({ devices: [device], ...flags }) });
+    await expect(handleListDevices(deps)).resolves.toEqual({
+      devices: [{ ...device, controlEnabled: true }], ...flags,
+    });
+    expect(deps.applyControllerPresenceListSnapshot).not.toHaveBeenCalled();
+    expect(deps.applyControllerDisplayNameListSnapshot).not.toHaveBeenCalled();
+    expect(deps.rememberLastKnownDeviceName).not.toHaveBeenCalled();
+    expect(deps.forgetLastKnownDeviceName).not.toHaveBeenCalled();
+  });
+
   it('listDevices:缓存服务端返回的有效设备名', async () => {
     const rememberLastKnownDeviceName = vi.fn(async () => true);
     const deps = makeDeps({

@@ -383,6 +383,8 @@ export interface SessionsSetStatusArgs {
   sessionIds: string[];
   status: 'active' | 'archived';
   closeSharedTasks?: boolean;
+  /** 仅用于收件箱单项归档。显式 null 要求仍无活动，省略则沿用普通归档。 */
+  inboxExpectedActivity?: string | null;
 }
 
 export interface SessionsSetTerminalStatusArgs {

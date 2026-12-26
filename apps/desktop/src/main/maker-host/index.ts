@@ -1093,6 +1093,7 @@ export function getMaker(): Maker {
       lspPool: getLspPool(),
       pluginRegistry,
       invokeRemote: remoteInvoke,
+      machineDirectory: { listDeviceDirectory: () => handleListDevices(deviceDirectoryDeps()) },
       historyRemote: createHistoryRemoteDeps({
         listDevices: () => handleListDevices(deviceDirectoryDeps()),
         getLocalDeviceId: getSelfDeviceId,

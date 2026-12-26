@@ -390,6 +390,7 @@ export function createLiziMcpProviders(
           ...(ctx.getSessionContext ? { getSessionContext: ctx.getSessionContext } : {}),
           sessionId: ctx.sessionId,
           sessionInstanceId: ctx.sessionInstanceId,
+          remoteHostId: ctx.remoteHostId,
           mcpCallerKind: ctx.mcpCallerKind,
           vendorOptions: ctx.vendorOptions,
         }),

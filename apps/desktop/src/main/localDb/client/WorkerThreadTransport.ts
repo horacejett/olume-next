@@ -1,5 +1,6 @@
 import { fastModeToStorage } from '@cindy/maker-shared';
 import { runPluginUsageTransaction } from '../worker/opHandlers/pluginUsageTx.js';
+import { assertInboxArchiveCurrent, INBOX_ARCHIVE_SOURCES } from '../worker/opHandlers/inboxArchiveGuard.js';
 import { runTaskTagsTransaction } from '../worker/opHandlers/taskTagsTx.js';
 import { recordMediaSpend } from '../worker/opHandlers/mediaSpendTx.js';
 import { createAutoReviewIntentProjection } from '@cindy/maker-shared/auto-review-intent';
@@ -41,6 +42,8 @@ const readAutoReviewProjection = ${readAutoReviewProjection.toString()};
 const batchAutoReviewProjection = ${batchAutoReviewProjection.toString()};
 const CLOSE_SHARED_TASKS_FOR_SESSION_SQL = ${JSON.stringify(CLOSE_SHARED_TASKS_FOR_SESSION_SQL)};
 const runPluginUsageTransaction = ${runPluginUsageTransaction.toString()};
+const INBOX_ARCHIVE_SOURCES = ${JSON.stringify(INBOX_ARCHIVE_SOURCES)};
+const assertInboxArchiveCurrent = ${assertInboxArchiveCurrent.toString()};
 const runTaskTagsTransaction = ${runTaskTagsTransaction.toString()};
 const recordMediaSpend = ${recordMediaSpend.toString()};
 const fastModeToStorage = ${fastModeToStorage.toString()};
@@ -1154,6 +1157,7 @@ function sessionsSetStatus(readyDb, args) {
     "UPDATE sessions SET status = ?, snoozed_until = NULL, snoozed_at = NULL, archived_at = CASE WHEN ? = 'archived' THEN CASE WHEN status = 'archived' THEN archived_at ELSE ? END ELSE NULL END, last_turn_inbox_policy = CASE WHEN ? THEN NULL ELSE last_turn_inbox_policy END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source, archived_at AS archivedAt",
   );
   return readyDb.transaction(() => {
+    assertInboxArchiveCurrent(readyDb, payload, sessionIds, INBOX_ARCHIVE_SOURCES);
     const applied = [];
     const now = Date.now();
     for (const sessionId of sessionIds) {

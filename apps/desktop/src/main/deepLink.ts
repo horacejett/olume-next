@@ -43,6 +43,9 @@ import path from 'node:path';
 import { parseProviderShareInvitationIntent, parseSharedTaskInvitationIntent } from '@cindy/device-link';
 import { createLogger } from './logger';
 import { registerWindowsDeepLinkName } from './deepLinkWindowsRegistration';
+import { getDataOwnerLifetime } from './appSessionState.js';
+import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from './device-link/broadcast-tap.js';
+import { isTrustedAppRendererWindow } from './security/trustedAppRenderer.js';
 import {
   DEEP_LINK_PRIMARY_SCHEME,
   DEEP_LINK_SCHEMES,
@@ -303,8 +306,11 @@ let pendingDeepLink: DeepLinkPayload | null = null;
 // Invitation targets must survive unrelated navigation and login focus callbacks.
 const pendingChatInvitations: Array<Extract<DeepLinkPayload, { type: 'chat-invite' | 'chat-invite-malformed' }>> = [];
 let mainWindowRef: BrowserWindow | null = null;
+// MainLayout 先订阅导航再拉取 pending。切换账号或替换页面后，要等新的订阅就绪。
+let navigationReceiver: { frame: Electron.WebFrameMain; ownerLifetime: number } | null = null;
 
 export function setDeepLinkMainWindow(win: BrowserWindow | null): void {
+  if (win !== mainWindowRef) navigationReceiver = null;
   mainWindowRef = win;
 }
 
@@ -446,6 +452,31 @@ export function openMainWindowSession(
   );
 }
 
+/** MCP 只允许同步交给当前账号的主页面，不把授权过的任务留给下次登录。 */
+export function openReadyMainWindowSession(sessionId: string, assertCurrent: () => void): boolean {
+  const win = mainWindowRef;
+  const receiver = navigationReceiver;
+  if (!win || !receiver) return false;
+  const owner = captureDataOwnerBroadcastScope();
+  if (!owner.ownerStamp?.dataOwnerId) return false;
+  // show / focus 会同步触发窗口回调。聚焦和投递各核对一次，授权异常由宿主分类。
+  const whenReady = (operation: () => boolean): boolean => {
+    assertCurrent();
+    try {
+      if (win !== mainWindowRef || receiver !== navigationReceiver) return false;
+      if (receiver.ownerLifetime !== getDataOwnerLifetime() || !isDataOwnerBroadcastScopeCurrent(owner)) return false;
+      if (!isTrustedAppRendererWindow(win) || receiver.frame !== win.webContents.mainFrame) return false;
+      if (win.webContents.isCrashed() || win.webContents.isLoading()) return false;
+      return operation();
+    } catch {
+      // 页面销毁时读取 frame.url、聚焦或发送 IPC 都可能抛错，禁止转入 pending。
+      return false;
+    }
+  };
+  const payload: DeepLinkPayload = { type: 'session', id: sessionId };
+  return whenReady(focusMainWindow) && whenReady(() => sendMainWindowMessage('deep-link:navigate', payload));
+}
+
 /** Sends a typed internal event to the primary renderer without broadcasting to utility windows. */
 export function sendMainWindowMessage(channel: string, payload: unknown): boolean {
   const win = mainWindowRef;
@@ -524,6 +555,7 @@ export function takePendingDeepLinkFromRenderer(
   if (!mainWindowRef || mainWindowRef.isDestroyed()
     || event.sender !== mainWindowRef.webContents
     || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return null;
+  navigationReceiver = { frame: event.senderFrame, ownerLifetime: getDataOwnerLifetime() };
   return takePendingDeepLink();
 }
 

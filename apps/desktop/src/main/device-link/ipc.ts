@@ -381,7 +381,11 @@ export async function handleSetDeviceControlEnabled(
   return { deviceId: normalizedDeviceId, enabled, disabledControlDeviceIds };
 }
 
-type DeviceListResult = { devices: DeviceLinkDeviceView[] };
+interface DeviceListResult {
+  devices: DeviceLinkDeviceView[];
+  stale?: true;
+  partial?: true;
+}
 
 /**
  * 所有 renderer 的设备列表入口最终都汇到本 handler。代次刻意跨状态变化与 teardown
@@ -398,7 +402,7 @@ export function handleListDevices(
   const directoryRequestSequence = deps.beginControllerDisplayNameDirectoryRefresh();
   const requestEpoch = deps.captureControllerDisplayNameRequestEpoch();
   const presenceRequestEpoch = deps.captureControllerPresenceRequestEpoch();
-  const request = deps.apiFetch<{ devices: DeviceLinkServerDeviceView[] }>(
+  const request = deps.apiFetch<{ devices: DeviceLinkServerDeviceView[]; stale?: boolean; partial?: boolean }>(
     '/api/device-link/devices',
   ).then(
     async (result) => {
@@ -407,21 +411,28 @@ export function handleListDevices(
       const isLatestDirectorySnapshot = deps.isLatestControllerDisplayNameDirectoryRefresh(
         directoryRequestSequence,
       );
-      if (isLatestDirectorySnapshot) {
+      // Cindy v0.1.198 目录新鲜度规则。过期和不完整的名单只能用于展示，不能覆盖本机状态。
+      const authoritative = result.stale !== true && result.partial !== true;
+      if (isLatestDirectorySnapshot && authoritative) {
         deps.applyControllerDisplayNameListSnapshot(result.devices, requestEpoch);
         deps.applyControllerPresenceListSnapshot(result.devices, presenceRequestEpoch);
-      } else {
+      } else if (authoritative) {
         await deps.waitForNewerControllerDisplayNameDirectoryRefresh(directoryRequestSequence);
         latest = latestDeviceListRequest;
         if (latest && latest.sequence > sequence) return latest.promise;
       }
-      return reconcileDeviceNames(
+      const directory = reconcileDeviceNames(
         result,
         deps,
         requestEpoch,
-        isLatestDirectorySnapshot,
+        authoritative && isLatestDirectorySnapshot,
         !isLatestDirectorySnapshot,
       );
+      return {
+        ...directory,
+        ...(result.stale === true ? { stale: true as const } : {}),
+        ...(result.partial === true ? { partial: true as const } : {}),
+      };
     },
     (err: unknown) => {
       const latest = latestDeviceListRequest;

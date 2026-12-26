@@ -289,6 +289,8 @@ function desktopFixture(kind: 'private' | 'group' | 'automatic' = 'group') {
   return { authorize, confirm, activeInput, caller, rows, runtime, getSession };
 }
 const ownerWrites = [
+  ['cindy_helper', 'open_session'],
+  ['cindy_helper', 'complete_sessions'],
   ['cindy_helper', 'start_session_task'],
   ['cindy_helper', 'send_to_session'],
   ['cindy_helper', 'continue_workbench_task'],
@@ -429,6 +431,24 @@ describe('Owner-delegated scheduled task actions', () => {
 });
 
 describe('Desktop owner input task actions', () => {
+  // 普通任务原先在授权入口直接返回。新工具要保留同一轮次的同步撤销检查。
+  it.each(['open_session', 'complete_sessions'])('普通任务通过 call_tool 调用 %s 后不能借下一轮权限执行', async tool => {
+    const h = desktopFixture('private');
+    h.caller.source = 'desktop';
+    h.caller.botId = null;
+    expect(getDesktopMcpToolApprovalPolicy({
+      serverName: 'cindy_helper', toolName: 'call_tool', toolParams: { name: tool, args: {} },
+    })).toBe('prompt-each-time');
+    await withToolCallAuthority(h.authorize, call(tool), async () => {
+      const guard = captureTaskActionSyncGuard();
+      expect(guard).toBeDefined();
+      guard!();
+      h.activeInput.key = 'another-input';
+      expect(guard).toThrow('TASK_ACTION_AUTHORIZATION_EXPIRED');
+    });
+    expect(h.confirm).not.toHaveBeenCalled();
+  });
+
   // Runtime permission decisions must survive missing owner provenance (including resumed turns).
   // Exercise admission and the downstream queue receipt, not only a mode predicate.
   it.each(['bypassPermissions', 'auto', 'ask', 'default', 'acceptEdits'])(

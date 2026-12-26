@@ -14,7 +14,7 @@
  *   - snake↔camel 全部走 `localDb/mapper.ts`，本文件不写字段转换代码。
  */
 
-import { eq, desc, and, gte, isNull, isNotNull, inArray, notInArray, notExists, or, sql } from 'drizzle-orm';
+import { eq, desc, and, gte, isNull, isNotNull, inArray, notInArray, notExists, or, sql, type SQL } from 'drizzle-orm';
 import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { broadcastSessionPatched } from '../localDb/ipc/sessions.js';
@@ -1411,7 +1411,11 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
    * 选 per-run 而不是 per-schedule：用户只点击查看了这一条 run，
    * 同 schedule 下其他历史 run 不应被自动消化。
    */
-  async markRunRead(runId: string): Promise<string | null> {
+  async markRunRead(runId: string, inbox?: {
+    sessionId: string;
+    assertCommit(): void;
+    where: SQL;
+  }): Promise<string | null> {
     const db = this.getDb();
     const [row] = await db
       .select({
@@ -1432,7 +1436,15 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     ) {
       return null;
     }
-    await db.update(scheduleRuns).set({ readAt: Date.now() }).where(eq(scheduleRuns.id, runId));
+    inbox?.assertCommit();
+    const result = await db.update(scheduleRuns).set({ readAt: Date.now() }).where(and(
+      eq(scheduleRuns.id, runId),
+      inbox && eq(scheduleRuns.sessionId, inbox.sessionId),
+      inbox && eq(scheduleRuns.status, row.status),
+      inbox && isNull(scheduleRuns.readAt),
+      inbox && inArray(scheduleRuns.sessionId, db.select({ id: sessions.id }).from(sessions).where(inbox.where)),
+    )).run();
+    if (inbox && !result.changes) return null;
     this.bumpSidebarIndexCache();
     return row.scheduleId;
   }

@@ -16,6 +16,7 @@ interface Control {
 const domains = [
   ['application', '应用', '当前任务可用的应用操作'],
   ['teammates', '伙伴', '当前伙伴的能力和技能'],
+  ['devices', '设备', '同账号电脑及其可用状态'],
   ['tasks', '任务', '任务状态、历史记录和会话控制'],
   ['tools-and-extensions', '工具与扩展', '技能与工具'],
 ] as const;
@@ -24,6 +25,8 @@ const helper = (key: string, domain: string, title: string, summary: string, too
   ({ key, domain, title, summary, tools, aliases, notes });
 
 const CONTROL_CATALOG: readonly Control[] = [
+  helper('devices.host-devices', 'devices', '同账号电脑发现', '只读列出本机和同账号其他电脑的精确 deviceId、在线与远控可用状态。',
+    ['host_devices'], ['同账号电脑', '设备发现', '设备列表', 'host devices', 'cross device', 'discovery']),
   helper('tasks.inbox', 'tasks', '任务收件箱与实时待处理视图', '按收件箱视图（待处理 inbox、需关注 needs_attention、进行中 working、稍后处理 snoozed、全部 all）查询任务实时状态与汇总计数，可按伙伴 teammate_id 筛选。打开和完成任务取决于当前宿主支持的操作。', ['list_tasks', 'complete_sessions', 'open_session'], ['待处理', '收件箱', '待办', '未读', '需关注', '进行中', '任务列表', '卡住', '报错', '打开任务', '切换任务', '完成任务', '标记完成', 'inbox', 'pending', 'unread', 'needs attention', 'working', 'open task', 'open session', 'complete task'], '查询待处理任务时如可用，优先调 list_tasks(view="inbox") 或 list_tasks(view="needs_attention")；按伙伴查看传 teammate_id。open_session 仅在具备桌面窗口的宿主可用。'),
   helper('tasks.organization', 'tasks', '归档与取消归档', '批量归档或恢复任务。收件箱完成是独立操作。',
     ['archive_sessions', 'unarchive_sessions'],
@@ -35,7 +38,7 @@ const CONTROL_CATALOG: readonly Control[] = [
 ];
 
 const nativeDomains: Record<string, string> = {
-  bots: 'teammates', control: 'tasks', history: 'tasks', handoff: 'tasks', skills: 'tools-and-extensions',
+  discovery: 'devices', bots: 'teammates', control: 'tasks', history: 'tasks', handoff: 'tasks', skills: 'tools-and-extensions',
 };
 
 const EXACT_KEY_SCORE = 1_000_000;

@@ -19,7 +19,7 @@ import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending }
 import type { createBotCapabilityService } from '../maker-ipc/botCapabilityService.js';
 import { routineTools } from '../routines/service.js';
 import { join as pathJoin } from 'node:path';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 
 import {
   createLiziMcpProviders,
@@ -73,6 +73,7 @@ import {
   tryGetBotDirectMessageService,
   tryGetOrcaCollabService,
   isSessionInTurn,
+  isSessionTurnPendingCompletion,
   getSessionInputProvenance,
   getTaskActionInputState,
   getTaskActionSession,
@@ -82,10 +83,18 @@ import {
 import { createBotProfile } from '../localDb/ipc/bots.js';
 import { submitGithubIssueForSession } from '../github-issue/index.js';
 import { buildHistorySessionDeepLink } from '../deepLink.js';
+import { createDesktopCompleteSessionsHandler, createDesktopOpenSessionHandler } from './sessionInboxControl.desktop.js';
+import { createDesktopHostDevicesReader, isHostDevicesSessionBlocked, type HostDeviceDirectorySnapshot } from './historyDevices.js';
+import { getAppCapabilities } from '../appCapabilities.js';
+import { isSharedGuestTurnActive } from '../maker-host/sharedGuestTurnRegistry.js';
+import { getClaudeSessionBackgroundActivity } from '../maker-host/claude-session-background-activity.js';
+import { inboxTargetNotShared } from '../localDb/sharedTasks.js';
+import { isProvisionalSession } from '../localDb/provisionalSessions.js';
 import { createHistoryToolCallbacks } from './historyToolCallbacks.js';
 import { isSessionSharedTaskActive } from '../device-link/sharedTaskDispatch.js';
 import { authorizeGroupTool } from '../maker-ipc/botGroupToolAuthorization.js';
 import {
+  getCurrentDbClientSnapshot,
   isDbClientNotReadyError,
   tryGetDbClient,
 } from '../localDb/client/current.js';
@@ -152,6 +161,7 @@ export interface DesktopMcpProvidersDeps {
     options?: { preSend?: () => void; onRequestWritten?: () => void },
   ) => ReturnType<ChatHistoryReaderDeps['invokeRemote']>;
   historyRemote?: import('@cindy/mcps').HistoryRemoteDeps;
+  machineDirectory?: { listDeviceDirectory(): Promise<HostDeviceDirectorySnapshot> };
   /** 插件文件交接只认活跃 Session 的实时权限；缺失时由 ghost.ts fail closed。 */
   getLiveSessionGrantState?: (
     sessionId: string,
@@ -326,20 +336,70 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     return result.ok;
   };
 
-  const withAccountDataAccess = async <T>(sessionId: string | undefined, operation: (assertCurrent: () => Promise<void>) => Promise<T>): Promise<T> => {
-    const dbClient = tryGetDbClient();
-    if (!dbClient || !sessionId) throw new Error('Account data caller unavailable');
-    const assertAccess = async () => {
-      if (isAppSessionBoundaryPending() || dbClient !== tryGetDbClient()) throw new Error('Account changed');
-      if (await resolveHelperSurface(dbClient, sessionId, getSessionInputProvenance) === 'restricted')
-        throw new Error('Account data is unavailable for plugin-managed tasks');
-      if (isAppSessionBoundaryPending() || dbClient !== tryGetDbClient()) throw new Error('Account changed');
+  const captureAccountAccess = (sessionId: string | undefined) => {
+    const snapshot = getCurrentDbClientSnapshot();
+    if (!snapshot || !sessionId) throw new Error('Account data caller unavailable');
+    const checkOwner = () => {
+      if (isAppSessionBoundaryPending() || snapshot !== getCurrentDbClientSnapshot()) throw new Error('Account changed');
     };
+    return async () => {
+      checkOwner();
+      if (await resolveHelperSurface(snapshot.client, sessionId, getSessionInputProvenance) === 'restricted')
+        throw new Error('Account data is unavailable for plugin-managed tasks');
+      checkOwner();
+    };
+  };
+
+  const withAccountDataAccess = async <T>(sessionId: string | undefined, operation: (assertCurrent: () => Promise<void>) => Promise<T>): Promise<T> => {
+    const assertAccess = captureAccountAccess(sessionId);
     await assertAccess();
     const result = await operation(assertAccess);
     await assertAccess();
     return result;
   };
+
+  const isInboxCallerBlocked = (sessionId: string) => {
+    const lane = readChannelToolScope({
+      sessionId, sessionInstanceId: getTaskActionSession(sessionId)?.instanceId,
+    });
+    return isHostDevicesSessionBlocked({
+      sharedTaskActive: isSessionSharedTaskActive(sessionId),
+      sharedGuestTurnActive: isSharedGuestTurnActive(sessionId),
+      accountScopedInput: isActiveInputAccountScoped(sessionId),
+      channelRequesterIsOwner: lane?.requesterIsOwner,
+    });
+  };
+  const inboxControl = {
+    captureAccountAccess,
+    isCurrentLocalSessionInstance: deps.isCurrentLocalSessionInstance,
+    isCallerBlocked: isInboxCallerBlocked,
+    isShared: isSessionSharedTaskActive,
+    isBusyForArchive: (id: string) => {
+      const live = getTaskActionSession(id);
+      return isSessionInTurn(id) || !!live?.isTurnRunning() || (live?.listBackgroundTasks().length ?? 0) > 0
+        || isSessionTurnPendingCompletion(id) || getClaudeSessionBackgroundActivity(id) || isProvisionalSession(id);
+    },
+  };
+  const readDevices = createDesktopHostDevicesReader({
+    withAccountDataAccess: async (sessionId, operation) => {
+      const snapshot = getCurrentDbClientSnapshot();
+      if (!sessionId || !snapshot) throw new Error('PERMISSION_DENIED');
+      const assertAccount = captureAccountAccess(sessionId);
+      const assertAccess = async () => {
+        await assertAccount();
+        const [caller] = await snapshot.client.drizzle.select({ id: sessions.id }).from(sessions)
+          .where(and(eq(sessions.id, sessionId), eq(sessions.status, 'active'),
+            ne(sessions.source, 'shared'), inboxTargetNotShared())).limit(1);
+        if (!caller || snapshot !== getCurrentDbClientSnapshot()) throw new Error('PERMISSION_DENIED');
+      };
+      return operation(assertAccess);
+    },
+    isSharedSessionBlocked: isInboxCallerBlocked,
+    canUseDeviceLink: () => getAppCapabilities().canUseDeviceLink,
+    isBoundaryPending: isAppSessionBoundaryPending,
+    listDeviceDirectory: deps.machineDirectory?.listDeviceDirectory,
+    captureRemoteAccess: deps.historyRemote?.captureAccess,
+  });
 
   const providers = createLiziMcpProviders({
     // 先传完整内置列表；按会话启停由下面的 isEnabled 包装处理。
@@ -1239,6 +1299,24 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
           && deps.isCurrentLocalSessionInstance?.(context.sessionId, context.sessionInstanceId) === true,
         authorizePath: (request) => authorizeDesktopSessionPath(request, deps.getLiveSessionGrantState),
       }),
+      captureInboxCaller: ({ sessionId, sessionInstanceId, remoteHostId }, tool) => {
+        const snapshot = getCurrentDbClientSnapshot();
+        if (!sessionId || !sessionInstanceId || remoteHostId || !snapshot) return () => false;
+        const owner = activeOwnerScopeKey();
+        const { key, boundary, permission } = getTaskActionInputState(sessionId);
+        return () => {
+          // 切换权限档或计划模式时实时快照为空，旧请求不得等待切换完成后借用新权限。
+          if (tool !== 'host_devices' && (!permission?.isCurrent?.() || permission.planModeEnabled !== false)) return false;
+          if (isAppSessionBoundaryPending() || snapshot !== getCurrentDbClientSnapshot() ||
+              owner !== activeOwnerScopeKey() || snapshot.userId !== getActiveAppSession().dataOwnerId ||
+              !deps.isCurrentLocalSessionInstance?.(sessionId, sessionInstanceId)) return false;
+          const input = getTaskActionInputState(sessionId);
+          return input.key === key && input.boundary === boundary && !input.guestInput && !isInboxCallerBlocked(sessionId);
+        };
+      },
+      hostServices: { listDevices: readDevices },
+      openSession: createDesktopOpenSessionHandler(inboxControl),
+      completeSessions: createDesktopCompleteSessionsHandler(inboxControl),
       history: {
         remote: deps.historyRemote,
         sessionUrl: (sessionId) => buildHistorySessionDeepLink(sessionId, getDeviceId()),
