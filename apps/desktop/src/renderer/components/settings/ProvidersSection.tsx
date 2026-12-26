@@ -189,6 +189,16 @@ function writeProviderDisabled(providerId: string, disabled: boolean, errorText:
 }
 
 /**
+ * 写供应商级「在模型选择器中隐藏」(model-disable-store 的 hiddenProviders)。只改陈列:
+ * 已在用它的任务、辅助模型链和后台功能照常调用;刷新同样由 PROVIDER_CHANGED 驱动。
+ */
+function writeProviderHidden(providerId: string, hidden: boolean, errorText: string): void {
+  void window.electronAPI.maker
+    .setModelDisable({ kind: 'provider-hidden', providerId, hidden })
+    .catch(() => toast.error(errorText));
+}
+
+/**
  * 「允许被远程调用」(供应商级远程 Agent 授权)与「远程与分享」入口合成的一行。默认关闭。能力逐级开启(产品规则
  * docs/product-rules/provider-sharing.md §3)：允许远程控制 → 允许被远程调用 → 分享。
  * 前两级任一未开启时整行仍显示，但开关不可用，并说明先开启哪一级。
@@ -789,9 +799,11 @@ function DetailHeader({
                     }
                   />
                 )}
-                {provider?.suspended && (
+                {provider?.suspended ? (
                   <CustomTag label={t('settings.providers.pill.suspended')} />
-                )}
+                ) : provider?.hidden ? (
+                  <CustomTag label={t('settings.providers.pill.hidden')} />
+                ) : null}
                 {badge}
               </div>
               <span
@@ -853,6 +865,23 @@ function DetailHeader({
                     </DropdownMenuItem>
                   )}
                   {menuItems}
+                  {/* 隐藏与停用是两件事,并排放才分得清:隐藏只让它不出现在模型选择器里,
+                    停用是不再让任何新任务和后台功能用它。 */}
+                  <DropdownMenuItem
+                    onClick={() =>
+                      writeProviderHidden(
+                        provider.id,
+                        !provider.hidden,
+                        t('settings.providers.models.visibilityWriteFailed'),
+                      )
+                    }
+                  >
+                    {t(
+                      provider.hidden
+                        ? 'settings.providers.menu.showProvider'
+                        : 'settings.providers.menu.hideProvider',
+                    )}
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() =>
                       writeProviderDisabled(
@@ -2374,6 +2403,14 @@ function ListRow({
               style={{ color: 'var(--text-tertiary)' }}
             >
               {t('settings.providers.pill.suspended')}
+            </span>
+          ) : provider.hidden ? (
+            // 同理:已隐藏时窄栏以状态取代计数,回答「它为什么不在选择器里」。
+            <span
+              className="shrink-0 select-none text-11"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              {t('settings.providers.pill.hidden')}
             </span>
           ) : (
             modelCount !== null && (

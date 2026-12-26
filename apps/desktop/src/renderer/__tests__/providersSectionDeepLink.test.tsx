@@ -335,6 +335,25 @@ describe('ProvidersSection — 深链定位', () => {
     },
   );
 
+  // Component regression: a connected provider can be folded or restored without changing access.
+  // A menu label alone did not prove that either direction reached the provider-hidden command.
+  it.each([false, true])('changes only picker visibility from the details menu (hidden=%s)', async (hidden) => {
+    const setModelDisable = vi.fn<typeof window.electronAPI.maker.setModelDisable>(async () => ({ ok: true as const }));
+    window.electronAPI.maker.setModelDisable = setModelDisable;
+    providersState.providers = [makeProvider('openai-work', {
+      name: 'Work account', source: 'user', agents: ['codex'], connected: true, hidden,
+      auth: { method: 'oauth', native: 'codex' }, models: { codex: [] },
+    })];
+    renderAt('?tab=providers&connect=openai-work');
+    fireEvent.pointerDown(
+      await screen.findByRole('button', { name: 'settings.providers.detail.moreActionsAria' }),
+      { button: 0, ctrlKey: false },
+    );
+    const menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByText(hidden ? 'settings.providers.menu.showProvider' : 'settings.providers.menu.hideProvider'));
+    expect(setModelDisable).toHaveBeenCalledExactlyOnceWith({ kind: 'provider-hidden', providerId: 'openai-work', hidden: !hidden });
+  });
+
   it('added OpenAI shares status and moves rename/delete into the single menu', async () => {
     providersState.providers = [
       makeProvider('openai-work', {
@@ -365,6 +384,7 @@ describe('ProvidersSection — 深链定位', () => {
         .map((item) => item.textContent),
     ).toEqual([
       'settings.providers.pill.rename',
+      'settings.providers.menu.hideProvider',
       'settings.providers.menu.disableProvider',
       'settings.providers.custom.deleteAria',
     ]);

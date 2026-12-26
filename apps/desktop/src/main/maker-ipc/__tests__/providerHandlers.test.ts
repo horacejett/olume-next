@@ -497,6 +497,32 @@ describe('provider:order:set handler', () => {
 });
 
 describe('model-disable:set handler', () => {
+  // Rule (disableOverrides.ts): hiding a provider is presentation, disabling is access. The two
+  // share one channel, so the regression to guard is a hide that also stops the provider (or the
+  // reverse). Minimal input: one hide command for a local provider.
+  // Tier: unit over the real handler; persistence is covered by model-disable-store.test.ts.
+  it('hides a provider from the picker without touching access, locally', async () => {
+    const harness = new IpcHarness();
+    const setProviderHidden = vi.fn();
+    const deps = makeDeps({ listProviders: vi.fn(async () => [catalogView('xd', {})]),
+      setProviderHidden });
+    registerProviderHandlers(harness, deps);
+    await harness.invoke(MAKER_INVOKE.MODEL_DISABLE_SET, { kind: 'provider-hidden', providerId: 'xd', hidden: true });
+    expect(setProviderHidden).toHaveBeenLastCalledWith('xd', true);
+    // Un-hiding clears a stale entry even when the provider is gone from the catalog.
+    await harness.invoke(MAKER_INVOKE.MODEL_DISABLE_SET, { kind: 'provider-hidden', providerId: 'gone', hidden: false });
+    expect(setProviderHidden).toHaveBeenLastCalledWith('gone', false);
+    await expect(harness.invoke(MAKER_INVOKE.MODEL_DISABLE_SET, { kind: 'provider-hidden', providerId: 'gone', hidden: true }))
+      .rejects.toThrow(/INVALID_PARAMS/);
+    await expect(harness.invoke(MAKER_INVOKE.MODEL_DISABLE_SET, { kind: 'provider-hidden', providerId: 'xd' }))
+      .rejects.toThrow(/INVALID_PARAMS/);
+    await expect(harness.invoke(MAKER_INVOKE.MODEL_DISABLE_SET, {
+      kind: 'provider-hidden', remoteDeviceId: 'peer', providerId: 'xd', hidden: true,
+    })).rejects.toThrow(/INVALID_PARAMS/);
+    expect(setProviderHidden).toHaveBeenCalledTimes(2);
+    expect(deps.setProviderDisabled).not.toHaveBeenCalled();
+    expect(deps.setModelsDisabled).not.toHaveBeenCalled();
+  });
   /** 停用写入(disabled=true)按目录成员校验,fixture 提供 xd 的真实清单。 */
   const xdCatalog = () => [
     catalogView(

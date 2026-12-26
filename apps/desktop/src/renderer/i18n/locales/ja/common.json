@@ -3610,6 +3610,7 @@
         "disconnected": "未接続",
         "connecting": "接続中…",
         "rename": "名前を変更",
+        "hidden": "非表示",
         "suspended": "無効",
         "unconfigured": "未設定"
       },
@@ -4409,6 +4410,8 @@
         "cta": "{{appName}} にサインイン"
       },
       "menu": {
+        "showProvider": "モデル選択に表示する",
+        "hideProvider": "モデル選択で非表示にする",
         "disableProvider": "このプロバイダーを無効にする",
         "enableProvider": "このプロバイダーを有効にする"
       },
@@ -12062,6 +12065,8 @@
         "railRemoteProvider": "{{provider}} · {{device}}",
         "remoteLoading": "そのパソコンのモデルを読み込み中…",
         "remoteFavoriteUnavailable": "{{source}} · そのパソコンのモデルを読み込めません",
+        "hiddenGroup": "非表示（{{count}}）",
+        "hiddenGroupHint": "非表示のプロバイダーとモデルも選択できます",
         "favoritesGroup": "お気に入り",
         "favoritesSaveFailed": "お気に入りの変更を保存できませんでした",
         "favoritesCleanupFailed": "共有が解除されたモデルのお気に入りを削除できませんでした",

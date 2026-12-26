@@ -440,6 +440,7 @@ export interface ProviderHandlerDeps {
    */
   setModelsDisabled(providerId: string, modelIds: readonly string[], disabled: boolean): void;
   setProviderDisabled(providerId: string, disabled: boolean): void;
+  setProviderHidden?(providerId: string, hidden: boolean): void;
   /** Per-provider opt-in for remote Agent use; absent means disabled. */
   getRemoteProviderInvocationEnabled?(providerId: string): boolean;
   setRemoteProviderInvocationEnabled?(providerId: string, enabled: boolean): void;
@@ -1614,11 +1615,16 @@ export function registerProviderHandlers(
     ) {
       throwIpcError('INVALID_PARAMS', 'providerId required');
     }
-    if (i.kind !== 'model' && i.kind !== 'provider' && i.kind !== 'reset') {
-      throwIpcError('INVALID_PARAMS', 'kind must be "model", "provider" or "reset"');
+    if (
+      i.kind !== 'model' && i.kind !== 'provider' && i.kind !== 'provider-hidden' && i.kind !== 'reset'
+    ) {
+      throwIpcError('INVALID_PARAMS', 'kind must be "model", "provider", "provider-hidden" or "reset"');
     }
-    // reset = 删除整组 override(恢复默认),无 disabled 语义;其余两种必须显式带方向。
-    if (i.kind !== 'reset' && typeof i.disabled !== 'boolean') {
+    if (i.remoteDeviceId !== undefined) throwIpcError('INVALID_PARAMS', 'invalid remote provider disable target');
+    // reset = 删除整组 override(恢复默认),无 disabled 语义;其余必须显式带方向。
+    if (i.kind === 'provider-hidden') {
+      if (typeof i.hidden !== 'boolean') throwIpcError('INVALID_PARAMS', 'hidden required');
+    } else if (i.kind !== 'reset' && typeof i.disabled !== 'boolean') {
       throwIpcError('INVALID_PARAMS', 'disabled required');
     }
     if (
@@ -1675,6 +1681,16 @@ export function registerProviderHandlers(
         }
         assertSameOwner();
         persist(() => deps.clearProviderDisableOverrides?.(i.providerId as string));
+        deps.broadcastChanged();
+        return { ok: true };
+      }
+      if (i.kind === 'provider-hidden') {
+        // 隐藏只改陈列:与停用同一串行队列、同样的目录成员校验(只在写入方向),
+        // 取消隐藏是删条目,目录漂移后也要能清掉。
+        if (!deps.setProviderHidden) throwIpcError('INTERNAL', 'provider visibility is not wired');
+        if (i.hidden) await requireCatalogProvider(i.providerId as string);
+        assertSameOwner();
+        persist(() => deps.setProviderHidden?.(i.providerId as string, i.hidden as boolean));
         deps.broadcastChanged();
         return { ok: true };
       }
