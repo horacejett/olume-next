@@ -17,3 +17,10 @@
 - 上游测试中尚未落地的直接切换和委托接口类型，改为从租约组装和现有作用域推导。使用真实路由检查与租约组装完成合成授权、子任务准入、只解除待命、撤销和验证中失效测试。该测试只连接这两项组装件的接口，没有启动完整账户委托服务。
 - 隔离执行 `node --import tsx --test --test-concurrency=1`，覆盖 `src/assembly/provider-share-{route-decision,lease,standby-guests}.test.ts` 共 249 项，其中包括上一节 81 项。`device-link` 的 `providerShare` 和 `remoteAgent` 共 64 项通过，包含旧报文往返、新动作与畸形报文拒绝测试。包级类型检查和 Host 全部 11 个变更文件定向类型检查通过。
 - 剩余边界包括独立的委托服务和直接切换运行时。当前未将待命功能开放给默认 CLI 或桌面服务。未测试真实网络、登录、计费及多机生产授权。
+
+## 委托与重启后撤销
+
+- 独立分支 `codex/v206-host-delegation` 基于 `f4c9d3cea8`。`createHostShareDelegation` 和 `providerShareDelegationCore.ts` 与上游 `ac1bb38cef` 原件一致。现有桌面委托校验队列 `providerShareDelegationChecks.ts` 与上游同一 Git 对象。保留上游 80 个行为测试，仅将尚未落地的直接分配和日志模块的测试类型标注改为当前组装件的推导类型。
+- 首轮 79/80。旧链路签发的授权经存储、重启并重新绑定后，缺少来源回执，按原代次撤销时触发 `Provider share delegation changed`。只移入桌面 `providerShareUsageStore.ts` 上游五行，保存和恢复经过格式校验的 `delegationSource` 及严格布尔值 `linkedShareAgentNet`。不改变原有计量、记账或回收规则。旧档缺少来源时不猜测路由，不把无确认的撤销当成成功。
+- 修复后原测试 80/80，合并前三组 Host 原测和跨接口回归共 329/329。桌面存储 41/41，覆盖三类来源、缺失和无效来源、其他账号不可读、真实临时文件重启。按各自 tsconfig 定向检查 3 个 Host 和 2 个桌面文件通过。
+- 仅验证隔离本地组装和临时目录，未启用常驻委托、真实账号、网络或实际计费服务。默认启动与直接切换运行时仍不在本批范围内。

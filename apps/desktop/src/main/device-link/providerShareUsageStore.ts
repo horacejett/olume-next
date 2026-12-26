@@ -62,6 +62,8 @@ export interface ProviderShareDirectReceiptRoute {
   model: string;
   generation: string;
   expiresAt: number;
+  linkedShareAgentNet?: true;
+  delegationSource?: string;
   /** Written before M receives the grant; only committed routes accept usage. */
   createdAt?: number;
   committedAt?: number;
@@ -263,6 +265,9 @@ function parseDirectReceiptRoute(value: unknown): ProviderShareDirectReceiptRout
     ...(route.committedAt !== undefined ? { committedAt: route.committedAt as number } : {}),
     ...(route.revokedAt !== undefined ? { revokedAt: route.revokedAt as number } : {}),
     ...(route.memberJoinedAt !== undefined ? { memberJoinedAt: route.memberJoinedAt as string } : {}),
+    ...(typeof route.delegationSource === 'string' && /^(private|linked|legacy):[a-f0-9]{64}$/.test(route.delegationSource)
+      ? { delegationSource: route.delegationSource } : {}),
+    ...(route.linkedShareAgentNet === true ? { linkedShareAgentNet: true as const } : {}),
   };
 }
 
