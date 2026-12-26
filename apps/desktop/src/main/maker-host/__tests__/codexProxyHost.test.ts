@@ -717,6 +717,130 @@ describe('decideCodexRoute', () => {
 });
 
 describe('chatBridgeCapabilitiesForRoute', () => {
+  it('drops per-thread response transforms when a bound session is released', async () => {
+    const host = await freshCodexProxyHost();
+    const { responsesItemIdStripController, responsesToolCallHistoryStripController } = await import('../thread-strip-controllers.js');
+    host.registerComposed('session-release', 'thread-release', 'SYNTHETIC_TEST_INSTRUCTION');
+    responsesItemIdStripController.markActive('thread-release', 'fixture');
+    responsesToolCallHistoryStripController.markActive('thread-release', 'fixture');
+    host.unregister('session-release');
+    expect(responsesItemIdStripController.shouldStrip('thread-release')).toBe(false);
+    expect(responsesToolCallHistoryStripController.shouldStrip('thread-release')).toBe(false);
+  });
+
+  it.each(['calls', 'notify-first', 'notify-last-sse', 'unrelated', 'valid', 'ambiguous', 'retry-fails'] as const)(
+    'recovers duplicate Responses history without losing results or retrying unrelated errors: %s', async mode => {
+    const host = await freshCodexProxyHost(true);
+    const actual = await vi.importActual<typeof import('@cindy/anthropic-compat-proxy')>('@cindy/anthropic-compat-proxy');
+    const requests: Array<Record<string, unknown>> = [];
+    const upstream = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+      requests.push(body);
+      const input = body.input as Array<Record<string, unknown>>;
+      const callIds = input.filter(item => item.type === 'function_call' || item.type === 'custom_tool_call').map(item => item.call_id);
+      const outputIds = input.filter(item => item.type === 'function_call_output' || item.type === 'custom_tool_call_output').map(item => item.call_id);
+      const hasDuplicateCall = new Set(callIds).size !== callIds.length;
+      const hasDuplicateOutput = new Set(outputIds).size !== outputIds.length;
+      if (hasDuplicateCall || hasDuplicateOutput || mode === 'valid' || mode === 'retry-fails') {
+        const message = mode === 'calls'
+          ? "Duplicate function_call_output for call_id 'call_retry'. Each function_call must have exactly one matching function_call_output"
+          : mode === 'unrelated' ? 'Invalid model'
+            : 'litellm.BadRequestError: NovaException - Duplicate tool output for call_id: call_exec';
+        const error = JSON.stringify({ error: { message } });
+        const sse = mode === 'notify-last-sse';
+        res.writeHead(400, { 'content-type': sse ? 'text/event-stream' : 'application/json' });
+        res.end(sse ? `event: error\ndata: ${error}\n\n` : error);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ output: [] }));
+    });
+    await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+    const upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+    mockState.createAnthropicCompatProxy.mockImplementation((opts: Parameters<typeof actual.createAnthropicCompatProxy>[0]) =>
+      actual.createAnthropicCompatProxy({
+        ...opts,
+        upstream: upstreamUrl,
+        resolveOutboundProxy: () => null,
+        routingTransform: async (body, ctx) => ({ ...(await opts.routingTransform?.(body, ctx)), upstreamOverride: upstreamUrl }),
+      }),
+    );
+    const repeatedCalls = [
+      { type: 'function_call', id: 'fc_1', call_id: 'call_retry', name: 'write', arguments: '{}' },
+      { type: 'function_call_output', id: 'fco_1', call_id: 'call_retry', output: 'failed' },
+      { type: 'function_call', id: 'fc_2', call_id: 'call_retry', name: 'write', arguments: '{}' },
+      { type: 'function_call_output', id: 'fco_2', call_id: 'call_retry', output: 'succeeded' },
+    ];
+    const progress = { type: 'custom_tool_call_output', call_id: 'call_exec', output: 'Still working' };
+    const final = { ...progress, output: 'Script running with cell ID 42\nGenerated result' };
+    const outputs = mode === 'notify-last-sse' ? [final, progress] : [progress, final];
+    const reasoning = { type: 'reasoning', id: 'rs_history', encrypted_content: 'opaque-history', summary: [] };
+    const history = mode === 'calls' ? repeatedCalls : mode === 'ambiguous' ? [
+      { ...repeatedCalls[0], call_id: 'call_exec' },
+      { type: 'custom_tool_call', call_id: 'call_exec', name: 'exec', input: 'script' },
+      final,
+      { ...repeatedCalls[1], call_id: 'call_exec' },
+    ] : [
+      { type: 'custom_tool_call', call_id: 'call_exec', name: 'exec', input: 'script' },
+      ...(mode === 'valid' ? [final] : outputs),
+    ];
+    const input = [reasoning, ...history];
+    const expectedInput = [reasoning, ...(mode === 'calls' ? [
+      repeatedCalls[0], repeatedCalls[1],
+      { ...repeatedCalls[2], call_id: 'call_retry__olume_dup_2' },
+      { ...repeatedCalls[3], call_id: 'call_retry__olume_dup_2' },
+    ] : [history[0], { ...outputs[0], output: outputs.map(item => item.output).join('\n\n') }])];
+    const post = (threadId = 'thread-7906') => new Promise<number | undefined>((resolve, reject) => {
+      const req = httpRequest(host.getCodexProxyEndpoint() + '/v1/responses', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'thread-id': threadId },
+      }, res => {
+        res.resume();
+        res.once('end', () => resolve(res.statusCode));
+      });
+      req.once('error', reject);
+      req.end(JSON.stringify({ model: 'amazon/nova-pro-v1', input }));
+    });
+
+    try {
+      await host.ensureCodexProxyReady();
+      if (mode === 'unrelated' || mode === 'valid' || mode === 'ambiguous') {
+        expect(await post()).toBe(400);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]?.input).toEqual(input);
+        expect(await post()).toBe(400);
+        expect(requests).toHaveLength(2);
+        expect(requests[1]?.input).toEqual(input);
+        return;
+      }
+      expect(await post()).toBe(mode === 'retry-fails' ? 400 : 200);
+      expect(requests).toHaveLength(2);
+      expect(requests[0]?.input).toEqual(input);
+      expect(requests[1]?.input).toEqual(expectedInput);
+
+      expect(await post()).toBe(mode === 'retry-fails' ? 400 : 200);
+      expect(requests).toHaveLength(3);
+      expect(requests[2]?.input).toEqual(requests[1]?.input);
+      if (mode === 'notify-first') {
+        expect(await post('thread-unaffected')).toBe(200);
+        expect(requests).toHaveLength(5);
+        expect(requests[3]?.input).toEqual(input);
+        expect(requests[4]?.input).toEqual(expectedInput);
+      }
+    } finally {
+      host.unregister('session-7906');
+      const { responsesToolCallHistoryStripController } = await import('../thread-strip-controllers.js');
+      responsesToolCallHistoryStripController.clear('thread-7906');
+      responsesToolCallHistoryStripController.clear('thread-unaffected');
+      await host.disposeCodexProxy();
+      upstream.closeAllConnections();
+      await new Promise<void>(resolve => upstream.close(() => resolve()));
+      mockState.realStripTransforms = false;
+    }
+  });
+
   it('fails closed before a pending target reaches the old custom local bridge', async () => {
     const host = await freshCodexProxyHost();
     const { buildUserProvider } = await import('@cindy/model-providers');
@@ -2751,7 +2875,7 @@ describe('codex proxy host', () => {
         // upstream 是函数形态(每请求现取,model-access 下发可运行期换 endpoint);
         // 断言其当前求值 = 网关 base + /v1
         upstream: expect.any(Function),
-        // [armed HTTP recovery strip(WS 错误后落回 HTTP 即激活对应 strip), encrypted activeStrip, image generation activeStrip, provider-aware Guardian reviewer, locked Subagent route, instructions 注入, locked Subagent exec guard, Gateway 原生 web_search, 跨来源压缩块兼容, xAI ModelInput activeStrip, responses item id activeStrip(#4738), responses item id length activeStrip(#4227), exec function adapter, strict gateway history 兼容, xAI ModelInput sanitize, DeepSeek V4 custom tool 兼容, xAI Responses 兼容, XD Gateway Grok 兼容, ByteDance Seed tool 兼容, MiniMax effort 兼容, provider model rewrite, provider 参数归一, routed-model armed HTTP recovery strip, raw reasoning activeStrip, 视觉桥(controller 未注入 → 短路透传), 工具 ID 校正, stripNonAnthropicFields]
+        // [armed HTTP recovery strip(WS 错误后落回 HTTP 即激活对应 strip), encrypted activeStrip, image generation activeStrip, provider-aware Guardian reviewer, locked Subagent route, instructions 注入, locked Subagent exec guard, Gateway 原生 web_search, 跨来源压缩块兼容, xAI ModelInput activeStrip, responses item id activeStrip(#4738), responses item id length activeStrip(#4227), exec function adapter, strict gateway history 兼容, xAI ModelInput sanitize, DeepSeek V4 custom tool 兼容, xAI Responses 兼容, XD Gateway Grok 兼容, ByteDance Seed tool 兼容, MiniMax effort 兼容, provider model rewrite, provider 参数归一, routed-model armed HTTP recovery strip, raw reasoning activeStrip, 视觉桥(controller 未注入 → 短路透传), 工具 ID 校正, 重复工具历史 activeStrip, stripNonAnthropicFields]
         transformRequest: [
           expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Function),
           expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Function),
@@ -2759,7 +2883,7 @@ describe('codex proxy host', () => {
           expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Function),
           expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Function),
           expect.any(Function), expect.any(Function), expect.any(Function), // frozen custom-provider effort
-          expect.any(Function), expect.any(Function),
+          expect.any(Function), expect.any(Function), expect.any(Function),
         ],
         transformResponse: expect.any(Function),
         routingTransform: expect.any(Function),
@@ -2770,6 +2894,7 @@ describe('codex proxy host', () => {
           expect.objectContaining({ id: 'responses_item_id_prefix' }),
           expect.objectContaining({ id: 'responses_item_id_length' }),
           expect.objectContaining({ id: 'responses_reasoning_content' }),
+          expect.objectContaining({ id: 'duplicate_responses_tool_call', allowExtraRules: false }),
           expect.objectContaining({ id: 'xai_model_input' }),
         ]),
       }),
@@ -7160,7 +7285,7 @@ describe('codex proxy host', () => {
     await host.ensureCodexProxyReady();
 
     const transforms = mockState.createAnthropicCompatProxy.mock.calls[0]?.[0]?.transformRequest ?? [];
-    expect(transforms).toHaveLength(29); // ordinary transforms + dump + frozen custom-provider effort
+    expect(transforms).toHaveLength(30); // ordinary transforms + dump + frozen custom-provider effort
     const ctx = {
       method: 'POST',
       url: '/v1/responses',

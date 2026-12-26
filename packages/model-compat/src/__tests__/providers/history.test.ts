@@ -77,10 +77,25 @@ describe('Responses tool history normalization', () => {
     expect(normalized?.input).toEqual([
       { type: 'function_call', call_id: 'call_retry', name: 'write', arguments: '{}' },
       { type: 'function_call_output', call_id: 'call_retry', output: 'failed' },
-      { type: 'function_call', call_id: 'call_retry__cindy_dup_2', name: 'write', arguments: '{}' },
-      { type: 'function_call_output', call_id: 'call_retry__cindy_dup_2', output: 'succeeded' },
+      { type: 'function_call', call_id: 'call_retry__olume_dup_2', name: 'write', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call_retry__olume_dup_2', output: 'succeeded' },
     ]);
     expect(body.input[2]?.call_id).toBe('call_retry');
+  });
+
+  it('preserves previous IDs and avoids suffix collisions when repairing a replay', () => {
+    const legacy = 'call_retry__cindy_dup_2';
+    const occupied = 'call_retry__olume_dup_2';
+    const pair = (call_id: string, output: string) => [
+      { type: 'function_call', call_id, name: 'read', arguments: '{}' },
+      { type: 'function_call_output', call_id, output },
+    ];
+    const original = [...pair(legacy, 'old'), ...pair(occupied, 'reserved'), ...pair('call_retry', 'first')];
+    const history = { input: [...original, ...pair('call_retry', 'next')] };
+    const repaired = normalizeRepeatedResponseToolCallIds(history);
+    expect(repaired?.input).toEqual([...original, ...pair('call_retry__olume_dup_3', 'next')]);
+    expect(normalizeRepeatedResponseToolCallIds(repaired!)).toBeNull();
+    expect(history.input.at(-1)?.call_id).toBe('call_retry');
   });
 
   it('combines excess results for a single call and leaves valid history untouched', () => {
@@ -147,8 +162,8 @@ describe('Responses tool history normalization', () => {
         { type: 'function_call_output', call_id: 'call_retry', output: 'first' },
         { type: 'function_call', call_id: 'call_retry', name: 'write', arguments: '{}' },
         { type: 'function_call_output', call_id: 'call_retry', output: 'second' },
-        { type: 'function_call', call_id: 'call_retry__cindy_dup_2', name: 'read', arguments: '{}' },
-        { type: 'function_call_output', call_id: 'call_retry__cindy_dup_2', output: 'independent' },
+        { type: 'function_call', call_id: 'call_retry__olume_dup_2', name: 'read', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'call_retry__olume_dup_2', output: 'independent' },
       ],
     };
 
@@ -156,8 +171,8 @@ describe('Responses tool history normalization', () => {
 
     expect(normalized?.input).toEqual([
       body.input[0], body.input[1],
-      { ...body.input[2], call_id: 'call_retry__cindy_dup_3' },
-      { ...body.input[3], call_id: 'call_retry__cindy_dup_3' },
+      { ...body.input[2], call_id: 'call_retry__olume_dup_3' },
+      { ...body.input[3], call_id: 'call_retry__olume_dup_3' },
       body.input[4], body.input[5],
     ]);
   });
@@ -176,8 +191,52 @@ describe('Responses tool history normalization', () => {
 
     expect(normalized?.input).toEqual([
       body.input[0], body.input[1],
-      { ...body.input[2], call_id: 'call_custom__cindy_dup_2' },
-      { ...body.input[3], call_id: 'call_custom__cindy_dup_2' },
+      { ...body.input[2], call_id: 'call_custom__olume_dup_2' },
+      { ...body.input[3], call_id: 'call_custom__olume_dup_2' },
+    ]);
+  });
+
+  it.each([false, true])('declines a cross-kind repair without relabeling either receipt (custom first: %s)', customFirst => {
+    const fn = { type: 'function_call', call_id: 'reused', name: 'lookup', arguments: '{}' };
+    const custom = { type: 'custom_tool_call', call_id: 'reused', name: 'format', input: 'example' };
+    const fnResult = { type: 'function_call_output', call_id: 'reused', output: 'lookup-result' };
+    const customResult = { type: 'custom_tool_call_output', call_id: 'reused', output: 'format-result' };
+    const calls = customFirst ? [custom, fn] : [fn, custom];
+    const results = customFirst ? [customResult, fnResult] : [fnResult, customResult];
+    const wrong = Buffer.from(JSON.stringify({ input: [...calls, results[1], results[0]] }));
+    const snapshot = Buffer.from(wrong);
+    expect(normalizeRepeatedResponseToolCallIdsFromBody(wrong)).toBeNull();
+    expect(wrong).toEqual(snapshot);
+
+    const valid = normalizeRepeatedResponseToolCallIdsFromBody(Buffer.from(JSON.stringify({ input: [...calls, ...results] })));
+    expect(valid && JSON.parse(valid.toString('utf8')).input).toEqual([
+      calls[0], { ...calls[1], call_id: 'reused__olume_dup_2' },
+      results[0], { ...results[1], call_id: 'reused__olume_dup_2' },
+    ]);
+  });
+
+  it('keeps ambiguous mixed histories untouched rather than dropping or guessing a receipt', () => {
+    const f = { type: 'function_call', call_id: 'shared', name: 'read', arguments: '{}' };
+    const c = { type: 'custom_tool_call', call_id: 'shared', name: 'format', input: 'example' };
+    const fo = { type: 'function_call_output', call_id: 'shared', output: 'read-result' };
+    const co = { type: 'custom_tool_call_output', call_id: 'shared', output: 'format-result' };
+    for (const input of [
+      [f, fo, c, co, { ...fo, output: 'extra' }], [co, f, fo, c, co], [f, fo, c],
+      [f, { ...f, name: 'second' }, c, fo, { ...fo, output: 'second' }, co],
+      [f, fo, f, fo, co], [fo, co],
+      [fo, co, ...[f, fo, f, fo].map(item => ({ ...item, call_id: 'other' }))],
+    ]) {
+      const raw = Buffer.from(JSON.stringify({ input }));
+      const snapshot = Buffer.from(raw);
+      expect(normalizeRepeatedResponseToolCallIdsFromBody(raw)).toBeNull();
+      expect(raw).toEqual(snapshot);
+    }
+
+    const serial = { input: [f, fo, f, { ...fo, output: 'second' }, c, co] };
+    const repaired = normalizeRepeatedResponseToolCallIds(serial);
+    expect(repaired?.input).toEqual([
+      f, fo, { ...f, call_id: 'shared__olume_dup_2' }, { ...fo, output: 'second', call_id: 'shared__olume_dup_2' },
+      { ...c, call_id: 'shared__olume_dup_3' }, { ...co, call_id: 'shared__olume_dup_3' },
     ]);
   });
 
