@@ -1420,8 +1420,8 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     toClaudeSdkConfig: (ctx) => ({
       type: 'sdk',
       name: 'cindy',
-      instance: createCindyGhostsMcpServer(
-        getCindyGhostsMcpDeps(ctx, {
+      instance: createCindyGhostsMcpServer({
+        ...getCindyGhostsMcpDeps(ctx, {
           pluginMarket: getPluginMarketService(),
           getAppVersion: deps.getAppVersion,
           getLiveSessionGrantState: deps.getLiveSessionGrantState,
@@ -1430,7 +1430,8 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
           describeToolResultImage: deps.describeToolResultImage,
           onToolResultImagesFailed: deps.onToolResultImagesFailed,
         }),
-      ),
+        progressiveDisclosure: ctx.agentKind === 'codex',
+      }),
     }),
   });
 

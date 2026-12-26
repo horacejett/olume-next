@@ -42,6 +42,7 @@
     "./history-gap": "./src/historyGap.ts",
     "./image-annotation": "./src/imageAnnotation.ts",
     "./interaction": "./src/interaction.ts",
+    "./cindy-call-tool": "./src/cindyCallTool.ts",
     "./internal-citation": "./src/internalCitation.ts",
     "./inbox-cleared-mood": "./src/inboxClearedMood.ts",
     "./teammate-project": "./src/teammateProject.ts",

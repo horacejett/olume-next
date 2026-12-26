@@ -918,6 +918,14 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
       return;
     }
     if (activeContext) {
+      // MCP SDK 1.29 缺少 1.32.2 的 args ?? {}。仅补齐已绑定 Codex 的无参插件发现请求。
+      if (activeContext.agentKind === 'codex' && serverName === 'cindy') {
+        for (const message of Array.isArray(parsedBody) ? parsedBody : [parsedBody]) {
+          if (!isToolCallMessage(message)) continue;
+          const params = (message as { params?: Record<string, unknown> }).params;
+          if (params?.name === 'list_tools' && params.arguments === undefined) params.arguments = {};
+        }
+      }
       await runWithLiziMcpSessionContext(activeContext, () =>
         existing.transport.handleRequest(req, res, parsedBody),
       );

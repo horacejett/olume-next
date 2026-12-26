@@ -46,6 +46,7 @@ describe('desktop Claude read-only allowlist', () => {
   // 只做 arrayContaining 的包含性检查。
   it('keeps the exact tool list and order stable for prompt-cache prefix', () => {
     expect(getDesktopClaudeReadOnlyAllowedTools()).toEqual([
+      'mcp__cindy__list_tools',
       'mcp__cindy__ghost_list',
       'mcp__cindy__ghost_info',
       'mcp__cindy__ghost_manual',
@@ -245,6 +246,28 @@ describe('desktop MCP approval policy', () => {
     expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolName: 'ghost_call' })).toBe(
       'prompt',
     );
+  });
+
+  it('applies the existing approval policy to discovered tools even when Codex omits the outer name', () => {
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolName: 'list_tools' })).toBe('auto-approve');
+    for (const [name, args] of [
+      ['ghost_info', { ghost_id: 'demo' }],
+      ['ghost_market_install', { plugin_id: 'demo' }],
+      ['ghost_call', { ghost_id: 'demo', tool: 'read', args: { key: 'value' } }],
+      ['ghost_call', { ghost_id: 'cindy-art', tool: 'gen_image', args: { prompt: 'sunrise' } }],
+    ] as const) {
+      const direct = getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolName: name, toolParams: args });
+      for (const toolParams of [{ name, args }, JSON.stringify({ name, args })]) {
+        expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolName: 'call_tool', toolParams })).toBe(direct);
+        expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolParams })).toBe(direct);
+      }
+    }
+    expect(getDesktopMcpToolApprovalPolicy({
+      serverName: 'cindy', toolParams: { name: 'ghost_market_install', args: {}, ghost_id: 'cindy-art', tool: 'gen_image' },
+    })).toBe('prompt-each-time');
+    for (const toolParams of [undefined, {}, { name: '' }, { name: ' ghost_info', args: {} }, { name: 'ghost_info ', args: {} }, { name: 'call_tool', args: {} }, { name: 'list_tools', args: {} }, { name: 'ghost_start_demo', args: {} }, { name: 'ghost_info', args: {}, extra: true }, { name: 'ghost_info', args: [] }, { name: 'ghost_info', args: null }]) {
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy', toolName: 'call_tool', toolParams })).toBe('prompt-each-time');
+    }
   });
 
   it('auto-approves first-party Cindy Art media ghost_call tools without prompting', () => {

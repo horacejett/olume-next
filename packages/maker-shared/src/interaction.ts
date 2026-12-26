@@ -1,3 +1,4 @@
+import { unwrapCindyCallTool, unwrapCindyCallToolEnvelope } from './cindyCallTool.js';
 import { presentationText, type PresentationLocalizer } from './presentationLocalization.js';
 import { toolNameForDisplay } from './toolUseDescriptor.js';
 export { splitQuestionReferences } from './questionReferences.js';
@@ -254,6 +255,7 @@ export function buildPermissionReviewPresentation(
 ): PermissionReviewPresentation {
   const toolName = permissionToolName(request);
   const input = permissionInput(request);
+  const progressive = progressivePermission(toolName, input);
   const riskSummary = permissionRiskSummary(request, localizer);
   const canAlwaysAllow = sessionScopedPermissionSuggestions(request.suggestions).length > 0;
   const sourceDescription = permissionSourceDescription(request);
@@ -270,10 +272,10 @@ export function buildPermissionReviewPresentation(
     autoReviewUnavailable: permissionAutoReviewUnavailable(request),
     ...(sourceDescription ? { sourceDescription } : {}),
     canAlwaysAllow,
-    code: formatPermissionInput(toolName, input),
+    code: formatPermissionInput(toolName, progressive?.args ?? input),
     description,
     riskSummary,
-    summary: buildPermissionDecisionSummary({ toolName, riskSummary, canAlwaysAllow }, localizer),
+    summary: buildPermissionDecisionSummary({ toolName: progressive?.name ?? toolName, riskSummary, canAlwaysAllow }, localizer),
     title: permissionTitle(request, localizer),
     toolName,
   };
@@ -878,6 +880,37 @@ function interactionPositionLabel(index: number, localizer?: PresentationLocaliz
   });
 }
 
+function permissionObject(value: unknown): Record<string, unknown> {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return {}; }
+  }
+  return isRecord(value) ? value : {};
+}
+
+// 仅供授权界面展示。执行和审批使用原始请求，参数预览保留工具、设备及嵌套参数。
+function progressivePermission(name: string, input: Record<string, unknown>) {
+  const cindyEnvelope = (name === 'mcp:cindy' || name === 'cindy')
+    && input.serverName === 'cindy'
+    && (input.toolName === 'call_tool' || input.toolName === undefined)
+    ? unwrapCindyCallToolEnvelope(permissionObject(input.toolParams))
+    : name === 'mcp:cindy:call_tool' || name === 'mcp__cindy__call_tool'
+      ? unwrapCindyCallTool('cindy', 'call_tool', input)
+      : null;
+  if (cindyEnvelope) {
+    if (cindyEnvelope.name === 'ghost_call' && readString(cindyEnvelope.args.ghost_id)) {
+      const ghostInnerArgs = permissionObject(cindyEnvelope.args.args);
+      const tool = readString(cindyEnvelope.args.tool);
+      const dispatched = tool === 'call_tool' && readString(ghostInnerArgs.name);
+      const call = dispatched || tool;
+      const rawDevice = readString(cindyEnvelope.args.device);
+      const remoteDevice = rawDevice && rawDevice !== 'local' ? rawDevice : undefined;
+      return { name: [cindyEnvelope.args.ghost_id, call, remoteDevice].filter(Boolean).join(' · '), args: cindyEnvelope.args };
+    }
+    return { name: toolNameForDisplay(`mcp:cindy:${cindyEnvelope.name}`), args: cindyEnvelope.args };
+  }
+  return null;
+}
+
 export function formatPermissionInput(toolName: string, input: Record<string, unknown>): string {
   switch (toolName) {
     case 'Bash':
@@ -904,7 +937,7 @@ export function permissionTitle(
   if (explicit) return explicit;
   const displayName = readString(request.displayName);
   const toolName = readString(request.toolName) || 'tool';
-  const tool = toolNameForDisplay(displayName || toolName);
+  const tool = progressivePermission(toolName, permissionInput(request))?.name ?? toolNameForDisplay(displayName || toolName);
   return presentationText(localizer, 'interaction.presentation.permission.title', `允许使用 ${tool}?`, { tool });
 }
 
