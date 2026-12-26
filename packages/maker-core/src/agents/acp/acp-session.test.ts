@@ -362,6 +362,114 @@ describe('openAcpSession handshake', () => {
     expect(events.filter(event => event.type === 'tool_use')).toHaveLength(1);
   });
 
+  it('only returns replies from the current run of an announced child', async () => {
+    const agent = createFakeAgent();
+    const { session, events, ended } = await open(agent);
+    const announce = (state: string, stopReason?: string) =>
+      agent.update({ sessionUpdate: 'subagent_update', sessionId: 'child', state: { state, stopReason } });
+    const chunk = (text: string, messageId?: string) =>
+      agent.update({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } }, 'child');
+    announce('running');
+    chunk('first');
+    announce('idle', 'end_turn');
+    announce('running');
+    announce('idle', 'end_turn');
+    announce('requires_action');
+    chunk('second ', 'answer');
+    announce('running');
+    announce('running');
+    chunk('reply', 'answer');
+    announce('idle', 'cancelled');
+    announce('requires_action');
+    chunk('   ');
+    for (const senderSessionId of ['peer', 'sess-1']) {
+      agent.update({ sessionUpdate: 'session_message', senderSessionId, messageId: senderSessionId,
+        content: [{ type: 'text', text: 'not a reply' }] }, 'child');
+    }
+    announce('idle', 'error');
+    await session.close();
+    await ended;
+
+    const updates = events.filter(event => event.type === 'agent_task_update').map(event => event.data as AcpRecord);
+    const terminal = updates.filter(update => update.status !== 'running');
+    expect(terminal.map(update => [update.status, update.summary])).toEqual([
+      ['completed', 'first'], ['completed', ''], ['stopped', 'second reply'], ['failed', ''],
+    ]);
+    const results = events.filter(event => event.type === 'tool_result_full').map(event => event.data as AcpRecord);
+    expect(results.map(result => [result.fullText, result.isError])).toEqual([
+      ['first', false],
+      ['', false], ['', false],
+      ['', false], ['second reply', false],
+      ['', false], ['', true],
+    ]);
+    expect(new Set(results.map(result => result.toolUseId))).toEqual(new Set([terminal[0]!.taskId]));
+  });
+
+  it('carries the last subagent reply into the terminal update and tool result, bounded and with late descriptions', async () => {
+    const agent = createFakeAgent();
+    const { session, events, ended } = await open(agent);
+    const chunk = (text: string, sessionId: string, kind = 'agent_message_chunk') =>
+      agent.update({ sessionUpdate: kind, content: { type: 'text', text } }, sessionId);
+    agent.update({ sessionUpdate: 'subagent_update', sessionId: 'child', title: 'Counter' });
+    chunk('intermediate draft', 'child');
+    agent.update({ sessionUpdate: 'session_message', messageId: 'peer-1',
+      content: [{ type: 'text', text: 'Peer note after the draft' }] }, 'child');
+    agent.update({ sessionUpdate: 'session_message', messageId: 'final-1', senderSessionId: 'child',
+      content: [{ type: 'text', text: `Final answer ${'x'.repeat(9000)}` }] }, 'child');
+    chunk('   ', 'child');
+    agent.update({ sessionUpdate: 'subagent_update', sessionId: 'child', description: 'Count the rows' });
+    agent.update({ sessionUpdate: 'subagent_update', sessionId: 'child', state: { state: 'idle', stopReason: 'end_turn' } });
+    await session.close();
+    await ended;
+    const updates = events.filter(event => event.type === 'agent_task_update').map(event => event.data as AcpRecord);
+    const terminal = updates.at(-1)!;
+    expect(terminal).toMatchObject({
+      provider: 'acp', status: 'completed', title: 'Counter', description: 'Count the rows',
+    });
+    expect(typeof terminal.summary).toBe('string');
+    expect((terminal.summary as string).startsWith('Final answer ')).toBe(true);
+    expect((terminal.summary as string).length).toBe(8192);
+    expect((terminal.summary as string).endsWith('…')).toBe(true);
+    const full = events.filter(event => event.type === 'tool_result_full').map(event => event.data as AcpRecord);
+    expect(full).toEqual([{ toolUseId: expect.any(String), fullText: terminal.summary, isError: false }]);
+    const toolUses = events.filter(event => event.type === 'tool_use').map(event => event.data as AcpRecord);
+    expect(toolUses[0]).toMatchObject({ toolName: 'acp:subagent', input: { name: 'Counter' } });
+    expect(toolUses.at(-1)).toMatchObject({
+      toolUseId: toolUses[0]!.toolUseId,
+      toolName: 'acp:subagent',
+      acpInputPatch: true,
+      input: { name: 'Counter', description: 'Count the rows' },
+    });
+  });
+
+  it('clears the previous result when a child resumes and uses only replies from the new run', async () => {
+    const agent = createFakeAgent();
+    const { session, events, ended } = await open(agent);
+    const state = (value: string) => agent.update({ sessionUpdate: 'subagent_update', sessionId: 'child',
+      state: value === 'idle' ? { state: value, stopReason: 'end_turn' } : { state: value } });
+    const reply = (text: string) => agent.update({ sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text } }, 'child');
+    state('running');
+    reply('first answer');
+    state('idle');
+    state('running');
+    agent.update({ sessionUpdate: 'tool_call', toolCallId: 'second-tool', title: 'Work', status: 'in_progress' }, 'child');
+    state('idle');
+    state('running');
+    reply('new answer');
+    state('running');
+    state('idle');
+    await session.close();
+    await ended;
+    const results = events.filter(event => event.type === 'tool_result_full').map(event => (event.data as AcpRecord).fullText);
+    expect(results).toEqual(['first answer', '', '', '', 'new answer']);
+    const updates = events.filter(event => event.type === 'agent_task_update').map(event => event.data as AcpRecord);
+    expect(updates.filter(update => update.status === 'completed').map(update => update.summary))
+      .toEqual(['first answer', '', 'new answer']);
+    const entries = updates.flatMap(update => Array.isArray(update.subagentTranscript) ? update.subagentTranscript : []);
+    expect(entries.filter(entry => entry.role === 'subagent').map(entry => entry.content)).toEqual(['first answer', 'new answer']);
+  });
+
   // Unit — a child MCP completion with a friendly title and no wire output must
   // recover its Host receipt locally or on the task computer. Root tool events
   // alone never exercise a child transcript, including the remote projection.
