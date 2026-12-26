@@ -195,7 +195,8 @@ it.each([
     await expect(read()).resolves.toMatchObject({ messages: [] });
     expect(used.map(bearer => bearer.at(-1))).toEqual(['1', '1', '1', '2']);
     rejectThrough = 3;
-    await expect(read()).rejects.toThrow();
+    if (status === 200) await expect(read()).rejects.toThrow('99991663');
+    else await expect(read()).rejects.toMatchObject({ response: { status, data: { code: failureCode } } });
     expect(exchanges).toBe(3);
     expect(used.map(bearer => bearer.at(-1))).toEqual(['1', '1', '1', '2', '2', '3']);
     await expect(read()).resolves.toMatchObject({ messages: [] });
@@ -284,7 +285,7 @@ it.each([200, 401])('discards a rejected topic detail token for the next deliver
   }
 });
 
-it('shares one token exchange for overlapping rejections and keeps the newer binding after a late response', async () => {
+it.each(['rejection', 'success'])('shares one token exchange and discards a stale binding after a late %s', async lateResult => {
   const im = createRestTestIM(true);
   const firstTwoStarted = Promise.withResolvers<void>();
   const releaseFirstTwo = Promise.withResolvers<void>();
@@ -310,6 +311,7 @@ it('shares one token exchange for overlapping rejections and keeps the newer bin
     if (delayed && bearer.endsWith(delayed === late[0] ? '-1' : '-2')) {
       delayed.started.resolve();
       await delayed.release.promise;
+      if (delayed === late[1] && lateResult === 'success') return ok({ code: 0, data: { items: [] } });
       return ok({ code: 99991663 });
     }
     if (reject && bearer.endsWith('-1')) {
@@ -334,7 +336,7 @@ it('shares one token exchange for overlapping rejections and keeps the newer bin
     late[0].release.resolve();
     await lateSame;
     expect(requests.map(bearer => bearer.at(-1))).toEqual(['1', '1', '1', '1', '2', '2', '2']);
-    const lateOld = expect(read('oc_late_old')).rejects.toThrow('99991663');
+    const lateOld = expect(read('oc_late_old')).rejects.toThrow('HISTORY_CONNECTION_CHANGED');
     await late[1].started.promise;
     runInScope(im.scope, () => bindClient({ ...credentials, appSecret: 'rotated-fixture', service: 'lark' }));
     await read();
