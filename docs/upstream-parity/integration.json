@@ -4728,7 +4728,19 @@
         ],
         [
           "packages/lizi-im/src/feishu/index.ts",
-          "async readHistoryImages(messageId: string, chatId: string, threadId: string,"
+          "async readHistoryImages("
+        ],
+        [
+          "packages/lizi-im/src/feishu/index.ts",
+          "const refs = await outbound.resolveHistoryMessageAttachments(messageId, chatId, threadId, {"
+        ],
+        [
+          "packages/lizi-im/src/feishu/index.ts",
+          "if (result.discard) onStaged?.(result.discard);"
+        ],
+        [
+          "apps/desktop/src/main/im/feishu/adapter.ts",
+          "const images = await feishuIm.readHistoryImages("
         ],
         [
           "packages/lizi-im/src/feishu/outbound.ts",
