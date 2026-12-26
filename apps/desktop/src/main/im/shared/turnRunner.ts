@@ -261,6 +261,7 @@ interface TurnState {
    * 降级为普通文本发送,不再静默丢失。
    */
   streamingStartFailed: boolean;
+  outboundTurnToken: string | null;
   streamingOutputInvalidated: boolean;
   isInputCurrent?: () => boolean;
   /**
@@ -1331,6 +1332,7 @@ export function createTurnRunner(
       streamingHandle: null,
       streamingHandlePromise: null,
       streamingStartFailed: false,
+      outboundTurnToken: null,
       streamingOutputInvalidated: false,
       isInputCurrent: args.isInputCurrent,
       presenter: createTurnPresenter({ mode: 'buffer-replace', channel }),
@@ -1645,6 +1647,7 @@ export function createTurnRunner(
       replaceAckReaction(item.turn, adapter.processingEmoji);
     }
     state.queue.push(item.turn);
+    beginOutboundTurnFor(item.turn);
     log.info(
       `enqueued turn for session=${rowId.slice(-8)} queueDepth=${state.queue.length} pendingSends=${state.sendQueue.length}`,
     );
@@ -2079,6 +2082,7 @@ export function createTurnRunner(
       if (isImAccountScopeClosedError(err)) {
         const index = state.queue.indexOf(item.turn);
         if (index >= 0) state.queue.splice(index, 1);
+        endOutboundTurnFor(item.turn);
         if (!item.guestCapped) throw err;
         // Revocation can race the reserved turn, even after the interaction
         // route is installed. Drain and restore without sending a stale reply.
@@ -2341,6 +2345,9 @@ export function createTurnRunner(
     try {
       await im.sendMarkdownText(userId, ui.agent.queuedNotice(position), {
         threadTs: item.turn.scopeKey,
+        ...(richIm?.beginOutboundTurn && item.turn.userMessageId
+          ? { replyToMessageId: item.turn.userMessageId }
+          : {}),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -3628,7 +3635,32 @@ export function createTurnRunner(
     });
   }
 
+  function beginOutboundTurnFor(turn: TurnState): void {
+    if (turn.outboundTurnToken !== null || !richIm?.beginOutboundTurn) return;
+    try {
+      turn.outboundTurnToken = richIm.beginOutboundTurn(turn.userId);
+    } catch (err) {
+      log.warn(
+        `beginOutboundTurn failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  function endOutboundTurnFor(turn: TurnState): void {
+    const token = turn.outboundTurnToken;
+    if (token === null) return;
+    turn.outboundTurnToken = null;
+    try {
+      richIm?.endOutboundTurn?.(token);
+    } catch (err) {
+      log.warn(
+        `endOutboundTurn failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   function completeTurnCallback(turn: TurnState): void {
+    endOutboundTurnFor(turn);
     releaseTurnInteractionRoute(turn, 'turn_terminal');
     releaseAttachedImTurnHeadless(turn);
     // terminal done/error 的普通收口路径。撤 ack 是不等待的尽力清理，
@@ -3652,6 +3684,7 @@ export function createTurnRunner(
   }
 
   async function completeTurnCallbackAfterAck(turn: TurnState): Promise<void> {
+    endOutboundTurnFor(turn);
     releaseTurnInteractionRoute(turn, 'turn_not_dispatched');
     releaseAttachedImTurnHeadless(turn);
     await waitForAckCleanupBounded(cancelAckReaction(turn));
@@ -3902,6 +3935,7 @@ export function createTurnRunner(
               ? patchedCardHandle(turn.outputCardMessageId)
               : await output.im.startStreamingText(turn.userId, undefined, {
                   threadTs: turn.scopeKey,
+                  ...(turn.outboundTurnToken !== null ? { turn: turn.outboundTurnToken } : {}),
                 });
         turn.streamingHandle = handle;
         return handle;
@@ -4544,6 +4578,7 @@ export function createTurnRunner(
     log.warn(`dropping ${dropped.length} queued message(s) on cleanup/detach`);
     for (const item of dropped) {
       releaseAttachedImTurnHeadless(item.turn);
+      endOutboundTurnFor(item.turn);
       void cancelAckReaction(item.turn);
     }
   }
@@ -4552,6 +4587,7 @@ export function createTurnRunner(
    *  settle 订阅, 防定时器 / 陈旧回调泄漏。 */
   function clearQueuedTurnTimers(state: SessionState): void {
     for (const turn of state.queue) {
+      endOutboundTurnFor(turn);
       releaseAttachedImTurnHeadless(turn);
       clearActivityTicker(turn);
       clearSilentStopSettleWait(turn);

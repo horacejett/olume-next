@@ -25,6 +25,8 @@ import type {
   StreamingTextHandle,
 } from './types.js';
 
+export type OutboundTurnToken = string;
+
 export interface TextChannelIM {
   /** 渠道名 ('feishu' / 'slack') — 与 IdentityKey.channel 同值域。 */
   readonly name: string;
@@ -49,7 +51,7 @@ export interface TextChannelIM {
   sendMarkdownText(
     userId: string,
     markdown: string,
-    opts?: { threadTs?: string; fallbackOpenerId?: string },
+    opts?: { threadTs?: string; fallbackOpenerId?: string; replyToMessageId?: string },
   ): Promise<{ messageId: string }>;
 
   /** 发送本地文件;失败原因见 SendFileResult.reason。 */
@@ -139,8 +141,11 @@ export interface RichChannelIM extends TextChannelIM {
   startStreamingText(
     userId: string,
     initial?: string,
-    opts?: { threadTs?: string },
+    opts?: { threadTs?: string; turn?: OutboundTurnToken },
   ): Promise<StreamingTextHandle>;
+
+  beginOutboundTurn?(userId: string): OutboundTurnToken;
+  endOutboundTurn?(token: OutboundTurnToken): void;
 
   /**
    * 从出站消息的 messageId 提取 thread 维度键(= 该消息作为 thread root 时的

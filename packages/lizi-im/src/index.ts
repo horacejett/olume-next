@@ -18,6 +18,7 @@ export type {
   ChannelIM,
   TextChannelIM,
   RichChannelIM,
+  OutboundTurnToken,
   ImFinalOutput,
   ImOutputDriver,
 } from './channelIM.js';
@@ -37,6 +38,8 @@ export type {
   IMSecretReadResult,
   InteractiveCardButton,
   InteractiveCardSpec,
+  StreamingProcessRecord,
+  StreamingReplaceOptions,
   StreamingTextHandle,
   SendFileResult,
 } from './types.js';
@@ -109,6 +112,7 @@ export type { TelegramDriverCapabilities } from './telegram/presentationCapabili
 export { TELEGRAM_PROGRESS_FRAME_MAX_CHARS } from './telegram/progressFrame.js';
 export {
   startTelegramProgressCarrier,
+  TelegramProgressBehindError,
   startTelegramTurnCarrier,
 } from './telegram/streamingText.js';
 export type {
@@ -123,6 +127,7 @@ export { layoutTelegramCard } from './telegram/components.js';
 export type { TelegramCardLayoutInput } from './telegram/components.js';
 export {
   callWithTelegramRateLimitRetry,
+  isTelegramRateLimited,
   isTelegramBadRequest,
   editTelegramHtmlWithFallback,
   sendTelegramHtmlWithFallback,
