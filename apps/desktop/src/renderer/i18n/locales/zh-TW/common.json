@@ -12588,15 +12588,15 @@
   "chat": {
     "botStartedTasks": {
       "replyAccess": {
-        "offSent": "訊息已送出，但這台電腦沒有允許同帳號裝置控制本機，對方的回覆傳不回來。",
-        "offNotSent": "訊息未送出。請先允許同帳號的裝置控制本機，才能傳給對方。",
-        "revokedSent": "訊息已送出，但你撤銷過對方電腦對本機的控制，對方的回覆傳不回來。",
-        "revokedNotSent": "訊息未送出。請先恢復對方電腦控制本機的權限。",
-        "allow": "允許控制本機",
-        "restore": "恢復控制",
-        "grantedSent": "已允許，對方之後的回覆可以傳回來。",
-        "grantedNotSent": "已允許，可以讓目前的任務再傳一次。",
-        "failed": "無法修改設定，請稍後再試。"
+        "offSent": "訊息已傳送。本機尚未允許同帳號裝置遠端控制，暫時無法接收回覆。",
+        "offNotSent": "訊息未傳送。對方電腦需要遠端控制本機的權限才能接收訊息。",
+        "revokedSent": "訊息已傳送。對方電腦控制本機的權限已撤銷，暫時無法接收回覆。",
+        "revokedNotSent": "訊息未傳送。請先恢復對方電腦控制本機的權限。",
+        "allow": "允許同帳號裝置控制本機",
+        "restore": "恢復這部裝置的控制權限",
+        "grantedSent": "權限已更新。現在可以接收後續回覆。",
+        "grantedNotSent": "權限已更新。請在目前的任務中重新傳送。",
+        "failed": "無法更新權限，請稍後再試。"
       }
     },
     "subscriptionAccountError": {

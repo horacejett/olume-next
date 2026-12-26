@@ -58,7 +58,7 @@ function boundedString(value: unknown, name: string, max: number): string {
 function initialTaskActionReceiptRejection(error?: unknown) {
   const message = error instanceof RemoteTaskActionSourceControlDisabled
     ? '发起操作的电脑已关闭远程控制。请在目标任务中继续操作。'
-    : 'Task action authorization expired; no message was sent.';
+    : '任务授权已过期，消息未发送。';
   return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message } as const;
 }
 
@@ -149,7 +149,7 @@ export function createSessionHandoffHandler(deps: {
       return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: '当前电脑仅支持普通会话的单向交接。' };
     }
     if (typeof request.taskActionReceipt !== 'string' || (!leaseMode && !deps.validate)) {
-      return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: 'Task action authorization is required; update the sending computer.' };
+      return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: '此次交接需要任务授权，请更新发送端的 OLUME。' };
     }
     const receiptId = boundedString(request.taskActionReceipt, 'taskActionReceipt', 128);
     const assertAccess = deps.captureAccess?.(controllerDeviceId);
@@ -165,9 +165,9 @@ export function createSessionHandoffHandler(deps: {
     else if (leaseMode) opened = leases.open(controllerDeviceId, receiptId, releaseLocalClaim);
     if (opened === 'revoked') return initialTaskActionReceiptRejection();
     if (opened === 'duplicate')
-      return { ok: false, errorCode: 'DELIVERY_UNKNOWN', message: 'Task action already claimed; inspect the target before retrying.' };
+      return { ok: false, errorCode: 'DELIVERY_UNKNOWN', message: '交接请求重复，投递结果待确认。请先查看目标任务。' };
     if (opened === 'full')
-      return { ok: false, errorCode: creation ? 'DELIVERY_UNKNOWN' : 'UNSUPPORTED_CAPABILITY', message: 'Pending task action limit reached; inspect the target before retrying.' };
+      return { ok: false, errorCode: creation ? 'DELIVERY_UNKNOWN' : 'UNSUPPORTED_CAPABILITY', message: '待处理的交接数量已达上限。请先查看目标任务，稍后再试。' };
     claimed.set(claimKey, claimUntil);
     let created: RemoteSessionCreated | undefined;
     const canLeaseTarget = deps.canLeaseTarget;
@@ -239,7 +239,7 @@ export function createSessionHandoffHandler(deps: {
           return { ok: false, errorCode: 'DELIVERY_UNKNOWN', message: '无法核对交接记录，请先查看目标任务。' };
         }
         releaseLocalClaim();
-        return { ok: false, errorCode: 'DELIVERY_UNKNOWN', message: 'Could not check the existing delivery. The same receipt can be checked again.' };
+        return { ok: false, errorCode: 'DELIVERY_UNKNOWN', message: '暂时无法确认投递结果。请使用原回执重新查询。' };
       }
     } else {
       result = await deps.send(sendParams);
