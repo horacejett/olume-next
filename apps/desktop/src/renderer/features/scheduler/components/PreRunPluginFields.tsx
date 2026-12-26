@@ -41,7 +41,7 @@ export function PreRunPluginFields({
   const saved = pluginId && !candidates.some((item) => item.pluginId === pluginId);
   if (candidates.length === 0 && !saved) {
     return (
-      <p className={cn('text-xs leading-[1.5] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]', className)}>
+      <p className={cn('text-xs leading-[1.5] text-[var(--text-secondary-mid)] dark:text-[var(--settings-section-desc)]', className)}>
         {t('scheduler.editor.preRunPlugin.empty')}
       </p>
     );
@@ -68,18 +68,19 @@ export function PreRunPluginFields({
           className="min-w-[160px] max-w-[260px] flex-1"
         />
         <div className="flex shrink-0 items-center gap-2.5">
-          <span className="text-xs leading-[1.33] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
+          <span className="text-xs leading-[1.33] text-[var(--text-secondary-mid)] dark:text-[var(--settings-section-desc)]">
             {t('scheduler.editor.preRunPlugin.onFailureLabel')}
           </span>
           <Select
             label={t('scheduler.editor.preRunPlugin.onFailureLabel')}
             value={onFailure}
             options={failureOptions}
+            contentClassName="min-w-[144px]"
             onValueChange={(value) => onFailureChange(value as PreRunPluginFailureAction)}
           />
         </div>
       </div>
-      <p className="text-xs leading-[1.5] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
+      <p className="text-xs leading-[1.5] text-[var(--text-secondary-mid)] dark:text-[var(--settings-section-desc)]">
         {saved ? t('scheduler.editor.preRunPlugin.unavailableHint') : t('scheduler.editor.preRunPlugin.hint')}
       </p>
     </div>
