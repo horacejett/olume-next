@@ -8,15 +8,17 @@ import assert from "node:assert/strict";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const desktop = process.argv[2];
 if (!desktop) throw Error("请指定包含所需提交的本地桌面仓");
-const recovery = process.argv.includes("--recovery");
+const candidate = process.argv.includes("--candidate");
+const recovery = candidate || process.argv.includes("--recovery");
 const compat = recovery || process.argv.includes("--compat");
+let next = "fdd529c6b9c73c4d5b192cb0cddab6504b47233b";
+if (recovery) next = "e776ae0362cb876f75903ae8f2eaa06807e36acb";
+if (candidate) next = "f061e070be0244cd6bd2ee7c16f15838bd397871";
 const revisions = compat
   ? {
       legacy: "9d35f070a25ea7f3f408b469e82a5ef79d48bd59",
       current: "756e9dc19a27bff8dfc3f13819c10b1b56cb3e9b",
-      next: recovery
-        ? "e776ae0362cb876f75903ae8f2eaa06807e36acb"
-        : "fdd529c6b9c73c4d5b192cb0cddab6504b47233b",
+      next,
     }
   : {
       current: "e3f701cb6a5f69e57a7ca61dd855c284217872b4",

@@ -6,7 +6,8 @@
 
 ## 未发布
 
-- 插件自动化可按账号和插件指定一台执行电脑。切换后旧电脑不能续租，新电脑须等旧任务释放或租期届满。撤权和重新登记后须重新选择。仅完成隔离回环验证，未部署。[接口与复验](docs/upstream-parity/cloud-v206/automation-host.md)
+- 0.1.55 候选在关闭协商、重启或冷恢复后，拒绝用失效的认领回执确认主力。未协商过安装保护的旧端仍有同机误停用风险。未开启正式协商。[冷恢复证据](docs/upstream-parity/cloud-v206/recovery.md)
+- 0.1.55 候选支持插件自动化按账号和插件指定一台执行电脑。切换后旧电脑不能续租，新电脑须等旧任务释放或租期届满。撤权和重新登记后须重新选择。仅完成隔离回环验证，未部署。[接口](docs/upstream-parity/cloud-v206/automation-host.md)及[候选联验](docs/upstream-parity/cloud-v206/integration.md)
 
 - 修复在同一设备上由旧版重新接管 BOT，或在关闭安装保护协商后重新认领时，之前发出的停用请求可能影响当前 BOT 的问题。保留用户主动删除入口。仅云分支验证，未上线。[三版兼容记录](docs/upstream-parity/cloud-v192-desktop.md)
 
