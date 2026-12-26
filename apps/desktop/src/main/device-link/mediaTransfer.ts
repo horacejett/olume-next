@@ -591,7 +591,7 @@ export async function uploadLocalFile(
           // "fetch 消费 body 时挂了",与网络失败长得一模一样——记下来供其甄别。
           // 必须同时把错误推给下游:`pipe` 不转发 error,只记不推的话 counter
           // 既不 end 也不 error,web body 就此挂住,PUT 会一直干等到超时。
-          source.on('error', (err) => {
+          source.on('error', (err: Error) => {
             current.sourceError = err;
             counter.destroy(err);
           });
