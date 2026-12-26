@@ -153,6 +153,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
   it('creates through IPC, dispatches a prompt and loads the same native identity after SQLite reopens', async () => {
     const { cwd, db, dbFile } = seed();
     const logger = createConsoleLogger('desktop-acp-test');
+    const configChanges: unknown[] = [];
     const methods: string[] = [];
     const spawn = vi.fn(async () => ({}) as Awaited<ReturnType<GhostNodeRuntimeBroker['spawnHarness']>>);
     const connectHarnessEndpoint = vi.fn<GhostNodeRuntimeBroker['connectHarnessEndpoint']>(async (_ghost, _id, _log, _proof, start) => {
@@ -161,6 +162,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
       const transport: AcpLineTransport = {
         write(line) {
           const { id, method, params } = JSON.parse(line);
+          if (method === 'session/set_config_option') configChanges.push(params);
           methods.push(method);
           queueMicrotask(() => {
             const send = (value: unknown) => receive?.(JSON.stringify({ jsonrpc: '2.0', ...value as object }));
@@ -172,10 +174,12 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
             });
             const model = { id: 'model', name: 'Model', category: 'model', type: 'select',
               currentValue: 'test-model', options: [{ value: 'test-model', name: 'Test Model' }] };
+            const reasoning = { id: 'reasoning_effort', name: 'Reasoning', category: 'thought_level', type: 'select',
+              currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] };
             const result = method === 'initialize'
               ? { protocolVersion: 1, agentCapabilities: { loadSession: true } }
               : method === 'session/new' || method === 'session/load'
-                ? { sessionId: 'native-task', configOptions: [model] }
+                ? { sessionId: 'native-task', configOptions: [model, reasoning] }
                 : method === 'session/prompt' ? { stopReason: 'end_turn' } : {};
             if (id !== undefined) send({ id, result });
           });
@@ -190,6 +194,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
       return { transport, approvedPackage: approvalKey, whenStopped: Promise.resolve(), assertAuthorized: vi.fn() };
     });
     const broker = { connectHarnessEndpoint, readHarnessApprovalKey: vi.fn(() => approvalKey), isApprovedOfficialAntigravity: () => false };
+    let prefs: import('../../maker-host/plugin-engine-prefs-store.js').PluginEnginePrefs = {};
     const build = (sqlite: Database.Database) => {
       const maker = new Maker({
         agents: { acp: buildLocalPluginEngineRuntime({
@@ -206,6 +211,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
         openPluginEngineTask: request => openLocalDesktopPluginEngineTask(request, {
           maker: () => maker,
           broker: () => broker,
+          readPrefs: () => prefs,
+          offeredEfforts: () => ['low', 'high'],
           readTaskRow: async id => sqlite.prepare(`SELECT status, source, agent_kind AS agentKind,
             hidden_at AS hiddenAt, agent_device_id AS agentDeviceId, remote_host_id AS remoteHostId
             FROM sessions WHERE id = ?`).get(id) as Awaited<ReturnType<
@@ -227,6 +234,13 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
     await expect(first.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, { ...input, id: 'acp-task' }))
       .rejects.toThrow('该任务只能从其原有入口打开');
     expect(connectHarnessEndpoint).not.toHaveBeenCalled();
+    prefs = { suspended: true };
+    await expect(first.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input)).rejects.toThrow('插件引擎已停用');
+    prefs = { disabledModels: [input.model] };
+    await expect(first.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input)).rejects.toThrow('模型已停用');
+    await expect(first.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, { ...input, model: 'default' })).rejects.toThrow('模型已停用');
+    expect(connectHarnessEndpoint).not.toHaveBeenCalled();
+    prefs = { hidden: true, modelEfforts: { [input.model]: 'high' } };
     await expect(first.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input))
       .resolves.toMatchObject({ sessionId: input.id, agentKind: 'acp' });
     expect(first.created).toHaveBeenCalledWith(input.id);
@@ -239,7 +253,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
     await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({
       type: 'text', data: expect.objectContaining({ text: '验证回复' }),
     })));
-    expect(methods).toEqual(['initialize', 'session/new', 'session/prompt']);
+    expect(methods).toEqual(['initialize', 'session/new', 'session/set_config_option', 'session/prompt']);
+    expect(configChanges).toEqual([{ sessionId: 'native-task', configId: 'reasoning_effort', value: 'high' }]);
     expect(spawn).toHaveBeenCalledExactlyOnceWith('_root__english:agy');
     await first.maker.closeSession(input.id);
     expect(db.prepare(`SELECT agent_kind, source, sdk_session_id, plugin_engine_approval_key
@@ -252,9 +267,16 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
     db.close();
     const reopened = dbAt(dbFile);
     const second = build(reopened);
+    prefs = { disabledModels: [input.model] };
+    await expect(second.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, { ...input, model: 'other' })).rejects.toThrow('模型已停用');
+    expect(methods).toEqual([]);
+    prefs = { modelEfforts: { [input.model]: 'max' } };
     await expect(second.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input))
       .resolves.toMatchObject({ sessionId: input.id, agentKind: 'acp' });
-    expect(methods).toEqual(['initialize', 'session/load']);
+    // A stored, still-supported effort takes priority over a later incompatible default.
+    expect(methods).toEqual(['initialize', 'session/load', 'session/set_config_option']);
+    expect(configChanges).toHaveLength(2);
+    expect(configChanges[1]).toEqual({ sessionId: 'native-task', configId: 'reasoning_effort', value: 'high' });
     await second.maker.closeSession(input.id);
     broker.readHarnessApprovalKey.mockReturnValue('b'.repeat(64));
     await expect(second.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input))

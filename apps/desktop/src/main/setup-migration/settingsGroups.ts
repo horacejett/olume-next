@@ -15,6 +15,7 @@ import { lspModePortableSettings } from '../maker-host/lsp-mode-store.js';
 import { memoryPortableSettings } from '../maker-host/memory-settings-store.js';
 import { modelCatalogOverridePortableSettings } from '../maker-host/model-catalog-override-store.js';
 import { modelDisablePortableSettings } from '../maker-host/model-disable-store.js';
+import { pluginEnginePrefsPortableSettings } from '../maker-host/plugin-engine-prefs-store.js';
 import { providerFastPolicyPortableSettings } from '../maker-host/provider-fast-policy-store.js';
 import { providerOrderPortableSettings } from '../maker-host/provider-order-store.js';
 import { sessionRuntimeFallbackPortableSettings } from '../maker-host/session-runtime-fallback-store.js';
@@ -55,6 +56,7 @@ export const SETUP_SETTINGS_GROUPS: readonly SetupSettingsGroup[] = [
   { id: 'subagentModels', settings: subagentModelPortableSettings },
   { id: 'auxiliaryModels', settings: auxiliaryModelPortableSettings },
   { id: 'modelVisibility', settings: modelDisablePortableSettings },
+  { id: 'pluginEnginePrefs', settings: pluginEnginePrefsPortableSettings },
   { id: 'providerOrder', settings: providerOrderPortableSettings },
   { id: 'providerFastPolicy', settings: providerFastPolicyPortableSettings },
   { id: 'modelCatalogOverrides', settings: modelCatalogOverridePortableSettings },

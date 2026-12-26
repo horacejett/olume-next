@@ -1912,6 +1912,11 @@
   },
   "settings": {
     "pluginEngine": {
+      "displayName": "表示名",
+      "saveName": "名前を保存",
+      "modelSwitchAria": "{{model}} を有効にする",
+      "pluginDefault": "プラグインの既定値",
+      "saveFailed": "設定を保存できませんでした。もう一度お試しください。",
       "modelSource": "このデバイスの Google アカウント",
       "modelUnavailable": "選択した Antigravity モデルを利用できません。",
       "useStandardConversation": "ローカルのチャットまたはプロジェクトを使い、共同作業、プランモード、ワークツリー、追加フォルダーを無効にしてください。",

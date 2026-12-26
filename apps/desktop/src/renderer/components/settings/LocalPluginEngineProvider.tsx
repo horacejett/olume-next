@@ -7,6 +7,7 @@ import { requestPluginEnginesRefresh } from '@/hooks/usePluginEngines';
 
 import type { LocalPluginEngineAccountView, PluginEngineView } from '../../../shared/pluginEngines';
 import { pluginLoginErrorKeys } from '../../../shared/subscriptionAccounts';
+import { LocalPluginEnginePreferences } from './LocalPluginEnginePreferences';
 
 export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView }) {
   const { t } = useTranslation();
@@ -66,12 +67,14 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
     <section className="min-h-0 flex-1 overflow-y-auto p-5" data-testid="local-plugin-engine-provider">
       <div className="flex items-center gap-3">
         {engine.iconDataUrl && <img src={engine.iconDataUrl} alt="" className="size-9 rounded-lg" />}
-        <h2 className="text-16 font-semibold">{engine.name}</h2>
+        <h2 className="min-w-0 break-words text-16 font-semibold">{engine.name}</h2>
       </div>
       {engine.description && <p className="mt-2 text-13 text-[var(--text-secondary)]">{engine.description}</p>}
       {!available ? (
         <p className="mt-4 text-13 text-[var(--text-secondary)]">
-          {engine.availability.message || t('settings.pluginEngine.detectCli')}
+          {engine.suspended
+            ? t('settings.providers.detail.suspendedBanner')
+            : engine.availability.message || t('settings.pluginEngine.detectCli')}
         </p>
       ) : browserLogin ? (
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -111,11 +114,7 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
           {verificationFailed && <p role="alert" className="basis-full text-13">{t('settings.pluginEngine.verificationFailed')}</p>}
         </div>
       ) : null}
-      {!!engine.models.length && (
-        <ul className="mt-5 space-y-2 border-t pt-4 text-13">
-          {engine.models.map(model => <li key={model.id}>{model.displayName}</li>)}
-        </ul>
-      )}
+      <LocalPluginEnginePreferences engine={engine} />
     </section>
   );
 }

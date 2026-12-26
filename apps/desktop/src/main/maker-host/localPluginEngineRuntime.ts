@@ -8,6 +8,12 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { PluginHarnessRegistry } from '../cindy-brain/pluginHarnesses.js';
 import type { GhostNodeRuntimeBroker } from '../cindy-brain/nodeRuntimeBroker.js';
 import type { SessionRowSnapshot } from '../localDb/ipc/sessions.js';
+import {
+  PLUGIN_ENGINE_DEFAULT_MODEL,
+  isPluginEngineEffort,
+  isPluginEngineModelDisabled,
+} from '../../shared/pluginEngines.js';
+import type { PluginEnginePrefs } from './plugin-engine-prefs-store.js';
 import { parsePluginEngineProviderId } from './pluginEngineIdentity.js';
 
 // ACP owns sign-in over its protocol, as in the upstream desktop host.
@@ -85,6 +91,8 @@ export async function openLocalDesktopPluginEngineTask(
   deps: {
     maker(): Pick<Maker, 'getEngineSessionMeta' | 'createSession'>;
     broker(): Pick<GhostNodeRuntimeBroker, 'readHarnessApprovalKey' | 'isApprovedOfficialAntigravity'>;
+    readPrefs(key: string): PluginEnginePrefs;
+    offeredEfforts(key: string, model: string): readonly string[];
     readTaskRow(id: string): Promise<SessionRowSnapshot | null>;
     assertCurrent(): void;
   },
@@ -114,6 +122,19 @@ export async function openLocalDesktopPluginEngineTask(
     || stored.approvedPluginEnginePackage !== liveApproval || stored.workDir !== cwd)) {
     throw new Error('该任务的插件引擎、授权或工作目录已变化。');
   }
+  // makecindy/cindy v0.1.206 pluginEngineSessionAdmission. Resolve stored routes before testing
+  // the model, including on re-entry through the local queue. Hiding only changes the new picker.
+  const model = stored?.model ?? request.model ?? PLUGIN_ENGINE_DEFAULT_MODEL;
+  const settings = deps.readPrefs(provider.engineKey);
+  if (settings.suspended) throw new Error('该插件引擎已停用。请在模型供应商设置中启用后重试。');
+  if (isPluginEngineModelDisabled(model, settings.disabledModels)) {
+    throw new Error('该模型已停用。请在模型供应商设置中启用后重试。');
+  }
+  const requested = stored?.effort ?? request.effort;
+  const offered = deps.offeredEfforts(provider.engineKey, model);
+  const saved = settings.modelEfforts?.[model];
+  const effort = isPluginEngineEffort(requested) && offered.includes(requested) ? requested
+    : saved && offered.includes(saved) ? saved : undefined;
   const isOfficialAuthorityCurrent = () => {
     try {
       deps.assertCurrent();
@@ -125,6 +146,7 @@ export async function openLocalDesktopPluginEngineTask(
   const trusted = isOfficialAuthorityCurrent();
   return maker.createSession({
     ...request,
+    effort,
     pluginEngineTrustedCaller: trusted,
     ...(trusted ? { isPluginEngineMcpAuthorityCurrent: isOfficialAuthorityCurrent } : {}),
     workingDir: cwd,

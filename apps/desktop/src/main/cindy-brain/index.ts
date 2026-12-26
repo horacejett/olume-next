@@ -8645,9 +8645,15 @@ export function registerGhostIpc(): void {
   registerLocalPluginEngineIpc({
     register: (channel, handle) => ipcMain.handle(channel, handle),
     assertTrustedSender: assertTrustedAppRendererEvent,
-    captureOwner: () => {
+    captureOwner: stamp => {
       const owner = captureDataOwnerBroadcastScope();
-      return () => !isAppSessionBoundaryPending() && isDataOwnerBroadcastScopeCurrent(owner);
+      return () => !isAppSessionBoundaryPending() && isDataOwnerBroadcastScopeCurrent(owner) && isGhostOwnerStampCurrent(stamp);
+    },
+    isApprovedAntigravity: (ghostId, harnessId) => {
+      if (ghostId !== '_root__cindy-antigravity-acp' || harnessId !== 'agy') return false;
+      const broker = getGhostNodeRuntimeBroker();
+      const approval = broker.readHarnessApprovalKey(ghostId, harnessId);
+      return !!approval && broker.isApprovedOfficialAntigravity(ghostId, harnessId, approval);
     },
     broadcast: sendGhostTrustedWindowPush,
     openExternal: url => shell.openExternal(url),

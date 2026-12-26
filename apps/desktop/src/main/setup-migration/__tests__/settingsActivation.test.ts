@@ -16,6 +16,7 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
   onTestFinished(() => fs.rmSync(h.root, { recursive: true, force: true }));
   for (const owner of ['a', 'b']) fs.mkdirSync(path.join(h.root, owner));
   const fixtures = {
+    'a/plugin-engine-prefs.json': { engines: { 'demo:demo': { name: '工作助手', hidden: true, secret: 'omit' } } },
     'a/provider-order-prefs.json': { providerOrder: ['xd', 'custom'] },
     'b/provider-order-prefs.json': { providerOrder: ['another'] },
     'lsp-mode-settings.json': { enabled: true },
@@ -34,6 +35,7 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
   expect(contents()).toEqual(before);
   const readAll = () => Object.fromEntries(SETUP_SETTINGS_GROUPS.map(group => [group.id, group.settings.readCustomized()]));
   const a = readAll();
+  expect(a.pluginEnginePrefs).toEqual({ engines: { 'demo:demo': { name: '工作助手', hidden: true } } });
   expect(a.displayLanguage).toEqual({ language: 'system' });
   expect(a.lspMode).toEqual({ enabled: true });
   expect(a.appShortcuts).toEqual({ 'toggle-sidebar': null });
@@ -45,6 +47,7 @@ it('加载和预览现有设置组均不写文件，保留通道、设备凭据�
   h.owner = 'b';
   expect(readAll().displayLanguage).toEqual({ language: 'system' });
   expect(readAll().providerOrder).toEqual({ providerOrder: ['another'] });
+  expect(readAll().pluginEnginePrefs).toEqual({});
   expect(contents()).toEqual(before);
 });
 
@@ -80,6 +83,40 @@ it('新机预览只在同平台列出应用快捷键，跨平台仍可预览 LSP
   fs.writeFileSync(path.join(h.root, 'lsp-mode-settings.json'), '{"enabled":false}');
   expect((await preview('darwin')).settings).toMatchObject([{ state: 'ready' }, { id: 'lspMode', state: 'kept' }]);
   expect(fs.readFileSync(path.join(from, 'app-shortcuts.v1.json'), 'utf8')).toBe(sourceKeys);
+});
+
+it('插件供应商偏好按当前用户预览，保留已有本机选择，锁内切号不写入', async () => {
+  h.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-setup-plugin-engine-'));
+  onTestFinished(() => fs.rmSync(h.root, { recursive: true, force: true }));
+  const { harness } = await import('./serviceHarness.js');
+  const { SETUP_SETTINGS_GROUPS } = await import('../settingsGroups.js');
+  const group = SETUP_SETTINGS_GROUPS.find(item => item.id === 'pluginEnginePrefs')!;
+  const source = harness();
+  source.deps.source.settingsGroups = [group];
+  const values = { engines: { 'demo:demo': { name: '测试', disabledModels: ['m1'], modelEfforts: { m2: 'low' } } } };
+  h.owner = 'old';
+  expect(await group.settings.applyPatch(() => values)).toBe(true);
+  h.owner = 'new';
+  const preview = () => harness({
+    platform: 'win32',
+    settingsGroups: [group],
+    invokeRemote: async (_, request) => {
+      h.owner = 'old';
+      try { return await source.service.handleRemote(request); } finally { h.owner = 'new'; }
+    },
+  }).service.preview('dev-old', 7);
+  expect((await preview()).settings).toMatchObject([{ id: 'pluginEnginePrefs', state: 'ready' }]);
+  await expect(group.settings.applyPatch(() => values, undefined, async publish => {
+    h.owner = 'old';
+    publish();
+  })).rejects.toThrow(/scope changed/);
+  expect(group.settings.readCustomized()).toEqual(values);
+  h.owner = 'new';
+  expect(group.settings.readCustomized()).toEqual({});
+  const local = { engines: { 'demo:demo': { hidden: true } } };
+  expect(await group.settings.applyPatch(() => local)).toBe(true);
+  expect((await preview()).settings).toMatchObject([{ id: 'pluginEnginePrefs', state: 'kept' }]);
+  expect(group.settings.readCustomized()).toEqual(local);
 });
 
 it('快捷键迁移只检查当前账号的语音组合，不播种词典或上传其它设置', async () => {

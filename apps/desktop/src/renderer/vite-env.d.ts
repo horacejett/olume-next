@@ -5676,6 +5676,7 @@ interface ElectronAPI {
   maker: {
     listAvailableAgents: () => Promise<Array<'claude-code' | 'codex' | 'pi'>>;
     listPluginEngines: () => Promise<import('../shared/pluginEngines').PluginEngineView[]>;
+    setPluginEnginePrefs: (input: import('../shared/pluginEngines').PluginEnginePrefsInput) => Promise<import('../shared/pluginEngines').PluginEngineView | null>;
     refreshPluginEngines: (ghostId?: string) => Promise<void>;
     onPluginEnginesChanged: (cb: (data: unknown, stamp: unknown) => void) => () => void;
     getLocalPluginEngineAccount: (key: string) => Promise<import('../shared/pluginEngines').LocalPluginEngineAccountView | null>;
