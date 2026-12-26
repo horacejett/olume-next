@@ -413,6 +413,43 @@ describe('downloadAttachments: 账号换代与群历史', () => {
     };
   }
 
+  it('撤销群准入后不固定缓存、不下载原图，也不继续获取后续文件', async () => {
+    let allowed = true;
+    const pin = vi.fn();
+    const media = makeMedia({
+      getCachedImage: async (_integration, _token, options) => {
+        allowed = false;
+        if (options?.shouldReuse?.() !== false) pin();
+        return null;
+      },
+    });
+    wireHost({ media, files: makeFiles() });
+    const { client, get } = makeClient(PNG_BYTES, 'image/png');
+    const result = await downloadAttachments(client, 'om_guest', [imageRef, pdfRef], { isCurrent: () => allowed });
+    expect(pin).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(result.attachments).toEqual([]);
+  });
+
+  it('群内第二个文件暂存期间撤权，整批仅清理一次', async () => {
+    let allowed = true;
+    const first = vi.fn(async () => {});
+    const second = vi.fn(async () => {});
+    const files = makeFiles();
+    files.stage.mockResolvedValueOnce({ absPath: '/stage/first.pdf', discard: first });
+    files.stage.mockImplementationOnce(async () => {
+      allowed = false;
+      return { absPath: '/stage/second.pdf', discard: second };
+    });
+    wireHost({ media: makeMedia(), files });
+    const { client } = makeClient(Buffer.from('%PDF-1.7'), 'application/pdf');
+    const result = await downloadAttachments(client, 'om_guest',
+      [pdfRef, { ...pdfRef, fileKey: 'other', fileName: 'second.pdf' }], { isCurrent: () => allowed });
+    expect(result.attachments).toEqual([]);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+  });
+
   it('下载期间换账号: 不写入 host, 标为下载失败', async () => {
     const files = makeFiles();
     const { scope, switchAccount } = switchableScope();

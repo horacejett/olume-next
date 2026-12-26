@@ -28,6 +28,8 @@ import type {
 export const MAX_FILE_SIZE = 30 * 1024 * 1024;
 
 export interface DownloadResult {
+  /** 仅在入站暂存阶段提供。消息派发后由宿主接管附件。 */
+  discard?: () => Promise<void>;
   attachments: IMAttachment[];
   unsupported: UnsupportedEntry[];
 }
@@ -38,6 +40,8 @@ export interface DownloadOptions {
    * 也不固定已有缓存 —— 否则没有任务引用的 blob 永远不会被回收。
    */
   history?: boolean;
+  /** 群消息等待期间仍须有权访问本次连接及群。 */
+  isCurrent?: () => boolean;
 }
 
 /** 下载期间账号已换代(登出/切号): 不写、已写的回滚 —— 旧账号附件不落进新账号目录。 */
@@ -58,20 +62,24 @@ export async function downloadAttachments(
   const unsupported: UnsupportedEntry[] = [];
   const scope = getHost().accountScope;
   const accountToken = scope?.capture();
+  const isCurrent = () => (!scope || scope.isCurrent(accountToken)) && options.isCurrent?.() !== false;
   const ctx: DownloadContext = {
     history: options.history === true,
+    isCurrent,
     assertAccountCurrent: () => {
-      if (scope && !scope.isCurrent(accountToken)) throw new StaleAccountError();
+      if (!isCurrent()) throw new StaleAccountError();
     },
     discards: [],
   };
 
   for (const ref of refs) {
+    if (!isCurrent()) break;
     try {
       const one = await downloadOne(client, ref.messageId ?? messageId, ref, ctx);
       if ('attachment' in one) attachments.push(one.attachment);
       else unsupported.push(one.unsupported);
     } catch (err) {
+      if (err instanceof StaleAccountError) break;
       const msg = err instanceof Error ? err.message : String(err);
       const label =
         ref.kind === 'file'
@@ -84,8 +92,12 @@ export async function downloadAttachments(
 
   // 批次收口再核一次账号: 最后一项写入之后才换代时, 整批已写入的一并回滚 ——
   // 旧账号的附件不留给新账号, 也不交出一个会被丢弃的事件却留下写入。
-  if (scope && !scope.isCurrent(accountToken)) {
-    await Promise.all(ctx.discards.map((discard) => discard().catch(() => undefined)));
+  const discard = async () => {
+    await Promise.allSettled(ctx.discards.splice(0).map(async (rollback) => rollback()));
+  };
+  if (!isCurrent()) {
+    await discard();
+    if (options.isCurrent?.() === false) return { attachments: [], unsupported: [] };
     return {
       attachments: [],
       unsupported: refs.map((ref) => ({
@@ -94,10 +106,11 @@ export async function downloadAttachments(
       })),
     };
   }
-  return { attachments, unsupported };
+  return { attachments, unsupported, ...(options.isCurrent && ctx.discards.length ? { discard } : {}) };
 }
 
 interface DownloadContext {
+  isCurrent: () => boolean;
   history: boolean;
   assertAccountCurrent: () => void;
   /** 本批已成功写入 host 的回滚句柄(批次收口时换代则整批回滚)。 */
@@ -143,7 +156,7 @@ async function downloadOne(
     if (!media) return { unsupported: { type: 'image', label } };
     try {
       // 历史上下文不复用缓存: 命中会把 blob 固定为用户附件, 而这里不会有任务引用。
-      const cached = ctx.history ? null : await media.getCachedImage('feishu', ref.imageKey);
+      const cached = ctx.history ? null : await media.getCachedImage('feishu', ref.imageKey, { shouldReuse: ctx.isCurrent });
       if (cached) {
         // 升级前的缓存可能存有超限图片(旧路径写入缓存后才按字节拒收): 命中也套同一上限。
         const cachedOversize = oversizeEntry(label, fs.statSync(cached.absPath).size);
@@ -161,6 +174,7 @@ async function downloadOne(
     } catch {
       // host 索引查询失败: 继续下载。
     }
+    ctx.assertAccountCurrent();
     const { buffer, mimeType } = await fetchMessageResource(client, messageId, ref.imageKey, 'image');
     const oversize = oversizeEntry(label, buffer.byteLength);
     if (oversize) return { unsupported: oversize };

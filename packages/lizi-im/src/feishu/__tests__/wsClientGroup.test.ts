@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Readable } from 'node:stream';
 import { loadFeishuSdk } from '../sdk.js';
 
 import { feishuEvents } from '../events.js';
 import { createFeishuScope, runInScope } from '../moduleScope.js';
-import type { IMMessageEvent } from '../../types.js';
+import type { IMHost, IMMessageEvent } from '../../types.js';
 
 type EventHandler = (data: unknown) => Promise<unknown> | unknown;
 
@@ -548,6 +549,69 @@ describe('feishu group inbound gate', () => {
         feishuEvents.removeAllListeners('message');
       }
     });
+  });
+
+  it.each(['image', 'file'])('drops a guest %s and its reply anchor if access is revoked while resolving the parent', async (kind) => {
+    const discard = vi.fn(async () => {});
+    const cacheImage = vi.fn(async () => ({ absPath: '/stage/photo.png', url: 'fixture:photo', discard }));
+    const stage = vi.fn(async () => ({ absPath: '/stage/report.pdf', discard }));
+    const host = {
+      media: { cacheImage, getCachedImage: vi.fn(async () => null) },
+      files: { stage },
+    } as unknown as IMHost;
+    let allowed = true;
+    await runInScope(createFeishuScope({ host, guests: () => allowed }), async () => {
+      try {
+        await connect();
+        const events = collectEvents();
+        const get = vi.fn(async () => ({
+          getReadableStream: () => Readable.from([Buffer.from('fixture')]),
+          headers: { 'content-type': kind === 'image' ? 'image/png' : 'application/pdf' },
+        }));
+        mocks.getBoundClient.mockReturnValueOnce({ im: { v1: { messageResource: { get } } } } as never);
+        const pending = Promise.withResolvers<null>();
+        mocks.resolveReplyMessage.mockReturnValueOnce(pending.promise);
+        const raw = groupMessage({ sender: STRANGER, parentId: 'om_parent' });
+        raw.message.message_type = kind;
+        raw.message.content = JSON.stringify(kind === 'image'
+          ? { image_key: 'img_photo' }
+          : { file_key: 'file_report', file_name: 'report.pdf' });
+        const handling = mocks.eventHandlers['im.message.receive_v1']!(raw);
+        await vi.waitFor(() => expect(mocks.resolveReplyMessage).toHaveBeenCalledOnce());
+        expect(kind === 'image' ? cacheImage : stage).toHaveBeenCalledOnce();
+        allowed = false;
+        pending.resolve(null);
+        await handling;
+        expect(events).toEqual([]);
+        expect(mocks.pushReplyAnchor).not.toHaveBeenCalled();
+        expect(discard).toHaveBeenCalledOnce();
+      } finally {
+        await wsClient.stop({ announceOffline: false, reason: 'test-cleanup' });
+        feishuEvents.removeAllListeners('message');
+      }
+    });
+  });
+
+  it('rechecks queued guest access in the original instance without reactivating a revoked event', async () => {
+    let allowed = true;
+    const scope = createFeishuScope({ host: null, guests: () => allowed });
+    try {
+      const guest = await runInScope(scope, async () => {
+        await connect();
+        const events = collectEvents();
+        await mocks.eventHandlers['im.message.receive_v1']!(groupMessage({ sender: STRANGER }));
+        return events[0]!;
+      });
+      expect(guest.speaker?.isOwner).toBe(false);
+      expect(() => guest.assertCurrent!()).not.toThrow();
+      allowed = false;
+      expect(() => guest.assertCurrent!()).toThrow();
+      allowed = true;
+      expect(() => guest.assertCurrent!()).toThrow();
+    } finally {
+      await runInScope(scope, () => wsClient.stop({ announceOffline: false, reason: 'test-cleanup' }));
+      scope.events.removeAllListeners('message');
+    }
   });
 
   it('per-group guest access admits members only in the allowed group', async () => {

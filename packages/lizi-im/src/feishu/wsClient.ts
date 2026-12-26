@@ -1063,6 +1063,10 @@ async function processClaimedMessage(
   // 提取分支后 data.message 的窄化不跨函数传递。
   const msgType = data.message?.message_type ?? '';
   const rawContent = data.message?.content ?? '';
+  const scope = getScope();
+  const groupOwner = isGroup ? ownerGuard.firstAllowed() : null;
+  const account = isGroup ? scope.host?.accountScope : undefined;
+  const token = account?.capture();
   let commitUnpairedFlat: (() => boolean) | undefined;
   let abandonUnpairedFlat: (() => void) | undefined;
   let commitTopic: (() => boolean) | undefined;
@@ -1071,13 +1075,13 @@ async function processClaimedMessage(
     // 没 @ 到本 bot 的群消息一律丢(bot open_id 未知时也丢 — 惰性失效)。
     if (!mentionedBot) return;
     // 群里绝不 TOFU 认主(钉钉同款): 没有 owner 时群消息全丢。
-    if (!ownerGuard.firstAllowed()) {
+    if (!groupOwner) {
       log.info('[feishu/wsClient] drop group mention: no owner bound yet');
       return;
     }
     // 非 owner @bot → 礼貌回应(per-user 冷却), 不起 turn; 对外开放的实例
     // (伙伴自有连接)放行, 带非主人标记进业务层。
-    if (!ownerGuard.check(senderOpenId) && !getScope().guestsFor(chatId)) {
+    if (!ownerGuard.check(senderOpenId) && !scope.guestsFor(chatId)) {
       const last = S().strangerNoticeAt.get(senderOpenId) ?? 0;
       if (Date.now() - last >= STRANGER_NOTICE_COOLDOWN_MS) {
         S().strangerNoticeAt.set(senderOpenId, Date.now());
@@ -1152,12 +1156,41 @@ async function processClaimedMessage(
     abandonTopic?.();
     return;
   }
+  // 双投协调、暂存和解析引用都可能跨越撤权。异步消费时也要回到原 BOT 的作用域。
+  let valid = true;
+  const current = bindScope(scope, () => {
+    valid &&= isActiveConnection(generation, botAppId)
+      && (!account || account.isCurrent(token))
+      && (!isGroup || (ownerGuard.firstAllowed() === groupOwner
+        && (senderIsOwner || scope.guestsFor(chatId))));
+    return valid;
+  });
+  let discard: (() => Promise<void>) | undefined;
+  const abandon = async () => {
+    const disconnected = !isActiveConnection(generation, botAppId);
+    // stop() 可能已将同一消息交给新连接，不能释放新代次的认领。
+    if (disconnected && S().inboundInFlight.get(`${botAppId}:${messageId}`)?.generation === generation) {
+      abandonInboundTurn(botAppId, messageId);
+    }
+    abandonUnpairedFlat?.();
+    if (!disconnected || shouldAbandonTopicLease(botAppId, service, generation)) abandonTopic?.();
+    await discard?.();
+  };
+  if (!current()) {
+    await abandon();
+    return;
+  }
   let attachments: Awaited<ReturnType<typeof downloadAttachments>>['attachments'] = [];
   let unsupported = parsed.unsupported;
   if (parsed.attachments.length > 0) {
     const c = outbound.getBoundClient();
     if (c) {
-      const downloaded = await downloadAttachments(c, messageId, parsed.attachments);
+      const downloaded = await downloadAttachments(c, messageId, parsed.attachments, { isCurrent: current });
+      discard = downloaded.discard;
+      if (!current()) {
+        await abandon();
+        return;
+      }
       attachments = downloaded.attachments;
       unsupported = [...unsupported, ...downloaded.unsupported];
     } else {
@@ -1206,17 +1239,8 @@ async function processClaimedMessage(
     unsupported = [...unsupported, { type: 'merge_forward', label: '合并转发内容读取失败' }];
   }
 
-  // 入站门禁复查: 附件下载等 await 期间连接可能已 stop()/换账号换代 — 不复查
-  // 会把旧连接的轮次推进新连接的编排状态(锚点污染/跨账号出站)。
-  if (!isActiveConnection(generation, botAppId)) {
-    // stop() 已释放认领(重连接管)时不得再碰 — 新连接可能已为同一条消息
-    // 重新认领; 记账还在(处理在 stop 之外被换代)→ 释放让重投可处理。
-    if (S().inboundInFlight.get(`${botAppId}:${messageId}`)?.generation === generation) {
-      abandonInboundTurn(botAppId, messageId);
-    }
-    log.info('[feishu/wsClient] drop inbound message: connection changed during processing');
-    abandonUnpairedFlat?.();
-    if (shouldAbandonTopicLease(botAppId, service, generation)) abandonTopic?.();
+  if (!current()) {
+    await abandon();
     return;
   }
 
@@ -1225,7 +1249,10 @@ async function processClaimedMessage(
   let laneUserId: string | null = null;
   if (isGroup) {
     const commit = incomingThreadId ? commitTopic : commitUnpairedFlat;
-    if (commit && !commit()) return;
+    if (commit && !commit()) {
+      await discard?.();
+      return;
+    }
     laneUserId = encodeLaneUserId(chatId, incomingThreadId ?? null);
     if (incomingThreadId) {
       const rootId = data.message?.root_id || (!parentMessageId ? messageId : undefined);
@@ -1240,6 +1267,11 @@ async function processClaimedMessage(
   feishuEvents.emit('message', {
     channelName: 'feishu',
     invoked: isGroup,
+    ...(isGroup && !senderIsOwner ? {
+      assertCurrent: () => {
+        if (!current()) throw new Error('FEISHU_GROUP_ACCESS_REVOKED');
+      },
+    } : {}),
     senderId: laneUserId ?? senderOpenId,
     ...(!isGroup && data.message?.thread_id && data.message?.root_id
       ? { replyThread: { rootMessageId: data.message.root_id, threadId: data.message.thread_id,
