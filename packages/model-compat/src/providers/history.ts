@@ -195,10 +195,10 @@ export function normalizeRepeatedResponseToolCallIds(
     const uniqueIds = callIndexes.map((_, occurrence) => {
       if (occurrence === 0) return callId;
       let suffix = occurrence + 1;
-      let candidate = `${callId}__cindy_dup_${suffix}`;
+      let candidate = `${callId}__olume_dup_${suffix}`;
       while (occupiedIds.has(candidate)) {
         suffix += 1;
-        candidate = `${callId}__cindy_dup_${suffix}`;
+        candidate = `${callId}__olume_dup_${suffix}`;
       }
       occupiedIds.add(candidate);
       return candidate;

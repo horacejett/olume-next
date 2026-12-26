@@ -16,3 +16,16 @@
 pnpm --dir packages/maker-core exec vitest run src/agents/claude-code/__tests__/jsonl-tool-id-normalize.test.ts src/agents/acp/subagents.test.ts src/agents/acp/acp-session.test.ts --maxWorkers=1 --minWorkers=1
 pnpm --dir packages/model-compat exec vitest run src/__tests__/providers/history.test.ts --maxWorkers=1 --minWorkers=1
 ```
+
+## 桌面 Responses 代理
+
+补齐 #24220 的实际调用入口，按 v0.1.206 的 `7623f95dd3`、`001eaf5e8e` 复用重复回执恢复规则和线程清理。此前 OLUME 仅导出了历史函数，桌面代理未接入。保留本地路由、鉴权、模型选择和自定义供应商请求处理。仅当服务返回明确的重复工具结果错误并能确定对应关系时才修复出站请求。恢复按线程和上游模型生效，注销会话或释放代理时清理。对含歧义的混合工具历史、有效历史和无关报错保留原请求及原错误。
+
+仓库检索未发现消费端按旧后缀拆解 ID。新冲突 ID 使用 `__olume_dup_`，只修改新生成的调用和对应回执，既有历史不改写。旧后缀仅用作兼容测试样本。新旧后缀混用、目标编号已占用时跳到下一可用编号，再次规范化不做改动。
+
+合成用例通过真实本地代理对接临时回环 HTTP 服务器，测试 JSON 和 SSE 的 HTTP 400、修复后成功、重试失败、重复进度与最终结果的顺序、线程隔离和注销。仅有控制器而未接代理时，上游 7 项中 5 项失败。补齐后 8 项专项用例均通过，含新增的混合工具歧义用例。补齐原有两处转换器计数断言后整个桌面代理文件 309 项通过，模型历史 46 项通过。第二批 5 个文件定向类型检查通过，两批 5 个测试文件无新增测试规范问题，品牌术语检查通过。没有连接外部模型或启动 Electron。
+
+```sh
+pnpm --dir apps/desktop exec vitest run src/main/maker-host/__tests__/codexProxyHost.test.ts --maxWorkers=1 --minWorkers=1
+node scripts/brand-terminology-guard.mjs
+```
