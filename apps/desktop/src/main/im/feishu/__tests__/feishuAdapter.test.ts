@@ -359,6 +359,19 @@ describe('feishu group lane adapter hooks', () => {
     expect(adapter.turnPolicyOptionalForMode?.('acceptEdits', policy!)).toBe(false);
   });
 
+  it('个人连接按轮次读取回复目标，同时保留群消息的确认策略', () => {
+    let target: string | null = null;
+    const personal = buildFeishuAdapter(fakeIm, CONFIG, { companionBotId: () => target });
+    const event = groupEvent({ speaker: { id: 'ou_owner', name: 'Owner', isOwner: true } });
+    expect(personal.channelToolScopeFor?.(event)).toMatchObject({ companion: false });
+    target = 'bot-a';
+    expect(personal.channelToolScopeFor?.(event)).toMatchObject({ companion: true });
+    const policy = personal.turnPermissionPolicyFor?.(event);
+    expect(policy?.forceConfirmToolCall('Write', { file_path: 'a.md', content: 'x' })).toBe(true);
+    target = null;
+    expect(personal.channelToolScopeFor?.(event)).toMatchObject({ companion: false });
+  });
+
   it('伙伴自有 bot: 主人轮次不挂策略, 成员轮次只对破坏性动作强确认, 完全访问取缔策略', () => {
     const teammate = buildFeishuAdapter(fakeIm, CONFIG, { companionBotId: 'bot-mimi' });
     const ownerPolicy = teammate.turnPermissionPolicyFor?.(

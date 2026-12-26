@@ -254,7 +254,7 @@ export function feishuToolsHint(service: 'feishu' | 'lark'): string {
 
 export interface FeishuAdapterOptions {
   /** BOT 自有连接。保留旧访客专线的身份标记。 */
-  companionBotId?: string;
+  companionBotId?: string | ((botContextId?: string) => string | null);
 }
 
 export function buildFeishuAdapter(
@@ -262,7 +262,8 @@ export function buildFeishuAdapter(
   config: ImOrchestratorConfig,
   options: FeishuAdapterOptions = {},
 ): ImChannelAdapter {
-  const companion = Boolean(options.companionBotId);
+  const companionId = (botContextId?: string) => typeof options.companionBotId === 'function'
+    ? options.companionBotId(botContextId) : options.companionBotId;
   const isLark = () => feishuIm.getService() === 'lark';
   const conversationPrefix = () => (isLark() ? '[Lark·DM] ' : '[飞书·DM] ');
   const groupPrefix = (threadId: string) =>
@@ -386,7 +387,8 @@ export function buildFeishuAdapter(
     // Telegram 一致(不用飞书个人 bot 的「非只读即确认」)。
     turnPermissionPolicyFor: (event) => {
       if (!event.speaker) return undefined;
-      if (companion) {
+      // Personal group conversations retain their original approval policy.
+      if (typeof options.companionBotId === 'string' && options.companionBotId) {
         return event.speaker.isOwner
           ? undefined
           : createFeishuGroupTurnPermissionPolicy(event.messageId, false, 'destructive');
@@ -419,7 +421,7 @@ export function buildFeishuAdapter(
     // 这条连接自己的 FeishuIM —— 伙伴自有连接的工具不会串到设置页那份 bot。
     replyFileTransport: () => feishuIm,
     startFileRecovery: authorize => feishuIm.startReplyFileRecovery(authorize),
-    connectedChatForLane: (botId, routeKey) => botId === options.companionBotId && feishuIm.getStatus().kind === 'connected'
+    connectedChatForLane: (botId, routeKey) => feishuIm.getStatus().kind === 'connected' && botId === companionId()
       ? feishuLaneFromRoute(feishuIm.getBotAppId() ?? '', routeKey, feishuIm.getOwnerOpenId() ?? undefined) : undefined,
     channelToolScopeFor: (event): FeishuToolScope => {
       const lane = decodeFeishuLaneUserId(event.senderId);
@@ -438,7 +440,7 @@ export function buildFeishuAdapter(
         chatKind: lane ? 'group' : 'direct',
         requesterIsOwner,
         triggerMessageId: event.messageId,
-        companion,
+        companion: Boolean(companionId(event.contextId)),
       };
     },
     // 群 lane: 触发时按页回翻群历史拼上下文前缀(含媒体附件), 落库仍是渠道原文。

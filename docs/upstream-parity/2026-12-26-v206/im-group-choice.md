@@ -1,6 +1,6 @@
 # 飞书与企微个人机器人群提问权限
 
-本批从桌面 `bb531325e924b293e7ebe4b2fde4fec5e63c26dd` 接续，固定对照上游 [v0.1.206](https://github.com/makecindy/cindy/tree/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87)，沿用根目录许可证、版权与来源说明。**已验证本地设置处理器、回复目标选择与按群授权。主进程启动尚未注册这些入口，真实消息接收与帮助没有变化。**
+本批从桌面 `bb531325e924b293e7ebe4b2fde4fec5e63c26dd` 接续，固定对照上游 [v0.1.206](https://github.com/makecindy/cindy/tree/ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87)，沿用根目录许可证、版权与来源说明。**桌面主进程已接入个人飞书、企微的设置处理器、回复目标和路由。群提问已能按群保存授权，个人通道仍只接收绑定用户的提问，尚未接通设置界面。**
 
 ## 第一批，目标选择与准入
 
@@ -60,8 +60,28 @@ pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
   src/main/__tests__/controlProjects.test.ts src/main/mcp-integrations/__tests__/imOutboundPersonal.test.ts
 ```
 
+## 第四批 · 主进程启动、回复路由和退出
+
+合并 `4229cf6964` 与 `54ead410ba`。对照上游 v0.1.206 的 `im/index.ts`、飞书与企微编排入口、适配器和原回归测试，保留桌面现有串行连接生命周期、账号代次、群消息确认策略和企微 PDF 文件权限。
+
+- `bootstrap-electron.ts` 调用的 `registerBotImConnectionIpc()` 注册个人设置处理器。账号数据库就绪后，`startImConnection()` 挂载当次账号的群来源。退出和启动失败会撤掉来源，退出后才完成的预加载不能恢复连接。复现并修复了初始化期间账号先改变、停机信号迟到时旧来源仍被保留的问题。
+- `startImOrchestrators()` 给个人飞书和企微传入动态回复目标。每次读取先核对来源和连接标识，防止旧请求落到新账号没有配置 BOT 时的默认会话。已验证从默认会话切到 BOT 主任务、群专线、另一 BOT 及解除选择。独立 BOT 沿用固定目标，飞书个人群保留原有确认策略，企微旧 PDF 授权在目标不同或账号失效时不可用。
+- 启动未完成、实例不符和缺少忙闲检查时拒绝切换。调用实际 `turnRunner.runAgentTurn()` 等待合成任务查询时，`hasActiveWork()` 阻止切换。查询失败后释放忙状态。暂停期间登出会拒绝旧请求，不再拉起已停的传输。
+
+### 本批验收
+
+在 `apps/desktop` 下运行以下 17 个测试文件，234 项通过。新增 10 项启动编排测试和两项适配器测试，对 11 个变更的 TypeScript 文件定向检查与 ESLint 通过。使用临时账号目录、内存 SQLite、模拟的 Electron 事件、IM 传输和任务数据，走真实桌面编排、设置处理器及路由。未运行整仓、Electron、真实账号、IM 或付费模型，未实测 SDK 热切后实际收发。
+
+```sh
+pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
+  src/main/im/shared/__tests__/{personalImBootstrap,botImConnectionRuntime,chatSettingsService,imSettingsIpc,guestGate,personalChannelCore,turnRunnerCompanionRouting,permissionModeControl,channelGuestToolPolicy}.test.ts \
+  src/main/im/__tests__/{startupDefaultRouteBackfill,accountBoundary,connectionLifecycle}.test.ts \
+  src/main/im/feishu/__tests__/feishuAdapter.test.ts src/main/im/wecom/__tests__/{adapter,pdfDelivery}.test.ts \
+  src/main/__tests__/controlProjects.test.ts src/main/mcp-integrations/__tests__/imOutboundPersonal.test.ts
+```
+
 ## 后续接线
 
-1. 在主进程注册一次设置处理器，每次激活账号后挂载个人连接的群来源，停机时卸载。个人接管配置应通过 `isBusy` 查询对应通道的 `turnRunner.hasActiveWork()`，缺失时不能推断为空闲。再接原始频道常量、preload 与设置页。保存和恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
-2. 接收侧需成组迁移。个人飞书当前未传每群的 `guests` 回调，个人企微的 `acceptOwner` 只允许绑定用户，群发言人固定标为绑定用户。必须同时迁入企微的 `acceptSender`、发言人身份、授权回复和命令限制，在消息进入任务前、排队后及真实执行前复核原连接、账号、回复目标与群权限。
-3. 当前 `turnRunner` 存在 BOT 解析失败回落原通道的路径。访客必须避免发生该回落。还需接入临时权限收紧、会话模式恢复、卡片归属和在途撤权测试。独立 BOT 保持现有入口。联验真实桌面界面与合成通道通过后才更新 #24726 帮助。独立 Host 的权限和配置能力须单独核对。
+1. 接入频道常量、preload 与设置页。保存和恢复前须由同一窗口读取当前列表。还需接上项目模型来源，旧桌面的会话默认类型无法直接执行 ACP 路由，已验证的是其配置存取。
+2. 已有企微 SDK 的 `acceptSender` 和发言人身份判定，个人飞书与企微尚未接入按群许可的成员回调。需配套验证飞书 SDK 暂停后重启的状态订阅，再接授权回复和命令限制。在消息进入任务前、排队后及真实执行前复核原连接、账号、回复目标与群权限。
+3. 当前 `turnRunner` 已阻止已绑定 BOT 解析失败后回落原通道。开放成员提问前，仍需验证临时权限收紧、会话模式恢复、卡片归属与在途撤权。联验真实桌面界面与合成通道通过后才更新 #24726 帮助。独立 Host 的权限和配置能力须单独核对。

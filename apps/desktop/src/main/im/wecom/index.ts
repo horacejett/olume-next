@@ -14,8 +14,8 @@ import { WecomTextInteractions } from './textInteractions';
 export interface WireWecomOrchestratorOptions {
   /** 注册表键(缺省 = 渠道名, 即设置页那份)。 */
   instanceKey?: string;
-  /** 伙伴自有连接: 这个 bot 属于哪位伙伴。 */
-  companionBotId?: string;
+  /** 独立连接传固定归属，个人连接按当前账号读取回复目标。 */
+  companionBotId?: string | ((botContextId?: string) => string | null);
 }
 
 export function wireWecomOrchestrator(
