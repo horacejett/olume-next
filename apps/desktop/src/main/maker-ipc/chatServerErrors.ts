@@ -39,3 +39,49 @@ export function chatGroupFailure(error: unknown): BotGroupFailure {
   else errorCode = 'SERVICE_ERROR';
   return { ok: false, errorCode, message: errorCode };
 }
+
+export class ChatResponseError extends Error {
+  constructor(code: string, readonly status: number, readonly retryAt?: number, readonly details?: unknown) { super(code); }
+}
+export const CHAT_REFRESHABLE_ERROR_CODES = new Set(['TOKEN_EXPIRED', 'INVALID_TOKEN', 'AUTH_REQUIRED']);
+export const recoverableAuth = (error: ChatResponseError) => error.status === 401
+  && (CHAT_REFRESHABLE_ERROR_CODES.has(error.message) || error.message === 'INVALID_CHAT_RESPONSE');
+export const retryableResponse = (error: ChatResponseError) => recoverableAuth(error)
+  || error.status >= 500 || [408, 429].includes(error.status);
+/** A file this computer will never be able to send (chatServerMedia): retrying cannot help. */
+const LOCAL_FILE_REFUSALS = new Set(['ATTACHMENT_TOO_LARGE', 'ATTACHMENT_UNAVAILABLE']);
+/** Filesystem failures that may clear on their own; any other local read failure is permanent for this delivery. */
+const TRANSIENT_FS_CODES = new Set(['EAGAIN', 'EBUSY', 'EINTR', 'EMFILE', 'ENFILE', 'ENOMEM', 'EIO']);
+/** A delivery file this computer cannot read or send: refused once, never retried. */
+export function fileRefusedHere(error: unknown): boolean {
+  if (!(error instanceof Error) || error instanceof ChatResponseError) return false;
+  if (LOCAL_FILE_REFUSALS.has(error.message)) return true;
+  const { code, syscall } = error as { code?: unknown; syscall?: unknown };
+  return typeof syscall === 'string' && typeof code === 'string' && !TRANSIENT_FS_CODES.has(code);
+}
+
+export function isPermanentAttachmentUploadError(error: unknown): boolean {
+  if (fileRefusedHere(error)) return true;
+  const { code, status } = chatErrorDiagnostic(error);
+  if (['INVALID_MEDIA_URL', 'ERR_INVALID_URL'].includes(code)) return true;
+  if (error instanceof ChatResponseError) {
+    if (retryableResponse(error)) return false;
+    if (['AUTH_REQUIRED', 'PERMISSION_DENIED', 'NOT_FOUND', 'GROUP_DISSOLVED', 'GROUP_ARCHIVED']
+      .includes(chatGroupFailure(error).errorCode)) return false;
+    return !['STALE_EXECUTOR', 'STALE_EXECUTION', 'EXECUTION_EXPIRED', 'OPERATION_CONFLICT'].includes(code);
+  }
+  return code === 'MEDIA_UPLOAD_FAILED' && status !== undefined
+    && status >= 400 && status < 500 && ![408, 429].includes(status);
+}
+
+const uploadRetryDeadlines = new WeakMap<Error, number>();
+export function rememberUploadRetryDeadline(error: Error, deadline: number): void {
+  uploadRetryDeadlines.set(error, deadline);
+}
+export function chatRetryDeadline(error: unknown): number {
+  if (!(error instanceof Error)) return 0;
+  const deadline = ('serviceRetryAt' in error ? error.serviceRetryAt : undefined)
+    ?? ('retryAt' in error ? error.retryAt : undefined);
+  return Math.max(uploadRetryDeadlines.get(error) ?? 0,
+    typeof deadline === 'number' && Number.isFinite(deadline) ? deadline : 0);
+}

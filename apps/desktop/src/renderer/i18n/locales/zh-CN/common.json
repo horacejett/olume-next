@@ -10456,6 +10456,10 @@
       "threadClosed": "本轮 BOT 对话已结束 · 只供查看"
     },
     "groupChat": {
+      "assistant": {
+        "filesOutsideWorkingDir": "部分文件位于工作目录之外，未发送。",
+        "filesUnavailable": "部分附件无法发送。"
+      },
       "migrationPending": "部分旧记录尚未上传完成，将自动重试。当前群聊可继续使用。",
       "memberSeparator": "、",
       "ownerOf": "{{name}} 的主人",

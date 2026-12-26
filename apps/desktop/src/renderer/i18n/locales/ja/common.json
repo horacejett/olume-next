@@ -10456,6 +10456,10 @@
       "threadClosed": "今回のBOT同士の会話は終了しました · 閲覧のみ"
     },
     "groupChat": {
+      "assistant": {
+        "filesOutsideWorkingDir": "作業フォルダー外のファイルは送信されませんでした。",
+        "filesUnavailable": "一部の添付ファイルを送信できませんでした。"
+      },
       "migrationPending": "過去の履歴の一部をアップロード中です。自動的に再試行します。このチャットは引き続き利用できます。",
       "memberSeparator": "、",
       "ownerOf": "{{name}} のオーナー",

@@ -10457,6 +10457,10 @@
       "threadClosed": "이번 BOT 간 대화가 끝났습니다 · 보기 전용"
     },
     "groupChat": {
+      "assistant": {
+        "filesOutsideWorkingDir": "작업 폴더 밖에 있는 파일은 전송되지 않았습니다.",
+        "filesUnavailable": "일부 첨부 파일을 전송할 수 없습니다."
+      },
       "migrationPending": "이전 기록 일부가 아직 업로드되지 않았습니다. 자동으로 다시 시도하며 채팅은 계속 사용할 수 있습니다.",
       "memberSeparator": ", ",
       "ownerOf": "{{name}}의 소유자",

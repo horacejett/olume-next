@@ -48,6 +48,7 @@ export interface RichDocument {
 export type RichPart = {
   kind: "markdown" | "rich";
   key: number;
+  bodyStart?: number;
   source: string;
   complete: boolean;
 };
@@ -101,6 +102,7 @@ export function splitRichAnswer(source: string): RichPart[] {
         parts.push({
           kind: "rich",
           key: richStart,
+          bodyStart: start,
           source: source.slice(start, cursor),
           complete: true,
         });
@@ -115,6 +117,7 @@ export function splitRichAnswer(source: string): RichPart[] {
     parts.push({
       kind: "rich",
       key: richStart,
+      bodyStart: start,
       source: source.slice(start),
       complete: false,
     });

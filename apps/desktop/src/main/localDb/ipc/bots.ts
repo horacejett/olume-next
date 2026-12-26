@@ -304,7 +304,7 @@ export async function createBotCanonicalSession(
 }
 
 export type EnsureBotGroupLaneResult =
-  | { ok: true; sessionId: string; created: boolean }
+  | { ok: true; sessionId: string; workingDir?: string; created: boolean }
   | { ok: false; errorCode: 'MEMBER_UNAVAILABLE' | 'NO_MODEL'; message: string };
 
 /**
@@ -340,7 +340,7 @@ export async function ensureBotGroupLaneSession(input: {
     : input.chatAccess && input.threadRootId ? chatGroupThreadRouteKey(input.groupId, input.chatAccess, input.threadRootId)
     : input.chatAccess ? chatGroupLaneRouteKey(input.groupId, input.chatAccess) : botGroupLaneRouteKey(input.groupId);
   const [existing] = await db
-    .select({ sessionId: botSessionLinks.sessionId })
+    .select({ sessionId: botSessionLinks.sessionId, workingDir: sessions.workingDir })
     .from(botSessionLinks)
     .innerJoin(sessions, eq(sessions.id, botSessionLinks.sessionId))
     .where(and(
@@ -352,7 +352,8 @@ export async function ensureBotGroupLaneSession(input: {
       eq(sessions.status, 'active'),
     ))
     .limit(1);
-  if (existing) return { ok: true, sessionId: existing.sessionId, created: false };
+  owner.assertCurrent();
+  if (existing) return { ok: true, sessionId: existing.sessionId, workingDir: existing.workingDir ?? undefined, created: false };
   const [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, input.botId)).limit(1);
   if (!profile || profile.status !== 'active') {
     return { ok: false, errorCode: 'MEMBER_UNAVAILABLE', message: 'BOT 当前不可用' };
@@ -423,8 +424,10 @@ export async function ensureBotGroupLaneSession(input: {
       updatedAt: row.updatedAt,
     },
   });
+  const laneDir = result.sessionId === row.id ? row.workingDir : (await db.select({ workingDir: sessions.workingDir })
+    .from(sessions).where(eq(sessions.id, result.sessionId)).limit(1))[0]?.workingDir;
   owner.assertCurrent();
-  return { ok: true, sessionId: result.sessionId, created: result.created };
+  return { ok: true, sessionId: result.sessionId, workingDir: laneDir ?? undefined, created: result.created };
 }
 
 export type EnsureBotChannelLaneResult =

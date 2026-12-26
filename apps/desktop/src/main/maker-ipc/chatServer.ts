@@ -18,8 +18,11 @@ import { MIRROR_ATTACHMENT_MAX_BYTES } from '../companion-cloud/mirror.js';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { migrateLocalGroups, type ChatContentBlock } from './chatServerMigration.js';
-import { chatErrorDiagnostic, chatGroupFailure, missingGroupCode } from './chatServerErrors.js';
-import { createChatMedia } from './chatServerMedia.js';
+import { CHAT_REFRESHABLE_ERROR_CODES, ChatResponseError, chatErrorDiagnostic, chatGroupFailure, chatRetryDeadline, fileRefusedHere,
+  isPermanentAttachmentUploadError, missingGroupCode, recoverableAuth, retryableResponse } from './chatServerErrors.js';
+import { createChatMedia, type ChatUploadAttachment } from './chatServerMedia.js';
+import { prepareChatReplyFiles } from './chatServerReplyFiles.js';
+import { mergeChatReplyAttachments, trimGroupReplyText } from './chatServerReplyAttachments.js';
 import { prepareChatReplyImages } from './chatServerReplyImages.js';
 import { chatServerWorkspaces } from './chatServerWorkspaces.js';
 import { buildPlanStepBrief, draftPlanSteps, type PlanStepDraft } from './botGroupDivision.js';
@@ -56,6 +59,8 @@ import { createThreadProjection, isShareableThreadReply, threadPreviewAttachment
 import { companionSnapshot, registerCompanionHomes } from '../companion-cloud/homes.js';
 import { startCompanionCloud, type CompanionCloudRuntime, type CompanionRuntimeActor } from '../companion-cloud/runtime.js';
 import { DIRECT_ROOM_COMPLETION, deliverDirectRoomMessage, directRoomClientId } from '../companion-cloud/directRoom.js';
+
+export { ChatResponseError };
 
 interface Actor extends CompanionRuntimeActor { avatarSource?: string | null }
 interface Member { id: string; kind: 'human' | 'bot' | 'integration'; name: string; state: string; role: 'owner' | 'admin' | 'member' | 'guest';
@@ -99,16 +104,21 @@ interface Running {
   lane?: string;
   laneLookup?: Promise<void>;
   context?: ExecutionContext;
-  settlement?: { terminal: BotGroupLaneTerminal; payload?: Record<string, unknown>; reply?: { sourceText: string; text: string; attachments: BotGroupAttachment[] }; retryAt: number; keepLease?: boolean };
+  workingDir?: string;
+  settlement?: {
+    terminal: BotGroupLaneTerminal;
+    payload?: Record<string, unknown>;
+    fileReply?: Awaited<ReturnType<typeof prepareChatReplyFiles>>;
+    reply?: { sourceText: string } & Awaited<ReturnType<typeof prepareChatReplyImages>>;
+    retryAt: number;
+    keepLease?: boolean;
+  };
   delivery?: Promise<void>;
   plan?: ServerPlan;
   workspace?: { workDir: string; branch: string | null; ownerSessionId: string | null };
   beforeFiles?: Map<string, string>;
   pauseStarted?: number;
   releaseToolAuthority?: () => void;
-}
-export class ChatResponseError extends Error {
-  constructor(code: string, readonly status: number, readonly retryAt?: number, readonly details?: unknown) { super(code); }
 }
 const CHAT_AUTH_RETRY_MS = 60_000;
 const ATTACHMENT_REFRESH_COALESCE_MS = 200;
@@ -157,22 +167,6 @@ function settledValues<R>(results: Array<PromiseSettledResult<R>>): R[] {
 export const REACTION_REVISION_MESSAGE_LIMIT = 500;
 // Room reaction versions come from one process-wide sequence, so they never repeat across chat runtimes.
 let reactionRevisionSequence = 0;
-const CHAT_REFRESHABLE_ERROR_CODES = new Set(['TOKEN_EXPIRED', 'INVALID_TOKEN', 'AUTH_REQUIRED']);
-const recoverableAuth = (error: ChatResponseError) => error.status === 401
-  && (CHAT_REFRESHABLE_ERROR_CODES.has(error.message) || error.message === 'INVALID_CHAT_RESPONSE');
-const retryableResponse = (error: ChatResponseError) => recoverableAuth(error)
-  || error.status >= 500 || [408, 429].includes(error.status);
-/** A file this computer will never be able to send (chatServerMedia): retrying cannot help. */
-const LOCAL_FILE_REFUSALS = new Set(['ATTACHMENT_TOO_LARGE', 'ATTACHMENT_UNAVAILABLE']);
-/** Filesystem failures that may clear on their own; any other local read failure is permanent for this delivery. */
-const TRANSIENT_FS_CODES = new Set(['EAGAIN', 'EBUSY', 'EINTR', 'EMFILE', 'ENFILE', 'ENOMEM', 'EIO']);
-/** A delivery file this computer cannot read or send: refused once, never retried. */
-function fileRefusedHere(error: unknown): boolean {
-  if (!(error instanceof Error) || error instanceof ChatResponseError) return false;
-  if (LOCAL_FILE_REFUSALS.has(error.message)) return true;
-  const { code, syscall } = error as { code?: unknown; syscall?: unknown };
-  return typeof syscall === 'string' && typeof code === 'string' && !TRANSIENT_FS_CODES.has(code);
-}
 const id = z.string().uuid();
 const memberJoinedTrigger = z.object({ type: z.literal('member.joined'), messageId: id, actorId: id,
   displayName: z.string().min(1).refine(value => value.trim().length > 0) }).strict();
@@ -590,7 +584,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       throw error;
     });
   }
-  const media = createChatMedia(api, current, deps.log, { allowLoopback: !app.isPackaged && process.env.XDT_ISOLATED === '1' && config.baseUrl === 'http://127.0.0.1:3018' });
+  const media = createChatMedia(api, current, deps.log, { endpoint: config.baseUrl, allowLoopback: !app.isPackaged && process.env.XDT_ISOLATED === '1' && config.baseUrl === 'http://127.0.0.1:3018' });
   const threads = createThreadProjection<Message>({
     threadPage: (roomId, rootId, limit, before) => api<Message[]>(`/conversations/${roomId}/messages?threadRootId=${rootId}&limit=${limit}${before ? `&before=${before}` : ''}`),
     // The same visibility rule as every other single-message read.
@@ -1629,6 +1623,29 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         code: !isBotGroupRuntimeFailureCode((row as Record<string, unknown>).failure_code) && cachedCode ? cachedCode : failure.code }];
     });
   }
+  async function validateExecutionAuthority(run: Running): Promise<void> {
+    const execution = run.execution;
+    const assertCurrent = () => {
+      if (!current() || running.get(execution.id) !== run) throw new GroupToolAuthorizationError();
+    };
+    assertCurrent();
+    try {
+      const members = await api<Member[]>(`/conversations/${execution.conversation_id}/members`);
+      assertCurrent();
+      const companion = members.find(m => m.id === execution.bot_id && m.kind === 'bot' && m.state === 'joined');
+      const requester = members.find(m => m.id === execution.requester_id && m.state === 'joined');
+      if (execution.access_mode === 'chat' || !companion || companion.ownerActorId !== selfId || !requester
+        || companion.accessRevision !== execution.access_revision
+        || (execution.access_mode === 'owner' ? requester.ownerActorId !== selfId : companion.guestAccess !== 'tools'))
+        throw new GroupToolAuthorizationError();
+      await updateExecution(run, 'heartbeat');
+      assertCurrent();
+    } catch (error) {
+      if (error instanceof ChatResponseError && !recoverableAuth(error) && [401, 403, 404, 409, 410].includes(error.status))
+        throw new GroupToolAuthorizationError();
+      throw error;
+    }
+  }
   /** One execution gets one immutable terminal result, regardless of which boundary ends it. */
   async function settleExecution(run: Running, terminal: BotGroupLaneTerminal, abort = false): Promise<void> {
     if (!current() || running.get(run.execution.id) !== run) return;
@@ -1650,7 +1667,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           let terminal = pending.terminal;
           let text = pending.reply?.sourceText ?? terminal.resultText;
           if (!pending.reply && !text.trim() && terminal.resultMessageClientId) text = (await readPersistedReplyText(terminal.sessionId, terminal.resultMessageClientId)) ?? '';
-          const produced: BotGroupAttachment[] = [];
+          const produced: ChatUploadAttachment[] = [];
           if (terminal.outcome !== 'error' && run.workspace && run.beforeFiles && deps.workDir) {
             const files = await deps.workDir.changedFiles(run.workspace.workDir, run.beforeFiles);
             for (const name of files) {
@@ -1666,26 +1683,52 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           let contentText = text;
           let files: ChatContentBlock[] = [];
           const ordinaryReply = !run.plan || run.plan.kind === 'talk';
+          const allowFileUploads = run.execution.access_mode !== 'chat' && !!run.workingDir && !!run.execution.requester_id;
+          const validateUpload = async () => {
+            assertCurrent();
+            if (allowFileUploads) {
+              try { await validateExecutionAuthority(run); }
+              catch (error) {
+                if (error instanceof GroupToolAuthorizationError) throw new ChatResponseError('PERMISSION_DENIED', 403);
+                throw error;
+              }
+            }
+            assertCurrent();
+          };
           try {
             if (terminal.outcome !== 'error') {
+              let unavailableMedia = false;
               if (ordinaryReply) {
-                pending.reply ??= { sourceText: text, ...await prepareChatReplyImages(text, run.sessionId, assertCurrent) };
+                pending.fileReply ??= await prepareChatReplyFiles(text, run.sessionId, assertCurrent,
+                  !terminal.resultText.trim() ? terminal.resultMessageClientId : undefined,
+                  allowFileUploads, allowFileUploads ? run.workingDir : null,
+                  allowFileUploads && terminal.resultMessageClientId
+                    ? { input: run.clientId, reply: terminal.resultMessageClientId } : undefined, validateUpload);
+                const hasReplyFiles = pending.fileReply.attachments.length > 0;
+                if (!pending.reply && hasReplyFiles) await validateUpload();
+                pending.reply ??= { sourceText: text, ...await prepareChatReplyImages(pending.fileReply.text, run.sessionId, assertCurrent,
+                  pending.fileReply.attachments, hasReplyFiles ? undefined : validateUpload, pending.fileReply.relativeImageUrls,
+                  allowFileUploads, pending.fileReply.allowLocalImageImport !== false) };
                 contentText = pending.reply.text;
-                produced.push(...pending.reply.attachments);
+                const mergedReply = mergeChatReplyAttachments(pending.reply.attachments, pending.fileReply.attachments);
+                const remainingSlots = Math.max(0, BOT_GROUP_ATTACHMENTS_MAX - produced.length);
+                if (mergedReply.length > remainingSlots) unavailableMedia = true;
+                produced.push(...mergedReply.slice(0, remainingSlots));
+                if (pending.reply.unavailableImages) unavailableMedia = true;
+                if (pending.fileReply.omittedFiles) contentText = `${t('bots.groupChat.assistant.filesOutsideWorkingDir')}\n\n${contentText}`;
               }
+              if (ordinaryReply && produced.length) await validateUpload();
+              let omittedDuringUpload = false;
               files = await media.upload(run.execution.conversation_id, `step:${run.execution.id}:${run.execution.epoch}`,
-                produced, run.execution.bot_id, ordinaryReply ? assertCurrent : undefined);
+                produced, run.execution.bot_id, ordinaryReply ? validateUpload : undefined,
+                ordinaryReply ? () => { omittedDuringUpload = true; } : undefined);
               assertCurrent();
+              if (allowFileUploads && (omittedDuringUpload || pending.fileReply?.unavailableFiles || unavailableMedia)) {
+                contentText = `${t('bots.groupChat.assistant.filesUnavailable')}\n\n${contentText}`;
+              }
             }
           } catch (error) {
-            const { code, status } = chatErrorDiagnostic(error);
-            const permanentMediaResponse = error instanceof ChatResponseError && !retryableResponse(error)
-              && !['AUTH_REQUIRED', 'PERMISSION_DENIED', 'NOT_FOUND', 'GROUP_DISSOLVED', 'GROUP_ARCHIVED'].includes(chatGroupFailure(error).errorCode)
-              && !['STALE_EXECUTOR', 'STALE_EXECUTION', 'EXECUTION_EXPIRED'].includes(code);
-            const permanentUpload = code === 'MEDIA_UPLOAD_FAILED' && status !== undefined
-              && status >= 400 && status < 500 && ![408, 429].includes(status);
-            if (!ordinaryReply || !(fileRefusedHere(error) || permanentMediaResponse || permanentUpload
-              || ['INVALID_MEDIA_URL', 'ERR_INVALID_URL'].includes(code))) throw error;
+            if (!ordinaryReply || !isPermanentAttachmentUploadError(error)) throw error;
             terminal = pending.terminal = { ...terminal, outcome: 'error', failureCode: 'RUNTIME_ERROR' };
           }
           if (terminal.outcome === 'error') {
@@ -1693,7 +1736,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
             if (failureCodes.size > 1000) failureCodes.delete(failureCodes.keys().next().value!);
           }
           pending.payload = terminal.outcome === 'error' ? { detail: botGroupRuntimeFailureDetail(terminal.failureCode ?? 'RUNTIME_ERROR') }
-            : { ...(isBotGroupNoReplyText(text) && !files.length ? {} : { content: [{ type: 'text', text: contentText.slice(0, 16000) || '已完成' }, ...files] }),
+            : { ...(isBotGroupNoReplyText(text) && !files.length ? {} : { content: [{ type: 'text', text: trimGroupReplyText(contentText, 16000) || '已完成' }, ...files] }),
               // A single-speaker server never chains rounds, so there is nothing to continue.
               ...(singleSpeaker ? {} : { continueDiscussion: run.context?.kind !== 'member.joined' && !run.plan && !isBotGroupNoReplyText(text) }) };
         }
@@ -1714,8 +1757,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         const recoveringAuth = error instanceof ChatResponseError && recoverableAuth(error);
         if (!(error instanceof ChatResponseError) || retryableResponse(error)) {
           const rateLimited = chatErrorDiagnostic(error).status === 429;
-          const retryAt = rateLimited && error instanceof Error && 'retryAt' in error && typeof error.retryAt === 'number' ? error.retryAt : 0;
-          const delayed = recoveringAuth || rateLimited;
+          const retryAt = chatRetryDeadline(error);
+          const delayed = recoveringAuth || rateLimited || retryAt > Date.now();
           pending.keepLease = delayed;
           pending.retryAt = delayed
             ? Math.max(Date.now() + CHAT_AUTH_RETRY_MS, retryAt)
@@ -1845,28 +1888,12 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           ...(threadRootId ? { threadRootId } : {}) });
         if (!lane.ok) throw new Error(lane.errorCode);
         run.sessionId = lane.sessionId;
+        run.workingDir = lane.workingDir;
         run.releaseToolAuthority = registerGroupToolAuthority(lane.sessionId, {
           botId: bot.id, mode: execution.access_mode,
           sourceGroup: { groupId: s.room.id, name: s.room.name },
           isCurrent: () => current() && running.get(execution.id) === run && !run.settlement,
-          validate: async () => {
-            // Recheck metadata and the execution lease at the actual tool boundary.
-            // Group administrators cannot grant access to someone else's companion.
-            try {
-              const members = await api<Member[]>(`/conversations/${s.room.id}/members`);
-              const companion = members.find(m => m.id === execution.bot_id && m.kind === 'bot' && m.state === 'joined');
-              const requester = members.find(m => m.id === execution.requester_id && m.state === 'joined');
-              if (!companion || companion.ownerActorId !== selfId || !requester
-                || companion.accessRevision !== execution.access_revision
-                || (execution.access_mode === 'owner' ? requester.ownerActorId !== selfId : companion.guestAccess !== 'tools'))
-                throw new GroupToolAuthorizationError();
-              await updateExecution(run, 'heartbeat');
-            } catch (error) {
-              if (error instanceof ChatResponseError && [401, 403, 404, 409, 410].includes(error.status))
-                throw new GroupToolAuthorizationError();
-              throw error;
-            }
-          },
+          validate: () => validateExecutionAuthority(run),
         });
         if (run.plan && run.workspace?.ownerSessionId) {
           const settings = workspaces().read(s.room.id)!;

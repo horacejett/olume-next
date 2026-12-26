@@ -36,9 +36,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }) as typeof actual.lstat;
   return { ...actual, default: { ...actual, lstat }, lstat };
 });
-vi.mock('node:fs', () => ({ existsSync: fixture.exists, readFileSync: () => fixture.config || '{"baseUrl":"https://example.com","token":"test"}' }));
+vi.mock('node:fs', async original => ({ constants: (await original<typeof import('node:fs')>()).constants, existsSync: fixture.exists, readFileSync: () => fixture.config || '{"baseUrl":"https://example.com","token":"test"}' }));
 vi.mock('../botGroupChatService.js', () => ({ readPersistedReplyText: vi.fn() }));
-vi.mock('../../localDb/client/current.js', () => ({ getDbClient: () => ({ drizzle: {
+const deliveryDb = vi.hoisted(() => ({ snapshot: null as unknown }));
+vi.mock('../../localDb/client/current.js', () => ({ getCurrentDbClientSnapshot: () => deliveryDb.snapshot, getDbClient: () => ({ drizzle: {
   select: () => ({ from: () => ({ where: () => Object.assign(Promise.resolve(fixture.profiles), { limit: async () => [{ id: 'existing-local-group' }] }) }) }),
   insert: () => ({ values: () => ({ onConflictDoNothing: async () => undefined }) }),
 } }) }));
@@ -790,6 +791,77 @@ describe('Chat Server result delivery and refresh', () => {
   const replyImage = { id: 'image', name: 'image.png', category: 'image' as const,
     mimeType: 'image/png', size: 3, url: 'cindy-media://image', path: null };
   const imageBlock = { type: 'media', mediaId: '60000000-0000-4000-8000-000000000001' };
+  // Regression: a successful local deliver_files receipt used to disappear in a group.
+  // Drive the actual claim, lane and settlement, with synthetic owners and a temporary database.
+  it.each(['owner', 'tools', 'chat', 'revoked', 'foreign', 'switch', 'workspace', 'late-revoke'] as const)(
+    'checks group file delivery at the execution and upload boundaries (%s)', async mode => {
+      const { default: Database } = await import('better-sqlite3');
+      const { drizzle } = await import('drizzle-orm/better-sqlite3');
+      const fs = await import('node:fs/promises');
+      const { tmpdir } = await import('node:os');
+      const path = await import('node:path');
+      const work = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'room-output-')));
+      const db = new Database(':memory:');
+      try {
+        const pdf = path.join(work, 'report.pdf');
+        await fs.writeFile(pdf, '%PDF-1.4\nlocal');
+        const url = 'xdt-file://local/?path=' + encodeURIComponent(pdf);
+        db.exec('CREATE TABLE sessions(id TEXT, working_dir TEXT, remote_host_id TEXT, status TEXT, cleared_at INTEGER)');
+        db.exec('CREATE TABLE messages(session_id TEXT, role TEXT, client_id TEXT, tool_use_id TEXT, created_at INTEGER, content TEXT, agent_meta TEXT, rewind_at INTEGER)');
+        db.prepare("INSERT INTO sessions VALUES ('lane', ?, NULL, 'active', NULL)").run(work);
+        deliveryDb.snapshot = { client: { drizzle: drizzle(db) } };
+        vi.mocked(deps.ensureLane).mockResolvedValue({ ok: true, sessionId: 'lane', workingDir: work });
+        const guest = mode === 'chat' || mode === 'tools' || mode === 'revoked';
+        const requester = guest ? '30000000-0000-4000-8000-000000000002' : selfId;
+        let revoke = mode === 'revoked';
+        fixture.handle.mockImplementation(route => {
+          if (route === '/executions/claim') {
+            const next = claimed ? null : { ...execution, requester_id: requester,
+              access_mode: guest ? (mode === 'chat' ? 'chat' : 'tools') : 'owner' };
+            claimed = true;
+            return { body: { execution: next } };
+          }
+          if (route.endsWith('/members')) return { body: [
+            { id: botId, kind: 'bot', ownerActorId: mode === 'foreign' ? 'other' : selfId,
+              state: 'joined', accessRevision: revoke ? 2 : 1, guestAccess: revoke ? 'chat' : 'tools' },
+            { id: requester, kind: 'human', ownerActorId: requester, state: 'joined' },
+          ] };
+          return response(route);
+        });
+        await start();
+        const clientId = vi.mocked(deps.dispatch).mock.calls[0]![0].clientId;
+        const add = db.prepare("INSERT INTO messages VALUES ('lane', ?, ?, 'tool', ?, ?, NULL, NULL)");
+        add.run('user', clientId, 1, 'start');
+        add.run('tool_use', 'tool-call', 2, JSON.stringify({ toolName: 'mcp:cindy:deliver_files' }));
+        add.run('tool_result', 'tool-receipt', 3, JSON.stringify({ ok: true, xdt_delivered_files: [{ url }] }));
+        add.run('assistant', 'final', 4, 'done');
+        if (mode === 'workspace') db.prepare('UPDATE sessions SET working_dir = ?').run(path.dirname(work));
+        const sent: string[] = [];
+        fixture.upload.mockImplementation(async (...args: unknown[]) => {
+          const attachments = args[2] as import('../chatServerMedia.js').ChatUploadAttachment[];
+          if (!attachments.length) return [];
+          if (mode === 'late-revoke') revoke = true;
+          if (mode === 'switch') deliveryDb.snapshot = null;
+          await (args[4] as () => Promise<void>)();
+          for (const item of attachments) sent.push((await item.readBytes!()).toString());
+          return [imageBlock];
+        });
+        await service.settleLaneTurn({ ...terminal, resultMessageClientId: 'final', activeInputClientId: clientId,
+          resultText: mode === 'chat' ? `[report](${url})` : 'done' });
+        const allowed = mode === 'owner' || mode === 'tools';
+        expect(sent).toEqual(allowed ? ['%PDF-1.4\nlocal'] : []);
+        if (allowed) expect(deliveries()[0]?.[2].content).toEqual([{ type: 'text', text: 'done' }, imageBlock]);
+        else if (mode === 'chat') expect(deliveries()[0]?.[2].content).toEqual([{ type: 'text', text: 'report' }]);
+        else if (mode === 'workspace') expect(deliveries()[0]?.[2].content).toEqual([{ type: 'text', text: expect.stringContaining('done') }]);
+        else expect(deliveries()).toHaveLength(0);
+        expect(JSON.stringify(deliveries())).not.toContain('xdt-file:');
+      } finally {
+        deliveryDb.snapshot = null;
+        db.close();
+        await fs.rm(work, { force: true, recursive: true });
+      }
+    });
+
   it.each(['Here is ![image](cindy-media://image)', '![](cindy-media://image)'])('delivers images with baseline continuation for %s', async resultText => {
     const display = resultText.startsWith('Here') ? 'Here is image' : '';
     replyImages.mockResolvedValue({ text: display, attachments: [replyImage] }); fixture.upload.mockResolvedValue([imageBlock]);
@@ -1832,7 +1904,7 @@ describe('Chat Server result delivery and refresh', () => {
       if (kind === 'talk') {
         expect(replyImages).toHaveBeenCalledOnce();
         expect(deliveries()[0][2].content).toEqual([{ type: 'text', text: 'image' }, imageBlock]);
-        expect(fixture.upload).toHaveBeenCalledWith(roomId, expect.any(String), [replyImage], botId, expect.any(Function));
+        expect(fixture.upload).toHaveBeenCalledWith(roomId, expect.any(String), [replyImage], botId, expect.any(Function), expect.any(Function));
       } else expect(replyImages).not.toHaveBeenCalled();
       expect(deliveries()[0][2]).not.toHaveProperty('continueDiscussion');
     });
