@@ -6,6 +6,7 @@ import {
   addBotProfileAndWait,
   BotModelSelectionRequiredError,
   duplicateBotProfile,
+  ensureBotProfilesLoaded,
   getBotProfiles,
   removeBotProfile,
   setCanonicalBotSession,
@@ -118,6 +119,29 @@ describe('bot profile store', () => {
 
   afterEach(() => {
     for (const id of createdIds.splice(0)) removeBotProfile(id);
+  });
+
+  it('keeps unchanged rows and the roster array by identity across refreshes', async () => {
+    const previousOwner = getDataOwnerGeneration();
+    setDataOwnerGeneration('roster-identity-owner');
+    let rows: unknown[] = [{ id: 'a', name: 'A', createdAt: 1, sessions: [] }, { id: 'b', name: 'B', createdAt: 1, sessions: [] }];
+    const list = vi.fn(async () => rows);
+    vi.stubGlobal('window', {
+      electronAPI: { localDb: { bots: { list } } },
+      localStorage: { getItem: () => null, removeItem: () => undefined, length: 0, key: () => null },
+    });
+    try {
+      const first = await ensureBotProfilesLoaded(true);
+      expect(await ensureBotProfilesLoaded(true)).toBe(first);
+      rows = [{ id: 'a', name: 'A', createdAt: 1, sessions: [] }, { id: 'b', name: 'B renamed', createdAt: 1, sessions: [] }];
+      const changed = await ensureBotProfilesLoaded(true);
+      expect(changed).not.toBe(first);
+      expect(changed[0]).toBe(first[0]);
+      expect(changed[1]?.name).toBe('B renamed');
+      expect(list).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals(); setDataOwnerGeneration(previousOwner.dataOwnerId, previousOwner.generation);
+    }
   });
 
   it('creates a Bot profile without a fake Session projection', () => {

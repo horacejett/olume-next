@@ -391,11 +391,23 @@ function applyGlobalModelChain(
   emit();
 }
 
+function keepUnchangedProfiles(previous: BotProfile[], next: BotProfile[]): BotProfile[] {
+  const previousById = new Map(previous.map((bot) => [bot.id, bot]));
+  let changed = next.length !== previous.length;
+  const merged = next.map((bot, index) => {
+    const old = previousById.get(bot.id);
+    const kept = old && JSON.stringify(old) === JSON.stringify(bot) ? old : bot;
+    if (kept !== previous[index]) changed = true;
+    return kept;
+  });
+  return changed ? merged : previous;
+}
+
 function projectGlobalModelChain(): void {
   if (!globalModelChainCache) return;
   const chain = getEffectiveBotModelChain();
   const primary = chain[0] ?? { model: '', providerId: null, effort: '', fastMode: false };
-  profiles = profiles.map((bot) =>
+  profiles = keepUnchangedProfiles(profiles, profiles.map((bot) =>
     bot.capabilities.modelChainOverride === null
       ? {
           ...bot,
@@ -408,7 +420,7 @@ function projectGlobalModelChain(): void {
           },
         }
       : bot,
-  );
+  ));
 }
 
 export async function setBotGlobalModelChain(chain: BotModelRoute[]): Promise<void> {
@@ -509,24 +521,26 @@ let profiles: BotProfile[] = [];
 const listeners = new Set<() => void>();
 let hydrated = false;
 let profileListLoaded = false;
+let profileLoadState: 'pending' | 'ready' | 'error' = 'pending';
 let profileOwner = getDataOwnerGeneration();
 let hydrationGeneration = 0;
 const hydrationPromises = new Set<Promise<void>>();
-/** 每个伙伴各自的写入代际 —— 见 updateBotProfile 里的 isLatestWrite。 */
+let activeHydration: { owner: ReturnType<typeof getDataOwnerGeneration>; refreshPending: boolean } | null = null;
 const profileWriteGenerations = new Map<string, number>();
 
-/** Clear account-scoped projections before a new owner can read or mutate them. */
 function ensureProfileOwner(): void {
   if (isDataOwnerGenerationCurrent(profileOwner)) return;
   profileOwner = getDataOwnerGeneration();
   profiles = [];
   profileListLoaded = false;
+  profileLoadState = 'pending';
   unreadCounts = {};
   globalModelChainCache = null;
   globalModelChainCustomized = null;
   modelSettingsQueue = Promise.resolve();
   profileWriteGenerations.clear();
   hydrationPromises.clear();
+  activeHydration = null;
   hydrationGeneration += 1;
   hydrated = false;
 }
@@ -536,7 +550,19 @@ function assertCurrentOwner(owner: ReturnType<typeof getDataOwnerGeneration>): v
 }
 
 function trackHydration(): void {
-  const promise = hydrateFromDatabase();
+  if (activeHydration) return;
+  const flight = { owner: getDataOwnerGeneration(), refreshPending: false };
+  activeHydration = flight;
+  const promise = (async () => {
+    try {
+      do {
+        flight.refreshPending = false;
+        await hydrateFromDatabase();
+      } while (flight.refreshPending && isDataOwnerGenerationCurrent(flight.owner));
+    } finally {
+      if (activeHydration === flight) activeHydration = null;
+    }
+  })();
   hydrationPromises.add(promise);
   void promise.then(
     () => hydrationPromises.delete(promise),
@@ -735,13 +761,13 @@ export function useBotUnreadCounts(): Record<string, number> {
 
 async function hydrateFromDatabase(): Promise<void> {
   const api = botsApi();
-  // 副窗口(右侧栏 detached host)只桥接了 Bot 的只读交付物投影,没有 profile
-  // 列表 —— 有 `bots` 命名空间不等于有完整 API,按能力探测而不是按存在性判定。
   if (!api || typeof api.list !== 'function' || hydrated) return;
   hydrated = true;
   const owner = getDataOwnerGeneration();
   const generation = ++hydrationGeneration;
   const isCurrent = () => isDataOwnerGenerationCurrent(owner) && generation === hydrationGeneration;
+  profileLoadState = 'pending';
+  emit();
   try {
     if (typeof api.getModelChainSettings === 'function') {
       try {
@@ -758,47 +784,45 @@ async function hydrateFromDatabase(): Promise<void> {
           applyGlobalModelChain(state, defaultInputs);
         });
       } catch {
-        // Profile hydration remains usable if the settings file is temporarily
-        // unavailable. A later explicit refresh retries the Main-owned source.
+        // 设置暂不可读时继续显示 BOT 列表，下次显式刷新再读。
       }
     }
     if (!isCurrent()) return;
     const rows = await api.list({ lastReadAtByBotId: getBotLastReadAtMap(), welcomeContext: readCachedBotWelcomeContext(), locale: getEffectiveLocale() });
     if (!isCurrent()) return;
     const dbProfiles = rows.map(normalizeDbProfile).filter((item): item is BotProfile => !!item);
+    const previous = profiles;
     profiles = dbProfiles;
     profileListLoaded = true;
+    profileLoadState = 'ready';
     projectGlobalModelChain();
+    profiles = keepUnchangedProfiles(previous, profiles);
     applyUnreadCounts(rows);
-    // A Bot we have never tracked starts read: shipping unread badges must not
-    // retroactively mark every existing conversation as unread. Pruning keeps
-    // the stored map from growing with deleted Bots.
     const visibleIds = profiles.map((bot) => bot.id);
     seedMissingBotReadState(visibleIds);
     pruneBotReadState(visibleIds);
     emit();
   } catch {
-    // DB readiness can race the first renderer render during account/bootstrap.
-    // The Bots layout explicitly calls refreshBotProfiles when entered, so do
-    // not keep polling a signed-out renderer in the background.
-    if (isCurrent()) { hydrated = false; profileListLoaded = true; emit(); }
+    if (isCurrent()) {
+      hydrated = false;
+      profileLoadState = 'error';
+      emit();
+    }
   }
 }
-
-trackHydration();
 
 export function refreshBotProfiles(): void {
   ensureProfileOwner();
   emit();
   hydrated = false;
+  if (activeHydration) {
+    activeHydration.refreshPending = true;
+    hydrationGeneration += 1;
+    return;
+  }
   trackHydration();
 }
 
-/**
- * Wait for the current owner's profiles outside the Bots views. The module-level
- * hydration can run before sign-in, and an owner change clears the projection
- * without reloading it; `refresh` also re-reads a projection that is already loaded.
- */
 export async function ensureBotProfilesLoaded(refresh = false): Promise<BotProfile[]> {
   ensureProfileOwner();
   if (refresh) refreshBotProfiles();
@@ -846,6 +870,14 @@ export async function runBotLifecycleAction(
     }
   }
   return result;
+}
+
+export function useBotProfilesLoadState(): typeof profileLoadState {
+  const snapshot = () => {
+    ensureProfileOwner();
+    return profileLoadState;
+  };
+  return useSyncExternalStore(subscribeBotProfiles, snapshot, snapshot);
 }
 
 export function hasLoadedBotProfiles(): boolean {
