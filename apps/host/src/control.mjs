@@ -1,5 +1,7 @@
 // OLUME 修改自 makecindy/cindy v0.1.192（Apache-2.0）。保留本机实例管理和控制请求，不导入发行版、账号或 IM。
 import fs from 'node:fs';
+import process from 'node:process';
+import { URL } from 'node:url';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -45,16 +47,18 @@ function validateEndpoint(record) {
       || !Number.isSafeInteger(record.pid) || record.pid < 1) throw new Error('Invalid local Host endpoint');
 }
 
-export async function controlRequest(profile, endpoint, pathname, body, timeoutMs = 5_000, headers = {}) {
+export async function controlRequest(profile, endpoint, pathname, body, timeoutMs = 5_000, headers = {}, signal) {
   validateEndpoint(endpoint);
   const token = fs.readFileSync(path.join(profile, 'host-api-token'), 'utf8').trim();
+  const { AbortSignal, fetch } = globalThis;
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(`${endpoint.baseUrl}${pathname}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { ...headers, authorization: `Bearer ${token}`,
       ...(endpoint.instanceId ? { 'x-cindy-host-instance': endpoint.instanceId } : {}),
       ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+    redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
@@ -64,6 +68,7 @@ export async function controlRequest(profile, endpoint, pathname, body, timeoutM
     const error = new Error(code
       ? `Host control request failed (${response.status}): ${code}`
       : `Host control request failed (${response.status})`);
+    if (code) Object.assign(error, { hostCode: code });
     if (pathname === '/api/providers' && response.status === 409 && code === 'owner_runtime_unavailable'
       && failure.reason === 'HOST_PROFILE_IN_USE_BY_DESKTOP') {
       Object.assign(error, { reason: failure.reason });

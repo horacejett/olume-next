@@ -257,9 +257,35 @@ test('CLI 单条暂缓跨重启保留，定向解除不影响其他输入，整�
 // 对应 Host maker-input-edit 与启动声明。纯本机路径不启动 daemon。
 test('本机入口持久化移动合并，重启后可见设置和恢复摘要，过期或非连续编辑不改队列', isolated, async t => {
   const { send, finish } = launch(t, ['local']);
+  assert.deepEqual((await send({ op: 'window-theme', systemIsDark: false })).result, { mode: 'system' });
+  const base = (await send({ op: 'settings', section: 'layout' })).result;
+  const updated = structuredClone(base) as { sidebar: { collapsed: boolean } };
+  updated.sidebar.collapsed = true;
+  const appearance = { op: 'settings', section: 'appearance' };
+  const defaults = (await send(appearance)).result;
+  assert.deepEqual((await send({ op: 'settings-set', section: 'layout', value: updated })).result, updated);
+  await send({ op: 'settings-pause' });
+  await send({ op: 'settings-reset', section: 'layout' }, false);
+  await send({ op: 'settings-set', section: 'appearance', value: { uiSize: 17 } }, false);
+  assert.deepEqual((await send({ op: 'settings', section: 'layout' })).result, updated);
+  assert.deepEqual((await send(appearance)).result, defaults);
+  await send({ op: 'settings-resume' });
+  assert.deepEqual((await send({ op: 'settings-reset', section: 'layout' })).result, base);
+  await send({ op: 'window-theme', systemIsDark: 1 }, false);
+  await send({ op: 'window-theme', systemIsDark: true, path: 'other' }, false);
   await send({ op: 'settings-set', section: 'appearance', value: { uiSize: 18 } });
-  await send({ op: 'create', title: '排队联验' });
+  const sessionId = randomUUID();
+  await send({ op: 'create', id: sessionId, title: '排队联验' });
+  const row = (await send({ op: 'get' })).result;
+  assert.deepEqual((await send({ op: 'get-many', ids: [sessionId, sessionId] })).result, [row]);
+  assert.deepEqual((await send({ op: 'list' })).result, [row]);
   for (const clientId of ['a', 'b', 'c']) await send({ op: 'enqueue', clientId, text: clientId });
+  await send({ op: 'hold', clientId: 'a' });
+  assert.deepEqual(((await send({ op: 'queue' })).result as { pendingQueue: unknown[] }).pendingQueue[0],
+    { clientId: 'a', text: 'a', held: true });
+  await send({ op: 'release', clientId: 'a' });
+  await send({ op: 'edit', clientId: 'a', text: '改写' });
+  await send({ op: 'edit', clientId: 'a', text: 'a' });
   await send({ op: 'merge', clientIds: ['a', 'c'] }, false);
   await send({ op: 'move', clientId: 'c', targetIndex: 0, opts: { expectedClearBoundaryMs: 20 } }, false);
   const queue = async () => ((await send({ op: 'queue' })).result as { pendingQueue: unknown[] }).pendingQueue;
@@ -272,10 +298,14 @@ test('本机入口持久化移动合并，重启后可见设置和恢复摘要�
   await send({ op: 'restart' });
   const profile = (await send({ op: 'profile' })).result as { appearance: { uiSize: number } };
   assert.equal(profile.appearance.uiSize, 18);
-  assert.deepEqual((await send({ op: 'settings', section: 'appearance' })).result, profile.appearance);
+  assert.deepEqual((await send(appearance)).result, profile.appearance);
+  assert.deepEqual((await send({ ...appearance, op: 'settings-reset' })).result, defaults);
   assert.deepEqual(await queue(), [{ clientId: 'c', text: 'c\n\na' }, { clientId: 'b', text: 'b' }]);
   assert.deepEqual((await send({ op: 'startup-summary' })).result, { mode: 'disabled', count: 0 });
-  assert.deepEqual((await send({ op: 'interrupted-pending' })).result, ['probe-resident-' + id]);
+  const ids = (await send({ op: 'interrupted-pending' })).result;
+  assert.deepEqual(ids, ['probe-resident-' + id]);
+  const [preview] = (await send({ op: 'get-many', ids })).result as { id: string }[];
+  assert.equal(preview.id, 'probe-resident-' + id);
   await send({ op: 'settings-reset', section: 'autoResume' });
   await send({ op: 'restart' });
   assert.deepEqual((await send({ op: 'startup-summary' })).result, { mode: 'resumed', count: 1 });

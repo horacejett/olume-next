@@ -1,22 +1,8 @@
 // OLUME 修改自 makecindy/cindy v0.1.192（Apache-2.0）。抽取 hostIpcRegistry 的身份校验与 provisional-session-commit 的写入准入。
 import { throwIpcError } from '../../../desktop/src/main/utils/ipcValidate.js';
+import { matchesHostIpcOwnerStamp, type HostIpcOwnerStamp } from '../../../../packages/maker-shared/src/hostIpcRegistry.js';
 
-export interface HostIpcOwnerStamp {
-  readonly dataOwnerId: string | null;
-  readonly ownerGeneration: number;
-}
-
-export function isHostIpcOwnerStamp(value: unknown): value is HostIpcOwnerStamp {
-  if (!value || typeof value !== 'object') return false;
-  const owner = value as { dataOwnerId?: unknown; ownerGeneration?: unknown };
-  return (owner.dataOwnerId === null || typeof owner.dataOwnerId === 'string')
-    && Number.isSafeInteger(owner.ownerGeneration) && (owner.ownerGeneration as number) >= 0;
-}
-
-export function matchesHostIpcOwnerStamp(stamp: unknown, active: HostIpcOwnerStamp): boolean {
-  return isHostIpcOwnerStamp(stamp) && stamp.dataOwnerId === active.dataOwnerId
-    && stamp.ownerGeneration === active.ownerGeneration;
-}
+export { isHostIpcOwnerStamp, matchesHostIpcOwnerStamp, type HostIpcOwnerStamp } from '../../../../packages/maker-shared/src/hostIpcRegistry.js';
 
 export interface HostTaskWriteAdmissionDeps {
   readOwnerStamp(): HostIpcOwnerStamp;
