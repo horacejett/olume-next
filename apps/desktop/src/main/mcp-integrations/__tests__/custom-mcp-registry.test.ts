@@ -12,7 +12,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { McpProvider } from '@cindy/maker-core';
 import type { CustomMcpConfig } from '../../../shared/customMcp.js';
 
-const storeMock = vi.hoisted(() => ({ listCustomMcpServers: vi.fn() }));
+const storeMock = vi.hoisted(() => ({ listCustomMcpServers: vi.fn(), owner: {} as object | null }));
+vi.mock('../../localDb/client/current.js', () => ({ getCurrentDbClientSnapshot: () => storeMock.owner }));
+vi.mock('../../maker-host/plugins/index.js', () => ({
+  createPluginRegistry: () => ({ isEnabled: () => true, getDisabledRuntimePluginIds: () => [] }),
+}));
 
 vi.mock('../../maker-host/custom-mcp-store.js', async () => {
   const actual = await vi.importActual<typeof import('../../maker-host/custom-mcp-store.js')>(
@@ -30,11 +34,17 @@ vi.mock('../../secrets/providerSecretStore.js', () => ({
 }));
 
 import {
+  ensureCustomMcpProvidersReady,
   getBuiltinMcpServerNames,
   refreshCustomMcpProviders,
   registerCustomMcpArrays,
   resetCustomMcpRegistry,
 } from '../custom-mcp-registry.js';
+import * as env from '../piEnvironment.js';
+import { McpAppsHost } from '../../mcp-apps/host.js';
+import { readAppServer, setMcpAppsHost } from '../../mcp-apps/runtime.js';
+import { createMakerLogger } from '../../maker-host/logger-adapter.js';
+
 
 function config(id: string): CustomMcpConfig {
   return {
@@ -52,10 +62,153 @@ function builtin(name: string): McpProvider {
 
 beforeEach(() => {
   resetCustomMcpRegistry();
+  storeMock.owner = {};
   storeMock.listCustomMcpServers.mockReset();
 });
 
 describe('refreshCustomMcpProviders', () => {
+  it('waits for the initial custom MCP read before freezing the first ACP bridge', async () => {
+    setMcpAppsHost(new McpAppsHost({
+      owner: () => storeMock.owner ?? undefined,
+      config: readAppServer,
+      readCard: async () => { throw new Error('No app'); },
+      writeCard: vi.fn(), authorizeTool: vi.fn(), sendMessage: vi.fn(),
+    }));
+    const providers: McpProvider[] = [];
+    registerCustomMcpArrays(providers);
+    let release!: (rows: CustomMcpConfig[]) => void;
+    storeMock.listCustomMcpServers.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const refresh = refreshCustomMcpProviders();
+    let settled = false;
+    const startup = env.getPiExtraSpawnConfig(providers, createMakerLogger('test'), {
+      sessionId: 'initial-custom-mcp', workingDir: '/fixture', vendorOptions: {},
+    }).then(value => { settled = true; return value; });
+    try {
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      release([config('saved_http')]);
+      await refresh;
+      const first = await startup;
+      const next = await env.getPiExtraSpawnConfig(providers, createMakerLogger('test'));
+      try {
+        expect(first?.mcpBridge?.servers.map(server => server.name)).toEqual(['saved_http']);
+        expect(next?.mcpBridge?.servers.map(server => server.name)).toEqual(['saved_http']);
+        expect(storeMock.listCustomMcpServers).toHaveBeenCalledTimes(1);
+      } finally {
+        first?.disposeSessionCtx?.();
+        next?.disposeSessionCtx?.();
+      }
+    } finally {
+      release([]);
+      await startup.catch(() => {});
+      await env.shutdownPiEnvironment();
+    }
+  });
+
+  it('rejects an unread registry and retries on the next explicit startup', async () => {
+    registerCustomMcpArrays([]);
+    storeMock.listCustomMcpServers.mockRejectedValueOnce(new Error('read failed'));
+    await expect(ensureCustomMcpProvidersReady()).rejects.toThrow('could not be loaded');
+    storeMock.listCustomMcpServers.mockResolvedValueOnce([config('retry_saved')]);
+    await expect(ensureCustomMcpProvidersReady()).resolves.toBeUndefined();
+    expect(storeMock.listCustomMcpServers).toHaveBeenCalledTimes(2);
+  });
+
+  it('joins the latest refresh without letting a superseded read overwrite it', async () => {
+    const providers: McpProvider[] = [];
+    registerCustomMcpArrays(providers);
+    let release!: (rows: CustomMcpConfig[]) => void;
+    storeMock.listCustomMcpServers.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const startup = ensureCustomMcpProvidersReady();
+    storeMock.listCustomMcpServers.mockResolvedValueOnce([config('new_saved')]);
+    await refreshCustomMcpProviders();
+    release([config('old_saved')]);
+    await startup;
+    expect(providers.map(provider => provider.name)).toEqual(['new_saved']);
+  });
+
+  it('does not mark a missing database ready and accepts a successfully empty registry', async () => {
+    storeMock.owner = null;
+    await expect(ensureCustomMcpProvidersReady()).rejects.toThrow('database is not ready');
+    expect(storeMock.listCustomMcpServers).not.toHaveBeenCalled();
+    storeMock.owner = {};
+    storeMock.listCustomMcpServers.mockResolvedValue([]);
+    await Promise.all([ensureCustomMcpProvidersReady(), ensureCustomMcpProvidersReady()]);
+    await ensureCustomMcpProvidersReady();
+    expect(storeMock.listCustomMcpServers).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['owner', 'registry'] as const)('rejects a startup whose %s changes during the initial read', async boundary => {
+    const providers: McpProvider[] = [];
+    registerCustomMcpArrays(providers);
+    let release!: (rows: CustomMcpConfig[]) => void;
+    storeMock.listCustomMcpServers.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = ensureCustomMcpProvidersReady();
+    const rejected = expect(pending).rejects.toThrow('owner changed');
+    if (boundary === 'owner') storeMock.owner = {};
+    else resetCustomMcpRegistry();
+    release([config('stale')]);
+    await rejected;
+    expect(providers).toEqual([]);
+    registerCustomMcpArrays(providers);
+    storeMock.listCustomMcpServers.mockResolvedValueOnce([config('current')]);
+    await ensureCustomMcpProvidersReady();
+    expect(providers.map(provider => provider.name)).toEqual(['current']);
+  });
+  it('defers before DB readiness and publishes saved providers when onReady refreshes', async () => {
+    const arr: McpProvider[] = [builtin('built_in')];
+    registerCustomMcpArrays(arr);
+    storeMock.owner = null;
+    storeMock.listCustomMcpServers.mockResolvedValue([config('saved')]);
+    await refreshCustomMcpProviders();
+    expect(storeMock.listCustomMcpServers).not.toHaveBeenCalled();
+    expect(arr.map(p => p.name)).toEqual(['built_in']);
+    storeMock.owner = {};
+    await refreshCustomMcpProviders();
+    await refreshCustomMcpProviders();
+    expect(arr.map(p => p.name)).toEqual(['built_in', 'saved']);
+  });
+
+  it('discards a slow DB read from a replaced owner instead of publishing it into the new registry', async () => {
+    const arr: McpProvider[] = [builtin('built_in')];
+    registerCustomMcpArrays(arr);
+    let release!: (rows: CustomMcpConfig[]) => void;
+    storeMock.listCustomMcpServers.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const refresh = refreshCustomMcpProviders();
+    storeMock.owner = {};
+    release([config('old_owner')]);
+    await refresh;
+    expect(arr.map(p => p.name)).toEqual(['built_in']);
+  });
+
+  it('does not join the previous database read when the next owner starts', async () => {
+    const arr: McpProvider[] = [builtin('built_in')];
+    registerCustomMcpArrays(arr);
+    let release!: (rows: CustomMcpConfig[]) => void;
+    storeMock.listCustomMcpServers.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const previous = refreshCustomMcpProviders();
+    storeMock.owner = {};
+    storeMock.listCustomMcpServers.mockResolvedValueOnce([config('new_owner')]);
+    const current = ensureCustomMcpProvidersReady();
+    expect(storeMock.listCustomMcpServers).toHaveBeenCalledTimes(2);
+    release([config('old_owner')]);
+    await Promise.all([previous, current]);
+    expect(arr.map(p => p.name)).toEqual(['built_in', 'new_owner']);
+  });
+
+  it('withdraws previous connections if the new owner database cannot be read', async () => {
+    const arr: McpProvider[] = [builtin('built_in')];
+    registerCustomMcpArrays(arr);
+    storeMock.listCustomMcpServers.mockResolvedValueOnce([config('old_owner')]);
+    await ensureCustomMcpProvidersReady();
+    expect(readAppServer('old_owner')).toBeDefined();
+    storeMock.owner = {};
+    storeMock.listCustomMcpServers.mockRejectedValueOnce(new Error('read failed'));
+    await expect(ensureCustomMcpProvidersReady()).rejects.toThrow('could not be loaded');
+    expect(arr.map(p => p.name)).toEqual(['built_in']);
+    expect(readAppServer('old_owner')).toBeUndefined();
+  });
+
   it('appends custom providers that do not collide', async () => {
     const arr: McpProvider[] = [builtin('cindy_browser')];
     registerCustomMcpArrays(arr);

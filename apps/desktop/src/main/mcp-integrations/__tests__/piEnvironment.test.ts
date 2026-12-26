@@ -18,6 +18,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createXdtHelperMcpServer, getLiziMcpSessionContext } from '@cindy/mcps';
 import { createOrcaWorkerBridgeMcpProvider } from '@cindy/orca-workflow';
 
+const ensureReady = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('../custom-mcp-registry.js', () => ({ ensureCustomMcpProvidersReady: ensureReady }));
+
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => '/tmp/cindy-pi-environment-test') },
 }));
@@ -38,6 +41,8 @@ import {
   shutdownPiEnvironment,
 } from '../piEnvironment.js';
 
+import * as httpBridge from '../codexHttpBridge.js';
+import type { CodexHttpBridge } from '../codexHttpBridge.js';
 import { countLiveBridgeMcpSessions } from '../codexHttpBridge.js';
 
 function noopLogger(): Logger {
@@ -1375,6 +1380,147 @@ describe('piEnvironment per-session identity', () => {
   });
 
   // ── 轮 40-w4 HIGH 回归保护:ensureBridge 成功路径的 30s 超时 timer 必须取消 ──
+  it('retries on a fresh generation when invalidatePiEnvironment fires while bridge startup is in flight', async ({ onTestFinished }) => {
+    let resolveFirstBridge!: (bridge: CodexHttpBridge) => void;
+    const firstBridgePromise = new Promise<CodexHttpBridge>((resolve) => {
+      resolveFirstBridge = resolve;
+    });
+    const firstShutdown = vi.fn(async () => {});
+    const secondShutdown = vi.fn(async () => {});
+    const makeFakeBridge = (port: number, shutdown: () => Promise<void>): CodexHttpBridge => ({
+      port,
+      token: `bridge-token-${port}`,
+      instanceId: `bridge-inst-${port}`,
+      url: (name: string) => `http://127.0.0.1:${port}/mcp/${name}`,
+      withDiscoveryContext: async (_ctx, run) => run(),
+      registerThreadContext: vi.fn(),
+      unregisterThreadContext: vi.fn(),
+      registerSessionCtx: vi.fn(),
+      unregisterSessionCtx: vi.fn(),
+      registerSessionToken: vi.fn(() => 1),
+      unregisterSessionToken: vi.fn(),
+      closeSessionInstance: vi.fn(),
+      mcpSessionCount: () => 0,
+      shutdown,
+    });
+
+    let startCalls = 0;
+    const startCodexHttpBridge = vi.fn(async (): Promise<CodexHttpBridge> => {
+      startCalls += 1;
+      if (startCalls === 1) return firstBridgePromise;
+      return makeFakeBridge(62002, secondShutdown);
+    });
+
+    const install = vi.spyOn(httpBridge, 'startCodexHttpBridge').mockImplementation(startCodexHttpBridge);
+    onTestFinished(() => { install.mockRestore(); });
+    const provider = makeProvider('saved_probe');
+
+    const inFlight = getPiExtraSpawnConfig([provider], noopLogger(), {
+      sessionId: 'acp-inflight-invalidate',
+      sessionInstanceId: 'inst-1',
+      workingDir: '/repo',
+      vendorOptions: {},
+    });
+    await vi.waitFor(() => expect(startCodexHttpBridge).toHaveBeenCalledTimes(1), { interval: 1 });
+
+    invalidatePiEnvironment();
+    resolveFirstBridge(makeFakeBridge(62001, firstShutdown));
+
+    const config = await inFlight;
+    expect(firstShutdown).toHaveBeenCalledTimes(1);
+    expect(startCodexHttpBridge).toHaveBeenCalledTimes(2);
+    expect(config?.mcpBridge?.servers[0]?.url).toContain('http://127.0.0.1:62002/mcp/saved_probe');
+
+    config?.disposeSessionCtx?.();
+    await shutdownPiEnvironment();
+    expect(secondShutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed and awaits discarded bridge cleanup when shutdownPiEnvironment fires mid-startup', async ({ onTestFinished }) => {
+    let resolveFirstBridge!: (bridge: CodexHttpBridge) => void;
+    const firstBridgePromise = new Promise<CodexHttpBridge>((resolve) => {
+      resolveFirstBridge = resolve;
+    });
+    let resolveFirstShutdown!: () => void;
+    const firstShutdownPromise = new Promise<void>((resolve) => {
+      resolveFirstShutdown = resolve;
+    });
+    const firstShutdown = vi.fn(() => firstShutdownPromise);
+
+    const startCodexHttpBridge = vi.fn(async (): Promise<CodexHttpBridge> => firstBridgePromise);
+    const install = vi.spyOn(httpBridge, 'startCodexHttpBridge').mockImplementation(startCodexHttpBridge);
+    onTestFinished(() => { install.mockRestore(); });
+    const provider = makeProvider('saved_probe');
+
+    const inFlight = getPiExtraSpawnConfig([provider], noopLogger(), {
+      sessionId: 'acp-inflight-shutdown',
+      sessionInstanceId: 'inst-1',
+      workingDir: '/repo',
+      vendorOptions: {},
+    });
+    await vi.waitFor(() => expect(startCodexHttpBridge).toHaveBeenCalledTimes(1), { interval: 1 });
+
+    let shutdownSettled = false;
+    const shutdownTask = shutdownPiEnvironment().then(() => {
+      shutdownSettled = true;
+    });
+    resolveFirstBridge({
+      port: 62003,
+      token: 'bridge-token-62003',
+      instanceId: 'bridge-inst-62003',
+      url: (name: string) => `http://127.0.0.1:62003/mcp/${name}`,
+      withDiscoveryContext: async (_ctx, run) => run(),
+      registerThreadContext: vi.fn(),
+      unregisterThreadContext: vi.fn(),
+      registerSessionCtx: vi.fn(),
+      unregisterSessionCtx: vi.fn(),
+      registerSessionToken: vi.fn(() => 1),
+      unregisterSessionToken: vi.fn(),
+      closeSessionInstance: vi.fn(),
+      mcpSessionCount: () => 0,
+      shutdown: firstShutdown,
+    });
+
+    await vi.waitFor(() => expect(firstShutdown).toHaveBeenCalledTimes(1), { interval: 1 });
+    expect(shutdownSettled).toBe(false);
+
+    resolveFirstShutdown();
+    await shutdownTask;
+    expect(shutdownSettled).toBe(true);
+    await expect(inFlight).resolves.toBeNull();
+    expect(startCodexHttpBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not revive a startup waiting for MCP readiness after the environment shuts down', async () => {
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    ensureReady.mockImplementationOnce(() => ready);
+    const pending = getPiExtraSpawnConfig([makeProvider()], noopLogger());
+    await shutdownPiEnvironment();
+    release();
+    await expect(pending).resolves.toBeNull();
+    expect(ensureReady).toHaveBeenCalled();
+  });
+
+  it('replaces a custom MCP with the same name for new sessions and removes it after deletion', async () => {
+    const makeCustom = (url: string) => new CustomMcpProvider({
+      id: 'custom_saved', name: 'Saved', transport: 'http', url, headers: {},
+    }, () => null);
+    const providers: McpProvider[] = [makeCustom('https://old.example.test/mcp')];
+    const old = await getPiExtraSpawnConfig(providers, noopLogger());
+    providers[0] = makeCustom('https://new.example.test/mcp');
+    const next = await getPiExtraSpawnConfig(providers, noopLogger());
+    try {
+      expect(next?.mcpBridge?.servers[0]?.url).toBe('https://new.example.test/mcp');
+      expect(old?.mcpBridge?.servers[0]?.url).toBe('https://old.example.test/mcp');
+      providers.length = 0;
+      expect(await getPiExtraSpawnConfig(providers, noopLogger())).toBeNull();
+    } finally {
+      old?.disposeSessionCtx?.();
+      next?.disposeSessionCtx?.();
+    }
+  });
+
   it('does not re-create the bridge when 30s elapse after a successful start (round 40-w4 HIGH)', async () => {
     vi.useFakeTimers();
     try {

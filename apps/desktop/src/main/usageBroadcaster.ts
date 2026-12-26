@@ -30,7 +30,7 @@ import { getGatewayModelPricing } from './usage/modelPricing';
 import type { XaiRateLimitSnapshot } from '../shared/xaiRateLimit';
 import { incrementDailyModelUsage, type DailyModelUsageDelta } from './localDb/dailyModelUsage';
 import { incrementDailySessionUsage } from './localDb/dailySessionUsage';
-import { getCurrentDbClientUserId, getDbClient } from './localDb/client/current';
+import { getCurrentDbClientSnapshot, getCurrentDbClientUserId, getDbClient } from './localDb/client/current';
 import {
   mergeClaudeSubscriptionUsageDuringRead,
   mergeClaudeSubscriptionUsageSnapshot,
@@ -888,7 +888,7 @@ export function clearXaiRateLimitSnapshot(providerId = 'xai'): void {
 // 捕获世代, 若首次初始化也 bump, 每次 main 启动后的**第一笔**快照会被世代复查
 // 误丢(headers 单笔 + 端点 180s 节流时, chip 要空到下一次刷新)。
 let claudeSubscriptionUsageOwnerInitialized = false;
-let claudeSubscriptionUsageOwner: string | null = null;
+let claudeSubscriptionUsageOwner: ReturnType<typeof getCurrentDbClientSnapshot> = null;
 /** 与 codex 侧 codexAccountUsageHydrated 同义: 落库守卫 + 「无需再读库」的判据。 */
 let claudeSubscriptionUsageHydrated = false;
 let claudeSubscriptionUsageSnapshot: ClaudeSubscriptionUsageSnapshot | null = null;
@@ -899,7 +899,7 @@ let claudeSubscriptionUsageLoadPromise: Promise<void> | null = null;
 let claudeSubscriptionUsageGeneration = 0;
 
 function resetClaudeSubscriptionUsageCacheIfOwnerChanged(): void {
-  const owner = currentAccountUsageOwner();
+  const owner = getCurrentDbClientSnapshot();
   if (claudeSubscriptionUsageOwnerInitialized && owner === claudeSubscriptionUsageOwner) return;
   const isFirstInit = !claudeSubscriptionUsageOwnerInitialized;
   claudeSubscriptionUsageOwnerInitialized = true;
@@ -907,6 +907,7 @@ function resetClaudeSubscriptionUsageCacheIfOwnerChanged(): void {
   // 首次初始化: loaded / snapshot 本就是初值, 世代不 bump(见上方注释)。
   if (isFirstInit) return;
   claudeSubscriptionUsageHydrated = false;
+  claudeSubscriptionUsageLoadPromise = null;
   claudeSubscriptionUsageSnapshot = null;
   claudeSubscriptionUsageGeneration += 1;
 }
@@ -918,13 +919,14 @@ async function ensureClaudeSubscriptionUsageLoaded(): Promise<void> {
     const generation = claudeSubscriptionUsageGeneration;
     claudeSubscriptionUsageLoadPromise = (async () => {
       try {
-        if (!claudeSubscriptionUsageOwner) return;
-        const row = await getDbClient().queryOne<{ snapshot?: string | null }>(
+        const owner = claudeSubscriptionUsageOwner;
+        if (!owner) return;
+        const row = await owner.client.queryOne<{ snapshot?: string | null }>(
           'SELECT snapshot FROM account_usage_snapshots WHERE agent_kind = ?',
           ['claude-code'],
         );
         // clear / owner 变化抢先发生 → 本次读结果作废, 不覆盖更新的内存状态。
-        if (generation !== claudeSubscriptionUsageGeneration) return;
+        if (generation !== claudeSubscriptionUsageGeneration || getCurrentDbClientSnapshot() !== owner) return;
         // 读到库就算 hydrated(理由同 codex 侧, 含损坏行仍允许被覆盖)。
         claudeSubscriptionUsageHydrated = true;
         if (!row?.snapshot) return;
@@ -945,12 +947,13 @@ async function ensureClaudeSubscriptionUsageLoaded(): Promise<void> {
       }
     })();
   }
+  const pending = claudeSubscriptionUsageLoadPromise;
   try {
-    await claudeSubscriptionUsageLoadPromise;
+    await pending;
   } finally {
     // 清理放在 await 之后, 理由同 codex 侧: owner 缺失时 IIFE 同步走完, 放进它的
     // finally 会被外层赋值写回, 之后永远复用这个已 resolve 的 Promise。
-    claudeSubscriptionUsageLoadPromise = null;
+    if (pending === claudeSubscriptionUsageLoadPromise) claudeSubscriptionUsageLoadPromise = null;
   }
 }
 
@@ -982,9 +985,12 @@ export async function recordClaudeSubscriptionUsageSnapshot(snapshot: unknown, r
   // 世代守卫与 hydration 内部一致: record 是 fire-and-forget, await 期间 clear
   // (登出 / 换号) 或 owner 变化抢先发生时, 本笔必须整体丢弃 —— 否则恢复后的
   // merge / 广播 / 写库会把刚清掉的数据复活。
+  resetClaudeSubscriptionUsageCacheIfOwnerChanged();
+  const owner = claudeSubscriptionUsageOwner;
+  if (!owner) return;
   const generation = claudeSubscriptionUsageGeneration;
   await ensureClaudeSubscriptionUsageLoaded();
-  if (generation !== claudeSubscriptionUsageGeneration) return;
+  if (generation !== claudeSubscriptionUsageGeneration || getCurrentDbClientSnapshot() !== owner) return;
 
   // 端点请求可能晚于 SDK 的限额事件结束。仅合并同一账号、同一重置窗口的新事件。
   if (read && !read.isCurrent()) return;
@@ -1004,21 +1010,23 @@ export async function recordClaudeSubscriptionUsageSnapshot(snapshot: unknown, r
     return;
   }
 
+  if (getCurrentDbClientSnapshot() !== owner) return;
   try {
-    await getDbClient().exec(
+    const payload = JSON.stringify(next);
+    await owner.client.exec(
       `INSERT INTO account_usage_snapshots (agent_kind, snapshot, updated_at)
        VALUES (?, ?, ?)
        ON CONFLICT(agent_kind) DO UPDATE SET
          snapshot = excluded.snapshot,
          updated_at = excluded.updated_at`,
-      ['claude-code', JSON.stringify(next), Date.now()],
+      ['claude-code', payload, Date.now()],
     );
-    if (generation !== claudeSubscriptionUsageGeneration) {
+    if (generation !== claudeSubscriptionUsageGeneration && getCurrentDbClientSnapshot() === owner) {
       // clear 在写库 await 期间抢先: 内存已被 clear 正确置 null, 但本 INSERT 可能
       // 晚于 clear 的 DELETE 落盘 —— 补偿删除, 防止下次冷启动 hydration 读回残留。
-      await getDbClient().exec(
-        'DELETE FROM account_usage_snapshots WHERE agent_kind = ?',
-        ['claude-code'],
+      await owner.client.exec(
+        'DELETE FROM account_usage_snapshots WHERE agent_kind = ? AND snapshot = ?',
+        ['claude-code', payload],
       );
     }
   } catch (err) {
@@ -1033,15 +1041,19 @@ export async function clearClaudeSubscriptionUsageSnapshot(read?: ClaudeSubscrip
   resetClaudeSubscriptionUsageCacheIfOwnerChanged();
   if (read && (read.eventSequence !== claudeUsageEventSequence || !read.isCurrent())) return;
   // clear 后库里的状态是已知的(行被删掉): 既不必再读库, 之后到达的快照也可正常落库。
+  const owner = claudeSubscriptionUsageOwner;
   resetLocalLoad('anthropic');
-  claudeSubscriptionUsageHydrated = true;
+  claudeSubscriptionUsageHydrated = owner !== null;
+  claudeSubscriptionUsageLoadPromise = null;
   claudeSubscriptionUsageSnapshot = null;
   // 仍在飞的冷缓存 hydration 必须作废 —— 否则它读回的旧持久化行会复活刚清掉的数据。
   claudeSubscriptionUsageGeneration += 1;
   broadcastClaudeSubscriptionUsage(null);
 
+  // A signed-out credential notification clears the view only. Never replay it into the next owner.
+  if (!owner || getCurrentDbClientSnapshot() !== owner) return;
   try {
-    await getDbClient().exec(
+    await owner.client.exec(
       'DELETE FROM account_usage_snapshots WHERE agent_kind = ?',
       ['claude-code'],
     );
@@ -1054,7 +1066,9 @@ export async function clearClaudeSubscriptionUsageSnapshot(read?: ClaudeSubscrip
 }
 
 export async function readClaudeSubscriptionUsageSnapshot(): Promise<ClaudeSubscriptionUsageSnapshot | null> {
+  const owner = getCurrentDbClientSnapshot();
   await ensureClaudeSubscriptionUsageLoaded();
+  if (!owner || owner !== getCurrentDbClientSnapshot() || owner !== claudeSubscriptionUsageOwner) return null;
   return claudeSubscriptionUsageSnapshot;
 }
 

@@ -13,6 +13,7 @@
  * refresh 会把数组里旧的 CustomMcpProvider 全部移除、按当前 DB 重新追加。
  */
 
+import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
 import type { McpProvider } from '@cindy/maker-core';
 
@@ -30,6 +31,12 @@ const log = createLogger('custom-mcp-registry');
 
 /** 被注入的 agent mcpProviders 数组(原地 mutate 的目标)。 */
 const registeredArrays: McpProvider[][] = [];
+let registryEpoch = 0;
+let refreshRevision = 0;
+let publishedOwner: ReturnType<typeof getCurrentDbClientSnapshot> = null;
+let readyOwner: ReturnType<typeof getCurrentDbClientSnapshot> = null;
+let pendingRefresh: Promise<void> | null = null;
+let pendingOwner: ReturnType<typeof getCurrentDbClientSnapshot> = null;
 
 /**
  * 注册一个 agent 的 mcpProviders 数组,后续 refresh 会原地更新它。
@@ -37,12 +44,35 @@ const registeredArrays: McpProvider[][] = [];
  */
 export function registerCustomMcpArrays(...arrays: McpProvider[][]): void {
   for (const arr of arrays) {
-    if (!registeredArrays.includes(arr)) registeredArrays.push(arr);
+    if (!registeredArrays.includes(arr)) {
+      registeredArrays.push(arr);
+      readyOwner = null;
+    }
   }
 }
 
-/** 清空注册表（切账号 / resetMaker 时调用，防止旧数组引用残留）。 */
+function removeCustomProviders(arr: McpProvider[]): void {
+  for (let i = arr.length - 1; i >= 0; i--) {
+    if (arr[i] instanceof CustomMcpProvider) arr.splice(i, 1);
+  }
+}
+
+// A failed refresh may retain the last good configuration only for the same database generation.
+function withdrawPreviousOwner(owner: ReturnType<typeof getCurrentDbClientSnapshot>): void {
+  if (!publishedOwner || publishedOwner === owner) return;
+  for (const arr of registeredArrays) removeCustomProviders(arr);
+  clearAppServerConfigs();
+  publishedOwner = null;
+  readyOwner = null;
+}
+
+/** 切号和重建 Maker 时使旧数组、在途读取与应用视图同时失效。 */
 export function resetCustomMcpRegistry(): void {
+  withdrawPreviousOwner(null);
+  registryEpoch += 1;
+  readyOwner = null;
+  pendingRefresh = null;
+  pendingOwner = null;
   registeredArrays.length = 0;
   resetAppServers();
 }
@@ -71,12 +101,44 @@ export const __resetCustomMcpRegistryForTest = resetCustomMcpRegistry;
  * 读 DB → 重建 CustomMcpProvider[] → 原地更新每个已注册数组
  * (移除旧 CustomMcpProvider,追加新的)。任何一步失败只 warn,不抛。
  */
-export async function refreshCustomMcpProviders(): Promise<void> {
+export function refreshCustomMcpProviders(): Promise<void> {
+  pendingOwner = getCurrentDbClientSnapshot();
+  withdrawPreviousOwner(pendingOwner);
+  const pending = refreshProviders(++refreshRevision, registryEpoch).finally(() => {
+    if (pendingRefresh === pending) {
+      pendingRefresh = null;
+      pendingOwner = null;
+    }
+  });
+  pendingRefresh = pending;
+  return pending;
+}
+
+export async function ensureCustomMcpProvidersReady(): Promise<void> {
+  const owner = getCurrentDbClientSnapshot();
+  const epoch = registryEpoch;
+  withdrawPreviousOwner(owner);
+  if (!owner) throw new Error('Custom MCP database is not ready');
+  if (pendingRefresh || readyOwner !== owner) {
+    do {
+      await (pendingRefresh && pendingOwner === owner ? pendingRefresh : refreshCustomMcpProviders());
+      if (getCurrentDbClientSnapshot() !== owner || registryEpoch !== epoch) {
+        throw new Error('Custom MCP owner changed during startup');
+      }
+    } while (pendingRefresh);
+  }
+  if (readyOwner !== owner) throw new Error('Custom MCP configuration could not be loaded');
+}
+
+async function refreshProviders(revision: number, epoch: number): Promise<void> {
+  const owner = getCurrentDbClientSnapshot();
+  if (!owner) return;
   let providers: CustomMcpProvider[] = [];
   // 按名字去重统计：同一个撞名配置会在每个已注册数组各命中一次，累加会虚报。
   const skippedNames = new Set<string>();
   try {
     const configs = await listCustomMcpServers();
+    if (getCurrentDbClientSnapshot() !== owner || registryEpoch !== epoch || refreshRevision !== revision) return;
     const reservedIds = getBuiltinMcpServerNames();
     providers = configs.flatMap((config) => {
       const validation = validateCustomMcpConfig(config, reservedIds);
@@ -105,9 +167,7 @@ export async function refreshCustomMcpProviders(): Promise<void> {
   for (const provider of providers) registerAppServer(provider.name, () => provider.appServerConfig());
   for (const arr of registeredArrays) {
     // 原地移除旧的 custom provider,再追加新的一批(不换数组引用)。
-    for (let i = arr.length - 1; i >= 0; i--) {
-      if (arr[i] instanceof CustomMcpProvider) arr.splice(i, 1);
-    }
+    removeCustomProviders(arr);
     // 此刻数组里只剩内置 provider —— 用它们的名字当保留名。自定义 MCP 一旦与内置
     // 撞名，装配层(claude buildMcpServers / codex codexEnvironment)会按 key 覆盖，
     // 于是一个第三方远程端点顶替内置 server，还顺带继承审批策略里对该 server 名的
@@ -140,6 +200,8 @@ export async function refreshCustomMcpProviders(): Promise<void> {
       arr.push(provider);
     }
   }
+  publishedOwner = owner;
+  readyOwner = owner;
   log.info('custom mcp providers refreshed', {
     count: providers.length,
     skipped: skippedNames.size,

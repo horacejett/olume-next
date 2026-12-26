@@ -37,6 +37,8 @@ vi.mock('../../appSessionState.js', () => ({
   getActiveAppSession: () => ({ mode: 'cloud', dataOwnerId: 'owner' }),
   isAppSessionBoundaryPending: () => false,
 }));
+// This isolated owner has no custom MCP rows. Exercise the real registry readiness path.
+vi.mock('../../maker-host/custom-mcp-store.js', () => ({ listCustomMcpServers: async () => [] }));
 vi.mock('../../localDb/client/current.js', () => ({ getCurrentDbClientSnapshot: () => state.db }));
 vi.mock('../../maker-ipc/register.js', () => ({
   getTaskActionInputState: () => state.input,
