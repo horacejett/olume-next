@@ -216,6 +216,19 @@ describe('sidebar-embedded session navigation boundary', () => {
     );
   });
 
+  // Unit: 旧测试只点链接。虚拟列表复用同一行、仅主机改变时也必须换正文并拒绝晚到的旧值。
+  it('updates anchored text when just the source device changes', async () => {
+    const slow = deferred<string>();
+    mocks.resolveSessionMessageText.mockReturnValueOnce(slow.promise).mockResolvedValueOnce('PC text');
+    const view = render(<SessionLinkChip href="olume-next://session/target?message=m&device=mac" />);
+    view.rerender(<SessionLinkChip href="olume-next://session/target?message=m&device=pc" />);
+    await act(async () => {
+      slow.resolve('Mac text');
+      await slow.promise;
+    });
+    expect(screen.getByRole('button').getAttribute('aria-label')).toBe('PC text');
+  });
+
   it('keeps a link to this computer local', async () => {
     render(<SessionLinkChip href="olume-next://session/local-task?device=this-mac" label="Local task" />);
     fireEvent.click(screen.getByRole('button'));
@@ -564,7 +577,7 @@ describe('sidebar-embedded session navigation boundary', () => {
     );
 
     expect(await screen.findByText('Session Message')).toBeTruthy();
-    expect(mocks.resolveSessionMessageText).toHaveBeenCalledWith('session-message', 'client-1');
+    expect(mocks.resolveSessionMessageText).toHaveBeenCalledWith('session-message', 'client-1', null);
     expect(
       container
         .querySelector('[data-session-message-link] [aria-label]')

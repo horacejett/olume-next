@@ -25,6 +25,7 @@ import {
 } from '@cindy/maker-shared/agent-input-projection';
 import { projectDraftSessionTitle } from '@cindy/maker-shared/session-title';
 
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { i18n } from '@/i18n';
 import { parseSessionDeepLinkHref } from '@/lib/deepLink';
 import { shortSessionId } from '@/lib/sessionId';
@@ -82,9 +83,12 @@ export function serializeSessionChipText(attrs: MentionChipAttrs): string {
 export async function resolvePastedSessionMessageText(
   sessionId: string,
   clientId: string,
+  deviceId?: string | null,
 ): Promise<string | null> {
+  const owner = getDataOwnerGeneration();
   const { resolveSessionMessageText } = await import('@/lib/sessionMessageText');
-  return resolveSessionMessageText(sessionId, clientId);
+  if (!isDataOwnerGenerationCurrent(owner)) return null;
+  return resolveSessionMessageText(sessionId, clientId, deviceId);
 }
 
 /**
@@ -98,16 +102,16 @@ export async function resolvePastedSessionMessageText(
  */
 export async function resolveSerializedSessionMessageReferencesForSend(
   references: readonly AgentInputReference[],
-  resolveMessageText: (
-    sessionId: string,
-    clientId: string,
-  ) => Promise<string | null> = resolvePastedSessionMessageText,
+  resolveMessageText: typeof resolvePastedSessionMessageText = resolvePastedSessionMessageText,
 ): Promise<AgentInputReference[]> {
   return Promise.all(
     references.map(async (reference): Promise<AgentInputReference> => {
       if (reference.kind !== 'message' || reference.text) return reference;
       try {
-        const value = await resolveMessageText(reference.sessionId, reference.messageClientId);
+        const target = parseSessionDeepLinkHref(reference.href);
+        if (!target || target.sessionId !== reference.sessionId ||
+            target.messageClientId !== reference.messageClientId) return reference;
+        const value = await resolveMessageText(reference.sessionId, reference.messageClientId, target.deviceId);
         if (!value) return reference;
         const bounded = boundAgentReferenceText(value);
         return {
@@ -124,24 +128,28 @@ export async function resolveSerializedSessionMessageReferencesForSend(
   );
 }
 
-/**
- * 默认标题解析:本地库 → device-link 远程会话镜像 → null(保持短 ID)。
- * 降级顺序与消息侧 SessionLinkChip 一致。服务依赖走动态 import:本模块的
- * 纯函数(分段 / 序列化)被单测直接引用,不把 sessionService 的传输层
- * import 图拖进测试环境;app 运行时这些模块早已被 ChatInput 加载,动态
- * import 命中缓存无额外开销。
- */
-export async function resolvePastedSessionTitle(sessionId: string): Promise<string | null> {
-  const sessionService = await import('@/lib/sessionService');
-  try {
-    const session = await sessionService.get(sessionId);
-    const title = session.title?.trim();
-    if (title) return projectResolvedChipTitle(title);
-  } catch {
-    // 本地库没有(远程 / 未知会话)→ 走远程镜像降级
+// 改编自 v0.1.206 同名入口（Apache-2.0，Copyright 2026 XD Inc.）。
+// 本机身份沿用桌面 IPC。明确指定设备时只读对应的标题，不能用同名会话填充发送正文。
+export async function resolvePastedSessionTitle(sessionId: string, deviceId?: string | null): Promise<string | null> {
+  const owner = getDataOwnerGeneration();
+  const current = () => isDataOwnerGenerationCurrent(owner);
+  if (!deviceId || deviceId === await window.electronAPI.getDeviceId()) {
+    const sessionService = await import('@/lib/sessionService');
+    if (!current()) return null;
+    try {
+      const session = await sessionService.get(sessionId);
+      const title = session.title?.trim();
+      if (title && current()) return projectResolvedChipTitle(title);
+    } catch {
+      // 只有未指定来源的旧链接可继续查询远程镜像。
+    }
+    if (deviceId) return null;
   }
   const { remoteProjectsStore } = await import('@/features/device-link/remoteProjectsStore');
-  const remote = remoteProjectsStore.getVisibleMergedRemoteSessions().find((s) => s.id === sessionId);
+  if (!current()) return null;
+  const remote = remoteProjectsStore.getVisibleMergedRemoteSessions().find(
+    (s) => s.id === sessionId && (!deviceId || s.deviceLinkDeviceId === deviceId),
+  );
   const remoteTitle = remote?.title?.trim();
   return remoteTitle ? projectResolvedChipTitle(remoteTitle) : null;
 }
@@ -192,7 +200,7 @@ function resolveMessageChip(
   editor: Editor,
   path: string,
   target: NonNullable<ReturnType<typeof parseSessionDeepLinkHref>>,
-  resolveMessageText: (sessionId: string, clientId: string) => Promise<string | null>,
+  resolveMessageText: typeof resolvePastedSessionMessageText,
 ): Promise<void> {
   let editorPending = pendingMessageResolutions.get(editor);
   if (!editorPending) {
@@ -202,7 +210,7 @@ function resolveMessageChip(
   const existing = editorPending.get(path);
   if (existing) return existing;
 
-  const pending = resolveMessageText(target.sessionId, target.messageClientId!)
+  const pending = resolveMessageText(target.sessionId, target.messageClientId!, target.deviceId)
     .then((value) => {
       if (value) patchResolvedMessageChip(editor, path, value);
     })
@@ -223,10 +231,7 @@ function resolveMessageChip(
  */
 export async function resolveSessionMessageReferencesForSend(
   editor: Editor,
-  resolveMessageText: (
-    sessionId: string,
-    clientId: string,
-  ) => Promise<string | null> = resolvePastedSessionMessageText,
+  resolveMessageText: typeof resolvePastedSessionMessageText = resolvePastedSessionMessageText,
 ): Promise<void> {
   const pendingTargets = new Map<
     string,
@@ -257,11 +262,8 @@ export async function resolveSessionMessageReferencesForSend(
  */
 export function resolveSessionChipTitles(
   editor: Editor,
-  resolveTitle: (sessionId: string) => Promise<string | null> = resolvePastedSessionTitle,
-  resolveMessageText: (
-    sessionId: string,
-    clientId: string,
-  ) => Promise<string | null> = resolvePastedSessionMessageText,
+  resolveTitle: typeof resolvePastedSessionTitle = resolvePastedSessionTitle,
+  resolveMessageText: typeof resolvePastedSessionMessageText = resolvePastedSessionMessageText,
 ): void {
   void resolveSessionMessageReferencesForSend(editor, resolveMessageText);
   const pendingTargets = new Map<
@@ -276,7 +278,7 @@ export function resolveSessionChipTitles(
     if (target && !target.messageClientId) pendingTargets.set(attrs.path, target);
   });
   for (const [path, target] of pendingTargets) {
-    void resolveTitle(target.sessionId)
+    void resolveTitle(target.sessionId, target.deviceId)
       .then((value) => {
         const display = value ? sanitizeSessionChipTitle(value) : '';
         if (!display || editor.isDestroyed) return;

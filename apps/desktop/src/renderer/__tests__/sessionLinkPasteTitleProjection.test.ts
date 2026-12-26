@@ -18,7 +18,7 @@ vi.mock('@/lib/sessionService', () => ({
   get: (...args: unknown[]) => sessionGet(...args),
 }));
 
-const getMergedRemoteSessions = vi.fn(() => [] as Array<{ id: string; title: string }>);
+const getMergedRemoteSessions = vi.fn(() => [] as Array<{ id: string; title: string; deviceLinkDeviceId?: string }>);
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
   remoteProjectsStore: {
     getVisibleMergedRemoteSessions: () => getMergedRemoteSessions(),
@@ -61,6 +61,23 @@ describe('resolvePastedSessionTitle — 哨兵投影', () => {
     ]);
 
     await expect(resolvePastedSessionTitle(SESSION_ID)).resolves.toBe(UNNAMED);
+  });
+
+  // Unit: 粘贴标题会进入发送正文。旧用例只有单机，不能发现跨设备同名时误读本机。
+  it('指定来源时只展示目标设备的标题，目标缺失时不读本机', async () => {
+    vi.stubGlobal('window', { electronAPI: { getDeviceId: async () => 'here' } });
+    try {
+      sessionGet.mockResolvedValue({ title: '本机' });
+      getMergedRemoteSessions.mockReturnValue([
+        { id: SESSION_ID, deviceLinkDeviceId: 'other', title: '另一台' },
+        { id: SESSION_ID, deviceLinkDeviceId: 'mac', title: '目标' },
+      ]);
+      await expect(resolvePastedSessionTitle(SESSION_ID, 'mac')).resolves.toBe('目标');
+      await expect(resolvePastedSessionTitle(SESSION_ID, 'missing')).resolves.toBeNull();
+      expect(sessionGet).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('远程镜像也查不到 → 保持 null(chip 停在短 ID,序列化走裸 href)', async () => {

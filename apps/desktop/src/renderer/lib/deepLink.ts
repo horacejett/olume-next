@@ -1,21 +1,12 @@
-/**
- * deepLink (renderer) — cindy:// (+ 历史 xdt-maker://) URL 拼装 helper
- *
- * scheme 单点在 shared/deepLinkSchemes.ts(事实源 @cindy/maker-shared 的
- * brand-identity):**生成一律主 scheme cindy://,解析主 + 历史 scheme 都认**
- * (存量消息里复制的 xdt-maker:// 老链接不能死)。
- * 解析在 main 端做（src/main/deepLink.ts），renderer 只需要"复制深度链接"
- * 时把 sessionId / workingDir 拼成可粘贴的字符串。两端实现是 pure function、
- * 等价镜像，没必要走 IPC 跨进程拉。
- */
-
+/** 主进程、消息预览和编辑器共用 OLUME 深链协议与指定设备的校验规则。 */
+import { parseSessionQueryParam, validDeviceSession } from '../../shared/sessionLinkTarget';
 import {
   DEEP_LINK_URL_PREFIX,
   DEEP_LINK_SCHEME_RE_GROUP,
   stripDeepLinkPathPrefix,
 } from '../../shared/deepLinkSchemes';
 
-/** 生成侧前缀(cindy://)。解析侧不要 startsWith 它——用 stripDeepLinkPathPrefix。 */
+/** 生成侧前缀。解析侧不要 startsWith 它——用 stripDeepLinkPathPrefix。 */
 const URL_PREFIX = DEEP_LINK_URL_PREFIX;
 const SESSION_PREFIX = `${URL_PREFIX}session/`;
 
@@ -83,8 +74,7 @@ export const SESSION_DEEP_LINK_RE_SOURCE =
   `${DEEP_LINK_SCHEME_RE_GROUP}:\\/\\/session\\/[A-Za-z0-9%~_-]+(?:\\?[A-Za-z0-9%&=~._-]*)?`;
 
 /**
- * 项目深链 `<scheme>://project/<urlencoded-workingDir>` 的匹配正则源
- * (cindy / xdt-maker 双 scheme)。
+ * 项目深链 `<scheme>://project/<urlencoded-workingDir>` 的匹配正则源。
  * workingDir 经 strictEncodeURIComponent(空格、`/`、CJK、`!'()*` 全部转
  * %XX),白名单排除裸 `()` `'`(不吞 markdown `[..](..)` 定界符与英文引号)
  * ——本端生成的深链经严格编码永不含这些裸字符;外部手拼的含裸括号链接
@@ -148,13 +138,12 @@ export interface SessionDeepLinkTarget {
   sessionId: string;
   /** `?message=<clientId>` 锚点;无锚点 / 锚点值非法时为 null(sessionId 仍有效)。 */
   messageClientId: string | null;
-  /** `?device=<deviceId>` 冻结的会话归属设备;旧格式深链 / 参数值非法时为 null。 */
+  /** `?device=<deviceId>` 冻结的会话归属设备;仅未指定来源时为 null。 */
   deviceId: string | null;
 }
 
 /**
- * 解析 `<scheme>://session/<id>[?message=<clientId>]`(cindy / xdt-maker
- * 双 scheme 都认,按实际命中的前缀长度切片)。
+ * 解析会话、可选消息锚点及设备。来源有歧义时整条链接失效。
  * 非本形态 / sessionId 为空或解码失败 → null。
  *
  * 手解而不用 `new URL()`:WHATWG URL 对 non-special scheme 的 host/pathname
@@ -175,29 +164,13 @@ export function parseSessionDeepLinkHref(href: string): SessionDeepLinkTarget | 
     return null;
   }
   if (!sessionId) return null;
-  let messageClientId: string | null = null;
-  let deviceId: string | null = null;
-  if (queryIdx >= 0) {
-    const query = noHash.slice(queryIdx + 1);
-    for (const pair of query.split('&')) {
-      const eqIdx = pair.indexOf('=');
-      if (eqIdx <= 0) continue;
-      const key = pair.slice(0, eqIdx);
-      if (key !== 'message' && key !== 'device') continue;
-      if (key === 'message' ? messageClientId !== null : deviceId !== null) continue;
-      const rawValue = pair.slice(eqIdx + 1);
-      if (!rawValue) continue;
-      try {
-        const decoded = decodeURIComponent(rawValue);
-        if (!decoded) continue;
-        if (key === 'message') messageClientId = decoded;
-        else deviceId = decoded;
-      } catch {
-        // 参数编码非法 → 按无该参数处理,不拖累整条链接
-      }
-    }
-  }
-  return { sessionId, messageClientId, deviceId };
+  const deviceId = parseSessionQueryParam(rest, 'device');
+  if (deviceId === null || (deviceId !== undefined && !validDeviceSession(sessionId, deviceId))) return null;
+  return {
+    sessionId,
+    messageClientId: parseSessionQueryParam(rest, 'message') ?? null,
+    deviceId: deviceId ?? null,
+  };
 }
 
 /**

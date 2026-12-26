@@ -108,18 +108,14 @@ describe('session deep link device parameter', () => {
     expect(buildSessionMessageDeepLink('abc', 'm1', {})).toBe('olume-next://session/abc?message=m1');
   });
 
-  it('ignores empty or malformed device values but keeps the rest of the link', () => {
-    expect(parseSessionDeepLinkHref('olume-next://session/abc?device=')).toEqual({
-      sessionId: 'abc',
-      messageClientId: null,
-      deviceId: null,
-    });
-    expect(parseSessionDeepLinkHref('olume-next://session/abc?device=%ZZ&message=m1')).toEqual({
-      sessionId: 'abc',
-      messageClientId: 'm1',
-      deviceId: null,
-    });
-  });
+  // Unit: device 曾与可忽略的 message 一起降级，坏链接会选中本机同名会话。
+  // 沿用主进程 deepLink 的入参，覆盖渲染器粘贴、预览与点击共用的解析入口。
+  it.each(['device', 'device=', 'device=%ZZ', 'device=local', 'device=all', 'device=mac&device=pc',
+    'device=a%3A%3Ab', 'device=' + 'a'.repeat(257), 'device=%20mac', 'device=mac&%64evice=pc'])(
+    'rejects an invalid or ambiguous device instead of looking up a local message (%s)', query => {
+      expect(parseSessionDeepLinkHref('olume-next://session/abc?message=m1&' + query)).toBeNull();
+    },
+  );
 
   it('is fully matched by the free-text session link pattern', () => {
     const href = buildSessionMessageDeepLink('abc', 'm1', { deviceId: 'dev-1' });

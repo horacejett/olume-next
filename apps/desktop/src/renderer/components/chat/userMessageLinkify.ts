@@ -10,7 +10,6 @@ import {
   findMarkdownLabelStart,
   unescapeMarkdownLabelBrackets,
 } from '@/lib/deepLink';
-import { stripDeepLinkPathPrefix } from '../../../shared/deepLinkSchemes';
 
 /**
  * Combined linkify pattern: matches either
@@ -127,12 +126,9 @@ export function findLinkifyMatches(text: string): LinkifyMatch[] {
   }
   SESSION_URL_RE.lastIndex = 0;
   while ((m = SESSION_URL_RE.exec(text)) !== null) {
-    // Strip trailing English punctuation glued to the link, then reject
-    // empty-id matches by slicing at the *actually matched* scheme prefix —
-    // cindy:// and legacy xdt-maker:// differ in length, so a fixed-literal
-    // slice would cut at the wrong offset.
+    // 裸链接和 Markdown 共用设备校验，不能将无效来源解析为同名本机会话。
     const trimmed = m[0].replace(/[.,;:!?]+$/, '');
-    if (!stripDeepLinkPathPrefix(trimmed, 'session/')) continue;
+    if (!parseSessionDeepLinkHref(trimmed)) continue;
     matches.push({
       kind: 'session',
       index: m.index,

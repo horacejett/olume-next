@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 
 import { projectDraftSessionTitle } from '@cindy/maker-shared/session-title';
 
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { cn } from '@/lib/utils';
 import { useOptionalAuthDeviceId } from '@/contexts/AuthContext';
 import { parseSessionDeepLinkHref } from '@/lib/deepLink';
@@ -58,7 +59,12 @@ function compactMessageLinkLabel(text: string): string {
   return `${compact.slice(0, MESSAGE_LINK_LABEL_MAX - 1)}…`;
 }
 
-export function SessionLinkChip({ href, label }: SessionLinkChipProps) {
+export function SessionLinkChip(props: SessionLinkChipProps) {
+  // A recycled row may retain the same session and message IDs on a different device.
+  return <SessionTargetChip key={props.href} {...props} />;
+}
+
+function SessionTargetChip({ href, label }: SessionLinkChipProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const localDeviceId = useOptionalAuthDeviceId();
@@ -89,10 +95,11 @@ export function SessionLinkChip({ href, label }: SessionLinkChipProps) {
     setFetchedTitle(null);
     if (!sessionId || messageClientId || explicitLabel || targetsOtherDevice) return;
     let cancelled = false;
+    const owner = getDataOwnerGeneration();
     sessionService
       .get(sessionId)
       .then((session) => {
-        if (!cancelled && session.title?.trim()) setFetchedTitle(session.title.trim());
+        if (!cancelled && isDataOwnerGenerationCurrent(owner) && session.title?.trim()) setFetchedTitle(session.title.trim());
       })
       .catch(() => {
         // 本地库没有(远程 / 未知会话)→ 静默,走 remote 镜像 / 短 ID 降级。
@@ -106,7 +113,7 @@ export function SessionLinkChip({ href, label }: SessionLinkChipProps) {
     setMessageText(null);
     if (!sessionId || !messageClientId) return;
     let cancelled = false;
-    resolveSessionMessageText(sessionId, messageClientId)
+    resolveSessionMessageText(sessionId, messageClientId, targetDeviceId)
       .then((text) => {
         if (!cancelled && text) setMessageText(text);
       })
@@ -116,7 +123,7 @@ export function SessionLinkChip({ href, label }: SessionLinkChipProps) {
     return () => {
       cancelled = true;
     };
-  }, [sessionId, messageClientId]);
+  }, [sessionId, messageClientId, targetDeviceId]);
 
   const targetOrigin = targetDeviceId ?? (sessionId && remoteProjectsStore.getSessionDeviceId(sessionId));
   const remoteSession = remoteSessions.find((s) => s.id === sessionId &&
@@ -125,13 +132,15 @@ export function SessionLinkChip({ href, label }: SessionLinkChipProps) {
   const openTarget = async (separate: boolean) => {
     if (!target || !sessionId) return;
     const navigationRequestVersion = ++navigationRequestVersionRef.current;
+    const owner = getDataOwnerGeneration();
+    const active = () => navigationRequestVersionRef.current === navigationRequestVersion && isDataOwnerGenerationCurrent(owner);
     const resolveTargetRoute = async () => {
       let deviceId = targetDeviceId ?? remoteProjectsStore.getSessionDeviceId(sessionId);
       if (deviceId) {
         const selfDeviceId = localDeviceId ?? (await window.electronAPI.getDeviceId());
-        if (navigationRequestVersionRef.current !== navigationRequestVersion) return null;
+        if (!active() || !selfDeviceId) return null;
         const known = remoteProjectsStore.getSessionDeviceId(sessionId);
-        if (deviceId === selfDeviceId || deviceId === 'local') {
+        if (deviceId === selfDeviceId) {
           if (known) throw new Error('Conflicting local session origin');
           deviceId = undefined;
         } else {
@@ -157,7 +166,7 @@ export function SessionLinkChip({ href, label }: SessionLinkChipProps) {
     // 会 miss → 远程 Orca 会话被当普通会话路由,后续 redirect 会丢 searchJump 锚点。
     // 把远程镜像里的 session 对象直接传入,让 Orca 路由一步到位(Codex review P2)。
     await resolveTargetRoute().then((route) => {
-      if (!route || navigationRequestVersionRef.current !== navigationRequestVersion) return;
+      if (!route || !active()) return;
       reportSessionNavigation?.(sessionId, getSessionRouteOwnerId(route) ?? sessionId);
       navigate(
         route,
