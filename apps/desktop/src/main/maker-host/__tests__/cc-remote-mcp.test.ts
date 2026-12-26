@@ -15,7 +15,7 @@ import {
   CODEX_DISABLED_BUILTIN_PLUGIN_IDS_KEY,
   isFrozenBuiltinPluginAllowed,
 } from '../../mcp-integrations/codexBuiltinToolPolicy.js';
-import { buildCcRemoteHttpMcpServers, prepareCcRemoteQueryMcp } from '../cc-remote-mcp.js';
+import { buildCcRemoteHttpMcpServers, ccDirectoryReattachPolicy, prepareCcRemoteQueryMcp } from '../cc-remote-mcp.js';
 import { isBotToolsetAvailableOnTarget } from '../../../shared/botRemoteCapabilities.js';
 import { resolveBotAllowedBuiltinPluginIds } from '../plugins/types.js';
 
@@ -56,6 +56,19 @@ function fakeBridge() {
 }
 
 const HOST = { id: 'host-1' } as unknown as RemoteHost;
+
+it('never attaches to a stale SSH query when grants are changed or revoked across a restart', () => {
+  const normal = ccDirectoryReattachPolicy({}, 'disabled');
+  expect(normal.forceFresh).toBe(false);
+  const active = ccDirectoryReattachPolicy({ additionalDirectories: ['/srv/private'] }, 'disabled');
+  expect(active.forceFresh).toBe(true);
+  expect(active.marker).toBeTruthy();
+  expect(active.marker).not.toContain('/srv/private');
+  expect(ccDirectoryReattachPolicy({ additionalDirectories: ['/srv/other'] }, active.marker!).forceFresh).toBe(true);
+  const revoked = ccDirectoryReattachPolicy({}, active.marker!);
+  expect(revoked.forceFresh).toBe(true);
+  expect(revoked.marker).toBeUndefined();
+});
 
 describe('prepareCcRemoteQueryMcp', () => {
   it.each(['bridge', 'forward', 'token', 'missing-helper', 'policy', 'instance'] as const)(

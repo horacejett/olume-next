@@ -20,6 +20,7 @@
  *  - renderer 不感知 thread_id / app-server 任何概念
  */
 
+import { scopedDirectoryGrants, type RemoteDirectoryGrant } from '../shared/host-directory-grants.js';
 import {
   codexUserAgentAtLeast,
   supportsCodexThreadRollback,
@@ -14524,8 +14525,9 @@ assertRouteCurrent();
         }
       },
 
-      async setExtraDirs(newDirs: string[], libraryRoot?: string | null) {
+      async setExtraDirs(newDirs: string[], libraryRoot?: string | null, grant?: RemoteDirectoryGrant) {
         if (reviewMode) return;
+        newDirs = scopedDirectoryGrants(opts.remoteHostId, newDirs, grant);
         // 低版本不得假授权:setExtraDirs 非空必须闸 app-server ≥0.144.6,抛错留给宿主记 not-granted。
         if (newDirs.length > 0 && !readonlyReferenceDirsSupported) {
           throw new Error(
@@ -14542,8 +14544,9 @@ assertRouteCurrent();
         log.debug('setExtraDirs', { count: mutableExtraDirs.length });
       },
 
-      async setWritableDirs(newDirs: string[]) {
+      async setWritableDirs(newDirs: string[], grant?: RemoteDirectoryGrant) {
         if (reviewMode) return;
+        newDirs = scopedDirectoryGrants(opts.remoteHostId, newDirs, grant);
         if (newDirs.length > 0 && !readonlyReferenceDirsSupported) {
           throw new Error(
             `Codex writable directories require app-server 0.144.6 or newer (current: ${initResp.userAgent ?? 'unknown'})`,

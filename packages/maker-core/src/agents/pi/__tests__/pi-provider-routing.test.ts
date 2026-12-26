@@ -7489,7 +7489,8 @@ describe("Pi provider-aware model routing", () => {
     expect(captured.args).toEqual([]);
   });
 
-  it("rejects switching a running remote Pi session to a local-only OpenAI context profile", async () => {
+  async function startRemoteGatewaySession(sessionId: string) {
+    const snapshots: { readOnlyRoots: string[]; writableRoots: string[] }[] = [];
     const remoteStub: import("../transport.js").PiTransport = {
       writeLine: async () => {},
       onLine: () => () => {},
@@ -7530,7 +7531,9 @@ describe("Pi provider-aware model routing", () => {
       getRemotePiTransport: async () => remoteStub,
       getRemotePiFileOps: () => ({
         mkdirp: async () => {},
-        writeFile: async () => {},
+        writeFile: async (file, text) => {
+          if (file.includes('/perm-')) snapshots.push(JSON.parse(String(text)));
+        },
         stat: async () => ({ isFile: true }),
         rm: async () => {},
         listDir: async () => [],
@@ -7539,13 +7542,34 @@ describe("Pi provider-aware model routing", () => {
       }),
     });
     const handle = await agent.startSession({
-      sessionId: "remote-gateway-context-profile-switch",
+      sessionId,
       workingDir: cwd,
       model: "gateway-model",
       providerId: "xd",
       remoteHostId: "remote-host",
     });
 
+    return { handle, snapshots };
+  }
+
+  it("SSH project grants: only writes the matching host subset to the Pi permission file", async () => {
+    const { handle, snapshots } = await startRemoteGatewaySession("ssh-project");
+    try {
+      await handle.setExtraDirs!(['/controller/ref', '/srv/ref'], null, { hostId: 'remote-host', directories: ['/srv/ref'] });
+      await handle.setWritableDirs!(['/controller/out', '/srv/out'], { hostId: 'remote-host', directories: ['/srv/out'] });
+      expect(snapshots.at(-1)).toMatchObject({ readOnlyRoots: ['/srv/ref'], writableRoots: ['/srv/out'] });
+      expect(JSON.stringify(snapshots)).not.toContain('/controller/');
+      await expect(handle.setWritableDirs!(['/x'], { hostId: 'other', directories: ['/x'] })).rejects.toThrow();
+      await handle.setWritableDirs!([], { hostId: 'remote-host', directories: [] });
+      await handle.setExtraDirs!([], null, { hostId: 'remote-host', directories: [] });
+      expect(snapshots.at(-1)).toMatchObject({ readOnlyRoots: [], writableRoots: [] });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("rejects switching a running remote Pi session to a local-only OpenAI context profile", async () => {
+    const { handle } = await startRemoteGatewaySession("remote-gateway-context-profile-switch");
     captured.requests.length = 0;
     await expect(
       handle.setModel!("chatgpt/gpt-5.6-sol[1m]", { providerId: "openai" }),

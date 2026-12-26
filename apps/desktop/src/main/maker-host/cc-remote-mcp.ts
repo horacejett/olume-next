@@ -305,6 +305,20 @@ const CC_DISABLED_GENERATION = 'disabled';
 
 export const CC_MCP_DISABLED_FINGERPRINT = CC_DISABLED_GENERATION;
 
+// A detached SDK Query retains its startup roots. Store only a marker, never
+// SSH paths, so even a desktop restart followed by revocation forces a rebuild.
+const CC_DIRECTORY_GRANTS = 'project-directories';
+export function ccDirectoryReattachPolicy(
+  params: Record<string, unknown>,
+  previous: string | null,
+) {
+  const granted = Array.isArray(params.additionalDirectories) && params.additionalDirectories.length > 0;
+  return {
+    forceFresh: granted || previous === CC_DIRECTORY_GRANTS,
+    marker: granted ? CC_DIRECTORY_GRANTS : undefined,
+  };
+}
+
 type CcFreshPrefs = Record<string, string>;
 
 function ccFreshPrefsPath(): string {

@@ -1,4 +1,5 @@
 import { getPiExtensionUiCapability } from './extension-ui-capabilities.js';
+import { scopedDirectoryGrants, type RemoteDirectoryGrant } from '../shared/host-directory-grants.js';
 import { parsePiManagementArgs, parsePiManagementText } from './managed-command.js';
 import { canonicalSkillPath, snapshotDisabledSkillLaunch, currentDisabledSkillLaunchPaths, extendDisabledSkillLaunchPaths, type DisabledSkillLaunchSnapshot } from '../shared/skill-activation.js';
 /**
@@ -8315,8 +8316,9 @@ export class PiAgent extends BaseAgent {
         }
       },
 
-      async setExtraDirs(dirs: string[], libraryRoot?: string | null): Promise<void> {
+      async setExtraDirs(dirs: string[], libraryRoot?: string | null, grant?: RemoteDirectoryGrant): Promise<void> {
         if (reviewMode) return;
+        dirs = scopedDirectoryGrants(opts.remoteHostId, dirs, grant);
         await writePermissionSnapshotOrFailClosed({
           ...requestedPermissionSnapshot,
           readOnlyRoots: [...dirs],
@@ -8324,8 +8326,9 @@ export class PiAgent extends BaseAgent {
         });
       },
 
-      async setWritableDirs(dirs: string[]): Promise<void> {
+      async setWritableDirs(dirs: string[], grant?: RemoteDirectoryGrant): Promise<void> {
         if (reviewMode) return;
+        dirs = scopedDirectoryGrants(opts.remoteHostId, dirs, grant);
         await writePermissionSnapshotOrFailClosed({
           ...requestedPermissionSnapshot,
           writableRoots: [...dirs],

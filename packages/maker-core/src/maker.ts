@@ -946,6 +946,9 @@ export class Maker {
         });
       } else handle = await (agent ?? this.requireAgent(opts.agentKind)).startSession({
         ...startOpts,
+        // Persisted task paths belong to the controller. SSH project grants
+        // arrive separately, scoped to the active host, before the first turn.
+        ...(startOpts.remoteHostId ? { extraDirs: [], writableDirs: [] } : {}),
         sessionId: id,
         sessionInstanceId,
         // 强制由 Maker 注入持久化 CAS，不能信任外部 CreateSessionOptions 自带回调。

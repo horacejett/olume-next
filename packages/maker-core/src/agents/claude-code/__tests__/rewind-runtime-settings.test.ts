@@ -281,6 +281,59 @@ afterEach(async () => {
 });
 
 describe('ClaudeCodeAgent runtime settings during rewind window', () => {
+  it('routes the first local project prompt through approval when changing an OAuth Auto query', async () => {
+    process.env.CLAUDE_CONFIG_DIR = await makeTempDir();
+    const workingDir = await makeTempDir();
+    const reference = await makeTempDir();
+    const deps = createDeps();
+    deps.auth.getState = async () => ({ authenticated: true, authSource: 'oauth' });
+    sdkMock.query.mockReturnValueOnce(createFakeQuery()).mockReturnValueOnce(createFakeQuery());
+    const handle = await new ClaudeCodeAgent(deps).startSession({
+      sessionId: 'local-grants', model: 'claude-opus-4-6', providerId: 'anthropic', workingDir, permissionMode: 'auto',
+    });
+    try {
+      expect(sdkMock.query.mock.calls[0]![0].options.permissionMode).toBe('auto');
+      await handle.setExtraDirs!([reference]);
+      await handle.send({ type: 'user', content: 'inspect the reference' });
+      expect(sdkMock.query.mock.calls[1]![0].options).toMatchObject({
+        additionalDirectories: [reference], permissionMode: 'default',
+      });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it.each([undefined, 'saved-sdk-session'])('SSH project grants: rebuilds with authorized roots (resume %s)', async (resumeSessionId) => {
+    const starts: Record<string, unknown>[] = [];
+    const queries: ReturnType<typeof createFakeQuery>[] = [];
+    const agent = new ClaudeCodeAgent({
+      ...createDeps(),
+      remoteCcQueryFactory: async ({ startParams }) => {
+        starts.push(startParams);
+        const query = createFakeQuery();
+        queries.push(query);
+        return query as never;
+      },
+    });
+    const handle = await agent.startSession({
+      sessionId: 'ssh-project', remoteHostId: 'build', model: 'claude-opus-4-6',
+      workingDir: '/srv/project', permissionMode: 'acceptEdits', resumeSessionId,
+    });
+    try {
+      expect(starts[0]).not.toHaveProperty('additionalDirectories');
+      await handle.setExtraDirs!(['/controller/ref', '/srv/ref'], null, { hostId: 'build', directories: ['/srv/ref'] });
+      await handle.setWritableDirs!(['/controller/out', '/srv/out'], { hostId: 'build', directories: ['/srv/out'] });
+      await handle.send({ type: 'user', content: 'inspect project' });
+      expect(starts).toHaveLength(2);
+      expect(starts[1]!.resumeSdkSessionId).toBe(resumeSessionId);
+      expect(starts[1]!.additionalDirectories).toEqual(['/srv/ref', '/srv/out']);
+      expect(queries[0]!.close).toHaveBeenCalled();
+      await expect(handle.setWritableDirs!(['/srv/output'], { hostId: 'other', directories: ['/srv/output'] })).rejects.toThrow();
+    } finally {
+      await handle.close();
+    }
+  });
+
   it('keeps the explicit standard override when a suppressed task restarts after relaxation', async () => {
     const policy = { isAllowed: () => true, isRequestAllowed: () => false, subscribe: () => () => {} };
     const { handle } = await startRewindableSession({ fastMode: false, fastModePolicy: policy });

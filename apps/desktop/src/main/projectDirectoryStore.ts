@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { throwIpcError } from './utils/ipcValidate.js';
 import { mkdir } from 'node:fs/promises';
 import { withCrossProcessLock } from './device-link/crossProcessLock.js';
 import { captureProjectRoot, resolvePersistedProjectRoot, type ProjectRootIdentity } from '@cindy/maker-core/project-root-identity';
@@ -216,6 +217,56 @@ export async function resolveAtResourceRoot(projects: string[], requested: strin
 
 export function readProjectDirectoryIdentities(projectKey: string): ProjectRootIdentity[] {
   return store.readStrict().directoryIdentities[projectKey] ?? [];
+}
+
+/** Resolve identities within this project only. A matching path in another project
+ * cannot approve a replacement here. Older registrations are pinned on first use.
+ */
+export async function assertProjectDirectoryIdentities(
+  projectKey: string,
+  entries: readonly ProjectDirectory[],
+  assertCurrent: () => void,
+): Promise<void> {
+  if (!projectKey.startsWith('local:') || !entries.length) return;
+  const changed = (): never => throwIpcError('WRITABLE_DIRECTORY_TARGET_CHANGED', 'Project directory changed');
+  const key = projectKeyComparisonKey(projectKey, process.platform);
+  const snapshot = store.readStrict();
+  const scope = Object.keys(snapshot.directories).find(candidate =>
+    projectKeyComparisonKey(candidate, process.platform) === key);
+  if (!scope || JSON.stringify(snapshot.directories[scope]) !== JSON.stringify(entries)) return changed();
+  const project = scope.slice(6);
+  const primary = rootKey(project);
+  const previous = snapshot.roots[primary];
+  const saved = snapshot.directoryIdentities[scope] ?? [];
+  const resolve = async (dir: string, identity?: ProjectRootIdentity) => {
+    if (identity && rootKey(identity.path) !== rootKey(dir)) return changed();
+    return (identity ? resolvePersistedProjectRoot(identity) : captureProjectRoot(dir)).catch(changed);
+  };
+  const root = await resolve(project, previous);
+  let migrate = !previous;
+  const attachments = await Promise.all(entries.map(({ path }) => {
+    const stored = saved.find(item => rootKey(item.path) === rootKey(path));
+    if (!stored) migrate = true;
+    return resolve(path, stored);
+  }));
+  assertCurrent();
+  const checkSnapshot = (value: RegisteredDirectories) => {
+    if (JSON.stringify(value.directories[scope]) !== JSON.stringify(entries)
+      || JSON.stringify(value.roots[primary]) !== JSON.stringify(previous)
+      || JSON.stringify(value.directoryIdentities[scope] ?? []) !== JSON.stringify(saved)) changed();
+  };
+  if (!migrate) {
+    store.invalidateIfChanged();
+    checkSnapshot(store.readStrict());
+    return;
+  }
+  await store.updateAtomic(({ value }) => {
+    checkSnapshot(value);
+    return {
+      roots: { ...value.roots, [primary]: root },
+      directoryIdentities: { ...value.directoryIdentities, [scope]: attachments },
+    };
+  }, { assertWritable: assertCurrent });
 }
 
 export async function setProjectDirectories(

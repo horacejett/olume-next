@@ -4166,7 +4166,7 @@ export function applyDirectoryGrants(
 ): Promise<string[] | void> {
   return withSendToSessionLock(sessionId, async () => {
     const [sourceRow] = await getDbClient()
-      .drizzle.select({ source: sessions.source })
+      .drizzle.select({ source: sessions.source, remoteHostId: sessions.remoteHostId })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .limit(1);
@@ -4175,6 +4175,9 @@ export function applyDirectoryGrants(
     }
     const maker = getMaker();
     const sess = maker.getSession(sessionId);
+    if (sourceRow?.remoteHostId || sess?.remoteHostId) {
+      throwIpcError('UNSUPPORTED_CAPABILITY', 'Manage SSH directories in project settings');
+    }
     const supported = axis === 'extraDirs'
       ? sess?.capabilities.extraDirs.supported
       : sess?.capabilities.writableDirs?.supported;

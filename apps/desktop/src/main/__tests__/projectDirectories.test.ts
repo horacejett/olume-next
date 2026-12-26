@@ -271,16 +271,46 @@ it('labels only the saved project subset for the matching SSH host, including re
   const key = 'remote:ssh-1:/srv/project';
   await setProjectDirectories(key, [{ path: '/srv/reference', access: 'read' }, { path: '/srv/output', access: 'write' }], () => {});
   const setExtraDirs = vi.fn(async () => {}), setWritableDirs = vi.fn(async () => {});
-  const session = { id: 'ssh-task', capabilities, setExtraDirs, setWritableDirs } as unknown as Session;
+  const session = { id: 'ssh-task', remoteHostId: 'ssh-1', capabilities, setExtraDirs, setWritableDirs } as unknown as Session;
   await applyProjectDirectoriesForTurn(session);
-  expect(setExtraDirs).toHaveBeenLastCalledWith(expect.any(Array), null,
+  expect(setExtraDirs).toHaveBeenLastCalledWith(['/srv/reference'], null,
     { hostId: 'ssh-1', directories: ['/srv/reference'] });
-  expect(setWritableDirs).toHaveBeenLastCalledWith(expect.any(Array),
+  expect(setWritableDirs).toHaveBeenLastCalledWith(['/srv/output'],
     { hostId: 'ssh-1', directories: ['/srv/output'] });
   await setProjectDirectories(key, [], () => {});
   await applyProjectDirectoriesForTurn(session);
-  expect(setExtraDirs).toHaveBeenLastCalledWith(expect.any(Array), null, { hostId: 'ssh-1', directories: [] });
-  expect(setWritableDirs).toHaveBeenLastCalledWith(expect.any(Array), { hostId: 'ssh-1', directories: [] });
+  expect(setExtraDirs).toHaveBeenLastCalledWith([], null, { hostId: 'ssh-1', directories: [] });
+  expect(setWritableDirs).toHaveBeenLastCalledWith([], { hostId: 'ssh-1', directories: [] });
+});
+
+it('does not apply project grants after a host change or on a linked device', async () => {
+  configureProjectDirectoryProbe(async (_host, name) => name);
+  h.row = { ...h.row, projectDir: '/srv/project', workingDir: '/srv/project', remoteHostId: 'build' };
+  await setProjectDirectories('remote:build:/srv/project', [{ path: '/srv/output', access: 'write' }], () => {});
+  const setWritableDirs = vi.fn(), setExtraDirs = vi.fn();
+  for (const remoteHostId of [null, 'other']) {
+    const session = { id: 'stale', remoteHostId, capabilities, setWritableDirs, setExtraDirs } as unknown as Session;
+    await expect(applyProjectDirectoriesForTurn(session)).rejects.toThrow('PRECONDITION_FAILED');
+  }
+  h.row.remoteHostId = null;
+  const session = { id: 'stale', remoteHostId: 'build', capabilities, setWritableDirs, setExtraDirs } as unknown as Session;
+  await expect(applyProjectDirectoriesForTurn(session)).rejects.toThrow('PRECONDITION_FAILED');
+  await applyProjectDirectoriesForTurn({ ...session, agentDeviceId: 'other-device' } as unknown as Session);
+  expect(setWritableDirs).not.toHaveBeenCalled();
+  expect(setExtraDirs).not.toHaveBeenCalled();
+});
+
+it('clears live grants on the original host if a saved project moves to another host', async () => {
+  configureProjectDirectoryProbe(async (_host, name) => name);
+  h.row = { ...h.row, projectDir: '/srv/project', workingDir: '/srv/project', remoteHostId: 'build' };
+  await setProjectDirectories('remote:build:/srv/project', [{ path: '/srv/output', access: 'write' }], () => {});
+  const setWritableDirs = vi.fn(), setExtraDirs = vi.fn();
+  const session = { id: 'live', remoteHostId: 'build', capabilities, setWritableDirs, setExtraDirs } as unknown as Session;
+  await applyProjectDirectoriesForTurn(session);
+  h.row.remoteHostId = 'other';
+  await expect(applyProjectDirectoriesForTurn(session)).rejects.toThrow('PRECONDITION_FAILED');
+  expect(setWritableDirs).toHaveBeenLastCalledWith([], { hostId: 'build', directories: [] });
+  expect(setExtraDirs).toHaveBeenLastCalledWith([], null, { hostId: 'build', directories: [] });
 });
 
 it('resolves SSH selections on their host and checks the saved physical path at each turn', async () => {
@@ -299,15 +329,53 @@ it('resolves SSH selections on their host and checks the saved physical path at 
   await setProjectDirectories(key, saved, () => {});
   h.row = { ...h.row, projectDir: '/work/project', workingDir: '/work/project', remoteHostId: 'build', extraDirs: null };
   const setWritableDirs = vi.fn();
-  const session = { id: 'remote-task', capabilities, setWritableDirs, setExtraDirs: vi.fn() } as unknown as Session;
+  const session = { id: 'remote-task', remoteHostId: 'build', capabilities, setWritableDirs, setExtraDirs: vi.fn() } as unknown as Session;
   targets['/links/art'] = '/data/other';
   await applyProjectDirectoriesForTurn(session);
   expect(setWritableDirs).toHaveBeenLastCalledWith(['/data/art'], { hostId: 'build', directories: ['/data/art'] });
   targets['/data/art'] = '/data/other';
   setWritableDirs.mockClear();
   await expect(applyProjectDirectoriesForTurn(session)).rejects.toThrow('TARGET_CHANGED');
-  expect(setWritableDirs).not.toHaveBeenCalled();
+  expect(setWritableDirs).toHaveBeenLastCalledWith([], { hostId: 'build', directories: [] });
 });
+
+it.each(['read', 'write', 'project', 'legacy'] as const)(
+  'revokes inherited permissions if a %s directory is replaced at the same path',
+  async (target) => {
+    h.owner = path.basename(await mkdtemp(path.join(h.root, 'identity-')));
+    const project = path.join(h.root, h.owner, 'project');
+    const read = path.join(h.root, h.owner, 'read');
+    const write = path.join(h.root, h.owner, 'write');
+    await Promise.all([project, read, write].map(dir => mkdir(dir)));
+    const key = 'local:' + project;
+    const entries = [{ path: read, access: 'read' }, { path: write, access: 'write' }] as const;
+    if (target === 'legacy') {
+      await writeFile(path.join(h.root, h.owner, 'project-directories.json'),
+        JSON.stringify({ directories: { [key]: entries } }));
+    } else {
+      await recordProjectRoot(await captureProjectRoot(project), () => {});
+      await setProjectDirectories(key, entries, () => {});
+    }
+    h.row = { ...h.row, projectDir: project, workingDir: project, extraDirs: '[]' };
+    const setWritableDirs = vi.fn(), setExtraDirs = vi.fn();
+    const session = { id: 'replace', capabilities, setWritableDirs, setExtraDirs } as unknown as Session;
+    await applyProjectDirectoriesForTurn(session);
+    expect(setWritableDirs.mock.lastCall?.[0]).toEqual([write]);
+    expect(setExtraDirs.mock.lastCall?.[0]).toEqual([read]);
+    const replaced = target === 'project' ? project : target === 'read' ? read : write;
+    await rename(replaced, replaced + '.old');
+    await mkdir(replaced);
+    await expect(applyProjectDirectoriesForTurn(session)).rejects.toThrow('TARGET_CHANGED');
+    expect(setWritableDirs.mock.lastCall?.[0]).toEqual([]);
+    expect(setExtraDirs.mock.lastCall?.[0]).toEqual([]);
+    await expect(applyProjectDirectoriesForTurn(session)).rejects.toThrow('TARGET_CHANGED');
+    expect(readProjectDirectories()[key]).toEqual(entries);
+    await rm(replaced, { recursive: true });
+    await rename(replaced + '.old', replaced);
+    await applyProjectDirectoriesForTurn(session);
+    expect(setWritableDirs.mock.lastCall?.[0]).toEqual([write]);
+  },
+);
 
 it('admits explicit owner registrations and their listed directories only', async () => {
   const registered = await captureProjectRoot(main);
