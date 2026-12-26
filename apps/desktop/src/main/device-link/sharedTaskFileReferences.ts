@@ -7,7 +7,8 @@ import { visit } from 'unist-util-visit';
 import { describeToolUse, createdPathsFromDescriptor } from '@cindy/maker-shared/tool-use-descriptor';
 import { parseMessageToolUse } from '@cindy/maker-shared/message-normalize';
 import { isContentToolFailureLike } from '@cindy/maker-shared/message-presentation';
-import { parseToolResultPayload } from '@cindy/maker-shared/payload-summary';
+import { isSubagentParentToolUseId } from '@cindy/maker-shared/message-render';
+import { parseToolResultPayload, extractTurnFiles, isDeliveryTool } from '@cindy/maker-shared/payload-summary';
 import { extractCommandOutputPathCandidates } from '../../shared/commandOutputPaths.js';
 import { findPathMatches } from '../../shared/bareFilePathTokens.js';
 import { getDbClient } from '../localDb/client/current.js';
@@ -24,6 +25,11 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 function decode(value: string): unknown {
   try { return JSON.parse(value); } catch { return value; }
+}
+
+function notPublicMain(meta: Record<string, unknown> | null): boolean {
+  return Boolean(meta?.parentToolUseId || meta?.parent_tool_use_id || meta?.failedSamplingAttempt || meta?.botPrivateReply
+    || (typeof meta?.parentUuid === 'string' && isSubagentParentToolUseId(meta.parentUuid)));
 }
 
 /** Transport success does not override a failure inside the tool's result. */
@@ -68,11 +74,13 @@ function references(content: unknown, role: string, includeText: boolean): strin
   if (role === 'tool_result') {
     // Display extractors also find URLs inside read/search/log output. Those
     // URLs are content, not authority; only explicit delivery fields count here.
-    const payload = parseToolResultPayload(typeof content === 'string' ? content : JSON.stringify(content));
+    const text = typeof content === 'string' ? content : JSON.stringify(content);
+    const payload = parseToolResultPayload(text);
     if (payload?._xdt_render_image === false) return [];
     const produced = Array.isArray(payload?.xdt_media_produced) ? payload.xdt_media_produced : [];
     const models = Array.isArray(payload?._xdt_model_files) ? payload._xdt_model_files.map((file) => record(file)?.url) : [];
-    return [...produced, ...models].filter((url): url is string => typeof url === 'string');
+    const delivered = [...extractTurnFiles('deliver_files', text), ...extractTurnFiles('ghost_call', text)];
+    return [...delivered.map(file => file.url), ...produced, ...models].filter((url): url is string => typeof url === 'string');
   }
   const result: string[] = [];
   // Persisted attachments have passed the host's input-reference admission and
@@ -168,20 +176,33 @@ export async function sharedTaskReferencesFile(
         // A URL in a failed result (including error diagnostics) is not delivery.
         // Pair with the live invocation so failure detection uses its tool kind.
         if (!row.toolUseId) continue;
-        const uses = await getDbClient().query<{ content: string }>(
-          `SELECT content FROM messages WHERE session_id = ? AND role = 'tool_use'
+        const uses = await getDbClient().query<{ content: string; agentMeta: string | null }>(
+          `SELECT content, agent_meta AS agentMeta FROM messages WHERE session_id = ? AND role = 'tool_use'
            AND rewind_at IS NULL AND tool_use_id = ? AND rowid < ?
            AND ${visibleHistory} ORDER BY rowid DESC LIMIT 1`,
           [capture.author.sessionId, row.toolUseId, row.rowid],
         );
         if (!capture.isCurrent()) return false;
         if (!uses.length) continue;
-        const tool = parseMessageToolUse({ role: 'tool_use', content: decode(uses[0].content) });
+        const invocation = decode(uses[0].content);
+        const tool = parseMessageToolUse({ role: 'tool_use', content: invocation });
         const descriptor = describeToolUse(tool.toolName, tool.input);
         // Native readers and shell commands can echo JSON-shaped file contents.
         // Their actual outputs are authorized via invocation output paths below;
         // delivery metadata is a contract of MCP/dynamic tool responses only.
-        if (descriptor.kind !== 'mcp' && descriptor.kind !== 'dynamic') continue;
+        const text = typeof content === 'string' ? content : JSON.stringify(content);
+        const machineName = record(invocation)?.mcpToolName;
+        const toolName = typeof machineName === 'string' ? machineName : tool.toolName;
+        const delivered = extractTurnFiles('deliver_files', text);
+        if (delivered.length && !isDeliveryTool(toolName)) continue;
+        const saved = extractTurnFiles('ghost_call', text);
+        if (delivered.length || saved.length) {
+          // Only a public main-task receipt matching the invoked tool can
+          // authorize an outside-workspace original. Never mix saved and sent.
+          const callMeta = uses[0].agentMeta ? record(decode(uses[0].agentMeta)) : null;
+          if ((row.agentMeta && !meta) || (uses[0].agentMeta && !callMeta) || notPublicMain(meta) || notPublicMain(callMeta)) continue;
+          if (saved.length && (delivered.length || !extractTurnFiles(toolName, text).some(file => file.delivery === 'saved'))) continue;
+        } else if (descriptor.kind !== 'mcp' && descriptor.kind !== 'dynamic') continue;
         if (toolResultFailed(content)) continue;
       }
       if (row.role === 'tool_use') {

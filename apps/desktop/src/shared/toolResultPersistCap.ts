@@ -25,7 +25,7 @@ export const TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX =
 /** Keep presentation references parseable; the full card lives in the card store.
  * Self-contained so the legacy inline DB worker can use the same implementation. */
 export function compactToolCardResult(text: string, limit: number): string | null {
-  if (!text.includes('"xdt_card_id"') && !text.includes('"xdt_anchor_card_id"')) return null;
+  if (!/"xdt_(?:card_id|anchor_card_id|delivered_files|saved_files)"/.test(text)) return null;
   try {
     const payload = JSON.parse(text);
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
@@ -33,6 +33,21 @@ export function compactToolCardResult(text: string, limit: number): string | nul
     for (const key of ['xdt_card_id', 'xdt_anchor_card_id']) {
       const value = payload[key];
       if (typeof value === 'string' && value.length > 0 && value.length <= 128) references[key] = value;
+    }
+    // The DB worker evaluates this function in isolation. Only retain receipts
+    // stamped by the host at the top level, never a plugin's nested result.
+    if (payload.ok === true && payload.isError !== true && payload.success !== false) {
+      for (const key of ['xdt_delivered_files', 'xdt_saved_files']) {
+        const files = payload[key];
+        if (!Array.isArray(files) || files.length === 0) continue;
+        const kept: unknown[] = [];
+        for (const file of files.slice(0, 20)) {
+          kept.push(file);
+          const projected = { ...references, [key]: kept, ok: true, truncated: true, preview: '' };
+          if (new TextEncoder().encode(JSON.stringify(projected)).length > limit) { kept.pop(); break; }
+        }
+        if (kept.length) references[key] = kept;
+      }
     }
     if (!Object.keys(references).length) return null;
     if (typeof payload.ok === 'boolean') references.ok = payload.ok;

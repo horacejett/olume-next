@@ -162,6 +162,7 @@ export interface DesktopMcpProvidersDeps {
   ensureRemoteInboxLink?(deviceId: string, preSend: () => void): Promise<void>;
   captureRemoteControlTargetAccess?(deviceId: string): () => void;
   machineDirectory?: { listDeviceDirectory(): Promise<HostDeviceDirectorySnapshot> };
+  statRemoteDelivery?: CindyGhostsHostDeps['statRemoteDelivery'];
   /** 插件文件交接只认活跃 Session 的实时权限；缺失时由 ghost.ts fail closed。 */
   getLiveSessionGrantState?: (
     sessionId: string,
@@ -1521,6 +1522,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
             withAccountAccess: (sessionId, work) => withAccountDataAccess(sessionId, work),
           },
           getAppVersion: deps.getAppVersion,
+          statRemoteDelivery: deps.statRemoteDelivery,
           getLiveSessionGrantState: deps.getLiveSessionGrantState,
           requestHostPermission: deps.requestHostPermission,
           createMediaDownloadContext: deps.createMediaDownloadContext,

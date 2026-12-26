@@ -25,6 +25,7 @@ import {
   sourcePathCandidatesFromDescriptor,
 } from '@cindy/maker-shared';
 
+import { extractTurnFiles } from '@cindy/maker-shared/payload-summary';
 import { extractCommandOutputPathCandidates } from '../../shared/commandOutputPaths';
 import { resolveToolFilePath } from './localPathResolver';
 import { basename } from './utils';
@@ -50,6 +51,8 @@ export interface GeneratedFileRef {
   /** 文档工具返回的轻量交付信息；普通源码文件没有此字段。 */
   artifact?: DocumentArtifactMetadata;
   /** true 仅表示同一 tool_use 有结构化 ok:true 结果，可用本轮 mtime 证明成功覆盖。 */
+  delivered?: boolean;
+  displayTitle?: string;
   artifactConfirmed?: boolean;
 }
 
@@ -85,6 +88,7 @@ export interface DocumentArtifactMetadata {
 
 interface ToolUseLike {
   role: string;
+  mcpToolName?: string;
   toolName?: string;
   toolInput?: unknown;
   toolUseId?: string;
@@ -437,5 +441,19 @@ export function collectGeneratedFiles(
       byKey.delete(dedupeKeyForPath(canonicalizeWindowsShape(resolveToolFilePath(raw, workingDir))));
     }
   }
-  return [...byKey.values()];
+  const delivered = new Map<string, GeneratedFileRef>();
+  for (const msg of messages) {
+    if (msg.role !== 'tool_use' || !msg.toolUseId) continue;
+    const result = resultByToolUseId.get(msg.toolUseId);
+    if (!result) continue;
+    for (const file of extractTurnFiles(msg.mcpToolName ?? msg.toolName ?? '', result)) {
+      const key = dedupeKeyForPath(file.path);
+      const ref: GeneratedFileRef = { ...byKey.get(key), path: file.path, source: 'tool', name: file.name, ready: true };
+      if (file.delivery === 'explicit') {
+        delivered.set(key, { ...ref, delivered: true, displayTitle: file.title });
+        byKey.delete(key);
+      } else if (!delivered.has(key)) byKey.set(key, ref);
+    }
+  }
+  return [...delivered.values(), ...byKey.values()];
 }

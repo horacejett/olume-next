@@ -39,6 +39,17 @@ const confirmedDocumentFile: GeneratedFileRef = {
 };
 
 describe('isLocalGeneratedFileInTurn', () => {
+  // A requested original predates the turn. Only an explicit delivery bypasses
+  // the timestamp heuristic. A missing or non-file entry must still disappear.
+  it('shows an existing delivered original and invalidates its cached title', () => {
+    const delivered = { ...toolFile, delivered: true, displayTitle: '巡检报告' };
+    const stat = { kind: 'file' as const, birthtimeMs: START - 60000, mtimeMs: START - 60000 };
+    expect(isLocalGeneratedFileInTurn(delivered, stat, START, END)).toBe(true);
+    expect(isLocalGeneratedFileInTurn(toolFile, stat, START, END)).toBe(false);
+    expect(generatedFileVisibleSignature(delivered)).not.toEqual(
+      generatedFileVisibleSignature({ ...delivered, displayTitle: '原始记录' }),
+    );
+  });
   it('accepts a tool-created file whose birthtime falls in the turn', () => {
     expect(
       isLocalGeneratedFileInTurn(

@@ -71,6 +71,7 @@ const {
 }));
 const releaseMutationMock = vi.fn();
 const appSessionBoundaryPendingMock = vi.fn(() => false);
+const activeOwnerScopeKeyMock = vi.fn(() => 'cloud:member-1:7');
 const appVersionMock = vi.fn(() => '2.3.4');
 const captureMutationOwnerMock = vi.fn(() => ({
   mode: 'local' as const,
@@ -123,6 +124,7 @@ vi.mock('../../appSessionState.js', () => ({
   ownerScopedUserDataPath: (...parts: string[]) => path.join(tmpUserData, ...parts),
   getActiveAppSession: () => ({ mode: 'cloud', dataOwnerId: 'member-1', generation: 7 }),
   isAppSessionBoundaryPending: appSessionBoundaryPendingMock,
+  activeOwnerScopeKey: activeOwnerScopeKeyMock,
 }));
 vi.mock('../../maker-host/logger-adapter.js', () => {
   const createMakerLogger = () => ({
@@ -141,9 +143,8 @@ vi.mock('../../logger.js', () => ({
   createLogger: () => ({ info: logInfoMock, warn: logWarnMock, error: () => {}, debug: () => {} }),
 }));
 // Claude 走建线闭包 ctx；Codex / Pi 用此 mock 模拟 HTTP bridge 的 ALS 恢复。
-vi.mock('@cindy/mcps', () => ({
-  authorizedSessionPathStillBound: async (dir: string, file: string) =>
-    (await vi.importActual<typeof import('@cindy/mcps')>('@cindy/mcps')).authorizedSessionPathStillBound(dir, file),
+vi.mock('@cindy/mcps', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@cindy/mcps')>(),
   getLiziMcpSessionContext: () => alsSessionContextMock(),
 }));
 
@@ -4160,5 +4161,80 @@ describe('model evaluation SDK loopback', () => {
     expect(await deps.callEvaluate!({ ...rerank, action: 'rerank' }))
       .toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
     expect(evaluation.sent).not.toHaveBeenCalled();
+  });
+});
+
+// Integration regression: a category entry without a host handler could never
+// deliver an existing file. Exercise SDK discovery through the live desktop
+// adapter and decode the exact receipt sent to a simulated mobile reader.
+describe('deliver_files desktop loopback', () => {
+  it.each([false, true])('delivers one copy of each original without an IM call (progressive=%s)', async progressiveDisclosure => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const { parseMessageToolUse } = await import('@cindy/maker-shared/message-normalize');
+    const { extractTurnFiles } = await import('@cindy/maker-shared/payload-summary');
+    const { projectMobileToolResult } = await import('../../device-link/mobileToolProjection.js');
+    const workingDir = fs.realpathSync(fs.mkdtempSync(path.join(tmpUserData, 'receipts-')));
+    const name = '巡检 #2 (原件).pdf';
+    const file = path.join(workingDir, name);
+    const original = Buffer.from('%PDF-1.4\n%test\n%%EOF');
+    fs.writeFileSync(file, original);
+    const ctx = { sessionId: 'session', sessionInstanceId: 'instance', agentKind: 'claude-code' as const, workingDir };
+    liveGrantStateMock.mockReturnValue({ workingDir, remoteHostId: null, isCurrent: () => true });
+    const deps = getCindyGhostsMcpDeps(ctx, { getLiveSessionGrantState: liveGrantStateMock });
+    const server = createCindyGhostsMcpServer({ ...deps, progressiveDisclosure });
+    const client = new Client({ name: 'delivery', version: '1' });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    await client.connect(ct);
+    try {
+      const names = (await client.listTools()).tools.map(tool => tool.name);
+      if (progressiveDisclosure) {
+        expect(names).not.toContain('deliver_files');
+        const listing = await client.callTool({ name: 'list_tools', arguments: { category: 'media' } });
+        expect(listing.content).toMatchObject([{ text: expect.stringContaining('"deliver_files"') }]);
+      } else expect(names).toContain('deliver_files');
+      const args = { files: [{ path: name, title: '巡检报告' }, { path: file }] };
+      const request = progressiveDisclosure
+        ? { name: 'call_tool', arguments: { name: 'deliver_files', args } }
+        : { name: 'deliver_files', arguments: args };
+      const result = await client.callTool(request);
+      expect(result.isError).toBeFalsy();
+      const text = (result.content as { text: string }[])[0].text;
+      const tool = parseMessageToolUse({ role: 'tool_use', content: { toolName: 'mcp:cindy:' + request.name, input: request.arguments } });
+      const refs = extractTurnFiles(tool.toolName, String(projectMobileToolResult(text)));
+      expect(refs).toMatchObject([{ path: file, name, title: '巡检报告', size: original.length }]);
+      const received = new URL(refs[0]!.url).searchParams.get('path');
+      expect(fs.readFileSync(received!)).toEqual(original);
+      expect(dispatchMock).not.toHaveBeenCalled();
+      appSessionBoundaryPendingMock.mockReturnValue(true);
+      expect((await client.callTool(request)).isError).toBe(true);
+    } finally {
+      await client.close();
+      await server.close();
+      fs.rmSync(workingDir, { recursive: true, force: true });
+    }
+  });
+
+  // A remote stat can span reconnect, revocation or switching owners. A stale
+  // request must not fall back to the controller's own workspace or issue a URL.
+  it.each(['owner', 'grant', 'workspace', 'host'])('rejects a changed %s', async change => {
+    const workingDir = '/active/task';
+    const ctx = { sessionId: 's', sessionInstanceId: 'i', agentKind: 'claude-code' as const, workingDir, remoteHostId: 'remote' };
+    let current = true;
+    liveGrantStateMock.mockReturnValue({
+      workingDir: change === 'workspace' ? '/other' : workingDir,
+      remoteHostId: change === 'host' ? 'other' : ctx.remoteHostId, isCurrent: () => current,
+    });
+    const statRemoteDelivery = vi.fn(async () => {
+      if (change === 'owner') activeOwnerScopeKeyMock.mockReturnValueOnce('cloud:member-2:8');
+      if (change === 'grant') current = false;
+      return { type: 'file', size: 200 };
+    });
+    const deps = getCindyGhostsMcpDeps(ctx, { getLiveSessionGrantState: liveGrantStateMock, statRemoteDelivery });
+    const receipt = await deps.deliverFiles!([{ path: 'a.pdf' }]);
+    expect(receipt.ok).toBe(false);
+    expect(receipt).not.toHaveProperty('xdt_delivered_files');
+    expect(statRemoteDelivery).toHaveBeenCalledTimes(['owner', 'grant'].includes(change) ? 1 : 0);
   });
 });

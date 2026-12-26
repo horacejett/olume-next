@@ -297,6 +297,12 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     ].join(' '),
   },
   {
+    key: 'file-delivery',
+    title: '在对话里交付文件',
+    oneLiner: '用 deliver_files 交付 PDF、文档、压缩包等原件。',
+    detail: '传 files 数组，每项提供 path 和可选的 title。一次 1–20 份，每份最多 100 MiB。用任务相对路径或绝对路径。回复中简述内容即可。只是给用户看的图片用 media 的 import_image 放进正文，用户要保存原图时才用这里。外部 IM 发送仍使用对应渠道的工具。',
+  },
+  {
     key: 'ai-art',
     title: 'AI 绘画 / 视频生成',
     oneLiner: '在对话里生成图片、编辑参考图或生成视频，使用当前已启用的媒体模型。',
