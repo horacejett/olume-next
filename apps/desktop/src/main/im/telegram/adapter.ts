@@ -232,6 +232,7 @@ export function buildTelegramAdapter(
         // 注入可借 owner 轮次把其它 lane 的历史检索出来回帖泄漏。owner 要跨
         // lane 查, 走私聊(检索类调用无强确认卡, 不能靠确认兜底)。
         access: lane ? 'lane' : 'owner',
+        ...(lane && !event.speaker?.isOwner ? { isCurrent: telegramIm.captureGroupAccess(lane.chatId) } : {}),
         provider,
         lane: lane ? { provider, chatId: lane.chatId, threadId: lane.threadId } : null,
       };

@@ -82,6 +82,7 @@ function installApi(payload: BotImConnectionListPayload) {
 let groupsApi: {
   listGroups?: ReturnType<typeof vi.fn>;
   setGroupActivation?: ReturnType<typeof vi.fn>;
+  setGroupMembers?: ReturnType<typeof vi.fn>;
 } = {};
 
 /** 隐藏任务小节的 IPC(可选: 旧 preload 没有时整节不显示)。 */
@@ -315,6 +316,32 @@ describe('BotChannelsPage', () => {
     render(<BotChannelsPage bot={mia} />);
     await screen.findByText('bots.channels.remove');
     expect(screen.queryByRole('switch', { name: 'bots.channels.feishuReply.progressCard' })).toBeNull();
+  });
+
+  // Upstream group member checkbox via the actual BOT settings card.
+  it('saves pending Telegram approvals and revokes them separately from always-on', async () => {
+    const save = vi.fn()
+      .mockResolvedValueOnce({ status: 'approved', revision: 'second' })
+      .mockResolvedValueOnce({ status: 'denied', revision: 'third' });
+    groupsApi = {
+      listGroups: vi.fn(async () => ({ connectionId: 'a1b2c3d4e5f6', groups: [{
+        chatId: '-1001', chatName: 'Ops', activation: 'always', approval: { status: 'pending', revision: 'first' },
+      }] })),
+      setGroupActivation: vi.fn(),
+      setGroupMembers: save,
+    };
+    installApi({ connections: [connection()] });
+    render(<BotChannelsPage bot={mia} />);
+    const check = () => screen.getByRole('checkbox', { name: /members.label/ }) as HTMLInputElement;
+    await screen.findByText('settings.telegramBot.groups.members.pending');
+    expect(check().checked).toBe(false);
+    fireEvent.click(check());
+    await waitFor(() => expect(check().checked).toBe(true));
+    expect(save).toHaveBeenCalledWith({ id: 'a1b2c3d4e5f6', chatId: '-1001', members: true, revision: 'first' });
+    fireEvent.click(check());
+    await waitFor(() => expect(check().checked).toBe(false));
+    expect(save).toHaveBeenCalledWith({ id: 'a1b2c3d4e5f6', chatId: '-1001', members: false, revision: 'second' });
+    expect(groupsApi.setGroupActivation).not.toHaveBeenCalled();
   });
 
   it('lets the owner switch a known group to always-on per connection, and hides the section without groups', async () => {

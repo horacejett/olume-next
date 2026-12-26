@@ -2532,8 +2532,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('telegramBot:set-persona', payload),
     // 群聊节: 已知群 + per-chat 参与模式(仅@ / 全响应·自主判断)。
     listGroups: (): Promise<{
-      groups: Array<{ chatId: string; chatName: string | null; activation: 'mention' | 'always' }>;
+      groups: import('../shared/botImConnection').BotImConnectionGroup[];
     }> => ipcRenderer.invoke('telegramBot:list-groups'),
+    setGroupMembers: (payload: import('../shared/botImConnection').TelegramGroupMemberPatch): Promise<import('../shared/botImConnection').TelegramGroupApproval> =>
+      ipcRenderer.invoke('telegramBot:set-group-activation', payload),
     setGroupActivation: (payload: {
       chatId: string;
       mode: 'mention' | 'always';
@@ -2562,6 +2564,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       id: string;
     }): Promise<import('../shared/botImConnection').BotImConnectionGroupsPayload> =>
       ipcRenderer.invoke('botImConnection:list-groups', payload),
+    setGroupMembers: (payload: import('../shared/botImConnection').TelegramGroupMemberPatch & { id: string }): Promise<import('../shared/botImConnection').TelegramGroupApproval> =>
+      ipcRenderer.invoke('botImConnection:set-group-activation', payload),
     setGroupActivation: (payload: {
       id: string;
       chatId: string;

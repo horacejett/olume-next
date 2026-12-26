@@ -102,11 +102,24 @@ export interface BotImDiscordChannelAccess {
 
 export type BotImGroupActivationMode = 'mention' | 'always';
 
+/** Telegram group activation controls when to answer. Approval controls who can ask. */
+export interface TelegramGroupApproval {
+  status: 'pending' | 'approved' | 'denied';
+  revision: string;
+}
+
+export interface TelegramGroupMemberPatch {
+  chatId: string;
+  members: boolean;
+  revision: string;
+}
+
 /** 伙伴机器人进过的群(群窗口表里出现过的 chat)及其参与模式。 */
 export interface BotImConnectionGroup {
   chatId: string;
   chatName: string | null;
   activation: BotImGroupActivationMode;
+  approval?: TelegramGroupApproval;
 }
 
 export interface BotImConnectionGroupsPayload {

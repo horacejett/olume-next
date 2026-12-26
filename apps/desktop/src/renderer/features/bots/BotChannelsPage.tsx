@@ -17,6 +17,7 @@ import { installedGhostStoragePart } from '../../../shared/pluginIdentity';
 import { BotImPluginBindDialog } from './BotImPluginBindDialog';
 import { BotImPluginConnectionStatus } from './BotImPluginConnectionStatus';
 import { HookConnectionsSection } from '@/components/settings/HookConnectionsSection';
+import { TelegramGroupMembersField } from '@/components/settings/TelegramGroupMembersField';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Briefcase, Gamepad2, MessageSquare, Plus, Send, Zap, type LucideIcon } from 'lucide-react';
@@ -416,6 +417,7 @@ export function BotChannelsPage({ bot }: { bot: BotProfile }) {
  */
 function ConnectionGroups({ connectionId, botName }: { connectionId: string; botName: string }) {
   const { t } = useBotTranslation();
+  const saveMembers = botImConnectionApi()?.setGroupMembers;
   const [groups, setGroups] = useState<BotImConnectionGroup[] | null>(null);
   const [error, setError] = useState<'load' | 'save' | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -481,23 +483,35 @@ function ConnectionGroups({ connectionId, botName }: { connectionId: string; bot
         </p>
       ) : null}
       {(groups ?? []).map((group) => (
-        <div key={group.chatId} className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-12 text-[var(--text-primary)]">{group.chatName || group.chatId}</div>
-            <div className="text-11 text-[var(--text-tertiary)]">{group.chatId}</div>
+        <div key={group.chatId} className="flex min-w-0 flex-col gap-1">
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-12 text-[var(--text-primary)]">{group.chatName || group.chatId}</div>
+              <div className="text-11 text-[var(--text-tertiary)]">{group.chatId}</div>
+            </div>
+            <SegmentedControl
+              aria-label={`${group.chatName || group.chatId} · ${t('bots.channels.groups.title')}`}
+              value={group.activation}
+              onValueChange={(mode) => setMode(group.chatId, mode)}
+              height={30}
+              optionHeight={24}
+              optionClassName="text-11"
+              options={(['mention', 'always'] as const).map((mode) => ({
+                value: mode,
+                label: t(`bots.channels.groups.mode.${mode}`),
+              }))}
+            />
           </div>
-          <SegmentedControl
-            aria-label={`${group.chatName || group.chatId} · ${t('bots.channels.groups.title')}`}
-            value={group.activation}
-            onValueChange={(mode) => setMode(group.chatId, mode)}
-            height={30}
-            optionHeight={24}
-            optionClassName="text-11"
-            options={(['mention', 'always'] as const).map((mode) => ({
-              value: mode,
-              label: t(`bots.channels.groups.mode.${mode}`),
-            }))}
-          />
+          {group.approval && saveMembers ? (
+            <TelegramGroupMembersField
+              key={`${reloadToken}:${group.approval.revision}`}
+              chatId={group.chatId}
+              name={group.chatName || group.chatId}
+              approval={group.approval}
+              onSave={(patch) => saveMembers({ id: connectionId, ...patch })}
+              onReload={() => setReloadToken((value) => value + 1)}
+            />
+          ) : null}
         </div>
       ))}
     </div>

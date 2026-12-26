@@ -27,10 +27,13 @@ type GroupDecision = {
   inviter?: string;
   notified?: boolean;
   membershipUpdateId?: number;
+  left?: boolean;
 };
 
 export class TelegramGroupAdmission {
   private groups: Record<string, GroupDecision> = Object.create(null);
+  // Desktop views receive an opaque, instance-local revision, never a Telegram callback token.
+  private readonly revisions = new WeakMap<GroupDecision, string>();
   private readonly noticeAttempts = new Map<string, number>();
 
   constructor(
@@ -71,9 +74,31 @@ export class TelegramGroupAdmission {
     return this.groups[chatId]?.status ?? null;
   }
 
-  setApproval(chatId: string, approved: boolean, title?: string | null): boolean {
+  private revisionOf(entry: GroupDecision): string {
+    let revision = this.revisions.get(entry);
+    if (!revision) {
+      revision = randomUUID();
+      this.revisions.set(entry, revision);
+    }
+    return revision;
+  }
+
+  approvals() {
+    return Object.entries(this.groups).flatMap(([chatId, entry]) => entry.left ? [] : [{
+      chatId, chatName: entry.title, status: entry.status, revision: this.revisionOf(entry),
+    }]);
+  }
+
+  // Re-approval starts a new grant; it must not resurrect an older turn.
+  captureAccess(chatId: string): () => boolean {
+    const entry = this.groups[chatId];
+    return () => entry?.status === 'approved' && !entry.left && this.groups[chatId] === entry;
+  }
+
+  setApproval(chatId: string, approved: boolean, title?: string | null, revision?: string): boolean {
     if (!this.ownerId || !/^-\d+$/.test(chatId)) return false;
     const previous = this.groups[chatId];
+    if (previous?.left || (revision !== undefined && (!previous || this.revisionOf(previous) !== revision))) return false;
     return this.save({
       ...this.groups,
       [chatId]: {
@@ -120,6 +145,7 @@ export class TelegramGroupAdmission {
       token: randomUUID(),
       title: chat.title ?? id,
       membershipUpdateId: updateId,
+      ...(!joined ? { left: true } : {}),
       inviter,
     };
     const next = { ...this.groups, [id]: entry };

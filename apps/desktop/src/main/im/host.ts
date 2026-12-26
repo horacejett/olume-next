@@ -57,6 +57,8 @@ import {
   setTelegramGroupActivation,
 } from './telegram/behaviorStore';
 import { listTelegramKnownGroups } from './telegram/groupWindow';
+import { saveTelegramGroupMembers, telegramGroupsForSettings } from './telegram/groupSettings';
+import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { imHostAccountScope } from './accountScopeBridge';
@@ -303,19 +305,25 @@ export function registerTelegramBotConfigIpc(): void {
   // 群聊节: 已知群列表(窗口表 distinct chat)+ per-chat 参与模式读写。
   ipcMain.handle('telegramBot:list-groups', async (e) => {
     assertTrustedAppRendererEvent(e);
-    const groups = await listTelegramKnownGroups(telegramIm.botContextId);
-    const activation = readTelegramBehavior().groupActivation ?? {};
-    return {
-      groups: groups.map((g) => ({
-        chatId: g.chatId,
-        chatName: g.chatName,
-        activation: activation[g.chatId] ?? 'mention',
-      })),
-    };
+    const botId = telegramIm.botContextId;
+    const owner = activeOwnerScopeKey();
+    const generation = captureImAccountGeneration();
+    const groups = await listTelegramKnownGroups(botId);
+    if (botId !== telegramIm.botContextId || activeOwnerScopeKey() !== owner || isAppSessionBoundaryPending() ||
+        generation === null || !isImAccountGenerationCurrent(generation)) {
+      throwIpcError('PRECONDITION_FAILED', 'IM_ACCOUNT_CHANGED');
+    }
+    return { groups: telegramGroupsForSettings(telegramIm, groups, readTelegramBehavior().groupActivation ?? {}) };
   });
   ipcMain.handle('telegramBot:set-group-activation', (e, payload) => {
     assertTrustedAppRendererEvent(e);
     const p = (payload ?? {}) as { chatId?: string; mode?: string };
+    if (typeof p === 'object' && ('members' in p || 'revision' in p)) {
+      if (captureImAccountGeneration() === null || isAppSessionBoundaryPending()) {
+        throwIpcError('PRECONDITION_FAILED', 'IM_ACCOUNT_CHANGED');
+      }
+      return saveTelegramGroupMembers(telegramIm, p);
+    }
     const chatId = typeof p.chatId === 'string' && /^-?\d+$/.test(p.chatId) ? p.chatId : null;
     const mode = p.mode === 'always' ? 'always' : 'mention';
     if (!chatId) return readTelegramBehavior();
