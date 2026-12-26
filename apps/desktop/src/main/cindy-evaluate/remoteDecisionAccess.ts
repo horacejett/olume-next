@@ -1,4 +1,6 @@
 import { isProviderSharePeer } from '@cindy/device-link';
+import { handleListDevices, defaultDeps } from '../device-link/ipc.js';
+import { isExecutionDeviceCandidate } from '../maker-ipc/orcaRemoteWorkers.js';
 import { getAppCapabilities } from '../appCapabilities.js';
 import { getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { captureRemoteControlTargetAccess, remoteBackgroundInvoke } from '../device-link/index.js';
@@ -27,9 +29,6 @@ export const desktopRemoteDecisionAccess: RemoteDecisionsAccess = {
   captureOwner,
   async listLocations() {
     const current = captureOwner();
-    if (!current()) return [];
-    const { handleListDevices, defaultDeps } = await import('../device-link/ipc.js');
-    const { isExecutionDeviceCandidate } = await import('../maker-ipc/orcaRemoteWorkers.js');
     if (!current()) return [];
     const { devices } = await handleListDevices(defaultDeps());
     if (!current()) return [];

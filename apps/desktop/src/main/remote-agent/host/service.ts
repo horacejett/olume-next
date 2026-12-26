@@ -48,6 +48,7 @@ import { bindHostedSessionProvider, hasHostedSessionModelAccess } from '../../ma
 import { hostedProviderOffersModel } from '../../maker-host/guest-provider-route-store.js';
 import { isRemoteProviderInvocationAllowed } from '../../maker-host/remote-provider-access-store.js';
 import { createGuestProviderRouteBinder, guestProviderModelIds, resolveGuestProviderId, resolveSharedProviderId } from './providerAccess';
+import { listHostedDecisionModels, runHostedDecision } from '../../cindy-evaluate/remoteDecisionHost.js';
 import { configureRemoteDecisionsAccess } from '../../cindy-evaluate/remoteDecisions.js';
 import { desktopRemoteDecisionAccess } from '../../cindy-evaluate/remoteDecisionAccess.js';
 import { createRemoteAgentHost, type GroupRelayLoad, type HostedStartInput, type RemoteAgentHost, type RunUsageRecord } from './runHost';
@@ -874,11 +875,9 @@ export function installRemoteAgentHost(options: {
     decisions: {
       list: async (_controller, isGuest, isAllowed) => {
         if (isGuest) return [];
-        const { listHostedDecisionModels } = await import('../../cindy-evaluate/remoteDecisionHost.js');
         return listHostedDecisionModels({ isGuest: false, isAllowed });
       },
       run: async (request, assertAllowed, signal, onUsage, ownComputer) => {
-        const { runHostedDecision } = await import('../../cindy-evaluate/remoteDecisionHost.js');
         return runHostedDecision({ ...request, assertAllowed, signal, onUsage, ownComputer });
       },
     },
