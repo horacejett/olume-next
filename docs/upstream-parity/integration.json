@@ -3323,7 +3323,31 @@
         ],
         [
           "apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectNode.tsx",
+          "onSettings={setProjectSettings}"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectNode.tsx",
+          "onSelect={() => onSettings(project)}"
+        ],
+        [
+          "apps/desktop/src/renderer/components/sidebar/Sidebar.tsx",
+          "forceMountFeatureContent || !!headerProjectMenu || !!projectSettings ||"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSidebarUpper.tsx",
+          "const settingsProject = useProjectSettings();"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSidebarUpper.tsx",
           "<ProjectSettingsDialog"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSidebarUpper.tsx",
+          "project={settingsProject}"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSidebarUpper.tsx",
+          "onClose={() => setProjectSettings(null)}"
         ],
         [
           "apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectsSection.tsx",
