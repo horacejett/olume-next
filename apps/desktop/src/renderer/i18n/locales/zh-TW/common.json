@@ -6294,6 +6294,7 @@
           "PAIR_PROOF_INVALID": "無法核對這台裝置的申請，不能同意。請重新產生加入連結。",
           "NOT_OWNER": "只有部署或開啟這個中繼的電腦才能管理它。",
           "BUSY": "正在部署，請稍候。",
+          "BOOTSTRAP_SAVE_FAILED": "無法儲存初始化檔案，請選擇可寫入的位置再試。",
           "INVALID_ADDRESS": "請填寫公網 IP 或網域，不含 http:// 和連接埠。",
           "NO_DEPLOYMENT": "還沒有部署到伺服器。",
           "OWNER_MISMATCH": "中繼回傳的憑證不是加入連結裡的主人簽發的，可能連到了別人偽造的中繼，已停止加入。"
@@ -6345,6 +6346,7 @@
           "uninstallTitle": "從伺服器解除安裝中繼？",
           "uninstallDescription": "伺服器上的中繼程式和裝置檔案都會被刪除，正在使用它的裝置會斷線。之後重新部署，所有裝置都需要重新加入。",
           "forget": "只在本機移除",
+          "exportBootstrap": "匯出 Agent-Net 初始化檔案",
           "forgetTitle": "只在這台電腦上移除？",
           "forgetDescription": "伺服器上的中繼不會被刪除，但這台電腦不再管理它，也不能再為它新增裝置。確定不再使用那台伺服器時再這樣做。"
         }
