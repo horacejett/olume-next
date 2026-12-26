@@ -17,7 +17,7 @@ import {
   type MenubarSettingsPatch,
 } from '../../shared/menubarQuota.js';
 import { desktopMakerLogger } from '../maker-host/logger-adapter.js';
-import { createOverrideSettingsFile } from '../maker-host/override-settings-file.js';
+import { createOverrideSettingsFile, portableOverrideSettings } from '../maker-host/override-settings-file.js';
 
 const log = desktopMakerLogger.child('menubar-settings');
 const MAX_IDS = 200;
@@ -89,3 +89,26 @@ export function writeMenubarSettings(patch: MenubarSettingsPatch): MenubarSettin
   if (Object.keys(clean).length > 0) store.writePatch(clean);
   return store.read();
 }
+
+const REMOTE_MENUBAR_SOURCE_PREFIX = 'remote:';
+
+function stripRemoteMenubarIds(values: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...values };
+  for (const key of ['order', 'hidden', 'shown'] as const) {
+    if (!Array.isArray(out[key])) continue;
+    const raw = out[key] as unknown[];
+    const filtered = raw.filter(
+      (id): id is string => typeof id === 'string' && !id.startsWith(REMOTE_MENUBAR_SOURCE_PREFIX),
+    );
+    if (filtered.length === 0 && raw.length > 0) {
+      delete out[key];
+    } else {
+      out[key] = filtered;
+    }
+  }
+  return out;
+}
+
+export const menubarPortableSettings = portableOverrideSettings(store, {
+  filter: stripRemoteMenubarIds,
+});

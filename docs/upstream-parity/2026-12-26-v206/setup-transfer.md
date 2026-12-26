@@ -27,3 +27,28 @@
 ## 本批证据
 
 `pnpm --dir packages/device-link run build` 类型检查通过。设备协议、调用策略与白名单 4 个文件 125 项通过。桌面迁移 3 个文件 15 项通过。9 个变更 TS 文件定向语义及语法、品牌术语和测试卫生检查均通过。未做 Electron、真实双机迁移、真实资料导入或打包验收。此记录不代表 #24964 已接入。
+
+## 接收端清单与合并预览
+
+专项 `codex/v206-setup-preview` 从 `05489ebca234b59b8d2879df1b09bdf520a2f3e1` 继续。沿用 v0.1.206 的设置迁移实现，Apache-2.0，Copyright 2026 XD Inc.。本批只在合成数据上验证。桌面尚无可点击的同账号迁移入口，不开放远程通道或执行安装。
+
+### 已移植的业务路径
+
+- `shared/setupMigration.ts`、`main/appearance/portableAppearanceCore.ts`、`main/setup-migration/__tests__/{fixtures.ts,plan.test.ts,snapshot.test.ts}` 五个文件与上游 Git blob 相同。本机 IPC 错误表补入对应六个设置错误，未改设备链路权限。
+- `main/setup-migration/service.ts` 复用来源枚举、首次引导、能力协商、单次快照缓存和预览。接收方经 `preview → readPreview → buildPreview` 依次读来源设备与本机信息。源方经 `handleRemote → collectSetupSnapshot` 提供选项摘要。测试直接在两个内存服务间调用，切换账号和窗口不符时中止。引导进度、忽略项、上次检查项均用内存测试，未接生产存储。原写入流程中的同设备清单合并按原算法独立验证，使用合成成功回执，未执行安装。
+- `plan.ts` 与 `snapshot.ts` 保留设置的同值、保留本机、可新增及不可用状态，插件同名空间、供应商、本机回环地址、MCP、内置工具、远控、SSH 和后续手动事项按上游判定。供应商筛选沿用 `register.ts`，适配本机模型来源并明确排除官方通道 `xd`。供应商及 MCP 清单读取失败原先误报为可新增，现标作不可用，不勾选或请求对应凭据。渲染侧移入 `rendererPrefs.ts` 的读取与差异函数和 `SetupMigrationDialog.tsx` 的默认选择及凭据联动函数，保留本机已选偏好及账号归属。保留和现用富文本组件匹配的内部存储键。
+- `setupLocalSkillPortsCore.ts` 复用 `b198580b45` 和 `c2753dc8cb` 后的真实来源、启停与冲突投影，抽出 `register.ts` 的接收端 Host 扫描结果校验。缺能力或全局技能扫描错误显示不可用，同名异来源保留，同来源已装只比较启停。排除内置、项目和插件管理的技能。另批 `bdb75ebdb6` 在主线上补入旧 Host 接口，尚需统一接入执行与回执。
+
+### 设置组范围和实测
+
+`settingsGroups.ts` 依照上游登记 24/29 组。只导出已有存储的迁移接口，不切换已有桌面功能的设置读写方式。沿用当前文件的外观、浏览器、静默重试、运行降级和辅助模型存储。其余 5 组为 `appShortcuts`（系统快捷键占用及回执）、`displayLanguage`（独立语言设置）、`screenshotTranslation`（截图翻译偏好）、`lspMode`（沿用旧的读写格式）及 `pluginEnginePrefs`（新增引擎偏好）。这些组缺少等价的设置存储或授权/应用契约，未用默认值代替。
+
+普通设置读取可在解析失败时清理无效文件。临时目录先复现了预览后原文件消失的 `ENOENT`，仅将迁移专用的 `portableOverrideSettings.readCustomized` 改用现有无写入的 `inspect()`。损坏、超出原读取预算或不可访问的本机文件保留原样，预览中不可选。修复后同目录重新预览可以识别新值。
+
+`settingsActivation.test.ts` 在隔离目录装入现有的 24 组，比较加载前后和两个模拟账号读取前后的文件，核对官方供应商顺序、更新偏好、桌面壁纸以及浏览器本机授权。另用 `previewFlow.test.ts` 经两端预览和勾选逻辑，验证源目录和接收目录逐字节不变、旧 Host 扫描、跨来源技能、账号和窗口变更、凭据关联与失败状态。
+
+桌面定向 Vitest 29 个文件 361 项通过，含迁移 9 个文件 98 项、设置及其关联 20 个文件 263 项。45 个变更 TS 文件按桌面 tsconfig 做语法及语义检查通过。品牌术语及测试卫生通过。尚未做整仓、图形界面、Electron、真实双机连接、真实账号、带凭据导入、主机写入或安装包验证。
+
+### 剩余接线
+
+下一批沿上表连接 `register.ts` 的实际读取端口、`rendererPrefsHost.ts`、同账号设备来源确认与调用边界、可信窗口归属、写入回执、Host 路径和渲染入口。恢复上游 `service.ts` 中执行、撤销和恢复部分时保留本批的损坏文件、读取失败与换号回归，恢复原始的完整 `service.test.ts`，将三项同设备清单合并测试从合成回执改回真实 `service.apply`。来源权限、安装确认和写入回执全部验证后才接入远程调用。

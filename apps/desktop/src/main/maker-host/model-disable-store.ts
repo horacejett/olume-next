@@ -22,7 +22,7 @@ import {
 } from '@cindy/model-providers';
 
 import { desktopMakerLogger } from './logger-adapter.js';
-import { createOverrideSettingsFile } from './override-settings-file.js';
+import { createOverrideSettingsFile, portableOverrideSettings } from './override-settings-file.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 
 const log = desktopMakerLogger.child('model-disable-store');
@@ -273,3 +273,5 @@ export function clearProviderDisableOverrides(providerId: string): void {
   store.writePatch({ disabledProviders, disabledModels });
   log.info('provider disable overrides cleared on delete', { providerId });
 }
+
+export const modelDisablePortableSettings = portableOverrideSettings(store);
