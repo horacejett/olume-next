@@ -111,7 +111,14 @@ export function startScheduler(deps: StartSchedulerDeps): Promise<Scheduler> {
 async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Scheduler> {
   const startupGeneration = _startupGeneration;
 
-  const storage = new DrizzleScheduleStorage(deps.getDb);
+  const startupDb = deps.getDb();
+  const storage = new DrizzleScheduleStorage(deps.getDb, undefined, () => {
+    // resetScheduler 会先推进代次再等待旧引擎停止，收尾仍需使用旧库。
+    // 仅当该实例已被替换或账号数据库切换时拒绝后续写入。
+    if (storage !== _storage || startupDb !== deps.getDb()) {
+      throw new Error('Scheduler owner changed');
+    }
+  });
   _storage = storage;
   const notifier = new DesktopNotifier({
     hasUnrecoveredMatchingFailure: (run) => storage.hasUnrecoveredMatchingFailure(run),

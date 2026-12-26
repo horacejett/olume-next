@@ -1,3 +1,4 @@
+import { resolveSystemTimezone } from '@cindy/maker-scheduler/templates';
 import { GHOST_CONTROL_POINTS } from '../../../../shared/ghost';
 /**
  * useScheduleForm — Form state machine（new / edit 共用）
@@ -42,7 +43,7 @@ const DEFAULT_FORM: ScheduleFormState = {
   scriptCapabilities: [],
   cronExpr: '0 9 * * *',
   intervalMs: undefined,
-  timezone: 'Asia/Shanghai',
+  timezone: '',
   recurring: true,
   manual: false,
   agentKind: 'claude-code',
@@ -236,6 +237,7 @@ function makeDefaultForm(): ScheduleFormState {
   const defaultRoute = getScheduleDefaultRoute(prefs.agentKind, undefined, agentPrefs.providerId);
   return {
     ...DEFAULT_FORM,
+    timezone: resolveSystemTimezone(),
     agentKind: prefs.agentKind,
     model: defaultRoute.model,
     // providerId 空 = 跟随原生默认来源（no-break）。默认路由已限定在任务记忆的来源内,
