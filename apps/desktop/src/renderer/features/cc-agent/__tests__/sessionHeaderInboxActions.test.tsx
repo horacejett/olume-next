@@ -39,6 +39,7 @@ vi.mock('@/hooks/useSessionRunningStatus', () => ({
   useSessionRunningStatus: () => ({ runningSessionIds: new Set() }),
 }));
 vi.mock('@/hooks/useAppShortcut', () => ({ useAppShortcutDisplay: (id: string) => id === 'snooze-task' ? 'Alt+S' : 'Alt+D' }));
+vi.mock('../hooks/useHiddenProjects', () => ({ useHiddenProjects: () => ({ hiddenProjectKeys: new Set() }) }));
 vi.mock('@/hooks/useProjectPickerOptions', () => ({ useProjectPickerOptions: () => [] }));
 vi.mock('@/features/scheduler/lib/scheduleSessionBinding', () => ({ useSessionBoundSchedules: () => [] }));
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({

@@ -17,7 +17,15 @@
 
 import { PeerInboxBell } from '@/features/peer-inbox/PeerInboxBell';
 import { useSidebarMaterial } from '@/hooks/useSidebarMaterial';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import {
+  clearProjectMenuState,
+  invalidateProjectFolderPick,
+  useHeaderProjectMenu,
+  useProjectFolderRegistration,
+  useProjectSettings,
+} from '@/state/headerProjectMenu';
 import { TaskListModeToggle } from './TaskListModeToggle';
 import { InboxUnreadReporter } from '@/hooks/useTaskListMode';
 import { useTranslation } from 'react-i18next';
@@ -113,8 +121,19 @@ export function Sidebar({
   // 新建任务页会强制保留 feature owner：目录恢复必须原子更新该 renderer 的
   // hidden snapshot 与 Project filter，不能退回跨窗口共享存储的无 owner 读改写。
   // 主窗口保持原有常驻挂载语义，避免改变切换与缓存体验。
+  const headerProjectMenu = useHeaderProjectMenu();
+  const projectSettings = useProjectSettings();
+  const projectFolderRegistration = useProjectFolderRegistration();
+  useLayoutEffect(() => {
+    const unsubscribe = subscribeDataOwnerGeneration(clearProjectMenuState);
+    return () => {
+      unsubscribe();
+      invalidateProjectFolderPick();
+    };
+  }, []);
   const shouldMountFeatureContent =
-    forceMountFeatureContent || !isSecondaryWindow() || !isCollapsed || isPeek;
+    forceMountFeatureContent || !!headerProjectMenu || !!projectSettings || !!projectFolderRegistration ||
+    !isSecondaryWindow() || !isCollapsed || isPeek;
 
   // 离开 peek 的交换帧必须禁用宽度过渡:peekClosing → idle(收起)时,aside 带着
   // 上一帧的 width=展开宽 回流为流内 width=0,若 transition-[width] 还挂着,这次

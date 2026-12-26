@@ -468,6 +468,20 @@
     "uploadDetails": "업로드 항목 보기"
   },
   "taskMove": {
+    "running": {
+      "description": "이번 차례가 끝나면 {{name}}(으)로 옮길 수 있습니다. 끝날 때까지 기다리거나 지금 중지할 수 있습니다.",
+      "wait": "이번 차례가 끝나면 옮기기"
+    },
+    "dialog": {
+      "running": "작업이 실행 중입니다",
+      "whenRunning": {
+        "stop": "지금 중지하고 옮기기"
+      }
+    },
+    "banner": {
+      "waiting": "이번 차례가 끝나면 작업이 {{name}}(으)로 옮겨집니다.",
+      "cancel": "옮기기 취소"
+    },
     "upgradeComputer": "이 컴퓨터의 {{appName}} 버전은 작업 이동을 지원하지 않습니다. “{{name}}”의 {{appName}}를 업데이트해 주세요.",
     "sourceProjects": "작업이 있는 컴퓨터의 프로젝트",
     "otherComputers": "다른 컴퓨터로 복사",
@@ -13985,7 +13999,18 @@
       "taskInfoHeading": "세션 정보",
       "taskInfoSummaryNone": "없음",
       "taskInfoSummarySeparator": ", ",
+      "taskInfoSection": {
+        "identity": "작업 표시",
+        "meta": "오른쪽 정보 · 선택한 순서대로 표시"
+      },
       "taskInfo": {
+        "project": "프로젝트 아이콘",
+        "projectName": "프로젝트 이름",
+        "projectPinnedHint": "고정 목록에 항상 표시",
+        "harness": "Harness 아이콘",
+        "automation": "자동화 아이콘",
+        "teammate": "BOT 아바타",
+        "remote": "원격 기기 아이콘",
         "time": "시간",
         "pr": "PR 상태",
         "worktree": "worktree",
@@ -14149,6 +14174,10 @@
         }
       },
       "sessionMenu": {
+        "newProject": "새 프로젝트…",
+        "moveToProjectWorktreeBlocked": "이 작업의 디렉터리는 worktree이므로 아직 다른 프로젝트로 이동할 수 없습니다",
+        "muteNotifications": "알림 끄기",
+        "unmuteNotifications": "알림 켜기",
         "moreActions": "더 보기",
         "rename": "이름 변경",
         "unarchive": "보관 취소",
@@ -14364,7 +14393,35 @@
         "leaveInbox": "작업 목록 모드로 전환",
         "inboxTips": "받은 편지함 사용 팁"
       },
+      "newProjectDialog": {
+        "title": "새 프로젝트",
+        "description": "프로젝트 폴더를 만들고 이 작업을 새 프로젝트로 옮깁니다.",
+        "descriptionMoveFiles": "프로젝트 폴더를 만들어 이 작업의 파일을 옮기고, 작업을 새 프로젝트로 옮깁니다.",
+        "nameLabel": "프로젝트 이름",
+        "namePlaceholder": "예: my-app",
+        "targetPath": "{{path}} 폴더를 만듭니다",
+        "location": "위치",
+        "locationInferred": "기존 프로젝트를 바탕으로 추천한 위치입니다",
+        "locationWillCreate": "아직 없는 폴더라 새로 만듭니다",
+        "changeLocation": "변경…",
+        "remember": "앞으로 새 프로젝트를 이 위치에 만들기",
+        "cancel": "취소",
+        "create": "프로젝트 만들기",
+        "nameTaken": "같은 이름의 폴더가 이미 있습니다",
+        "nameInvalid": "이름에 \\ / : * ? \" < > |를 쓸 수 없으며, 마침표나 공백으로 끝날 수 없습니다",
+        "loadFailed": "프로젝트 위치를 불러오지 못했습니다",
+        "failed": "프로젝트 생성 실패",
+        "done": "프로젝트를 만들고 작업을 옮겼습니다"
+      },
       "projectAction": {
+        "menu": "{{name}} 프로젝트 메뉴",
+        "addFolderAsProject": "이 폴더를 프로젝트로 추가",
+        "hideProject": "프로젝트 숨기기",
+        "hideProjectTitle": "프로젝트 목록에서 {{name}}을(를) 숨길까요?",
+        "hideProjectDescription": "{{path}}의 파일과 작업 기록은 유지됩니다. 보관된 작업을 포함한 이전 작업은 검색에서 열 수 있습니다.",
+        "hideProjectFailed": "프로젝트를 숨길 수 없습니다.",
+        "openInFinder": "Finder에서 열기",
+        "openInFileManager": "파일 관리자에서 열기",
         "rename": "프로젝트 이름 변경",
         "pin": "프로젝트 고정",
         "unpin": "프로젝트 고정 해제",

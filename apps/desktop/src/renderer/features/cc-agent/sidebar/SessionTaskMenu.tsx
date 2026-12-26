@@ -41,6 +41,11 @@ import {
 } from './TaskMoveSubmenu';
 import { TaskMigrationDialog } from './TaskMigrationDialog';
 import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from './menuStyles';
+import { isTeammateOwnInboxTask } from '@cindy/maker-shared/live-task-priority';
+import { isTeammateProjectPath } from '@cindy/maker-shared/teammate-project';
+import { sessionTaskProjectDirectory } from '@cindy/maker-shared/worktree-paths';
+import { useAllProjectInfo } from '../hooks/useProjectInfo';
+import { SessionProjectSettingsDialog } from './SessionProjectMenuButton';
 import { SessionSnoozeCustomDialog, SessionSnoozeSubmenu, type SnoozeAction } from './SessionSnoozeAction';
 
 // 只有具备按设备排队和撤销能力的侧栏提供此入口，其他菜单保留原有只读限制。
@@ -80,6 +85,7 @@ type SharingDialog =
   | { kind: 'custom-snooze' }
   | { kind: 'migration'; destination?: TaskMoveDestination }
   | { kind: 'browse-project' }
+  | { kind: 'project-settings' }
   | SharedTaskExitTarget;
 
 /** One menu order for the header, text rows and cards. Keep row-specific action handlers. */
@@ -224,11 +230,18 @@ function ActiveSessionTaskMenu({
   const archived = session.status === 'archived';
   const empty = isEmptyDraftSession(session);
   const ownerActionsBlocked = writeBlocked || guest;
+  const { local: projectInfo } = useAllProjectInfo();
+  const projectDirectory = sessionTaskProjectDirectory(session);
+  const showProjectSettings = !ownerActionsBlocked && !session.deviceLinkDeviceId &&
+    session.workspaceKind === 'project' && !!projectDirectory?.trim() &&
+    !isTeammateOwnInboxTask(session) && !isTeammateProjectPath(projectDirectory) &&
+    (projectInfo?.settingsVersion ?? 0) >= 6;
   const canSnooze = snoozeAction && !archived && !empty && !guest && !inboxActionBlocked &&
     (!ownerActionsBlocked || allowSnoozeWhenWriteBlocked);
   useEffect(() => {
     if (!canSnooze && dialog?.kind === 'custom-snooze') setDialog(null);
-  }, [canSnooze, dialog, setDialog]);
+    if (!showProjectSettings && dialog?.kind === 'project-settings') setDialog(null);
+  }, [canSnooze, showProjectSettings, dialog, setDialog]);
   const offlineArchive = useContext(SidebarOfflineArchive);
   const pendingIntent = useOfflineInboxIntent(session.deviceLinkDeviceId, session.id);
   const queued = isOfflineArchiveIntent(pendingIntent);
@@ -342,6 +355,17 @@ function ActiveSessionTaskMenu({
                 {item('openInNewWindow', onOpenInNewWindow, ownerActionsBlocked)}
               </>
             )}
+            {showProjectSettings && (
+              <>
+                {separator}
+                <DropdownMenuItem
+                  className={MENU_ITEM_CLASS}
+                  onSelect={() => setDialog({ kind: 'project-settings' })}
+                >
+                  {t('projectSettings.title')}
+                </DropdownMenuItem>
+              </>
+            )}
             {separator}
             {onComplete && !archived && !empty && !reopenHandled && (
               <DropdownMenuItem
@@ -375,6 +399,9 @@ function ActiveSessionTaskMenu({
           }}
         />
       )}
+      {showProjectSettings && dialog?.kind === 'project-settings' && (
+        <SessionProjectSettingsDialog session={session} onClose={dismissDialog} />
+      )}
       {dialog?.kind === 'migration' && (
         <TaskMigrationDialog
           session={session}
@@ -402,6 +429,7 @@ function ActiveSessionTaskMenu({
       )}
       {dialog &&
         dialog.kind !== 'browse-project' &&
+        dialog.kind !== 'project-settings' &&
         dialog.kind !== 'custom-snooze' &&
         dialog.kind !== 'manage' &&
         dialog.kind !== 'migration' && (

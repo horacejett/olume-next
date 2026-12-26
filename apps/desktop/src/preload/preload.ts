@@ -4648,6 +4648,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     choose: (): Promise<import('../shared/projectsRoot.js').ProjectsRootState> => ipcRenderer.invoke('projects-root:choose'),
     reset: (): Promise<import('../shared/projectsRoot.js').ProjectsRootState> => ipcRenderer.invoke('projects-root:reset'),
   },
+  createProjectFromTask: {
+    prepare: (sessionId: string): Promise<import('../shared/projectsRoot.js').PreparedProjectFromTask> =>
+      ipcRenderer.invoke('create-project-from-task:prepare', sessionId),
+    chooseParent: (): Promise<string | null> =>
+      ipcRenderer.invoke('create-project-from-task:chooseParent'),
+    create: (input: import('../shared/projectsRoot.js').CreateProjectFromTaskInput): Promise<import('../shared/projectsRoot.js').CreateProjectFromTaskResult> =>
+      ipcRenderer.invoke('create-project-from-task:create', input),
+    move: (sessionId: string, workingDir: string | null): Promise<import('../shared/projectsRoot.js').MovedLocalTask> =>
+      ipcRenderer.invoke('create-project-from-task:move', sessionId, workingDir),
+  },
   dialogueWorkspace: {
     open: (): Promise<{ success: boolean }> => ipcRenderer.invoke('dialogue-workspace:open'),
     get: (): Promise<DialogueWorkspaceSettingsState> =>

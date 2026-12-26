@@ -44,6 +44,7 @@ import { INDEFINITE_SNOOZE_UNTIL } from '@cindy/maker-shared/live-task-priority'
 import { inboxHandledWhere, validateInboxHandledPatch } from '../inboxHandled.js';
 import { assertTaskNotBusyForArchive } from '../archiveBusyGuard.js';
 import { getDbClient } from '../client/current';
+import { drizzleForWrite } from '../client/drizzleProxy.js';
 import * as currentDb from '../client/current';
 import type { DbClient } from '../client/DbClient';
 import type { SessionsSetTerminalStatusResult } from '../client/tx/types';
@@ -89,6 +90,7 @@ import * as imageCacheStore from '../../imageCacheStore';
 import { removeSessionRefsIfDeleted as removeDeletedSessionMediaRefs } from '../../cindy-media/ledger';
 import { imAttachmentsRoot, removeImSessionAttachmentDirs } from '../../im/shared/inboundFileStaging';
 import { upsertRecentWorkdir } from './recentWorkdirs';
+import { upsertRecentWorkdir as upsertGuardedProject } from './recentWorkdirsCore.js';
 import { createLogger } from '../../logger';
 import {
   DESKTOP_TASK_LIST_SESSION_SOURCES,
@@ -2186,6 +2188,7 @@ export async function updateSessionInDb(
     beforeUpdate: () => Promise<void>;
     /** Mutable running/IM preconditions must not reject an already committed move. */
     beforeWrite?: () => void | Promise<void>;
+    preSend?: () => void;
   },
 ): Promise<ReturnType<typeof sessionToCamel>> {
   // 标题、置顶等组织行为仍可用；归档消息的可见边界不能经通用元数据更新清空。
@@ -2395,7 +2398,10 @@ export async function updateSessionInDb(
             await finalizeSharedTaskClosure(dbClient, prepared);
           }
         } else {
-          await writeSessionPatch(db, sid, setObj, p.status, p.inboxHandled as string | null | { reopen: string } | undefined);
+          await writeSessionPatch(
+            drizzleForWrite(dbClient, moveGuard?.preSend), sid, setObj, p.status,
+            p.inboxHandled as string | null | { reopen: string } | undefined,
+          );
         }
         cleanupSessionRuntimeForTerminalStatus(sid, p.status);
         if (terminal) {
@@ -2444,12 +2450,9 @@ export async function updateSessionInDb(
       !row.remoteHostId &&
       isRetainableProjectSession(row)
     ) {
-      const touched = await upsertRecentWorkdir(
-        row.workingDir,
-        Date.now(),
-        process.platform,
-        dbClient,
-      );
+      const touched = moveGuard?.preSend
+        ? await upsertGuardedProject(row.workingDir, Date.now(), process.platform, dbClient, moveGuard.preSend)
+        : await upsertRecentWorkdir(row.workingDir, Date.now(), process.platform, dbClient);
       if (touched) broadcastRecentWorkdirsChanged(row.workingDir, ownerScope);
     }
     // status 广播必须用**广播时刻的持久化真值**,不能带请求值 p.status,也不能用

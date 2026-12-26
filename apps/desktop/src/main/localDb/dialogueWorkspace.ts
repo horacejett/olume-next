@@ -24,12 +24,14 @@ export function dialogueWorkspaceRootDir(): string {
   return readDialogueWorkspaceSettings().directory;
 }
 
-export function isManagedDialogueWorkspace(workingDir: string): boolean {
+export function isManagedDialogueWorkspace(workingDir: string, sessionId?: string): boolean {
   if (!workingDir) return false;
   return dialogueWorkspaceRoots().some((root) => {
-    if (matchDialogueWorkspacePath(workingDir, root) !== null) return true;
+    const match = matchDialogueWorkspacePath(workingDir, root);
+    if (match) return sessionId === undefined || match.sessionIdSegment === sessionId;
     const relative = path.relative(path.join(root, 'dialogue-recovery'), workingDir);
-    return /^[a-f0-9]{64}$/.test(relative);
+    // 恢复目录名包含原始目录的摘要，单凭当前路径无法核对任务身份。
+    return sessionId === undefined && /^[a-f0-9]{64}$/.test(relative);
   });
 }
 

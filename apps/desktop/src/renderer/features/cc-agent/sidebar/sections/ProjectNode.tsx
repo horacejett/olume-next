@@ -1,6 +1,9 @@
 import { deviceDisplayName } from '@/lib/deviceName';
 import { resolveProjectNotificationsMuted } from '@cindy/maker-shared/project-alias-sync';
-import { useAllProjectInfo, setInboxProjectMuted } from '../../hooks/useProjectInfo';
+import { useProjectInfo, setInboxProjectMuted } from '../../hooks/useProjectInfo';
+import { setProjectSettings } from '@/state/headerProjectMenu';
+import { AddFolderAsProjectMenuItem } from '../AddFolderAsProject';
+import { HideProjectMenuItem } from '../HideProjectMenuItem';
 import { MountedMenuContent } from '../MountedMenuContent';
 /**
  * ProjectNode — 单个 Project 节点（Header + 受控折叠的子 sessions）
@@ -22,6 +25,13 @@ import { MountedMenuContent } from '../MountedMenuContent';
 
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
+  Bell,
+  BellOff,
+  Link2,
+  PanelLeft,
+  Search,
   ChevronDown,
   ChevronRight,
   EllipsisVertical,
@@ -61,13 +71,14 @@ import type { FilterStatus } from '../../hooks/useSidebarFilter';
 import { MENU_ITEM_CLASS } from '../menuStyles';
 import { RemoteProjectIcon } from '../RemoteProjectIcon';
 import { SidebarRightStatusIndicator } from '../SidebarRightStatusIndicator';
-import { ProjectSettingsDialog } from '../ProjectSettingsDialog';
+import { projectHostKey } from '../ProjectSettingsDialog';
 import { isDeviceLinkWriteBlocked } from '../../lib/remoteSessionWriteGuard';
 import { projectBulkArchiveActionForStatus } from '../../lib/projectBulkArchiveAction';
 import { getRemoteProjectMachineIdentity } from '../../lib/remoteProjectIdentity';
 import type { CollapsedProjectAttentionTone } from '../projectCollapsedAttention';
 
 const log = createLogger('ProjectNode');
+const PROJECT_MENU_ICON_CLASS = 'size-4 shrink-0 text-muted-foreground';
 
 export interface ProjectNodeProps {
   project: ProjectNodeData;
@@ -291,9 +302,6 @@ const ProjectHeader = memo(function ProjectHeader({
   onArchiveAll,
 }: ProjectHeaderProps) {
   const { t } = useTranslation();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const { local: projectInfo } = useAllProjectInfo();
-  const inboxMuted = resolveProjectNotificationsMuted(projectInfo, project.projectKey);
   // remote 项目复用本地专属入口（在文件管理器打开 / 复制深链 / 同步 Codex）会按本机
   // 路径误操作或丢失 host 身份，故这些入口对 remote 一律隐藏；host-aware 版本后续单独迭代。
   const isRemote = project.scope === 'remote';
@@ -302,7 +310,6 @@ const ProjectHeader = memo(function ProjectHeader({
   const isDeviceLink = project.deviceLinkDeviceId != null;
   const remoteIdentity = getRemoteProjectMachineIdentity(project);
   const projectWritesBlocked = isDeviceLinkWriteBlocked(project);
-  const bulkArchiveAction = projectBulkArchiveActionForStatus(statusFilter);
   // 项目图标两态(2026-07 用户定稿,参考 MivoCanvas):收起 Folder / 展开 FolderOpen,
   // 常驻在标题左侧;展开/收起指示箭头移到标题右侧、hover 才渐显(见下方 Chevron)。
   const FolderIcon = isCollapsed ? Folder : FolderOpen;
@@ -350,20 +357,6 @@ const ProjectHeader = memo(function ProjectHeader({
     }
   }, [isEditingName]);
 
-  // 复制 cindy://project/<urlencoded-workingDir> 到剪贴板。
-  // workingDir 是 POSIX 全路径,会被 encodeURIComponent 编码进 URL,跨机粘贴
-  // 时若对方没这个 workingDir 会在 sidebar 那侧 toast "project not found"。
-  const handleCopyDeepLink = useCallback(async () => {
-    const link = buildProjectDeepLink(project.workingDir);
-    try {
-      await navigator.clipboard.writeText(link);
-      toast.success(t('ccAgent.sidebar.deepLink.copied'));
-    } catch (err) {
-      log.warn('clipboard write failed', err);
-      toast.warning(t('ccAgent.sidebar.deepLink.copyFailed'));
-    }
-  }, [project.workingDir, t]);
-
   const handleCreateInProject = useCallback(() => {
     if (projectWritesBlocked) {
       toast.warning(t('ccAgent.remoteSession.actionsUnavailable'));
@@ -371,20 +364,6 @@ const ProjectHeader = memo(function ProjectHeader({
     }
     onCreateInProject(project);
   }, [onCreateInProject, project, projectWritesBlocked, t]);
-
-  const handleArchiveAll = useCallback(() => {
-    if (projectWritesBlocked) {
-      toast.warning(t('ccAgent.remoteSession.actionsUnavailable'));
-      return;
-    }
-    setMenuPos(null);
-    onArchiveAll(project);
-  }, [onArchiveAll, project, projectWritesBlocked, t]);
-
-  const handleRemoveFromSidebar = useCallback(() => {
-    setMenuPos(null);
-    onRemoveFromSidebar(project);
-  }, [onRemoveFromSidebar, project]);
 
   return (
     <>
@@ -592,15 +571,6 @@ const ProjectHeader = memo(function ProjectHeader({
         )}
       </div>
 
-      {settingsOpen && (
-        <ProjectSettingsDialog
-          project={project}
-          isPinned={isProjectPinned}
-          onTogglePin={onToggleProjectPin}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
-
       {/* 右键菜单：与消息流图片右键菜单（ChatImageView）同款 DropdownMenu。 */}
       <DropdownMenu
         open={menuPos !== null}
@@ -629,43 +599,24 @@ const ProjectHeader = memo(function ProjectHeader({
         >
           <MountedMenuContent>
             {() => (
-              <>
-                <DropdownMenuItem
-                  className={MENU_ITEM_CLASS}
-                  disabled={isDeviceLink || projectWritesBlocked || (projectInfo?.settingsVersion ?? 0) < 2}
-                  onSelect={() => {
-                    setMenuPos(null);
-                    setSettingsOpen(true);
-                  }}
-                >
-                  <Settings size={14} aria-hidden />
-                  {t('projectSettings.title')}
-                </DropdownMenuItem>
-                {projectInfo && !isDeviceLink && !project.projectKey.startsWith('device:') && (
-                  <DropdownMenuItem
-                    className={MENU_ITEM_CLASS}
-                    onSelect={() => {
-                      setMenuPos(null);
-                      void setInboxProjectMuted(project.projectKey, !inboxMuted)
-                        .catch(() => toast.error(t('ccAgent.sidebar.inbox.projectMuteFailed')));
-                    }}
-                  >
-                    {t(inboxMuted ? 'ccAgent.sidebar.inbox.unmuteProject' : 'ccAgent.sidebar.inbox.muteProject')}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  onClick={() => {
-                    beginRename();
-                  }}
-                  className={MENU_ITEM_CLASS}
-                >
+              <ProjectMenuItems
+                project={project}
+                statusFilter={statusFilter}
+                onSettings={setProjectSettings}
+                onCreateInProject={onCreateInProject}
+                onOpenConversationSearch={onOpenConversationSearch}
+                onBrowseFiles={onBrowseFiles}
+                onOpenInExplorer={onOpenInExplorer}
+                onArchiveAll={onArchiveAll}
+                onRemoveFromSidebar={onRemoveFromSidebar}
+                onLinkCodexProject={onLinkCodexProject}
+                linkingCodexProject={linkingCodexProject}
+              >
+                <DropdownMenuItem onSelect={beginRename} className={MENU_ITEM_CLASS}>
                   {t('ccAgent.sidebar.projectAction.rename')}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={() => {
-                    setMenuPos(null);
-                    onToggleProjectPin(project, isProjectPinned);
-                  }}
+                  onSelect={() => onToggleProjectPin(project, isProjectPinned)}
                   className={MENU_ITEM_CLASS}
                 >
                   {t(
@@ -674,87 +625,7 @@ const ProjectHeader = memo(function ProjectHeader({
                       : 'ccAgent.sidebar.projectAction.pin',
                   )}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator className="my-1 h-px bg-[var(--cmd-palette-border)]" />
-                {/* 菜单 items 顺序:浏览 → 工具 → 危险
-              [搜索, 查看文件, 在文件管理器中打开] - [复制深度链接, 同步 Codex] - [全部归档]
-              与 SessionItem 风格保持一致:纯文字、无 icon。
-              remote 项目隐藏「查看文件 / 在文件管理器中打开 / 复制深链 / 同步 Codex」四项:
-              前三者均按本机路径误操作或丢 host 身份;「查看文件」走本地文件 IPC、读不到远端
-              host 文件系统(只能 fallback 跳对话页,反直觉),在 host-aware 远端浏览能力落地
-              前一并屏蔽。remote 菜单收敛为 [搜索] - [全部归档]。
-              注:handleBrowseFiles 的 remote 重定向 + WorkdirBrowseRoute 路由守卫保留,
-              作为直达 /cc-agent/files/:id 的安全兜底。 */}
-                <DropdownMenuItem
-                  onClick={() => {
-                    setMenuPos(null);
-                    onOpenConversationSearch(project);
-                  }}
-                  className={MENU_ITEM_CLASS}
-                >
-                  {t('ccAgent.sidebar.projectAction.search')}
-                </DropdownMenuItem>
-                {!isRemote && (
-                  <>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setMenuPos(null);
-                        onBrowseFiles(project);
-                      }}
-                      className={MENU_ITEM_CLASS}
-                    >
-                      {t('ccAgent.sidebar.projectAction.showFiles')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setMenuPos(null);
-                        onOpenInExplorer(project.workingDir);
-                      }}
-                      className={MENU_ITEM_CLASS}
-                    >
-                      {t('ccAgent.sidebar.projectAction.openInExplorer')}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setMenuPos(null);
-                        void handleCopyDeepLink();
-                      }}
-                      className={MENU_ITEM_CLASS}
-                    >
-                      {t('ccAgent.sidebar.projectAction.copyDeepLink')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setMenuPos(null);
-                        onLinkCodexProject(project);
-                      }}
-                      disabled={linkingCodexProject}
-                      className={MENU_ITEM_CLASS}
-                    >
-                      {t('ccAgent.sidebar.projectAction.syncCodex')}
-                    </DropdownMenuItem>
-                  </>
-                )}
-                <DropdownMenuSeparator />
-                {project.scope === 'local' && (
-                  <DropdownMenuItem onClick={handleRemoveFromSidebar} className={MENU_ITEM_CLASS}>
-                    {t('ccAgent.sidebar.projectAction.removeFromSidebar')}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  disabled={projectWritesBlocked}
-                  onClick={() => {
-                    handleArchiveAll();
-                  }}
-                  className={MENU_ITEM_CLASS}
-                >
-                  {t(
-                    bulkArchiveAction === 'unarchive'
-                      ? 'ccAgent.sidebar.projectAction.unarchiveAll'
-                      : 'ccAgent.sidebar.projectAction.archivedAll',
-                  )}
-                </DropdownMenuItem>
-              </>
+              </ProjectMenuItems>
             )}
           </MountedMenuContent>
         </DropdownMenuContent>
@@ -762,6 +633,165 @@ const ProjectHeader = memo(function ProjectHeader({
     </>
   );
 });
+
+type ProjectMenuProps = Pick<
+  ProjectHeaderProps,
+  | 'project'
+  | 'statusFilter'
+  | 'onCreateInProject'
+  | 'onOpenConversationSearch'
+  | 'onBrowseFiles'
+  | 'onOpenInExplorer'
+  | 'onArchiveAll'
+> & Partial<Pick<
+  ProjectHeaderProps,
+  'onRemoveFromSidebar' | 'onLinkCodexProject' | 'linkingCodexProject'
+>> & {
+  onSettings: (project: ProjectNodeData) => void;
+  children?: React.ReactNode;
+};
+
+export function ProjectMenuItems({
+  project,
+  statusFilter,
+  onSettings,
+  onCreateInProject,
+  onOpenConversationSearch,
+  onBrowseFiles,
+  onOpenInExplorer,
+  onArchiveAll: handleArchiveAll,
+  onRemoveFromSidebar,
+  onLinkCodexProject,
+  linkingCodexProject,
+  children,
+}: ProjectMenuProps) {
+  const { t } = useTranslation();
+  const projectWritesBlocked = isDeviceLinkWriteBlocked(project);
+  const projectInfo = useProjectInfo(project.deviceLinkDeviceId ?? null);
+  const projectMuted = resolveProjectNotificationsMuted(projectInfo, projectHostKey(project));
+  const isDeviceLink = !!project.deviceLinkDeviceId || project.projectKey.startsWith('device:');
+  const isRemote = project.scope === 'remote' || !!project.remoteHostId || isDeviceLink;
+  const platform = window.electronAPI?.platform;
+  const openProjectFolderLabel = platform === 'darwin'
+    ? 'ccAgent.sidebar.projectAction.openInFinder'
+    : platform === 'win32'
+      ? 'ccAgent.sidebar.projectAction.openInExplorer'
+      : 'ccAgent.sidebar.projectAction.openInFileManager';
+  const bulkArchiveAction = projectBulkArchiveActionForStatus(statusFilter);
+  const ArchiveIcon = bulkArchiveAction === 'unarchive' ? ArchiveRestore : Archive;
+  const handleCopyDeepLink = useCallback(async () => {
+    const link = buildProjectDeepLink(project.workingDir);
+    try {
+      await navigator.clipboard.writeText(link);
+      toast.success(t('ccAgent.sidebar.deepLink.copied'));
+    } catch (err) {
+      log.warn('clipboard write failed', err);
+      toast.warning(t('ccAgent.sidebar.deepLink.copyFailed'));
+    }
+  }, [project.workingDir, t]);
+
+  return (
+    <>
+      <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
+        disabled={isDeviceLink || projectWritesBlocked || (projectInfo?.settingsVersion ?? 0) < 2}
+        onSelect={() => onSettings(project)}
+      >
+        <Settings aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+        {t('projectSettings.title')}
+      </DropdownMenuItem>
+      {projectInfo && !isDeviceLink && (
+        <DropdownMenuItem
+          className={MENU_ITEM_CLASS}
+          disabled={projectWritesBlocked}
+          onSelect={() => {
+            void setInboxProjectMuted(project.projectKey, !projectMuted)
+              .catch(() => toast.error(t('ccAgent.sidebar.inbox.projectMuteFailed')));
+          }}
+        >
+          {projectMuted ? (
+            <Bell aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+          ) : (
+            <BellOff aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+          )}
+          {t(
+            projectMuted
+              ? 'ccAgent.sidebar.sessionMenu.unmuteNotifications'
+              : 'ccAgent.sidebar.sessionMenu.muteNotifications',
+          )}
+        </DropdownMenuItem>
+      )}
+      {children}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        className={MENU_ITEM_CLASS}
+        disabled={projectWritesBlocked}
+        onSelect={() => onCreateInProject(project)}
+      >
+        <SquarePen aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+        {t('ccAgent.common.newSession')}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onSelect={() => {
+          onOpenConversationSearch(project);
+        }}
+        className={MENU_ITEM_CLASS}
+      >
+        <Search aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+        {t('ccAgent.sidebar.projectAction.search')}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      {!isRemote && (
+        <>
+          <DropdownMenuItem className={MENU_ITEM_CLASS} onSelect={() => onBrowseFiles(project)}>
+            <PanelLeft aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+            {t('ccAgent.sidebar.projectAction.showFiles')}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => onOpenInExplorer(project.workingDir)} className={MENU_ITEM_CLASS}>
+            <FolderOpen aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+            {t(openProjectFolderLabel)}
+          </DropdownMenuItem>
+          <AddFolderAsProjectMenuItem project={project} />
+          {onRemoveFromSidebar ? (
+            <DropdownMenuItem onSelect={() => onRemoveFromSidebar(project)} className={MENU_ITEM_CLASS}>
+              {t('ccAgent.sidebar.projectAction.removeFromSidebar')}
+            </DropdownMenuItem>
+          ) : (
+            <HideProjectMenuItem project={project} />
+          )}
+          <DropdownMenuItem onSelect={handleCopyDeepLink} className={MENU_ITEM_CLASS}>
+            <Link2 aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+            {t('ccAgent.sidebar.projectAction.copyDeepLink')}
+          </DropdownMenuItem>
+          {onLinkCodexProject && (
+            <DropdownMenuItem
+              onSelect={() => onLinkCodexProject(project)}
+              disabled={linkingCodexProject}
+              className={MENU_ITEM_CLASS}
+            >
+              {t('ccAgent.sidebar.projectAction.syncCodex')}
+            </DropdownMenuItem>
+          )}
+        </>
+      )}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        disabled={projectWritesBlocked}
+        onSelect={() => {
+          handleArchiveAll(project);
+        }}
+        className={MENU_ITEM_CLASS}
+      >
+        <ArchiveIcon aria-hidden="true" className={PROJECT_MENU_ICON_CLASS} />
+        {t(
+          bulkArchiveAction === 'unarchive'
+            ? 'ccAgent.sidebar.projectAction.unarchiveAll'
+            : 'ccAgent.sidebar.projectAction.archivedAll',
+        )}
+      </DropdownMenuItem>
+    </>
+  );
+}
 
 interface ProjectActionProps {
   label: string;

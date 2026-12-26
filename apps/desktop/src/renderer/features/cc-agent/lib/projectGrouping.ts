@@ -1,3 +1,4 @@
+import { sessionTaskProjectDirectory } from '@cindy/maker-shared/worktree-paths';
 /**
  * projectGrouping — CC Agent Sidebar 分组算法（纯函数）
  * ---------------------------------------------------------------------------
@@ -248,9 +249,9 @@ export function persistentProjectMatchesVendor(
 }
 
 export function projectIdentityKeyForSession(
-  session: Pick<Session, 'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId'>,
+  session: Pick<Session, 'workingDir' | 'projectDir' | 'remoteHostId' | 'deviceLinkDeviceId'>,
 ): string | null {
-  const workingDir = normalizeWorkingDir(session.workingDir);
+  const workingDir = normalizeWorkingDir(sessionTaskProjectDirectory(session));
   if (workingDir == null) return null;
   if (session.deviceLinkDeviceId)
     return deviceLinkProjectKey(session.deviceLinkDeviceId, workingDir);
@@ -262,7 +263,7 @@ export function projectIdentityKeyForSession(
 }
 
 export function getProjectIdentity(session: Session): ProjectIdentity | null {
-  const workingDir = normalizeWorkingDir(session.workingDir);
+  const workingDir = normalizeWorkingDir(sessionTaskProjectDirectory(session));
   if (workingDir == null) return null;
   if (session.deviceLinkDeviceId) {
     return {
@@ -392,7 +393,7 @@ function extractDisplayNameFromIndex(
   return { name: fallback, segments: maxSegments };
 }
 
-function normalizeProjectAliases(
+export function normalizeProjectAliases(
   raw: GroupSessionsOptions['projectAliases'],
   localPlatform: string,
 ): Map<string, string> {
@@ -594,7 +595,7 @@ export function groupSessions(
       if (!botOwners.has(owner.botId)) botOwners.set(owner.botId, owner);
       continue;
     }
-    const dir = normalizeWorkingDir(s.workingDir);
+    const dir = normalizeWorkingDir(sessionTaskProjectDirectory(s));
     const noPhysicalMessages = (s._count?.messages ?? 0) === 0;
     const isOrcaLead = isOrcaLeadSession(s);
     // 新建页里正在输入、还没发送的任务：已经选好项目，就放在那个项目下。

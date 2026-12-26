@@ -468,6 +468,20 @@
     "uploadDetails": "查看上傳內容"
   },
   "taskMove": {
+    "running": {
+      "description": "這一輪結束後才能移到 {{name}}。可以等它結束，也可以立即停止。",
+      "wait": "這一輪結束後再移"
+    },
+    "dialog": {
+      "running": "任務正在執行",
+      "whenRunning": {
+        "stop": "立即停止並移走"
+      }
+    },
+    "banner": {
+      "waiting": "這一輪結束後，任務將移到 {{name}}。",
+      "cancel": "取消移動"
+    },
     "upgradeComputer": "這台電腦的 {{appName}} 版本暫不支援移動任務。請更新「{{name}}」上的 {{appName}} 後再試。",
     "sourceProjects": "任務所在電腦的專案",
     "otherComputers": "複製到其他電腦",
@@ -13984,7 +13998,18 @@
       "taskInfoHeading": "任務資訊",
       "taskInfoSummaryNone": "無",
       "taskInfoSummarySeparator": "、",
+      "taskInfoSection": {
+        "identity": "任務標識",
+        "meta": "右側資訊 · 按勾選順序顯示"
+      },
       "taskInfo": {
+        "project": "專案圖示",
+        "projectName": "專案名稱",
+        "projectPinnedHint": "置頂始終顯示",
+        "harness": "Harness 圖示",
+        "automation": "自動化圖示",
+        "teammate": "BOT 頭像",
+        "remote": "遠端裝置圖示",
         "time": "時間",
         "pr": "PR 狀態",
         "worktree": "worktree",
@@ -14148,6 +14173,10 @@
         }
       },
       "sessionMenu": {
+        "newProject": "新建專案…",
+        "moveToProjectWorktreeBlocked": "此任務的工作目錄是 worktree，暫不支援移動到其他專案",
+        "muteNotifications": "訊息免打擾",
+        "unmuteNotifications": "允許訊息通知",
         "moreActions": "更多",
         "rename": "重新命名",
         "unarchive": "取消歸檔",
@@ -14363,7 +14392,35 @@
         "leaveInbox": "切換到任務列表模式",
         "inboxTips": "收件匣使用技巧"
       },
+      "newProjectDialog": {
+        "title": "新建專案",
+        "description": "新建一個專案資料夾，並把這個任務移到新專案。",
+        "descriptionMoveFiles": "新建一個專案資料夾，把這個任務裡的檔案搬進去，並把任務移到新專案。",
+        "nameLabel": "專案名稱",
+        "namePlaceholder": "例如 my-app",
+        "targetPath": "將建立 {{path}}",
+        "location": "位置",
+        "locationInferred": "依你現有的專案推薦",
+        "locationWillCreate": "這個資料夾還不存在，確認後會自動建立",
+        "changeLocation": "變更…",
+        "remember": "以後新建專案都放這裡",
+        "cancel": "取消",
+        "create": "新建專案",
+        "nameTaken": "已有同名資料夾，換一個名稱",
+        "nameInvalid": "名稱不能包含 \\ / : * ? \" < > |，也不能以句點或空格結尾",
+        "loadFailed": "無法讀取專案位置",
+        "failed": "新建專案失敗",
+        "done": "已新建專案並移入任務"
+      },
       "projectAction": {
+        "menu": "「{{name}}」專案選單",
+        "addFolderAsProject": "將此資料夾新增為專案",
+        "hideProject": "隱藏專案",
+        "hideProjectTitle": "從專案清單隱藏「{{name}}」？",
+        "hideProjectDescription": "{{path}} 中的檔案和任務紀錄都會保留。你可以在「搜尋」中開啟先前的任務，包括已歸檔的任務。",
+        "hideProjectFailed": "無法隱藏專案。",
+        "openInFinder": "在 Finder 中開啟",
+        "openInFileManager": "在檔案管理員中開啟",
         "rename": "重新命名專案",
         "pin": "置頂專案",
         "unpin": "取消置頂專案",

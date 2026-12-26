@@ -44,9 +44,10 @@ export function createWorkspaceDirectoryStore(ports: StorePorts, kind: 'buddy' |
 
 export function writeProjectsRoot(
   store: OverrideSettingsFile<DirectorySetting>, directory: string | null,
+  assertWritable?: () => void,
 ) {
   if (directory !== null && !directoryPath(directory, 32_768)) throw new Error('Invalid projects root directory');
-  return store.updateAtomic(() => ({ directory }));
+  return store.updateAtomic(() => ({ directory }), { assertWritable });
 }
 
 export function writeWorkspaceDirectory(

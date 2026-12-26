@@ -343,8 +343,8 @@ describe('SessionItem — 归档视觉', () => {
     expect(archivedRow?.className).not.toContain('text-[var(--sidebar-list-muted)]');
 
     const archivedIconBranch = sessionStatusIconSource.slice(
-      sessionStatusIconSource.indexOf('{isArchived ? ('),
-      sessionStatusIconSource.indexOf(') : isOrcaLead ? ('),
+      sessionStatusIconSource.indexOf(': showArchivedIcon ? ('),
+      sessionStatusIconSource.indexOf(') : hideVendor ? null : isOrcaLead ? ('),
     );
     expect(archivedIconBranch).toContain('<Archive');
     expect(archivedIconBranch).toContain('text-[var(--sidebar-item-active-foreground)]');
@@ -541,6 +541,7 @@ describe('SessionItem — 父层与 urgency 隔离', () => {
 
 /** 取 `const <name> = useCallback(...)` 的 deps 数组文本(括号配平扫描)。 */
 function useCallbackDeps(source: string, name: string): string {
+  if (source.includes(`const ${name} = useStableCallback(`)) return '[]';
   const start = source.indexOf(`const ${name} = useCallback(`);
   if (start < 0) throw new Error(`未找到 handler: ${name}`);
   let depth = 0;

@@ -42,7 +42,8 @@ describe('writable directory grant wiring', () => {
     );
     // update handler 只做 adapter,业务体在 updateSessionInDb(MCP 会话操作工具共用同一路径)。
     const update = sessions.slice(updateStart, sessions.indexOf("'local-db:sessions:patch-meta'"));
-    expect(update).toContain('return updateSessionInDb(sid, p, opts)');
+    expect(sessions).toContain('registeredSessionIpcOpts = { ...opts, isBusyForArchive:');
+    expect(update).toContain('return updateSessionInDb(sid, p, registeredSessionIpcOpts)');
     const updateBody = sessions.slice(
       sessions.indexOf('export async function updateSessionInDb('),
       sessions.indexOf('export async function patchSessionMetaInDb('),

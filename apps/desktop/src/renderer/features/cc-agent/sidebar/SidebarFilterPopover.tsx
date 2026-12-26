@@ -37,6 +37,8 @@ import {
   ListOrdered,
   MessageSquare,
   Monitor,
+  MonitorSmartphone,
+  Type,
   RotateCcw,
   SquareTerminal,
   Bot,
@@ -174,12 +176,26 @@ const PROJECT_ORDER_OPTIONS: ReadonlyArray<Option<FilterProjectOrder>> = [
  * PR=GitPullRequest、worktree=Folders(独立工作副本,不跟 PR 的 git 分叉抢形)、
  * token=Coins、费用=Wallet。
  */
-const TASK_INFO_OPTIONS: ReadonlyArray<Option<TaskInfoField>> = [
+const TASK_IDENTITY_OPTIONS: ReadonlyArray<Option<TaskInfoField>> = [
+  { value: 'project', labelKey: 'ccAgent.sidebar.taskInfo.project', Icon: Folder },
+  { value: 'projectName', labelKey: 'ccAgent.sidebar.taskInfo.projectName', Icon: Type },
+  { value: 'harness', labelKey: 'ccAgent.sidebar.taskInfo.harness', Icon: SquareTerminal },
+  { value: 'automation', labelKey: 'ccAgent.sidebar.taskInfo.automation', Icon: Timer },
+  { value: 'teammate', labelKey: 'ccAgent.sidebar.taskInfo.teammate', Icon: Bot },
+  { value: 'remote', labelKey: 'ccAgent.sidebar.taskInfo.remote', Icon: MonitorSmartphone },
+];
+
+const TASK_META_OPTIONS: ReadonlyArray<Option<TaskInfoField>> = [
   { value: 'time', labelKey: 'ccAgent.sidebar.taskInfo.time', Icon: Clock },
   { value: 'pr', labelKey: 'ccAgent.sidebar.taskInfo.pr', Icon: GitPullRequest },
   { value: 'worktree', labelKey: 'ccAgent.sidebar.taskInfo.worktree', Icon: Folders },
   { value: 'tokens', labelKey: 'ccAgent.sidebar.taskInfo.tokens', Icon: Coins },
   { value: 'cost', labelKey: 'ccAgent.sidebar.taskInfo.cost', Icon: Wallet },
+];
+
+const TASK_INFO_OPTIONS: ReadonlyArray<Option<TaskInfoField>> = [
+  ...TASK_IDENTITY_OPTIONS,
+  ...TASK_META_OPTIONS,
 ];
 
 /**
@@ -238,40 +254,35 @@ function MenuSubRow({
   valueNode,
   valueEmphasized = false,
   Icon,
+  contentClassName,
   children,
 }: {
   label: string;
-  /** 文字摘要;给了 valueNode 时忽略(仍需传,用于 aria-label 之类的可读兜底)。 */
   value: string;
-  /** 行首图标,与 MenuItemIcon 同规格。 */
   Icon?: LucideIcon;
-  /**
-   * 自定义摘要节点。任务信息行用它渲染「已选项的图标串」——图标比逗号分隔的
-   * 短词更快扫读,且不会在 4 项全选时把行挤爆(2026-08-12 用户裁决)。
-   */
   valueNode?: ReactNode;
-  /** 偏离默认值时右侧摘要转正文色，提示筛选生效。 */
   valueEmphasized?: boolean;
+  contentClassName?: string;
   children: ReactNode;
 }) {
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
         <MenuItemIcon Icon={Icon} />
-        <span className="truncate">{label}</span>
+        <span className="truncate" title={label}>{label}</span>
         <span
           className={cn(
-            'ml-auto max-w-[96px] truncate text-right',
+            'ml-auto max-w-[148px] truncate text-right',
             valueEmphasized ? 'text-foreground' : 'text-[var(--cmd-palette-item-meta)]',
           )}
-          // 图标摘要下把文字版留给读屏(图标本身 aria-hidden)。
           aria-label={valueNode ? value : undefined}
+          title={valueNode ? undefined : value}
         >
           {valueNode ?? value}
         </span>
         <ChevronRight size={14} className="shrink-0 text-[var(--cmd-palette-item-meta)]" />
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent sideOffset={8} className="w-[220px]">
+      <DropdownMenuSubContent sideOffset={8} className={cn('w-[220px]', contentClassName)}>
         {children}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
@@ -327,11 +338,21 @@ function SelectMenuItem({
 }
 
 /** 复选行：点击不关菜单，右侧打勾表示已选中。 */
+function RowHint({ text }: { text?: string }) {
+  if (!text) return null;
+  return (
+    <span className="ml-auto min-w-0 shrink-[100] truncate pl-2 text-12 font-normal text-[var(--cmd-palette-item-meta)]" title={text}>
+      {text}
+    </span>
+  );
+}
+
 function CheckMenuItem({
   label,
   checked,
   onToggle,
   Icon,
+  hint,
   disabled = false,
   tip,
 }: {
@@ -339,6 +360,7 @@ function CheckMenuItem({
   checked: boolean;
   onToggle: () => void;
   Icon?: LucideIcon;
+  hint?: string;
   disabled?: boolean;
   tip?: string;
 }) {
@@ -355,7 +377,8 @@ function CheckMenuItem({
         className={MENU_ITEM_CLASS}
       >
         <MenuItemIcon Icon={Icon} />
-        <span className="truncate">{label}</span>
+        <span className="truncate" title={label}>{label}</span>
+        <RowHint text={hint} />
       </DropdownMenuCheckboxItem>
     </Tip>
   );
@@ -634,6 +657,7 @@ export function SidebarFilterPopover({
       : t('ccAgent.sidebar.filterSummaryNone');
 
   // 「任务信息」行摘要：已选项的短标签串;全不选显示「无」。
+  const summaryFields = taskInfoFields.length > 5 ? taskInfoFields.slice(0, 4) : taskInfoFields;
   const taskInfoSummary =
     taskInfoFields.length > 0
       ? taskInfoFields
@@ -644,7 +668,14 @@ export function SidebarFilterPopover({
       : t('ccAgent.sidebar.taskInfoSummaryNone');
   const taskInfoIsDefault =
     taskInfoFields.length === DEFAULT_TASK_INFO_FIELDS.length &&
-    DEFAULT_TASK_INFO_FIELDS.every((field, index) => taskInfoFields[index] === field);
+    DEFAULT_TASK_INFO_FIELDS.every((field) => taskInfoFields.includes(field));
+  const orderedMetaFields = taskInfoFields.filter((field) =>
+    TASK_META_OPTIONS.some((option) => option.value === field),
+  );
+  const metaOrderHint = (field: TaskInfoField) => {
+    const position = orderedMetaFields.indexOf(field);
+    return orderedMetaFields.length > 1 && position >= 0 ? String(position + 1) : undefined;
+  };
 
   const ariaLabel = inboxMode
     ? [
@@ -1015,39 +1046,55 @@ export function SidebarFilterPopover({
               </MenuSubRow>
               <MenuSubRow
                 label={t('ccAgent.sidebar.taskInfoHeading')}
+                contentClassName="w-max min-w-[220px] max-w-[340px]"
                 value={taskInfoSummary}
                 Icon={Info}
                 valueNode={
                   taskInfoFields.length > 0 ? (
-                    // 已选项用图标串表示,不再罗列短词。顺序 = 用户勾选顺序(遍历
-                    // taskInfoFields 而非选项表),与列表行的渲染顺序一致。
-                    <span className="flex items-center justify-end gap-1">
-                      {taskInfoFields.map((field) => {
+                    <span className="flex items-center justify-end gap-1.5">
+                      {summaryFields.map((field) => {
                         const Icon = TASK_INFO_OPTIONS.find(
                           (option) => option.value === field,
                         )?.Icon;
                         return Icon ? (
                           <Icon
                             key={field}
-                            size={13}
+                            size={14}
                             strokeWidth={1.8}
                             className="shrink-0"
                             aria-hidden
                           />
                         ) : null;
                       })}
+                      {summaryFields.length < taskInfoFields.length && (
+                        <span aria-hidden>+{taskInfoFields.length - summaryFields.length}</span>
+                      )}
                     </span>
                   ) : undefined
                 }
                 valueEmphasized={!taskInfoIsDefault}
               >
-                {TASK_INFO_OPTIONS.map((option) => (
+                <DropdownMenuLabel>{t('ccAgent.sidebar.taskInfoSection.identity')}</DropdownMenuLabel>
+                {TASK_IDENTITY_OPTIONS.map((option) => (
                   <CheckMenuItem
                     key={option.value}
                     label={t(option.labelKey)}
                     checked={taskInfoFields.includes(option.value)}
                     onToggle={() => toggleTaskInfoField(option.value)}
                     Icon={option.Icon}
+                    tip={option.value === 'project' ? t('ccAgent.sidebar.taskInfo.projectPinnedHint') : undefined}
+                  />
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>{t('ccAgent.sidebar.taskInfoSection.meta')}</DropdownMenuLabel>
+                {TASK_META_OPTIONS.map((option) => (
+                  <CheckMenuItem
+                    key={option.value}
+                    label={t(option.labelKey)}
+                    checked={taskInfoFields.includes(option.value)}
+                    onToggle={() => toggleTaskInfoField(option.value)}
+                    Icon={option.Icon}
+                    hint={metaOrderHint(option.value)}
                   />
                 ))}
               </MenuSubRow>

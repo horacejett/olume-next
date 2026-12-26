@@ -886,6 +886,35 @@ body.resizing-pane [data-ghost-webview] {
   }
 }
 
+.project-icon-running-ring {
+  --project-ring-color: var(--status-bar-accent);
+  --project-ring-outset: 2.5px;
+  --project-ring-stroke: 1.5px;
+  --project-ring-radius: 6.5px;
+  position: absolute;
+  inset: calc(var(--project-ring-outset) * -1);
+  border: var(--project-ring-stroke) solid var(--project-ring-color);
+  border-radius: var(--project-ring-radius);
+  pointer-events: none;
+  opacity: 0.6;
+  animation: project-icon-running-breathe 1.8s ease-in-out infinite;
+  will-change: opacity;
+}
+.project-icon-running-ring[data-size='sm'] {
+  --project-ring-outset: 2px;
+  --project-ring-stroke: 1.25px;
+  --project-ring-radius: 5.25px;
+}
+@keyframes project-icon-running-breathe {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.82;
+  }
+}
+
 .session-status-breathing {
   animation: session-breathing 1.5s ease-in-out infinite;
   will-change: opacity;
@@ -999,6 +1028,7 @@ body.resizing-pane [data-ghost-webview] {
   [data-voice-mic-active='true'] [data-voice-mic-bar],
   .status-bar-shimmer,
   .status-bar-done,
+  .project-icon-running-ring,
   .session-status-breathing,
   .session-card-bar::before,
   .session-card--settle,
@@ -1043,6 +1073,7 @@ body.resizing-pane [data-ghost-webview] {
 [data-app-hidden='true'] [data-voice-mic-bar],
 /* .status-bar-shimmer 已 cadenced 化为一次性动画(2026-08-07),按「一次性动画
    不得纳入冻结清单」原则移出 —— 冻在中途帧会让状态栏停在半暗。 */
+[data-app-hidden='true'] .project-icon-running-ring,
 [data-app-hidden='true'] .session-status-breathing,
 [data-app-hidden='true'] .session-card-bar::before,
 [data-app-hidden='true'] .session-card-dot::after,

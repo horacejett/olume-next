@@ -1,3 +1,7 @@
+import { setProjectSettings, useProjectSettings } from '../../../src/renderer/state/headerProjectMenu';
+import { ProjectSettingsDialog } from '../../../src/renderer/features/cc-agent/sidebar/ProjectSettingsDialog';
+import { SessionEntryList } from '../../../src/renderer/features/cc-agent/sidebar/SessionEntryList';
+import { sessionRowKey } from '../../../src/renderer/features/cc-agent/sidebar/sessionRowKey';
 import { useState } from 'react';
 import { mountPage, subscription, ctx } from '../../ui-page/harness';
 import { ProjectNode } from '../../../src/renderer/features/cc-agent/sidebar/sections/ProjectNode';
@@ -31,8 +35,16 @@ const projects = examples.map(([name, icon, tasks], i) => ({
 }));
 const sessions = projects.flatMap(p => p.sessions);
 function Preview() {
+  const settingsProject = useProjectSettings();
   const [collapsed, setCollapsed] = useState(new Set(projects.slice(3).map(p=>p.projectKey)));
+  if (ctx.data.flat) return <aside className="bg-sidebar text-foreground min-h-screen p-3" data-ui-page-subject>
+    <SessionEntryList sessions={sessions} sessionVariant={ctx.data.flat === 'list' ? 'list' : 'text'}
+      sourceLabelMap={new Map(projects.flatMap(project => project.sessions.map(session => [sessionRowKey(session), project.displayName] as const)))}
+      activeSessionId="demo-0-0" runningSessionIds={new Set()} attachedSessionIds={new Set()} notifications={new Set()}
+      scheduleSessionIndex={new Map()} onSessionClick={noop} onAction={noop} onRename={noop} onTogglePin={noop} onScheduleAction={noop} />
+  </aside>;
   return <aside className="bg-sidebar text-foreground min-h-screen p-3" data-ui-page-subject>
+    {settingsProject && <ProjectSettingsDialog key={settingsProject.projectKey} project={settingsProject} onClose={() => setProjectSettings(null)} />}
     <div className="px-3 pb-3 pt-2 text-13 text-[var(--sidebar-list-muted)]">项目</div>
     {ctx.data.gradient && <div data-gradient-icon-row className="flex items-center gap-2 px-3 pb-3 text-13">
       <ProjectIcon value="symbol:Folder:gradient-ocean" projectKey="local:/Projects/移动客户端" projectName="移动客户端" automaticEnabled={false} />

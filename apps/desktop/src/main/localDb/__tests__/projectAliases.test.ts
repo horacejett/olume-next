@@ -1,16 +1,25 @@
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BrowserWindow } from 'electron';
+import { markAppContentWindow } from '../../windowFocusClassifier.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DbClient } from '../client/DbClient.js';
 import { clearCurrentDbClient, setCurrentDbClient } from '../client/current.js';
 import * as schema from '../schema.js';
 import { tx as runDbTx } from '../worker/opHandlers/tx.js';
-const send = vi.hoisted(() => vi.fn());
+const { send, main, unregistered } = vi.hoisted(() => {
+  const send = vi.fn();
+  const renderer = (notify: typeof send) => ({
+    isDestroyed: () => false,
+    webContents: { mainFrame: { url: 'http://127.0.0.1:5173/' }, isDestroyed: () => false, send: notify },
+  });
+  return { send, main: renderer(send), unregistered: renderer(vi.fn()) };
+});
 
 vi.mock('electron', () => ({
   BrowserWindow: {
-    getAllWindows: () => [{ isDestroyed: () => false, webContents: { send } }],
+    getAllWindows: () => [main, unregistered],
   },
   ipcMain: {
     handle: vi.fn(),
@@ -21,8 +30,16 @@ describe('projectAliases localDb helpers', () => {
   let currentClient: DbClient | null = null;
   let rawDb: Database.Database | null = null;
 
+  beforeEach(() => {
+    vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', main.webContents.mainFrame.url);
+    vi.stubGlobal('MAIN_WINDOW_VITE_NAME', 'main_window');
+    markAppContentWindow(main as unknown as BrowserWindow);
+  });
+
   afterEach(() => {
+    vi.unstubAllGlobals();
     send.mockClear();
+    unregistered.webContents.send.mockClear();
     if (currentClient) {
       clearCurrentDbClient(currentClient);
       currentClient = null;
@@ -112,6 +129,7 @@ describe('projectAliases localDb helpers', () => {
     await upsertProjectAlias('local:/repo/app', 'App', process.platform, { client, assertCurrent });
     expect(assertCurrent).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenCalledTimes(1);
+    expect(unregistered.webContents.send).not.toHaveBeenCalled();
     expect(await listProjectAliases(client)).toEqual([expect.objectContaining({ alias: 'App' })]);
     send.mockClear();
     const stale = () => { throw new Error('owner changed'); };

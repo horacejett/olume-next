@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
+import { localTaskForMove, taskProjectOptions } from '../sessionMoveTarget';
+import { SessionProjectMoveSubmenu } from '../SessionProjectMoveSubmenu';
 import type { Session } from '@/lib/ccAgent.types';
 import {
   DropdownMenu,
@@ -227,4 +230,74 @@ it.each([
     isSelf: false,
     project: null,
   });
+});
+
+function mountLocalMove(
+  projectOptions: readonly FolderPickerOption[],
+  currentSession?: Pick<Session, 'projectDir' | 'workingDir'>,
+) {
+  const selectProject = vi.fn();
+  const browseProject = vi.fn();
+  render(
+    <DropdownMenu defaultOpen>
+      <DropdownMenuTrigger>More</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <SessionProjectMoveSubmenu
+          projectOptions={projectOptions}
+          currentSession={currentSession}
+          isDialogue={false}
+          onSelectProject={selectProject}
+          onBrowseProject={browseProject}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>,
+  );
+  return { selectProject, browseProject };
+}
+
+it('excludes missing move destinations without excluding valid or unknown directories', () => {
+  const { selectProject } = mountLocalMove([
+    { path: '/projects/gone', name: 'Removed project', missing: true },
+    { path: '/projects/hidden', name: 'Hidden valid project', missing: false },
+    { path: '/projects/unknown', name: 'Unknown existence' },
+    { path: '/projects/current', name: 'Current project' },
+  ], { projectDir: '/projects/current', workingDir: null });
+  expect(screen.queryByRole('menuitem', { name: 'Removed project' })).toBeNull();
+  expect(screen.getByRole('menuitem', { name: 'Unknown existence' }).getAttribute('aria-disabled')).toBeNull();
+  expect(screen.getByRole('menuitem', { name: 'Current project' }).getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Hidden valid project' }));
+  expect(selectProject).toHaveBeenCalledWith('/projects/hidden');
+});
+
+it('shows the move empty state and retains folder browsing when all projects are missing', () => {
+  const { selectProject, browseProject } = mountLocalMove([
+    { path: '/projects/gone', name: 'Removed project', missing: true },
+  ]);
+  expect(screen.getByText('ccAgent.sidebar.sessionMenu.noProjects')).toBeTruthy();
+  expect(screen.queryByRole('menuitem', { name: 'Removed project' })).toBeNull();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'ccAgent.sidebar.sessionMenu.browseProjectFolder' }));
+  expect(browseProject).toHaveBeenCalledTimes(1);
+  expect(selectProject).not.toHaveBeenCalled();
+});
+
+it('移动本机任务时忽略同 ID 的其他设备和 SSH 任务，找不到本机行时停止', () => {
+  const local = { ...session, deviceLinkDeviceId: undefined };
+  const ssh = { ...local, remoteHostId: 'host' };
+  expect(localTaskForMove([session, local, ssh], session.id)).toBe(local);
+  expect(localTaskForMove([ssh, session], session.id)).toBeUndefined();
+});
+
+it('本机移动菜单排除已隐藏目录，按平台解析别名，提交时保留原始路径', () => {
+  const path = 'C:\\Work\\Report';
+  const options = taskProjectOptions([
+    { path, name: 'Report' },
+    { path: 'C:/Work/Hidden', name: 'Hidden' },
+  ], new Set(['local:c:/WORK/HIDDEN', 'remote:host:C:/Work/Report']), [
+    { projectKey: 'remote:host:C:/Work/Report', alias: '异机项目' },
+    { projectKey: 'local:c:/work/report', alias: '周报' },
+  ], 'win32');
+  const { selectProject } = mountLocalMove(options);
+  expect(screen.queryByRole('menuitem', { name: 'Hidden' })).toBeNull();
+  fireEvent.click(screen.getByRole('menuitem', { name: '周报' }));
+  expect(selectProject).toHaveBeenCalledWith(path);
 });
