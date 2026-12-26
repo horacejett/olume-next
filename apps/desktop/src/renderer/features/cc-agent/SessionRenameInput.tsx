@@ -55,6 +55,8 @@ function aiRenameFailureKey(err: unknown): string {
 }
 
 interface SessionRenameInputProps {
+  /** 搜索结果可能来自不同设备，按裸 ID 生成标题无法确定目标。 */
+  allowRegeneration?: boolean;
   sessionId: string;
   value: string;
   onValueChange: (value: string) => void;
@@ -74,6 +76,7 @@ interface SessionRenameInputProps {
 }
 
 export function SessionRenameInput({
+  allowRegeneration = true,
   sessionId,
   value,
   onValueChange,
@@ -217,7 +220,8 @@ export function SessionRenameInput({
         // 吃掉浏览器默认的双击选词。stopPropagation 不影响默认选词行为。
         onDoubleClick={(e) => e.stopPropagation()}
         className={cn(
-          'w-full min-w-0 rounded-full border bg-transparent px-1.5 pr-7 outline-none',
+          'w-full min-w-0 rounded-full border bg-transparent px-1.5 outline-none',
+          allowRegeneration && 'pr-7',
           activeForeground
             ? 'border-[color-mix(in_srgb,var(--sidebar-item-active-foreground)_28%,transparent)]'
             : 'border-[var(--border-default)]',
@@ -226,41 +230,43 @@ export function SessionRenameInput({
           activeForeground && 'text-sidebar-item-active-foreground',
         )}
       />
-      <button
-        type="button"
-        aria-label={t('ccAgent.rename.aiRename')}
-        title={t('ccAgent.rename.aiRename')}
-        // 生成中不能用 disabled:禁用当前聚焦元素会让浏览器立即 blur 它(焦点落到
-        // body,relatedTarget 为 null)→ 容器失焦提交并卸载编辑器,键盘激活路径
-        // 自毁(code review P2)。重入由 handleAiRename 顶部的 generating 守卫拦,
-        // 可聚焦性保留,仅用 aria-disabled 表达状态。
-        aria-disabled={generating}
-        // preventDefault:保住 input 焦点,点按钮不触发 blur 提交;
-        // stopPropagation:不惊动行级 pointer/mouse 处理(导航、菜单收起等)
-        onMouseDown={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        }}
-        onPointerDown={(e) => {
-          setKeyboardFocusVisible(false);
-          e.stopPropagation();
-        }}
-        onDoubleClick={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation();
-          void handleAiRename();
-        }}
-        className={cn(
-          'absolute right-[3px] flex h-5 w-5 shrink-0 items-center justify-center rounded',
-          'transition-colors',
-          activeForeground
-            ? 'text-sidebar-item-active-foreground hover:text-sidebar-item-active-foreground hover:bg-[color-mix(in_srgb,var(--sidebar-item-active-foreground)_14%,transparent)]'
-            : 'text-[var(--cmd-palette-item-meta)] hover:bg-titlebar-button-hover hover:text-foreground',
-          'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
-        )}
-      >
-        {generating ? <Spinner size={13} /> : <Sparkles size={13} />}
-      </button>
+      {allowRegeneration && (
+        <button
+          type="button"
+          aria-label={t('ccAgent.rename.aiRename')}
+          title={t('ccAgent.rename.aiRename')}
+          // 生成中不能用 disabled:禁用当前聚焦元素会让浏览器立即 blur 它(焦点落到
+          // body,relatedTarget 为 null)→ 容器失焦提交并卸载编辑器,键盘激活路径
+          // 自毁(code review P2)。重入由 handleAiRename 顶部的 generating 守卫拦,
+          // 可聚焦性保留,仅用 aria-disabled 表达状态。
+          aria-disabled={generating}
+          // preventDefault:保住 input 焦点,点按钮不触发 blur 提交;
+          // stopPropagation:不惊动行级 pointer/mouse 处理(导航、菜单收起等)
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onPointerDown={(e) => {
+            setKeyboardFocusVisible(false);
+            e.stopPropagation();
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleAiRename();
+          }}
+          className={cn(
+            'absolute right-[3px] flex h-5 w-5 shrink-0 items-center justify-center rounded',
+            'transition-colors',
+            activeForeground
+              ? 'text-sidebar-item-active-foreground hover:text-sidebar-item-active-foreground hover:bg-[color-mix(in_srgb,var(--sidebar-item-active-foreground)_14%,transparent)]'
+              : 'text-[var(--cmd-palette-item-meta)] hover:bg-titlebar-button-hover hover:text-foreground',
+            'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
+          )}
+        >
+          {generating ? <Spinner size={13} /> : <Sparkles size={13} />}
+        </button>
+      )}
     </div>
   );
 }

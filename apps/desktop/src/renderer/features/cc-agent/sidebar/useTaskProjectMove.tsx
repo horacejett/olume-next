@@ -22,23 +22,31 @@ import {
 } from './runningTaskMove';
 import { moveTaskNow } from './taskMoveDispatch';
 
+export function useTaskProjectOptions(hiddenProjectKeys: ReadonlySet<string>) {
+  const options = useProjectPickerOptions();
+  const aliases = useProjectInfo(null)?.aliases;
+  const platform = window.electronAPI.platform;
+  return useMemo(
+    () => taskProjectOptions(options, hiddenProjectKeys, aliases, platform),
+    [options, hiddenProjectKeys, aliases, platform],
+  );
+}
+
 export function useTaskProjectMove(
   patchLocal: (id: string, patch: Partial<Session>) => void,
   hiddenProjectKeys: ReadonlySet<string>,
   expandProject?: (workingDir: string) => void,
 ) {
   const { t } = useTranslation();
-  const options = useProjectPickerOptions();
-  const aliases = useProjectInfo(null)?.aliases;
-  const platform = window.electronAPI.platform;
-  const projectOptions = useMemo(
-    () => taskProjectOptions(options, hiddenProjectKeys, aliases, platform),
-    [options, hiddenProjectKeys, aliases, platform],
-  );
+  const projectOptions = useTaskProjectOptions(hiddenProjectKeys);
   const { confirmThree } = useConfirmDialog();
-  const [newProjectTask, setNewProjectTask] = useState<Pick<Session, 'id' | 'orcaRole'> | null>(null);
+  const [newProjectTask, setNewProjectTask] = useState<
+    (Pick<Session, 'id' | 'orcaRole'> & { returnFocus?: () => void }) | null
+  >(null);
   const closeNewProjectDialog = useStableCallback((open: boolean) => {
-    if (!open) setNewProjectTask(null);
+    if (open) return;
+    setNewProjectTask(null);
+    newProjectTask?.returnFocus?.();
   });
   const handleProjectCreated = useStableCallback(
     (sessionId: string, result: CreateProjectFromTaskResult) => {
@@ -67,7 +75,7 @@ export function useTaskProjectMove(
       }
 
       if (target.kind === 'newProject') {
-        setNewProjectTask({ id: sessionId, orcaRole: session.orcaRole });
+        setNewProjectTask({ id: sessionId, orcaRole: session.orcaRole, returnFocus: target.returnFocus });
         return;
       }
 

@@ -145,6 +145,18 @@ function recomputeScheduleIndex(): void {
   if (nextFailedRows.size !== failedScheduleRows.size || [...nextFailedRows].some(key => !failedScheduleRows.has(key)))
     failedScheduleRows = nextFailedRows;
 }
+
+type RemoteSessionPatchListener = (
+  deviceId: string,
+  sessionId: string,
+  patch: Partial<Session>,
+) => void;
+const patchSubs = new Set<RemoteSessionPatchListener>();
+
+function emitPatched(deviceId: string, sessionId: string, patch: Partial<Session>): void {
+  for (const fn of patchSubs) fn(deviceId, sessionId, patch);
+}
+
 const subs = new Set<() => void>();
 /**
  * 正在读取任务快照的设备。它与 shard 是否存在独立：重连或手动重试时可以
@@ -993,7 +1005,14 @@ const actions = {
     }));
     recompute();
   },
+  notifyProjectMove(deviceId: string, session: Session): void {
+    const { workingDir, workspaceKind, projectDir } = session;
+    emitPatched(deviceId, session.id, { workingDir, workspaceKind, projectDir });
+  },
+
   applyPatch(deviceId: string, sessionId: string, patch: Record<string, unknown>): void {
+    // 搜索结果可能已离开分页窗口，仍需按设备接收对应任务的变更。
+    emitPatched(deviceId, sessionId, patch as Partial<Session>);
     // Even an unknown row can be deleted/archived while its first GET is in flight.
     // Usage, reply timestamps and list presentation cannot change its route
     // or lifecycle. These activity-only pushes are
@@ -1734,8 +1753,17 @@ export function useRemoteBootstrapLoadingDeviceIds(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, actions.getBootstrapLoadingDeviceIds);
 }
 
-/** 非组件上下文(presence 订阅器 / 传输层)读写入口。 */
-export const remoteProjectsStore = { ...actions, subscribe, subscribeRename };
+/** 搜索命中可能不在当前设备的分页窗口，独立监听带来源的写入补丁。 */
+export function subscribeRemoteSessionPatches(fn: RemoteSessionPatchListener): () => void {
+  patchSubs.add(fn);
+  return () => {
+    patchSubs.delete(fn);
+  };
+}
+
+export const remoteProjectsStore = {
+  ...actions, subscribe, subscribeRename, subscribePatches: subscribeRemoteSessionPatches,
+};
 
 /** 便捷导出:传输层只关心 origin 判定。 */
 export function getSessionDeviceId(sessionId: string): string | undefined {
