@@ -19,6 +19,7 @@ import { configureWindowsDirectoryPin } from './utils/pinnedDirectory.js';
 import { configureLinuxPasswordStore } from './linuxPasswordStore.js';
 import { recognizeLinuxUserInstallation, linuxUserDesktopName } from './linuxInstallation.js';
 import { selectHostClientStartup } from './hostClientStartup.js';
+import { startHostClient } from './hostClientWindow.js';
 import { applyAttachedClientElectronPaths } from './attachedClientDataCore.js';
 import { prepareCindyVersionStartup, dispatchCindyVersionStartup } from './cindy-make/versionStartup.js';
 
@@ -316,7 +317,6 @@ refreshBrowserRuntimeConfigDir();
 async function dispatch(): Promise<void> {
   if (hostStartup) {
     // 普通 bootstrap 在模块加载期间即注册本地写入，断开时也不能回落到它。
-    const { startHostClient } = await import('./hostClientWindow.js');
     return startHostClient(hostStartup);
   }
   if (await dispatchCindyVersionStartup()) return;
