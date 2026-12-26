@@ -380,7 +380,10 @@ type VoiceInputReadinessWire = {
   error?: string;
   authErrorReason?: string;
   failureReason?:
-    'custom-asr-config-missing' | 'custom-asr-key-missing' | 'codex-realtime-unsupported';
+    | 'custom-asr-config-missing'
+    | 'custom-asr-key-missing'
+    | 'custom-asr-provider-unavailable'
+    | 'codex-realtime-unsupported';
 };
 type VoiceInputModelSelectionWire = {
   serviceMode: 'cindy' | 'byok';
@@ -391,13 +394,23 @@ type VoiceInputModelSelectionWire = {
   asrProviderChain: VoiceInputProviderKind[];
   asrProviderChainSource: 'default' | 'configured';
   customAsr?: {
-    protocol: 'openai-realtime' | 'qwen-realtime';
+    protocol: 'openai-realtime' | 'qwen-realtime' | 'openai-http-batch';
     websocketUrl: string;
     model: string;
+    providerId?: string;
   };
   refinerProviderChain: VoiceInputRefinerProviderKind[];
   refinerProviderChainSource: 'default' | 'configured';
   configPath: string;
+};
+type VoiceInputCustomAsrReusableProviderWire = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  authMethod: 'apiKey' | 'none';
+  credentialConfigured: boolean;
+  supported: boolean;
+  unsupportedReason?: 'missing-credential' | 'invalid-url' | 'disabled';
 };
 type VoiceInputModelSelectionResultWire = {
   selection: VoiceInputModelSelectionWire;
@@ -415,6 +428,7 @@ type VoiceInputModelSelectionResultWire = {
   }>;
   readiness: VoiceInputReadinessWire;
   customAsrApiKeyConfigured: boolean;
+  customAsrReusableProviders?: VoiceInputCustomAsrReusableProviderWire[];
 };
 type VoiceInputModelSelectionPatchWire = {
   serviceMode?: 'cindy' | 'byok' | null;
@@ -422,9 +436,10 @@ type VoiceInputModelSelectionPatchWire = {
   refinerProvider?: string | null;
   refinerModel?: string | null;
   customAsr?: {
-    protocol: 'openai-realtime' | 'qwen-realtime';
+    protocol: 'openai-realtime' | 'qwen-realtime' | 'openai-http-batch';
     websocketUrl: string;
     model: string;
+    providerId?: string;
   } | null;
   customAsrApiKey?: string | null;
   refinerProviderChain?: string[] | null;

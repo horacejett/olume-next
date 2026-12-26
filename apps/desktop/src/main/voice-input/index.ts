@@ -3,6 +3,7 @@ import { hasVoiceConversationLease } from '../voice-conversation/lease.js';
 import { VOICE_CONVERSATION_ACTIVE_MESSAGE } from '../../shared/voiceInputErrors.js';
 import { app, ipcMain, shell, systemPreferences, type WebContents } from 'electron';
 import fs from 'node:fs/promises';
+import { validateHeaderValue } from 'node:http';
 
 import {
   DictationDictionaryAdvisor,
@@ -38,7 +39,15 @@ import {
 import { getMaker } from '../maker-host/index.js';
 import { getEffectiveAuxiliaryModelChainSnapshot } from '../utility-model/resolveAuxiliaryModelChain.js';
 import { getAppCapabilities } from '../appCapabilities.js';
-import { getProviderSecretStore } from '../secrets/providerSecretStore.js';
+import { getProviderSecretStore, readCustomProviderKey } from '../secrets/providerSecretStore.js';
+import { getActiveCatalog } from '../maker-host/active-catalog.js';
+import { OpenAiCompatibleTranscriptionProvider } from './OpenAiCompatibleTranscriptionProvider.js';
+import {
+  listReusableCustomAsrProviders,
+  resolveCustomAsrHttpConnection,
+  type CustomAsrReusableProviderSummary,
+  type ResolvedCustomAsrHttpConnection,
+} from './customAsrProviderReuse.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import {
   desktopCodexAuthAdapter,
@@ -152,6 +161,7 @@ import {
 } from '../../shared/voiceInputRefinerProfiles.js';
 import {
   canReuseVoiceInputCustomAsrCredential,
+  isCustomHttpBatchAsrProtocol,
   MAX_CUSTOM_ASR_API_KEY_CHARS,
   resolveVoiceInputCustomAsrWebsocketUrl,
 } from '../../shared/voiceInputCustomAsr.js';
@@ -238,7 +248,11 @@ type VoiceInputReadiness = {
   settingsTab: 'api-keys' | 'connections' | 'providers';
   error?: string;
   authErrorReason?: string;
-  failureReason?: 'custom-asr-config-missing' | 'custom-asr-key-missing' | 'codex-realtime-unsupported';
+  failureReason?:
+    | 'custom-asr-config-missing'
+    | 'custom-asr-key-missing'
+    | 'custom-asr-provider-unavailable'
+    | 'codex-realtime-unsupported';
 };
 
 type VoiceInputRefinerReadiness = {
@@ -273,6 +287,7 @@ type VoiceInputModelSelectionIpcResult = {
   }>;
   readiness: VoiceInputReadiness;
   customAsrApiKeyConfigured: boolean;
+  customAsrReusableProviders?: CustomAsrReusableProviderSummary[];
 };
 
 type VoiceInputSystemPermissions = {
@@ -753,8 +768,50 @@ function resolveVoiceInputProviderModel(provider: VoiceInputProviderKind): strin
     : getVoiceInputAsrProfile(provider).model;
 }
 
+function isActiveCustomHttpBatchAsr(selection?: VoiceInputModelSelection): boolean {
+  const active = selection ?? readActiveVoiceInputModelSelection('check-custom-http-batch');
+  return isCustomHttpBatchAsrProtocol(active.customAsr?.protocol);
+}
+
+function readCustomAsrReusableProviders(): CustomAsrReusableProviderSummary[] {
+  try {
+    return listReusableCustomAsrProviders(getActiveCatalog(), readCustomProviderKey, claudeUpstreamEndpoint());
+  } catch {
+    log.warn('未能读取可用于自定义转写的模型供应商');
+    return [];
+  }
+}
+
+function resolveActiveCustomHttpBatchConnection(
+  customAsr: VoiceInputCustomAsrConfig | undefined,
+): ResolvedCustomAsrHttpConnection {
+  try {
+    if (customAsr?.providerId && isProviderModelRouteDisabled(customAsr.providerId, customAsr.model)) {
+      return {
+        ok: false,
+        failureReason: 'custom-asr-provider-unavailable',
+        error: 'The selected transcription provider or model is disabled.',
+      };
+    }
+    return resolveCustomAsrHttpConnection(
+      customAsr,
+      getActiveCatalog(),
+      readCustomProviderKey,
+      () => getProviderSecretStore().get('voice-asr'),
+      claudeUpstreamEndpoint(),
+    );
+  } catch {
+    return {
+      ok: false,
+      failureReason: 'custom-asr-provider-unavailable',
+      error: 'The transcription provider is unavailable.',
+    };
+  }
+}
+
 function voiceInputConnectionTestConfigurationKey(
   selection: VoiceInputModelSelection,
+  customHttpConnection: ResolvedCustomAsrHttpConnection | null,
 ): string {
   return JSON.stringify({
     ownerIdentity: getActiveAppSession().dataOwnerId ?? 'local',
@@ -762,6 +819,9 @@ function voiceInputConnectionTestConfigurationKey(
     asrProvider: selection.asrProvider,
     asrProviderChain: selection.asrProviderChain,
     customAsr: selection.customAsr ?? null,
+    customHttpRoute: customHttpConnection?.ok
+      ? [customHttpConnection.endpointUrl, customHttpConnection.allowUnauthenticated]
+      : customHttpConnection?.error ?? null,
     customAsrCredentialRevision,
   });
 }
@@ -1284,8 +1344,11 @@ export async function prewarmVoiceInputProvider(options?: { sourceLanguage?: str
       if (byokMode && profile.mode === 'realtime-websocket' && profile.realtime?.prewarmable && !disableRealtimePreconnect) {
         if (provider === 'custom-realtime-asr') {
           const customAsr = readActiveVoiceInputModelSelection('custom-asr-prewarm').customAsr;
-          const customAsrKey = getProviderSecretStore().get('voice-asr');
-          if (customAsr && customAsrKey) {
+          if (
+            customAsr
+            && !isCustomHttpBatchAsrProtocol(customAsr.protocol)
+            && getProviderSecretStore().has('voice-asr')
+          ) {
             await prewarmRealtimeAsrWebSocketSession(buildCustomRealtimeAsrProviderOptions(
               customAsr,
               asrLanguageHint,
@@ -1340,6 +1403,7 @@ type AsrCredentialReadiness = {
   error?: string;
   authErrorReason?: string;
   failureReason?: VoiceInputReadiness['failureReason'];
+  gatewayConflict?: true;
 };
 
 async function getAsrProfileCredentialReadiness(profile: VoiceInputAsrProfile): Promise<AsrCredentialReadiness> {
@@ -1366,6 +1430,17 @@ async function getAsrProfileCredentialReadiness(profile: VoiceInputAsrProfile): 
         error: profile.missingCredentialMessage,
         failureReason: 'custom-asr-config-missing',
       };
+    }
+    if (isCustomHttpBatchAsrProtocol(customAsr.protocol)) {
+      const resolved = resolveActiveCustomHttpBatchConnection(customAsr);
+      return resolved.ok
+        ? { ok: true }
+        : {
+            ok: false,
+            error: resolved.error,
+            failureReason: resolved.failureReason,
+            gatewayConflict: resolved.gatewayConflict,
+          };
     }
     const hasCustomAsrKey = getProviderSecretStore().has('voice-asr');
     return {
@@ -1432,17 +1507,26 @@ function toVoiceInputReadiness(
 // the user-selected primary's failure so settings deep-links stay accurate.
 async function getVoiceInputReadiness(): Promise<VoiceInputReadiness> {
   const serviceMode: VoiceInputServiceMode = isVoiceInputByokMode() ? 'byok' : 'cindy';
-  for (const kind of resolveVoiceInputAsrChain()) {
-    const profile = getVoiceInputAsrProfile(kind);
-    const credential = await getAsrProfileCredentialReadiness(profile);
-    if (credential.ok) return toVoiceInputReadiness(kind, profile, credential, serviceMode);
-  }
   const primary = resolveVoiceInputProviderKind();
   const primaryProfile = getVoiceInputAsrProfile(primary);
+  const customCredential = primary === 'custom-realtime-asr'
+    ? await getAsrProfileCredentialReadiness(primaryProfile)
+    : undefined;
+  if (customCredential?.gatewayConflict) {
+    return toVoiceInputReadiness(primary, primaryProfile, customCredential, serviceMode);
+  }
+  for (const kind of resolveVoiceInputAsrChain()) {
+    const profile = getVoiceInputAsrProfile(kind);
+    const credential = (kind === primary ? customCredential : undefined)
+      ?? await getAsrProfileCredentialReadiness(profile);
+    if (credential.ok || credential.gatewayConflict) {
+      return toVoiceInputReadiness(kind, profile, credential, serviceMode);
+    }
+  }
   return toVoiceInputReadiness(
     primary,
     primaryProfile,
-    await getAsrProfileCredentialReadiness(primaryProfile),
+    customCredential ?? await getAsrProfileCredentialReadiness(primaryProfile),
     serviceMode,
   );
 }
@@ -1627,6 +1711,11 @@ function customAsrSecretUpdateFromIpc(payload: unknown): CustomAsrSecretUpdate {
   if (!value || value.length > MAX_CUSTOM_ASR_API_KEY_CHARS) {
     throwIpcError('INVALID_PARAMS', 'customAsrApiKey must contain 1 to 8192 characters');
   }
+  try {
+    validateHeaderValue('Authorization', value);
+  } catch {
+    throwIpcError('INVALID_PARAMS', 'customAsrApiKey contains invalid header characters');
+  }
   return { action: 'set', value };
 }
 
@@ -1635,13 +1724,24 @@ function assertCustomAsrCredentialScope(
   patch: VoiceInputModelSelectionPatch,
   secretUpdate: CustomAsrSecretUpdate,
 ): void {
-  if (!Object.prototype.hasOwnProperty.call(patch, 'customAsr')) return;
-  if (!patch.customAsr || secretUpdate.action !== 'none') return;
+  const hasCustomAsrPatch = Object.prototype.hasOwnProperty.call(patch, 'customAsr');
+  const nextCustomAsr = hasCustomAsrPatch ? patch.customAsr : currentSelection.customAsr;
+  if (!nextCustomAsr) return;
+  if (nextCustomAsr.providerId) {
+    if (secretUpdate.action === 'set') {
+      throwIpcError(
+        'INVALID_PARAMS',
+        'customAsrApiKey must not be saved when reusing a configured model provider',
+      );
+    }
+    return;
+  }
+  if (!hasCustomAsrPatch || secretUpdate.action !== 'none') return;
   if (!getProviderSecretStore().has('voice-asr')) return;
 
   if (!canReuseVoiceInputCustomAsrCredential(
-    currentSelection.customAsr?.websocketUrl,
-    patch.customAsr.websocketUrl,
+    currentSelection.customAsr?.providerId ? undefined : currentSelection.customAsr?.websocketUrl,
+    nextCustomAsr.websocketUrl,
   )) {
     throwIpcError(
       'INVALID_PARAMS',
@@ -1708,6 +1808,7 @@ function normalizeRefinerModelFromIpc(value: unknown): string | null {
 async function buildVoiceInputModelSelectionIpcResult(
   reason: string,
 ): Promise<VoiceInputModelSelectionIpcResult> {
+  const owner = activeOwnerScopeKey();
   const configuredSelection = readActiveVoiceInputModelSelection(`model-selection:${reason}`);
   const effectiveServiceMode = effectiveVoiceInputServiceMode(
     configuredSelection.serviceMode,
@@ -1717,6 +1818,7 @@ async function buildVoiceInputModelSelectionIpcResult(
     ? configuredSelection
     : { ...configuredSelection, serviceMode: effectiveServiceMode };
   const readiness = await refreshVoiceInputReadinessCache(`model-selection:${reason}`);
+  assertVoiceInputOwnerScopeCurrent(owner);
   return {
     selection,
     asrProfiles: getVoiceInputAsrProfiles().map((profile) => ({
@@ -1733,7 +1835,48 @@ async function buildVoiceInputModelSelectionIpcResult(
     })),
     readiness,
     customAsrApiKeyConfigured: getProviderSecretStore().has('voice-asr'),
+    customAsrReusableProviders: readCustomAsrReusableProviders(),
   };
+}
+
+function createCustomHttpBatchAsrProvider(
+  resolved: ResolvedCustomAsrHttpConnection,
+  model: string,
+  sourceLanguage?: string,
+  recognitionHints?: AsrRecognitionHints,
+): OpenAiCompatibleTranscriptionProvider {
+  if (!resolved.ok) throw new Error(resolved.error);
+  const owner = activeOwnerScopeKey();
+  const selectedProvider = resolveVoiceInputProviderKind();
+  return new OpenAiCompatibleTranscriptionProvider({
+    endpointUrl: resolved.endpointUrl,
+    apiKey: resolved.apiKey,
+    allowUnauthenticated: resolved.allowUnauthenticated,
+    readGatewayUrl: claudeUpstreamEndpoint,
+    beforeDispatch: () => {
+      // 录音与代理解析期间可能换号、撤销密钥或替换路由。不得将已录音频改投新端点。
+      assertVoiceInputOwnerScopeCurrent(owner);
+      const { asrProvider, customAsr } = readActiveVoiceInputModelSelection('custom-asr-dispatch');
+      const current = resolveActiveCustomHttpBatchConnection(customAsr);
+      if (
+        !isVoiceInputByokMode()
+        || asrProvider !== selectedProvider
+        || !current.ok
+        || customAsr?.model !== model
+        || current.providerId !== resolved.providerId
+        || current.endpointUrl !== resolved.endpointUrl
+        || current.apiKey !== resolved.apiKey
+      ) {
+        throw new Error('Custom transcription settings changed during recording.');
+      }
+    },
+    model,
+    sourceLanguage,
+    recognitionHints,
+    missingCredentialMessage: resolved.source === 'provider'
+      ? 'API key is required for the selected model provider.'
+      : 'API key is required for custom HTTP batch ASR.',
+  });
 }
 
 async function createVoiceInputProvider(
@@ -1752,6 +1895,14 @@ async function createVoiceInputProvider(
     }
     const customAsr = readActiveVoiceInputModelSelection('custom-asr-create').customAsr;
     if (!customAsr) throw new Error(profile.missingCredentialMessage);
+    if (isCustomHttpBatchAsrProtocol(customAsr.protocol)) {
+      return createCustomHttpBatchAsrProvider(
+        resolveActiveCustomHttpBatchConnection(customAsr),
+        customAsr.model,
+        sourceLanguage,
+        recognitionHints,
+      );
+    }
     if (!getProviderSecretStore().has('voice-asr')) throw new Error(profile.missingCredentialMessage);
     return new RealtimeAsrWebSocketProvider(buildCustomRealtimeAsrProviderOptions(
       customAsr,
@@ -1937,7 +2088,10 @@ export function registerVoiceInputIpc(): void {
       const language = resolveAsrLanguageHint(voiceInputDataStore.getSettings().language);
       const managed = !isVoiceInputByokMode();
       const chain = (await resolveStartableAsrChain()).filter(
-        (kind) => getVoiceInputAsrProfile(kind).mode !== 'batch-http',
+        (kind) => (
+          getVoiceInputAsrProfile(kind).mode !== 'batch-http'
+          && !(kind === 'custom-realtime-asr' && isActiveCustomHttpBatchAsr())
+        ),
       );
       assertVoiceInputOwnerScopeCurrent(owner, snapshot);
       if (!chain.length || (managed && !isCindyVoiceServiceReady())) throw new Error('ASR unavailable');
@@ -2053,7 +2207,9 @@ export function registerVoiceInputIpc(): void {
       const selection = readActiveVoiceInputModelSelection('connection-test');
       const provider = selection.asrProvider;
       const profile = getVoiceInputAsrProfile(provider);
-      const providerModel = resolveVoiceInputProviderModel(provider);
+      const providerModel = provider === 'custom-realtime-asr'
+        ? selection.customAsr?.model ?? profile.model
+        : profile.model;
 
       if (
         !isVoiceInputByokMode()
@@ -2068,14 +2224,28 @@ export function registerVoiceInputIpc(): void {
         };
       }
 
+      const customHttpConnection = provider === 'custom-realtime-asr' && isActiveCustomHttpBatchAsr(selection)
+        ? resolveActiveCustomHttpBatchConnection(selection.customAsr)
+        : null;
       return runSerializedVoiceInputConnectionTest({
         provider,
         providerModel,
-        configurationKey: voiceInputConnectionTestConfigurationKey(selection),
-        createProvider: () => {
+        configurationKey: voiceInputConnectionTestConfigurationKey(selection, customHttpConnection),
+        apiKey: customHttpConnection?.ok ? customHttpConnection.apiKey : undefined,
+        createProvider: async () => {
           invalidatePrewarmedRealtimeAsrWebSocketSession();
+          if (customHttpConnection) {
+            return createCustomHttpBatchAsrProvider(customHttpConnection, providerModel);
+          }
           return createVoiceInputProvider(provider, undefined);
         },
+        probe: customHttpConnection
+          ? async (asrProvider) => {
+            if (asrProvider instanceof OpenAiCompatibleTranscriptionProvider) {
+              await asrProvider.probeConnection();
+            }
+          }
+          : undefined,
         onError: (error) => {
           log.warn('voice input connection test failed', {
             provider,
@@ -2097,6 +2267,7 @@ export function registerVoiceInputIpc(): void {
       assertTrustedAppRendererEvent(event);
       const patch = voiceInputModelSelectionPatchFromIpc(payload);
       const customAsrSecretUpdate = customAsrSecretUpdateFromIpc(payload);
+      assertVoiceInputOwnerScopeCurrent(activeOwnerScopeKey());
       const currentSelection = readActiveVoiceInputModelSelection('ipc-set-before-write');
       assertCustomAsrCredentialScope(currentSelection, patch, customAsrSecretUpdate);
       let selection: VoiceInputModelSelection;
@@ -2107,8 +2278,8 @@ export function registerVoiceInputIpc(): void {
           customAsrSecretUpdate,
         );
       } catch (error) {
-        log.warn('voice input model selection write failed', {
-          error: error instanceof Error ? error.message : String(error),
+        log.warn('保存语音服务设置失败', {
+          errorType: error instanceof Error ? error.name : typeof error,
         });
         throwIpcError('INTERNAL', 'Failed to save voice input model selection.');
       }

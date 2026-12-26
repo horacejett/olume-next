@@ -1,3 +1,4 @@
+import { customAsrProtocolSetting, customAsrProtocols } from './VoiceInputSection.settings-search';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { Button } from '@/components/ui/button';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
@@ -71,10 +72,13 @@ import {
 import { requestRendererMicrophonePermission } from '@/voice-input/startGuards';
 import {
   canReuseVoiceInputCustomAsrCredential,
+  isCustomHttpBatchAsrProtocol,
   MAX_CUSTOM_ASR_API_KEY_CHARS,
   MAX_CUSTOM_ASR_MODEL_CHARS,
   MAX_CUSTOM_ASR_WEBSOCKET_URL_CHARS,
+  validateVoiceInputCustomAsrHttpUrl,
   validateVoiceInputCustomAsrWebsocketUrl,
+  type VoiceInputCustomAsrProtocol,
 } from '../../../shared/voiceInputCustomAsr';
 import type { VoiceInputConnectionTestFailureReason } from '../../../shared/voiceInputConnectionTest';
 
@@ -119,6 +123,7 @@ interface VoiceInputSelectProps<T extends string> {
   onChange: (value: T) => void;
   ariaLabel: string;
   icon?: ReactNode;
+  wrap?: boolean;
 }
 
 interface VoiceInputCardProps {
@@ -198,8 +203,10 @@ function VoiceInputSelect<T extends string>({
   onChange,
   ariaLabel,
   icon,
+  wrap = false,
 }: VoiceInputSelectProps<T>) {
   const [open, setOpen] = useState(false);
+  const optionText = wrap ? 'whitespace-normal [overflow-wrap:anywhere]' : 'truncate';
   const selectedOption = options.find((option) => option.value === value) ?? options[0];
 
   return (
@@ -223,11 +230,11 @@ function VoiceInputSelect<T extends string>({
           <span className="flex min-w-0 items-center gap-2.5">
             {icon ? <span className="shrink-0 text-[var(--settings-section-sublabel)]">{icon}</span> : null}
             <span className="flex min-w-0 flex-col gap-0.5 py-1.5">
-              <span className="truncate text-14 font-medium leading-[1.25]">
+              <span className={cn(optionText, 'text-14 font-medium leading-[1.25]')}>
                 {selectedOption?.label}
               </span>
               {selectedOption?.description ? (
-                <span className="truncate text-12 leading-[1.25] text-[var(--settings-section-sublabel)] opacity-75">
+                <span className={cn(optionText, 'text-12 leading-[1.25] text-[var(--settings-section-sublabel)]', !wrap && 'opacity-75')}>
                   {selectedOption.description}
                 </span>
               ) : null}
@@ -249,7 +256,7 @@ function VoiceInputSelect<T extends string>({
         sideOffset={8}
         collisionPadding={12}
         className={cn(
-          'w-[var(--radix-popover-trigger-width)] min-w-[260px] rounded-[16px] p-2',
+          'w-[var(--radix-popover-trigger-width)] min-w-[min(260px,var(--radix-popover-content-available-width))] rounded-[16px] p-2',
           'border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]',
           'shadow-[var(--shadow-menu)]',
           'max-h-[360px] overflow-y-auto',
@@ -279,11 +286,11 @@ function VoiceInputSelect<T extends string>({
                 )}
               >
                 <span className="flex min-w-0 flex-col gap-1">
-                  <span className="truncate text-15 font-medium leading-[1.25] text-[var(--settings-section-title)]">
+                  <span className={cn(optionText, 'text-15 font-medium leading-[1.25] text-[var(--settings-section-title)]')}>
                     {option.label}
                   </span>
                   {option.description ? (
-                    <span className="truncate text-13 leading-[1.25] text-[var(--settings-section-sublabel)]">
+                    <span className={cn(optionText, 'text-13 leading-[1.25] text-[var(--settings-section-sublabel)]')}>
                       {option.description}
                     </span>
                   ) : null}
@@ -355,7 +362,7 @@ function VoiceInputInlineSettingRow({
           {labelAction ? <div className="shrink-0">{labelAction}</div> : null}
         </div>
         {hint ? (
-          <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+          <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] [overflow-wrap:anywhere]">
             {hint}
           </p>
         ) : null}
@@ -383,6 +390,7 @@ function VoiceInputServiceSourceCard() {
     asrProfiles,
     readiness,
     customAsrApiKeyConfigured,
+    customAsrReusableProviders = [],
     saving,
     setServiceMode,
     setAsrProvider,
@@ -390,7 +398,8 @@ function VoiceInputServiceSourceCard() {
     clearCustomAsrApiKey,
     resetToDefault,
   } = useVoiceInputModelSelection();
-  const [customAsrProtocol, setCustomAsrProtocol] = useState<'openai-realtime' | 'qwen-realtime'>('openai-realtime');
+  const [customAsrProtocol, setCustomAsrProtocol] = useState<VoiceInputCustomAsrProtocol>('openai-realtime');
+  const [customAsrProviderId, setCustomAsrProviderId] = useState('');
   const [customAsrWebsocketUrl, setCustomAsrWebsocketUrl] = useState('');
   const [customAsrModel, setCustomAsrModel] = useState('');
   const [customAsrApiKey, setCustomAsrApiKey] = useState('');
@@ -404,12 +413,15 @@ function VoiceInputServiceSourceCard() {
     : (selection?.serviceMode ?? 'cindy');
   const byok = serviceMode === 'byok';
   const customAsrSelected = selection?.asrProvider === 'custom-realtime-asr';
+  const customAsrIsHttpBatch = isCustomHttpBatchAsrProtocol(customAsrProtocol);
+  const customAsrReusingProvider = customAsrIsHttpBatch && Boolean(customAsrProviderId);
   const customAsrHasUnsavedChanges = customAsrSelected && (
     !selection?.customAsr
     || customAsrProtocol !== selection.customAsr.protocol
-    || customAsrWebsocketUrl.trim() !== selection.customAsr.websocketUrl
+    || (customAsrIsHttpBatch ? customAsrProviderId : '') !== (selection.customAsr.providerId ?? '')
+    || (customAsrReusingProvider ? '' : customAsrWebsocketUrl.trim()) !== (selection.customAsr.providerId ? '' : selection.customAsr.websocketUrl)
     || customAsrModel.trim() !== selection.customAsr.model
-    || Boolean(customAsrApiKey.trim())
+    || (!customAsrReusingProvider && Boolean(customAsrApiKey.trim()))
   );
 
   useEffect(() => {
@@ -417,12 +429,14 @@ function VoiceInputServiceSourceCard() {
     customAsrFormDirtyRef.current = false;
     if (!selection?.customAsr) {
       setCustomAsrProtocol('openai-realtime');
+      setCustomAsrProviderId('');
       setCustomAsrWebsocketUrl('');
       setCustomAsrModel('');
       setCustomAsrApiKey('');
       return;
     }
     setCustomAsrProtocol(selection.customAsr.protocol);
+    setCustomAsrProviderId(selection.customAsr.providerId ?? '');
     setCustomAsrWebsocketUrl(selection.customAsr.websocketUrl);
     setCustomAsrModel(selection.customAsr.model);
     setCustomAsrApiKey('');
@@ -436,9 +450,11 @@ function VoiceInputServiceSourceCard() {
     selection?.asrProvider,
     selection?.customAsr?.model,
     selection?.customAsr?.protocol,
+    selection?.customAsr?.providerId,
     selection?.customAsr?.websocketUrl,
     customAsrApiKeyConfigured,
     customAsrProtocol,
+    customAsrProviderId,
     customAsrWebsocketUrl,
     customAsrModel,
     customAsrApiKey,
@@ -481,8 +497,7 @@ function VoiceInputServiceSourceCard() {
 
   const asrOptions = useMemo<ReadonlyArray<VoiceInputSelectOption<string>>>(() => (
     asrProfiles
-      // The batch profile only serves the mobile/remote file-relay path; it is
-      // not a valid inline dictation choice.
+      // 内置批量档用于音频文件转发。桌面 HTTP 转写从自定义识别入口配置。
       .filter((profile) => profile.mode !== 'batch-http')
       .map((profile) => ({
         value: profile.id,
@@ -514,6 +529,9 @@ function VoiceInputServiceSourceCard() {
     if (readiness.failureReason === 'custom-asr-key-missing') {
       return t('settings.voiceInput.serviceSource.credentialError.customAsrKeyMissing');
     }
+    if (readiness.failureReason === 'custom-asr-provider-unavailable') {
+      return t('settings.voiceInput.serviceSource.credentialError.customAsrProviderUnavailable');
+    }
     if (readiness.failureReason === 'codex-realtime-unsupported') {
       return t('settings.voiceInput.serviceSource.credentialError.codexRealtimeUnsupported');
     }
@@ -524,26 +542,86 @@ function VoiceInputServiceSourceCard() {
     return t('settings.voiceInput.serviceSource.credentialError.gatewayMissing');
   }, [byok, readiness, t]);
 
-  const customAsrUrlValidationError = validateVoiceInputCustomAsrWebsocketUrl(customAsrWebsocketUrl);
-  const customAsrUrlInvalid = Boolean(customAsrWebsocketUrl.trim() && customAsrUrlValidationError);
-  const customAsrEndpointRequiresNewKey = customAsrApiKeyConfigured
+  const selectedReusableProvider = useMemo(
+    () => (customAsrReusingProvider
+      ? customAsrReusableProviders.find((entry) => entry.id === customAsrProviderId) ?? null
+      : null),
+    [customAsrProviderId, customAsrReusableProviders, customAsrReusingProvider],
+  );
+  const reusableProviderOptions = useMemo<ReadonlyArray<VoiceInputSelectOption<string>>>(() => {
+    const options: VoiceInputSelectOption<string>[] = [
+      {
+        value: '',
+        label: t('settings.voiceInput.serviceSource.customAsr.providerSource.standalone'),
+        description: t('settings.voiceInput.serviceSource.customAsr.providerSource.standaloneHint'),
+      },
+    ];
+    for (const provider of customAsrReusableProviders) {
+      const description = !provider.supported
+        ? t('settings.voiceInput.serviceSource.customAsr.providerSource.unsupported')
+        : !provider.credentialConfigured
+          ? t('settings.voiceInput.serviceSource.customAsr.providerSource.missingKey')
+          : provider.baseUrl;
+      options.push({
+        value: provider.id,
+        label: provider.name,
+        description,
+        disabled: !provider.supported,
+      });
+    }
+    if (
+      customAsrProviderId
+      && !customAsrReusableProviders.some((entry) => entry.id === customAsrProviderId)
+    ) {
+      options.push({
+        value: customAsrProviderId,
+        label: customAsrProviderId,
+        description: t('settings.voiceInput.serviceSource.customAsr.providerSource.unavailable'),
+        disabled: true,
+      });
+    }
+    return options;
+  }, [customAsrProviderId, customAsrReusableProviders, t]);
+
+  const customAsrUrlValidationError = customAsrReusingProvider
+    ? null
+    : customAsrIsHttpBatch
+      ? validateVoiceInputCustomAsrHttpUrl(customAsrWebsocketUrl)
+      : validateVoiceInputCustomAsrWebsocketUrl(customAsrWebsocketUrl);
+  const customAsrUrlInvalid = !customAsrReusingProvider
+    && Boolean(customAsrWebsocketUrl.trim() && customAsrUrlValidationError);
+  const customAsrEndpointRequiresNewKey = !customAsrReusingProvider
+    && customAsrApiKeyConfigured
     && customAsrUrlValidationError === null
     && !canReuseVoiceInputCustomAsrCredential(
-      selection?.customAsr?.websocketUrl,
+      selection?.customAsr?.providerId ? undefined : selection?.customAsr?.websocketUrl,
       customAsrWebsocketUrl,
     );
-  const customAsrCanSave = customAsrUrlValidationError === null
-    && Boolean(customAsrModel.trim())
-    && (!customAsrEndpointRequiresNewKey || Boolean(customAsrApiKey.trim()));
+  const customAsrCanSave = Boolean(customAsrModel.trim()) && (
+    customAsrReusingProvider
+      ? Boolean(selectedReusableProvider?.supported && selectedReusableProvider.credentialConfigured)
+      : (customAsrUrlValidationError === null
+        && (!customAsrEndpointRequiresNewKey || Boolean(customAsrApiKey.trim())))
+  );
   const credentialRecoveryInVoiceSettings = customAsrSelected
     || readiness?.failureReason === 'codex-realtime-unsupported';
 
   const handleSaveCustomAsr = useCallback(async () => {
-    const saved = await saveCustomAsr({
-      protocol: customAsrProtocol,
-      websocketUrl: customAsrWebsocketUrl,
-      model: customAsrModel,
-    }, customAsrApiKey);
+    const saved = await saveCustomAsr(
+      customAsrReusingProvider
+        ? {
+            protocol: customAsrProtocol,
+            websocketUrl: '',
+            model: customAsrModel,
+            providerId: customAsrProviderId,
+          }
+        : {
+            protocol: customAsrProtocol,
+            websocketUrl: customAsrWebsocketUrl,
+            model: customAsrModel,
+          },
+      customAsrReusingProvider ? undefined : customAsrApiKey,
+    );
     if (saved) {
       customAsrFormDirtyRef.current = false;
       setCustomAsrApiKey('');
@@ -552,6 +630,8 @@ function VoiceInputServiceSourceCard() {
     customAsrApiKey,
     customAsrModel,
     customAsrProtocol,
+    customAsrProviderId,
+    customAsrReusingProvider,
     customAsrWebsocketUrl,
     saveCustomAsr,
   ]);
@@ -597,12 +677,14 @@ function VoiceInputServiceSourceCard() {
       }
     >
       <VoiceInputInlineSettingRow
+        id="settings-voice-serviceSource"
         label={t('settings.voiceInput.serviceSource.label')}
         hint={t(localMode
           ? 'settings.voiceInput.serviceSource.localHint'
           : 'settings.voiceInput.serviceSource.hint')}
       >
         <VoiceInputSelect
+          wrap
           value={serviceMode}
           options={modeOptions}
           onChange={(value) => void setServiceMode(value)}
@@ -635,6 +717,7 @@ function VoiceInputServiceSourceCard() {
             hint={t('settings.voiceInput.serviceSource.asr.hint')}
           >
             <VoiceInputSelect
+              wrap
               value={selection?.asrProvider ?? ''}
               options={asrOptions}
               onChange={(value) => void setAsrProvider(value)}
@@ -672,69 +755,121 @@ function VoiceInputServiceSourceCard() {
           ) : null}
 
           {customAsrSelected ? (
-            <div className="flex flex-col gap-3 rounded-[12px] border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] p-3.5">
-              <p className="text-12 leading-[1.45] text-[var(--settings-section-sublabel)]">
-                {t('settings.voiceInput.serviceSource.customAsr.notice')}
+            <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] p-3.5">
+              <p className="text-12 leading-[1.45] text-[var(--settings-section-sublabel)] [overflow-wrap:anywhere]">
+                {t(customAsrIsHttpBatch
+                  ? 'settings.voiceInput.serviceSource.customAsr.httpBatchNotice'
+                  : 'settings.voiceInput.serviceSource.customAsr.notice')}
               </p>
 
               <VoiceInputInlineSettingRow
-                label={t('settings.voiceInput.serviceSource.customAsr.protocol.label')}
-                hint={t('settings.voiceInput.serviceSource.customAsr.protocol.hint')}
+                id="settings-voice-customAsrProtocol"
+                label={t(customAsrProtocolSetting.titleKey)}
+                hint={t(customAsrProtocolSetting.descriptionKey)}
               >
-                <VoiceInputSelect
+                <VoiceInputSelect<VoiceInputCustomAsrProtocol>
+                  wrap
                   value={customAsrProtocol}
-                  options={[
-                    {
-                      value: 'openai-realtime',
-                      label: t('settings.voiceInput.serviceSource.customAsr.protocol.openai'),
-                    },
-                    {
-                      value: 'qwen-realtime',
-                      label: t('settings.voiceInput.serviceSource.customAsr.protocol.qwen'),
-                    },
-                  ]}
+                  options={customAsrProtocols.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
                   onChange={(value) => {
                     customAsrFormDirtyRef.current = true;
                     setCustomAsrProtocol(value);
+                    if (!isCustomHttpBatchAsrProtocol(value)) {
+                      setCustomAsrProviderId('');
+                    }
                   }}
                   ariaLabel={t('settings.voiceInput.serviceSource.customAsr.protocol.ariaLabel')}
                 />
               </VoiceInputInlineSettingRow>
 
-              <VoiceInputInlineSettingRow
-                label={t('settings.voiceInput.serviceSource.customAsr.websocketUrl.label')}
-                hint={t('settings.voiceInput.serviceSource.customAsr.websocketUrl.hint')}
-              >
-                <input
-                  type="url"
-                  value={customAsrWebsocketUrl}
-                  aria-invalid={customAsrUrlInvalid || undefined}
-                  aria-describedby={customAsrUrlInvalid ? customAsrUrlErrorId : undefined}
-                  onChange={(event) => {
-                    customAsrFormDirtyRef.current = true;
-                    setCustomAsrWebsocketUrl(event.target.value);
-                  }}
-                  placeholder={t('settings.voiceInput.serviceSource.customAsr.websocketUrl.placeholder')}
-                  maxLength={MAX_CUSTOM_ASR_WEBSOCKET_URL_CHARS}
-                  spellCheck={false}
-                  autoComplete="off"
-                  className={cn(
-                    'h-9 w-full rounded-full border px-3 text-13 outline-none transition-colors',
-                    'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
-                    'placeholder:text-[var(--settings-section-sublabel)] placeholder:opacity-55',
-                    'focus:border-[var(--settings-input-border-focus)]',
-                  )}
-                />
-              </VoiceInputInlineSettingRow>
-              {customAsrUrlInvalid ? (
-                <p
-                  id={customAsrUrlErrorId}
-                  role="alert"
-                  className="text-12 text-[var(--error-fg)]"
+              {customAsrIsHttpBatch ? (
+                <VoiceInputInlineSettingRow
+                  label={t('settings.voiceInput.serviceSource.customAsr.providerSource.label')}
+                  hint={t('settings.voiceInput.serviceSource.customAsr.providerSource.hint')}
                 >
-                  {t('settings.voiceInput.serviceSource.customAsr.websocketUrl.invalid')}
-                </p>
+                  <VoiceInputSelect
+                    wrap
+                    value={customAsrProviderId}
+                    options={reusableProviderOptions}
+                    onChange={(value) => {
+                      customAsrFormDirtyRef.current = true;
+                      setCustomAsrProviderId(value);
+                      if (value) setCustomAsrApiKey('');
+                    }}
+                    ariaLabel={t('settings.voiceInput.serviceSource.customAsr.providerSource.ariaLabel')}
+                  />
+                </VoiceInputInlineSettingRow>
               ) : null}
+
+              {customAsrReusingProvider ? (
+                selectedReusableProvider && selectedReusableProvider.supported && selectedReusableProvider.credentialConfigured ? (
+                  <p className="text-12 leading-[1.45] text-[var(--settings-section-sublabel)] [overflow-wrap:anywhere]">
+                    {t('settings.voiceInput.serviceSource.customAsr.providerSource.activeEndpoint', {
+                      baseUrl: selectedReusableProvider.baseUrl,
+                    })}
+                  </p>
+                ) : (
+                  <ErrorNotice
+                    role="alert"
+                    aria-live="polite"
+                    message={t(
+                      !selectedReusableProvider
+                        ? 'settings.voiceInput.serviceSource.customAsr.providerSource.unavailable'
+                        : !selectedReusableProvider.supported
+                          ? 'settings.voiceInput.serviceSource.customAsr.providerSource.unsupported'
+                          : 'settings.voiceInput.serviceSource.customAsr.providerSource.missingKey',
+                    )}
+                  />
+                )
+              ) : (
+                <>
+                  <VoiceInputInlineSettingRow
+                    label={t(customAsrIsHttpBatch
+                      ? 'settings.voiceInput.serviceSource.customAsr.httpUrl.label'
+                      : 'settings.voiceInput.serviceSource.customAsr.websocketUrl.label')}
+                    hint={t(customAsrIsHttpBatch
+                      ? 'settings.voiceInput.serviceSource.customAsr.httpUrl.hint'
+                      : 'settings.voiceInput.serviceSource.customAsr.websocketUrl.hint')}
+                  >
+                    <input
+                      type="url"
+                      aria-label={t(customAsrIsHttpBatch
+                        ? 'settings.voiceInput.serviceSource.customAsr.httpUrl.label'
+                        : 'settings.voiceInput.serviceSource.customAsr.websocketUrl.label')}
+                      value={customAsrWebsocketUrl}
+                      aria-invalid={customAsrUrlInvalid || undefined}
+                      aria-describedby={customAsrUrlInvalid ? customAsrUrlErrorId : undefined}
+                      onChange={(event) => {
+                        customAsrFormDirtyRef.current = true;
+                        setCustomAsrWebsocketUrl(event.target.value);
+                      }}
+                      placeholder={t(customAsrIsHttpBatch
+                        ? 'settings.voiceInput.serviceSource.customAsr.httpUrl.placeholder'
+                        : 'settings.voiceInput.serviceSource.customAsr.websocketUrl.placeholder')}
+                      maxLength={MAX_CUSTOM_ASR_WEBSOCKET_URL_CHARS}
+                      spellCheck={false}
+                      autoComplete="off"
+                      className={cn(
+                        'h-9 w-full rounded-full border px-3 text-13 outline-none transition-colors',
+                        'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
+                        'placeholder:text-[var(--settings-input-placeholder)]',
+                        'focus:border-[var(--settings-input-border-focus)]',
+                      )}
+                    />
+                  </VoiceInputInlineSettingRow>
+                  {customAsrUrlInvalid ? (
+                    <p
+                      id={customAsrUrlErrorId}
+                      role="alert"
+                      className="text-12 text-[var(--error-fg-strong)] [overflow-wrap:anywhere]"
+                    >
+                      {t(customAsrIsHttpBatch
+                        ? 'settings.voiceInput.serviceSource.customAsr.httpUrl.invalid'
+                        : 'settings.voiceInput.serviceSource.customAsr.websocketUrl.invalid')}
+                    </p>
+                  ) : null}
+                </>
+              )}
 
               <VoiceInputInlineSettingRow
                 label={t('settings.voiceInput.serviceSource.customAsr.model.label')}
@@ -742,58 +877,75 @@ function VoiceInputServiceSourceCard() {
               >
                 <input
                   type="text"
+                  aria-label={t('settings.voiceInput.serviceSource.customAsr.model.label')}
                   value={customAsrModel}
                   onChange={(event) => {
                     customAsrFormDirtyRef.current = true;
                     setCustomAsrModel(event.target.value);
                   }}
-                  placeholder={t('settings.voiceInput.serviceSource.customAsr.model.placeholder')}
+                  placeholder={t(customAsrIsHttpBatch
+                    ? 'settings.voiceInput.serviceSource.customAsr.model.httpPlaceholder'
+                    : 'settings.voiceInput.serviceSource.customAsr.model.placeholder')}
                   maxLength={MAX_CUSTOM_ASR_MODEL_CHARS}
                   spellCheck={false}
                   autoComplete="off"
                   className={cn(
                     'h-9 w-full rounded-full border px-3 text-13 outline-none transition-colors',
                     'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
-                    'placeholder:text-[var(--settings-section-sublabel)] placeholder:opacity-55',
+                    'placeholder:text-[var(--settings-input-placeholder)]',
                     'focus:border-[var(--settings-input-border-focus)]',
                   )}
                 />
               </VoiceInputInlineSettingRow>
 
-              <VoiceInputInlineSettingRow
-                label={t('settings.voiceInput.serviceSource.customAsr.apiKey.label')}
-                hint={t(customAsrEndpointRequiresNewKey
-                  ? 'settings.voiceInput.serviceSource.customAsr.apiKey.endpointChangedHint'
-                  : customAsrApiKeyConfigured
-                    ? 'settings.voiceInput.serviceSource.customAsr.apiKey.savedHint'
-                    : 'settings.voiceInput.serviceSource.customAsr.apiKey.hint')}
-              >
-                <input
-                  type="password"
-                  value={customAsrApiKey}
-                  onChange={(event) => {
-                    customAsrFormDirtyRef.current = true;
-                    setCustomAsrApiKey(event.target.value);
-                  }}
-                  placeholder={t(customAsrEndpointRequiresNewKey
-                    ? 'settings.voiceInput.serviceSource.customAsr.apiKey.placeholder'
+              {!customAsrReusingProvider ? (
+                <VoiceInputInlineSettingRow
+                  label={t('settings.voiceInput.serviceSource.customAsr.apiKey.label')}
+                  hint={t(customAsrEndpointRequiresNewKey
+                    ? 'settings.voiceInput.serviceSource.customAsr.apiKey.endpointChangedHint'
                     : customAsrApiKeyConfigured
-                      ? 'settings.voiceInput.serviceSource.customAsr.apiKey.savedPlaceholder'
-                      : 'settings.voiceInput.serviceSource.customAsr.apiKey.placeholder')}
-                  maxLength={MAX_CUSTOM_ASR_API_KEY_CHARS}
-                  spellCheck={false}
-                  autoComplete="new-password"
-                  className={cn(
-                    'h-9 w-full rounded-full border px-3 text-13 outline-none transition-colors',
-                    'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
-                    'placeholder:text-[var(--settings-section-sublabel)] placeholder:opacity-55',
-                    'focus:border-[var(--settings-input-border-focus)]',
-                  )}
-                />
-              </VoiceInputInlineSettingRow>
+                      ? 'settings.voiceInput.serviceSource.customAsr.apiKey.savedHint'
+                      : 'settings.voiceInput.serviceSource.customAsr.apiKey.hint')}
+                >
+                  <input
+                    type="password"
+                    aria-label={t('settings.voiceInput.serviceSource.customAsr.apiKey.label')}
+                    value={customAsrApiKey}
+                    onChange={(event) => {
+                      customAsrFormDirtyRef.current = true;
+                      setCustomAsrApiKey(event.target.value);
+                    }}
+                    placeholder={t(customAsrEndpointRequiresNewKey
+                      ? 'settings.voiceInput.serviceSource.customAsr.apiKey.placeholder'
+                      : customAsrApiKeyConfigured
+                        ? 'settings.voiceInput.serviceSource.customAsr.apiKey.savedPlaceholder'
+                        : 'settings.voiceInput.serviceSource.customAsr.apiKey.placeholder')}
+                    maxLength={MAX_CUSTOM_ASR_API_KEY_CHARS}
+                    spellCheck={false}
+                    autoComplete="new-password"
+                    className={cn(
+                      'h-9 w-full rounded-full border px-3 text-13 outline-none transition-colors',
+                      'border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
+                      'placeholder:text-[var(--settings-input-placeholder)]',
+                      'focus:border-[var(--settings-input-border-focus)]',
+                    )}
+                  />
+                </VoiceInputInlineSettingRow>
+              ) : null}
 
               <div className="flex flex-wrap justify-end gap-2">
-                {customAsrApiKeyConfigured ? (
+                {customAsrReusingProvider ? (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    compact
+                    type="button"
+                    onClick={openProvidersTab}
+                  >
+                    {t('settings.voiceInput.serviceSource.manageProviders')}
+                  </Button>
+                ) : null}
+                {!customAsrReusingProvider && customAsrApiKeyConfigured ? (
                   <Button
                     variant="secondary"
                     size="md"

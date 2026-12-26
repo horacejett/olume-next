@@ -25,15 +25,17 @@ export function useVoiceInputModelSelection(): {
   refinerProfiles: ModelSelectionResult['refinerProfiles'];
   readiness: ModelSelectionResult['readiness'] | null;
   customAsrApiKeyConfigured: boolean;
+  customAsrReusableProviders: NonNullable<ModelSelectionResult['customAsrReusableProviders']>;
   saving: boolean;
   setServiceMode: (mode: VoiceInputServiceModeData) => Promise<void>;
   setAsrProvider: (provider: string) => Promise<void>;
   setRefinerProvider: (provider: string) => Promise<void>;
   setRefinerFallbackProvider: (provider: string) => Promise<void>;
   saveCustomAsr: (config: {
-    protocol: 'openai-realtime' | 'qwen-realtime';
+    protocol: 'openai-realtime' | 'qwen-realtime' | 'openai-http-batch';
     websocketUrl: string;
     model: string;
+    providerId?: string;
   }, apiKey?: string) => Promise<boolean>;
   clearCustomAsrApiKey: () => Promise<void>;
   resetToDefault: () => Promise<void>;
@@ -107,15 +109,16 @@ export function useVoiceInputModelSelection(): {
 
   const saveCustomAsr = useCallback(async (
     config: {
-      protocol: 'openai-realtime' | 'qwen-realtime';
+      protocol: 'openai-realtime' | 'qwen-realtime' | 'openai-http-batch';
       websocketUrl: string;
       model: string;
+      providerId?: string;
     },
     apiKey?: string,
   ) => {
     return applyPatch({
       customAsr: config,
-      ...(apiKey?.trim() ? { customAsrApiKey: apiKey } : {}),
+      ...(!config.providerId && apiKey?.trim() ? { customAsrApiKey: apiKey } : {}),
     });
   }, [applyPatch]);
 
@@ -142,6 +145,7 @@ export function useVoiceInputModelSelection(): {
     refinerProfiles: result?.refinerProfiles ?? [],
     readiness: result?.readiness ?? null,
     customAsrApiKeyConfigured: result?.customAsrApiKeyConfigured ?? false,
+    customAsrReusableProviders: result?.customAsrReusableProviders ?? [],
     saving,
     setServiceMode,
     setAsrProvider,
