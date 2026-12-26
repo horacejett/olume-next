@@ -1914,7 +1914,19 @@
         ],
         [
           "apps/desktop/src/main/maker-ipc/register.ts",
-          "return result?.valid === true && (!input.operation || result.operationValidated === true)"
+          "validate: (deviceId, input, _assertAccess, explainSourceControlDisabled) => verifyTaskActionReceiptRemotely("
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/remoteTaskActionReceipt.ts",
+          "return result?.valid === true && (!operation || result.operationValidated === true) && (!release || result.released === true);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/__tests__/remoteTaskActionLease.test.ts",
+          "await expect(verifyTaskActionReceiptRemotely(bodyOnly, false, false, 'create')).resolves.toBe(false);"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/__tests__/remoteTaskActionLease.test.ts",
+          "await expect(verifyTaskActionReceiptRemotely(bodyOnly, true)).resolves.toBe(false);"
         ],
         [
           "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
