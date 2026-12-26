@@ -75,6 +75,8 @@ interface ActionContext {
 const actionContext = new AsyncLocalStorage<ActionContext>();
 export const TASK_ACTION_INPUT_GUARD = Symbol('task-action-input-guard');
 export type TaskActionDeliveryGuard = (() => Promise<void>) & {
+  /** 仅本机租约在异步准备后复核，旧回执不重复发反向请求。 */
+  beforeEnqueue?: () => Promise<void>;
   onSettled?: () => Promise<void>;
 };
 type GuardedInput = AgentInputQueuedMessage & {

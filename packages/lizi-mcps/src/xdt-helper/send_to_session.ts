@@ -82,8 +82,15 @@ export type SendToSessionCallback = (params: {
   > & {
     /** 创建结果不明或首条消息未送达时，用于查证的完整任务地址。 */
     recoverySessionId?: string;
-  }
+  } & ReplyAccessReceipt
 >;
+
+export type ReplyAccessBlock = 'remote-control' | 'controller-revoked';
+
+export interface ReplyAccessReceipt {
+  replyAccess?: ReplyAccessBlock;
+  replyAccessPrompt?: true;
+}
 
 /**
  * Host 注入的跨电脑投递回调:把消息交给 deviceId 那台电脑,由它投递到自己的既有任务。
@@ -103,8 +110,28 @@ export type SendToRemoteSessionCallback = (params: {
       targetLastUserSendAt: string | null;
     },
     string
-  >
+  > & ReplyAccessReceipt
 >;
+
+function failedReplyAccessFields(receipt: ReplyAccessReceipt, deviceId?: string): Record<string, unknown> {
+  if (!receipt.replyAccess) return {};
+  return { ...(deviceId && deviceId !== 'local' ? { target_device_id: deviceId } : {}), ...replyAccessFields(receipt, false) };
+}
+
+function replyAccessFields(receipt: ReplyAccessReceipt, delivered: boolean): Record<string, unknown> {
+  if (!receipt.replyAccess) return {};
+  const reason = receipt.replyAccess === 'remote-control'
+    ? '本机没有允许其他电脑控制'
+    : '本机已撤销这台电脑的控制权限';
+  const approval = receipt.replyAccessPrompt ? '在这条结果下方的提示里允许' : '在设置中允许对方远程控制本机';
+  return {
+    reply_access: receipt.replyAccess === 'remote-control' ? 'remote_control_off' : 'controller_revoked',
+    ...(receipt.replyAccessPrompt ? { reply_access_prompt: true } : {}),
+    reply_access_note: delivered
+      ? `${reason}，对方任务不能把回复发回这里。用户可以${approval}。在此之前需要结果时，用 get_chat_history 读取对方任务。`
+      : `${reason}，而对方当前需要回连本机才能接收，消息没有发出。告诉用户可以${approval}，不要自行重试。`,
+  };
+}
 
 /** `deviceId::sessionId` → 两段;不含设备前缀的本机 id 返回 null。 */
 export function parseQualifiedSessionId(
@@ -311,7 +338,7 @@ export function registerSendToSessionTool(
           message,
           dispatcherSessionId: ctx.sessionId,
         });
-        if (!remote.ok) return errorPayload(remote.errorCode, remote.message);
+        if (!remote.ok) return errorPayload(remote.errorCode, remote.message, failedReplyAccessFields(remote, qualified.deviceId));
         return okPayload({
           target_session_id,
           target_device_id: qualified.deviceId,
@@ -319,6 +346,7 @@ export function registerSendToSessionTool(
           wake_kind: remote.wakeKind,
           target_title: remote.targetTitle,
           target_last_user_send_at: remote.targetLastUserSendAt,
+          ...replyAccessFields(remote, true),
         });
       }
       const result = await deps.sendToSession({
@@ -341,9 +369,10 @@ export function registerSendToSessionTool(
         const hint = result.errorCode === "HOST_NOT_READY"
           ? `${BRAND_NAME} 主进程会话服务尚未就绪。请告知用户稍等几秒后重试。`
           : result.message;
-        return errorPayload(result.errorCode, hint, result.recoverySessionId
-          ? { target_session_id: result.recoverySessionId }
-          : {});
+        return errorPayload(result.errorCode, hint, {
+          ...(result.recoverySessionId ? { target_session_id: result.recoverySessionId } : {}),
+          ...failedReplyAccessFields(result, device),
+        });
       }
 
       return okPayload({
@@ -360,6 +389,7 @@ export function registerSendToSessionTool(
           : {}),
         target_title: result.targetTitle,
         target_last_user_send_at: result.targetLastUserSendAt,
+        ...replyAccessFields(result, true),
         ...(result.queuedMessageId ? { queued_message_id: result.queuedMessageId } : {}),
         worktree_path: result.worktreePath ?? null,
         ...(result.model !== undefined ? { model: result.model } : {}),

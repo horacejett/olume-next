@@ -24,6 +24,20 @@ const taskOrigin = {
 };
 
 describe('buildWireMessageSourceNote', () => {
+  it('tells the target not to reply when the sending computer does not accept replies', () => {
+    const oneWay = buildWireMessageSourceNote({ origin: {
+      kind: 'session', senderSessionId: 'studio::s-1', senderSessionTitle: 'Remote', replyUnavailable: true,
+    } });
+    expect(oneWay).toContain('回复发不过去');
+    expect(oneWay).toContain('把结果留在当前任务里');
+    expect(oneWay).not.toContain('send_to_session');
+  });
+
+  it('本机任务不能通过回信标记伪装成另一台电脑', () => {
+    expect(buildWireMessageSourceNote({ origin: { ...taskOrigin, replyUnavailable: true } }))
+      .toBe(buildWireMessageSourceNote({ origin: taskOrigin }));
+  });
+
   it('describes task, partner, plugin and shared-member senders with ids', () => {
     expect(buildWireMessageSourceNote({ origin: taskOrigin })).toBe(
       '[消息来源] 本条由任务「周报」(session_id: s-1) 发送，不是用户本人输入。',
@@ -172,7 +186,7 @@ describe('delivery-path wiring (source contract)', () => {
     const builder = between(
       register,
       'async function buildSessionControlInputItem',
-      'const orcaInterAgentDispatcher',
+      'const mountedLeadDeps',
     );
     // Execute the actual host builder with only its runtime dependencies stubbed.
     // This protects the behavior without fixing its conditional expression shape.

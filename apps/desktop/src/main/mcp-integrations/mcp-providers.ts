@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isScopedPeer } from '@cindy/device-link';
+import { DL_SESSION_HANDOFF_CHANNEL, isScopedPeer } from '@cindy/device-link';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
 import { readDeviceLinkSettings, readLastKnownDeviceNames } from '../device-link/settings-store.js';
 import { getDeviceId } from '../authManager.js';
@@ -131,7 +131,8 @@ import { GLOBAL_PLUGIN_IDS } from '../maker-host/plugins/types.js';
 import type { ChatHistoryReaderDeps } from './remoteChatHistory.js';
 import { botSessionLinks, sessions } from '../localDb/schema.js';
 import { createSchedulerRemoteDeps } from './schedulerDevices.js';
-import { createRemoteSessionHandoff } from './sessionHandoffRemote.js';
+import { createRemoteSessionHandoff, type ReplyAccessBlock } from './sessionHandoffRemote.js';
+import { setTaskActionLeaseTransport } from '../maker-ipc/remoteTaskActionReceipt.js';
 import { createRemoteSessionsStatusSetter } from './sessionStatusRemote.js';
 import { isCindyLearnSkillEnabled } from '../skillhub/activationPreferences.js';
 import { botLearningTracker } from '../maker-ipc/botLearningTracker.js';
@@ -238,25 +239,55 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     };
   }
 
-  const remoteSessionHandoff = deps.historyRemote
+  const replyAccessPrompted = new Set<string>();
+  const withReplyAccessPrompt = <T extends { ok: boolean; replyAccess?: ReplyAccessBlock }>(
+    result: T,
+    sessionId: string | undefined,
+    deviceId: string,
+  ): T & { replyAccessPrompt?: true } => {
+    if (!result.replyAccess) return result;
+    if (!result.ok) return { ...result, replyAccessPrompt: true };
+    if (!sessionId) return result;
+    const key = JSON.stringify([activeOwnerScopeKey(), sessionId, deviceId]);
+    if (replyAccessPrompted.has(key)) return result;
+    if (replyAccessPrompted.size >= 1024) replyAccessPrompted.clear();
+    replyAccessPrompted.add(key);
+    return { ...result, replyAccessPrompt: true };
+  };
+  const inboundAccessBlock = (deviceId: string): ReplyAccessBlock | null => {
+    const settings = readDeviceLinkSettings();
+    if (!settings.remoteControlEnabled) return 'remote-control';
+    return settings.revokedControllers.includes(deviceId) ? 'controller-revoked' : null;
+  };
+  const history = deps.historyRemote;
+  if (history) {
+    setTaskActionLeaseTransport((deviceId, request) =>
+      deps.invokeRemote(deviceId, DL_SESSION_HANDOFF_CHANNEL, [request], { preSend: history.captureAccess() }));
+  }
+  const remoteSessionHandoff = history
     ? createRemoteSessionHandoff({
         captureRequest: async (id, text) => (await import('../maker-ipc/register.js')).captureSessionAgentRequest(id, text),
-        captureAccess: deps.historyRemote.captureAccess,
-        inboundAccessBlock: deviceId => {
-          const settings = readDeviceLinkSettings();
-          return !settings.remoteControlEnabled || settings.revokedControllers.includes(deviceId);
+        captureAccess: history.captureAccess,
+        inboundAccessBlock,
+        assertLeaseSourceCurrent: id => {
+          if (isSessionSharedTaskActive(id)) throw new Error('共享任务不支持单向交接。');
         },
         invoke: deps.invokeRemote,
       })
     : null;
-  // 跨电脑投递的来源:发起任务的 id 与标题(对方按「由任务「X」发送」标注来源)。
   const remoteHandoffSender = async (dispatcherSessionId: string) => {
     const dbClient = tryGetDbClient();
     const [row] = dbClient
-      ? await dbClient.drizzle.select({ title: sessions.title }).from(sessions)
+      ? await dbClient.drizzle.select({
+          title: sessions.title, source: sessions.source, role: botSessionLinks.role,
+          agentDeviceId: sessions.agentDeviceId, remoteHostId: sessions.remoteHostId,
+        }).from(sessions).leftJoin(botSessionLinks, eq(botSessionLinks.sessionId, sessions.id))
         .where(eq(sessions.id, dispatcherSessionId)).limit(1).catch(() => [])
       : [];
-    return { sessionId: dispatcherSessionId, ...(row?.title ? { title: row.title } : {}) };
+    // 只有本机普通来源能使用单向租约，其他来源仍按原通道反向验证。
+    const requireReverseValidation = !row || row.source === 'shared' || row.source === 'plugin' || row.role === 'group'
+      || !!row.remoteHostId || !!row.agentDeviceId || isSessionSharedTaskActive(dispatcherSessionId);
+    return { sessionId: dispatcherSessionId, ...(row?.title ? { title: row.title } : {}), requireReverseValidation };
   };
 
   // 工作台继续 / 跨电脑读取:与 send_to_session、get_chat_history 同一条宿主路径。
@@ -929,11 +960,13 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       // 目标在另一台电脑(deviceId::sessionId):交给那台电脑按它本机的同一条通路投递。
       ...(remoteSessionHandoff
         ? {
-            sendToRemoteSession: async ({ deviceId, sessionId, message, dispatcherSessionId }) =>
-              remoteSessionHandoff({ deviceId, sessionId }, {
+            sendToRemoteSession: async ({ deviceId, sessionId, message, dispatcherSessionId }) => {
+              const result = await remoteSessionHandoff({ deviceId, sessionId }, {
                 message,
                 sender: () => remoteHandoffSender(dispatcherSessionId),
-              }),
+              });
+              return withReplyAccessPrompt(result, dispatcherSessionId, deviceId);
+            },
           }
         : {}),
       sendToSession: async ({
@@ -991,13 +1024,14 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
                 agentKind, model, effort, fast, permissionMode: permissionModeOrAsk(source.permissionMode) };
             },
           });
-          const result = await withRemotePluginTaskCreation(qualifiedId, openedByPlugin, create).catch(() => ({
+          const delivery = await withRemotePluginTaskCreation(qualifiedId, openedByPlugin, create).catch(() => ({
             ok: false as const, errorCode: 'DELIVERY_UNKNOWN' as const, message: '无法确认远端任务关联。',
           }));
           const ownerChanged = {
             ok: false as const, errorCode: 'DELIVERY_UNKNOWN' as const, message: '账号已切换，请回到原账号核对远端任务后再操作。',
           };
           try { checkOwner(); } catch { return ownerChanged; }
+          const result = withReplyAccessPrompt(delivery, dispatcherSessionId, device);
           if (!result.ok) {
             if (result.errorCode !== 'DELIVERY_UNKNOWN' && result.errorCode !== 'CREATED_NOT_DELIVERED') return result;
             return { ...result, recoverySessionId: qualifiedId,

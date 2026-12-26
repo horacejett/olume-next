@@ -12584,6 +12584,19 @@
     "verificationFailed": "暫時無法確認 ChatGPT 登入是否已恢復，請重新檢測。"
   },
   "chat": {
+    "botStartedTasks": {
+      "replyAccess": {
+        "offSent": "訊息已送出，但這台電腦沒有允許同帳號裝置控制本機，對方的回覆傳不回來。",
+        "offNotSent": "訊息未送出。請先允許同帳號的裝置控制本機，才能傳給對方。",
+        "revokedSent": "訊息已送出，但你撤銷過對方電腦對本機的控制，對方的回覆傳不回來。",
+        "revokedNotSent": "訊息未送出。請先恢復對方電腦控制本機的權限。",
+        "allow": "允許控制本機",
+        "restore": "恢復控制",
+        "grantedSent": "已允許，對方之後的回覆可以傳回來。",
+        "grantedNotSent": "已允許，可以讓目前的任務再傳一次。",
+        "failed": "無法修改設定，請稍後再試。"
+      }
+    },
     "subscriptionAccountError": {
       "legacy": "此任務繫結的訂閱帳號暫不可用。請在執行任務的電腦上檢查該帳號的登入與用量狀態，或選擇其他模型來源。此任務不會自動換號。"
     },

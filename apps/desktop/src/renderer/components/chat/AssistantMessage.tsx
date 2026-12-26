@@ -3,6 +3,7 @@ import { BotChatReplyTarget } from '@/features/bots/BotChatQuoteViews';
 import { useBotChatQuote } from '@/features/bots/botChatQuoteContext';
 import { botReplyQuoteFor } from '@/features/bots/botDmQuote';
 import { hasRichAnswer, richAnswerText } from '@cindy/maker-shared/rich-answer';
+import { ReplyAccessFooter, type ReplyAccessPrompt } from './ReplyAccessNotice';
 import { BotLearningFooter } from '@/features/bots/BotLearningFooter';
 import { BotStarterOptions } from '@/features/bots/BotStarterOptions';
 import { stripStarterOptionList } from '../../../shared/botStarterOptions';
@@ -209,6 +210,7 @@ interface AssistantMessageProps {
   /** 伙伴对话使用常显、无费用、无 Fork 的轻量消息操作栏。 */
   simplifiedBotConversation?: boolean;
   failedSamplingAttempt?: boolean;
+  replyAccess?: readonly ReplyAccessPrompt[];
   botLearning?: unknown;
   /** Market opening: starter choices rendered as buttons; hidden once the user has written in this task. */
   botStarterOptions?: string[];
@@ -254,6 +256,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   simplifiedBotConversation = false,
   botTaskResults,
   botLearning,
+  replyAccess,
   botStarterOptions,
   starterOptionsLocked,
   turnMoney,
@@ -501,6 +504,9 @@ export const AssistantMessage = memo(function AssistantMessage({
       ) : null}
       {simplifiedBotConversation && !isStreaming && content.trim() && botStarterOptions?.length
         ? <BotStarterOptions options={botStarterOptions} locked={starterOptionsLocked === true} /> : null}
+      {sessionFileOrigin.kind === 'local' && !remoteHostId && replyAccess?.length ? (
+        <ReplyAccessFooter replyAccess={replyAccess} hostSessionId={currentSessionId} />
+      ) : null}
       {simplifiedBotConversation && !isStreaming && content.trim() && <BotLearningFooter receipts={botLearning} />}
       {simplifiedBotConversation && !isStreaming && botTaskResults?.length ? (
         <div className="w-full max-w-[560px] min-w-0" data-bot-task-results>

@@ -109,6 +109,7 @@ export type MessageSourceSender =
   | {
       kind: 'session';
       pluginReply?: MessageSourcePluginReply;
+      replyUnavailable?: true;
       sessionId?: string;
       title?: string;
       botId?: string;
@@ -382,6 +383,7 @@ export function messageSourceSenderFromMeta(meta: unknown): MessageSourceSender 
     return {
       kind: 'session',
       ...(pluginReply ? { pluginReply } : {}),
+      ...(origin.replyUnavailable === true ? { replyUnavailable: true as const } : {}),
       ...(group ? { group } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(title ? { title } : {}),
@@ -500,6 +502,9 @@ export function buildMessageSourceNote(sender: MessageSourceSender | undefined):
   }
   if (sender.kind === 'session' && sender.pluginReply) {
     return '[消息来源] 本条' + describeMessageSourceSender(sender) + '，按当前任务的权限和约定处理。' + describePluginReply(sender.pluginReply);
+  }
+  if (sender.kind === 'session' && sender.replyUnavailable && isCrossDeviceSourceSessionId(sender.sessionId)) {
+    return `[消息来源] 本条${describeMessageSourceSender(sender)}，不是用户本人输入。发来这条消息的电脑没有允许本机控制它，回复发不过去。把结果留在当前任务里，供对方查看。`;
   }
   const notOwner = sender.kind === 'shared-member' ? '不是任务所有者本人' : '不是用户本人输入';
   return `[消息来源] 本条${describeMessageSourceSender(sender)}，${notOwner}。`;

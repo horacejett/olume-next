@@ -115,6 +115,7 @@ export type RenderItem =
   | ForkOriginRenderItem
   | TurnChangesRenderItem
   | GeneratedFilesRenderItem
+  | { type: 'reply_access'; key: string; replyAccess: NonNullable<ChatMessage['replyAccess']> }
   | {
       /** tool-result-media: 把 tool_result 里的 xdt_image_url(s) / xdt_video_urls
        *  提取出来作为独立视觉消息渲染,跳出 tool_segment 折叠卡片。统一容器,

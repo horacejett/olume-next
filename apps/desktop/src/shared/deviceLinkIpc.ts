@@ -66,6 +66,7 @@ export const DEVICE_LINK_INVOKE = {
 
 /** main → renderer push */
 export const DEVICE_LINK_PUSH = {
+  CONTROL_ENABLED_CHANGED: 'device-link:control-enabled-changed',
   OFFLINE_INBOX_INTENTS_CHANGED: 'device-link:offline-inbox-intents:changed',
   /** Local peer recovery invalidates content readiness; payload: { deviceId }. Not a wire push. */
   PEER_LINK_RESET: 'device-link:peer-link-reset',

@@ -1119,7 +1119,8 @@ import {
 } from './agentHandoff.js';
 import { sendWithLocalPluginFollowUp, type LocalPluginDelivery } from './localPluginTaskReturn.js';
 import { messageSourceSenderFromMeta, readMessageSourcePluginRelay, sanitizeSourceName } from '@cindy/maker-shared/message-source';
-import { registerSessionHandoffIpc } from './sessionHandoffIpc.js';
+import { captureSessionHandoffAccess, registerSessionHandoffIpc } from './sessionHandoffIpc.js';
+import { verifyTaskActionReceiptRemotely } from './remoteTaskActionReceipt.js';
 import { deliverRemotePluginTaskReturn } from './remotePluginTaskReturn.js';
 import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
 import {
@@ -12746,6 +12747,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 
   // 同账号另一台电脑上的任务发来的消息（Agent 的 send_to_session 传 deviceId::sessionId）。
   registerSessionHandoffIpc({
+    canLeaseTarget: async (id, allowCreate) => {
+      const [row] = await getDbClient().drizzle.select({
+        source: sessions.source, role: botSessionLinks.role,
+        agentDeviceId: sessions.agentDeviceId, remoteHostId: sessions.remoteHostId,
+      }).from(sessions).leftJoin(botSessionLinks, eq(botSessionLinks.sessionId, sessions.id))
+        .where(eq(sessions.id, id)).limit(1);
+      if (!row) return allowCreate;
+      return row.source !== 'shared' && row.source !== 'plugin' && row.role !== 'group' && !row.remoteHostId && !row.agentDeviceId
+        && !isSessionSharedTaskActive(id);
+    },
     create: createRemoteSessionOpener({
       openSession,
       captureOwner: () => captureSessionOwner(),
@@ -12784,14 +12795,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       broadcastCreated: broadcastSessionCreated,
     }),
     send: (params) => sendToSessionInternal(params),
-    captureAccess: deviceId => {
-      const context = getDeviceLinkInvokeContext();
-      if (!context?.assertTaskActionAccess || context.controllerDeviceId !== deviceId || context.sharedTask) {
-        throw new Error('[ACCESS_REVOKED] An authorized device link is required');
-      }
-      context.assertTaskActionAccess();
-      return context.assertTaskActionAccess;
-    },
+    captureAccess: captureSessionHandoffAccess,
     sendTaskReturn: async (params, assertAccess) => {
       let service;
       try { service = pluginTaskServiceForCurrentOwner?.(); }
@@ -12802,11 +12806,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         name: pluginId => sanitizeSourceName(getInstalledGhostName(pluginId)),
       });
     },
-    validate: async (deviceId, input) => {
-      const response = await invokeBotPeer(deviceId, 'maker:session:handoff', [{ action: 'validate-task-action', ...input }]);
-      const result = response.ok ? response.result as { valid?: unknown; operationValidated?: unknown; released?: unknown } | null : null;
-      return result?.valid === true && (!input.operation || result.operationValidated === true) && (!input.release || result.released === true);
-    },
+    validate: (deviceId, input, _assertAccess, explainSourceControlDisabled) => verifyTaskActionReceiptRemotely(
+      () => invokeBotPeer(deviceId, 'maker:session:handoff', [{ action: 'validate-task-action', ...input }]),
+      input.release,
+      explainSourceControlDisabled,
+      input.operation,
+    ),
   });
 
   initializeBotAuthorizationHost(async (card, validate, assertAuthorizationCurrent) => {
@@ -14698,6 +14703,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // 崩溃恢复排序:确保先读回持久化队列再追加本条(见 ensureQueueRestored)。
     // 失败时 enqueue 照常入队(shouldQueueNewTurn 已守住不会直发)。
     await inputCoordinator.ensureQueueRestored(params.targetSessionId).catch(() => undefined);
+    await params.taskActionDeliveryGuard?.beforeEnqueue?.();
     await assertTaskActionCurrent();
     const enqueue = () => {
       params.assertDispatchCurrent?.();

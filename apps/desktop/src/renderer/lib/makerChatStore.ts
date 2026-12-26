@@ -455,6 +455,8 @@ export interface ChatMessage {
   replyToClientId?: string;
   /** Companion-chat quote reply carried by this user message. */
   replyQuote?: import('../../shared/chatReplyQuote').ChatReplyQuote;
+  /** 当前轮工具回执投影，不是持久化的授权。 */
+  replyAccess?: readonly import('@/components/chat/ReplyAccessNotice').ReplyAccessPrompt[];
   botLearning?: import('@cindy/maker-shared/bot-learning').BotLearningReceipt[];
   botTaskResults?: import('@cindy/maker-shared/botCollaboration').BotCollaborationMeta[];
   clientId: string;

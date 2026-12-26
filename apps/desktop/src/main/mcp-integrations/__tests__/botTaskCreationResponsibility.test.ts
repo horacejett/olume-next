@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { DL_SESSION_HANDOFF_CHANNEL, isScopedPeer, sharedTaskHostPeer } from '@cindy/device-link';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
-import type { SendToSessionCallback } from '@cindy/mcps';
+import type { SendToSessionCallback, XdtHelperMcpDeps } from '@cindy/mcps';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { captureBotCreatedTaskResponsibility } from '../../maker-ipc/botWorkbenchTools.js';
 import { withRemotePluginTaskCreation } from '../../maker-ipc/remotePluginTaskReturn.js';
-import { releaseRemoteTaskActionReceipt } from '../../maker-ipc/remoteTaskActionReceipt.js';
+import { clearRemoteTaskActionReceipts, renewTaskActionLeases, setTaskActionLeaseTransport } from '../../maker-ipc/remoteTaskActionReceipt.js';
 import { createRemoteSessionHandoff, type RemoteSessionHandoffRequest } from '../sessionHandoffRemote.js';
 
 vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
@@ -14,11 +14,11 @@ vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
 // v0.1.198：旧用例只覆盖本机新建。用 device=peer 经过实际回调、发送端和插件锁，
 // 观测发出的请求和落下的责任地址。只在内存里模拟设备、数据库和动态加载的宿主（unit）。
 const source = readFileSync(new URL('../mcp-providers.ts', import.meta.url), 'utf8');
-const handoffSetup = source.slice(source.indexOf('  const remoteSessionHandoff ='), source.indexOf('  const workbenchHost:'));
-const start = source.indexOf('      sendToSession: async ({');
+const handoffSetup = source.slice(source.indexOf('  const replyAccessPrompted ='), source.indexOf('  const workbenchHost:'));
+const start = source.indexOf('      ...(remoteSessionHandoff');
 const callback = source.slice(start, source.indexOf('      sessionTasks:', start));
 // 把动态 import 转为注入的 require，禁止测试加载真实 register / Electron。
-const wired = ts.transpileModule(`${handoffSetup} return {${callback}}.sendToSession;`, {
+const wired = ts.transpileModule(`${handoffSetup} return {${callback}};`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
@@ -26,11 +26,23 @@ const child = '11111111-1111-4111-8111-111111111111';
 const qualified = `peer::${child}`;
 const create = { dispatcherSessionId: 'opener', device: 'peer', message: 'Fixture' };
 const receipts: string[] = [];
-afterEach(() => { receipts.splice(0).forEach(releaseRemoteTaskActionReceipt); });
+afterEach(() => {
+  receipts.length = 0;
+  clearRemoteTaskActionReceipts();
+  setTaskActionLeaseTransport(null);
+});
 
 function fixture(options: {
   noHost?: boolean;
   legacy?: boolean;
+  lease?: boolean;
+  role?: 'group';
+  source?: 'shared' | 'plugin';
+  remoteHostId?: string;
+  agentDeviceId?: string;
+  shared?: boolean;
+  disabled?: boolean;
+  switchDuringRenewal?: boolean;
   noSource?: boolean;
   switchOwnerAt?: 'capture' | 'import' | 'receipt' | 'record';
   revokeBeforeSend?: 'control' | 'shared';
@@ -38,8 +50,8 @@ function fixture(options: {
   failure?: 'DELIVERY_UNKNOWN' | 'CREATED_NOT_DELIVERED';
 } = {}) {
   let owner = 'original';
-  let controlEnabled = true;
-  let sourceShared = false;
+  let controlEnabled = !options.disabled;
+  let sourceShared = options.shared;
   function captureAccess() {
     const before = owner;
     const check = () => {
@@ -49,7 +61,7 @@ function fixture(options: {
     check();
     return check;
   }
-  const record = vi.fn(async (_id: string) => {
+  const record = vi.fn<(id: string) => Promise<void>>(async () => {
     if (options.switchOwnerAt === 'record') {
       owner = 'changed';
       throw new Error('OWNER_SCOPE_CHANGED');
@@ -57,10 +69,10 @@ function fixture(options: {
   });
   const capture = vi.fn<typeof captureBotCreatedTaskResponsibility>().mockResolvedValue(record);
   const send = vi.fn(async (_params: unknown) => { void _params; return { ok: true, wakeKind: 'created', targetSessionId: 'new-task' }; });
-  const noteRemote = vi.fn(async (_id: string) => {
+  const noteRemote = vi.fn<(id: string) => Promise<void>>(async () => {
     if (options.switchOwnerAt === 'receipt') owner = 'changed';
   });
-  const captureRemote = vi.fn((_caller: string) => noteRemote);
+  const captureRemote = vi.fn<(caller: string) => typeof noteRemote>(() => noteRemote);
   const register = {
     captureRemotePluginTaskOpener: captureRemote,
     captureSessionAgentRequest: async (_id: string, message: string) => ({
@@ -68,10 +80,19 @@ function fixture(options: {
     }),
   };
   const writes: RemoteSessionHandoffRequest[] = [];
+  const renewals: unknown[] = [];
   const invoke = vi.fn<Parameters<typeof createRemoteSessionHandoff>[0]['invoke']>(async (_device, _channel, args, hooks) => {
-    if ((args[0] as { action: string }).action === 'task-action-capability') {
+    const action = (args[0] as { action?: string }).action;
+    if (action === 'task-action-capability') {
       hooks?.preSend?.();
-      return { ok: true, result: { taskActionVersion: 1, ordinaryCreateVersion: options.legacy ? undefined : 1 } };
+      return { ok: true, result: { taskActionVersion: 1, ordinaryCreateVersion: options.legacy ? undefined : 1,
+        ...(options.lease ? { taskActionLease: 1 } : {}) } };
+    }
+    if (action === 'task-action-lease') {
+      if (options.switchDuringRenewal) owner = 'changed';
+      hooks?.preSend?.();
+      renewals.push(args[0]);
+      return { ok: true, result: { settled: [], unknown: [] } };
     }
     const request = args[0] as RemoteSessionHandoffRequest;
     if (request.taskActionReceipt) receipts.push(request.taskActionReceipt);
@@ -81,6 +102,9 @@ function fixture(options: {
     hooks?.preSend?.();
     writes.push(request);
     hooks?.onRequestWritten?.();
+    if (!action) return { ok: true, result: {
+      ok: true, wakeKind: 'queued', agentKind: 'codex', targetTitle: 'Review', targetLastUserSendAt: null,
+    } };
     if (options.failure === 'DELIVERY_UNKNOWN') return { ok: true, result: null };
     if (options.failure) return { ok: true, result: { ok: false, errorCode: options.failure, message: 'Not delivered' } };
     return { ok: true, result: {
@@ -92,8 +116,12 @@ function fixture(options: {
   const query = {
     select() { return this; },
     from() { return this; },
+    leftJoin() { return this; },
     where() { return this; },
-    limit: async () => options.noSource ? [] : [{ title: 'Source', permissionMode: 'plan' }],
+    limit: async () => options.noSource ? [] : [{
+      title: 'Source', source: options.source ?? 'chat', role: options.role, permissionMode: 'plan',
+      remoteHostId: options.remoteHostId, agentDeviceId: options.agentDeviceId,
+    }],
   };
   const db = { drizzle: query };
   const resolveProject = vi.fn(async () => ({ ok: true, message: '' }));
@@ -104,6 +132,9 @@ function fixture(options: {
       if (options.switchOwnerAt === 'import') owner = 'changed';
       return register;
     },
+    DL_SESSION_HANDOFF_CHANNEL, setTaskActionLeaseTransport,
+    activeOwnerScopeKey: () => owner,
+    botSessionLinks: { role: 'role', sessionId: 'sessionId' },
     createRemoteSessionHandoff, withRemotePluginTaskCreation, permissionModeOrAsk, isScopedPeer,
     tryGetOrcaCollabService: () => ({ sendToSession: send }),
     captureBotCreatedTaskResponsibility: capture,
@@ -111,13 +142,19 @@ function fixture(options: {
     randomUUID: () => child,
     isSessionSharedTaskActive: (id: string) => id === 'shared' || (sourceShared && id === create.dispatcherSessionId),
     readDeviceLinkSettings: () => ({ remoteControlEnabled: controlEnabled, revokedControllers: options.revoked ? ['peer'] : [] }),
-    sessions: { id: 'id', title: 'title', permissionMode: 'permissionMode' },
+    sessions: { id: 'id', title: 'title', permissionMode: 'permissionMode', source: 'source' },
     eq: vi.fn(), tryGetDbClient: () => db,
     resolveHandoffProject: resolveProject,
     isAppSessionBoundaryPending: () => false,
   };
-  const call = new Function(...Object.keys(dependencies), wired)(...Object.values(dependencies)) as SendToSessionCallback;
-  return { call, record, capture, send, invoke, writes, noteRemote, captureRemote, resolveProject };
+  const callbacks = new Function(...Object.keys(dependencies), wired)(...Object.values(dependencies)) as {
+    sendToSession: SendToSessionCallback;
+    sendToRemoteSession: NonNullable<XdtHelperMcpDeps['sendToRemoteSession']>;
+  };
+  return {
+    call: callbacks.sendToSession, append: callbacks.sendToRemoteSession, record, capture, send, invoke, writes,
+    renewals, noteRemote, captureRemote, resolveProject, share: () => { sourceShared = true; },
+  };
 }
 
 it('records only a successful fresh creation, using the original caller and the returned ID', async () => {
@@ -193,7 +230,6 @@ it.each([
   { options: { noHost: true }, args: {}, errorCode: 'REMOTE_UNSUPPORTED' },
   { options: {}, args: { dispatcherSessionId: undefined }, errorCode: 'REMOTE_UNSUPPORTED' },
   { options: { noSource: true }, args: {}, errorCode: 'HOST_NOT_READY' },
-  { options: { revoked: true }, args: {}, errorCode: 'REMOTE_DISABLED' },
   { options: {}, args: { dispatcherSessionId: 'shared' }, errorCode: 'PERMISSION_DENIED' },
   { options: {}, args: { device: sharedTaskHostPeer('shared', 'peer') }, errorCode: 'INVALID_ARGS' },
   { options: {}, args: { targetSessionId: 'existing' }, errorCode: 'INVALID_ARGS' },
@@ -204,6 +240,60 @@ it.each([
   expect(f.send).not.toHaveBeenCalled();
   expect(f.noteRemote).not.toHaveBeenCalled();
   expect(f.record).not.toHaveBeenCalled();
+});
+
+const append = { dispatcherSessionId: 'opener', deviceId: 'peer', sessionId: 'existing', message: 'Fixture' };
+
+it('旧设备不能单向建档，允许无正文探测，拒发时每次提示', async () => {
+  const f = fixture({ revoked: true });
+  for (let i = 0; i < 2; i++) {
+    expect(await f.call(create)).toMatchObject({
+      ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', replyAccess: 'controller-revoked', replyAccessPrompt: true,
+    });
+  }
+  expect(f.invoke).toHaveBeenCalledTimes(2);
+  for (const [, , args] of f.invoke.mock.calls) expect(args).toEqual([{ action: 'task-action-capability', sessionId: child }]);
+  expect(f.writes).toHaveLength(0);
+  expect(f.noteRemote).not.toHaveBeenCalled();
+  expect(f.record).not.toHaveBeenCalled();
+});
+
+it('新设备可单向建档和追加，同一来源会话与设备只提示一次', async () => {
+  const f = fixture({ lease: true, revoked: true });
+  expect(await f.call(create)).toMatchObject({
+    ok: true, wakeKind: 'created', targetSessionId: qualified, replyAccess: 'controller-revoked', replyAccessPrompt: true,
+  });
+  const next = await f.append(append);
+  expect(next).toMatchObject({ ok: true, wakeKind: 'queued', replyAccess: 'controller-revoked' });
+  expect(next).not.toHaveProperty('replyAccessPrompt');
+  expect(await f.append({ ...append, dispatcherSessionId: 'other' })).toMatchObject({ replyAccessPrompt: true });
+  expect(f.writes).toHaveLength(3);
+  for (const request of f.writes) {
+    expect(request).toMatchObject({ taskActionLease: 1, sender: { replyUnavailable: true } });
+    expect(request.sender).not.toHaveProperty('requireReverseValidation');
+  }
+  await renewTaskActionLeases();
+  expect(f.renewals).toEqual([{ action: 'task-action-lease', renew: receipts, revoke: [] }]);
+  f.share();
+  await renewTaskActionLeases();
+  expect(f.renewals[1]).toMatchObject({ revoke: receipts.slice(0, 2) });
+});
+
+it('续租等待写出时切号，不用新身份发出旧回执', async () => {
+  const f = fixture({ lease: true, disabled: true, switchDuringRenewal: true });
+  expect(await f.append(append)).toMatchObject({ ok: true, replyAccess: 'remote-control', replyAccessPrompt: true });
+  await renewTaskActionLeases();
+  expect(f.invoke).toHaveBeenCalledTimes(3);
+  expect(f.renewals).toHaveLength(0);
+});
+
+it.each([
+  { role: 'group' as const }, { shared: true }, { source: 'shared' as const }, { source: 'plugin' as const },
+  { remoteHostId: 'remote' }, { agentDeviceId: 'other' }, { noSource: true },
+])('特殊来源不借普通任务租约 %#', async options => {
+  const f = fixture({ ...options, lease: true, disabled: true });
+  expect(await f.append(append)).toMatchObject({ ok: false, errorCode: 'REMOTE_DISABLED' });
+  expect(f.writes).toHaveLength(0);
 });
 
 it.each(['capture', 'import'] as const)('账号在 %s 阶段切换时，拒绝接入已失效的发起任务', async switchOwnerAt => {

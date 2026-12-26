@@ -1706,7 +1706,7 @@ export async function setRemoteControlEnabled(enabled: boolean): Promise<void> {
   // 末尾再 poll 一次(而非仅刷新基线):写锁释放到这里之间,别的实例可能已插入
   // 新授权变更,仅刷新基线会把它静默记为已生效、永不 enforce;poll 是幂等的,
   // 本地刚做过的动作重复 enforce 无害,同时能捕获这条竞态窗口里的外部变更。
-  pollExternalSettingsChange();
+  pollExternalSettingsChange(true);
   log.info(`remote control ${enabled ? 'enabled' : 'disabled'}`);
 }
 
@@ -1770,7 +1770,7 @@ export async function revokeController(deviceId: string): Promise<void> {
     // 末尾再 poll 一次(而非仅刷新基线):写锁释放到这里之间,别的实例可能已插入
     // 新授权变更,仅刷新基线会把它静默记为已生效、永不 enforce;poll 是幂等的,
     // 本地刚做过的动作重复 enforce 无害,同时能捕获这条竞态窗口里的外部变更。
-    pollExternalSettingsChange();
+    pollExternalSettingsChange(true);
     log.info(`access revoked for controller ${deviceId.slice(0, 8)}`);
   } finally {
     releaseRevocation();
@@ -1793,7 +1793,7 @@ export async function restoreController(deviceId: string): Promise<void> {
   // 末尾再 poll 一次(而非仅刷新基线):写锁释放到这里之间,别的实例可能已插入
   // 新授权变更,仅刷新基线会把它静默记为已生效、永不 enforce;poll 是幂等的,
   // 本地刚做过的动作重复 enforce 无害,同时能捕获这条竞态窗口里的外部变更。
-  pollExternalSettingsChange();
+  pollExternalSettingsChange(true);
   log.info(`access restored for controller ${deviceId.slice(0, 8)}`);
 }
 
@@ -1835,13 +1835,24 @@ function refreshAppliedSettingsSnapshot(): void {
  * 移除撤销 → 补发一次 presence 让控制端重试订阅自动恢复(对齐 restoreController)。
  * 本实例自己的修改在各 mutator 里已即时生效并同步快照,不会走到这里重复应用。
  */
-function pollExternalSettingsChange(): void {
-  if (!client || !arbiter?.isOwner()) return;
-  pollContactsDeviceSyncSettingChange();
-  pollContactsDeviceSyncDataChange();
-  pollContactsDeviceSyncCrossProcessState();
+function pollExternalSettingsChange(publishLocalControlAccess = false): void {
+  const isOwner = Boolean(client && arbiter?.isOwner());
+  if (!isOwner && !publishLocalControlAccess) return;
+  if (isOwner) {
+    pollContactsDeviceSyncSettingChange();
+    pollContactsDeviceSyncDataChange();
+    pollContactsDeviceSyncCrossProcessState();
+  }
   const prev = appliedSettingsSnapshot;
   const { remoteControlEnabled, revokedControllers } = readDeviceLinkSettings();
+  const newlyRevoked = prev ? revokedControllers.filter((id) => !prev.revokedControllers.includes(id)) : [];
+  const restored = prev ? prev.revokedControllers.filter((id) => !revokedControllers.includes(id)) : [];
+  // 待命实例也要把本机操作后的实际设置推给窗口，只有持有者更新授权基线和链路。
+  if (publishLocalControlAccess || (prev &&
+      (prev.remoteControlEnabled !== remoteControlEnabled || newlyRevoked.length > 0 || restored.length > 0))) {
+    broadcast(DEVICE_LINK_PUSH.CONTROL_ENABLED_CHANGED, { remoteControlEnabled, revokedControllers });
+  }
+  if (!client || !isOwner) return;
   appliedSettingsSnapshot = { remoteControlEnabled, revokedControllers: [...revokedControllers] };
   if (!prev) return;
 
@@ -1853,7 +1864,6 @@ function pollExternalSettingsChange(): void {
     );
   }
 
-  const newlyRevoked = revokedControllers.filter((id) => !prev.revokedControllers.includes(id));
   for (const deviceId of newlyRevoked) {
     pluginSyncAccess.invalidate(deviceId);
     try {
@@ -1869,7 +1879,6 @@ function pollExternalSettingsChange(): void {
     log.info(`access revoked for controller ${deviceId.slice(0, 8)} (external settings change)`);
   }
 
-  const restored = prev.revokedControllers.filter((id) => !revokedControllers.includes(id));
   if (restored.length > 0) {
     client.sendPresence({ remoteControlEnabled });
     log.info(`access restored for ${restored.length} controller(s) (external settings change)`);
