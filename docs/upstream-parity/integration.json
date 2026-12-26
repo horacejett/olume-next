@@ -2910,6 +2910,140 @@
           "\"agentBinaryVersion\": \"1.11.0\""
         ]
       ]
+    },
+    {
+      "name": "BOT 群聊及话题富文本粘贴与组词",
+      "id": "c9120065693a88cfd900d0e480c3d86c706e7f75",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/bots/BotGroupComposer.tsx",
+          "{richText ? <BotGroupTextEditor value={text} initialPaste={initialPaste}"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/BotGroupTextEditor.tsx",
+          "handlePaste: (view, event) => {"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/BotGroupTextEditor.tsx",
+          "if (!latest.current.editable || event.defaultPrevented || view.composing || event.isComposing || event.keyCode === 229)"
+        ]
+      ]
+    },
+    {
+      "name": "组合输入期间保护不可编辑节点",
+      "id": "f42b4301b743e97501838a602e4d60568d636ec1",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/new-chat/ComposerQuoteNode.tsx",
+          "attrs: { contenteditable: 'false' },"
+        ],
+        [
+          "apps/desktop/src/renderer/components/new-chat/MentionChipNode.tsx",
+          "attrs: { contenteditable: 'false' },"
+        ],
+        [
+          "apps/desktop/src/renderer/components/new-chat/PastedTextChipNode.tsx",
+          "attrs: { contenteditable: 'false' },"
+        ]
+      ]
+    },
+    {
+      "name": "桌面及独立 Host 联合类型检查",
+      "id": "a2c7a998201355654bc1d67146bca94daf452da5",
+      "entries": [
+        [
+          "package.json",
+          "\"typecheck:integration\": \"pnpm --dir apps/desktop typecheck && pnpm --dir apps/host typecheck\","
+        ]
+      ]
+    },
+    {
+      "name": "MCP 同账号设备与本机收件箱操作",
+      "id": "7a019b1dd8c8bee8b7e4d23666f7470e8080f7ba",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "hostServices: { listDevices: readDevices },"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "openSession: createDesktopOpenSessionHandler(inboxControl),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "completeSessions: createDesktopCompleteSessionsHandler(inboxControl),"
+        ],
+        [
+          "apps/desktop/src/main/localDb/completeSessionsCore.ts",
+          "const updated = await deps.patchInboxHandled(sessionId, expectedActivity);"
+        ],
+        [
+          "apps/desktop/src/main/localDb/completeSessionsCore.ts",
+          "const archived = await deps.archiveSession(sessionId, expectedActivity);"
+        ]
+      ]
+    },
+    {
+      "name": "同账号执行设备过滤移动端与网页",
+      "id": "719b6ea35f3485b3eedfb7dc764175043bf65480",
+      "entries": [
+        [
+          "packages/maker-shared/src/deviceList.ts",
+          "return platform === 'ios' || platform === 'android' || platform === 'harmonyos' || platform === 'web';"
+        ],
+        [
+          "packages/maker-shared/src/deviceList.ts",
+          "canOpen: isControllableDevice(device) && (state === 'ready' || state === 'busy'),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/historyDevices.ts",
+          "return isOlumeApp(d.app) && !isMobilePlatform(d.platform);"
+        ]
+      ]
+    },
+    {
+      "name": "Telegram 群成员设置与权限回收",
+      "id": "3cc649530b3d2afe31dcc6b45da53c5b588aa5c6",
+      "entries": [
+        [
+          "apps/desktop/src/main/im/shared/botImConnectionRuntime.ts",
+          "return saveTelegramGroupMembers(live.transport.im, p);"
+        ],
+        [
+          "apps/desktop/src/main/im/host.ts",
+          "return saveTelegramGroupMembers(telegramIm, p);"
+        ],
+        [
+          "apps/desktop/src/renderer/components/settings/TelegramBehaviorSettings.tsx",
+          "<TelegramGroupMembersField"
+        ],
+        [
+          "apps/desktop/src/renderer/features/bots/BotChannelsPage.tsx",
+          "<TelegramGroupMembersField"
+        ]
+      ]
+    },
+    {
+      "name": "配置对话框输入法选词保护",
+      "id": "93e3ab9032e457157ccb7c308ad7198c1e761c2c",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectNode.tsx",
+          "if (e.nativeEvent.isComposing || e.keyCode === 229) return;"
+        ],
+        [
+          "apps/desktop/src/renderer/components/new-chat/AddRemoteProjectDialog.tsx",
+          "if (e.nativeEvent.isComposing || e.keyCode === 229) return;"
+        ],
+        [
+          "apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx",
+          "if (event.nativeEvent.isComposing || event.keyCode === 229) return;"
+        ],
+        [
+          "apps/desktop/src/renderer/features/right-sidebar/plugins/review/ReviewTabBody.tsx",
+          "if (event.nativeEvent.isComposing || event.keyCode === 229) return;"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -2981,7 +3115,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。统一群设置、跨进程接管、真实消息收发、国际化及新输入法补丁仍需复核。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。"
     },
     {
       "scope": [
@@ -2999,7 +3133,7 @@
         "apps/mobile"
       ],
       "state": "open",
-      "note": "H5 0.1.46 已接会话历史缓存、账户隔离、容量回收、创建重试与媒体交付前复核。新建页模型缓存、项目任务、首条消息附件、远程文件与视频仍需对照。未部署，真机录音、跨设备切网与播放待验。 独立仓的核对基线仍为 v0.1.198，尚未完成 v0.1.206 的增量复核。"
+      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。当前基线为 v0.1.198，v0.1.206 增量尚在核对。未部署，真机录音、跨设备切网与播放待验。"
     },
     {
       "scope": [
@@ -3032,7 +3166,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、托管技能、MCP 回收与只读任务收件箱。收件箱操作与完整来源、计量归并、跨机插件引擎、调度移交、PR、Webhook 与实网回执待验。"
+      "note": "已接跨机任务、回执、远端活动、托管技能、MCP 回收与本机任务收件箱的打开、处理与归档。执行设备过滤掉手机和 H5。远端收件箱操作与完整来源、计量归并、跨机插件引擎、调度移交、PR、Webhook 与实网回执待验。"
     },
     {
       "scope": [
@@ -3046,7 +3180,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。"
+      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。"
     },
     {
       "scope": [
@@ -3087,7 +3221,8 @@
     "@terrazzo/parser@2.7.1": "c79c6d6f1161668e6081ada2140d622114beeede90e0d53883a0661c0e10138e",
     "sortablejs@1.15.7": "3c56a2cc934c04139bf37fe5f9294852e1757ebf56b292e8304229b03c001d0c",
     "harmonyos-sans-sc-webfont-splitted": "272e3ded46880ee2f9eaff39327b8465de6df4072271de03caf73950e6e57822",
-    "rollup@4.62.2": "7ef53ca5a7e44d41cdbc0e10ea0475c928bddf13ad769cf15628579d0c4bfc98"
+    "rollup@4.62.2": "7ef53ca5a7e44d41cdbc0e10ea0475c928bddf13ad769cf15628579d0c4bfc98",
+    "prosemirror-view@1.42.9": "f66bb8b2b2cbc4606b488832034a2549a63e3967ab5947ba2af1cb65675879cc"
   },
   "exactTrees": {
     "packages/slack-hook-protocol": "24fc18ab8fb77d0b2255ec048305d0dd736535d7",
@@ -3108,13 +3243,13 @@
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
-    "main": "19498ef9c93a21b34e0d71ee3d62904fdacf1192",
+    "main": "21dc74c23366c1c9def6897990d972626f460479",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
       "codex/h5-v192-offline-drafts": "3c04f476366115efe7a48b441aefe4575ac2e5b4",
       "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d",
-      "codex/h5-v198-mobile": "9e2818cdd365e6517ac3a14b9eb1326626038f90"
+      "codex/h5-v198-mobile": "21dc74c23366c1c9def6897990d972626f460479"
     }
   },
   "exactDeltaPaths": [
