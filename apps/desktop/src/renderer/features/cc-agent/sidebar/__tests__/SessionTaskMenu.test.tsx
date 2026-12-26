@@ -3,7 +3,8 @@ import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { sharedTaskHostPeer } from '@cindy/device-link';
+import { sharedTaskGuestPeer, sharedTaskHostPeer } from '@cindy/device-link';
+import type { HostProjectAliasesSnapshot } from '@cindy/maker-shared/project-alias-sync';
 import type { Session } from '@/lib/ccAgent.types';
 import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { SessionTaskMenu, SidebarOfflineArchive } from '../SessionTaskMenu';
@@ -23,8 +24,23 @@ const state = vi.hoisted(() => ({
   removeDevice: vi.fn(),
   writeClipboard: vi.fn(),
 }));
+const projectInfo = vi.hoisted(() => ({
+  local: undefined as HostProjectAliasesSnapshot | undefined,
+  remote: new Map<string, HostProjectAliasesSnapshot>(),
+}));
+vi.mock('../../hooks/useProjectInfo', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/useProjectInfo')>()),
+  useAllProjectInfo: () => projectInfo,
+}));
+vi.mock('../SessionProjectMenuButton', () => ({
+  SessionProjectSettingsDialog: ({ session: target, onClose }: { session: Session; onClose(): void }) => (
+    <div role="dialog" aria-label={`project settings ${target.id}`}>
+      <button onClick={onClose}>Close project settings</button>
+    </div>
+  ),
+}));
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string, values?: { title: string; link: string }) => key === 'sharedTask.invitationMessage' ? `Join ${values?.title}\n${values?.link}\nOpen Cindy on mobile.` : key.startsWith('taskMigration.') ? key : key.split('.').at(-1) }),
+  useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string, values?: { title: string; link: string }) => key === 'sharedTask.invitationMessage' ? `Join ${values?.title}\n${values?.link}\nOpen Cindy on mobile.` : key === 'projectSettings.title' ? 'projectSettings' : key.startsWith('taskMigration.') ? key : key.split('.').at(-1) }),
 }));
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
   remoteProjectsStore: { removeDevice: state.removeDevice, getDeviceName: () => undefined },
@@ -101,6 +117,8 @@ async function openSharingSubmenu() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  projectInfo.local = undefined;
+  projectInfo.remote.clear();
   setDataOwnerGeneration('owner');
   state.host.mockResolvedValue({ available: false, detail: null });
   state.account.mockImplementation(async ({ action, sharedTaskId }) => action === 'close' ? { closed: [sharedTaskId], failed: [] } : []);
@@ -471,4 +489,54 @@ it('本人共享中的任务在顶部收件箱菜单里禁用完成和归档', a
   await screen.findByRole('menuitem', { name: 'manageSharing' });
   expect(screen.getByRole('menuitem', { name: 'complete' }).getAttribute('aria-disabled')).toBe('true');
   expect(screen.getByRole('menuitem', { name: 'archived' }).getAttribute('aria-disabled')).toBe('true');
+});
+
+const projectSnapshot = (settingsVersion: number): HostProjectAliasesSnapshot => ({
+  aliases: [], platform: 'darwin', settingsVersion,
+});
+const projectTask = { ...session, workspaceKind: 'project', workingDir: '/repo' } as Session;
+
+it('opens project settings from its own group above archive and delete', async () => {
+  projectInfo.local = projectSnapshot(6);
+  render(<Harness target={projectTask} />);
+  const more = screen.getByRole('button', { name: 'More' });
+  openMenu();
+  expect(labels().slice(-4)).toEqual(['openInNewWindow', 'projectSettings', 'archived', 'delete']);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'projectSettings' }));
+  const dialog = await screen.findByRole('dialog', { name: 'project settings task' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close project settings' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(more));
+  expect(state.rowClick).not.toHaveBeenCalled();
+});
+
+it('limits project settings to supported local owners and rejects device links even with a newer snapshot', () => {
+  const visible = (target: Session) => {
+    render(<Harness target={target} />);
+    openMenu();
+    const shown = labels().includes('projectSettings');
+    cleanup();
+    return shown;
+  };
+  projectInfo.local = projectSnapshot(5);
+  expect(visible(projectTask)).toBe(false);
+  projectInfo.local = projectSnapshot(6);
+  expect(visible({ ...projectTask, workspaceKind: 'dialogue' } as Session)).toBe(false);
+  const remoteTask = { ...projectTask, deviceLinkDeviceId: 'own-computer' };
+  expect(visible(remoteTask)).toBe(false);
+  projectInfo.remote.set('own-computer', projectSnapshot(10));
+  expect(visible(remoteTask)).toBe(false);
+  expect(visible({ ...projectTask, workingDir: null })).toBe(false);
+  expect(visible({ ...projectTask, workingDir: '/owners/me/bots/bot-id/workspace' })).toBe(false);
+  expect(visible({ ...projectTask, remoteHostId: 'known-ssh' })).toBe(true);
+  const guestPeer = sharedTaskGuestPeer('share', 'member', 'device');
+  projectInfo.remote.set(guestPeer, projectSnapshot(10));
+  expect(visible({ ...projectTask, deviceLinkDeviceId: guestPeer })).toBe(false);
+});
+
+it('does not open project settings in a read-only task menu', async () => {
+  projectInfo.local = projectSnapshot(6);
+  render(<Harness target={projectTask} blocked />);
+  await act(async () => openMenu());
+  expect(labels()).not.toContain('projectSettings');
 });

@@ -33,7 +33,7 @@ import { Button } from '@/components/ui/button';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { Archive, ChevronRight, Crown, EllipsisVertical, Play, Undo } from 'lucide-react';
+import { Archive, ChevronRight, Crown, EllipsisVertical, MessageSquare, Play, Undo } from 'lucide-react';
 import { withSidebarNavigation, type SidebarNavigationProps } from './sidebarNavigation';
 import { useStableTranslation as useTranslation } from '@/hooks/useStableTranslation';
 
@@ -79,6 +79,8 @@ import { SessionOrdinalBadgeKbd, useSessionOrdinalBadge } from './sessionOrdinal
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import type { SessionMoveTarget } from './sessionMoveTarget';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
+import { resolveSidebarRowIdentity } from './sidebarRowIdentity';
+import { ResolvedProjectIcon } from './ResolvedProjectIcon';
 import { RemoteProjectIcon } from './RemoteProjectIcon';
 import { BotFollowMark, useSessionFollowers } from '@/features/bots/BotFollowMark';
 import { SessionShareExportDialog } from './SessionShareExportDialog';
@@ -292,6 +294,8 @@ export interface SessionItemProps {
    * 无需再在会话行重复显示,因此不传。
    */
   sourceLabel?: string;
+  pinnedRow?: boolean;
+  inboxMode?: boolean;
   /**
    * 是否渲染在 AutomationSessionGroupItem 分组内。true 时不再在行级 hover slot
    * 挂 [Run] 自动化按钮 —— 组头已经承载了同链路的操作,子行再重复一份
@@ -344,6 +348,8 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   indented = false,
   matchIndices,
   sourceLabel,
+  pinnedRow,
+  inboxMode = false,
   insideAutomationGroup = false,
   navigationOnly = false,
   sharedTaskRole,
@@ -354,9 +360,9 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   const cindyMakePreparing = cindyMakeActivity === 'building' ? undefined : cindyMakeActivity;
   const prRefs = usePrRefsForSession(session.id);
   // 任务信息复选(C 期):行右侧信息槽内容,与整理菜单同源共享状态。
-  const { fields: taskInfoFields } = useTaskInfoFields();
   // 勾选 pr 且行渲染时注册为 PR 消费者:注册即拉取(远程会话含引用补拉),
   // 此后 Provider 周期/聚焦统一刷新,失败自愈(usePrActions 的 value 恒定)。
+  const { fields: taskInfoFields } = useTaskInfoFields(inboxMode ? 'inbox' : undefined);
   const { registerPrConsumer } = usePrActions();
   const wantsPrInfo = taskInfoFields.includes('pr');
   const remoteDeviceId = session.deviceLinkDeviceId;
@@ -456,6 +462,50 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   const remoteIconConnectionStatus = session.deviceLinkDeviceId
     ? (session.deviceLinkConnectionStatus ?? 'connected')
     : null;
+  const rowIdentity = resolveSidebarRowIdentity({
+    session,
+    taskInfoFields,
+    pinnedRow,
+    inboxMode,
+    sourceLabel,
+    isAttached,
+    remoteIconKind,
+    remoteIconConnectionStatus,
+  });
+  const {
+    projectDir: rowProjectDir,
+    showLeftProjectIcon,
+    showLeftDialogueIcon,
+    showInlineProjectIcon,
+    showInlineProjectName,
+    showHarness,
+    showAutomation,
+    showTeammate,
+    showRemoteIcon,
+  } = rowIdentity;
+  const leftIdentityIconKind = showLeftProjectIcon && rowProjectDir
+    ? 'project' as const
+    : showLeftDialogueIcon
+      ? 'dialogue' as const
+      : undefined;
+  const leftIdentityIcon = showLeftProjectIcon && rowProjectDir ? (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center',
+        !isActive && !leftIconRunning && 'opacity-90 saturate-[0.88] group-hover:opacity-100 group-hover:saturate-100',
+      )}
+    >
+      <ResolvedProjectIcon
+        directory={rowProjectDir}
+        remoteHostId={session.remoteHostId}
+        deviceId={session.deviceLinkDeviceId}
+        name={sourceLabel}
+        size={16}
+      />
+    </span>
+  ) : showLeftDialogueIcon ? (
+    <MessageSquare size={14} strokeWidth={1.75} aria-hidden className="shrink-0" />
+  ) : undefined;
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
   const tagMenu = (
     <TaskTagMenuSection
@@ -471,7 +521,7 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   // heartbeat schedule 绑定标识(targetSessionId 指向本会话);schedule 删除/过期后
   // schedulesStore 'changed' 刷新 → 列表为空 → 徽章消失。
   const boundSchedules = useSessionBoundSchedules(session.id, session.deviceLinkDeviceId);
-  const hasAutomationMeta = boundSchedules.length > 0 || isAutomationGenerated;
+  const hasAutomationMeta = showAutomation && (boundSchedules.length > 0 || isAutomationGenerated);
   // 单个 automation-generated 会话行的「schedule 反查」:sessionId → scheduleId 走
   // sidebar-index-runs(Session 上没有 scheduleId 字段)。用于两处:
   //   1. 门控 Run 按钮的可见性 —— schedule 已被删除但会话保留(disposition
@@ -775,6 +825,10 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
     onMoveSession?.(session.id, { kind: 'browseProject' });
   }, [onMoveSession, session.id]);
 
+  const handleMoveToNewProject = useCallback(() => {
+    onMoveSession?.(session.id, { kind: 'newProject' });
+  }, [onMoveSession, session.id]);
+
   const handleMoveToDialogue = useCallback(() => {
     onMoveSession?.(session.id, { kind: 'dialogue' });
   }, [onMoveSession, session.id]);
@@ -847,10 +901,11 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   const moveToProjectSubmenu = canMoveToProject ? (
     <SessionProjectMoveSubmenu
       projectOptions={projectOptions}
-      currentWorkingDir={session.workspaceKind === 'project' ? session.workingDir : null}
+      currentSession={session}
       isDialogue={session.workspaceKind === 'dialogue'}
       onSelectProject={handleMoveToProjectSelect}
       onBrowseProject={handleMoveToProjectBrowse}
+      onNewProject={handleMoveToNewProject}
       onMoveToDialogue={handleMoveToDialogue}
     />
   ) : null;
@@ -988,7 +1043,10 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
         //   indented=true → 左 20px（普通行 12px + 子层级缩进 8px）
         //   indented=false → 左 12px（Pinned / Unclassified / Dialogue 段）
         // 右侧信息槽按内容收缩；hover 时 archive 快捷按钮覆盖同一槽位。
-        indented ? 'pl-5 pr-2' : 'pl-3 pr-2',
+        showInlineProjectIcon && infoPrRef
+          ? 'pl-[clamp(3px,calc(100%_-_117px),12px)] pr-[clamp(2px,calc(100%_-_118px),8px)]'
+          : indented ? 'pl-5 pr-2' : 'pl-3 pr-2',
+
         // 注意:不加 transition-colors —— 行 bg 的 hover/active 变化要瞬时,
         // 否则归档/取消归档后 DOM 列表重排,原 hover bg 在前一个屏幕位置上要
         // 跑完 150ms 渐变才褪掉,视觉上像是"旧行仍然选中,延迟才切到新行"。
@@ -1013,12 +1071,13 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
       aria-current={isActive ? 'page' : undefined}
       aria-pressed={isSelected || undefined}
     >
-      {/* 左侧状态图标(vendor mark + 运行/需关注/草稿)——与置顶卡片共用 SessionStatusIcon,
-          保证两处完全一致。
-          外包 15px 定宽槽:状态图标本体 12px,槽宽与顶部导航/文件夹图标(15)一致,
-          让会话标题与其它行落在同一文字列(见文件头注释)。 */}
-      <span className="flex w-[15px] shrink-0 items-center justify-center">
+      <span className="flex w-4 shrink-0 items-center justify-center empty:hidden">
         <SessionStatusIcon
+          hasSeparateStatusIndicator={showRightStatus}
+          hideHarness={!showHarness}
+          hideArchivedIcon={inboxMode}
+          identityIcon={leftIdentityIcon}
+          identityIconKind={leftIdentityIconKind}
           session={session}
           isRunning={leftIconRunning}
           isAttached={isAttached}
@@ -1067,11 +1126,16 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
           data-split-group-drag-handle={splitDragHandleActive ? 'true' : undefined}
           data-no-drag={splitDragHandleActive ? 'true' : undefined}
           draggable={splitDragHandleActive}
-          className="min-w-0 flex flex-1 items-center gap-1.5"
+          className={cn(
+            'min-w-0 flex flex-1 items-center overflow-x-clip',
+            showInlineProjectIcon && infoPrRef
+              ? 'gap-x-[clamp(1px,calc(25%_-_5px),6px)]'
+              : 'gap-1.5',
+          )}
         >
           {/* 绑定徽章优先于普通自动化 Timer:persistentSession 会话两者皆真,
               主图标统一为 Timer，绑定态额外承载频率/暂停信息。 */}
-          {boundSchedules.length > 0 ? (
+          {!hasAutomationMeta ? null : boundSchedules.length > 0 ? (
             <ScheduleBindingBadge
               schedules={boundSchedules}
               deviceLinkDeviceId={session.deviceLinkDeviceId}
@@ -1089,8 +1153,8 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
           {/* 任务标签常显、紧跟标题，不属于任务信息复选；标题过长时标题截断让位。 */}
           <TaskTagDots tags={session.tags} />
           {/* 这件任务所在的项目交给了伙伴时，显示伙伴头像（伙伴在跟进）。 */}
-          <BotFollowMark followers={followers} />
-          {remoteIconKind && (
+          {showTeammate && <BotFollowMark followers={followers} />}
+          {showRemoteIcon && remoteIconKind && (
             <RemoteProjectIcon
               kind={remoteIconKind}
               size={12}
@@ -1101,18 +1165,28 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
               )}
             />
           )}
-          {/* Agent 在另一台电脑运行(任务在本机)的标识在左侧 Agent 图标上(信号波纹)。 */}
-          {sourceLabel ? (
+          {showInlineProjectIcon || showInlineProjectName ? (
             <span
               title={sourceLabel}
+              data-project-source
               className={cn(
-                'min-w-0 truncate text-xs font-normal',
+                'inline-flex min-w-0 items-center gap-1 text-xs font-normal',
+                showInlineProjectIcon && 'min-w-[14px]',
                 isActive
                   ? 'text-sidebar-item-active-foreground/70'
                   : 'text-[var(--cmd-palette-item-meta)]',
               )}
             >
-              {sourceLabel}
+              {showInlineProjectIcon && rowProjectDir && (
+                <ResolvedProjectIcon
+                  directory={rowProjectDir}
+                  remoteHostId={session.remoteHostId}
+                  deviceId={session.deviceLinkDeviceId}
+                  name={sourceLabel}
+                  size={14}
+                />
+              )}
+              {showInlineProjectName && sourceLabel && <span className="truncate">{sourceLabel}</span>}
             </span>
           ) : null}
         </span>

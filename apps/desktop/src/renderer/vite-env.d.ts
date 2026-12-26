@@ -3934,6 +3934,14 @@ interface ElectronAPI {
     choose(): Promise<import('../shared/projectsRoot').ProjectsRootState>;
     reset(): Promise<import('../shared/projectsRoot').ProjectsRootState>;
   };
+  createProjectFromTask: {
+    prepare(sessionId: string): Promise<import('../shared/projectsRoot').PreparedProjectFromTask>;
+    chooseParent(): Promise<string | null>;
+    create(
+      input: import('../shared/projectsRoot').CreateProjectFromTaskInput,
+    ): Promise<import('../shared/projectsRoot').CreateProjectFromTaskResult>;
+    move(sessionId: string, workingDir: string | null): Promise<import('../shared/projectsRoot').MovedLocalTask>;
+  };
   dialogueWorkspace: {
     open(): Promise<{ success: boolean }>;
     get(): Promise<import('../shared/dialogueWorkspaceSettings').DialogueWorkspaceSettingsState>;

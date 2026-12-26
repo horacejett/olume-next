@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 const avatarData = 'data:image/png;base64,' + readFileSync(new URL('../../../src/renderer/assets/olume-symbol.png', import.meta.url)).toString('base64');
+const identifiers = {'cc-agent.sidebar.filter.taskInfo': JSON.stringify({version: 4, fields: ['time', 'harness', 'project', 'teammate']})};
+const narrowIdentifiers = {'cc-agent.sidebar.filter.taskInfo': JSON.stringify({version: 4, fields: ['harness', 'project', 'projectName', 'pr', 'automation']})};
 export default {
   name:'project-icon-list',entry:'./fixture.tsx',viewport:{width:360,height:420},
-  real:'ProjectNode, SessionItem and ProjectSettingsDialog',
-  notCovered:'Flat task source labels, full application shell, persisted project settings and device link transport. Example project names and tasks.',
+  real:'ProjectNode, SessionEntryList, SessionItem, SessionCard and ProjectSettingsDialog',
+  notCovered:'Full application shell, persisted project settings and device link transport. Example project names and tasks.',
   stubs:{
     'src/renderer/contexts/PrRefsContext': {partial: `
       const refs = [{sessionId:'demo-3-0',owner:'example',repo:'desktop',prNumber:12345}];
@@ -17,11 +19,48 @@ export default {
     'src/renderer/features/bots/botFollowScopes': {partial: `export const useSessionFollowers = session => session.id === 'demo-0-0' ? [{id:'test', name:'OLUME', avatar:'olumecn://avatar/preset/olume', avatarColor:'blue'}] : [];`},
     'src/renderer/contexts/AuthContext':{partial:'export const useAuth = () => ({dataOwnerId: "fixture", isAuthenticated: false});'}},
   cases: {
+    'narrow-list': {data:{avatarData,flat:'list',narrow:true},storage:narrowIdentifiers,viewport:{width:172,height:420},about:'Project icon and pull request stay apart on narrow task cards'},
+    'narrow-compact': {data:{avatarData,flat:'text',narrow:true},storage:narrowIdentifiers,viewport:{width:172,height:420},about:'Project icon and pull request stay apart on narrow compact task rows'},
+    'minimum-list': {data:{avatarData,flat:'list'},storage:narrowIdentifiers,viewport:{width:144,height:420},about:'At minimum width the PR stays clear and the schedule action is reachable on task cards'},
+    'minimum-compact': {data:{avatarData,flat:'text'},storage:narrowIdentifiers,viewport:{width:144,height:420},about:'At minimum width the PR stays clear and the schedule action is reachable on compact rows'},
+    flat:{data:{avatarData,flat:'list'},storage:identifiers,about:'Project icons beside source labels on task cards'},
+    compact:{data:{avatarData,flat:'text'},storage:identifiers,about:'Project icons beside source labels on compact task rows'},
     gradient:{data:{avatarData,gradient:true},about:'Sidebar row renders gradient strokes and soft initials'},
     default:{data:{avatarData},about:'Sidebar folders preserve expand/collapse semantics regardless of saved project icon'},
   },
   async ready(page){await page.locator('[data-project-source] img, [data-project-working-dir="local:/Projects/OLUME"] .lucide-folder-open').first().waitFor();},
   async check(page,ui){
+    const minimumWidth = ui.case.startsWith('minimum-');
+    if (minimumWidth || ui.case.startsWith('narrow-')) {
+      const row = page.locator('[data-session-id="demo-3-0"]');
+      const source = row.locator('[data-project-source]');
+      const projectIcon = source.locator('[data-project-monogram]');
+      const pr = row.getByText('#12345', {exact:true});
+      const schedule = row.getByRole('button', {name:await ui.t('ccAgent.sidebar.scheduleBinding.viewTask')});
+      await projectIcon.waitFor();
+      await pr.waitFor();
+      await schedule.click({trial:true});
+      await page.mouse.move(0, 0);
+      await ui.capture('project-and-pr');
+      const [sourceBox, iconBox, prBox, rowBox] = await Promise.all([
+        source.boundingBox(),
+        projectIcon.boundingBox(),
+        pr.boundingBox(),
+        row.boundingBox(),
+      ]);
+      const iconIsVisible = await projectIcon.evaluate((node) => {
+        const {x, y, width, height} = node.getBoundingClientRect();
+        return [x + 1, x + width - 1].every(point =>
+          node.contains(document.elementFromPoint(point, y + height / 2)));
+      });
+      if (!sourceBox || !iconBox || !prBox || !rowBox || !iconIsVisible
+          || prBox.x + prBox.width > rowBox.x + rowBox.width
+          || iconBox.x + iconBox.width > prBox.x
+          || iconBox.x + iconBox.width > sourceBox.x + sourceBox.width) {
+        throw new Error('Project icon and PR must fit the row without overlapping: ' + JSON.stringify({sourceBox, iconBox, prBox, rowBox}));
+      }
+      return;
+    }
     if(ui.case === 'gradient') {
       await page.locator('[data-gradient-icon-row] svg defs stop').first().waitFor({ state: 'attached' });
       if (await page.locator('[data-gradient-icon-row] svg defs stop').count() !== 2)
@@ -29,6 +68,40 @@ export default {
       await ui.capture('gradient-row');
       return;
     }
+    if(ui.case !== 'default' && ui.case !== 'gradient') {
+      await page.locator('[data-project-source] img').first().waitFor();
+      await page.locator('[data-project-source] [data-project-monogram]').first().waitFor();
+      const row = page.locator('[data-session-id="demo-0-0"]');
+      const title = row.locator('.sidebar-title-marquee__ellipsis');
+      await row.getByTestId('bot-follow-mark').waitFor();
+      await ui.capture('project-source-icons');
+      const before = await title.boundingBox();
+      await page.evaluate(() => {
+        const key = 'cc-agent.sidebar.filter.taskInfo';
+        const newValue = JSON.stringify({ version: 2, fields: ['time'] });
+        localStorage.setItem(key, newValue);
+        window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+      });
+      await row.getByTestId('bot-follow-mark').waitFor({state: 'detached'});
+      const after = await title.boundingBox();
+      if (await row.locator('[data-project-source], [data-testid="bot-follow-mark"]').count()
+          || after.x >= before.x || after.width <= before.width) {
+        throw new Error('Hidden identifiers must release both sides of the title: ' + JSON.stringify({before, after}));
+      }
+      await ui.capture('title-without-identifiers');
+      await page.evaluate(() => {
+        const key = 'cc-agent.sidebar.filter.taskInfo';
+        const newValue = JSON.stringify({version: 4, fields: ['projectName']});
+        localStorage.setItem(key, newValue);
+        window.dispatchEvent(new StorageEvent('storage', {key, newValue}));
+      });
+      await row.getByText('OLUME', {exact: true}).waitFor();
+      if (await row.locator('[data-project-source] img, [data-project-monogram]').count())
+        throw new Error('Project names are independent of project icons');
+      await ui.capture('project-names');
+      return;
+    }
+
     const row=page.locator('[data-project-working-dir="local:/Projects/OLUME"]');
     await row.locator('[aria-expanded]').first().click();
     await ui.capture('collapsed');

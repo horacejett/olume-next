@@ -56,7 +56,7 @@ export interface SessionEntryListProps {
   indented?: boolean;
   matchMap?: ReadonlyMap<string, readonly number[]>;
   /**
-   * 会话行 hover 时右侧展示的"项目来源"标签映射(sessionId → displayName/"对话")。
+   * 会话行 hover 时右侧展示的"项目来源"标签映射(sessionRowKey → displayName/"对话")。
    * 仅时间排序视图会注入;项目分组下不传(项目名已由 ProjectNode 表头承载)。
    */
   sourceLabelMap?: ReadonlyMap<string, string>;
@@ -92,6 +92,7 @@ export interface SessionEntryRowsProps extends Omit<
 > {
   /** 收件箱使用独立操作区，不挂载普通任务的归档快捷键和右键菜单。 */
   navigationOnly?: boolean;
+  inboxMode?: boolean;
   entries: readonly SidebarSessionEntry[];
   automationGroupCollapsed?: (groupKey: string) => boolean;
   onAutomationGroupCollapsedChange?: (groupKey: string, collapsed: boolean) => void;
@@ -100,6 +101,7 @@ export interface SessionEntryRowsProps extends Omit<
 export function SessionEntryRows({
   entries,
   navigationOnly,
+  inboxMode,
   activeSessionId,
   runningSessionIds,
   attachedSessionIds,
@@ -133,6 +135,7 @@ export function SessionEntryRows({
           const commonProps = {
             session: entry.session,
             navigationOnly,
+            inboxMode,
             isActive: entry.session.id === activeSessionId,
             isRunning: runningSessionIds.has(entry.session.id),
             isAttached: attachedSessionIds.has(entry.session.id),
@@ -155,13 +158,13 @@ export function SessionEntryRows({
               variant="list"
               isFirst={showFirstDivider && index === 0}
               hideBottomDivider={nextHighlighted}
-              sourceLabel={sourceLabelMap?.get(entry.session.id)}
+              sourceLabel={sourceLabelMap?.get(sessionRowKey(entry.session))}
             />
           ) : (
             <SessionItem
               key={sessionRowKey(entry.session)}
               {...commonProps}
-              sourceLabel={sourceLabelMap?.get(entry.session.id)}
+              sourceLabel={sourceLabelMap?.get(sessionRowKey(entry.session))}
             />
           );
         }

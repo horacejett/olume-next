@@ -1,3 +1,4 @@
+import { sessionRowKey } from './sessionRowKey';
 import { MountedMenuContent } from './MountedMenuContent';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, EllipsisVertical, Play } from 'lucide-react';
@@ -875,7 +876,7 @@ export const AutomationSessionGroupItem = withSidebarNavigation<AutomationSessio
                 projectOptions,
                 indented,
                 matchIndices: matchMap?.get(session.id),
-                sourceLabel: sourceLabelMap?.get(session.id),
+                sourceLabel: sourceLabelMap?.get(sessionRowKey(session)),
               };
 
               return sessionVariant === 'list' ? (

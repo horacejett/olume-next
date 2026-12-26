@@ -82,7 +82,18 @@ export type FilterProjectOrder = 'activity' | 'custom';
  * 任务行右侧信息项（复选）。存储数组的顺序 = 用户勾选先后(nextTaskInfoAfterToggle
  * 按序追加),列表行据此渲染(2026-08-12 用户裁决);菜单里选项的排列另有固定顺序。
  */
-export type TaskInfoField = 'time' | 'pr' | 'worktree' | 'tokens' | 'cost';
+export type TaskInfoField =
+  | 'time'
+  | 'pr'
+  | 'worktree'
+  | 'tokens'
+  | 'cost'
+  | 'harness'
+  | 'project'
+  | 'projectName'
+  | 'automation'
+  | 'teammate'
+  | 'remote';
 export type ManualProjectDropPosition = 'before' | 'after';
 
 const STATUS_VALUES: ReadonlySet<string> = new Set<FilterStatus>(['active', 'archived', 'all']);
@@ -721,26 +732,41 @@ export function migrateLegacyManualSort(): void {
 
 /* ============================== taskInfo load/persist ============================== */
 
+const ROW_IDENTITY_FIELDS = [
+  'project',
+  'projectName',
+  'harness',
+  'automation',
+  'teammate',
+  'remote',
+] as const;
+const LEGACY_V2_DEFAULT_SET: ReadonlySet<string> = new Set([
+  'time',
+  'harness',
+  'project',
+  'teammate',
+]);
+const LEGACY_V3_DEFAULT_SET: ReadonlySet<string> = new Set(['time', 'project']);
 const TASK_INFO_VALUES: ReadonlySet<string> = new Set<TaskInfoField>([
   'time',
   'pr',
   'worktree',
   'tokens',
   'cost',
+  ...ROW_IDENTITY_FIELDS,
 ]);
-/** 默认仅显示最近活动时间。任务标签不属于可选信息项，始终跟在标题后显示。 */
 export const DEFAULT_TASK_INFO_FIELDS: readonly TaskInfoField[] = ['time'];
 
-/**
- * 兼容旧 string[] 与带版本号的字段列表，保留字段及顺序（全不选合法）。
- * 旧版本存下的 'tags' 已不是信息项，按未知值静默丢弃。
- */
-export function loadTaskInfoFields(): TaskInfoField[] {
+function matchesFieldSet(fields: readonly TaskInfoField[], expected: ReadonlySet<string>): boolean {
+  return fields.length === expected.size && fields.every((field) => expected.has(field));
+}
+
+export function loadTaskInfoFields(mode: TaskListMode = 'tasks'): TaskInfoField[] {
   const storage = safeStorage();
   if (!storage) return [...DEFAULT_TASK_INFO_FIELDS];
   let raw: string | null = null;
   try {
-    raw = storage.getItem(TASK_INFO_KEY);
+    raw = storage.getItem(sidebarModeKey(TASK_INFO_KEY, mode));
   } catch (err) {
     log.warn('[useSidebarFilter] failed to read taskInfo:', err);
     return [...DEFAULT_TASK_INFO_FIELDS];
@@ -749,7 +775,11 @@ export function loadTaskInfoFields(): TaskInfoField[] {
   try {
     const parsed = JSON.parse(raw);
     const legacy = Array.isArray(parsed);
-    const values = legacy ? parsed : parsed?.version === 1 ? parsed.fields : null;
+    const version = legacy ? 0 : parsed?.version;
+    if (version !== 0 && version !== 1 && version !== 2 && version !== 3 && version !== 4) {
+      return [...DEFAULT_TASK_INFO_FIELDS];
+    }
+    const values = legacy ? parsed : parsed.fields;
     if (!Array.isArray(values)) return [...DEFAULT_TASK_INFO_FIELDS];
     const seen = new Set<string>();
     const cleaned: TaskInfoField[] = [];
@@ -758,6 +788,12 @@ export function loadTaskInfoFields(): TaskInfoField[] {
       seen.add(value);
       cleaned.push(value as TaskInfoField);
     }
+    if (
+      (version === 2 && matchesFieldSet(cleaned, LEGACY_V2_DEFAULT_SET)) ||
+      (version === 3 && matchesFieldSet(cleaned, LEGACY_V3_DEFAULT_SET))
+    ) {
+      return [...DEFAULT_TASK_INFO_FIELDS];
+    }
     return cleaned;
   } catch (err) {
     log.warn('[useSidebarFilter] failed to parse taskInfo JSON:', err);
@@ -765,17 +801,16 @@ export function loadTaskInfoFields(): TaskInfoField[] {
   }
 }
 
-export function persistTaskInfoFields(fields: readonly TaskInfoField[]): void {
+export function persistTaskInfoFields(fields: readonly TaskInfoField[], mode: TaskListMode = 'tasks'): void {
   const storage = safeStorage();
   if (!storage) return;
   try {
-    storage.setItem(TASK_INFO_KEY, JSON.stringify({ version: 1, fields }));
+    storage.setItem(sidebarModeKey(TASK_INFO_KEY, mode), JSON.stringify({ version: 4, fields }));
   } catch (err) {
     log.warn('[useSidebarFilter] failed to persist taskInfo:', err);
   }
 }
 
-/** 切换某个信息项的勾选状态。空数组合法（全不选）。语义无变化时返回 prev。 */
 export function nextTaskInfoAfterToggle(
   prev: readonly TaskInfoField[],
   field: TaskInfoField,

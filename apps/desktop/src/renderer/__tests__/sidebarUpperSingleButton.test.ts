@@ -100,11 +100,15 @@ describe('Project 行内 + 也对标统一 New(delayed-create)', () => {
     expect(sidebarSource).toMatch(/navigate\(['`]\/cc-agent\/new['`],\s*\{\s*state:\s*makeNewMakerRouteState\('dialogue'\)\s*\}\)/);
   });
 
-  it('Projects 段头新建项目先选择目录，再预填 workingDir 进入 /cc-agent/new', () => {
-    expect(sidebarSource).toContain('const handleCreateProject = useCallback(async () =>');
-    expect(sidebarSource).toContain('window.electronAPI.showOpenDirectoryDialog()');
-    expect(sidebarSource).toContain('patchNewMakerDraft({ workingDir: result.path, remoteHostId: null })');
+  it('Projects 段头经项目设置确认目录后才预填新任务，任务头复用项目操作', () => {
     expect(sidebarSource).toContain('onCreateProject={handleCreateProject}');
+    expect(sidebarSource).toContain('const handleCreateProject = useCallback(() => setCreatingProject(true)');
+    expect(sidebarSource).toMatch(/creatingProject && \(\s*<ProjectSettingsDialog\s+create/);
+    expect(sidebarSource).toContain('onCreated={(directory) => { void onProjectCreated(directory); }}');
+    expect(sidebarSource).toContain('patchNewMakerDraft({ workingDir: directory, remoteHostId: null })');
+    const menu = sidebarSource.match(/<HeaderProjectDropdown[\s\S]*?\/>/)?.[0];
+    expect(menu).toContain('onCreateInProject={handleCreateInProject}');
+    expect(menu).toContain('onSettings={setProjectSettings}');
   });
 });
 

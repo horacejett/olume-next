@@ -13,6 +13,9 @@ export function readProjectsRootDirectory(): string | null {
   return store.read().directory;
 }
 
-export async function writeProjectsRootDirectory(directory: string | null): Promise<void> {
-  await writeProjectsRoot(store, directory);
+export async function writeProjectsRootDirectory(
+  directory: string | null,
+  assertWritable?: () => void,
+): Promise<void> {
+  await writeProjectsRoot(store, directory, assertWritable);
 }

@@ -159,12 +159,11 @@ describe('SessionCard review regressions', () => {
 
   it('keeps one Timer glyph for scheduled and automation sessions', () => {
     expect(sessionCardSource).toContain(
-      'const showScheduleBindingBadge = boundSchedules.length > 0',
+      'const showScheduleBindingBadge = showAutomation && boundSchedules.length > 0',
     );
     expect(sessionCardSource).toContain(
-      'const showAutomationTimer = !showScheduleBindingBadge && isAutomationGenerated',
+      'const showAutomationTimer = showAutomation && !showScheduleBindingBadge && isAutomationGenerated',
     );
-    // schedule 绑定与普通自动化都复用 AutomationTimerIcon;绑定态优先承载更多状态。
     expect(sessionCardSource).toMatch(
       /const renderAutomationMeta = \(iconSize: number\) =>[\s\S]*?showScheduleBindingBadge \? \([\s\S]*?<ScheduleBindingBadge[\s\S]*?schedules=\{boundSchedules\}[\s\S]*?size=\{iconSize\}[\s\S]*?activeForeground=\{isActive\}[\s\S]*?\) : showAutomationTimer \? \([\s\S]*?<AutomationSessionButton[\s\S]*?size=\{iconSize\}/,
     );
@@ -217,12 +216,12 @@ describe('SessionCard review regressions', () => {
     );
   });
 
-  it('keeps card info anchored to the bottom meta row instead of the overlay layout', () => {
-    // 时间/信息槽固定在底部 meta 行右端(ml-auto),不再依赖 overlay/block 双态测量。
-    // C 期起时间渲染并入 SessionInfoMeta(任务信息复选),锚点与让位语义不变。
+  it('keeps card info anchored to the bottom meta row and lets pinned meta truncate beside the status indicator', () => {
     expect(sessionCardSource).not.toContain('cardTimeLayout');
     expect(sessionCardSource).toContain('pieces={cardInfoPieces}');
-    expect(sessionCardSource).toContain('ml-auto shrink-0'); // E1D 侧栏层级:info 槽 ml-auto shrink-0 保留
+    expect(sessionCardSource).toContain("'ml-auto text-11 font-medium leading-none'");
+    expect(sessionCardSource).toContain("inPinnedSection ? 'min-w-0' : 'shrink-0'");
+    expect(sessionCardSource).toContain('<SidebarRightStatusIndicator');
   });
 
   it('keeps archive confirmation pills clear of time and ordinal overlays', () => {
@@ -304,7 +303,7 @@ describe('SessionCard review regressions', () => {
 
   it('keeps every sidebar Agent-to-Timer gap as compact as the former Clock', () => {
     expect(sessionItemSource).toContain(
-      'const hasAutomationMeta = boundSchedules.length > 0 || isAutomationGenerated;',
+      'const hasAutomationMeta = showAutomation && (boundSchedules.length > 0 || isAutomationGenerated);',
     );
     expect(sessionItemSource).toContain("!isEditing && hasAutomationMeta ? 'gap-1.5' : 'gap-2.5'");
     expect(automationGroupSource).toContain('className="flex min-w-0 items-center gap-1.5"');
@@ -469,12 +468,12 @@ describe('SessionCard review regressions', () => {
     expect(sessionItemSource).toContain(": 'text-sidebar-action-icon'");
   });
 
-  it('shows the project source label inline in both list and text modes', () => {
-    expect(sessionCardSource).toContain('{sourceLabel ? (');
-    expect(sessionItemSource).toContain('{sourceLabel ? (');
+  it('shows the project source label inline in both list and text modes when enabled', () => {
+    expect(sessionCardSource).toContain('{showInlineProjectIcon || showInlineProjectName ? (');
+    expect(sessionItemSource).toContain('{showInlineProjectIcon || showInlineProjectName ? (');
     expect(sessionItemSource).toContain('title={sourceLabel}');
     expect(sessionCardSource).toContain('title={sourceLabel}');
-    expect(sessionItemSource).toContain("'min-w-0 truncate text-xs font-normal'");
+    expect(sessionItemSource).toContain("'inline-flex min-w-0 items-center gap-1 text-xs font-normal'");
     expect(sessionItemSource).not.toContain('sourceLabel={sourceLabel}');
   });
 

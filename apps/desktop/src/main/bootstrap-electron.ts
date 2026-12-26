@@ -1,3 +1,5 @@
+import { createLocalProjectFromTaskHandlers } from './createProjectFromTaskHost.js';
+import { captureTaskProjectWindow } from './taskProjectWindow.js';
 import { createProjectsRootSettingsHandlers } from './projectRootHandlers.js';
 import { configureProjectDirectoryProbe } from './projectDirectoryValidation.js';
 import { isPluginPackagePath } from '../shared/fileTypes.js';
@@ -8820,20 +8822,18 @@ const registerIpcHandlers = () => {
       });
     }
 
-    const projectsRootHandlers = createProjectsRootSettingsHandlers({
-      chooseDirectory: async () => {
-        const options: Electron.OpenDialogOptions = {
-          title: t('settings.about.storage.projectsRootChoose'),
-          properties: ['openDirectory', 'createDirectory'],
-        };
-        const ownerWindow = BrowserWindow.getFocusedWindow() ?? mainWindowRef;
-        const result =
-          ownerWindow && !ownerWindow.isDestroyed()
-            ? await dialog.showOpenDialog(ownerWindow, options)
-            : await dialog.showOpenDialog(options);
-        return result.canceled ? null : (result.filePaths[0] ?? null);
-      },
-    });
+    const chooseProjectsFolder = async (ownerWindow: BrowserWindow | null) => {
+      const options: Electron.OpenDialogOptions = {
+        title: t('settings.about.storage.projectsRootChoose'),
+        properties: ['openDirectory', 'createDirectory'],
+      };
+      const result = ownerWindow && !ownerWindow.isDestroyed()
+        ? await dialog.showOpenDialog(ownerWindow, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    };
+    const chooseDirectory = () => chooseProjectsFolder(BrowserWindow.getFocusedWindow() ?? mainWindowRef);
+    const projectsRootHandlers = createProjectsRootSettingsHandlers({ chooseDirectory });
     for (const action of ['get', 'choose', 'reset'] as const) {
       ipcMain.handle('projects-root:' + action, async (event) => {
         assertTrustedAppRendererEvent(event);
@@ -8843,6 +8843,39 @@ const registerIpcHandlers = () => {
           if (isIpcError(error)) throw error;
           dbClientLog.warn('projects root settings request failed', { action });
           throwIpcError('INTERNAL', 'projects root settings request failed');
+        }
+      });
+    }
+
+    const taskProjects = createLocalProjectFromTaskHandlers({
+      isSessionBusy: (id) => isSessionInTurn(id) || isSessionTurnPendingCompletion(id),
+      chooseDirectory,
+    });
+    for (const action of ['prepare', 'chooseParent', 'create', 'move'] as const) {
+      ipcMain.handle('create-project-from-task:' + action, async (event, input: unknown, workingDir: unknown) => {
+        try {
+          const scope = captureTaskProjectWindow(event, () => {
+            const owner = BrowserWindow.fromWebContents(event.sender);
+            if (!owner || owner.isDestroyed()) throwIpcError('CONNECTION_CANCELLED', '任务窗口已关闭');
+            return chooseProjectsFolder(owner);
+          });
+          switch (action) {
+            case 'prepare': {
+              const prepared = await taskProjects.prepare(input);
+              scope.assertDelivery();
+              return prepared;
+            }
+            case 'chooseParent':
+              return await taskProjects.chooseParentForDocument(scope);
+            case 'create':
+              return await taskProjects.create(input, undefined, scope);
+            case 'move':
+              return await taskProjects.move(input, workingDir, scope);
+          }
+        } catch (error) {
+          if (isIpcError(error)) throw error;
+          dbClientLog.warn('任务项目操作失败', { action, code: (error as NodeJS.ErrnoException)?.code });
+          throwIpcError('INTERNAL', '任务项目操作失败');
         }
       });
     }

@@ -468,6 +468,20 @@
     "uploadDetails": "アップロード内容を確認"
   },
   "taskMove": {
+    "running": {
+      "description": "このターンが終わると {{name}} に移動できます。終わるのを待つか、今すぐ停止できます。",
+      "wait": "このターンが終わったら移動"
+    },
+    "dialog": {
+      "running": "タスクは実行中です",
+      "whenRunning": {
+        "stop": "今すぐ停止して移動"
+      }
+    },
+    "banner": {
+      "waiting": "このターンが終わると、タスクは {{name}} に移動します。",
+      "cancel": "移動をキャンセル"
+    },
     "upgradeComputer": "このコンピューターの {{appName}} はタスクの移動に対応していません。「{{name}}」の {{appName}} を更新してください。",
     "sourceProjects": "タスクのコンピューターのプロジェクト",
     "otherComputers": "別のコンピューターにコピー",
@@ -13971,7 +13985,18 @@
       "taskInfoHeading": "セッション情報",
       "taskInfoSummaryNone": "なし",
       "taskInfoSummarySeparator": "、",
+      "taskInfoSection": {
+        "identity": "タスクの目印",
+        "meta": "右側の情報 · 選択した順に表示"
+      },
       "taskInfo": {
+        "project": "プロジェクトアイコン",
+        "projectName": "プロジェクト名",
+        "projectPinnedHint": "ピン留めでは常に表示",
+        "harness": "Harness アイコン",
+        "automation": "自動化アイコン",
+        "teammate": "BOT のアバター",
+        "remote": "リモートデバイスアイコン",
         "time": "時間",
         "pr": "PR ステータス",
         "worktree": "worktree",
@@ -14135,6 +14160,10 @@
         }
       },
       "sessionMenu": {
+        "newProject": "新規プロジェクト…",
+        "moveToProjectWorktreeBlocked": "このタスクの作業ディレクトリは worktree のため、まだ他のプロジェクトへは移動できません",
+        "muteNotifications": "通知をミュート",
+        "unmuteNotifications": "通知のミュートを解除",
         "moreActions": "その他のアクション",
         "rename": "名前変更",
         "unarchive": "アーカイブ解除",
@@ -14350,7 +14379,35 @@
         "leaveInbox": "タスク一覧モードに切り替え",
         "inboxTips": "受信トレイの使い方"
       },
+      "newProjectDialog": {
+        "title": "新規プロジェクト",
+        "description": "プロジェクトフォルダーを作成し、このタスクを新しいプロジェクトへ移動します。",
+        "descriptionMoveFiles": "プロジェクトフォルダーを作成してこのタスクのファイルを移し、タスクを新しいプロジェクトへ移動します。",
+        "nameLabel": "プロジェクト名",
+        "namePlaceholder": "例: my-app",
+        "targetPath": "{{path}} を作成します",
+        "location": "場所",
+        "locationInferred": "既存のプロジェクトをもとに提案しています",
+        "locationWillCreate": "このフォルダーはまだないため、作成されます",
+        "changeLocation": "変更…",
+        "remember": "今後の新規プロジェクトもここに作成する",
+        "cancel": "キャンセル",
+        "create": "プロジェクトを作成",
+        "nameTaken": "同じ名前のフォルダーがすでにあります",
+        "nameInvalid": "名前に \\ / : * ? \" < > | は使えません。末尾をピリオドや空白にすることもできません",
+        "loadFailed": "プロジェクトの場所を読み込めませんでした",
+        "failed": "プロジェクトの作成に失敗しました",
+        "done": "プロジェクトを作成し、タスクを移動しました"
+      },
       "projectAction": {
+        "menu": "「{{name}}」のプロジェクトメニュー",
+        "addFolderAsProject": "このフォルダをプロジェクトとして追加",
+        "hideProject": "プロジェクトを非表示",
+        "hideProjectTitle": "プロジェクト一覧で「{{name}}」を非表示にしますか？",
+        "hideProjectDescription": "{{path}} のファイルとタスク履歴は保持されます。アーカイブ済みのタスクも含め、過去のタスクは検索から開けます。",
+        "hideProjectFailed": "プロジェクトを非表示にできませんでした。",
+        "openInFinder": "Finder で開く",
+        "openInFileManager": "ファイルマネージャーで開く",
         "rename": "プロジェクト名を変更",
         "pin": "プロジェクトをピン留め",
         "unpin": "プロジェクトのピン留めを解除",

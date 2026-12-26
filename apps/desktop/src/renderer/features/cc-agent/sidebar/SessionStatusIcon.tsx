@@ -17,6 +17,8 @@
  *
  */
 
+import type { ReactNode } from 'react';
+import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
 import { Archive, Pencil, Puzzle, RadioTower, UsersRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -125,6 +127,11 @@ function AgentDeviceVendorIcon({
 }
 
 export interface SessionStatusIconProps {
+  identityIcon?: ReactNode;
+  identityIconKind?: 'project' | 'dialogue';
+  hideHarness?: boolean;
+  hideArchivedIcon?: boolean;
+  hasSeparateStatusIndicator?: boolean;
   session: Session;
   isRunning: boolean;
   /** /ctr 接管中:图标切 RadioTower。 */
@@ -152,6 +159,11 @@ export interface SessionStatusIconProps {
 }
 
 export function SessionStatusIcon({
+  identityIcon,
+  identityIconKind,
+  hideHarness = false,
+  hideArchivedIcon = false,
+  hasSeparateStatusIndicator = false,
   session,
   isRunning: isAgentRunning,
   isAttached,
@@ -202,9 +214,33 @@ export function SessionStatusIcon({
     ? t('ccAgent.sidebar.hasDraft')
     : t('ccAgent.sidebar.hasPausedQueue');
 
+  const showArchivedIcon = isArchived && !hideArchivedIcon;
+  const hideVendor = hideHarness && !identityIcon && !showArchivedIcon && !isAttached;
+  const showRunningIndicator = hideVendor && !hasSeparateStatusIndicator && isRunning;
+  const showProjectRunningRing = Boolean(identityIcon) && identityIconKind === 'project' && isRunning;
+  const projectRingIsPrimaryStatus = showProjectRunningRing && !hasSeparateStatusIndicator;
+  if (hideVendor && !showRunningIndicator && !showDraftIndicator && !(showAttentionDot && hasAttentionDot)) return null;
+
   return (
-    <span className="relative shrink-0 inline-flex items-center justify-center size-3" aria-hidden>
-      {isArchived ? (
+    <span className={cn("relative shrink-0 inline-flex items-center justify-center", identityIcon ? (size ? undefined : "size-4") : "size-3")} aria-hidden={showRunningIndicator || projectRingIsPrimaryStatus ? undefined : true}>
+      {identityIcon ? (
+        identityIconKind === 'dialogue' ? (
+          <span
+            className={cn(
+              'inline-flex shrink-0',
+              isRunning
+                ? 'text-[var(--status-bar-accent)] session-status-breathing'
+                : isActive
+                  ? 'text-sidebar-item-active-foreground/70'
+                  : 'text-[var(--cmd-palette-item-meta)]',
+            )}
+          >
+            {identityIcon}
+          </span>
+        ) : (
+          identityIcon
+        )
+      ) : showArchivedIcon ? (
         <Archive
           size={size ?? 12}
           strokeWidth={1.75}
@@ -214,7 +250,7 @@ export function SessionStatusIcon({
               : 'text-[var(--cmd-palette-item-meta)]'
           }
         />
-      ) : isOrcaLead ? (
+      ) : hideVendor ? null : isOrcaLead ? (
         // 常驻呼吸动画挂 HTML wrapper,SVG 保持静态(AGENTS 规则 7 SVG 动画红线,PR#226 review)
         <span
           className={cn(
@@ -265,6 +301,21 @@ export function SessionStatusIcon({
           running={isRunning}
           colorClassName={isActive ? 'text-[var(--sidebar-item-active-foreground)]' : undefined}
         />
+      )}
+      {showProjectRunningRing && (
+        <span
+          data-project-icon-running="true"
+          data-size={size !== undefined && size <= 13 ? 'sm' : undefined}
+          data-sidebar-right-status={projectRingIsPrimaryStatus ? 'running' : undefined}
+          role={projectRingIsPrimaryStatus ? 'img' : undefined}
+          aria-label={projectRingIsPrimaryStatus ? t('ccAgent.sidebar.status.running', 'Running') : undefined}
+          title={projectRingIsPrimaryStatus ? t('ccAgent.sidebar.status.running', 'Running') : undefined}
+          aria-hidden={projectRingIsPrimaryStatus ? undefined : true}
+          className="project-icon-running-ring"
+        />
+      )}
+      {showRunningIndicator && (
+        <SidebarRightStatusIndicator kind="running" isActive={isActive} className="size-3" />
       )}
       {showAttentionDot && hasAttentionDot && (
         <AttentionDot size={6} tone={attentionTone} className="absolute -top-0.5 -right-0.5" />

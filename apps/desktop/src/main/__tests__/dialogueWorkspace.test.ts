@@ -247,6 +247,7 @@ describe('dialogue workspace directory', () => {
       }
       const { isManagedDialogueWorkspace } = await import('../localDb/dialogueWorkspace');
       expect(isManagedDialogueWorkspace(fallback)).toBe(true);
+      expect(isManagedDialogueWorkspace(fallback, 'other-task')).toBe(false);
       expect(isManagedDialogueWorkspace(path.join(fallback, 'child'))).toBe(false);
       expect(isManagedDialogueWorkspace(path.join(userDataDir, 'dialogues', 'dialogue-recovery', 'project'))).toBe(false);
       expect(await restartedModule.allocateDialogueRecoveryWorkspace('other-task', original, 'ordinary')).not.toBe(fallback);

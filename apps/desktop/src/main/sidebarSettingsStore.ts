@@ -506,11 +506,13 @@ export async function setLocalProjectHidden(
   workingDir: string,
   hidden: boolean,
   ownerStamp: DataOwnerPushStamp,
+  assertWritable?: () => void,
 ): Promise<boolean> {
-  return setProjectHidden({ ...ownerStamp, projectKey: normalizeProjectKey(workingDir), hidden });
+  return setProjectHidden({ ...ownerStamp, projectKey: normalizeProjectKey(workingDir), hidden }, assertWritable);
 }
 
-async function setProjectHidden(rawRequest: unknown): Promise<boolean> {
+async function setProjectHidden(rawRequest: unknown, assertWritable?: () => void): Promise<boolean> {
+  assertWritable?.();
   const request = requireWriteRequest(rawRequest);
   const projectKey = requireProjectKey(request.projectKey);
   if (typeof request.hidden !== 'boolean') {
@@ -548,7 +550,7 @@ async function setProjectHidden(rawRequest: unknown): Promise<boolean> {
                 (entry) => projectKeyComparisonKey(entry, process.platform) !== comparisonKey,
               ),
         };
-      }, SIDEBAR_WRITE_OPTIONS),
+      }, { ...SIDEBAR_WRITE_OPTIONS, assertWritable }),
     );
     assertScopeCurrent(scopeKey);
   } catch (err) {
