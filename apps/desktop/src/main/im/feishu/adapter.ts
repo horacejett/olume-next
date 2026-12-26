@@ -25,7 +25,7 @@ import { resolveFeishuNotificationReply } from './notificationOrigin';
 import path from 'node:path';
 import fs from 'node:fs';
 import { app } from 'electron';
-import { decodeFeishuLaneUserId, type FeishuIM, type FeishuLane, type IMAttachment } from '@cindy/im';
+import { decodeFeishuLaneUserId, type FeishuIM, type FeishuLane, type IMAttachment, type IMMessageEvent } from '@cindy/im';
 
 import { imChannelNoteDirectSourceFromEvent } from '../shared/channelNote';
 import type { FeishuToolScope } from '../shared/channelToolScope';
@@ -252,6 +252,65 @@ export function feishuToolsHint(service: 'feishu' | 'lark'): string {
   return `本轮可直接用 cindy_feishu_bot 工具操作${platform} Open API(send_text / send_markdown / send_file 发到本对话或回复某条消息, set_reaction 表情, get_chat 群信息与成员, get_message 读消息, pin_message 置顶, call_api 任意接口), 默认目标就是本条所在对话。`;
 }
 
+type PreparedTurn = Awaited<ReturnType<NonNullable<ImChannelAdapter['prepareAgentTurnText']>>>;
+
+/** 精确引用与群历史共用一份下载清单。已交给模型的附件不再由读取方撤回。 */
+async function withFeishuContext(
+  im: FeishuIM,
+  event: IMMessageEvent,
+  pending: WeakMap<IMMessageEvent, () => void>,
+  prepare: (access: {
+    current: () => boolean;
+    assertCurrent: () => void;
+    download: FeishuIM['downloadMessageAttachments'];
+  }) => Promise<PreparedTurn>,
+): Promise<PreparedTurn> {
+  const discards: Array<() => Promise<void>> = [];
+  const rollback = () => Promise.allSettled(discards.splice(0).map(async discard => discard()));
+  let downloading = false;
+  const current = im.captureMessageAccess(() => {
+    event.assertCurrent?.();
+    if (!downloading) return true;
+    const status = im.getStatus();
+    return status.kind === 'connected' && status.appId === event.contextId;
+  });
+  const assertCurrent = () => {
+    if (!current()) throw new Error('FEISHU_CONTEXT_CHANGED');
+  };
+  const download: FeishuIM['downloadMessageAttachments'] = async (id, refs) => {
+    downloading = true;
+    assertCurrent();
+    const result = await im.downloadMessageAttachments(id, refs, current);
+    if (result.discard) discards.push(result.discard);
+    assertCurrent();
+    return result;
+  };
+  try {
+    assertCurrent();
+    const result = await prepare({ current, assertCurrent, download });
+    assertCurrent();
+    if (!result || !discards.length) return result;
+    return {
+      ...result,
+      commit: () => {
+        discards.length = 0;
+        pending.delete(event);
+        return result.commit?.();
+      },
+    };
+  } catch (error) {
+    await rollback();
+    throw error;
+  } finally {
+    // 共享处理器在真正派发和模型启动前再次调用。一次失败即永久失效。
+    if (downloading) pending.set(event, () => {
+      if (current()) return;
+      void rollback();
+      throw new Error('FEISHU_CONTEXT_CHANGED');
+    });
+  }
+}
+
 export interface FeishuAdapterOptions {
   /** BOT 自有连接。保留旧访客专线的身份标记。 */
   companionBotId?: string;
@@ -263,6 +322,7 @@ export function buildFeishuAdapter(
   options: FeishuAdapterOptions = {},
 ): ImChannelAdapter {
   const companion = Boolean(options.companionBotId);
+  const pendingContext = new WeakMap<IMMessageEvent, () => void>();
   const isLark = () => feishuIm.getService() === 'lark';
   const conversationPrefix = () => (isLark() ? '[Lark·DM] ' : '[飞书·DM] ');
   const groupPrefix = (threadId: string) =>
@@ -431,6 +491,7 @@ export function buildFeishuAdapter(
       return {
         channel: 'feishu',
         im: feishuIm,
+        ...(pendingContext.has(event) ? { assertCurrent: pendingContext.get(event) } : {}),
         botId: event.contextId,
         laneUserId: event.senderId,
         chatId: lane ? lane.chatId : event.chatId,
@@ -442,7 +503,7 @@ export function buildFeishuAdapter(
       };
     },
     // 群 lane: 触发时按页回翻群历史拼上下文前缀(含媒体附件), 落库仍是渠道原文。
-    prepareAgentTurnText: async (event) => {
+    prepareAgentTurnText: event => withFeishuContext(feishuIm, event, pendingContext, async ({ current, assertCurrent, download }) => {
       const lane = decodeFeishuLaneUserId(event.senderId);
       // 普通群主流「回复某条消息并 @bot」已经由 transport 精确解析 parent_id。
       // 成功时只给模型这条引用和当前问题，避免同页里无关的近期文字/图片再次
@@ -483,19 +544,14 @@ export function buildFeishuAdapter(
             }
             const label = ref.kind === 'image' ? '引用图片' : `引用文件 ${ref.fileName.slice(0, 80)}`;
             try {
-              const active = () => {
-                const state = feishuIm.getStatus();
-                return state.kind === 'connected' && state.appId === event.contextId;
-              };
-              if (!active()) throw new Error('FEISHU_CONNECTION_CHANGED');
-              const downloaded = await feishuIm.downloadMessageAttachments(ref.messageId, [ref]);
-              if (!active()) throw new Error('FEISHU_CONNECTION_CHANGED');
+              const downloaded = await download(ref.messageId, [ref]);
               contextAttachments.push(...downloaded.attachments);
               for (const entry of downloaded.unsupported) addUnavailable(`${label}：${entry.label}`);
               if (!downloaded.attachments.length && !downloaded.unsupported.length) {
                 addUnavailable(`${label}：未能下载`);
               }
             } catch {
+              assertCurrent();
               addUnavailable(`${label}：下载失败`);
             }
           }
@@ -521,8 +577,9 @@ export function buildFeishuAdapter(
         question: event.text,
         ownerOpenId: feishuIm.getOwnerOpenId(),
         deps: {
-          fetchPage: (args) => feishuIm.fetchChatHistoryPage(args),
-          download: (messageId, refs) => feishuIm.downloadMessageAttachments(messageId, refs),
+          assertCurrent,
+          fetchPage: (args) => feishuIm.fetchChatHistoryPage({ ...args, isCurrent: current }),
+          download,
           judgePageRelevant: judgeHistoryPageRelevant,
           scanInjection: scanHistoryInjection,
           notifyFetchFailure: (errMsg) =>
@@ -542,6 +599,6 @@ export function buildFeishuAdapter(
           ? { contextAttachments: built.contextAttachments }
           : {}),
       };
-    },
+    }),
   };
 }

@@ -86,6 +86,7 @@ const TEXT_FILE_EXTS = new Set([
 ]);
 
 export interface FeishuGroupContextDeps {
+  assertCurrent?: () => void;
   /** 拉一页历史(倒序数据源, 页内升序返回); 失败抛错。 */
   fetchPage: (args: {
     chatId: string;
@@ -250,6 +251,7 @@ export async function buildFeishuGroupContext(args: {
   let pageToken: string | undefined;
   try {
     for (let pageIdx = 0; pageIdx < HISTORY_MAX_PAGES; pageIdx++) {
+      deps.assertCurrent?.();
       const page = await deps.fetchPage({
         chatId: lane.chatId,
         threadId: lane.threadId || undefined,
@@ -260,6 +262,7 @@ export async function buildFeishuGroupContext(args: {
       });
       // thread 容器只回本话题消息, 无需再过滤; chat 容器混入话题消息,
       // 群主流 lane 只取 threadId 为空的(话题消息归各话题 lane)。
+      deps.assertCurrent?.();
       const usable = page.messages.filter(
         (m) =>
           m.messageId !== triggerMessageId &&
@@ -274,6 +277,7 @@ export async function buildFeishuGroupContext(args: {
             const msg = err instanceof Error ? err.message : String(err);
             deps.log.warn(`feishu group context judge failed (fail-open): ${msg}`);
           }
+          deps.assertCurrent?.();
           if (!relevant) break; // 弃本页, 停止回翻
         }
         keptPages.push(usable);
@@ -283,6 +287,7 @@ export async function buildFeishuGroupContext(args: {
       pageToken = page.nextPageToken;
     }
   } catch (err) {
+    deps.assertCurrent?.();
     const msg = err instanceof Error ? err.message : String(err);
     deps.log.warn(`feishu group context fetch failed (degraded, owner notified): ${msg}`);
     try {
@@ -333,6 +338,7 @@ export async function buildFeishuGroupContext(args: {
       deps.log.warn(`feishu group context injection scan failed (keep messages): ${msg}`);
     }
   }
+  deps.assertCurrent?.();
   const visible = picked.filter((m) => !filteredIds.has(m.messageId));
   const visibleSenderIds = senderIdsForLines(visible);
   const senderIdByMessage = new Map(
@@ -373,6 +379,7 @@ export async function buildFeishuGroupContext(args: {
       try {
         result = await deps.download(m.messageId, [ref]);
       } catch (err) {
+        deps.assertCurrent?.();
         const msg = err instanceof Error ? err.message : String(err);
         deps.log.warn(`feishu group context attachment download failed: ${msg}`);
         unavailableMedia.push(`历史消息 ${m.messageId} 的${ref.kind === 'image' ? '图片' : ref.fileName}：下载失败`);
@@ -393,6 +400,7 @@ export async function buildFeishuGroupContext(args: {
         try {
           const stat = await fs.stat(att.absPath);
           if (stat.size <= FILE_INLINE_MAX_BYTES && fileInlineChars < FILE_INLINE_TOTAL_MAX_CHARS) {
+            deps.assertCurrent?.();
             const raw = await fs.readFile(att.absPath, 'utf8');
             const budget = Math.min(
               FILE_INLINE_MAX_CHARS,
@@ -414,6 +422,7 @@ export async function buildFeishuGroupContext(args: {
             }
           }
         } catch (err) {
+          deps.assertCurrent?.();
           const msg = err instanceof Error ? err.message : String(err);
           deps.log.warn(`feishu group context file inline failed: ${msg}`);
         }

@@ -60,6 +60,10 @@ import type {
 import { getResolvedMainLocale, setMainLocale } from '../../../i18n';
 import { buildFeishuAdapter, feishuToolsHint } from '../adapter';
 import { formatHistoryTime } from '../groupContext';
+import { createMessageHandler } from '../../shared/messageHandler';
+import type { ImRunAgentTurnArgs } from '../../shared/turnRunner';
+
+vi.mock('../../shared/slashCommands', () => ({ looksLikeSlashCommand: () => false }));
 
 const getService = vi.fn<() => 'feishu' | 'lark'>(() => 'feishu');
 const fetchChatHistoryPage = vi.fn<
@@ -78,6 +82,17 @@ const sendMarkdownText = vi.fn<(_userId: string, _text: string) => Promise<{ mes
 const getChatName = vi.fn<(chatId: string) => Promise<string | null>>(async () => null);
 const getStatus = vi.fn<() => IMStatus>(() => ({ kind: 'connected', appId: 'cli_abc' }));
 const fakeIm = {
+  captureMessageAccess: (isCurrent: () => boolean) => {
+    let valid = true;
+    return () => {
+      try {
+        valid &&= isCurrent();
+      } catch {
+        valid = false;
+      }
+      return valid;
+    };
+  },
   getService,
   fetchChatHistoryPage,
   downloadMessageAttachments,
@@ -429,6 +444,112 @@ describe('feishu group lane adapter hooks', () => {
     expect(result?.agentText).toContain('群主流背景');
   });
 
+  it.each(['引用', '群历史'])('%s 多次下载中途撤权时回收本轮所有暂存，停止继续读取', async source => {
+    downloadMessageAttachments.mockClear();
+    sendMarkdownText.mockClear();
+    scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
+    let allowed = true;
+    const first = vi.fn(async () => {});
+    const second = vi.fn(async () => {});
+    const image = { kind: 'image' as const, absPath: '/test/img.png', originalName: 'img.png', mimeType: 'image/png' };
+    const refs = ['img_a', 'img_b', 'img_c'].map(imageKey => ({
+      kind: 'image' as const, imageKey, messageId: 'om_bundle',
+    }));
+    const event = groupEvent({
+      speaker: { id: 'ou_guest', name: 'Guest', isOwner: false },
+      senderId: 'g/oc_chat1/omt_topic',
+      assertCurrent: () => { if (!allowed) throw new Error('FEISHU_GROUP_ACCESS_REVOKED'); },
+      ...(source === '引用' ? {
+        replyContext: { author: 'Alice', text: '转发' }, feishuReplyAttachments: refs,
+      } : {}),
+    });
+    if (source === '群历史') {
+      fetchChatHistoryPage.mockResolvedValueOnce(historyPage([
+        historyEntry({ threadId: 'omt_topic', messageId: 'om_bundle', attachments: refs }),
+      ]));
+    }
+    downloadMessageAttachments
+      .mockResolvedValueOnce({ attachments: [image], unsupported: [], discard: first })
+      .mockImplementationOnce(async () => {
+        allowed = false;
+        return { attachments: [image], unsupported: [], discard: second };
+      });
+    await expect(adapter.prepareAgentTurnText!(event)).rejects.toThrow('FEISHU_CONTEXT_CHANGED');
+    expect(downloadMessageAttachments).toHaveBeenCalledTimes(2);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(sendMarkdownText).not.toHaveBeenCalled();
+    allowed = true;
+    expect(downloadMessageAttachments.mock.calls[1]![2]!()).toBe(false);
+    expect(() => adapter.channelToolScopeFor!(event)?.assertCurrent?.()).toThrow('FEISHU_CONTEXT_CHANGED');
+  });
+
+  it.each([false, true])('任务受理前复查撤权，已受理=%s', async accepted => {
+    let allowed = true;
+    const discard = vi.fn(async () => {});
+    const event = groupEvent({
+      speaker: { id: 'ou_guest', name: 'Guest', isOwner: false },
+      assertCurrent: () => { if (!allowed) throw new Error('FEISHU_GROUP_ACCESS_REVOKED'); },
+      replyContext: { author: 'Alice', text: '转发' },
+      feishuReplyAttachments: [{ kind: 'image', imageKey: 'img_photo', messageId: 'om_bundle' }],
+    });
+    scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
+    downloadMessageAttachments.mockResolvedValueOnce({
+      attachments: [{ kind: 'image', absPath: '/test/img.png', originalName: 'img.png', mimeType: 'image/png' }],
+      unsupported: [], discard,
+    });
+    const result = await adapter.prepareAgentTurnText!(event);
+    const check = adapter.channelToolScopeFor!(event)?.assertCurrent;
+    expect(result?.contextAttachments).toHaveLength(1);
+    expect(check).toBeTypeOf('function');
+    if (accepted) await result?.commit?.();
+    allowed = false;
+    expect(() => check!()).toThrow();
+    expect(() => check!()).toThrow();
+    expect(discard).toHaveBeenCalledTimes(accepted ? 0 : 1);
+  });
+
+  it('共享消息处理器在模型启动前复查飞书引用许可，撤权不重复清理', async () => {
+    const discard = vi.fn(async () => {});
+    const image = { kind: 'image' as const, absPath: '/test/photo.png', originalName: 'photo.png', mimeType: 'image/png' };
+    scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
+    downloadMessageAttachments.mockResolvedValueOnce({ attachments: [image], unsupported: [], discard });
+    let allowed = true;
+    const event = groupEvent({
+      speaker: { id: 'ou_guest', name: 'Guest', isOwner: false },
+      assertCurrent: () => { if (!allowed) throw new Error('FEISHU_GROUP_ACCESS_REVOKED'); },
+      replyContext: { author: 'Alice', text: '转发' },
+      feishuReplyAttachments: [{ kind: 'image', imageKey: 'img_photo', messageId: 'om_bundle' }],
+    });
+    let deliver!: (event: IMMessageEvent) => void;
+    const im = {
+      ...fakeIm,
+      onMessage: (fn: typeof deliver) => { deliver = fn; return () => {}; },
+      reactToMessage: vi.fn(async () => null),
+      sendText: vi.fn(),
+    } as unknown as FeishuIM;
+    const run = vi.fn<(args: ImRunAgentTurnArgs) => Promise<void>>(async () => {});
+    const attach = createMessageHandler(
+      buildFeishuAdapter(im, CONFIG),
+      {} as Parameters<typeof createMessageHandler>[1],
+      { runAgentTurn: run } as unknown as Parameters<typeof createMessageHandler>[2],
+    );
+    const off = attach(im);
+    try {
+      deliver(event);
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+      const [args] = run.mock.calls[0]!;
+      expect(args.contextAttachments).toEqual([image]);
+      expect(args.isInputCurrent?.()).toBe(true);
+      allowed = false;
+      await expect(args.beforeProviderStart!()).rejects.toThrow('FEISHU_CONTEXT_CHANGED');
+      expect(args.isInputCurrent?.()).toBe(false);
+      expect(discard).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
+  });
+
   it('prepares private merged quotes with full text, screened image blocks and the same display snapshot', async () => {
     downloadMessageAttachments.mockClear();
     scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
@@ -438,13 +559,13 @@ describe('feishu group lane adapter hooks', () => {
     const result = await adapter.prepareAgentTurnText?.(groupEvent({
       senderId: 'ou_owner', text: '解释这张图',
       replyContext: { author: 'Alice', text },
-      feishuReplyAttachments: [{ kind: 'image', imageKey: 'img_child', messageId: 'om_child' }],
+      feishuReplyAttachments: [{ kind: 'image', imageKey: 'img_child', messageId: 'om_bundle' }],
     }));
     expect(result?.agentText).toContain('LAST CHILD');
     expect(result?.contextSnapshot?.replyContext).toContain('LAST CHILD');
     expect(result?.contextAttachments).toEqual([image]);
     expect(result?.replyContext?.attachmentCount).toBe(1);
-    expect(downloadMessageAttachments).toHaveBeenCalledWith('om_child', [{ kind: 'image', imageKey: 'img_child', messageId: 'om_child' }]);
+    expect(downloadMessageAttachments).toHaveBeenCalledWith('om_bundle', [{ kind: 'image', imageKey: 'img_child', messageId: 'om_bundle' }], expect.any(Function));
   });
 
   it('bounds unavailable quote descriptions and summarizes excess attachments', async () => {

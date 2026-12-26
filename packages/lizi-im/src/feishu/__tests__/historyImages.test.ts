@@ -378,6 +378,15 @@ describe('合并转发附件从消息解析到暂存', () => {
     return { im, resolve, discardImage, discardFile, cacheImage, stage, switchLogin: () => { generation++; } };
   }
 
+  it('桌面读取许可跨异步上下文仍绑定原 BOT 和原登录代次', async () => {
+    const { im, switchLogin } = fixture();
+    const current = im.captureMessageAccess();
+    await Promise.resolve();
+    expect(current()).toBe(true);
+    switchLogin();
+    expect(current()).toBe(false);
+  });
+
   it('跨群嵌套的图片和 PDF 均按本群外层消息 ID 下载', async () => {
     const { im, resolve, cacheImage, stage } = fixture();
     const reply = await resolve();
