@@ -1367,6 +1367,7 @@ export function suspendCindyAccountGhosts(): void {
 export async function interruptGhostCallsForAccountBoundary(): Promise<void> {
   taskEventIndex.replace([]);
   setTaskChangeListener(undefined);
+  subscriptionGatewaySingleton?.dropAllForAccountBoundary();
   pluginDownloads.abortAll();
   cancelActiveGhostOauthFlow();
   await getBotAuthorizationService()?.dispose();
@@ -1409,6 +1410,7 @@ function listGhostOwnerProjectionRoots(): string[] {
 export async function suspendAllGhosts(): Promise<void> {
   taskEventIndex.replace([]);
   setTaskChangeListener(undefined);
+  subscriptionGatewaySingleton?.dropAllForAccountBoundary();
   runtimeSingleton?.destroyAll();
   resetNodeRuntimeBrokerForAccountBoundary();
   brainRootCache = null;
@@ -2676,8 +2678,13 @@ export function getGhostSubscriptionGateway(): GhostSubscriptionGateway {
         return getGhostRuntime().stateOf(ghost ? installedGhostStoragePart(ghost) : id) === 'running';
       },
       wake: async (ghost) => {
-        const r = await getGhostRuntime().spawn(ghost);
+        const runtime = getGhostRuntime();
+        const r = await runtime.spawn(ghost);
         if (!r.ok) throw new Error(r.reason);
+        // 切号后常驻实例可能已在加载。等待同一沙箱就绪，再让网关复核归属并投递。
+        if (r.state === 'starting' && !await runtime.waitUntilRunning(installedGhostStoragePart(ghost))) {
+          throw new Error('Plugin sandbox stopped during startup');
+        }
       },
       sendToGhost: (ghostId, payload, synchronousInstall) => {
         const ghost = synchronousInstall ?? findGhostForInstanceId(ghostId);

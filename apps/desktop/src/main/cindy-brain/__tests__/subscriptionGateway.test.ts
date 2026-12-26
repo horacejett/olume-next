@@ -38,6 +38,7 @@ import {
   type InstalledGhost,
 } from '../../../shared/ghost';
 import { installedGhostStoragePart } from '../../../shared/pluginIdentity.js';
+import { GhostRuntime } from '../runtime/GhostRuntime';
 import { GhostTaskEventIndex } from '../taskEventIndex.js';
 import { publishTaskChange, setTaskChangeListener } from '../../localDb/taskEvents.js';
 import { createGhostProductionCallbacks } from './ghostProductionCallbacksFixture.js';
@@ -311,6 +312,119 @@ function makeGateway(overrides: Partial<GhostSubscriptionGatewayDeps> = {}) {
 }
 
 describe('subscriptionGateway owner boundary', () => {
+  // The same storage key can identify a different installation after an account switch.
+  // Exercise both desktop boundaries without opening a sandbox or reading a real profile.
+  const boundaries = ['interruptGhostCallsForAccountBoundary', 'suspendAllGhosts'] as const;
+  const buildBoundaries = createGhostProductionCallbacks<Record<typeof boundaries[number], () => Promise<void>>>({
+    functions: [...boundaries], initialize: 'let brainRootCache = null;',
+  });
+  function boundary(gw: GhostSubscriptionGateway) {
+    const empty = () => undefined;
+    return buildBoundaries({
+      subscriptionGatewaySingleton: gw, taskEventIndex: new GhostTaskEventIndex(), setTaskChangeListener: empty,
+      pluginDownloads: { abortAll: empty }, cancelActiveGhostOauthFlow: empty, getBotAuthorizationService: empty,
+      getGhostSetupInteractionBridge: empty, getGhostGrantConfirmBridge: empty, getGhostConfirmDialogBridge: empty,
+      getForgeOidcInstallConfirmBridge: empty, installConsentWindowBridge: { cancelAll: empty },
+      abortAllGhostInstallConsentPrompts: empty, runtimeSingleton: null, resetNodeRuntimeBrokerForAccountBoundary: empty,
+      pluginDeviceSync: { reset: empty }, getGhostLibrarySlot: () => ({ disposeAll: empty }),
+      libraryExtraDirSync: null, getGhostSetupCoordinator: empty, listGhostOwnerProjectionRoots: () => [],
+      removeGhostSkillLinksForRoots: async () => ({ warnings: [], blockers: [] }), withSharedSkillRootsLock: empty,
+    });
+  }
+
+  it.each(boundaries)('%s detaches a late wake without blocking or stopping the new owner at the same key', async name => {
+    let owner = 'a';
+    const oldWake = Promise.withResolvers<void>();
+    const stop = vi.fn();
+    const subscriber = (): InstalledGhost => ({
+      ...ghost('reader', { topics: ['task-state'] }), dir: '/fixture/' + owner,
+      approval: { state: 'approved', revision: owner }, approvedEventTopics: ['task-state'],
+    });
+    const { gw, sent, running } = makeGateway({
+      listGhosts: () => [subscriber()],
+      ownerScope: { capture: () => owner, isCurrent: scope => scope === owner, isStable: scope => scope === owner, onInvalidated: stop },
+      wake: async () => {
+        if (owner === 'a') return oldWake.promise;
+        running.add('reader');
+      },
+    });
+    const publish = () => gw.publish('task-state', 'did-task-state-changed', { sessionId: owner, state: { status: 'active' } });
+    publish();
+    await boundary(gw)[name]();
+    owner = 'b';
+    publish();
+    oldWake.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect.soft(stop).not.toHaveBeenCalled();
+    expect(sent.map(item => item.payload)).toMatchObject([{ seq: 1, data: { sessionId: 'b' } }]);
+  });
+
+  it('waits for a new owner’s already-starting resident sandbox before flushing its first update', async () => {
+    const g: InstalledGhost = {
+      ...ghost('reader', { topics: ['task-state'] }), approval: { state: 'approved', revision: 'b' },
+      approvedEventTopics: ['task-state'],
+    };
+    const load = Promise.withResolvers<void>();
+    const runtime = new GhostRuntime({ adapter: { create: () => ({
+      load: () => load.promise, destroy: vi.fn(), onGone: vi.fn(), crashForTest: vi.fn(),
+    }) } });
+    const sendToGhostLogic = vi.fn(() => true);
+    const { getGhostSubscriptionGateway } = createGhostProductionCallbacks<{
+      getGhostSubscriptionGateway(): GhostSubscriptionGateway;
+    }>({ functions: ['getGhostSubscriptionGateway'], initialize: 'let subscriptionGatewaySingleton = null;' })({
+      GhostSubscriptionGateway, availableGhosts: () => [g], getGhostManager: () => ({ findInstalledInstance: () => g }),
+      findGhostForInstanceId: () => g, runtimeSingleton: runtime, getGhostRuntime: () => runtime,
+      ghostOwnerScope: { capture: () => 'b', isCurrent: (id: string) => id === 'b', isStable: () => true },
+      sendToGhostLogic, log: { warn: vi.fn() },
+    });
+    const starting = runtime.spawn(g);
+    expect(runtime.stateOf('reader')).toBe('starting');
+    getGhostSubscriptionGateway().publish('task-state', 'did-task-state-changed', { sessionId: 'b', state: { status: 'active' } });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sendToGhostLogic).not.toHaveBeenCalled();
+    load.resolve();
+    await starting;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sendToGhostLogic).toHaveBeenCalledExactlyOnceWith('reader', expect.objectContaining({
+      name: 'did-task-state-changed', data: { sessionId: 'b', state: { status: 'active' } },
+    }));
+    runtime.destroyAll();
+  });
+
+  it('settles old hook waiters at teardown and ignores a stale wake racing the new verdict', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let owner = 'a';
+      const oldWake = Promise.withResolvers<void>();
+      const stop = vi.fn();
+      const { gw, running } = makeGateway({
+        listGhosts: () => [ghost('reader', { hooks: ['will-user-message'] })],
+        ownerScope: { capture: () => owner, isCurrent: scope => scope === owner, isStable: scope => scope === owner, onInvalidated: stop },
+        wake: () => oldWake.promise,
+      });
+      const screen = () => gw.screenUserMessage({ sessionId: owner, text: 'fixture' });
+      const settled = vi.fn();
+      const first = screen().then(settled);
+      const switching = boundary(gw).interruptGhostCallsForAccountBoundary;
+      // A successful wake may have queued its microtask before teardown.
+      oldWake.resolve();
+      owner = 'b';
+      const closing = switching();
+      running.add('reader');
+      const second = screen();
+      await closing;
+      await vi.advanceTimersByTimeAsync(0);
+      expect.soft(settled).toHaveBeenCalledWith({ action: 'allow' });
+      expect.soft(stop).not.toHaveBeenCalled();
+      expect.soft(vi.getTimerCount()).toBe(1);
+      gw.handleVerdict('reader', { type: 'event-verdict', hookId: 'hook-1', action: 'allow' });
+      gw.handleVerdict('reader', { type: 'event-verdict', hookId: 'hook-2', action: 'block', reason: 'new' });
+      await expect(second).resolves.toMatchObject({ action: 'block', reason: 'new' });
+      await first;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('drops buffered events when the owner changes during wake', async () => {
     let releaseWake!: () => void;
     let ownerValid = true;
@@ -1716,6 +1830,21 @@ describe('schedule plugin control point', () => {
     trigger: 'cron' as const, firedAt: 1,
   };
   const approved = (id: string): InstalledGhost => ({ ...ghost(id, { hooks: [point] }), approval: { state: 'approved', revision: 'v1' }, approvedControlPoints: [point] });
+
+  it('aborts a pending control point on account teardown without applying the fallback policy', async () => {
+    let current = true;
+    const { gw, running } = makeGateway({
+      listGhosts: () => [approved('p')],
+      ownerScope: { capture: () => 'a', isCurrent: () => current, isStable: () => current },
+    });
+    running.add('p');
+    const pending = gw.screenControlPoint(point, data, { pluginId: 'p', onFailure: 'allow' });
+    expect(vi.getTimerCount()).toBe(1);
+    current = false;
+    gw.dropAllForAccountBoundary();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it('asks only the chosen plugin and returns its skip', async () => {
     const { gw, sent, running } = makeGateway({ listGhosts: () => [approved('p1'), approved('p2')] });
