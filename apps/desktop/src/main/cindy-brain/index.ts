@@ -8595,8 +8595,10 @@ export function registerGhostIpc(): void {
       const response = await getGhostNodeRuntimeBroker().handleRequest(ghostId, {
         type: 'node-request', method, params, ...timing,
       });
-      return response.ok && isDataOwnerBroadcastScopeCurrent(owner) &&
-        ghostInstallMutationTargetFor(ghostId) === target ? response.result : null;
+      if (!isDataOwnerBroadcastScopeCurrent(owner) || ghostInstallMutationTargetFor(ghostId) !== target) return null;
+      if (response.ok) return response.result;
+      if (method === 'accountLogin' && response.errorCode === 'TIMEOUT') return { ok: false, error: 'timeout' };
+      return null;
     },
     log,
   });

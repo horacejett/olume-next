@@ -161,6 +161,7 @@
     }
   },
   "subscriptionAccounts": {
+    "pluginLoginTimeout": "ログインがタイムアウトしました。もう一度ログインしてください。",
     "rename": "「{{name}}」の名前を変更",
     "empty": "{{name}}（空のグループ）",
     "deleteEmpty": "空のグループ「{{name}}」を削除しますか？",

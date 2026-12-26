@@ -161,6 +161,7 @@
     }
   },
   "subscriptionAccounts": {
+    "pluginLoginTimeout": "登录超时，请重新登录。",
     "rename": "重命名「{{name}}」",
     "empty": "{{name}}（空分组）",
     "deleteEmpty": "删除空分组「{{name}}」？",

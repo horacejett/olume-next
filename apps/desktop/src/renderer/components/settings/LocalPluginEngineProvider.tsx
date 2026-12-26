@@ -6,13 +6,14 @@ import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts
 import { requestPluginEnginesRefresh } from '@/hooks/usePluginEngines';
 
 import type { LocalPluginEngineAccountView, PluginEngineView } from '../../../shared/pluginEngines';
+import { pluginLoginErrorKeys } from '../../../shared/subscriptionAccounts';
 
 export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView }) {
   const { t } = useTranslation();
   const [account, setAccount] = useState<LocalPluginEngineAccountView | null>(null);
   const [checking, setChecking] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
-  const [loginFailed, setLoginFailed] = useState(false);
+  const [loginErrorKey, setLoginErrorKey] = useState<string | null>(null);
   const [verificationFailed, setVerificationFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const available = engine.availability.state === 'available';
@@ -41,7 +42,7 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
     const api = window.electronAPI?.maker;
     if (!api || signingIn) return;
     const owner = getDataOwnerGeneration();
-    setLoginFailed(false);
+    setLoginErrorKey(null);
     setSigningIn(true);
     try {
       const result = await api.loginLocalPluginEngineAccount(key);
@@ -52,10 +53,10 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
         setAccount(next);
         requestPluginEnginesRefresh(engine.ghostId);
       } else if (result.error !== 'cancelled') {
-        setLoginFailed(true);
+        setLoginErrorKey(pluginLoginErrorKeys.get(result.error) ?? 'settings.pluginEngine.loginFailed');
       }
     } catch {
-      if (isDataOwnerGenerationCurrent(owner)) setLoginFailed(true);
+      if (isDataOwnerGenerationCurrent(owner)) setLoginErrorKey('settings.pluginEngine.loginFailed');
     } finally {
       if (isDataOwnerGenerationCurrent(owner)) setSigningIn(false);
     }
@@ -106,7 +107,7 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
           ) : !checking && account?.state !== 'signed-in' ? (
             <Button variant="secondary" onClick={() => void signIn()}>{t('settings.pluginEngine.googleSignIn')}</Button>
           ) : null}
-          {loginFailed && <p role="alert" className="basis-full text-13">{t('settings.pluginEngine.loginFailed')}</p>}
+          {loginErrorKey && <p role="alert" className="basis-full text-13">{t(loginErrorKey)}</p>}
           {verificationFailed && <p role="alert" className="basis-full text-13">{t('settings.pluginEngine.verificationFailed')}</p>}
         </div>
       ) : null}

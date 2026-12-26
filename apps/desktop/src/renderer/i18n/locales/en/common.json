@@ -161,6 +161,7 @@
     }
   },
   "subscriptionAccounts": {
+    "pluginLoginTimeout": "Sign-in timed out. Try signing in again.",
     "rename": "Rename {{name}}",
     "empty": "{{name}} (empty group)",
     "deleteEmpty": "Delete empty group “{{name}}”?",
