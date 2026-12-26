@@ -25,6 +25,7 @@ import path from 'node:path';
 import { desktopMakerLogger } from './logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './override-settings-file.js';
 import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
@@ -134,3 +135,5 @@ export function preserveLegacyMakerMemoryDisabled(
 export function resetMemorySettings(): MemorySettings {
   return currentStore().reset();
 }
+
+export const memoryPortableSettings = portableOverrideSettings(() => currentStore());

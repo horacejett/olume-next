@@ -15,6 +15,7 @@ import path from 'node:path';
 import { desktopMakerLogger } from './logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './override-settings-file.js';
 
@@ -86,3 +87,5 @@ export function resetCollaborationSettings(): CollaborationSettings {
 }
 
 export const __testing = { normalize };
+
+export const collaborationPortableSettings = portableOverrideSettings(store);

@@ -755,9 +755,9 @@ export function portableOverrideSettings<T>(
   };
   return {
     readCustomized() {
-      const current = resolve();
-      current.invalidateIfChanged();
-      return customizedOf(current.readState());
+      const snapshot = resolve().inspect();
+      if (snapshot.status !== 'ready') throw new OverrideSettingsError('UNREADABLE');
+      return customizedOf(snapshot);
     },
     async applyPatch(select, assertWritable, publishLocked) {
       try {

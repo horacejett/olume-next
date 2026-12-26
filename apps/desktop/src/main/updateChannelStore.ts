@@ -26,6 +26,7 @@ import { supportsBetaUpdateChannel } from '../shared/updateChannelCapability';
 import { desktopMakerLogger } from './maker-host/logger-adapter.js';
 import {
   createOverrideSettingsFile,
+  portableOverrideSettings,
   type OverrideSettingsState,
 } from './maker-host/override-settings-file.js';
 
@@ -156,3 +157,5 @@ export function isBetaChannelEnabled(): boolean {
 }
 
 export const __testing = { normalize };
+
+export const updateChannelPortableSettings = portableOverrideSettings(store);
