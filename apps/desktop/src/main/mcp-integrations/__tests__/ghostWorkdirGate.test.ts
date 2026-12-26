@@ -669,7 +669,7 @@ describe('Forge session workdir gate', () => {
     forgeSampleManagerMock.mockReturnValue(manager);
     forgeInstallPackageMock.mockImplementationOnce(async (file: string, expected: { packageSha256: string }) => {
       const result = await manager.install(file, {
-        namespace, installOrigin: 'agent-forge',
+        namespace, installOrigin: 'agent-forge', approvedControlPoints: ['will-schedule-run'],
         expectedPackageSha256: expected.packageSha256,
       });
       if ('rejection' in result) throw new Error(result.rejection.reason);
@@ -713,7 +713,7 @@ describe('Forge session workdir gate', () => {
       const event = scenario('event.json');
       const point = scenario('control-point.json');
       await expect(simulate(event)).resolves.toMatchObject({ ok: true, wouldDeliver: true, resultType: 'none' });
-      await expect(simulate(point)).resolves.toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_SIMULATION' });
+      await expect(simulate(point)).resolves.toMatchObject({ ok: true, wouldDeliver: true, resultType: 'skip' });
       await expect(simulate({ kind: 'event', name: 'did-message-created', data: { role: 'user', content: 'example' } }))
         .resolves.toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_SIMULATION' });
       const readInstall = vi.spyOn(manager, 'findInstalledInstance');

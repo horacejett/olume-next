@@ -16,19 +16,23 @@ const approved: InstalledGhost = {
   manifest: parsed.manifest, dir: '/fixture/_ns/local/forge-simulation-example',
   namespace: 'local', namespaceState: 'confirmed', instanceKey: instanceId,
   enabled: true, approval: { state: 'approved', revision },
+  approvedControlPoints: ['will-schedule-run'],
 };
 const event = read('event.json');
 const point = read('control-point.json');
 
 afterEach(() => vi.useRealTimers());
 
-it('predicts buffered event delivery and refuses unavailable controls', async () => {
+it('predicts buffered event delivery and applies an approved control result', async () => {
   const deps = { isCurrent: () => true, readInstall: vi.fn(() => approved) };
   await expect(simulateForgePlugin({ instanceId, scenario: { ...event, runtime: 'asleep' } }, deps))
     .resolves.toMatchObject({ ok: true, wouldDeliver: true, resultType: 'none' });
   expect(deps.readInstall).toHaveBeenCalledTimes(3);
   await expect(simulateForgePlugin({ instanceId, scenario: point }, deps))
-    .resolves.toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_SIMULATION' });
+    .resolves.toMatchObject({ ok: true, wouldDeliver: true, resultType: 'skip', failure: false });
+  await expect(simulateForgePlugin({ instanceId, scenario: point }, {
+    ...deps, readInstall: () => ({ ...approved, approvedControlPoints: [] }),
+  })).resolves.toMatchObject({ ok: true, wouldDeliver: false, resultType: 'block', failure: true });
 });
 
 it('requires the exact Forge registry key and matching approval provenance', () => {
@@ -92,4 +96,49 @@ it.each(['abort', 'account', 'approval'] as const)('rejects %s changes while buf
   if (change === 'account') current = false;
   if (change === 'approval') live = { ...approved, approval: { state: 'approved', revision: revision.slice(0, -1) + '2' } };
   await expect(pending).resolves.toMatchObject({ ok: false, errorCode: 'SIMULATION_AUTHORITY_CHANGED' });
+});
+
+it.each(['timeout', 'account', 'approval'] as const)('handles %s during the control-point wait', async change => {
+  vi.useFakeTimers();
+  let current = true;
+  let ghost = approved;
+  const result = simulateForgePlugin({ instanceId, scenario: { ...point, reply: 'timeout' } }, {
+    isCurrent: () => current, readInstall: () => ghost,
+  });
+  if (change === 'account') current = false;
+  if (change === 'approval') ghost = { ...approved, approval: { state: 'approved', revision: 'new' } };
+  await vi.runAllTimersAsync();
+  await expect(result).resolves.toMatchObject(change === 'timeout'
+    ? { ok: true, wouldDeliver: true, resultType: 'block', failure: true, timedOut: true }
+    : { ok: false, errorCode: 'SIMULATION_AUTHORITY_CHANGED' });
+});
+
+it('keeps an unselected schedule check idle and rejects invalid schedule choices', async () => {
+  const simulate = (extra: Record<string, unknown>) => simulateForgePlugin(
+    { instanceId, scenario: { ...point, ...extra } }, { isCurrent: () => true, readInstall: () => approved },
+  );
+  await expect(simulate({ selection: 'none' })).resolves.toMatchObject({
+    ok: true, wouldDeliver: false, resultType: 'none', failure: false, timedOut: false,
+  });
+  for (const extra of [{ selection: 'default' }, { onFailure: 'skip-optimization' }, { reply: { action: 'context', blocks: [] } }]) {
+    await expect(simulate(extra)).resolves.toMatchObject({ ok: false, errorCode: 'INVALID_SIMULATION' });
+  }
+  await expect(simulate({ name: 'will-start-task' })).resolves.toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_SIMULATION' });
+});
+
+it('uses the failure policy for an inactive control point without waiting for a reply', async () => {
+  const deps = { isCurrent: () => true, readInstall: () => ({ ...approved, enabled: false }) };
+  await expect(simulateForgePlugin({ instanceId, scenario: { ...point, onFailure: 'allow', reply: 'timeout' } }, deps))
+    .resolves.toMatchObject({ ok: true, wouldDeliver: false, resultType: 'allow', failure: true, timedOut: false });
+});
+
+it('cancels an in-flight control point and releases its pending verdict timer', async () => {
+  vi.useFakeTimers();
+  const stop = new AbortController();
+  const pending = simulateForgePlugin({ instanceId, scenario: { ...point, reply: 'timeout' } }, {
+    isCurrent: () => true, readInstall: () => approved,
+  }, stop.signal);
+  stop.abort();
+  await expect(pending).resolves.toMatchObject({ ok: false, errorCode: 'SIMULATION_AUTHORITY_CHANGED' });
+  expect(vi.getTimerCount()).toBe(0);
 });

@@ -1338,7 +1338,7 @@ const GHOST_CALL_INPUT_SCHEMA = z.strictObject({
 
 const GHOST_FORGE_SIMULATE_INPUT_SCHEMA = z.strictObject({
   instance_id: z.string().min(1).max(256).describe("ghost_forge_install 安装回执中的确切 instanceId"),
-  scenario: z.record(z.string(), z.unknown()).describe("合成事件，含 kind、name、data，可选 runtime"),
+  scenario: z.record(z.string(), z.unknown()).describe("合成场景，含 kind、name、data，控制点另含 reply"),
 });
 
 const pluginSettingValue = z.unknown().pipe(z.json()).describe("符合设置写入规则的 JSON 值。");
@@ -1764,7 +1764,7 @@ export function createCindyGhostsMcpServer(
   if (deps.forgeSimulate) registerGhostTool(
     "ghost_forge_simulate",
     {
-      description: "预演当前账号使用 ghost_forge_install 安装的自测插件会否收到轮次、会话或活动事件。传入安装回执的 instanceId 和合成事件，格式见 ghost_forge_guide 第 4.6.5 章。预演在内存中完成，不启动插件。",
+      description: "预演当前账号通过 ghost_forge_install 安装的一个自测插件。使用安装回执的 instanceId。可预演轮次、会话和活动事件，或自动化前置检查。只传合成数据和示例裁决，格式见 ghost_forge_guide 第 4.6.5 章。返回是否会投递和宿主会采用的结果类型，模拟只在内存中派发。",
       inputSchema: GHOST_FORGE_SIMULATE_INPUT_SCHEMA,
     },
     async ({ instance_id, scenario }, extra) => {

@@ -144,6 +144,7 @@ export interface GhostSubscriptionGatewayDeps {
   ownerScope?: GhostOwnerScope;
   /** hookId 生成(测试注入固定序列;缺省 randomUUID)。 */
   newHookId?(): string;
+  onControlPointFailure?(kind: 'timeout' | 'rejected'): void;
   resolveMessageHookContext?(sessionId: string): MessageHookContext | Promise<MessageHookContext>;
   log?: {
     info(msg: string, meta?: Record<string, unknown>): void;
@@ -513,6 +514,7 @@ export class GhostSubscriptionGateway {
     data: GhostScheduleRunPointData,
     target: { pluginId: string; onFailure: 'allow' | 'skip' | 'block' },
     signal?: AbortSignal,
+    timeoutMs?: number,
   ): Promise<GhostControlPointResult> {
     signal?.throwIfAborted();
     const ownerScope = this.captureOwnerScope();
@@ -521,6 +523,7 @@ export class GhostSubscriptionGateway {
     const findTarget = () => findInstalledGhostByInstanceId(this.deps.listGhosts(), target.pluginId);
     const ghost = findTarget();
     const failed = (ghostId: string, ghostName: string, why: string): GhostControlPointResult => {
+      this.deps.onControlPointFailure?.('rejected');
       this.deps.log?.warn('control point unanswered', { ghostId, point, onFailure: target.onFailure, why });
       if (target.onFailure === 'allow') return { action: 'allow' };
       return { action: target.onFailure, ghostId, ghostName, reason: '', failure: true };
@@ -537,7 +540,7 @@ export class GhostSubscriptionGateway {
         && ghostInstallApprovalToken(current.approval) === controlApproval;
     };
     const verdict = e.pointFused ? null : await this.askControlPoint(ghost, e, point, data,
-      spec.timeoutMs, ownerScope, currentTarget, signal);
+      Math.min(spec.timeoutMs, timeoutMs ?? spec.timeoutMs), ownerScope, currentTarget, signal);
     signal?.throwIfAborted();
     if (!this.ownerScopeUsable(ownerScope)) throw new DOMException('账户已切换', 'AbortError');
     if (!currentTarget()) return failed(ghostId, ghost.manifest.name, 'changed');
@@ -589,7 +592,10 @@ export class GhostSubscriptionGateway {
     this.pendingHooks.set(hookId, { ghostId, resolve: resolveVerdict, controlPoint: true });
     const stopWatching = signal && this.watchHookDeliveryPause(signal, hookId, resolveVerdict);
     const timer = setTimeout(() => {
-      if (this.pendingHooks.delete(hookId)) resolveVerdict(null);
+      if (this.pendingHooks.delete(hookId)) {
+        this.deps.onControlPointFailure?.('timeout');
+        resolveVerdict(null);
+      }
     }, timeoutMs);
     timer.unref?.();
     let deliverFailure: string | null = null;
