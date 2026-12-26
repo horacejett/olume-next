@@ -3899,6 +3899,238 @@
           "contentClassName=\"min-w-[144px]\""
         ]
       ]
+    },
+    {
+      "name": "按来源定位搜索命中并从结果菜单移动任务",
+      "id": "18b1400e0d26acdd01054daf1457e336a9d94900",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSidebarUpper.tsx",
+          "searchTaskMenuHandlersRef.current = buildSearchTaskMenuHandlers({"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/ConversationSearchBox.tsx",
+          "<taskMenu.MenuComponent"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/searchTaskMenuBridge.ts",
+          "const epoch = deviceId && remoteProjectsStore.getDeviceLifecycleEpoch(deviceId);"
+        ]
+      ]
+    },
+    {
+      "name": "插件页面决策选模、授权复核与主副窗口处理",
+      "id": "8c8f7d3cc62e86a379e15cfcb34eee5a70332a7f",
+      "entries": [
+        [
+          "apps/desktop/forge.config.ts",
+          "entry: 'src/preload/ghostPagePreload.ts',"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/index.ts",
+          "installGhostPageModelPicker({"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/ghostModelPicker.ts",
+          "if (!ghostCindyModelActionApproved(ghost, 'decisions') || !current())"
+        ],
+        [
+          "apps/desktop/src/renderer/App.tsx",
+          "<PluginModelPickerHost />"
+        ],
+        [
+          "apps/desktop/src/renderer/sidebar-window-entry.tsx",
+          "<PluginModelPickerHost />"
+        ]
+      ]
+    },
+    {
+      "name": "模型预览按需加载及主窗口并行准备",
+      "id": "66934fd1608d2b3eb734e50f9d901e8d6cf3ab8c",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/components/chat/ModelLightbox.tsx",
+          "const { viewerReady, modelViewerRef } = useModelViewer(setFailed, retry);"
+        ],
+        [
+          "apps/desktop/src/renderer/main-entry.tsx",
+          "const [{ App }] = await Promise.all(["
+        ],
+        [
+          "apps/desktop/src/renderer/main-entry.tsx",
+          "import './styles/cjk-webfont.css';"
+        ]
+      ]
+    },
+    {
+      "name": "打包和工具调用保留参数错误字段",
+      "id": "e4642765d74b76babd93bbdb5a6861fd61d31ed8",
+      "entries": [
+        [
+          "apps/desktop/vite.main.config.ts",
+          "zodLocaleSideEffectsPlugin(),"
+        ],
+        [
+          "apps/desktop/vite.preload.config.ts",
+          "plugins: [zodLocaleSideEffectsPlugin()],"
+        ],
+        [
+          "apps/desktop/vite.renderer.config.ts",
+          "plugins: [react(), pdfjsAssetsPlugin(), zodLocaleSideEffectsPlugin()],"
+        ],
+        [
+          "packages/lizi-mcps/src/cindy_schedulerToolRegistry.ts",
+          "ensureZodDefaultLocale();"
+        ],
+        [
+          "packages/lizi-mcps/src/cindy_contactsToolRegistry.ts",
+          "ensureZodDefaultLocale();"
+        ]
+      ]
+    },
+    {
+      "name": "采集窗口按实际构建变量装配并在初始化失败后重试",
+      "id": "02ac9c5ded41c5983810f0a00bdb72d3375a5a67",
+      "entries": [
+        [
+          "apps/desktop/vite.main.config.ts",
+          "production && verifyRendererDefinesPlugin(),"
+        ],
+        [
+          "apps/desktop/src/main/remote-desktop/captureWindow.ts",
+          "session: this.getSession(),"
+        ]
+      ]
+    },
+    {
+      "name": "本机面板装载选模桥，手册与真实预加载共用契约",
+      "id": "ba5470cce25ee6936efe867cc24df821a21c8341",
+      "entries": [
+        [
+          "apps/desktop/src/main/webview-security.ts",
+          "webPreferences.preload = path.join(__dirname, 'ghostPagePreload.js');"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/forgeGuide.ts",
+          "decisionsRerank,"
+        ]
+      ]
+    },
+    {
+      "name": "内置技能按发布批号升级并验证安装后的手册",
+      "id": "0e81468c96707d135f58e21c4e5db630a509b677",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/built-in-skills.ts",
+          "const bundleVersion = options.bundleVersion ?? BUILT_IN_SKILLS_BUNDLE_VERSION;"
+        ]
+      ]
+    },
+    {
+      "name": "会话标题变更通知和预演，保护首条消息",
+      "id": "3339af9b114ddad7bbb685be4318eb43e83624ce",
+      "entries": [
+        [
+          "apps/desktop/src/main/localDb/ipc/sessions.ts",
+          "if (!titleRepeatsInput) notifyGhostSessionChange(sessionId,"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/forgeSimulation.ts",
+          "'did-session-updated': 'session',"
+        ]
+      ]
+    },
+    {
+      "name": "按本人 BOT 会话和成功交付的两条记录授权原件",
+      "id": "71576bf8e2807b01a6e313bf155175396fc80dde",
+      "entries": [
+        [
+          "apps/desktop/src/main/localDb/ipc/bots.ts",
+          "dmDeliveredFilesSupported: true,"
+        ],
+        [
+          "apps/desktop/src/main/device-link/dispatch.ts",
+          "fetchBotDelivery(args[0], src, assertLinkedAccess)));"
+        ],
+        [
+          "apps/desktop/src/main/device-link/botHistoryDelivery.ts",
+          "const expected = await readReceipt(db, input);"
+        ]
+      ]
+    },
+    {
+      "name": "发包核对上一次已交付的技能批号",
+      "id": "67120c0b042c918190be510a4fcfdcda7ed6d907",
+      "entries": [
+        [
+          "scripts/check-upstream-integration.mjs",
+          "const problem = checkShippedSkills(cwd, plan.shippedSkillsCommit, commit);"
+        ]
+      ]
+    },
+    {
+      "name": "生产样式构建只读取实际渲染资源",
+      "id": "1d886f615c7c24591afcee1dc6d2751e27db92d8",
+      "entries": [
+        [
+          "apps/desktop/tailwind.config.ts",
+          "'!./src/renderer/**/__tests__/**',"
+        ],
+        [
+          "apps/desktop/tailwind.config.ts",
+          "'!./src/renderer/**/*.{test,spec}.{ts,tsx}',"
+        ]
+      ]
+    },
+    {
+      "name": "按独立回执投递 Codex 和 Pi 子代理用量",
+      "id": "1f0f0551ae825dcd39ae271e33885d18c5efce66",
+      "entries": [
+        [
+          "apps/desktop/src/main/cindy-brain/forgeSimulation.ts",
+          "'did-subagent-usage': 'turn',"
+        ],
+        [
+          "apps/desktop/src/main/cindy-brain/subscriptionGateway.ts",
+          "if (sink.subagentUsage) this.handleChildUsage(base, ev.data);"
+        ]
+      ]
+    },
+    {
+      "name": "启动时不预建三个隐藏窗口，停止自动补建远桌和侧栏备用窗",
+      "id": "b169f92a4cbfd69de36782372a91ecae1cb5f57b",
+      "entries": [
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "enableSpareReplenish: false,"
+        ],
+        [
+          "apps/desktop/src/main/sidebar-tab-window/controller.ts",
+          "if (this.deps.enableSpareReplenish === false || this.disposed || this.replenishTimer) return;"
+        ],
+        [
+          "apps/desktop/src/main/remote-desktop-viewer/windows.ts",
+          "if (this.enableSpareReplenish) this.prewarm();"
+        ]
+      ]
+    },
+    {
+      "name": "独立专窗只读同一 Host 和账号代次的启动恢复结果",
+      "id": "989ac9c1b879e4b0f6181c88c4a57c5a672bca65",
+      "entries": [
+        [
+          "apps/host/src/cli.ts",
+          "return launcher.open(body.allowQueueEdits, desktop?.startupResumeConfirmation);"
+        ],
+        [
+          "apps/desktop/src/main/hostClientWindow.ts",
+          "binding = await registerHostIpcProxies(contents, host, { allowQueueEdits, startupResumeConfirmation }, offline);"
+        ],
+        [
+          "apps/desktop/src/main/host-delegation.ts",
+          "const confirmed = offered && (inherited || (allowStartupResume && await attachment(true)));"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3978,7 +4210,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。搜索入口、跨机写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。"
     },
     {
       "scope": [
@@ -3989,14 +4221,14 @@
         "apps/web"
       ],
       "state": "open",
-      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。正式桌面启动、跨进程广播、用量归并、真实任务与跨机恢复未完成。"
+      "note": "独立 Host 已接入隔离会话中的窗口委托、启动恢复、暂停队列、外观与布局操作。macOS 未打包窗口已验证专用预加载、默认只读、授权编辑暂停队列和失联关闭权限。已用隔离 Host 与桌面代理验证只读专窗可获同一实例已确认的恢复结果。正式桌面启动、跨进程广播、用量归并、真实任务与跨机恢复未完成。"
     },
     {
       "scope": [
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载、文本分页、提问历史索引与跨页定位、计划模式触控修复、本人普通任务交付卡与原件保存。BOT 和更早记录仍待接。当前基线为 v0.1.198，v0.1.206 增量尚在核对。未部署，真机录音、跨设备切网与播放待验。"
+      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载、文本分页、提问历史索引与跨页定位、计划模式触控修复、本人普通任务交付卡与原件保存。0.1.47 可从更早的普通任务消息保存文件，支持本人 BOT 交付卡，BOT 原件取件尚未合入移动主线。已核对 v0.1.206 增量中的通道声明，整体验收仍停留在 v0.1.198。未部署，真机录音、跨设备切网与播放待验。"
     },
     {
       "scope": [
@@ -4009,7 +4241,7 @@
         "packages/device-link-sharing"
       ],
       "state": "open",
-      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。 已验证同账号提问索引、清空失效与撤权，以及本机合成群附件上传取回。 独立云候选已在本地验证安装条件与冷恢复的混合版本回环，正式协商保持关闭，真实双机与已安装旧版仍待验。"
+      "note": "本地验证中继、任务复制、远程媒体分段、按设备导出大文件、接收确认与撤权清理。本人 BOT 文件按回执取件已用隔离数据验证。本人设备任务翻页已用 H5 与桌面本地 HTTP 联验，H5 已接入带版本的文件分段下载。直加、视频转码、系统保存、H5 真机大文件和跨机实测待验。 已验证同账号提问索引、清空失效与撤权，以及本机合成群附件上传取回。 独立云候选已在本地验证安装条件与冷恢复的混合版本回环，正式协商保持关闭，真实双机与已安装旧版仍待验。"
     },
     {
       "scope": [
@@ -4020,7 +4252,7 @@
         "packages/responses-chat-bridge"
       ],
       "state": "open",
-      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。插件页面选择器、访客、模型池、在线目录与计费待补或待验。"
+      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。"
     },
     {
       "scope": [
@@ -4029,7 +4261,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。执行前检查可用合成回执预演。其余控制点和预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。"
+      "note": "已接跨机任务、回执、远端活动、托管技能和 MCP 回收。本人跨机收件箱已通过回环打开、完成、撤权与重复请求验证。同名电脑可区分，订阅排除手机与 H5。已接入插件按需发现、本机更新、卸载、设置与写后撤权保护。上游插件 MCP 注册名逐项已对齐，跨机管理、单主机绑定、任务创建与租约已接。已接插件运行前检查、用户选择与授权，隔离回环验证续租、拒绝、换机与释放。执行前检查可用合成回执预演。会话改名已接入订阅和预演，不向插件提供首条输入充当的标题。已接入独立子代理用量，预演支持 13/17 种事件。其余控制点和预演事件覆盖、真实双机续租、跨机真实收件箱、计量、调度移交、PR 与 Webhook 等待补和实测。"
     },
     {
       "scope": [
@@ -4043,7 +4275,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗预热超时后可恢复首帧，登录前数据库告警待核。普通开发启动按上游等待 180 秒，监护终端模式未接。开发态遇到一次渲染器超时，自动重载后恢复。"
+      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。已合入编辑器组合输入补丁并做浏览器模拟，真机输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。已修复开发版冷构建内存不足及 SDK 27 缺少 SwiftUI 宏的问题。隔离登录页可打开，资源窗口、远程桌面和独立侧栏改为首次使用时创建。隔离登录页未再发现数据库未就绪报错。已接打包校验、远程采集重试、随包技能批号核对。普通开发启动按上游等待 180 秒，监护终端模式未接。开发态曾多次触发 30 秒自动重载。取消三窗预热后隔离冷启动样本首屏 26.176 秒，未重载，仍需复核稳定性。"
     },
     {
       "scope": [
@@ -4106,14 +4338,14 @@
   ],
   "mobile": {
     "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
-    "main": "a0aeabc61ee54b2a099a5c053f74498d9d01b64e",
+    "main": "4c80080384b0b5facaf38ab47c91bd279440df3d",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
       "codex/h5-v192-offline-drafts": "3c04f476366115efe7a48b441aefe4575ac2e5b4",
       "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d",
       "codex/h5-v198-mobile": "21dc74c23366c1c9def6897990d972626f460479",
-      "codex/h5-v206-mobile": "a0aeabc61ee54b2a099a5c053f74498d9d01b64e"
+      "codex/h5-v206-mobile": "4c80080384b0b5facaf38ab47c91bd279440df3d"
     }
   },
   "exactDeltaPaths": [
