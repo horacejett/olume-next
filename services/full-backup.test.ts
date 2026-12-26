@@ -21,6 +21,9 @@ import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
 import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
 import { createCloudRuntime } from './runtime.ts';
+import { createBotAuthClient } from './bot-auth-bridge.ts';
+import { botOwnerKey } from './bot-owner-key.ts';
+import { createBotWorker, createScopedBotWorkerAuthorization } from './bot-worker.ts';
 import { migrateBotStorage } from './companion-cloud/storage-migration.ts';
 import { openCompanionSqliteStore } from './companion-cloud/sqlite-store.ts';
 import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
@@ -47,9 +50,11 @@ afterEach(async () => {
 });
 afterAll(async () => { if (releaseRoot) await fs.rm(releaseRoot, { recursive: true, force: true }); });
 
-async function serve(env: NodeJS.ProcessEnv, pluginMarket = false, skillHub = false) {
+async function serve(env: NodeJS.ProcessEnv, pluginMarket = false, skillHub = false, bridgeKey?: string) {
   const config = readConfig(env);
-  const runtime = await createCloudRuntime({ config, pluginMarket, skillHub, drainTimeoutMs: 100, gateway: createNewApiAdapter({
+  const runtime = await createCloudRuntime({ config, pluginMarket, skillHub,
+    botAuthBridge: bridgeKey ? { key: bridgeKey, port: 0 } : undefined,
+    drainTimeoutMs: 100, gateway: createNewApiAdapter({
     baseUrl: config.gatewayUrl, region: config.region, tokenNamespace: config.tokenNamespace,
   }) });
   cleanups.push(() => runtime.close());
@@ -124,6 +129,96 @@ async function missing(filename: string) { await expect(fs.access(filename)).rej
 async function sourceUnlocked(data: string) {
   for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock', 'skillhub/.writer.lock']) await missing(path.join(data, name));
 }
+
+// 复用独立 BOT 授权桥和实际账户登录。仅临时回环端口协商本机停用保护。
+async function serveProtectedBot(env: NodeJS.ProcessEnv, storage: 'json' | 'sqlite') {
+  const key = Buffer.alloc(32, 27).toString('base64url');
+  const account = await serve(env, false, false, key);
+  const bridge = account.runtime.botAuthServer?.address();
+  if (!bridge || typeof bridge === 'string') throw Error('授权桥未开始监听');
+  const config = readConfig(env);
+  const worker = await createBotWorker({
+    port: 0, region: config.region, publicBaseUrl: config.publicUrl,
+    dataDirectory: await fs.realpath(path.join(config.dataDirectory, 'companions')),
+    authorization: createScopedBotWorkerAuthorization(createBotAuthClient({ key, port: bridge.port }), botOwnerKey),
+    storageEngine: storage === 'sqlite' ? 'sqlite' : undefined,
+    companionInstallRetirement: true,
+  });
+  cleanups.push(() => worker.close());
+  const address = worker.server.address();
+  if (!address || typeof address === 'string') throw Error('BOT 未开始监听');
+  const request = (token: string, route: string, method = 'GET', body?: unknown, actor?: string) =>
+    fetch('http://127.0.0.1:' + address.port + '/v1' + route, {
+      method, redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
+        ...(actor ? { 'X-Chat-Actor': actor } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  return { request, login: account.login, close: async () => { await worker.close(); await account.runtime.close(); } };
+}
+
+test.each(['json', 'sqlite'] as const)('BOT %s 加密冷恢复后，旧会话和旧回执均不能给待定停用续签', async storage => {
+  const f = await fixture();
+  const dir = path.join(f.data, 'companions');
+  if (storage === 'sqlite') {
+    const source = await serve(f.env);
+    const tokens = await source.login();
+    expect((await source.request('/v1/me', tokens.accessToken)).status).toBe(200);
+    await source.runtime.close();
+    migrateBotStorage('import', dir);
+  }
+  const before = await serveProtectedBot(f.env, storage);
+  const old = (await before.login()).accessToken;
+  const me = await (await before.request(old, '/me')).json();
+  expect(me.capabilities.companionInstallRetirementVersion).toBe(1);
+  const home = me.deviceId;
+  expect(home).toBe('cold-desktop');
+  const create = { operationId: 'create', kind: 'bot', externalId: 'local', name: '合成伙伴' };
+  const { id } = await (await before.request(old, '/actors', 'POST', create)).json();
+  const route = '/actors/' + id;
+  const claim = (revision: number) => ({
+    operationId: 'cinstall:' + id + ':A:' + revision, key: 'companion.install.v1', expectedRevision: revision,
+    value: { deviceId: home, installationId: 'A' },
+  });
+  const key = 'companion.deleted.v2:' + id;
+  const guard = (revision: number) => ({ expectedInstallationId: 'A', expectedInstallRevision: revision });
+  const mark = { operationId: key, key, expectedRevision: 0, value: { actorId: id, disposition: 'keep_project' } };
+  const disable = { disabled: true, homeDeviceId: null, expectedHomeDeviceId: home, deleteDisposition: 'keep_project' };
+  expect((await before.request(old, route, 'PATCH', { homeDeviceId: home, expectedHomeDeviceId: null })).status).toBe(200);
+  expect((await before.request(old, '/preferences', 'POST', claim(0), id)).status).toBe(200);
+  expect((await before.request(old, '/preferences', 'POST', { ...mark, ...guard(1) })).status).toBe(200);
+  await before.close();
+
+  await f.create();
+  await f.verify();
+  expect((await f.restore()).sessionsRevoked).toBe(true);
+  const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  const after = await serveProtectedBot(restored, storage);
+  expect((await after.request(old, route, 'PATCH', { ...disable, ...guard(1) })).status).toBe(401);
+  const fresh = (await after.login()).accessToken;
+  const { request } = after;
+  const pending = () => request(fresh, '/preferences?key=' + key).then(response => response.json());
+  expect(await (await request(fresh, '/actors', 'POST', create)).json())
+    .toMatchObject({ id, disabled: false, homeDeviceId: home });
+  expect(await (await request(fresh, '/preferences', 'POST', claim(0), id)).json())
+    .toMatchObject({ error: { code: 'REVISION_CONFLICT', details: { revision: 1 } } });
+  expect((await request(fresh, '/preferences', 'POST', { ...mark, ...guard(1) })).status).toBe(409);
+  expect((await request(fresh, route, 'PATCH', { ...disable, ...guard(1) })).status).toBe(409);
+  expect(await pending()).toEqual([{ key, value: mark.value, revision: 1 }]);
+
+  // 只有显式接管和新版本的两步写可完成。旧认领不能撤掉新标记，旧注册也不能复活伙伴。
+  expect((await request(fresh, route, 'PATCH', { homeDeviceId: home, expectedHomeDeviceId: home })).status).toBe(200);
+  expect(await pending()).toEqual([]);
+  expect(await (await request(fresh, '/preferences', 'POST', claim(1), id)).json()).toEqual({
+    key: claim(1).key, value: claim(1).value, revision: 2,
+  });
+  expect((await request(fresh, '/preferences', 'POST', { ...mark, ...guard(2) })).status).toBe(200);
+  expect((await request(fresh, '/preferences', 'POST', claim(0), id)).status).toBe(409);
+  expect(await (await request(fresh, route, 'PATCH', { ...disable, ...guard(2) })).json())
+    .toMatchObject({ id, disabled: true, homeDeviceId: null, deleteDisposition: 'keep_project' });
+  expect(await (await request(fresh, '/actors', 'POST', create)).json()).toMatchObject({ error: { code: 'ACTOR_DISABLED' } });
+  await after.close();
+}, 30_000);
 
 test('BOT SQLite 随同版加密冷备恢复，未收口的事务日志拒绝发布快照', async () => {
   const f = await fixture();

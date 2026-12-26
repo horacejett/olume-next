@@ -842,11 +842,25 @@ test.each(["json", "sqlite"])("%s 重申主力后不借用同 ID 的旧认领，
   const openStorage = mode === "sqlite" ? openSqliteModelStorage : undefined;
   const off = await harness(h.root, { openStorage });
   expect((await off.call(route, "PATCH", local)).status).toBe(409);
+  expect(await off.call("/preferences", "POST", original, bot)).toMatchObject({
+    status: 409, data: { error: { code: "REVISION_CONFLICT", details: { revision: 1 } } },
+  });
   const next = install(bot, "B", 1);
   expect((await off.call("/preferences", "POST", next, bot)).data)
     .toEqual({ key: installKey, value: next.value, revision: 2 });
   await off.close();
   const cold = await harness(h.root, { openStorage });
+  // 相同设备 ID 的另一账号没有目标伙伴，也看不到该伙伴的回执或标记。
+  expect((await cold.call("/preferences", "POST", original, bot, "two:a")).status).toBe(403);
+  expect((await cold.call("/preferences?key=" + mark.key, "GET", undefined, undefined, "two:a")).data).toEqual([]);
+  for (const claim of [original, next]) {
+    // 回退后没有可用的会话与代次证明，即使是同一操作号也不能确认归属。
+    expect(await cold.call("/preferences", "POST", claim, bot)).toMatchObject({
+      status: 409, data: { error: { code: "REVISION_CONFLICT", details: { revision: 2 } } },
+    });
+  }
+  expect((await cold.call("/preferences?key=" + installKey, "GET", undefined, bot)).data)
+    .toEqual([{ key: installKey, value: next.value, revision: 2 }]);
   expect((await cold.call(route, "PATCH", local)).data.error.code).toBe("HOME_DEVICE_CONFLICT");
   expect(await cold.call(route, "PATCH", { ...localDisable, ...condition("B", 2) })).toEqual(conflict);
   await cold.close();

@@ -1027,7 +1027,9 @@ export function createModel(
         const personal = inbox && key === PEER_INBOX_PREFERENCE_KEY;
         if (personal) requireValue(a.kind === "human", 403, "HUMAN_REQUIRED");
         else home(a, ctx.principal);
+        let replay = true;
         const receipt = once(o, a, route, b, () => {
+          replay = false;
           requireValue(
             (personal || key.startsWith("companion.")) &&
               Object.hasOwn(b, "value") &&
@@ -1054,8 +1056,8 @@ export function createModel(
           event(o, `actor:${o.human.id}`, "preference.changed", personal ? key : a.id, {});
           return publicPreference(row);
         });
-        if (features.companionInstallRetirement && key === installationKey)
-          checkInstallReceipt(o, a.id, receipt, principal);
+        if (key === installationKey)
+          checkInstallReceipt(o, a.id, receipt, principal, replay);
         return receipt;
       });
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");

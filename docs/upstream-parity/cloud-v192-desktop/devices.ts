@@ -66,7 +66,9 @@ export async function fixture(sqlite: boolean, start = createDevice, other = old
     service = await open(enabled, service.root);
   };
   const writes: Write[] = [];
+  const claims: Write[] = [];
   const hooks: {
+    beforeClaim?: () => Promise<unknown>;
     beforePatch?: () => Promise<unknown>;
     beforeMarker?: () => Promise<unknown>;
     loseReply?: string;
@@ -80,11 +82,14 @@ export async function fixture(sqlite: boolean, start = createDevice, other = old
     const patch = method === "PATCH" && body.disabled === true;
     const marker = String(body.key).startsWith("companion.deleted.v2:");
     const write: Write = { method, body, route: pathname + search, headers: options.headers };
+    const claim = body.key === "companion.install.v1";
+    if (claim) claims.push(write);
     if (patch || marker) writes.push(write);
+    if (claim) await hooks.beforeClaim?.();
     if (marker) await hooks.beforeMarker?.();
     if (patch) await hooks.beforePatch?.();
     const response = await send(service.url + pathname + search, { ...options, redirect: "error" });
-    if (patch || marker) {
+    if (patch || marker || claim) {
       write.status = response.status;
       if (!response.ok) write.error = (await response.clone().json()).error.code;
     }
@@ -114,9 +119,10 @@ export async function fixture(sqlite: boolean, start = createDevice, other = old
       () => (installationId === "A" ? next.runtime.installConfirmed(bot) : next.runtime.isShadowed(bot)),
       "识别现有认领",
     );
-    return async () => {
-      expect(await next.runtime.takeOver(bot)).toEqual({ ok: true });
-      expect(next.runtime.installConfirmed(bot)).toBe(true);
+    return async (expected = true) => {
+      const result = await next.runtime.takeOver(bot);
+      expect(result).toEqual(expected ? { ok: true } : { ok: false, code: "FAILED" });
+      expect(next.runtime.installConfirmed(bot)).toBe(expected);
       return next;
     };
   };
@@ -126,5 +132,18 @@ export async function fixture(sqlite: boolean, start = createDevice, other = old
     first.restart();
     await first.refresh();
   };
-  return { first, hooks, actor, markers, writes, resume, restart, competitor, access, installation };
+  return {
+    first,
+    hooks,
+    actor,
+    actorId,
+    markers,
+    writes,
+    claims,
+    resume,
+    restart,
+    competitor,
+    access,
+    installation,
+  };
 }

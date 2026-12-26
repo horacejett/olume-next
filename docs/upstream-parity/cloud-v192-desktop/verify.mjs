@@ -8,12 +8,15 @@ import assert from "node:assert/strict";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const desktop = process.argv[2];
 if (!desktop) throw Error("请指定包含所需提交的本地桌面仓");
-const compat = process.argv.includes("--compat");
+const recovery = process.argv.includes("--recovery");
+const compat = recovery || process.argv.includes("--compat");
 const revisions = compat
   ? {
       legacy: "9d35f070a25ea7f3f408b469e82a5ef79d48bd59",
       current: "756e9dc19a27bff8dfc3f13819c10b1b56cb3e9b",
-      next: "fdd529c6b9c73c4d5b192cb0cddab6504b47233b",
+      next: recovery
+        ? "e776ae0362cb876f75903ae8f2eaa06807e36acb"
+        : "fdd529c6b9c73c4d5b192cb0cddab6504b47233b",
     }
   : {
       current: "e3f701cb6a5f69e57a7ca61dd855c284217872b4",
@@ -116,7 +119,12 @@ try {
         run("--experimental-transform-types", join(cwd, script), root, ...format, ...mode);
       }
   }
-  for (const file of ["devices.ts", "mixed.ts", ...(compat ? ["compat.ts"] : [])]) {
+  for (const file of [
+    "devices.ts",
+    "mixed.ts",
+    ...(compat ? ["compat.ts"] : []),
+    ...(recovery ? ["recovery.ts"] : []),
+  ]) {
     const name = file === "devices.ts" ? file : file.replace(".ts", ".test.ts");
     writeFileSync(join(dir, name), readFileSync(new URL(file, import.meta.url)));
   }

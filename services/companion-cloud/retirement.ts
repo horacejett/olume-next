@@ -99,7 +99,16 @@ function assertInstallation(owner: Owner, id: string, expected: InstallationCond
 }
 
 /** 同一个操作号可能在接管、往返迁移或重新登录后重放。旧回执不能证明现在仍是主力安装。 */
-export function checkInstallReceipt(owner: Owner, actorId: string, row: Preference, principal: InstallationPrincipal) {
+export function checkInstallReceipt(
+  owner: Owner,
+  actorId: string,
+  row: Preference,
+  principal: InstallationPrincipal,
+  replay: boolean,
+) {
+  // 回退时允许新的 CAS 认领，但旧端会把历史成功直接当作当前主力。受保护记录不能据此续签。
+  if (principal.installGeneration === undefined &&
+      (!replay || !protectedInstallation(installation(owner, actorId)))) return;
   const id = installationId(row.value, principal.deviceId);
   requireValue(id && matchesInstallation(owner, actorId, { id, revision: row.revision }, principal),
     409, "REVISION_CONFLICT", { revision: installation(owner, actorId)?.revision ?? 0 });
