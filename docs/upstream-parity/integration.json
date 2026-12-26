@@ -3275,7 +3275,7 @@
         ],
         [
           "apps/desktop/src/main/mcp-integrations/ghost.ts",
-          "...(pluginDevices ? { uninstallPlugin, pluginSettings } : {}),"
+          "...(pluginDevices ? { uninstallPlugin, pluginSettings, pluginAutomationHost } : {}),"
         ],
         [
           "apps/desktop/src/main/mcp-integrations/ghost.ts",
@@ -3284,6 +3284,14 @@
         [
           "apps/desktop/src/main/plugin-market/agentTools.ts",
           "tools.install(request, signal, request, assertTarget),"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/ghost.ts",
+          "const pluginSettings: NonNullable<CindyGhostsMcpDeps['pluginSettings']> = async (target, operation, signal) => {"
+        ],
+        [
+          "apps/desktop/src/main/mcp-integrations/ghost.ts",
+          "const uninstallPlugin: NonNullable<CindyGhostsMcpDeps['uninstallPlugin']> = ({ device, ...target }, signal) =>"
         ]
       ]
     },
