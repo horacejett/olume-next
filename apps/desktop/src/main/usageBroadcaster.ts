@@ -20,6 +20,7 @@
  *   - maker-ipc/usage.ts: maker:usage:today(agentKind) handler 读 readAgentTodayUsage
  */
 
+import { resetLocalLoad } from './subscription-accounts/localLoad.js';
 import { BrowserWindow } from 'electron';
 
 import { isTrustedAppRendererWindow } from './security/trustedAppRenderer.js';
@@ -563,6 +564,7 @@ export function recordCodexAccountUsageSnapshot(snapshot: unknown, providerId?: 
   return codexUsageStore(providerId).record(snapshot);
 }
 export function clearCodexAccountUsageSnapshot(providerId?: string): Promise<void> {
+  resetLocalLoad(providerId ?? 'openai');
   return codexUsageStore(providerId).clear();
 }
 /** Notify the matching renderer after the replacement Codex credentials are committed. */
@@ -1031,6 +1033,7 @@ export async function clearClaudeSubscriptionUsageSnapshot(read?: ClaudeSubscrip
   resetClaudeSubscriptionUsageCacheIfOwnerChanged();
   if (read && (read.eventSequence !== claudeUsageEventSequence || !read.isCurrent())) return;
   // clear 后库里的状态是已知的(行被删掉): 既不必再读库, 之后到达的快照也可正常落库。
+  resetLocalLoad('anthropic');
   claudeSubscriptionUsageHydrated = true;
   claudeSubscriptionUsageSnapshot = null;
   // 仍在飞的冷缓存 hydration 必须作废 —— 否则它读回的旧持久化行会复活刚清掉的数据。

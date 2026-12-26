@@ -13,8 +13,9 @@ import {
   modelGroupAutoSwitchFor, modelGroupAutoSwitchOn, modelGroupCandidateKey, resolveModelGroupCandidateEffort,
   type ModelGroupResolveResult, type ModelGroupsConfig,
 } from '../../shared/modelGroups.js';
-import { expandBotModelGroups, modelGroupCandidateRoute } from '../model-groups/botRoutes.js';
-import { pickModelGroupCandidate, type ModelGroupCandidateFacts } from '../model-groups/pick.js';
+import { botModelGroupRoutes, expandBotModelGroups, modelGroupCandidateRoute } from '../model-groups/botRoutes.js';
+import { localSubscriptionFacts } from '../subscription-accounts/localQuota.js';
+import { modelGroupCandidateHasQuota, pickModelGroupCandidate, type ModelGroupCandidateFacts } from '../model-groups/pick.js';
 import { readStoredModelGroupsConfig } from '../model-groups/store.js';
 import { checkModelRoute } from './model-route-guard.js';
 import { defaultBotModelChain } from '../../shared/botDefaultModelChain.js';
@@ -235,20 +236,38 @@ export async function readBotDispatchSelection(
   const owner = activeOwnerScopeKey();
   const selection = await readEffectiveBotModelSelection(config, options);
   if (!selection.chain.some(item => item.modelGroup)) return selection;
-  const available = await availableLocalModelGroups(owner, options);
+  const facts = new Map<string, ModelGroupCandidateFacts>();
+  const available = await availableLocalModelGroups(owner, options, facts);
   if (activeOwnerScopeKey() !== owner) throw new Error('Bot model chain owner changed');
   const now = Date.now();
   const chain = selection.chain.flatMap(entry => {
     const groupId = entry.modelGroup;
     if (!groupId || entry.agentDeviceId) return [entry];
     const group = { type: 'route' as const, id: groupId };
-    const result = resolveLocalGroup(available, groupId, now);
-    if (result.outcome === 'missing') return expandBotModelGroups([entry], available, now);
-    if (result.outcome !== 'routed' || result.route.agentKind === 'acp') return [entry];
+    const target = modelGroupRouteFor(available, group, now);
+    if (target.outcome === 'missing') return expandBotModelGroups([entry], available, now);
+    const result = resolveLocalGroup(target, now, facts);
+    // 和重试链一样按首次出现的来源去重。暂停的订阅没有额度快照，仍要检查可用性。
+    const eligible = new Map<string, boolean>();
+    for (const route of botModelGroupRoutes(groupId, target.route, available)) {
+      for (const candidate of route.candidates) {
+        if (candidate.off || candidate.agentKind === 'acp' || candidate.accountId) continue;
+        const key = botModelRouteRuntimeKey(modelGroupCandidateRoute(
+          { ...candidate, agentKind: candidate.agentKind }, groupId, undefined,
+        ));
+        if (eligible.has(key)) continue;
+        const fact = facts.get(modelGroupCandidateKey(candidate));
+        eligible.set(key, modelGroupCandidateHasQuota(candidate, fact, now, route));
+      }
+    }
+    if (result.outcome !== 'routed' || result.route.agentKind === 'acp') {
+      // 所有可见来源均被挡下时，不能退回组外的旧模型。
+      return [...eligible.values()].includes(false) ? [] : [entry];
+    }
     const first = modelGroupCandidateRoute({ ...result.route, agentKind: result.route.agentKind }, groupId, result.route.effort);
-    if (!result.autoSwitch || !modelGroupAutoSwitchFor(available, group)) return [first];
+    if (!modelGroupAutoSwitchOn(target.route) || !modelGroupAutoSwitchFor(available, group)) return [first];
     const expanded = expandBotModelGroups([entry], available, now);
-    return [first, ...expanded];
+    return [first, ...expanded.filter(route => eligible.get(botModelRouteRuntimeKey(route)) !== false)];
   });
   // 原组、分时组和手动备用链可能引用同一个真实来源，整轮最多尝试一次。
   const seen = new Set<string>();
@@ -277,6 +296,8 @@ export async function availableLocalModelGroups(
     (getMakerIfReady()?.listAvailableAgents() ?? []).map(agent => agent === 'claude-code' ? 'cc' : agent),
   );
   const groups = readStoredModelGroupsConfig(options?.rootPath);
+  const usage = localSubscriptionFacts(assertOwner);
+  const reads: Array<() => Promise<void>> = [];
   const routes = groups.routes.map(route => ({
     ...route,
     candidates: route.candidates.map(candidate => {
@@ -298,19 +319,21 @@ export async function availableLocalModelGroups(
         || !isModelVisible(getModelVisibilityOverride(agent, providerId, model), copy.defaultEnabled)
         || checkModelRoute(views, agent, model, providerId).kind !== 'pass') return { ...candidate, off: true };
       fact.available = true;
+      reads.push(() => usage(provider, agent, model, fact));
       return { ...candidate, effort: resolveModelGroupCandidateEffort(route, candidate, copy.efforts) ?? '' };
     }),
   }));
+  await Promise.all(reads.map(read => read()));
+  assertOwner();
   return { ...groups, routes };
 }
 
 function resolveLocalGroup(
-  config: ModelGroupsConfig, groupId: string, now: number,
-): ModelGroupResolveResult & { autoSwitch?: boolean } {
-  const target = modelGroupRouteFor(config, { type: 'route', id: groupId }, now);
+  target: ReturnType<typeof modelGroupRouteFor>, now: number, sourceFacts: ReadonlyMap<string, ModelGroupCandidateFacts>,
+): ModelGroupResolveResult {
   if (target.outcome === 'missing') return { ...target, trace: [] };
   const { groupName, route, via } = target;
-  const facts = route.candidates.map(candidate => ({
+  const facts = route.candidates.map(candidate => sourceFacts.get(modelGroupCandidateKey(candidate)) ?? ({
     available: !candidate.off, modelName: candidate.model, sourceName: candidate.providerId, windows: null,
   }));
   const { index, trace } = pickModelGroupCandidate(route, facts, { now });
@@ -321,15 +344,15 @@ function resolveLocalGroup(
     outcome: 'routed', groupName, modelName, sourceName, why, quota, trace,
     route: { agentKind, model, providerId, ...(effort ? { effort } : {}) },
     ...(via.length ? { exceptions: via } : {}),
-    autoSwitch: modelGroupAutoSwitchOn(route),
   };
 }
 
 /** 与实际发送共用候选检查和选择，不提交消耗或启动模型。 */
 export async function previewLocalBotModelGroup(groupId: string): Promise<ModelGroupResolveResult> {
   const owner = activeOwnerScopeKey();
-  const config = await availableLocalModelGroups(owner);
+  const facts = new Map<string, ModelGroupCandidateFacts>();
+  const config = await availableLocalModelGroups(owner, undefined, facts);
   if (activeOwnerScopeKey() !== owner) throw new Error('Bot model chain owner changed');
-  const { autoSwitch: _autoSwitch, ...result } = resolveLocalGroup(config, groupId, Date.now());
-  return result;
+  const now = Date.now();
+  return resolveLocalGroup(modelGroupRouteFor(config, { type: 'route', id: groupId }, now), now, facts);
 }
