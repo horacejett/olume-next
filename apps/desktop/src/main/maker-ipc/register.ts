@@ -12879,7 +12879,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       }),
     ensureCanonicalSession: async (botId, beforeRecovery) => {
       if (!botDelegationServiceHolder) {
-        return { ok: false as const, errorCode: 'DELEGATION_UNAVAILABLE', message: '伙伴消息服务尚未就绪' };
+        return { ok: false as const, errorCode: 'DELEGATION_UNAVAILABLE', message: 'BOT 消息服务尚未就绪' };
       }
       return botDelegationServiceHolder.ensureCanonicalSession(botId, beforeRecovery);
     },

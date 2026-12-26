@@ -4,6 +4,8 @@ export interface BotSessionInputSnapshot {
   profileStatus: string | null;
 }
 
+export const BOT_INACTIVE_INPUT_MESSAGE = 'BOT 当前未启用，请先恢复 BOT 后再发送消息。';
+
 export function botSessionInputBlockReason(
   snapshot: BotSessionInputSnapshot | null,
 ): string | null {
@@ -15,7 +17,7 @@ export function botSessionInputBlockReason(
     return 'Bot 历史任务为只读，不能继续发送消息';
   }
   if (snapshot.profileStatus !== 'active') {
-    return 'Bot 当前未启用，请先恢复 Bot 后再发送消息';
+    return BOT_INACTIVE_INPUT_MESSAGE;
   }
   return null;
 }

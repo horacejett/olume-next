@@ -275,19 +275,23 @@ export function createSlashHandlers(
           return true;
         }
         // 连接已交给伙伴: 群 / 话题换一条新专线; 主人私聊不轮换伙伴主任务。
-        // 伙伴当前解析不出时('unbound')走下面原有的 `/new`, 与消息路由的回落一致。
+        // 只有未绑定的连接才创建通道任务。已绑定的 BOT 暂时不可用时保留原归属。
         // `/ctr` 接管中仍按原有 `/new` 处理(它会顺带结束接管)。
         if (
           turnRunner.rotateCompanionLane &&
           !bindingStore.get({ channel, botContextId: ctx.botContextId, userId: ctx.userId })
         ) {
-          let companionNew: 'unbound' | 'owner-dm' | 'rotated';
+          let companionNew: 'unbound' | 'owner-dm' | 'rotated' | { unavailable: string };
           try {
             companionNew = await turnRunner.rotateCompanionLane(ctx.botContextId, ctx.userId);
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             log.error(`/new companion lane rotation failed: ${msg}`);
             await safeSendText(ctx, ui.agent.sendInternalError(msg));
+            return true;
+          }
+          if (typeof companionNew === 'object') {
+            await safeSendText(ctx, companionNew.unavailable);
             return true;
           }
           if (companionNew === 'owner-dm') {

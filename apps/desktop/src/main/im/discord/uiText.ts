@@ -36,7 +36,7 @@ export const ui = {
     detachedByRevoke: '⚠️ 你在 desktop 那边把接管收回去了，后续消息回到我们俩的 Discord 私聊。',
     notAttached: '🤷 你现在没在接管任何任务，/exctr 闲着也没事可干。',
     companionManagedCommand:
-      `🧭 这个 bot 已经交给伙伴啦 — 模型、权限和工作目录都跟着伙伴设置走，想改的话去 ${BRAND_NAME} 的伙伴设置里调~`,
+      `请在 ${BRAND_NAME} 的 BOT 设置中调整模型、权限和工作目录。`,
   },
 
   agent: {

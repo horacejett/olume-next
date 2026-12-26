@@ -441,6 +441,19 @@ describe('IM slash commands', () => {
   });
 
   describe('connection handed to a companion bot', () => {
+    it('/new never creates a channel session while a bound BOT is unavailable', async () => {
+      const repo = makeRepo();
+      const unavailable = 'BOT 暂时无法回复';
+      const turnRunner = makeTurnRunner({ rotateCompanionLane: vi.fn(async () => ({ unavailable })) });
+      const { handlers } = makeHarness({ repo, turnRunner });
+
+      await handlers.handleSlashCommand('/new', { botContextId: 'bot', userId: 'g/oc_chat' });
+
+      expect(repo.prepareNewSession).not.toHaveBeenCalled();
+      expect(repo.createSession).not.toHaveBeenCalled();
+      expect(mocks.sendMarkdownText).toHaveBeenCalledWith('g/oc_chat', unavailable);
+    });
+
     it('/new in a group rotates the bot lane instead of creating a channel task', async () => {
       const repo = makeRepo();
       const rotateCompanionLane = vi.fn(async () => 'rotated' as const);
@@ -751,7 +764,7 @@ describe('IM slash commands', () => {
       expect(text).toContain('Agent：codex');
       expect(text).toContain('模型：gpt-6.1-sol');
       expect(text).not.toContain('claude-opus-4-8');
-      expect(text).toContain('伙伴设置');
+      expect(text).toContain('BOT 设置');
       expect(text).not.toContain('/model');
       expect(repo.peekSession).not.toHaveBeenCalled();
       expect(repo.prepareNewSession).not.toHaveBeenCalled();

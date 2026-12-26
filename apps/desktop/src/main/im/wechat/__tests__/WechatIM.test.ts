@@ -251,7 +251,7 @@ describe('WechatIM host boundary', () => {
     const companionFailure = __testing.wechatPreDispatchFailureText(
       'TURN_PERMISSION_POLICY_UNSUPPORTED:agent:bypassPermissions', true,
     );
-    expect(companionFailure).toContain('伙伴设置');
+    expect(companionFailure).toContain('BOT 设置');
     expect(companionFailure).toContain('对话输入框下方');
     expect(companionFailure).toContain('默认权限或自动审批');
     expect(companionFailure).not.toContain('/permission');
