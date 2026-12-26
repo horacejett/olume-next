@@ -1912,6 +1912,11 @@
   },
   "settings": {
     "pluginEngine": {
+      "displayName": "顯示名稱",
+      "saveName": "儲存名稱",
+      "modelSwitchAria": "啟用 {{model}}",
+      "pluginDefault": "外掛程式預設值",
+      "saveFailed": "無法儲存設定，請再試一次。",
       "modelSource": "本機 Google 帳號",
       "modelUnavailable": "所選的 Antigravity 模型暫時無法使用。",
       "useStandardConversation": "請使用本機對話或專案，關閉協同與計畫模式，並取消選取 worktree 與附加資料夾。",

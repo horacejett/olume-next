@@ -1942,6 +1942,11 @@
   },
   "settings": {
     "pluginEngine": {
+      "displayName": "Display name",
+      "saveName": "Save name",
+      "modelSwitchAria": "Enable {{model}}",
+      "pluginDefault": "Plugin default",
+      "saveFailed": "Couldn’t save settings. Try again.",
       "modelSource": "Local Google account",
       "modelUnavailable": "The selected Antigravity model is unavailable.",
       "useStandardConversation": "Use a local chat or project without collaboration, Plan mode, worktrees, or additional folders.",

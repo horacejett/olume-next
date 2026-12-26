@@ -6461,6 +6461,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onAgentsChanged: fanOutMakerAgentsChanged,
     listPluginEngines: (): Promise<import('../shared/pluginEngines').PluginEngineView[]> =>
       ipcRenderer.invoke('maker:list-plugin-engines'),
+    setPluginEnginePrefs: (input: import('../shared/pluginEngines').PluginEnginePrefsInput): Promise<import('../shared/pluginEngines').PluginEngineView | null> =>
+      ipcRenderer.invoke('maker:set-plugin-engine-prefs', input),
     refreshPluginEngines: (ghostId?: string): Promise<void> =>
       ipcRenderer.invoke('maker:refresh-plugin-engines', ghostId),
     onPluginEnginesChanged: fanOutPluginEnginesChanged,

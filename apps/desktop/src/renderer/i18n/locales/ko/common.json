@@ -1913,6 +1913,11 @@
   },
   "settings": {
     "pluginEngine": {
+      "displayName": "표시 이름",
+      "saveName": "이름 저장",
+      "modelSwitchAria": "{{model}} 사용",
+      "pluginDefault": "플러그인 기본값",
+      "saveFailed": "설정을 저장하지 못했습니다. 다시 시도하세요.",
       "modelSource": "이 기기의 Google 계정",
       "modelUnavailable": "선택한 Antigravity 모델을 사용할 수 없습니다.",
       "useStandardConversation": "협업, 계획 모드, 워크트리, 추가 폴더 없이 로컬 채팅 또는 프로젝트를 사용하세요.",

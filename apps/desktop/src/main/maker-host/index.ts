@@ -4,6 +4,7 @@ import type { CreatePluginEngineSessionOptions } from '@cindy/maker-core';
 import { buildLocalPluginEngineRuntime, openLocalDesktopPluginEngineTask } from './localPluginEngineRuntime.js';
 import { getGhostNodeRuntimeBroker } from '../cindy-brain/index.js';
 import { getPluginHarnessRegistry } from '../cindy-brain/pluginHarnesses.js';
+import { readPluginEnginePrefs } from './plugin-engine-prefs-store.js';
 import { desktopEngineSessionStorage } from './session-storage.js';
 import { resolveHelperSurface } from '../mcp-integrations/helperSurface.js';
 import { configureSessionModelInterfaceStorage, sessionModelInterface } from './session-model-interface.js';
@@ -3355,6 +3356,9 @@ export async function openDesktopPluginEngineTask(
   return openLocalDesktopPluginEngineTask(request, {
     maker: getMaker,
     broker: getGhostNodeRuntimeBroker,
+    readPrefs: readPluginEnginePrefs,
+    offeredEfforts: (key, model) => getPluginHarnessRegistry().list().find(item => item.key === key)
+      ?.models?.find(item => item.id === model)?.efforts ?? [],
     readTaskRow: getSessionRowSnapshotStrict,
     assertCurrent,
   }, signal);

@@ -1912,6 +1912,11 @@
   },
   "settings": {
     "pluginEngine": {
+      "displayName": "显示名称",
+      "saveName": "保存名称",
+      "modelSwitchAria": "启用 {{model}}",
+      "pluginDefault": "插件默认",
+      "saveFailed": "设置未能保存，请重试。",
       "modelSource": "本机 Google 账号",
       "modelUnavailable": "所选 Antigravity 模型暂不可用。",
       "useStandardConversation": "请使用本机对话或项目，关闭协同和计划模式，并取消选择 worktree 和附加目录。",

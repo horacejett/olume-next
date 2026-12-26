@@ -1,10 +1,28 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { IpcMainInvokeEvent } from 'electron';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { validateGhostManifest } from '../../../shared/ghost.js';
 import { PLUGIN_ENGINES_INVOKE } from '../../../shared/pluginEngines.js';
 import { registerLocalPluginEngineIpc } from '../localPluginEngineIpc.js';
 import { configurePluginHarnessRegistry } from '../pluginHarnesses.js';
+
+const host = vi.hoisted(() => ({ owner: 0, root: '' }));
+vi.mock('../../appSessionState.js', () => ({
+  activeOwnerScopeKey: () => String(host.owner),
+  ownerScopedUserDataPath: (file: string) => path.join(host.root, String(host.owner), file),
+}));
+vi.mock('../../maker-host/logger-adapter.js', () => ({
+  desktopMakerLogger: { child: () => ({ info: vi.fn(), warn: vi.fn() }) },
+}));
+
+beforeEach(() => {
+  host.owner = 0;
+  host.root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-plugin-engine-'));
+});
+afterEach(() => fs.rmSync(host.root, { recursive: true, force: true }));
 
 const key = 'cindy-antigravity-acp:agy';
 
@@ -24,7 +42,7 @@ function setup() {
   const readAvailability = vi.fn(() => ({
     harnesses: [{
       id: 'agy', available: true, remoteWorkspace: true,
-      models: [{ id: 'fixture', name: 'Fixture' }],
+      models: [{ id: 'fixture', name: 'Fixture', efforts: ['low', 'high'] }],
       accounts: { methods: [{ id: 'oauth-personal', label: 'Google account', kind: 'browser' }] },
     }],
   }));
@@ -44,24 +62,113 @@ function setup() {
     callAccount,
   });
 
-  let owner = 0;
+  const broadcast = vi.fn();
+  const isApprovedAntigravity = vi.fn(() => false);
   let trusted = true;
   const handlers = new Map<string, (event: IpcMainInvokeEvent, value?: unknown) => unknown>();
   const openExternal = vi.fn(async () => {});
   const stop = registerLocalPluginEngineIpc({
     register: (channel, handler) => { handlers.set(channel, handler); },
     assertTrustedSender: () => { if (!trusted) throw new Error('untrusted'); },
-    captureOwner: () => {
-      const current = owner;
-      return () => current === owner;
+    captureOwner: stamp => {
+      const current = host.owner;
+      return () => current === host.owner && (!stamp || (stamp.dataOwnerId === 'fixture' && stamp.ownerGeneration === current));
     },
-    broadcast: vi.fn(), openExternal,
+    isApprovedAntigravity, broadcast, openExternal,
   });
   const invoke = async (name: string, arg?: unknown) => handlers.get(name)!({} as IpcMainInvokeEvent, arg);
-  return { invoke, callAccount, stop, openExternal, switchOwner: () => { owner += 1; }, untrust: () => { trusted = false; } };
+  return { invoke, callAccount, stop, openExternal, broadcast, isApprovedAntigravity, switchOwner: () => { host.owner += 1; }, untrust: () => { trusted = false; } };
 }
 
 describe('local plugin engine IPC', () => {
+  const ownerStamp = { dataOwnerId: 'fixture', ownerGeneration: 0 };
+  it('publishes names, visibility and model preferences only for the active approved engine', async () => {
+    const f = setup();
+    try {
+      const list = () => f.invoke(PLUGIN_ENGINES_INVOKE.LIST);
+      const save = (patch: object) => f.invoke(PLUGIN_ENGINES_INVOKE.SET_PREFS, { key, ...patch, ownerStamp });
+      // A name in a manifest (or a rename) cannot mark an engine as a trusted provider.
+      expect(await list()).not.toMatchObject([{ harnessBrand: 'antigravity' }]);
+      f.isApprovedAntigravity.mockReturnValue(true);
+      f.broadcast.mockClear(); // The first registry read also publishes a snapshot.
+      await expect(save({ name: '  个人账户  ', hidden: true, modelEffort: { id: 'fixture', effort: 'high' } }))
+        .resolves.toMatchObject({ name: '个人账户', modelEfforts: { fixture: 'high' } });
+      expect(await list()).toMatchObject([{
+        name: '个人账户', hidden: true, harnessBrand: 'antigravity',
+        declaredName: 'Antigravity', models: [{ id: 'fixture', defaultEffort: 'high' }],
+      }]);
+      expect(f.broadcast).toHaveBeenCalledTimes(1);
+      await save({ suspended: true, models: { ids: ['fixture'], disabled: true } });
+      expect(await list()).toMatchObject([{
+        suspended: true, availability: { state: 'unavailable' }, models: [],
+        disabledModels: [{ id: 'fixture' }], defaultModelAllowed: false,
+      }]);
+      await save({ name: 'Antigravity', hidden: false, suspended: false, models: { ids: ['fixture'], disabled: false } });
+      expect(await list()).toMatchObject([{
+        name: 'Antigravity', availability: { state: 'available' }, models: [{ id: 'fixture', defaultEffort: 'high' }],
+      }]);
+      const restored = await save({ modelEffort: { id: 'fixture', effort: null } });
+      expect(restored).not.toHaveProperty('modelEfforts');
+      expect(await list()).not.toMatchObject([{ models: [{ defaultEffort: 'high' }] }]);
+      await save({ modelEffort: { id: 'fixture', effort: 'low' } });
+      f.switchOwner();
+      await expect(save({ suspended: true })).rejects.toThrow('active account changed');
+      expect(await list()).not.toMatchObject([{ modelEfforts: { fixture: 'low' } }]);
+      expect(f.callAccount).not.toHaveBeenCalled();
+    } finally {
+      f.stop();
+    }
+  });
+
+  it('does not return an old engine view when the owner changes during publication', async () => {
+    const f = setup();
+    try {
+      await f.invoke(PLUGIN_ENGINES_INVOKE.LIST);
+      f.broadcast.mockImplementationOnce(f.switchOwner);
+      await expect(f.invoke(PLUGIN_ENGINES_INVOKE.SET_PREFS, { key, ownerStamp, name: '账户 A' }))
+        .rejects.toThrow('active account changed');
+      expect(await f.invoke(PLUGIN_ENGINES_INVOKE.LIST)).not.toMatchObject([{ name: '账户 A' }]);
+    } finally {
+      f.stop();
+    }
+  });
+
+  it('applies a portable patch to the same live model list and unsubscribes on teardown', async () => {
+    const f = setup();
+    const { pluginEnginePrefsPortableSettings: settings } = await import('../../maker-host/plugin-engine-prefs-store.js');
+    try {
+      await f.invoke(PLUGIN_ENGINES_INVOKE.LIST);
+      f.broadcast.mockClear();
+      expect(await settings.applyPatch(() => ({ engines: { [key]: { name: '迁入名称', hidden: true, credential: 'ignored' } } }))).toBe(true);
+      expect(settings.readCustomized()).toEqual({ engines: { [key]: { name: '迁入名称', hidden: true } } });
+      expect(await f.invoke(PLUGIN_ENGINES_INVOKE.LIST)).toMatchObject([{ name: '迁入名称', hidden: true }]);
+      expect(f.broadcast).toHaveBeenCalledTimes(1);
+    } finally {
+      f.stop();
+    }
+    await settings.applyPatch(() => ({ engines: {} }));
+    expect(f.broadcast).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects stale owners, arbitrary fields, unknown models, unoffered effort and untrusted writes', async () => {
+    const f = setup();
+    const save = (patch: object) => f.invoke(PLUGIN_ENGINES_INVOKE.SET_PREFS, { key, ownerStamp, ...patch });
+    try {
+      for (const patch of [
+        { hidden: true, ownerStamp: undefined },
+        { key: 'other:plugin', suspended: true }, { name: ' ' }, { hidden: 1 }, { ownerStamp },
+        { name: 'test', remoteUse: true }, { models: { ids: ['unknown'], disabled: true } },
+        { modelEffort: { id: 'fixture', effort: 'medium' } },
+      ]) await expect(save(patch)).rejects.toThrow();
+      f.untrust();
+      await expect(save({ suspended: true })).rejects.toThrow('untrusted');
+      expect(fs.readdirSync(host.root)).toEqual([]);
+      expect(f.broadcast).not.toHaveBeenCalled();
+    } finally {
+      f.stop();
+    }
+  });
+
   it('lists detected local models and exposes only display-safe account information', async () => {
     const fixture = setup();
     try {
