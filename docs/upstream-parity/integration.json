@@ -2393,7 +2393,19 @@
       "entries": [
         [
           "apps/host/src/cli.ts",
-          "return api.invoke(move ? MAKER_INVOKE.INPUT_MOVE : 'maker:input:merge', args);"
+          "const channel = move ? MAKER_INVOKE.INPUT_MOVE : 'maker:input:merge';"
+        ],
+        [
+          "apps/host/src/cli.ts",
+          "if (desktop) return desktop.invoke(channel, ...args, body.opts, desktop.owner);"
+        ],
+        [
+          "apps/host/src/cli.ts",
+          "return api.invoke(channel, args);"
+        ],
+        [
+          "apps/desktop/src/main/host-delegation.ts",
+          "if (args.length !== index + 1 || !matchesHostIpcOwnerStamp(args[index], owner)) ownerChanged();"
         ],
         [
           "apps/host/src/cli.ts",
@@ -2876,6 +2888,32 @@
           "if (rawValue === undefined || rawValue === null || next[key] === undefined) delete result[key];"
         ]
       ]
+    },
+    {
+      "name": "随包 Claude Code、Codex 与 Pi 版本及无界面配置",
+      "id": "a276a94e0875fa6b03896c229d3ab9c5658a726c",
+      "entries": [
+        [
+          "tools/claude/latest.json",
+          "\"version\": \"2.1.358\""
+        ],
+        [
+          "tools/codex-package/latest.json",
+          "\"version\": \"0.180.0\""
+        ],
+        [
+          "tools/pi/latest.json",
+          "\"version\": \"1.11.0\""
+        ],
+        [
+          "apps/cindy-headless/profiles/cindy-production-claude/profile.example.json",
+          "\"agentBinaryVersion\": \"2.1.358\""
+        ],
+        [
+          "apps/cindy-headless/profiles/cindy-production-pi/profile.example.json",
+          "\"agentBinaryVersion\": \"1.11.0\""
+        ]
+      ]
     }
   ],
   "ports": {
@@ -3012,7 +3050,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "核对 macOS 签名资源、四个 CLI、原生网络、登录项、触控板、桌面模糊和订阅状态线程。桌面双窗、物理触控、Windows ARM64 整包、更新器、正式签名、公证与验票待验。 已核对锁屏与空白样本拦截，仍需追踪输入法补丁和命令行工具新版本。"
+      "note": "固定 Claude Code 2.1.358、Codex 0.180.0 和 Pi 1.11.0，在本机隔离执行。锁屏与空白样本保护已验证。输入法、桌面双窗、物理触控、Windows ARM64 整包、更新器和签名公证待验。"
     },
     {
       "scope": [
