@@ -79,6 +79,25 @@ it('requires independent state consent while retaining existing metadata subscri
   expect(() => assertGhostInstallConsent(decision, approved, next, reviewedDigest)).toThrow();
 });
 
+it('keeps model selection and task status approvals independent across upgrades', async () => {
+  const next: GhostManifest = {
+    ...manifest(['api.example.test']),
+    cindy: { image: ['generate'], models: ['decisions'] },
+    subscribe: { topics: ['task-state'] },
+  };
+  const modelApproved: InstalledGhost = { ...installed(next), approvedCindyModelActions: ['decisions'] };
+  const stateApproved: InstalledGhost = { ...installed(next), approvedEventTopics: ['task-state'] };
+  const policy = { mode: 'prompt', prompt: userPrompt(true), initiator: 'user', origin: 'market' } as const;
+  const stateConsent = await obtainGhostInstallConsent(policy, modelApproved, next, reviewedDigest);
+  expect(confirmedEventTopics(stateConsent, modelApproved, next)).toEqual(['task-state']);
+  expect(confirmedCindyModelActions(stateConsent, modelApproved, next)).toEqual([]);
+  expect(() => assertGhostInstallConsent(stateConsent, stateApproved, next, reviewedDigest)).toThrow();
+  const modelConsent = await obtainGhostInstallConsent(policy, stateApproved, next, reviewedDigest);
+  expect(confirmedCindyModelActions(modelConsent, stateApproved, next)).toEqual(['decisions']);
+  expect(confirmedEventTopics(modelConsent, stateApproved, next)).toEqual([]);
+  expect(() => assertGhostInstallConsent(modelConsent, modelApproved, next, reviewedDigest)).toThrow();
+});
+
 it('prompts only for newly supported topic permissions and leaves dormant declarations inert', async () => {
   const next: GhostManifest = { ...manifest(['api.weather.test']), subscribe: { topics: ['turn', 'message', 'activity', 'future' as never] } };
   const before = installed({ ...next, subscribe: { topics: ['turn'] } });

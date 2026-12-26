@@ -8,7 +8,7 @@ import { findInstalledGhostForDeliveryTarget, installedGhostMutationTargetToken,
 import { FORGE_GUIDE, packGhostDir } from '../forge.js';
 import { GhostManager } from '../GhostManager.js';
 import {
-  assertGhostInstallConsent, confirmedCindyModelActions, confirmedControlPoints, confirmedHarnesses,
+  assertGhostInstallConsent, confirmedCindyModelActions, confirmedControlPoints, confirmedEventTopics, confirmedHarnesses,
   confirmedTaskCapability, obtainGhostInstallConsent,
 } from '../ghostInstallConsent.js';
 import { runGhostSnapshotWorkerRequest } from '../ghostSnapshotWorkerProcess.js';
@@ -216,7 +216,7 @@ it('packs the Forge guide example and opens the picker only for the approved, in
       ghostInstallMutationTargetFor: (key: string) => string | null;
       resolveGhostWebviewAttach: (partition: string, src: string) => { ghost: InstalledGhost } | null;
     }>({ functions: ['installAndDockLocked', 'findGhostForInstanceId', 'ghostInstallMutationTargetFor', 'resolveGhostWebviewAttach'] })({
-      assertGhostInstallConsent, confirmedCindyModelActions, confirmedControlPoints, confirmedHarnesses,
+      assertGhostInstallConsent, confirmedCindyModelActions, confirmedControlPoints, confirmedEventTopics, confirmedHarnesses,
       confirmedTaskCapability, findInstalledGhostForDeliveryTarget, recordGhostAdded: vi.fn(),
       spawnIfResident: vi.fn(), bindPluginUsage: vi.fn(), throwInstallError: (error: Error) => { throw error; },
       getGhostManager: () => manager, isAppSessionBoundaryPending: () => false, isGhostAvailableForActiveSession: () => true,

@@ -1109,7 +1109,10 @@ describe('AgentInputCoordinator Orca priority queue transactions', () => {
         });
         if (!result.ok) return result;
         return {
-          ...result,
+          ok: true,
+          mode: result.mode,
+          clientId: result.clientId,
+          dispatchOutcome: result.dispatchOutcome,
           targetTitle: result.targetTitle ?? null,
           targetLastUserSendAt: result.targetLastUserSendAt ?? null,
         };
