@@ -6,6 +6,7 @@
  * 双栏布局与独立 resize/maximize。
  */
 
+import { isSharedTaskPeer } from '@cindy/device-link';
 import { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -263,8 +264,8 @@ export function OrcaWorkerPanel({
         onCreate={handleCreateWorker}
         deviceId={deviceId ?? undefined}
         sshRemote={sshRemote}
-        // 仅任务与 Agent 均已确认在本机的 Lead 可选择 Worker 运行设备，与主进程限制一致。
-        executionDevicesEnabled={deviceId === null && agentDeviceId === null && !sshRemote}
+        // 仅本机与同账号受控 Lead 可指定执行电脑，异机 Agent 继续遵从当前主进程限制。
+        executionDevicesEnabled={deviceId !== undefined && !sshRemote && !isSharedTaskPeer(deviceId ?? '') && agentDeviceId === null}
         // Worker 的模型目录默认跟 Lead 的 Agent 所在电脑；可在面板里换到本机或其他电脑。控制端读不到
         // 那台目录时(见 useWorkerAgentDevices)维持被控电脑的目录，Worker 跟 Lead。
         leadAgentDeviceId={workerAgentDevices.leadAgentDeviceId}

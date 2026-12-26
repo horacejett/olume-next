@@ -281,7 +281,9 @@ describe('openRemoteWorker', () => {
 
   it('opens the device task and defers the local proxy until Worker association', async () => {
     const { workers, remoteInvoke } = setup();
-    const result = await workers.openRemoteWorker({ ...openInput, workingDir: '/Users/demo/Interviews' });
+    const result = await workers.openRemoteWorker({
+      ...openInput, workingDir: '/Users/demo/Interviews', model: 'claude-opus-5-5', providerId: 'hidden-provider',
+    });
     expect(result).toMatchObject({
       ok: true,
       agent: 'claude-code',
@@ -291,6 +293,7 @@ describe('openRemoteWorker', () => {
     const open = remoteInvoke.mock.calls.find(([, channel]) => channel === 'maker:orca:remote-worker:open');
     expect(open?.[2][0]).toMatchObject({
       agentKind: 'claude-code',
+      model: 'claude-opus-5-5', providerId: 'hidden-provider',
       permissionMode: 'auto',
       workingDir: '/Users/demo/Interviews',
       lead: { leadSessionId: 'lead-1', leadTitle: '访谈整理', workerLabel: 'transcriber' },

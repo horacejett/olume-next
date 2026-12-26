@@ -16855,6 +16855,8 @@
       "initialTaskPlaceholder": "この Worker に渡す任意の最初のタスク",
       "enableCollabTitle": "コラボレーションを開始",
       "enableCollabSubmit": "コラボレーションを開始",
+      "leadComputer": "Lead のコンピューター",
+      "deviceUnavailable": "利用不可",
       "executionDeviceLabel": "実行デバイス",
       "thisComputer": "このデバイス",
       "deviceOnline": "オンライン",

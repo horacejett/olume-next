@@ -6522,9 +6522,10 @@ function CCAgentSessionContent({
         // openai-chat 桥接 Codex 只挂在本地 proxy),与 main 侧 remote-worker
         // guard 同规则(codex review R28)。
         sshRemote={!!session?.remoteHostId}
-        // 首个 Worker 也可放到另一台电脑：仅本机 Lead(非 SSH、Agent 也在本机)。
+        // 同账号远控也可指定执行电脑。SSH、共享访客与异机 Agent 仍遵循当前主进程约束。
         executionDevicesEnabled={
-          !remoteDeviceId && !session?.remoteHostId && !session?.agentDeviceId
+          !!session && Boolean(remoteDeviceId || !session.deviceLinkDeviceId)
+          && !session.remoteHostId && !isSharedTaskPeer(remoteDeviceId ?? '') && !session.agentDeviceId
         }
         // Worker 的 Agent 默认跟 Lead 的 Agent 所在电脑(远程供应商)，模型目录也先按那台读；
         // 面板里列出与输入框同一份其他电脑 / 分享的供应商，可以换到本机或别处。

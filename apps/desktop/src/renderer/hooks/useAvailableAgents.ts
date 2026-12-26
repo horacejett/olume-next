@@ -336,8 +336,8 @@ export function __resetAvailableAgentsCacheForTest(): void {
 }
 
 /** Model pickers keep the current Harness visible while excluding unregistered runtimes. */
-export function useModelPickerAgents(current: RuntimeAgentKind, deviceId?: string | null): readonly RuntimeAgentKind[] | undefined {
-  const { availableVendors, loaded } = useAvailableAgents(deviceId);
+export function useModelPickerAgents(current: RuntimeAgentKind, deviceId?: string | null, enabled = true): readonly RuntimeAgentKind[] | undefined {
+  const { availableVendors, loaded } = useAvailableAgents(deviceId, enabled);
   if (!loaded) return undefined;
   return (['claude-code', 'codex', 'pi'] as const).filter(
     (agent) => agent === current || availableVendors.has(toVendor(agent)),

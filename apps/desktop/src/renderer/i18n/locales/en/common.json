@@ -16931,6 +16931,8 @@
       "initialTaskPlaceholder": "Optional first task for this worker",
       "enableCollabTitle": "Start Collaboration",
       "enableCollabSubmit": "Start Collaboration",
+      "leadComputer": "Lead's computer",
+      "deviceUnavailable": "Unavailable",
       "executionDeviceLabel": "Run on",
       "thisComputer": "Local",
       "deviceOnline": "Online",

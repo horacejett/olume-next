@@ -1,4 +1,5 @@
 import {
+  deriveModelList,
   visibleModelUnion,
   type AgentKind,
   type CatalogModel,
@@ -18,6 +19,7 @@ export interface SelectWorkerModelsOptions {
   providersError: string | null;
   /** 仅结构化确认旧端没有 provider:list 时允许 capabilities-only 回退。 */
   providersUnsupported?: boolean;
+  selectedSource?: { providerId: string; modelId: string };
   /** Local-only provider model visibility. Device-link peers own their own visibility choices. */
   isVisible?: (providerId: string, model: CatalogModel) => boolean;
   /**
@@ -39,7 +41,7 @@ export interface SelectWorkerModelsOptions {
  *
  * Capabilities define what the agent can understand, while the connected provider snapshot defines
  * what it can actually execute. Local creation also applies the user's per-provider visibility
- * choices, so a remembered hidden model cannot bypass the picker and be submitted directly.
+ * choices. A hidden provider contributes only an explicitly selected, eligible model.
  * Older device-link peers that do not implement `maker:provider:list` fall back to that same
  * device's capabilities, never to the controller's provider catalog or visibility choices.
  */
@@ -51,6 +53,7 @@ export function selectWorkerModels({
   providersLoading,
   providersError,
   providersUnsupported,
+  selectedSource,
   isVisible,
   excludeSubscriptionDirect,
   excludeChatBridgedCodex,
@@ -66,11 +69,19 @@ export function selectWorkerModels({
       agent,
       excludeChatBridgedCodex === true,
     );
-    const selectableIds = new Set(
-      visibleModelUnion(routedProviders, agent, isVisible ?? (() => true)).map(
-        (model) => model.id,
+    const localModels = deriveModelList({
+      providers: routedProviders,
+      agent,
+      providerScope: 'connected-for-agent',
+      isVisible,
+      includeHiddenProviders: true,
+      excludeModel: (model, provider) => provider.hidden === true && (
+        provider.id !== selectedSource?.providerId
+        || model.id !== selectedSource.modelId
+        || (isVisible !== undefined && !isVisible(provider.id, model))
       ),
-    );
+    });
+    const selectableIds = new Set(localModels.map((model) => model.id));
     const selectable = models.filter((model) => selectableIds.has(model.id));
     return excludeSubscriptionDirect
       ? selectable.filter((model) => !isSubscriptionDirectModel(model.id))

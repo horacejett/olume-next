@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { isSharedTaskPeer, sharedTaskHostPeer } from '@cindy/device-link';
 
 import { describe, expect, it } from 'vitest';
 
@@ -37,9 +39,10 @@ describe('remote Orca Worker creation context', () => {
   it('scopes capabilities, providers, and the nested model selector to the controlled device', () => {
     const popover = read('features/cc-agent/CreateWorkerPopover.tsx');
 
-    expect(popover).toContain("useAgentCapabilities('claude-code', deviceId)");
-    expect(popover).toContain("useAgentCapabilities('codex', deviceId)");
-    expect(popover).toContain('useDeviceProviders(deviceId)');
+    expect(popover).toContain("useAgentCapabilities(executionDeviceUnavailable ? null : 'claude-code', deviceId)");
+    expect(popover).toContain("useAgentCapabilities(executionDeviceUnavailable ? null : 'codex', deviceId)");
+    expect(popover).toContain('useDeviceProviders(executionDeviceUnavailable ? undefined : deviceId)');
+    expect(popover).toContain('useModelPickerAgents(agent, deviceId, !executionDeviceUnavailable)');
     expect(popover).toContain(
       'providersUnsupported: deviceId ? remoteProviders.unsupported : false',
     );
@@ -74,6 +77,23 @@ describe('remote Orca Worker creation context', () => {
     expect(sessionView).toContain('deviceId={remoteDeviceId}');
     expect(workerPanel).toContain('deviceId={deviceId ?? undefined}');
     expect(workersTabBody).toContain('deviceId: ctx.deviceLinkDeviceId');
+  });
+
+  it.each([
+    [undefined, {}, true],
+    ['peer', { deviceLinkDeviceId: 'peer' }, true],
+    ['peer', undefined, false],
+    [undefined, undefined, false],
+    [undefined, { deviceLinkDeviceId: 'peer' }, false],
+    ['peer', { remoteHostId: 'ssh' }, false],
+    ['peer', { agentDeviceId: 'agent-pc' }, false],
+    [undefined, { remoteHostId: 'ssh' }, false],
+    [sharedTaskHostPeer('st-1', 'peer'), {}, false],
+  ] as const)('gates execution devices in existing session %s / %j: %s', (remoteDeviceId, session, expected) => {
+    const sessionView = read('features/cc-agent/CCAgentSessionView.tsx');
+    const expression = sessionView.match(/executionDevicesEnabled=\{([^}]+)\}/)?.[1];
+    expect(expression).toBeDefined();
+    expect(runInNewContext(expression!, { remoteDeviceId, session, isSharedTaskPeer })).toBe(expected);
   });
 
   it('never uses the controller API key to gate a remote model row', () => {

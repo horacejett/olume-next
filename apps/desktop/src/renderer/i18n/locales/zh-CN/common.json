@@ -16855,6 +16855,8 @@
       "initialTaskPlaceholder": "给这个 Worker 的可选第一条任务",
       "enableCollabTitle": "开启协同",
       "enableCollabSubmit": "开启协同",
+      "leadComputer": "Lead 所在电脑",
+      "deviceUnavailable": "暂不可用",
       "executionDeviceLabel": "运行设备",
       "thisComputer": "本机",
       "deviceOnline": "在线",
