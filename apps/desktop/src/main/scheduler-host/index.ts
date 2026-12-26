@@ -1,3 +1,5 @@
+import { primaryHostTargetIsRemote, withPluginAutomationHost } from './pluginAutomationHostGuard.js';
+import { pluginAutomationAccount } from '../device-link/pluginAutomationHost.desktop.js';
 /**
  * Phase 3: scheduler-host 单例 + 启停。
  *
@@ -176,7 +178,7 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
     notifier,
     getDb: deps.getDb,
   });
-  const runner: ScheduleRunner = {
+  const baseRunner: ScheduleRunner = {
     fire: (schedule, ctx) =>
       withScheduleLock(schedule.id, ctx.signal, () =>
         schedule.executionMode === 'script'
@@ -184,6 +186,8 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
           : promptRunner.fire(schedule, ctx),
       ),
   };
+
+  const runner = withPluginAutomationHost(baseRunner, pluginAutomationAccount);
 
   // 双开让位开关:同一台机器同时跑 dev + release(共用同一 userData/DB)时,
   // 给其中一个实例(通常 dev)设 XDT_SCHEDULER_PASSIVE=1 → 本实例不参与自动触发
@@ -220,10 +224,13 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
       const [row] = await deps
         .getDb()
         .select({ source: sessions.source, agentKind: sessions.agentKind,
-          status: sessions.status, remoteHostId: sessions.remoteHostId, orcaRole: sessions.orcaRole })
+          status: sessions.status, agentDeviceId: sessions.agentDeviceId, remoteHostId: sessions.remoteHostId, orcaRole: sessions.orcaRole })
         .from(sessions)
         .where(eq(sessions.id, targetSessionId))
         .limit(1);
+      if (primaryHostTargetIsRemote(selection, row)) {
+        throw new Error('持久任务必须在选定的自动化主机上运行。');
+      }
       if (isReviewSessionSource(row?.source)) {
         throw new Error('Review tasks cannot be targets of scheduled automations');
       }

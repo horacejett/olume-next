@@ -160,6 +160,7 @@ const activeSessionAvailableMock = vi.fn<(ghostId: string) => boolean>(() => tru
 const dispatchMock = vi.fn<GhostPipeDispatcher['callGhostTool']>(async () => ({ ok: true, result: 'done' }));
 const cardRegisterMock = vi.fn();
 const cardFinalizeMock = vi.fn<(callId: string) => boolean>(() => false);
+const automationOperationMock = vi.fn();
 const uninstallMock = vi.fn(async (_id: string, options: { assertCurrent: () => void }) => { options.assertCurrent(); });
 const setupAssessmentMock = vi.fn((_ghostId: string): GhostSetupAssessment => {
   void _ghostId;
@@ -193,6 +194,7 @@ vi.mock('../../cindy-brain/index.js', () => ({
   getGhostManager: () => forgeSampleManagerMock() ?? ({ list: listMock, managedRootDirs: () => [] }),
   findGhostForInstanceId: (id: string) => listMock().find(ghost => installedGhostStoragePart(ghost as InstalledGhost) === id),
   uninstallGhostAndCleanup: uninstallMock,
+  executeAgentPluginOperation: automationOperationMock,
   ghostForgeForbiddenRootDirs: () => [],
   listAvailableGhostsForAuthorization: () => listMock(),
   findAvailableGhostForAuthorization: (id: string) =>
@@ -3502,7 +3504,7 @@ it.each([false, true])('only marks a teammate setup plan as reauthorization with
 });
 
 describe('plugin lifecycle SDK loopback', () => {
-  it.each([false, true])('dispatches all three tools through desktop handlers (progressive=%s)', async progressiveDisclosure => {
+  it.each([false, true])('dispatches lifecycle tools through desktop handlers (progressive=%s)', async progressiveDisclosure => {
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
     const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
     const initial = manualOnlyGhost();
@@ -3552,6 +3554,12 @@ describe('plugin lifecycle SDK loopback', () => {
         .toMatchObject({ status: 'updated', previous_version: '1.0.0', installed_version: '2.0.0' });
       expect(await invoke('ghost_plugin_settings', { operation: { action: 'get', key: 'status' } }))
         .toMatchObject({ value: 'ready', scope: 'device' });
+      automationOperationMock.mockResolvedValueOnce({ ok: true, revision: 3, deviceId: 'here', isPrimary: true });
+      expect(await invoke('ghost_automation_host', { operation: { action: 'select', revision: 2 } }))
+        .toMatchObject({ revision: 3, deviceId: 'here', isPrimary: true });
+      expect(automationOperationMock).toHaveBeenLastCalledWith(expect.objectContaining({ manifest: expect.objectContaining({
+        version: '2.0.0',
+      }) }), { kind: 'automation-host', operation: { action: 'select', revision: 2 } }, expect.any(Function));
       expect(await invoke('ghost_plugin_uninstall', {}))
         .toMatchObject({ status: 'uninstalled', installed_version: '2.0.0' });
       expect(uninstallMock).toHaveBeenCalledOnce();
@@ -3582,6 +3590,14 @@ describe('remote plugin lifecycle SDK loopback', () => {
       list: () => installed, capture: peer => () => peer === 'requester', captureReceipt: peer => () => peer === 'requester',
       market: { snapshot: vi.fn(), detail: vi.fn(), install: vi.fn() },
       setEnabled: vi.fn(), uninstall: remove,
+      agentOperation: async (ghost, request, current) => {
+        expect(ghost).toBe(installed[0]);
+        expect(current()).toBe(true);
+        if (request.kind === 'inspect') return { ok: true };
+        if (request.kind !== 'automation-host') throw new Error('Unexpected request');
+        const selected = request.operation.action === 'select';
+        return { ok: true, deviceId: selected ? 'target' : null, isPrimary: selected, revision: selected ? 4 : 3 };
+      },
       prepareAgentPluginUninstall: createAgentPluginUninstallPreparer(
         () => installed, ghost => bindAgentPluginUninstall(ghost, () => installed[0], remove),
       ),
@@ -3631,6 +3647,17 @@ describe('remote plugin lifecycle SDK loopback', () => {
           : { name, arguments: args });
         return JSON.parse((result.content as { text: string }[])[0].text);
       };
+      const target = { ghost_id: 'workflow-guide', namespace: null };
+      expect(await invoke('ghost_automation_host', { ...target, operation: { action: 'read' } }))
+        .toMatchObject({ ok: true, revision: 3, execution_device_id: 'target' });
+      expect(confirm).not.toHaveBeenCalled();
+      const select = await invoke('ghost_automation_host', { ...target, operation: { action: 'select', revision: 3 } });
+      expect(select).toMatchObject({ ok: false, errorCode: 'REMOTE_RESULT_UNKNOWN', operation_id: expect.any(String) });
+      expect(confirm.mock.calls[0][2]).toMatchObject({ toolName: 'ghost_automation_host', description: '工作电脑' });
+      await management.drain();
+      expect(await invoke('ghost_plugin_operation', { operation_id: select.operation_id }))
+        .toMatchObject({ ok: true, revision: 4, deviceId: 'target', isPrimary: true });
+      confirm.mockClear();
       const reply = await invoke('ghost_plugin_uninstall', { ghost_id: 'workflow-guide', namespace: null });
       expect(reply).toMatchObject({ ok: false, errorCode: 'REMOTE_RESULT_UNKNOWN', operation_id: expect.any(String) });
       expect(confirm.mock.calls[0][2]).toMatchObject({ title: expect.stringContaining('工作电脑') });

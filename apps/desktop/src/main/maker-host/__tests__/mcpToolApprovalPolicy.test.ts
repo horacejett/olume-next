@@ -252,6 +252,8 @@ describe('desktop MCP approval policy', () => {
     for (const [name, args, policy] of [
       ['ghost_market_update', { ghost_id: 'mail', plugin_id: 'a', release_id: 'v2' }, 'prompt-each-time'],
       ['ghost_plugin_uninstall', { ghost_id: 'mail', namespace: null }, 'prompt-each-time'],
+      ['ghost_automation_host', { ghost_id: 'mail', operation: { action: 'read' } }, 'auto-approve'],
+      ['ghost_automation_host', { ghost_id: 'mail', operation: { action: 'select', revision: 1 } }, 'prompt-each-time'],
       ['ghost_plugin_settings', { ghost_id: 'mail', operation: { action: 'list' } }, 'auto-approve'],
       ['ghost_plugin_settings', { ghost_id: 'mail', operation: { action: 'get' } }, 'prompt-each-time'],
       ['ghost_plugin_settings', { ghost_id: 'mail', operation: { action: 'update' } }, 'prompt-each-time'],

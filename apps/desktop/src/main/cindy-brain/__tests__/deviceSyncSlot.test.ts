@@ -25,14 +25,14 @@ const manifest = {
   entry: 'main.js',
   deviceSync: true,
 };
-function pair() {
+function pair(automationHost?: ConstructorParameters<typeof PluginDeviceSync>[0]['automationHost']) {
   vi.useFakeTimers();
   const frames: Array<{ from: string; to: string; data: unknown }> = [];
   const sides = new Map<string, ReturnType<typeof side>>();
   function side(id: string) {
     let scope = 'owner-a';
     const g = {
-      manifest,
+      manifest: { ...manifest },
       enabled: true,
       namespace: null,
       namespaceState: 'confirmed',
@@ -63,6 +63,7 @@ function pair() {
     const ghosts = [g, other];
     const svc = new PluginDeviceSync({
       scope: () => scope,
+      automationHost,
       keys,
       getGhost: (key) => ghosts.find(ghost => ghost.instanceKey === key) ?? null,
       listGhosts: () => ghosts,
@@ -496,4 +497,99 @@ it('denies sync during revoke persistence and releases the temporary deny on fai
   a.svc.reset(); await fresh;
   const committed = b.access.beginRevocation('a'); b.blocked.add('a'); committed();
   expect(b.access.allowed('a')).toBe(false);
+});
+
+it('coalesces role reads within the current account and bounds simultaneous selections', async () => {
+  const complete: Array<(value: unknown) => void> = [];
+  const read = vi.fn(() => new Promise(resolve => complete.push(resolve)));
+  const { a } = pair(read);
+  a.g.manifest.agent = { schedule: true };
+  const query = () => a.svc.handle('example-sync', { op: 'automationHost' });
+  const choose = () => a.svc.handle('example-sync', { op: 'selectAutomationHost', revision: 0, useThisDevice: true });
+  const reads = [query(), query(), query()];
+  expect(read).toHaveBeenCalledTimes(1);
+  const choice = choose();
+  expect(await choose()).toMatchObject({ errorCode: 'SYNC_BUSY' });
+  expect(await query()).toMatchObject({ errorCode: 'SYNC_BUSY' });
+  complete[1]({ ok: true, revision: 1 });
+  await expect(choice).resolves.toMatchObject({ revision: 1 });
+  complete[0]({ ok: true, revision: 0 });
+  for (const pending of reads) await expect(pending).resolves.toMatchObject({ errorCode: 'SYNC_RESULT_UNKNOWN' });
+  const old = query();
+  a.setScope('owner-b');
+  a.svc.setActive(true);
+  const fresh = query();
+  expect(read).toHaveBeenCalledTimes(4);
+  complete[2]({ ok: true, revision: 1 });
+  await expect(old).resolves.toMatchObject({ errorCode: 'SYNC_RESULT_UNKNOWN' });
+  complete[3]({ ok: true, revision: 0 });
+  await expect(fresh).resolves.toMatchObject({ revision: 0 });
+});
+it('only a confirmed schedule-enabled sync plugin can request its own account role', async () => {
+  const handle = vi.fn(async () => ({ ok: true, selected: false }));
+  const { a } = pair(handle);
+  const request = { op: 'selectAutomationHost', key: 'public/someone-else', revision: 0, useThisDevice: true };
+  expect(await a.svc.handle('example-sync', request)).toMatchObject({ errorCode: 'UNSUPPORTED_CAPABILITY' });
+  a.g.manifest.agent = { schedule: true };
+  expect(await a.svc.handle('example-sync', request)).toMatchObject({ ok: true });
+  expect(handle).toHaveBeenCalledWith(a.g, 'public/example-sync', { revision: 0, useThisDevice: true }, expect.any(Function));
+  expect(await a.svc.handle('example-sync', { ...request, revision: -1 })).toMatchObject({ errorCode: 'INVALID_PARAMS' });
+  expect(handle).toHaveBeenCalledTimes(1);
+});
+
+it.each(['script', 'node'])('allows a resident %s sync plugin to read, switch and clear its host', async (runtime) => {
+  const handle = vi.fn(async () => ({ ok: true, selected: true, isPrimary: false, deviceId: 'b', deviceName: 'b', revision: 2 }));
+  const { a } = pair(handle);
+  if (runtime === 'script') a.g.manifest.launch = 'resident';
+  else a.g.manifest.node = { entry: 'node.cjs', protocol: 'json-rpc-stdio', lifecycle: 'resident' };
+  expect(await a.svc.handle('example-sync', { op: 'automationHost' })).toMatchObject({ ok: true });
+  expect(await a.svc.handle('example-sync', { op: 'selectAutomationHost', revision: 1, useThisDevice: false, targetDeviceId: 'b' }))
+    .toMatchObject({ ok: true, deviceId: 'b' });
+  expect(handle).toHaveBeenLastCalledWith(
+    a.g,
+    'public/example-sync',
+    { revision: 1, useThisDevice: false, targetDeviceId: 'b', targetDeviceName: 'b' },
+    expect.any(Function),
+  );
+  expect(await a.svc.handle('example-sync', { op: 'selectAutomationHost', revision: 2, useThisDevice: false, clearAnyDevice: true }))
+    .toMatchObject({ ok: true });
+  expect(handle).toHaveBeenLastCalledWith(
+    a.g,
+    'public/example-sync',
+    { revision: 2, useThisDevice: false, clearAnyDevice: true },
+    expect.any(Function),
+  );
+  expect(await a.svc.handle('example-sync', { op: 'selectAutomationHost', revision: 1, useThisDevice: true, targetDeviceId: 'b' }))
+    .toMatchObject({ errorCode: 'INVALID_PARAMS' });
+  expect(await a.svc.handle('example-sync', { op: 'selectAutomationHost', revision: 1, useThisDevice: false, targetDeviceId: 'b', clearAnyDevice: true }))
+    .toMatchObject({ errorCode: 'INVALID_PARAMS' });
+  expect(await a.svc.handle('example-sync', { op: 'selectAutomationHost', revision: 1, useThisDevice: false, targetDeviceId: '工作电脑 😀' }))
+    .toMatchObject({ ok: true });
+  expect(handle).toHaveBeenLastCalledWith(a.g, 'public/example-sync',
+    { revision: 1, useThisDevice: false, targetDeviceId: '工作电脑 😀', targetDeviceName: null }, expect.any(Function));
+  for (const targetDeviceId of ['', 'a\0b', '\uD800', 'a'.repeat(129)]) {
+    expect(await a.svc.handle('example-sync', { op: 'selectAutomationHost', revision: 1, useThisDevice: false, targetDeviceId }))
+      .toMatchObject({ errorCode: 'INVALID_PARAMS' });
+  }
+});
+
+it('keeps automationHost polling isolated from bidirectional sync data traffic', async () => {
+  let resolveHost!: (value: unknown) => void;
+  const hostReq = vi.fn(() => new Promise(resolve => { resolveHost = resolve; }));
+  const { a, b, ready, flush } = pair(hostReq);
+  await ready();
+  b.g.manifest.agent = { schedule: true };
+  const hostPending = b.svc.handle('example-sync', { op: 'automationHost' });
+  const aToB = a.svc.handle('example-sync', { op: 'request', peer: 'b', data: 'from-a' });
+  const bToA = b.svc.handle('example-sync', { op: 'request', peer: 'a', data: 'from-b' });
+  await Promise.resolve(); await Promise.resolve(); await flush();
+  expect(b.delivered.map(m => m.data)).toEqual(['from-a']);
+  expect(a.delivered.map(m => m.data)).toEqual(['from-b']);
+  await b.svc.handle('example-sync', { op: 'reply', requestId: b.delivered[0].requestId, data: 'ack-a' });
+  await a.svc.handle('example-sync', { op: 'reply', requestId: a.delivered[0].requestId, data: 'ack-b' });
+  await flush();
+  expect(await aToB).toEqual({ ok: true, data: 'ack-a' });
+  expect(await bToA).toEqual({ ok: true, data: 'ack-b' });
+  resolveHost({ ok: true, revision: 1, selected: true, isPrimary: false, localSchedule: 'none' });
+  expect(await hostPending).toMatchObject({ ok: true, revision: 1 });
 });

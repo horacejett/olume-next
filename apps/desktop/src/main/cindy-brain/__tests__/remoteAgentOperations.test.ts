@@ -447,3 +447,136 @@ it.each(['owner', 'controller', 'plugin'] as const)('binds settings receipts to 
   if (change === 'plugin') ghost.enabled = false;
   await expect(f.invoke('operation', { operationId })).rejects.toThrow();
 });
+
+it('reads back the chosen host and its existing schedule through the device resource protocol', async () => {
+  const f = fixture();
+  const orgCopy = f.ghosts[1];
+  let deviceId = 'desktop-a';
+  let revision = 5;
+  const operation = vi.fn<NonNullable<RemotePluginManagementDeps['agentOperation']>>(async (ghost, request, current) => {
+    expect(ghost).toBe(orgCopy);
+    expect(current()).toBe(true);
+    if (request.kind === 'inspect') return { ok: true };
+    if (request.kind !== 'automation-host') throw new Error('Expected an automation host operation');
+    if (request.operation.action === 'select') {
+      if (request.operation.revision !== revision) return { ok: false, errorCode: 'HOST_CHOICE_CHANGED' };
+      deviceId = 'desktop-b';
+      revision += 1;
+    }
+    return { ok: true, deviceId, revision, schedules: [{ id: 'morning', status: 'active' }] };
+  });
+  f.deps.agentOperation = operation;
+  const remote = createRemotePluginAgent({
+    device: 'desktop-b', assertCurrent: () => {},
+    invoke: async (target, channel, args, options) => {
+      options.preSend();
+      expect(target).toBe('desktop-b');
+      expect(channel).toBe('maker:remote-resources:invoke');
+      const request = parseRemoteActionInvokeRequest(args[0]);
+      if (!request) throw new Error('Invalid device resource request');
+      return { ok: true, result: await f.service.invoke('desktop-a', request) };
+    },
+  });
+  const target = { ghostId: 'weather', namespace: 'org-acme' };
+  const before = await remote.plugin(target, { kind: 'automation-host', operation: { action: 'read' } });
+  expect(before).toMatchObject({ ok: true, deviceId: 'desktop-a', revision: 5 });
+  expect(await remote.plugin(target, { kind: 'automation-host', operation: { action: 'select', revision: 4 } }, async () => true))
+    .toMatchObject({ ok: false, errorCode: 'HOST_CHOICE_CHANGED' });
+  expect(await remote.plugin(target, { kind: 'automation-host', operation: { action: 'select', revision: 5 } }, async () => true))
+    .toMatchObject({ ok: true, deviceId: 'desktop-b', revision: 6, schedules: [{ id: 'morning', status: 'active' }] });
+  expect(await remote.plugin(target, { kind: 'automation-host', operation: { action: 'select', revision: 6 } }, async () => {
+    f.revoke('desktop-a');
+    return true;
+  }))
+    .toMatchObject({ ok: false });
+  expect(operation).toHaveBeenCalledTimes(6);
+});
+
+it.each(['confirmation', 'queued answer'])('releases abandoned automation host confirmation after stopping during %s', async stoppedDuring => {
+  const f = fixture();
+  f.deps.agentOperation = vi.fn(async (_ghost, request) => ({ ok: true, selected: request.kind === 'automation-host' }));
+  const target = { ghostId: 'weather', namespace: 'org-acme' };
+  const request = { kind: 'automation-host', operation: { action: 'select', revision: 5 } } as const;
+  let stopOnDispatch: AbortController | undefined;
+  const invoke: Parameters<typeof createRemotePluginAgent>[0]['invoke'] = async (_device, _channel, args, options) => {
+    const request = args[0] as Parameters<typeof f.service.invoke>[1];
+    if (request.actionId === 'management:answer') stopOnDispatch?.abort();
+    options.preSend();
+    options.beforeDispatch?.();
+    return { ok: true, result: await f.service.invoke('desktop-a', request) };
+  };
+  const abandoned: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const stop = new AbortController();
+    stopOnDispatch = stoppedDuring === 'queued answer' ? stop : undefined;
+    const remoteOptions = {
+      device: 'desktop-b', invoke, signal: stop.signal,
+      assertCurrent: () => stop.signal.throwIfAborted(),
+      assertCleanupCurrent: () => {},
+    };
+    const remote = createRemotePluginAgent(remoteOptions);
+    const result = await remote.plugin(target, request, async () => {
+      if (stoppedDuring === 'queued answer') return true;
+      stop.abort();
+      return false;
+    });
+    expect(result).toMatchObject({ ok: false, errorCode: 'REMOTE_RESULT_UNKNOWN' });
+    abandoned.push(operationIdFrom(result));
+  }
+  stopOnDispatch = undefined;
+  const remote = createRemotePluginAgent({ device: 'desktop-b', invoke, assertCurrent: () => {} });
+  expect(await remote.plugin(target, request, async () => true)).toMatchObject({ ok: true, selected: true });
+  for (const operationId of abandoned) {
+    expect(await f.invoke('operation', { operationId })).toMatchObject({ phase: 'cancelled' });
+  }
+});
+
+it('expires an abandoned automation host confirmation on the execution device', async () => {
+  const f = fixture();
+  f.deps.agentOperation = vi.fn(async () => ({ ok: true }));
+  const ghost = f.ghosts[1];
+  const operationId = 'abandoned-automation-host';
+  const receipt = await f.invoke('begin', {
+    kind: 'agent-write', operationId, expectedInstalledApproval: ghostInstallApprovalToken(ghost.approval),
+    agentRequest: { kind: 'automation-host', operation: { action: 'select', revision: 5 } },
+  }, undefined, installedGhostStoragePart(ghost));
+  expect(receipt.phase).toBe('confirmation');
+
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(await f.invoke('operation', { operationId })).toMatchObject({ phase: 'cancelled' });
+  await expect(f.invoke('answer', { operationId, requestId: receipt.writeConfirmationId, confirmed: true }))
+    .rejects.toMatchObject({ code: 'NOT_FOUND' });
+  expect(f.deps.agentOperation).not.toHaveBeenCalled();
+});
+
+it('preserves an in-flight host selection when the positive answer response is lost', async () => {
+  const f = fixture();
+  let complete!: () => void;
+  const selecting = new Promise<void>(resolve => { complete = resolve; });
+  f.deps.agentOperation = async (_ghost, request, current) => {
+    if (request.kind === 'inspect') return { ok: true };
+    await selecting;
+    return current() ? { ok: true, deviceId: 'desktop-b' } : { ok: false, errorCode: 'MUTATION_CANCELLED' };
+  };
+  const remote = createRemotePluginAgent({
+    device: 'desktop-b', assertCurrent: () => {},
+    invoke: async (_device, _channel, args, options) => {
+      options.preSend();
+      options.beforeDispatch?.();
+      const request = args[0] as Parameters<typeof f.service.invoke>[1];
+      const result = await f.service.invoke('desktop-a', request);
+      if (request.actionId === 'management:answer') {
+        const error = new DeviceLinkError('INVOKE_TIMEOUT', 'answer response lost');
+        error.inFlight = true;
+        throw error;
+      }
+      return { ok: true, result };
+    },
+  });
+  const result = await remote.plugin({ ghostId: 'weather', namespace: 'org-acme' },
+    { kind: 'automation-host', operation: { action: 'select', revision: 5 } }, async () => true);
+  complete();
+  await f.service.drain();
+  expect(result).toMatchObject({ ok: false, errorCode: 'REMOTE_RESULT_UNKNOWN' });
+  expect(await remote.inspectOperation(operationIdFrom(result))).toMatchObject({ ok: true, deviceId: 'desktop-b' });
+});

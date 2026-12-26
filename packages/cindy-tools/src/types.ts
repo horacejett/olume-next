@@ -354,6 +354,7 @@ export type CindyMediaToolRequest =
   | { action: 'request'; invocationId: string; body: Record<string, unknown> }
   | { action: 'poll'; invocationId: string };
 
+export type PluginAutomationHostAction = { action: 'read' } | { action: 'select'; revision: number };
 export type PluginManagementTarget = { ghostId: string; namespace: string | null; device?: string };
 export type PluginUninstallTarget = Omit<PluginManagementTarget, 'namespace'> & {
   namespace?: string | null;
@@ -376,6 +377,7 @@ export interface CindyGhostsMcpDeps {
     pluginId: string; releaseId: string; ghostId: string; namespace: string | null; device?: string;
   }, signal?: AbortSignal): Promise<Record<string, unknown>>;
   uninstallPlugin?(target: PluginUninstallTarget, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  pluginAutomationHost?(target: PluginManagementTarget, operation: PluginAutomationHostAction, signal?: AbortSignal): Promise<Record<string, unknown>>;
   pluginOperationReceipt?(device: string, operationId: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
   pluginSettings?(target: PluginManagementTarget, operation: PluginSettingsAction, signal?: AbortSignal): Promise<Record<string, unknown>>;
   /** Host-owned connection card. No URLs or credentials may be supplied by the model. */

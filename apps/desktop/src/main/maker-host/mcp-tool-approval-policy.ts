@@ -223,9 +223,10 @@ export function getDesktopMcpToolApprovalPolicy(
       return 'prompt-each-time';
     }
   }
-  if (serverName === 'cindy' && toolName === 'ghost_plugin_settings') {
+  if (serverName === 'cindy' && (toolName === 'ghost_plugin_settings' || toolName === 'ghost_automation_host')) {
     const operation = readJsonObject(readJsonObject(toolParams)?.operation);
-    if (operation?.action === 'list') return 'auto-approve';
+    if ((toolName === 'ghost_automation_host' && operation?.action === 'read') ||
+        (toolName === 'ghost_plugin_settings' && operation?.action === 'list')) return 'auto-approve';
     return 'prompt-each-time';
   }
   // This bridge multiplexes independent imported connections and commands with

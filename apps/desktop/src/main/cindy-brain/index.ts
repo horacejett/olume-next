@@ -4,7 +4,10 @@ import { isValidGhostSourceStateArchiveId } from './ghostInstallReceipt.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { PLUGIN_IMPORT_FILTER_EXTENSIONS } from '../../shared/fileTypes.js';
 import { checkGhostSecret } from './runtime/ghostSecretCheck.js';
-import { PluginDeviceSync } from './deviceSyncSlot.js';
+import { PluginDeviceSync, supportsPluginAutomationHost } from './deviceSyncSlot.js';
+import { pluginAutomationHostKey } from '../../shared/pluginIdentity.js';
+import { pluginAutomationAccount } from '../device-link/pluginAutomationHost.desktop.js';
+import { createPluginAutomationHostAccess } from './pluginAutomationHostAccessCore.js';
 import { contactsSyncKeyStore } from '../contacts-sync/keyStore.js';
 import { RemotePluginPreferences } from './remotePluginPreferences.js';
 import { readDeviceLinkSettings } from '../device-link/settings-store.js';
@@ -1159,6 +1162,20 @@ export async function observeLoadedPluginVersion(ghost: InstalledGhost, current:
   return null;
 }
 
+const accessPluginAutomationHost = createPluginAutomationHostAccess({
+  account: pluginAutomationAccount,
+  async confirm(ghost, dialog, current) {
+    const parent = getDeepLinkMainWindow();
+    if (!parent || parent.isDestroyed()) return null;
+    if (!current()) return null;
+    return ensureGhostConfirmDialogBridge().request({
+      ghostId: installedGhostStoragePart(ghost), ghostName: ghost.manifest.name,
+      body: dialog.message, confirmText: dialog.confirmText, cancelText: dialog.cancelText, danger: false,
+    });
+  },
+  t: authorizationText,
+});
+
 export async function executeAgentPluginOperation(
   ghost: InstalledGhost,
   operation: AgentPluginOperation,
@@ -1192,7 +1209,13 @@ export async function executeAgentPluginOperation(
     return executePluginSettings(ghost, operation.operation, authorized,
       request => getGhostPipeDispatcher().callGhostTool(request), canRetainCommit);
   }
-  return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' };
+  if (ghost.namespaceState !== 'confirmed' || ghost.namespace === undefined ||
+      ghost.manifest.deviceSync !== true || !supportsPluginAutomationHost(ghost)) {
+    return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' };
+  }
+  return accessPluginAutomationHost(ghost, pluginAutomationHostKey(ghost.namespace, ghost.manifest.id),
+    operation.operation.action === 'select' ? { revision: operation.operation.revision, useThisDevice: true } : null,
+    authorized, false);
 }
 
 function availableGhosts(): InstalledGhost[] {
@@ -2129,6 +2152,7 @@ export function getGhostRuntime(): GhostRuntime {
 }
 
 export const pluginDeviceSync = new PluginDeviceSync({
+  automationHost: (ghost, key, choice, current) => accessPluginAutomationHost(ghost, key, choice, current, true),
   scope: activeOwnerScopeKey,
   keys: contactsSyncKeyStore,
   getGhost: findGhostForInstanceId,
