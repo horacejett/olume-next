@@ -16,6 +16,7 @@ import {
 import { supportsCodexPersistentEffort } from './version-gates.js';
 import { CodexForkError } from './fork-error.js';
 import { Session } from '../../session.js';
+import { MODEL_REQUEST_SOURCE, MODEL_SUBAGENT_USAGE } from '../shared/tool-lifecycle.js';
 import { withFastModePolicy } from '../shared/fast-mode-policy.js';
 import { AUTO_REVIEW_CONTINUATION_POLICY } from '../shared/continuation-policy.js';
 import { Method, type TurnStartParams } from './app-server/protocol.js';
@@ -2004,6 +2005,143 @@ async function nextEvent(iterator: AsyncIterator<AgentEvent>): Promise<AgentEven
   if (result.done) throw new Error('event stream ended');
   return result.value;
 }
+
+describe('Codex child usage receipts', () => {
+  it.each([
+    { providerId: 'byok-openai-codex' },
+    { providerId: 'openai' },
+  ])('reports $providerId subagent usage without consuming the parent price variant', async ({ providerId }) => {
+    const childModel = providerId === 'openai' ? 'gpt-6.1-sol' : 'byok-openai-codex/gpt-6.1-sol';
+    const observedSubagentIdentities = { 'child-usage': { model: childModel } };
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, method => method === Method.TurnStart ? { turn: { id: 'turn-1' } } : undefined,
+      { observedSubagentIdentities });
+    const resolveUsagePriceVariant = vi.fn(() => 'priority' as const);
+    const handle = await agent.startSession({ sessionId: `child-usage-${providerId}`, providerId,
+      model: childModel, workingDir: '/repo', resolveUsagePriceVariant });
+    const handlers = host.getThreadHandlers()!;
+    const events: AgentEvent[] = [];
+    void (async () => { for await (const event of handle.events()) events.push(event); })();
+    const sending = handle.send({ type: 'user', content: 'hello' });
+    await waitForExpectation(() => expect(host.request.mock.calls.some(([m]) => m === Method.TurnStart)).toBe(true));
+    handlers.turnStarted!({ threadId: 'start-thread-id', turn: { id: 'turn-1' } });
+    handlers.itemStarted!({ threadId: 'start-thread-id', turnId: 'turn-1', item: {
+      id: 'spawn-item', type: 'collabAgentToolCall', tool: 'spawnAgent',
+      senderThreadId: 'start-thread-id', receiverThreadIds: ['child-usage'],
+      status: 'inProgress', agentsStates: [],
+    } });
+    handlers.descendantThreadStarted!({ thread: { id: 'child-usage', parentThreadId: 'start-thread-id', model: childModel } });
+    handlers.descendantNotification!('child-usage', 'turn/started', {
+      threadId: 'child-usage', turn: { id: 'child-turn' },
+    });
+    handlers.descendantNotification!('child-usage', 'thread/tokenUsage/updated', {
+      threadId: 'child-usage', turnId: 'child-turn', tokenUsage: {
+        total: { totalTokens: 35, inputTokens: 30, outputTokens: 5, cachedInputTokens: 10 },
+        last: { totalTokens: 35, inputTokens: 30, outputTokens: 5, cachedInputTokens: 10 },
+      },
+    });
+    await waitForExpectation(() => expect(events.some(e => e.type === 'account_usage' &&
+      (e.data as { type?: string }).type === 'codex/usage_receipt')).toBe(true));
+    const receipt = events.find(e => e.type === 'account_usage' &&
+      (e.data as { type?: string }).type === 'codex/usage_receipt');
+    expect(receipt?.data).toMatchObject({ isSubagent: true, rootTurnId: 'turn-1' });
+    expect(receipt?.turnScope).toBe('background');
+    const { usage: { segments: [child] } } = receipt!.data as { usage: { segments: Record<symbol, unknown>[] } };
+    expect(child![MODEL_SUBAGENT_USAGE]).toEqual({ childId: 'child-usage', includedInTurnTotal: false });
+    expect(child![MODEL_REQUEST_SOURCE]).toEqual({ agent: 'codex', threadId: 'child-usage', turnId: 'child-turn' });
+    expect(JSON.stringify(child)).not.toContain('child-turn');
+    expect((receipt?.data as { usage: { segments: unknown[] } }).usage.segments)
+      .toEqual([expect.objectContaining({ model: childModel, inputTokens: 20, outputTokens: 5, cacheReadTokens: 10, modelConfirmed: true })]);
+    expect(resolveUsagePriceVariant).not.toHaveBeenCalled();
+    handlers.descendantNotification!('child-usage', 'thread/tokenUsage/updated', {
+      threadId: 'child-usage', turnId: 'child-turn', tokenUsage: {
+        total: { totalTokens: 35, inputTokens: 30, outputTokens: 5, cachedInputTokens: 10 },
+        last: { totalTokens: 35, inputTokens: 30, outputTokens: 5, cachedInputTokens: 10 },
+      },
+    });
+    handlers.turnCompleted!({ threadId: 'start-thread-id', turn: { id: 'turn-1', status: 'completed' } });
+    await sending;
+    expect(events.filter(e => e.type === 'account_usage' && e.data.type === 'codex/usage_receipt')).toHaveLength(1);
+    await handle.close();
+  });
+
+  it('excludes inherited usage from a resumed child and reports only the live delta', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+    const handle = await agent.startSession({ sessionId: 'child-fork-usage', providerId: 'openai', model: 'gpt-5.4', workingDir: '/repo' });
+    try {
+      const handlers = host.getThreadHandlers()!;
+      const events: AgentEvent[] = [];
+      void (async () => { for await (const event of handle.events()) events.push(event); })();
+      handlers.descendantThreadStarted!({
+        thread: { id: 'child-sub-1', parentThreadId: 'start-thread-id', model: 'gpt-5.3-codex-spark' },
+      });
+      handlers.descendantNotification!('child-sub-1', 'thread/tokenUsage/updated', {
+        threadId: 'child-sub-1',
+        turnId: 'parent-turn-old',
+        tokenUsage: {
+          total: { totalTokens: 10_000, inputTokens: 9_000, cachedInputTokens: 5_000, outputTokens: 1_000, reasoningOutputTokens: 0 },
+          last: { totalTokens: 2_000, inputTokens: 1_800, cachedInputTokens: 1_000, outputTokens: 200, reasoningOutputTokens: 0 },
+        },
+      });
+      handlers.descendantNotification!('child-sub-1', 'turn/started', {
+        threadId: 'child-sub-1',
+        turn: { id: 'child-live-turn' },
+      });
+      handlers.descendantNotification!('child-sub-1', 'thread/tokenUsage/updated', {
+        threadId: 'child-sub-1',
+        turnId: 'child-live-turn',
+        tokenUsage: {
+          total: { totalTokens: 10_500, inputTokens: 9_400, cachedInputTokens: 5_100, outputTokens: 1_100, reasoningOutputTokens: 10 },
+          last: { totalTokens: 500, inputTokens: 400, cachedInputTokens: 100, outputTokens: 100, reasoningOutputTokens: 10 },
+        },
+      });
+      const receipts = () => events.filter(event => event.type === 'account_usage' && event.data.type === 'codex/usage_receipt');
+      await waitForExpectation(() => expect(receipts()).toHaveLength(1));
+      expect(receipts()[0]!.data.usage).toMatchObject({
+        promptTokens: 300,
+        completionTokens: 100,
+        cachedTokens: 100,
+      });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it('keeps new child receipts distinct when the same Codex session resumes twice', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+    const readReceipt = async (turnId: string) => {
+      const handle = await agent.startSession({
+        sessionId: 'child-usage-resume', resumeSessionId: '123e4567-e89b-12d3-a456-426614174000',
+        providerId: 'openai', model: 'gpt-5.4', workingDir: '/repo',
+      });
+      try {
+        const handlers = host.getThreadHandlers()!;
+        const threadId = 'same-child';
+        handlers.descendantThreadStarted!({ thread: { id: threadId, parentThreadId: 'resume-thread-id' } });
+        handlers.descendantNotification!(threadId, 'turn/started', { threadId, turn: { id: turnId } });
+        const usage = { totalTokens: 35, inputTokens: 30, outputTokens: 5, cachedInputTokens: 10 };
+        handlers.descendantNotification!(threadId, 'thread/tokenUsage/updated', {
+          threadId, turnId, tokenUsage: { total: usage, last: usage },
+        });
+        for await (const event of handle.events()) {
+          if (event.type !== 'account_usage') continue;
+          const data = event.data as { type: string; isSubagent?: boolean; usage: { segments: { id: string }[] } };
+          if (data.type === 'codex/usage_receipt' && data.isSubagent) return data.usage.segments[0]!.id;
+        }
+        throw new Error('Missing child usage receipt');
+      } finally {
+        await handle.close();
+      }
+    };
+    const first = await readReceipt('first');
+    const second = await readReceipt('second');
+    expect(first).toMatch(/^codex-child:/);
+    expect(second).toMatch(/^codex-child:/);
+    expect(second).not.toBe(first);
+  });
+});
 
 describe('CodexAgent permissions', () => {
   it('graceful stop sends only turn/interrupt for the current turn', async () => {

@@ -8076,6 +8076,7 @@ export type GhostActivityEventName =
 export type GhostDidEventName =
   | 'did-turn-start'
   | 'did-turn-end'
+  | 'did-subagent-usage'
   | 'did-session-created'
   | 'did-session-archived'
   | 'did-session-switched'
@@ -8101,6 +8102,29 @@ export interface GhostEventTurnEndData extends GhostEventTurnStartData {
     cacheReadTokens?: number;
     cacheCreationTokens?: number;
   };
+}
+
+export interface GhostEventSubagentUsageData extends GhostEventTurnStartData {
+  requests: GhostTurnUsageSegment[];
+}
+
+export interface GhostTurnUsageSegment {
+  agentRole?: 'main' | 'subagent';
+  subagentId?: string;
+  usageId?: string;
+  includedInTurnTotal?: boolean;
+  requestId?: string;
+  requestStartedAt?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+  cacheCreate1hTokens?: number;
+  reasoningTokens?: number;
+  model?: string;
+  modelConfirmed?: boolean;
+  complete?: boolean;
+  requestBoundaryUnknown?: boolean;
 }
 
 /** did-session-* 载荷。 */
@@ -8143,7 +8167,7 @@ export type GhostEventActivityData = GhostEventThinkingData | GhostEventInteract
 
 /** 所有 did- 旁听事件共享的安全元数据载荷。 */
 export type GhostDidEventData =
-  GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
+  GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
 
 export type GhostMessageHookData = { sessionId: string; text: string; model?: string };
 

@@ -143,6 +143,17 @@ async function copyStagedRipgrep(
 
 export type PiSubagentRunState = 'queued' | 'running' | 'completed' | 'failed' | 'stopped';
 
+export interface PiSubagentUsageSegmentStatus {
+  id: string;
+  model?: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cost: number;
+  requestedAt?: number;
+}
+
 export interface PiSubagentTaskStatus {
   childId: string;
   sessionId: string;
@@ -160,6 +171,7 @@ export interface PiSubagentTaskStatus {
     cacheWrite?: number;
     cost?: number;
   };
+  usageSegments?: PiSubagentUsageSegmentStatus[];
   output?: string;
   outputTruncated?: boolean;
   /** Final assistant response, distinct from intermediate output before tools. */
@@ -213,6 +225,7 @@ export interface PiSubagentRunStatus {
     cacheWrite?: number;
     cost?: number;
   };
+  usageSegments?: PiSubagentUsageSegmentStatus[];
   transcriptPath?: string;
   resultPath?: string;
   tasks: PiSubagentTaskStatus[];
@@ -809,6 +822,37 @@ function isState(value: unknown): value is PiSubagentRunState {
     || value === 'stopped';
 }
 
+function parseUsageSegments(raw: unknown): PiSubagentUsageSegmentStatus[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const segments: PiSubagentUsageSegmentStatus[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const seg = entry as Record<string, unknown>;
+    if (typeof seg.id !== 'string' || !seg.id.trim()) continue;
+    const input = finiteNonNegative(seg.input) ? seg.input : 0;
+    const output = finiteNonNegative(seg.output) ? seg.output : 0;
+    const cacheRead = finiteNonNegative(seg.cacheRead) ? seg.cacheRead : 0;
+    const cacheWrite = finiteNonNegative(seg.cacheWrite) ? seg.cacheWrite : 0;
+    const cost = finiteNonNegative(seg.cost) ? seg.cost : 0;
+    const model = typeof seg.model === 'string' && seg.model.trim() ? seg.model.trim() : undefined;
+    const requestedAt =
+      typeof seg.requestedAt === 'number' && Number.isFinite(seg.requestedAt) && seg.requestedAt > 0
+        ? seg.requestedAt
+        : undefined;
+    segments.push({
+      id: seg.id.trim(),
+      ...(model ? { model } : {}),
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      cost,
+      ...(requestedAt !== undefined ? { requestedAt } : {}),
+    });
+  }
+  return segments;
+}
+
 function parseStatus(value: unknown, expectedRunId: string): PiSubagentRunStatus | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
@@ -833,9 +877,18 @@ function parseStatus(value: unknown, expectedRunId: string): PiSubagentRunStatus
       || !task.agent
       || !isState(task.status)
     ) return null;
-    tasks.push(value as PiSubagentTaskStatus);
+    const taskSegments = parseUsageSegments(task.usageSegments);
+    tasks.push({
+      ...(task as unknown as PiSubagentTaskStatus),
+      ...(taskSegments !== undefined ? { usageSegments: taskSegments } : {}),
+    });
   }
-  return { ...(value as PiSubagentRunStatus), tasks };
+  const usageSegments = parseUsageSegments(raw.usageSegments);
+  return {
+    ...(value as PiSubagentRunStatus),
+    ...(usageSegments !== undefined ? { usageSegments } : {}),
+    tasks,
+  };
 }
 
 async function readSmallJson(file: string): Promise<unknown> {
@@ -870,14 +923,14 @@ export const PI_SUBAGENT_IDLE_POLL_MS = 2_000;
 /** Background polling consumes one bounded status at a time, not Promise.all(history). */
 export async function* scanPiSubagentRuns(
   root: string,
-  options: { latestPerTask?: boolean } = {},
+  options: { latestPerTask?: boolean; onRead?: (status: PiSubagentRunStatus) => void | Promise<void> } = {},
 ): AsyncGenerator<PiSubagentRunStatus> {
   if (options.latestPerTask) {
     // Directory order is not generation order. Select using small identities
     // first so an old run cannot publish a result/approval before its successor.
     // Re-read only the selected payloads instead of retaining every output.
     const newest = new Map<string, { runId: string; startedAt: number }>();
-    for await (const status of scanPiSubagentRuns(root)) {
+    for await (const status of scanPiSubagentRuns(root, { onRead: options.onRead })) {
       const previous = newest.get(status.taskId);
       if (!previous || status.startedAt > previous.startedAt
         || (status.startedAt === previous.startedAt && status.runId.localeCompare(previous.runId) > 0)) {
@@ -905,7 +958,10 @@ export async function* scanPiSubagentRuns(
     try {
       status = parseStatus(await readSmallJson(path.join(root, entry.name, 'status.json')), entry.name);
     } catch { continue; }
-    if (status && !isPiSubagentRunStale(status, Date.now())) yield status;
+    if (status && !isPiSubagentRunStale(status, Date.now())) {
+      await options.onRead?.(status);
+      yield status;
+    }
   }
 }
 

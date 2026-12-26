@@ -144,7 +144,8 @@ import {
   type AutoReviewDecision,
 } from '../shared/auto-review-decision.js';
 import type { ReviewableAction } from '../shared/auto-review.js';
-import { UsageTracker } from '../shared/usage-tracker.js';
+import { UsageTracker, type UsageSegment } from '../shared/usage-tracker.js';
+import { MODEL_REQUEST_SOURCE, MODEL_SUBAGENT_USAGE } from '../shared/tool-lifecycle.js';
 import { attachLiveGeneration, sampleGenerationDuration } from '../shared/live-generation-snapshot.js';
 import { getDefaultImageResizer } from '../shared/image-resizer.js';
 import { formatManagedImageReferences } from '../shared/managed-image-reference.js';
@@ -1867,6 +1868,185 @@ function composeTurnDiffBlocks(
 }
 
 // ── Agent 实现 ────────────────────────────────────────────────────────────────
+
+export interface CodexUsageSegmentCounts extends Pick<UsageSegment, 'requestBoundaryUnknown'> {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreateTokens: number;
+  reasoningTokens: number;
+}
+
+function nonNegUsageCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function cloneCodexUsageBreakdown(breakdown: TokenUsageBreakdown): TokenUsageBreakdown {
+  return {
+    totalTokens: nonNegUsageCount(breakdown.totalTokens),
+    inputTokens: nonNegUsageCount(breakdown.inputTokens),
+    cachedInputTokens: nonNegUsageCount(breakdown.cachedInputTokens),
+    ...(breakdown.cacheWriteInputTokens !== undefined
+      ? { cacheWriteInputTokens: nonNegUsageCount(breakdown.cacheWriteInputTokens) }
+      : {}),
+    outputTokens: nonNegUsageCount(breakdown.outputTokens),
+    reasoningOutputTokens: nonNegUsageCount(breakdown.reasoningOutputTokens),
+  };
+}
+
+export function reconcileCodexUsageBreakdown(
+  previous: TokenUsageBreakdown | undefined,
+  cumulativeTotal: TokenUsageBreakdown,
+  last: TokenUsageBreakdown | undefined,
+): { segments: CodexUsageSegmentCounts[]; nextCursor: TokenUsageBreakdown | null } {
+  const lastInputTotal = nonNegUsageCount(last?.inputTokens);
+  const lastCached = nonNegUsageCount(last?.cachedInputTokens);
+  const lastCacheWrite = nonNegUsageCount(last?.cacheWriteInputTokens);
+  const lastUncached = Math.max(0, lastInputTotal - lastCached - lastCacheWrite);
+  const lastOutput = nonNegUsageCount(last?.outputTokens);
+  const lastReasoning = nonNegUsageCount(last?.reasoningOutputTokens);
+  const hasBillableLast =
+    lastInputTotal > 0 ||
+    lastCached > 0 ||
+    lastCacheWrite > 0 ||
+    lastOutput > 0 ||
+    lastReasoning > 0;
+  const lastSegment: CodexUsageSegmentCounts = {
+    inputTokens: lastUncached,
+    outputTokens: lastOutput,
+    cacheReadTokens: lastCached,
+    cacheCreateTokens: lastCacheWrite,
+    reasoningTokens: lastReasoning,
+  };
+
+  const totalTokens = nonNegUsageCount(cumulativeTotal.totalTokens);
+  const totalInputTotal = nonNegUsageCount(cumulativeTotal.inputTokens);
+  const totalCached = nonNegUsageCount(cumulativeTotal.cachedInputTokens);
+  const totalCacheWrite = nonNegUsageCount(cumulativeTotal.cacheWriteInputTokens);
+  const totalOutput = nonNegUsageCount(cumulativeTotal.outputTokens);
+  const totalReasoning = nonNegUsageCount(cumulativeTotal.reasoningOutputTokens);
+  const hasAnyTotal =
+    totalTokens > 0 ||
+    totalInputTotal > 0 ||
+    totalCached > 0 ||
+    totalCacheWrite > 0 ||
+    totalOutput > 0 ||
+    totalReasoning > 0;
+
+  if (!previous) {
+    if (!hasBillableLast || !hasAnyTotal) return { segments: [], nextCursor: null };
+    return {
+      segments: [lastSegment],
+      nextCursor: cloneCodexUsageBreakdown(cumulativeTotal),
+    };
+  }
+
+  const prevTokens = nonNegUsageCount(previous.totalTokens);
+  const prevInputTotal = nonNegUsageCount(previous.inputTokens);
+  const prevCached = nonNegUsageCount(previous.cachedInputTokens);
+  const prevCacheWrite = nonNegUsageCount(previous.cacheWriteInputTokens);
+  const prevOutput = nonNegUsageCount(previous.outputTokens);
+  const prevReasoning = nonNegUsageCount(previous.reasoningOutputTokens);
+
+  const deltaInputTotal = Math.max(0, totalInputTotal - prevInputTotal);
+  const deltaCached = Math.max(0, totalCached - prevCached);
+  const deltaCacheWrite = Math.max(0, totalCacheWrite - prevCacheWrite);
+  const deltaUncached = Math.max(0, deltaInputTotal - deltaCached - deltaCacheWrite);
+  const deltaOutput = Math.max(0, totalOutput - prevOutput);
+  const deltaReasoning = Math.max(0, totalReasoning - prevReasoning);
+  const deltaBillableSum = deltaUncached + deltaOutput + deltaCached + deltaCacheWrite;
+  const hasComponentAdvance =
+    deltaInputTotal > 0 ||
+    deltaCached > 0 ||
+    deltaCacheWrite > 0 ||
+    deltaOutput > 0 ||
+    deltaReasoning > 0;
+  const hasTotalAdvance = totalTokens > prevTokens;
+
+  if (!hasComponentAdvance && !hasTotalAdvance) {
+    return { segments: [], nextCursor: null };
+  }
+
+  const nextCursor: TokenUsageBreakdown = {
+    totalTokens: Math.max(prevTokens, totalTokens),
+    inputTokens: Math.max(prevInputTotal, totalInputTotal),
+    cachedInputTokens: Math.max(prevCached, totalCached),
+    ...(previous.cacheWriteInputTokens !== undefined || cumulativeTotal.cacheWriteInputTokens !== undefined
+      ? { cacheWriteInputTokens: Math.max(prevCacheWrite, totalCacheWrite) }
+      : {}),
+    outputTokens: Math.max(prevOutput, totalOutput),
+    reasoningOutputTokens: Math.max(prevReasoning, totalReasoning),
+  };
+
+  if (deltaBillableSum > 0) {
+    if (hasBillableLast) {
+      if (
+        deltaUncached === lastUncached &&
+        deltaOutput === lastOutput &&
+        deltaCached === lastCached &&
+        deltaCacheWrite === lastCacheWrite
+      ) {
+        return { segments: [lastSegment], nextCursor };
+      }
+      if (
+        deltaUncached >= lastUncached &&
+        deltaOutput >= lastOutput &&
+        deltaCached >= lastCached &&
+        deltaCacheWrite >= lastCacheWrite
+      ) {
+        const gapSegment: CodexUsageSegmentCounts = {
+          requestBoundaryUnknown: true,
+          inputTokens: deltaUncached - lastUncached,
+          outputTokens: deltaOutput - lastOutput,
+          cacheReadTokens: deltaCached - lastCached,
+          cacheCreateTokens: deltaCacheWrite - lastCacheWrite,
+          reasoningTokens: Math.max(0, deltaReasoning - lastReasoning),
+        };
+        const hasGap =
+          gapSegment.inputTokens > 0 ||
+          gapSegment.outputTokens > 0 ||
+          gapSegment.cacheReadTokens > 0 ||
+          gapSegment.cacheCreateTokens > 0 ||
+          gapSegment.reasoningTokens > 0;
+        return {
+          segments: hasGap ? [gapSegment, lastSegment] : [lastSegment],
+          nextCursor,
+        };
+      }
+    }
+    return {
+      segments: [{
+        requestBoundaryUnknown: true,
+        inputTokens: deltaUncached,
+        outputTokens: deltaOutput,
+        cacheReadTokens: deltaCached,
+        cacheCreateTokens: deltaCacheWrite,
+        reasoningTokens: deltaReasoning,
+      }],
+      nextCursor,
+    };
+  }
+
+  if (deltaReasoning > 0) {
+    return {
+      segments: [{
+        requestBoundaryUnknown: true,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreateTokens: 0,
+        reasoningTokens: deltaReasoning,
+      }],
+      nextCursor,
+    };
+  }
+
+  if (hasTotalAdvance && hasBillableLast) {
+    return { segments: [lastSegment], nextCursor };
+  }
+
+  return { segments: [], nextCursor: null };
+}
 
 export class CodexAgent extends BaseAgent {
   readonly kind = 'codex' as const;
@@ -4521,9 +4701,14 @@ assertRouteCurrent();
       string,
       { generation: number; total: TokenUsageBreakdown }
     >();
+    const descendantUsageStateByThread = new Map<
+      string,
+      { generation: number; observedLiveTurnIds: Set<string>; cursor?: TokenUsageBreakdown }
+    >();
     const resetAcceptedUsageCursors = (reason: string): void => {
       usageExecutionGeneration += 1;
       acceptedUsageTotalByThread.clear();
+      descendantUsageStateByThread.clear();
       log.info('resetting Codex usage cursors for a new app-server execution generation', {
         generation: usageExecutionGeneration,
         reason,
@@ -4531,6 +4716,57 @@ assertRouteCurrent();
     };
     const nextCodexUsageReceiptId = (prefix: 'codex' | 'codex-child'): string =>
       `${prefix}:${usageHandleId}:${usageExecutionGeneration}:${++codexUsageReceiptSeq}`;
+    const buildCodexReceiptUsagePayload = (segments: UsageSegment[]) => {
+      if (segments.length === 0) return undefined;
+      let promptTokens = 0;
+      let completionTokens = 0;
+      let reasoningTokens = 0;
+      let cachedTokens = 0;
+      let cacheCreationTokens = 0;
+      for (const segment of segments) {
+        promptTokens += segment.inputTokens;
+        completionTokens += segment.outputTokens;
+        reasoningTokens += segment.reasoningTokens ?? 0;
+        cachedTokens += segment.cacheReadTokens ?? 0;
+        cacheCreationTokens += segment.cacheCreateTokens ?? 0;
+      }
+      if (
+        promptTokens === 0 &&
+        completionTokens === 0 &&
+        reasoningTokens === 0 &&
+        cachedTokens === 0 &&
+        cacheCreationTokens === 0
+      ) {
+        return undefined;
+      }
+      return {
+        promptTokens,
+        completionTokens,
+        reasoningTokens,
+        cachedTokens,
+        cacheCreationTokens,
+        segments,
+      };
+    };
+    const emitCodexUsageReceipt = (
+      segments: UsageSegment[],
+      turnId: string | undefined,
+      isSubagent: boolean,
+    ): void => {
+      const usage = buildCodexReceiptUsagePayload(segments);
+      if (!usage) return;
+      eventQueue.push({
+        type: 'account_usage',
+        source: 'codex',
+        ...(isSubagent ? { turnScope: 'background' as const } : {}),
+        data: {
+          type: 'codex/usage_receipt',
+          ...(isSubagent ? { isSubagent: true } : {}),
+          ...(isSubagent && turnId ? { rootTurnId: turnId } : {}),
+          usage,
+        },
+      });
+    };
     /**
      * 已产出过模型内容(item 或 reasoning 增量)的 turn id。
      *
@@ -6267,6 +6503,72 @@ assertRouteCurrent();
         }
       }
 
+      let descendantUsageState = descendantUsageStateByThread.get(childThreadId);
+      if (!descendantUsageState || descendantUsageState.generation !== usageExecutionGeneration) {
+        descendantUsageState = {
+          generation: usageExecutionGeneration,
+          observedLiveTurnIds: new Set<string>(),
+        };
+        descendantUsageStateByThread.set(childThreadId, descendantUsageState);
+      }
+      if ((method === 'turn/started' || isItemNotification) && turnId && descendantUsageState.cursor === undefined) {
+        descendantUsageState.observedLiveTurnIds.add(turnId);
+        if (descendantUsageState.observedLiveTurnIds.size > 32) {
+          const oldest = descendantUsageState.observedLiveTurnIds.values().next().value;
+          if (oldest !== undefined) descendantUsageState.observedLiveTurnIds.delete(oldest);
+        }
+      } else if (method === 'thread/tokenUsage/updated') {
+        const usageParams = params as {
+          turnId?: unknown;
+          tokenUsage?: {
+            total?: TokenUsageBreakdown;
+            last?: TokenUsageBreakdown;
+          };
+        } | null;
+        const cumulativeTotal = usageParams?.tokenUsage?.total;
+        const last = usageParams?.tokenUsage?.last;
+        const usageTurnId = typeof usageParams?.turnId === 'string' && usageParams.turnId
+          ? usageParams.turnId
+          : undefined;
+        if (cumulativeTotal) {
+          if (
+            descendantUsageState.cursor === undefined &&
+            usageTurnId &&
+            !descendantUsageState.observedLiveTurnIds.has(usageTurnId)
+          ) {
+            descendantUsageState.cursor = cloneCodexUsageBreakdown(cumulativeTotal);
+            descendantUsageState.observedLiveTurnIds.clear();
+          } else {
+            const reconciled = reconcileCodexUsageBreakdown(
+              descendantUsageState.cursor,
+              cumulativeTotal,
+              last,
+            );
+            if (reconciled.nextCursor) {
+              descendantUsageState.cursor = reconciled.nextCursor;
+              descendantUsageState.observedLiveTurnIds.clear();
+            }
+            if (reconciled.segments.length > 0) {
+              const rootTurnId = rootTurnIdByDescendantThreadId.get(childThreadId);
+              const trackedModel = subagentLiveCards.getThreadModel(childThreadId);
+              const childModel = observedIdentity?.model ?? trackedModel?.model;
+              const childModelConfirmed = Boolean(observedIdentity?.model?.trim() || trackedModel?.confirmed);
+              const childSegments: UsageSegment[] = reconciled.segments.map((seg) => ({
+                id: nextCodexUsageReceiptId('codex-child'),
+                ...seg,
+                [MODEL_SUBAGENT_USAGE]: { childId: childThreadId, includedInTurnTotal: false },
+                ...(usageTurnId && !seg.requestBoundaryUnknown ? {
+                  [MODEL_REQUEST_SOURCE]: { agent: 'codex', threadId: childThreadId, turnId: usageTurnId },
+                } : {}),
+                ...(childModel ? { model: childModel } : {}),
+                modelConfirmed: childModelConfirmed,
+              }));
+              emitCodexUsageReceipt(childSegments, rootTurnId, true);
+            }
+          }
+        }
+      }
+
       if (method === 'turn/completed') {
         const status = record?.turn && typeof record.turn === 'object'
           ? (record.turn as Record<string, unknown>).status
@@ -6368,6 +6670,7 @@ assertRouteCurrent();
       descendantParentThreadByThreadId.clear();
       rootTurnIdByDescendantThreadId.clear();
       terminalDescendantTurnIds.clear();
+      descendantUsageStateByThread.clear();
       // 与 close() 同规:handle 被终止后子代理卡不会再有消费者。同样先收终态再清 ——
       // 这条路径(thread cleanup failure / 强制 retire)恰恰是最容易留下永久转圈卡的。
       for (const update of subagentLiveCards.drainRunningForShutdown()) emitSubagentCardUpdate(update);
@@ -12202,6 +12505,7 @@ assertRouteCurrent();
         descendantParentThreadByThreadId.clear();
         rootTurnIdByDescendantThreadId.clear();
         terminalDescendantTurnIds.clear();
+        descendantUsageStateByThread.clear();
         stopActiveRolloutPlanFallback();
         resetUpstreamIdleForTurnEnd();
         if (currentTurnId) terminalErroredTurnIds.add(currentTurnId);
@@ -12874,6 +13178,7 @@ assertRouteCurrent();
           descendantParentThreadByThreadId.clear();
           rootTurnIdByDescendantThreadId.clear();
           terminalDescendantTurnIds.clear();
+          descendantUsageStateByThread.clear();
           submittedUserInputByTurn.clear();
           clearAllPendingUserInputInteractions();
           cancelActiveYieldContinuation('transport error');
@@ -13183,6 +13488,7 @@ assertRouteCurrent();
       descendantParentThreadByThreadId.clear();
       rootTurnIdByDescendantThreadId.clear();
       terminalDescendantTurnIds.clear();
+      descendantUsageStateByThread.clear();
       // 会话收口后子代理卡不再有消费者。清状态**之前**必须先把仍在跑的卡收成终态:
       // 之后后代通知永远不会再到,只清内部状态会让渲染端一直留着最后一帧 running,卡片
       // 永久转圈(review)。

@@ -20,6 +20,10 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
+import {
+  MODEL_REQUEST_SOURCE, MODEL_REQUEST_USAGE, MODEL_SUBAGENT_USAGE,
+  type ModelRequestIdentity, type SubagentUsageOrigin,
+} from '@cindy/maker-core/tool-lifecycle';
 
 import { isTurnContinuationBoundaryEvent } from '@cindy/maker-shared/turn-continuation';
 import { eq } from 'drizzle-orm';
@@ -42,6 +46,8 @@ import {
   type GhostEventActivityData,
   type GhostEventInteractionActivityData,
   type GhostEventThinkingData,
+  type GhostEventSubagentUsageData,
+  type GhostTurnUsageSegment,
   type GhostEventTurnEndData,
   type GhostEventTurnStartData,
   type GhostMessageHookData,
@@ -954,9 +960,21 @@ export interface MinimalAgentEvent {
   turnContinuationId?: number;
 }
 
+export function isIndependentChildUsageReceipt(data: unknown): boolean {
+  const receipt = data as {
+    type?: string;
+    isSubagent?: boolean;
+    usage?: { settlementId?: unknown };
+  } | undefined;
+  if (receipt?.type === 'codex/usage_receipt') return receipt.isSubagent === true;
+  return receipt?.type === 'pi/request_usage'
+    && typeof receipt.usage?.settlementId === 'string'
+    && receipt.usage.settlementId.startsWith('pi-subagent:');
+}
 export interface TurnEventSink {
   turnStart(data: GhostEventTurnStartData): void;
   turnEnd(data: GhostEventTurnEndData): void;
+  subagentUsage?(data: GhostEventSubagentUsageData): void;
 }
 
 /**
@@ -1270,6 +1288,104 @@ export class GhostActivityTracker {
   }
 }
 
+const usageSalt = randomUUID();
+
+function projectUsageOrigin(rec: Record<string, unknown>, base?: GhostEventTurnStartData) {
+  if (!base) return;
+  const child = (rec as { [MODEL_SUBAGENT_USAGE]?: SubagentUsageOrigin })[MODEL_SUBAGENT_USAGE];
+  if (child?.childId && typeof rec.id === 'string' && rec.id) {
+    const key = [usageSalt, base.sessionId, base.agent, child.childId];
+    const hash = (parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+    return {
+      agentRole: 'subagent' as const,
+      subagentId: hash(key),
+      usageId: hash([...key, rec.id]),
+      ...(child.includedInTurnTotal !== undefined ? { includedInTurnTotal: child.includedInTurnTotal } : {}),
+    };
+  }
+  if (MODEL_REQUEST_USAGE in rec || MODEL_REQUEST_SOURCE in rec) {
+    return { agentRole: 'main' as const, includedInTurnTotal: true };
+  }
+}
+
+function projectUsageSegmentRow(rec: Record<string, unknown>, base?: GhostEventTurnStartData): GhostTurnUsageSegment {
+  const num = (...keys: string[]): number | undefined => {
+    for (const key of keys) {
+      const value = rec[key];
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+    }
+    return undefined;
+  };
+  const nested =
+    typeof rec.usage === 'object' && rec.usage !== null && !Array.isArray(rec.usage)
+      ? (rec.usage as Record<string, unknown>)
+      : undefined;
+  const nestedNum = (...keys: string[]): number | undefined => {
+    if (!nested) return undefined;
+    for (const key of keys) {
+      const value = nested[key];
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+    }
+    return undefined;
+  };
+  const str = (...keys: string[]): string | undefined => {
+    for (const key of keys) {
+      const value = rec[key];
+      if (typeof value === 'string' && value.length > 0) return value;
+    }
+    return undefined;
+  };
+  const bool = (...keys: string[]): boolean | undefined => {
+    for (const key of keys) {
+      const value = rec[key];
+      if (typeof value === 'boolean') return value;
+    }
+    return undefined;
+  };
+  const inputTokens =
+    num('inputTokens', 'input_tokens', 'promptTokens') ??
+    nestedNum('inputTokens', 'input_tokens', 'promptTokens');
+  const outputTokens =
+    num('outputTokens', 'output_tokens', 'completionTokens') ??
+    nestedNum('outputTokens', 'output_tokens', 'completionTokens');
+  const cacheReadTokens =
+    num('cacheReadTokens', 'cache_read_input_tokens', 'cachedInputTokens', 'cachedTokens') ??
+    nestedNum(
+      'cacheReadTokens',
+      'cache_read_input_tokens',
+      'cachedInputTokens',
+      'cachedTokens',
+    );
+  const cacheCreationTokens =
+    num('cacheCreationTokens', 'cacheCreateTokens', 'cache_creation_input_tokens') ??
+    nestedNum('cacheCreationTokens', 'cacheCreateTokens', 'cache_creation_input_tokens');
+  const cacheCreate1hTokens =
+    num('cacheCreate1hTokens') ?? nestedNum('cacheCreate1hTokens');
+  const reasoningTokens =
+    num('reasoningTokens', 'reasoning_tokens') ?? nestedNum('reasoningTokens', 'reasoning_tokens');
+  const model = str('model', 'usageModel');
+  const modelConfirmed = bool('modelConfirmed');
+  const complete = bool('complete');
+  const requestBoundaryUnknown = bool('requestBoundaryUnknown');
+  const identity = (rec as { [MODEL_REQUEST_USAGE]?: ModelRequestIdentity })[MODEL_REQUEST_USAGE];
+  return {
+    ...projectUsageOrigin(rec, base),
+    ...(identity && !requestBoundaryUnknown
+      ? { requestId: identity.requestId, requestStartedAt: identity.requestStartedAt }
+      : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
+    ...(cacheCreate1hTokens !== undefined ? { cacheCreate1hTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(modelConfirmed !== undefined ? { modelConfirmed } : {}),
+    ...(complete !== undefined ? { complete } : {}),
+    ...(requestBoundaryUnknown !== undefined ? { requestBoundaryUnknown } : {}),
+  };
+}
+
 /** 从终态事件的 usage 里尽力抽 token 数。三种真实形态都认:
  *  cc snake_case(input_tokens/cache_read_input_tokens…)、通用 camelCase、
  *  codex translator 形态(promptTokens/completionTokens/cachedTokens);
@@ -1338,6 +1454,7 @@ function mergeTurnUsage(
 const TURN_END_GRACE_MS = 500;
 
 export class GhostTurnTranslator {
+  private readonly seenChildUsage = new Set<string>();
   /** 状态机:idle →(status true)→ running →(status false)→ closing
    *  →(done/error 定性 | 宽限到期按 interrupted)→ idle。 */
   private state: 'idle' | 'running' | 'closing' = 'idle';
@@ -1370,6 +1487,11 @@ export class GhostTurnTranslator {
       agent: ev.source ?? agent,
       ...(model !== undefined ? { model } : {}),
     };
+
+    if (ev.type === 'account_usage') {
+      if (sink.subagentUsage) this.handleChildUsage(base, ev.data);
+      return;
+    }
 
     if (isTurnContinuationBoundaryEvent(ev)) {
       if (this.state !== 'idle' && ev.type === 'done') {
@@ -1450,6 +1572,33 @@ export class GhostTurnTranslator {
       'interrupted',
       undefined,
     );
+  }
+
+  private handleChildUsage(base: GhostEventTurnStartData, data: unknown) {
+    const receipt = data as {
+      type?: string;
+      isSubagent?: boolean;
+      usage?: { settlementId?: unknown; segments?: unknown };
+    } | undefined;
+    const codex = base.agent === 'codex' && receipt?.type === 'codex/usage_receipt' && receipt.isSubagent === true;
+    const settlementId = receipt?.usage?.settlementId;
+    const pi = base.agent === 'pi' && receipt?.type === 'pi/request_usage'
+      && typeof settlementId === 'string' && settlementId.startsWith('pi-subagent:');
+    const segments = receipt?.usage?.segments;
+    if ((!codex && !pi) || !Array.isArray(segments)) return;
+    const requests: GhostTurnUsageSegment[] = [];
+    for (const segment of segments) {
+      if (!segment || typeof segment !== 'object' || !segment[MODEL_SUBAGENT_USAGE]) continue;
+      const row = projectUsageSegmentRow(segment, base);
+      if (row.includedInTurnTotal !== false || !row.usageId || row.inputTokens === undefined) continue;
+      if (this.seenChildUsage.has(row.usageId)) continue;
+      this.seenChildUsage.add(row.usageId);
+      if (this.seenChildUsage.size > 4096) this.seenChildUsage.delete(this.seenChildUsage.values().next().value!);
+      requests.push(row);
+    }
+    if (!requests.length) return;
+    const event = { sessionId: base.sessionId, agent: base.agent, requests };
+    this.opts.sink.subagentUsage?.(event);
   }
 
   private clearGraceTimer(): void {

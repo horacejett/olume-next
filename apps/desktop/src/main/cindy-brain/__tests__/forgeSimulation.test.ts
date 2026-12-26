@@ -88,6 +88,22 @@ it.each(['did-session-archived', 'did-session-updated', 'did-approval-start', 'd
   },
 );
 
+it('projects independent child receipts only for turn subscribers', async () => {
+  const scenario = {
+    kind: 'event', name: 'did-subagent-usage',
+    data: { agent: 'pi', requests: [{
+      agentRole: 'subagent' as const, usageId: 'row', subagentId: 'child', includedInTurnTotal: false as const, inputTokens: 17,
+    }] },
+  } as const;
+  const simulate = (ghost: InstalledGhost) => simulateForgePlugin({
+    instanceId, scenario: { ...scenario, data: { ...scenario.data, requests: [...scenario.data.requests] } },
+  }, { isCurrent: () => true, readInstall: () => ghost });
+  await expect(simulate(approved)).resolves.toMatchObject({ ok: true, wouldDeliver: true });
+  await expect(simulate({
+    ...approved, manifest: { ...approved.manifest, subscribe: { topics: ['session'] } },
+  })).resolves.toMatchObject({ ok: true, wouldDeliver: false });
+});
+
 it.each(['abort', 'account', 'approval'] as const)('rejects %s changes while buffered events are in flight', async change => {
   const stop = new AbortController();
   let current = true;
