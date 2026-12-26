@@ -9,6 +9,8 @@ import { contactsSyncKeyStore } from '../contacts-sync/keyStore.js';
 import { RemotePluginPreferences } from './remotePluginPreferences.js';
 import { readDeviceLinkSettings } from '../device-link/settings-store.js';
 import { isSharedTaskPeer, isProviderSharePeer } from '@cindy/device-link';
+import { executePluginSettings, type AgentPluginOperation } from './agentPluginManagement.js';
+import { bindAgentPluginUninstall, createAgentPluginUninstallPreparer } from './agentPluginUninstall.js';
 import { RemotePluginManagement, type RemotePluginManagementDeps } from './remotePluginManagement.js';
 import { projectPluginWorkdir, resolvePluginWorkdir } from './remotePluginProjects.js';
 import { takePeerAttachment } from '../device-link/peerAttachmentStore.js';
@@ -1138,6 +1140,59 @@ export function isGhostAvailableForActiveSession(id: string): boolean {
   const identity = parsePluginStoragePart(id) ?? parsePluginInstallRelId(id);
   const ghostId = identity?.ghostId ?? id;
   return !isCindyAccountGhostId(ghostId) || getAppCapabilities().canUseCindyAccountServices;
+}
+
+function getLoadedPluginVersion(ghost: InstalledGhost): string | null {
+  return runtimeSingleton?.isRunningInstall(ghost) || nodeRuntimeBrokerSingleton?.isRunningInstall(ghost)
+    ? ghost.manifest.version
+    : null;
+}
+
+export async function observeLoadedPluginVersion(ghost: InstalledGhost, current: () => boolean): Promise<string | null> {
+  const resident = ghost.enabled && (ghost.manifest.launch === 'resident' || ghost.manifest.node?.lifecycle === 'resident');
+  const deadline = performance.now() + 4_000;
+  while (current()) {
+    const version = getLoadedPluginVersion(ghost);
+    if (version || !resident || performance.now() >= deadline) return version;
+    await new Promise<void>(resolve => setTimeout(resolve, 100));
+  }
+  return null;
+}
+
+export async function executeAgentPluginOperation(
+  ghost: InstalledGhost,
+  operation: AgentPluginOperation,
+  current: () => boolean,
+  canRetainCommit?: () => boolean,
+): Promise<Record<string, unknown>> {
+  const instanceId = installedGhostStoragePart(ghost);
+  const approval = ghostInstallApprovalToken(ghost.approval);
+  if (!current()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+  if (operation.kind === 'inspect') {
+    const stillInstalled = () => {
+      if (!current()) return false;
+      const latest = findGhostForInstanceId(instanceId);
+      return Boolean(latest && latest.manifest.version === ghost.manifest.version &&
+        ghostInstallApprovalToken(latest.approval) === approval);
+    };
+    const loadedVersion = operation.observeRuntime
+      ? await observeLoadedPluginVersion(ghost, stillInstalled)
+      : getLoadedPluginVersion(ghost);
+    if (!stillInstalled()) return { ok: false, errorCode: 'PRECONDITION_FAILED' };
+    return { ok: true, installed_version: ghost.manifest.version, loaded_version: loadedVersion };
+  }
+  const authorized = () => {
+    if (!current()) return false;
+    const latest = findGhostForInstanceId(instanceId);
+    return Boolean(latest?.enabled && latest.approval.state === 'approved' &&
+      ghostInstallApprovalToken(latest.approval) === approval && isGhostAvailableForActiveSession(instanceId));
+  };
+  if (!authorized()) return { ok: false, errorCode: 'PLUGIN_UNAVAILABLE' };
+  if (operation.kind === 'settings') {
+    return executePluginSettings(ghost, operation.operation, authorized,
+      request => getGhostPipeDispatcher().callGhostTool(request), canRetainCommit);
+  }
+  return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY' };
 }
 
 function availableGhosts(): InstalledGhost[] {
@@ -8184,6 +8239,12 @@ export function registerGhostIpc(): void {
     });
   remotePluginManagement = new RemotePluginManagement({
     list: availableGhosts,
+    agentOperation: executeAgentPluginOperation,
+    prepareAgentPluginUninstall: createAgentPluginUninstallPreparer(
+      availableGhosts,
+      ghost => bindAgentPluginUninstall(ghost, findGhostForInstanceId, (id, _approval, assertCurrent) =>
+        uninstallGhostAndCleanup(id, { assertCurrent })),
+    ),
     settingsPage: true,
     preferences: new RemotePluginPreferences({
       auxiliaryModelLabel: () => {
@@ -8223,7 +8284,7 @@ export function registerGhostIpc(): void {
       snapshot: () => requireRemotePluginManagementServices().market.snapshot(),
       detail: id => requireRemotePluginManagementServices().market.detail(id),
       install: async (id, options, prompt, assertCurrent, assertScope) => {
-        await requireRemotePluginManagementServices().market.install(id, options, prompt, assertCurrent, assertScope);
+        return requireRemotePluginManagementServices().market.install(id, options, prompt, assertCurrent, assertScope);
       },
     },
     setEnabled: async (id, enabled, approval, assertCurrent) => { await setGhostEnabledForUser(id, enabled, approval, assertCurrent); },

@@ -847,6 +847,17 @@ export class GhostNodeRuntimeBroker {
     return installedGhostStoragePart(ghost);
   }
 
+  isRunningInstall(ghost: InstalledGhost): boolean {
+    for (const { ghost: loaded, startupPhase, stoppingStartedAt } of this.workers.values()) {
+      if (!startupPhase && stoppingStartedAt === undefined &&
+          GhostNodeRuntimeBroker.instanceId(loaded) === GhostNodeRuntimeBroker.instanceId(ghost) &&
+          loaded.manifest.version === ghost.manifest.version && loaded.dir === ghost.dir &&
+          loaded.approval?.state === 'approved' && ghost.approval?.state === 'approved' &&
+          loaded.approval.revision === ghost.approval.revision) return true;
+    }
+    return false;
+  }
+
   stateOf(ghostId: string): 'off' | 'running' {
     for (const entry of this.workers.values()) {
       if (GhostNodeRuntimeBroker.instanceId(entry.ghost) === ghostId) return 'running';

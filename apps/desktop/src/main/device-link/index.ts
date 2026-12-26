@@ -2148,7 +2148,7 @@ export async function remoteInvoke(
   deviceId: string,
   channel: string,
   args: unknown[],
-  options?: { preSend?: () => void; onRequestWritten?: () => void; background?: boolean },
+  options?: { preSend?: () => void; beforeDispatch?: () => void; onRequestWritten?: () => void; background?: boolean },
 ): Promise<InvokeResultPayload> {
   options?.preSend?.();
   assertNotStandby();

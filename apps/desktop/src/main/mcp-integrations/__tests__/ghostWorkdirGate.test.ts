@@ -3565,6 +3565,95 @@ describe('plugin lifecycle SDK loopback', () => {
   });
 });
 
+describe('remote plugin lifecycle SDK loopback', () => {
+  it.each([false, true])('recovers an uninstall through the device resource gateway (progressive=%s)', async progressiveDisclosure => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const { DeviceLinkError, parseRemoteActionInvokeRequest, REMOTE_RESOURCE_INVOKE_CHANNEL } = await import('@cindy/device-link');
+    const { RemoteResourceRegistry } = await import('../../device-link/remoteResourceRegistry');
+    const { MobilePluginPages } = await import('../../cindy-brain/mobilePageService');
+    const { RemotePluginManagement } = await import('../../cindy-brain/remotePluginManagement');
+    const { bindAgentPluginUninstall, createAgentPluginUninstallPreparer } = await import('../../cindy-brain/agentPluginUninstall');
+    const installed: InstalledGhost[] = [{ ...manualOnlyGhost(), namespace: null, namespaceState: 'confirmed' }];
+    listMock.mockReturnValue([...installed]);
+    uninstallMock.mockClear();
+    const remove = vi.fn(async (_id: string, _approval: string, current: () => void) => {
+      current();
+      installed.pop();
+    });
+    const management = new RemotePluginManagement({
+      list: () => installed, capture: peer => () => peer === 'requester', captureReceipt: peer => () => peer === 'requester',
+      market: { snapshot: vi.fn(), detail: vi.fn(), install: vi.fn() },
+      setEnabled: vi.fn(), uninstall: remove,
+      prepareAgentPluginUninstall: createAgentPluginUninstallPreparer(
+        () => installed, ghost => bindAgentPluginUninstall(ghost, () => installed[0], remove),
+      ),
+    });
+    const registry = new RemoteResourceRegistry();
+    registry.register(new MobilePluginPages({ management } as ConstructorParameters<typeof MobilePluginPages>[0]).provider());
+    let revoked = false;
+    const confirm = vi.fn<NonNullable<CindyGhostsHostDeps['requestHostPermission']>>(
+      async () => ({ kind: 'permission', behavior: 'allow' }),
+    );
+    const deps = getCindyGhostsMcpDeps({ sessionId: 'desktop', sessionInstanceId: 'i', agentKind: 'claude-code', workingDir: WORKDIR }, {
+      requestHostPermission: confirm,
+      getLiveSessionGrantState: liveGrantStateMock,
+      pluginDevices: {
+        getLocalDeviceId: () => 'requester',
+        deviceLabel: () => '工作电脑',
+        captureCaller: () => () => {},
+        captureTarget: () => () => { if (revoked) throw new DeviceLinkError('ACCESS_REVOKED', 'closed'); },
+        invoke: async (device, channel, args, guards) => {
+          expect(device).toBe('target');
+          expect(channel).toBe(REMOTE_RESOURCE_INVOKE_CHANNEL);
+          guards.preSend();
+          const request = parseRemoteActionInvokeRequest(args[0]);
+          if (!request) throw new Error('Invalid request');
+          guards.beforeDispatch?.();
+          const result = await registry.invoke({ controllerDeviceId: 'requester' }, request);
+          if (request.actionId === 'management:answer') {
+            const error = new DeviceLinkError('INVOKE_TIMEOUT', 'confirmed but response lost');
+            error.inFlight = true;
+            throw error;
+          }
+          return { ok: true, result: structuredClone(result) };
+        },
+        withAccountAccess: (_sessionId, work) => work(),
+      },
+    });
+    const server = createCindyGhostsMcpServer({ ...deps, progressiveDisclosure });
+    const client = new Client({ name: 'plugin-peer', version: '1' });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    await client.connect(ct);
+    try {
+      const invoke = async (name: string, extra: Record<string, unknown>) => {
+        const args = { device: 'target', ...extra };
+        const result = await client.callTool(progressiveDisclosure
+          ? { name: 'call_tool', arguments: { name, args } }
+          : { name, arguments: args });
+        return JSON.parse((result.content as { text: string }[])[0].text);
+      };
+      const reply = await invoke('ghost_plugin_uninstall', { ghost_id: 'workflow-guide', namespace: null });
+      expect(reply).toMatchObject({ ok: false, errorCode: 'REMOTE_RESULT_UNKNOWN', operation_id: expect.any(String) });
+      expect(confirm.mock.calls[0][2]).toMatchObject({ title: expect.stringContaining('工作电脑') });
+      await management.drain();
+      const lookup = { operation_id: reply.operation_id };
+      expect(await invoke('ghost_plugin_operation', lookup)).toMatchObject({
+        ok: true, phase: 'succeeded', status: 'uninstalled', execution_device_id: 'target', request_device_id: 'requester',
+      });
+      revoked = true;
+      expect(await invoke('ghost_plugin_operation', lookup)).toMatchObject({ ok: false, errorCode: 'ACCESS_REVOKED' });
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(remove).toHaveBeenCalledOnce();
+      expect(uninstallMock).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
 describe('local Agent plugin uninstall', () => {
   function fixture() {
     const ghost = { ...manualOnlyGhost(), enabled: false };

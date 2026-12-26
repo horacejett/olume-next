@@ -15,6 +15,7 @@ import type { InteractionDecision, InteractionRequest } from '@cindy/maker-core'
 import type { GhostPermissionItem } from '../../shared/ghost.js';
 import {
   GHOST_INSTALL_CONSENT_TOOL_NAME,
+  validRunningEngineTurnCount,
   type GhostInstallConsentRequest,
 } from '../../shared/ghostInstallConsent.js';
 import { t as mainTranslate } from '../i18n.js';
@@ -124,15 +125,18 @@ export function buildGhostInstallConsentInteraction(
   requestId: string,
   request: Omit<GhostInstallConsentRequest, 'requestId'>,
   translate: Translate = mainTranslate,
+  targetDevice?: string,
 ): Extract<InteractionRequest, { kind: 'permission' }> {
   const text = renderGhostInstallConsentText(request, translate);
+  const count = validRunningEngineTurnCount(request.runningEngineTurnCount);
+  const warning = count > 0 ? `更新将中断 ${count} 个正在运行的任务。` : undefined;
   return {
     kind: 'permission',
     requestId,
     toolName: GHOST_INSTALL_CONSENT_TOOL_NAME,
     input: { ghost_id: request.facts.ghostId, version: request.facts.version },
     title: text.title,
-    description: text.description,
+    description: [targetDevice?.replace(/[\r\n]+/g, ' '), warning, text.description].filter(Boolean).join('\n'),
     metadata: { hostOwnedConfirmation: GHOST_INSTALL_CONSENT_HOST_CONFIRMATION },
   };
 }
@@ -159,6 +163,8 @@ const INSTALL_CONSENT_UNDELIVERED_REASONS = new Set([
 export function createTaskInstallConsentPrompt(
   task: { sessionId: string; sessionInstanceId: string } | null,
   requestHostPermission: HostPermissionRequester | undefined,
+  targetDevice?: string,
+  signal?: AbortSignal,
 ): GhostInstallConsentPrompt {
   return async (request) => {
     if (!task || !requestHostPermission) {
@@ -170,8 +176,8 @@ export function createTaskInstallConsentPrompt(
       const decision = await requestHostPermission(
         task.sessionId,
         task.sessionInstanceId,
-        buildGhostInstallConsentInteraction(randomUUID(), request),
-        controller.signal,
+        buildGhostInstallConsentInteraction(randomUUID(), request, mainTranslate, targetDevice),
+        signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       );
       if (!decision || decision.kind !== 'permission') {
         throw new Error('The calling task is no longer active');

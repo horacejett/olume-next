@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isScopedPeer } from '@cindy/device-link';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
-import { readDeviceLinkSettings } from '../device-link/settings-store.js';
+import { readDeviceLinkSettings, readLastKnownDeviceNames } from '../device-link/settings-store.js';
 import { getDeviceId } from '../authManager.js';
 import { withRemotePluginTaskCreation } from '../maker-ipc/remotePluginTaskReturn.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -156,7 +156,7 @@ export interface DesktopMcpProvidersDeps {
     deviceId: string,
     channel: string,
     args: unknown[],
-    options?: { preSend?: () => void; onRequestWritten?: () => void },
+    options?: { preSend?: () => void; beforeDispatch?: () => void; onRequestWritten?: () => void },
   ) => ReturnType<ChatHistoryReaderDeps['invokeRemote']>;
   historyRemote?: import('@cindy/mcps').HistoryRemoteDeps;
   ensureRemoteInboxLink?(deviceId: string, preSend: () => void): Promise<void>;
@@ -1506,6 +1506,9 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
           pluginMarket: getPluginMarketService(),
           pluginDevices: {
             getLocalDeviceId: getDeviceId,
+            deviceLabel: id => readLastKnownDeviceNames()[id] ?? id,
+            captureTarget: deps.captureRemoteControlTargetAccess,
+            invoke: deps.invokeRemote,
             captureCaller: ({ sessionId, sessionInstanceId }) => {
               if (!sessionId || !sessionInstanceId) throw createIpcError('PERMISSION_DENIED', 'Plugin management requires an active task');
               const inputId = getSessionInputProvenance(sessionId).input?.clientId;

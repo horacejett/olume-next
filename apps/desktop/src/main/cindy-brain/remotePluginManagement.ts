@@ -1,26 +1,33 @@
 import { extractIpcError } from '../../shared/ipcError.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { RemoteActionInvokeRequest, RemoteActionInvokeResponse } from '@cindy/device-link';
+import { isSharedTaskPeer, isProviderSharePeer, type RemoteActionInvokeRequest, type RemoteActionInvokeResponse } from '@cindy/device-link';
 import {
+  GHOST_PIPE_CALL_MAX_TOTAL_MS,
   isGhostInstallApprovalToken,
   ghostInstallApprovalToken,
   type InstalledGhost,
 } from '../../shared/ghost.js';
-import { installedGhostStoragePart } from '../../shared/pluginIdentity.js';
+import { deliveryNamespaceFields, installedGhostStoragePart } from '../../shared/pluginIdentity.js';
 import type {
   PluginMarketDetail,
+  PluginMarketInstallResult,
   PluginMarketInstallOptions,
   PluginMarketSnapshot,
 } from '../../shared/pluginMarket.js';
-import type {
-  PluginManagementProject,
-  PluginManagementProjectState,
-  PluginManagementReceipt,
+import {
+  AGENT_PLUGIN_OPERATION_TIMEOUT_MS,
+  type PluginUninstallConfirmation,
+  type PluginManagementProject,
+  type PluginManagementProjectState,
+  type PluginManagementReceipt,
 } from '../../shared/pluginManagement.js';
 import type { GhostInstallConsentPrompt } from './ghostInstallConsent.js';
 import { RemoteResourceRegistryError } from '../device-link/remoteResourceRegistry.js';
 import type { RemotePluginPreferences } from './remotePluginPreferences.js';
 import type { RemotePluginProject } from './remotePluginProjects.js';
+
+import { agentPluginOperationSchema, isAgentWrite, type AgentPluginOperation } from './agentPluginManagement.js';
+import { agentPluginUninstallRequestSchema, type PrepareAgentPluginUninstall } from './agentPluginUninstall.js';
 
 interface Operation {
   peer: string;
@@ -49,6 +56,8 @@ export interface RemotePluginManagementDeps {
   };
   capture(peer: string): () => boolean;
   captureReceipt(peer: string): () => boolean;
+  agentOperation?(ghost: InstalledGhost, request: AgentPluginOperation, current: () => boolean, canRetainCommit?: () => boolean): Promise<Record<string, unknown>>;
+  prepareAgentPluginUninstall?: PrepareAgentPluginUninstall;
   market: {
     snapshot(): Promise<PluginMarketSnapshot>;
     detail(id: string): Promise<PluginMarketDetail>;
@@ -58,7 +67,7 @@ export interface RemotePluginManagementDeps {
       prompt: GhostInstallConsentPrompt,
       assertCurrent: () => void,
       assertScope: () => void,
-    ): Promise<void>;
+    ): Promise<PluginMarketInstallResult | void>;
   };
   setEnabled(
     id: string,
@@ -117,7 +126,14 @@ export class RemotePluginManagement {
   private readonly operations = new Map<string, Operation>();
   // A browsed directory is a transient scope, like the local picker. Do not add a task or recent project.
   private readonly browsedProjects = new Map<string, { project: RemotePluginProject; current(): boolean }>();
+  private readonly inFlight = new Set<Promise<void>>();
   constructor(private readonly deps: RemotePluginManagementDeps) {}
+  activeCount(): number {
+    return this.inFlight.size;
+  }
+  async drain(): Promise<void> {
+    await Promise.allSettled(this.inFlight);
+  }
   private find(id: string): InstalledGhost {
     return this.deps.list().find((g) => installedGhostStoragePart(g) === id) ?? unavailable();
   }
@@ -128,6 +144,18 @@ export class RemotePluginManagement {
   }
   private assertScope(op: Operation): void {
     if (!op.current() || op.abort.signal.aborted) return unavailable();
+  }
+  private async confirmAgentWrite(op: Operation, uninstallTarget?: PluginUninstallConfirmation) {
+    const confirmation = new Promise<boolean>(resolve => {
+      op.receipt = {
+        operationId: op.receipt.operationId, phase: 'confirmation', writeConfirmationId: randomUUID(),
+        ...(uninstallTarget ? { uninstallTarget } : {}),
+      };
+      op.answer = resolve;
+    });
+    const timeout = setTimeout(() => op.answer?.(false), AGENT_PLUGIN_OPERATION_TIMEOUT_MS);
+    timeout.unref?.();
+    return confirmation.finally(() => clearTimeout(timeout));
   }
   private async project(id: string, peer: string): Promise<RemotePluginProject> {
     const browsed = this.browsedProjects.get(peer);
@@ -174,10 +202,18 @@ export class RemotePluginManagement {
     peer: string,
     request: RemoteActionInvokeRequest,
   ): Promise<RemoteActionInvokeResponse> {
+    if (isSharedTaskPeer(peer) || isProviderSharePeer(peer)) return unavailable();
     this.prune();
     const input = request.input ?? {};
     const result = (value: unknown): RemoteActionInvokeResponse => ({ effects: [], result: value });
     if (request.actionId === 'management:snapshot') {
+      if (input.read === 'capabilities' && Object.keys(input).length === 1) {
+        if (!this.deps.capture(peer)()) return unavailable();
+        return result({
+          ...(this.deps.agentOperation ? { agentPluginManagement: true, agentPluginWriteReceipts: true } : {}),
+          ...(this.deps.prepareAgentPluginUninstall ? { agentPluginUninstall: true } : {}),
+        });
+      }
       if (Object.keys(input).length) return invalid();
       const current = this.deps.capture(peer);
       if (!current()) return unavailable();
@@ -263,24 +299,50 @@ export class RemotePluginManagement {
       if (!current()) return unavailable();
       return result(detail);
     }
+    if (request.actionId === 'management:agent-plugin') {
+      if (!this.deps.agentOperation) {
+        throw new RemoteResourceRegistryError('UNSUPPORTED_CAPABILITY', '请更新目标电脑上的 OLUME。');
+      }
+      if (Object.keys(input).some(key => !['ghostId', 'namespace', 'request'].includes(key))) return invalid();
+      const id = str(input.ghostId, 32);
+      const namespace = input.namespace === null ? null : str(input.namespace, 128);
+      const parsed = agentPluginOperationSchema.safeParse(input.request);
+      if (!parsed.success) return invalid();
+      if (isAgentWrite(parsed.data)) return invalid();
+      const current = this.deps.capture(peer);
+      if (!current()) return unavailable();
+      const matches = this.deps.list().filter(ghost =>
+        ghost.manifest.id === id && ghost.namespace === namespace && ghost.namespaceState === 'confirmed');
+      if (!current() || matches.length !== 1) return unavailable();
+      const ghost = matches[0]!;
+      const reply = await this.deps.agentOperation(ghost, parsed.data, current);
+      if (!current()) return unavailable();
+      return result(parsed.data.kind === 'inspect' && reply.ok === true
+        ? { ...reply, instanceId: installedGhostStoragePart(ghost), approval: ghostInstallApprovalToken(ghost.approval) }
+        : reply);
+    }
     if (request.actionId === 'management:operation') {
       if (Object.keys(input).some((k) => k !== 'operationId')) return invalid();
       return result(this.operation(peer, str(input.operationId)).receipt);
     }
     if (request.actionId === 'management:answer') {
       if (
-        Object.keys(input).some((k) => !['operationId', 'requestId', 'confirmed'].includes(k)) ||
-        typeof input.confirmed !== 'boolean'
+        Object.keys(input).some((k) => !['operationId', 'requestId', 'confirmed', 'interruptEngineTurns'].includes(k)) ||
+        typeof input.confirmed !== 'boolean' ||
+        (input.interruptEngineTurns !== undefined && input.interruptEngineTurns !== true)
       )
         return invalid();
       const op = this.operation(peer, str(input.operationId));
-      if (!op.answer || op.receipt.consent?.requestId !== input.requestId) return unavailable();
+      if (!op.answer || (op.receipt.consent?.requestId ?? op.receipt.writeConfirmationId) !== input.requestId) return unavailable();
       this.assertScope(op);
+      const requiresInterruption = (op.receipt.consent?.runningEngineTurnCount ?? 0) > 0;
       const answer = op.answer;
       delete op.answer;
       delete op.receipt.consent;
+      delete op.receipt.writeConfirmationId;
+      delete op.receipt.uninstallTarget;
       op.receipt.phase = 'running';
-      answer(input.confirmed);
+      answer(input.confirmed && (!requiresInterruption || input.interruptEngineTurns === true));
       return result(op.receipt);
     }
     if (request.actionId === 'management:cancel') {
@@ -299,6 +361,8 @@ export class RemotePluginManagement {
         (k) =>
           ![
             'operationId',
+            'agentRequest',
+            'uiConsentVersion',
             'kind',
             'pluginId',
             'expectedReleaseId',
@@ -313,8 +377,17 @@ export class RemotePluginManagement {
       return invalid();
     const id = str(input.operationId, 128);
     const kind = str(input.kind, 32);
-    if (!['install', 'enable', 'disable', 'uninstall', 'install-file'].includes(kind))
+    if (!['install', 'enable', 'disable', 'uninstall', 'install-file', 'agent-write'].includes(kind))
       return invalid();
+    const agentUninstall = kind === 'agent-write' ? agentPluginUninstallRequestSchema.safeParse(input.agentRequest).data : undefined;
+    const agentRequest = kind === 'agent-write' && !agentUninstall ? agentPluginOperationSchema.safeParse(input.agentRequest) : undefined;
+    if (kind === 'agent-write' ?
+      (agentUninstall
+        ? (!this.deps.prepareAgentPluginUninstall || request.resourceRef !== undefined ||
+            Object.keys(input).some(key => !['operationId', 'kind', 'agentRequest'].includes(key)))
+        : (!this.deps.agentOperation || !agentRequest?.success || !isAgentWrite(agentRequest.data))) :
+      input.agentRequest !== undefined) return invalid();
+    if (input.uiConsentVersion !== undefined && (input.uiConsentVersion !== 1 || kind !== 'install')) return invalid();
     const projectId = input.projectId === undefined ? undefined : str(input.projectId);
     const projectRevision =
       input.expectedProjectRevision === undefined ? undefined : str(input.expectedProjectRevision);
@@ -325,7 +398,7 @@ export class RemotePluginManagement {
     )
       return invalid();
     const target = request.resourceRef?.id;
-    const fingerprint = JSON.stringify([target ?? null, input]);
+    const fingerprint = createHash('sha256').update(JSON.stringify([target ?? null, input])).digest('hex');
     const previous = this.operations.get(id);
     if (previous) {
       if (previous.peer !== peer || previous.fingerprint !== fingerprint || !previous.visible())
@@ -340,7 +413,7 @@ export class RemotePluginManagement {
     if (target) {
       ghost = this.find(target);
       if (installedApproval !== ghostInstallApprovalToken(ghost.approval)) return unavailable();
-    } else if (!['install', 'install-file'].includes(kind)) return invalid();
+    } else if (!agentUninstall && !['install', 'install-file'].includes(kind)) return invalid();
     const pluginId = kind === 'install' ? str(input.pluginId, 1024) : undefined;
     const releaseId = kind === 'install' ? str(input.expectedReleaseId, 1024) : undefined;
     if (kind === 'install-file' && (!this.deps.installFile || typeof input.attachment !== 'string'))
@@ -354,18 +427,26 @@ export class RemotePluginManagement {
       return unavailable();
     const current = this.deps.capture(peer);
     if (!current()) return unavailable();
+    const visible = this.deps.captureReceipt(peer);
+    const settingReceiptVisible = () => {
+      if (!visible()) return false;
+      if (agentRequest?.data?.kind !== 'settings') return true;
+      const installed = this.deps.list().find(item => installedGhostStoragePart(item) === target);
+      return !!installed?.enabled && installed.approval.state === 'approved' &&
+        ghostInstallApprovalToken(installed.approval) === installedApproval;
+    };
     const op: Operation = {
       peer,
       fingerprint,
       current,
-      visible: this.deps.captureReceipt(peer),
+      visible: settingReceiptVisible,
       abort: new AbortController(),
       receipt: { operationId: id, phase: 'running' },
       timer: setTimeout(() => {
         op.abort.abort();
         op.answer?.(false);
         this.operations.delete(id);
-      }, 15 * 60_000),
+      }, 15 * 60_000 + (kind === 'agent-write' ? GHOST_PIPE_CALL_MAX_TOTAL_MS : 0)),
     };
     op.timer.unref?.();
     this.operations.set(id, op);
@@ -392,12 +473,41 @@ export class RemotePluginManagement {
         };
       });
     };
-    void (async () => {
+    const work = (async () => {
       try {
         assertCurrent();
         switch (kind) {
-          case 'install':
-            await this.deps.market.install(
+          case 'agent-write': {
+            if (agentUninstall) {
+              const prepared = this.deps.prepareAgentPluginUninstall!(agentUninstall.target, assertCurrent);
+              if (!prepared.ok) {
+                op.receipt = { operationId: id, phase: 'failed', value: prepared };
+                return;
+              }
+              if (!await this.confirmAgentWrite(op, prepared.target)) {
+                throw Object.assign(new Error('Uninstall cancelled'), { code: 'MUTATION_CANCELLED' });
+              }
+              await prepared.commit(assertCurrent);
+              op.receipt = { operationId: id, phase: 'succeeded', value: {
+                status: 'uninstalled', ...prepared.target,
+              } };
+              return;
+            }
+            const request = agentRequest!.data!;
+            if (request.kind === 'automation-host') {
+              const confirmed = await this.confirmAgentWrite(op);
+              assertCurrent();
+              if (!confirmed) throw Object.assign(new Error('Selection cancelled'), { code: 'MUTATION_CANCELLED' });
+            }
+            const value = await this.deps.agentOperation!(ghost!, request, () => {
+              try { assertCurrent(); return true; } catch { return false; }
+            }, op.visible);
+            op.receipt = { operationId: id, phase: value.ok === true ? 'succeeded' : 'failed', value };
+            return;
+          }
+          case 'install': {
+            const previousVersion = ghost?.manifest.version;
+            const outcome = await this.deps.market.install(
               pluginId!,
               {
                 expectedReleaseId: releaseId!,
@@ -412,7 +522,26 @@ export class RemotePluginManagement {
               // The installer owns approval checks; this guard survives its directory swap.
               () => this.assertScope(op),
             );
+            if (previousVersion !== undefined && outcome?.ghost) {
+              const installed = outcome.ghost;
+              const installedVersion = installed.manifest.version;
+              const observed = await this.deps.agentOperation?.(
+                installed, { kind: 'inspect', observeRuntime: true },
+                () => op.current() && !op.abort.signal.aborted,
+              ).catch(() => undefined);
+              op.receipt = {
+                operationId: id, phase: 'succeeded',
+                value: {
+                  status: 'update-committed', ghost_id: installed.manifest.id, ...deliveryNamespaceFields(installed),
+                  plugin_id: pluginId, release_id: releaseId,
+                  previous_version: previousVersion, installed_version: installedVersion,
+                  loaded_version: observed?.ok === true && observed.loaded_version === installedVersion ? installedVersion : null,
+                },
+              };
+              return;
+            }
             break;
+          }
           case 'install-file':
             await this.deps.installFile!(
               peer,
@@ -478,6 +607,9 @@ export class RemotePluginManagement {
         delete op.answer;
       }
     })();
+    this.inFlight.add(work);
+    const forget = () => this.inFlight.delete(work);
+    void work.then(forget, forget);
     return result(op.receipt);
   }
 }

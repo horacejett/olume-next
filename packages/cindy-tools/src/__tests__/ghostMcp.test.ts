@@ -2361,6 +2361,7 @@ describe('OLUME MCP transport', () => {
       updateMarket: async () => ({ ok: true }),
       uninstallPlugin: async () => ({ ok: true }),
       pluginSettings: async () => ({ ok: true }),
+      pluginOperationReceipt: async () => ({ ok: true }),
       searchMarket: async () => ({ ok: true, plugins: [] }),
       installMarket: async () => ({ ok: true }),
       connectAccount: async () => ({ ok: true }),
@@ -2372,7 +2373,7 @@ describe('OLUME MCP transport', () => {
 
     const flatList = await flat.client.listTools();
     const progressiveList = await progressive.client.listTools();
-    expect(flatList.tools).toHaveLength(27);
+    expect(flatList.tools).toHaveLength(28);
     expect(progressiveList.tools.map(tool => tool.name).sort()).toEqual(['call_tool', 'list_tools']);
     expect(progressiveList.tools.find(tool => tool.name === 'list_tools')?.annotations).toEqual({
       readOnlyHint: true,
@@ -2685,7 +2686,8 @@ it('routes plugin management with an exact device and namespace through the MCP 
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
   const updateMarket = vi.fn(async () => ({ ok: true }));
   const pluginSettings = vi.fn(async () => ({ ok: true }));
-  const server = createCindyGhostsMcpServer(fakeDeps({ updateMarket, pluginSettings }));
+  const pluginOperationReceipt = vi.fn(async () => ({ ok: true }));
+  const server = createCindyGhostsMcpServer(fakeDeps({ updateMarket, pluginSettings, pluginOperationReceipt }));
   const client = new Client({ name: 'device-plugin-management', version: '1' });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await server.connect(st);
@@ -2717,6 +2719,8 @@ it('routes plugin management with an exact device and namespace through the MCP 
         ghostId: 'weather', namespace: null, device: 'test-device-b',
       }, settings, expect.any(AbortSignal));
     }
+    await client.callTool({ name: 'ghost_plugin_operation', arguments: { device: target.device, operation_id: 'operation-a' } });
+    expect(pluginOperationReceipt).toHaveBeenCalledExactlyOnceWith(target.device, 'operation-a', expect.any(AbortSignal));
     pluginSettings.mockClear();
     for (const operation of [update, { ...update, value: true, revision: '' }]) {
       const result = await client.callTool({ name: 'ghost_plugin_settings', arguments: { ...target, operation } });
