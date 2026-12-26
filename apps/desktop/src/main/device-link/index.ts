@@ -35,6 +35,12 @@ import {
 } from './agentNetLinkedShares.js';
 import { createLinkedShareUpgradeController, type LinkedShareUpgradeController } from './linkedShareUpgrade.js';
 import { desktopInvokeTransferMetrics } from './invokeTransferMetrics';
+import {
+  expireProviderMetadataFreshness,
+  handleProviderMetadataSourcePush,
+  invalidateProviderMetadataContinuity,
+  invokeProviderMetadataContinuity,
+} from './providerMetadataContinuity.js';
 import { watchNetworkChanges } from './networkChanges';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
@@ -419,7 +425,10 @@ let sharedHostSourceEpoch = 0;
 const transportTimeoutReopen = createTransportTimeoutReopenLoop({
   // Local Main→Renderer projection only; the relay and neighboring peers remain online.
   onReset: (deviceId) => broadcast(DEVICE_LINK_PUSH.PEER_LINK_RESET, { deviceId }),
-  onReopened: (deviceId) => broadcast(DEVICE_LINK_PUSH.PEER_LINK_REOPENED, { deviceId }),
+  onReopened: (deviceId) => {
+    expireProviderMetadataFreshness(deviceId);
+    broadcast(DEVICE_LINK_PUSH.PEER_LINK_REOPENED, { deviceId });
+  },
   reopen: async (deviceId) => {
     await openRemoteLink(deviceId);
     // link 重建成功后定向补一次订阅重放:transport-timeout 场景被控端保留了
@@ -993,6 +1002,13 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       handleControllerOffline(change.deviceId, change);
     }
   });
+  const directDataPeers = new Set<string>();
+  const dataPathClient = client;
+  client.onPeerPathChanged(({ deviceId, path }) => {
+    if (client !== dataPathClient) return;
+    if (path === 'direct') directDataPeers.add(deviceId); else directDataPeers.delete(deviceId);
+    if (path === 'direct' && getDeviceLinkStatus() !== 'online') expireProviderMetadataFreshness(deviceId);
+  });
   client.onPeerTransportReset(({ deviceId }) => {
     invalidatePluginOauth(deviceId);
     // Mutual control shares one peer link: a locally exhausted inbound stream
@@ -1032,6 +1048,9 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       resetControllerPresenceFreshness(controllerPresenceFreshness);
       clearControllerPlatforms();
       presenceNameByDevice.clear();
+    }
+    if (status === 'online' && client === dataPathClient) {
+      expireProviderMetadataFreshness(undefined, [...directDataPeers].filter(id => dataPathClient.peekOfflineDirectPath(id)));
     }
     broadcast(DEVICE_LINK_PUSH.STATUS_CHANGED, { status });
     handleContactsDeviceLinkStatusChanged(status === 'online');
@@ -1166,6 +1185,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
 
   // 被控端:接线入站隧道(link-open / invoke / link-close → 本机 handler dispatch)
   setOrdinaryPeerLinkAcceptedListener((deviceId) => {
+    expireProviderMetadataFreshness(deviceId);
     broadcast(DEVICE_LINK_PUSH.PEER_LINK_REOPENED, { deviceId });
   });
   wireInboundDispatch(client);
@@ -1184,6 +1204,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
   // 带上来源 deviceId(src),renderer 据此把事件路由到对应远程设备的 store
   client.onFrame((env: Envelope) => {
     if (!env.src) return;
+    handleProviderMetadataSourcePush(env);
     // 控制端:被控端撤销访问权限会发 link-close('revoked')。据此移除该被控端的项目/对话 +
     // 标记「已撤销」(presence 不变 —— 被控端仍在线且全局允许被控,故必须靠这条信号)。
     if (env.kind === 'link-close') {
@@ -1194,6 +1215,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       // shutdown/revoked/未知新值)都是永久关闭——必须终止已在进行的重开
       // 循环,否则刚被断开的控制链会被退避重试重新建起。
       routeLinkCloseForReopen(reason, transportTimeoutReopen, env.src);
+      if (reason !== 'transport-timeout') invalidateProviderMetadataContinuity(env.src);
       if (reason === 'revoked') {
         // 撤权后在途请求会陆续超时——那不是「设备无响应」,是访问被收回。清熔断并
         // 作废在途结果(翻代),避免 unresponsive 状态与撤权状态并存(对齐 mobile 语义)。
@@ -1582,6 +1604,7 @@ export function getMobileNotifyGeneration(): number {
  * 同进程换账号登录还会把上一账号的控制端串到新账号。
  */
 function teardownActiveLink(): void {
+  invalidateProviderMetadataContinuity();
   stopNetworkSharing?.();
   stopNetworkSharing = null;
   pluginDeviceSync.reset();
@@ -2092,6 +2115,7 @@ export async function openRemoteLink(
 
 /** 控制端解除控制链路。 */
 export function closeRemoteLink(deviceId: string): void {
+  invalidateProviderMetadataContinuity(deviceId);
   linkedShareUpgrade?.cancelPeer(deviceId);
   stopFilePeers(deviceId);
   invalidatePluginOauth(deviceId);
@@ -2164,6 +2188,23 @@ let hostSourceDeviceCache: { deviceId: string | undefined; at: number; value: Me
  *  被控端自身持有执行预算的 channel(desktop-cmd:run)按协议契约放宽隧道超时,
  *  避免与被控端执行超时对撞(见 INVOKE_TIMEOUT_OVERRIDES_MS)。 */
 export async function remoteInvoke(
+  deviceId: string,
+  channel: string,
+  args: unknown[],
+  options?: { preSend?: () => void; beforeDispatch?: () => void; onRequestWritten?: () => void; background?: boolean },
+): Promise<InvokeResultPayload> {
+  // 分享链路保持原有实时权限复核，不让它使用普通同账号设备的目录快照。
+  if (isScopedPeer(deviceId)) return remoteInvokeLive(deviceId, channel, args, options);
+  const closeEpoch = getRemoteLinkCloseEpoch(deviceId);
+  return invokeProviderMetadataContinuity(deviceId, channel, args,
+    () => remoteInvokeLive(deviceId, channel, args, options), () => {
+      if (closeEpoch !== getRemoteLinkCloseEpoch(deviceId) || revokedByRemote.has(deviceId)) return false;
+      try { options?.preSend?.(); assertNotStandby(); assertRemoteControlTargetEnabled(deviceId); return true; }
+      catch { return false; }
+    });
+}
+
+async function remoteInvokeLive(
   deviceId: string,
   channel: string,
   args: unknown[],
