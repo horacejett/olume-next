@@ -32,6 +32,7 @@ import type { FeishuToolScope } from '../shared/channelToolScope';
 import type { ImChannelAdapter, ImOrchestratorConfig } from '../shared/types';
 import { readImDefaultSettings } from '../defaultSettingsStore';
 import { readImChatSettings } from '../shared/chatSettingsStore';
+import { receivedHistoryScope } from '../shared/receivedImageHistory';
 import { claimLegacyImPath, ownerScopedImUserDataPath } from '../ownerScopedStorage';
 import { createLogger } from '../../logger';
 import {
@@ -486,6 +487,40 @@ export function buildFeishuAdapter(
     startFileRecovery: authorize => feishuIm.startReplyFileRecovery(authorize),
     connectedChatForLane: (botId, routeKey) => feishuIm.getStatus().kind === 'connected' && botId === companionId()
       ? feishuLaneFromRoute(feishuIm.getBotAppId() ?? '', routeKey, feishuIm.getOwnerOpenId() ?? undefined) : undefined,
+    groupHistoryAccessFor: (event) => {
+      const lane = decodeFeishuLaneUserId(event.senderId);
+      const speaker = event.speaker;
+      if (!lane || lane.chatId !== event.chatId || !event.invoked || event.protectedContent ||
+          !speaker?.id || (!speaker.isOwner && !event.assertCurrent)) return undefined;
+      if (event.groupContextLane && (event.groupContextLane.chatId !== lane.chatId ||
+          event.groupContextLane.threadId !== lane.threadId)) return undefined;
+      const botId = feishuIm.getBotAppId();
+      const service = feishuIm.getService();
+      const owner = feishuIm.getOwnerOpenId();
+      if (!botId || botId !== event.contextId || !owner || (speaker.isOwner && speaker.id !== owner)) return undefined;
+      const scope = receivedHistoryScope(service, botId, lane.chatId, lane.threadId);
+      const current = feishuIm.captureMessageAccess(() => {
+        event.assertCurrent?.();
+        const status = feishuIm.getStatus();
+        return status.kind === 'connected' && status.appId === botId && feishuIm.getBotAppId() === botId &&
+          feishuIm.getService() === service && feishuIm.getOwnerOpenId() === owner;
+      });
+      if (!current()) return undefined;
+      scope.isCurrent = current;
+      scope.readMessageImages = async (messageId, isCurrent, onStaged) => {
+        if (!current() || !isCurrent()) throw new Error('HISTORY_CONNECTION_CHANGED');
+        const images = await feishuIm.readHistoryImages(
+          messageId,
+          lane.chatId,
+          lane.threadId,
+          () => current() && isCurrent(),
+          onStaged,
+        );
+        if (!current() || !isCurrent()) throw new Error('HISTORY_CONNECTION_CHANGED');
+        return images;
+      };
+      return scope;
+    },
     channelToolScopeFor: (event): FeishuToolScope => {
       const lane = decodeFeishuLaneUserId(event.senderId);
       const requesterIsOwner = lane

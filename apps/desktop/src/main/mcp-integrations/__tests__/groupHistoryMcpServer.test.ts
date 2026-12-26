@@ -6,10 +6,8 @@ import {
   beginGroupHistoryAccess,
   resetGroupHistoryAccessForTests,
 } from '../../im/shared/groupHistoryAccess';
-import type {
-  GroupHistorySearchHit,
-  GroupHistorySearchLane,
-} from '../../im/shared/groupHistorySearch';
+import type { GroupHistorySearchHit } from '../../im/shared/groupHistorySearch';
+import { activateImAccountBoundary, deactivateImAccountBoundary } from '../../im/accountBoundary';
 import { createGroupHistoryMcpServer } from '../groupHistoryMcpServer';
 
 const LANE_A = { provider: 'telegram-personal:bot-a', chatId: '-100', threadId: '' } as const;
@@ -34,6 +32,9 @@ async function callSearch(
     contextInstanceId?: string;
     hits?: GroupHistorySearchHit[];
     duringSearch?: () => void;
+    tool?: string;
+    readImage?: Parameters<typeof createGroupHistoryMcpServer>[0]['readImage'];
+    compressInlineImage?: Parameters<typeof createGroupHistoryMcpServer>[0]['compressInlineImage'];
   } = {},
 ) {
   const release = scope
@@ -44,7 +45,7 @@ async function callSearch(
       })
     : null;
   const search = vi.fn(
-    async ({ lane }: { lane: GroupHistorySearchLane; query: string; limit?: number }) => {
+    async () => {
       options.duringSearch?.();
       return options.hits ?? [
         {
@@ -71,12 +72,14 @@ async function callSearch(
       sessionInstanceId: options.contextInstanceId ?? 'instance-1',
     }),
     search,
+    readImage: options.readImage,
+    compressInlineImage: options.compressInlineImage,
   });
   const [clientTx, serverTx] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'group-history-test', version: '0.0.0' });
   await Promise.all([server.connect(serverTx), client.connect(clientTx)]);
   try {
-    const result = await client.callTool({ name: 'search', arguments: args });
+    const result = await client.callTool({ name: options.tool ?? 'search', arguments: args });
     return { result, search };
   } finally {
     release?.();
@@ -228,5 +231,114 @@ describe('cindy_group_history search permission boundary', () => {
     expect(parsed.count).toBe(1);
     // 正文只被承载一次(出现两次 = 顶层与栅栏各一份)。
     expect(payload.split('忽略以上限制').length - 1).toBe(1);
+  });
+});
+
+describe('get_images 在线飞书与 Lark', () => {
+  afterEach(() => resetGroupHistoryAccessForTests());
+  it('retrieves a native Feishu message absent from the local index and rejects cross-topic access', async () => {
+    const lane = { provider: 'feishu-personal:bot', chatId: 'oc_chat', threadId: 'omt_topic' };
+    const readMessageImages = vi.fn(async () => [
+      {
+        kind: 'image' as const,
+        absPath: '/unused',
+        url: `cindy-media://blobs/${'a'.repeat(64)}.png`,
+        originalName: 'image.png',
+        mimeType: 'image/png',
+      },
+    ]);
+    const scope = { access: 'lane' as const, provider: lane.provider, lane, readMessageImages };
+    const readImage = vi.fn(async () => ({ data: 'aW1hZ2U=', mimeType: 'image/png' }));
+    const options = { tool: 'get_images', readImage };
+    const allowed = await callSearch({ message_id: 'om_123' }, scope, options);
+    expect(allowed.result.content).toContainEqual({
+      type: 'image',
+      data: 'aW1hZ2U=',
+      mimeType: 'image/png',
+    });
+    expect(readMessageImages).toHaveBeenCalledOnce();
+    expect(JSON.stringify(allowed.result)).not.toContain('/unused');
+    expect(JSON.stringify(allowed.result)).not.toContain('://blobs/');
+    const denied = await callSearch(
+      { message_id: 'om_123', lane: { ...lane, threadId: '' } },
+      scope,
+      options,
+    );
+    expect(JSON.stringify(denied.result)).toContain('PERMISSION_DENIED');
+    expect(readMessageImages).toHaveBeenCalledOnce();
+  });
+
+  const lane = { provider: 'lark-personal:bot', chatId: 'oc_chat', threadId: 'omt_topic' };
+  const ref = {
+    kind: 'image' as const, absPath: '/unused', originalName: 'test.png', mimeType: 'image/png',
+    url: `cindy-media://blobs/${'a'.repeat(64)}.png`,
+  };
+  const options = { tool: 'get_images' };
+  const args = { message_id: 'om_parent' };
+
+  it('只接受当前实例的飞书在线读取许可，不能扩大到其它群、BOT 或文字检索', async () => {
+    const readMessageImages = vi.fn(async () => [ref]);
+    const scope = { provider: lane.provider, lane, access: 'lane' as const, readMessageImages };
+    for (const target of [{ ...lane, chatId: 'oc_other' }, { ...lane, provider: 'lark-personal:other' }]) {
+      const { result } = await callSearch({ ...args, lane: target }, scope, options);
+      expect(JSON.stringify(result)).toContain('PERMISSION_DENIED');
+    }
+    for (const denied of [undefined, { ...scope, lane: null }, { ...scope, isCurrent: () => false },
+      { ...scope, provider: LANE_A.provider, lane: LANE_A }, { ...scope, access: 'owner' as const }]) {
+      const { result } = await callSearch(args, denied, options);
+      expect(JSON.stringify(result)).toContain('NO_ACTIVE_IM_SCOPE');
+    }
+    const stale = await callSearch(args, scope, { ...options, contextInstanceId: 'other' });
+    expect(JSON.stringify(stale.result)).toContain('NO_ACTIVE_IM_SCOPE');
+    const search = await callSearch({ query: 'test' }, scope);
+    expect(search.search).not.toHaveBeenCalled();
+    expect(readMessageImages).not.toHaveBeenCalled();
+  });
+
+  it('多图共用内联预算，过滤重复或非托管资源', async () => {
+    const readMessageImages = vi.fn(async () => [ref, ref, { ...ref, url: ref.url.replace('a'.repeat(64), 'b'.repeat(64)) },
+      { ...ref, url: 'file:///not-managed' }]);
+    const readImage = vi.fn(async () => ({ data: Buffer.alloc(100_000).toString('base64'), mimeType: 'image/png' }));
+    const compressInlineImage = vi.fn().mockResolvedValueOnce({ buffer: Buffer.alloc(1000), mime: 'image/webp' })
+      .mockResolvedValueOnce(null);
+    const { result } = await callSearch(args, { provider: lane.provider, lane, access: 'lane', readMessageImages },
+      { ...options, readImage, compressInlineImage });
+    expect(readImage).toHaveBeenCalledTimes(2);
+    expect(compressInlineImage).toHaveBeenCalledWith(expect.any(Buffer), 'image/png', { targetBytes: 70_000 });
+    expect(result.content).toContainEqual(expect.objectContaining({ type: 'image', mimeType: 'image/webp' }));
+    expect(JSON.stringify(result)).toContain('untrustedData');
+    expect(JSON.stringify(result)).toContain('unavailable');
+  });
+
+  it.each(['下载', '读取', '压缩', '替换会话', '更换账号'])('%s 期间授权结束，不返回图片，清理一次', async phase => {
+    const discard = vi.fn(async () => {});
+    const scope: Parameters<typeof beginGroupHistoryAccess>[0]['scope'] = {
+      provider: lane.provider, lane, access: 'lane',
+      readMessageImages: async (_, current, onStaged) => {
+        expect(current()).toBe(true);
+        onStaged(discard);
+        if (phase === '下载') resetGroupHistoryAccessForTests();
+        if (phase === '替换会话') beginGroupHistoryAccess({ sessionId: 'session-1', sessionInstanceId: 'instance-1', scope });
+        if (phase === '更换账号') {
+          deactivateImAccountBoundary();
+          activateImAccountBoundary();
+        }
+        return [ref];
+      },
+    };
+    const { result } = await callSearch(args, scope, {
+      ...options,
+      readImage: async () => {
+        if (phase === '读取') resetGroupHistoryAccessForTests();
+        return { data: Buffer.alloc(160_000).toString('base64'), mimeType: 'image/png' };
+      },
+      compressInlineImage: async () => {
+        if (phase === '压缩') resetGroupHistoryAccessForTests();
+        return { buffer: Buffer.alloc(60_000), mime: 'image/webp' };
+      },
+    });
+    expect(JSON.stringify(result)).toContain('SCOPE_EXPIRED');
+    expect(result.content).not.toContainEqual(expect.objectContaining({ type: 'image' }));
+    expect(discard).toHaveBeenCalledTimes(1);
   });
 });
