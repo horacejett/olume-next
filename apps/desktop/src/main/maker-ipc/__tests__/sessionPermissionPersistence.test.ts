@@ -4,12 +4,11 @@ import { tx as runWorkerTx } from '../../localDb/worker/opHandlers/tx.js';
 
 const h = vi.hoisted(() => ({
   sqlite: null as Database.Database | null,
+  owner: null as object | null,
 }));
 
 vi.mock('../../localDb/client/current.js', () => ({
-  getDbClient: () => ({
-    tx: (name: string, args: unknown) => runWorkerTx(h.sqlite!, { name, args } as never),
-  }),
+  getCurrentDbClientSnapshot: () => h.owner,
 }));
 
 import { persistPermissionModeWithoutRuntime, profilePermissionForSessionMode } from '../sessionPermissionPersistence.js';
@@ -51,6 +50,10 @@ describe('permission persistence without a live runtime', () => {
   beforeEach(() => {
     sqlite = createDatabase();
     h.sqlite = sqlite;
+    h.owner = { client: {
+      query: async (sql: string, params: unknown[]) => sqlite.prepare(sql).all(...params),
+      tx: (name: string, args: unknown) => runWorkerTx(sqlite, { name, args } as never),
+    } };
   });
 
   it('maps only the teammate permission values', () => {

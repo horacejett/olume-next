@@ -10,7 +10,7 @@ export interface SharedPermission {
   settle(decision: InteractionDecision): boolean;
 }
 
-export function createSharedPermission(): SharedPermission {
+export function createSharedPermission(isCurrent?: () => boolean): SharedPermission {
   let decision: InteractionDecision | undefined;
   let resolve!: (value: InteractionDecision) => void;
   const result = new Promise<InteractionDecision>((done) => {
@@ -18,8 +18,10 @@ export function createSharedPermission(): SharedPermission {
   });
   const settle = (value: InteractionDecision) => {
     if (decision || value.kind !== 'permission') return false;
-    decision = value;
-    resolve(value);
+    decision = isCurrent && !isCurrent()
+      ? { kind: 'permission', behavior: 'deny', reason: 'interaction_route_released' }
+      : value;
+    resolve(decision);
     return true;
   };
   return {

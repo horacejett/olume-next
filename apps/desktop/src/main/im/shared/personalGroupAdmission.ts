@@ -4,12 +4,12 @@ import type { PersonalReplyTargetChannel } from '../../../shared/botImConnection
 import { ImAccountScopeClosedError } from '../accountBoundary';
 import { imChatIdOfLane } from './chatLanes';
 import { captureImChatSettingsScope } from './chatSettingsService';
-import { captureImChatMemberGrant } from './chatSettingsStore';
+import { captureImChatMemberGrant, readImChatSettings } from './chatSettingsStore';
 import { imChatSource } from './chatSources';
 import { imChatMemberSettingsBotId, type PersonalGuestGate } from './guestGate';
 
 export interface PersonalGroupAdmission {
-  capture(event: IMMessageEvent): { event: IMMessageEvent; assertCurrent?: () => void } | null;
+  capture(event: IMMessageEvent): { event: IMMessageEvent; assertCurrent?: () => void; memberMode?: 'ask' | 'auto' } | null;
   guestGate?: PersonalGuestGate;
 }
 
@@ -47,11 +47,14 @@ export function createPersonalGroupAdmission(
       const memberBotId = speaker.isOwner ? null : imChatMemberSettingsBotId(channel, contextId);
       const memberCurrent = memberBotId ? captureImChatMemberGrant(channel, memberBotId, chatId) : null;
       if (!speaker.isOwner && !memberCurrent) return null;
+      const groupMode = () => memberBotId && readImChatSettings(channel, memberBotId, chatId)?.permissionMode === 'ask'
+        ? 'ask' : 'auto';
+      const memberMode = memberBotId ? groupMode() : undefined;
       const assertCurrent = () => {
         event.assertCurrent?.();
         assertScope();
         if (!source.connected() || readOwner() !== owner ||
-            memberCurrent?.() === false) {
+            memberCurrent?.() === false || (memberMode && memberMode !== groupMode())) {
           throw new ImAccountScopeClosedError();
         }
       };
@@ -60,7 +63,7 @@ export function createPersonalGroupAdmission(
       // Only Feishu passes the scoped event on to asynchronous history reads.
       return {
         event: channel === 'feishu' ? { ...event, speaker: { ...speaker }, assertCurrent } : event,
-        assertCurrent,
+        assertCurrent, memberMode,
       };
     },
   };

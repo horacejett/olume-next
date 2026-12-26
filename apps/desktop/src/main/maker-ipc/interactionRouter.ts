@@ -51,7 +51,12 @@ export interface InteractionSession {
   setInteractionListener(listener: InteractionResolver | null): void;
 }
 
-type RouteRegistration =
+type RouteRegistration = {
+  /** Main-only scope proof for personal member requests, including pending approvals. */
+  isCurrent?: () => boolean;
+  /** Apply the channel guard before exposing any confirmation, even on Desktop. */
+  permissionGuard?: (request: Extract<InteractionRequest, { kind: 'permission' }>) => InteractionDecision | null;
+} & (
   | {
       route: InteractionRoute & { interactionSurface: 'desktop' };
       handle?: never;
@@ -60,14 +65,13 @@ type RouteRegistration =
   | {
       route: InteractionRoute & { interactionSurface: 'channel-card' | 'headless' };
       handle: InteractionHandler;
-      /** Apply existing channel restrictions before exposing a Desktop mirror. */
-      permissionGuard?: (request: Extract<InteractionRequest, { kind: 'permission' }>) => InteractionDecision | null;
       /**
        * Return true when the routed surface resolved its own handler promise.
        * Otherwise the router resolves the request with its kind-correct fallback.
        */
       onCancel?: (requestId: string, decision: InteractionDecision) => boolean | void;
-    };
+    }
+);
 
 type ActiveRoute = RouteRegistration & {
   token: symbol;
@@ -185,6 +189,9 @@ class SessionInteractionRouter {
           if (pending.routeToken !== active.token) continue;
           const decision = safeDecision(pending.request, reason);
           if (pending.shared) pending.cancel(decision);
+          if (active.isCurrent && active.route.interactionSurface === 'desktop') {
+            callSafely(() => this.desktopCancel?.(requestId, decision));
+          }
           const handledBySurface = callSafely(
             () => active.onCancel?.(requestId, decision) === true,
           ) === true;
@@ -201,6 +208,10 @@ class SessionInteractionRouter {
     }
 
     const active = this.activeRoute;
+    const revoked = () => active?.isCurrent && (
+      this.activeRoute?.token !== active.token || callSafely(active.isCurrent) !== true
+    );
+    if (revoked()) return safeDecision(request, 'interaction_route_released');
     if (request.kind === 'permission' && active?.route.sourceDescription) {
       request = { ...request,
         metadata: { ...request.metadata, imSourceDescription: active.route.sourceDescription },
@@ -212,7 +223,7 @@ class SessionInteractionRouter {
         ? this.desktopHandler
         : active?.handle ?? this.desktopHandler;
     if (!handler) return safeDecision(request, 'no_interaction_route');
-    if (request.kind === 'permission' && active?.route.interactionSurface !== 'desktop' && active && 'permissionGuard' in active) {
+    if (request.kind === 'permission' && active?.permissionGuard) {
       try {
         const blocked = active.permissionGuard?.(request);
         if (blocked) return blocked;
@@ -224,7 +235,7 @@ class SessionInteractionRouter {
     // Desktop-only confirmations retain their existing boundary. Every IM
     // channel using this router automatically shares ordinary tool permissions.
     const shared = request.kind === 'permission' && active?.route.interactionSurface === 'channel-card'
-      ? createSharedPermission() : undefined;
+      ? createSharedPermission(active.isCurrent ? () => !revoked() : undefined) : undefined;
 
     let cancel!: (decision: InteractionDecision) => void;
     let cancelledByRouter = false;
@@ -288,6 +299,10 @@ class SessionInteractionRouter {
       }
       if (signal?.aborted) abort();
       const decision = await Promise.race([shared?.result ?? handled, cancelled]);
+      if (revoked()) {
+        this.notifyState(active?.route, 'cancelled');
+        return safeDecision(request, 'interaction_route_released');
+      }
       this.notifyState(
         active?.route,
         !cancelledByRouter && this.activeRoute?.token === active?.token

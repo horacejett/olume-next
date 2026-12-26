@@ -103,6 +103,10 @@ export async function withSessionRestartLock<T>(
 const SEND_LOCK_WARN_MS = 30_000;
 const SEND_LOCK_BAIL_MS = 5 * 60_000;
 
+export function isSendToSessionLockHeldByCurrentCall(sessionId: string): boolean {
+  return heldLockKeys.getStore()?.get(sessionId)?.active === true;
+}
+
 export function hasSendToSessionLock(sessionId: string): boolean {
   return sendToSessionLocks.has(sessionId);
 }

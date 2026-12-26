@@ -480,7 +480,7 @@ it.each(['feishu', 'wecom'] as const)('requires %s sender proof, exact target an
   deliver(event); // only the original target is approved
   const botKey = imChatMemberSettingsBotId(channel, event.contextId);
   expect(botKey).not.toBe(event.contextId);
-  writeImChatSettings(channel, botKey, event.chatId, { members: true }, null);
+  writeImChatSettings(channel, botKey, event.chatId, { members: true, permissionMode: 'ask' }, null);
   deliver({ ...event, assertCurrent: undefined });
   deliver({ ...event, invoked: false });
   deliver({ ...event, groupContextLane: { chatId: 'oc_other', threadId: '' } });
@@ -497,12 +497,16 @@ it.each(['feishu', 'wecom'] as const)('requires %s sender proof, exact target an
   expect(prepare).toHaveBeenCalledOnce();
   const args = run.mock.calls[0]![0];
   expect(args).toMatchObject({
-    personalGroupMember: true, requesterIsOwner: false, userId: event.senderId,
+    personalGroupMember: true, memberMode: 'ask', requesterIsOwner: false, userId: event.senderId,
     turnPermissionPolicy: { autoReviewContext: { source: 'group', requesterAuthority: 'guest' } },
   });
   if (channel === 'feishu') expect(args.groupHistoryAccess?.isCurrent?.()).toBe(true);
   expect(args.channelToolScope?.requesterIsOwner).toBe(false);
   await expect(args.beforeProviderStart!()).resolves.toBeUndefined();
+  writeImChatSettings(channel, botKey, event.chatId, { permissionMode: 'auto' }, null);
+  expect(args.isInputCurrent?.()).toBe(false);
+  writeImChatSettings(channel, botKey, event.chatId, { permissionMode: 'ask' }, null);
+  expect(args.isInputCurrent?.()).toBe(false);
   await select(channel, 'bot-b');
   deliver(event);
   await select(channel, 'bot-a');

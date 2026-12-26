@@ -127,6 +127,8 @@ export interface RichChannelIM extends TextChannelIM {
     },
   ): Promise<{ messageId: string }>;
 
+  routesOwnerDmCard?(userId: string): boolean;
+
   /** 原地替换一张已发出的交互卡片(spec 全量覆盖)。 */
   updateInteractiveCard(messageId: string, spec: InteractiveCardSpec): Promise<void>;
 

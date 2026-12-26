@@ -156,8 +156,34 @@ pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
   src/main/im/feishu/__tests__/feishuAdapter.test.ts
 ```
 
+## 第八批 · 群成员请求的临时权限、审批和撤销
+
+从 `3cd8f7d949` 对照上游 `v0.1.206`（`ac1bb38cef`，Apache-2.0）和 #23523（`d029a07157`）。移入共享执行策略控制器、主进程策略桥、临时权限、BOT 权限变更排队和投递核验，并复用相应原测。旧版工具名只用于内部识别。保留飞书绑定人群聊的额外确认、企微绑定人的文字确认和各自的收件限制。没有在个人连接上开启群成员收信。
+
+- `personalGroupAdmission → messageHandler → turnRunner → Session.send` 只对已核验的成员请求收紧权限。群里选择「每次询问」则沿用该设置，其他情况最多使用自动审批。已有的逐次询问权限不放宽。仅在同一会话、本轮原有权限未被用户改动时恢复。会话在恢复完成前不能接收新一轮。
+- `botPermissionDispatch` 检查当前账号、BOT、群或话题专线、任务状态及权限版本。在占用会话和消息写入后分别读取，防止过程中归档或更换专线。桌面、插件和无运行实例的权限写入按照 BOT 依次执行。群成员授权或群权限改变后，即使恢复原值，旧输入也会失效。
+- 飞书 SDK 复用上游 `routesOwnerDmCard`。个人成员请求只有在能确认绑定人私聊时才同时展示飞书授权卡。无法确认及企微成员请求只交桌面审批。发卡前丢失绑定、等待审批中撤权时拒绝操作。保留破坏性工具拦截和访客记忆访问确认。桌面当前远程协议无法表达访客记忆策略时沿用全部确认。
+- 本地测试使用真实 `Session`、合成 Pi 适配器、内存 SQLite、模拟飞书与企微。修复前完全访问会话不能携带访客策略启动，撤销操作可留下审批占用，消息入库后专线归档仍能调用模型。三组用例在两个渠道都先失败后通过。覆盖切号、错群、错 BOT、排队、用户自行修改权限、模型失败、卡片绑定人丢失等。另修正了测试中发现的失效通知在切号后仍清理旧表情的问题。
+- 定向测试去重后 23 个文件 614 项通过，其中桌面 597 项、共享策略 13 项、飞书 SDK 4 项。桌面按现有配置检查 22 个变更文件，`maker-shared` 和 `lizi-im` 分包类型检查均通过。ESLint 对比基线没有新增问题，`register.ts` 与 `pluginWriteAccess.test.ts` 仍有 18 项已有未使用符号。未启用真实 IM、生产账号、模型、Electron 或独立 Host。
+
+从仓库根目录在隔离环境复跑本批测试。
+
+```sh
+(cd packages/maker-shared && pnpm exec vitest run src/__tests__/executionPolicy.test.ts)
+(cd packages/lizi-im && pnpm exec vitest run src/feishu/__tests__/outboundLane.test.ts \
+  -t 'reports a private approval|delivers permission cards|ignores deliverToOwnerDm|does not register deliverToOwnerDm')
+(cd apps/desktop && pnpm exec vitest run --maxWorkers=1 --minWorkers=1 \
+  src/main/policy/__tests__/executionPolicyBridgeCore.test.ts \
+  src/main/maker-ipc/__tests__/{botPermissionDispatch,interactionRouter,pluginWriteAccess,sessionPermissionPersistence}.test.ts \
+  src/main/im/shared/__tests__/{personalImBootstrap,guestGate,chatSettingsService,channelToolPolicy,channelGuestToolPolicy}.test.ts \
+  src/main/im/shared/__tests__/{permissionModeControl,permissionPresentation,cardActionGroupLaneGuard}.test.ts \
+  src/main/im/shared/__tests__/{turnRunnerCompanionRouting,turnRunnerThreadRouting,turnRunnerSendOutcome}.test.ts \
+  src/main/im/feishu/__tests__/{feishuAdapter,permissionPolicy}.test.ts \
+  src/main/im/wecom/__tests__/{adapter,pdfDelivery,textInteractions}.test.ts)
+```
+
 ## 后续接线
 
-1. 在共享策略与实际执行引擎验证临时权限收紧、会话模式恢复、卡片归属与在途撤权。独立 Host 需要单独核对。继续保留绑定人限制。
+1. 独立 Host、跨端协议、同一 BOT 的其他运行实例权限同步及非个人群入口仍需单独核对。此次未全局替换审批或授权逻辑。继续保留绑定人限制。
 2. 在个人飞书和企微的 SDK、主进程及桌面设置联合验证按群许可与暂停恢复，包括飞书 SDK 重启后的状态订阅。齐备后才能开放成员提问、恢复入口，更新 #24726 帮助。恢复前须由同一窗口读取当前列表。
 3. 项目模型来源尚待接入。旧桌面的会话默认类型无法直接执行 ACP 路由，当前验证的是配置存取。

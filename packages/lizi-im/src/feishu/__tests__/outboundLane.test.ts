@@ -546,6 +546,17 @@ describe('feishu outbound lane routing', () => {
     expect(larkMocks.reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: { message_id: 'om_saved' } }));
   });
 
+  it('reports a private approval target only on a bound group lane', async () => {
+    const { FeishuIM } = await import('../index.js');
+    const { firstAllowed } = await import('../ownerGuard.js');
+    expect(FeishuIM.prototype.routesOwnerDmCard('g/oc_g')).toBe(true);
+    expect(FeishuIM.prototype.routesOwnerDmCard('ou_dm_user')).toBe(false);
+    vi.mocked(firstAllowed).mockReturnValueOnce(null);
+    expect(FeishuIM.prototype.routesOwnerDmCard('g/oc_g')).toBe(false);
+    expect(larkMocks.create).not.toHaveBeenCalled();
+    expect(larkMocks.reply).not.toHaveBeenCalled();
+  });
+
   it('delivers permission cards to the owner DM with the note prefixed', async () => {
     outbound.pushReplyAnchor('g/oc_g', 'om_t');
     await outbound.sendInteractive(
