@@ -52,6 +52,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import {
   ghostDeclaresHiddenTasks,
+  ghostTaskEventApproved,
   ghostTrustLabelKey,
   isUserInstallReservedGhostId,
   type GhostPermissionItem,
@@ -519,6 +520,18 @@ export function GhostPluginDetailView({
             }
           }}>
             {t('settings.ghosts.perm.agentTasksRequest')}
+          </Button>
+        ) : null}
+
+        {!remote && enabled && ghost?.approval?.state === 'approved' && ghost.manifest.subscribe?.topics?.includes('task-state') &&
+          !ghostTaskEventApproved(ghost, 'task-state') ? (
+          <Button variant="secondary" size="sm" className="mt-4" disabled={taskApprovalPending} onClick={async () => {
+            setTaskApprovalPending(true);
+            try { await window.electronAPI.ghosts.requestTaskApproval(detail.id, 'event:task-state'); }
+            catch { toast.error(t('settings.ghosts.errors.generic')); }
+            finally { setTaskApprovalPending(false); }
+          }}>
+            {t('settings.ghosts.perm.subscribeTaskStateRequest')}
           </Button>
         ) : null}
 

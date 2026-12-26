@@ -333,6 +333,26 @@ describe('GhostInstallReceiptStore cleanup', () => {
     expect(saved).toEqual(raw);
   });
 
+  it('reads only supported, declared and explicitly approved event topics from historical receipts', async () => {
+    await store.write(createSetupReceipt());
+    const file = path.join(stateRoot, 'hello.json');
+    const raw = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    raw.manifest.slots.push('subscribe');
+    raw.manifest.subscribe = { topics: ['task-state', 'message', 'future'] };
+    for (const approvedEventTopics of [undefined, 'task-state', ['message', 'future'], ['message', 'task-state', 'future', 'task-state']]) {
+      await fs.promises.writeFile(file, JSON.stringify({ ...raw, approvedEventTopics }));
+      const loaded = store.read('hello');
+      if (loaded.state !== 'approved') throw new Error('fixture not approved');
+      expect(loaded.receipt.approvedEventTopics).toEqual(Array.isArray(approvedEventTopics) &&
+        approvedEventTopics.includes('task-state') ? ['task-state'] : undefined);
+    }
+    raw.manifest.subscribe.topics = ['session'];
+    await fs.promises.writeFile(file, JSON.stringify({ ...raw, approvedEventTopics: ['task-state'] }));
+    const loaded = store.read('hello');
+    if (loaded.state !== 'approved') throw new Error('fixture not approved');
+    expect(loaded.receipt.approvedEventTopics).toBeUndefined();
+  });
+
   it('round trips independent target approval without inferring it from old tasks grants', async () => {
     const receipt = createSetupReceipt();
     receipt.manifest.agent = { tasks: true, targets: true };

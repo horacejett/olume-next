@@ -1,3 +1,4 @@
+import { hasTaskChangeListener, publishTaskChange } from '../taskEvents.js';
 import { isDesktopPluginEngineTaskRow } from '../../maker-host/localPluginEngineRuntime.js';
 import { removeSessionModelInterface } from '../../maker-host/session-model-interface.js';
 import { captureSessionCreationCancellation } from '../sessionRuntimeCleanup.js';
@@ -499,6 +500,11 @@ export function broadcastSessionPatched(
   if (!titleRepeatsInput) notifyGhostSessionChange(sessionId, { title: patch.title }, ownerScope === undefined ? undefined : () => isOwnerScopeCurrent(ownerScope));
   const hasCapturedScope = ownerScope !== undefined && ownerScope !== null;
   const ownerStamp = hasCapturedScope ? ownerScope.ownerStamp : getSafeOwnerPushStamp();
+  if (hasTaskChangeListener('state') &&
+      (patch.status === 'active' || patch.status === 'archived' || patch.status === 'deleted') &&
+      !isProvisionalSession(sessionId)) {
+    publishTaskChange({ kind: 'state', sessionId, state: { status: patch.status } }, ownerStamp);
+  }
   try {
     // 未发送任务只在本机可见，转正前不推给控制端。
     if (isProvisionalSession(sessionId)) {

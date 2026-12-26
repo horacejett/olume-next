@@ -11,6 +11,7 @@ import {
   assertGhostInstallConsent,
   confirmedTaskCapability,
   confirmedControlPoints,
+  confirmedEventTopics,
   confirmedHarnesses,
   type GhostInstallConsentPrompt,
   isGhostInstallConsentRequiredError,
@@ -56,12 +57,33 @@ const userPrompt = (answer: boolean | Error) =>
 
 const reviewedDigest = 'a'.repeat(64);
 
+// §5 compatibility, unit: an old Host preserved an unknown topic. Its receipt has no content consent.
+it('requires independent state consent while retaining existing metadata subscriptions', async () => {
+  const next: GhostManifest = { ...manifest(['api.weather.test']), subscribe: { topics: ['turn', 'message', 'task-state', 'future' as never] } };
+  const before = installed(next);
+  const prompt = userPrompt(true);
+  const decision = await obtainGhostInstallConsent({ mode: 'prompt', prompt, initiator: 'user', origin: 'market' }, before, next, reviewedDigest);
+  expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ facts: expect.objectContaining({
+    added: [expect.objectContaining({ key: 'subscribe:topics:task-state' })],
+  }) }));
+  expect(confirmedEventTopics(decision, before, next)).toEqual(['task-state']);
+  expect(confirmedEventTopics({ mode: 'unprompted' }, before, next)).toEqual([]);
+  expect(confirmedEventTopics({ mode: 'exempt', reason: 'server-default-install' }, before, next)).toEqual([]);
+  const approved = { ...before, approvedEventTopics: ['task-state' as const] };
+  expect(confirmedEventTopics(decision, approved, next)).toEqual([]);
+  expect(await obtainGhostInstallConsent({ mode: 'automatic' }, approved, next, reviewedDigest)).toEqual({ mode: 'unprompted' });
+  await expect(obtainGhostInstallConsent({ mode: 'automatic' }, before, next, reviewedDigest))
+    .rejects.toSatisfy(isGhostInstallConsentRequiredError);
+  assertGhostInstallConsent(decision, before, next, reviewedDigest);
+  expect(() => assertGhostInstallConsent(decision, approved, next, reviewedDigest)).toThrow();
+});
+
 it('prompts only for newly supported topic permissions and leaves dormant declarations inert', async () => {
-  const next: GhostManifest = { ...manifest(['api.weather.test']), subscribe: { topics: ['turn', 'message', 'task-state', 'activity', 'future' as never] } };
+  const next: GhostManifest = { ...manifest(['api.weather.test']), subscribe: { topics: ['turn', 'message', 'activity', 'future' as never] } };
   const before = installed({ ...next, subscribe: { topics: ['turn'] } });
   const prompt = userPrompt(true);
   const policy = { mode: 'prompt', prompt, initiator: 'user', origin: 'market' } as const;
-  const dormant: GhostManifest = { ...next, subscribe: { topics: ['turn', 'message', 'task-state'] } };
+  const dormant: GhostManifest = { ...next, subscribe: { topics: ['turn', 'message'] } };
   expect(await obtainGhostInstallConsent(policy, before, dormant, reviewedDigest)).toEqual({ mode: 'unprompted' });
   await expect(obtainGhostInstallConsent({ mode: 'automatic' }, installed(dormant), next, reviewedDigest))
     .rejects.toSatisfy(isGhostInstallConsentRequiredError);

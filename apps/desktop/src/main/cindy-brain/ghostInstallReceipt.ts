@@ -18,6 +18,8 @@ import {
 import {
   GHOST_LOCALE_MAX_BYTES,
   GHOST_SKILL_MD_MAX_BYTES,
+  GHOST_APPROVABLE_EVENT_TOPICS,
+  type GhostApprovableEventTopic,
   declaredGhostHarnesses,
   ghostManifestToAuthorFormat,
   isValidGhostId,
@@ -125,6 +127,7 @@ export interface GhostInstallReceipt {
   /** Explicit Host confirmation; absent on older receipts, never inferred from manifest. */
   taskCapabilityApproved?: true;
   targetCapabilityApproved?: true;
+  approvedEventTopics?: GhostApprovableEventTopic[];
   approvedControlPoints?: string[];
   /** Explicit engine approvals. Missing on older receipts. */
   approvedHarnesses?: string[];
@@ -1256,6 +1259,11 @@ export function readLegacyInstallTrust(dir: string): GhostTrustInfo | null {
 }
 
 /** 将用户授权与本次清单声明取交集，旧收据没有授权。 */
+export function approvedEventTopicsField(raw: unknown, manifest: GhostManifest): { approvedEventTopics?: GhostApprovableEventTopic[] } {
+  const approved = Array.isArray(raw) ? GHOST_APPROVABLE_EVENT_TOPICS.filter(topic => manifest.subscribe?.topics?.includes(topic) && raw.includes(topic)) : [];
+  return approved.length ? { approvedEventTopics: approved } : {};
+}
+
 function approvedControlPointsField(raw: unknown, manifest: GhostManifest): { approvedControlPoints?: string[] } {
   if (!Array.isArray(raw)) return {};
   const declared = new Set(manifest.subscribe?.hooks ?? []);
@@ -1275,6 +1283,7 @@ export function approvedHarnessesField(raw: unknown, manifest: GhostManifest): {
 }
 
 export function createGhostInstallReceipt(input: {
+  approvedEventTopics?: readonly string[];
   approvedControlPoints?: readonly string[];
   approvedHarnesses?: readonly string[];
   taskCapabilityApproved?: true;
@@ -1310,6 +1319,7 @@ export function createGhostInstallReceipt(input: {
     ...(input.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
     ...(input.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
     ...approvedControlPointsField(input.approvedControlPoints, input.manifest),
+    ...approvedEventTopicsField(input.approvedEventTopics, input.manifest),
     ...approvedHarnessesField(input.approvedHarnesses, input.manifest),
     ...(input.packageSha256 ? { packageSha256: input.packageSha256 } : {}),
     ...(input.iconDataUrl ? { iconDataUrl: input.iconDataUrl } : {}),
@@ -1507,6 +1517,7 @@ function validateReceipt(
       ...(value.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
       ...(value.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
       ...approvedControlPointsField(value.approvedControlPoints, manifestResult.manifest),
+      ...approvedEventTopicsField(value.approvedEventTopics, manifestResult.manifest),
       ...approvedHarnessesField(value.approvedHarnesses, manifestResult.manifest),
       ...(typeof value.packageSha256 === 'string' ? { packageSha256: value.packageSha256 } : {}),
       ...(typeof value.iconDataUrl === 'string' ? { iconDataUrl: value.iconDataUrl } : {}),

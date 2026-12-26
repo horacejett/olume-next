@@ -641,15 +641,27 @@ export interface GhostCindyNeeds {
 /**
  * 本机支持的通知主题。协议清单还会保留新版本的声明，不能据此开放通知。
  * turn 包括轮次与独立子任务用量，session 包括会话切换与标题变更，
- * activity 只暴露思考、审批和等待输入的起止时机。
+ * activity 只暴露思考、审批和等待输入的起止时机，task-state 单独授权任务状态变化。
  */
-export const GHOST_SUBSCRIBE_TOPICS = ['turn', 'session', 'activity'] as const satisfies readonly GhostDeclaredSubscribeTopic[];
+export const GHOST_APPROVABLE_EVENT_TOPICS = ['task-state'] as const satisfies readonly GhostDeclaredSubscribeTopic[];
+export type GhostApprovableEventTopic = (typeof GHOST_APPROVABLE_EVENT_TOPICS)[number];
+export const GHOST_SUBSCRIBE_TOPICS = ['turn', 'session', 'activity', ...GHOST_APPROVABLE_EVENT_TOPICS] as const satisfies readonly GhostDeclaredSubscribeTopic[];
 export type GhostSubscribeTopic = (typeof GHOST_SUBSCRIBE_TOPICS)[number];
 
 export const GHOST_TASK_EVENT_TOPICS = ['message', 'task-state', 'tool-execution', 'native-recovery', GHOST_COMPOSER_STATE_TOPIC] as const;
 export type GhostTaskEventTopic = (typeof GHOST_TASK_EVENT_TOPICS)[number];
 export function declaredGhostTaskEventTopics(manifest: Pick<GhostManifest, 'subscribe'>): GhostTaskEventTopic[] {
   return GHOST_TASK_EVENT_TOPICS.filter(topic => manifest.subscribe?.topics?.includes(topic));
+}
+
+// Approval is independent of the enabled flag. Disabled installs keep their prior consent
+// for updates, but delivery must separately check enabled and the running installation.
+export function ghostTaskEventApproved(ghost: InstalledGhost, topic: GhostDeclaredSubscribeTopic): boolean {
+  if (!GHOST_TASK_EVENT_TOPICS.includes(topic as GhostTaskEventTopic)) return true;
+  return ghost.approval?.state === 'approved' && GHOST_APPROVABLE_EVENT_TOPICS.some(
+    supported => topic === supported && ghost.manifest.subscribe?.topics?.includes(supported) &&
+      ghost.approvedEventTopics?.includes(supported),
+  );
 }
 
 function ghostDeclaresComposerState(manifest: GhostManifest): boolean {
@@ -1752,6 +1764,7 @@ export interface InstalledGhost {
   targetCapabilityApproved?: true;
   /** Explicit approval only. Missing on older installations. */
   approvedControlPoints?: GhostControlPointId[];
+  approvedEventTopics?: GhostApprovableEventTopic[];
   approvedHarnesses?: string[];
   manifest: GhostManifest;
   /** 安装目录绝对路径(userData/brain/<id> 或 userData/brain/_ns/<org>/<id>)。 */
@@ -2718,10 +2731,11 @@ export function diffGhostPermissionItems(
 
 function withoutUnapprovedControlPoints(installed: InstalledGhost): GhostManifest['subscribe'] {
   const subscribe = installed.manifest.subscribe;
-  if (!subscribe?.hooks) return subscribe;
-  const hooks = subscribe.hooks.filter((hook) =>
+  if (!subscribe) return subscribe;
+  const topics = subscribe.topics?.filter(topic => ghostTaskEventApproved(installed, topic));
+  const hooks = subscribe.hooks?.filter((hook) =>
     !isGhostControlPointId(hook) || installed.approvedControlPoints?.includes(hook) === true);
-  return { ...subscribe, hooks: hooks.length ? hooks : undefined };
+  return { ...subscribe, topics, hooks: hooks?.length ? hooks : undefined };
 }
 
 /**
@@ -8090,7 +8104,7 @@ export type GhostActivityEventName =
   | 'did-user-input-start'
   | 'did-user-input-end';
 
-/** did- 旁听事件名(topic 归属:turn / session / activity)。 */
+/** did- 事件与主题的对应关系见 GHOST_DID_EVENT_TOPICS。 */
 export type GhostDidEventName =
   | 'did-turn-start'
   | 'did-turn-end'
@@ -8099,6 +8113,7 @@ export type GhostDidEventName =
   | 'did-session-archived'
   | 'did-session-switched'
   | 'did-session-updated'
+  | 'did-task-state-changed'
   | GhostActivityEventName;
 
 /** 预演与真实通知共用事件归属，防止未知事件或错误的主题绕过声明。 */
@@ -8110,6 +8125,7 @@ export const GHOST_DID_EVENT_TOPICS = Object.freeze({
   'did-session-archived': 'session',
   'did-session-switched': 'session',
   'did-session-updated': 'session',
+  'did-task-state-changed': 'task-state',
   'did-thinking-start': 'activity',
   'did-thinking-end': 'activity',
   'did-approval-start': 'activity',
@@ -8200,9 +8216,14 @@ export interface GhostEventInteractionActivityData {
 
 export type GhostEventActivityData = GhostEventThinkingData | GhostEventInteractionActivityData;
 
+export interface GhostTaskStateEventData {
+  sessionId: string;
+  state: Record<string, unknown>;
+}
+
 /** 所有 did- 旁听事件共享的安全元数据载荷。 */
 export type GhostDidEventData =
-  GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
+  GhostTaskStateEventData | GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
 
 export type GhostMessageHookData = { sessionId: string; text: string; model?: string };
 

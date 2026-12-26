@@ -90,7 +90,6 @@ it.each(['did-session-archived', 'did-session-updated', 'did-approval-start', 'd
 
 it.each([
   { name: 'did-message-created', data: { role: 'user', content: 'example' } },
-  { name: 'did-task-state-changed', data: { state: { running: true } } },
   { name: 'did-tool-execution', data: { eventType: 'start', payload: {} } },
   { name: 'did-native-recovery', data: { engine: 'pi', nativeEvent: 'retry', metadata: {} } },
 ] as const)('rejects $name even for previously approved manifests with dormant declarations', async event => {
@@ -102,6 +101,18 @@ it.each([
   await expect(simulateForgePlugin({ instanceId, scenario: { kind: 'event', ...event } }, {
     isCurrent: () => true, readInstall: () => ghost,
   })).resolves.toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_SIMULATION' });
+});
+
+it('simulates state notifications only with the corresponding receipt', async () => {
+  const ghost: InstalledGhost = {
+    ...approved, manifest: { ...approved.manifest, subscribe: { topics: ['task-state'] } },
+  };
+  const simulate = (install: InstalledGhost) => simulateForgePlugin({
+    instanceId, scenario: { kind: 'event', name: 'did-task-state-changed', data: { state: { status: 'archived' } } },
+  }, { isCurrent: () => true, readInstall: () => install });
+  await expect(simulate(ghost)).resolves.toMatchObject({ ok: true, wouldDeliver: false });
+  await expect(simulate({ ...ghost, approvedEventTopics: ['task-state'] })).resolves.toMatchObject({ ok: true, wouldDeliver: true });
+  await expect(simulate({ ...ghost, enabled: false, approvedEventTopics: ['task-state'] })).resolves.toMatchObject({ ok: true, wouldDeliver: false });
 });
 
 it('projects independent child receipts only for turn subscribers', async () => {

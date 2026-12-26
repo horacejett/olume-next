@@ -740,6 +740,29 @@ describe('local-db:sessions:update handler wiring', () => {
     });
   });
 
+  it('publishes only committed status changes scoped to an active owner', async () => {
+    const { setTaskChangeListener } = await import('../../taskEvents.js');
+    const { captureDataOwnerBroadcastScope } = await import('../../../device-link/broadcast-tap.js');
+    const provisional = await import('../../provisionalSessions.js');
+    const guard = vi.spyOn(provisional, 'isProvisionalSession').mockImplementation(id => id === 'unsent');
+    const listener = vi.fn();
+    try {
+      h.captureOwnerScope = true;
+      const scope = captureDataOwnerBroadcastScope();
+      setTaskChangeListener(listener);
+      broadcastSessionPatched('unsent', { status: 'active' }, scope);
+      broadcastSessionPatched('codex-local', { hidden: true }, scope);
+      broadcastSessionPatched('codex-local', { status: { title: 'private' } }, scope);
+      broadcastSessionPatched('codex-local', { contextTokens: 2 }, scope);
+      broadcastSessionPatched('codex-local', { status: 'archived', title: 'private' }, scope);
+      h.ownerCurrent = false;
+      broadcastSessionPatched('codex-local', { status: 'deleted' }, scope);
+      expect(listener).toHaveBeenCalledExactlyOnceWith({
+        kind: 'state', sessionId: 'codex-local', state: { status: 'archived' },
+      }, scope?.ownerStamp);
+    } finally { setTaskChangeListener(undefined); guard.mockRestore(); }
+  });
+
   it('does not notify plugins of a title change after its owner is retired', async () => {
     h.captureOwnerScope = true;
     const { captureDataOwnerBroadcastScope } = await import('../../../device-link/broadcast-tap.js');

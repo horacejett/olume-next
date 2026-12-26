@@ -41,7 +41,8 @@ function legacyAccountsFixture(id: string) {
       ghost.approval?.state === 'approved' && ghost.approval.revision === revision
       ? { legacyFirstPartyEligible: qualified, trust: ghost.trust } : null,
   };
-  const api = loadActivation({ manager, installedGhostStoragePart, isCindyOfficialTrustInfo,
+  const refreshTaskEventSubscriptions = vi.fn();
+  const api = loadActivation({ manager, refreshTaskEventSubscriptions, installedGhostStoragePart, isCindyOfficialTrustInfo,
     findGhostForPhysicalStoragePart: (targetId: string) => installedGhostStoragePart(ghost) === targetId ? ghost : null,
     spawnIfResident: vi.fn(), getActiveAppSession: () => ({ dataOwnerId: 'owner' }),
     getAppCapabilities: () => ({ canUseCindyAccountServices: true }), hasLegacyOwnerNamespaceClaim: () => true,
@@ -55,12 +56,18 @@ function legacyAccountsFixture(id: string) {
     CINDY_GITHUB_GHOST_ID: 'cindy-github', CINDY_GITLAB_GHOST_ID: 'cindy-gitlab',
     getGhostSetupChangeBus: () => ({ emit: vi.fn() }),
   });
-  return { ...api, ghost, vault, data, readLegacyEncryptedSecret, secretKey,
+  return { ...api, refreshTaskEventSubscriptions, ghost, vault, data, readLegacyEncryptedSecret, secretKey,
     replaceSource: () => { qualified = false; data.clear(); ghost.approval = { state: 'approved', revision: 'replacement' }; },
   };
 }
 
 describe('legacy account activation source boundaries', () => {
+  it('refreshes task subscriptions on a cold launch without waiting for a plugin or account change', () => {
+    const fixture = legacyAccountsFixture(FILO_GOOGLE_GHOST_ID);
+    fixture.activateGhostsAndMigrateLegacyAccounts();
+    expect(fixture.refreshTaskEventSubscriptions).toHaveBeenCalledExactlyOnceWith([fixture.ghost]);
+  });
+
   it('does not import legacy Google accounts into Filo', () => {
     const fixture = legacyAccountsFixture(FILO_GOOGLE_GHOST_ID);
     expect(fixture.activateGhostsAndMigrateLegacyAccounts()).toBe('completed');

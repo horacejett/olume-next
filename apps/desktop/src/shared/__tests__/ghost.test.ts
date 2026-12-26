@@ -2169,14 +2169,14 @@ describe('ghost · subscribe 订阅详单校验(卡槽①,2026-07-12)', () => {
   });
 
   it('retains protocol declarations without granting any dormant or future event', () => {
-    const topics = ['future-topic', 'task-state', 'message', 'tool-execution', 'native-recovery', 'composer-state'];
+    const topics = ['future-topic', 'message', 'tool-execution', 'native-recovery', 'composer-state'];
     const result = validateGhostManifest(withSub({ topics }));
     if (!result.ok) throw new Error(result.reason);
     expect(result.manifest.subscribe?.topics).toEqual(topics);
     expect(declaredGhostTaskEventTopics(result.manifest)).toEqual([
-      'message', 'task-state', 'tool-execution', 'native-recovery', 'composer-state',
+      'message', 'tool-execution', 'native-recovery', 'composer-state',
     ]);
-    expect(GHOST_SUBSCRIBE_TOPICS).toEqual(['turn', 'session', 'activity']);
+    expect(GHOST_SUBSCRIBE_TOPICS).toEqual(['turn', 'session', 'activity', 'task-state']);
     expect(ghostPermissionItems(result.manifest).filter(item => item.kind === 'subscribe')).toEqual([]);
     const base = validateGhostManifest(withSub({ topics: ['future-topic'] }));
     if (!base.ok) throw new Error(base.reason);
@@ -2209,7 +2209,7 @@ describe('ghost · subscribe 订阅详单校验(卡槽①,2026-07-12)', () => {
     expect(ghostTopicPermissionItems(manifest, ['task-state', 'message']).map(item => item.key))
       .toEqual(['subscribe:topics:message', 'subscribe:topics:task-state']);
     expect(ghostPermissionItems(manifest).filter(item => item.kind === 'subscribe').map(item => item.key))
-      .toEqual(['subscribe:topics', 'subscribe:topics:activity']);
+      .toEqual(['subscribe:topics:task-state', 'subscribe:topics', 'subscribe:topics:activity']);
   });
 
   it('topics 合法值放行并归一化进清单', () => {
