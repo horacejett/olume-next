@@ -10,8 +10,11 @@ interface SemverApi {
 }
 
 const semver = createRequire(import.meta.url)('semver') as SemverApi;
-const VERSION_PROBE_TIMEOUT_MS = 5_000;
+export const VERSION_PROBE_TIMEOUT_MS = 20_000;
 const VERSION_PROBE_MAX_BUFFER = 64 * 1024;
+
+// Packaged startup reports a timeout separately from an invalid or missing executable.
+export class BinaryVersionTimeoutError extends Error {}
 
 /** Normalize a strict runtime semantic version using the installed semver implementation. */
 export function normalizeBinaryVersion(version: string): string | null {
@@ -77,7 +80,7 @@ export async function readBinaryVersionOutput(
   signal?: AbortSignal,
   timeoutMs = VERSION_PROBE_TIMEOUT_MS,
 ): Promise<string> {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'cindy-version-probe-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'olume-version-probe-'));
   try {
     return await new Promise<string>((resolve, reject) => {
       execFile(
@@ -93,6 +96,15 @@ export async function readBinaryVersionOutput(
         },
         (error, stdout, stderr) => {
           if (error) {
+            if (error.killed && !signal?.aborted) {
+              reject(
+                new BinaryVersionTimeoutError(
+                  `${binaryPath} --version timed out after ${timeoutMs}ms (${error.signal ?? 'killed'})`,
+                  { cause: error },
+                ),
+              );
+              return;
+            }
             reject(error);
             return;
           }

@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   fetchManifest: vi.fn(),
   download: vi.fn(),
   execFile: vi.fn(),
+  warn: vi.fn(),
   systemCommands: new Map<string, string>(),
 }));
 
@@ -39,7 +40,7 @@ vi.mock('../../downloader/index.js', () => ({
   download: mocks.download,
   DownloadError: class DownloadError extends Error {},
 }));
-vi.mock('../../logger', () => ({ createLogger: () => ({ warn: vi.fn(), info: vi.fn() }) }));
+vi.mock('../../logger', () => ({ createLogger: () => ({ warn: mocks.warn, info: vi.fn() }) }));
 vi.mock('../dev-fallback.js', () => ({ findDevBinary: () => null }));
 
 const originalPlatform = process.platform;
@@ -81,6 +82,7 @@ beforeAll(() => {
 beforeEach(async () => {
   mocks.userDataDir = path.join(tempRoot, 'user-data');
   mocks.isPackaged = true;
+  mocks.warn.mockClear();
   mocks.systemCommands.clear();
   mocks.remoteManifest = releaseManifest();
   mocks.fetchManifest.mockReset().mockImplementation(async () => {
@@ -172,6 +174,72 @@ describe('安装包在全新数据目录、无 CDN 时的启动', () => {
     const kind = missing.startsWith('pi/') ? 'pi' : 'codex';
     expect(binaries.getCachedBinaryStatus(kind).binaryReady).toBe(false);
     expect(await binaries.prepare(kind, quiet)).toMatchObject({ ready: false });
+  });
+
+  // Win32 layout and real prepare path, with a simulated CLI clock and no external services.
+  it('accepts a 12s cold Windows executable only after checking its declared version', async () => {
+    await reloadBinaries('win32');
+    const file = path.join(bundle('win32-x64'), 'codex', 'bin', 'codex.exe');
+    vi.useFakeTimers();
+    try {
+      mocks.execFile.mockImplementationOnce((_file, _args, options, callback) => {
+        const timeout = options.timeout < 12_000;
+        setTimeout(() => callback(timeout ? new Error('timeout') : null, 'codex-cli 1.0.0', ''), Math.min(12_000, options.timeout));
+      });
+      const pending = binaries.prepare('codex', quiet);
+      await vi.waitFor(() => expect(mocks.execFile).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(binaries.getReadyBinaryPath('codex')).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(6_000);
+      await expect(pending).resolves.toMatchObject({ ready: true, path: file, downloaded: false });
+      expect(mocks.execFile).toHaveBeenCalledExactlyOnceWith(
+        file, ['--version'], expect.objectContaining({ timeout: 20_000, windowsHide: true }), expect.any(Function),
+      );
+      expect(mocks.fetchManifest).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['timeout', 'bundled_runtime_timeout'],
+    ['cancel', 'bundled_runtime_aborted'],
+    ['wrong version', 'bundled_runtime_invalid'],
+    ['lost companion', 'bundled_runtime_missing'],
+  ])('invalidates a previously ready Windows bundle on %s without retrying', async (failure, code) => {
+    await reloadBinaries('win32');
+    const root = bundle('win32-x64');
+    await expect(binaries.prepare('codex', quiet)).resolves.toMatchObject({ ready: true });
+    const controller = new AbortController();
+    mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+      if (failure === 'cancel') controller.abort();
+      if (failure === 'lost companion') fs.unlinkSync(path.join(root, 'codex', 'codex-path', 'rg.exe'));
+      const error = failure === 'timeout' ? Object.assign(new Error('killed'), { killed: true }) : null;
+      callback(error, failure === 'wrong version' ? 'codex-cli 2.0.0' : 'codex-cli 1.0.0', '');
+    });
+    await expect(binaries.prepare('codex', { ...quiet, signal: controller.signal })).resolves.toMatchObject({
+      ready: false, error: code, downloaded: false,
+    });
+    await expect(binaries.getInstallState('codex')).resolves.toMatchObject({ status: 'failed', error: { code } });
+    expect(binaries.getReadyBinaryPath('codex')).toBeUndefined();
+    expect(binaries.getCachedBinaryStatus('codex').binaryReady).toBe(false);
+    expect(mocks.execFile).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchManifest).not.toHaveBeenCalled();
+    expect(mocks.download).not.toHaveBeenCalled();
+  });
+
+  it('drops the last Windows path if a bundled companion is absent before the next prepare', async () => {
+    await reloadBinaries('win32');
+    const root = bundle('win32-x64');
+    await expect(binaries.prepare('codex', quiet)).resolves.toMatchObject({ ready: true });
+    fs.unlinkSync(path.join(root, 'codex', 'bin', 'codex-code-mode-host.exe'));
+    // Normal managed fallback is offline. No probe of the incomplete package or reuse of the old path.
+    await expect(binaries.prepare('codex', quiet)).resolves.toMatchObject({ ready: false, error: 'manifest_failed' });
+    expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('bundled_runtime_missing): codex-code-mode-host.exe'));
+    expect(binaries.getReadyBinaryPath('codex')).toBeUndefined();
+    expect(binaries.getCachedBinaryStatus('codex').binaryReady).toBe(false);
+    expect(mocks.execFile).toHaveBeenCalledOnce();
+    expect(mocks.download).not.toHaveBeenCalled();
   });
 
   it('不使用其它架构的内核', async () => {

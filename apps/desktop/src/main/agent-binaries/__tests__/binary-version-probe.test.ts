@@ -5,9 +5,11 @@ const h = vi.hoisted(() => ({ execFile: vi.fn() }));
 vi.mock('node:child_process', () => ({ execFile: h.execFile }));
 
 import {
+  VERSION_PROBE_TIMEOUT_MS,
   isBinaryVersionNotOlder,
   parseBinaryVersionOutput,
   probeBinaryVersion,
+  readBinaryVersionOutput,
 } from '../binary-version-probe.js';
 
 describe('binary version probe', () => {
@@ -65,6 +67,35 @@ describe('binary version probe', () => {
     await expect(probeBinaryVersion('/managed/codex')).resolves.toBe(fails ? null : '0.166.0');
     expect(home).toBeTruthy();
     expect(existsSync(home)).toBe(false);
+  });
+
+  it('uses a cold-start-safe default timeout and reports timeout kills distinctly', async () => {
+    let seenTimeout: number | undefined;
+    h.execFile.mockImplementation((_file, _args, options, callback) => {
+      seenTimeout = options.timeout;
+      const err = Object.assign(new Error('Command failed: /managed/claude --version'), {
+        killed: true,
+        signal: 'SIGTERM',
+        code: null,
+      });
+      callback(err, '', '');
+    });
+
+    await expect(readBinaryVersionOutput('/managed/claude')).rejects.toThrow(
+      `/managed/claude --version timed out after ${VERSION_PROBE_TIMEOUT_MS}ms (SIGTERM)`,
+    );
+    expect(VERSION_PROBE_TIMEOUT_MS).toBeGreaterThanOrEqual(20_000);
+    expect(seenTimeout).toBe(VERSION_PROBE_TIMEOUT_MS);
+  });
+
+  it('preserves a host cancellation even when the process reports a kill', async () => {
+    const controller = new AbortController();
+    const cancellation = Object.assign(new Error('aborted'), { killed: true });
+    h.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+      controller.abort();
+      callback(cancellation, '', '');
+    });
+    await expect(readBinaryVersionOutput('/managed/codex', controller.signal)).rejects.toBe(cancellation);
   });
 
   it('executes a cross-platform binary with a bounded --version probe', async () => {
