@@ -373,6 +373,13 @@ describe('BOT 独立进程入口', () => {
     expect(readBotWorkerConfiguration(env)).toEqual({
       region: 'cn', publicBaseUrl: 'https://c.olume.cn', dataDirectory: directory, bridgeKey,
     });
+    const sqlite = { ...env, OLUME_BOT_STORAGE: 'sqlite' };
+    expect(readBotWorkerConfiguration(sqlite).groupJoinControl).toBe('existing');
+    expect(readBotWorkerConfiguration(sqlite, 'enabled').groupJoinControl).toBe(true);
+    expect(() => readBotWorkerConfiguration(env, 'enabled'))
+      .toThrow('BOT_WORKER_GROUP_JOIN_CONTROL_INVALID');
+    expect(readBotWorkerConfiguration({ ...sqlite, OLUME_BOT_GROUP_JOIN_CONTROL: 'enabled' }).groupJoinControl)
+      .toBe('existing');
     expect(() => readBotWorkerConfiguration({ ...env, OLUME_BOT_PUBLIC_URL: 'https://other.invalid' }))
       .toThrow('BOT_WORKER_PUBLIC_URL_INVALID');
     expect(() => readBotWorkerConfiguration({ ...env, OLUME_BOT_PUBLIC_URL: 'https://c.olume.cn/login' }))

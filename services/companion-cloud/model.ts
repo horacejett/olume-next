@@ -209,11 +209,12 @@ function failureCode(detail: unknown): string {
 }
 const MAX_BOT_DISPLAY_NAME_LENGTH = 200;
 
-/** 仅供隔离回环联验，缺省关闭，不能由请求参数或环境变量开启。 */
+/** 嵌入宿主缺省关闭，能力由宿主在启动时指定，不能由请求参数开启。 */
 export interface ModelFeatures {
   companionInstallRetirement?: boolean;
   peerInbox?: boolean;
-  groupJoinControl?: boolean;
+  /** existing 继续执行历史策略及处理申请，不允许新设或变更规则。 */
+  groupJoinControl?: boolean | "existing";
 }
 
 export function createModel(
@@ -231,7 +232,8 @@ export function createModel(
   claimsPaused?: () => boolean,
 ) {
   const store = storage ?? openJsonModelStorage(dataDir);
-  const joinControl = features.groupJoinControl === true && !!readAccountAuthorization;
+  const joinReadOnly = features.groupJoinControl === "existing" && !!readAccountAuthorization;
+  const joinControl = joinReadOnly || (features.groupJoinControl === true && !!readAccountAuthorization);
   const allowThreadRead = roomReadBudget(now, 4, 8);
   // 单房间最多连续 10 页，独立计数，避免查历史耗尽话题读取预算。
   const allowSearch = roomReadBudget(now, 40, 30);
@@ -1183,6 +1185,10 @@ export function createModel(
     query: URLSearchParams,
   ): unknown {
     const parts = route.split("/").filter(Boolean);
+    if (joinReadOnly && b.joinVerification !== undefined &&
+        ((method === "POST" && route === "/conversations") || (method === "PATCH" && parts.length === 2))) {
+      requireValue(false, 409, "JOIN_POLICY_READ_ONLY", { message: "当前无法更改入群审核规则。" });
+    }
     if (parts[2] === "join-requests" && parts[3] === "mine" && parts.length === 4 && method === "DELETE") {
       requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
       inviteBody(b, ["operationId"]);
@@ -2521,6 +2527,7 @@ export function createModel(
           groupLifecycleVersion: 1,
           groupThreadIndex: 1,
           ...(joinControl ? { groupJoinControl: 1 } : {}),
+          ...(joinReadOnly ? { groupJoinControlReadOnly: 1 } : {}),
           // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
           groupCancelPlanning: 1,
           ...(media ? { groupMemberAvatar: 1 } : {}),

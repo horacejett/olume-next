@@ -21,9 +21,12 @@ async function bridgeOperation<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
+// 随独立 BOT 版本回退。兼容版只执行已有群规则，切换到开启版前须先验证兼容版。
+const groupJoinRelease = 'existing' as const;
+
 async function main() {
   if (process.getuid?.() === 0) throw new Error('BOT_WORKER_REQUIRES_SERVICE_USER');
-  const { bridgeKey, ...config } = readBotWorkerConfiguration();
+  const { bridgeKey, ...config } = readBotWorkerConfiguration(process.env, groupJoinRelease);
   const client = createBotAuthClient({ key: bridgeKey });
   const authorization = createScopedBotWorkerAuthorization({
     authenticate: token => bridgeOperation(() => client.authenticate(token)),

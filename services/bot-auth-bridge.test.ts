@@ -1,4 +1,9 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createBotWorker, createScopedBotWorkerAuthorization, readBotWorkerConfiguration } from "./bot-worker.ts";
+import { migrateBotStorage } from "./companion-cloud/storage-migration.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCloudAuthenticate } from "../apps/account-service/src/cloud-authenticate.ts";
 import { createSessions } from "../apps/account-service/src/sessions.ts";
@@ -48,6 +53,103 @@ async function fixture(options: Partial<BotAuthBridgeOptions> = {}) {
 }
 
 describe("BOT 进程账户授权桥", () => {
+  it("独立 BOT 使用真实授权桥，启用审核再退回兼容版本仍能撤回与批准", async () => {
+    const f = await fixture();
+    const guest = await f.sessions.issue(f.companionOwnerId, "phone");
+    const directory = await mkdtemp(path.join(await realpath(tmpdir()), "olume-private-join-"));
+    cleanup.push(() => rm(directory, { recursive: true, force: true }));
+    const keyFile = path.join(directory, "bridge.key");
+    await writeFile(keyFile, f.key, { mode: 0o600 });
+    const env = {
+      OLUME_BOT_REGION: "cn", OLUME_BOT_PUBLIC_URL: "https://fixture.olume.cn",
+      OLUME_BOT_DATA_DIR: path.join(directory, "data"), OLUME_BOT_AUTH_BRIDGE_KEY_FILE: keyFile,
+    };
+    await mkdir(env.OLUME_BOT_DATA_DIR, { mode: 0o700 });
+    let port = 0;
+    const start = async (config: NodeJS.ProcessEnv, mode?: "existing" | "enabled") => {
+      const { bridgeKey, ...options } = readBotWorkerConfiguration(config, mode);
+      const client = createBotAuthClient({ key: bridgeKey, port: f.port });
+      const authorization = createScopedBotWorkerAuthorization(client, botOwnerKey);
+      const worker = await createBotWorker({ ...options, authorization, port });
+      cleanup.push(worker.close);
+      const address = worker.server.address();
+      if (!address || typeof address === "string") throw new Error("隔离服务未启动");
+      // 首次仅分配临时端口。其余各轮均以同一非零端口运行正式分支。
+      port = address.port;
+      const call = (token: string) => async (route: string, body?: object, method = body ? "POST" : "GET", status = 200) => {
+        const response = await fetch(`http://127.0.0.1:${address.port}/v1${route}`, {
+          method, headers: { Connection: "close", Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(response.status, route).toBe(status);
+        return response.json();
+      };
+      return { close: worker.close, owner: call(f.tokens.accessToken), guest: call(guest.accessToken) };
+    };
+    const legacy = await start(env);
+    const group = (name: string) => ({ operationId: randomUUID(), kind: "group", name, participants: [] });
+    const create = async (name: string) => {
+      const room = "/conversations/" + (await legacy.owner("/conversations", group(name))).id;
+      const { token } = await legacy.owner(room + "/invite-links", { operationId: randomUUID() });
+      return { room, token };
+    };
+    const ordinary = await create("普通群");
+    const protectedRoom = await create("审核群");
+    const { room, token } = protectedRoom;
+    await legacy.close();
+    migrateBotStorage("import", env.OLUME_BOT_DATA_DIR);
+    const sqlite = { ...env, OLUME_BOT_STORAGE: "sqlite" };
+    const rule = { joinVerification: "approval_required", expectedRevision: 1, operationId: randomUUID() };
+    const first = await start(sqlite);
+    const readOnly = { groupJoinControl: 1, groupJoinControlReadOnly: 1 };
+    expect((await first.owner("/me")).capabilities).toMatchObject(readOnly);
+    expect(await first.owner(room, rule, "PATCH", 409)).toMatchObject({ error: { code: "JOIN_POLICY_READ_ONLY" } });
+    await first.close();
+
+    const enabled = await start(sqlite, "enabled");
+    const features = (await enabled.owner("/me")).capabilities;
+    expect(features.groupJoinControl).toBe(1);
+    expect(features.groupJoinControlReadOnly).toBeUndefined();
+    await enabled.owner(room, rule, "PATCH");
+    const apply = () => ({ operationId: randomUUID(), token, note: "申请协作" });
+    const submitted = await enabled.guest("/invite-links/request", apply());
+    await enabled.close();
+
+    const paused = await start(sqlite, "existing");
+    expect((await paused.guest("/me")).capabilities).toMatchObject(readOnly);
+    await paused.owner("/conversations", { ...group("新审核群"), joinVerification: "approval_required" }, "POST", 409);
+    await paused.owner(ordinary.room, rule, "PATCH", 409);
+    await paused.owner(room, { operationId: randomUUID(), expectedRevision: 2, joinVerification: "open" }, "PATCH", 409);
+    await paused.owner("/conversations", group("新普通群"));
+    await paused.guest("/invite-links/accept", { token: ordinary.token, operationId: randomUUID() });
+    const bypass = await paused.guest("/invite-links/accept", { token, operationId: randomUUID() }, "POST", 409);
+    expect(bypass).toMatchObject({ error: { code: "JOIN_APPROVAL_REQUIRED" } });
+    expect(await paused.guest("/invite-links/preview", { token })).toMatchObject({
+      requiresApproval: true, pendingRequest: { id: submitted.requestId },
+    });
+    const requests = room + "/join-requests";
+    expect(await paused.owner(requests)).toMatchObject({ requests: [{ id: submitted.requestId }] });
+    await paused.guest(requests + "/mine", { operationId: randomUUID() }, "DELETE");
+    expect(await paused.owner(requests)).toMatchObject({ requests: [] });
+    const next = await paused.guest("/invite-links/request", apply());
+    expect(next.requestId).not.toBe(submitted.requestId);
+    await paused.close();
+
+    const fallback = await start(sqlite);
+    const approve = { operationId: randomUUID(), decision: "approve" };
+    await fallback.owner(requests + "/" + submitted.requestId + "/decide", approve, "POST", 409);
+    const route = requests + "/" + next.requestId + "/decide";
+    expect(await fallback.owner(route, approve)).toMatchObject({ status: "approved" });
+    expect(await fallback.guest("/invite-links/preview", { token })).toMatchObject({ joined: true, pendingRequest: null });
+    await fallback.close();
+
+    const resumed = await start(sqlite, "enabled");
+    expect(await resumed.owner(route, approve)).toMatchObject({ status: "approved" });
+    const history = await resumed.guest(room + "/snapshot");
+    expect(history.room.join_verification).toBe("approval_required");
+    expect(JSON.stringify(history).match(/member\.joined/g)).toHaveLength(1);
+  }, 20_000);
+
   it("只在 IPv4 回环用独立凭据给出健康与最小账户资料", async () => {
     const f = await fixture();
     expect(f.host.server.address()).toMatchObject({ address: "127.0.0.1" });

@@ -90,8 +90,11 @@ interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstall
   isolatedDrain?: boolean;
 }
 
-export function readBotWorkerConfiguration(env: NodeJS.ProcessEnv = process.env):
-  Pick<BotWorkerOptions, 'publicBaseUrl' | 'region' | 'dataDirectory' | 'storageEngine'> & { bridgeKey: string } {
+export function readBotWorkerConfiguration(
+  env: NodeJS.ProcessEnv = process.env,
+  join: 'existing' | 'enabled' = 'existing',
+):
+  Pick<BotWorkerOptions, 'publicBaseUrl' | 'region' | 'dataDirectory' | 'storageEngine' | 'groupJoinControl'> & { bridgeKey: string } {
   const region = env.OLUME_BOT_REGION;
   if (region !== 'cn' && region !== 'global') throw new Error('BOT_WORKER_REGION_INVALID');
   const raw = env.OLUME_BOT_PUBLIC_URL ?? '';
@@ -108,11 +111,13 @@ export function readBotWorkerConfiguration(env: NodeJS.ProcessEnv = process.env)
   const storageEngine = env.OLUME_BOT_STORAGE;
   if (storageEngine !== undefined && storageEngine !== 'sqlite')
     throw new Error('BOT_WORKER_STORAGE_INVALID');
+  if (join === 'enabled' && storageEngine !== 'sqlite')
+    throw new Error('BOT_WORKER_GROUP_JOIN_CONTROL_INVALID');
   return {
     publicBaseUrl: publicUrl.origin,
     region,
     dataDirectory,
-    ...(storageEngine ? { storageEngine } : {}),
+    ...(storageEngine ? { storageEngine, groupJoinControl: join === 'enabled' ? true : 'existing' } : {}),
     bridgeKey: readModelBridgeKey(env.OLUME_BOT_AUTH_BRIDGE_KEY_FILE ?? ''),
   };
 }
@@ -154,6 +159,8 @@ export async function createBotWorker({
     if (!lstatSync(database, { throwIfNoEntry: false })?.isFile() || realpathSync(objects) !== objects)
       throw new Error('BOT_WORKER_OBJECT_STORAGE_REQUIRED');
   }
+  if (groupJoinControl && port !== 0 && (storageEngine !== 'sqlite' || !authorization.withAccountAuthorizations))
+    throw new Error('BOT_WORKER_GROUP_JOIN_BRIDGE_REQUIRED');
   const openStorage = storageEngine === 'sqlite'
     ? (await import('./companion-cloud/modelStorage.ts')).openSqliteModelStorage
     : undefined;
@@ -173,11 +180,11 @@ export async function createBotWorker({
     openStorage,
     claimsPaused: drain?.claimsPaused,
     groupSingleSpeaker: true,
-    // 新合同仅供临时回环实例联验，固定服务端口保持原协议。
+    groupJoinControl,
+    // 以下三项仅供临时回环实例联验，固定服务端口保持原协议。
     workNotifications: port === 0 && workNotifications === true,
     companionInstallRetirement: port === 0 && companionInstallRetirement === true,
     peerInbox: port === 0 && peerInbox === true,
-    groupJoinControl: port === 0 && groupJoinControl === true,
     objects: {
       publicBaseUrl,
       allowLoopback: new URL(publicBaseUrl).protocol === 'http:',

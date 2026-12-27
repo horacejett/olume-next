@@ -116,7 +116,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     {
       companionInstallRetirement: options.companionInstallRetirement === true && !!options.readAccountAuthorization,
       peerInbox: options.peerInbox === true && !!options.readAccountAuthorization,
-      groupJoinControl: options.groupJoinControl === true && !!options.readAccountAuthorization,
+      groupJoinControl: options.groupJoinControl,
     },
     options.claimsPaused,
   );
