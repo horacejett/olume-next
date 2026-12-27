@@ -16,6 +16,7 @@
  */
 
 import { remoteProjectAliases } from './remoteProjectAliases';
+import { MAPPED_REMOTE_TRANSIENT_ERROR_MARKERS } from '@cindy/maker-shared/agent-task';
 import { sessionListProjectMutes } from '../../../shared/mirrorCacheSessionList';
 import { projectScheduleSidebarIndex } from '../scheduler/lib/projectScheduleSidebarIndex';
 import { parseScheduleBindings } from '../scheduler/lib/scheduleBindingIndex';
@@ -26,6 +27,16 @@ import { readSessionBatch, isSessionListRow as isRemoteSessionListSession } from
 import { remoteProjectsStore, type RemoteSessionStatus } from './remoteProjectsStore';
 import { removeRemoteSessionActivityEntry } from './remoteSessionActivityStore';
 import { unresponsiveDevicesStore } from './unresponsiveDevicesStore';
+import { untrustedTransportDevicesStore } from './untrustedTransportDevicesStore';
+import {
+  capturePeerUpstreamAttempt,
+  clearPeerUpstreamDisconnected,
+  isPeerUpstreamDisconnectedError,
+  isPeerUpgradingError,
+  recordPeerUpstreamDisconnected,
+  recordRemoteSessionListRejection,
+  remoteSessionSyncResumeGeneration,
+} from './remoteChannelBackoff';
 import type { CachedDeviceSessionsSnapshot } from './mirrorCacheClient';
 
 const log = createLogger('device-link-refresh');
@@ -76,7 +87,17 @@ const DEFAULT_MAX_ATTEMPTS = 6;
 const MAX_TIMEOUT_ATTEMPTS = 2;
 
 /** 超时标记(renderer 看到的是 main IPC 层映射后的码,见 TRANSIENT_MARKERS 注释)。 */
-const TIMEOUT_MARKER = 'DEVICE_LINK_TIMEOUT';
+const SLOW_TRANSIENT_MARKERS = [
+  'DEVICE_LINK_TIMEOUT',
+  'expired before dispatch',
+  'expired before session dispatch',
+  'expired before socket write',
+  'timed out before socket write',
+] as const;
+
+function isSlowTransientError(message: string): boolean {
+  return SLOW_TRANSIENT_MARKERS.some((marker) => message.includes(marker));
+}
 
 /** 永久错误标记:命中即立即放弃(被控开关关 / channel 不在白名单)—— 重试也不会变。 */
 const PERMANENT_MARKERS = ['REMOTE_DISABLED', 'CHANNEL_NOT_ALLOWED'] as const;
@@ -88,17 +109,6 @@ const PERMANENT_MARKERS = ['REMOTE_DISABLED', 'CHANNEL_NOT_ALLOWED'] as const;
  * IPC 层映射后的 `[DEVICE_LINK_ACCESS_REVOKED]`(原始 DeviceLinkError('ACCESS_REVOKED') 经映射而来)。
  */
 const ACCESS_REVOKED_MARKER = 'DEVICE_LINK_ACCESS_REVOKED';
-/**
- * 瞬态错误标记:被控端刚上线 DB 未就绪 / 本机链路未连 / 目标暂离线 / invoke 超时 —— 值得退避重试。
- * ⚠️ 超时码用 DEVICE_LINK_TIMEOUT:invoke 超时的原始 DeviceLinkError('INVOKE_TIMEOUT') 在 main IPC
- * 层被映射成 `[DEVICE_LINK_TIMEOUT]` 才到 renderer,这里匹配的是 renderer 实际看到的已映射码。
- */
-const TRANSIENT_MARKERS = [
-  'DbClient not ready',
-  'NOT_CONNECTED',
-  'DEVICE_OFFLINE',
-  'DEVICE_LINK_TIMEOUT',
-] as const;
 
 /**
  * 该远程错误是否「瞬态、值得重试」。永久错误优先(命中即不重试);否则仅当命中已知瞬态标记
@@ -106,7 +116,7 @@ const TRANSIENT_MARKERS = [
  */
 export function isTransientRemoteError(message: string): boolean {
   if (PERMANENT_MARKERS.some((m) => message.includes(m))) return false;
-  return TRANSIENT_MARKERS.some((m) => message.includes(m));
+  return MAPPED_REMOTE_TRANSIENT_ERROR_MARKERS.some((m) => message.includes(m));
 }
 
 function parseRemoteSessionList(value: unknown, expectedStatus: RemoteSessionStatus): Session[] {
@@ -226,7 +236,7 @@ export async function refreshRemoteDeviceSessions(
 ): Promise<RefreshResult> {
   // The main-process probe owns recovery while the circuit is open. Preserve
   // the mirror and avoid starting another listing/retry chain in every window.
-  if (unresponsiveDevicesStore.has(deviceId)) return 'gave-up';
+  if (unresponsiveDevicesStore.has(deviceId) || untrustedTransportDevicesStore.has(deviceId)) return 'gave-up';
   const status = opts.status ?? 'active';
   const taskKey = refreshTaskKey(deviceId, status);
   const lifecycleEpoch = remoteProjectsStore.getDeviceLifecycleEpoch(deviceId);
@@ -372,12 +382,15 @@ async function runRefreshRemoteDeviceSessions(
   const listLimit = status === 'archived' ? ARCHIVED_LIST_LIMIT : LIST_LIMIT;
   const deviceName = name ?? remoteProjectsStore.getDeviceName(deviceId) ?? deviceId;
   const epoch = remoteProjectsStore.nextSnapshotEpoch(deviceId, status);
+  const resumeGeneration = remoteSessionSyncResumeGeneration(deviceId);
   let timeoutAttempts = 0;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (unresponsiveDevicesStore.has(deviceId)) return 'gave-up';
+    if (unresponsiveDevicesStore.has(deviceId) || untrustedTransportDevicesStore.has(deviceId)) return 'gave-up';
     // 被一次更新的重拉取代(期间又发起了新的 refresh)→ 停手,交给那一次(也避免无谓重试)。
     if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status)) return 'superseded';
+    let listRejection: unknown;
+    const upstreamFence = capturePeerUpstreamAttempt(deviceId);
     try {
       if (opts.scope !== 'schedule') {
         const value = await window.electronAPI.deviceLink.invoke(
@@ -393,11 +406,15 @@ async function runRefreshRemoteDeviceSessions(
             },
           ],
           { background: status === 'archived' || opts.coalescingMode === 'weak' },
-        );
+        ).catch((error: unknown) => {
+          listRejection = error;
+          throw error;
+        });
         // 乱序保护:本次拉取已不是最新一次 → 丢弃,别覆盖更新的结果。
         if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status))
           return 'superseded';
         const sessions = parseRemoteSessionList(value, status);
+        clearPeerUpstreamDisconnected(deviceId);
         // Companions are fetched by resource:get + sessions:get, not by the
         // ordinary task list. Keep their live state and reconcile them by id,
         // even when the ordinary list is empty or is a full replacement.
@@ -434,7 +451,7 @@ async function runRefreshRemoteDeviceSessions(
       }
       if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status)) return 'superseded';
       if (opts.scope === 'schedule' || opts.scope === 'both') {
-        if (unresponsiveDevicesStore.has(deviceId)) return 'gave-up';
+        if (unresponsiveDevicesStore.has(deviceId) || untrustedTransportDevicesStore.has(deviceId)) return 'gave-up';
         let scheduleIndexError: unknown;
         const pendingIndex = remoteProjectsStore.beginDeviceScheduleIndexRead(deviceId);
         try {
@@ -454,7 +471,7 @@ async function runRefreshRemoteDeviceSessions(
         // 不能从 run 索引猜绑定：尚未首次运行、绑定多个调度、解除绑定都需要当前列表。
         try {
           if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status)) return 'superseded';
-          if (unresponsiveDevicesStore.has(deviceId)) return 'gave-up';
+          if (unresponsiveDevicesStore.has(deviceId) || untrustedTransportDevicesStore.has(deviceId)) return 'gave-up';
           const raw = await window.electronAPI.deviceLink.invoke(
             deviceId, 'maker:schedule:list', [null, { sessionBindings: true }],
           );
@@ -481,14 +498,25 @@ async function runRefreshRemoteDeviceSessions(
         log.debug(`refreshRemoteDeviceSessions access revoked for ${deviceId.slice(0, 8)}`);
         return 'revoked';
       }
-      // 超时单独记账:它每次都吃满隧道超时,不能像快速失败那样按完整预算原地重试。
-      if (message.includes(TIMEOUT_MARKER)) timeoutAttempts++;
+      if (err === listRejection) {
+        recordRemoteSessionListRejection(deviceId, err, resumeGeneration);
+      }
+      if (isPeerUpstreamDisconnectedError(err)) {
+        if (err === listRejection) {
+          recordPeerUpstreamDisconnected(deviceId, err, upstreamFence);
+        }
+        log.debug(`refreshRemoteDeviceSessions peer upstream disconnected for ${deviceId.slice(0, 8)}`, err);
+        return 'gave-up';
+      }
+      if (isSlowTransientError(message)) timeoutAttempts++;
       const canRetry =
         attempt < maxAttempts - 1 &&
         timeoutAttempts < MAX_TIMEOUT_ATTEMPTS &&
         isTransientRemoteError(message);
       if (!canRetry) {
-        // 永久错误 / 重试耗尽:放弃(push / 下一次 reconnect 仍会兜底补上,只是慢一拍)。
+        if (err === listRejection && isPeerUpgradingError(err)) {
+          recordPeerUpstreamDisconnected(deviceId, err, upstreamFence, { includeUpgrading: true });
+        }
         log.debug(`refreshRemoteDeviceSessions gave up for ${deviceId.slice(0, 8)}`, err);
         return 'gave-up';
       }

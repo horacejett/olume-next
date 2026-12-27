@@ -338,12 +338,14 @@ describe('device-link IPC handlers', () => {
         revokedControllers: ['revoked-1'],
         disabledControlDeviceIds: ['disabled-1'],
         unresponsiveDeviceIds: ['unresponsive-1'],
+        untrustedTransportDeviceIds: ['blocked-1'],
       }),
     });
 
     expect(handleGetState(deps)).toEqual({
       remoteControlEnabled: false,
       keepAwake: true,
+      untrustedTransportDeviceIds: [],
       keepAwakeOnBattery: false,
       hasBattery: true,
       linkStatus: 'stopped',
@@ -938,6 +940,23 @@ describe('device-link IPC handlers', () => {
       method: 'PATCH',
       body: { name: null },
     });
+  });
+
+  it('deleteDevice only clears transport state for a confirmed deletion under the same owner', async () => {
+    const current = vi.spyOn(broadcastTap, 'isDataOwnerBroadcastScopeCurrent').mockReturnValue(true);
+    const onDeviceDeleted = vi.fn();
+    const apiFetch = vi.fn().mockResolvedValue({ deviceId: 'dev-1', deleted: true });
+    const deps = makeDeps({ apiFetch, onDeviceDeleted });
+    try {
+      await handleDeleteDevice(deps, 'dev-1');
+      apiFetch.mockResolvedValueOnce({ deviceId: 'dev-1', deleted: false });
+      await handleDeleteDevice(deps, 'dev-1');
+      current.mockReturnValue(false);
+      await handleDeleteDevice(deps, 'dev-1');
+      expect(onDeviceDeleted).toHaveBeenCalledExactlyOnceWith('dev-1');
+    } finally {
+      current.mockRestore();
+    }
   });
 
   it('deleteDevice:在线 409 → ALREADY_EXISTS 映射(renderer 据此提示)', async () => {

@@ -65,6 +65,21 @@ import {
 } from './remoteSessionActivityStore';
 import { revokedDevicesStore } from './revokedDevicesStore';
 import { unresponsiveDevicesStore } from './unresponsiveDevicesStore';
+import { untrustedTransportDevicesStore } from './untrustedTransportDevicesStore';
+import {
+  capturePeerUpstreamAttempt,
+  clearAllPeerUpstreamDisconnected,
+  clearPeerUpstreamDisconnected,
+  isPeerUpstreamDisconnected,
+  isPeerUpstreamDisconnectedError,
+  isPeerUpgradingError,
+  isPermanentRemoteRejection,
+  isRemoteSessionSyncPaused,
+  pauseRemoteSessionSync,
+  recordPeerUpstreamDisconnected,
+  remoteSessionSyncPauseRemainingMs,
+  resumeRemoteSessionSync,
+} from './remoteChannelBackoff';
 import { subscribeDeviceLinkDeviceRemoval } from './useDeviceLinkDeviceList';
 import { collectSessionListSnapshot, refreshRemoteDeviceSessions } from './refreshRemoteSessions';
 import {
@@ -142,6 +157,7 @@ export function startSessionListTokenRefresh(
 
 /** sessions:created reseed 防抖(被控端短时间多次创建会话 / orca 起多 worker 时合并重拉)。 */
 const RESEED_DEBOUNCE_MS = 300;
+const UPGRADING_SUBSCRIBE_RETRY_MS = 250;
 
 /**
  * best-effort push 的窗口内 anti-entropy 周期。列表、置顶、归档/删除走 sessions:patched /
@@ -420,6 +436,8 @@ export function useDeviceLinkRemoteProjects(
   useEffect(() => {
     if (!isAuthenticated || !selfDeviceId) {
       // 同 'stopped' / unmount:cancel 在 clear 之后,免得 clear 的同步通知又排一次回写。
+      clearAllPeerUpstreamDisconnected();
+      untrustedTransportDevicesStore.clearAll();
       remoteProjectsStore.clear();
       remoteProjectAliases.clear();
       cancelSessionListPersist();
@@ -473,19 +491,15 @@ export function useDeviceLinkRemoteProjects(
      * 不补订就会一直「列表可见、运行状态全无」,直到下一次重连 / 熔断恢复重跑 bootstrap。
      */
     const sessionsSubscribeRetry = new Set<string>();
+    let ensureRecoveryTimer: () => void = () => undefined;
+    const isDeviceConnected = (deviceId: string): boolean =>
+      remoteProjectsStore.getDeviceIds().includes(deviceId);
+    const peerReadable = (deviceId: string): boolean =>
+      linkOnline !== false && !untrustedTransportDevicesStore.has(deviceId);
 
     /** 隧道调用是否因「访问权限已被撤销」失败(被控端逐设备黑名单)。 */
     const isAccessRevoked = (err: unknown): boolean =>
       extractIpcError(err)?.code === 'DEVICE_LINK_ACCESS_REVOKED';
-    /** 被控端明确不支持 / 已关闭被控时,重试 sessions 订阅没有意义。 */
-    const isPermanentSubscribeError = (err: unknown): boolean => {
-      const code = extractIpcError(err)?.code;
-      return (
-        code === 'DEVICE_LINK_CHANNEL_NOT_ALLOWED' ||
-        code === 'DEVICE_LINK_REMOTE_DISABLED' ||
-        code === 'DEVICE_LINK_VERSION_MISMATCH'
-      );
-    };
 
     const cancelDeviceReseeds = (deviceId: string): void => {
       for (const [key, pending] of reseedTimers) {
@@ -511,15 +525,27 @@ export function useDeviceLinkRemoteProjects(
     const scheduleArchivedSessionRetry = (deviceId: string): void => {
       if (disposed || !eligible.has(deviceId) || archivedRetryTimers.has(deviceId)) return;
       const delay = nextArchivedSessionRetryDelay(archivedRetryDelayMs.get(deviceId) ?? 0);
+      const wait = Math.max(delay, remoteSessionSyncPauseRemainingMs(deviceId));
       archivedRetryDelayMs.set(deviceId, delay);
       archivedRetryTimers.set(
         deviceId,
         setTimeout(() => {
           archivedRetryTimers.delete(deviceId);
           if (disposed || !eligible.has(deviceId) || !linkOnline) return;
-          retryRemoteSessionStatus(deviceId, 'archived');
-        }, delay),
+          if (isRemoteSessionSyncPaused(deviceId)) return scheduleArchivedSessionRetry(deviceId);
+          if (peerReadable(deviceId)) retryRemoteSessionStatus(deviceId, 'archived');
+        }, wait),
       );
+    };
+
+    const resumeDeviceSessionSync = (deviceId: string): void => {
+      if (untrustedTransportDevicesStore.has(deviceId)) return;
+      const wasPaused = isRemoteSessionSyncPaused(deviceId);
+      clearPeerUpstreamDisconnected(deviceId);
+      resumeRemoteSessionSync(deviceId);
+      if (!wasPaused || !archivedRetryTimers.has(deviceId)) return;
+      clearArchivedSessionRetry(deviceId);
+      retryRemoteSessionStatus(deviceId, 'archived');
     };
 
     /**
@@ -528,6 +554,7 @@ export function useDeviceLinkRemoteProjects(
      * subscribeAndBootstrap 重试 —— 被控端恢复后即自动接回。
      */
     const handleRevoked = (deviceId: string): void => {
+      clearPeerUpstreamDisconnected(deviceId);
       makerChatStore.clearRemoteHistoryPrefetchDevice?.(deviceId);
       cancelDeviceReseeds(deviceId);
       evictTaskTagCatalog(deviceId);
@@ -554,8 +581,12 @@ export function useDeviceLinkRemoteProjects(
      * 任一步返回 ACCESS_REVOKED → 标记已撤销并移除该设备;全程无撤销 → 清掉残留标记(恢复收尾)。
      */
     const canBootstrap = (deviceId: string, lifecycleEpoch: number): boolean =>
-      !disposed && linkOnline !== false && eligible.has(deviceId) && !unresponsiveDevicesStore.has(deviceId) &&
-      remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) === lifecycleEpoch;
+      !disposed && peerReadable(deviceId) && eligible.has(deviceId) && !unresponsiveDevicesStore.has(deviceId) &&
+      !isRemoteSessionSyncPaused(deviceId) && remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) === lifecycleEpoch;
+    const isBootstrapHeld = (deviceId: string, lifecycleEpoch: number): boolean =>
+      !disposed && eligible.has(deviceId)
+      && (unresponsiveDevicesStore.has(deviceId) || isRemoteSessionSyncPaused(deviceId) || untrustedTransportDevicesStore.has(deviceId))
+      && remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) === lifecycleEpoch;
     const refreshAliases = (deviceId: string, invalidate = false) => {
       const epoch = remoteProjectsStore.getDeviceLifecycleEpoch(deviceId);
       return remoteProjectAliases.refresh(deviceId, () => canBootstrap(deviceId, epoch), invalidate);
@@ -571,7 +602,12 @@ export function useDeviceLinkRemoteProjects(
       lifecycleEpoch: number,
       mode: BootstrapMode,
     ): Promise<void> => {
-      if (!canBootstrap(deviceId, lifecycleEpoch)) return;
+      if (!canBootstrap(deviceId, lifecycleEpoch)) {
+        if (mode === 'full' && isRemoteSessionSyncPaused(deviceId) && isBootstrapHeld(deviceId, lifecycleEpoch)) {
+          remoteProjectsStore.markBootstrapFailed(deviceId);
+        }
+        return;
+      }
       if (mode === 'full') {
         log.debug(`sessions refresh trigger=bootstrap window=${windowRole} peer=${deviceId.slice(0, 8)} visible=${periodicReconcileActiveRef.current}`);
         // 新一轮 bootstrap 是有意义的重试：即使还保留旧 shard 也要显式进入
@@ -582,23 +618,62 @@ export function useDeviceLinkRemoteProjects(
         if (canBootstrap(deviceId, lifecycleEpoch)) return true;
         // An open circuit can interrupt bootstrap between reads. Settle its
         // loading marker without clearing the last successful mirror.
-        if (!disposed && eligible.has(deviceId) && unresponsiveDevicesStore.has(deviceId)
-          && remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) === lifecycleEpoch) {
+        if (isBootstrapHeld(deviceId, lifecycleEpoch)) {
           remoteProjectsStore.markBootstrapFailed(deviceId);
         }
         return false;
       };
-      try {
-        await window.electronAPI.deviceLink.subscribe(deviceId, ['sessions']);
-        if (sessionsSubscribeRetry.delete(deviceId) && mode === 'resubscribe') {
-          log.debug(`subscribe(sessions) recovered for ${deviceId.slice(0, 8)}`);
+      const maxSubscribeAttempts = mode === 'full' && !isPeerUpstreamDisconnected(deviceId) ? 2 : 1;
+      for (let subscribeAttempt = 0; subscribeAttempt < maxSubscribeAttempts; subscribeAttempt++) {
+        const upstreamFence = capturePeerUpstreamAttempt(deviceId);
+        try {
+          await window.electronAPI.deviceLink.subscribe(deviceId, ['sessions']);
+          if (canBootstrap(deviceId, lifecycleEpoch)) {
+            clearPeerUpstreamDisconnected(deviceId);
+          }
+          if (sessionsSubscribeRetry.delete(deviceId) && mode === 'resubscribe') {
+            log.debug(`subscribe(sessions) recovered for ${deviceId.slice(0, 8)}`);
+          }
+          break;
+        } catch (err) {
+          if (!canContinue()) return;
+          if (isAccessRevoked(err)) return void handleRevoked(deviceId);
+          if (!disposed) log.debug(`subscribe(sessions) failed for ${deviceId.slice(0, 8)}`, err);
+          if (isPeerUpgradingError(err)) {
+            if (subscribeAttempt + 1 < maxSubscribeAttempts) {
+              await new Promise((resolve) => setTimeout(resolve, UPGRADING_SUBSCRIBE_RETRY_MS));
+              if (!canContinue()) return;
+              continue;
+            }
+            if (recordPeerUpstreamDisconnected(deviceId, err, upstreamFence, { includeUpgrading: true })) {
+              sessionsSubscribeRetry.add(deviceId);
+              if (mode === 'full') remoteProjectsStore.markBootstrapFailed(deviceId);
+            } else if (mode === 'full') {
+              remoteProjectsStore.clearBootstrapLoading(deviceId);
+            }
+            return;
+          }
+          if (isPeerUpstreamDisconnectedError(err)) {
+            if (recordPeerUpstreamDisconnected(deviceId, err, upstreamFence)) {
+              sessionsSubscribeRetry.add(deviceId);
+              if (mode === 'full') remoteProjectsStore.markBootstrapFailed(deviceId);
+            } else if (mode === 'full') {
+              remoteProjectsStore.clearBootstrapLoading(deviceId);
+            }
+            return;
+          }
+          if (isPermanentRemoteRejection(err)) {
+            sessionsSubscribeRetry.delete(deviceId);
+            clearPeerUpstreamDisconnected(deviceId);
+          } else {
+            sessionsSubscribeRetry.add(deviceId);
+            if (isPeerUpstreamDisconnected(deviceId)) {
+              if (mode === 'full') remoteProjectsStore.markBootstrapFailed(deviceId);
+              return;
+            }
+          }
+          break;
         }
-      } catch (err) {
-        if (!canContinue()) return;
-        if (isAccessRevoked(err)) return void handleRevoked(deviceId);
-        if (isPermanentSubscribeError(err)) sessionsSubscribeRetry.delete(deviceId);
-        else sessionsSubscribeRetry.add(deviceId);
-        if (!disposed) log.debug(`subscribe(sessions) failed for ${deviceId.slice(0, 8)}`, err);
       }
       // 补订成功后被控端会定向重放当前活动快照,运行图标与灵动岛随之恢复;列表由周期对账负责。
       if (mode === 'resubscribe') return;
@@ -609,6 +684,7 @@ export function useDeviceLinkRemoteProjects(
       if (!canContinue()) return;
       if (result === 'revoked') return void handleRevoked(deviceId);
       if (result === 'gave-up') {
+        if (isPeerUpstreamDisconnected(deviceId)) sessionsSubscribeRetry.add(deviceId);
         // 永久错误（如旧被控端 CHANNEL_NOT_ALLOWED）或瞬态重试耗尽：不是权威空列表，
         // 即使还有旧 shard 也必须标明本轮读取失败，不能把缓存伪装成刚返回的结果。
         // superseded 表示断连 / 清理使请求失效，必须等重连，不能误记成终态失败。
@@ -668,6 +744,7 @@ export function useDeviceLinkRemoteProjects(
           } while (canBootstrap(deviceId, task.lifecycleEpoch) && task.rerun);
         } finally {
           if (bootstrapTasks.get(deviceId) === task) bootstrapTasks.delete(deviceId);
+          if (!disposed && eligible.has(deviceId) && !isDeviceConnected(deviceId)) ensureRecoveryTimer();
         }
       })();
       bootstrapTasks.set(deviceId, task);
@@ -698,6 +775,7 @@ export function useDeviceLinkRemoteProjects(
         const wasEligible = prevName !== undefined;
         eligible.set(d.deviceId, d.name);
         if (!wasEligible) {
+          resumeDeviceSessionSync(d.deviceId);
           makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(d.deviceId);
           void subscribeAndBootstrap(d.deviceId, d.name); // 变合格:订阅 + 首拉
         } else if (prevName !== d.name) {
@@ -707,6 +785,7 @@ export function useDeviceLinkRemoteProjects(
           remoteProjectsStore.renameDevice(d.deviceId, d.name);
         }
       } else {
+        clearPeerUpstreamDisconnected(d.deviceId);
         const wasEligible = eligible.delete(d.deviceId);
         sessionsSubscribeRetry.delete(d.deviceId);
         const action = resolveIneligibleRemoteProjectAction({
@@ -813,6 +892,7 @@ export function useDeviceLinkRemoteProjects(
     setRemoteSessionBootstrapRetryImpl((deviceId) => {
       const name = eligible.get(deviceId);
       if (!name || disposed) return;
+      resumeDeviceSessionSync(deviceId);
       void subscribeAndBootstrap(deviceId, name, true);
     });
 
@@ -834,6 +914,13 @@ export function useDeviceLinkRemoteProjects(
         setTimeout(() => {
           reseedTimers.delete(timerKey);
           if (!disposed && linkOnline && eligible.has(deviceId)) {
+            if (!peerReadable(deviceId) || isRemoteSessionSyncPaused(deviceId)) {
+              if (status === 'archived') {
+                remoteProjectsStore.markSessionStatusFailed(deviceId, status);
+                scheduleArchivedSessionRetry(deviceId);
+              }
+              return;
+            }
             void refreshRemoteDeviceSessions(deviceId, name, {
               snapshotMode: 'merge',
               status,
@@ -858,21 +945,35 @@ export function useDeviceLinkRemoteProjects(
       );
     });
     const periodicReconcile = startRemoteSessionsReconciler(
-      () => (linkOnline ? [...eligible].filter(([id]) => !unresponsiveDevicesStore.has(id)) : []),
+      () => linkOnline ? [...eligible].filter(([id]) => peerReadable(id) && !unresponsiveDevicesStore.has(id)
+        && !isRemoteSessionSyncPaused(id) && isDeviceConnected(id)) : [],
       async (deviceId, name) => {
         log.debug(`sessions refresh trigger=periodic window=${windowRole} peer=${deviceId.slice(0, 8)} visible=${periodicReconcileActiveRef.current}`);
-        if (sessionsSubscribeRetry.has(deviceId)) {
-          // 与 bootstrap 同一串行任务:在途的 bootstrap 直接复用,不并发第二路 subscribe。
+        const probeOnly = isPeerUpstreamDisconnected(deviceId);
+        if (sessionsSubscribeRetry.has(deviceId) || probeOnly) {
           await subscribeAndBootstrap(deviceId, name ?? eligible.get(deviceId) ?? deviceId, false, 'resubscribe');
-          if (disposed || !eligible.has(deviceId)) return 'superseded';
+          if (
+            disposed ||
+            !eligible.has(deviceId) ||
+            !peerReadable(deviceId) ||
+            !isDeviceConnected(deviceId) ||
+            unresponsiveDevicesStore.has(deviceId) ||
+            isRemoteSessionSyncPaused(deviceId)
+          ) {
+            return 'superseded';
+          }
+          if (isPeerUpstreamDisconnected(deviceId)) return 'gave-up';
         }
         // sessions:list 是 200 条有界窗口；refresh 层会保留窗口外 active 行，并有界补查
         // 缺席缓存 id 的终态，不能直接把响应缺席解释成删除。
         const result = await refreshRemoteDeviceSessions(deviceId, name, {
           scope: 'both',
           snapshotMode: 'merge',
-          coalescingMode: 'weak',
+          ...(probeOnly ? {} : { coalescingMode: 'weak' as const }),
         });
+        if (result === 'gave-up' && !disposed && eligible.has(deviceId) && isPeerUpstreamDisconnected(deviceId)) {
+          sessionsSubscribeRetry.add(deviceId);
+        }
         if (result === 'revoked' && !disposed) handleRevoked(deviceId);
         if (result === 'ok') replayOffline(deviceId);
         // 回传结果供 reconciler 的失败退避记账('gave-up' 加深退避,'ok' 复位)。
@@ -883,9 +984,56 @@ export function useDeviceLinkRemoteProjects(
       createReconcileBackoff({ baseMs: RECONCILE_TICK_MS }),
       () => periodicReconcileActiveRef.current && (mainPresenceRef.current?.isActive() ?? true),
       // sessions 订阅缺口没有 push 兜底:保持每拍补订 + 对账。
-      { tickMs: RECONCILE_TICK_MS, needsEveryTick: (deviceId) => sessionsSubscribeRetry.has(deviceId) },
+      { tickMs: RECONCILE_TICK_MS, needsEveryTick: (deviceId) => sessionsSubscribeRetry.has(deviceId) || isPeerUpstreamDisconnected(deviceId) },
     );
-    wakeRemoteReconcileRef.current = periodicReconcile.wake;
+    const recoveryBackoff = createReconcileBackoff({ baseMs: RECONCILE_TICK_MS });
+    const recoveryInFlight = new Set<string>();
+    let recoveryTimer: ReturnType<typeof setInterval> | null = null;
+    const stopRecoveryTimer = (): void => {
+      if (recoveryTimer) clearInterval(recoveryTimer);
+      recoveryTimer = null;
+    };
+    const runRecoveryPass = (): void => {
+      if (disposed || !periodicReconcileActiveRef.current) {
+        stopRecoveryTimer();
+        return;
+      }
+      const pending = new Set<string>();
+      for (const [deviceId, name] of eligible) {
+        if (isSharedTaskPeer(deviceId) || !peerReadable(deviceId) || unresponsiveDevicesStore.has(deviceId)) continue;
+        if (isDeviceConnected(deviceId)) continue;
+        pending.add(deviceId);
+        if (isRemoteSessionSyncPaused(deviceId)) continue;
+        if (recoveryInFlight.has(deviceId) || bootstrapTasks.has(deviceId)) continue;
+        if (!recoveryBackoff.shouldAttempt(deviceId)) continue;
+        recoveryInFlight.add(deviceId);
+        log.debug(`sessions refresh trigger=recovery window=${windowRole} peer=${deviceId.slice(0, 8)}`);
+        void subscribeAndBootstrap(deviceId, name).finally(() => {
+          recoveryInFlight.delete(deviceId);
+          if (disposed) return;
+          recoveryBackoff.report(deviceId, isDeviceConnected(deviceId) ? 'success' : 'failure');
+        });
+      }
+      recoveryBackoff.retainOnly(pending);
+      if (pending.size === 0) stopRecoveryTimer();
+    };
+    ensureRecoveryTimer = (): void => {
+      if (disposed || recoveryTimer || !periodicReconcileActiveRef.current) return;
+      recoveryTimer = setInterval(runRecoveryPass, RECONCILE_TICK_MS);
+    };
+    const wakePeriodicReconcile = periodicReconcile.wake;
+    wakeRemoteReconcileRef.current = () => {
+      wakePeriodicReconcile();
+      ensureRecoveryTimer();
+    };
+
+
+    const resumeAfterTransportRecovery = (deviceId: string): void => {
+      makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(deviceId);
+      resumeDeviceSessionSync(deviceId);
+      const name = eligible.get(deviceId);
+      if (name && peerReadable(deviceId)) void subscribeAndBootstrap(deviceId, name, true);
+    };
 
     // 目标设备「无响应」熔断翻转(main 权威):镜像给 UI;恢复时重跑 subscribe+bootstrap
     // ——熔断 open 期间的订阅 / 首拉都被快速失败挡掉了,恢复必须主动补,不能等用户手点。
@@ -897,11 +1045,23 @@ export function useDeviceLinkRemoteProjects(
       if (disposed) return;
       responsivenessPushedDeviceIds.add(p.deviceId);
       unresponsiveDevicesStore.apply(p.deviceId, p.unresponsive);
-      if (!p.unresponsive && p.recovered !== false) {
-        makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(p.deviceId);
-        const name = eligible.get(p.deviceId);
-        if (name) void subscribeAndBootstrap(p.deviceId, name, true);
-      }
+      if (p.unresponsive) return;
+      if (p.recovered !== false) resumeAfterTransportRecovery(p.deviceId);
+      if (eligible.has(p.deviceId) && !isDeviceConnected(p.deviceId)) ensureRecoveryTimer();
+    });
+    const untrustedTransportPushedDeviceIds = new Set<string>();
+    const pauseUntrustedTransport = (deviceId: string): void => {
+      // 断信之前的在途列表也必须失效，保留最近一次有效镜像供离线查看。
+      untrustedTransportDevicesStore.apply(deviceId, true);
+      remoteProjectsStore.markDeviceDisconnected(deviceId);
+      pauseRemoteSessionSync(deviceId);
+    };
+    const offUntrustedTransport = window.electronAPI.deviceLink.onUntrustedTransportChanged?.((p) => {
+      if (disposed) return;
+      untrustedTransportPushedDeviceIds.add(p.deviceId);
+      if (p.untrusted) return pauseUntrustedTransport(p.deviceId);
+      untrustedTransportDevicesStore.apply(p.deviceId, false);
+      resumeAfterTransportRecovery(p.deviceId);
     });
 
     void window.electronAPI.deviceLink
@@ -919,6 +1079,9 @@ export function useDeviceLinkRemoteProjects(
           if (!responsivenessPushedDeviceIds.has(deviceId)) {
             unresponsiveDevicesStore.apply(deviceId, true);
           }
+        }
+        for (const deviceId of state.untrustedTransportDeviceIds ?? []) {
+          if (!untrustedTransportPushedDeviceIds.has(deviceId)) pauseUntrustedTransport(deviceId);
         }
         reseed();
       })
@@ -947,7 +1110,7 @@ export function useDeviceLinkRemoteProjects(
     // 被控端 active-catalog 变化：供应商目录与 capabilities.availableModels 必须同代刷新。
     // 两套缓存订阅会把完整结果原子推给已挂载选择器，刷新期间保留旧列表避免空白跳变。
     const offRemotePush = window.electronAPI.deviceLink.onRemotePush((push, localOwnerStamp) => {
-      if (disposed || !eligible.has(push.deviceId)) return;
+      if (disposed || !eligible.has(push.deviceId) || untrustedTransportDevicesStore.has(push.deviceId)) return;
       if (push.channel === PROJECT_ALIASES_CHANGED_CHANNEL) {
         const lifecycleEpoch = remoteProjectsStore.getDeviceLifecycleEpoch(push.deviceId);
         if (remoteProjectAliases.acceptChanged(push.deviceId, push.ownerStamp, localOwnerStamp,
@@ -955,6 +1118,7 @@ export function useDeviceLinkRemoteProjects(
         return;
       }
       if (!isDeviceLinkRemotePushCurrent(push, localOwnerStamp)) return;
+      clearPeerUpstreamDisconnected(push.deviceId);
       if (windowRole === 'main' && push.channel === 'local-db:sessions:patched') {
         const payload = push.payload as { sessionId?: string; patch?: { lastTurnEndedAt?: unknown } } | null;
         if (typeof payload?.sessionId === 'string' && payload.patch && historyTurnEnded({}, payload.patch)) {
@@ -1015,11 +1179,16 @@ export function useDeviceLinkRemoteProjects(
         // 'stopped'(登出 / 停服)还要清掉「已撤销」标记:否则切换栏的 buildSwitcherDevices 仍会拿
         // revoked 集合单独撑起一颗 rejected chip,停服后切换栏残留陈旧被拒 chip。'connecting' 是瞬态
         // 重连,被拒状态应跨重连保留(正常在线期一直可见),故不清。登出 unmount 时的 clearAll 仍是兜底。
-        if (p.status === 'stopped') revokedDevicesStore.clearAll();
+        if (p.status === 'stopped') {
+          revokedDevicesStore.clearAll();
+          untrustedTransportDevicesStore.clearAll();
+          clearAllPeerUpstreamDisconnected();
+        }
         return;
       }
       if (wasOnline) return;
       for (const [deviceId, name] of eligible) {
+        resumeDeviceSessionSync(deviceId);
         makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(deviceId);
         void subscribeAndBootstrap(deviceId, name);
       }
@@ -1032,7 +1201,13 @@ export function useDeviceLinkRemoteProjects(
     });
 
     const offPeerReopened = window.electronAPI.deviceLink.onPeerLinkReopened?.(({ deviceId }) => {
-      if (!disposed) makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(deviceId);
+      if (disposed || untrustedTransportDevicesStore.has(deviceId)) return;
+      if (isRemoteSessionSyncPaused(deviceId) || isPeerUpstreamDisconnected(deviceId) || !isDeviceConnected(deviceId)) {
+        resumeAfterTransportRecovery(deviceId);
+      } else {
+        makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(deviceId);
+        clearPeerUpstreamDisconnected(deviceId);
+      }
     });
 
     const offControlTarget = window.electronAPI.deviceLink.onControlTargetChanged((p) => {
@@ -1040,6 +1215,7 @@ export function useDeviceLinkRemoteProjects(
       controlTargetPushSeen = true;
       disabledControlDeviceIds = new Set(p.disabledControlDeviceIds ?? []);
       if (!p.enabled) {
+        clearPeerUpstreamDisconnected(p.deviceId);
         makerChatStore.clearRemoteHistoryPrefetchDevice?.(p.deviceId);
         cancelDeviceReseeds(p.deviceId);
         clearArchivedSessionRetry(p.deviceId);
@@ -1064,6 +1240,7 @@ export function useDeviceLinkRemoteProjects(
         void clearOfflineInboxIntentsForDevice(p.deviceId);
         return;
       }
+      resumeDeviceSessionSync(p.deviceId);
       makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(p.deviceId);
       reseed();
     });
@@ -1074,6 +1251,7 @@ export function useDeviceLinkRemoteProjects(
     });
 
     const offRemoval = subscribeDeviceLinkDeviceRemoval((deviceId) => {
+      clearPeerUpstreamDisconnected(deviceId);
       makerChatStore.clearRemoteHistoryPrefetchDevice?.(deviceId);
       directoryKinds.delete(deviceId);
       // Deletion is authoritative even if the directory is unavailable or a cold read is in flight.
@@ -1127,6 +1305,8 @@ export function useDeviceLinkRemoteProjects(
       setRemoteSessionBootstrapRetryImpl(null);
       wakeRemoteReconcileRef.current = () => undefined;
       periodicReconcile.stop();
+      stopRecoveryTimer();
+      offUntrustedTransport?.();
       for (const t of reseedTimers.values()) clearTimeout(t);
       reseedTimers.clear();
       clearAllArchivedSessionRetries();
@@ -1154,6 +1334,8 @@ export function useDeviceLinkRemoteProjects(
       // 只作废尚未落盘的回写,免得它把正在清空的分片写回去。
       // cancel 放在 clear 之后(同 'stopped' 分支):这里 offShardChange 已退订,clear 通知不到
       // 任何订阅者,但顺序保持一致,免得将来有人在两者之间插入新的订阅。
+      clearAllPeerUpstreamDisconnected();
+      untrustedTransportDevicesStore.clearAll();
       remoteProjectsStore.clear();
       remoteProjectAliases.clear();
       cancelSessionListPersist();

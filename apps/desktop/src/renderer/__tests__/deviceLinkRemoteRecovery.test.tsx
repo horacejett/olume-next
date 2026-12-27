@@ -34,9 +34,11 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 import { makerChatStore } from '@/lib/makerChatStore';
+import { isRemoteSessionSyncPaused, isPeerUpstreamDisconnected } from '@/features/device-link/remoteChannelBackoff';
+import { untrustedTransportDevicesStore } from '@/features/device-link/untrustedTransportDevicesStore';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLinkRemoteProjects';
-import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
+import { remoteProjectsStore, retryRemoteSessionBootstrap } from '@/features/device-link/remoteProjectsStore';
 import { revokedDevicesStore } from '@/features/device-link/revokedDevicesStore';
 import { prefetchDeviceGitSafetySettings } from '@/hooks/useGitSafetySettings';
 
@@ -94,6 +96,7 @@ beforeEach(() => {
       'onAccessRevoked',
       'onControlTargetChanged',
       'onPeerLinkReopened',
+      'onUntrustedTransportChanged',
     ].map((name) => [
       name,
       (listener: Listener) => {
@@ -375,5 +378,161 @@ describe('multi-device recovery lifecycle', () => {
     expect(subscribe.mock.calls.filter(([peer]) => peer === 'slow')).toHaveLength(2);
     expect(remoteProjectsStore.hasDevice('slow')).toBe(true);
     expect(remoteProjectsStore.hasDevice('healthy')).toBe(true);
+  });
+});
+
+describe('远端列表读取恢复', () => {
+  const connected = () => remoteProjectsStore.getDeviceIds();
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  };
+
+  it.each([
+    { kind: 'an unavailable peer', failure: '[DEVICE_LINK_UNAVAILABLE] not yet', maxLists: 10, recoveryMs: 130_000 },
+    { kind: 'a permanent channel rejection', failure: '[DEVICE_LINK_CHANNEL_NOT_ALLOWED] not yet', maxLists: 1, recoveryMs: 4 * 60_000 + 130_000 },
+  ])('a failed bootstrap is completed without user activity, with bounded retries, after $kind', async ({ failure, maxLists, recoveryMs }) => {
+    let slowAvailable = false;
+    invoke.mockImplementation(async (peer, channel) => {
+      if (peer === 'slow' && channel === 'local-db:sessions:list' && !slowAvailable) {
+        throw new Error(failure);
+      }
+      return channel === 'maker:schedule:list-sidebar-index-runs' ? { runs: [] } : [];
+    });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(connected()).toEqual(['healthy']);
+    const slowLists = () =>
+      invoke.mock.calls.filter(([peer, channel]) => peer === 'slow' && channel === 'local-db:sessions:list').length;
+
+    await advance(6 * 60_000);
+    expect(slowLists()).toBeLessThanOrEqual(maxLists);
+
+    slowAvailable = true;
+    await advance(recoveryMs);
+    expect(connected()).toEqual(expect.arrayContaining(['slow', 'healthy']));
+  });
+
+  const slowReads = () => invoke.mock.calls.filter(([peer, channel]) =>
+    peer === 'slow' && channel === 'local-db:sessions:list').length;
+  const trust = (untrusted: boolean) =>
+    act(() => listeners.onUntrustedTransportChanged({ deviceId: 'slow', untrusted }));
+
+  it('只暂停被拒绝的设备，用户恢复控制后不等冷却到期', async () => {
+    let denied = true;
+    invoke.mockImplementation(async (peer, channel) => {
+      if (denied && peer === 'slow' && channel === 'local-db:sessions:list') {
+        throw new Error('[DEVICE_LINK_VERSION_MISMATCH] old host');
+      }
+      return channel === 'maker:schedule:list-sidebar-index-runs' ? { runs: [] } : [];
+    });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(isRemoteSessionSyncPaused('slow')).toBe(true);
+    await advance(65_000);
+    expect(slowReads()).toBe(1);
+    expect(connected()).toEqual(['healthy']);
+    act(() => control(false));
+    denied = false;
+    act(() => control(true));
+    await settle();
+    expect(isRemoteSessionSyncPaused('slow')).toBe(false);
+    expect(slowReads()).toBe(2);
+    expect(connected()).toContain('slow');
+  });
+
+  it('连接恢复后的迟到拒绝不能再次暂停列表', async () => {
+    const pending = deferred<never>();
+    invoke.mockImplementation(async (peer, channel) => {
+      if (peer === 'slow' && channel === 'local-db:sessions:list' && slowReads() === 1) {
+        return pending.promise;
+      }
+      return channel === 'maker:schedule:list-sidebar-index-runs' ? { runs: [] } : [];
+    });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    act(() => listeners.onPeerLinkReopened({ deviceId: 'slow' }));
+    pending.reject(new Error('[DEVICE_LINK_REMOTE_DISABLED] old response'));
+    await settle();
+    expect(isRemoteSessionSyncPaused('slow')).toBe(false);
+    expect(slowReads()).toBe(2);
+    expect(connected()).toContain('slow');
+  });
+
+  it('对端服务未启动时仅尝试恢复订阅，不连续拉列表', async () => {
+    let stopped = true;
+    subscribe.mockImplementation(async peer => {
+      if (peer === 'slow' && stopped) throw new Error('[DEVICE_LINK_UNAVAILABLE] REMOTE_DAEMON_STOPPED');
+      return {};
+    });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(isPeerUpstreamDisconnected('slow')).toBe(true);
+    await advance(26_000);
+    expect(slowReads()).toBe(0);
+    expect(connected()).toEqual(['healthy']);
+    stopped = false;
+    act(() => listeners.onPeerLinkReopened({ deviceId: 'slow' }));
+    await settle();
+    expect(slowReads()).toBe(1);
+    expect(isPeerUpstreamDisconnected('slow')).toBe(false);
+    expect(connected()).toContain('slow');
+  });
+
+  it('初始信任状态和恢复推送按设备生效，不可信期间重连与手动触发不读取', async () => {
+    getState.mockResolvedValue({ linkStatus: 'online', untrustedTransportDeviceIds: ['slow'] });
+    const view = renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(untrustedTransportDevicesStore.has('slow')).toBe(true);
+    expect(isRemoteSessionSyncPaused('slow')).toBe(true);
+    act(() => listeners.onPeerLinkReopened({ deviceId: 'slow' }));
+    act(() => listeners.onResponsivenessChanged({ deviceId: 'slow', unresponsive: false, recovered: true }));
+    act(() => retryRemoteSessionBootstrap('slow'));
+    await advance(610_000);
+    expect(slowReads()).toBe(0);
+    expect(connected()).toEqual(['healthy']);
+    trust(false);
+    await settle();
+    expect(connected()).toContain('slow');
+    expect(slowReads()).toBe(1);
+    trust(true);
+    view.unmount();
+    expect(untrustedTransportDevicesStore.has('slow')).toBe(false);
+  });
+
+  it('信任中断令迟到的列表失效，恢复后只读取一次新列表', async () => {
+    const pending = deferred<unknown[]>();
+    invoke.mockImplementation(async (peer, channel) => {
+      if (peer === 'slow' && channel === 'local-db:sessions:list' && slowReads() === 1) {
+        return pending.promise;
+      }
+      return channel === 'maker:schedule:list-sidebar-index-runs' ? { runs: [] } : [];
+    });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(slowReads()).toBe(1);
+    trust(true);
+    pending.resolve([]);
+    await settle();
+    expect(connected()).toEqual(['healthy']);
+    expect(isRemoteSessionSyncPaused('slow')).toBe(true);
+    expect(slowReads()).toBe(1);
+    trust(false);
+    await settle();
+    expect(connected()).toContain('slow');
+    expect(slowReads()).toBe(2);
+  });
+
+  it('信任恢复推送优先于迟到的初始快照', async () => {
+    const initial = deferred<object>();
+    getState.mockReturnValueOnce(initial.promise);
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    trust(false);
+    initial.resolve({ linkStatus: 'online', untrustedTransportDeviceIds: ['slow'] });
+    await settle();
+    expect(connected()).toContain('slow');
+    expect(slowReads()).toBe(1);
   });
 });

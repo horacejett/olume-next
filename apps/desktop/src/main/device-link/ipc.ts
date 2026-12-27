@@ -59,6 +59,8 @@ import {
   getDeviceLinkConnectionIssue,
   isDeviceLinkStandby,
   getUnresponsiveDeviceIds,
+  getUntrustedTransportDeviceIds,
+  clearPeerUntrustedTransport,
   clearDeviceResponsiveness,
   setRemoteControlEnabled,
   setKeepAwakeEnabled,
@@ -152,6 +154,7 @@ type DeviceLinkServerDeviceView = Omit<DeviceLinkDeviceView, 'controlEnabled'> &
 /** handler 依赖注入面(测试替身用) */
 export interface DeviceLinkIpcDeps {
   getState(): DeviceLinkState;
+  onDeviceDeleted?(deviceId: string): void;
   setEnabled(enabled: boolean): Promise<void>;
   setKeepAwake(enabled: boolean, source?: KeepAwakePowerSource): Promise<void>;
   apiFetch<T>(path: string, opts?: { method?: string; body?: unknown }): Promise<T>;
@@ -212,8 +215,10 @@ export function defaultDeps(): DeviceLinkIpcDeps {
         revokedControllers: s.revokedControllers,
         disabledControlDeviceIds: s.disabledControlDeviceIds,
         unresponsiveDeviceIds: getUnresponsiveDeviceIds(),
+        untrustedTransportDeviceIds: getUntrustedTransportDeviceIds(),
       };
     },
+    onDeviceDeleted: clearPeerUntrustedTransport,
     setEnabled: setRemoteControlEnabled,
     setKeepAwake: setKeepAwakeEnabled,
     // 官方中转或自建中转(凭证与 401 语义不同,见 deviceLinkApi.ts)。
@@ -335,6 +340,7 @@ export function handleGetState(deps: DeviceLinkIpcDeps): DeviceLinkState {
     revokedControllers: [],
     disabledControlDeviceIds: [],
     unresponsiveDeviceIds: [],
+    untrustedTransportDeviceIds: [],
   };
 }
 
@@ -557,10 +563,13 @@ export async function handleDeleteDevice(
     throwIpcError('INVALID_PARAMS', 'deviceId is required');
   }
   try {
-    return await deps.apiFetch<{ deviceId: string; deleted: boolean }>(
+    const scope = captureDataOwnerBroadcastScope();
+    const result = await deps.apiFetch<{ deviceId: string; deleted: boolean }>(
       `/api/device-link/devices/${encodeURIComponent(deviceId)}`,
       { method: 'DELETE' },
     );
+    if (result.deleted && isDataOwnerBroadcastScopeCurrent(scope)) deps.onDeviceDeleted?.(deviceId);
+    return result;
   } catch (err) {
     rethrowServerError(err);
   }

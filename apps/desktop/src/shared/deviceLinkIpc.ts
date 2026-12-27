@@ -68,6 +68,8 @@ export const DEVICE_LINK_INVOKE = {
 export const DEVICE_LINK_PUSH = {
   CONTROL_ENABLED_CHANGED: 'device-link:control-enabled-changed',
   OFFLINE_INBOX_INTENTS_CHANGED: 'device-link:offline-inbox-intents:changed',
+  /** 仅在本机同步设备信任状态，载荷为 { deviceId, untrusted }。 */
+  UNTRUSTED_TRANSPORT_CHANGED: 'device-link:untrusted-transport-changed',
   /** Local peer recovery invalidates content readiness; payload: { deviceId }. Not a wire push. */
   PEER_LINK_RESET: 'device-link:peer-link-reset',
   /** Local recovery succeeded; payload: { deviceId }. Not a wire push. */
@@ -179,6 +181,7 @@ export interface DeviceLinkState extends KeepAwakeState {
    * push)。presence 在线但连续 invoke 超时的弱网 / 对端卡死态。
    */
   unresponsiveDeviceIds: string[];
+  untrustedTransportDeviceIds?: string[];
 }
 
 /** LIST_DEVICES 返回的设备视图(同 server REST DeviceView) */

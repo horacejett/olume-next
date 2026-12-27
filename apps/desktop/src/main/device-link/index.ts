@@ -17,6 +17,7 @@ import os from 'node:os';
 import { configureUserDataDir } from '../userDataPath.js';
 import { bindDesktopNetworkSharing, createDesktopNetworkClient } from './desktopAgentNetTransport.js';
 import { installAgentNetMediaRouting } from './agentNetMedia.js';
+import { bindUntrustedTransport } from './untrustedTransport.js';
 import { openLinkWebSocket } from './linkWebSocket.desktop.js';
 import { flushLinkTraffic } from './linkTraffic.desktop';
 import { tryPeerInvoke, stopFilePeers, stopFilePeerStreams, setFilePeerStreamTransport } from './filePeer';
@@ -557,6 +558,15 @@ const presenceAvailableByDevice = new Map<string, boolean>();
  * 随 initDeviceLinkService 创建;null(极早期)时门禁直通,不影响行为。
  */
 let responsivenessTracker: DeviceResponsivenessTracker | null = null;
+let transportTrust: ReturnType<typeof bindUntrustedTransport> | null = null;
+
+export function getUntrustedTransportDeviceIds(): string[] {
+  return transportTrust?.getUntrustedTransportDeviceIds() ?? [];
+}
+
+export function clearPeerUntrustedTransport(deviceId: string): void {
+  transportTrust?.clearPeerUntrustedTransport(deviceId);
+}
 /** 熔断探测的周期 tick(单飞探测由 tracker 内部的退避窗口控制,这里只是驱动时钟)。 */
 let responsivenessProbeTimer: ReturnType<typeof setInterval> | null = null;
 const RESPONSIVENESS_PROBE_TICK_MS = 5_000;
@@ -1182,6 +1192,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
   startBusyReporting();
 
   client.onPeerStreamAccepted((peer, streamId) => {
+    if (ownsNetwork() && !isAppSessionBoundaryPending()) clearPeerUntrustedTransport(peer);
     if (parseSharedTaskPeer(peer)?.role !== 'host' || sharedHostStreams.get(peer)?.streamId === streamId) return;
     sharedHostStreams.set(peer, { streamId, epoch: ++sharedHostSourceEpoch });
   });
@@ -1367,6 +1378,10 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       // 认领期间登出或切到未部署区域时不连，沿用账号边界的 stop/teardown。
       if (!authManager.getAuthState().isAuthenticated || !getAppCapabilities().canUseDeviceLink) return;
       linkTornDown = false;
+      transportTrust?.dispose();
+      transportTrust = bindUntrustedTransport(
+        routedClient, () => ownsNetwork() && !isAppSessionBoundaryPending(), broadcast, clearDeviceResponsiveness,
+      );
       stopNetworkSharing?.();
       stopNetworkSharing = null;
       try {
@@ -1602,6 +1617,8 @@ function teardownActiveLink(): void {
   stopNetworkWatch = null;
   if (!client || linkTornDown) return;
   linkTornDown = true;
+  transportTrust?.dispose();
+  transportTrust = null;
   linkedShareUpgrade?.reset();
   controllerDisplayNameRefreshGeneration += 1;
   mobileNotifyGeneration += 1;

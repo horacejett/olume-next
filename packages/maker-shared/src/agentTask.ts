@@ -14,8 +14,19 @@
  * `applyAgentTaskUpdateEvent`; the render layer links either source to its originating tool-call.
  */
 
+import { PEER_APP_UNAVAILABLE_REMOTE_ERROR_MARKERS } from './deviceLinkContract.js';
+
 export type AgentTaskStatus = 'running' | 'completed' | 'failed' | 'stopped';
 export type AgentTaskTerminalStatus = Exclude<AgentTaskStatus, 'running'>;
+
+export const MAPPED_REMOTE_TRANSIENT_ERROR_MARKERS = [
+  ...PEER_APP_UNAVAILABLE_REMOTE_ERROR_MARKERS,
+  'DbClient not ready',
+  'NOT_CONNECTED',
+  'DEVICE_OFFLINE',
+  'DEVICE_LINK_TIMEOUT',
+  'DEVICE_LINK_BUSY',
+] as const;
 
 export function normalizeAgentTaskTerminalStatus(
   value: unknown,

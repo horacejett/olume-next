@@ -484,10 +484,7 @@ export function useRemoteSessionSync(
       if (canRead()) recovery.request(true);
     });
     // Older desktop bridges do not report transport or per-device route transitions.
-    const link: Window['electronAPI']['deviceLink'] & {
-      onUntrustedTransportChanged?: (cb: (p: { deviceId: string; untrusted: boolean }) => void) => () => void;
-    } = window.electronAPI.deviceLink;
-    const offUntrustedTransport = link.onUntrustedTransportChanged?.((p) => {
+    const offUntrustedTransport = window.electronAPI.deviceLink.onUntrustedTransportChanged?.((p) => {
       if (p.deviceId !== deviceId || p.untrusted || !recovery.isHalted()) return;
       recovery.invalidate(canRead());
       if (canRead()) recovery.request(true);
