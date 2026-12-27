@@ -14,6 +14,40 @@ export function extractIpcError(err: unknown): IpcError | null {
   return { code, message: match[2] };
 }
 
+export function extractRemoteOptionalReadMiss(
+  err: unknown,
+  channel: string,
+  options?: { allowMissingHandler?: boolean },
+): string | null {
+  const ipc = extractIpcError(err);
+  let code: string | undefined = ipc?.code;
+  let rawMessage: string | undefined = ipc?.message;
+  if (!code && err instanceof Error) {
+    const match = IPC_ERROR_MESSAGE_RE.exec(err.message);
+    if (match) {
+      code = match[1];
+      rawMessage = match[2];
+    }
+  }
+  if (!code || rawMessage === undefined) return null;
+  const stripped = IPC_ERROR_MESSAGE_RE.exec(rawMessage);
+  const message = (stripped && stripped[1] === code ? stripped[2] : rawMessage).trim();
+  if (
+    options?.allowMissingHandler !== false &&
+    code === 'NOT_FOUND' &&
+    message === `no local IPC handler for channel '${channel}'`
+  ) {
+    return `[NOT_FOUND] ${message}`;
+  }
+  if (
+    (code === 'DEVICE_LINK_CHANNEL_NOT_ALLOWED' || code === 'CHANNEL_NOT_ALLOWED') &&
+    message === `channel '${channel}' not allowed remotely`
+  ) {
+    return `[${code}] ${message}`;
+  }
+  return null;
+}
+
 const HOST_PROFILE_IN_USE_RE = /^(?:\[PRECONDITION_FAILED\]\s*)?HOST_PROFILE_IN_USE_BY_DESKTOP(_AT_START)?(?::|$)/;
 
 export function hostProfileHoldI18nKey(err: unknown, use: 'send' | 'other' = 'other'): string | null {

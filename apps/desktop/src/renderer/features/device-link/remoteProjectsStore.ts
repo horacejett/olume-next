@@ -193,6 +193,7 @@ const renameSubs = new Set<(deviceId: string, name: string) => void>();
  * 故 mark disconnected / remove / clear 都用自增(条目保留,仅随 distinct 设备数增长,可忽略)。
  */
 const snapshotEpoch = new Map<string, number>();
+const scheduleSnapshotEpoch = new Map<string, number>();
 // Lifecycle revisions are shared by detail reads and queued refreshes. Snapshot
 // epochs alone cannot cancel a rerun that has not acquired its next epoch yet.
 const detailDeviceEpoch = new Map<string, number>();
@@ -229,6 +230,7 @@ function invalidateDeviceSnapshotEpochs(deviceId: string): void {
   if (detailDeviceEpoch.has(deviceId)) {
     detailDeviceEpoch.set(deviceId, detailDeviceEpoch.get(deviceId)! + 1);
   }
+  scheduleSnapshotEpoch.set(deviceId, (scheduleSnapshotEpoch.get(deviceId) ?? 0) + 1);
   for (const status of ['active', 'archived'] as const) {
     const key = snapshotEpochKey(deviceId, status);
     snapshotEpoch.set(key, (snapshotEpoch.get(key) ?? 0) + 1);
@@ -1136,6 +1138,7 @@ const actions = {
   markAllDisconnected(): void {
     resetRunningSchedules();
     for (const [k, v] of snapshotEpoch) snapshotEpoch.set(k, v + 1);
+    for (const [k, v] of scheduleSnapshotEpoch) scheduleSnapshotEpoch.set(k, v + 1);
     for (const [k, v] of detailDeviceEpoch) detailDeviceEpoch.set(k, v + 1);
     const bootstrapStateChanged =
       bootstrapLoadingDeviceIds.size > 0 ||
@@ -1149,6 +1152,7 @@ const actions = {
     let shardChanged = false;
     let archivedLoadedChanged = false;
     for (const shard of shards.values()) {
+      if (!scheduleSnapshotEpoch.has(shard.deviceId)) scheduleSnapshotEpoch.set(shard.deviceId, 1);
       for (const status of ['active', 'archived'] as const) {
         const key = snapshotEpochKey(shard.deviceId, status);
         if (!snapshotEpoch.has(key)) snapshotEpoch.set(key, 1);
@@ -1202,6 +1206,7 @@ const actions = {
     // 所有设备 epoch 无条件**自增**(不 clear-to-0,见 snapshotEpoch 注释的 ABA):清空时在途
     // 首拉立即失效;下一轮 bootstrap 拿到更高 epoch,不会与清空前的 epoch 撞值把陈旧 snapshot 盖回。
     for (const [k, v] of snapshotEpoch) snapshotEpoch.set(k, v + 1);
+    for (const [k, v] of scheduleSnapshotEpoch) scheduleSnapshotEpoch.set(k, v + 1);
     for (const [k, v] of detailDeviceEpoch) detailDeviceEpoch.set(k, v + 1);
     // 登出 / device-link stopped 是明确的生命周期边界:叠加层是本次会话期的临时
     // 显示态,跨过边界后不该复活(也避免长期留存用户输入的文本)。
@@ -1629,6 +1634,16 @@ const actions = {
     status: RemoteSessionStatus = 'active',
   ): boolean {
     return snapshotEpoch.get(snapshotEpochKey(deviceId, status)) === epoch;
+  },
+
+  nextScheduleSnapshotEpoch(deviceId: string): number {
+    const n = (scheduleSnapshotEpoch.get(deviceId) ?? 0) + 1;
+    scheduleSnapshotEpoch.set(deviceId, n);
+    return n;
+  },
+
+  isLatestScheduleSnapshotEpoch(deviceId: string, epoch: number): boolean {
+    return scheduleSnapshotEpoch.get(deviceId) === epoch;
   },
 };
 
