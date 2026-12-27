@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import { BOT_CLOUD_WEB_SOCKET_PATH } from "../bot-worker-routing.ts";
+import { keepAlive } from "../speech-cloud/upstream/keepAlive.ts";
 import type { CompanionCloudOptions } from "./index.ts";
 import type { ReadAccountAuthorization } from "./invitationAccount.ts";
 import type { Change } from "./state.ts";
@@ -10,6 +11,7 @@ import type { createModel } from "./model.ts";
 import { createWorkReadBudget, type WorkSubscription } from "./workNotifications.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 
+const HEARTBEAT_SECONDS = 20;
 const RESTART_CLOSE_TIMEOUT_MS = 250;
 const WORK_READ_TIMEOUT_MS = 500;
 const MAX_NOTIFIED_EXECUTIONS = 512;
@@ -98,6 +100,7 @@ export function createRealtime(options: {
 
   function attach(ws: WebSocket) {
     let active = true;
+    let stopHeartbeat: (() => void) | undefined;
     let token: string | undefined;
     let principal: CloudPrincipal | undefined;
     let ownerKey: string | undefined;
@@ -179,10 +182,12 @@ export function createRealtime(options: {
     }
     async function sendScope(scope: string, after: string, identity: CloudPrincipal, initial: boolean) {
       try {
-        const actorScope = Boolean(options.work && scope.startsWith("actor:"));
+        // v206 即使不协商工作提示，也会用本人游标重连，收到 CURSOR_AHEAD 后从零重订。
+        const actorScope = scope.startsWith("actor:");
         const batch = options.model.changes({ principal: identity }, scope, after, actorScope);
+        const notifyWork = actorScope && options.work;
         const ordinary = initial || batch.changes.length > 0;
-        if (!ordinary && !actorScope) return;
+        if (!ordinary && !notifyWork) return;
         const deliver = (hints?: WorkHint[]) => {
           // 纯提示沿用这条连接已投递的游标。缓冲不足时省略提示，保留普通事件。
           const cursor = ordinary ? batch.cursor : after;
@@ -195,7 +200,7 @@ export function createRealtime(options: {
           if (ordinary && (hinted || send(frame))) scopes.set(scope, cursor);
           return hinted;
         };
-        if (!actorScope) return deliver();
+        if (!notifyWork) return deliver();
         const changes = initial || workChanged ? batch.changes : [];
         workChanged = false;
         // 历史事件按请求重放，已发送过的增量不再触发工作查询。
@@ -257,7 +262,9 @@ export function createRealtime(options: {
           new URLSearchParams(),
         ) as { actor: { id: string } };
         clearTimeout(deadline);
-        send({ type: "ready", actorId: me.actor.id });
+        // v0.1.206 以 ready 的间隔计算静默上限。旧端也会自动回应原生 ping。
+        if (send({ type: "ready", actorId: me.actor.id, heartbeatSeconds: HEARTBEAT_SECONDS }))
+          stopHeartbeat = keepAlive(ws, () => ws.terminate(), HEARTBEAT_SECONDS * 1000);
         return;
       }
       const identity = await check();
@@ -336,6 +343,7 @@ export function createRealtime(options: {
       active = false;
       clearTimeout(deadline);
       clearInterval(timer);
+      stopHeartbeat?.();
       unlisten();
       token = undefined;
       scopes.clear();

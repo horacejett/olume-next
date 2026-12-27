@@ -126,7 +126,7 @@ async function subscribeWork(worker: TestWorker, after = '0') {
   await once(ws, 'open');
   const ready = once(ws, 'message');
   ws.send(JSON.stringify({ type: 'auth', token: 'one' }));
-  expect(JSON.parse(String((await ready)[0]))).toEqual({ type: 'ready', actorId: me.actor.id });
+  expect(JSON.parse(String((await ready)[0]))).toEqual({ type: 'ready', actorId: me.actor.id, heartbeatSeconds: 20 });
   const scope = 'actor:' + me.actor.id;
   const frames: WorkFrame[] = [];
   ws.on('message', raw => frames.push(JSON.parse(raw.toString())));
@@ -183,7 +183,7 @@ describe('BOT 独立进程入口', () => {
     const received = once(ws, 'message');
     ws.send(JSON.stringify({ type: 'auth', token: 'one' }));
     const [frame] = await received;
-    expect(JSON.parse(String(frame))).toEqual({ type: 'ready', actorId: before.actor.id });
+    expect(JSON.parse(String(frame))).toEqual({ type: 'ready', actorId: before.actor.id, heartbeatSeconds: 20 });
     const revoked = once(ws, 'close');
     worker.revoked.add('one');
     await revoked;
