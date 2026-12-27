@@ -27,7 +27,7 @@ import { toast } from '@/lib/toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, isDataOwnerIdCurrent } from '@/contexts/dataOwnerGeneration';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
-import { pickDefaultVersion } from './versionUtils';
+import { normalizeFrontmatterVersion, pickDefaultVersion, readFrontmatterString } from './versionUtils';
 import { triggerIncrementalSync } from './hooks/useSkillSync';
 import { invalidateHash } from './hooks/useSkillFolderHash';
 import { refresh as refreshSkillhub } from './hooks/useSkillhub';
@@ -609,14 +609,17 @@ export function PublishDialog({
   }, [open, effectiveFirstPublish, loadCategories]);
 
   // ── Form state (separate from pub machine) ────────────────────────────────
-  const frontmatterDisplayName = (skill.frontmatter?.['displayName'] as string | undefined) ?? (skill.frontmatter?.['name'] as string | undefined) ?? skill.name;
+  const frontmatterDisplayName =
+    readFrontmatterString(skill.frontmatter?.['displayName']) ??
+    readFrontmatterString(skill.frontmatter?.['name']) ??
+    skill.name;
   const frontmatterSummary =
-    (skill.frontmatter?.['summary'] as string | undefined) ??
-    (skill.frontmatter?.['description'] as string | undefined) ??
+    readFrontmatterString(skill.frontmatter?.['summary']) ??
+    readFrontmatterString(skill.frontmatter?.['description']) ??
     '';
-  const frontmatterVersion = (skill.frontmatter?.['version'] as string | undefined) ?? '';
+  const frontmatterVersion = normalizeFrontmatterVersion(skill.frontmatter?.['version']);
 
-  const defaultVersion = pickDefaultVersion(frontmatterVersion || undefined, latestVersion, pendingVersion, latestVersionStatus);
+  const defaultVersion = pickDefaultVersion(frontmatterVersion, latestVersion, pendingVersion, latestVersionStatus);
   // 新服务以当前 membership 固定归属，客户端不再允许跨归属发布。
   const [form, setForm] = useState<PublishFormValues>(() => ({
     name: autoCleanName ? '' : skill.name,
@@ -638,7 +641,7 @@ export function PublishDialog({
     if (open && pubState.phase === 'empty') {
       setForm({
         name: autoCleanName ? '' : skill.name,
-        version: pickDefaultVersion(frontmatterVersion || undefined, latestVersion, pendingVersion, latestVersionStatus),
+        version: pickDefaultVersion(frontmatterVersion, latestVersion, pendingVersion, latestVersionStatus),
         displayName: frontmatterDisplayName,
         summary: frontmatterSummary,
         description: frontmatterSummary,
