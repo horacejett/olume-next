@@ -92,6 +92,7 @@ import {
   authorizePlan,
 } from "./plans.ts";
 import { createPlanAuthorization, publicPlan, publicPosition } from "./planAuthorization.ts";
+import { allowTopicPost, authorizeTopicLock, changeTopicMode, replyRoot, setTopicLock, topicTitle } from "./topicMode.ts";
 import { createGroupRounds, deferredWorkId } from "./groupRounds.ts";
 import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
 import { quoteBlock, validateQuoteBody, validateThreadReply } from "./quotes.ts";
@@ -105,6 +106,7 @@ import {
 import { attachmentWatermark } from "./attachmentWatermark.ts";
 import {
   executionLane,
+  executionTarget,
   threadRoot,
   threadReadStates,
   writeThreadRead,
@@ -226,6 +228,8 @@ export interface ModelFeatures {
   groupAvatar?: boolean;
   /** accept 仅兼容在途独立消息，true 同时对客户端声明。 */
   independentReplies?: boolean | "accept";
+  /** 兼容入口始终遵守已生效的权限和锁，仅显式开启才允许新设规则。 */
+  groupTopicMode?: boolean;
 }
 
 export function createModel(
@@ -246,7 +250,8 @@ export function createModel(
   const joinReadOnly = features.groupJoinControl === "existing" && !!readAccountAuthorization;
   const joinControl = joinReadOnly || (features.groupJoinControl === true && !!readAccountAuthorization);
   const memberInvites = joinControl && !joinReadOnly && features.groupMemberInvites === true;
-  const acceptIndependent = singleSpeaker && (features.independentReplies === true || features.independentReplies === "accept");
+  const topicMode = singleSpeaker && features.groupTopicMode === true;
+  const acceptIndependent = topicMode || (singleSpeaker && (features.independentReplies === true || features.independentReplies === "accept"));
   const allowThreadRead = roomReadBudget(now, 4, 8);
   // 单房间最多连续 10 页，独立计数，避免查历史耗尽话题读取预算。
   const allowSearch = roomReadBudget(now, 40, 30);
@@ -534,6 +539,7 @@ export function createModel(
       now,
       notice,
       singleSpeaker,
+      topicMode,
       bot: (o, r, id) => memberIdentity(state, o, r, id).actor,
       mode: (o, r, requester, bot) => guestMode(state, o, r, requester, bot),
       botAuthorizationCurrent: (o, r, id, proof) =>
@@ -756,6 +762,11 @@ export function createModel(
       createdAt: date,
       deleted: false,
       threadRootId,
+      // 切换前排队的普通回复与计划卡仍落在原主线，不能投影成新话题。
+      ...(!threadRootId && !system && r.kind === "group" && r.chat_mode ? {
+        entry_mode: author.kind === "bot" || blocks.some(block => block.namespace === "cindy.plan")
+          ? "standard" : r.chat_mode,
+      } : {}),
       origin: system
         ? "system"
         : sourceId
@@ -1485,10 +1496,21 @@ export function createModel(
           requireValue(r.kind === "group");
           if (parts[2] !== "read") requireNotDissolved(r);
           requireRoomAccess(o, r, a, parts.length !== 2 && parts[2] !== "read");
+          if (parts[2] === "messages" && parts.length === 5 && parts[4] === "lock" && method === "PATCH") {
+            authorizeTopicLock(r, a);
+            const target = r.messages.find(message => message.id === parts[3]);
+            requireValue(target, 404, "MESSAGE_NOT_FOUND");
+            const apply = () => {
+              if (setTopicLock(r, a, target, topicMode, b, now()))
+                r.historicalMutationCursor = notice(o, r, "message.updated", target.id, { locked: target.locked === true });
+              return { id: target.id, locked: target.locked === true };
+            };
+            return b.operationId === undefined ? apply() : once(o, a, route, b, apply);
+          }
           if (parts[2] === "messages" && parts.length === 4 && method === "PATCH") {
             const source = editableMessage(r, a, parts[3]!);
             return once(o, a, route, b, () => {
-              if (editMessage(source, b)) {
+              if (editMessage(source, b, r.chat_mode === "topic")) {
                 const rounds = groupRounds(state);
                 for (const round of r.rounds)
                   if (!round.cancelled && round.sourceId === source.id)
@@ -1606,6 +1628,7 @@ export function createModel(
             }
             if (parts[2] === "plans" && method === "POST") {
               if (parts.length === 3) {
+                requireValue(r.chat_mode !== "topic", 409, "PLAN_UNAVAILABLE");
                 const plan = plans(state).create(o, r, a, b);
                 const round = r.rounds.find(
                   (round) => round.sourceId === plan.source_message_id,
@@ -1617,6 +1640,7 @@ export function createModel(
               if (parts.length === 4)
                 return publicPlan(plans(state).act(o, r, a, plan, b, caller), r);
               if (parts.length === 5 && parts[4] === "messages") {
+                requireValue(r.chat_mode !== "topic", 409, "PLAN_UNAVAILABLE");
                 requireValue(
                   Object.keys(b).every((key) =>
                     [
@@ -1715,7 +1739,7 @@ export function createModel(
               return { readSeq: r.reads[a.id] ?? "0" };
             }
             if (parts.length === 2 && method === "PATCH") {
-              const { joinVerification, memberInvitePermission, allowMemberInvites, avatar, ...patch } = b;
+              const { joinVerification, memberInvitePermission, allowMemberInvites, avatar, chatMode, topicPostPermission, ...patch } = b;
               if (joinVerification !== undefined || settingInvitePermission)
                 requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
               if (joinVerification !== undefined) setVerification(r, joinVerification);
@@ -1727,6 +1751,11 @@ export function createModel(
                 patch,
                 (id) => memberIdentity(state, o, r, id).actor,
               );
+              const card = changeTopicMode(r, a, topicMode, chatMode, topicPostPermission);
+              if (card) {
+                const event = append(o, r, a, [card], new Date(now()).toISOString(), { system: true });
+                r.chat_mode_changed_seq = event.seq;
+              }
               if (avatar !== undefined) {
                 requireValue(features.groupAvatar && media, 501, "UNSUPPORTED_CAPABILITY");
                 requireValue(avatar === null || validGroupAvatar(avatar), 400, "INVALID_AVATAR");
@@ -1737,7 +1766,8 @@ export function createModel(
                 groupRounds(state).cancel(o, r);
                 plans(state).maintain(o, r);
               }
-              notice(o, r, "conversation.changed", r.id, {});
+              notice(o, r, chatMode !== undefined || topicPostPermission !== undefined
+                ? "conversation.updated" : "conversation.changed", r.id, {});
               return roomView(o, r);
             }
             if (
@@ -1795,7 +1825,8 @@ export function createModel(
                     "mentions",
                     "deferExecution",
                     "threadRootId",
-                    ...(acceptIndependent ? ["independentReplies", "replyToId"] : []),
+                    ...(acceptIndependent || r.chat_mode === "topic" ? ["independentReplies", "replyToId"] : []),
+                    ...(topicMode || r.chat_mode === "topic" ? ["title"] : []),
                   ].includes(key),
                 ),
                 501,
@@ -1806,7 +1837,7 @@ export function createModel(
                   typeof b.deferExecution === "boolean",
               );
               requireValue(b.independentReplies === undefined || typeof b.independentReplies === "boolean");
-              const independent = b.independentReplies === true;
+              const independent = b.independentReplies === true || r.chat_mode === "topic";
               const mentions = b.mentions ?? [];
               requireValue(
                 Array.isArray(mentions) &&
@@ -1815,10 +1846,12 @@ export function createModel(
               const rootId =
                 b.threadRootId === undefined
                   ? null
-                  : threadRoot(r, b.threadRootId).id;
+                  : replyRoot(r, b.threadRootId).id;
               // v206 普通消息不加入分工。显式安排仍由原延期、建计划与取消流程处理。
               if (rootId || independent) requireValue(b.deferExecution !== true);
               const blocks = content(b.content, ctx, r.id, rootId);
+              allowTopicPost(r, a, rootId, blocks);
+              const title = b.title === undefined ? undefined : topicTitle(b.title, !rootId && r.chat_mode === "topic");
               if (b.replyToId !== undefined)
                 validateThreadReply(r, blocks, rootId, b.replyToId);
               if (isThreadShare(blocks, rootId, mentions, a.id)) {
@@ -1892,6 +1925,7 @@ export function createModel(
               const m = append(o, r, a, blocks, new Date(now()).toISOString(), {
                 threadRootId: rootId,
               });
+              if (title) m.title = title;
               m.mentions = [...new Set(mentions as string[])];
               // 延期轮次目前只有消息事件，订阅要记住首次到期时间。
               if (b.deferExecution) activeWrite!.events.workChanged = true;
@@ -1918,6 +1952,8 @@ export function createModel(
                 "PERMISSION_DENIED",
               );
               if (parts[4] === "continue") {
+                if (source.threadRootId) replyRoot(r, source.threadRootId);
+                requireValue(!source.locked, 409, "TOPIC_LOCKED");
                 requireValue(
                   source.origin === "user",
                   400,
@@ -2220,9 +2256,7 @@ export function createModel(
                 );
                 const delivered =
                   b.action === "complete" && b.content !== undefined;
-                const threadRootId = r.messages.find(
-                  (message) => message.id === e.source_message_id,
-                )!.threadRootId;
+                const threadRootId = executionTarget(r, e);
                 const reply = delivered
                   ? append(
                       o,
@@ -2676,6 +2710,7 @@ export function createModel(
           ...(media ? { groupMemberAvatar: 1 } : {}),
           ...(features.groupAvatar && media ? { groupAvatar: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
+          ...(topicMode ? { groupTopicMode: 1, groupTopicLock: 1 } : {}),
           ...(acceptIndependent && features.independentReplies === true ? { independentReplies: 1 } : {}),
         },
       };

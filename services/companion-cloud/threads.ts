@@ -18,12 +18,15 @@ export function threadRoot(room: Room, value: unknown): Message {
   return root;
 }
 
+export function executionTarget(room: Room, execution: Execution): string | null {
+  if (execution.target_thread_root_id !== undefined) return execution.target_thread_root_id;
+  return room.messages.find(message => message.id === execution.source_message_id)?.threadRootId ?? null;
+}
+
 export function executionLane(room: Room, execution: Execution): string {
   if (execution.plan_id) return `plan:${execution.plan_id}`;
-  const source = room.messages.find(
-    (message) => message.id === execution.source_message_id,
-  );
-  return source?.threadRootId ? `thread:${source.threadRootId}` : "main";
+  const rootId = executionTarget(room, execution);
+  return rootId ? `thread:${rootId}` : "main";
 }
 
 export function threadReadStates(room: GroupRoom, actorId: string) {

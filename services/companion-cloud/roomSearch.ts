@@ -34,7 +34,7 @@ export function roomSearchPage(
   const matches: Message[] = [];
   for (const message of messages) {
     if (message.deleted || message.origin === "system") continue;
-    const hit = message.content.some((block) => {
+    const hit = message.title?.toLowerCase().includes(needle) || message.content.some((block) => {
       const value =
         block.type === "text" ? block.text : block.type === "media" ? block.caption : block.fallback;
       return value?.toLowerCase().includes(needle);

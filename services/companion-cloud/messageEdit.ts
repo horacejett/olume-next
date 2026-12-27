@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { topicTitle } from "./topicMode.ts";
 import type { Actor, GroupRoom, Message } from "./state.ts";
 import { object, requireValue } from "./store.ts";
 import { buildEditedBotGroupContent } from "./upstream/botGroupMessageEdit.ts";
@@ -18,11 +19,11 @@ export function editableMessage(room: GroupRoom, actor: Actor, id: string) {
 }
 
 /** 只接受从原消息重建的整组块。引用、附件和其他元数据不能由一次正文编辑替换。 */
-export function editMessage(source: Message, body: Record<string, unknown>) {
+export function editMessage(source: Message, body: Record<string, unknown>, topicMode = false) {
   const revision = source.revision ?? 1;
   requireValue(
     Object.keys(body).every((key) =>
-      ["operationId", "expectedRevision", "content"].includes(key),
+      ["operationId", "expectedRevision", "content", "title"].includes(key),
     ),
   );
   requireValue(
@@ -42,7 +43,10 @@ export function editMessage(source: Message, body: Record<string, unknown>) {
   const built = buildEditedBotGroupContent(source.content, nextText);
   if (!built.ok) requireValue(false, 400, built.errorCode);
   requireValue(isDeepStrictEqual(body.content, built.content));
-  if (built.unchanged) return false;
+  const title = body.title === undefined ? source.title :
+    topicTitle(body.title, !source.threadRootId && (topicMode || !!source.title));
+  if (built.unchanged && (source.title ?? null) === (title ?? null)) return false;
+  if (title !== undefined) source.title = title;
   // 重建只会复用已持久化的原块和创建普通文本块。
   source.content = built.content as Message["content"];
   source.revision = revision + 1;

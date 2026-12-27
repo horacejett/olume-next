@@ -120,6 +120,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       groupMemberInvites: options.groupMemberInvites,
       groupAvatar: options.groupAvatar,
       independentReplies: options.independentReplies,
+      groupTopicMode: options.groupTopicMode,
     },
     options.claimsPaused,
   );

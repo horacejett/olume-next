@@ -232,6 +232,8 @@ export function createPlans({
       400,
       "INVALID_PLAN_SOURCE",
     );
+    requireValue(!source.locked, 409, "TOPIC_LOCKED");
+    requireValue(source.entry_mode !== "topic", 400, "INVALID_PLAN_SOURCE");
     const round = r.rounds
       .filter((round) => round.sourceId === source.id)
       .at(-1);

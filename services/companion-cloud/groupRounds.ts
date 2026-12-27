@@ -8,6 +8,8 @@ import type {
   Owner,
   RequesterAuthorization,
 } from "./state.ts";
+import { resolveBotGroupEffectiveThreadRootId } from "./upstream/topicMode.ts";
+import { executionTarget } from "./threads.ts";
 import { joinedTrigger } from "./memberJoined.ts";
 import { planOpen, planRows } from "./plans.ts";
 import { groupMember } from "./groups.ts";
@@ -45,6 +47,7 @@ interface RoundDependencies {
   ): boolean;
   now(): number;
   singleSpeaker?: boolean;
+  topicMode?: boolean;
   releaseDiscussion?(
     o: Owner,
     r: GroupRoom,
@@ -72,6 +75,7 @@ export function createGroupRounds({
   botAuthorizationCurrent,
   notice,
   singleSpeaker = false,
+  topicMode = false,
   releaseDiscussion,
   executionRevoked,
   requesterCurrent,
@@ -194,7 +198,7 @@ export function createGroupRounds({
     const source = r.messages.find((m) => m.id === round.sourceId)!;
     if (
       !source.threadRootId &&
-      source.origin === "user" &&
+      source.origin === "user" && source.entry_mode !== "topic" &&
       round.singleSpeaker && !independent &&
       releaseDiscussion?.(o, r, round, eligible)
     )
@@ -207,6 +211,12 @@ export function createGroupRounds({
         id: randomUUID(),
         conversation_id: r.id,
         source_message_id: source.id,
+        // 目标随源消息固定，切换群模式或锁定均不改变已接单的交付位置。
+        ...(topicMode || r.chat_mode ? {
+          target_thread_root_id: resolveBotGroupEffectiveThreadRootId({
+            chatMode: source.entry_mode, sourceMessageId: source.id, sourceThreadRootId: source.threadRootId,
+          }),
+        } : {}),
         bot_id: botId,
         requester_id: source.authorId,
         context_seq: source.seq,
@@ -270,6 +280,8 @@ export function createGroupRounds({
     let botIds =
       source.origin === "system" || r.response_mode === "all" ? bots : [];
     if (mentions.length) botIds = [...new Set(recipients)];
+    else if (source.origin === "user" && (r.chat_mode === "topic" || source.entry_mode === "topic"))
+      botIds = source.threadRootId ? [] : botIds.slice(0, 1);
     else if (
       source.origin !== "system" &&
       singleSpeaker && !independent &&
@@ -439,8 +451,8 @@ export function createGroupRounds({
         (e) =>
           active(e) &&
           !e.plan_id &&
-          r.messages.find((m) => m.id === e.source_message_id)?.threadRootId ===
-            source.threadRootId,
+          executionTarget(r, e) ===
+            (source.entry_mode === "topic" ? source.id : source.threadRootId),
       ),
       409,
       (source.revision ?? 1) > 1 ? "DISCUSSION_ACTIVE" : "EXECUTION_BUSY",

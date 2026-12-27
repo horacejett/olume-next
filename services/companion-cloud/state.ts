@@ -6,6 +6,11 @@ import {
   hasListMembership,
   type ConversationListState,
 } from "./conversationList.ts";
+import {
+  BOT_GROUP_CHAT_MODE_CHANGE_NAMESPACE, normalizeBotGroupTopicTitle,
+  readBotGroupChatModeChangeEvent, resolveBotGroupEffectiveThreadRootId,
+  type BotGroupChatMode, type BotGroupTopicPostPermission,
+} from "./upstream/topicMode.ts";
 import { readBotGroupQuoteCard } from "./upstream/botGroupQuote.ts";
 import { validateQuoteBody } from "./quotes.ts";
 import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
@@ -25,7 +30,7 @@ export interface Actor {
 export interface Block {
   type: "text" | "media" | "card";
   namespace?:
-    "cindy.plan" | "cindy.quote" | "cindy.thread-share" | "cindy.membership";
+    "cindy.plan" | "cindy.quote" | "cindy.thread-share" | "cindy.membership" | typeof BOT_GROUP_CHAT_MODE_CHANGE_NAMESPACE;
   schemaRevision?: 1;
   fallback?: string;
   data?: Record<string, unknown>;
@@ -38,6 +43,11 @@ export interface StoredReaction {
   actorIds: string[];
 }
 export interface Message {
+  entry_mode?: BotGroupChatMode;
+  title?: string | null;
+  locked?: true;
+  lockedAt?: string;
+  lockedBy?: string;
   revision?: number;
   admissionRevision?: number;
   reactionActors?: StoredReaction[];
@@ -54,6 +64,7 @@ export interface Message {
   mentions?: string[];
 }
 export interface Execution {
+  target_thread_root_id?: string | null;
   botOwnerAuthorization?: RequesterAuthorization;
   trigger_type?: "member.joined";
   trigger?: MemberJoinedTrigger;
@@ -215,6 +226,9 @@ export interface ThreadRead {
   following: boolean;
 }
 export interface GroupRoom extends RoomBase {
+  chat_mode?: BotGroupChatMode;
+  topic_post_permission?: BotGroupTopicPostPermission;
+  chat_mode_changed_seq?: string;
   avatar?: string | null;
   join_verification?: BotGroupJoinVerification;
   memberInvitePermission?: "managers_only" | "all_members";
@@ -691,6 +705,10 @@ export function validateState(value: unknown): void {
         const messages = new Map<string, Record<string, unknown>>();
         const sourceIds = new Set<string>();
         const admissions = new Set<string>();
+        let lastMode: BotGroupChatMode | undefined;
+        let lastModeSeq: string | undefined;
+        if (room.topic_post_permission !== undefined)
+          requireValue(room.kind === "group" && (room.topic_post_permission === "all" || room.topic_post_permission === "managers"));
         let previousSeq = 0;
         for (const rawMessage of rows(room.messages)) {
           const message = record(rawMessage);
@@ -708,6 +726,22 @@ export function validateState(value: unknown): void {
               (message.threadRootId === null ||
                 typeof message.threadRootId === "string"),
           );
+          if (message.entry_mode !== undefined || message.title !== undefined || message.locked !== undefined) {
+            requireValue(room.kind === "group" && message.threadRootId === null && message.origin !== "system");
+            if (message.entry_mode !== undefined) {
+              const priorDelivery = message.origin === "bot" ||
+                rows(message.content).some(block => record(block).namespace === "cindy.plan");
+              requireValue(message.entry_mode === (priorDelivery ? "standard" : lastMode));
+            }
+            if (message.title !== undefined)
+              requireValue(message.title === null || (typeof message.title === "string" &&
+                normalizeBotGroupTopicTitle(message.title) === message.title));
+          }
+          if (message.locked !== undefined) {
+            requireValue(message.locked === true && typeof message.lockedBy === "string" &&
+              humanIds.has(message.lockedBy) && roomActors.has(message.lockedBy));
+            date(message.lockedAt);
+          } else requireValue(message.lockedAt === undefined && message.lockedBy === undefined);
           if (message.threadRootId !== null) {
             const root = messages.get(String(message.threadRootId));
             requireValue(
@@ -761,6 +795,16 @@ export function validateState(value: unknown): void {
             );
             if (block.type === "text") string(block.text);
             else if (block.type === "card") {
+              if (block.namespace === BOT_GROUP_CHAT_MODE_CHANGE_NAMESPACE) {
+                const mode = readBotGroupChatModeChangeEvent(message as unknown as Message);
+                requireValue(room.kind === "group" && mode && mode.chatMode !== (lastMode ?? "standard") &&
+                  message.origin === "system" && message.threadRootId === null && humanIds.has(message.authorId) &&
+                  blocks.length === 1 && message.admissionRevision === undefined);
+                string(block.fallback);
+                lastMode = mode.chatMode;
+                lastModeSeq = message.seq;
+                continue;
+              }
               if (block.namespace === "cindy.membership") {
                 requireValue(
                   room.kind === "group" && message.origin === "system",
@@ -823,18 +867,20 @@ export function validateState(value: unknown): void {
                 message.sourceId === undefined &&
                 message.mentions === undefined,
             );
-            joinedTrigger(message as unknown as Message);
-            integer(message.admissionRevision, 1);
-            const membership = rows(room.members)
-              .map(record)
-              .find((m) => m.actorId === message.authorId)!;
-            requireValue(
-              Number(message.admissionRevision) <=
-                Number(membership.accessRevision),
-            );
-            const key = `${message.authorId}:${message.admissionRevision}`;
-            requireValue(!admissions.has(key));
-            admissions.add(key);
+            if (message.seq !== lastModeSeq) {
+              joinedTrigger(message as unknown as Message);
+              integer(message.admissionRevision, 1);
+              const membership = rows(room.members)
+                .map(record)
+                .find((m) => m.actorId === message.authorId)!;
+              requireValue(
+                Number(message.admissionRevision) <=
+                  Number(membership.accessRevision),
+              );
+              const key = `${message.authorId}:${message.admissionRevision}`;
+              requireValue(!admissions.has(key));
+              admissions.add(key);
+            }
           } else requireValue(message.admissionRevision === undefined);
           if (message.mentions !== undefined)
             requireValue(
@@ -847,6 +893,7 @@ export function validateState(value: unknown): void {
           }
           messages.set(message.id, message);
         }
+        requireValue(room.chat_mode === lastMode && room.chat_mode_changed_seq === lastModeSeq);
         if (room.threadReads !== undefined) {
           requireValue(room.kind === "group");
           for (const [actorId, roots] of Object.entries(
@@ -1212,8 +1259,15 @@ export function validateState(value: unknown): void {
                   typeof execution[key] === "boolean",
               );
           } else requireValue(source?.seq === execution.context_seq);
+          const expectedTarget = resolveBotGroupEffectiveThreadRootId({
+            chatMode: source.entry_mode as BotGroupChatMode | undefined, sourceMessageId: String(source.id),
+            sourceThreadRootId: source.threadRootId as string | null,
+          });
+          // 旧执行没有目标字段；新话题的首帖必须显式锁定目标，防止恢复后漂回主群。
+          requireValue(execution.target_thread_root_id === undefined
+            ? expectedTarget === source.threadRootId : execution.target_thread_root_id === expectedTarget);
           if (execution.status === "running") {
-            const lane = `${execution.bot_id}:${execution.plan_id ? `plan:${execution.plan_id}` : `thread:${source.threadRootId ?? "main"}`}`;
+            const lane = `${execution.bot_id}:${execution.plan_id ? `plan:${execution.plan_id}` : `thread:${expectedTarget ?? "main"}`}`;
             requireValue(!activeLanes.has(lane));
             activeLanes.add(lane);
           }
@@ -1252,7 +1306,7 @@ export function validateState(value: unknown): void {
             requireValue(
               execution.status === "completed" &&
                 output?.authorId === execution.bot_id &&
-                output?.threadRootId === source.threadRootId,
+                output?.threadRootId === expectedTarget,
             );
           }
           if (execution.status === "running")

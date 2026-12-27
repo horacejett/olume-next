@@ -22,9 +22,12 @@ async function workerFixture() {
   const dataDirectory = await realpath(h.root);
   await h.close();
   migrateBotStorage("import", dataDirectory);
-  const open = async (groupJoinControl = true, groupMemberInvites = true, independentReplies: boolean | "accept" = false) => {
+  const open = async (
+    groupJoinControl = true, groupMemberInvites = true,
+    independentReplies: boolean | "accept" = false, groupTopicMode = false,
+  ) => {
     const worker = await createBotWorker({
-      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, authorization: bridge.options,
+      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, groupTopicMode, authorization: bridge.options,
       port: 0, storageEngine: "sqlite", region: "cn",
     });
     cleanups.push(worker.close);
@@ -500,4 +503,52 @@ test.skipIf(!source)("v206 桌面与手机按独立回复声明发消息，退�
   const legacy = createChatServerClient(fallback.host);
   await legacy.groupSettings(id);
   await expect(legacy.send(id, { clientId: randomUUID(), text: "继续交流", mentions })).resolves.toBeTruthy();
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面与手机共用话题、锁与标题，SQLite 兼容阶段保留原权限和锁", async () => {
+  const { createChatGroupManagement, chatGroupCapabilities, createChatServerClient } = await groupClients();
+  const { guest, token, room, id, human, close, open } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  await close();
+  const next = await open(true, true, "accept", true);
+  const caps = chatGroupCapabilities(await next.host("/me"));
+  expect(caps).toMatchObject({ supportsTopicMode: true, supportsTopicLock: true, independentReplies: false });
+  const snapshot = () => next.host(room + "/snapshot");
+  const desktop = createChatGroupManagement({
+    request: next.host, selfId: () => human, recentSnapshot: snapshot, capabilities: () => caps,
+  });
+  await desktop.prepareUpdate({ groupId: id, chatMode: "topic", topicPostPermission: "managers", replyMode: "mentioned" })(await snapshot());
+  const owner = createChatServerClient(next.host);
+  const mobile = createChatServerClient(next.guest);
+  await owner.groupSettings(id);
+  expect((await mobile.groupSettings(id)).snapshot.room).toMatchObject({
+    chat_mode: "topic", topic_post_permission: "managers", response_mode: "mentioned",
+  });
+  const text = { text: "异地协作", mentions: { all: false, botIds: [] } };
+  const root = await owner.send(id, { ...text, clientId: randomUUID(), title: " 汇总\n任务 " });
+  const reply = { ...text, threadRootId: root.id, clientId: randomUUID() };
+  await mobile.send(id, reply);
+  await desktop.manage(id, { type: "lockTopic", messageId: root.id, locked: true });
+  await expect(mobile.send(id, { ...reply, clientId: randomUUID() })).rejects.toThrow("TOPIC_LOCKED");
+  expect(await next.guest(room + "/threads")).toMatchObject({
+    threads: [expect.objectContaining({ locked: true, root: expect.objectContaining({ title: "汇总 任务", locked: true }) })],
+  });
+  await next.close();
+
+  const back = await open(true, true, "accept");
+  const legacy = createChatServerClient(back.guest);
+  await legacy.groupSettings(id);
+  expect(legacy.lifecycleCapabilities()).toMatchObject({ supportsTopicMode: false, supportsTopicLock: false });
+  await expect(legacy.send(id, { ...text, clientId: randomUUID() })).rejects.toThrow("TOPIC_POST_FORBIDDEN");
+  await expect(legacy.send(id, { ...reply, clientId: randomUUID() })).rejects.toThrow("TOPIC_LOCKED");
+  await back.close();
+
+  const restored = await open(true, true, "accept", true);
+  const admin = createChatServerClient(restored.host);
+  const current = await admin.groupSettings(id);
+  await admin.manageGroup(id, human, {
+    type: "update", expectedRevision: current.snapshot.room.revision, chatMode: "standard",
+  }, randomUUID());
+  await admin.manageGroup(id, human, { type: "lockTopic", messageId: root.id, locked: false }, randomUUID());
+  await expect(createChatServerClient(restored.guest).send(id, { ...reply, clientId: randomUUID() })).resolves.toHaveProperty("id");
 }, 30_000);

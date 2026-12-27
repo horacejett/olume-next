@@ -62,6 +62,7 @@ function sequence(value: string) {
 
 function matchesMessage(message: Message, needle: string) {
   return !needle || message.author.name.toLocaleLowerCase().includes(needle) ||
+    message.title?.toLocaleLowerCase().includes(needle) ||
     message.content.some(block =>
       [block.text, block.caption, block.fallback].some(text =>
         text?.toLocaleLowerCase().includes(needle),
@@ -203,6 +204,7 @@ export function threadIndexPage<T>(
     const root = read(thread.root.id);
     const row = {
       root: publicMessage(root),
+      ...(root.locked ? { locked: true } : {}),
       replyCount: thread.replyCount,
       latestReply: thread.latestReply ? publicMessage(read(thread.latestReply.id)) : null,
       lastReplySeq: activity.seq,
