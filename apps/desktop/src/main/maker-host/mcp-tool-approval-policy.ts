@@ -241,6 +241,28 @@ export function getDesktopMcpToolApprovalPolicy(
   if (serverName === 'olume_im') {
     return toolName === 'list_targets' ? 'auto-approve' : 'prompt-each-time';
   }
+  if (serverName === 'cindy_browser') {
+    const params = readJsonObject(toolParams);
+    if (!toolName && (!params || Object.keys(params).some(key => key !== 'name' && key !== 'args'))) {
+      return 'prompt-each-time';
+    }
+    const progressive = toolName === 'call_tool' || !toolName;
+    const name = progressive ? (typeof params?.name === 'string' ? params.name.trim() : '') : toolName;
+    const args = progressive ? readJsonObject(params?.args) : params;
+    if ((name === 'browser' && args?.action === 'recipe')
+      || (progressive && (!name || !args))) return 'prompt-each-time';
+    if (name === 'browser' && args?.action === 'setBackend') return 'prompt-each-time';
+    if (name === 'browser' && args?.action === 'upload') return 'prompt-each-time';
+    if (name === 'browser' && args?.action === 'render' && (
+      args.outPath !== undefined
+      || (args.shots !== undefined && (!Array.isArray(args.shots) || args.shots.some((shot) =>
+        !shot || typeof shot !== 'object' || Array.isArray(shot) || (shot as { outPath?: unknown }).outPath !== undefined)))
+    )) return 'prompt-each-time';
+    if (name === 'browser' && args?.action === 'batch' && (!Array.isArray(args.steps) || args.steps.some((step) => {
+      const action = (step as { action?: unknown } | null)?.action;
+      return typeof action !== 'string' || ['recipe', 'upload', 'setBackend', 'batch', 'render'].includes(action);
+    }))) return 'prompt-each-time';
+  }
   if (serverName === 'cindy_contacts') {
     return canAutoApproveContactsMcpTool({ toolName, toolParams })
       ? 'auto-approve'

@@ -651,9 +651,27 @@ export interface ResolvedBrowserScreenshot {
   mimeType: 'image/png' | 'image/jpeg';
 }
 
+export interface BrowserBackendCapabilities {
+  evaluate?: boolean;
+  screenshot?: boolean;
+  network?: boolean;
+  upload?: boolean;
+  dialog?: boolean;
+  console?: boolean;
+  pdf?: boolean;
+  focus?: boolean;
+  close?: boolean;
+  trustedInput?: boolean;
+  pointer?: boolean;
+  rawProtocol?: boolean;
+}
+
 /** Browser automation MCP host deps. Core browser execution is injected by host. */
 export interface BrowserMcpDeps {
+  experienceStore?: import('./browser/experience.js').BrowserExperienceStore;
   getRuntime(): BrowserControlRuntime;
+  resolveProfile?(profile?: string): string | undefined;
+  getBackendScope?(): { lifecycle: object; backend: object };
   /**
    * Resolve a successful screenshot runtime result into verified image bytes.
    * The host owns file-system access so this package never receives a generic
@@ -675,6 +693,10 @@ export interface BrowserMcpDeps {
    * typed a secret. Page-state reads (evaluate, requests, response bodies,
    * console) are then refused.
    */
+  getSessionContext?(): LiziMcpSessionContext;
+  backendCapabilities?(): BrowserBackendCapabilities;
+  recipeSecrets?: { read(key: string): string | null; write(key: string, value: string): boolean };
+  recipeFiles?: (sessionId?: string) => Promise<{ read(file: string): Buffer; open(file: string): number }>;
   pageReadsRestricted?(target: { profile?: string; targetId?: string }): Promise<boolean>;
   logger?: LiziMcpLogger;
   /**

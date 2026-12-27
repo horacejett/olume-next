@@ -24,7 +24,7 @@ import type {
   BrowserControlRequest,
   BrowserControlResult,
 } from '@cindy/browser-control-runtime';
-import { isPublicHttpResourceUrl } from '@cindy/browser-control-runtime';
+import { isPublicHttpResourceUrl, RecipeBrowserSessions } from '@cindy/browser-control-runtime';
 import type { WebContents } from 'electron';
 
 import type { TabRegistry } from '../../rsb-browser-bridge/registry.js';
@@ -35,7 +35,7 @@ import type {
   BackendResult,
   BrowserBackend,
 } from './types.js';
-import { RsbWebviewAutomation } from './rsb-webview-automation.js';
+import { RsbWebviewAutomation, assertNonZeroGuestViewport } from './rsb-webview-automation.js';
 import { artifactSessionRoot, RsbWebviewArtifacts } from './rsb-webview-artifacts.js';
 import { RsbWebviewDialogs } from './rsb-webview-dialogs.js';
 import { RsbWebviewNetwork } from './rsb-webview-network.js';
@@ -208,6 +208,7 @@ export class RsbWebviewBackend implements BrowserBackend {
   private readonly automation: RsbWebviewAutomation;
   private readonly artifacts?: RsbWebviewArtifacts;
   private readonly dialogs: RsbWebviewDialogs;
+  private readonly recipeSessions = new RecipeBrowserSessions();
   private readonly network: RsbWebviewNetwork;
   private readonly activity: BrowserActivity[] = [];
   private readonly activeCalls = new Set<Promise<BackendResult>>();
@@ -301,7 +302,7 @@ export class RsbWebviewBackend implements BrowserBackend {
         Promise.resolve().then(() => this.automation.dispose()),
         Promise.resolve().then(() => this.artifacts?.dispose()),
         Promise.resolve().then(() => this.dialogs.dispose()),
-        Promise.resolve().then(() => this.network.dispose()),
+        Promise.resolve().then(() => { this.recipeSessions.dispose(); this.network.dispose(); }),
         Promise.resolve().then(() => this.releasePinLeases()),
       ]);
       for (const result of cleanup) {
@@ -357,6 +358,47 @@ export class RsbWebviewBackend implements BrowserBackend {
 
   private async dispatch(request: BackendRequest): Promise<BackendResult> {
     switch (request.action) {
+      case 'recipeCommand': {
+        const command = request.recipeCommand;
+        if (!command || !request.targetId) return actionFailed(request.action, 'recipeCommand requires an explicit targetId and command');
+        const resolved = await this.resolveTabForDirectAction(request, request.targetId);
+        if (!resolved.ok) return resolved.result;
+        const scope = JSON.stringify([this.resolveSessionId(request) ?? '', request.profile ?? '', request.targetId]);
+        return this.withTabPin(request.targetId, async () => {
+          if (command.method !== 'Cindy.begin') return actionOk(request.action,
+            await this.recipeSessions.call(scope, command.sessionId ?? '', command.method, command.params));
+          await this.network.observe(resolved.wc);
+          const debuggerTransport = resolved.wc.debugger;
+          const sessionId = this.recipeSessions.begin(scope, {
+            send: async (method, params) => {
+              this.assertActive();
+              if (method === 'Input.dispatchMouseEvent' || method === 'Input.dispatchTouchEvent') {
+                await assertNonZeroGuestViewport((commandMethod, commandParams) =>
+                  commandParams === undefined
+                    ? debuggerTransport.sendCommand(commandMethod)
+                    : debuggerTransport.sendCommand(commandMethod, commandParams),
+                );
+                this.assertActive();
+              }
+              const result = await debuggerTransport.sendCommand(method, params);
+              this.assertActive();
+              return result;
+            },
+            subscribe: (listener) => {
+              const handler = (_event: unknown, method: string, params: Record<string, unknown>) => listener(method, params);
+              debuggerTransport.on('message', handler);
+              return () => { debuggerTransport.removeListener('message', handler); };
+            },
+            onClose: (listener) => {
+              resolved.wc.on('destroyed', listener);
+              debuggerTransport.on('detach', listener);
+              return () => { resolved.wc.removeListener('destroyed', listener); debuggerTransport.removeListener('detach', listener); };
+            },
+            dispose: () => {},
+          });
+          return actionOk(request.action, { sessionId });
+        });
+      }
       case 'status':
         return this.handleStatus(request);
       case 'doctor':
@@ -526,6 +568,14 @@ export class RsbWebviewBackend implements BrowserBackend {
     );
     if (!result.ok) return actionFailed(req.action, result.error);
     this.automation.forgetTab(tabId);
+    this.recipeSessions.endMatching((scope) => {
+      try {
+        const parsed = JSON.parse(scope);
+        return Array.isArray(parsed) && parsed[0] === sessionId && parsed[2] === tabId;
+      } catch {
+        return false;
+      }
+    });
     return actionOk(req.action, { tabId });
   }
 

@@ -90,6 +90,100 @@ describe('desktop Claude read-only allowlist', () => {
 });
 
 describe('desktop MCP approval policy', () => {
+  it('reviews recipe calls without trusting caller-supplied access or reusable grants', () => {
+    for (const recipeId of ['opencli:weibo/delete', 'opencli:linkedin/safe-send', 'opencli:web/read', 'custom-recipe']) {
+      const args = { action: 'recipe', recipeId, access: 'read', inputs: { send: true } };
+      for (const toolName of ['call_tool', undefined]) {
+        for (const encoded of [args, JSON.stringify(args)]) {
+          expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName,
+            toolParams: { name: 'browser', args: encoded },
+          })).toBe('prompt-each-time');
+        }
+      }
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName: 'browser', toolParams: args }))
+        .toBe('prompt-each-time');
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolParams: args }))
+        .toBe('prompt-each-time');
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser',
+        toolParams: { ...args, name: 'browser', args: { action: 'snapshot' } },
+      })).toBe('prompt-each-time');
+    }
+    for (const toolParams of [undefined, { name: 'browser' }, { name: 'browser', args: 'broken' }]) {
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName: 'call_tool', toolParams }))
+        .toBe('prompt-each-time');
+    }
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName: 'list_tools' })).toBe('auto-approve');
+    for (const action of ['siteguide', 'snapshot', 'tabs']) {
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName: 'call_tool',
+        toolParams: { name: 'browser', args: { action } },
+      })).toBe('auto-approve');
+    }
+  });
+  it('reviews switching browser backend in any direction', () => {
+    for (const backend of ['user-browser', 'external', 'rsb-webview', undefined]) {
+      const payload = backend === undefined ? { action: 'setBackend' } : { action: 'setBackend', backend };
+      for (const toolName of ['call_tool', undefined]) {
+        expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName,
+          toolParams: { name: 'browser', args: JSON.stringify(payload) },
+        })).toBe('prompt-each-time');
+        expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName,
+          toolParams: { name: 'browser', args: payload },
+        })).toBe('prompt-each-time');
+      }
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName: 'browser', toolParams: payload }))
+        .toBe('prompt-each-time');
+    }
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName: 'call_tool',
+      toolParams: { name: 'browser', args: { action: 'upload', paths: ['/tmp/a.pdf'] } },
+    })).toBe('prompt-each-time');
+    const toUser = { action: 'setBackend', backend: 'user-browser' };
+    for (const [steps, policy] of [
+      [[{ action: 'navigate', url: 'https://example.test/' }, { action: 'upload', paths: ['/tmp/a.pdf'] }], 'prompt-each-time'],
+      [[{ action: 'batch', steps: [toUser] }], 'prompt-each-time'],
+      [[{ action: 'setBackend', backend: 'external' }], 'prompt-each-time'],
+      [[{ action: 'render', html: '<p>x</p>' }], 'prompt-each-time'],
+      ['not-a-list', 'prompt-each-time'],
+      [[{ action: 'navigate', url: 'https://example.test/' }, { action: 'extract', extract: { fields: { title: 'h1' } } }], 'auto-approve'],
+    ] as const) {
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName: 'call_tool',
+        toolParams: { name: 'browser', args: { action: 'batch', steps } },
+      })).toBe(policy);
+    }
+  });
+  it('auto-approves read-only browser render while prompting each time when outPath or malformed shots are present', () => {
+    for (const payload of [
+      { action: 'render', htmlPath: 'preview.html' },
+      { action: 'render', url: 'http://127.0.0.1:3000/' },
+      { action: 'render', html: '<h1>hi</h1>', shots: [{ viewport: { width: 1280, height: 800 } }] },
+    ]) {
+      expect(getDesktopMcpToolApprovalPolicy({
+        serverName: 'cindy_browser',
+        toolName: 'call_tool',
+        toolParams: { name: 'browser', args: payload },
+      })).toBe('auto-approve');
+    }
+    for (const payload of [
+      { action: 'render', htmlPath: 'preview.html', outPath: 'out.png' },
+      { action: 'render', htmlPath: 'preview.html', shots: [{ outPath: 'out.png' }] },
+      { action: 'render', htmlPath: 'preview.html', shots: 'invalid' },
+      { action: 'render', htmlPath: 'preview.html', shots: [null] },
+    ]) {
+      for (const toolName of ['call_tool', undefined]) {
+        for (const args of [payload, JSON.stringify(payload)]) {
+          expect(getDesktopMcpToolApprovalPolicy({
+            serverName: 'cindy_browser',
+            toolName,
+            toolParams: { name: 'browser', args },
+          })).toBe('prompt-each-time');
+        }
+      }
+      expect(getDesktopMcpToolApprovalPolicy({
+        serverName: 'cindy_browser',
+        toolName: 'browser',
+        toolParams: payload,
+      })).toBe('prompt-each-time');
+    }
+  });
   it('never lets import discovery grant reusable approval to start a migration', () => {
     for (const operation of ['sources', 'preview', 'status', 'start', undefined]) {
       for (const toolName of ['import_agent', undefined]) {
@@ -199,7 +293,6 @@ describe('desktop MCP approval policy', () => {
   it('auto-approves only explicitly reviewed builtin servers', () => {
     for (const serverName of [
       'cindy_android',
-      'cindy_browser',
       'cindy_computer',
       // cindy_feishu_bot / cindy_telegram_bot 也在 trusted 表里, 但省略 toolName 时按次审批
       // (都带 call_api; 见下方专项用例)。
@@ -215,6 +308,8 @@ describe('desktop MCP approval policy', () => {
     ]) {
       expect(getDesktopMcpToolApprovalPolicy({ serverName })).toBe('auto-approve');
     }
+
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser' })).toBe('prompt-each-time');
 
     // gitlab_lizi 已于 2026-07-14 退役(迁入内置意识 cindy-gitlab):
     // `<平台>_lizi` 显式白名单清空后,该名字回落到默认 prompt,不再自动放行。

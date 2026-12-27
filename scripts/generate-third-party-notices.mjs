@@ -951,7 +951,17 @@ function buildDesktopCommonEntries(apacheText, sharpPackageNames) {
   );
 
   // Workspace packages are skipped by npm closure discovery. The vendored
-  // OpenCodex helpers are also bundled into Desktop main, not only the SSH proxy.
+  // OpenCLI recipes and OpenCodex helpers are also bundled into Desktop main.
+  const opencli = readJson(path.join(REPO_ROOT, "packages/opencli-vendor/UPSTREAM.json"));
+  entries.push(
+    bundledComponent({
+      name: "OpenCLI browser recipes (adapted)",
+      version: opencli.revision,
+      license: "Apache-2.0",
+      url: `${opencli.repository}/tree/${opencli.revision}`,
+      licenseText: readBundledLicense("packages/opencli-vendor/LICENSE"),
+    }),
+  );
   const opencodex = readJson(path.join(REPO_ROOT, "packages/model-compat/UPSTREAM.json"));
   entries.push(
     bundledComponent({
@@ -1608,7 +1618,7 @@ const artifactDefinitions = {
       ...buildDesktopCommonEntries(apacheText, "@img/sharp-win32-x64"),
       ...buildWindowsEntries(),
     ],
-    productName: "Cindy desktop application — Windows x64",
+    productName: "OLUME desktop application — Windows x64",
     description: ["Windows x64 桌面安装包的第三方开源组件声明。"],
     notes: [
       "包含 Rust/Tauri updater、Windows 功能键监听器的运行时 crate 闭包和随包 Android Platform-Tools。",
@@ -1623,7 +1633,7 @@ const artifactDefinitions = {
       ]),
       ...buildMacEntries(),
     ],
-    productName: "Cindy desktop application — macOS x64/arm64",
+    productName: "OLUME desktop application — macOS x64/arm64",
     description: [
       "macOS Intel 与 Apple Silicon 桌面安装包的第三方开源组件声明。",
     ],
@@ -1637,7 +1647,7 @@ const artifactDefinitions = {
       "@img/sharp-libvips-linux-x64",
       "@img/sharp-libvips-linux-arm64",
     ]),
-    productName: "Cindy desktop application — Linux x64/arm64 glibc",
+    productName: "OLUME desktop application — Linux x64/arm64 glibc",
     description: ["Linux x64 与 arm64 glibc 桌面安装包的第三方开源组件声明。"],
     notes: [
       "合并 x64 与 arm64 原生可选包;不包含运行时按需下载的 Android Platform-Tools。",
@@ -1789,7 +1799,7 @@ outputs.push(
     buildOutput({
       packages: projectClosure.packages,
       manualEntries: projectManual,
-      productName: "Cindy project aggregate",
+      productName: "OLUME project aggregate",
       description: ["全工程各已定义分发产物的第三方开源组件聚合声明。"],
       coverageNotes: [
         "各产物精确范围见 docs/legal/notices/*.txt;受限组件见独立清单。",
@@ -1801,7 +1811,7 @@ outputs.push(
     buildOutput({
       packages: desktopCombined.packages,
       manualEntries: desktopManual,
-      productName: "Cindy desktop application — all supported platforms",
+      productName: "OLUME desktop application — all supported platforms",
       description: ["Windows、macOS 与 Linux 桌面产物的保守合并声明。"],
       coverageNotes: [
         "发布包可按 docs/legal/notices/desktop-<platform>.txt 使用平台精确版本。",
@@ -1816,7 +1826,7 @@ outputs.push(
     path.join(DESKTOP_DIR, "resources", "THIRD-PARTY-RESTRICTED.txt"),
     buildRestrictedOutput(
       desktopRestricted,
-      "Cindy desktop application — all supported platforms",
+      "OLUME desktop application — all supported platforms",
     ),
   ],
 );

@@ -30,10 +30,15 @@ import {
   mergeSiteGuides,
   RecipeSchema,
   SiteGuideSchema,
+  type Recipe,
+  deferredRecipeIssue,
   type MergedRecipe,
   type MergedSiteGuide,
 } from './recipe-loader.js';
 import { runRecipe, findUnsafeEvaluateInterpolations } from './recipe-runner.js';
+import { BrowserExperienceRecorder, suggestRecipes, type ExperienceAction } from './experience.js';
+import { BrowserResultCache, lintBrowserOutput } from './result-cache.js';
+import recipeAuthorRules from './prompts/rules/recipe-author.md?raw';
 import { isHttpUrl } from './url-guard.js';
 
 // Layered registries: bundled L1 (Vite glob, parsed once) merged with the host's
@@ -98,6 +103,8 @@ const ACTIONS = [
   'recipe',
   'siteguide',
   'saveRecipe',
+  'readResult',
+  'recipeHelp',
 ] as const;
 
 const ACT_KINDS = [
@@ -119,19 +126,19 @@ const ACT_KINDS = [
 
 /** Tools that read page script state, network traffic or console output. */
 function readsPageState(request: BrowserControlRequest): boolean {
+  if (request.action === 'recipeCommand') return request.recipeCommand?.method !== 'Cindy.end';
   if (request.action === 'console' || request.action === 'requests' || request.action === 'responseBody') return true;
   const act = request.request as { kind?: unknown; fn?: unknown } | undefined;
   return request.action === 'act' && (act?.kind === 'evaluate' || (act?.kind === 'wait' && act.fn !== undefined));
 }
 
-function getRuntime(deps: BrowserMcpDeps): BrowserControlRuntime {
+function getRuntime(deps: BrowserMcpDeps, onDispatch?: () => void, scopeIsCurrent?: () => boolean): BrowserControlRuntime {
   const runtime = deps.getRuntime();
   const restricted = deps.pageReadsRestricted;
-  if (!restricted) return runtime;
-  // Every path (tool actions, extract, recipes, hints) goes through this check.
+  if (!restricted && !onDispatch && !scopeIsCurrent) return runtime;
   return {
-    call: async (request) => {
-      if (readsPageState(request)
+    call: async (request, options) => {
+      if (restricted && readsPageState(request)
         && await restricted({
           ...(request.profile ? { profile: request.profile } : {}),
           ...(request.targetId ? { targetId: request.targetId } : {}),
@@ -144,7 +151,12 @@ function getRuntime(deps: BrowserMcpDeps): BrowserControlRuntime {
           data: { reason: 'secret_entered' },
         };
       }
-      return runtime.call(request);
+      if (scopeIsCurrent && !scopeIsCurrent()) return {
+        ok: false, action: request.action, errorCode: 'BROWSER_RUNTIME_INVALID_REQUEST',
+        message: '浏览器后端已切换；请重新观察当前页面后再操作，不要重放写操作。',
+      };
+      onDispatch?.();
+      return runtime.call(request, options);
     },
   };
 }
@@ -247,9 +259,64 @@ async function detectLoginWall(runtime: BrowserControlRuntime, profile: unknown,
   }
 }
 
+async function listSameSiteTabs(
+  runtime: BrowserControlRuntime,
+  profile: string | undefined,
+  opened: BrowserControlResult,
+): Promise<Array<{ targetId: string; url: string; title?: string; owner?: string }>> {
+  const data = opened.data as { url?: unknown; targetId?: unknown } | undefined;
+  if (typeof data?.url !== 'string') return [];
+  const host = new URL(data.url).hostname;
+  const listed = await Promise.race([
+    runtime.call({ action: 'tabs', ...(profile ? { profile } : {}) } as BrowserControlRequest),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+  ]);
+  const tabs = (listed?.ok ? (listed.data as { tabs?: unknown } | undefined)?.tabs : undefined) ?? [];
+  const out: Array<{ targetId: string; url: string; title?: string; owner?: string }> = [];
+  for (const tab of Array.isArray(tabs) ? (tabs as Array<Record<string, unknown>>) : []) {
+    const url = typeof tab.url === 'string' ? tab.url : '';
+    const id = typeof tab.suggestedTargetId === 'string' ? tab.suggestedTargetId : typeof tab.targetId === 'string' ? tab.targetId : '';
+    if (!url || !id || tab.targetId === data.targetId) continue;
+    try {
+      if (new URL(url).hostname !== host) continue;
+    } catch {
+      continue;
+    }
+    out.push({
+      targetId: id,
+      url,
+      ...(typeof tab.title === 'string' ? { title: tab.title.slice(0, 120) } : {}),
+      ...(tab.owner === 'user' || tab.owner === 'cindy' ? { owner: tab.owner === 'user' ? 'user' : 'olume' } : {}),
+    });
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
 function readTargetId(result: { data?: unknown }): string | undefined {
   const id = (result.data as { targetId?: unknown } | undefined)?.targetId;
   return typeof id === 'string' && id ? id : undefined;
+}
+
+function limitAfterSnapshot(result: BrowserControlResult, maxChars: number): BrowserControlResult {
+  const data = result.data as { snapshot?: unknown; refs?: Record<string, unknown>; [key: string]: unknown } | undefined;
+  if (!result.ok || typeof data?.snapshot !== 'string' || data.snapshot.length <= maxChars) return result;
+  const prefix = data.snapshot.slice(0, maxChars);
+  const newline = prefix.lastIndexOf('\n');
+  const snapshot = newline >= 0 ? prefix.slice(0, newline) : prefix;
+  const visibleRefs = new Set([...snapshot.matchAll(/\[ref=([^\]]+)\]/g)].map((match) => match[1]));
+  return {
+    ...result,
+    data: {
+      ...data,
+      snapshot,
+      ...(data.refs ? { refs: Object.fromEntries(Object.entries(data.refs).filter(([id]) => visibleRefs.has(id))) } : {}),
+      stats: undefined,
+      truncated: true,
+      originalChars: data.snapshot.length,
+      hint: '快照正文已截断；若缺少所需内容，请缩小 selector 范围或单独 snapshot 补读，不要重复已成功的动作。',
+    },
+  };
 }
 
 function resultText(value: unknown): string {
@@ -263,7 +330,11 @@ function resultText(value: unknown): string {
   // string ~2x the cap for quote-heavy content — defeating this backstop. Size
   // the preview against the FINAL serialized length instead: start optimistic,
   // then shrink by the measured overflow until the whole result fits.
+  const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   const base = {
+    ...(typeof record.ok === 'boolean' ? { ok: record.ok } : {}),
+    ...(typeof record.action === 'string' ? { action: record.action } : {}),
+    ...(typeof record.errorCode === 'string' ? { errorCode: record.errorCode } : {}),
     truncated: true as const,
     bytes: json.length,
     limit: MAX_RESULT_BYTES,
@@ -454,18 +525,113 @@ async function screenshotToolResult(
   };
 }
 
+const BACKEND_SWITCH_HINT = `当前浏览器后端不支持此操作。请明确告知用户，由用户决定是否在设置中改用 ${BRAND_NAME} 专用浏览器；不要自行切换，也不要在 shell 中自行启动 Playwright 或 Chrome 绕过当前浏览器。`;
+function unsupportedByBackend(args: Record<string, unknown>, deps: BrowserMcpDeps): string | undefined {
+  const caps = deps.backendCapabilities?.();
+  if (!caps) return undefined;
+  const action = args.action as string;
+  const kind = (args.request as { kind?: string } | undefined)?.kind;
+  const deny = (what: string) => `${what}:${BACKEND_SWITCH_HINT}`;
+  if (action === 'screenshot' && caps.screenshot === false) return deny('截图');
+  if (action === 'pdf' && caps.pdf === false) return deny('导出 PDF');
+  if (action === 'console' && caps.console === false) return deny('读取控制台');
+  if (action === 'upload' && caps.upload === false) return deny('上传文件');
+  if (action === 'dialog' && caps.dialog === false) return deny('处理原生弹窗');
+  if ((action === 'requests' || action === 'responseBody') && caps.network === false) return deny('读取网络请求');
+  if (action === 'focus' && caps.focus === false) return deny('切换活动标签页');
+  if (action === 'close' && caps.close === false) return deny('关闭标签页');
+  if (action === 'act' && kind === 'evaluate' && caps.evaluate === false) return deny('任意页面脚本(evaluate)');
+  if (action === 'act' && (caps.pointer ?? caps.trustedInput) === false && (kind === 'clickCoords' || kind === 'drag' || kind === 'resize')) return deny(`act:${kind}`);
+  return undefined;
+}
+
+function recipeUnsupportedByBackend(recipe: Recipe, deps: BrowserMcpDeps): string | undefined {
+  const caps = deps.backendCapabilities?.();
+  if (!caps) return undefined;
+  const steps = recipe.steps as Array<{ action: string; guard?: unknown; fn?: unknown }>;
+  const needsScript = (recipe as { adapter?: unknown }).adapter !== undefined
+    || steps.some((step) => step.action === 'evaluate' || step.guard !== undefined || (step.action === 'wait' && typeof step.fn === 'string'));
+  if (needsScript && caps.evaluate === false) return `配方需要页面脚本能力(guard / evaluate / 适配器):${BACKEND_SWITCH_HINT}`;
+  if ((recipe as { adapter?: unknown }).adapter !== undefined && caps.rawProtocol === false) return `配方适配器需要浏览器调试协议:${BACKEND_SWITCH_HINT}`;
+  if (steps.some((step) => step.action === 'requests' || step.action === 'responseBody') && caps.network === false) return `配方需要读取网络请求:${BACKEND_SWITCH_HINT}`;
+  return undefined;
+}
+
+const RECIPE_NOT_RUNNABLE_HINT = `标 runnable:false 的配方需要当前浏览器没有的能力(调试协议、页面脚本或读取网络请求),调用会被拒绝;改用普通浏览器操作完成。${BACKEND_SWITCH_HINT}`;
+
 // Forwards validated MCP args straight to the runtime. `extract` (MCP-only
 // sugar) is rewritten in the handler before this is reached, so every `action`
 // arriving here is a real BrowserControlAction.
 function toRuntimeRequest(args: Record<string, unknown>): BrowserControlRequest {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
-    if (value !== undefined) out[key] = value;
+    if (value !== undefined && ![
+      'afterSnapshot', 'intent', 'deferValidation', 'resultId', 'offset', 'steps', 'commands',
+      'htmlPath', 'html', 'viewport', 'deviceScaleFactor', 'colorScheme', 'scrollY', 'waitMs', 'outPath', 'overwrite', 'shots',
+    ].includes(key)) out[key] = value;
   }
   return out as unknown as BrowserControlRequest;
 }
 
 export function registerBrowserTools(registry: BrowserToolRegistry, deps: BrowserMcpDeps): void {
+  const experiences = new BrowserExperienceRecorder();
+  const results = new BrowserResultCache();
+  const discovered = new Map<string, string>();
+  const learningHints = new Set<string>();
+  const runnable = (recipe: Recipe) => !recipeUnsupportedByBackend(recipe, deps);
+  const textResult = (value: Record<string, unknown>, source?: { profile?: string; targetId?: string }, previewSmallSnapshots = true) =>
+    resultText(results.digest(value, source, previewSmallSnapshots));
+  const verifiedDrafts = new Map<string, { site: string; content: string; profile: string }>();
+  const failedRecipes = new Set<string>();
+  const repairUsed = new Set<string>();
+  const runningRecipes = new Set<string>();
+  registry.onClear(() => {
+    experiences.clear();
+    results.clear();
+    discovered.clear();
+    learningHints.clear();
+    verifiedDrafts.clear();
+    failedRecipes.clear();
+    repairUsed.clear();
+    runningRecipes.clear();
+  });
+  let backendScope: ReturnType<NonNullable<BrowserMcpDeps['getBackendScope']>> | undefined;
+  function syncBackendScope() {
+    const next = deps.getBackendScope?.();
+    if (next?.lifecycle !== backendScope?.lifecycle || next?.backend !== backendScope?.backend) {
+      experiences.clear();
+      discovered.clear();
+      learningHints.clear();
+      results.clear();
+      verifiedDrafts.clear();
+      backendScope = next;
+    }
+    return backendScope;
+  }
+  const recovery = '先重新观察当前页面；当前任务每个配方最多验证一轮修订。失败后回普通操作。写操作先核实是否已成功，不得自动重放。';
+  function draftIssue(recipe: Recipe, site: string | undefined): string | undefined {
+    if (recipe.validation) return 'validation 由宿主管理，recipeDraft 不得提供';
+    if (!site || !/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(site)) return '试跑配方需要 site（完整站点 host）';
+    const unsafe = findUnsafeEvaluateInterpolations(recipe);
+    if (unsafe.length) return `recipeDraft 插值不安全:${unsafe.join('; ')}`;
+    for (const step of recipe.steps) {
+      if (['click', 'type', 'select', 'extract', 'evaluate'].includes(step.action) && !step.guard) {
+        return '交互和读取步骤必须有 guard:{url,selector?,text?}，先确认页面身份';
+      }
+      for (const url of [step.guard?.url, step.action === 'navigate' ? step.url : undefined]) {
+        if (url !== undefined) {
+          try {
+            if (!isHttpUrl(url) || new URL(url).hostname !== site.toLowerCase()) return 'guard/navigation URL 必须属于 site';
+          } catch { return 'guard/navigation URL 不合法'; }
+        }
+      }
+    }
+    const last = recipe.steps.at(-1);
+    if (!last?.expect || !last.as || recipe.output !== `{{${last.as}}}`) {
+      return '最后一步必须用 expect 验证结果，并用 as/output 返回该结果';
+    }
+    return undefined;
+  }
   const actKind = actKindSchema(deps);
   const elementQuery = elementQuerySchema(deps);
   registry.register({
@@ -479,6 +645,10 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
     rules: ['browser-workflow', 'recipe-author'],
     inputShape: {
       action: z.enum(ACTIONS).describe('浏览器操作类型'),
+      intent: z.string().max(120).optional().describe('open/navigate/siteguide: 可选操作意图，用于本地匹配配方；不会自动执行'),
+      deferValidation: z.boolean().optional().describe('saveRecipe: 仅明确读取步骤的新流程可存候选，下次真实任务校验；交互和任意脚本须当次验证，不为测试重放写操作'),
+      resultId: z.string().optional().describe('readResult: 大结果返回的 fullResult.id'),
+      offset: z.number().int().nonnegative().optional().describe('readResult: 原始 JSON 字符偏移'),
       backend: z
         .enum(['external', 'rsb-webview'])
         .optional()
@@ -536,7 +706,7 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
       recipeDraft: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('action=saveRecipe: 要保存到本地层的配方对象(同 recipe schema:id/steps/inputs/output…),会先按 schema 校验'),
+        .describe('action=recipe: 带 site 试跑候选配方；成功后 action=saveRecipe 保存相同 site 和 recipeDraft。需要 guard 页面校验和末步 expect 结果校验。'),
       siteGuideDraft: z
         .record(z.string(), z.unknown())
         .optional()
@@ -585,6 +755,29 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
     },
     handler: async (args) => {
       try {
+        const scope = syncBackendScope();
+        const scopeIsCurrent = () => syncBackendScope() === scope;
+        const profile = deps.resolveProfile?.(args.profile);
+        if (profile !== undefined) args = { ...args, profile };
+        if (args.action === 'readResult') {
+          if (!args.resultId) return errorResult(args.action, 'readResult requires resultId');
+          const source = results.source(args.resultId);
+          if (source && deps.pageReadsRestricted && await deps.pageReadsRestricted(source).catch(() => true)) {
+            results.clear();
+            return errorResult(args.action, '该页面处于代输入保护期，已清除缓存；请离开敏感页面后重新只读获取');
+          }
+          scopeIsCurrent();
+          const value = results.read(args.resultId, args.offset ?? 0, Math.max(1, Math.min(args.maxChars ?? 12_000, 24_000)));
+          return { content: [{ type: 'text', text: resultText(value) }], isError: !value.ok };
+        }
+        if (args.action === 'recipeHelp') {
+          let observations: unknown[] = [];
+          if (args.site && deps.experienceStore) {
+            try { observations = await deps.experienceStore.list(args.site); } catch { }
+          }
+          return { content: [{ type: 'text', text: resultText({ ok: true, action: 'recipeHelp', rules: recipeAuthorRules, observations }) }] };
+        }
+        if (args.deferValidation !== undefined && args.action !== 'saveRecipe') return errorResult(args.action, 'deferValidation 仅用于 saveRecipe');
         // Host configuration is not a vendored browser action. Await the same
         // lifecycle transition as Settings before issuing any new page actions.
         if (args.action === 'setBackend') {
@@ -593,6 +786,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           }
           if (!deps.setBackend) return errorResult(args.action, '当前宿主不支持切换浏览器模式');
           const backend = await deps.setBackend(args.backend);
+          experiences.clear();
+          discovered.clear();
+          results.clear();
           const ok = backend === args.backend;
           return {
             content: [{
@@ -610,6 +806,8 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
         if (args.backend !== undefined) {
           return errorResult(args.action, 'backend 仅用于 setBackend; 请先切换模式,再操作页面');
         }
+        const unsupported = unsupportedByBackend(args, deps);
+        if (unsupported) return errorResult(args.action, unsupported);
         if (args.proxyServer !== undefined || args.proxyAllowedHostnames !== undefined) {
           if (args.action !== 'start') {
             return errorResult(
@@ -633,7 +831,8 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           const issue = scrollRequestIssue(args.request);
           if (issue) return errorResult('act', issue);
         }
-        const runtime = getRuntime(deps);
+        let onRecipeDispatch: (() => void) | undefined;
+        const runtime = getRuntime(deps, () => onRecipeDispatch?.(), scopeIsCurrent);
         // Block non-web schemes at the boundary: navigate/open to file:// /
         // chrome:// / data: would let the agent reach local files or browser
         // internals. Only the scheme is constrained — localhost/private HTTP
@@ -682,63 +881,105 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           );
         }
 
-        // recipe: run a declarative per-site flow (composition over primitives).
-        // Merged L1 (bundled) + L2 (user); user version shadows builtin by id.
         if (args.action === 'recipe') {
-          if (!args.recipeId) return errorResult('recipe', 'recipe requires `recipeId`');
+          experiences.clear(args.targetId ? JSON.stringify([args.profile ?? '', args.targetId]) : undefined);
           let entry: MergedRecipe | undefined;
-          try {
+          const candidate = args.recipeDraft !== undefined;
+          if (candidate) {
+            const parsed = RecipeSchema.safeParse(args.recipeDraft);
+            if (!parsed.success) return errorResult('recipe', `recipeDraft 不合法:${parsed.error.message}`);
+            if (args.recipeId && args.recipeId !== parsed.data.id) return errorResult('recipe', 'recipeId 必须与 recipeDraft.id 一致');
+            const issue = draftIssue(parsed.data, args.site);
+            if (issue) return errorResult('recipe', issue);
+            entry = { recipe: parsed.data, provenance: 'user' };
+          } else {
+            if (!args.recipeId) return errorResult('recipe', 'recipe requires recipeId 或 recipeDraft + site');
             entry = (await recipeRegistry(deps)).get(args.recipeId);
-          } catch (err) {
-            return errorResult('recipe', `recipe registry error: ${err instanceof Error ? err.message : String(err)}`);
           }
           if (!entry) return errorResult('recipe', `unknown recipe: ${args.recipeId}`);
-          // Thread the caller's tab/profile routing into every recipe step:
-          // step requests from stepToRequest carry no profile/targetId, so
-          // without this each navigate/extract would fall back to the runtime's
-          // default profile + last-selected tab — operating a different tab than
-          // the agent explicitly selected.
-          //
-          // A `navigate` that swaps the Chromium target returns a replacement
-          // `targetId` (the runtime resolves it post-navigation). We adopt that
-          // returned id for later steps so extract/act run on the live tab — both
-          // when the caller pinned a tab (the original id would go stale) AND when
-          // no tab was pinned (otherwise later steps fall back to "last-selected",
-          // which is ambiguous with multiple tabs open). Once a navigate hands back
-          // a target, the whole recipe stays pinned to it.
+          const recipeUnsupported = recipeUnsupportedByBackend(entry.recipe, deps);
+          if (recipeUnsupported) return errorResult('recipe', recipeUnsupported);
+          if (entry.recipe.validation?.state === 'candidate') {
+            const { validation, ...draft } = entry.recipe;
+            const issue = draftIssue(draft, validation.site) ?? deferredRecipeIssue(draft);
+            if (issue) return errorResult('recipe', issue);
+          }
+          const id = entry.recipe.id;
+          const persisted = candidate ? (await recipeRegistry(deps)).get(id)?.recipe : entry.recipe;
+          const verifyingDraft = candidate || entry.recipe.validation?.state === 'candidate';
+          if (persisted?.validation?.profile !== undefined && persisted.validation.profile !== (args.profile ?? '')) {
+            return errorResult('recipe', '配方属于另一浏览器 profile；请显式使用原 profile，或为当前身份重新整理配方');
+          }
+          if (runningRecipes.has(id)) return errorResult('recipe', '该配方正在执行，请勿并发重放');
+          if (candidate && persisted?.validation && persisted.validation.site !== args.site) {
+            return errorResult('recipe', '已有配方的修订必须保存在原站点，请保持相同 site');
+          }
+          const suspended = failedRecipes.has(id) || persisted?.validation?.state === 'suspended';
+          if (!candidate && suspended) return errorResult('recipe', `配方已暂停复用。${recovery}`);
+          if (candidate && repairUsed.has(id)) return errorResult('recipe', `本任务的修复验证次数已用完。${recovery}`);
+          verifiedDrafts.delete(id);
           let activeTargetId = args.targetId;
+          let lastCallDispatched = false;
+          onRecipeDispatch = () => {
+            lastCallDispatched = true;
+            if (candidate && suspended) repairUsed.add(id);
+          };
+          runningRecipes.add(id);
           const runResult = await runRecipe(entry.recipe, args.inputs as Record<string, unknown> | undefined, {
+            targetId: args.targetId,
+            recipeSecrets: deps.recipeSecrets,
+            recipeFiles: deps.recipeFiles,
             call: async (req) => {
+              lastCallDispatched = false;
               const res = await runtime.call({
                 ...req,
                 ...(args.profile ? { profile: args.profile } : {}),
-                ...(activeTargetId ? { targetId: activeTargetId } : {}),
+                ...((req.targetId ?? activeTargetId) ? { targetId: req.targetId ?? activeTargetId } : {}),
               });
-              const next = (res.data as { targetId?: unknown } | undefined)?.targetId;
+              const next = (res.data as { targetId?: unknown; tabId?: unknown } | undefined)?.targetId
+                ?? (res.data as { tabId?: unknown } | undefined)?.tabId;
               if (typeof next === 'string' && next) activeTargetId = next;
               return res;
             },
             logger: deps.logger,
-          });
+          }).finally(() => runningRecipes.delete(id));
+          let maintenanceMessage: string | undefined;
+          const contextCurrent = scopeIsCurrent();
+          if (runResult.ok && !contextCurrent) {
+            maintenanceMessage = '本次执行成功，但浏览器后端已切换；未保留试跑凭证或更新配方状态，不要重放动作。';
+          } else if (runResult.ok && verifyingDraft) {
+            const { validation, ...draft } = entry.recipe;
+            verifiedDrafts.set(id, { site: args.site ?? validation!.site, content: JSON.stringify(draft), profile: args.profile ?? '' });
+          } else if (contextCurrent && !runResult.ok && lastCallDispatched && runResult.failureKind !== 'input' && runResult.failedStep !== undefined) {
+            if (!candidate || !persisted || suspended) failedRecipes.add(id);
+            if (!verifyingDraft && persisted && deps.saveUserRecipe) {
+              try {
+                let sites = persisted.validation ? [persisted.validation.site] :
+                  [...siteGuideRegistryFrom(await resolveUserLayer(deps)).values()]
+                    .filter((g) => g.guide.recipes?.includes(id)).map((g) => g.guide.site);
+                const owner = persisted.match?.[0];
+                if (sites.length > 1 && owner && sites.includes(owner)) sites = [owner];
+                if (sites.length === 1) {
+                  const saved = await deps.saveUserRecipe({ site: sites[0],
+                    recipe: { ...persisted, validation: { ...persisted.validation, site: sites[0], state: 'suspended' } } });
+                  if (!saved.ok) maintenanceMessage = '本任务已暂停；跨任务停用保存失败，请勿复用旧配方。';
+                  recipeCache = null;
+                } else maintenanceMessage = '本任务已暂停；无法确定配方所属站点，未保存跨任务停用状态。';
+              } catch { maintenanceMessage = '本任务已暂停；跨任务停用保存失败，请勿复用旧配方。'; }
+            }
+          }
           return {
             content: [
-              { type: 'text', text: resultText({ action: 'recipe', provenance: entry.provenance, ...runResult }) },
+              { type: 'text', text: (scopeIsCurrent() ? textResult : resultText)({ action: 'recipe', provenance: entry.provenance, ...runResult,
+                ...(maintenanceMessage ? { maintenanceMessage } : {}),
+                ...(runResult.ok && lintBrowserOutput(runResult.output).length ? { advisory: lintBrowserOutput(runResult.output) } : {}),
+                ...(!runResult.ok ? { recovery, maintenanceMessage } : verifyingDraft ? { verified: contextCurrent } : {}) }, { profile: args.profile, targetId: activeTargetId }) },
             ],
             isError: !runResult.ok,
           };
         }
 
-        // siteguide: return compact, on-demand site knowledge (entry URLs / key
-        // pages / available recipes). Named to avoid colliding with a website's
-        // own /sitemap.xml. Kept out of the always-present rules so the
-        // prompt-cache prefix stays small. `provenance` tells the agent whether
-        // this is the shipped builtin or the user's own optimized version.
         if (args.action === 'siteguide') {
-          // Read the L2 user layer ONCE (one disk scan), then build both the
-          // siteguide and recipe registries from it — siteguide needs the recipe
-          // registry too (to expose each recipe's input schema for discovery, so
-          // the agent passes required inputs first-try instead of failing into
-          // "missing required input").
           let registry: Map<string, MergedSiteGuide>;
           let recipeReg: Map<string, MergedRecipe>;
           try {
@@ -748,16 +989,29 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           } catch (err) {
             return errorResult('siteguide', `siteguide registry error: ${err instanceof Error ? err.message : String(err)}`);
           }
-          const recipeInputsOf = (ids: string[] | undefined) =>
+          if (args.site && args.intent) {
+            return { content: [{ type: 'text', text: resultText({ ok: true, action: 'siteguide',
+              site: args.site, recipes: suggestRecipes(recipeReg, args.site.toLowerCase(), args.intent, args.profile, undefined, runnable) }) }] };
+          }
+          let blockedCount = 0;
+          const recipeInputsOf = (ids: string[] | undefined, compact = false) =>
             (ids ?? []).map((id) => {
               const r = recipeReg.get(id);
               const spec = r?.recipe.inputs ?? {};
+              const blocked = !!r && !runnable(r.recipe);
+              if (blocked) blockedCount++;
+              if (compact && id.startsWith('opencli:')) return {
+                id, access: r?.recipe.access,
+                ...(r?.recipe.validation ? { state: r.recipe.validation.state } : {}),
+                ...(blocked ? { runnable: false } : {}),
+              };
               return {
                 id,
-                // Surface the author's description at discovery time — it carries
-                // input constraints (e.g. "id must be passed as a string") that the
-                // bare input-name list cannot express.
+                ...(blocked ? { runnable: false } : {}),
                 description: r?.recipe.description,
+                ...(r?.recipe.validation ? { state: r.recipe.validation.state } : {}),
+                ...(r?.recipe.access ? { access: r.recipe.access } : {}),
+                ...(r?.recipe.adapter ? { parameters: spec } : {}),
                 inputs: Object.keys(spec),
                 required: Object.entries(spec)
                   .filter(([, v]) => v?.required)
@@ -765,24 +1019,15 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               };
             });
 
-          // Discovery: `siteguide` with no `site` lists the whole built-in
-          // catalog (site → recipes with their input schema + auth) so the agent
-          // knows which sites have recipes AND what to pass, WITHOUT guessing a
-          // host or discovering inputs via trial-and-error. Compact by design.
           if (!args.site) {
             const sites = [...registry.values()]
               .map((e) => ({
                 site: e.guide.site,
                 provenance: e.provenance,
                 auth: e.guide.auth,
-                recipes: recipeInputsOf(e.guide.recipes),
+                recipes: recipeInputsOf(e.guide.recipes, true),
               }))
               .sort((a, b) => a.site.localeCompare(b.site));
-            // Also surface recipes that exist in the registry but aren't listed by
-            // ANY site guide — e.g. an agent saved one via `saveRecipe` without a
-            // guide. Without this they'd be undiscoverable (the agent would have to
-            // remember the exact recipeId). `match` hints which host(s) they apply
-            // to. Run them the same way: `recipe` with the listed id.
             const guided = new Set([...registry.values()].flatMap((e) => e.guide.recipes ?? []));
             const recipesWithoutGuide = recipeInputsOf([...recipeReg.keys()].filter((id) => !guided.has(id)))
               .map((r) => {
@@ -798,6 +1043,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
                     ok: true,
                     action: 'siteguide',
                     siteCount: sites.length,
+                    recipeCount: recipeReg.size,
+                    hint: '按 site 查询完整参数、默认值及 read/write 分类。',
+                    ...(blockedCount ? { runnableHint: RECIPE_NOT_RUNNABLE_HINT } : {}),
                     sites,
                     ...(recipesWithoutGuide.length ? { recipesWithoutGuide } : {}),
                   }),
@@ -806,10 +1054,12 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               isError: false,
             };
           }
-          const entry = registry.get(args.site);
+          const entry = registry.get(args.site) ?? [...registry.values()].find(value =>
+            Array.isArray(value.guide.aliases) && value.guide.aliases.includes(args.site));
           if (!entry) {
             return errorResult('siteguide', `no siteguide for "${args.site}" (available: ${[...registry.keys()].join(', ') || 'none'})`);
           }
+          const recipes = recipeInputsOf(entry.guide.recipes);
           return {
             content: [
               {
@@ -819,7 +1069,8 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
                   action: 'siteguide',
                   provenance: entry.provenance,
                   data: entry.guide,
-                  recipes: recipeInputsOf(entry.guide.recipes),
+                  ...(blockedCount ? { runnableHint: RECIPE_NOT_RUNNABLE_HINT } : {}),
+                  recipes,
                 }),
               },
             ],
@@ -827,10 +1078,6 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           };
         }
 
-        // saveRecipe: self-grow — persist an authored recipe into the L2 user
-        // layer. The draft is schema-validated here (rule 9: code-enforced format,
-        // teach-via-error) before the host writes it; on success the merged
-        // registry cache is invalidated so the new recipe is immediately live.
         if (args.action === 'saveRecipe') {
           if (!deps.saveUserRecipe) return errorResult('saveRecipe', 'saveRecipe 在当前 host 不可用');
           if (!args.site) return errorResult('saveRecipe', 'saveRecipe requires `site`(站点 host)');
@@ -842,9 +1089,6 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               `recipeDraft 不合法:${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
             );
           }
-          // Code-enforce interpolation safety (rule 9): a bare `{{var}}` inside an
-          // `evaluate` step's JS source can break out of the string literal — reject
-          // with a teach-via-error message instead of relying on recipe-author prompt.
           const unsafeInterp = findUnsafeEvaluateInterpolations(parsed.data);
           if (unsafeInterp.length > 0) {
             return errorResult('saveRecipe', `recipeDraft 插值不安全:${unsafeInterp.join('; ')}`);
@@ -859,10 +1103,6 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               );
             }
             guide = g.data;
-            // The guide is WRITTEN under `args.site`'s folder but the loader
-            // INDEXES it by its embedded `site` field. A mismatch would shadow
-            // another site's guide and couldn't be reset by deleting the folder.
-            // Code-enforce that they agree (rule 9).
             if (guide.site !== args.site) {
               return errorResult(
                 'saveRecipe',
@@ -870,22 +1110,34 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               );
             }
           }
-          const saved = await deps.saveUserRecipe({ site: args.site, recipe: parsed.data, siteGuide: guide });
+          const issue = draftIssue(parsed.data, args.site);
+          if (issue) return errorResult('saveRecipe', issue);
+          const verified = verifiedDrafts.get(parsed.data.id);
+          if (args.deferValidation) {
+            const deferredIssue = deferredRecipeIssue(parsed.data);
+            if (deferredIssue) return errorResult('saveRecipe', deferredIssue);
+            if ((await recipeRegistry(deps)).has(parsed.data.id)) return errorResult('saveRecipe', '已有配方必须先验证修订，不能被未验证候选覆盖');
+          } else if (!verified || verified.site !== args.site || verified.content !== JSON.stringify(parsed.data) || verified.profile !== (args.profile ?? '')) {
+            return errorResult('saveRecipe', '请先用 action=recipe、site、相同 recipeDraft 试跑并通过校验；不能保存未验证或已改动的配方');
+          }
+          if (!scopeIsCurrent()) return errorResult('saveRecipe', '浏览器后端已切换，请重新核对配方适用范围后保存');
+          const saved = await deps.saveUserRecipe({ site: args.site,
+            recipe: { ...parsed.data, validation: { site: args.site, state: args.deferValidation ? 'candidate' : 'active', profile: args.profile ?? '' } }, siteGuide: guide });
           if (saved.ok) {
-            // invalidate so this session sees it now (cross-session is covered by
-            // the content-derived version check in the registry).
+            verifiedDrafts.delete(parsed.data.id);
+            failedRecipes.delete(parsed.data.id);
             recipeCache = null;
             siteGuideCache = null;
           }
           return {
             content: [
-              { type: 'text', text: resultText({ ok: saved.ok, action: 'saveRecipe', path: saved.path, message: saved.message }) },
+              { type: 'text', text: resultText({ ok: saved.ok, action: 'saveRecipe', state: args.deferValidation ? 'candidate' : 'active', path: saved.path, message: saved.message }) },
             ],
             isError: !saved.ok,
           };
         }
 
-        let result;
+        let result: BrowserControlResult;
         if (args.action === 'extract') {
           // `extract` is composition over the existing `evaluate` primitive:
           // compile the field schema to an injected fn and run it on the page.
@@ -927,6 +1179,21 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
         if (args.action === 'screenshot') {
           return await screenshotToolResult(result, deps);
         }
+        if (args.action === 'snapshot' && result.ok && typeof args.maxChars === 'number') {
+          result = limitAfterSnapshot(result, args.maxChars);
+        }
+        if (args.action === 'open' && result.ok) {
+          const sameSiteTabs = await listSameSiteTabs(runtime, args.profile, result).catch(() => []);
+          if (sameSiteTabs.length) {
+            result = {
+              ...result,
+              sameSiteTabs,
+              sameSiteHint: sameSiteTabs.some((tab) => tab.owner === 'user')
+                ? '这个网站已有打开的页面。owner:"user" 是用户自己的页签:不要在上面点击、输入或跳转;需要它的账号或位置时,把它的 url 传给刚打开的这一页 navigate。owner:"olume" 的页面可以直接继续,新开的页面不需要时可以 close。'
+                : '这个网站已有打开的页面(往往已在正确的账号和位置):优先在它们上面继续,不要从入口重新找;新开的页面不需要时可以 close。',
+            } as typeof result;
+          }
+        }
         if (args.action === 'snapshot' && result.ok) {
           const loginWall = await detectLoginWall(runtime, args.profile, readTargetId(result) ?? args.targetId);
           // First key, so it survives truncation of a large snapshot.
@@ -937,11 +1204,56 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
         // error so the agent sees + acts on the embedded hint.
         const inner = (result.data as { result?: { ok?: boolean } } | undefined)?.result;
         const extractFailed = args.action === 'extract' && inner?.ok === false;
+        const targetId = readTargetId(result) ?? args.request?.targetId ?? args.targetId;
+        const targetKey = targetId && JSON.stringify([args.profile ?? '', targetId]);
+        let retainResult = scopeIsCurrent();
+        try {
+          if (args.action === 'stop') { experiences.clear(); discovered.clear(); results.clear(); }
+          const restricted = deps.pageReadsRestricted && await deps.pageReadsRestricted({ profile: args.profile, targetId }).catch(() => true);
+          if (restricted) { retainResult = false; results.clear(); }
+          if (!scopeIsCurrent() || !result.ok || extractFailed || restricted || args.action === 'close' || args.request?.kind === 'close') {
+            if (targetKey) experiences.clear(targetKey);
+          } else if (args.action === 'open' || args.action === 'navigate' || args.action === 'snapshot') {
+            const actualUrl = (result.data as { url?: unknown } | undefined)?.url;
+            const url = typeof actualUrl === 'string' ? actualUrl : args.url ?? args.targetUrl;
+            if (url) {
+              const site = new URL(url).hostname;
+              if (targetKey && args.action !== 'snapshot') experiences.start(targetKey, url);
+              const user = await resolveUserLayer(deps);
+              const suggestions = suggestRecipes(recipeRegistryFrom(user), site, args.intent, args.profile, url, runnable);
+              const key = JSON.stringify([site, args.profile ?? '', args.intent ?? '', suggestions.map(s => s.id)]);
+              const version = user?.version ?? '';
+              if (discovered.get(key) !== version) {
+                if (discovered.size >= 64) discovered.delete(discovered.keys().next().value!);
+                discovered.set(key, version);
+                if (suggestions.length) result = { ...result, recipeSuggestions: suggestions } as typeof result;
+              }
+            }
+          } else if (targetKey && deps.experienceStore) {
+            const kind = args.action === 'extract' ? 'extract' : args.action === 'act' ? args.request?.kind : undefined;
+            if (kind && ['click', 'type', 'select', 'press', 'wait', 'extract', 'evaluate'].includes(kind)) {
+              const observation = experiences.step(targetKey, kind as ExperienceAction);
+              if (observation && inner?.ok !== false) {
+                const saved = await deps.experienceStore.record(observation);
+                const hintKey = JSON.stringify([saved.site, saved.actions]);
+                if (saved.observations >= 2 && !learningHints.has(hintKey)) {
+                  if (learningHints.size >= 64) learningHints.delete(learningHints.values().next().value!);
+                  learningHints.add(hintKey);
+                  result = { ...result, learningOpportunity: { site: saved.site, observations: saved.observations,
+                    hint: '相同操作形状已重复出现（不代表业务相同）。若预计还会使用且没有合适配方，用 recipeHelp 按当前成功步骤整理；可保存候选，等下一次真实任务验证。偶发操作无需学习。' } } as typeof result;
+                }
+              }
+            }
+          }
+        } catch { }
+        const advisory = lintBrowserOutput((result.data as { result?: unknown } | undefined)?.result);
+        if (advisory.length) result = { ...result, advisory } as typeof result;
         return {
-          content: [{ type: 'text', text: resultText(result) }],
+          content: [{ type: 'text', text: retainResult && scopeIsCurrent() ? textResult(result as unknown as Record<string, unknown>, { profile: args.profile, targetId }) : resultText(result) }],
           isError: !result.ok || extractFailed,
         };
       } catch (err) {
+        experiences.clear();
         deps.logger?.warn?.('browser runtime call failed', {
           message: err instanceof Error ? err.message : String(err),
         });

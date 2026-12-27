@@ -43,6 +43,10 @@ export class BackendRouter implements BrowserBackend {
     return this.current.call(request);
   }
 
+  getBackendIdentity(): object {
+    return this.current;
+  }
+
   /**
    * Read the active backend kind. Synchronous — Settings UI / diagnostics use
    * this to render the current state.

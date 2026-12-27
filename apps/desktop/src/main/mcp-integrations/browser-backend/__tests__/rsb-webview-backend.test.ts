@@ -11,6 +11,10 @@ import { writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { createLiziMcpProviders } from '@cindy/mcps';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebContents } from 'electron';
 
@@ -116,6 +120,170 @@ beforeEach(() => {
 
 afterEach(() => {
   dispatchTabOpSpy.mockReset();
+});
+
+describe('RsbWebviewBackend — bundled recipe sessions', () => {
+  it('executes a catalog adapter through MCP in the task-owned guest with a different tab focused', async () => {
+    const wc = fakeWc();
+    const sendCommand = vi.fn(async (method: string, params?: { expression?: string }) => {
+      if (method !== 'Runtime.evaluate') return {};
+      const value = params?.expression?.includes('ps=20')
+        ? [{ title: '本地回环', bvid: 'BV-test' }]
+        : true;
+      return { result: { value } };
+    });
+    Object.assign(wc, { removeListener: vi.fn(), debugger: {
+      isAttached: () => true, sendCommand, on: vi.fn(), removeListener: vi.fn(),
+    } });
+    const registry = fakeRegistry([{ sessionId: 'task', tabId: 't', webContentsId: 1 }], new Map([['t', wc]]));
+    const backend = new RsbWebviewBackend({
+      registry, getActiveSessionId: () => 'other',
+      bridge: { getHostWebContents: () => null, logger: logger() }, logger: logger(),
+    });
+    const provider = createLiziMcpProviders({ browser: { getRuntime: () => backend } })
+      .find(p => p.name === 'cindy_browser')!;
+    const { instance: server } = provider.toClaudeSdkConfig({
+      agentKind: 'claude-code', workingDir: '', sessionId: 'task',
+    }) as { instance: McpServer };
+    const [caller, transport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'browser-loopback', version: '1' });
+    try {
+      await Promise.all([server.connect(transport), client.connect(caller)]);
+      const reply = await client.callTool({
+        name: 'call_tool', arguments: { name: 'browser', args: {
+          action: 'recipe', recipeId: 'opencli:bilibili/hot', targetId: 't', inputs: {},
+        } },
+      });
+      const value = JSON.parse((reply.content as Array<{ text: string }>)[0].text);
+      expect(value).toMatchObject({ ok: true, output: [{ rank: 1, title: '本地回环' }] });
+      expect(wc.loadURLMock).toHaveBeenCalledWith('https://www.bilibili.com');
+      expect(registry.activePinLeases.size).toBe(0);
+    } finally {
+      await client.close();
+      await server.close();
+      await backend.dispose();
+    }
+  });
+
+  it('routes commands to the owning guest, rejects another session and releases listeners', async () => {
+    const wc = fakeWc();
+    const send = vi.fn<(method: string) => Promise<{ root: { nodeId: number } }>>(async () => ({ root: { nodeId: 42 } }));
+    const listeners = new Set<unknown>();
+    Object.assign(wc, { removeListener: vi.fn(), debugger: {
+      isAttached: () => true, sendCommand: send,
+      on: (_event: string, listener: unknown) => { listeners.add(listener); },
+      removeListener: (_event: string, listener: unknown) => { listeners.delete(listener); },
+    } });
+    let activeSession = 'owner';
+    const backend = new RsbWebviewBackend({
+      registry: fakeRegistry([{ sessionId: 'owner', tabId: 't', webContentsId: 1 }], new Map([['t', wc]])),
+      getActiveSessionId: () => activeSession,
+      bridge: { getHostWebContents: () => null, logger: logger() }, logger: logger(),
+    });
+    try {
+      const begin = await backend.call({ action: 'recipeCommand', targetId: 't', recipeCommand: { method: 'Cindy.begin' } });
+      expect(begin.ok).toBe(true);
+      const sessionId = (begin.data as { sessionId: string }).sessionId;
+      const request = { action: 'recipeCommand' as const, targetId: 't', recipeCommand: { method: 'DOM.getDocument', sessionId } };
+      expect((await backend.call(request)).data).toMatchObject({ root: { nodeId: 42 } });
+      activeSession = 'other';
+      expect((await backend.call(request)).ok).toBe(false);
+      expect(send.mock.calls.filter(([method]) => method === 'DOM.getDocument')).toHaveLength(1);
+      activeSession = 'owner';
+      const before = listeners.size;
+      expect((await backend.call({ ...request, recipeCommand: { method: 'Cindy.end', sessionId } })).ok).toBe(true);
+      expect(listeners.size).toBeLessThan(before);
+    } finally { await backend.dispose(); }
+  });
+
+  it('reclaims active recipe sessions and debugger listeners when closing a tab', async () => {
+    const wc = fakeWc();
+    const listeners = new Set<unknown>();
+    Object.assign(wc, {
+      removeListener: vi.fn(),
+      debugger: {
+        isAttached: () => true,
+        sendCommand: vi.fn(async () => ({ root: { nodeId: 1 } })),
+        on: (_event: string, listener: unknown) => { listeners.add(listener); },
+        removeListener: (_event: string, listener: unknown) => { listeners.delete(listener); },
+      },
+    });
+    const hostWc = { id: 99, isDestroyed: () => false } as unknown as WebContents;
+    dispatchTabOpSpy.mockResolvedValue({ reqId: 'close-1', ok: true, tabId: 't-close' });
+    const backend = new RsbWebviewBackend({
+      registry: fakeRegistry([{ sessionId: 'owner', tabId: 't-close', webContentsId: 1 }], new Map([['t-close', wc]])),
+      getActiveSessionId: () => 'owner',
+      bridge: { getHostWebContents: () => hostWc, logger: logger() },
+      logger: logger(),
+    });
+    try {
+      const begin = await backend.call({
+        action: 'recipeCommand',
+        targetId: 't-close',
+        recipeCommand: { method: 'Cindy.begin' },
+      });
+      expect(begin.ok).toBe(true);
+      const sessionId = (begin.data as { sessionId: string }).sessionId;
+      const beforeCloseListeners = listeners.size;
+      expect(beforeCloseListeners).toBeGreaterThan(0);
+
+      const closed = await backend.call({ action: 'close', targetId: 't-close' });
+      expect(closed.ok).toBe(true);
+      expect(listeners.size).toBeLessThan(beforeCloseListeners);
+
+      const afterClose = await backend.call({
+        action: 'recipeCommand',
+        targetId: 't-close',
+        recipeCommand: { method: 'DOM.getDocument', sessionId },
+      });
+      expect(afterClose.ok).toBe(false);
+    } finally {
+      await backend.dispose();
+    }
+  });
+
+  it('rejects recipeCommand mouse events instead of silently dropping when viewport is zero-sized', async () => {
+    const wc = fakeWc();
+    const sent: string[] = [];
+    let viewport = { clientWidth: 0, clientHeight: 0 };
+    const send = vi.fn(async (method: string) => {
+      sent.push(method);
+      if (method === 'Page.getLayoutMetrics') {
+        return { cssVisualViewport: viewport };
+      }
+      return {};
+    });
+    Object.assign(wc, {
+      removeListener: vi.fn(),
+      debugger: { isAttached: () => true, sendCommand: send, on: vi.fn(), removeListener: vi.fn() },
+    });
+    const backend = new RsbWebviewBackend({
+      registry: fakeRegistry([{ sessionId: 'owner', tabId: 't', webContentsId: 1 }], new Map([['t', wc]])),
+      getActiveSessionId: () => 'owner',
+      bridge: { getHostWebContents: () => null, logger: logger() }, logger: logger(),
+    });
+    try {
+      const begin = await backend.call({ action: 'recipeCommand', targetId: 't', recipeCommand: { method: 'Cindy.begin' } });
+      const sessionId = (begin.data as { sessionId: string }).sessionId;
+      const blocked = await backend.call({
+        action: 'recipeCommand',
+        targetId: 't',
+        recipeCommand: { method: 'Input.dispatchMouseEvent', sessionId, params: { type: 'mousePressed', x: 50, y: 50 } },
+      });
+      expect(blocked.ok).toBe(false);
+      expect(blocked.message).toMatch(/viewport has zero size \(0x0\)/);
+      expect(sent).not.toContain('Input.dispatchMouseEvent');
+
+      viewport = { clientWidth: 1280, clientHeight: 720 };
+      const allowed = await backend.call({
+        action: 'recipeCommand',
+        targetId: 't',
+        recipeCommand: { method: 'Input.dispatchMouseEvent', sessionId, params: { type: 'mousePressed', x: 50, y: 50 } },
+      });
+      expect(allowed.ok).toBe(true);
+      expect(sent).toContain('Input.dispatchMouseEvent');
+    } finally { await backend.dispose(); }
+  });
 });
 
 describe('RsbWebviewBackend — diagnostic actions', () => {

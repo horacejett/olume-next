@@ -163,6 +163,45 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+interface LayoutMetricsViewport {
+  clientWidth?: unknown;
+  clientHeight?: unknown;
+}
+
+interface LayoutMetricsResult {
+  cssVisualViewport?: LayoutMetricsViewport;
+  cssLayoutViewport?: LayoutMetricsViewport;
+  visualViewport?: LayoutMetricsViewport;
+  layoutViewport?: LayoutMetricsViewport;
+}
+
+export async function assertNonZeroGuestViewport(
+  send: DebuggerTransport['sendCommand'],
+): Promise<void> {
+  let raw: unknown;
+  try {
+    raw = await send('Page.getLayoutMetrics');
+  } catch {
+    return;
+  }
+  if (!raw || typeof raw !== 'object') return;
+  const metrics = raw as LayoutMetricsResult;
+  const viewport =
+    metrics.cssVisualViewport ??
+    metrics.visualViewport ??
+    metrics.cssLayoutViewport ??
+    metrics.layoutViewport;
+  if (!viewport || typeof viewport !== 'object') return;
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  if (typeof width !== 'number' || typeof height !== 'number') return;
+  if (width <= 0 || height <= 0) {
+    throw new Error(
+      `embedded browser viewport has zero size (${width}x${height}); input was not delivered`,
+    );
+  }
+}
+
 function getDebugger(wc: WebContents): DebuggerTransport {
   const candidate = (wc as unknown as { debugger?: DebuggerTransport }).debugger;
   if (!candidate) {

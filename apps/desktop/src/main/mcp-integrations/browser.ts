@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import nodePath from 'node:path';
 import { app, ipcMain } from 'electron';
 import {
+  browserUploadDirectory,
   createBrowserControlRuntime,
   setBrowserControlRuntimeConfig,
   type BrowserProxyRoute,
@@ -20,8 +21,13 @@ import type { BrowserMcpDeps } from '@cindy/mcps';
 
 import { createLogger } from '../logger.js';
 import { extractBrowserAvailability, type BrowserAvailability } from './browser-availability.js';
-import { loadUserBrowserRecipes, type UserRecipesResult } from '../browser-recipes/loader.js';
-import { writeUserRecipe, type WriteUserRecipeResult } from '../browser-recipes/writer.js';
+import { loadUserBrowserRecipes, userRecipesDir, type UserRecipesResult } from '../browser-recipes/loader.desktop.js';
+import { browserExperienceStore } from '../browser-recipes/experience.js';
+import { genericOAuthSecretIo } from '../secrets/providerSecretStore.js';
+import { resolveBackendProfile } from './browser-backend/controller.js';
+import { createRecipeFileBroker } from './browser-backend/rsb-webview-upload-policy.js';
+import { artifactSessionRoot } from './browser-backend/rsb-webview-artifacts.js';
+import { writeUserRecipe, type WriteUserRecipeResult } from '../browser-recipes/writer.desktop.js';
 import {
   BrowserBackendController,
   BrowserBackendHealthService,
@@ -48,6 +54,7 @@ import {
   buildManagedConfig,
   MANAGED_CDP_PORT,
   MANAGED_PROFILE,
+  REAL_MANAGED_PROFILE,
   managedBrowserGuardIdentity,
   type ManagedBrowserConfigOptions,
 } from './browser-managed-config.js';
@@ -441,7 +448,14 @@ async function applyBrowserUseRealProfile(enabled: boolean): Promise<boolean> {
 }
 
 export function setBrowserUseRealProfile(enabled: boolean): Promise<boolean> {
-  return browserProfileLifecycleQueue.run(() => applyBrowserUseRealProfile(enabled));
+  return backendController.runLifecycle(() =>
+    browserProfileLifecycleQueue.run(() => applyBrowserUseRealProfile(enabled)),
+  );
+}
+
+function browserRecipeSecretId(key: string): string {
+  if (!['spotify', 'xiaoyuzhou'].includes(key)) throw new Error('Unknown browser recipe credential');
+  return `browser-recipe-${key}`;
 }
 
 /**
@@ -453,6 +467,11 @@ export function setBrowserUseRealProfile(enabled: boolean): Promise<boolean> {
  */
 export function getBrowserMcpDeps(): {
   getRuntime(): BrowserControlRuntime;
+  experienceStore: NonNullable<BrowserMcpDeps['experienceStore']>;
+  resolveProfile: NonNullable<BrowserMcpDeps['resolveProfile']>;
+  getBackendScope: NonNullable<BrowserMcpDeps['getBackendScope']>;
+  recipeSecrets: NonNullable<BrowserMcpDeps['recipeSecrets']>;
+  recipeFiles: NonNullable<BrowserMcpDeps['recipeFiles']>;
   resolveScreenshot: NonNullable<BrowserMcpDeps['resolveScreenshot']>;
   compressInlineImage: NonNullable<BrowserMcpDeps['compressInlineImage']>;
   setBackend(kind: BackendKind): Promise<BackendKind>;
@@ -464,6 +483,20 @@ export function getBrowserMcpDeps(): {
   pageReadsRestricted(target: { profile?: string; targetId?: string }): Promise<boolean>;
 } {
   return {
+    experienceStore: browserExperienceStore(userRecipesDir()),
+    recipeFiles: async (sessionId) => {
+      const sessionRoots = sessionId ? await resolveSessionUploadRoots(sessionId) : [];
+      const roots = sessionId ? [
+        artifactSessionRoot(nodePath.join(app.getPath('temp'), 'cindy-browser-artifacts'), sessionId),
+        ...sessionRoots,
+      ] : [];
+      return createRecipeFileBroker(roots, sessionRoots, sessionId ? (backendController.kind === 'external'
+        ? artifactSessionRoot(browserUploadDirectory, sessionId) : roots[0]) : undefined);
+    },
+    recipeSecrets: {
+      read: (key) => genericOAuthSecretIo.readStrict(browserRecipeSecretId(key)),
+      write: (key, value) => genericOAuthSecretIo.write(browserRecipeSecretId(key), value),
+    },
     setBackend: async (kind) => {
       await setActiveBrowserBackendKind(kind);
       return backendController.getCurrentBackendKind();
@@ -476,6 +509,9 @@ export function getBrowserMcpDeps(): {
     // Controller implements `BrowserControlRuntime` — the MCP tool layer never sees
     // the backend split. Swapping the active backend (Phase 5) is invisible from
     // @cindy/mcps' perspective.
+    resolveProfile: (profile) => resolveBackendProfile(backendController.kind, profile, () =>
+      readBrowserBackendSettings().useRealProfile ? REAL_MANAGED_PROFILE : MANAGED_PROFILE),
+    getBackendScope: () => backendController.getBackendScope(),
     getRuntime: () => backendController,
     resolveScreenshot: (result) =>
       resolveBrowserScreenshot(result, {

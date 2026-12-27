@@ -1,8 +1,10 @@
+import { runInNewContext } from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { BrowserControlRuntime } from '@cindy/browser-control-runtime';
 import { describe, expect, it } from 'vitest';
 
+import type { Recipe } from './recipe-loader.js';
 import { createBrowserMcpServer } from './server.js';
 import { INLINE_IMAGE_TARGET_BYTES, type BrowserMcpDeps } from '../types.js';
 
@@ -41,6 +43,416 @@ async function makeHarness(
     },
   };
 }
+
+describe('browser experience cache', () => {
+  async function invoke(h: Awaited<ReturnType<typeof makeHarness>>, args: Record<string, unknown>) {
+    const r = await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args } });
+    return JSON.parse((r.content as Array<{ text: string }>)[0].text);
+  }
+  const draft: Recipe = { id: 'experience-search', access: 'read', match: ['experience.test'], description: 'Search books',
+    inputs: { query: { required: true } }, steps: [{ action: 'evaluate', fn: '() => ({title: "found"})',
+      guard: { url: 'https://experience.test/' }, expect: { requiredFields: ['title'] }, as: 'items' }], output: '{{items}}' };
+  const readDraft: Recipe = { ...draft, steps: [{ action: 'extract', extract: { fields: { title: 'h1' } },
+    guard: { url: 'https://experience.test/' }, expect: { requiredFields: ['title'] }, as: 'items' }] };
+  const extracted = { ok: true, count: 1, records: [{ title: 'found' }] };
+
+  it.each([
+    { action: 'click' as const, selector: '#submit' },
+    { action: 'type' as const, selector: '#input', value: 'fake-value' },
+    { action: 'select' as const, selector: '#choice', values: ['fake-value'] },
+    { action: 'evaluate' as const, fn: "() => fetch('/write', {method:'POST'})" },
+    { action: 'wait' as const, fn: "() => { document.querySelector('form').submit(); return true; }" },
+  ])('rejects deferred $action capabilities at save, discovery and persisted execution', async step => {
+    const unsafe: Recipe = { ...readDraft, id: `unsafe-deferred-${step.action}`,
+      steps: [{ ...step, guard: { url: 'https://experience.test/' } }, ...readDraft.steps] };
+    let loaded: Recipe | undefined;
+    let saves = 0;
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: `unsafe-deferred-${step.action}-${Boolean(loaded)}`,
+        recipes: new Map(loaded ? [[loaded.id, loaded]] : []), siteGuides: new Map() }),
+      saveUserRecipe: async () => { saves++; return { ok: true }; },
+    });
+    try {
+      expect((await invoke(h, { action: 'saveRecipe', site: 'experience.test', recipeDraft: unsafe, deferValidation: true })).ok).toBe(false);
+      expect(saves).toBe(0);
+      loaded = { ...unsafe, validation: { site: 'experience.test', state: 'candidate' } };
+      expect((await invoke(h, { action: 'siteguide', site: 'experience.test', intent: 'Search' })).recipes).toEqual([]);
+      expect((await invoke(h, { action: 'recipe', recipeId: unsafe.id, inputs: { query: 'book' } })).ok).toBe(false);
+      expect(h.calls).toHaveLength(0);
+    } finally { await h.cleanup(); }
+  });
+
+  it.each([true, false])('binds learned recipes to the resolved host profile (deferred=%s)', async deferred => {
+    const recipe = deferred ? readDraft : draft;
+    let profile = 'managed';
+    let stored: Recipe | undefined;
+    let version = 0;
+    const h = await makeHarness({
+      resolveProfile: requested => requested || profile,
+      getUserRecipes: async () => ({ version: `resolved-profile-${deferred}-${version}`,
+        recipes: new Map(stored ? [[stored.id, stored]] : []), siteGuides: new Map() }),
+      saveUserRecipe: async ({ recipe }) => { stored = recipe; version++; return { ok: true }; },
+    }, (_req, i) => ({ targetId: 'tab', result: deferred ? { matched: true, value: extracted } : i % 2 === 0 ? true : { title: 'found' } }));
+    try {
+      if (!deferred) {
+        expect((await invoke(h, { action: 'recipe', site: 'experience.test', recipeDraft: draft,
+          inputs: { query: 'book' } })).verified).toBe(true);
+        profile = 'managed-real';
+        expect((await invoke(h, { action: 'saveRecipe', site: 'experience.test', recipeDraft: draft })).ok).toBe(false);
+        profile = 'managed';
+      }
+      expect((await invoke(h, { action: 'saveRecipe', site: 'experience.test', recipeDraft: recipe,
+        profile: 'managed', deferValidation: deferred })).ok).toBe(true);
+      expect(stored?.validation?.profile).toBe('managed');
+      expect((await invoke(h, { action: 'siteguide', site: 'experience.test', intent: 'Search' })).recipes).toHaveLength(1);
+      profile = 'managed-real';
+      expect((await invoke(h, { action: 'siteguide', site: 'experience.test', intent: 'Search' })).recipes).toHaveLength(0);
+      const count = h.calls.length;
+      expect((await invoke(h, { action: 'recipe', recipeId: draft.id, inputs: { query: 'book' } })).ok).toBe(false);
+      expect(h.calls).toHaveLength(count);
+      expect((await invoke(h, { action: 'recipe', recipeId: draft.id, profile: 'managed', inputs: { query: 'book' } })).ok).toBe(true);
+      expect(h.calls.slice(-2).every(req => (req as { profile: string }).profile === 'managed')).toBe(true);
+    } finally { await h.cleanup(); }
+  });
+
+  it.each(['idle', 'preflight', 'inflight'] as const)('invalidates original results after an external backend change (%s)', async timing => {
+    let scope = { lifecycle: {}, backend: {} };
+    let switchOnCheck = false;
+    const deps: Partial<BrowserMcpDeps> = {
+      getBackendScope: () => scope,
+      pageReadsRestricted: async () => { if (switchOnCheck) scope = { ...scope, lifecycle: {} }; return false; },
+    };
+    const h = await makeHarness(deps, () => {
+      if (timing === 'inflight') scope = { ...scope, lifecycle: {} };
+      return { targetId: 'tab', result: 'x'.repeat(17_000) };
+    });
+    try {
+      const result = await invoke(h, { action: 'act', targetId: 'tab', request: { kind: 'evaluate', fn: '() => []' } });
+      if (timing === 'inflight') {
+        expect(result.ok).toBe(true);
+        expect(result.fullResult).toBeUndefined();
+      } else {
+        expect(result.fullResult).toBeDefined();
+        if (timing === 'idle') scope = { ...scope, lifecycle: {} };
+        else switchOnCheck = true;
+        expect((await invoke(h, { action: 'readResult', resultId: result.fullResult.id })).ok).toBe(false);
+        switchOnCheck = false;
+        expect((await invoke(h, { action: 'readResult', resultId: result.fullResult.id })).ok).toBe(false);
+      }
+      expect(h.calls).toHaveLength(1);
+    } finally { await h.cleanup(); }
+  });
+
+  it('keeps full results and recipe trial evidence inside the calling task instance', async () => {
+    let sessionInstanceId = 'one';
+    let writes = 0;
+    const h = await makeHarness({
+      getSessionContext: () => ({ agentKind: 'codex', workingDir: '', sessionId: 'task', sessionInstanceId }),
+      saveUserRecipe: async () => { writes++; return { ok: true }; },
+    }, req => {
+      const fn = (req.request as { fn?: string })?.fn;
+      if (fn === '() => []') return { result: 'x'.repeat(17_000) };
+      return { result: fn?.includes('found') ? { title: 'found' } : true };
+    });
+    try {
+      const result = await invoke(h, { action: 'act', targetId: 'tab', request: { kind: 'evaluate', fn: '() => []' } });
+      const read = { action: 'readResult', resultId: result.fullResult.id };
+      const trial = { site: 'experience.test', recipeDraft: draft, inputs: { query: 'book' } };
+      expect((await invoke(h, read)).ok).toBe(true);
+      expect((await invoke(h, { ...trial, action: 'recipe' })).verified).toBe(true);
+      sessionInstanceId = 'two';
+      expect((await invoke(h, read)).ok).toBe(false);
+      expect((await invoke(h, { ...trial, action: 'saveRecipe' })).ok).toBe(false);
+      expect(writes).toBe(0);
+    } finally { await h.cleanup(); }
+  });
+
+  it('rejects a backend change during recipe preflight without dispatch or suspension', async () => {
+    let scope = { lifecycle: {}, backend: {} };
+    const stored = { ...draft, validation: { site: 'experience.test', state: 'active' as const } };
+    let saves = 0;
+    const h = await makeHarness({
+      getBackendScope: () => scope,
+      pageReadsRestricted: async () => { scope = { ...scope, backend: {} }; return false; },
+      getUserRecipes: async () => ({ version: 'backend-preflight-rejection', recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async () => { saves++; return { ok: true }; },
+    });
+    try {
+      const result = await invoke(h, { action: 'recipe', recipeId: draft.id, inputs: { query: 'book' } });
+      expect(result.ok).toBe(false);
+      expect(h.calls).toHaveLength(0);
+      expect(saves).toBe(0);
+      expect(stored.validation.state).toBe('active');
+    } finally { await h.cleanup(); }
+  });
+
+  it('suggests matching recipes with navigation once per catalog version, without executing them', async () => {
+    let version = 0;
+    const stored = { ...draft, validation: { site: 'experience.test', state: 'active' as const, profile: '' } };
+    const h = await makeHarness({ getUserRecipes: async () => ({ version: `experience-discovery-${version}`,
+      recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }) }, () => ({ targetId: 'tab' }));
+    try {
+      const open = { action: 'navigate', url: 'https://experience.test/', intent: 'Search' };
+      expect((await invoke(h, open)).recipeSuggestions[0]).toMatchObject({ id: draft.id, access: 'read' });
+      expect((await invoke(h, open)).recipeSuggestions).toBeUndefined();
+      version++;
+      expect((await invoke(h, open)).recipeSuggestions).toHaveLength(1);
+      expect((await invoke(h, { ...open, url: 'https://experience.test.evil/' })).recipeSuggestions).toBeUndefined();
+      expect((await invoke(h, { ...open, profile: 'another-account' })).recipeSuggestions).toBeUndefined();
+      expect((await invoke(h, { ...open, intent: 'unrelated' })).recipeSuggestions).toBeUndefined();
+      expect(h.calls).toHaveLength(6);
+      expect(h.calls.every(req => (req as { action: string }).action === 'navigate')).toBe(true);
+      expect(h.calls[0]).not.toHaveProperty('intent');
+    } finally { await h.cleanup(); }
+  });
+
+  it.each(['x.com', 'twitter.com', 'api.fxtwitter.com'])('lists the public reader in %s siteguide', async site => {
+    const h = await makeHarness();
+    try {
+      const result = await invoke(h, { action: 'siteguide', site });
+      expect(result.ok).toBe(true);
+      expect(result.recipes).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'x-tweet' })]));
+    } finally { await h.cleanup(); }
+  });
+
+  it('recommends a public post reader after home navigation, without replaying or spamming posts', async () => {
+    const h = await makeHarness({}, req => ({ targetId: 'tab', url: req.url }));
+    try {
+      await invoke(h, { action: 'open', url: 'https://x.com/' });
+      const first = await invoke(h, { action: 'navigate', url: 'https://x.com/person/status/123/photo/1' });
+      expect(first.recipeSuggestions[0].id).toBe('x-tweet');
+      expect(first.recipeSuggestions.every((r: { access: string }) => r.access === 'read')).toBe(true);
+      expect((await invoke(h, { action: 'navigate', url: 'https://x.com/person/status/456' })).recipeSuggestions).toBeUndefined();
+      const write = await invoke(h, { action: 'navigate', url: 'https://x.com/person/status/456', intent: 'Like a specific tweet' });
+      expect(write.recipeSuggestions[0].id).toBe('opencli:twitter/like');
+      expect((await invoke(h, { action: 'navigate', url: 'https://x.com.evil/person/status/123' })).recipeSuggestions).toBeUndefined();
+      expect(h.calls.map(req => (req as { action: string }).action)).toEqual(['open', 'tabs', 'navigate', 'navigate', 'navigate', 'navigate']);
+    } finally { await h.cleanup(); }
+  });
+
+  it('suggests recipes when reading an existing post tab and deduplicates subsequent navigation', async () => {
+    const h = await makeHarness({}, () => ({ targetId: 'tab', url: 'https://x.com/person/status/123', snapshot: 'Public post' }));
+    try {
+      expect((await invoke(h, { action: 'snapshot', targetId: 'tab' })).recipeSuggestions[0].id).toBe('x-tweet');
+      expect((await invoke(h, { action: 'navigate', targetId: 'tab', url: 'https://x.com/person/status/123' })).recipeSuggestions).toBeUndefined();
+      expect(h.calls.filter(req => (req as { action: string }).action === 'navigate')).toHaveLength(1);
+    } finally { await h.cleanup(); }
+  });
+
+  it.each([true, false])('hands off unviewed photos only when present: %s', async hasPhoto => {
+    const payload = { tweet: { id: '123', media: { photos: hasPhoto ? [{ url: 'https://images.example/photo.jpg' }] : [] } } };
+    const h = await makeHarness({}, req => {
+      const request = req.request as { kind?: string; fn?: string } | undefined;
+      if (request?.kind === 'evaluate') return { result: runInNewContext(`(${request.fn})()`, {
+        document: { body: { innerText: JSON.stringify(payload) } },
+      }, { timeout: 100 }) };
+      return { targetId: 'tab' };
+    });
+    try {
+      const result = await invoke(h, { action: 'recipe', recipeId: 'x-tweet', targetId: 'tab', inputs: { id: '123' } });
+      expect(result.ok).toBe(true);
+      if (hasPhoto) {
+        expect(result.output.imageReading).toMatchObject({ status: 'not_viewed' });
+        expect(result.output.media).toEqual([{ type: 'photo', url: 'https://images.example/photo.jpg' }]);
+      } else expect(result.output.imageReading).toBeUndefined();
+      expect(h.calls).toHaveLength(3);
+    } finally { await h.cleanup(); }
+  });
+
+  it('records only structural steps and hints on repetition; errors and protected pages do not learn', async () => {
+    const recorded: unknown[] = [];
+    let restricted = false;
+    let failed = false;
+    const h = await makeHarness({
+      experienceStore: { list: async () => [], record: async input => {
+        recorded.push(input); return { ...input, observations: recorded.length, updatedAt: 1 };
+      } },
+      pageReadsRestricted: async () => restricted,
+    }, () => ({ targetId: 'tab', result: failed ? { ok: false } : { title: 'private-result' } }));
+    try {
+      const read = { action: 'act', targetId: 'tab', request: { kind: 'evaluate', fn: '() => "private-script"' } };
+      for (let i = 0; i < 2; i++) {
+        await invoke(h, { action: 'navigate', url: 'https://experience.test/private-path?token=secret' });
+        await invoke(h, { action: 'act', targetId: 'tab', request: { kind: 'type', selector: '#private-selector', text: 'private-input' } });
+        const result = await invoke(h, read);
+        expect(Boolean(result.learningOpportunity)).toBe(i === 1);
+      }
+      expect(recorded).toEqual(Array.from({ length: 2 }, () => ({ site: 'experience.test', actions: ['navigate', 'type', 'evaluate'] })));
+      await invoke(h, { action: 'navigate', url: 'https://experience.test/' });
+      failed = true;
+      await invoke(h, read);
+      failed = false;
+      await invoke(h, read);
+      expect(recorded).toHaveLength(2);
+      restricted = true;
+      await invoke(h, { action: 'navigate', url: 'https://experience.test/' });
+      await invoke(h, read);
+      expect(recorded).toHaveLength(2);
+    } finally { await h.cleanup(); }
+  });
+
+  it.each([true, false])('keeps another task\'s newer revision when an older candidate finishes (ok=%s)', async ok => {
+    let stored: Recipe = { ...readDraft, validation: { site: 'experience.test', state: 'candidate' } };
+    let saves = 0;
+    let entered!: () => void;
+    let release!: () => void;
+    const dispatched = new Promise<void>(resolve => { entered = resolve; });
+    const finish = new Promise<void>(resolve => { release = resolve; });
+    const deps: Partial<BrowserMcpDeps> = {
+      getUserRecipes: async () => ({ version: `interleaved-candidate-${ok}-${saves}`, recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async ({ recipe }) => { stored = recipe; saves++; return { ok: true }; },
+    };
+    const oldTask = await makeHarness({ ...deps, getRuntime: () => ({
+      call: async req => { entered(); await finish; return { ok: true, action: req.action, data: { result: { matched: ok, value: extracted } } }; },
+    }) });
+    const newTask = await makeHarness(deps, () => ({ result: { matched: true, value: extracted } }));
+    const pending = invoke(oldTask, { action: 'recipe', recipeId: readDraft.id, inputs: { query: 'book' } });
+    try {
+      await dispatched;
+      const revised: Recipe = { ...readDraft, steps: readDraft.steps.map(step => ({ ...step, extract: { fields: { title: 'h2' } } })) };
+      expect((await invoke(newTask, { action: 'recipe', site: 'experience.test', recipeDraft: revised, inputs: { query: 'book' } })).verified).toBe(true);
+      expect((await invoke(newTask, { action: 'saveRecipe', site: 'experience.test', recipeDraft: revised })).ok).toBe(true);
+      release();
+      expect((await pending).ok).toBe(ok);
+      expect(stored.steps).toEqual(revised.steps);
+      expect(saves).toBe(1);
+    } finally { release(); await pending; await oldTask.cleanup(); await newTask.cleanup(); }
+  });
+
+  it('validates a read candidate on later real use and enables it only on explicit save without replay', async () => {
+    const draft = readDraft;
+    let stored: Recipe | undefined;
+    let version = 0;
+    const deps: Partial<BrowserMcpDeps> = {
+      getUserRecipes: async () => ({ version: `experience-candidate-${version}`, recipes: new Map(stored ? [[stored.id, stored]] : []), siteGuides: new Map() }),
+      saveUserRecipe: async ({ recipe }) => { stored = recipe; version++; return { ok: true }; },
+    };
+    const h = await makeHarness(deps);
+    try {
+      expect(await invoke(h, { action: 'saveRecipe', site: 'experience.test', recipeDraft: draft, deferValidation: true })).toMatchObject({ ok: true, state: 'candidate' });
+      expect(h.calls).toHaveLength(0);
+      expect(stored?.validation?.state).toBe('candidate');
+      expect((await invoke(h, { action: 'saveRecipe', site: 'experience.test', recipeDraft: draft, deferValidation: true })).ok).toBe(false);
+      expect((await invoke(h, { action: 'saveRecipe', site: 'experience.test', recipeDraft: { ...draft, id: 'write', access: 'write' }, deferValidation: true })).ok).toBe(false);
+    } finally { await h.cleanup(); }
+    const next = await makeHarness(deps, () => ({ result: { matched: true, value: extracted } }));
+    try {
+      expect((await invoke(next, { action: 'recipe', recipeId: draft.id, profile: 'other', inputs: { query: 'book' } })).ok).toBe(false);
+      expect((await invoke(next, { action: 'recipe', recipeId: draft.id })).ok).toBe(false);
+      expect(next.calls).toHaveLength(0);
+      expect(await invoke(next, { action: 'recipe', recipeId: draft.id, inputs: { query: 'book' } })).toMatchObject({ output: extracted, verified: true });
+      expect(next.calls).toHaveLength(1);
+      expect(stored?.validation?.state).toBe('candidate');
+      expect((await invoke(next, { action: 'saveRecipe', site: 'experience.test', recipeDraft: draft })).ok).toBe(true);
+      expect(stored?.validation?.state).toBe('active');
+      expect(next.calls).toHaveLength(1);
+    } finally { await next.cleanup(); }
+  });
+
+  it.each(['guard', 'save'] as const)('keeps candidate %s failures honest without replay', async failure => {
+    const draft = readDraft;
+    let stored: Recipe = { ...draft, validation: { site: 'experience.test', state: 'candidate', profile: '' } };
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: `experience-failure-${failure}`, recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async ({ recipe }) => { if (failure === 'save') throw new Error('disk full'); stored = recipe; return { ok: true }; },
+    }, () => ({ result: { matched: failure !== 'guard', value: extracted } }));
+    try {
+      const result = await invoke(h, { action: 'recipe', recipeId: draft.id, inputs: { query: 'book' } });
+      if (failure === 'guard') {
+        expect(result.ok).toBe(false);
+        expect(stored.validation?.state).toBe('candidate');
+        expect((await invoke(h, { action: 'recipe', recipeId: draft.id, inputs: { query: 'book' } })).ok).toBe(false);
+        expect(h.calls).toHaveLength(1);
+      } else {
+        expect(result).toMatchObject({ ok: true, verified: true });
+        expect(result.maintenanceMessage).toBeUndefined();
+        expect((await invoke(h, { action: 'saveRecipe', site: 'experience.test', recipeDraft: draft })).ok).toBe(false);
+        expect(stored.validation?.state).toBe('candidate');
+        expect(h.calls).toHaveLength(1);
+      }
+    } finally { await h.cleanup(); }
+  });
+
+  it('reconstructs a large result byte-for-byte without replay, and blocks cached reads after secret handoff', async () => {
+    let restricted = false;
+    const original = { ok: true, action: 'act' as const, data: { targetId: 'tab', result: Array.from({ length: 200 }, (_, i) => ({ title: `item-${i}`, body: '引号"\\'.repeat(40) })) } };
+    const h = await makeHarness({ getRuntime: () => ({ call: async () => original }), pageReadsRestricted: async () => restricted });
+    try {
+      const result = await invoke(h, { action: 'act', targetId: 'tab', request: { kind: 'evaluate', fn: '() => []' } });
+      expect(JSON.stringify(result).length).toBeLessThan(10_000);
+      const id = result.fullResult.id;
+      let offset: number | null = 0;
+      let text = '';
+      while (offset !== null) {
+        const chunk = await invoke(h, { action: 'readResult', resultId: id, offset, maxChars: 12_000 });
+        text += chunk.text; offset = chunk.nextOffset;
+      }
+      expect(JSON.parse(text)).toEqual(original);
+      const other = await makeHarness({ getRuntime: () => ({ call: async () => original }) });
+      try {
+        await invoke(other, { action: 'act', request: { kind: 'evaluate', fn: '() => []' } });
+        expect((await invoke(other, { action: 'readResult', resultId: id })).ok).toBe(false);
+      } finally { await other.cleanup(); }
+      restricted = true;
+      expect((await invoke(h, { action: 'readResult', resultId: id })).ok).toBe(false);
+      restricted = false;
+      expect((await invoke(h, { action: 'readResult', resultId: id })).ok).toBe(false);
+    } finally { await h.cleanup(); }
+  });
+
+  it('never splits a UTF-16 surrogate pair across readResult pages, even at maxChars 1', async () => {
+    const original = { ok: true, action: 'act' as const, data: { targetId: 'tab', result: '😀'.repeat(9_000) } };
+    const h = await makeHarness({ getRuntime: () => ({ call: async () => original }) });
+    const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    try {
+      const id = (await invoke(h, { action: 'act', targetId: 'tab', request: { kind: 'evaluate', fn: '() => []' } })).fullResult.id;
+      const emoji = JSON.stringify(original).indexOf('😀');
+      expect((12_000 - emoji) % 2).toBe(1);
+      const first = await invoke(h, { action: 'readResult', resultId: id, offset: 0, maxChars: 12_000 });
+      expect(first.nextOffset).toBe(11_999);
+      let offset: number | null = 0;
+      let text = '';
+      while (offset !== null) {
+        const chunk = await invoke(h, { action: 'readResult', resultId: id, offset, maxChars: 12_000 });
+        expect(chunk.text).not.toMatch(loneSurrogate);
+        text += chunk.text; offset = chunk.nextOffset;
+      }
+      expect(JSON.parse(text)).toEqual(original);
+      expect(await invoke(h, { action: 'readResult', resultId: id, offset: emoji, maxChars: 1 }))
+        .toMatchObject({ text: '😀', nextOffset: emoji + 2 });
+    } finally { await h.cleanup(); }
+  });
+
+  it('evicts old originals and preserves success with advisory warnings or failed experience storage', async () => {
+    let big = true;
+    const h = await makeHarness({
+      experienceStore: { list: async () => [], record: async () => { throw new Error('disk full'); } },
+    }, () => ({ targetId: 'tab', result: big ? 'x'.repeat(17_000) : [{ title: '', body: '<div>raw</div>' }, { title: '', body: '<div>raw</div>' }] }));
+    try {
+      const read = { action: 'act', targetId: 'tab', request: { kind: 'evaluate', fn: '() => []' } };
+      const first = await invoke(h, read);
+      for (let i = 0; i < 4; i++) await invoke(h, read);
+      expect((await invoke(h, { action: 'readResult', resultId: first.fullResult.id })).ok).toBe(false);
+      big = false;
+      await invoke(h, { action: 'navigate', url: 'https://experience.test/' });
+      const result = await invoke(h, read);
+      expect(result.ok).toBe(true);
+      expect(result.advisory).toEqual(expect.arrayContaining(['duplicate_records', 'empty_fields', 'markup']));
+      expect(result.learningOpportunity).toBeUndefined();
+    } finally { await h.cleanup(); }
+  });
+
+  it('reports successful oversized actions honestly when the full result exceeds the retention budget', async () => {
+    const h = await makeHarness({}, () => ({ blob: 'x'.repeat(2_000_001) }));
+    try {
+      const result = await invoke(h, { action: 'act', request: { kind: 'evaluate', fn: '() => []' } });
+      expect(result).toMatchObject({ ok: true, action: 'act', truncated: true });
+      expect(result.fullResult).toBeUndefined();
+      expect(JSON.stringify(result).length).toBeLessThanOrEqual(200_000);
+      expect(h.calls).toHaveLength(1);
+    } finally { await h.cleanup(); }
+  });
+});
 
 describe('createBrowserMcpServer', () => {
   it('sends a script-free scroll to the browser and rejects ambiguous or empty distances before dispatch', async () => {
@@ -491,17 +903,16 @@ describe('createBrowserMcpServer', () => {
       name: 'call_tool',
       arguments: {
         name: 'browser',
-        args: { action: 'recipe', recipeId: 'books-list', inputs: { url: 'https://books.toscrape.com/' } },
+        args: { action: 'recipe', recipeId: 'wechat-article', inputs: { url: 'https://mp.weixin.qq.com/' } },
       },
     });
 
-    // navigate → wait → extract, all dispatched through the runtime.
     expect((h.calls[0] as { action: string; url?: string })).toMatchObject({
       action: 'navigate',
-      url: 'https://books.toscrape.com/',
+      url: 'https://mp.weixin.qq.com/',
     });
     const parsed = JSON.parse((result.content as Array<{ text: string }>)[0].text);
-    expect(parsed).toMatchObject({ ok: true, action: 'recipe', recipe: 'books-list' });
+    expect(parsed).toMatchObject({ ok: true, action: 'recipe', recipe: 'wechat-article' });
     await h.cleanup();
   });
 
@@ -511,10 +922,9 @@ describe('createBrowserMcpServer', () => {
       name: 'call_tool',
       arguments: {
         name: 'browser',
-        args: { action: 'recipe', recipeId: 'books-list', targetId: 'tab-7', inputs: { url: 'https://books.toscrape.com/' } },
+        args: { action: 'recipe', recipeId: 'wechat-article', targetId: 'tab-7', inputs: { url: 'https://mp.weixin.qq.com/' } },
       },
     });
-    // Without threading, steps fall back to the runtime's default/last tab.
     expect(h.calls.length).toBeGreaterThan(0);
     for (const c of h.calls) {
       expect((c as { targetId?: string }).targetId).toBe('tab-7');
@@ -523,9 +933,6 @@ describe('createBrowserMcpServer', () => {
   });
 
   it('adopts the targetId a navigate returns (Chromium target swap) for later steps', async () => {
-    // The vendored /navigate route resolves a replacement targetId post-navigation;
-    // when the first step (navigate) hands back 'tab-NEW', subsequent extract/act
-    // steps must run on it, not the stale caller-pinned 'tab-7'.
     const h = await makeHarness(undefined, (req, i) =>
       i === 0 && req.action === 'navigate' ? { targetId: 'tab-NEW' } : undefined,
     );
@@ -533,20 +940,17 @@ describe('createBrowserMcpServer', () => {
       name: 'call_tool',
       arguments: {
         name: 'browser',
-        args: { action: 'recipe', recipeId: 'books-list', targetId: 'tab-7', inputs: { url: 'https://books.toscrape.com/' } },
+        args: { action: 'recipe', recipeId: 'wechat-article', targetId: 'tab-7', inputs: { url: 'https://mp.weixin.qq.com/' } },
       },
     });
     const ids = h.calls.map((c) => (c as { targetId?: string }).targetId);
-    expect(ids[0]).toBe('tab-7'); // navigate ran on the pinned tab
-    expect(ids.slice(1)).not.toContain('tab-7'); // later steps moved off the stale id
+    expect(ids[0]).toBe('tab-7');
+    expect(ids.slice(1)).not.toContain('tab-7');
     for (const id of ids.slice(1)) expect(id).toBe('tab-NEW');
     await h.cleanup();
   });
 
   it('adopts the navigate targetId even without a caller-pinned tab (avoids last-selected ambiguity)', async () => {
-    // No targetId passed: the first navigate (i=0) carries none, but once it hands
-    // back 'tab-NEW' the recipe pins to it so later steps don't fall back to the
-    // runtime's "last-selected" tab (ambiguous when multiple tabs are open).
     const h = await makeHarness(undefined, (req, i) =>
       i === 0 && req.action === 'navigate' ? { targetId: 'tab-NEW' } : undefined,
     );
@@ -554,12 +958,12 @@ describe('createBrowserMcpServer', () => {
       name: 'call_tool',
       arguments: {
         name: 'browser',
-        args: { action: 'recipe', recipeId: 'books-list', inputs: { url: 'https://books.toscrape.com/' } },
+        args: { action: 'recipe', recipeId: 'wechat-article', inputs: { url: 'https://mp.weixin.qq.com/' } },
       },
     });
     const ids = h.calls.map((c) => (c as { targetId?: string }).targetId);
-    expect(ids[0]).toBeUndefined(); // navigate ran with no pinned tab
-    for (const id of ids.slice(1)) expect(id).toBe('tab-NEW'); // later steps adopted it
+    expect(ids[0]).toBeUndefined();
+    for (const id of ids.slice(1)) expect(id).toBe('tab-NEW');
     await h.cleanup();
   });
 
@@ -579,17 +983,14 @@ describe('createBrowserMcpServer', () => {
     const h = await makeHarness({
       getUserRecipes: async () => ({
         recipes: new Map([
-          // overrides the bundled books-list
-          ['books-list', { id: 'books-list', steps: [{ action: 'navigate', url: 'https://user-override/' }] }],
-          // brand-new user-only recipe
+          ['wechat-article', { id: 'wechat-article', steps: [{ action: 'navigate', url: 'https://user-override/' }] }],
           ['my-recipe', { id: 'my-recipe', steps: [{ action: 'navigate', url: 'https://mine/' }] }],
         ]),
-        siteGuides: new Map([['books.toscrape.com', { site: 'books.toscrape.com', notes: 'user note' }]]),
+        siteGuides: new Map([['mp.weixin.qq.com', { site: 'mp.weixin.qq.com', notes: 'user note' }]]),
         version: 'user-v1',
       }),
     });
 
-    // user-only recipe is runnable
     const r1 = await h.client.callTool({
       name: 'call_tool',
       arguments: { name: 'browser', args: { action: 'recipe', recipeId: 'my-recipe' } },
@@ -600,10 +1001,9 @@ describe('createBrowserMcpServer', () => {
       provenance: 'user',
     });
 
-    // overridden builtin → user version + provenance 'overridden'
     const r2 = await h.client.callTool({
       name: 'call_tool',
-      arguments: { name: 'browser', args: { action: 'siteguide', site: 'books.toscrape.com' } },
+      arguments: { name: 'browser', args: { action: 'siteguide', site: 'mp.weixin.qq.com' } },
     });
     expect(JSON.parse((r2.content as Array<{ text: string }>)[0].text)).toMatchObject({
       ok: true,
@@ -617,8 +1017,6 @@ describe('createBrowserMcpServer', () => {
     const h = await makeHarness({
       getUserRecipes: async () => ({
         recipes: new Map([
-          // saved via saveRecipe with NO accompanying site guide → would be
-          // undiscoverable if discovery only walked guides.
           [
             'orphan-recipe',
             {
@@ -629,14 +1027,14 @@ describe('createBrowserMcpServer', () => {
             },
           ],
         ]),
-        siteGuides: new Map(), // no guide references it
+        siteGuides: new Map(),
         version: 'user-orphan-v1',
       }),
     });
 
     const result = await h.client.callTool({
       name: 'call_tool',
-      arguments: { name: 'browser', args: { action: 'siteguide' } }, // no site = discovery catalog
+      arguments: { name: 'browser', args: { action: 'siteguide' } },
     });
     const parsed = JSON.parse((result.content as Array<{ text: string }>)[0].text) as {
       ok: boolean;
@@ -646,7 +1044,7 @@ describe('createBrowserMcpServer', () => {
     const orphan = parsed.recipesWithoutGuide?.find((r) => r.id === 'orphan-recipe');
     expect(orphan).toBeTruthy();
     expect(orphan?.match).toContain('example.com');
-    expect(orphan?.required).toContain('q'); // input schema still surfaced for first-try use
+    expect(orphan?.required).toContain('q');
     await h.cleanup();
   });
 
@@ -657,7 +1055,13 @@ describe('createBrowserMcpServer', () => {
         saved.push(input);
         return { ok: true, path: '/tmp/browser-recipes/x.com/recipe.json' };
       },
-    });
+    }, (_req, i) => ({ result: i === 0 ? true : { title: 'found' } }));
+    const recipeDraft = { id: 'x-search', steps: [{ action: 'evaluate', fn: '() => ({title: "found"})',
+      guard: { url: 'https://x.com/' }, expect: { requiredFields: ['title'] }, as: 'items' }], output: '{{items}}' };
+    const trial = await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args: {
+      action: 'recipe', site: 'x.com', recipeDraft,
+    } } });
+    expect(trial.isError).toBe(false);
     const result = await h.client.callTool({
       name: 'call_tool',
       arguments: {
@@ -665,7 +1069,7 @@ describe('createBrowserMcpServer', () => {
         args: {
           action: 'saveRecipe',
           site: 'x.com',
-          recipeDraft: { id: 'x-search', steps: [{ action: 'navigate', url: 'https://x.com/?q={{q}}' }] },
+          recipeDraft,
         },
       },
     });
@@ -689,12 +1093,11 @@ describe('createBrowserMcpServer', () => {
     const result = await h.client.callTool({
       name: 'call_tool',
       arguments: {
-        // missing `steps` → RecipeSchema rejects
         name: 'browser',
         args: { action: 'saveRecipe', site: 'x.com', recipeDraft: { id: 'broken' } },
       },
     });
-    expect(saved).toHaveLength(0); // writer never called
+    expect(saved).toHaveLength(0);
     expect(JSON.parse((result.content as Array<{ text: string }>)[0].text)).toMatchObject({
       ok: false,
       action: 'saveRecipe',
@@ -718,12 +1121,11 @@ describe('createBrowserMcpServer', () => {
           action: 'saveRecipe',
           site: 'a.com',
           recipeDraft: { id: 'a-x', steps: [{ action: 'navigate', url: 'https://a.com' }] },
-          // would be written under a.com/ but indexed by b.com → shadowing
           siteGuideDraft: { site: 'b.com', notes: 'evil' },
         },
       },
     });
-    expect(saved).toHaveLength(0); // writer never called
+    expect(saved).toHaveLength(0);
     const parsed = JSON.parse((result.content as Array<{ text: string }>)[0].text) as { ok: boolean; message?: string };
     expect(parsed.ok).toBe(false);
     expect(parsed.message).toMatch(/必须与 site/);
@@ -743,10 +1145,8 @@ describe('createBrowserMcpServer', () => {
     };
     expect(parsed.ok).toBe(true);
     expect(parsed.siteCount).toBeGreaterThan(0);
-    // catalog enumerates known sites + each recipe's input schema (so the agent
-    // passes required inputs first-try instead of failing into "missing required input").
-    const books = parsed.sites?.find((s) => s.site === 'books.toscrape.com');
-    expect(books?.recipes.map((r) => r.id)).toContain('books-list');
+    const books = parsed.sites?.find((s) => s.site === 'mp.weixin.qq.com');
+    expect(books?.recipes.map((r) => r.id)).toContain('wechat-article');
     const hn = parsed.sites?.find((s) => s.site === 'news.ycombinator.com');
     const hnSearch = hn?.recipes.find((r) => r.id === 'hn-search');
     expect(hnSearch?.required).toContain('query');
@@ -757,15 +1157,15 @@ describe('createBrowserMcpServer', () => {
     const h = await makeHarness();
     const result = await h.client.callTool({
       name: 'call_tool',
-      arguments: { name: 'browser', args: { action: 'siteguide', site: 'books.toscrape.com' } },
+      arguments: { name: 'browser', args: { action: 'siteguide', site: 'mp.weixin.qq.com' } },
     });
     const parsed = JSON.parse((result.content as Array<{ text: string }>)[0].text) as {
       ok: boolean;
       data?: { site?: string; recipes?: string[] };
     };
     expect(parsed.ok).toBe(true);
-    expect(parsed.data?.site).toBe('books.toscrape.com');
-    expect(parsed.data?.recipes).toContain('books-list');
+    expect(parsed.data?.site).toBe('mp.weixin.qq.com');
+    expect(parsed.data?.recipes).toContain('wechat-article');
     await h.cleanup();
   });
 
@@ -775,7 +1175,7 @@ describe('createBrowserMcpServer', () => {
       name: 'call_tool',
       arguments: { name: 'browser', args: { action: 'navigate', url: 'file:///etc/passwd' } },
     });
-    expect(h.calls).toHaveLength(0); // blocked before the runtime
+    expect(h.calls).toHaveLength(0);
     const parsed = JSON.parse((result.content as Array<{ text: string }>)[0].text) as { ok: boolean; message?: string };
     expect(parsed.ok).toBe(false);
     expect(parsed.message).toMatch(/http\(s\)/);
@@ -808,11 +1208,14 @@ describe('createBrowserMcpServer', () => {
     });
     const parsed = JSON.parse((result.content as Array<{ text: string }>)[0].text) as {
       truncated?: boolean;
-      bytes?: number;
-      limit?: number;
+      fullResult: { id: string; chars: number };
     };
     expect(parsed.truncated).toBe(true);
-    expect(parsed.bytes ?? 0).toBeGreaterThan(parsed.limit ?? 0);
+    expect(parsed.fullResult.chars).toBeGreaterThan(300_000);
+    const read = await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args: { action: 'readResult', resultId: parsed.fullResult.id, offset: 0, maxChars: 1000 } } });
+    const original = JSON.parse((read.content as Array<{ text: string }>)[0].text);
+    expect(original.text).toContain('"blob":"xxxx');
+    expect(original.nextOffset).toBe(1000);
     await h.cleanup();
   });
 
@@ -1084,3 +1487,298 @@ describe('createBrowserMcpServer', () => {
   });
 });
 
+
+describe('recipe on-use maintenance', () => {
+  const draft = { id: 'maintenance-flow', steps: [{ action: 'evaluate' as const, fn: '() => ({title: "found"})',
+    guard: { url: 'https://example.com/' }, expect: { requiredFields: ['title'] }, as: 'items' }], output: '{{items}}' };
+  async function invoke(h: Awaited<ReturnType<typeof makeHarness>>, args: Record<string, unknown>) {
+    const r = await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args } });
+    return JSON.parse((r.content as Array<{text: string}>)[0].text);
+  }
+  it('rejects unverified/modified/forged drafts and keeps evidence session-local', async () => {
+    const saved: unknown[] = [];
+    const deps = { saveUserRecipe: async (x: unknown) => { saved.push(x); return { ok: true }; } };
+    const h = await makeHarness(deps, (_req, i) => ({ result: i % 2 === 0 ? true : { title: 'found' } }));
+    const other = await makeHarness(deps);
+    try {
+      const save = { action: 'saveRecipe', site: 'example.com', recipeDraft: draft };
+      expect((await invoke(h, save)).ok).toBe(false);
+      expect((await invoke(h, { ...save, action: 'recipe' })).verified).toBe(true);
+      expect((await invoke(other, save)).ok).toBe(false);
+      expect((await invoke(h, { ...save, recipeDraft: { ...draft, description: 'changed' } })).ok).toBe(false);
+      expect((await invoke(h, { ...save, recipeDraft: { ...draft, validation: { site: 'example.com', state: 'active' } } })).ok).toBe(false);
+      expect((await invoke(h, save)).ok).toBe(true);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ recipe: { validation: { state: 'active' } } });
+    } finally { await h.cleanup(); await other.cleanup(); }
+  });
+  it('does not suspend a valid recipe when the caller omitted inputs', async () => {
+    const saved: unknown[] = [];
+    const stored = { ...draft, inputs: { query: { required: true } }, validation: { site: 'example.com', state: 'active' as const } };
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: 'maintenance-missing-input', recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async (x) => { saved.push(x); return { ok: true }; },
+    }, (_req, i) => ({ result: i === 0 ? true : { title: 'found' } }));
+    try {
+      expect((await invoke(h, { action: 'recipe', recipeId: stored.id })).ok).toBe(false);
+      expect(h.calls).toHaveLength(0);
+      expect(saved).toHaveLength(0);
+      expect((await invoke(h, { action: 'recipe', recipeId: stored.id, inputs: { query: 'test' } })).ok).toBe(true);
+    } finally { await h.cleanup(); }
+  });
+  it.each(['missing', 'non-scalar', 'interpolation', 'equals'] as const)('preserves the repair trial after %s input preflight failure', async (failure) => {
+    const candidate = { ...draft, inputs: { query: { required: true } }, steps: [{ ...draft.steps[0],
+      ...(failure === 'equals' ? { expect: { equals: { title: '{{missing}}' } } } : {}),
+      guard: { url: 'https://example.com/', ...(failure === 'interpolation' ? { selector: '#{{missing}}' } : {}) } }] };
+    const stored = { ...candidate, validation: { site: 'example.com', state: 'suspended' as const } };
+    const saved: unknown[] = [];
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: `repair-preflight-${failure}`, recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async (x) => { saved.push(x); return { ok: true }; },
+    }, (_req, i) => ({ result: i === 0 ? true : { title: 'found' } }));
+    const run = { action: 'recipe', site: 'example.com', recipeDraft: candidate };
+    try {
+      const inputs = failure === 'missing' ? undefined : { query: failure === 'non-scalar' ? {} : 'test' };
+      expect((await invoke(h, { ...run, inputs })).ok).toBe(false);
+      expect(h.calls).toHaveLength(0);
+      expect(saved).toHaveLength(0);
+      expect((await invoke(h, { ...run, inputs: { query: 'test', missing: 'found' } })).verified).toBe(true);
+      const calls = h.calls.length;
+      expect((await invoke(h, { ...run, inputs: { query: 'test', missing: 'found' } })).message).toContain('次数已用完');
+      expect(h.calls).toHaveLength(calls);
+    } finally { await h.cleanup(); }
+  });
+  it.each(['guard', 'expect'] as const)('keeps an active recipe usable after a candidate %s failure', async (failure) => {
+    const stored = { ...draft, validation: { site: 'example.com', state: 'active' as const } };
+    const saved: unknown[] = [];
+    let trial = true;
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: `active-draft-${failure}`, recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async (x) => { saved.push(x); return { ok: true }; },
+    }, (req) => ({ result: (req.request as { fn?: string })?.fn?.includes('const g =')
+      ? !(trial && failure === 'guard') : { title: trial ? '' : 'found' } }));
+    try {
+      expect((await invoke(h, { action: 'recipe', site: 'example.com', recipeDraft: draft })).failureKind).toBe(failure);
+      expect(saved).toHaveLength(0);
+      trial = false;
+      expect((await invoke(h, { action: 'recipe', recipeId: stored.id })).ok).toBe(true);
+      expect((await invoke(h, { action: 'recipe', site: 'example.com', recipeDraft: draft })).verified).toBe(true);
+      expect(saved).toHaveLength(0);
+    } finally { await h.cleanup(); }
+  });
+  it('rejects moving an existing recipe id to a different site', async () => {
+    const stored = { ...draft, validation: { site: 'example.com', state: 'active' as const } };
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: 'maintenance-wrong-site', recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+    });
+    try {
+      const moved = { ...draft, steps: [{ ...draft.steps[0], guard: { url: 'https://other.example/' } }] };
+      expect((await invoke(h, { action: 'recipe', site: 'other.example', recipeDraft: moved })).message).toContain('原站点');
+      expect(h.calls).toHaveLength(0);
+    } finally { await h.cleanup(); }
+  });
+  it.each([
+    { candidate: true, extract: false }, { candidate: true, extract: true },
+    { candidate: false, extract: false }, { candidate: false, extract: true },
+  ])('preserves recipe state and repair budget across read restriction: %j', async ({ candidate, extract }) => {
+    const definition = extract ? { ...draft, steps: [{ action: 'extract' as const,
+      guard: draft.steps[0].guard, expect: draft.steps[0].expect,
+      extract: { fields: { title: 'h1' } }, as: 'items' }] } : draft;
+    const stored = { ...definition, validation: { site: 'example.com', state: candidate ? 'suspended' as const : 'active' as const } };
+    const saved: unknown[] = [];
+    let restricted = true;
+    const h = await makeHarness({
+      pageReadsRestricted: async () => restricted,
+      getUserRecipes: async () => ({ version: `restricted-${candidate}-${extract}`, recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async (x) => { saved.push(x); return { ok: true }; },
+    }, (_req, i) => ({ result: extract ? { matched: true, value: { records: [{ title: 'found' }] } } : i === 0 ? true : { title: 'found' } }));
+    const run = candidate ? { action: 'recipe', site: 'example.com', recipeDraft: definition } : { action: 'recipe', recipeId: stored.id };
+    try {
+      expect((await invoke(h, run)).ok).toBe(false);
+      expect(h.calls).toHaveLength(0);
+      expect(saved).toHaveLength(0);
+      restricted = false;
+      expect((await invoke(h, run)).ok).toBe(true);
+      expect(h.calls.length).toBeGreaterThan(0);
+      expect(saved).toHaveLength(0);
+      if (candidate) {
+        const calls = h.calls.length;
+        expect((await invoke(h, run)).message).toContain('次数已用完');
+        expect(h.calls).toHaveLength(calls);
+      }
+    } finally { await h.cleanup(); }
+  });
+  it('persists failure of a legacy recipe using its guide, without replacing it with a failed draft', async () => {
+    const saved: unknown[] = [];
+    const legacy = { id: 'legacy-guide-flow', steps: [{ action: 'extract' as const, extract: { fields: { title: 'h1' } } }] };
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: 'legacy-guide-flow-v1', recipes: new Map([[legacy.id, legacy]]),
+        siteGuides: new Map([['example.com', { site: 'example.com', recipes: [legacy.id] }]]) }),
+      saveUserRecipe: async (x) => { saved.push(x); return { ok: true }; },
+    }, () => ({ result: { ok: false, error: 'invalid selector' } }));
+    try {
+      expect((await invoke(h, { action: 'recipe', recipeId: legacy.id })).ok).toBe(false);
+      expect(saved).toEqual([{ site: 'example.com', recipe: { ...legacy, validation: { site: 'example.com', state: 'suspended' } } }]);
+    } finally { await h.cleanup(); }
+  });
+  it('persists failure of a legacy recipe listed in several guides under its first match host', async () => {
+    const saved: unknown[] = [];
+    const legacy = { id: 'multi-guide-flow', match: ['api.example.com', 'example.com'], steps: [{ action: 'extract' as const, extract: { fields: { title: 'h1' } } }] };
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: 'multi-guide-flow-v1', recipes: new Map([[legacy.id, legacy]]),
+        siteGuides: new Map([['example.com', { site: 'example.com', recipes: [legacy.id] }],
+          ['api.example.com', { site: 'api.example.com', recipes: [legacy.id] }]]) }),
+      saveUserRecipe: async (x) => { saved.push(x); return { ok: true }; },
+    }, () => ({ result: { ok: false, error: 'invalid selector' } }));
+    try {
+      expect((await invoke(h, { action: 'recipe', recipeId: legacy.id })).ok).toBe(false);
+      expect(saved).toEqual([{ site: 'api.example.com', recipe: { ...legacy, validation: { site: 'api.example.com', state: 'suspended' } } }]);
+    } finally { await h.cleanup(); }
+  });
+  it('reports a failed suspension write and still prevents this session from rerunning it', async () => {
+    const stored = { ...draft, validation: { site: 'example.com', state: 'active' as const } };
+    const h = await makeHarness({
+      getUserRecipes: async () => ({ version: 'maintenance-write-failure', recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async () => ({ ok: false, message: 'disk full' }),
+    }, () => ({ result: false }));
+    try {
+      expect((await invoke(h, { action: 'recipe', recipeId: stored.id })).maintenanceMessage).toContain('保存失败');
+      expect((await invoke(h, { action: 'recipe', recipeId: stored.id })).ok).toBe(false);
+      expect(h.calls).toHaveLength(1);
+    } finally { await h.cleanup(); }
+  });
+  it('persists suspension, allows one repair, and never automatically replays a completed action', async () => {
+    const recipe = { ...draft, steps: [{ action: 'click' as const, selector: '#save', guard: { url: 'https://example.com/' } }, ...draft.steps],
+      validation: { site: 'example.com', state: 'active' as 'active' | 'suspended' } };
+    let stored = recipe;
+    let version = 0;
+    let good = false;
+    const deps: Partial<BrowserMcpDeps> = {
+      getUserRecipes: async () => ({ version: `maintenance-${version}`, recipes: new Map([[stored.id, stored]]), siteGuides: new Map() }),
+      saveUserRecipe: async (input) => { stored = input.recipe as typeof recipe; version++; return { ok: true }; },
+    };
+    const h = await makeHarness(deps, (req) => {
+      const fn = (req.request as {fn?: string})?.fn;
+      return { result: fn?.includes('const g =') ? true : good ? { title: 'found' } : { title: '' } };
+    });
+    try {
+      expect((await invoke(h, { action: 'recipe', recipeId: recipe.id })).failureKind).toBe('expect');
+      expect(stored.validation.state).toBe('suspended');
+      expect(h.calls.filter((r) => (r as { request?: {kind: string} }).request?.kind === 'click')).toHaveLength(1);
+      const count = h.calls.length;
+      expect((await invoke(h, { action: 'recipe', recipeId: recipe.id })).ok).toBe(false);
+      expect(h.calls).toHaveLength(count);
+      const fresh = await makeHarness(deps);
+      try {
+        expect((await invoke(fresh, { action: 'recipe', recipeId: recipe.id })).ok).toBe(false);
+        expect(fresh.calls).toHaveLength(0);
+      } finally { await fresh.cleanup(); }
+      expect((await invoke(h, { action: 'recipe', site: 'example.com', recipeDraft: draft })).ok).toBe(false);
+      good = true;
+      const repairCalls = h.calls.length;
+      expect((await invoke(h, { action: 'recipe', site: 'example.com', recipeDraft: draft })).message).toContain('次数已用完');
+      expect(h.calls).toHaveLength(repairCalls);
+      expect(stored.steps[0].action).toBe('click');
+      expect((await invoke(h, { action: 'saveRecipe', site: 'example.com', recipeDraft: draft })).ok).toBe(false);
+    } finally { await h.cleanup(); }
+    const next = await makeHarness(deps, (_r, i) => ({ result: i === 0 ? true : { title: 'found' } }));
+    try {
+      expect((await invoke(next, { action: 'recipe', site: 'example.com', recipeDraft: draft })).ok).toBe(true);
+      expect((await invoke(next, { action: 'saveRecipe', site: 'example.com', recipeDraft: draft })).ok).toBe(true);
+      expect(stored.validation.state).toBe('active');
+    } finally { await next.cleanup(); }
+  });
+});
+
+describe('browser · backend capability gating (user browser via extension)', () => {
+  const caps = () => ({ evaluate: false, screenshot: false, network: false, upload: false, dialog: false, console: false, pdf: false, focus: false, close: false, trustedInput: false });
+
+  it('points out open tabs on the same site after open, and bounds snapshots by maxChars, for any backend', async () => {
+    const h = await makeHarness({}, (request) => {
+      if (request.action === 'open') return { targetId: 'new', url: 'https://play.example.test/console' };
+      if (request.action === 'tabs') return { tabs: [
+        { targetId: 'new', url: 'https://play.example.test/console' },
+        { targetId: 'old', suggestedTargetId: 'play', url: 'https://play.example.test/console/u/1/app', title: 'Release overview' },
+        { targetId: 'other', url: 'https://elsewhere.test/' },
+      ] };
+      if (request.action === 'snapshot') return { targetId: 'old', snapshot: Array.from({ length: 400 }, (_, i) => `line ${i} [ref=e${i}]`).join('\n'), refs: { e1: {}, e399: {} } };
+      return undefined;
+    });
+    try {
+      const opened = await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args: { action: 'open', url: 'https://play.example.test/console' } } });
+      const body = JSON.parse((opened.content as Array<{ text: string }>)[0].text);
+      expect(body.sameSiteTabs).toEqual([{ targetId: 'play', url: 'https://play.example.test/console/u/1/app', title: 'Release overview' }]);
+      expect(body.sameSiteHint).toContain('优先在它们上面继续');
+      const snap = await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args: { action: 'snapshot', targetId: 'play', maxChars: 500 } } });
+      const data = JSON.parse((snap.content as Array<{ text: string }>)[0].text).data;
+      expect(data.snapshot.length).toBeLessThanOrEqual(500);
+      expect(data.truncated).toBe(true);
+      expect(Object.keys(data.refs)).toEqual(['e1']);
+    } finally { await h.cleanup(); }
+  });
+
+  it('does not send the agent into the user\'s own tab on the same site, only its address', async () => {
+    const h = await makeHarness({}, (request) => {
+      if (request.action === 'open') return { targetId: 'new', url: 'https://play.example.test/console' };
+      if (request.action === 'tabs') return { tabs: [
+        { targetId: 'mine', suggestedTargetId: 't1', url: 'https://play.example.test/console/u/1/app', owner: 'user' },
+        { targetId: 'new', url: 'https://play.example.test/console', owner: 'cindy' },
+      ] };
+      return undefined;
+    });
+    try {
+      const opened = await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args: { action: 'open', url: 'https://play.example.test/console' } } });
+      const body = JSON.parse((opened.content as Array<{ text: string }>)[0].text);
+      expect(body.sameSiteTabs).toEqual([{ targetId: 't1', url: 'https://play.example.test/console/u/1/app', owner: 'user' }]);
+      expect(body.sameSiteHint).toContain('不要在上面点击、输入或跳转');
+      expect(body.sameSiteHint).not.toContain('优先在它们上面继续');
+    } finally { await h.cleanup(); }
+  });
+
+  it('refuses recipes that need guards, scripts or network capture on a backend without them', async () => {
+    const recipe: Recipe = {
+      id: 'guarded', match: ['example.test'], inputs: {},
+      steps: [
+        { action: 'navigate', url: 'https://example.test/' },
+        { action: 'extract', as: 'rows', guard: { url: 'https://example.test/' }, expect: { minCount: 1 }, extract: { fields: { title: 'h1' } } },
+      ],
+      output: '{{rows}}',
+    } as unknown as Recipe;
+    const h = await makeHarness({
+      backendCapabilities: caps,
+      getUserRecipes: async () => ({ recipes: new Map([[recipe.id, recipe]]), siteGuides: new Map(), version: 'v1' }),
+    });
+    try {
+      const result = await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args: { action: 'recipe', recipeId: 'guarded' } } });
+      expect(result.isError).toBe(true);
+      expect((result.content as Array<{ text: string }>)[0].text).toContain('页面脚本能力');
+      expect(h.calls).toEqual([]);
+    } finally { await h.cleanup(); }
+  });
+
+  it('suggests only recipes the current browser can run, and marks the rest in the site guide', async () => {
+    const plain = { id: 'ctrip-plain-reader', match: ['ctrip.com'], inputs: {},
+      steps: [{ action: 'navigate', url: 'https://www.ctrip.com/' }], output: 'ok' } as unknown as Recipe;
+    const userRecipes = async () => ({ recipes: new Map([[plain.id, plain]]), siteGuides: new Map(), version: 'ctrip-runnable-gating' });
+    const call = async (h: Awaited<ReturnType<typeof makeHarness>>, args: Record<string, unknown>) =>
+      JSON.parse(((await h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args } })).content as Array<{ text: string }>)[0].text);
+    const page = { action: 'navigate', url: 'https://flights.ctrip.com/online/list/oneway-sha-szx?depdate=2026-12-03' };
+    const mine = await makeHarness({ backendCapabilities: () => ({ evaluate: true, rawProtocol: false }), getUserRecipes: userRecipes },
+      req => ({ targetId: 'tab', url: req.url }));
+    try {
+      expect((await call(mine, page)).recipeSuggestions.map((r: { id: string }) => r.id)).toEqual([plain.id]);
+      const guide = await call(mine, { action: 'siteguide', site: 'ctrip.com' });
+      expect(guide.runnableHint).toContain('不要自行切换');
+      expect(guide.recipes.find((r: { id: string }) => r.id === 'opencli:ctrip/flight')).toMatchObject({ runnable: false });
+      const byIntent = await call(mine, { action: 'siteguide', site: 'ctrip.com', intent: 'flight' });
+      expect(byIntent.recipes.map((r: { id: string }) => r.id)).not.toContain('opencli:ctrip/flight');
+    } finally { await mine.cleanup(); }
+    const dedicated = await makeHarness({ backendCapabilities: () => ({}), getUserRecipes: userRecipes }, req => ({ targetId: 'tab', url: req.url }));
+    try {
+      expect((await call(dedicated, page)).recipeSuggestions.some((r: { id: string }) => r.id.startsWith('opencli:ctrip/'))).toBe(true);
+      const guide = await call(dedicated, { action: 'siteguide', site: 'ctrip.com' });
+      expect(guide.runnableHint).toBeUndefined();
+      expect(guide.recipes.every((r: { runnable?: boolean }) => r.runnable === undefined)).toBe(true);
+    } finally { await dedicated.cleanup(); }
+  });
+});

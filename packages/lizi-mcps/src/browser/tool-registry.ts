@@ -42,6 +42,20 @@ export interface BrowserToolSummary {
 export class BrowserToolRegistry {
   private readonly tools = new Map<string, BrowserToolDef>();
 
+  private readonly clearHooks: Array<() => void> = [];
+
+  onClear(hook: () => void): void {
+    this.clearHooks.push(hook);
+  }
+
+  clear(): void {
+    for (const hook of this.clearHooks) {
+      try { hook(); } catch { }
+    }
+    this.clearHooks.length = 0;
+    this.tools.clear();
+  }
+
   register<T extends z.ZodRawShape>(def: {
     name: string;
     category: BrowserToolCategory;

@@ -69,10 +69,13 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       // 仅 fixtures 生产排除条件(v6.17 允许范围):production 构建把
       // '@cindy/auth-client/fixtures' 整模块替换为空 stub,dev 构建保留真模块。
-      alias:
-        mode === 'production'
+      alias: [
+        // turndown 的 ES 入口直接 require domino，安装包没有工作区依赖。用 CJS 入口让 Rollup 一并打包。
+        { find: /^turndown$/, replacement: 'turndown/lib/turndown.cjs.js' },
+        ...(mode === 'production'
           ? [{ find: '@cindy/auth-client/fixtures', replacement: loginFixturesStub }]
-          : [],
+          : []),
+      ],
     },
     define: {
       'import.meta.env.VITE_CINDY_AUTH_REGION': JSON.stringify(
@@ -160,6 +163,9 @@ export default defineConfig(({ command, mode }) => {
             const norm = id.replace(/\\/g, '/');
             if (norm.includes('/packages/browser-control-runtime/')) {
               return 'browser-control-runtime';
+            }
+            if (norm.includes('/packages/opencli-vendor/')) {
+              return norm.endsWith('/cli-manifest.json') || norm.endsWith('/cindy/catalog.ts') || norm.endsWith('/cindy/selection.json') ? 'browser-recipe-catalog' : 'browser-recipes';
             }
             return undefined;
           },
