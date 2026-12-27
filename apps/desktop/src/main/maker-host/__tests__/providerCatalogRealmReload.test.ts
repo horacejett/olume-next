@@ -214,6 +214,7 @@ import { deriveCindyMediaConfig } from '../../cindy-brain/cindyMediaCatalog.js';
 import { getProviderSecretStore } from '../../secrets/providerSecretStore.js';
 import {
   getActiveCatalog,
+  getActiveCatalogRevision,
   commitModelPlaneFromCatalog,
   setActiveCatalog,
   setActiveCatalogChangedListener,
@@ -225,6 +226,7 @@ import {
   ensureActiveCatalogLoaded,
   getDesktopSelectableCatalog,
   refreshActiveCatalogFromSource,
+  refreshActiveCatalogFromSourceWithChange,
   refreshCustomProvidersIntoCatalog,
   reloadActiveCatalogForEndpointChange,
   syncLocalCatalogOverridesIntoActiveCatalog,
@@ -1355,6 +1357,75 @@ describe('provider catalog realm reload', () => {
     }
   });
 
+  it('preserves catalog names when network chunks split a UTF-8 character', async () => {
+    if (!h.catalogIo) {
+      const loading = ensureActiveCatalogLoaded();
+      h.loads.at(-1)!.resolve(BUNDLED_CATALOG);
+      await loading;
+    }
+    const prefix = '{"name":"阿里云';
+    const payload = Buffer.from(prefix + '百炼 Model Studio（国际）"}');
+    const cut = Buffer.byteLength(prefix) + 1;
+    const response = Object.assign(new EventEmitter(), { statusCode: 200 });
+    const request = Object.assign(new EventEmitter(), {
+      setHeader: vi.fn(),
+      abort: vi.fn(),
+      end: vi.fn(() => {
+        request.emit('response', response);
+        response.emit('data', payload.subarray(0, cut));
+        response.emit('data', payload.subarray(cut));
+        response.emit('end');
+      }),
+    });
+    h.request.mockReturnValueOnce(request);
+    const result = await h.catalogIo!.fetchText!('https://catalog.example.test', 100);
+    expect(JSON.parse(result).name).toBe('阿里云百炼 Model Studio（国际）');
+  });
+
+  it.each(['limit', 'overflow', 'aborted'] as const)('handles a catalog response at %s', async (scenario) => {
+    if (!h.catalogIo) {
+      const loading = ensureActiveCatalogLoaded();
+      h.loads.at(-1)!.resolve(BUNDLED_CATALOG);
+      await loading;
+    }
+    const response = Object.assign(new EventEmitter(), { statusCode: 200 });
+    const request = Object.assign(new EventEmitter(), {
+      setHeader: vi.fn(),
+      end: vi.fn(() => request.emit('response', response)),
+      abort: vi.fn(() => response.emit('error', new Error('cancelled'))),
+    });
+    h.request.mockReturnValueOnce(request);
+    vi.useFakeTimers();
+    try {
+      const result = h.catalogIo!.fetchText!('https://catalog.example.test?token=private', 100);
+      if (scenario === 'aborted') {
+        response.emit('data', Buffer.from('partial'));
+        response.emit('aborted');
+      } else {
+        const chunk = Buffer.alloc(1024 * 1024, 'é');
+        for (let index = 0; index < 16; index++) response.emit('data', chunk);
+        if (scenario === 'overflow') response.emit('data', Buffer.from('!'));
+        else response.emit('end');
+      }
+      const pendingTimers = vi.getTimerCount();
+      const aborts = request.abort.mock.calls.length;
+      response.emit('data', Buffer.from('late'));
+      response.emit('end');
+      response.emit('aborted');
+      if (scenario === 'limit') {
+        expect(Buffer.byteLength(await result)).toBe(16 * 1024 * 1024);
+      } else {
+        const reason = scenario === 'overflow' ? 'catalog response too large' : 'catalog response aborted';
+        await expect(result).rejects.toThrow(new Error(reason));
+      }
+      expect(pendingTimers).toBe(0);
+      expect(aborts).toBe(scenario === 'limit' ? 0 : 1);
+      expect(request.abort).toHaveBeenCalledTimes(aborts);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('aborts a non-200 catalog body before dropping its timeout', async () => {
     if (!h.catalogIo) {
       const loading = ensureActiveCatalogLoaded();
@@ -1370,6 +1441,95 @@ describe('provider catalog realm reload', () => {
     h.request.mockReturnValueOnce(request);
     await expect(h.catalogIo!.fetchText!('https://catalog.example.test', 100)).rejects.toThrow('HTTP 404');
     expect(request.abort).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends If-None-Match and resolves 304 not-modified without aborting in fetchConditionalText', async () => {
+    if (!h.catalogIo) {
+      const loading = ensureActiveCatalogLoaded();
+      h.loads.at(-1)!.resolve(BUNDLED_CATALOG);
+      await loading;
+    }
+    const response = Object.assign(new EventEmitter(), {
+      statusCode: 304,
+      headers: { etag: '"v1-etag"' },
+    });
+    const request = Object.assign(new EventEmitter(), {
+      setHeader: vi.fn(),
+      abort: vi.fn(),
+      end: vi.fn(() => request.emit('response', response)),
+    });
+    h.request.mockReturnValueOnce(request);
+    await expect(
+      h.catalogIo!.fetchConditionalText!('https://catalog.example.test', 100, {
+        ifNoneMatch: '"v1-etag"',
+      }),
+    ).resolves.toEqual({ status: 'not-modified', etag: '"v1-etag"' });
+    expect(response.emit('data', Buffer.from('ignored'))).toBe(true);
+    response.emit('aborted');
+    response.emit('close');
+    expect(request.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(request.setHeader).toHaveBeenCalledWith('If-None-Match', '"v1-etag"');
+    expect(request.abort).not.toHaveBeenCalled();
+  });
+
+  it('forwards cached remoteEtag and returns changed=false on 304 notModified without broadcasting', async () => {
+    const first = refreshActiveCatalogFromSourceWithChange();
+    await Promise.resolve();
+    const updated = catalogNamed('catalog-etag-v1', '2099-05-01T00:00:00.000Z');
+    h.refreshLoads.at(-1)!.resolve({
+      catalog: updated,
+      source: 'remote',
+      capabilityEvidence: 'current',
+      unverifiedXdMediaKinds: [],
+      remoteEtag: {
+        url: 'https://model.cn.example/api/model-catalog/catalog',
+        etag: '"etag-1"',
+      },
+    } as never);
+    await expect(first).resolves.toMatchObject({ changed: true });
+
+    const revision = getActiveCatalogRevision();
+    const second = refreshActiveCatalogFromSourceWithChange();
+    await Promise.resolve();
+    expect(h.refreshLoads.at(-1)?.source).toMatchObject({
+      conditionalEtag: {
+        url: 'https://model.cn.example/api/model-catalog/catalog',
+        etag: '"etag-1"',
+      },
+    });
+    h.refreshLoads.at(-1)!.resolve({
+      catalog: BUNDLED_CATALOG,
+      source: 'remote',
+      capabilityEvidence: 'current',
+      unverifiedXdMediaKinds: [],
+      notModified: true,
+      remoteEtag: {
+        url: 'https://model.cn.example/api/model-catalog/catalog',
+        etag: '"etag-1"',
+      },
+    } as never);
+    await expect(second).resolves.toMatchObject({ changed: false });
+    expect(activeMarker()).toBe('catalog-etag-v1');
+    expect(getActiveCatalogRevision()).toBe(revision);
+
+    // 无效的旧版响应不能替换当前快照的条件请求标记。
+    const stale = refreshActiveCatalogFromSourceWithChange();
+    await Promise.resolve();
+    h.refreshLoads.at(-1)!.resolve({
+      catalog: catalogNamed('stale', '2099-04-30T00:00:00.000Z'),
+      source: 'remote', capabilityEvidence: 'current', unverifiedXdMediaKinds: [],
+      remoteEtag: { url: 'https://model.cn.example/api/model-catalog/catalog', etag: '"stale"' },
+    });
+    await expect(stale).resolves.toMatchObject({ changed: false });
+    const recheck = refreshActiveCatalogFromSourceWithChange();
+    await Promise.resolve();
+    expect(h.refreshLoads.at(-1)?.source.conditionalEtag).toMatchObject({ etag: '"etag-1"' });
+    h.refreshLoads.at(-1)!.resolve({
+      catalog: BUNDLED_CATALOG, source: 'remote', capabilityEvidence: 'current',
+      unverifiedXdMediaKinds: [], notModified: true,
+    });
+    await expect(recheck).resolves.toMatchObject({ changed: false });
+    expect(getActiveCatalogRevision()).toBe(revision);
   });
 });
 
@@ -1394,6 +1554,14 @@ it('Given 独立公共目录且网关未配 When 启动与切区域 Then 仅目�
   globalLoad.resolve(catalogNamed('current-public-global'));
   await global;
   expect(activeMarker()).toBe('current-public-global');
+  const refresh = refreshActiveCatalogFromSourceWithChange();
+  await Promise.resolve();
+  expect(h.refreshLoads.at(-1)?.source.conditionalEtag).toBeUndefined();
+  h.refreshLoads.at(-1)!.resolve({
+    catalog: catalogNamed('current-public-global'), source: 'remote',
+    capabilityEvidence: 'current', unverifiedXdMediaKinds: [],
+  });
+  await refresh;
   expect(h.endpoint).toBe('');
   expect(h.canUseCindyGateway).toBe(false);
   h.catalogEndpoint = '';

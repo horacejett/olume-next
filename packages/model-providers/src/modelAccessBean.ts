@@ -222,6 +222,13 @@ export interface ModelNativeApiRule {
   nativeApi: ModelNativeApi;
 }
 
+export interface ModelRecommendedAgentRule {
+  providerId: string;
+  modelId?: string;
+  modelIdPrefix?: string;
+  agent: ModelAgent;
+}
+
 interface ModelRegistryBase {
   updatedAt: string;
 }
@@ -235,6 +242,7 @@ export interface ModelRegistry extends ModelRegistryBase {
     | typeof MODEL_REGISTRY_V5_SCHEMA_VERSION
     | typeof MODEL_REGISTRY_V6_SCHEMA_VERSION;
   interfaceProfiles?: ModelInterfaceProfile[];
+  recommendedAgents?: ModelRecommendedAgentRule[];
   modelIdentity?: ModelIdentityConfig;
   baseModels?: BaseModel[];
   localModels?: LocalModelCatalog;

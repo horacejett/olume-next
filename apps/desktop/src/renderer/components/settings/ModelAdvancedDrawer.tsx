@@ -1,3 +1,4 @@
+import { applyCustomModelEdit, type CustomModelEdit } from '../../../shared/customModelEdit.js';
 import { displayPricingComponent, isDisplayPricingTableRedundant } from '@/lib/displayPricingFormat';
 import { DisplayPricingDetails, DisplayPricingQuote } from '@/components/DisplayPricingDetails';
 import { Button } from '@/components/ui/button';
@@ -57,8 +58,6 @@ import { EFFORT_TIER_COLORS } from '@/themes/effortTierColors';
 
 import {
   classifyVisionCapability,
-  providerWireProtocolForApi,
-  providerBaseUrlForApi,
   clampEffortToSupported,
   EFFORT_VALUES,
   isAgentSelectableModel,
@@ -301,59 +300,27 @@ export function ModelAdvancedDrawer({
   const videoModel = videoAgent ? row?.byAgent[videoAgent] : undefined;
   const videoCapability = videoModel?.userModelConfig?.mode === 'video_generation'
     ? videoModel.userModelConfig.modalities?.input.includes('image') ? 'edit' : 'generate' : 'default';
-  const setImageCapability = async (value: string, kind: 'image' | 'video' = 'image') => {
-    const agent = kind === 'image' ? imageAgent : videoAgent;
-    const sourceModel = kind === 'image' ? imageModel : videoModel;
-    if (imageCapabilitySaving || !agent || !sourceModel || !['default', 'generate', 'edit'].includes(value)) return;
+  const saveModelEdit = async (agent: AgentKind, modelId: string, edit: CustomModelEdit, setSaving: (saving: boolean) => void) => {
     const config = providerViewToCustomProviderConfig(provider);
-    const model = config.runtimes[agent]?.models.find(item => item.id === sourceModel.id);
-    if (!model) return;
-    if (value === 'default') {
-      delete model.mode;
-      delete model.modalities;
-    } else {
-      model.mode = kind === 'image' ? 'image_generation' : 'video_generation';
-      model.modalities = { input: value === 'edit' ? ['text', 'image'] : ['text'], output: [kind] };
-    }
-    setImageCapabilitySaving(true);
+    if (!applyCustomModelEdit(config, agent, modelId, edit)) return;
+    setSaving(true);
     try {
       const result = await updateCustomProvider(config, {}, { source: 'manual-settings' });
       if (!result.ok) toast.error(t('settings.providers.custom.toast.saveFailed'));
     } catch { toast.error(t('settings.providers.custom.toast.saveFailed')); }
-    finally { setImageCapabilitySaving(false); }
+    finally { setSaving(false); }
+  };
+  const setImageCapability = async (value: string, kind: 'image' | 'video' = 'image') => {
+    const agent = kind === 'image' ? imageAgent : videoAgent;
+    const sourceModel = kind === 'image' ? imageModel : videoModel;
+    if (imageCapabilitySaving || !agent || !sourceModel || (value !== 'default' && value !== 'generate' && value !== 'edit')) return;
+    await saveModelEdit(agent, sourceModel.id, { kind: 'capability', media: kind, value }, setImageCapabilitySaving);
   };
   const setModelApi = async (agent: AgentKind, api: string) => {
     if (protocolSaving || !canEditProtocol || !row?.byAgent[agent]) return;
-    const config = providerViewToCustomProviderConfig(provider);
-    const runtime = config.runtimes[agent];
-    const model = runtime?.models.find(m => m.id === row.byAgent[agent]!.id);
-    if (!runtime || !model) return;
     const choice = row.byAgent[agent]?.availableInterfaces?.find(item => item.profileId === api);
-    if (api === 'auto' || choice) {
-      model.interfaceId = api;
-      delete model.api;
-      delete model.piApi;
-      delete model.route;
-    } else {
-      delete model.interfaceId;
-      model.api = api as PiModelApi;
-      if (agent === 'pi') model.piApi = api as PiModelApi;
-      const wire = providerWireProtocolForApi(api);
-      if (!wire) return;
-      model.route = {
-        baseUrl: providerBaseUrlForApi(model.route?.baseUrl ?? runtime.baseUrl, api),
-        wireProtocol: wire,
-      };
-    }
-    setProtocolSaving(true);
-    try {
-      const result = await updateCustomProvider(config, {}, { source: 'manual-settings' });
-      if (!result.ok) toast.error(t('settings.providers.custom.toast.saveFailed'));
-    }
-    catch { toast.error(t('settings.providers.custom.toast.saveFailed')); }
-    finally { setProtocolSaving(false); }
+    await saveModelEdit(agent, row.byAgent[agent]!.id, { kind: 'interface', api, profile: !!choice }, setProtocolSaving);
   };
-
 
   const [ctxDraft, setCtxDraft] = useState('');
   const ctxDirtyRef = useRef(false);

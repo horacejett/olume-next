@@ -1,10 +1,11 @@
 import kimiCode from '../catalog/kimi-code-v206.json' with { type: 'json' };
 import bundled from '../catalog/model-registry.json';
-import { compatibilityProtocol } from '@cindy/model-compat/protocol';
+import { providerWireProtocolForApi } from './wireProtocol.js';
+export { providerWireProtocolForApi } from './wireProtocol.js';
 import { PI_MODEL_APIS } from './types.js';
 import { applyModelMetadata, mergeModelMetadata, pickModelMetadata } from './modelMetadataLayers.js';
 import type { ModelRegistry, ModelRegistryEntry, ModelInterfaceProfile, ModelInterfaceBinding } from './modelAccessBean.js';
-import type { AgentKind, ProviderRuntimeModelConfig, ProviderWireProtocol, ModelInterfaceSnapshot, CatalogModel } from './types.js';
+import type { AgentKind, ProviderRuntimeModelConfig, ModelInterfaceSnapshot, CatalogModel } from './types.js';
 
 const bundledRegistry = bundled as unknown as ModelRegistry;
 const clean = (value: string) => value.replace(/\/+$/, '');
@@ -12,13 +13,6 @@ const clean = (value: string) => value.replace(/\/+$/, '');
 export const MODEL_INTERFACE_CAPABILITIES = [
   ...PI_MODEL_APIS.map(api => `api:${api}`), 'kimi-tool-ids-v1', 'chat-image-v1',
 ] as const;
-/** SDK adapter names and public wire languages share one projection. */
-export function providerWireProtocolForApi(api: string | null | undefined): ProviderWireProtocol | undefined {
-  const protocol = compatibilityProtocol(api);
-  return protocol === 'anthropic' ? 'anthropic-messages'
-    : protocol === 'google' ? 'google-generative-ai' : protocol ?? undefined;
-}
-
 /** Only Google's documented public endpoints have this path relationship.
  * Custom proxies, account hosts and custom request paths are never rewritten. */
 export function providerBaseUrlForApi(baseUrl: string, api: string): string {

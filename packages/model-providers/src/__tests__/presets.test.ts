@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { providerPresetOAuthRuntimes } from '../providerPresetOAuth.js';
 
 import { BUNDLED_CATALOG, parseCatalog, presetDisplayName, sanitizePresets, sortPresetsForRegion } from '../catalog.js';
 import { mergeWithBundled } from '../source.js';
@@ -937,6 +938,23 @@ describe('MiniMax OpenAI Responses 预设契约 (issue #345)', () => {
       baseUrl: codexBaseUrl,
       models: expected,
     });
+
+    const oauthRuntimes = providerPresetOAuthRuntimes(preset!);
+    for (const agent of ['claude-code', 'codex', 'pi'] as const) {
+      const m27 = oauthRuntimes[agent]?.models.find(model => model.id === 'MiniMax-M2.7');
+      const m27Highspeed = oauthRuntimes[agent]?.models.find(model => model.id === 'MiniMax-M2.7-highspeed');
+      const m25 = oauthRuntimes[agent]?.models.find(model => model.id === 'MiniMax-M2.5');
+      if (id === 'minimax-cn') {
+        expect(m27?.contextWindow).toBeUndefined();
+        expect(m27?.supportsImageInput).toBeUndefined();
+        expect(m27Highspeed?.contextWindow).toBeUndefined();
+        expect(m27Highspeed?.supportsImageInput).toBeUndefined();
+      } else {
+        expect(m27).toMatchObject({ contextWindow: 204_800, supportsImageInput: false });
+        expect(m27Highspeed).toMatchObject({ contextWindow: 204_800, supportsImageInput: false });
+      }
+      expect(m25).toMatchObject({ contextWindow: 204_800, supportsImageInput: false });
+    }
   });
 });
 

@@ -1,7 +1,9 @@
 import { openAiSpecializedModelDefaults } from './modelDiscovery.js';
 import speechSupplement from '../catalog/speech-v206.json' with { type: 'json' };
 import { previousModelGenerations, generationCapabilities } from './modelGeneration.js';
-import { alignModelApiRoute, providerInterfaceModelRoute, hasDeclaredProviderInterface, providerWireProtocolForApi, providerBaseUrlForApi } from './providerInterfaceRoutes.js';
+import { isLegacyMiniMaxPlanSeed, isMiniMaxPlanDeepSeekFlash, miniMaxPlanModelMetadata } from './miniMaxPlanModelMetadata.js';
+import { alignModelApiRoute, availableModelInterfaces, providerInterfaceModelRoute, hasDeclaredProviderInterface, providerBaseUrlForApi } from './providerInterfaceRoutes.js';
+import { defaultWireProtocol, providerWireProtocolForApi } from './wireProtocol.js';
 import { nativeModelAgents } from './modelProtocol.js';
 import { isMimoTokenPlanProvider } from './mimoPresentation.js';
 import { resolveCatalogModelNativeApi, resolveModelNativeApi } from './modelRegistry.js';
@@ -289,7 +291,11 @@ function toCatalogModel(
   providerDefaults?: ModelMetadata,
   metadataProviderId = providerId,
   generationDefaults?: ModelMetadata,
+  liveMetadata?: ModelMetadata,
+  interfaceDefaults?: ModelMetadata,
 ): CatalogModel {
+  const discoveredMetadata = liveMetadata
+    ? mergeModelMetadata(m.discoveredMetadata, liveMetadata) : m.discoveredMetadata;
   // 显式 runtime 能力优先：reasoning:true 才导出 efforts；false = 明确无思考档。
   // 新代际缺项可沿同系列/变体/协议继承；本型号目录、实报和用户配置优先。
   // 空档位只表示不指定推理强度，不代表要求供应商关闭思考。
@@ -316,7 +322,7 @@ function toCatalogModel(
   const model: CatalogModel = {
     userModelConfig: { ...m },
     id: m.id,
-    discoveredMetadata: m.discoveredMetadata,
+    discoveredMetadata,
     ...(m.discoveredCost ? { cost: m.discoveredCost } : {}),
     nameExplicit: m.nameExplicit,
     name: m.name,
@@ -343,19 +349,19 @@ function toCatalogModel(
   const user = runtimeUserModelMetadata(m);
   const resolved =
     (modelRegistry?.schemaVersion ?? 0) >= 4 ||
-    m.discoveredMetadata || m.selectedInterface ||
+    m.discoveredMetadata || liveMetadata || m.selectedInterface || interfaceDefaults ||
     providerDefaults || (generationDefaults && Object.keys(generationDefaults).length > 0)
       ? resolveModelMetadata(
           modelRegistry ?? undefined,
           metadataProviderId,
           m.id,
-          m.discoveredMetadata,
+          discoveredMetadata,
           pickModelMetadata(user),
           agent,
           providerDefaults,
           undefined,
           generationDefaults,
-          m.selectedInterface?.defaults,
+          interfaceDefaults,
         )
       : pickModelMetadata(user);
   // 「未声明」与「明确无档位」要分开（#5535）：用户/运行时 reasoning、目录继承、发现或用户
@@ -373,14 +379,7 @@ function toCatalogModel(
   return effortsDeclared ? projected : { ...projected, effortsUnknown: true };
 }
 
-export function defaultWireProtocol(agent: AgentKind): ProviderWireProtocol {
-  // pi 默认 openai-chat:BYOM 本地端点(Ollama/vLLM 的 /v1/chat/completions)最常见。
-  // 注:pi 走原生 provider 直连,routing.pi 不被 native 路径消费——此默认仅影响(未用的)
-  // 路由描述符里是否显式记 wireProtocol,pi 实际 api 由 pi-host resolvePiNativeProviders 定。
-  if (agent === "claude-code") return "anthropic-messages";
-  if (agent === "pi") return "openai-chat";
-  return "openai-responses";
-}
+export { defaultWireProtocol } from './wireProtocol.js';
 
 /** baseUrl + 自定义 headers → 路由描述符（**不含密钥**）。 */
 function toRouting(
@@ -436,6 +435,12 @@ function toRouting(
 export interface BuildUserProviderOptions {
   modelRegistry?: ModelRegistry | null;
   presets?: readonly import("./types.js").ProviderPreset[];
+  publishedPresets?: readonly import("./types.js").ProviderPreset[];
+  getDiscoveredModelMetadata?: (
+    agent: AgentKind,
+    model: ProviderRuntimeModelConfig,
+    routing: RoutingDescriptor,
+  ) => (ModelMetadata & Pick<CatalogModel, 'supportsUltrafastMode'>) | undefined;
 }
 
 export function findSupplementalSpeechDefaults(id: string): ModelMetadata | undefined {
@@ -466,6 +471,11 @@ export function buildUserProvider(
       (preset) => preset.id === rt.catalogPresetId,
     );
     const presetRuntimeSource = preset?.runtimes[agent];
+    const publishedPlanPreset = rt.catalogPresetId === 'minimax-cn'
+      ? options.publishedPresets?.find(item => item.id === rt.catalogPresetId)
+      : undefined;
+    const publishedPlanAgents: AgentKind[] =
+      agent === 'claude-code' && !publishedPlanPreset?.runtimes[agent] ? ['codex', 'pi'] : [agent];
     const presetBindings = presetRuntimeSource
       ? providerEndpointBindings(presetRuntimeSource.baseUrl, rt.baseUrl) : null;
     const presetRuntime = presetRuntimeSource && presetBindings
@@ -498,6 +508,7 @@ export function buildUserProvider(
     // This lends only the endpoint protocol, never another model's window or capabilities.
     const presetApis = new Set<ProviderRuntimeModelConfig['api']>(followsPreset ? presetRuntime.models.map(model => model.api ?? model.piApi) : []);
     const presetApi = presetApis.size === 1 ? [...presetApis][0] : undefined;
+    const interfaceRegistry = options.modelRegistry ?? BUNDLED_CATALOG.modelRegistry;
     const registrySources = [BUNDLED_CATALOG.modelRegistry, options.modelRegistry].filter(
       (source): source is ModelRegistry => source != null,
     );
@@ -601,7 +612,16 @@ export function buildUserProvider(
           runtimeUserModelMetadata(candidate),
         ) });
       }
+      const liveMetadata = options.getDiscoveredModelMetadata?.(agent, m, routing[agent]!);
+      const supportsReasoning = m.supportsReasoning ?? liveMetadata?.supportsReasoning ?? m.discoveredMetadata?.supportsReasoning;
+      const planRoute = {
+        baseUrl: m.route?.baseUrl ?? resolvedBaseUrl,
+        wireProtocol: m.route?.wireProtocol ?? m.api ?? m.piApi ?? importedApi ?? protocol,
+        requestPath: m.route ? m.route.requestPath : rt.requestPath,
+      };
       const generationDefaults = mergeModelMetadata(
+        supportsReasoning !== false && m.reasoning !== false && isMiniMaxPlanDeepSeekFlash(m.id, oauth, planRoute)
+          ? { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'high' } : undefined,
         ...previousModelGenerations(m.id, generationCandidates, candidate => candidate.id)
           .map(candidate => generationCapabilities(candidate.metadata)),
       );
@@ -622,13 +642,55 @@ export function buildUserProvider(
             // Reused adapter data is a fallback, not a configured route default.
             defaultEffort: m.discoveredMetadata?.defaultEffort,
           }) : undefined;
-      const defaults = imported || catalogDefaults || presetDefaults || openAiSpecialized || speechDefaults
+      const planMetadata = miniMaxPlanModelMetadata(m.id, oauth, planRoute);
+      let publishedPlanDefaults: ModelMetadata | undefined;
+      if (planMetadata && publishedPlanPreset) {
+        for (const sourceAgent of publishedPlanAgents) {
+          const runtime = publishedPlanPreset.runtimes[sourceAgent];
+          const model = runtime?.models.find(candidate => candidate.id === m.id);
+          if (!runtime || !model) continue;
+          const route = model.route ?? {
+            baseUrl: runtime.baseUrl,
+            wireProtocol: providerWireProtocolForApi(model.api ?? model.piApi)
+              ?? runtime.wireProtocol ?? defaultWireProtocol(sourceAgent),
+            requestPath: runtime.requestPath,
+          };
+          if (withoutTrailingSlashes(route.baseUrl) !== withoutTrailingSlashes(planRoute.baseUrl) ||
+              route.wireProtocol !== planRoute.wireProtocol ||
+              !miniMaxPlanModelMetadata(m.id, oauth, route)) continue;
+          publishedPlanDefaults = mergeModelMetadata(model.discoveredMetadata, pickModelMetadata({
+            ...model,
+            efforts: model.reasoning === false ? [] : model.reasoningEfforts,
+            defaultEffort: model.reasoningDefaultEffort,
+          }));
+          break;
+        }
+      }
+      const metadataInterface = planMetadata && (rt.requestPath || storedModel.route?.requestPath) && rt.catalogPresetId === 'minimax-cn'
+        ? availableModelInterfaces(interfaceRegistry, rt.catalogPresetId, m.id, planRoute.baseUrl, agent)
+          .find(candidate => candidate.wireModelId === m.id &&
+            (!storedModel.interfaceId || storedModel.interfaceId === 'auto' ||
+              candidate.profileId === storedModel.interfaceId) &&
+            withoutTrailingSlashes(candidate.route.baseUrl) === withoutTrailingSlashes(planRoute.baseUrl) &&
+            candidate.route.wireProtocol === planRoute.wireProtocol &&
+            miniMaxPlanModelMetadata(m.id, oauth, candidate.route))
+        : m.selectedInterface;
+      const interfaceDefaults = metadataInterface?.defaults;
+      const publishedContextMax = interfaceDefaults?.contextWindowMax ?? publishedPlanDefaults?.contextWindowMax;
+      const planFallback = planMetadata?.contextWindow !== undefined &&
+        publishedPlanDefaults?.contextWindow === undefined &&
+        interfaceDefaults?.contextWindow === undefined &&
+        publishedContextMax !== undefined && publishedContextMax < planMetadata.contextWindow
+        ? { ...planMetadata, contextWindow: publishedContextMax }
+        : planMetadata;
+      const defaults = imported || catalogDefaults || presetDefaults || openAiSpecialized || speechDefaults || planMetadata
         ? mergeModelMetadata(
             speechDefaults,
             openAiSpecialized,
             imported && !imported.inheritedFrom ? providerModelMetadata(imported) : exactRelayDefaults,
             catalogDefaults,
-            presetDefaults,
+            planFallback,
+            planMetadata ? publishedPlanDefaults : presetDefaults,
           )
         : undefined;
       // A verified catalog identity can reuse the manufacturer's declaration.
@@ -640,14 +702,20 @@ export function buildUserProvider(
         return routeNativeApi !== undefined ? routeNativeApi
           : resolveCatalogModelNativeApi(source, baseModel?.id ?? m.id, projected.mode);
       };
+      const hasLegacyPlanSeed = Boolean(planMetadata) && isLegacyMiniMaxPlanSeed(agent, oauth, rt, storedModel);
+      const modelForProjection = hasLegacyPlanSeed
+        ? { ...m, contextWindow: undefined, supportsImageInput: undefined }
+        : m;
       const projected = toCatalogModel(
-        m,
-        m.selectedInterface?.providerId ?? (followsPreset && sameRoute ? preset!.id : config.id),
+        modelForProjection,
+        metadataInterface?.providerId ?? (followsPreset && sameRoute ? preset!.id : config.id),
         agent,
-        options.modelRegistry ?? (m.selectedInterface ? BUNDLED_CATALOG.modelRegistry : undefined),
+        options.modelRegistry ?? (metadataInterface ? interfaceRegistry : undefined),
         defaults,
         nativeCodex ? 'openai' : undefined,
         generationDefaults,
+        liveMetadata,
+        interfaceDefaults,
       );
       const currentDeclaration = resolveDeclaration(registry);
       // Apply current Server identity after capability projection, including an

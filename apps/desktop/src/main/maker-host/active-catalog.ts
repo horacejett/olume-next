@@ -1,6 +1,6 @@
 import type { ModelDisplayPricing } from '@cindy/model-providers';
 import {
-  projectProviderMediaModels, projectSelectionAliases,
+  projectProviderMediaModels, projectSelectionAliases, resolveRecommendedAgent,
   isCustomRoutedProvider,
   isOrganizationManagedProvider,
   stripCodexGatewayWirePrefix,
@@ -114,6 +114,7 @@ import {
 let base: Catalog | null = null;
 /** Exact accepted Cindy Server/local/LKG snapshot before bundled compatibility backfill. */
 let piGatewayAuthorityCatalog: Catalog | null = null;
+let publishedProviderPresets: Catalog['presets'];
 /** 当前基础目录是否由本次配置的 Catalog 真源明确证明；fallback 只保兼容元数据。 */
 let baseCapabilityEvidence: CatalogCapabilityEvidence = 'fallback';
 /** XD media fields inherited from bundled rather than proven by the current source. */
@@ -1237,9 +1238,10 @@ function withSubscriptionMetadata(registry: Catalog['modelRegistry']): Catalog['
 }
 
 function withoutCodexOnlyCapabilities(model: CatalogModel): CatalogModel {
-  if (!model.supportsUltrafastMode && !model.efforts.includes('persistent') &&
+  // 旧版视觉连接可能只有 id 和名称，未声明的档位保持未知。
+  if (!model.supportsUltrafastMode && !model.efforts?.includes('persistent') &&
       !model.displayEfforts?.includes('persistent') && model.defaultEffort !== 'persistent') return model;
-  const efforts = model.efforts.filter(effort => effort !== 'persistent');
+  const efforts = (model.efforts ?? []).filter(effort => effort !== 'persistent');
   return {
     ...model,
     efforts,
@@ -2009,6 +2011,17 @@ function computeMerged(): Catalog {
       agent === 'codex' ? models : models?.map(withoutCodexOnlyCapabilities),
     ]),
   ) }));
+  providers = providers.map(provider => {
+    const catalogId = providerCatalogId(provider);
+    return { ...provider, models: Object.fromEntries(Object.entries(provider.models).map(([agent, models]) => [
+      agent, models?.map(model => {
+        const recommended = resolveRecommendedAgent(modelRegistry, model.catalogPresetId ?? catalogId, model.id);
+        if (recommended === model.recommendedAgent) return model;
+        if (!recommended) { const { recommendedAgent: _stale, ...rest } = model; return rest; }
+        return { ...model, recommendedAgent: recommended };
+      }),
+    ])) };
+  });
   providers = providers.map((provider) => projectSelectionAliases(provider, modelRegistry, {
     hasUserMetadata: (agent, model) => {
       const catalogId = providerCatalogId(provider);
@@ -2087,6 +2100,7 @@ export function getCatalogModelContextWindow(
 function installActiveCatalog(
   catalog: Catalog,
   authorityCatalog: Catalog | null,
+  publishedPresets: Catalog['presets'],
   capabilityEvidence: CatalogCapabilityEvidence,
   unverifiedXdMediaKinds: readonly CatalogXdMediaKind[],
   force: boolean,
@@ -2099,6 +2113,7 @@ function installActiveCatalog(
     baseCapabilityEvidence === capabilityEvidence &&
     isDeepStrictEqual(baseUnverifiedXdMediaKinds, nextUnverifiedXdMediaKinds) &&
     isDeepStrictEqual(piGatewayAuthorityCatalog, authorityCatalog) &&
+    isDeepStrictEqual(publishedProviderPresets, publishedPresets) &&
     isDeepStrictEqual(base, catalog)
   ) {
     return false;
@@ -2108,11 +2123,16 @@ function installActiveCatalog(
   trustedCustomProviderRegistry = projectionRegistry;
   base = catalog;
   piGatewayAuthorityCatalog = authorityCatalog;
+  publishedProviderPresets = publishedPresets;
   baseCapabilityEvidence = capabilityEvidence;
   baseUnverifiedXdMediaKinds = nextUnverifiedXdMediaKinds;
   if (customConfigs) {
     custom = customConfigs.map((config) =>
-      buildUserProvider(config, { modelRegistry: projectionRegistry, presets: catalog.presets }),
+      buildUserProvider(config, {
+        modelRegistry: projectionRegistry,
+        presets: catalog.presets,
+        publishedPresets,
+      }),
     );
   }
   markChanged();
@@ -2123,6 +2143,7 @@ export function setActiveCatalog(
   catalog: Catalog,
   options: {
     authorityCatalog?: Catalog | null;
+    publishedPresets?: Catalog['presets'];
     capabilityEvidence?: CatalogCapabilityEvidence;
     unverifiedXdMediaKinds?: readonly CatalogXdMediaKind[];
   } = {},
@@ -2131,6 +2152,7 @@ export function setActiveCatalog(
   installActiveCatalog(
     catalog,
     options.authorityCatalog ?? null,
+    options.publishedPresets ?? options.authorityCatalog?.presets,
     capabilityEvidence,
     options.unverifiedXdMediaKinds ??
       (capabilityEvidence === 'fallback' ? ['image', 'video', 'embedding'] : []),
@@ -2147,6 +2169,7 @@ export function commitActiveCatalogSnapshot(
   catalog: Catalog,
   options: {
     authorityCatalog?: Catalog | null;
+    publishedPresets?: Catalog['presets'];
     capabilityEvidence?: CatalogCapabilityEvidence;
     unverifiedXdMediaKinds?: readonly CatalogXdMediaKind[];
   } = {},
@@ -2155,6 +2178,7 @@ export function commitActiveCatalogSnapshot(
   return installActiveCatalog(
     catalog,
     options.authorityCatalog ?? null,
+    options.publishedPresets ?? options.authorityCatalog?.presets,
     capabilityEvidence,
     options.unverifiedXdMediaKinds ??
       (capabilityEvidence === 'fallback' ? ['image', 'video', 'embedding'] : []),
@@ -2200,6 +2224,7 @@ export function commitModelPlaneFromCatalog(
       buildUserProvider(config, {
         modelRegistry: trustedCustomProviderRegistry,
         presets: (base ?? BUNDLED_CATALOG).presets,
+        publishedPresets: publishedProviderPresets,
       }),
     );
   }
@@ -2251,6 +2276,7 @@ export function setCustomProviderConfigs(configs: CustomProviderConfig[]): void 
     buildUserProvider(config, {
       modelRegistry: trustedCustomProviderRegistry,
       presets: (base ?? BUNDLED_CATALOG).presets,
+      publishedPresets: publishedProviderPresets,
     }),
   );
   markChanged();

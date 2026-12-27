@@ -328,6 +328,7 @@ export interface CatalogModel {
   selectedInterface?: ModelInterfaceSnapshot;
   availableInterfaces?: ModelInterfaceSnapshot[];
   nativeApis?: import("./modelAccessBean.js").ModelNativeApi[] | null;
+  recommendedAgent?: AgentKind;
   /** Same-provider display-only pricing; never inherited through public model metadata. */
   displayPricing?: ModelDisplayPricing;
   currency?: 'USD' | 'CNY';

@@ -474,6 +474,34 @@ describe('nativeAgentForProviderModel(原生底座)', () => {
 // ── recommendedAgentForModel ──────────────────────────────────────────────────
 
 describe('recommendedAgentForModel', () => {
+  it('prefers a declared matching agent without changing the candidate set or reviving an excluded agent', () => {
+    const id = 'grok-example';
+    const model = m(id, {
+      group: 'grok', nativeApi: 'openai-responses', api: 'openai-responses', recommendedAgent: 'codex',
+    });
+    const provider = view({ id: 'gateway', models: { codex: [model], pi: [{ ...model, piApi: 'openai-responses' }] } });
+    expect(candidateAgentsForModel([provider], provider.id, id)).toEqual(['codex', 'pi']);
+    expect(recommendedAgentForModel([provider], provider.id, id)).toBe('codex');
+    expect(recommendedAgentForModel([provider], provider.id, id, { agents: ['pi'] })).toBe('pi');
+    expect(recommendedAgentForModel([provider], provider.id, id, { agents: [] })).toBeNull();
+    const [entry] = unifiedModelEntries({ providers: [provider], isVisible: alwaysVisible });
+    expect(entry).toMatchObject({ recommended: 'codex', candidates: ['codex', 'pi'] });
+    const [filtered] = unifiedModelEntries({ providers: [provider], isVisible: (_provider, _model, agent) => agent === 'pi' });
+    expect(filtered).toMatchObject({ recommended: 'pi', candidates: ['pi'] });
+  });
+
+  it('ignores recommendations requiring protocol conversion or an unavailable agent', () => {
+    const id = 'example';
+    const model = m(id, { nativeApi: 'openai-responses', recommendedAgent: 'claude-code' });
+    const provider = view({ id: 'gateway', models: {
+      'claude-code': [{ ...model, api: 'anthropic-messages' }],
+      codex: [{ ...model, api: 'openai-responses' }],
+      pi: [{ ...model, piApi: 'openai-responses' }],
+    } });
+    expect(pickRecommendedAgent(provider, id, ['claude-code', 'codex', 'pi'])).toBe('codex');
+    expect(pickRecommendedAgent(provider, id, ['codex', 'pi'])).toBe('codex');
+  });
+
   const providers = [anthropic, openai, xai, xd];
 
   it('单候选即推荐(含 pi 唯一候选)', () => {
@@ -770,6 +798,24 @@ describe('unifiedModelEntries', () => {
     const row = entries.find((entry) => entry.modelId === 'my-model');
     expect(row?.capabilities.codex?.efforts).toEqual(['low', 'high']);
     expect(row?.capabilities.codex?.defaultEffort).toBe('low');
+  });
+
+  it('forwards effortsUnknown onto UnifiedAgentCapability while omitting it when undefined', () => {
+    const byom = view({
+      id: 'custom:mine',
+      source: 'user',
+      models: {
+        'claude-code': [
+          m('alias-unknown', { efforts: [], defaultEffort: null, effortsUnknown: true }),
+          m('alias-explicit-none', { efforts: [], defaultEffort: null, effortsUnknown: false }),
+          m('alias-omitted', { efforts: [], defaultEffort: null }),
+        ],
+      },
+    });
+    const entries = unifiedModelEntries({ providers: [byom], isVisible: alwaysVisible });
+    expect(entries.find((e) => e.modelId === 'alias-unknown')?.capabilities['claude-code']?.effortsUnknown).toBe(true);
+    expect(entries.find((e) => e.modelId === 'alias-explicit-none')?.capabilities['claude-code']?.effortsUnknown).toBe(false);
+    expect(entries.find((e) => e.modelId === 'alias-omitted')?.capabilities['claude-code']).not.toHaveProperty('effortsUnknown');
   });
 
   it('每个候选都有 wire id,且 wire id 必在该引擎目录里真实存在', () => {

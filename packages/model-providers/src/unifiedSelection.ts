@@ -348,7 +348,8 @@ export function nativeAgentForProviderModel(
  *
  * 1. 无候选 → null(没有可推荐的东西,不编);
  * 2. 单候选 → 即它(pi 唯一候选时也推荐 pi);
- * 3. Grok 有 Pi 候选时推荐 Pi；其余模型有原生协议且路由匹配时取协议首选引擎，其次 Pi;
+ * 3. 仅在候选中采用目录声明的推荐引擎，跳过需要协议转换的推荐。
+ *    无可用声明时，Grok 优先 Pi，其余模型按匹配的原生协议推荐，其次 Pi。
  * 4. 旧目录缺声明时，保留 Google API Pi 与已有底座的回落规则;
  * 5. 没有原生协议或底座依据时默认 Pi（必须是候选）；
  * 6. 其余回落:候选里按 cc > codex 取第一个;都没有则 pi。
@@ -367,13 +368,14 @@ export function pickRecommendedAgent(
     const model = findCatalogModel(provider, modelId, agent, { exact: true });
     if (model) models[agent] = model;
   }
-  // Grok uses Pi by default even when the supplier speaks Responses. This is a
-  // recommendation only: candidates and explicit engine overrides stay authoritative.
+  const comparison = provider ? modelProtocolComparison(provider, models) : null;
+  const declared = Object.values(models).map(model => model.recommendedAgent).find(Boolean);
+  if (declared && candidates.includes(declared) &&
+      comparison?.forAgent(declared)?.mode !== 'compatibility') return declared;
   if (candidates.includes('pi') && models.pi && groupOf({
     id: normalizeModelIdForClassification(modelId),
     ...(models.pi.group !== undefined ? { group: models.pi.group } : {}),
   }) === 'grok') return 'pi';
-  const comparison = provider ? modelProtocolComparison(provider, models) : null;
   const canonical = comparison?.reference;
   if (canonical) {
     const preferred =
@@ -433,7 +435,7 @@ export function recommendedAgentForModel(
 }
 
 /** 某 (provider, model, agent) 已解析的能力(规格 §2.2)。 */
-export interface UnifiedAgentCapability extends Pick<CatalogModel, 'displayPricing' | 'currency' | 'costDiscount'> {
+export interface UnifiedAgentCapability extends Pick<CatalogModel, 'displayPricing' | 'currency' | 'costDiscount' | 'effortsUnknown'> {
   agent: AgentKind;
   /**
    * ★该引擎下真正要发出去的 model id(bridge 壳已还原)。写 draft / 建会话 / 切模型
@@ -515,6 +517,7 @@ function capabilityOf(
     // 用户 local override),而滑杆与行三元组按数组下标画轴 —— 数据侧已在 xAI 链路归一,
     // 这里对**所有来源**再兜一道,单点成本换掉整类「某条来源漏排就反轴」的缺陷。
     efforts: [...model.efforts].sort((a, b) => effortRank(a) - effortRank(b)),
+    ...(model.effortsUnknown !== undefined ? { effortsUnknown: model.effortsUnknown } : {}),
     ...resolveDefaultEffort(model),
     // 按目录里真实那条 id 查 Fast,避免归一命中后误报 false。
     supportsFastMode: modelSupportsFastMode(provider, model.id, agent),

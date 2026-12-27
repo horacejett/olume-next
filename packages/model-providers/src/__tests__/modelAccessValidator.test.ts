@@ -1286,6 +1286,49 @@ describe('V6 interface contract', () => {
     const value = registry(); value.interfaceProfiles![0].requires = ['future-runtime-v99'];
     expect(parseModelRegistry(value)).toEqual({ ok: true, value });
   });
+  it('normalizes only known subscription wire ids and preserves the same-revision conflict guard', async () => {
+    const { compareModelRegistryRevisions, resolveRecommendedAgent } = await import('../modelRegistry.js');
+    const { projectRegistryV5 } = await import('../modelInterfaceContract.js');
+    const value = registry();
+    value.recommendedAgents = [
+      { providerId: 'openai', modelId: 'gpt-fixture', agent: 'codex' },
+      { providerId: 'xai', modelIdPrefix: 'xai/grok-', agent: 'pi' },
+      { providerId: 'gateway', modelId: 'gpt-fixture', agent: 'claude-code' },
+    ];
+    expect(resolveRecommendedAgent(value, 'openai', 'chatgpt/gpt-fixture[1m]')).toBe('codex');
+    expect(resolveRecommendedAgent(value, 'xai', 'grok-fixture')).toBe('pi');
+    expect(resolveRecommendedAgent(value, 'gateway', 'chatgpt/gpt-fixture')).toBeUndefined();
+    expect(resolveRecommendedAgent(value, 'gateway', 'gpt-fixture')).toBe('claude-code');
+    expect(compareModelRegistryRevisions(value, registry())).toBe('conflict');
+    expect(compareModelRegistryRevisions(value, projectRegistryV5(value))).toBe('newer');
+  });
+  it('accepts recommended engines only as exact-or-prefix rules and strips them for older clients', async () => {
+    const { withoutRecommendedAgents, projectRegistryV5 } = await import('../modelInterfaceContract.js');
+    const { resolveRecommendedAgent } = await import('../modelRegistry.js');
+    const value = registry();
+    value.recommendedAgents = [
+      { providerId: 'vendor', modelIdPrefix: 'mod', agent: 'pi' },
+      { providerId: 'vendor', modelIdPrefix: 'model', agent: 'codex' },
+      { providerId: 'vendor', modelId: 'model', agent: 'claude-code' },
+    ];
+    expect(parseModelRegistry(value)).toEqual({ ok: true, value });
+    expect(resolveRecommendedAgent(value, 'vendor', 'model')).toBe('claude-code');
+    expect(resolveRecommendedAgent(value, 'vendor', 'model-2')).toBe('codex');
+    expect(resolveRecommendedAgent(value, 'other', 'model')).toBeUndefined();
+    expect(withoutRecommendedAgents(value)).not.toHaveProperty('recommendedAgents');
+    expect(projectRegistryV5(value)).not.toHaveProperty('recommendedAgents');
+    for (const bad of [
+      { providerId: 'vendor', agent: 'pi' },
+      { providerId: 'vendor', modelId: 'model', modelIdPrefix: 'm', agent: 'pi' },
+      { providerId: 'vendor', modelId: 'model', agent: 'gemini' },
+      { providerId: 'vendor', modelId: 'model', agent: 'pi', reason: 'x' },
+    ]) {
+      expect(parseModelRegistry({ ...value, recommendedAgents: [bad] } as unknown as ModelRegistry).ok).toBe(false);
+    }
+    expect(parseModelRegistry({ ...value, recommendedAgents: [value.recommendedAgents[2], value.recommendedAgents[2]] }).ok).toBe(false);
+    expect(parseModelRegistry({ ...value, schemaVersion: 5, recommendedAgents: value.recommendedAgents } as unknown as ModelRegistry).ok).toBe(false);
+    expect(parseModelRegistry({ ...value, recommendedAgents: null } as unknown as ModelRegistry).ok).toBe(false);
+  });
 });
 
 it("retains recognized V5 realtime endpoints without accepting host or query overrides", () => {

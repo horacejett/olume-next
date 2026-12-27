@@ -1,3 +1,4 @@
+export { isLegacyMiniMaxPlanSeed, isMiniMaxPlanDeepSeekFlash, miniMaxPlanModelMetadata } from './miniMaxPlanModelMetadata.js';
 export { compactModelDisplayName } from './compactModelName.js';
 export { catalogModelIdentity, type CatalogModelIdentity } from "./catalogModelIdentity.js";
 export { ORG_BYOK_PREFIX, stripContextWindowSuffix, type ModelIdentity, type ModelIdentityConfig, type ModelIdentityResolver } from "./modelIdentity/index.js";
@@ -125,6 +126,7 @@ export {
   decideModelRegistrySnapshot,
   findModelRegistryRoute,
   resolveModelNativeApi,
+  resolveRecommendedAgent,
   resolveCatalogModelNativeApi,
   resolveModelReferencePrice,
   resolveBaseModelReferencePrice,
@@ -148,6 +150,8 @@ export * from "./realtimeEndpoints.js";
 export type {
   CatalogSourceConfig,
   CatalogIO,
+  CatalogRemoteEtag,
+  ConditionalFetchTextResult,
   CatalogCapabilityEvidence,
   CatalogXdMediaKind,
   CatalogLoadResult,

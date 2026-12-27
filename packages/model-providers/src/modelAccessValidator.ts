@@ -1373,7 +1373,7 @@ export function parseModelRegistry(
           "nativeApiRules",
           "localModels",
           "baseModels",
-          ...(value.schemaVersion === 6 ? ["interfaceProfiles", "modelIdentity"] : []),
+          ...(value.schemaVersion === 6 ? ["interfaceProfiles", "recommendedAgents", "modelIdentity"] : []),
         ]
       : value.schemaVersion === MODEL_REGISTRY_V3_SCHEMA_VERSION
         ? [...MODEL_REGISTRY_FIELDS, "nativeApiRules"]

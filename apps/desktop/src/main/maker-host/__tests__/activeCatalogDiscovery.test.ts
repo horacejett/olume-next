@@ -895,6 +895,30 @@ describe('active-catalog discovered augment', () => {
     );
   });
 
+  it('refreshes recommendations for the matched route without overwriting the source or retaining stale advice', () => {
+    const original = structuredClone(BUNDLED_CATALOG);
+    const catalog = structuredClone(original);
+    catalog.modelRegistry!.recommendedAgents = [
+      { providerId: 'openai', modelIdPrefix: 'gpt-', agent: 'codex' },
+      { providerId: 'openai', modelId: 'gpt-5.5', agent: 'claude-code' },
+      { providerId: 'anthropic', modelId: 'gpt-5.7', agent: 'claude-code' },
+    ];
+    const discovered = [fake('gpt-5.5'), fake('gpt-5.7')];
+    const read = (id: string) => getActiveCatalog().providers.find(p => p.id === 'openai')
+      ?.models.codex?.find(m => m.id === id);
+    setActiveCatalog(catalog);
+    setDiscoveredCodexModels(discovered);
+    expect(read('gpt-5.5')?.recommendedAgent).toBe('claude-code');
+    expect(read('gpt-5.7')?.recommendedAgent).toBe('codex');
+    expect(discovered.some(m => m.recommendedAgent)).toBe(false);
+
+    original.modelRegistry!.recommendedAgents = [];
+    setActiveCatalog(original);
+    setDiscoveredCodexModels([{ ...fake('gpt-5.5'), recommendedAgent: 'claude-code' }]);
+    expect(read('gpt-5.5')).toBeDefined();
+    expect(read('gpt-5.5')?.recommendedAgent).toBeUndefined();
+  });
+
   it('does not promote discovery estimates to verified subscription capacity', () => {
     setActiveCatalog(legacyCatalog());
     setDiscoveredCodexModels([fake('gpt-5.5')]);
