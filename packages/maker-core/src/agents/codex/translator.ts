@@ -1563,7 +1563,7 @@ function handleMcpToolCall(
 
   // completed
   ctx.rt.emittedToolUse.delete(item.id);
-  const isError = !!item.error;
+  const isError = item.status === 'failed' || !!item.error;
   let fullText = '';
   if (item.error?.message) {
     fullText = item.error.message;
@@ -2013,7 +2013,8 @@ function handleCollabAgentToolCall(
   }
   ctx.rt.emittedToolUse.delete(item.id);
   const isError = item.status === 'failed';
-  const fullText = formatCodexAgentStatesSummary(item.agentsStates) ?? (isError ? 'failed' : item.status);
+  const statesSummary = formatCodexAgentStatesSummary(item.agentsStates);
+  const fullText = statesSummary ?? (isError ? 'failed' : (isSpawn ? item.status : ''));
   queue.push({
     type: 'tool_result_full',
     data: { toolUseId: item.id, fullText, isError },

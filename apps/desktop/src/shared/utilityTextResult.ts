@@ -20,6 +20,7 @@ type UtilityTextAttemptBase = {
   model: string;
   transport: UtilityModelTransport;
   status: 'skipped' | 'failed';
+  outputRejected?: true;
 };
 
 /** One candidate diagnostic; HTTP status is valid only for HTTP failures. */

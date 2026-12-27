@@ -160,7 +160,6 @@ import {
   composeAutoReviewIntentWithClarification,
   createAutoReviewConfirmUndeliveredNotice,
   createAutoReviewUnavailableNotice,
-  extractAutoReviewUserIntent,
   appendAutoReviewUserIntent,
   normalizeAutoReviewUserIntent,
   createAutoReviewActionContext,
@@ -3116,6 +3115,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           sessionId: sid,
           agentKind: 'claude-code',
           model: toolLoopGuardModelForScope(parentToolUseId),
+          userIntent: currentAutoReviewIntent,
         }),
         // 复核结果晚到时,guard 可能已随新 turn 重置;只处理仍在位的同一 monitor。
         onReviewedStop: (verdict) => {
@@ -5416,6 +5416,14 @@ export class ClaudeCodeAgent extends BaseAgent {
           continuationTerminalBoundaryEvents.add(e);
           pendingContinuationTerminalBoundaries += 1;
         }
+        if (e.type === 'text' && turnInFlight && !turnState.interruptRequested) {
+          const data = e.data as { text?: unknown; isFinal?: unknown } | undefined;
+          const text = data?.text;
+          const parent = e.agentMeta?.parentUuid;
+          if (typeof text === 'string') {
+            getToolLoopMonitor(typeof parent === 'string' && parent ? parent : undefined).onAssistantText(text, data?.isFinal === true);
+          }
+        }
         const accepted = pushForwardedEvent(e);
         if (!accepted && createdContinuationClaim) {
           // A claim minted for a boundary that the host can never observe has
@@ -7444,8 +7452,6 @@ export class ClaudeCodeAgent extends BaseAgent {
                 // - ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN(自定义供应商 key,**无**
                 //   refresh 通道)的**值**:仍比对 —— 用户改 key 后远端 daemon 会持续
                 //   401,必须拒绝(Greptile 六轮)。存在性(在/不在)同样比对(路由类型)。
-                const SUBSCRIPTION_TOKEN_KEY = 'CLAUDE_CODE_OAUTH_TOKEN';
-                const PROVIDER_KEY_KEYS = new Set(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']);
                 // 订阅身份元数据(scopes/subscriptionType/rateLimitTier)与 token 同源,
                 // 会在用户零操作下漂移(登录后 backfill 补齐 / 订阅计划变更刷新)——
                 // 与 token 同组按存在性比对,不按值(Fable 5 评估 B1:值比对会误拒)。

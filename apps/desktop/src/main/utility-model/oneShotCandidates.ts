@@ -170,6 +170,7 @@ type UtilityTextExecutionFailure =
   | {
     reason: Extract<UtilityTextAttemptReason, 'timeout' | 'empty_response' | 'request_failed'>;
     httpStatus?: never;
+    outputRejected?: true;
   };
 
 /** Credential-safe error raised by a concrete utility transport. */
@@ -769,7 +770,7 @@ function failedChainResult(attempts: UtilityTextAttempt[]): UtilityTextResult {
 function validateUtilityResponse(text: string, opts?: UtilityTextRequestOptions): void {
   if (!text) throw new UtilityTextExecutionError({ reason: 'empty_response' });
   if (opts?.validateResponse && !opts.validateResponse(text)) {
-    throw new UtilityTextExecutionError({ reason: 'request_failed' });
+    throw new UtilityTextExecutionError({ reason: 'request_failed', outputRejected: true });
   }
 }
 
@@ -2490,7 +2491,7 @@ function failedAttempt(
   };
   return failure.reason === 'http_error'
     ? { ...base, reason: failure.reason, httpStatus: failure.httpStatus }
-    : { ...base, reason: failure.reason };
+    : { ...base, reason: failure.reason, ...(failure.outputRejected && { outputRejected: true as const }) };
 }
 
 /** Collapse homogeneous terminal failures while preserving per-candidate attempts. */

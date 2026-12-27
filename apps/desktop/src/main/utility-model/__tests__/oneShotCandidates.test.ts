@@ -250,6 +250,21 @@ describe('utility one-shot candidates', () => {
       expect(readCustomKey).not.toHaveBeenCalled();
     });
 
+    it('distinguishes rejected review output from transport errors without returning model content', async () => {
+      fetchMock.mockResolvedValueOnce(response('invalid response'));
+      const opts = {
+        providerId: 'review-a', agentKind: 'codex' as const, model: 'small', validateResponse: () => false,
+      };
+      const result = await requestExplicitUtilityText('review', opts);
+      expect(result).toMatchObject({ ok: false, attempts: [{ reason: 'request_failed', outputRejected: true }] });
+      expect(JSON.stringify(result)).not.toContain('invalid response');
+
+      fetchMock.mockRejectedValueOnce(new Error('connection interrupted'));
+      const transport = await requestExplicitUtilityText('review', opts);
+      expect(transport).toMatchObject({ ok: false, attempts: [{ reason: 'request_failed' }] });
+      if (!transport.ok) expect(transport.attempts[0]).not.toHaveProperty('outputRejected');
+    });
+
     it('validates each response and preserves exact route credentials and native system separation', async () => {
       fetchMock.mockResolvedValueOnce(response('not JSON'));
       fetchMock.mockResolvedValueOnce(response('{"verdict":"allow"}'));
