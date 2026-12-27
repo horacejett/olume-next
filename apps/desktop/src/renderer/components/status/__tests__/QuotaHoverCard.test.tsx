@@ -397,6 +397,14 @@ describe('QuotaHoverCard', () => {
       <QuotaHoverCard snapshot={makeSnapshot({ subscriptionType: 'max' })} nowMs={NOW_MS} />,
     );
     expect(screen.getByTestId('quota-plan-badge').textContent).toBe('Max');
+    rerender(
+      <QuotaHoverCard snapshot={makeSnapshot({ subscriptionType: 'max', planTier: 'max_20x', planDisplayName: 'Max' })} nowMs={NOW_MS} />,
+    );
+    expect(screen.getByTestId('quota-plan-badge').textContent).toBe('Max 20×');
+    rerender(
+      <QuotaHoverCard snapshot={makeSnapshot({ subscriptionType: 'pro', planTier: 'pro', planDisplayName: 'Ultra' })} nowMs={NOW_MS} />,
+    );
+    expect(screen.getByTestId('quota-plan-badge').textContent).toBe('Ultra');
   });
 
   it('renders rejected and warning statuses while omitting allowed', () => {

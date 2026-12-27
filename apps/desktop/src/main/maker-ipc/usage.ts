@@ -113,8 +113,11 @@ const claudeSubscriptionUsageReader = createClaudeSubscriptionUsageReader({
     const snapshot = parseClaudeOAuthUsageResponse(usage.rateLimits, Date.now());
     // get_usage 是 Experimental:解析不出窗口按形状变化处理,抛错退避并保留已有缓存。
     if (!snapshot) throw new Error('claude get_usage returned unrecognized rate_limits');
-    const subscriptionType = usage.subscriptionType ?? peekClaudeCliLoginStatus()?.subscriptionType;
-    return subscriptionType ? { ...snapshot, subscriptionType } : snapshot;
+    const login = peekClaudeCliLoginStatus();
+    const subscriptionType = usage.subscriptionType ?? login?.subscriptionType;
+    const planTier = login?.planTier;
+    const planDisplayName = login?.planDisplayName ?? null;
+    return { ...snapshot, ...(subscriptionType ? { subscriptionType } : {}), ...(planTier ? { planTier } : {}), planDisplayName };
   },
   beginRead: beginClaudeSubscriptionUsageRead,
   recordSnapshot: recordClaudeSubscriptionUsageSnapshot,
@@ -130,9 +133,15 @@ const claudeSubscriptionUsageReader = createClaudeSubscriptionUsageReader({
  * Claude turn done 后的订阅余量刷新钩子 (register.ts 消费) —— fire-and-forget,
  * 节流 / 429 退避在 reader 内部。未连订阅时 no-op。
  */
-export function triggerClaudeSubscriptionUsageRefresh(providerId?: string): void {
+export function triggerClaudeSubscriptionUsageRefresh(
+  providerId?: string,
+  options?: { source?: 'turn' | 'poll' | 'manual' },
+): void {
   if (providerId && providerId !== 'anthropic') { triggerSubscriptionAccountUsage(providerId); return; }
-  claudeSubscriptionUsageReader.triggerRefresh();
+  const source = options?.source ?? 'turn';
+  claudeSubscriptionUsageReader.triggerRefresh(
+    source === 'manual' ? { manual: true } : { activity: source === 'turn' },
+  );
 }
 
 /**

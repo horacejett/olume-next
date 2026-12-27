@@ -153,7 +153,7 @@ function modelSourceQuota(
     const data = usage.claude;
     const weekly = data && (matchScopedWindowForModel(data.scoped, modelId) ?? data.sevenDay);
     return {
-      plan: formatClaudeSubscriptionPlanLabel(data?.subscriptionType),
+      plan: formatClaudeSubscriptionPlanLabel(data?.subscriptionType, data?.planTier, data?.planDisplayName),
       windows: [
         data?.fiveHour && { window: data.fiveHour, windowMinutes: FIVE_HOUR_WINDOW_MINUTES },
         weekly && { window: weekly, windowMinutes: WEEKLY_WINDOW_MINUTES },

@@ -664,7 +664,7 @@ export class MenubarService {
           if (!provider.connected || provider.suspended || provider.removed) continue;
           const kind = providerWeeklyQuotaSource(provider);
           if (kind === 'codex') triggerCodexAccountUsageRefresh(provider.id);
-          else if (kind === 'claude') triggerClaudeSubscriptionUsageRefresh(provider.id);
+          else if (kind === 'claude') triggerClaudeSubscriptionUsageRefresh(provider.id, { source: force ? 'manual' : 'poll' });
           else if (kind === 'xai') triggerXaiSubscriptionUsageRefresh(provider.id);
         }
       })

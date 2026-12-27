@@ -67,7 +67,7 @@ describe('source mapping', () => {
     const source = claudeSource(
       provider({ id: 'anthropic' }),
       {
-        subscriptionType: 'max',
+        subscriptionType: 'pro', planTier: 'pro', planDisplayName: 'Ultra',
         fiveHour: { utilization: 10, resetsAt: nowSec + 3600 },
         sevenDay: { utilization: 30, resetsAt: nowSec + 86_400 },
         scoped: [{ modelDisplayName: 'Fable', utilization: 50, resetsAt: nowSec + 86_400 }],
@@ -75,11 +75,29 @@ describe('source mapping', () => {
       NOW,
     );
     expect(source.account).toBeNull();
+    expect(source.plan).toBe('Ultra');
     expect(source.windows.map((w) => [w.kind, w.label ?? null, w.usedPercent])).toEqual([
       ['session', null, 10],
       ['week', null, 30],
       ['scoped', 'Fable', 50],
     ]);
+  });
+
+  it('保留旧订阅时间，区分 Team 席位容量和显示名，不用 SDK 事件续期', () => {
+    const source = (snapshot: Parameters<typeof claudeSource>[1]) =>
+      claudeSource(provider({ id: 'anthropic' }), snapshot, NOW);
+    const legacy = { subscriptionType: 'max', updatedAt: NOW - 10, fiveHour: { utilization: 21 } };
+    expect(source(legacy)).toMatchObject({ updatedAtMs: NOW - 10, plan: 'Max' });
+    const partial = {
+      subscriptionType: 'team', planTier: 'team_labs_premium', planDisplayName: 'Team',
+      source: 'unified-headers', updatedAt: NOW,
+      fiveHour: { utilization: 80, utilizationSource: 'unified-headers' as const, updatedAt: NOW },
+    };
+    expect(source(partial)).toMatchObject({ plan: 'Team', capacityPlan: 'team_labs_premium', updatedAtMs: null });
+    expect(source({
+      ...partial,
+      sevenDay: { utilization: 42, utilizationSource: 'oauth-endpoint', updatedAt: NOW - 60_000 },
+    }).updatedAtMs).toBe(NOW - 60_000);
   });
 
   it('leaves local runtimes and the Cindy gateway out of pay-as-you-go', () => {

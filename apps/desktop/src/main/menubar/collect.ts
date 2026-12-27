@@ -13,7 +13,9 @@ import type {
   ClaudeSubscriptionUsageSnapshot,
   XaiSubscriptionUsageSnapshot,
 } from '@cindy/maker-shared/subscription-usage';
-import { isXaiWeeklyUsageCurrent } from '@cindy/maker-shared/subscription-usage';
+import { formatClaudeSubscriptionPlanLabel, isXaiWeeklyUsageCurrent } from '@cindy/maker-shared/subscription-usage';
+import { capacityPlanLabel } from '@cindy/maker-shared/subscription-capacity';
+import { subscriptionUsageView } from '../subscription-accounts/usageView.js';
 import { isSessionActivityRunning, type SessionActivitySnapshot } from '@cindy/maker-shared/session-activity';
 
 import type { MenubarModelUsage, MenubarUsageScope, MenubarUsageScopeData } from '../../shared/menubarQuota.js';
@@ -364,6 +366,13 @@ export function claudeSource(
   snapshot: ClaudeSubscriptionUsageSnapshot | null,
   nowMs: number,
 ): MenubarSubscriptionInput {
+  // OLUME 仍沿用现有菜单栏读入口。仅投影已获授权的快照，不查询账号或刷新凭据。
+  // SDK 事件只说明某个窗口发生变化，不能给整个套餐续期。旧快照没有来源时保留原显示。
+  const observed = snapshot?.source ? subscriptionUsageView({
+    providerId: provider.id, provider: 'anthropic', accountId: '',
+    authenticated: provider.connected && !provider.suspended && !provider.removed,
+    usage: { claude: snapshot },
+  }, nowMs).updatedAt : snapshot?.updatedAt ?? null;
   const windows: MenubarWindowInput[] = [];
   const add = (kind: MenubarWindowInput['kind'], minutes: number, utilization: unknown, resetsAt: unknown, label?: string) => {
     if (typeof utilization !== 'number' || !Number.isFinite(utilization)) return;
@@ -384,12 +393,13 @@ export function claudeSource(
     logoSvg: familyLogo('claude'),
     brand: 'Claude',
     account: provider.id === 'anthropic' ? null : accountIdentity(provider),
-    plan: planLabel(snapshot?.subscriptionType),
+    plan: formatClaudeSubscriptionPlanLabel(snapshot?.subscriptionType, snapshot?.planTier, snapshot?.planDisplayName),
+    capacityPlan: capacityPlanLabel('claude', { plan: snapshot?.subscriptionType, planTier: snapshot?.planTier, planDisplayName: snapshot?.planDisplayName }),
     windows,
     credits: null,
     creditsUnlimited: false,
     prepaidUsd: null,
-    updatedAtMs: snapshot?.updatedAt ?? null,
+    updatedAtMs: observed,
     accountKeys: identityKeys('claude', provider, ['fp', snapshot?.accountFingerprint]),
   };
 }

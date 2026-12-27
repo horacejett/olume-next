@@ -17,6 +17,8 @@ export interface ClaudeUsageWindow {
   resetsAt?: number | null;
   /** 服务端判定的告警级别(端点 limits[].severity,如 'normal';headers 源无此字段)。 */
   severity?: string | null;
+  /** 端点实际观测该窗口的时间（毫秒），不能用局部限流事件的接收时间替代。 */
+  updatedAt?: number | null;
 }
 
 /** 分模型周窗口(端点 limits[] 里 kind=weekly_scoped 的条目)。 */
@@ -191,3 +193,4 @@ export function isXaiWeeklyUsageCurrent(
   }
   return true;
 }
+export { formatClaudeSubscriptionPlanLabel, formatCodexPlanLabel } from './subscriptionPlanLabel.js';

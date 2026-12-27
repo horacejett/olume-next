@@ -54,6 +54,8 @@ export interface MenubarSubscriptionInput {
   /** Account email when the provider exposes one (Codex accounts). */
   account: string | null;
   plan: string | null;
+  /** 套餐容量依据可与服务端展示名不同，尤其是 Team 的 Premium 席位。 */
+  capacityPlan?: string | null;
   /** Empty while the first read is still pending. */
   windows: MenubarWindowInput[];
   /** Codex extra credits; null when the account reports none. */

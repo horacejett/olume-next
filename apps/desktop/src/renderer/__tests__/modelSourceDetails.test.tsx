@@ -292,6 +292,20 @@ describe('model source second line', () => {
     expect(screen.getByText(quotaText('1小时 39%'))).toBeTruthy();
     expect(screen.queryByText('account-a · Pro')).toBeNull();
   });
+  it('uses the official Claude plan name and expands generic Max with a known seat tier', () => {
+    const view = () => (
+      <ModelSourceUsageProvider providers={[provider('claude', 'claude')]} scope={local}>
+        {details('claude', 'claude-opus-5')}
+      </ModelSourceUsageProvider>
+    );
+    reads.claudeSnapshot = { subscriptionType: 'max', planTier: 'max_5x', planDisplayName: 'Max', fiveHour: { utilization: 20 } };
+    const { rerender } = render(view());
+    expect(screen.getByText('claude · Max 5×')).toBeTruthy();
+    reads.claudeSnapshot = { ...reads.claudeSnapshot, planDisplayName: 'Ultra' };
+    rerender(view());
+    expect(screen.getByText('claude · Ultra')).toBeTruthy();
+  });
+
   it('uses Claude model-scoped weekly quota and keeps unknown reset times honest', () => {
     reads.claudeSnapshot = {
       subscriptionType: 'max',
