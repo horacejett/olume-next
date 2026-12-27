@@ -1,0 +1,29 @@
+[Unit]
+Description=OLUME public model catalog
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+DynamicUser=true
+User=olume-public-catalog
+WorkingDirectory=/opt/olume-public-catalog/current
+ExecStart=/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node /opt/olume-public-catalog/current/public-catalog.mjs
+Environment=OLUME_PUBLIC_CATALOG_V206=1
+Environment=OLUME_PUBLIC_CATALOG_PORT=8796
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressAllow=localhost
+IPAddressDeny=any
+MemoryMax=256M
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target
