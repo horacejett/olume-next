@@ -2,6 +2,7 @@ import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron';
 
 import {
   IM_CHAT_DM_KEY,
+  IM_CHAT_MEMBER_BREAKER_LIMIT,
   isImChatSettingsKey,
   isImChatSettingsChannel,
   parseImChatSettingsPatch,
@@ -77,9 +78,13 @@ export function captureSettingsCaller(event: IpcMainInvokeEvent, rawChannel: unk
   return { channel, assertAccess };
 }
 
+function snapshot({ members, membersPaused, memberLimit, receiveTopicVideos }: ImChatSettingsView) {
+  return { members, membersPaused, memberLimit, receiveTopicVideos };
+}
+
 interface ListedGroups {
   assertCurrent(): void;
-  listed: Map<string, Pick<ImChatSettingsView, 'members' | 'receiveTopicVideos'>>;
+  listed: Map<string, ReturnType<typeof snapshot>>;
 }
 
 export function registerImChatSettingsIpc(): void {
@@ -90,7 +95,7 @@ export function registerImChatSettingsIpc(): void {
     chatId: string,
     assertAccess: () => void,
     write: (check: () => void) => Promise<ImChatSettingsView>,
-    changesVideo = false,
+    action: ImChatSettingsPatch | 'resume',
   ) {
     const groups = lists.get(event.sender)?.get(channel);
     const listed = groups?.listed.get(chatId);
@@ -98,6 +103,9 @@ export function registerImChatSettingsIpc(): void {
     const assertCurrent = () => {
       assertAccess();
       groups.assertCurrent();
+      if ((action === 'resume' || action.members === true || action.memberLimit !== undefined) && !imChatSource(channel)?.connected()) {
+        throw new ImChatSettingsError('not-configured');
+      }
       if (lists.get(event.sender)?.get(channel) !== groups) throw new ImChatSettingsError('not-configured');
     };
     assertCurrent();
@@ -116,15 +124,29 @@ export function registerImChatSettingsIpc(): void {
       if (chatId !== IM_CHAT_DM_KEY && allowed !== imChatMembersAllowed(channel, key, chatId)) {
         throw new ImChatSettingsError('not-configured');
       }
-      // A second settings window can change this group after the first read.
-      // Do not let a stale video switch overwrite it or block a member revocation.
-      if (changesVideo && channel === 'feishu' && !botId && chatId !== IM_CHAT_DM_KEY &&
+      // Another window or a new question can change the pause/limit independently.
+      // A stale change must not cancel a pause or block a revocation.
+      if (action !== 'resume' && action.members === true && allowed) {
+        throw new ImChatSettingsError('not-configured');
+      }
+      if (action !== 'resume' && action.memberLimit !== undefined) {
+        const current = readImChatSettings(channel, key, chatId);
+        if (!allowed || listed.membersPaused || current?.membersPaused ||
+            listed.memberLimit !== (current?.memberLimit ?? IM_CHAT_MEMBER_BREAKER_LIMIT)) {
+          throw new ImChatSettingsError('not-configured');
+        }
+      }
+      if (action === 'resume' && (!listed.members || !listed.membersPaused ||
+          !readImChatSettings(channel, key, chatId)?.membersPaused)) {
+        throw new ImChatSettingsError('not-configured');
+      }
+      if (action !== 'resume' && action.receiveTopicVideos !== undefined && channel === 'feishu' && !botId && chatId !== IM_CHAT_DM_KEY &&
           listed.receiveTopicVideos !== (readImChatSettings(channel, connection, chatId)?.receiveTopicVideos === true)) {
         throw new ImChatSettingsError('not-configured');
       }
       const result = await write(assertCurrent);
       assertCurrent();
-      groups.listed.set(chatId, { members: result.members, receiveTopicVideos: result.receiveTopicVideos });
+      groups.listed.set(chatId, snapshot(result));
       return result;
     });
   }
@@ -145,9 +167,7 @@ export function registerImChatSettingsIpc(): void {
         assertAccess();
         assertCurrent();
         if (byChannel.get(channel) !== pending) throw new ImChatSettingsError('not-configured');
-        for (const { chatId, members, receiveTopicVideos } of result.chats) {
-          pending.listed.set(chatId, { members, receiveTopicVideos });
-        }
+        for (const chat of result.chats) pending.listed.set(chat.chatId, snapshot(chat));
         return result;
       } catch (err) {
         rethrow(err);
@@ -168,7 +188,7 @@ export function registerImChatSettingsIpc(): void {
       const name = parseName(rawName);
       try {
         return await change(event, channel, chatId, assertAccess,
-          (check) => saveImChatSettings(channel, chatId, patch, name, check), patch.receiveTopicVideos !== undefined);
+          (check) => saveImChatSettings(channel, chatId, patch, name, check), patch);
       } catch (err) {
         rethrow(err);
       }
@@ -182,7 +202,7 @@ export function registerImChatSettingsIpc(): void {
       const name = parseName(rawName);
       try {
         return await change(event, channel, chatId, assertAccess,
-          (check) => resumeImChatMembers(channel, chatId, name, check));
+          (check) => resumeImChatMembers(channel, chatId, name, check), 'resume');
       } catch (err) {
         rethrow(err);
       }

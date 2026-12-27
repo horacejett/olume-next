@@ -6496,12 +6496,34 @@
         "noMatch": "没有找到名字包含「{{query}}」的群",
         "emptyLocal": "尚未记录群聊。绑定人在群里 @ 机器人后，这里会显示该群。",
         "shownHint": "已显示前 {{shown}} / {{total}} 个，输入名字可筛选。",
-        "description": "查看飞书群，设置话题视频。",
+        "description": "设置群成员提问权限和飞书话题视频。",
         "members": {
           "ownerOnly": "仅限绑定人",
           "stored": "已保存成员授权",
           "revoke": "撤销成员授权",
-          "revokeHint": "撤销后，本群仅限绑定人提问。"
+          "revokeHint": "撤销后，本群仅限绑定人提问。",
+          "label": "群成员也能提问",
+          "hint": "群成员可在本群 @ 机器人提问，权限最高为「自动审批」。仅绑定人可使用命令。",
+          "guard": "群成员连续提问 {{limit}} 次后暂停。绑定人在群里 @ 机器人发言或点击「恢复」即可继续。",
+          "paused": "已连续提问 {{limit}} 次，暂时仅回复绑定人。",
+          "guardUnlimited": "不限次数，持续回复会消耗模型配额。",
+          "limit": {
+            "label": "连续提问上限",
+            "times": "{{limit}} 次",
+            "default": "{{limit}} 次（默认）",
+            "unlimited": "不限"
+          },
+          "unlimitedConfirm": {
+            "title": "不再限制「{{name}}」的群成员提问？",
+            "description": "你不在群里时，机器人也会一直回答群成员，不会自动暂停，会持续消耗你的模型配额。",
+            "confirm": "设为不限",
+            "cancel": "取消"
+          },
+          "resume": "恢复",
+          "chip": "群成员可提问",
+          "pausedChip": "成员提问已暂停",
+          "resumeFailed": "恢复失败，请稍后再试",
+          "pauseNotice": "群成员提问已暂停，等待绑定人恢复。"
         },
         "topicVideos": {
           "label": "接收话题视频",

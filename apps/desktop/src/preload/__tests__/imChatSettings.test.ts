@@ -27,9 +27,9 @@ function bridge() {
 }
 
 
-it('exposes video preferences and revocation without exposing guest grants or arbitrary patches', async () => {
+it('exposes explicit group grants, resume and Feishu video without forwarding arbitrary patches', async () => {
   const { ipcRenderer, api } = bridge();
-  expect(Object.keys(api).sort()).toEqual(['imChatSettingsList', 'imChatSettingsSet']);
+  expect(Object.keys(api).sort()).toEqual(['imChatSettingsList', 'imChatSettingsResumeMembers', 'imChatSettingsSet']);
   await api.imChatSettingsList('feishu', { refresh: true });
   expect(ipcRenderer.invoke).toHaveBeenCalledWith('maker:im-chat-settings:list', 'feishu', { refresh: true, summary: false });
   await api.imChatSettingsSet('wecom', 'group', { members: false }, null);
@@ -37,8 +37,14 @@ it('exposes video preferences and revocation without exposing guest grants or ar
   await api.imChatSettingsSet('feishu', 'group', { receiveTopicVideos: true }, '项目组');
   expect(ipcRenderer.invoke).toHaveBeenCalledWith('maker:im-chat-settings:set', 'feishu', 'group', { receiveTopicVideos: true }, '项目组');
   await expect(api.imChatSettingsSet('wecom', 'group', { receiveTopicVideos: true }, null)).rejects.toThrow();
-  await expect(api.imChatSettingsSet('feishu', 'group', { members: true }, null)).rejects.toThrow();
+  await api.imChatSettingsSet('feishu', 'group', { members: true }, null);
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith('maker:im-chat-settings:set', 'feishu', 'group', { members: true }, null);
+  await api.imChatSettingsSet('wecom', 'group', { memberLimit: 30 }, null);
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith('maker:im-chat-settings:set', 'wecom', 'group', { memberLimit: 30 }, null);
+  await api.imChatSettingsResumeMembers('wecom', 'group', '项目组');
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith('maker:im-chat-settings:resume-members', 'wecom', 'group', '项目组');
+  await expect(api.imChatSettingsSet('feishu', 'group', { members: 'yes' } as never, null)).rejects.toThrow();
   await expect(api.imChatSettingsSet('feishu', 'group', { members: false, receiveTopicVideos: true }, null)).rejects.toThrow();
   await expect(api.imChatSettingsSet('feishu', 'group', { permissionMode: 'auto' }, null)).rejects.toThrow();
-  expect(ipcRenderer.invoke).toHaveBeenCalledTimes(3);
+  expect(ipcRenderer.invoke).toHaveBeenCalledTimes(6);
 });

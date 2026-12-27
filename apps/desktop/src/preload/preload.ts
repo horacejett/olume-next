@@ -7758,10 +7758,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       name: string | null,
     ): Promise<ImChatSettingsView> => {
       // Only expose working desktop controls. Do not pass through additional
-      // permission fields, member grants or resumes from a renderer object.
+      // permission fields from a renderer object.
       if (patch && Object.keys(patch).length === 1) {
-        if ((channel === 'feishu' || channel === 'wecom') && patch.members === false) {
-          return ipcRenderer.invoke('maker:im-chat-settings:set', channel, chatId, { members: false }, name);
+        if ((channel === 'feishu' || channel === 'wecom') && typeof patch.members === 'boolean') {
+          return ipcRenderer.invoke('maker:im-chat-settings:set', channel, chatId, { members: patch.members }, name);
+        }
+        if ((channel === 'feishu' || channel === 'wecom') && typeof patch.memberLimit === 'number') {
+          return ipcRenderer.invoke('maker:im-chat-settings:set', channel, chatId, { memberLimit: patch.memberLimit }, name);
         }
         if (channel === 'feishu' && typeof patch.receiveTopicVideos === 'boolean') {
           return ipcRenderer.invoke('maker:im-chat-settings:set', channel, chatId, { receiveTopicVideos: patch.receiveTopicVideos }, name);
@@ -7769,6 +7772,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }
       return Promise.reject(new Error('Unsupported group setting'));
     },
+    imChatSettingsResumeMembers: (
+      channel: PersonalReplyTargetChannel,
+      chatId: string,
+      name: string | null,
+    ): Promise<ImChatSettingsView> =>
+      ipcRenderer.invoke('maker:im-chat-settings:resume-members', channel, chatId, name),
 
     /**
      * 子代理模型覆盖与 Codex 子代理护栏。null 表示不注入覆盖。Claude 字段对新建

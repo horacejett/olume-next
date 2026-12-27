@@ -1,7 +1,7 @@
 ---
 id: feishu-bot
 title: Setting up the FeiShu (Lark) bot
-summary: Configure the FeiShu bot (App ID / App Secret) in Settings > IM bots to get DM notifications and bot interaction.
+summary: Connect a Feishu / Lark bot, get session DMs, and let other group members ask questions, including when a BOT replies.
 tab: im-bot
 ---
 
@@ -15,19 +15,31 @@ Connect a FeiShu (Lark) bot to send notifications and reply to messages from OLU
 
 **Binding the bot to you:**
 
-- After the badge shows **connected**, the page instructs you to DM the bot a code (or click an action) to complete the binding. Until you bind, the bot won't know which FeiShu user to DM.
+- Once connected, check **Owner**. If the page shows **Waiting for first private-message bind**, send the bot a private message. The first person to DM the bot becomes its owner. The bot ignores DMs from anyone else.
 
 **Notifications:**
 
 - Toggle **message notifications** on the same page to get bot DMs when sessions finish, or when the bot has updates for you.
 - **System Notifications** is a separate toggle in **Settings > General > Notifications**. It covers sessions finishing, encountering an error, or needing a reply. See the language and notifications topic for background-window and Agent Island behavior.
 
+**Letting other group members ask questions:**
+
+- Open **Settings > IM bots > Feishu / Lark Bot** and expand your connected personal bot.
+- Under **Reply mode**, choose **Separate tasks** or a BOT. Open the group under **Group chats** (群聊), including when a BOT replies. You don't need to switch back to **Separate tasks**.
+- Turn on **Members can ask too** (群成员也能提问). Each group has its own switch. Member access is saved separately for **Separate tasks** and for each BOT. After you change who replies, open the group again and check **Members can ask too**.
+- By default, only the bound user can start a task. When you allow other members to @mention the bot, their questions run at Auto review at most. After 10 questions in a row while you're away, member questions pause until you @mention the bot there or click **Resume**. Change the limit under **Questions in a row while you’re away**. Only the bound user can issue commands.
+- A BOT's separate connection has no **Members can ask too** switch. If a separate OLUME Host runs the bot, you can't change these group settings from this app.
+
+**If a group is missing from the list:**
+
+Check that the bot is connected and in the group, then click **Refresh**. If Feishu denies access to the group list, OLUME can still list previously used or saved groups.
+
+For listing groups and reading group names, Feishu accepts either **View group information** (查看群信息, `im:chat:read`) or **Obtain group information** (获取群组信息, `im:chat:readonly`). Neither permission enables member questions.
+
 **Group chats:**
 
-- In a group, @ the bot to ask a question. The bot opens a new thread (话题) for the reply — the main stream stays clean and each thread is its own session, like Slack threads.
-- The bot pages back through recent chat history (newest first, until the messages stop being relevant to your question) and answers with that history as context — including images and files shared in the chat. For a fresh thread opened from the main stream, the context still comes from the main stream history.
-- @-ing the bot inside an existing thread uses that thread's own history as context.
-- Thread sessions are titled `[飞书·{group name}·{topic summary}] {id suffix}` in the sidebar.
+- Successive @mentions in the main chat share the group's conversation. Inside an existing topic, @mention the bot to use that topic's own history.
+- With the required permissions, the bot can use recent chat history, including images and files shared in the chat.
 
 **Permissions for group features:**
 
@@ -40,7 +52,7 @@ Group chat context needs an extra app permission that is not part of the default
    These are sensitive permissions: on FeiShu they are only available to self-built apps (自建应用), not store apps.
 3. Create and publish a new app **version** (self-built apps need admin approval).
 
-Without it the bot still answers when @-ed, but with no chat context, and it DMs the owner a one-line heads-up pointing here. Optionally, enabling **"Obtain basic group information" (获取群基本信息, `im:chat:readonly`)** lets session titles show the real group name instead of an id suffix.
+Without these permissions, the bot can still answer authorized @mentions without group history.
 
 **Notes:**
 

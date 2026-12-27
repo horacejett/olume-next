@@ -6528,12 +6528,34 @@
         "noMatch": "No groups match “{{query}}”",
         "emptyLocal": "No groups yet. A group appears here after the linked user @mentions the bot in it.",
         "shownHint": "Showing {{shown}} of {{total}}. Type a name to filter.",
-        "description": "View Feishu groups and manage topic videos.",
+        "description": "Manage group questions and Feishu topic videos.",
         "members": {
           "ownerOnly": "Linked user only",
           "stored": "Member access saved",
           "revoke": "Revoke member access",
-          "revokeHint": "Only the linked user can ask questions in this group after revocation."
+          "revokeHint": "Only the linked user can ask questions in this group after revocation.",
+          "label": "Members can ask too",
+          "hint": "Members can @mention the bot in this group. Their requests use at most automatic approval. Only the linked user can issue commands.",
+          "guard": "Replies pause after {{limit}} consecutive member questions. The linked user can @mention the bot here or select Resume.",
+          "paused": "Replies paused after {{limit}} consecutive member questions.",
+          "guardUnlimited": "Unlimited replies continue to use your model quota.",
+          "limit": {
+            "label": "Questions in a row while you’re away",
+            "times": "{{limit}} questions",
+            "default": "{{limit}} questions (default)",
+            "unlimited": "No limit"
+          },
+          "unlimitedConfirm": {
+            "title": "Remove the member question limit in {{name}}?",
+            "description": "The bot will keep answering members while you’re away without pausing, which keeps using your model quota.",
+            "confirm": "Remove limit",
+            "cancel": "Cancel"
+          },
+          "resume": "Resume",
+          "chip": "Members can ask",
+          "pausedChip": "Members paused",
+          "resumeFailed": "Couldn’t resume. Try again later.",
+          "pauseNotice": "Member questions are paused until the linked user resumes them."
         },
         "topicVideos": {
           "label": "Include topic videos",

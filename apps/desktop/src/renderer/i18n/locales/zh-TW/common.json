@@ -6496,12 +6496,34 @@
         "noMatch": "找不到名稱包含「{{query}}」的群組",
         "emptyLocal": "尚未記錄群組。綁定者在群組中 @ 機器人後，這裡就會顯示該群組。",
         "shownHint": "已顯示前 {{shown}} / {{total}} 個，輸入名稱可篩選。",
-        "description": "查看飛書群組，設定話題影片。",
+        "description": "設定群組成員的提問權限和飛書話題影片。",
         "members": {
           "ownerOnly": "僅限綁定者",
           "stored": "已儲存成員授權",
           "revoke": "撤銷成員授權",
-          "revokeHint": "撤銷後，此群組僅限綁定者提問。"
+          "revokeHint": "撤銷後，此群組僅限綁定者提問。",
+          "label": "群組成員也能提問",
+          "hint": "群組成員可在此群組 @ 機器人提問。成員請求的權限最高為自動審批，只有綁定者能使用指令。",
+          "guard": "成員連續提問 {{limit}} 次後暫停。綁定者在群組中 @ 機器人發言或按「恢復」即可繼續。",
+          "paused": "成員已連續提問 {{limit}} 次，已暫停回覆。",
+          "guardUnlimited": "次數不限，持續回覆會消耗模型配額。",
+          "limit": {
+            "label": "你不在時最多連續回答",
+            "times": "{{limit}} 次",
+            "default": "{{limit}} 次（預設）",
+            "unlimited": "不限"
+          },
+          "unlimitedConfirm": {
+            "title": "不再限制「{{name}}」的成員提問？",
+            "description": "你不在群組裡時，機器人也會一直回答成員，不會自動暫停，會持續消耗你的模型配額。",
+            "confirm": "設為不限",
+            "cancel": "取消"
+          },
+          "resume": "恢復",
+          "chip": "成員可提問",
+          "pausedChip": "成員已暫停",
+          "resumeFailed": "恢復失敗，請稍後再試",
+          "pauseNotice": "成員提問已暫停，等待綁定者恢復。"
         },
         "topicVideos": {
           "label": "接收話題影片",

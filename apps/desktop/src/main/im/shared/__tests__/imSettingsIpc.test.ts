@@ -132,6 +132,7 @@ describe.each(['feishu', 'wecom'] as const)('%s local settings handlers', channe
     const notify = vi.fn(async () => {});
     expect(await gate.admit(member, notify)).toBe(false);
     await ui.call(list, channel);
+    await expect(ui.call(set, channel, 'oc_1', { memberLimit: 0 })).rejects.toThrow('PRECONDITION_FAILED');
     await expect(other.call(set, channel, 'oc_1', { members: true })).rejects.toThrow('PRECONDITION_FAILED');
     await expect(ui.call(set, channel, 'oc_2', { members: true })).rejects.toThrow('PRECONDITION_FAILED');
     await expect(ui.call(set, channel, 'oc_1', { permissionMode: 'bypassPermissions' })).rejects.toThrow('INVALID_PARAMS');
@@ -141,9 +142,16 @@ describe.each(['feishu', 'wecom'] as const)('%s local settings handlers', channe
     await expect(ui.call(set, channel, 'oc_1', { members: true, permissionMode: 'ask' })).resolves.toMatchObject({ members: true });
     for (let i = 0; i < 10; i++) expect(await gate.admit(member, notify)).toBe(true);
     expect(await gate.admit(member, notify)).toBe(false);
+    await expect(ui.call(set, channel, 'oc_1', { memberLimit: 0 })).rejects.toThrow('PRECONDITION_FAILED');
+    await expect(ui.call(set, channel, 'oc_1', { members: true })).rejects.toThrow('PRECONDITION_FAILED');
+    await expect(ui.call(resume, channel, 'oc_1')).rejects.toThrow('PRECONDITION_FAILED');
+    await ui.call(list, channel);
     await ui.call(resume, channel, 'oc_1');
+    await expect(ui.call(resume, channel, 'oc_1')).rejects.toThrow('PRECONDITION_FAILED');
     expect(await gate.admit(member, notify)).toBe(true);
     await other.call(list, channel);
+    await expect(ui.call(set, channel, 'oc_1', { memberLimit: 30 })).resolves.toMatchObject({ memberLimit: 30 });
+    await expect(other.call(set, channel, 'oc_1', { memberLimit: 0 })).rejects.toThrow('PRECONDITION_FAILED');
     await ui.call(set, channel, 'oc_1', { members: false });
     await expect(other.call(set, channel, 'oc_1', { members: true })).rejects.toThrow('PRECONDITION_FAILED');
     expect(await gate.admit(member, notify)).toBe(false);

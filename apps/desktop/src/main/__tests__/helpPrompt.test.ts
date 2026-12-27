@@ -104,6 +104,26 @@ describe('buildHelpPrompt', () => {
     expect(p).toContain('Answer using ONLY the product knowledge below');
   });
 
+  it.each(['feishu-bot', 'integrations'])('explains personal BOT member access when routed to %s alone', (topic) => {
+    const docs = HELP_KNOWLEDGE.filter(doc => doc.id === topic);
+    const prompt = buildHelpPrompt(history, 'en', 'claude-code', docs);
+
+    expect(prompt).toContain('Members can ask too');
+    expect(prompt).toMatch(/under \*\*Group chats\*\*[^\n]*when a BOT replies/);
+    expect(prompt).toContain("You don't need to switch back to **Separate tasks**");
+    expect(prompt).toMatch(/saved separately for \*\*Separate tasks\*\* and for each BOT[^\n]*check \*\*Members can ask too\*\*/);
+    expect(prompt).toMatch(/Auto review at most[^\n]*pause until you @mention the bot there or click \*\*Resume\*\*/);
+    expect(prompt).toMatch(/BOT's separate connection[^\n]*no \*\*Members can ask too\*\* switch/);
+    expect(prompt).toContain('separate OLUME Host');
+    if (topic === 'feishu-bot') {
+      expect(prompt).toContain('`im:chat:read`');
+      expect(prompt).toContain('`im:chat:readonly`');
+      expect(prompt).toContain('Neither permission enables member questions');
+    } else {
+      expect(prompt).toMatch(/WeCom[^\n]*bound user must @mention the bot there once/);
+    }
+  });
+
   it('falls back to summaries when no docs were routed', () => {
     expect(buildHelpPrompt(history, 'en', 'claude-code', [])).toContain(
       'Only short topic summaries are available',

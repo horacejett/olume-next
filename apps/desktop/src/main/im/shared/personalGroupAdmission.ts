@@ -1,12 +1,13 @@
 import type { IMMessageEvent } from '@cindy/im';
 
 import type { PersonalReplyTargetChannel } from '../../../shared/botImConnection';
+import { t } from '../../i18n';
 import { ImAccountScopeClosedError } from '../accountBoundary';
 import { imChatIdOfLane } from './chatLanes';
 import { captureImChatSettingsScope } from './chatSettingsService';
 import { captureImChatMemberGrant, readImChatSettings } from './chatSettingsStore';
 import { imChatSource } from './chatSources';
-import { imChatMemberSettingsBotId, type PersonalGuestGate } from './guestGate';
+import { createPersonalGuestGate, imChatMemberSettingsBotId, type PersonalGuestGate } from './guestGate';
 
 export interface PersonalGroupAdmission {
   capture(event: IMMessageEvent): { event: IMMessageEvent; assertCurrent?: () => void; memberMode?: 'ask' | 'auto' } | null;
@@ -18,13 +19,13 @@ export interface PersonalGroupAdmission {
  * connection and target are checked again anywhere the SDK checks the event,
  * including Feishu context downloads and reads by message ID.
  *
- * Production personal transports supply only the owner. A membership setting
- * alone is never a transport grant or proof of who sent this message.
+ * A saved group grant alone is insufficient. Member messages must also carry
+ * a current transport scope and an explicit invocation.
  */
 export function createPersonalGroupAdmission(
   channel: PersonalReplyTargetChannel,
   readOwner: () => string | null | undefined,
-  guestGate?: PersonalGuestGate,
+  guestGate = createPersonalGuestGate(channel, () => t('settings.imBot.chats.members.pauseNotice')),
 ): PersonalGroupAdmission {
   return {
     guestGate,

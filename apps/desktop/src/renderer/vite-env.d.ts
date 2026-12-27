@@ -6828,6 +6828,11 @@ interface ElectronAPI {
       patch: import('../shared/imChatSettings').ImChatSettingsPatch,
       name: string | null,
     ) => Promise<import('../shared/imChatSettings').ImChatSettingsView>;
+    imChatSettingsResumeMembers: (
+      channel: import('../shared/botImConnection').PersonalReplyTargetChannel,
+      chatId: string,
+      name: string | null,
+    ) => Promise<import('../shared/imChatSettings').ImChatSettingsView>;
 
     /** 子代理模型覆盖。null 表示不注入覆盖，仅对新建 agent 会话生效。 */
     subagentModelSettingsGet: () => Promise<SubagentModelSettingsState>;

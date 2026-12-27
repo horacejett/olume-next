@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { IMMessageEvent } from '@cindy/im';
 
+import type { PersonalReplyTargetChannel } from '../../../shared/botImConnection.js';
 import {
   IM_CHAT_LEGACY_MEMBER_CHANNELS,
   IM_CHAT_MEMBER_BREAKER_LIMIT,
@@ -79,6 +80,18 @@ export function imChatSettingsTargetKey(botId: string, companionId: string | nul
 
 export function imChatMemberSettingsBotId(channel: ImChatSettingsChannel, botId: string): string {
   return channel === 'telegram' || channel === 'dingtalk' ? botId : imCompanionChatSettingsBotId(channel, botId);
+}
+
+// The SDK also rechecks this callback while delivering an admitted message.
+// Apply the consecutive-question limit in admit(), so the last allowed turn
+// can still finish after it pauses new questions.
+export function personalChatMembersAllowed(
+  channel: PersonalReplyTargetChannel, botId: string | null | undefined, chatId: string,
+): boolean {
+  const source = imChatSource(channel);
+  if (!botId || !source?.connected() || source.botId() !== botId) return false;
+  const key = imChatMemberSettingsBotId(channel, botId);
+  return !!key && readImChatSettings(channel, key, chatId)?.members === true;
 }
 
 export interface PersonalGuestGate {

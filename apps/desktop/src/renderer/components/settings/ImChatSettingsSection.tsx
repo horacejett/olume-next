@@ -1,19 +1,29 @@
 import { imBotSettings } from './ImBotSection.settings-search';
 
 import { ChevronDown, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Collapse } from '@/components/ui/collapse';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { Select } from '@/components/ui/select';
 import { SearchInput } from '@/components/ui/search-input';
 import { SettingsCard, SettingsNotice } from '@/components/ui/settings-rows';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import type { PersonalReplyTargetChannel } from '../../../shared/botImConnection';
-import type { ImChatSettingsList, ImChatSettingsPatch, ImChatSettingsView } from '../../../shared/imChatSettings';
+import {
+  IM_CHAT_MEMBER_BREAKER_LIMIT,
+  IM_CHAT_MEMBER_LIMITS,
+  IM_CHAT_MEMBER_UNLIMITED,
+  isImChatMemberLimit,
+  type ImChatSettingsList,
+  type ImChatSettingsPatch,
+  type ImChatSettingsView,
+} from '../../../shared/imChatSettings';
 
 const LIST_LIMIT = 20;
 const K = 'settings.imBot.chats';
@@ -132,6 +142,8 @@ function ChatSettings({ channel, companionId, owner }: ChatSettingsProps & { own
 
   const save = (chat: ImChatSettingsView, patch: ImChatSettingsPatch) =>
     run(chat, () => window.electronAPI.maker.imChatSettingsSet(channel, chat.chatId, patch, chat.name), `${K}.saveFailed`);
+  const resume = (chat: ImChatSettingsView) =>
+    run(chat, () => window.electronAPI.maker.imChatSettingsResumeMembers(channel, chat.chatId, chat.name), `${K}.members.resumeFailed`);
   const toggleChat = (chatId: string) => {
     const opening = expanded !== chatId;
     setExpanded(opening ? chatId : null);
@@ -213,6 +225,7 @@ function ChatSettings({ channel, companionId, owner }: ChatSettingsProps & { own
               disabled={!list.connected || loading || pending !== null}
               onToggle={() => toggleChat(chat.chatId)}
               onSave={(patch) => save(chat, patch)}
+              onResume={() => void resume(chat)}
             />
           ))}
         </div>
@@ -260,6 +273,7 @@ function ChatRow({
   disabled,
   onToggle,
   onSave,
+  onResume,
 }: {
   channel: PersonalReplyTargetChannel;
   chat: ImChatSettingsView;
@@ -269,12 +283,17 @@ function ChatRow({
   disabled: boolean;
   onToggle: () => void;
   onSave: (patch: ImChatSettingsPatch) => Promise<boolean>;
+  onResume: () => void;
 }) {
   const { t } = useTranslation();
   const video = !permissionOnly && channel === 'feishu' && chat.kind === 'group' && typeof chat.receiveTopicVideos === 'boolean';
-  const editable = video || chat.members;
+  const canManageMembers = typeof window.electronAPI.maker.imChatSettingsResumeMembers === 'function';
+  const editable = video || canManageMembers || chat.members;
+  const memberStatus = canManageMembers
+    ? (chat.membersPaused ? `${K}.members.pausedChip` : `${K}.members.chip`)
+    : `${K}.members.stored`;
   const statusText = [
-    t(chat.members ? `${K}.members.stored` : `${K}.members.ownerOnly`),
+    t(chat.members ? memberStatus : `${K}.members.ownerOnly`),
     video && chat.receiveTopicVideos && t(`${K}.topicVideos.label`),
   ].filter(Boolean).join(' · ');
   const Header = editable ? 'button' : 'div';
@@ -302,7 +321,7 @@ function ChatRow({
         </span>
         <span className={cn(
           'col-start-1 row-start-2 pl-8 text-left text-12 leading-[1.5] [overflow-wrap:anywhere] min-[520px]:col-start-2 min-[520px]:row-start-1 min-[520px]:max-w-[220px] min-[520px]:pl-0 min-[520px]:text-right',
-          chat.membersPaused ? 'text-[var(--warning-fg)]' : 'text-[var(--text-secondary)]',
+          chat.membersPaused ? 'font-medium text-[var(--text-primary)]' : 'text-[var(--text-secondary-mid)]',
         )}>
           {statusText}
         </span>
@@ -313,7 +332,10 @@ function ChatRow({
         {open && editable && (
           <div data-im-chat-editor={chat.chatId}
             className="flex flex-col gap-2.5 border-t border-[var(--settings-theme-card-border)] px-4 pb-3.5 pt-3">
-            {chat.members && (
+            {canManageMembers ? (
+              <ChatMembersField channel={channel} chat={chat} name={name} disabled={disabled}
+                onSave={onSave} onResume={onResume} />
+            ) : chat.members && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="min-w-0 flex-1 text-12 leading-[1.5] text-[var(--text-secondary)]">
                   {t(`${K}.members.revokeHint`)}
@@ -331,7 +353,7 @@ function ChatRow({
                   onChange={(event) => void onSave({ receiveTopicVideos: event.currentTarget.checked })} />
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="text-13 leading-[1.5] text-[var(--text-primary)]">{t(`${K}.topicVideos.label`)}</span>
-                  <span className="text-12 leading-[1.5] text-[var(--text-secondary)]">{t(`${K}.topicVideos.hint`)}</span>
+                  <span className="text-12 leading-[1.5] text-[var(--text-secondary-mid)]">{t(`${K}.topicVideos.hint`)}</span>
                 </span>
               </label>
             )}
@@ -339,5 +361,80 @@ function ChatRow({
         )}
       </Collapse>
     </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid min-w-0 content-start gap-1.5">
+      <span className="text-12 leading-[1.5] text-[var(--text-secondary-mid)]">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function ChatMembersField({
+  channel, chat, name, disabled, onSave, onResume,
+}: Pick<Parameters<typeof ChatRow>[0], 'channel' | 'chat' | 'name' | 'disabled' | 'onSave' | 'onResume'>) {
+  const { t } = useTranslation();
+  const setting = channel === 'feishu' ? imBotSettings.feishuGroups : imBotSettings[channel];
+  const { confirm } = useConfirmDialog();
+  // The confirmation dialog can outlive this BOT or a refreshed group list.
+  const activeChat = useRef<ImChatSettingsView | null>(null);
+  useEffect(() => {
+    activeChat.current = chat;
+    return () => { activeChat.current = null; };
+  }, [chat]);
+  const limit = chat.memberLimit ?? IM_CHAT_MEMBER_BREAKER_LIMIT;
+  const unlimited = limit === IM_CHAT_MEMBER_UNLIMITED;
+  const vars = { limit };
+  const limitOptions = IM_CHAT_MEMBER_LIMITS.map((value) => ({
+    value: String(value),
+    label: value === IM_CHAT_MEMBER_UNLIMITED
+      ? t(`${K}.members.limit.unlimited`)
+      : t(value === IM_CHAT_MEMBER_BREAKER_LIMIT ? `${K}.members.limit.default` : `${K}.members.limit.times`, { limit: value }),
+  }));
+  const changeLimit = async (value: string) => {
+    const next = Number(value);
+    if (!isImChatMemberLimit(next) || next === limit) return;
+    if (next === IM_CHAT_MEMBER_UNLIMITED && !(await confirm({
+      title: t(`${K}.members.unlimitedConfirm.title`, { name }),
+      description: t(`${K}.members.unlimitedConfirm.description`),
+      confirmText: t(`${K}.members.unlimitedConfirm.confirm`),
+      cancelText: t(`${K}.members.unlimitedConfirm.cancel`),
+      confirmVariant: 'destructive',
+    }))) return;
+    if (activeChat.current === chat) await onSave({ memberLimit: next });
+  };
+  return (
+    <>
+      <label className="col-span-full grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-2 py-0.5">
+        <Checkbox data-setting-id={setting.id} className="mt-0.5" checked={chat.members} disabled={disabled}
+          onChange={(event) => void onSave({ members: event.currentTarget.checked })} />
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-13 leading-[1.5] text-[var(--text-primary)]">{t(`${K}.members.label`)}</span>
+          <span className="text-12 leading-[1.5] text-[var(--text-secondary-mid)]">{t(`${K}.members.hint`)}</span>
+          {chat.members && !chat.membersPaused && (
+            <span className="text-12 leading-[1.5] text-[var(--text-secondary-mid)]">{t(unlimited ? `${K}.members.guardUnlimited` : `${K}.members.guard`, vars)}</span>
+          )}
+        </span>
+      </label>
+      {chat.members && (
+        <div className="col-span-full max-w-[280px] pl-6">
+          <Field label={t(`${K}.members.limit.label`)}>
+            <Select data-setting-id={setting.id} label={t(`${K}.members.limit.label`)} value={String(limit)} options={limitOptions}
+              className="w-full" disabled={disabled || chat.membersPaused} onValueChange={(value) => void changeLimit(value)} />
+          </Field>
+        </div>
+      )}
+      {chat.members && chat.membersPaused && (
+        <div className="col-span-full flex flex-wrap items-center gap-x-3 gap-y-2 pl-6">
+          <span className="min-w-[200px] flex-1 text-12 leading-[1.5] text-[var(--text-primary)]" role="status">
+            {t(`${K}.members.paused`, vars)}
+          </span>
+          <Button data-settings-search-action="Resume member questions in this chat" size="sm" variant="secondary" disabled={disabled} onClick={onResume}>{t(`${K}.members.resume`)}</Button>
+        </div>
+      )}
+    </>
   );
 }

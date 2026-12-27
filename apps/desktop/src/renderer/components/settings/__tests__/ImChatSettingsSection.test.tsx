@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   error: vi.fn(),
   list: vi.fn(),
   set: vi.fn(),
+  resume: vi.fn(),
+  confirm: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => {
@@ -17,6 +19,9 @@ vi.mock('react-i18next', () => {
       : opts?.total !== undefined ? `${key}:${opts.total}` : key;
   return { useTranslation: () => ({ t, i18n: { exists: () => true } }) };
 });
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({
+  useConfirmDialog: () => ({ confirm: state.confirm }),
+}));
 vi.mock('@/lib/toast', () => ({ toast: { error: state.error } }));
 
 import { ImChatSettingsCard } from '../ImChatSettingsSection';
@@ -68,7 +73,7 @@ async function expandCard() {
 async function openGroup() {
   await expandCard();
   fireEvent.click(await screen.findByRole('button', { name: 'settings.imBot.chats.expandAria:项目群' }));
-  await screen.findByRole('checkbox');
+  await screen.findByRole('checkbox', { name: /topicVideos.label/ });
 }
 
 it('单独设置过的群排在前面; 不搜索时先显示 20 个, 搜索时全部可找', async () => {
@@ -116,7 +121,7 @@ it.each([null, 'companion-a'])('名单读取失败但有已知群时, 群、失�
 });
 
 
-it.each(['wecom', 'feishu'] as const)('只允许撤销 %s 已保存的授权，不能恢复或为同名 BOT 开启新权限', async channel => {
+it.each(['wecom', 'feishu'] as const)('旧版预加载只允许撤销 %s 已保存的授权', async channel => {
   state.list.mockResolvedValue({ ...listOf([{ ...FOLLOWING, members: true, membersPaused: true }]), channel });
   render(<ImChatSettingsCard channel={channel} companionId="bot-1" />);
   fireEvent.click(await screen.findByRole('button', { name: 'settings.imBot.chats.expandAria:项目群' }));
@@ -125,6 +130,84 @@ it.each(['wecom', 'feishu'] as const)('只允许撤销 %s 已保存的授权，�
   await screen.findByText('settings.imBot.chats.members.ownerOnly');
   expect(state.set).toHaveBeenCalledExactlyOnceWith(channel, 'oc_group1', { members: false }, '项目群');
   expect(screen.queryByRole('button', { name: /expandAria/ })).toBeNull();
+});
+
+it.each(['wecom', 'feishu'] as const)('%s 可对当前群显式授权、恢复和撤销，不更改其他设置', async channel => {
+  vi.stubGlobal('electronAPI', { maker: {
+    imChatSettingsList: state.list, imChatSettingsSet: state.set, imChatSettingsResumeMembers: state.resume,
+  } });
+  state.list.mockResolvedValue({ ...listOf([FOLLOWING]), channel });
+  render(<ImChatSettingsCard channel={channel} companionId="bot-1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'settings.imBot.chats.expandAria:项目群' }));
+  await screen.findByRole('checkbox', { name: /members.label/ });
+  const toggle = () => screen.getByRole('checkbox', { name: /members.label/ }) as HTMLInputElement;
+  expect(toggle().checked).toBe(false);
+  expect(state.set).not.toHaveBeenCalled();
+  fireEvent.click(toggle());
+  await waitFor(() => expect(toggle().checked).toBe(true));
+  expect(state.set).toHaveBeenCalledExactlyOnceWith(channel, 'oc_group1', { members: true }, '项目群');
+  state.list.mockResolvedValue({ ...listOf([{ ...FOLLOWING, members: true, membersPaused: true }]), channel });
+  fireEvent.click(screen.getByRole('button', { name: 'settings.imBot.chats.refresh' }));
+  state.resume.mockResolvedValue({ ...FOLLOWING, members: true });
+  fireEvent.click(await screen.findByRole('button', { name: 'settings.imBot.chats.members.resume' }));
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  expect(state.resume).toHaveBeenCalledExactlyOnceWith(channel, 'oc_group1', '项目群');
+  fireEvent.click(toggle());
+  await waitFor(() => expect(toggle().checked).toBe(false));
+  expect(state.set).toHaveBeenLastCalledWith(channel, 'oc_group1', { members: false }, '项目群');
+});
+
+async function pick(combobox: HTMLElement, label: string | RegExp) {
+  fireEvent.keyDown(combobox, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('option', { name: label }));
+}
+
+it('没开放成员提问时不显示上限; 调高直接保存, 设为不限先确认', async () => {
+  vi.stubGlobal('electronAPI', { maker: {
+    imChatSettingsList: state.list, imChatSettingsSet: state.set, imChatSettingsResumeMembers: state.resume,
+  } });
+  const limitName = 'settings.imBot.chats.members.limit.label';
+  await openGroup();
+  expect(screen.queryByRole('combobox', { name: limitName })).toBeNull();
+
+  cleanup();
+  state.list.mockResolvedValue(listOf([{ ...FOLLOWING, members: true }]));
+  state.set.mockImplementation(async (_channel: string, _chatId: string, patch: Partial<ImChatSettingsView>) => ({
+    ...FOLLOWING, members: true, ...patch,
+  }));
+  await openGroup();
+  const limit = screen.getByRole('combobox', { name: limitName });
+  fireEvent.keyDown(limit, { key: 'Enter' });
+  fireEvent.click((await screen.findAllByRole('option'))[2]!);
+  await waitFor(() => expect(state.set).toHaveBeenCalledExactlyOnceWith('feishu', 'oc_group1', { memberLimit: 50 }, '项目群'));
+  expect(state.confirm).not.toHaveBeenCalled();
+
+  state.confirm.mockResolvedValueOnce(false);
+  await pick(limit, 'settings.imBot.chats.members.limit.unlimited');
+  await waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(1));
+  expect(state.set).toHaveBeenCalledTimes(1);
+
+  state.confirm.mockResolvedValueOnce(true);
+  await pick(limit, 'settings.imBot.chats.members.limit.unlimited');
+  await waitFor(() => expect(state.set).toHaveBeenLastCalledWith('feishu', 'oc_group1', { memberLimit: 0 }, '项目群'));
+  expect(await screen.findByText('settings.imBot.chats.members.guardUnlimited')).toBeTruthy();
+});
+
+it('确认不限次数时切换 BOT，不把旧窗口的确认写入同名群', async () => {
+  vi.stubGlobal('electronAPI', { maker: {
+    imChatSettingsList: state.list, imChatSettingsSet: state.set, imChatSettingsResumeMembers: state.resume,
+  } });
+  state.list.mockResolvedValue(listOf([{ ...FOLLOWING, members: true }]));
+  let finish!: (ok: boolean) => void;
+  state.confirm.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(<ImChatSettingsCard channel="feishu" companionId="bot-1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'settings.imBot.chats.expandAria:项目群' }));
+  await pick(await screen.findByRole('combobox'), 'settings.imBot.chats.members.limit.unlimited');
+  await waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
+  view.rerender(<ImChatSettingsCard channel="feishu" companionId="bot-2" />);
+  await screen.findByText('项目群');
+  await act(async () => finish(true));
+  expect(state.set).not.toHaveBeenCalled();
 });
 
 it('旧端未返回视频开关时不提供操作，忽略非群记录', async () => {

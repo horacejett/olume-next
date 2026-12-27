@@ -32,6 +32,7 @@ import {
 import { TencentIlinkTransport } from '@cindy/wechat-ilink';
 
 import { personalFeishuReply, readBotImConnection } from './shared/botImConnectionStore';
+import { personalChatMembersAllowed } from './shared/guestGate';
 import { inboundFileStaging } from './shared/inboundFileStaging';
 import { verifiedInboundMediaMime } from './shared/inboundMediaVerify';
 import { sniffMediaMime } from '../cindy-media/sniffMediaMime';
@@ -206,6 +207,7 @@ const host: IMHost = {
 };
 
 export const feishuIm = createFeishuIM(host, {
+  guests: (chatId): boolean => personalChatMembersAllowed('feishu', feishuIm.getBotAppId(), chatId),
   resultOnlyReplies: () => personalFeishuReply()?.progressCard === false,
   reactionsEnabled: () => personalFeishuReply()?.reactions !== false,
 });
@@ -263,7 +265,9 @@ export function createBotTelegramIM(
 export const dingtalkIm = createDingTalkIM(host, {
   fetcher: (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init),
 });
-export const wecomIm = createWecomIM(host);
+export const wecomIm = createWecomIM(host, {
+  admitMember: (chatId): boolean => personalChatMembersAllowed('wecom', wecomIm.getConfigState().botId, chatId),
+});
 /**
  * 伙伴自有企业微信 / 钉钉 / Discord 连接的传输层实例: 与设置页那份同一套宿主能力,
  * 凭证按连接前缀隔离、不注册设置卡 IPC。三者的主人认定沿用各自传输层(企业微信 / 钉钉
