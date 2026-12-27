@@ -24,7 +24,7 @@ async function workerFixture(publicBaseUrl = "http://127.0.0.1:8793") {
   const open = async (
     groupJoinControl = true, groupMemberInvites = true,
     independentReplies: boolean | "accept" = false,
-    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread" | "groupMentionAudiences" | "groupBotInvites" | "personalMentionHistory"> = {},
+    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread" | "groupMentionAudiences" | "groupBotInvites" | "personalMentionHistory" | "groupProject"> = {},
   ) => {
     const worker = await createBotWorker({
       dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, ...settings, authorization: bridge.options,
@@ -122,7 +122,7 @@ test("成员邀请回退兼容版停止新签发，仍可处理已有申请和�
     .rejects.toThrow("INVITATION_UNAVAILABLE");
 });
 
-async function groupClients(withSend = false, extra?: "files" | "failures" | "follow") {
+async function groupClients(withSend = false, extra?: "files" | "failures" | "follow" | "project") {
   const withFiles = extra === "files";
   const dir = path.join(process.cwd(), ".codex-audit");
   await mkdir(dir, { recursive: true });
@@ -132,6 +132,11 @@ async function groupClients(withSend = false, extra?: "files" | "failures" | "fo
     stdin: {
       loader: "ts", resolveDir: source,
       contents: `
+        ${extra === "project" ? `
+          export { createCloudGroupRooms } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/cloudGroupRoomsCore.ts"))};
+          export { readGroupRepository } from "@cindy/maker-shared/botGroupChat";
+          export { chatGroupManagementActor } from "@cindy/maker-shared/botGroupPresentation";
+        ` : ""}
         ${extra === "follow" ? `
           export { createChatServerAgentTools } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerAgentTools.ts"))};
           export { createGroupReplyFollows } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/groupReplyFollows.ts"))};
@@ -1161,4 +1166,65 @@ test.skipIf(!source)("v206 桌面和手机群广播中显式点名，独立 BOT 
   await back.guest(base + "/read", "POST", { operationId: randomUUID(), messageIds: [reply.id] });
   expect(await back.guest(unread)).toEqual({ messages: [], hasMore: false });
   expect(await back.guest(history)).toMatchObject({ messages: [{ id: reply.id }, { id: main.messageId }] });
+}, 30_000);
+
+// v206 chatServer.test.ts 的 GitHub、GitLab、SSH 地址与本地目录用例。使用原 updateGroup 和真实 HTTP。
+test.skipIf(!source)("v206 桌面群关联仓库只发送结构化项目标识，手机重读、旧端回退、重新开启与清除", async () => {
+  const clients = await groupClients(true, "project");
+  const { open, close, room, id, guest, host, token, human } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { token, operationId: randomUUID() });
+  expect(await host("/me")).not.toHaveProperty("capabilities.groupProject");
+  await close();
+  const active = await open(true, true, true, { groupProject: true });
+  const { capabilities } = await active.host<{ capabilities: Record<string, number> }>("/me");
+  const snapshot = () => active.host(room + "/snapshot");
+  const patches: unknown[] = [];
+  const request = (route: string, method?: string, body?: unknown, actor?: string) => {
+    if (method === "PATCH") patches.push(body);
+    return active.host(route, method, body, actor);
+  };
+  const groupManagement = clients.createChatGroupManagement({ request, selfId: () => human, capabilities: () => ({}) });
+  const workspaces = new Map<string, unknown>();
+  const service = clients.createCloudGroupRooms({
+    validateProjectDir: async (dir: string) => ({ ok: true, dir }),
+    workspaces: () => ({ read: (key: string) => workspaces.get(key),
+      save: (key: string, data: unknown) => workspaces.set(key, data) }),
+    supportsGroupProject: () => capabilities.groupProject === 1,
+    supportsGroupProjectGit: () => capabilities.groupProjectGit === 1,
+    groupManagement, groupSnapshot: snapshot, api: request, resolveGroup: async (value: string) => value,
+    current: () => true, changed: () => {},
+    managementActor: (s: { members: unknown[] }) => clients.chatGroupManagementActor(s.members, human),
+  });
+  const phone = clients.createChatServerClient(active.guest);
+  for (const [repository, expected] of [
+    ["https://gitlab.example.com/platform/tools/cindy/-/tree/main", { kind: "git", host: "gitlab.example.com", path: "platform/tools/cindy" }],
+    ["git@cnb.cool:org/name.git", { kind: "git", host: "cnb.cool", path: "org/name" }],
+    ["https://github.com/makecindy/cindy/tree/main", { kind: "github", repo: "makecindy/cindy" }],
+  ] as const) {
+    expect(await service.updateGroup({ groupId: id, repository })).toEqual({ ok: true });
+    expect(patches.at(-1)).toMatchObject({ project: expected });
+    const page = await phone.groupSettings(id);
+    expect(clients.readGroupRepository(page.snapshot.room.project)).toEqual(expected);
+  }
+  for (const repository of ["not a repository", "https://gitlab.example.com:65536/platform/cindy", "https://999.999.999.999/org/repo"])
+    await expect(service.updateGroup({ groupId: id, repository })).rejects.toThrow("INVALID_REPOSITORY");
+  expect(patches).toHaveLength(3);
+  expect(await service.updateGroup({ groupId: id, repository: null })).toEqual({ ok: true });
+  expect((await phone.groupSettings(id)).snapshot.room.project).toBeNull();
+  await service.updateGroup({ groupId: id, projectDir: "/work/fixture/checkout",
+    repository: "https://fixture:synthetic@gitlab.example.org/team/tools.git?ref=fixture" });
+  expect(workspaces.get(id)).toMatchObject({ projectDir: "/work/fixture/checkout" });
+  expect(patches.at(-1)).toMatchObject({ project: { kind: "git", host: "gitlab.example.org", path: "team/tools" } });
+  expect(JSON.stringify(patches)).not.toContain("fixture");
+  await active.close();
+  const old = await open();
+  expect(await old.host("/me")).not.toHaveProperty("capabilities.groupProjectGit");
+  const saved = await old.host<{ room: { revision: number } }>(room + "/snapshot");
+  expect(saved.room).not.toHaveProperty("project");
+  await old.host(room, "PATCH", { operationId: randomUUID(), expectedRevision: saved.room.revision, name: "旧客户端改名" });
+  await old.close();
+  const again = await open(true, true, true, { groupProject: true });
+  expect(await again.guest(room + "/snapshot")).toMatchObject({ room: {
+    name: "旧客户端改名", project: { kind: "git", host: "gitlab.example.org", path: "team/tools" },
+  } });
 }, 30_000);

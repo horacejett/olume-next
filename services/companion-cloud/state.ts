@@ -1,4 +1,6 @@
 import { BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS, type BotGroupJoinVerification } from "./upstream/groupJoin.ts";
+import { validGroupRepository } from "./groups.ts";
+import type { GroupRepository } from "./upstream/groupRepository.ts";
 import { personalMention } from "./personalMentions.ts";
 import { validateInboxes, type Inbox } from "./inboxState.ts";
 import { deletionKeyPrefix, installationId, installationKey, isDisposition } from "./retirement.ts";
@@ -237,6 +239,7 @@ export interface ThreadRead {
   following: boolean;
 }
 export interface GroupRoom extends RoomBase {
+  project?: GroupRepository;
   allow_member_mention_all?: boolean;
   allow_mention_all_bots?: boolean;
   bot_reply_in_thread?: boolean;
@@ -524,6 +527,7 @@ export function validateState(value: unknown): void {
         const mentionReaders = new Map<number, string[]>();
         const foreignActorIds = new Set<unknown>();
         const botOwners = new Map<unknown, Record<string, unknown>>();
+        requireValue(room.project === undefined || (room.kind === "group" && validGroupRepository(room.project)));
         if (room.kind === "direct") {
           requireValue(
             actorIds.has(room.botId) &&

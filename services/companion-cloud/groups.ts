@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { Actor, GroupMember, GroupRoom, Owner, Room } from "./state.ts";
-import { requireValue, text } from "./store.ts";
+import { canonical, requireValue, text } from "./store.ts";
+import { groupRepositoryLabel, readGroupRepository, type GroupRepository } from "./upstream/groupRepository.ts";
 
 // 群历史按字节分批返回，客户端用上一页末条的序号继续取完整记录。
 export const groupHistoryPageBytes = 2 * 1024 * 1024;
+
+// 上游桌面先在本地解析地址。这里只接收解析后精确的公开字段，不能携带目录、凭据或查询串。
+export function validGroupRepository(value: unknown): value is GroupRepository {
+  const parsed = readGroupRepository(value);
+  return !!parsed && groupRepositoryLabel(parsed).length <= 600 &&
+    !(parsed.kind === "github" && /\/\.{1,2}$/.test(parsed.repo)) && canonical(parsed) === canonical(value);
+}
 
 export function ownedActor(o: Owner, id: string): Actor {
   const found = id === o.human.id ? o.human : o.actors.find((a) => a.id === id);

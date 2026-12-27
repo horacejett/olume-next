@@ -84,6 +84,7 @@ import {
   groupMember,
   requireGroupManager,
   requireRoomAccess,
+  validGroupRepository,
   requireNotDissolved,
   roomMemberIds,
   ownedActor,
@@ -218,6 +219,8 @@ export interface ModelFeatures {
   /** 管理员可单独设置谁能添加本人 BOT。关闭后仍执行已保存的策略。 */
   groupBotInvites?: boolean;
   groupAvatar?: boolean;
+  /** 仅共享群项目的仓库标识，目录与 Git 操作均留在桌面。 */
+  groupProject?: boolean;
   /** accept 仅兼容在途独立消息，true 同时对客户端声明。 */
   independentReplies?: boolean | "accept";
   /** 兼容入口始终遵守已生效的权限和锁，仅显式开启才允许新设规则。 */
@@ -250,6 +253,7 @@ export function createModel(
   const memberInvites = joinControl && !joinReadOnly && features.groupMemberInvites === true;
   const botInvites = joinControl && !joinReadOnly && features.groupBotInvites === true;
   const botReplyInThreadEnabled = singleSpeaker && features.groupBotReplyInThread === true;
+  const groupProject = features.groupProject === true && !!readAccountAuthorization;
   const mentionAudiences = features.groupMentionAudiences === true;
   const personalHistory = !!readAccountAuthorization &&
     (features.personalMentionHistory === true || features.personalMentionHistory === "accept");
@@ -617,7 +621,7 @@ export function createModel(
       event(caller, `actor:${caller.human.id}`, "conversation.list.changed", roomId, row);
     return row;
   }
-  function checkHistoryAccess(ctx: Context, host: Owner) {
+  function checkRoomAccounts(ctx: Context, host: Owner) {
     requireValue(guestAuthorization.account(ctx.principal)?.active, 401, "UNAUTHENTICATED");
     if (host.human.externalId !== ctx.principal.ownerId) {
       const ref = { ownerId: host.human.externalId, region: ctx.principal.region };
@@ -627,7 +631,7 @@ export function createModel(
   function checkMentionAccess(ctx: Context, host: Owner, requester: Actor) {
     requireValue(personalHistory, 501, "UNSUPPORTED_CAPABILITY");
     requireValue(requester.kind === "human", 403, "PERMISSION_DENIED");
-    checkHistoryAccess(ctx, host);
+    checkRoomAccounts(ctx, host);
   }
   function readChanged(account: Owner, actorId: string, roomId: string) {
     event(account, `actor:${actorId}`, "read.changed", roomId, { conversationId: roomId });
@@ -860,6 +864,7 @@ export function createModel(
       region: _region,
       invitations: _invitations,
       memberInvitePermission,
+      project,
       historicalMutationCursor: _mutationCursor,
       ...view
     } = stored;
@@ -867,6 +872,7 @@ export function createModel(
       m.state === "joined" && m.role !== "member");
     return {
       ...view, ...common,
+      ...(groupProject ? { project: project ?? null } : {}),
       ...(memberInvites && memberInvitePermission ? {
         member_invite_permission: memberInvitePermission, allow_member_invites: memberInvitePermission === "all_members",
       } : {}),
@@ -1577,8 +1583,13 @@ export function createModel(
             });
           }
           // 幂等重放仍须满足当前角色，降权不保留旧管理权。
-          if (parts.length === 2 && method === "PATCH")
+          if (parts.length === 2 && method === "PATCH") {
             requireGroupManager(r, a, b.allowMentionAllBots !== undefined);
+            if (b.project !== undefined) {
+              requireValue(groupProject, 501, "UNSUPPORTED_CAPABILITY");
+              checkRoomAccounts(ctx, o);
+            }
+          }
           if (
             parts[2] === "members" &&
             !["leave", "invite"].includes(String(b.action))
@@ -1779,7 +1790,7 @@ export function createModel(
             }
             if (parts.length === 2 && method === "PATCH") {
               const {
-                joinVerification, memberInvitePermission, allowMemberInvites, botInvitePermission, avatar, chatMode, topicPostPermission,
+                joinVerification, memberInvitePermission, allowMemberInvites, botInvitePermission, avatar, project, chatMode, topicPostPermission,
                 slowmodeSeconds, topicPostSlowmodeSeconds, botReplyInThread, allowMemberMentionAll, allowMentionAllBots, ...patch
               } = b;
               if (joinVerification !== undefined || settingInvitePermission)
@@ -1794,6 +1805,11 @@ export function createModel(
                 patch,
                 (id) => memberIdentity(state, o, r, id).actor,
               );
+              if (project === null) delete r.project;
+              else if (project !== undefined) {
+                requireValue(validGroupRepository(project), 400, "INVALID_REPOSITORY");
+                r.project = project;
+              }
               const changingMentions = allowMemberMentionAll !== undefined || allowMentionAllBots !== undefined;
               if (changingMentions) changeMentionPolicy(r, a, mentionAudiences, allowMemberMentionAll, allowMentionAllBots);
               if (botReplyInThread !== undefined) {
@@ -2691,7 +2707,7 @@ export function createModel(
       const historyBefore = (before: bigint) =>
         store.threadIndex?.messagesBefore(hostKey, roomId, before) ?? jsonRoomHistory(targetRoom.messages, before);
       if (parts[2] === "search") {
-        checkHistoryAccess(ctx, host);
+        checkRoomAccounts(ctx, host);
         if (requester.kind === "bot") home(requester, ctx.principal);
         const search = roomSearchQuery(query);
         allowSearch(keyOf(ctx.principal));
@@ -2799,6 +2815,7 @@ export function createModel(
           groupCancelPlanning: 1,
           ...(media ? { groupMemberAvatar: 1 } : {}),
           ...(features.groupAvatar && media ? { groupAvatar: 1 } : {}),
+          ...(groupProject ? { groupProject: 1, groupProjectGit: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
           ...(mentionAudiences ? { groupMentionAudiences: 1, groupMemberMentionAll: 1 } : {}),
           ...(botReplyInThreadEnabled ? { groupBotReplyInThread: 1 } : {}),

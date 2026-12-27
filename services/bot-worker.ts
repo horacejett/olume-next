@@ -80,7 +80,7 @@ type GroupChatOptions = Pick<CompanionCloudOptions,
   'independentReplies' | 'groupTopicMode' | 'groupSlowmode' | 'groupBotReplyInThread' | 'groupMentionAudiences' | 'personalMentionHistory'>;
 
 interface BotWorkerOptions extends GroupChatOptions, Pick<CompanionCloudOptions,
-  'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites' | 'groupBotInvites'> {
+  'groupProject' | 'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites' | 'groupBotInvites'> {
   publicBaseUrl: string;
   region: CloudPrincipal['region'];
   dataDirectory: string;
@@ -162,6 +162,7 @@ export async function createBotWorker({
   groupBotInvites,
   independentReplies,
   groupTopicMode,
+  groupProject,
   groupSlowmode,
   groupBotReplyInThread,
   groupMentionAudiences,
@@ -204,6 +205,7 @@ export async function createBotWorker({
     groupSingleSpeaker: true,
     independentReplies,
     groupTopicMode,
+    groupProject,
     groupSlowmode,
     groupBotReplyInThread,
     groupMentionAudiences,
