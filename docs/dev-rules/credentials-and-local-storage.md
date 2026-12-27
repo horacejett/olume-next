@@ -38,12 +38,12 @@
   输入组件/Main 调用中，不进入 Renderer store、Agent、普通远控、日志或历史。CLI PKCE
   的私有回调也只交给发起的可信 Node RPC，不能返回沙箱 main.js 或业务 stdout。
 - 代输入（[产品规则](../product-rules/input-handoff.md)）复用同一签名输入桥：每一步按
-  (requestId, revision) 绑定，主人填写的**所有**值（不只密码）只在 Main 执行输入那一下存在，
+  (requestId, revision) 绑定，用户填写的**所有**值（不只密码）只在 Main 执行输入那一下存在，
   提交对象用后逐键删除；不进 Renderer store、续接消息、任务记录、数据库、日志、IM 或推送。
   卡片快照只含界面结构与界面上显示的文字；截图像素只走本地受信 IPC 或加密 offer。
   宿主注入任务 shell 的 askpass（`SUDO_ASKPASS` / `SSH_ASKPASS` / `GIT_ASKPASS`，经
   `taskShellEnv`）只携带本机一次性路由，不携带秘密；口令只写回发起的那个进程。
-  设备码「复制代码」写入的是界面上本就显示的短期代码，不属于主人填写的值。
+  设备码「复制代码」写入的是界面上本就显示的短期代码，不属于用户填写的值。
 - access token 等只需短期使用的秘密优先保留在内存中。日志、错误、遥测和调试输出不得
   包含凭证明文、完整鉴权头或可直接复用的授权材料。
 - 测试只使用明显无效的假凭证，不读取或复制开发者真实的 `HOME`、Agent home、
@@ -210,7 +210,7 @@ refresh 与 relay 自救节流。在途 refresh 尚未返回时收到的恢复�
 | 供应商分享：分享者电脑上的受邀者用量 | `userData/remote-agent/provider-share-usage.json`，按（日期、分享、成员、Agent、供应商、模型）聚合 token 与轮次，行内 `byMember` 按组内电脑的键再分（2026-10-11 加；行键与合计不变，旧版本照常累计并原样写回，合计多出各台之和的部分算没区分电脑），原子替换写入，保留 400 天；只含服务端生成的分享与成员 id，不含昵称、对话或凭证。成员删除后保留（管理页不再显示），同一人重新加入时接续 |
 | 供应商分享：额度/用量可见性 | `userData/owners/<账号>/provider-share-visibility.json`，按供应商记录独立 quota/usage 开关覆盖与撤销代次；默认关闭。复用 override settings 跨进程锁、原子写和损坏保留，读写核对当前账号。只存布尔设置及代次，不存额度、身份或凭证；见 `device-link/providerShareVisibility.ts` 及同名单测 |
 | 供应商分享：分享者的用户备注 | `userData/owners/<账号>/provider-share-member-notes.json`，`notes` 按服务端成员 id 保存非空单行备注（最多 80 个 UTF-16 单元），空白保存删除对应 override；复用设置文件跨进程锁、现读与原子替换，写入前后核对账号。仅管理页及同账号管理的 `owned` 投影读取，不进入服务端、受邀者目录或日志；未显示的成员记录保留，按原成员 id 接续。损坏文件保留并拒绝覆写。实现与回归见 `device-link/providerShareMemberNotes.ts` 及其同名单测 |
-| 供应商分享：转分享的同意 | `userData/owners/<账号>/provider-share-reshare.json`，分享者电脑上记下受邀者的组所在电脑报来的、请求经组使用的人（`provider-sharing.md` §4.3）：服务端生成的分享与成员 id、那台组所在电脑的设备 id、组所在电脑给的不透明键、主人的决定与时间，以及组所在电脑转述的昵称与头像地址（只用于管理页认人，不进日志）。不含对话或凭证。原子替换写入；成员被删除或退出、启动后核对已不在这台的分享与成员时删除对应记录 |
+| 供应商分享：转分享的同意 | `userData/owners/<账号>/provider-share-reshare.json`，分享者电脑上记下受邀者的组所在电脑报来的、请求经组使用的人（`provider-sharing.md` §4.3）：服务端生成的分享与成员 id、那台组所在电脑的设备 id、组所在电脑给的不透明键、拥有者的决定与时间，以及组所在电脑转述的昵称与头像地址（只用于管理页认人，不进日志）。不含对话或凭证。原子替换写入；成员被删除或退出、启动后核对已不在这台的分享与成员时删除对应记录 |
 | 供应商分享：短期审批弹窗归属 | `userData/owners/<账号>/provider-share-approval-windows.json`，只记供应商 id、生成端关注的供应商所在电脑 id、非秘密链接标识 `linkId`（随机邀请口令的 SHA-256 摘要）与七分钟截止时刻，不含链接口令、申请、配对码或身份。复用设置文件跨进程锁与原子替换；生成链接返回前完成保存，静默与关注均按链接区分。本机新链接仅清除旧版按供应商静默的窗口，不影响其它链接的精确归属。旧记录仍可读，无标识的旧关注只接无标识申请。完整应用重启的第一轮快照前恢复；远端读取使用新运行时的同账号只读管理通道，不恢复旧回调或重放写操作。过期记录读时忽略、下次写入清理；账号切换隔离，损坏文件保留且拒绝覆写。见 `device-link/providerShareApprovalWindows.ts`、`providerShareHost.ts` 与 `__tests__/providerShareApprovalWindows.test.ts` |
 | 供应商组：本机组绑定待清理记录 | 复用 `userData/owners/<账号>/provider-group-prefs.json` 的可选 `bindingCleanups`，只记供应商 id、保留的组员键（整组删除为 null）、时间与不透明代次，不含消息、凭证或用户身份。与组修改共用文件锁和原子替换；组修改、清理回放与新绑定写入另共用同账号目录的 `provider-group-mutation.lock`（先取该锁，再取各文件锁），防止迟到清理误删新分配。账号切换或重启后仍使旧绑定失效；重新加入不撤销清理，多次移出的保留键取交集。新写绑定前先将旧绑定删除与解除记录原子提交，再按代次确认；写盘失败或确认中断保留意图重试，迟到确认不删除新一代记录。旧文件缺字段视为空，旧版写组设置保留未知根字段。见 `provider-group/store.ts`、`bindings.ts`、`managementScope.ts` 与 `__tests__/stores.test.ts` |
 | 供应商组：本机组的绑定解除记录 | 复用 `userData/owners/<账号>/provider-group-bindings.json` 的可选 `released`，按任务 id 只记供应商 id 与解除时间，不含消息、凭证或用户身份。删组或移出组员时，与对应绑定删除共用文件锁和原子替换；账号切换前已提交的两部分一同保留。旧文件缺字段视为空，旧版写绑定保留未知根字段，升级后解除记录优先于旧版恢复的绑定；显式重新分配给同一个组时原子清除记录。其他解除路径仍读写 `provider-group-released.json`，读方合并两处记录；损坏绑定文件保留并拒绝覆写。见 `provider-group/bindings.ts` 与 `__tests__/stores.test.ts` |
@@ -219,7 +219,7 @@ refresh 与 relay 自救节流。在途 refresh 尚未返回时收到的恢复�
 | 供应商按使用方的用量 | `userData/owners/<账号>/provider-usage-by-party.json`，按（日期、供应商、使用方、设备 id、组内电脑的键、Agent、模型）聚合 token 与轮次。使用方：本机、同账号另一台电脑、经同账号组所在电脑转来的受邀者任务、本机经另一台电脑的组在别的组内电脑上运行的（只用来报告给那台组所在电脑）、同账号电脑报告来的（每次报告整体替换那台从某天起的行）；没有使用方字段的旧行按设备 id 推出。原子替换写入，保留 400 天；只含供应商 id、设备 id、组内电脑的键与模型名，不含对话或凭证。按账号存放（供应商 id 在不同账号下会重复），从开始记录起不补历史 |
 | macOS 菜单栏余量设置 | `userData/menubar-settings.json`，本机偏好：是否显示、来源顺序与显隐、菜单栏文字、快见底通知、隐藏个人信息、统计范围；只含供应商 id，不含凭证或用量数值 |
 | macOS 菜单栏 Cindy 余额样本 | `userData/owners/<账号>/menubar-credit-samples.json`，只记录观测到的余额数值与时间（按区域与币种分组），用于估算日均消耗；保留 30 天、原子替换写入，不含凭证或账号标识 |
-| 云端伙伴同步状态 | `userData/owners/<账号>/companion-cloud/<sha256(端点\n主人 actor id)>.json`，只记伙伴的云端 actor id、1:1 房间 id、对话导入游标（本机消息时间与 id）、已上传资料的内容哈希与版本号、是否已交出主力电脑（本机副本隐藏、不跑例行任务）、接管后待重建上下文的标记；原子替换写入，读不出时从空开始并向服务器重新核对，不含凭证、消息正文或资料正文。见 `main/companion-cloud/state.ts` |
+| 云端伙伴同步状态 | `userData/owners/<账号>/companion-cloud/<sha256(端点\n拥有者 actor id)>.json`，只记伙伴的云端 actor id、1:1 房间 id、对话导入游标（本机消息时间与 id）、已上传资料的内容哈希与版本号、是否已交出主力电脑（本机副本隐藏、不跑例行任务）、接管后待重建上下文的标记；原子替换写入，读不出时从空开始并向服务器重新核对，不含凭证、消息正文或资料正文。见 `main/companion-cloud/state.ts` |
 | macOS 菜单栏 helper（开发构建） | `userData/menubar/`，开发时由 `swiftc` 编译的 helper 及其 wordmark 图片和源码哈希；打包版改用 `resources/tools/menubar/`，不在 userData 落盘 |
 | 供应商分享：受邀者会话登记 | `userData/remote-agent/guest-sessions.json`（控制端摘要 → 本机侧任务与原生会话 id），只用来限制受邀者只能恢复自己的会话，并在分享删除时精确清理影子工作区、附件与会话记录 |
 | 供应商分享：跨区域标记 | `userData/remote-agent/provider-share-regions.json`，账号摘要 → 对方区域；**不含凭证**。跨区连接凭证只在内存里，用新身份名片重新换取；没有标记的账号从不联系对方区域 |

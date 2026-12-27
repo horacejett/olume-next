@@ -507,7 +507,7 @@ export function buildMemberTurnPrompt(input: {
 }): string {
   const lines = [
     `[${BRAND_NAME} group chat "${input.groupName.replace(/["\\\r\n]/g, ' ')}"]`,
-    `You are ${input.botName}, one participant in this group chat with the user (your owner)${
+    `You are ${input.botName}, one participant in this group chat with the user${
       input.peerNames.length > 0 ? ` and your teammates ${input.peerNames.join(', ')}` : ''
     }.`,
   ];

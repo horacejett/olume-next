@@ -81,7 +81,7 @@ export const TELEGRAM_TOOLS_HINT =
   '本轮可直接用 cindy_telegram_bot 工具操作 Telegram Bot API(发文字 / 媒体 / 投票、表情、置顶、下载对方发来的文件、群信息、call_api 任意方法), 默认目标就是本条所在对话。';
 
 export interface TelegramAdapterOptions {
-  /** 伙伴自有连接: 不注入设置页人格, 私聊按主人 / 外部用户分落点。 */
+  /** 伙伴自有连接: 不注入设置页人格, 私聊按用户 / 外部用户分落点。 */
   companionBotId?: string;
   /**
    * 全响应(ambient)群消息的前置判定器(辅助模型链)。不给 = 每条都起轮次, 由主模型
@@ -137,7 +137,7 @@ export function buildTelegramAdapter(
     terminalReactionEmoji: (kind) => (kind === 'error' ? '👎' : null),
     // /project: 从 Telegram 把当前会话切到 desktop 项目目录(bot 原生会话)。
     projectSwitching: true,
-    // 伙伴自有连接: 主人私聊进主任务; 群 / topic 按 lane 一条专线。
+    // 伙伴自有连接: 本人私聊进主任务; 群 / topic 按 lane 一条专线。
     // guest-dm 路由保留兼容旧专线；新陌生私信由 transport 在派发前拒绝。
     companionLane: (userId) => {
       const lane = decodeTelegramLaneUserId(userId);
@@ -196,8 +196,8 @@ export function buildTelegramAdapter(
     // DM(无 speaker)不挂, owner 私聊保持全速。
     turnPermissionPolicyFor: (event) => {
       if (!event.speaker) return undefined;
-      // 伙伴自有 bot(2026-10-16 Chris 裁决): 伙伴设置里的权限档是唯一开关。主人触发
-      // 的轮次不另挂策略; 成员 / 外部用户触发的轮次只在破坏性动作上要主人确认。
+      // 伙伴自有 bot(2026-10-16 Chris 裁决): 伙伴设置里的权限档是唯一开关。用户触发
+      // 的轮次不另挂策略; 成员 / 外部用户触发的轮次只在破坏性动作上要用户确认。
       if (companion) {
         return event.speaker.isOwner
           ? undefined
@@ -211,7 +211,7 @@ export function buildTelegramAdapter(
     // 冒泡到 host，逐轮强确认策略无法兑现；owner 触发时取缔策略，避免 provider
     // 启动前报不支持。非 owner 仍保留策略并 fail-closed，不能借同一群任务的
     // Full access 直接驱动工具。其它权限档与群上下文隔离都不受影响。
-    // 伙伴自有 bot: 完全访问是主人对这个伙伴的明确授权, 三种 Agent 在该档下都
+    // 伙伴自有 bot: 完全访问是用户对这个伙伴的明确授权, 三种 Agent 在该档下都
     // 无法兑现逐轮策略, 成员触发的轮次同样取缔策略而不是拒跑 —— 要成员动手前
     // 必须确认, 把伙伴设成 Auto 或 Ask。
     turnPolicyOptionalForMode: (mode, policy) =>
@@ -226,7 +226,7 @@ export function buildTelegramAdapter(
       ) return undefined;
       const provider = `telegram-personal:${event.contextId}`;
       return {
-        // 跨 lane 检索只给通过主人身份检查的 DM。
+        // 跨 lane 检索只给通过用户身份检查的 DM。
         // 群轮次一律 lane-only —— 与上面 turnPermissionPolicyFor 的 2026-07-30
         // 裁决同一信任模型: 群窗口/引用块把成员可控文本注入 owner 触发的轮次,
         // 注入可借 owner 轮次把其它 lane 的历史检索出来回帖泄漏。owner 要跨
@@ -237,15 +237,15 @@ export function buildTelegramAdapter(
         lane: lane ? { provider, chatId: lane.chatId, threadId: lane.threadId } : null,
       };
     },
-    // 群里发言人已由 prepareAgentTurnText 的 `[发言人]` 行写明(含主人标记), 渠道说明不再重复。
-    // 私聊按 lane 判定，兼容带 speaker 的旧访客专线，保留非主人身份。
+    // 群里发言人已由 prepareAgentTurnText 的 `[发言人]` 行写明(含用户标记), 渠道说明不再重复。
+    // 私聊按 lane 判定，兼容带 speaker 的旧访客专线，保留非绑定用户身份。
     channelNoteSourceFor: (event) => ({
       ...(decodeTelegramLaneUserId(event.senderId)
         ? imChannelNoteSourceFromEvent(event, { omitSender: true })
         : imChannelNoteDirectSourceFromEvent(event)),
       toolsHint: TELEGRAM_TOOLS_HINT,
     }),
-    // cindy_telegram_bot 的逐轮作用域: 目标 chat 就是触发消息所在的 chat; 触发者是不是主人
+    // cindy_telegram_bot 的逐轮作用域: 目标 chat 就是触发消息所在的 chat; 触发者是不是用户
     // 由 Main 校验过的 speaker / owner id 决定(不来自模型参数)。transport 就是这条连接自己。
     channelToolScopeFor: (event): TelegramToolScope => {
       const lane = decodeTelegramLaneUserId(event.senderId);
@@ -331,7 +331,7 @@ export function buildTelegramAdapter(
       const speakerLine = event.speaker
         ? `[发言人] ${sanitizeSpeakerText(event.speaker.name)}` +
           (event.speaker.username ? ` (@${sanitizeSpeakerText(event.speaker.username)})` : '') +
-          ` · id:${event.speaker.id}${event.speaker.isOwner ? ' · 主人' : ''}\n`
+          ` · id:${event.speaker.id}${event.speaker.isOwner ? ' · 绑定用户' : ''}\n`
         : '';
       // 顺序: 群窗口(较远的背景) → 引用块(直接相关) → 发言人 → 用户正文。
       return {

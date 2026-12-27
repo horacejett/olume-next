@@ -527,9 +527,9 @@ function registerStartSessionTaskEntry(
             ...(result.completionDestination ? { completion_destination: result.completionDestination } : {}),
             guidance:
               (result.completionDestination === 'group'
-                ? 'This task lives in this group: its card is being posted here, and anything it needs confirmed plus its final result are sent here as your own messages (only if the group can no longer take them do they go to your owner privately). Tell the group briefly what you started; do not claim the card or result is already here. '
+                ? 'This task lives in this group: its card is being posted here, and anything it needs confirmed plus its final result are sent here as your own messages (only if the group can no longer take them do they go to the user privately). Tell the group briefly what you started; do not claim the card or result is already here. '
                 : result.completionDestination === 'private'
-                  ? 'This older group cannot carry task messages: anything the task needs confirmed and its final result go to your owner\'s private chat with you, not here. Tell the group briefly what you started and that the result will reach your owner privately. '
+                  ? 'This older group cannot carry task messages: anything the task needs confirmed and its final result go to the user\'s private chat with you, not here. Tell the group briefly what you started and that the result will reach the user privately. '
                   : '') + "The task card tracks progress and the result will return automatically. Do not start it again. Treat model_route and task/session ids as internal bookkeeping; do not echo them or the delegated instruction in ordinary replies unless the user asks for these details.",
           })
         : errorPayload(result.errorCode, result.message);
@@ -546,7 +546,7 @@ function registerSendToAgentEntry(
   if (!deps.botMessaging) return;
   if (deps.botMessaging.sendToUser) registry.register({
     name: 'send_to_user', category: 'bots',
-    description: 'From a group, send a private message to your owner in this same teammate’s main chat. Use when your owner explicitly asks for a private reply. The host resolves the recipient; this does not call yourself, wake another model, or message an arbitrary group member. Other members’ group tool grants do not authorize this action. In the main private chat, reply normally. Reuse idempotency_key when retrying the same message. A saved receipt does not mean the user has read it.',
+    description: 'From a group, send a private message to the user in this same teammate’s main chat. Use when the user explicitly asks for a private reply. The host resolves the recipient; this does not call yourself, wake another model, or message an arbitrary group member. Other members’ group tool grants do not authorize this action. In the main private chat, reply normally. Reuse idempotency_key when retrying the same message. A saved receipt does not mean the user has read it.',
     inputShape: { message: z.string().trim().min(1).max(16000), idempotency_key: z.string().regex(/^[\w-]{8,100}$/) },
     handler: async ({ message, idempotency_key }) => {
       const callerSessionId = resolveLiziMcpSessionContext(sessionCtx).sessionId;

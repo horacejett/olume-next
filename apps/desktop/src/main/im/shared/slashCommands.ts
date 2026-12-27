@@ -274,7 +274,7 @@ export function createSlashHandlers(
           await safeSendText(ctx, threadUi.newDeprecated);
           return true;
         }
-        // 连接已交给伙伴: 群 / 话题换一条新专线; 主人私聊不轮换伙伴主任务。
+        // 连接已交给伙伴: 群 / 话题换一条新专线; 本人私聊不轮换伙伴主任务。
         // 只有未绑定的连接才创建通道任务。已绑定的 BOT 暂时不可用时保留原归属。
         // `/ctr` 接管中仍按原有 `/new` 处理(它会顺带结束接管)。
         if (

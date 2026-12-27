@@ -1,7 +1,7 @@
-# MCP Apps 接入与验证
+# 交互视图 接入与验证
 
-Cindy 实现通用 MCP Apps Host。业务服务器按官方协议提供工具与 HTML 资源，
-可以使用官方 MCP Apps SDK，也可以自行实现标准消息；无需修改 Cindy 前端，
+Cindy 实现通用 交互视图 Host。业务服务器按官方协议提供工具与 HTML 资源，
+可以使用官方 交互视图 SDK，也可以自行实现标准消息；无需修改 Cindy 前端，
 也无需把页面做成 Cindy `.cindy` 插件。
 基准为 [官方 `2026-01-26` 规范](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)，
 Host 与 View 互操作使用 `@modelcontextprotocol/ext-apps@1.7.5`，MCP SDK 保持现有 1.x。
@@ -28,7 +28,7 @@ Host 与 View 互操作使用 `@modelcontextprotocol/ext-apps@1.7.5`，MCP SDK �
 | App 调工具                | 只连接产生该卡片的 MCP server；复用任务权限卡；发起审批前、审批后与结果返回前再次核对归属、清空与配置                                              | 可见性 / owner / 撤销 / IPC 回归 |
 | MCP 资源与通知            | 转发 resources/read/list/templates、工具列表、prompts/list 与 list_changed；不开放任意 server 或 endpoint                                          | 官方 SDK、连接和操作测试         |
 | `ui/open-link`            | 仅 http/https，无内嵌凭证；在当前查看设备的系统浏览器打开，失败返回 RPC 错误                                                                       | controller / Host / URL 单测     |
-| `ui/message`              | 支持 text、resourceLink；原生命令转为普通文字，历史保留原文；保留 user role 和真实 App 来源，不作为主人授权；入队及最终派发前重新核验卡片和 View   | 官方 SDK 互操作、来源与发送回归  |
+| `ui/message`              | 支持 text、resourceLink；原生命令转为普通文字，历史保留原文；保留 user role 和真实 App 来源，不作为用户授权；入队及最终派发前重新核验卡片和 View   | 官方 SDK 互操作、来源与发送回归  |
 | `ui/update-model-context` | 支持 text、structuredContent；按 View 替换最新值，不启动模型；下次发送或插话附加外部应用上下文，接受后消费这份快照，失败保留；不进入 system prompt | 官方 SDK、发送链回归             |
 | 显示模式 / 尺寸           | Desktop inline+fullscreen，Mobile inline；返回实际模式；size-changed 调整高度；Host context 同步模式变化                                           | 互操作、controller 生命周期      |
 | 主题 / 环境               | Light/Dark、CSS variables、locale、时区、尺寸和设备能力通过 Host context 传递                                                                      | Electron 中主题切换、类型检查    |
@@ -55,7 +55,7 @@ HTML、preload 返回值或 JavaScript Request。顶层 Renderer 的 message/pol
 与标准 `ui/request-display-mode` 成功后的模式同步。
 远程 Desktop 的专用本机入口仅允许打开、取消、环境和显示状态及关闭；Main 取得远端文档后
 绑定本机账号、窗口、任务、设备和远端 View，只将真实 frame 的请求转发到既有 device-link。
-通用 `deviceLink.invoke` 不再转发 MCP Apps channel，Renderer 也不能提供远端 HTML、
+通用 `deviceLink.invoke` 不再转发 交互视图 channel，Renderer 也不能提供远端 HTML、
 重绑 View 或直接打开 App 外链。外链只能来自 Main 保存的轮询事件，在执行 Host 明确复核
 该 `linkId` 后由查看端 Main 打开。关闭期间保留 frame；窗口重载/崩溃仅取消和回收本窗口的
 加载及 View。短暂断连只重试该 View 的读取轮询，最多 30 秒，不重放工具/消息，不重置
@@ -111,8 +111,8 @@ SSH 远端使用既有认证桥和 Session instance 路由；只暴露实际配�
 仍拒绝无关的本机 MCP。伙伴的自定义 server 还需出现在冻结的工具装配名单里。
 设备互联和手机端只负责显示与转发，不下放凭证。远程调用授权已做 loopback 回归；
 尚未验证真实 SSH 主机与真机 Mobile 的端到端行为。
-共享任务访客在 Desktop 和 Mobile 只显示卡片名称、已保存结果中的 text 块和主人专属
-操作说明，不挂载交互 View、不请求 MCP Apps channel；没有文字结果时仍保留名称与说明。
+共享任务访客在 Desktop 和 Mobile 只显示卡片名称、已保存结果中的 text 块和任务发起人专属
+操作说明，不挂载交互 View、不请求 交互视图 channel；没有文字结果时仍保留名称与说明。
 历史、增量推送和离线队列在 Host 的共享访客 wire 边界统一投影为仅含版本、名称和公开
 文本的 `mcpAppHistory`；不下发调用参数、服务器身份、schema、structuredContent、
 View-only `_meta`、嵌入资源或未知附加字段，持久化的房主完整记录不变。房主本机及同账号远控
@@ -147,7 +147,7 @@ Host 最多保留 256 份待发送上下文；达到条数上限或任务聚合�
 回归见 `contextBudget.test.ts`。发送与插话在实际派发前重新核验快照对应的卡片、账号与
 MCP 配置；普通发送在 metadata、附件及视觉准备后再次复核，插话也覆盖视觉准备后的
 边界。复核不消费上下文，派发失败保留仍合法的更新，接受后只消费本次捕获值。
-只复核 App 上下文时保留原有主人意图，不把外部 App 文本提升为授权；宿主明确返回的
+只复核 App 上下文时保留原有用户意图，不把外部 App 文本提升为授权；宿主明确返回的
 空意图仍会清除旧授权。回归见 `makerSendTransaction.test.ts`、
 `pluginTaskAuthorshipWiring.test.ts` 与 `packages/maker-core/src/session.origin.test.ts`。
 Host 资源加载最多 90 秒，远程打开
@@ -204,7 +204,7 @@ pnpm.cmd --filter desktop mcp-apps:mock --raw
 
 同样输出随机 loopback HTTP/SSE 地址；添加为普通自定义 MCP 后调用 `open_metrics`。
 看板的 View 只使用标准 JSON-RPC/postMessage，不依赖 Cindy API 或官方 View SDK；
-服务器使用普通 MCP SDK 的低层 handler，不使用 MCP Apps 注册 helper。
+服务器使用普通 MCP SDK 的低层 handler，不使用 交互视图 注册 helper。
 它与申请表复用同一生产 Host，覆盖分页发现、blob HTML、resources/list metadata、
 App-only 刷新、完整工具结果、模型上下文、消息、显示模式和尺寸通知。
 测试还使用 text HTML、read-level metadata 和旧 `ui/resourceUri` 组合验证兼容读取。

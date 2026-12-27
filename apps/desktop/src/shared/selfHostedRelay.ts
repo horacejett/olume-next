@@ -24,10 +24,10 @@ export type SelfHostedRelayCommand =
   /** 生成一次性加入链接(10 分钟有效)。 */
   | { type: 'create-join-link' }
   | { type: 'decide'; requestId: string; approve: boolean }
-  /** 加入别的中转:粘贴主人电脑给出的加入链接。 */
+  /** 加入别的中转:粘贴主机给出的加入链接。 */
   | { type: 'join'; link: string }
   | { type: 'cancel-join' }
-  /** 切回 OLUME 官方中转(成员退出中转;主人停用本机中转;服务器上的中转继续运行)。 */
+  /** 切回 OLUME 官方中转(成员退出中转;用户停用本机中转;服务器上的中转继续运行)。 */
   | { type: 'use-official' }
   /**
    * 部署到自己的服务器(经已配置的 SSH 主机)。`address` 是其他设备访问用的域名或公网 IP,证书签给它。
@@ -118,7 +118,7 @@ export type SelfHostedRelayErrorCode =
   | 'EXTERNAL_URL_REQUIRED'
   /** 申请里的配对证明对不上这台电脑生成的加入链接:不能同意。 */
   | 'PAIR_PROOF_INVALID'
-  /** 只有主人电脑能做这件事。 */
+  /** 只有所有者电脑能做这件事。 */
   | 'NOT_OWNER'
   /** 已有部署任务在进行。 */
   | 'BUSY'

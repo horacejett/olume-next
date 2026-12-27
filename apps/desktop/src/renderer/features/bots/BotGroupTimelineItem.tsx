@@ -141,7 +141,7 @@ function BotGroupMessageText({ attachments, content, mentionLabels, members, men
 
 // ---- Pieces ----------------------------------------------------------------------------
 
-/** Quiet pill after an author name (负责人, 第 k 步, 某某的主人). */
+/** Quiet pill after an author name (负责人, 第 k 步, 某某的用户). */
 export function BotGroupNameTag({ children }: { children: ReactNode }) {
   return (
     <span className="inline-flex min-h-[18px] max-w-[12rem] shrink-0 select-none items-center truncate rounded-full bg-[var(--surface-chip)] px-1.5 py-px text-11 font-medium leading-tight text-[var(--text-secondary)]">
@@ -167,11 +167,11 @@ export interface BotGroupTimelineItemProps {
   message: BotGroupTimelineMessage;
   /** Same author as the row above within five minutes: no avatar or name. */
   continued: boolean;
-  /** Author name as this reader sees it (`伙伴名 (主人昵称)` where it applies). */
+  /** Author name as this reader sees it (`伙伴名 (所属用户昵称)` where it applies). */
   authorName: string;
   /** Avatar identity of the author (the organizer on a 安排卡). */
   avatar?: { name: string; avatar: string | null; avatarUrl?: string | null; avatarColor: string | null };
-  /** Bots a human author brought into the group: 「某某的主人」. */
+  /** Bots a human author brought into the group: 「带了某某」. */
   ownerOf?: string;
   /** 「第 k 步」 on a step hand-off. */
   stepNumber?: number;

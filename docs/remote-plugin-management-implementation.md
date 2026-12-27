@@ -785,9 +785,9 @@ preload/Main/device-link/v3 加密链路。目标 source 副本的 Git HEAD 不�
 
 ### 同步主干后的复验
 
-- 合并 canonical main `ae54765a3`。唯一冲突是 `device-link/ipc.ts` 的导入：保留本分支的原生确认框导入，同时保留主干 MCP Apps 常量及普通桥拒绝 App RPC 的边界；未改变任一执行路径。
+- 合并 canonical main `ae54765a3`。唯一冲突是 `device-link/ipc.ts` 的导入：保留本分支的原生确认框导入，同时保留主干 交互视图 常量及普通桥拒绝 App RPC 的边界；未改变任一执行路径。
 - 主干新增依赖按其原锁文件安装，不把 staged 上游依赖当作本 PR 新增依赖。设计台账原生成器复核通过，人工区与自动合并结果一致；23 个 Skill 源码 SHA-256 均未改变。
-- 合并后 [19 文件 / 274 项](assets/remote-plugin-management/skills-merged-desktop-test-files.json)通过（原技能 14 文件及远程资源、原生确认、IPC 诊断、MCP Apps IPC），Desktop 类型检查、冲突文件 ESLint、设计台账与文档检查通过。
+- 合并后 [19 文件 / 274 项](assets/remote-plugin-management/skills-merged-desktop-test-files.json)通过（原技能 14 文件及远程资源、原生确认、IPC 诊断、交互视图 IPC），Desktop 类型检查、冲突文件 ESLint、设计台账与文档检查通过。
 - A 从合并后的 worktree 重新启动，`DESKTOP_DEV_VERDICT=ready`；B 保持本轮技能修复 Host。实际 A→B 复验公开 24→48、组织首屏 24、已装 58，重新拍摄并目检市场 Light/Dark 与 B 已装列表，恢复原 Dark。仅继续只读复验，不重复下载或改用户全局技能。
 
 ### 技能页常驻目标提示（2026-10-16 补充）

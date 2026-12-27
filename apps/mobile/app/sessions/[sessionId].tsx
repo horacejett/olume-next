@@ -9643,7 +9643,7 @@ function SessionScreenContent() {
     requestAnimationFrame(() => composerInputRef.current?.focus());
   }, [applyComposerDocument, canUseComposer, currentSession, deviceId, messages, sessionId]);
 
-  // 伙伴近况里点一条待办：作为待办引用放进输入框，主人写一句话交代，伙伴按话更新它。
+  // 伙伴近况里点一条待办：作为待办引用放进输入框，用户写一句话交代，伙伴按话更新它。
   const quoteTodoInComposer = useCallback((todo: { id: string; title: string }) => {
     if (!canUseComposer || !companionResource) return;
     const node = todoReferenceComposerNode({ botId: companionResource.ref.id, todoId: todo.id, title: todo.title });

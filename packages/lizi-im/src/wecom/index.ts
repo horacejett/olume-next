@@ -109,7 +109,7 @@ export interface WecomIMOptions {
    * 第二份实例必须关掉, 由宿主自己的 IPC 按实例分发。
    */
   ipc?: boolean;
-  /** 宿主逐群授权，仅限已绑定主人的群聊，默认只接受主人。 */
+  /** 宿主逐群授权，仅限已绑定用户的群聊，默认只接受绑定用户。 */
   admitMember?: (chatId: string) => boolean;
 }
 
@@ -247,7 +247,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     };
   }
 
-  /** TOFU 认定的主人(首个私聊发言人); 还没人私聊过时为空串。 */
+  /** TOFU 认定的用户(首个私聊发言人); 还没人私聊过时为空串。 */
   getOwnerUserId(): string {
     return this.ownerUserId;
   }
@@ -257,7 +257,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   }
 
   /**
-   * 直接认定主人(不等首个私聊): 宿主把设置页那份个人 bot 移给伙伴时带上原主人,
+   * 直接认定用户(不等首个私聊): 宿主把设置页那份个人 bot 移给伙伴时带上原用户,
    * 避免 TOFU 在迁移后换人。写不进安全存储时返回 false, 内存态不变。
    */
   presetOwnerUserId(ownerUserId: string): boolean {
@@ -1448,7 +1448,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       ...(quoted ? { replyContext: quoted } : {}),
     };
     if (sender === "owner") {
-      // 宿主的文本审批按群 lane 等待，群成员不能替主人作答。
+      // 宿主的文本审批按群 lane 等待，群成员不能替绑定用户作答。
       if (event.text.trim() && event.attachments.length === 0 &&
         [...this.textInterceptors].some((handler) => handler(event))) return;
       if (body.from.userid === owner) this.inboundFileSendScopes.set(event, current);

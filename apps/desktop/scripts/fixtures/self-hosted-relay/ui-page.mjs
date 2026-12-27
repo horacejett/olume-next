@@ -19,7 +19,7 @@ export default {
     default: { about: '官方中转与三个自建入口' },
     host: { about: '本机中转端口校验与启用' },
     join: { about: '加入等待与取消' },
-    owner: { about: '主人查看并审批新设备' },
+    owner: { about: '用户查看并审批新设备' },
     export: { about: '键盘发起当前中转的初始化文件导出并显示保存错误', data: { relayId } },
     incomplete: { about: '未完成部署时无导出入口', data: { relayId } },
     failed: { about: 'SSH 部署证书失败提示' },

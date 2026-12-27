@@ -1034,7 +1034,7 @@
       "factFiles": "你的專案檔案和指令仍在你自己的電腦上執行",
       "factFilesDetail": "由你的任務權限把關",
       "factPrivacy": "對話內容和 Agent 讀取的檔案內容會經過 {{name}} 的電腦，並儲存在實際執行任務的那台電腦上",
-      "factPrivacyDetail": "{{name}} 和需要同意你使用的其他電腦主人只會看到你的暱稱和頭像",
+      "factPrivacyDetail": "{{name}} 和需要同意你使用的其他電腦擁有者只會看到你的暱稱和頭像",
       "factApproval": "傳送申請後，需要 {{name}} 同意才會生效",
       "factApprovalDetail": "{{name}} 可以隨時關閉或刪除這個分享",
       "send": "傳送申請",
@@ -4896,7 +4896,7 @@
         "note": "已繫結當前掃碼使用者，其他人私聊會被自動忽略。",
         "serviceLabel": "服務",
         "appIdLabel": "App ID",
-        "ownerLabel": "主人",
+        "ownerLabel": "已繫結使用者",
         "ownerWaiting": "等待首次私聊繫結",
         "reconnect": "重新連線 {{service}} 機器人",
         "clear": "解綁"
@@ -4925,7 +4925,7 @@
       "clearAria": "解綁 IM 機器人",
       "clearConfirm": {
         "title": "解綁 IM 機器人？",
-        "description": "解綁後將斷開 WebSocket 連線，並刪除本機儲存的 App ID / App Secret / 主人 openId。如需重新使用，需要重新建立或重新填寫憑證。",
+        "description": "解綁後將斷開 WebSocket 連線，並刪除本機儲存的 App ID / App Secret / 綁定使用者 openId。如需重新使用，需要重新建立或重新填寫憑證。",
         "confirm": "解綁",
         "cancel": "取消"
       },
@@ -5416,9 +5416,9 @@
       },
       "connected": {
         "heading": "釘釘機器人已連線",
-        "ownerBound": "主人已繫結；私聊或在群裡 @ 機器人即可開始。",
-        "waitingOwner": "請先私聊機器人，第一位私聊者會安全繫結為主人。",
-        "ownerLabel": "主人使用者 ID",
+        "ownerBound": "使用者已繫結；私聊或在群裡 @ 機器人即可開始。",
+        "waitingOwner": "請先私聊機器人，第一位私聊者會安全繫結為專屬使用者。",
+        "ownerLabel": "已繫結使用者 ID",
         "notBound": "等待首次私聊"
       },
       "appKeyLabel": "Client ID",
@@ -5428,14 +5428,14 @@
       "appSecretSavedPlaceholder": "已安全儲存；留空可直接重新連線",
       "showSecret": "顯示 Client Secret",
       "hideSecret": "隱藏 Client Secret",
-      "formHint": "憑證僅加密儲存在本機；連線後首次私聊會繫結主人。",
+      "formHint": "憑證僅加密儲存在本機；連線後首次私聊會繫結使用者。",
       "errorHint": "連線失敗，請檢查憑證、Stream 模式和網路後重試。",
       "connect": "連線",
       "reconnect": "重新連線",
       "disconnect": "解綁",
       "disconnectConfirm": {
         "title": "解綁釘釘機器人？",
-        "description": "解綁後會斷開連線，並清除本機儲存的 Client ID、Client Secret 和主人繫結。",
+        "description": "解綁後會斷開連線，並清除本機儲存的 Client ID、Client Secret 和使用者繫結。",
         "confirm": "解綁",
         "cancel": "取消"
       },
@@ -5444,7 +5444,7 @@
         "step1": "在釘釘開放平臺建立企業內部應用，並新增機器人能力。",
         "step2": "為機器人啟用 Stream 模式，併發布應用版本。",
         "step3": "從應用憑證頁複製 Client ID 和 Client Secret，填入上方。",
-        "step4": "連線成功後先私聊機器人完成主人繫結；群聊中需要 @ 機器人。",
+        "step4": "連線成功後先私聊機器人完成使用者繫結；群聊中需要 @ 機器人。",
         "openPortal": "開啟釘釘開放平臺 ↗"
       }
     },
@@ -6591,7 +6591,7 @@
         },
         "join": {
           "title": "加入別的中繼",
-          "hint": "貼上主人電腦上「新增裝置」給出的加入連結，等對方同意後自動切換。",
+          "hint": "貼上主機上「新增裝置」給出的加入連結，等對方同意後自動切換。",
           "placeholder": "貼上加入連結",
           "submit": "加入",
           "connecting": "正在連線中繼…",
@@ -6651,7 +6651,7 @@
           "BOOTSTRAP_SAVE_FAILED": "無法儲存初始化檔案，請選擇可寫入的位置再試。",
           "INVALID_ADDRESS": "請填寫公網 IP 或網域，不含 http:// 和連接埠。",
           "NO_DEPLOYMENT": "還沒有部署到伺服器。",
-          "OWNER_MISMATCH": "中繼回傳的憑證不是加入連結裡的主人簽發的，可能連到了別人偽造的中繼，已停止加入。"
+          "OWNER_MISMATCH": "中繼回傳的憑證不是加入連結裡的主機簽發的，可能連到了別人偽造的中繼，已停止加入。"
         },
         "deploy": {
           "title": "部署到我的伺服器",
@@ -11093,7 +11093,7 @@
       },
       "migrationPending": "部分舊記錄尚未上傳完成，將自動重試。目前群聊可繼續使用。",
       "memberSeparator": "、",
-      "ownerOf": "{{name}} 的主人",
+      "ownerOf": "帶了 {{name}}",
       "elapsed": {
         "seconds": "{{count}} 秒",
         "minutes": "{{count}} 分鐘",
@@ -11614,11 +11614,11 @@
           "accessUnavailable": "暫時無法驗證權限，請稍後再試。",
           "accessFailed": "無法確認權限變更，請重新整理群組設定後再試。",
           "toolsHint": "本群成員可使用 BOT 現有的工具與私人資料，結果對全群可見。原有操作核准仍有效；撤回會停止進行中的請求，已執行的操作無法撤銷。",
-          "chatHint": "預設僅使用群內訊息，不讀取主人的記憶、私人資料或呼叫工具。",
-          "none": "僅主人可使用",
+          "chatHint": "預設僅使用群內訊息，不讀取使用者的記憶、私人資料或呼叫工具。",
+          "none": "僅使用者可使用",
           "chat": "僅群內交流",
-          "tools": "主人已授權工具與資料",
-          "ownerOnly": "只有 BOT 的主人可以修改此授權。",
+          "tools": "擁有者已授權工具與資料",
+          "ownerOnly": "只有 BOT 的擁有者可以修改此授權。",
           "authorizeTitle": "授權本群使用 {{name}} 的工具與資料？",
           "makeAdmin": "設為管理員",
           "removeAdmin": "取消管理員",
@@ -11654,7 +11654,7 @@
           "unarchive": "取消封存",
           "unarchiveHint": "取消封存後，本群組對所有成員恢復新訊息與 BOT 執行。",
           "archived": "本群已封存，可繼續查看歷史記錄。",
-          "noneHint": "本群只有 BOT 的主人可以讓 BOT 回應。",
+          "noneHint": "本群只有 BOT 的擁有者可以讓 BOT 回應。",
           "companionPermissions": "BOT 權限",
           "configureCapabilities": "工具與授權設定",
           "capabilityScope": "這是 {{name}} 自己的工具與授權，不是僅限本群的設定。"
@@ -11840,7 +11840,7 @@
       "automationInvalid": "自動化定義無法轉換，尚未建立。",
       "itemFailed": "此項未完成，可重試並查看匯入詳情。",
       "chatPartial": "BOT 已建立，但部分資料未完整儲存。以下項目仍需處理；其他內容和對話可以正常使用。",
-      "imBotOwnerMissing": "沒找到主人的使用者 ID，請到 BOT 的「訊息平台」頁把這個機器人連上。",
+      "imBotOwnerMissing": "沒找到綁定使用者的 ID，請到 BOT 的「訊息平台」頁把這個機器人連上。",
       "imBotGatewayRunning": "原本的閘道還在使用這個機器人。先停掉它，再到「訊息平台」頁連線。",
       "imBotInUse": "這個機器人已經在這台電腦上使用了：在 設定 → IM 機器人 裡，或是在另一個 BOT 那裡。",
       "imBotConnectFailed": "沒能連上這個機器人，請到 BOT 的「訊息平台」頁重試。",
@@ -11849,7 +11849,7 @@
       "bots": "訊息機器人",
       "botsNote": "匯入後，{{source}} 裡的這些機器人會停用，由 BOT 接管。",
       "sourceDisabled": "原本已停用",
-      "botOwner": "主人 ID {{id}}"
+      "botOwner": "綁定使用者 ID {{id}}"
     },
     "learning": {
       "memory": "已記住：{{title}}",
@@ -12006,7 +12006,7 @@
         "progressCardHint": "關閉後，不顯示工作進度，任務完成時以新訊息傳送結果。",
         "saveFailed": "沒有儲存成功，請重試。"
       },
-      "externalNote": "Telegram 和飛書/Lark 綁定後只接收主人的私訊。群組依各平台的參與設定接收訊息，工具沿用 {{name}} 的權限。獨立任務共用資料與記憶。",
+      "externalNote": "Telegram 和飛書/Lark 綁定後只接收擁有者的私訊。群組依各平台的參與設定接收訊息，工具沿用 {{name}} 的權限。獨立任務共用資料與記憶。",
       "sharedMemoryNote": "{{name}} 會把這裡和其它對話裡的資訊一起使用。想隔開記憶，請換一個 BOT。",
       "groups": {
         "title": "群組",
@@ -12074,14 +12074,14 @@
           "botIdPlaceholder": "企業微信管理後台裡的 Bot ID",
           "secretLabel": "Secret",
           "secretPlaceholder": "企業微信管理後台裡的 Bot Secret",
-          "ownerHint": "首個私聊這個機器人的人會成為它的主人，按 {{name}} 自己的權限執行。請先建立智慧機器人並開啟長連線。"
+          "ownerHint": "首個私聊這個機器人的人會繫結為該機器人的專屬使用者，按 {{name}} 自己的權限執行。請先建立智慧機器人並開啟長連線。"
         },
         "dingtalk": {
           "appKeyLabel": "Client ID",
           "appKeyPlaceholder": "貼上機器人應用的 Client ID",
           "appSecretLabel": "Client Secret",
           "appSecretPlaceholder": "貼上機器人應用的 Client Secret",
-          "ownerHint": "首個私聊這個機器人的人會成為它的主人，按 {{name}} 自己的權限執行。群組裡被 @ 時才回覆。"
+          "ownerHint": "首個私聊這個機器人的人會繫結為該機器人的專屬使用者，按 {{name}} 自己的權限執行。群組裡被 @ 時才回覆。"
         },
         "discord": {
           "tokenLabel": "Bot Token",
@@ -14309,7 +14309,7 @@
       "viewThread": "檢視 thread 上下文 ({{count}})",
       "memberFromGroup": "{{name}} · 來自 {{platform}} 群組「{{group}}」",
       "memberFromPlatform": "{{name}} · 來自 {{platform}} 群組",
-      "guestFromDm": "{{name}} · 來自 {{platform}} 私訊（非主人）",
+      "guestFromDm": "{{name}} · 來自 {{platform}} 私訊（非綁定使用者）",
       "unknownSender": "群組成員"
     },
     "rewind": {
@@ -14392,15 +14392,15 @@
       "REMOTE_AGENT_BUSY": "那臺電腦上同時執行的任務太多。先結束一些任務後再試。",
       "REMOTE_AGENT_UNSUPPORTED": "那臺電腦上這個 Agent 無法使用。在那臺電腦上安裝或登入後再試，或換一個 Agent。",
       "REMOTE_AGENT_INVALID": "與執行 Agent 的電腦通訊時出錯。請重試；如果持續出現，請把兩臺電腦上的 {{appName}} 都更新到最新版。",
-      "REMOTE_AGENT_PROVIDER_NOT_ALLOWED": "那臺電腦未向你開放這個供應商或所選模型。請讓電腦主人在「遠端與分享」中調整開放範圍，或換一個模型。",
+      "REMOTE_AGENT_PROVIDER_NOT_ALLOWED": "那臺電腦未向你開放這個供應商或所選模型。請讓電腦擁有者在「遠端與分享」中調整開放範圍，或換一個模型。",
       "REMOTE_AGENT_SHARE_PAUSED": "對方已暫停對你的分享，恢復前不能使用這些模型。可以換成其他模型繼續。",
       "REMOTE_AGENT_SHARE_REMOVED": "這個分享已無法使用（對方刪除了分享或你已退出）。可以換成其他模型繼續。",
       "REMOTE_AGENT_SHARE_UNAVAILABLE": "分享的供應商暫時無法使用：對方電腦可能不在線，或對方暫時關閉了分享。可以稍後再試，或換成其他模型繼續。",
       "REMOTE_AGENT_GROUP_USAGE_LIMIT": "此模型的可用帳號已達到用量上限。可改用其他模型，或等配額重置後繼續。",
       "REMOTE_AGENT_GROUP_UNAVAILABLE": "供應商組裡的電腦現在都不能執行這個任務：可能都離線、已暫停分配、正在冷卻，或沒有這個模型。可以到這個供應商的「遠端與分享」頁查看組內電腦。",
       "REMOTE_AGENT_GROUP_FULL": "能執行這個任務的帳號或電腦都已達到並行上限。請等正在執行的任務結束，或在供應商設定中調高上限。",
-      "REMOTE_AGENT_DEVICE_LIMIT": "這台裝置保留的遠端任務數已達上限。可封存暫時不用的任務，或請遠端電腦的主人在「遠端與分享」中提高上限。",
-      "REMOTE_AGENT_TOTAL_LIMIT": "遠端電腦保留的任務總數已達上限。請那台電腦的主人釋放暫時不用的任務，或在「遠端與分享」中提高上限。",
+      "REMOTE_AGENT_DEVICE_LIMIT": "這台裝置保留的遠端任務數已達上限。可封存暫時不用的任務，或請遠端電腦的擁有者在「遠端與分享」中提高上限。",
+      "REMOTE_AGENT_TOTAL_LIMIT": "遠端電腦保留的任務總數已達上限。請那台電腦的擁有者釋放暫時不用的任務，或在「遠端與分享」中提高上限。",
       "REMOTE_AGENT_RESUME_LOST": "之前在那台電腦上的對話沒能接上，Agent 會在沒有之前上下文的情況下繼續。"
     },
     "generatedFiles": {
@@ -16726,14 +16726,14 @@
     "codeField": "驗證碼",
     "filledHint": "已有內容；留空則保持不變。",
     "record": {
-      "doneOn_one": "主人在 {{device}} 完成了 {{count}} 步輸入",
-      "doneOn_other": "主人在 {{device}} 完成了 {{count}} 步輸入",
-      "doneHost_one": "主人在宿主電腦上完成了 {{count}} 步輸入",
-      "doneHost_other": "主人在宿主電腦上完成了 {{count}} 步輸入",
-      "donePhone_one": "主人在手機上完成了 {{count}} 步輸入",
-      "donePhone_other": "主人在手機上完成了 {{count}} 步輸入",
-      "doneElsewhere_one": "主人在另一台裝置上完成了 {{count}} 步輸入",
-      "doneElsewhere_other": "主人在另一台裝置上完成了 {{count}} 步輸入",
+      "doneOn_one": "已在 {{device}} 完成 {{count}} 步輸入",
+      "doneOn_other": "已在 {{device}} 完成 {{count}} 步輸入",
+      "doneHost_one": "擁有者在宿主電腦上完成了 {{count}} 步輸入",
+      "doneHost_other": "擁有者在宿主電腦上完成了 {{count}} 步輸入",
+      "donePhone_one": "已在手機上完成 {{count}} 步輸入",
+      "donePhone_other": "已在手機上完成 {{count}} 步輸入",
+      "doneElsewhere_one": "已在另一台裝置上完成 {{count}} 步輸入",
+      "doneElsewhere_other": "已在另一台裝置上完成 {{count}} 步輸入",
       "done": "代輸入已完成",
       "nothingToFill": "無需輸入，已交還給 Agent",
       "cancelled": "代輸入已取消",
@@ -19402,7 +19402,7 @@
     "autoDetail": "主任務與 Worker 的操作將交由 {{appName}} 自動審批。需要人工確認或遭拒時仍會暫停；這不是完全存取。此選擇儲存到插件 AI 設定，不變更其他任務的全域權限。"
   },
   "groupTools": {
-    "authorizationRequired": "群組授權已失效或不允許此操作，請由 BOT 主人在目前群組重新發起。",
+    "authorizationRequired": "群組授權已失效或不允許此操作，請由 BOT 擁有者在目前群組重新發起。",
     "localPeersOnly": "群組內的私訊只能傳送給本機同帳號 BOT。",
     "ownerChanged": "帳號已切換，請重試。",
     "invalidMessage": "訊息或重試識別碼無效。",
@@ -19459,8 +19459,8 @@
     "sharedTaskReadOnly": "此卡片僅任務擁有者可操作。",
     "retry": "重新載入",
     "loadFailed": "應用程式載入失敗。請檢查連線後重新載入。",
-    "updateRequired": "這台電腦尚不支援 MCP Apps，請更新電腦上的 {{appName}} 後再試。",
-    "appName": "MCP App",
+    "updateRequired": "這台電腦尚不支援互動視圖，請更新電腦上的 {{appName}} 後再試。",
+    "appName": "互動視圖",
     "cardTitle": "{{title}} · $t(mcpApps.appName)",
     "messageSource": "由 $t(mcpApps.appName)「{{name}}」傳送",
     "serverId": "MCP 伺服器 ID：{{id}}",

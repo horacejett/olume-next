@@ -229,7 +229,7 @@ export async function buildFeishuGroupContext(args: {
   lane: FeishuLane;
   triggerMessageId: string;
   question: string;
-  /** 主人 open_id; 主人自己的历史消息不做启发式过滤。 */
+  /** 绑定用户 open_id; 绑定用户自己的历史消息不做启发式过滤。 */
   ownerOpenId?: string | null;
   deps: FeishuGroupContextDeps;
 }): Promise<FeishuGroupContextResult | null> {

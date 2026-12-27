@@ -231,7 +231,7 @@ export function ImDefaultSettingsSection({
   // 的 Agent(如 Pi)无法在「无条件挂逐条权限确认」的渠道(个人微信)使用。不写死 Pi——
   // 未来 Pi 补上该 capability、或新增其它不支持的 Agent 时,此处自动跟随 main 侧
   // 的 capability 真相,不会误警告 / 漏警告。(Telegram / 钉钉仅在群聊挂 policy,
-  // 主人私聊 Pi 可用,设置 UI 不区分群聊/私聊,故不整体警告。)
+  // 用户私聊 Pi 可用,设置 UI 不区分群聊/私聊,故不整体警告。)
   const selectedAgentCaps =
     settings.agentKind === 'claude-code'
       ? cc

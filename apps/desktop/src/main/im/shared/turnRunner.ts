@@ -694,12 +694,12 @@ export interface ImTurnRunner {
   companionBotIdFor?(botContextId: string): string | null;
   /**
    * 连接已交给伙伴时的 `/new`: 群 / 话题 → 归档当前专线并新开一条('rotated');
-   * 主人私聊保持 BOT 主任务。未绑定时沿用通道的 `/new`，解析失败则返回提示。
+   * 绑定用户私聊保持 BOT 主任务。未绑定时沿用通道的 `/new`，解析失败则返回提示。
    * 若处理途中切换账号或绑定目标，中断本次操作。
    */
   rotateCompanionLane?(botContextId: string, userId: string): Promise<'unbound' | 'owner-dm' | 'rotated' | { unavailable: string }>;
   /**
-   * 只读: 连接交给伙伴后这条消息会落到的任务行(主人私聊 → 主任务; 群 / 话题 / 外部
+   * 只读: 连接交给伙伴后这条消息会落到的任务行(本人私聊 → 主任务; 群 / 话题 / 外部
    * 用户 → 专线)。不建行、不恢复主任务; 未交出或还没有这条任务时返回 null。
    * `/settings` 用它报伙伴实际在用的模型, 而不是渠道自己那条确定性会话的默认值。
    */

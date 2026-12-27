@@ -53,7 +53,7 @@ export function redactMessageOriginForSharedGuest(agentMeta: unknown): unknown {
   return hidden ? rest : agentMeta;
 }
 
-/** Strip private attribution and MCP App data from message rows; never mutate stored history. */
+/** Strip private attribution and Interactive view data from message rows; never mutate stored history. */
 export function redactMessageRowForSharedGuest<T>(message: T): T {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return message;
   const record = message as Record<string, unknown>;

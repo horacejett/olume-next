@@ -795,7 +795,7 @@ describe('routine check configuration', () => {
 
   /*
    * 测试价值
-   * - 生产入口与可观察结果：RoutineEngine.ensureBuiltin / put / remove / publish；主人能暂停但删不掉、
+   * - 生产入口与可观察结果：RoutineEngine.ensureBuiltin / put / remove / publish；用户能暂停但删不掉、
    *   改不了宿主内置的「跟进」规则，宿主改模板（正文或模板版本）后已有规则被对齐且保留暂停选择。
    * - Bug／规则依据：docs/product-rules/bot-routines.md「内置跟进例行任务」（只能暂停 / 恢复）。
    * - 现有覆盖缺口：既有用例只覆盖普通规则；builtin 分支（拒删、拒改、对齐模板、保留 enabled）无覆盖。
@@ -818,7 +818,7 @@ describe('routine check configuration', () => {
       expect(await f.engine.publish('github', event('while-paused'))).toEqual({ accepted: 0, duplicate: false });
       const realigned = await f.engine.ensureBuiltin('bot', 'follow-up', { ...input, prompt: 'v2' }, id, 1);
       expect(realigned).toMatchObject({ prompt: 'v2', enabled: false, builtin: 'follow-up', builtinVersion: 1 });
-      // 模板版本递增：正文相同也重写并记下新版本；同版本再 ensure 不产生新 revision。主人暂停后的选择保留。
+      // 模板版本递增：正文相同也重写并记下新版本；同版本再 ensure 不产生新 revision。用户暂停后的选择保留。
       const bumped = await f.engine.ensureBuiltin('bot', 'follow-up', { ...input, prompt: 'v2' }, id, 2);
       expect(bumped).toMatchObject({ builtinVersion: 2, enabled: false, revision: realigned!.revision + 1 });
       expect((await f.engine.ensureBuiltin('bot', 'follow-up', { ...input, prompt: 'v2' }, id, 2))?.revision).toBe(bumped?.revision);
@@ -830,7 +830,7 @@ describe('routine check configuration', () => {
   /*
    * 测试价值
    * - 生产入口与可观察结果：RoutineEngine.put / ensureBuiltin 经同一串行写队列后落地的内置规则（enabled、prompt）。
-   * - Bug／规则依据：docs/product-rules/bot-routines.md「内置跟进例行任务」保留主人的暂停选择；ensureBuiltin 曾在
+   * - Bug／规则依据：docs/product-rules/bot-routines.md「内置跟进例行任务」保留用户的暂停选择；ensureBuiltin 曾在
    *   写队列外读 enabled，排在它前面的暂停写入落地后又被旧值 true 覆盖，规则被悄悄恢复。
    * - 现有覆盖缺口：上一用例的暂停与对齐都逐个 await，测不到两次写入在队列里重叠的时序。
    * - 最小失败输入：暂停（不 await）紧接着宿主对齐新模板。

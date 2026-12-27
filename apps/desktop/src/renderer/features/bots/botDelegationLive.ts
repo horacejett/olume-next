@@ -40,7 +40,7 @@ interface SessionEntry {
  * + 订阅推送的话，一条状态变更会引发 N 次全量拉取。这里把「一个会话一次订阅、一次
  * 拉取、广播给所有卡」收在一处；组件侧只按 delegationId 取自己那行。
  *
- * 数据主人切换（登出 / 切账号）沿用既有 dataOwnerGeneration 守卫丢弃旧结果。
+ * 数据用户切换（登出 / 切账号）沿用既有 dataOwnerGeneration 守卫丢弃旧结果。
  */
 const sessions = new Map<string, SessionEntry>();
 

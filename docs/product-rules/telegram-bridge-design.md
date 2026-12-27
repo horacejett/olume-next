@@ -99,7 +99,7 @@ type TelegramRoundIdentity = {
 内核生成的每个意图还带 `sequence`（同一 `roundId` 单调递增）和 `phase`。adapter 必须
 拒绝不匹配的 `bindingGeneration` / `connectionGeneration`，以及终稿栅栏之后的过程更新。
 
-## 3. 身份、主人、群友和陌生人路由矩阵
+## 3. 身份、用户、群友和陌生人路由矩阵
 
 下表描述**现有行为必须保留**的身份差异；统一的是消息内核，不是权限模型。
 
@@ -112,12 +112,12 @@ type TelegramRoundIdentity = {
 | 个人 bot 群 `always` 的 ambient 消息           | 同一群 lane，`ambient=true`                                                        |                    是（若正文有效） | 同上                                                                       | 不 typing、不打过程表情；模型可用 `NO_REPLY` 静默 |
 | 官方 bot 私聊，已绑定 principal                | `telegram:<principalId>`                                                           |                                  是 | 路由到该 principal 当前 `bindingId` 的 Cindy 桌面；使用官方既有权限口径    | 由绑定桌面驱动过程、交互和终稿                    |
 | 官方 bot 私聊，未绑定 principal                | 无有效 binding                                                                     |                                  否 | 不创建任务、不猜测其他人的桌面                                             | 限频关联/绑定提示                                 |
-| 官方 bot 群内，已绑定 principal 正确 `@`       | 主群 `telegram:group:…:<principal>`；topic `telegram:topic:…:<thread>:<principal>` |                                  是 | 只进入发言者自己的 binding；不把被 @ 的其他群友当主人                      | 回到该群；relay 的其他副本不等于该轮的回答        |
+| 官方 bot 群内，已绑定 principal 正确 `@`       | 主群 `telegram:group:…:<principal>`；topic `telegram:topic:…:<thread>:<principal>` |                                  是 | 只进入发言者自己的 binding；不把被 @ 的其他群友当用户                      | 回到该群；relay 的其他副本不等于该轮的回答        |
 | 官方 bot 群内，未绑定发言者 `@`                | 无有效 binding                                                                     |                                  否 | 不创建任务，不替未绑定用户执行                                             | 限频关联提示；不得把提示当作任务结果              |
 | 官方群友/陌生人普通发言（未触发）              | 可能成为 `group.message` relay 上下文                                              |                                  否 | 只能投给该群已登记且 recipient 代际匹配的桌面；不取得任何 binding 的执行权 | 无主动回复                                        |
 | 官方群 relay 给同群其他已登记桌面              | `group.message` + 精确 `recipient{bindingId,principalId}`                          |  否（除非该桌面随后收到自己的触发） | 只作为本地群窗口/上下文；接收方代际必须精确匹配                            | 通常无 Telegram 出站；不会覆盖别人的终稿          |
 | 任一 bot 的 topic/reply                        | `topicId` 由归属判据决定，裸 thread 只用于投递                                     |                      按上行触发规则 | topic lane 与主群 lane 隔离；普通 reply 不得凭空新建 topic lane            | 终稿沿用原 reply/topic 目标                       |
-| 连接重连、换绑、解绑后迟到帧                   | 原 round 的旧 generation                                                           |                                  否 | fail-closed；不向新主人或新 binding 写消息                                 | 旧过程载体可留在原聊天，但新终稿不能被旧帧覆盖    |
+| 连接重连、换绑、解绑后迟到帧                   | 原 round 的旧 generation                                                           |                                  否 | fail-closed；不向新用户或新 binding 写消息                                 | 旧过程载体可留在原聊天，但新终稿不能被旧帧覆盖    |
 
 ### 3.1 “官方 bot 关联任何被 @ 的人”具体含义
 
@@ -370,9 +370,9 @@ Cindy 这里仍选择“新鲜普通终稿先送达，旧过程载体后清理�
 
 - `recipient.bindingId` 与 `recipient.principalId` 必须同时精确匹配当前 confirmed binding；
   缺一、错一或成员证据过期都丢弃。
-- 官方 task dispatch 的 `principalId` 来自入站发言者，不从客户端传来的 `chatId` 推主人。
+- 官方 task dispatch 的 `principalId` 来自入站发言者，不从客户端传来的 `chatId` 推用户。
 - 解绑、换绑、退群、账号退出和 binding 状态不确定时，停止新出站；保留旧 binding 的状态
-  只用于完成幂等 ACK/清理，不得把答案写给新主人。
+  只用于完成幂等 ACK/清理，不得把答案写给新用户。
 - relay 只做上下文投影，不取得任务执行权；旧 relay 帧不能覆盖新 principal 的终稿。
 - 服务端授权失效代际必须按 binding/principal 隔离；无关 Telegram 用户的绑定、解绑或换绑
   不能让当前操作误报失效。

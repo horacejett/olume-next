@@ -1,12 +1,12 @@
 /**
  * 自建中转服务的桌面端运行时(docs/self-hosted-relay-plan.md)。
  *
- * - 在这台电脑上开启中转(方式 B):Cindy 主进程内运行 `@cindy/device-link-relay`,本机作为主人设备
+ * - 在这台电脑上开启中转(方式 B):OLUME 主进程内运行 `@cindy/device-link-relay`,本机作为所有者设备
  *   连 `http://127.0.0.1:<端口>`;别的设备怎么访问到这台电脑由用户保证,Cindy 只列出本机地址。
- * - 部署到自己的服务器(方式 C):经已配置的 SSH 主机安装同一个中转内核,自动申请证书;本机是主人,
+ * - 部署到自己的服务器(方式 C):经已配置的 SSH 主机安装同一个中转内核,自动申请证书;本机是用户,
  *   远程生成加入链接、审批设备、升级与卸载(selfHostedRelayDeploy.ts)。
- * - 加入别的中转:粘贴主人电脑给出的加入链接 → 申请 → 主人同意 → 保存中转凭证与签名密钥并切换。
- * - 设备签名(§16):主人密钥只在主人电脑;同意加入时主人核对配对证明后签发设备证书。
+ * - 加入别的中转:粘贴所有者电脑给出的加入链接 → 申请 → 用户同意 → 保存中转凭证与签名密钥并切换。
+ * - 设备签名(§16):用户密钥只在所有者电脑;同意加入时用户核对配对证明后签发设备证书。
  *
  * 只接受本机应用窗口的命令,不经设备互联代理。凭证、私钥、加入码、加入链接不写日志。
  */
@@ -207,16 +207,16 @@ export function getState(): SelfHostedRelayState {
   };
 }
 
-// ─── 主人身份 ────────────────────────────────────────────────────────────────
+// ─── 用户身份 ────────────────────────────────────────────────────────────────
 
-/** 新建一份主人身份:凭证与签名私钥只存本机安全存储。 */
+/** 新建一份用户身份:凭证与签名私钥只存本机安全存储。 */
 function createOwnerSecrets(relayId: string): RelaySecrets {
   const secrets = { credential: createDeviceCredential().credential, seed: createRelaySigningKey(crypto).seed };
   writeRelaySecrets(relayId, secrets);
   return secrets;
 }
 
-/** 交给中转初始化的主人信息(哈希、公钥、自签证书),不含秘密。 */
+/** 交给中转初始化的用户信息(哈希、公钥、自签证书),不含秘密。 */
 function ownerInitArgs(relayId: string, secrets: RelaySecrets, name: string) {
   const ownerPublicKey = relayPublicKeyOf(crypto, secrets.seed)!;
   const ownerDeviceId = authManager.getDeviceId();
@@ -238,7 +238,7 @@ function ownerInitArgs(relayId: string, secrets: RelaySecrets, name: string) {
   };
 }
 
-// ─── 本机中转(主人) ─────────────────────────────────────────────────────────
+// ─── 本机中转(所属用户) ─────────────────────────────────────────────────────────
 
 function stopPairing(): void {
   stopPendingPolling();
@@ -257,7 +257,7 @@ async function stopHost(retire: boolean): Promise<void> {
 }
 
 /**
- * 准备本机中转的数据目录与主人身份。主人秘密丢失(钥匙串被清)或数据来自旧版本时重建中转,
+ * 准备本机中转的数据目录与用户身份。所有者密钥丢失(钥匙串被清)或数据来自旧版本时重建中转,
  * 已加入的设备需要重新加入。返回中转 ID。
  */
 async function prepareHostData(dataDir: string, config: RelayConfig): Promise<string> {
@@ -340,9 +340,9 @@ function ensureHost(): Promise<void> {
   return hostStarting;
 }
 
-// ─── 主人管理(本机中转与服务器中转共用) ─────────────────────────────────────
+// ─── 用户管理(本机中转与服务器中转共用) ─────────────────────────────────────
 
-/** 当前作为主人使用的中转的管理入口地址。 */
+/** 当前作为用户使用的中转的管理入口地址。 */
 function ownerBase(): { baseUrl: string; credential: string; relayId: string; seed: string; ownerPublicKey: string } | null {
   const relay = activeSelfHostedRelay();
   const origin = activeRelayOrigin();
@@ -655,7 +655,7 @@ function startJoin(rawLink: string): CommandResult {
       assertOwner();
       // 等待期间换了账号:凭证属于旧账号,不能写进新账号的配置。
       if (abort.signal.aborted || authManager.getCurrentUserId() !== accountUserId) return;
-      // 证书必须出自链接里的主人、发给本机这把公钥;否则中转可能被人替换,不加入。
+      // 证书必须出自链接里的用户、发给本机这把公钥;否则中转可能被人替换,不加入。
       acceptRelayDeviceCert(crypto, link, { relayId: info.relayId, deviceId, publicKey: identity.publicKey, cert: result.cert });
       // 之前加入的中转先退出(不能用 leaveCurrent:它会取消正在进行的这次加入)。
       await leaveMemberRelay();
@@ -732,7 +732,7 @@ function runDeployJob(action: SelfHostedRelayDeployJobView['action'], work: (onS
     .finally(() => { if (isCurrent()) emitChanged(); });
 }
 
-/** 部署或升级。身份(中转 ID、主人秘密)跟着部署记录走:重试与升级都保留它。 */
+/** 部署或升级。身份(中转 ID、用户秘密)跟着部署记录走:重试与升级都保留它。 */
 function deploy(input: { sshHostId: string; address: string; name: string; replaceExisting: boolean }, action: 'deploy' | 'upgrade'): CommandResult {
   const notReady = requireReady();
   if (notReady) return { state: getState(), error: notReady };

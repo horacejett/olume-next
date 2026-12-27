@@ -12,7 +12,7 @@ import { hydrateBotProfileRuntime } from '../botProfileRuntime';
 import type { MakerSessionCreateOpts } from '../sessionRequest';
 import { BOT_IM_CHANNELS_VENDOR_KEY, type BotImChannel } from '../../../shared/botImConnection';
 
-const SOUL = '我是小满，主人的老搭档。\n\n说话简短直接，群里少说话。\n';
+const SOUL = '我是小满，你的老搭档。\n\n说话简短直接，群里少说话。\n';
 
 function seed(
   role: string,
@@ -39,7 +39,7 @@ describe('IM channel lanes hydrate the full Bot profile', () => {
     expect(snapshot?.botId).toBe('bot');
     expect(opts.botRuntimeProfile?.botId).toBe('bot');
     const text = prompt(opts);
-    expect(text).toContain('我是小满，主人的老搭档。');
+    expect(text).toContain('我是小满，你的老搭档。');
     expect(text).toContain('说话简短直接，群里少说话。');
   });
 

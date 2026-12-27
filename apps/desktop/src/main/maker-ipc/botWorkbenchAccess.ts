@@ -7,7 +7,7 @@
  *    以及宿主已把跟进人落到它身上的任务(开任务的伙伴暂停 / 允许交给总调度跟)。别的伙伴开的
  *    任务默认只看不跟(TASK_FOLLOWED_BY_OTHER_BOT);观察层读不到这件任务时,只放行确定没有
  *    伙伴开的本机任务,另一台电脑上的一律不继续。另一台电脑上已观察到的任务不带创建者事实
- *    (被控端任务列表没有归属),总调度照常可以继续——主人裁决(2026-10-17):「别的伙伴开的
+ *    (被控端任务列表没有归属),总调度照常可以继续——用户裁决(2026-10-17):「别的伙伴开的
  *    任务只读」这条边界不跨电脑生效,不为此扩设备互联协议;
  *  - 其它伙伴:只能碰自己开的后台任务(读)或明确接手的任务(读 + 继续),本机。
  * 目录不再授予任何权限;旧 workbench.json 里的项目与判断原样留在磁盘上,不读作授权。
@@ -15,7 +15,7 @@
  * 上述关系只界定观察和候选范围，所有继续还须独立的 Host 行动授权；身份本身不授权写入。
  * 每次调用都在 main 里确定性校验:
  *  1. 调用方 session → 伙伴:只认本机、在用的伙伴主任务(canonical);
- *  2. 本机目标:存在、未删除;不是任何伙伴自己的专线;不是 Orca worker;来源是主人会跟进的那几类;
+ *  2. 本机目标:存在、未删除;不是任何伙伴自己的专线;不是 Orca worker;来源是用户会跟进的那几类;
  *     继续还要求未归档,伙伴自己的后台任务改用 message_session_task;
  *  3. 另一台电脑上的目标:只有总调度伙伴可以,读写都经对方电脑的同一条通路(对方再校验)。
  * 总调度身份查不到(观察层未就绪)时按「不是总调度」处理(fail closed)。
@@ -43,7 +43,7 @@ export interface WorkbenchTargetFacts {
   delegationChild: boolean;
 }
 
-/** 主人会跟进的任务来源:与观察层同一口径(普通任务、插件、IM 渠道、共享、定时任务)。 */
+/** 用户会跟进的任务来源:与观察层同一口径(普通任务、插件、IM 渠道、共享、定时任务)。 */
 const FOLLOWABLE_SOURCES = new Set([
   'desktop', 'plugin', 'feishu', 'slack', 'telegram', 'x', 'discord', 'wechat', 'dingtalk', 'wecom',
   'shared', 'scheduler',
@@ -86,11 +86,11 @@ export interface WorkbenchGrant {
   followedByOtherBot?: string | null;
 }
 
-/** 共享给访客的任务里有账号外的人发的话:伙伴不能经工作台推动它,只能告诉主人。 */
+/** 共享给访客的任务里有账号外的人发的话:伙伴不能经工作台推动它,只能告诉用户。 */
 const sharedTaskNotContinuable: Failure = {
   ok: false,
   errorCode: 'TASK_SHARED_WITH_GUESTS',
-  message: '这件任务共享给了访客,里面有账号外的人发的话;伙伴不能替主人继续它,请告诉主人由他自己处理。',
+  message: '这件任务共享给了访客,里面有账号外的人发的话; BOT 不能替用户继续它,请告诉用户由他自己处理。',
 };
 
 /** 总调度对别的伙伴开的任务默认只看不跟。 */
@@ -100,7 +100,7 @@ export function followedByOtherBotFailure(creatorBotId: string): Failure {
     ok: false,
     errorCode: 'TASK_FOLLOWED_BY_OTHER_BOT',
     message: `这件任务是${who}开的,默认由它自己跟进,你只能读不能继续。`
-      + '需要你接手时告诉主人:可以在那位伙伴的设置里打开「它开的任务也交给你跟进」。',
+      + '需要你接手时告诉用户:可以在那位 BOT 的设置里打开「它开的任务也交给你跟进」。',
   };
 }
 
@@ -141,7 +141,7 @@ export function authorizeWorkbenchTarget(
     return { ok: false, errorCode: 'TASK_NOT_RESPONSIBLE', message: '这件任务不是你开的,也没有交给你跟进' };
   }
   if (target.status !== 'active') {
-    return { ok: false, errorCode: 'TASK_ARCHIVED', message: '这件任务已归档,请让主人先恢复它' };
+    return { ok: false, errorCode: 'TASK_ARCHIVED', message: '这件任务已归档,请让用户先恢复它' };
   }
   if (target.delegationChild && grant.createdByCaller) {
     return {
@@ -191,7 +191,7 @@ export interface BotWorkbenchAccessDeps {
 }
 
 const scopeChanged: Failure = { ok: false, errorCode: 'OWNER_SCOPE_CHANGED', message: '账号已切换,请重试' };
-const actionAuthorizationRequired: Failure = { ok: false, errorCode: 'TASK_ACTION_AUTHORIZATION_REQUIRED', message: '跟进关系只授予观察责任；请先向主人展示目标任务、动作和具体内容并取得授权。' };
+const actionAuthorizationRequired: Failure = { ok: false, errorCode: 'TASK_ACTION_AUTHORIZATION_REQUIRED', message: '跟进关系只授予观察责任；请先向用户展示目标任务、动作和具体内容并取得授权。' };
 const badId: Failure = { ok: false, errorCode: 'INVALID_ARGS', message: '任务 id 格式不对:本机写 id,另一台电脑写 deviceId::sessionId' };
 const remoteNotAllowed: Failure = {
   ok: false,
@@ -347,7 +347,7 @@ export function createBotWorkbenchAccess(deps: BotWorkbenchAccessDeps) {
     },
 
     /**
-     * 渲染层「一眼」点开一件任务时的只读摘录。调用方是主人自己的界面(受信 renderer),
+     * 渲染层「一眼」点开一件任务时的只读摘录。调用方是用户自己的界面(受信 renderer),
      * 仍按同一条规则判定,不让详情视图成为读任意会话的入口。
      */
     async readForOwner(params: { botId: string; taskId: string }) {

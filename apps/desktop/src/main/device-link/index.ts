@@ -2251,7 +2251,7 @@ export function closeRemoteLink(deviceId: string, closeToken?: string): number {
   //   4. 在途建链(登记删除 + closeEpochs 翻代拦 park 中的等待);
   //   5. remoteInvoke / remoteSubscribe 在途调用(经 4 的代次在发送/重开前自败);
   //   6. OAuth 授权事务与本机回调监听(翻代后在后续操作前自败);
-  //   7. MCP App View 的跨调用轮询与清理(绑定打开时的代次，翻代后自败);
+  //   7. Interactive view View 的跨调用轮询与清理(绑定打开时的代次，翻代后自败);
   //   8. 独立文件连接及其排队/协商请求(stopFilePeers 翻代，迟到结果只清理)。
   //   9. 供应商分享的会话升级等待。
   // 新增任何 per-device 重试/恢复机制时必须同步登记到本清单。

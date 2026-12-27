@@ -1,7 +1,7 @@
 /*
  * 测试价值
  * - 生产入口与可观察结果：bot-autonomy-settings-store 的读 / 写 / 恢复默认，结合 resolveSchedulerBotId 得到
- *   主人看到的「自动跟进所有任务」归属：未自定义保持关闭；显式关掉要落盘并跨读保持；
+ *   用户看到的「自动跟进所有任务」归属：未自定义保持关闭；显式关掉要落盘并跨读保持；
  *   恢复默认删除 override。
  * - Bug／规则依据：docs/dev-rules/configuration-and-overrides.md（只存 override，恢复默认 = 删除）；
  *   cindy-bots-runtime.md §6.3「总调度唯一，默认关闭」。
@@ -71,7 +71,7 @@ describe('bot autonomy scheduler setting', () => {
     fs.writeFileSync(file, '{"schedulerBotId": nul');
     expect(readBotAutonomySettingsOverride({ rootPath })).toEqual({ customized: true, schedulerBotId: null });
     expect(effective()).toBeNull();
-    // 坏文件保留给主人检查；恢复默认删掉它，重新跟随默认。
+    // 坏文件保留给用户检查；恢复默认删掉它，重新跟随默认。
     expect(fs.readFileSync(file, 'utf8')).toBe('{"schedulerBotId": nul');
     await resetBotAutonomySettings({ rootPath });
     expect(fs.existsSync(file)).toBe(false);

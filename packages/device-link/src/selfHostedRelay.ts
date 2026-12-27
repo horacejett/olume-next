@@ -1,12 +1,12 @@
 /**
  * 自建中转:加入链接与加入流程(Desktop / Mobile 共用,fetch 由宿主注入)。
  *
- * 加入链接 `<app>://relay/join?u=<中转地址>&c=<一次性加入码>&o=<主人公钥>&s=<配对秘密>`:主人电脑生成,
- * 另一台电脑粘贴,手机用系统相机扫二维码打开。加入码只能用一次、10 分钟有效;拿到它还要主人在自己的电脑上
+ * 加入链接 `<app>://relay/join?u=<中转地址>&c=<一次性加入码>&o=<所有者公钥>&s=<配对秘密>`:所有者电脑生成,
+ * 另一台电脑粘贴,手机用系统相机扫二维码打开。加入码只能用一次、10 分钟有效;拿到它还要用户在自己的电脑上
  * 同意,新设备才会拿到只对这个中转有效的凭证(`Authorization: CindyRelay <凭证>`),从不发送账号 token。
  *
- * `o` 与 `s` 只在链接里,不发给中转:新设备用 `s` 证明自己的签名公钥(主人核对后签发证书),
- * 用 `o` 核对中转转交的证书确实出自主人。设备签名见 selfHostedRelayAuth.ts。
+ * `o` 与 `s` 只在链接里,不发给中转:新设备用 `s` 证明自己的签名公钥(用户核对后签发证书),
+ * 用 `o` 核对中转转交的证书确实出自用户。设备签名见 selfHostedRelayAuth.ts。
  *
  * 中转端契约见 `packages/device-link-relay`(`/api/device-link/relay/*`)与 docs/self-hosted-relay-plan.md §6.3。
  */
@@ -33,7 +33,7 @@ export interface RelayJoinLink {
   /** 中转的基础地址(不含 `/api/...`),如 `http://192.168.1.20:47820`。 */
   baseUrl: string;
   code: string;
-  /** 主人公钥(base64url):核对中转转交的设备证书。 */
+  /** 所有者公钥(base64url):核对中转转交的设备证书。 */
   ownerPublicKey: string;
   /** 一次性配对秘密(base64url):新设备用它证明自己的公钥。 */
   pairSecret: string;
@@ -121,11 +121,11 @@ export type RelayJoinErrorCode =
   /** 加入码无效、已用过或已过期。 */
   | 'CODE_INVALID'
   | 'RATE_LIMITED'
-  /** 主人拒绝了这次加入。 */
+  /** 用户拒绝了这次加入。 */
   | 'REJECTED'
-  /** 等待主人同意超时。 */
+  /** 等待用户同意超时。 */
   | 'EXPIRED'
-  /** 中转转交的证书不是加入链接里那位主人签发的:中转可能被人替换,不要加入。 */
+  /** 中转转交的证书不是加入链接里那位拥有者签发的:中转可能被人替换,不要加入。 */
   | 'OWNER_MISMATCH'
   | 'CANCELLED'
   | 'FAILED';
@@ -150,14 +150,14 @@ export interface RelayInfo {
 export interface RelayPairRequest {
   requestId: string;
   pollToken: string;
-  /** 4 位核对码:与主人电脑上显示的一致才应同意。 */
+  /** 4 位核对码:与所有者电脑上显示的一致才应同意。 */
   verifyCode: string;
 }
 
 export interface RelayPairResult {
   credential: string;
   deviceId: string;
-  /** 主人签发的设备证书(未核对,用 `acceptRelayDeviceCert` 核对)。 */
+  /** 拥有者签发的设备证书(未核对,用 `acceptRelayDeviceCert` 核对)。 */
   cert: unknown;
 }
 
@@ -242,7 +242,7 @@ export async function submitRelayPairRequest(
 }
 
 /**
- * 等主人同意:反复长轮询直到同意、拒绝、过期或超过 `deadlineMs`。
+ * 等用户同意:反复长轮询直到同意、拒绝、过期或超过 `deadlineMs`。
  * 凭证只返回一次;拿到后调用方必须立即保存到安全存储。
  */
 export async function waitForRelayApproval(
@@ -308,7 +308,7 @@ export function createRelayJoinIdentity(
   };
 }
 
-/** 核对主人签发的证书:必须出自链接里的主人、发给本机这把公钥。 */
+/** 核对拥有者签发的证书:必须出自链接里的用户、发给本机这把公钥。 */
 export function acceptRelayDeviceCert(
   crypto: RelayAuthCrypto,
   link: RelayJoinLink,
@@ -321,7 +321,7 @@ export function acceptRelayDeviceCert(
   return cert;
 }
 
-/** 取中转上全部设备证书(未核对;交给 `RelayFrameAuthenticator.setCertificates` 用主人公钥逐个核对)。 */
+/** 取中转上全部设备证书(未核对;交给 `RelayFrameAuthenticator.setCertificates` 用所有者公钥逐个核对)。 */
 export async function fetchRelayCertificates(
   fetchFn: RelayFetch,
   baseUrl: string,

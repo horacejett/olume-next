@@ -219,7 +219,7 @@ describe('authorizeChannelLaneSkillAccess', () => {
   });
 
   // 回归(PR #6289 review): 企业微信 / 钉钉 / Discord 没有渠道直通工具, 之前专线轮次不登记作用域,
-  // 主人触发也读不到租约而被判只读。现在登记不带 transport 的 LaneTurnScope, 同一判据按触发者授权。
+  // 用户触发也读不到租约而被判只读。现在登记不带 transport 的 LaneTurnScope, 同一判据按触发者授权。
   it('authorizes WeCom / DingTalk / Discord companion lane turns from their transport-less lease', () => {
     for (const [channel, requesterIsOwner, expected] of [
       ['wecom', true, { ok: true }],

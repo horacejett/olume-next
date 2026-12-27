@@ -212,8 +212,8 @@ export const feishuIm = createFeishuIM(host, {
   reactionsEnabled: () => personalFeishuReply()?.reactions !== false,
 });
 /**
- * 伙伴自有飞书 / Lark 连接的传输层实例: 凭证与 TOFU 主人按连接前缀隔离、不注册设置卡
- * IPC。非主人仅可通过群 @ 进业务层，私聊只认已绑定主人。
+ * 伙伴自有飞书 / Lark 连接的传输层实例: 凭证与 TOFU 用户按连接前缀隔离、不注册设置卡
+ * IPC。非本人仅可通过群 @ 进业务层，私聊只认已绑定用户。
  */
 export function createBotFeishuIM(secretKeyPrefix: string, connectionId: string): FeishuIM {
   return createFeishuIM(host, {
@@ -270,8 +270,8 @@ export const wecomIm = createWecomIM(host, {
 });
 /**
  * 伙伴自有企业微信 / 钉钉 / Discord 连接的传输层实例: 与设置页那份同一套宿主能力,
- * 凭证按连接前缀隔离、不注册设置卡 IPC。三者的主人认定沿用各自传输层(企业微信 / 钉钉
- * TOFU 首个私聊者, Discord 填主人 id)。Discord 仅接受按连接准入的频道与成员。
+ * 凭证按连接前缀隔离、不注册设置卡 IPC。三者的用户认定沿用各自传输层(企业微信 / 钉钉
+ * TOFU 首个私聊者, Discord 填绑定用户 id)。Discord 仅接受按连接准入的频道与成员。
  */
 export function createBotWecomIM(secretKeyPrefix: string): WecomIM {
   return createWecomIM(host, { secretKeyPrefix, ipc: false });

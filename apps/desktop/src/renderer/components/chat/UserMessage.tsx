@@ -212,7 +212,7 @@ interface UserMessageProps {
   replyQuote?: ChatReplyQuote;
   /** scheduler 注入的消息来源标记;存在时在气泡上方渲染"由自动化任务发送"标签。 */
   automationOrigin?: MessageAutomationOrigin;
-  /** Hook 来源元数据;存在时渲染左对齐 Cindy 署名任务卡片(替代右对齐气泡)。 */
+  /** Hook 来源元数据;存在时渲染左对齐 OLUME 署名任务卡片(替代右对齐气泡)。 */
   hookSource?: ImMessageSource;
   /** 手机 / 另一台电脑远程发来时的发送设备;查看者就是该设备时不显示标签。 */
   sourceDevice?: MessageSourceDevice;
@@ -1289,7 +1289,7 @@ export function UserMessage({
   // 伙伴私聊：操作栏挂在气泡左侧、悬停浮出（与群聊同一 BubbleHoverToolbar）；没有气泡时仍在下方。
   const bubbleActions = simplifiedBotConversation && !editing && !orcaCommunication && !hookSource
     && Boolean(inlineQuoteCount > 0 || displayBubbleBody.trim() || ghostChipDisplay || attachmentsInBubble);
-  // 私聊话题：只有本机伙伴主对话里、主人自己发的消息能开话题（cindy-bots-runtime.md「私聊话题」）。
+  // 私聊话题：只有本机伙伴主对话里、用户自己发的消息能开话题（cindy-bots-runtime.md「私聊话题」）。
   const dmThread = useBotDmThreadForMessage(
     simplifiedBotConversation && !sharedGuest && !isBlocked && !automationOrigin && !orcaCommunication && !hookSource ? sessionId : undefined,
     messageClientId,
@@ -1462,7 +1462,7 @@ export function UserMessage({
           </>
         ) : hookSource && !editing ? (
           <>
-            {/* hook 消息: Cindy 署名任务卡片(左对齐), 替代右对齐用户气泡 +
+            {/* hook 消息: OLUME 署名任务卡片(左对齐), 替代右对齐用户气泡 +
                 automation 标签(卡片头已写明渠道)。图片 / 文件附件仍属于同一条入站消息。 */}
             <MessageSourceLabels
               sourceDevice={sourceDevice}

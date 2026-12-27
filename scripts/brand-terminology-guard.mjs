@@ -1,4 +1,3 @@
-// OLUME 修改：界面品牌由 appName 统一注入，开源署名单独保留。
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
@@ -6,16 +5,90 @@ import process from 'node:process';
 const FORBIDDEN_TERMS = [
   {
     term: 'XDT' + 'Maker',
-    replacement: 'Cindy',
+    replacement: 'OLUME',
   },
   {
     term: 'XDT' + ' Maker',
-    replacement: 'Cindy',
+    replacement: 'OLUME',
   },
 ];
 
-// 旧工具协议仅在明确的会话兼容路径保留。产品展示由 toolUseDescriptor 的行为回归覆盖。
-// 字符串拆开书写，避免 guard 把自己的规则定义误判成违规。
+const FORBIDDEN_RELATIONSHIP_TERMS = [
+  { term: '主' + '人', replacement: '直呼姓名或中性称谓（用户 / 本人 / 所属成员 / 绑定用户 / 拥有者）' },
+  { term: '主' + '仆', replacement: '平等协作关系表述' },
+  { term: '仆' + '人', replacement: '伙伴 / 助手' },
+  { term: '主' + '僕', replacement: '平等協作關係表述' },
+  { term: '僕' + '人', replacement: '夥伴 / 助手' },
+  { term: 'ご主' + '人', replacement: 'ユーザー / 名前呼び' },
+  { term: '主' + '様', replacement: 'ユーザー / 名前呼び' },
+];
+
+const RELATIONSHIP_RULE_DOCS = new Set([
+  'AGENTS.md',
+  'docs/product-rules/core-product-principles.md',
+  'docs/design-rules/DESIGN.md',
+  'docs/dev-rules/maker-core-and-agent-behavior.md',
+  'i18n/glossary.json',
+  'i18n/GLOSSARY.md',
+]);
+
+function isAllowedRelationshipRuleCitation(file, line, index) {
+  if (
+    index === 0 &&
+    file === 'apps/desktop/resources/system-skills/_versions/2026-11-16-provider-sharing-shared-task-authority.md' &&
+    line === '明确共享任务中的 Agent 沿任务原权限管理主' + '人的供应商分享成员，不新增访客工具权限门。'
+  ) {
+    return true;
+  }
+  if (!RELATIONSHIP_RULE_DOCS.has(file)) return false;
+  if (file === 'i18n/glossary.json') {
+    return /禁|forbidden|"[主ご주仆僕]/.test(line);
+  }
+  if (file === 'i18n/GLOSSARY.md') {
+    return /禁|\|\s*\*\*User\*\*\s*\|/.test(line);
+  }
+  return /禁|不得/.test(line);
+}
+
+const ANY_LOCALE_JSON_RE = /^apps\/(?:desktop\/src\/renderer|mobile\/src)\/i18n\/locales\/[^/]+\/.+\.json$/;
+const LOCALE_FORBIDDEN_RELATIONSHIP_RES = [
+  {
+    re: new RegExp('주' + '인'),
+    label: '주' + '인',
+    replacement: '사용자 / 소유자 / 이름 직접 호칭',
+  },
+  {
+    re: new RegExp('之' + '主(?![题題机機力线線差言])'),
+    label: '之' + '主',
+    replacement: '所属成员 / 拥有者 / 发起人 / 君',
+  },
+];
+
+const RUNTIME_PROMPT_SOURCE_RE = /^(?:(?:apps|packages)\/[^/]+\/src|apps\/desktop\/resources\/(?:system-skills|bot-packages)|deploy\/linux-desktop\/runtime-skills)\/.+\.(?:ts|tsx|js|jsx|mjs|cjs|md)$/;
+const RUNTIME_PROMPT_EXCLUDED_RE = /(?:^|\/)(?:__tests__|vendor|i18n\/locales)\/|\.(?:test|spec)\.[^/]+$|documentPreviewAssets\.generated\.ts$/;
+const INTERACTIVE_VIEW_TERM = /\bMCP(?:\s+Apps?\b|\s*应用)/i;
+const INTERACTIVE_VIEW_REPLACEMENT = 'interactive view / plugin view（交互视图 / 插件交互视图）';
+const INTERACTIVE_VIEW_DOC_RE = /^(?:(?:(?:apps|packages)\/[^/]+\/|packages\/plugin-protocol\/author\/)?README[^/]*\.md$|docs\/|apps\/desktop\/help-knowledge\/)/;
+const INTERACTIVE_VIEW_SYSTEM_LOCALE_RE = /^apps\/mobile\/locales\/[^/]+\.json$/;
+const INTERACTIVE_VIEW_SOURCE_RE = /^(?:(?:apps|packages)\/[^/]+\/src|apps\/desktop\/resources\/(?:system-skills|bot-packages)|deploy\/linux-desktop\/runtime-skills)\//;
+const INTERACTIVE_VIEW_EXCLUDED_RE = /(?:^|\/)(?:__tests__|vendor)\/|\.(?:test|spec)\.[^/]+$/;
+const INTERACTIVE_VIEW_HISTORY_RE = /^apps\/desktop\/resources\/system-skills\/_versions\/[^/]+\.md$/;
+const INTERACTIVE_VIEW_RULE_DOCS = new Set(['AGENTS.md', 'docs/product-rules/plugin-views.md', 'i18n/GLOSSARY.md', 'i18n/glossary.json']);
+const INTERACTIVE_VIEW_RULE_TERMS = String.raw`${INTERACTIVE_VIEW_TERM.source}(?:\s*(?:[/、]|或|\bor\b)\s*${INTERACTIVE_VIEW_TERM.source})*`;
+const INTERACTIVE_VIEW_RULE_CITATION_RE = new RegExp(
+  String.raw`(?:不得使用|禁用术语|禁止使用|forbidden terms?)\s*[：:]?\s*(?:「${INTERACTIVE_VIEW_RULE_TERMS}」|“${INTERACTIVE_VIEW_RULE_TERMS}”|"${INTERACTIVE_VIEW_RULE_TERMS}"|'${INTERACTIVE_VIEW_RULE_TERMS}'|${INTERACTIVE_VIEW_RULE_TERMS})`,
+  'gi',
+);
+
+const PACKAGED_PARTNER_MANIFEST_RE = /^apps\/desktop\/resources\/bot-packages\/[^/]+\/[^/]+\/manifest\.json$/;
+const RUNTIME_PROMPT_OWNER_RE = /\b(?:your|my)\s+(?:owner\b|master\b(?!\s+(?:keys?|branch(?:es)?)\b))/i;
+const ENGLISH_RELATIONSHIP_RULE = {
+  re: RUNTIME_PROMPT_OWNER_RE,
+  replacement: 'the user / user (or person name directly)',
+};
+const LOCALE_RELATIONSHIP_RULES = [...LOCALE_FORBIDDEN_RELATIONSHIP_RES, ENGLISH_RELATIONSHIP_RULE];
+const PARTNER_MANIFEST_RELATIONSHIP_RULES = [ENGLISH_RELATIONSHIP_RULE];
+
 const FORBIDDEN_AGENT_TOOL_IDENTIFIERS = [
   { term: 'lizi_' + 'xdt_helper', replacement: 'cindy_helper' },
   { term: 'xdt_' + 'maker', replacement: 'cindy' },
@@ -86,10 +159,11 @@ function fail(message) {
 
 const listed = spawnSync('git', ['ls-files', '-z'], {
   encoding: 'buffer',
+  maxBuffer: 64 * 1024 * 1024,
 });
 
-if (listed.status !== 0) {
-  fail(`git ls-files failed with exit ${listed.status ?? 'null'}\n${listed.stderr?.toString('utf8') ?? ''}`);
+if (listed.error || listed.status !== 0) {
+  fail(`git ls-files failed with exit ${listed.status ?? 'null'}\n${listed.error ? `${listed.error.code ?? 'spawn error'}: ${listed.error.message}` : ''}\n${listed.stderr?.toString('utf8') ?? ''}`);
 }
 
 const files = listed.stdout
@@ -100,6 +174,25 @@ const files = listed.stdout
 const violations = [];
 const agentToolIdentifierViolations = [];
 const localeViolations = [];
+const relationshipViolations = [];
+const interactiveViewViolations = [];
+
+function collectJsonTerminologyViolations(file, node, path, rules, out) {
+  if (typeof node === 'string') {
+    for (const rule of rules) {
+      const match = node.match(rule.re);
+      if (match) {
+        out.push({ file, location: `key "${path}"`, term: rule.label ?? match[0], replacement: rule.replacement });
+      }
+    }
+    return;
+  }
+  if (node && typeof node === 'object') {
+    for (const [k, v] of Object.entries(node)) {
+      collectJsonTerminologyViolations(file, v, path ? `${path}.${k}` : k, rules, out);
+    }
+  }
+}
 
 for (const file of files) {
   let buffer;
@@ -112,17 +205,57 @@ for (const file of files) {
 
   const text = buffer.toString('utf8');
 
-  if (LOCALE_FILE_RE.test(file)) {
+  const isBrandLocale = LOCALE_FILE_RE.test(file);
+  const isLocale = ANY_LOCALE_JSON_RE.test(file);
+  const isPartnerManifest = PACKAGED_PARTNER_MANIFEST_RE.test(file);
+  const isInteractiveViewJson = isLocale || isPartnerManifest || INTERACTIVE_VIEW_SYSTEM_LOCALE_RE.test(file);
+  if (isBrandLocale || isInteractiveViewJson) {
+    let parsed;
     try {
-      collectLocaleViolations(file, JSON.parse(text), '', localeViolations);
+      parsed = JSON.parse(text);
     } catch {
       fail(`${file} is not valid JSON`);
     }
+    if (isInteractiveViewJson) {
+      collectJsonTerminologyViolations(file, parsed, '', [
+        { re: INTERACTIVE_VIEW_TERM, replacement: INTERACTIVE_VIEW_REPLACEMENT },
+      ], interactiveViewViolations);
+    }
+    if (isBrandLocale) {
+      collectLocaleViolations(file, parsed, '', localeViolations);
+    }
+    if (isLocale || isPartnerManifest) {
+      const rules = isLocale ? LOCALE_RELATIONSHIP_RULES : PARTNER_MANIFEST_RELATIONSHIP_RULES;
+      collectJsonTerminologyViolations(file, parsed, '', rules, relationshipViolations);
+    }
   }
+  const isRuleDoc = INTERACTIVE_VIEW_RULE_DOCS.has(file);
+  // Historical upstream comparisons contain verbatim commit subjects and required test signatures.
+  const historicalDiff = file.startsWith('docs/upstream-parity/');
+  if (!historicalDiff && !isInteractiveViewJson && (isRuleDoc || INTERACTIVE_VIEW_DOC_RE.test(file) ||
+      (INTERACTIVE_VIEW_SOURCE_RE.test(file) && !INTERACTIVE_VIEW_EXCLUDED_RE.test(file) &&
+        !INTERACTIVE_VIEW_HISTORY_RE.test(file)))) {
+    for (const match of text.matchAll(new RegExp(INTERACTIVE_VIEW_TERM, 'gi'))) {
+      const offset = match.index;
+      const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+      const lineEnd = text.indexOf('\n', offset);
+      const line = text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+      const column = offset - lineStart;
+      if (isRuleDoc && Array.from(line.matchAll(INTERACTIVE_VIEW_RULE_CITATION_RE)).some(citation =>
+        citation.index <= column && column + match[0].length <= citation.index + citation[0].length,
+      )) continue;
+      interactiveViewViolations.push({
+        file,
+        location: String(text.slice(0, offset).split('\n').length),
+        term: match[0],
+        replacement: INTERACTIVE_VIEW_REPLACEMENT,
+      });
+    }
+  }
+  const checkRuntimePrompt = RUNTIME_PROMPT_SOURCE_RE.test(file) && !RUNTIME_PROMPT_EXCLUDED_RE.test(file);
   const lines = text.split(/\r?\n/);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    // project-knowledge 是 pctx 自动生成快照，不手改；它可能暂时引用历史名称。
     if (!file.startsWith('.cindy/project-knowledge/')) {
       for (const { term, replacement } of FORBIDDEN_AGENT_TOOL_IDENTIFIERS) {
         if (!line.includes(term)) continue;
@@ -145,6 +278,32 @@ for (const file of files) {
           replacement: 'cindy helper category',
         });
       }
+      for (const { term, replacement } of FORBIDDEN_RELATIONSHIP_TERMS) {
+        if (!line.includes(term)) continue;
+        if (historicalDiff || isAllowedRelationshipRuleCitation(file, line, index)) continue;
+        relationshipViolations.push({
+          file,
+          location: `${index + 1}`,
+          term,
+          replacement,
+        });
+      }
+      if (checkRuntimePrompt) {
+        const trimmed = line.trim();
+        const isPureComment = !file.endsWith('.md') &&
+          (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*'));
+        if (!isPureComment) {
+          const match = line.match(RUNTIME_PROMPT_OWNER_RE);
+          if (match) {
+            relationshipViolations.push({
+              file,
+              location: `${index + 1}`,
+              term: match[0],
+              replacement: ENGLISH_RELATIONSHIP_RULE.replacement,
+            });
+          }
+        }
+      }
     }
     for (const { term, replacement } of FORBIDDEN_TERMS) {
       let searchFrom = 0;
@@ -166,6 +325,23 @@ for (const file of files) {
       }
     }
   }
+}
+
+if (interactiveViewViolations.length > 0) {
+  console.error('❌ [brand-terminology-guard] deprecated interactive view terminology found');
+  for (const hit of interactiveViewViolations) {
+    console.error(`  ${hit.file}:${hit.location} uses "${hit.term}" → use ${hit.replacement}`);
+  }
+  process.exit(1);
+}
+
+if (relationshipViolations.length > 0) {
+  console.error('❌ [brand-terminology-guard] forbidden master-servant relationship terms found');
+  for (const hit of relationshipViolations) {
+    console.error(`  ${hit.file}:${hit.location} uses "${hit.term}" → use ${hit.replacement}`);
+  }
+  console.error('\n请使用姓名或中性称谓表示用户与产品、BOT 或设备的关系。');
+  process.exit(1);
 }
 
 if (agentToolIdentifierViolations.length > 0) {

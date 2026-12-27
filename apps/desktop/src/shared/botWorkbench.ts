@@ -80,7 +80,7 @@ export function cleanWorkbenchTitle(raw: string | null | undefined, fallback = '
 /** 一格任务的状态。`automation` 表示一条正常待命的自动化(下次运行 / 上次结果)。 */
 export type WorkbenchTaskState = 'running' | 'waiting' | 'queued' | 'stopped' | 'automation' | 'done';
 
-/** 一格任务从哪里来:原有任务、伙伴替主人开的后台任务、本机其他工具 / 其它 Cindy 里的会话。 */
+/** 一格任务从哪里来:原有任务、伙伴替用户开的后台任务、本机其他工具 / 其它 OLUME 里的会话。 */
 export type WorkbenchTaskOrigin = 'existing' | 'delegated' | 'claude-code' | 'codex' | 'pi';
 
 export type WorkbenchDelegationStatus =
@@ -98,7 +98,7 @@ export type WorkbenchDelegationStatus =
  *   completed / error / idle),没有快照时为 null;
  * - `interrupted`:上一轮开始后没有结束记录(应用退出等打断),见
  *   `hasPendingSessionInterruption`;
- * - `errored`:上一轮以错误结束且主人还没处理(侧栏的红点、主进程的终态错误行);
+ * - `errored`:上一轮以错误结束且用户还没处理(侧栏的红点、主进程的终态错误行);
  * - `delegationStatus`:这件任务是伙伴开的后台任务时,后台任务自己的状态。
  */
 export interface WorkbenchSessionSignals {
@@ -150,7 +150,7 @@ export function deriveWorkbenchAutomationState(signals: WorkbenchAutomationSigna
 }
 
 /**
- * 能作为工作台任务的会话来源。只认主人自己在项目里开的任务(含插件为项目建的任务、
+ * 能作为工作台任务的会话来源。只认用户自己在项目里开的任务(含插件为项目建的任务、
  * 从本机工具导入的任务,它们都以 desktop 落库)。自动化的每次运行由自动化那一格代表,
  * IM 渠道、学习、评审、伙伴自身等来源都不是"项目里的任务"。缺失按 desktop 兼容旧行。
  */

@@ -2,7 +2,7 @@
  * 伙伴近况里的「待办」数据：本机伙伴读本机宿主，别的电脑上的伙伴经 device-link 读那台的远程资源
  * （与手机同一条 `todos:<botId>` 路径，宿主已裁掉模型指令与内部来源标识）。
  *
- * 近况只展示、不编辑：点一条交给对话，右键删除可撤销。完成、改期、不再提示都由伙伴在对话里按主人的话去改。
+ * 近况只展示、不编辑：点一条交给对话，右键删除可撤销。完成、改期、不再提示都由伙伴在对话里按用户的话去改。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -208,7 +208,7 @@ function readSeen(botId: string): Set<string> {
   }
 }
 
-/** 到期的待办；入口红点只看主人还没在近况里看过的那几条。 */
+/** 到期的待办；入口红点只看用户还没在近况里看过的那几条。 */
 export function dueTodos(todos: GlanceTodos, now = new Date()): TeammateTodo[] {
   return todos.open.filter((t) => todoDue(t, now));
 }

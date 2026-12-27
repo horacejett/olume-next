@@ -1384,7 +1384,7 @@ export class WechatIM extends BaseIM implements RichChannelIM {
     const botContextId = this.#epoch?.credentials.ilinkBotId ?? '';
     const companion = runtime.runner.companionBotIdFor?.(botContextId);
     if (companion && !this.isOwner(task.peerId)) {
-      await this.#commitSimpleReply(task, '只有主人可以使用机器人命令。');
+      await this.#commitSimpleReply(task, '只有绑定用户可以使用机器人命令。');
       return;
     }
     if (companion && /^\/(?:permission|model|project)(?:\s|$)/.test(command)) {
@@ -2098,7 +2098,7 @@ export function wechatPreDispatchFailureText(reason: string, companion = false):
     || reason.includes('unsupported_turn_permission')
   )) {
     return '这条消息需要逐次权限确认，但 BOT 当前的模型或权限模式不支持，消息无法启动。\n'
-      + `请主人在 ${BRAND_NAME} 中打开 BOT 设置检查模型，并在对话输入框下方选择默认权限或自动审批。`;
+      + `请绑定用户在 ${BRAND_NAME} 中打开 BOT 设置检查模型，并在对话输入框下方选择默认权限或自动审批。`;
   }
   if (reason.includes(`${WECHAT_TURN_PERMISSION_POLICY_UNSUPPORTED}:agent`)) {
     // 当前权限模式若是换 Agent 后仍不兼容的档位(bypassPermissions / acceptEdits),

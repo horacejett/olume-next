@@ -52,7 +52,7 @@ function replyContextParts(event: IMMessageEvent): {
 }
 
 export interface WecomAdapterOptions {
-  /** 伙伴自有连接: 主人私聊进伙伴主任务, 群按 lane 一条专线。 */
+  /** 伙伴自有连接: 本人私聊进伙伴主任务, 群按 lane 一条专线。 */
   companionBotId?: string | ((botContextId?: string) => string | null);
 }
 
@@ -165,8 +165,8 @@ export function buildWecomAdapter(
         pdfDelivery: { im: wecomIm, isConnectionCurrent, roots: [], attempts: new Map() },
       };
     },
-    // 伙伴自有连接: 企业微信传输层只放行 TOFU 主人(单聊首个发言人)的消息, 所以
-    // 私聊一律是主人 → 伙伴主任务; 群(主人在群里 @)按 chat 一条专线。非主人私聊
+    // 伙伴自有连接: 企业微信传输层只放行 TOFU 用户(单聊首个发言人)的消息, 所以
+    // 私聊一律是用户 → 伙伴主任务; 群(用户在群里 @)按 chat 一条专线。非本人私聊
     // 在传输层就被挡住, 这里仍按用户 id 判一次, 不靠「传输层一定挡住」。
     companionLane: (userId) => {
       let lane: ReturnType<typeof decodeWecomLane> | null = null;
@@ -180,7 +180,7 @@ export function buildWecomAdapter(
       return owner && userId === owner ? { kind: 'owner-dm' } : { kind: 'guest-dm', userId };
     },
     handleTextInteraction: (userId, request, options) => interactions.handle(userId, request, options),
-    // 群(主人在群里 @ 机器人): 先把这条入窗, 再拼「自上次以来群里的消息」前缀, 游标在
+    // 群(用户在群里 @ 机器人): 先把这条入窗, 再拼「自上次以来群里的消息」前缀, 游标在
     // 消息被受理后 commit(与 Telegram 同一套语义)。私聊只保留引用回复块, 与共享层的兜底一致。
     prepareAgentTurnText: async (event) => {
       const { replyBlock, replyContext } = replyContextParts(event);

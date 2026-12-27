@@ -232,7 +232,7 @@ it('发现另一区域时切换账号不会进入部署步骤', async () => {
   expect(h.bootstrap).not.toHaveBeenCalled();
 });
 
-// Bug：重启后进度对象不存在，持久部署记录仍须能继续，并保留已写入服务器的主人身份。tier: unit。
+// Bug：重启后进度对象不存在，持久部署记录仍须能继续，并保留已写入服务器的用户身份。tier: unit。
 it('resumes an incomplete persisted deployment with the same relay identity', async () => {
   h.deploy.mockRejectedValueOnce(new Error('connection lost'));
   await command(deployCommand);

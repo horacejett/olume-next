@@ -5,7 +5,7 @@
  *   （谁跟由层 0 状态表决定，伙伴之间不会收到彼此的事件）。其中 `sweep` 是程序级条件兜底：
  *   只有还有待处理任务、且距上次被叫醒满 `fallbackIntervalMs` 时宿主才发；没有定时触发，
  *   没事的伙伴不会被白叫醒。
- * - silentWhenIdle：没事可报时不打扰主人。
+ * - silentWhenIdle：没事可报时不打扰用户。
  * - 用户只能暂停 / 恢复，不能删除或改内容；宿主每次 ensure 时把指令与触发条件对齐到模板。
  */
 import { createHash } from 'node:crypto';

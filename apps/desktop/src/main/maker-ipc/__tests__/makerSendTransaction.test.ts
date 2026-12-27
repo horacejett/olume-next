@@ -123,7 +123,7 @@ describe('local application task takeover', () => {
     expect(session.send).not.toHaveBeenCalled();
   });
 });
-describe('MCP App next-turn context', () => {
+describe('Interactive view next-turn context', () => {
   it('keeps ordinary user intent when validating App context without a replacement intent', async () => {
     const assertCurrent = vi.fn(async () => {});
     const read = vi.spyOn(mcpApps, 'mcpAppModelContext').mockResolvedValue({
@@ -190,7 +190,7 @@ describe('MCP App next-turn context', () => {
 
   it('adds the latest App context to the agent wire while keeping the persisted user message intact', async () => {
     const context =
-      '\n[MCP App context: external application data]\n{"draft":"updated"}\n[/MCP App context]';
+      '\n[Interactive view context: external application data]\n{"draft":"updated"}\n[/Interactive view context]';
     const consume = vi.fn();
     const read = vi
       .spyOn(mcpApps, 'mcpAppModelContext')
@@ -433,7 +433,7 @@ describe('收件箱访客发送事务', () => {
     return { session, submit, changes, send, emit, authorizeDelivery, sink };
   }
 
-  it('预约后临时切到自动审批，静默续跑再次预约，最后恢复主人模式', async () => {
+  it('预约后临时切到自动审批，静默续跑再次预约，最后恢复用户模式', async () => {
     const h = await setup();
     expect(await h.submit()).toMatchObject({ accepted: true });
     expect(h.changes.mock.calls).toEqual([['auto']]);
@@ -470,7 +470,7 @@ describe('收件箱访客发送事务', () => {
     expect(isSharedGuestTurnActive(h.session.id)).toBe(false);
   });
 
-  it('不覆盖访客回合中主人新选的审批模式', async () => {
+  it('不覆盖访客回合中用户新选的审批模式', async () => {
     const h = await setup();
     await h.submit();
     await h.session.setPermissionMode('default');
@@ -680,7 +680,7 @@ describe('私聊引用和话题的模型输入', () => {
   });
 });
 
-describe('MCP App message authorization', () => {
+describe('Interactive view message authorization', () => {
   it.each(['claude-code', 'pi', 'codex'] as const)(
     'keeps App slash text literal and includes its source note for %s',
     async (agentKind) => {
@@ -4433,6 +4433,7 @@ describe('session-agent-switch handoff injection', () => {
         throwIpcError: (code: string, message: string) => { throw Object.assign(new Error(message), { code }); },
         providerGroupService: { beforeSend }, agentInputCoordinatorHolder: null,
         log: { warn: vi.fn() },
+        replayPendingSessionContextWindowBudgetUnderLock: vi.fn(async () => undefined),
       };
       const compiled = ts.transpileModule(`return ({${adapter}}).applyPendingAgentSwitch;`,
         { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;

@@ -1,4 +1,4 @@
-# MCP Apps 本地协议验证记录
+# 交互视图 本地协议验证记录
 
 验证日期：2026-10-15（Asia/Shanghai，日期由系统时钟取得）。
 
@@ -13,7 +13,7 @@
 | 系统         | Windows，PowerShell                                                                                                  |
 | Node.js      | 22.22.2                                                                                                              |
 | Electron     | 42.11.12                                                                                                             |
-| MCP Apps SDK | `@modelcontextprotocol/ext-apps@1.7.5`                                                                               |
+| 交互视图 SDK | `@modelcontextprotocol/ext-apps@1.7.5`                                                                               |
 | MCP SDK      | `@modelcontextprotocol/sdk@1.29.0`                                                                                   |
 | 协议基准     | [官方 2026-01-26 规范](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx) |
 
@@ -44,14 +44,14 @@ pnpm.cmd --filter desktop test:mcp-apps:conformance
 普通工具调用另新增 9 项撤权竞态回归：在连接获取、工具执行、App 结果保存的等待期间，
 分别切换账号、删除服务器和修改配置；等待后重新核验 owner/config，拒绝执行或向模型
 返回迟到结果，已经执行的调用不重放。9 项均在修复前复现失败，修复后通过；
-见 `serverProxy.test.ts`。该轮撤权修复重跑完整 MCP Apps 单测、Desktop 类型检查与
+见 `serverProxy.test.ts`。该轮撤权修复重跑完整 交互视图 单测、Desktop 类型检查与
 定向 ESLint，未重跑前序沙箱与真机验证。
 
 前序 App 消息修复新增 23 项回归：所有文本块开头的斜线均转义，覆盖 Claude Code、
 Pi 和 Codex 的 App 输入与来源说明，历史仍保留原文；读取任务、恢复队列、加载 metadata、
 构建排队项及直发准备期间撤销卡片会阻止入队或派发，账号、清空与配置边界继续生效。
 直发复用 Session 既有钩子，在 accepted 持久化前和异步准备后的最终 vendor 派发前核验；
-保留主人授权意图，私有 guard 不进入队列持久快照、公开投影、历史或 provider options。
+保留用户授权意图，私有 guard 不进入队列持久快照、公开投影、历史或 provider options。
 官方 App SDK 另验证发送准备期间撤销卡片、账号和服务器后没有派发。
 
 前序另新增 26 项回归：排队后撤销卡片会阻止 drain 和排队插话；活 guard 留在 Main，
@@ -77,7 +77,7 @@ pnpm.cmd --filter @cindy/maker-core exec vitest run src/session.vision-bridge.te
 pnpm.cmd --filter @cindy/maker-core build
 ```
 
-结果：Desktop 16 个测试文件、925 项测试通过，退出码为 0；其中 MCP Apps 为 158 项，
+结果：Desktop 16 个测试文件、925 项测试通过，退出码为 0；其中 交互视图 为 158 项，
 `makerSendTransaction.test.ts` 为 172 项，来源说明和客户端说明分别为 12 项与 68 项。
 coordinator 为 515 项。maker-core 的 6 个测试文件、200 项测试及无输出构建类型检查通过；
 该包没有独立 typecheck script，build 实际执行 tsc --noEmit。
@@ -146,18 +146,18 @@ Mobile 与 Desktop 类型检查均通过。
 本次未重跑 Electron 沙箱，也未完成 macOS、Mobile 真机或完整卡片双主题目检。
 当时 Mobile 原生卸载不能保留 WebView，属于尽力通知；未将单测结果当作原生异步清理完成的证据。
 2026-10-16 的修复改为根级持有 WebView、原生 slot 内联承载，等待回执或 1 秒后再销毁，
-实现与当前验收边界见 [MCP Apps 接入说明](mcp-apps.md)。原生实际运行仍须单独验收。
+实现与当前验收边界见 [交互视图 接入说明](mcp-apps.md)。原生实际运行仍须单独验收。
 
 ## 共享任务访客历史卡片补充验证（2026-10-15）
 
 Desktop 和 Mobile 在挂载交互卡片前识别共享任务 peer，只展示名称、保存结果中的
-text 块和主人专属操作说明。无结果时仍显示名称与说明；React / 原生 Text 将文字作为
+text 块和用户专属操作说明。无结果时仍显示名称与说明；React / 原生 Text 将文字作为
 正文显示，不执行其中的 HTML，不展示 View-only `_meta`、structuredContent 或嵌入资源。
-Host 仍拒绝访客 MCP Apps 请求，房主本机和同账号远控仍使用原交互卡片。
+Host 仍拒绝访客 交互视图 请求，房主本机和同账号远控仍使用原交互卡片。
 
 - 定向回归 9 文件 / 136 项通过：Desktop 卡片、历史投影及 IPC 17 项；Mobile 卡片、
   历史投影、文字规范、五语 catalog 与来源文案 115 项；共享记录投影 4 项。覆盖访客
-  零 Host 调用、无 iframe/WebView/重试按钮、保存文字与空结果、主人本机/远控打开和离屏回收。
+  零 Host 调用、无 iframe/WebView/重试按钮、保存文字与空结果、用户本机/远控打开和离屏回收。
 - Desktop、Mobile typecheck 通过；maker-shared 无单独 typecheck，`build` 的
   `tsc --noEmit` 通过。i18n key、术语检查及文档合同 10 项通过。
 - Desktop / 共享包改动文件 ESLint 除 `makerChatStore.ts` 外通过。该文件 3832、4159、
@@ -177,7 +177,7 @@ Host 仍拒绝访客 MCP Apps 请求，房主本机和同账号远控仍使用�
 - 新增 Host 回归 9 项，其中 7 项在修复前复现越权投递或未回收；补充 IPC 回归 3 项，
   其中 2 项在修复前复现删除后重建。覆盖本机与远程 View、已初始化与等待初始化、
   保存失败及保存后撤权、完整结果和取消、正常交付一次、其他卡片不受影响及新卡片创建。
-- MCP Apps、WebView 安全与 CSP 定向回归共 15 文件 / 258 项通过，退出码 0；
+- 交互视图、WebView 安全与 CSP 定向回归共 15 文件 / 258 项通过，退出码 0；
   Desktop typecheck、所改 Host/IPC 及测试 ESLint、文档合同 10 项均通过。测试使用
   内存依赖与现有 loopback fixture，没有读取用户数据库或连接生产服务。
 - head `1053f64` 的 [client-ci](https://github.com/makecindy/cindy/actions/runs/38650071286)
@@ -227,7 +227,7 @@ pnpm.cmd check:dev-docs
 | 资源与列表变更       | resources/read/list/templates、prompts/list；resources/list 游标可继续分页；tools/resources/prompts 的 list_changed 到达 App，刷新后工具定义更新                                                                           |
 | 连接生命周期         | 超过 Host 额度的闲置 facade 不登记连接；首次请求（包括 initialize）登记，后续请求复用连接 ID，代理关闭后释放；回归见 `interop.test.ts`                                                                                     |
 | 远程文档生命周期     | Renderer 重载、崩溃或销毁后，旧供片返回 404 并可重新挂载；同文档/子 frame 导航、其他 Renderer 与本地 Host 供片保留；回归见 `sandboxProtocol.test.ts`                                                                       |
-| 消息与模型上下文     | `ui/message` 支持稳定单块与数组形状、text/resource_link；App 原生命令转为普通文字并保留来源和历史原文，入队及最终派发前核验卡片/View；上下文支持 text/structuredContent，后一次替换旧值；发送接受后仅消费本次快照，失败或主人原生命令保留，更新与发送重叠时不丢新值；单独更新不启动轮次；未声明模态明确失败 |
+| 消息与模型上下文     | `ui/message` 支持稳定单块与数组形状、text/resource_link；App 原生命令转为普通文字并保留来源和历史原文，入队及最终派发前核验卡片/View；上下文支持 text/structuredContent，后一次替换旧值；发送接受后仅消费本次快照，失败或用户原生命令保留，更新与发送重叠时不丢新值；单独更新不启动轮次；未声明模态明确失败 |
 | 打开链接             | `ui/open-link` 转交查看端 controller；成功/失败均有 RPC 结果；拒绝 javascript 与含凭证的 URL；不让 App 自身导航离开资源                                                                                                    |
 | 显示与尺寸           | inline/fullscreen 协商；App 限制仅 inline 时返回 inline；pip 请求返回实际支持模式；host-context-changed 同步模式；真实浏览器按 size-changed 改变 iframe 高度                                                               |
 | 环境与主题           | locale、时区、容器尺寸、安全区域和工具信息可读；Host context 可增量更新；真实 Electron 内两种 App 的 Light/Dark 背景随 CSS variables 切换                                                                                  |
@@ -277,7 +277,7 @@ Host 的 `authorize-link` 现在一次性认领待处理外链，把原 10 秒�
 新增回归复现了旧代码在授权后原计时到期、过期授权回包仍打开浏览器的情况。
 修复后 Desktop 4 文件 / 96 项、共享包 2 文件 / 61 项、Mobile 2 文件 / 26 项通过；
 Desktop、Mobile 类型检查及 maker-shared 的 `tsc --noEmit` 通过，定向 ESLint 通过。
-随后完整 MCP Apps 回归 19 文件 / 354 项通过，文档合同 10 项通过。
+随后完整 交互视图 回归 19 文件 / 354 项通过，文档合同 10 项通过。
 测试初始化夹具最初未完成握手，随后补齐；fake timer 清理顺序导致的 hook 超时也已修正，
 未将这两类夹具错误作为产品问题或通过证据。
 

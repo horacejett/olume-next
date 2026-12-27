@@ -2,7 +2,7 @@
  * 测试价值
  * - 生产入口与可观察结果：bot-autonomy 的判定入口 deriveFollowerBotId / resolveSchedulerBotId（谁被叫醒）、
  *   AutonomyEventLedger.evaluate + settle（何时、发几次事件）、projectBotGlance（工作台一眼看到哪些任务）。
- *   结果直接决定哪个伙伴被叫醒、主人是否被打扰、工作台显示范围。
+ *   结果直接决定哪个伙伴被叫醒、用户是否被打扰、工作台显示范围。
  * - Bug／规则依据：docs/product-rules/cindy-bots-runtime.md §6.3「谁来跟」「阈值」「防打转」与 §7 红线
  *   （总调度唯一；伙伴之间不能无限互相触发）。
  * - 现有覆盖缺口：新模块，无既有覆盖；taskWatch / runtime 测试只走代表路径，不穷举跟进者矩阵与阈值边界。

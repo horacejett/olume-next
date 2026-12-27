@@ -85,7 +85,7 @@ export const REMOTE_MCP_BRIDGE_TOKEN_STORAGE_KEY = 'remote_mcp_bridge_token';
  */
 export const PI_PROXY_DERIVATION_KEY_STORAGE_KEY = 'pi_proxy_derivation_key';
 
-/** Host-only key for persisted MCP App configuration revisions, never synced. */
+/** Host-only key for persisted Interactive view configuration revisions, never synced. */
 export const MCP_APP_REVISION_KEY_STORAGE_KEY = 'mcp_app_revision_key';
 
 const MAIN_ONLY_PROVIDER_SECRET_STORAGE_KEYS = new Set<string>([

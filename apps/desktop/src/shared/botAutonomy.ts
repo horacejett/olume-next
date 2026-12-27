@@ -6,7 +6,7 @@
  *   并在「卡住 / 等你 / 出错 / 用量上限 / 做完」时发布 `host:sessions` 事件到例行任务引擎。
  * - 层 1 每个伙伴的被动跟进：只对自己开的任务收到事件；内置的「跟进」例行任务被叫醒后用轻量
  *   摘要工具读任务，再决定继续 / 代答 / 换模型 / 汇报 / 更新待办。
- * - 层 2 唯一总调度伙伴：账号内最多一个（默认关闭，用户选择开启）；收全设备全任务事件，推送主人，
+ * - 层 2 唯一总调度伙伴：账号内最多一个（默认关闭，用户选择开启）；收全设备全任务事件，推送用户，
  *   其它伙伴开的任务默认只看不跟。
  *
  * 规则正文见 docs/product-rules/cindy-bots-runtime.md §6.3 与 docs/product-rules/bot-routines.md。
@@ -30,7 +30,7 @@ export const AUTONOMY_THRESHOLDS = {
    * 用更长的阈值判 stuck，避免把健康的长工具调用当成卡住。
    */
   stuckInToolAfterMs: 45 * 60_000,
-  /** 等权限 / 等回答达到这么久 → waiting（主人不在时伙伴代答或提醒）。 */
+  /** 等权限 / 等回答达到这么久 → waiting（用户不在时伙伴代答或提醒）。 */
   waitingAfterMs: 5 * 60_000,
   /** 同一任务同一类事件 24h 内最多发布次数，防止伙伴与任务互相推着打转。 */
   maxEventsPerSessionPerDay: 6,
@@ -110,7 +110,7 @@ export interface WatchedSession {
   followerBotId: string | null;
   source: WatchedSource;
   /**
-   * 共享给访客的任务（来源 shared）：里面有账号外的人发的话。不叫醒任何伙伴、不让伙伴自动继续，只进工作台给主人看。
+   * 共享给访客的任务（来源 shared）：里面有账号外的人发的话。不叫醒任何伙伴、不让伙伴自动继续，只进工作台给用户看。
    */
   shared?: boolean;
 }
@@ -200,7 +200,7 @@ export interface GlanceRow {
   followerBotId: string | null;
   /**
    * waiting 行（waitingFor = 'permission'）：挂起的权限请求 id。渲染层「允许」只回应这一条，
-   * 请求已被换掉时不替主人批准新的那条（改为去任务里看）。缺省时按该任务当前唯一的权限请求处理。
+   * 请求已被换掉时不替用户批准新的那条（改为去任务里看）。缺省时按该任务当前唯一的权限请求处理。
    * （实现者 C 新增，可选字段，不改已有字段语义。）
    */
   requestId?: string | null;

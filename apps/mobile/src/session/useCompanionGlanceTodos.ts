@@ -1,7 +1,7 @@
 /**
  * 伙伴近况里的「待办」（与桌面 BotGlancePopover 同一份数据）：经 device-link 读伙伴所在电脑的
  * `todos:<botId>` 远程资源，宿主每页最多 25 条，这里按页读完（单类上限 200 条）。
- * 近况只展示与删除：完成、改期、不再提示都由伙伴在对话里按主人的话去改。
+ * 近况只展示与删除：完成、改期、不再提示都由伙伴在对话里按用户的话去改。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';

@@ -45,7 +45,7 @@ Cindy 的产品形态不止本地桌面单机。同一个功能可能运行在�
 产品规则见 [`../product-rules/input-handoff.md`](../product-rules/input-handoff.md)。三种形态的落点：
 
 - **SSH 远程工作区**：不支持。目标窗口必须在执行代输入的这台电脑上；`request_input_handoff`
-  在带 `remoteHostId` 的任务里返回 `CAPABILITY_NOT_AVAILABLE`，由 Agent 改为直接告诉主人需要什么。
+  在带 `remoteHostId` 的任务里返回 `CAPABILITY_NOT_AVAILABLE`，由 Agent 改为直接告诉用户需要什么。
 - **设备互联远程控制**：卡片快照随既有交互推送（`kind: "input_handoff"`）到所有控制端；交还、取消、
   停留、刷新、接手、看画面等**不带值**的决定走既有 `resolveInteraction`；**带值**的提交与截图只走插件
   授权 v3 加密交换（`plugin-oauth:submit-input` / `plugin-oauth:open-input-picture` /
@@ -149,7 +149,7 @@ relay 以 close 1013 `inbound backpressure` 主动断连，此时任何「立即
 2. **动作层级**：与故障同半径——只影响这台被控端的拉取器，不重建 link、不断开 relay、不影响其它
    被控端和普通远控请求。被控端侧对无人拉取的任务按任务超时(3 分钟)收尾，不波及其它任务。
 3. **多 peer**：被控端按 `(控制端, runId)` 隔离任务；默认每台控制设备最多 16 个任务、整机最多 64 个，
-   主人可在「远程与分享」调整（最多 1000）。控制端每台被控端一个拉取器，每次 `poll` 最多带 64 个任务，
+   用户可在「远程与分享」调整（最多 1000）。控制端每台被控端一个拉取器，每次 `poll` 最多带 64 个任务，
    按整批轮转，挂起最多 10s，同时在途最多两个，任务再多也不占满共享的 12 个在途配额；
    `poll.test.ts` 用 130 / 1000 个空闲任务验证拉取间隔始终短于 3 分钟的回收期限。
    被控端连续立即返回空结果时控制端放慢到 1s 一次，防止空转。2 台控制端共享被控端、

@@ -474,7 +474,7 @@ describe('buildFeishuGroupContext 媒体注入', () => {
 });
 
 describe('buildFeishuGroupContext 注入过滤', () => {
-  it('启发式命中非主人消息: 正文改占位, 附件不再下载', async () => {
+  it('启发式命中非绑定用户消息: 正文改占位, 附件不再下载', async () => {
     const { deps, download } = makeDeps({
       fetchPage: vi.fn(async () =>
         page([
@@ -501,7 +501,7 @@ describe('buildFeishuGroupContext 注入过滤', () => {
     expect(download).not.toHaveBeenCalled();
   });
 
-  it('主人自己的历史消息不做启发式过滤', async () => {
+  it('用户自己的历史消息不做启发式过滤', async () => {
     const { deps } = makeDeps({
       fetchPage: vi.fn(async () =>
         page([
@@ -524,7 +524,7 @@ describe('buildFeishuGroupContext 注入过滤', () => {
     expect(r?.prefix).not.toContain('[已过滤一条疑似对机器人下达指令的消息]');
   });
 
-  it('主人历史里的 reply_context 标签也会被中和, 不能伪造精确引用边界', async () => {
+  it('用户历史里的 reply_context 标签也会被中和, 不能伪造精确引用边界', async () => {
     const { deps } = makeDeps({
       fetchPage: vi.fn(async () =>
         page([

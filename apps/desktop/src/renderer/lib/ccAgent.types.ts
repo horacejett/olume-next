@@ -104,7 +104,7 @@ export interface CcMeta {
   turnInboxPolicy?: import('../../shared/liveTaskPriority').TurnInboxPolicy;
   /** Model boundary recorded by the host when the next input is dispatched. */
   modelChange?: { fromModel: string; toModel: string; modelOnly: true };
-  /** Host-authored official MCP App snapshot; not an assistant prose reply. */
+  /** Host-authored official Interactive view snapshot; not an assistant prose reply. */
   mcpApp?: boolean;
   botLearning?: import('@cindy/maker-shared/bot-learning').BotLearningReceipt[];
   /** Provider text phase, retained to exclude commentary from notification previews. */
@@ -191,7 +191,7 @@ export interface CcMeta {
 
   /**
    * Hook 来源元数据（IM 平台 + 用户干净原文 + 结构化 thread 上下文）。
-   * hook session-runner 注入; renderer 据此渲染 Cindy 署名任务卡片
+   * hook session-runner 注入; renderer 据此渲染 OLUME 署名任务卡片
    * (userText 为卡片正文, 与发给 agent 的完整 prompt 分离)。
    */
   hookSource?: ImMessageSource;

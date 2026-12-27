@@ -3,7 +3,7 @@
  *
  * 配置层级：常规设置（伙伴设置页开关），账号内唯一。按 configuration-and-overrides：
  * - 默认值不落盘：未自定义时关闭，显式选择过的用户保留原选择；
- * - 只存 override：`schedulerBotId` 为字符串 = 交给该伙伴，为 null = 主人关掉了总调度；
+ * - 只存 override：`schedulerBotId` 为字符串 = 交给该伙伴，为 null = 用户关掉了总调度；
  * - 恢复默认 = 删除 override 文件，重新跟随派生默认。
  *
  * 文件：<owner userData>/bot-autonomy-settings.json，只有 `{ "schedulerBotId": ... }` 一个键。
@@ -65,7 +65,7 @@ function currentStore(rootPath?: string) {
 }
 
 export interface BotAutonomySettingsOverride {
-  /** 主人是否显式选过（含显式关掉）。 */
+  /** 用户是否显式选过（含显式关掉）。 */
   customized: boolean;
   schedulerBotId: string | null;
 }
@@ -95,14 +95,14 @@ let warnedUnreadableFile: string | null = null;
 /** 只读 override；有效值（含默认派生）由观察层结合伙伴列表计算。 */
 export function readBotAutonomySettingsOverride(options?: { rootPath?: string }): BotAutonomySettingsOverride {
   const store = currentStore(options?.rootPath);
-  // 支持直接改文件即生效（Agent 按主人要求改本地配置）。
+  // 支持直接改文件即生效（Agent 按用户要求改本地配置）。
   store.invalidateIfChanged();
   const state: OverrideSettingsState<BotAutonomySettings> = store.readState();
   const customized = state.customizedKeys.includes('schedulerBotId');
   if (!customized) {
     const file = settingsFilePath(ownerRootFor(options?.rootPath));
-    // 失败关闭：override 文件在但读不出 → 当作主人关掉了总调度，也不展示首次邀请。
-    // 文件不存在才是「未自定义」。主人「恢复默认」会删掉坏文件。
+    // 失败关闭：override 文件在但读不出 → 当作用户关掉了总调度，也不展示首次邀请。
+    // 文件不存在才是「未自定义」。用户「恢复默认」会删掉坏文件。
     if (existingFileUnreadable(file)) {
       if (warnedUnreadableFile !== file) {
         warnedUnreadableFile = file;
@@ -115,7 +115,7 @@ export function readBotAutonomySettingsOverride(options?: { rootPath?: string })
   return { customized, schedulerBotId: state.value.schedulerBotId };
 }
 
-/** 写 override：null 也落盘（表示主人关掉了总调度），与「未自定义」区分。 */
+/** 写 override：null 也落盘（表示用户关掉了总调度），与「未自定义」区分。 */
 export async function writeBotAutonomySchedulerBotId(
   schedulerBotId: string | null,
   options?: { rootPath?: string },

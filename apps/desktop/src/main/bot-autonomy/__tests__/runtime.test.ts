@@ -1,8 +1,8 @@
 /*
  * 测试价值
  * - 生产入口与可观察结果：BotAutonomyRuntime（start / evaluate / stop）接真实 RoutineEngine：事件源登记、
- *   内置「跟进」规则落地、阈值事件只叫醒跟进者自己的规则、跟进规则被暂停时改为系统提醒主人、
- *   条件兜底 sweep 只叫醒还有待处理任务且久未被叫醒的伙伴；主人停止的任务不发任何事件；内置规则还没落地时
+ *   内置「跟进」规则落地、阈值事件只叫醒跟进者自己的规则、跟进规则被暂停时改为系统提醒用户、
+ *   条件兜底 sweep 只叫醒还有待处理任务且久未被叫醒的伙伴；用户停止的任务不发任何事件；内置规则还没落地时
  *   出现的事件不丢；启动中途被停止不留定时器；伙伴自己的主任务出错不叫醒它自己，总调度（另一个伙伴）照常收到。
  * - Bug／规则依据：docs/product-rules/bot-routines.md「宿主内置事件源 host:sessions」（引擎每次创建后都要
  *   重新登记，事件源表只在内存）与「内置跟进例行任务」；cindy-bots-runtime.md §6.3「没人跟 → 系统提醒」
@@ -10,7 +10,7 @@
  * - 现有覆盖缺口：maker-scheduler 测试只覆盖引擎自身；autonomyRules / taskWatch 不经过引擎，测不到重建后
  *   事件源丢失、followerBotId 过滤与 accepted=0 的提醒分支。
  * - 最小失败输入：引擎重建后不重登记 → publish 抛 "not listening"；waiting 事件叫醒了非跟进者；
- *   跟进规则暂停后主人收不到提醒或被重复提醒；没有待处理任务也被兜底叫醒，或每 30 秒扫描重复叫醒；
+ *   跟进规则暂停后用户收不到提醒或被重复提醒；没有待处理任务也被兜底叫醒，或每 30 秒扫描重复叫醒；
  *   停止被当成做完叫醒伙伴；首次安装时事件赶在 ensure 之前发布、accepted=0 后永久丢失；伙伴主任务的欢迎轮出错
  *   后宿主把 errored 发给它自己，排在正在失败的主任务后面打转；启动时第一次读归属失败，补快照里已出错的任务被按
  *   「没人跟」结清、之后归属读到也不再发；内置规则落地失败仍发布（accepted=0 + 回执）后永久丢失；
@@ -181,7 +181,7 @@ describe('BotAutonomyRuntime with the routine engine', () => {
       ]);
       expect(t.remind).not.toHaveBeenCalled();
 
-      // 主人暂停了总调度的跟进规则：事件没人接 → 本机任务改为系统提醒，同一事件只提醒一次。
+      // 用户暂停了总调度的跟进规则：事件没人接 → 本机任务改为系统提醒，同一事件只提醒一次。
       await engine.put('sched', { ...engine.list('sched')[0]!, enabled: false }, builtinFollowUpRoutineId('sched'));
       runtime.watch.applyActivity('t2', waiting('t2', t.now()));
       await runtime.watch.settled();

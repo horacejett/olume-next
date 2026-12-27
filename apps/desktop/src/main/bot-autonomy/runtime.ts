@@ -5,7 +5,7 @@
  * - 每次创建都向引擎重新登记宿主内置事件源 `host:sessions`（引擎的事件源表只在内存里）。
  * - 为每个在用（active、本机为主力电脑）的伙伴 ensure 一条内置「跟进」例行任务（幂等）。
  * - 状态表变化或周期扫描后判定阈值事件：有人跟 → 发布给引擎，由 followerBotId 过滤叫醒对应伙伴；
- *   没人跟（没有总调度、伙伴暂停、跟进规则被主人暂停）→ 本机任务的「等你」改为系统提醒主人。
+ *   没人跟（没有总调度、伙伴暂停、跟进规则被用户暂停）→ 本机任务的「等你」改为系统提醒用户。
  * - 条件兜底：某伙伴还有待处理的任务（等你 / 出错 / 用量上限 / 卡住），且距它上次被叫醒已满
  *   `fallbackIntervalMs`，发一条 `sweep` 事件叫醒它；没有待处理任务的伙伴不会被白叫醒。
  * - 状态表变化节流 ≤ 1 次/秒向界面推 `maker:bot-autonomy:changed`。
@@ -50,7 +50,7 @@ export interface AutonomyRuntimeDeps {
   log: TaskWatchLogger;
   /** 账号边界：换号 / 引擎重建后为 false，所有后续动作作废。 */
   isCurrent(): boolean;
-  /** 没人跟的本机任务在等主人：系统提醒（桌面 + 手机），同一事件 id 只提醒一次。 */
+  /** 没人跟的本机任务在等用户：系统提醒（桌面 + 手机），同一事件 id 只提醒一次。 */
   remind(row: WatchedSession, eventId: string): void;
   /** 推送界面刷新；payload 缺省 botIds 表示所有伙伴都该重读。 */
   push(payload: { botIds?: string[] }): void;
@@ -337,7 +337,7 @@ export class BotAutonomyRuntime {
     this.ledger.settle(candidate, now);
     if (accepted > 0 && candidate.row.followerBotId) this.lastWokenAt.set(candidate.row.followerBotId, now);
     this.deps.log.info('autonomy event published', { type: candidate.type, accepted, occurrence: candidate.occurrence });
-    // 跟进者的内置规则被主人暂停：没有任何规则接收 → 与「没人跟」同样处理。
+    // 跟进者的内置规则被用户暂停：没有任何规则接收 → 与「没人跟」同样处理。
     if (accepted === 0) this.remindOwner(candidate, now);
   }
 

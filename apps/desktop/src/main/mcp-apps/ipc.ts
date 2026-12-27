@@ -136,7 +136,7 @@ export function registerMcpAppsIpc(
         {
           kind: 'permission',
           requestId: randomUUID(),
-          toolName: `MCP App: ${tool.name}`,
+          toolName: `Interactive view: ${tool.name}`,
           title: tool.title ?? tool.name,
           description: tool.description,
           input: args,

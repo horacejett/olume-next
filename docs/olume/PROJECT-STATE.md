@@ -232,7 +232,7 @@
 
 ## 2026-12-04 企业微信与钉钉 PDF 修复
 
-- 企业微信沿用 1.0.7 SDK。对话末尾的 PDF 文件引用走已有原生附件发送接口。主人明确要求 PDF 时，成功渲染且仍在授权工作目录内的新文件会随本轮发出。入站缺文件名时使用 PDF 文件头判断，并按原会话权限暂存。以真实 SDK 接本地模拟 WebSocket，验证了入站解密、三阶段上传及向原会话发送一次文件消息。 [SDK](https://github.com/WecomTeam/aibot-node-sdk) · [收发实现](../../packages/lizi-im/src/wecom/index.ts)
+- 企业微信沿用 1.0.7 SDK。对话末尾的 PDF 文件引用走已有原生附件发送接口。绑定用户明确要求 PDF 时，成功渲染且仍在授权工作目录内的新文件会随本轮发出。入站缺文件名时使用 PDF 文件头判断，并按原会话权限暂存。以真实 SDK 接本地模拟 WebSocket，验证了入站解密、三阶段上传及向原会话发送一次文件消息。 [SDK](https://github.com/WecomTeam/aibot-node-sdk) · [收发实现](../../packages/lizi-im/src/wecom/index.ts)
 - 钉钉原有文件回传继续使用；补入文件消息下载、暂存和交给任务，按已有单聊及群内 @ 规则处理。单个 PDF 上限 20 MiB。 [适配器](../../packages/lizi-im/src/dingtalk/index.ts) · [钉钉 Stream 文档](https://opensource.dingtalk.com/developerpedia/docs/learn/bot/message/)
 - 通道和引用解析 175 项、桌面对话终态及附件暂存 172 项通过。分别保留企微、钉钉真实企业实例往返，及企微自动化 Webhook 群通知附件的验收项。
 - 其他渠道源码核对。飞书已有文件入站和独立的会话文件回传，依赖 `xdt-file` 引用。个人微信有单独的文件发送与持久出站，但任务终态只收图片路径，仍可能遇到生成 PDF 未附上的问题。Telegram 和 Discord 的显式文件工具另有入口。本轮针对企业微信和钉钉的对话收尾；其他渠道分别补 task → 文件回传测试。 [飞书终态](../../packages/lizi-im/src/feishu/streamingText.ts) · [微信终态](../../apps/desktop/src/main/im/wechat/WechatIM.ts) · [Telegram](../../packages/lizi-im/src/telegram/index.ts) · [Discord](../../packages/lizi-im/src/discord/index.ts)
@@ -255,7 +255,7 @@
 
 - **对话回传**。合成 PDF 经当前 `commitFinal` 进入 `uploadMedia({type:'file'})` 及 `sendMediaMessage`。只回复文件名、普通相对链接或 `file://` 时上传为零。文件必须落在本轮批准的本地工作目录，目录外的真实文件被拒。另复现桌面设备取件的 `xdt-file://local/?path=…` 进入旧解析器后不能得到绝对路径。仅在工具结果生成 PDF 的回合没有文件收集兜底，现有兜底仅收图片。文本渠道出站降级分支还漏传该轮允许目录。 [发送和收集](../../packages/lizi-im/src/wecom/index.ts) · [引用解析](../../packages/lizi-im/src/xdtRefs.ts) · [桌面设备引用](../../apps/desktop/src/main/file-browser/chat-file.ts) · [任务终态](../../apps/desktop/src/main/im/shared/turnRunner.ts)
 - **自动化企微群通知**。现有 Webhook 清掉本地文件引用、发送 Markdown 摘要，文件投递是独立待补的能力。 [通知分派](../../apps/desktop/src/main/scheduler-host/notifier.ts) · [Webhook](../../apps/desktop/src/main/wecomGroupNotification.ts)
-- **群成员发 PDF 给 BOT**。当前入站原生文件消息由已绑定主人触发，其他成员在下载前被拦。v0.1.155 的设置页个人机器人新增按群显式准入，保留访客权限策略；附属 BOT 自有连接仍按主人设置。若现场是群成员上传，需要接续这套上游准入合同或评估自有 BOT 连接的授权选择。 [当前入站](../../packages/lizi-im/src/wecom/index.ts) · [上游个人机器人接线](https://github.com/makecindy/cindy/blob/9e17d5bb9f61e85b27a743747276e4b1ffdcc319/apps/desktop/src/main/im/host.ts#L270)
+- **群成员发 PDF 给 BOT**。当前入站原生文件消息由已绑定用户触发，其他成员在下载前被拦。v0.1.155 的设置页个人机器人新增按群显式准入，保留访客权限策略；附属 BOT 自有连接仍按绑定用户设置。若现场是群成员上传，需要接续这套上游准入合同或评估自有 BOT 连接的授权选择。 [当前入站](../../packages/lizi-im/src/wecom/index.ts) · [上游个人机器人接线](https://github.com/makecindy/cindy/blob/9e17d5bb9f61e85b27a743747276e4b1ffdcc319/apps/desktop/src/main/im/host.ts#L270)
 
 维护者确认现场是从企微对话请求 OLUME 生成并回传 PDF。Node 22 运行 `pnpm --filter @cindy/im exec vitest run src/wecom/__tests__ --reporter=dot --maxWorkers=2`，63 项通过。另用临时合成 PDF 和替代 SDK 验证读取、拒收与发送次数。本机当天主日志按企微附件错误标记筛查无命中，仍缺实际任务使用的文件引用和投递回执。优先让授权任务中的显式产物可靠形成附件，并保留原真实路径校验。对话附件、群成员准入及调度 Webhook 各自验收。
 

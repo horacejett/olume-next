@@ -5131,7 +5131,7 @@ describe('官方 bot ack 表情(msg.op)', () => {
     expect(reactionEmojis(c.sent)).toEqual(['👀', expect.stringMatching(/^(👨‍💻|🤔|🤓|✍)$/)]);
   });
 
-  it('账号切换后档位打回未知 —— 不拿上一位主人的选择顶上', async () => {
+  it('账号切换后档位打回未知 —— 不拿上一位用户的选择顶上', async () => {
     const fr = fakeRunner();
     const { d } = makeDispatcher({ runner: fr.runner });
     const c = collector();
@@ -5144,7 +5144,7 @@ describe('官方 bot ack 表情(msg.op)', () => {
     const draining = d.deactivateAccount();
     fr.finish({ status: 'ok' });
     await draining;
-    // manager 在停用时 reset 成未知(null); 新主人的值到达前一帧不发。
+    // manager 在停用时 reset 成未知(null); 新用户的值到达前一帧不发。
     d.setEmojiReactionsMode(null);
     d.activateAccount();
     const next = collector();

@@ -74,11 +74,11 @@ describe('guest direct messages', () => {
   it('names the sender and says they are not the owner, so the model does not mistake a stranger for the owner', () => {
     expect(
       buildImChannelNote('telegram', { chatKind: 'direct', chatId: '77', senderId: '77', senderName: 'Bob', senderIsOwner: false }),
-    ).toBe('[渠道说明] 系统追加，不是用户消息。本条来自 Telegram 私聊 (chat_id: 77)，发言人「Bob」(user_id: 77)，不是主人。');
+    ).toBe('[渠道说明] 系统追加，不是用户消息。本条来自 Telegram 私聊 (chat_id: 77)，发言人「Bob」(user_id: 77)，不是用户本人。');
     expect(buildImChannelNote('feishu', { chatKind: 'direct', senderIsOwner: false })).toBe(
-      '[渠道说明] 系统追加，不是用户消息。本条来自飞书私聊，发言人不是主人。',
+      '[渠道说明] 系统追加，不是用户消息。本条来自飞书私聊，发言人不是用户本人。',
     );
-    // 主人私聊与原来一字不差。
+    // 本人私聊与原来一字不差。
     expect(buildImChannelNote('telegram', { chatKind: 'direct', chatId: '42', senderIsOwner: true })).toBe(
       '[渠道说明] 系统追加，不是用户消息。本条来自 Telegram 私聊 (chat_id: 42)。',
     );

@@ -1,5 +1,5 @@
 // 来源 makecindy/cindy v0.1.198，Copyright 2026 XD Inc.，Apache-2.0。
-// 沿用桌面已接入的五种独立传输。飞书主人的标识保持仅供内部投递使用。
+// 沿用桌面已接入的五种独立传输。飞书绑定用户的标识保持仅供内部投递使用。
 import type { DingTalkIM, DiscordIM, FeishuIM, IMStatus, TelegramIM, WecomIM } from '@cindy/im';
 
 import {

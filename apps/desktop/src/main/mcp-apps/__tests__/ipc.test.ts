@@ -149,7 +149,7 @@ beforeEach(() => {
   );
   registerMcpAppsIpc(async () => {}, request);
 });
-describe('MCP App persistence and IPC wiring', () => {
+describe('Interactive view persistence and IPC wiring', () => {
   it('validates a live composer snapshot and revokes in-flight updates when its scope closes', async () => {
     const { BrowserWindow } = await import('electron');
     const window = { isDestroyed: () => false } as never;
@@ -283,7 +283,7 @@ describe('MCP App persistence and IPC wiring', () => {
     expect(state.create).not.toHaveBeenCalled();
     expect(state.broadcast).not.toHaveBeenCalled();
   });
-  it('keeps View-only MCP App results in Main while broadcasting public history', async () => {
+  it('keeps View-only Interactive view results in Main while broadcasting public history', async () => {
     const full = { ...record,
       arguments: { private: 'app-input' },
       result: {
@@ -326,7 +326,7 @@ describe('MCP App persistence and IPC wiring', () => {
       'task',
       expect.objectContaining({
         kind: 'permission',
-        toolName: 'MCP App: form',
+        toolName: 'Interactive view: form',
         input: { title: 'edited' },
       }),
       expect.any(AbortSignal),

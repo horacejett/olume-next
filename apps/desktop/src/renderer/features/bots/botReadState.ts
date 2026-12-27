@@ -6,7 +6,7 @@
  *     不是 Bot 的权威数据;新增 schema/migration 的代价远大于收益。main 侧只在
  *     `local-db:bots:list` 的入参里收下这张表,算完 unreadCount 就丢,不落盘。
  *   - 存储位置与 `userPromptStore` / `composerDraftStore` 同源(localStorage),
- *     key 按数据主人分命名空间,换账号不串读位(见 `setBotReadStateOwner`,
+ *     key 按数据用户分命名空间,换账号不串读位(见 `setBotReadStateOwner`,
  *     由 AuthContext 在 owner 切换时调用)。
  *   - 已知局限:同一台机器同一账号的多个窗口共享读位(localStorage 语义如此);
  *     跨设备不同步——手机端看过不清桌面端角标。

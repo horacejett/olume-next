@@ -170,8 +170,8 @@ describe('桌面收件箱发信授权', () => {
     expect(state.send).toHaveBeenCalledTimes(1);
   });
 
-  // v192（集成）：同一任务保有渠道主人的范围时，预约中的访客仍不得借用个人通道。
-  it('在渠道主人上下文仍存在时也拒绝访客，旧发信租约随访客进入失效', async () => {
+  // v192（集成）：同一任务保有渠道拥有者的范围时，预约中的访客仍不得借用个人通道。
+  it('在渠道拥有者上下文仍存在时也拒绝访客，旧发信租约随访客进入失效', async () => {
     const h = await harness();
     state.db.client.queryOne.mockResolvedValue(row);
     state.send.mockResolvedValue({ id: 'sent' });

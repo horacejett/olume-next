@@ -1668,7 +1668,7 @@ export function registerMakerSessionAgentSwitchHandler(
         options && typeof options === 'object' && !Array.isArray(options) && 'agentDeviceId' in options
           ? (options as { agentDeviceId?: unknown }).agentDeviceId
           : undefined;
-      // 共享任务的访客只能在主人给的范围内改设置，不能把 Agent 挪到主人的其他电脑上。
+      // 共享任务的访客只能在用户给的范围内改设置，不能把 Agent 挪到用户的其他电脑上。
       if (agentDeviceId !== undefined && context?.sharedTask) {
         throwIpcError('UNSUPPORTED_CAPABILITY', 'shared task guests cannot move the agent to another computer');
       }

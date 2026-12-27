@@ -25,11 +25,11 @@
 
 2026-11-17 复核客户端 `69c38bc9eb`。BOT「消息平台」的常规对话由平台入站触发，按机器人、发送人和会话话题关联本轮，回复回原对话。连接配置未提供通用的主动投递目的地。一次入站产生的会话授权不能延用到其他轮次或当成默认收件人。 [收发入口](../../apps/desktop/src/main/im/shared/messageHandler.ts) · [连接类型](../../apps/desktop/src/shared/botImConnection.ts)
 
-- 飞书 / Lark 已有 BOT 主任务显式发消息、发文件给该应用已绑定的主人。定时任务另有个人飞书通知和已配置的企业微信群 Webhook，后者独立于 BOT「消息平台」的智能机器人连接。 [飞书 BOT 路由](../../apps/desktop/src/main/mcp-integrations/feishuTransportRouting.ts) · [定时通知](../../apps/desktop/src/main/scheduler-host/notifier.ts)
-- 企业微信和钉钉的适配层可向已知目标主动发送。首次私聊用来确定主人，旧连接接管可以沿用已绑定身份。底层能力尚无通用的 BOT 选人、选群及定时投递入口。 [企业微信发送](../../packages/lizi-im/src/wecom/index.ts) · [钉钉发送](../../packages/lizi-im/src/dingtalk/api.ts)
-- Telegram 私聊初次启动受平台约束，现有即时发送工具仅使用当前 Telegram 轮次目标。Discord 已能向配置的主人尝试发送连接通知，通用任务投递仍待补齐。 [Telegram 平台规则](https://core.telegram.org/bots#how-are-bots-different-from-users) · [Telegram 工具](../../apps/desktop/src/main/mcp-integrations/telegramBotMcpServer.ts) · [Discord 连接通知](../../packages/lizi-im/src/discord/index.ts)
+- 飞书 / Lark 已有 BOT 主任务显式发消息、发文件给该应用已绑定的用户。定时任务另有个人飞书通知和已配置的企业微信群 Webhook，后者独立于 BOT「消息平台」的智能机器人连接。 [飞书 BOT 路由](../../apps/desktop/src/main/mcp-integrations/feishuTransportRouting.ts) · [定时通知](../../apps/desktop/src/main/scheduler-host/notifier.ts)
+- 企业微信和钉钉的适配层可向已知目标主动发送。首次私聊用来确定绑定用户，旧连接接管可以沿用已绑定身份。底层能力尚无通用的 BOT 选人、选群及定时投递入口。 [企业微信发送](../../packages/lizi-im/src/wecom/index.ts) · [钉钉发送](../../packages/lizi-im/src/dingtalk/api.ts)
+- Telegram 私聊初次启动受平台约束，现有即时发送工具仅使用当前 Telegram 轮次目标。Discord 已能向配置的绑定用户尝试发送连接通知，通用任务投递仍待补齐。 [Telegram 平台规则](https://core.telegram.org/bots#how-are-bots-different-from-users) · [Telegram 工具](../../apps/desktop/src/main/mcp-integrations/telegramBotMcpServer.ts) · [Discord 连接通知](../../packages/lizi-im/src/discord/index.ts)
 
-待验场景为主人通过选定连接接收主动私聊，见下方已确认的投递规则。需验证重复送达、权限撤销、账号切换、桌面离线及现有私聊和群聊回执。当前证据为源码与平台文档，尚无新增实发结果。
+待验场景为绑定用户通过选定连接接收主动私聊，见下方已确认的投递规则。需验证重复送达、权限撤销、账号切换、桌面离线及现有私聊和群聊回执。当前证据为源码与平台文档，尚无新增实发结果。
 
 ### 指定收件人的前期评估
 
@@ -41,7 +41,7 @@
 | --- | --- |
 | 钉钉 | 复用主动单聊接口和员工 `userId`，由同一个连接的 `robotCode` 发出。主动发送直接走平台 API，核对 `processQueryKey`、无效员工和限流名单。 [发送适配](../../packages/lizi-im/src/dingtalk/api.ts) · [单聊接口](https://open.dingtalk.com/document/orgapp/chatbots-send-one-on-one-chat-messages-in-batches) |
 | 企业微信 | 复用智能机器人长连接的主动发送。用该连接可用的 `userid`，跳过入站回复帧，验从未互动和已有互动的成员。 [发送适配](../../packages/lizi-im/src/wecom/index.ts) · [官方 SDK](https://github.com/WecomTeam/aibot-node-sdk#sendmessage-详细说明) |
-| 飞书 / Lark | 复用 BOT 主会话的连接归属校验与发消息能力，把只发给绑定主人的选择扩为发送应用可见范围内的已确认联系人，收件人 `open_id` 与应用绑定。 [出站路由](../../apps/desktop/src/main/mcp-integrations/feishuTransportRouting.ts) · [可见范围](https://open.feishu.cn/solutions/detail/ticket?lang=zh-CN) |
+| 飞书 / Lark | 复用 BOT 主会话的连接归属校验与发消息能力，把只发给绑定用户的选择扩为发送应用可见范围内的已确认联系人，收件人 `open_id` 与应用绑定。 [出站路由](../../apps/desktop/src/main/mcp-integrations/feishuTransportRouting.ts) · [可见范围](https://open.feishu.cn/solutions/detail/ticket?lang=zh-CN) |
 | 自建 Telegram、Discord | Telegram 的 `chat_id` 要求用户先启动同一个机器人的私聊。Discord 复用按用户 ID 建立或取得私聊的适配器，处理平台拒绝。 [Telegram 平台规则](https://core.telegram.org/bots#how-are-bots-different-from-users) · [Discord 发送适配](../../packages/lizi-im/src/discord/outbound.ts) |
 | 个人微信 | 可指定已有会话上下文的联系人。主动发信需要当前绑定代次的 `contextToken`，显式指定收件人时禁止回退到最近联系人。 [个人微信发送](../../apps/desktop/src/main/im/wechat/WechatIM.ts) · [现有工具选人](../../packages/lizi-mcps/src/providers.ts) |
 
@@ -49,13 +49,13 @@
 
 ### OLUME 群聊与钉钉群聊的边界
 
-客户端 `80f45530b6` 的 OLUME 群创建和消息写入走自身 Chat Server，兼容本机历史群。钉钉回调按机器人 AppKey 和 `conversationId` 进入该 BOT 的独立渠道会话，终稿回原钉钉群。群消息在绑好主人之后才接收，常规唤起要求 `@` 机器人。代码未提供 OLUME 群 ID 与钉钉群 ID 的映射、群成员同步或双向消息转发。同一个 BOT 可以各自在两边工作，聊天上下文由各自的会话维护。 [OLUME 群发送](../../apps/desktop/src/main/maker-ipc/chatServer.ts) · [钉钉回调](../../packages/lizi-im/src/dingtalk/index.ts) · [渠道专线路由](../../apps/desktop/src/main/im/shared/imBotBindingRoute.ts)
+客户端 `80f45530b6` 的 OLUME 群创建和消息写入走自身 Chat Server，兼容本机历史群。钉钉回调按机器人 AppKey 和 `conversationId` 进入该 BOT 的独立渠道会话，终稿回原钉钉群。群消息在绑定用户之后才接收，常规唤起要求 `@` 机器人。代码未提供 OLUME 群 ID 与钉钉群 ID 的映射、群成员同步或双向消息转发。同一个 BOT 可以各自在两边工作，聊天上下文由各自的会话维护。 [OLUME 群发送](../../apps/desktop/src/main/maker-ipc/chatServer.ts) · [钉钉回调](../../packages/lizi-im/src/dingtalk/index.ts) · [渠道专线路由](../../apps/desktop/src/main/im/shared/imBotBindingRoute.ts)
 
 ### 已确认的主动通知投递规则
 
 - 独立的主动通知使用该条 BOT 消息平台连接已绑定的用户 ID，固定发往该用户的私聊。桌面明确要求发通知和预先配置的例行任务通知都走这条规则。使用哪条连接由发送指令或任务配置确定。缺少绑定、解绑或平台拒绝时，返回实际状态，禁止回退到最近联系人、群或其他账号。
-- 私聊、群聊及群内任务回执继续跟随入站来源和各平台原有规则，包含晚到的终稿和执行结果。钉钉群里符合触发条件的 `@` 仍在该群会话处理并回原群。主人绑定只为独立主动通知确定收件人，既有入站权限、群会话和任务关联按原语义处理。
-- 当前范围是复用既有连接实现固定收件人通知。存量绑定直接作为收件人；各平台若支持配置时预填 ID，可作为绑定入口。前期开放／专属双模式和任意收件人评估保留为历史，未纳入本次范围。本条为已确认的产品规则，待实现与实发验收。 [连接配置](../../apps/desktop/src/shared/botImConnection.ts) · [预设主人入口](../../apps/desktop/src/main/im/shared/botImConnectionRuntime.ts)
+- 私聊、群聊及群内任务回执继续跟随入站来源和各平台原有规则，包含晚到的终稿和执行结果。钉钉群里符合触发条件的 `@` 仍在该群会话处理并回原群。用户绑定只为独立主动通知确定收件人，既有入站权限、群会话和任务关联按原语义处理。
+- 当前范围是复用既有连接实现固定收件人通知。存量绑定直接作为收件人；各平台若支持配置时预填 ID，可作为绑定入口。前期开放／专属双模式和任意收件人评估保留为历史，未纳入本次范围。本条为已确认的产品规则，待实现与实发验收。 [连接配置](../../apps/desktop/src/shared/botImConnection.ts) · [预设绑定用户入口](../../apps/desktop/src/main/im/shared/botImConnectionRuntime.ts)
 
 ## 技能内容
 

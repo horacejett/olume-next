@@ -1034,7 +1034,7 @@
       "factFiles": "你的项目文件和命令仍在你自己的电脑上执行",
       "factFilesDetail": "由你的任务权限把关",
       "factPrivacy": "对话内容和 Agent 读取的文件内容会经过 {{name}} 的电脑，并保存在实际运行任务的那台电脑上",
-      "factPrivacyDetail": "{{name}} 和需要同意你使用的其他电脑主人只会看到你的昵称和头像",
+      "factPrivacyDetail": "{{name}} 和需要同意你使用的其他电脑拥有者只会看到你的昵称和头像",
       "factApproval": "发送申请后，需要 {{name}} 同意才会生效",
       "factApprovalDetail": "{{name}} 可以随时关闭或删除这个分享",
       "send": "发送申请",
@@ -4896,7 +4896,7 @@
         "note": "已绑定当前扫码用户，其他人私聊会被自动忽略。",
         "serviceLabel": "服务",
         "appIdLabel": "App ID",
-        "ownerLabel": "主人",
+        "ownerLabel": "绑定用户",
         "ownerWaiting": "等待首次私聊绑定",
         "reconnect": "重新连接 {{service}} 机器人",
         "clear": "解绑"
@@ -4925,7 +4925,7 @@
       "clearAria": "解绑 IM 机器人",
       "clearConfirm": {
         "title": "解绑 IM 机器人？",
-        "description": "解绑后将断开 WebSocket 连接，并删除本机保存的 App ID / App Secret / 主人 openId。如需重新使用，需要重新创建或重新填写凭证。",
+        "description": "解绑后将断开 WebSocket 连接，并删除本机保存的 App ID / App Secret / 绑定用户 openId。如需重新使用，需要重新创建或重新填写凭证。",
         "confirm": "解绑",
         "cancel": "取消"
       },
@@ -5416,9 +5416,9 @@
       },
       "connected": {
         "heading": "钉钉机器人已连接",
-        "ownerBound": "主人已绑定；私聊或在群里 @ 机器人即可开始。",
-        "waitingOwner": "请先私聊机器人，第一位私聊者会安全绑定为主人。",
-        "ownerLabel": "主人用户 ID",
+        "ownerBound": "用户已绑定；私聊或在群里 @ 机器人即可开始。",
+        "waitingOwner": "请先私聊机器人，第一位私聊者会安全绑定为专属用户。",
+        "ownerLabel": "绑定用户 ID",
         "notBound": "等待首次私聊"
       },
       "appKeyLabel": "Client ID",
@@ -5428,14 +5428,14 @@
       "appSecretSavedPlaceholder": "已安全保存；留空可直接重新连接",
       "showSecret": "显示 Client Secret",
       "hideSecret": "隐藏 Client Secret",
-      "formHint": "凭证仅加密保存在本机；连接后首次私聊会绑定主人。",
+      "formHint": "凭证仅加密保存在本机；连接后首次私聊会绑定用户。",
       "errorHint": "连接失败，请检查凭证、Stream 模式和网络后重试。",
       "connect": "连接",
       "reconnect": "重新连接",
       "disconnect": "解绑",
       "disconnectConfirm": {
         "title": "解绑钉钉机器人？",
-        "description": "解绑后会断开连接，并清除本机保存的 Client ID、Client Secret 和主人绑定。",
+        "description": "解绑后会断开连接，并清除本机保存的 Client ID、Client Secret 和用户绑定。",
         "confirm": "解绑",
         "cancel": "取消"
       },
@@ -5444,7 +5444,7 @@
         "step1": "在钉钉开放平台创建企业内部应用，并添加机器人能力。",
         "step2": "为机器人启用 Stream 模式，并发布应用版本。",
         "step3": "从应用凭证页复制 Client ID 和 Client Secret，填入上方。",
-        "step4": "连接成功后先私聊机器人完成主人绑定；群聊中需要 @ 机器人。",
+        "step4": "连接成功后先私聊机器人完成用户绑定；群聊中需要 @ 机器人。",
         "openPortal": "打开钉钉开放平台 ↗"
       }
     },
@@ -6591,7 +6591,7 @@
         },
         "join": {
           "title": "加入别的中转",
-          "hint": "粘贴主人电脑上「添加设备」给出的加入链接，等对方同意后自动切换。",
+          "hint": "粘贴主机上「添加设备」给出的加入链接，等对方同意后自动切换。",
           "placeholder": "粘贴加入链接",
           "submit": "加入",
           "connecting": "正在连接中转…",
@@ -6651,7 +6651,7 @@
           "BOOTSTRAP_SAVE_FAILED": "无法保存初始化文件，请选择可写的位置重试。",
           "INVALID_ADDRESS": "请填写公网 IP 或域名，不带 http:// 和端口。",
           "NO_DEPLOYMENT": "还没有部署到服务器。",
-          "OWNER_MISMATCH": "中转返回的证书不是加入链接里的主人签发的，可能连到了别人伪造的中转，已停止加入。"
+          "OWNER_MISMATCH": "中转返回的证书不是加入链接里的主机签发的，可能连到了别人伪造的中转，已停止加入。"
         },
         "deploy": {
           "title": "部署到我的服务器",
@@ -11093,7 +11093,7 @@
       },
       "migrationPending": "部分旧记录尚未上传完成，将自动重试。当前群聊可继续使用。",
       "memberSeparator": "、",
-      "ownerOf": "{{name}} 的主人",
+      "ownerOf": "带了 {{name}}",
       "elapsed": {
         "seconds": "{{count}} 秒",
         "minutes": "{{count}} 分钟",
@@ -11605,20 +11605,20 @@
           "guestAccess": "其他成员使用权限",
           "accessQuestion": "群里其他人可以怎样使用 {{name}}？",
           "defaultTag": "默认",
-          "accessNoneTitle": "仅 BOT 主人可用",
-          "accessNoneHint": "只有 BOT 的主人可以让 {{name}} 回应。",
+          "accessNoneTitle": "仅 BOT 拥有者可用",
+          "accessNoneHint": "只有 BOT 的拥有者可以让 {{name}} 回应。",
           "accessChatTitle": "仅群内交流",
           "accessChatHint": "其他成员只能根据群内消息提问。BOT 不会调用工具、读取私人资料或生成附件。",
           "accessToolsTitle": "使用工具与资料",
-          "accessToolsHint": "其他成员可使用 {{name}} 的工具和主人的私人资料。回复和附件全群可见，操作仍需按原规则审批。",
+          "accessToolsHint": "其他成员可使用 {{name}} 的工具和拥有者的私人资料。回复和附件全群可见，操作仍需按原规则审批。",
           "accessUnavailable": "暂时无法验证权限，请稍后重试。",
           "accessFailed": "未能确认权限变更，请刷新群设置后重试。",
           "toolsHint": "本群成员可以使用 BOT 已有的工具与私人资料，结果对全群可见。原有操作审批仍有效；撤回会停止进行中的请求，已执行的操作无法撤销。",
-          "chatHint": "默认只使用群内消息，不读取主人记忆、私人资料或调用工具。",
-          "none": "仅主人可使用",
+          "chatHint": "默认只使用群内消息，不读取拥有者记忆、私人资料或调用工具。",
+          "none": "仅用户可使用",
           "chat": "仅群内交流",
-          "tools": "主人已授权工具与资料",
-          "ownerOnly": "只有 BOT 的主人可以修改此授权。",
+          "tools": "拥有者已授权工具与资料",
+          "ownerOnly": "只有 BOT 的拥有者可以修改此授权。",
           "authorizeTitle": "授权本群使用 {{name}} 的工具与资料？",
           "makeAdmin": "设为管理员",
           "removeAdmin": "取消管理员",
@@ -11626,7 +11626,7 @@
           "transferTitle": "将群主转让给 {{name}}？",
           "transferHint": "对方成为群主，你将成为管理员。",
           "removeTitle": "将 {{name}} 移出群？",
-          "removeHint": "该成员将无法继续查看或发消息；如果是 BOT 的主人，其 BOT 也会退出。",
+          "removeHint": "该成员将无法继续查看或发消息；如果是 BOT 的拥有者，其 BOT 也会退出。",
           "addCompanion": "邀请我的 BOT",
           "leave": "退出群",
           "leaveHint": "你和你的 BOT 将退出此群聊，不再接收新消息，也无法查看群历史。",
@@ -11654,7 +11654,7 @@
           "unarchive": "取消归档",
           "unarchiveHint": "取消归档后，本群对所有成员恢复新消息和 BOT 执行。",
           "archived": "本群已归档，可继续查看历史记录。",
-          "noneHint": "本群只有 BOT 的主人可以让 BOT 回应。",
+          "noneHint": "本群只有 BOT 的拥有者可以让 BOT 回应。",
           "companionPermissions": "BOT 权限",
           "configureCapabilities": "工具与授权设置",
           "capabilityScope": "这是 {{name}} 自己的工具与授权，不是仅限本群的设置。"
@@ -11840,7 +11840,7 @@
       "automationInvalid": "自动化定义无法转换，尚未创建。",
       "itemFailed": "此项未完成，可重试并查看导入详情。",
       "chatPartial": "BOT 已创建，但部分资料未完整保存。以下项目仍需处理；其他内容和对话可以正常使用。",
-      "imBotOwnerMissing": "没找到主人的用户 ID，请到 BOT 的「消息平台」页把这个机器人连上。",
+      "imBotOwnerMissing": "未找到绑定用户的 ID，请在 BOT 的「消息平台」中连接机器人。",
       "imBotGatewayRunning": "原来的网关还在用这个机器人。先停掉它，再到「消息平台」页连接。",
       "imBotInUse": "这个机器人已经在这台电脑上用了：在 设置 → IM 机器人 里，或者在另一个 BOT 那里。",
       "imBotConnectFailed": "没能连上这个机器人，请到 BOT 的「消息平台」页重试。",
@@ -11849,7 +11849,7 @@
       "bots": "消息机器人",
       "botsNote": "导入后，{{source}} 里的这些机器人会停用，由 BOT 接管。",
       "sourceDisabled": "原来已停用",
-      "botOwner": "主人 ID {{id}}"
+      "botOwner": "绑定用户 ID {{id}}"
     },
     "learning": {
       "memory": "已记住：{{title}}",
@@ -12006,7 +12006,7 @@
         "progressCardHint": "关闭后，仅在任务完成时发送结果。",
         "saveFailed": "保存失败，请重试。"
       },
-      "externalNote": "Telegram 和飞书/Lark 绑定后只接收主人的私聊。群聊按各平台的参与设置接收消息，工具沿用 {{name}} 的权限。独立任务共享资料与记忆。",
+      "externalNote": "Telegram 和飞书/Lark 绑定后只接收绑定用户的私聊。群聊按各平台的参与设置接收消息，工具沿用 {{name}} 的权限。独立任务共享资料与记忆。",
       "sharedMemoryNote": "{{name}} 会把这里和其它对话里的信息放在一起用。想隔开记忆，请换一个 BOT。",
       "groups": {
         "title": "群聊",
@@ -12074,14 +12074,14 @@
           "botIdPlaceholder": "企业微信管理后台里的 Bot ID",
           "secretLabel": "Secret",
           "secretPlaceholder": "企业微信管理后台里的 Bot Secret",
-          "ownerHint": "首个私聊这个机器人的人会成为它的主人，按 {{name}} 自己的权限执行。先创建智能机器人并开启长连接。"
+          "ownerHint": "首个私聊这个机器人的人会绑定为该机器人的专属用户，按 {{name}} 自己的权限执行。先创建智能机器人并开启长连接。"
         },
         "dingtalk": {
           "appKeyLabel": "Client ID",
           "appKeyPlaceholder": "粘贴机器人应用的 Client ID",
           "appSecretLabel": "Client Secret",
           "appSecretPlaceholder": "粘贴机器人应用的 Client Secret",
-          "ownerHint": "首个私聊这个机器人的人会成为它的主人，按 {{name}} 自己的权限执行。群里被 @ 时才回复。"
+          "ownerHint": "首个私聊这个机器人的人会绑定为该机器人的专属用户，按 {{name}} 自己的权限执行。群里被 @ 时才回复。"
         },
         "discord": {
           "tokenLabel": "Bot Token",
@@ -14310,7 +14310,7 @@
       "viewThread": "查看 thread 上下文 ({{count}})",
       "memberFromGroup": "{{name}} · 来自 {{platform}} 群「{{group}}」",
       "memberFromPlatform": "{{name}} · 来自 {{platform}} 群聊",
-      "guestFromDm": "{{name}} · 来自 {{platform}} 私聊（非主人）",
+      "guestFromDm": "{{name}} · 来自 {{platform}} 私聊（非绑定用户）",
       "unknownSender": "群成员"
     },
     "rewind": {
@@ -14393,15 +14393,15 @@
       "REMOTE_AGENT_BUSY": "那台电脑上同时运行的任务太多。先结束一些任务后再试。",
       "REMOTE_AGENT_UNSUPPORTED": "那台电脑上这个 Agent 不可用。在那台电脑上安装或登录后再试，或换一个 Agent。",
       "REMOTE_AGENT_INVALID": "和运行 Agent 的电脑通信出错。请重试；如果一直出现，请把两台电脑上的 {{appName}} 都更新到最新版。",
-      "REMOTE_AGENT_PROVIDER_NOT_ALLOWED": "那台电脑未向你开放这个供应商或所选模型。请让电脑主人在「远程与分享」中调整开放范围，或换一个模型。",
+      "REMOTE_AGENT_PROVIDER_NOT_ALLOWED": "那台电脑未向你开放这个供应商或所选模型。请让电脑拥有者在「远程与分享」中调整开放范围，或换一个模型。",
       "REMOTE_AGENT_SHARE_PAUSED": "对方已暂停对你的分享，恢复前不能使用这些模型。可以换成其他模型继续。",
       "REMOTE_AGENT_SHARE_REMOVED": "这个分享已不可用（对方删除了分享或你已退出）。可以换成其他模型继续。",
       "REMOTE_AGENT_SHARE_UNAVAILABLE": "分享的供应商暂时不可用：对方电脑可能不在线，或对方暂时关闭了分享。可以稍后再试，或换成其他模型继续。",
       "REMOTE_AGENT_GROUP_USAGE_LIMIT": "此模型的可用账号已达到用量上限。可换用其他模型，或等配额重置后继续。",
       "REMOTE_AGENT_GROUP_UNAVAILABLE": "供应商组里的电脑现在都不能运行这个任务：可能都不在线、已暂停分配、正在冷却，或没有这个模型。可以到这个供应商的「远程与分享」页查看组内电脑。",
       "REMOTE_AGENT_GROUP_FULL": "能运行这个任务的账号或电脑都已达到并发上限。等正在运行的任务结束，或在供应商设置里调高上限。",
-      "REMOTE_AGENT_DEVICE_LIMIT": "这台设备保留的远程任务数已达上限。可归档暂时不用的任务，或请远程电脑的主人在“远程与分享”中提高上限。",
-      "REMOTE_AGENT_TOTAL_LIMIT": "远程电脑保留的任务总数已达上限。请那台电脑的主人释放暂时不用的任务，或在“远程与分享”中提高上限。",
+      "REMOTE_AGENT_DEVICE_LIMIT": "这台设备保留的远程任务数已达上限。可归档暂时不用的任务，或请远程电脑的拥有者在“远程与分享”中提高上限。",
+      "REMOTE_AGENT_TOTAL_LIMIT": "远程电脑保留的任务总数已达上限。请那台电脑的拥有者释放暂时不用的任务，或在“远程与分享”中提高上限。",
       "REMOTE_AGENT_RESUME_LOST": "之前在那台电脑上的对话没能接上，Agent 会在没有之前上下文的情况下继续。"
     },
     "generatedFiles": {
@@ -16726,14 +16726,14 @@
     "codeField": "验证码",
     "filledHint": "已有内容；留空则保持不变。",
     "record": {
-      "doneOn_one": "主人在 {{device}} 完成了 {{count}} 步输入",
-      "doneOn_other": "主人在 {{device}} 完成了 {{count}} 步输入",
-      "doneHost_one": "主人在宿主电脑上完成了 {{count}} 步输入",
-      "doneHost_other": "主人在宿主电脑上完成了 {{count}} 步输入",
-      "donePhone_one": "主人在手机上完成了 {{count}} 步输入",
-      "donePhone_other": "主人在手机上完成了 {{count}} 步输入",
-      "doneElsewhere_one": "主人在另一台设备上完成了 {{count}} 步输入",
-      "doneElsewhere_other": "主人在另一台设备上完成了 {{count}} 步输入",
+      "doneOn_one": "已在 {{device}} 完成 {{count}} 步输入",
+      "doneOn_other": "已在 {{device}} 完成 {{count}} 步输入",
+      "doneHost_one": "已在宿主电脑上完成 {{count}} 步输入",
+      "doneHost_other": "已在宿主电脑上完成 {{count}} 步输入",
+      "donePhone_one": "已在手机上完成 {{count}} 步输入",
+      "donePhone_other": "已在手机上完成 {{count}} 步输入",
+      "doneElsewhere_one": "已在另一台设备上完成 {{count}} 步输入",
+      "doneElsewhere_other": "已在另一台设备上完成 {{count}} 步输入",
       "done": "代输入已完成",
       "nothingToFill": "无需输入，已交还给 Agent",
       "cancelled": "代输入已取消",
@@ -19402,7 +19402,7 @@
     "cancel": "暂不允许"
   },
   "groupTools": {
-    "authorizationRequired": "群内授权已失效或不允许此操作，请由 BOT 主人在当前群重新发起。",
+    "authorizationRequired": "群内授权已失效或不允许此操作，请由 BOT 拥有者在当前群重新发起。",
     "localPeersOnly": "群内私聊只能发送给本机同账号 BOT。",
     "ownerChanged": "账号已经切换，请重试。",
     "invalidMessage": "消息或重试标识无效。",
@@ -19456,11 +19456,11 @@
     }
   },
   "mcpApps": {
-    "sharedTaskReadOnly": "此卡片仅任务主人可操作。",
+    "sharedTaskReadOnly": "此卡片仅任务发起人可操作。",
     "retry": "重新加载",
     "loadFailed": "应用加载失败。请检查连接后重新加载。",
-    "updateRequired": "这台电脑暂不支持 MCP Apps，请更新电脑上的 {{appName}} 后再试。",
-    "appName": "MCP App",
+    "updateRequired": "这台电脑暂不支持交互视图，请更新电脑上的 {{appName}} 后再试。",
+    "appName": "交互视图",
     "cardTitle": "{{title}} · $t(mcpApps.appName)",
     "messageSource": "由 $t(mcpApps.appName)「{{name}}」发送",
     "serverId": "MCP 服务器 ID：{{id}}",

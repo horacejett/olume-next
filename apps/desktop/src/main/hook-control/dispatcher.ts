@@ -1622,7 +1622,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     if (!isCurrentGeneration(entry.accountGeneration)) return;
     if (Date.now() > entry.expiresAt) return;
     // 本模块正跑这个 session 的 hook turn / 已有在观察的续跑: 那一轮才是这条消息线
-    // 的主人, 不能被另一条意图顶掉。
+    // 的用户, 不能被另一条意图顶掉。
     if (running.has(sessionId) || activeContinuations.has(sessionId)) return;
     if (!supportsReopen(entry.connectionId)) return;
     // 刻意**不**动 pendingReopens: 记账要留到渠道消息真被改写才作废(见它的注释)。
@@ -3036,7 +3036,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       serverFeatures.clear();
       uploads.clear();
       // ack 的待补发与可回落表随账号走 —— 换账号后它们指向的连接与消息都不再
-      // 属于当前主人, 留着既补不出去也是一份只涨不落的内存。
+      // 属于当前用户, 留着既补不出去也是一份只涨不落的内存。
       ackReactions.reset();
       // 续跑记账与在观察的续跑轮都属于上一个账号, 一并清掉(记账里带
       // accountGeneration 只是第二道防线, 表本身不该跨账号留存)。

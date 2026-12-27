@@ -3,7 +3,7 @@
  * 适配成 maker-core 的 `McpProvider`,让同一份配置同时被 Claude Code 与 Codex 调用。
  *
  * 仅支持远程 transport(http/sse):
- *   - Desktop 注入 appProxy 时，两种 transport 都由 Main 的标准 MCP Apps Host 连接，
+ *   - Desktop 注入 appProxy 时，两种 transport 都由 Main 的标准 交互视图 Host 连接，
  *     Claude/Codex/Pi 通过同一 SDK facade 访问；认证头不交给 View 或子进程。
  *   - 以下原生配置与 env 注入仅用于未提供 appProxy 的兼容路径。
  *   - Claude:`toClaudeSdkConfig` 返回原生 { type:'http'|'sse', url, headers }

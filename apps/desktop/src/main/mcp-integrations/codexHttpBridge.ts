@@ -418,7 +418,7 @@ export async function startCodexHttpBridge(
         : undefined;
       if (appServer && (!appContext?.sessionId || (isScopedRemoteToken && !appContext.remoteHostId))) {
         res.statusCode = 401;
-        res.end('MCP App server requires a bound Session');
+        res.end('Interactive view server requires a bound Session');
         return;
       }
       // Bind frozen mounts for every token before initialization or transport lookup: an
@@ -869,7 +869,7 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
       if (!isFrozenMcpServerAllowed(activeContext?.vendorOptions, serverName) ||
         (needsSession && (!activeContext?.sessionId || !activeContext.sessionInstanceId ||
           (remoteAppServer && !activeContext.remoteHostId)))) {
-        res.statusCode = 401;res.end('MCP App server requires a bound Session instance');return;
+        res.statusCode = 401;res.end('Interactive view server requires a bound Session instance');return;
       }
     }
     // Startup discovery may list tools, but calls still need the registered thread.

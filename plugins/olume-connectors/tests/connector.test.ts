@@ -165,7 +165,7 @@ describe('真实插件入口 × 原宿主 × 实际 Node 子进程 × OpenConnec
     expect(harness.spawnCount).toBe(0);
   });
 
-  it('换号后丢弃旧请求迟到数据，新主人从独立 Worker 继续', async () => {
+  it('换号后丢弃旧请求迟到数据，新用户从独立 Worker 继续', async () => {
     const harness = await createHarness();
     let release!: () => void;
     harness.delayResponse(() => new Promise<void>((resolve) => { release = resolve; }));

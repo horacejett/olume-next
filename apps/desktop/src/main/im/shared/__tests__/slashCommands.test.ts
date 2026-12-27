@@ -590,7 +590,7 @@ describe('IM slash commands', () => {
   });
 
   // 回归(PR #6289 review): 拦截之前要求文案包定义了 companionManagedCommand, 企业微信 / Discord 没定义,
-  // 伙伴连接上主人的 /permission 会直接改伙伴主任务的权限模式。
+  // 伙伴连接上用户的 /permission 会直接改伙伴主任务的权限模式。
   it.each([
     ['WeCom pack', wecomUi, wecomUi.slash.companionManagedCommand],
     ['a pack without the hint', { ...wecomUi, slash: { ...wecomUi.slash, companionManagedCommand: undefined } }, COMPANION_MANAGED_COMMAND_FALLBACK],

@@ -88,7 +88,7 @@ async function fixture() {
   };
 }
 
-describe('MCP App pre-call validation and card finalization', () => {
+describe('Interactive view pre-call validation and card finalization', () => {
   it.each(['owner', 'server', 'config'] as const)(
     'discards the model tool list after %s revocation during discovery',
     async (kind) => {
@@ -165,7 +165,7 @@ describe('MCP App pre-call validation and card finalization', () => {
         expect.objectContaining({
           result: {
             isError: true,
-            content: [{ type: 'text', text: 'MCP App tool execution failed' }],
+            content: [{ type: 'text', text: 'Interactive view tool execution failed' }],
           },
         }),
       ]);

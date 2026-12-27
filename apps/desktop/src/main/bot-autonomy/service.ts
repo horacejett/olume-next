@@ -175,7 +175,7 @@ function startRuntime(engine: RoutineEngine, scope: string): void {
   log.info('autonomy started');
 }
 
-/** 没人跟的本机任务在等主人：桌面通知（主窗口在前台时不弹）+ 手机推送。 */
+/** 没人跟的本机任务在等用户：桌面通知（主窗口在前台时不弹）+ 手机推送。 */
 function remindOwner(row: WatchedSession, eventId: string): void {
   const getWindow = () => getBotAutonomyHostDeps().getMainWindow?.() ?? null;
   const window = getWindow();

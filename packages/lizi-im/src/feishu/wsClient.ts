@@ -1080,7 +1080,7 @@ async function processClaimedMessage(
       return;
     }
     // 非 owner @bot → 礼貌回应(per-user 冷却), 不起 turn; 对外开放的实例
-    // (伙伴自有连接)放行, 带非主人标记进业务层。
+    // (伙伴自有连接)放行, 带非本人标记进业务层。
     if (!ownerGuard.check(senderOpenId) && !scope.guestsFor(chatId)) {
       const last = S().strangerNoticeAt.get(senderOpenId) ?? 0;
       if (Date.now() - last >= STRANGER_NOTICE_COOLDOWN_MS) {
@@ -1130,7 +1130,7 @@ async function processClaimedMessage(
       }
     }
 
-    // 群成员准入不授予私聊权限。所有实例都在解析内容、下载附件和派发前验主人。
+    // 群成员准入不授予私聊权限。所有实例都在解析内容、下载附件和派发前验用户。
     if (!ownerGuard.check(senderOpenId)) {
       log.warn(`[feishu/wsClient] drop non-whitelisted sender ...${senderOpenId.slice(-8)}`);
       return;
@@ -1150,7 +1150,7 @@ async function processClaimedMessage(
 
   const parsed = parseIncoming(msgType, rawContent);
   const senderIsOwner = ownerGuard.check(senderOpenId);
-  // 命令永远只认主人: 对外开放时陌生人的 `/xxx` 静默丢(不可被探测, 与 Telegram 同口径)。
+  // 命令永远只认绑定用户: 对外开放时陌生人的 `/xxx` 静默丢(不可被探测, 与 Telegram 同口径)。
   if (!senderIsOwner && /^\s*[/!]/.test(parsed.text)) {
     abandonUnpairedFlat?.();
     abandonTopic?.();
@@ -1283,8 +1283,8 @@ async function processClaimedMessage(
     text,
     ...(laneUserId || !senderIsOwner
       ? {
-          // 群轮次必带 speaker — 共享层以它识别群轮(强确认策略/命令主人门);
-          // 对外开放的实例里非主人的私聊同样带 speaker(访客权限策略据此收紧)。
+          // 群轮次必带 speaker — 共享层以它识别群轮(强确认策略/命令本人校验门);
+          // 对外开放的实例里非本人的私聊同样带 speaker(访客权限策略据此收紧)。
           // name 留空(飞书事件不带显示名)。
           speaker: { id: senderOpenId, name: '', isOwner: senderIsOwner },
         }

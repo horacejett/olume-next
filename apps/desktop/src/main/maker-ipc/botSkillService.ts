@@ -79,8 +79,8 @@ export interface BotSkillServiceDeps {
  * IM 专线(伙伴自有 Telegram / 飞书机器人的群、话题、外部私聊)上的技能访问判定。
  *
  * 专线与主任务共享同一个伙伴的 Profile / 家, 伙伴在专线里学到的做法同样该归自己名下 ——
- * 否则主人在群里让它「记成技能」只能得到「当前任务只读」。但群里谁都能说话: 写入技能
- * 等同改伙伴以后的做法, 只认主人触发的轮次(与渠道工具的管理动作同一口径); 读技能表
+ * 否则用户在群里让它「记成技能」只能得到「当前任务只读」。但群里谁都能说话: 写入技能
+ * 等同改伙伴以后的做法, 只认用户触发的轮次(与渠道工具的管理动作同一口径); 读技能表
  * 不改任何东西, 专线上任何一轮都可以。身份只来自逐轮渠道作用域租约, 不来自模型参数;
  * 没有租约(桌面上没有人会打开隐藏专线)一律拒绝。
  */
@@ -92,7 +92,7 @@ export function authorizeChannelLaneSkillAccess(
     return { ok: false, errorCode: 'BOT_SESSION_READ_ONLY', message: '当前专线轮次没有渠道作用域，不能读写伙伴技能' };
   }
   if (!readOnly && !scope.requesterIsOwner) {
-    return { ok: false, errorCode: 'BOT_SKILL_OWNER_ONLY', message: '只有主人触发的轮次才能保存伙伴技能；这一轮由其他成员触发' };
+    return { ok: false, errorCode: 'BOT_SKILL_OWNER_ONLY', message: '只有拥有者触发的轮次才能保存 BOT 技能；这一轮由其他成员触发' };
   }
   return { ok: true };
 }

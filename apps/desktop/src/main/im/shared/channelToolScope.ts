@@ -9,7 +9,7 @@
  * Telegram / 飞书的作用域带 transport(`TelegramToolTransport` / `FeishuToolTransport`),就是这条
  * 连接自己的 TelegramIM / FeishuIM:工具永远经触发本轮的那个 bot 出站,不会串到别的连接(个人
  * 设置页 bot 与伙伴自有连接各走各的)。企业微信另有绑定原会话的 PDF 工具。没有直通工具的
- * 伙伴专线轮次登记 `LaneTurnScope`,供伙伴技能等按「这一轮是不是主人触发」授权。
+ * 伙伴专线轮次登记 `LaneTurnScope`,供伙伴技能等按「这一轮是不是绑定用户触发」授权。
  */
 
 import type { FeishuIM, SendFileResult, TelegramIM, WecomIM } from '@cindy/im';
@@ -38,7 +38,7 @@ export interface TelegramToolScope {
   /** forum topic id; 非话题为空串。 */
   threadId: string;
   chatKind: 'direct' | 'group';
-  /** 触发本轮的是不是主人(Main 校验过的身份, 不来自模型参数)。 */
+  /** 触发本轮的是不是用户(Main 校验过的身份, 不来自模型参数)。 */
   requesterIsOwner: boolean;
   /** 触发消息的原生 message_id(回复 / 表情的默认目标)。 */
   triggerMessageId: string;
@@ -88,7 +88,7 @@ export interface FeishuToolScope {
 
 /**
  * 企业微信 / 钉钉 / Discord 伙伴专线轮次的作用域:没有渠道直通工具,不带 transport,只回答
- * 「当前在哪个对话、这一轮是不是主人触发」(伙伴技能读写按它授权)。
+ * 「当前在哪个对话、这一轮是不是绑定用户触发」(伙伴技能读写按它授权)。
  */
 export interface LaneTurnScope {
   channel: 'wecom' | 'dingtalk' | 'discord' | 'wechat' | 'x';
@@ -97,7 +97,7 @@ export interface LaneTurnScope {
   laneUserId: string;
   chatId: string;
   chatKind: 'direct' | 'group';
-  /** 触发本轮的是不是主人(与本轮权限策略同一判定, 不来自模型参数)。 */
+  /** 触发本轮的是不是用户(与本轮权限策略同一判定, 不来自模型参数)。 */
   requesterIsOwner: boolean;
   companion: true;
 }

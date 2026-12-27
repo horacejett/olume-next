@@ -7,7 +7,7 @@ async function sharedProjectIndex(manager: Pick<MakerMemoryManager, 'getStore'>,
   const records = await store.list();
   const lines = [
     '# Memory Index',
-    '当前会话可能有访客，已隐藏个人记忆索引。按需使用 memory_list 或 memory_search，访客查询需由主人确认。',
+    '当前会话可能有访客，已隐藏个人记忆索引。按需使用 memory_list 或 memory_search，访客查询需由用户确认。',
   ];
   for (const type of ['project', 'reference'] as const) {
     const items = records.filter(entry => entry.frontmatter.type === type);

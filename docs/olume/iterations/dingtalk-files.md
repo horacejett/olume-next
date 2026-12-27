@@ -106,7 +106,7 @@ JS
 - 未连接真实钉钉 Bot、真实 Stream、ASR 或付费模型；未启动 Electron/麦克风、未做安装包/Keychain/生产容量验证。当前 macOS 证据为 Node 合成行为验证，**不是 macOS 应用实测**。
 - Windows/Linux 只审查 Node API、path/realpath、UTF-8 文件名、junction、AbortController、已有包运行时依赖与资源路径：没有新增 Shell、进程、图标或 native binary；未跑这两个平台的 CI/真机，不能标已验证。
 - 整合会话更新 PROJECT-STATE / CHANGELOG / 包版本，再对基线品牌断言和可信远端 test-hygiene 门禁独立处理；本分支仅 DCO commit，不 push。
-- 后续真实 IM 验收仅用**独立测试 Bot**，覆盖主人私聊、群聊、实际 20 MB 限制、平台限流和文件下载；需维护者授权真实环境后执行，不占用旧生产 Bot 凭据。
+- 后续真实 IM 验收仅用**独立测试 Bot**，覆盖绑定用户私聊、群聊、实际 20 MB 限制、平台限流和文件下载；需维护者授权真实环境后执行，不占用旧生产 Bot 凭据。
 
 ## 下一会议最小批次建议（尚未实施）
 

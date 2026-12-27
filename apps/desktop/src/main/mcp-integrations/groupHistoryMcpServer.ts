@@ -102,7 +102,7 @@ function resolveTargetLane(
   if (!isPersonalTelegramProvider(target.provider)) {
     return {
       errorCode: 'PERMISSION_DENIED',
-      error: '主人轮次只能检索个人 Telegram bot 的精确 lane。',
+      error: '绑定用户本人轮次只能检索个人 Telegram bot 的精确 lane。',
     };
   }
   return target;
@@ -160,7 +160,7 @@ export function createGroupHistoryMcpServer(deps: GroupHistoryMcpDeps): McpServe
 
   server.tool(
     'search',
-    '检索本机保存的 Telegram 群历史。默认只查当前群/topic；只有主人触发的个人 Telegram 轮次可显式指定其它精确 lane。',
+    '检索本机保存的 Telegram 群历史。默认只查当前群/topic；只有用户触发的个人 Telegram 轮次可显式指定其它精确 lane。',
     {
       query: z.string().min(1).max(256),
       limit: z.number().int().min(1).max(20).optional(),

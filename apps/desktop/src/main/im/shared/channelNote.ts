@@ -24,8 +24,8 @@ export interface ImChannelNoteSource {
   senderId?: string;
   senderName?: string;
   /**
-   * 发言人是不是主人。私聊缺省就是主人(不写); 伙伴自有 bot 对外开放后外部用户的
-   * 私聊置 false —— 说明里写明发言人并点出不是主人, 模型才不会把陌生人当成主人。
+   * 发言人是不是绑定用户本人。私聊缺省就是用户本人(不写); 伙伴自有 bot 对外开放后外部用户的
+   * 私聊置 false —— 说明里写明发言人并点出不是用户本人, 模型才不会把陌生人当成用户本人。
    */
   senderIsOwner?: boolean;
   /**
@@ -62,9 +62,9 @@ export function buildImChannelNote(channel: string, source: ImChannelNoteSource)
       ? formatSourceRef(source.senderName, 'user_id', source.senderId)
       : '';
   const sender = senderRef
-    ? `，发言人${senderRef}${guestDm ? '，不是主人' : ''}`
+    ? `，发言人${senderRef}${guestDm ? '，不是用户本人' : ''}`
     : guestDm
-      ? '，发言人不是主人'
+      ? '，发言人不是用户本人'
       : '';
   const tools = source.toolsHint?.trim() ? `${source.toolsHint.trim()}` : '';
   return `[渠道说明] 系统追加，不是用户消息。本条来自${where}${sender}。${tools}`.replace(/ {2,}/g, ' ');
@@ -97,8 +97,8 @@ export function imMessageOriginFor(
 }
 
 /**
- * 私聊的来源(渠道已判定这是私聊, 不按 speaker 有无猜群): 主人只写 chat_id; 带
- * `speaker.isOwner === false` 的外部用户私聊写明发言人并标记不是主人。
+ * 私聊的来源(渠道已判定这是私聊, 不按 speaker 有无猜群): 用户本人只写 chat_id; 带
+ * `speaker.isOwner === false` 的外部用户私聊写明发言人并标记不是用户本人。
  */
 export function imChannelNoteDirectSourceFromEvent(
   event: Pick<IMMessageEvent, 'chatId' | 'speaker' | 'interactionSource'>,

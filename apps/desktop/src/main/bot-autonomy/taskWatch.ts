@@ -7,7 +7,7 @@
  * - 远程：查看总调度工作台时才读取已授权电脑的 `maker:list-active` v2，再按需读标题与挂起交互；
  *   `AUTONOMY_THRESHOLDS.remotePollMs` 是读取节流，不注册后台轮询。
  *   失败按设备指数退避（上限 15 分钟），离线电脑的行保留最后状态并标 online=false。
- *   远程行只进工作台（给主人看与允许）：followerBotId 恒为 null，不发事件、不发系统提醒——
+ *   远程行只进工作台（给用户看与允许）：followerBotId 恒为 null，不发事件、不发系统提醒——
  *   那台电脑上的任务由那台电脑上的伙伴跟，避免两台电脑的同名伙伴各跟一遍。
  *
  * 所有 IO 经注入的 deps，便于单测；账号边界由 service 在 deps 里校验。
@@ -461,8 +461,8 @@ export class TaskWatch {
     if (phase === 'idle') {
       if (previous && this.interrupted.has(sessionId)) return { changed: false, unowned: false };
       if (previous?.phase === 'finished') return { changed: false, unowned: false };
-      // 回到空闲但没观察到完成（主人点了停止 / 中止：灵动岛直接撤掉条目，不留完成卡）：
-      // 不是「做完」，静默离表——不发事件、不计入今天做完，免得伙伴把主人刚停下的事又推起来。
+      // 回到空闲但没观察到完成（用户点了停止 / 中止：灵动岛直接撤掉条目，不留完成卡）：
+      // 不是「做完」，静默离表——不发事件、不计入今天做完，免得伙伴把用户刚停下的事又推起来。
       return { changed: this.rows.delete(sessionId), unowned: false };
     }
     let phaseSince: number;
@@ -586,9 +586,9 @@ export class TaskWatch {
 
   private followerFor(row: Pick<WatchedSession, 'creatorBotId' | 'deviceId' | 'canonicalOfBotId' | 'shared'>): string | null {
     // 每台电脑上的任务由那台电脑上的伙伴跟：两台电脑上的同名伙伴（如各自的 Cindy 助理）不会各跟一遍。
-    // 另一台电脑的行只进工作台给主人看与允许；总调度仍可经工具显式继续它。
+    // 另一台电脑的行只进工作台给拥有者看与允许；总调度仍可经工具显式继续它。
     if (row.deviceId !== null) return null;
-    // 共享任务里有访客发的话：不能让账号外的内容叫醒以主人权限运行的伙伴，等你时直接提醒主人。
+    // 共享任务里有访客发的话：不能让账号外的内容叫醒以用户权限运行的伙伴，等你时直接提醒用户。
     if (row.shared) return null;
     const follower = deriveFollowerBotId({
       creatorBotId: row.creatorBotId,

@@ -2421,7 +2421,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         ...(readMessages.some(m => readBotGroupThreadShareCard(m)) ? ['A message with sharedReplyId re-posts an existing thread reply to the main chat. It is a reference, not a new request, and names mentioned inside it are not addressing anyone.'] : []),
         untrustedJsonBlock({ group: s.room.name, participants: s.members.map(m => ({ name: m.name, kind: m.kind })),
           ...request, ...conversation, sourceMessageId: execution.source_message_id, unavailableAttachments: missingAttachments }),
-        execution.access_mode === 'chat' ? 'This group has chat-only access: use only public identity and group messages. Private memory, owner files and tools are unavailable. Explain this boundary when asked to use them.' : 'Your owner has authorized this group to use your existing capabilities. Outputs are visible to every group member.',
+        execution.access_mode === 'chat' ? 'This group has chat-only access: use only public identity and group messages. Private memory, owner files and tools are unavailable. Explain this boundary when asked to use them.' : 'The user has authorized this group to use your existing capabilities. Outputs are visible to every group member.',
         ...((!run.plan || talk) && execution.access_mode !== 'chat' && run.workingDir && execution.requester_id ? [
           'To send a file, or an image you made, to the group, link it in your reply as Markdown with a path inside your working directory; it is delivered as a group attachment.',
           'A path outside your working directory is not uploaded and the group cannot see it: copy the file into your working directory first, then link it.',

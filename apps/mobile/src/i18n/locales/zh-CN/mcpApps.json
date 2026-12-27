@@ -1,9 +1,9 @@
 {
-  "sharedTaskReadOnly": "此卡片仅任务主人可操作。",
+  "sharedTaskReadOnly": "此卡片仅任务发起人可操作。",
   "retry": "重新加载",
   "loadFailed": "应用加载失败。请检查连接后重新加载。",
-  "updateRequired": "这台电脑暂不支持 MCP Apps，请更新电脑上的 Cindy 后再试。",
-  "appName": "MCP App",
+  "updateRequired": "这台电脑暂不支持交互视图，请更新电脑上的 OLUME 后再试。",
+  "appName": "交互视图",
   "cardTitle": "{{title}} · $t(mcpApps.appName)",
   "messageSource": "由 $t(mcpApps.appName)「{{name}}」发送",
   "serverId": "MCP 服务器 ID：{{id}}",

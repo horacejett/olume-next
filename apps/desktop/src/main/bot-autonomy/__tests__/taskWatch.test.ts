@@ -3,10 +3,10 @@
  * - 生产入口与可观察结果：TaskWatch（start / applyActivity / applyInputProjection / sweep）产出的状态表行：
  *   哪些任务进表、处于什么状态、等你的那句话、谁在跟；远程电脑失败时的退避与离线标记。
  * - Bug／规则依据：docs/product-rules/cindy-bots-runtime.md §6.3（观察范围：排除伙伴专线 / 隐藏 / Orca
- *   worker；启动时已做完的任务不补发；只有观察到完成才算做完，主人停止的任务静默离表；长工具调用在途；
+ *   worker；启动时已做完的任务不补发；只有观察到完成才算做完，用户停止的任务静默离表；长工具调用在途；
  *   等你状态的时刻跨重启稳定；远程电脑离线保留最后状态；轮询失败退避，不形成重试风暴）。
  * - 现有覆盖缺口：新模块；autonomyRules 只测纯判定，不经过活动订阅、读库与远程轮询的组合时序。
- * - 最小失败输入：伙伴主任务（canonical）出现在活动里；启动时灵动岛残留「完成」；主人点停止后灵动岛条目消失
+ * - 最小失败输入：伙伴主任务（canonical）出现在活动里；启动时灵动岛残留「完成」；用户点停止后灵动岛条目消失
  *   被当成做完；同一条挂起交互在重启后得到新的事件 id；远程 list-active 连续失败；远程任务两次轮询之间从权限请求
  *   A 换到 B，仍显示 A；本机任务在同一相位里从请求 A 换到 B（权限或回答），沿用 A 的等待时刻；读任务元数据失败一次后，
  *   这批任务被丢掉，之后再无活动就永远不进表；启动兜底读失败一次后再不重试；启动时归属读失败，上一轮被打断的任务按空归属判给总调度、工作台把空表当成「没事」；伙伴刚开的任务在上次归属读取
@@ -149,7 +149,7 @@ describe('TaskWatch local observation', () => {
     expect(h.watch.get('stopped')?.toolInFlight).toBe(true);
     expect(h.watch.get('user')?.toolInFlight).toBe(false);
 
-    // 主人点了停止：灵动岛直接撤掉条目、没有完成态 → 静默离表，不算做完。
+    // 用户点了停止：灵动岛直接撤掉条目、没有完成态 → 静默离表，不算做完。
     h.watch.applyActivity('stopped', null);
     await h.watch.settled();
     expect(h.watch.get('stopped')).toBeUndefined();
@@ -220,7 +220,7 @@ describe('TaskWatch local observation', () => {
     });
   });
 
-  // 依据:共享给访客的任务里有账号外的人发的话,不能借事件叫醒以主人权限运行的伙伴。最小失败输入:来源 shared。
+  // 依据:共享给访客的任务里有账号外的人发的话,不能借事件叫醒以用户权限运行的伙伴。最小失败输入:来源 shared。
   it('shows a task shared with guests but gives it no follower', async () => {
     const h = harness({ metas: [meta('guest', { source: 'shared' })] });
     await h.watch.start();
