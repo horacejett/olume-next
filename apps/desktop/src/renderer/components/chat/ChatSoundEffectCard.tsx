@@ -1,3 +1,4 @@
+import { MediaSidebarAction } from './MediaSidebarAction';
 /**
  * ChatSoundEffectCard
  * ---------------------------------------------------------------------------
@@ -209,6 +210,8 @@ export function ChatSoundEffectCard({ track, sessionId }: ChatSoundEffectCardPro
       </span>
 
       {/* 右键菜单(打开音效所在目录),与 ChatAudioCard 复用同一套 DropdownMenu */}
+      <MediaSidebarAction kind="audio" src={displayAudioUrl} filename={title} sessionId={sessionId} mediaRef={audioRef} />
+
       {canReveal ? (
         <DropdownMenu
           open={menuPos !== null}

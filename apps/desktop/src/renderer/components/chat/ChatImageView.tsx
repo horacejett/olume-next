@@ -1,3 +1,4 @@
+import { MediaSidebarAction } from './MediaSidebarAction';
 /**
  * ChatImageView
  * ---------------------------------------------------------------------------
@@ -57,6 +58,7 @@ export type ChatImageVariant = 'user-attached' | 'tool-output';
 
 interface ChatImageViewProps {
   src: string;
+  resolveImage?: () => Promise<string>;
   filename: string;
   variant: ChatImageVariant;
   /**
@@ -115,6 +117,7 @@ export function ChatImageView({
   filename,
   variant,
   modelFile,
+  resolveImage,
   sessionId,
   annotationSourceUrl,
   annotationStrokes,
@@ -125,9 +128,11 @@ export function ChatImageView({
   const displaySrc = useRemoteMediaUrl(src, sessionId);
   // 'image' = 2D 预览图 lightbox; 'model' = `<model-viewer>` 3D lightbox。
   // 同一个 state 槽位避免两种 lightbox 同时出现 (且统一受 scroll-lock 影响)。
+  const [forceModal, setForceModal] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState<'image' | 'model' | null>(null);
   const previewTriggerRef = useRef<HTMLImageElement>(null);
   const closePreview = () => {
+    setForceModal(false);
     setLightboxOpen(null);
     previewTriggerRef.current?.focus({ preventScroll: true });
   };
@@ -165,7 +170,7 @@ export function ChatImageView({
       ? toRemoteMediaManualRetryUrl(previewSrc, manualRetryToken)
       : previewSrc;
 
-  const showMenu = modelFile !== undefined || canCopy || canRevealInFolder;
+  const showMenu = modelFile !== undefined || canCopy || canRevealInFolder || Boolean(sessionId);
 
   async function handleCopyImage(): Promise<void> {
     setMenuPos(null);
@@ -272,6 +277,13 @@ export function ChatImageView({
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" sideOffset={2}>
+            <MediaSidebarAction menuItem kind="image" src={displaySrc} filename={filename} sessionId={sessionId} resolveSrc={resolveImage} />
+            <DropdownMenuItem onSelect={() => {
+              setForceModal(true);
+              setLightboxOpen('image');
+            }}>
+              {t('chat.markdownRenderer.openInPopupPreview')}
+            </DropdownMenuItem>
             <DownloadImageMenuItem src={displaySrc} />
             {modelFile ? (
               <>
@@ -332,13 +344,16 @@ export function ChatImageView({
           // 单张展示:gallery 按烧录图 src 定位,换成原图后无法匹配。
           // 原图若已被清理,lightbox 退回烧录图(annotationFallbackSrc)供查看 / 叠加新标。
           <ImageLightbox
+            sessionId={sessionId}
+            forceModal={forceModal}
+            filename={filename}
             src={annotationSourceUrl}
             initialStrokes={annotationStrokes}
             annotationFallbackSrc={displaySrc}
             onClose={closePreview}
           />
         ) : (
-          <ImageLightbox src={displaySrc} enableGallery onClose={closePreview} />
+          <ImageLightbox src={displaySrc} filename={filename} sessionId={sessionId} forceModal={forceModal} resolveOpeningSource={resolveImage} enableGallery onClose={closePreview} />
         ))}
       {lightboxOpen === 'model' && modelFile && (
         <ModelLightbox

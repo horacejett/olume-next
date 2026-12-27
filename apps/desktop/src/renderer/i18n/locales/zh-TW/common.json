@@ -5310,6 +5310,15 @@
       "options": {
         "sidebar": "內建瀏覽器",
         "external": "系統預設瀏覽器"
+      },
+      "preview": {
+        "label": "媒體與檔案",
+        "description": "選擇圖片、影音和支援的文件預設在哪裡開啟。",
+        "ariaLabel": "選擇媒體與檔案的預設開啟方式",
+        "options": {
+          "modal": "彈窗預覽",
+          "sidebar": "側邊欄"
+        }
       }
     },
     "streamFade": {
@@ -12662,6 +12671,15 @@
           "prompt": "幫我為這封郵件寫一份回覆草稿，結合郵件往來和我的想法，先不寄送。"
         }
       }
+    },
+    "remoteOutbox": {
+      "taskInactive": "這個任務目前無法接收訊息。",
+      "inputNotSupported": "這部電腦暫不支援向這個任務傳送這類訊息。",
+      "pluginEngineLeadOnly": "那部電腦只接收 Lead 所在電腦傳給這個插件引擎任務的訊息。",
+      "invalidInput": "這則訊息包含無效內容，電腦未接收。",
+      "maintenanceRetry": "OLUME 背景服務正在維護，請稍後再試。",
+      "profileInUseByDesktop": "這份資料正被單獨執行的 OLUME 電腦端使用。請先結束它，再傳送。",
+      "deliveryUnconfirmed": "傳送結果未確認"
     }
   },
   "onboarding": {
@@ -13563,7 +13581,11 @@
       "openInSidebarFailed": "在側邊欄瀏覽器中開啟失敗",
       "openInCurrentWindow": "在目前視窗開啟",
       "locateProject": "定位到專案",
-      "shiftClick": "Shift+點擊"
+      "shiftClick": "Shift+點擊",
+      "openInPopupPreview": "在彈窗中預覽",
+      "sidebarPreviewSettingHint": "可在設定中將媒體與檔案設為預設側邊欄開啟",
+      "openPreviewSettings": "前往設定",
+      "openInSidebarBrowserTip": "在側邊欄開啟（可在設定中切換預設）"
     },
     "ghostSummon": {
       "directiveLabel": "追加給模型的指令",

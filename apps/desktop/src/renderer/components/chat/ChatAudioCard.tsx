@@ -1,3 +1,4 @@
+import { MediaSidebarAction } from './MediaSidebarAction';
 /**
  * ChatAudioCard
  * ---------------------------------------------------------------------------
@@ -304,6 +305,7 @@ export function ChatAudioCard({ track, sessionId }: ChatAudioCardProps) {
           <span className="shrink-0 text-11 font-medium tabular-nums text-[var(--msg-tool-card-chevron)]">
             {durationLabel}
           </span>
+          <MediaSidebarAction kind="audio" src={displayAudioUrl} filename={title} sessionId={sessionId} mediaRef={audioRef} />
         </div>
       </div>
 

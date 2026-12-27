@@ -5377,6 +5377,15 @@
       "options": {
         "sidebar": "내장 브라우저",
         "external": "시스템 기본 브라우저"
+      },
+      "preview": {
+        "label": "미디어 및 파일",
+        "description": "이미지, 동영상, 오디오 및 지원되는 문서를 열 위치를 선택합니다.",
+        "ariaLabel": "미디어 및 파일 기본 열기 방식 선택",
+        "options": {
+          "modal": "팝업 미리보기",
+          "sidebar": "사이드바"
+        }
       }
     },
     "streamFade": {
@@ -12663,6 +12672,15 @@
           "prompt": "이 메일의 답장 초안을 써 줘. 주고받은 메일과 내 생각을 반영하고, 아직 보내지는 마."
         }
       }
+    },
+    "remoteOutbox": {
+      "taskInactive": "이 작업은 현재 메시지를 받을 수 없습니다.",
+      "inputNotSupported": "이 컴퓨터는 이 작업에 이런 유형의 메시지를 보내는 기능을 지원하지 않습니다.",
+      "pluginEngineLeadOnly": "상대 컴퓨터는 이 플러그인 엔진 작업의 메시지를 Lead의 컴퓨터에서만 받습니다.",
+      "invalidInput": "내용이 올바르지 않아 컴퓨터에서 메시지를 거부했습니다.",
+      "maintenanceRetry": "호스트가 유지보수를 준비하고 있습니다. 잠시 후 다시 시도해 주세요.",
+      "profileInUseByDesktop": "이 데이터는 단독으로 실행 중인 OLUME 데스크톱 앱이 사용하고 있습니다. 앱을 종료한 후 다시 보내세요.",
+      "deliveryUnconfirmed": "전송 결과 미확인"
     }
   },
   "onboarding": {
@@ -13565,7 +13583,11 @@
       "openInSidebarFailed": "사이드바 브라우저에서 열지 못했습니다",
       "openInCurrentWindow": "현재 창에서 열기",
       "locateProject": "프로젝트로 이동",
-      "shiftClick": "Shift+클릭"
+      "shiftClick": "Shift+클릭",
+      "openInPopupPreview": "팝업에서 미리보기",
+      "sidebarPreviewSettingHint": "설정에서 미디어 및 파일의 기본 열기 방식을 사이드바로 변경할 수 있습니다",
+      "openPreviewSettings": "설정 열기",
+      "openInSidebarBrowserTip": "사이드바에서 열기(설정에서 기본값 변경 가능)"
     },
     "ghostSummon": {
       "directiveLabel": "모델에 추가된 지시문",

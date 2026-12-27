@@ -93,8 +93,8 @@ export function Toast({ item, message }: ToastProps) {
       data-state={item.exiting ? 'exiting' : 'entering'}
       // Hover and keyboard focus independently pause the remaining duration.
       onMouseEnter={() => {
-        hovering.current = true;
-        toast.pauseAutoDismiss(item.id);
+        hovering.current = item.pauseOnHover !== false;
+        if (hovering.current) toast.pauseAutoDismiss(item.id);
       }}
       onMouseLeave={() => {
         hovering.current = false;

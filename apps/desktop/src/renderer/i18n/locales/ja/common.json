@@ -5376,6 +5376,15 @@
       "options": {
         "sidebar": "内蔵ブラウザー",
         "external": "システムの既定ブラウザー"
+      },
+      "preview": {
+        "label": "メディアとファイル",
+        "description": "画像、動画、音声、対応する書類の既定の表示方法を選択します。",
+        "ariaLabel": "メディアとファイルの既定の表示方法を選択",
+        "options": {
+          "modal": "ポップアップ",
+          "sidebar": "サイドバー"
+        }
       }
     },
     "streamFade": {
@@ -12662,6 +12671,15 @@
           "prompt": "このメールへの返信の下書きを作って。これまでのやり取りと私の考えを踏まえて、まだ送信しないで。"
         }
       }
+    },
+    "remoteOutbox": {
+      "taskInactive": "このタスクは現在メッセージを受信できません。",
+      "inputNotSupported": "このコンピューターでは、このタスクにこの種類のメッセージを送信できません。",
+      "pluginEngineLeadOnly": "相手のコンピューターは、このプラグインエンジンのタスクへのメッセージを Lead の端末からのみ受け付けます。",
+      "invalidInput": "内容が無効なため、コンピューターはメッセージを受け付けませんでした。",
+      "maintenanceRetry": "ホストはメンテナンスの準備中です。しばらくしてから再試行してください。",
+      "profileInUseByDesktop": "このデータは単独で起動している OLUME デスクトップアプリが使用中です。アプリを終了してから、もう一度送信してください。",
+      "deliveryUnconfirmed": "送信結果は未確認です"
     }
   },
   "onboarding": {
@@ -13564,7 +13582,11 @@
       "openInSidebarFailed": "サイドバーのブラウザで開けませんでした",
       "openInCurrentWindow": "現在のウィンドウで開く",
       "locateProject": "プロジェクトを表示",
-      "shiftClick": "Shift+クリック"
+      "shiftClick": "Shift+クリック",
+      "openInPopupPreview": "ポップアップで表示",
+      "sidebarPreviewSettingHint": "設定でメディアとファイルの既定をサイドバー表示に変更できます",
+      "openPreviewSettings": "設定を開く",
+      "openInSidebarBrowserTip": "サイドバーで開く（設定で既定を変更可能）"
     },
     "ghostSummon": {
       "directiveLabel": "モデルに追加された指示",

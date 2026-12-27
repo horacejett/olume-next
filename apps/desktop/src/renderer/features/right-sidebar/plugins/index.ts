@@ -11,6 +11,7 @@
 
 import './file-browser';
 import './web-browser';
+import './media-preview';
 import './mail-preview';
 import './retired-feature';
 import './terminal';

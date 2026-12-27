@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivePreviewCollection } from './AttachmentCollectionContext';
+import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
+import { getMediaPreviewOpenPreference } from '@/hooks/useMediaPreviewOpenPreference';
+import { canOpenMediaInSidebar, MediaSidebarAction, mediaSidebarFallbackKey, openMediaInSidebar } from './MediaSidebarAction';
+import { useAutoOpenInSidebar, useAutoSidebarPreviewDisabled } from './SidebarPreviewAction';
+import { useChatSessionFile } from './ChatSessionFileContext';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FocusScope } from '@radix-ui/react-focus-scope';
 import { Copy, FolderOpen } from 'lucide-react';
@@ -22,6 +28,8 @@ import {
 } from '../../../shared/remoteMediaUrl';
 
 interface VideoLightboxProps {
+  sessionId?: string;
+  forceModal?: boolean;
   src: string;
   filename?: string;
   kind?: 'video' | 'audio';
@@ -34,13 +42,45 @@ function releaseMediaElement(el: HTMLMediaElement | null): void {
   try {
     el.pause();
   } catch {
+    // 播放已中断时仍需释放下方的媒体源。
   }
   if (el.srcObject) el.srcObject = null;
   el.removeAttribute('src');
   el.load();
 }
 
-export function VideoLightbox({
+export function VideoLightbox(props: VideoLightboxProps) {
+  const { t } = useTranslation();
+  const collection = useContext(ActivePreviewCollection);
+  const disabled = useAutoSidebarPreviewDisabled();
+  const file = useChatSessionFile();
+  const target = useSidebarTargetSessionId(file.disableFileSidebar ? undefined : props.sessionId ?? file.sessionId);
+  const kind = props.kind ?? 'video';
+  const suppressModal = useAutoOpenInSidebar({
+    enabled:
+      !props.forceModal &&
+      !disabled &&
+      !collection &&
+      getMediaPreviewOpenPreference() === 'sidebar' &&
+      Boolean(target) &&
+      canOpenMediaInSidebar({ kind, src: props.src }),
+    open: (isCurrent) =>
+      openMediaInSidebar({
+        target: target!,
+        kind,
+        src: props.src,
+        filename: props.filename,
+        time: props.initialTime && props.initialTime > 0 ? props.initialTime : undefined,
+        isCurrent,
+        fallbackName: t(mediaSidebarFallbackKey(kind)),
+      }),
+    onOpened: () => props.onClose(props.initialTime),
+  });
+  return suppressModal ? null : <VideoLightboxContent {...props} />;
+}
+
+function VideoLightboxContent({
+  sessionId,
   src,
   filename,
   kind = 'video',
@@ -191,6 +231,16 @@ export function VideoLightbox({
       />
         <PreviewHeader
           name={filename ?? previewSourceName(src, t('attachmentPreview.video'))}
+          actions={
+            <MediaSidebarAction
+              kind={kind}
+              src={src}
+              filename={filename}
+              sessionId={sessionId}
+              mediaRef={videoRef}
+              onOpened={handleClose}
+            />
+          }
           onClose={handleClose}
           onMenuClose={() => {
             lastMenuCloseAt.current = performance.now();

@@ -1,3 +1,4 @@
+import type { SidebarMediaPreview } from './sidebarMediaPreview.js';
 /**
  * 右侧栏独立子窗口(RSB window)的跨进程共享类型。
  *
@@ -60,6 +61,7 @@ export type RsbWindowCommand =
   | { type: 'open-terminal'; sessionId: string }
   | { type: 'toggle-review-tab'; sessionId: string }
   | { type: 'open-web-browser'; sessionId: string; url: string; pluginPreview?: RsbPluginPreview }
+  | { type: 'open-media-preview'; sessionId: string; preview: SidebarMediaPreview }
   | { type: 'open-mail-preview'; sessionId: string; url: string }
   | { type: 'open-mail-card'; sessionId: string; callId: string }
   | {

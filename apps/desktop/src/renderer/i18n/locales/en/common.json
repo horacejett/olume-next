@@ -5408,6 +5408,15 @@
       "options": {
         "sidebar": "Built-In Browser",
         "external": "System Default Browser"
+      },
+      "preview": {
+        "label": "Media and files",
+        "description": "Choose where to open images, videos, audio and supported documents.",
+        "ariaLabel": "Choose default view for media and files",
+        "options": {
+          "modal": "Popup preview",
+          "sidebar": "Sidebar"
+        }
       }
     },
     "streamFade": {
@@ -12698,6 +12707,15 @@
           "prompt": "Draft a reply to this email, taking the conversation and my thoughts into account. Don't send it yet."
         }
       }
+    },
+    "remoteOutbox": {
+      "taskInactive": "This session cannot receive messages right now.",
+      "inputNotSupported": "This computer does not support sending this type of message to the session.",
+      "pluginEngineLeadOnly": "That computer only accepts messages for this plugin engine session from the Lead’s computer.",
+      "invalidInput": "The computer rejected the message because its contents are invalid.",
+      "maintenanceRetry": "The OLUME background service is preparing for maintenance. Please try again later.",
+      "profileInUseByDesktop": "This data is in use by the OLUME desktop app running on its own. Quit it, then send again.",
+      "deliveryUnconfirmed": "Delivery unconfirmed"
     }
   },
   "onboarding": {
@@ -13604,7 +13622,11 @@
       "openInSidebarFailed": "Failed to open in sidebar browser",
       "openInCurrentWindow": "Open in current window",
       "locateProject": "Locate project",
-      "shiftClick": "Shift+click"
+      "shiftClick": "Shift+click",
+      "openInPopupPreview": "Open in popup",
+      "sidebarPreviewSettingHint": "Set sidebar as the default for media and files in Settings",
+      "openPreviewSettings": "Open Settings",
+      "openInSidebarBrowserTip": "Open in sidebar (default changeable in Settings)"
     },
     "ghostSummon": {
       "directiveLabel": "Directive appended for the model",

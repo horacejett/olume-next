@@ -30,6 +30,7 @@ import {
 /** Context 值:会话标识 + 工作目录 + 文件来源。 */
 export interface ChatSessionFileContextValue {
   /** 当前会话 id;聊天流之外(默认值)为 undefined。 */
+  disableFileSidebar?: boolean;
   sessionId: string | undefined;
   /**
    * 会话工作目录(远程会话时是**远端机器上的**绝对路径,不能拿来查本机文件系统;

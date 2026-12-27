@@ -1,3 +1,7 @@
+import { ActivePreviewCollection } from './AttachmentCollectionContext';
+import { getMediaPreviewOpenPreference } from '@/hooks/useMediaPreviewOpenPreference';
+import { canOpenMediaInSidebar, MediaSidebarAction, mediaSidebarFallbackKey, openMediaInSidebar } from './MediaSidebarAction';
+import { useAutoOpenInSidebar, useAutoSidebarPreviewDisabled } from './SidebarPreviewAction';
 /**
  * ImageLightbox
  * ---------------------------------------------------------------------------
@@ -172,6 +176,9 @@ function isMacPlatform(): boolean {
 }
 
 interface ImageLightboxProps {
+  filename?: string;
+  forceModal?: boolean;
+  resolveOpeningSource?: () => Promise<string>;
   src: string;
   onClose: () => void;
   /**
@@ -398,7 +405,43 @@ function resolveStartIndexInFull(full: readonly GalleryImage[], src: string): nu
   return bySrc >= 0 ? bySrc : 0;
 }
 
-export function ImageLightbox({
+export function ImageLightbox(props: ImageLightboxProps) {
+  const { t } = useTranslation();
+  const collection = useContext(ActivePreviewCollection);
+  const disabled = useAutoSidebarPreviewDisabled();
+  const file = useChatSessionFile();
+  const target = useSidebarTargetSessionId(file.disableFileSidebar ? undefined : props.sessionId ?? file.sessionId);
+  const hasAnnotatedFallback = Boolean(props.initialStrokes?.length && props.annotationFallbackSrc);
+  const autoSrc = hasAnnotatedFallback ? props.annotationFallbackSrc! : props.src;
+  const autoResolve = hasAnnotatedFallback ? undefined : props.resolveOpeningSource;
+  const suppressModal = useAutoOpenInSidebar({
+    enabled:
+      !props.forceModal &&
+      !props.autoAnnotate &&
+      !props.annotationEdit &&
+      !disabled &&
+      !collection &&
+      getMediaPreviewOpenPreference() === 'sidebar' &&
+      Boolean(target) &&
+      canOpenMediaInSidebar({ kind: 'image', src: autoSrc, resolveSrc: autoResolve }),
+    open: (isCurrent) =>
+      openMediaInSidebar({
+        target: target!,
+        kind: 'image',
+        src: autoSrc,
+        filename: props.filename,
+        resolveSrc: autoResolve,
+        isCurrent,
+        fallbackName: t(mediaSidebarFallbackKey('image')),
+      }),
+    onOpened: props.onClose,
+  });
+  return suppressModal ? null : <ImageLightboxContent {...props} />;
+}
+
+function ImageLightboxContent({
+  resolveOpeningSource,
+  filename,
   src,
   onClose,
   enableGallery = false,
@@ -1468,6 +1511,7 @@ export function ImageLightbox({
     <div
       ref={overlayRef}
       data-lightbox-layer
+      data-preview-scrim
       style={{
         position: 'fixed',
         inset: 0,
@@ -1765,6 +1809,16 @@ export function ImageLightbox({
           )}
           onClick={(e) => e.stopPropagation()}
         >
+          {!annotationEdit && (
+            <MediaSidebarAction
+              kind="image"
+              src={strokes.length > 0 && currentItem.annotationSourceUrl ? currentItem.src : currentSrc}
+              filename={currentSrc === src ? filename : undefined}
+              sessionId={chatSessionId}
+              resolveSrc={currentSrc === src && !strokes.length ? resolveOpeningSource : undefined}
+              onOpened={handleClose}
+            />
+          )}
           {canCopy ? (
             <LightboxToolbarButton onClick={handleCopyImage} label={t('chat.media.copyImage')}>
               <Copy className="h-4 w-4" />

@@ -1,3 +1,9 @@
+import { useContext } from 'react';
+import { ActivePreviewCollection } from './AttachmentCollectionContext';
+import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
+import { getMediaPreviewOpenPreference } from '@/hooks/useMediaPreviewOpenPreference';
+import { FileSidebarAction, isDirectSidebarFileCandidate, openResolvedFileInSidebar, resolveSidebarFileTarget } from './FileSidebarAction';
+import { useAutoOpenInSidebar, useAutoSidebarPreviewDisabled } from './SidebarPreviewAction';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { Button } from '@/components/ui/button';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
@@ -44,6 +50,7 @@ import { PlaintextEditor, type PlaintextEditorHandle } from '@/components/markdo
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface TextLightboxProps {
+  forceModal?: boolean;
   /** Absolute path of the file being previewed. */
   filePath: string;
   /** Display name shown in the toolbar. Defaults to the path's basename. */
@@ -99,7 +106,40 @@ type LoadState =
   | { phase: 'oversize'; size: number; limitMb: number }
   | { phase: 'error'; message: string };
 
-export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onClose }: TextLightboxProps) {
+function hasInitialLineTarget(initialLine?: number): boolean {
+  return initialLine != null && Number.isFinite(initialLine) && initialLine >= 1;
+}
+
+export function TextLightbox(props: TextLightboxProps) {
+  const collection = useContext(ActivePreviewCollection);
+  const disabled = useAutoSidebarPreviewDisabled();
+  const ctx = useChatSessionFile();
+  const target = useSidebarTargetSessionId(ctx.disableFileSidebar ? undefined : ctx.sessionId);
+  const wantSidebar =
+    !props.forceModal &&
+    !disabled &&
+    !collection &&
+    !hasInitialLineTarget(props.initialLine) &&
+    getMediaPreviewOpenPreference() === 'sidebar';
+  const directTarget = isDirectSidebarFileCandidate(props.filePath)
+    ? resolveSidebarFileTarget({
+        target,
+        ctx,
+        filePath: props.filePath,
+        name: props.fileName ?? basename(props.filePath),
+        localPath: isRemoteFileOrigin(ctx.origin) ? null : props.filePath,
+      })
+    : null;
+  const suppressModal = useAutoOpenInSidebar({
+    enabled: wantSidebar && directTarget !== null,
+    open: (isCurrent) => openResolvedFileInSidebar(directTarget!, isCurrent),
+    onOpened: props.onClose,
+    errorKey: 'chat.markdownRenderer.openInSidebarFileBrowserFailed',
+  });
+  return suppressModal ? null : <TextLightboxContent {...props} />;
+}
+
+function TextLightboxContent({ filePath, fileName, initialLine, triggerRef, onClose }: TextLightboxProps) {
   const { t } = useTranslation();
   const [isVisible, setIsVisible] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>({ phase: 'loading' });
@@ -475,6 +515,10 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
           {/* Right — Show in folder + Copy content + Close (Open in System moved to Oversize CTA only). */}
           {/* v5: 原生 title 替换为 Radix Tooltip(默认 sans) — 短文案提示。 */}
           <div className="flex items-center gap-1">
+            {localActionsReady && (
+              <FileSidebarAction filePath={filePath} name={displayName}
+                localPath={remoteOrigin ? remoteCopy?.cachePath ?? '' : filePath} onOpened={handleClose} />
+            )}
             <Tooltip.Root>
               <Tooltip.Trigger asChild>
                 <button

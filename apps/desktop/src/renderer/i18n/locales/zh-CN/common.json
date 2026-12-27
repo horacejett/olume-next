@@ -5310,6 +5310,15 @@
       "options": {
         "sidebar": "内置浏览器",
         "external": "系统默认浏览器"
+      },
+      "preview": {
+        "label": "媒体与文件预览",
+        "description": "选择图片、音视频和支持的文档默认在哪里打开。",
+        "ariaLabel": "选择媒体与文件的默认打开方式",
+        "options": {
+          "modal": "弹窗预览",
+          "sidebar": "侧边栏"
+        }
       }
     },
     "streamFade": {
@@ -12662,6 +12671,15 @@
           "prompt": "帮我为这封邮件写一份回复草稿，结合邮件往来和我的想法，先不发送。"
         }
       }
+    },
+    "remoteOutbox": {
+      "taskInactive": "这个任务当前无法接收消息。",
+      "inputNotSupported": "这台电脑暂不支持向这个任务发送这类消息。",
+      "pluginEngineLeadOnly": "请在主任务所在的电脑上向此插件任务发送消息。",
+      "invalidInput": "消息内容无效，电脑未接收。",
+      "maintenanceRetry": "OLUME 后台服务正在维护，请稍后重试。",
+      "profileInUseByDesktop": "另一份 OLUME 桌面客户端正在使用这些数据。请先退出该客户端再重试。",
+      "deliveryUnconfirmed": "发送结果未确认"
     }
   },
   "onboarding": {
@@ -13564,7 +13582,11 @@
       "openInSidebarFailed": "在侧边栏浏览器中打开失败",
       "openInCurrentWindow": "在当前窗口打开",
       "locateProject": "定位到项目",
-      "shiftClick": "Shift+点击"
+      "shiftClick": "Shift+点击",
+      "openInPopupPreview": "在弹窗中预览",
+      "sidebarPreviewSettingHint": "可在设置中将侧边栏设为默认预览方式。",
+      "openPreviewSettings": "前往设置",
+      "openInSidebarBrowserTip": "在侧边栏打开"
     },
     "ghostSummon": {
       "directiveLabel": "追加给模型的指令",

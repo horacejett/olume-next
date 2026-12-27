@@ -38,6 +38,7 @@ export interface ToastOptions {
   source?: ToastSource;
   /** 与提示直接相关的单一步骤（例如打开对应设置项）。 */
   action?: ToastAction;
+  pauseOnHover?: boolean;
   /** 关闭时回调 */
   onClose?: () => void;
 }
@@ -49,6 +50,7 @@ export interface ToastItem {
   duration: number;
   source?: ToastSource;
   action?: ToastAction;
+  pauseOnHover?: boolean;
   onClose?: () => void;
   createdAt: number;
   /** 是否处于退出动画阶段（仍在 state 里但即将被移除） */
@@ -232,7 +234,31 @@ function finalizeRemove(id: string) {
 // 对外命令式 API
 // ============================================================
 
+function findDuplicateAlert(variant: ToastVariant, message: string): ToastItem | undefined {
+  const same = (item: ToastItem) =>
+    !item.exiting &&
+    item.variant === variant &&
+    item.message === message &&
+    !item.action &&
+    !item.source &&
+    !item.onClose;
+  return activeItems.find(same) ?? queue.find(same);
+}
+
 function createItem(variant: ToastVariant, message: string, options?: ToastOptions): string {
+  const alert = variant === 'error' || variant === 'warning';
+  if (alert && !options?.action && !options?.source && !options?.onClose) {
+    const duplicate = findDuplicateAlert(variant, message);
+    if (duplicate) {
+      if (pausedRemainingMs.has(duplicate.id)) {
+        pausedRemainingMs.set(duplicate.id, duplicate.duration);
+      } else if (timers.has(duplicate.id) || expireAtMs.has(duplicate.id)) {
+        clearItemTimer(duplicate.id);
+        startTimer(duplicate.id, duplicate.duration);
+      }
+      return duplicate.id;
+    }
+  }
   const id = generateId();
   const item: ToastItem = {
     id,
@@ -243,6 +269,7 @@ function createItem(variant: ToastVariant, message: string, options?: ToastOptio
       (variant === 'error' || variant === 'warning' ? DEFAULT_ALERT_DURATION : DEFAULT_DURATION),
     ...(options?.source ? { source: options.source } : {}),
     ...(options?.action ? { action: options.action } : {}),
+    pauseOnHover: options?.pauseOnHover,
     onClose: options?.onClose,
     createdAt: Date.now(),
     exiting: false,

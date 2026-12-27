@@ -1,3 +1,4 @@
+import { MEDIA_PREVIEW_OPEN_DEFAULT, useMediaPreviewOpenPreference } from '@/hooks/useMediaPreviewOpenPreference';
 /**
  * LinkOpenSection — Settings → 个性化 下的「链接打开方式」偏好。
  *
@@ -76,6 +77,40 @@ function LinkOpenPreferenceRow({ kind }: { kind: LinkOpenKind }) {
   );
 }
 
+function MediaPreviewOpenPreferenceRow() {
+  const { t } = useTranslation();
+  const { preference, isCustomized, setPreference } = useMediaPreviewOpenPreference();
+
+  const onReset = useCallback(() => {
+    setPreference(MEDIA_PREVIEW_OPEN_DEFAULT);
+    toast.success(t('settings.defaults.restored'));
+  }, [setPreference, t]);
+
+  return (
+    <div className={ROW_CLASS}>
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className={ROW_LABEL_CLASS} style={{ letterSpacing: '0.12px' }}>
+          {t(`settings.linkOpen.preview.label`)}
+        </p>
+        <p className={ROW_HINT_CLASS}>{t(`settings.linkOpen.preview.description`)}</p>
+      </div>
+
+      <div className="cindy-segmented-row-actions">
+        <DefaultOverrideControls isCustomized={isCustomized} onReset={onReset} />
+        <SegmentedControl
+          aria-label={t(`settings.linkOpen.preview.ariaLabel`)}
+          value={preference}
+          onValueChange={setPreference}
+          options={[
+            { value: 'modal', label: t('settings.linkOpen.preview.options.modal') },
+            { value: 'sidebar', label: t('settings.linkOpen.preview.options.sidebar') },
+          ]}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function LinkOpenSection() {
   const { t } = useTranslation();
 
@@ -94,6 +129,8 @@ export function LinkOpenSection() {
         <LinkOpenPreferenceRow kind="web" />
         <div className={DIVIDER_CLASS} />
         <LinkOpenPreferenceRow kind="local" />
+        <div className={DIVIDER_CLASS} />
+        <MediaPreviewOpenPreferenceRow />
       </div>
     </div>
   );
