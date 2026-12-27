@@ -9,15 +9,17 @@ import { sessions } from '../../localDb/schema.js';
 import * as providers from '../session-provider-store.js';
 import * as efforts from '../session-effort-store.js';
 import * as routeGuard from '../model-route-guard.js';
+import { takeOverLocalAgentVisibleSession } from '../../local-agent/visibleSessions.js';
 import * as control from '../../maker-ipc/sessionRuntimeControl.js';
 import * as axes from '../../maker-ipc/runtimeSelectionAxes.js';
 import * as relink from '../../maker-ipc/codexProviderThreadRelink.js';
 import * as windowGate from '../../../shared/runtimeModelSwitchGate.js';
+import * as gateInput from '../../maker-ipc/modelSwitchGateInput.js';
 import * as overflow from '../../maker-ipc/contextOverflowRollover.js';
 import { applyRuntimeSetModelChange } from '../../maker-ipc/runtimeSetModel.js';
 import { normalizeDeviceLinkSetModelWireArgs } from '../../maker-ipc/setModelWireArgs.js';
 import { CredentialModeSwitchBusyError } from '../codex-credential-switch.js';
-import { createPendingAgentSwitchRegistry, applyPendingAgentSwitchIfIdle, projectPendingAgentSwitchIntent, type MakerSessionAgentSwitchHandlerDeps } from '../../maker-ipc/sessionAgentSwitchHandler.js';
+import { isUserPendingAgentSwitchIntent, createPendingAgentSwitchRegistry, applyPendingAgentSwitchIfIdle, projectPendingAgentSwitchIntent, type MakerSessionAgentSwitchHandlerDeps } from '../../maker-ipc/sessionAgentSwitchHandler.js';
 import { registerSessionSetModelHandler } from '../../maker-ipc/sessionSetModelHandler.js';
 import { registerMakerSessionSendHandler } from '../../maker-ipc/sessionSendHandler.js';
 import { createMakerSendTransaction, type MakerSendTransactionDeps } from '../../maker-ipc/makerSendTransaction.js';
@@ -62,7 +64,7 @@ export function createCodexPickerHarness(input: {
       resumeSessionId: row.sdkSessionId ?? undefined, workingDir });
   };
   const env: Record<string, unknown> = {
-    ...providers, ...efforts, ...routeGuard, ...control, ...axes, ...relink, ...windowGate, ...overflow,
+    ...providers, ...efforts, ...routeGuard, ...control, ...axes, ...relink, ...windowGate, ...gateInput, ...overflow,
     maker, sessions, eq, log, agentSwitchPending: pending,
     // Ordinary local picker has no shared-task invocation context.
     captureSharedTaskSettingGuard: (id: string) => createSharedTaskSettingGuard(undefined, id, { admitted: false }),
@@ -82,6 +84,9 @@ export function createCodexPickerHarness(input: {
     isSessionInTurn: (id: string) => maker.getSession(id)?.isTurnRunning() ?? false,
     getCodexProxyAuthInjectionState: () => 'oauth-bearer',
     getActiveCatalog: () => ({}), resolveConfiguredContextWindow: () => 258400,
+    peekModelGroupSessionBinding: () => null, takeOverLocalAgentVisibleSession,
+    scheduledModelScope: { restore: asyncNoop }, updateScheduledPreference: asyncNoop,
+    isUserPendingAgentSwitchIntent, restoreArchivedSessionForSend: asyncNoop,
     getDesktopProviderService: () => ({ listProviders: async () => ['openai', 'xd', 'cprov-fixture'].map(id => ({ id, connected: true })) }),
     findCatalogModel: () => ({ id: 'fixture-model', efforts: ['high'], contextWindow: 258400, supportsFastMode: false }),
     reconcileBotModelRoute: asyncNoop, contextOverflowRolloverHolder: null,

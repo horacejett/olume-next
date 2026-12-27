@@ -384,7 +384,7 @@ describe.skipIf(!binaryPath)('Desktop route transactions with real Codex app-ser
               await send(sibling);
               return;
             }
-            expect(await switching).toEqual({ status: 'applied', persistedRoute: true });
+            expect(await switching).toEqual({ status: 'applied', persistedRoute: true, retiredRuntime: true });
             const replacement = (await storage.get('source'))!.sdkSessionId!;
             // Review's dedicated host may exit at close, so no fork is needed then.
             expect(acceptedForks.length - before).toBe(reviewMode ? 0 : 1);
@@ -429,7 +429,7 @@ describe.skipIf(!binaryPath)('Desktop route transactions with real Codex app-ser
           resumeThreadId = (await agent.forkSdkSession({ sourceSdkSessionId: source.id, upToMessageId: undefined, model: 'fixture-model', providerId: 'cprov-fixture', stripEncryptedReasoning: false })).newSdkSessionId;
         }
         const hostMap = (agent as unknown as { hosts: Map<string, AppServerHost> }).hosts;
-        const siblingHost = hostMap.get('local')!;
+        const siblingHost = hostMap.get(sibling.codexHostKey ?? 'local')!;
         const siblingConnection = siblingHost.getConnectionId();
         const accepted: Array<{ host: AppServerHost; method: string }> = [];
         const request = AppServerHost.prototype.request;
@@ -490,7 +490,7 @@ describe.skipIf(!binaryPath)('Desktop route transactions with real Codex app-ser
           if (reviewMode) expect(hostMap.has('local-review:late-target')).toBe(false);
           expect(spawnConfigs.at(-1)).toBe('isolated');
           // No forced retirement or cleanup of the live sibling on the shared host.
-          expect(hostMap.get('local')).toBe(siblingHost);
+          expect(hostMap.get(sibling.codexHostKey ?? 'local')).toBe(siblingHost);
           expect(siblingHost.getConnectionId()).toBe(siblingConnection);
           await maker.closeSession('late-target');
           await sibling.close();
