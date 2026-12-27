@@ -554,3 +554,32 @@ test('钥匙串公证可以省略 Apple ID，但仍要求明确的签名身份�
     }
   }
 });
+
+test('公证上传明确中断时使用同一文件直传一次，收到 Accepted 后才装订', () => {
+  const harness = createHarness([
+    { status: 1, stdout: '', stderr: 'Error: abortedUpload(resumeRequest: private-transport-data)' },
+    { status: 0, stdout: JSON.stringify({ id: 'retry-id', status: 'Accepted' }) },
+  ]);
+  notarizeMacApp(APP_PATH, IDENTITY, harness.dependencies);
+  assert.equal(harness.spawnCalls.length, 2);
+  assert.deepEqual(harness.spawnCalls[1].args, [...harness.spawnCalls[0].args, '--no-s3-acceleration']);
+  assert.deepEqual(harness.deletedFiles, [ZIP_PATH]);
+  assert.doesNotMatch(harness.output.join('\n'), /private-transport-data/);
+  harness.assertQueueDrained();
+});
+
+test('连续上传中断或已有待处理回执时不额外提交，不泄露传输参数', () => {
+  const abort = { status: 1, stdout: '', stderr: 'Error: abortedUpload(resumeRequest: private-transport-data)' };
+  for (const sequence of [[abort, abort], [{ ...abort, stdout: JSON.stringify({ id: 'pending-id', status: 'In Progress' }) }]]) {
+    const harness = createHarness(sequence);
+    assert.throws(() => notarizeMacApp(APP_PATH, IDENTITY, harness.dependencies), error => {
+      assert.match(error.message, sequence.length === 1 ? /pending-id/ : /submit 失败/);
+      assert.doesNotMatch(JSON.stringify(error), /private-transport-data/);
+      return true;
+    });
+    assert.equal(harness.spawnCalls.length, sequence.length);
+    assert.deepEqual(harness.deletedFiles, []);
+    assert.doesNotMatch(harness.output.join('\n'), /private-transport-data/);
+    harness.assertQueueDrained();
+  }
+});

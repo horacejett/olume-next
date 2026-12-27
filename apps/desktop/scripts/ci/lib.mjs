@@ -903,6 +903,16 @@ function runNotarytool(operation, args, identity, { spawnCommand, logger }) {
     throw new Error(`notarytool ${operation} 无法执行:${message}`);
   }
 
+  // notarytool 在分片上传中断时会输出完整的传输参数。不要记录这些内容。
+  // 只在确定传输中止且没有提交回执时切换一次线路，审核中或结果不明时不重发。
+  if (operation === 'submit' && /^Error: abortedUpload\(/m.test(spawnOutputText(result.stderr))) {
+    if (result.status > 0 && !result.signal && !result.error && !spawnOutputText(result.stdout).trim()
+        && !args.includes('--no-s3-acceleration')) {
+      logger.log('    Apple 公证文件上传中断，改用直接上传重试一次。');
+      return runNotarytool(operation, [...args, '--no-s3-acceleration'], identity, { spawnCommand, logger });
+    }
+    result = { ...result, stderr: 'Apple 公证文件上传中断。' };
+  }
   if (result.error || result.signal || result.status !== 0) {
     logCapturedNotarytoolOutput(result, operation, identity, logger);
   }
