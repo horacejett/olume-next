@@ -3,6 +3,9 @@ import { botGroupRuntimeFailureCode, readBotGroupRuntimeFailureDetail, settleUnd
 
 describe('group runtime failure diagnostics', () => {
   it.each([
+    ['[REMOTE_AGENT_BUSY] [DEVICE_LIMIT] private preparation details', 'REMOTE_DEVICE_LIMIT'],
+    ['[REMOTE_AGENT_BUSY] [TOTAL_LIMIT] private preparation details', 'REMOTE_TOTAL_LIMIT'],
+    ['[REMOTE_AGENT_BUSY] private preparation details', 'RUNTIME_ERROR'],
     ['NO_MODEL', 'MODEL_UNAVAILABLE'],
     ['Selected model is at capacity. Please try a different model.', 'UPSTREAM_OVERLOADED'],
     ['overloaded_error', 'UPSTREAM_OVERLOADED'],
@@ -91,4 +94,13 @@ describe('group runtime failure diagnostics', () => {
     expect(service.settleLaneTurn).toHaveBeenCalledExactlyOnceWith({ sessionId: 'lane', activeInputClientId: 'input',
       outcome: 'error', resultText: '', failureCode: 'RUNTIME_TIMEOUT', undispatched: true });
   });
+});
+
+it.each([
+  ['DEVICE_LIMIT', 'REMOTE_DEVICE_LIMIT'],
+  ['TOTAL_LIMIT', 'REMOTE_TOTAL_LIMIT'],
+] as const)('preserves the %s category in a remote start refusal', (reason, expected) => {
+  expect(botGroupRuntimeFailureCode({
+    code: 'LAZY_CREATE_FAILED', message: `[REMOTE_AGENT_BUSY] [${reason}] private preparation details`,
+  })).toBe(expected);
 });
