@@ -231,6 +231,8 @@ import { readModelContextLimit } from './model-context-limit-store.js';
 import { resolveDesktopModelContextProviderId, resolveDesktopModelEfforts } from './model-context-settings.js';
 import {
   prepareCodexCustomContextCatalog,
+  prepareCodexNativeRequestCatalog,
+  supportsCodexNativeRequestTier,
   prepareCodexGuestModelCatalog,
   readNativeCodexCatalog, findCodexCatalogModel, nativeCodexFallbackModel, patchCodexModelMaxContextWindow,
 } from './codex-custom-context-catalog.js';
@@ -1848,6 +1850,8 @@ export function getMaker(): Maker {
           resolveDesktopModelContextProviderId(getDesktopSelectableCatalog(), 'codex', providerId, modelId), modelId),
       resolveCodexContextWindowInfo: (modelId, config, reportedUsableWindow, codexHome) =>
         readCodexContextWindowInfo({ codexHome: codexHome ?? getCodexHome(), binaryPath: codexPath, modelId, config, reportedUsableWindow }),
+      prepareCodexNativeRequestCatalog,
+      supportsCodexNativeRequestTier: route => supportsCodexNativeRequestTier({ ...route, binaryPath: codexPath }),
       prepareCodexHostToolCatalog: async (modelId, contextWindow) => {
         let catalog = await readNativeCodexCatalog(codexPath, getCodexHome());
         if (!findCodexCatalogModel(catalog, modelId)) catalog.models.push(nativeCodexFallbackModel(modelId));

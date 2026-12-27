@@ -2031,7 +2031,17 @@ export interface LocalAgentClient {
 
 export const DESKTOP_PLUGIN_ENGINE_TASK_SCOPE = Symbol('desktop-plugin-engine-task-scope');
 
+export interface RemoteRuntimeAxes {
+  effort: Effort | null;
+  fastMode: boolean | 'ultrafast';
+}
+
+export interface AppliedRemoteRuntimeSelection extends RemoteRuntimeAxes {
+  model: string;
+}
+
 export interface StartSessionOptions {
+  confirmHostedRuntimeSelection?: true;
   [LOCAL_AGENT_CLIENT]?: LocalAgentClient;
   /**
    * Business 层 session id (host 调用 maker.createSession 时传的 opts.id, 由
@@ -2549,6 +2559,10 @@ export interface AgentMcpServerToolsReport {
 }
 
 export interface AgentSessionHandle {
+  readonly appliedHostedStartupSelection?: AppliedRemoteRuntimeSelection;
+  applyHostedRuntimeSelection?(
+    model: string, options: RemoteRuntimeAxes & { providerId: string },
+  ): Promise<AppliedRemoteRuntimeSelection>;
   /** Canonical physical Skill identities frozen at native runtime startup. */
   readonly disabledSkillPaths?: readonly string[];
   getCodexContextWindowInfo?(): Promise<CodexContextWindowInfo | null>;

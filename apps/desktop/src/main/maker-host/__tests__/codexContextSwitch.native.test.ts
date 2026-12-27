@@ -3,10 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { CodexAgent } from '../../../../../../packages/maker-core/src/agents/codex/index';
 import type { Logger } from '../../../../../../packages/maker-core/src/interfaces/logger';
-import { nativeCodexFallbackModel, prepareCodexCustomContextCatalog } from '../codex-custom-context-catalog';
+import {
+  nativeCodexFallbackModel, prepareCodexCustomContextCatalog,
+  prepareCodexNativeRequestCatalog, supportsCodexNativeRequestTier,
+} from '../codex-custom-context-catalog';
 
 const binary = process.env.OLUME_CODEX_TEST_BINARY;
 const logger: Logger = { trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {}, child: () => logger };
@@ -20,7 +23,7 @@ it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different
   const oldModel = switchesProvider || mode === 'thread-budget' ? 'fixture-wide' : 'codex/fixture-wide';
   const windows: Record<string, number> = { [oldModel]: 500_000, 'fixture-small': mode === 'custom-compaction' ? 500_000 : 272_000 };
   const compactionPct = (model: string) => mode === 'custom-compaction' && model === 'fixture-small' ? 50 : null;
-  const requests: Array<{ model: string; input: unknown[] }> = [];
+  const requests: Array<{ model: string; input: unknown[]; service_tier?: string }> = [];
   let rejectOldModel = false;
   let legacyResume = false;
   const deniedModels: string[] = [];
@@ -55,6 +58,8 @@ it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     await fs.writeFile(path.join(home, 'models_cache.json'), JSON.stringify({ models: Object.keys(windows)
       .map(slug => ({ ...nativeCodexFallbackModel(slug.replace(/^codex\//, ''), 'You are a test assistant.'),
+        ...(mode === 'thread-budget' && slug === oldModel
+          ? { service_tiers: [{ id: 'priority', name: 'Fast', description: 'Fast mode' }] } : {}),
         context_window: windows[slug], max_context_window: 1_000_000 })) }));
     await fs.writeFile(path.join(home, 'config.toml'), (mode === 'same-provider' ? '\uFEFF' : '') + [
       'model_provider="fixture"', 'cli_auth_credentials_store="ephemeral"',
@@ -65,7 +70,11 @@ it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different
       'wire_api="responses"', 'requires_openai_auth=false', 'request_max_retries=0', 'stream_max_retries=0',
       '[mcp_servers.cindy_memory]', 'url="http://127.0.0.1:1/mcp"', 'enabled=false',
     ].join('\n'));
+    const prepareCatalog = vi.fn(prepareCodexNativeRequestCatalog);
+    const readTier = vi.fn(supportsCodexNativeRequestTier);
     const makeAgent = () => new CodexAgent({
+      prepareCodexNativeRequestCatalog: prepareCatalog,
+      supportsCodexNativeRequestTier: route => readTier({ ...route, binaryPath: binary! }),
       binaryPath: binary!, logger, runtimeConfig: {}, resolveCodexLocalAuthPolicy: () => 'isolated',
       resolveModelCompactionPct: (_provider, model) => compactionPct(model),
       resolveCodexThreadContextWindow: mode === 'thread-budget' ? undefined : (_provider, model) => windows[model] ?? null,
@@ -95,7 +104,19 @@ it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different
     });
     agent = makeAgent();
     const options = { sessionId: 'context-switch', providerId: 'cprov-fixture', workingDir: work, makerMemoryEnabled: false };
-    let handle = await agent.startSession({ ...options, model: oldModel });
+    let handle = await agent.startSession({
+      ...options, model: oldModel,
+      ...(mode === 'thread-budget' ? { confirmHostedRuntimeSelection: true, fastMode: true, effort: 'high' } as const : {}),
+    });
+    expect(prepareCatalog).toHaveBeenCalledOnce();
+    const catalog = await prepareCatalog.mock.results[0]!.value;
+    expect(catalog).toMatchObject({ kind: 'pinned', catalogPath: expect.stringContaining(path.join(home, 'olume-runtime', 'model-catalogs')) });
+    if (mode === 'thread-budget') {
+      expect(handle.appliedHostedStartupSelection).toMatchObject({ model: oldModel, fastMode: true });
+      expect(readTier).toHaveBeenCalledExactlyOnceWith({
+        binaryPath: binary, codexHome: home, model: oldModel, pinnedCatalogPath: catalog.catalogPath, tier: 'priority',
+      });
+    }
     const send = async (text: string) => {
       const finished = (async () => {
         for await (const event of handle.events()) {
@@ -110,6 +131,7 @@ it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different
     await send('ORIGINAL_HISTORY_MARKER');
     const threadId = handle.id;
     expect(requests).toHaveLength(1);
+    if (mode === 'thread-budget') expect(requests[0]!.service_tier).toBe('priority');
     expect(handle.getUsageSnapshot().contextWindow).toBe(475_000);
     await handle.close(); await agent.dispose();
     rejectOldModel = switchesProvider;
@@ -130,6 +152,7 @@ it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different
     expect(handle.id).toBe(threadId);
     await send('CONTINUE_MARKER');
     expect(deniedModels).toEqual(mode === 'retry-different-provider' ? [oldModel] : []);
+    if (mode === 'thread-budget') expect(requests.slice(1).every(req => req.service_tier !== 'priority')).toBe(true);
     expect(requests.map(request => request.model)).toEqual([oldModel,
       mode === 'same-provider' ? oldModel : 'fixture-small', 'fixture-small']);
     expect(JSON.stringify(requests[1]!.input)).toContain('ORIGINAL_HISTORY_MARKER');

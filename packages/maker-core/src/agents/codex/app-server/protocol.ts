@@ -556,6 +556,7 @@ export type ThreadSettingsUpdateResponse = Record<string, unknown>;
 export interface ThreadSettings {
   serviceTier?: ServiceTier | null;
   model?: string;
+  modelProvider?: string;
   effort?: ReasoningEffort | null;
   [k: string]: unknown;
 }
@@ -1179,6 +1180,11 @@ export interface ItemGuardianApprovalReviewCompletedServerNotification {
   params: ItemGuardianApprovalReviewCompletedNotification;
 }
 
+export interface WarningNotification {
+  method: 'warning';
+  params: { message: string; threadId?: string | null };
+}
+
 export interface GuardianWarningServerNotification {
   method: 'guardianWarning';
   params: GuardianWarningNotification;
@@ -1215,6 +1221,7 @@ export type ServerNotification =
   | ItemGuardianApprovalReviewStartedServerNotification
   | ItemGuardianApprovalReviewCompletedServerNotification
   | GuardianWarningServerNotification
+  | WarningNotification
   | ErrorNotification;
 
 // ── 方法名常量 (避免 string typo) ────────────────────────────────────────────

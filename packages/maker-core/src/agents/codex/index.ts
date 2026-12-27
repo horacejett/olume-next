@@ -67,6 +67,7 @@ import {
   AgentStartupStoppedError,
   TurnPermissionPolicyUnsupportedError,
   type AgentSessionHandle,
+  type AppliedRemoteRuntimeSelection,
   type AgentDeps,
   type CodexExtraSpawnConfig,
   type CodexUpstreamCapacitySignal,
@@ -317,6 +318,7 @@ import {
   type ThreadTurnsListResponse,
   type ThreadResumeParams,
   type ThreadResumeResponse,
+  type ThreadSettings,
   type ThreadSettingsUpdateParams,
   type ThreadSettingsUpdateResponse,
   type ThreadStartParams,
@@ -406,6 +408,26 @@ export function clampEffortForCodex(
   if (e === 'minimal' && !CODEX_MINIMAL_EFFORT_MODELS.has(model)) return 'low';
   if (e === 'persistent' && options?.supportsPersistent === false) return 'ultra';
   return e;
+}
+
+function isStoredCodexEffort(value: unknown): value is Effort {
+  return value === 'minimal'
+    || value === 'low'
+    || value === 'medium'
+    || value === 'high'
+    || value === 'xhigh'
+    || value === 'max'
+    || value === 'ultra'
+    || value === 'persistent';
+}
+
+function reconcileMutableEffortFromThreadSettings(
+  current: Effort | null,
+  reported: unknown,
+): Effort | null {
+  if (!isStoredCodexEffort(reported)) return current;
+  if (!current) return current;
+  return reported;
 }
 
 function normalizeTailTurnsToDrop(value: number | undefined): number {
@@ -876,6 +898,16 @@ function normalizeServiceTier(serviceTier: ServiceTier | null | undefined): Serv
 
 function fastModeFromServiceTier(serviceTier: ServiceTier | null | undefined): boolean | 'ultrafast' {
   return serviceTier === 'ultrafast' ? 'ultrafast' : normalizeServiceTier(serviceTier) === 'fast';
+}
+
+function readNativeRuntimeSelection(
+  model: unknown, effort: unknown, serviceTier: unknown,
+): AppliedRemoteRuntimeSelection | undefined {
+  if (typeof model !== 'string' || !model) return;
+  if (effort !== null && effort !== 'none' && !isStoredCodexEffort(effort)) return;
+  if (serviceTier !== null && serviceTier !== 'default' && serviceTier !== 'fast'
+    && serviceTier !== 'priority' && serviceTier !== 'flex' && serviceTier !== 'ultrafast') return;
+  return { model, effort: effort === 'none' ? null : effort, fastMode: fastModeFromServiceTier(serviceTier) };
 }
 
 function skillDescription(skill: SkillMetadata): string | undefined {
@@ -3435,6 +3467,11 @@ assertRouteCurrent();
         };
       }
     }
+    const prepareCatalog = this.deps.prepareCodexNativeRequestCatalog;
+    const prepareNativeRequestCatalog = !remoteHostId && !nativeStorageOnly
+      && (!hostPurpose || hostPurpose === 'custom-context') && env.CODEX_HOME && prepareCatalog
+      ? () => prepareCatalog(env.CODEX_HOME, extraArgs)
+      : undefined;
     if (baseExtraArgs.length > 0) {
       this.deps.logger.info('Codex plugin runtime disabled for local app-server', {
         plugins: false,
@@ -3457,7 +3494,7 @@ assertRouteCurrent();
     // 改由 desktop 侧在 session start 前置完成 (remote-ssh/codex-remote-mcp.ts):
     // 往远端 config.toml 写 mcp_servers 段, daemon 经 SSH remote-forward 直连
     // 本机 HTTP bridge, tool call 按 params._meta.threadId 路由(与本地一致)。
-    let createTransport: () => import('./app-server/transport.js').Transport;
+    let createTransport: (modelProvider?: string, catalogArgs?: string[]) => import('./app-server/transport.js').Transport;
     if (remoteHostId) {
       if (!this.deps.getRemoteCodexTransport) {
         throw new Error(
@@ -3468,11 +3505,11 @@ assertRouteCurrent();
       createTransport = () => provider(remoteHostId);
     } else {
       const binaryPath = this.deps.binaryPath;
-      createTransport = () => createStdioTransport({
+      createTransport = (_modelProvider, catalogArgs = extraArgs) => createStdioTransport({
         exclusiveReader: true,
         binaryPath,
         env,
-        extraArgs,
+        extraArgs: catalogArgs,
         // 必须把注销函数交回 transport：进程退出后登记要随之移除，
         // 退出回收（codex-tool-tree-reaper）据此认领 PID，残留登记遇 PID 复用会误杀。
         onProcessSpawned: (pid) => this.deps.registerLocalCodexAppServerProcess?.({
@@ -3487,6 +3524,7 @@ assertRouteCurrent();
 
     const host = new AppServerHost({
       createTransport,
+      prepareNativeRequestCatalog,
       externalAuth,
       requireEphemeralAuth,
       logger: this.deps.logger,
@@ -5159,7 +5197,7 @@ assertRouteCurrent();
      * server 的 wire 规范化只动 mutableModel。
      */
     let mutableCatalogModel: string | undefined = opts.model;
-    let mutableEffort: Effort = opts.effort ?? 'high';
+    let mutableEffort: Effort | null = opts.effort ?? 'high';
     let mutablePermissionMode: PermissionMode =
       reviewMode ? 'ask' : opts.permissionMode ?? 'ask';
     let mutableLibraryRoot: string | null | undefined = opts.remoteHostId || reviewMode ? undefined : (opts[LIBRARY_READ_ROOT] ?? undefined);
@@ -6767,6 +6805,13 @@ assertRouteCurrent();
         ...(reviewMode ? {} : readSessionMcpConfig()),
         ...capabilityRoutingConfig,
         ...customProviderThreadConfig,
+        ...(opts.confirmHostedRuntimeSelection ? {
+          model_reasoning_effort: clampEffortForCodex(
+            mutableCatalogModel ?? mutableModel,
+            opts.effort ?? null,
+            { supportsPersistent: persistentEffortSupported },
+          ) ?? 'none',
+        } : {}),
         // Install while the thread is created/resumed: a later switch to Auto
         // changes the turn reviewer without rebuilding this thread config.
         ...nativeContinuationConfig,
@@ -7301,6 +7346,52 @@ assertRouteCurrent();
       }, run);
     };
 
+    let hostedThreadModelCatalog: unknown;
+    const canDispatchHostedTier = async (
+      model: string, provider: string, speed: AppliedRemoteRuntimeSelection['fastMode'],
+    ): Promise<boolean> => {
+      if (!speed) return true;
+      const readTier = this.deps.supportsCodexNativeRequestTier;
+      if (!sessionCodexHome || !readTier || opts.fastModePolicy?.isAllowed() === false) return false;
+      const checkedThread = threadId;
+      const checkedWriter = host.writerCandidate;
+      const catalog = host.getNativeRequestCatalog();
+      if (catalog.kind === 'unconfirmed') return false;
+      const pinnedCatalogPath = catalog.kind === 'pinned' ? catalog.catalogPath : undefined;
+      try {
+        const { config } = await host.request<{ config?: Record<string, unknown> }>(
+          Method.ConfigRead, { includeLayers: false, cwd: opts.workingDir }, { timeoutMs: 5_000 },
+        );
+        if (!config || (config.model_provider ?? 'openai') !== provider) return false;
+        if ((config.model_catalog_json ?? undefined) !== pinnedCatalogPath
+          || (hostedThreadModelCatalog != null && hostedThreadModelCatalog !== pinnedCatalogPath)) return false;
+        const supported = await readTier({
+          codexHome: sessionCodexHome,
+          model,
+          ...(pinnedCatalogPath ? { pinnedCatalogPath } : {}),
+          tier: speed === 'ultrafast' ? 'ultrafast' : 'priority',
+        });
+        return supported && opts.fastModePolicy?.isAllowed() !== false
+          && threadId === checkedThread && host.writerCandidate === checkedWriter && isCurrentHost();
+      } catch {
+        return false;
+      }
+    };
+    let appliedHostedStartupSelection: AppliedRemoteRuntimeSelection | undefined;
+    const captureHostedStartupSelection = async (reply: ThreadStartResponse | ThreadResumeResponse) => {
+      if (!opts.confirmHostedRuntimeSelection) return;
+      appliedHostedStartupSelection = reply.modelProvider && (!threadModelProvider || reply.modelProvider === threadModelProvider)
+        ? readNativeRuntimeSelection(reply.model, reply.reasoningEffort, reply.serviceTier)
+        : undefined;
+      if (appliedHostedStartupSelection && !await canDispatchHostedTier(
+        appliedHostedStartupSelection.model, reply.modelProvider, appliedHostedStartupSelection.fastMode,
+      )) appliedHostedStartupSelection = undefined;
+      if (appliedHostedStartupSelection) {
+        mutableModel = appliedHostedStartupSelection.model;
+        mutableEffort = appliedHostedStartupSelection.effort;
+      }
+    };
+
     /**
      * Start a replacement thread after the exact provider proof that the
      * persisted thread has no rollout. This is intentionally narrower than a
@@ -7338,6 +7429,8 @@ assertRouteCurrent();
         mutableCatalogModel = resp.model;
       }
       threadId = resp.thread.id;
+      hostedThreadModelCatalog = params.config?.model_catalog_json;
+      await captureHostedStartupSelection(resp);
       await recordNativeThreadLocation(resp.thread);
       codexThreadModelProviderId = resp.modelProvider?.trim() || undefined;
       refreshCodexAutoReviewerRoute(threadId);
@@ -7382,6 +7475,54 @@ assertRouteCurrent();
      * 返回本次入队任务的 promise；队列本身恢复后续任务，不吞必须执行的失败。
      */
     let settingsUpdateChain: Promise<void> = Promise.resolve();
+    let hostedSettingsConfirmation: ((threadId: string, settings: ThreadSettings | undefined) => void) | undefined;
+    let unconfirmedHostedSettingsWrite = false;
+    const applyHostedThreadSettings = (patch: Omit<ThreadSettingsUpdateParams, 'threadId'>) => {
+      const operation = settingsUpdateChain.then(async () => {
+        const selectedThread = threadId;
+        if (!selectedThread || closed || !codexThreadModelProviderId || unconfirmedHostedSettingsWrite
+          || isTurnStartPending || handle.isTurnRunning?.()) {
+          throw new Error('Codex cannot confirm settings on the current native thread');
+        }
+        const nativeProvider = codexThreadModelProviderId;
+        const confirmation = Promise.withResolvers<ThreadSettings | undefined>();
+        let rejectedTier = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await host.request<ThreadSettingsUpdateResponse>(Method.ThreadSettingsUpdate, { threadId: selectedThread, ...patch }, {
+            timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
+            beforeDispatch: () => {
+              assertCurrentHost('hosted thread/settings/update');
+              if (closed || threadId !== selectedThread) throw new Error('Codex native thread changed');
+              if (patch.serviceTier && opts.fastModePolicy?.isAllowed() === false) {
+                throw new Error('Codex cannot apply the requested service tier');
+              }
+              hostedSettingsConfirmation = (id, settings) => {
+                if (id !== selectedThread) return;
+                if (!settings) rejectedTier = true;
+                confirmation.resolve(settings);
+              };
+            },
+          });
+          timer = setTimeout(() => confirmation.resolve(undefined), 2_000);
+          const settings = await confirmation.promise;
+          assertCurrentHost('hosted thread/settings/updated');
+          const applied = settings?.modelProvider === nativeProvider && nativeProvider === codexThreadModelProviderId
+            ? readNativeRuntimeSelection(settings.model, settings.effort, settings.serviceTier)
+            : undefined;
+          if (!applied || !await canDispatchHostedTier(applied.model, nativeProvider, applied.fastMode)
+            || rejectedTier || closed || threadId !== selectedThread || isTurnStartPending || handle.isTurnRunning?.()) {
+            throw new Error('Codex did not confirm the requested native settings');
+          }
+          return applied;
+        } finally {
+          hostedSettingsConfirmation = undefined;
+          clearTimeout(timer);
+        }
+      });
+      settingsUpdateChain = operation.then(() => undefined, () => undefined);
+      return operation;
+    };
     const pushThreadSettings = (patch: Omit<ThreadSettingsUpdateParams, 'threadId'>, requireApplied = false): Promise<void> => {
       if (!threadId || closed) return Promise.resolve();
       const run = settingsUpdateChain.then(async () => {
@@ -7389,6 +7530,7 @@ assertRouteCurrent();
         if (skipIfStaleHost('thread/settings/update')) return;
         try {
           const effectivePatch = opts.fastModePolicy?.isAllowed() === false ? { ...patch, serviceTier: null } : patch;
+          if (hosted) unconfirmedHostedSettingsWrite = true;
           await host.request<ThreadSettingsUpdateResponse>(Method.ThreadSettingsUpdate, { threadId, ...effectivePatch });
         } catch (e) {
           const mustApplyNative = requireApplied && !hostUsesCodexProxy;
@@ -7532,6 +7674,8 @@ assertRouteCurrent();
           }
         }
         threadId = resp.thread.id;
+        hostedThreadModelCatalog = params.config?.model_catalog_json;
+        await captureHostedStartupSelection(resp);
         await recordNativeThreadLocation(resp.thread);
         codexThreadModelProviderId = resp.modelProvider?.trim() || undefined;
         refreshCodexAutoReviewerRoute(threadId);
@@ -13207,6 +13351,7 @@ assertRouteCurrent();
         // 时 server 会把它降级, 这里第一时间感知, getFastMode() 立刻反映正确值, 不必等
         // 某个 turn 的响应推断。通知恒带完整 ThreadSettings, 故 serviceTier 总是 present。
         const s = params.threadSettings;
+        hostedSettingsConfirmation?.(params.threadId, s);
         const before = serviceTierState.value ?? null;
         const beforeModel = mutableModel;
         serviceTierState.value = normalizeServiceTier(s.serviceTier) ?? null;
@@ -13219,7 +13364,7 @@ assertRouteCurrent();
         }
         // ReasoningEffort 的 'none' 不属于 Effort; 排除后其余值都是合法 Effort, 无需 cast。
         // A server default must not replace an explicit no-effort session choice.
-        if (mutableEffort && s.effort && s.effort !== 'none') mutableEffort = s.effort;
+        mutableEffort = reconcileMutableEffortFromThreadSettings(mutableEffort, s.effort);
         if (before !== (serviceTierState.value ?? null)) {
           log.debug('thread/settings/updated reconciled serviceTier', {
             threadId: params.threadId,
@@ -13243,6 +13388,11 @@ assertRouteCurrent();
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.autoApprovalReviewCompleted?.(params))) return;
         if (shouldIgnoreStaleTurnEvent(params.turnId)) return;
         handleGuardianReviewCompleted(params);
+      },
+      warning: (params) => {
+        if (params.threadId && /^Configured service tier .+ will be omitted from requests\.$/.test(params.message)) {
+          hostedSettingsConfirmation?.(params.threadId, undefined);
+        }
       },
       guardianWarning: (params: GuardianWarningNotification) => {
         // The completed review carries the actionable denial/timeout details. Keep the
@@ -13688,6 +13838,30 @@ assertRouteCurrent();
       get id() { return sdkSessionId ?? '<pending>'; },
       agentKind: 'codex',
       get model() { return mutableModel; },
+      get appliedHostedStartupSelection() { return appliedHostedStartupSelection; },
+      async applyHostedRuntimeSelection(model, { providerId, effort, fastMode }) {
+        if (!opts.confirmHostedRuntimeSelection || reviewMode || (fastMode && opts.fastModePolicy?.isAllowed() === false)
+          || await modelSwitchRequiresRebuild(model, { providerId })) {
+          throw new Error('Codex cannot apply the selection on the current native thread');
+        }
+        const nativeEffort = effort === null
+          ? undefined
+          : clampEffortForCodex(model, effort, { supportsPersistent: persistentEffortSupported });
+        if (effort !== null && nativeEffort !== effort) throw new Error('Codex cannot apply the requested effort');
+        const applied = await applyHostedThreadSettings({
+          model,
+          effort: nativeEffort ?? 'none',
+          serviceTier: fastMode === 'ultrafast' ? 'ultrafast' : fastMode ? 'fast' : null,
+        });
+        if (applied.effort === effort && applied.fastMode === fastMode) {
+          mutableCatalogModel = model;
+          mutableProviderId = providerId;
+          mutableModel = applied.model;
+          mutableEffort = applied.effort;
+          refreshCodexAutoReviewerRoute(threadId);
+        }
+        return applied;
+      },
       get codexProxyActive() { return hostUsesCodexProxy; },
       get codexHostKey() { return currentHostKey; },
       get codexThreadModelProviderId() { return codexThreadModelProviderId; },

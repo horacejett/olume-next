@@ -26,7 +26,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { Logger } from '../../../interfaces/logger.js';
-import type { CodexSessionMcpConfigInput, CodexSubagentRoutingProfile } from '../../base-agent.js';
+import type { CodexNativeRequestCatalog, CodexSessionMcpConfigInput, CodexSubagentRoutingProfile } from '../../base-agent.js';
 import { AppServerClient, type OversizedNotification, type RequestProgressDeadline } from './client.js';
 import { CODEX_EXTERNAL_AUTH_REFRESH, CodexExternalAuthSession, assertCodexEphemeralAuth, type CodexExternalAuth } from './external-auth.js';
 import type { Transport } from './transport.js';
@@ -73,6 +73,7 @@ import {
   type ItemGuardianApprovalReviewStartedNotification,
   type ItemGuardianApprovalReviewCompletedNotification,
   type GuardianWarningNotification,
+  type WarningNotification,
 } from './protocol.js';
 
 /**
@@ -104,6 +105,7 @@ const SUBSCRIBED_METHODS = [
   'item/autoApprovalReview/started',
   'item/autoApprovalReview/completed',
   'guardianWarning',
+  'warning',
   'error',
 ] as const;
 
@@ -198,6 +200,7 @@ export interface ThreadEventHandlers {
   autoApprovalReviewStarted?: (params: ItemGuardianApprovalReviewStartedNotification) => void;
   autoApprovalReviewCompleted?: (params: ItemGuardianApprovalReviewCompletedNotification) => void;
   guardianWarning?: (params: GuardianWarningNotification) => void;
+  warning?: (params: WarningNotification['params']) => void;
   error?: (params: ErrorNotification['params']) => void;
   /**
    * Host 被永久替换（强制退役，如账号切换 / auth 失效）时发给每个订阅者的结构化
@@ -255,6 +258,7 @@ export interface ThreadSubscription {
 }
 
 export interface AppServerHostOptions {
+  prepareNativeRequestCatalog?: () => Promise<CodexNativeRequestCatalog>;
   /** Applied before the host becomes ready, and reapplied after every transport restart. */
   externalAuth?: CodexExternalAuth;
   /** Required for every cross-home runtime, including gateway-only routes. */
@@ -264,7 +268,7 @@ export interface AppServerHostOptions {
    * 本地 codex 用 `createStdioTransport({binaryPath, cwd, env, extraArgs})`,
    * 远端 codex 用 `createSshDaemonTransport({remoteHost, ...})` (P2)。
    */
-  createTransport: () => Transport;
+  createTransport: (modelProvider?: string, catalogArgs?: string[]) => Transport;
   logger: Logger;
   /** initialize 时上报的客户端身份 (走 server 日志 / thread metadata)。 */
   clientInfo: ClientInfo;
@@ -360,6 +364,7 @@ export class AppServerHost {
   private readonly threadUnsubscribeTimeoutMs: number;
 
   private client: AppServerClient | null = null;
+  private nativeRequestCatalog?: { client: AppServerClient; catalog: CodexNativeRequestCatalog };
   // Negative proof belongs to the exact transport, not readiness or provider.
   // Any application RPC may load a thread (including future protocol methods).
   // Bootstrap initialize/config/auth and the read-only writer probe do not.
@@ -423,6 +428,12 @@ export class AppServerHost {
 
   isCodexProxyActive(): boolean {
     return this.opts.codexProxyActive === true;
+  }
+
+  getNativeRequestCatalog(): CodexNativeRequestCatalog {
+    const binding = this.nativeRequestCatalog;
+    return binding && binding.client === this.client && !this.shuttingDown
+      ? binding.catalog : { kind: 'unconfirmed' };
   }
 
   isCodexBrowserUseAvailable(): boolean {
@@ -685,8 +696,11 @@ export class AppServerHost {
     nativeAttempt = 0,
     nativeEpoch = this.nativeInitializationEpoch,
   ): Promise<InitializeResponse> {
+    let catalog: CodexNativeRequestCatalog = { kind: 'unconfirmed' };
     const client = new AppServerClient({
-      createTransport: this.opts.createTransport,
+      createTransport: () => catalog.kind === 'pinned'
+        ? this.opts.createTransport(undefined, catalog.extraArgs)
+        : this.opts.createTransport(),
       logger: this.opts.logger,
       onTransportError: (err) => {
         // Keep the shared startPromise while recovering this one pre-protocol
@@ -702,6 +716,7 @@ export class AppServerHost {
       captureCredentialGeneration: this.opts.captureCredentialGeneration,
     });
     this.client = client;
+    this.nativeRequestCatalog = undefined;
 
     if (this.externalAuth) {
       client.setRequestHandler(CODEX_EXTERNAL_AUTH_REFRESH, async (params) => {
@@ -883,6 +898,16 @@ export class AppServerHost {
       }
     });
 
+    if (this.opts.prepareNativeRequestCatalog) {
+      try {
+        catalog = await this.opts.prepareNativeRequestCatalog() ?? { kind: 'unconfirmed' };
+      } catch {
+      }
+      if (this.client !== client || this.retired || this.shuttingDown) {
+        throw new Error('Codex catalog preparation finished after app-server shutdown');
+      }
+    }
+
     // start() = create transport + wire onLine/onStderr/onClose. 必须在所有
     // onNotification/setRequestHandler 之后, 在 initialize() 之前。等价于原版
     // 的 client.spawnProcess()。
@@ -917,6 +942,19 @@ export class AppServerHost {
       await this.externalAuth.authenticate((method, params) => client.request(method, params, { timeoutMs: 10_000 }));
       if (this.client !== client || this.shuttingDown || this.retired) {
         throw new Error('Codex account authentication host has retired');
+      }
+    }
+    if (catalog.kind !== 'unconfirmed') {
+      try {
+        const { config } = await client.request<{ config?: Record<string, unknown> }>(
+          Method.ConfigRead, { includeLayers: false }, { timeoutMs: 5_000 },
+        );
+        const expectedPath = catalog.kind === 'pinned' ? catalog.catalogPath : null;
+        if (config?.model_catalog_json === expectedPath
+          && this.client === client && !this.shuttingDown && !this.retired) {
+          this.nativeRequestCatalog = { client, catalog };
+        }
+      } catch {
       }
     }
     this.logger.info('shared app-server up', {
@@ -1268,6 +1306,7 @@ export class AppServerHost {
 
     const threadId = extractThreadId(method, params);
     if (!threadId) {
+      if (method === 'warning') return;
       if (method === 'turn/plan/updated') {
         // Older app-server protocol snapshots do not carry threadId for plan updates.
         // Fan-out is best-effort and relies on downstream turnId filtering; newer
@@ -1701,6 +1740,7 @@ export class AppServerHost {
       case 'item/autoApprovalReview/started': fn = handlers.autoApprovalReviewStarted as (p: never) => void; break;
       case 'item/autoApprovalReview/completed': fn = handlers.autoApprovalReviewCompleted as (p: never) => void; break;
       case 'guardianWarning': fn = handlers.guardianWarning as (p: never) => void; break;
+      case 'warning': fn = handlers.warning as (p: never) => void; break;
       case 'error': fn = handlers.error as (p: never) => void; break;
     }
     if (!fn) {

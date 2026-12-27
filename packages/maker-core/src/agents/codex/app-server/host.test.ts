@@ -153,6 +153,68 @@ class NotificationTransport implements Transport {
   }
 }
 
+it('keeps missing or mismatched startup catalog evidence unconfirmed until a new process starts', async () => {
+  let configured: string | null | undefined = '/custom.json';
+  const pinned = { kind: 'pinned', catalogPath: '/fixed.json', extraArgs: ['-c', 'model_catalog_json="/fixed.json"'] } as const;
+  const prepare = vi.fn<NonNullable<ConstructorParameters<typeof AppServerHost>[0]['prepareNativeRequestCatalog']>>()
+    .mockRejectedValueOnce(new Error('cannot write catalog'))
+    .mockResolvedValue({ kind: 'default' })
+    .mockResolvedValueOnce({ kind: 'default' })
+    .mockResolvedValueOnce({ kind: 'default' })
+    .mockResolvedValueOnce({ ...pinned, extraArgs: [...pinned.extraArgs] });
+  const createTransport = vi.fn((_model?: string, args?: string[]) => new NotificationTransport(method =>
+    method === 'config/read' ? { config: { model_catalog_json: args ? pinned.catalogPath : configured } } : undefined));
+  const host = new AppServerHost({ prepareNativeRequestCatalog: prepare, createTransport,
+    logger, clientInfo: { name: 'test', version: '0' } });
+  try {
+    await host.ensureStarted();
+    configured = null;
+    await expect(host.request('config/read')).resolves.toEqual({ config: { model_catalog_json: null } });
+    expect(host.getNativeRequestCatalog()).toEqual({ kind: 'unconfirmed' });
+    await host.shutdown();
+
+    for (const value of [undefined, '/foreign.json']) {
+      configured = value;
+      await host.ensureStarted();
+      expect(host.getNativeRequestCatalog()).toEqual({ kind: 'unconfirmed' });
+      await host.shutdown();
+    }
+
+    await host.ensureStarted();
+    expect(host.getNativeRequestCatalog()).toEqual(pinned);
+    expect(createTransport).toHaveBeenLastCalledWith(undefined, pinned.extraArgs);
+    await host.shutdown();
+    expect(host.getNativeRequestCatalog()).toEqual({ kind: 'unconfirmed' });
+
+    configured = null;
+    await host.ensureStarted();
+    expect(host.getNativeRequestCatalog()).toEqual({ kind: 'default' });
+    expect(createTransport).toHaveBeenLastCalledWith();
+    expect(prepare).toHaveBeenCalledTimes(5);
+  } finally {
+    await host.retire();
+  }
+});
+
+it('routes native warnings only to their owning thread', async () => {
+  const transport = new NotificationTransport();
+  const host = new AppServerHost({ createTransport: () => transport, logger, clientInfo: { name: 'test', version: '0' } });
+  try {
+    await host.ensureStarted();
+    const warning = vi.fn();
+    const other = vi.fn();
+    host.subscribeThread('selected', { warning });
+    host.subscribeThread('other', { warning: other });
+    const message = 'Configured service tier priority will be omitted from requests.';
+    transport.emit({ method: 'warning', params: { message } });
+    transport.emit({ method: 'warning', params: { threadId: 'selected', message } });
+    expect(warning).toHaveBeenCalledExactlyOnceWith({ threadId: 'selected', message });
+    expect(other).not.toHaveBeenCalled();
+  } finally {
+    await host.retire();
+  }
+});
+
 describe('concrete writer candidate proof', () => {
   it.each(['request', 'notification', 'subscription'])('retains %s evidence until confirmed process exit', async (source) => {
     const transports: NotificationTransport[] = [];
