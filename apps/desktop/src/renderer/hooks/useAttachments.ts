@@ -62,7 +62,8 @@ export type PendingFolder = string | { path: string; source: 'task' } | { path: 
 export interface UseAttachmentsReturn {
   attachments: AttachedFile[];
   hasAttachments: boolean;
-  addFiles: (fileList: FileList | readonly File[]) => Promise<void>;
+  addFiles: (fileList: FileList | readonly File[], options?: { onBeforeCommit?: () => void }) => Promise<void>;
+  getAttachmentsCount: () => number;
   addClipboardImage: (blob: Blob) => Promise<void>;
   /**
    * Files rejected on the most recent add attempt (oversize / empty / blocked
@@ -256,7 +257,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
   );
 
   const settleAttachmentsForScope = useCallback(
-    (scope: AttachmentOperationScope, items: readonly AttachedFile[]) => {
+    (scope: AttachmentOperationScope, items: readonly AttachedFile[], onBeforeCommit?: () => void) => {
       if (items.length === 0) return;
       if (!isAttachmentDraftScopeActive(scope)) {
         for (const item of items) cleanupRemovedCachedImage(item);
@@ -264,6 +265,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
         return;
       }
       if (isSameAttachmentOperationScope(attachmentOperationScopeRef.current, scope)) {
+        onBeforeCommit?.();
         appendAttachments(items);
         return;
       }
@@ -276,15 +278,13 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
       saveComposerDraft(
         scope.storageKey,
         {
+          ...existing,
           text: existing?.text ?? null,
           attachments: mergeAttachmentsById(existing?.attachments ?? [], items),
-          quotes: existing?.quotes ?? [],
-          browserComments: existing?.browserComments ?? [],
-          ...(existing?.pendingGhostId ? { pendingGhostId: existing.pendingGhostId } : {}),
-          ...(existing?.focusAtEnd ? { focusAtEnd: true } : {}),
         },
         { silent: true },
       );
+      onBeforeCommit?.();
     },
     [appendAttachments],
   );
@@ -350,12 +350,9 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
       saveComposerDraft(
         storageKey,
         {
+          ...existing,
           text: existing?.text ?? null,
           attachments: attachmentsRef.current,
-          quotes: existing?.quotes ?? [],
-          browserComments: existing?.browserComments ?? [],
-          ...(existing?.pendingGhostId ? { pendingGhostId: existing.pendingGhostId } : {}),
-          ...(existing?.focusAtEnd ? { focusAtEnd: true } : {}),
         },
         { silent: true },
       );
@@ -404,12 +401,9 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
       // existing 带上,否则增删附件会静默清掉草稿里的选中引用 / 页面评论
       // (review P2 同款教训)。
       {
+        ...existing,
         text: existing?.text ?? null,
         attachments,
-        quotes: existing?.quotes ?? [],
-        browserComments: existing?.browserComments ?? [],
-        ...(existing?.pendingGhostId ? { pendingGhostId: existing.pendingGhostId } : {}),
-        ...(existing?.focusAtEnd ? { focusAtEnd: true } : {}),
       },
       { silent: true },
     );
@@ -449,7 +443,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
   }, []);
 
   const addFiles = useCallback(
-    async (fileList: FileList | readonly File[]) => {
+    async (fileList: FileList | readonly File[], options?: { onBeforeCommit?: () => void }) => {
       const operationScope = attachmentOperationScopeRef.current;
       const attachmentCountAtStart = attachmentsRef.current.length;
       // Fresh attempt: clear stale rejections so the inline strip reflects only
@@ -699,10 +693,12 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
         }
       }
 
-      settleAttachmentsForScope(operationScope, newAttachments);
+      settleAttachmentsForScope(operationScope, newAttachments, options?.onBeforeCommit);
     },
     [isAttachmentOperationScopeCurrent, pushScopedRejections, settleAttachmentsForScope, t],
   );
+
+  const getAttachmentsCount = useCallback(() => attachmentsRef.current.length, []);
 
   /**
    * Add an image directly from the clipboard (Cmd+V / Ctrl+V screenshot).
@@ -856,6 +852,7 @@ export function useAttachments(sessionId?: string, draftKey?: string): UseAttach
     attachments,
     hasAttachments: attachments.length > 0,
     addFiles,
+    getAttachmentsCount,
     addClipboardImage,
     rejections,
     dismissRejection,

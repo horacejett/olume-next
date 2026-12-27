@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { ErrorNotice } from '@/components/ui/error-notice';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Copy, FolderOpen } from 'lucide-react';
 import type { ContextMenuEvent, WebviewTag } from 'electron';
@@ -190,10 +190,12 @@ export function pickGhostPanelMediaUri(
 export function GhostWebviewBody({
   ghost,
   html,
+  active = true,
   onHostNode,
 }: {
   ghost: Pick<InstalledGhost, 'manifest' | 'dir' | 'namespace'> & Partial<Pick<InstalledGhost, 'approval'>>;
   html: string | undefined;
+  active?: boolean;
   onHostNode?: (node: HTMLDivElement | null) => void;
 }): ReactNode {
   const { manifest } = ghost;
@@ -203,6 +205,16 @@ export function GhostWebviewBody({
   const partitionClaim = installedGhostWebviewPartitionClaim(ghost);
   const [generation, setGeneration] = useState(0);
   const [mediaMenu, setMediaMenu] = useState<GhostPanelMediaMenuState | null>(null);
+
+  const menuSession = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    if (!active) {
+      setMediaMenu(null);
+      return;
+    }
+    menuSession.current = Symbol();
+    return () => { menuSession.current = null; };
+  }, [active]);
 
   // The host is swapping this instance's library on disk. Drop the webview
   // until the swap and the partition clear finish, then load from disk again,
@@ -262,6 +274,8 @@ export function GhostWebviewBody({
     // 触发不了;地址过 main 闸(形状/归属/mime)换发 cindy-media:// 后才弹,
     // 非本意识名下的产物静默不弹(与预览闸同纪律,不给沙箱差异面)。
     const onContextMenu = (e: ContextMenuEvent) => {
+      const session = menuSession.current;
+      if (!session) return;
       const uri = pickGhostPanelMediaUri(e.params, manifest.id);
       if (!uri) return;
       // 坐标:webview 转发的 context-menu params.x/y 已经是宿主窗口坐标系
@@ -270,11 +284,11 @@ export function GhostWebviewBody({
       const pos = { x: e.params.x, y: e.params.y };
       void window.electronAPI.ghosts.resolvePanelMedia(uri, 'menu', instanceId).then(
         ({ url, kind }) => {
-          if (disposed) return;
+          if (disposed || menuSession.current !== session) return;
           // 焦点还在 guest 里,不挪回宿主的话 Esc/方向键进不了菜单
           // (与 GhostMediaLightboxHost 同款处理)。
-          const active = document.activeElement;
-          if (active instanceof HTMLElement) active.blur();
+          const focused = document.activeElement;
+          if (focused instanceof HTMLElement) focused.blur();
           setMediaMenu({ ...pos, url, kind: kind ?? 'image' });
         },
         () => {
@@ -323,7 +337,7 @@ export function GhostWebviewBody({
   return (
     <>
       <div ref={setHostNode} data-ghost-webview className="flex min-h-0 flex-1" />
-      {mediaMenu ? (
+      {active && mediaMenu ? (
         <GhostPanelMediaMenu menu={mediaMenu} onClose={() => setMediaMenu(null)} />
       ) : null}
     </>
@@ -336,7 +350,9 @@ export function GhostWebviewBody({
  */
 export function GhostChipPanelBody({
   ghost,
+  active = true,
 }: {
+  active?: boolean;
   ghost: Pick<InstalledGhost, 'manifest' | 'dir' | 'namespace'> & Partial<Pick<InstalledGhost, 'approval'>>;
 }): ReactNode {
   const { manifest } = ghost;
@@ -363,14 +379,15 @@ export function GhostChipPanelBody({
   const foreground = useHostWindowForeground();
   const { ref: observeHost, visible } = useElementVisible();
   useEffect(() => {
-    if (!unread || !foreground || !visible) return;
+    if (!active || !unread || !foreground || !visible) return;
     clearGhostUnread(unreadId);
-  }, [unreadId, unread, foreground, visible]);
+  }, [active, unreadId, unread, foreground, visible]);
 
   return (
     <GhostWebviewBody
       ghost={ghost}
       html={manifest.panel?.html}
+      active={active}
       onHostNode={observeHost}
     />
   );

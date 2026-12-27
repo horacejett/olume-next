@@ -28,3 +28,9 @@ export function consumeComposerMentionDrop(
   target.addFileMention(mentionPayload);
   return true;
 }
+
+export const COMPOSER_ATTACHMENT_MIME = 'application/x-cindy-composer-attachment-v1';
+
+export function isComposerAttachmentDrag(data: Pick<DataTransfer, 'types'> | null): boolean {
+  return !!data?.types?.includes(COMPOSER_ATTACHMENT_MIME);
+}

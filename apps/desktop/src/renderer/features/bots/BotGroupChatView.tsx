@@ -25,12 +25,11 @@ import { cn } from '@/lib/utils';
  * 附件（§3.1）：托盘状态（`useAttachments`）由页面持有，文件拖到页面任意位置都进托盘，
  * 与普通任务的整区拖入一致；消息上的图片与文件复用普通聊天用户气泡的图片视图与附件 chip。
  */
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, CircleAlert, RefreshCcw, Settings2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
-import { attachGhostMediaToSession, getGhostMediaHandoverFromDataTransfer } from '@/cindy-brain/ghostMediaHandover';
 import { ShareSelectionBar } from '@/components/chat/ShareSelectionBar';
 import { shareSelectionStore, useShareSelectionActive } from '@/components/chat/shareSelectionStore';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
@@ -43,13 +42,10 @@ import {
   isDataOwnerPushCurrent,
 } from '@/contexts/dataOwnerGeneration';
 import { useAttachments } from '@/hooks/useAttachments';
-import { discardDraft } from '@/lib/composerDraftStore';
+import { useGroupAttachmentDrop } from '@/hooks/useGroupAttachmentDrop';
 import {
-  classifyUnclassifiedDroppedItems,
-  getDroppedFileItems,
-  type DroppedFileItems,
-} from '@/lib/fileDrop';
-import { isGlobalDropIntercepted } from '@/lib/globalDropIntercept';
+  captureDraftDiscardToken, discardDraft, getDraft, isDraftDiscardTokenCurrent, saveDraft, subscribeDraftContent,
+} from '@/lib/composerDraftStore';
 import { toast } from '@/lib/toast';
 import { ControlledBanner, useControlledBy, useComposerCollapsed } from '@/features/remote-device/ControlledBanner';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
@@ -178,13 +174,23 @@ function useStableRows<T extends { id: string }>(rows: T[]): T[] {
   return ref.current;
 }
 
-/**
- * Files from the system or media dragged out of a Plugin panel. Plain text keeps its
- * native drop into the input.
- */
-function isAttachmentDrag(event: DragEvent): boolean {
-  const types = Array.from(event.dataTransfer.types);
-  return types.includes('Files') || types.includes('text/uri-list');
+// v206 useBotGroupQuoteDraft 使用当前草稿仓的账号与丢弃代次保护。
+function useBotGroupQuoteDraft(attachmentScope: string) {
+  const owner = getDataOwnerGeneration();
+  const token = useMemo(() => captureDraftDiscardToken(attachmentScope), [attachmentScope, owner]);
+  const subscribe = useCallback((notify: () => void) => subscribeDraftContent(attachmentScope, notify), [attachmentScope]);
+  const quoteDraft = useSyncExternalStore(subscribe, () => getDraft(attachmentScope)?.botGroupQuote ?? null);
+  const setQuoteDraft = useCallback((quote: BotGroupQuoteView | null) => {
+    if (!isDataOwnerGenerationCurrent(owner) || !isDraftDiscardTokenCurrent(token)
+      || captureDraftDiscardToken(attachmentScope).ownerScopedKey !== token.ownerScopedKey) return;
+    const existing = getDraft(attachmentScope);
+    if (!existing && !quote) return;
+    saveDraft(attachmentScope, {
+      ...existing, text: existing?.text ?? null, attachments: existing?.attachments ?? [],
+      botGroupQuote: quote ?? undefined,
+    }, { silent: true, preserveRemoteOptimisticRecovery: true });
+  }, [attachmentScope, owner, token]);
+  return { quoteDraft, setQuoteDraft };
 }
 
 export function BotGroupChatView() {
@@ -224,10 +230,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const prependAnchorRef = useRef<{ height: number; top: number } | null>(null);
   const attachmentScope = botGroupAttachmentScope(groupId);
   const attachmentState = useAttachments(attachmentScope, attachmentScope);
-  const [dragOver, setDragOver] = useState(false);
-  const dragCounterRef = useRef(0);
-  /** 引用回复 waiting in this group's composer; the page is rebuilt per group. */
-  const [quoteDraft, setQuoteDraft] = useState<BotGroupQuoteView | null>(null);
+  const { quoteDraft, setQuoteDraft } = useBotGroupQuoteDraft(attachmentScope);
   const [jumpTarget, setJumpTarget] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   /** Quoted originals on older pages not re-read since the last push: quotes use their snapshot. */
@@ -956,7 +959,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const onQuote = useCallback((messageId: string) => {
     const message = messageByIdRef.current.get(messageId);
     if (message) setQuoteDraft(botGroupQuoteFromMessage(message));
-  }, []);
+  }, [setQuoteDraft]);
   const onSending = useCallback(() => { stickToBottomRef.current = true; }, []);
 
   const planById = useMemo(() => new Map(plans.map((plan) => [plan.id, plan])), [plans]);
@@ -997,33 +1000,23 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const stepLive = useAgentIslandActivity(stepSpeaker?.sessionId ?? '');
   const planRunningSince = runningStep ? stepLive?.startedAtMs ?? runningStep.plan.updatedAt : null;
 
-  const resetDrag = () => {
-    dragCounterRef.current = 0;
-    setDragOver(false);
-  };
-
-  /** Same drop routing as a task's chat area, minus folder references a group does not have. */
-  const dropAttachments = (event: DragEvent) => {
-    // .cindy / .cshare drops belong to the window-level import; only clear the hint.
-    if (isGlobalDropIntercepted(event.nativeEvent)) return;
-    const ghostMediaUri = getGhostMediaHandoverFromDataTransfer(event.dataTransfer);
-    if (ghostMediaUri) {
-      void attachGhostMediaToSession(ghostMediaUri, attachmentScope, t);
-      return;
-    }
-    const attach = (items: Pick<DroppedFileItems, 'files' | 'directories'>) => {
-      if (items.directories.length > 0) toast.warning(t('bots.groupChat.composer.folderNotSupported'));
-      if (items.files.length > 0) void attachmentState.addFiles(items.files);
-    };
-    const dropped = getDroppedFileItems(event.dataTransfer);
-    attach(dropped);
-    if (dropped.unclassified.length > 0) {
-      void classifyUnclassifiedDroppedItems(dropped.unclassified, {
-        getFilePath: (file) => window.electronAPI.getFilePath(file),
-        classifyPath: (path) => window.electronAPI.localDb.sessionShare.classifyPath({ path }),
-      }).then(attach);
-    }
-  };
+  const canDropAttachments = state.kind === 'ready'
+    && Boolean(group)
+    && !sharing
+    && !group?.archived
+    && !group?.dissolvedAt;
+  const {
+    dragOver,
+    dropHandlers,
+    dropRejections,
+    dismissDropRejection,
+  } = useGroupAttachmentDrop({
+    scopeKey: attachmentScope,
+    enabled: canDropAttachments,
+    attachmentsCount: attachmentState.attachments.length,
+    getAttachmentsCount: attachmentState.getAttachmentsCount,
+    addFiles: attachmentState.addFiles,
+  });
 
   if (state.kind === 'loading') {
     return (
@@ -1082,29 +1075,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
     <div ref={threadLayoutRef} className={cn('flex h-full min-w-0 overflow-hidden', threadResize.isDragging && 'select-none [&_*]:cursor-col-resize')}>
     <main
       className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-[var(--surface)]"
-      onDragEnter={(event) => {
-        if (!isAttachmentDrag(event)) return;
-        event.preventDefault();
-        dragCounterRef.current += 1;
-        if (dragCounterRef.current === 1) setDragOver(true);
-      }}
-      onDragOver={(event) => {
-        if (!isAttachmentDrag(event)) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'copy';
-      }}
-      onDragLeave={(event) => {
-        if (!isAttachmentDrag(event)) return;
-        event.preventDefault();
-        dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
-        if (dragCounterRef.current === 0) setDragOver(false);
-      }}
-      onDrop={(event) => {
-        if (!isAttachmentDrag(event)) return;
-        event.preventDefault();
-        resetDrag();
-        dropAttachments(event);
-      }}
+      {...dropHandlers}
     >
       <div
         ref={scrollRef}
@@ -1261,7 +1232,14 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
         running={running}
         planState={botGroupComposerPlanState(openPlan, group.replyMode)}
         divisionSteps={!!group.singleSpeaker}
-        attachments={attachmentState}
+        attachments={dropRejections.length === 0 ? attachmentState : {
+          ...attachmentState,
+          rejections: [...attachmentState.rejections, ...dropRejections],
+          dismissRejection: (id) => {
+            dismissDropRejection(id);
+            attachmentState.dismissRejection(id);
+          },
+        }}
         attachmentScope={attachmentScope}
         dragOver={dragOver}
         quote={quoteDraft ? { view: quoteDraft, display: resolveBotGroupQuote(quoteDraft, quoteSources) } : null}

@@ -3,6 +3,10 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../runtimeStates', () => ({ useGhostRuntimeState: () => 'running' }));
+vi.mock('../useInstalledGhosts', () => ({ useInstalledGhosts: () => [{
+  manifest: { ...manifest, panel: { html: 'panel.html', position: 'left' } }, dir: '/plugins/workspace',
+}] }));
 vi.mock('../ghostPanelTheme', () => ({
   createGhostThemeInjector: () => ({
     inject: vi.fn(),
@@ -63,6 +67,76 @@ describe('GhostWebviewBody', () => {
     expect(replacement?.getAttribute('src')).toBe('cindy-ghost://workspace/' + html);
     rerender(<GhostWebviewBody ghost={{ ...ghost, approval: { state: 'approved', revision: 'receipt-b' } }} html={html} />);
     expect(container.querySelector('webview')).toBe(replacement);
+  });
+
+  it.each(['main', 'panel'])('rejects stale menus across hide and restore in the registered %s tab', async view => {
+    await import('@/features/right-sidebar/plugins/plugin-view');
+    const { getTabKind } = await import('@/features/right-sidebar/registry');
+    const Body = getTabKind('plugin-view')!.TabBody;
+    const pending = Promise.withResolvers<{ url: string }>();
+    const resolvePanelMedia = vi.fn(() => pending.promise);
+    vi.stubGlobal('electronAPI', { ghosts: { resolvePanelMedia } });
+    const ctx = { sessionId: '', tabId: 'plugin', workdir: '', remoteHostId: null, patchState: vi.fn(),
+      onVisibilityChange: vi.fn(), setCloseInterceptor: () => () => {} };
+    const panel = (active: boolean, shellVisible: boolean) => (
+      <Body ctx={ctx} state={{ instanceId: 'workspace', view }} active={active} shellVisible={shellVisible} />
+    );
+    const { container, rerender, queryByRole, unmount } = render(panel(true, true));
+    const webview = container.querySelector('webview')!;
+    const requestMenu = () => {
+      const event = new Event('context-menu');
+      const srcURL = 'cindy-ghost://workspace/media/' + 'a'.repeat(64) + '.png';
+      Object.defineProperty(event, 'params', { value: { mediaType: 'image', srcURL, x: 10, y: 20 } });
+      fireEvent(webview, event);
+    };
+    requestMenu();
+    rerender(panel(false, true));
+    requestMenu();
+    rerender(panel(true, false));
+    requestMenu();
+    expect(resolvePanelMedia).toHaveBeenCalledOnce();
+    rerender(panel(true, true));
+    expect(container.querySelector('webview')).toBe(webview);
+    await act(async () => pending.resolve({ url: 'cindy-media://blobs/test.png' }));
+    expect(queryByRole('menu')).toBeNull();
+    unmount();
+  });
+
+  it('discards pending and open media menus when a task goes into the background', async () => {
+    const resolvePanelMedia = vi.fn(async () => ({ url: 'file:///image.png' }));
+    vi.stubGlobal('electronAPI', { ghosts: { resolvePanelMedia } });
+    const panel = (active: boolean) => (
+      <>
+        <GhostWebviewBody ghost={{ manifest, dir: '/plugins/workspace' }} html={manifest.mainView?.html} active={active} />
+        <input />
+      </>
+    );
+    const { container, rerender, queryByRole } = render(panel(true));
+    const webview = container.querySelector('webview') as HTMLElement;
+    const input = container.querySelector('input')!;
+    const requestMenu = () => {
+      const event = new Event('context-menu');
+      const srcURL = 'cindy-ghost://workspace/media/' + 'a'.repeat(64) + '.png';
+      Object.defineProperty(event, 'params', { value: { mediaType: 'image', srcURL, x: 10, y: 20 } });
+      fireEvent(webview, event);
+    };
+    requestMenu();
+    expect(resolvePanelMedia).toHaveBeenCalledTimes(1);
+    rerender(panel(false));
+    input.focus();
+    await act(async () => {});
+    expect(document.activeElement).toBe(input);
+    expect(queryByRole('menu')).toBeNull();
+    requestMenu();
+    expect(resolvePanelMedia).toHaveBeenCalledTimes(1);
+    rerender(panel(true));
+    expect(container.querySelector('webview')).toBe(webview);
+    await act(async () => requestMenu());
+    expect(queryByRole('menu')).not.toBeNull();
+    rerender(panel(false));
+    expect(queryByRole('menu')).toBeNull();
+    rerender(panel(true));
+    expect(queryByRole('menu')).toBeNull();
   });
 
   it.each([

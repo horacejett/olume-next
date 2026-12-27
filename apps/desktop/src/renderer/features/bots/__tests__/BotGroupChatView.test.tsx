@@ -10,7 +10,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { _resetComposerSendShortcutPreferenceForTests, COMPOSER_SEND_SHORTCUT_STORAGE_KEY } from '@/hooks/useComposerSendShortcutPreference';
 import { BOT_GROUP_MESSAGE_MAX_CHARS } from '../../../../shared/botGroupChat';
-import { clearDraft, getDraft } from '@/lib/composerDraftStore';
+import { clearDraft, getDraft, getDraftPresence } from '@/lib/composerDraftStore';
+import { GHOST_MEDIA_HANDOVER_MIME } from '../../../../shared/ghost';
 import { FeatureSidebarSlotProvider, useFeatureContentHeader } from '../../feature-context';
 import { markBotRead, getBotLastReadAt, botGroupReadKey, resetBotReadStateForTests } from '../botReadState';
 import { botGroupAttachmentScope, botGroupThreadDraftKey } from '../botGroupAttachments';
@@ -44,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   openPath: vi.fn(),
   pushes: [] as Array<(payload: BotGroupChangedPayload, stamp?: unknown) => void>,
   toastError: vi.fn(),
+  toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
   toastInfo: vi.fn(),
   /** Real paths the fake `getFilePath` knows; anything else is an in-memory bitmap. */
@@ -81,7 +83,7 @@ vi.mock('@/contexts/dataOwnerGeneration', () => ({
     owner.dataOwnerId === mocks.ownerGeneration.dataOwnerId && owner.generation === mocks.ownerGeneration.generation,
   isDataOwnerPushCurrent: () => true,
 }));
-vi.mock('@/lib/toast', () => ({ toast: { error: mocks.toastError, warning: mocks.toastWarning, info: mocks.toastInfo } }));
+vi.mock('@/lib/toast', () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: mocks.toastWarning, info: mocks.toastInfo } }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: vi.fn(async () => false) }),
   useOptionalConfirmDialog: () => null,
@@ -297,6 +299,7 @@ beforeEach(() => {
   mocks.revoke.mockReset();
   mocks.navigate.mockReset();
   mocks.toastError.mockReset();
+  mocks.toastSuccess.mockReset();
   mocks.toastInfo.mockReset();
   mocks.pushes = [];
   mocks.getBotGroup.mockReset().mockResolvedValue({ ok: true, group: detail() });
@@ -2045,6 +2048,107 @@ describe('BotGroupChatView', () => {
       mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true }) });
     });
     afterEach(() => { vi.unstubAllGlobals(); });
+
+    it.each(['video', 'image'])('rejects a late plugin %s after leaving the group', async kind => {
+      const delayed = Promise.withResolvers<unknown>();
+      const cacheMediaForSession = vi.fn(() => delayed.promise);
+      const resolvePanelMedia = vi.fn(() => kind === 'video'
+        ? delayed.promise
+        : Promise.resolve({ url: 'cindy-media://blobs/reply.png' }));
+      Object.assign(window.electronAPI, { ghosts: { resolvePanelMedia }, cacheMediaForSession });
+      const view = renderView();
+      fireEvent.click(await quoteButton());
+      const scope = botGroupAttachmentScope('g1');
+      const quote = getDraft(scope)?.botGroupQuote;
+      const uri = 'cindy-ghost://helper/preview/' + 'a'.repeat(64) + (kind === 'video' ? '.mp4' : '.png');
+      fireEvent.drop(view.container.querySelector('main')!, { dataTransfer: {
+        types: [GHOST_MEDIA_HANDOVER_MIME],
+        getData: (type: string) => type === GHOST_MEDIA_HANDOVER_MIME ? JSON.stringify({ uri, sourceToken: 'source' }) : '',
+      } });
+      expect(resolvePanelMedia).toHaveBeenCalledExactlyOnceWith(uri, 'attach', undefined, 'source');
+      if (kind === 'image') await waitFor(() => expect(cacheMediaForSession).toHaveBeenCalledOnce());
+      view.unmount();
+      await act(async () => delayed.resolve(kind === 'image'
+        ? { name: 'late.png', ext: '.png', size: 42, url: 'xdt-image://cache/late.png' }
+        : { kind: 'video', name: 'late.mp4', ext: '.mp4', size: 42, absPath: '/blobs/late.mp4' }));
+      if (kind === 'image') expect(window.electronAPI.cleanupCachedImages).toHaveBeenCalledWith(['xdt-image://cache/late.png']);
+      expect(getDraft(scope)?.botGroupQuote).toBe(quote);
+      expect(getDraft(scope)?.attachments).toEqual([]);
+      expect(mocks.toastSuccess).not.toHaveBeenCalled();
+      expect(mocks.toastError).not.toHaveBeenCalled();
+      expect(mocks.sendBotGroupMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends the original quote and both attachments after dropping a plugin image into an empty reply', async () => {
+      const url = 'xdt-image://cache/reply.png';
+      Object.assign(window.electronAPI, {
+        ghosts: { resolvePanelMedia: async () => ({ url: 'cindy-media://blobs/reply.png' }) },
+        cacheMediaForSession: async () => ({ name: 'reply.png', ext: '.png', size: 42, url }),
+      });
+      const view = renderView();
+      fireEvent.click(await quoteButton());
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: '' } });
+      pickFiles([diskFile('reply-note.txt', 'text/plain')]);
+      await screen.findByText('reply-note.txt');
+      const scope = botGroupAttachmentScope('g1');
+      const quote = getDraft(scope)?.botGroupQuote;
+      expect(quote?.messageId).toBe('b1');
+      const uri = `cindy-ghost://helper/preview/${'a'.repeat(64)}.png`;
+      fireEvent.drop(view.container.querySelector('main')!, { dataTransfer: {
+        types: [GHOST_MEDIA_HANDOVER_MIME],
+        getData: (type: string) => type === GHOST_MEDIA_HANDOVER_MIME ? JSON.stringify({ uri, sourceToken: 'source' }) : '',
+      } });
+      await waitFor(() => expect(getDraft(scope)?.attachments).toHaveLength(2));
+      expect(getDraft(scope)?.botGroupQuote).toBe(quote);
+      expect(screen.getByTestId('bot-group-quote-preview').textContent).toContain('周六 8:10 有票');
+      fireEvent.change(input, { target: { value: '那就这班' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(mocks.sendBotGroupMessage).toHaveBeenCalledOnce());
+      expect(lastSend()).toMatchObject({
+        text: '那就这班', quote: { messageId: 'b1' },
+        attachments: [{ name: 'reply-note.txt' }, { name: 'reply.png', url }],
+      });
+      expect(screen.queryByTestId('bot-group-quote-preview')).toBeNull();
+    });
+
+    it.each(['', '那就这班'])('restores its own unsent quote after switching groups (text: %j)', async (draft) => {
+      const user = userEvent.setup();
+      let view = renderView();
+      await user.click(await quoteButton());
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: draft } });
+      expect(screen.getByTestId('bot-group-quote-preview')).toBeTruthy();
+      expect(getDraftPresence(botGroupAttachmentScope('g1'))).toBe(true);
+      if (draft) {
+        pickFiles([diskFile('reply-note.txt', 'text/plain')]);
+        await waitFor(() => expect(getDraft(botGroupAttachmentScope('g1'))?.attachments).toHaveLength(1));
+        expect(getDraft(botGroupAttachmentScope('g1'))?.botGroupQuote?.messageId).toBe('b1');
+      }
+      view.unmount();
+      mocks.groupId = 'g2';
+      mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ id: 'g2', serverBacked: true }) });
+      view = renderView();
+      await screen.findByText('周六 8:10 有票');
+      expect(screen.queryByTestId('bot-group-quote-preview')).toBeNull();
+      await user.keyboard('x');
+      expect(screen.queryByTestId('bot-group-quote-preview')).toBeNull();
+      view.unmount();
+      mocks.groupId = 'g1';
+      mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true }) });
+      view = renderView();
+      const composer = await screen.findByRole('textbox') as HTMLTextAreaElement;
+      expect(composer.value).toBe(draft);
+      expect(screen.queryByTestId('bot-group-quote-preview')?.textContent).toContain('周六 8:10 有票');
+      expect(mocks.sendBotGroupMessage).not.toHaveBeenCalled();
+      if (!draft) fireEvent.change(composer, { target: { value: '那就这班' } });
+      await user.type(composer, '{Enter}');
+      await waitFor(() => expect(lastSend()).toMatchObject({ groupId: 'g1', quote: { messageId: 'b1' } }));
+      await waitFor(() => expect(screen.queryByTestId('bot-group-quote-preview')).toBeNull());
+      view.unmount();
+      renderView();
+      await screen.findByRole('textbox');
+      expect(screen.queryByTestId('bot-group-quote-preview')).toBeNull();
+    });
 
     it('quotes into the composer without opening a 话题, and removing it keeps the text', async () => {
       const user = userEvent.setup();

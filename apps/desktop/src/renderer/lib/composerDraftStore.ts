@@ -38,6 +38,7 @@ import {
   prependLegacyQuotesToComposerDocument,
   COMPOSER_QUOTE_NODE_TYPE,
 } from '@/lib/composerQuoteDocument';
+import type { BotGroupQuoteView } from '../../shared/botGroupChat';
 import type { JSONContent } from '@tiptap/core';
 import { leadingSlashInvocation } from '@cindy/maker-shared';
 import { createLogger } from '@/lib/logger';
@@ -56,6 +57,8 @@ export interface BuiltInSkillDraftIntent {
 }
 
 export interface ComposerDraft {
+  botGroupQuote?: BotGroupQuoteView;
+  botGroupTopicTitle?: string;
   /** Tiptap JSON document. `null` means "no text draft saved" (treat as empty). */
   text: JSONContent | null;
   /** Snapshot of attachments at save time. Empty array means no attachments. */
@@ -312,6 +315,7 @@ export function tiptapDocHasContent(node: JSONContent | null | undefined): boole
  */
 export function draftHasContent(draft: ComposerDraft | undefined): boolean {
   if (!draft) return false;
+  if (draft.botGroupQuote || draft.botGroupTopicTitle?.trim()) return true;
   if (draft.attachments.length > 0) return true;
   if (draft.quotes && draft.quotes.length > 0) return true;
   if (draft.browserComments && draft.browserComments.length > 0) return true;

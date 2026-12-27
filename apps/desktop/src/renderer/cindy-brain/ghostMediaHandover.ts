@@ -23,6 +23,7 @@ import type { TFunction } from 'i18next';
 import { GHOST_MEDIA_HANDOVER_MIME, type GhostMediaHandover } from '../../shared/ghost';
 
 import { getMimeType, type AttachedFile } from '@/lib/fileTypes';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { getDraft, saveDraft } from '@/lib/composerDraftStore';
 import { toast } from '@/lib/toast';
 import { extractIpcError } from '@/utils/ipcError';
@@ -77,17 +78,19 @@ export async function attachGhostMediaToSession(
   source: string | GhostMediaHandover,
   sessionId: string,
   t: TFunction,
+  options?: { isCurrent?: () => boolean; onBeforeCommit?: () => void },
 ): Promise<void> {
+  // 三参旧入口也必须在两个异步步骤后复核账号代次。
+  const owner = getDataOwnerGeneration();
+  const isCurrent = () => isDataOwnerGenerationCurrent(owner) && (options?.isCurrent?.() ?? true);
+  if (!isCurrent()) return;
   try {
-    // main 过闸:归属/形状/mime 任一不过统一 NOT_FOUND。
     const { uri, sourceToken } = typeof source === 'string' ? { uri: source } : source;
     const resolved = sourceToken === undefined
       ? await window.electronAPI.ghosts.resolvePanelMedia(uri)
       : await window.electronAPI.ghosts.resolvePanelMedia(uri, 'attach', undefined, sourceToken);
+    if (!isCurrent()) return;
     if (resolved.kind === 'video') {
-      // 视频:不复制字节,直接以指纹仓磁盘路径落 file 类别附件(与从系统
-      // 拖 .mp4 进聊天完全同款——发送时路径透传给 agent)。托盘移除 file
-      // 附件不清理源文件,总仓 blob 不受影响。
       appendDraftAttachment(sessionId, {
         id: crypto.randomUUID(),
         name: resolved.name,
@@ -97,16 +100,20 @@ export async function attachGhostMediaToSession(
         category: 'file',
         mimeType: resolved.mimeType || getMimeType(resolved.ext, 'file'),
       });
+      options?.onBeforeCommit?.();
       toast.success(t('chat.media.sentToChat'));
       return;
     }
-    // 图片:与 ImageLightbox「发送到对话」同一条链路——复制进会话私有缓存
-    // (托盘移除附件会删缓存文件,绝不直接引用总仓 blob)。
     const meta = await window.electronAPI.cacheMediaForSession({ url: resolved.url, sessionId });
+    if (!isCurrent()) {
+      if (meta.url?.startsWith('xdt-image://')) {
+        void window.electronAPI.cleanupCachedImages?.([meta.url])?.catch(() => undefined);
+      }
+      return;
+    }
     appendDraftAttachment(sessionId, {
       id: crypto.randomUUID(),
       name: meta.name,
-      // 与 `clipboard://paste-*` 同型:图片附件以 url 为准,path 只是来源占位。
       path: `clipboard://ghost-drop-${Date.now()}`,
       ext: meta.ext,
       size: meta.size,
@@ -115,22 +122,21 @@ export async function attachGhostMediaToSession(
       url: meta.url,
       originalName: meta.name,
     });
+    options?.onBeforeCommit?.();
     toast.success(t('chat.media.sentToChat'));
   } catch (err) {
+    if (!isCurrent()) return;
     toast.error(extractIpcError(err)?.message ?? t('chat.media.sendToChatFailed'));
   }
 }
 
-/** 把一条附件合入会话草稿(托盘可见;其余草稿字段原样保留)。 */
 function appendDraftAttachment(sessionId: string, attached: AttachedFile): void {
-  const existing = getDraft(sessionId);
+  const existing = getDraft(sessionId) ?? { text: null, attachments: [] };
   saveDraft(
     sessionId,
     {
-      text: existing?.text ?? null,
-      attachments: [...(existing?.attachments ?? []), attached],
-      quotes: existing?.quotes ?? [],
-      browserComments: existing?.browserComments ?? [],
+      ...existing,
+      attachments: [...existing.attachments, attached],
     },
     { preserveRemoteOptimisticRecovery: true },
   );

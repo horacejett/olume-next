@@ -52,9 +52,10 @@ function PluginViewTabPillIcon({ state }: { state: PluginViewTabState }) {
   return <Icon size={13} />;
 }
 
-function PluginViewBody({ state }: TabKindBodyProps<PluginViewTabState>) {
+function PluginViewBody({ state, active, shellVisible }: TabKindBodyProps<PluginViewTabState>) {
   const ghost = useInstalledGhostByInstance(state.instanceId);
   const runtimeState = useGhostRuntimeState(state.instanceId);
+  const visible = active !== false && shellVisible !== false;
   // 停用 / 卸载的瞬间投影层已把页签隐藏,这里只兜住收起前的一两帧。
   if (!ghost || ghost.enabled === false) return null;
   if (runtimeState === 'crashed' || runtimeState === 'fused') {
@@ -69,9 +70,9 @@ function PluginViewBody({ state }: TabKindBodyProps<PluginViewTabState>) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {panelHtml ? (
-        <GhostChipPanelBody ghost={ghost} />
+        <GhostChipPanelBody ghost={ghost} active={visible} />
       ) : (
-        <GhostWebviewBody ghost={ghost} html={ghost.manifest.mainView?.html} />
+        <GhostWebviewBody ghost={ghost} html={ghost.manifest.mainView?.html} active={visible} />
       )}
     </div>
   );
