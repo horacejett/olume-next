@@ -1,5 +1,11 @@
 # 私有群入群审核
 
+## 群聊固定入口
+
+独立 BOT 的 services/bot-worker-server.ts 将 groupChatRelease 固定为 compatible，现有 SQLite 和入群审核保持启用。groupMentionAudiences、independentReplies 均为 accept，仅处理已发出的相应请求。groupBotReplyInThread、groupSlowmode、groupTopicMode 关闭。/me 不宣告这五项及 groupMemberMentionAll、groupTopicLock，环境变量不能打开开关。
+
+pnpm typecheck 及 7 套 72 项专项测试通过，覆盖真实本地授权桥、双账号、能力声明和关停后继续读取。未接入线上数据。切换前需验证 0.1.59 与兼容版同库双向读写、登录进程持续可用和独立模型目录保留。启用新版群设置后，最低回退目标为 0.1.60，禁止串联旧安装器回退到 0.1.59。
+
 ## 群提及范围
 
 来源 b38e9eef82。复用 v0.1.206 原始范围展开和接收者规则，显式逐个点名保持原行为。groupMentionAudiences 为 accept 时接受在途广播而不宣告，true 时同时宣告 groupMentionAudiences 和 groupMemberMentionAll。验证普通成员、管理员、未授权 BOT 以及话题内发送，广播不计为个人点名。

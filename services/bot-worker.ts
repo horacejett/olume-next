@@ -76,7 +76,11 @@ export function createScopedBotWorkerAuthorization(
   };
 }
 
-interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites' | 'independentReplies' | 'groupTopicMode' | 'groupSlowmode' | 'groupBotReplyInThread' | 'groupMentionAudiences'> {
+type GroupChatOptions = Pick<CompanionCloudOptions,
+  'independentReplies' | 'groupTopicMode' | 'groupSlowmode' | 'groupBotReplyInThread' | 'groupMentionAudiences'>;
+
+interface BotWorkerOptions extends GroupChatOptions, Pick<CompanionCloudOptions,
+  'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites'> {
   publicBaseUrl: string;
   region: CloudPrincipal['region'];
   dataDirectory: string;
@@ -93,8 +97,9 @@ interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstall
 export function readBotWorkerConfiguration(
   env: NodeJS.ProcessEnv = process.env,
   join: 'existing' | 'enabled' = 'existing',
+  groupChat: 'compatible' | 'enabled' = 'compatible',
 ):
-  Pick<BotWorkerOptions, 'publicBaseUrl' | 'region' | 'dataDirectory' | 'storageEngine' | 'groupJoinControl'> & { bridgeKey: string } {
+  GroupChatOptions & Pick<BotWorkerOptions, 'publicBaseUrl' | 'region' | 'dataDirectory' | 'storageEngine' | 'groupJoinControl'> & { bridgeKey: string } {
   const region = env.OLUME_BOT_REGION;
   if (region !== 'cn' && region !== 'global') throw new Error('BOT_WORKER_REGION_INVALID');
   const raw = env.OLUME_BOT_PUBLIC_URL ?? '';
@@ -113,11 +118,19 @@ export function readBotWorkerConfiguration(
     throw new Error('BOT_WORKER_STORAGE_INVALID');
   if (join === 'enabled' && storageEngine !== 'sqlite')
     throw new Error('BOT_WORKER_GROUP_JOIN_CONTROL_INVALID');
+  const enabled = groupChat === 'enabled';
+  if (enabled && join !== 'enabled') throw new Error('BOT_WORKER_GROUP_CHAT_REQUIRES_JOIN_CONTROL');
   return {
     publicBaseUrl: publicUrl.origin,
     region,
     dataDirectory,
-    ...(storageEngine ? { storageEngine, groupJoinControl: join === 'enabled' ? true : 'existing' } : {}),
+    ...(storageEngine ? {
+      storageEngine, groupJoinControl: join === 'enabled' ? true : 'existing',
+      // 兼容期不宣告新能力，接受已发出的独立消息和带范围的提醒，保留群内已有规则。
+      independentReplies: enabled ? true : 'accept',
+      groupMentionAudiences: enabled ? true : 'accept',
+      groupBotReplyInThread: enabled, groupSlowmode: enabled, groupTopicMode: enabled,
+    } : {}),
     bridgeKey: readModelBridgeKey(env.OLUME_BOT_AUTH_BRIDGE_KEY_FILE ?? ''),
   };
 }

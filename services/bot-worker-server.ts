@@ -25,12 +25,12 @@ async function bridgeOperation<T>(operation: () => Promise<T>): Promise<T> {
 const groupJoinRelease = 'enabled' as const;
 // 开启新签发后，回退版本必须识别普通成员链接和关联申请。
 const groupMemberInvites = true;
-// 兼容已发出的新请求，暂不声明能力。桌面启用后会替换旧的安排分工入口。
-const independentReplies = 'accept' as const;
+// 先发布 compatible 并核验同库回退，再随独立 BOT 版本切换到 enabled。环境变量不能开启。
+const groupChatRelease = 'compatible' as const;
 
 async function main() {
   if (process.getuid?.() === 0) throw new Error('BOT_WORKER_REQUIRES_SERVICE_USER');
-  const { bridgeKey, ...config } = readBotWorkerConfiguration(process.env, groupJoinRelease);
+  const { bridgeKey, ...config } = readBotWorkerConfiguration(process.env, groupJoinRelease, groupChatRelease);
   const client = createBotAuthClient({ key: bridgeKey });
   const authorization = createScopedBotWorkerAuthorization({
     authenticate: token => bridgeOperation(() => client.authenticate(token)),
@@ -46,7 +46,7 @@ async function main() {
   if (isolatedDrain && (!process.connected || !process.send || process.platform !== 'linux' ||
       Object.values(networkInterfaces()).flat().some(address => !address?.internal)))
     throw new Error('BOT_DRAIN_REQUIRES_ISOLATED_IPC');
-  const starting = createBotWorker({ ...config, authorization, isolatedDrain, groupMemberInvites, independentReplies });
+  const starting = createBotWorker({ ...config, authorization, isolatedDrain, groupMemberInvites });
   let stopping = false;
   let stopHealth: (() => void) | undefined;
   const stop = () => {

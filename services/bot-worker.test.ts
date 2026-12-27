@@ -375,7 +375,15 @@ describe('BOT 独立进程入口', () => {
     });
     const sqlite = { ...env, OLUME_BOT_STORAGE: 'sqlite' };
     expect(readBotWorkerConfiguration(sqlite).groupJoinControl).toBe('existing');
-    expect(readBotWorkerConfiguration(sqlite, 'enabled').groupJoinControl).toBe(true);
+    expect(readBotWorkerConfiguration({ ...sqlite, OLUME_BOT_GROUP_CHAT: 'enabled' }, 'enabled')).toMatchObject({
+      groupJoinControl: true, independentReplies: 'accept', groupMentionAudiences: 'accept',
+      groupBotReplyInThread: false, groupSlowmode: false, groupTopicMode: false,
+    });
+    expect(readBotWorkerConfiguration(sqlite, 'enabled', 'enabled')).toMatchObject({
+      groupJoinControl: true, independentReplies: true, groupMentionAudiences: true,
+      groupBotReplyInThread: true, groupSlowmode: true, groupTopicMode: true,
+    });
+    expect(() => readBotWorkerConfiguration(sqlite, 'existing', 'enabled')).toThrow('BOT_WORKER_GROUP_CHAT_REQUIRES_JOIN_CONTROL');
     expect(() => readBotWorkerConfiguration(env, 'enabled'))
       .toThrow('BOT_WORKER_GROUP_JOIN_CONTROL_INVALID');
     expect(readBotWorkerConfiguration({ ...sqlite, OLUME_BOT_GROUP_JOIN_CONTROL: 'enabled' }).groupJoinControl)

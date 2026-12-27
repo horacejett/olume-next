@@ -66,8 +66,8 @@ describe("BOT 进程账户授权桥", () => {
     };
     await mkdir(env.OLUME_BOT_DATA_DIR, { mode: 0o700 });
     let port = 0;
-    const start = async (config: NodeJS.ProcessEnv, mode?: "existing" | "enabled") => {
-      const { bridgeKey, ...options } = readBotWorkerConfiguration(config, mode);
+    const start = async (config: NodeJS.ProcessEnv, mode?: "existing" | "enabled", chat?: "compatible" | "enabled") => {
+      const { bridgeKey, ...options } = readBotWorkerConfiguration(config, mode, chat);
       const client = createBotAuthClient({ key: bridgeKey, port: f.port });
       const authorization = createScopedBotWorkerAuthorization(client, botOwnerKey);
       const worker = await createBotWorker({ ...options, authorization, port });
@@ -106,8 +106,11 @@ describe("BOT 进程账户授权桥", () => {
     expect(await first.owner(room, rule, "PATCH", 409)).toMatchObject({ error: { code: "JOIN_POLICY_READ_ONLY" } });
     await first.close();
 
-    const enabled = await start(sqlite, "enabled");
+    const enabled = await start(sqlite, "enabled", "enabled");
     const features = (await enabled.owner("/me")).capabilities;
+    const groupFlags = ["independentReplies", "groupMentionAudiences", "groupMemberMentionAll",
+      "groupBotReplyInThread", "groupSlowmode", "groupTopicMode", "groupTopicLock"];
+    for (const feature of groupFlags) expect(features[feature]).toBe(1);
     expect(features.groupJoinControl).toBe(1);
     expect(features.groupJoinControlReadOnly).toBeUndefined();
     await enabled.owner(room, rule, "PATCH");
@@ -116,6 +119,8 @@ describe("BOT 进程账户授权桥", () => {
     await enabled.close();
 
     const paused = await start(sqlite, "existing");
+    const compatible = (await paused.guest("/me")).capabilities;
+    for (const feature of groupFlags) expect(compatible).not.toHaveProperty(feature);
     expect((await paused.guest("/me")).capabilities).toMatchObject(readOnly);
     await paused.owner("/conversations", { ...group("新审核群"), joinVerification: "approval_required" }, "POST", 409);
     await paused.owner(ordinary.room, rule, "PATCH", 409);
