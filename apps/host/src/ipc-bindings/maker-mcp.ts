@@ -6,6 +6,8 @@ import type { AgentKind } from '@cindy/maker-core';
 import { dbToMakerAgentKind } from '../../../desktop/src/shared/agentKindConversion.js';
 import { BOT_MODEL_CHAIN_MAX, normalizeBotModelChain, type BotModelRoute } from '../../../desktop/src/shared/botModelChain.js';
 import type { CustomMcpListContext, CustomMcpListResult } from '../../../desktop/src/shared/customMcp.js';
+import { parseScheduledModelBaseline } from '../../../desktop/src/shared/scheduledModelBaseline.js';
+import { isPluginEngineProviderIdShape } from '../../../desktop/src/shared/subscriptionAccounts.js';
 import * as schema from '../../../desktop/src/main/localDb/schema.js';
 import { buildBotMcpCatalog } from '../../../desktop/src/main/maker-host/botMcpCatalog.js';
 import {
@@ -21,6 +23,7 @@ const AGENT_DEVICE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const { botProfiles, botProfileVersions, botSessionLinks, sessions } = schema;
 type TaskOwner = ReturnType<Awaited<ReturnType<typeof startLifecycle>>['bindTaskOwner']>;
 type ListContext = Omit<CustomMcpListContext, 'agentKind'> & { agentKind: AgentKind | 'acp' };
+export type HostMcpListResult = CustomMcpListResult & { engineKind?: 'acp' };
 
 function parseListContext(raw: unknown): ListContext | undefined {
   // 实例、账号代次及结构由 service.ts 按共享协议先行校验。
@@ -43,9 +46,20 @@ function parseListContext(raw: unknown): ListContext | undefined {
 // 旧版 normalizeBotModelRoute 会将未知引擎映射成 Claude。独立 Host 没有插件路由与模型组
 // 选择器，不能假借其他引擎或本机模型接管尚未解析的 BOT 草稿。
 function checkModelRoutes(routes: unknown) {
-  if (Array.isArray(routes) && routes.some(route => route?.harness === 'acp' || route?.modelGroup)) {
+  if (Array.isArray(routes) && routes.some(route =>
+    route?.harness === 'acp' || route?.modelGroup || isPluginEngineProviderIdShape(route?.providerId))) {
     throwIpcError('UNSUPPORTED_CAPABILITY', '当前独立 Host 尚不支持该 BOT 路由');
   }
+}
+
+// v206 botModelRouteReconciler.savedRuntimeRoute。只取定时任务之前的模型选择，不恢复会话、
+// 消耗基线或更改设备。若有待应用的档案版本，仍以最新的 BOT 配置为准。
+function savedRuntimeRoute(value: string | null, agentDeviceId: string | null) {
+  const baseline = parseScheduledModelBaseline(value);
+  if (!baseline || ('pendingBotProfileVersion' in baseline && baseline.pendingBotProfileVersion)) return undefined;
+  const { agentKind, model, providerId, effort, fastMode } = baseline;
+  checkModelRoutes([{ providerId, modelGroup: 'modelGroupId' in baseline && baseline.modelGroupId }]);
+  return { agentKind, model, providerId, effort, fastMode, ...(agentDeviceId ? { agentDeviceId } : {}) };
 }
 
 export function bindHostMcpList(owner: TaskOwner, stamp: HostIpcOwnerStamp) {
@@ -66,6 +80,7 @@ export function bindHostMcpList(owner: TaskOwner, stamp: HostIpcOwnerStamp) {
         providerId: sessions.providerId,
         effort: sessions.effort,
         fastMode: sessions.fastMode,
+        scheduledModelBaseline: sessions.scheduledModelBaseline,
       }).from(botSessionLinks)
         .innerJoin(botProfiles, eq(botProfiles.id, botSessionLinks.botId))
         .innerJoin(botProfileVersions, and(eq(botProfileVersions.botId, botProfiles.id),
@@ -83,6 +98,7 @@ export function bindHostMcpList(owner: TaskOwner, stamp: HostIpcOwnerStamp) {
         if (value && typeof value === 'object' && !Array.isArray(value)) config = value as Record<string, unknown>;
       } catch { return null; }
       checkModelRoutes(Array.isArray(config.modelChain) ? config.modelChain : [config]);
+      const saved = savedRuntimeRoute(row.scheduledModelBaseline, row.agentDeviceId);
       return {
         chain: normalizeBotModelChain(config.modelChain, config),
         current: {
@@ -93,7 +109,9 @@ export function bindHostMcpList(owner: TaskOwner, stamp: HostIpcOwnerStamp) {
           effort: row.effort,
           fastMode: row.fastMode,
         },
-        hasRuntimeOverride: false,
+        // 旧版选择器的 next 只在草稿未更改时生效，与上游只读预览的优先级一致。
+        hasRuntimeOverride: !!saved,
+        next: saved,
       };
     },
   });
@@ -107,7 +125,7 @@ export function bindHostMcpList(owner: TaskOwner, stamp: HostIpcOwnerStamp) {
     return { agentKind: route.agentKind, remoteHostId: meta.remoteHostId };
   }
 
-  return async (rawContext: unknown): Promise<CustomMcpListResult & { engineKind?: 'acp' }> => {
+  return async (rawContext: unknown): Promise<HostMcpListResult> => {
     owner.check();
     const context = parseListContext(rawContext);
     const runtime = context?.botSessionId

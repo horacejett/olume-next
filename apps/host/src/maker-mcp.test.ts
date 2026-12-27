@@ -46,6 +46,10 @@ test('独立 Host 从绑定的数据库读取 MCP，拒绝旧合同、过期账�
   await box.stop();
   const [file] = lifecycleFiles(lifecycleProfile(dirname(box.control)));
   const db = new Database(file, { fileMustExist: true });
+  const savedRoute = {
+    scopeId: 'automation', agentKind: 'claude-code', model: 'saved-model',
+    providerId: null, effort: null, fastMode: false,
+  };
   try {
     db.exec(`
       INSERT INTO custom_mcp_servers (id, name, transport, url, headers, sort_order, created_at, updated_at) VALUES
@@ -59,6 +63,19 @@ test('独立 Host 从绑定的数据库读取 MCP，拒绝旧合同、过期账�
       INSERT INTO bot_session_links (id, bot_id, session_id, role, created_at)
         VALUES ('link', 'bot', 'bot-task', 'canonical', 0);
     `);
+    for (const [id, baseline] of [
+      ['automated', JSON.stringify(savedRoute)],
+      ['pending', JSON.stringify({ ...savedRoute, pendingBotProfileVersion: 2 })],
+      ['plugin', JSON.stringify({ ...savedRoute, providerId: 'acp-plugin:test:worker' })],
+      ['group', JSON.stringify({ ...savedRoute, modelGroupId: 'fixture' })],
+      ['broken', '{'],
+    ] as const) {
+      db.prepare(`INSERT INTO sessions
+        (id, title, status, source, agent_kind, model, scheduled_model_baseline, created_at, updated_at)
+        VALUES (?, 'BOT', 'active', 'bot', 'codex', 'temporary', ?, 0, 0)`).run(id, baseline);
+      db.prepare(`INSERT INTO bot_session_links (id, bot_id, session_id, role, created_at)
+        VALUES (?, 'bot', ?, 'thread', 0)`).run(`link-${id}`, id);
+    }
   } finally { db.close(); }
   const endpoint = await box.attach();
   const session = await box.openSession();
@@ -104,6 +121,34 @@ test('独立 Host 从绑定的数据库读取 MCP，拒绝旧合同、过期账�
   await assert.rejects(settings.invoke(channel, { agentKind: 'pi', botSessionId: 'a' }), { code: 'NOT_FOUND' });
   await assert.rejects(settings.invoke(channel, { agentKind: 'pi', modelChain: [] }), { code: 'INVALID_PARAMS' });
   await assert.rejects(settings.invoke(channel, { agentKind: 'pi', owner }), { code: 'INVALID_PARAMS' });
+
+  // v206 botModelRouteReconciler.test.ts "previews the saved route without restoring or consuming it"。
+  const automated = { agentKind: 'pi', botSessionId: 'automated' };
+  const saved = { agentKind: 'claude-code', servers: servers.map(server => ({ ...server, available: true })) };
+  const codex = { agentKind: 'codex', servers: servers.map(server => ({ ...server, available: server.transport === 'http' })) };
+  await assert.rejects(viewer.invoke(channel, automated), { code: 'PERMISSION_DENIED' });
+  assert.deepEqual(await settings.invoke(channel, automated), saved);
+  assert.deepEqual(await settings.invoke(channel, {
+    ...automated, modelChain: [{ ...draft, harness: 'codex' }],
+  }), saved);
+  assert.deepEqual(await settings.invoke(channel, {
+    ...automated, modelChain: [{ ...draft, harness: 'codex', model: 'new-choice' }],
+  }), codex);
+  assert.deepEqual(await settings.invoke(channel, automated), saved);
+  for (const botSessionId of ['pending', 'broken']) {
+    assert.deepEqual(await settings.invoke(channel, { ...automated, botSessionId }), codex);
+  }
+  for (const botSessionId of ['plugin', 'group']) {
+    await assert.rejects(settings.invoke(channel, { ...automated, botSessionId }), { code: 'UNSUPPORTED_CAPABILITY' });
+  }
+  await box.stop();
+  const snapshot = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    assert.deepEqual(snapshot.prepare(`SELECT agent_kind, model, scheduled_model_baseline FROM sessions
+      WHERE id = 'automated'`).get(), {
+      agent_kind: 'codex', model: 'temporary', scheduled_model_baseline: JSON.stringify(savedRoute),
+    });
+  } finally { snapshot.close(); }
 });
 
 // 新版使用生产清单，旧版仍用 #24900 父提交合同核验可选字段对旧查看端的影响。
