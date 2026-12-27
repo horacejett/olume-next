@@ -59,7 +59,8 @@ import {
   type RemoteAgentReverseRequest,
   type RemoteAgentTeardownReason,
 } from '@cindy/device-link';
-import type { AgentEvent, AgentSessionHandle, DeviceHostedLinkActivity, InteractionRequest, ForkSdkSessionOptions, ForkSdkSessionResult } from '@cindy/maker-core';
+import { isSupportedRuntimeEffort } from '../../maker-ipc/runtimeSelectionAxes.js';
+import type { AgentEvent, AppliedRemoteRuntimeSelection, RemoteRuntimeAxes, AgentSessionHandle, DeviceHostedLinkActivity, InteractionRequest, ForkSdkSessionOptions, ForkSdkSessionResult } from '@cindy/maker-core';
 
 import { EXEC_SERVER_WS_PATH } from '../controller/execServerRelay';
 import { RemoteAgentRunClient, type RemoteAgentInvoke, type RemoteAgentPoller } from '../controller/runClient';
@@ -198,6 +199,7 @@ function isClosingRun(run: Pick<Run, 'closing' | 'closedAt'>): boolean {
 }
 
 export interface HostedStartInput {
+  confirmRuntimeSelection?: true;
   /** Host-derived path, scoped to controller/relay/application; never from wire. */
   localApplicationStorage?: string;
   groupProviderId?: string;
@@ -248,11 +250,13 @@ export interface GuestProviderRouteBinding {
 
 /** 同账号托管任务的来源登记；仅当前运行能更新或撤销它。 */
 export interface OwnerProviderRouteBinding {
+  currentProvider(): string | null;
   setProvider(providerId: string): void;
   release(): void;
 }
 
 export interface RemoteAgentHostDeps {
+  runtimeSelectionDeviceId?(): string | null | undefined;
   nativeHistory?(scope: string, command: unknown, workingDir: string, assertCurrent: () => void): Promise<unknown>;
   fastPolicy?(controller: string, command: import('@cindy/device-link').RemoteAgentFastPolicy): Promise<unknown>;
   /** Prepare native bytes; retain recovery ownership only for receipted controllers. */
@@ -298,7 +302,7 @@ export interface RemoteAgentHostDeps {
    */
   providerAccess?: {
     resolve(kind: RemoteAgentKind, model: string, providerId: string | null | undefined, controller: string,
-      sessionId?: string): Promise<string | null>;
+      sessionId?: string, context?: { runtimeAxes: RemoteRuntimeAxes; actualModel?: string }): Promise<string | null>;
     isAllowed(providerId: string, controller: string, model?: string, sessionId?: string): boolean;
     models?(kind: RemoteAgentKind, providerId: string, controller: string, sessionId?: string): Promise<string[]>;
     restricted?(providerId: string, controller: string, sessionId?: string): boolean;
@@ -526,6 +530,7 @@ interface Run {
   ownerRoute?: OwnerProviderRouteBinding;
   /** 换模型/来源串行，避免失败回滚覆盖后一次选择。 */
   modelChange?: Promise<void>;
+  runtimeSelectionPending?: boolean;
   usageMeter?: ReturnType<typeof createGuestUsageMeter>;
   lastState?: string;
   stateTimer?: ReturnType<typeof setInterval>;
@@ -610,6 +615,24 @@ function fail(code: string, message: string): never {
 
 function failProviderNotAllowed(): never {
   fail('REMOTE_AGENT_PROVIDER_NOT_ALLOWED', 'this provider is not allowed for remote use on this computer');
+}
+
+function isModelSwitchProbe(method: RemoteAgentMethod): boolean {
+  return method === 'requiresModelSwitchRebuild' || method === 'previewModelSwitch';
+}
+
+function readRemoteRuntimeAxes(value: unknown): {
+  effort: Parameters<NonNullable<AgentSessionHandle['setEffort']>>[0] | null;
+  fastMode: boolean | 'ultrafast';
+} | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object') fail('REMOTE_AGENT_INVALID', 'invalid runtime settings');
+  const { effort, fastMode } = value as { effort?: unknown; fastMode?: unknown };
+  if ((effort !== null && !isSupportedRuntimeEffort(effort)) ||
+      (typeof fastMode !== 'boolean' && fastMode !== 'ultrafast')) {
+    fail('REMOTE_AGENT_INVALID', 'invalid effort or Fast setting');
+  }
+  return { effort, fastMode };
 }
 
 export function remoteAgentErrorInfo(error: unknown): RemoteAgentErrorInfo {
@@ -702,6 +725,37 @@ function describeHandle(handle: AgentSessionHandle, shadowDir: string, mirrorRoo
 
 export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
   const now = deps.now ?? Date.now;
+  function snapshotAppliedSelection(handle: AgentSessionHandle): AppliedRemoteRuntimeSelection {
+    return { model: handle.model, effort: handle.getEffort?.() || null, fastMode: handle.getFastMode?.() ?? false };
+  }
+  async function applyNativeRuntimeSelection(handle: AgentSessionHandle, model: string, providerId: string,
+    axes: NonNullable<ReturnType<typeof readRemoteRuntimeAxes>>) {
+    try {
+      return await handle.applyHostedRuntimeSelection?.(model, { ...axes, providerId });
+    } catch {
+      fail('REMOTE_AGENT_RUNTIME_UNCONFIRMED', 'The execution computer could not apply the requested runtime settings.');
+    }
+  }
+  async function confirmRuntimeSelection(run: Run, handle: AgentSessionHandle,
+    applied: AppliedRemoteRuntimeSelection | undefined, requestedModel: string,
+    providerId: string | undefined, runtimeAxes: NonNullable<ReturnType<typeof readRemoteRuntimeAxes>>,
+    deviceId: string | null | undefined) {
+    const { model, effort, fastMode } = applied ?? {};
+    if (!model || !providerId || !deviceId || effort !== runtimeAxes.effort || fastMode !== runtimeAxes.fastMode) {
+      fail('REMOTE_AGENT_PROVIDER_NOT_ALLOWED', 'The execution computer did not apply the requested runtime settings.');
+    }
+    const state = snapshotAppliedSelection(handle);
+    const selected = await deps.providerAccess?.resolve(run.kind, requestedModel,
+      providerId, run.controller, run.sessionId, { runtimeAxes: { effort, fastMode }, actualModel: model });
+    if (selected !== providerId || run.ownerRoute?.currentProvider() !== providerId || run.closing || run.handle !== handle ||
+        handle.model !== model || (handle.getEffort?.() || null) !== state.effort ||
+        (effort !== null && state.effort !== effort) || (handle.getFastMode?.() ?? false) !== fastMode ||
+        deps.runtimeSelectionDeviceId?.() !== deviceId || !deps.isOwnerCurrent(run.owner) ||
+        !deps.isControllerAuthorized(run.controller) || !deps.providerAccess?.isAllowed(providerId, run.controller, requestedModel, run.sessionId)) {
+      fail('REMOTE_AGENT_PROVIDER_NOT_ALLOWED', 'The execution computer could not confirm the requested model and source.');
+    }
+    return { deviceId, providerId, requestedModel, model, effort, fastMode };
+  }
   const runs = new Map<string, Run>();
   const uploads = new Map<string, Upload>();
   /** 发给受邀者的「需要换一台」凭证 → 发给了谁的哪个任务、重新打开时要避开哪些台。一次性，过期作废。 */
@@ -1095,7 +1149,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
    */
   function busyForReclaim(run: Run): boolean {
     if (run.heldAt !== undefined && now() - run.heldAt < REMOTE_HOLD_FRESH_MS) return true;
-    if (run.pending.size > 0 || run.rewindPending) return true;
+    if (run.pending.size > 0 || run.rewindPending || run.runtimeSelectionPending) return true;
     for (const status of run.calls.values()) if (status === 'running') return true;
     if (run.relay) return !run.relay.started || activityBusy(run.relay.activity);
     return !run.handle || activityBusy(handleActivity(run.handle));
@@ -1704,8 +1758,19 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
             && deps.providerAccess!.isAllowed(providerId, run.controller, model, run.sessionId)
           : undefined);
       }
+      const runtimeAxes = payload.requireRuntimeSelection && run.trust === 'owner'
+        ? readRemoteRuntimeAxes({ effort: payload.options.effort ?? null, fastMode: payload.options.fastMode ?? false })
+        : undefined;
+      const runtimeDeviceId = runtimeAxes ? deps.runtimeSelectionDeviceId?.() : undefined;
+      if (runtimeAxes) {
+        const provider = await deps.providerAccess?.resolve(run.kind, payload.options.model,
+          run.providerId, run.controller, payload.sessionId, { runtimeAxes });
+        if (!provider || provider !== run.providerId || run.closing ||
+          !deps.isOwnerCurrent(run.owner) || !deps.isControllerAuthorized(run.controller)) failProviderNotAllowed();
+      }
       const handle = await timing.measure('agent-session', () =>
         deps.startHosted({
+          ...(runtimeAxes ? { confirmRuntimeSelection: true } : {}),
           ...(run.groupProviderId ? { groupProviderId: run.groupProviderId } : {}),
           kind: run.kind,
           hostSessionId,
@@ -1741,7 +1806,19 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         await handle.close({ reason: 'navigation' }).catch(() => undefined);
         return;
       }
+      run.runtimeSelectionPending = runtimeAxes !== undefined;
       run.handle = handle;
+      let runtimeSelectionReceipt;
+      if (runtimeAxes && run.providerId) {
+        const applied = run.kind === 'codex'
+          ? handle.appliedHostedStartupSelection
+          : run.kind === 'claude-code'
+            ? await applyNativeRuntimeSelection(handle, payload.options.model, run.providerId, runtimeAxes)
+            : snapshotAppliedSelection(handle);
+        runtimeSelectionReceipt = await confirmRuntimeSelection(
+          run, handle, applied, payload.options.model, run.providerId, runtimeAxes, runtimeDeviceId,
+        );
+      }
       if (run.trust === 'guest' || run.forkWorkspaceIds.length) {
         await timing.measure('session-registration', () =>
           recordGuestSession(run.controller, run.relayKey, hostSessionId, [handle.id, handle.requestSessionId], undefined, run.forkWorkspaceIds),
@@ -1752,7 +1829,11 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         if (reply.type === 'interaction') return reply.result as Awaited<ReturnType<Parameters<AgentSessionHandle['setInteractionResolver']>[0]>>;
         throw new Error(reply.type === 'error' ? reply.error.message : 'interaction failed');
       });
-      append(run, { t: 'started', handle: describeHandle(handle, shadowDir, mirrorRoot, extraDirs, writableDirs, payload.virtualWorkspace === true, previousMirrorRoots) });
+      append(run, { t: 'started', handle: {
+        ...describeHandle(handle, shadowDir, mirrorRoot, extraDirs, writableDirs, payload.virtualWorkspace === true, previousMirrorRoots),
+        ...(runtimeSelectionReceipt ? { runtimeSelectionReceipt } : {}),
+      } });
+      run.runtimeSelectionPending = false;
       run.lastState = JSON.stringify(snapshotHandleState(handle));
       run.stateTimer = setInterval(() => emitState(run), STATE_INTERVAL_MS);
       (run.stateTimer as { unref?: () => void }).unref?.();
@@ -2626,6 +2707,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
     if (run.relay?.started) return relayCall(run, run.relay, callId, method, payload);
     const handle = run.handle;
     let rollbackProvider: (() => void) | undefined;
+    let runtimeSelectionMutated = false;
     try {
       if (run.closing) fail('REMOTE_AGENT_EXPIRED', 'task has ended');
       if (!delegatedRunAllowed(run)) fail('REMOTE_AGENT_UNAVAILABLE', 'this shared task is no longer authorized');
@@ -2654,29 +2736,35 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       // 供应商授权：新一轮对话前复核(关掉后不再开始新的一轮，进行中的这一轮照常结束)；
       // 换模型时显式换来源(含 null = 默认)要落到开放的供应商上，只换模型则沿用当前来源。
       // 受邀者每次换模型都复核：来源钉在分享的供应商上(没带来源也显式带上)，且它要提供这个模型。
-      let nextProviderId: string | undefined;
+      let targetProviderId: string | undefined;
+      let runtimeAxes: ReturnType<typeof readRemoteRuntimeAxes>;
       const access = deps.providerAccess;
       if (access && (method === 'send' || method === 'steer') && run.providerId
         && !access.isAllowed(run.providerId, run.controller, run.authorizedModel, run.sessionId)) {
         failProviderNotAllowed();
       }
-      if (access && method === 'setModel') {
-        const opts = args[1];
-        const optsObject = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : undefined;
-        const explicitProvider = optsObject !== undefined && 'providerId' in optsObject;
-        const requested = explicitProvider ? (optsObject as { providerId?: unknown }).providerId : run.providerId;
-        const resolved = await access.resolve(
-          run.kind,
-          typeof args[0] === 'string' ? args[0] : '',
-          typeof requested === 'string' ? requested : null,
-          run.controller,
-          run.sessionId,
-        );
-        if (!resolved) failProviderNotAllowed();
-        if (explicitProvider || run.trust === 'guest') {
-          nextProviderId = resolved;
-          callArgs = [args[0], { ...(optsObject ?? {}), providerId: resolved }, ...args.slice(2)];
+      const modelProbe = isModelSwitchProbe(method);
+      const targetOptions = args[1] && typeof args[1] === 'object' && !Array.isArray(args[1])
+        ? args[1] as Record<string, unknown> : undefined;
+      if (access && (method === 'setModel' || modelProbe)) {
+        const explicitProvider = targetOptions !== undefined && 'providerId' in targetOptions;
+        const requested = explicitProvider ? targetOptions.providerId : run.providerId;
+        const model = typeof args[0] === 'string' ? args[0] : '';
+        runtimeAxes = run.trust === 'owner' && method !== 'previewModelSwitch'
+          ? readRemoteRuntimeAxes(targetOptions?.remoteRuntimeAxes)
+          : undefined;
+        if (method === 'setModel' || runtimeAxes || explicitProvider || run.trust === 'guest') {
+          const resolved = await access.resolve(
+            run.kind, model, typeof requested === 'string' ? requested : null,
+            run.controller, run.sessionId, runtimeAxes ? { runtimeAxes } : undefined,
+          );
+          if (!resolved) failProviderNotAllowed();
+          if (explicitProvider || run.trust === 'guest') targetProviderId = resolved;
         }
+      }
+      const nextProviderId = method === 'setModel' ? targetProviderId : undefined;
+      if (targetProviderId) {
+        callArgs = [args[0], { ...targetOptions, providerId: targetProviderId }, ...args.slice(2)];
       }
       if (method === 'send' || method === 'steer') {
         const message = await decodeUserMessage(args[0], (data, ext) => writeAttachment(run, data, ext));
@@ -2693,6 +2781,16 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       }
       if (run.closing) fail('REMOTE_AGENT_EXPIRED', 'task has ended');
       if (!delegatedRunAllowed(run)) fail('REMOTE_AGENT_UNAVAILABLE', 'this shared task is no longer authorized');
+      if (runtimeAxes && (!deps.isOwnerCurrent(run.owner) || !deps.isControllerAuthorized(run.controller))) {
+        failProviderNotAllowed();
+      }
+      if (method === 'setModel' && runtimeAxes &&
+          ((runtimeAxes.effort !== null && !handle.setEffort) || (runtimeAxes.fastMode && !handle.setFastMode))) {
+        fail('REMOTE_AGENT_RUNTIME_UNCONFIRMED', 'The execution computer could not apply the requested runtime settings.');
+      }
+      if ((method === 'send' || method === 'steer') && run.runtimeSelectionPending) {
+        fail('REMOTE_AGENT_RUNTIME_UNCONFIRMED', 'The execution computer is applying the selected runtime settings.');
+      }
       if (nextProviderId && run.ownerRoute && run.providerId) {
         const binding = run.ownerRoute;
         const previousProviderId = run.providerId;
@@ -2701,11 +2799,30 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       }
       let value: unknown;
       try {
-        value = await (target as (...a: unknown[]) => unknown).apply(handle, callArgs);
+        const runtimeDeviceId = runtimeAxes ? deps.runtimeSelectionDeviceId?.() : undefined;
+        runtimeSelectionMutated = method === 'setModel' && runtimeAxes !== undefined;
+        if (runtimeSelectionMutated) run.runtimeSelectionPending = true;
+        if (method === 'setModel' && runtimeAxes) {
+          if (!nextProviderId || !runtimeDeviceId || !run.ownerRoute) failProviderNotAllowed();
+          const model = String(args[0]);
+          let applied;
+          if (run.kind === 'claude-code' || run.kind === 'codex') {
+            applied = await applyNativeRuntimeSelection(handle, model, nextProviderId, runtimeAxes);
+          } else {
+            await (target as (...a: unknown[]) => unknown).apply(handle, callArgs);
+            if (runtimeAxes.effort !== null) await handle.setEffort?.(runtimeAxes.effort);
+            await handle.setFastMode?.(runtimeAxes.fastMode);
+            applied = snapshotAppliedSelection(handle);
+          }
+          value = await confirmRuntimeSelection(run, handle, applied, model, nextProviderId, runtimeAxes, runtimeDeviceId);
+        } else {
+          value = await (target as (...a: unknown[]) => unknown).apply(handle, callArgs);
+        }
       } catch (error) {
         rollbackProvider?.();
         throw error;
       }
+      if (runtimeSelectionMutated) run.runtimeSelectionPending = false;
       if (nextProviderId && !run.closing) run.providerId = nextProviderId;
       if (method === 'setModel' && typeof args[0] === 'string' && !run.closing) run.authorizedModel = args[0];
       if (method === 'commitRewindFiles' && run.kind === 'claude-code') run.rewindPending = true;
@@ -2719,6 +2836,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         }
       }
       append(run, { t: 'result', callId, ok: false, error: info });
+      if (runtimeSelectionMutated) await finishRun(run, 'runtime-selection-rejected', 'navigation');
     } finally {
       run.calls.set(callId, 'done');
       if (run.calls.size > MAX_REMEMBERED_CALLS) {
@@ -3284,6 +3402,8 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
           maxPayloadBytes: REMOTE_AGENT_MAX_PAYLOAD_BYTES,
           virtualWorkspace: true,
           localApplication: true,
+          ...(!guest && deps.providerAccess && deps.bindOwnerProviderRoute && deps.runtimeSelectionDeviceId?.()
+            ? { runtimeSelectionReceipt: true as const } : {}),
           ...(!guest && !parseProviderSharePeer(controller) && deps.decisions && deps.providerAccess
             ? { decisions: true } : {}),
           ...(deps.forkHosted ? { nativeFork: true } : {}),
@@ -3421,13 +3541,21 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         }
         // 供应商授权：来源落到本机已开放的供应商上，并以显式来源启动(核对的就是实际用的)。
         let providerId: string | undefined;
+        if (payload.requireRuntimeSelection && (controllerTrust !== 'owner' || !deps.providerAccess ||
+            !deps.bindOwnerProviderRoute || !deps.runtimeSelectionDeviceId?.())) {
+          fail('REMOTE_AGENT_RUNTIME_UNCONFIRMED', 'The execution computer cannot confirm the selected runtime settings.');
+        }
         if (deps.providerAccess) {
+          const runtimeAxes = payload.requireRuntimeSelection
+            ? readRemoteRuntimeAxes({ effort: payload.options.effort ?? null, fastMode: payload.options.fastMode ?? false })
+            : undefined;
           const resolved = await deps.providerAccess.resolve(
             request.agentKind,
             payload.options.model,
             payload.options.providerId,
             controller,
             payload.sessionId,
+            runtimeAxes ? { runtimeAxes } : undefined,
           );
           if (!resolved) failProviderNotAllowed();
           providerId = resolved;

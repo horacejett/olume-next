@@ -13840,7 +13840,7 @@ assertRouteCurrent();
       get model() { return mutableModel; },
       get appliedHostedStartupSelection() { return appliedHostedStartupSelection; },
       async applyHostedRuntimeSelection(model, { providerId, effort, fastMode }) {
-        if (!opts.confirmHostedRuntimeSelection || reviewMode || (fastMode && opts.fastModePolicy?.isAllowed() === false)
+        if (reviewMode || (fastMode && opts.fastModePolicy?.isAllowed() === false)
           || await modelSwitchRequiresRebuild(model, { providerId })) {
           throw new Error('Codex cannot apply the selection on the current native thread');
         }

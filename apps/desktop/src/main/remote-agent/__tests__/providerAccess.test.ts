@@ -32,6 +32,17 @@ describe('resolveSharedProviderId', () => {
   const views = [view('xd', ['opus']), view('spark', ['opus', 'sonnet'])];
   const sharedOnly = (allowed: string[]) => (providerId: string) => allowed.includes(providerId);
 
+  it('confirms the exact model and supported axes on the selected, authorized source', () => {
+    const resolve = (actualModel: string, fastMode = false) => resolveSharedProviderId(
+      views, sharedOnly(['spark']), 'claude-code', 'opus', 'spark', { actualModel, runtimeAxes: { effort: null, fastMode } },
+    );
+    expect(resolve('opus')).toBe('spark');
+    expect(resolve('sonnet')).toBeNull();
+    expect(() => resolve('opus', true)).toThrow(/REMOTE_AGENT_PROVIDER_NOT_ALLOWED/);
+    expect(resolveSharedProviderId(views, sharedOnly(['xd']), 'claude-code', 'opus', 'spark',
+      { runtimeAxes: { effort: null, fastMode: false } })).toBeNull();
+  });
+
   it('only accepts an explicit source this computer opened for remote use', () => {
     expect(resolveSharedProviderId(views, sharedOnly(['spark']), 'claude-code', 'opus', 'spark')).toBe('spark');
     expect(resolveSharedProviderId(views, sharedOnly(['spark']), 'claude-code', 'opus', 'xd')).toBeNull();

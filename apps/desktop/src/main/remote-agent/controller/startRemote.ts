@@ -47,7 +47,7 @@ import type {
   RemoteAgentWireImportFile,
   RemoteAgentWirePersonal,
 } from '../wire';
-import { encodeStartOptions, MAX_ANCESTOR_LEVELS } from '../wire';
+import { assertRemoteRuntimeSelectionReceipt, encodeStartOptions, MAX_ANCESTOR_LEVELS } from '../wire';
 import { isRemoteRunLimitError, type PooledRemoteConnection, type RemoteConnectionPool } from './connectionPool';
 import {
   createRemoteAgentHandle,
@@ -71,6 +71,7 @@ export interface PreparedRemoteMcp {
 }
 
 export interface StartRemoteAgentDeps {
+  runtimeSelectionDeviceId?: string;
   /** Cancellation for this startup attempt only; never cancels other starts of the task. */
   startupSignal?: AbortSignal;
   readImageDeliveryEpoch?(sessionId: string): Promise<number>;
@@ -487,6 +488,7 @@ async function prepareAndStartRemoteAgentSession(
   /** setVendorOptions 改过的内容：对方进程里的状态，连回后再告诉它一次。 */
   const vendorPatches: Record<string, unknown> = {};
   let firstStarted: RemoteStartedInfo | null = null;
+  let runtimeSelectionAvailable = false;
   /**
    * 回退 / 分叉的一次性选项(resumeSessionAt / forkSession)要等第一轮跑完才在对方生效：在那之前让出名额，
    * 连回时还要带上，否则回退悄悄失效。跑完一轮后再带会再截断一次，就不带了。
@@ -758,6 +760,14 @@ async function prepareAndStartRemoteAgentSession(
         throw new Error('[REMOTE_AGENT_EXPIRED] The task has ended on this computer.');
       }
       const started = parseStartedInfo(raw, kind);
+      if (payload.requireRuntimeSelection) {
+        assertRemoteRuntimeSelectionReceipt(raw.runtimeSelectionReceipt, {
+          deviceId: deps.runtimeSelectionDeviceId, providerId: payload.options.providerId,
+          requestedModel: payload.options.model, wireModelId: opts.remoteRuntimeWireModelId,
+          effort: payload.options.effort ?? null,
+          fastMode: payload.options.fastMode ?? false,
+        }, started.model);
+      }
       if (!projectionReady) applyProjection(started, started.virtualWorkspace ? started.mirrorRoot : undefined);
       opened = true;
       linkState = 'connected';
@@ -879,6 +889,7 @@ async function prepareAndStartRemoteAgentSession(
       acceptsImageDeliveryReceipts: true,
       ...(imageDeliveryEpoch !== undefined ? { imageDeliveryEpoch } : {}),
       virtualWorkspace: true,
+      ...(!reconnect && opts.requireRemoteRuntimeSelection ? { requireRuntimeSelection: true } : {}),
       options: encodeStartOptions(startOptions),
       workspace: {
         workingDir: opts.workingDir,
@@ -934,6 +945,10 @@ async function prepareAndStartRemoteAgentSession(
       requireOpen();
       if (caps.virtualWorkspace !== true) {
         throw new Error('[REMOTE_AGENT_UNSUPPORTED] The other computer does not support the virtual workspace required to protect local paths.');
+      }
+      runtimeSelectionAvailable = !!deps.runtimeSelectionDeviceId && caps.runtimeSelectionReceipt === true;
+      if (!reconnect && opts.requireRemoteRuntimeSelection && !runtimeSelectionAvailable) {
+        throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] 请更新执行电脑上的 OLUME 后再修改任务的模型设置。');
       }
       if (client && caps.localApplication !== true) {
         throw new Error(`[REMOTE_AGENT_PEER_TOO_OLD] Update ${BRAND_NAME} on the computer providing this supplier to use it from an external application.`);
@@ -1092,6 +1107,8 @@ async function prepareAndStartRemoteAgentSession(
         link,
         runId,
         started,
+        runtimeSelectionDeviceId: deps.runtimeSelectionDeviceId,
+        runtimeSelectionAvailable: () => runtimeSelectionAvailable,
         workspace,
         recordApproval: (action) => executor.recordApproval(action),
         cancelPendingConfirmations: () => executor.cancelPendingConfirmations(),

@@ -6418,6 +6418,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         source: 'claude-code',
       });
     };
+    const requireNativeModel = Symbol('requireNativeModel');
     const handle: AgentSessionHandle = {
       disabledSkillPaths: disabledSkillSnapshot,
       getAutoReviewOwner: () => usesNativeClaudeAutoReview() ? 'native' : 'cindy',
@@ -6435,6 +6436,36 @@ export class ClaudeCodeAgent extends BaseAgent {
       get requestSessionId() { return sdkSessionId ?? '<pending>'; },
       agentKind: 'claude-code',
       get model() { return mutableModel; },
+
+      async applyHostedRuntimeSelection(model, { providerId, effort, fastMode }) {
+        const query = q;
+        const assertLiveQuery = () => {
+          if (closed || reviewMode || query !== q || controlRequestsBlocked()) {
+            throw new Error('Claude could not confirm settings on the current native session');
+          }
+        };
+        assertLiveQuery();
+        if (fastMode === 'ultrafast' || (fastMode && opts.fastModePolicy?.isAllowed() === false)) {
+          throw new Error('Claude cannot apply the requested Fast setting');
+        }
+        const sdkEffort = effort === null ? undefined : getSdkEffortForModel(model, effort, providerId);
+        if (effort !== null && sdkEffort !== clampEffortForClaude(effort)) {
+          throw new Error('Claude cannot apply the requested effort');
+        }
+        const options = { providerId, [requireNativeModel]: true as const };
+        await handle.setModel!(model, options);
+        assertLiveQuery();
+        if (sdkEffort !== undefined) {
+          const applied = await applyClaudeEffortFlagSettings(query, sdkEffort, getSdkMaxEffortFallbackForModel(model, providerId));
+          if (applied !== sdkEffort) throw new Error('Claude applied a different effort than requested');
+        }
+        assertLiveQuery();
+        await query.applyFlagSettings({ fastMode });
+        assertLiveQuery();
+        if (effort !== null) mutableEffort = effort;
+        mutableFastMode = fastMode;
+        return { model, effort, fastMode };
+      },
 
       validateSendOptions(sendOpts: SendOptions) {
         if (sendOpts.toolsDisabled && opts.remoteHostId) {
@@ -7421,7 +7452,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         return expected !== liveEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
       },
 
-      async setModel(newModel: string, setModelOpts?: { providerId?: string | null; effort?: Effort }) {
+      async setModel(newModel: string, setModelOpts?: { providerId?: string | null; effort?: Effort; [requireNativeModel]?: true }) {
         if (reviewMode) return;
         const targetProviderId = setModelOpts?.providerId !== undefined
           ? setModelOpts.providerId
@@ -7511,6 +7542,8 @@ export class ClaudeCodeAgent extends BaseAgent {
         }
         const sdkModel = sdkModelFor(newModel);
         const isControlBlocked = controlRequestsBlocked();
+        const strict = setModelOpts?.[requireNativeModel] === true;
+        if (strict && (closed || isControlBlocked)) throw new Error('Claude native model control is unavailable');
         const liveEnv = opts.remoteHostId ? remoteEnv : env;
         const exploreInheritCapNeedsRebuild = liveEnv
           ? exploreInheritCapEnvNeedsSync(liveEnv, sdkModel)
@@ -7538,14 +7571,15 @@ export class ClaudeCodeAgent extends BaseAgent {
             availableModels: currentAvailableSdkModels(newModel),
           });
           await q.setModel(sdkModel);
-          // 切模已生效:档位重下发失败只 warn,不把整个 setModel 报成失败(同下方 auto 审查重配)。
-          await applyRouteEffort(newModel, setModelOpts?.effort ?? mutableEffort, targetProviderId ?? null)
-            .catch((e) => {
-              log.warn('setModel: effort reapply for target model failed; model switch kept', {
-                model: newModel,
-                error: String(e),
+          if (!strict) {
+            await applyRouteEffort(newModel, setModelOpts?.effort ?? mutableEffort, targetProviderId ?? null)
+              .catch((e) => {
+                log.warn('setModel: effort reapply for target model failed; model switch kept', {
+                  model: newModel,
+                  error: String(e),
+                });
               });
-            });
+          }
         }
         if (setModelOpts?.effort) mutableEffort = setModelOpts.effort;
         const usedNativeAutoReview = usesNativeClaudeAutoReview();
@@ -7600,7 +7634,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           autoCompactController?.onContextWindowChanged(newContextWindow);
           // control request 被阻塞时的 inputQueue 会在下一次 send 重建时被丢弃, 此时不能注入
           // /compact 或置 turnInFlight; 重建后 forward loop 的 usage 更新会重新判定。
-          if (!isControlBlocked) {
+          if (!isControlBlocked && !strict) {
             triggerAutoCompactIfNeeded();
           }
         }

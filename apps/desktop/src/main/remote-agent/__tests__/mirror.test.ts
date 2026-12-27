@@ -853,6 +853,8 @@ describe('shadow on the other computer', () => {
     expect(input.workspace.homeDir).toBe(os.homedir());
     expect(input.options.userPrompt).toBe(`Please inspect ${path.join(input.shadowDir, 'src', 'index.ts')}.`);
     const opts = hostedStartOptions(input);
+    expect(opts.confirmHostedRuntimeSelection).toBeUndefined();
+    expect(hostedStartOptions({ ...input, confirmRuntimeSelection: true })).toMatchObject({ confirmHostedRuntimeSelection: true });
     const application = hostedStartOptions({ ...input,
       options: { ...input.options, localApplication: { mcpName: 'hhh', hostToolsOnly: true, storageKey: 'a'.repeat(64) } },
       localApplicationStorage: path.join(root, 'app-runtime'), mcpServers: ['hhh'],

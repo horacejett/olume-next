@@ -415,6 +415,14 @@ it('negotiates native image recovery and validates scoped chunk requests', () =>
 });
 
 
+it('only enables runtime receipts when explicitly announced by the execution computer', () => {
+  const caps = { version: 1, agents: [], maxRuns: 1, uploadChunkBytes: 1024, maxPayloadBytes: 2048 };
+  expect(parseRemoteAgentCaps(caps).runtimeSelectionReceipt).toBeUndefined();
+  expect(parseRemoteAgentCaps({ ...caps, runtimeSelectionReceipt: 'true' }).runtimeSelectionReceipt).toBeUndefined();
+  expect(parseRemoteAgentCaps({ ...caps, runtimeSelectionReceipt: true }).runtimeSelectionReceipt).toBe(true);
+  expect(remoteAgentErrorCode('[REMOTE_AGENT_RUNTIME_UNCONFIRMED] unavailable')).toBe('REMOTE_AGENT_RUNTIME_UNCONFIRMED');
+});
+
 it('negotiates native-history transfer without making mutations retryable on old peers', () => {
   const caps = { version: 1, agents: [], maxRuns: 1, uploadChunkBytes: 1024, maxPayloadBytes: 2048 };
   expect(parseRemoteAgentCaps(caps).nativeHistoryTransfer).toBeUndefined();

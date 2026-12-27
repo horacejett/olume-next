@@ -72,6 +72,7 @@ export function hostedStartOptions(input: HostedStartInput): StartSessionOptions
       storageDirectory: input.localApplicationStorage,
     } } : {}),
     sessionId: input.hostSessionId,
+    ...(input.confirmRuntimeSelection ? { confirmHostedRuntimeSelection: true } : {}),
     workingDir: input.shadowDir,
     model: options.model,
     ...(options.providerId !== undefined ? { providerId: options.providerId } : {}),
@@ -905,6 +906,7 @@ export function installRemoteAgentHost(options: {
       });
     },
     forkHosted: (kind, opts) => options.getMaker().forkSdkSession(kind, opts),
+    runtimeSelectionDeviceId: getSelfDeviceId,
     bindOwnerProviderRoute: bindHostedSessionProvider,
     ownerModelAllowed: (hostSessionId, providerId, kind, model) => hasHostedSessionModelAccess(hostSessionId)
       && hostedProviderOffersModel(hostSessionId, providerId, kind, model),
@@ -928,7 +930,7 @@ export function installRemoteAgentHost(options: {
           return rule.models !== null || rule.providerModels !== null || !!(rule.memberBudget?.enabled && rule.memberBudget.rules.length);
         } catch { return true; }
       },
-      resolve: async (kind, model, providerId, controller, sessionId) => {
+      resolve: async (kind, model, providerId, controller, sessionId, context) => {
         const views = await getDesktopProviderService().listProviders({ allowSideEffects: false });
         const access = isProviderSharePeer(controller) ? guestAccessForTask(controller, sessionId) : null;
         const memberId = access?.memberId;
@@ -950,7 +952,7 @@ export function installRemoteAgentHost(options: {
             delegated ? undefined : providerId,
           );
         }
-        return resolveSharedProviderId(views, allowed, kind, model, providerId);
+        return resolveSharedProviderId(views, allowed, kind, model, providerId, context);
       },
       isAllowed: (providerId, controller, model, sessionId) => {
         const access = isProviderSharePeer(controller) ? guestAccessForTask(controller, sessionId) : null;

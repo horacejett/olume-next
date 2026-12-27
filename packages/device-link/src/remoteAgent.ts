@@ -97,6 +97,7 @@ export const REMOTE_AGENT_ERROR_CODES = [
   'REMOTE_AGENT_UNAVAILABLE',
   // 那台电脑没有对这个供应商打开「允许被远程调用」(或已关闭)。
   'REMOTE_AGENT_PROVIDER_NOT_ALLOWED',
+  'REMOTE_AGENT_RUNTIME_UNCONFIRMED',
   // 供应商组转来的受邀者任务：这台电脑的主人没有同意这个受邀者经组使用(只回给打开时带了 reshareKey 的组所在电脑)。
   'REMOTE_AGENT_RESHARE_NOT_ALLOWED',
   // 那台电脑上的 Agent 分叉原生历史失败(电脑本身在线)。只回给分叉请求带了 acceptsForkFailed 的控制端，
@@ -309,6 +310,7 @@ export interface RemoteAgentForkResult {
 }
 
 export interface RemoteAgentCaps {
+  runtimeSelectionReceipt?: true;
   /** Preserves external-application tools and runtime storage across every relay. */
   localApplication?: boolean;
   decisions?: boolean;
@@ -933,6 +935,7 @@ export function parseRemoteAgentCaps(value: unknown): RemoteAgentCaps {
     maxRuns: count(v.maxRuns, 1_000),
     uploadChunkBytes: count(v.uploadChunkBytes, REMOTE_AGENT_UPLOAD_CHUNK_BYTES),
     maxPayloadBytes: count(v.maxPayloadBytes, Number.MAX_SAFE_INTEGER),
+    ...(v.runtimeSelectionReceipt === true ? { runtimeSelectionReceipt: true as const } : {}),
     ...(v.virtualWorkspace === true ? { virtualWorkspace: true } : {}),
     ...(v.localApplication === true ? { localApplication: true } : {}),
     ...(v.nativeFork === true ? { nativeFork: true } : {}),

@@ -2042,6 +2042,8 @@ export interface AppliedRemoteRuntimeSelection extends RemoteRuntimeAxes {
 
 export interface StartSessionOptions {
   confirmHostedRuntimeSelection?: true;
+  requireRemoteRuntimeSelection?: true;
+  remoteRuntimeWireModelId?: string;
   [LOCAL_AGENT_CLIENT]?: LocalAgentClient;
   /**
    * Business 层 session id (host 调用 maker.createSession 时传的 opts.id, 由
@@ -2732,6 +2734,8 @@ export interface AgentSessionHandle {
     opts?: {
       providerId?: string | null;
       effort?: Effort;
+      remoteRuntimeAxes?: RemoteRuntimeAxes;
+      remoteRuntimeWireModelId?: string;
       thinkingEnabled?: boolean;
       /**
        * 本任务级工作上下文预算（tokens）；host 已按目标路由的目录上限与模型级上限
@@ -2755,7 +2759,7 @@ export interface AgentSessionHandle {
    */
   requiresModelSwitchRebuild?(
     model: string,
-    opts?: { providerId?: string | null },
+    opts?: { providerId?: string | null; remoteRuntimeAxes?: RemoteRuntimeAxes; contextWindowBudget?: number | null },
   ): boolean | Promise<boolean>;
 
   /** 运行时切换 effort */

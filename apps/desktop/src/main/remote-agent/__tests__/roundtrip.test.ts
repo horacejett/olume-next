@@ -1,3 +1,4 @@
+import { bindHostedSessionProvider } from '../../maker-host/session-provider-store';
 import { hostedAttachmentPreservation } from '../../maker-host/attachmentPreservation';
 import { runSessionCreationAttempt, captureSessionCreationCancellation } from '../../localDb/sessionRuntimeCleanup';
 /**
@@ -258,6 +259,129 @@ function createHost(
 }
 
 describe('remote agent round trip', () => {
+  // v206 apps/host/scripts/scheduler-runtime.e2e.mjs 的冷启动/热切换矩阵。
+  // 本工程的桌面入口通过 JSON 往返，使用真实控制端、执行端、来源登记和确认协议。
+  it.each([
+    ['live', 'verified alias'], ['cold', 'verified alias'],
+    ['live', 'wrong model'], ['cold', 'wrong model'],
+    ['live', 'native effort downgraded'], ['live', 'native Fast rejected'],
+    ['live', 'native tier unconfirmed'], ['cold', 'native tier unconfirmed'],
+    ['live', 'native tier confirmed'], ['cold', 'native tier confirmed'],
+    ['live', 'source revoked after apply'], ['cold', 'Fast withdrawn after apply'],
+    ['live', 'wrong receipt device'], ['cold', 'wrong receipt device'],
+    ['cold', 'ultrafast'], ['live', 'ultrafast'],
+  ])('requires a confirmed remote selection (%s, %s)', async (boundary, scenario) => {
+    const cold = boundary === 'cold';
+    const deviceId = 'agent-computer';
+    const model = 'selected-model';
+    const providerId = 'remote-provider';
+    const alias = scenario === 'verified alias' ? 'wire-model' : undefined;
+    const requested = {
+      effort: 'low' as const,
+      fastMode: scenario === 'ultrafast' ? 'ultrafast' as const :
+        ['Fast withdrawn after apply', 'native Fast rejected', 'native tier unconfirmed', 'native tier confirmed'].includes(scenario),
+    };
+    let allowed = true;
+    const sent = vi.fn();
+    const host = createRemoteAgentHost({
+      readLimits: () => DEFAULT_REMOTE_AGENT_LIMITS,
+      isAgentAvailable: () => true,
+      runtimeSelectionDeviceId: () => scenario === 'wrong receipt device' ? 'other-device' : deviceId,
+      bindOwnerProviderRoute: bindHostedSessionProvider,
+      providerAccess: {
+        resolve: async (_kind, requestedModel, provider, _controller, _session, context) => {
+          if (context?.actualModel !== undefined) {
+            if (context.actualModel !== (alias ?? requestedModel)) return null;
+            if (scenario === 'Fast withdrawn after apply') return null;
+            if (scenario === 'source revoked after apply') allowed = false;
+          }
+          return provider ?? null;
+        },
+        isAllowed: () => allowed,
+      },
+      startHosted: async (input) => {
+        hostInputs.push(input);
+        const applied = {
+          model: scenario === 'wrong model' ? 'wrong-model' : alias ?? model,
+          effort: scenario === 'native effort downgraded' ? null : requested.effort,
+          fastMode: scenario === 'native Fast rejected' ? false : requested.fastMode,
+        };
+        let current = cold ? applied : { ...requested, model: input.options.model };
+        return {
+          ...fakeHostedAgent(input),
+          get model() { return current.model; },
+          getFastMode: () => current.fastMode, getEffort: () => current.effort,
+          async setEffort() {}, async setFastMode() {}, requiresModelSwitchRebuild: () => false,
+          appliedHostedStartupSelection: scenario === 'native tier unconfirmed' ? undefined : current,
+          async applyHostedRuntimeSelection(next, options) {
+            expect(next).toBe(model);
+            expect(options).toEqual({ ...requested, providerId });
+            if (scenario === 'native tier unconfirmed') throw new Error('unconfirmed');
+            current = applied;
+            return applied;
+          },
+          async send() { sent(current); },
+        };
+      },
+      isControllerAuthorized: () => authorized,
+      captureOwner: () => 'owner', isOwnerCurrent: () => true, runsRoot: hostRoot,
+    });
+    let handle: AgentSessionHandle | undefined;
+    try {
+      const invoke = makeDeps(host).invoke;
+      const start = createDeviceAgentStarter({
+        remoteInvoke: async (_deviceId, _channel, args) => ({ ok: true, result: await invoke(args) }),
+        rgPath: () => RG, mcpProviders: () => [], prepareMcpBridge: async () => null, makerMemory: () => undefined,
+        captureKnownFileBefore: async () => {}, noteOpaqueTurnChange: () => {}, logger: historyLogger,
+      });
+      const select = async () => {
+        handle = await start({ agentKind: 'codex', deviceId, options: {
+          sessionId: 'runtime-receipt', workingDir: project, model: cold ? model : 'previous', providerId,
+          ...(cold ? { ...requested, requireRemoteRuntimeSelection: true, remoteRuntimeWireModelId: alias } : {}),
+        } });
+        if (!cold) {
+          const options = { providerId, remoteRuntimeAxes: requested, remoteRuntimeWireModelId: alias };
+          expect(await handle.requiresModelSwitchRebuild!(model, options)).toBe(false);
+          await handle.setModel!(model, options);
+        }
+        await handle.send({ type: 'user', content: 'Use only a confirmed selection' });
+      };
+      if (alias || scenario === 'native tier confirmed' || scenario === 'ultrafast') {
+        await select();
+        expect(sent).toHaveBeenCalledExactlyOnceWith({ model: alias ?? model, ...requested });
+      } else {
+        await expect(select()).rejects.toThrow(/REMOTE_AGENT_(PROVIDER_NOT_ALLOWED|RUNTIME_UNCONFIRMED)/);
+        expect(sent).not.toHaveBeenCalled();
+      }
+      expect(hostInputs[0].confirmRuntimeSelection).toBe(cold ? true : undefined);
+    } finally {
+      await handle?.close({ reason: 'navigation' });
+      await host.dispose();
+    }
+  });
+
+  it('keeps legacy sessions usable and never issues an unconfirmable model change', async () => {
+    const setModel = vi.fn(async () => {});
+    const host = createHost(undefined, undefined, input => ({ ...fakeHostedAgent(input), setModel }));
+    const deps = { ...makeDeps(host), runtimeSelectionDeviceId: 'agent-computer' };
+    const options = { sessionId: 'legacy', workingDir: project, model: 'original', providerId: 'route' };
+    let handle: AgentSessionHandle | undefined;
+    try {
+      await expect(startRemoteAgentSession('codex', { ...options, requireRemoteRuntimeSelection: true }, deps))
+        .rejects.toThrow(/REMOTE_AGENT_PEER_TOO_OLD/);
+      expect(hostInputs).toHaveLength(0);
+      handle = await startRemoteAgentSession('codex', options, deps);
+      await expect(handle.setModel!('new', { providerId: 'route', remoteRuntimeAxes: { effort: null, fastMode: false } }))
+        .rejects.toThrow(/REMOTE_AGENT_PEER_TOO_OLD/);
+      expect(setModel).not.toHaveBeenCalled();
+      await handle.setModel!('new');
+      expect(setModel).toHaveBeenCalledOnce();
+    } finally {
+      await handle?.close({ reason: 'navigation' });
+      await host.dispose();
+    }
+  });
+
   it('mounts this computer\'s enabled managed skills as plugins on the agent computer', async () => {
     const host = createHost();
     const invoke = makeDeps(host).invoke;

@@ -32,7 +32,7 @@ import type { ExecutorAction } from '../executor/gate';
 import type { ExecutorConfirmation } from '../executor/executor';
 import type { ExecutorWorkspace } from '../executor/workspace';
 import { isProviderShareCredentialSessionApproval } from '../../../shared/providerShareCredentialConsent';
-import { encodeSendOptions, encodeUserMessage } from '../wire';
+import { assertRemoteRuntimeSelectionReceipt, encodeSendOptions, encodeUserMessage } from '../wire';
 import { RemoteAgentRemoteError, type RemoteAgentRunClient } from './runClient';
 import { localPlanReview, RemoteEventProjection } from './eventProjection';
 
@@ -212,6 +212,8 @@ export function fixedRemoteAgentLink(client: RemoteAgentRunClient): RemoteAgentL
 }
 
 export interface RemoteHandleDeps {
+  runtimeSelectionDeviceId?: string;
+  runtimeSelectionAvailable?(): boolean;
   runId?: string;
   /** 缺省时用 `client` 作为固定连接。 */
   link?: RemoteAgentLink;
@@ -505,18 +507,38 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
     ...optional('requestGracefulStop', async () => {
       await callIfLive('requestGracefulStop');
     }),
-    ...optional('setModel', async (model: string, opts?: { providerId?: string | null; effort?: Effort }) => {
-      if (!await callIfLive('setModel', model, opts)) {
-        state = { ...state, model, ...(opts?.effort ? { effort: opts.effort } : {}) };
-      }
-      deps.onModel?.(model, opts);
-    }),
-    // 已让出名额时下一次连回本来就是带新模型的冷启动接回，不用另外重建。
-    ...optional('requiresModelSwitchRebuild', async (model: string, opts?: { providerId?: string | null }) => {
+    ...optional('setModel', async (model: string, opts?: Parameters<NonNullable<AgentSessionHandle['setModel']>>[1]) => {
       const end = link.begin();
       try {
         const live = await link.live();
-        return live ? (await live.call('requiresModelSwitchRebuild', [model, opts])) === true : false;
+        // 老版本可能忽略新参数却已经切换模型，不能等写入后才发现它无法确认。
+        if (opts?.remoteRuntimeAxes && !deps.runtimeSelectionAvailable?.()) {
+          throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] 请更新执行电脑上的 OLUME 后再修改任务的模型设置。');
+        }
+        const { remoteRuntimeWireModelId, ...settings } = opts ?? {};
+        const receipt = live && await live.call('setModel', [model, opts && settings]);
+        if (opts?.remoteRuntimeAxes) {
+          assertRemoteRuntimeSelectionReceipt(receipt, {
+            deviceId: deps.runtimeSelectionDeviceId, providerId: opts.providerId, requestedModel: model,
+            wireModelId: remoteRuntimeWireModelId, ...opts.remoteRuntimeAxes,
+          });
+          if (opts.remoteRuntimeAxes.effort !== null) deps.onEffort?.(opts.remoteRuntimeAxes.effort);
+          deps.onFastMode?.(opts.remoteRuntimeAxes.fastMode);
+        } else if (!live) {
+          state = { ...state, model, ...(opts?.effort ? { effort: opts.effort } : {}) };
+        }
+      } finally {
+        end();
+      }
+      deps.onModel?.(model, opts);
+      if (opts?.thinkingEnabled !== undefined) deps.onThinkingEnabled?.(opts.thinkingEnabled);
+    }),
+    ...optional('requiresModelSwitchRebuild', async (model: string, opts?: Parameters<NonNullable<AgentSessionHandle['requiresModelSwitchRebuild']>>[1]) => {
+      const end = link.begin();
+      try {
+        const live = await link.live();
+        if (opts?.remoteRuntimeAxes && !deps.runtimeSelectionAvailable?.()) return true;
+        return live ? (await live.call('requiresModelSwitchRebuild', [model, opts])) === true : Boolean(opts?.remoteRuntimeAxes);
       } finally {
         end();
       }

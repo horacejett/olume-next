@@ -211,7 +211,25 @@ export function managedSkillPluginLayout(command: string): { root: string; dir: 
   return { root, dir: `${root}/skills/${parts.skill}` };
 }
 
+export function assertRemoteRuntimeSelectionReceipt(value: unknown, expected: {
+  deviceId?: string; providerId?: string | null; requestedModel: string; wireModelId?: string;
+  effort: unknown; fastMode: unknown;
+}, actualModel?: string): void {
+  if (!value || typeof value !== 'object' || !expected.deviceId || !expected.providerId ||
+      !('deviceId' in value) || value.deviceId !== expected.deviceId ||
+      !('providerId' in value) || value.providerId !== expected.providerId ||
+      !('requestedModel' in value) || value.requestedModel !== expected.requestedModel ||
+      !('model' in value) || typeof value.model !== 'string' || !value.model ||
+      (value.model !== expected.requestedModel && value.model !== expected.wireModelId) ||
+      (actualModel !== undefined && actualModel !== value.model) ||
+      !('effort' in value) || value.effort !== expected.effort ||
+      !('fastMode' in value) || value.fastMode !== expected.fastMode) {
+    throw new Error('[REMOTE_AGENT_RUNTIME_UNCONFIRMED] The execution computer did not confirm the selected runtime settings.');
+  }
+}
+
 export interface RemoteAgentOpenPayload {
+  requireRuntimeSelection?: true;
   /** Controller can acknowledge durable image delivery; absent on legacy controllers. */
   acceptsImageDeliveryReceipts?: boolean;
   /** Task Host clear generation, preserved through provider-group relays. */
@@ -314,6 +332,7 @@ export function encodeStartOptions(opts: StartSessionOptions): RemoteAgentWireSt
     storageKey: createHash('sha256').update(client.storageDirectory ?? opts.sessionId!).digest('hex'),
   };
   if (opts.providerId !== undefined) wire.providerId = opts.providerId;
+  if (opts.fastMode === 'ultrafast') wire.fastMode = opts.fastMode;
   for (const key of START_STRING_FIELDS) {
     const value = record[key];
     if (typeof value === 'string') (wire as unknown as Record<string, unknown>)[key] = value;
@@ -346,6 +365,7 @@ export function decodeStartOptions(value: unknown): RemoteAgentWireStartOptions 
     wire.localApplication = { mcpName: client.mcpName, hostToolsOnly: client.hostToolsOnly, storageKey: client.storageKey };
   }
   if (value.providerId === null || typeof value.providerId === 'string') wire.providerId = value.providerId as string | null;
+  if (value.fastMode === 'ultrafast') wire.fastMode = value.fastMode;
   for (const key of START_STRING_FIELDS) {
     const item = optString(value[key]);
     if (item !== undefined) (wire as unknown as Record<string, unknown>)[key] = item;
@@ -417,6 +437,7 @@ export function decodeOpenPayload(value: unknown): RemoteAgentOpenPayload {
     ...(typeof value.imageDeliveryEpoch === 'number' && Number.isSafeInteger(value.imageDeliveryEpoch) && value.imageDeliveryEpoch >= 0
       ? { imageDeliveryEpoch: value.imageDeliveryEpoch } : {}),
     ...(value.acceptsAttachmentPreservation === true ? { acceptsAttachmentPreservation: true } : {}),
+    ...(value.requireRuntimeSelection === true ? { requireRuntimeSelection: true } : {}),
     ...(value.virtualWorkspace === true ? { virtualWorkspace: true } : {}),
     ...(value.groupAssigned === true ? { groupAssigned: true } : {}),
     ...(typeof value.relay === 'string' && REMOTE_AGENT_RELAY_KEY_PATTERN.test(value.relay) ? { relay: value.relay } : {}),

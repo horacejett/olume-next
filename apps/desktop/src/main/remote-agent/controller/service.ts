@@ -392,6 +392,7 @@ export function createDeviceAgentStarter(deps: DeviceAgentServiceDeps) {
     const isolatedBot = opts.botRuntimeProfile;
     let cancelPreparedHandle: (() => void) | undefined;
     const handle = await startRemoteAgentSession(input.agentKind, opts, {
+      ...(!shared ? { runtimeSelectionDeviceId: input.deviceId } : {}),
       startupSignal: attempt.signal,
       readImageDeliveryEpoch: deps.readImageDeliveryEpoch,
       invoke: poller.invoke,
