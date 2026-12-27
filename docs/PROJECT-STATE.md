@@ -1,5 +1,7 @@
 # 云服务状态
 
+**2026-12-28 群广播兼容候选**　[提及范围](upstream-parity/cloud-v206/private-join.md#群提及范围)已通过双端协议与权限测试。线上 0.1.59 尚未启用。
+
 **2026-12-28 普通群 BOT 跟帖兼容候选**　[回复位置](upstream-parity/cloud-v206/private-join.md#普通群回复位置)已在独立账号桥和 SQLite 群服务联调，现网仍为 0.1.59。
 
 **2026-12-28 群发言间隔兼容候选**　[发言间隔](upstream-parity/cloud-v206/private-join.md#发言间隔兼容)默认不声明，未部署。桌面与 H5 先接入按群反馈，避免将发帖等待时间当成全服务不可用。

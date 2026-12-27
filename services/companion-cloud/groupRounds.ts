@@ -285,7 +285,8 @@ export function createGroupRounds({
     const recipients = mentions.filter((id) => bots.includes(id));
     let botIds =
       source.origin === "system" || r.response_mode === "all" ? bots : [];
-    if (mentions.length) botIds = [...new Set(recipients)];
+    // 群内只有发送者一名真人时，@所有人没有收件者，也不能落入自动唤醒 BOT 的分支。
+    if (mentions.length || source.mentionAudience) botIds = [...new Set(recipients)];
     else if (source.origin === "user" && (r.chat_mode === "topic" || source.entry_mode === "topic"))
       botIds = source.threadRootId ? [] : botIds.slice(0, 1);
     else if (

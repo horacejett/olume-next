@@ -163,7 +163,8 @@ export function threadIndexPage<T>(
     const thread = threads.get(message.threadRootId) ?? loadThread(message.threadRootId);
     if (!thread) continue;
     const own = message.authorId === actorId;
-    const mentioned = !own && message.mentions?.includes(actorId) === true;
+    const mentioned = !own && message.mentions?.includes(actorId) === true &&
+      message.mentionAudience !== "humans" && message.mentionAudience !== "everyone";
     thread.latestReply = ref(message);
     thread.replyCount++;
     thread.participated ||= own;

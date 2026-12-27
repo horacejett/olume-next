@@ -25,7 +25,7 @@ async function workerFixture() {
   const open = async (
     groupJoinControl = true, groupMemberInvites = true,
     independentReplies: boolean | "accept" = false,
-    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread"> = {},
+    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread" | "groupMentionAudiences"> = {},
   ) => {
     const worker = await createBotWorker({
       dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, ...settings, authorization: bridge.options,
@@ -451,11 +451,11 @@ test.skipIf(!source)("v206 桌面上传并设置群头像，移动端读到后�
   expect(await resumed.guest(room + "/snapshot")).toMatchObject({ room: { avatar: null } });
 }, 30_000);
 
-test.skipIf(!source)("v206 桌面与手机按独立回复声明发消息，退回同库后旧端仍可续聊", async () => {
-  const { createChatGroupSend, chatGroupCapabilities, createChatServerClient } = await groupClients(true);
-  const { open, close, id, room, human } = await workerFixture();
-  await close();
-  const started = await open(true, true, true);
+async function desktopSender(
+  started: Pick<Awaited<ReturnType<typeof workerFixture>>, "host" | "url">,
+  human: string, clients: Awaited<ReturnType<typeof groupClients>>,
+) {
+  const { createChatGroupSend, chatGroupCapabilities } = clients;
   const calls: { route: string; method: string; body?: unknown }[] = [];
   const api = (route: string, method = "GET", body?: unknown, actor?: string) => {
     calls.push({ route, method, body });
@@ -473,6 +473,16 @@ test.skipIf(!source)("v206 桌面与手机按独立回复声明发消息，退�
     snapshotNeedsConfirmation: () => false, localBot: () => undefined,
     media: { upload: async () => [] }, runtime: {}, caps: () => caps, safe: (work: () => unknown) => work(),
   });
+  return { desktop, caps, api, calls };
+}
+
+test.skipIf(!source)("v206 桌面与手机按独立回复声明发消息，退回同库后旧端仍可续聊", async () => {
+  const clients = await groupClients(true);
+  const { chatGroupCapabilities, createChatServerClient } = clients;
+  const { open, close, id, room, human } = await workerFixture();
+  await close();
+  const started = await open(true, true, true);
+  const { desktop, api, calls } = await desktopSender(started, human, clients);
   const mentions = { all: false, botIds: [] };
   // 改接 HTTP 真服务。复用 v206 chatServer.test.ts 的 independent-send 用例和断言。
   const input = { groupId: id, text: "Another thing", clientId: "independent-send", mentions };
@@ -655,4 +665,46 @@ test.skipIf(!source)("v206 桌面开启普通群 BOT 跟帖、手机发问后关
   const main = await mobile.load(id);
   expect(main.messages).not.toContainEqual(expect.objectContaining({ authorId: bot }));
   expect(main.messages).toContainEqual(expect.objectContaining({ id: source.id, replyCount: 1 }));
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面展开广播与手机只传范围投向同一批成员，话题内广播不计个人点名", async () => {
+  const clients = await groupClients(true);
+  const { createChatServerClient, createChatGroupManagement } = clients;
+  const { open, close, room, id, guest, token, human, bot } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const guestId = (await guest<{ actor: { id: string } }>("/me")).actor.id;
+  await close();
+  const active = await open(true, true, true, { groupMentionAudiences: true });
+  const { desktop, caps, api, calls } = await desktopSender(active, human, clients);
+  expect(caps).toMatchObject({ supportsMentionAudiences: true, supportsMemberMentionAll: true });
+  const snapshot = () => active.host(room + "/snapshot");
+  const controls = createChatGroupManagement({
+    request: active.host, selfId: () => human, recentSnapshot: snapshot, capabilities: () => caps,
+  });
+  await controls.prepareUpdate({ groupId: id, allowMemberMentionAll: true, allowMentionAllBots: true })(await snapshot());
+  const mobile = createChatServerClient(active.guest);
+  const current = await mobile.groupSettings(id);
+  expect(current.snapshot.room).toMatchObject({ allow_member_mention_all: true, allow_mention_all_bots: true });
+  const humans = { all: true, botIds: [] };
+  const root = await desktop.sendMessage({ groupId: id, text: "提醒群成员", clientId: randomUUID(), mentions: humans });
+  expect(root.ok).toBe(true);
+  expect(calls.find(c => c.route === room + "/messages")!.body).toMatchObject({
+    mentions: [guestId], mentionAudience: "humans",
+  });
+  await mobile.send(id, { threadRootId: root.messageId, text: "进度更新", mentions: humans, clientId: randomUUID() });
+  expect(await api(room + "/threads")).toMatchObject({ threads: [{
+    mentionedMe: false, lastMention: null, unread: { mentioned: false },
+    latestReply: { mentionAudience: "humans", mentions: [human] },
+  }] });
+  const actors = { all: false, allBots: true, botIds: [] };
+  const sent = await desktop.sendMessage({ groupId: id, text: "请各自回复", clientId: randomUUID(), mentions: actors });
+  expect(sent.ok).toBe(true);
+  const message = await mobile.send(id, { text: "请跟进", mentions: actors, clientId: randomUUID() });
+  for (const target of [sent.messageId, message.id]) {
+    expect(await api(room + "/messages/" + target)).toMatchObject({ mentionAudience: "bots", mentions: [bot] });
+  }
+  await active.close();
+  const fallback = await open(true, true, "accept", { groupMentionAudiences: "accept" });
+  expect(await fallback.host("/me")).not.toHaveProperty("capabilities.groupMentionAudiences");
+  expect(await fallback.guest(room + "/messages/" + message.id)).toMatchObject({ mentionAudience: "bots", mentions: [bot] });
 }, 30_000);

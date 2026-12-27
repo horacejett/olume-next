@@ -123,6 +123,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       groupTopicMode: options.groupTopicMode,
       groupSlowmode: options.groupSlowmode,
       groupBotReplyInThread: options.groupBotReplyInThread,
+      groupMentionAudiences: options.groupMentionAudiences,
     },
     options.claimsPaused,
   );

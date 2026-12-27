@@ -63,6 +63,7 @@ export interface Message {
   origin: string;
   sourceId?: string;
   mentions?: string[];
+  mentionAudience?: "humans" | "bots" | "everyone";
 }
 export interface Execution {
   target_thread_root_id?: string | null;
@@ -231,6 +232,8 @@ export interface ThreadRead {
   following: boolean;
 }
 export interface GroupRoom extends RoomBase {
+  allow_member_mention_all?: boolean;
+  allow_mention_all_bots?: boolean;
   bot_reply_in_thread?: boolean;
   slowmode_seconds?: number;
   topic_post_slowmode_seconds?: number;
@@ -720,8 +723,9 @@ export function validateState(value: unknown): void {
         const admissions = new Set<string>();
         let lastMode: BotGroupChatMode | undefined;
         let lastModeSeq: string | undefined;
-        if (room.bot_reply_in_thread !== undefined)
-          requireValue(room.kind === "group" && typeof room.bot_reply_in_thread === "boolean");
+        for (const setting of [room.bot_reply_in_thread, room.allow_member_mention_all, room.allow_mention_all_bots]) {
+          if (setting !== undefined) requireValue(room.kind === "group" && typeof setting === "boolean");
+        }
         for (const seconds of [room.slowmode_seconds, room.topic_post_slowmode_seconds]) {
           if (seconds === undefined) continue;
           integer(seconds);
@@ -902,6 +906,9 @@ export function validateState(value: unknown): void {
               admissions.add(key);
             }
           } else requireValue(message.admissionRevision === undefined);
+          if (message.mentionAudience !== undefined)
+            requireValue(room.kind === "group" && message.origin === "user" && Array.isArray(message.mentions) &&
+              (message.mentionAudience === "humans" || message.mentionAudience === "bots" || message.mentionAudience === "everyone"));
           if (message.mentions !== undefined)
             requireValue(
               rows(message.mentions).every((id) => roomActors.has(id)),

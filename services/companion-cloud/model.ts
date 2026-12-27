@@ -92,6 +92,7 @@ import {
   authorizePlan,
 } from "./plans.ts";
 import { createPlanAuthorization, publicPlan, publicPosition } from "./planAuthorization.ts";
+import { changeMentionPolicy, resolveMentions } from "./groupMentions.ts";
 import { changeSlowmode, recordSlowmodePost } from "./slowmode.ts";
 import { allowTopicPost, authorizeTopicLock, changeTopicMode, replyRoot, setTopicLock, topicTitle } from "./topicMode.ts";
 import { createGroupRounds, deferredWorkId } from "./groupRounds.ts";
@@ -233,6 +234,8 @@ export interface ModelFeatures {
   groupTopicMode?: boolean;
   groupSlowmode?: boolean;
   groupBotReplyInThread?: boolean;
+  /** accept 识别在途的广播范围，统一校验权限，不开放设置或声明能力。 */
+  groupMentionAudiences?: boolean | "accept";
 }
 
 export function createModel(
@@ -254,6 +257,7 @@ export function createModel(
   const joinControl = joinReadOnly || (features.groupJoinControl === true && !!readAccountAuthorization);
   const memberInvites = joinControl && !joinReadOnly && features.groupMemberInvites === true;
   const botReplyInThreadEnabled = singleSpeaker && features.groupBotReplyInThread === true;
+  const mentionAudiences = features.groupMentionAudiences === true;
   const slowmode = features.groupSlowmode === true;
   const topicMode = singleSpeaker && features.groupTopicMode === true;
   const acceptIndependent = topicMode || (singleSpeaker && (features.independentReplies === true || features.independentReplies === "accept"));
@@ -1537,7 +1541,7 @@ export function createModel(
           }
           // 幂等重放仍须满足当前角色，降权不保留旧管理权。
           if (parts.length === 2 && method === "PATCH")
-            requireGroupManager(r, a);
+            requireGroupManager(r, a, b.allowMentionAllBots !== undefined);
           if (
             parts[2] === "members" &&
             !["leave", "invite"].includes(String(b.action))
@@ -1750,7 +1754,7 @@ export function createModel(
             if (parts.length === 2 && method === "PATCH") {
               const {
                 joinVerification, memberInvitePermission, allowMemberInvites, avatar, chatMode, topicPostPermission,
-                slowmodeSeconds, topicPostSlowmodeSeconds, botReplyInThread, ...patch
+                slowmodeSeconds, topicPostSlowmodeSeconds, botReplyInThread, allowMemberMentionAll, allowMentionAllBots, ...patch
               } = b;
               if (joinVerification !== undefined || settingInvitePermission)
                 requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
@@ -1763,6 +1767,8 @@ export function createModel(
                 patch,
                 (id) => memberIdentity(state, o, r, id).actor,
               );
+              const changingMentions = allowMemberMentionAll !== undefined || allowMentionAllBots !== undefined;
+              if (changingMentions) changeMentionPolicy(r, a, mentionAudiences, allowMemberMentionAll, allowMentionAllBots);
               if (botReplyInThread !== undefined) {
                 requireValue(a.kind === "human", 403, "ADMIN_REQUIRED");
                 requireValue(botReplyInThreadEnabled || (r.bot_reply_in_thread && botReplyInThread === false),
@@ -1787,8 +1793,9 @@ export function createModel(
                 groupRounds(state).cancel(o, r);
                 plans(state).maintain(o, r);
               }
-              notice(o, r, changingSlowmode || botReplyInThread !== undefined || chatMode !== undefined || topicPostPermission !== undefined
-                ? "conversation.updated" : "conversation.changed", r.id, {});
+              const changedSettings = changingSlowmode || changingMentions || botReplyInThread !== undefined ||
+                chatMode !== undefined || topicPostPermission !== undefined;
+              notice(o, r, changedSettings ? "conversation.updated" : "conversation.changed", r.id, {});
               return roomView(o, r);
             }
             if (
@@ -1848,6 +1855,7 @@ export function createModel(
                     "threadRootId",
                     ...(acceptIndependent || r.chat_mode === "topic" ? ["independentReplies", "replyToId"] : []),
                     ...(topicMode || r.chat_mode === "topic" ? ["title"] : []),
+                    ...(mentionAudiences || features.groupMentionAudiences === "accept" ? ["mentionAudience"] : []),
                   ].includes(key),
                 ),
                 501,
@@ -1859,10 +1867,8 @@ export function createModel(
               );
               requireValue(b.independentReplies === undefined || typeof b.independentReplies === "boolean");
               const independent = b.independentReplies === true || r.chat_mode === "topic";
-              const mentions = b.mentions ?? [];
-              requireValue(
-                Array.isArray(mentions) &&
-                  mentions.every((id) => typeof id === "string"),
+              const { mentions, mentionAudience } = resolveMentions(
+                r, a, b.mentions, b.mentionAudience, id => memberIdentity(state, o, r, id).actor,
               );
               const rootId =
                 b.threadRootId === undefined
@@ -1876,6 +1882,7 @@ export function createModel(
               if (b.replyToId !== undefined)
                 validateThreadReply(r, blocks, rootId, b.replyToId);
               if (isThreadShare(blocks, rootId, mentions, a.id)) {
+                requireValue(!mentionAudience, 400, "SHARE_UNAVAILABLE");
                 const sourceId = readBotGroupThreadShareCard({
                   content: blocks,
                 })!.messageId;
@@ -1905,7 +1912,7 @@ export function createModel(
                   ? planRows(r).find(planOpen)
                   : undefined;
               const unaddressed =
-                mentions.length === 0 && r.response_mode === "all";
+                !mentionAudience && mentions.length === 0 && r.response_mode === "all";
               const managesOpen =
                 open &&
                 (open.creator_id === a.id ||
@@ -1947,7 +1954,8 @@ export function createModel(
                 threadRootId: rootId,
               });
               if (title) m.title = title;
-              m.mentions = [...new Set(mentions as string[])];
+              m.mentions = mentions;
+              if (mentionAudience) m.mentionAudience = mentionAudience;
               // 延期轮次目前只有消息事件，订阅要记住首次到期时间。
               if (b.deferExecution) activeWrite!.events.workChanged = true;
               groupRounds(state).start(
@@ -2731,6 +2739,7 @@ export function createModel(
           ...(media ? { groupMemberAvatar: 1 } : {}),
           ...(features.groupAvatar && media ? { groupAvatar: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
+          ...(mentionAudiences ? { groupMentionAudiences: 1, groupMemberMentionAll: 1 } : {}),
           ...(botReplyInThreadEnabled ? { groupBotReplyInThread: 1 } : {}),
           ...(slowmode ? { groupSlowmode: 1 } : {}),
           ...(topicMode ? { groupTopicMode: 1, groupTopicLock: 1 } : {}),

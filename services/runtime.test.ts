@@ -136,7 +136,7 @@ async function isolatedBot(storage: 'json' | 'sqlite') {
   const bridge = account.runtime.botAuthServer?.address();
   if (!bridge || typeof bridge === 'string') throw new Error('授权桥未开始监听');
   const openWorker = async (features: Pick<Parameters<typeof createBotWorker>[0],
-    'groupSlowmode' | 'groupTopicMode' | 'groupBotReplyInThread' | 'independentReplies'> = {}) => {
+    'groupSlowmode' | 'groupTopicMode' | 'groupBotReplyInThread' | 'independentReplies' | 'groupMentionAudiences'> = {}) => {
     const worker = await createBotWorker({
       port: 0, region: 'cn', publicBaseUrl: account.config.publicUrl, dataDirectory: await realpath(workerPath),
       authorization: createScopedBotWorkerAuthorization(createBotAuthClient({ key, port: bridge.port }), botOwnerKey),
@@ -214,7 +214,7 @@ test('真实登录与授权桥串联双账号群发言、独立 BOT 认领、跨
   const bob = await account.login('bob', 'independent-bob');
   const phone = await account.login('bob', 'independent-bob-mobile');
   const worker = await openWorker({
-    groupSlowmode: true, groupTopicMode: true, groupBotReplyInThread: true, independentReplies: true,
+    groupSlowmode: true, groupTopicMode: true, groupBotReplyInThread: true, independentReplies: true, groupMentionAudiences: true,
   });
   const room = '/v1/conversations/' + group.id;
   const bobClient = { token: bob.accessToken };
@@ -222,18 +222,18 @@ test('真实登录与授权桥串联双账号群发言、独立 BOT 认领、跨
   const patch = { method: 'PATCH' };
   const botClient = { actor: bot.id };
   const op = () => ({ operationId: randomUUID() });
-  const message = () => ({ ...op(), independentReplies: true, mentions: [bot.id], content: [{ type: 'text', text: '核对排期' }] });
+  const message = () => ({ ...op(), independentReplies: true, mentionAudience: 'bots', mentions: [], content: [{ type: 'text', text: '核对排期' }] });
   expect((await request(worker, '/v1/actors/' + bot.id, {
     homeDeviceId: 'isolated-bot-alice', expectedHomeDeviceId: null,
   }, patch)).status).toBe(200);
   const invite = await (await request(worker, room + '/invite-links', op())).json();
   expect((await request(worker, '/v1/invite-links/accept', { ...op(), token: invite.token }, bobClient)).status).toBe(200);
   const { room: current } = await (await request(worker, room + '/snapshot')).json();
-  const setting = { ...op(), expectedRevision: current.revision, botReplyInThread: true, slowmodeSeconds: 300 };
+  const setting = { ...op(), expectedRevision: current.revision, botReplyInThread: true, slowmodeSeconds: 300, allowMentionAllBots: true };
   expect((await request(worker, room, setting, { ...patch, ...bobClient })).status).toBe(403);
   expect((await request(worker, room, setting, patch)).status).toBe(200);
   const first = await (await request(worker, room + '/messages', message(), bobClient)).json();
-  expect(first.id).toBeTypeOf('string');
+  expect(first).toMatchObject({ id: expect.any(String), mentionAudience: 'bots', mentions: [bot.id] });
   const limited = await request(worker, room + '/messages', message(), mobile);
   expect(limited.status).toBe(429);
   expect(await limited.json()).toMatchObject({ error: { code: 'SLOWMODE_LIMITED', details: { scope: 'message' } } });
