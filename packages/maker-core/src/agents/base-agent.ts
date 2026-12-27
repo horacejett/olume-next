@@ -728,6 +728,7 @@ export type CodexNativeRequestCatalog =
   | { kind: 'unconfirmed' };
 
 export interface AgentDeps {
+  nativeRecoveryObserver?: import('./shared/native-recovery-observer.js').NativeRecoveryObserver;
   /** Opaque companion credential identity, freshly resolved at startup. No values enter the harness. */
   resolveSessionEnvironment?: (sessionId: string) => Promise<{ identity: string; assertCurrent?(): void } | undefined>;
   /** Cindy-only local Skill overrides. Freeze at native runtime startup; never apply to SSH. */

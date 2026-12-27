@@ -11680,8 +11680,9 @@ describe('CodexAgent MCP thread context hooks', () => {
 
     const failure = { message: 'unexpected status 502 Bad Gateway', codexErrorInfo: 'other' as const };
     const nativeId = '0199ae4e-d6b0-7755-a755-66754cd7a847';
-    function setup(savedProvider = 'cindy_codex', resolveModelContextLimit = () => 1_000_000, reviewMode = false) {
-      const agent = new CodexAgent(createDeps({}, { resolveModelContextLimit }));
+    function setup(savedProvider = 'cindy_codex', resolveModelContextLimit = () => 1_000_000, reviewMode = false,
+      nativeRecoveryObserver?: AgentDeps['nativeRecoveryObserver']) {
+      const agent = new CodexAgent(createDeps({}, { resolveModelContextLimit, nativeRecoveryObserver }));
       let turns = 0;
       const host = installFakeHost(agent, (method, raw) => {
         if (method === Method.ExperimentalFeatureEnablementSet) return {};
@@ -11710,6 +11711,27 @@ describe('CodexAgent MCP thread context hooks', () => {
     function compact(host: ReturnType<typeof installFakeHost>, turnId = 'turn-1') {
       host.getThreadHandlers()!.itemStarted!({ threadId: nativeId, turnId, item: { id: 'compact', type: 'contextCompaction' } });
     }
+    it('notifies the local observer of compaction, retry and completion without model text', async () => {
+      const publish = vi.fn();
+      const observer = vi.fn(() => ({ publish }));
+      const { agent, host } = setup(undefined, undefined, false, observer);
+      const handle = await agent.startSession({ sessionId: 'observer', providerId: 'xd',
+        model: 'codex/gpt-6-astra', workingDir: '/repo' });
+      try {
+        expect(observer).toHaveBeenCalledWith('observer');
+        await handle.send({ type: 'user', content: 'test' });
+        const h = host.getThreadHandlers()!;
+        compact(host);
+        expect(publish).not.toHaveBeenCalled();
+        h.itemCompleted!({ threadId: nativeId, turnId: 'turn-1', item: { id: 'compact', type: 'contextCompaction' } });
+        h.error!({ threadId: nativeId, turnId: 'turn-1', willRetry: true, error: failure });
+        h.turnCompleted!({ threadId: nativeId, turn: { id: 'turn-1', status: 'completed', error: null, items: [] } });
+        expect(publish.mock.calls).toEqual([
+          ['codex', 'contextCompaction', {}], ['codex', 'error', { willRetry: true }],
+          ['codex', 'turn/completed', { status: 'completed' }],
+        ]);
+      } finally { await handle.close(); }
+    });
     function fail(host: ReturnType<typeof installFakeHost>, turnId = 'turn-1', error = failure) {
       const h = host.getThreadHandlers()!;
       h.error!({ threadId: nativeId, turnId, willRetry: false, error });

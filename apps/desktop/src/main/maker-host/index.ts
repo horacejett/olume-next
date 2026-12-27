@@ -2,7 +2,7 @@ import { applyProjectDirectoriesForTurn } from '../projectDirectoryRuntime.js';
 import { attachmentPreservation, attachmentStorageRoots } from './oversized-attachment-recovery.js';
 import type { CreatePluginEngineSessionOptions } from '@cindy/maker-core';
 import { buildLocalPluginEngineRuntime, openLocalDesktopPluginEngineTask } from './localPluginEngineRuntime.js';
-import { getGhostNodeRuntimeBroker } from '../cindy-brain/index.js';
+import { getGhostNodeRuntimeBroker, ghostNativeRecoveryObserver } from '../cindy-brain/index.js';
 import { getPluginHarnessRegistry } from '../cindy-brain/pluginHarnesses.js';
 import { readPluginEnginePrefs } from './plugin-engine-prefs-store.js';
 import { desktopEngineSessionStorage } from './session-storage.js';
@@ -1440,6 +1440,7 @@ export function getMaker(): Maker {
       log: desktopMakerLogger.child('command-gate'),
     });
     const claudeAgent = new ClaudeCodeAgent({
+      nativeRecoveryObserver: ghostNativeRecoveryObserver,
       resolveSessionEnvironment: resolveCompanionRuntimeEnvironment,
       getDisabledSkillPaths: readDisabledSkillPaths,
       getManagedSkills: listCindyManagedSkills,
@@ -1774,6 +1775,7 @@ export function getMaker(): Maker {
         ?? 'default';
     };
     const codexAgent = new CodexAgent({
+      nativeRecoveryObserver: ghostNativeRecoveryObserver,
       resolveSessionEnvironment: resolveCompanionRuntimeEnvironment,
       getDisabledSkillPaths: readDisabledSkillPaths,
       getManagedSkills: listCindyManagedSkills,
@@ -2619,6 +2621,7 @@ export function getMaker(): Maker {
     // latest-byte-edge runtime snapshot for its durable mutation.
     const pendingPiPackageRuntimeSnapshots: PiPackageRuntimeInvalidationSnapshot[] = [];
     const buildPiAgentForDesktop = () => buildPiAgent({
+      nativeRecoveryObserver: ghostNativeRecoveryObserver,
       logger: desktopMakerLogger,
       turnChangeCapture: {
         beforeKnownFileWrite: captureKnownFileBefore,

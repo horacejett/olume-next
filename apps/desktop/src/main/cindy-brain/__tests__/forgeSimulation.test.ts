@@ -104,17 +104,16 @@ it.each([
   await expect(simulate({ ...ghost, approvedEventTopics: [topic] })).resolves.toMatchObject({ ok: true, wouldDeliver: true });
 });
 
-it.each([
-  { name: 'did-native-recovery', data: { engine: 'pi', nativeEvent: 'retry', metadata: {} } },
-] as const)('rejects $name even for previously approved manifests with dormant declarations', async event => {
-  const ghost: InstalledGhost = {
-    ...approved, manifest: { ...approved.manifest, subscribe: {
-      topics: ['message', 'task-state', 'tool-execution', 'native-recovery', 'composer-state'],
-    } },
-  };
-  await expect(simulateForgePlugin({ instanceId, scenario: { kind: 'event', ...event } }, {
-    isCurrent: () => true, readInstall: () => ghost,
-  })).resolves.toMatchObject({ ok: false, errorCode: 'UNSUPPORTED_SIMULATION' });
+it('delivers simulated native recovery only while the approved instance is running', async () => {
+  const ghost: InstalledGhost = { ...approved, manifest: { ...approved.manifest, subscribe: { topics: ['native-recovery'] } } };
+  const simulate = (install: InstalledGhost, runtime?: 'asleep') => simulateForgePlugin({
+    instanceId, scenario: { kind: 'event', name: 'did-native-recovery', runtime,
+      data: { engine: 'pi', nativeEvent: 'auto_retry_end', metadata: { success: true } } },
+  }, { isCurrent: () => true, readInstall: () => install });
+  const reader: InstalledGhost = { ...ghost, approvedEventTopics: ['native-recovery'] };
+  await expect(simulate(ghost)).resolves.toMatchObject({ ok: true, wouldDeliver: false });
+  await expect(simulate(reader, 'asleep')).resolves.toMatchObject({ ok: true, wouldDeliver: false });
+  await expect(simulate(reader)).resolves.toMatchObject({ ok: true, wouldDeliver: true });
 });
 
 it('simulates state notifications only with the corresponding receipt', async () => {

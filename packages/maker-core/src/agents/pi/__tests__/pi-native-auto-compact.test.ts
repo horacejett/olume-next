@@ -510,6 +510,26 @@ describe("PiAgent native auto-compaction ownership", () => {
     await handle.close();
   });
 
+  it("observes native recovery only through the registered session and does not forward event bodies", async () => {
+    const publish = vi.fn();
+    const observer = vi.fn(() => ({ publish }));
+    const handle = await new PiAgent({ ...buildDeps(), nativeRecoveryObserver: observer })
+      .startSession({ sessionId: 'local', workingDir: cwd, model: 'm' });
+    try {
+      expect(observer).toHaveBeenCalledWith('local');
+      knobs.onEvent?.({ type: 'auto_retry_start', attempt: 2, errorMessage: 'private' });
+      knobs.onEvent?.({ type: 'auto_retry_end', success: true });
+      knobs.onEvent?.({ type: 'compaction_start', reason: 'threshold' });
+      knobs.onEvent?.({ type: 'compaction_end', result: { summary: 'private', tokensBefore: 100 }, aborted: false });
+      knobs.onEvent?.({ type: 'agent_settled' });
+      expect(publish.mock.calls).toEqual([
+        ['pi', 'auto_retry_start', { attempt: 2 }], ['pi', 'auto_retry_end', { success: true }],
+        ['pi', 'compaction_start', {}], ['pi', 'compaction_end', { aborted: false }],
+        ['pi', 'agent_settled', { aborted: false }],
+      ]);
+    } finally { await handle.close(); }
+  });
+
   it("accepts a successful native threshold boundary and updates context usage", async () => {
     const handle = await start();
     settleWithUsage(200_000);

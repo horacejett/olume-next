@@ -657,9 +657,9 @@ export interface GhostCindyNeeds {
 /**
  * 本机支持的通知主题。协议清单还会保留新版本的声明，不能据此开放通知。
  * turn 包括轮次与独立子任务用量，session 包括会话切换与标题变更，
- * activity 只暴露思考、审批和等待输入的起止时机，消息、任务状态和工具事件分别授权。
+ * activity 只暴露思考、审批和等待输入的起止时机，消息、任务状态、工具事件和引擎恢复事件分别授权。
  */
-export const GHOST_APPROVABLE_EVENT_TOPICS = ['message', 'task-state', 'tool-execution'] as const satisfies readonly GhostDeclaredSubscribeTopic[];
+export const GHOST_APPROVABLE_EVENT_TOPICS = ['message', 'task-state', 'tool-execution', 'native-recovery'] as const satisfies readonly GhostDeclaredSubscribeTopic[];
 export type GhostApprovableEventTopic = (typeof GHOST_APPROVABLE_EVENT_TOPICS)[number];
 export const GHOST_SUBSCRIBE_TOPICS = ['turn', 'session', 'activity', ...GHOST_APPROVABLE_EVENT_TOPICS] as const satisfies readonly GhostDeclaredSubscribeTopic[];
 export type GhostSubscribeTopic = (typeof GHOST_SUBSCRIBE_TOPICS)[number];
@@ -8148,6 +8148,7 @@ export type GhostDidEventName =
   | 'did-session-updated'
   | 'did-message-created'
   | 'did-tool-execution'
+  | 'did-native-recovery'
   | 'did-task-state-changed'
   | GhostActivityEventName;
 
@@ -8162,6 +8163,7 @@ export const GHOST_DID_EVENT_TOPICS = Object.freeze({
   'did-session-updated': 'session',
   'did-message-created': 'message',
   'did-tool-execution': 'tool-execution',
+  'did-native-recovery': 'native-recovery',
   'did-task-state-changed': 'task-state',
   'did-thinking-start': 'activity',
   'did-thinking-end': 'activity',
@@ -8253,6 +8255,12 @@ export interface GhostEventInteractionActivityData {
 
 export type GhostEventActivityData = GhostEventThinkingData | GhostEventInteractionActivityData;
 
+export interface GhostNativeRecoveryData {
+  sessionId: string;
+  engine: 'claude-code' | 'codex' | 'pi';
+  nativeEvent: string;
+  metadata: Readonly<Record<string, string | number | boolean>>;
+}
 export interface GhostToolExecutionData {
   sessionId: string;
   eventType: string;
@@ -8271,7 +8279,7 @@ export interface GhostTaskEventData {
 }
 
 export type GhostDidEventData =
-  GhostTaskEventData | GhostToolExecutionData | GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
+  GhostTaskEventData | GhostToolExecutionData | GhostNativeRecoveryData | GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
 
 export type GhostMessageHookData = { sessionId: string; text: string; model?: string };
 

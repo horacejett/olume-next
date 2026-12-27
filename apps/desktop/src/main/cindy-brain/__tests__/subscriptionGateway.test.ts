@@ -471,6 +471,7 @@ describe('subscriptionGateway topic boundaries', () => {
     'did-session-switched': ['session', session],
     'did-session-updated': ['session', { ...session, changes: { title: 'New' } }],
     'did-message-created': ['message', { ...session, messageId: 'message' }],
+    'did-native-recovery': ['native-recovery', { ...session, engine: 'pi', nativeEvent: 'agent_settled', metadata: {} }],
     'did-tool-execution': ['tool-execution', { ...session, eventType: 'tool_use', payload: {} }],
     'did-task-state-changed': ['task-state', { ...session, state: { status: 'archived' } }],
     'did-thinking-start': ['activity', block],
@@ -486,9 +487,10 @@ describe('subscriptionGateway topic boundaries', () => {
     const other = topic === 'turn' ? 'session' : 'turn';
     const { gw, sent, running } = makeGateway({
       listGhosts: () => [
-        { ...ghost('a', { topics: [topic] }), approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['message', 'task-state', 'tool-execution'] },
+        { ...ghost('a', { topics: [topic] }), approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['message', 'task-state', 'tool-execution', 'native-recovery'] },
         ghost('b', { topics: [other] }),
       ],
+      isRunningInstall: item => item.manifest.id === 'a',
     });
     running.add('a');
     running.add('b');
@@ -529,6 +531,56 @@ describe('task notification consent', () => {
   const contentReader = (): InstalledGhost => ({ ...subscriber(), approvedEventTopics: ['message', 'task-state'] });
   const toolReader = (): InstalledGhost => ({ ...ghost('reader', { topics: ['tool-execution'] }),
     approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['tool-execution'] });
+
+  it('delivers native recovery only to the exact running install without reading receipts', async () => {
+    const g: InstalledGhost = { ...ghost('reader', { topics: ['native-recovery'] }),
+      approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['native-recovery'] };
+    let exactInstallRunning = false;
+    const findGhostForDelivery = vi.fn(() => g);
+    const wake = vi.fn(async () => {});
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery, wake,
+      isRunningInstall: ghost => ghost === g && exactInstallRunning });
+    const index = new GhostTaskEventIndex();
+    const gateway = vi.fn(() => gw);
+    const data = { sessionId: 'task', engine: 'pi' as const, nativeEvent: 'agent_settled', metadata: { aborted: false } };
+    index.publishNativeRecovery(data, owner, gateway);
+    expect(gateway).not.toHaveBeenCalled();
+    index.replace([g], owner);
+    index.publishNativeRecovery(data, owner, gateway);
+    running.add('reader');
+    exactInstallRunning = true;
+    index.publishNativeRecovery(data, owner, gateway);
+    expect(sent).toEqual([]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent.map(item => item.payload)).toMatchObject([{ name: 'did-native-recovery', data }]);
+    index.publishNativeRecovery(data, owner, gateway);
+    exactInstallRunning = false;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent).toHaveLength(1);
+    expect(findGhostForDelivery).not.toHaveBeenCalled();
+    expect(wake).not.toHaveBeenCalled();
+  });
+
+  it.each(['disabled', 'revoked'] as const)('rechecks the live install after queueing when %s', async change => {
+    const g = toolReader();
+    let live = g;
+    const lookup = vi.fn(() => live), send = vi.fn(() => true);
+    const api = createGhostProductionCallbacks<{
+      getGhostSubscriptionGateway(): GhostSubscriptionGateway;
+    }>({ functions: ['getGhostSubscriptionGateway'], initialize: 'let subscriptionGatewaySingleton = null;' })({
+      GhostSubscriptionGateway, availableGhosts: () => [g], getGhostManager: () => ({ findInstalledInstance: lookup }),
+      findGhostForInstanceId: () => g, runtimeSingleton: { isRunningInstall: () => true },
+      getGhostRuntime: () => ({ stateOf: () => 'running' }), sendToGhostLogic: send,
+      ghostOwnerScope: { capture: () => 'active', isCurrent: () => true, isStable: () => true },
+      log: { info: vi.fn(), warn: vi.fn() },
+    });
+    api.getGhostSubscriptionGateway().publishIndexed([g], 'tool-execution', 'did-tool-execution',
+      { sessionId: 'task', eventType: 'tool_result', payload: {} });
+    live = change === 'disabled' ? { ...g, enabled: false } : { ...g, approval: { state: 'legacy-unapproved' } };
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(send).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
 
   it('does no tool payload work at zero subscribers, then delivers asynchronously in order', async () => {
     const index = new GhostTaskEventIndex();

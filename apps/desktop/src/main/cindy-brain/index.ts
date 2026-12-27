@@ -2612,6 +2612,19 @@ export const GHOST_ASSISTANT_PENDING_CHANNEL = 'ghosts:assistant-message-pending
 
 const taskEventIndex = new GhostTaskEventIndex();
 
+export const ghostNativeRecoveryObserver: NonNullable<import('@cindy/maker-core').AgentDeps['nativeRecoveryObserver']> = sessionId => {
+  if (!taskEventIndex.wantsNativeRecovery() || isProvisionalSession(sessionId) || isAppSessionBoundaryPending()) return undefined;
+  const owner = getGhostOwnerPushStamp();
+  if (!owner) return undefined;
+  return {
+    publish(engine, nativeEvent, metadata) {
+      if (!taskEventIndex.wantsNativeRecovery() || !isGhostOwnerStampCurrent(owner) || isAppSessionBoundaryPending()) return;
+      try { taskEventIndex.publishNativeRecovery({ sessionId, engine, nativeEvent, metadata }, owner, getGhostSubscriptionGateway); }
+      catch { log.warn('native recovery event delivery failed'); }
+    },
+  };
+};
+
 function refreshTaskEventSubscriptions(ghosts: InstalledGhost[]): void {
   taskEventIndex.replace(ghosts, getGhostOwnerPushStamp());
   setTaskChangeListener((event, owner) => {

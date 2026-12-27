@@ -920,6 +920,7 @@ function buildDesktopPiRuntimeConfig(): AgentRuntimeConfig {
 // ── 构造入口 ─────────────────────────────────────────────────────────────────
 
 export interface BuildPiAgentOpts {
+  nativeRecoveryObserver?: AgentDeps['nativeRecoveryObserver'];
   logger: AgentDeps['logger'];
   turnChangeCapture?: AgentDeps['turnChangeCapture'];
   registerLocalAgentProcess?: AgentDeps['registerLocalAgentProcess'];
@@ -1956,6 +1957,7 @@ export function buildPiAgent(opts: BuildPiAgentOpts): PiAgent | null {
   }
   log.info('pi agent enabled', { binaryPath });
   return new PiAgent({
+    nativeRecoveryObserver: opts.nativeRecoveryObserver,
     getLocalPiHttpsProxy: async env => hasProxyEnvConfig(env)
       ? undefined
       : ensureCliProxyBridge(resolveDesktopOutboundProxy),

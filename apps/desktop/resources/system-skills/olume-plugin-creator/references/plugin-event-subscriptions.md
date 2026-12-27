@@ -171,3 +171,13 @@ cindy.onHostMessage(function (msg) {
   改,而不是单纯说不;
 - **权限最重**:声明 hooks 在插件详情里是最重的一条(「可读取、拦截或改写你
   发出的消息」),用户会看得很清楚,只在真需要时申请。
+
+### 引擎恢复事件
+
+在 `subscribe.topics` 声明 `native-recovery` 并单独获得授权。运行中的插件可以通过 `did-native-recovery` 观察本机任务的引擎状态。载荷包含 `sessionId`、`engine`、`nativeEvent` 和 `metadata`。
+
+- Claude Code 提供压缩前后与停止事件，取决于当前运行组件支持的钩子。
+- Codex 提供上下文压缩完成、当前轮结束和任务错误的通知。
+- Pi 提供重试与压缩的起止及任务结束通知。
+
+通知不携带消息正文或压缩摘要。仅有此事件时不会启动已停止的插件，重开后也不会补发。

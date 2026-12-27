@@ -534,7 +534,8 @@ export function GhostPluginDetailView({
             }}>
               {topic === 'message' ? t('settings.ghosts.perm.subscribeMessageRequest')
                 : topic === 'tool-execution' ? t('settings.ghosts.perm.subscribeToolExecutionRequest')
-                  : t('settings.ghosts.perm.subscribeTaskStateRequest')}
+                  : topic === 'native-recovery' ? t('settings.ghosts.perm.subscribeNativeRecoveryRequest')
+                    : t('settings.ghosts.perm.subscribeTaskStateRequest')}
             </Button>
           ) : null)}
 

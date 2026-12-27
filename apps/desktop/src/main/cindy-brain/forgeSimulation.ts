@@ -96,7 +96,7 @@ export async function simulateForgePlugin(
   if (!isSupportedEvent(scenario) && scenario.name !== 'will-schedule-run') {
     return {
       ok: false, errorCode: 'UNSUPPORTED_SIMULATION',
-      message: '当前桌面端支持自动化前置检查、轮次、会话、任务状态和活动事件预演。可用事件见 Forge 手册第 4.6.5 章。',
+      message: '此事件暂不支持预演。支持的事件见 Forge 手册第 4.6.5 章。',
     };
   }
   let running = scenario.kind === 'control-point' || scenario.runtime !== 'asleep';
@@ -107,6 +107,7 @@ export async function simulateForgePlugin(
     listGhosts: () => ownerCurrent() ? [pinned] : [],
     findGhostForDelivery: id => id === instanceId ? currentInstall() : null,
     isRunning: id => id === instanceId && running,
+    isRunningInstall: ghost => running && installedGhostStoragePart(ghost) === instanceId,
     wake: async () => { running = true; },
     sendToGhost(id, envelope) {
       if (id !== instanceId || !currentInstall()?.enabled) throw new Error('Simulation target changed');

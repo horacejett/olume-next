@@ -7836,6 +7836,7 @@
         "subscribeComposerStateDetail": "接收目前本機任務的未傳送草稿、附件中繼資料、待生效執行設定及上下文 token 數。",
         "subscribeMessageRequest": "授權接收訊息內容",
         "subscribeToolExecutionRequest": "授權接收工具執行資訊",
+        "subscribeNativeRecoveryRequest": "授權接收引擎復原事件",
         "subscribeTaskStateRequest": "授權接收任務狀態",
         "subscribeTaskState": "任務狀態事件",
         "subscribeTaskStateDetail": "接收任務的執行、等待、完成、歸檔、還原及刪除等狀態變更。通知不含訊息正文、工具參數或附件。",

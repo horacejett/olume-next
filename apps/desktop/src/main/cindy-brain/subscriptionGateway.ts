@@ -224,6 +224,14 @@ export class GhostSubscriptionGateway {
 
   publishIndexed(ghosts: InstalledGhost[], topic: GhostSubscribeTopic, name: GhostDidEventName, data: GhostDidEventData): void {
     if (!Object.hasOwn(GHOST_DID_EVENT_TOPICS, name) || GHOST_DID_EVENT_TOPICS[name] !== topic) return;
+    if (topic === 'native-recovery') {
+      for (const ghost of ghosts) {
+        if (ghost.enabled && ghostTaskEventApproved(ghost, topic) && this.deps.isRunningInstall?.(ghost)) {
+          this.dispatchTo(ghost, topic, name, data);
+        }
+      }
+      return;
+    }
     for (const candidate of ghosts) {
       if (!candidate.enabled || !candidate.manifest.subscribe?.topics?.includes(topic)) continue;
       if (!GHOST_APPROVABLE_EVENT_TOPICS.some(supported => supported === topic)) {
@@ -302,7 +310,7 @@ export class GhostSubscriptionGateway {
 
     // 直投条件:在跑 + 缓冲已清 + 无唤醒在途——三者缺一都排队,否则新事件
     // 会插到缓冲里旧事件前面(seq 乱序)。投递失败(刚崩窗口期)同样回落缓冲。
-    if (topic !== 'tool-execution' && this.deps.isRunning(ghostId) && e.buffer.length === 0 && !e.waking) {
+    if (topic !== 'tool-execution' && topic !== 'native-recovery' && this.deps.isRunning(ghostId) && e.buffer.length === 0 && !e.waking) {
       if (this.sendOne(ghostId, e, evt, ownerScope)) return;
     }
     this.buffer(ghost, e, evt, ownerScope);
@@ -323,7 +331,11 @@ export class GhostSubscriptionGateway {
     // Buffered events are bound to one install. A changed/revoked recipient consumes
     // the entry without delivery, so later approval cannot replay stale state.
     const recipient = this.contentRecipients.get(evt);
-    const live = recipient && 'topic' in evt ? this.liveRecipient(ghostId, recipient, evt.topic, true) : null;
+    const nativeRecovery = 'topic' in evt && evt.topic === 'native-recovery';
+    const live = nativeRecovery
+      ? recipient?.enabled && ghostTaskEventApproved(recipient, 'native-recovery') && this.deps.isRunningInstall?.(recipient) ? recipient : null
+      : recipient && 'topic' in evt ? this.liveRecipient(ghostId, recipient, evt.topic, true) : null;
+    if (nativeRecovery && !live) return true;
     if (recipient && !live) return true;
     const payload = e.pendingDropped > 0 ? { ...evt, dropped: e.pendingDropped } : evt;
     try {
@@ -347,18 +359,19 @@ export class GhostSubscriptionGateway {
       e.pendingDropped += 1;
     }
     e.buffer.push(evt);
-    this.kickWake(ghost, e, ownerScope, 'topic' in evt && evt.topic === 'tool-execution');
+    this.kickWake(ghost, e, ownerScope, 'topic' in evt ? evt.topic : undefined);
   }
 
   /** 事件到达即按需拉起(去重:唤醒在途不重复 spawn),醒后顺序补投。 */
-  private kickWake(ghost: InstalledGhost, e: SubEntry, ownerScope: unknown, deferRunning = false): void {
+  private kickWake(ghost: InstalledGhost, e: SubEntry, ownerScope: unknown, topic?: GhostSubscribeTopic): void {
     if (e.waking) return;
     if (!this.ownerScopeUsable(ownerScope)) {
       this.invalidateOwner(installedGhostStoragePart(ghost), e);
       return;
     }
     e.waking = true;
-    const ready = deferRunning && this.deps.isRunning(installedGhostStoragePart(ghost))
+    // A recovery notification alone must never start a stopped plugin.
+    const ready = topic === 'native-recovery' || (topic === 'tool-execution' && this.deps.isRunning(installedGhostStoragePart(ghost)))
       ? Promise.resolve() : this.deps.wake(ghost);
     void ready
       .then(() => {
