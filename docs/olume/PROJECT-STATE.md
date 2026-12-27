@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-12-27 第四十七批**　调度与整版预演专项已整合，清单 341 批、886 处检查。独立 Host、H5、云端和跨设备继续分组实施。[证据与边界](../upstream-parity/2026-12-26-v206/mainline.md#第四十七批)
+
 **2026-12-27 桌面 0.0.67**　[独立更新与发版记录](releases/README.md)。[Apple 芯片版](https://c.olume.cn/desktop-updates/darwin-arm64.html)已签名、公证、发布并完整回读。Windows 编译清单补丁 `9ff140e3c9` 通过 MSVC 目标检查，未打包或发布 EXE。H5、应用旧更新源及两个在线模型站点保持原样。
 
 **2026-12-26 里程碑准备**　已确认先交付桌面 0.0.66，整版试合和未完成模块单独推进。以 [长期规则 P23](HANDOVER.md#3-用户要求与长期工作原则) 及 [U01](iterations/release-readiness.md#整版试合与独立里程碑) 为准。

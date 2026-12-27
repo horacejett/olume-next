@@ -15,9 +15,10 @@
  */
 
 import { eq, desc, and, gte, isNull, isNotNull, inArray, notInArray, notExists, or, sql, type SQL } from 'drizzle-orm';
+import { DB_TRANSPORT_NOT_SENT } from '../localDb/client/DbTransport.js';
 import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { broadcastSessionPatched } from '../localDb/ipc/sessions.js';
+import { broadcastSessionPatched as broadcastPatch } from '../localDb/ipc/sessions.js';
 
 import type { Schedule, ScheduleRun, ScheduleStorage, ListFilter } from '@cindy/maker-scheduler';
 
@@ -366,8 +367,57 @@ function publicScheduleRunWhere() {
   return sql`${scheduleRuns.scheduleId} NOT IN (SELECT id FROM schedules WHERE source = 'bot')`;
 }
 
+const QUEUE_OVERLOAD_RETRY_DELAYS_MS = [100, 400] as const;
+
+function isRetryableQueueOverload(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error as { code?: unknown }).code === DB_TRANSPORT_NOT_SENT &&
+    error.message.startsWith('db worker RPC queue overloaded:')
+  );
+}
+
+const TERMINAL_RUN_STATUSES: ReadonlySet<ScheduleRun['status']> = new Set([
+  'success',
+  'failed',
+  'aborted',
+  'interrupted',
+  'skipped',
+]);
+
+function isTerminalRunPatch(patch: Partial<ScheduleRun>): boolean {
+  return patch.status !== undefined && TERMINAL_RUN_STATUSES.has(patch.status);
+}
+
 export class DrizzleScheduleStorage implements ScheduleStorage {
-  constructor(private readonly getDb: () => SchedulerDrizzleDb) {}
+  constructor(
+    private readonly getDb: () => SchedulerDrizzleDb,
+    private readonly broadcastSessionPatched: typeof broadcastPatch = broadcastPatch,
+    private readonly assertWrite?: () => void,
+  ) {}
+
+  protected admitWrite(): void {
+    this.assertWrite?.();
+  }
+
+  private async withQueueOverloadRetry<T>(
+    db: SchedulerDrizzleDb,
+    operation: (db: SchedulerDrizzleDb) => PromiseLike<T> | T,
+    beforeRetry?: () => void,
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await operation(db);
+      } catch (error) {
+        const delayMs = QUEUE_OVERLOAD_RETRY_DELAYS_MS[attempt];
+        if (delayMs === undefined || !isRetryableQueueOverload(error)) throw error;
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, delayMs);
+        });
+        beforeRetry?.();
+      }
+    }
+  }
 
   private sidebarIndexGeneration = 0;
   private sidebarIndexCache: {
@@ -438,6 +488,10 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
 
   async get(id: string): Promise<Schedule | null> {
     const db = this.getDb();
+    return this.withQueueOverloadRetry(db, (current) => this.readSchedule(current, id));
+  }
+
+  private async readSchedule(db: SchedulerDrizzleDb, id: string): Promise<Schedule | null> {
     const [row] = await db.select().from(schedules).where(eq(schedules.id, id)).limit(1);
     return row ? scheduleToCamel(row) : null;
   }
@@ -500,10 +554,21 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       ) : undefined,
     );
     if (Object.keys(setObj).length === 0) {
-      const [current] = await db.select().from(schedules).where(where).limit(1);
+      const [current] = expected
+        ? await this.withQueueOverloadRetry(db, (queryDb) =>
+            queryDb.select().from(schedules).where(where).limit(1),
+          )
+        : await db.select().from(schedules).where(where).limit(1);
       return current ? scheduleToCamel(current) : null;
     }
-    const [updated] = await db.update(schedules).set(setObj).where(where).returning();
+    this.admitWrite();
+    const [updated] = expected
+      ? await this.withQueueOverloadRetry(
+          db,
+          (current) => current.update(schedules).set(setObj).where(where).returning(),
+          () => this.admitWrite(),
+        )
+      : await db.update(schedules).set(setObj).where(where).returning();
     if (!updated) return null;
     this.bumpSidebarIndexCache();
     return scheduleToCamel(updated);
@@ -576,8 +641,17 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
 
   async insertRun(run: ScheduleRun): Promise<ScheduleRun> {
     const db = this.getDb();
-    await db.insert(scheduleRuns).values(scheduleRunCreateToRow(run));
-    const [row] = await db.select().from(scheduleRuns).where(eq(scheduleRuns.id, run.id)).limit(1);
+    this.admitWrite();
+    await this.withQueueOverloadRetry(
+      db,
+      async (current) => {
+        await current.insert(scheduleRuns).values(scheduleRunCreateToRow(run));
+      },
+      () => this.admitWrite(),
+    );
+    const [row] = await this.withQueueOverloadRetry(db, (current) =>
+      current.select().from(scheduleRuns).where(eq(scheduleRuns.id, run.id)).limit(1),
+    );
     if (!row) {
       throw new Error(`DrizzleScheduleStorage: insertRun verify failed for id=${run.id}`);
     }
@@ -588,32 +662,53 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
   async updateRun(id: string, patch: Partial<ScheduleRun>): Promise<ScheduleRun | null> {
     const db = this.getDb();
     const setObj = scheduleRunPatchToRow(patch);
+    const retry = isTerminalRunPatch(patch);
+    const readRow = (current: SchedulerDrizzleDb) =>
+      current.select().from(scheduleRuns).where(eq(scheduleRuns.id, id)).limit(1);
     if (Object.keys(setObj).length === 0) {
-      const [row] = await db.select().from(scheduleRuns).where(eq(scheduleRuns.id, id)).limit(1);
+      const [row] = await readRow(db);
       return row ? scheduleRunToCamel(row) : null;
     }
-    await db.update(scheduleRuns).set(setObj).where(eq(scheduleRuns.id, id));
-    const [row] = await db.select().from(scheduleRuns).where(eq(scheduleRuns.id, id)).limit(1);
-    // 联动:run 终态落 finishedAt 时,把绑定 session 的 updatedAt 一并推到该时刻。
-    // 侧栏时间轴统一读 sessions.updatedAt,"任务结束"作为一次会话被推进的动作,
-    // 必须进入这个时间轴 —— 否则用户看到的会话时间在 run 结束后停在 fire 触发那刻,
-    // 与"刚跑完一轮"直觉相悖(schedules.lastFinishedAt / schedule_runs.finishedAt
-    // 同一时刻写入,这里挑 run 侧作为唯一联动点,避免 schedule 侧再重复一次)。
-    if (patch.finishedAt !== undefined && row?.sessionId) {
-      await db
-        .update(sessions)
-        // 用 MAX 防止倒退：若另一路径（用户发送/clear）在 run 结束前已推进了
-        // updatedAt，不应该被 finishedAt 覆盖回旧值。
-        .set({ updatedAt: sql`MAX(${sessions.updatedAt}, ${patch.finishedAt})` })
-        .where(eq(sessions.id, row.sessionId));
-      // 双路广播（webContents.send + device-link tap）让本机和远端 renderer
-      // sessionsStore.patchLocal 就地更新 updatedAt，侧栏时间立即跳到"刚跑完"。
-      broadcastSessionPatched(row.sessionId, {
-        updatedAt: new Date(patch.finishedAt).toISOString(),
+    this.admitWrite();
+    const writeRow = async (current: SchedulerDrizzleDb) => {
+      await current.update(scheduleRuns).set(setObj).where(eq(scheduleRuns.id, id));
+    };
+    if (retry) {
+      await this.withQueueOverloadRetry(db, writeRow, () => this.admitWrite());
+    } else {
+      await writeRow(db);
+    }
+    const [row] = retry ? await this.withQueueOverloadRetry(db, readRow) : await readRow(db);
+    const skipSessionTouch = patch.status === 'failed' && patch.readAt !== undefined;
+    if (patch.finishedAt !== undefined && row?.sessionId && !skipSessionTouch) {
+      const finishedAt = patch.finishedAt;
+      const sessionId = row.sessionId;
+      this.admitWrite();
+      const touchSession = async (current: SchedulerDrizzleDb) => {
+        await current
+          .update(sessions)
+          .set({ updatedAt: sql`MAX(${sessions.updatedAt}, ${finishedAt})` })
+          .where(eq(sessions.id, sessionId));
+      };
+      if (retry) {
+        await this.withQueueOverloadRetry(db, touchSession, () => this.admitWrite());
+      } else {
+        await touchSession(db);
+      }
+      this.broadcastSessionPatched(sessionId, {
+        updatedAt: new Date(finishedAt).toISOString(),
       });
     }
     if (row) this.bumpSidebarIndexCache();
     return row ? scheduleRunToCamel(row) : null;
+  }
+
+  async hasFailureSinceSuccess(scheduleId: string, firedAt: number): Promise<boolean> {
+    const [row] = await this.getDb().select({ status: scheduleRuns.status }).from(scheduleRuns).where(sql`
+      schedule_id = ${scheduleId} AND fired_at <= ${firedAt}
+      AND status IN ('success', 'failed', 'interrupted')
+    `).orderBy(desc(scheduleRuns.firedAt), desc(scheduleRuns.finishedAt), desc(scheduleRuns.id)).limit(1);
+    return row?.status === 'failed' || row?.status === 'interrupted';
   }
 
   /** Same failure stays quiet until the existing recovery contract observes success. */

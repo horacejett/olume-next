@@ -226,8 +226,9 @@ export interface PluginAutomationHostCheck {
 
 export interface PreRunHookRunResult {
   automationHost?: PluginAutomationHostCheck;
-  checkSource?: 'plugin' | 'pr-status';
   checkSucceeded?: true;
+  recheckPending?: true;
+  checkSource?: 'plugin' | 'pr-status';
   nextCheckAt?: number;
   persistentBackoffUntil?: number;
   transientQuiet?: true;
@@ -423,12 +424,19 @@ export interface ListFilter {
 }
 
 export type SchedulerEvent =
-  | { type: 'fired'; scheduleId: string; runId: string; silent?: boolean }
+  | { type: 'fired'; scheduleId: string; runId: string; silent?: boolean; lastFiredAt?: number }
   | { type: 'completed'; scheduleId: string; runId: string; sessionId: string; silenced?: boolean }
   | { type: 'failed'; scheduleId: string; runId: string; error: string; sessionId?: string; silenced?: boolean }
   | { type: 'silenced'; scheduleId: string; runId: string; sessionId: string }
   | { type: 'notified'; scheduleId: string; runId: string; sessionId: string }
-  | { type: 'deferred'; scheduleId: string; runId: string; deferReason?: string; consecutiveDeferrals?: number }
+  | {
+      type: 'deferred';
+      scheduleId: string;
+      runId: string;
+      deferReason?: string;
+      consecutiveDeferrals?: number;
+      revertedFire?: { firedAt: number; lastFiredAt?: number };
+    }
   | {
       type: 'skipped';
       scheduleId: string;

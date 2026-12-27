@@ -482,3 +482,13 @@ gzip -dc "$d/audit/apply.tsv.gz" | grep '整组可应用待验收'
 - 上游与本地 `chatSocketLiveness.ts` 对象均为 `6dc9eb3ee277b8c20765fbc1691a2554ab4f6a45`。上游客户端接收 `ready.heartbeatSeconds`，监听 ping、pong 及业务帧。现有云端缺该字段且不发送周期心跳。旧端兼容路径只在未声明周期时发探测，云端补齐后自动回到上游机制。需等支持的旧服务退出及混用实测完成再移除兼容。
 - 新增合成旧库演练从 0.0.65 的 133 升至 136，重开无重复迁移。已在离线群内权限与 HTML 路径完成 173 项回归。部署与真实用户之间的传递另验。
 - H5 0.1.55 `67cc463fde` 已进入移动主线，样本待查 282 条，未部署。调度与插件协议 `9bfca76e7f`、整版合并演练工具 `cc8f13e56d` 于冻结后独立开发，均未装入本版。旧生产站点和在用 IM 未变更。
+
+## 第四十七批
+
+2026-12-27，在桌面 `acc42fc479` 上复核 GitHub 正式发布 [v0.1.206](https://github.com/makecindy/cindy/releases/tag/v0.1.206) 与标签 `ac1bb38cef`。207 至 210 均为预发布。原许可证及 NOTICE 保留。合入 `cc8f13e56d` 的[预演工具](merge-eval.md)和 `9bfca76e7f` 的调度与插件移植。后者涉及的 20 个文件在其父提交与整合前主线完全一致。
+
+- 用隔离对象缓存重新执行 `node scripts/evaluate-upstream-merge.mjs acc42fc479 olume-audit/v0.1.206 olume-audit/v0.1.184 <新目录> <缓存对象目录>`。无共同祖先，v184 仅作增量参考。10,630 条变更路径中有 3,377 条可直接取目标，预演共 5,995 条未合路径，含非增量冲突。按文件交集归为 166 组，其中两个无冲突组仍缺外部依赖。文件数不能用作功能完成率。
+- 调度保存沿用原账号与 DB 实例，重试再验准入。保留已迁移任务的暂停状态和插件审批。没有接入后台过期清理。插件评论新字段可选，既有回复仍可解析。上游收窄了删除结果，整合类型检查发现本地例行任务测试替身有 7 处调用类型不兼容，显式返回 undefined 后复测。
+- Node 22.22.3、pnpm 10.33.2。预演工具 node --test 5 项通过。调度和插件协议各执行 tsc -p tsconfig.json 与 vitest run，692 和 531 项通过。桌面 vitest run 选择 scheduler-host、maker-ipc/schedule、renderer/features/scheduler、olumeTapdbDisabled 和 olumeAnalyticsDisabled，1,064 项通过，1 项 Windows 专用用例跳过。routines 47 项通过。正式服务、用户数据、更新通道及发行版本均未改动。
+
+桌面全量类型检查已通过。例行任务测试替身沿用原有成功行为，无运行时代码变更。

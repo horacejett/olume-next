@@ -52,6 +52,7 @@ import type {
 } from '@cindy/maker-scheduler';
 import {
   BUILTIN_TEMPLATES,
+  resolveSystemTimezone,
   applyTemplateParams,
   stabilizePreRunHookForCreate,
   stabilizePreRunHookForUpdate,
@@ -306,7 +307,7 @@ function buildCreateScheduleInput(
     prompt: overrides.prompt ?? prompt,
     kind: overrides.kind ?? 'cron',
     cronExpr: requireString(overrides.cronExpr ?? template.cronExpr, 'cronExpr'),
-    timezone: requireString(overrides.timezone ?? template.timezone, 'timezone'),
+    timezone: requireString(overrides.timezone ?? template.timezone ?? resolveSystemTimezone(), 'timezone'),
     recurring: overrides.recurring ?? template.recurring ?? true,
     manual: overrides.manual,
     intervalMs: overrides.intervalMs,
