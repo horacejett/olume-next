@@ -28,6 +28,7 @@ export const REMOTE_VIEWER = {
 export interface RemoteViewerTarget {
   deviceId: string;
   name: string;
+  displayId?: string;
   /** 代输入 live view: only the window this waiting request is about (the host picks it). */
   handoff?: string;
 }
@@ -36,6 +37,15 @@ export interface RemoteViewerState {
   active: boolean;
   generation: number;
   resume?: boolean;
+  siblingDisplays?: string[];
+  ownedDisplays?: string[];
+  hasSiblingWindows?: boolean;
+  windowRole?: 'primary' | 'child';
+  dropTarget?: boolean;
+  activateDisplayId?: string;
+  activateDisplaySeq?: number;
+  audioOwner?: boolean;
+  preferences?: RemoteViewerPreferences;
 }
 export type RemoteViewerReply = { ok: true; result: unknown } | { ok: false; code: string };
 export interface RemoteViewerPreferences {
@@ -163,4 +173,15 @@ export interface RemoteDesktopViewerApi {
     action: 'settings' | 'enable' | 'disable' | 'unlock' | 'biometric',
     enabled?: boolean,
   ): Promise<RemoteViewerCredentialState>;
+  openDisplay?(
+    generation: number,
+    displayId: string,
+    position?: { screenX: number; screenY: number },
+  ): Promise<void>;
+  mergeDisplay?(generation: number, displayId: string): Promise<void>;
+  mergeAllDisplays?(generation: number): Promise<void>;
+  dragDisplayHover?(
+    generation: number,
+    position: { screenX: number; screenY: number } | null,
+  ): Promise<boolean>;
 }

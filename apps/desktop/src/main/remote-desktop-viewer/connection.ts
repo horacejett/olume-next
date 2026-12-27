@@ -33,6 +33,7 @@ import type { ViewerCredentials } from './credentials.js';
 
 /** After the window leaves the foreground, one last pass may still read the local clipboard. */
 const CLIPBOARD_GRACE_MS = 1000;
+const CLOSE_STOP_WAIT_MS = 1500;
 
 /** Main owns the target, account generation and lease for one lightweight viewer.
  * A destroyed/hidden window cannot leave late starts or inputs alive. No closeLink.
@@ -57,6 +58,7 @@ export class RemoteViewerConnection {
   private fileTransfer: { cancelled: boolean; progress?: number } | null = null;
   private lifecycle: Promise<void> | null = null;
   private caps: RemoteDesktopCapabilities | null = null;
+  private currentDisplayValue: { id: string; name: string } | null = null;
   private preferencesValue = { ...DEFAULT_VIEWER_PREFERENCES };
   private safetyState = new ViewerSafety();
   private clipboardProgress: number | null = null;
@@ -88,8 +90,64 @@ export class RemoteViewerConnection {
         display: string,
         value: RememberedViewerResolution | null,
       ): Promise<void>;
+      hasSiblingDesktop?(): boolean;
+      siblingState?(): {
+        siblingDisplays?: string[];
+        ownedDisplays?: string[];
+        hasSiblingWindows?: boolean;
+        windowRole?: 'primary' | 'child';
+        dropTarget?: boolean;
+        activateDisplayId?: string;
+        activateDisplaySeq?: number;
+        audioOwner?: boolean;
+      };
+      onDisplayChanged?(): void;
+      onPreferencesChanged?(): void;
     },
   ) {}
+  get currentDisplay(): { id: string; name: string } | null {
+    return this.currentDisplayValue;
+  }
+  get activeDisplayId(): string | null {
+    return this.currentDisplayValue?.id ?? this.target?.displayId ?? null;
+  }
+  get activeDisplayIds(): string[] {
+    const primary = this.activeDisplayId;
+    return primary ? [primary] : [];
+  }
+  get displayIds(): string[] {
+    return this.caps?.displays.map((display) => display.id) ?? [];
+  }
+  canOpenDisplay(displayId: string): boolean {
+    return (
+      this.active &&
+      this.isCurrentOwner() &&
+      Boolean(this.target && !this.target.handoff) &&
+      this.caps?.multiDisplay === true &&
+      this.caps.displays.some((display) => display.id === displayId)
+    );
+  }
+  displayName(displayId = this.activeDisplayId): string | null {
+    if (!displayId) return null;
+    if (this.currentDisplayValue?.id === displayId && this.currentDisplayValue.name.trim()) {
+      return this.currentDisplayValue.name.trim();
+    }
+    const found = this.caps?.displays.find((display) => display.id === displayId);
+    if (found?.name?.trim()) return found.name.trim();
+    return null;
+  }
+  applyExternalPreferences(value: RemoteViewerPreferences): void {
+    const reset = value.clipboardSync !== this.preferencesValue.clipboardSync;
+    const safetyChanged =
+      value.privacyScreen !== this.preferencesValue.privacyScreen ||
+      value.hostMute !== this.preferencesValue.hostMute;
+    const lifecycleChanged = value.lockOnExit !== this.preferencesValue.lockOnExit;
+    this.preferencesValue = { ...value };
+    if (safetyChanged || reset) this.safetyState.invalidate(reset);
+    if (lifecycleChanged && this.lease && this.active) {
+      void this.request(this.generation, { op: 'heartbeat', lease: this.lease });
+    }
+  }
   bind(target: RemoteViewerTarget): void {
     const owner = this.deps.owner();
     const sameScope =
@@ -103,17 +161,38 @@ export class RemoteViewerConnection {
     this.target = target;
     this.attempted = false;
     this.caps = null;
+    this.currentDisplayValue = null;
     this.preferencesValue = this.deps.preferences?.(target.deviceId) ?? {
       ...DEFAULT_VIEWER_PREFERENCES,
     };
     this.safetyState.invalidate(true);
   }
+  isCurrentOwner(): boolean {
+    return this.owner === this.deps.owner();
+  }
+  updateTargetName(name: string): void {
+    if (this.target) this.target = { ...this.target, name };
+  }
   snapshot(): RemoteViewerState {
+    const siblings = this.deps.siblingState?.();
     return {
       target: this.target,
       active: this.active,
       generation: this.generation,
       resume: this.attempted,
+      ...(siblings?.siblingDisplays ? { siblingDisplays: siblings.siblingDisplays } : {}),
+      ...(siblings?.ownedDisplays ? { ownedDisplays: siblings.ownedDisplays } : {}),
+      ...(siblings?.hasSiblingWindows ? { hasSiblingWindows: true } : {}),
+      ...(siblings?.windowRole ? { windowRole: siblings.windowRole } : {}),
+      ...(siblings?.dropTarget ? { dropTarget: true } : {}),
+      ...(siblings?.activateDisplayId && siblings.activateDisplaySeq
+        ? {
+            activateDisplayId: siblings.activateDisplayId,
+            activateDisplaySeq: siblings.activateDisplaySeq,
+          }
+        : {}),
+      ...(siblings?.audioOwner !== undefined ? { audioOwner: siblings.audioOwner } : {}),
+      ...(this.target ? { preferences: { ...this.preferencesValue } } : {}),
     };
   }
   setActive(active: boolean): void {
@@ -127,7 +206,10 @@ export class RemoteViewerConnection {
       if (this.active) this.deactivate();
       return;
     }
-    this.active = Boolean(this.target);
+    const next = Boolean(this.target);
+    const changed = this.active !== next;
+    this.active = next;
+    if (changed) this.deps.onDisplayChanged?.();
   }
   check(generation: number): void {
     if (
@@ -163,7 +245,7 @@ export class RemoteViewerConnection {
     this.lifecycle = tail;
     return pending;
   }
-  deactivate(lockScreen = false): void {
+  deactivate(lockScreen = false): Promise<void> {
     this.safetyState.invalidate();
     this.clipboardProgress = null;
     this.deps.credentials?.dispose();
@@ -173,6 +255,7 @@ export class RemoteViewerConnection {
       target = this.target,
       owner = this.owner;
     this.lease = null;
+    this.currentDisplayValue = null;
     this.mediaAttempt = null;
     this.controlling = false;
     this.wantsControl = false;
@@ -184,8 +267,9 @@ export class RemoteViewerConnection {
     // Their media peer belongs to the retired viewer; the outcome is unknown.
     for (const settle of [...this.channelRequests.values()])
       settle({ kind: 'error', code: 'INVOKE_TIMEOUT' });
-    if (lease && target && owner === this.deps.owner())
-      void this.serializeLifecycle(() =>
+    this.deps.onDisplayChanged?.();
+    if (target && owner === this.deps.owner() && lease) {
+      return this.serializeLifecycle(() =>
         this.deps.request(
           target.deviceId,
           { op: 'stop', lease, ...(lockScreen ? { lockScreen: true } : {}) },
@@ -193,7 +277,11 @@ export class RemoteViewerConnection {
             if (owner !== this.deps.owner()) throw new Error('DESKTOP_STOPPED');
           },
         ),
-      ).catch(() => {});
+      )
+        .then(() => undefined)
+        .catch(() => {});
+    }
+    return Promise.resolve();
   }
   async request(
     generation: number,
@@ -288,8 +376,26 @@ export class RemoteViewerConnection {
               throw new Error('DESKTOP_STOPPED');
             }
             this.lease = lease.lease;
+            this.currentDisplayValue =
+              lease.display && typeof lease.display.id === 'string'
+                ? { id: lease.display.id, name: lease.display.name ?? '' }
+                : null;
+            this.deps.onDisplayChanged?.();
           }
           this.check(generation);
+          if (
+            request.op === 'switchDisplay' &&
+            result &&
+            typeof result === 'object' &&
+            'display' in result &&
+            result.display &&
+            typeof result.display === 'object' &&
+            typeof (result.display as { id?: unknown }).id === 'string'
+          ) {
+            const switched = result.display as { id: string; name?: string };
+            this.currentDisplayValue = { id: switched.id, name: switched.name ?? '' };
+            this.deps.onDisplayChanged?.();
+          }
           if (
             controlGeneration === this.controlGeneration &&
             (confirmsControl ||
@@ -304,7 +410,13 @@ export class RemoteViewerConnection {
               result.controlling === true;
             if (wasControlling && !this.controlling) this.safetyState.invalidate();
           }
-          if (request.op === 'stop' && this.lease === request.lease) this.lease = null;
+          if (request.op === 'stop' && this.lease === request.lease) {
+            this.lease = null;
+            this.currentDisplayValue = null;
+            this.mediaAttempt = null;
+            this.deps.onDisplayChanged?.();
+          }
+
           return result;
         };
         const result = await (isStart || request.op === 'stop'
@@ -520,6 +632,7 @@ export class RemoteViewerConnection {
       const reset = value.clipboardSync !== this.preferencesValue.clipboardSync;
       this.preferencesValue = value;
       this.safetyState.invalidate(reset);
+      this.deps.onPreferencesChanged?.();
       if (patch.lockOnExit !== undefined && this.lease) {
         // Saving is local; a slow or failed sync must not leave the switch
         // showing the old value. Regular heartbeats also carry this policy.
@@ -563,6 +676,12 @@ export class RemoteViewerConnection {
       if (!this.deps.channel!(generation, id, request)) settle({ kind: 'relay' });
     });
     if (outcome.kind === 'result') return outcome.value;
+    if (
+      request.op === 'switchDisplay' &&
+      outcome.kind === 'error' &&
+      (outcome.code === 'INVALID_REQUEST' || outcome.code === 'DESKTOP_CHANNEL_UNSUPPORTED')
+    )
+      return this.deps.request(deviceId, request, check);
     if (outcome.kind === 'error') throw new Error(outcome.code);
     return this.deps.request(deviceId, request, check);
   }
@@ -697,13 +816,32 @@ export class RemoteViewerConnection {
   }
   close(generation: number): void {
     this.check(generation);
-    const lockScreen = this.preferencesValue.lockOnExit && this.caps?.lockOnExit === true;
-    // A start reply may arrive after close. Its own cleanup must retain the
-    // explicit exit policy even if this window has already opened a new target.
+    const lockScreen =
+      !this.target?.handoff &&
+      !this.deps.hasSiblingDesktop?.() &&
+      this.preferencesValue.lockOnExit &&
+      this.caps?.lockOnExit === true;
     if (this.starting) this.starting.lockScreen = lockScreen;
-    // Retire local authority now. Cleanup remains serialized with a later
-    // start for this peer, but its network outcome never gates window close.
-    this.deactivate(lockScreen);
+    void this.deactivate(lockScreen);
+  }
+  async closeAndWait(generation: number): Promise<void> {
+    this.check(generation);
+    const lockScreen =
+      !this.target?.handoff &&
+      !this.deps.hasSiblingDesktop?.() &&
+      this.preferencesValue.lockOnExit &&
+      this.caps?.lockOnExit === true;
+    if (this.starting) this.starting.lockScreen = lockScreen;
+    const stopping = this.deactivate(lockScreen);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      stopping,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, CLOSE_STOP_WAIT_MS);
+        timer.unref?.();
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
