@@ -27,7 +27,7 @@ import {
 } from '@cindy/model-providers';
 import { reconcileOutboundReasoningEffort } from './outbound-reasoning-effort.js';
 import { createPiProviderFetch, handlePiProviderRequest, invocationModelRecord, nativeBridgeApiKey, readBoundedResponseText, requiresNativeProviderAuth } from './pi-provider-transport.js';
-import { normalizeAgnesResponsesSearch, normalizeProviderRequest, normalizeMiniMaxResponsesReasoning, normalizeUnsupportedCodexWebSearch } from '@cindy/model-compat';
+import { compactOversizedCodexExec, normalizeAgnesResponsesSearch, normalizeProviderRequest, normalizeMiniMaxResponsesReasoning, normalizeUnsupportedCodexWebSearch } from '@cindy/model-compat';
 import { createCodexResponsesCompatibilityAdapter, sanitizeXaiTools, normalizeRepeatedResponseToolCallIdsFromBody, hasCacheOnlySearchProhibition, sanitizeByteDanceSeedTools, normalizeByteDanceSeedInput, sanitizeByteDanceSeedReasoning, normalizeStrictGatewayHistory, sanitizeDeepSeekV4CustomTools } from '@cindy/model-compat';
 import { peekGrokAccessToken } from './grok-oauth-login.js';
 import { bearerAccessTokenFromHeaders } from './chatgpt-bridge-auth-invalidation.js';
@@ -50,6 +50,8 @@ import { isClaudeSubscriptionProviderId, isXaiSubscriptionProviderId } from './s
 
 import {
   createAnthropicCompatProxy,
+  countInlineRequestImages,
+  recoverOversizedMessage,
   createActiveStripTransform,
   createEmptyResponsesAssistantMessageRecoveryRule,
   createEmptyResponsesAssistantOpaque500RecoveryRule,
@@ -522,6 +524,12 @@ function createArmedHttpRecoveryStripTransform(useUpstreamModel = false, onlyRea
 // 缓冲 + JSON.parse,该值同时是单请求的内存 / 解析停顿预算)。
 const CODEX_PROXY_MAX_REQUEST_BODY_BYTES = 128 * 1024 * 1024;
 const CODEX_ZSTD_RECOVERY_THRESHOLD_BYTES = 42 * 1024 * 1024;
+const CODEX_WEBSOCKET_MESSAGE_LIMIT_BYTES = 12 * 1024 * 1024;
+const CODEX_WEBSOCKET_MESSAGE_TARGET_BYTES = 8 * 1024 * 1024;
+
+function isFullCodexWebSocketReplay(body: unknown): boolean {
+  return isPlainObject(body) && !Object.prototype.hasOwnProperty.call(body, 'previous_response_id');
+}
 
 function stripUnverifiableWebSocketReasoning(body: unknown): Record<string, unknown> | null {
   if (!isPlainObject(body) || body.previous_response_id || !Array.isArray(body.input)) return null;
@@ -531,6 +539,16 @@ function stripUnverifiableWebSocketReasoning(body: unknown): Record<string, unkn
     && (typeof item.encrypted_content !== 'string' || item.encrypted_content.length === 0)
   ));
   return input.length === body.input.length ? null : { ...body, input };
+}
+
+export function shouldCompactCodexWebSocketFrame(message: Buffer, limitBytes = CODEX_WEBSOCKET_MESSAGE_LIMIT_BYTES): boolean {
+  if (message.length <= limitBytes) return false;
+  try {
+    const body: unknown = JSON.parse(message.toString('utf8'));
+    return isFullCodexWebSocketReplay(body);
+  } catch {
+    return false;
+  }
 }
 
 export type CodexProxyAuthInjection = 'oauth-bearer' | 'env-key' | 'provider-oauth';
@@ -3703,6 +3721,57 @@ async function createCodexProxyHandle(
     const decision = route(body, ctx);
     return decision instanceof Promise ? decision.then(uncompressed) : uncompressed(decision);
   };
+  const attachmentRecovery = createAttachmentRecovery(sessionIdFromHeaders);
+  const requestSizeController = createRequestSizeController(sessionIdFromHeaders, createInlineImagePreprocessor(), (headers, model) =>
+      providerContextForRequest(headers, model).providerId ?? guestProviderId
+        ?? gatewayProviderIdForRewrittenModel(model)
+        ?? ((frozenAuthInjection ?? getCodexProxyAuthInjection()) === 'oauth-bearer' ? 'openai' : 'xd'));
+  const fitWebSocketRequest = async (
+    request: Buffer,
+    parsed: unknown,
+    fullReplay: boolean,
+    ctx: { url: string; headers: Readonly<Record<string, string>> },
+    signal: AbortSignal,
+  ): Promise<Buffer> => {
+    // 每一帧单独绑定当前会话，与 HTTP 保持一致。异步处理后不能把原图存入已切换的账户。
+    const context = { reqId: 0, method: 'POST', url: ctx.url, headers: { ...ctx.headers } };
+    const recover = fullReplay && request.length > CODEX_WEBSOCKET_MESSAGE_LIMIT_BYTES
+      ? attachmentRecovery(context) : null;
+    try {
+      const controlled = await requestSizeController.control(request, 'responses', {
+        context, signal, route: requestSizeController.route?.(context, parsed) ?? {},
+        allowRemoval: fullReplay && requestSizeController.enabled?.() !== false,
+        triggerBytes: CODEX_WEBSOCKET_MESSAGE_LIMIT_BYTES,
+        targetBytes: CODEX_WEBSOCKET_MESSAGE_TARGET_BYTES,
+      });
+      if (controlled) {
+        request = controlled.body;
+        log.info('request size control applied', { reqId: 0, transport: 'websocket',
+          originalBytes: controlled.originalBytes, bytes: controlled.bytes,
+          removedImages: controlled.removedImages, reason: controlled.reason });
+      }
+    } catch (error) {
+      log.info('request size control skipped', { reqId: 0, reason: 'error', originalBytes: request.length,
+        imageCount: countInlineRequestImages(request, 'responses'), errorType: error instanceof Error ? 'Error' : typeof error });
+    }
+    if (!fullReplay || request.length <= CODEX_WEBSOCKET_MESSAGE_LIMIT_BYTES) return request;
+    let recovered: Buffer | null = null;
+    try {
+      recovered = recover
+        ? await recoverOversizedMessage(request, CODEX_WEBSOCKET_MESSAGE_TARGET_BYTES, body => recover(body, CODEX_WEBSOCKET_MESSAGE_TARGET_BYTES), signal)
+        : null;
+    } catch {
+      // 与上游一致，归档未成功时原样转发。
+    }
+    if (!recovered) {
+      log.warn('oversized websocket request forwarded unchanged', { bytes: request.length });
+      return request;
+    }
+    log.info('oversized websocket attachments preserved outside request', {
+      originalBytes: request.length, recoveredBytes: recovered.length,
+    });
+    return recovered;
+  };
   const handle = await createAnthropicCompatProxy({
     // 默认上游 = gateway(含 /v1)；普通模型 + oauth 由 routingTransform 覆盖到 ChatGPT。
     upstream: () => buildCodexGatewayBaseUrl(),
@@ -3753,14 +3822,28 @@ async function createCodexProxyHandle(
     },
     requestGuard: ctx => codexTextOnlyRequestGuard(isCodexTextOnly(selectedThreadIdFromHeaders(ctx.headers)), ctx, isChatGptUpstreamBase),
     // Accepted WebSockets route exclusively to CODEX_OAUTH_UPSTREAM (see resolver below).
-    webSocketTransforms: ctx => codexTextOnlyWebSocketTransforms(() => isCodexTextOnly(selectedThreadIdFromHeaders(ctx.headers)), true, message => {
+    webSocketTransforms: ctx => codexTextOnlyWebSocketTransforms(() => isCodexTextOnly(selectedThreadIdFromHeaders(ctx.headers)), true, async (message, signal) => {
       const body: unknown = JSON.parse(message.toString('utf8'));
       const context = providerContextForRequest(ctx.headers, isPlainObject(body) && typeof body.model === 'string' ? body.model : '');
       responsesAttemptsByThread.delete(selectedThreadIdFromHeaders(ctx.headers));
-      const restricted = restrictSubscriptionRequest(body, context.sessionId ?? guestSessionId, context.providerId ?? guestProviderId ?? 'openai');
+      const fastSessionId = context.sessionId ?? guestSessionId;
+      const fastProviderId = context.providerId ?? guestProviderId ?? 'openai';
+      const restricted = restrictSubscriptionRequest(body, fastSessionId, fastProviderId);
       const sanitizedReasoning = stripUnverifiableWebSocketReasoning(restricted ?? body) ?? restricted;
-      const next = shortenCodexCallIds(sanitizedReasoning ?? body) ?? sanitizedReasoning;
-      return next ? Buffer.from(JSON.stringify(next)) : message;
+      const replay = shortenCodexCallIds(sanitizedReasoning ?? body) ?? sanitizedReasoning;
+      const next = compactOversizedCodexExec(replay ?? body) ?? replay;
+      const request = next ? Buffer.from(JSON.stringify(next)) : message;
+      const fullReplay = isFullCodexWebSocketReplay(body);
+      let fitted = await fitWebSocketRequest(request, next ?? body, fullReplay, ctx, signal);
+      if (fastSessionId && sessionIdFromHeaders(ctx.headers) !== fastSessionId) {
+        throw new Error('CODEX_WEBSOCKET_ACCESS_REVOKED');
+      }
+      if (restricted === null && restrictSubscriptionRequest(body, fastSessionId, fastProviderId) !== null) {
+        const fittedParsed: unknown = JSON.parse(fitted.toString('utf8'));
+        const lateRestricted = restrictSubscriptionRequest(fittedParsed, fastSessionId, fastProviderId);
+        if (lateRestricted !== null) fitted = Buffer.from(JSON.stringify(lateRestricted));
+      }
+      return fitted;
     }),
     rewriteErrorResponse: guestProviderId ? undefined : rewriteCodexBudgetResponse,
     transformResponse: (ctx) => {
@@ -3813,11 +3896,8 @@ async function createCodexProxyHandle(
     ),
     maxRequestBodyBytes: CODEX_PROXY_MAX_REQUEST_BODY_BYTES,
     zstdRecoveryThresholdBytes: CODEX_ZSTD_RECOVERY_THRESHOLD_BYTES,
-    oversizedRequestRecovery: createAttachmentRecovery(sessionIdFromHeaders),
-    requestSizeController: createRequestSizeController(sessionIdFromHeaders, createInlineImagePreprocessor(), (headers, model) =>
-      providerContextForRequest(headers, model).providerId ?? guestProviderId
-        ?? gatewayProviderIdForRewrittenModel(model)
-        ?? ((frozenAuthInjection ?? getCodexProxyAuthInjection()) === 'oauth-bearer' ? 'openai' : 'xd')),
+    oversizedRequestRecovery: attachmentRecovery,
+    requestSizeController,
     debugDumpRequestBody: process.env.XDT_PROXY_DUMP_REQUEST_BODY === '1',
     recoveryRules: [...CODEX_BODY_RECOVERY_RULES, emptyResponsesAssistantOpaque500RecoveryRule, createResponsesCumulativeAudioRecoveryRule(), createCodexWebSearchDialectRecoveryRule()],
     logger: log,

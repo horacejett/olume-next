@@ -2920,6 +2920,115 @@ describe('codex proxy host', () => {
     expect(mockState.stripNonAnthropicFields).toHaveBeenCalledWith(body, { url: '/responses' });
   });
 
+  it('fits an oversized WebSocket request under the upstream message limit before forwarding', async () => {
+    const host = await freshCodexProxyHost();
+    mockState.createAnthropicCompatProxy.mockResolvedValueOnce({
+      url: 'http://127.0.0.1:43210',
+      dispose: vi.fn(async () => undefined),
+    });
+    const { recoverInlineAttachments, controlRequestSize } = await vi.importActual<typeof import('@cindy/anthropic-compat-proxy')>('@cindy/anthropic-compat-proxy');
+    const createRequestSizeController: typeof import('../oversized-attachment-recovery.js').createRequestSizeController = (_resolveSession, preprocessor) => ({
+      enabled: () => process.env.XDT_REQUEST_SIZE_CONTROL_DISABLE !== '1',
+      format: ctx => ctx.url.includes('/responses') ? 'responses' : ctx.url.includes('/messages') ? 'anthropic' : ctx.url.includes('/chat/completions') ? 'chat' : null,
+      control: (body, format, policy) => controlRequestSize(body, format, { ...policy, preprocessor, modelFamily: 'gpt' }, async () => '/tmp/preserved.png'),
+    });
+    const recovery = await import('../oversized-attachment-recovery.js');
+    const factory = vi.spyOn(recovery, 'createRequestSizeController').mockImplementationOnce(createRequestSizeController);
+    const archive = vi.spyOn(recovery, 'createAttachmentRecovery').mockImplementationOnce(() => () => (body, target) =>
+      recoverInlineAttachments(body, target, { prepare: async () => '/tmp/preserved.png', commit: async () => {} }));
+    try {
+      await host.ensureCodexProxyReady();
+    } finally {
+      factory.mockRestore();
+      archive.mockRestore();
+    }
+    const proxyOpts = mockState.createAnthropicCompatProxy.mock.calls[0][0] as {
+      webSocketTransforms: (ctx: { url: string; headers: Readonly<Record<string, string>> }) => { outbound: Transform };
+    };
+    const { createWebSocketMessageTransform } = await vi.importActual<typeof import('@cindy/anthropic-compat-proxy')>('@cindy/anthropic-compat-proxy');
+    const send = async (input: unknown[], previous_response_id?: string, tools?: unknown[]): Promise<Buffer> => {
+      const payload = Buffer.from(JSON.stringify({ ...(previous_response_id ? { previous_response_id } : {}), type: 'response.create', model: 'gpt-5.4', input, tools }));
+      const header = Buffer.alloc(14);
+      header[0] = 129; header[1] = 128 | 127; header.writeBigUInt64BE(BigInt(payload.length), 2);
+      const { outbound } = proxyOpts.webSocketTransforms({ url: '/backend-api/codex/responses', headers: {} });
+      const forwarded: Buffer[] = [];
+      outbound.on('data', chunk => forwarded.push(chunk));
+      const ended = once(outbound, 'end');
+      outbound.end(Buffer.concat([header, payload]));
+      await ended;
+      let message: Buffer = Buffer.alloc(0);
+      const reader = createWebSocketMessageTransform(true, decoded => { message = decoded; return decoded; });
+      reader.resume(); const read = once(reader, 'end'); reader.end(Buffer.concat(forwarded)); await read;
+      return message;
+    };
+    const image = { type: 'input_image', image_url: `data:image/png;base64,${Buffer.alloc(3 << 20, 1).toString('base64')}` };
+
+    const long = 'x'.repeat(86);
+    const exchange = [{ type: 'custom_tool_call', call_id: long }, { type: 'custom_tool_call_output', call_id: long }];
+    const replay = JSON.parse((await send(exchange)).toString()).input;
+    expect(replay[0].call_id.length).toBeLessThanOrEqual(64);
+    expect(replay[1].call_id).toBe(replay[0].call_id);
+    expect(JSON.parse((await send([exchange[1]], 'previous')).toString()).input).toEqual([exchange[1]]);
+
+    const exec = { type: 'custom', name: 'exec', description: 'x'.repeat(1_177_756) };
+    const forwarded = JSON.parse((await send(exchange, undefined, [exec])).toString());
+    expect(forwarded.tools[0].description).toContain('ALL_TOOLS');
+    expect(forwarded.tools[0].description.length).toBeLessThan(1_048_576);
+    expect(forwarded.input).toEqual(replay);
+
+    const ordinary = await send([image, image]);
+    expect(JSON.parse(ordinary.toString()).input).toEqual([image, image]);
+
+    const oversized = await send([image, image, image, image, image]);
+    expect(oversized.length).toBeLessThanOrEqual(12 << 20);
+    const input = JSON.parse(oversized.toString()).input;
+    expect(input[0]).toMatchObject({ type: 'input_text', text: expect.stringContaining('/tmp/preserved.png') });
+    expect(input.at(-1)).toEqual(image);
+
+    const tiny = { type: 'input_image', image_url: 'data:image/png;base64,YQ==' };
+    const first = await send(Array.from({ length: 51 }, () => tiny));
+    const extended = await send(Array.from({ length: 52 }, () => tiny));
+    expect(JSON.parse(first.toString()).input.filter((item: { type: string }) => item.type === 'input_image')).toHaveLength(22);
+    expect(JSON.parse(extended.toString()).input.filter((item: { type: string }) => item.type === 'input_image')).toHaveLength(23);
+    expect(extended.subarray(0, first.length - 2)).toEqual(first.subarray(0, -2));
+    const incremental = await send(Array.from({ length: 52 }, () => tiny), 'prior-response');
+    expect(JSON.parse(incremental.toString()).input).toEqual(Array.from({ length: 52 }, () => tiny));
+  });
+
+  it('does not forward an image frame after its session changed during attachment recovery', async () => {
+    const host = await freshCodexProxyHost();
+    mockState.createAnthropicCompatProxy.mockResolvedValueOnce({
+      url: 'http://127.0.0.1:43210', dispose: vi.fn(async () => undefined),
+    });
+    await host.ensureCodexProxyReady();
+    const { bindHostedAttachmentPreservation } = await import('../attachmentPreservation.js');
+    host.registerComposed('previous-session', 'same-thread', 'prompt');
+    const unbind = bindHostedAttachmentPreservation('previous-session', async () => {
+      host.unregister('previous-session');
+      host.registerComposed('next-session', 'same-thread', 'prompt');
+      return null;
+    });
+    try {
+      const { outbound } = mockState.createAnthropicCompatProxy.mock.calls[0][0].webSocketTransforms({
+        url: '/v1/responses', headers: { 'thread-id': 'same-thread' },
+      }) as { outbound: Transform };
+      const payload = Buffer.from(JSON.stringify({ type: 'response.create', model: 'gpt-5.4',
+        input: [{ type: 'input_image', image_url: 'data:image/png;base64,YQ==' }] }));
+      const header = Buffer.alloc(8);
+      header[0] = 129; header[1] = 128 | 126; header.writeUInt16BE(payload.length, 2);
+      const sent = vi.fn();
+      outbound.on('data', sent);
+      const error = once(outbound, 'error');
+      outbound.end(Buffer.concat([header, payload]));
+      expect((await error)[0].message).toContain('CODEX_WEBSOCKET_ACCESS_REVOKED');
+      expect(sent).not.toHaveBeenCalled();
+    } finally {
+      unbind();
+      host.unregister('previous-session');
+      host.unregister('next-session');
+    }
+  });
+
   it('only resolves the websocket upstream for the oauth-bearer spawn identity', async () => {
     const host = await freshCodexProxyHost();
     mockState.createAnthropicCompatProxy.mockResolvedValueOnce({

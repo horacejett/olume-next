@@ -11,6 +11,11 @@
  * 模拟订阅后端的 server。
  */
 import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { bindHostedAttachmentPreservation } from '../attachmentPreservation.js';
 import { createServer, request as httpRequest, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -383,6 +388,68 @@ describe('Codex cumulative tool audio recovery (#22104)', () => {
       await new Promise<void>(resolve => upstream.close(() => resolve()));
     }
   });
+});
+
+it('archives older images on WebSocket replay while preserving the first send, text analysis and incremental input', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'olume-image-replay-'));
+  const upstream = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  upstream.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, ws => {
+    ws.on('message', data => ws.send(data.toString()));
+  }));
+  const unbind = bindHostedAttachmentPreservation('session-replay', (signal, run) => run(async (bytes, mime, index) => {
+    const file = path.join(root, `${index}.${mime === 'image/webp' ? 'webp' : 'png'}`);
+    await writeFile(file, bytes, { signal });
+    return file;
+  }));
+  let socket: WebSocket | undefined;
+  try {
+    await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+    proxyUpstream.url = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+    setCodexProxyAuthInjection('oauth-bearer');
+    await ensureCodexProxyReady();
+    registerComposed('session-replay', 'thread-replay', 'PRODUCT_PROMPT');
+    const url = getCodexProxyEndpoint()!.replace(/^http/, 'ws');
+    const client = new WebSocket(`${url}/v1/responses`, { headers: { 'thread-id': 'thread-replay' } });
+    socket = client;
+    await once(client, 'open');
+    const send = async (input: unknown[], previous_response_id?: string) => {
+      const received = once(client, 'message');
+      client.send(JSON.stringify({ type: 'response.create', model: 'gpt-5.4', input, previous_response_id }));
+      return JSON.parse((await received)[0].toString()).input;
+    };
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).png().toBuffer();
+    const image = { type: 'input_image', image_url: `data:image/png;base64,${png.toString('base64')}` };
+    const first = { role: 'user', content: [image] };
+    const analysis = { role: 'assistant', content: [{ type: 'output_text', text: 'Red indicator' }] };
+    // 上游会压缩或转码图片，按解码后的像素检查首轮与回读结果。
+    const [initial] = await send([first]);
+    const sent = initial.content[0];
+    expect(sent.type).toBe('input_image');
+    const payload = Buffer.from(sent.image_url.split(',')[1], 'base64');
+    const pixels = await sharp(png).raw().toBuffer();
+    expect(await sharp(payload).raw().toBuffer()).toEqual(pixels);
+
+    const followUp = { role: 'user', content: Array.from({ length: 50 }, () => image) };
+    const replay = await send([first, analysis, followUp]);
+    const saved = path.join(root, sent.image_url.startsWith('data:image/webp;') ? '0.webp' : '0.png');
+    expect(replay[0].content[0]).toMatchObject({ type: 'input_text', text: expect.stringContaining(JSON.stringify(saved)) });
+    expect(await sharp(await readFile(saved)).raw().toBuffer()).toEqual(pixels);
+    expect(replay[1]).toEqual(analysis);
+    expect(replay[2].content.at(-1)).toEqual(sent);
+    const incremental = await send([first, followUp], 'previous');
+    expect(incremental).toEqual([initial, { role: 'user', content: Array.from({ length: 50 }, () => sent) }]);
+  } finally {
+    socket?.terminate();
+    for (const ws of wss.clients) ws.terminate();
+    unbind();
+    unregister('session-replay');
+    await disposeCodexProxy();
+    await new Promise<void>(resolve => wss.close(() => resolve()));
+    upstream.closeAllConnections();
+    await new Promise<void>(resolve => upstream.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 describe('codex body recovery after WebSocket → HTTP fallback', () => {
