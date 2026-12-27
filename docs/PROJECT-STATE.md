@@ -1,5 +1,7 @@
 # 云服务状态
 
+**2026-12-28 审核兼容版本**　3d8a385d09，默认冻结规则变更。见[兼容切换](upstream-parity/cloud-v206/private-join.md#兼容切换)。现网尚未切换。
+
 **2026-12-28 私有群**　[入群申请与回退边界](upstream-parity/cloud-v206/private-join.md)。代码 0c4a6e2103，隔离验证 584 项通过，正式服务仍为 0.1.55，未对现网群开放审核。
 
 **2026-12-28 00:41 正式运行**　[独立 BOT 交接](upstream-parity/cloud-v206/guarded-cli.md#生产交接结果)完成，0.1.55-4cbdccb18 已运行，回退预检通过。[独立公共目录](upstream-parity/cloud-v206-model/public-catalog.md#生产路由)已接通，H5 0.1.70 已部署。后续切换 BOT 前先按[维护顺序](../deploy/README.md#独立公共模型目录)摘下独立目录路由并验证站点摘要。模型网关 0.1.54-305d39f819，登录 0.1.49-75d9fe63。
