@@ -47,3 +47,8 @@ it('does not submit a drop if Electron cannot resolve a file', () => {
   })).toThrow('invalid file');
   expect(adapter.invoke).not.toHaveBeenCalled();
 });
+
+it('queries only the link of the current viewer generation', async () => {
+  await adapter.viewer!.linkDirect!(7);
+  expect(adapter.invoke).toHaveBeenCalledExactlyOnceWith(REMOTE_VIEWER.LINK, 7);
+});

@@ -1296,6 +1296,17 @@ export class RemoteDesktopViewerWindows {
       }
       return result;
     });
+    ipcMain.handle(REMOTE_VIEWER.LINK, (event, generation) => {
+      const entry = this.entry(event);
+      let peerDeviceId: string;
+      try {
+        peerDeviceId = entry.connection.peer(generation);
+      } catch {
+        return false;
+      }
+      // The active peer connection is already filtered by owner, session and scope.
+      return hasDirectDesktopFilePath(peerDeviceId);
+    });
     ipcMain.handle(REMOTE_VIEWER.RESIZE, (event, generation, width, height) => {
       const entry = this.entry(event);
       entry.connection.check(generation);

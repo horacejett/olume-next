@@ -9,11 +9,14 @@ import {
   ZoomIn,
   ZoomOut,
   X,
+  Info,
   Monitor,
   createLucideIcon,
 } from 'lucide-react';
 import {
+  REMOTE_DESKTOP_CONNECTION_ROUTES,
   REMOTE_DESKTOP_VIDEO_QUALITIES,
+  type RemoteDesktopConnectionRoute,
   type RemoteDesktopDisplayMode,
   type RemoteDesktopVideoQuality,
 } from '@cindy/device-link';
@@ -73,6 +76,12 @@ const ASPECT_LABELS = {
   window: 'remoteDesktop.viewer.aspectWindow',
   current: 'remoteDesktop.viewer.aspectCurrent',
 } as const;
+
+const ROUTE_LABELS = {
+  auto: 'remoteDesktop.viewer.routeAuto',
+  direct: 'remoteDesktop.viewer.routeDirect',
+  relay: 'remoteDesktop.viewer.routeRelay',
+} as const satisfies Record<RemoteDesktopConnectionRoute, string>;
 
 const CONNECTION_INFO_STORAGE_KEY = 'remoteDesktop.viewer.showConnectionInfo';
 
@@ -1222,6 +1231,30 @@ export function RemoteDesktopViewerWindow() {
               {preference('hostMute')}
             </div>
             <div className="remote-viewer-panel-section">
+              <FormField
+                label={t('remoteDesktop.viewer.connectionRoute')}
+                labelAction={<SettingHelp text={t('remoteDesktop.viewer.connectionRouteHint')} />}
+                hint={
+                  state?.preferences.connectionRoute === 'relay' && state.turnAvailable === false
+                    ? t('remoteDesktop.viewer.connectionRouteRelayUnavailable')
+                    : undefined
+                }
+                className="remote-viewer-field"
+              >
+                {() => (
+                  <SegmentedControl
+                    fullWidth
+                    aria-label={t('remoteDesktop.viewer.connectionRoute')}
+                    disabled={!state?.ready || state.closing}
+                    value={state?.preferences.connectionRoute ?? 'auto'}
+                    options={REMOTE_DESKTOP_CONNECTION_ROUTES.map((value) => ({
+                      value,
+                      label: t(ROUTE_LABELS[value]),
+                    }))}
+                    onValueChange={(route) => controller.current?.connectionRoute(route)}
+                  />
+                )}
+              </FormField>
               <label className="remote-viewer-toggle-row" htmlFor="viewer-show-connection-info">
                 <span>{t('remoteDesktop.viewer.showConnectionInfo')}</span>
                 <Switch
@@ -1787,6 +1820,22 @@ function ViewerPanel({
         {children}
       </PopoverContent>
     </Popover>
+  );
+}
+
+function SettingHelp({ text }: { text: string }) {
+  return (
+    <Tip text={text}>
+      <Button
+        variant="secondary"
+        tone="quiet"
+        size="xs"
+        className="w-6 shrink-0 px-0 text-[var(--text-secondary)]"
+        aria-label={text}
+      >
+        <Info size={14} />
+      </Button>
+    </Tip>
   );
 }
 

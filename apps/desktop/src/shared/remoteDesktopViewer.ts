@@ -1,10 +1,11 @@
-import type { ClipboardSyncIntent, DesktopVideoIceConfig, RemoteDesktopRequest } from '@cindy/device-link';
+import type { ClipboardSyncIntent, DesktopVideoIceConfig, RemoteDesktopConnectionRoute, RemoteDesktopRequest } from '@cindy/device-link';
 
 export const REMOTE_VIEWER = {
   OPEN: 'remote-desktop-viewer:open',
   STATE: 'remote-desktop-viewer:state',
   REQUEST: 'remote-desktop-viewer:request',
   ICE: 'remote-desktop-viewer:ice',
+  LINK: 'remote-desktop-viewer:link',
   CLIPBOARD: 'remote-desktop-viewer:clipboard',
   CLOSE: 'remote-desktop-viewer:close',
   CLOSE_REQUESTED: 'remote-desktop-viewer:close-requested',
@@ -54,6 +55,7 @@ export interface RemoteViewerPreferences {
   hostMute: boolean;
   clipboardSync: boolean;
   lockOnExit: boolean;
+  connectionRoute: RemoteDesktopConnectionRoute;
 }
 export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
   audio: true,
@@ -61,6 +63,7 @@ export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
   hostMute: false,
   clipboardSync: false,
   lockOnExit: false,
+  connectionRoute: 'auto',
 };
 export interface RemoteViewerSafety {
   privacyActive: boolean;
@@ -136,6 +139,7 @@ export interface RemoteDesktopViewerApi {
     mediaAttempt?: string,
   ): Promise<unknown>;
   ice(generation: number, mediaAttempt: string, direct?: boolean): Promise<DesktopVideoIceConfig>;
+  linkDirect?(generation: number): Promise<boolean>;
   files?(generation: number, action: 'copy' | 'paste' | 'download' | 'cancel' | 'resume' | {
     files: File[];
     point: { x: number; y: number };

@@ -590,6 +590,7 @@ it.each([true, false])(
         hostMute: false,
         clipboardSync: false,
         lockOnExit: true,
+        connectionRoute: 'auto',
       }),
       credentials: { dispose, run: vi.fn() },
     });
@@ -933,6 +934,17 @@ describe('requests carried by the viewer window’s media data channel', () => {
     f.refuse();
     await f.connection.request(f.generation, { op: 'displayModes', lease: 'lease' });
     expect(relayed(f.relay, 'displayModes')).toBe(2);
+  });
+
+  it('carries heartbeats only after the host advertises signaling continuity', async () => {
+    const f = channelFixture(true, true);
+    await f.start();
+    const heartbeat = f.connection.request(f.generation, { op: 'heartbeat', lease: 'lease' });
+    await vi.waitFor(() => expect(f.carried).toHaveLength(1));
+    expect(f.carried[0].request).toMatchObject({ op: 'heartbeat', lease: 'lease' });
+    f.reply(0, { kind: 'result', value: { controlling: false } });
+    await expect(heartbeat).resolves.toMatchObject({ ok: true });
+    expect(relayed(f.relay, 'heartbeat')).toBe(0);
   });
 
   it('never routes requests outside the channel list or to a host without support', async () => {

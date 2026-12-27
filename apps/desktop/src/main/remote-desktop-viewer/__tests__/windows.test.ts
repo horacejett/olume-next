@@ -6,6 +6,7 @@ const fixture = vi.hoisted(() => ({
   calls: [] as any[],
   owner: 'a:1',
   lockOnExit: false,
+  direct: vi.fn((_device: string) => false),
   loadIce: vi.fn(async (_peerDeviceId?: string) => ({ kind: 'stun' as const })),
   debug: vi.fn(),
 }));
@@ -32,6 +33,7 @@ vi.mock('../preferences', () => ({
     hostMute: false,
     clipboardSync: false,
     lockOnExit: fixture.lockOnExit,
+    connectionRoute: 'auto',
   }),
   writeViewerPreferences: async (_target: string, patch: object) => ({
     audio: true,
@@ -39,12 +41,13 @@ vi.mock('../preferences', () => ({
     hostMute: false,
     clipboardSync: false,
     lockOnExit: fixture.lockOnExit,
+    connectionRoute: 'auto',
     ...patch,
   }),
 }));
 vi.mock('../../i18n', () => ({ t: (s: string) => s }));
 vi.mock('../../device-link/index', () => ({
-  hasDirectDesktopFilePath: () => false,
+  hasDirectDesktopFilePath: fixture.direct,
   getSelfDeviceId: () => 'local',
   getDeviceLinkStatus: () => 'online',
   getUnresponsiveDeviceIds: () => ['a'],
@@ -389,7 +392,18 @@ it('rejects subframes and stale window/account generations even with a valid cha
     }),
   ).rejects.toThrow('Invalid viewer');
   const state = call(REMOTE_VIEWER.STATE, a);
+  expect(() => fixture.handlers.get(REMOTE_VIEWER.LINK)!({
+    sender: a.webContents, senderFrame: {},
+  }, state.generation)).toThrow('Invalid viewer');
+  fixture.direct.mockClear().mockReturnValueOnce(true);
+  expect(call(REMOTE_VIEWER.LINK, a, state.generation, 'other')).toBe(true);
+  expect(fixture.direct).toHaveBeenCalledExactlyOnceWith('a');
+  expect(call(REMOTE_VIEWER.LINK, a, state.generation + 1)).toBe(false);
+  expect(fixture.direct).toHaveBeenCalledTimes(1);
+  expect(call(REMOTE_VIEWER.LINK, a, state.generation)).toBe(false);
   fixture.owner = 'b:2';
+  expect(call(REMOTE_VIEWER.LINK, a, state.generation)).toBe(false);
+  expect(fixture.direct).toHaveBeenCalledTimes(2);
   await expect(
     call(REMOTE_VIEWER.REQUEST, a, state.generation, { op: 'capabilities' }),
   ).rejects.toThrow('DESKTOP_STOPPED');

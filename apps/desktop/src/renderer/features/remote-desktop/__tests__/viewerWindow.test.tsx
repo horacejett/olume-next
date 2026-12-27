@@ -25,6 +25,7 @@ const lifecycle = vi.hoisted(() => ({
   dragDisplayHover: vi.fn(async (_pos: { screenX: number; screenY: number } | null) => false),
   settings: vi.fn(),
   preference: vi.fn(),
+  connectionRoute: vi.fn(),
   zoom: vi.fn(),
   fit: vi.fn(),
   actualSize: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock('../viewerController', async (importOriginal) => ({
     dragDisplayHover = lifecycle.dragDisplayHover;
     settings = lifecycle.settings;
     preference = lifecycle.preference;
+    connectionRoute = lifecycle.connectionRoute;
     zoom = lifecycle.zoom;
     fit = lifecycle.fit;
     actualSize = lifecycle.actualSize;
@@ -123,12 +125,14 @@ it.each(clipboardNotices)('shows %s briefly without retry', async (notice) => {
     receiveRate: null,
     settings: { fps: 30, quality: 'auto', audio: false },
     caps: null,
+    turnAvailable: null,
     preferences: {
       audio: true,
       privacyScreen: false,
       hostMute: false,
       clipboardSync: true,
       lockOnExit: false,
+      connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice, clipboardProgress: null },
     credential: null,
@@ -233,12 +237,14 @@ it('confirms toolbar and native exits, keeps cancellation connected, and discard
     latency: null,
     settings: { fps: 30, quality: 'auto', audio: true },
     ready: true,
+    turnAvailable: null,
     preferences: {
       audio: true,
       privacyScreen: false,
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
     receiveRate: null,
@@ -315,12 +321,14 @@ it('hides view-only controls and enables desktop actions only after control is c
   });
   render(<RemoteDesktopViewerWindow />);
   const state: ViewerSnapshot = {
+    turnAvailable: null,
     preferences: {
       audio: true,
       privacyScreen: false,
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
     receiveRate: null,
@@ -380,6 +388,7 @@ it('hides view-only controls and enables desktop actions only after control is c
       hostMute: true,
       clipboardSync: true,
       lockOnExit: true,
+      connectionRoute: 'auto',
     },
   };
   await act(async () => lifecycle.update?.(supported));
@@ -484,12 +493,14 @@ it.each([
   const view = render(<RemoteDesktopViewerWindow />);
   await act(async () =>
     lifecycle.update?.({
+      turnAvailable: null,
       preferences: {
         audio: true,
         privacyScreen: false,
         hostMute: false,
         clipboardSync: false,
         lockOnExit: false,
+        connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
       receiveRate: 142_000,
@@ -585,12 +596,14 @@ it('announces an active privacy screen without a banner or toolbar setting marke
   render(<RemoteDesktopViewerWindow />);
   await act(async () =>
     lifecycle.update?.({
+      turnAvailable: null,
       preferences: {
         audio: true,
         privacyScreen: true,
         hostMute: false,
         clipboardSync: true,
         lockOnExit: false,
+        connectionRoute: 'auto',
       },
       safety: { privacyActive: true, notice: null, clipboardProgress: null },
       receiveRate: null,
@@ -766,12 +779,14 @@ it('splits display size into a ratio choice and recommended resolutions for this
     latency: null,
     settings: { fps: 30, quality: 'auto', audio: false },
     ready: true,
+    turnAvailable: null,
     preferences: {
       audio: false,
       privacyScreen: false,
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
     receiveRate: null,
@@ -863,12 +878,14 @@ it('explains why a manual clipboard transfer failed and clears it on the next at
   render(<RemoteDesktopViewerWindow />);
   await act(async () =>
     lifecycle.update?.({
+      turnAvailable: null,
       preferences: {
         audio: true,
         privacyScreen: false,
         hostMute: false,
         clipboardSync: false,
         lockOnExit: false,
+        connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
       receiveRate: null,
@@ -969,12 +986,14 @@ it('shows a quick display switcher in the toolbar for multi-display desktop sess
         { id: 'd2', name: '', width: 1920, height: 1080 },
       ],
     },
+    turnAvailable: null,
     preferences: {
       audio: false,
       privacyScreen: false,
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
     receiveRate: null,
@@ -1088,12 +1107,14 @@ it('keeps fullscreen toolbar select tracking intact when display tabs unmount wi
         { id: 'd2', name: 'Side HD', width: 1920, height: 1080 },
       ],
     },
+    turnAvailable: null,
     preferences: {
       audio: false,
       privacyScreen: false,
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
     receiveRate: null,
@@ -1194,12 +1215,14 @@ it('shows one-click multi-display window action only when host supports multiDis
         { id: 'd2', name: 'Display 2', width: 1920, height: 1080 },
       ],
     },
+    turnAvailable: null,
     preferences: {
       audio: true,
       privacyScreen: false,
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
     receiveRate: null,
@@ -1447,12 +1470,14 @@ it('closes a Windows child display window directly back to main without disconne
           { id: 'd2', name: 'DELL U2719D (2)', width: 2560, height: 1440 },
         ],
       },
+      turnAvailable: null,
       preferences: {
         audio: true,
         privacyScreen: false,
         hostMute: false,
         clipboardSync: false,
         lockOnExit: false,
+        connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
       receiveRate: null,
@@ -1471,4 +1496,70 @@ it('closes a Windows child display window directly back to main without disconne
   fireEvent.click(returnCloseBtn);
   expect(closeSpy).toHaveBeenCalledWith(1);
   expect(screen.queryByText(i18n.t('remoteDesktop.viewer.confirmDisconnect'))).toBeNull();
+});
+
+it('switches connection route from Display & Sound and explains when relay has no TURN server', async () => {
+  await i18n.changeLanguage('zh-CN');
+  Object.assign(window, {
+    electronAPI: {
+      remoteDesktopViewer: {
+        onActive: () => () => {},
+        onLocale: () => () => {},
+        onCloseRequested: () => () => {},
+        state: async () => ({ generation: 1 }),
+        rendererReady: async () => {},
+        presentationReady: async () => {},
+        inputFocus: async () => {},
+      },
+    },
+  });
+  render(<RemoteDesktopViewerWindow />);
+  const base: ViewerSnapshot = {
+    preferences: {
+      audio: true,
+      privacyScreen: false,
+      hostMute: false,
+      clipboardSync: false,
+      lockOnExit: false,
+      connectionRoute: 'auto',
+    },
+    turnAvailable: null,
+    safety: { privacyActive: false, notice: null, clipboardProgress: null },
+    receiveRate: null,
+    videoQuality: null,
+    closing: false,
+    credential: null,
+    credentialBusy: false,
+    credentialNotice: null,
+    fittedDisplay: null,
+    target: { deviceId: 'host', name: 'Mac' },
+    ready: true,
+    controlling: false,
+    controlPending: false,
+    status: 'live',
+    error: null,
+    displayId: 'one',
+    transport: 'direct',
+    latency: null,
+    settings: { fps: 30, quality: 'auto', audio: false },
+    caps: null,
+  };
+  await act(async () => lifecycle.update?.(base));
+  fireEvent.click(screen.getByRole('button', { name: '影音' }));
+  const panel = within(screen.getByRole('dialog', { name: '影音' }));
+  expect(
+    panel.getByRole('button', { name: i18n.t('remoteDesktop.viewer.connectionRouteHint') }),
+  ).toBeDefined();
+  fireEvent.click(panel.getByRole('radio', { name: i18n.t('remoteDesktop.viewer.routeRelay') }));
+  expect(lifecycle.connectionRoute).toHaveBeenCalledExactlyOnceWith('relay');
+  await act(async () =>
+    lifecycle.update?.({
+      ...base,
+      preferences: { ...base.preferences, connectionRoute: 'relay' },
+      turnAvailable: false,
+    }),
+  );
+  expect(
+    panel.getByText(i18n.t('remoteDesktop.viewer.connectionRouteRelayUnavailable')),
+  ).toBeDefined();
 });

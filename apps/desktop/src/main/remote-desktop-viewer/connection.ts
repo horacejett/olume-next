@@ -2,7 +2,7 @@ import {
   handoffWindowCapabilities,
   isRemoteDesktopChannelRequest,
   parseRemoteDesktopRequest,
-  REMOTE_DESKTOP_CHANNEL_TIMEOUT_MS,
+  remoteDesktopChannelTimeoutMs,
   remoteDesktopVideoSettingsWire,
   isDesktopAttemptId,
   REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS,
@@ -219,6 +219,10 @@ export class RemoteViewerConnection {
       this.owner !== this.deps.owner()
     )
       throw new Error('DESKTOP_STOPPED');
+  }
+  peer(generation: number): string {
+    this.check(generation);
+    return this.target!.deviceId;
   }
   beginMedia(generation: number, attempt: unknown): string {
     this.check(generation);
@@ -666,7 +670,7 @@ export class RemoteViewerConnection {
     const outcome = await new Promise<RemoteViewerChannelOutcome>((resolve) => {
       const timer = setTimeout(
         () => settle({ kind: 'error', code: 'INVOKE_TIMEOUT' }),
-        REMOTE_DESKTOP_CHANNEL_TIMEOUT_MS,
+        remoteDesktopChannelTimeoutMs(request),
       );
       const settle = (value: RemoteViewerChannelOutcome) => {
         if (this.channelRequests.get(id) !== settle) return;

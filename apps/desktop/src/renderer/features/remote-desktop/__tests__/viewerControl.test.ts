@@ -780,6 +780,7 @@ const syncOn = async (clipboardSync: RemoteDesktopViewerApi['clipboardSync']) =>
         hostMute: false,
         clipboardSync: true,
         lockOnExit: false,
+        connectionRoute: 'auto',
       }),
     },
   });
@@ -796,7 +797,7 @@ it('uses the file bridge once per gesture and only replays plain paste when no f
     const files = vi.fn<NonNullable<RemoteDesktopViewerApi['files']>>().mockResolvedValue(true);
     const clipboardSync = vi.fn(async () => idle);
     await fixture(undefined, false, { caps: { desktopFiles: true, clipboardSync: true },
-      api: { files, clipboardSync, preferences: async () => ({ audio: true, privacyScreen: false, hostMute: false, clipboardSync: true, lockOnExit: false }) } });
+      api: { files, clipboardSync, preferences: async () => ({ audio: true, privacyScreen: false, hostMute: false, clipboardSync: true, lockOnExit: false, connectionRoute: 'auto' }) } });
     present();
     await vi.advanceTimersByTimeAsync(0);
     expect(runtime.receive.mock.calls.find(([m]) => m.type === 'init')?.[0]).toMatchObject({
@@ -922,6 +923,7 @@ it('a display switch that drops and regains control without a reconnect drops th
         hostMute: false,
         clipboardSync: true,
         lockOnExit: false,
+        connectionRoute: 'auto',
       }),
     },
   });
@@ -1474,6 +1476,64 @@ const channelFixture = async (caps: Record<string, unknown> = { channelRequests:
   return { ...f, channelReply, ask };
 };
 const control = { op: 'control', lease: 'lease', enabled: true };
+
+it('returns only the pending heartbeat to signaling when its media channel closes', async () => {
+  const f = await channelFixture({ channelRequests: true, signalingContinuity: true });
+  const channel = { epoch: 'lease', attemptId: 'video' };
+  runtime.post?.({ ...channel, type: 'iceConfig' });
+  runtime.post?.({ ...channel, type: 'streaming' });
+  f.ask(control, 'action');
+  f.ask({ op: 'heartbeat', lease: 'lease' }, 'beat');
+  runtime.post?.({ ...channel, type: 'channelClosed' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.channelReply).toHaveBeenCalledExactlyOnceWith(1, 'beat', { kind: 'relay' });
+  expect(f.heartbeat).not.toHaveBeenCalled();
+  runtime.post?.({ ...channel, type: 'channelReply', id: 'action', ok: true, result: { controlling: true } });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.channelReply).toHaveBeenLastCalledWith(1, 'action', { kind: 'result', value: { controlling: true } });
+});
+
+it('clears on a matching channel stop before the main process receives the reply', async () => {
+  const f = await channelFixture();
+  present();
+  f.ask(control);
+  const stopped = { type: 'channelReply', id: 'id-1', ok: false, error: 'DESKTOP_STOPPED' };
+  runtime.post?.({ ...stopped, epoch: 'previous' });
+  runtime.post?.({ ...stopped, epoch: 'lease', id: 'unknown' });
+  expect(snapshot.controlling).toBe(true);
+  runtime.receive.mockClear();
+  runtime.post?.({ ...stopped, epoch: 'lease' });
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'stop', preserveFrame: false });
+  expect(snapshot.status).toBe('stopped');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.channelReply).toHaveBeenCalledWith(1, 'id-1', { kind: 'error', code: 'DESKTOP_STOPPED' });
+});
+
+it('clears on a clipboard stop and ignores an old safety response on a new lease', async () => {
+  const safety = deferred<void>();
+  const current = deferred<void>();
+  let response = safety.promise;
+  const stopped = new Error('[PRECONDITION_FAILED] DESKTOP_STOPPED');
+  const f = await fixture(undefined, false, {
+    api: { safety: async () => { await response; throw stopped; } },
+  });
+  present();
+  const refresh = controller.refreshSafety();
+  f.clipboard.mockRejectedValueOnce(stopped);
+  await expect(controller.clipboard('copy')).rejects.toThrow(/^DESKTOP_STOPPED$/);
+  expect(snapshot.status).toBe('stopped');
+  response = current.promise;
+  controller.retry();
+  await vi.advanceTimersByTimeAsync(0);
+  present();
+  safety.resolve();
+  await refresh;
+  expect(snapshot.controlling).toBe(true);
+  current.resolve();
+  await controller.refreshSafety();
+  expect(snapshot.status).toBe('stopped');
+  expect(snapshot.controlling).toBe(false);
+});
 
 it('carries Main’s small requests over the live media data channel', async () => {
   const f = await channelFixture();
