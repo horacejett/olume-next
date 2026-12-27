@@ -17,7 +17,7 @@ const commit = "ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87";
 async function workerFixture(publicBaseUrl = "http://127.0.0.1:8793") {
   const bridge = mockAccountBridge();
   const h = await harness(undefined, { ...bridge.options, objects: { publicBaseUrl, allowLoopback: true } });
-  const { bot, human } = await setup(h);
+  const { bot, human, room: directId } = await setup(h);
   const dataDirectory = await realpath(h.root);
   await h.close();
   migrateBotStorage("import", dataDirectory);
@@ -52,7 +52,7 @@ async function workerFixture(publicBaseUrl = "http://127.0.0.1:8793") {
   });
   const room = "/conversations/" + id;
   const { token } = await start.host<{ token: string }>(room + "/invite-links", "POST", { operationId: randomUUID() });
-  return { ...start, open, id, room, token, human, bot };
+  return { ...start, open, id, room, token, human, bot, directId };
 }
 
 test("独立 BOT 入口使用行级库，审批关闭不改变受保护的旧链接，重启后可继续审批", async () => {
@@ -489,6 +489,7 @@ async function desktopSender(
     endpoint: started.url, preloadJournalRooms: false, current: () => true, self: () => human,
     api, changed: () => {}, resolveGroup: async (group: string) => group,
     groupSnapshot: (group: string) => api("/conversations/" + group + "/snapshot"),
+    directSnapshot: (room: string) => api("/conversations/" + room + "/snapshot"),
     snapshotNeedsConfirmation: () => false, localBot: () => undefined,
     media: media ?? { upload: async () => [] },
     runtime: media ? {
@@ -1006,4 +1007,36 @@ test.skipIf(!source)("v206 桌面跟进任务仅收到一次手机回复，主�
   expect(await tools.readMessages(query)).toMatchObject({ ok: true, messages: [{ id: first.id }], newest_seq: first.seq });
   expect(await tools.readMessages({ ...query, afterSeq: first.seq })).toMatchObject({ messages: [{ id: second.id }] });
   expect(await tools.readMessages({ ...query, afterSeq: second.seq })).toMatchObject({ messages: [] });
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面直聊回复显式关闭分工，手机省略字段，独立 BOT 均只入队一次", async () => {
+  const clients = await groupClients(true);
+  const { close, open, human, directId, bot } = await workerFixture();
+  await close();
+  const started = await open(true, true, true);
+  const { desktop, calls } = await desktopSender(started, human, clients);
+  // v206 chatServer.test.ts 的 opens, reads and answers a direct notification 用例，改走真实 HTTP。
+  const route = "/conversations/" + directId;
+  const input = { groupId: directId, conversationKind: "direct", text: "Received",
+    clientId: "direct-notice-reply", mentions: { all: false, botIds: [] } };
+  const sent = await desktop.sendMessage(input);
+  expect(sent).toMatchObject({ ok: true, messageId: expect.any(String) });
+  expect(await desktop.sendMessage(input)).toEqual(sent);
+  const posts = calls.filter(c => c.method === "POST");
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({ route: route + "/messages", body: {
+    content: [{ type: "text", text: "Received" }], deferExecution: false,
+  } });
+  expect(calls.some(c => c.route.endsWith("/plans"))).toBe(false);
+  const payload = posts[0]!.body as Record<string, unknown>;
+  await expect(started.guest(route + "/messages", "POST", payload)).rejects.toThrow("CONVERSATION_NOT_FOUND");
+  await started.close();
+  const resumed = await open();
+  expect(await resumed.host(route + "/messages", "POST", payload)).toMatchObject({ id: sent.messageId });
+  const mobile = clients.createChatServerClient(resumed.host);
+  const next = await mobile.send(directId, { ...input, text: "手机继续", clientId: randomUUID() });
+  expect(await resumed.host(route + "/executions")).toMatchObject([
+    { status: "queued", bot_id: bot, source_message_id: sent.messageId },
+    { status: "queued", bot_id: bot, source_message_id: next.id },
+  ]);
 }, 30_000);

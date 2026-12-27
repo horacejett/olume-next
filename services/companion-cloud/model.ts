@@ -2154,7 +2154,9 @@ export function createModel(
           return once(o, a, route, b, () => {
             requireValue(
               Object.keys(b).every((k) =>
-                ["operationId", "content", "mentions"].includes(k),
+                // v206 桌面直聊显式传 false，手机省略。直聊仍不接受延期或群分工。
+                ["operationId", "content", "mentions"].includes(k) ||
+                (k === "deferExecution" && b.deferExecution === false),
               ),
               501,
               "UNSUPPORTED_CAPABILITY",

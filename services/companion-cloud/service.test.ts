@@ -127,6 +127,17 @@ test("Given 镜像历史 When 重试、重新打开磁盘与分页 Then 无重�
   ).data;
   expect(second).toHaveLength(5);
 });
+test("直聊接受显式关闭分工，拒绝延期和非布尔值", async () => {
+  const h = await harness();
+  const { room } = await setup(h);
+  const route = "/conversations/" + room + "/messages";
+  const send = (deferExecution: unknown) => h.call(route, "POST", {
+    operationId: randomUUID(), content: [{ type: "text", text: "请确认" }], deferExecution,
+  });
+  for (const value of [true, null, 0, "false"]) expect((await send(value)).status).toBe(501);
+  expect((await send(false)).status).toBe(200);
+  expect((await h.call(route)).data).toHaveLength(1);
+});
 test("Given 一对一排队 When 领取、续租、重复完成 Then 仅主力设备领取一次且完成不追加假回复", async () => {
   const h = await harness();
   const { bot, room } = await setup(h);
