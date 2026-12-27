@@ -6535,6 +6535,28 @@
           "assert.deepEqual(statuses, [200, 304, 200]);"
         ]
       ]
+    },
+    {
+      "id": "bc65a71f48e9fcdf8a5f20ed16e893bc9347d530",
+      "name": "Codex API 本机能力回填、订阅隔离和用户编辑保护",
+      "entries": [
+        [
+          "packages/maker-core/src/agents/codex/index.ts",
+          "if (options?.onModelsListed) await options.onModelsListed(models);"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "setCodexApiModelProbe(() => { void apiModelBackfill.request(); });"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/codex-api-model-capabilities.ts",
+          "export function codexApiModelMetadata("
+        ],
+        [
+          "apps/desktop/src/main/maker-host/active-catalog.ts",
+          "export function setCodexApiModelCapabilities("
+        ]
+      ]
     }
   ],
   "ports": {
@@ -6680,7 +6702,7 @@
         "packages/responses-chat-bridge"
       ],
       "state": "open",
-      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。 已接本机隐藏供应商及折叠选择，远程团队已接执行电脑选择与本机隐藏供应商的显式选模，真实双机和第三台设备仍待验。 已接本机独立 Codex 订阅刷新并复核账号切换，真实账号池、跨 Host 清单与执行待验。 代理支持可确认对应关系的重复工具回执重试，已验本机 HTTP 和 SSE。 本机 Ollama 安装、启动及取消已有回环证据。 已接空消息、音频与压缩请求恢复及订阅计划时效。 已接 Codex 预算拒绝分流、语音目录与媒体协议。第三方预设执行、实时语音仍需单列验收。 补充 Kimi 预设、过载恢复、语音目录增量及技能扫描。 V5 模型报价摘要解析和桌面展示通过离线浏览器复核。 已移植模型身份规则、日常上下文窗口、订阅缺省元数据和模型组短名，保留 OLUME 自有模型和用户指定窗口。 已接目录条件更新、推荐规则、MiniMax 中国订阅预设。云服务独立候选通过 515 条与回退 143 条的本机 HTTP 测试。未切换生产。"
+      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。 已接本机隐藏供应商及折叠选择，远程团队已接执行电脑选择与本机隐藏供应商的显式选模，真实双机和第三台设备仍待验。 已接本机独立 Codex 订阅刷新并复核账号切换，真实账号池、跨 Host 清单与执行待验。 代理支持可确认对应关系的重复工具回执重试，已验本机 HTTP 和 SSE。 本机 Ollama 安装、启动及取消已有回环证据。 已接空消息、音频与压缩请求恢复及订阅计划时效。 已接 Codex 预算拒绝分流、语音目录与媒体协议。第三方预设执行、实时语音仍需单列验收。 补充 Kimi 预设、过载恢复、语音目录增量及技能扫描。 V5 模型报价摘要解析和桌面展示通过离线浏览器复核。 已移植模型身份规则、日常上下文窗口、订阅缺省元数据和模型组短名，保留 OLUME 自有模型和用户指定窗口。 已接目录条件更新、推荐规则、MiniMax 中国订阅预设。云服务独立候选通过 515 条与回退 143 条的本机 HTTP 测试。未切换生产。 Codex 本机 API 能力按实际报告回填，保留 OLUME 的订阅、通道和显式设置隔离。完整原生请求档位、启动参数和热更新联动待继续。"
     },
     {
       "scope": [
