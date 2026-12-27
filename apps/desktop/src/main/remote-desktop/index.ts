@@ -127,15 +127,20 @@ import { WindowsGpuCapture, gpuCaptureEnabled } from './gpuCapture';
 import { desktopVideoProfile } from '../../shared/remoteDesktopQuality';
 import {
   DesktopInputHost,
+  clearSavedWindowsDisplayMode,
   clearSavedX11DisplayMode,
   readDesktopDisplayModes,
   setDesktopDisplayMode,
+  waitForWindowsDisplay,
+  windowsDisplayModesAvailable,
+  windowsPhysicalRectForDisplay,
   readDesktopInputPermission,
   resolveDesktopInputBinary,
   readDesktopLockState,
   lockDesktopScreen,
   requestDesktopInputPermission,
 } from './inputHost';
+import { WINDOWS_DISPLAY_RECT_TOLERANCE } from './windowsDisplayModesCore';
 import { getDeepLinkMainWindow } from '../deepLink';
 import { RemoteDesktopPermissionsService } from './permissions';
 import {
@@ -1480,6 +1485,10 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       process.platform === 'darwin' ||
       process.platform === 'win32' ||
       (enabled && (await linuxInputSupported()));
+    const windowsModes =
+      enabled &&
+      process.platform === 'win32' &&
+      (await windowsDisplayModesAvailable().catch(() => false));
     return {
       version: 1,
       windowActions: Boolean(linuxDisplays),
@@ -1517,8 +1526,11 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
         (process.platform === 'win32' && windowsAvailable) ||
         Boolean(enabled && (nativeWayland() || gnomeWayland() || x11Cursor)),
       displayModes:
-        process.platform === 'darwin' || x11Modes ||
-        Boolean(linuxDisplays?.length) || Boolean(gnomeDisplays?.length),
+        process.platform === 'darwin' ||
+        windowsModes ||
+        Boolean(linuxDisplays?.length) ||
+        x11Modes ||
+        Boolean(gnomeDisplays?.length),
       enabled,
       canControl,
       ...(canControl ? { extendedKeys: true } : {}),
@@ -1692,7 +1704,10 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
         : monitors.some((m) => linuxDisplay(m).id === displayId);
     }
     const present = screen.getAllDisplays().some((display) => String(display.id) === displayId);
-    if (!present) clearSavedX11DisplayMode(displayId);
+    if (!present) {
+      clearSavedX11DisplayMode(displayId);
+      clearSavedWindowsDisplayMode(displayId);
+    }
     return present;
   },
   resolution: async (displayId, modeId, beforeChange, expected) => {
@@ -1700,6 +1715,10 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     if (nativeWayland()) await waitForLinuxDisplay(displayId, expected, beforeChange);
     else if (gnomeWayland()) {
       if (expected) await waitForGnomeDisplay(displayId, expected, beforeChange);
+    } else if (process.platform === 'win32') {
+      if (expected) {
+        await waitForWindowsDisplay(displayId, expected, beforeChange, { requirePresent: true });
+      }
     } else if (expected)
       await waitForDisplayRestore(displayId, expected, beforeChange, (displays) =>
         // Restoration may retire an unplugged monitor; selection must not
@@ -1711,7 +1730,10 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     await setDesktopDisplayMode(displayId, modeId, beforeChange, true);
     if (nativeWayland()) await waitForLinuxDisplay(displayId, expected, beforeChange);
     else if (gnomeWayland()) await waitForGnomeDisplay(displayId, expected, beforeChange);
-    else await waitForDisplayRestore(displayId, expected, beforeChange);
+    else if (process.platform === 'win32') {
+      await waitForWindowsDisplay(displayId, expected, beforeChange);
+      clearSavedWindowsDisplayMode(displayId);
+    } else await waitForDisplayRestore(displayId, expected, beforeChange);
   },
   ...viewerDisplayDeps,
   ...(process.platform === 'darwin' ? handoffWindowDeps() : {}),
@@ -1870,20 +1892,27 @@ export function registerRemoteDesktopIpc(
     )
       linuxLayoutChanged();
     if (remoteDesktop.changingDisplay) return;
-    // Managed resolution changes can deliver scaleFactor after preparation
-    // finishes. Matching logical geometry keeps input coordinates valid;
-    // rotation still invalidates the lease, even for an unchanged size.
     if (
       activeDisplayIds().includes(String(display.id)) &&
       !(
         metrics.every(
           (metric) => metric === 'bounds' || metric === 'workArea' || metric === 'scaleFactor',
         ) &&
-        remoteDesktop.displayGeometryMatches(
-          String(display.id),
-          display.size.width,
-          display.size.height,
-        )
+        (process.platform === 'win32'
+          ? (() => {
+              const rect = display.bounds ? windowsPhysicalRectForDisplay(display) : null;
+              return remoteDesktop.displayGeometryMatches(
+                String(display.id),
+                rect?.width ?? display.size.width,
+                rect?.height ?? display.size.height,
+                WINDOWS_DISPLAY_RECT_TOLERANCE,
+              );
+            })()
+          : remoteDesktop.displayGeometryMatches(
+              String(display.id),
+              display.size.width,
+              display.size.height,
+            ))
       ) &&
       metrics.some(
         (metric) => metric === 'bounds' || metric === 'scaleFactor' || metric === 'rotation',

@@ -3,7 +3,13 @@ import { screen } from 'electron';
 import { x11InputGeometry, isX11Desktop, readLinuxDesktopInputSupport } from '../linuxInput';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DesktopInputHost } from '../inputHost';
+import {
+  DesktopInputHost,
+  clearSavedWindowsDisplayMode,
+  readDesktopDisplayModes,
+  setDesktopDisplayMode,
+  windowsDisplayModesAvailable,
+} from '../inputHost';
 import { HUMAN_INPUT_QUIET_MS, withAgentDesktopInput } from '../inputOwnership';
 import { openWindowsDesktopConnection, readWindowsDesktopSupport } from '../windowsHost';
 
@@ -20,10 +26,11 @@ const flush = async () => {
 // The system cursor, which the local user can move between the viewer's batches.
 let cursor = { x: 0, y: 0 };
 const probe = vi.hoisted(() => vi.fn());
+const nativeExec = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', async (original) => {
   const child = await original<typeof import('node:child_process')>();
   const { promisify } = await import('node:util');
-  return { ...child, execFile: Object.assign(vi.fn(), { [promisify.custom]: probe }) };
+  return { ...child, execFile: Object.assign(nativeExec, { [promisify.custom]: probe }) };
 });
 vi.mock('electron', () => ({
   app: { isPackaged: true },
@@ -1311,4 +1318,56 @@ it('does not resurrect a stopped lease when stop(lease) runs while switchDisplay
     for (const c of children) c.exit();
     query.mockRestore();
   }
+});
+
+describe('desktop display mode helper routing', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    nativeExec.mockReset();
+    probe.mockReset();
+    clearSavedWindowsDisplayMode('42');
+  });
+
+  it('switches a Windows secondary display in physical pixels and restores its original refresh rate', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', resourcesPath: '/fixture' });
+    const display = { id: 42, scaleFactor: 1.5, bounds: { x: -1280, y: 0, width: 1280, height: 720 } };
+    vi.spyOn(screen, 'getAllDisplays').mockReturnValue([display as Electron.Display]);
+    const device = '\\\\.\\DISPLAY2';
+    const modes = [
+      { id: '192001080', width: 1920, height: 1080, current: true },
+      { id: '128000720', width: 1280, height: 720, current: false },
+    ];
+    const restore = { width: 1920, height: 1080, hz: 144, bpp: 32, orientation: 0 };
+    nativeExec.mockImplementation((_file, args, _options, done) => {
+      const output = args[0] === '--display-modes' ? JSON.stringify({ device, modes, restore }) : 'available';
+      done(null, output);
+      return {};
+    });
+    const guard = vi.fn();
+    expect(await windowsDisplayModesAvailable()).toBe(true);
+    expect((await readDesktopDisplayModes('42')).map(mode => mode.id)).toEqual(modes.map(mode => mode.id));
+    await setDesktopDisplayMode('42', modes[1]!.id, guard, false, true);
+    await setDesktopDisplayMode('42', modes[0]!.id, guard, true);
+    expect(guard).toHaveBeenCalledTimes(2);
+    const read = ['--display-modes', '-1920', '0', '1920', '1080'];
+    expect(nativeExec.mock.calls.map(([, args]) => args)).toEqual([
+      ['--display-modes-available'], read, read, ['--display-mode', device, '128000720'], read,
+      ['--display-mode-restore', device, '1920', '1080', '144', '32', '0', '-', '-'],
+    ]);
+  });
+
+  it('uses CoreGraphics mode IDs on macOS and restores the original without requiring a new list', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'darwin', resourcesPath: '/fixture' });
+    const modes = [{ id: '4', width: 1280, height: 720, current: false }];
+    probe.mockReset().mockResolvedValue({ stdout: JSON.stringify(modes) });
+    expect(await readDesktopDisplayModes('20')).toEqual(modes);
+    await setDesktopDisplayMode('20', '4', vi.fn(), false, true);
+    await setDesktopDisplayMode('20', '8', vi.fn(), true);
+    expect(probe.mock.calls.map(([, args]) => args)).toEqual([
+      ['--display-modes', '20'], ['--display-modes', '20'],
+      ['--display-mode', '20', '4'], ['--display-mode', '20', '8'],
+    ]);
+    expect(nativeExec).not.toHaveBeenCalled();
+  });
 });

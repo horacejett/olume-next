@@ -102,6 +102,7 @@ async function resolveArtifacts(
         'Cargo.lock',
         'src/clipboard.rs',
         'src/desktop.rs',
+        'src/display_modes.rs',
         'src/editable.rs',
         'src/main.rs',
         'src/mute.rs',
