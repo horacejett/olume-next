@@ -11,7 +11,12 @@ import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
  */
 
 import { randomUUID } from 'node:crypto';
-import { eq, and, lt, gt, asc, desc, isNull, or, sql } from 'drizzle-orm';
+import { getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
+import { ownerScopedPath } from '../dataOwnerPath.js';
+import { getUserDataDir } from '../userDataPath.js';
+import { bindHistoryDirectory, claimSideChat, forkError } from './sessionBranchCreationCore.js';
+export type { ForkErrorCode } from './sessionBranchCreationCore.js';
+import { count, eq, and, lt, gt, asc, desc, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
 import { CodexResumePreparationBlockedError, isCodexHistoryRecoveryRequired } from '@cindy/maker-core';
 import { CODEX_RESUME_NOT_READY_WIRE_MESSAGE } from '@cindy/maker-shared/agent-input-projection';
@@ -42,59 +47,180 @@ import {
   resolveClaudeForkAssistantAnchor,
 } from './claudeTranscriptAnchors';
 
-/** fork 内部错误码——由 IPC 层 catch 后映射到对应 IPC 错误码。 */
-export type ForkErrorCode =
-  | 'SOURCE_NOT_FOUND'
-  | 'MESSAGE_NOT_FOUND'
-  | 'NOT_USER_MESSAGE'
-  | 'NOT_CODEX_SESSION'
-  | 'REMOTE_NOT_SUPPORTED'
-  | 'SOURCE_NEVER_RAN'
-  | 'NO_PRIOR_ASSISTANT'
-  | 'CODEX_FORK_STATE_UNAVAILABLE'
-  | 'UNSUPPORTED_HISTORY';
+export { listSideChats } from './side-chat-list.js';
 
 const STRIP_FORK_TITLE_PREFIX = '[Fork·已剥离]';
+const sideChatsInFlight = new Set<string>();
 
-export async function listSideChats(sourceSessionId: string): Promise<Array<{ id: string }>> {
-  return getDbClient().drizzle.select({ id: sessions.id }).from(sessions).where(and(
-    eq(sessions.parentSessionId, sourceSessionId), eq(sessions.source, 'side-chat'),
-    or(eq(sessions.status, 'active'), eq(sessions.status, 'archived')),
-  )).orderBy(asc(sessions.createdAt));
+async function findCodexSideChatAnchor(db: ReturnType<typeof getDbClient>['drizzle'], eligible: SQL | undefined) {
+  const pageSize = 16;
+  let before: MessagePosition | undefined;
+  for (;;) {
+    const rows = await db.select({
+      clientId: messages.clientId,
+      createdAt: messages.createdAt,
+      rowid: messageRowid,
+      content: messages.content,
+      agentMeta: messages.agentMeta,
+    }).from(messages)
+      .where(and(eligible, before ? beforePosition(before) : undefined))
+      .orderBy(desc(messages.createdAt), desc(messageRowid))
+      .limit(pageSize);
+    const anchor = rows.find(row => {
+      if (!row.clientId || isSyntheticAssistantRow(row)) return false;
+      const meta = parseAgentMetaRecord(row.agentMeta);
+      const pending = meta?.samplingAttemptPending;
+      if (meta?.failedSamplingAttempt || (pending !== undefined && pending !== false)) return false;
+      return meta?.turnCompleted === true ||
+        (meta?.turnCompleted !== false && meta?.assistantPhase !== 'commentary');
+    });
+    if (anchor || rows.length < pageSize) return anchor;
+    before = rows.at(-1);
+  }
 }
 
-/** Snapshot completed history without waiting for or stopping the parent turn. */
-export async function createSideChat(sourceSessionId: string): Promise<Session> {
+export async function createSideChat(sourceSessionId: string, childId?: string, writer?: () => void): Promise<Session> {
   assertLegacyHistoryWritable(sourceSessionId);
-  const db = getDbClient().drizzle;
+  writer?.();
+  if (!childId) return forkSideChat(sourceSessionId, undefined, writer);
+  if (sideChatsInFlight.has(childId)) throw forkError('UNSUPPORTED_HISTORY', 'Side chat creation is in progress');
+  sideChatsInFlight.add(childId);
+  try {
+    return await forkSideChat(sourceSessionId, childId, writer);
+  } finally {
+    sideChatsInFlight.delete(childId);
+  }
+}
+
+async function forkSideChat(sourceSessionId: string, childId?: string, writer?: () => void): Promise<Session> {
+  const client = getDbClient();
+  const db = client.drizzle;
+  const owner = getActiveAppSession().dataOwnerId;
+  const generation = getActiveAppSession().generation;
+  const directory = childId && owner ? ownerScopedPath(getUserDataDir(), owner, 'side-chat-requests') : undefined;
+  const profile = directory ? getUserDataDir() : undefined;
+  const checkProfile = profile ? bindHistoryDirectory(profile, profile) : undefined;
+  const check = () => {
+    writer?.();
+    checkProfile?.();
+    if (childId && (!directory || !owner || ownerScopedPath(getUserDataDir(), owner, 'side-chat-requests') !== directory))
+      throw forkError('UNSUPPORTED_HISTORY', 'A current side chat owner is required');
+    if ((writer && getDbClient() !== client) || getActiveAppSession().dataOwnerId !== owner || getActiveAppSession().generation !== generation || isAppSessionBoundaryPending())
+      throw forkError('UNSUPPORTED_HISTORY', 'Side chat owner changed');
+  };
+  check();
   const [source] = await db.select().from(sessions).where(eq(sessions.id, sourceSessionId)).limit(1);
-  if (!source || source.status !== 'active') {
+  if (!source || source.status !== 'active' || source.hiddenAt != null) {
     throw forkError('SOURCE_NOT_FOUND', 'Source task is unavailable');
   }
   if (source.source === 'side-chat' || source.source === 'review' || source.source === 'bot') {
     throw forkError('UNSUPPORTED_HISTORY', 'Open a side chat from the main task');
   }
+  if (childId) {
+    const [existing] = await db.select().from(sessions).where(eq(sessions.id, childId)).limit(1);
+    if (existing) {
+      if (existing.source !== 'side-chat' || existing.parentSessionId !== sourceSessionId || existing.status !== 'active' || existing.hiddenAt != null) {
+        throw forkError('UNSUPPORTED_HISTORY', 'Side chat ID is unavailable');
+      }
+      const [history] = await db.select({ total: count() }).from(messages).where(eq(messages.sessionId, childId));
+      check();
+      return sessionToCamel({ ...existing, messageCount: history!.total });
+    }
+  }
   const inFlight = (source.activeTurnStartedAt ?? 0) > (source.lastTurnEndedAt ?? 0);
   const completedBefore = source.lastTurnEndedAt
     ? source.lastTurnEndedAt + 1
     : inFlight ? source.activeTurnStartedAt : undefined;
-  // Fork the last completed reply through the next user boundary. Later user
-  // rows may be steers; a queued turn's question may also predate its start.
-  const [anchor] = await db.select({ clientId: messages.clientId }).from(messages).where(and(
+  const eligibleAnchors = and(
     eq(messages.sessionId, sourceSessionId),
     eq(messages.role, 'assistant'),
     isNull(messages.rewindAt),
     source.clearedAt === null ? undefined : gt(messages.createdAt, source.clearedAt),
     completedBefore ? lt(messages.createdAt, completedBefore) : undefined,
-  )).orderBy(desc(messages.createdAt), desc(messageRowid)).limit(1);
+  );
+  const anchor = source.agentKind === 'codex'
+    ? await findCodexSideChatAnchor(db, eligibleAnchors)
+    : (await db.select({ clientId: messages.clientId }).from(messages).where(eligibleAnchors)
+      .orderBy(desc(messages.createdAt), desc(messageRowid)).limit(1))[0];
   if (!anchor?.clientId) throw forkError('NO_PRIOR_ASSISTANT', 'Wait for the first completed reply');
-  return forkSessionAtMessage(sourceSessionId, anchor.clientId, { sideChat: true });
+  let claim: ReturnType<typeof claimSideChat> | undefined;
+  let canRetry = true;
+  const beforeEffect = () => { check(); claim?.assertCurrent(); };
+  try {
+    return await forkSessionAtMessage(sourceSessionId, anchor.clientId, {
+      sideChat: true, childId,
+      reserveSideChat: childId && directory && profile ? snapshot => {
+        claim = claimSideChat(profile, directory, childId, sourceSessionId, anchor.clientId!, snapshot, check);
+      } : undefined,
+      ...(childId ? { setSideChatRetryable: (value: boolean) => { canRetry = value; } } : {}),
+      beforeEffect,
+    });
+  } catch (error) {
+    if (childId && claim && canRetry) {
+      beforeEffect();
+      const [child] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, childId)).limit(1);
+      if (!child) claim.release();
+    }
+    throw error;
+  }
 }
 
-function forkError(code: ForkErrorCode, message: string): Error {
-  const err = new Error(message);
-  (err as { code?: string }).code = code;
-  return err;
+function isSyntheticAssistantRow(
+  row: Pick<CodexNativeBoundaryRow, 'content' | 'agentMeta'>,
+): boolean {
+  if (row.agentMeta) {
+    try {
+      const meta = JSON.parse(row.agentMeta) as Record<string, unknown> | null;
+      if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+        if (
+          Boolean(meta.pluginModelRoute) ||
+          Boolean(meta.contextRebuild) ||
+          Boolean(meta.modelChange) ||
+          Boolean(meta.taskMove) ||
+          Boolean(meta.mcpApp) ||
+          Boolean(meta.systemCardType) ||
+          Boolean(meta.goalCompletion) ||
+          Boolean(meta.goalNotice) ||
+          Boolean(meta.cindyMakeCompletion) ||
+          Boolean(meta.reviewRun) ||
+          Boolean(meta.scheduleSkip) ||
+          Boolean(meta.voiceCall) ||
+          Boolean(meta.botCollaboration) ||
+          Boolean(meta.botDirectMessage) ||
+          Boolean(meta.botAuthorization) ||
+          Boolean(meta.botStarterOptions) ||
+          Boolean(meta.sessionImport)
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+  }
+  if (row.content && row.content.includes('__cindyMakeCard')) {
+    try {
+      const parsed = JSON.parse(row.content) as Record<string, unknown> | null;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Boolean(parsed.__cindyMakeCard)) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function parseAgentMetaRecord(agentMeta: string | null): Record<string, unknown> | null {
+  if (!agentMeta) return null;
+  try {
+    const parsed = JSON.parse(agentMeta);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function codexForkFailureDetail(err: unknown): string {
@@ -834,7 +960,12 @@ function collectClaudeToolParentUuids(
 export async function forkSessionAtMessage(
   sourceSessionId: string,
   messageClientId: string,
-  options: { sideChat?: boolean } = {},
+  options: {
+    sideChat?: boolean; childId?: string;
+    reserveSideChat?: (snapshot: string) => void;
+    setSideChatRetryable?: (retryable: boolean) => void;
+    beforeEffect?: () => void;
+  } = {},
 ): Promise<Session> {
   assertLegacyHistoryWritable(sourceSessionId);
   const db = getDbClient().drizzle;
@@ -935,6 +1066,16 @@ export async function forkSessionAtMessage(
     )
     .orderBy(asc(messages.createdAt), asc(messageRowid));
 
+  if (options.reserveSideChat) {
+    const sourceMessagesDigest = computeForkSourceMessagesDigest(sourceMessages.map(row => ({
+      client_id: row.clientId, role: row.role, content: row.content,
+      tool_use_id: row.toolUseId, agent_meta: row.agentMeta, agent_kind: row.agentKind,
+      created_at: row.createdAt,
+    })));
+    options.reserveSideChat(JSON.stringify([source.clearedAt, target.id, sourceMessagesDigest, forkSource]));
+  }
+  options.beforeEffect?.();
+
   // 3. 计算 agent 侧截断信息。
   //
   // Claude: 反向找最近一条 assistant 且 agentMeta.uuid 存在 + **不是 subagent**
@@ -992,7 +1133,7 @@ export async function forkSessionAtMessage(
   // 4. 调 SDK forkSession (事务外)。fresh Claude 首条 user 特例没有合法的 prior
   // assistant 锚点：保留 pending handoff、让新会话首次发送时 lazy-create 即可。
   const newTitle = source.title.startsWith('[Fork') ? source.title : `[Fork] ${source.title}`;
-  const newSessionId = createBusinessSessionId();
+  const newSessionId = options.childId ?? createBusinessSessionId();
   let newSdkSessionId: string | null = null;
   let uuidMap = new Map<string, string>();
   let initialContextTokens: number | undefined;
@@ -1021,16 +1162,19 @@ export async function forkSessionAtMessage(
       remoteHostId: source.remoteHostId ?? null,
     };
     const forkRemote = async () => {
+      options.beforeEffect?.();
       const ownerRoute = forkSource.agentDeviceId!;
       const location = await authorizeSharedTaskHistory(ownerRoute, sourceSessionId, agentKind, forkSource.model);
       let childGeneration: string | undefined;
       if (location.direct) {
         const deviceId = parseProviderSharePeer(location.target)?.deviceId;
         if (!deviceId) throw new Error('[REMOTE_AGENT_INVALID] invalid shared history executor');
+        options.beforeEffect?.();
         const child = await authorizeSharedTaskExecutor(ownerRoute, newSessionId, agentKind, forkSource.model, deviceId, true);
         childGeneration = child.generation;
       }
       try {
+        options.beforeEffect?.();
         return await forkRemoteAgentSession(remoteAgentInvoker(location.target, remoteBackgroundInvoke), {
           sourceSdkSessionId,
           upToMessageId: assistantUuid,
@@ -1048,6 +1192,8 @@ export async function forkSessionAtMessage(
         throw error;
       }
     };
+    options.beforeEffect?.();
+    options.setSideChatRetryable?.(false);
     const forkResult = await (forkSource.agentDeviceId
       ? forkRemote()
       : getMaker().forkSdkSession(agentKind, forkOptions))
@@ -1096,6 +1242,8 @@ export async function forkSessionAtMessage(
     ? []
     : collectClaudeToolParentUuids(sourceMessages, claudeAnchorIndex);
   try {
+    options.beforeEffect?.();
+    options.setSideChatRetryable?.(false);
     await getDbClient().tx('fork.session', {
       sourceSessionId,
       sourceClearedAt: source.clearedAt,
@@ -1161,7 +1309,9 @@ export async function forkSessionAtMessage(
   }
 
   // 6. 返回 mapper 转过的新 session（含 messageCount）
+  options.beforeEffect?.();
   const [row] = await db.select().from(sessions).where(eq(sessions.id, newSessionId));
+  options.beforeEffect?.();
   if (!row) {
     throw new Error('Fork session 创建后查询失败');
   }

@@ -4,6 +4,12 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
   create: vi.fn(), list: vi.fn(), broadcast: vi.fn(), fromWebContents: vi.fn(),
 }));
+let generation = 1;
+const client = {};
+vi.mock('../../appSessionState.js', () => ({
+  getActiveAppSession: () => ({ dataOwnerId: 'owner', generation }), isAppSessionBoundaryPending: () => false,
+}));
+vi.mock('../../localDb/client/current.js', () => ({ getDbClient: () => client }));
 vi.mock('electron', () => ({
   ipcMain: { handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => mocks.handlers.set(channel, handler) },
   BrowserWindow: { fromWebContents: mocks.fromWebContents },
@@ -59,6 +65,29 @@ describe('side chat IPC caller boundary', () => {
     await expect(invoke(channels[0], event())).resolves.toMatchObject({ id: 'child' });
     await expect(invoke(channels[1], event())).resolves.toEqual([{ id: 'child', source: 'side-chat' }]);
     expect(mocks.broadcast).toHaveBeenCalledExactlyOnceWith('child');
+  });
+
+  it('validates the reserved UUID before starting a fork', async () => {
+    const handler = mocks.handlers.get(MAKER_INVOKE.SIDE_CHAT)!;
+    const caller = event();
+    const childId = '1262e2db-f2b9-408d-9523-ee4e4d781409';
+    for (const invalid of ['not-a-uuid', '', null]) {
+      await expect(handler(caller, { parentSessionId: 'parent', childId: invalid })).rejects.toThrow('INVALID_PARAMS');
+    }
+    expect(mocks.create).not.toHaveBeenCalled();
+    await handler(caller, { parentSessionId: 'parent', childId });
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith('parent', childId, expect.any(Function));
+  });
+
+  it('rejects publishing when the admitted writer has changed', async () => {
+    mocks.create.mockImplementationOnce(async (_parent, _child, assertOwner: () => void) => {
+      expect(assertOwner).not.toThrow();
+      generation++;
+      expect(assertOwner).toThrow('[PERMISSION_DENIED]');
+      return { id: 'child' };
+    });
+    await expect(invoke(channels[0], event())).rejects.toThrow('[PERMISSION_DENIED]');
+    expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
   it('preserves authorized same-account device-link calls without an Electron frame', async () => {

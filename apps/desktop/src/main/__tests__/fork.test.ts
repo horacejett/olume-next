@@ -39,6 +39,10 @@ const { ipcHandlers, sessionCreatedMock } = vi.hoisted(() => ({
   ipcHandlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
   sessionCreatedMock: vi.fn(),
 }));
+vi.mock('../appSessionState.js', () => ({
+  getActiveAppSession: () => ({ dataOwnerId: 'fixture', generation: 1 }),
+  isAppSessionBoundaryPending: () => false,
+}));
 vi.mock('electron', () => ({
   ipcMain: {
     handle: (
@@ -302,9 +306,10 @@ describe('forkSessionAtMessage', () => {
   it('lists archived side chats with active siblings, excluding deleted and unrelated tasks', async () => {
     const sqlite = new Database(':memory:');
     try {
-      sqlite.exec('CREATE TABLE sessions (id TEXT, parent_session_id TEXT, source TEXT, status TEXT, created_at INTEGER)');
-      const insert = sqlite.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)');
+      sqlite.exec('CREATE TABLE sessions (id TEXT, parent_session_id TEXT, source TEXT, status TEXT, created_at INTEGER, hidden_at INTEGER)');
+      const insert = sqlite.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, NULL)');
       for (const row of [
+        ['main', null, 'desktop', 'active', 2],
         ['active', 'main', 'side-chat', 'active', 20],
         ['archived', 'main', 'side-chat', 'archived', 10],
         ['deleted', 'main', 'side-chat', 'deleted', 30],
@@ -312,7 +317,10 @@ describe('forkSessionAtMessage', () => {
         ['ordinary', 'main', 'desktop', 'archived', 6],
       ]) insert.run(...row);
       messageDb = drizzle(sqlite);
+      sqlite.exec("INSERT INTO sessions VALUES ('hidden', 'main', 'side-chat', 'active', 15, 5)");
       expect(await listSideChats('main')).toEqual([{ id: 'archived' }, { id: 'active' }]);
+      sqlite.exec("UPDATE sessions SET hidden_at = 0 WHERE id = 'main'");
+      expect(await listSideChats('main')).toEqual([]);
     } finally {
       messageDb = null;
       sqlite.close();
@@ -362,6 +370,27 @@ describe('forkSessionAtMessage', () => {
 
   // Unit, #6529: future-dated inherited rows must not move the child's visible
   // boundary beyond its first live message. Existing creation cases use old dates.
+  it('reuses a created side chat only for the original visible parent after a lost acknowledgement', async () => {
+    const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'side-retry-'));
+    tempDirs.push(profile);
+    const { configureUserDataDir } = await import('../userDataPath.js');
+    configureUserDataDir(profile);
+    const source = makeSourceRow({ source: 'desktop' });
+    const reply = makeMessageRow({ role: 'assistant', createdAt: 70_000, agentMeta: JSON.stringify({ uuid: 'reply' }) });
+    const id = randomUUID();
+    const child = makeSourceRow({ id, source: 'side-chat', parentSessionId: 'src-session' });
+    selectQueue.push([source], [], [{ clientId: reply.clientId }], [source], [reply], [], [reply], [child]);
+    await expect(createSideChat('src-session', id)).resolves.toMatchObject({ id });
+    selectQueue.push([source], [child], [{ total: 1 }]);
+    await expect(createSideChat('src-session', id)).resolves.toMatchObject({ id, _count: { messages: 1 } });
+    for (const overrides of [{ parentSessionId: 'another' }, { hiddenAt: 0 }, { status: 'deleted' }]) {
+      selectQueue.push([source], [{ ...child, ...overrides }]);
+      await expect(createSideChat('src-session', id)).rejects.toMatchObject({ code: 'UNSUPPORTED_HISTORY' });
+    }
+    expect(forkSdkSessionMock).toHaveBeenCalledTimes(1);
+    expect(txCalls.filter(call => call.name === 'fork.session')).toHaveLength(1);
+  });
+
   it('keeps a side chat creation boundary at wall-clock time with future history', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(10_000);
     try {
