@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 保留已授权的输入助手标识，系统提示显示 OLUME。 -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>cindy-macos-desktop-input</string>
+  <key>CFBundleName</key>
+  <string>OLUME</string>
+  <key>CFBundleDisplayName</key>
+  <string>OLUME</string>
+</dict>
+</plist>

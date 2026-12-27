@@ -79,7 +79,10 @@ async function resolveBinary(): Promise<string> {
           )
         : '';
     digest.update(callerSource);
-    if (process.platform === 'darwin') digest.update(process.execPath).update('dev-caller-v1');
+    if (process.platform === 'darwin') {
+      digest.update(process.execPath).update('dev-caller-v1');
+      digest.update(await fs.readFile(path.join(sourceRoot, 'macos-input-Info.plist')));
+    }
     if (process.platform === 'win32') {
       digest.update(windowsCargoTarget());
       digest.update(await fs.readFile(path.join(sourceRoot, '.cargo', 'config.toml')));
@@ -125,9 +128,16 @@ async function resolveBinary(): Promise<string> {
           JSON.stringify(Buffer.from(process.execPath).toString('base64')),
         );
         await fs.writeFile(main, program);
-        await exec('swiftc', ['-D', 'DESKTOP_INPUT_DEVELOPMENT', main, '-O', '-o', temporary], {
-          timeout: 120_000,
-        });
+        const plist = path.join(sourceRoot, 'macos-input-Info.plist');
+        await exec(
+          'swiftc',
+          [
+            '-D', 'DESKTOP_INPUT_DEVELOPMENT', main, '-O', '-o', temporary,
+            '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist',
+            '-Xlinker', plist,
+          ],
+          { timeout: 120_000 },
+        );
       } finally {
         await fs.rm(buildDirectory, { recursive: true, force: true });
       }
