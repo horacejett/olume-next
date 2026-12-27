@@ -43,6 +43,7 @@ import {
  */
 
 import { isDeepStrictEqual } from 'node:util';
+import { codexApiModelMetadata } from './codex-api-model-capabilities.js';
 
 import {
   BUNDLED_CATALOG,
@@ -136,6 +137,9 @@ let customConfigs: CustomProviderConfig[] | null = null;
  * **additions-only**:静态 id first-wins,cache 只补未来新增模型,不会覆盖目录的受控能力元数据。
  */
 let discoveredCodex: CatalogModel[] = [];
+let codexApiModels: CatalogModel[] | null = null;
+const getDiscoveredModelMetadata: NonNullable<Parameters<typeof buildUserProvider>[1]>['getDiscoveredModelMetadata'] =
+  (agent, model, routing) => codexApiModelMetadata(codexApiModels, agent, model, routing);
 /** Mirrors credential presence only; secrets stay in the existing secret store. */
 let openAiImagesApiKeyConfigured = false;
 /**
@@ -2132,6 +2136,7 @@ function installActiveCatalog(
         modelRegistry: projectionRegistry,
         presets: catalog.presets,
         publishedPresets,
+        getDiscoveredModelMetadata,
       }),
     );
   }
@@ -2225,6 +2230,7 @@ export function commitModelPlaneFromCatalog(
         modelRegistry: trustedCustomProviderRegistry,
         presets: (base ?? BUNDLED_CATALOG).presets,
         publishedPresets: publishedProviderPresets,
+        getDiscoveredModelMetadata,
       }),
     );
   }
@@ -2277,9 +2283,20 @@ export function setCustomProviderConfigs(configs: CustomProviderConfig[]): void 
       modelRegistry: trustedCustomProviderRegistry,
       presets: (base ?? BUNDLED_CATALOG).presets,
       publishedPresets: publishedProviderPresets,
+      getDiscoveredModelMetadata,
     }),
   );
   markChanged();
+}
+
+export function hasCodexApiModelCapabilities(): boolean {
+  return codexApiModels !== null;
+}
+
+export function setCodexApiModelCapabilities(models: CatalogModel[] | null): void {
+  codexApiModels = models;
+  if (customConfigs) setCustomProviderConfigs(customConfigs);
+  else markChanged();
 }
 
 /**

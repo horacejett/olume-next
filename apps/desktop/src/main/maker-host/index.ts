@@ -67,6 +67,8 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { ProviderView } from '@cindy/model-providers';
 import {
   getActiveCatalog,
+  hasCodexApiModelCapabilities,
+  setCodexApiModelCapabilities,
   getActiveCatalogRevision,
   getLocalCatalogOverridesSnapshot,
   setActiveCatalogChangedListener,
@@ -423,6 +425,7 @@ import {
   getDesktopClaudeReadOnlyAllowedTools,
   getDesktopMcpToolApprovalPolicy,
 } from './mcp-tool-approval-policy.js';
+import { hasCodexApiConnections, setCodexApiModelProbe } from './codex-api-model-capabilities.js';
 import { isDesktopCodexModelsCacheStale, mapCodexAppServerModelsToCatalog } from './codex-model-discovery.js';
 import { codexCatalogVersion, configureCodexCatalogBinary } from '../agent-binaries/codexCatalogVersion.js';
 import { ensureCodexCliLauncher } from '../agent-binaries/codex-cli-launcher.js';
@@ -510,6 +513,7 @@ reviewAutoPermissionAction.prepareRequest = async request => {
  * null = maker 尚未构造:那时既没有 agent 也没有会话,没有任何东西在等模型清单。
  */
 let _codexModelBackfill: CodexModelBackfillCoordinator | null = null;
+let _codexApiModelBackfill: CodexModelBackfillCoordinator | null = null;
 
 /** Refresh selectable model capabilities, then notify every local/remote renderer. */
 export function refreshSelectableModelsAndBroadcast(payload: Record<string, unknown>): void {
@@ -3309,6 +3313,34 @@ export function getMaker(): Maker {
       log: desktopMakerLogger,
     });
     void _codexModelBackfill.request();
+    let codexApiModelsBinaryPath: string | undefined;
+    _codexApiModelBackfill = createCodexModelBackfillCoordinator({
+      hasCodexLogin: async () => _maker === makerRef && !isAppSessionBoundaryPending()
+        && hasCodexApiConnections(getActiveCatalog()),
+      hasCodexModels: hasCodexApiModelCapabilities,
+      isModelListStale: async () => codexApiModelsBinaryPath !== selectedCodexPath(),
+      refreshLive: async () => {
+        const owner = getActiveAppSession().generation;
+        const binaryPath = selectedCodexPath();
+        let applied = false;
+        const refreshed = await makerRef.refreshAgentLocalModels('codex', {
+          credentialMode: 'provider-oauth',
+          onModelsListed: models => {
+            if (_maker !== makerRef || isAppSessionBoundaryPending() || binaryPath !== selectedCodexPath()
+              || getActiveAppSession().generation !== owner) return;
+            codexApiModelsBinaryPath = binaryPath;
+            setCodexApiModelCapabilities(mapCodexAppServerModelsToCatalog(models));
+            applied = true;
+          },
+        });
+        return refreshed && applied;
+      },
+      onApplied: () => {},
+      log: desktopMakerLogger,
+    });
+    const apiModelBackfill = _codexApiModelBackfill;
+    setCodexApiModelProbe(() => { void apiModelBackfill.request(); });
+    void apiModelBackfill.request();
     // Anthropic 清单只来自 Claude Code SDK:maker 就绪后主动读一次,不等用户先跑任务
     // (旧缓存也可能缺少 SDK 只以简称返回的当前型号)。登录 / 认领后由对应收口再次请求。
     setAnthropicModelProbe((onSupportedModels) =>
@@ -3503,6 +3535,10 @@ export function resetMaker(): void {
   // coordinator 闭包捕获了刚作废的那个 maker —— 不清掉的话,换账号窗口期内到达的 auth
   // 事件会拿旧实例去拉模型清单(串号)。下次 getMaker() 会带着干净记账重建它。
   _codexModelBackfill = null;
+  _codexApiModelBackfill?.reset();
+  _codexApiModelBackfill = null;
+  setCodexApiModelProbe(null);
+  setCodexApiModelCapabilities(null);
   // Anthropic 清单探测同样捕获了旧 maker:注销后,旧实例的在途结果也不再生效。
   setAnthropicModelProbe(null);
   _initialCustomMcpRefresh = undefined;

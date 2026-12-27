@@ -23,6 +23,7 @@ import { subscriptionAccountState, isXaiSubscriptionProviderId, resetSubscriptio
  */
 
 import { app, net } from 'electron';
+import { requestCodexApiModelProbe } from './codex-api-model-capabilities.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
@@ -949,6 +950,7 @@ export async function refreshCustomProvidersIntoCatalog(
       }
     }
     if (!isCurrent()) return;
+    if (!isAppSessionBoundaryPending()) requestCodexApiModelProbe();
     log.info('custom providers merged into active catalog', { count: next.length });
   } catch (err) {
     if (!isCurrent()) {

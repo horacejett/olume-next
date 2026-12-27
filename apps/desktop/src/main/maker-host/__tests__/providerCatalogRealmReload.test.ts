@@ -210,6 +210,7 @@ import {
   type CustomProviderConfig,
   XAI_API_CUSTOM_PROVIDER_ID,
 } from '@cindy/model-providers';
+import { hasCodexApiConnections, setCodexApiModelProbe } from '../codex-api-model-capabilities.js';
 import { deriveCindyMediaConfig } from '../../cindy-brain/cindyMediaCatalog.js';
 import { getProviderSecretStore } from '../../secrets/providerSecretStore.js';
 import {
@@ -1574,4 +1575,59 @@ it('Given 独立公共目录且网关未配 When 启动与切区域 Then 仅目�
   expect(legacyLoad.source.baseUrl).toBe(saved.endpoint);
   legacyLoad.resolve(catalogNamed('legacy-model-access-public-catalog'));
   await legacy;
+});
+
+describe('Codex API capability probe on committed custom provider snapshots', () => {
+  const configured: CustomProviderConfig = {
+    id: 'direct-api', name: 'Configured API', runtimes: {
+      codex: { baseUrl: 'https://api.openai.com/v1', models: [{ id: 'gpt-6.1-sol', name: 'Sol' }] },
+    },
+  };
+  it('does not refresh from an old account or a failed storage read', async () => {
+    const probe = vi.fn();
+    setCodexApiModelProbe(probe);
+    try {
+      let finish!: (configs: CustomProviderConfig[]) => void;
+      h.customProviderRead.mockReturnValueOnce(new Promise<CustomProviderConfig[]>(resolve => { finish = resolve; }));
+      let current = true;
+      const oldOwner = refreshCustomProvidersIntoCatalog(() => current);
+      current = false;
+      finish([configured]);
+      await oldOwner;
+      h.customProviderRead.mockRejectedValueOnce(new Error('store unavailable'));
+      await refreshCustomProvidersIntoCatalog();
+      expect(probe).not.toHaveBeenCalled();
+      h.customProviderRead.mockResolvedValueOnce([configured]);
+      await refreshCustomProvidersIntoCatalog();
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(hasCodexApiConnections(getActiveCatalog())).toBe(true);
+    } finally {
+      setCodexApiModelProbe(null);
+      setCustomProviders([]);
+      h.customProviderRead.mockReset();
+    }
+  });
+
+  it('probes once with the user-edited route when migration loses a CAS race', async () => {
+    const selected: boolean[] = [];
+    setCodexApiModelProbe(() => { selected.push(hasCodexApiConnections(getActiveCatalog())); });
+    const relay = structuredClone(configured);
+    relay.runtimes.codex!.baseUrl = 'https://relay.example/v1';
+    const migrated = structuredClone(configured);
+    migrated.runtimes.codex!.models[0]!.id = 'new-name';
+    try {
+      h.migrateManaged.mockImplementationOnce(() => migrated);
+      h.casUpdate.mockResolvedValueOnce(false);
+      h.customProviderRead.mockResolvedValueOnce([configured]).mockResolvedValueOnce([relay]);
+      await refreshCustomProvidersIntoCatalog();
+      expect(selected).toEqual([false]);
+      expect(h.customProviderRead).toHaveBeenCalledTimes(2);
+    } finally {
+      setCodexApiModelProbe(null);
+      setCustomProviders([]);
+      h.migrateManaged.mockReset();
+      h.casUpdate.mockReset();
+      h.customProviderRead.mockReset();
+    }
+  });
 });
