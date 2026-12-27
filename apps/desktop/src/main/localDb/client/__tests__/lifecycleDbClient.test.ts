@@ -9,6 +9,36 @@ import {
 } from '../lifecycleDbClient.js';
 
 describe('lifecycle DbClient manager', () => {
+  it.each(['worker', 'fallback'])('only notifies the active owner generation for %s corruption', async mode => {
+    const callbacks: Array<() => void> = [];
+    const report = vi.fn();
+    const currentGenerationReport = vi.fn();
+    const create = (options?: { onCorruption?: (error: Error) => void }) => {
+      callbacks.push(() => options?.onCorruption?.(Object.assign(new Error('corrupt'), { code: 'SQLITE_CORRUPT' })));
+      return Promise.resolve(makeClient(mode));
+    };
+    const manager = createLifecycleDbClientManager({
+      getCurrentDbPath: () => 'synthetic.db',
+      createWorkerClient: mode === 'worker' ? create : vi.fn().mockRejectedValue(new Error('worker unavailable')),
+      createInprocClient: create, setCurrentDbClient: vi.fn(), clearCurrentDbClient: vi.fn(), log: makeLog(),
+    });
+    await manager.ensure('owner-a', { onCorruption: report });
+    callbacks[0]();
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ code: 'SQLITE_CORRUPT' }));
+    await manager.ensure('owner-a', { onCorruption: currentGenerationReport });
+    report.mockClear();
+    callbacks[0]();
+    expect(report).not.toHaveBeenCalled();
+    expect(currentGenerationReport).toHaveBeenCalledOnce();
+    await manager.ensure('owner-b', { onCorruption: report });
+    callbacks[0]();
+    expect(report).not.toHaveBeenCalled();
+    expect(currentGenerationReport).toHaveBeenCalledOnce();
+    await manager.dispose('test-end');
+    callbacks[1]();
+    expect(report).not.toHaveBeenCalled();
+  });
+
   // #19556 集成：健康连接的复用测试未覆盖同账号副窗口在损坏后重开主库。
   it('同账号损坏后拦住副窗口和复用，其他账号及重启后的新连接仍能就绪', async () => {
     const workerA = makeClient('worker-a');

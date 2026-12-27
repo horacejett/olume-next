@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { isDataOwnerPushStamp } from '../../../shared/dataOwnerPush';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useAppShellCover } from '@/contexts/AppShellCoverContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { LocalDbFatalScreen } from '@/components/error/LocalDbFatalScreen';
+import { useOptionalConfirmDialog, type ConfirmOptions } from '@/components/ui/confirm-dialog-provider';
+import { hasLocalRunningTask, promptRunningTaskInterruption } from '@/lib/accountLeaveNotice';
 import { createLogger } from '@/lib/logger';
 import { toast } from '@/lib/toast';
 import { formatBytes } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
@@ -39,31 +42,52 @@ type GateDecision =
 const MAX_DECISION_RETRIES = 2;
 const DECISION_RETRY_DELAY_MS = 1_000;
 
+const CHECKING_DECISION: GateDecision = { phase: 'checking' };
+
 export function LocalDbGate() {
   const { t } = useTranslation();
-  const { dataOwnerId, mode, logout, exitLocalMode } = useAuth();
+  const { dataOwnerId, dataOwnerGeneration, mode, logout, exitLocalMode } = useAuth();
   const { reportLocalDbGate } = useAppShellCover();
+  const confirmDialog = useOptionalConfirmDialog();
   const navigate = useNavigate();
-  const [decision, setDecision] = useState<GateDecision>({ phase: 'checking' });
+  const [result, setResult] = useState<{
+    dataOwnerId: string | null; generation: number; decision: GateDecision;
+  } | null>(null);
+  const decision = result && result.dataOwnerId === dataOwnerId && result.generation === dataOwnerGeneration
+    ? result.decision : CHECKING_DECISION;
+  const setDecision = useCallback((next: GateDecision) => {
+    setResult({ dataOwnerId, generation: dataOwnerGeneration, decision: next });
+  }, [dataOwnerId, dataOwnerGeneration]);
   const [retryNonce, setRetryNonce] = useState(0);
   const retryCountRef = useRef(0);
-  const previousOwnerIdRef = useRef<string | null>(null);
+  const previousOwnerRef = useRef<{ id: string | null; generation: number } | null>(null);
+  const leavingFatalRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    let runtimeCorrupted = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribeCorruption = window.electronAPI.localDb.onRuntimeCorruption?.((stamp) => {
+      if (cancelled || !isDataOwnerPushStamp(stamp) || stamp.dataOwnerId !== dataOwnerId
+        || stamp.ownerGeneration !== dataOwnerGeneration) return;
+      runtimeCorrupted = true;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      setDecision({ phase: 'fatal', code: 'DB_RUNTIME_CORRUPT' });
+    });
     const ownerId = dataOwnerId;
-    const ownerChanged = previousOwnerIdRef.current !== ownerId;
-    previousOwnerIdRef.current = ownerId;
+    const ownerChanged = previousOwnerRef.current?.id !== ownerId
+      || previousOwnerRef.current?.generation !== dataOwnerGeneration;
     // user 变化 = 一次全新决策,重试额度整体归零;只有 retryNonce 驱动的重跑才
     // 继承计数(否则重试永远数不满,fatal 不可达)。
     if (ownerChanged) {
+      previousOwnerRef.current = { id: ownerId, generation: dataOwnerGeneration };
       retryCountRef.current = 0;
       setDecision({ phase: 'checking' });
     }
     if (!ownerId) {
       return () => {
         cancelled = true;
+        unsubscribeCorruption?.();
       };
     }
 
@@ -72,7 +96,7 @@ export function LocalDbGate() {
      try {
       // ensureReady（按 userId 切换 db；失败 main 已弹对话框）
       const ready = await window.electronAPI.localDb.ensureReady(ownerId);
-      if (cancelled) return;
+      if (cancelled || runtimeCorrupted) return;
       if (!ready.ready) {
         log.error('ensureReady failed', ready.error);
         setDecision({ phase: 'fatal', code: ready.error.code, message: ready.error.message });
@@ -110,6 +134,7 @@ export function LocalDbGate() {
         log.warn('database slimming result read failed (non-fatal)', error);
       }
 
+      if (cancelled || runtimeCorrupted) return;
       // Signal main "user logged in + localDb is open" so account integrations can
       // come online after provider discovery. Gated and idempotent in main — re-mounts
       // and account switches are no-ops after the first call.
@@ -124,7 +149,7 @@ export function LocalDbGate() {
        // ensureReady IPC reject（典型：DbClient 未就绪）不能让 async 异常静默
        // 冒泡、decision 永远停在 'checking' → 永久黑屏。但一次挫折也不能直接
        // fatal(见 MAX_DECISION_RETRIES 注释):先有限重试,耗尽才 fatal。
-       if (cancelled) return;
+       if (cancelled || runtimeCorrupted) return;
        if (retryCountRef.current < MAX_DECISION_RETRIES) {
          retryCountRef.current += 1;
          log.warn(
@@ -141,11 +166,12 @@ export function LocalDbGate() {
 
     return () => {
       cancelled = true;
+      unsubscribeCorruption?.();
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
     // 依赖 user.id——切账号 blank;同账号 refresh 不因对象引用变化卸载 Outlet。
     // retryNonce 驱动失败后的有限重试重跑。
-  }, [dataOwnerId, retryNonce, t]);
+  }, [dataOwnerId, dataOwnerGeneration, retryNonce, t, setDecision]);
 
   useEffect(() => {
     if (!dataOwnerId || decision.phase === 'checking') {
@@ -158,7 +184,7 @@ export function LocalDbGate() {
     return () => {
       reportLocalDbGate('pending');
     };
-  }, [dataOwnerId, decision, reportLocalDbGate]);
+  }, [dataOwnerId, dataOwnerGeneration, decision, reportLocalDbGate]);
 
   if (!dataOwnerId || decision.phase === 'checking') {
     // 主界面还不能画。视觉盖由 AppShellCover + Splash / 品牌层承接
@@ -173,16 +199,38 @@ export function LocalDbGate() {
         code={decision.code}
         message={decision.message}
         onBackToLogin={() => {
-          const leave = mode === 'local' ? exitLocalMode() : logout();
-          void leave.then(
-            () => navigate('/login', { replace: true }),
-            (err) => {
-              // The fatal screen must always have an escape hatch. A failed
-              // teardown is still logged, but must not trap the user here.
-              log.warn('failed to leave the current session from local-db fatal screen', err);
+          if (leavingFatalRef.current) return;
+          const owner = previousOwnerRef.current;
+          leavingFatalRef.current = true;
+          void (async () => {
+            try {
+              if (mode === 'local') {
+                let cancelled = false;
+                try {
+                  if (await hasLocalRunningTask()) {
+                    if (!confirmDialog) {
+                      cancelled = true;
+                    } else {
+                      const confirmLeave = (options: ConfirmOptions) =>
+                        confirmDialog.confirm({ ...options, blocking: true });
+                      cancelled = !(await promptRunningTaskInterruption(confirmLeave, t));
+                    }
+                  }
+                } catch (err) {
+                  log.warn('failed to check running tasks from local-db fatal screen', err);
+                }
+                if (cancelled || owner !== previousOwnerRef.current) return;
+              }
+              try {
+                await (mode === 'local' ? exitLocalMode() : logout());
+              } catch (err) {
+                log.warn('failed to leave the current session from local-db fatal screen', err);
+              }
               navigate('/login', { replace: true });
-            },
-          );
+            } finally {
+              leavingFatalRef.current = false;
+            }
+          })();
         }}
       />
     );

@@ -1683,14 +1683,28 @@ const desktopPeerInbox = createDesktopPeerInboxHost();
 const lifecycleDbClientManager = createLifecycleDbClientManager({
   getCurrentDbPath: localDbGetCurrentDbPath,
   createWorkerClient: createDbClient,
-  createInprocClient: () => createInprocDbClient(),
+  createInprocClient: (options) => createInprocDbClient(options),
   setCurrentDbClient,
   clearCurrentDbClient,
   log: dbClientLog,
 });
 
 async function ensureLifecycleDbClient(userId: string) {
+  const ownerStamp = getActiveDataOwnerPushStamp();
   return lifecycleDbClientManager.ensure(userId, {
+    onCorruption: () => {
+      const current = getActiveDataOwnerPushStamp();
+      if (ownerStamp.dataOwnerId !== userId || current.dataOwnerId !== userId
+        || current.ownerGeneration !== ownerStamp.ownerGeneration) return;
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!isAppContentWindow(win) || !isTrustedCindyRendererWindow(win)) continue;
+        try {
+          win.webContents.send('local-db:runtime-corruption', ownerStamp);
+        } catch {
+          // 窗口可能在通知时关闭，继续通知其他工作窗口。
+        }
+      }
+    },
     drizzleDir: getDrizzleDir(),
     sqliteVecExtPath: resolveSqliteVecExtPath(),
     nativeBinding: resolveBetterSqliteNativeBinding() ?? undefined,

@@ -28,6 +28,7 @@ const authState = vi.hoisted(() => ({
   current: {
     user: { id: 'user-1' },
     dataOwnerId: 'user-1',
+    dataOwnerGeneration: 1,
     mode: 'cloud',
     logout: vi.fn().mockResolvedValue(undefined),
     exitLocalMode: vi.fn().mockResolvedValue(undefined),
@@ -42,6 +43,7 @@ import { LocalDbGate } from '../LocalDbGate';
 
 type ElectronApiStub = {
   localDb: {
+    onRuntimeCorruption?: ElectronAPI['localDb']['onRuntimeCorruption'];
     ensureReady: ReturnType<typeof vi.fn>;
   };
   appReadyForBot: ReturnType<typeof vi.fn>;
@@ -101,6 +103,7 @@ describe('LocalDbGate 有限重试', () => {
     vi.clearAllMocks();
     authState.current.user = { id: 'user-1' };
     authState.current.dataOwnerId = 'user-1';
+    authState.current.dataOwnerGeneration = 1;
     authState.current.mode = 'cloud';
   });
 
@@ -114,6 +117,66 @@ describe('LocalDbGate 有限重试', () => {
     renderGate();
     await flushAsync();
     expect(screen.getByTestId('main-content')).toBeTruthy();
+  });
+
+  it('waits for the new generation and ignores a late result from the old one', async () => {
+    const api = stubElectronApi();
+    let finishOld!: (value: { ready: true }) => void;
+    let finishNew!: (value: { ready: true }) => void;
+    api.localDb.ensureReady
+      .mockReturnValueOnce(new Promise((resolve) => { finishOld = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { finishNew = resolve; }));
+    const view = renderGate();
+    authState.current.dataOwnerGeneration = 2;
+    view.rerender(gateTree());
+    await act(async () => { finishOld({ ready: true }); });
+    expect(api.localDb.ensureReady).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('main-content')).toBeNull();
+    await act(async () => { finishNew({ ready: true }); });
+    expect(screen.getByTestId('main-content')).toBeTruthy();
+  });
+
+  it('isolates runtime corruption in the current generation and unsubscribes when unmounted', async () => {
+    const api = stubElectronApi();
+    let report!: (stamp: { dataOwnerId: string | null; ownerGeneration: number }) => void;
+    const unsubscribe = vi.fn();
+    api.localDb.onRuntimeCorruption = (callback) => { report = callback; return unsubscribe; };
+    const view = renderGate();
+    await flushAsync();
+    expect(screen.getByTestId('main-content')).toBeTruthy();
+    act(() => report({ dataOwnerId: 'other', ownerGeneration: 1 }));
+    act(() => report({ dataOwnerId: 'user-1', ownerGeneration: 0 }));
+    expect(screen.getByTestId('main-content')).toBeTruthy();
+    expect(api.localDb.ensureReady).toHaveBeenCalledWith('user-1');
+    act(() => report({ dataOwnerId: 'user-1', ownerGeneration: 1 }));
+    await flushAsync();
+    expect(screen.queryByTestId('main-content')).toBeNull();
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+  it('does not let late startup readiness overwrite runtime corruption', async () => {
+    const api = stubElectronApi();
+    let finish!: (ready: { ready: true }) => void;
+    api.localDb.ensureReady.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    let report!: (stamp: { dataOwnerId: string | null; ownerGeneration: number }) => void;
+    api.localDb.onRuntimeCorruption = (callback) => { report = callback; return () => {}; };
+    renderGate();
+    act(() => report({ dataOwnerId: 'user-1', ownerGeneration: 1 }));
+    await act(async () => { finish({ ready: true }); });
+    expect(screen.queryByTestId('main-content')).toBeNull();
+  });
+
+  it('cancels a previously scheduled transient retry when corruption arrives', async () => {
+    const api = stubElectronApi();
+    api.localDb.ensureReady.mockRejectedValueOnce(new Error('temporary startup failure'));
+    let report!: (stamp: { dataOwnerId: string | null; ownerGeneration: number }) => void;
+    api.localDb.onRuntimeCorruption = (callback) => { report = callback; return () => {}; };
+    renderGate();
+    await flushAsync();
+    act(() => report({ dataOwnerId: 'user-1', ownerGeneration: 1 }));
+    await advanceRetryDelay();
+    expect(api.localDb.ensureReady).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId('main-content')).toBeNull();
   });
 
   it('transient 失败 2 次后成功 → 重试后放行,不落 fatal', async () => {

@@ -4,6 +4,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 export interface ConfirmOptions {
   presentation?: 'standard';
+  blocking?: boolean;
   title: string;
   description?: string;
   /** 可选的标题与正文样式；仅调用方显式传入时生效。 */
@@ -83,7 +84,7 @@ export interface ConfirmWithCheckboxOptions extends Omit<ConfirmOptions, 'dontSh
 interface ConfirmDialogContextValue {
   confirm: (options: ConfirmOptions, signal?: AbortSignal) => Promise<boolean>;
   /** 三状态 confirm — 用于「保存 / 不保存 / 取消」这类需要区分 cancel 与 negative 的场景。 */
-  confirmThree: (options: ConfirmThreeOptions) => Promise<ConfirmThreeResult>;
+  confirmThree: (options: ConfirmThreeOptions, signal?: AbortSignal) => Promise<ConfirmThreeResult>;
   /** 带业务复选框(初始勾选态由 checkboxDefaultChecked 决定,缺省不勾;取消时 checked 恒为 false)。 */
   confirmWithCheckbox: (options: ConfirmWithCheckboxOptions) => Promise<{ ok: boolean; checked: boolean }>;
 }
@@ -116,14 +117,26 @@ function clearStaleSkipsOnce(): void {
   }
 }
 
-export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
-  // 模块初始化时跑一次性清理,放进 useRef 兜底防止 React StrictMode 双跑(虽然
-  // 内部 sentinel 已经够防,这里 ref 只是让闭包语义更清晰)。
-  const cleanupOnceRef = useRef(false);
-  if (!cleanupOnceRef.current) {
-    cleanupOnceRef.current = true;
-    clearStaleSkipsOnce();
-  }
+interface ConfirmSlot {
+  currentItem: QueueItem | null;
+  open: boolean;
+  enqueue: (item: QueueItem) => void;
+  abort: (item: QueueItem) => void;
+  handleConfirm: (opts?: { dontShowAgain?: boolean }) => void;
+  handleTertiary: () => void;
+  handleOpenChange: (value: boolean) => void;
+  isActive: () => boolean;
+  resume: () => void;
+}
+
+interface ConfirmSlotHooks {
+  isPaused?: () => boolean;
+  onIdle?: () => void;
+}
+
+function useConfirmSlot(hooks: ConfirmSlotHooks = {}): ConfirmSlot {
+  const hooksRef = useRef(hooks);
+  hooksRef.current = hooks;
   const queueRef = useRef<QueueItem[]>([]);
   const currentItemRef = useRef<QueueItem | null>(null);
   const [currentItem, setCurrentItem] = useState<QueueItem | null>(null);
@@ -132,6 +145,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
   const resolvedRef = useRef(false);
 
   const processNext = useCallback(() => {
+    if (hooksRef.current.isPaused?.()) return;
     const next = queueRef.current.shift();
     if (next) {
       currentItemRef.current = next;
@@ -142,86 +156,29 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const confirm = useCallback(
-    (options: ConfirmOptions, signal?: AbortSignal): Promise<boolean> => {
-      if (signal?.aborted) return Promise.resolve(false);
-      // 用户曾勾过"下次不再提示" → 直接当成 confirm,不弹窗、不入队。
-      if (options.dontShowAgainKey && isSkipped(options.dontShowAgainKey)) {
-        return Promise.resolve(true);
+  const enqueue = useCallback(
+    (item: QueueItem) => {
+      queueRef.current.push(item);
+      if (!isShowingRef.current) {
+        processNext();
       }
-      return new Promise<boolean>((resolve) => {
-        let settled = false;
-        // 二状态调用复用同一队列:把 'confirm'→true,其它→false 透传给原 boolean 契约。
-        // 用户勾上"下次不再提示"且点 confirm 时,把 key 写入 localStorage。
-        const item: QueueItem = {
-          options,
-          resolve: (r, dontShowAgain) => {
-            if (settled) return;
-            settled = true;
-            signal?.removeEventListener('abort', abort);
-            if (r === 'confirm' && dontShowAgain && options.dontShowAgainKey) {
-              markSkipped(options.dontShowAgainKey);
-            }
-            resolve(r === 'confirm');
-          },
-        };
-        const abort = () => {
-          const queuedIndex = queueRef.current.indexOf(item);
-          if (queuedIndex >= 0) {
-            queueRef.current.splice(queuedIndex, 1);
-            item.resolve('cancel');
-            return;
-          }
-          if (currentItemRef.current === item && !resolvedRef.current) {
-            resolvedRef.current = true;
-            item.resolve('cancel');
-            setOpen(false);
-          }
-        };
-        queueRef.current.push(item);
-        signal?.addEventListener('abort', abort, { once: true });
-        if (signal?.aborted) {
-          abort();
-          return;
-        }
-        if (!isShowingRef.current) {
-          processNext();
-        }
-      });
     },
     [processNext],
   );
 
-  const confirmThree = useCallback(
-    (options: ConfirmThreeOptions): Promise<ConfirmThreeResult> => {
-      return new Promise<ConfirmThreeResult>((resolve) => {
-        const item: QueueItem = { options, resolve };
-        queueRef.current.push(item);
-        if (!isShowingRef.current) {
-          processNext();
-        }
-      });
-    },
-    [processNext],
-  );
-
-  const confirmWithCheckbox = useCallback(
-    (options: ConfirmWithCheckboxOptions): Promise<{ ok: boolean; checked: boolean }> => {
-      return new Promise((resolve) => {
-        const item: QueueItem = {
-          options,
-          // ConfirmDialog 的复选框状态经 onConfirm({dontShowAgain}) 回传,
-          // 这里只是换个语义消费;取消路径拿不到勾选态,按未勾处理。
-          resolve: (r, checked) => resolve({ ok: r === 'confirm', checked: Boolean(checked) }),
-        };
-        queueRef.current.push(item);
-        if (!isShowingRef.current) {
-          processNext();
-        }
-      });
-    },
-    [processNext],
-  );
+  const abort = useCallback((item: QueueItem) => {
+    const queuedIndex = queueRef.current.indexOf(item);
+    if (queuedIndex >= 0) {
+      queueRef.current.splice(queuedIndex, 1);
+      item.resolve('cancel');
+      return;
+    }
+    if (currentItemRef.current === item && !resolvedRef.current) {
+      resolvedRef.current = true;
+      item.resolve('cancel');
+      setOpen(false);
+    }
+  }, []);
 
   const handleConfirm = useCallback(
     (opts?: { dontShowAgain?: boolean }) => {
@@ -238,7 +195,6 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
     if (!resolvedRef.current) {
       resolvedRef.current = true;
       currentItem?.resolve('tertiary');
-      // tertiary 按钮不是 AlertDialog.Action / Cancel,不会自动关 dialog,这里手动触发。
       setOpen(false);
     }
   }, [currentItem]);
@@ -246,7 +202,6 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
   const handleOpenChange = useCallback(
     (value: boolean) => {
       if (!value) {
-        // Fallback: if not yet resolved (overlay click / Escape), resolve as cancel
         if (!resolvedRef.current) {
           resolvedRef.current = true;
           currentItem?.resolve('cancel');
@@ -264,46 +219,159 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
         currentItemRef.current = null;
         setCurrentItem(null);
         processNext();
+        if (!isShowingRef.current) hooksRef.current.onIdle?.();
       }, 200);
       return () => clearTimeout(timer);
     }
   }, [open, currentItem, processNext]);
 
+  const isActive = useCallback(() => isShowingRef.current || queueRef.current.length > 0, []);
+  const resume = useCallback(() => {
+    if (!isShowingRef.current) processNext();
+  }, [processNext]);
+
+  return {
+    currentItem, open, enqueue, abort, handleConfirm, handleTertiary, handleOpenChange,
+    isActive, resume,
+  };
+}
+
+export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
+  // 模块初始化时跑一次性清理,放进 useRef 兜底防止 React StrictMode 双跑(虽然
+  // 内部 sentinel 已经够防,这里 ref 只是让闭包语义更清晰)。
+  const cleanupOnceRef = useRef(false);
+  if (!cleanupOnceRef.current) {
+    cleanupOnceRef.current = true;
+    clearStaleSkipsOnce();
+  }
+  const blockingSlotRef = useRef<ConfirmSlot | null>(null);
+  const regularSlotRef = useRef<ConfirmSlot | null>(null);
+  const regular = useConfirmSlot({ isPaused: () => blockingSlotRef.current?.isActive() ?? false });
+  const blocking = useConfirmSlot({ onIdle: () => regularSlotRef.current?.resume() });
+  regularSlotRef.current = regular;
+  blockingSlotRef.current = blocking;
+  const { enqueue: enqueueRegular, abort: abortRegular } = regular;
+  const { enqueue: enqueueBlocking, abort: abortBlocking } = blocking;
+
+  const enqueue = useCallback(
+    (item: QueueItem) => (item.options.blocking ? enqueueBlocking : enqueueRegular)(item),
+    [enqueueBlocking, enqueueRegular],
+  );
+
+  const confirm = useCallback(
+    (options: ConfirmOptions, signal?: AbortSignal): Promise<boolean> => {
+      if (signal?.aborted) return Promise.resolve(false);
+      if (options.dontShowAgainKey && isSkipped(options.dontShowAgainKey)) {
+        return Promise.resolve(true);
+      }
+      return new Promise<boolean>((resolve) => {
+        let settled = false;
+        const item: QueueItem = {
+          options,
+          resolve: (r, dontShowAgain) => {
+            if (settled) return;
+            settled = true;
+            signal?.removeEventListener('abort', abort);
+            if (r === 'confirm' && dontShowAgain && options.dontShowAgainKey) {
+              markSkipped(options.dontShowAgainKey);
+            }
+            resolve(r === 'confirm');
+          },
+        };
+        const abort = () => (options.blocking ? abortBlocking : abortRegular)(item);
+        signal?.addEventListener('abort', abort, { once: true });
+        if (signal?.aborted) {
+          item.resolve('cancel');
+          return;
+        }
+        enqueue(item);
+      });
+    },
+    [abortBlocking, abortRegular, enqueue],
+  );
+
+  const confirmThree = useCallback(
+    (options: ConfirmThreeOptions, signal?: AbortSignal): Promise<ConfirmThreeResult> => {
+      if (signal?.aborted) return Promise.resolve('cancel');
+      return new Promise<ConfirmThreeResult>((resolve) => {
+        let settled = false;
+        const item: QueueItem = {
+          options,
+          resolve: (r) => {
+            if (settled) return;
+            settled = true;
+            signal?.removeEventListener('abort', abort);
+            resolve(r);
+          },
+        };
+        const abort = () => (options.blocking ? abortBlocking : abortRegular)(item);
+        signal?.addEventListener('abort', abort, { once: true });
+        if (signal?.aborted) {
+          item.resolve('cancel');
+          return;
+        }
+        enqueue(item);
+      });
+    },
+    [abortBlocking, abortRegular, enqueue],
+  );
+
+  const confirmWithCheckbox = useCallback(
+    (options: ConfirmWithCheckboxOptions): Promise<{ ok: boolean; checked: boolean }> => {
+      return new Promise((resolve) => {
+        enqueue({
+          options,
+          resolve: (r, checked) => resolve({ ok: r === 'confirm', checked: Boolean(checked) }),
+        });
+      });
+    },
+    [enqueue],
+  );
+
+  const renderSlot = (slot: ConfirmSlot, zIndex: number) => {
+    const { currentItem } = slot;
+    if (!currentItem) return null;
+    return (
+      <ConfirmDialog
+        presentation={currentItem.options.presentation}
+        open={slot.open}
+        onOpenChange={slot.handleOpenChange}
+        zIndex={zIndex}
+        title={currentItem.options.title}
+        description={currentItem.options.description}
+        textClassName={currentItem.options.textClassName}
+        content={currentItem.options.content}
+        maxWidth={currentItem.options.maxWidth}
+        confirmText={currentItem.options.confirmText}
+        cancelText={currentItem.options.cancelText}
+        confirmVariant={currentItem.options.confirmVariant}
+        confirmIcon={currentItem.options.confirmIcon}
+        describeContent={currentItem.options.describeContent}
+        showCancel={currentItem.options.showCancel}
+        tertiaryText={currentItem.options.tertiaryText}
+        autoFocusConfirm={
+          currentItem.options.autoFocusConfirm ??
+          (currentItem.options.blocking && currentItem.options.showCancel === false)
+        }
+        requireTypedConfirmation={currentItem.options.requireTypedConfirmation}
+        contentSelectable={currentItem.options.contentSelectable}
+        dontShowAgainLabel={
+          currentItem.options.dontShowAgainKey
+            ? currentItem.options.dontShowAgainLabel ?? '下次不再提示'
+            : currentItem.options.checkboxLabel
+        }
+        checkboxDefaultChecked={currentItem.options.checkboxDefaultChecked}
+        onConfirm={slot.handleConfirm}
+        onTertiary={slot.handleTertiary}
+      />
+    );
+  };
+
   return (
     <ConfirmDialogContext.Provider value={{ confirm, confirmThree, confirmWithCheckbox }}>
       {children}
-      {currentItem && (
-        <ConfirmDialog
-          presentation={currentItem.options.presentation}
-          open={open}
-          onOpenChange={handleOpenChange}
-          title={currentItem.options.title}
-          description={currentItem.options.description}
-          textClassName={currentItem.options.textClassName}
-          content={currentItem.options.content}
-          maxWidth={currentItem.options.maxWidth}
-          confirmText={currentItem.options.confirmText}
-          cancelText={currentItem.options.cancelText}
-          // confirmVariant 此前没有透传:GhostConfirmDialogHost 的 danger 分支
-          // 一直被静默丢掉(spread 绕过了多余属性检查),这里补上。
-          confirmVariant={currentItem.options.confirmVariant}
-          confirmIcon={currentItem.options.confirmIcon}
-          describeContent={currentItem.options.describeContent}
-          showCancel={currentItem.options.showCancel}
-          tertiaryText={currentItem.options.tertiaryText}
-          autoFocusConfirm={currentItem.options.autoFocusConfirm}
-          requireTypedConfirmation={currentItem.options.requireTypedConfirmation}
-          contentSelectable={currentItem.options.contentSelectable}
-          dontShowAgainLabel={
-            currentItem.options.dontShowAgainKey
-              ? currentItem.options.dontShowAgainLabel ?? '下次不再提示'
-              : currentItem.options.checkboxLabel
-          }
-          checkboxDefaultChecked={currentItem.options.checkboxDefaultChecked}
-          onConfirm={handleConfirm}
-          onTertiary={handleTertiary}
-        />
-      )}
+      {renderSlot(regular, 10000)}
+      {renderSlot(blocking, 10050)}
     </ConfirmDialogContext.Provider>
   );
 }

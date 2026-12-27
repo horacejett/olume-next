@@ -23,7 +23,7 @@ export interface LifecycleDbClientLog {
 export interface LifecycleDbClientManagerDeps {
   getCurrentDbPath(): string | null;
   createWorkerClient(opts: CreateDbClientOptions): Promise<DbClient>;
-  createInprocClient(): Promise<DbClient>;
+  createInprocClient(options?: Pick<CreateDbClientOptions, 'onCorruption'>): Promise<DbClient>;
   setCurrentDbClient(client: DbClient, userId: string): void;
   clearCurrentDbClient(client?: DbClient): void;
   log: LifecycleDbClientLog;
@@ -42,6 +42,7 @@ export function createLifecycleDbClientManager(
   deps: LifecycleDbClientManagerDeps,
 ): LifecycleDbClientManager {
   let lifecycleDbClient: DbClient | null = null;
+  let notifyCurrentCorruption: CreateDbClientOptions['onCorruption'];
   let lifecycleDbClientUserId: string | null = null;
   let lifecycleDbClientMode: Extract<
     LifecycleDbClientMode,
@@ -53,6 +54,7 @@ export function createLifecycleDbClientManager(
     if (!client) return;
     lifecycleDbClient = null;
     lifecycleDbClientUserId = null;
+    notifyCurrentCorruption = undefined;
     lifecycleDbClientMode = null;
     deps.clearCurrentDbClient(client);
     try {
@@ -86,6 +88,7 @@ export function createLifecycleDbClientManager(
     }
 
     if (lifecycleDbClient && lifecycleDbClientUserId === userId) {
+      notifyCurrentCorruption = workerOptions.onCorruption;
       return {
         mode: 'unchanged',
         shouldReleaseMainDb: lifecycleDbClientMode === 'worker',
@@ -101,6 +104,11 @@ export function createLifecycleDbClientManager(
         ...workerOptions,
         userId,
         dbPath,
+        onCorruption: (error) => {
+          if (lifecycleDbClient === workerClient && lifecycleDbClientUserId === userId) {
+            notifyCurrentCorruption?.(error);
+          }
+        },
       });
       const rows = await workerClient.query<{ c: number }>(
         'SELECT count(*) as c FROM sqlite_master',
@@ -109,6 +117,7 @@ export function createLifecycleDbClientManager(
       const tableCount = rows[0]?.c ?? 0;
       lifecycleDbClient = workerClient;
       lifecycleDbClientUserId = userId;
+      notifyCurrentCorruption = workerOptions.onCorruption;
       lifecycleDbClientMode = 'worker';
       deps.setCurrentDbClient(workerClient, userId);
       deps.log.info(`[DbClient] smoke OK, table count = ${tableCount}`, {
@@ -134,18 +143,24 @@ export function createLifecycleDbClientManager(
         }
       }
       if (isSqliteCorruption(err)) throw err;
-      return activateInprocFallback(userId, dbPath);
+      return activateInprocFallback(userId, dbPath, workerOptions.onCorruption);
     }
   }
 
   async function activateInprocFallback(
     userId: string,
     dbPath: string,
+    onCorruption?: (error: Error) => void,
   ): Promise<LifecycleDbClientEnsureResult> {
     try {
-      const fallbackClient = await deps.createInprocClient();
+      const fallbackClient = await deps.createInprocClient({ onCorruption: (error) => {
+        if (lifecycleDbClient === fallbackClient && lifecycleDbClientUserId === userId) {
+          notifyCurrentCorruption?.(error);
+        }
+      } });
       lifecycleDbClient = fallbackClient;
       lifecycleDbClientUserId = userId;
+      notifyCurrentCorruption = onCorruption;
       lifecycleDbClientMode = 'inproc-fallback';
       deps.setCurrentDbClient(fallbackClient, userId);
       deps.log.warn('[DbClient] inproc fallback active after worker takeover failed', {
