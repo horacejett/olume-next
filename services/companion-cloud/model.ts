@@ -861,19 +861,31 @@ export function createModel(
       ? threadRoot(r, query.get("threadRootId")).id
       : null;
     const limit = Number(query.get("limit") ?? 100);
-    const before = query.get("before");
+    const before = query.get("before") || null;
+    const after = query.get("after");
     requireValue(
       Number.isInteger(limit) &&
         limit >= 1 &&
         limit <= 100 &&
-        (!before || /^\d{1,16}$/.test(before)),
+        (before === null || /^\d{1,16}$/.test(before)) &&
+        (after === null || /^\d{1,16}$/.test(after)),
     );
-    return [...r.messages]
-      .reverse()
-      .filter((m) => query.get("all") === "true" || m.threadRootId === rootId)
-      .filter((m) => !before || BigInt(m.seq) < BigInt(before))
-      .slice(0, limit)
-      .map((message) => publicMessage(message, actorId, r));
+    // v206 chatServer.ts 取最后一条的 seq 作为继续游标。向前追读从游标后第一条升序返回，
+    // 历史翻页和未指定游标的旧客户端保持倒序。
+    const lower = after === null ? null : BigInt(after);
+    const upper = before === null ? null : BigInt(before);
+    const all = query.get("all") === "true";
+    const rows = [];
+    const step = lower === null ? -1 : 1;
+    for (let i = lower === null ? r.messages.length - 1 : 0; i >= 0 && i < r.messages.length; i += step) {
+      const message = r.messages[i]!;
+      if (!all && message.threadRootId !== rootId) continue;
+      if (lower !== null && BigInt(message.seq) <= lower) continue;
+      if (upper !== null && BigInt(message.seq) >= upper) continue;
+      rows.push(publicMessage(message, actorId, r));
+      if (rows.length === limit) break;
+    }
+    return rows;
   }
   function installationPrincipal(principal: CloudPrincipal): InstallationPrincipal {
     if (!features.companionInstallRetirement) return principal;

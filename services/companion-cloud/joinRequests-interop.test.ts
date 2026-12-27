@@ -122,7 +122,7 @@ test("成员邀请回退兼容版停止新签发，仍可处理已有申请和�
     .rejects.toThrow("INVITATION_UNAVAILABLE");
 });
 
-async function groupClients(withSend = false, extra?: "files" | "failures") {
+async function groupClients(withSend = false, extra?: "files" | "failures" | "follow") {
   const withFiles = extra === "files";
   const dir = path.join(process.cwd(), ".codex-audit");
   await mkdir(dir, { recursive: true });
@@ -132,6 +132,10 @@ async function groupClients(withSend = false, extra?: "files" | "failures") {
     stdin: {
       loader: "ts", resolveDir: source,
       contents: `
+        ${extra === "follow" ? `
+          export { createChatServerAgentTools } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerAgentTools.ts"))};
+          export { createGroupReplyFollows } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/groupReplyFollows.ts"))};
+        ` : ""}
         ${extra === "failures" ? `export { createChatExecutionCore } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatExecutionCore.ts"))};` : ""}
         export { botGroupRuntimeFailureDetail } from "@cindy/maker-shared/botGroupChat";
         ${withFiles ? `export { createChatServerUpload } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerUpload.ts"))};` : ""}
@@ -950,4 +954,56 @@ test.skipIf(!source)("v206 桌面分批查询只返回本页失败，手机重�
     { source_message_id: last, failure_code: "REMOTE_TOTAL_LIMIT" },
   ]);
   await expect(resumed.third(room + "/execution-failures?sourceIds=" + first)).rejects.toThrow("CONVERSATION_NOT_FOUND");
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面跟进任务仅收到一次手机回复，主群与话题游标分别前进", async () => {
+  const clients = await groupClients(false, "follow");
+  const { host, guest, token, room, id, human } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const guestId = (await guest<{ actor: { id: string } }>("/me")).actor.id;
+  const mobile = clients.createChatServerClient(guest);
+  const owner = clients.createChatServerClient(host);
+  const root = await owner.send(id, {
+    clientId: randomUUID(), text: "请确认时间", mentions: { all: false, botIds: [guestId] },
+  });
+  const tools = clients.createChatServerAgentTools({
+    api: host, selfId: () => human, ensureReady: async () => {}, supportsMessageSearch: () => false,
+    recentSnapshot: () => host(room + "/snapshot"),
+    projection: {
+      memberName: (member: { name: string }) => member.name,
+      shownMessages: (messages: unknown[]) => messages, isAssistant: () => false,
+    },
+  });
+  // 复用 v206 groupReplyFollows.test.ts 的内存交付端。消息分页和跟进逻辑使用未修改的桌面实现。
+  const deliveries: { messageId: string; message: string }[] = [];
+  let stored: unknown[] = [];
+  const follows = clients.createGroupReplyFollows({
+    current: () => true, readMessages: tools.readMessages,
+    load: () => structuredClone(stored), save: (rows: unknown[]) => { stored = structuredClone(rows); },
+    deliver: async (input: typeof deliveries[number]) => { deliveries.push(input); return "delivered"; },
+  });
+  cleanups.push(() => follows.dispose());
+  follows.follow({
+    sessionId: "local", groupId: id, groupName: "巡检", questionMessageId: root.id, askerActorId: human, seq: root.seq,
+  });
+  const reply = (text: string, thread: boolean) => mobile.send(id, {
+    clientId: randomUUID(), text, mentions: { all: false, botIds: [human] },
+    ...(thread ? { threadRootId: root.id } : { quote: { messageId: root.id } }),
+  });
+  const first = await reply("周二巡检", true);
+  await follows.flush();
+  expect(deliveries).toMatchObject([{ messageId: first.id }]);
+  follows.notifyGroup(id);
+  await follows.flush();
+  expect(deliveries).toHaveLength(1);
+  const main = await reply("周三出报告", false);
+  follows.notifyGroup(id);
+  await follows.flush();
+  expect(deliveries).toMatchObject([{ messageId: first.id }, { messageId: main.id }]);
+  expect(deliveries[1]!.message).not.toContain("周二巡检");
+  const second = await reply("后续补充", true);
+  const query = { groupId: id, threadRootId: root.id, afterSeq: root.seq, limit: 1 };
+  expect(await tools.readMessages(query)).toMatchObject({ ok: true, messages: [{ id: first.id }], newest_seq: first.seq });
+  expect(await tools.readMessages({ ...query, afterSeq: first.seq })).toMatchObject({ messages: [{ id: second.id }] });
+  expect(await tools.readMessages({ ...query, afterSeq: second.seq })).toMatchObject({ messages: [] });
 }, 30_000);

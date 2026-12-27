@@ -556,3 +556,29 @@ test("同一账号的群通知设置跨设备同步，不改变已读进度和�
   expect((await change({ notificationMode: "mentions", muted: false })).status).toBe(501);
   expect((await reads())[0]).toMatchObject({ muted: false, notification_scope: "all" });
 });
+
+test("按序号向前追读不跨过首批 100 条，普通历史仍倒序，主群、话题与混合游标隔离", async () => {
+  const { h, room } = await fixture();
+  const root = await post(h, room);
+  const thread = await post(h, room, root.id);
+  const next = await post(h, room);
+  const route = "/conversations/" + room + "/messages?";
+  const all = [next];
+  for (let i = 0; i < 100; i++) all.push(await post(h, room));
+  const rows = async (params: string) => {
+    const response = await h.call(route + params);
+    expect(response.status).toBe(200);
+    return (response.data as unknown as Message[]).map(m => m.id);
+  };
+  expect(await rows("after=" + root.seq)).toEqual(all.slice(0, 100).map(m => m.id));
+  expect(await rows("after=" + all[99]!.seq)).toEqual([all[100]!.id]);
+  expect(await rows("after=" + all[100]!.seq)).toEqual([]);
+  expect(await rows("after=0&limit=2")).toEqual([root.id, next.id]);
+  expect(await rows("after=" + root.seq + "&before=" + all[1]!.seq)).toEqual([next.id]);
+  expect(await rows("all=true&after=" + root.seq + "&limit=2")).toEqual([thread.id, next.id]);
+  expect(await rows("threadRootId=" + root.id + "&after=" + thread.seq)).toEqual([]);
+  expect(await rows("before=" + all[1]!.seq)).toEqual([next.id, root.id]);
+  expect(await rows("limit=2")).toEqual([all[100]!.id, all[99]!.id]);
+  for (const value of ["", "-1", "1.1", "invalid"])
+    expect((await h.call(route + "after=" + value)).status).toBe(400);
+});
