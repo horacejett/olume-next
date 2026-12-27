@@ -57,15 +57,19 @@ export function buildImChannelNote(channel: string, source: ImChannelNoteSource)
   );
   const where = source.chatKind === 'group' ? `${label}群${chatRef}` : `${label}私聊${chatRef}`;
   const guestDm = source.chatKind === 'direct' && source.senderIsOwner === false;
+  const groupOwner = source.chatKind === 'group' && source.senderIsOwner === true;
+  const notOwner = guestDm || (source.chatKind === 'group' && source.senderIsOwner === false);
   const senderRef =
     source.chatKind === 'group' || guestDm
       ? formatSourceRef(source.senderName, 'user_id', source.senderId)
       : '';
   const sender = senderRef
-    ? `，发言人${senderRef}${guestDm ? '，不是用户本人' : ''}`
-    : guestDm
+    ? `，发言人${senderRef}${notOwner ? '，不是用户本人' : groupOwner ? '，是用户本人' : ''}`
+    : notOwner
       ? '，发言人不是用户本人'
-      : '';
+      : groupOwner
+        ? '，发言人是用户本人'
+        : '';
   const tools = source.toolsHint?.trim() ? `${source.toolsHint.trim()}` : '';
   return `[渠道说明] 系统追加，不是用户消息。本条来自${where}${sender}。${tools}`.replace(/ {2,}/g, ' ');
 }
@@ -151,6 +155,7 @@ export function imChannelNoteSourceFromEvent(
   );
   return {
     ...group,
+    ...(event.speaker.isOwner === true ? { senderIsOwner: true } : {}),
     ...(senderId ? { senderId } : {}),
     ...(senderName ? { senderName } : {}),
   };

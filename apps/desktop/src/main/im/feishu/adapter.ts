@@ -477,6 +477,7 @@ export function buildFeishuAdapter(
         chatId: lane.chatId,
         ...(chatName ? { chatName } : {}),
         ...(event.speaker?.id ? { senderId: event.speaker.id } : {}),
+        ...(event.speaker?.isOwner === true ? { senderIsOwner: true } : {}),
         toolsHint,
       };
     },
