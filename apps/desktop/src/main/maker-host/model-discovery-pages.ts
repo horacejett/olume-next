@@ -41,6 +41,15 @@ export async function collectModelDiscoveryPagesWithStatus(
   endpoint: string,
   fetchPage: (url: string) => Promise<unknown>,
 ): Promise<CollectedModelDiscoveryPages> {
+  return collectCatalog(first, endpoint, fetchPage);
+}
+
+async function collectCatalog(
+  first: unknown,
+  endpoint: string,
+  fetchPage: (url: string) => Promise<unknown>,
+  supplementModality?: 'speech',
+): Promise<CollectedModelDiscoveryPages> {
   const origin = new URL(endpoint);
   const visited = new Set([origin.toString()]);
   const models = new Map<string, DiscoveredModel>();
@@ -68,9 +77,12 @@ export async function collectModelDiscoveryPagesWithStatus(
   let page = first;
   let current = origin;
   let complete = false;
+  let pageErrorSeen = false;
   for (let count = 0; count < 100; count++) {
     const parsed = parseModelsListResponse(page, endpoint, recordId);
     if (!parsed) return count === 0 ? { models: null, complete: false } : partial();
+    const pageError = (page as { error?: unknown }).error;
+    if (supplementModality && pageError != null && pageError !== '') pageErrorSeen = true;
     append(parsed);
     const collected = openRouterIds?.size ?? models.size;
     if (models.size >= MAX_MODELS || collected >= MAX_MODELS) return partial();
@@ -88,6 +100,11 @@ export async function collectModelDiscoveryPagesWithStatus(
       let resolved: URL;
       try { resolved = new URL(link, current); } catch { break; }
       if (resolved.origin !== origin.origin || resolved.pathname !== origin.pathname || resolved.username || resolved.password) break;
+      if (supplementModality) {
+        const filters = resolved.searchParams.getAll('output_modalities');
+        if (filters.length === 0) resolved.searchParams.set('output_modalities', supplementModality);
+        else if (filters.length !== 1 || filters[0] !== supplementModality) break;
+      }
       next.href = resolved.href;
     } else if (data.has_more === true || hasUnfollowedPagination(data, collected)) break;
     else { complete = true; break; }
@@ -96,16 +113,16 @@ export async function collectModelDiscoveryPagesWithStatus(
     try { page = await fetchPage(next.toString()); } catch { break; }
     current = next;
   }
-  if (isOpenRouterModelsUrl(endpoint) && !origin.search && !origin.username && !origin.password) {
+  if (openRouterIds && !origin.search && !origin.username && !origin.password) {
     const speech = new URL(origin);
     speech.searchParams.set('output_modalities', 'speech');
     try {
-      const parsed = parseModelsListResponse(await fetchPage(speech.toString()), speech.toString());
-      if (!parsed) complete = false;
-      append((parsed ?? []).filter(model => model.discoveredMetadata?.mode === 'audio_speech'));
+      const supplement = await collectCatalog(await fetchPage(speech.href), speech.href, fetchPage, 'speech');
+      append((supplement.models ?? []).filter(model => model.discoveredMetadata?.mode === 'audio_speech'));
+      if (!supplement.complete || models.size >= MAX_MODELS) complete = false;
     } catch {
       complete = false;
     }
   }
-  return { models: [...models.values()], complete };
+  return { models: [...models.values()], complete: complete && !pageErrorSeen };
 }

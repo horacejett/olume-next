@@ -3,6 +3,7 @@ import {
   isCindyAutoModelId,
   MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION,
   parseListModelsResponse,
+  type RealtimeVoiceDefaults,
 } from '@cindy/model-providers';
 import type {
   ModelAccessAccountTier,
@@ -18,7 +19,12 @@ export const XD_MODELS_SYNC_PATH =
   `/api/model-access/models?schemaVersion=${MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION}` as const;
 
 export type ModelsSyncPayloadParseResult =
-  | { ok: true; models: ModelAccessGatewayModel[]; accountTier: ModelAccessAccountTier }
+  | {
+      ok: true;
+      models: ModelAccessGatewayModel[];
+      accountTier: ModelAccessAccountTier;
+      realtimeVoiceDefaults?: RealtimeVoiceDefaults;
+    }
   | { ok: false; error: string };
 
 /**
@@ -40,7 +46,7 @@ export function cindyAutoModelIdsChanged(
 export function modelsWithoutStalePaymentUpsell(
   models: readonly ModelAccessGatewayModel[],
 ): ModelAccessGatewayModel[] {
-  return models.filter((model) => model.availability !== 'requires_payment');
+  return models.filter((model) => model.availability !== 'requires_payment' && model.mode !== 'realtime');
 }
 
 /** 同账号凭据临时失败会保留本地 key，因此必须继续保留最近一次明确的付费拒绝。 */
@@ -64,7 +70,12 @@ export function parseModelsSyncPayload(value: unknown): ModelsSyncPayloadParseRe
     };
   }
   const response: ModelAccessModelsResponse = parsed.value;
-  return { ok: true, models: response.models, accountTier: response.accountTier! };
+  return {
+    ok: true,
+    models: response.models,
+    accountTier: response.accountTier!,
+    ...(parsed.value.realtimeVoiceDefaults ? { realtimeVoiceDefaults: parsed.value.realtimeVoiceDefaults } : {}),
+  };
 }
 
 /**

@@ -4,6 +4,8 @@ export type CodexImageGenerationRestartPolicy = 'interrupt';
 
 export interface CustomProviderUpdateOptions {
   source?: 'manual-settings';
+  /** 只向当前连接追加语音模型，忽略窗口中其他可能过期的配置。 */
+  appendSpeechModelsOnly?: true;
   codexImageGenerationRestartPolicy?: CodexImageGenerationRestartPolicy;
   /**
    * #11298: confirmed withdrawals. Main applies them to the latest saved connection

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { appendSpeechModels } from '../../shared/speechProviderSetup.js';
 import { getProviderRouteCredentialRevision } from '../maker-host/provider-route.js';
 import type { DeploymentDetectionResult } from '../../shared/providerDetection.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -31,6 +32,7 @@ import {
   runtimeCustomProviderId,
   storedCustomProviderId,
   type AgentKind,
+  type Catalog,
   type CustomProviderConfig,
   type ProviderModelDiscoveryFailure,
   type ProviderPreset,
@@ -196,10 +198,14 @@ function parseRuntimeKeys(input: unknown): RuntimeKeys | null {
   return Object.fromEntries(entries) as RuntimeKeys;
 }
 
-function parseCustomProviderUpdateOptions(input: unknown): CustomProviderUpdateOptions | null {
+function parseCustomProviderUpdateOptions(input: unknown, updating = false): CustomProviderUpdateOptions | null {
   if (input === undefined) return {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const entries = Object.entries(input as Record<string, unknown>);
+  if ('appendSpeechModelsOnly' in input) {
+    return updating && entries.length === 1 && input.appendSpeechModelsOnly === true
+      ? { appendSpeechModelsOnly: true } : null;
+  }
   if (entries.some(([key]) => key !== 'source' && key !== 'codexImageGenerationRestartPolicy' && key !== 'removeWithdrawnModels' && key !== 'listingReceipts'))
     return null;
   const source = (input as Record<string, unknown>).source;
@@ -335,6 +341,7 @@ export interface ProviderHandlerDeps {
   getProviderOrder(): string[];
   /** 目录 presets 段（生产 = () => getActiveCatalog().presets ?? []）。 */
   listPresets(): ProviderPreset[];
+  getModelCatalog?(): Pick<Catalog, 'modelRegistry'>;
   /** 测试连接（生产 = testProviderConnection；单测注入 stub 不联网）。 */
   testConnection(input: ProviderTestInput, signal?: AbortSignal): Promise<ProviderTestResult>;
   /** 获取模型列表（生产 = fetchProviderModels；单测注入 stub 不联网）。 */
@@ -2141,7 +2148,7 @@ export function registerProviderHandlers(
     if (!v.ok) throwIpcError(v.code, v.message);
     const keys = parseRuntimeKeys(keyInput);
     if (!keys) throwIpcError('INVALID_PARAMS', 'invalid provider runtime keys');
-    const options = parseCustomProviderUpdateOptions(optionsInput);
+    const options = parseCustomProviderUpdateOptions(optionsInput, true);
     if (!options) throwIpcError('INVALID_PARAMS', 'invalid custom provider update options');
     let config = input as CustomProviderConfig;
     if (deps.isOrganizationManagedProviderId(config.id)) {
@@ -2172,6 +2179,16 @@ export function registerProviderHandlers(
           const result = removeConfirmedWithdrawnModels(previous, options.removeWithdrawnModels);
           config = result.config;
           withdrawnResult = { removed: result.removed, goneIds: result.goneIds };
+          const validation = validateCustomProviderConfig(config, { allowLegacyXai: true });
+          if (!validation.ok) throwIpcError(validation.code, validation.message);
+          separated = splitCustomProviderHeaders(config);
+        } else if (options.appendSpeechModelsOnly) {
+          if (Object.keys(keys).length) throwIpcError('INVALID_PARAMS', 'speech additions cannot change credentials');
+          try {
+            config = appendSpeechModels(previous, config, deps.listPresets(), deps.getModelCatalog?.().modelRegistry);
+          } catch {
+            throwIpcError('INVALID_PARAMS', 'connection changed or invalid speech additions');
+          }
           const validation = validateCustomProviderConfig(config, { allowLegacyXai: true });
           if (!validation.ok) throwIpcError(validation.code, validation.message);
           separated = splitCustomProviderHeaders(config);

@@ -438,6 +438,11 @@ export interface BuildUserProviderOptions {
   presets?: readonly import("./types.js").ProviderPreset[];
 }
 
+export function findSupplementalSpeechDefaults(id: string): ModelMetadata | undefined {
+  const entry = speechSupplement.baseModels.find(base => base.id === id || base.aliases.includes(id));
+  return entry && structuredClone(entry.defaults);
+}
+
 export function buildUserProvider(
   config: CustomProviderConfig,
   options: BuildUserProviderOptions = {},
@@ -601,14 +606,14 @@ export function buildUserProvider(
           .map(candidate => generationCapabilities(candidate.metadata)),
       );
       // 离线语音补充只识别实报或手动加入的精确 ID。自定义目录与现有连接的声明优先。
-      const speech = speechSupplement.baseModels.find(base => base.id === m.id || base.aliases.includes(m.id));
+      const speech = findSupplementalSpeechDefaults(m.id);
       const hasCatalogIdentity = (speech !== undefined || imported?.inheritedFrom === m.id) && registrySources.some(source =>
         findBaseModel(source, m.id) || source.models.some(entry =>
           entry.id === m.id || entry.routes.some(route => route.modelId === m.id),
         ),
       );
       const speechDefaults = !hasCatalogIdentity && !m.mode && !m.discoveredMetadata?.mode
-        ? speech?.defaults : undefined;
+        ? speech : undefined;
       const openAiSpecialized = openAiSpecializedModelDefaults(m.id, m.route?.baseUrl ?? resolvedBaseUrl);
       // An exact manufacturer record reused on a relay is still this model's
       // own declaration. Only a strictly older ID is a generation fallback.

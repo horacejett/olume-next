@@ -106,6 +106,68 @@ describe('model list pagination', () => {
     expect(result).toMatchObject({ complete: true, models: [{ id: 'chat' }] });
   });
 
+  describe.each(['next', 'links.next'])('OpenRouter speech supplement pagination via %s', field => {
+    const link = (next: string) => field === 'next' ? { next } : { links: { next } };
+    const speech = openRouter + '?output_modalities=speech';
+    const ordinary = { data: [{ id: 'chat' }, { id: 'photo', mode: 'image_generation' }] };
+    const row = { id: 'voice', architecture: { input_modalities: ['text'], output_modalities: ['speech'] } };
+
+    it.each(['?page=2', '?page=2&output_modalities=speech'])('keeps the requested modality for %s', async next => {
+      const read = vi.fn(async (url: string) => url === speech ? { data: [], ...link(next) } : { data: [row, { id: 'ignored' }] });
+      const result = await collectModelDiscoveryPagesWithStatus(ordinary, openRouter, read);
+      expect(read.mock.calls.flat()).toEqual([speech, openRouter + '?page=2&output_modalities=speech']);
+      expect(result).toMatchObject({ complete: true, models: [
+        { id: 'chat' }, { id: 'photo', discoveredMetadata: { mode: 'image_generation' } },
+        { id: 'voice', discoveredMetadata: { mode: 'audio_speech' } },
+      ] });
+    });
+
+    it.each([
+      '?page=2&output_modalities=image', '?output_modalities=', '?output_modalities=speech&output_modalities=image',
+      'https://other.example/api/v1/models?page=2', '/other?page=2', 'https://user@openrouter.ai/api/v1/models?page=2',
+      '?output_modalities=speech',
+    ])('stops before fetching an unsafe, ambiguous or repeated speech link %s', async next => {
+      const read = vi.fn(async () => ({ data: [row], ...link(next) }));
+      const result = await collectModelDiscoveryPagesWithStatus(ordinary, openRouter, read);
+      expect(read).toHaveBeenCalledOnce();
+      expect(result.complete).toBe(false);
+      expect(result.models?.map(model => model.id)).toEqual(['chat', 'photo', 'voice']);
+    });
+
+    it.each(['timeout', 'repeat'])('keeps a partial result on a later %s', async failure => {
+      const read = vi.fn(async (url: string) => {
+        if (url !== speech && failure === 'timeout') throw new Error('timeout');
+        return { data: [row], ...link('?page=2') };
+      });
+      const result = await collectModelDiscoveryPagesWithStatus(ordinary, openRouter, read);
+      expect(read.mock.calls.flat()).toEqual([speech, openRouter + '?page=2&output_modalities=speech']);
+      expect(result.complete).toBe(false);
+      expect(result.models?.map(model => model.id)).toEqual(['chat', 'photo', 'voice']);
+    });
+
+    it.each([false, {}, 'busy', { code: 503 }])('keeps partial rows alongside a reported error %j', async error => {
+      const result = await collectModelDiscoveryPagesWithStatus(ordinary, openRouter, async url =>
+        url === speech ? { data: [], error, next_cursor: 'next' } : { data: [row] });
+      expect(result.complete).toBe(false);
+      expect(result.models?.map(model => model.id)).toEqual(['chat', 'photo', 'voice']);
+    });
+  });
+
+  it.each(['https://openrouter.ai/api/v1/models?tenant=example', 'https://mirror.example/api/v1/models'])(
+    'keeps an explicitly scoped catalog at its configured endpoint: %s', async url => {
+      const fetch = vi.fn();
+      expect(await collectModelDiscoveryPages({ data: ['ordinary'] }, url, fetch)).toHaveLength(1);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+  it('leaves pagination of a user-configured OpenRouter query to the supplied link', async () => {
+    const read = vi.fn(async () => ({ data: ['two'] }));
+    const result = await collectModelDiscoveryPagesWithStatus({ data: ['one'], next: '?page=2' },
+      openRouter + '?output_modalities=speech&tenant=example', read);
+    expect(read).toHaveBeenCalledExactlyOnceWith(openRouter + '?page=2');
+    expect(result.complete).toBe(true);
+  });
+
   it('treats a failed OpenRouter speech catalog as incomplete', async () => {
     const result = await collectModelDiscoveryPagesWithStatus({ data: ['one'] },
       'https://openrouter.ai/api/v1/models', async () => { throw new Error('offline'); });

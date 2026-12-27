@@ -29,6 +29,30 @@ describe('parseModelsSyncPayload', () => {
     },
   );
 
+  it.each(['available', 'requires_payment'] as const)(
+    'accepts standalone realtime from the opted-in v5 catalog (%s)',
+    (availability) => {
+      const model = {
+        id: 'gpt-realtime-mini', name: 'GPT Realtime Mini', mode: 'realtime',
+        currency: 'USD', agents: [], availability,
+        inputCostPerAudioToken: 0.00001, outputCostPerAudioToken: 0.00002,
+        modalities: { input: ['text', 'audio'], output: ['text', 'audio'] },
+      };
+      expect(parseModelsSyncPayload({ schemaVersion: 5, accountTier: 'paid', models: [model] }))
+        .toEqual({ ok: true, accountTier: 'paid', models: [model] });
+    },
+  );
+
+  it('keeps only validated realtime defaults and drops stale realtime routes on refresh failure', () => {
+    const model = { id: 'voice', name: 'Voice', mode: 'realtime', currency: 'USD' as const, agents: [], availability: 'available' as const };
+    const realtimeVoiceDefaults = { standard: model.id };
+    const payload = { schemaVersion: 5, accountTier: 'paid', models: [model], realtimeVoiceDefaults };
+    expect(parseModelsSyncPayload(payload)).toMatchObject({ ok: true, realtimeVoiceDefaults });
+    expect(parseModelsSyncPayload({ ...payload, realtimeVoiceDefaults: { standard: 'unknown' } })).toMatchObject({ ok: false });
+    const speech = { ...model, id: 'speech', mode: 'audio_speech' };
+    expect(modelsWithoutStalePaymentUpsell([model, speech])).toEqual([speech]);
+  });
+
   it('accepts quote removal or an unsupported quote as a successful replacement', () => {
     const model = {
       id: 'example-video', name: 'Example Video', mode: 'video_generation',

@@ -373,6 +373,20 @@ describe('providerViewToCustomProviderConfig Pi catalog metadata', () => {
 });
 
 describe('providerViewToCustomProviderConfig', () => {
+  it.each([true, false])('keeps TokenHub media transient when saving with ordinary models present: %s', withChat => {
+    const preset = BUNDLED_CATALOG.presets!.find(item => item.id === 'tencent-tokenhub')!;
+    const runtime = preset.runtimes.pi!;
+    const models = withChat ? [{ id: 'chat', name: 'My chat', defaultEnabled: false }] : [];
+    const p = buildUserProvider({ id: 'personal', name: preset.name, runtimes: { pi: {
+      baseUrl: runtime.baseUrl, catalogPresetId: preset.id, wireProtocol: runtime.wireProtocol, models,
+    } } }, { presets: [preset] });
+    expect(p.models.pi?.some(model => model.presetMedia)).toBe(true);
+    const saved = providerViewToCustomProviderConfig({ ...p, connected: true } as ProviderView);
+    expect(saved.runtimes.pi?.catalogPresetId).toBe(preset.id);
+    expect(saved.runtimes.pi?.models).toEqual(models);
+    expect(buildUserProvider(saved, { presets: [preset] }).audioModels).toEqual(p.audioModels);
+  });
+
   it.each(['claude', 'xai'] as const)('preserves the %s account binding when renaming an all-Harness view', native => {
     const id = `${native}-second`;
     const config = providerViewToCustomProviderConfig({
