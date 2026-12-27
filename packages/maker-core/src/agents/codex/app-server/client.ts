@@ -31,14 +31,10 @@ import {
   type JsonRpcErrorObject,
   type JsonRpcId,
 } from './protocol.js';
-import type { Transport } from './transport.js';
+import type { BoundedLineReader, Transport } from './transport.js';
 
-/**
- * 单条 NDJSON line 的最大字节数 (UTF-16 字符近似)。
- * Codex 单 notification 正常 < 1MB; 设 16MB 给极端 reasoning text 留余量,
- * 超限直接 close session — 避免主线程在 JSON.parse 上卡几百 ms。
- */
 const DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024;
+const OVERSIZED_ENVELOPE_PEEK_CHARS = 4_096;
 const MAX_STDERR_LOG_CHARS = 2_000;
 
 function validateTurnEncoding(method: string) {
@@ -52,6 +48,147 @@ function validateTurnEncoding(method: string) {
     }
     return value;
   };
+}
+
+export class AppServerMessageTooLargeError extends Error {
+  constructor(
+    public readonly method: string,
+    public readonly length: number,
+    public readonly limit: number,
+  ) {
+    super(`codex app-server ${method} response exceeds maxLineBytes (${length} > ${limit})`);
+    this.name = 'AppServerMessageTooLargeError';
+  }
+}
+
+export interface OversizedNotification {
+  method: string;
+  threadId?: string;
+  turnId?: string;
+  itemId?: string;
+  itemType?: string;
+  itemStatus?: string;
+  turn?: Record<string, unknown>;
+  length: number;
+}
+
+interface OversizedEnvelope extends Partial<Omit<OversizedNotification, 'length'>> {
+  id?: JsonRpcId;
+}
+
+type EnvelopeScope = 'message' | 'params' | 'item' | 'turn';
+
+const ENVELOPE_MEMBER_RE = /\s*"((?:[^"\\]|\\.)*)"\s*:\s*/y;
+const ENVELOPE_SCALAR_RE = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+const ENVELOPE_SEPARATOR_RE = /\s*([,}])/y;
+const ENVELOPE_PARAMS_END_RE = /\}\s*(?:,\s*"emittedAtMs"\s*:\s*-?(?:0|[1-9]\d*)\s*)?\}\s*$/;
+
+function recordEnvelopeMember(
+  envelope: OversizedEnvelope,
+  scope: EnvelopeScope,
+  key: string,
+  raw: string,
+): void {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (scope === 'message') {
+    if (key === 'id' && (typeof value === 'number' || typeof value === 'string')) envelope.id = value;
+    else if (key === 'method' && typeof value === 'string') envelope.method = value;
+    return;
+  }
+  if (typeof value !== 'string') return;
+  if (scope === 'params') {
+    if (key === 'threadId') envelope.threadId ??= value;
+    else if (key === 'turnId') envelope.turnId ??= value;
+  } else if (scope === 'turn') {
+    if (key === 'id') envelope.turnId ??= value;
+  } else if (key === 'id') {
+    envelope.itemId = value;
+  } else if (key === 'type') {
+    envelope.itemType = value;
+  } else if (key === 'status') {
+    envelope.itemStatus = value;
+  }
+}
+
+function readEnvelopeMembers(text: string, envelope: OversizedEnvelope): void {
+  let pos = text.search(/\S/);
+  if (pos < 0 || text[pos] !== '{') return;
+  pos += 1;
+  const scopes: EnvelopeScope[] = ['message'];
+  for (;;) {
+    const current = scopes[scopes.length - 1]!;
+    ENVELOPE_MEMBER_RE.lastIndex = pos;
+    const member = ENVELOPE_MEMBER_RE.exec(text);
+    if (!member) return;
+    pos = ENVELOPE_MEMBER_RE.lastIndex;
+    const key = member[1]!;
+    const nested = current === 'message' && key === 'params'
+      ? 'params'
+      : current === 'params' && (key === 'item' || key === 'turn')
+        ? key
+        : null;
+    if (nested && text[pos] === '{') {
+      scopes.push(nested);
+      if (nested === 'turn') envelope.turn ??= {};
+      pos += 1;
+      continue;
+    }
+    ENVELOPE_SCALAR_RE.lastIndex = pos;
+    const scalar = ENVELOPE_SCALAR_RE.exec(text);
+    if (!scalar) return;
+    ENVELOPE_SEPARATOR_RE.lastIndex = ENVELOPE_SCALAR_RE.lastIndex;
+    let separator = ENVELOPE_SEPARATOR_RE.exec(text);
+    if (!separator) return;
+    pos = ENVELOPE_SEPARATOR_RE.lastIndex;
+    recordEnvelopeMember(envelope, current, key, scalar[0]);
+    while (separator[1] === '}') {
+      scopes.pop();
+      if (scopes.length === 0) return;
+      ENVELOPE_SEPARATOR_RE.lastIndex = pos;
+      separator = ENVELOPE_SEPARATOR_RE.exec(text);
+      if (!separator) return;
+      pos = ENVELOPE_SEPARATOR_RE.lastIndex;
+    }
+  }
+}
+
+function readTrailingMembers(line: string, scope: 'params' | 'turn'): Record<string, unknown> | null {
+  const tail = line.slice(-OVERSIZED_ENVELOPE_PEEK_CHARS);
+  const paramsEnd = ENVELOPE_PARAMS_END_RE.exec(tail);
+  if (!paramsEnd) return null;
+  let body = tail.slice(0, paramsEnd.index);
+  if (scope === 'turn') {
+    body = body.trimEnd();
+    if (!body.endsWith('}')) return null;
+    body = body.slice(0, -1);
+  }
+  for (let pos = body.indexOf(',"'); pos !== -1; pos = body.indexOf(',"', pos + 1)) {
+    try {
+      const members: unknown = JSON.parse(`{${body.slice(pos + 1)}}`);
+      if (members && typeof members === 'object') return members as Record<string, unknown>;
+    } catch {
+      // 首个分隔符可能仍在被截断的字段里，继续查找下一段完整 JSON。
+    }
+  }
+  return null;
+}
+
+function peekOversizedEnvelope(line: string): OversizedEnvelope {
+  const envelope: OversizedEnvelope = {};
+  readEnvelopeMembers(line.slice(0, OVERSIZED_ENVELOPE_PEEK_CHARS), envelope);
+  if (envelope.turn) {
+    Object.assign(envelope.turn, readTrailingMembers(line, 'turn'));
+  } else if (envelope.threadId === undefined || envelope.turnId === undefined) {
+    const params = readTrailingMembers(line, 'params');
+    if (typeof params?.threadId === 'string') envelope.threadId ??= params.threadId;
+    if (typeof params?.turnId === 'string') envelope.turnId ??= params.turnId;
+  }
+  return envelope;
 }
 
 export class AppServerRequestTimeoutError extends Error {
@@ -84,7 +221,7 @@ export interface RequestProgressDeadline {
  * Keep a small bounded correlation window for writes that rejected after the
  * transport may already have handed bytes to the OS / websocket buffer.
  */
-const MAX_WRITE_FAILURE_TOMBSTONES = 128;
+const MAX_ABANDONED_REQUEST_TOMBSTONES = 128;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: ESC 是 ANSI escape 序列的协议字节。
 const ANSI_ESCAPE_RE = /\x1B\[[0-?]*[ -/]*[@-~]/g;
 
@@ -208,6 +345,7 @@ export interface AppServerClientOptions {
   logger: Logger;
   /** 单行 NDJSON 上限, 缺省 16MB。超限触发 onProtocolError 并 close。 */
   maxLineBytes?: number;
+  onOversizedNotification?: (notification: OversizedNotification) => boolean;
   /**
    * Transport 异常退出 / IO 错误时调用; 上层 (CodexAgent) 用它 emit
    * `error` AgentEvent + end event queue。
@@ -248,6 +386,7 @@ interface PendingRequest {
 export class AppServerClient {
   private readonly logger: Logger;
   private readonly maxLineBytes: number;
+  private readonly onOversizedNotification?: AppServerClientOptions['onOversizedNotification'];
   private readonly onTransportError?: (err: Error) => void;
   private readonly onAuthInvalidated?: AppServerClientOptions['onAuthInvalidated'];
   private readonly captureCredentialGeneration?: () => string | null;
@@ -265,9 +404,9 @@ export class AppServerClient {
    * the request. Preserve only the request id/method so a late structured auth
    * error remains correlated without keeping the already-rejected Promise.
    */
-  private readonly writeFailureTombstones = new Map<
+  private readonly abandonedRequestTombstones = new Map<
     JsonRpcId,
-    { method: string; credentialGeneration?: string | null }
+    { reason: 'write-failed' | 'timed-out'; method: string; credentialGeneration?: string | null }
   >();
   private readonly notificationHandlers = new Map<string, NotificationHandler>();
   private readonly requestHandlers = new Map<string, ServerRequestHandler>();
@@ -284,6 +423,7 @@ export class AppServerClient {
     this.createTransport = opts.createTransport;
     this.logger = opts.logger.child('codex-app-server');
     this.maxLineBytes = opts.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
+    this.onOversizedNotification = opts.onOversizedNotification;
     this.onTransportError = opts.onTransportError;
     this.onAuthInvalidated = opts.onAuthInvalidated;
     this.captureCredentialGeneration = opts.captureCredentialGeneration;
@@ -305,9 +445,16 @@ export class AppServerClient {
       throw new Error('AppServerClient: cannot start after close()');
     }
     this.started = true;
-    const transport = this.createTransport();
+    const transport: Transport & Partial<BoundedLineReader> = this.createTransport();
     this.transport = transport;
-    transport.onLine((line) => this.handleLine(line));
+    if (transport.readBoundedLines) {
+      transport.readBoundedLines((line, originalBytes) => this.handleLine(line, originalBytes), {
+        maxBytes: this.maxLineBytes,
+        peekChars: OVERSIZED_ENVELOPE_PEEK_CHARS,
+      });
+    } else {
+      transport.onLine((line) => this.handleLine(line));
+    }
     transport.onStderr?.((line) => this.handleStderrLine(line));
     transport.onClose((info) => this.handleTransportClose(info.reason));
   }
@@ -372,7 +519,7 @@ export class AppServerClient {
         pending.reject(err);
       }
       this.pending.clear();
-      this.writeFailureTombstones.clear();
+      this.abandonedRequestTombstones.clear();
     }
     try {
       await this.closePromise;
@@ -459,6 +606,7 @@ export class AppServerClient {
             }
           }
           this.pending.delete(id);
+          this.rememberAbandonedRequest(id, 'timed-out', method, credentialGeneration);
           let detail: string | undefined;
           try {
             detail = progress?.describe?.();
@@ -478,7 +626,7 @@ export class AppServerClient {
         if (this.pending.get(id) !== pending) return;
         this.pending.delete(id);
         if (pending.timeoutId) clearTimeout(pending.timeoutId);
-        this.rememberWriteFailure(id, method, credentialGeneration);
+        this.rememberAbandonedRequest(id, 'write-failed', method, credentialGeneration);
         reject(err);
       });
     });
@@ -500,34 +648,26 @@ export class AppServerClient {
 
   // ── 内部: 入站消息分发 ───────────────────────────────────────────────────
 
-  private handleLine(line: string): void {
-    if (!line) return;
-    if (line.length > this.maxLineBytes) {
-      const err = new Error(
-        `codex app-server NDJSON line exceeds maxLineBytes (${line.length} > ${this.maxLineBytes})`,
-      );
-      this.logger.error(err.message);
-      this.handleTransportFailure(err);
+  private handleLine(line: string, bytes = Buffer.byteLength(line)): void {
+    if (bytes > this.maxLineBytes) {
+      this.handleOversizedLine(line, bytes);
       return;
     }
+    if (!line) return;
 
     let msg: IncomingMessage;
     try {
       msg = JSON.parse(line) as IncomingMessage;
-    } catch (e) {
-      // 非法 JSON: 单行错误不杀 session (server 可能偶尔吐 banner), warn 跳过。
-      this.logger.warn('invalid JSON line', {
-        message: (e as Error).message,
-        preview: line.slice(0, 200),
-      });
+    } catch {
+      this.logger.warn('invalid JSON line', { bytes });
       return;
     }
 
-    // 三类区分 (jsonrpc_lite.rs untagged enum 顺序: Request → Notification → Response → Error)
-    // - id 存在 + method 存在 → ServerRequest
-    // - id 存在 + result 存在 → 我们 request 的 SuccessResponse
-    // - id 存在 + error 存在 → 我们 request 的 ErrorResponse
-    // - id 不存在 + method 存在 → Notification
+    if (msg === null || typeof msg !== 'object' || Array.isArray(msg)) {
+      this.logger.warn('invalid incoming message envelope');
+      return;
+    }
+
     if ('id' in msg && 'method' in msg) {
       void this.dispatchServerRequest(msg);
       return;
@@ -544,7 +684,53 @@ export class AppServerClient {
       void this.dispatchNotification(msg.method, (msg as { params?: unknown }).params);
       return;
     }
-    this.logger.warn('unrecognized incoming message', { preview: line.slice(0, 200) });
+    this.logger.warn('unrecognized incoming message', { bytes });
+  }
+
+  private handleOversizedLine(line: string, length: number): void {
+    const limit = this.maxLineBytes;
+    const { id, method, ...scope } = peekOversizedEnvelope(line);
+    if (id !== undefined && method !== undefined) {
+      this.logger.warn('oversized server request rejected', { method, id, length, limit });
+      this.sendErrorResponse(id, {
+        code: JSONRPC_ERROR_CODE.INVALID_REQUEST,
+        message: `${method} request exceeds client line limit (${length} > ${limit})`,
+      });
+      return;
+    }
+    if (id !== undefined) {
+      const pending = this.pending.get(id);
+      const method = pending?.method ?? this.abandonedRequestTombstones.get(id)?.method;
+      this.logger.warn('oversized response dropped', { id, method, length, limit });
+      this.abandonedRequestTombstones.delete(id);
+      if (!pending) return;
+      this.pending.delete(id);
+      if (pending.timeoutId) clearTimeout(pending.timeoutId);
+      pending.reject(new AppServerMessageTooLargeError(pending.method, length, limit));
+      return;
+    }
+    if (method !== undefined && this.dropOversizedNotification({ method, ...scope, length })) {
+      const { threadId, turnId, itemId, itemType } = scope;
+      this.logger.warn('oversized notification dropped', { method, threadId, turnId, itemId, itemType, length, limit });
+      return;
+    }
+    const err = new Error(`codex app-server NDJSON line exceeds maxLineBytes (${length} > ${limit})`);
+    this.logger.error(err.message, { method, length });
+    this.handleTransportFailure(err);
+  }
+
+  private dropOversizedNotification(notification: OversizedNotification): boolean {
+    if (!this.notificationHandlers.has(notification.method)) return true;
+    if (!this.onOversizedNotification) return false;
+    try {
+      return this.onOversizedNotification(notification) === true;
+    } catch (e) {
+      this.logger.error('onOversizedNotification handler threw', {
+        method: notification.method,
+        message: (e as Error).message,
+      });
+      return false;
+    }
   }
 
   private handleStderrLine(line: string): void {
@@ -570,19 +756,27 @@ export class AppServerClient {
   private dispatchResponse(id: JsonRpcId, result: unknown, error: JsonRpcErrorObject | null): void {
     const pending = this.pending.get(id);
     if (!pending) {
-      const failedWrite = this.writeFailureTombstones.get(id);
-      if (failedWrite !== undefined) {
-        this.writeFailureTombstones.delete(id);
-        this.logger.warn('late response for request with failed write', {
-          id,
-          method: failedWrite.method,
-          hasError: error !== null,
-        });
+      const abandoned = this.abandonedRequestTombstones.get(id);
+      if (abandoned !== undefined) {
+        this.abandonedRequestTombstones.delete(id);
+        if (abandoned.reason === 'timed-out') {
+          this.logger.debug('late response for timed-out request', {
+            id,
+            method: abandoned.method,
+            hasError: error !== null,
+          });
+        } else {
+          this.logger.warn('late response for request with failed write', {
+            id,
+            method: abandoned.method,
+            hasError: error !== null,
+          });
+        }
         if (error) {
           this.notifyAuthInvalidated(
             error,
-            failedWrite.method,
-            failedWrite.credentialGeneration,
+            abandoned.method,
+            abandoned.credentialGeneration,
           );
         }
         return;
@@ -604,20 +798,20 @@ export class AppServerClient {
   }
 
   /** Keep write-failure correlation bounded; oldest ids are least useful. */
-  private rememberWriteFailure(
+  private rememberAbandonedRequest(
     id: JsonRpcId,
+    reason: 'write-failed' | 'timed-out',
     method: string,
     credentialGeneration?: string | null,
   ): void {
-    this.writeFailureTombstones.set(id, { method, credentialGeneration });
-    while (this.writeFailureTombstones.size > MAX_WRITE_FAILURE_TOMBSTONES) {
-      const oldestId = this.writeFailureTombstones.keys().next().value as JsonRpcId | undefined;
+    this.abandonedRequestTombstones.set(id, { reason, method, credentialGeneration });
+    while (this.abandonedRequestTombstones.size > MAX_ABANDONED_REQUEST_TOMBSTONES) {
+      const oldestId = this.abandonedRequestTombstones.keys().next().value as JsonRpcId | undefined;
       if (oldestId === undefined) break;
-      this.writeFailureTombstones.delete(oldestId);
+      this.abandonedRequestTombstones.delete(oldestId);
     }
   }
 
-  /** Notify the host once, but only after the caller has correlated the response. */
   private notifyAuthInvalidated(
     error: JsonRpcErrorObject,
     method?: string,

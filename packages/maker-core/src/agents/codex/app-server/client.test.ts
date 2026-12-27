@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AppServerClient, detectAuthInvalidationReason } from './client.js';
+import { AppServerClient, detectAuthInvalidationReason, type OversizedNotification } from './client.js';
 import type { Logger } from '../../../interfaces/logger.js';
 import type { Transport, LineHandler, StderrHandler, CloseHandler } from './transport.js';
 import { Method } from './protocol.js';
@@ -569,5 +569,416 @@ describe('AppServerClient turn encoding', () => {
       vi.useRealTimers();
       await client.close();
     }
+  });
+});
+
+describe('AppServerClient incoming envelopes', () => {
+  it('keeps malformed frames and parser excerpts private while accepting the next response', async () => {
+    const transport = new FakeTransport();
+    const warn = vi.fn();
+    const recording: Logger = { ...logger, warn, child: () => recording };
+    const client = new AppServerClient({ createTransport: () => transport, logger: recording });
+    client.start();
+    try {
+      const response = client.request('thread/resume');
+      const broken = 'private history 🍎';
+      const unknown = JSON.stringify({ text: 'private history 🍎' });
+      transport.emitLine(broken);
+      transport.emitLine(unknown);
+      transport.emitLine({ id: 1, result: { ok: true } });
+      await expect(response).resolves.toEqual({ ok: true });
+      expect(warn.mock.calls).toEqual([
+        ['invalid JSON line', { bytes: Buffer.byteLength(broken) }],
+        ['unrecognized incoming message', { bytes: Buffer.byteLength(unknown) }],
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('skips non-object JSON and keeps pending requests and notifications working', async () => {
+    const transport = new FakeTransport();
+    const warn = vi.fn();
+    const recording: Logger = { ...logger, warn, child: () => recording };
+    const client = new AppServerClient({ createTransport: () => transport, logger: recording });
+    const onNotification = vi.fn();
+    client.onNotification('thread/started', onNotification);
+    client.start();
+    try {
+      const response = client.request('model/list');
+      void response.catch(() => {});
+      const request = JSON.parse(transport.lines[0]!);
+      for (const line of ['42', 'null', 'true', '"private banner"', '[]', '[{"id":1,"result":{}}]']) {
+        expect(() => transport.emitLine(line)).not.toThrow();
+      }
+      expect(warn.mock.calls).toEqual(Array.from({ length: 6 }, () => ['invalid incoming message envelope']));
+      expect(onNotification).not.toHaveBeenCalled();
+
+      transport.emitLine({ id: request.id, result: { data: [] } });
+      transport.emitLine({ method: 'thread/started', params: { threadId: 'thread-1' } });
+      await expect(response).resolves.toEqual({ data: [] });
+      expect(onNotification).toHaveBeenCalledWith({ threadId: 'thread-1' });
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe('AppServerClient oversized lines', () => {
+  const LIMIT = 256;
+  const bulk = 'x'.repeat(8 * 1024);
+
+  function setup(onOversizedNotification?: (notification: OversizedNotification) => boolean) {
+    const transport = new FakeTransport();
+    const onTransportError = vi.fn();
+    const client = new AppServerClient({
+      createTransport: () => transport,
+      logger,
+      maxLineBytes: LIMIT,
+      onTransportError,
+      onOversizedNotification,
+    });
+    return { transport, client, onTransportError };
+  }
+
+  it('fails only the request whose response is oversized and keeps the connection usable', async () => {
+    const { transport, client, onTransportError } = setup();
+    client.start();
+
+    const oversized = client.request('thread/resume');
+    const normal = client.request('model/list');
+    transport.emitLine({ id: 1, result: { history: bulk } });
+    transport.emitLine({ id: 2, result: { data: [] } });
+
+    await expect(oversized).rejects.toMatchObject({
+      name: 'AppServerMessageTooLargeError',
+      method: 'thread/resume',
+      limit: LIMIT,
+    });
+    await expect(normal).resolves.toEqual({ data: [] });
+    expect(onTransportError).not.toHaveBeenCalled();
+  });
+
+  it('answers an oversized server request with an error instead of invoking its handler', async () => {
+    const { transport, client, onTransportError } = setup();
+    const handler = vi.fn(async () => ({ decision: 'accept' }));
+    client.setRequestHandler('item/fileChange/requestApproval', handler);
+    client.start();
+
+    transport.emitLine({ id: 'server-req-1', method: 'item/fileChange/requestApproval', params: { bulk } });
+
+    await vi.waitFor(() => expect(transport.lines).toHaveLength(1));
+    expect(JSON.parse(transport.lines[0] ?? '')).toMatchObject({
+      id: 'server-req-1',
+      error: { code: -32600 },
+    });
+    expect(handler).not.toHaveBeenCalled();
+    expect(onTransportError).not.toHaveBeenCalled();
+  });
+
+  it('drops an oversized notification nobody subscribed to without asking the host', () => {
+    const onOversizedNotification = vi.fn<(notification: OversizedNotification) => boolean>(() => false);
+    const { transport, client, onTransportError } = setup(onOversizedNotification);
+    client.start();
+
+    transport.emitLine({ method: 'item/commandExecution/outputDelta', params: { delta: bulk } });
+
+    expect(onOversizedNotification).not.toHaveBeenCalled();
+    expect(onTransportError).not.toHaveBeenCalled();
+  });
+
+  it('lets the host degrade a subscribed oversized notification and keeps delivering later ones', () => {
+    const onOversizedNotification = vi.fn<(notification: OversizedNotification) => boolean>(() => true);
+    const { transport, client, onTransportError } = setup(onOversizedNotification);
+    const turnDiffUpdated = vi.fn();
+    client.onNotification('turn/diff/updated', turnDiffUpdated);
+    client.start();
+
+    const line = JSON.stringify({
+      method: 'turn/diff/updated',
+      params: { threadId: 'thread-1', turnId: 'turn-1', diff: bulk },
+    });
+    transport.emitLine(line);
+    transport.emitLine({ method: 'turn/diff/updated', params: { threadId: 'thread-1', turnId: 'turn-1', diff: 'small' } });
+
+    expect(onOversizedNotification).toHaveBeenCalledWith({
+      method: 'turn/diff/updated',
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      length: line.length,
+    });
+    expect(turnDiffUpdated).toHaveBeenCalledTimes(1);
+    expect(turnDiffUpdated).toHaveBeenCalledWith({ threadId: 'thread-1', turnId: 'turn-1', diff: 'small' });
+    expect(onTransportError).not.toHaveBeenCalled();
+  });
+
+  it('reads item identity before the bulky value and its routing after it', () => {
+    const onOversizedNotification = vi.fn<(notification: OversizedNotification) => boolean>(() => true);
+    const { transport, client } = setup(onOversizedNotification);
+    client.onNotification('item/completed', vi.fn());
+    client.start();
+
+    const line = JSON.stringify({
+      method: 'item/completed',
+      params: {
+        item: {
+          type: 'fileChange',
+          id: 'patch-1',
+          changes: [{ path: 'data.json', diff: bulk, meta: { kind: 'add', threadId: 'nested-thread' } }],
+          status: 'completed',
+        },
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        completedAtMs: 5,
+      },
+    });
+    transport.emitLine(line);
+
+    expect(onOversizedNotification).toHaveBeenCalledWith({
+      method: 'item/completed',
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'patch-1',
+      itemType: 'fileChange',
+      length: line.length,
+    });
+  });
+
+  it.each([
+    { routingFirst: false, emittedAtMs: undefined },
+    { routingFirst: false, emittedAtMs: 60 },
+    { routingFirst: true, emittedAtMs: undefined },
+    { routingFirst: true, emittedAtMs: 60 },
+  ])('routes item/started with routingFirst=$routingFirst and emittedAtMs=$emittedAtMs', ({ routingFirst, emittedAtMs }) => {
+    const onOversizedNotification = vi.fn<(notification: OversizedNotification) => boolean>(() => true);
+    const { transport, client } = setup(onOversizedNotification);
+    client.onNotification('item/started', vi.fn());
+    client.start();
+
+    const route = { threadId: 'thread-1', turnId: 'turn-1' };
+    const item = {
+      id: 'patch-1',
+      type: 'fileChange',
+      changes: [{ path: 'data.json', diff: bulk + '},"threadId":"fake","turnId":"fake"},"emittedAtMs":1}' }],
+      status: 'inProgress',
+    };
+    const line = JSON.stringify({
+      method: 'item/started',
+      params: routingFirst ? { ...route, item, startedAtMs: 50 } : { item, ...route, startedAtMs: 50 },
+      emittedAtMs,
+    });
+    transport.emitLine(line);
+
+    expect(onOversizedNotification).toHaveBeenCalledExactlyOnceWith({
+      method: 'item/started', ...route, itemId: item.id, itemType: item.type, length: line.length,
+    });
+  });
+
+  it('does not recover routing from nested item members or escaped text before emittedAtMs', () => {
+    const onOversizedNotification = vi.fn<(notification: OversizedNotification) => boolean>(() => true);
+    const { transport, client } = setup(onOversizedNotification);
+    client.onNotification('item/started', vi.fn());
+    client.start();
+
+    transport.emitLine({
+      method: 'item/started',
+      params: {
+        item: {
+          type: 'fileChange',
+          changes: [{ diff: bulk + '},"threadId":"fake","turnId":"fake"},"emittedAtMs":1}' }],
+          threadId: 'nested-thread',
+          turnId: 'nested-turn',
+        },
+      },
+      emittedAtMs: 60,
+    });
+
+    expect(onOversizedNotification).toHaveBeenCalledExactlyOnceWith({
+      method: 'item/started', itemType: 'fileChange', length: expect.any(Number),
+    });
+  });
+
+  it.each([
+    { extra: 1 },
+    { emittedAtMs: '60' },
+    { emittedAtMs: 60, extra: 1 },
+  ])('leaves routing empty for unsupported trailing metadata %j', (metadata) => {
+    const onOversizedNotification = vi.fn<(notification: OversizedNotification) => boolean>(() => true);
+    const { transport, client } = setup(onOversizedNotification);
+    client.onNotification('item/completed', vi.fn());
+    client.start();
+
+    transport.emitLine({
+      method: 'item/completed',
+      params: { item: { type: 'fileChange', content: bulk }, threadId: 'thread-1', turnId: 'turn-1' },
+      ...metadata,
+    });
+
+    expect(onOversizedNotification).toHaveBeenCalledExactlyOnceWith({
+      method: 'item/completed', itemType: 'fileChange', length: expect.any(Number),
+    });
+  });
+
+  it.each([undefined, 60])('recovers a terminal turn and its nested error with emittedAtMs=%s', (emittedAtMs) => {
+    const onOversizedNotification = vi.fn<(notification: OversizedNotification) => boolean>(() => true);
+    const { transport, client } = setup(onOversizedNotification);
+    client.onNotification('turn/completed', vi.fn());
+    client.start();
+
+    const line = JSON.stringify({
+      method: 'turn/completed',
+      params: {
+        threadId: 'thread-1',
+        turn: {
+          id: 'turn-1',
+          items: [{ type: 'fileChange', id: 'patch-1', changes: [{ path: 'data.json', diff: bulk }] }],
+          itemsView: 'full',
+          status: 'failed',
+          error: { message: 'boom', codexErrorInfo: null, additionalDetails: null },
+          startedAt: 1,
+          completedAt: 2,
+          durationMs: 1000,
+        },
+      },
+      emittedAtMs,
+    });
+    transport.emitLine(line);
+
+    expect(onOversizedNotification).toHaveBeenCalledWith({
+      method: 'turn/completed',
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      turn: {
+        itemsView: 'full',
+        status: 'failed',
+        error: { message: 'boom', codexErrorInfo: null, additionalDetails: null },
+        startedAt: 1,
+        completedAt: 2,
+        durationMs: 1000,
+      },
+      length: line.length,
+    });
+  });
+
+  it.each([
+    ['the host cannot degrade the notification', { method: 'turn/completed', params: { bulk } }, () => false],
+    ['the envelope is unrecognizable', { params: { bulk }, method: 'turn/completed' }, () => true],
+  ])('retires the connection when %s', (_case, message, onOversizedNotification) => {
+    const { transport, client, onTransportError } = setup(onOversizedNotification);
+    client.onNotification('turn/completed', vi.fn());
+    client.start();
+
+    transport.emitLine(message);
+
+    expect(onTransportError).toHaveBeenCalledTimes(1);
+    expect(onTransportError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    expect((onTransportError.mock.calls[0]?.[0] as Error).message).toMatch(/exceeds maxLineBytes/);
+  });
+});
+
+describe('AppServerClient timed-out request tombstones', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('records timed-out requests as tombstones, logs late responses at debug, and still triggers auth invalidation', async () => {
+    vi.useFakeTimers();
+    const transport = new FakeTransport();
+    const debug = vi.fn();
+    const warn = vi.fn();
+    const onAuthInvalidated = vi.fn();
+    const recording = { ...logger, debug, warn, child: () => recording };
+    const client = new AppServerClient({
+      createTransport: () => transport,
+      logger: recording,
+      onAuthInvalidated,
+      captureCredentialGeneration: () => 'gen-42',
+    });
+    client.start();
+
+    const first = client.request('mcpServerStatus/list', {}, { timeoutMs: 50 });
+    const firstExpect = expect(first).rejects.toThrow(/timed out/i);
+    await vi.advanceTimersByTimeAsync(50);
+    await firstExpect;
+
+    const firstSent = JSON.parse(transport.lines[0]!) as { id: number };
+    transport.emitLine({ id: firstSent.id, result: { data: [] } });
+
+    expect(warn).not.toHaveBeenCalledWith('response for unknown id', expect.anything());
+    expect(debug).toHaveBeenCalledWith('late response for timed-out request', {
+      id: firstSent.id,
+      method: 'mcpServerStatus/list',
+      hasError: false,
+    });
+
+    transport.emitLine({ id: firstSent.id, result: { data: [] } });
+    expect(warn).toHaveBeenCalledWith('response for unknown id', { id: firstSent.id });
+
+    warn.mockClear();
+    debug.mockClear();
+
+    const second = client.request('account/read', {}, { timeoutMs: 50 });
+    const secondExpect = expect(second).rejects.toThrow(/timed out/i);
+    await vi.advanceTimersByTimeAsync(50);
+    await secondExpect;
+
+    const secondSent = JSON.parse(transport.lines[1]!) as { id: number };
+    transport.emitLine({
+      id: secondSent.id,
+      error: {
+        code: -32000,
+        message: 'Your authentication token has been invalidated. (token_invalidated)',
+        data: { reason: 'cloudRequirements', errorCode: 'Auth' },
+      },
+    });
+
+    expect(warn).not.toHaveBeenCalledWith('response for unknown id', expect.anything());
+    expect(debug).toHaveBeenCalledWith('late response for timed-out request', {
+      id: secondSent.id,
+      method: 'account/read',
+      hasError: true,
+    });
+    expect(onAuthInvalidated).toHaveBeenCalledWith('token_invalidated', {
+      credentialGeneration: 'gen-42',
+    });
+
+    transport.emitLine({ id: 999_999, result: {} });
+    expect(warn).toHaveBeenCalledWith('response for unknown id', { id: 999_999 });
+
+    await client.close();
+  });
+
+  it('bounds timed-out request tombstones to avoid unbounded memory growth', async () => {
+    vi.useFakeTimers();
+    const transport = new FakeTransport();
+    const debug = vi.fn();
+    const warn = vi.fn();
+    const recording = { ...logger, debug, warn, child: () => recording };
+    const client = new AppServerClient({ createTransport: () => transport, logger: recording });
+    client.start();
+
+    const expectations: Array<Promise<void>> = [];
+    for (let i = 0; i < 130; i += 1) {
+      expectations.push(expect(client.request('mcpServerStatus/list', {}, { timeoutMs: 50 })).rejects.toThrow(/timed out/i));
+    }
+    await vi.advanceTimersByTimeAsync(50);
+    await Promise.all(expectations);
+
+    const oldest = JSON.parse(transport.lines[0]!) as { id: number };
+    const newest = JSON.parse(transport.lines[129]!) as { id: number };
+
+    transport.emitLine({ id: oldest.id, result: {} });
+    expect(warn).toHaveBeenCalledWith('response for unknown id', { id: oldest.id });
+
+    warn.mockClear();
+    transport.emitLine({ id: newest.id, result: {} });
+    expect(warn).not.toHaveBeenCalled();
+    expect(debug).toHaveBeenCalledWith('late response for timed-out request', {
+      id: newest.id,
+      method: 'mcpServerStatus/list',
+      hasError: false,
+    });
+
+    await client.close();
   });
 });

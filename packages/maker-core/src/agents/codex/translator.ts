@@ -109,6 +109,7 @@ export interface CodexRuntimeState {
   itemMessagePhase: Map<string, 'commentary' | 'final_answer'>;
   /** 已经 emit 过 tool_use 的 item.id (避免 started + 第一次 updated 重复)。 */
   emittedToolUse: Set<string>;
+  collabToolItems: Map<string, CollabAgentToolCallItem>;
   /** 尚未 emit 的 Web Search 候选输入，供跨 started/updated/completed 快照补全。 */
   pendingWebSearchInput: Map<string, WebSearchInput>;
   /** 已 emit 的 Web Search 输入，用于判断 completed 是否带来权威参数更新。 */
@@ -134,6 +135,7 @@ export interface CodexRuntimeState {
 
 export function newCodexRuntimeState(): CodexRuntimeState {
   return {
+    collabToolItems: new Map(),
     samplingSegments: new Map(),
     reasoningStartedAt: new Map(),
     reasoningTextLen: new Map(),
@@ -353,6 +355,7 @@ interface TranslatorLog {
 }
 
 export interface CodexTranslateContext {
+  background?: boolean;
   rt: CodexRuntimeState;
   log: TranslatorLog;
   /** A failed sample cannot remain the adapter's successful final-text fallback. */
@@ -456,16 +459,35 @@ export function translateItemNotification(
     samplingSegment(ctx.rt, notification.threadId, notification.turnId).itemIds.add(item.id);
   } else if (phase === 'completed' &&
     SAMPLING_ACCEPTED_TOOL_TYPES.has(itemType)) {
-    // Tool results prove earlier generation was accepted. Its commentary and
-    // side effects must not be invalidated by a later sampling request failing.
-    ctx.rt.samplingSegments.delete(JSON.stringify([notification.threadId, notification.turnId]));
+    const key = JSON.stringify([notification.threadId, notification.turnId]);
+    const accepted = ctx.rt.samplingSegments.get(key);
+    if (accepted?.itemIds.size) {
+      const target = queue;
+      const agentMessageIds = [...accepted.itemIds];
+      let attached = false;
+      queue = {
+        ...target,
+        get pending() { return target.pending; },
+        push(event) {
+          if (!attached && (event.type === 'tool_result_full' || event.type === 'tool_result')) {
+            attached = true;
+            return target.push({ ...event, data: { ...(event.data as Record<string, unknown>),
+              assistantSamplingAccepted: { agentMessageIds } } });
+          }
+          return target.push(event);
+        },
+      };
+    }
+    ctx.rt.samplingSegments.delete(key);
   }
-  noteCodexGenerationBoundary(
-    ctx.rt,
-    phase,
-    item as { id?: unknown; type?: unknown },
-    notification as { turnId?: unknown },
-  );
+  if (!ctx.background) {
+    noteCodexGenerationBoundary(
+      ctx.rt,
+      phase,
+      item as { id?: unknown; type?: unknown },
+      notification as { turnId?: unknown },
+    );
+  }
 
   switch (itemType) {
     case 'agentMessage':
@@ -520,6 +542,62 @@ export function translateItemNotification(
       ctx.log.warn('unhandled item type', { phase, itemType });
       return;
   }
+}
+
+const OMITTED_ITEM_RESULT = '结果过大，已省略。';
+
+export function translateOmittedItem(
+  phase: ItemPhase,
+  notification: { threadId: string; turnId: string; item: { id?: string; type?: string; status?: string } },
+  queue: AsyncQueue<AgentEvent>,
+  ctx: CodexTranslateContext,
+): CollabAgentToolCallItem | undefined {
+  const { item } = notification;
+  if (!ctx.background) noteCodexGenerationBoundary(ctx.rt, phase, item, notification);
+  if (phase !== 'completed' || !item.id) return;
+  const id = item.id;
+  let accepted: string[] | undefined;
+  if (item.type && SAMPLING_ACCEPTED_TOOL_TYPES.has(item.type)) {
+    const key = JSON.stringify([notification.threadId, notification.turnId]);
+    const segment = ctx.rt.samplingSegments.get(key);
+    if (segment?.itemIds.size) accepted = [...segment.itemIds];
+    ctx.rt.samplingSegments.delete(key);
+  }
+  for (const byItem of [
+    ctx.rt.itemTextLen,
+    ctx.rt.itemRawText,
+    ctx.rt.itemDeltaText,
+    ctx.rt.itemSnapshotText,
+    ctx.rt.itemMessagePhase,
+    ctx.rt.reasoningStartedAt,
+    ctx.rt.reasoningTextLen,
+    ctx.rt.pendingWebSearchInput,
+    ctx.rt.emittedWebSearchInput,
+  ]) {
+    byItem.delete(id);
+  }
+  const collab = ctx.rt.collabToolItems.get(id);
+  ctx.rt.collabToolItems.delete(id);
+  if (!ctx.rt.emittedToolUse.delete(id)) return;
+  const terminalCollab: CollabAgentToolCallItem | undefined = collab && (item.status === 'completed' || item.status === 'failed')
+    ? { ...collab, status: item.status } : undefined;
+  queue.push({
+    type: 'tool_result_full',
+    data: { toolUseId: id, fullText: OMITTED_ITEM_RESULT, outputOmitted: 'oversized',
+      isError: item.status === 'failed',
+      ...(accepted ? { assistantSamplingAccepted: { agentMessageIds: accepted } } : {}) },
+    source: 'codex',
+  });
+  queue.push({
+    type: 'tool_result',
+    data: { summary: OMITTED_ITEM_RESULT, toolUseIds: [id] },
+    source: 'codex',
+  });
+  if (terminalCollab && isSpawnCollabTool(terminalCollab.tool)) {
+    queue.push({ type: 'agent_task_update', source: 'codex',
+      data: toCodexTaskUpdate(terminalCollab, terminalCollab.status === 'failed' ? 'failed' : 'completed', OMITTED_ITEM_RESULT) });
+  }
+  return terminalCollab;
 }
 
 /**
@@ -1908,6 +1986,10 @@ function handleDynamicToolCall(
 // toolName=collab:${tool}; input 透传 prompt / receivers / model / effort 让 UI 详情面板看到调度参数;
 // completed 时把 agentsStates 压成线程状态摘要,避免子任务卡片展开后直接展示原始 JSON。
 
+function isSpawnCollabTool(tool: string): boolean {
+  return tool.toLowerCase().startsWith('spawn');
+}
+
 function formatCodexAgentStateLabel(state: unknown): string | undefined {
   if (typeof state === 'string') {
     const trimmed = state.trim();
@@ -1947,8 +2029,16 @@ function handleCollabAgentToolCall(
   ctx: CodexTranslateContext,
 ): void {
   const toolName = `collab:${item.tool}`;
-  const isSpawn = item.tool.toLowerCase().startsWith('spawn');
+  const isSpawn = isSpawnCollabTool(item.tool);
   const hasSpawnReceiver = !isSpawn || item.receiverThreadIds.length > 0;
+  if (phase !== 'completed' && hasSpawnReceiver) {
+    ctx.rt.collabToolItems.set(item.id, {
+      type: item.type, id: item.id, tool: item.tool, status: item.status,
+      senderThreadId: item.senderThreadId, receiverThreadIds: [...item.receiverThreadIds], agentsStates: {},
+    });
+  } else if (phase === 'completed') {
+    ctx.rt.collabToolItems.delete(item.id);
+  }
   const input: Record<string, unknown> = {
     senderThreadId: item.senderThreadId,
     receiverThreadIds: item.receiverThreadIds,

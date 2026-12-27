@@ -11,7 +11,7 @@
  *
  * 协议无关性:
  *   transport 只搬字节流, 不解析 JSON, 不识别 method, 不做 framing 之外的握手。
- *   maxLineBytes / 协议错误处理 全部由 client 层负责。
+ *   本地专用读取器按 client 指定的字节上限保留超大帧首尾，协议判定仍由 client 负责。
  *
  * 错误模型:
  *   - writeLine() reject = "这一行没写出去" (caller 自行决定怎么处理)
@@ -24,6 +24,13 @@
  * 处理时序, 否则消息顺序无法保证。
  */
 export type LineHandler = (line: string) => void;
+
+export interface BoundedLineReader {
+  readBoundedLines(
+    handler: (line: string, originalBytes?: number) => void,
+    limit: { maxBytes: number; peekChars: number },
+  ): void;
+}
 
 /**
  * Stderr / 协议外诊断行 (transport 看到了, 但不是 NDJSON 协议消息)。

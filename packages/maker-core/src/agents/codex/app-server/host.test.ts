@@ -1855,3 +1855,186 @@ describe('AppServerHost buffered descendant notification replay', () => {
     await host.shutdown();
   });
 });
+
+describe('AppServerHost oversized notifications', () => {
+  const bulk = 'x'.repeat(16 * 1024 * 1024 + 1);
+
+  async function startWithSubscriber() {
+    const transport = new NotificationTransport();
+    const host = new AppServerHost({
+      createTransport: () => transport,
+      logger,
+      clientInfo: { name: 'cindy-test', version: '0.0.0' },
+    });
+    await host.ensureStarted();
+    const handlers = {
+      turnDiffUpdated: vi.fn(),
+      itemCompleted: vi.fn(),
+      itemOmitted: vi.fn(),
+      turnCompleted: vi.fn(),
+      hostForcedRetire: vi.fn(),
+    };
+    const subscription = host.subscribeThread('root-thread', handlers);
+    return { transport, host, handlers, subscription };
+  }
+
+  it('routes an oversized cumulative diff as an omitted diff without retiring the host', async () => {
+    const { transport, host, handlers, subscription } = await startWithSubscriber();
+
+    transport.emit({
+      method: 'turn/diff/updated',
+      params: { threadId: 'root-thread', turnId: 'turn-1', diff: bulk },
+    });
+    transport.emit({
+      method: 'turn/completed',
+      params: { threadId: 'root-thread', turn: { id: 'turn-1', status: 'completed' } },
+    });
+
+    expect(handlers.turnDiffUpdated).toHaveBeenCalledWith({
+      threadId: 'root-thread',
+      turnId: 'turn-1',
+      diff: '',
+      cindyOmitted: 'oversized',
+    });
+    expect(handlers.turnCompleted).toHaveBeenCalledTimes(1);
+    expect(handlers.hostForcedRetire).not.toHaveBeenCalled();
+    expect(host.writerCandidate).not.toBeNull();
+
+    await subscription.release();
+    await host.shutdown();
+  });
+
+  it('routes an oversized item as an omitted item instead of dropping it silently', async () => {
+    const { transport, host, handlers, subscription } = await startWithSubscriber();
+
+    transport.emit({
+      method: 'item/completed',
+      params: {
+        item: { type: 'fileChange', id: 'patch-1', changes: [{ path: 'data.json', diff: bulk }] },
+        threadId: 'root-thread',
+        turnId: 'turn-1',
+      },
+    });
+    transport.emit({
+      method: 'item/completed',
+      params: { item: { type: 'agentMessage', id: 'msg-1', text: 'done' }, threadId: 'root-thread', turnId: 'turn-1' },
+    });
+
+    expect(handlers.itemOmitted).toHaveBeenCalledWith({
+      threadId: 'root-thread',
+      turnId: 'turn-1',
+      phase: 'completed',
+      item: { id: 'patch-1', type: 'fileChange' },
+    });
+    expect(handlers.itemCompleted).toHaveBeenCalledTimes(1);
+    expect(handlers.itemCompleted.mock.calls[0]?.[0]).toMatchObject({ item: { id: 'msg-1' } });
+    expect(handlers.hostForcedRetire).not.toHaveBeenCalled();
+
+    await subscription.release();
+    await host.shutdown();
+  });
+
+  it('omits a timestamped oversized file change once and keeps both threads live', async () => {
+    const { transport, host, handlers, subscription } = await startWithSubscriber();
+    const other = { itemOmitted: vi.fn(), turnCompleted: vi.fn(), hostForcedRetire: vi.fn() };
+    const second = host.subscribeThread('other-thread', other);
+
+    transport.emit({
+      method: 'item/started',
+      params: {
+        item: { id: 'patch-1', type: 'fileChange', changes: [{ path: 'data.json', diff: bulk }] },
+        threadId: 'root-thread',
+        turnId: 'turn-1',
+        startedAtMs: 50,
+      },
+      emittedAtMs: 60,
+    });
+    for (const [threadId, id] of [['other-thread', 'turn-2'], ['root-thread', 'turn-1']]) {
+      transport.emit({ method: 'turn/completed', params: { threadId, turn: { id, status: 'completed' } } });
+    }
+
+    expect(handlers.itemOmitted).toHaveBeenCalledExactlyOnceWith({
+      threadId: 'root-thread',
+      turnId: 'turn-1',
+      phase: 'started',
+      item: { id: 'patch-1', type: 'fileChange' },
+    });
+    expect(other.itemOmitted).not.toHaveBeenCalled();
+    expect(other.turnCompleted).toHaveBeenCalledExactlyOnceWith({
+      threadId: 'other-thread', turn: { id: 'turn-2', status: 'completed' },
+    });
+    expect(handlers.turnCompleted).toHaveBeenCalledTimes(1);
+    expect(handlers.hostForcedRetire).not.toHaveBeenCalled();
+    expect(other.hostForcedRetire).not.toHaveBeenCalled();
+
+    await second.release();
+    await subscription.release();
+    await host.shutdown();
+  });
+
+  it('still retires the host when an oversized item cannot be routed to its turn', async () => {
+    const { transport, handlers } = await startWithSubscriber();
+
+    transport.emit({
+      method: 'item/completed',
+      params: { item: { type: 'fileChange', id: 'patch-1', changes: [{ path: 'data.json', diff: bulk }] } },
+    });
+
+    expect(handlers.itemOmitted).not.toHaveBeenCalled();
+    expect(handlers.hostForcedRetire).toHaveBeenCalledTimes(1);
+  });
+
+  it('delivers an oversized terminal turn without its items instead of retiring the host', async () => {
+    const { transport, host, handlers, subscription } = await startWithSubscriber();
+
+    transport.emit({
+      method: 'turn/completed',
+      params: {
+        threadId: 'root-thread',
+        turn: {
+          id: 'turn-1',
+          items: [{ type: 'fileChange', id: 'patch-1', changes: [{ path: 'data.json', diff: bulk }] }],
+          itemsView: 'full',
+          status: 'completed',
+          error: null,
+          startedAt: 1,
+          completedAt: 2,
+          durationMs: 1000,
+        },
+      },
+    });
+
+    expect(handlers.turnCompleted).toHaveBeenCalledWith({
+      threadId: 'root-thread',
+      turn: {
+        id: 'turn-1',
+        items: [],
+        itemsView: 'notLoaded',
+        status: 'completed',
+        error: null,
+        startedAt: 1,
+        completedAt: 2,
+        durationMs: 1000,
+      },
+    });
+    expect(handlers.hostForcedRetire).not.toHaveBeenCalled();
+
+    await subscription.release();
+    await host.shutdown();
+  });
+
+  it('still retires the host when an oversized terminal turn has no readable status', async () => {
+    const { transport, handlers } = await startWithSubscriber();
+
+    transport.emit({
+      method: 'turn/completed',
+      params: { threadId: 'root-thread', turn: { id: 'turn-1', status: 'completed', bulk } },
+    });
+
+    expect(handlers.turnCompleted).not.toHaveBeenCalled();
+    expect(handlers.hostForcedRetire).toHaveBeenCalledTimes(1);
+    expect(handlers.hostForcedRetire.mock.calls[0]?.[0]).toMatchObject({
+      reason: expect.stringContaining('exceeds maxLineBytes'),
+    });
+  });
+});

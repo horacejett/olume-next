@@ -26,8 +26,9 @@ afterEach(async () => {
 });
 
 function fakeTokens(account: string, revision = 'initial') {
+  // 同一测试用户续期时只更换凭据。原生运行时依靠用户与工作区共同判断身份是否变化。
   const payload = Buffer.from(JSON.stringify({ email: `${account}@example.invalid`, revision, exp: 4102444800,
-    'https://api.openai.com/auth': { chatgpt_account_id: account, chatgpt_plan_type: 'pro' } })).toString('base64url');
+    'https://api.openai.com/auth': { chatgpt_user_id: `user-${account}`, chatgpt_account_id: account, chatgpt_plan_type: 'pro' } })).toString('base64url');
   return { accessToken: `test.${payload}.not-a-signature`, chatgptAccountId: account, chatgptPlanType: 'pro' };
 }
 
@@ -118,7 +119,7 @@ async function fixture(archivedParent = false, testRefresh = false, revokedRefre
     const instance = new AppServerHost({
       logger, clientInfo: { name: 'cindy-contract-test', version: '0.0.0' },
       ...(!managed && account ? { externalAuth: externalAuth ?? { readTokens: async (refresh: boolean) => fakeTokens(account, refresh ? 'refreshed' : 'initial') } } : {}),
-      createTransport: () => createStdioTransport({ binaryPath: binaryPath!, cwd: root, env,
+      createTransport: () => createStdioTransport({ binaryPath: binaryPath!, cwd: root, env, exclusiveReader: true,
         extraArgs: ['--disable', 'plugins', '--disable', 'remote_plugin',
           '-c', `sqlite_home=${JSON.stringify(historyHome)}`,
           '-c', `cli_auth_credentials_store="${managed ? 'file' : 'ephemeral'}"`, '-c', 'model_provider="probe"',
@@ -280,6 +281,8 @@ describe.skipIf(!binaryPath)('real Codex history/account isolation contract', ()
     const resumedHistory = await fs.readFile(f.parent.file, 'utf8');
     expect(resumedHistory.startsWith(f.parent.text)).toBe(true);
     const appended = resumedHistory.slice(f.parent.text.length).trim().split('\n').map(line => JSON.parse(line));
+    // 0.180 同时写入审阅者选择和保留字节数。两种格式都严格检查唯一追加的记录。
+    const withRetention = Object.hasOwn(appended[0]?.payload?.thread_settings ?? {}, 'guardian_retention');
     expect(appended).toEqual([{
       timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), ordinal: 2, type: 'event_msg',
       payload: { type: 'thread_settings_applied', thread_id: f.parent.id, thread_settings: {
@@ -290,6 +293,10 @@ describe.skipIf(!binaryPath)('real Codex history/account isolation contract', ()
         cwd: f.root, runtime_workspace_roots: [f.root],
         collaboration_mode: { mode: 'default', settings: { model: 'gpt-6-astra', reasoning_effort: null, developer_instructions: null } },
         disabled_plugin_ids: [],
+        ...(withRetention ? {
+          requested_approvals_reviewer: 'user',
+          guardian_retention: { assistant_record_bytes: 3600, user_record_bytes: 3600 },
+        } : {}),
       } },
     }]);
     const oldForkHost = f.host(f.credentialHome, 'account-b');

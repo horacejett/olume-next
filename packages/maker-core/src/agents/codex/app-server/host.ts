@@ -27,7 +27,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { Logger } from '../../../interfaces/logger.js';
 import type { CodexSessionMcpConfigInput, CodexSubagentRoutingProfile } from '../../base-agent.js';
-import { AppServerClient, type RequestProgressDeadline } from './client.js';
+import { AppServerClient, type OversizedNotification, type RequestProgressDeadline } from './client.js';
 import { CODEX_EXTERNAL_AUTH_REFRESH, CodexExternalAuthSession, assertCodexEphemeralAuth, type CodexExternalAuth } from './external-auth.js';
 import type { Transport } from './transport.js';
 import {
@@ -59,6 +59,7 @@ import {
   type ThreadUnsubscribeResponse,
   type TurnPlanUpdatedNotification,
   type TurnCompletedNotification,
+  type TurnStatus,
   type TurnDiffUpdatedNotification,
   type TurnStartedNotification,
   type ReasoningSummaryTextDeltaNotification,
@@ -120,6 +121,17 @@ const NOTIFICATIONS_TO_OPT_OUT = [
 
 const DEFAULT_THREAD_UNSUBSCRIBE_TIMEOUT_MS = 5_000;
 
+const TURN_STATUSES: ReadonlySet<string> = new Set<TurnStatus>(['completed', 'interrupted', 'failed', 'inProgress']);
+
+export const ITEM_OMITTED_METHOD = 'cindy/item/omitted';
+
+export interface ItemOmittedParams {
+  threadId: string;
+  turnId: string;
+  phase: 'started' | 'updated' | 'completed';
+  item: { id?: string; type?: string; status?: string };
+}
+
 /** thread/started 之外的 notification 都直接 params.threadId; thread/started 走 params.thread.id。 */
 function extractThreadId(method: string, params: unknown): string | null {
   if (!params || typeof params !== 'object') return null;
@@ -151,6 +163,7 @@ export interface ThreadEventHandlers {
   tokenUsageUpdated?: (params: ThreadTokenUsageUpdatedNotification['params']) => void;
   itemStarted?: (params: ItemStartedNotification['params']) => void;
   itemUpdated?: (params: ItemUpdatedNotification['params']) => void;
+  itemOmitted?: (params: ItemOmittedParams) => void;
   itemCompleted?: (params: ItemCompletedNotification['params']) => void;
   /** 正文的逐段增量；item/completed 仍会下发最终全文做权威校准。 */
   agentMessageDelta?: (params: AgentMessageDeltaNotification['params']) => void;
@@ -674,6 +687,11 @@ export class AppServerHost {
         // Keep the shared startPromise while recovering this one pre-protocol
         // failure. Every other transport error retains the normal host lifecycle.
         if (!client.nativeSqliteInitializationFailed()) this.handleTransportError(err);
+      },
+      onOversizedNotification: (notification) => {
+        const handled = this.handleOversizedNotification(notification);
+        if (handled) this.writerCandidates.add(client);
+        return handled;
       },
       onAuthInvalidated: this.opts.onAuthInvalidated,
       captureCredentialGeneration: this.opts.captureCredentialGeneration,
@@ -1664,6 +1682,7 @@ export class AppServerHost {
       case 'thread/tokenUsage/updated': fn = handlers.tokenUsageUpdated as (p: never) => void; break;
       case 'item/started': fn = handlers.itemStarted as (p: never) => void; break;
       case 'item/updated': fn = handlers.itemUpdated as (p: never) => void; break;
+      case ITEM_OMITTED_METHOD: fn = handlers.itemOmitted as (p: never) => void; break;
       case 'item/completed': fn = handlers.itemCompleted as (p: never) => void; break;
       case 'item/agentMessage/delta': fn = handlers.agentMessageDelta as (p: never) => void; break;
       case 'turn/plan/updated': fn = handlers.turnPlanUpdated as (p: never) => void; break;
@@ -1709,6 +1728,48 @@ export class AppServerHost {
         this.buffered.set(threadId, remaining);
       }
     }, this.bufferTtlMs).unref?.();
+  }
+
+  private handleOversizedNotification(notification: OversizedNotification): boolean {
+    const { method, threadId, turnId, itemId, itemType, itemStatus, turn } = notification;
+    switch (method) {
+      case 'turn/completed': {
+        const status = turn?.status;
+        if (!threadId || !turnId || typeof status !== 'string' || !TURN_STATUSES.has(status)) return false;
+        const params: TurnCompletedNotification['params'] = {
+          threadId,
+          turn: { ...turn, id: turnId, status: status as TurnStatus, items: [], itemsView: 'notLoaded' },
+        };
+        this.routeNotification(method, params);
+        return true;
+      }
+      case 'turn/diff/updated': {
+        if (!threadId || !turnId) return false;
+        const params: TurnDiffUpdatedNotification['params'] = {
+          threadId,
+          turnId,
+          diff: '',
+          cindyOmitted: 'oversized',
+        };
+        this.routeNotification(method, params);
+        return true;
+      }
+      case 'item/started':
+      case 'item/updated':
+      case 'item/completed': {
+        if (!threadId || !turnId) return false;
+        const params: ItemOmittedParams = {
+          threadId,
+          turnId,
+          phase: method === 'item/started' ? 'started' : method === 'item/updated' ? 'updated' : 'completed',
+          item: { id: itemId, type: itemType, ...(itemStatus ? { status: itemStatus } : {}) },
+        };
+        this.routeNotification(ITEM_OMITTED_METHOD, params);
+        return true;
+      }
+      default:
+        return false;
+    }
   }
 
   /**

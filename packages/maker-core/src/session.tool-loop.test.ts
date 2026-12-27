@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Session, MANUAL_ABORT_RECOVERY_GRACE_MS } from './session.js';
 import { createAsyncQueue } from './agents/shared/async-queue.js';
 import { createPiTranslateContext, translatePiEvent } from './agents/pi/translator.js';
-import { newCodexRuntimeState, translateItemNotification } from './agents/codex/translator.js';
+import { newCodexRuntimeState, translateItemNotification, translateOmittedItem } from './agents/codex/translator.js';
 import { AUTO_REVIEW_USER_INTENT, type AgentSessionHandle } from './agents/base-agent.js';
 import type { AgentEvent, InteractionDecision, InteractionResolver } from './types/events.js';
 import type { Logger } from './interfaces/logger.js';
@@ -433,14 +433,8 @@ it('keeps omitted Codex results out of equal-output loop detection', async () =>
       type: 'commandExecution', id: `omitted-${i}`, command: 'read-next-result', cwd: '/repo',
       status: 'inProgress', aggregatedOutput: '', exitCode: null,
     } }, t.queue, context);
-    // The current transport predates oversized notifications. Exercise its
-    // downstream event contract without simulating a full Codex connection.
-    t.queue.push({ type: 'tool_result_full', source: 'codex', data: {
-      toolUseId: `omitted-${i}`, fullText: 'omitted', outputOmitted: 'oversized', isError: false,
-    } });
-    t.queue.push({ type: 'tool_result', source: 'codex', data: {
-      summary: 'omitted', toolUseIds: [`omitted-${i}`],
-    } });
+    translateOmittedItem('completed', { threadId: 'parent', turnId: 'turn',
+      item: { id: `omitted-${i}`, type: 'commandExecution' } }, t.queue, context);
     await vi.advanceTimersByTimeAsync(0);
   }
   expect(t.seen.filter(event => event.type === 'tool_result')).toHaveLength(35);
