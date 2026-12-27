@@ -49,3 +49,16 @@ SIGTERM 先停止新接入并关业务连接，HTTP 最多排空 10 秒，然后
 `full-backup.mjs` 已提供停机后的全服务create/verify/restore，覆盖数据目录、显式外置配置及受独立管理的密钥。新机仅委派固定create/verify；restore须针对目标和兼容性另行审查。`operations.mjs backup/restore` **只处理账户密文**，不能当成设备/伙伴消息的全服务备份；恢复账户快照会撤销其中的会话，但不会同步回退伙伴记录。禁止把账户备份成功写成整套数据恢复成功。
 
 候选更新使用新发布目录，失败时先停新版、保留当时数据和日志，再按已核验 schema 选择旧二进制或恢复完整快照。恢复旧快照会丢失快照后的新数据，不能未经评估覆盖仍增长的服务数据。撤回新版入口不影响旧版服务。
+
+## 独立公共模型目录
+
+按[目录部署与回退](../docs/upstream-parity/cloud-v206-model/public-catalog.md#2026-12-28-独立运行验证)确认服务已在本机 8796 就绪。当前工具只处理固定的站点模板，不能在模型切换至退场之间使用。管理员操作时须独占 `/run/olume-admin.lock`，确认无未完成的 BOT 交接记录、交接目录和待退出的模型槽。先保存原件，使用不同文件作为输出。
+
+```sh
+python3 -IB deploy/alicloud/public-catalog-site.py attach "$desktop_snippet" < "$site" > "$candidate"
+python3 -IB deploy/alicloud/public-catalog-site.py detach "$desktop_snippet" < "$candidate" | cmp - "$site"
+```
+
+只在无桌面更新片段的原始站点省略最后一个参数。原子替换后执行 `nginx -t`，检查通过再平滑重载，失败则恢复原件。复验旧版五种正文和 ETag、新版完整能力请求、HEAD 和 304，核对账户、BOT、桌面下载和 H5 入口。目录和账户进程独立启停。
+
+**后续维护**　BOT 交接、同库回退、桌面限速配置变更前，按同样流程以 `detach` 恢复精确原站点并复核哈希。BOT 交接须使用主模型槽，交接前所有旧 Nginx 工作进程均须已退出。完成对应操作后重新验证并挂回目录。临时摘除路由时，客户端可用已有缓存。永久回退目录内容须按更高修订号发布。
