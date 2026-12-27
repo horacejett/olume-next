@@ -1,4 +1,5 @@
-import { normalizeBotGroupSlowmodeSeconds, canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
+import { formatGroupTaskName } from './groupTaskNaming.js';
+import { normalizeBotGroupTopicTitle, resolveBotGroupEffectiveThreadRootId, normalizeBotGroupSlowmodeSeconds, canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
 import { createOthersReadOverlay, isReadByOthers, parseReadReceiptFrame, type OthersReadEntries } from '@cindy/maker-shared/chat-read-receipts';
 import { createMessageReaders } from './chatServerMessageReaders.js';
 import { notificationPreview } from '../notificationPreview.js';
@@ -79,6 +80,7 @@ export interface Member { id: string; kind: 'human' | 'bot' | 'integration'; nam
   displayName: string; avatar: string | null; groupAvatar?: string | null; defaultAvatarUrl?: string | null; nickname: string | null; ownerActorId: string; ownerName: string;
   guestAccess: 'none' | 'chat' | 'tools'; accessRevision: number }
 interface Message {
+  title?: string | null;
   id: string; seq: string; authorId: string; replyCount?: number; reactions?: Array<{ emoji: string; count: number; me: boolean }>; author: { kind: string; name: string };
   content: Array<{ type: string; text?: string; fallback?: string; namespace?: string; schemaRevision?: number; data?: Record<string, unknown>; mediaId?: string; caption?: string }>;
   origin?: string; createdAt: string; deleted: boolean; threadRootId: string | null; revision?: number;
@@ -97,6 +99,7 @@ interface Room {
 /** `reads`: this reader's read position per Thread (`thread_key` = root ID, `main` for the main timeline); older servers omit it. */
 interface Snapshot { othersRead?: OthersReadEntries; room: Room; members: Member[]; messages: Message[]; cursor: string; reads?: Array<{ thread_key: string; read_seq: string; following?: boolean; muted?: boolean; notification_scope?: 'all' | 'mentions' | null }> }
 interface Execution {
+  target_thread_root_id?: string | null;
   id: string; conversation_id: string; source_message_id: string; bot_id: string;
   requester_id?: string;
   failure_code?: unknown; updated_at?: string;
@@ -2078,6 +2081,17 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       throw error;
     }
   }
+  const effectiveThreadRootId = (
+    room: Pick<Room, 'chat_mode'> | undefined,
+    execution: Pick<RoomExecution, 'source_message_id' | 'target_thread_root_id'>,
+    source?: Pick<Message, 'id' | 'threadRootId'> | null,
+  ) => resolveBotGroupEffectiveThreadRootId({
+    chatMode: room?.chat_mode ?? null,
+    sourceMessageId: source?.id ?? execution.source_message_id,
+    sourceThreadRootId: source?.threadRootId ?? null,
+    targetThreadRootId: execution.target_thread_root_id,
+  });
+
   async function runExecution(execution: Execution, lane?: string) {
     const bot = localBot(execution.bot_id);
     if (!bot || running.has(execution.id)) return;
@@ -2172,8 +2186,12 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         const source = await sourceRead;
         if (source?.origin === 'system') throw new Error('INVALID_EXECUTION_TRIGGER');
         // Plan steps belong to the main group; a Thread request gets the Thread's own lane.
-        const threadRootId = run.plan ? undefined : source?.threadRootId ?? undefined;
-        const lane = await deps.ensureLane({ botId: bot.id, groupId: s.room.id, title: s.room.name,
+        const threadRootId = run.plan || !ordinaryExecution(execution) ? undefined : effectiveThreadRootId(s.room, execution, source) ?? undefined;
+        const title = normalizeBotGroupTopicTitle(source?.title);
+        const name = threadRootId && title
+          ? formatGroupTaskName(s.room.name, bot.displayName, t('bots.groupChat.sidebar.title'), title)
+          : { title: s.room.name };
+        const lane = await deps.ensureLane({ botId: bot.id, groupId: s.room.id, ...name,
           chatAccess: { mode: execution.access_mode, revision: execution.access_revision },
           // A queue turn talks in its own lane (no project folder); a division of work runs in its work directory.
           ...(run.plan?.kind === 'talk' ? { talkPlanId: run.plan.id }
@@ -2214,15 +2232,19 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         // A Thread lane sees only its Thread: the mixed room page carries no Thread structure,
         // so the root and replies are read explicitly, even when they predate the bounded page.
         // Neither the main group nor other Threads are included.
-        const threadRootId = run.plan ? null : source?.threadRootId ?? null;
+        const threadRootId = run.plan || !ordinaryExecution(execution) ? null : effectiveThreadRootId(s.room, execution, source);
         let thread: { root?: Message; replies: Message[]; earlierRepliesOmitted: boolean } | undefined;
         if (threadRootId) {
-          const repliesRead = api<Message[]>(`/conversations/${s.room.id}/messages?threadRootId=${id.parse(threadRootId)}&limit=100&before=${contextBefore}`);
-          const rootRead = readMessage(s.room.id, threadRootId);
-          rootRead.catch(() => undefined);
-          const replies = await repliesRead;
-          thread = { root: await rootRead, replies, earlierRepliesOmitted: replies.length >= 100 };
-          if (source && !replies.some(message => message.id === source.id)) replies.push(source);
+          if (source && threadRootId === source.id) {
+            thread = { root: source, replies: [], earlierRepliesOmitted: false };
+          } else {
+            const repliesRead = api<Message[]>(`/conversations/${s.room.id}/messages?threadRootId=${id.parse(threadRootId)}&limit=100&before=${contextBefore}`);
+            const rootRead = readMessage(s.room.id, threadRootId);
+            rootRead.catch(() => undefined);
+            const replies = await repliesRead;
+            thread = { root: await rootRead, replies, earlierRepliesOmitted: replies.length >= 100 };
+            if (source && !replies.some(message => message.id === source.id)) replies.push(source);
+          }
         }
         const focusMessages = [source, thread?.root, ...(thread?.replies ?? [])].flatMap(message => message ? [message] : []);
         const focus = new Set(focusMessages.map(message => message.id));
@@ -2289,7 +2311,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const readMessages = [...history, ...focusMessages];
       const promptMessage = (m: Message) => {
         const shared = readBotGroupThreadShareCard(m);
-        return { id: m.id, from: m.author.name, kind: m.origin === 'system' ? 'system' : m.author.kind, text: bodyText(m),
+        const topicTitle = normalizeBotGroupTopicTitle(m.title);
+        return { id: m.id, from: m.author.name, kind: m.origin === 'system' ? 'system' : m.author.kind, ...(topicTitle ? { title: topicTitle } : {}), text: bodyText(m),
           ...(m.threadRootId ? { threadRootId: m.threadRootId } : {}), ...(shared ? { sharedReplyId: shared.messageId } : {}),
           ...quoteContext(m, readMessages) };
       };
@@ -2427,6 +2450,9 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     if (!room) throw new Error('INVALID_CHAT_RESPONSE');
     if (execution.plan_id) return `${room}:plan:${execution.plan_id}`;
     if (!ordinaryExecution(execution)) return `${room}:main`;
+    if (execution.target_thread_root_id !== undefined) {
+      return execution.target_thread_root_id ? `${room}:thread:${execution.target_thread_root_id}` : `${room}:main`;
+    }
     const source = await readMessage(room, execution.source_message_id);
     return source?.threadRootId ? `${room}:thread:${source.threadRootId}` : `${room}:main`;
   }

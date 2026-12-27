@@ -15,6 +15,7 @@ export const BOT_GROUP_MAX_MEMBERS = 6;
 export const BOT_GROUP_NAME_MAX_CHARS = 40;
 export const BOT_GROUP_MESSAGE_MAX_CHARS = 8_000;
 export const BOT_GROUP_PAGE_SIZE = 100;
+export const BOT_GROUP_TOPIC_TITLE_MAX_CHARS = 80;
 export const BOT_GROUP_SLOWMODE_MAX_SECONDS = 86_400;
 export const BOT_GROUP_SLOWMODE_PRESET_SECONDS = [0, 10, 30, 60, 300, 900, 3600] as const;
 export type BotGroupChatMode = 'standard' | 'topic';
@@ -1111,4 +1112,38 @@ export function computeBotGroupSlowmodeCooldownMs(input: {
     : 0;
   const until = Math.max(localUntil, serverUntil);
   return until > now ? until - now : 0;
+}
+
+export function normalizeBotGroupTopicTitle(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return null;
+  const chars = Array.from(collapsed);
+  return chars.length > BOT_GROUP_TOPIC_TITLE_MAX_CHARS
+    ? chars.slice(0, BOT_GROUP_TOPIC_TITLE_MAX_CHARS).join('').trimEnd()
+    : collapsed;
+}
+
+export function resolveBotGroupEffectiveThreadRootId(input: {
+  chatMode?: BotGroupChatMode | null;
+  sourceMessageId: string;
+  sourceThreadRootId?: string | null;
+  targetThreadRootId?: string | null;
+}): string | null {
+  if (input.targetThreadRootId !== undefined) return input.targetThreadRootId;
+  if (input.chatMode === 'topic') return input.sourceThreadRootId ?? input.sourceMessageId;
+  return input.sourceThreadRootId ?? null;
+}
+
+export function botGroupExecutionThreadScope(
+  chatMode: BotGroupChatMode | undefined,
+  execution: { source_message_id: string; plan_id?: string | null; target_thread_root_id?: string | null },
+  source?: { threadRootId?: string | null } | null,
+): string | null | undefined {
+  if (execution.plan_id) return null;
+  if (!source && execution.target_thread_root_id === undefined) return undefined;
+  return resolveBotGroupEffectiveThreadRootId({
+    chatMode, sourceMessageId: execution.source_message_id, sourceThreadRootId: source?.threadRootId,
+    targetThreadRootId: execution.target_thread_root_id,
+  });
 }
