@@ -1,5 +1,6 @@
 import type {
   DesktopInput,
+  RemoteDesktopCursor,
   RemoteDesktopCursorFrame,
   DesktopPermission,
   RemoteDesktopVideoSettings,
@@ -48,6 +49,8 @@ export interface DesktopHostCommand {
   candidates?: RemoteDesktopIceCandidate[];
   after?: number;
   nativeCapture?: boolean;
+  preferNativeVideo?: boolean;
+  restoreDisplayCapture?: boolean;
   /** Local-only: persistent Linux capture follows the negotiated video rate. */
   continuousNativeCapture?: boolean;
   /** Local-only output monitor, enabled only by the main process audio grant. */
@@ -96,13 +99,42 @@ export interface RemoteDesktopApi {
   dismissPermissionGuide(): Promise<void>;
 }
 /** Narrow bridge exposed only to the dedicated capture surface. */
+export interface NativeCaptureFrame extends RemoteDesktopCursorFrame {
+  change?: number;
+}
+export interface NativeBinaryFrame extends Omit<NativeCaptureFrame, 'jpeg'> {
+  jpegBytes: Uint8Array<ArrayBuffer>;
+  pacedFps?: number;
+}
+export interface NativeUnchangedFrame {
+  unchanged: true;
+  coalescing?: true;
+  cursor: RemoteDesktopCursor | null;
+}
+export interface NativeTextureFrame extends Omit<NativeCaptureFrame, 'jpeg'> {
+  textureId: string;
+  width: number;
+  height: number;
+  pacedFps: number;
+}
+export type NativeVideoFrame =
+  | string
+  | NativeCaptureFrame
+  | NativeBinaryFrame
+  | NativeTextureFrame
+  | NativeUnchangedFrame
+  | null;
 export interface DesktopCaptureApi {
   stop(): Promise<void>;
   registerHost(): Promise<void>;
   onCommand(listener: (command: DesktopHostCommand) => void): () => void;
   reply(id: string, result: DesktopHostReply): Promise<void>;
   viewHeartbeat(lease: string): Promise<void>;
-  nativeFrame(lease: string): Promise<string | RemoteDesktopCursorFrame | null>;
+  nativeFrame(
+    lease: string,
+    keyframe?: boolean,
+  ): Promise<NativeVideoFrame>;
+  drawNativeTexture?(textureId: string, canvasId: string): boolean;
   nativeAudio?(lease: string): Promise<Uint8Array>;
   input(lease: string, sequence: number, events: DesktopInput[]): Promise<void>;
   /** A control request the viewer sent over `input-v1`; Main authorizes it. */

@@ -183,7 +183,7 @@ export class RegionVideoCapture {
       this.linuxFallback = true;
     }
     if (!this.native) {
-      this.native = new NativeDesktopCapture();
+      this.native = new NativeDesktopCapture({ encodeOnRequest: true });
     }
     const frame = await this.native.frame(String(display.id), true, { quality: 'hd', fps: 30, audio: false });
     if (generation !== this.generation || !frame || typeof frame === 'string') throw new Error('Region capture unavailable');

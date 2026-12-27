@@ -168,12 +168,12 @@ describe('live region capture recovery', () => {
     expect(frame.data.every(value => value === 17)).toBe(true);
   });
 
-  it('uses the current Mac capture host and discards a frame after stopping', async () => {
+  it('uses on-request Mac frames and still discards a frame after stopping', async () => {
     vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }));
     mocks.frame.mockResolvedValue({ jpeg: 'anBlZw==', cursor: null });
     const recording = new RegionVideoCapture(helper);
     const frame = await recording.frame(display, selection, 'gif');
-    expect(mocks.frame).toHaveBeenCalledWith(String(display.id), true, { quality: 'hd', fps: 30, audio: false });
+    expect(mocks.nativeOptions).toHaveBeenCalledWith({ encodeOnRequest: true });
     expect([frame.width, frame.height, frame.data.byteLength]).toEqual([60, 80, 60 * 80 * 4]);
     expect(crop).toHaveBeenCalledWith({ x: 20, y: 40, width: 60, height: 80 });
     let finish!: (value: { jpeg: string; cursor: null }) => void;

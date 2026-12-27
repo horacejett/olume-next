@@ -32,15 +32,18 @@ function setup() {
   vi.useFakeTimers();
   const video = media(false);
   const nativeStop = vi.fn();
+  const setPaused = vi.fn();
   const hold = vi.fn();
   const resume = vi.fn(() => true);
-  vi.mocked(nativeCaptureStream).mockResolvedValue({
+  const nativeSource = {
     stream: video,
     stop: nativeStop,
+    setPaused,
     clear: vi.fn(),
     hold,
     resume,
-  } as any);
+  };
+  vi.mocked(nativeCaptureStream).mockResolvedValue(nativeSource as any);
   const capture = vi.fn().mockRejectedValue(new Error('NotAllowedError'));
   vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia: capture } });
   const peers: Peer[] = [];
@@ -62,7 +65,10 @@ function setup() {
       },
     };
     video = {
-      track: { kind: 'video' },
+      track: video.video,
+      replaceTrack: vi.fn(async (next: any) => {
+        this.video.track = next;
+      }),
       getParameters: () => ({ encodings: [{}] }),
       setParameters: vi.fn(async (_parameters: unknown) => {}),
     };
@@ -143,6 +149,8 @@ function setup() {
     api,
     video,
     nativeStop,
+    nativeSource,
+    setPaused,
     hold,
     resume,
     pause: (lease = 'lease') => command({ id: 'hold', op: 'display-hold', lease }),
@@ -156,8 +164,16 @@ function setup() {
     reply,
     offer,
     offerWithoutSettings,
+    command,
     reset: (resume = false) =>
       command({ op: 'capture-reset', lease: 'lease', nativeAudio: resume }),
+    restoreDisplay: (sourceId = 'screen:1') =>
+      command({
+        op: 'capture-reset',
+        lease: 'lease',
+        restoreDisplayCapture: true,
+        sourceId,
+      }),
     stop: () => command({ op: 'stop' }),
   };
 }
@@ -701,12 +717,14 @@ it('pauses and resumes the video encoder in place while the viewer is hidden', a
   peer.video.setParameters = setParameters;
 
   h.hide(true, 'other-lease');
+  expect(h.setPaused).not.toHaveBeenCalled();
   await flush();
   expect(setParameters).not.toHaveBeenCalled();
   expect(h.reply).toHaveBeenLastCalledWith('hide', false);
   h.hide(true);
   await flush();
   expect(current.encodings).toEqual([{ ...tuned, active: false }]);
+  expect(h.setPaused).toHaveBeenLastCalledWith(true);
   expect(h.reply).toHaveBeenLastCalledWith('hide', true);
   // Motion updates keep the pause instead of overwriting it.
   vi.mocked(nativeCaptureStream).mock.calls.at(-1)?.[5]?.(false);
@@ -721,6 +739,7 @@ it('pauses and resumes the video encoder in place while the viewer is hidden', a
   h.hide(false);
   await flush();
   expect(current.encodings).toEqual([{ ...tuned, active: true }]);
+  expect(h.setPaused).toHaveBeenLastCalledWith(false);
   expect(h.peers).toHaveLength(1);
   expect(peer.close).not.toHaveBeenCalled();
   expect(h.nativeStop).not.toHaveBeenCalled();
@@ -733,6 +752,7 @@ it('applies a pause that arrives while the new peer is still being set up', asyn
   h.hide(true);
   await flush();
   const [peer] = h.peers;
+  expect(h.setPaused).toHaveBeenLastCalledWith(true);
   expect(peer.video.setParameters).toHaveBeenLastCalledWith(
     expect.objectContaining({ encodings: [expect.objectContaining({ active: false })] }),
   );
@@ -861,4 +881,274 @@ it('converges a rejected background retune on the next heartbeat tick', async ()
   await vi.advanceTimersByTimeAsync(4000);
   expect(setParameters).toHaveBeenCalledTimes(calls);
   expect(peer.close).not.toHaveBeenCalled();
+});
+
+it('starts native video at full settings fps for preferNativeVideo and avoids audio-less retry on failed in-flight capture-reset', async () => {
+  const h = setup();
+  const displayMedia = media(true);
+  h.capture.mockResolvedValue(displayMedia);
+  vi.mocked(nativeCaptureStream).mockClear();
+
+  h.command({
+    id: 'offer-prefer-native',
+    op: 'offer',
+    lease: 'lease',
+    sdp: 'offer',
+    attemptId: 'attempt-prefer',
+    sourceId: 'screen:1',
+    nativeCapture: true,
+    preferNativeVideo: true,
+    cursorOverlay: false,
+    settings: { audio: true, fps: 60, quality: 'hd' },
+  });
+  await flush();
+  expect(nativeCaptureStream).toHaveBeenCalledOnce();
+  expect(vi.mocked(nativeCaptureStream).mock.calls[0]?.[4]).toBe(60);
+  expect(displayMedia.video.stop).toHaveBeenCalledOnce();
+  expect(displayMedia.sound.stop).not.toHaveBeenCalled();
+  expect(h.reply).toHaveBeenCalledWith('offer-prefer-native', 'answer');
+
+  let resolveDisplayMedia!: (value: ReturnType<typeof media>) => void;
+  const inflightMedia = media(true);
+  h.capture.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveDisplayMedia = resolve;
+      }),
+  );
+  vi.mocked(nativeCaptureStream).mockClear();
+  h.command({
+    id: 'offer-inflight-reset',
+    op: 'offer',
+    lease: 'lease',
+    sdp: 'offer',
+    attemptId: 'attempt-reset',
+    sourceId: 'screen:1',
+    nativeCapture: true,
+    cursorOverlay: false,
+    settings: { audio: true, fps: 60, quality: 'hd' },
+  });
+  await flush();
+  h.reset(false);
+  resolveDisplayMedia(inflightMedia);
+  await flush();
+  expect(nativeCaptureStream).toHaveBeenCalledOnce();
+  expect(vi.mocked(nativeCaptureStream).mock.calls[0]?.[4]).toBe(60);
+  expect(inflightMedia.video.stop).toHaveBeenCalledOnce();
+  expect(inflightMedia.sound.stop).not.toHaveBeenCalled();
+  expect(h.reply).toHaveBeenCalledWith('offer-inflight-reset', 'answer');
+
+  let resolveFailingSwitchMedia!: (value: ReturnType<typeof media>) => void;
+  const failingMedia = media(true);
+  h.capture.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveFailingSwitchMedia = resolve;
+      }),
+  );
+  vi.mocked(nativeCaptureStream).mockClear();
+  vi.mocked(nativeCaptureStream).mockRejectedValueOnce(new Error('DESKTOP_VIDEO_UNAVAILABLE'));
+  h.command({
+    id: 'offer-inflight-reset-fail',
+    op: 'offer',
+    lease: 'lease',
+    sdp: 'offer',
+    attemptId: 'attempt-reset-fail',
+    sourceId: 'screen:1',
+    nativeCapture: true,
+    cursorOverlay: false,
+    settings: { audio: true, fps: 60, quality: 'hd' },
+  });
+  await flush();
+  h.reset(false);
+  resolveFailingSwitchMedia(failingMedia);
+  await flush();
+  expect(nativeCaptureStream).toHaveBeenCalledOnce();
+  expect(failingMedia.video.stop).toHaveBeenCalledOnce();
+  expect(failingMedia.sound.stop).toHaveBeenCalledOnce();
+  expect(h.reply).toHaveBeenCalledWith('offer-inflight-reset-fail', {
+    error: 'DESKTOP_VIDEO_UNAVAILABLE',
+  });
+});
+
+async function startMutedDisplay() {
+  const h = setup();
+  const initial = media();
+  const replacement = media(false);
+  const first = Promise.withResolvers<string | null>();
+  const nativeFrame = vi.fn<(lease: string, keyframe: boolean) => Promise<string | null>>()
+    .mockReturnValueOnce(first.promise);
+  Object.assign(h.api, { nativeFrame });
+  const actual = await vi.importActual<typeof import('../nativeCaptureStream')>(
+    '../nativeCaptureStream',
+  );
+  vi.mocked(nativeCaptureStream).mockImplementation(actual.nativeCaptureStream);
+  const drawImage = vi.fn();
+  vi.stubGlobal('document', {
+    createElement: () => ({
+      getContext: () => ({ drawImage, clearRect: vi.fn() }),
+      captureStream: () => replacement,
+    }),
+  });
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 800, height: 600, close: vi.fn() }));
+  h.capture.mockResolvedValueOnce(initial);
+  h.offer(true, false);
+  await flush();
+  const [peer] = h.peers;
+  peer.video.track = initial.video;
+  expect(h.reply).toHaveBeenCalledWith('offer', 'answer');
+  (initial.video as { onmute?: () => void }).onmute?.();
+  expect(nativeFrame).toHaveBeenCalledWith('lease', true);
+  return { h, initial, replacement, peer, first, nativeFrame, drawImage };
+}
+
+it.each([null, 'AA=='])('coalesces lock resets during fallback and discards the old first frame (%s)', async (stale) => {
+  const { h, initial, replacement, peer, first, nativeFrame, drawImage } = await startMutedDisplay();
+  nativeFrame.mockResolvedValueOnce('AQ==');
+  h.reset();
+  h.reset();
+  expect(nativeFrame).toHaveBeenCalledOnce();
+  first.resolve(stale);
+  await flush();
+  expect(nativeFrame.mock.calls).toEqual([['lease', true], ['lease', true]]);
+  expect(drawImage).toHaveBeenCalledOnce();
+  expect(peer.video.replaceTrack).toHaveBeenCalledOnce();
+  expect(peer.video.track).toBe(replacement.video);
+  expect(initial.video.stop).toHaveBeenCalledOnce();
+  expect(initial.sound.stop).not.toHaveBeenCalled();
+  expect(peer.audio.sender.track).toBe(initial.sound);
+  expect(peer.audio.sender.replaceTrack).not.toHaveBeenCalled();
+  expect(peer.close).not.toHaveBeenCalled();
+  expect(h.peers).toHaveLength(1);
+
+  const restored = media();
+  h.capture.mockResolvedValueOnce(restored);
+  h.restoreDisplay();
+  await flush();
+  expect(peer.video.track).toBe(restored.video);
+  expect(initial.getVideoTracks()).toEqual([restored.video]);
+  expect(peer.video.replaceTrack).toHaveBeenCalledTimes(2);
+  expect(replacement.video.stop).toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(nativeFrame).toHaveBeenCalledTimes(2);
+  expect(peer.close).not.toHaveBeenCalled();
+});
+
+it('does not retry a rejected capture permission on an overlapping reset', async () => {
+  const { h, peer, first, nativeFrame } = await startMutedDisplay();
+  h.reset();
+  first.reject(new Error('PERMISSION_DENIED'));
+  await flush();
+  expect(nativeFrame).toHaveBeenCalledOnce();
+  expect(peer.video.replaceTrack).not.toHaveBeenCalled();
+  expect(peer.close).toHaveBeenCalledOnce();
+});
+
+it.each(['stop', 'offer'])('drops a pending fallback reset on %s', async (end) => {
+  const { h, peer, first, nativeFrame } = await startMutedDisplay();
+  h.reset();
+  if (end === 'stop') h.stop();
+  else {
+    h.capture.mockResolvedValueOnce(media());
+    h.command({ op: 'offer', id: 'next', lease: 'next', sourceId: 'screen:1', sdp: 'offer' });
+    await flush();
+    expect(h.reply).toHaveBeenCalledWith('next', 'answer');
+  }
+  first.resolve(null);
+  await flush();
+  expect(nativeFrame).toHaveBeenCalledOnce();
+  expect(peer.video.replaceTrack).not.toHaveBeenCalled();
+  expect(peer.close).toHaveBeenCalledOnce();
+  if (end === 'offer') expect(h.peers[1].close).not.toHaveBeenCalled();
+});
+
+it.each(['unrelated', 'empty', 'repeated'])('bounds failed first-frame recovery after %s resets', async (reset) => {
+  const { h, peer, first, nativeFrame, initial } = await startMutedDisplay();
+  const retry = Promise.withResolvers<null>();
+  nativeFrame.mockReturnValueOnce(retry.promise);
+  if (reset === 'unrelated') {
+    h.command({ op: 'capture-reset', lease: 'other' });
+    (initial.video as { onended?: () => void }).onended?.();
+  } else h.reset();
+  first.resolve(null);
+  await flush();
+  if (reset === 'repeated') h.reset();
+  retry.resolve(null);
+  await flush();
+  expect(nativeFrame).toHaveBeenCalledTimes(reset === 'unrelated' ? 1 : 2);
+  expect(peer.video.replaceTrack).not.toHaveBeenCalled();
+  expect(peer.close).toHaveBeenCalledOnce();
+});
+
+it.each(['unlock', 'relock', 'stop'])('honors the last display request during native fallback (%s)', async (end) => {
+  const h = setup();
+  const initial = media(false);
+  const restored = media(false);
+  h.capture.mockResolvedValueOnce(initial).mockResolvedValueOnce(restored);
+  h.offer(false, false);
+  await flush();
+  let finish!: () => void;
+  vi.mocked(nativeCaptureStream).mockImplementationOnce(
+    () => new Promise((resolve) => { finish = () => resolve(h.nativeSource as any); }),
+  );
+  h.reset();
+  h.restoreDisplay('screen:2');
+  if (end === 'relock') h.reset();
+  if (end === 'stop') h.stop();
+  finish();
+  await flush();
+  expect(h.capture).toHaveBeenCalledTimes(end === 'unlock' ? 2 : 1);
+  if (end === 'unlock') expect(h.peers[0].video.track).toBe(restored.video);
+  else expect(h.peers[0].video.replaceTrack).not.toHaveBeenCalledWith(restored.video);
+});
+
+it.each(['success', 'failure'])('rolls back a display switch invalidated by a new lock (%s)', async (outcome) => {
+  const h = setup();
+  h.offer(false, false);
+  await flush();
+  const peer = h.peers[0];
+  const original = peer.video.track;
+  const replacement = media(false);
+  h.capture.mockResolvedValueOnce(replacement);
+  let finish!: () => void;
+  peer.video.replaceTrack.mockImplementationOnce(
+    (next) => new Promise<void>((resolve) => {
+      finish = () => { peer.video.track = next; resolve(); };
+    }),
+  );
+  if (outcome === 'failure')
+    peer.video.replaceTrack.mockRejectedValueOnce(new Error('InvalidModificationError'));
+  h.restoreDisplay();
+  await flush();
+  h.reset();
+  finish();
+  await flush();
+  expect(peer.video.replaceTrack).toHaveBeenLastCalledWith(original);
+  expect(peer.close).toHaveBeenCalledTimes(outcome === 'failure' ? 1 : 0);
+  expect(replacement.video.stop).toHaveBeenCalledOnce();
+  if (outcome === 'success') expect(peer.video.track).toBe(original);
+});
+
+it('switches display video on the current peer and preserves its audio sender', async () => {
+  const h = setup();
+  const initial = media(true);
+  const switched = media(false);
+  h.capture.mockResolvedValueOnce(initial).mockResolvedValueOnce(switched);
+  h.offer(true, false);
+  await flush();
+  const [peer] = h.peers;
+  peer.video.track = initial.video;
+  const request = { id: 'swap', op: 'display-swap', lease: 'lease', sourceId: 'screen:2' };
+  h.command({ ...request, lease: 'other' });
+  await flush();
+  expect(h.capture).toHaveBeenCalledOnce();
+  h.command(request);
+  await flush();
+  expect(h.capture).toHaveBeenLastCalledWith(expect.objectContaining({ audio: false }));
+  expect(peer.video.track).toBe(switched.video);
+  expect(initial.video.stop).toHaveBeenCalledOnce();
+  expect(peer.audio.sender.track).toBe(initial.sound);
+  expect(initial.sound.stop).not.toHaveBeenCalled();
+  expect(peer.close).not.toHaveBeenCalled();
+  expect(h.reply).toHaveBeenLastCalledWith('swap', true);
 });

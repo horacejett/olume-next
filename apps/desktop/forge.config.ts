@@ -1166,7 +1166,7 @@ function buildRemoteDesktopInput(platform: ForgePlatform, arch: ForgeArch): void
     } finally {
       fs.rmSync(credentialBuild, { recursive: true, force: true });
     }
-    const capture = path.join(destDir, 'cindy-macos-desktop-capture');
+    const capture = path.join(destDir, 'olume-macos-desktop-capture');
     const captureArch =
       arch === 'universal'
         ? ['-arch', 'arm64', '-arch', 'x86_64']
@@ -1197,6 +1197,8 @@ function buildRemoteDesktopInput(platform: ForgePlatform, arch: ForgeArch): void
         'IOKit',
         '-weak_framework',
         'ScreenCaptureKit',
+        '-framework',
+        'CoreAudio',
         '-framework',
         'CoreMedia',
         '-framework',
@@ -2094,6 +2096,14 @@ const config: ForgeConfig = {
         );
         if (trackpadBuild.error || trackpadBuild.status !== 0)
           throw new Error('Native trackpad build failed');
+        const macCaptureBuild = spawnSync(
+          process.execPath,
+          [path.join(__dirname, 'native/remote-desktop/build-macos-gpu.mjs'),
+            path.join(__dirname, 'resources/tools/remote-desktop/olume-macos-gpu.node'), arch],
+          { stdio: 'inherit' },
+        );
+        if (macCaptureBuild.error || macCaptureBuild.status !== 0)
+          throw new Error('Mac desktop texture capture build failed');
       }
       buildMacVoiceInputModifierShortcutListener(platform, arch);
       buildMacAgentIslandHelper(platform, arch);

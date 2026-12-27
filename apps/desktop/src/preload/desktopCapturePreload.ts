@@ -1,7 +1,8 @@
 import type { AgentNetRtcBridgeCommand } from '@cindy/agent-net/portable';
 import { FILE_PEER_LOCAL, type FilePeerHostApi, type FilePeerCommand } from '../shared/filePeer';
 import { RECORDING_AUDIO, type RecordingAudioApi } from '../shared/recordingAudio';
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, sharedTexture } from 'electron';
+import { MacDesktopTexture } from './macDesktopTexture';
 import { DIRECT_LINK_LOCAL, AGENT_NET_RTC_LOCAL, type DirectLinkHostApi } from '../shared/directLink';
 import type { DirectRuntimeCommand } from '@cindy/device-link';
 import {
@@ -11,6 +12,7 @@ import {
 } from '../shared/remoteDesktop';
 
 /** No settings, filesystem, chat, credentials or general IPC in the capture process. */
+let macTexture: MacDesktopTexture | undefined;
 const api: DesktopCaptureApi = {
   registerHost: () => ipcRenderer.invoke(DESKTOP_LOCAL.REGISTER),
   stop: () => ipcRenderer.invoke(DESKTOP_LOCAL.CAPTURE_STOP),
@@ -27,7 +29,9 @@ const api: DesktopCaptureApi = {
     ipcRenderer.invoke(DESKTOP_LOCAL.INPUT, lease, sequence, events),
   request: (lease, request) => ipcRenderer.invoke(DESKTOP_LOCAL.CHANNEL_REQUEST, lease, request),
   viewHeartbeat: (lease) => ipcRenderer.invoke(DESKTOP_LOCAL.VIEW_HEARTBEAT, lease),
-  nativeFrame: (lease) => ipcRenderer.invoke(DESKTOP_LOCAL.NATIVE_FRAME, lease),
+  nativeFrame: (lease, keyframe) => macTexture?.enabled
+    ? ipcRenderer.invoke(DESKTOP_LOCAL.NATIVE_FRAME, lease, keyframe === true, true)
+    : ipcRenderer.invoke(DESKTOP_LOCAL.NATIVE_FRAME, lease, keyframe === true),
   nativeAudio: (lease) => ipcRenderer.invoke(DESKTOP_LOCAL.NATIVE_AUDIO, lease),
 };
 function onFinishTraffic(
@@ -89,4 +93,14 @@ if (location.search === '?mode=recording') {
       ipcRenderer.invoke(FILE_PEER_LOCAL.INVOKE, connection, payload, body),
   };
   contextBridge.exposeInMainWorld('filePeerHost', files);
-} else contextBridge.exposeInMainWorld('desktopCapture', api);
+} else {
+  if (process.platform === 'darwin' && typeof sharedTexture?.setSharedTextureReceiver === 'function') {
+    const receiver = new MacDesktopTexture();
+    sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }, id: unknown) =>
+      receiver.receive(importedSharedTexture, id));
+    window.addEventListener('pagehide', () => receiver.clear(), { once: true });
+    macTexture = receiver;
+    api.drawNativeTexture = (id, canvasId) => receiver.draw(id, canvasId);
+  }
+  contextBridge.exposeInMainWorld('desktopCapture', api);
+}
