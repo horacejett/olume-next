@@ -105,7 +105,7 @@ interface Room {
   created_at: string; updated_at: string; revision: number; archived: boolean; dissolved_at?: string | null; organizer_id?: string | null; kind?: string;
 }
 /** `reads`: this reader's read position per Thread (`thread_key` = root ID, `main` for the main timeline); older servers omit it. */
-interface Snapshot { othersRead?: OthersReadEntries; room: Room; members: Member[]; messages: Message[]; cursor: string; reads?: Array<{ thread_key: string; read_seq: string; following?: boolean; muted?: boolean; notification_scope?: 'all' | 'mentions' | null }> }
+interface Snapshot { mentionReadIds?: string[]; othersRead?: OthersReadEntries; room: Room; members: Member[]; messages: Message[]; cursor: string; reads?: Array<{ thread_key: string; read_seq: string; following?: boolean; muted?: boolean; notification_scope?: 'all' | 'mentions' | null }> }
 interface Execution {
   target_thread_root_id?: string | null;
   id: string; conversation_id: string; source_message_id: string; bot_id: string;
@@ -425,6 +425,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let supportsGroupAvatar = false;
   let supportsMemberMentionAll = false;
   let supportsMentionAudiences = false;
+  let supportsPersonalMentionHistory = false;
   let supportsBotReplyInThread = false;
   let supportsTopicMode = false;
   let supportsTopicLock = false;
@@ -899,7 +900,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (settings && cloudSync === previousSync) cloudSync = settings;
       const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; independentReplies?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupAvatar?: number; messageReaders?: number; groupSlowmode?: number;
         groupTopicMode?: number; groupTopicLock?: number; groupBotReplyInThread?: number;
-        groupMemberMentionAll?: number; groupMentionAudiences?: number; groupMemberInvites?: number; groupBotInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+        groupMemberMentionAll?: number; groupMentionAudiences?: number; personalMentionHistory?: number; groupMemberInvites?: number; groupBotInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsOwnerTransferLeave = me.capabilities?.groupOwnerTransferLeave === 1;
       supportsDissolveHide = me.capabilities?.groupDissolveHide === 1;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
@@ -911,6 +912,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       supportsGroupAvatar = me.capabilities?.groupAvatar === 1;
       supportsMemberMentionAll = me.capabilities?.groupMemberMentionAll === 1;
       supportsMentionAudiences = me.capabilities?.groupMentionAudiences === 1;
+      supportsPersonalMentionHistory = supportsMentionAudiences && me.capabilities?.personalMentionHistory === 1;
       supportsBotReplyInThread = me.capabilities?.groupBotReplyInThread === 1;
       supportsTopicMode = me.capabilities?.groupTopicMode === 1;
       supportsTopicLock = me.capabilities?.groupTopicLock === 1;
@@ -1414,7 +1416,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
    * Replies from others in one Thread after this reader's read position, among the snapshot's
    * newest window (bot-group-chat.md §10「话题未读与提示」). A Thread never opened counts from the start.
    */
-  function threadUnread(rootId: string, messages: Message[], reads: Map<string, bigint>): BotGroupThreadUnread {
+  function threadUnread(rootId: string, messages: Message[], reads: Map<string, bigint>, mentionReadIds: string[] = []): BotGroupThreadUnread {
     const read = reads.get(rootId) ?? 0n;
     let count = 0;
     let mentioned = false;
@@ -1423,7 +1425,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (m.threadRootId !== rootId || m.deleted || m.origin === 'system' || m.authorId === selfId || BigInt(m.seq) <= read) continue;
       count += 1;
       latest = Math.max(latest, Number(m.seq));
-      if (m.mentions?.includes(selfId)) mentioned = true;
+      if (isUnreadGroupMentionForSelf(m, selfId, mentionReadIds)) mentioned = true;
     }
     return count ? { count, mentioned, latest } : { count, mentioned };
   }
@@ -1445,7 +1447,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       return { rootId, rootAuthorName: rootView?.authorName ?? '', rootAuthorBotId: rootView?.authorBotId ?? null,
         rootText: root && !root.deleted ? threadPreviewText(root) || mediaNames(root) : '',
         replyCount: root?.replyCount ?? s.messages.filter(m => m.threadRootId === rootId).length,
-        unread: threadUnread(rootId, s.messages, reads), following: followed.has(rootId),
+        unread: threadUnread(rootId, s.messages, reads, s.mentionReadIds), following: followed.has(rootId),
         lastReply: last && lastView ? { authorName: lastView.authorName, text: threadPreviewText(last) || mediaNames(last), createdAt: lastView.createdAt } : null };
     }).sort((a, b) => Number(b.unread.count > 0) - Number(a.unread.count > 0) || (b.lastReply?.createdAt ?? 0) - (a.lastReply?.createdAt ?? 0))
       .slice(0, THREAD_LIST_LIMIT);
@@ -1642,7 +1644,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const shares = summaryOnly ? undefined : await decorateThreads(roomId, messages, page, s.messages, s.members, true, o.shownShares);
     const threadShareUpdates = shares?.updates;
     const reads = summaryOnly ? null : threadReads(s);
-    if (reads) for (const view of messages) if (!view.threadRootId && (view.replyCount ?? 0) > 0) view.threadUnread = threadUnread(view.id, s.messages, reads);
+    if (reads) for (const view of messages) if (!view.threadRootId && (view.replyCount ?? 0) > 0) view.threadUnread = threadUnread(view.id, s.messages, reads, s.mentionReadIds);
     const threadList = reads ? threadSummaries(roomId, s, page, reads) : undefined;
     messages.sort((a, b) => a.sequence - b.sequence);
     const last = s.messages[0];
@@ -1668,14 +1670,14 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
               const read = readByKey.get(m.threadRootId ?? 'main');
               if (m.threadRootId && read?.muted) return false;
               if (BigInt(m.seq) <= BigInt(read?.read_seq ?? '0')) return false;
-              return !m.threadRootId || read?.following === true || isUnreadGroupMentionForSelf(m, selfId);
+              return !m.threadRootId || read?.following === true || isUnreadGroupMentionForSelf(m, selfId, s.mentionReadIds);
             }))
       : null;
     const mainRead = s.reads?.find(read => read.thread_key === 'main');
     return { serverBacked: true,
       supportsNotificationSettings,
       ...(supportsNotificationSettings && s.reads ? chatGroupNotificationPreference(s.room, mainRead) : {}),
-      ...(unread ? { serverUnread: { count: Math.min(99, unread.length), mentioned: unread.some(m => isUnreadGroupMentionForSelf(m, selfId)) } } : {}),
+      ...(unread ? { serverUnread: { count: Math.min(99, unread.length), mentioned: unread.some(m => isUnreadGroupMentionForSelf(m, selfId, s.mentionReadIds)) } } : {}),
       ...(supportsMessageReaders ? { supportsMessageReaders: true } : {}),
       ...(supportsMemberMentionAll ? { supportsMemberMentionAll: true, allowMemberMentionAll: s.room.allow_member_mention_all === true } : {}),
       ...(supportsMentionAudiences ? { supportsMentionAudiences: true, allowMentionAllBots: s.room.allow_mention_all_bots === true } : {}),
@@ -2748,6 +2750,12 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     return audience ? { mentionAudience: audience } : {};
   }
 
+  function namedBroadcastMentions(mention: BotGroupMention, recipients: string[]) {
+    if (!supportsPersonalMentionHistory || !mention.all || !mention.botIds.length) return {};
+    const picked = new Set(mention.botIds);
+    return { namedMentions: recipients.filter(id => picked.has(id) || picked.has(localBot(id)?.id ?? id)) };
+  }
+
   async function mentionIds(roomId: string, mentions: BotGroupMention, rootId: string, room: Room) {
     const inferRootAuthor = namesNobody(mentions);
     if (inferRootAuthor && room.chat_mode === 'topic') return [];
@@ -3218,6 +3226,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       try {
         posted = await api<{ id: string }>(`/conversations/${i.groupId}/messages`, 'POST', {
           operationId: i.clientId, threadRootId: i.rootId, content: [{ type: 'text', text: i.text }], mentions: recipients, ...mentionAudience(i.mentions),
+          ...namedBroadcastMentions(i.mentions, recipients),
         });
       } catch (error) {
         if (error instanceof ChatResponseError && error.status >= 400 && error.status < 500 && error.status !== 408) postedThreadRecipients.delete(key);
@@ -3404,7 +3413,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       posting = true;
       result = await api<{ id: string }>(`/conversations/${i.groupId}/${commentPlan ? `plans/${commentPlan.id}/messages` : 'messages'}`, 'POST', {
         operationId: i.clientId, content: [ ...(quote ? [buildBotGroupQuoteCard(quote)] : []), ...(i.text ? [{ type: 'text', text: i.text }] : []),
-          ...uploaded ], ...(normalizedTitle ? { title: normalizedTitle } : {}), mentions, ...mentionAudience(i.mentions), deferExecution: shouldPlan,
+          ...uploaded ], ...(normalizedTitle ? { title: normalizedTitle } : {}), mentions, ...mentionAudience(i.mentions),
+          ...namedBroadcastMentions(i.mentions, mentions), deferExecution: shouldPlan,
           ...(independentSend ? { independentReplies: true } : {}),
           ...(groupDiscussionParity ? { mentionsAll: supportsMentionAudiences ? i.mentions.allBots === true : i.mentions.all, planningMode: i.division || proposed ? 'explicit' : 'auto' } : {}),
       });

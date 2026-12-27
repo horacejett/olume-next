@@ -4021,8 +4021,8 @@ describe('Chat Server result delivery and refresh', () => {
     // bot-group-chat.md §10「话题未读与提示」: unread comes from the server's per-Thread read state.
     it('counts replies from others after the read position, names an @mention, and shows nothing without read state', async () => {
       const mentioning = { ...replies[2], mentions: [selfId] };
-      const withReads = (reads?: Array<{ thread_key: string; read_seq: string }>) => fixture.handle.mockImplementation((route, method, body) =>
-        route.endsWith('/snapshot') ? { body: { room: room(roomId), members, messages: [...shares, mentioning, replies[1], replies[0], root].sort((a, b) => Number(b.seq) - Number(a.seq)), cursor: '8', ...(reads ? { reads } : {}) } }
+      const withReads = (reads?: Array<{ thread_key: string; read_seq: string }>, mentionReadIds?: string[]) => fixture.handle.mockImplementation((route, method, body) =>
+        route.endsWith('/snapshot') ? { body: { room: room(roomId), members, messages: [...shares, mentioning, replies[1], replies[0], root].sort((a, b) => Number(b.seq) - Number(a.seq)), cursor: '8', ...(mentionReadIds ? { mentionReadIds } : {}), ...(reads ? { reads } : {}) } }
           : threadResponse(route, method, body));
       withReads([{ thread_key: rootId, read_seq: '2' }]);
       const read = await service.getGroup(roomId);
@@ -4031,6 +4031,12 @@ describe('Chat Server result delivery and refresh', () => {
       expect(read.group.messages.find(m => m.id === rootId)!.threadUnread).toEqual({ count: 1, mentioned: true, latest: Number(mentioning.seq) });
       expect(read.group.threads).toEqual([expect.objectContaining({ rootId, rootText: '周末去哪？ @Bot', rootAuthorName: 'Alice',
         unread: { count: 1, mentioned: true, latest: Number(mentioning.seq) }, lastReply: expect.objectContaining({ authorName: 'Alice', text: `text of ${aliceReply}` }) })]);
+      // A per-mention receipt clears the badge without advancing the thread read position.
+      withReads([{ thread_key: rootId, read_seq: '2' }], [mentioning.id]);
+      const confirmed = await service.getGroup(roomId);
+      if (!confirmed.ok) throw new Error('Expected group');
+      expect(confirmed.group.messages.find(m => m.id === rootId)!.threadUnread).toMatchObject({ count: 1, mentioned: false });
+      expect(confirmed.group.threads?.[0].unread).toMatchObject({ count: 1, mentioned: false });
       // An older server keeps no read state: nothing is shown as unread rather than everything.
       withReads(undefined);
       const older = await service.getGroup(roomId);
@@ -4584,15 +4590,17 @@ describe('Chat Server directed sends', () => {
   let service: BotGroupChatService;
   let responseMode: 'all' | 'mentioned';
   let nextSendId: number;
+  let capabilities: Record<string, number> | undefined;
   let members: Array<{ id: string; kind: string; state: string }>;
   beforeEach(() => {
     vi.useFakeTimers();
+    capabilities = undefined;
     fixture.packaged = true; responseMode = 'all'; nextSendId = 0;
     fixture.profiles = [{ id: 'local-bot', displayName: 'Bot', status: 'active' }];
     members = [{ id: selfId, kind: 'human', state: 'joined' },
       { id: botId, kind: 'bot', state: 'joined' }, { id: humanId, kind: 'human', state: 'joined' }];
     fixture.handle.mockImplementation((route, method) => {
-      if (route === '/me') return { body: { actor: { id: selfId } } };
+      if (route === '/me') return { body: { actor: { id: selfId }, capabilities } };
       if (route === '/actors') return { body: [{ id: botId, kind: 'bot', externalId: 'local-bot', name: 'Bot' }] };
       if (route.endsWith('/members')) return { body: members };
       if (route.endsWith('/snapshot')) return { body: { room: { id: roomId, kind: 'group', response_mode: responseMode }, members, messages: [], cursor: '0' } };
@@ -4620,6 +4628,26 @@ describe('Chat Server directed sends', () => {
     members[1]!.state = 'left';
     expect(await send(entry)).toMatchObject({ ok: false, errorCode: 'MENTION_UNAVAILABLE' });
     expect(posts()).toEqual([]);
+  });
+
+  it.each(['main', 'thread'])('keeps explicit picks separate from a human broadcast in %s', async entry => {
+    capabilities = { groupMentionAudiences: 1, personalMentionHistory: 1 };
+    const anotherId = '60000000-0000-4000-8000-000000000001';
+    members.push({ id: anotherId, kind: 'human', state: 'joined' });
+    expect(await send(entry, { all: true, botIds: [humanId, 'local-bot', botId] })).toMatchObject({ ok: true });
+    expect(posts().at(-1)![2]).toMatchObject({
+      mentionAudience: 'humans', namedMentions: [humanId, botId], mentions: [humanId, botId, anotherId],
+    });
+    expect(await send(entry, { all: true, botIds: [] })).toMatchObject({ ok: true });
+    expect(posts().at(-1)![2]).not.toHaveProperty('namedMentions');
+    expect(await send(entry, { all: false, botIds: [humanId] })).toMatchObject({ ok: true });
+    expect(posts().at(-1)![2]).not.toHaveProperty('namedMentions');
+  });
+
+  it.each(['main', 'thread'])('does not send personal mention metadata to a broadcast-only %s server', async entry => {
+    capabilities = { groupMentionAudiences: 1 };
+    expect(await send(entry, { all: true, botIds: [humanId] })).toMatchObject({ ok: true });
+    expect(posts().at(-1)![2]).not.toHaveProperty('namedMentions');
   });
 
   it.each(['main', 'thread'])('preserves actor/local-bot/human targets and excludes self in %s wire payloads', async entry => {
