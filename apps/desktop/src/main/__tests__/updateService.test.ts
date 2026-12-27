@@ -298,6 +298,24 @@ afterEach(() => {
 });
 
 describe.sequential('updateService', () => {
+  it.each(['darwin', 'win32'] as const)('keeps %s installer offers out of the patch and automatic restart paths', async platform => {
+    const service = await freshUpdateService(platform);
+    const check = vi.fn(async () => ({ status: 'available' as const, version: '0.0.68', pageUrl: 'https://example.test/' }));
+    service.initUpdateService({ baseUrl: 'https://example.test', check });
+    try {
+      expect(await ipcHandlers.get('update-check-startup')!()).toEqual({ hasUpdate: false, action: 'none' });
+      expect(check).not.toHaveBeenCalled();
+      expect(await ipcHandlers.get('update-check-now')!()).toEqual({ result: 'manual_download' });
+      expect(await service.applyConfirmedAppUpdateForAgent({ beforeRelaunch: async () => true }))
+        .toMatchObject({ status: 'failed', errorCode: 'manual_download' });
+      expect(fetchManifest).not.toHaveBeenCalled();
+      expect(download).not.toHaveBeenCalled();
+      expect(spawnProcess).not.toHaveBeenCalled();
+    } finally {
+      service.stopUpdateService();
+    }
+  });
+
 describe('installation version repair scope', () => {
   it.each(['darwin', 'linux'] as const)('does not add metadata work to %s startup', async (platform) => {
     const service = await freshUpdateService(platform);

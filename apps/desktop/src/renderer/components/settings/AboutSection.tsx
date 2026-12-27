@@ -23,6 +23,8 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { useExperimentalFlag } from '@/hooks/useExperimentalFeatures';
 import { useAutoUpdateSettings } from '@/hooks/useAutoUpdateSettings';
+import { checkDesktopRelease, desktopReleaseMessage, openDesktopReleasePage, useDesktopRelease } from '@/hooks/useDesktopRelease';
+import { SETTINGS_ROW_CLASS, SETTINGS_ROW_HINT_CLASS, SETTINGS_ROW_LABEL_CLASS } from './settingsRowClasses';
 import { useAnalyticsSettings } from '@/hooks/useAnalyticsSettings';
 import { useLogUploadSettings } from '@/hooks/useLogUploadSettings';
 import { OpenLogsRow, UploadLogsRow } from '@/components/log-support/LogSupportActions';
@@ -540,7 +542,54 @@ function SocialPlatformIcon({ id }: { id: (typeof DESKTOP_SOCIAL_LINKS)[number][
   );
 }
 
+// 沿用上游 v0.1.206 AppVersionRow 的检查按钮。独立通道只打开本平台发布页。
+function DesktopReleaseRow() {
+  const { t } = useTranslation();
+  const result = useDesktopRelease();
+  const available = result?.status === 'available';
+
+  return (
+    <div id="settings-search-settings-about-desktopRelease" className={cn(SETTINGS_ROW_CLASS, 'flex-wrap')}>
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className={SETTINGS_ROW_LABEL_CLASS}>{t('settings.about.desktopRelease.label')}</span>
+        <p role="status" className={cn(SETTINGS_ROW_HINT_CLASS, 'opacity-100')}>
+          {desktopReleaseMessage(t, result)}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          compact
+          disabled={!result}
+          aria-busy={!result}
+          onClick={() => void checkDesktopRelease()}
+        >
+          {t('titleBar.menuItems.checkForUpdates')}
+        </Button>
+        {(available || result?.status === 'current') && (
+          <Button
+            type="button"
+            variant={available ? 'cta' : 'secondary'}
+            size="sm"
+            compact
+            onClick={() => void openDesktopReleasePage(t, result.pageUrl)}
+          >
+            {available ? t('settings.about.desktopRelease.download') : t('sidebar.user.viewReleaseNotes')}
+            <ExternalLink aria-hidden size={13} strokeWidth={1.7} />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function AutoUpdateToggleRow() {
+  return window.electronAPI?.desktopReleaseEnabled ? <DesktopReleaseRow /> : <IdleInstallRow />;
+}
+
+function IdleInstallRow() {
   const { t } = useTranslation();
   const isLinux = window.electronAPI?.platform === 'linux';
   const { state, setAutoRelaunchOnIdle, reset } = useAutoUpdateSettings();

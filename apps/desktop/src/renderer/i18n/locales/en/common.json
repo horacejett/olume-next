@@ -2812,6 +2812,12 @@
         "unavailableNoConsent": "You need to accept the Privacy Policy first."
       },
       "openLogsDirError": "Failed to open logs directory",
+      "desktopRelease": {
+        "label": "App updates",
+        "available": "Version {{version}} is available",
+        "empty": "No installer has been released for this platform yet",
+        "download": "View release and download"
+      },
       "autoUpdateLabel": "Install updates while idle",
       "autoUpdateDescription": "After an update finishes downloading, restart the app to install it when this computer has been idle for 10 minutes and no tasks are running.",
       "linuxUpdateDescription": "Updates require a restart you choose. System .deb installs request your system password; managed user installs do not. Other installations use their package manager.",

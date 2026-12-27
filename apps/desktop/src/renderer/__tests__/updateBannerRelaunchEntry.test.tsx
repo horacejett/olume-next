@@ -160,7 +160,7 @@ describe('UpdateBanner relaunch entry', () => {
     fireEvent.click(screen.getByRole('button', { name: 'update.banner.ariaExpanded' }));
     await screen.findByText('update.linuxInstallation.title');
     fireEvent.click(screen.getByRole('button', { name: 'update.linuxInstallation.guide' }));
-    expect(openExternal).toHaveBeenCalledWith('https://github.com/makecindy/cindy/blob/main/docs/linux.md');
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/horacejett/olume-next/blob/main/docs/linux.md');
     expect(anyActivityBlockingRelaunch).not.toHaveBeenCalled();
     expect(relaunchToUpdate).not.toHaveBeenCalled();
     document.documentElement.classList.remove('dark');

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { checkDesktopRelease, desktopReleaseMessage, openDesktopReleasePage, useDesktopRelease } from '@/hooks/useDesktopRelease';
 import { useUpdateStatus } from '@/hooks/useUpdateStatus';
 import { resolveLocalDbFatalView } from './localDbFatalView';
 
@@ -29,9 +30,17 @@ export function LocalDbFatalScreen({
   // 点了「重启并安装更新」后应用即将退出重启，期间锁住按钮防止重复触发。
   const [installing, setInstalling] = useState(false);
 
-  const view = resolveLocalDbFatalView(status);
+  const independent = window.electronAPI.desktopReleaseEnabled;
+  const release = useDesktopRelease();
+  const view = independent ? 'no-update' : resolveLocalDbFatalView(status);
+  const canDownload = independent && release?.status === 'available';
 
   const handleConfirm = () => {
+    if (independent) {
+      if (canDownload) void openDesktopReleasePage(t, release.pageUrl);
+      else void checkDesktopRelease();
+      return;
+    }
     if (view === 'install-update') {
       if (installing) return;
       setInstalling(true);
@@ -73,10 +82,16 @@ export function LocalDbFatalScreen({
         onCancel={onBackToLogin}
         autoFocusConfirm
         loading={(installing && view === 'install-update') || view === 'preparing-update'}
-        confirmText={confirmText}
+        confirmDisabled={independent && !release}
+        confirmText={canDownload ? t('settings.about.desktopRelease.download') : confirmText}
         onConfirm={handleConfirm}
         content={
           <>
+            {independent && (
+              <p role="status" className="text-13 text-[var(--confirm-desc)]">
+                {desktopReleaseMessage(t, release)}
+              </p>
+            )}
             {view === 'preparing-update' && typeof progress === 'number' && (
               <p className="text-13 text-[var(--confirm-desc)]">
                 {t('localDbFatal.preparing.progress', { progress: Math.round(progress) })}

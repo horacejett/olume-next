@@ -1201,6 +1201,8 @@ interface ElectronAPI {
   appVersion: string;
   /** 运行期端点清单(main 启动时远程 → 缓存 → 烘焙解析;重启生效)。 */
   clientEndpoints: { websiteUrl: string };
+  desktopReleaseEnabled: boolean;
+  getDesktopRelease: () => Promise<import('../shared/desktopRelease').DesktopRelease>;
   appDisplayVersion: string;
   appDisplayVersionDetail: string;
   preferredSystemLocale: ApplicationMenuLocale;

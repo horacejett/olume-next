@@ -15,7 +15,7 @@ const bundleName = 'OLUMENextCN.app';
 const executableName = 'OLUMENextCN';
 const channels = new Set(['release', 'beta', 'canary']);
 
-function requireVersion(version) {
+export function requireVersion(version) {
   if (typeof version !== 'string' || version.length > 32 || !isExplicitVersion(version) || version === '0.0.0'
     || version.split('.').some(part => !Number.isSafeInteger(Number(part)) || String(Number(part)) !== part)) {
     throw new Error('需要有效的正式发行版本 x.y.z');
@@ -23,7 +23,7 @@ function requireVersion(version) {
   return version;
 }
 
-function recordFile(file) {
+export function recordFile(file) {
   const stat = fs.lstatSync(file);
   if (!stat.isFile()) throw new Error(`需要常规文件：${file}`);
   return stat;
@@ -89,7 +89,7 @@ export async function verifyStandaloneDmg(buildInfo, teamId) {
   return info.commitSha;
 }
 
-async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
+export async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
   if (process.platform !== 'darwin') throw new Error('macOS 发行制品验证需要 macOS');
   if (!/^[A-Z0-9]{10}$/.test(teamId)) throw new Error('需要明确的 Apple Team ID');
   const { verifyFormalMacPackagedEndpoints } = await import('./formal-mac-endpoints.mjs');
@@ -108,7 +108,8 @@ async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
     const version = run('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', path.join(contents, 'Info.plist')]).trim();
     const arch = run('/usr/bin/lipo', ['-archs', path.join(contents, 'MacOS', executableName)]).trim();
     const metadata = readJSON(path.join(contents, 'Resources', 'cindy-source.json'));
-    if (version !== info.version || arch !== 'arm64' || metadata.sourceCommit !== info.commitSha) {
+    const expectedArch = info.arch === 'x64' ? 'x86_64' : 'arm64';
+    if (version !== info.version || arch !== expectedArch || metadata.sourceCommit !== info.commitSha) {
       throw new Error('DMG/热更 App 的版本、架构或源码提交与发行元数据不一致');
     }
     const executableDigest = sha256(path.join(contents, 'MacOS', executableName));

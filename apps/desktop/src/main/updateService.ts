@@ -41,6 +41,7 @@ import { fetchManifest, getBaseUrl, isDev, probeBetaManifest, clearCachedManifes
 import type { Manifest } from './manifestService';
 import { download, DownloadError } from './downloader/index';
 import { ProgressNormalizer } from './updateProgressNormalizer';
+import type { DesktopChannel } from './desktopRelease';
 import { compareAppUpdateVersions } from './updateVersionPolicy';
 import { CURRENT_APP_ID } from '../shared/brandRegion';
 import { syncWindowsVersionAfterUpdate, windowsInstallKey } from './windowsInstallationVersion';
@@ -1119,6 +1120,11 @@ export function isVersionlessAppVersion(version: string): boolean {
 
 async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<CheckForUpdateResult> {
   if (isCindyPersonalRuntime()) return 'idle';
+  if (desktopChannel) {
+    const release = await desktopChannel.check();
+    if (release.status === 'unavailable') return 'manifest_failed';
+    return release.status === 'available' ? 'manual_download' : 'idle';
+  }
   log.info('checkForUpdate() called, currentStatus=%s', currentStatus);
   // 先跟共享设置对一次有效渠道:共库另一实例改过开关时,本进程内存代际还停在旧值。
   if (syncObservedUpdateChannel()) {
@@ -2138,6 +2144,15 @@ export async function checkAppUpdateForAgent(): Promise<{
   const currentVersion = app.getVersion();
   const unsupported = agentUpdateUnsupportedReason();
   if (unsupported) return { status: 'unsupported', currentVersion, reason: unsupported };
+  if (desktopChannel) {
+    const release = await desktopChannel.check();
+    if (release.status === 'unavailable') return { status: 'manifest_failed', currentVersion, reason: '暂时无法检查更新。' };
+    if (release.status === 'available') return {
+      status: 'manual_download', currentVersion, targetVersion: release.version,
+      reason: '请在「设置 → 关于」中查看更新并下载安装包。',
+    };
+    return { status: 'no_installable_update', currentVersion };
+  }
   if (currentStatus === 'downloading' || currentStatus === 'superseding') {
     // `readyVersion` is unset during a first download and still names the old
     // patch while superseding; report the version actually being downloaded.
@@ -2196,6 +2211,7 @@ export async function applyConfirmedAppUpdateForAgent(options: {
   /** Re-checked inside the relaunch, after Subagent reclaim and right before the updater spawns. */
   beforeSpawn?: () => boolean;
 }): Promise<AgentConfirmedAppUpdateResult> {
+  if (desktopChannel) return { status: 'failed', reason: AGENT_UPDATE_FAILURE_REASONS.manual_download, errorCode: 'manual_download' };
   // The single version rule for every checkpoint: the staged patch is the
   // confirmed version and no newer one is being downloaded over it. Like the
   // built-in banner, never restart while superseding.
@@ -2295,7 +2311,10 @@ export function setAutoRelaunchOnIdleForAgent(enabled: boolean): boolean {
   return readAutoUpdateSettings().autoRelaunchOnIdle;
 }
 
-export function initUpdateService(): void {
+let desktopChannel: DesktopChannel | undefined;
+
+export function initUpdateService(channel?: DesktopChannel): void {
+  desktopChannel = channel;
   // Observe the successful old-updater receipt before existing cleanup removes
   // it. Async and metadata-only; no effect on download/apply/rollback decisions.
   if (process.platform === 'win32' && app.isPackaged && !isDev() && !isCindyPersonalRuntime()) {
@@ -2519,6 +2538,8 @@ export function initUpdateService(): void {
   });
 
   ipcMain.handle('update-check-startup', async () => {
+    // 手动通道只展示发行信息，启动时不应用以前的热更缓存。
+    if (desktopChannel) return { hasUpdate: false, action: 'none' as const };
     log.info('update-check-startup called');
     startupUpdateCheckInProgress = true;
     try {
@@ -2666,6 +2687,7 @@ export function initUpdateService(): void {
     }
   });
 
+  if (desktopChannel) return;
   if (isDev() || isCindyPersonalRuntime()) {
     log.info('Dev mode — skipping background polling');
     return;

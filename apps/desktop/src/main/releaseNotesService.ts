@@ -69,17 +69,22 @@ let indexCache: string[] | null = null;
  */
 type FetchAttempt<T> =
   | { ok: true; data: T }
-  | { ok: false; retryable: boolean };
+  | { ok: false; retryable: boolean; statusCode?: number };
 
 /**
  * Single attempt at fetching a JSON document from the CDN.
  * Resolves with structured result so the retry wrapper can decide whether to
  * back off and retry or give up immediately.
  */
-function fetchCdnJsonOnce<T>(url: string): Promise<FetchAttempt<T>> {
+export function fetchCdnJsonOnce<T>(
+  url: string,
+  { timeoutMs = REQUEST_TIMEOUT_MS, forbidRedirect = false } = {},
+): Promise<FetchAttempt<T>> {
   return new Promise((resolve) => {
     try {
-      const request = net.request(url);
+      const request = forbidRedirect
+        ? net.request({ url, redirect: 'error', useSessionCookies: false })
+        : net.request(url);
       const decoder = new StringDecoder('utf8');
       let body = '';
       let bodyBytes = 0;
@@ -101,7 +106,7 @@ function fetchCdnJsonOnce<T>(url: string): Promise<FetchAttempt<T>> {
       const timeout = setTimeout(() => {
         log.info('Timeout: %s', url);
         finish({ ok: false, retryable: true }, true);
-      }, REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
 
       request.on('response', (response) => {
         response.on('error', (err) => {
@@ -116,7 +121,7 @@ function fetchCdnJsonOnce<T>(url: string): Promise<FetchAttempt<T>> {
         if (response.statusCode !== 200) {
           log.info('HTTP %d for %s', response.statusCode, url);
           // No error body is needed; don't leave an unread native loader alive.
-          finish({ ok: false, retryable: false }, true);
+          finish({ ok: false, retryable: false, statusCode: response.statusCode }, true);
           return;
         }
 
@@ -193,8 +198,7 @@ async function fetchCdnJson<T>(url: string): Promise<T | null> {
  * hot-update manifest), so callers never need to pass it.
  * Returns null on 404 / network error / parse error (silent — caller decides UX).
  */
-export async function fetchReleaseNotes(version: string): Promise<RawReleaseNotes | null> {
-  const baseUrl = getBaseUrl().trim();
+export async function fetchReleaseNotes(version: string, baseUrl = getBaseUrl().trim()): Promise<RawReleaseNotes | null> {
   if (!baseUrl) return null;
   const hit = cache.get(version);
   if (hit) return hit;
@@ -242,8 +246,7 @@ export async function fetchReleaseNotes(version: string): Promise<RawReleaseNote
  * Returns null on 404 / network / parse error. Successful results are cached
  * for the process lifetime.
  */
-export async function fetchReleaseNotesIndex(): Promise<string[] | null> {
-  const baseUrl = getBaseUrl().trim();
+export async function fetchReleaseNotesIndex(baseUrl = getBaseUrl().trim()): Promise<string[] | null> {
   if (!baseUrl) return null;
   if (indexCache) return indexCache;
 

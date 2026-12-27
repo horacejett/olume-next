@@ -279,15 +279,32 @@ test('notarizeMacApp: Accepted 后才删除 zip 并 staple', () => {
       '--team-id',
       IDENTITY.teamId,
       '--wait',
+      '--timeout',
+      '30m',
       '--output-format',
       'json',
     ],
-    options: { encoding: 'utf8', timeout: 1800000 },
+    options: { encoding: 'utf8' },
   });
   assert.match(harness.output.join('\n'), /Apple notarization status: Accepted/);
   assert.doesNotMatch(harness.output.join('\n'), new RegExp(IDENTITY.applePassword));
   harness.assertQueueDrained();
 });
+
+for (const status of [0, 1]) {
+  test(`公证仍在处理时保留提交号和归档，不装订或请求失败日志 (exit ${status})`, () => {
+    const harness = createHarness([{
+      status, signal: null,
+      stdout: JSON.stringify({ id: 'pending-id', status: 'In Progress' }),
+      stderr: '',
+    }]);
+    assert.throws(() => notarizeMacApp(APP_PATH, IDENTITY, harness.dependencies), /仍在处理.*pending-id/);
+    assert.deepEqual(harness.deletedFiles, []);
+    assert.equal(harness.execCommands.length, 1);
+    assert.equal(harness.spawnCalls.length, 1);
+    harness.assertQueueDrained();
+  });
+}
 
 test('notarizeMacApp: Invalid 时拉取详细日志且不删除或 staple', () => {
   const harness = createHarness([
@@ -318,6 +335,7 @@ test('notarizeMacApp: Invalid 时拉取详细日志且不删除或 staple', () =
     `/usr/bin/ditto -c -k --keepParent "${APP_PATH}" "${ZIP_PATH}"`,
   ]);
   assert.equal(harness.spawnCalls.length, 2);
+  assert.equal(harness.spawnCalls[1].options.timeout, 1800000);
   assert.deepEqual(harness.spawnCalls[1].args, [
     'notarytool',
     'log',
@@ -480,8 +498,9 @@ test('最终 DMG 走独立的钥匙串公证和只读挂载验证', () => {
     ['/usr/bin/hdiutil', 'detach', mountDirectory],
     mountDirectory,
   ]);
+  assert.equal(harness.spawnCalls[0].options.timeout, undefined);
   assert.deepEqual(harness.spawnCalls[0].args, [
-    'notarytool', 'submit', dmgPath, '--keychain-profile', 'olume-notary', '--wait', '--output-format', 'json',
+    'notarytool', 'submit', dmgPath, '--keychain-profile', 'olume-notary', '--wait', '--timeout', '30m', '--output-format', 'json',
   ]);
   assert.doesNotMatch(harness.output.join('\n'), new RegExp(IDENTITY.applePassword));
   harness.assertQueueDrained();

@@ -18,7 +18,8 @@ export function useUpdateStatus() {
 
   useEffect(() => {
     const api = window.electronAPI;
-    if (!api?.getUpdateStatus || !api.onUpdateStatus) return undefined;
+    // 手动发行通道不展示旧热更缓存的下载、自动安装或重启入口。
+    if (api?.desktopReleaseEnabled || !api?.getUpdateStatus || !api.onUpdateStatus) return undefined;
     // Query initial status — catches 'ready' set before this hook mounted
     api.getUpdateStatus().then((initial) => {
       if (initial && typeof initial.status === 'string') {

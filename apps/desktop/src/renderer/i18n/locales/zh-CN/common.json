@@ -2782,6 +2782,12 @@
         "unavailableNoConsent": "需要先同意《隐私政策》。"
       },
       "openLogsDirError": "打开日志目录失败",
+      "desktopRelease": {
+        "label": "应用更新",
+        "available": "发现新版本 {{version}}",
+        "empty": "此平台暂无可用安装包",
+        "download": "查看更新并下载"
+      },
       "autoUpdateLabel": "空闲时自动安装更新",
       "autoUpdateDescription": "更新下载完成后，当这台电脑 10 分钟无操作且没有任务运行时，自动重启应用完成安装。",
       "linuxUpdateDescription": "更新在你选择重启时生效。系统 .deb 安装需要系统密码，用户目录安装不需要。其他安装方式请通过对应包管理器更新。",

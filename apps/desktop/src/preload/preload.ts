@@ -1123,6 +1123,7 @@ interface ComputerDriverUpdateCheck {
 }
 
 const appDisplayVersionInfo = ipcRenderer.sendSync('get-app-display-version-info') as {
+  desktopReleaseEnabled?: boolean;
   display: string;
   detail: string;
 };
@@ -1208,7 +1209,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   platform: process.platform,
   accessibilitySupport: createAccessibilitySupportBridge(),
-  supportsBetaUpdateChannel: supportsBetaUpdateChannel(process.platform, process.arch),
+  desktopReleaseEnabled: appDisplayVersionInfo.desktopReleaseEnabled === true,
+  getDesktopRelease: (): Promise<import('../shared/desktopRelease').DesktopRelease> =>
+    ipcRenderer.invoke('desktop-release:check'),
+  supportsBetaUpdateChannel: !appDisplayVersionInfo.desktopReleaseEnabled
+    && supportsBetaUpdateChannel(process.platform, process.arch),
   windowBackdropMaterial: readWindowBackdropMaterialFromArgv(process.argv),
   onWindowBackdropMaterialChanged: (
     cb: (material: import('../shared/windowBackdrop').WindowsBackdropMaterial) => void,

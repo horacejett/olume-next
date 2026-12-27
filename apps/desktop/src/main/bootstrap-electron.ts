@@ -466,6 +466,7 @@ import { resolveShellOpenPathTarget } from './shellOpenPath';
 import { handleOpenFileInBrowser } from './openFileInBrowser';
 import { createWindowsFileUrlOpener } from './windowsFileUrlOpener';
 import { cindyGhostSchemePrivilege } from './cindy-brain/runtime/electronSandboxAdapter';
+import { createDesktopChannel, isDesktopVersion, type DesktopChannel } from './desktopRelease';
 import { fetchReleaseNotes, fetchReleaseNotesIndex } from './releaseNotesService';
 import { resolveWorkspacePathCached, resolveWorkspacePathBatchCached } from './pathResolver';
 import { registerLocalDbIpc } from './localDb/ipc/registerAll';
@@ -4461,7 +4462,7 @@ function parseOptionalDeviceLinkDeviceId(value: unknown): string | null | undefi
   return trimmed;
 }
 
-const registerIpcHandlers = () => {
+const registerIpcHandlers = (channel?: DesktopChannel) => {
   ipcMain.handle('database-size-warning:get-settings', (event) => {
     assertTrustedAppRendererEvent(event);
     const state = readDatabaseSizeWarningSettingsState();
@@ -4779,7 +4780,12 @@ const registerIpcHandlers = () => {
   });
 
   ipcMain.on('get-app-display-version-info', (event) => {
-    event.returnValue = getAppDisplayVersionInfo();
+    event.returnValue = { ...getAppDisplayVersionInfo(), desktopReleaseEnabled: !!channel };
+  });
+
+  ipcMain.handle('desktop-release:check', (event) => {
+    if (!channel || !isTrustedAppRendererEvent(event)) return { status: 'unsupported' };
+    return channel.check();
   });
 
   // Renderer → main 日志转发:走 unified logger 的 writeFromRenderer,
@@ -5779,14 +5785,15 @@ const registerIpcHandlers = () => {
   // Release notes (per-version, fetched from CDN). Platform is resolved
   // inside the service so renderer never needs to pass it.
   ipcMain.handle('release-notes:fetch', async (_event, version: string) => {
-    return fetchReleaseNotes(version);
+    if (channel && !isDesktopVersion(version)) return null;
+    return fetchReleaseNotes(version, channel?.baseUrl);
   });
 
   // Release notes index — sorted list of every version with a notice on the
   // CDN. Used by the renderer to compute the unread range on cross-version
   // upgrade and pull every intermediate notice.
   ipcMain.handle('release-notes:fetch-index', async () => {
-    return fetchReleaseNotesIndex();
+    return fetchReleaseNotesIndex(channel?.baseUrl);
   });
 
   // safeStorage IPC handlers
@@ -9407,7 +9414,14 @@ async function initializeReadyDesktop(): Promise<void> {
     devServerOrigin: parseOrigin(cspDevServerUrl),
   });
 
-  registerIpcHandlers();
+  const desktopChannel = createDesktopChannel({
+    packaged: app.isPackaged,
+    personal: isCindyPersonalRuntime(),
+    region: CURRENT_CINDY_REGION,
+    platformKey: `${process.platform}-${process.arch}`,
+    currentVersion: app.getVersion(),
+  });
+  registerIpcHandlers(desktopChannel);
   rebindDatabaseSizeWarningSettingsWatcher();
   startInputDeviceRuntime();
   startInputDevices();
@@ -10027,7 +10041,7 @@ async function initializeReadyDesktop(): Promise<void> {
   setTimeout(() => {
     prewarmMacComputerPermissionGuideHelper();
   }, 3_000);
-  initUpdateService();
+  initUpdateService(desktopChannel);
   // 在线人数心跳:App 启动即上报,内部走 deviceId / userId 兜底,登录前后都活
   initHeartbeatService();
   // 设备互联(跨设备远程控制):登录后连 relay,登出即断;开关与设备列表 IPC 一并注册

@@ -2783,6 +2783,12 @@
         "unavailableNoConsent": "먼저 「개인정보 처리방침」에 동의해야 합니다."
       },
       "openLogsDirError": "로그 디렉터리를 열지 못했습니다",
+      "desktopRelease": {
+        "label": "앱 업데이트",
+        "available": "새 버전({{version}})이 있습니다",
+        "empty": "이 플랫폼용 설치 파일은 아직 출시되지 않았습니다",
+        "download": "업데이트 내용 확인 및 다운로드"
+      },
       "autoUpdateLabel": "유휴 상태일 때 업데이트 설치",
       "autoUpdateDescription": "업데이트 다운로드가 완료된 뒤, 이 컴퓨터가 10분 동안 조작되지 않았고 실행 중인 작업이 없으면 앱을 자동으로 다시 시작해 설치합니다.",
       "linuxUpdateDescription": "재시작을 선택하면 업데이트가 적용됩니다. 시스템 .deb 설치에는 시스템 비밀번호가 필요하지만 사용자 설치에는 필요하지 않습니다. 다른 설치 방식은 패키지 관리자를 사용하세요.",

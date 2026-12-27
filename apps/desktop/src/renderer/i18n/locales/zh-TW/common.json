@@ -2782,6 +2782,12 @@
         "unavailableNoConsent": "需要先同意《隱私政策》。"
       },
       "openLogsDirError": "開啟日誌目錄失敗",
+      "desktopRelease": {
+        "label": "應用程式更新",
+        "available": "有新版本 {{version}}",
+        "empty": "此平台目前沒有可用的安裝程式",
+        "download": "查看更新並下載"
+      },
       "autoUpdateLabel": "空閒時自動安裝更新",
       "autoUpdateDescription": "更新下載完成後，當這臺電腦 10 分鐘無操作且沒有任務執行時，自動重啟應用完成安裝。",
       "linuxUpdateDescription": "更新在你選擇重新啟動時生效。系統 .deb 安裝需要系統密碼，使用者目錄安裝不需要。其他安裝方式請透過對應套件管理器更新。",

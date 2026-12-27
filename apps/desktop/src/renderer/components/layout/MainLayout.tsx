@@ -120,7 +120,7 @@ import { usePluginRemovalNoticeToast } from '@/hooks/usePluginRemovalNoticeToast
 import { requestProjectFocus } from '@/state/pendingProjectFocus';
 import { patchDraft } from '@/state/newMakerDraft';
 import { cn } from '@/lib/utils';
-import { checkForUpdateWithToast } from '@/lib/checkForUpdateWithToast';
+import { checkDesktopReleaseOnStartup, checkForUpdateWithToast } from '@/lib/checkForUpdateWithToast';
 import { createLogger } from '@/lib/logger';
 import { subscribeWorkLouderCodexAction } from '@/lib/workLouderCodexActions';
 import { cleanupLegacyGlobalKeys } from '@/lib/sessionLayoutPrefs';
@@ -464,6 +464,10 @@ function MainLayoutContent() {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
+
+  useEffect(() => {
+    void checkDesktopReleaseOnStartup(t);
+  }, [t]);
 
   useEffect(() => {
     syncNotificationsEnabledToMain();
