@@ -115,16 +115,17 @@ describe('sendToSession ordering', () => {
     expect(helperBlock).toContain('planMode: false,');
     expect(helperBlock).toContain('throwOnStartFailure: true,');
     expect(helperBlock).toContain('onAccepted: async () => {');
-    expect(helperBlock).toContain('await deps.createDbMessage(session.id, {');
-    expect(helperBlock).toContain('await deps.beginDirectTurnChangeSet(session.id, clientId);');
-    expect(helperBlock).toContain('deps.abortDirectTurnChangeSet(session.id);');
     expect(helperBlock).toContain('{ source, context },');
-    expectOrder(helperBlock, 'onAccepted: async () => {', 'await deps.createDbMessage(session.id, {');
-    // 顺序硬约束: 先落库再跑 accepted 副作用。createDbMessage 失败时 Session.send 按
-    // 派发前失败处理不启动 turn, 副作用若先跑会留下没有 terminal event 清理的幽灵
-    // running/autoBridgePending 状态(Codex review P2)。
-    expectOrder(helperBlock, 'await deps.createDbMessage(session.id, {', 'await deps.beginDirectTurnChangeSet(session.id, clientId);');
-    expectOrder(helperBlock, 'await deps.beginDirectTurnChangeSet(session.id, clientId);', 'await runAcceptedCallback(onAccepted, session.id, clientId, deps.log ?? defaultLog);');
+    const accepted = extractBetween(helperBlock, 'onAccepted: async () => {',
+      'await runAcceptedCallback(onAccepted, session.id, clientId, deps.log ?? defaultLog);');
+    // 带权限复核的路径要待 Git 快照完成后再复核并公开消息。普通路径先落库再建快照。
+    const guarded = extractBetween(accepted, 'if (assertCurrent) {', '} else {');
+    expectOrder(guarded, 'await deps.beginDirectTurnChangeSet(session.id, clientId);', 'turnChangeSetStarted = true;');
+    expectOrder(guarded, 'turnChangeSetStarted = true;', 'assertCurrentSync?.();');
+    expectOrder(guarded, 'assertCurrentSync?.();', 'await deps.createDbMessage(session.id, row, { beforePublish: assertCurrent });');
+    const ordinary = accepted.slice(accepted.indexOf('} else {'));
+    expectOrder(ordinary, 'await deps.createDbMessage(session.id, row);', 'await deps.beginDirectTurnChangeSet(session.id, clientId);');
+    expectOrder(helperBlock, 'if (turnChangeSetStarted && !result.dispatched)', 'deps.abortDirectTurnChangeSet(session.id);');
 
     expect(source).not.toContain('async function dispatchInitialTaskToOrcaWorker');
     expect(serviceDispatchBlock).toContain('result = await deps.dispatchWorkerMessage({');
@@ -259,7 +260,7 @@ describe('sendToSession ordering', () => {
     expectOrder(
       dispatchBlock,
       'await deps.prepareUnhealthySession?.(params.targetSessionId);',
-      'const live = deps.getLiveSession(params.targetSessionId);',
+      'const live = mountedLead?.session ?? deps.getLiveSession(params.targetSessionId);',
     );
     expectOrder(
       dispatchBlock,
@@ -556,8 +557,11 @@ describe('sendToSession ordering', () => {
       'ipcMain.handle(MAKER_INVOKE.MARK_ORCA_ROLE',
     );
 
-    expect(setModelBlock).toContain(
-      'return internalOptions.sessionLockHeld ? applyLocked() : withSendToSessionLock(sessionId, applyLocked);',
+    expectOrder(setModelBlock, 'const applySelection = async () => {', 'const result = await applyLocked();');
+    expectOrder(
+      setModelBlock,
+      'const result = await applyLocked();',
+      'return internalOptions.sessionLockHeld ? applySelection() : withSendToSessionLock(sessionId, applySelection);',
     );
     expect(setModelBlock).toContain(
       'agentSwitchPending.revision?.(sessionId) !== expectedAgentSwitchRevision',
