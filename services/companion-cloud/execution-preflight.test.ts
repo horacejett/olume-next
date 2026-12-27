@@ -33,7 +33,7 @@ const idle = { queued: 0, running: 0, stopping: 0, expired: 0, expiredStopping: 
 const cli = (dir: string, ...extra: string[]) => spawnSync(process.execPath, [
   "--no-warnings", "--import", "./apps/account-service/node_modules/tsx/dist/loader.mjs",
   "services/bot-storage-cli.ts", "work-counts", dir, ...extra,
-], { encoding: "utf8", timeout: 5000 });
+], { encoding: "utf8", timeout: 5000, env: { ...process.env, NODE_USE_ENV_PROXY: undefined } });
 
 test("在线 SQLite 只输出聚合计数。空闲观察后仍可能领取，停止等待回执与租约到期分别计数", async () => {
   const dir = directory();

@@ -18,7 +18,7 @@ import type {
 } from "./state.ts";
 import { groupMember, requireGroupManager } from "./groups.ts";
 import { requestExecutionStop } from "./executionState.ts";
-import { stepAuthorization } from "./planAuthorization.ts";
+import { activeTalkExecution, publicPosition, stepAuthorization } from "./planAuthorization.ts";
 import { object, requireValue, text } from "./store.ts";
 import { hasControlCard } from "./quotes.ts";
 
@@ -342,12 +342,51 @@ export function createPlans({
     notice(o, r, "plan.created", plan.id, { status: plan.status });
     return true;
   }
+  function advance(o: Owner, r: GroupRoom, plan: GroupPlan, position: number) {
+    if (position === plan.steps.length - 1) plan.status = "done";
+    else if (plan.kind === "talk" && publicPosition(plan, position + 1) < 5)
+      begin(o, r, plan, position + 1);
+    else plan.status = "waiting";
+  }
+  // v206 chatServerClient.actPlan、canSkipBotGroupPlanStep 和 isOwnBotGroupWork。
+  // 跳过尚未开始的发言，不能借计划管理权限停止其他账户的 BOT。
+  function skipTalkTurn(
+    o: Owner, r: GroupRoom, caller: Owner, plan: GroupPlan, b: Record<string, unknown>,
+  ) {
+    const current = plan.current_step;
+    requireValue(plan.kind === "talk" && current !== null &&
+      (plan.status === "running" || plan.status === "waiting"), 409, "PLAN_CLOSED");
+    requireValue(Number.isSafeInteger(b.position) && b.botId === undefined);
+    const step = plan.steps.find((s) => publicPosition(plan, s.position) === b.position);
+    requireValue(step && step.position >= current, 409, "PLAN_CLOSED");
+    requireValue(caller.actors.some((bot) => bot.id === step.botId && !bot.disabled), 403, "ROLE_REQUIRED");
+    if (step.position !== current) {
+      requireValue(step.status === "pending" && b.executionId === undefined, 409, "PLAN_CLOSED");
+      const position = publicPosition(plan, step.position);
+      (plan.omittedTalkTurns ??= []).push({ position, botId: step.botId, botName: step.botName });
+      plan.omittedTalkTurns.sort((a, b) => a.position - b.position);
+      plan.steps.splice(step.position, 1);
+      plan.steps.forEach((remaining, index) => { remaining.position = index; });
+      if (plan.status === "waiting" && plan.steps[current]!.status === "done" &&
+          current === plan.steps.length - 1) plan.status = "done";
+      return;
+    }
+    const execution = activeTalkExecution(r, plan);
+    requireValue(execution && execution.id === b.executionId, 409, "PLAN_CLOSED");
+    requireValue(execution.status === "queued", 409, "TURN_ALREADY_STARTED");
+    requestExecutionStop(execution);
+    executionChanged(o, r, execution);
+    step.status = "done";
+    step.skipped = true;
+    advance(o, r, plan, current);
+  }
   function act(
     o: Owner,
     r: GroupRoom,
     a: Actor,
     plan: GroupPlan,
     b: Record<string, unknown>,
+    caller: Owner,
   ) {
     authorizePlan(r, a, plan);
     requireValue(
@@ -365,6 +404,7 @@ export function createPlans({
           "action",
           "position",
           "botId",
+          ...(b.action === "skip" ? ["executionId"] : []),
         ].includes(key),
       ),
     );
@@ -381,7 +421,9 @@ export function createPlans({
       return plan;
     }
     requireCreatorIntent(o, r, a, plan);
-    if (action === "start") {
+    if (action === "skip") {
+      skipTalkTurn(o, r, caller, plan, b);
+    } else if (action === "start") {
       requireValue(plan.status === "proposed", 409, "PLAN_CLOSED");
       begin(o, r, plan, 0);
     } else if (action === "continue") {
@@ -402,7 +444,7 @@ export function createPlans({
       begin(o, r, plan, current.position, true);
     } else if (action === "remove" || action === "reassign") {
       requireValue(
-        plan.status === "proposed" || plan.status === "waiting",
+        plan.kind === "work" && (plan.status === "proposed" || plan.status === "waiting"),
         409,
         "PLAN_CLOSED",
       );
@@ -495,14 +537,7 @@ export function createPlans({
       if (more) begin(o, r, plan, step.position, true);
       else {
         step.status = "done";
-        plan.status =
-          step.position === plan.steps.length - 1 ? "done" : "waiting";
-        if (
-          plan.kind === "talk" &&
-          plan.status === "waiting" &&
-          step.position + 1 < 5
-        )
-          begin(o, r, plan, step.position + 1);
+        advance(o, r, plan, step.position);
       }
     } else {
       step.status = "failed";

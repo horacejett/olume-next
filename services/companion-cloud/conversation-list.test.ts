@@ -311,3 +311,31 @@ test("Given 持久个人状态 When 内容损坏或借用他人条目 Then 启�
   await writeFile(path.join(f.h.root, "state.json"), JSON.stringify(legacy));
   expect((await list(await harness(f.h.root))).data).toEqual([]);
 });
+
+test("隐藏状态只随本人恢复请求返回，普通分页、BOT 身份和其他账户不混用", async () => {
+  const { h, bot, room } = await guestFixture();
+  type View = { id: string; list_hidden?: boolean; list_revision?: number };
+  const page = async (query: string, token = "one:a", actor?: string) => {
+    const response = await h.call("/conversations?" + query, "GET", undefined, actor, token);
+    expect(response.status).toBe(200);
+    return response.data as unknown as View[];
+  };
+  expect((await set(h, room, true, 0)).status).toBe(200);
+  const query = "limit=1&includeHidden=true";
+  const [first] = await page(query);
+  const [second] = await page(query + "&after=" + first!.id);
+  const group = [first!, second!].find(r => r.id === room);
+  expect(group).toMatchObject({ list_hidden: true, list_revision: 1 });
+  expect(await page(query, "two:a")).toMatchObject([{ id: room, list_hidden: false, list_revision: 0 }]);
+  for (const rows of [await page(""), await page("includeHidden=false"), await page("includeHidden=true", "one:a", bot)]) {
+    expect(rows.find(r => r.id === room)).toEqual(expect.objectContaining({ id: room }));
+    for (const row of rows) {
+      expect(row).not.toHaveProperty("list_hidden");
+      expect(row).not.toHaveProperty("list_revision");
+    }
+  }
+  expect((await set(h, room, false, 1)).status).toBe(200);
+  expect((await page("includeHidden=true", "one:b")).find(r => r.id === room)).toMatchObject({
+    list_hidden: false, list_revision: 2,
+  });
+});

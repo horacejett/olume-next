@@ -221,3 +221,33 @@ test("Given 原主力停用合同与未结束投递 When 携带home CAS停用 Th
   ]);
   expect((await update(h, run, "cancel")).status).toBe(403);
 });
+
+test.each(["queued", "running"])(
+  "群聊 %s 的停止代次匹配下一次领取，过期停止不修改队列，重放只确认原操作",
+  async (status) => {
+    const h = await harness();
+    const { bot } = await setup(h);
+    const room = (await h.call("/conversations", "POST", {
+      operationId: randomUUID(), kind: "group", participants: [bot], name: "设备停止",
+    })).data.id;
+    await send(h, room);
+    const [work] = await executions(h, room);
+    const runEpoch = work!.epoch + 1;
+    if (status === "running") expect((await claim(h, bot))?.epoch).toBe(runEpoch);
+    const route = `/conversations/${room}/executions/${work!.id}/control?runEpoch=`;
+    const stopRun = (value: string | number, operationId = randomUUID()) =>
+      h.call(route + value, "POST", { operationId, action: "stop" });
+    for (const value of ["", "1.0", "1&runEpoch=1", "1e0", "-1"])
+      expect((await stopRun(value)).status).toBe(400);
+    const stale = await stopRun(runEpoch + 1);
+    expect(stale.status).toBe(409);
+    expect(stale.data.error.code).toBe("STALE_EXECUTION");
+    expect((await executions(h, room))[0]!.status).toBe(status);
+    const op = randomUUID();
+    const first = await stopRun(runEpoch, op);
+    expect(first.status).toBe(200);
+    expect(await stopRun(runEpoch, op)).toEqual(first);
+    expect((await stopRun(runEpoch + 1, op)).data.error.code).toBe("OPERATION_CONFLICT");
+    expect((await executions(h, room))[0]!.status).toBe(status === "queued" ? "cancelled" : "stopping");
+  },
+);

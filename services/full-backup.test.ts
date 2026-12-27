@@ -682,7 +682,9 @@ test('国内与国际模型目录分别随配置备份并重定位，独立 Node
   const restoredConfig = readConfig(restored);
   expect(restoredConfig.catalog).toEqual(domesticModels);
   expect(restoredConfig.internationalGatewayConfig?.catalog).toEqual(internationalModels);
-  const verified = await execute(process.execPath, [script, 'verify', '--backup', f.backup, '--key-file', f.key], { cwd: f.root });
+  const verified = await execute(process.execPath, [script, 'verify', '--backup', f.backup, '--key-file', f.key], {
+    cwd: f.root, env: { ...process.env, NODE_USE_ENV_PROXY: undefined },
+  });
   expect(JSON.parse(verified.stdout)).toMatchObject({ operation: 'verify', status: 'ok' });
   expect(verified.stderr).toBe('');
 });
@@ -766,7 +768,9 @@ test.each(['TURN', 'PUSH', 'OAUTH_BROKER', 'SPEECH'])('显式引用的 %s 文件
   const turn = path.join(f.root, 'missing-turn.json');
   await fs.appendFile(f.config, `\nOLUME_${kind}_CONFIG_FILE=${JSON.stringify(turn)}\n`);
   await expect(f.create()).rejects.toMatchObject({ code: 'ENOENT' });
-  await fs.writeFile(turn, '{}', { mode: 0o644 });
+  await fs.writeFile(turn, '{}');
+  // 创建权限受 umask 影响。显式构造权限过宽的测试文件。
+  await fs.chmod(turn, 0o644);
   await expect(f.create()).rejects.toThrow('CONFIG_PERMISSIONS');
   await missing(f.backup);
   await sourceUnlocked(f.data);

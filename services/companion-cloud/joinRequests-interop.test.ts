@@ -46,7 +46,7 @@ async function workerFixture() {
   });
   const room = "/conversations/" + id;
   const { token } = await start.host<{ token: string }>(room + "/invite-links", "POST", { operationId: randomUUID() });
-  return { ...start, open, id, room, token, human };
+  return { ...start, open, id, room, token, human, bot };
 }
 
 test("独立 BOT 入口使用行级库，审批关闭不改变受保护的旧链接，重启后可继续审批", async () => {
@@ -79,6 +79,9 @@ async function groupClients() {
       loader: "ts", resolveDir: source,
       contents: `
         export { createChatGroupManagement, chatGroupCapabilities } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
+        export { createConversationListState } from "@cindy/maker-shared/chatConversationList";
+        export { runHiddenChatGroups } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/hiddenChatGroupsCore.ts"))};
+        export { createChatExecutionPlans } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatExecutionPlans.ts"))};
         export { createChatServerClient } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerClient.ts"))};
       `,
     },
@@ -176,3 +179,106 @@ test("群消息通知偏好仅当前账号可见，SQLite 重启和旧操作重�
   });
   expect(JSON.stringify(await resumed.host(room + "/snapshot"))).not.toMatch(/notificationMode|notification_scope|muted/);
 });
+
+async function inviteBot(call: Awaited<ReturnType<typeof workerFixture>>["host"], room: string, name: string) {
+  const actor = await call<{ id: string }>("/actors", "POST", {
+    operationId: randomUUID(), kind: "bot", externalId: randomUUID(), name,
+  });
+  await call("/actors/" + actor.id, "PATCH", { homeDeviceId: "a", expectedHomeDeviceId: null });
+  await call(room + "/members", "POST", { operationId: randomUUID(), action: "invite", actorId: actor.id });
+  return actor.id;
+}
+
+test.skipIf(!source)("v206 移动端跳过后续发言，行级库重启后桌面跳过排队发言", async () => {
+  const { createChatExecutionPlans, createChatServerClient } = await groupClients();
+  const { id, room, host, human, bot, close, open } = await workerFixture();
+  const second = await inviteBot(host, room, "第二位"), third = await inviteBot(host, room, "第三位");
+  await host(room + "/messages", "POST", {
+    operationId: randomUUID(), mentions: [bot, second, third], content: [{ type: "text", text: "讨论" }],
+  });
+  type Plan = { id: string; revision: number; activeExecution: { id: string } };
+  const [plan] = await host<Plan[]>(room + "/plans");
+  await createChatServerClient(host).actPlan(id, plan, { action: "skip", position: 1 }, randomUUID());
+  await close();
+  const resumed = await open();
+  const desktop = createChatExecutionPlans({
+    request: resumed.host, projection: { isAssistant: () => false }, selfId: human,
+    recentSnapshot: () => resumed.host(room + "/snapshot"), groupRoom: () => id,
+    replacePlanIntent: () => {}, changed: () => {},
+  }, () => {});
+  await desktop.actPlan({
+    groupId: id, planId: plan!.id, position: 0, action: "skip", executionId: plan!.activeExecution.id,
+  }, "skip");
+  await resumed.close();
+  const final = await open();
+  expect(await final.host(room + "/plans")).toMatchObject([{
+    id: plan!.id, current_step: 2, revision: plan!.revision + 2,
+    steps: [{ status: "skipped" }, { status: "skipped" }, { botId: third, status: "running" }],
+  }]);
+  const claim = (actor: string) => final.host("/executions/claim", "POST", {
+    operationId: randomUUID(), executorId: "test", accessPolicyVersion: 1, planVersion: 1,
+  }, actor);
+  expect(await claim(bot)).toEqual({ execution: null });
+  expect(await claim(second)).toEqual({ execution: null });
+  expect(await claim(third)).toMatchObject({ execution: { bot_id: third, plan_step: 2 } });
+}, 30_000);
+
+test.skipIf(!source)("v206 隐藏群跨移动与桌面恢复，解散后仍可查看本人已隐藏的历史群", async () => {
+  const { createChatServerClient, createConversationListState, runHiddenChatGroups } = await groupClients();
+  const { id, room, host, guest, token, close, open } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  expect(await guest("/me")).toMatchObject({
+    capabilities: { conversationListStateVersion: 1, groupListRecovery: 1 },
+  });
+  await createChatServerClient(guest).hide(id, randomUUID());
+  expect(await createChatServerClient(host).listHiddenGroups()).toEqual([]);
+  await close();
+  const restored = await open();
+  const state = createConversationListState();
+  const desktop = (action: unknown) => runHiddenChatGroups(action, state, restored.guest, true, () => {});
+  expect(await desktop({ type: "list" })).toEqual({ groups: [{ id, name: "本地联调", revision: 1 }] });
+  await desktop({ type: "restore", id, revision: 1 });
+  expect(await createChatServerClient(restored.guest).listHiddenGroups()).toEqual([]);
+  const snapshot = await restored.host<{ room: { revision: number } }>(room + "/snapshot");
+  const owner = createChatServerClient(restored.host);
+  await owner.dissolve(id, snapshot.room.revision, randomUUID());
+  expect(await owner.listHiddenGroups()).toEqual([{
+    id, name: "本地联调", revision: 1, dissolvedAt: expect.any(String),
+  }]);
+  await owner.restoreHiddenGroup(id, 1, randomUUID());
+  expect(await owner.listHiddenGroups()).toEqual([]);
+  expect(await restored.host(room + "/snapshot")).toMatchObject({ room: { archived: true, dissolved_at: expect.any(String) } });
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面与移动原停止入口按代次只停止本人 BOT，保留另一成员的讨论步骤", async () => {
+  const { createChatExecutionPlans, createChatServerClient } = await groupClients();
+  for (const platform of ["desktop", "mobile"]) {
+    const { id, room, host, guest, human, bot, token } = await workerFixture();
+    await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+    expect(await host("/me")).toMatchObject({ capabilities: { groupStopRunEpoch: 1 } });
+    const peer = await inviteBot(guest, room, "协作成员");
+    await host(room + "/messages", "POST", {
+      operationId: randomUUID(), mentions: [bot, peer], content: [{ type: "text", text: "协作讨论" }],
+    });
+    // 入群欢迎和正式讨论可能同时排队，只停止本人 BOT 的全部待执行任务。
+    const queued = await host<{ id: string; bot_id: string; status: string; epoch: number }[]>(room + "/executions");
+    const expected = queued.filter(e => e.bot_id === bot && e.status === "queued")
+      .map(e => room + "/executions/" + e.id + "/control?runEpoch=" + (e.epoch + 1));
+    expect(expected.length).toBeGreaterThan(0);
+    const writes: string[] = [];
+    const request = (route: string, method?: string, body?: unknown, actor?: string) => {
+      if (method === "POST") writes.push(route);
+      return host(route, method, body, actor);
+    };
+    if (platform === "mobile") await createChatServerClient(request).stop(id, randomUUID());
+    else await createChatExecutionPlans({
+      request, projection: { isAssistant: () => false }, selfId: human,
+      recentSnapshot: () => host(room + "/snapshot"), groupRoom: () => id,
+      replacePlanIntent: () => {}, changed: () => {}, hasPlanning: () => false,
+    }, () => {}).stopRound(id);
+    expect(writes.sort()).toEqual(expected.sort());
+    expect(await host(room + "/plans")).toMatchObject([{
+      status: "waiting", steps: [{ status: "failed" }, { botId: peer, status: "pending" }],
+    }]);
+  }
+}, 30_000);

@@ -182,6 +182,7 @@ export interface GroupPlanStep {
   botName: string;
   task: string;
   status: "pending" | "running" | "done" | "failed";
+  skipped?: true;
   resultMessageId: string | null;
 }
 export interface GroupPlan {
@@ -202,6 +203,8 @@ export interface GroupPlan {
     | "superseded";
   current_step: number | null;
   steps: GroupPlanStep[];
+  // 已略过的后续发言只留展示字段。旧服务回退时也不能重新执行这些步骤。
+  omittedTalkTurns?: { position: number; botId: string; botName: string }[];
   kind: "work" | "talk";
   note_message_ids: string[];
   created_at: string;
@@ -1001,8 +1004,22 @@ export function validateState(value: unknown): void {
             date(plan.created_at);
             date(plan.updated_at);
             const steps = rows(plan.steps).map(record);
-            requireValue(steps.length > 0 && steps.length <= 6);
+            const omitted = rows(plan.omittedTalkTurns ?? []).map(record);
+            requireValue(steps.length > 0 && steps.length + omitted.length <= 6);
+            let previous = 0;
+            for (const turn of omitted) {
+              integer(turn.position, 1);
+              requireValue(
+                plan.kind === "talk" && Number(turn.position) > previous &&
+                Number(turn.position) < steps.length + omitted.length &&
+                roomActors.has(turn.botId) && !humanIds.has(turn.botId),
+              );
+              string(turn.botName);
+              previous = Number(turn.position);
+            }
             for (const [position, step] of steps.entries()) {
+              requireValue(step.skipped === undefined || (plan.kind === "talk" &&
+                step.skipped === true && step.status === "done"));
               requireValue(
                 step.position === position &&
                   roomActors.has(step.botId) &&

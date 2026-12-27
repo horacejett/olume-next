@@ -442,3 +442,37 @@ test("Given 旧无授权证明同宿主计划 When 外部管理员启动与创�
     (await claim(again, bot, "one:a")).data.execution as Execution,
   ).toMatchObject({ access_mode: "owner" });
 });
+
+test.each(["one:a", "two:a"])("群主和发起人按代次停止本人 BOT 时只停当前步骤，保留其他成员的分工 %s", async (token) => {
+  const f = await sharedFixture();
+  const { h, room, bot, external } = f;
+  const target = token === "one:a" ? bot : external;
+  const other = token === "one:a" ? external : bot;
+  const plan = await written(f, "two:a", [target, other]);
+  expect((await act(h, room, plan, "start")).status).toBe(200);
+  const run = (await claim(h, target, token)).data.execution as Execution;
+  const stop = (caller: string) => h.call(
+    `/conversations/${room}/executions/${run.id}/control?runEpoch=${run.epoch}`,
+    "POST", { operationId: randomUUID(), action: "stop" }, undefined, caller,
+  );
+  expect((await stop(token === "one:a" ? "two:a" : "one:a")).status).toBe(403);
+  expect((await stop(token)).data).toMatchObject({ status: "stopping" });
+  expect((await finish(h, run, token, "cancel")).status).toBe(200);
+  expect(await readPlan(h, room, plan.id)).toMatchObject({
+    status: "waiting", steps: [{ status: "failed" }, { status: "pending", botId: other }],
+  });
+});
+
+test("本人按代次停止群轮次不取消其他成员的 BOT", async () => {
+  const { h, room, bot, external } = await sharedFixture({ groupSingleSpeaker: false });
+  expect((await guestPost(h, room, bot, "one:a", { mentions: [bot, external] })).status).toBe(200);
+  const mine = (await claim(h, bot, "one:a")).data.execution as Execution;
+  expect((await claim(h, external)).data.execution).toBeNull();
+  const result = await h.call(`/conversations/${room}/executions/${mine.id}/control?runEpoch=${mine.epoch}`,
+    "POST", { operationId: randomUUID(), action: "stop" });
+  expect(result.data).toMatchObject({ status: "stopping" });
+  expect((await finish(h, mine, "one:a", "cancel")).status).toBe(200);
+  const peer = (await claim(h, external)).data.execution as Execution;
+  expect(peer?.bot_id).toBe(external);
+  expect((await finish(h, peer)).status).toBe(200);
+});

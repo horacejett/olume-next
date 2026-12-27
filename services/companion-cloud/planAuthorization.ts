@@ -7,6 +7,7 @@ import type {
   PlanStepAuthorization,
   State,
 } from "./state.ts";
+import { executionStatus } from "./executionState.ts";
 import { groupMember } from "./groups.ts";
 import { memberIdentity } from "./sharedGroups.ts";
 import { createGuestAuthorization, guestMode } from "./guestAccess.ts";
@@ -82,11 +83,36 @@ export function createPlanAuthorization(
       guest.executionRevoked(state, o, r, e),
   };
 }
-export function publicPlan(plan: GroupPlan) {
-  const { requesterAuthorization: _creator, ...visible } = plan;
+/** 执行队列只有可调度的步骤。群卡片与领取回执都按原始发言顺序编号。 */
+export function publicPosition(plan: GroupPlan, position: number) {
+  for (const turn of plan.omittedTalkTurns ?? [])
+    if (turn.position <= position) position++;
+  return position;
+}
+export function activeTalkExecution(room: GroupRoom, plan: GroupPlan) {
+  if (plan.kind !== "talk" || plan.status !== "running") return;
+  return room.executions.find((e) =>
+    e.plan_id === plan.id && e.plan_step === plan.current_step &&
+    (e.status === "queued" || e.status === "running"),
+  );
+}
+export function publicPlan(plan: GroupPlan, room: GroupRoom) {
+  const { requesterAuthorization: _creator, omittedTalkTurns, ...visible } = plan;
+  const execution = activeTalkExecution(room, plan);
+  const steps = plan.steps.map(({ authorization: _authorization, skipped, ...step }) => ({
+    ...step,
+    position: publicPosition(plan, step.position),
+    status: skipped ? "skipped" as const : step.status,
+  }));
+  for (const { position, botId, botName } of omittedTalkTurns ?? [])
+    steps.splice(position, 0, { position, botId, botName, task: "", status: "skipped", resultMessageId: null });
   return {
     ...visible,
-    steps: plan.steps.map(({ authorization: _authorization, ...step }) => step),
+    current_step: plan.current_step === null ? null : publicPosition(plan, plan.current_step),
+    steps,
+    ...(plan.kind === "talk" && (plan.status === "running" || plan.status === "waiting")
+      ? { supportsPendingSkip: true } : {}),
+    ...(execution ? { activeExecution: { id: execution.id, status: executionStatus(execution) } } : {}),
   };
 }
 export function stepAuthorization(

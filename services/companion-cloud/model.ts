@@ -69,6 +69,7 @@ import type {
   Preference,
   State,
   GroupRoom,
+  GroupPlan,
   Invitation,
 } from "./state.ts";
 import {
@@ -89,7 +90,7 @@ import {
   planOpen,
   authorizePlan,
 } from "./plans.ts";
-import { createPlanAuthorization, publicPlan } from "./planAuthorization.ts";
+import { createPlanAuthorization, publicPlan, publicPosition } from "./planAuthorization.ts";
 import { createGroupRounds, deferredWorkId } from "./groupRounds.ts";
 import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
 import { quoteBlock, validateQuoteBody } from "./quotes.ts";
@@ -164,8 +165,9 @@ const publicExecution = ({
   requesterAuthorization: _requester,
   botOwnerAuthorization: _botOwner,
   ...e
-}: Execution) => ({
+}: Execution, plan?: GroupPlan) => ({
   ...e,
+  ...(plan && e.plan_step !== undefined ? { plan_step: publicPosition(plan, e.plan_step) } : {}),
   status: executionStatus({ status: e.status, stopRequested }),
   output_message_id: e.output_message_id ?? null,
 });
@@ -1272,7 +1274,13 @@ export function createModel(
         .filter(({ r }) => !query.get("after") || r.id > query.get("after")!)
         .sort((a, b) => a.r.id.localeCompare(b.r.id))
         .slice(0, limit)
-        .map(({ host, r }) => roomView(host, r, requester));
+        .map(({ host, r }) => {
+          const view = roomView(host, r, requester);
+          if (query.get("includeHidden") !== "true" || requester.id !== caller.human.id) return view;
+          // v206 隐藏群恢复读取请求者的个人列表，不跟随房间宿主或群主。
+          const row = caller.conversationList?.[r.id];
+          return { ...view, list_hidden: row?.hidden ?? false, list_revision: row?.revision ?? 0 };
+        });
     }
     if (route === "/conversations" && method === "POST")
       return write(ctx, (o, a) =>
@@ -1582,11 +1590,11 @@ export function createModel(
                   (round) => round.sourceId === plan.source_message_id,
                 );
                 if (round) groupRounds(state).cancel(o, r, round);
-                return publicPlan(plan);
+                return publicPlan(plan, r);
               }
               const plan = getPlan(r, parts[3]!);
               if (parts.length === 4)
-                return publicPlan(plans(state).act(o, r, a, plan, b));
+                return publicPlan(plans(state).act(o, r, a, plan, b, caller), r);
               if (parts.length === 5 && parts[4] === "messages") {
                 requireValue(
                   Object.keys(b).every((key) =>
@@ -1948,7 +1956,7 @@ export function createModel(
           );
           return planRows(r)
             .filter((plan) => !ids || ids.includes(plan.id))
-            .map(publicPlan);
+            .map((plan) => publicPlan(plan, r));
         }
         if (
           parts[2] === "messages" &&
@@ -1968,14 +1976,17 @@ export function createModel(
           }
           return page(r, query, requester.id);
         }
-        if (parts[2] === "executions" || parts[2] === "execution-failures")
+        if (parts[2] === "executions" || parts[2] === "execution-failures") {
+          const plans = new Map(r.kind === "group"
+            ? planRows(r).filter((p) => p.omittedTalkTurns).map((p) => [p.id, p]) : []);
           return r.executions
             .filter(
               (execution) =>
                 parts[2] !== "execution-failures" ||
                 execution.status === "failed",
             )
-            .map(publicExecution);
+            .map((e) => publicExecution(e, e.plan_id ? plans.get(e.plan_id) : undefined));
+        }
       }
       if (parts[2] === "import" && parts.length === 3 && method === "POST")
         return writeRoom(ctx, parts[1]!, (o, a, state) => {
@@ -2089,28 +2100,36 @@ export function createModel(
               403,
               "PERMISSION_DENIED",
             );
+            // v206 按执行代次逐个停止本人 BOT。兼容旧版未指定代次的整轮停止。
+            const controlsRound = !query.has("runEpoch") && (manager || a.id === e.requester_id);
             requireValue(
-              manager ||
+              controlsRound ||
                 (r.kind === "group"
-                  ? a.id ===
-                    memberIdentity(state, o, r, e.bot_id).owner.human.id
+                  ? a.id === memberIdentity(state, o, r, e.bot_id).owner.human.id
                   : a.id === o.human.id) ||
-                a.id === e.bot_id ||
-                a.id === e.requester_id,
+                a.id === e.bot_id,
               403,
               "PERMISSION_DENIED",
             );
             requireValue(b.action === "stop");
-            return once(o, a, route, b, () => {
+            const epochs = query.getAll("runEpoch");
+            const [runEpoch] = epochs;
+            requireValue(epochs.length <= 1 && (runEpoch === undefined ||
+              (/^\d+$/.test(runEpoch) && Number.isSafeInteger(Number(runEpoch)))));
+            const intent = runEpoch === undefined ? b : { ...b, runEpoch };
+            return once(o, a, route, intent, () => {
               if (["queued", "running"].includes(e.status)) {
+                // v206 botGroupStopRunEpoch：排队时预指下一次领取，旧客户端不带代次。
+                const target = e.status === "queued" ? e.epoch + 1 : e.epoch;
+                requireValue(runEpoch === undefined || Number(runEpoch) === target, 409, "STALE_EXECUTION");
                 if (r.kind === "group") {
                   if (e.plan_id) {
-                    if (manager || a.id === e.requester_id)
+                    if (controlsRound)
                       plans(state).stop(o, r, getPlan(r, e.plan_id));
                     else plans(state).stopStep(o, r, e);
                     return { id: e.id, status: executionStatus(e) };
                   }
-                  if (manager || a.id === e.requester_id)
+                  if (controlsRound)
                     groupRounds(state).cancel(
                       o,
                       r,
@@ -2412,7 +2431,9 @@ export function createModel(
             status: "running",
             botId: a.id,
           });
-          return { execution: publicExecution(e) };
+          return { execution: publicExecution(e,
+            e.plan_id && r.kind === "group" ? getPlan(r, e.plan_id) : undefined,
+          ) };
         },
         (result) => result.execution !== null,
       );
@@ -2594,6 +2615,9 @@ export function createModel(
           workAvailabilityVersion: 1,
           directRoomClaim: true,
           conversationListStateVersion: 1,
+          // 旧版仅支持个人列表同步。H5 通过此项区分是否可安全打开隐藏群恢复入口。
+          groupListRecovery: 1,
+          groupStopRunEpoch: 1,
           groupLifecycleVersion: 1,
           groupDissolveHide: 1,
           groupNotificationSettings: 1,
