@@ -336,6 +336,17 @@ export function startDesktopCaptureHost(api: DesktopCaptureApi): () => void {
       }
       return;
     }
+    if (command.op === 'window-display') {
+      if (command.lease === activeLease && command.windowDisplay &&
+          inputChannel?.readyState === 'open' && inputChannel.bufferedAmount < 65536) {
+        try {
+          inputChannel.send(JSON.stringify({ type: 'windowDisplay', ...command.windowDisplay }));
+        } catch {
+          // 切换显示器时数据通道可能已经关闭，后续心跳可携带同一提示。
+        }
+      }
+      return;
+    }
     if (command.op === 'display-hold') {
       if (command.lease === activeLease) {
         native?.hold();

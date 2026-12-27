@@ -59,6 +59,7 @@ async function fixture(
       videoKept: true,
     }),
   );
+  const moveWindowHere = vi.fn(async () => ({ moved: true }));
   const control = vi.fn(async (enabled: boolean) => ({ controlling: enabled }));
   if (firstControl) control.mockImplementationOnce(() => firstControl);
   const heartbeat = vi.fn(async () => ({ controlling: true }));
@@ -118,6 +119,8 @@ async function fixture(
           };
         case 'switchDisplay':
           return switchDisplay(request.displayId, request.serial);
+        case 'moveWindowHere':
+          return moveWindowHere();
         case 'control':
           return control(request.enabled);
         case 'heartbeat':
@@ -156,7 +159,7 @@ async function fixture(
     snapshot = state;
   });
   await vi.advanceTimersByTimeAsync(0);
-  return { control, heartbeat, clipboard, resolution, memory, api, root, switchDisplay };
+  return { control, heartbeat, clipboard, resolution, memory, api, root, switchDisplay, moveWindowHere };
 }
 const present = () => runtime.post?.({ type: 'streaming', epoch: 'lease' });
 const mode4k = { id: '4k', width: 3840, height: 2160, current: false };
@@ -251,6 +254,35 @@ it('stops a replacement lease reporting a different display before acquiring con
     'stop', 'capabilities', 'start', 'stop',
   ]);
   expect(snapshot).toMatchObject({ ready: false, controlling: false, error: 'disconnected' });
+});
+
+it('follows the remote window once, then respects a manual screen choice and move', async () => {
+  const current = await fixture(undefined, false, { caps: multiDisplayCaps });
+  present();
+  const hint = { type: 'windowDisplay', epoch: 'lease', id: 'two', serial: 1 };
+  runtime.post?.(hint);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(current.switchDisplay).toHaveBeenCalledWith('two', 1);
+  expect(runtime.receive).toHaveBeenCalledWith({
+    type: 'displayGeometry',
+    width: 1736,
+    height: 1133,
+    restore: true,
+  });
+  expect(snapshot).toMatchObject({ displayId: 'two', controlling: true, controlPending: false });
+  expect(inputEnabled()).toBe(true);
+  controller.selectDisplay('one');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(current.switchDisplay).toHaveBeenLastCalledWith('one', undefined);
+  expect(snapshot).toMatchObject({ displayId: 'one', followWindow: false });
+  runtime.post?.(hint);
+  expect(snapshot.windowTarget).toBeFalsy();
+  runtime.post?.({ ...hint, serial: 2 });
+  expect(snapshot.windowTarget).toBe('two');
+  await expect(controller.moveWindowHere()).resolves.toBe(true);
+  expect(current.moveWindowHere).toHaveBeenCalledOnce();
+  expect(snapshot.windowTarget).toBeNull();
+  expect(current.switchDisplay).toHaveBeenCalledTimes(2);
 });
 
 it('switches displays optimistically without flashing controlPending or losing control', async () => {
@@ -628,7 +660,7 @@ it('waits for the new video attempt before accepting input on the switched displ
   current.switchDisplay.mockResolvedValueOnce({
     lease: 'lease', display: multiDisplayCaps.displays[1], controlling: true, videoKept: false,
   });
-  controller.selectDisplay('two');
+  runtime.post?.({ type: 'windowDisplay', epoch: 'lease', id: 'two', serial: 1 });
   await vi.advanceTimersByTimeAsync(0);
   expect(snapshot).toMatchObject({ displayId: 'two', ready: false, controlling: false });
   post('streaming', 'old');
@@ -685,8 +717,25 @@ it('keeps the current display interactive when the host refuses to switch input'
   current.switchDisplay.mockRejectedValueOnce(new Error('[PRECONDITION_FAILED] DESKTOP_DISPLAY_BUSY'));
   controller.selectDisplay('two');
   await vi.advanceTimersByTimeAsync(0);
-  expect(snapshot).toMatchObject({ displayId: 'one', displayChangeFailed: true, ready: true, error: null });
+  expect(snapshot).toMatchObject({ displayId: 'one', windowTarget: 'two', ready: true, error: null });
   expect(inputEnabled()).toBe(true);
+});
+
+it('ignores old leases and offers a temporary jump when automatic switching is unavailable', async () => {
+  const current = await fixture(undefined, false, { caps: multiDisplayCaps });
+  present();
+  const hint = { type: 'windowDisplay', epoch: 'lease', id: 'two', serial: 7 };
+  runtime.post?.({ ...hint, epoch: 'old' });
+  expect(current.switchDisplay).not.toHaveBeenCalled();
+  current.switchDisplay.mockResolvedValueOnce(null);
+  runtime.post?.(hint);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(snapshot).toMatchObject({ displayId: 'one', windowTarget: 'two', controlling: true });
+  expect(inputEnabled()).toBe(true);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(snapshot.windowTarget).toBeNull();
+  runtime.post?.(hint);
+  expect(current.switchDisplay).toHaveBeenCalledOnce();
 });
 
 it('keeps high-resolution system modes on a restorable lease', async () => {

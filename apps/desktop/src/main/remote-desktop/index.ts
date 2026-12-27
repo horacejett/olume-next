@@ -606,6 +606,7 @@ const input = new DesktopInputHost(
   },
   undefined,
   (points) => controlledOverlay.viewerPointer(points),
+  process.platform === 'darwin' ? (id, serial) => remoteDesktop.windowFocused(id, serial) : undefined,
 );
 const clipboardCounter = new ClipboardCounter(resolveDesktopInputBinary);
 function stopGpuCapture(slot: VideoSlot, fallback: boolean): void {
@@ -1746,9 +1747,9 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     else if (lease) await input.start(displayId, undefined, lease);
     else await input.start(displayId);
   },
-  input: (events, _sequence, displayId) => {
+  input: (events, sequence, displayId) => {
     try {
-      return input.input(events, displayId);
+      return input.input(events, sequence, displayId);
     } catch (error) {
       // The input host refused before injecting anything (helper gone, or this
       // lease's display is unavailable). Release control so the host and the
@@ -1760,6 +1761,17 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
   },
   stopInput: (lease, displayId) => input.stop(lease, displayId),
   releaseInput: () => input.release(),
+  windowDisplay: process.platform === 'darwin' ? {
+    switchInput: (id, lease) => input.switchInput(id, lease),
+    moveHere: (id) => input.moveWindowHere(id),
+    notify: (lease, windowDisplay) => {
+      const slot = slotsByLease.get(lease);
+      if (slot && lease === slot.videoLease && slot.host && !slot.host.isDestroyed())
+        slot.host.send(DESKTOP_LOCAL.COMMAND, {
+          id: randomUUID(), op: 'window-display', lease, windowDisplay,
+        } satisfies DesktopHostCommand);
+    },
+  } : undefined,
   ...(process.platform === 'darwin' || process.platform === 'win32'
     ? { switchInput: (id: string, lease?: string) => input.switchDisplay(id, lease) }
     : {}),

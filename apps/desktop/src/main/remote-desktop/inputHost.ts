@@ -274,7 +274,7 @@ export class DesktopInputHost {
   private writing = Promise.resolve();
   private child: ChildProcessWithoutNullStreams | null = null;
   private activity: HumanDesktopInput | null = null;
-  private acknowledge: ((error?: Error) => void) | null = null;
+  private acknowledge: ((error?: Error, applied?: boolean) => void) | null = null;
   private displayId = '';
   private readonly leaseDisplays = new Map<string, string>();
   private readonly pausedLeaseDisplays = new Map<string, string>();
@@ -289,6 +289,7 @@ export class DesktopInputHost {
     leases: Map<string, string> | null;
     cancelled: boolean;
   } | null = null;
+  private followingDisplay = false;
   private generation = 0;
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private stopping: Promise<void> = Promise.resolve();
@@ -315,6 +316,7 @@ export class DesktopInputHost {
      * batch starts its native injection, i.e. after every earlier batch has finished.
      * The returned callback runs once the batch has finished (or failed) injecting. */
     private readonly onPointer?: (points: { x: number; y: number }[]) => (() => void) | void,
+    private readonly onWindowDisplay?: (id: string, serial: number) => void,
   ) {}
   private canReuseSharedDesktop(
     platform: NodeJS.Platform,
@@ -493,14 +495,16 @@ export class DesktopInputHost {
           }
           const binary = await this.runtime.resolveBinary();
           if (startToken.cancelled || generation !== this.generation) throw new Error('DESKTOP_LEASE_EXPIRED');
+          const follow = !window && platform === 'darwin' && !!this.onWindowDisplay && screen.getAllDisplays().length > 1;
           const child = window
             ? this.runtime.spawn(binary, ['--window', String(window.windowId), String(window.pid)])
             : this.x11Geometry
               ? this.runtime.spawn(binary, ['--x11', ...this.x11Geometry])
               : gnome
                 ? this.runtime.spawn(binary, ['--gnome', displayId.slice('gnome:'.length)])
-                : this.runtime.spawn(binary);
+                : follow ? this.runtime.spawn(binary, ['--follow-display']) : this.runtime.spawn(binary);
           this.child = child;
+          this.followingDisplay = follow;
           this.displayId = displayId;
           this.window = window ? { windowId: window.windowId, pid: window.pid } : null;
           child.stderr.resume(); // never log typed text or protocol payloads
@@ -539,7 +543,11 @@ export class DesktopInputHost {
               const end = output.indexOf('\n');
               const line = output.slice(0, end).trim();
               output = output.slice(end + 1);
-              if (line === 'ok') this.acknowledge?.();
+              const focus = follow && /^focus (\d+) (\d+)$/.exec(line);
+              if (focus) this.onWindowDisplay?.(focus[2], Number(focus[1]));
+              else if (line === 'unmoved' && follow)
+                this.acknowledge?.(undefined, false);
+              else if (line === 'ok') this.acknowledge?.();
               else {
                 this.acknowledge?.(new Error('DESKTOP_INPUT_UNAVAILABLE'));
                 this.onFailure();
@@ -569,6 +577,32 @@ export class DesktopInputHost {
       }
     } finally {
       this.pendingStarts.delete(startToken);
+    }
+  }
+  async switchInput(displayId: string, lease?: string): Promise<boolean> {
+    const child = this.child;
+    if (!child || this.window || this.privacyPaused || !this.followingDisplay) return false;
+    if (lease !== undefined && !this.leaseDisplays.has(lease)) return false;
+    const generation = this.generation;
+    const switchToken = { lease, cancelled: false };
+    this.pendingSwitches.add(switchToken);
+    try {
+      if (
+        !(await this.write([{ kind: 'release' }])) ||
+        switchToken.cancelled ||
+        generation !== this.generation ||
+        child !== this.child ||
+        this.window ||
+        this.privacyPaused ||
+        (lease !== undefined && !this.leaseDisplays.has(lease)) ||
+        !screen.getAllDisplays().some((item) => String(item.id) === displayId)
+      )
+        return false;
+      this.displayId = displayId;
+      if (lease) this.leaseDisplays.set(lease, displayId);
+      return true;
+    } finally {
+      this.pendingSwitches.delete(switchToken);
     }
   }
   async switchDisplay(displayId: string, lease?: string): Promise<boolean> {
@@ -603,7 +637,12 @@ export class DesktopInputHost {
       this.pendingSwitches.delete(switchToken);
     }
   }
-  input(events: DesktopInput[], displayId?: string): void | Promise<boolean> {
+  moveWindowHere(displayId: string): Promise<boolean> {
+    if (!this.child || this.window || this.privacyPaused || !this.followingDisplay || this.displayId !== displayId)
+      return Promise.resolve(false);
+    return this.write([{ kind: 'moveWindowHere', displayId }], this.activity!.begin([]));
+  }
+  input(events: DesktopInput[], sequence?: number, displayId?: string): void | Promise<boolean> {
     if (this.privacyPaused) return;
     if ((this.runtime.platform ?? process.platform) === 'linux') {
       if (!this.child) throw new Error('DESKTOP_INPUT_UNAVAILABLE');
@@ -661,7 +700,9 @@ export class DesktopInputHost {
       return { ...event, ...mapped };
     });
     return this.write(
-      native,
+      this.followingDisplay && this.leaseDisplays.size <= 1 && sequence !== undefined
+        ? native.map((event) => ({ ...event, windowSequence: sequence }))
+        : native,
       batch,
       points,
       events.some((event) => event.kind === 'scroll'),
@@ -695,6 +736,7 @@ export class DesktopInputHost {
     const generation = this.generation;
     const send = async () => {
       if (generation !== this.generation) return false;
+      let applied = true;
       this.writing = this.writing.then(async () => {
         if (generation !== this.generation) return;
         // Local-only windows must pass this batch's pointer through for as long as it is
@@ -715,7 +757,8 @@ export class DesktopInputHost {
             // until the helper has finished posting the entire native batch.
             await new Promise<void>((resolve, reject) => {
               const timer = setTimeout(() => finish(new Error('DESKTOP_INPUT_TIMEOUT')), 10_000);
-              const finish = (error?: Error) => {
+              const finish = (error?: Error, success = true) => {
+                applied = success;
                 clearTimeout(timer);
                 if (this.acknowledge === finish) this.acknowledge = null;
                 if (error) reject(error);
@@ -732,7 +775,7 @@ export class DesktopInputHost {
         }
       });
       await this.writing;
-      return generation === this.generation;
+      return applied && generation === this.generation;
     };
     // Waiting for an Agent primitive must not hold up empty native heartbeats.
     return (batch ? batch.ready.then(send) : send())
@@ -842,6 +885,7 @@ export class DesktopInputHost {
       for (const token of this.pendingStarts) token.cancelled = true;
     }
     this.leaseDisplays.clear();
+    this.followingDisplay = false;
     this.pausedLeaseDisplays.clear();
     this.startedReady = false;
     this.starting = null;

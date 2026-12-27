@@ -70,6 +70,74 @@ function childProcess() {
   };
 }
 describe('native input lifecycle', () => {
+  it('keeps focus notices separate from input acknowledgements and maps input to the new display', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const displays = vi.spyOn(screen, 'getAllDisplays').mockReturnValue([
+      { id: 1, bounds: { x: 0, y: 0, width: 3008, height: 1692 } },
+      { id: 4, bounds: { x: 3008, y: 277, width: 1736, height: 1133 } },
+    ] as ReturnType<typeof screen.getAllDisplays>);
+    const native = childProcess();
+    const notify = vi.fn();
+    const ack = (line: string) => native.child.stdout.emit('data', Buffer.from(line));
+    const host = new DesktopInputHost(vi.fn(), {
+      platform: 'darwin',
+      resolveBinary: async () => '/test/helper',
+      spawn: (_binary, args) => {
+        expect(args).toEqual(['--follow-display']);
+        void Promise.resolve().then(() => ack('ready\n'));
+        return native.typed;
+      },
+    }, undefined, notify);
+    try {
+      await host.start('1');
+      const switching = host.switchInput('4');
+      await flush();
+      ack('focus 7 4\nok\n');
+      expect(notify).toHaveBeenCalledWith('4', 7);
+      expect(await switching).toBe(true);
+      const delivered = host.input([{ kind: 'move', x: 0, y: 0 }], 8);
+      await flush();
+      expect(JSON.parse(native.child.stdin.write.mock.calls.at(-1)![0])).toEqual([
+        { kind: 'move', x: 3008, y: 277, windowSequence: 8 },
+      ]);
+      ack('ok\n');
+      await delivered;
+      const moved = host.moveWindowHere('4');
+      await flush();
+      ack('unmoved\n');
+      expect(await moved).toBe(false);
+    } finally {
+      host.stop();
+      native.exit();
+      displays.mockRestore();
+      await flush();
+    }
+  });
+  it.each([true, false])('does not follow a confined window or a single display (confined: %s)', async (confined) => {
+    const displays = vi.spyOn(screen, 'getAllDisplays').mockReturnValue(
+      (confined ? [{ id: 1 }, { id: 2 }] : [{ id: 1 }]) as ReturnType<typeof screen.getAllDisplays>,
+    );
+    const native = childProcess();
+    const host = new DesktopInputHost(vi.fn(), {
+      platform: 'darwin',
+      resolveBinary: async () => '/test/helper',
+      spawn: (_binary, args) => {
+        expect(args ?? []).toEqual(confined ? ['--window', '12', '13'] : []);
+        void Promise.resolve().then(() => native.child.stdout.emit('data', Buffer.from('ready\n')));
+        return native.typed;
+      },
+    }, undefined, vi.fn());
+    try {
+      await host.start('1', confined ? { windowId: 12, pid: 13 } : undefined);
+      await expect(host.switchInput('2')).resolves.toBe(false);
+      await expect(host.moveWindowHere('1')).resolves.toBe(false);
+    } finally {
+      host.stop();
+      native.exit();
+      displays.mockRestore();
+      await flush();
+    }
+  });
   it('retains Windows ownership until queued text and native release are acknowledged', async () => {
     vi.useFakeTimers();
     Object.defineProperty(process, 'platform', { value: 'win32' });
@@ -1075,7 +1143,7 @@ it('blocks secondary lease start during pauseForPrivacy and restores surviving l
 
     await host.start('2', undefined, 'lease-2');
     expect(spawn).toHaveBeenCalledTimes(1);
-    host.input([{ kind: 'move', x: 0.5, y: 0.5 }], '2');
+    host.input([{ kind: 'move', x: 0.5, y: 0.5 }], undefined, '2');
     expect(children[0]!.child.stdin.write).not.toHaveBeenCalledWith(expect.stringContaining('"move"'), expect.any(Function));
 
     host.stop('lease-2', '2');
@@ -1083,7 +1151,7 @@ it('blocks secondary lease start during pauseForPrivacy and restores surviving l
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(failure).not.toHaveBeenCalled();
 
-    host.input([{ kind: 'move', x: 0.5, y: 0.5 }], '1');
+    host.input([{ kind: 'move', x: 0.5, y: 0.5 }], undefined, '1');
     await flush();
     expect(children[1]!.child.stdin.write).toHaveBeenCalled();
   } finally {
@@ -1114,7 +1182,7 @@ it('releases held input when a controlling lease departs while another lease sta
     await host.start('2', undefined, 'lease-2');
     expect(spawn).toHaveBeenCalledTimes(1);
 
-    host.input([{ kind: 'key', code: 'ShiftLeft', down: true }], '2');
+    host.input([{ kind: 'key', code: 'ShiftLeft', down: true }], undefined, '2');
     await flush();
     c.child.stdout.emit('data', Buffer.from('ok\n'));
     await flush();
@@ -1302,7 +1370,7 @@ it('does not resurrect a stopped lease when stop(lease) runs while switchDisplay
     await host.start('2', undefined, 'lease-4');
     const c2 = children[1]!;
 
-    const movement = host.input([{ kind: 'move', x: 0, y: 0 }], '2');
+    const movement = host.input([{ kind: 'move', x: 0, y: 0 }], undefined, '2');
     await flush();
     expect(c2.child.stdin.write).toHaveBeenCalledWith(
       '[{"kind":"move","x":1920,"y":0}]\n',

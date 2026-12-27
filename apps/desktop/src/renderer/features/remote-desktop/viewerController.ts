@@ -68,6 +68,8 @@ export interface ViewerSnapshot {
   dropTarget?: boolean;
   audioOwner?: boolean;
   displayChangeFailed?: boolean;
+  followWindow?: boolean;
+  windowTarget?: string | null;
   transport: '' | 'video' | 'direct' | 'relay' | 'screenshots';
   latency: number | null;
   videoQuality: VideoReceiveQuality | null;
@@ -239,6 +241,7 @@ export class DesktopViewerController {
   /** The computer's own mode at the start of a lease; choosing it again forgets the memory. */
   private hostMode: { lease: string; modeId?: string } | null = null;
   private lastWindowRequest: Size | null = null;
+  private windowHintTimer: ReturnType<typeof setTimeout> | null = null;
   private windowResizeTimer: ReturnType<typeof setTimeout> | null = null;
   /** The remembered display choice is reapplied once per lease. */
   private rememberedLease: string | null = null;
@@ -517,6 +520,7 @@ export class DesktopViewerController {
         }
       }
       if (Object.keys(patch).length > 0) this.publish(patch);
+      if (nextHasSiblings && this.state.windowTarget) this.showWindowHint(null);
       if (prefClipboardChanged && nextPrefs) {
         this.runtime.receive({ type: 'fileClipboard', enabled: nextPrefs.clipboardSync });
       }
@@ -563,6 +567,7 @@ export class DesktopViewerController {
     this.publish({
       target: scope.target,
       displayId: scope.target?.displayId ?? '',
+      followWindow: true,
       siblingDisplays: scope.siblingDisplays ?? [],
       ownedDisplays: scope.ownedDisplays,
       hasSiblingWindows: Boolean(scope.hasSiblingWindows || scope.siblingDisplays?.length),
@@ -605,6 +610,7 @@ export class DesktopViewerController {
     this.recoveryRelease = null;
     this.heartbeatTimeoutSince = null;
     this.lastLoggedRoute = null;
+    this.showWindowHint(null);
     this.cancelWindowResize();
     this.lastWindowRequest = null;
     this.rememberedLease = null;
@@ -859,6 +865,7 @@ export class DesktopViewerController {
       void this.openDisplay(displayId).catch(() => {});
       return;
     }
+    if (this.state.caps.windowDisplay) this.setFollowWindow(false);
     if (this.canSwitchDisplayInPlace()) {
       if (this.displaySwitching) {
         this.queuedDisplaySwitch = displayId;
@@ -982,8 +989,32 @@ export class DesktopViewerController {
       return false;
     }
   }
+  setFollowWindow(enabled: boolean): void {
+    this.showWindowHint(null);
+    this.publish({ followWindow: enabled });
+  }
+  async moveWindowHere(): Promise<boolean> {
+    if (!this.state.controlling || this.state.controlPending) return false;
+    const moved = await this.session.moveWindowHere().catch(() => false);
+    if (moved) this.showWindowHint(null);
+    return moved;
+  }
+  private showWindowHint(windowTarget: string | null): void {
+    if (this.windowHintTimer) clearTimeout(this.windowHintTimer);
+    this.windowHintTimer = windowTarget ? setTimeout(() => this.showWindowHint(null), 5000) : null;
+    if ((this.state.windowTarget ?? null) !== windowTarget) this.publish({ windowTarget });
+  }
+  private windowDisplay(raw: unknown): void {
+    if (this.state.siblingDisplays?.length) return;
+    const hint = this.session.takeWindowDisplay(raw);
+    if (!hint || !this.state.controlling || this.hidden || this.state.closing) return;
+    if (this.state.followWindow === false || this.state.fittedDisplay || this.mediaChanging)
+      this.showWindowHint(hint.id);
+    else void this.switchDisplay(hint.id, hint.serial);
+  }
   private async switchDisplay(
     displayId: string,
+    serial?: number,
   ): Promise<
     | { status: 'switched' }
     | { status: 'reconnected'; epoch: number; released: Promise<void> }
@@ -992,20 +1023,29 @@ export class DesktopViewerController {
     const lease = this.session.lease;
     if (!lease || this.state.controlPending || this.state.closing || this.displaySwitching)
       return { status: 'failed' };
-    if (lease.privacyActive) {
-      const fallback = this.reconnectDisplay(displayId);
-      return { status: 'reconnected', ...fallback };
+    if (this.state.safety.privacyActive || lease.privacyActive) {
+      if (serial === undefined) {
+        const fallback = this.reconnectDisplay(displayId);
+        return { status: 'reconnected', ...fallback };
+      }
+      this.showWindowHint(displayId);
+      return { status: 'failed' };
     }
     const previousDisplayId = lease.display.id;
     this.displaySwitching = true;
+    this.showWindowHint(null);
     this.runtime.receive({ type: 'releaseInput' });
-    this.publish({ displayId, displayChangeFailed: false });
+    if (serial === undefined) this.publish({ displayId, displayChangeFailed: false });
     try {
-      const next = await this.session.switchDisplay(displayId);
+      const next = await this.session.switchDisplay(displayId, serial);
       if (this.session.lease !== lease) return { status: 'failed' };
       if (!next) {
-        const fallback = this.reconnectDisplay(displayId);
-        return { status: 'reconnected', ...fallback };
+        if (serial === undefined) {
+          const fallback = this.reconnectDisplay(displayId);
+          return { status: 'reconnected', ...fallback };
+        }
+        this.showWindowHint(displayId);
+        return { status: 'failed' };
       }
       this.hostMode = null;
       this.cancelWindowResize();
@@ -1025,15 +1065,17 @@ export class DesktopViewerController {
       if (this.session.lease !== lease) return { status: 'failed' };
       if (error instanceof Error && error.message === 'DESKTOP_DISPLAY_BUSY') {
         if (
+          serial === undefined &&
           previousDisplayId &&
           !this.queuedDisplaySwitch &&
           this.state.displayId === displayId
         ) {
           this.publish({ displayId: previousDisplayId });
         }
-        this.publish({ displayChangeFailed: true });
+        this.showWindowHint(displayId);
         return { status: 'failed' };
       } else if (
+        serial === undefined &&
         error instanceof Error &&
         error.message === 'DESKTOP_INPUT_UNSUPPORTED'
       ) {
@@ -1628,6 +1670,7 @@ export class DesktopViewerController {
         if (!result.controlling && !this.opening && !this.state.controlPending)
           this.fail(new Error('DESKTOP_VIEW_ONLY'), 'heartbeat');
         else this.syncControl();
+        if (result.windowDisplay) this.windowDisplay(result.windowDisplay);
       }
     } catch (error) {
       sample.settledAt = Date.now();
@@ -1839,6 +1882,9 @@ export class DesktopViewerController {
         this.statsAt = Date.now();
         break;
       }
+      case 'windowDisplay':
+        this.windowDisplay(message);
+        break;
       case 'inputOverflow':
         this.fail(new Error('DESKTOP_INPUT_UNAVAILABLE'), 'input-overflow');
         break;

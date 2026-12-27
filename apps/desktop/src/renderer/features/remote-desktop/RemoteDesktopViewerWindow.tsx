@@ -624,6 +624,8 @@ export function RemoteDesktopViewerWindow() {
       {quality && <span className="remote-viewer-quality"> · {quality}</span>}
     </span>
   );
+  const windowTracking = desktop && state?.caps?.windowDisplay && !state.window && !hasSiblingWindows;
+  const windowTarget = windowTracking && namedDisplays.find((display) => display.id === state?.windowTarget);
   const preference = (key: 'privacyScreen' | 'hostMute' | 'clipboardSync' | 'lockOnExit') =>
     state && (
       <div className="remote-viewer-preference" key={key}>
@@ -1141,6 +1143,32 @@ export function RemoteDesktopViewerWindow() {
                 )}
               </div>
             )}
+            {windowTracking && (
+              <div className="remote-viewer-panel-section">
+                <label className="remote-viewer-toggle-row" htmlFor="viewer-follow-window">
+                  <span>{t('remoteDesktop.followWindow')}</span>
+                  <Switch
+                    id="viewer-follow-window"
+                    checked={state.followWindow !== false}
+                    disabled={displayDisabled}
+                    onCheckedChange={(enabled) => controller.current?.setFollowWindow(enabled)}
+                  />
+                </label>
+                <Button
+                  variant="secondary"
+                  disabled={displayDisabled}
+                  onClick={async () => {
+                    const owner = generation.current;
+                    setSettings(null);
+                    const moved = await controller.current?.moveWindowHere();
+                    if (owner === generation.current && !moved)
+                      setNotice(t('remoteDesktop.moveWindowFailed'));
+                  }}
+                >
+                  {t('remoteDesktop.moveWindowHere')}
+                </Button>
+              </div>
+            )}
             {state?.caps?.videoSettings && (
               <>
                 <FormField label={t('remoteDesktop.viewer.fps')} className="remote-viewer-field">
@@ -1530,6 +1558,13 @@ export function RemoteDesktopViewerWindow() {
         <span className="sr-only" role="status">
           {state?.safety.privacyActive ? t('remoteDesktop.privacyActive') : ''}
         </span>
+        {!stopped && windowTarget && !displayDisabled && !notice && !persistentSafetyNotice && (
+          <div className="remote-viewer-feedback" role="status">
+            <Button variant="secondary" onClick={() => controller.current?.selectDisplay(windowTarget.id)}>
+              {t('remoteDesktop.windowOnDisplay', { display: windowTarget.label })}
+            </Button>
+          </div>
+        )}
         {(notice || persistentSafetyNotice) && (
           <div className="remote-viewer-feedback" role="status">
             <span>{notice ?? t(`remoteDesktop.${persistentSafetyNotice}`)}</span>

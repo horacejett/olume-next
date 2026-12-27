@@ -1,6 +1,7 @@
 import type {
   DesktopInput,
   RemoteDesktopCursor,
+  RemoteWindowDisplay,
   RemoteDesktopCursorFrame,
   DesktopPermission,
   RemoteDesktopVideoSettings,
@@ -46,12 +47,14 @@ export interface DesktopHostCommand {
     | 'display-swap'
     | 'viewer-hidden'
     | 'background-viewing'
+    | 'window-display'
     | 'ice'
     | 'prepare'
     | 'frame';
   /** Local-only: retain the system-selected Wayland stream for this lease. */
   portalCapture?: boolean;
   attemptId?: string;
+  windowDisplay?: RemoteWindowDisplay;
   retire?: true;
   candidates?: RemoteDesktopIceCandidate[];
   after?: number;

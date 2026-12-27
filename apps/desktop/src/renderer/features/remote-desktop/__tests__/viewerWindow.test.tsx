@@ -12,6 +12,8 @@ const lifecycle = vi.hoisted(() => ({
   releaseInput: vi.fn(),
   setControl: vi.fn(),
   selectDisplay: vi.fn(),
+  setFollowWindow: vi.fn<DesktopViewerController['setFollowWindow']>(),
+  moveWindowHere: vi.fn<DesktopViewerController['moveWindowHere']>(async () => true),
   openDisplay: vi.fn<DesktopViewerController['openDisplay']>(async () => {}),
   detachDisplay: vi.fn<DesktopViewerController['detachDisplay']>(async () => {}),
   mergeDisplay: vi.fn<DesktopViewerController['mergeDisplay']>(async () => {}),
@@ -48,6 +50,8 @@ vi.mock('../viewerController', async (importOriginal) => ({
     releaseInput = lifecycle.releaseInput;
     setControl = lifecycle.setControl;
     selectDisplay = lifecycle.selectDisplay;
+    setFollowWindow = lifecycle.setFollowWindow;
+    moveWindowHere = lifecycle.moveWindowHere;
     openDisplay = lifecycle.openDisplay;
     detachDisplay = lifecycle.detachDisplay;
     mergeDisplay = lifecycle.mergeDisplay;
@@ -941,7 +945,7 @@ it('explains why a manual clipboard transfer failed and clears it on the next at
   expect(screen.queryByText(i18n.t('remoteDesktop.viewer.clipboardPasteFailed'))).toBeNull();
 });
 
-it('shows a quick display switcher in the toolbar for multi-display desktop sessions and hides it otherwise', async () => {
+async function mountMultiDisplayViewer() {
   await i18n.changeLanguage('zh-CN');
   const prevScrollIntoView = Element.prototype.scrollIntoView;
   Element.prototype.scrollIntoView = () => {};
@@ -1001,6 +1005,47 @@ it('shows a quick display switcher in the toolbar for multi-display desktop sess
     credentialNotice: null,
     fittedDisplay: null,
   };
+  return multi;
+}
+
+it('offers window following only on supported hosts and uses the same fallback display label as the tabs', async () => {
+  const multi = await mountMultiDisplayViewer();
+  const active: ViewerSnapshot = {
+    ...multi,
+    caps: { ...multi.caps!, platform: 'darwin', windowDisplay: true },
+    windowTarget: 'd2',
+  };
+  const follow = () => screen.queryByRole('switch', { name: '自动跟随窗口切屏' });
+  const move = () => screen.queryByRole('button', { name: '将当前窗口移到此屏幕' });
+  const hint = () => screen.queryByRole('button', { name: '窗口在 显示屏 2 · 切换过去' });
+  await act(async () => lifecycle.update?.(multi));
+  fireEvent.click(screen.getByRole('button', { name: '影音' }));
+  expect(follow()).toBeNull();
+  expect(move()).toBeNull();
+  act(() => lifecycle.update?.({ ...active, controlling: false }));
+  expect(follow()?.hasAttribute('disabled')).toBe(true);
+  expect(move()?.hasAttribute('disabled')).toBe(true);
+  expect(hint()).toBeNull();
+  act(() => lifecycle.update?.({ ...active, hasSiblingWindows: true }));
+  expect(follow()).toBeNull();
+  expect(move()).toBeNull();
+  expect(hint()).toBeNull();
+  act(() => lifecycle.update?.({ ...active, window: { app: 'Editor' } }));
+  expect(follow()).toBeNull();
+  expect(move()).toBeNull();
+  expect(hint()).toBeNull();
+  act(() => lifecycle.update?.(active));
+  expect(follow()?.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(follow()!);
+  expect(lifecycle.setFollowWindow).toHaveBeenCalledWith(false);
+  fireEvent.click(hint()!);
+  expect(lifecycle.selectDisplay).toHaveBeenCalledWith('d2');
+  await act(async () => fireEvent.click(move()!));
+  expect(lifecycle.moveWindowHere).toHaveBeenCalledOnce();
+});
+
+it('shows a quick display switcher in the toolbar for multi-display desktop sessions and hides it otherwise', async () => {
+  const multi = await mountMultiDisplayViewer();
   act(() => lifecycle.update?.(multi));
   const toolbar = document.querySelector('.remote-viewer-toolbar')!;
   const tablist = within(toolbar as HTMLElement).getByRole('tablist', {

@@ -54,6 +54,7 @@ it.skipIf(process.platform !== 'darwin')(
         [],
         ['--check'],
         ['--privacy-input'],
+        ['--follow-display'],
         ['--away-guard'],
         ['--away-guard', '--lock-signal'],
         ['--lock-screen'],
