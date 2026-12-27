@@ -5,6 +5,8 @@ import { build } from "esbuild";
 import { expect, test } from "vitest";
 import { createBotWorker } from "../bot-worker.ts";
 import { mockAccountBridge } from "./authorizationTestHarness.ts";
+import { uploadAvatar } from "./memberProfileTestHarness.ts";
+import { subscribeReceipts } from "./receiptTestHarness.ts";
 import { pinnedClient } from "./pinnedClient.ts";
 import { migrateBotStorage } from "./storage-migration.ts";
 import { cleanups, harness, setup } from "./testHarness.ts";
@@ -28,8 +30,9 @@ async function workerFixture() {
     cleanups.push(worker.close);
     const address = worker.server.address();
     if (!address || typeof address === "string") throw Error("隔离实例未启动");
+    const url = `http://127.0.0.1:${address.port}`;
     const client = (token: string) => async <T>(route: string, method = "GET", body?: unknown, actor?: string) => {
-      const result = await fetch(`http://127.0.0.1:${address.port}/v1${route}`, {
+      const result = await fetch(`${url}/v1${route}`, {
         method, headers: {
           Authorization: "Bearer " + token, "Content-Type": "application/json",
           ...(actor ? { "X-Chat-Actor": actor } : {}),
@@ -38,7 +41,7 @@ async function workerFixture() {
       if (!result.ok) throw Error(((await result.json()) as { error: { code: string } }).error.code);
       return await result.json() as T;
     };
-    return { host: client("one:a"), guest: client("two:a"), third: client("three:a"), close: worker.close };
+    return { url, host: client("one:a"), guest: client("two:a"), third: client("three:a"), close: worker.close };
   };
   const start = await open();
   const { id } = await start.host<{ id: string }>("/conversations", "POST", {
@@ -126,6 +129,8 @@ async function groupClients() {
       loader: "ts", resolveDir: source,
       contents: `
         export { createChatGroupManagement, chatGroupCapabilities } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
+        export { createMessageReaders } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerReadsCore.ts"))};
+        export { createHostReadReceipts } from ${JSON.stringify(path.join(source!, "apps/host/src/agent/groupReadReceiptsCore.ts"))};
         export { createConversationListState } from "@cindy/maker-shared/chatConversationList";
         export { chatGroupInvitationActor } from "@cindy/maker-shared/botGroupPresentation";
         export { runHiddenChatGroups } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/hiddenChatGroupsCore.ts"))};
@@ -359,4 +364,70 @@ test.skipIf(!source)("v206 桌面授权、移动成员签发私有链接，行�
   }, randomUUID());
   await expect(resumed.guest(room + "/invite-links", "POST", { operationId: randomUUID() })).rejects.toThrow("ROLE_REQUIRED");
   await expect(resumed.host("/invite-links/preview", "POST", { token: link })).rejects.toThrow("INVITATION_UNAVAILABLE");
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面推进已读、Host 收私有回执并显示详情，SQLite 重启后仍能恢复", async () => {
+  const { createChatGroupManagement, chatGroupCapabilities, createHostReadReceipts, createMessageReaders } =
+    await groupClients();
+  const { url, host, guest, id, room, human, token, close, open } = await workerFixture();
+  const peer = (await guest<{ actor: { id: string } }>("/me")).actor.id;
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const message = await host<{ id: string; seq: string }>(room + "/messages", "POST", {
+    operationId: randomUUID(), content: [{ type: "text", text: "双端回执" }], mentions: [],
+  });
+  const caps = chatGroupCapabilities(await host("/me"));
+  expect(caps.supportsMessageReaders).toBe(true);
+  const receipt = createHostReadReceipts((actor: string) => actor);
+  const view = { serverSequence: message.seq, isSelf: true, readByOthers: false };
+  const initial = await host(room + "/snapshot");
+  const mark = (snapshot: unknown) => receipt.mark([view], receipt.positions(human, caps.supportsMessageReaders, id, snapshot));
+  mark(initial);
+  expect(view.readByOthers).toBe(false);
+  const desktop = createChatGroupManagement({
+    capabilities: () => caps, cachedSnapshot: () => undefined, recentSnapshot: () => guest(room + "/snapshot"),
+    writeReadState: (_room: string, body: object) => guest(room + "/read", "POST", body),
+  });
+  const owner = await subscribeReceipts(url, "one:b");
+  await desktop.manage(id, { type: "read", messageId: message.id });
+  await expect.poll(() => owner.receipts().length).toBe(1);
+  expect(receipt.receive(human, owner.receipts()[0], (watched: string) => watched === id)).toBe(id);
+  mark(initial);
+  expect(view.readByOthers).toBe(true);
+  await close();
+  const reopened = await open();
+  view.readByOthers = false;
+  mark(await reopened.host(room + "/snapshot"));
+  expect(view.readByOthers).toBe(true);
+  const list = createMessageReaders({
+    supported: () => caps.supportsMessageReaders, room: () => id, api: reopened.host,
+    refresh: () => reopened.host(room + "/snapshot"), checkAccess: () => {}, canCache: () => true,
+    memberName: (member: { name: string }) => member.name,
+  });
+  expect(await list.read({ groupId: id, messageId: message.id })).toMatchObject({
+    readers: { messageId: message.id, readCount: 1, listed: true, readers: [{ actorId: peer, readAt: null }] },
+  });
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面上传并设置群头像，移动端读到后可清除，SQLite 重启保持一致", async () => {
+  const { createChatGroupManagement, createChatServerClient, chatGroupCapabilities } = await groupClients();
+  const { host, guest, id, room, human, token, close, open, url } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const caps = chatGroupCapabilities(await host("/me"));
+  expect(caps.supportsGroupAvatar).toBe(true);
+  const desktop = createChatGroupManagement({
+    request: host, selfId: () => human, snapshot: () => host(room + "/snapshot"), capabilities: () => caps,
+  });
+  const avatar = await uploadAvatar({ url });
+  await desktop.setGroupAvatar(id, avatar);
+  const peer = await createChatServerClient(guest).groupSettings(id);
+  expect(peer.snapshot.room.avatar).toBe(avatar);
+  await close();
+  const resumed = await open();
+  const mobile = createChatServerClient(resumed.host);
+  const current = await mobile.groupSettings(id);
+  expect(current.snapshot.room.avatar).toBe(avatar);
+  await mobile.manageGroup(id, human, {
+    type: "update", expectedRevision: current.snapshot.room.revision, avatar: null,
+  }, randomUUID());
+  expect(await resumed.guest(room + "/snapshot")).toMatchObject({ room: { avatar: null } });
 }, 30_000);

@@ -3,7 +3,8 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { key } from "./authorizationTestHarness.ts";
-import { avatarOptions, transfer, uploadAvatar } from "./memberProfileTestHarness.ts";
+import { guestFixture } from "./guestTestHarness.ts";
+import { avatarOptions, prepareAvatar, transfer, uploadAvatar } from "./memberProfileTestHarness.ts";
 import { openSqliteModelStorage } from "./modelStorage.ts";
 import { openCompanionSqliteStore, readLegacyCompanionState } from "./sqlite-store.ts";
 import { validateState } from "./state.ts";
@@ -50,4 +51,35 @@ test.each(["JSON", "SQLite"])("%s 兼容版回退保留群头像引用，未使�
   expect((await transfer(restarted, url, { method: "HEAD" })).status).toBe(200);
   expect((await restarted.call("/conversations/" + data.id + "/snapshot")).data)
     .toMatchObject({ room: { avatar: url, topic: "回退后修改群介绍" } });
+});
+
+test("群头像只接受当前管理员本人已完成的上传，清除后可正常回收", async () => {
+  const { h, room } = await guestFixture({ objects: avatarOptions, groupAvatar: true });
+  const route = "/conversations/" + room;
+  const snap = async () => ((await h.call(route + "/snapshot")).data as unknown as {
+    room: { revision: number; avatar?: string | null };
+  }).room;
+  const rev = (await snap()).revision;
+  const save = (avatar: string | null, who = "one:a", expectedRevision = rev, operationId = randomUUID()) =>
+    h.call(route, "PATCH", { avatar, expectedRevision, operationId }, undefined, who);
+  const own = await uploadAvatar(h);
+  const peer = await uploadAvatar(h, "two:a");
+  const pending = await prepareAvatar(h);
+  expect((await save(peer, "two:a")).status).toBe(403);
+  expect((await save(peer)).status).toBe(404);
+  expect((await save(pending.publicUrl)).status).toBe(400);
+  expect((await save(own.replace("objects.test", "other.test"))).status).toBe(400);
+  expect((await save(own + "?extra")).status).toBe(400);
+  expect((await snap()).revision).toBe(rev);
+  const operationId = randomUUID();
+  const updated = await save(own, "one:a", rev, operationId);
+  expect(updated.data).toMatchObject({ avatar: own, revision: rev + 1 });
+  expect(await save(own, "one:a", rev, operationId)).toEqual(updated);
+  expect((await save(null)).status).toBe(409);
+  expect((await snap()).avatar).toBe(own);
+  expect((await save(null, "one:a", rev + 1)).data).toMatchObject({ avatar: null });
+  h.service.collectObjects();
+  h.advance(10_000);
+  h.service.collectObjects();
+  expect((await transfer(h, own, { method: "HEAD" })).status).toBe(404);
 });

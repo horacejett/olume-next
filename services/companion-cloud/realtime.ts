@@ -7,6 +7,7 @@ import { keepAlive } from "../speech-cloud/upstream/keepAlive.ts";
 import type { CompanionCloudOptions } from "./index.ts";
 import type { ReadAccountAuthorization } from "./invitationAccount.ts";
 import type { Change } from "./state.ts";
+import type { ReadReceipt } from "./messageReaders.ts";
 import type { createModel } from "./model.ts";
 import { createWorkReadBudget, type WorkSubscription } from "./workNotifications.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
@@ -115,6 +116,8 @@ export function createRealtime(options: {
       notified: new Map(),
     };
     const scopes = new Map<string, string>();
+    const receipts = new Map<string, ReadReceipt>();
+    let selfId: string | undefined;
     const isOpen = () => active && !closed && ws.readyState === WebSocket.OPEN;
 
     function send(value: unknown, optional = false) {
@@ -226,6 +229,12 @@ export function createRealtime(options: {
       flushScheduled = false;
       try {
         const identity = await check();
+        // 临时回执不占用变更游标。拥塞丢弃后由下一份群快照校准。
+        for (const receipt of receipts.values()) {
+          const frame = options.model.receiptFrame(identity, receipt);
+          if (frame && scopes.has(frame.scope)) send(frame, true);
+        }
+        receipts.clear();
         // 本人订阅可能等待授权桥，先同步完成其他订阅的读取。
         const actorScope = [...scopes.keys()].find(scope => scope.startsWith("actor:"));
         for (const [scope, after] of scopes)
@@ -261,6 +270,7 @@ export function createRealtime(options: {
           undefined,
           new URLSearchParams(),
         ) as { actor: { id: string } };
+        selfId = me.actor.id;
         clearTimeout(deadline);
         // v0.1.206 以 ready 的间隔计算静默上限。旧端也会自动回应原生 ping。
         if (send({ type: "ready", actorId: me.actor.id, heartbeatSeconds: HEARTBEAT_SECONDS }))
@@ -303,6 +313,13 @@ export function createRealtime(options: {
       pending = pending.then(flush);
     }
     const unlisten = options.model.listen((events) => {
+      const receipt = selfId && events.receipts?.get(selfId);
+      if (receipt && scopes.has("actor:" + selfId)) {
+        const key = JSON.stringify([receipt.conversationId, receipt.threadRootId, receipt.actorId]);
+        receipts.set(key, receipt);
+        if (receipts.size > limits.pendingFrames) receipts.delete(receipts.keys().next().value!);
+        scheduleFlush();
+      }
       for (const scope of events.scopes) {
         if (!scopes.has(scope) && subscribing !== scope) continue;
         if (events.workChanged) workChanged = true;

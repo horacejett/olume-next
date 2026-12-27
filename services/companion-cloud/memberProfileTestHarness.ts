@@ -12,11 +12,11 @@ export const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8N8AAAAASUVORK5CYII=",
   "base64",
 );
-export function transfer(h: Harness, url: string, init?: RequestInit) {
+export function transfer(h: Pick<Harness, "url">, url: string, init?: RequestInit) {
   const target = new URL(url);
   return fetch(h.url + target.pathname + target.search, init);
 }
-export async function prepareAvatar(h: Harness, token = "one:a") {
+export async function prepareAvatar(h: Pick<Harness, "url">, token = "one:a") {
   const response = await fetch(h.url + "/api/oss/presign-put", {
     method: "POST",
     headers: {
@@ -36,7 +36,7 @@ export async function prepareAvatar(h: Harness, token = "one:a") {
     headers: Record<string, string>;
   };
 }
-export async function uploadAvatar(h: Harness, token = "one:a") {
+export async function uploadAvatar(h: Pick<Harness, "url">, token = "one:a") {
   const prepared = await prepareAvatar(h, token);
   const response = await transfer(h, prepared.putUrl, {
     method: "PUT",

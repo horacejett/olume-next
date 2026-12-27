@@ -118,6 +118,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       peerInbox: options.peerInbox === true && !!options.readAccountAuthorization,
       groupJoinControl: options.groupJoinControl,
       groupMemberInvites: options.groupMemberInvites,
+      groupAvatar: options.groupAvatar,
     },
     options.claimsPaused,
   );

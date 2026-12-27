@@ -28,6 +28,7 @@ import { ownershipTarget, transferOwnership } from "./groupOwnership.ts";
 import {
   authorizeMemberProfile,
   updateMemberProfile,
+  validGroupAvatar,
 } from "./groupMemberProfile.ts";
 import {
   dissolveGroup,
@@ -108,6 +109,7 @@ import {
   threadReadStates,
   writeThreadRead,
 } from "./threads.ts";
+import { messageReaders, otherReads, receiptAdvances, receiptFrame, type ReadReceipt } from "./messageReaders.ts";
 import { threadShareBlock, isThreadShare } from "./threadShares.ts";
 import { jsonThreadHistory, threadIndexPage, threadIndexQuery, roomReadBudget } from "./threadIndex.ts";
 import { jsonRoomHistory, roomSearchPage, roomSearchQuery } from "./roomSearch.ts";
@@ -221,6 +223,7 @@ export interface ModelFeatures {
   groupJoinControl?: boolean | "existing";
   /** 兼容版可处理已有成员链接与申请，只有启用版可调整邀请权限和新签发。 */
   groupMemberInvites?: boolean;
+  groupAvatar?: boolean;
 }
 
 export function createModel(
@@ -251,6 +254,7 @@ export function createModel(
   interface CommittedEvents {
     scopes: Set<string>;
     workChanged: boolean;
+    receipts?: Map<string, ReadReceipt>;
   }
   const listeners = new Set<(events: CommittedEvents) => void>();
   interface Transaction {
@@ -1661,7 +1665,10 @@ export function createModel(
               );
               if (b.threadRootId !== undefined) {
                 requireValue(b.notificationMode === undefined);
+                const root = text(b.threadRootId);
+                const previous = r.threadReads?.[a.id]?.[root]?.readSeq ?? "0";
                 const read = writeThreadRead(r, a.id, b);
+                if (listeners.size) activeWrite!.events.receipts = receiptAdvances(touchOwner(o), r, a.id, root, previous, read.readSeq);
                 event(
                   owner(state, ctx.principal),
                   `actor:${a.id}`,
@@ -1690,8 +1697,11 @@ export function createModel(
                 requireValue(mode === "all" || mode === "mentions" || mode === "none");
                 groupMember(r, a.id).notificationMode = mode;
               }
-              if (BigInt(b.readSeq) > BigInt(r.reads[a.id] ?? "0"))
+              const previous = r.reads[a.id] ?? "0";
+              if (BigInt(b.readSeq) > BigInt(previous)) {
                 r.reads[a.id] = b.readSeq;
+                if (listeners.size) activeWrite!.events.receipts = receiptAdvances(touchOwner(o), r, a.id, null, previous, b.readSeq);
+              }
               event(
                 owner(state, ctx.principal),
                 `actor:${a.id}`,
@@ -1702,7 +1712,7 @@ export function createModel(
               return { readSeq: r.reads[a.id] ?? "0" };
             }
             if (parts.length === 2 && method === "PATCH") {
-              const { joinVerification, memberInvitePermission, allowMemberInvites, ...patch } = b;
+              const { joinVerification, memberInvitePermission, allowMemberInvites, avatar, ...patch } = b;
               if (joinVerification !== undefined || settingInvitePermission)
                 requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
               if (joinVerification !== undefined) setVerification(r, joinVerification);
@@ -1714,6 +1724,12 @@ export function createModel(
                 patch,
                 (id) => memberIdentity(state, o, r, id).actor,
               );
+              if (avatar !== undefined) {
+                requireValue(features.groupAvatar && media, 501, "UNSUPPORTED_CAPABILITY");
+                requireValue(avatar === null || validGroupAvatar(avatar), 400, "INVALID_AVATAR");
+                if (avatar !== null) media.assertAvatar(ctx.principal, avatar);
+                r.avatar = avatar;
+              }
               if (r.archived) {
                 groupRounds(state).cancel(o, r);
                 plans(state).maintain(o, r);
@@ -1958,7 +1974,12 @@ export function createModel(
             ...(r.kind === "group" && r.historicalMutationCursor
               ? { historicalMutationCursor: r.historicalMutationCursor } : {}),
             reads: r.kind === "group" ? threadReadStates(r, requester.id) : [],
+            ...(r.kind === "group" && requester.kind === "human" ? { othersRead: otherReads(r, requester.id) } : {}),
           };
+        if (parts[2] === "messages" && parts.length === 5 && parts[4] === "readers") {
+          requireValue(r.kind === "group", 400, "NOT_A_GROUP");
+          return messageReaders(r, requester, parts[3]!);
+        }
         if (parts[2] === "members" && parts.length === 3)
           return members(o, r, state, caller);
         if (parts[2] === "plans" && parts.length === 3 && r.kind === "group") {
@@ -2635,6 +2656,7 @@ export function createModel(
           groupLifecycleVersion: 1,
           groupDissolveHide: 1,
           groupNotificationSettings: 1,
+          messageReaders: 1,
           ...(readAccountAuthorization ? { groupOwnerTransferLeave: 1 } : {}),
           groupThreadIndex: 1,
           ...(joinControl ? { groupJoinControl: 1 } : {}),
@@ -2643,6 +2665,7 @@ export function createModel(
           // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
           groupCancelPlanning: 1,
           ...(media ? { groupMemberAvatar: 1 } : {}),
+          ...(features.groupAvatar && media ? { groupAvatar: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
         },
       };
@@ -2927,6 +2950,7 @@ export function createModel(
       };
     },
     changes,
+    receiptFrame: (principal: CloudPrincipal, receipt: ReadReceipt) => receiptFrame(store, principal, receipt),
     notificationTargets: (principal: CloudPrincipal, changes: Change[], subscription: WorkSubscription) =>
       notificationTargets(store, principal, changes, subscription, now()),
     currentWork(principal: CloudPrincipal, targets: WorkTargets) {

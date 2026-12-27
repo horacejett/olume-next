@@ -181,6 +181,7 @@ export async function createBotWorker({
     openStorage,
     claimsPaused: drain?.claimsPaused,
     groupSingleSpeaker: true,
+    groupAvatar: true,
     groupJoinControl,
     groupMemberInvites,
     // 以下三项仅供临时回环实例联验，固定服务端口保持原协议。
