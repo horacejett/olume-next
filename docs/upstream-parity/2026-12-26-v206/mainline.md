@@ -894,3 +894,9 @@ e6a5cb8786 复用 v206 的控制条件、界面、原生实现、测试与开发
 ## 第一百一十五批
 
 ed034e078c 复用 v206 chatGroupSend 的 namedBroadcastMentions 和 teammateStatus 的逐条已读判断。主群和话题先各复现一个缺失 namedMentions 的失败，另复现已确认的提醒仍高亮。接入后 59 套 1977 项通过。对云 b4e7178124 的本地隔离实例显式启用能力，两套桌面 withChatServer 经 HTTP 发送两条明确点名和一条纯广播。接收人未读为 2，逐条确认后为 0，历史仍为 2，发送人的个人清单为 0。未使用真实账号，未启用个人代答。
+
+## 第一百一十六批
+
+2c635aee62 移入 v206 34c12a0db0 的 Info.plist、Forge 与开发缓存接线。两条实际编译流程的 Mach-O 内嵌名称均为 OLUME。保留历史助手标识以维持现有授权和签名身份，未把旧内部协议和可见品牌混为一谈。桌面类型检查、5 套 66 项与 plutil 通过。
+
+复核 Windows 的 host、input 两份清单都已含 Shutdown，离线 x64 cargo check 通过。尚未对齐 Windows ARM64 的 updater 运行库、架构校验和 Forge 资源装配，不能仅移除 x64 限制。未生成 EXE，未签发新 DMG。
