@@ -14,9 +14,10 @@ work=$(mktemp -d "$cloud/.codex-audit/desktop-lease.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 for rev in 92758c795e0db252f4b9ddbae94e6af3581a365d 378ab54673f573e26bcc5df30349efd6f45787bc; do
   echo "$rev"
-  for file in LICENSE NOTICE pnpm-lock.yaml; do
+  for file in LICENSE NOTICE; do
     test "$(git -C "$desktop" rev-parse "$rev:$file")" = "$(git -C "$desktop" hash-object "$desktop/$file")"
   done
+  test "$(git -C "$desktop" rev-parse "$rev:pnpm-lock.yaml")" = "$(git -C "$desktop" hash-object "$desktop/node_modules/.pnpm/lock.yaml")"
   root="$work/$rev"
   mkdir -p "$root"
   git -C "$desktop" archive --output="$root/export.tar" "$rev" "$runner" packages apps/desktop/{src,package.json,vitest.config.ts} scripts/shared config package.json

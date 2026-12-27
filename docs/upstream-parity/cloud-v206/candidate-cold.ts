@@ -53,11 +53,13 @@ const mixedSender: MixedSender | undefined = process.env.OLUME_COLD_MIXED
   : undefined;
 const firstDevice = "computer-a";
 const nextDevice = "computer-b";
+const oneWay = process.env.OLUME_COLD_LEASE === "1";
 const target = "stub-execution";
 const phase = process.env.OLUME_COLD_PHASE;
 const epoch = Number(process.env.OLUME_COLD_EPOCH);
 const dataPath = (name: string) => join(process.env.HOME!, name);
 const taskMessage = "请继续核对本地笔记";
+let unregisterHandoff: (() => void) | void;
 
 async function withDesktop(device: string, run: (desktop: ColdDesktop) => Promise<void>) {
   const sqlite = createBetterSqliteDatabase(dataPath(device + ".db"));
@@ -81,6 +83,8 @@ async function withDesktop(device: string, run: (desktop: ColdDesktop) => Promis
     try {
       await run({ storage, scheduler, ports, sqlite, db });
     } finally {
+      unregisterHandoff?.();
+      unregisterHandoff = undefined;
       await scheduler.stop();
       resetSchedulerReady();
       state.handlers.clear();
@@ -118,6 +122,7 @@ function handoffReceiver({ a, b }: LocalLink) {
       origin: params.origin,
     };
     bindTaskActionInput(target, item, params.taskActionDeliveryGuard);
+    // @lease-queue
     await taskActionInputGuard(target, item)!();
     await saveAgentInputQueueSnapshot(target, [item]);
     await awaitAgentInputQueueSnapshotPersistence(target);
@@ -125,8 +130,9 @@ function handoffReceiver({ a, b }: LocalLink) {
   });
   const invokeBotPeer = (device: string, channel: string, args: unknown[]) =>
     b.invoke(device, { channel, args });
-  registerSessionHandoffIpc({
+  unregisterHandoff = registerSessionHandoffIpc({
     send,
+    // @lease-target
     // @validate-handoff
   });
   return {
@@ -156,6 +162,7 @@ async function queueHandoff(link: LocalLink) {
   }
   const send = createSender({
     captureAccess: () => () => {},
+    // @lease-inbound
     captureRequest: (sessionId, message) =>
       captureAgentRequest(
         sessionId,
@@ -168,17 +175,21 @@ async function queueHandoff(link: LocalLink) {
       expect([device, channel]).toEqual([nextDevice, DL_SESSION_HANDOFF_CHANNEL]);
       const result = await link.a.invoke(device, { channel, args }, 4000, options);
       if ((args[0] as { action?: string }).action === "task-action-capability") {
-        expect(result).toEqual({ ok: true, result: { taskActionVersion: 1 } });
+        expect(result).toEqual({
+          ok: true,
+          result: { taskActionVersion: 1, ...(oneWay ? { taskActionLease: 1 } : {}) },
+        });
         return result;
       }
-      expect(args[0]).not.toHaveProperty("taskActionLease");
       const wire = structuredClone(args[0]);
+      if (oneWay) expect(wire).toMatchObject({ taskActionLease: 1, sender: { replyUnavailable: true } });
+      else expect(wire).not.toHaveProperty("taskActionLease");
       expect(await receiver.handle(wire)).toMatchObject({
         ok: true,
         result: { ok: false, errorCode: "DELIVERY_UNKNOWN" },
       });
       // 只保留合成请求以复现迟到重投，发送端回执表不会跨进程传递。
-      writeFileSync(dataPath("synthetic-request.json"), JSON.stringify(wire));
+      if (!oneWay) writeFileSync(dataPath("synthetic-request.json"), JSON.stringify(wire));
       return result;
     },
   });
@@ -187,7 +198,8 @@ async function queueHandoff(link: LocalLink) {
       { deviceId: nextDevice, sessionId: target },
       { message: taskMessage, sender: async () => ({ sessionId: "sender" }) },
     ),
-  ).toMatchObject({ ok: true, wakeKind: "queued" });
+  ).toMatchObject({ ok: true, wakeKind: "queued", ...(oneWay ? { replyAccess: "remote-control" } : {}) });
+  // @lease-renew
   expect(receiver.send).toHaveBeenCalledOnce();
 }
 async function checkStaleHandoff(link: LocalLink) {
@@ -202,12 +214,23 @@ async function checkStaleHandoff(link: LocalLink) {
   const item = items[0];
   await expect(taskActionInputGuard(target, item)!()).rejects.toThrow("TASK_ACTION_AUTHORIZATION_REQUIRED");
   const receiver = handoffReceiver(link);
-  const wire = JSON.parse(readFileSync(dataPath("synthetic-request.json"), "utf8"));
-  expect(item.clientId).toBe("remote-task-action:" + wire.taskActionReceipt);
-  expect(await receiver.handle(wire)).toMatchObject({
-    ok: true,
-    result: { ok: false, errorCode: "UNSUPPORTED_CAPABILITY" },
-  });
+  if (oneWay) {
+    expect(item.origin).toMatchObject({ replyUnavailable: true });
+    const renewal = JSON.parse(readFileSync(dataPath("renewal.json"), "utf8"));
+    expect(item.clientId).toBe("remote-task-action:" + renewal.renew[0]);
+    expect(await receiver.handle(renewal)).toEqual({
+      ok: true,
+      result: { settled: [], unknown: renewal.renew },
+    });
+    await expect(taskActionInputGuard(target, item)!()).rejects.toThrow("TASK_ACTION_AUTHORIZATION_REQUIRED");
+  } else {
+    const wire = JSON.parse(readFileSync(dataPath("synthetic-request.json"), "utf8"));
+    expect(item.clientId).toBe("remote-task-action:" + wire.taskActionReceipt);
+    expect(await receiver.handle(wire)).toMatchObject({
+      ok: true,
+      result: { ok: false, errorCode: "UNSUPPORTED_CAPABILITY" },
+    });
+  }
   expect(receiver.send).not.toHaveBeenCalled();
   expect(await loadAgentInputQueueSnapshot(target)).toEqual(items);
 }

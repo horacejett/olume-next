@@ -38,7 +38,7 @@ async function withRelay(run: (link: LocalLink) => Promise<void>) {
         platform: "darwin",
         appVersion,
         busy: false,
-        remoteControlEnabled: true,
+        remoteControlEnabled: !oneWay || id !== firstDevice,
       }),
       createWebSocket: (url, headers) => {
         const socket = new WebSocket(url, { headers });
@@ -52,6 +52,10 @@ async function withRelay(run: (link: LocalLink) => Promise<void>) {
     client.onFrame((frame) => {
       const { src, id: requestId } = frame;
       if (!src || !requestId) return;
+      if (oneWay && id === firstDevice && (frame.kind === "link-open" || frame.kind === "invoke")) {
+        errors.push(Error("单向交接不允许回连发送机"));
+        return;
+      }
       if (frame.kind === "link-open")
         client.sendLinkAccept(src, requestId, { appVersion, allowlistHash: computeAllowlistHash() });
       if (frame.kind !== "invoke") return;
@@ -64,30 +68,31 @@ async function withRelay(run: (link: LocalLink) => Promise<void>) {
             DL_SESSION_HANDOFF_CHANNEL,
             "validate-task-action",
           ]);
+        const captureAccess = (deviceId: string) => {
+          const token = client.getInboundSessionToken(src);
+          const check = () => {
+            if (
+              deviceId !== src ||
+              !token ||
+              client.getStatus() !== "online" ||
+              client.getInboundSessionToken(src) !== token
+            ) {
+              throw Error("回执校验连接已改变");
+            }
+          };
+          check();
+          return check;
+        };
+        const context = { controllerDeviceId: src, channel, assertTaskActionAccess: captureAccess(src) };
         await assertRemoteBotInvocationAllowed(args, channel);
         if (id === firstDevice && mixedSender) {
-          const captureAccess = (deviceId: string) => {
-            const token = client.getInboundSessionToken(src);
-            const check = () => {
-              if (
-                deviceId !== src ||
-                !token ||
-                client.getStatus() !== "online" ||
-                client.getInboundSessionToken(src) !== token
-              ) {
-                throw Error("回执校验连接已改变");
-              }
-            };
-            check();
-            return check;
-          };
           const result = await mixedSender.validate({ controllerDeviceId: src, captureAccess }, args[0]);
           client.sendInvokeResult(src, requestId, { ok: true, result });
           return;
         }
         const handler = state.handlers.get(channel);
         if (!handler) throw Error("未挂载 " + channel);
-        const result = await runDeviceLinkInvokeContext({ controllerDeviceId: src, channel }, () =>
+        const result = await runDeviceLinkInvokeContext(context, () =>
           handler({}, args[0], args[1]),
         );
         if (dropReadAck && channel === "maker:schedule:mark-run-read") {
@@ -116,7 +121,7 @@ async function withRelay(run: (link: LocalLink) => Promise<void>) {
     const a = await attach(firstDevice);
     const b = await attach(nextDevice);
     await a.openLink(nextDevice, offer);
-    await b.openLink(firstDevice, offer);
+    if (!oneWay) await b.openLink(firstDevice, offer);
     await run({
       a,
       b,
