@@ -290,6 +290,7 @@ import {
   readUpdateRelaunchScheduleBusy,
 } from './updateRelaunchSafety';
 import {
+  cleanupObsoleteVersions,
   prepare as binaryPrepare,
   peekNeedsDownload as binaryPeekNeedsDownload,
   broadcastResetForStep as binaryBroadcastResetForStep,
@@ -742,6 +743,7 @@ import {
   waitForInitialCustomMcpRefresh,
   registerPiAgentIfAvailable,
 } from './maker-host/index.js';
+import { startBinaryBackgroundUpdates, stopBinaryBackgroundUpdates } from './agent-binaries/background-update.js';
 import { createPiRuntimeRecovery } from './agent-binaries/pi-runtime-recovery.js';
 import { createDynamicMaker } from './maker-host/dynamic-maker.js';
 import { ensureBundledRipgrepReady } from './maker-host/runtime-configs.js';
@@ -6414,6 +6416,7 @@ const registerIpcHandlers = (channel?: DesktopChannel) => {
     void piRuntimeRecovery.retryNow('window-focus');
   };
   disposePiRuntimeRecovery = () => piRuntimeRecovery.dispose();
+  onQuit('binary-background-updates', stopBinaryBackgroundUpdates);
   const registerMakerIpcsAfterSplash = async (): Promise<void> => {
     if (makerIpcsRegistered) return;
     // 模型供应商目录(providers.json)按「OSS 真源 / bundled 兜底」加载一次存内存:必须在第一次
@@ -6782,6 +6785,12 @@ const registerIpcHandlers = (channel?: DesktopChannel) => {
 
     // 必装 binary 都 ready,现在才能安全构造 Maker 单例并挂 maker:* / 相关 IPC。
     await registerMakerIpcsAfterSplash();
+    // A running engine can still depend on its previous directory after a hot update.
+    if (!isCindyPersonalRuntime()) {
+      if (claudeRes.path) await cleanupObsoleteVersions('claude-code', claudeRes.path);
+      if (codexRes.path) await cleanupObsoleteVersions('codex', codexRes.path);
+    }
+    startBinaryBackgroundUpdates();
 
     return {
       claudeCode: { status: 'passed' as const, path: claudeRes.path },

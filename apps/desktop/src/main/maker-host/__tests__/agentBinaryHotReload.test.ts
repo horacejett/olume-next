@@ -25,6 +25,34 @@ function createDeps(): AgentBinaryHotReloadDeps {
 }
 
 describe('createAgentBinaryHotReloadHandler', () => {
+  it.each(['codex', 'claude-code'] as const)('stops %s at an account boundary during catalog refresh', async kind => {
+    const deps = createDeps();
+    let owner = 1;
+    deps.captureOwner = () => {
+      const captured = owner;
+      return () => owner === captured;
+    };
+    deps.refreshActiveCatalog = async () => { owner++; };
+    await createAgentBinaryHotReloadHandler(deps)({ kind, previousPath: '/old', binaryPath: '/new', version: '1.0.1' });
+    expect(deps.refreshAnthropicModels).not.toHaveBeenCalled();
+    expect(deps.resetCodexModelBackfill).not.toHaveBeenCalled();
+    expect(deps.refreshSubscriptionPoolCodexModels).not.toHaveBeenCalled();
+    expect(deps.scheduleDeferredCodexRestart).not.toHaveBeenCalled();
+  });
+
+  it('keeps a new account free of a pending restart while the old model list settles', async () => {
+    const deps = createDeps();
+    let active = true;
+    deps.captureOwner = () => () => active;
+    deps.refreshSubscriptionPoolCodexModels = async () => { await Promise.resolve(); active = false; };
+    await createAgentBinaryHotReloadHandler(deps)({
+      kind: 'codex', previousPath: '/old', binaryPath: '/new', version: '1.0.1',
+    });
+    expect(deps.broadcastProviderChanged).not.toHaveBeenCalled();
+    expect(deps.scheduleDeferredCodexRestart).not.toHaveBeenCalled();
+    expect(deps.settleDeferredCodexRestart).not.toHaveBeenCalled();
+  });
+
   it('refreshes anthropic catalog and models on claude-code hot-update without touching codex hosts', async () => {
     const deps = createDeps();
     const handle = createAgentBinaryHotReloadHandler(deps);

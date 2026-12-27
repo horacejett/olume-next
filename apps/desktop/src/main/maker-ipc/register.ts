@@ -720,6 +720,11 @@ import {
   listSshCodexProviders,
   disposeRemoteCodexHostAfterRestart,
   getMakerIfReady,
+  refreshSelectableModelsAndBroadcast,
+  requestCodexApiModelBackfill,
+  requestCodexModelBackfill,
+  resetCodexApiModelBackfillState,
+  resetCodexModelBackfillState,
   getPluginRegistry,
   isBotToolsetAvailable,
   listBotRuntimeMcpServers,
@@ -1251,6 +1256,11 @@ import {
 } from '../maker-host/provider-route.js';
 import { refreshXaiModelsFromHttp } from '../maker-host/model-discovery/xai.js';
 import { refreshBuiltinProviderModels, refreshModelsWithCatalog } from '../maker-host/provider-model-refresh.js';
+import { ensureCodexCliLauncher } from '../agent-binaries/codex-cli-launcher.js';
+import { onReadyBinaryChanged } from '../agent-binaries/index.js';
+import { createAgentBinaryHotReloadHandler } from '../maker-host/agentBinaryHotReload.js';
+import { resetProviderModelAutoRefreshCooldowns } from '../maker-host/provider-model-auto-refresh.js';
+import { refreshLocalStandaloneCodexModels, refreshMergedCodexModels } from '../subscription-accounts/localCodexModelRefresh.js';
 import { refreshStandaloneCodexModels } from '../maker-host/standaloneCodexRefresh.js';
 import {
   configureProviderModelAutoRefresh,
@@ -4533,6 +4543,7 @@ function settlePendingCredentialSwitch(sessionId: string, source: string): void 
 // registerMakerIpcs 闭包内 (依赖 maker / ensure 函数), 模块级 turn 收口
 // 路径经 holder 调用; 未注入时 no-op。
 let refreshRemoteCodexMcpOnTurnSettledHolder: ((sessionId: string) => void) | null = null;
+let unsubscribeReadyBinaryHotReload: (() => void) | null = null;
 let deferredCodexRestartHolder: DeferredCodexRestartService | null = null;
 let gatewayCodexRestartHolder: GatewayCodexRestartService | null = null;
 let pendingAgentSwitchApplyHolder:
@@ -6465,6 +6476,41 @@ export function registerModelVisibilitySyncIpc(): void {
 }
 
 export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions): void {
+  unsubscribeReadyBinaryHotReload?.();
+  const handleAgentBinaryHotReload = createAgentBinaryHotReloadHandler({
+    captureOwner: () => {
+      const owner = activeOwnerScopeKey();
+      const active = !isAppSessionBoundaryPending();
+      return () => active && !isAppSessionBoundaryPending() && activeOwnerScopeKey() === owner;
+    },
+    ensureCodexCliLauncher,
+    refreshActiveCatalog: () => refreshActiveCatalogFromSource(),
+    resetProviderAutoRefreshCooldown: (providerId) => resetProviderModelAutoRefreshCooldowns(providerId),
+    refreshAnthropicModels: () => refreshAnthropicModelsFromProbe(),
+    refreshSubscriptionPoolCodexModels: () => refreshMergedCodexModels(options => maker.refreshAgentLocalModels('codex', options)),
+    resetCodexModelBackfill: () => resetCodexModelBackfillState(),
+    requestCodexModelBackfill: () => requestCodexModelBackfill(),
+    resetCodexApiModelBackfill: () => resetCodexApiModelBackfillState(),
+    requestCodexApiModelBackfill: () => requestCodexApiModelBackfill(),
+    listAuthenticatedLegacyCodexProviderIds: () =>
+      getActiveCatalog().providers
+        .filter((provider) => isCodexAccountProvider(provider.id) && codexAccountState(provider.id).authenticated)
+        .map((provider) => provider.id),
+    refreshLegacyCodexProviderModels: (providerId) =>
+      refreshLocalStandaloneCodexModels(providerId, options => maker.refreshAgentLocalModels('codex', options)),
+    broadcastProviderChanged: () => refreshSelectableModelsAndBroadcast({}),
+    scheduleDeferredCodexRestart: (reason) => deferredCodexRestartHolder?.schedule(reason),
+    settleDeferredCodexRestart: () => deferredCodexRestartHolder?.onSessionSettled(),
+    log,
+  });
+  unsubscribeReadyBinaryHotReload = onReadyBinaryChanged((event) => {
+    void handleAgentBinaryHotReload(event).catch((error) => {
+      log.warn('agent binary hot-reload listener rejected', {
+        kind: event.kind,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  });
   registerOrcaWorkerLabelIpc(ipcMain, () => getActiveAppSession().mode !== 'signed-out');
   const readLocalGroupSession = async (id: string) => {
     const [row] = await getDbClient().drizzle.select({

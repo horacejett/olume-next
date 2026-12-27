@@ -18,7 +18,10 @@ vi.mock('electron', () => ({
   app: { getPath: () => state.root },
   shell: { openExternal: vi.fn(async () => {}) },
 }));
-vi.mock('../../appSessionState.js', () => ({ getActiveAppSession: () => state.owner }));
+vi.mock('../../appSessionState.js', () => ({
+  getActiveAppSession: () => state.owner,
+  isAppSessionBoundaryPending: () => false,
+}));
 vi.mock('../../agent-binaries/index.js', () => ({
   getCachedBinaryStatus: () => ({ binaryPath: '/fake/codex' }),
   isVettedAgentBinaryPath: () => true,
@@ -64,6 +67,7 @@ vi.mock('node:child_process', () => ({
 
 import {
   cancelCodexAccountLogin,
+  captureCodexAccountModelAccess,
   codexAccountHome,
   codexAccountLoginName,
   codexAccountState,
@@ -105,6 +109,42 @@ afterEach(() => {
 });
 
 describe('native Codex account credentials', () => {
+  it('invalidates pending model reads on login, even if the same email returns in another workspace', async () => {
+    expect(captureCodexAccountModelAccess('account-a')).toBeNull();
+    await loginCodexAccount('account-a', () => true);
+    const current = captureCodexAccountModelAccess('account-a');
+    expect(current?.()).toBe(true);
+    state.raw = credential('person-a', 'another-workspace');
+    const login = loginCodexAccount('account-a', () => true);
+    expect(current?.()).toBe(false);
+    expect(captureCodexAccountModelAccess('account-a')).toBeNull();
+    await login;
+    expect(current?.()).toBe(false);
+    const next = captureCodexAccountModelAccess('account-a');
+    expect(next?.()).toBe(true);
+    const logout = logoutCodexAccount('account-a');
+    expect(next?.()).toBe(false);
+    expect(captureCodexAccountModelAccess('account-a')).toBeNull();
+    await logout;
+    expect(next?.()).toBe(false);
+  });
+
+  it('checks owner generation and revocation without storing new account data', async () => {
+    await loginCodexAccount('account-a', () => true);
+    const home = codexAccountHome('account-a');
+    const files = fs.readdirSync(home);
+    const current = captureCodexAccountModelAccess('account-a');
+    expect(current?.()).toBe(true);
+    state.owner = { ...state.owner, generation: state.owner.generation + 1 };
+    expect(current?.()).toBe(false);
+    const next = captureCodexAccountModelAccess('account-a');
+    expect(next?.()).toBe(true);
+    expect(fs.readdirSync(home)).toEqual(files);
+    fs.writeFileSync(path.join(home, 'invalidated'), 'expired');
+    expect(next?.()).toBe(false);
+    expect(captureCodexAccountModelAccess('account-a')).toBeNull();
+  });
+
   it('keeps the original identity when its model cache cannot be removed', async () => {
     await loginCodexAccount('account-a', () => true);
     const home = codexAccountHome('account-a');

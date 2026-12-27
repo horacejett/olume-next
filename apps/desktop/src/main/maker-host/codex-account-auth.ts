@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentDeps, AuthState } from '@cindy/maker-core';
-import { getActiveAppSession } from '../appSessionState.js';
+import { getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { getCachedBinaryStatus, isVettedAgentBinaryPath } from '../agent-binaries/index.js';
 import { getActiveCatalog } from './active-catalog.js';
 import { terminateCodexLoginProcess } from './codex-auth-state.js';
@@ -80,7 +80,7 @@ export function codexAccountLoginName(
   return next;
 }
 
-export function codexAccountState(providerId: string): AuthState {
+function readCodexAccount(providerId: string): AccountIdentity | AuthState {
   if (!isCodexAccountProvider(providerId))
     return { authenticated: false, errorReason: 'provider_unavailable' };
   try {
@@ -95,10 +95,17 @@ export function codexAccountState(providerId: string): AuthState {
     ) as AccountIdentity;
     if (!identity || identity.principal !== saved.principal)
       return { authenticated: false, errorReason: 'account_mismatch' };
-    return { authenticated: true, identity: identity.label, authSource: 'oauth' };
+    return identity;
   } catch {
     return { authenticated: false };
   }
+}
+
+export function codexAccountState(providerId: string): AuthState {
+  const result = readCodexAccount(providerId);
+  return 'principal' in result
+    ? { authenticated: true, identity: result.label, authSource: 'oauth' }
+    : result;
 }
 
 export async function prepareCodexAccountHome(providerId: string, managedRoots: readonly string[], managedSkills: Awaited<ReturnType<NonNullable<AgentDeps['getManagedSkills']>>>): Promise<string> {
@@ -114,6 +121,25 @@ export async function prepareCodexAccountHome(providerId: string, managedRoots: 
 
 const logins = new Map<string, { cancel: () => void; done: Promise<void> }>();
 const disconnecting = new Set<string>();
+
+// model/list 跨多页。仅捕获已授权身份与本次登录记录的代次，正常 access token 轮换不影响读取。
+export function captureCodexAccountModelAccess(providerId: string): (() => boolean) | null {
+  const owner = getActiveAppSession();
+  if (!owner.dataOwnerId || !isCodexAccountProvider(providerId)) return null;
+  const home = codexAccountHome(providerId);
+  const generation = () => {
+    const session = getActiveAppSession();
+    if (isAppSessionBoundaryPending() || session.generation !== owner.generation
+      || session.dataOwnerId !== owner.dataOwnerId || logins.has(home) || disconnecting.has(home)) return;
+    const account = readCodexAccount(providerId);
+    if (!('principal' in account)) return;
+    const record = fs.statSync(path.join(home, 'account.json'), { bigint: true, throwIfNoEntry: false });
+    if (record) return [account.principal, record.dev, record.ino, record.ctimeNs, record.mtimeNs].join(':');
+  };
+  const captured = generation();
+  return captured ? () => generation() === captured : null;
+}
+
 let retireAccount: (providerId: string) => Promise<void> = async () => {};
 export function setCodexAccountRetirement(handler: (providerId: string) => Promise<void>): void {
   retireAccount = handler;

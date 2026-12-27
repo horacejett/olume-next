@@ -31,7 +31,8 @@ vi.mock('../../appSessionState.js', () => ({
 vi.mock('../../maker-host/logger-adapter.js', () => ({
   desktopMakerLogger: { child: () => ({ warn: h.warn, info: vi.fn(), debug: vi.fn(), error: vi.fn() }) },
 }));
-vi.mock('../../maker-host/override-settings-file.js', () => ({
+vi.mock('../../maker-host/override-settings-file.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../maker-host/override-settings-file.js')>(),
   createOverrideSettingsFile: (options: { label: string }) => options.label === 'provider-order'
     ? {
         readStrict: () => ({ providerOrder: h.order }),

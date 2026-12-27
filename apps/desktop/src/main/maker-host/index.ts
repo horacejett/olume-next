@@ -32,7 +32,7 @@ import { clearCodexAccountUsageSnapshot } from '../usageBroadcaster.js';
 
 import { createMediaDownloadContext } from '../cindy-media/mediaDownloadApproval.js';
 import { withLocalSubscriptionAccounts } from '../subscription-accounts/localAgent.js';
-import { isCodexAccountProvider, setCodexAccountRetirement } from './codex-account-auth.js';
+import { captureCodexAccountModelAccess, isCodexAccountProvider, setCodexAccountRetirement } from './codex-account-auth.js';
 import { ownerCodexThreadLocations, readCodexThreadStorageReadOnly } from './codex-thread-storage.js';
 import { createSessionArchiveSync, prepareArchiveSessions } from './session-archive-sync.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
@@ -1021,25 +1021,25 @@ function broadcastVisionBridgeEvent(
 
 export function getMaker(): Maker {
   if (!_maker) {
-    // splash 已经 prepare 过, 这里只是同步读 cache 路径; 任一缺失说明 bootstrap
-    // 顺序错了, 早抛比 session.start 时再炸更清晰。
-    // splash 已经 prepare 过, 这里只是同步读 cache 路径; 任一缺失说明 bootstrap
-    // 顺序错了, 早抛比 session.start 时再炸更清晰。
-    const claudePath = getReadyBinaryPath('claude-code');
-    if (!claudePath) {
-      throw new Error(
-        'getMaker: Claude binary not provisioned (bootstrap must run agent-binaries.prepare("claude-code") before getMaker)',
-      );
-    }
+    const requireBinary = (kind: 'claude-code' | 'codex'): string => {
+      const binary = getReadyBinaryPath(kind);
+      if (!binary) {
+        const name = kind === 'claude-code' ? 'Claude Code' : 'Codex';
+        throw new Error(`${name} 尚未安装，请在「设置 → 关于」中检查更新。`);
+      }
+      return binary;
+    };
+    let codexLauncherFor: string | undefined;
+    const codexPath = (): string => {
+      const binary = requireBinary('codex');
+      if (codexLauncherFor !== binary) {
+        ensureCodexCliLauncher(binary);
+        codexLauncherFor = binary;
+      }
+      return binary;
+    };
     const selectedCodexPath = () => getReadyBinaryPath('codex') ?? getCachedBinaryStatus('codex').binaryPath;
-    const codexPath = selectedCodexPath();
-    if (!codexPath) {
-      throw new Error(
-        'getMaker: Codex binary not provisioned (bootstrap must run agent-binaries.prepare("codex") before getMaker)',
-      );
-    }
     configureCodexCatalogBinary(selectedCodexPath);
-    ensureCodexCliLauncher(codexPath);
     // bundled ripgrep 检查与上面 claude/codex 二进制同层:真正的启动期 fail-fast
     // 在 splash check-environment(Phase 2.5,缺 rg 时 splash 进失败态可重试);
     // 这里是防御性断言 —— 走到本函数说明 bootstrap 已完成环境检查,缺 rg 即顺序
@@ -1446,7 +1446,7 @@ export function getMaker(): Maker {
       scanLocalCustomizations,
       auth: desktopClaudeAuthAdapter,
       runtimeConfig: buildDesktopClaudeRuntimeConfig(getClaudeEndpoint),
-      binaryPath: claudePath,
+      get binaryPath() { return requireBinary('claude-code'); },
       logger: desktopMakerLogger,
       turnChangeCapture: {
         beforeKnownFileWrite: captureKnownFileBefore,
@@ -1781,7 +1781,7 @@ export function getMaker(): Maker {
       prepareCodexSkills: prepareCindyCodexSkills,
       auth: desktopCodexAuthAdapter,
       runtimeConfig: desktopCodexRuntimeConfig,
-      binaryPath: codexPath,
+      get binaryPath() { return codexPath(); },
       logger: desktopMakerLogger,
       disableCodexPluginRuntime: true,
       registerLocalCodexAppServerProcess: ({ pid, role }) => registerCodexProcessRole(pid, role),
@@ -1852,11 +1852,11 @@ export function getMaker(): Maker {
         resolveVerifiedContextWindow(getDesktopSelectableCatalog(), 'codex',
           resolveDesktopModelContextProviderId(getDesktopSelectableCatalog(), 'codex', providerId, modelId), modelId),
       resolveCodexContextWindowInfo: (modelId, config, reportedUsableWindow, codexHome) =>
-        readCodexContextWindowInfo({ codexHome: codexHome ?? getCodexHome(), binaryPath: codexPath, modelId, config, reportedUsableWindow }),
+        readCodexContextWindowInfo({ codexHome: codexHome ?? getCodexHome(), binaryPath: codexPath(), modelId, config, reportedUsableWindow }),
       prepareCodexNativeRequestCatalog,
-      supportsCodexNativeRequestTier: route => supportsCodexNativeRequestTier({ ...route, binaryPath: codexPath }),
+      supportsCodexNativeRequestTier: route => supportsCodexNativeRequestTier({ ...route, binaryPath: codexPath() }),
       prepareCodexHostToolCatalog: async (modelId, contextWindow) => {
-        let catalog = await readNativeCodexCatalog(codexPath, getCodexHome());
+        let catalog = await readNativeCodexCatalog(codexPath(), getCodexHome());
         if (!findCodexCatalogModel(catalog, modelId)) catalog.models.push(nativeCodexFallbackModel(modelId));
         if (contextWindow !== null) catalog = patchCodexModelMaxContextWindow(catalog, modelId, contextWindow);
         const restricted = { ...catalog, models: catalog.models.map(model => ({...model, apply_patch_tool_type: null, supports_search_tool: false})) };
@@ -1885,11 +1885,12 @@ export function getMaker(): Maker {
       isCodexAccountProvider,
       isolateCodexAccountSessions: true,
       onCodexLocalModelsListed: async (models, providerId) => {
-        const owner = getActiveAppSession();
         const mapped = mapCodexAppServerModelsToCatalog(models);
         if (providerId) {
+          const stillAuthorized = captureCodexAccountModelAccess(providerId);
+          if (!stillAuthorized) return;
           const previous = await getCustomProvider(providerId);
-          if (getActiveAppSession().generation !== owner.generation) return;
+          if (!stillAuthorized()) return;
           if (!previous?.runtimes.codex || previous.auth?.native !== 'codex') return;
           const next = { ...previous, runtimes: { codex: { ...previous.runtimes.codex,
             models: mapped.map((model) => ({ id: model.id, name: model.name,
@@ -1898,8 +1899,8 @@ export function getMaker(): Maker {
               discoveredMetadata: model.discoveredMetadata,
             })),
           } } };
-          const updated = await updateCustomProviderIfUnchanged(providerId, previous, next);
-          if (getActiveAppSession().generation !== owner.generation) return;
+          const updated = await updateCustomProviderIfUnchanged(providerId, previous, next, undefined, stillAuthorized);
+          if (!stillAuthorized()) return;
           if (updated) await refreshCustomProvidersIntoCatalog();
           return;
         }
@@ -2166,7 +2167,7 @@ export function getMaker(): Maker {
                 ? contextProviderModels.filter(id => granted.includes(id)) : [];
             }
             const customCatalog = await prepareCodexCustomContextCatalog({
-              binaryPath: codexPath,
+              binaryPath: codexPath(),
               codexHome: effectiveCodexHome,
               ...(ctx.runtimeCodexHome ? { outputCodexHome: ctx.runtimeCodexHome } : {}),
               modelId,
@@ -2200,7 +2201,7 @@ export function getMaker(): Maker {
         if (guestProviderId) {
           try {
             const guestCatalog = await prepareCodexGuestModelCatalog({
-              binaryPath: codexPath, codexHome: effectiveCodexHome,
+              binaryPath: codexPath(), codexHome: effectiveCodexHome,
               ...(ctx.runtimeCodexHome ? { outputCodexHome: ctx.runtimeCodexHome } : {}),
               modelIds: ctx.deviceHostedGuestModelIds ?? [],
               ...(customContextCatalogPath ? { baseCatalog: JSON.parse(await fs.readFile(customContextCatalogPath, 'utf8')) } : {}),
@@ -3406,6 +3407,23 @@ export async function requestCodexModelBackfill(options?: { liveModelsApplied?: 
  */
 export function resetCodexModelBackfillState(): void {
   _codexModelBackfill?.reset();
+}
+
+export async function requestCodexApiModelBackfill(): Promise<void> {
+  const coordinator = _codexApiModelBackfill;
+  if (!coordinator) return;
+  try {
+    const outcome = await coordinator.request();
+    desktopMakerLogger.debug('codex api model backfill request settled', { outcome });
+  } catch (err) {
+    desktopMakerLogger.warn('codex api model backfill request threw', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+export function resetCodexApiModelBackfillState(): void {
+  _codexApiModelBackfill?.reset();
 }
 
 /** Open or restore an approved local plugin engine through the normal Maker session map. */

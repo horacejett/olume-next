@@ -102,6 +102,8 @@ describe('custom provider updates through the runtime database proxy', () => {
     }]));
     const next = { ...before, runtimes: { codex: { ...before.runtimes.codex!, models } } };
     expect(validateCustomProviderConfig(next).ok).toBe(true);
+    expect(await updateCustomProviderIfUnchanged(native.id, before, next, undefined, () => false)).toBe(false);
+    expect(await getCustomProvider(native.id)).toEqual(before);
     expect(await updateCustomProviderIfUnchanged(native.id, before, next)).toBe(true);
     const restored = (await getCustomProvider(native.id))!;
     expect(restored.runtimes.codex!.models[0].supportsUltrafastMode).toBe(true);

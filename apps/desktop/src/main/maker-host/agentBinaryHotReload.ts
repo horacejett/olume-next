@@ -1,6 +1,8 @@
 import type { ReadyBinaryChangeEvent } from '../agent-binaries/types.js';
 
 export interface AgentBinaryHotReloadDeps {
+  /** App sessions may change while a download or model query is in flight. */
+  captureOwner?: () => () => boolean;
   ensureCodexCliLauncher(binaryPath: string): void;
   refreshActiveCatalog(): Promise<unknown>;
   resetProviderAutoRefreshCooldown(providerId: 'openai' | 'anthropic'): void;
@@ -24,10 +26,11 @@ export interface AgentBinaryHotReloadDeps {
 export function createAgentBinaryHotReloadHandler(
   deps: AgentBinaryHotReloadDeps,
 ): (event: ReadyBinaryChangeEvent) => Promise<void> {
-  const pendingByKind = new Map<'claude-code' | 'codex', ReadyBinaryChangeEvent>();
+  const pendingByKind = new Map<'claude-code' | 'codex', { event: ReadyBinaryChangeEvent; current: () => boolean }>();
   const runningByKind = new Map<'claude-code' | 'codex', Promise<void>>();
 
-  async function applyOnce(event: ReadyBinaryChangeEvent): Promise<void> {
+  async function applyOnce({ event, current }: { event: ReadyBinaryChangeEvent; current: () => boolean }): Promise<void> {
+    if (!current()) return;
     deps.log.info('agent binary hot-updated', { kind: event.kind, version: event.version });
     if (event.kind === 'claude-code') {
       deps.resetProviderAutoRefreshCooldown('anthropic');
@@ -36,6 +39,7 @@ export function createAgentBinaryHotReloadHandler(
           error: error instanceof Error ? error.message : String(error),
         });
       });
+      if (!current()) return;
       await deps.refreshAnthropicModels().catch((error) => {
         deps.log.warn('anthropic model refresh after claude-code hot-update failed', {
           error: error instanceof Error ? error.message : String(error),
@@ -58,6 +62,7 @@ export function createAgentBinaryHotReloadHandler(
       });
     });
 
+    if (!current()) return;
     deps.resetCodexModelBackfill();
     deps.resetCodexApiModelBackfill();
 
@@ -76,13 +81,14 @@ export function createAgentBinaryHotReloadHandler(
         });
       }
     }
+    if (!current()) return;
     deps.broadcastProviderChanged();
     deps.scheduleDeferredCodexRestart('codex-binary-updated');
     deps.settleDeferredCodexRestart();
   }
 
   return (event: ReadyBinaryChangeEvent): Promise<void> => {
-    pendingByKind.set(event.kind, event);
+    pendingByKind.set(event.kind, { event, current: deps.captureOwner?.() ?? (() => true) });
     const active = runningByKind.get(event.kind);
     if (active) return active;
     let flight: Promise<void> | undefined;
@@ -95,8 +101,8 @@ export function createAgentBinaryHotReloadHandler(
             await applyOnce(next);
           } catch (error) {
             deps.log.warn('agent binary hot-reload failed', {
-              kind: next.kind,
-              version: next.version,
+              kind: next.event.kind,
+              version: next.event.version,
               error: error instanceof Error ? error.message : String(error),
             });
           }
