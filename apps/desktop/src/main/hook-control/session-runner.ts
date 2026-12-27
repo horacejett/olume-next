@@ -1770,9 +1770,9 @@ function beginContinuationWatch(
   const observer = observeHookTurn(session, {
     onTurnTerminal: req.onSettling,
     // 与 run() 同一呈现；Telegram 续跑同样累计正文并在 done 冲刷最后一帧。
-    onProgress: (text) => {
+    onProgress: (text, meta) => {
       // 认领之前不发进度: 那时 server 还没把这条消息挂到新 requestId 上。
-      if (claimed) req.onProgress(text);
+      if (claimed) req.onProgress(text, meta);
     },
     ...(useTelegramProgressParity
       ? { progressBodyMode: 'whole' as const, flushProgressOnDone: true }

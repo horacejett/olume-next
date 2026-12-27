@@ -18,7 +18,7 @@
  * 跨模块调用顺序。
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -426,7 +426,7 @@ import { createMakerHookSessionRunner, extractToolResultMediaUrls } from '../ses
 import { MAIN_OWNED_SEND_CONTEXT, Session, type AgentSessionHandle, type Capabilities } from '@cindy/maker-core';
 import { observeHookTurn } from '../turnObserver.js';
 import { buildHookPromptNote, SLACK_HOOK_PROMPT_NOTE } from '../outbound.js';
-import { getResolvedMainLocale } from '../../i18n.js';
+import { getResolvedMainLocale, setMainLocale } from '../../i18n.js';
 import { buildUiLanguageErrorNote } from '../../maker-ipc/uiLanguageErrorNote.js';
 import { resolveSafe as resolveXdtImage } from '../../imageCacheStore.js';
 import { isHeadlessGhostSetupTurn } from '../../mcp-integrations/ghostSetupInteractionSurface.js';
@@ -1662,6 +1662,7 @@ describe('hook session-runner 的 userSendAt 时序(未分类误判回归)', () 
 });
 
 describe('进度快照(turn.progress 链路)', () => {
+  afterEach(() => setMainLocale('en'));
   type ManualContinuation = {
     id: number;
     state: 'awaiting' | 'active' | 'cancelled';
@@ -2508,6 +2509,7 @@ describe('进度快照(turn.progress 链路)', () => {
   });
 
   it('thinking/tool_use/text 驱动友好快照,运行中只保留最后一段文字;done 后停止', async () => {
+    setMainLocale('zh-CN');
     vi.useFakeTimers();
     try {
       fakeMaker.createSession.mockImplementationOnce(async (opts: { id?: string }) =>
@@ -2584,6 +2586,7 @@ describe('进度快照(turn.progress 链路)', () => {
   });
 
   it('官方 Telegram 运行中累计多段正文，done 立即冲刷节流窗里的最后答案', async () => {
+    setMainLocale('zh-CN');
     vi.useFakeTimers();
     try {
       fakeMaker.createSession.mockImplementationOnce(async (opts: { id?: string }) =>
@@ -2657,6 +2660,8 @@ describe('进度快照(turn.progress 链路)', () => {
 });
 
 describe('上游过载自动重试期间的渠道进度(零产出窗口)', () => {
+  beforeEach(() => setMainLocale('zh-CN'));
+  afterEach(() => setMainLocale('en'));
   function makeManualSession(id: string) {
     return {
       ...makePermissionModeFake(),

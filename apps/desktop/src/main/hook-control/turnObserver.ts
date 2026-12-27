@@ -27,6 +27,7 @@ import { isTerminalAgentErrorEvent } from '@cindy/maker-core';
 import {
   createTurnPresenter,
   type ProgressBodyMode,
+  type TurnProgressMeta,
 } from '../im/shared/turnPresenter.js';
 import { terminalErrorText } from '../im/shared/turnRetryNotice.js';
 import { isImSubagentEvent } from '../im/shared/agentEventScope.js';
@@ -86,7 +87,7 @@ export interface ObservableSession {
 
 export interface HookTurnObserverDeps {
   /** 渲染快照出口(turn.progress); 省略 = 不发进度, 零开销路径。 */
-  onProgress?: (text: string) => void;
+  onProgress?: (text: string, meta?: TurnProgressMeta) => void;
   /** 运行中正文范围；官方 Telegram 用 whole 对齐个人 bot，其它车道保留 latest。 */
   progressBodyMode?: ProgressBodyMode;
   /** done 时跳过尾沿节流并先发最新进度；仅官方 Telegram 车道启用。 */

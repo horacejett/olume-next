@@ -11787,6 +11787,34 @@
     "close": "Close"
   },
   "imBot": {
+    "text": {
+      "shared": {
+        "activity": {
+          "working": "⚙️ Working · {{elapsed}}{{rate}}",
+          "workingSteps_one": "⚙️ Working · {{count}} step · {{elapsed}}{{rate}}",
+          "workingSteps_other": "⚙️ Working · {{count}} steps · {{elapsed}}{{rate}}",
+          "earlierSteps_one": "… {{count}} earlier step not shown",
+          "earlierSteps_other": "… {{count}} earlier steps not shown",
+          "recordTitle_one": "Activity log · {{count}} step · {{elapsed}}",
+          "recordTitle_other": "Activity log · {{count}} steps · {{elapsed}}",
+          "planOmittedBefore_one": "… {{count}} earlier step hidden",
+          "planOmittedBefore_other": "… {{count}} earlier steps hidden",
+          "planOmittedAfter_one": "… {{count}} more step hidden",
+          "planOmittedAfter_other": "… {{count}} more steps hidden",
+          "planRecordTitle": "Activity log · {{completed}}/{{total}} · {{elapsed}}",
+          "recordTitleWithPlan_one": "Activity log · {{completed}}/{{total}} · {{count}} step · {{elapsed}}",
+          "recordTitleWithPlan_other": "Activity log · {{completed}}/{{total}} · {{count}} steps · {{elapsed}}"
+        },
+        "takeover": {
+          "summaryFailedThread": "_(Couldn't load the recap. Just send a message in this thread to keep going.)_",
+          "summaryFailed": "_(Couldn't load the recap. Just send a message to keep going.)_",
+          "lastMessage": "Last handled message: {{text}}",
+          "movedAway": "📦 This session moved to {{name}} and continues there. Control from this chat has ended; new messages here no longer go to it.",
+          "movingAway": "📦 This session is moving to {{name}} right now and takes no messages until the move ends. Try again in a moment.",
+          "anotherComputer": "another computer"
+        }
+      }
+    },
     "conflictDialog": {
       "title": "This {{service}} Bot App is already in use",
       "bodyPrefix": "The current App",
@@ -18807,7 +18835,44 @@
     "playVideo": "Play video",
     "openVideoSource": "Open original video",
     "calculationUnavailable": "Unable to calculate this value.",
-    "incomplete": "Some content could not be displayed."
+    "incomplete": "Some content could not be displayed.",
+    "rejection": {
+      "line": "Line {{line}}",
+      "invalid": "Invalid {{field}}",
+      "missing": "Missing {{field}}",
+      "limit": "{{field}} limit exceeded",
+      "duplicate": "Duplicate {{field}}",
+      "more": "Additional rejected lines: {{count}}"
+    },
+    "run": "Run",
+    "callDone": "Submitted",
+    "callUnavailable": "This button's action is unavailable. Ask the assistant to check it.",
+    "callFailed": "Didn't go through. Your entries are kept; try again.",
+    "callNeedsDesktopUpdate": "Update OLUME on the computer running this session to use this button.",
+    "resultTooLarge": "Done, but the result is too large to show here.",
+    "addRow": "Add row",
+    "removeRow": "Remove row",
+    "step": {
+      "done": "done",
+      "current": "in progress",
+      "pending": "not started",
+      "failed": "failed"
+    },
+    "annotate": {
+      "select": "Select",
+      "pan": "Move view",
+      "point": "Point",
+      "box": "Box",
+      "brush": "Brush",
+      "arrow": "Arrow",
+      "undo": "Undo",
+      "redo": "Redo",
+      "remove": "Delete mark",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "fit": "Fit to view",
+      "imageUnavailable": "This image isn't available."
+    }
   },
   "forwardedRequest": {
     "sourcePresent": "[Source] The host preserved the user’s original words as request background, without changes. The current request is in the Agent supplement.",

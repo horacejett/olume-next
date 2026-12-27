@@ -11751,6 +11751,34 @@
     "close": "关闭"
   },
   "imBot": {
+    "text": {
+      "shared": {
+        "activity": {
+          "working": "⚙️ 工作中 · {{elapsed}}{{rate}}",
+          "workingSteps_one": "⚙️ 工作中 · {{count}} 项 · {{elapsed}}{{rate}}",
+          "workingSteps_other": "⚙️ 工作中 · {{count}} 项 · {{elapsed}}{{rate}}",
+          "earlierSteps_one": "… 更早的 {{count}} 项未列出",
+          "earlierSteps_other": "… 更早的 {{count}} 项未列出",
+          "recordTitle_one": "过程记录 · {{count}} 项 · {{elapsed}}",
+          "recordTitle_other": "过程记录 · {{count}} 项 · {{elapsed}}",
+          "planOmittedBefore_one": "… 前面还有 {{count}} 项",
+          "planOmittedBefore_other": "… 前面还有 {{count}} 项",
+          "planOmittedAfter_one": "… 后面还有 {{count}} 项",
+          "planOmittedAfter_other": "… 后面还有 {{count}} 项",
+          "planRecordTitle": "过程记录 · {{completed}}/{{total}} · {{elapsed}}",
+          "recordTitleWithPlan_one": "过程记录 · {{completed}}/{{total}} · {{count}} 项 · {{elapsed}}",
+          "recordTitleWithPlan_other": "过程记录 · {{completed}}/{{total}} · {{count}} 项 · {{elapsed}}"
+        },
+        "takeover": {
+          "summaryFailedThread": "_(回顾失败了，在这个话题里直接发消息接着聊就行)_",
+          "summaryFailed": "_(回顾失败了，直接发消息接着聊就行)_",
+          "lastMessage": "最后一条处理的消息为：{{text}}",
+          "movedAway": "📦 这个任务已移到「{{name}}」继续，这里的接管已结束，之后的消息不会再发给它。",
+          "movingAway": "📦 这个任务正在移到「{{name}}」，移动结束前不接收消息，请稍后再试。",
+          "anotherComputer": "另一台电脑"
+        }
+      }
+    },
     "conflictDialog": {
       "title": "该 {{service}} 机器人 App 已被占用",
       "bodyPrefix": "当前 App",
@@ -18726,7 +18754,44 @@
     "playVideo": "播放视频",
     "openVideoSource": "打开原视频",
     "calculationUnavailable": "此项暂时无法计算。",
-    "incomplete": "部分内容未能显示。"
+    "incomplete": "部分内容未能显示。",
+    "rejection": {
+      "line": "第 {{line}} 行",
+      "invalid": "{{field}} 无效",
+      "missing": "缺少 {{field}}",
+      "limit": "超出 {{field}} 限制",
+      "duplicate": "{{field}} 重复",
+      "more": "另有 {{count}} 行未能解析"
+    },
+    "run": "执行",
+    "callDone": "已提交",
+    "callUnavailable": "这个按钮的操作无法使用，请让助手检查。",
+    "callFailed": "没有成功，填写内容已保留，可以重试。",
+    "callNeedsDesktopUpdate": "请先更新运行这个任务的电脑上的 OLUME，再使用这个按钮。",
+    "resultTooLarge": "已执行，但结果太大，这里显示不下。",
+    "addRow": "添加一行",
+    "removeRow": "删除这一行",
+    "step": {
+      "done": "已完成",
+      "current": "进行中",
+      "pending": "未开始",
+      "failed": "未通过"
+    },
+    "annotate": {
+      "select": "选择",
+      "pan": "移动画面",
+      "point": "打点",
+      "box": "框选",
+      "brush": "画笔",
+      "arrow": "箭头",
+      "undo": "撤销",
+      "redo": "重做",
+      "remove": "删除标注",
+      "zoomIn": "放大",
+      "zoomOut": "缩小",
+      "fit": "适应窗口",
+      "imageUnavailable": "这张图片无法显示。"
+    }
   },
   "forwardedRequest": {
     "sourcePresent": "[来源] 用户原话由宿主原样保留，作为请求背景；当前请求在 Agent补充。",

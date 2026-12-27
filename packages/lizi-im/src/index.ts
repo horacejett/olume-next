@@ -40,6 +40,8 @@ export type {
   StreamingTextHandle,
   StreamingReplaceOptions,
   StreamingProcessRecord,
+  StreamingPlanItem,
+  StreamingPlanSnapshot,
   SendFileResult,
 } from './types.js';
 

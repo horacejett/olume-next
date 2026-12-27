@@ -11752,6 +11752,34 @@
     "close": "닫기"
   },
   "imBot": {
+    "text": {
+      "shared": {
+        "activity": {
+          "working": "⚙️ 작업 중 · {{elapsed}}{{rate}}",
+          "workingSteps_one": "⚙️ 작업 중 · {{count}}개 · {{elapsed}}{{rate}}",
+          "workingSteps_other": "⚙️ 작업 중 · {{count}}개 · {{elapsed}}{{rate}}",
+          "earlierSteps_one": "… 이전 {{count}}개 항목은 표시하지 않았습니다",
+          "earlierSteps_other": "… 이전 {{count}}개 항목은 표시하지 않았습니다",
+          "recordTitle_one": "진행 기록 · {{count}}개 · {{elapsed}}",
+          "recordTitle_other": "진행 기록 · {{count}}개 · {{elapsed}}",
+          "planOmittedBefore_one": "… 이전 {{count}}개 항목 숨김",
+          "planOmittedBefore_other": "… 이전 {{count}}개 항목 숨김",
+          "planOmittedAfter_one": "… 이후 {{count}}개 항목 숨김",
+          "planOmittedAfter_other": "… 이후 {{count}}개 항목 숨김",
+          "planRecordTitle": "진행 기록 · {{completed}}/{{total}} · {{elapsed}}",
+          "recordTitleWithPlan_one": "진행 기록 · {{completed}}/{{total}} · {{count}}개 · {{elapsed}}",
+          "recordTitleWithPlan_other": "진행 기록 · {{completed}}/{{total}} · {{count}}개 · {{elapsed}}"
+        },
+        "takeover": {
+          "summaryFailedThread": "_(요약을 불러오지 못했습니다. 이 스레드에서 바로 메시지를 보내면 이어서 대화할 수 있어요)_",
+          "summaryFailed": "_(요약을 불러오지 못했습니다. 바로 메시지를 보내면 이어서 대화할 수 있어요)_",
+          "lastMessage": "마지막으로 처리한 메시지: {{text}}",
+          "movedAway": "📦 이 작업은 {{name}}(으)로 옮겨져 그곳에서 계속됩니다. 이 채팅에서의 제어는 끝났으며, 여기 보내는 메시지는 더 이상 전달되지 않습니다.",
+          "movingAway": "📦 이 작업은 지금 {{name}}(으)로 옮겨지는 중이라 이동이 끝날 때까지 메시지를 받지 않습니다. 잠시 후 다시 시도하세요.",
+          "anotherComputer": "다른 컴퓨터"
+        }
+      }
+    },
     "conflictDialog": {
       "title": "이 {{service}} Bot App은 이미 사용 중입니다",
       "bodyPrefix": "현재 App",
@@ -18727,7 +18755,44 @@
     "playVideo": "동영상 재생",
     "openVideoSource": "원본 동영상 열기",
     "calculationUnavailable": "이 값을 계산할 수 없습니다.",
-    "incomplete": "일부 내용을 표시하지 못했습니다."
+    "incomplete": "일부 내용을 표시하지 못했습니다.",
+    "rejection": {
+      "line": "{{line}}행",
+      "invalid": "잘못된 {{field}}",
+      "missing": "{{field}} 누락",
+      "limit": "{{field}} 한도 초과",
+      "duplicate": "{{field}} 중복",
+      "more": "그 밖에 거부된 줄 수: {{count}}"
+    },
+    "run": "실행",
+    "callDone": "제출됨",
+    "callUnavailable": "이 버튼의 작업을 사용할 수 없습니다. 어시스턴트에게 확인을 요청하세요.",
+    "callFailed": "처리되지 않았습니다. 입력한 내용은 그대로 있으니 다시 시도하세요.",
+    "callNeedsDesktopUpdate": "이 버튼을 사용하려면 이 작업을 실행하는 컴퓨터의 OLUME를 업데이트하세요.",
+    "resultTooLarge": "실행했지만 결과가 너무 커서 여기에 표시할 수 없습니다.",
+    "addRow": "행 추가",
+    "removeRow": "이 행 삭제",
+    "step": {
+      "done": "완료",
+      "current": "진행 중",
+      "pending": "시작 전",
+      "failed": "반려"
+    },
+    "annotate": {
+      "select": "선택",
+      "pan": "화면 이동",
+      "point": "점",
+      "box": "영역",
+      "brush": "브러시",
+      "arrow": "화살표",
+      "undo": "실행 취소",
+      "redo": "다시 실행",
+      "remove": "주석 삭제",
+      "zoomIn": "확대",
+      "zoomOut": "축소",
+      "fit": "창에 맞추기",
+      "imageUnavailable": "이 이미지를 표시할 수 없습니다."
+    }
   },
   "forwardedRequest": {
     "sourcePresent": "[출처] 호스트가 사용자 원문을 요청의 배경으로 그대로 보존했습니다. 현재 요청은 Agent 보충에 있습니다.",

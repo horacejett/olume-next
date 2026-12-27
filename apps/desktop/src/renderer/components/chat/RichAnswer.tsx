@@ -1,3 +1,4 @@
+import '@/styles/chatContentDirection.css';
 import {
   Mail,
   CalendarDays,
@@ -11,6 +12,7 @@ import {
   Image,
   Users,
   Star,
+  Plus,
   X,
   Maximize2,
   ExternalLink,
@@ -21,15 +23,15 @@ import {
   Fragment,
   cloneElement,
   createContext,
-  useContext,
-  useId,
-  createElement,
   isValidElement,
   type ReactElement,
   useMemo,
+  useContext,
+  useId,
   useRef,
   useState,
   useEffect,
+  useLayoutEffect,
   useSyncExternalStore,
   type ReactNode,
   type CSSProperties,
@@ -38,17 +40,33 @@ import { useTranslation } from 'react-i18next';
 import {
   richVisualStyle,
   richColor,
-  richVector,
   RichAnswerStream,
   RichInteractionMemory,
   RichSubmissionController,
+  RichCallController,
   richSendPreview,
-  richOpenTarget,
+  richCallPreview,
+  richCallOptions,
+  richTableColumns,
+  richTableRows,
+  richSteps,
+  richDisplay,
+  richAwaitedResults,
+  richReadsAwaited,
+  type RichCallIssue,
+  type RichCallRequest,
+  type RichData,
+  type RichStepStatus,
   RICH_EXPRESSION_ARGUMENT_LIMIT,
+  RICH_WIDTH,
   type RichSendIssue,
   richAction,
   richChart,
   richLinePlot,
+  richWithWidth,
+  richLaidOut,
+  richShownLayout,
+  richHidden,
   richResolvedValues,
   richCalculationUnavailable,
   richLabel,
@@ -59,38 +77,34 @@ import {
   richString,
   type RichNode,
   type RichPalette,
-  type RichValue,
+  richNumberInput,
+  richRepeat,
+  richRepeatScope,
+  richOpenTarget,
+  richSafeUrl,
+  richMediaSource,
+  richMarksValue,
+  type RichValues,
 } from '@cindy/maker-shared/rich-answer';
-import { useAuth } from '@/contexts/AuthContext';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Slider } from '@/components/ui/slider';
+import { RichAnnotate, type RichImageResolver } from './RichAnnotate';
+import { RICH_ANSWER_PALETTE, RichVectorSvg } from './RichVectorSvg';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { useAuth } from '@/contexts/AuthContext';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input, Textarea } from '@/components/ui/input';
+import { Slider } from '@/components/ui/slider';
+import { TrackbarRow } from '@/components/ui/trackbar-row';
 import { useSessionQuickSend } from './SessionQuickSendContext';
 import './rich-answer.css';
 
-/**
- * A component image whose managed media address is a placeholder or truncated: it renders
- * the invalid-image status instead of an image.
- * Both media namespaces are served by the Desktop protocol; reloading such a
- * reference cannot recover the existing image.
- */
-function isInvalidRichImageSource(source: string): boolean {
+export function isInvalidRichImageSource(source: string): boolean {
   return /^cindy-media:/i.test(source)
     && !/^cindy-media:\/\/blobs\/[a-f0-9]{64}\.[a-zA-Z0-9]+$/.test(source)
     && !/^cindy-media:\/\/client-wallpaper\/[a-f0-9]{64}\.(webp|mp4)$/.test(source);
 }
 
-/** Answer colors use theme tokens and follow the mode without re-rendering. */
-const palette: RichPalette = {
-  primary: 'var(--text-primary)',
-  secondary: 'var(--text-secondary)',
-  tertiary: 'var(--text-tertiary)',
-  success: 'var(--status-success)',
-  warning: 'var(--warning-fg)',
-  danger: 'var(--error-fg)',
-  border: 'var(--border-default)',
-};
+const palette: RichPalette = RICH_ANSWER_PALETTE;
 const answerIcons = {
   mail: Mail,
   calendar: CalendarDays,
@@ -118,12 +132,78 @@ const memory = new RichInteractionMemory({
   },
 });
 const submissions = new RichSubmissionController(memory);
+const calls = new RichCallController(memory);
 
-/** A part the answer marks `expand:true` can open over the window. Like every modal it
- * closes with its close button or Esc, not a click outside (DESIGN.md §4 Dialog & Modal). */
-function RichExpandable({ label, body, children }: { label: string; body: ReactNode; children: ReactNode }) {
+function RichCallAction({ node, request, issue, stateKey, receiptKey, ready }: {
+  node: RichNode; request?: RichCallRequest; issue?: RichCallIssue; stateKey: string; receiptKey: string; ready: boolean;
+}) {
+  const { t } = useTranslation();
+  const caller = useSessionQuickSend()?.callPlugin;
+  const state = useSyncExternalStore(calls.subscribe, () => calls.state(receiptKey, request));
+  const { result, once } = richCallOptions(node);
+  const busy = state.status === 'calling';
+  const spent = once && state.status === 'done';
+  const disabled = !ready || !caller || !request || busy || spent;
+  return <div className="rich-answer-layout rich-answer-stack rich-answer-send">
+    <Button type="button" variant="secondary" className="rich-answer-button" loading={busy} disabled={disabled}
+      onClick={() => {
+        if (disabled || !request || !caller) return;
+        void calls.call(receiptKey, { stateKey, result, once }, request, caller);
+      }}>
+      {spent ? t('richAnswer.callDone') : richString(node, 'label', richString(node, 'text')) || t('richAnswer.run')}
+    </Button>
+    {ready && caller && issue && <p className="rich-answer-caption" role="status">
+      {t(`richAnswer.${issue}`, { limit: RICH_EXPRESSION_ARGUMENT_LIMIT })}
+    </p>}
+    {(state.status === 'failed' || state.errorCode) && <p className="rich-answer-caption" role="alert">
+      {state.error ?? t(`richAnswer.${state.errorCode ?? 'callFailed'}`)}
+    </p>}
+  </div>;
+}
+
+const STEP_ICONS: Record<RichStepStatus, ReactNode> = {
+  done: <Check size={12} strokeWidth={2.25} aria-hidden="true" />,
+  current: <span className="rich-answer-step-dot" aria-hidden="true" />,
+  pending: null,
+  failed: <X size={12} strokeWidth={2.25} aria-hidden="true" />,
+};
+
+const SHOWN_LAYOUT_KINDS = new Set(['stack', 'row', 'grid', 'group', 'tabs']);
+
+function useAnswerWidth(): [number | undefined, (element: HTMLDivElement | null) => void] {
+  const [width, setWidth] = useState<number>();
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!element) return;
+    const measure = () => setWidth(element.clientWidth || undefined);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
+    const scheduleMeasure = () => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        measure();
+        return;
+      }
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [element]);
+  return [width, setElement];
+}
+
+function RichExpandable({ label, body, children }: { label: string; body: (width?: number) => ReactNode; children: ReactNode }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [width, measure] = useAnswerWidth();
   return (
     <div className="rich-answer-expandable">
       {children}
@@ -147,7 +227,7 @@ function RichExpandable({ label, body, children }: { label: string; body: ReactN
                   </Button>
                 </Dialog.Close>
               </div>
-              <div className="rich-answer rich-answer-expanded-body">{open && body}</div>
+              <div ref={measure} className="rich-answer rich-answer-expanded-body">{open && body(width)}</div>
             </Dialog.Content>
           </Dialog.Overlay>
         </Dialog.Portal>
@@ -156,8 +236,6 @@ function RichExpandable({ label, body, children }: { label: string; body: ReactN
   );
 }
 
-/** Long messages (annotation coordinates, pasted lists) fold to four lines; the full
- * text stays one click away, so the user still sees exactly what will be sent. */
 function RichSendPreview({ text, id }: { text: string; id?: string }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLParagraphElement>(null);
@@ -200,7 +278,6 @@ function RichSendPreview({ text, id }: { text: string; id?: string }) {
 const SendChoiceGroup = createContext(false);
 
 function ChoiceLabel({ text }: { text: string }) {
-  // Break long identifiers at word boundaries before splitting a word mid-letter.
   const words = text.split(/(?<=[a-z0-9])(?=[A-Z])/);
   return <span className="rich-answer-choice-label">{words.map((word, index) => (
     <Fragment key={index}>{index > 0 && <wbr />}{word}</Fragment>
@@ -238,18 +315,19 @@ function RichSendAction({ node, text, issue, receiptKey, ready, style }: {
     {choice ? <div className="rich-answer-choice-details">{preview}{messages}</div> : messages}
   </div>;
 }
-/** Component identities and user input survive content patches; no generated HTML executes. */
 export function RichAnswer({
   source,
   complete,
   stateKey,
   renderMarkdown,
   renderMedia,
+  resolveImage,
 }: {
   source: string;
   complete: boolean;
   stateKey: string;
   renderMedia?: (node: RichNode) => ReactNode;
+  resolveImage?: RichImageResolver;
   renderMarkdown: (source: string, id: string) => ReactNode;
 }) {
   const { user } = useAuth();
@@ -261,6 +339,7 @@ export function RichAnswer({
       stateKey={`${user?.id ?? 'signed-out'}:${stateKey}`}
       renderMarkdown={renderMarkdown}
       renderMedia={renderMedia}
+      resolveImage={resolveImage}
     />
   );
 }
@@ -270,11 +349,13 @@ function RichAnswerDocument({
   stateKey,
   renderMarkdown,
   renderMedia,
+  resolveImage,
 }: {
   source: string;
   complete: boolean;
   stateKey: string;
   renderMedia?: (node: RichNode) => ReactNode;
+  resolveImage?: RichImageResolver;
   renderMarkdown: (source: string, id: string) => ReactNode;
 }) {
   const { t } = useTranslation();
@@ -290,15 +371,22 @@ function RichAnswerDocument({
       void memory.flush();
     };
   }, []);
-  const values = richResolvedValues(doc, edited);
-  const change = (key: string, v: RichValue) => memory.set(stateKey, { [key]: v });
-  const apply = (node: RichNode) => memory.set(stateKey, richAction(node, values));
-  const render = (id: string): ReactNode => {
-    const node = doc.nodes.get(id);
-    if (!node) return null;
-    const content = renderContent(id);
-    const result = node.kind === 'button' && node.props.expand === true
-      ? <RichExpandable label={richString(node, 'label')} body={content}>{content}</RichExpandable>
+  const mayReadWidth = useMemo(() => source.includes(RICH_WIDTH) || source.includes('\\u'), [source]);
+  const [answerWidth, measureAnswer] = useAnswerWidth();
+  const rootValues = richResolvedValues(doc, mayReadWidth ? richWithWidth(edited, answerWidth) : edited);
+  const change = (key: string, v: RichData) => memory.set(stateKey, { [key]: v });
+  const nodeAt = (id: string, values: RichValues): RichNode | undefined => {
+    const found = doc.nodes.get(id);
+    return found && richLaidOut(found, values);
+  };
+  const awaited = richAwaitedResults(doc, rootValues);
+  const apply = (node: RichNode, values: RichValues) => memory.set(stateKey, richAction(node, values));
+  const render = (id: string, values: RichValues = rootValues, path = ''): ReactNode => {
+    const node = nodeAt(id, values);
+    if (!node || richHidden(node)) return null;
+    const content = renderContent(id, values, path);
+    const result = node.props.expand === true && isValidElement(content)
+      ? <RichExpandable label={richString(node, 'label')} body={(width) => renderContent(id, richWithWidth(values, width), path)}>{content}</RichExpandable>
       : content;
     const visual = richVisualStyle(node, palette);
     if (!isValidElement(result) || !Object.keys(visual).length) return result;
@@ -306,7 +394,6 @@ function RichAnswerDocument({
     const media = ['image', 'video', 'audio'].includes(node.kind);
     const box = { ...visual };
     if (media) for (const key of ['height', 'minHeight', 'maxHeight']) delete box[key];
-    // The same answer is read on phones: fixed widths never exceed the available width.
     if (typeof box.width === 'number' && box.maxWidth === undefined) box.maxWidth = '100%';
     if (typeof box.minWidth === 'number') box.minWidth = `min(${box.minWidth}px, 100%)`;
     const variables: Record<string, string | number> = {};
@@ -329,16 +416,18 @@ function RichAnswerDocument({
       } as CSSProperties,
     });
   };
-  const renderContent = (id: string): ReactNode => {
-    const node = doc.nodes.get(id);
-    if (!node) return null;
+  const renderContent = (id: string, values: RichValues, path: string): ReactNode => {
+    const found = nodeAt(id, values);
+    if (!found || richHidden(found)) return null;
+    const node = SHOWN_LAYOUT_KINDS.has(found.kind) ? richShownLayout(found, (child) => {
+      const shown = nodeAt(child, values);
+      return !!shown && richHidden(shown);
+    }) : found;
     const imageSource = node.kind === 'image' ? richString(node, 'src').trim() : '';
-    // Managed blob addresses contain a complete fingerprint. Reloading a
-    // placeholder or truncated reference cannot recover the existing image.
     if (isInvalidRichImageSource(imageSource)) {
       const message = t('richAnswer.requestImageAgainMessage', {
         name: JSON.stringify(richString(node, 'alt', id)),
-        source: JSON.stringify(imageSource.replace(/^cindy-media:\/*/i, '') || id),
+        source: JSON.stringify(imageSource),
       });
       return <div data-rich-node={id} className="rich-answer-layout rich-answer-stack" style={{ overflowWrap: 'anywhere' }}>
         <p className="rich-answer-caption" role="status">{complete ? t('richAnswer.invalidImageReference') : '…'}</p>
@@ -350,6 +439,7 @@ function RichAnswerDocument({
         {richString(node, 'caption') && <p className="rich-answer-caption">{richString(node, 'caption')}</p>}
       </div>;
     }
+    if (richReadsAwaited(node, awaited)) return null;
     if (richCalculationUnavailable(node, values))
       return (
         <p className="rich-answer-caption" role="status">
@@ -358,16 +448,20 @@ function RichAnswerDocument({
       );
     const bind = richString(node, 'bind', id),
       label = richString(node, 'label');
-    const children = node.children.map((child) => <Fragment key={child}>{render(child)}</Fragment>);
-    if (['image', 'video', 'audio'].includes(node.kind) && renderMedia)
+    const children = node.children.map((child) => <Fragment key={child}>{render(child, values, path)}</Fragment>);
+    if (['image', 'video', 'audio'].includes(node.kind) && renderMedia) {
+      const dynamic = node.props.src !== null && typeof node.props.src === 'object';
+      const src = dynamic ? richMediaSource(node, values) : null;
+      if (dynamic && !src) return null;
       return (
         <div className="rich-answer-content rich-answer-media">
-          {renderMedia(node)}
+          {renderMedia(dynamic ? { ...node, props: { ...node.props, src } } : node)}
           {richString(node, 'caption') && (
             <div className="rich-answer-caption">{richString(node, 'caption')}</div>
           )}
         </div>
       );
+    }
     const md = richMarkdown(node);
     if (md !== null)
       return (
@@ -379,23 +473,8 @@ function RichAnswerDocument({
         </div>
       );
     switch (node.kind) {
-      case 'svg': {
-        const vector = richVector(node, palette);
-        return (
-          <svg
-            role="img"
-            aria-label={label || richString(node, 'alt')}
-            viewBox={vector.viewBox}
-            // Unpainted shapes take the host text color instead of SVG's default black.
-            style={{ width: '100%', height: 'auto', display: 'block', fill: 'currentColor' }}
-          >
-            {vector.shapes.map(({ type, props: { fill, stroke, ...props }, text }, index) =>
-              // Theme tokens only resolve as CSS, not as SVG presentation attributes.
-              createElement(type, { ...props, style: { fill, stroke }, key: index }, text),
-            )}
-          </svg>
-        );
-      }
+      case 'svg':
+        return <RichVectorSvg node={node} label={label || richString(node, 'alt')} />;
       case 'heading':
         return <h3 className="rich-answer-heading">{richLabel(node, values)}</h3>;
       case 'text':
@@ -428,7 +507,7 @@ function RichAnswerDocument({
       case 'grid':
       case 'group': {
         const choices = (node.kind === 'row' || node.kind === 'grid') && node.children.length > 1 && node.children.every(child => {
-          const item = doc.nodes.get(child);
+          const item = nodeAt(child, values);
           return item?.kind === 'button' && 'send' in item.props && !('open' in item.props || 'call' in item.props);
         });
         return (
@@ -463,15 +542,16 @@ function RichAnswerDocument({
       case 'range': {
         const range = richRange(node, values[bind]);
         return (
-          <div className="rich-answer-control">
-            <div className="rich-answer-control-label">
-              <span>{label}</span>
-              <output>
-                {range.value}
-                {richString(node, 'suffix')}
+          <TrackbarRow
+            label={label}
+            value={
+              <output className="w-[min(10ch,30cqi)] min-w-0 text-right tabular-nums">
+                {range.value}{richString(node, 'suffix')}
               </output>
-            </div>
+            }
+          >
             <Slider
+              data-chat-copy-exclude
               aria-label={label}
               min={range.min}
               max={range.max}
@@ -479,22 +559,37 @@ function RichAnswerDocument({
               value={[range.value]}
               onValueChange={(v) => change(bind, v[0])}
             />
-          </div>
+          </TrackbarRow>
         );
       }
-      case 'input':
+      case 'input': {
+        const type = richString(node, 'type');
+        const current = richDisplayValue(values[bind]);
         return (
           <label className="rich-answer-control">
             {label}
-            <Input
-              aria-label={label}
-              value={String(values[bind] ?? '')}
-              placeholder={richString(node, 'placeholder')}
-              maxLength={4096}
-              onChange={(value) => change(bind, value)}
-            />
+            {type === 'textarea' ? (
+              <Textarea
+                aria-label={label}
+                value={current}
+                placeholder={richString(node, 'placeholder')}
+                maxLength={4096}
+                rows={3}
+                onChange={(value) => change(bind, value)}
+              />
+            ) : (
+              <Input
+                aria-label={label}
+                type={type === 'number' || type === 'date' ? type : 'text'}
+                value={current}
+                placeholder={richString(node, 'placeholder')}
+                maxLength={4096}
+                onChange={(value) => change(bind, type === 'number' ? richNumberInput(value) : value)}
+              />
+            )}
           </label>
         );
+      }
       case 'check':
         return (
           <label className="rich-answer-check">
@@ -515,9 +610,11 @@ function RichAnswerDocument({
               value={String(values[bind] ?? '')}
               onChange={(event) => change(bind, event.target.value)}
             >
-              <option value="" disabled>
-                {richString(node, 'placeholder', label)}
-              </option>
+              {!richOptions(node).some((option) => option.value === '') && (
+                <option value="" disabled>
+                  {richString(node, 'placeholder', label)}
+                </option>
+              )}
               {richOptions(node).map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
@@ -537,22 +634,26 @@ function RichAnswerDocument({
             </Button>
           );
         }
+        if (Object.prototype.hasOwnProperty.call(node.props, 'call'))
+          return <RichCallAction node={node} {...richCallPreview(node, values)} stateKey={stateKey} receiptKey={`${stateKey}:call:${id}${path}`} ready={complete && !doc.issues} />;
         if (Object.prototype.hasOwnProperty.call(node.props, 'send'))
-          return <RichSendAction node={node} {...richSendPreview(node, values)} receiptKey={`${stateKey}:sent:${id}`} ready={complete && !doc.issues} />;
+          return <RichSendAction node={node} {...richSendPreview(node, values)} receiptKey={`${stateKey}:sent:${id}${path}`} ready={complete && !doc.issues} />;
         return (
-          <Button type="button" variant="secondary" tone="quiet" className="rich-answer-button" onClick={() => apply(node)}>
+          <Button type="button" variant="secondary" tone="quiet" className="rich-answer-button" onClick={() => apply(node, values)}>
             {label || richString(node, 'text')}
           </Button>
         );
       case 'form':
+        if (Object.prototype.hasOwnProperty.call(node.props, 'call'))
+          return <div className="rich-answer-layout rich-answer-stack">{children}<RichCallAction node={node} {...richCallPreview(node, values)} stateKey={stateKey} receiptKey={`${stateKey}:call:${id}${path}`} ready={complete && !doc.issues} /></div>;
         if (Object.prototype.hasOwnProperty.call(node.props, 'send'))
-          return <div className="rich-answer-layout rich-answer-stack">{children}<RichSendAction node={node} {...richSendPreview(node, values)} receiptKey={`${stateKey}:sent:${id}`} ready={complete && !doc.issues} /></div>;
+          return <div className="rich-answer-layout rich-answer-stack">{children}<RichSendAction node={node} {...richSendPreview(node, values)} receiptKey={`${stateKey}:sent:${id}${path}`} ready={complete && !doc.issues} /></div>;
         return (
           <form
             className="rich-answer-layout rich-answer-stack"
             onSubmit={(event) => {
               event.preventDefault();
-              apply(node);
+              apply(node, values);
             }}
           >
             {children}
@@ -599,9 +700,122 @@ function RichAnswerDocument({
             </div>
             {node.children.map((child) => (
               <div key={child} role="tabpanel" hidden={selected !== child}>
-                {render(child)}
+                {render(child, values, path)}
               </div>
             ))}
+          </div>
+        );
+      }
+      case 'repeat': {
+        const { items, as } = richRepeat(node, values);
+        if (!items.length) return label ? <p className="rich-answer-caption">{richString(node, 'empty') || label}</p> : null;
+        return (
+          <div data-rich-node={id} className="rich-answer-layout rich-answer-stack rich-answer-repeat">
+            {label && <div className="rich-answer-caption">{label}</div>}
+            {items.map((item, index) => {
+              const scope = richRepeatScope(values, as, item, index, items.length);
+              return (
+                <div key={index} className="rich-answer-layout rich-answer-stack rich-answer-repeat-item">
+                  {node.children.map((child) => <Fragment key={child}>{render(child, scope, `${path}#${index}`)}</Fragment>)}
+                </div>
+              );
+            })}
+          </div>
+        );
+      }
+      case 'annotate':
+        return <RichAnnotate node={node} src={richMediaSource(node, values)} value={values[bind]} resolveImage={resolveImage}
+          onChange={(marks) => change(bind, richMarksValue(marks))} />;
+      case 'badge':
+        return <Badge size="md" className="rich-answer-badge">{richLabel(node, values)}</Badge>;
+      case 'steps': {
+        const steps = richSteps(node, values);
+        return (
+          <figure className="rich-answer-steps-figure">
+            {label && <figcaption>{label}</figcaption>}
+            <ol className="rich-answer-steps" data-direction={richString(node, 'direction') === 'row' ? 'row' : undefined}>
+              {steps.map((step, index) => (
+                <li key={index} data-status={step.status} aria-current={step.status === 'current' ? 'step' : undefined}>
+                  <span className="rich-answer-step-mark">{STEP_ICONS[step.status]}</span>
+                  <div className="rich-answer-step-body">
+                    <span className="rich-answer-step-label">
+                      {step.label}
+                      <span className="sr-only">{`, ${t(`richAnswer.step.${step.status}`)}`}</span>
+                    </span>
+                    {step.detail && <span className="rich-answer-caption">{step.detail}</span>}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </figure>
+        );
+      }
+      case 'table': {
+        const columns = richTableColumns(node);
+        const rows = richTableRows(node, values);
+        const editable = typeof node.props.bind === 'string';
+        const computed = new Set(columns.filter((column) => column.value !== undefined).map((column) => column.key));
+        const numeric = new Set(columns.filter((column) => !(editable && column.input) &&
+          rows.length > 0 && rows.every((row) => typeof cellOf(row, column.key) === 'number' || cellOf(row, column.key) === undefined)).map((column) => column.key));
+        const raw = () => rows.map((row) => Object.fromEntries(Object.entries(row as Record<string, RichData>).filter(([key]) => !computed.has(key))));
+        const setCell = (index: number, key: string, v: RichData) =>
+          change(bind, raw().map((row, i) => (i === index ? { ...row, [key]: v } : row)));
+        return (
+          <div className="rich-answer-table-block">
+            {label && <div className="rich-answer-caption">{label}</div>}
+            <table className="rich-answer-table" data-editable={editable || undefined}>
+              <thead>
+                <tr>
+                  {columns.map((column) => <th key={column.key} data-numeric={numeric.has(column.key) || undefined} scope="col">{column.label}</th>)}
+                  {editable && <th aria-hidden="true" />}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => (
+                  <tr key={index}>
+                    {columns.map((column) => {
+                      const cell = cellOf(row, column.key);
+                      const input = editable && column.input && !computed.has(column.key);
+                      return (
+                        <td key={column.key} data-label={column.label} data-numeric={numeric.has(column.key) || undefined}>
+                          {!input ? (column.link && richSafeUrl(cellOf(row, column.link))
+                            ? <a href={richSafeUrl(cellOf(row, column.link))} className="rich-answer-link"
+                                onClick={(event) => { event.preventDefault(); void window.electronAPI.openExternal(richSafeUrl(cellOf(row, column.link!))!); }}>
+                                {richDisplay(cell) || richSafeUrl(cellOf(row, column.link))}
+                              </a>
+                            : richDisplay(cell)) : column.input === 'select' ? (
+                            <select className="rich-answer-select" aria-label={column.label} value={richDisplayValue(cell)}
+                              onChange={(event) => setCell(index, column.key, event.target.value)}>
+                              <option value="" disabled>{column.label}</option>
+                              {column.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                            </select>
+                          ) : (
+                            <Input size="sm" aria-label={column.label} type={column.input === 'number' || column.input === 'date' ? column.input : 'text'}
+                              value={richDisplayValue(cell)} maxLength={1024}
+                              onChange={(v) => setCell(index, column.key, column.input === 'number' ? richNumberInput(v) : v)} />
+                          )}
+                        </td>
+                      );
+                    })}
+                    {editable && (
+                      <td className="rich-answer-table-action">
+                        <Button type="button" variant="secondary" tone="quiet" size="md" compact aria-label={t('richAnswer.removeRow')}
+                          title={t('richAnswer.removeRow')} onClick={() => change(bind, raw().filter((_, i) => i !== index))}>
+                          <X size={14} aria-hidden="true" />
+                        </Button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {editable && rows.length < 200 && (
+              <Button type="button" variant="secondary" tone="quiet" className="rich-answer-button rich-answer-table-add"
+                onClick={() => change(bind, [...raw(), {}])}>
+                <Plus size={14} aria-hidden="true" />
+                <span className="rich-answer-button-label">{richString(node, 'addLabel') || t('richAnswer.addRow')}</span>
+              </Button>
+            )}
           </div>
         );
       }
@@ -630,7 +844,7 @@ function RichAnswerDocument({
                       <dd>{item.value}</dd>
                     </div>
                     {richString(node, 'variant') !== 'line' && (
-                      <div className="rich-answer-track">
+                      <div className="rich-answer-track" data-chat-rich-bar>
                         <div
                           style={{
                             backgroundColor:
@@ -654,14 +868,23 @@ function RichAnswerDocument({
     }
   };
   return (
-    <div className="rich-answer" data-rich-answer>
+    <div ref={mayReadWidth ? measureAnswer : undefined} className="rich-answer" data-rich-answer>
       {doc.roots.map((id) => (
         <Fragment key={id}>{render(id)}</Fragment>
       ))}
       {doc.issues > 0 && (
-        <p className="rich-answer-caption" role="status">
+        <div className="rich-answer-caption" role="status">
           {t('richAnswer.incomplete')}
-        </p>
+          {doc.rejectedLines.map(({ line, seq, id, reason, field }, index) => (
+            <div key={index}>
+              {[t('richAnswer.rejection.line', { line }), seq !== undefined && `seq=${seq}`,
+                id && `id=${id}`, t(`richAnswer.rejection.${reason}`, { field })].filter(Boolean).join(' · ')}
+            </div>
+          ))}
+          {doc.rejectedCount > doc.rejectedLines.length && (
+            <div>{t('richAnswer.rejection.more', { count: doc.rejectedCount - doc.rejectedLines.length })}</div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -681,15 +904,33 @@ function AnswerLineChart({
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(480);
   useEffect(() => {
-    if (!ref.current) return;
-    const observer = new ResizeObserver((entries) => setWidth(entries[0].contentRect.width));
-    observer.observe(ref.current);
-    return () => observer.disconnect();
+    const el = ref.current;
+    if (!el) return;
+    let rafId: number | null = null;
+    let nextWidth = el.clientWidth;
+    const observer = new ResizeObserver((entries) => {
+      nextWidth = entries[0]?.contentRect.width ?? el.clientWidth;
+      if (typeof requestAnimationFrame === 'undefined') {
+        setWidth(nextWidth);
+        return;
+      }
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        setWidth(nextWidth);
+      });
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, []);
   const plot = richLinePlot(data, width, node.props);
   return (
     <div ref={ref}>
       <svg
+        data-chat-rich-svg="chart"
         role="img"
         aria-label={`${label}. ${data.map((item) => `${item.label}: ${item.value}`).join(', ')}`}
         viewBox={`0 0 ${plot.width} ${plot.height}`}
@@ -752,4 +993,12 @@ function AnswerLineChart({
       </svg>
     </div>
   );
+}
+
+function cellOf(row: RichData, key: string): RichData | undefined {
+  return row && typeof row === 'object' && !Array.isArray(row) && Object.prototype.hasOwnProperty.call(row, key)
+    ? (row as Record<string, RichData>)[key] : undefined;
+}
+function richDisplayValue(v: RichData | undefined): string {
+  return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
 }

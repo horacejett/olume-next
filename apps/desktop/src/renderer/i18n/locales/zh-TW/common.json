@@ -11751,6 +11751,34 @@
     "close": "關閉"
   },
   "imBot": {
+    "text": {
+      "shared": {
+        "activity": {
+          "working": "⚙️ 工作中 · {{elapsed}}{{rate}}",
+          "workingSteps_one": "⚙️ 工作中 · {{count}} 項 · {{elapsed}}{{rate}}",
+          "workingSteps_other": "⚙️ 工作中 · {{count}} 項 · {{elapsed}}{{rate}}",
+          "earlierSteps_one": "… 更早的 {{count}} 項未列出",
+          "earlierSteps_other": "… 更早的 {{count}} 項未列出",
+          "recordTitle_one": "過程記錄 · {{count}} 項 · {{elapsed}}",
+          "recordTitle_other": "過程記錄 · {{count}} 項 · {{elapsed}}",
+          "planOmittedBefore_one": "… 前面還有 {{count}} 項",
+          "planOmittedBefore_other": "… 前面還有 {{count}} 項",
+          "planOmittedAfter_one": "… 後面還有 {{count}} 項",
+          "planOmittedAfter_other": "… 後面還有 {{count}} 項",
+          "planRecordTitle": "過程記錄 · {{completed}}/{{total}} · {{elapsed}}",
+          "recordTitleWithPlan_one": "過程記錄 · {{completed}}/{{total}} · {{count}} 項 · {{elapsed}}",
+          "recordTitleWithPlan_other": "過程記錄 · {{completed}}/{{total}} · {{count}} 項 · {{elapsed}}"
+        },
+        "takeover": {
+          "summaryFailedThread": "_(回顧失敗了，在這個話題裡直接傳訊息接著聊就行)_",
+          "summaryFailed": "_(回顧失敗了，直接傳訊息接著聊就行)_",
+          "lastMessage": "最後一則處理的訊息為：{{text}}",
+          "movedAway": "📦 這個任務已移到「{{name}}」繼續，這裡的接管已結束，之後的訊息不會再傳給它。",
+          "movingAway": "📦 這個任務正在移到「{{name}}」，移動結束前不接收訊息，請稍後再試。",
+          "anotherComputer": "另一台電腦"
+        }
+      }
+    },
     "conflictDialog": {
       "title": "該 {{service}} 機器人 App 已被佔用",
       "bodyPrefix": "當前 App",
@@ -18726,7 +18754,44 @@
     "playVideo": "播放影片",
     "openVideoSource": "開啟原影片",
     "calculationUnavailable": "此項暫時無法計算。",
-    "incomplete": "部分內容未能顯示。"
+    "incomplete": "部分內容未能顯示。",
+    "rejection": {
+      "line": "第 {{line}} 行",
+      "invalid": "{{field}} 無效",
+      "missing": "缺少 {{field}}",
+      "limit": "超出 {{field}} 限制",
+      "duplicate": "{{field}} 重複",
+      "more": "另有 {{count}} 行無法解析"
+    },
+    "run": "執行",
+    "callDone": "已送出",
+    "callUnavailable": "這個按鈕的操作無法使用，請讓助理檢查。",
+    "callFailed": "沒有成功，填寫內容已保留，可以重試。",
+    "callNeedsDesktopUpdate": "請先更新執行這個任務的電腦上的 OLUME，再使用這個按鈕。",
+    "resultTooLarge": "已執行，但結果太大，這裡顯示不下。",
+    "addRow": "新增一列",
+    "removeRow": "刪除這一列",
+    "step": {
+      "done": "已完成",
+      "current": "進行中",
+      "pending": "未開始",
+      "failed": "未通過"
+    },
+    "annotate": {
+      "select": "選取",
+      "pan": "移動畫面",
+      "point": "標點",
+      "box": "框選",
+      "brush": "畫筆",
+      "arrow": "箭頭",
+      "undo": "復原",
+      "redo": "重做",
+      "remove": "刪除標註",
+      "zoomIn": "放大",
+      "zoomOut": "縮小",
+      "fit": "符合視窗",
+      "imageUnavailable": "這張圖片無法顯示。"
+    }
   },
   "forwardedRequest": {
     "sourcePresent": "[來源] 使用者原話由宿主原樣保留，作為請求背景；目前的請求在 Agent補充。",

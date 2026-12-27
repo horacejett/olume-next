@@ -2156,7 +2156,12 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
   const parts = useMemo(() => props.renderRichAnswers ? splitRichAnswer(source) : [], [source, props.renderRichAnswers]);
   if (!parts.some(part => part.kind === 'rich')) return <MarkdownRendererBase {...props} />;
   return <div className="rich-answer-body">{parts.map(part => part.kind === 'rich'
-    ? <RichAnswer renderMedia={renderMedia} key={part.key} source={part.source} complete={part.complete || !props.isStreaming}
+    ? <RichAnswer renderMedia={renderMedia} resolveImage={(raw, render) => {
+        const normalized = normalizeMarkdownImageSrc(raw, props.workingDir, props.allowPrivilegedLinks !== false);
+        if (!normalized) return null;
+        const origin = props.currentSessionId ? toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir) : undefined;
+        return render(rewriteToRemoteMediaOrigin(normalized, origin), Boolean(origin));
+      }} key={part.key} source={part.source} complete={part.complete || !props.isStreaming}
         stateKey={`${props.streamFadeKey ?? instanceKey}:${part.key}`}
         renderMarkdown={(content, id) => <MarkdownRendererBase {...props} content={content} streamFadeKey={`${props.streamFadeKey}:${part.key}:${id}`} />} />
     : <MarkdownRendererBase {...props} key={part.key} content={part.source} isStreaming={!part.complete && props.isStreaming} streamFadeKey={`${props.streamFadeKey}:${part.key}`} />)}</div>;

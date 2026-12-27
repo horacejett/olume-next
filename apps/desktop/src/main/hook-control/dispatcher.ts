@@ -33,6 +33,7 @@
  * 以 Slack 卡片呈现(允许一次/本对话总是允许/拒绝), 超时安全默认拒绝。
  */
 
+import type { TurnProgressMeta } from '../im/shared/turnPresenter.js';
 import type { AttachmentUpload } from './attachmentUpload.js';
 import type { HookMediaStore } from '../cindy-media/hookOutbox';
 import path from 'node:path';
@@ -159,7 +160,7 @@ export interface HookContinuationWatchRequest {
   /** 观察器已就绪、这一轮就要跑起来 —— 此刻认领渠道那条消息(见上面的回调契约)。 */
   onClaim: () => void;
   /** 执行中渲染快照(仅 onClaim 之后)。 */
-  onProgress: (text: string) => void;
+  onProgress: (text: string, meta?: TurnProgressMeta) => void;
   /**
    * 已停止观察, 但终态还没算完(成功收口要先异步收集出站附件)。同步调, 且必然先于
    * onEnd / onAbandon。
@@ -261,7 +262,7 @@ export interface HookRunRequest {
    * 打成 turn.progress 帧发给 server。进度是尽力而为的装饰性信息 ——
    * 连接不在线时直接丢弃, 不缓存不重发(与 turn.end 的离线补发相反)。
    */
-  onProgress?: (text: string) => void;
+  onProgress?: (text: string, meta?: TurnProgressMeta) => void;
   /**
    * Independent, acknowledged channel notice outside the turn result: runtime
    * retirement failures and the fixed 代输入 pointer.
@@ -983,7 +984,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     externalKey: string,
     accountGeneration: number,
   ): {
-    update(markdown: string): void;
+    update(markdown: string, meta?: TurnProgressMeta): void;
     /** 不由本端发布终稿时的收口: 冲刷最后一帧进度后停下(wire 上先于 turn.end)。 */
     finish(): void;
     /**
@@ -1021,7 +1022,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       if (carrier) activeTurnCarriers.delete(carrier);
     };
     return {
-      update(markdown) {
+      update(markdown, meta) {
         if (stopped || progressLost) return;
         const negotiated = telegramOpsNegotiated(connectionId, HOOK_FEATURE_TELEGRAM_PROGRESS_OPS);
         if (negotiated === undefined) return;
@@ -1030,7 +1031,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
           if (carrier) progressLost = true;
           return;
         }
-        ensureCarrier().update(markdown);
+        ensureCarrier().update(markdown, meta ? { plan: meta.plan } : undefined);
       },
       finish() {
         carrier?.finish();
@@ -1755,12 +1756,12 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
         // 渠道侧的 /stop 才能用新 requestId 命中它。
         runningByRequest.set(requestKey, { sessionId, connectionId: entry.connectionId });
       },
-      onProgress: (text) => {
+      onProgress: (text, meta) => {
         if (revoked || !claimed || !isCurrentGeneration(entry.accountGeneration)) return;
         if (messageLifecycle && !messageLifecycle.acceptProgress()) return;
         const send = sendFns.get(entry.connectionId);
         if (send) send(makeTurnProgress({ requestId, text }));
-        turnCarrier?.update(text);
+        turnCarrier?.update(text, meta);
       },
       // 停止观察即摘账 —— 成功收口还要异步收集附件, 那段时间它不该再被算作"在观察的
       // 那一轮"(否则排在后面的桌面消息一 dispatch 就被误判成顶替)。发帧的闭包照旧存活。
@@ -1902,12 +1903,12 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     // 进度快照直发不缓存: 断线期间的中间帧没有补发价值(turn.end 会带最终
     // 结果), 发送失败静默丢弃即可。协商了客户端进度时 turn.progress 仍照发
     // (服务端靠它续 lease), 进度消息本身由 turnCarrier 经 msg.op 驱动。
-    const onProgress = (text: string): void => {
+    const onProgress = (text: string, meta?: TurnProgressMeta): void => {
       if (!isCurrentGeneration(task.accountGeneration)) return;
       if (messageLifecycle && !messageLifecycle.acceptProgress()) return;
       const send = sendFns.get(task.connectionId);
       if (send) send(makeTurnProgress({ requestId: task.requestId, text }));
-      turnCarrier?.update(text);
+      turnCarrier?.update(text, meta);
     };
     // 交互卡同样直发不缓存: 连接不在线时用户本来就看不到卡, runner 侧的
     // 交互超时会按安全默认自决, 任务不会卡死

@@ -11751,6 +11751,34 @@
     "close": "閉じる"
   },
   "imBot": {
+    "text": {
+      "shared": {
+        "activity": {
+          "working": "⚙️ 作業中 · {{elapsed}}{{rate}}",
+          "workingSteps_one": "⚙️ 作業中 · {{count}} 件 · {{elapsed}}{{rate}}",
+          "workingSteps_other": "⚙️ 作業中 · {{count}} 件 · {{elapsed}}{{rate}}",
+          "earlierSteps_one": "… それ以前の {{count}} 件は省略しています",
+          "earlierSteps_other": "… それ以前の {{count}} 件は省略しています",
+          "recordTitle_one": "経過記録 · {{count}} 件 · {{elapsed}}",
+          "recordTitle_other": "経過記録 · {{count}} 件 · {{elapsed}}",
+          "planOmittedBefore_one": "… 前の {{count}} 件を省略",
+          "planOmittedBefore_other": "… 前の {{count}} 件を省略",
+          "planOmittedAfter_one": "… 残り {{count}} 件を省略",
+          "planOmittedAfter_other": "… 残り {{count}} 件を省略",
+          "planRecordTitle": "経過記録 · {{completed}}/{{total}} · {{elapsed}}",
+          "recordTitleWithPlan_one": "経過記録 · {{completed}}/{{total}} · {{count}} 件 · {{elapsed}}",
+          "recordTitleWithPlan_other": "経過記録 · {{completed}}/{{total}} · {{count}} 件 · {{elapsed}}"
+        },
+        "takeover": {
+          "summaryFailedThread": "_(振り返りを取得できませんでした。このスレッドでそのままメッセージを送れば続けられます)_",
+          "summaryFailed": "_(振り返りを取得できませんでした。そのままメッセージを送れば続けられます)_",
+          "lastMessage": "最後に処理したメッセージ: {{text}}",
+          "movedAway": "📦 このタスクは {{name}} に移動し、そちらで続行しています。このチャットからの操作は終了しました。ここで送ったメッセージはもう届きません。",
+          "movingAway": "📦 このタスクは今 {{name}} へ移動中で、移動が終わるまでメッセージを受け付けません。少し待ってからもう一度お試しください。",
+          "anotherComputer": "別のコンピューター"
+        }
+      }
+    },
     "conflictDialog": {
       "title": "この {{service}} Bot App は既に使用中です",
       "bodyPrefix": "現在の App",
@@ -18726,7 +18754,44 @@
     "playVideo": "動画を再生",
     "openVideoSource": "元の動画を開く",
     "calculationUnavailable": "この値を計算できません。",
-    "incomplete": "一部の内容を表示できませんでした。"
+    "incomplete": "一部の内容を表示できませんでした。",
+    "rejection": {
+      "line": "{{line}} 行目",
+      "invalid": "{{field}} が無効です",
+      "missing": "{{field}} がありません",
+      "limit": "{{field}} の上限を超えています",
+      "duplicate": "{{field}} が重複しています",
+      "more": "その他の無効な行数：{{count}}"
+    },
+    "run": "実行",
+    "callDone": "送信済み",
+    "callUnavailable": "このボタンの操作は使えません。アシスタントに確認を依頼してください。",
+    "callFailed": "うまくいきませんでした。入力内容は残っています。もう一度お試しください。",
+    "callNeedsDesktopUpdate": "このボタンを使うには、このタスクを実行しているコンピューターの OLUME を更新してください。",
+    "resultTooLarge": "実行しましたが、結果が大きすぎてここに表示できません。",
+    "addRow": "行を追加",
+    "removeRow": "この行を削除",
+    "step": {
+      "done": "完了",
+      "current": "進行中",
+      "pending": "未着手",
+      "failed": "不承認"
+    },
+    "annotate": {
+      "select": "選択",
+      "pan": "表示を移動",
+      "point": "点",
+      "box": "範囲",
+      "brush": "ブラシ",
+      "arrow": "矢印",
+      "undo": "元に戻す",
+      "redo": "やり直す",
+      "remove": "注釈を削除",
+      "zoomIn": "拡大",
+      "zoomOut": "縮小",
+      "fit": "ウィンドウに合わせる",
+      "imageUnavailable": "この画像は表示できません。"
+    }
   },
   "forwardedRequest": {
     "sourcePresent": "[出典] ホストがユーザーの原文を依頼の背景としてそのまま保持しています。現在の依頼は Agent の補足にあります。",
