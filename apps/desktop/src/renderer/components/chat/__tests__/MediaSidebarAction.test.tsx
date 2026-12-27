@@ -299,3 +299,33 @@ it('shows a one-time actionable toast to open preview settings on first manual s
   await waitFor(() => expect(getBucket('s').tabs).toHaveLength(2));
   expect(info).toHaveBeenCalledOnce();
 });
+
+it('opens a BOT audio link from the Markdown message at the current playback position', async () => {
+  const { MarkdownRenderer } = await import('../MarkdownRenderer');
+  const src = 'xdt-audio://local/?path=%2Fwork%2Fexample.mp3';
+  render(
+    <MarkdownRenderer workingDir="/work" currentSessionId="lesson" content={`[听这一句](${src})`} />,
+    { wrapper: Tooltip.Provider },
+  );
+  const audio = document.querySelector('audio')!;
+  expect(audio.getAttribute('src')).toBe(src);
+  audio.currentTime = 7.25;
+  fireEvent.click(screen.getByRole('button', { name: sidebarLabel() }));
+  await waitFor(() => expect(getBucket('lesson').tabs).toMatchObject([
+    { kind: 'media-preview', state: { kind: 'audio', src, time: 7.25 } },
+  ]));
+});
+
+it('keeps the session on an image opened from a Markdown message', async () => {
+  const { MarkdownRenderer } = await import('../MarkdownRenderer');
+  const src = 'xdt-image://local/?path=%2Fwork%2Fdiagram.png';
+  render(
+    <MarkdownRenderer workingDir="/work" currentSessionId="lesson" content={`![diagram](${src})`} />,
+    { wrapper: Tooltip.Provider },
+  );
+  fireEvent.click(screen.getByAltText('diagram'));
+  fireEvent.click(screen.getByRole('button', { name: sidebarLabel() }));
+  await waitFor(() => expect(getBucket('lesson').tabs).toMatchObject([
+    { kind: 'media-preview', state: { kind: 'image', src } },
+  ]));
+});

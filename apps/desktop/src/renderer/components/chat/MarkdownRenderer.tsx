@@ -137,6 +137,7 @@ import { ImageMissingPlaceholder } from './ImageMissingPlaceholder';
 import { ChatVideoView } from './ChatVideoView';
 import { isManagedMarkdownVideoUrl, markdownMediaFilename } from './markdownMedia';
 import { MarkdownDiffBlock } from './MarkdownDiffBlock';
+import { MediaSidebarAction } from './MediaSidebarAction';
 import { MarkdownMermaidBlock } from './MarkdownMermaidBlock';
 import { TextLightbox } from './lazyPreviewLightboxes';
 import { ModelLightbox } from './ModelLightbox';
@@ -846,7 +847,7 @@ function stripPrivilegedMarkdownTarget(target: MarkdownTarget): MarkdownTarget {
  * 抽成组件是为了能持 ref 并接入 `mediaPlaybackBus`,保证一次只播一个媒体
  * (新播放会自动 pause 其它 audio/video,切 session 时也会被显式停掉)。
  */
-function InlineXdtAudioPlayer({ src }: { src: string }) {
+function InlineXdtAudioPlayer({ src, sessionId }: { src: string; sessionId?: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
     const el = audioRef.current;
@@ -854,14 +855,16 @@ function InlineXdtAudioPlayer({ src }: { src: string }) {
     return registerMedia(el);
   }, []);
   return (
-    // biome-ignore lint/a11y/useMediaCaption: Markdown 链接里的任意音频没有可用字幕源，不能伪造空 track。
-    <audio
-      ref={audioRef}
-      controls
-      preload="metadata"
-      controlsList="nodownload"
-      src={src}
-    />
+    <span className="inline-flex max-w-full items-center gap-1">
+      <audio
+        ref={audioRef}
+        controls
+        preload="metadata"
+        controlsList="nodownload"
+        src={src}
+      />
+      <MediaSidebarAction kind="audio" src={src} sessionId={sessionId} mediaRef={audioRef} />
+    </span>
   );
 }
 
@@ -883,6 +886,7 @@ function imageFallbackName(src: string | undefined): string {
  * Tracks per-image load errors; broken images get no zoom-in cursor or click.
  */
 function LightboxImage({
+  sessionId,
   src,
   alt,
   onZoom,
@@ -891,6 +895,7 @@ function LightboxImage({
 }: {
   src?: string;
   alt?: string;
+  sessionId?: string;
   onZoom: (src: string) => void;
   streaming?: boolean;
   [key: string]: unknown;
@@ -990,6 +995,7 @@ function LightboxImage({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" sideOffset={2}>
             {src && <DownloadImageMenuItem src={src} />}
+            {src && <MediaSidebarAction menuItem kind="image" src={src} filename={alt} sessionId={sessionId} />}
             {canCopy && (
               <DropdownMenuItem onClick={handleCopyImage}>
                 <Copy className="mr-2 h-4 w-4" />
@@ -1517,7 +1523,7 @@ export function QuestionReferenceText({ text, onPreviewOpenChange }: { text: str
         setModelLightboxPath={setModel}
       >{part.text}</MarkdownTargetLink>
     ) : part.text)}
-    {image && <ImageLightbox src={image} onClose={() => setImage(null)} />}
+    {image && <ImageLightbox sessionId={ctx.sessionId} src={image} onClose={() => setImage(null)} />}
     {file && <TextLightbox filePath={file.path} fileName={file.name} initialLine={file.line} onClose={() => setFile(null)} />}
     {model && <ModelLightbox source={{ kind: 'local', absPath: model }} onClose={() => setModel(null)} />}
   </>;
@@ -1590,7 +1596,7 @@ function MarkdownTargetLink({
   }]);
 
   if (target.kind === 'audio') {
-    return <InlineXdtAudioPlayer src={rewriteToRemoteMediaOrigin(target.href, remoteMediaOrigin)} />;
+    return <InlineXdtAudioPlayer src={rewriteToRemoteMediaOrigin(target.href, remoteMediaOrigin)} sessionId={sessionId} />;
   }
 
   if (target.kind === 'plain-text') {
@@ -1885,6 +1891,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         delete (imageProps as Record<string, unknown>)[RAW_LOCAL_IMAGE_SRC_PROP];
         return (
           <LightboxImage
+            sessionId={currentSessionId}
             streaming={isStreaming}
             src={normalized ? rewriteToRemoteMediaOrigin(normalized, remoteMediaOrigin) : normalized}
             alt={alt}
@@ -2114,7 +2121,7 @@ const MarkdownRendererBase = memo(function MarkdownRendererBase({
         </ReactMarkdown>
       )}
       {lightboxSrc && (
-        <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+        <ImageLightbox sessionId={currentSessionId} src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
       )}
       {/* ADR-4: triggerRef intentionally omitted — markdown links rendered by
           react-markdown have no stable button ref; TextLightbox falls back
@@ -2151,7 +2158,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
     const normalized = raw.startsWith('xdt-audio://') && props.allowPrivilegedLinks !== false ? raw : normalizeMarkdownImageSrc(raw, props.workingDir, props.allowPrivilegedLinks !== false);
     if (!normalized) return null;
     const src = rewriteToRemoteMediaOrigin(normalized, props.currentSessionId ? toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir) : undefined);
-    return node.kind === 'audio' ? <InlineXdtAudioPlayer src={src} /> : <ChatVideoView src={src} filename={richString(node, 'alt', 'video')} variant="tool-output" sessionId={props.currentSessionId} />;
+    return node.kind === 'audio' ? <InlineXdtAudioPlayer src={src} sessionId={props.currentSessionId} /> : <ChatVideoView src={src} filename={richString(node, 'alt', 'video')} variant="tool-output" sessionId={props.currentSessionId} />;
   };
   const parts = useMemo(() => props.renderRichAnswers ? splitRichAnswer(source) : [], [source, props.renderRichAnswers]);
   if (!parts.some(part => part.kind === 'rich')) return <MarkdownRendererBase {...props} />;
