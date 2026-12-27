@@ -240,6 +240,8 @@ export const MAKER_INVOKE = {
   SET_FAST_MODE: 'maker:set-fast-mode',
   SET_THINKING_ENABLED: 'maker:set-thinking-enabled',
   /** 计划模式一级开关(与 permissionMode 正交), runtime-only; 持久化由 renderer sessions:update / device-link 回流负责 */
+  SET_CONTEXT_WINDOW_BUDGET: 'maker:set-context-window-budget',
+  GET_CONTEXT_WINDOW_BOUNDS: 'maker:get-context-window-bounds',
   SET_PLAN_MODE: 'maker:set-plan-mode',
   /** 会话导出 HTML(pi 原生 export_html)。主进程弹保存对话框 + 导出 + 在文件管理器中显示;返回写入路径或 null(取消)。 */
   EXPORT_SESSION_HTML: 'maker:export-session-html',

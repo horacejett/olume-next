@@ -1,3 +1,10 @@
+import {
+  projectSessionContextWindow,
+  resolveSessionContextWindowBudget,
+  type SessionContextWindowRequest,
+  type SessionContextWindowSource,
+  type SessionContextWindowView,
+} from './sessionContextWindowControl.js';
 import { formatForwardedRequest } from './forwardedRequest.js';
 import type {
   AgentKind,
@@ -71,12 +78,21 @@ export type SessionRuntimeSetResult =
     }
   | Failure<'NOT_FOUND' | 'CONFLICT' | 'INVALID_ARGS' | 'ROUTE_UNAVAILABLE'>;
 
+export type SessionContextWindowResult =
+  | { ok: true; contextWindow: SessionContextWindowView }
+  | Failure<'NOT_FOUND' | 'UNSUPPORTED_CAPABILITY'>;
+
+export type SessionContextWindowSetResult =
+  | { ok: true; changed: boolean; effectiveBoundary: 'next_send'; contextWindow: SessionContextWindowView }
+  | Failure<'NOT_FOUND' | 'UNSUPPORTED_CAPABILITY' | 'INVALID_ARGS'>;
+
 export interface SessionControlLiveSession {
   agentKind: AgentKind;
   capabilities: { sameTurnSteer: { supported: boolean } };
   isTurnRunning(): boolean;
   getTurnGeneration(): number;
   requestGracefulStop(): Promise<SessionGracefulStopResult>;
+  getUsageSnapshot?(): { contextWindow: number };
   getTurnControlSnapshot(): SessionTurnControlSnapshot;
 }
 
@@ -88,6 +104,13 @@ export interface SessionSteerTurnIdentity {
 
 export interface SessionControlServiceDeps {
   sessionExists(sessionId: string): Promise<boolean>;
+  isPluginEngineTask?(sessionId: string): Promise<boolean>;
+  readSessionContextWindow?(sessionId: string): Promise<SessionContextWindowSource | null>;
+  commitSessionContextWindowBudget?(params: {
+    sessionId: string;
+    budget: number | null;
+    beforeMutation: () => Promise<void>;
+  }): Promise<void>;
   getLiveSession(sessionId: string): SessionControlLiveSession | null;
   getSessionActivitySnapshot(sessionId: string): Promise<SessionActivitySnapshot>;
   getSessionRuntimeDetails(sessionId: string): Promise<SessionRuntimeDetails>;
@@ -144,7 +167,59 @@ export function createSessionControlService(deps: SessionControlServiceDeps) {
       : { ok: false, errorCode: 'NOT_FOUND', message: `session ${sessionId} not found` };
   }
 
+  async function getSessionContextWindow(params: {
+    targetSessionId: string;
+  }): Promise<SessionContextWindowResult> {
+    const missing = await ensureTarget(params.targetSessionId);
+    if (missing) return missing;
+    if (await deps.isPluginEngineTask?.(params.targetSessionId)) {
+      return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY',
+        message: '该任务的上下文窗口由插件引擎管理。' };
+    }
+    const source = await deps.readSessionContextWindow?.(params.targetSessionId);
+    if (!source) {
+      return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: '该任务尚未选择支持调整上下文窗口的模型。' };
+    }
+    const runtimeWindow = deps.getLiveSession(params.targetSessionId)?.getUsageSnapshot?.().contextWindow;
+    return { ok: true, contextWindow: projectSessionContextWindow(
+      runtimeWindow === undefined ? source : { ...source, runtimeWindow },
+    ) };
+  }
+
+  async function setSessionContextWindow(params: {
+    targetSessionId: string;
+    window: SessionContextWindowRequest;
+    beforeMutation?: () => Promise<void>;
+  }): Promise<SessionContextWindowSetResult> {
+    const beforeMutation = combineInputGuards(params.beforeMutation, assertTaskActionCurrent) ?? (async () => {});
+    const read = await getSessionContextWindow({ targetSessionId: params.targetSessionId });
+    if (!read.ok) return read;
+    const resolved = resolveSessionContextWindowBudget(read.contextWindow, params.window);
+    if (!resolved.ok) return { ok: false, errorCode: 'INVALID_ARGS', message: resolved.message };
+    await beforeMutation();
+    if (resolved.budget === read.contextWindow.budget) {
+      return { ok: true, changed: false, effectiveBoundary: 'next_send', contextWindow: read.contextWindow };
+    }
+    if (!deps.commitSessionContextWindowBudget) {
+      return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: '当前任务不支持调整上下文窗口。' };
+    }
+    await deps.commitSessionContextWindowBudget({
+      sessionId: params.targetSessionId,
+      budget: resolved.budget,
+      beforeMutation,
+    });
+    const after = await getSessionContextWindow({ targetSessionId: params.targetSessionId });
+    return {
+      ok: true,
+      changed: true,
+      effectiveBoundary: 'next_send',
+      contextWindow: after.ok ? after.contextWindow : read.contextWindow,
+    };
+  }
+
   return {
+    getSessionContextWindow,
+    setSessionContextWindow,
     async updateQueuedMessage(params: {
       callerSessionId: string;
       targetSessionId: string;

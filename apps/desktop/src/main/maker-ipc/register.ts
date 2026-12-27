@@ -161,9 +161,15 @@ import { readCodexContextWindowInfo, readCodexTaskContextWindowInfo } from '../m
 import { readSshCodexModelList, assertSshCodexModel, isVerifiedSshCodexResume } from '../remote-ssh/codex-model-list.js';
 import { prepareCodexCustomContextCatalog } from '../maker-host/codex-custom-context-catalog.js';
 import { inferProviderIdForModel } from '../maker-host/provider-route.js';
+import { contextWindowBudgetSettledElsewhere } from '../maker-host/sessionContextBudgetCore.js';
+import { resolveRemoteSessionContextWindowBounds } from './sessionContextWindowControl.js';
+import { isSessionContextWindowBudgetCustomized, readSessionContextWindowBudget } from '../maker-host/session-context-budget-store.js';
+import { MAX_CONTEXT_WINDOW_BUDGET, MIN_CONTEXT_WINDOW_BUDGET } from '../../shared/sessionContextWindowBudget.js';
+import { normalizeSessionContextWindowBoundsRoute, type SessionContextWindowBounds } from '../../shared/sessionContextWindowBounds.js';
 import { createSessionContextWindowBudgetReconcile } from './sessionContextWindowBudgetReconcile.js';
 import { appliedContextWindowBudgets, pendingSessionContextWindowBudgetReconciles } from './sessionContextWindowBudgetState.js';
 import {
+  resolveSessionContextWindowBounds,
   readStoredSessionContextWindowBudget, contextWindowBudgetChangesEffectiveWindow,
   resolveConfiguredContextWindow, resolveDesktopModelContextProviderId,
 } from '../maker-host/model-context-settings.js';
@@ -533,6 +539,7 @@ import {
   getSessionRowSnapshotStrict,
   commitProvisionalSession,
   discardProvisionalSessionRow,
+  updateSessionInDb,
   persistSessionFields,
   recycleSessionWorktreeForStatusChange,
   restoreArchivedSessionForSend,
@@ -17112,6 +17119,25 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   });
 
   const sessionControlService = createSessionControlService({
+    isPluginEngineTask: async (sessionId) => {
+      const [row] = await getDbClient().drizzle.select({ agentKind: sessions.agentKind })
+        .from(sessions).where(eq(sessions.id, sessionId)).limit(1);
+      return row?.agentKind === 'acp';
+    },
+    readSessionContextWindow: async (sessionId) => {
+      const read = await readSessionContextWindowBoundsForSession(sessionId);
+      if (!read) return null;
+      const providerId = read.bounds?.providerId ?? read.providerId;
+      return {
+        agent: read.agent,
+        providerId,
+        modelId: read.modelId,
+        bounds: read.bounds,
+        compactionPercent: null,
+      };
+    },
+    commitSessionContextWindowBudget: ({ sessionId, budget, beforeMutation }) =>
+      commitSessionContextWindowBudget(sessionId, budget, beforeMutation),
     sessionExists: async (sessionId) => (await maker.getSessionMeta(sessionId)) !== null,
     getLiveSession: (sessionId) => maker.getSession(sessionId) ?? null,
     getSessionActivitySnapshot: readCanonicalSessionActivity,
@@ -24347,6 +24373,120 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     wakeSessionInputAfterCredentialSwitch(sessionId);
     return { deferred: true, pendingUntilSend: true };
   };
+
+  ipcMain.handle(
+    MAKER_INVOKE.SET_CONTEXT_WINDOW_BUDGET,
+    async (event, sessionId: unknown, budget: unknown) => {
+      if (!isDeviceLinkInvoke()) {
+        assertTrustedAppRendererEvent(event as Parameters<typeof assertTrustedAppRendererEvent>[0]);
+      }
+      if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        throwIpcError('INVALID_PARAMS', 'sessionId required');
+      }
+      if (
+        budget !== null &&
+        (typeof budget !== 'number' ||
+          !Number.isFinite(budget) ||
+          !Number.isInteger(budget) ||
+          budget < MIN_CONTEXT_WINDOW_BUDGET ||
+          budget > MAX_CONTEXT_WINDOW_BUDGET)
+      ) {
+        throwIpcError(
+          'INVALID_PARAMS',
+          `context window budget must be null or an integer within [${MIN_CONTEXT_WINDOW_BUDGET}, ${MAX_CONTEXT_WINDOW_BUDGET}]`,
+        );
+      }
+      await commitSessionContextWindowBudget(sessionId, budget as number | null);
+    },
+  );
+
+  async function commitSessionContextWindowBudget(sessionId: string, budget: number | null, beforeMutation?: () => Promise<void>): Promise<void> {
+    const owner = captureSessionRuntimeControlOwnerEpoch();
+    const assertSharedTaskCurrent = captureSharedTaskSettingGuard(sessionId);
+    assertSharedTaskCurrent();
+    await assertReviewSettingsUnlocked(sessionId);
+    await beforeMutation?.();
+    if (!sessionRuntimeControlOwnerEpochMatches(owner)) {
+      throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
+    }
+    assertSharedTaskCurrent.admit();
+    await updateSessionInDb(sessionId, { contextWindowBudget: budget });
+  }
+
+  async function readSessionContextWindowBoundsForSession(
+    sessionId: string,
+    requestedRoute: ReturnType<typeof normalizeSessionContextWindowBoundsRoute> = null,
+  ): Promise<{ bounds: SessionContextWindowBounds | null; agent: AgentKind; providerId: string | null; modelId: string; settledElsewhere: boolean } | null> {
+    const owner = captureSessionRuntimeControlOwnerEpoch();
+    const [row] = await getDbClient()
+      .drizzle.select({
+        agentKind: sessions.agentKind,
+        model: sessions.model,
+        providerId: sessions.providerId,
+        agentDeviceId: sessions.agentDeviceId,
+        remoteHostId: sessions.remoteHostId,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .limit(1);
+    if (!sessionRuntimeControlOwnerEpochMatches(owner)) return null;
+    if (!requestedRoute && row?.agentKind === 'acp') return null;
+    const agent = requestedRoute
+      ? requestedRoute.agent!
+      : dbToMakerAgentKind(row?.agentKind);
+    const providerId = requestedRoute
+      ? (requestedRoute.providerId ?? null)
+      : (getSessionProvider(sessionId) ?? row?.providerId ?? null);
+    const modelId = requestedRoute?.model ?? row?.model ?? null;
+    if (!modelId) return null;
+    const budget = readSessionContextWindowBudget(sessionId);
+    const budgetCustomized = isSessionContextWindowBudgetCustomized(sessionId);
+    if (!requestedRoute && contextWindowBudgetSettledElsewhere({
+      agentDeviceId: row?.agentDeviceId,
+      remoteHostId: row?.remoteHostId,
+    })) {
+      const bounds = await resolveRemoteSessionContextWindowBounds({
+        agentDeviceId: row!.agentDeviceId!,
+        agent,
+        providerId,
+        modelId,
+        budget,
+        budgetCustomized,
+        readCatalog: async (deviceId) => ({ views: await readDeviceProviderViews(remoteBackgroundInvoke, deviceId) }),
+        onError: (error) => {
+          log.warn('remote context window catalog read failed', {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        },
+      });
+      if (!sessionRuntimeControlOwnerEpochMatches(owner)) return null;
+      return { bounds, agent, providerId, modelId, settledElsewhere: true };
+    }
+    const bounds = resolveSessionContextWindowBounds({
+      catalog: getActiveCatalog(),
+      agent,
+      providerId,
+      modelId,
+      budget,
+      budgetCustomized,
+    });
+    return { bounds, agent, providerId, modelId, settledElsewhere: false };
+  }
+
+  ipcMain.handle(
+    MAKER_INVOKE.GET_CONTEXT_WINDOW_BOUNDS,
+    async (event, sessionId: unknown, route: unknown) => {
+      if (!isDeviceLinkInvoke()) {
+        assertTrustedAppRendererEvent(event as Parameters<typeof assertTrustedAppRendererEvent>[0]);
+      }
+      if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        throwIpcError('INVALID_PARAMS', 'sessionId required');
+      }
+      const requestedRoute = normalizeSessionContextWindowBoundsRoute(route);
+      return (await readSessionContextWindowBoundsForSession(sessionId, requestedRoute))?.bounds ?? null;
+    },
+  );
 
   ipcMain.handle(MAKER_INVOKE.SET_EFFORT, async (event, sessionId: unknown, effort: unknown) => {
     // 轮 24-I3 HIGH:会话变更型 IPC 统一 sender 校验(对齐 SET_PERMISSION_MODE)——
