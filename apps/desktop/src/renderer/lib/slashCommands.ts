@@ -17,7 +17,9 @@
  */
 
 import type { UnifiedCommand, AgentKind } from '@cindy/maker-core';
+import { isSharedTaskPeer } from '@cindy/device-link';
 import { leadingSlashInvocation } from '@cindy/maker-shared';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import type { PiPackageCommandRuntimeStatus } from '@/../shared/piPackages';
 import { builtInSkillNameFromCommand, isCindyBuiltInSkillMetadata } from '@/../shared/cindyBuiltInSkills';
 import type { BuiltInSkillDraftIntent } from './composerDraftStore';
@@ -28,6 +30,7 @@ import { createLogger } from '@/lib/logger';
 
 const log = createLogger('SlashCommands');
 const shadowedUnavailableSkillsByCommands = new WeakMap<UnifiedCommand[], Set<string>>();
+const rostersWithUnreadSkills = new WeakSet<UnifiedCommand[]>();
 
 export type { UnifiedCommand } from '@cindy/maker-core';
 
@@ -208,31 +211,127 @@ export type SlashCommandRosterStatus = 'loading' | 'refreshing' | 'ready' | 'err
 
 export interface SlashCommandRosterState {
   contextKey: string;
+  reuseKey?: string;
+  ownedContextKey?: string;
   status: SlashCommandRosterStatus;
   commands: UnifiedCommand[];
 }
 
-/** Stable empty roster for initial and cross-context renders. */
 export const EMPTY_SLASH_COMMANDS: UnifiedCommand[] = [];
+
+function sameCommandItem(a: UnifiedCommand, b: UnifiedCommand): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.name !== b.name) return false;
+  if (('description' in a ? a.description : undefined) !== ('description' in b ? b.description : undefined)) return false;
+  if (a.kind === 'desktop' && b.kind === 'desktop') {
+    return a.label === b.label && a.meta === b.meta;
+  }
+  if (a.kind === 'agent-skill' && b.kind === 'agent-skill') {
+    return a.source === b.source
+      && a.scope === b.scope
+      && a.enabled === b.enabled
+      && a.runtimeStatus === b.runtimeStatus
+      && a.runtimeCommandName === b.runtimeCommandName
+      && a.builtIn === b.builtIn
+      && a.path === b.path
+      && a.origin === b.origin;
+  }
+  return true;
+}
+
+function sameCommandList(a: UnifiedCommand[], b: UnifiedCommand[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  if (hasUnavailableProjectSkillPreview(a) !== hasUnavailableProjectSkillPreview(b)) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!sameCommandItem(a[i]!, b[i]!)) return false;
+  }
+  return true;
+}
+
+export function canReuseSlashCommandRoster(
+  state: SlashCommandRosterState,
+  reuseKey?: string,
+): boolean {
+  return Boolean(
+    reuseKey
+    && state.reuseKey === reuseKey
+    && (state.status === 'ready' || state.status === 'refreshing'),
+  );
+}
 
 export function beginSlashCommandRosterLoad(
   current: SlashCommandRosterState,
   contextKey: string,
+  reuseKey?: string,
 ): SlashCommandRosterState {
   if (
     current.contextKey === contextKey &&
     (current.status === 'ready' || current.status === 'refreshing')
   ) {
-    return { ...current, status: 'refreshing' };
+    return {
+      ...current,
+      ...(reuseKey !== undefined ? { reuseKey } : {}),
+      status: 'refreshing',
+    };
   }
-  return { contextKey, status: 'loading', commands: EMPTY_SLASH_COMMANDS };
+  if (canReuseSlashCommandRoster(current, reuseKey)) {
+    return {
+      contextKey,
+      reuseKey,
+      ownedContextKey: current.ownedContextKey ?? current.contextKey,
+      status: 'refreshing',
+      commands: current.commands,
+    };
+  }
+  return {
+    contextKey,
+    ...(reuseKey !== undefined ? { reuseKey } : {}),
+    status: 'loading',
+    commands: EMPTY_SLASH_COMMANDS,
+  };
+}
+
+export function completeSlashCommandRosterLoad(
+  current: SlashCommandRosterState,
+  contextKey: string,
+  commands: UnifiedCommand[],
+  reuseKey?: string,
+): SlashCommandRosterState {
+  const sameCommands =
+    (current.contextKey === contextKey || canReuseSlashCommandRoster(current, reuseKey))
+    && sameCommandList(current.commands, commands);
+  const unreadSkillsChanged =
+    rostersWithUnreadSkills.has(current.commands) !== rostersWithUnreadSkills.has(commands);
+  const nextCommands = sameCommands && !unreadSkillsChanged ? current.commands : commands;
+  if (
+    current.contextKey === contextKey
+    && current.reuseKey === reuseKey
+    && current.ownedContextKey === contextKey
+    && current.status === 'ready'
+    && current.commands === nextCommands
+  ) {
+    return current;
+  }
+  return {
+    contextKey,
+    ...(reuseKey !== undefined ? { reuseKey } : {}),
+    ownedContextKey: contextKey,
+    status: 'ready',
+    commands: nextCommands,
+  };
 }
 
 export function failSlashCommandRosterLoad(
   current: SlashCommandRosterState,
   contextKey: string,
 ): SlashCommandRosterState {
-  if (current.contextKey === contextKey && current.status === 'refreshing') {
+  if (
+    current.contextKey === contextKey
+    && current.status === 'refreshing'
+    && (current.ownedContextKey === undefined || current.ownedContextKey === contextKey)
+  ) {
+    rostersWithUnreadSkills.add(current.commands);
     return { ...current, status: 'ready' };
   }
   return { contextKey, status: 'error', commands: EMPTY_SLASH_COMMANDS };
@@ -312,6 +411,18 @@ function hasShadowedUnavailableSkill(
   return shadowedUnavailableSkillsByCommands.get(commands)?.has(commandName.toLowerCase()) ?? false;
 }
 
+export function isDesktopCommandConfirmed(
+  state: SlashCommandRosterState,
+  contextKey: string,
+  commandName: string,
+): boolean {
+  return state.contextKey === contextKey
+    && state.status === 'ready'
+    && !rostersWithUnreadSkills.has(state.commands)
+    && !hasShadowedUnavailableSkill(state.commands, commandName)
+    && state.commands.find((command) => command.name.toLowerCase() === commandName.toLowerCase())?.kind === 'desktop';
+}
+
 export function hasUnavailableProjectSkillPreview(commands: UnifiedCommand[]): boolean {
   return commands.some(isSlashCommandUnavailable)
     || (shadowedUnavailableSkillsByCommands.get(commands)?.size ?? 0) > 0;
@@ -361,83 +472,283 @@ export function filterSlashCommands(
  * - workingDir 为空时 Claude 仍扫描全局 skills。
  * - SSH remote 由 opts.skipAgentSkills 显式禁用扫描,避免读取控制端本机 skills。
  */
+type SkillListResult = { success: boolean; skills?: unknown[]; learnRuntime?: true };
+type CommandListResult = {
+  success: boolean;
+  reviewPending?: boolean;
+  commands?: unknown[];
+  runtimeStatus?: PiPackageCommandRuntimeStatus;
+};
+interface PendingIpcFlight<T> {
+  result: Promise<T>;
+  queued: boolean;
+}
+const pendingDesktopCommands = new WeakMap<object, Map<string, PendingIpcFlight<CommandListResult>>>();
+const pendingAgentCommands = new WeakMap<object, Map<string, PendingIpcFlight<CommandListResult>>>();
+const pendingSkillLists = new WeakMap<object, Map<string, PendingIpcFlight<SkillListResult>>>();
+
+function loadPendingIpc<T extends { success: boolean }>(
+  store: WeakMap<object, Map<string, PendingIpcFlight<T>>>,
+  key: string,
+  forceReload: boolean,
+  load: () => Promise<T>,
+): Promise<T> {
+  const owner = window.electronAPI;
+  let pending = store.get(owner);
+  if (!pending) {
+    pending = new Map();
+    store.set(owner, pending);
+  }
+  const existing = pending.get(key);
+  if (existing && (!forceReload || existing.queued)) return existing.result;
+  const generation = getDataOwnerGeneration();
+  const start = () => {
+    flight.queued = false;
+    return isDataOwnerGenerationCurrent(generation) ? load() : Promise.resolve({ success: false } as T);
+  };
+  const flight: PendingIpcFlight<T> = {
+    queued: !!existing,
+    result: (existing ? existing.result.then(start) : load()).catch(() => ({ success: false } as T)).finally(() => {
+      if (pending.get(key) === flight) pending.delete(key);
+    }),
+  };
+  pending.set(key, flight);
+  return flight.result;
+}
+
+const SLASH_COMMANDS_CACHE_TTL_MS = 30_000;
+const SLASH_COMMANDS_CACHE_MAX = 64;
+
+export interface CachedSlashCommandsEntry {
+  commands: UnifiedCommand[];
+  piRuntimeStatus?: PiPackageCommandRuntimeStatus;
+}
+
+interface StoredSlashCommandsCacheEntry extends CachedSlashCommandsEntry {
+  fetchedAt: number;
+  deviceId: string | null;
+}
+
+const slashCommandCacheByApi = new WeakMap<object, Map<string, StoredSlashCommandsCacheEntry>>();
+const slashCommandInvalidationEpochByApi = new WeakMap<object, number>();
+
+function getSlashCommandCache(): Map<string, StoredSlashCommandsCacheEntry> | null {
+  const owner = typeof window !== 'undefined' ? window.electronAPI : undefined;
+  if (!owner || typeof owner !== 'object') return null;
+  let cache = slashCommandCacheByApi.get(owner);
+  if (!cache) {
+    cache = new Map();
+    slashCommandCacheByApi.set(owner, cache);
+  }
+  return cache;
+}
+
+function getSlashCommandInvalidationEpoch(): number {
+  const owner = typeof window !== 'undefined' ? window.electronAPI : undefined;
+  if (!owner || typeof owner !== 'object') return 0;
+  return slashCommandInvalidationEpochByApi.get(owner) ?? 0;
+}
+
+function advanceSlashCommandInvalidationEpoch(): void {
+  const owner = typeof window !== 'undefined' ? window.electronAPI : undefined;
+  if (!owner || typeof owner !== 'object') return;
+  slashCommandInvalidationEpochByApi.set(owner, getSlashCommandInvalidationEpoch() + 1);
+}
+
+export interface SlashCommandCacheLookupOpts {
+  contextReady?: boolean;
+  skipAgentSkills?: boolean;
+  skipAgentCommands?: boolean;
+  sessionId?: string;
+  allowManagedPiPackagePreview?: boolean;
+}
+
+function buildSlashCommandCacheKey(
+  ownerGen: ReturnType<typeof getDataOwnerGeneration>,
+  hostClientMode: boolean,
+  agentKind: AgentKind,
+  workingDir: string | null | undefined,
+  opts?: SlashCommandCacheLookupOpts,
+  deviceId?: string,
+): string {
+  return JSON.stringify([
+    ownerGen.dataOwnerId,
+    ownerGen.generation,
+    hostClientMode,
+    deviceId ?? null,
+    agentKind,
+    workingDir || null,
+    opts?.sessionId ?? null,
+    opts?.skipAgentSkills === true,
+    opts?.skipAgentCommands === true,
+    opts?.allowManagedPiPackagePreview !== false,
+  ]);
+}
+
+export function peekCachedCommands(
+  agentKind: AgentKind,
+  workingDir: string | null | undefined,
+  opts?: SlashCommandCacheLookupOpts,
+  deviceId?: string,
+): CachedSlashCommandsEntry | null {
+  if (opts?.contextReady === false) return null;
+  const cache = getSlashCommandCache();
+  if (!cache) return null;
+  const ownerGen = getDataOwnerGeneration();
+  const key = buildSlashCommandCacheKey(
+    ownerGen,
+    Boolean(window.electronAPI?.hostClientMode),
+    agentKind,
+    workingDir,
+    opts,
+    deviceId,
+  );
+  const cached = cache.get(key);
+  if (!cached) return null;
+  if (Date.now() - cached.fetchedAt >= SLASH_COMMANDS_CACHE_TTL_MS) {
+    cache.delete(key);
+    return null;
+  }
+  return {
+    commands: cached.commands,
+    ...(cached.piRuntimeStatus ? { piRuntimeStatus: cached.piRuntimeStatus } : {}),
+  };
+}
+
+export function invalidateSlashCommandCache(scope?: { deviceId?: string | null }): void {
+  advanceSlashCommandInvalidationEpoch();
+  const cache = getSlashCommandCache();
+  if (!cache) return;
+  if (!scope || scope.deviceId === undefined) {
+    cache.clear();
+    return;
+  }
+  for (const [key, entry] of cache) {
+    if (entry.deviceId === scope.deviceId) cache.delete(key);
+  }
+}
+
 export async function loadAllCommands(
   agentKind: AgentKind,
   workingDir: string | null | undefined,
-  opts?: {
+  opts?: SlashCommandCacheLookupOpts & {
+    requireReviewAvailability?: boolean;
     forceReload?: boolean;
-    skipAgentSkills?: boolean;
-    sessionId?: string;
-    allowManagedPiPackagePreview?: boolean;
+    preferWarmCache?: boolean;
     onPiRuntimeStatus?: (status: PiPackageCommandRuntimeStatus) => void;
   },
   deviceId?: string,
 ): Promise<UnifiedCommand[]> {
-  const api = window.electronAPI.maker;
-  // 用 unknown[] 收口三源的不同原生形状(隧道返 unknown、本地返各自命令/技能类型),
-  // 末尾统一 `as UnifiedCommand[]`(与改造前同款收口)。
-  type CmdRes = {
-    success: boolean;
-    commands?: unknown[];
-    runtimeStatus?: PiPackageCommandRuntimeStatus;
-  };
-  type SkillRes = { success: boolean; skills?: unknown[] };
-
-  // device-link「以被控端为准」:agent-builtin / agent-skill 是被控端**该会话**的能力,远程时经隧道
-  // 从被控端读(channel 已 allowlist,workingDir 是被控端路径,扫描在被控端跑正确)。
-  // desktop 命令**始终本地** —— 它是控制端 app 的 UI 动作(execute-desktop-command 不可隧道,见 D2)。
-  const desktopP: Promise<CmdRes> = api.listDesktopCommands(
-    deviceId ? { deviceId } : undefined,
-  ).catch(() => ({ success: false }));
-  const builtinP: Promise<CmdRes> = (
-    deviceId
-      ? (window.electronAPI.deviceLink.invoke(deviceId, 'maker:list-agent-commands', [
+  if (opts?.contextReady === false) return [];
+  const { maker: api, hostClientMode } = window.electronAPI;
+  const ownerGen = getDataOwnerGeneration();
+  const invalidationEpoch = getSlashCommandInvalidationEpoch();
+  const cacheKey = buildSlashCommandCacheKey(
+    ownerGen,
+    Boolean(hostClientMode),
+    agentKind,
+    workingDir,
+    opts,
+    deviceId,
+  );
+  const allowCacheRead =
+    (Boolean(deviceId) || opts?.preferWarmCache === true)
+    && !opts?.forceReload
+    && !opts?.requireReviewAvailability;
+  if (allowCacheRead) {
+    const cache = getSlashCommandCache();
+    const cached = cache?.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < SLASH_COMMANDS_CACHE_TTL_MS) {
+      if (agentKind === 'pi' && cached.piRuntimeStatus) {
+        opts?.onPiRuntimeStatus?.(cached.piRuntimeStatus);
+      }
+      return cached.commands;
+    }
+  }
+  const sharedTaskGuest = isSharedTaskPeer(deviceId);
+  const desktopP: Promise<CommandListResult> = opts?.requireReviewAvailability
+    ? api.listDesktopCommands(deviceId ? { deviceId } : undefined).catch(() => ({ success: false }))
+    : loadPendingIpc(
+        pendingDesktopCommands,
+        JSON.stringify([ownerGen, deviceId || null, invalidationEpoch]),
+        opts?.forceReload === true,
+        () => api.listDesktopCommands(deviceId ? { deviceId } : undefined),
+      );
+  const builtinP: Promise<CommandListResult> = opts?.skipAgentCommands || sharedTaskGuest
+    ? Promise.resolve({ success: true, commands: [] })
+    : loadPendingIpc(
+        pendingAgentCommands,
+        JSON.stringify([
+          ownerGen,
           agentKind,
-          ...(
-            opts?.sessionId || opts?.allowManagedPiPackagePreview !== undefined
-              ? [{
-                  ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
-                  ...(opts?.allowManagedPiPackagePreview !== undefined
-                    ? { allowManagedPiPackagePreview: opts.allowManagedPiPackagePreview }
-                    : {}),
-                }]
-              : []
-          ),
-        ]) as Promise<CmdRes>)
-      : api.listAgentCommands(agentKind, {
-          ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
-          ...(opts?.allowManagedPiPackagePreview !== undefined
-            ? { allowManagedPiPackagePreview: opts.allowManagedPiPackagePreview }
-            : {}),
-        })
-  ).catch(() => ({ success: false }));
-  const shouldLoadSkills = !opts?.skipAgentSkills;
+          deviceId || null,
+          opts?.sessionId ?? null,
+          opts?.allowManagedPiPackagePreview !== false,
+          invalidationEpoch,
+        ]),
+        opts?.forceReload === true,
+        () => deviceId
+          ? (window.electronAPI.deviceLink.invoke(deviceId, 'maker:list-agent-commands', [
+              agentKind,
+              ...(
+                opts?.sessionId || opts?.allowManagedPiPackagePreview !== undefined || opts?.forceReload !== undefined
+                  ? [{
+                      ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
+                      ...(opts?.allowManagedPiPackagePreview !== undefined
+                        ? { allowManagedPiPackagePreview: opts.allowManagedPiPackagePreview }
+                        : {}),
+                      ...(opts?.forceReload !== undefined ? { forceReload: opts.forceReload } : {}),
+                    }]
+                  : []
+              ),
+            ]) as Promise<CommandListResult>)
+          : api.listAgentCommands(agentKind, {
+              ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
+              ...(opts?.allowManagedPiPackagePreview !== undefined
+                ? { allowManagedPiPackagePreview: opts.allowManagedPiPackagePreview }
+                : {}),
+              ...(opts?.forceReload !== undefined ? { forceReload: opts.forceReload } : {}),
+            }),
+      );
+  const shouldLoadSkills = !opts?.skipAgentSkills && !sharedTaskGuest;
   const skillParams = {
     ...(workingDir ? { workingDir } : {}),
     ...(opts?.forceReload !== undefined ? { forceReload: opts.forceReload } : {}),
     ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
   };
-  const skillP: Promise<SkillRes> = shouldLoadSkills
-    ? (
-        deviceId
+  const skillP: Promise<SkillListResult> = shouldLoadSkills
+    ? loadPendingIpc(
+        pendingSkillLists,
+        JSON.stringify([
+          getDataOwnerGeneration(),
+          agentKind,
+          deviceId || null,
+          workingDir || null,
+          opts?.sessionId ?? null,
+          invalidationEpoch,
+        ]),
+        opts?.forceReload === true,
+        () => deviceId
           ? (window.electronAPI.deviceLink.invoke(deviceId, 'maker:list-agent-skills', [
               agentKind,
               skillParams,
-            ]) as Promise<SkillRes>)
-          : api.listAgentSkills(agentKind, skillParams)
-      ).catch(() => ({ success: false }))
+            ]) as Promise<SkillListResult>)
+          : api.listAgentSkills(agentKind, skillParams),
+      )
     : Promise.resolve({ success: true, skills: [] });
 
   const [desktopRes, builtinRes, skillRes] = await Promise.all([desktopP, builtinP, skillP]);
+  if (opts?.requireReviewAvailability && (!desktopRes.success || desktopRes.reviewPending || !Array.isArray(desktopRes.commands))) throw new Error('Review capability unavailable');
   if (agentKind === 'pi' && builtinRes.runtimeStatus) {
     opts?.onPiRuntimeStatus?.(builtinRes.runtimeStatus);
   }
 
   const rawDesktop = (desktopRes.success && desktopRes.commands ? desktopRes.commands : []) as UnifiedCommand[];
-  const agentSkill = (skillRes.success && skillRes.skills ? skillRes.skills : []) as UnifiedCommand[];
-  // Learn 已迁成可开关的官方 Skill。本地/Device Link 能读 Skill 清单时只展示
-  // 实际可用的 agent-skill；SSH 显式跳过扫描、扫描失败或尚未发现 Skill 时，
-  // 保留仍可路由 Learn host 的 Desktop 兼容入口。
+  const skills = (skillRes.success && skillRes.skills ? skillRes.skills : []) as UnifiedCommand[];
+  const agentSkill = hostClientMode && !deviceId && skillRes.learnRuntime !== true
+    ? skills.filter((command) =>
+        command.name.toLowerCase() !== 'learn' || !isCindyOfficialSlashCommand(command))
+    : skills;
   const hasAvailableLearnSkill = agentSkill.some((command) => (
     command.name.toLowerCase() === 'learn' && !isSlashCommandUnavailable(command)
   ));
@@ -445,7 +756,32 @@ export async function loadAllCommands(
     ? rawDesktop.filter((command) => command.name !== 'learn')
     : rawDesktop;
   const agentBuiltin = (builtinRes.success && builtinRes.commands ? builtinRes.commands : []) as UnifiedCommand[];
-  return mergeCommands(desktop, agentBuiltin, agentSkill);
+  const merged = mergeCommands(desktop, agentBuiltin, agentSkill);
+  if (!skillRes.success) rostersWithUnreadSkills.add(merged);
+  if (
+    isDataOwnerGenerationCurrent(ownerGen)
+    && getSlashCommandInvalidationEpoch() === invalidationEpoch
+    && desktopRes.success
+    && builtinRes.success
+    && skillRes.success
+    && !(agentKind === 'pi' && builtinRes.runtimeStatus === 'pending')
+  ) {
+    const cache = getSlashCommandCache();
+    if (cache) {
+      cache.delete(cacheKey);
+      cache.set(cacheKey, {
+        fetchedAt: Date.now(),
+        deviceId: deviceId ?? null,
+        commands: merged,
+        ...(agentKind === 'pi' && builtinRes.runtimeStatus ? { piRuntimeStatus: builtinRes.runtimeStatus } : {}),
+      });
+      if (cache.size > SLASH_COMMANDS_CACHE_MAX) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+    }
+  }
+  return merged;
 }
 
 /**

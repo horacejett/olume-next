@@ -13,6 +13,7 @@ import type { ProviderView } from '@cindy/model-providers';
 import { sshNativeCodexProvider, sshModel, sshProvider } from '@/features/cc-agent/__tests__/sshModelFixtures';
 import type { AttachedFile } from '@/lib/fileTypes';
 import { ChatInput } from '../ChatInput';
+import { invalidateSlashCommandCache } from '@/lib/slashCommands';
 import { clearDraft, getDraft, plainTextToTiptapDoc, saveDraft } from '@/lib/composerDraftStore';
 import type { AtMentionPanel } from '../AtMentionPanel';
 import type { scanAtResources } from '@/lib/atResourceService';
@@ -144,6 +145,7 @@ beforeEach(() => {
   h.atPanel = null;
   h.scan.mockReset().mockResolvedValue({ success: true, items: [], truncated: false });
   window.electronAPI = api;
+  invalidateSlashCommandCache();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); clearDraft('composer-regression'); h.remoteProviders = []; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -179,6 +181,23 @@ function supplyRangeGeometry() {
 // Replaces the source-only guards with real editor transactions at the two
 // external-draft boundaries. Empty paragraph JSON is the minimal #720 input;
 // a document replacement would remap the live voice insertion anchor.
+it('waits for task identity and loads its authoritative project only once', async () => {
+  const view = renderComposer({ sessionId: 'skill-hydration', runtimeAgentKind: null,
+    vendorKey: 'cc', initialWorkingDir: undefined });
+  await act(async () => {});
+  expect(h.listAgentSkills).not.toHaveBeenCalled();
+  view.rerender(<ChatInput {...view.props} runtimeAgentKind="codex" vendorKey="codex"
+    initialWorkingDir="/fixture/real-project" />);
+  await waitFor(() => expect(h.listAgentSkills).toHaveBeenCalledTimes(1));
+  expect(h.listAgentSkills).toHaveBeenLastCalledWith('codex', {
+    sessionId: 'skill-hydration', workingDir: '/fixture/real-project',
+  });
+  view.unmount();
+  h.listAgentSkills.mockClear();
+  renderComposer();
+  await waitFor(() => expect(h.listAgentSkills).toHaveBeenCalledTimes(1));
+});
+
 it('does not replace the empty editor after an external empty-draft notification', async () => {
   renderComposer();
   await waitFor(() => expect(h.editor).not.toBeNull());
