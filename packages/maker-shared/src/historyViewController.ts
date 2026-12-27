@@ -415,3 +415,12 @@ export class HistoryViewController<T extends HistoryMessageSource> {
     if (this.active) void this.refresh();
   }
 }
+
+export function historyViewErrorCode(error: unknown): string {
+  const rawCode = error && typeof error === 'object' && 'code' in error
+    ? (error as { code?: unknown }).code : undefined;
+  if (typeof rawCode === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(rawCode)) return rawCode;
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return /^(?:Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?)?\[([A-Z][A-Z0-9_]{0,63})\]/
+    .exec(message)?.[1] ?? 'UNKNOWN';
+}

@@ -13962,6 +13962,7 @@
       "runningTool": "{{tool}} 執行中…"
     },
     "remoteSession": {
+      "syncHalted": "暫時無法同步該任務，已暫停自動重試",
       "reconnecting": "與遠端裝置的連線中斷，正在重連…",
       "hostOffline": "遠端裝置已離線，暫時無法同步",
       "degraded": "與遠端裝置的連線不穩定，正在自動重試…",

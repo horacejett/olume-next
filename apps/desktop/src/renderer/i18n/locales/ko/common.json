@@ -13963,6 +13963,7 @@
       "runningTool": "{{tool}} 실행 중…"
     },
     "remoteSession": {
+      "syncHalted": "이 작업을 동기화할 수 없어 자동 재시도를 일시 중지했습니다",
       "reconnecting": "원격 기기와 연결이 끊겼습니다. 다시 연결 중…",
       "hostOffline": "원격 기기가 오프라인이라 지금은 동기화할 수 없습니다",
       "degraded": "원격 기기와 연결이 불안정합니다. 자동으로 다시 시도 중…",

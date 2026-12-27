@@ -14011,6 +14011,7 @@
       "runningTool": "{{tool}} running…"
     },
     "remoteSession": {
+      "syncHalted": "Unable to sync this session — automatic retry is paused",
       "reconnecting": "Connection to the remote device was lost — reconnecting…",
       "hostOffline": "The remote device is offline; can't sync right now",
       "degraded": "Connection to the remote device is unstable — retrying automatically…",

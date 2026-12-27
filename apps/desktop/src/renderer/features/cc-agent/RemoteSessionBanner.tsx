@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
  * 让"连接 / 同步有问题"可见而非静默卡住,在会话视图顶部显示一条 strip。
  * 连接类状态(reconnecting / host-offline / degraded)的恢复全自动(重连 / presence /
  * 熔断探测 + 恢复后自动 resync),不提供手动按钮(2026-08 弱网实测反馈:重连必须全自动);
- * 只有 suspect-stall 保留「重新同步」「结束本轮」——那是自动机制无法核实的卡死回合,
+ * 同步暂停可手动重试。只有 suspect-stall 同时保留「重新同步」「结束本轮」——那是自动机制无法核实的卡死回合,
  * 需要用户裁决。四种 status:
  *   - reconnecting  : 本机断链重连中。
  *   - host-offline  : 被控设备离线。
@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { RotateCw, Square } from 'lucide-react';
 
 interface Props {
-  status: 'reconnecting' | 'host-offline' | 'degraded' | 'suspect-stall';
+  status: 'reconnecting' | 'host-offline' | 'degraded' | 'suspect-stall' | 'sync-halted';
   /**
    * 本机到 relay 的连接问题(鉴权失效/被顶号/超限/版本不符)。仅 reconnecting 态消费:
    * 有明确原因时把笼统的「重连中」替换成具体原因文案,避免无限重连横幅无法行动。
@@ -37,7 +37,7 @@ export function RemoteSessionBanner({ status, issue, onResync, onFinalize }: Pro
   const { t } = useTranslation();
   const activeIssue = status === 'reconnecting' ? (issue ?? null) : null;
   const dotColor =
-    status === 'host-offline' || activeIssue
+    status === 'host-offline' || status === 'sync-halted' || activeIssue
       ? 'var(--remote-status-disconnected)'
       : 'var(--remote-status-progress)';
   const label = activeIssue
@@ -48,7 +48,9 @@ export function RemoteSessionBanner({ status, issue, onResync, onFinalize }: Pro
         ? t('ccAgent.remoteSession.hostOffline')
         : status === 'degraded'
           ? t('ccAgent.remoteSession.degraded')
-          : t('ccAgent.remoteSession.suspectStall');
+          : status === 'sync-halted'
+            ? t('ccAgent.remoteSession.syncHalted')
+            : t('ccAgent.remoteSession.suspectStall');
   const pulse =
     !activeIssue &&
     (status === 'reconnecting' || status === 'degraded' || status === 'suspect-stall');
@@ -79,7 +81,7 @@ export function RemoteSessionBanner({ status, issue, onResync, onFinalize }: Pro
           {t('ccAgent.remoteSession.finalizeStuck')}
         </Button>
       )}
-      {status === 'suspect-stall' && (
+      {(status === 'suspect-stall' || status === 'sync-halted') && (
         <Button
           variant="secondary"
           size="sm"

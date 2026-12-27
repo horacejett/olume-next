@@ -1,5 +1,5 @@
 import { historyWorkSummaries, retainHistoryViewPrefix, type HistoryMessageSource, type HistoryViewPage } from './historyView.js';
-import type { HistoryViewSnapshot, HistoryWorkDetailState } from './historyViewController.js';
+import { historyViewErrorCode, type HistoryViewSnapshot, type HistoryWorkDetailState } from './historyViewController.js';
 import { historyViewEndMs } from './historyViewHandoff.js';
 
 /** Recently changed tasks read ahead after a list refresh; older tasks wait to be opened. */
@@ -119,4 +119,37 @@ export function historySnapshotForCache<T extends HistoryMessageSource>(
   // A latest page that cannot fit even folded must not clear the existing mirror or
   // be recorded as successfully prefetched. The next normal refresh may try again.
   return fits(folded) ? folded : null;
+}
+
+function readRawErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (
+    error
+    && typeof error === 'object'
+    && 'message' in error
+    && typeof (error as { message?: unknown }).message === 'string'
+  ) {
+    return (error as { message: string }).message;
+  }
+  return String(error ?? '');
+}
+
+export function extractRemoteHistoryError(error: unknown): { code: string; message: string } {
+  const rawMessage = readRawErrorMessage(error);
+  const directCode = historyViewErrorCode(error);
+  if (directCode !== 'IPC_ERROR' && directCode !== 'UNKNOWN') {
+    return { code: directCode, message: rawMessage };
+  }
+  const stripped = rawMessage
+    .replace(/^Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/, '')
+    .trimStart();
+  const unwrapped = stripped.startsWith('[IPC_ERROR]')
+    ? stripped.slice('[IPC_ERROR]'.length).trimStart()
+    : stripped;
+  const innerCode = historyViewErrorCode(unwrapped);
+  if (innerCode !== 'UNKNOWN' && innerCode !== 'IPC_ERROR') {
+    return { code: innerCode, message: unwrapped };
+  }
+  return { code: directCode, message: rawMessage };
 }
