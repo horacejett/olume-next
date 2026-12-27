@@ -81,6 +81,74 @@ describe('schedule binding list projection', () => {
       expect(__testing.projectInvokeResultForTunnel('maker:schedule:list', full, false, args)).toBe(full);
     }
   });
+  it('projects compact directory summaries when `{ summaryOnly: true }` is requested, dropping prompts and hooks', () => {
+    const full = [
+      {
+        ...fields,
+        id: 'heavy-pr',
+        name: 'PR #14134',
+        prompt: 'p'.repeat(5 * 1024 * 1024),
+        preRunHook: { command: 'node gate.mjs --secret-token' },
+        script: { code: 'console.log("heavy")' },
+        notify: { desktop: true, feishu: true },
+        model: 'claude-sonnet-4-6',
+        providerId: 'xd',
+        executionMode: 'agent',
+        source: 'user',
+        timezone: 'Asia/Shanghai',
+        agentKind: 'codex',
+        workspaceKind: 'project',
+        workingDir: '/repo/example',
+        silentWhenIdle: true,
+        lastFiredAt: 1_700_000_000_000,
+        nextFireAt: 1_700_000_300_000,
+        updatedAt: 1_700_000_000_000,
+      },
+      {
+        id: 'paused-item',
+        name: 'Nightly',
+        status: 'paused',
+        source: 'project',
+        projectConfigId: 'nightly.yaml',
+        prompt: 'full prompt body',
+      },
+    ];
+    const projected = __testing.projectInvokeResultForTunnel(
+      'maker:schedule:list', full, false, [null, { summaryOnly: true }],
+    ) as Array<Record<string, unknown>>;
+
+    expect(projected).toEqual([
+      {
+        ...fields,
+        id: 'heavy-pr',
+        name: 'PR #14134',
+        executionMode: 'agent',
+        source: 'user',
+        timezone: 'Asia/Shanghai',
+        agentKind: 'codex',
+        workspaceKind: 'project',
+        workingDir: '/repo/example',
+        silentWhenIdle: true,
+        updatedAt: 1_700_000_000_000,
+        lastFiredAt: 1_700_000_000_000,
+        nextFireAt: 1_700_000_300_000,
+        summaryOnly: true,
+      },
+      {
+        id: 'paused-item',
+        name: 'Nightly',
+        status: 'paused',
+        source: 'project',
+        projectConfigId: 'nightly.yaml',
+        summaryOnly: true,
+      },
+    ]);
+    const serialized = JSON.stringify(projected);
+    expect(serialized).not.toContain('gate.mjs');
+    expect(serialized).not.toContain('full prompt body');
+    expect(Buffer.byteLength(JSON.stringify(full))).toBeGreaterThan(5 * 1024 * 1024);
+    expect(Buffer.byteLength(serialized)).toBeLessThan(1024);
+  });
 });
 
 describe('controller capability metadata', () => {

@@ -127,7 +127,7 @@ import { requestPluginOauth, invalidatePluginOauth } from '../plugin-oauth/runti
 import { dispatchLocalInvoke } from './invoke-registry';
 import {
   assertRemoteBotInvocationAllowed, projectRemoteSessionResult, projectRemoteBotPush,
-  hasRemoteBotSessionLookup, setRemoteBotSessionLookup, NAV_INDEX_CHANNEL,
+  hasRemoteBotSessionLookup, setRemoteBotSessionLookup, NAV_INDEX_CHANNEL, BOT_DELEGATIONS_CHANNEL,
 } from './remoteBotSessionBoundary.js';
 import { getControllerPlatform } from './controllerPlatform';
 import { getDeviceLinkInvokeContext, runDeviceLinkInvokeContext } from './invoke-context';
@@ -178,7 +178,7 @@ const pushFailures = createPushFailureLog((summary) => log.warn('push delivery f
 function reportPushFailure(dst: string, channel: string, error: unknown): void {
   pushFailures.record(shortId(dst), channel, error instanceof DeviceLinkError ? error.code : 'UNKNOWN');
 }
-let readHistoryToolName = (_sessionId: string, _toolUseId: string): string => '';
+let readHistoryToolName: (sessionId: string, toolUseId: string) => string = () => '';
 export function setHistoryToolNameReader(read: typeof readHistoryToolName): void { readHistoryToolName = read; }
 
 
@@ -822,6 +822,41 @@ function projectInvokeResultForTunnel(
       intervalMs: row.intervalMs,
       // 归档确认据此区分持续会话(归档后换绑新任务继续跑,不会暂停);旧控制端忽略该字段。
       ...(row.persistentSession === true ? { persistentSession: true } : {}),
+    }));
+  }
+  if (channel === 'maker:schedule:list'
+    && scheduleOptions && typeof scheduleOptions === 'object'
+    && (scheduleOptions as { summaryOnly?: unknown }).summaryOnly === true
+    && Array.isArray(result)) {
+    return result.map((row) => ({
+      id: row.id,
+      name: row.name,
+      status: row.status,
+      ...(row.executionMode === 'agent' || row.executionMode === 'script'
+        ? { executionMode: row.executionMode } : {}),
+      ...(row.source === 'user' || row.source === 'project' || row.source === 'bot'
+        ? { source: row.source } : {}),
+      ...(typeof row.projectConfigId === 'string' ? { projectConfigId: row.projectConfigId } : {}),
+      ...(row.kind === 'cron' ? { kind: row.kind } : {}),
+      ...(typeof row.cronExpr === 'string' ? { cronExpr: row.cronExpr } : {}),
+      ...(typeof row.timezone === 'string' ? { timezone: row.timezone } : {}),
+      ...(typeof row.recurring === 'boolean' ? { recurring: row.recurring } : {}),
+      ...(typeof row.manual === 'boolean' ? { manual: row.manual } : {}),
+      ...(typeof row.intervalMs === 'number' ? { intervalMs: row.intervalMs } : {}),
+      ...(typeof row.agentKind === 'string' ? { agentKind: row.agentKind } : {}),
+      ...(row.workspaceKind === 'project' || row.workspaceKind === 'dialogue'
+        ? { workspaceKind: row.workspaceKind } : {}),
+      ...(typeof row.workingDir === 'string' ? { workingDir: row.workingDir } : {}),
+      ...(typeof row.targetSessionId === 'string' ? { targetSessionId: row.targetSessionId } : {}),
+      ...(row.persistentSession === true ? { persistentSession: true } : {}),
+      ...(row.silentWhenIdle === true ? { silentWhenIdle: true } : {}),
+      ...(row.createdAt !== undefined ? { createdAt: row.createdAt } : {}),
+      ...(row.updatedAt !== undefined ? { updatedAt: row.updatedAt } : {}),
+      ...(row.lastFiredAt !== undefined ? { lastFiredAt: row.lastFiredAt } : {}),
+      ...(row.lastFinishedAt !== undefined ? { lastFinishedAt: row.lastFinishedAt } : {}),
+      ...(row.nextFireAt !== undefined ? { nextFireAt: row.nextFireAt } : {}),
+      ...(row.expireAt !== undefined ? { expireAt: row.expireAt } : {}),
+      summaryOnly: true as const,
     }));
   }
   if (channel !== 'maker:provider:list') return result;
@@ -2684,7 +2719,7 @@ async function handleFrame(client: PeerLinks, env: Envelope): Promise<void> {
       if (!src || !env.id) return;
       handleLinkOpen(client, src, env.id, env.payload as LinkOpenPayload | undefined);
       return;
-    case 'link-close':
+    case 'link-close': {
       if (!src) return;
       // transport-timeout 是对端对「它作为被控端服务本机控制」的那条 link 做的
       // peer 级瞬时重置,与本机作为被控端服务对端控制的**反向**状态无关。
@@ -2712,6 +2747,7 @@ async function handleFrame(client: PeerLinks, env: Envelope): Promise<void> {
       if (deactivated || wasKnown) syncForwarding();
       log.info(`control link closed by ${shortId(src)}`);
       return;
+    }
     case 'invoke':
       if (!src || !env.id) return;
       await handleInvoke(client, src, env.id, env.payload as InvokePayload);
@@ -3486,12 +3522,12 @@ async function authorizeRemoteBotResult(
   });
 }
 
-function isBotTopicChannel(channel: string | undefined): boolean {
-  return channel === 'local-db:bots:dm-thread:list' || channel === 'local-db:bots:dm-thread:ensure';
+function requiresBotSessionLink(channel: string | undefined): boolean {
+  return channel === BOT_DELEGATIONS_CHANNEL || channel === 'local-db:bots:dm-thread:list' || channel === 'local-db:bots:dm-thread:ensure';
 }
 
 function needsBotResultCheck(channel?: string, args?: unknown[]): boolean {
-  return channel === NAV_INDEX_CHANNEL || isInboxInvoke(channel, args) || hasRemoteBotSessionLookup() || isBotTopicChannel(channel) ||
+  return channel === NAV_INDEX_CHANNEL || isInboxInvoke(channel, args) || hasRemoteBotSessionLookup() || requiresBotSessionLink(channel) ||
     (channel === DL_MEDIA_FETCH_CHANNEL && (isBotHistoryImage(args?.[0]) || isBotDelivery(args?.[0])));
 }
 
@@ -4035,7 +4071,8 @@ function mergeRemoteAgentMeta(agentMeta: unknown, patch: Record<string, unknown>
   if (!agentMeta || typeof agentMeta !== 'object' || Array.isArray(agentMeta)) {
     return { ...patch };
   }
-  const { recoveryCheckpoint: _, ...safe } = agentMeta as Record<string, unknown>;
+  const safe = { ...agentMeta as Record<string, unknown> };
+  delete safe.recoveryCheckpoint;
   return { ...sanitizeBotAuthorizationMetaForRemote(safe), ...patch };
 }
 
@@ -4052,7 +4089,8 @@ function sanitizeRemoteMessage(record: Record<string, unknown>): Record<string, 
   if (!hasPrivateMetadata && !hasCheckpointInContent) return record;
   const result: Record<string, unknown> = { ...record };
   if (hasPrivateMetadata) {
-    const { recoveryCheckpoint: _, ...safeMeta } = agentMeta as Record<string, unknown>;
+    const safeMeta = { ...agentMeta as Record<string, unknown> };
+    delete safeMeta.recoveryCheckpoint;
     result.agentMeta = sanitizeBotAuthorizationMetaForRemote(safeMeta);
   }
   if (hasCheckpointInContent) {
@@ -4965,7 +5003,7 @@ async function executeRemoteInvoke(
     const invocationOwner = broadcastTap.captureDataOwnerBroadcastScope();
     const historyView = (payload.channel === 'local-db:messages:view' || payload.channel === 'local-db:messages:view-intent')
       && typeof args[0] === 'string' ? subscriptions.prepareHistoryView(src, args[0]) : undefined;
-    const topic = isBotTopicChannel(payload.channel);
+    const topic = requiresBotSessionLink(payload.channel);
     const topicClient = activeClient;
     const topicEpoch = topic ? remoteInvokeLinkEpoch.get(src) ?? 0 : 0;
     const inbox = isInboxInvoke(payload.channel, args)

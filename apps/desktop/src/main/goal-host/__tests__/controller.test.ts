@@ -2,6 +2,8 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ScriptTarget, transpileModule } from 'typescript';
 
+import { isIpcError } from '../../../shared/ipc-errors.js';
+import { SHADOWED_COMPANION_INPUT_MESSAGE } from '../../maker-ipc/botSessionInputGuard.js';
 import { TurnDispatchUnconfirmedError } from '@cindy/maker-core';
 import type { AgentEvent, SessionSendResult } from '@cindy/maker-core';
 
@@ -57,6 +59,7 @@ function productionSteer(session: FakeSession, deliver: () => Promise<void>, rej
     getDbClient: () => ({ drizzle: { select: () => query } }),
     sessions: {}, botSessionLinks: {}, botProfiles: {}, eq: () => undefined,
     assertReviewExternalInputAllowed: async () => {},
+    isIpcError, SHADOWED_COMPANION_INPUT_MESSAGE,
     botSessionInputBlockReason: () => null,
     prepareUserMessageForAgent: async (_id: string, message: unknown) => message,
     restoreAutoReviewSteerIntent: async () => undefined,

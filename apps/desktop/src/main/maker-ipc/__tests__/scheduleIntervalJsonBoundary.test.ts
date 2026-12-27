@@ -242,3 +242,19 @@ describe('scheduled model selection IPC compatibility', () => {
     expect(create).not.toHaveBeenCalled();
   });
 });
+
+it('远程日程摘要只在明确请求时走精简索引，保留旧版完整结果', async () => {
+  const index = vi.fn(async () => [{ runId: 'run' }]);
+  const inflight = vi.fn(() => ['run']);
+  setSchedulerReady({ listInflightRunIds: inflight, listInflightRunPolicies: () => ({}) } as never,
+    { listSidebarIndexRuns: index } as never);
+  registerScheduleHandlers();
+  const list = handlers.get('maker:schedule:list-sidebar-index-runs')!;
+  expect(await list(null, { compact: true })).toMatchObject({ runs: [{ runId: 'run' }], inflightRunIds: [] });
+  expect(index).toHaveBeenLastCalledWith({ compact: true });
+  expect(inflight).not.toHaveBeenCalled();
+  for (const arg of [undefined, { compact: false }, { compact: 'true' }]) {
+    expect(await list(null, arg)).toMatchObject({ inflightRunIds: ['run'] });
+    expect(index).toHaveBeenLastCalledWith(undefined);
+  }
+});

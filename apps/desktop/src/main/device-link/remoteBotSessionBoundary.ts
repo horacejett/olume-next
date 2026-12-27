@@ -139,10 +139,22 @@ function botIdForResource(id: string): string {
   return /^(?:settings|todos|working):([^/]+)/.exec(id)?.[1] ?? id;
 }
 
+export const BOT_DELEGATIONS_CHANNEL = 'maker:bot-delegations:list';
 export const NAV_INDEX_CHANNEL = 'local-db:messages:nav-index';
 
 /** Resolve channel-specific Bot IDs before checking generic Session references. */
 export async function assertRemoteBotInvocationAllowed(args: unknown[], channel = ''): Promise<void> {
+  if (channel === BOT_DELEGATIONS_CHANNEL) {
+    const id = args[0];
+    if (args.length !== 1 || typeof id !== 'string' || !id.trim() || id.length > 128) {
+      throw new Error('[INVALID_PARAMS] Invalid delegation session ID');
+    }
+    if (!lookup) throw new Error('[HOST_NOT_READY] History visibility is not ready');
+    if (await readSingleAccess(lookup, id, 'session') !== 'visible') {
+      throw new Error('[NOT_FOUND] Session does not exist');
+    }
+    return;
+  }
   if (channel === NAV_INDEX_CHANNEL) {
     const id = args[0];
     if (!Array.isArray(args) || args.length > 2 || typeof id !== 'string' || !id.trim()) {
@@ -297,6 +309,30 @@ async function assertHistoryReferences(ids: unknown[], kind: 'session' | 'bot', 
 }
 
 export async function projectRemoteSessionResult(channel: string, value: unknown): Promise<unknown> {
+  if (channel === BOT_DELEGATIONS_CHANNEL) {
+    if (!lookup) throw new Error('[HOST_NOT_READY] History visibility is not ready');
+    const result = record(value);
+    if (result?.ok !== true || !Array.isArray(result.delegations)) return value;
+    // 主会话可列出其他话题发起的委派。按每张卡片实际关联的会话复核，重发时也要重新读取。
+    const rows = result.delegations.map(record);
+    const ids = (values: unknown[]) => [...new Set(values.filter((id): id is string => typeof id === 'string' && !!id))];
+    const botIds = ids(rows.flatMap(row => [row?.requestingBotId, row?.targetBotId]));
+    const sessionIds = ids(rows.flatMap(row => [row?.parentSessionId, row?.childSessionId]));
+    const [bots, sessions] = await Promise.all([
+      readPushSessionAccess(lookup, botIds, 'bot'), readPushSessionAccess(lookup, sessionIds, 'session'),
+    ]);
+    const visibleBots = new Set(botIds.filter((_, i) => bots[i] === 'visible'));
+    const visibleSessions = new Map(sessionIds.map((id, i) => [id, sessions[i]]));
+    const delegations = rows.filter(row => {
+      if (!row || typeof row.requestingBotId !== 'string' || !visibleBots.has(row.requestingBotId)) return false;
+      if (typeof row.parentSessionId !== 'string' || visibleSessions.get(row.parentSessionId) !== 'visible') return false;
+      if (row.targetBotId !== null && (typeof row.targetBotId !== 'string' || !visibleBots.has(row.targetBotId))) return false;
+      if (row.childSessionId === null) return true;
+      return typeof row.childSessionId === 'string'
+        && visibleSessions.get(row.childSessionId) === (row.targetBotId === null ? 'ordinary' : 'visible');
+    });
+    return { ok: true, delegations, visibilityChecked: true };
+  }
   if (channel === 'local-db:conversations:search') {
     if (!lookup) throw new Error('[HOST_NOT_READY] History visibility is not ready');
     const row = record(value);

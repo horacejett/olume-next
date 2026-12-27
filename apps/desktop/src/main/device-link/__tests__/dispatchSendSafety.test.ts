@@ -146,6 +146,28 @@ describe('同账号收件箱回执', () => {
     return { db, snapshot, owner, database, account, client, accept, open, complete, read, write };
   }
 
+  it('委派重放按当前父子任务重新投影，撤权后不得重发缓存', async () => {
+    const h = inboxHost();
+    h.accept();
+    const channel = 'maker:bot-delegations:list';
+    const card = { requestingBotId: 'caller', targetBotId: 'callee', parentSessionId: 'topic', childSessionId: 'child', title: 'report' };
+    const list = vi.fn(async () => ({ ok: true, delegations: [card] }));
+    registry.register(channel, list);
+    const replay = () => __testing.handleInvoke(h.client as never, 'ctrl', 'delegations', { channel, args: ['target'] });
+    setRemoteBotSessionLookup(async () => 'visible');
+    await replay();
+    expect(h.client.sendInvokeResult.mock.calls.at(-1)?.[2]).toMatchObject({
+      ok: true, result: { visibilityChecked: true, delegations: [card] },
+    });
+    setRemoteBotSessionLookup(async id => id === 'child' ? 'hidden' : 'visible');
+    await replay();
+    expect(h.client.sendInvokeResult.mock.calls.at(-1)?.[2]).toMatchObject({ ok: true, result: { delegations: [] } });
+    setRemoteBotSessionLookup(null);
+    await replay();
+    expect(h.client.sendInvokeResult.mock.calls.at(-1)?.[2]).toMatchObject({ ok: false });
+    expect(list).toHaveBeenCalledOnce();
+  });
+
   function navHost() {
     const h = inboxHost();
     const channel = 'local-db:messages:nav-index';

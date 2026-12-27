@@ -2,7 +2,8 @@
  * Cindy v0.1.198 (23943ceee2), Apache-2.0。取自 scheduleModel / errorRedaction 的只读告警分类。
  * 本地侧栏把原始报错留在主进程，只向列表传递已识别的类别和恢复判断所需的标志。
  */
-import { toMillis } from '@cindy/maker-shared/schedule-model';
+import { toMillis, type PrCheckDiagnosis, type ScheduleMissingPlugin } from '@cindy/maker-shared/schedule-model';
+export type { PrCheckDiagnosis, ScheduleMissingPlugin } from '@cindy/maker-shared/schedule-model';
 import { parseAgentErrorCode as parseKnownErrorCode } from '@cindy/maker-shared/error-redaction';
 
 type RemoteTimestamp = number | string | null | undefined;
@@ -52,22 +53,6 @@ export function precheckDetails(context: PrecheckContext | undefined): string[] 
     ...(context.failures ? [`consecutiveCheckFailures: ${context.failures}`] : []),
     ...(context.code ? [`checkError: ${context.code}`] : []),
   ];
-}
-
-export interface PrCheckDiagnosis {
-  kind: 'dns' | 'timeout' | 'auth' | 'rate-limit' | 'unknown';
-  host?: string;
-  device: string;
-  failures: number;
-  retryAt: number;
-}
-
-export interface ScheduleMissingPlugin {
-  ghostId: string;
-  namespace?: string | null;
-  pluginId?: string;
-  name?: string;
-  installed?: boolean;
 }
 
 export function isOneTimeModelRebuildFailure(message?: string): boolean {

@@ -339,3 +339,40 @@ it('removes hidden task owners and companions from both remote history lists', a
     tasks: [{ ...tasks[0], title: 'Private channel', companion: { ...tasks[0].companion, role: 'channel' } }],
   })).rejects.toThrow('[NOT_FOUND]');
 });
+
+it('委派查询要求当前可见的 BOT，等待与重发均不能沿用旧的授权', async () => {
+  const channel = 'maker:bot-delegations:list';
+  await expect(assertRemoteBotInvocationAllowed(['root'], channel)).rejects.toThrow('HOST_NOT_READY');
+  for (const invalid of [[], [''], ['root', 'second'], ['a'.repeat(129)]]) {
+    await expect(assertRemoteBotInvocationAllowed(invalid, channel)).rejects.toThrow('INVALID_PARAMS');
+  }
+  for (const access of ['ordinary', 'background', 'hidden', 'missing'] as const) {
+    setRemoteBotSessionLookup(async () => access);
+    await expect(assertRemoteBotInvocationAllowed(['root'], channel)).rejects.toThrow('NOT_FOUND');
+  }
+  setRemoteBotSessionLookup(async () => 'visible');
+  await expect(assertRemoteBotInvocationAllowed(['root'], channel)).resolves.toBeUndefined();
+});
+
+it('委派跨话题保留可见记录，普通任务按会话检查，未创建子任务按目标 BOT 检查', async () => {
+  const channel = 'maker:bot-delegations:list';
+  const item = { requestingBotId: 'requester', parentSessionId: 'other-topic', targetBotId: 'target', childSessionId: 'child' };
+  const plain = { ...item, targetBotId: null, childSessionId: 'ordinary' };
+  const pending = { ...item, childSessionId: null };
+  const result = { ok: true, delegations: [item, plain, pending,
+    { ...item, parentSessionId: 'absent' }, { ...item, childSessionId: 'absent' },
+    { ...pending, targetBotId: 'absent' }, { ...plain, childSessionId: 'background' },
+  ] };
+  const visible = new Set(['requester', 'other-topic', 'child', 'target']);
+  const batch = vi.fn(async (ids: readonly string[]) => new Map(ids.map(id => [id,
+    visible.has(id) ? 'visible' : id === 'ordinary' || id === 'background' ? id : 'missing',
+  ] as const)));
+  setRemoteBotSessionLookup(async () => 'hidden', batch);
+  const first = await projectRemoteSessionResult(channel, result);
+  expect(first).toEqual({ ok: true, visibilityChecked: true, delegations: [item, plain, pending] });
+  expect(batch).toHaveBeenCalledTimes(2);
+  visible.delete('target');
+  expect(await projectRemoteSessionResult(channel, first)).toMatchObject({ delegations: [plain] });
+  visible.delete('other-topic');
+  expect(await projectRemoteSessionResult(channel, first)).toMatchObject({ delegations: [] });
+});

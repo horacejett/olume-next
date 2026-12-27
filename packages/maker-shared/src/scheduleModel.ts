@@ -590,6 +590,56 @@ function previewText(value: string | undefined): string | null {
   return oneLine.length > 120 ? `${oneLine.slice(0, 117)}...` : oneLine;
 }
 
+export interface PrCheckDiagnosis {
+  kind: 'dns' | 'timeout' | 'auth' | 'rate-limit' | 'unknown';
+  host?: string;
+  device: string;
+  failures: number;
+  retryAt: number;
+}
+
+export function readPrCheckDiagnosis(raw: unknown): PrCheckDiagnosis | undefined {
+  if (!isRecord(raw)) return;
+  const { kind, host, device, failures, retryAt } = raw;
+  if (kind !== 'dns' && kind !== 'timeout' && kind !== 'auth' && kind !== 'rate-limit' && kind !== 'unknown') return;
+  if (typeof device !== 'string' || !device.trim() || device.length > 256) return;
+  if (typeof failures !== 'number' || !Number.isSafeInteger(failures) || failures < 1) return;
+  if (typeof retryAt !== 'number' || !Number.isSafeInteger(retryAt) || retryAt <= 0 || retryAt > 8640000000000000) return;
+  if (kind === 'dns') {
+    if (typeof host !== 'string' || !/^[a-z0-9.-]{1,253}$/i.test(host)) return;
+    return { kind, device, failures, retryAt, host };
+  }
+  return { kind, device, failures, retryAt };
+}
+
+export interface ScheduleMissingPlugin {
+  ghostId: string;
+  namespace?: string | null;
+  pluginId?: string;
+  name?: string;
+  installed?: boolean;
+}
+
+export function scheduleRunMissingPlugin(run: {
+  missingPlugin?: unknown;
+  preRunHookResult?: { missingPlugin?: unknown };
+}): ScheduleMissingPlugin | undefined {
+  const raw = run.missingPlugin ?? run.preRunHookResult?.missingPlugin;
+  if (!isRecord(raw)) return undefined;
+  const ghostId = readString(raw, 'ghostId');
+  if (!ghostId) return undefined;
+  const namespace = readString(raw, 'namespace');
+  const pluginId = readString(raw, 'pluginId');
+  const name = readString(raw, 'name');
+  return {
+    ghostId,
+    ...(namespace ? { namespace } : {}),
+    ...(pluginId ? { pluginId } : {}),
+    ...(name ? { name } : {}),
+    ...(raw.installed === true ? { installed: true } : {}),
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
