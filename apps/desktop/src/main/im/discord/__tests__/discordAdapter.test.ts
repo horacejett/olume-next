@@ -25,6 +25,7 @@ vi.mock('../../ownerScopedStorage', () => ({
 
 import { DiscordIM, type DiscordIMOptions, type IMHost, type IMMessageEvent } from '@cindy/im';
 import { desktopDiscordAdapterPorts } from '../adapter.desktop';
+import { buildDiscordAdapter } from '../adapter';
 import { buildDiscordAdapterCore } from '../adapterCore';
 
 const fakeIm = { getOwnerUserId: () => '1', captureTools: () => ({ assertCurrent() {}, history: async () => ({ messages: [], incomplete: false }) }) } as unknown as DiscordIM;
@@ -131,7 +132,7 @@ describe('discord terminal media lease', () => {
       const received = new Promise<void>(resolve => im.onMessage(() => resolve()));
       events.onGuildMessage({ id: '8', guildId: '10', channelId: '30', channel, author: { id: '3', username: 'Member' }, content: '<@2> question', mentions: { has: () => true } } as never);
       await received;
-      const output = buildDiscordAdapterCore(im, CONFIG, desktopDiscordAdapterPorts, { companionBotId: 'test-companion' }).output;
+      const output = buildDiscordAdapter(im, CONFIG, { companionBotId: 'test-companion', connectionKey: 'discord#aaaaaaaaaaaa' }).output;
       if (output.kind !== 'rich-card' || !output.commitFinal) throw new Error('missing terminal sink');
       const completion = output.commitFinal({ inputMessageId: '30|8', userId: 'g/10/20/30', text: 'answer', terminal: 'done', mediaAbsPaths: [file] });
       await entered.promise;

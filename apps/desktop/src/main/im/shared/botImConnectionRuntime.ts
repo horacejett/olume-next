@@ -46,6 +46,7 @@ import {
   type BotImConnectionRecord,
   type BotImConnectionRemoveResult,
   type BotImConnectionView,
+  type BotImDiscordChannelsPayload,
   type BotImFeishuService,
 } from '../../../shared/botImConnection';
 import {
@@ -59,10 +60,11 @@ import {
   readBotImConnection,
   removeBotImConnectionRecord,
   secretKeyPrefixFor,
+  setBotImConnectionDiscordChannelAccess,
   setBotImConnectionGroupActivation,
   updateBotImConnectionRecord,
 } from './botImConnectionStore';
-import { connectionViewOf, removeConnection, routingIdentityOf, type BotImTransportInstance } from './botImConnectionCore';
+import { connectionViewOf, discordChannelsViewOf, removeConnection, routingIdentityOf, type BotImTransportInstance } from './botImConnectionCore';
 import { listBotImConnectionLanes, resetBotImConnectionLane } from './botImLaneRuntime';
 import type { ImOrchestrator } from './orchestrator';
 
@@ -471,15 +473,19 @@ function describeStatusFailure(status: IMStatus): string {
  */
 let connectionQueue: Promise<unknown> = Promise.resolve();
 
-function changeConnection<T>(operation: (check: () => void) => Promise<T>): Promise<T> {
+function captureConnectionWriteGuard(): () => void {
   const owner = activeOwnerScopeKey();
   const generation = captureImAccountGeneration();
-  const check = () => {
+  return () => {
     if (generation === null || !isImAccountGenerationCurrent(generation) ||
         isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) {
       throwIpcError('PRECONDITION_FAILED', 'ACCOUNT_CHANGED');
     }
   };
+}
+
+function changeConnection<T>(operation: (check: () => void) => Promise<T>): Promise<T> {
+  const check = captureConnectionWriteGuard();
   const run = connectionQueue.then(() => {
     check();
     return operation(check);
@@ -635,6 +641,33 @@ export async function setBotImConnectionGroupMode(
   return listBotImConnectionGroups(id);
 }
 
+// 移植自 makecindy/cindy v0.1.206，Copyright 2026 XD Inc.，Apache-2.0。
+export function listBotImDiscordChannels(id: string): BotImDiscordChannelsPayload {
+  if (captureImAccountGeneration() === null || isAppSessionBoundaryPending()) {
+    throwIpcError('PRECONDITION_FAILED', 'IM_ACCOUNT_CHANGED');
+  }
+  const live = instances.get(id);
+  live?.assertRetryCurrent();
+  return discordChannelsViewOf(id, readBotImConnection(id), live?.transport);
+}
+
+export async function setBotImDiscordChannelAccess(id: string, access: unknown): Promise<BotImDiscordChannelsPayload> {
+  // 撤权只等配置文件的原子写锁，不能因为另一条连接仍在登录或退出而延后。
+  const checkAccount = captureConnectionWriteGuard();
+  const live = instances.get(id);
+  const check = () => {
+    checkAccount();
+    live?.assertRetryCurrent();
+  };
+  check();
+  const updated = await setBotImConnectionDiscordChannelAccess(id, access, check);
+  check();
+  if (!updated) throwIpcError('NOT_FOUND', 'CONNECTION_NOT_FOUND');
+  if (live) live.record = updated;
+  broadcastBotImConnectionsChanged();
+  return listBotImDiscordChannels(id);
+}
+
 export async function setBotImFeishuReplySetting(input: FeishuReplySettingInput): Promise<{ enabled: boolean }> {
   const { id, setting, enabled } = input;
   const owner = activeOwnerScopeKey();
@@ -785,6 +818,18 @@ export function registerBotImConnectionIpc(): void {
     const id = (payload as { id?: unknown } | null)?.id;
     if (!isBotImConnectionId(id)) throwIpcError('INVALID_PARAMS', 'id is invalid');
     return listBotImConnectionGroups(id);
+  });
+  ipcMain.handle('botImConnection:list-discord-channels', (e, payload) => {
+    assertTrustedAppRendererEvent(e);
+    const id = (payload as { id?: unknown } | null)?.id;
+    if (!isBotImConnectionId(id)) throwIpcError('INVALID_PARAMS', 'id is invalid');
+    return listBotImDiscordChannels(id);
+  });
+  ipcMain.handle('botImConnection:set-discord-channel-access', (e, payload) => {
+    assertTrustedAppRendererEvent(e);
+    const p = (payload ?? {}) as { id?: unknown; access?: unknown };
+    if (!isBotImConnectionId(p.id)) throwIpcError('INVALID_PARAMS', 'id is invalid');
+    return setBotImDiscordChannelAccess(p.id, p.access);
   });
   ipcMain.handle('botImConnection:set-feishu-reply-setting', (e, payload) => {
     assertTrustedAppRendererEvent(e);

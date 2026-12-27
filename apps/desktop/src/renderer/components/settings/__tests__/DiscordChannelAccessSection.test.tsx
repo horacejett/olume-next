@@ -80,8 +80,8 @@ describe('DiscordChannelAccessSection (personal bot)', () => {
     expect(api.listChannels).not.toHaveBeenCalled();
   });
 
-  it('exposes the settings search target on the connected channel toggle', () => {
-    render(<DiscordChannelAccessSection connected />);
+  it('exposes the settings search target on the connected channel toggle', async () => {
+    await act(async () => { render(<DiscordChannelAccessSection connected />); });
     const button = screen.getByRole('button', { name: new RegExp(`${T}.title`) });
     expect(button.id).toBe(imBotSettings.discordChannels.targetId);
     expect(button.dataset.settingId).toBe(imBotSettings.discordChannels.id);

@@ -117,6 +117,32 @@ export interface BotImDiscordChannelAccess {
   guilds?: BotImDiscordGuildAccess[];
 }
 
+// 移植自 makecindy/cindy v0.1.206，Copyright 2026 XD Inc.，Apache-2.0。
+export const BOT_IM_DISCORD_ACCESS_VERSION = 2;
+
+export interface BotImDiscordChannelsPayload {
+  connectionId: string;
+  accessVersion?: number;
+  online: boolean;
+  guilds: Array<{
+    id: string;
+    name: string;
+    channels: Array<{
+      id: string;
+      name: string;
+      permissions: {
+        view: boolean;
+        send: boolean;
+        readHistory: boolean;
+        embed: boolean;
+        attachFiles: boolean;
+        sendInThreads: boolean;
+      };
+    }>;
+  }>;
+  access: BotImDiscordChannelAccess;
+}
+
 export type BotImGroupActivationMode = 'mention' | 'always';
 
 /** Telegram group activation controls when to answer. Approval controls who can ask. */

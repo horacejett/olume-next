@@ -117,8 +117,8 @@ export function DiscordChannelAccessSection({
   return (
     <div className="flex flex-col gap-3 border-t border-[var(--settings-theme-card-border)] pt-3">
       <button
-        id={imBotSettings.discordChannels.targetId}
-        data-setting-id={imBotSettings.discordChannels.id}
+        id={members ? undefined : imBotSettings.discordChannels.targetId}
+        data-setting-id={members ? undefined : imBotSettings.discordChannels.id}
         type="button"
         onClick={() => setOpen(!open)}
         className="flex w-full items-center justify-between gap-3 bg-transparent p-0 text-left"

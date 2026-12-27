@@ -271,7 +271,7 @@ export const wecomIm = createWecomIM(host, {
 /**
  * 伙伴自有企业微信 / 钉钉 / Discord 连接的传输层实例: 与设置页那份同一套宿主能力,
  * 凭证按连接前缀隔离、不注册设置卡 IPC。三者的主人认定沿用各自传输层(企业微信 / 钉钉
- * TOFU 首个私聊者, Discord 填主人 id), 群消息只有企业微信与钉钉有(钉钉 @ 触发)。
+ * TOFU 首个私聊者, Discord 填主人 id)。Discord 仅接受按连接准入的频道与成员。
  */
 export function createBotWecomIM(secretKeyPrefix: string): WecomIM {
   return createWecomIM(host, { secretKeyPrefix, ipc: false });
@@ -285,11 +285,21 @@ export function createBotDingTalkIM(secretKeyPrefix: string): DingTalkIM {
 }
 export function createBotDiscordIM(secretKeyPrefix: string): DiscordIM {
   const id = /^bot-im-([a-f0-9]{12})-$/.exec(secretKeyPrefix)?.[1];
+  const owner = activeOwnerScopeKey();
+  const generation = captureImAccountGeneration();
+  const check = () => {
+    if (!id || generation === null || !isImAccountGenerationCurrent(generation) ||
+        isAppSessionBoundaryPending() || owner !== activeOwnerScopeKey()) {
+      throw new Error('DISCORD_ACCOUNT_CHANGED');
+    }
+    return id;
+  };
   return createDiscordIM(host, {
-    finalTextStorage: () => discordFinalTextStorage(secretKeyPrefix, false),
-    channelAccess: {
-      read: () => (id ? readBotImConnection(id)?.discordChannelAccess : undefined) ?? { channels: [] },
+    finalTextStorage: () => {
+      check();
+      return discordFinalTextStorage(secretKeyPrefix, false);
     },
+    channelAccess: { read: () => readBotImConnection(check())?.discordChannelAccess ?? { channels: [] } },
     resolveImageUrl: resolveManagedImageAbsPath,
     expiredCardNotice: discordUiText.expiredCardNotice,
     ownerNoticeText: (phase) => t(`settings.discordBot.ownerNotice.${phase}`),

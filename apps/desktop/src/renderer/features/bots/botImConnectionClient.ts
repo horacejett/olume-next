@@ -6,7 +6,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { BOT_IM_DISCORD_ACCESS_VERSION } from '../../../shared/botImConnection';
+import { DiscordChannelAccessUnsupportedError, type DiscordChannelAccessSource } from '@/hooks/useDiscordChannelAccess';
 import type {
+  BotImDiscordChannelsPayload,
   BotImAdoptablePersonalBotsPayload,
   BotImAdoptPersonalBotInput,
   BotImConnectionAddInput,
@@ -135,6 +138,29 @@ export function setBotImConnectionGroupActivation(
   const api = botImConnectionApi();
   if (!api?.setGroupActivation) return Promise.reject(new Error('botImConnection IPC unavailable'));
   return api.setGroupActivation({ id, chatId, mode });
+}
+
+// 移植自 makecindy/cindy v0.1.206，Copyright 2026 XD Inc.，Apache-2.0。
+export function botImConnectionDiscordChannelsSupported(api: BotImConnectionApi | null = botImConnectionApi()): boolean {
+  return !!api && typeof api.listDiscordChannels === 'function' && typeof api.setDiscordChannelAccess === 'function';
+}
+
+export function discordChannelAccessSourceFor(api: BotImConnectionApi, id: string): DiscordChannelAccessSource {
+  const checked = (payload: BotImDiscordChannelsPayload) => {
+    if (payload.connectionId !== id || payload.accessVersion !== BOT_IM_DISCORD_ACCESS_VERSION) {
+      throw new DiscordChannelAccessUnsupportedError();
+    }
+    return payload;
+  };
+  return {
+    async load() {
+      const payload = checked(await api.listDiscordChannels!({ id }));
+      return { guilds: payload.guilds, access: payload.access, online: payload.online };
+    },
+    async save(access) {
+      return checked(await api.setDiscordChannelAccess!({ id, access })).access;
+    },
+  };
 }
 
 /** 旧 preload 没有隐藏任务接口时整个小节不显示。 */

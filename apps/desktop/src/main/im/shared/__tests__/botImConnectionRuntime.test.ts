@@ -97,6 +97,8 @@ import {
   configureBotImConnectionRuntime,
   setWechatCompanionBinding,
   getBotFeishuTransport,
+  listBotImDiscordChannels,
+  setBotImDiscordChannelAccess,
   listBotImConnectionGroups,
   removeBotImConnection,
   setBotImConnectionGroupMode,
@@ -269,6 +271,19 @@ function fakeDiscord(prefix: string, opts: { connect: boolean }) {
       return () => handlers.delete(handler);
     },
     getOwnerUserId: () => h.secrets.get(`${prefix}discord-owner-user-id`) ?? '',
+    listGuilds: () => [
+      {
+        id: '200000000000000001',
+        name: 'Guild',
+        channels: [
+          {
+            id: '300000000000000001',
+            name: 'general',
+            permissions: { view: true, send: true, readHistory: true, embed: true, attachFiles: true, sendInThreads: true },
+          },
+        ],
+      },
+    ],
     setConfig: vi.fn(async (payload: { token: string; ownerUserId: string }) => {
       if (!opts.connect) {
         set({ kind: 'error', reason: 'Invalid token', code: 'auth' });
@@ -876,6 +891,100 @@ describe('bot im connection runtime', () => {
     await removeBotImConnectionsForBot('bot-mia');
     expect(listBotImConnections()).toEqual([]);
     expect(__testing.instances.size).toBe(0);
+  });
+
+  it('其他专线退出未完成时 Discord 成员撤权照常生效', async () => {
+    const { id } = await addBotImConnectionRecord({ botId: 'bot-mia', channel: 'discord' });
+    await setBotImDiscordChannelAccess(id, { channels: [{ guildId: '10', channelId: '20', allowMembers: true }] });
+    const { connection } = await addBotImConnection({
+      botId: 'bot-mia', channel: 'telegram', token: 'fixture-token', ownerUserId: '4242',
+    });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    created[0]!.im.dispose.mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return undefined;
+    });
+    const removal = removeBotImConnection(connection.id);
+    await entered.promise;
+    try {
+      const saving = setBotImDiscordChannelAccess(id, { channels: [] });
+      await vi.waitFor(() => expect(readBotImConnection(id)?.discordChannelAccess).toBeUndefined());
+      await expect(saving).resolves.toMatchObject({ connectionId: id, access: { channels: [] } });
+    } finally {
+      release.resolve();
+      await removal;
+    }
+  });
+
+  it('routes offline Discord access through trusted IPC and rejects queued edits on account changes', async () => {
+    registerBotImConnectionIpc();
+    const read = h.ipcHandlers.get('botImConnection:list-discord-channels')!;
+    const save = h.ipcHandlers.get('botImConnection:set-discord-channel-access')!;
+    const { id } = await addBotImConnectionRecord({ botId: 'bot-mia', channel: 'discord' });
+    const access = { channels: [{ guildId: '10', channelId: '20', allowMembers: true }] };
+    expect(read({}, { id })).toEqual({ connectionId: id, online: false, guilds: [], accessVersion: 2,
+      access: { channels: [] } });
+    expect(() => read({}, { id: 'invalid' })).toThrow(/INVALID_PARAMS/);
+    expect(() => save({}, { access })).toThrow(/INVALID_PARAMS/);
+    h.untrustedSend.mockClear();
+    await expect(save({}, { id, access })).resolves.toMatchObject({ connectionId: id, access });
+    expect(h.untrustedSend).not.toHaveBeenCalled();
+    const queued = save({}, { id, access: { channels: [] } });
+    deactivateImAccountBoundary();
+    try {
+      expect(() => read({}, { id })).toThrow(/IM_ACCOUNT_CHANGED/);
+      activateImAccountBoundary();
+      await expect(queued).rejects.toThrow(/ACCOUNT_CHANGED/);
+      expect(read({}, { id })).toMatchObject({ access });
+      await expect(save({}, { id, access: { channels: [] } })).resolves.toMatchObject({ access: { channels: [] } });
+    } finally {
+      activateImAccountBoundary();
+    }
+  });
+
+  // 移植自 makecindy/cindy v0.1.206，Copyright 2026 XD Inc.，Apache-2.0。
+  it('keeps each Discord connection\'s channel allowlist separate, closed by default, and only for Discord connections', async () => {
+    const guild = '200000000000000001';
+    const channel = '300000000000000001';
+    const mia = await addBotImConnection({ botId: 'bot-mia', channel: 'discord', token: 'MTAw.discord.token', ownerUserId: '123456789012345678' });
+    const zed = await addBotImConnection({ botId: 'bot-zed', channel: 'discord', token: 'MTAw.other.token', ownerUserId: '123456789012345679' });
+    const telegram = await addBotImConnection({
+      botId: 'bot-mia', channel: 'telegram', token: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef', ownerUserId: '42',
+    });
+
+    expect(listBotImDiscordChannels(mia.connection.id)).toMatchObject({
+      connectionId: mia.connection.id, online: true, access: { channels: [] },
+      guilds: [{ id: guild, channels: [{ id: channel, permissions: { send: true } }] }],
+    });
+
+    const saved = await setBotImDiscordChannelAccess(mia.connection.id, {
+      channels: [{ guildId: guild, channelId: channel, allowMembers: true }, { guildId: 'junk', channelId: channel }],
+    });
+    expect(saved.access).toEqual({ channels: [{ guildId: guild, channelId: channel, allowMembers: true }] });
+    expect(connectionStore.readBotImConnection(mia.connection.id)?.discordChannelAccess).toEqual(saved.access);
+    expect(__testing.instances.get(mia.connection.id)?.record.discordChannelAccess).toEqual(saved.access);
+    expect(listBotImDiscordChannels(zed.connection.id).access).toEqual({ channels: [] });
+
+    const guildLevel = await setBotImDiscordChannelAccess(mia.connection.id, {
+      channels: [],
+      guilds: [{ guildId: guild, enabled: true, mode: 'all', allowMembers: true }],
+    });
+    expect(guildLevel).toMatchObject({ accessVersion: 2, access: { guilds: [{ guildId: guild, mode: 'all', allowMembers: true }] } });
+
+    await setBotImDiscordChannelAccess(mia.connection.id, { channels: [] });
+    expect(connectionStore.readBotImConnection(mia.connection.id)?.discordChannelAccess).toBeUndefined();
+
+    await expect(setBotImDiscordChannelAccess(telegram.connection.id, { channels: [{ guildId: guild, channelId: channel }] }))
+      .rejects.toThrow(/NOT_FOUND/);
+    expect(() => listBotImDiscordChannels(telegram.connection.id)).toThrow(/NOT_FOUND/);
+    expect(connectionStore.readBotImConnection(telegram.connection.id)?.discordChannelAccess).toBeUndefined();
+
+    await setBotImDiscordChannelAccess(zed.connection.id, { channels: [{ guildId: guild, channelId: channel }] });
+    await removeBotImConnection(zed.connection.id);
+    expect(connectionStore.readBotImConnection(zed.connection.id)).toBeNull();
+    expect(() => listBotImDiscordChannels(zed.connection.id)).toThrow(/NOT_FOUND/);
   });
 
   it('adds WeCom, DingTalk and Discord connections through their own transports and records each routing identity', async () => {

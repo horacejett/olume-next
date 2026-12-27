@@ -318,6 +318,44 @@ describe('BotChannelsPage', () => {
     expect(screen.queryByRole('switch', { name: 'bots.channels.feishuReply.progressCard' })).toBeNull();
   });
 
+  it('offers Discord member admission only on the selected BOT connection and can revoke it', async () => {
+    const discord = connection({ channel: 'discord' });
+    const api = installApi({ connections: [discord, connection({ id: 'bbbbbbbbbbbb' })] });
+    const listing = { connectionId: discord.id, accessVersion: 2, online: true,
+      guilds: [{ id: '11', name: 'Guild', channels: [] }],
+      access: { channels: [], guilds: [{ guildId: '11', enabled: true, mode: 'all' }] } };
+    const listDiscordChannels = vi.fn(async () => listing);
+    const setDiscordChannelAccess = vi.fn(async ({ access }: { access: unknown }) => ({ ...listing, access }));
+    Object.assign(api, { listDiscordChannels, setDiscordChannelAccess });
+    render(<BotChannelsPage bot={mia} />);
+    const open = await screen.findByRole('button', { name: /discordBot.channels.title/ });
+    expect(open.id).toBe('');
+    expect(open.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(open);
+    expect(await screen.findByText(/discordBot.channels.members.notice.*Mia/)).toBeTruthy();
+    expect(listDiscordChannels).toHaveBeenCalledWith({ id: discord.id });
+    expect(listDiscordChannels).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole('button', { name: /discordBot.channels.guild.more/ }));
+    const members = await screen.findByRole('switch', { name: /members.guildAria/ });
+    expect(members.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(members);
+    await waitFor(() => expect(setDiscordChannelAccess).toHaveBeenLastCalledWith({ id: discord.id, access: {
+      channels: [], guilds: [{ guildId: '11', enabled: true, mode: 'all', allowMembers: true }],
+    } }));
+    fireEvent.click(members);
+    await waitFor(() => expect(setDiscordChannelAccess).toHaveBeenLastCalledWith({ id: discord.id, access: listing.access }));
+  });
+
+  it('hides Discord editing on older preloads without both connection methods', async () => {
+    const api = installApi({ connections: [connection({ channel: 'discord' })] });
+    const listDiscordChannels = vi.fn();
+    Object.assign(api, { listDiscordChannels });
+    render(<BotChannelsPage bot={mia} />);
+    await screen.findByText('bots.channels.remove');
+    expect(screen.queryByText('settings.discordBot.channels.title')).toBeNull();
+    expect(listDiscordChannels).not.toHaveBeenCalled();
+  });
+
   // Upstream group member checkbox via the actual BOT settings card.
   it('saves pending Telegram approvals and revokes them separately from always-on', async () => {
     const save = vi.fn()

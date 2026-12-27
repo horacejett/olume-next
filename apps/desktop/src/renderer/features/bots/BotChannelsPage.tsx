@@ -17,8 +17,9 @@ import { installedGhostStoragePart } from '../../../shared/pluginIdentity';
 import { BotImPluginBindDialog } from './BotImPluginBindDialog';
 import { BotImPluginConnectionStatus } from './BotImPluginConnectionStatus';
 import { HookConnectionsSection } from '@/components/settings/HookConnectionsSection';
+import { DiscordChannelAccessSection } from '@/components/settings/DiscordChannelAccessSection';
 import { TelegramGroupMembersField } from '@/components/settings/TelegramGroupMembersField';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Briefcase, Gamepad2, MessageSquare, Plus, Send, Zap, type LucideIcon } from 'lucide-react';
 
@@ -54,6 +55,9 @@ import {
   adoptPersonalBot,
   botImConnectionApi,
   botImPluginBindingSupported,
+  botImConnectionDiscordChannelsSupported,
+  discordChannelAccessSourceFor,
+  type BotImConnectionApi,
   botImConnectionGroupsSupported,
   botImConnectionLanesSupported,
   listBotImConnectionGroups,
@@ -256,6 +260,9 @@ export function BotChannelsPage({ bot }: { bot: BotProfile }) {
                 {view.channel === 'telegram' && view.botContextId && botImConnectionGroupsSupported() ? (
                   <ConnectionGroups connectionId={view.id} botName={bot.name} />
                 ) : null}
+                {view.channel === 'discord' && im && botImConnectionDiscordChannelsSupported(im) ? (
+                  <ConnectionDiscordChannels api={im} connectionId={view.id} botName={bot.name} />
+                ) : null}
                 {view.botContextId && botImConnectionLanesSupported() ? (
                   <ConnectionLanes connectionId={view.id} botName={bot.name} />
                 ) : null}
@@ -408,6 +415,27 @@ export function BotChannelsPage({ bot }: { bot: BotProfile }) {
         />
       ) : null}
     </section>
+  );
+}
+
+// 移植自 makecindy/cindy v0.1.206，Copyright 2026 XD Inc.，Apache-2.0。
+function ConnectionDiscordChannels({
+  api,
+  connectionId,
+  botName,
+}: {
+  api: BotImConnectionApi;
+  connectionId: string;
+  botName: string;
+}) {
+  const source = useMemo(() => discordChannelAccessSourceFor(api, connectionId), [api, connectionId]);
+  return (
+    <DiscordChannelAccessSection
+      connected
+      source={source}
+      sourceKey={`local:${connectionId}`}
+      members={{ botName }}
+    />
   );
 }
 

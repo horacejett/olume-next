@@ -8,8 +8,5 @@ export function buildDiscordAdapter(
   config: ImOrchestratorConfig,
   options: DiscordAdapterOptions = {},
 ) {
-  const adapter = buildDiscordAdapterCore(discordIm, config, desktopDiscordAdapterPorts, options);
-  // BOT 自有连接尚未提供独立的持久队列，保留已有实时消息发送。
-  if (options.companionBotId) adapter.output = { kind: 'rich-card', im: discordIm };
-  return adapter;
+  return buildDiscordAdapterCore(discordIm, config, desktopDiscordAdapterPorts, options);
 }

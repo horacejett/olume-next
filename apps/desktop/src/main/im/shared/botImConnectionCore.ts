@@ -3,6 +3,8 @@
 import type { DingTalkIM, DiscordIM, FeishuIM, IMStatus, TelegramIM, WecomIM } from '@cindy/im';
 
 import {
+  BOT_IM_DISCORD_ACCESS_VERSION,
+  type BotImDiscordChannelsPayload,
   type BotImChannel,
   type BotImConnectionListPayload,
   type BotImConnectionRecord,
@@ -57,6 +59,23 @@ export function connectionViewOf(
   transport: BotImTransportInstance | undefined,
 ): BotImConnectionView {
   return { ...record, status: connectionStatusOf(transport), identity: connectionIdentityOf(transport) };
+}
+
+// 移植自 makecindy/cindy v0.1.206，Copyright 2026 XD Inc.，Apache-2.0。
+export function discordChannelsViewOf(
+  id: string,
+  record: BotImConnectionRecord | null,
+  transport: BotImTransportInstance | undefined,
+): BotImDiscordChannelsPayload {
+  if (!record || record.channel !== 'discord') throwIpcError('NOT_FOUND', 'CONNECTION_NOT_FOUND');
+  const live = transport?.kind === 'discord' ? transport.im : null;
+  return {
+    connectionId: id,
+    accessVersion: BOT_IM_DISCORD_ACCESS_VERSION,
+    online: live?.getStatus().kind === 'connected',
+    guilds: live ? live.listGuilds() : [],
+    access: record.discordChannelAccess ?? { channels: [] },
+  };
 }
 
 export interface ConnectionRemovalDeps {

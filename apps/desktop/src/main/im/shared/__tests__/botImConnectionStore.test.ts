@@ -24,6 +24,8 @@ import {
   readBotImConnection,
   removeBotImConnectionRecord,
   secretKeyPrefixFor,
+  setBotImConnectionDiscordChannelAccess,
+  botDiscordFinalTextAuthorization,
   setBotImConnectionGroupActivation,
   updateBotImConnectionRecord,
 } from '../botImConnectionStore';
@@ -38,6 +40,75 @@ describe('bot im connection store', () => {
 
   afterEach(() => {
     fs.rmSync(h.root, { recursive: true, force: true });
+  });
+
+  // 移植自 makecindy/cindy v0.1.206，Copyright 2026 XD Inc.，Apache-2.0。
+  it('keeps a Discord channel allowlist only on Discord records, drops junk ids, and treats missing as closed', async () => {
+    const guildId = '200000000000000001';
+    const channelId = '300000000000000001';
+    await addBotImConnectionRecord({ botId: 'bot-a', channel: 'telegram' }, { id: () => '111111111111' });
+    fs.writeFileSync(
+      file(),
+      JSON.stringify({
+        connections: {
+          '333333333333': {
+            botId: 'bot-a', channel: 'discord', createdAt: 5, botContextId: '9',
+            discordChannelAccess: { channels: [{ guildId, channelId, allowMembers: true }, { guildId: 'x', channelId }] },
+          },
+          '444444444444': {
+            botId: 'bot-a', channel: 'telegram', createdAt: 5, botContextId: '9',
+            discordChannelAccess: { channels: [{ guildId, channelId }] },
+          },
+          '555555555555': { botId: 'bot-a', channel: 'discord', createdAt: 5, botContextId: '9' },
+        },
+      }),
+    );
+    expect(readBotImConnection('333333333333')?.discordChannelAccess).toEqual({
+      channels: [{ guildId, channelId, allowMembers: true }],
+    });
+    expect(readBotImConnection('444444444444')?.discordChannelAccess).toBeUndefined();
+    expect(readBotImConnection('555555555555')?.discordChannelAccess).toBeUndefined();
+
+    expect((await setBotImConnectionDiscordChannelAccess('555555555555', { channels: [{ guildId, channelId }] }))?.discordChannelAccess)
+      .toEqual({ channels: [{ guildId, channelId }] });
+    expect(
+      (await setBotImConnectionDiscordChannelAccess('555555555555', {
+        channels: [{ guildId, channelId }],
+        guilds: [{ guildId, enabled: false, mode: 'selected' }, { guildId: '200000000000000002', enabled: true, mode: 'all', allowMembers: true }],
+      }))?.discordChannelAccess,
+    ).toEqual({
+      channels: [],
+      guilds: [
+        { guildId, enabled: false, mode: 'selected', savedChannels: [{ channelId }] },
+        { guildId: '200000000000000002', enabled: true, mode: 'all', allowMembers: true },
+      ],
+    });
+    expect(await setBotImConnectionDiscordChannelAccess('444444444444', { channels: [{ guildId, channelId }] })).toBeNull();
+    expect(await setBotImConnectionDiscordChannelAccess('nope', { channels: [] })).toBeNull();
+  });
+
+  it.each(['all', 'selected'] as const)('revoking and restoring %s members never revives old thread grants', async mode => {
+    const { id } = await addBotImConnectionRecord({ botId: 'bot-mia', channel: 'discord' });
+    const lane = 'g/10/20/30';
+    const grant = () => botDiscordFinalTextAuthorization(id, lane);
+    const write = (allowMembers: boolean) => setBotImConnectionDiscordChannelAccess(id, {
+      guilds: [{ guildId: '10', enabled: true, mode, allowMembers }],
+      channels: mode === 'all' ? [] : [{ guildId: '10', channelId: '20', allowMembers }],
+    });
+    await write(true);
+    const original = grant();
+    const dm = botDiscordFinalTextAuthorization(id, '123');
+    await write(false);
+    const revoked = grant();
+    expect(revoked).not.toEqual(original);
+    await write(true);
+    expect(grant()).not.toEqual(original);
+    expect(grant()).not.toEqual(revoked);
+    expect(botDiscordFinalTextAuthorization(id, '123')).toEqual(dm);
+    const before = fs.readFileSync(file(), 'utf8');
+    const check = vi.fn<() => void>(() => { throw new Error('account changed'); }).mockImplementationOnce(() => {});
+    await expect(setBotImConnectionDiscordChannelAccess(id, { channels: [] }, check)).rejects.toThrow('account changed');
+    expect(fs.readFileSync(file(), 'utf8')).toEqual(before);
   });
 
   it('isolates Feishu preferences by account and connection and merges simultaneous writes', async () => {
