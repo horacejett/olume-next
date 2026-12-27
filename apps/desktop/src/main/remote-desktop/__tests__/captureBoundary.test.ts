@@ -1325,3 +1325,53 @@ it('streams only the 代输入 window: native window capture, no screen source, 
   h.deps.stopVideo();
   expect(h.setWindow).toHaveBeenLastCalledWith(null);
 });
+
+it.each([
+  ['10.0.19040', false],
+  ['10.0.19041', true],
+  ['10.0.26100', true],
+] as const)('Windows %s 只在支持的版本响应手动遮屏请求', async (release, supported) => {
+  // 平台能力在模块加载时确定，不能沿用默认的 macOS 实例。
+  const { deps, permissionDeps, inputFailure } = h;
+  vi.stubGlobal('process', { ...process, platform: 'win32' });
+  vi.resetModules();
+  vi.doMock('node:os', async (original) => ({
+    ...(await original<typeof import('node:os')>()),
+    release: () => release,
+  }));
+  try {
+    const settings = await import('../../device-link/settings-store');
+    vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue({
+      remoteDesktopEnabled: true,
+      remoteControlEnabled: true,
+      revokedControllers: ['revoked'],
+    } as ReturnType<typeof settings.readDeviceLinkSettings>);
+    const { screen } = await import('electron');
+    vi.spyOn(screen, 'getAllDisplays').mockReturnValue([
+      { id: 1, label: 'Main', size: { width: 1920, height: 1080 } },
+    ] as ReturnType<typeof screen.getAllDisplays>);
+    const { PrivacyScreen: WindowsScreen } = await import('../privacyScreen');
+    const set = vi.spyOn(WindowsScreen.prototype, 'set').mockResolvedValue(undefined);
+    await import('../index');
+    const current = () => true;
+    expect(h.deps.authorized('revoked')).toBe(false);
+    await h.deps.prepare(current);
+    expect((await h.deps.capabilities()).privacyScreen).toBe(supported);
+    expect(set).not.toHaveBeenCalled();
+    if (supported) {
+      await h.deps.privacyScreen(true, current);
+      expect(set).toHaveBeenCalledWith(true, current);
+      await h.deps.privacyScreen(false, current);
+      expect(set).toHaveBeenLastCalledWith(false, current);
+    } else {
+      await expect(h.deps.privacyScreen(true, current)).rejects.toThrow(
+        'DESKTOP_PRIVACY_UNAVAILABLE',
+      );
+      expect(set).not.toHaveBeenCalled();
+    }
+  } finally {
+    vi.doUnmock('node:os');
+    vi.resetModules();
+    Object.assign(h, { deps, permissionDeps, inputFailure });
+  }
+});

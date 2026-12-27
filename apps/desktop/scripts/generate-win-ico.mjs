@@ -91,7 +91,9 @@ async function createRoundedMaster() {
   const roundedMask = Buffer.from(
     `<svg width="${CANVAS}" height="${CANVAS}"><rect width="${CANVAS}" height="${CANVAS}" rx="${RADIUS}" ry="${RADIUS}" fill="#fff"/></svg>`,
   );
+  // 移除母版自带的透明留白，让 24px 任务栏图标用满画布。
   return sharp(masterPath)
+    .trim({ threshold: 0 })
     .resize(CANVAS, CANVAS, { fit: 'cover' })
     .ensureAlpha()
     .composite([{ input: roundedMask, blend: 'dest-in' }])
