@@ -301,6 +301,32 @@ export function upstreamDelta(cwd, base, target, from, to) {
   return { modules, delta: tsv(lines) };
 }
 
+// 一个目录的 Git tree 已含所有文件名、子树、内容及模式。两侧各读一次，不取文件内容。
+export function changedReviewedPackages(cwd, upstream, commit, reviewed = {}) {
+  ensure(sha.test(upstream) && sha.test(commit), '复核包目录需要精确提交');
+  ensure(reviewed && typeof reviewed === 'object' && !Array.isArray(reviewed), '需要已核对包清单');
+  if (!Object.keys(reviewed).length) return [];
+  function packagesAt(ref) {
+    const entries = git(cwd, 'ls-tree', '-z', ref, 'packages/').split('\0');
+    const trees = new Map();
+    for (const entry of entries) {
+      const match = /^040000 tree ([0-9a-f]{40})\tpackages\/(.+)$/.exec(entry);
+      if (match) trees.set(match[2], match[1]);
+    }
+    return trees;
+  }
+  const source = packagesAt(upstream);
+  const local = packagesAt(commit);
+  const changed = [];
+  for (const [name, pair] of Object.entries(reviewed)) {
+    ensure(/^[a-z0-9][a-z0-9._-]*$/.test(name) && pair && sha.test(pair.upstream) &&
+      sha.test(pair.local) && typeof pair.reason === 'string' && pair.reason.trim(), '缺少复核依据 ' + name);
+    if (source.get(name) !== pair.upstream) changed.push('上游 packages/' + name);
+    if (local.get(name) !== pair.local) changed.push('本地 packages/' + name);
+  }
+  return changed;
+}
+
 // 近期上游没有变化的文件也可能是新补丁的依赖。标记路径差异，不推断功能缺失。
 export function compareFullTree(cwd, upstream, commit, delta) {
   ensure(sha.test(upstream) && sha.test(commit), '全树核验要求精确提交');
@@ -479,6 +505,13 @@ async function main() {
           if (values['require-parity']) errors.push(issue);
           else console.warn(issue);
         }
+      }
+      const changedPackages = changedReviewedPackages(root, plan.upstream, commit, plan.reviewedPackages);
+      console.log('已复核的差异包', Object.keys(plan.reviewedPackages ?? {}).length, '需要重新核对的目录', changedPackages.length);
+      for (const dir of changedPackages) {
+        const issue = '包目录变化，需重新核对 ' + dir;
+        console.log(issue);
+        if (values['require-parity']) errors.push(issue);
       }
       const tree = compareFullTree(root, plan.upstream, commit, delta);
       console.log('上游全树', tree.total, '同路径同内容和模式', tree.identical,

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { artifactSource, compareMcpRegistrations, pendingMobile, upstreamDelta, compareFullTree, checkCoverage, checkDelta, checkSource, verifyMcpSdk, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
+import { artifactSource, compareMcpRegistrations, pendingMobile, upstreamDelta, compareFullTree, changedReviewedPackages, checkCoverage, checkDelta, checkSource, verifyMcpSdk, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
 
 const upstream = '1'.repeat(40);
 const tag = 'v0.1.192';
@@ -350,4 +350,32 @@ test('插件 MCP 逐个核对注册名，同数量的替换、注释与分类表
   assert.throws(() => compareMcpRegistrations(upstream, common + 'registerGhostTool(name, {}, handle)'), /静态/);
   assert.throws(() => compareMcpRegistrations(upstream, '// 入口已迁走'), /未发现/);
   assert.throws(() => compareMcpRegistrations(common + common, target), /重复/);
+});
+
+test('复核按上游和本地的完整目录分别固定，文件模式、增加、删除及两侧反向替换都需复查', t => {
+  const { cwd, git, commit, base } = fixture(t);
+  const pkg = join(cwd, 'packages', 'lib');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'cli'), 'upstream');
+  git('add', 'packages');
+  const source = commit('original');
+  writeFileSync(join(pkg, 'cli'), 'local');
+  git('add', 'packages');
+  const local = commit('renamed product');
+  const dir = sha => git('rev-parse', sha + ':packages/lib');
+  const pair = { upstream: dir(source), local: dir(local), reason: '产品名称' };
+  const check = (a, b) => changedReviewedPackages(cwd, a, b, { lib: pair });
+  assert.deepEqual(check(source, local), []);
+  assert.deepEqual(check(source, commit('unrelated')), []);
+  assert.deepEqual(check(local, source), ['上游 packages/lib', '本地 packages/lib']);
+  assert.deepEqual(check(base, local), ['上游 packages/lib']);
+  assert.deepEqual(check(source, base), ['本地 packages/lib']);
+  writeFileSync(join(pkg, 'other'), 'x');
+  git('add', 'packages');
+  assert.deepEqual(check(source, commit('extra')), ['本地 packages/lib']);
+  git('checkout', '-q', source);
+  git('update-index', '--chmod=+x', 'packages/lib/cli');
+  assert.deepEqual(check(commit('mode'), local), ['上游 packages/lib']);
+  assert.throws(() => changedReviewedPackages(cwd, source, local,
+    { lib: { ...pair, reason: ' ' } }), /缺少复核依据/);
 });
