@@ -1,8 +1,9 @@
+import kimiCode from '../catalog/kimi-code-v206.json' with { type: 'json' };
 import bundled from '../catalog/model-registry.json';
 import { compatibilityProtocol } from '@cindy/model-compat/protocol';
 import { PI_MODEL_APIS } from './types.js';
-import { applyModelMetadata, mergeModelMetadata } from './modelMetadataLayers.js';
-import type { ModelRegistry, ModelInterfaceProfile, ModelInterfaceBinding } from './modelAccessBean.js';
+import { applyModelMetadata, mergeModelMetadata, pickModelMetadata } from './modelMetadataLayers.js';
+import type { ModelRegistry, ModelRegistryEntry, ModelInterfaceProfile, ModelInterfaceBinding } from './modelAccessBean.js';
 import type { AgentKind, ProviderRuntimeModelConfig, ProviderWireProtocol, ModelInterfaceSnapshot, CatalogModel } from './types.js';
 
 const bundledRegistry = bundled as unknown as ModelRegistry;
@@ -64,7 +65,12 @@ export function availableModelInterfaces(
     .filter(route => route.providerId === presetId && route.modelId === modelId)
     .map(route => ({ entry, route })));
   if (matches.some(({entry}) => entry.status === 'retired') || matches.length > 1) return [];
-  const match = matches[0];
+  // 仅使用同包静态目录的 Kimi Code 已有协议。服务端和自定义目录（含退役项）仍是各自的唯一来源。
+  const entry = kimiCode.entry as ModelRegistryEntry;
+  const route = entry.routes[0];
+  const supplement = registry === bundledRegistry && registry.updatedAt === kimiCode.appliesToBundledRevision && !matches.length &&
+    route.providerId === presetId && route.modelId === modelId;
+  const match = supplement ? { entry, route } : matches[0];
   const profiles = registry.interfaceProfiles ?? [];
   const bindings: ModelInterfaceBinding[] = match?.route.interfaces ?? profiles
     .filter(profile => profileMatches(profile, presetId, modelId, baseUrl))
@@ -77,12 +83,15 @@ export function availableModelInterfaces(
     const required = [`api:${profile.api}`, ...(profile.requires ?? []), ...(binding.requires ?? []),
       ...(binding.compatibility ?? profile.compatibility ?? [])];
     if (required.some(capability => !capabilities.includes(capability))) return [];
-    return [{ profileId: profile.id, providerId: presetId, revision: registry.updatedAt,
+    return [{ profileId: profile.id, providerId: presetId, revision: supplement ? kimiCode.sourceRevision : registry.updatedAt,
       api: profile.api as NonNullable<ProviderRuntimeModelConfig['api']>,
       wireModelId: binding.wireModelId ?? modelId,
       route: { baseUrl: profile.baseUrl, wireProtocol: providerWireProtocolForApi(profile.api)!,
         ...(profile.requestPath ? { requestPath: profile.requestPath } : {}) },
-      defaults: mergeModelMetadata(match?.route.defaults, profile.defaults, binding.defaults),
+      defaults: mergeModelMetadata(
+        supplement ? pickModelMetadata(kimiCode.baseModel.defaults) : undefined,
+        match?.route.defaults, profile.defaults, binding.defaults,
+      ),
       compatibility: binding.compatibility ?? profile.compatibility ?? [],
       preferred: order ? order.includes(profile.id) : !!profile.defaultFor?.includes(agent),
       ...(match?.entry.nativeApis !== undefined ? { nativeApis: match.entry.nativeApis } : {}),

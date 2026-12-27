@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '@/i18n';
 import * as sidebarBrowser from '@/features/right-sidebar/lib/openInSidebarBrowser';
 import { GHOST_SETUP_MAX_INTERACTION_STEPS, GHOST_SETUP_MAX_STEPS } from '../../shared/ghost';
 import type { AgentInputProjection, AgentInputQueuedMessage } from '../../shared/agentInputQueue';
@@ -5666,6 +5667,90 @@ describe('makerChatStore text delta batching', () => {
     expect(
       makerChatStore.getSnapshot(SESSION_ID).pendingQueue[0]?.isPendingEnqueue,
     ).toBeUndefined();
+  });
+
+  describe('a plugin engine message refused before the other computer accepts it', () => {
+    const PLUGIN_REFUSAL = '[PERMISSION_DENIED] Plugin engine input requires the Worker Lead computer';
+    const send = (restore: (clientId: string, error?: unknown) => void) =>
+      makerChatStore.sendMessage(SESSION_ID, 'remote draft', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR,
+        undefined, undefined, { onRemoteOptimisticFailure: restore });
+
+    it.each([
+      ['session is not active', 'taskInactive'],
+      [PLUGIN_REFUSAL, 'pluginEngineLeadOnly'],
+      ['[UNSUPPORTED_CAPABILITY] Cannot enqueue', 'inputNotSupported'],
+      ['[PRECONDITION_FAILED] MAINTENANCE_RETRY: updating', 'maintenanceRetry'],
+      ['[PRECONDITION_FAILED] HOST_PROFILE_IN_USE_BY_DESKTOP: held', 'profileInUseByDesktop'],
+      ['[INVALID_PARAMS] Bad message', 'invalidInput'],
+      ['[PERMISSION_DENIED] The Host refused this window', 'deliveryUnconfirmed'],
+      [PLUGIN_REFUSAL + '.', 'deliveryUnconfirmed'],
+    ] as const)('restores the draft, localizes %s and never replays a refused message', async (reason, key) => {
+      remoteProjectsStore.pinSessionOrigin('device-1', SESSION_ID);
+      const restore = vi.fn();
+      const sent: string[] = [];
+      let proofs = 0;
+      deviceLinkInvoke.mockImplementation(async (_device, channel, args) => {
+        if (channel === 'maker:input:get-projection') {
+          if (args[1]) proofs++;
+          return projection(SESSION_ID);
+        }
+        if (channel === 'local-db:messages:around-client-id') return [];
+        if (channel === 'maker:input:enqueue') {
+          sent.push((args[1] as AgentInputQueuedMessage).clientId);
+          throw new Error(`Error invoking remote method 'device-link:invoke': Error: ${reason}`);
+        }
+        throw new Error(`unexpected remote channel: ${channel}`);
+      });
+      expect(await send(restore)).toBe(true);
+      await flushPromises();
+      onDeviceLinkStatusChanged?.({ status: 'online' });
+      await flushPromises();
+      expect(sent).toHaveLength(1);
+      expect(restore).toHaveBeenCalledWith(sent[0], expect.any(Error));
+      expect(restore).toHaveBeenCalledOnce();
+      expect(proofs).toBe(key === 'deliveryUnconfirmed' ? 1 : 0);
+      expect(makerChatStore.getSnapshot(SESSION_ID).error).toBe(i18n.t(`newChat.remoteOutbox.${key}`));
+      expect(makerChatStore.getSnapshot(SESSION_ID).pendingQueue).toHaveLength(0);
+    });
+
+    it.each(['accepted', 'unknown', 'old-host', 'wrong-session', 'unreachable'] as const)(
+      'checks the pinned receipt before settling a refusal after a lost reply (%s)', async state => {
+        remoteProjectsStore.pinSessionOrigin('device-1', SESSION_ID);
+        const restore = vi.fn();
+        const ids: string[] = [];
+        const proofs: unknown[] = [];
+        deviceLinkInvoke.mockImplementation(async (deviceId, channel, args) => {
+          if (channel === 'maker:input:get-projection') {
+            if (!args[1]) return projection(SESSION_ID);
+            proofs.push([deviceId, args]);
+            if (state === 'old-host') return projection(SESSION_ID);
+            if (state === 'unreachable') throw new Error('[DEVICE_LINK_TIMEOUT] no proof');
+            return { ...projection(state === 'wrong-session' ? 'other' : SESSION_ID), inputDeliveryVersion: 1,
+              deliveryReceipts: [{ clientId: 'different', state: 'accepted' },
+                { clientId: ids[0], state: state === 'wrong-session' ? 'accepted' : state }] };
+          }
+          if (channel === 'local-db:messages:around-client-id' || channel === 'local-db:messages:view') return [];
+          if (channel === 'maker:input:enqueue') {
+            ids.push((args[1] as AgentInputQueuedMessage).clientId);
+            if (ids.length === 1) throw new Error('[DEVICE_LINK_TIMEOUT] no result within 30000ms');
+            throw new Error(PLUGIN_REFUSAL);
+          }
+          throw new Error(`unexpected remote channel: ${channel}`);
+        });
+        await send(restore);
+        await flushPromises();
+        expect(ids).toHaveLength(1);
+        for (let i = 0; i < 2; i++) {
+          onDeviceLinkStatusChanged?.({ status: 'online' });
+          await flushPromises();
+        }
+        expect(ids).toEqual([ids[0], ids[0]]);
+        expect(proofs).toEqual([['device-1', [SESSION_ID, { deliveryClientIds: [ids[0]] }]]]);
+        expect(restore).toHaveBeenCalledTimes(state === 'accepted' ? 0 : 1);
+        expect(makerChatStore.getSnapshot(SESSION_ID).error)
+          .toBe(state === 'accepted' ? null : i18n.t('newChat.remoteOutbox.deliveryUnconfirmed'));
+      },
+    );
   });
 
   it('calls the composer recovery callback when a deferred remote send later fails permanently', async () => {

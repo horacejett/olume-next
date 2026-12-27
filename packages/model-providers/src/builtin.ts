@@ -24,12 +24,13 @@ import { appendPiProviderPresets } from './piProviderPresets.js';
 import { expandPresetModels } from './presetModels.js';
 import { projectProviderMediaModels } from './providerMediaModels.js';
 import catalogJson from '../catalog/providers.json' with { type: 'json' };
+import kimiCode from '../catalog/kimi-code-v206.json' with { type: 'json' };
 import speechSupplement from '../catalog/speech-v206.json' with { type: 'json' };
 import modelRegistryJson from '../catalog/model-registry.json' with { type: 'json' };
 
 import type { ModelRegistry } from './modelAccessBean.js';
 import { piNativeCatalogModels } from './piNativeCatalog.js';
-import type { Catalog, CatalogModel, Provider } from './types.js';
+import type { AgentKind, Catalog, CatalogModel, Provider, ProviderPresetModel } from './types.js';
 
 /** 仓内 v2 目录文件(xai 清单 + presets 源格式;不直接发布到旧 OSS `cfg/providers.json`)。 */
 const catalogFile = catalogJson as unknown as Catalog;
@@ -273,10 +274,23 @@ const bundledPresets = catalogFile.presets ?? [];
 const supplementalPresets = (speechSupplement.presets as unknown as NonNullable<Catalog['presets']>)
   .filter(preset => !bundledPresets.some(existing => existing.id === preset.id));
 
+const presets = appendPiProviderPresets([...bundledPresets, ...supplementalPresets].map(expandPresetModels));
+// 只补旧版离线模板，不调整原顺序，不持久化接口快照。实际连接再按当前目录选接口。
+const kimiPreset = presets.find(preset => preset.id === kimiCode.entry.routes[0].providerId);
+if (kimiPreset && bundledModelRegistry.updatedAt === kimiCode.appliesToBundledRevision) {
+  const addition = expandPresetModels({ ...kimiPreset, models: [kimiCode.presetModel as ProviderPresetModel] });
+  for (const agent of Object.keys(kimiPreset.runtimes) as AgentKind[]) {
+    const runtime = kimiPreset.runtimes[agent];
+    if (runtime && !runtime.models.some(model => model.id === kimiCode.presetModel.id)) {
+      runtime.models.push(...(addition.runtimes[agent]?.models ?? []));
+    }
+  }
+}
+
 /** 打包进 App 的内置目录(离线兜底 / 远端拉取失败时使用)。 */
 export const BUNDLED_CATALOG: Catalog = {
   version: catalogFile.version,
   providers: BUILTIN_PROVIDERS,
   modelRegistry: bundledModelRegistry,
-  presets: appendPiProviderPresets([...bundledPresets, ...supplementalPresets].map(expandPresetModels)),
+  presets,
 };

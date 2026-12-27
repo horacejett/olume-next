@@ -45,7 +45,7 @@ import { parsePluginConnectionInput, type InputHandoffSnapshot } from '@cindy/de
 import { HISTORY_WORK_PATCH_CHANNEL, HistoryViewController, isHistoryViewUnavailable, mapHistoryViewMessages, historyViewLeaves, historyWorkSummaries, historyPrefetchVersion, historySnapshotCovers, historySnapshotForCache, selectHistoryPrefetchSessions, type HistoryViewPage, type HistoryDetailPage, type HistoryWorkPatch } from '@cindy/maker-shared/message-window';
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 import { nextHistoryCacheReceipt, isHistoryCacheReceipt, historyCacheReceiptFollows, mergeHistoryPrefetchRequest, type HistoryCacheReceipt, type HistoryPrefetchRequest } from '@cindy/maker-shared/message-window';
-import { SESSION_SYNC_CHANNEL } from '@cindy/device-link';
+import { SESSION_SYNC_CHANNEL, remoteInputRefusal, type InputDeliveryProjection } from '@cindy/device-link';
 import { isRemoteTextDelta, readRemoteTextSnapshot, reconcileRemoteText, consumeRemoteSessionSync } from '@cindy/maker-shared/message-window';
 import { parseMessageToolUse } from '@cindy/maker-shared/message-normalize';
 import {
@@ -1102,6 +1102,8 @@ interface RemoteOptimisticSendRecord {
   materializationPending: boolean;
   /** steer 已可能送达但 ACK 丢失；后续 pump 只对账，绝不再次 steer。 */
   steerDispatchUncertain: boolean;
+  /** 先前 enqueue 可能已送达。后续拒绝仅说明那次请求未被接收。 */
+  queueDispatchUncertain?: true;
   authRetryPersistOnProjectionError?: SendMessageOpts['authRetryPersistOnProjectionError'];
   onRemoteOptimisticFailure?: SendMessageOpts['onRemoteOptimisticFailure'];
   /** Media needed by either dispatch or composer recovery while this item is pending. */
@@ -11172,32 +11174,43 @@ async function prepareRemoteOptimisticSend(
   return { kind: 'ready' };
 }
 
-async function reconcileUncertainRemoteSteer(
+async function reconcileUncertainRemoteInput(
   sessionId: string,
   record: RemoteOptimisticSendRecord,
   operation: InputProjectionOperation,
 ): Promise<RemoteOptimisticDispatchResult> {
+  // 新版被控端可附送当前 clientId 的回执，旧端仍使用队列投影和同一电脑的消息记录。
+  const getProjection: (
+    id: string, options?: { deliveryClientIds: string[] },
+  ) => Promise<AgentInputProjection & InputDeliveryProjection> = operation.api.input.getProjection;
   const [projectionResult, persistedResult] = await Promise.allSettled([
-    operation.api.input.getProjection(sessionId),
+    record.deliveryMode === 'queue'
+      ? getProjection(sessionId, { deliveryClientIds: [record.queued.clientId] })
+      : getProjection(sessionId),
     aroundMessagesByClientIdForDevice(record.deviceId, sessionId, record.queued.clientId, {
       radius: 0,
     }),
   ]);
   if (!isRemoteOptimisticSendRegistered(sessionId, record)) return { kind: 'cancelled' };
 
+  if (record.accepted) return { kind: 'accepted' };
   let projectionConclusive = false;
   let persistedLookupConclusive = false;
   let hasAcceptanceEvidence = false;
   let freshProjection: AgentInputProjection | null = null;
 
-  if (projectionResult.status === 'fulfilled') {
+  if (projectionResult.status === 'fulfilled' && projectionResult.value?.sessionId === sessionId &&
+      Array.isArray(projectionResult.value.pendingQueue)) {
     projectionConclusive = true;
     freshProjection = projectionResult.value;
     hasAcceptanceEvidence =
       freshProjection.pendingQueue.some((item) => item.clientId === record.queued.clientId) ||
-      freshProjection.steeringQueueClientIds?.includes(record.queued.clientId) === true;
-  } else {
-    log.warn('remote optimistic steer projection reconciliation failed:', projectionResult.reason);
+      freshProjection.steeringQueueClientIds?.includes(record.queued.clientId) === true ||
+      (record.deliveryMode === 'queue' && projectionResult.value.inputDeliveryVersion === 1 &&
+        Array.isArray(projectionResult.value.deliveryReceipts) && projectionResult.value.deliveryReceipts.some(receipt =>
+          receipt?.clientId === record.queued.clientId && ['pending', 'accepted', 'removed'].includes(receipt.state)));
+  } else if (projectionResult.status === 'rejected') {
+    log.warn('remote optimistic input projection reconciliation failed:', projectionResult.reason);
   }
 
   if (persistedResult.status === 'fulfilled') {
@@ -11210,7 +11223,7 @@ async function reconcileUncertainRemoteSteer(
     // 否定查询，不应被当成断线继续悬置。
     persistedLookupConclusive = true;
   } else {
-    log.warn('remote optimistic steer DB reconciliation failed:', persistedResult.reason);
+    log.warn('remote optimistic input DB reconciliation failed:', persistedResult.reason);
   }
 
   if (hasAcceptanceEvidence) {
@@ -11230,6 +11243,10 @@ async function reconcileUncertainRemoteSteer(
     return { kind: 'accepted' };
   }
 
+  if (record.deliveryMode === 'queue') {
+    // 不能由重试被拒推定前一次没有送达。恢复草稿并停止自动派发。
+    return { kind: 'failed', error: new Error(i18n.t('newChat.remoteOutbox.deliveryUnconfirmed')) };
+  }
   if (projectionConclusive && persistedLookupConclusive) {
     // 两个权威面都确认没有这条 steer。改用同一 clientId enqueue：若 steer 恰好
     // 在查询后才被 main 接管，coordinator 的 queue/active/steering/recent 窗口
@@ -11261,7 +11278,7 @@ async function dispatchRemoteOptimisticSend(
   try {
     if (record.deliveryMode === 'steer') {
       if (record.steerDispatchUncertain) {
-        return await reconcileUncertainRemoteSteer(sessionId, record, operation);
+        return await reconcileUncertainRemoteInput(sessionId, record, operation);
       }
       const accepted = await operation.api.input.steer(sessionId, record.queued, {
         touchUserSend: true,
@@ -11325,12 +11342,28 @@ async function dispatchRemoteOptimisticSend(
       markRemoteOptimisticSendWaiting(sessionId, record.queued.clientId);
       return { kind: 'deferred' };
     }
+    if (record.deliveryMode === 'queue') {
+      if (record.accepted) return { kind: 'accepted' };
+      const ipcError = extractIpcError(error);
+      const message = ipcError
+        ? ipcError.message.startsWith(`[${ipcError.code}]`) ? ipcError.message : `[${ipcError.code}] ${ipcError.message}`
+        : formatRemoteError(error).replace(/^Error invoking remote method .*?: Error: /, '');
+      const refusal = remoteInputRefusal(message.replace(/^\[DEVICE_LINK_CHANNEL_NOT_ALLOWED\]/, '[CHANNEL_NOT_ALLOWED]'));
+      if (refusal && !record.queueDispatchUncertain) {
+        if (refusal === 'other' || refusal === 'taskClearedBeforeSend') return { kind: 'failed', error };
+        return { kind: 'failed', error: new Error(i18n.t(`newChat.remoteOutbox.${refusal}`)) };
+      }
+      // 未识别的 PERMISSION_DENIED 不能冒充 Lead 限制；先核验原设备是否已经接收。
+      if ((refusal && record.queueDispatchUncertain) || message.startsWith('[PERMISSION_DENIED]')) {
+        return await reconcileUncertainRemoteInput(sessionId, record, operation);
+      }
+    }
     if (isTerminalRemoteInputError(error)) {
       return { kind: 'failed', error };
     }
     if (record.deliveryMode === 'steer' && isAmbiguousRemoteSteerError(error)) {
       record.steerDispatchUncertain = true;
-      return await reconcileUncertainRemoteSteer(sessionId, record, operation);
+      return await reconcileUncertainRemoteInput(sessionId, record, operation);
     }
     let reconciliationError: unknown;
     let reconciled = false;
@@ -11371,6 +11404,8 @@ async function dispatchRemoteOptimisticSend(
         ? isDefinitelyUndeliveredRemoteSteerError(error)
         : isDeferredRemoteSendError(error) || isDeferredRemoteSendError(reconciliationError);
     if (shouldDefer) {
+      if (record.deliveryMode === 'queue' && !isDefinitelyUndeliveredRemoteMutationError(error) &&
+          !isRemoteInputStateUnavailableError(error)) record.queueDispatchUncertain = true;
       markRemoteOptimisticSendWaiting(sessionId, record.queued.clientId);
       return { kind: 'deferred' };
     }

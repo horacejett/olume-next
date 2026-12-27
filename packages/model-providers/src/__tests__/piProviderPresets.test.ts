@@ -100,8 +100,12 @@ it('selects a direct Messages endpoint for a Messages model and carries its cont
 
 // 按 OLUME 预设复核，含方舟和硅基流动模板，排除停用候选。
 it('preserves the serialized bundled presets after excluding retired candidates', () => {
-  // v206 新增的 TokenHub 预设由 mediaDirectory.test.ts 单独对照原件。
-  const legacy = BUNDLED_CATALOG.presets!.filter(preset => preset.id !== 'tencent-tokenhub');
+  // v206 新增项另由 mediaDirectory 和 kimiCodeDefaults 对照；保留旧预设逐字节回归。
+  const legacy = structuredClone(BUNDLED_CATALOG.presets!.filter(preset => preset.id !== 'tencent-tokenhub'));
+  const kimi = legacy.find(preset => preset.id === 'moonshot-kimi-code')!;
+  for (const runtime of Object.values(kimi.runtimes)) {
+    if (runtime) runtime.models = runtime.models.filter(model => model.id !== 'k3.2-flash');
+  }
   expect(createHash('sha256').update(JSON.stringify(legacy)).digest('hex'))
     .toBe('5da3bc78294110ca5ec5a889c5817e632d1d45d31655def66633c1032d5b247a');
 });
