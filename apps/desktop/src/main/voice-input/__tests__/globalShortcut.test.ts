@@ -7,6 +7,7 @@ import type { GlobalVoiceInputIpcDeps } from '../global.js';
 
 const mocks = vi.hoisted(() => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const onHandlers = new Map<string, (...args: unknown[]) => unknown>();
   const registeredShortcuts = new Map<string, () => void>();
   // 录制/挂起那两条 IPC 的合法发起方,同时也是 keys 转发的收件人 —— 建模成一个任务副窗口
   // （设置页在副窗口里照样打得开）。所以它要有顶层 frame 与 once,好过得了那道授权闸。
@@ -133,8 +134,47 @@ const mocks = vi.hoisted(() => {
     return true;
   });
 
+  const createdOverlayWindows: unknown[] = [];
+  const createOverlayWindowMock = (): unknown => {
+    const window = {
+      id: 100 + createdOverlayWindows.length,
+      destroy: vi.fn(),
+      isDestroyed: vi.fn(() => false),
+      isVisible: vi.fn(() => false),
+      isMinimized: vi.fn(() => false),
+      on: vi.fn(),
+      once: vi.fn(),
+      setOpacity: vi.fn(),
+      hide: vi.fn(),
+      showInactive: vi.fn(),
+      getBounds: vi.fn(() => ({ x: 0, y: 0, width: 320, height: 100 })),
+      setBounds: vi.fn(),
+      setAlwaysOnTop: vi.fn(),
+      setSkipTaskbar: vi.fn(),
+      setVisibleOnAllWorkspaces: vi.fn(),
+      setHiddenInMissionControl: vi.fn(),
+      setFocusable: vi.fn(),
+      loadURL: vi.fn(),
+      loadFile: vi.fn(),
+      webContents: {
+        id: 200,
+        isDestroyed: vi.fn(() => false),
+        send: vi.fn(),
+        on: vi.fn(),
+        off: vi.fn(),
+        removeListener: vi.fn(),
+        once: vi.fn(),
+      },
+    };
+    createdOverlayWindows.push(window);
+    return window;
+  };
+
   return {
     handlers,
+    onHandlers,
+    createdOverlayWindows,
+    createOverlayWindowMock,
     registeredShortcuts,
     focusedWindow,
     recordingEvent,
@@ -188,18 +228,23 @@ vi.mock('electron', () => ({
       mocks.appListeners.set(event, callback);
     }),
   },
-  BrowserWindow: {
-    getAllWindows: vi.fn(() => [mocks.focusedWindow, mocks.mainWindow, mocks.ghostPanelWindow]),
-    getFocusedWindow: vi.fn(() => mocks.focusedWindow),
-    // 闸要从 sender 反查它所属的窗口,才能判断「是不是某个窗口自己的顶层 webContents」。
-    fromWebContents: vi.fn((contents: unknown) => {
-      if (contents === mocks.mainWindow.webContents) return mocks.mainWindow;
-      if (contents === mocks.secondaryAppWindowWebContents) return mocks.secondaryAppWindow;
-      if (contents === mocks.focusedWindow.webContents) return mocks.focusedWindow;
-      if (contents === mocks.ghostPanelWindow.webContents) return mocks.ghostPanelWindow;
-      return null;
+  BrowserWindow: Object.assign(
+    vi.fn(function BrowserWindowMock() {
+      return mocks.createOverlayWindowMock();
     }),
-  },
+    {
+      getAllWindows: vi.fn(() => [mocks.focusedWindow, mocks.mainWindow, mocks.ghostPanelWindow]),
+      getFocusedWindow: vi.fn(() => mocks.focusedWindow),
+      // 闸要从 sender 反查它所属的窗口,才能判断「是不是某个窗口自己的顶层 webContents」。
+      fromWebContents: vi.fn((contents: unknown) => {
+        if (contents === mocks.mainWindow.webContents) return mocks.mainWindow;
+        if (contents === mocks.secondaryAppWindowWebContents) return mocks.secondaryAppWindow;
+        if (contents === mocks.focusedWindow.webContents) return mocks.focusedWindow;
+        if (contents === mocks.ghostPanelWindow.webContents) return mocks.ghostPanelWindow;
+        return null;
+      }),
+    },
+  ),
   clipboard: {},
   globalShortcut: {
     register: vi.fn((accelerator: string, callback: () => void) => {
@@ -215,11 +260,16 @@ vi.mock('electron', () => ({
     handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
       mocks.handlers.set(channel, handler);
     }),
-    on: vi.fn(),
+    on: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
+      mocks.onHandlers.set(channel, handler);
+    }),
   },
   screen: {
-    getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } })),
-    getDisplayNearestPoint: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } })),
+    getAllDisplays: vi.fn(() => [{ id: 1, bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 0, width: 1440, height: 900 } }]),
+    getCursorScreenPoint: vi.fn(() => ({ x: 0, y: 0 })),
+    getDisplayMatching: vi.fn(() => ({ id: 1, bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 0, width: 1440, height: 900 } })),
+    getPrimaryDisplay: vi.fn(() => ({ id: 1, bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 0, width: 1440, height: 900 } })),
+    getDisplayNearestPoint: vi.fn(() => ({ id: 1, bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 0, width: 1440, height: 900 } })),
   },
   shell: {
     openExternal: vi.fn(),
@@ -280,6 +330,10 @@ vi.mock('../WindowsFunctionKeyShortcutListener.js', () => ({
     }),
 }));
 
+vi.mock('../overlayPositionStore.js', () => ({
+  voiceInputOverlayPositionStore: { read: vi.fn(() => null) },
+}));
+
 vi.mock('../VoiceInputDataStore.js', () => ({
   voiceInputDataStore: {
     updateSettings: mocks.updateSettings,
@@ -309,6 +363,8 @@ describe('voice input global shortcut registration', () => {
       .spyOn(globalThis, 'setTimeout')
       .mockImplementation(() => 0 as unknown as ReturnType<typeof setTimeout>);
     mocks.handlers.clear();
+    mocks.onHandlers.clear();
+    mocks.createdOverlayWindows.length = 0;
     mocks.registeredShortcuts.clear();
     mocks.focusedWindow.webContents.send.mockClear();
     mocks.ghostPanelWindow.webContents.send.mockClear();
@@ -412,25 +468,28 @@ describe('voice input global shortcut registration', () => {
     );
   });
 
-  it('uses the Windows low-level listener for F16 and Electron only to reserve the key', async () => {
+  it.each([
+    ['F16', 'F16', false],
+    ['Space', 'Ctrl+Shift+Space', true],
+  ] as const)('routes Windows %s through the native listener', async (code, accelerator, modified) => {
     setPlatform('win32');
     const { registerGlobalVoiceInputIpc } = await import('../global.js');
     registerGlobalVoiceInputIpc(mocks.ipcDeps);
     const setShortcut = mocks.handlers.get('voice-input:global-shortcut:set');
-    const f16Shortcut: VoiceInputShortcut = {
+    const shortcut: VoiceInputShortcut = {
       trigger: 'keyboard',
-      code: 'F16',
-      key: 'F16',
-      modifiers: { meta: false, ctrl: false, alt: false, shift: false, fn: false },
+      code,
+      key: code,
+      modifiers: { meta: false, ctrl: modified, alt: false, shift: modified, fn: false },
     };
 
-    mocks.setStoredShortcut(f16Shortcut);
-    await setShortcut?.({}, f16Shortcut);
+    mocks.setStoredShortcut(shortcut);
+    await setShortcut?.({}, shortcut);
 
-    expect(mocks.windowsSetShortcut).toHaveBeenCalledWith(f16Shortcut);
-    expect(mocks.registeredShortcuts.has('F16')).toBe(true);
+    expect(mocks.windowsSetShortcut).toHaveBeenCalledWith(shortcut);
+    expect(mocks.registeredShortcuts.has(accelerator)).toBe(true);
 
-    mocks.registeredShortcuts.get('F16')?.();
+    mocks.registeredShortcuts.get(accelerator)?.();
     expect(mocks.focusedWindow.webContents.send).not.toHaveBeenCalled();
 
     mocks.windowsListenerOptions.onTrigger?.('start');
@@ -438,6 +497,60 @@ describe('voice input global shortcut registration', () => {
       'voice-input:global-shortcut-trigger',
       expect.objectContaining({ id: expect.any(String), phase: 'start' }),
     );
+  });
+
+  it('finishes Windows chord dictation in the overlay after release in another app', async () => {
+    setPlatform('win32');
+    vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', 'http://localhost:5173');
+    const { BrowserWindow } = await import('electron');
+    const getFocusedWindow = vi.mocked(BrowserWindow.getFocusedWindow);
+    const previousFocus = getFocusedWindow.getMockImplementation();
+    try {
+      const { registerGlobalVoiceInputIpc } = await import('../global.js');
+      registerGlobalVoiceInputIpc(mocks.ipcDeps);
+      getFocusedWindow.mockReturnValue(null);
+      const shortcut: VoiceInputShortcut = {
+        trigger: 'keyboard',
+        code: 'Space',
+        key: ' ',
+        modifiers: { meta: false, ctrl: true, alt: false, shift: true, fn: false },
+      };
+      mocks.setStoredShortcut(shortcut);
+      await mocks.handlers.get('voice-input:global-shortcut:set')?.({}, shortcut);
+      mocks.windowsListenerOptions.onTrigger?.('start');
+      await vi.waitFor(() => expect(mocks.createdOverlayWindows).toHaveLength(1));
+      const overlay = mocks.createdOverlayWindows[0] as {
+        webContents: { send: ReturnType<typeof vi.fn> };
+      };
+      mocks.onHandlers.get('voice-input:global-overlay-ready')?.({ sender: overlay.webContents });
+      mocks.windowsListenerOptions.onTrigger?.('end');
+      expect(overlay.webContents.send).toHaveBeenCalledWith('voice-input:global-overlay-command', {
+        type: 'submit',
+      });
+    } finally {
+      if (previousFocus) getFocusedWindow.mockImplementation(previousFocus);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ['Space', true, false],
+    ['F4', false, true],
+  ] as const)('rejects reserved Windows chords before claiming %s', async (code, ctrl, alt) => {
+    setPlatform('win32');
+    const { registerGlobalVoiceInputIpc } = await import('../global.js');
+    registerGlobalVoiceInputIpc(mocks.ipcDeps);
+    const shortcut: VoiceInputShortcut = {
+      trigger: 'keyboard',
+      code,
+      key: code,
+      modifiers: { ctrl, alt, shift: false, meta: false, fn: false },
+    };
+    mocks.setStoredShortcut(shortcut);
+    const result = await mocks.handlers.get('voice-input:global-shortcut:set')?.({}, shortcut);
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('conflicts') });
+    expect(mocks.registerShortcut).not.toHaveBeenCalled();
+    expect(mocks.windowsSetShortcut).not.toHaveBeenCalled();
   });
 
   it('rejects a Windows F-key that another app already owns', async () => {

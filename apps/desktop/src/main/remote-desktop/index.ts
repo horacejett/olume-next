@@ -45,7 +45,7 @@ import { getInputHandoffService } from '../input-handoff/service';
 import { ClipboardCounter } from './clipboardCounter';
 import { onQuit } from '../lifecycle';
 import {
-  createViewerDisplay,
+  viewerDisplayDeps,
   viewerDisplaySupported,
   waitForDisplayRestore,
 } from './viewerDisplay';
@@ -909,7 +909,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     if (nativeWayland()) await waitForLinuxDisplay(displayId, expected, beforeChange);
     else await waitForDisplayRestore(displayId, expected, beforeChange);
   },
-  createViewerDisplay,
+  ...viewerDisplayDeps,
   ...(process.platform === 'darwin' ? handoffWindowDeps() : {}),
   startInput: async (displayId, window) => {
     // A portal-selected window is not the whole compositor coordinate space.

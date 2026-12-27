@@ -104,6 +104,7 @@ async function resolveArtifacts(
         'src/mute.rs',
         'src/privacy.rs',
         'src/standby.rs',
+        'src/scroll.rs',
         'src/selection.rs',
         'src/verify.rs',
       ].map((file) => path.join('windows-input', file)),

@@ -250,6 +250,6 @@ describe('voice input shortcut recording helpers', () => {
     });
     expect(isVoiceInputBareFunctionKeyShortcut(modified)).toBe(false);
     expect(voiceInputShortcutNeedsMacNativeListener(modified, 'darwin')).toBe(false);
-    expect(voiceInputShortcutNeedsWindowsNativeListener(modified, 'win32')).toBe(false);
+    expect(voiceInputShortcutNeedsWindowsNativeListener(modified, 'win32')).toBe(true);
   });
 });
