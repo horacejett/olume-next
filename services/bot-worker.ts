@@ -5,6 +5,7 @@ import type { ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
+import { createBotWorkerDrain } from './bot-worker-drain.ts';
 import { BOT_CLOUD_WEB_SOCKET_PATH, isBotCloudHttpPath } from './bot-worker-routing.ts';
 import type { CloudAccountAuthorization, CloudPrincipal } from './cloud-contract.ts';
 import { createCompanionCloud, type CompanionCloudOptions } from './companion-cloud/index.ts';
@@ -85,6 +86,8 @@ interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstall
   /** 正式入口固定监听；0 供回环测试使用。 */
   port?: number;
   drainTimeoutMs?: number;
+  /** 仅由隔离演练宿主显式开启。 */
+  isolatedDrain?: boolean;
 }
 
 export function readBotWorkerConfiguration(env: NodeJS.ProcessEnv = process.env):
@@ -137,6 +140,7 @@ export async function createBotWorker({
   peerInbox,
   port = botWorkerPort,
   drainTimeoutMs = 10_000,
+  isolatedDrain = false,
 }: BotWorkerOptions) {
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535 ||
       !Number.isSafeInteger(drainTimeoutMs) || drainTimeoutMs < 1)
@@ -152,11 +156,21 @@ export async function createBotWorker({
   const openStorage = storageEngine === 'sqlite'
     ? (await import('./companion-cloud/modelStorage.ts')).openSqliteModelStorage
     : undefined;
+  if (isolatedDrain && !openStorage) throw new Error('BOT_DRAIN_REQUIRES_SQLITE');
+  let connections = 0;
+  let handling = 0;
+  const drain = isolatedDrain ? createBotWorkerDrain({
+    directory: dataDirectory,
+    busy: (): boolean => connections !== 0 || handling !== 0 || service.hasPendingTransfers(),
+    check: () => authorization.check(),
+    close,
+  }) : undefined;
   const service = createCompanionCloud({
     ...authorization,
     dataDir: dataDirectory,
     region,
     openStorage,
+    claimsPaused: drain?.claimsPaused,
     groupSingleSpeaker: true,
     // 新合同仅供临时回环实例联验，固定服务端口保持原协议。
     workNotifications: port === 0 && workNotifications === true,
@@ -178,6 +192,8 @@ export async function createBotWorker({
       if (closing) return reply(response, 503, { error: { code: 'SERVICE_STOPPING' } });
       if (request.method === 'GET' && request.url === '/healthz')
         return reply(response, 200, { status: 'ok' });
+      if (drain && !drain.admitsRequests())
+        return reply(response, 503, { error: { code: 'SERVICE_UNAVAILABLE' } });
       if (request.method === 'GET' && request.url === '/readyz') {
         try {
           await authorization.check();
@@ -186,16 +202,33 @@ export async function createBotWorker({
         return reply(response, 503, { error: { code: 'SERVICE_UNAVAILABLE' } });
       }
       const pathname = new URL(request.url ?? '/', publicBaseUrl).pathname;
-      if (isBotCloudHttpPath(pathname) && await service.handleHttp(request, response)) return true;
+      if (isBotCloudHttpPath(pathname)) {
+        // 客户端可能在授权桥返回前就断开，不能只数仍在传输的连接。
+        handling++;
+        try {
+          if (await service.handleHttp(request, response)) return true;
+        } finally {
+          handling--;
+        }
+      }
       return reply(response, 404, { error: { code: 'NOT_FOUND' } });
     },
     handle: async () => new Response(null, { status: 404 }),
+  });
+  // 保守计入还没发完请求头的 TCP、上传下载、空闲保活和 WS。不得主动清连接换取零值。
+  if (drain) server.on('connection', socket => {
+    connections++;
+    socket.once('close', () => connections--);
   });
   server.on('upgrade', (request, socket, head) => {
     socket.on('error', () => socket.destroy());
     const target = request.url ?? '';
     const pathname = target.startsWith('/') && !target.startsWith('//')
       ? URL.parse(target, publicBaseUrl)?.pathname : undefined;
+    if (drain && !drain.admitsRequests()) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
     if (closing || pathname !== BOT_CLOUD_WEB_SOCKET_PATH) {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
@@ -211,6 +244,7 @@ export async function createBotWorker({
   }
   function close(): Promise<void> {
     return closing ??= (async () => {
+      drain?.stop();
       const httpClosed = new Promise<void>((resolve, reject) => {
         server.close(error => error ? reject(error) : resolve());
       });
@@ -235,5 +269,5 @@ export async function createBotWorker({
     abortConnections();
     throw error;
   }
-  return { server, close };
+  return { server, close, drain };
 }

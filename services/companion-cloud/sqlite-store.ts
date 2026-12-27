@@ -40,8 +40,8 @@ import {
   type StateRow,
 } from "./sqlite-state.ts";
 
-const APPLICATION_ID = 0x4f4c424f; // OLBO
-const FORMAT_VERSION = 1;
+export const APPLICATION_ID = 0x4f4c424f; // OLBO
+export const FORMAT_VERSION = 1;
 const MAX_LEGACY_BYTES = 64 * 1024 * 1024;
 const MAX_OWNER_BYTES = 8 * 1024 * 1024;
 

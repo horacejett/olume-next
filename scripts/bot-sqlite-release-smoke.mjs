@@ -9,7 +9,26 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const [baseline, candidate, baselineCommit, candidateCommit] = process.argv.slice(2);
+// 独立 BOT 和账户服务可分别固定在不同提交，默认保留原同版启动方式。
+const args = process.argv.slice(2);
+const [, hostRelease, hostCommit] = args.at(-3) === "--account-release" ? args.splice(-3) : [];
+const [baseline, candidate, baselineCommit, candidateCommit, probe, probeCommit, mode] = args;
+const accountRelease = hostRelease ?? baseline;
+if (hostRelease !== undefined) assert.ok(hostRelease && hostCommit);
+const isolatedDrain = mode === "--isolated-drain";
+const legacyHandoff = mode === "--legacy-handoff";
+if (mode !== undefined) assert.ok(args.length === 7 && (isolatedDrain || legacyHandoff));
+else assert.ok(args.length === 4 || args.length === 6);
+if (args.length > 4) assert.ok(probe && probeCommit);
+if (isolatedDrain) {
+  assert.ok(baselineCommit === candidateCommit && baselineCommit === probeCommit);
+  assert.equal(new Set(await Promise.all([baseline, candidate, probe].map(dir => realpath(dir)))).size, 1,
+    "隔离排空只允许同一构建，不能套用旧版演练参数");
+}
+if (legacyHandoff) {
+  assert.ok(baselineCommit !== candidateCommit && candidateCommit === probeCommit);
+  assert.equal(await realpath(candidate), await realpath(probe), "跨版本首切用候选自身的预检 CLI");
+}
 assert.equal(process.platform, "linux");
 assert.ok(process.getuid() > 0);
 assert.ok(Object.values(os.networkInterfaces()).flat().every(address => address.internal),
@@ -29,6 +48,7 @@ const pidHistory = {};
 const cliChecks = [];
 const healthy = { account: 0, identity: 0 };
 let activity;
+let ingress;
 let monitorStop = false;
 let step = "verify-release";
 
@@ -48,9 +68,9 @@ async function verifyRelease(directory, commit) {
   return { commit, files: Object.keys(manifest.files).length, manifestSha256: digest(raw) };
 }
 
-function child(entry, environment) {
-  const processHandle = spawn(process.execPath, [entry], {
-    env: environment, stdio: ["ignore", "ignore", "ignore"],
+function child(entry, environment, controlled = false) {
+  const processHandle = spawn(process.execPath, controlled ? [entry, "--isolated-drain"] : [entry], {
+    env: environment, stdio: ["ignore", "ignore", "ignore", ...(controlled ? ["ipc"] : [])],
   });
   assert.ok(processHandle.pid);
   children.add(processHandle);
@@ -81,10 +101,12 @@ function runCli(directory, entry, args, input, expectedStatus = 0) {
   }
 }
 
-async function request(origin, route, { token, body, status = 200, method } = {}) {
+async function request(origin, route, { token, body, status = 200, method, actor } = {}) {
   const response = await fetch(origin + route, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
+      ...(mode && origin !== accountOrigin ? { Connection: "close" } : {}),
+      ...(actor ? { "X-Chat-Actor": actor } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
@@ -116,13 +138,50 @@ async function selectRelease(directory) {
   assert.equal(await readlink(selectedRelease), target);
 }
 
-async function startBot(sqlite = true) {
+// 串行发送，每次只等本次操作的回执。代次仅留在父子进程内。
+async function control(worker, action, expected, generation) {
+  const answer = once(worker, "message", { signal: AbortSignal.timeout(6000) });
+  worker.send({ action, generation });
+  const [reply] = await answer;
+  assert.equal(reply.status, expected, `${action} 返回 ${reply.status} ${reply.reason ?? ""}`);
+  if (["held", "serving", "paused", "closed"].includes(expected)) {
+    assert.ok(typeof reply.generation === "string" && reply.generation.length > 0);
+    assert.ok(reply.generation !== generation);
+  }
+  return reply;
+}
+
+async function waitExited(worker) {
+  if (worker.exitCode === null && worker.signalCode === null)
+    await once(worker, "exit", { signal: AbortSignal.timeout(6000) });
+  assert.equal(worker.exitCode, 0);
+}
+
+let previousHeld;
+async function startBot(sqlite = true, key = bridgeKey) {
+  const controlled = sqlite && (isolatedDrain ||
+    (legacyHandoff && await readlink(selectedRelease) === await realpath(candidate)));
   const worker = child(path.join(selectedRelease, "bot-worker.mjs"), {
     PATH: "/usr/bin:/bin", HOME: home, TMPDIR: workspace,
     OLUME_BOT_REGION: "cn", OLUME_BOT_PUBLIC_URL: "https://c.olume.cn",
-    OLUME_BOT_DATA_DIR: botData, OLUME_BOT_AUTH_BRIDGE_KEY_FILE: bridgeKey,
+    OLUME_BOT_DATA_DIR: botData, OLUME_BOT_AUTH_BRIDGE_KEY_FILE: key,
     ...(sqlite ? { OLUME_BOT_STORAGE: "sqlite" } : {}),
-  });
+  }, controlled);
+  if (controlled) {
+    await waitReady(worker, botOrigin, "/healthz");
+    await request(botOrigin, "/readyz", { status: 503 });
+    await request(botOrigin, "/v1/me", { status: 503 });
+    const { generation } = await control(worker, "status", "held");
+    if (previousHeld) await control(worker, "activate", "rejected", previousHeld);
+    previousHeld = generation;
+    if (key !== bridgeKey) {
+      await control(worker, "activate", "unavailable", generation);
+      await control(worker, "status", "held");
+      await request(botOrigin, "/v1/me", { status: 503 });
+      return worker;
+    }
+    await control(worker, "activate", "serving", generation);
+  }
   await waitReady(worker, botOrigin, "/readyz");
   return worker;
 }
@@ -156,6 +215,8 @@ function transferRoute(url) {
 try {
   const artifacts = await Promise.all([
     verifyRelease(baseline, baselineCommit), verifyRelease(candidate, candidateCommit),
+    ...(probe ? [verifyRelease(probe, probeCommit)] : []),
+    ...(hostRelease ? [verifyRelease(hostRelease, hostCommit)] : []),
   ]);
   step = "account-bootstrap-and-authorization";
   await mkdir(home, { mode: 0o700 });
@@ -175,9 +236,9 @@ try {
   const syntheticPassword = () => randomBytes(24).toString("base64url");
   const hostAccount = { login: "release.host", password: syntheticPassword(), displayName: "合成房主" };
   const outsiderAccount = { login: "release.outsider", password: syntheticPassword(), displayName: "合成未入群者" };
-  runCli(baseline, "operations.mjs", ["bootstrap-account", accountConf], hostAccount);
-  runCli(baseline, "operations.mjs", ["account-create", accountConf], outsiderAccount);
-  const account = child(path.join(baseline, "start.mjs"), {
+  runCli(accountRelease, "operations.mjs", ["bootstrap-account", accountConf], hostAccount);
+  runCli(accountRelease, "operations.mjs", ["account-create", accountConf], outsiderAccount);
+  const account = child(path.join(accountRelease, "start.mjs"), {
     PATH: "/usr/bin:/bin", HOME: home, TMPDIR: workspace, ...accountEnvironment,
   });
   pidHistory.account = account.pid;
@@ -194,7 +255,12 @@ try {
       await sleep(15);
     }
   })().catch(error => { monitorStop = true; return error; });
-  const call = (route, options) => request(botOrigin, "/v1" + route, { token: host, ...options });
+  if (legacyHandoff) {
+    const { createLoopbackIngress } = await import("./bot-loopback-ingress.mjs");
+    ingress = await createLoopbackIngress();
+  }
+  const publicOrigin = ingress?.origin ?? botOrigin;
+  const call = (route, options) => request(publicOrigin, "/v1" + route, { token: host, ...options });
 
   step = "baseline-seed-and-sqlite-import";
   await selectRelease(baseline);
@@ -218,54 +284,235 @@ try {
   const databaseIdentities = await Promise.all([databaseIdentity(sqliteFile), databaseIdentity(objectDb)]);
   worker = await startBot();
   pidHistory.baselineBot = worker.pid;
-  assert.equal((await call("/me")).capabilities.groupThreadIndex, undefined);
+  const baselineIndex = (await call("/me")).capabilities.groupThreadIndex;
+  if (!probe) assert.equal(baselineIndex, undefined);
   const history = route + "/messages?threadRootId=" + root.id;
   assert.equal((await call(history))[0].id, before.id);
 
-  step = "candidate-with-same-sqlite";
-  await stop(worker);
-  runCli(candidate, "bot-storage.mjs", ["check", botData]);
-  await selectRelease(candidate);
-  worker = await startBot();
-  pidHistory.candidateBot = worker.pid;
-  assert.equal((await call("/me")).capabilities.groupThreadIndex, 1);
-  await call(route + "/threads", { token: "synthetic-invalid", status: 401 });
-  await call(route + "/threads", { token: outsider, status: 404 });
-  const page = await call(route + "/threads?limit=1&q=" + encodeURIComponent("历史话题"));
-  assert.equal(page.threads[0].root.id, root.id);
-  assert.equal(page.threads[0].latestReply.id, before.id);
-  const upload = await call(route + "/media", { body: {
-    operationId: randomUUID(), name: "release.txt", type: "text/plain", size: 5,
-  } });
-  const sent = await fetch(transferRoute(upload.uploadUrl), {
-    method: "PUT", headers: { "Content-Type": "text/plain" }, body: "hello",
-    signal: AbortSignal.timeout(2500),
-  });
-  assert.equal(sent.status, 200);
-  await sent.body?.cancel();
-  await call(`${route}/media/${upload.id}/complete`, { body: { operationId: randomUUID() } });
-  const added = await send([{ type: "text", text: "候选版本写入" }, { type: "media", mediaId: upload.id }], root.id);
-  assert.equal((await call(route + "/threads")).threads[0].latestReply.id, added.id);
-  runCli(candidate, "bot-storage.mjs", ["check", botData], undefined, 1);
+  // 六参数模式故意带租约切换，仅用于旧版兼容回归。隔离排空另走同一构建的互锁流程。
+  function inspect(expected = {}) {
+    const result = spawnSync(process.execPath, ["--no-warnings", path.join(probe, "bot-storage.mjs"),
+      "work-counts", botData], {
+      encoding: "utf8", timeout: 2000, maxBuffer: 1024, env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: workspace },
+    });
+    assert.equal(result.status, Object.keys(expected).length ? 2 : 0);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(JSON.parse(result.stdout), {
+      queued: 0, running: 0, stopping: 0, expired: 0, expiredStopping: 0, deferred: 0, due: 0, ...expected,
+    });
+    cliChecks.push("work-counts:" + (Object.keys(expected)[0] ?? "idle"));
+    return result.status === 0;
+  }
+  async function pause() {
+    const { generation } = await control(worker, "status", "serving");
+    return (await control(worker, "pause", "paused", generation)).generation;
+  }
 
-  step = "rollback-without-conversion";
-  await stop(worker);
-  runCli(baseline, "bot-storage.mjs", ["check", botData]);
-  await selectRelease(baseline);
-  worker = await startBot();
-  pidHistory.rollbackBot = worker.pid;
-  assert.equal((await call("/me")).capabilities.groupThreadIndex, undefined);
-  assert.deepEqual((await call(history)).map(message => message.id), [added.id, before.id]);
-  const attachment = await call(`${route}/media/${upload.id}`);
-  assert.equal(await (await fetch(transferRoute(attachment.url), { signal: AbortSignal.timeout(2500) })).text(), "hello");
+  async function startLease() {
+    inspect();
+    const actor = (await call("/actors", { body: {
+      operationId: randomUUID(), kind: "bot", externalId: "synthetic", name: "合成伙伴",
+    } })).id;
+    await call("/actors/" + actor, { method: "PATCH", body: {
+      homeDeviceId: "release-host", expectedHomeDeviceId: null,
+    } });
+    const direct = await call("/conversations", { body: {
+      operationId: randomUUID(), kind: "direct", name: "预检演练", participants: [actor], sourceId: actor,
+    } });
+    const directRoute = "/conversations/" + direct.id;
+    const paused = isolatedDrain && await pause();
+    await call(directRoute + "/messages", { body: {
+      operationId: randomUUID(), content: [{ type: "text", text: "跨版本执行" }],
+    } });
+    inspect({ queued: 1 });
+    const executorId = "synthetic-worker";
+    const body = { operationId: randomUUID(), executorId, directRoomVersion: 1 };
+    const claim = () => call("/executions/claim", { actor, body });
+    if (isolatedDrain) {
+      assert.equal((await claim()).execution, null);
+      inspect({ queued: 1 });
+      assert.equal((await control(worker, "commit", "busy", paused)).reason, "work");
+      await control(worker, "status", "serving");
+      await control(worker, "commit", "rejected", paused);
+    }
+    // 同一操作重试，验证暂停期间的空领取没有写入幂等回执。
+    const { execution } = await claim();
+    assert.equal(execution.status, "running");
+    inspect({ running: 1 });
+    const endpoint = directRoute + "/executions/" + execution.id;
+    const report = action => call(endpoint, {
+      actor, body: { operationId: randomUUID(), executorId, action, epoch: execution.epoch },
+    });
+    return { endpoint, report };
+  }
+  const lease = probe && await startLease();
+
+  async function verifyThreads() {
+    assert.equal((await call("/me")).capabilities.groupThreadIndex, 1);
+    await call(route + "/threads", { token: "synthetic-invalid", status: 401 });
+    await call(route + "/threads", { token: outsider, status: 404 });
+    const page = await call(route + "/threads?limit=1&q=" + encodeURIComponent("历史话题"));
+    assert.equal(page.threads[0].root.id, root.id);
+    assert.equal(page.threads[0].latestReply.id, before.id);
+  }
+
+  async function commitIdle(generation) {
+    inspect();
+    await control(worker, "commit", "closed", generation);
+    await waitExited(worker);
+    runCli(baseline, "bot-storage.mjs", ["check", botData]);
+  }
+
+  // 旧版不支持进程内暂停。此处只验证合成入口独占流量且从未发放媒体票据的情形。
+  async function verifyBlockedWrite() {
+    const response = await fetch(publicOrigin + "/v1" + route + "/messages", {
+      method: "POST", signal: AbortSignal.timeout(2500),
+      headers: { Connection: "close", Authorization: `Bearer ${host}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        operationId: randomUUID(), threadRootId: root.id, content: [{ type: "text", text: "暂停期间不得写入" }],
+      }),
+    });
+    assert.equal(response.status, 503);
+  }
+  async function stopLegacy(expected = {}) {
+    const empty = await ingress.pause();
+    await verifyBlockedWrite();
+    if (!empty || !inspect(expected)) {
+      ingress.resume();
+      return empty ? "work" : "traffic";
+    }
+    await stop(worker);
+    runCli(baseline, "bot-storage.mjs", ["check", botData]);
+    return "closed";
+  }
+
+  if (isolatedDrain || legacyHandoff) {
+    step = "isolated-active-websocket";
+    const socket = new WebSocket(publicOrigin.replace("http:", "ws:") + "/v1/ws");
+    const wait = event => once(socket, event, { signal: AbortSignal.timeout(3000) });
+    const receive = async () => JSON.parse((await wait("message"))[0].data);
+    await wait("open");
+    const ready = receive();
+    socket.send(JSON.stringify({ type: "auth", token: host }));
+    const handshake = await ready;
+    assert.equal(handshake.type, "ready");
+    // 66dd629d0d 的 ready 只有 actorId，不能假定旧进程已经支持 20 秒心跳。
+    assert.equal(handshake.heartbeatSeconds, legacyHandoff ? undefined : 20);
+    if (legacyHandoff) assert.equal(await stopLegacy(), "traffic");
+    else {
+      assert.equal((await control(worker, "commit", "busy", await pause())).reason, "traffic");
+      // 等待跨过一个服务端 ping 和 pong 期限，排空被拒后原连接仍须能订阅和确认。
+      await sleep(29_000);
+    }
+    assert.equal(socket.readyState, WebSocket.OPEN);
+    const changes = receive();
+    const scope = "actor:" + handshake.actorId;
+    socket.send(JSON.stringify({ type: "subscribe", scope, after: "0" }));
+    const batch = await changes;
+    assert.equal(batch.type, "changes");
+    assert.equal(batch.scope, scope);
+    socket.send(JSON.stringify({ type: "ack", scope, cursor: batch.cursor }));
+    const closed = wait("close");
+    socket.close();
+    await closed;
+
+    step = "paused-lease-and-clean-handoff";
+    const paused = isolatedDrain && await pause();
+    if (legacyHandoff) assert.equal(await stopLegacy({ running: 1 }), "work");
+    assert.equal((await lease.report("heartbeat")).status, "running");
+    inspect({ running: 1 });
+    await call(lease.endpoint + "/control", { body: { operationId: randomUUID(), action: "stop" } });
+    inspect({ stopping: 1 });
+    if (legacyHandoff) assert.equal(await stopLegacy({ stopping: 1 }), "work");
+    assert.equal((await lease.report("cancel")).status, "cancelled");
+    if (legacyHandoff) assert.equal(await stopLegacy(), "closed");
+    else await commitIdle(paused);
+
+    step = "isolated-candidate-and-clean-handoff";
+    await selectRelease(candidate);
+    worker = await startBot();
+    pidHistory.candidateBot = worker.pid;
+    ingress?.resume();
+    await verifyThreads();
+    // 预签名票据只存活在签发进程内，本模式全程不申请媒体票据。
+    const added = await send([{ type: "text", text: "候选版本写入" }], root.id);
+    if (ingress) assert.ok(await ingress.pause());
+    const next = await pause();
+    if (isolatedDrain) await control(worker, "commit", "rejected", paused);
+    await commitIdle(next);
+
+    step = "held-candidate-failed-activation";
+    const wrongKey = path.join(workspace, "wrong-bridge.key");
+    await writeFile(wrongKey, randomBytes(32).toString("base64url"), { mode: 0o600 });
+    worker = await startBot(true, wrongKey);
+    pidHistory.failedBot = worker.pid;
+    if (ingress) await verifyBlockedWrite();
+    worker.disconnect();
+    await waitExited(worker);
+    runCli(baseline, "bot-storage.mjs", ["check", botData]);
+
+    step = "isolated-rollback";
+    await selectRelease(baseline);
+    worker = await startBot();
+    pidHistory.rollbackBot = worker.pid;
+    ingress?.resume();
+    assert.deepEqual((await call(history)).map(message => message.id), [added.id, before.id]);
+  } else {
+    step = "candidate-with-same-sqlite";
+    await stop(worker);
+    runCli(candidate, "bot-storage.mjs", ["check", botData]);
+    await selectRelease(candidate);
+    worker = await startBot();
+    pidHistory.candidateBot = worker.pid;
+    if (lease) {
+      inspect({ running: 1 });
+      assert.equal((await lease.report("heartbeat")).status, "running");
+      await call(lease.endpoint + "/control", { body: { operationId: randomUUID(), action: "stop" } });
+      inspect({ stopping: 1 });
+    }
+    await verifyThreads();
+    const upload = await call(route + "/media", { body: {
+      operationId: randomUUID(), name: "release.txt", type: "text/plain", size: 5,
+    } });
+    const sent = await fetch(transferRoute(upload.uploadUrl), {
+      method: "PUT", headers: { "Content-Type": "text/plain" }, body: "hello",
+      signal: AbortSignal.timeout(2500),
+    });
+    assert.equal(sent.status, 200);
+    await sent.body?.cancel();
+    await call(`${route}/media/${upload.id}/complete`, { body: { operationId: randomUUID() } });
+    const added = await send([{ type: "text", text: "候选版本写入" }, { type: "media", mediaId: upload.id }], root.id);
+    assert.equal((await call(route + "/threads")).threads[0].latestReply.id, added.id);
+    runCli(candidate, "bot-storage.mjs", ["check", botData], undefined, 1);
+
+    step = "rollback-without-conversion";
+    await stop(worker);
+    runCli(baseline, "bot-storage.mjs", ["check", botData]);
+    await selectRelease(baseline);
+    worker = await startBot();
+    pidHistory.rollbackBot = worker.pid;
+    if (lease) {
+      inspect({ stopping: 1 });
+      assert.equal((await lease.report("cancel")).status, "cancelled");
+      inspect();
+    }
+    assert.equal((await call("/me")).capabilities.groupThreadIndex, baselineIndex);
+    assert.deepEqual((await call(history)).map(message => message.id), [added.id, before.id]);
+    const attachment = await call(`${route}/media/${upload.id}`);
+    assert.equal(await (await fetch(transferRoute(attachment.url), { signal: AbortSignal.timeout(2500) })).text(), "hello");
+  }
   const last = await send([{ type: "text", text: "原发布回退后继续写入" }], root.id);
   assert.equal((await call(history))[0].id, last.id);
   assert.deepEqual(await Promise.all([databaseIdentity(sqliteFile), databaseIdentity(objectDb)]),
     databaseIdentities);
   assert.equal(account.pid, pidHistory.account);
   assert.equal(account.exitCode, null);
-  await stop(worker);
-  runCli(baseline, "bot-storage.mjs", ["check", botData]);
+  if (legacyHandoff) assert.equal(await stopLegacy(), "closed");
+  else if (isolatedDrain) await commitIdle(await pause());
+  else {
+    await stop(worker);
+    runCli(baseline, "bot-storage.mjs", ["check", botData]);
+  }
   monitorStop = true;
   const healthFailure = await activity;
   if (healthFailure) throw healthFailure;
@@ -274,13 +521,17 @@ try {
   console.log(JSON.stringify({
     status: "ok", artifacts, pids: pidHistory, healthChecks: healthy,
     cliChecks, unchangedCompanionAndObjectDb: true, candidateWritesSurvived: true,
-    mediaVerified: true, continuingAfterRollback: true,
+    ...(mode
+      ? { isolatedDrain, legacyHandoff, websocketPreserved: true, failedActivationHeld: true, staleGenerationsRejected: true }
+      : { mediaVerified: true }),
+    continuingAfterRollback: true,
   }));
 } catch (error) {
   console.error(`独立 BOT 发布演练失败 (${step})`, error.message);
   process.exitCode = 1;
 } finally {
   monitorStop = true;
+  ingress?.close();
   for (const active of children) {
     active.kill("SIGKILL");
     await once(active, "exit");

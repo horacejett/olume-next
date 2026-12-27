@@ -665,6 +665,13 @@ export function createObjects(deps: ObjectDependencies) {
     complete,
     transfer,
     collect,
+    hasPendingTransfers() {
+      if (active.size || downloads.size) return true;
+      // 已签发的上传和下载链接只存在于本进程，切换会使尚未使用的链接失效。
+      const time = now();
+      for (const ticket of tickets.values()) if (ticket.expiresAt > time) return true;
+      return false;
+    },
     metadata(
       principal: CloudPrincipal,
       token: string,
