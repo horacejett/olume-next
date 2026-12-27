@@ -76,7 +76,7 @@ export function createScopedBotWorkerAuthorization(
   };
 }
 
-interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites' | 'independentReplies' | 'groupTopicMode'> {
+interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites' | 'independentReplies' | 'groupTopicMode' | 'groupSlowmode'> {
   publicBaseUrl: string;
   region: CloudPrincipal['region'];
   dataDirectory: string;
@@ -147,6 +147,7 @@ export async function createBotWorker({
   groupMemberInvites,
   independentReplies,
   groupTopicMode,
+  groupSlowmode,
   port = botWorkerPort,
   drainTimeoutMs = 10_000,
   isolatedDrain = false,
@@ -185,6 +186,7 @@ export async function createBotWorker({
     groupSingleSpeaker: true,
     independentReplies,
     groupTopicMode,
+    groupSlowmode,
     groupAvatar: true,
     groupJoinControl,
     groupMemberInvites,

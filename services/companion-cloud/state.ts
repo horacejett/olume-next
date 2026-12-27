@@ -11,6 +11,7 @@ import {
   readBotGroupChatModeChangeEvent, resolveBotGroupEffectiveThreadRootId,
   type BotGroupChatMode, type BotGroupTopicPostPermission,
 } from "./upstream/topicMode.ts";
+import { BOT_GROUP_SLOWMODE_MAX_SECONDS } from "./upstream/slowmode.ts";
 import { readBotGroupQuoteCard } from "./upstream/botGroupQuote.ts";
 import { validateQuoteBody } from "./quotes.ts";
 import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
@@ -147,6 +148,8 @@ export interface Invitation {
   usedBy: string | null;
 }
 export interface GroupMember {
+  lastSlowMessageAt?: number;
+  lastSlowTopicAt?: number;
   notificationMode?: "all" | "mentions" | "none";
   guestAccess?: "none" | "chat" | "tools";
   foreignOwner?: string;
@@ -226,6 +229,8 @@ export interface ThreadRead {
   following: boolean;
 }
 export interface GroupRoom extends RoomBase {
+  slowmode_seconds?: number;
+  topic_post_slowmode_seconds?: number;
   chat_mode?: BotGroupChatMode;
   topic_post_permission?: BotGroupTopicPostPermission;
   chat_mode_changed_seq?: string;
@@ -548,6 +553,11 @@ export function validateState(value: unknown): void {
                 ["owner", "admin", "member"].includes(String(member.role)),
             );
             integer(member.accessRevision, 1);
+            for (const sentAt of [member.lastSlowMessageAt, member.lastSlowTopicAt]) {
+              if (sentAt === undefined) continue;
+              requireValue(humanIds.has(member.actorId));
+              integer(sentAt);
+            }
             requireValue(
               member.guestAccess === undefined ||
                 (!humanIds.has(member.actorId) &&
@@ -707,6 +717,11 @@ export function validateState(value: unknown): void {
         const admissions = new Set<string>();
         let lastMode: BotGroupChatMode | undefined;
         let lastModeSeq: string | undefined;
+        for (const seconds of [room.slowmode_seconds, room.topic_post_slowmode_seconds]) {
+          if (seconds === undefined) continue;
+          integer(seconds);
+          requireValue(room.kind === "group" && seconds <= BOT_GROUP_SLOWMODE_MAX_SECONDS);
+        }
         if (room.topic_post_permission !== undefined)
           requireValue(room.kind === "group" && (room.topic_post_permission === "all" || room.topic_post_permission === "managers"));
         let previousSeq = 0;

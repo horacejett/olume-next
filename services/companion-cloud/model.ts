@@ -92,6 +92,7 @@ import {
   authorizePlan,
 } from "./plans.ts";
 import { createPlanAuthorization, publicPlan, publicPosition } from "./planAuthorization.ts";
+import { changeSlowmode, recordSlowmodePost } from "./slowmode.ts";
 import { allowTopicPost, authorizeTopicLock, changeTopicMode, replyRoot, setTopicLock, topicTitle } from "./topicMode.ts";
 import { createGroupRounds, deferredWorkId } from "./groupRounds.ts";
 import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
@@ -230,6 +231,7 @@ export interface ModelFeatures {
   independentReplies?: boolean | "accept";
   /** 兼容入口始终遵守已生效的权限和锁，仅显式开启才允许新设规则。 */
   groupTopicMode?: boolean;
+  groupSlowmode?: boolean;
 }
 
 export function createModel(
@@ -250,6 +252,7 @@ export function createModel(
   const joinReadOnly = features.groupJoinControl === "existing" && !!readAccountAuthorization;
   const joinControl = joinReadOnly || (features.groupJoinControl === true && !!readAccountAuthorization);
   const memberInvites = joinControl && !joinReadOnly && features.groupMemberInvites === true;
+  const slowmode = features.groupSlowmode === true;
   const topicMode = singleSpeaker && features.groupTopicMode === true;
   const acceptIndependent = topicMode || (singleSpeaker && (features.independentReplies === true || features.independentReplies === "accept"));
   const allowThreadRead = roomReadBudget(now, 4, 8);
@@ -753,6 +756,10 @@ export function createModel(
     date: string,
     { sourceId, threadRootId = null, system }: AppendOptions = {},
   ): Message {
+    // 成员消息和分工补充共用事务入口。系统通知、计划卡与导入内容不占用发言间隔。
+    const planCard = blocks.some(block => block.namespace === "cindy.plan");
+    if (r.kind === "group" && !sourceId && !system && !planCard)
+      recordSlowmodePost(r, author, threadRootId, now());
     const m: Message = {
       id: randomUUID(),
       seq: String(++o.seq),
@@ -764,7 +771,7 @@ export function createModel(
       threadRootId,
       // 切换前排队的普通回复与计划卡仍落在原主线，不能投影成新话题。
       ...(!threadRootId && !system && r.kind === "group" && r.chat_mode ? {
-        entry_mode: author.kind === "bot" || blocks.some(block => block.namespace === "cindy.plan")
+        entry_mode: author.kind === "bot" || planCard
           ? "standard" : r.chat_mode,
       } : {}),
       origin: system
@@ -1739,7 +1746,10 @@ export function createModel(
               return { readSeq: r.reads[a.id] ?? "0" };
             }
             if (parts.length === 2 && method === "PATCH") {
-              const { joinVerification, memberInvitePermission, allowMemberInvites, avatar, chatMode, topicPostPermission, ...patch } = b;
+              const {
+                joinVerification, memberInvitePermission, allowMemberInvites, avatar, chatMode, topicPostPermission,
+                slowmodeSeconds, topicPostSlowmodeSeconds, ...patch
+              } = b;
               if (joinVerification !== undefined || settingInvitePermission)
                 requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
               if (joinVerification !== undefined) setVerification(r, joinVerification);
@@ -1751,6 +1761,8 @@ export function createModel(
                 patch,
                 (id) => memberIdentity(state, o, r, id).actor,
               );
+              const changingSlowmode = slowmodeSeconds !== undefined || topicPostSlowmodeSeconds !== undefined;
+              if (changingSlowmode) changeSlowmode(r, a, slowmode, slowmodeSeconds, topicPostSlowmodeSeconds);
               const card = changeTopicMode(r, a, topicMode, chatMode, topicPostPermission);
               if (card) {
                 const event = append(o, r, a, [card], new Date(now()).toISOString(), { system: true });
@@ -1766,7 +1778,7 @@ export function createModel(
                 groupRounds(state).cancel(o, r);
                 plans(state).maintain(o, r);
               }
-              notice(o, r, chatMode !== undefined || topicPostPermission !== undefined
+              notice(o, r, changingSlowmode || chatMode !== undefined || topicPostPermission !== undefined
                 ? "conversation.updated" : "conversation.changed", r.id, {});
               return roomView(o, r);
             }
@@ -2710,6 +2722,7 @@ export function createModel(
           ...(media ? { groupMemberAvatar: 1 } : {}),
           ...(features.groupAvatar && media ? { groupAvatar: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
+          ...(slowmode ? { groupSlowmode: 1 } : {}),
           ...(topicMode ? { groupTopicMode: 1, groupTopicLock: 1 } : {}),
           ...(acceptIndependent && features.independentReplies === true ? { independentReplies: 1 } : {}),
         },

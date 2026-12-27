@@ -24,10 +24,10 @@ async function workerFixture() {
   migrateBotStorage("import", dataDirectory);
   const open = async (
     groupJoinControl = true, groupMemberInvites = true,
-    independentReplies: boolean | "accept" = false, groupTopicMode = false,
+    independentReplies: boolean | "accept" = false, groupTopicMode = false, groupSlowmode = false,
   ) => {
     const worker = await createBotWorker({
-      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, groupTopicMode, authorization: bridge.options,
+      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, groupTopicMode, groupSlowmode, authorization: bridge.options,
       port: 0, storageEngine: "sqlite", region: "cn",
     });
     cleanups.push(worker.close);
@@ -132,6 +132,7 @@ async function groupClients(withSend = false) {
       loader: "ts", resolveDir: source,
       contents: `
         ${withSend ? `export { createChatGroupSend } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatGroupSend.ts"))};` : ""}
+        ${withSend ? `export { ChatResponseError, chatGroupFailure, retryableResponse, rateLimitDeadline } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerErrors.ts"))};` : ""}
         export { createChatGroupManagement, chatGroupCapabilities } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
         export { createMessageReaders } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerReadsCore.ts"))};
         export { createHostReadReceipts } from ${JSON.stringify(path.join(source!, "apps/host/src/agent/groupReadReceiptsCore.ts"))};
@@ -551,4 +552,67 @@ test.skipIf(!source)("v206 桌面与手机共用话题、锁与标题，SQLite �
   }, randomUUID());
   await admin.manageGroup(id, human, { type: "lockTopic", messageId: root.id, locked: false }, randomUUID());
   await expect(createChatServerClient(restored.guest).send(id, { ...reply, clientId: randomUUID() })).resolves.toHaveProperty("id");
+}, 30_000);
+
+test.skipIf(!source)("v206 双端设置与限频解析，SQLite 同库重启、兼容回退和重新启用", async () => {
+  const { createChatGroupManagement, chatGroupCapabilities, createChatServerClient, ChatResponseError,
+    rateLimitDeadline, retryableResponse, chatGroupFailure } = await groupClients(true);
+  const { guest, token, room, id, human, close, open } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  await close();
+  const next = await open(true, true, "accept", true, true);
+  const caps = chatGroupCapabilities(await next.host("/me"));
+  expect(caps.supportsSlowmode).toBe(true);
+  const snapshot = () => next.host(room + "/snapshot");
+  const desktop = createChatGroupManagement({
+    request: next.host, selfId: () => human, recentSnapshot: snapshot, capabilities: () => caps,
+  });
+  await desktop.prepareUpdate({ groupId: id, chatMode: "topic", slowmodeSeconds: 30 })(await snapshot());
+  const owner = createChatServerClient(next.host);
+  const current = await owner.groupSettings(id);
+  expect(current.snapshot.room.slowmode_seconds).toBe(30);
+  await owner.manageGroup(id, human, {
+    type: "update", expectedRevision: current.snapshot.room.revision, topicPostSlowmodeSeconds: 300,
+  }, randomUUID());
+  const mobile = createChatServerClient(next.guest);
+  expect((await mobile.groupSettings(id)).snapshot.room.topic_post_slowmode_seconds).toBe(300);
+  expect(mobile.lifecycleCapabilities().supportsSlowmode).toBe(true);
+  const text = { text: "进度", mentions: { all: false, botIds: [] } };
+  const root = await mobile.send(id, { ...text, clientId: randomUUID() });
+  const reply = { ...text, threadRootId: root.id, clientId: randomUUID() };
+  await mobile.send(id, reply);
+  const post = () => ({ operationId: randomUUID(), content: [{ type: "text", text: "再发一条" }] });
+  const limited = await fetch(next.url + "/v1" + room + "/messages", {
+    method: "POST", headers: { Authorization: "Bearer two:b", "Content-Type": "application/json" },
+    body: JSON.stringify(post()),
+  });
+  expect(limited.status).toBe(429);
+  expect(limited.headers.has("retry-after")).toBe(false);
+  const { error } = await limited.json() as { error: { code: string; details: { retryAt: number; retryAfterMs: number } } };
+  const failure = new ChatResponseError(error.code, limited.status, undefined, error.details);
+  expect(chatGroupFailure(failure)).toMatchObject({
+    ok: false, errorCode: "SLOWMODE_LIMITED", slowmodeScope: "topic_post", retryAt: expect.any(Number),
+  });
+  expect(error.details.retryAfterMs).toBeGreaterThan(0);
+  expect(error.details.retryAfterMs).toBeLessThanOrEqual(300_000);
+  expect(retryableResponse(failure)).toBe(false);
+  expect(rateLimitDeadline(failure, 30_000)).toBeUndefined();
+  await next.close();
+
+  const back = await open(true, true, "accept");
+  expect(await back.guest("/me")).not.toHaveProperty("capabilities.groupSlowmode");
+  await expect(back.guest(room + "/messages", "POST", post())).rejects.toThrow("SLOWMODE_LIMITED");
+  const change = async (slowmodeSeconds: number) => {
+    const view = await back.host<{ room: { revision: number } }>(room + "/snapshot");
+    return back.host(room, "PATCH", { operationId: randomUUID(), expectedRevision: view.room.revision, slowmodeSeconds });
+  };
+  await expect(change(6)).rejects.toThrow("UNSUPPORTED_CAPABILITY");
+  await expect(change(0)).resolves.toHaveProperty("slowmode_seconds", 0);
+  await back.close();
+
+  const restored = await open(true, true, "accept", true, true);
+  const client = createChatServerClient(restored.guest);
+  await client.groupSettings(id);
+  await expect(client.send(id, { ...reply, clientId: randomUUID() })).resolves.toHaveProperty("id");
+  await expect(client.send(id, { ...text, clientId: randomUUID() })).rejects.toThrow("SLOWMODE_LIMITED");
 }, 30_000);

@@ -121,6 +121,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       groupAvatar: options.groupAvatar,
       independentReplies: options.independentReplies,
       groupTopicMode: options.groupTopicMode,
+      groupSlowmode: options.groupSlowmode,
     },
     options.claimsPaused,
   );
