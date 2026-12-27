@@ -2,6 +2,8 @@ const key = (name: string) => `bots.groupChat.server.${name}`;
 
 export function chatErrorKey(code: string) {
   if (code === 'THREAD_SHARE_FORBIDDEN') return 'bots.groupChat.errors.threadShareForbidden';
+  if (code === 'ALL_BOTS_MENTION_DISABLED') return 'bots.groupChat.errors.allBotsMentionDisabled';
+  if (code === 'ALL_HUMANS_MENTION_FORBIDDEN') return 'bots.groupChat.errors.allHumansMentionForbidden';
   if (code === 'TOPIC_POST_FORBIDDEN') return 'bots.groupChat.errors.topicPostForbidden';
   if (code === 'SLOWMODE_LIMITED') return 'bots.groupChat.errors.slowmodeLimited';
   if (code === 'TOPIC_LOCKED') return 'bots.groupChat.errors.topicLocked';

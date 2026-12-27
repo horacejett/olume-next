@@ -1,3 +1,5 @@
+import { botGroupMentionAudience } from '@cindy/maker-shared/botGroupMentions';
+import type { BotGroupMention } from '../../shared/botGroupChat.js';
 import { formatGroupTaskName } from './groupTaskNaming.js';
 import { canPostNewBotGroupTopic, isBotGroupThreadShareAllowed, canLockBotGroupTopic, readBotGroupChatModeChangeEvent, BOT_GROUP_SLOWMODE_MAX_SECONDS, normalizeBotGroupTopicTitle, resolveBotGroupEffectiveThreadRootId, normalizeBotGroupSlowmodeSeconds, canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
 import { createOthersReadOverlay, isReadByOthers, parseReadReceiptFrame, type OthersReadEntries } from '@cindy/maker-shared/chat-read-receipts';
@@ -88,6 +90,7 @@ interface Message {
   origin?: string; createdAt: string; deleted: boolean; threadRootId: string | null; revision?: number;
   /** Actor IDs this message names. */
   mentions?: string[];
+  mentionAudience?: 'humans' | 'bots' | 'everyone';
 }
 interface Room {
   allow_member_mention_all?: boolean; allow_mention_all_bots?: boolean; bot_reply_in_thread?: boolean;
@@ -1369,7 +1372,9 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       ...(locked ? { locked, lockedAt, lockedBy } : {}), ...(canLock ? { canLock } : {}),
       isSelf: m.authorId === selfId, threadRootId: m.threadRootId, replyCount: m.replyCount ?? 0, reactions: m.reactions ?? [], ...(quote ? { quote } : {}), ...(task ? { task } : {}),
       authorBotId: localBot(m.authorId)?.id ?? m.authorId, authorName: legacy?.authorKind === 'system' && typeof legacy.authorName === 'string' ? legacy.authorName : member ? memberName(member) : m.author.name, content: displayText(m),
-      mentions: { all: false, botIds: [] }, noticeCode: null, planId: typeof planCard?.data?.planId === 'string' ? planCard.data.planId : null, files: [], attachments: [], createdAt: Date.parse(m.createdAt) };
+      mentions: { all: m.mentionAudience === 'humans' || m.mentionAudience === 'everyone',
+        ...(m.mentionAudience === 'bots' || m.mentionAudience === 'everyone' ? { allBots: true } : {}),
+        botIds: (m.mentions ?? []).map(actorId => localBot(actorId)?.id ?? actorId) }, noticeCode: null, planId: typeof planCard?.data?.planId === 'string' ? planCard.data.planId : null, files: [], attachments: [], createdAt: Date.parse(m.createdAt) };
   }
   /**
    * When the newest (up to 99) messages from someone else arrived, oldest first: Bots and other
@@ -2716,8 +2721,19 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     return chatGroupFailure(error instanceof z.ZodError ? new Error('INVALID_PARAMS') : error);
   });
   /** A message that names nobody needs no member read: its mention list is empty either way. */
-  const namesNobody = (mentions: { all: boolean; botIds: string[] }) => !mentions.all && !mentions.botIds.length;
-  async function mentionIds(roomId: string, mentions: { all: boolean; botIds: string[] }, rootId: string, room: Room) {
+  const namesNobody = (mentions: BotGroupMention) => !mentions.all && !mentions.allBots && !mentions.botIds.length;
+  function checkBroadcast(mentions: BotGroupMention, room: Room, members: Member[]) {
+    if (mentions.all && supportsMemberMentionAll && !room.allow_member_mention_all
+      && !['owner', 'admin'].includes(members.find(m => m.id === selfId)?.role ?? '')) throw new Error('ALL_HUMANS_MENTION_FORBIDDEN');
+    if (mentions.allBots && (!supportsMentionAudiences || !room.allow_mention_all_bots)) throw new Error('ALL_BOTS_MENTION_DISABLED');
+  }
+
+  function mentionAudience(mentions: BotGroupMention) {
+    const audience = supportsMentionAudiences && botGroupMentionAudience(mentions);
+    return audience ? { mentionAudience: audience } : {};
+  }
+
+  async function mentionIds(roomId: string, mentions: BotGroupMention, rootId: string, room: Room) {
     const inferRootAuthor = namesNobody(mentions);
     if (inferRootAuthor && room.chat_mode === 'topic') return [];
     const [members, root] = await Promise.all([
@@ -2728,11 +2744,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     return resolveMentions(members, withReplyRecipient(members, mentions, target));
   }
   /** Only the server-read author can become an implicit recipient, never names in quoted text. */
-  function withReplyRecipient(members: Member[], mentions: { all: boolean; botIds: string[] }, target?: string) {
+  function withReplyRecipient(members: Member[], mentions: BotGroupMention, target?: string) {
     return namesNobody(mentions) && target && members.some(member => member.id === target && member.state === 'joined')
       ? { ...mentions, botIds: [target] } : mentions;
   }
-  function resolveMentions(members: Member[], mentions: { all: boolean; botIds: string[] }) {
+  function resolveMentions(members: Member[], mentions: BotGroupMention) {
     const joined = members.filter(m => m.state === 'joined');
     // A stale explicit target must never become an unaddressed message. Check
     // every pick, including mixed valid/stale picks, before expanding Everyone.
@@ -2741,8 +2757,14 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!member) throw new Error('MENTION_UNAVAILABLE');
       return member.id;
     });
-    const recipients = mentions.all ? [...joined.map(m => m.id), ...named] : named;
-    return [...new Set(recipients.filter(target => target !== selfId))];
+    if (!supportsMentionAudiences) {
+      const recipients = mentions.all ? [...joined.map(m => m.id), ...named] : named;
+      return [...new Set(recipients.filter(target => target !== selfId))];
+    }
+    const explicit = named;
+    const recipients = [...explicit, ...joined.filter(m => m.id !== selfId && ((mentions.all && m.kind === 'human') || (mentions.allBots && m.kind === 'bot'))).map(m => m.id)];
+    const resolved = [...new Set(recipients)];
+    return resolved;
   }
   const result = async <T>(fn: () => Promise<T>) => {
     try { return { ok: true as const, ...await fn() }; }
@@ -3164,9 +3186,10 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     }),
     reply: input => result(async () => {
       const i = z.object({ groupId: id, rootId: id, text: z.string().trim().min(1).max(8000), clientId: operationId,
-        mentions: z.object({ all: z.boolean(), botIds: z.array(z.string()).max(100) }) }).parse(input);
+        mentions: z.object({ all: z.boolean(), allBots: z.boolean().optional(), botIds: z.array(z.string()).max(100) }) }).parse(input);
       i.groupId = await resolveGroup(i.groupId);
-      const { room } = await groupSnapshot(i.groupId);
+      const { room, members } = await groupSnapshot(i.groupId);
+      checkBroadcast(i.mentions, room, members);
       // Include the caller's intent: editing a failed send must not reuse old recipients.
       const key = JSON.stringify(i);
       const recipients = postedThreadRecipients.get(key) ?? await mentionIds(i.groupId, i.mentions, i.rootId, room);
@@ -3175,7 +3198,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       let posted: { id: string };
       try {
         posted = await api<{ id: string }>(`/conversations/${i.groupId}/messages`, 'POST', {
-          operationId: i.clientId, threadRootId: i.rootId, content: [{ type: 'text', text: i.text }], mentions: recipients,
+          operationId: i.clientId, threadRootId: i.rootId, content: [{ type: 'text', text: i.text }], mentions: recipients, ...mentionAudience(i.mentions),
         });
       } catch (error) {
         if (error instanceof ChatResponseError && error.status >= 400 && error.status < 500 && error.status !== 408) postedThreadRecipients.delete(key);
@@ -3265,7 +3288,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
    * author leaves, so the server returns the stored message instead of an operation conflict.
    */
   const postedQuotes = new Map<string, { quote: BotGroupQuoteView & { recipientActorId?: string };
-    mentions: { all: boolean; botIds: string[] }; recipients: string[] }>();
+    mentions: BotGroupMention; recipients: string[] }>();
   /**
    * A sidebar summary. The room list carries each room's change head, which every message,
    * execution, plan and membership change advances; a room whose head, revision and local state
@@ -3285,7 +3308,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   const sendMessage: BotGroupChatService['sendMessage'] = (input, origin) => safe(async () => {
     const started = Date.now();
     const i = z.object({ groupId: id, text: z.string().max(8000), title: z.string().max(400).nullable().optional(), clientId: z.string().min(8).max(160),
-      mentions: z.object({ all: z.boolean(), botIds: z.array(z.string()) }), division: z.boolean().optional(), attachments: z.array(z.unknown()).optional(),
+      mentions: z.object({ all: z.boolean(), allBots: z.boolean().optional(), botIds: z.array(z.string()) }), division: z.boolean().optional(), attachments: z.array(z.unknown()).optional(),
       quote: z.object({ messageId: id }).strict().optional() }).parse(input);
     i.groupId = await resolveGroup(i.groupId);
     if (!i.text.trim() && !i.attachments?.length) throw new Error('INVALID_INPUT');
@@ -3313,6 +3336,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       topicPostPermission: s.room.topic_post_permission,
       viewerRole: s.members.find(m => m.id === selfId)?.role ?? null,
     })) throw new Error('TOPIC_POST_FORBIDDEN');
+    checkBroadcast(i.mentions, s.room, s.members);
     // Read before preparing attachments: an unavailable quote must not stage files.
     const quote = i.quote ? knownQuote?.quote ?? await quoteRead! : null;
     const members = membersRead ? await membersRead : [];
@@ -3327,10 +3351,13 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const settleQueue = singleSpeaker && i.division && openPlan?.kind === 'talk' && openPlan.status === 'waiting' && mayAdd ? openPlan : undefined;
     if (i.division && openPlan && !proposed && !settleQueue) throw new Error('PLAN_OPEN');
     // Reply mode decides whether an unaddressed message wakes anyone (single-speaker servers apply it too).
-    const canTrigger = i.division || s.room.response_mode !== 'mentioned' || !namesNobody(i.mentions);
+    const namedBot = i.mentions.botIds.some(target => s.members.some(m => m.kind === 'bot' && (m.id === target || localBot(m.id)?.id === target)));
+    const canTrigger = supportsMentionAudiences
+      ? i.division || i.mentions.allBots || namedBot || (namesNobody(i.mentions) && s.room.response_mode !== 'mentioned')
+      : i.division || s.room.response_mode !== 'mentioned' || !namesNobody(i.mentions);
     // Words for a card under way reach its current step only when they would wake anyone (§4.0,
     // §7.4); a queue waiting for 继续 gives way to a new request instead.
-    const commentPlan = canTrigger && openPlan && openPlan.status !== 'proposed' && !(singleSpeaker && openPlan.kind === 'talk' && openPlan.status === 'waiting') && !i.mentions.botIds.length && !i.mentions.all && mayAdd ? openPlan : undefined;
+    const commentPlan = !topicMode && canTrigger && openPlan && openPlan.status !== 'proposed' && !(singleSpeaker && openPlan.kind === 'talk' && openPlan.status === 'waiting') && !i.mentions.botIds.length && !i.mentions.all && mayAdd ? openPlan : undefined;
     // Single-speaker servers queue turns themselves; only a 分工, or words about your proposed card,
     // wait for the arrangement. A 分工 that writes out its steps needs no helper model.
     const shouldPlan = singleSpeaker
@@ -3357,7 +3384,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       posting = true;
       result = await api<{ id: string }>(`/conversations/${i.groupId}/${commentPlan ? `plans/${commentPlan.id}/messages` : 'messages'}`, 'POST', {
         operationId: i.clientId, content: [ ...(quote ? [buildBotGroupQuoteCard(quote)] : []), ...(i.text ? [{ type: 'text', text: i.text }] : []),
-          ...uploaded ], ...(normalizedTitle ? { title: normalizedTitle } : {}), mentions, deferExecution: shouldPlan, ...(groupDiscussionParity ? { mentionsAll: i.mentions.all, planningMode: i.division || proposed ? 'explicit' : 'auto' } : {}),
+          ...uploaded ], ...(normalizedTitle ? { title: normalizedTitle } : {}), mentions, ...mentionAudience(i.mentions), deferExecution: shouldPlan,
+          ...(groupDiscussionParity ? { mentionsAll: supportsMentionAudiences ? i.mentions.allBots === true : i.mentions.all, planningMode: i.division || proposed ? 'explicit' : 'auto' } : {}),
       });
     } catch (error) {
       if (prepared?.ok) await prepared.discard();
@@ -3391,7 +3419,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
             if (settleQueue) await api(`/conversations/${roomId}/plans/${settleQueue.id}`, 'POST', {
               operationId: `settle:${settleQueue.id}:${messageId}`, expectedRevision: settleQueue.revision, action: 'stop' })
               .catch(error => deps.log?.warn('Waiting queue could not be ended', { groupId: roomId, ...chatErrorDiagnostic(error) }));
-            const written = singleSpeaker && i.division && !i.mentions.all ? writtenPlanSteps(s, i.text, i.mentions.botIds) : null;
+            const written = singleSpeaker && i.division && !i.mentions.all && !i.mentions.allBots ? writtenPlanSteps(s, i.text, i.mentions.botIds) : null;
             if (written) await openWrittenPlan(s, messageId, planRequest(i.text, quote), written, intent);
             else await decideArrangement(s, messageId, i.text, i.division === true, prepared?.ok ? prepared.attachments : [], intent, quote);
           };
@@ -3444,7 +3472,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       // clientId identifies one immutable send; annotation burn-in can regenerate
       // attachment names/URLs while the controller is retrying its lost receipt.
       const identity = z.object({ groupId: id, clientId: z.string().min(1).max(200), text: z.string(),
-        mentions: z.object({ all: z.boolean(), botIds: z.array(z.string()) }), division: z.boolean().optional(),
+        mentions: z.object({ all: z.boolean(), allBots: z.boolean().optional(), botIds: z.array(z.string()) }), division: z.boolean().optional(),
         quote: z.object({ messageId: z.string() }).optional() }).safeParse(input);
       if (!identity.success) return sendMessage(input, origin);
       const key = createHash('sha256').update(JSON.stringify([identity.data, origin?.controllerDeviceId ?? null])).digest('hex');

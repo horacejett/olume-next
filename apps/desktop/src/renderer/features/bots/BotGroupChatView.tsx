@@ -1,3 +1,4 @@
+import { canMentionAllInBotGroup, type BotGroupMentionContextInput } from '@cindy/maker-shared/botGroupPresentation';
 import { canPostNewBotGroupTopic } from '../../../shared/botGroupChat';
 import { focusBotGroupComposer } from './botGroupTextInput';
 import { RemoveChatFromListButton } from './RemoveChatFromListButton';
@@ -1045,6 +1046,14 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const canPostTopic = canPostNewBotGroupTopic({
     chatMode: group?.chatMode, topicPostPermission: group?.topicPostPermission, viewerRole: selfViewer?.role,
   });
+  const mentionContext = useMemo<BotGroupMentionContextInput>(() => ({
+    mode: 'group',
+    messages: group?.messages ?? [],
+    quoteMessageId: quoteDraft?.messageId ?? null,
+    quoteAuthorName: quoteDraft?.authorName ?? null,
+    activeSpeakerIds: speakers.map(speaker => speaker.member.botId),
+    topicText: [group?.name, group?.topic].filter(Boolean).join(' '),
+  }), [group?.messages, group?.name, group?.topic, quoteDraft?.authorName, quoteDraft?.messageId, speakers]);
   const canDropAttachments = canPostTopic && state.kind === 'ready'
     && Boolean(group)
     && !sharing
@@ -1297,6 +1306,10 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
       ) : null}
       {sharing ? <ShareSelectionBar sessionId={shareScope} barWidth="100%"
         getContentWidth={() => contentRef.current?.querySelector('article')?.getBoundingClientRect().width ?? 760} /> : group.archived || group.dissolvedAt ? <p className="border-t border-[var(--border-default)] p-4 text-center text-13 text-[var(--text-tertiary)]">{t(group.dissolvedAt ? 'bots.groupChat.lifecycle.dissolved' : 'bots.groupChat.server.settings.archived')}</p> : <BotGroupComposer
+        allowMentionAll={canMentionAllInBotGroup(group)}
+        allowMentionAllBots={group.supportsMentionAudiences === true && group.allowMentionAllBots === true}
+        assistantEnabled={group.members.some(member => member.assistant === true)}
+        mentionContext={mentionContext}
         groupId={group.id}
         topicMode={topicMode}
         canPostTopic={canPostTopic}

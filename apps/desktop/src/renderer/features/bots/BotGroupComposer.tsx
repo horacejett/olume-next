@@ -1,3 +1,4 @@
+import type { BotGroupMentionContextInput } from '@cindy/maker-shared/botGroupPresentation';
 /**
  * 群聊输入框：长粘贴折叠为标签，发送保留全文。Enter 发送、Shift+Enter 换行，IME 组合中不发送
  * （DESIGN.md §14.3）。输入 `@` 弹出点名候选（useBotGroupMentionPicker，主群与话题回复同一套）。
@@ -120,7 +121,7 @@ import { useBotGroupMentionPicker } from './useBotGroupMentionPicker';
 const THREAD_ALL_ALIASES = ['所有人', 'all', 'everyone'] as const;
 
 const sameBotGroupMentions = (a: BotGroupMention, b: BotGroupMention) =>
-  a.all === b.all && a.botIds.length === b.botIds.length && a.botIds.every((botId, index) => botId === b.botIds[index]);
+  (a.allBots === true) === (b.allBots === true) && a.all === b.all && a.botIds.length === b.botIds.length && a.botIds.every((botId, index) => botId === b.botIds[index]);
 
 function isComposingKey(event: KeyboardEvent): boolean {
   return event.nativeEvent.isComposing || event.keyCode === 229;
@@ -180,6 +181,10 @@ export function BotGroupComposer({
   mode = 'group',
   topicMode = false,
   canPostTopic = true,
+  allowMentionAll = true,
+  allowMentionAllBots = false,
+  assistantEnabled,
+  mentionContext,
   slowmodeSeconds = 0,
   slowmodeScope,
   slowmodeSelfLastSentAt = null,
@@ -207,6 +212,10 @@ export function BotGroupComposer({
   mode?: 'group' | 'thread';
   topicMode?: boolean;
   canPostTopic?: boolean;
+  allowMentionAll?: boolean;
+  allowMentionAllBots?: boolean;
+  assistantEnabled?: boolean;
+  mentionContext?: BotGroupMentionContextInput;
   slowmodeSeconds?: number;
   slowmodeScope?: BotGroupSlowmodeScope;
   slowmodeSelfLastSentAt?: number | null;
@@ -305,6 +314,11 @@ export function BotGroupComposer({
     members,
     textareaRef,
     allLabels: thread ? threadAllLabels : undefined,
+    allowMentionAll,
+    allowMentionAllBots,
+    assistantEnabled,
+    mentionContext,
+    disabled: disabled || (topicMode && !thread && !canPostTopic),
   });
   const textRef = useRef(text);
   textRef.current = text;
@@ -398,6 +412,8 @@ export function BotGroupComposer({
             text: trimmed, clientId: crypto.randomUUID(),
             mentions: mention.resolve(text), roster: members,
           };
+    const [ambiguousName] = mention.ambiguous(text, attempt.roster);
+    if (ambiguousName) { setError(t('bots.groupChat.errors.mentionAmbiguous', { name: ambiguousName })); return; }
     attemptRef.current = attempt;
     const draft = text;
     const mentions = attempt.mentions!;
@@ -485,6 +501,11 @@ export function BotGroupComposer({
     if (!canSend || textRef.current !== text || attachmentsRef.current !== attachmentState.attachments) return;
     if (!botGroupApi()) {
       toast.error(t('bots.groupChat.composer.sendFailed'));
+      return;
+    }
+    const [ambiguousName] = mention.ambiguous(text);
+    if (ambiguousName) {
+      toast.error(t('bots.groupChat.errors.mentionAmbiguous', { name: ambiguousName }));
       return;
     }
     const files: readonly AttachedFile[] = attachmentState.attachments;

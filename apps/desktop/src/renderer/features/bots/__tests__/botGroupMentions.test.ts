@@ -67,7 +67,7 @@ describe('resolveBotGroupMentions', () => {
       { botId: 'c', name: '小满满' },
     ];
     expect(resolveBotGroupMentions('@小满满 在吗', { members: duplicates, allLabels: [] }).botIds).toEqual(['c']);
-    expect(resolveBotGroupMentions('@小满 在吗', { members: duplicates, allLabels: [] }).botIds).toEqual(['a', 'b']);
+    expect(resolveBotGroupMentions('@小满 在吗', { members: duplicates, allLabels: [] }).botIds).toEqual([]);
     expect(
       resolveBotGroupMentions('@小满 在吗', {
         members: duplicates,

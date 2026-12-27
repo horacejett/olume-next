@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "cindy-desktop-linux",
-  "documentNamespace": "https://cindy.app/spdx/desktop-linux/d8a9c2e2231de62aa25dc569f2ecdfaa7ffc0053e5e98591ca3237ea924843a2",
+  "documentNamespace": "https://cindy.app/spdx/desktop-linux/9efafcfaa36ac9051bc83fd07d3a689316885acaa78b0f7175c939dfc69b3291",
   "creationInfo": {
-    "created": "2026-12-26T03:06:46Z",
+    "created": "2026-12-27T20:16:44Z",
     "creators": [
       "Tool: scripts/generate-third-party-notices.mjs"
     ]
@@ -36,6 +36,16 @@
       "SPDXID": "SPDXRef-Package-2eb4a603ce39b403",
       "versionInfo": "sha256:aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2",
       "downloadLocation": "https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "name": "agent-net WebAssembly core",
+      "SPDXID": "SPDXRef-Package-312ed1d1dbb43747",
+      "versionInfo": "sha256:995d677f0088d153585b2a23616fe012fb2d5cef5206bc5564bb298d8d179a8f",
+      "downloadLocation": "https://github.com/makecindy/cindy/tree/main/packages/agent-net-core",
       "filesAnalyzed": false,
       "licenseConcluded": "Apache-2.0",
       "licenseDeclared": "Apache-2.0",
@@ -103,8 +113,8 @@
     },
     {
       "name": "OpenAI Codex CLI (runtime-downloaded binary)",
-      "SPDXID": "SPDXRef-Package-618e13d446a4c6e4",
-      "versionInfo": "0.159.2",
+      "SPDXID": "SPDXRef-Package-6aff2313b979434f",
+      "versionInfo": "0.174.0",
       "downloadLocation": "https://github.com/openai/codex",
       "filesAnalyzed": false,
       "licenseConcluded": "Apache-2.0",
@@ -132,6 +142,16 @@
       "copyrightText": "NOASSERTION"
     },
     {
+      "name": "OpenCLI browser recipes (adapted)",
+      "SPDXID": "SPDXRef-Package-e66ab9b788151dd2",
+      "versionInfo": "fe5f1d96aff01c32fd84f86b52af922bfe6ca93f",
+      "downloadLocation": "https://github.com/jackwener/opencli/tree/fe5f1d96aff01c32fd84f86b52af922bfe6ca93f",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION"
+    },
+    {
       "name": "OpenCodex compatibility sources (vendored)",
       "SPDXID": "SPDXRef-Package-fa0d2644b7f5bf42",
       "versionInfo": "c155cc7923dbc0102e27d79185505a85d4357b2c",
@@ -143,8 +163,8 @@
     },
     {
       "name": "pi coding agent (runtime-downloaded binary)",
-      "SPDXID": "SPDXRef-Package-9a414e8a6f3ff55d",
-      "versionInfo": "1.0.2",
+      "SPDXID": "SPDXRef-Package-bfba05aa8559ab39",
+      "versionInfo": "1.11.0",
       "downloadLocation": "https://github.com/earendil-works/pi",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
@@ -163,8 +183,8 @@
     },
     {
       "name": "ripgrep (bundled binary)",
-      "SPDXID": "SPDXRef-Package-616963e2fc3a9428",
-      "versionInfo": "15.1.0",
+      "SPDXID": "SPDXRef-Package-148a129ffbdc3d77",
+      "versionInfo": "15.2.0",
       "downloadLocation": "https://github.com/BurntSushi/ripgrep",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT OR Unlicense",
@@ -1191,6 +1211,40 @@
       ]
     },
     {
+      "name": "@colors/colors",
+      "SPDXID": "SPDXRef-Package-1514c38c6af09556",
+      "versionInfo": "1.5.0",
+      "downloadLocation": "http://github.com/DABH/colors.js",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40colors/colors@1.5.0"
+        }
+      ]
+    },
+    {
+      "name": "@csstools/css-tokenizer",
+      "SPDXID": "SPDXRef-Package-8c16a69fa8db4ff7",
+      "versionInfo": "4.0.0",
+      "downloadLocation": "https://github.com/csstools/postcss-plugins",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40csstools/css-tokenizer@4.0.0"
+        }
+      ]
+    },
+    {
       "name": "@discordjs/builders",
       "SPDXID": "SPDXRef-Package-cf8386cdb2c2980b",
       "versionInfo": "1.14.1",
@@ -1786,6 +1840,23 @@
       ]
     },
     {
+      "name": "@leichtgewicht/ip-codec",
+      "SPDXID": "SPDXRef-Package-5d7439e04ab04bba",
+      "versionInfo": "2.0.5",
+      "downloadLocation": "https://github.com/martinheidegger/ip-codec",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40leichtgewicht/ip-codec@2.0.5"
+        }
+      ]
+    },
+    {
       "name": "@lezer/common",
       "SPDXID": "SPDXRef-Package-4abc19b2db84d371",
       "versionInfo": "1.5.2",
@@ -2126,6 +2197,23 @@
       ]
     },
     {
+      "name": "@mixmark-io/domino",
+      "SPDXID": "SPDXRef-Package-38e966a25a8a096f",
+      "versionInfo": "2.2.0",
+      "downloadLocation": "https://github.com/mixmark-io/domino",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-2-Clause",
+      "licenseDeclared": "BSD-2-Clause",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40mixmark-io/domino@2.2.0"
+        }
+      ]
+    },
+    {
       "name": "@modelcontextprotocol/ext-apps",
       "SPDXID": "SPDXRef-Package-9e0306ad8a98ba5b",
       "versionInfo": "1.7.5",
@@ -2173,6 +2261,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/%40monogrid/gainmap-js@3.4.0"
+        }
+      ]
+    },
+    {
+      "name": "@mozilla/readability",
+      "SPDXID": "SPDXRef-Package-958b086a0a68506d",
+      "versionInfo": "0.6.0",
+      "downloadLocation": "https://github.com/mozilla/readability",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40mozilla/readability@0.6.0"
         }
       ]
     },
@@ -4506,6 +4611,23 @@
       ]
     },
     {
+      "name": "@xmldom/xmldom",
+      "SPDXID": "SPDXRef-Package-ada66fac279e5d23",
+      "versionInfo": "0.9.12",
+      "downloadLocation": "https://github.com/xmldom/xmldom",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40xmldom/xmldom@0.9.12"
+        }
+      ]
+    },
+    {
       "name": "@xterm/addon-clipboard",
       "SPDXID": "SPDXRef-Package-8eaddaef2aabf7b6",
       "versionInfo": "0.1.0",
@@ -4587,6 +4709,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/accepts@2.0.0"
+        }
+      ]
+    },
+    {
+      "name": "acorn",
+      "SPDXID": "SPDXRef-Package-260146c1aad9f1c8",
+      "versionInfo": "8.19.0",
+      "downloadLocation": "https://github.com/acornjs/acorn",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/acorn@8.19.0"
         }
       ]
     },
@@ -5152,6 +5291,23 @@
       ]
     },
     {
+      "name": "bonjour-service",
+      "SPDXID": "SPDXRef-Package-82f6fb044695e6f6",
+      "versionInfo": "1.4.4",
+      "downloadLocation": "https://github.com/onlxltd/bonjour-service",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/bonjour-service@1.4.4"
+        }
+      ]
+    },
+    {
       "name": "bowser",
       "SPDXID": "SPDXRef-Package-e6dc4c803635e83c",
       "versionInfo": "2.14.1",
@@ -5543,6 +5699,23 @@
       ]
     },
     {
+      "name": "cli-table3",
+      "SPDXID": "SPDXRef-Package-ee5d95b491a0782f",
+      "versionInfo": "0.6.5",
+      "downloadLocation": "https://github.com/cli-table/cli-table3",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/cli-table3@0.6.5"
+        }
+      ]
+    },
+    {
       "name": "cliui",
       "SPDXID": "SPDXRef-Package-7cdb26942c297af3",
       "versionInfo": "6.0.0",
@@ -5658,6 +5831,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/comma-separated-tokens@2.0.3"
+        }
+      ]
+    },
+    {
+      "name": "commander",
+      "SPDXID": "SPDXRef-Package-33d486757e46f74e",
+      "versionInfo": "14.0.3",
+      "downloadLocation": "https://github.com/tj/commander.js",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/commander@14.0.3"
         }
       ]
     },
@@ -7056,6 +7246,23 @@
       ]
     },
     {
+      "name": "dns-packet",
+      "SPDXID": "SPDXRef-Package-5119e2a57b7e9367",
+      "versionInfo": "5.6.1",
+      "downloadLocation": "https://github.com/mafintosh/dns-packet",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/dns-packet@5.6.1"
+        }
+      ]
+    },
+    {
       "name": "docx",
       "SPDXID": "SPDXRef-Package-5fcae62518b2d23a",
       "versionInfo": "9.7.1",
@@ -7358,6 +7565,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/entities@6.0.1"
+        }
+      ]
+    },
+    {
+      "name": "entities",
+      "SPDXID": "SPDXRef-Package-e8e54b2b281da909",
+      "versionInfo": "8.0.0",
+      "downloadLocation": "https://github.com/fb55/entities",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-2-Clause",
+      "licenseDeclared": "BSD-2-Clause",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/entities@8.0.0"
         }
       ]
     },
@@ -8276,6 +8500,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/get-stream@6.0.1"
+        }
+      ]
+    },
+    {
+      "name": "gifenc",
+      "SPDXID": "SPDXRef-Package-489972220a87f19b",
+      "versionInfo": "1.0.3",
+      "downloadLocation": "https://github.com/mattdesl/gifenc",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/gifenc@1.0.3"
         }
       ]
     },
@@ -9641,8 +9882,8 @@
     },
     {
       "name": "js-yaml",
-      "SPDXID": "SPDXRef-Package-8ff1ec13f286f8b7",
-      "versionInfo": "4.3.0",
+      "SPDXID": "SPDXRef-Package-474aade1ac197e42",
+      "versionInfo": "4.3.3",
       "downloadLocation": "https://github.com/nodeca/js-yaml",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
@@ -9652,7 +9893,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/js-yaml@4.3.0"
+          "referenceLocator": "pkg:npm/js-yaml@4.3.3"
         }
       ]
     },
@@ -11493,6 +11734,23 @@
       ]
     },
     {
+      "name": "mime",
+      "SPDXID": "SPDXRef-Package-e75599381fe2349a",
+      "versionInfo": "4.1.0",
+      "downloadLocation": "https://github.com/broofa/mime",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/mime@4.1.0"
+        }
+      ]
+    },
+    {
       "name": "mime-db",
       "SPDXID": "SPDXRef-Package-0aeb92e996f2418d",
       "versionInfo": "1.52.0",
@@ -11816,6 +12074,23 @@
       ]
     },
     {
+      "name": "multicast-dns",
+      "SPDXID": "SPDXRef-Package-54d8f2a5837075b3",
+      "versionInfo": "7.2.5",
+      "downloadLocation": "https://github.com/mafintosh/multicast-dns",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/multicast-dns@7.2.5"
+        }
+      ]
+    },
+    {
       "name": "nan",
       "SPDXID": "SPDXRef-Package-b042af2bbdcd2653",
       "versionInfo": "2.28.0",
@@ -11829,6 +12104,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/nan@2.28.0"
+        }
+      ]
+    },
+    {
+      "name": "nanoid",
+      "SPDXID": "SPDXRef-Package-f1f7e9b95d53e9e2",
+      "versionInfo": "3.3.18",
+      "downloadLocation": "https://github.com/ai/nanoid",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/nanoid@3.3.18"
         }
       ]
     },
@@ -12326,6 +12618,23 @@
       ]
     },
     {
+      "name": "parse5",
+      "SPDXID": "SPDXRef-Package-432f3a6d834a3e82",
+      "versionInfo": "8.0.1",
+      "downloadLocation": "https://github.com/inikulin/parse5",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/parse5@8.0.1"
+        }
+      ]
+    },
+    {
       "name": "parseurl",
       "SPDXID": "SPDXRef-Package-590a5dc3c4c3fee0",
       "versionInfo": "1.3.3",
@@ -12496,6 +12805,23 @@
       ]
     },
     {
+      "name": "picocolors",
+      "SPDXID": "SPDXRef-Package-0ab728d33acfaf72",
+      "versionInfo": "1.1.1",
+      "downloadLocation": "https://github.com/alexeyraspopov/picocolors",
+      "filesAnalyzed": false,
+      "licenseConcluded": "ISC",
+      "licenseDeclared": "ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/picocolors@1.1.1"
+        }
+      ]
+    },
+    {
       "name": "picomatch",
       "SPDXID": "SPDXRef-Package-143da6249da887a4",
       "versionInfo": "4.0.5",
@@ -12509,6 +12835,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/picomatch@4.0.5"
+        }
+      ]
+    },
+    {
+      "name": "pinyin-pro",
+      "SPDXID": "SPDXRef-Package-01d3652e4685d328",
+      "versionInfo": "3.29.5",
+      "downloadLocation": "https://github.com/zh-lx/pinyin-pro",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/pinyin-pro@3.29.5"
         }
       ]
     },
@@ -12548,8 +12891,8 @@
     },
     {
       "name": "playwright-core",
-      "SPDXID": "SPDXRef-Package-64393d6e64b8bda4",
-      "versionInfo": "1.60.0",
+      "SPDXID": "SPDXRef-Package-b0728f8c562491cf",
+      "versionInfo": "1.64.0",
       "downloadLocation": "https://github.com/microsoft/playwright",
       "filesAnalyzed": false,
       "licenseConcluded": "Apache-2.0",
@@ -12559,7 +12902,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/playwright-core@1.60.0"
+          "referenceLocator": "pkg:npm/playwright-core@1.64.0"
         }
       ]
     },
@@ -12611,6 +12954,23 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/points-on-path@0.2.1"
+        }
+      ]
+    },
+    {
+      "name": "postcss",
+      "SPDXID": "SPDXRef-Package-1434cfbc120afcc9",
+      "versionInfo": "8.5.28",
+      "downloadLocation": "https://github.com/postcss/postcss",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/postcss@8.5.28"
         }
       ]
     },
@@ -12820,8 +13180,8 @@
     },
     {
       "name": "prosemirror-model",
-      "SPDXID": "SPDXRef-Package-2fc98be32f8a3fb7",
-      "versionInfo": "1.25.11",
+      "SPDXID": "SPDXRef-Package-9c112f1b7b5e0e7d",
+      "versionInfo": "1.25.13",
       "downloadLocation": "https://code.haverbeke.berlin/prosemirror/prosemirror-model",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
@@ -12831,7 +13191,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/prosemirror-model@1.25.11"
+          "referenceLocator": "pkg:npm/prosemirror-model@1.25.13"
         }
       ]
     },
@@ -12888,9 +13248,9 @@
     },
     {
       "name": "prosemirror-transform",
-      "SPDXID": "SPDXRef-Package-7bb27eccdc2b2015",
-      "versionInfo": "1.12.0",
-      "downloadLocation": "https://github.com/prosemirror/prosemirror-transform",
+      "SPDXID": "SPDXRef-Package-ee2ce7520b59ffca",
+      "versionInfo": "1.13.0",
+      "downloadLocation": "https://code.haverbeke.berlin/prosemirror/prosemirror-transform",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
       "licenseDeclared": "MIT",
@@ -12899,14 +13259,14 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/prosemirror-transform@1.12.0"
+          "referenceLocator": "pkg:npm/prosemirror-transform@1.13.0"
         }
       ]
     },
     {
       "name": "prosemirror-view",
-      "SPDXID": "SPDXRef-Package-678a138b7991273e",
-      "versionInfo": "1.42.1",
+      "SPDXID": "SPDXRef-Package-3e2e7d9b11cb5f3a",
+      "versionInfo": "1.42.9",
       "downloadLocation": "https://code.haverbeke.berlin/prosemirror/prosemirror-view",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
@@ -12916,7 +13276,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/prosemirror-view@1.42.1"
+          "referenceLocator": "pkg:npm/prosemirror-view@1.42.9"
         }
       ]
     },
@@ -14230,6 +14590,23 @@
       ]
     },
     {
+      "name": "source-map-js",
+      "SPDXID": "SPDXRef-Package-fe3768e6234927a0",
+      "versionInfo": "1.2.1",
+      "downloadLocation": "https://github.com/7rulnik/source-map-js",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/source-map-js@1.2.1"
+        }
+      ]
+    },
+    {
       "name": "space-separated-tokens",
       "SPDXID": "SPDXRef-Package-e221782091726f95",
       "versionInfo": "2.0.2",
@@ -14621,6 +14998,23 @@
       ]
     },
     {
+      "name": "thunky",
+      "SPDXID": "SPDXRef-Package-8fb0010ead09cdb1",
+      "versionInfo": "1.1.0",
+      "downloadLocation": "https://github.com/mafintosh/thunky",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/thunky@1.1.0"
+        }
+      ]
+    },
+    {
       "name": "tinyexec",
       "SPDXID": "SPDXRef-Package-77af2120b7718f8b",
       "versionInfo": "1.2.4",
@@ -14825,6 +15219,40 @@
       ]
     },
     {
+      "name": "turndown",
+      "SPDXID": "SPDXRef-Package-0398d2f032555603",
+      "versionInfo": "7.2.4",
+      "downloadLocation": "https://github.com/mixmark-io/turndown",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/turndown@7.2.4"
+        }
+      ]
+    },
+    {
+      "name": "turndown-plugin-gfm",
+      "SPDXID": "SPDXRef-Package-b077f7774f1ea2cd",
+      "versionInfo": "1.0.2",
+      "downloadLocation": "https://github.com/domchristie/turndown-plugin-gfm",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/turndown-plugin-gfm@1.0.2"
+        }
+      ]
+    },
+    {
       "name": "tweetnacl",
       "SPDXID": "SPDXRef-Package-f24490f5c3ba368d",
       "versionInfo": "0.14.5",
@@ -14928,8 +15356,8 @@
     },
     {
       "name": "undici",
-      "SPDXID": "SPDXRef-Package-938332292472b8fb",
-      "versionInfo": "8.7.0",
+      "SPDXID": "SPDXRef-Package-cb3e962a6b758754",
+      "versionInfo": "7.30.5",
       "downloadLocation": "https://github.com/nodejs/undici",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
@@ -14939,7 +15367,24 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/undici@8.7.0"
+          "referenceLocator": "pkg:npm/undici@7.30.5"
+        }
+      ]
+    },
+    {
+      "name": "undici",
+      "SPDXID": "SPDXRef-Package-c4911ae2f19b2ff2",
+      "versionInfo": "8.14.1",
+      "downloadLocation": "https://github.com/nodejs/undici",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/undici@8.14.1"
         }
       ]
     },
@@ -15573,6 +16018,23 @@
       ]
     },
     {
+      "name": "ws",
+      "SPDXID": "SPDXRef-Package-4dddb3a9ee1ca430",
+      "versionInfo": "8.23.2",
+      "downloadLocation": "https://github.com/websockets/ws",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/ws@8.23.2"
+        }
+      ]
+    },
+    {
       "name": "xml",
       "SPDXID": "SPDXRef-Package-952c31231ba66670",
       "versionInfo": "1.0.1",
@@ -15779,6 +16241,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-312ed1d1dbb43747"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-ef29a7e5a6f64477"
     },
     {
@@ -15809,7 +16276,7 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-618e13d446a4c6e4"
+      "relatedSpdxElement": "SPDXRef-Package-6aff2313b979434f"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -15824,12 +16291,17 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-e66ab9b788151dd2"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-fa0d2644b7f5bf42"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-9a414e8a6f3ff55d"
+      "relatedSpdxElement": "SPDXRef-Package-bfba05aa8559ab39"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -15839,7 +16311,7 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-616963e2fc3a9428"
+      "relatedSpdxElement": "SPDXRef-Package-148a129ffbdc3d77"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -16154,6 +16626,16 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-1514c38c6af09556"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-8c16a69fa8db4ff7"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-cf8386cdb2c2980b"
     },
     {
@@ -16329,6 +16811,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-5d7439e04ab04bba"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-4abc19b2db84d371"
     },
     {
@@ -16429,6 +16916,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-38e966a25a8a096f"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-9e0306ad8a98ba5b"
     },
     {
@@ -16440,6 +16932,11 @@
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-9e0b1dac7e95bee5"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-958b086a0a68506d"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -17129,6 +17626,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-ada66fac279e5d23"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-8eaddaef2aabf7b6"
     },
     {
@@ -17150,6 +17652,11 @@
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-ef59579f4ee917d1"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-260146c1aad9f1c8"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -17319,6 +17826,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-82f6fb044695e6f6"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-e6dc4c803635e83c"
     },
     {
@@ -17434,6 +17946,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-ee5d95b491a0782f"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-7cdb26942c297af3"
     },
     {
@@ -17465,6 +17982,11 @@
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-5a5ce13b8024f0af"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-33d486757e46f74e"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -17879,6 +18401,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-5119e2a57b7e9367"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-5fcae62518b2d23a"
     },
     {
@@ -17965,6 +18492,11 @@
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-3bd7c6a153ec2058"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-e8e54b2b281da909"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -18235,6 +18767,11 @@
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-aa8f1bd1b4a702d6"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-489972220a87f19b"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -18639,7 +19176,7 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-8ff1ec13f286f8b7"
+      "relatedSpdxElement": "SPDXRef-Package-474aade1ac197e42"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -19184,6 +19721,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-e75599381fe2349a"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-0aeb92e996f2418d"
     },
     {
@@ -19279,7 +19821,17 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-54d8f2a5837075b3"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-b042af2bbdcd2653"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-f1f7e9b95d53e9e2"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -19429,6 +19981,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-432f3a6d834a3e82"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-590a5dc3c4c3fee0"
     },
     {
@@ -19479,7 +20036,17 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-0ab728d33acfaf72"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-143da6249da887a4"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-01d3652e4685d328"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -19494,7 +20061,7 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-64393d6e64b8bda4"
+      "relatedSpdxElement": "SPDXRef-Package-b0728f8c562491cf"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -19510,6 +20077,11 @@
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-357a328a448d93cd"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-1434cfbc120afcc9"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -19574,7 +20146,7 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-2fc98be32f8a3fb7"
+      "relatedSpdxElement": "SPDXRef-Package-9c112f1b7b5e0e7d"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -19594,12 +20166,12 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-7bb27eccdc2b2015"
+      "relatedSpdxElement": "SPDXRef-Package-ee2ce7520b59ffca"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-678a138b7991273e"
+      "relatedSpdxElement": "SPDXRef-Package-3e2e7d9b11cb5f3a"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -19989,6 +20561,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-fe3768e6234927a0"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-e221782091726f95"
     },
     {
@@ -20104,6 +20681,11 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-8fb0010ead09cdb1"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-77af2120b7718f8b"
     },
     {
@@ -20164,6 +20746,16 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-0398d2f032555603"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-b077f7774f1ea2cd"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-f24490f5c3ba368d"
     },
     {
@@ -20194,7 +20786,12 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-Package-938332292472b8fb"
+      "relatedSpdxElement": "SPDXRef-Package-cb3e962a6b758754"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-c4911ae2f19b2ff2"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
@@ -20380,6 +20977,11 @@
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
       "relatedSpdxElement": "SPDXRef-Package-05524ea3041487f6"
+    },
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-4dddb3a9ee1ca430"
     },
     {
       "spdxElementId": "SPDXRef-DOCUMENT",

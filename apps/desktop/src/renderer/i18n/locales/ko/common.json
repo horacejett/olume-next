@@ -11141,6 +11141,12 @@
         "unavailable": "사용 불가"
       },
       "mention": {
+        "allBots": "모든 동반자",
+        "allBotsHint": "동반자만",
+        "groupBuddyTag": "그룹 동반자",
+        "myBuddyTag": "내 동반자",
+        "inThreadHint": "이 스레드",
+        "recentHint": "최근",
         "all": "모두",
         "allHint": "모두 답변",
         "label": "BOT 멘션"
@@ -11285,6 +11291,9 @@
         "autoContinueSaveFailed": "단계 넘기기를 저장하지 못했습니다. 다시 시도해 주세요."
       },
       "errors": {
+        "mentionAmbiguous": "이름이 “{{name}}”인 멤버가 여러 명입니다. @ 목록에서 선택하세요.",
+        "allBotsMentionDisabled": "그룹 소유자가 모든 동반자 멘션을 켜지 않았습니다.",
+        "allHumansMentionForbidden": "그룹 소유자와 관리자만 @모두를 사용할 수 있습니다.",
         "threadShareForbidden": "토픽 모드에서는 답글을 메인 타임라인에 공유할 수 없습니다.",
         "topicPostForbidden": "그룹 소유자와 관리자만 새 토픽을 작성할 수 있습니다.",
         "slowmodeLimited": "슬로우 모드가 켜져 있습니다. 대기 시간이 지난 뒤 다시 보낼 수 있습니다.",

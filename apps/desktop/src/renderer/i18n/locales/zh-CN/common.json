@@ -11140,6 +11140,12 @@
         "unavailable": "不可用"
       },
       "mention": {
+        "allBots": "所有 BOT",
+        "allBotsHint": "仅 BOT",
+        "groupBuddyTag": "群 BOT",
+        "myBuddyTag": "我的 BOT",
+        "inThreadHint": "当前话题",
+        "recentHint": "最近相关",
         "all": "所有人",
         "allHint": "大家都回答",
         "label": "点名 BOT"
@@ -11284,6 +11290,9 @@
         "autoContinueSaveFailed": "分工交接没能保存，请再试一次"
       },
       "errors": {
+        "mentionAmbiguous": "有多位成员叫「{{name}}」，请从 @ 列表里选择要找的那位",
+        "allBotsMentionDisabled": "群主尚未开启 @所有 BOT。",
+        "allHumansMentionForbidden": "仅群主和管理员可以 @所有人。",
         "threadShareForbidden": "话题模式下不支持将话题回复贴回主群。",
         "topicPostForbidden": "仅群主和管理员可以发布新话题。",
         "slowmodeLimited": "当前已开启慢速模式，冷却结束后再发送。",

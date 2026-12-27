@@ -1,3 +1,4 @@
+import { canMentionAllInBotGroup, type BotGroupMentionContextInput } from '@cindy/maker-shared/botGroupPresentation';
 /**
  * 话题（Thread）面板：与主时间线同一套消息行（BotGroupTimelineItem）与密度规则——根消息、
  * 「N 条回复」分隔、回复按作者五分钟合并；有新回复且读者在底部时跟到底。
@@ -337,6 +338,11 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
     () => [...realReplies, ...pendingSends.filter((send) => !pendingMatches.has(send.clientId)).map(pendingBotGroupMessage)],
     [realReplies, pendingSends, pendingMatches],
   );
+  const mentionContext = useMemo<BotGroupMentionContextInput>(() => ({
+    mode: 'thread',
+    messages: realReplies,
+    rootMessage: root ?? null,
+  }), [realReplies, root]);
   const rootRows = useMemo(() => projectBotGroupExecutionFailures(root ? [root] : [], executionFailures), [root, executionFailures]);
   const layout = useMemo(() => layoutBotGroupTimeline(replyRows), [replyRows]);
   const lastRealSequenceRef = useRef(0);
@@ -580,6 +586,10 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
             {root?.locked ? <p role="status" className="p-4 text-center text-13 text-[var(--text-tertiary)]">
               {t('bots.groupChat.errors.topicLocked')}
             </p> : <BotGroupComposer
+              allowMentionAll={canMentionAllInBotGroup(group)}
+              allowMentionAllBots={group.supportsMentionAudiences === true && group.allowMentionAllBots === true}
+              assistantEnabled={group.members.some(member => member.assistant === true)}
+              mentionContext={mentionContext}
               mode="thread"
               groupId={group.id}
               slowmodeSeconds={replySlowmode}

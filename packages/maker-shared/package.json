@@ -112,6 +112,7 @@
     "./botDirectMessage": "./src/botDirectMessage.ts",
     "./chatConversationList": "./src/chatConversationList.ts",
     "./botGroupChat": "./src/botGroupChat.ts",
+    "./botGroupMemberSearch": "./src/botGroupMemberSearch.ts",
     "./botGroupMentions": "./src/botGroupMentions.ts",
     "./chat-read-receipts": "./src/chatReadReceipts.ts",
     "./botGroupPresentation": "./src/botGroupPresentation.ts",
@@ -135,7 +136,8 @@
   },
   "license": "Apache-2.0",
   "dependencies": {
-    "parse5": "8.0.1"
+    "parse5": "8.0.1",
+    "pinyin-pro": "3.29.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

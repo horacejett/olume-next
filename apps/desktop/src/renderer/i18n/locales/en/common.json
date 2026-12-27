@@ -11175,6 +11175,12 @@
         "unavailable": "Unavailable"
       },
       "mention": {
+        "allBots": "All BOTs",
+        "allBotsHint": "BOTs only",
+        "groupBuddyTag": "Group BOT",
+        "myBuddyTag": "My BOT",
+        "inThreadHint": "This thread",
+        "recentHint": "Recent",
         "all": "Everyone",
         "allHint": "Everyone replies",
         "label": "Mention a BOT"
@@ -11319,6 +11325,9 @@
         "autoContinueSaveFailed": "Couldn’t save step handoffs. Try again."
       },
       "errors": {
+        "mentionAmbiguous": "More than one member is named “{{name}}”. Pick who you mean from the @ list.",
+        "allBotsMentionDisabled": "The group owner has not enabled @all BOTs.",
+        "allHumansMentionForbidden": "Only the group owner and admins can @everyone.",
         "threadShareForbidden": "Topic replies cannot be shared to the main timeline in topic mode.",
         "topicPostForbidden": "Only the group owner and admins can start new topics.",
         "slowmodeLimited": "Slowmode is active. Wait for the cooldown before sending again.",

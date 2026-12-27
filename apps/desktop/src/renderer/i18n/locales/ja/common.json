@@ -11140,6 +11140,12 @@
         "unavailable": "利用不可"
       },
       "mention": {
+        "allBots": "すべての仲間",
+        "allBotsHint": "仲間のみ",
+        "groupBuddyTag": "グループの仲間",
+        "myBuddyTag": "自分の仲間",
+        "inThreadHint": "このスレッド",
+        "recentHint": "最近",
         "all": "全員",
         "allHint": "全員が返信",
         "label": "BOTをメンション"
@@ -11284,6 +11290,9 @@
         "autoContinueSaveFailed": "ステップの引き継ぎを保存できませんでした。もう一度お試しください。"
       },
       "errors": {
+        "mentionAmbiguous": "「{{name}}」という名前のメンバーが複数います。@ リストから選んでください。",
+        "allBotsMentionDisabled": "グループ所有者がすべての仲間への @ を有効にしていません。",
+        "allHumansMentionForbidden": "@全員 を使用できるのはグループ所有者と管理者のみです。",
         "threadShareForbidden": "トピックモードでは返信をメインタイムラインに共有できません。",
         "topicPostForbidden": "新しいトピックを作成できるのはグループオーナーと管理者のみです。",
         "slowmodeLimited": "低速モードが有効です。待機時間後に再送信できます。",

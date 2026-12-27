@@ -215,6 +215,10 @@ export interface BotGroupMemberView {
   role?: 'owner' | 'admin' | 'member' | 'guest';
   displayName?: string;
   nickname?: string | null;
+  orgName?: string | null;
+  department?: string | null;
+  departmentPath?: string | null;
+  showOrgName?: boolean;
   ownerActorId?: string;
   ownerName?: string;
   isOwned?: boolean;
@@ -732,6 +736,8 @@ export type BotGroupErrorCode =
   | 'PLAN_CLOSED'
   /** The quoted message was deleted, moved out of reach or never belonged to this timeline. */
   | 'QUOTE_UNAVAILABLE'
+  | 'ALL_BOTS_MENTION_DISABLED'
+  | 'ALL_HUMANS_MENTION_FORBIDDEN'
   | 'TOPIC_POST_FORBIDDEN'
   | 'THREAD_SHARE_FORBIDDEN'
   | 'SLOWMODE_LIMITED'

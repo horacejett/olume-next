@@ -727,6 +727,13 @@ function onnxRuntimeEntry(version) {
 function buildDesktopCommonEntries(apacheText, sharpPackageNames) {
   const entries = [
     ...buildSpeakerModelEntries(apacheText),
+    bundledComponent({
+      name: "agent-net WebAssembly core",
+      version: `sha256:${JSON.parse(readBundledLicense("packages/agent-net-core/prebuilt/manifest.json")).binaryDigest}`,
+      license: "Apache-2.0",
+      url: "https://github.com/makecindy/cindy/tree/main/packages/agent-net-core",
+      licenseText: readBundledLicense("LICENSE"),
+    }),
     onnxRuntimeEntry("bundled with sherpa-onnx-node 1.13.8"),
   ];
 
@@ -1533,6 +1540,7 @@ function assertTrackedBinariesRegistered() {
   // Windows updater 内置 VC++ Runtime 按精确文件登记(披露条目见
   // restrictedManualEntries):目录内新增其它二进制时这里会重新拦下要求补披露。
   const registeredFiles = new Set([
+    "packages/agent-net-core/prebuilt/core.wasm",
     "apps/desktop/resources/cindy-updater-runtime/vcruntime140.dll",
     "apps/desktop/resources/cindy-updater-runtime/vcruntime140_1.dll",
   ]);
