@@ -164,7 +164,7 @@ test('关闭必须等已接纳的请求结束，资源释放失败也只撤销�
     events.push('begin');
     return () => { events.push('end'); };
   } }), {
-    async stopAccepting(handoff) { waiting.resolve(); await handoff; },
+    async stopAccepting(handoff) { waiting.resolve(); await handoff; return { drained: true }; },
     closeAllConnections() { events.push('close'); },
   }, {
     async handoff() { await release.promise; },

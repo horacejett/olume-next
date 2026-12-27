@@ -113,3 +113,33 @@ test('v2 回放只提供同账号同代次的队列变更，恢复后续收，�
   assert.equal((await reader.read()).done, true);
   assert.equal(hub.size(), 0);
 });
+
+test('Host 开始交接就结束 SSE，重复停止共用同一次排空结果', { timeout: 5000 }, async t => {
+  const hub = createEventHub();
+  const owner = { dataOwnerId: 'isolated-probe', ownerGeneration: 3 };
+  const server = createHostServer({
+    token: TOKEN, events: hub, instanceId: 'test-instance', readSessionOwnerStamp: () => owner,
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const handoff = Promise.withResolvers<void>();
+  t.after(() => { handoff.resolve(); server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const response = await fetch('http://127.0.0.1:' + address.port + '/events?protocol=2', {
+    headers: {
+      authorization: 'Bearer ' + TOKEN, 'x-cindy-host-instance': 'test-instance',
+      'x-cindy-host-owner': owner.dataOwnerId, 'x-cindy-host-owner-generation': String(owner.ownerGeneration),
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(hub.size(), 1);
+  const stop = server.stopAccepting(handoff.promise);
+  assert.equal(server.stopAccepting(Promise.resolve()), stop);
+  assert.match(await response.text(), /host_stream/);
+  assert.equal(hub.size(), 0);
+  handoff.resolve();
+  const outcome = await stop;
+  assert.deepEqual(outcome, { drained: true });
+  assert.ok(Object.isFrozen(outcome));
+});

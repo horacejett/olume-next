@@ -5,6 +5,10 @@ import { createServer } from 'node:http';
 // v0.1.198 server.mjs:469–497、733–857，独立 Host 仅启用本机受控客户端。
 import { HOST_IPC_MANIFEST_PATH, HOST_STARTUP_RESUME_CAPABILITY } from './host-ipc-registry.js';
 import { isAuthorized } from './api-token.mjs';
+// Copyright 2026 XD Inc. Apache-2.0。移植 v0.1.206 的停止意图仲裁和请求排空。
+import { readControlStopIntent } from './agent/hostStopCore.ts';
+
+const SHUTDOWN_REQUEST_GRACE_MS = 5_000;
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 function send(response, status, body, extraHeaders = {}) {
@@ -107,8 +111,12 @@ function serveQueueEvents(request, response, url, deps, isStopping) {
 
 export function createHostServer(deps) {
   let stopping = false;
+  let activeRequests = 0;
+  let finishRequestDrain;
   let stopFlight;
+  const streams = new Set();
   const server = createServer(async (request, response) => {
+    activeRequests++;
     try {
       const url = new URL(request.url, 'http://127.0.0.1');
       if (stopping) { send(response, 503, { error: 'host_stopping' }, { connection: 'close' }); return; }
@@ -133,6 +141,8 @@ export function createHostServer(deps) {
       if (stream) {
         if (!isAuthorized(request.headers.authorization, deps.token)) { send(response, 401, { error: 'unauthorized' }); return; }
         if (!expectedInstance) { send(response, 428, { error: 'host_instance_required' }); return; }
+        streams.add(response);
+        response.once('close', () => streams.delete(response));
         serveQueueEvents(request, response, url, deps, () => stopping);
         return;
       }
@@ -181,7 +191,8 @@ export function createHostServer(deps) {
         response.once('close', onClose);
         try {
           const body = await readJson(request, { pathname: url.pathname });
-          if (request.aborted || response.destroyed || stopping) return;
+          if (request.aborted || response.destroyed) return;
+          if (stopping) { send(response, 503, { error: 'host_stopping' }, { connection: 'close' }); return; }
           const reply = await deps.api.invoke({
             pathname: url.pathname, headers: request.headers, body, signal: controller.signal,
           });
@@ -195,17 +206,17 @@ export function createHostServer(deps) {
       if (request.method === 'POST' && url.pathname === '/control/stop') {
         if (!isAuthorized(request.headers.authorization, deps.token)) { send(response, 401, { error: 'unauthorized' }); return; }
         const body = await readJson(request);
-        if (!deps.instanceId || body.instanceId !== deps.instanceId || typeof deps.requestStop !== 'function') {
+        if (!deps.instanceId || body.instanceId !== deps.instanceId || typeof deps.claimStop !== 'function') {
           send(response, 409, { error: 'host_instance_changed' }); return;
         }
-        const reason = body?.reason === 'upgrade' || body?.reason === 'uninstall' || body?.reason === 'user'
-          ? body.reason
-          : undefined;
-        const stopOptions = {
-          upgrade: body?.upgrade === true || reason === 'upgrade',
-          ...(reason ? { reason } : {}),
-        };
-        response.once('finish', () => deps.requestStop(stopOptions));
+        const intent = readControlStopIntent(body);
+        if (!intent.ok) { send(response, 400, { error: intent.error }); return; }
+        if (response.destroyed || response.closed) return;
+        const claim = deps.claimStop(intent.intent);
+        if (claim.status === 'conflict') { send(response, 409, { error: 'stop_intent_conflict' }); return; }
+        if (claim.status === 'stopping') { send(response, 503, { error: 'host_stopping' }, { connection: 'close' }); return; }
+        response.once('finish', claim.start);
+        response.once('close', claim.withdraw);
         send(response, 202, { stopping: true });
         return;
       }
@@ -214,6 +225,8 @@ export function createHostServer(deps) {
           send(response, 409, { error: 'host_instance_changed' }); return;
         }
         const body = await readJson(request);
+        if (request.aborted || response.destroyed) return;
+        if (stopping) { send(response, 503, { error: 'host_stopping' }, { connection: 'close' }); return; }
         if (!['list', 'start', 'collect', 'cancel', 'settings', 'input-hold'].includes(body.type)) {
           send(response, 400, { error: 'invalid_request' }); return;
         }
@@ -224,16 +237,35 @@ export function createHostServer(deps) {
     } catch {
       if (!response.headersSent) send(response, 400, { error: 'invalid_request' });
       else response.destroy();
+    } finally {
+      activeRequests--;
+      if (!activeRequests) finishRequestDrain?.();
     }
   });
-  async function stopServer(handoff) {
+  const waitForRequests = () => {
+    if (!activeRequests) return true;
+    return new Promise(resolve => {
+      const finish = drained => {
+        clearTimeout(timer);
+        finishRequestDrain = undefined;
+        resolve(drained);
+      };
+      const timer = setTimeout(() => finish(activeRequests === 0), SHUTDOWN_REQUEST_GRACE_MS);
+      finishRequestDrain = () => finish(true);
+    });
+  };
+  const stopServer = async (nativeHandoff) => {
     stopping = true;
-    try { await handoff; }
-    finally {
+    for (const stream of streams) stream.end();
+    let drained = false;
+    try {
+      if (nativeHandoff) await nativeHandoff;
+    } finally {
       server.close();
-      server.closeAllConnections();
+      drained = await waitForRequests();
     }
-  }
+    return Object.freeze({ drained });
+  };
   return Object.assign(server, {
     stopAccepting: handoff => stopFlight ??= stopServer(handoff),
   });

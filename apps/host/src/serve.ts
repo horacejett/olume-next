@@ -1,10 +1,13 @@
 // OLUME 修改自 Cindy v0.1.192 main.ts 的 serve、端点发布与受控停止。仅支持隔离任务和预览。
 import { version } from '../../../package.json';
 import { once } from 'node:events';
+// Copyright 2026 XD Inc. Apache-2.0。移植 v0.1.206 main.ts 的停止仲裁与结束处理。
+import type { HostStopOwner } from './agent/hostStopCore.ts';
+import { assembleHostStop } from './assembly/host-stop.ts';
 import { dirname } from 'node:path';
 import { Socket } from 'node:net';
 import { readOrCreateApiToken } from './api-token.mjs';
-import { publishHostEndpoint } from './control.mjs';
+import { publishHostEndpoint, readHostEndpoint } from './control.mjs';
 import { startLifecycle } from './lifecycle.js';
 import { waitForMaintenanceRelease } from './maintenance-release.js';
 import { createEventHub } from './events.mjs';
@@ -21,19 +24,24 @@ export async function serveIsolatedHost(observerId: string) {
   // 保留写方向直到撤销端点并释放锁，防止控制端过早看到关闭事件。
   const guardian = new Socket({ fd: 4, readable: true, writable: true, allowHalfOpen: true });
   const end = Promise.withResolvers<void>();
-  const requestStop = () => end.resolve();
-  guardian.once('end', requestStop);
-  guardian.once('error', requestStop);
+  const startup = new AbortController();
+  const ownership = new AbortController();
+  let stopOwner: HostStopOwner | undefined;
+  const { claimStop, stop: requestStop } = assembleHostStop(owner => {
+    stopOwner = owner;
+    startup.abort();
+    end.resolve();
+  }, process, ownership.signal);
+  guardian.once('end', () => ownership.abort());
+  guardian.once('error', () => ownership.abort());
   guardian.resume();
-  process.once('SIGTERM', requestStop);
-  process.once('SIGINT', requestStop);
   const connected = () => !guardian.destroyed && !guardian.readableEnded;
   try {
     const settings = createProfileSettings(
       settingsDirectory(dirname(directory)), verifyControlScope, Number(process.env.OLUME_CONTROLLER_PID),
     );
     const runtime = await startLifecycle({
-      authorize: () => waitForMaintenanceRelease(observerId), connected,
+      authorize: () => waitForMaintenanceRelease(observerId, startup.signal), connected,
       restoreSettings: settings.restore, autoResume: settings.autoResume,
     });
     let removeEndpoint: (() => void) | undefined;
@@ -50,6 +58,7 @@ export async function serveIsolatedHost(observerId: string) {
     }
     let bridge: { dispose(): void } | null = null;
     try {
+      if (startup.signal.aborted) return;
       const instanceId = runtime.stamp.instance;
       const token = readOrCreateApiToken(verifyControlScope());
       const rootDir = taskDirectory(dirname(directory));
@@ -75,8 +84,9 @@ export async function serveIsolatedHost(observerId: string) {
         });
         if (!bridge) throw new Error('隔离任务桥接失败');
       }
+      if (startup.signal.aborted) return;
       server = createHostServer({
-        instanceId, token, requestStop, events,
+        instanceId, token, claimStop, events,
         readSessionOwnerStamp() {
           verifyControlScope();
           if (!connected()) throw new Error('控制进程已退出');
@@ -105,14 +115,30 @@ export async function serveIsolatedHost(observerId: string) {
       });
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
+      if (startup.signal.aborted) return;
       const address = server.address();
       if (!address || typeof address === 'string' || !connected()) throw new Error('隔离端点不可用');
       verifyControlScope();
       removeEndpoint = publishHostEndpoint(directory, 'http://127.0.0.1:' + address.port, instanceId);
       await end.promise;
     } finally {
-      bridge?.dispose();
-      await runtime.stop(server, () => { verifyControlScope(); removeEndpoint?.(); });
+      try { bridge?.dispose(); } finally {
+        await runtime.stop(server, stopOwner && {
+          owner: stopOwner,
+          ownershipLost() {
+            if (ownership.signal.aborted) return true;
+            if (!removeEndpoint) return false;
+            verifyControlScope();
+            const current = readHostEndpoint(directory);
+            return current?.instanceId !== runtime.stamp.instance || current.pid !== process.pid;
+          },
+          withdraw() {
+            if (!removeEndpoint) return;
+            verifyControlScope();
+            removeEndpoint();
+          },
+        });
+      }
     }
   } finally {
     guardian.destroy();

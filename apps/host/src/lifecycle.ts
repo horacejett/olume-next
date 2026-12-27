@@ -18,6 +18,8 @@ import {
   readHostStartupMode, type Snapshot,
 } from './auth/local-mode.js';
 import { finishHostShutdown } from './finish-host-shutdown.js';
+import type { HostStopOwner } from './agent/hostStopCore.ts';
+import { finishHostStop } from './assembly/host-stop.ts';
 import { AdmissionError, type AdmissionLease, WRITER_ADMISSION_LEDGER_FILE, WRITER_ADMISSION_MARKER_FILE } from './handover-gate.js';
 import { assertHeld, isolatedHome } from './isolated-storage.js';
 import { acquireHostRuntimeLease, acquireHostServiceLease, isHostLeaseDatabaseName, type HostRuntimeLeaseResult } from './runtime-lock.js';
@@ -348,14 +350,29 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void, obse
     return result;
   }
   async function stop(server: Parameters<typeof finishHostShutdown>[1] = {
-    stopAccepting: handoff => handoff, closeAllConnections() {},
-  }, closeResources = () => {}) {
+    stopAccepting: async handoff => { await handoff; return { drained: true }; }, closeAllConnections() {},
+  }, managed?: { owner: HostStopOwner; ownershipLost(): boolean; withdraw(): void }) {
     closing = true;
-    await finishHostShutdown(boundary, server, {
+    const shutdown = () => finishHostShutdown(boundary, server, {
       handoff: drain,
       async prepare() {}, async dispose() { dispose(); },
-      async stopProxy() {}, closeResources, releaseService: release,
+      async stopProxy() {}, closeResources() {}, releaseService: managed ? () => {} : release,
     });
+    if (!managed) return shutdown();
+    // v0.1.206 main.ts。隔离目录没有桌面接管的正常关机标记，失败时也要撤销本代端点，
+    // 但不得记录成功。服务租约一直持有到完成撤销，防止旧进程清理下一代的登记。
+    let attempted = false;
+    const withdraw = () => {
+      if (attempted) return;
+      attempted = true;
+      managed.withdraw();
+    };
+    await finishHostStop(managed.owner, {
+      shutdown,
+      ownershipLost: managed.ownershipLost,
+      async finishClean() { withdraw(); },
+      async closeAfter() { try { withdraw(); } finally { release(); } },
+    }, { error: message => console.error(message), fail: () => { process.exitCode = 1; } });
   }
   function bindTaskOwner() {
     const current = currentWriter();

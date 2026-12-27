@@ -1,18 +1,23 @@
 // OLUME 修改自 Cindy v0.1.192 scripts/lifecycle.e2e.mjs。只允许实验目录和当前进程拥有的回收通道。
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { request } from 'node:http';
 import fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
-import { lifecycleFiles, lifecycleProfile } from './test-support/lifecycle-files.js';
+import { lifecycleFiles, lifecycleProfile, lifecycleScope } from './test-support/lifecycle-files.js';
 import { RemoteDaemonServer } from '../../remote-daemon/src/edge/daemonServer.js';
-import { settingsDirectory, taskDirectory } from './test-support/control-scope.js';
+import { controlScope, settingsDirectory, taskDirectory } from './test-support/control-scope.js';
 import { test as nodeTest, type TestContext } from 'node:test';
 import { controlRequest, publishHostEndpoint, readHostEndpoint, readHostProcessStatus, requestHostStop } from './control.mjs';
 import { attachDesktopHost } from '../../desktop/src/main/host-delegation.js';
 import { readAttachedWindowThemeSnapshot } from '../../desktop/src/main/windowThemeSnapshotCore.js';
 import { WINDOW_THEME_FILE } from '../../desktop/src/main/attachedClientDataCore.js';
 import { createDetachedSandbox } from './test-support/detached.js';
+import { isolatedEnvironment } from './test-support/launch.js';
+import { confirmMaintenanceGate } from './maintenance-release.js';
 
 const test = process.platform === 'win32' ? nodeTest.skip : nodeTest;
 function fixture(t: TestContext) {
@@ -80,6 +85,79 @@ test('仅本机授权实例可受控停止，意外失去验收连接后再次�
   assert.equal((await box.request('cancel', id)).type, 'cancelled');
   await box.stop();
 });
+
+test('入口在确认交接前收到 SIGTERM 即撤销握手，不发布端点或占用资料', { timeout: 15_000 }, async t => {
+  const box = fixture(t);
+  const home = dirname(box.control);
+  const observerId = randomUUID();
+  const child = fork(new URL('./main.ts', import.meta.url), ['serve'], {
+    cwd: home, execArgv: ['--import', import.meta.resolve('tsx')],
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc', 'pipe'],
+    env: {
+      ...isolatedEnvironment(home, lifecycleScope(home), true),
+      OLUME_CONTROL_SCOPE: controlScope(home), OLUME_CONTROLLER_PID: String(process.pid), OLUME_OBSERVER_ID: observerId,
+    },
+  });
+  const exit = once(child, 'exit');
+  t.after(async () => {
+    if (child.connected) child.disconnect();
+    await exit;
+  });
+  await confirmMaintenanceGate(child, observerId, 5000);
+  assert.equal(child.kill('SIGTERM'), true);
+  assert.deepEqual(await exit, [1, null]);
+  assert.equal(readHostEndpoint(box.control), null);
+  assert.equal((await box.attach()).started, true);
+  await box.stop();
+});
+
+for (const timeout of [false, true]) {
+  test('真实 Host 排空中保留端点，' + (timeout ? '超时报告失败并可重启' : '迟到的请求体不会进入业务'), {
+    timeout: 25_000,
+  }, async t => {
+    const box = fixture(t);
+    const first = await box.attach();
+    const instanceId = first.instanceId;
+    const control = (input: object) => controlRequest(box.control, first, '/control/stop', { instanceId, ...input });
+    await assert.rejects(control({ upgrade: true, reason: 'uninstall' }), /400.*stop_intent_conflict/);
+    assert.equal((await readHostProcessStatus(box.control)).running, true);
+    // 让 Node 先确认收到请求头，保持业务路由等待读完请求体。只使用本次隔离目录的合成令牌。
+    const body = JSON.stringify({ type: 'list' });
+    const pending = request(first.baseUrl + '/control/isolated-task', {
+      method: 'POST', agent: false,
+      headers: {
+        'x-cindy-host-instance': instanceId,
+        authorization: 'Bearer ' + fs.readFileSync(join(box.control, 'host-api-token'), 'utf8').trim(),
+        expect: '100-continue', 'content-length': Buffer.byteLength(body),
+      },
+    });
+    t.after(() => { pending.destroy(); });
+    pending.on('error', () => {});
+    const accepted = once(pending, 'continue');
+    pending.flushHeaders();
+    await accepted;
+    const begin = performance.now();
+    assert.deepEqual(await control({ reason: 'upgrade' }), { stopping: true });
+    assert.equal(readHostEndpoint(box.control)?.instanceId, instanceId);
+    if (!timeout) {
+      const reply = once(pending, 'response');
+      pending.end(body);
+      const [response] = await reply;
+      response.resume();
+      assert.equal(response.statusCode, 503);
+    }
+    await box.waitForExit();
+    const elapsed = performance.now() - begin;
+    const log = fs.readFileSync(join(box.control, 'host-background.log'), 'utf8');
+    assert.equal(log.includes('olume-host shutdown failed'), timeout);
+    if (timeout) assert.ok(elapsed >= 4_900);
+    assert.equal(readHostEndpoint(box.control), null);
+    const next = await box.attach();
+    assert.notEqual(next.instanceId, instanceId);
+    assert.deepEqual((await box.request('list')).tasks, []);
+    await box.stop();
+  });
+}
 
 test('控制文件被替换后拒绝启动，也不写入替代文件', { timeout: 12_000 }, async t => {
   const box = fixture(t);

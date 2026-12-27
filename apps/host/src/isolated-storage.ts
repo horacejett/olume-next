@@ -73,7 +73,7 @@ export function startIsolatedStorage() {
     let closing: Promise<void> | undefined;
     function stop() {
       return closing ??= finishHostShutdown(boundary, {
-        stopAccepting: handoff => handoff,
+        stopAccepting: async handoff => { await handoff; return { drained: true }; },
         closeAllConnections() {},
       }, {
         async handoff() {
