@@ -3,12 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { scanCustomizationSources, type SourceDef } from './customization-scanner.js';
+import {
+  scanCustomizationSources,
+  scanCustomizationSourcesAsync,
+  type SourceDef,
+} from './customization-scanner.js';
 
 const roots: string[] = [];
 
 function tempRoot(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-customization-scanner-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-customization-scanner-'));
   roots.push(root);
   return root;
 }
@@ -152,5 +156,48 @@ describe('scanCustomizationSources', () => {
     expect(result.errors).toEqual([]);
     expect(result.items.map((item) => item.absolutePath)).toEqual([direct]);
     expect(result.items.map((item) => item.absolutePath)).not.toContain(linkedSkill);
+  });
+
+  it('matches synchronous discovery for project roots, namespace aliases and dependency folders', async () => {
+    const root = tempRoot();
+    const sourceDir = path.join(root, 'skills');
+    const ordinary = writeSkill(sourceDir, 'ordinary', 'ordinary');
+    const outside = writeSkill(root, 'external', 'external');
+    writeSkill(sourceDir, path.join('node_modules', 'generated'), 'generated');
+    fs.symlinkSync(outside, path.join(sourceDir, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
+    const source: SourceDef = {
+      engine: 'claude-code', kind: 'skill', scope: 'project', dir: sourceDir, skillContainWithin: sourceDir,
+    };
+    const expected = scanCustomizationSources([source]);
+    expect(expected.items.map(item => item.absolutePath)).toEqual([ordinary]);
+    expect(await scanCustomizationSourcesAsync([source])).toEqual(expected);
+  });
+
+  it('reflects SKILL.md edits, additions, and deletions immediately in scanCustomizationSourcesAsync', async () => {
+    const root = tempRoot();
+    const sourceDir = path.join(root, 'skills');
+    const alphaDir = writeSkill(sourceDir, 'alpha', 'alpha');
+    fs.writeFileSync(path.join(alphaDir, 'extra.txt'), 'extra');
+    const source: SourceDef = { engine: 'pi', kind: 'skill', scope: 'user', dir: sourceDir };
+
+    const paletteScan = await scanCustomizationSourcesAsync([source], null, { includeFiles: false });
+    expect(paletteScan.items).toHaveLength(1);
+    expect(paletteScan.items[0]?.description).toBe('alpha description');
+    expect(paletteScan.items[0]?.files).toEqual([]);
+
+    const fullScan = await scanCustomizationSourcesAsync([source], null, { includeFiles: true });
+    expect(fullScan.items[0]?.files?.map((f) => f.name)).toEqual(['SKILL.md', 'extra.txt']);
+
+    fs.writeFileSync(path.join(alphaDir, 'SKILL.md'), '---\nname: alpha\ndescription: updated alpha\n---\n\nbody\n');
+    writeSkill(sourceDir, 'beta', 'beta');
+    const afterEdit = await scanCustomizationSourcesAsync([source], null, { includeFiles: false });
+    expect(afterEdit.items.map((i) => [i.name, i.description])).toEqual([
+      ['alpha', 'updated alpha'],
+      ['beta', 'beta description'],
+    ]);
+
+    fs.rmSync(alphaDir, { recursive: true, force: true });
+    const afterDelete = await scanCustomizationSourcesAsync([source], null, { includeFiles: false });
+    expect(afterDelete.items.map((i) => i.name)).toEqual(['beta']);
   });
 });

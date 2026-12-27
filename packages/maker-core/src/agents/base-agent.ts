@@ -11,7 +11,7 @@ import { NATIVE_SUBSCRIPTION_ACCOUNT, type NativeSubscriptionAccount } from '../
 
 import type { AutoReviewUserIntent, AutoReviewUserReferences } from './shared/auto-review-decision.js';
 import { LIBRARY_READ_ROOT } from './shared/library-native-read.js';
-import { canonicalSkillPath, isSkillDisabled } from './shared/skill-activation.js';
+import { filterDisabledSkillEntries } from './shared/skill-activation.js';
 
 import type {
   AgentEvent,
@@ -390,6 +390,13 @@ export type CodexSubagentRoutingProfile = 'default' | 'configured' | 'oauth-defa
  */
 export interface CodexSessionMcpConfigInput {
   vendorOptions?: Record<string, unknown>;
+}
+
+export interface CodexUpstreamCapacitySignal {
+  code: 'server_is_overloaded' | 'server_overloaded' | 'slow_down' | 'at_capacity';
+  status?: number;
+  retryAfterMs?: number;
+  observedAt: number;
 }
 
 export interface CodexExtraSpawnConfig {
@@ -1436,6 +1443,13 @@ export interface AgentDeps {
   } | undefined;
 
   getCodexBudgetResponse?: (sessionId: string, threadId: string, turnId: string) => { requestId?: string | null; normalized?: true } | undefined;
+
+  getObservedCodexUpstreamCapacity?: (sessionId: string, threadId: string) => CodexUpstreamCapacitySignal | undefined;
+
+  subscribeCodexUpstreamCapacity?: (
+    sessionId: string,
+    listener: (event: { threadId: string; signal: CodexUpstreamCapacitySignal }) => void,
+  ) => () => void;
 
   /**
    * Codex 专用：WS turn 命中仅 HTTP proxy 能处理的请求体恢复错误时，通知宿主把
@@ -2950,11 +2964,10 @@ export abstract class BaseAgent {
   }
 
   /** Filter only the palette projection; management discovery retains disabled sources. */
-  filterActiveSkillCommands(result: ListAgentSkillsResult, remoteHostId?: string, snapshot?: readonly string[]): ListAgentSkillsResult {
-    const disabled = remoteHostId ? [] : snapshot ?? this.deps.getDisabledSkillPaths?.() ?? [];
+  async filterActiveSkillCommands(result: ListAgentSkillsResult, remoteHostId?: string, snapshot?: readonly string[], current?: readonly string[]): Promise<ListAgentSkillsResult> {
+    const disabled = remoteHostId ? [] : snapshot ?? current ?? await this.deps.getDisabledSkillPaths?.() ?? [];
     if (disabled.length === 0) return result;
-    return { ...result, skills: result.skills.filter((skill) => !skill.path || !(snapshot
-      ? disabled.includes(canonicalSkillPath(skill.path)) : isSkillDisabled(skill.path, disabled))) };
+    return { ...result, skills: await filterDisabledSkillEntries(result.skills, disabled, snapshot) };
   }
 
 

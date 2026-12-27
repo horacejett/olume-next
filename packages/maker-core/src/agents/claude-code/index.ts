@@ -1201,7 +1201,9 @@ export class ClaudeCodeAgent extends BaseAgent {
     if (!opts.workingDir) return { skills: [] };
     let result: Awaited<ReturnType<typeof scanClaudeRuntimeSkills>>;
     try {
-      result = await scanClaudeRuntimeSkills(opts.workingDir, opts.runtimeConfigDir);
+      result = await scanClaudeRuntimeSkills(opts.workingDir, opts.runtimeConfigDir, {
+        bypassCache: true,
+      });
     } catch (error) {
       return {
         skills: [],

@@ -81,6 +81,8 @@ vi.mock('@cindy/anthropic-compat-proxy', async (importOriginal) => {
 
 import {
   armCodexHttpRecovery,
+  getObservedCodexUpstreamCapacity,
+  subscribeCodexUpstreamCapacity,
   disposeCodexProxy,
   ensureCodexProxyReady,
   getCodexProxyEndpoint,
@@ -982,5 +984,66 @@ it('recovers a Responses replay poisoned by a newline-only assistant reply after
     await disposeCodexProxy();
     upstream.closeAllConnections();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+});
+
+it('scopes live HTTP and WebSocket capacity receipts to the current proxy registration', async () => {
+  const failure = { type: 'error', status: 503, error: { code: 'server_overloaded', message: 'Server overloaded.' } };
+  const upstream = createServer(async (req, res) => {
+    await readBody(req);
+    res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '180', connection: 'close' });
+    res.end(JSON.stringify(failure));
+  });
+  const wss = new WebSocketServer({ noServer: true });
+  upstream.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, ws => {
+    ws.on('message', () => ws.send(JSON.stringify(failure)));
+  }));
+  let client: WebSocket | undefined;
+  const thread = 'thread-capacity';
+  const session = 'session-capacity';
+  try {
+    await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+    proxyUpstream.url = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+    setCodexProxyAuthInjection('oauth-bearer');
+    await ensureCodexProxyReady();
+    registerComposed(session, thread, '');
+    const onCapacity = vi.fn();
+    subscribeCodexUpstreamCapacity(session, onCapacity);
+
+    const reply = await postReplay(HISTORY, thread);
+    expect(reply.status).toBe(503);
+    expect(JSON.parse(reply.body)).toEqual(failure);
+    expect(getObservedCodexUpstreamCapacity(session, thread)).toMatchObject({
+      code: 'server_overloaded', status: 503, retryAfterMs: 180_000,
+    });
+    expect(onCapacity).toHaveBeenCalledTimes(1);
+
+    const url = getCodexProxyEndpoint()!.replace(/^http/, 'ws');
+    client = new WebSocket(`${url}/v1/responses`, { headers: { 'thread-id': thread } });
+    await once(client, 'open');
+    const received = once(client, 'message');
+    client.send(JSON.stringify({ type: 'response.create', ...HISTORY }));
+    expect(JSON.parse((await received)[0].toString())).toEqual(failure);
+    expect(onCapacity).toHaveBeenCalledTimes(2);
+    expect(getObservedCodexUpstreamCapacity(session, thread)).not.toHaveProperty('retryAfterMs');
+
+    const disconnected = once(client, 'close');
+    unregister(session);
+    registerComposed('replacement', thread, '');
+    const replacement = vi.fn();
+    subscribeCodexUpstreamCapacity('replacement', replacement);
+    for (const peer of wss.clients) peer.send(JSON.stringify(failure));
+    await disconnected;
+    expect(replacement).not.toHaveBeenCalled();
+    expect(getObservedCodexUpstreamCapacity('replacement', thread)).toBeUndefined();
+  } finally {
+    client?.terminate();
+    for (const ws of wss.clients) ws.terminate();
+    unregister(session);
+    unregister('replacement');
+    await disposeCodexProxy();
+    await new Promise<void>(resolve => wss.close(() => resolve()));
+    upstream.closeAllConnections();
+    await new Promise<void>(resolve => upstream.close(() => resolve()));
   }
 });

@@ -280,6 +280,8 @@ import { ACCOUNT_PROVIDER_NOT_READY_CODE } from '../../shared/accountProviderRea
 import { listBotImConnectionsForBot } from '../im/shared/botImConnectionStore.js';
 import {
   getCodexBudgetResponse,
+  getObservedCodexUpstreamCapacity,
+  subscribeCodexUpstreamCapacity,
   armCodexHttpRecovery,
   clearCodexProxyAuthInjection,
   ensureCodexControlPlaneProxyReady,
@@ -2338,6 +2340,8 @@ export function getMaker(): Maker {
       getCodexSubagentIdentity: ({ childThreadId }) =>
         getObservedCodexSubagentIdentity(childThreadId),
       getCodexBudgetResponse,
+      getObservedCodexUpstreamCapacity,
+      subscribeCodexUpstreamCapacity,
       armCodexHttpRecovery,
       registerCodexChildThreadForParent: ({ parentThreadId, childThreadId }) => {
         registerCodexProxyChildThread(parentThreadId, childThreadId);

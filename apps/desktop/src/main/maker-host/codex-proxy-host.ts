@@ -1,5 +1,7 @@
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
-import { captureUsagePricing, createUsagePricingObserver, decompressBufferSync, parseContentEncoding } from './model-usage-pricing.js';
+import { StringDecoder } from 'node:string_decoder';
+import type { CodexUpstreamCapacitySignal } from '@cindy/maker-core';
+import { captureUsagePricing, createUsagePricingObserver, createStreamingDecompressor, decompressBufferSync, parseContentEncoding } from './model-usage-pricing.js';
 import { rewriteFastModel } from './model-fast-mode.js';
 import { createAttachmentRecovery, createRequestSizeController } from './oversized-attachment-recovery.js';
 import { createInlineImagePreprocessor } from './inlineImagePreprocessor.js';
@@ -2563,7 +2565,172 @@ function tryReadSseEvent(line: string): { event: string | null; data: Record<str
   return { event, data: parseJsonObject(dataText) };
 }
 
+const CODEX_CAPACITY_MESSAGE_RE = /\bat capacity\b|\bcurrently overloaded\b|\bserver overloaded\b/i;
+const CODEX_CAPACITY_MAX_RETRY_AFTER_MS = 24 * 60 * 60_000;
+const CODEX_CAPACITY_WS_INSPECT_MAX_BYTES = 64 * 1024;
 const CODEX_CAPACITY_HTTP_INSPECT_MAX_BYTES = 16 * 1024;
+const CODEX_CAPACITY_COMPRESSED_BUFFER_MAX_BYTES = 2 * 1024 * 1024;
+
+function parseBoundedRetryAfterMs(
+  retryAfterHeader: string | string[] | undefined,
+  errorObjects: ReadonlyArray<Record<string, unknown>>,
+  now: number,
+): number | undefined {
+  const clamp = (ms: number): number | undefined =>
+    Number.isFinite(ms) && ms > 0 && ms <= CODEX_CAPACITY_MAX_RETRY_AFTER_MS ? Math.round(ms) : undefined;
+  const rawHeader = Array.isArray(retryAfterHeader) ? retryAfterHeader[0] : retryAfterHeader;
+  if (typeof rawHeader === 'string' && rawHeader.trim().length > 0) {
+    const trimmed = rawHeader.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const fromSeconds = clamp(Number(trimmed) * 1000);
+      if (fromSeconds !== undefined) return fromSeconds;
+    } else {
+      const parsedDate = Date.parse(trimmed);
+      if (Number.isFinite(parsedDate)) {
+        const delta = clamp(parsedDate - now);
+        if (delta !== undefined) return delta;
+      }
+    }
+  }
+  for (const obj of errorObjects) {
+    if (typeof obj.retry_after_ms === 'number') {
+      const ms = clamp(obj.retry_after_ms);
+      if (ms !== undefined) return ms;
+    }
+    for (const key of ['retry_after', 'retry_after_seconds', 'resets_in_seconds'] as const) {
+      const value = obj[key];
+      if (typeof value === 'number') {
+        const ms = clamp(value * 1000);
+        if (ms !== undefined) return ms;
+      }
+    }
+  }
+  return undefined;
+}
+
+function codexResponseError(payload: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (isPlainObject(payload.error)) return payload.error;
+  if (isPlainObject(payload.response) && isPlainObject(payload.response.error)) return payload.response.error;
+  return undefined;
+}
+
+export function extractCodexUpstreamCapacitySignal(
+  payload: unknown,
+  opts: { status?: number; retryAfterHeader?: string | string[]; now?: number } = {},
+): CodexUpstreamCapacitySignal | null {
+  if (!isPlainObject(payload)) return null;
+  const topType = typeof payload.type === 'string' ? payload.type : '';
+  const nestedError = codexResponseError(payload);
+  if (!nestedError && topType !== 'error' && topType !== 'response.failed') return null;
+
+  const candidates = [nestedError, payload].filter((v): v is Record<string, unknown> => isPlainObject(v));
+  let matchedCode: CodexUpstreamCapacitySignal['code'] | null = null;
+  for (const candidate of candidates) {
+    const code = typeof candidate.code === 'string' ? candidate.code
+      : typeof candidate.type === 'string' ? candidate.type : '';
+    if (code === 'server_is_overloaded' || code === 'server_overloaded' || code === 'slow_down') {
+      matchedCode = code;
+      break;
+    }
+  }
+  if (!matchedCode) {
+    for (const candidate of candidates) {
+      const msg = typeof candidate.message === 'string' ? candidate.message : '';
+      if (msg && CODEX_CAPACITY_MESSAGE_RE.test(msg)) {
+        matchedCode = 'at_capacity';
+        break;
+      }
+    }
+  }
+  if (!matchedCode) return null;
+
+  const rawStatus =
+    opts.status
+    ?? (typeof payload.status === 'number' ? payload.status : undefined)
+    ?? (nestedError && typeof nestedError.status === 'number' ? nestedError.status : undefined);
+  const status = typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : undefined;
+  const now = opts.now ?? Date.now();
+  const retryAfterMs = parseBoundedRetryAfterMs(opts.retryAfterHeader, candidates, now);
+  return {
+    code: matchedCode,
+    ...(status !== undefined ? { status } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    observedAt: now,
+  };
+}
+
+const capacityRequestByThread = new Map<string, WeakRef<object>>();
+const upstreamCapacityByThread = new Map<string, CodexUpstreamCapacitySignal>();
+const upstreamCapacityListenersBySession = new Map<
+  string,
+  Set<(event: { threadId: string; signal: CodexUpstreamCapacitySignal }) => void>
+>();
+
+function recordObservedUpstreamCapacity(threadId: string, signal: CodexUpstreamCapacitySignal): void {
+  if (!threadId || !threadToSession.has(threadId)) return;
+  upstreamCapacityByThread.set(threadId, signal);
+  log.warn('observed upstream codex capacity signal', {
+    threadId,
+    code: signal.code,
+    ...(signal.status !== undefined ? { status: signal.status } : {}),
+    ...(signal.retryAfterMs !== undefined ? { retryAfterMs: signal.retryAfterMs } : {}),
+  });
+  const sessionId = threadToSession.get(threadId);
+  if (!sessionId || sessionToThread.get(sessionId) !== threadId) return;
+  const listeners = upstreamCapacityListenersBySession.get(sessionId);
+  if (!listeners || listeners.size === 0) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener({ threadId, signal });
+    } catch {
+      // 单个监听器失败时仍通知其他订阅者。
+    }
+  }
+}
+
+export function getObservedCodexUpstreamCapacity(
+  sessionId: string,
+  threadId: string,
+): CodexUpstreamCapacitySignal | undefined {
+  if (sessionToThread.get(sessionId) !== threadId) return undefined;
+  return upstreamCapacityByThread.get(threadId);
+}
+
+export function subscribeCodexUpstreamCapacity(
+  sessionId: string,
+  listener: (event: { threadId: string; signal: CodexUpstreamCapacitySignal }) => void,
+): () => void {
+  let set = upstreamCapacityListenersBySession.get(sessionId);
+  if (!set) {
+    set = new Set();
+    upstreamCapacityListenersBySession.set(sessionId, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = upstreamCapacityListenersBySession.get(sessionId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) upstreamCapacityListenersBySession.delete(sessionId);
+  };
+}
+
+function observeInboundWebSocketFailure(threadId: string, message: Buffer): void {
+  if (!threadId || message.length === 0 || message.length > CODEX_CAPACITY_WS_INSPECT_MAX_BYTES) return;
+  if (
+    !message.includes('"error"')
+    && !message.includes('"response.failed"')
+    && !message.includes('server_is_overloaded')
+    && !message.includes('server_overloaded')
+    && !message.includes('slow_down')
+  ) {
+    return;
+  }
+  const parsed = parseJsonObject(message.toString('utf8'));
+  if (!parsed) return;
+  const signal = extractCodexUpstreamCapacitySignal(parsed);
+  if (signal) recordObservedUpstreamCapacity(threadId, signal);
+}
+
 function createCodexResponseErrorObserver(): ResponseObserver {
   return (ctx) => {
     if (ctx.method !== 'POST') return null;
@@ -2572,10 +2739,16 @@ function createCodexResponseErrorObserver(): ResponseObserver {
     const threadId = selectedThreadIdFromObserver(ctx);
     if (!threadId) return null;
     const request = ctx.requestHeaders;
+    if (capacityRequestByThread.get(threadId)?.deref() !== request) return null;
+    const record = (signal: CodexUpstreamCapacitySignal) => {
+      if (capacityRequestByThread.get(threadId)?.deref() === request) recordObservedUpstreamCapacity(threadId, signal);
+    };
+
     const encoding = parseContentEncoding(headerValue(ctx.responseHeaders, 'content-encoding'));
     if (encoding === 'unsupported') return null;
 
     const contentType = (ctx.responseHeaders['content-type'] ?? '').toLowerCase();
+    const isSse = contentType.includes('text/event-stream');
     const budgetAttempt = ctx.status === 429 && contentType.includes('application/json')
       ? responsesAttemptByHeaders.get(request) : undefined;
     const requestId = headerValue(ctx.responseHeaders, 'x-request-id');
@@ -2583,38 +2756,169 @@ function createCodexResponseErrorObserver(): ResponseObserver {
       && !headerValue(ctx.responseHeaders, 'retry-after');
     const inspectBudget = budgetAttempt?.turnId && !budgetAttempt.ambiguous
       && (terminalWithoutRequestId || /^[A-Za-z0-9_.:-]{1,128}$/.test(requestId));
-    if (!inspectBudget || !budgetAttempt) return null;
-    let bytes = 0;
-    const chunks: Buffer[] = [];
-    let truncated = false;
+    if (inspectBudget || ctx.status === 503 || ctx.status === 529) {
+      let bytes = 0;
+      const chunks: Buffer[] = [];
+      let truncated = false;
+      return {
+        onData: (chunk: Buffer) => {
+          if (truncated) return;
+          bytes += chunk.length;
+          if (bytes > CODEX_CAPACITY_HTTP_INSPECT_MAX_BYTES) {
+            truncated = true;
+            chunks.length = 0;
+            return;
+          }
+          chunks.push(Buffer.from(chunk));
+        },
+        onEnd: () => {
+          if (truncated || chunks.length === 0) return;
+          const raw = Buffer.concat(chunks);
+          const decoded = encoding === 'identity' ? raw : decompressBufferSync(encoding, raw);
+          if (!decoded) return;
+          const text = decoded.toString('utf8');
+          const parsed = parseJsonObject(text);
+          if (inspectBudget && budgetAttempt) {
+            const error = isPlainObject(parsed?.error) ? parsed.error : parsed;
+            if (isExplicitGatewayBudgetError(error)) {
+              budgetAttempt.budgetResponse = { ...budgetAttempt.budgetResponse, requestId: requestId || null };
+            }
+            return;
+          }
+          const signal = parsed
+            ? extractCodexUpstreamCapacitySignal(parsed, {
+              status: ctx.status,
+              retryAfterHeader: ctx.responseHeaders['retry-after'],
+            })
+            : CODEX_CAPACITY_MESSAGE_RE.test(text)
+              ? {
+                code: 'at_capacity' as const,
+                status: ctx.status,
+                ...(parseBoundedRetryAfterMs(ctx.responseHeaders['retry-after'], [], Date.now()) !== undefined
+                  ? { retryAfterMs: parseBoundedRetryAfterMs(ctx.responseHeaders['retry-after'], [], Date.now()) }
+                  : {}),
+                observedAt: Date.now(),
+              }
+              : null;
+          if (signal) record(signal);
+        },
+      };
+    }
+
+    if (ctx.status < 200 || ctx.status >= 300 || !isSse) return null;
+    const utf8Decoder = new StringDecoder('utf8');
+    let done = false;
+    let pending = '';
+    const processFrame = (frame: string) => {
+      if (done) return;
+      if (
+        !frame.includes('error')
+        && !frame.includes('response.failed')
+        && !frame.includes('server_is_overloaded')
+        && !frame.includes('server_overloaded')
+        && !frame.includes('slow_down')
+      ) {
+        return;
+      }
+      const evt = tryReadSseEvent(frame);
+      if (!evt?.data) return;
+      const signal = extractCodexUpstreamCapacitySignal(evt.data, {
+        retryAfterHeader: ctx.responseHeaders['retry-after'],
+      });
+      if (signal) {
+        done = true;
+        record(signal);
+      }
+    };
+    const drain = (flush: boolean) => {
+      const frames = pending.split(/\r?\n\r?\n/);
+      pending = frames.pop() ?? '';
+      for (const frame of frames) {
+        processFrame(frame);
+        if (done) break;
+      }
+      if (!done && flush && pending.trim()) {
+        processFrame(pending);
+        pending = '';
+      }
+      if (pending.length > CODEX_CAPACITY_WS_INSPECT_MAX_BYTES) {
+        pending = pending.slice(-CODEX_CAPACITY_HTTP_INSPECT_MAX_BYTES);
+      }
+    };
+    if (encoding === 'identity') {
+      return {
+        onData: (chunk: Buffer) => {
+          if (done) return;
+          pending += utf8Decoder.write(chunk);
+          drain(false);
+        },
+        onEnd: () => {
+          if (done) return;
+          pending += utf8Decoder.end();
+          drain(true);
+        },
+      };
+    }
+    const decompressor = createStreamingDecompressor(encoding);
+    let failed = false;
+    const stopDecompressor = () => {
+      if (failed) return;
+      failed = true;
+      decompressor.destroy();
+    };
+    decompressor.on('data', (chunk: Buffer) => {
+      if (done || failed) return;
+      pending += utf8Decoder.write(chunk);
+      drain(false);
+      if (done) stopDecompressor();
+    });
+    decompressor.on('end', () => {
+      if (done || failed) return;
+      pending += utf8Decoder.end();
+      drain(true);
+    });
+    decompressor.on('error', () => {
+      failed = true;
+    });
     return {
       onData: (chunk: Buffer) => {
-        if (truncated) return;
-        bytes += chunk.length;
-        if (bytes > CODEX_CAPACITY_HTTP_INSPECT_MAX_BYTES) {
-          truncated = true;
-          chunks.length = 0;
+        if (done || failed) return;
+        if (decompressor.writableLength + chunk.length > CODEX_CAPACITY_COMPRESSED_BUFFER_MAX_BYTES) {
+          stopDecompressor();
           return;
         }
-        chunks.push(Buffer.from(chunk));
+        try {
+          decompressor.write(chunk);
+        } catch {
+          stopDecompressor();
+        }
       },
       onEnd: () => {
-        if (truncated || chunks.length === 0) return;
-        const raw = Buffer.concat(chunks);
-        const decoded = encoding === 'identity' ? raw : decompressBufferSync(encoding, raw);
-        if (!decoded) return;
-        const text = decoded.toString('utf8');
-        const parsed = parseJsonObject(text);
-        const error = isPlainObject(parsed?.error) ? parsed.error : parsed;
-        if (isExplicitGatewayBudgetError(error)) {
-          budgetAttempt.budgetResponse = { ...budgetAttempt.budgetResponse, requestId: requestId || null };
+        if (done || failed) return;
+        try {
+          decompressor.end();
+        } catch {
+          stopDecompressor();
         }
+      },
+      onError: () => {
+        stopDecompressor();
       },
     };
   };
 }
 
+function sanitizeUpstreamOriginForLog(upstreamBase: string): string {
+  try {
+    const origin = new URL(upstreamBase).origin;
+    return origin && origin !== 'null' ? origin : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 function createCodexResponseObserver(): ResponseObserver {
+  const loggedCompressedEncodings = new Set<string>();
   return (ctx) => {
     try { maybeRecordXaiRateLimit(ctx); } catch { /* Display-only; preserve successful responses. */ }
     if (ctx.method !== 'POST') return null;
@@ -2625,6 +2929,19 @@ function createCodexResponseObserver(): ResponseObserver {
     const isSse = contentType.toLowerCase().includes('text/event-stream');
     const isJson = contentType.toLowerCase().includes('application/json');
     if (!isSse && !isJson) return null;
+    const contentEncoding = headerValue(ctx.responseHeaders, 'content-encoding').toLowerCase();
+    if (contentEncoding !== '' && contentEncoding !== 'identity') {
+      const upstreamOrigin = sanitizeUpstreamOriginForLog(ctx.upstreamBase);
+      const skipKey = `${upstreamOrigin}\0${contentEncoding}`;
+      if (!loggedCompressedEncodings.has(skipKey) && loggedCompressedEncodings.size < 32) {
+        loggedCompressedEncodings.add(skipKey);
+        log.info('codex response observer skipped compressed response', {
+          upstreamOrigin,
+          contentEncoding,
+        });
+      }
+      return null;
+    }
 
     let done = false;
     let total = 0;
@@ -3739,6 +4056,8 @@ async function createCodexProxyHandle(
       if (threadId && threadToSession.has(threadId)) {
         const settle = beginResponsesAttempt(threadId, ctx.headers);
         if (settle) settleResponsesAttempt.set(ctx.reqId, settle);
+        capacityRequestByThread.set(threadId, new WeakRef(ctx.headers));
+        upstreamCapacityByThread.delete(threadId);
       }
     }
     const uncompressed = (decision: RoutingDecision | null): RoutingDecision | null => {
@@ -3876,7 +4195,10 @@ async function createCodexProxyHandle(
     webSocketTransforms: ctx => codexTextOnlyWebSocketTransforms(() => isCodexTextOnly(selectedThreadIdFromHeaders(ctx.headers)), true, async (message, signal) => {
       const body: unknown = JSON.parse(message.toString('utf8'));
       const context = providerContextForRequest(ctx.headers, isPlainObject(body) && typeof body.model === 'string' ? body.model : '');
-      responsesAttemptsByThread.delete(selectedThreadIdFromHeaders(ctx.headers));
+      const wsThreadId = selectedThreadIdFromHeaders(ctx.headers);
+      capacityRequestByThread.delete(wsThreadId);
+      upstreamCapacityByThread.delete(wsThreadId);
+      responsesAttemptsByThread.delete(wsThreadId);
       const fastSessionId = context.sessionId ?? guestSessionId;
       const fastProviderId = context.providerId ?? guestProviderId ?? 'openai';
       const restricted = restrictSubscriptionRequest(body, fastSessionId, fastProviderId);
@@ -3895,7 +4217,7 @@ async function createCodexProxyHandle(
         if (lateRestricted !== null) fitted = Buffer.from(JSON.stringify(lateRestricted));
       }
       return fitted;
-    }),
+    }, message => observeInboundWebSocketFailure(selectedThreadIdFromHeaders(ctx.headers), message)),
     rewriteErrorResponse: guestProviderId ? undefined : rewriteCodexBudgetResponse,
     transformResponse: (ctx) => {
       const response = {
@@ -4441,6 +4763,8 @@ function clearSessionThreads(sessionId: string): string[] {
       pendingHttpRecoveryStripByThread.delete(threadId);
       activeResponsesByThread.delete(threadId);
       responsesAttemptsByThread.delete(threadId);
+      capacityRequestByThread.delete(threadId);
+      upstreamCapacityByThread.delete(threadId);
       clearCodexThreadState(threadId);
     }
   }
@@ -4451,6 +4775,7 @@ function clearSessionThreads(sessionId: string): string[] {
  * 清理业务 session 对应的 thread prompt。由后续 Layer 4 接到 onClose 调用。
  */
 export function unregister(sessionId: string): void {
+  upstreamCapacityListenersBySession.delete(sessionId);
   const threadIds = clearSessionThreads(sessionId);
   if (threadIds.length === 0) return;
 
@@ -4494,6 +4819,9 @@ export async function disposeCodexProxy(): Promise<void> {
   pendingHttpRecoveryStripByThread.clear();
   activeResponsesByThread.clear();
   responsesAttemptsByThread.clear();
+  capacityRequestByThread.clear();
+  upstreamCapacityByThread.clear();
+  upstreamCapacityListenersBySession.clear();
   responsesToolAudioStripController = createThreadStripController();
   responsesCallIdLengthStripController = createThreadStripController();
   emptyResponsesAssistantStripController = createThreadStripController();

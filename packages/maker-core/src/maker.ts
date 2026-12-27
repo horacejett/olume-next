@@ -1791,7 +1791,7 @@ export class Maker {
       result, agentOpts.remoteHostId ?? sessionMeta?.remoteHostId ?? undefined,
       session?.agentKind === agentKind ? session.getDisabledSkillPaths() : undefined,
     );
-    const result = filter(await agent.listAgentSkills({
+    const result = await filter(await agent.listAgentSkills({
       ...agentOpts,
       includeManagedPiPackages,
     }));

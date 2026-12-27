@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { canonicalSkillPath, claudeDisabledSkillOverrides, isSkillDisabled, skillEntryPath, snapshotDisabledSkillLaunch, currentDisabledSkillLaunchPaths } from './skill-activation.js';
+import { canonicalSkillPath, canonicalSkillPathAsync, filterDisabledSkillEntries, claudeDisabledSkillOverrides, isSkillDisabled, skillEntryPath, snapshotDisabledSkillLaunch, currentDisabledSkillLaunchPaths } from './skill-activation.js';
 import { filterPiDisabledProjectSkills, applyPiDisabledSkillSettings, piDisabledDiscoveryPaths } from '../pi/skill-activation.js';
 import type { AgentCustomization } from '../../types/customizations.js';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-skill-activation-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-skill-activation-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
 function skill(name: string, scope = 'global'): AgentCustomization {
@@ -16,7 +16,31 @@ function skill(name: string, scope = 'global'): AgentCustomization {
   return { engine: 'claude-code', kind: 'skill', scope, name, absolutePath };
 }
 
-describe('Cindy-only Skill activation', () => {
+describe('OLUME Skill activation', () => {
+  it('matches the disabled snapshot for an alias and a missing skill entry', async () => {
+    const source = skill('async-identity');
+    const alias = path.join(root, 'async-alias');
+    await fs.promises.symlink(source.absolutePath, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const missing = path.join(root, 'missing-skill');
+    const snapshot = snapshotDisabledSkillLaunch([source.absolutePath, missing]);
+    await expect(canonicalSkillPathAsync(path.join(alias, 'SKILL.md'))).resolves.toBe(snapshot.identities[0]);
+    await expect(canonicalSkillPathAsync(path.join(missing, 'SKILL.md'))).resolves.toBe(snapshot.identities[1]);
+  });
+
+  it('keeps a running session bound to the disabled identity while new launches resolve the current link', async () => {
+    const first = { path: skill('initial-target').absolutePath };
+    const second = { path: skill('replacement-target').absolutePath };
+    const alias = path.join(root, 'session-link');
+    const link = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(first.path, alias, link);
+    const frozen = snapshotDisabledSkillLaunch([alias]);
+    fs.unlinkSync(alias);
+    fs.symlinkSync(second.path, alias, link);
+    const entries = [first, second, {}];
+    expect(await filterDisabledSkillEntries(entries, [alias], frozen.identities)).toEqual([second, {}]);
+    expect(await filterDisabledSkillEntries(entries, [alias])).toEqual([first, {}]);
+  });
+
   it('matches SKILL.md and directory identities without disabling an independent same-name copy', () => {
     const global = skill('example');
     const project = skill('example', 'project');
