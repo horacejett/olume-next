@@ -818,3 +818,7 @@ ef74f82f81 接入 v0.1.206 的 macOS 和 Windows 宿主分屏捕获。相同 Ele
 ## 第九十七批
 
 e6ff4bd84b 复用 v0.1.206 的时间间隔计算、状态存储、倒计时、错误解析及模拟服务测试。SLOWMODE_LIMITED 从普通 429 的重试逻辑分离，按所在群和发送类型处理。消息被拒后恢复输入内容，切换账号和删除会话清除本地等待状态。服务端 c4a590d2e6 仍未启用。群设置入口和历史话题模式分界另验。
+
+## 第九十八批
+
+56dd82f8af 来源 0bbc316c39、9ab117d78f。沿用 v0.1.206 的 Windows 捕获、光标、首帧超时、WebRTC 协商、Opus 和缩放。保留手动遮屏和 Win32_System_Shutdown。独立移动帧仅对持有当前控制授权的连接开放，失效授权和只读查看均拒绝。专项执行 x86_64-pc-windows-msvc cargo check --locked --all-targets，含未使用代码警告。未打 EXE，未在 Windows 实机采集。
