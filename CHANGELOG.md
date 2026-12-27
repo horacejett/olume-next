@@ -12,6 +12,8 @@
 
 ## 未发布
 
+- 移动网页群聊增加独立的消息和附件转发配置，支持大文件流式上传和分段下载。仅限 m 站点，待随移动网页发布。
+
 - 将精确站点、双卷恢复、管理锁、双 worker 退场和两次停机复核固化到新生成的 BOT 同库发布器。增加独立恢复入口和 Linux 放行标记事件检查。[安装材料与失败恢复](docs/upstream-parity/cloud-v206/guarded-cli.md)
 
 - 旧站点与含桌面更新引用的站点可分别生成独立 BOT 交接候选。离线验证增加 systemd 进程代次、双 worker 退场、挂起拒切、双卷恢复以及停机前二次检查。[演练及正式接入条件](docs/upstream-parity/cloud-v206/systemd-handoff.md)
