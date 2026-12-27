@@ -1592,6 +1592,7 @@
     "takeoverConnection": "接管连接",
     "connectionBusyTakeover": "已有其他设备连接此远程桌面。接管连接后，上一台设备会断开。",
     "remoteDisabled": "请在远程电脑的 {{appName}} 设置 → 远程控制中开启远程控制。",
+    "encryptionRequired": "未能建立加密连接。请检查两台设备上的 {{appName}} 是否都已登录并在线，然后重试。",
     "accessRevoked": "对这台电脑的访问已撤销。",
     "directConnection": "电脑直连",
     "videoRelay": "服务器视频中转",

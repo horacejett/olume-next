@@ -67,6 +67,37 @@ describe('shouldRefreshForPresence · 必须重拉', () => {
       ),
     ).toBe(true);
   });
+  it('对端可选 remoteDesktopEnabled 翻转时重拉，缺省或未变时跳过', () => {
+    expect(
+      shouldRefreshForPresence(
+        [view({ remoteDesktopEnabled: false })],
+        presence({ remoteDesktopEnabled: true }),
+        'ready',
+      ),
+    ).toBe(true);
+    expect(
+      shouldRefreshForPresence(
+        [view()],
+        presence({ remoteDesktopEnabled: false }),
+        'ready',
+      ),
+    ).toBe(true);
+    expect(
+      shouldRefreshForPresence(
+        [view({ remoteDesktopEnabled: false })],
+        presence({ remoteDesktopEnabled: false }),
+        'ready',
+      ),
+    ).toBe(false);
+    expect(
+      shouldRefreshForPresence(
+        [view({ remoteDesktopEnabled: false })],
+        presence(),
+        'ready',
+      ),
+    ).toBe(false);
+  });
+
 
   it('对端 platform 由 null 变成具体值 —— 决定移动端过滤,漏了会让手机留在切换栏', () => {
     expect(shouldRefreshForPresence([view({ platform: null })], presence({ platform: 'ios' }), 'ready')).toBe(

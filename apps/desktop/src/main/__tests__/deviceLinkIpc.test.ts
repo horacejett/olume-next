@@ -559,6 +559,51 @@ describe('device-link IPC handlers', () => {
     expect(deps.forgetLastKnownDeviceName).not.toHaveBeenCalled();
   });
 
+  it('projects only an eligible desktop flag and prefers a newer presence without changing control grants', async () => {
+    const base = makeDeps().getState();
+    const peers = ['ordinary', 'legacy', 'newer', 'revoked', 'untrusted', 'off', 'offline', 'ios', 'web', 'retained'];
+    const raw = peers.map(deviceId => ({
+      deviceId, name: deviceId, online: !['offline', 'retained'].includes(deviceId),
+      remoteControlEnabled: deviceId !== 'off', isSelf: false, busy: false,
+      platform: ['ios', 'web'].includes(deviceId) ? deviceId : 'darwin',
+      ...(deviceId === 'legacy' ? {} : { remoteDesktopEnabled: true }),
+    }));
+    const deps = makeDeps({
+      getState: () => ({
+        ...base, disabledControlDeviceIds: ['revoked'], untrustedTransportDeviceIds: ['untrusted'],
+        directDataDeviceIds: ['retained'],
+      }),
+      captureControllerPresenceRequestEpoch: () => 4,
+      isPresenceFreshAfterRequest: (id, epoch) => id === 'newer' && epoch === 4,
+      getPeerDesktopEnabled: id => ['newer', 'retained'].includes(id) ? false : undefined,
+      apiFetch: vi.fn().mockResolvedValue({ devices: raw }),
+    });
+    const { devices } = await handleListDevices(deps);
+    expect(devices.map(d => d.remoteDesktopEnabled)).toEqual([
+      true, undefined, false, undefined, undefined, undefined, undefined, undefined, undefined, false,
+    ]);
+    expect(devices[3]?.controlEnabled).toBe(false);
+    expect(devices[5]?.remoteControlEnabled).toBe(false);
+    expect(raw[2]?.remoteDesktopEnabled).toBe(true);
+  });
+
+  it('omits malformed and stale desktop claims without discarding a current negative setting', async () => {
+    const peers = ['unknown', 'disabled'].map(deviceId => ({
+      deviceId, name: deviceId, online: true, platform: 'darwin', remoteControlEnabled: true,
+    }));
+    const deps = makeDeps({
+      apiFetch: vi.fn()
+        .mockResolvedValueOnce({ devices: peers.map(peer => ({ ...peer, remoteDesktopEnabled: 'false' })) })
+        .mockResolvedValueOnce({ devices: peers.map(peer => ({ ...peer, remoteDesktopEnabled: true })), stale: true }),
+      getPeerDesktopEnabled: id => id === 'disabled' ? false : undefined,
+    });
+    for (let i = 0; i < 2; i++) {
+      const { devices } = await handleListDevices(deps);
+      expect(devices[0]).not.toHaveProperty('remoteDesktopEnabled');
+      expect(devices[1]?.remoteDesktopEnabled).toBe(false);
+    }
+  });
+
   it('projects a retained direct path without overriding an explicit disable, failed trust or local control policy', async () => {
     const base = makeDeps().getState();
     const peers = ['direct', 'disabled', 'untrusted', 'off', 'relay-only'];

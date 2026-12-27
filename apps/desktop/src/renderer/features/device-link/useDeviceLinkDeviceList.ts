@@ -91,6 +91,7 @@ function relevantEqual(a: DeviceLinkDeviceView[] | null, b: DeviceLinkDeviceView
       x.app !== y.app ||
       x.online !== y.online ||
       x.remoteControlEnabled !== y.remoteControlEnabled ||
+      x.remoteDesktopEnabled !== y.remoteDesktopEnabled ||
       x.controlEnabled !== y.controlEnabled ||
       x.isSelf !== y.isSelf
     ) {
@@ -146,6 +147,8 @@ export function shouldRefreshForPresence(
   return (
     row.online !== snap.online ||
     row.remoteControlEnabled !== snap.remoteControlEnabled ||
+    (typeof snap.remoteDesktopEnabled === 'boolean' &&
+      row.remoteDesktopEnabled !== snap.remoteDesktopEnabled) ||
     normalizePlatform(row.platform) !== normalizePlatform(snap.platform) ||
     (snap.app != null && row.app !== snap.app) ||
     row.name.trim() !== snap.deviceName.trim()

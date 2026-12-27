@@ -4,6 +4,7 @@ import {
   type OptionalReadProbeAdmission,
 } from './optionalReadProbeFence';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
+import { isMobilePlatform } from '@cindy/maker-shared/device-list';
 /**
  * device-link 的 IPC handler 注册。
  *
@@ -86,6 +87,8 @@ import {
   beginControllerDisplayNameDirectoryRefresh,
   captureControllerDisplayNameRequestEpoch,
   captureControllerPresenceRequestEpoch,
+  getPeerDesktopEnabled,
+  isPresenceFreshAfterRequest,
   isLatestControllerDisplayNameDirectoryRefresh,
   readControllerDisplayNameFreshnessSince,
   waitForNewerControllerDisplayNameDirectoryRefresh,
@@ -200,6 +203,8 @@ export interface DeviceLinkIpcDeps {
   waitForNewerControllerDisplayNameDirectoryRefresh(sequence: number): Promise<void>;
   captureControllerDisplayNameRequestEpoch(): number;
   captureControllerPresenceRequestEpoch(): number;
+  getPeerDesktopEnabled?(deviceId: string): boolean | undefined;
+  isPresenceFreshAfterRequest?(deviceId: string, requestEpoch: number): boolean;
   readControllerDisplayNameFreshnessSince(
     deviceId: string,
     requestEpoch: number,
@@ -260,6 +265,8 @@ export function defaultDeps(): DeviceLinkIpcDeps {
     beginControllerDisplayNameDirectoryRefresh,
     captureControllerDisplayNameRequestEpoch,
     captureControllerPresenceRequestEpoch,
+    getPeerDesktopEnabled,
+    isPresenceFreshAfterRequest,
     isLatestControllerDisplayNameDirectoryRefresh,
     readControllerDisplayNameFreshnessSince,
     waitForNewerControllerDisplayNameDirectoryRefresh,
@@ -456,6 +463,7 @@ export function handleListDevices(
         result,
         deps,
         requestEpoch,
+        presenceRequestEpoch,
         authoritative && isLatestDirectorySnapshot,
         !isLatestDirectorySnapshot,
       );
@@ -484,8 +492,11 @@ function reconcileDeviceNames(
     | 'rememberLastKnownDeviceName'
     | 'forgetLastKnownDeviceName'
     | 'readControllerDisplayNameFreshnessSince'
+    | 'getPeerDesktopEnabled'
+    | 'isPresenceFreshAfterRequest'
   >,
   requestEpoch: number,
+  presenceRequestEpoch: number,
   writeCache: boolean = true,
   preferCurrentAuthoritativeName: boolean = false,
 ): { devices: DeviceLinkDeviceView[] } {
@@ -496,11 +507,22 @@ function reconcileDeviceNames(
   const untrusted = new Set(state.untrustedTransportDeviceIds ?? []);
 
   const devices = result.devices.map<DeviceLinkDeviceView>((raw) => {
-    // 仅投影已验证的直连。中转返回的离线占位不影响直连，明确关控和本机禁用始终优先。
-    const device = raw.online === false && !raw.isSelf && direct.has(raw.deviceId)
-      && !disabledControlDeviceIds.has(raw.deviceId) && !untrusted.has(raw.deviceId)
-      ? { ...raw, online: true, remoteControlEnabled: true }
-      : raw;
+    const { remoteDesktopEnabled, ...withoutDesktop } = raw;
+    const trustedTarget = !disabledControlDeviceIds.has(raw.deviceId) && !untrusted.has(raw.deviceId);
+    // 目录中的离线占位不能覆盖已验证的直连，桌面开关只用于展示，不改变控制授权。
+    const retained = raw.online === false && !raw.isSelf && direct.has(raw.deviceId) && trustedTarget;
+    const current = deps.getPeerDesktopEnabled?.(raw.deviceId);
+    const fresh = deps.isPresenceFreshAfterRequest?.(raw.deviceId, presenceRequestEpoch);
+    const flag = fresh || retained || !writeCache
+      ? current
+      : typeof remoteDesktopEnabled === 'boolean' ? remoteDesktopEnabled : current;
+    const available = trustedTarget && !isMobilePlatform(raw.platform) &&
+      (retained || (raw.online && raw.remoteControlEnabled));
+    const device = {
+      ...withoutDesktop,
+      ...(retained ? { online: true, remoteControlEnabled: true } : {}),
+      ...(available && typeof flag === 'boolean' ? { remoteDesktopEnabled: flag } : {}),
+    };
     let name = device.name;
     const selfName = typeof device.selfName === 'string'
       ? normalizeCachedDeviceName(device.selfName)

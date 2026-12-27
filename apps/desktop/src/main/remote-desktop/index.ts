@@ -472,6 +472,7 @@ const controlledOverlay = new ControlledOverlay(
 /** Device-link owns names and revocation; injected at registration (no import cycle). */
 export interface RemoteDesktopControllerDirectory {
   directFiles?(peer: string): boolean;
+  notifyRemoteDesktopEnabled?(enabled: boolean): void;
   name(peer: string): string | undefined;
   revoke(peer: string): Promise<void>;
 }
@@ -2203,9 +2204,9 @@ export function registerRemoteDesktopIpc(
     if (!enabled) {
       remoteDesktop.stop(undefined, undefined, 'disabled');
       permissions.dismiss();
-    } else {
-      await permissions.showIfNeeded(() => readDeviceLinkSettings().remoteDesktopEnabled);
     }
+    controllerDirectory?.notifyRemoteDesktopEnabled?.(enabled);
+    if (enabled) await permissions.showIfNeeded(() => readDeviceLinkSettings().remoteDesktopEnabled);
   });
   ipcMain.handle(DESKTOP_LOCAL.PERMISSIONS, (event) => {
     assertTrustedAppRendererEvent(event);

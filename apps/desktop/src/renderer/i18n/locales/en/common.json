@@ -1605,6 +1605,7 @@
     "takeoverConnection": "Take over connection",
     "connectionBusyTakeover": "Another device is connected to this desktop. Taking over will disconnect that device.",
     "remoteDisabled": "On the remote computer, open {{appName}} Settings → Remote control and enable remote control.",
+    "encryptionRequired": "Couldn’t establish an encrypted connection. Make sure {{appName}} is signed in and online on both devices, then try again.",
     "accessRevoked": "Access to this computer was revoked.",
     "directConnection": "Direct to computer",
     "videoRelay": "Server video relay",

@@ -1592,6 +1592,7 @@
     "takeoverConnection": "接管連線",
     "connectionBusyTakeover": "已有其他裝置連線至此遠端桌面。接管連線後，上一台裝置會中斷。",
     "remoteDisabled": "請在遠端電腦的 {{appName}} 設定 → 遠端控制中啟用遠端控制。",
+    "encryptionRequired": "無法建立加密連線。請確認兩台裝置上的 {{appName}} 都已登入並在線上，然後重試。",
     "accessRevoked": "對這台電腦的存取權已撤銷。",
     "directConnection": "電腦直連",
     "videoRelay": "伺服器影片中繼",

@@ -325,7 +325,10 @@ export function applyControllerPresenceListSnapshot(
     getOnline: (deviceId) => presenceOnlineByDevice.get(deviceId),
     setOnline: (deviceId, online) => presenceOnlineByDevice.set(deviceId, online || hasOfflineDirectPath(deviceId)),
     forgetOnline: (deviceId) => {
-      if (!hasOfflineDirectPath(deviceId)) presenceOnlineByDevice.delete(deviceId);
+      if (!hasOfflineDirectPath(deviceId)) {
+        presenceOnlineByDevice.delete(deviceId);
+        presenceRemoteDesktopByDevice.delete(deviceId);
+      }
     },
     onPeerControlEnabled: (deviceId) => {
       client?.noteRemoteControlEnabled(deviceId);
@@ -334,6 +337,7 @@ export function applyControllerPresenceListSnapshot(
     onPeerControlDisabled: (deviceId) => {
       client?.noteRemoteControlDisabled(deviceId);
       presenceAvailableByDevice.set(deviceId, false);
+      presenceRemoteDesktopByDevice.delete(deviceId);
       responsivenessTracker?.clearDevice(deviceId);
       cancelSubscriptionReplay(deviceId);
     },
@@ -556,6 +560,7 @@ function retriggerReopenForControlledDevices(): void {
  */
 let appliedSettingsSnapshot: {
   remoteControlEnabled: boolean;
+  remoteDesktopEnabled: boolean;
   revokedControllers: string[];
 } | null = null;
 /**
@@ -576,6 +581,7 @@ const openLinkInFlight = new Map<string, OpenLinkInFlightEntry>();
 /** 对端已对本机撤权：自动 recover/probe 不得再 openLink；用户显式重试可清掉。 */
 const revokedByRemote = new Set<string>();
 const presenceAvailableByDevice = new Map<string, boolean>();
+const presenceRemoteDesktopByDevice = new Map<string, boolean>();
 /**
  * 「目标设备无响应」熔断(弱网 / 对端卡死时收敛请求风暴,见 responsivenessTracker)。
  * 随 initDeviceLinkService 创建;null(极早期)时门禁直通,不影响行为。
@@ -780,17 +786,21 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
   configureUserDataDir(app.getPath('userData'));
   installAgentNetMediaRouting();
   const connectionOptions: Omit<DeviceLinkClientOptions, 'getWsUrl' | 'getToken'> = {
-    getHello: (): HelloPayload => ({
-      capabilities: [SHARED_TASK_CAPABILITY, PROVIDER_SHARE_RELAY_CAPABILITY],
-      deviceName: deviceName(),
-      platform: process.platform,
-      appVersion: app.getVersion(),
-      remoteControlEnabled: readDeviceLinkSettings().remoteControlEnabled,
-      deviceInfo: buildDeviceInfo(),
-      // 报**当前**真实 busy(而非硬编码 false),并同步 dedupe 基线:重连可能发生在 turn 进行中,
-      // 硬编码 false 会把 server presence 覆盖成空闲、且轮询 dedupe 压掉补正(New-F)。见 busyReporter。
-      busy: helloBusy(),
-    }),
+    getHello: (): HelloPayload => {
+      const { remoteControlEnabled, remoteDesktopEnabled } = readDeviceLinkSettings();
+      return {
+        capabilities: [SHARED_TASK_CAPABILITY, PROVIDER_SHARE_RELAY_CAPABILITY],
+        deviceName: deviceName(),
+        platform: process.platform,
+        appVersion: app.getVersion(),
+        remoteControlEnabled,
+        remoteDesktopEnabled,
+        deviceInfo: buildDeviceInfo(),
+        // 报**当前**真实 busy(而非硬编码 false),并同步 dedupe 基线:重连可能发生在 turn 进行中,
+        // 硬编码 false 会把 server presence 覆盖成空闲、且轮询 dedupe 压掉补正(New-F)。见 busyReporter。
+        busy: helloBusy(),
+      };
+    },
     // agent:`ws` 不吃系统代理,relay 在代理网络下会连不上;直连时为 undefined,
     // 行为与不传一致(见 maker-host/outbound-fetch)。
     // lookup:DNS 失败/慢解析时回退最近成功地址(弱网 VPN 下 DNS 单段可吃掉
@@ -1072,6 +1082,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     if (status !== 'online') {
       for (const id of presenceOnlineByDevice.keys()) if (!hasOfflineDirectPath(id)) presenceOnlineByDevice.delete(id);
       for (const id of presenceAvailableByDevice.keys()) if (!hasOfflineDirectPath(id)) presenceAvailableByDevice.delete(id);
+      for (const id of presenceRemoteDesktopByDevice.keys()) if (!hasOfflineDirectPath(id)) presenceRemoteDesktopByDevice.delete(id);
       resetControllerDisplayNameFreshness(controllerDisplayNameFreshness);
       resetControllerPresenceFreshness(controllerPresenceFreshness);
       clearControllerPlatformsExcept(hasOfflineDirectPath);
@@ -1131,6 +1142,11 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     const wasOnline = presenceOnlineByDevice.get(snap.deviceId);
     presenceAvailableByDevice.set(snap.deviceId, available);
     presenceOnlineByDevice.set(snap.deviceId, online);
+    if (online && available && typeof snap.remoteDesktopEnabled === 'boolean') {
+      presenceRemoteDesktopByDevice.set(snap.deviceId, snap.remoteDesktopEnabled);
+    } else if (!online || !available) {
+      presenceRemoteDesktopByDevice.delete(snap.deviceId);
+    }
     // 权威 presence 已宣布不可用(离线 / 关被控):「响应性」判定失去意义,清熔断状态
     // 并作废在途结果,让离线态自己的 UI 接管;设备回来后首个请求再超时会重新累计。
     // `!== false` 与重放侧的 `!== true` 对称:视图清空后重连的首帧不可用 presence
@@ -1664,6 +1680,7 @@ function teardownActiveLink(): void {
   responsivenessTracker?.resetAll();
   subscriptionReplayScheduler.teardown();
   presenceAvailableByDevice.clear();
+  presenceRemoteDesktopByDevice.clear();
   revokedByRemote.clear();
   invalidateProviderMetadataContinuity();
   sharedHostStreams.clear();
@@ -1712,6 +1729,15 @@ export function getDirectDataDeviceIds(): string[] {
 
 export function hasOfflineDirectPath(deviceId: string): boolean {
   return !isAppSessionBoundaryPending() && client?.hasOfflineDirectPath(deviceId) === true;
+}
+
+export function getPeerDesktopEnabled(deviceId: string): boolean | undefined {
+  if (linkTornDown || !client || isAppSessionBoundaryPending() || isScopedPeer(deviceId)) return;
+  return presenceRemoteDesktopByDevice.get(deviceId);
+}
+
+export function isPresenceFreshAfterRequest(deviceId: string, requestEpoch: number): boolean {
+  return (controllerPresenceFreshness.epochByDevice.get(deviceId) ?? 0) > requestEpoch;
 }
 
 export function hasDirectDesktopFilePath(deviceId: string): boolean {
@@ -1778,6 +1804,10 @@ export function getDeviceLinkConnectionIssue(): DeviceLinkConnectionIssue | null
  */
 export function isDeviceLinkStandby(): boolean {
   return arbiter?.isStandby() ?? false;
+}
+
+export function notifyRemoteDesktopEnabledChanged(enabled: boolean): void {
+  if (readDeviceLinkSettings().remoteDesktopEnabled === enabled) pollExternalSettingsChange();
 }
 
 /** 切换「允许被控」开关:落盘 + 在线时即时 presence-set 广播;关闭时踢掉所有控制端 */
@@ -1913,8 +1943,8 @@ function refreshAppliedSettingsSnapshot(): void {
     appliedSettingsSnapshot = null;
     return;
   }
-  const { remoteControlEnabled, revokedControllers } = readDeviceLinkSettings();
-  appliedSettingsSnapshot = { remoteControlEnabled, revokedControllers: [...revokedControllers] };
+  const { remoteControlEnabled, remoteDesktopEnabled, revokedControllers } = readDeviceLinkSettings();
+  appliedSettingsSnapshot = { remoteControlEnabled, remoteDesktopEnabled, revokedControllers: [...revokedControllers] };
 }
 
 /**
@@ -1932,7 +1962,7 @@ function pollExternalSettingsChange(publishLocalControlAccess = false): void {
     pollContactsDeviceSyncCrossProcessState();
   }
   const prev = appliedSettingsSnapshot;
-  const { remoteControlEnabled, revokedControllers } = readDeviceLinkSettings();
+  const { remoteControlEnabled, remoteDesktopEnabled, revokedControllers } = readDeviceLinkSettings();
   const newlyRevoked = prev ? revokedControllers.filter((id) => !prev.revokedControllers.includes(id)) : [];
   const restored = prev ? prev.revokedControllers.filter((id) => !revokedControllers.includes(id)) : [];
   // 待命实例也要把本机操作后的实际设置推给窗口，只有持有者更新授权基线和链路。
@@ -1941,7 +1971,7 @@ function pollExternalSettingsChange(publishLocalControlAccess = false): void {
     broadcast(DEVICE_LINK_PUSH.CONTROL_ENABLED_CHANGED, { remoteControlEnabled, revokedControllers });
   }
   if (!client || !isOwner) return;
-  appliedSettingsSnapshot = { remoteControlEnabled, revokedControllers: [...revokedControllers] };
+  appliedSettingsSnapshot = { remoteControlEnabled, remoteDesktopEnabled, revokedControllers: [...revokedControllers] };
   if (!prev) return;
 
   if (prev.remoteControlEnabled !== remoteControlEnabled) {
@@ -1970,6 +2000,10 @@ function pollExternalSettingsChange(publishLocalControlAccess = false): void {
   if (restored.length > 0) {
     client.sendPresence({ remoteControlEnabled });
     log.info(`access restored for ${restored.length} controller(s) (external settings change)`);
+  }
+
+  if (prev.remoteDesktopEnabled !== remoteDesktopEnabled) {
+    client.sendPresence({ remoteDesktopEnabled });
   }
 }
 

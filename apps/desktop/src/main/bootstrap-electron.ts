@@ -654,6 +654,7 @@ import {
   handleDeviceLinkSystemResume,
   getControllerName,
   hasDirectDesktopFilePath,
+  notifyRemoteDesktopEnabledChanged,
   revokeController,
 } from './device-link';
 import { closeSharedTasksBeforeLogout } from './device-link/sharedTaskRuntime.js';
@@ -10214,6 +10215,7 @@ async function initializeReadyDesktop(): Promise<void> {
     name: getControllerName,
     revoke: revokeController,
     directFiles: hasDirectDesktopFilePath,
+    notifyRemoteDesktopEnabled: notifyRemoteDesktopEnabledChanged,
   });
   void startupPurgeDrain
     .then(({ purged, pending }) => {

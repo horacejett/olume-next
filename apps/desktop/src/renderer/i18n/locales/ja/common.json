@@ -1592,6 +1592,7 @@
     "takeoverConnection": "接続を引き継ぐ",
     "connectionBusyTakeover": "別のデバイスが接続中です。接続を引き継ぐと、そのデバイスは切断されます。",
     "remoteDisabled": "接続先コンピュータの {{appName}} の設定 → リモートコントロールで、リモート操作を有効にしてください。",
+    "encryptionRequired": "暗号化された接続を確立できませんでした。両方のデバイスで {{appName}} にログインし、オンラインになっていることを確認してから、もう一度お試しください。",
     "accessRevoked": "このコンピュータへのアクセスが取り消されました。",
     "directConnection": "パソコンに直接接続",
     "videoRelay": "サーバー経由の映像",

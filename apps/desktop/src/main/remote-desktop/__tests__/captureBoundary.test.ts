@@ -394,6 +394,7 @@ const flush = async () => {
 const waitForHostOffer = () => vi.waitFor(() => {
   expect(h.owner.send).toHaveBeenCalledWith(DESKTOP_LOCAL.COMMAND, expect.objectContaining({ op: 'offer' }));
 });
+const notifyRemoteDesktopEnabled = vi.fn();
 const offer = () =>
   h.deps.offer({ lease: h.lease, display: { id: '1' } }, 'sdp', undefined, false, 'attempt');
 beforeEach(() => {
@@ -447,7 +448,12 @@ beforeEach(() => {
   h.releaseControl.mockClear();
   h.hostInput.mockReset();
   h.iceConfig.mockClear();
-  registerRemoteDesktopIpc();
+  notifyRemoteDesktopEnabled.mockReset();
+  registerRemoteDesktopIpc(undefined, {
+    name: () => undefined,
+    revoke: async () => {},
+    notifyRemoteDesktopEnabled,
+  });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -455,6 +461,21 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('stops the host before publishing a persisted disable and never publishes a failed write', async () => {
+  const settings = await import('../../device-link/settings-store');
+  const write = vi.spyOn(settings, 'writeDeviceLinkSetting')
+    .mockRejectedValueOnce(new Error('save failed'))
+    .mockResolvedValue(undefined);
+  const disable = () => h.handlers.get(DESKTOP_LOCAL.ENABLE)(event({ mainFrame: {} }), false);
+  await expect(disable()).rejects.toThrow('save failed');
+  expect(notifyRemoteDesktopEnabled).not.toHaveBeenCalled();
+  expect(h.stop).not.toHaveBeenCalled();
+  await disable();
+  expect(write).toHaveBeenCalledWith('remoteDesktopEnabled', false);
+  expect(h.stop).toHaveBeenCalledBefore(notifyRemoteDesktopEnabled);
+  expect(notifyRemoteDesktopEnabled).toHaveBeenCalledExactlyOnceWith(false);
 });
 
 it.each([false, true])('only stops on added displays with privacy masks active=%s', (active) => {
