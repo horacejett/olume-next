@@ -570,3 +570,20 @@ f48fe384d3 补长工具 ID、缺失推理项、Bedrock 搜索和 429 用量错�
     node --experimental-transform-types scripts/companion-loopback-smoke.mjs ../OLume-cloud --sqlite --room-history --install-retirement
 
 云仓 c34a346f92 在本机临时目录启动，两个模拟设备独立运行。H5 0.1.66 d93acbd9 使用隔离账户、群库和同源 /v1。WebKit 和 Chromium 分别验证发出一条、桌面读回一条、刷新可见、非成员拒读和退出后拒读。当前前台每 30 秒刷新。移动仓 254 项与生成树 183 项、类型检查和 H5 构建通过。正式手机与线上群未测，附件单独跟进。
+
+## 第六十批
+
+2026-12-27。桌面已通过统一类型检查，以下测试按各自范围报告，不合计成覆盖率。
+
+- `0339e9c62e` 让 Codex 的 HTTP 和 WebSocket 共用历史图片大小控制。只有完整历史重放才允许移出旧图。12 MiB 触发、8 MiB 目标，增量输入不删。501 项覆盖 51/52 张、五张各 3 MiB 及回环 WebSocket。sharp 解码验证旧图归档可读、保留分析和最近图片，转码后按像素核验。
+- `44a48d5884` 补远程显示恢复、快捷键和滚轮。13 文件 458 项。macOS Objective-C 两架构编译通过，未操作真实屏幕。Windows 缺编译器，26 项 Rust 测试未运行，扩展键与显示隐私协议仍待验证。
+- `b4936e19ae` 命令行保留已安装的链接，特殊路径按文件参数传递。28 项以替身 open 验证，未改系统链接。
+- 移动 `7b1eee11` 0.1.67。WebKit 与 Chromium 使用测试身份、真实隔离云和桌面收发，PDF 字节一致、发送者与刷新正确、分段下载 206、桌面 PNG 在网页解码，退出后原链接 401。两组 256 和 185 项，两种浏览器各 16 条路由。构建归档 SHA-256 为 `01921c3a8b731a499678a484f030049bf368e774eb5ff8058cce8b12af8b0413`。
+- 云 `b2ff296dcd`、`649d5e2308`。Ubuntu 24.04 Nginx 1.24.0 执行 `python3 deploy/alicloud/test_h5_mobile_chat_proxy.py -v`，6 项通过。移动站点只有群消息和附件两条精确路径放宽，上传 100 MiB 首段先达、超限 413、其他路径 16 KiB、原语音与邀请 HTML 首访通过。只测代理与回环接收端。pnpm 10.33.2 完整类型检查通过。启用前须按云仓部署文档安装站点片段并验证回退。
+
+## 第六十一批
+
+- `b3d3e76ae3` 直接采用 v206 Discord 频道权限策略，核对私聊、排队消息、当前绑定与实际发言人。桌面和 IM 库 331 与 290 项。无线上 IM。
+- `adea03d648` 复用 #17808、#20844 的 Codex 明确预算回执处理，区分同请求、同会话与同轮次。桌面和通道提示停止无效重试、自动换模和误等重置。普通限流保持原行为。覆盖 2264 项，另 11 项跳过。独立 Host、Pi 和 503 单列。
+- `0f7b640266` 同步 8 个语音条目和 TokenHub 预设，保留用户覆盖与远端目录版本，分离合成、转写与实时端点。复用 v206 的 text → audio 能力表和 MCP 参数。自有目录仅在账号可用、模型已启用且具备有效调用说明时纳入执行列表。模拟 MP3、错误响应、重复取件和拒绝误发至视频接口。原网关测试残留的旧品牌期望已修正。模型包 64 文件 1700 项，工具包 112 项，桌面 `vitest run src/main/model-access src/main/cindy-media src/main/maker-host/__tests__/createDesktopProviderService src/shared/__tests__/mediaInvocation` 47 文件 745 项，三者类型检查通过。未调用付费语音服务，未开实时录音，预设专用的 Guide 执行与界面配置仍待接通。
+- 移动 `e36b1884` 0.1.68。补齐 43 位邀请、首次访问显式路由、确认加入、权限变更和撤销。隔离三账号 WebKit 与 Chromium 验证桌面接收移动邀请、旧附件权限撤销。使用实际桌面 withChatServer 和临时云，替代 Electron 与账户供应。解包运行入口通过，SHA-256 为 `d0057f6d1609eef36eacb69f7d8252072fa35677b8ecb9cdec22a584f228026d`。未上线，未在用户设备运行。
