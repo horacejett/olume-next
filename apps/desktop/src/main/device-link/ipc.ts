@@ -60,6 +60,7 @@ import {
   isDeviceLinkStandby,
   getUnresponsiveDeviceIds,
   getUntrustedTransportDeviceIds,
+  getDirectDataDeviceIds,
   clearPeerUntrustedTransport,
   clearDeviceResponsiveness,
   setRemoteControlEnabled,
@@ -209,6 +210,7 @@ export function defaultDeps(): DeviceLinkIpcDeps {
         remoteControlEnabled: s.remoteControlEnabled,
         ...getKeepAwakeState(s),
         linkStatus: getDeviceLinkStatus(),
+        directDataDeviceIds: getDirectDataDeviceIds(),
         connectionIssue: getDeviceLinkConnectionIssue(),
         standby: isDeviceLinkStandby(),
         controlledBy: getActiveControllers(),
@@ -476,9 +478,17 @@ function reconcileDeviceNames(
   preferCurrentAuthoritativeName: boolean = false,
 ): { devices: DeviceLinkDeviceView[] } {
   const cachedNames = deps.readLastKnownDeviceNames();
-  const disabledControlDeviceIds = new Set(deps.getState().disabledControlDeviceIds ?? []);
+  const state = deps.getState();
+  const disabledControlDeviceIds = new Set(state.disabledControlDeviceIds ?? []);
+  const direct = new Set(state.directDataDeviceIds ?? []);
+  const untrusted = new Set(state.untrustedTransportDeviceIds ?? []);
 
-  const devices = result.devices.map<DeviceLinkDeviceView>((device) => {
+  const devices = result.devices.map<DeviceLinkDeviceView>((raw) => {
+    // 仅投影已验证的直连。中转返回的离线占位不影响直连，明确关控和本机禁用始终优先。
+    const device = raw.online === false && !raw.isSelf && direct.has(raw.deviceId)
+      && !disabledControlDeviceIds.has(raw.deviceId) && !untrusted.has(raw.deviceId)
+      ? { ...raw, online: true, remoteControlEnabled: true }
+      : raw;
     let name = device.name;
     const selfName = typeof device.selfName === 'string'
       ? normalizeCachedDeviceName(device.selfName)

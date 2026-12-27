@@ -98,6 +98,7 @@ vi.mock('../index', () => ({
   isDeviceLinkStandby: () => false,
   getUnresponsiveDeviceIds: () => [],
   getUntrustedTransportDeviceIds: () => [],
+  getDirectDataDeviceIds: () => [],
   clearPeerUntrustedTransport: vi.fn(),
   clearDeviceResponsiveness: vi.fn(),
   setRemoteControlEnabled: vi.fn(),

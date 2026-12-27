@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
  * 连接类状态(reconnecting / host-offline / degraded)的恢复全自动(重连 / presence /
  * 熔断探测 + 恢复后自动 resync),不提供手动按钮(2026-08 弱网实测反馈:重连必须全自动);
  * 同步暂停可手动重试。只有 suspect-stall 同时保留「重新同步」「结束本轮」——那是自动机制无法核实的卡死回合,
- * 需要用户裁决。四种 status:
+ * 需要用户裁决。身份验证失败时仅引导到远程连接设置。
+ *   - identity-untrusted : 设备未通过 Agent-Net 身份验证。
  *   - reconnecting  : 本机断链重连中。
  *   - host-offline  : 被控设备离线。
  *   - degraded      : 两端 presence 均在线但被控端连续超时被熔断判定无响应(弱网 / 对端
@@ -15,14 +16,14 @@ import { Button } from '@/components/ui/button';
  *                     超时)→ 可能已断流。额外给「结束本轮」让用户手动收尾卡死的 Generating。
  * 连接 / 同步恢复后由上层据状态自动隐藏。
  *
- * 颜色复用 remote 区语义 token(host-offline=disconnected,其余=progress),走主题不硬编码。
+ * 颜色复用 remote 区语义 token，设备离线、验证失败、同步暂停和连接异常使用断开状态色。
  */
 
 import { useTranslation } from 'react-i18next';
-import { RotateCw, Square } from 'lucide-react';
+import { RotateCw, Settings, Square } from 'lucide-react';
 
 interface Props {
-  status: 'reconnecting' | 'host-offline' | 'degraded' | 'suspect-stall' | 'sync-halted';
+  status: 'reconnecting' | 'host-offline' | 'degraded' | 'suspect-stall' | 'identity-untrusted' | 'sync-halted';
   /**
    * 本机到 relay 的连接问题(鉴权失效/被顶号/超限/版本不符)。仅 reconnecting 态消费:
    * 有明确原因时把笼统的「重连中」替换成具体原因文案,避免无限重连横幅无法行动。
@@ -31,32 +32,35 @@ interface Props {
   onResync: () => void;
   /** 仅 suspect-stall:用户手动收尾卡死的远程 turn。 */
   onFinalize?: () => void;
+  onOpenSettings?: () => void;
 }
 
-export function RemoteSessionBanner({ status, issue, onResync, onFinalize }: Props) {
+export function RemoteSessionBanner({ status, issue, onResync, onFinalize, onOpenSettings }: Props) {
   const { t } = useTranslation();
   const activeIssue = status === 'reconnecting' ? (issue ?? null) : null;
   const dotColor =
-    status === 'host-offline' || status === 'sync-halted' || activeIssue
+    status === 'host-offline' || status === 'identity-untrusted' || status === 'sync-halted' || activeIssue
       ? 'var(--remote-status-disconnected)'
       : 'var(--remote-status-progress)';
   const label = activeIssue
     ? t(`ccAgent.remoteSession.issue.${activeIssue.kind}`)
     : status === 'reconnecting'
       ? t('ccAgent.remoteSession.reconnecting')
-      : status === 'host-offline'
-        ? t('ccAgent.remoteSession.hostOffline')
-        : status === 'degraded'
-          ? t('ccAgent.remoteSession.degraded')
-          : status === 'sync-halted'
-            ? t('ccAgent.remoteSession.syncHalted')
-            : t('ccAgent.remoteSession.suspectStall');
+      : status === 'identity-untrusted'
+        ? t('ccAgent.remoteSession.identityUntrusted')
+        : status === 'host-offline'
+          ? t('ccAgent.remoteSession.hostOffline')
+          : status === 'degraded'
+            ? t('ccAgent.remoteSession.degraded')
+            : status === 'sync-halted'
+              ? t('ccAgent.remoteSession.syncHalted')
+              : t('ccAgent.remoteSession.suspectStall');
   const pulse =
     !activeIssue &&
     (status === 'reconnecting' || status === 'degraded' || status === 'suspect-stall');
 
   return (
-    <div className="flex select-none items-center gap-2 border-b border-[var(--border-default)] bg-[var(--surface-chip)] px-4 py-1.5">
+    <div className="flex flex-wrap select-none items-center gap-x-2 gap-y-1 border-b border-[var(--border-default)] bg-[var(--surface-chip)] px-4 py-1.5">
       <span
         className={
           pulse
@@ -66,7 +70,29 @@ export function RemoteSessionBanner({ status, issue, onResync, onFinalize }: Pro
         style={{ backgroundColor: dotColor }}
         aria-hidden
       />
-      <span className="flex-1 truncate text-12 text-[var(--text-secondary)]">{label}</span>
+      <span
+        role={status === 'identity-untrusted' ? 'status' : undefined}
+        className={status === 'identity-untrusted'
+          ? 'min-w-0 flex-[1_1_15rem] text-balance break-words text-12 text-[var(--text-primary)]'
+          : 'flex-1 truncate text-12 text-[var(--text-secondary)]'}
+        title={label}
+      >
+        {label}
+      </span>
+      {status === 'identity-untrusted' && onOpenSettings && (
+        <Button
+          variant="secondary"
+          size="sm"
+          tone="quiet"
+          compact
+          type="button"
+          onClick={onOpenSettings}
+          className="ml-auto shrink-0 text-[var(--text-primary)]"
+        >
+          <Settings size={12} />
+          {t('ccAgent.remoteSession.openRemoteSettings')}
+        </Button>
+      )}
       {status === 'suspect-stall' && onFinalize && (
         <Button
           variant="secondary"

@@ -1213,11 +1213,18 @@ describe("public model registry contract", () => {
 describe('V5 display pricing extension', () => {
   const displayPricing = { items: [{ label: 'Generated video', tier: 'HD', price: 0.5, unit: 'second', quantity: 1, priceType: 'estimated' as const }], notes: ['Billed by output duration.'] };
   it('accepts display-only media without inventing token prices', () => {
+    const summary = {
+      output: [{ price: 6, maxPrice: 10, unit: 'token', quantity: 1000000, tier: '480P/720P', component: 'video' }],
+    };
     const value = { schemaVersion: 5, accountTier: 'paid', models: [{
       id: 'example-video', name: 'Example Video', mode: 'video_generation', agents: [],
-      availability: 'available', currency: 'USD', displayPricing,
+      availability: 'available', currency: 'USD', displayPricing: { ...displayPricing, summary },
     }] };
     expect(parseListModelsResponse(value)).toEqual({ ok: true, value });
+    const model = value.models[0];
+    expect(parseListModelsResponse({
+      ...value, models: [{ ...model, displayPricing: { ...displayPricing, summary: { output: [] } } }],
+    })).toEqual({ ok: true, value: { ...value, models: [{ ...model, displayPricing }] } });
   });
   it.each([
     undefined,

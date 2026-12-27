@@ -1226,8 +1226,8 @@ function CCAgentSessionContent({
   const remoteSync = useRemoteSessionSync(sessionId, remoteDeviceId);
   // 远程会话连接健康(本机断链重连中 / 被控端离线)→ 顶部 banner 提示 + 手动重新同步。
   const remoteConn = useRemoteSessionConnection(remoteDeviceId);
-  const remoteLinkIssue = useDeviceLinkConnectionIssue(!!remoteDeviceId);
-  const remoteSessionUnavailable = remoteConn === 'reconnecting' || remoteConn === 'host-offline';
+  const remoteLinkIssue = useDeviceLinkConnectionIssue(!!remoteDeviceId, remoteDeviceId);
+  const remoteSessionUnavailable = remoteConn === 'reconnecting' || remoteConn === 'host-offline' || remoteConn === 'identity-untrusted';
   const remoteWritesBlocked = remoteSessionUnavailable || isRemoteSessionWriteBlocked(session);
   const showRemoteWriteBlockedToast = useCallback(() => {
     toast.warning(t('ccAgent.remoteSession.actionsUnavailable'));
@@ -2745,6 +2745,7 @@ function CCAgentSessionContent({
     remoteSync.suspectStall ||
     remoteSync.syncHalted ||
     remoteConn === 'reconnecting' ||
+    remoteConn === 'identity-untrusted' ||
     remoteConn === 'host-offline' ||
     remoteConn === 'degraded' ||
     remoteLinkIssue?.kind === 'unstable';
@@ -5586,11 +5587,8 @@ function CCAgentSessionContent({
           </div>
         )}
 
-        {/* device-link 远程会话状态 banner:断链重连 / 被控离线 / 通路不稳定(degraded,弱网熔断)
-          时提示 + 重新同步(以被控端为准重拉对账)。suspect-stall(链路在线但本轮久未更新且核实
-          不到被控端)优先 —— 它可能在 connected 时触发,额外给「结束本轮」手动收尾。
-          unstable 描述跨连接抖动,即使此刻 online 也要展示。connected / local 且无 stall 时不渲染。 */}
-        {remoteSync.suspectStall ? (
+        {/* 设备身份验证失败时优先引导处理信任，避免之前的停滞或网络抖动状态继续显示重试和结束操作。 */}
+        {remoteSync.suspectStall && remoteConn !== 'identity-untrusted' ? (
           <RemoteSessionBanner
             status="suspect-stall"
             onResync={remoteSync.resync}
@@ -5599,18 +5597,21 @@ function CCAgentSessionContent({
         ) : showRemoteConnectionNotice ? (
           <RemoteSessionBanner
             status={
-              remoteLinkIssue?.kind === 'unstable'
-                ? 'reconnecting'
-                : remoteConn === 'host-offline'
-                  ? 'host-offline'
-                  : remoteConn === 'degraded'
-                    ? 'degraded'
-                    : remoteConn === 'reconnecting'
-                      ? 'reconnecting'
-                      : 'sync-halted'
+              remoteConn === 'identity-untrusted'
+                ? 'identity-untrusted'
+                : remoteLinkIssue?.kind === 'unstable'
+                  ? 'reconnecting'
+                  : remoteConn === 'host-offline'
+                    ? 'host-offline'
+                    : remoteConn === 'degraded'
+                      ? 'degraded'
+                      : remoteConn === 'reconnecting'
+                        ? 'reconnecting'
+                        : 'sync-halted'
             }
             issue={remoteLinkIssue}
             onResync={remoteSync.resync}
+            onOpenSettings={() => navigate('/settings?tab=remote-control')}
           />
         ) : null}
 

@@ -389,6 +389,49 @@ describe('远端列表读取恢复', () => {
     });
   };
 
+  it('retains only the verified direct peer while relay is reconnecting and handles path loss and recovery', async () => {
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(connected().sort()).toEqual(['healthy', 'slow']);
+    const change = (ids: string[], changed?: string) => act(() => listeners.onStatusChanged({
+      status: 'connecting', directDataDeviceIds: ids, dataPathChangedDeviceId: changed,
+    }));
+    change(['healthy']);
+    expect(connected()).toEqual(['healthy']);
+    expect(remoteProjectsStore.hasDevice('slow')).toBe(true);
+    change([], 'healthy');
+    expect(connected()).toEqual([]);
+    change(['healthy'], 'healthy');
+    await settle();
+    expect(connected()).toEqual(['healthy']);
+    act(() => listeners.onStatusChanged({ status: 'online' }));
+    await settle();
+    expect(connected().sort()).toEqual(['healthy', 'slow']);
+  });
+
+  it('loads a retained direct path from the initial snapshot without probing other offline peers', async () => {
+    getState.mockResolvedValue({ linkStatus: 'connecting', directDataDeviceIds: ['slow'] });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(connected()).toEqual(['slow']);
+    expect(invoke.mock.calls.some(([id]) => id === 'healthy')).toBe(false);
+    act(() => control(false));
+    act(() => listeners.onStatusChanged({ status: 'connecting', dataPathChangedDeviceId: 'slow', directDataDeviceIds: ['slow'] }));
+    await settle();
+    expect(connected()).toEqual([]);
+  });
+
+  it('does not resurrect a direct peer from getState after a newer disconnect', async () => {
+    const initial = deferred<unknown>();
+    getState.mockReturnValueOnce(initial.promise);
+    renderHook(() => useDeviceLinkRemoteProjects());
+    act(() => listeners.onStatusChanged({ status: 'connecting', directDataDeviceIds: [] }));
+    initial.resolve({ linkStatus: 'connecting', directDataDeviceIds: ['slow'] });
+    await settle();
+    expect(connected()).toEqual([]);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it.each([
     { kind: 'an unavailable peer', failure: '[DEVICE_LINK_UNAVAILABLE] not yet', maxLists: 10, recoveryMs: 130_000 },
     { kind: 'a permanent channel rejection', failure: '[DEVICE_LINK_CHANNEL_NOT_ALLOWED] not yet', maxLists: 1, recoveryMs: 4 * 60_000 + 130_000 },

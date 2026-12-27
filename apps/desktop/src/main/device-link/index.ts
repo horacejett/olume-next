@@ -129,6 +129,7 @@ import {
 } from './dispatch';
 import {
   clearControllerPlatforms,
+  clearControllerPlatformsExcept,
   getControllerPlatform,
   isMobilePlatform,
   setControllerPlatform,
@@ -148,6 +149,10 @@ import {
   applyControllerPresenceDirectorySnapshot,
   createControllerPresenceFreshnessTracker,
   markControllerPresenceFresh,
+  isVerifiedControllerDataPath,
+  projectDirectDataDeviceIds,
+  resolveControllerPresence,
+  runAuthoritativeBackgroundDirectoryRefresh,
   resetControllerPresenceFreshness,
   type ControllerPresenceDirectoryDevice,
 } from './controllerPresenceDirectory';
@@ -230,6 +235,8 @@ export function deviceLinkApiBase(): string {
 
 type DeviceDirectoryResponse = {
   devices?: DeviceView[];
+  partial?: boolean;
+  stale?: boolean;
 };
 let controllerDisplayNameRefreshGeneration = 0;
 const controllerDisplayNameFreshness = createControllerDisplayNameFreshnessTracker();
@@ -307,15 +314,28 @@ export function applyControllerPresenceListSnapshot(
   devices: readonly ControllerPresenceDirectoryDevice[],
   requestEpoch: number,
 ): void {
-  if (linkTornDown || client?.getStatus() !== 'online') return;
+  if (linkTornDown || !client || client.getStatus() === 'stopped' || isAppSessionBoundaryPending()) return;
   applyControllerPresenceDirectorySnapshot({
+    updatePresenceState: client.getStatus() === 'online',
     devices,
     requestEpoch,
     selfDeviceId: client.getSelfDeviceId(),
     freshness: controllerPresenceFreshness,
     getOnline: (deviceId) => presenceOnlineByDevice.get(deviceId),
-    setOnline: (deviceId, online) => presenceOnlineByDevice.set(deviceId, online),
-    forgetOnline: (deviceId) => presenceOnlineByDevice.delete(deviceId),
+    setOnline: (deviceId, online) => presenceOnlineByDevice.set(deviceId, online || hasOfflineDirectPath(deviceId)),
+    forgetOnline: (deviceId) => {
+      if (!hasOfflineDirectPath(deviceId)) presenceOnlineByDevice.delete(deviceId);
+    },
+    onPeerControlEnabled: (deviceId) => {
+      client?.noteRemoteControlEnabled(deviceId);
+      presenceAvailableByDevice.set(deviceId, true);
+    },
+    onPeerControlDisabled: (deviceId) => {
+      client?.noteRemoteControlDisabled(deviceId);
+      presenceAvailableByDevice.set(deviceId, false);
+      responsivenessTracker?.clearDevice(deviceId);
+      cancelSubscriptionReplay(deviceId);
+    },
     setPlatform: setControllerPlatform,
     setName: (deviceId, name) => presenceNameByDevice.set(deviceId, name),
     shouldNotifyPeerOnline: ({ deviceId, online, platform }) =>
@@ -355,33 +375,34 @@ async function runControllerDisplayNamesFromDirectory(
   presenceRequestEpoch: number,
 ): Promise<void> {
   try {
-    const result = await deviceLinkApiFetch<DeviceDirectoryResponse>('/api/device-link/devices', {
-      timeoutMs: 10_000,
-    });
-    if (
-      generation !== controllerDisplayNameRefreshGeneration ||
-      !isLatestControllerDisplayNameDirectoryRefresh(directoryRequestSequence) ||
-      linkTornDown ||
-      client?.getStatus() !== 'online'
-    ) {
-      return;
-    }
-    const cachedNames = readLastKnownDeviceNames();
-    applyControllerDisplayNameDirectorySnapshot({
-      devices: result.devices ?? [],
-      cachedNames,
-      freshness: controllerDisplayNameFreshness,
-      requestEpoch: displayNameRequestEpoch,
-      normalizeName: normalizeCachedDeviceName,
-      setDisplayName: setControllerDisplayName,
-      rememberName: (deviceId, name) => {
-        void rememberLastKnownDeviceName(deviceId, name);
+    await runAuthoritativeBackgroundDirectoryRefresh<DeviceView, DeviceDirectoryResponse>({
+      fetchDirectory: () => deviceLinkApiFetch<DeviceDirectoryResponse>('/api/device-link/devices', {
+        timeoutMs: 10_000,
+      }),
+      getOwnerScope: activeOwnerScopeKey,
+      isGenerationStale: () => generation !== controllerDisplayNameRefreshGeneration || isAppSessionBoundaryPending(),
+      isSuperseded: () => !isLatestControllerDisplayNameDirectoryRefresh(directoryRequestSequence),
+      isLinkOnline: () => !linkTornDown && client?.getStatus() === 'online',
+      onAuthoritativeResult: (result, hasDeviceList) => {
+        if (!hasDeviceList || result.stale === true) return;
+        const cachedNames = readLastKnownDeviceNames();
+        applyControllerDisplayNameDirectorySnapshot({
+          devices: result.devices ?? [],
+          cachedNames,
+          freshness: controllerDisplayNameFreshness,
+          requestEpoch: displayNameRequestEpoch,
+          normalizeName: normalizeCachedDeviceName,
+          setDisplayName: setControllerDisplayName,
+          rememberName: (deviceId, name) => {
+            void rememberLastKnownDeviceName(deviceId, name);
+          },
+          forgetName: (deviceId) => {
+            void forgetLastKnownDeviceName(deviceId);
+          },
+        });
+        applyControllerPresenceListSnapshot(result.devices ?? [], presenceRequestEpoch);
       },
-      forgetName: (deviceId) => {
-        void forgetLastKnownDeviceName(deviceId);
-      },
     });
-    applyControllerPresenceListSnapshot(result.devices ?? [], presenceRequestEpoch);
   } catch (err) {
     // 目录补齐是 best-effort；失败时展示名仍有回退，peer 状态仍可由后续 presence 补上。
     log.warn(`device directory peer refresh failed (non-fatal): ${String(err)}`);
@@ -406,6 +427,7 @@ function refreshControllerDisplayNamesFromDirectory(generation: number): Promise
 }
 
 let client: PeerLinks | null = null;
+const directDataPeers = new Set<string>();
 let linkedShareUpgrade: LinkedShareUpgradeController | null = null;
 let offLinkedShareSocketState: (() => void) | null = null;
 const canUpgradeLinkedShareBackgroundLink = (peer: string): boolean =>
@@ -1007,6 +1029,14 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       handleControllerOffline(change.deviceId, change);
     }
   });
+  directDataPeers.clear();
+  const dataPathClient = client;
+  client.onPeerPathChanged(({ deviceId, path }) => {
+    if (client !== dataPathClient || !ownsNetwork() || isAppSessionBoundaryPending() || isScopedPeer(deviceId)) return;
+    if (path === 'direct') directDataPeers.add(deviceId); else directDataPeers.delete(deviceId);
+    if (path === 'direct' && getDeviceLinkStatus() !== 'online') expireProviderMetadataFreshness(deviceId);
+    broadcast(DEVICE_LINK_PUSH.STATUS_CHANGED, { status: getDeviceLinkStatus(), directDataDeviceIds: getDirectDataDeviceIds(), dataPathChangedDeviceId: deviceId });
+  });
   client.onPeerTransportReset(({ deviceId }) => {
     expireProviderMetadataFreshness(deviceId);
     invalidatePluginOauth(deviceId);
@@ -1019,10 +1049,8 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     if (status !== 'online') {
       stopFilePeers();
       invalidatePluginOauth();
-      // The shared relay connection is a larger fault domain than one peer:
-      // release every active controller projection, but keep remembered topics
-      // so reconnect recovery can still replay them explicitly.
-      deactivateAllControllers('relay-disconnected');
+      // 同账号直连仍受链路有效期与撤权约束，只有依赖中转的控制端需要暂停。
+      deactivateAllControllers('relay-disconnected', hasOfflineDirectPath);
       controllerDisplayNameRefreshGeneration += 1;
       // 不清 openLinkInFlight:登记生命周期的唯一判据是 promise settle(每个
       // 请求 settle 时自清理,closeRemoteLink 的显式删除有取消代次兜底)。建链
@@ -1041,14 +1069,14 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     // 上线时 wasAvailable 仍是 true,「不可用→可用」翻转永远不发生,推送流一直
     // 缺到下次无关恢复事件(review P1)。
     if (status !== 'online') {
-      presenceOnlineByDevice.clear();
-      presenceAvailableByDevice.clear();
+      for (const id of presenceOnlineByDevice.keys()) if (!hasOfflineDirectPath(id)) presenceOnlineByDevice.delete(id);
+      for (const id of presenceAvailableByDevice.keys()) if (!hasOfflineDirectPath(id)) presenceAvailableByDevice.delete(id);
       resetControllerDisplayNameFreshness(controllerDisplayNameFreshness);
       resetControllerPresenceFreshness(controllerPresenceFreshness);
-      clearControllerPlatforms();
+      clearControllerPlatformsExcept(hasOfflineDirectPath);
       presenceNameByDevice.clear();
     }
-    broadcast(DEVICE_LINK_PUSH.STATUS_CHANGED, { status });
+    broadcast(DEVICE_LINK_PUSH.STATUS_CHANGED, { status, directDataDeviceIds: getDirectDataDeviceIds() });
     handleContactsDeviceLinkStatusChanged(status === 'online');
     if (status === 'online') {
       expireProviderMetadataFreshness();
@@ -1096,10 +1124,12 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
   client.onPresenceChanged((snap: PresenceSnapshot) => {
     markControllerPresenceFresh(controllerPresenceFreshness, snap.deviceId);
     const wasAvailable = presenceAvailableByDevice.get(snap.deviceId);
-    const available = snap.online && snap.remoteControlEnabled;
+    const { directOnline, online, available } = resolveControllerPresence(
+      snap, hasOfflineDirectPath(snap.deviceId), wasAvailable,
+    );
     const wasOnline = presenceOnlineByDevice.get(snap.deviceId);
     presenceAvailableByDevice.set(snap.deviceId, available);
-    presenceOnlineByDevice.set(snap.deviceId, snap.online);
+    presenceOnlineByDevice.set(snap.deviceId, online);
     // 权威 presence 已宣布不可用(离线 / 关被控):「响应性」判定失去意义,清熔断状态
     // 并作废在途结果,让离线态自己的 UI 接管;设备回来后首个请求再超时会重新累计。
     // `!== false` 与重放侧的 `!== true` 对称:视图清空后重连的首帧不可用 presence
@@ -1126,10 +1156,10 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       },
     });
     presenceNameByDevice.set(snap.deviceId, snap.selfName || snap.deviceName);
-    broadcast(DEVICE_LINK_PUSH.PRESENCE_CHANGED, snap);
+    broadcast(DEVICE_LINK_PUSH.PRESENCE_CHANGED, directOnline ? { ...snap, online: true, remoteControlEnabled: available } : snap);
     // 被控端兜底:对等控制端下线 → 清掉它在本机的订阅 registry(防僵尸订阅持续 sendPush)。
-    if (!snap.online) handleControllerOffline(snap.deviceId);
-    handleContactsPeerPresenceChanged({ deviceId: snap.deviceId, online: snap.online });
+    if (!online) handleControllerOffline(snap.deviceId);
+    handleContactsPeerPresenceChanged({ deviceId: snap.deviceId, online });
     // `!== true` 而非 `=== false`:断线时 availability 视图整体清空,重连后该设备
     // 的首帧 presence(wasAvailable=undefined)同样是「不可用→可用」翻转——重放
     // 循环在目标离线期间被 presence 门禁终止后,这里是唯一的恢复事件。目标本就
@@ -1617,6 +1647,7 @@ function teardownActiveLink(): void {
   stopNetworkWatch = null;
   if (!client || linkTornDown) return;
   linkTornDown = true;
+  directDataPeers.clear();
   transportTrust?.dispose();
   transportTrust = null;
   linkedShareUpgrade?.reset();
@@ -1670,6 +1701,28 @@ const subscriptionReplayScheduler = createSubscriptionReplayScheduler({
 
 function cancelSubscriptionReplay(deviceId: string): void {
   subscriptionReplayScheduler.cancel(deviceId);
+}
+
+export function getDirectDataDeviceIds(): string[] {
+  if (linkTornDown || isAppSessionBoundaryPending()) return [];
+  return projectDirectDataDeviceIds([...directDataPeers], isDeviceDataPathAvailable);
+}
+
+export function hasOfflineDirectPath(deviceId: string): boolean {
+  return !isAppSessionBoundaryPending() && client?.hasOfflineDirectPath(deviceId) === true;
+}
+
+export function isDeviceDataPathAvailable(deviceId: string): boolean {
+  if (isAppSessionBoundaryPending()) return false;
+  const connection = client?.connectionFor(deviceId);
+  return isVerifiedControllerDataPath({
+    linkStatus: connection?.getStatus() ?? 'stopped',
+    linkReady: connection?.isLinkReady(deviceId) === true,
+    offlineDirect: client?.hasOfflineDirectPath(deviceId) === true,
+    presenceAvailable: presenceAvailableByDevice.get(deviceId),
+    revoked: revokedByRemote.has(deviceId),
+    locallyDisabled: readDeviceLinkSettings().disabledControlDeviceIds.includes(deviceId),
+  });
 }
 
 export function getDeviceLinkStatus(): DeviceLinkStatus {

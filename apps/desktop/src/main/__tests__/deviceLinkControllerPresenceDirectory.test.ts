@@ -6,6 +6,10 @@ import {
   applyControllerPresenceDirectorySnapshot,
   createControllerPresenceFreshnessTracker,
   markControllerPresenceFresh,
+  isVerifiedControllerDataPath,
+  projectDirectDataDeviceIds,
+  resolveControllerPresence,
+  runAuthoritativeBackgroundDirectoryRefresh,
   resetControllerPresenceFreshness,
 } from '../device-link/controllerPresenceDirectory';
 
@@ -15,6 +19,9 @@ function createHarness() {
   const platformByDevice = new Map<string, string>();
   const nameByDevice = new Map<string, string>();
   const exchanged = vi.fn();
+  const confirmed = vi.fn();
+  const refused = vi.fn();
+  const evidence = vi.fn();
 
   return {
     freshness,
@@ -22,6 +29,9 @@ function createHarness() {
     platformByDevice,
     nameByDevice,
     exchanged,
+    confirmed,
+    refused,
+    evidence,
     markPresence(deviceId: string, online: boolean, platform: string) {
       markControllerPresenceFresh(freshness, deviceId);
       onlineByDevice.set(deviceId, online);
@@ -49,12 +59,105 @@ function createHarness() {
           platform !== null &&
           ['darwin', 'win32', 'linux', 'ios', 'android'].includes(platform),
         onPeerBecameOnline: exchanged,
+        onPeerControlEnabled: confirmed,
+        onPeerControlDisabled: refused,
+        onPeerControlEvidence: evidence,
       });
     },
   };
 }
 
 describe('controller presence directory snapshot', () => {
+  it('separates raw online control evidence from the retained display projection', () => {
+    const h = createHarness();
+    h.apply([
+      { deviceId: 'enabled', online: true, remoteControlEnabled: true, platform: 'darwin' },
+      { deviceId: 'disabled', online: true, remoteControlEnabled: false, platform: 'darwin' },
+      { deviceId: 'offline', online: false, remoteControlEnabled: false, platform: 'darwin' },
+    ]);
+    expect(h.confirmed).toHaveBeenCalledWith('enabled');
+    expect(h.refused).toHaveBeenCalledWith('disabled');
+    expect(h.evidence).toHaveBeenCalledWith('enabled', { online: true, enabled: true });
+    expect(h.evidence).toHaveBeenCalledWith('disabled', { online: true, enabled: false });
+    expect(h.evidence).toHaveBeenCalledWith('offline', { online: false });
+  });
+
+  it('ignores a late directory update after newer live control evidence', () => {
+    const h = createHarness();
+    const epoch = h.freshness.epoch;
+    h.markPresence('peer', true, 'web');
+    h.apply([{ deviceId: 'peer', online: true, remoteControlEnabled: true, platform: 'darwin' }], epoch);
+    expect(h.confirmed).not.toHaveBeenCalled();
+    expect(h.evidence).not.toHaveBeenCalled();
+  });
+
+  it.each(['newer', 'generation', 'owner', 'offline', 'partial', 'valid'])(
+    'applies only complete, current background directory results (%s)', async scenario => {
+      let owner = 'a';
+      const onAuthoritativeResult = vi.fn();
+      const ok = await runAuthoritativeBackgroundDirectoryRefresh({
+        fetchDirectory: async () => {
+          if (scenario === 'owner') owner = 'b';
+          return { devices: [{ deviceId: 'desktop' }], partial: scenario === 'partial' };
+        },
+        getOwnerScope: () => owner,
+        isGenerationStale: () => scenario === 'generation',
+        isSuperseded: () => scenario === 'newer',
+        isLinkOnline: () => scenario !== 'offline',
+        onAuthoritativeResult,
+      });
+      expect(ok).toBe(scenario === 'valid');
+      expect(onAuthoritativeResult).toHaveBeenCalledTimes(scenario === 'valid' ? 1 : 0);
+    },
+  );
+
+  it.each([
+    ['keeps a known usable group path', { online: false, remoteControlEnabled: true }, true, true,
+      { directOnline: true, online: true, available: true }],
+    ['does not revive a relay-only peer', { online: false, remoteControlEnabled: true }, false, true,
+      { directOnline: false, online: false, available: false }],
+    ['honors an explicit online control-off report', { online: true, remoteControlEnabled: false }, true, true,
+      { directOnline: false, online: true, available: false }],
+    ['keeps an offline mask available only from prior verified control', { online: false, remoteControlEnabled: false }, true, true,
+      { directOnline: true, online: true, available: true }],
+    ['keeps a previously refused peer unavailable while offline', { online: false, remoteControlEnabled: false }, true, false,
+      { directOnline: true, online: true, available: false }],
+    ['treats an authenticated retained path as prior control evidence', { online: false, remoteControlEnabled: true }, true, undefined,
+      { directOnline: true, online: true, available: true }],
+    ['allows a freshly controllable peer to recover', { online: true, remoteControlEnabled: true }, false, false,
+      { directOnline: false, online: true, available: true }],
+  ] as const)('%s', (_name, snapshot, retained, previous, expected) => {
+    expect(resolveControllerPresence(snapshot, retained, previous)).toEqual(expected);
+  });
+
+
+  it.each([
+    ['healthy relay data path', { linkStatus: 'online' as const, linkReady: true, offlineDirect: false,
+      presenceAvailable: true, revoked: false, locallyDisabled: false }, true],
+    ['unknown presence', { linkStatus: 'online' as const, linkReady: true, offlineDirect: false,
+      presenceAvailable: undefined, revoked: false, locallyDisabled: false }, false],
+    ['explicit control-off', { linkStatus: 'online' as const, linkReady: true, offlineDirect: false,
+      presenceAvailable: false, revoked: false, locallyDisabled: false }, false],
+    ['incomplete link handshake', { linkStatus: 'online' as const, linkReady: false, offlineDirect: false,
+      presenceAvailable: true, revoked: false, locallyDisabled: false }, false],
+    ['connecting without retained direct', { linkStatus: 'connecting' as const, linkReady: true, offlineDirect: false,
+      presenceAvailable: true, revoked: false, locallyDisabled: false }, false],
+    ['retained offline direct path', { linkStatus: 'connecting' as const, linkReady: true, offlineDirect: true,
+      presenceAvailable: true, revoked: false, locallyDisabled: false }, true],
+    ['revoked target', { linkStatus: 'online' as const, linkReady: true, offlineDirect: false,
+      presenceAvailable: true, revoked: true, locallyDisabled: false }, false],
+    ['locally disabled target', { linkStatus: 'online' as const, linkReady: true, offlineDirect: false,
+      presenceAvailable: true, revoked: false, locallyDisabled: true }, false],
+  ] as const)('%s', (_name, proof, expected) => {
+    expect(isVerifiedControllerDataPath(proof)).toBe(expected);
+  });
+
+  it('reports direct readiness only for ordinary targets with a verified data path', () => {
+    expect(projectDirectDataDeviceIds(['verified', 'denied', 'share:guest'], id => id === 'verified'))
+      .toEqual(['verified']);
+  });
+
+
   it('冷启动时从目录初始化已在线桌面并触发一次词典握手', () => {
     const h = createHarness();
 

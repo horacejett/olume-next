@@ -180,6 +180,7 @@ export interface DeviceLinkState extends KeepAwakeState {
    * 「无响应」熔断中的目标设备(控制端本地判定;初值,后续变化走 RESPONSIVENESS_CHANGED
    * push)。presence 在线但连续 invoke 超时的弱网 / 对端卡死态。
    */
+  directDataDeviceIds?: string[];
   unresponsiveDeviceIds: string[];
   untrustedTransportDeviceIds?: string[];
 }

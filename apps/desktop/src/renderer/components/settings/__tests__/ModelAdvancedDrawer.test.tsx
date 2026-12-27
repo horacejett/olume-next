@@ -45,6 +45,7 @@ vi.mock('@/state/providerModelMemory', () => ({
 }));
 vi.mock('../ModelPriceOverrideDialog', () => ({ ModelPriceOverrideDialog: () => null }));
 import { ModelAdvancedDrawer } from '../ModelAdvancedDrawer';
+import { modelPricePresentation } from '@/lib/modelPriceFormat';
 import { setModelVisibility } from '@/state/modelVisibilityPrefs';
 import { setProviderModelEffort, getProviderModelEffort, clearProviderModelEffort } from '@/state/providerModelMemory';
 
@@ -792,4 +793,111 @@ it('keeps enterprise reference prices read-only in the model drawer', () => {
   expect(
     screen.queryByRole('button', { name: 'settings.providers.models.priceOverride.menu' }),
   ).toBeNull();
+});
+
+it.each([
+  { components: ['image'], label: 'newChat.modelSelector.displayPricing.roles.image.output', prefixes: [] },
+  { components: ['image', 'image'], label: 'newChat.modelSelector.displayPricing.roles.image.output', prefixes: [] },
+  { components: [undefined], label: 'settings.providers.models.advanced.price.output', prefixes: [] },
+  { components: ['future_kind'], label: 'settings.providers.models.advanced.price.output', prefixes: [] },
+  { components: ['text', 'image'], label: 'settings.providers.models.advanced.price.output', prefixes: ['text', 'image'] },
+  { components: ['image', undefined], label: 'settings.providers.models.advanced.price.output', prefixes: ['image'] },
+])('labels primary quotes without inferring a category: $components', ({ components, label, prefixes }) => {
+  draw({ ...model, currency: 'CNY', displayPricing: {
+    items: [{ label: 'Custom fee', price: 1, unit: 'request', quantity: 1 }],
+    summary: { output: components.map((component, index) => ({
+      price: 840 + index, unit: 'token', quantity: 1000000, tier: index === 0 ? 'HD' : '4K', component,
+    })) },
+  } });
+  const row = screen.getByText(label).parentElement!;
+  expect(row.textContent).toContain('¥840');
+  expect(row.textContent).toContain('HD');
+  expect(row.textContent).not.toContain('future_kind');
+  for (const component of ['text', 'image', 'audio', 'video']) {
+    const prefix = `newChat.modelSelector.displayPricing.components.${component}`;
+    expect(row.textContent?.includes(prefix)).toBe(prefixes.includes(component));
+  }
+});
+
+it.each([{ hasSummary: true, withNotes: true }, { hasSummary: true, withNotes: false }, { hasSummary: false, withNotes: false }])('keeps supplementary items when they do not match the summary: %j', ({ hasSummary, withNotes }) => {
+  const quote = { price: 0.02, unit: 'image', quantity: 1 };
+  const summary = { input: [quote, { price: 140, unit: 'character', quantity: 1000000 }],
+    output: [{ ...quote, price: 6, maxPrice: 10, tier: '480P/720P' }],
+    cacheRead: [quote], cacheWrite: [quote] };
+  draw({ ...model, currency: 'CNY', costDiscount: 0.2, displayPricing: {
+    items: [{ ...quote, label: 'Supplier-specific charge' }], ...(withNotes ? { notes: ['Provider billing condition'] } : {}),
+    ...(hasSummary ? { summary } : {}),
+  } });
+  expect(screen.getByText('Supplier-specific charge')).toBeTruthy();
+  if (withNotes) expect(screen.getByText('Provider billing condition')).toBeTruthy();
+  if (!hasSummary) {
+    expect(screen.queryByText('settings.providers.models.advanced.price.input')).toBeNull();
+    return;
+  }
+  const input = screen.getByText('settings.providers.models.advanced.price.input').parentElement!;
+  expect(input.textContent).toContain('¥0.016');
+  expect(input.textContent).not.toContain(' · ');
+  expect(input.textContent).toContain('¥112');
+  expect(input.querySelector('s')?.textContent).toBe('¥0.02');
+  const output = screen.getByText('settings.providers.models.advanced.price.output').parentElement!;
+  expect(screen.getByText('480P/720P')).toBeTruthy();
+  expect(output.textContent).toContain('¥4.8–¥8');
+  expect(output.querySelector('s')?.textContent).toBe('¥6–¥10');
+  expect(screen.getByText('settings.providers.models.advanced.price.cacheRead')).toBeTruthy();
+  expect(screen.getByText('settings.providers.models.advanced.price.cacheCreate')).toBeTruthy();
+  expect(output.compareDocumentPosition(screen.getByText('Supplier-specific charge')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it.each([false, true])('omits only a fully redundant supplementary table (notes=%s)', withNotes => {
+  const quote = { price: 140, unit: 'character', quantity: 1000000 };
+  draw({ ...model, currency: 'CNY', displayPricing: {
+    items: [{ ...quote, label: 'Text input' }], summary: { input: [quote] },
+    ...(withNotes ? { notes: ['Provider billing condition'] } : {}),
+  } });
+  expect(screen.getByText('settings.providers.models.advanced.price.input').parentElement!.textContent).toContain('¥140');
+  expect(screen.queryByText('Text input') !== null).toBe(withNotes);
+  expect(screen.queryByText('Provider billing condition') !== null).toBe(withNotes);
+});
+
+it.each([
+  { costDiscount: 0.4, pricing: 'summary', expected: '↓40%' },
+  { costDiscount: 0.4, pricing: 'table', expected: '↓40%' },
+  { costDiscount: 0.4, pricing: 'chat', expected: '↓40%' },
+  { costDiscount: 1, pricing: 'summary', expected: '↓100%' },
+  ...[undefined, 0, -0.1, 1.1, NaN].map(costDiscount => ({ costDiscount, pricing: 'summary', expected: null })),
+])('shows a discount row only for valid model discounts: %j', ({ costDiscount, pricing, expected }) => {
+  const quote = { price: 0.05, maxPrice: 0.2, unit: 'second', quantity: 1 };
+  draw({ ...model, currency: 'CNY', costDiscount,
+    ...(pricing === 'chat' ? {} : { displayPricing: {
+      items: [{ label: 'Generated video', price: 0.05, unit: 'second', quantity: 1 }],
+      ...(pricing === 'summary' ? { summary: { output: [quote] } } : {}),
+    } }),
+  });
+  const label = screen.queryByText('settings.providers.models.advanced.discount');
+  if (expected) {
+    expect(label?.parentElement?.textContent).toContain(expected);
+    if (pricing !== 'chat') {
+      expect(label!.compareDocumentPosition(screen.getByText('Generated video')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    if (pricing === 'summary') {
+      const outputRow = screen.getByText('settings.providers.models.advanced.price.output').parentElement!;
+      expect(outputRow.nextElementSibling).toBe(label!.parentElement);
+    }
+  } else expect(label).toBeNull();
+});
+
+it('retains the chat discount inferred from standard and effective prices', () => {
+  const primary = { ...model, cost: { input: 1.2, output: 6 } };
+  render(<ModelAdvancedDrawer
+    provider={{ ...provider, id: 'xd' }}
+    row={{ id: primary.id, name: primary.name, avail: ['codex'], byAgent: { codex: primary } }}
+    open onOpenChange={vi.fn()} onDisable={vi.fn()} disabled={false} paymentRequired={false}
+    pricePresentationOf={() => modelPricePresentation({
+      providerId: 'xd', modelId: primary.id, source: 'gateway', approximate: false,
+      currency: 'CNY', inputPerMtok: 2, outputPerMtok: 10,
+    }, primary.cost)}
+  />);
+  expect(screen.getByText('settings.providers.models.advanced.discount').parentElement?.textContent).toContain('↓40%');
+  const outputRow = screen.getByText('settings.providers.models.advanced.price.output').parentElement!;
+  expect(outputRow.nextElementSibling).toBe(screen.getByText('settings.providers.models.advanced.discount').parentElement);
 });

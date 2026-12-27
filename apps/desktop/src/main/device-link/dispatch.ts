@@ -2650,8 +2650,8 @@ export function deactivateController(
   return changed;
 }
 
-/** Relay 连接离开 online：清本连接代所有 active controller，但保留恢复意图。 */
-export function deactivateAllControllers(reason: string): void {
+/** 中转断开时保留仍有直连的控制端及其他设备的恢复意图。 */
+export function deactivateAllControllers(reason: string, keep?: (deviceId: string) => boolean): void {
   stopFilePeers();
   remoteDesktop.signalingLost();
   const controllerIds = new Set([
@@ -2664,10 +2664,11 @@ export function deactivateAllControllers(reason: string): void {
   ]);
   let changed = false;
   for (const deviceId of controllerIds) {
+    if (keep?.(deviceId)) continue;
     changed = deactivateControllerState(deviceId, undefined, undefined, true) || changed;
   }
   if (changed) {
-    log.info(`all active controllers deactivated (${reason}, count=${controllerIds.size})`);
+    log.info(`relay controllers deactivated (${reason}, count=${controllerIds.size})`);
     syncForwarding();
   }
 }

@@ -5012,6 +5012,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       controlledBy: Array<{ deviceId: string; name: string }>;
       revokedControllers: string[];
       disabledControlDeviceIds: string[];
+      directDataDeviceIds?: string[];
       unresponsiveDeviceIds: string[];
       untrustedTransportDeviceIds: string[];
     }> => ipcRenderer.invoke('device-link:get-state'),

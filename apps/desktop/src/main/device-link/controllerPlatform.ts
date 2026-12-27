@@ -60,3 +60,9 @@ export function getControllerPlatform(deviceId: string): string | undefined {
 export function clearControllerPlatforms(): void {
   platformByDevice.clear();
 }
+
+export function clearControllerPlatformsExcept(keep: (deviceId: string) => boolean): void {
+  for (const id of [...platformByDevice.keys()]) {
+    if (!keep(id)) platformByDevice.delete(id);
+  }
+}

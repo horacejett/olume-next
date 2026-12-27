@@ -12113,6 +12113,41 @@
     },
     "modelSelector": {
       "displayPricing": {
+        "components": {
+          "text": "文字",
+          "image": "图片",
+          "audio": "音频",
+          "video": "视频"
+        },
+        "roles": {
+          "text": {
+            "input": "文字输入",
+            "output": "文字输出",
+            "cacheRead": "文字缓存读取",
+            "cacheWrite": "文字缓存写入"
+          },
+          "image": {
+            "input": "图片输入",
+            "output": "图片输出",
+            "cacheRead": "图片缓存读取",
+            "cacheWrite": "图片缓存写入"
+          },
+          "audio": {
+            "input": "音频输入",
+            "output": "音频输出",
+            "cacheRead": "音频缓存读取",
+            "cacheWrite": "音频缓存写入"
+          },
+          "video": {
+            "input": "视频输入",
+            "output": "视频输出",
+            "cacheRead": "视频缓存读取",
+            "cacheWrite": "视频缓存写入"
+          }
+        },
+        "durationInput": "时长输入",
+        "durationOutput": "时长输出",
+        "million": "百万",
         "free": "免费",
         "estimated": "约 {{price}}",
         "startingAt": "{{price}} 起",
@@ -13969,6 +14004,8 @@
     },
     "remoteSession": {
       "syncHalted": "任务同步已暂停，请重新同步。",
+      "identityUntrusted": "这台设备未通过身份验证，已暂停同步。请检查设备的远程连接设置。",
+      "openRemoteSettings": "打开远程连接设置",
       "reconnecting": "与远程设备的连接中断，正在重连…",
       "hostOffline": "远程设备已离线，暂时无法同步",
       "degraded": "与远程设备的连接不稳定，正在自动重试…",

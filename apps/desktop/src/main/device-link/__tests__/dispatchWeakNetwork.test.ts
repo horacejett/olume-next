@@ -817,6 +817,16 @@ describe('[6] active controller 生命周期与故障半径', () => {
     controllerB.stop();
   });
 
+  it('retains a verified direct controller while disconnecting relay-only peers', () => {
+    subscriptions.subscribe('ctrl-a', ['session:a'], 'A', ['cap-a']);
+    subscriptions.subscribe('ctrl-b', ['session:b'], 'B', ['cap-b']);
+    deactivateAllControllers('relay-disconnected', id => id === 'ctrl-b');
+    expect(__testing.getActiveControllers().map(item => item.deviceId)).toEqual(['ctrl-b']);
+    expect(subscriptions.getKnownControllersForTopic('session:a')).toEqual(['ctrl-a']);
+    deactivateAllControllers('shutdown');
+    expect(__testing.getActiveControllers()).toEqual([]);
+  });
+
   it('relay 断开清空所有 active projection，但保留 remembered topics/capabilities', () => {
     subscriptions.subscribe('ctrl-a', ['session:a'], 'A', ['cap-a']);
     subscriptions.subscribe('ctrl-b', ['fs-watch:/repo'], 'B', ['cap-b']);

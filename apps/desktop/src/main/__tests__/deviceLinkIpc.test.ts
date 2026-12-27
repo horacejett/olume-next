@@ -559,6 +559,31 @@ describe('device-link IPC handlers', () => {
     expect(deps.forgetLastKnownDeviceName).not.toHaveBeenCalled();
   });
 
+  it('projects a retained direct path without overriding an explicit disable, failed trust or local control policy', async () => {
+    const base = makeDeps().getState();
+    const peers = ['direct', 'disabled', 'untrusted', 'off', 'relay-only'];
+    const raw = peers.map(deviceId => ({
+      deviceId, name: deviceId, online: deviceId === 'off', remoteControlEnabled: false,
+      isSelf: false, platform: 'darwin', busy: false,
+    }));
+    const deps = makeDeps({
+      getState: () => ({
+        ...base, linkStatus: 'connecting', directDataDeviceIds: peers.slice(0, -1),
+        disabledControlDeviceIds: ['disabled'], untrustedTransportDeviceIds: ['untrusted'],
+      }),
+      apiFetch: vi.fn().mockResolvedValue({ devices: raw }),
+    });
+    const { devices } = await handleListDevices(deps);
+    expect(devices.map(d => [d.deviceId, d.online, d.remoteControlEnabled, d.controlEnabled])).toEqual([
+      ['direct', true, true, true],
+      ['disabled', false, false, false],
+      ['untrusted', false, false, true],
+      ['off', true, false, true],
+      ['relay-only', false, false, true],
+    ]);
+    expect(raw[0].online).toBe(false);
+  });
+
   it('listDevices:缓存服务端返回的有效设备名', async () => {
     const rememberLastKnownDeviceName = vi.fn(async () => true);
     const deps = makeDeps({

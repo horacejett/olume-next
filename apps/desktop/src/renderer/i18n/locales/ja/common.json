@@ -12113,6 +12113,41 @@
     },
     "modelSelector": {
       "displayPricing": {
+        "components": {
+          "text": "テキスト",
+          "image": "画像",
+          "audio": "音声",
+          "video": "動画"
+        },
+        "roles": {
+          "text": {
+            "input": "テキスト入力",
+            "output": "テキスト出力",
+            "cacheRead": "テキストキャッシュ読み取り",
+            "cacheWrite": "テキストキャッシュ書き込み"
+          },
+          "image": {
+            "input": "画像入力",
+            "output": "画像出力",
+            "cacheRead": "画像キャッシュ読み取り",
+            "cacheWrite": "画像キャッシュ書き込み"
+          },
+          "audio": {
+            "input": "音声入力",
+            "output": "音声出力",
+            "cacheRead": "音声キャッシュ読み取り",
+            "cacheWrite": "音声キャッシュ書き込み"
+          },
+          "video": {
+            "input": "動画入力",
+            "output": "動画出力",
+            "cacheRead": "動画キャッシュ読み取り",
+            "cacheWrite": "動画キャッシュ書き込み"
+          }
+        },
+        "durationInput": "入力時間",
+        "durationOutput": "出力時間",
+        "million": "100万",
         "free": "無料",
         "estimated": "約 {{price}}",
         "startingAt": "{{price}} から",
@@ -13969,6 +14004,8 @@
     },
     "remoteSession": {
       "syncHalted": "このタスクを同期できないため、自動再試行を一時停止しています",
+      "identityUntrusted": "このデバイスの本人確認に失敗したため、同期を一時停止しました。デバイスのリモート接続設定を確認してください。",
+      "openRemoteSettings": "リモート接続設定を開く",
       "reconnecting": "被制御デバイスとの接続が切れました。再接続中…",
       "hostOffline": "被制御デバイスがオフラインのため、現在は同期できません",
       "degraded": "被制御デバイスとの接続が不安定です。自動的に再試行中…",

@@ -489,8 +489,7 @@ export function useRemoteSessionSync(
       recovery.invalidate(canRead());
       if (canRead()) recovery.request(true);
     });
-    const offStatus = window.electronAPI.deviceLink.onStatusChanged((event) => {
-      const p: typeof event & { dataPathChangedDeviceId?: string; directDataDeviceIds?: readonly string[] } = event;
+    const offStatus = window.electronAPI.deviceLink.onStatusChanged((p) => {
       if (isSharedTaskPeer(deviceId)) return;
       if (p.dataPathChangedDeviceId && p.dataPathChangedDeviceId !== deviceId) return;
       const online = p.status === 'online' || p.directDataDeviceIds?.includes(deviceId) === true;

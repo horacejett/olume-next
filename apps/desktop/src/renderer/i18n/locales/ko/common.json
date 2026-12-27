@@ -12114,6 +12114,41 @@
     },
     "modelSelector": {
       "displayPricing": {
+        "components": {
+          "text": "텍스트",
+          "image": "이미지",
+          "audio": "오디오",
+          "video": "동영상"
+        },
+        "roles": {
+          "text": {
+            "input": "텍스트 입력",
+            "output": "텍스트 출력",
+            "cacheRead": "텍스트 캐시 읽기",
+            "cacheWrite": "텍스트 캐시 쓰기"
+          },
+          "image": {
+            "input": "이미지 입력",
+            "output": "이미지 출력",
+            "cacheRead": "이미지 캐시 읽기",
+            "cacheWrite": "이미지 캐시 쓰기"
+          },
+          "audio": {
+            "input": "오디오 입력",
+            "output": "오디오 출력",
+            "cacheRead": "오디오 캐시 읽기",
+            "cacheWrite": "오디오 캐시 쓰기"
+          },
+          "video": {
+            "input": "동영상 입력",
+            "output": "동영상 출력",
+            "cacheRead": "동영상 캐시 읽기",
+            "cacheWrite": "동영상 캐시 쓰기"
+          }
+        },
+        "durationInput": "입력 길이",
+        "durationOutput": "출력 길이",
+        "million": "100만",
         "free": "무료",
         "estimated": "약 {{price}}",
         "startingAt": "{{price}}부터",
@@ -13970,6 +14005,8 @@
     },
     "remoteSession": {
       "syncHalted": "이 작업을 동기화할 수 없어 자동 재시도를 일시 중지했습니다",
+      "identityUntrusted": "이 기기의 신원 확인에 실패해 동기화가 일시 중지되었습니다. 기기의 원격 연결 설정을 확인하세요.",
+      "openRemoteSettings": "원격 연결 설정 열기",
       "reconnecting": "원격 기기와 연결이 끊겼습니다. 다시 연결 중…",
       "hostOffline": "원격 기기가 오프라인이라 지금은 동기화할 수 없습니다",
       "degraded": "원격 기기와 연결이 불안정합니다. 자동으로 다시 시도 중…",
