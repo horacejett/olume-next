@@ -165,3 +165,57 @@ test("切入话题模式后，旧端不能再向主线分工卡补发消息，�
   expect((await finish(h, run)).status).toBe(200);
   validateState(await stored(h));
 });
+
+test("普通群 BOT 跟帖开关只影响新发言，不挪动排队、在途任务或话题内追问", async () => {
+  const { h, bot, room } = await guestFixture({ ...enabled, groupBotReplyInThread: true });
+  const { change, snapshot, post, route } = api(h, room);
+  const run = async () => (await claim(h, bot, "one:a")).data.execution as unknown as Execution;
+  const target = { mentions: [bot] };
+  const main = (await post(target)).data.id;
+  expect((await change({ botReplyInThread: "true" })).status).toBe(400);
+  expect((await change({ botReplyInThread: true }, "two:a")).status).toBe(403);
+  expect((await change({ botReplyInThread: true })).data).toMatchObject({ bot_reply_in_thread: true });
+  const root = (await post(target)).data.id;
+  const mainRun = await run();
+  const rootRun = await run();
+  expect(mainRun).toMatchObject({ source_message_id: main, target_thread_root_id: null });
+  expect(rootRun).toMatchObject({ source_message_id: root, target_thread_root_id: root });
+  expect((await change({ botReplyInThread: false })).status).toBe(200);
+  expect((await h.call(route + "/messages/" + root + "/continue", "POST", {
+    operationId: randomUUID(),
+  })).data.error.code).toBe("EXECUTION_BUSY");
+  for (const task of [mainRun, rootRun]) expect((await finish(h, task, "one:a")).status).toBe(200);
+  const question = (await post({ ...target, threadRootId: root })).data.id;
+  const follow = await run();
+  expect(follow).toMatchObject({ source_message_id: question, target_thread_root_id: root });
+  expect((await finish(h, follow, "one:a")).status).toBe(200);
+  expect((await snapshot()).room).not.toHaveProperty("chat_mode");
+  const history = (await h.call(route + "/messages?threadRootId=" + root)).data;
+  expect(history).toContainEqual(expect.objectContaining({ authorId: bot, threadRootId: root }));
+  const state = await stored(h);
+  validateState(state);
+  group(state, room).executions.find(e => e.id === rootRun.id)!.target_thread_root_id = main;
+  expect(() => validateState(state)).toThrow();
+});
+
+test("延期轮次在收信时固定跟帖位置，回退后保留已有设置，可解除但不能重新启用", async () => {
+  const { h, bot, room } = await guestFixture({ groupSingleSpeaker: true, groupBotReplyInThread: true });
+  const { change, post } = api(h, room);
+  expect((await change({ botReplyInThread: true })).status).toBe(200);
+  const deferred = (await post({ mentions: [bot], deferExecution: true })).data.id;
+  await h.close();
+  const back = await harness(h.root, { groupSingleSpeaker: true });
+  expect((await back.call("/me")).data).not.toHaveProperty("capabilities.groupBotReplyInThread");
+  const fallback = api(back, room);
+  const second = (await fallback.post({ mentions: [bot] })).data.id;
+  expect((await fallback.change({ botReplyInThread: false })).status).toBe(200);
+  expect((await fallback.change({ botReplyInThread: true })).status).toBe(501);
+  const active = (await claim(back, bot, "one:a")).data.execution as unknown as Execution;
+  expect(active).toMatchObject({ source_message_id: second, target_thread_root_id: second });
+  expect((await finish(back, active, "one:a")).status).toBe(200);
+  back.advance(125000);
+  const released = (await claim(back, bot, "one:a")).data.execution as unknown as Execution;
+  expect(released).toMatchObject({ source_message_id: deferred, target_thread_root_id: deferred });
+  expect((await finish(back, released, "one:a")).status).toBe(200);
+  validateState(await stored(back));
+});

@@ -9,7 +9,7 @@ import type {
   RequesterAuthorization,
 } from "./state.ts";
 import { resolveBotGroupEffectiveThreadRootId } from "./upstream/topicMode.ts";
-import { executionTarget } from "./threads.ts";
+import { executionTarget, isThreadRoot } from "./threads.ts";
 import { joinedTrigger } from "./memberJoined.ts";
 import { planOpen, planRows } from "./plans.ts";
 import { groupMember } from "./groups.ts";
@@ -67,6 +67,11 @@ interface StartOptions {
   sequential?: boolean;
   requesterAuthorization?: RequesterAuthorization;
 }
+function repliesUnderSource(room: GroupRoom, source: Message) {
+  return room.bot_reply_in_thread && source.origin === "user" && source.entry_mode !== "topic" &&
+    isThreadRoot(source);
+}
+
 export function createGroupRounds({
   now,
   bot,
@@ -199,7 +204,7 @@ export function createGroupRounds({
     if (
       !source.threadRootId &&
       source.origin === "user" && source.entry_mode !== "topic" &&
-      round.singleSpeaker && !independent &&
+      round.singleSpeaker && !independent && !round.replyInThread &&
       releaseDiscussion?.(o, r, round, eligible)
     )
       return;
@@ -212,8 +217,9 @@ export function createGroupRounds({
         conversation_id: r.id,
         source_message_id: source.id,
         // 目标随源消息固定，切换群模式或锁定均不改变已接单的交付位置。
-        ...(topicMode || r.chat_mode ? {
+        ...(topicMode || r.chat_mode || round.replyInThread ? {
           target_thread_root_id: resolveBotGroupEffectiveThreadRootId({
+            targetThreadRootId: round.replyInThread ? source.id : undefined,
             chatMode: source.entry_mode, sourceMessageId: source.id, sourceThreadRootId: source.threadRootId,
           }),
         } : {}),
@@ -295,6 +301,7 @@ export function createGroupRounds({
     const round: GroupRound = {
       id: randomUUID(),
       sourceId: source.id,
+      ...(repliesUnderSource(r, source) ? { replyInThread: true } : {}),
       botIds,
       ...(source.authorId !== o.human.id && botIds.length > external.length
         ? { hostBotOwnerAuthorization: ownerAuthorization(o, r, o.human.id) }
@@ -446,14 +453,10 @@ export function createGroupRounds({
       schedule(o, r, round);
       return round;
     }
+    const target = source.entry_mode === "topic" || repliesUnderSource(r, source) ? source.id : source.threadRootId;
     requireValue(
-      !r.executions.some(
-        (e) =>
-          active(e) &&
-          !e.plan_id &&
-          executionTarget(r, e) ===
-            (source.entry_mode === "topic" ? source.id : source.threadRootId),
-      ),
+      !r.executions.some(e => active(e) && !e.plan_id &&
+        (e.source_message_id === source.id || executionTarget(r, e) === target)),
       409,
       (source.revision ?? 1) > 1 ? "DISCUSSION_ACTIVE" : "EXECUTION_BUSY",
     );

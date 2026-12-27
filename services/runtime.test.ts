@@ -114,7 +114,7 @@ test('独立 BOT 授权不可用时账户仍能登录且不会抢占 BOT 存储'
   await expect(access(path.join(f.root, 'companions'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
-test.each(['json', 'sqlite'] as const)('BOT 切出、单独恢复及 %s 回退使用同一份已提交数据', async (storage) => {
+async function isolatedBot(storage: 'json' | 'sqlite') {
   const first = await fixture();
   const alice = await first.login('alice', 'isolated-bot-alice');
   const me = await (await first.request('/v1/me', alice.accessToken)).json();
@@ -135,24 +135,33 @@ test.each(['json', 'sqlite'] as const)('BOT 切出、单独恢复及 %s 回退�
   const account = await fixture(first.root, false, undefined, { botAuthBridge: { key, port: 0 } });
   const bridge = account.runtime.botAuthServer?.address();
   if (!bridge || typeof bridge === 'string') throw new Error('授权桥未开始监听');
-  const openWorker = async () => {
+  const openWorker = async (features: Pick<Parameters<typeof createBotWorker>[0],
+    'groupSlowmode' | 'groupTopicMode' | 'groupBotReplyInThread' | 'independentReplies'> = {}) => {
     const worker = await createBotWorker({
       port: 0, region: 'cn', publicBaseUrl: account.config.publicUrl, dataDirectory: await realpath(workerPath),
       authorization: createScopedBotWorkerAuthorization(createBotAuthClient({ key, port: bridge.port }), botOwnerKey),
-      storageEngine: storage === 'sqlite' ? 'sqlite' : undefined,
+      ...features, storageEngine: storage === 'sqlite' ? 'sqlite' : undefined,
     });
     cleanup.push(() => worker.close());
     return worker;
   };
-  const request = (worker: Awaited<ReturnType<typeof openWorker>>, route: string, body?: unknown) => {
+  const request = (worker: Awaited<ReturnType<typeof openWorker>>, route: string, body?: unknown,
+    { actor, token = alice.accessToken, method = body === undefined ? 'GET' : 'POST' }: {
+      actor?: string; token?: string; method?: string;
+    } = {}) => {
     const address = worker.server.address();
     if (!address || typeof address === 'string') throw new Error('BOT 未开始监听');
     return fetch(`http://127.0.0.1:${address.port}${route}`, {
-      method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(5000),
-      headers: { Authorization: `Bearer ${alice.accessToken}`, 'Content-Type': 'application/json' },
+      method, signal: AbortSignal.timeout(5000),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(actor ? { 'X-Chat-Actor': actor } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   };
+  return { first, alice, me, bot, group, account, openWorker, request, embeddedPath, workerPath };
+}
+
+test.each(['json', 'sqlite'] as const)('BOT 切出、单独恢复及 %s 回退使用同一份已提交数据', async (storage) => {
+  const { first, alice, me, group, account, openWorker, request, embeddedPath, workerPath } = await isolatedBot(storage);
   const worker = await openWorker();
   expect((await request(worker, '/readyz')).status).toBe(200);
   expect((await (await request(worker, '/v1/me')).json()).actor.id).toBe(me.actor.id);
@@ -198,6 +207,54 @@ test.each(['json', 'sqlite'] as const)('BOT 切出、单独恢复及 %s 回退�
   expect(media.status).toBe(200);
   const link = new URL((await media.json()).url);
   expect(await (await reverted.http(link.pathname + link.search)).text()).toBe('hello');
+});
+
+test('真实登录与授权桥串联双账号群发言、独立 BOT 认领、跨端限频和同库回退', async () => {
+  const { account, bot, group, openWorker, request } = await isolatedBot('sqlite');
+  const bob = await account.login('bob', 'independent-bob');
+  const phone = await account.login('bob', 'independent-bob-mobile');
+  const worker = await openWorker({
+    groupSlowmode: true, groupTopicMode: true, groupBotReplyInThread: true, independentReplies: true,
+  });
+  const room = '/v1/conversations/' + group.id;
+  const bobClient = { token: bob.accessToken };
+  const mobile = { token: phone.accessToken };
+  const patch = { method: 'PATCH' };
+  const botClient = { actor: bot.id };
+  const op = () => ({ operationId: randomUUID() });
+  const message = () => ({ ...op(), independentReplies: true, mentions: [bot.id], content: [{ type: 'text', text: '核对排期' }] });
+  expect((await request(worker, '/v1/actors/' + bot.id, {
+    homeDeviceId: 'isolated-bot-alice', expectedHomeDeviceId: null,
+  }, patch)).status).toBe(200);
+  const invite = await (await request(worker, room + '/invite-links', op())).json();
+  expect((await request(worker, '/v1/invite-links/accept', { ...op(), token: invite.token }, bobClient)).status).toBe(200);
+  const { room: current } = await (await request(worker, room + '/snapshot')).json();
+  const setting = { ...op(), expectedRevision: current.revision, botReplyInThread: true, slowmodeSeconds: 300 };
+  expect((await request(worker, room, setting, { ...patch, ...bobClient })).status).toBe(403);
+  expect((await request(worker, room, setting, patch)).status).toBe(200);
+  const first = await (await request(worker, room + '/messages', message(), bobClient)).json();
+  expect(first.id).toBeTypeOf('string');
+  const limited = await request(worker, room + '/messages', message(), mobile);
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toMatchObject({ error: { code: 'SLOWMODE_LIMITED', details: { scope: 'message' } } });
+  const executorId = 'independent-runtime';
+  const claim = { ...op(), executorId, accessPolicyVersion: 1, planVersion: 1 };
+  const { execution } = await (await request(worker, '/v1/executions/claim', claim, botClient)).json();
+  expect(execution).toMatchObject({ source_message_id: first.id, target_thread_root_id: first.id, access_mode: 'chat' });
+  const answer = { ...op(), executorId, epoch: execution.epoch, action: 'complete', content: [{ type: 'text', text: '已确认' }] };
+  expect((await request(worker, room + '/executions/' + execution.id, answer, botClient)).status).toBe(200);
+  await worker.close();
+
+  const fallback = await openWorker();
+  const me = await (await request(fallback, '/v1/me', undefined, mobile)).json();
+  expect(me.capabilities).not.toHaveProperty('groupBotReplyInThread');
+  expect(me.capabilities).not.toHaveProperty('groupSlowmode');
+  const read = () => request(fallback, room + '/messages?threadRootId=' + first.id, undefined, mobile);
+  expect(await (await read()).json()).toContainEqual(expect.objectContaining({ authorId: bot.id, threadRootId: first.id }));
+  expect((await request(fallback, room + '/messages', { ...op(), content: message().content }, mobile)).status).toBe(429);
+  await account.request('/api/auth/logout', phone.accessToken, { refreshToken: phone.refreshToken });
+  expect((await read()).status).toBe(401);
+  expect((await request(fallback, room + '/snapshot', undefined, bobClient)).status).toBe(200);
 });
 
 test('统一云入口使用显式 H5 回跳配置，转发头不能选择其他回跳', async () => {

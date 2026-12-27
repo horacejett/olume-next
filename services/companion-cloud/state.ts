@@ -161,6 +161,8 @@ export interface GroupMember {
   groupAvatar?: string | null;
 }
 export interface GroupRound {
+  /** 按收信时的普通群设置冻结新回复位置，包括尚未下发的延迟轮次。 */
+  replyInThread?: true;
   /** 延期期间尚无执行可核对 access_revision，单独保留发起时的伙伴权限版本。 */
   deferredAccessRevisions?: Record<string, number>;
   /** 访客请求宿主的伙伴时，同一轮的本地伙伴共用宿主原始证明。 */
@@ -229,6 +231,7 @@ export interface ThreadRead {
   following: boolean;
 }
 export interface GroupRoom extends RoomBase {
+  bot_reply_in_thread?: boolean;
   slowmode_seconds?: number;
   topic_post_slowmode_seconds?: number;
   chat_mode?: BotGroupChatMode;
@@ -717,6 +720,8 @@ export function validateState(value: unknown): void {
         const admissions = new Set<string>();
         let lastMode: BotGroupChatMode | undefined;
         let lastModeSeq: string | undefined;
+        if (room.bot_reply_in_thread !== undefined)
+          requireValue(room.kind === "group" && typeof room.bot_reply_in_thread === "boolean");
         for (const seconds of [room.slowmode_seconds, room.topic_post_slowmode_seconds]) {
           if (seconds === undefined) continue;
           integer(seconds);
@@ -983,6 +988,11 @@ export function validateState(value: unknown): void {
                 (id) => roomActors.has(id) && !humanIds.has(id),
               ),
             );
+            if (round.replyInThread !== undefined) {
+              const source = messages.get(String(round.sourceId))!;
+              requireValue(round.replyInThread === true && source.origin === "user" &&
+                source.threadRootId === null && source.entry_mode !== "topic");
+            }
             if (round.deferredAccessRevisions !== undefined) {
               const revisions = record(round.deferredAccessRevisions);
               requireValue(Object.keys(revisions).length === rows(round.botIds).length);
@@ -1275,6 +1285,7 @@ export function validateState(value: unknown): void {
               );
           } else requireValue(source?.seq === execution.context_seq);
           const expectedTarget = resolveBotGroupEffectiveThreadRootId({
+            targetThreadRootId: rounds.get(String(execution.roundId))?.replyInThread ? String(source.id) : undefined,
             chatMode: source.entry_mode as BotGroupChatMode | undefined, sourceMessageId: String(source.id),
             sourceThreadRootId: source.threadRootId as string | null,
           });

@@ -232,6 +232,7 @@ export interface ModelFeatures {
   /** 兼容入口始终遵守已生效的权限和锁，仅显式开启才允许新设规则。 */
   groupTopicMode?: boolean;
   groupSlowmode?: boolean;
+  groupBotReplyInThread?: boolean;
 }
 
 export function createModel(
@@ -252,6 +253,7 @@ export function createModel(
   const joinReadOnly = features.groupJoinControl === "existing" && !!readAccountAuthorization;
   const joinControl = joinReadOnly || (features.groupJoinControl === true && !!readAccountAuthorization);
   const memberInvites = joinControl && !joinReadOnly && features.groupMemberInvites === true;
+  const botReplyInThreadEnabled = singleSpeaker && features.groupBotReplyInThread === true;
   const slowmode = features.groupSlowmode === true;
   const topicMode = singleSpeaker && features.groupTopicMode === true;
   const acceptIndependent = topicMode || (singleSpeaker && (features.independentReplies === true || features.independentReplies === "accept"));
@@ -1748,7 +1750,7 @@ export function createModel(
             if (parts.length === 2 && method === "PATCH") {
               const {
                 joinVerification, memberInvitePermission, allowMemberInvites, avatar, chatMode, topicPostPermission,
-                slowmodeSeconds, topicPostSlowmodeSeconds, ...patch
+                slowmodeSeconds, topicPostSlowmodeSeconds, botReplyInThread, ...patch
               } = b;
               if (joinVerification !== undefined || settingInvitePermission)
                 requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
@@ -1761,6 +1763,13 @@ export function createModel(
                 patch,
                 (id) => memberIdentity(state, o, r, id).actor,
               );
+              if (botReplyInThread !== undefined) {
+                requireValue(a.kind === "human", 403, "ADMIN_REQUIRED");
+                requireValue(botReplyInThreadEnabled || (r.bot_reply_in_thread && botReplyInThread === false),
+                  501, "UNSUPPORTED_CAPABILITY");
+                requireValue(typeof botReplyInThread === "boolean");
+                r.bot_reply_in_thread = botReplyInThread;
+              }
               const changingSlowmode = slowmodeSeconds !== undefined || topicPostSlowmodeSeconds !== undefined;
               if (changingSlowmode) changeSlowmode(r, a, slowmode, slowmodeSeconds, topicPostSlowmodeSeconds);
               const card = changeTopicMode(r, a, topicMode, chatMode, topicPostPermission);
@@ -1778,7 +1787,7 @@ export function createModel(
                 groupRounds(state).cancel(o, r);
                 plans(state).maintain(o, r);
               }
-              notice(o, r, changingSlowmode || chatMode !== undefined || topicPostPermission !== undefined
+              notice(o, r, changingSlowmode || botReplyInThread !== undefined || chatMode !== undefined || topicPostPermission !== undefined
                 ? "conversation.updated" : "conversation.changed", r.id, {});
               return roomView(o, r);
             }
@@ -2722,6 +2731,7 @@ export function createModel(
           ...(media ? { groupMemberAvatar: 1 } : {}),
           ...(features.groupAvatar && media ? { groupAvatar: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
+          ...(botReplyInThreadEnabled ? { groupBotReplyInThread: 1 } : {}),
           ...(slowmode ? { groupSlowmode: 1 } : {}),
           ...(topicMode ? { groupTopicMode: 1, groupTopicLock: 1 } : {}),
           ...(acceptIndependent && features.independentReplies === true ? { independentReplies: 1 } : {}),

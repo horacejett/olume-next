@@ -24,10 +24,11 @@ async function workerFixture() {
   migrateBotStorage("import", dataDirectory);
   const open = async (
     groupJoinControl = true, groupMemberInvites = true,
-    independentReplies: boolean | "accept" = false, groupTopicMode = false, groupSlowmode = false,
+    independentReplies: boolean | "accept" = false,
+    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread"> = {},
   ) => {
     const worker = await createBotWorker({
-      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, groupTopicMode, groupSlowmode, authorization: bridge.options,
+      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, ...settings, authorization: bridge.options,
       port: 0, storageEngine: "sqlite", region: "cn",
     });
     cleanups.push(worker.close);
@@ -511,7 +512,7 @@ test.skipIf(!source)("v206 桌面与手机共用话题、锁与标题，SQLite �
   const { guest, token, room, id, human, close, open } = await workerFixture();
   await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
   await close();
-  const next = await open(true, true, "accept", true);
+  const next = await open(true, true, "accept", { groupTopicMode: true });
   const caps = chatGroupCapabilities(await next.host("/me"));
   expect(caps).toMatchObject({ supportsTopicMode: true, supportsTopicLock: true, independentReplies: false });
   const snapshot = () => next.host(room + "/snapshot");
@@ -544,7 +545,7 @@ test.skipIf(!source)("v206 桌面与手机共用话题、锁与标题，SQLite �
   await expect(legacy.send(id, { ...reply, clientId: randomUUID() })).rejects.toThrow("TOPIC_LOCKED");
   await back.close();
 
-  const restored = await open(true, true, "accept", true);
+  const restored = await open(true, true, "accept", { groupTopicMode: true });
   const admin = createChatServerClient(restored.host);
   const current = await admin.groupSettings(id);
   await admin.manageGroup(id, human, {
@@ -560,7 +561,7 @@ test.skipIf(!source)("v206 双端设置与限频解析，SQLite 同库重启、�
   const { guest, token, room, id, human, close, open } = await workerFixture();
   await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
   await close();
-  const next = await open(true, true, "accept", true, true);
+  const next = await open(true, true, "accept", { groupTopicMode: true, groupSlowmode: true });
   const caps = chatGroupCapabilities(await next.host("/me"));
   expect(caps.supportsSlowmode).toBe(true);
   const snapshot = () => next.host(room + "/snapshot");
@@ -610,9 +611,48 @@ test.skipIf(!source)("v206 双端设置与限频解析，SQLite 同库重启、�
   await expect(change(0)).resolves.toHaveProperty("slowmode_seconds", 0);
   await back.close();
 
-  const restored = await open(true, true, "accept", true, true);
+  const restored = await open(true, true, "accept", { groupTopicMode: true, groupSlowmode: true });
   const client = createChatServerClient(restored.guest);
   await client.groupSettings(id);
   await expect(client.send(id, { ...reply, clientId: randomUUID() })).resolves.toHaveProperty("id");
   await expect(client.send(id, { ...text, clientId: randomUUID() })).rejects.toThrow("SLOWMODE_LIMITED");
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面开启普通群 BOT 跟帖、手机发问后关闭跟帖并从原话题读取在途交付", async () => {
+  const { createChatGroupManagement, chatGroupCapabilities, createChatServerClient } = await groupClients();
+  const { open, close, id, room, human, bot, token, guest } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  await close();
+  const current = await open(true, true, true, { groupBotReplyInThread: true });
+  const caps = chatGroupCapabilities(await current.host("/me"));
+  expect(caps.supportsBotReplyInThread).toBe(true);
+  const snapshot = () => current.host(room + "/snapshot");
+  const desktop = createChatGroupManagement({
+    request: current.host, selfId: () => human, recentSnapshot: snapshot, capabilities: () => caps,
+  });
+  await desktop.prepareUpdate({ groupId: id, botReplyInThread: true })(await snapshot());
+  const mobile = createChatServerClient(current.guest);
+  expect((await mobile.groupSettings(id)).snapshot.room.bot_reply_in_thread).toBe(true);
+  expect(mobile.lifecycleCapabilities().supportsBotReplyInThread).toBe(true);
+  const source = await mobile.send(id, {
+    text: "检查结果", mentions: { botIds: [bot], all: false }, clientId: randomUUID(),
+  });
+  const executorId = "synthetic-host";
+  const claim = { operationId: randomUUID(), executorId, accessPolicyVersion: 1 };
+  const { execution } = await current.host<{ execution: { id: string; epoch: number } }>("/executions/claim", "POST", claim, bot);
+  expect(execution).toMatchObject({ source_message_id: source.id, target_thread_root_id: source.id });
+  const admin = createChatServerClient(current.host);
+  const settings = await admin.groupSettings(id);
+  await admin.manageGroup(id, human, {
+    type: "update", expectedRevision: settings.snapshot.room.revision, botReplyInThread: false,
+  }, randomUUID());
+  await current.host(room + "/executions/" + execution.id, "POST", {
+    operationId: randomUUID(), executorId, epoch: execution.epoch, action: "complete",
+    content: [{ type: "text", text: "分组完成" }],
+  }, bot);
+  const thread = await mobile.load(id, undefined, source.id);
+  expect(thread.messages).toContainEqual(expect.objectContaining({ authorId: bot, threadRootId: source.id }));
+  const main = await mobile.load(id);
+  expect(main.messages).not.toContainEqual(expect.objectContaining({ authorId: bot }));
+  expect(main.messages).toContainEqual(expect.objectContaining({ id: source.id, replyCount: 1 }));
 }, 30_000);
