@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { app } from 'electron';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull } from 'drizzle-orm';
 import { portableBotAvatarOrFallback, BOT_AVATAR_MAX_BYTES } from '../../shared/botAvatarValue.js';
 import type { DeviceLinkDeviceView } from '../../shared/deviceLinkIpc.js';
 import { activeOwnerScopeKey, ownerScopedUserDataPath } from '../appSessionState.js';
@@ -29,7 +29,8 @@ import type { TeammateTodo } from '@cindy/maker-shared/teammate-todo';
 import { portableTodo, travellingTodos } from './travel.js';
 import type { CompanionMaterializeHost } from './materialize.js';
 import { companionHomes } from './homes.js';
-import { COMPANION_HISTORY_CLIENT_PREFIX, type CompanionMirrorCursor, type CompanionMirrorRow } from './mirror.js';
+import { readLatestMirrorRows, readMirrorRowsAfter } from './hostCore.js';
+export { readLatestMirrorRows, readMirrorRowsAfter } from './hostCore.js';
 import type { CompanionCloudHost } from './runtime.js';
 import { createCompanionCloudState } from './state.js';
 import type { CompanionLog } from './types.js';
@@ -256,31 +257,7 @@ function createMaterializer(input: {
   };
 }
 
-const mirrorColumns = {
-  id: messages.id, clientId: messages.clientId, role: messages.role, content: messages.content,
-  agentMeta: messages.agentMeta, createdAt: messages.createdAt,
-};
-const visibleRows = (sessionId: string) => and(eq(messages.sessionId, sessionId), isNull(messages.rewindAt),
-  inArray(messages.role, ['user', 'assistant']));
-
-export async function readMirrorRowsAfter(sessionId: string, cursor: CompanionMirrorCursor, limit: number): Promise<CompanionMirrorRow[]> {
-  return getDbClient().drizzle.select(mirrorColumns).from(messages)
-    .where(and(visibleRows(sessionId),
-      sql`substr(${messages.clientId}, 1, ${COMPANION_HISTORY_CLIENT_PREFIX.length}) <> ${COMPANION_HISTORY_CLIENT_PREFIX}`,
-      or(gt(messages.createdAt, cursor.createdAt),
-      and(eq(messages.createdAt, cursor.createdAt), gt(messages.id, cursor.id)))))
-    .orderBy(asc(messages.createdAt), asc(messages.id)).limit(limit);
-}
-
-export async function readLatestMirrorRows(sessionId: string, limit: number,
-  options: { excludeClientIdPrefix?: string } = {}): Promise<CompanionMirrorRow[]> {
-  const prefix = options.excludeClientIdPrefix;
-  return getDbClient().drizzle.select(mirrorColumns).from(messages)
-    .where(prefix ? and(visibleRows(sessionId), or(isNull(messages.clientId), sql`substr(${messages.clientId}, 1, ${prefix.length}) <> ${prefix}`)) : visibleRows(sessionId))
-    .orderBy(desc(messages.createdAt), desc(messages.id)).limit(limit);
-}
-
-/** One random id per Cindy installation (userData), so two installs on one computer can tell themselves apart. */
+/** One random id per OLUME installation (userData), so two installs on one computer can tell themselves apart. */
 export function companionInstallationId(): string {
   const file = path.join(app.getPath('userData'), 'companion-installation-id');
   try {
