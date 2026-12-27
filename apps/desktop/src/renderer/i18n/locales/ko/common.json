@@ -4173,6 +4173,9 @@
             "deprecated": "더 이상 권장하지 않음",
             "retired": "제공 종료"
           },
+            "compaction": {
+              "codexCeiling": "Codex의 자동 압축 임계값은 전체 컨텍스트 창의 최대 {{max}}%입니다."
+            },
           "codexContextUnknown": "CLI 설정을 읽을 수 없음",
           "codexContextValues": "전체 {{total}} · 사용 가능 {{usable}} · 자동 압축 {{compact}} tokens",
           "contextLimitGptHint": "GPT는 기본적으로 최대 272K를 사용하며 여기서 1M으로 변경할 수 있습니다. Codex는 창과 자동 압축 임계값을 함께 적용하고 5%의 여유를 유지합니다. 실제 용량은 모델 서비스에 따라 다릅니다."
@@ -14024,6 +14027,54 @@
     }
   },
   "ccAgent": {
+      "contextRingPanel": {
+        "title": "컨텍스트",
+        "meaning": "이번 턴에 AI가 참고할 수 있는 대화, 지시 및 도구 결과입니다.",
+        "used": "사용됨",
+        "available": "공간 충분",
+        "elevated": "사용량 높음",
+        "nearLimit": "한도에 근접",
+        "unknown": "데이터 없음",
+        "continueHint": "계속 대화하세요. 아직 조정할 필요가 없습니다.",
+        "unknownHint": "모델이 사용량을 보고하면 현재 사용량이 표시됩니다.",
+        "tokens": "{{used}} / {{total}} tokens · {{remaining}} 남음",
+        "compact": "컨텍스트 압축",
+        "compactHelp": "이전 내용을 요약해 공간을 확보합니다. 일부 세부 내용은 생략될 수 있습니다.",
+        "adjust": "창 조정",
+        "taskScope": "이 작업",
+        "modelSettings": "모델 기본 설정",
+        "modelSettingsHint": "이 모델의 기본 창과 한도를 변경합니다. 다른 작업에도 영향을 줍니다.",
+        "remoteModelSettings": "계속 적용하려면 이 작업을 실행하는 컴퓨터에서 모델 설정을 변경하세요.",
+        "costHint": "큰 창은 더 많은 내용을 담지만 비용이 늘어날 수 있습니다.",
+        "technical": "상세 정보",
+        "auto": "자동 압축",
+        "autoHelp": "Codex는 압축 임계값에 가까워지면 컨텍스트를 자동으로 정리합니다.",
+        "breakdownTitle": "컨텍스트 구성",
+        "breakdownEstimated": "추정치",
+        "breakdownTopItems": "주요 항목",
+        "breakdownNote": "카테고리 및 상위 항목 수치는 로컬 대화 기록을 바탕으로 추정한 값이며, 전체 토큰 수는 모델 런타임 보고 기준입니다.",
+        "breakdownCategoryUser": "사용자",
+        "breakdownCategoryAssistant": "어시스턴트",
+        "breakdownCategoryTools": "도구",
+        "breakdownCategoryMedia": "미디어",
+        "breakdownCategoryUnattributed": "미분류",
+        "breakdownTruncatedBadge": "일부 내용",
+        "breakdownTruncatedNote": "일부 도구 결과가 불완전합니다. 관련 사용량은 추정치입니다.",
+        "breakdownJumpHint": "채팅 내 해당 메시지로 이동"
+      },
+      "contextWindowBudget": {
+        "menuTitle": "이 작업의 컨텍스트 창",
+        "triggerLabel": "작업 컨텍스트 창, 현재 {{window}}",
+        "menuHint": "이 작업에만 적용됩니다. 다음 메시지부터 적용됩니다.",
+        "optionDefault": "모델 기본값",
+        "optionPercent": "{{percent}}%",
+        "inputPrice": "입력 {{price}}/M",
+        "remoteUnsupported": "피제어 기기 버전에서는 이 작업의 컨텍스트 창을 변경할 수 없습니다",
+        "remoteTightenOnly": "피제어 기기 상한을 읽을 수 없어 여기서는 더 작은 단계만 제공합니다.",
+        "readOnlyHint": "읽기 전용 작업입니다. 단계와 요금 구간은 볼 수 있지만 변경할 수는 없습니다.",
+        "shrinkWarning": "현재 {{used}} 사용 중 — 더 작은 창은 먼저 압축하거나 새 창으로 전환합니다.",
+        "saveFailed": "컨텍스트 창 저장에 실패했습니다"
+      },
     "agentStatus": {
       "readingMemory": "기억을 읽고 있어요…",
       "savingMemory": "기억을 저장하고 있어요…",

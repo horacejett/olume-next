@@ -4172,6 +4172,9 @@
             "deprecated": "非推奨",
             "retired": "提供終了"
           },
+            "compaction": {
+              "codexCeiling": "Codex の自動圧縮のしきい値は、コンテキストウィンドウ全体の {{max}}% が上限です。"
+            },
           "codexContextUnknown": "CLI 設定を取得できません",
           "codexContextValues": "総容量 {{total}} · 使用可能 {{usable}} · 自動圧縮 {{compact}} tokens",
           "contextLimitGptHint": "GPT は既定で最大 272K を使用します。ここで 1M に変更できます。Codex はウィンドウと自動圧縮のしきい値を同時に適用し、5% の余裕を確保します。実際の容量はモデルサービスに依存します。"
@@ -14023,6 +14026,54 @@
     }
   },
   "ccAgent": {
+      "contextRingPanel": {
+        "title": "コンテキスト",
+        "meaning": "今回 AI が参照できる会話、指示、ツールの結果です。",
+        "used": "使用済み",
+        "available": "余裕があります",
+        "elevated": "使用量が増加",
+        "nearLimit": "上限に近づいています",
+        "unknown": "データ待ち",
+        "continueHint": "そのまま会話を続けられます。調整はまだ不要です。",
+        "unknownHint": "モデルから使用量が報告されると、現在の使用量が表示されます。",
+        "tokens": "{{used}} / {{total}} tokens · 残り {{remaining}}",
+        "compact": "コンテキストを圧縮",
+        "compactHelp": "過去の内容を要約して空きを増やします。一部の詳細は省略される場合があります。",
+        "adjust": "ウィンドウを調整",
+        "taskScope": "このタスク",
+        "modelSettings": "モデルの既定設定",
+        "modelSettingsHint": "このモデルの既定のウィンドウと上限を変更します。他のタスクにも影響します。",
+        "remoteModelSettings": "継続的な変更は、このタスクを実行しているパソコンのモデル設定で行ってください。",
+        "costHint": "大きなウィンドウはより多くの内容を保持できますが、費用が増える場合があります。",
+        "technical": "技術情報",
+        "auto": "自動圧縮",
+        "autoHelp": "Codex は圧縮のしきい値に近づくとコンテキストを自動で整理します。",
+        "breakdownTitle": "内訳",
+        "breakdownEstimated": "推定値",
+        "breakdownTopItems": "主な消費項目",
+        "breakdownNote": "カテゴリおよび上位項目の数値はローカル履歴に基づく推定値です。総トークン数はモデルランタイムの報告に準拠します。",
+        "breakdownCategoryUser": "ユーザー",
+        "breakdownCategoryAssistant": "アシスタント",
+        "breakdownCategoryTools": "ツール",
+        "breakdownCategoryMedia": "メディア",
+        "breakdownCategoryUnattributed": "未分類",
+        "breakdownTruncatedBadge": "一部の内容",
+        "breakdownTruncatedNote": "一部のツール結果は不完全です。該当する使用量は推定値です。",
+        "breakdownJumpHint": "チャット内のメッセージへ移動"
+      },
+      "contextWindowBudget": {
+        "menuTitle": "このタスクのコンテキストウィンドウ",
+        "triggerLabel": "タスクのコンテキストウィンドウ、現在 {{window}}",
+        "menuHint": "このタスクのみ。次のメッセージから適用。",
+        "optionDefault": "モデル既定",
+        "optionPercent": "{{percent}}%",
+        "inputPrice": "入力 {{price}}/M",
+        "remoteUnsupported": "被制御デバイスのバージョンではこのタスクのコンテキストウィンドウを変更できません",
+        "remoteTightenOnly": "被制御デバイスの上限を取得できないため、ここではより小さい段階のみ表示します。",
+        "readOnlyHint": "読み取り専用のタスクです。段階と価格帯は確認できますが、変更はできません。",
+        "shrinkWarning": "現在 {{used}} 使用中。小さいウィンドウにすると先に圧縮または切り替えが発生します。",
+        "saveFailed": "コンテキストウィンドウの段階を保存できませんでした"
+      },
     "agentStatus": {
       "readingMemory": "記憶を読んでいます…",
       "savingMemory": "記憶を保存しています…",

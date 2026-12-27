@@ -8,6 +8,8 @@ import { renameSyncWithRetry } from '../../desktop/src/main/utils/atomicWriteFil
 import { requireBoolean, requireObject, throwIpcError } from '../../desktop/src/main/utils/ipcValidate.js';
 import { coerceLayout } from '../../desktop/src/shared/layoutTree.js';
 import { appearanceSnapshot, applyAppearancePatch, resetAppearanceFields } from './appearanceSettingsCore.js';
+import { applyAppShortcutChange, appShortcutSnapshot } from './app-shortcuts-change.js';
+import { applySidebarSettingsChange, sidebarSettingsSnapshot, SIDEBAR_MAX_BYTES } from './sidebar-settings-change.js';
 import { identity } from './agent/wave4/databaseScanGrants.js';
 import { createSettingsOwnership } from './device-link/settingsOwnershipCore.js';
 import { CONTROL_MAX_BYTES } from './server.mjs';
@@ -18,20 +20,29 @@ const files = {
   handover: 'host-settings-handover.json',
   appearance: 'appearance-settings.json',
   layout: 'layout.v1.json',
+  sidebar: 'sidebar-settings.json',
+  shortcuts: 'app-shortcuts.v1.json',
   autoResume: 'interrupted-turn-auto-resume-settings.json',
 };
 type Section = Exclude<keyof typeof files, 'handover'>;
 type SettingFile = keyof typeof files;
-// 外观沿用上游 APPEARANCE_MAX_BYTES，其余 JSON 复用本机控制请求边界。
-const maxBytes = { handover: CONTROL_MAX_BYTES, appearance: 16 * 1024, layout: CONTROL_MAX_BYTES, autoResume: CONTROL_MAX_BYTES };
+// 外观、侧边栏与快捷键沿用对应设置文件边界，其余 JSON 复用本机控制请求边界。
+const maxBytes = {
+  handover: CONTROL_MAX_BYTES, appearance: 16 * 1024, layout: CONTROL_MAX_BYTES,
+  sidebar: SIDEBAR_MAX_BYTES, shortcuts: 64 * 1024, autoResume: CONTROL_MAX_BYTES,
+};
 type Check = () => void;
 
-// Cindy v0.1.198 service.mjs、main.ts。只接入已有持久化和权限控制的本机设置。
-const profileWrites = new Map<string, { section: 'appearance' | 'layout'; field?: 'patch' | 'layout' }>([
+// v0.1.206 service.mjs、main.ts。只接入已有持久化和权限控制的本机设置。
+const profileWrites = new Map<string, {
+  section: Exclude<Section, 'autoResume'>; field?: 'patch' | 'layout' | 'value' | 'overrides';
+}>([
   ['/api/settings/appearance/set', { section: 'appearance', field: 'patch' }],
   ['/api/settings/appearance/reset', { section: 'appearance' }],
   ['/api/settings/layout/set', { section: 'layout', field: 'layout' }],
   ['/api/settings/layout/reset', { section: 'layout' }],
+  ['/api/settings/sidebar/set', { section: 'sidebar', field: 'value' }],
+  ['/api/settings/shortcuts/set', { section: 'shortcuts', field: 'overrides' }],
 ]);
 export const PROFILE_ROUTES: ReadonlySet<string> = new Set(['/api/profile', ...profileWrites.keys()]);
 
@@ -96,6 +107,8 @@ function publish(file: string, section: SettingFile, value: object | undefined, 
 function project(section: Section, value: Record<string, unknown> | undefined) {
   switch (section) {
     case 'appearance': return appearanceSnapshot(value);
+    case 'sidebar': return sidebarSettingsSnapshot(value);
+    case 'shortcuts': return appShortcutSnapshot(value);
     case 'layout': {
       const result = coerceLayout(value);
       if (value && result.fallback) changed();
@@ -107,13 +120,15 @@ function project(section: Section, value: Record<string, unknown> | undefined) {
   }
 }
 
-function update(section: Section, current: Record<string, unknown>, request: Record<string, unknown>) {
+function update(section: Section, current: Record<string, unknown>, request: Record<string, unknown>, dataOwnerId?: string) {
   if (request.action === 'reset') {
     if (section === 'appearance') return resetAppearanceFields(current, request.fields);
     return undefined;
   }
   switch (section) {
     case 'appearance': return applyAppearancePatch(current, request.value);
+    case 'sidebar': return applySidebarSettingsChange(current, request.value, dataOwnerId);
+    case 'shortcuts': return applyAppShortcutChange(current, request.value);
     case 'layout': {
       const result = coerceLayout(request.value);
       if (result.fallback) throwIpcError('INVALID_PARAMS', '布局无效');
@@ -156,6 +171,8 @@ export function createProfileSettings(root: string, verify: Check, controllerPid
   function reread() {
     get('appearance');
     get('layout');
+    get('sidebar');
+    get('shortcuts');
     get('autoResume');
   }
   const ownership = createSettingsOwnership({
@@ -207,15 +224,18 @@ export function createProfileSettings(root: string, verify: Check, controllerPid
     }
     return { writable: ownership.state() === 'host' };
   }
-  async function handle(raw: unknown, check: Check) {
+  async function handle(raw: unknown, check: Check, dataOwnerId?: string) {
     const request = requireObject(raw);
     const { action, section } = request;
     check();
     if (Object.keys(request).length === 1 && (action === 'pause' || action === 'resume')) {
       return transfer(action, check);
     }
-    if (section !== 'appearance' && section !== 'autoResume' && section !== 'layout') {
+    if (section !== 'appearance' && section !== 'autoResume' && section !== 'layout' && section !== 'sidebar' && section !== 'shortcuts') {
       throwIpcError('INVALID_PARAMS', '不支持该设置');
+    }
+    if ((section === 'sidebar' || section === 'shortcuts') && action === 'reset') {
+      throwIpcError('INVALID_PARAMS', '请指定设置操作');
     }
     const allowed = ['action', 'section'];
     if (action === 'set') allowed.push('value');
@@ -231,19 +251,22 @@ export function createProfileSettings(root: string, verify: Check, controllerPid
       };
       return withFile(section, assertWritable, (value, save) => {
         project(section, value);
-        const next = update(section, value ?? {}, request);
+        const next = update(section, value ?? {}, request, dataOwnerId);
         const result = project(section, next);
         save(next);
         return result;
       });
     });
   }
-  async function route(pathname: string, body: Record<string, unknown>, check: Check) {
+  async function route(pathname: string, body: Record<string, unknown>, check: Check, dataOwnerId?: string) {
     check();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throwIpcError('INVALID_PARAMS', '设置参数无效');
     if (pathname === '/api/profile') {
       // 交接期间仍可读取。只返回隔离资料的有效值，省略上游 sources 中的本机路径。
-      return { appearance: get('appearance', check), layout: get('layout', check) };
+      return {
+        appearance: get('appearance', check), layout: get('layout', check),
+        sidebar: get('sidebar', check), appShortcuts: get('shortcuts', check),
+      };
     }
     const write = profileWrites.get(pathname);
     if (!write) throwIpcError('INVALID_PARAMS', '不支持该设置路径');
@@ -252,7 +275,7 @@ export function createProfileSettings(root: string, verify: Check, controllerPid
       if (Object.hasOwn(body, field) && Object.keys(body).length !== 1) {
         throwIpcError('INVALID_PARAMS', '设置参数不能混用包装字段与其他字段');
       }
-      return handle({ action: 'set', section, value: body[field] ?? body }, check);
+      return handle({ action: 'set', section, value: body[field] ?? body }, check, dataOwnerId);
     }
     // API 整组复位没有参数，带字段的请求不能当作整组删除。
     if (Object.keys(body).length) throwIpcError('INVALID_PARAMS', '整组复位不接受参数');

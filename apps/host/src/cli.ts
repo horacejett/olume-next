@@ -19,6 +19,9 @@ const usage = `OLUME 隔离任务
   {"op":"settings-set","section":"appearance","value":{"uiSize":18,"motion":0}}
   {"op":"settings-reset","section":"appearance","fields":["uiFont"]}
   {"op":"settings-set","section":"autoResume","value":false}
+  {"op":"settings-set","section":"sidebar","value":{"op":"pinnedOrder","mutation":{"kind":"promote","entryId":"task-1"}}}
+  {"op":"settings-set","section":"shortcuts","value":{"op":"set","id":"toggle-sidebar","combo":null}}
+  {"op":"settings-set","section":"shortcuts","value":{"op":"clear","id":"toggle-sidebar"}}
   {"op":"create","title":"整理测试记录"}
   {"op":"enqueue","text":"核对合成记录"}
   {"op":"queue"}
@@ -47,7 +50,7 @@ const usage = `OLUME 隔离任务
   {"op":"collect"}
 仅 local 在 macOS 可显式打开已构建的隔离桌面。默认只读，allowQueueEdits 为 true 时仅由窗口编辑暂停队列。
 还支持 get、archive、restore、jobs、cancel。id 缺省时使用本次最近创建的任务或预览编号。
-设置分为 appearance、layout 和 autoResume。settings-pause 暂停 Host 写设置，重启后保持，settings-resume 重新读取后接管。
+设置分为 appearance、layout、sidebar、shortcuts 和 autoResume。settings-pause 暂停 Host 写设置，重启后保持，settings-resume 重新读取后接管。
 重启时保留设置和队列。autoResume 默认开启，关闭后用 preview 和原编号手动恢复未完成的预览。
 队列始终暂停。enqueue 自动生成 clientId，也可以指定编号。重复提交同一条待处理输入会保留原文。
 hold 标记单条暂缓，release 只解除指定输入，release-all 解除全部标记。三者均不派发消息。
@@ -151,6 +154,11 @@ async function tasks(local: boolean) {
           if (desktop && body.section === 'layout') return desktop.invoke('layout:set', body.value);
           if (body.section === 'appearance') return api.request('/api/settings/appearance/set', { patch: body.value });
           if (body.section === 'layout') return api.request('/api/settings/layout/set', { layout: body.value });
+          if (body.section === 'shortcuts') return api.request('/api/settings/shortcuts/set', { overrides: body.value });
+          if (body.section === 'sidebar') {
+            if (!body.value || typeof body.value !== 'object' || Array.isArray(body.value)) throw new Error('请提供一项侧边栏操作');
+            return api.request('/api/settings/sidebar/set', { value: { dataOwnerId: api.owner.dataOwnerId, ...body.value } });
+          }
           return box.local('settings', { action: 'set', ...body });
         case 'settings-reset':
           only('section', 'fields');

@@ -1,3 +1,4 @@
+import { DEVICE_LINK_PUSH } from '../../../shared/deviceLinkIpc';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
@@ -206,6 +207,7 @@ it('rejects instead of throwing when a stored direct-connection invoke outlives 
 const withOpenLinkDecls = source.statements.filter((node): node is ts.FunctionDeclaration =>
   ts.isFunctionDeclaration(node) && [
     'openRemoteLink', 'remoteInvoke', 'remoteInvokeLive', 'remoteBackgroundInvoke',
+    'onRemoteLinkClosed', 'notifyRemoteLinkClosed',
     'backgroundInvokeDevice', 'closeRemoteLink',
     'getRemoteLinkCloseEpoch', 'captureRemoteControlTargetAccess', 'ensureRemoteInboxLink',
   ].includes(node.name?.text ?? ''));
@@ -226,6 +228,7 @@ function loadOpenLinkAdapters(overrides: Record<string, unknown>) {
     assertBackgroundLinkAccepted: () => {}, snapshotSubscriptions: () => [],
     assertNotStandby: () => {}, assertRemoteControlTargetEnabled: () => {},
     openLinkCloseEpochs: new Map<string, number>(),
+    remoteLinkCloseListeners: new Map(), DEVICE_LINK_PUSH, broadcast: vi.fn(),
     openLinkInFlight: new Map(), revokedByRemote: new Set<string>(),
     stopFilePeers: () => {}, invalidatePluginOauth: () => {},
     linkedShareUpgrade: null, transportTimeoutReopen: { cancel() {} }, cancelSubscriptionReplay: () => {},
@@ -244,7 +247,7 @@ function loadOpenLinkAdapters(overrides: Record<string, unknown>) {
   };
   return new Function(
     ...Object.keys(dependencies),
-    withOpenLinkCode + '; return { remoteBackgroundInvoke, closeRemoteLink, captureRemoteControlTargetAccess, ensureRemoteInboxLink };',
+    withOpenLinkCode + '; return { remoteBackgroundInvoke, closeRemoteLink, onRemoteLinkClosed, captureRemoteControlTargetAccess, ensureRemoteInboxLink };',
   )(...Object.values(dependencies)) as {
     captureRemoteControlTargetAccess: (id: string) => () => void;
     ensureRemoteInboxLink: (id: string, guard: () => void) => Promise<void>;
@@ -254,9 +257,34 @@ function loadOpenLinkAdapters(overrides: Record<string, unknown>) {
       args: unknown[],
       options?: { preSend?: () => void },
     ) => Promise<unknown>;
-    closeRemoteLink: (deviceId: string) => void;
+    closeRemoteLink: (deviceId: string, closeToken?: string) => number;
+    onRemoteLinkClosed: (deviceId: string, listener: () => void) => () => void;
   };
 }
+
+it('notifies only the explicitly closed peer after invalidating pending startup', () => {
+  const epochs = new Map<string, number>();
+  const listeners = new Map<string, Set<() => void>>();
+  const closeLink = vi.fn();
+  const broadcast = vi.fn();
+  const { closeRemoteLink, onRemoteLinkClosed } = loadOpenLinkAdapters({ openLinkCloseEpochs: epochs,
+    remoteLinkCloseListeners: listeners, client: { closeLink }, broadcast });
+  const observedEpochs: Array<number | undefined> = [];
+  const cancel = vi.fn(() => { observedEpochs.push(epochs.get('owner')); });
+  const off = onRemoteLinkClosed('owner', cancel);
+  closeRemoteLink('unrelated');
+  expect(cancel).not.toHaveBeenCalled();
+  expect(broadcast).toHaveBeenLastCalledWith(DEVICE_LINK_PUSH.PEER_LINK_CLOSED, { deviceId: 'unrelated', closeEpoch: 1 });
+  expect(closeRemoteLink('owner', 'win-a:c:1')).toBe(1);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(observedEpochs).toEqual([1]);
+  expect(broadcast).toHaveBeenLastCalledWith(DEVICE_LINK_PUSH.PEER_LINK_CLOSED, { deviceId: 'owner', closeEpoch: 1, closeToken: 'win-a:c:1' });
+  expect(closeLink).toHaveBeenLastCalledWith('owner', 'user');
+  off();
+  expect(listeners.size).toBe(0);
+  expect(closeRemoteLink('owner')).toBe(2);
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
 
 it.each(['revoked', 'closed', 'account changed', 'valid'] as const)(
   'enforces preSend and closeEpoch across real routeSessionPeers sessionWait (%s)',

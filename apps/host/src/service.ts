@@ -92,7 +92,7 @@ export function createHostService(
     // 复用上游带代次的回环读写约定，不把控制字段混入业务数据。
     if (!owner.dataOwnerId || headers['x-cindy-host-owner'] !== owner.dataOwnerId ||
         headers['x-cindy-host-owner-generation'] !== String(owner.ownerGeneration)) return stale();
-    if (PROFILE_ROUTES.has(pathname)) return ok(await settings.route(pathname, body, check));
+    if (PROFILE_ROUTES.has(pathname)) return ok(await settings.route(pathname, body, check, owner.dataOwnerId));
     // 拒绝把 opts 写成 options 等歧义输入，避免无意跳过清空时间或解除全部暂缓。
     const fields = inputFields.get(pathname);
     if (fields && Object.keys(body).some(key => key !== 'sessionId' && !fields.includes(key))) return invalid();

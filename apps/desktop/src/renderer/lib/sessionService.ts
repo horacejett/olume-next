@@ -197,6 +197,7 @@ export async function update(
     totalTokenUsage?: number;
     totalCostUsd?: number;
     contextTokens?: number;
+    contextWindowBudget?: number | null;
     contextWindow?: number;
     clearedAt?: string | null;
     pinnedAt?: string | null;

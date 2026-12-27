@@ -162,7 +162,7 @@ function makeDeps(overrides?: Partial<DeviceLinkIpcDeps>): DeviceLinkIpcDeps {
     setKeepAwake: vi.fn(),
     apiFetch: vi.fn().mockResolvedValue({ devices: [] }),
     openLink: vi.fn().mockResolvedValue({ appVersion: '1.0.0', allowlistHash: 'abc' }),
-    closeLink: vi.fn(),
+    closeLink: vi.fn(() => 1),
     invoke: vi.fn().mockResolvedValue({ ok: true, result: null }),
     subscribe: vi.fn().mockResolvedValue({ ok: true, result: { ok: true } }),
     unsubscribe: vi.fn().mockResolvedValue({ ok: true, result: { ok: true } }),
@@ -992,6 +992,40 @@ describe('device-link IPC handlers', () => {
     await expect(handleDeleteDevice(makeDeps(), 42)).rejects.toThrowError(/\[INVALID_PARAMS\]/);
   });
 });
+
+it('handleInvoke + handleCloseLink: forwards closeToken and rejects stale optionalReadProbe follower across closeEpoch', async () => {
+    let closeEpoch = 0;
+    const closeLink = vi.fn((_deviceId: string, _closeToken?: string) => ++closeEpoch);
+    const invoke = vi.fn(async (_deviceId: string, _channel: string, _args: unknown[], opts?: { preSend?: () => void }) => {
+      opts?.preSend?.();
+      return { ok: true as const, result: { epoch: closeEpoch } };
+    });
+    const { createOptionalReadProbeFence } = await import('../device-link/optionalReadProbeFence');
+    const fence = createOptionalReadProbeFence(() => closeEpoch);
+    const deps = makeDeps({
+      closeLink,
+      invoke,
+      getCloseEpoch: () => closeEpoch,
+      admitOptionalReadProbe: (deviceId, scheduling) => fence.admit(1, deviceId, scheduling),
+    });
+
+    await expect(
+      handleInvoke(deps, 'peer-1', 'local-db:history:query', [], {
+        optionalReadProbe: { token: 'win-b:1' },
+      }),
+    ).resolves.toEqual({ epoch: 0 });
+    expect(invoke).toHaveBeenCalledTimes(1);
+
+    expect(handleCloseLink(deps, 'peer-1', 'win-a:c:1')).toEqual({ ok: true, closeEpoch: 1 });
+    expect(closeLink).toHaveBeenCalledWith('peer-1', 'win-a:c:1');
+
+    await expect(
+      handleInvoke(deps, 'peer-1', 'local-db:history:query', [], {
+        optionalReadProbe: { followToken: 'win-b:1' },
+      }),
+    ).rejects.toThrow('[DEVICE_LINK_NOT_CONNECTED]');
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
 
 describe('device-link controller handlers', () => {
   it('openLink:参数校验 + DeviceLinkError 映射到 IpcError', async () => {

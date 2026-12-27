@@ -420,7 +420,11 @@ export function isSubscriptionShareCatalogStale(deviceId: string, now = Date.now
 }
 
 export function isDeviceProvidersGenerationCurrent(deviceId: string, generation: number): boolean {
-  return (deviceGen.get(deviceId) ?? 0) === generation;
+  return getDeviceProvidersGeneration(deviceId) === generation;
+}
+
+export function getDeviceProvidersGeneration(deviceId: string): number {
+  return deviceGen.get(deviceId) ?? 0;
 }
 
 export function evictDeviceProviders(

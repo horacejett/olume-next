@@ -4172,6 +4172,9 @@
             "deprecated": "不再推荐",
             "retired": "已下架"
           },
+            "compaction": {
+              "codexCeiling": "Codex 的自动压缩阈值最高为总窗口的 {{max}}%。"
+            },
           "codexContextUnknown": "未读取到 CLI 配置",
           "codexContextValues": "总窗口 {{total}} · 可用 {{usable}} · 自动压缩 {{compact}} tokens",
           "contextLimitGptHint": "GPT 默认最多使用 272K；可在此自定义到 1M。Codex 会同步应用窗口与自动压缩阈值，保留 5% 余量；实际容量受模型服务限制。"
@@ -14023,6 +14026,54 @@
     }
   },
   "ccAgent": {
+      "contextRingPanel": {
+        "title": "上下文",
+        "meaning": "AI 本轮能参考的内容，包括对话、指令和工具结果。",
+        "used": "已使用",
+        "available": "空间充足",
+        "elevated": "占用较高",
+        "nearLimit": "接近上限",
+        "unknown": "尚无数据",
+        "continueHint": "可以继续对话，暂时无需调整。",
+        "unknownHint": "收到模型的用量数据后，这里会显示当前占用。",
+        "tokens": "{{used}} / {{total}} tokens · 剩余 {{remaining}}",
+        "compact": "压缩上下文",
+        "compactHelp": "概括较早内容，腾出空间。部分细节可能省略。",
+        "adjust": "调整窗口",
+        "taskScope": "本任务",
+        "modelSettings": "模型默认设置",
+        "modelSettingsHint": "修改此模型的默认窗口及上限，也会影响其他任务。",
+        "remoteModelSettings": "长期调整需前往运行此任务的电脑，修改模型设置。",
+        "costHint": "更大的窗口能容纳更多内容，也可能增加费用。",
+        "technical": "技术详情",
+        "auto": "自动压缩",
+        "autoHelp": "Codex 会在接近压缩阈值时自动压缩上下文。",
+        "breakdownTitle": "上下文分布",
+        "breakdownEstimated": "估算值",
+        "breakdownTopItems": "主要占用项",
+        "breakdownNote": "分类与主要占用项用量由本地对话历史估算得出，总 Token 数以模型运行时返回为准。",
+        "breakdownCategoryUser": "用户",
+        "breakdownCategoryAssistant": "助手",
+        "breakdownCategoryTools": "工具",
+        "breakdownCategoryMedia": "媒体",
+        "breakdownCategoryUnattributed": "未归因",
+        "breakdownTruncatedBadge": "部分内容",
+        "breakdownTruncatedNote": "部分工具结果不完整，相关用量为估算值。",
+        "breakdownJumpHint": "定位到对话中的对应消息"
+      },
+      "contextWindowBudget": {
+        "menuTitle": "任务上下文窗口",
+        "triggerLabel": "任务上下文窗口，当前 {{window}}",
+        "menuHint": "只影响本任务，下一条消息生效。",
+        "optionDefault": "模型默认",
+        "optionPercent": "{{percent}}%",
+        "inputPrice": "输入 {{price}}/M",
+        "remoteUnsupported": "被控设备版本不支持调整任务上下文窗口",
+        "remoteTightenOnly": "被控设备的上限不可用，这里只提供更小的档位。",
+        "readOnlyHint": "只读任务：可以查看档位与价带，但不能修改。",
+        "shrinkWarning": "当前已用 {{used}}，换到更小档位会先触发压缩或换窗。",
+        "saveFailed": "保存上下文窗口档位失败"
+      },
     "agentStatus": {
       "readingMemory": "正在读取记忆…",
       "savingMemory": "正在保存记忆…",

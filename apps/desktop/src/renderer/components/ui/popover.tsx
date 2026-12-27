@@ -2,6 +2,7 @@ import * as React from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 
 import { cn } from '@/lib/utils';
+import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 
 const Popover = PopoverPrimitive.Root;
 
@@ -11,9 +12,11 @@ const PopoverAnchor = PopoverPrimitive.Anchor;
 
 const PopoverContent = React.forwardRef<
   React.ComponentRef<typeof PopoverPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
->(({ className, align = 'center', sideOffset = 4, ...props }, ref) => (
-  <PopoverPrimitive.Portal>
+  React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content> & {
+    portalContainer?: HTMLElement | null;
+  }
+>(({ className, style, align = 'center', sideOffset = 4, portalContainer, ...props }, ref) => (
+  <PopoverPrimitive.Portal container={portalContainer ?? undefined}>
     <PopoverPrimitive.Content
       ref={ref}
       align={align}
@@ -25,6 +28,7 @@ const PopoverContent = React.forwardRef<
         className,
       )}
       {...props}
+      style={{ ...WINDOW_NO_DRAG_STYLE, ...style }}
     />
   </PopoverPrimitive.Portal>
 ));

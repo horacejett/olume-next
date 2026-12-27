@@ -51,6 +51,31 @@ function launch(t: TestContext, args: string[] = ['tasks']) {
 }
 
 const isolated = { timeout: 40_000, skip: process.platform === 'win32' };
+test('本机 CLI 经独立 Host 修改侧边栏与快捷键，交接期间只读，重启后按原账号继续编辑', isolated, async t => {
+  const { send, finish } = launch(t, ['local']);
+  const write = { op: 'settings-set', section: 'sidebar' };
+  const project = { op: 'projectHidden', projectKey: 'device:office:/reports', hidden: true };
+  const saved = { pinnedOrder: ['report'], hiddenProjectKeys: [project.projectKey], hiddenMainViewGhostIds: [] };
+  await send({ ...write, value: { op: 'pinnedOrder', mutation: { kind: 'promote', entryId: 'report' } } });
+  assert.deepEqual((await send({ ...write, value: project })).result, saved);
+  const shortcut = { op: 'settings-set', section: 'shortcuts', value: { op: 'set', id: 'toggle-sidebar', combo: null } };
+  const appShortcuts = { overrides: { 'toggle-sidebar': null }, platform: process.platform };
+  assert.deepEqual((await send(shortcut)).result, appShortcuts);
+  await send({ ...write, value: { ...project, dataOwnerId: 'other-owner', hidden: false } }, false);
+  await send({ op: 'settings-pause' });
+  await send({ op: 'restart' });
+  const show = { ...write, value: { ...project, hidden: false } };
+  await send(show, false);
+  await send(shortcut, false);
+  assert.deepEqual((await send({ op: 'settings', section: 'sidebar' })).result, saved);
+  const profile = (await send({ op: 'profile' })).result as { sidebar: unknown; appShortcuts: unknown };
+  assert.deepEqual(profile.sidebar, saved);
+  assert.deepEqual(profile.appShortcuts, appShortcuts);
+  await send({ op: 'settings-resume' });
+  assert.deepEqual((await send(show)).result, { ...saved, hiddenProjectKeys: [] });
+  assert.deepEqual((await send({ ...shortcut, value: { op: 'reset' } })).result, { overrides: {}, platform: process.platform });
+  await finish(1);
+});
 test('CLI 在独立进程创建、改名、检索和归档对话，换进程后保留标签并接手未完成预览', isolated, async t => {
   const { send, finish } = launch(t);
   const id = randomUUID();

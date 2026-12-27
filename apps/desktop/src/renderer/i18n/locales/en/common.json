@@ -4203,6 +4203,9 @@
             "deprecated": "No longer recommended",
             "retired": "Retired"
           },
+            "compaction": {
+              "codexCeiling": "Codex caps the auto-compaction threshold at {{max}}% of the total context window."
+            },
           "codexContextUnknown": "CLI configuration unavailable",
           "codexContextValues": "Total {{total}} · Usable {{usable}} · Auto-compact {{compact}} tokens",
           "contextLimitGptHint": "GPT defaults to at most 272K; you can set it to 1M here. Codex applies the window and automatic compaction threshold together, retaining 5% headroom. Actual capacity depends on the model service."
@@ -14072,6 +14075,54 @@
     }
   },
   "ccAgent": {
+      "contextRingPanel": {
+        "title": "Context",
+        "meaning": "What AI can refer to this turn: conversation, instructions and tool results.",
+        "used": "Used",
+        "available": "Plenty of room",
+        "elevated": "Filling up",
+        "nearLimit": "Near the limit",
+        "unknown": "No data yet",
+        "continueHint": "Keep going. No adjustment needed yet.",
+        "unknownHint": "Current usage appears when the model reports it.",
+        "tokens": "{{used}} / {{total}} tokens · {{remaining}} left",
+        "compact": "Compact context",
+        "compactHelp": "Summarize earlier content to free space. Some details may be omitted.",
+        "adjust": "Adjust window",
+        "taskScope": "This Session",
+        "modelSettings": "Model Defaults",
+        "modelSettingsHint": "Change this model’s default window and limit. This also affects other sessions.",
+        "remoteModelSettings": "For lasting changes, edit model settings on the computer running this session.",
+        "costHint": "A larger window holds more content and may cost more.",
+        "technical": "Technical details",
+        "auto": "Automatic compaction",
+        "autoHelp": "Codex automatically compacts context near its compaction threshold.",
+        "breakdownTitle": "Breakdown",
+        "breakdownEstimated": "Estimated",
+        "breakdownTopItems": "Top Items",
+        "breakdownNote": "Categories and top items are estimated from local history. Total tokens are reported by the model runtime.",
+        "breakdownCategoryUser": "User",
+        "breakdownCategoryAssistant": "Assistant",
+        "breakdownCategoryTools": "Tools",
+        "breakdownCategoryMedia": "Media",
+        "breakdownCategoryUnattributed": "Unattributed",
+        "breakdownTruncatedBadge": "Partial",
+        "breakdownTruncatedNote": "Some tool results are incomplete. The related usage is estimated.",
+        "breakdownJumpHint": "Jump to message in chat"
+      },
+      "contextWindowBudget": {
+        "menuTitle": "Session context window",
+        "triggerLabel": "Session context window, currently {{window}}",
+        "menuHint": "Affects this session only. Applies from the next message.",
+        "optionDefault": "Model default",
+        "optionPercent": "{{percent}}%",
+        "inputPrice": "input {{price}}/M",
+        "remoteUnsupported": "The controlled device does not support changing this session's context window",
+        "remoteTightenOnly": "The controlled device ceiling is unavailable, so only smaller tiers are offered here.",
+        "readOnlyHint": "Read-only session: you can review the tiers and price bands, but not change them.",
+        "shrinkWarning": "{{used}} already in use — a smaller window compacts or rolls over first.",
+        "saveFailed": "Failed to save the context window tier"
+      },
     "agentStatus": {
       "readingMemory": "Reading memory…",
       "savingMemory": "Saving memory…",

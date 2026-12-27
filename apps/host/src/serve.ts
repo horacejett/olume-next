@@ -107,7 +107,7 @@ export async function serveIsolatedHost(observerId: string) {
             if (body.type !== 'settings' && body.type !== 'input-hold') return runtime.handle(body);
             if (!Object.hasOwn(body, 'input') || Object.keys(body).length !== 3) throw new Error('控制参数无效');
             const check = runtime.guardFor(body.stamp);
-            if (body.type === 'settings') return settings.handle(body.input, check);
+            if (body.type === 'settings') return settings.handle(body.input, check, dataOwnerId ?? undefined);
             if (!Array.isArray(body.input)) throw new Error('未连接隔离任务');
             return dispatch('isolated-cli', INPUT_SET_HOLD, body.input);
           });

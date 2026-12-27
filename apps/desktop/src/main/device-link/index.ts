@@ -1248,6 +1248,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
         // 作废在途结果(翻代),避免 unresponsive 状态与撤权状态并存(对齐 mobile 语义)。
         openLinkInFlight.delete(env.src);
         openLinkCloseEpochs.set(env.src, getRemoteLinkCloseEpoch(env.src) + 1);
+        notifyRemoteLinkClosed(env.src);
         revokedByRemote.add(env.src);
         linkedShareUpgrade?.cancelPeer(env.src);
         pluginSyncAccess.invalidate(env.src);
@@ -2018,6 +2019,24 @@ onProviderMetadataDenied(target => {
 });
 
 /** Long-lived consumers bind to this generation so later reads cannot undo an explicit close. */
+const remoteLinkCloseListeners = new Map<string, Set<() => void>>();
+
+export function onRemoteLinkClosed(deviceId: string, listener: () => void): () => void {
+  const listeners = remoteLinkCloseListeners.get(deviceId) ?? new Set<() => void>();
+  remoteLinkCloseListeners.set(deviceId, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size && remoteLinkCloseListeners.get(deviceId) === listeners) remoteLinkCloseListeners.delete(deviceId);
+  };
+}
+
+function notifyRemoteLinkClosed(deviceId: string): void {
+  for (const listener of [...(remoteLinkCloseListeners.get(deviceId) ?? [])]) {
+    try { listener(); } catch { }
+  }
+}
+
 export function getRemoteLinkCloseEpoch(deviceId: string): number {
   return openLinkCloseEpochs.get(deviceId) ?? 0;
 }
@@ -2177,7 +2196,7 @@ export async function openRemoteLink(
 }
 
 /** 控制端解除控制链路。 */
-export function closeRemoteLink(deviceId: string): void {
+export function closeRemoteLink(deviceId: string, closeToken?: string): number {
   invalidateProviderMetadataContinuity(deviceId);
   linkedShareUpgrade?.cancelPeer(deviceId);
   stopFilePeers(deviceId);
@@ -2198,9 +2217,13 @@ export function closeRemoteLink(deviceId: string): void {
   cancelSubscriptionReplay(deviceId);
   // 在途建链可能正 park 在上线等待里(map 删除挡不住它):翻代,让它在等待
   // 结束后的复验处自我取消。
-  openLinkCloseEpochs.set(deviceId, (openLinkCloseEpochs.get(deviceId) ?? 0) + 1);
+  const closeEpoch = getRemoteLinkCloseEpoch(deviceId) + 1;
+  openLinkCloseEpochs.set(deviceId, closeEpoch);
   openLinkInFlight.delete(deviceId);
+  broadcast(DEVICE_LINK_PUSH.PEER_LINK_CLOSED, { deviceId, closeEpoch, ...(closeToken && { closeToken }) });
+  notifyRemoteLinkClosed(deviceId);
   client?.closeLink(deviceId, 'user');
+  return closeEpoch;
 }
 
 /** 重开期间本地撤权时，撤销已成功建立的临时控制链路，保持 fail-closed。 */

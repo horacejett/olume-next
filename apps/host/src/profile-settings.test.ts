@@ -140,7 +140,7 @@ test('自动恢复设置损坏时保留原文件，禁用自动执行，不影�
 
 // v198 service.test.mjs 的设置写入拒绝矩阵。原 CLI 只测单域写入，未覆盖正式路由、
 // 交接中的只读快照及旧身份请求。这里用临时目录经公开路由验证，属于 Host 行为测试。
-test('设置交接期间可重读外观和布局，四个写入口均拒绝修改，归还后合并最新值', async t => {
+test('设置交接期间可重读配置，所有写入口均拒绝修改，归还后合并最新值', async t => {
   const { settings, file, root } = profile(t);
   const route = (pathname: string, body = {}) => settings.route(pathname, body, noop);
   const layout = createDefaultLayout();
@@ -149,14 +149,17 @@ test('设置交接期间可重读外观和布局，四个写入口均拒绝修�
   await route('/api/settings/layout/set', { layout });
   await route('/api/settings/appearance/set', { patch: { uiSize: 18 } });
   const before = await route('/api/profile');
+  const sidebar = { pinnedOrder: [], hiddenProjectKeys: [], hiddenMainViewGhostIds: [] };
+  const appShortcuts = { overrides: {}, platform: process.platform };
   assert.deepEqual(before, {
-    appearance: await settings.handle({ action: 'get', section: 'appearance' }, noop), layout,
+    appearance: await settings.handle({ action: 'get', section: 'appearance' }, noop), layout, sidebar, appShortcuts,
   });
 
   await settings.handle({ action: 'pause' }, noop);
   for (const pathname of [
     '/api/settings/appearance/set', '/api/settings/appearance/reset',
     '/api/settings/layout/set', '/api/settings/layout/reset',
+    '/api/settings/sidebar/set', '/api/settings/shortcuts/set',
   ]) {
     await assert.rejects(route(pathname), { code: 'PRECONDITION_FAILED' }, pathname);
   }
@@ -173,10 +176,114 @@ test('设置交接期间可重读外观和布局，四个写入口均拒绝修�
 
   const restarted = createProfileSettings(root, noop, process.pid);
   restarted.restore();
-  assert.deepEqual(await restarted.route('/api/profile', {}, noop), { appearance: after, layout });
+  assert.deepEqual(await restarted.route('/api/profile', {}, noop), { appearance: after, layout, sidebar, appShortcuts });
   await route('/api/settings/appearance/reset');
   assert.deepEqual(await route('/api/settings/layout/reset'), createDefaultLayout());
   assert.deepEqual(fs.readdirSync(root), []);
+});
+
+// v0.1.206 sidebar-settings-change.test.ts。隔离 Host 通过现有交接协议串行读取后再发布。
+test('侧边栏逐项合并桌面最新改动，重启复读，拒绝整份回写、旧账号及过期提交', async t => {
+  const { settings, root } = profile(t);
+  const file = path.join(root, 'sidebar-settings.json');
+  const url = '/api/settings/sidebar/set';
+  const dataOwnerId = 'user-1';
+  const pin = { op: 'pinnedOrder', dataOwnerId, mutation: { kind: 'promote', entryId: 'local:/work/pinned' } };
+  const write = (body: Record<string, unknown>, check = noop) => settings.route(url, body, check, dataOwnerId);
+  await settings.handle({ action: 'pause' }, noop);
+  fs.writeFileSync(file, JSON.stringify({ hiddenProjectKeys: ['local:/work/alpha'], future: ['preserve'] }));
+  await assert.rejects(write(pin), { code: 'PRECONDITION_FAILED' });
+  await settings.handle({ action: 'resume' }, noop);
+  await write({ value: pin });
+  await write({ op: 'mainViewHidden', dataOwnerId, ghostId: 'fixture-ghost', hidden: true });
+  const saved = await write({ op: 'projectHidden', dataOwnerId, projectKey: '/work/beta', hidden: true });
+  assert.deepEqual(saved, {
+    pinnedOrder: [pin.mutation.entryId], hiddenProjectKeys: ['local:/work/alpha', 'local:/work/beta'],
+    hiddenMainViewGhostIds: ['fixture-ghost'],
+  });
+  const before = fs.readFileSync(file, 'utf8');
+  assert.deepEqual(JSON.parse(before), { ...saved, future: ['preserve'] });
+  await assert.rejects(write({ ...saved, dataOwnerId }), { code: 'INVALID_PARAMS' });
+  await assert.rejects(write({ ...pin, dataOwnerId: 'user-2' }), { code: 'PRECONDITION_FAILED' });
+  await assert.rejects(write({ ...pin, mutation: { kind: 'reorder', baseOrder: [], order: ['same', 'same'] } }),
+    { code: 'INVALID_PARAMS' });
+  await assert.rejects(write({ value: pin, hidden: true }), { code: 'INVALID_PARAMS' });
+  await assert.rejects(settings.handle({ action: 'reset', section: 'sidebar' }, noop), { code: 'INVALID_PARAMS' });
+  await assert.rejects(write({ op: 'mainViewHidden', dataOwnerId, ghostId: 'fixture-ghost', hidden: false }, () => {
+    if (fs.readdirSync(root).some(name => name.endsWith('.tmp'))) throw new Error('切换账号');
+  }), /切换账号/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(root), ['sidebar-settings.json']);
+  const restart = createProfileSettings(root, noop, process.pid);
+  restart.restore();
+  assert.deepEqual(await restart.handle({ action: 'get', section: 'sidebar' }, noop), saved);
+});
+
+test('拖动排序期间保留新置顶项并尊重已移除项，显式清空后旧快照不能复活', async t => {
+  const { settings } = profile(t);
+  const set = (mutation: object) => settings.route('/api/settings/sidebar/set',
+    { op: 'pinnedOrder', dataOwnerId: 'owner', mutation }, noop, 'owner');
+  const legacy = { kind: 'migrate-legacy', order: ['a', 'b', 'c'] };
+  await set(legacy);
+  await set({ kind: 'promote', entryId: 'd' });
+  await set({ kind: 'remove', entryId: 'b' });
+  const result = await set({ kind: 'reorder', baseOrder: legacy.order, order: ['c', 'b', 'a'] });
+  assert.ok('pinnedOrder' in result);
+  assert.deepEqual(result.pinnedOrder, ['d', 'c', 'a']);
+  await set({ kind: 'reorder', baseOrder: result.pinnedOrder, order: [] });
+  const replay = await set(legacy);
+  assert.ok('pinnedOrder' in replay);
+  assert.deepEqual(replay.pinnedOrder, []);
+});
+
+// v0.1.206 app-shortcuts-file.test.ts。裸映射、桌面 v1 文件及平台冲突共用桌面共享定义。
+test('快捷键首次修改时迁移旧映射，保留其他键位，冲突和整份覆盖均不写入', async t => {
+  const { settings, root } = profile(t);
+  const file = path.join(root, 'app-shortcuts.v1.json');
+  const set = (body: Record<string, unknown>) => settings.route('/api/settings/shortcuts/set', body, noop);
+  const platform = process.platform;
+  const combo = { code: 'KeyK', meta: platform === 'darwin', ctrl: platform !== 'darwin', alt: true, shift: false };
+  const prior = { 'toggle-sidebar': null };
+  fs.writeFileSync(file, JSON.stringify(prior));
+  const before = await settings.route('/api/profile', {}, noop);
+  assert.ok('appShortcuts' in before);
+  assert.deepEqual(before.appShortcuts, { overrides: prior, platform });
+  // 上游用 rename-task，当前桌面定义尚未包含该指令，这里验证双方都支持的应用快捷键。
+  const result = await set({ overrides: { op: 'set', id: 'toggle-inbox', combo } });
+  const overrides = { ...prior, 'toggle-inbox': combo };
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), { overrides, platform });
+  const saved = fs.readFileSync(file, 'utf8');
+  assert.deepEqual(JSON.parse(saved), { version: 1, overrides });
+  await assert.rejects(set({ op: 'set', id: 'toggle-sidebar', combo }), { code: 'INVALID_PARAMS' });
+  await assert.rejects(set({ op: 'set', id: 'toggle-inbox', combo: {} }), { code: 'INVALID_PARAMS' });
+  await assert.rejects(set({ overrides }), { code: 'INVALID_PARAMS' });
+  assert.equal(fs.readFileSync(file, 'utf8'), saved);
+  assert.deepEqual(await set({ op: 'clear', id: 'toggle-inbox' }), { overrides: prior, platform });
+  assert.deepEqual(await set({ op: 'reset' }), { overrides: {}, platform });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { version: 1, overrides: {} });
+});
+
+test('快捷键只编辑当前桌面支持的指令，未知键位保留原值', async t => {
+  const { settings, root } = profile(t);
+  const file = path.join(root, 'app-shortcuts.v1.json');
+  const preserved = { version: 1, overrides: { 'future-action': null }, extra: [1] };
+  fs.writeFileSync(file, JSON.stringify(preserved));
+  const set = (op: Record<string, unknown>) => settings.route('/api/settings/shortcuts/set', op, noop);
+  await assert.rejects(set({ op: 'set', id: 'future-action', combo: null }), { code: 'INVALID_PARAMS' });
+  await set({ op: 'set', id: 'toggle-sidebar', combo: null });
+  await set({ op: 'reset' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), preserved);
+});
+
+test('不重写未知快捷键文件版本，其他设置仍可单独使用', async t => {
+  const { settings, root } = profile(t);
+  const file = path.join(root, 'app-shortcuts.v1.json');
+  const future = '{"version":2,"overrides":{"future":null}}';
+  fs.writeFileSync(file, future);
+  await assert.rejects(settings.route('/api/settings/shortcuts/set', { op: 'reset' }, noop), { code: 'PRECONDITION_FAILED' });
+  assert.equal(fs.readFileSync(file, 'utf8'), future);
+  assert.deepEqual(await settings.handle({ action: 'get', section: 'sidebar' }, noop),
+    { pinnedOrder: [], hiddenProjectKeys: [], hiddenMainViewGhostIds: [] });
 });
 
 test('设置路由不暴露交接、账号或其他设置，拒绝过期身份与含歧义的复位', async t => {

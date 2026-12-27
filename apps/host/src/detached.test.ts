@@ -378,6 +378,18 @@ test('本机协议先验实例、合同、身份和参数，队列未获准时�
   await assert.rejects(post('/api/input/remove', { sessionId, clientId: 'a' }), /409/);
   await assert.rejects(client.request('/api/settings/appearance/reset', []), /400/);
   await assert.rejects(client.request('/api/settings/appearance/set', { patch: { uiSize: 16 }, owner: other }), /400/);
+  await t.test('侧边栏单项修改同时核对请求账号、控制管道和当前实例代次', async () => {
+    const route = '/api/settings/sidebar/set';
+    const pin = { op: 'pinnedOrder', dataOwnerId, mutation: { kind: 'promote', entryId: sessionId } };
+    await assert.rejects(post(route, pin, {
+      'x-cindy-host-owner': dataOwnerId, 'x-cindy-host-owner-generation': String(other.ownerGeneration),
+    }), /409.*owner_scope_changed/);
+    await assert.rejects(client.request(route, { ...pin, dataOwnerId: 'other-owner' }), /409/);
+    const saved = await box.local('settings', { section: 'sidebar', action: 'set', value: pin });
+    assert.deepEqual(saved, { pinnedOrder: [sessionId], hiddenProjectKeys: [], hiddenMainViewGhostIds: [] });
+    assert.deepEqual(await client.request(route, { ...pin, mutation: { kind: 'remove', entryId: sessionId } }),
+      { pinnedOrder: [], hiddenProjectKeys: [], hiddenMainViewGhostIds: [] });
+  });
   await assert.rejects(input('set-hold', { options: { releaseClientId: 'b' } }), /400/);
   await assert.rejects(input('move', { targetIndex: 1, clientId: 'c', options: { expectedClearBoundaryMs: 10 } }), /400/);
   await assert.rejects(input('resume'), /404/);

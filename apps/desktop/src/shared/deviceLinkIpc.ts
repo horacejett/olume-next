@@ -73,6 +73,7 @@ export const DEVICE_LINK_PUSH = {
   /** Local peer recovery invalidates content readiness; payload: { deviceId }. Not a wire push. */
   PEER_LINK_RESET: 'device-link:peer-link-reset',
   /** Local recovery succeeded; payload: { deviceId }. Not a wire push. */
+  PEER_LINK_CLOSED: 'device-link:peer-link-closed',
   PEER_LINK_REOPENED: 'device-link:peer-link-reopened',
   /** 同账号某设备 presence 变化(上线/下线/开关/busy),payload: PresenceSnapshot */
   PRESENCE_CHANGED: 'device-link:presence-changed',

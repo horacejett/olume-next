@@ -1,3 +1,8 @@
+import {
+  createOptionalReadProbeFence,
+  MAX_PROBE_TOKEN_LENGTH,
+  type OptionalReadProbeAdmission,
+} from './optionalReadProbeFence';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * device-link 的 IPC handler 注册。
@@ -65,6 +70,7 @@ import {
   clearDeviceResponsiveness,
   setRemoteControlEnabled,
   setKeepAwakeEnabled,
+  getRemoteLinkCloseEpoch,
   openRemoteLink,
   closeRemoteLink,
   remoteInvoke,
@@ -160,8 +166,13 @@ export interface DeviceLinkIpcDeps {
   setKeepAwake(enabled: boolean, source?: KeepAwakePowerSource): Promise<void>;
   apiFetch<T>(path: string, opts?: { method?: string; body?: unknown }): Promise<T>;
   openLink(deviceId: string): Promise<LinkAcceptPayload>;
-  closeLink(deviceId: string): void;
-  invoke(deviceId: string, channel: string, args: unknown[], options?: { background?: boolean }): Promise<InvokeResultPayload>;
+  closeLink(deviceId: string, closeToken?: string): number;
+  getCloseEpoch?(deviceId: string): number;
+  admitOptionalReadProbe?(
+    deviceId: string,
+    scheduling: unknown,
+  ): OptionalReadProbeAdmission;
+  invoke(deviceId: string, channel: string, args: unknown[], options?: { background?: boolean; preSend?: () => void }): Promise<InvokeResultPayload>;
   /** 分享者电脑的只读请求：先建后台链路再发(relay 只在建链时登记受邀者的电脑)。缺省时用 invoke。 */
   invokeProviderShareHost?(target: string, channel: string, args: unknown[]): Promise<InvokeResultPayload>;
   subscribe(deviceId: string, topics: string[]): Promise<InvokeResultPayload>;
@@ -226,6 +237,7 @@ export function defaultDeps(): DeviceLinkIpcDeps {
     // 官方中转或自建中转(凭证与 401 语义不同,见 deviceLinkApi.ts)。
     apiFetch: (path, opts) => deviceLinkApiFetch(path, opts),
     openLink: (deviceId: string) => openRemoteLink(deviceId),
+    getCloseEpoch: getRemoteLinkCloseEpoch,
     closeLink: closeRemoteLink,
     invoke: (...args) => {
       requireDeviceLinkCapability();
@@ -603,11 +615,15 @@ export async function handleOpenLink(
   }
 }
 
-export function handleCloseLink(deps: DeviceLinkIpcDeps, deviceId: unknown): { ok: true } {
+export function handleCloseLink(deps: DeviceLinkIpcDeps, deviceId: unknown, closeToken?: unknown): { ok: true; closeEpoch: number } {
   if (typeof deviceId !== 'string' || !deviceId.trim()) {
     throwIpcError('INVALID_PARAMS', 'deviceId is required');
   }
   const normalizedDeviceId = deviceId.trim();
+  const normalizedCloseToken =
+    typeof closeToken === 'string' && closeToken.length > 0 && closeToken.length <= MAX_PROBE_TOKEN_LENGTH
+      ? closeToken
+      : undefined;
   // 显式断开 = 撤回对该设备的控制需求。订阅引用表是全部重放入口(ws-online /
   // presence 翻转 / 熔断恢复)共用的需求信号:不清的话,close 后任一恢复事件都会
   // 带着幽灵引用经按需建链把刚关的链路建回来;被控端在 link 关闭时本就丢弃订阅,
@@ -615,8 +631,10 @@ export function handleCloseLink(deps: DeviceLinkIpcDeps, deviceId: unknown): { o
   // (setDeviceControlEnabled(false))的既有三连一致(review P2)。
   resetSubscriptionRefcountForDevice(normalizedDeviceId);
   deps.clearDeviceResponsiveness?.(normalizedDeviceId);
-  deps.closeLink(normalizedDeviceId);
-  return { ok: true };
+  const closeEpoch = normalizedCloseToken
+    ? deps.closeLink(normalizedDeviceId, normalizedCloseToken)
+    : deps.closeLink(normalizedDeviceId);
+  return { ok: true, closeEpoch };
 }
 
 export function handleDisconnectAll(deps: DeviceLinkIpcDeps): { ok: true } {
@@ -646,6 +664,8 @@ export async function handleRestore(
   return { ok: true };
 }
 
+export { createOptionalReadProbeFence, type OptionalReadProbeFence } from './optionalReadProbeFence';
+
 /**
  * 远程 invoke:把 InvokeResultPayload 展开成「resolve 值」或「throwIpcError」,
  * 让控制端 renderer 调用方拿到的语义跟调本地 IPC 完全一致
@@ -674,6 +694,8 @@ export async function handleInvoke(
     || channel === INPUT_HANDOFF_LOCAL_PICTURE_CHANNEL || channel === INPUT_HANDOFF_REMOTE_PICTURE_CHANNEL
     || channel === INPUT_HANDOFF_REMOTE_PICTURE_ANSWER_CHANNEL)
     throwIpcError('PERMISSION_DENIED', 'Authorization transport is Host-only');
+  const probeAdmission = deps.admitOptionalReadProbe?.(normalizedDeviceId, scheduling) ?? {};
+  try {
   let callArgs = Array.isArray(args) ? args : [];
 
   // Resolve controller-relative references first. If the source session is
@@ -800,9 +822,24 @@ export async function handleInvoke(
   try {
     // Local admission hint only: never forward this field or change authorization.
     const background = scheduling && typeof scheduling === 'object'
-      && 'background' in scheduling && scheduling.background === true;
-    result = background
-      ? await deps.invoke(normalizedDeviceId, channel, callArgs, { background: true })
+      && 'background' in scheduling && typeof scheduling.background === 'boolean'
+      ? scheduling.background
+      : undefined;
+    const probePreSend =
+      probeAdmission.capturedCloseEpoch !== undefined && deps.getCloseEpoch
+        ? () => {
+            if (deps.getCloseEpoch!(normalizedDeviceId) !== probeAdmission.capturedCloseEpoch) {
+              throw new DeviceLinkError('LINK_NOT_OPEN', 'link closed while waiting for capability probe');
+            }
+          }
+        : undefined;
+    probePreSend?.();
+    const invokeOpts = {
+      ...(background !== undefined ? { background } : {}),
+      ...(probePreSend ? { preSend: probePreSend } : {}),
+    };
+    result = Object.keys(invokeOpts).length > 0
+      ? await deps.invoke(normalizedDeviceId, channel, callArgs, invokeOpts)
       : await deps.invoke(normalizedDeviceId, channel, callArgs);
   } catch (err) {
     rethrowDeviceLinkError(err);
@@ -815,6 +852,9 @@ export async function handleInvoke(
     throw new Error(result.error.message);
   }
   throwIpcError(DEVICE_LINK_CODE_MAP[result.error.code] ?? 'INTERNAL', result.error.message);
+  } finally {
+    probeAdmission.release?.();
+  }
 }
 
 /**
@@ -1726,26 +1766,12 @@ export function registerDeviceLinkIpc(deps: DeviceLinkIpcDeps = defaultDeps()): 
   });
   ipcMain.handle(DEVICE_LINK_INVOKE.CLOSE_LINK, (_e, payload: unknown) => {
     requireDeviceLinkCapability();
-    const p = (payload ?? {}) as { deviceId?: unknown };
-    return handleCloseLink(deps, p.deviceId);
+    const p = (payload ?? {}) as { deviceId?: unknown; closeToken?: unknown };
+    return handleCloseLink(deps, p.deviceId, p.closeToken);
   });
-  ipcMain.handle(DEVICE_LINK_INVOKE.INVOKE, (e, payload: unknown) => {
-    requireDeviceLinkCapability();
-    const p = (payload ?? {}) as { deviceId?: unknown; channel?: unknown; args?: unknown; scheduling?: unknown };
-    if (isRemoteSkillApproval(p.channel, p.args)) throwIpcError('PERMISSION_DENIED', 'Skill approval requires the native confirmation');
-    if (typeof p.deviceId === 'string' && parseProviderShareAgentDeviceId(p.deviceId)) {
-      assertTrustedAppRendererEvent(e);
-      return handleProviderShareInvoke(deps, p.deviceId, p.channel, p.args);
-    }
-    if (p.channel === 'maker:review:start') {
-      assertTrustedAppRendererEvent(e);
-      return withOutboundReviewConfirmation(
-        (items) => confirmReviewArtifacts(e, items),
-        () => handleInvoke(diagnostics.forWindow(deps, e.sender.id), p.deviceId, p.channel, p.args),
-      );
-    }
-    return handleInvoke(diagnostics.forWindow(deps, e.sender.id), p.deviceId, p.channel, p.args, p.scheduling);
-  });
+  const optionalReadProbeFence = deps.getCloseEpoch
+    ? createOptionalReadProbeFence(deps.getCloseEpoch)
+    : null;
   // 多窗口订阅引用计数:每个发起订阅的窗口(WebContents)挂一次 'destroyed' 清理,
   // 窗口关闭时释放它持有的全部引用,聚合出降零 topics 才向 relay 发 unsubscribe
   // (避免关一个窗口拆掉其它窗口还在用的订阅)。
@@ -1756,6 +1782,7 @@ export function registerDeviceLinkIpc(deps: DeviceLinkIpcDeps = defaultDeps()): 
     destroyedAttached.add(windowId);
     sender.once('destroyed', () => {
       destroyedAttached.delete(windowId);
+      optionalReadProbeFence?.clearWindow(windowId);
       for (const { deviceId, topics } of recordWindowGone(windowId)) {
         // 窗口已销毁、无 ref 可恢复 → 用有限退避主动重试,堵住 unsubscribe 一次失败后被控端
         // 对已无 UI 订阅的 topic 持续推送的泄漏(见 retryUnsubscribeAfterWindowGone)。
@@ -1769,6 +1796,36 @@ export function registerDeviceLinkIpc(deps: DeviceLinkIpcDeps = defaultDeps()): 
       }
     });
   };
+  const invokeDepsForWindow = (sender: Electron.WebContents): DeviceLinkIpcDeps => {
+    const scoped = diagnostics.forWindow(deps, sender.id);
+    if (!optionalReadProbeFence) return scoped;
+    return {
+      ...scoped,
+      admitOptionalReadProbe: (deviceId, scheduling) => {
+        if (scheduling && typeof scheduling === 'object' && 'optionalReadProbe' in scheduling) {
+          attachWindowCleanup(sender);
+        }
+        return optionalReadProbeFence.admit(sender.id, deviceId, scheduling);
+      },
+    };
+  };
+  ipcMain.handle(DEVICE_LINK_INVOKE.INVOKE, (e, payload: unknown) => {
+    requireDeviceLinkCapability();
+    const p = (payload ?? {}) as { deviceId?: unknown; channel?: unknown; args?: unknown; scheduling?: unknown };
+    if (isRemoteSkillApproval(p.channel, p.args)) throwIpcError('PERMISSION_DENIED', 'Skill approval requires the native confirmation');
+    if (typeof p.deviceId === 'string' && parseProviderShareAgentDeviceId(p.deviceId)) {
+      assertTrustedAppRendererEvent(e);
+      return handleProviderShareInvoke(deps, p.deviceId, p.channel, p.args);
+    }
+    if (p.channel === 'maker:review:start') {
+      assertTrustedAppRendererEvent(e);
+      return withOutboundReviewConfirmation(
+        (items) => confirmReviewArtifacts(e, items),
+        () => handleInvoke(invokeDepsForWindow(e.sender), p.deviceId, p.channel, p.args),
+      );
+    }
+    return handleInvoke(invokeDepsForWindow(e.sender), p.deviceId, p.channel, p.args, p.scheduling);
+  });
   ipcMain.handle(DEVICE_LINK_INVOKE.SUBSCRIBE, (e, payload: unknown) => {
     requireDeviceLinkCapability();
     const p = (payload ?? {}) as { deviceId?: unknown; topics?: unknown };
