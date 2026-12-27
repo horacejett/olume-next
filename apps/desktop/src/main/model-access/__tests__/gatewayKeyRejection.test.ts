@@ -1,5 +1,5 @@
 /**
- * gatewayKeyRejection 单测:Cindy AI Key 被网关 401 后的统一上报入口(依赖全注入)。
+ * gatewayKeyRejection 单测:OLUME AI Key 被网关 401 后的统一上报入口(依赖全注入)。
  * 覆盖:各「直接跳过」条件、规则 A(只认当前 Key)、规则 B(每把 Key 只触发一次)、
  * sync 失败不外冒、单例安装/卸载,以及 fetch 包装从 Authorization 头取 Key。
  */
@@ -79,7 +79,7 @@ describe('createGatewayKeyRejectionReporter', () => {
     const h = harness();
     h.report(KEY_A);
     expect(h.requestSync).toHaveBeenCalledTimes(1);
-    expect(h.log.info).toHaveBeenCalledWith('Cindy AI key rejected by gateway, re-syncing credentials');
+    expect(h.log.info).toHaveBeenCalledWith('OLUME AI key rejected by gateway, re-syncing credentials');
     // 日志不得带 Key 本身。
     for (const call of [...h.log.info.mock.calls, ...h.log.warn.mock.calls]) {
       expect(JSON.stringify(call)).not.toContain(KEY_A);

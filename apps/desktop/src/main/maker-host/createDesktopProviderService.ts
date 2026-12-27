@@ -32,6 +32,7 @@ import {
   compareModelRegistryRevisions,
   decideModelRegistrySnapshot,
   DEFAULT_REMOTE_CATALOG_BUDGET_MS,
+  MODEL_ACCESS_MEDIA_CAPABILITIES,
   loadCatalog,
   loadCatalogWithSource,
   parseCatalog,
@@ -1122,7 +1123,7 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
             readModelDisableOverrides(),
           )
             .filter((model) =>
-              (['image.generate', 'image.edit', 'video.generate', 'video.image_to_video'] as const).some(
+              MODEL_ACCESS_MEDIA_CAPABILITIES.some(
                 (capability) =>
                   isMediaModelExecutable(
                     model.id,

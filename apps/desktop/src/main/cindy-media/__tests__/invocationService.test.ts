@@ -571,6 +571,54 @@ describe('Cindy Core media invocation state and security boundary', () => {
     ).resolves.toMatchObject({ ok: false, errorCode: 'INVALID_INPUT' });
   });
 
+  it('不通过已有视频协议派发语音合成请求', async () => {
+    const model = { id: 'voice', providerId: 'relay', mode: 'audio_speech', name: 'Voice' };
+    mocks.models.mockResolvedValue([model]);
+    mocks.executableModels.mockResolvedValue({ models: [model], unavailable: [], candidateCount: 1 });
+    mocks.providerModel.mockReturnValue({ ...model, videoProtocol: 'xai-videos' });
+    await expect(callCindyMedia({
+      action: 'prepare', providerId: 'relay', modelId: 'voice', capability: 'audio.generate',
+    })).resolves.toMatchObject({ ok: false, errorCode: 'CAPABILITY_NOT_SUPPORTED' });
+    expect(mocks.videoConnection).not.toHaveBeenCalled();
+    expect(mocks.outboundFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('语音合成只接收音频并按原调用返回音轨，有效音频 %s', async valid => {
+    const model = { id: 'voice', providerId: 'xd', mode: 'audio_speech', name: 'Voice' };
+    mocks.models.mockResolvedValue([model]);
+    mocks.executableModels.mockResolvedValue({ models: [model], unavailable: [], candidateCount: 1 });
+    mocks.guide.mockResolvedValue({
+      ...resolvedGuide({
+        ...operation({
+          mode: 'sync',
+          media: [{ path: ['data'], encoding: 'base64', kind: 'audio', mediaType: 'audio/mpeg' }],
+        }, '/audio/speech'),
+        capability: 'audio.generate',
+      }),
+      modelId: model.id,
+    });
+    const audioUrl = `cindy-media://blobs/${'a'.repeat(64)}.mp3`;
+    mocks.ingestMedia.mockResolvedValue({ url: audioUrl });
+    const bytes = valid ? Buffer.from([0xff, 0xfb, 0x90, 0x64]) : PNG;
+    mocks.outboundFetch.mockResolvedValue(new Response(JSON.stringify({ data: bytes.toString('base64') }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }));
+    const prepared = await callCindyMedia({ action: 'prepare', modelId: 'voice', capability: 'audio.generate' });
+    expect(prepared).toMatchObject({ ok: true, status: 'prepared' });
+    const request = { action: 'request' as const, invocationId: prepared.invocation_id as string, body: { input: 'Hello' } };
+    const result = await callCindyMedia(request);
+    if (!valid) {
+      expect(result).toMatchObject({ ok: false, errorCode: 'MEDIA_RESULT_INVALID' });
+      expect(mocks.ingestMedia).not.toHaveBeenCalled();
+      return;
+    }
+    const expected = { ok: true, status: 'complete', xdt_audio_tracks: [{ xdt_audio_url: audioUrl, kind: 'generated' }] };
+    expect(result).toMatchObject(expected);
+    await expect(callCindyMedia(request)).resolves.toMatchObject(expected);
+    expect(mocks.outboundFetch).toHaveBeenCalledTimes(1);
+    expect(mocks.ingestMedia).toHaveBeenCalledTimes(1);
+  });
+
   it('按 modelId 取 Guide、覆盖 body.model，并以一次性 invocation 完成同步结果入仓', async () => {
     mocks.guide.mockResolvedValue(
       resolvedGuide(

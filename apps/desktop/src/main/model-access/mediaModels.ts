@@ -185,23 +185,22 @@ export function filterEnabledGatewayMediaModels<
       return false;
     }
     if (capability?.startsWith('image.') && model.mode !== 'image_generation') return false;
+    if (capability === 'audio.generate' && model.mode !== 'audio_speech') return false;
     if (capability?.startsWith('video.') && model.mode !== 'video_generation') return false;
     if (capability !== undefined) return supportsMediaCapability(model.modalities, capability);
-    return model.mode === 'image_generation' || model.mode === 'video_generation';
+    return model.mode === 'image_generation' || model.mode === 'video_generation' || model.mode === 'audio_speech';
   });
 }
 
 /**
- * Cindy Core 的媒体模型发现入口。模型仍来自 Model Access 对 Gateway model-groups
- * 的实时投影；Gateway mode 决定图片/视频模型类型。Guide 独立按 modelId
- * 懒取，不参与模型发现。
+ * 网关目录用于发现候选模型，实际执行前仍需检查调用说明和账号权限。
  */
 async function fetchGatewayMediaModels(): Promise<GatewayMediaCatalogEntry[]> {
   const payload = await serverApiFetch<unknown>(MEDIA_MODELS_PATH, {
     baseUrl: () => getClientEndpoint('modelAccessApiBaseUrl'),
     timeoutMs: MEDIA_MODEL_REQUEST_TIMEOUT_MS,
     logLabel: MEDIA_MODELS_PATH,
-    headers: { 'X-Cindy-Model-Capabilities': 'display_pricing' },
+    headers: { 'X-Cindy-Model-Capabilities': 'audio_speech,display_pricing' },
   });
   if (
     typeof payload !== 'object' ||
@@ -222,7 +221,7 @@ async function fetchGatewayMediaModels(): Promise<GatewayMediaCatalogEntry[]> {
     );
   }
   return parsed.value.models.filter(
-    (model) => model.mode === 'image_generation' || model.mode === 'video_generation',
+    (model) => model.mode === 'image_generation' || model.mode === 'video_generation' || model.mode === 'audio_speech',
   );
 }
 
@@ -484,7 +483,7 @@ async function getExecutableMediaSnapshot(forceRefresh = false): Promise<Executa
 }
 
 /**
- * 当前客户端真正可执行的媒体模型投影。一次批量 Guide 成功会重建全部图片/视频能力；
+ * 当前客户端真正可执行的媒体模型投影。一次批量 Guide 成功会重建全部媒体能力；
  * 后续调用只读内存，目录或身份变化时由 reset 显式失效。
  */
 export async function listExecutableMediaModels(

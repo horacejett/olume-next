@@ -24,6 +24,7 @@ import { appendPiProviderPresets } from './piProviderPresets.js';
 import { expandPresetModels } from './presetModels.js';
 import { projectProviderMediaModels } from './providerMediaModels.js';
 import catalogJson from '../catalog/providers.json' with { type: 'json' };
+import speechSupplement from '../catalog/speech-v206.json' with { type: 'json' };
 import modelRegistryJson from '../catalog/model-registry.json' with { type: 'json' };
 
 import type { ModelRegistry } from './modelAccessBean.js';
@@ -267,10 +268,15 @@ export const BUILTIN_PROVIDERS: Provider[] = [
   GEMINI_PROVIDER,
 ].map((provider) => projectProviderMediaModels(provider, bundledModelRegistry, { addDeclared: true }));
 
+// v206 离线预设单独补齐，保留发布目录及其 revision；正式目录新增同名项时优先。
+const bundledPresets = catalogFile.presets ?? [];
+const supplementalPresets = (speechSupplement.presets as unknown as NonNullable<Catalog['presets']>)
+  .filter(preset => !bundledPresets.some(existing => existing.id === preset.id));
+
 /** 打包进 App 的内置目录(离线兜底 / 远端拉取失败时使用)。 */
 export const BUNDLED_CATALOG: Catalog = {
   version: catalogFile.version,
   providers: BUILTIN_PROVIDERS,
   modelRegistry: bundledModelRegistry,
-  presets: appendPiProviderPresets((catalogFile.presets ?? []).map(expandPresetModels)),
+  presets: appendPiProviderPresets([...bundledPresets, ...supplementalPresets].map(expandPresetModels)),
 };

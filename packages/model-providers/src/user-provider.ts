@@ -1,3 +1,5 @@
+import { openAiSpecializedModelDefaults } from './modelDiscovery.js';
+import speechSupplement from '../catalog/speech-v206.json' with { type: 'json' };
 import { previousModelGenerations, generationCapabilities } from './modelGeneration.js';
 import { alignModelApiRoute, providerInterfaceModelRoute, hasDeclaredProviderInterface, providerWireProtocolForApi, providerBaseUrlForApi } from './providerInterfaceRoutes.js';
 import { nativeModelAgents } from './modelProtocol.js';
@@ -598,18 +600,31 @@ export function buildUserProvider(
         ...previousModelGenerations(m.id, generationCandidates, candidate => candidate.id)
           .map(candidate => generationCapabilities(candidate.metadata)),
       );
-      // An exact manufacturer record reused on a relay is still this model's
-      // own declaration. Only a strictly older ID is a generation fallback.
-      const exactRelayDefaults = imported?.inheritedFrom === m.id && !registrySources.some(source =>
-        findBaseModel(source, m.id) || source?.models.some(entry =>
+      // 离线语音补充只识别实报或手动加入的精确 ID。自定义目录与现有连接的声明优先。
+      const speech = speechSupplement.baseModels.find(base => base.id === m.id || base.aliases.includes(m.id));
+      const hasCatalogIdentity = (speech !== undefined || imported?.inheritedFrom === m.id) && registrySources.some(source =>
+        findBaseModel(source, m.id) || source.models.some(entry =>
           entry.id === m.id || entry.routes.some(route => route.modelId === m.id),
         ),
-      ) ? mergeModelMetadata(providerModelMetadata(imported), {
-        // Reused adapter data is a fallback, not a configured route default.
-        defaultEffort: m.discoveredMetadata?.defaultEffort,
-      }) : undefined;
-      const defaults = imported || catalogDefaults || presetDefaults
-        ? mergeModelMetadata(imported && !imported.inheritedFrom ? providerModelMetadata(imported) : exactRelayDefaults, catalogDefaults, presetDefaults)
+      );
+      const speechDefaults = !hasCatalogIdentity && !m.mode && !m.discoveredMetadata?.mode
+        ? speech?.defaults : undefined;
+      const openAiSpecialized = openAiSpecializedModelDefaults(m.id, m.route?.baseUrl ?? resolvedBaseUrl);
+      // An exact manufacturer record reused on a relay is still this model's
+      // own declaration. Only a strictly older ID is a generation fallback.
+      const exactRelayDefaults = imported?.inheritedFrom === m.id && !hasCatalogIdentity
+        ? mergeModelMetadata(providerModelMetadata(imported), {
+            // Reused adapter data is a fallback, not a configured route default.
+            defaultEffort: m.discoveredMetadata?.defaultEffort,
+          }) : undefined;
+      const defaults = imported || catalogDefaults || presetDefaults || openAiSpecialized || speechDefaults
+        ? mergeModelMetadata(
+            speechDefaults,
+            openAiSpecialized,
+            imported && !imported.inheritedFrom ? providerModelMetadata(imported) : exactRelayDefaults,
+            catalogDefaults,
+            presetDefaults,
+          )
         : undefined;
       // A verified catalog identity can reuse the manufacturer's declaration.
       // Execution protocols and prices still belong to this exact connection.
@@ -642,6 +657,8 @@ export function buildUserProvider(
       return {
         ...(imported?.cost ? { cost: imported.cost } : {}),
         ...projected,
+        ...(openAiSpecialized?.mode === 'web_search'
+          ? { mode: openAiSpecialized.mode, interfaceUnavailable: true } : {}),
         ...(m.interfaceUnavailable ? { interfaceUnavailable: true, availableInterfaces: m.availableInterfaces } : {}),
         ...(m.selectedInterface ? { selectedInterface: { ...m.selectedInterface, defaults: catalogModelMetadata(projected) }, availableInterfaces: m.availableInterfaces,
           ...(m.selectedInterface.nativeApis !== undefined ? { nativeApis: m.selectedInterface.nativeApis } : {}) } : {}),
@@ -663,6 +680,16 @@ export function buildUserProvider(
         ...(rt.catalogPresetId ? { catalogPresetId: rt.catalogPresetId } : {}),
       };
     });
+    if (agent === 'pi' && followsPreset && presetRuntime.media && strategy === 'api-key-header') {
+      routing[agent]!.mediaProtocol = presetRuntime.media.protocol;
+      for (const media of presetRuntime.media.models) {
+        if (models[agent]!.some(model => model.id === media.id)) continue;
+        models[agent]!.push({
+          ...media, presetMedia: true, catalogPresetId: rt.catalogPresetId,
+          efforts: [], defaultEffort: null, contextWindow: 0, defaultEnabled: true,
+        });
+      }
+    }
   }
   if (native === 'claude' || native === 'xai') {
     const identity = BUILTIN_PROVIDERS.find((provider) => provider.id === (native === 'claude' ? 'anthropic' : 'xai'))!;
@@ -744,6 +771,7 @@ export function buildUserProvider(
           id: model.id,
           name: model.name,
           mode: model.mode,
+          defaultEnabled: model.defaultEnabled,
           discoveredMetadata: model.discoveredMetadata,
           sourceAgent: agent as AgentKind,
           ...(model.modalities ? { modalities: model.modalities } : {}),

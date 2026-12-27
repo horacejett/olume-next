@@ -1,7 +1,31 @@
 import {
   pickModelMetadata,
   type DiscoveredModel,
+  type ModelMetadata,
 } from "./modelMetadataLayers.js";
+
+export function openAiSpecializedModelDefaults(id: string, baseUrl: string | undefined): ModelMetadata | undefined {
+  if (!baseUrl || !id.startsWith('gpt-')) return undefined;
+  try {
+    const url = new URL(baseUrl);
+    if (url.origin !== 'https://api.openai.com' || url.pathname.replace(/\/+$/, '') !== '/v1'
+        || url.username || url.password || url.search || url.hash) return undefined;
+  } catch {
+    return undefined;
+  }
+  switch (id) {
+    case 'gpt-5-search-api':
+      return { mode: 'web_search', nativeApi: 'openai-completions' };
+    case 'gpt-transcribe':
+      return { mode: 'audio_transcription', nativeApi: 'openai-audio-transcriptions' };
+    case 'gpt-live-transcribe':
+      return { mode: 'realtime', nativeApi: null, modalities: { input: ['audio'], output: ['text'] } };
+    case 'gpt-realtime-translate':
+      return { mode: 'realtime', nativeApi: null, modalities: { input: ['audio'], output: ['audio', 'text'] } };
+    default:
+      return undefined;
+  }
+}
 
 /** OpenRouter exposes one unpaginated catalog; Anthropic headers select a rewritten CLI view. */
 export function isOpenRouterModelsUrl(value: string): boolean {
@@ -48,17 +72,27 @@ export function parseModelsListResponse(
     return null;
   })();
   if (!list) return null;
+  const glmModels = /^https:\/\/open\.bigmodel\.cn\/api\/paas\/v4\/models\/?(?:\?[^#]*)?$/.test(sourceUrl ?? '');
+  const tokenHub = /^https:\/\/tokenhub\.tencentmaas\.(?:com|cn)\/v1\/models\/?(?:\?[^#]*)?$/.test(sourceUrl ?? '');
+  const isOpenRouter = sourceUrl !== undefined && isOpenRouterModelsUrl(sourceUrl);
   const out: DiscoveredModel[] = [];
   const seen = new Set<string>();
   for (const item of list) {
     const generationMethods = item && typeof item === 'object'
       ? (item as { supportedGenerationMethods?: unknown }).supportedGenerationMethods
       : undefined;
-    const google = item && typeof item === 'object'
+    const isGoogleResource = item && typeof item === 'object'
       && typeof (item as { name?: unknown }).name === 'string'
       && (item as { name: string }).name.startsWith('models/')
-      && Array.isArray(generationMethods)
-      && generationMethods.includes('generateContent')
+      && Array.isArray(generationMethods);
+    const googleModelId = isGoogleResource ? (item as { name: string }).name.slice('models/'.length) : '';
+    const googleGenerate = isGoogleResource && generationMethods.includes('generateContent');
+    const googleLive = isGoogleResource
+      && !googleGenerate
+      && generationMethods.includes('bidiGenerateContent')
+      && /^gemini-[a-z0-9.-]*(?:-live(?:$|-)|-native-audio(?:$|-))/i.test(googleModelId)
+      && !/(?:^|-)(?:translate|transcribe|whisper|asr)(?:$|-)/i.test(googleModelId);
+    const google = (googleGenerate || googleLive)
       ? item as { name: string; displayName?: string; inputTokenLimit?: number; outputTokenLimit?: number }
       : undefined;
     const id =
@@ -78,8 +112,13 @@ export function parseModelsListResponse(
                     : google ? google.name.slice('models/'.length) : null
           : null;
     if (!id || seen.has(id)) continue;
+    if (tokenHub) {
+      const row = item as { status?: unknown; max_output_tokens?: unknown };
+      if ((row.status !== undefined && row.status !== 'online') || typeof row.max_output_tokens !== 'number' ||
+          !Number.isFinite(row.max_output_tokens) || row.max_output_tokens <= 0) continue;
+    }
     onCatalogId?.(id);
-    if (sourceUrl && isOpenRouterModelsUrl(sourceUrl) && item && typeof item === 'object') {
+    if (isOpenRouter && item && typeof item === 'object') {
       const endpoints = (item as { endpoints?: unknown }).endpoints;
       if (Array.isArray(endpoints) && endpoints.length > 0 &&
         endpoints.every(endpoint => endpoint === '/api/v1/batches')) continue;
@@ -176,6 +215,10 @@ export function parseModelsListResponse(
     const elevenLabsMode = record.model_id === id && typeof record.can_do_text_to_speech === 'boolean'
       ? record.can_do_text_to_speech ? 'audio_speech' : 'other'
       : undefined;
+    const outputs = isOpenRouter && Array.isArray(architecture?.output_modalities) ? architecture.output_modalities : [];
+    const openRouterSpeech = outputs.includes('speech');
+    const glmRealtime = glmModels && id === 'glm-realtime-flash';
+    const liveRealtime = glmRealtime || googleLive;
     const discoveredMetadata = { ...pickModelMetadata(record), ...pickModelMetadata({
       nativeApi: record.nativeApi !== undefined ? record.nativeApi : record.native_api,
       ...([rec?.display_name, rec?.name, google?.displayName].some(
@@ -183,9 +226,10 @@ export function parseModelsListResponse(
       )
         ? { name }
         : {}),
-      mode: record.mode ?? info.mode ?? elevenLabsMode ??
+      mode: record.mode ?? info.mode ?? (liveRealtime ? 'realtime' : undefined) ?? elevenLabsMode ?? (openRouterSpeech ? 'audio_speech' : undefined) ??
         (isVercel && record.type === 'language' ? 'chat' : isVercel ? record.type : undefined),
-      modalities,
+      modalities: modalities ?? (liveRealtime && (record.mode ?? info.mode ?? 'realtime') === 'realtime'
+        ? { input: ['audio', 'text'], output: ['audio', 'text'] } : undefined),
       officialDocs: record.officialDocs,
       description: record.description,
       group: record.group,
@@ -217,7 +261,7 @@ export function parseModelsListResponse(
           ? [] : undefined),
       supportsToolCalls: Array.isArray(record.supported_parameters)
         ? record.supported_parameters.includes("tools")
-        : info.supports_function_calling ?? capabilities.trained_for_tool_use,
+        : info.supports_function_calling ?? capabilities.trained_for_tool_use ?? (googleLive ? true : undefined),
       reasoningRequired: reasoning?.required ?? reasoning?.mandatory,
       defaultEffort: rawDefault === "none" ? null : rawDefault,
       supportsFastMode: record.supports_fast_mode ?? record.supportsServiceTier ??
@@ -231,6 +275,12 @@ export function parseModelsListResponse(
         (Array.isArray(inputModalities) && inputModalities.every(value => typeof value === 'string')
           ? inputModalities.includes("image")
           : undefined),
+      supportsAudioInput:
+        record.supports_audio_input ??
+        info.supports_audio_input ??
+        (Array.isArray(inputModalities) && inputModalities.every(value => typeof value === 'string')
+          ? inputModalities.includes("audio")
+          : undefined),
     }) };
     // Check the normalized pair so every spelling (including model_info) obeys
     // the same capacity constraint, without discarding the valid working window.
@@ -241,7 +291,7 @@ export function parseModelsListResponse(
     }
     // OpenRouter and Vercel document USD per token. Never apply these units to arbitrary proxies.
     const prices =
-      sourceUrl && (isOpenRouterModelsUrl(sourceUrl) || (isVercel && record.type === 'language'))
+      !openRouterSpeech && (isOpenRouter || (isVercel && record.type === 'language'))
         ? (record.pricing as Record<string, unknown> | undefined)
         : undefined;
     const discoveredCost = Object.fromEntries(

@@ -1,3 +1,4 @@
+import { readPresetMedia } from './mediaDirectory.js';
 /**
  * 目录运行时校验(parseCatalog)+ presets 清洗排序。
  *
@@ -568,6 +569,9 @@ function isValidPreset(v: unknown): v is ProviderPreset {
       if (mm.supportsImageInput !== undefined && typeof mm.supportsImageInput !== 'boolean') {
         return false;
       }
+      if (mm.supportsAudioInput !== undefined && typeof mm.supportsAudioInput !== 'boolean') {
+        return false;
+      }
       if (!hasValidPresetReasoningCapability(agent, mm)) return false;
     }
     if (r.wireProtocol !== undefined && !isWireProtocol(r.wireProtocol)) return false;
@@ -662,6 +666,12 @@ function normalizePresetRuntimeOptions(p: ProviderPreset): ProviderPreset {
       changed = true;
     }
     const models = next.models.map((model) => {
+      if (p.id === 'tencent-tokenhub' &&
+          model.maxOutputTokens === undefined && 'maxOutput' in model &&
+          typeof model.maxOutput === 'number' && Number.isFinite(model.maxOutput) && model.maxOutput > 0) {
+        model = { ...model, maxOutputTokens: model.maxOutput };
+        changed = true;
+      }
       if (model.route === undefined || isValidModelRoute(agent, next.baseUrl, model.route)) {
         return model;
       }
@@ -671,6 +681,12 @@ function normalizePresetRuntimeOptions(p: ProviderPreset): ProviderPreset {
     });
     if (models.some((model, index) => model !== next.models[index])) {
       next = { ...next, models };
+    }
+    if (next.media !== undefined) {
+      const { media, ...rest } = next;
+      const parsed = agent === 'pi' ? readPresetMedia(media, next.models) : undefined;
+      next = parsed ? { ...rest, media: parsed } : rest;
+      changed = true;
     }
     if (next.modelsUrl !== undefined && !isHttpUrl(next.modelsUrl)) {
       const { modelsUrl: _drop, ...rest } = next;

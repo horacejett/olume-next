@@ -184,6 +184,7 @@ export type OAuthProviderDescriptor =
  * 真实上游 + 鉴权 + model id 还原。加新供应商 = 加这份数据，不改路由器代码。
  */
 export interface RoutingDescriptor {
+  mediaProtocol?: string;
   modelInterface?: ModelInterfaceSnapshot;
   /**
    * 上游 wire protocol。Claude Code / Codex 缺省保持历史语义；Pi 必须显式声明。
@@ -320,6 +321,7 @@ export interface ModelInterfaceSnapshot {
   nativeApis?: import('./modelAccessBean.js').ModelNativeApi[] | null;
 }
 export interface CatalogModel {
+  presetMedia?: true;
   opaqueModelId?: true;
   discoveredSource?: import("./modelSource.js").DiscoveredModelSource;
   interfaceUnavailable?: boolean;
@@ -526,6 +528,7 @@ export interface CatalogModel {
    * `modelSignature` 的同 id 跨供应商一致性校验。
    */
   supportsImageInput?: boolean;
+  supportsAudioInput?: boolean;
   /**
    * **视图层字段**:该 (供应商, 模型) 已被用户「停用」(准入关,与 `defaultEnabled` 的
    * 「显示」轴正交)。由 `buildRegistry` 按 host 注入的 ModelDisableOverrides 填充,
@@ -693,6 +696,7 @@ export interface ProviderRuntimeModelConfig extends ModelMetadata {
   defaultEnabled?: boolean;
   /** Pi 自定义模型是否支持原生图片输入；缺省保守视为不支持。 */
   supportsImageInput?: boolean;
+  supportsAudioInput?: boolean;
   /** 该 runtime 模型是否支持 reasoning；缺省表示未声明（由投影层决定 fallback）。 */
   reasoning?: boolean;
   /**
@@ -722,6 +726,7 @@ export interface ProviderPresetModel extends ProviderRuntimeModelConfig {
  * 形状对齐 `CustomProviderRuntimeConfig`：选中预设 = 把这段数据灌进创建表单，用户只补 API key。
  */
 export interface ProviderPresetRuntime {
+  media?: import("./mediaDirectory.js").PresetMedia;
   /** 上游 wire protocol；缺省由 runtime agent 推导（Codex=Responses，Claude=Messages）。 */
   wireProtocol?: ProviderWireProtocol;
   /** 该 runtime 的兼容端点 base URL（cc=Anthropic 兼容 / codex=OpenAI Responses 兼容）。 */

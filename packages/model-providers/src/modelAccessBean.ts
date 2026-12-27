@@ -39,6 +39,7 @@ export const MODEL_ACCESS_MEDIA_CAPABILITIES = [
   "image.edit",
   "video.generate",
   "video.image_to_video",
+  "audio.generate",
 ] as const;
 export type MediaCapability = (typeof MODEL_ACCESS_MEDIA_CAPABILITIES)[number];
 
@@ -203,6 +204,7 @@ export interface ModelRegistryEntry
     Omit<ModelRegistryEntryBase, "defaultEffort" | "perAgent"> {
   /** V4 entry-level image capability default. */
   supportsImageInput?: boolean;
+  supportsAudioInput?: boolean;
   /** V4 only: null explicitly clears an inherited default. */
   defaultEffort?: ModelEffort | null;
   perAgent?: Partial<Record<ModelAgent, ModelRegistryAgentOverride>>;
@@ -343,7 +345,14 @@ export type ModelAccessAvailability = "available" | "requires_payment";
 export type ModelAccessAccountTier = "free" | "paid" | "not_applicable";
 
 export interface ModelCatalogEntryV5 extends ModelCatalogEntry {
+  realtimePurpose?: import("./realtimeEndpoints.js").RealtimePurpose;
+  realtimeEndpoints?: import("./realtimeEndpoints.js").RealtimeEndpoint[];
   availability: ModelAccessAvailability;
+}
+
+export interface RealtimeVoiceDefaults {
+  standard?: string;
+  pro?: string;
 }
 
 export interface ListModelsResponse {
@@ -355,6 +364,7 @@ export interface ListModelsResponse {
     | typeof MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION;
   models: ModelCatalogEntry[];
   accountTier?: ModelAccessAccountTier;
+  realtimeVoiceDefaults?: RealtimeVoiceDefaults;
 }
 
 export interface ListModelsResponseV1 {
@@ -380,6 +390,7 @@ export interface ListModelsResponseV5 extends ListModelsResponse {
   schemaVersion: typeof MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION;
   accountTier: ModelAccessAccountTier;
   models: Array<ModelCatalogEntryV5 & { name: string }>;
+  realtimeVoiceDefaults?: RealtimeVoiceDefaults;
 }
 
 /** Result returned by local Model Access boundary parsers. */

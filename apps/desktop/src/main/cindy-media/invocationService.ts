@@ -1269,7 +1269,10 @@ async function prepareInvocation(
     }
     if (capability === 'image.generate' || capability === 'image.edit') {
       preparedGuide = providerImageGuide(providerModel, capability);
-    } else if (providerModel.videoProtocol === 'xai-videos') {
+    } else if (
+      (capability === 'video.generate' || capability === 'video.image_to_video') &&
+      providerModel.videoProtocol === 'xai-videos'
+    ) {
       const connection = resolveProviderVideoConnection(model.providerId, resolvedModelId);
       if (!connection) return failure('CONNECTION_UNAVAILABLE', '视频来源的接口或凭证未就绪');
       preparedGuide = customVideoGuide(providerModel, capability, connection.revision);

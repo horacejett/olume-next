@@ -1,3 +1,4 @@
+import { parseRealtimeEndpoints } from './realtimeEndpoints.js';
 import { modelInterfacesError } from './modelInterfaceContract.js';
 import { parseModelDisplayPricing } from './modelDisplayPricing.js';
 import {
@@ -819,7 +820,7 @@ export function parseListModelsResponse(
   if (value.schemaVersion === MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION) {
     const unknownField = unknownFieldError(
       value,
-      ["schemaVersion", "accountTier", "models"],
+      ["schemaVersion", "accountTier", "models", "realtimeVoiceDefaults"],
       "response",
     );
     if (unknownField) return fail(unknownField);
@@ -843,7 +844,20 @@ export function parseListModelsResponse(
           `response.models[${index}].availability must be available or requires_payment`,
         );
       }
-      const { availability, displayPricing: rawDisplayPricing, ...legacyShape } = raw;
+      const {
+        availability,
+        displayPricing: rawDisplayPricing,
+        realtimePurpose,
+        realtimeEndpoints,
+        ...legacyShape
+      } = raw;
+      const isRealtime = raw.mode === "realtime";
+      const endpoints =
+        realtimeEndpoints === undefined ? undefined : parseRealtimeEndpoints(realtimeEndpoints);
+      const purpose =
+        realtimePurpose === "conversation" || realtimePurpose === "transcription"
+          ? realtimePurpose
+          : undefined;
       // Optional presentation data evolves independently of model availability.
       // An unsupported quote must not reject the catalog or retain an older quote.
       const displayPricing = parseModelDisplayPricing(rawDisplayPricing);
@@ -863,12 +877,70 @@ export function parseListModelsResponse(
         MODEL_ACCESS_CATALOG_SCHEMA_VERSION,
       );
       if (error) return fail(error);
-      models.push({ ...(sanitized as PlainObject), availability, ...(displayPricing ? { displayPricing } : {}) });
+      models.push({
+        ...(sanitized as PlainObject), availability,
+        ...(isRealtime && purpose ? { realtimePurpose: purpose } : {}),
+        ...(isRealtime && (endpoints !== undefined || (realtimePurpose !== undefined && !purpose))
+          ? { realtimeEndpoints: realtimePurpose !== undefined && !purpose ? [] : endpoints }
+          : {}),
+        ...(displayPricing ? { displayPricing } : {}),
+      });
+    }
+    let realtimeVoiceDefaults: { standard?: string; pro?: string } | undefined;
+    if (value.realtimeVoiceDefaults !== undefined) {
+      if (!isPlainObject(value.realtimeVoiceDefaults)) {
+        return fail("response.realtimeVoiceDefaults must be an object");
+      }
+      const defaultsUnknown = unknownFieldError(
+        value.realtimeVoiceDefaults,
+        ["standard", "pro"],
+        "response.realtimeVoiceDefaults",
+      );
+      if (defaultsUnknown) return fail(defaultsUnknown);
+      const parsedDefaults: { standard?: string; pro?: string } = {};
+      const availableRealtimeIds = new Set(
+        models
+          .filter(
+            (entry): entry is PlainObject =>
+              isPlainObject(entry) &&
+              entry.mode === "realtime" &&
+              entry.availability === "available" &&
+              typeof entry.id === "string",
+          )
+          .map((entry) => entry.id as string),
+      );
+      for (const tier of ["standard", "pro"] as const) {
+        const rawTarget = value.realtimeVoiceDefaults[tier];
+        if (rawTarget === undefined) continue;
+        if (
+          typeof rawTarget !== "string" ||
+          rawTarget.trim().length === 0 ||
+          rawTarget.trim() !== rawTarget ||
+          rawTarget.length > 256
+        ) {
+          return fail(
+            `response.realtimeVoiceDefaults.${tier} must be a non-empty string`,
+          );
+        }
+        if (!availableRealtimeIds.has(rawTarget)) {
+          return fail(
+            `response.realtimeVoiceDefaults.${tier} must reference an available realtime model`,
+          );
+        }
+        parsedDefaults[tier] = rawTarget;
+      }
+      if (!parsedDefaults.standard && !parsedDefaults.pro) {
+        return fail(
+          "response.realtimeVoiceDefaults must define standard or pro",
+        );
+      }
+      realtimeVoiceDefaults = parsedDefaults;
     }
     return ok({
       schemaVersion: MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION,
       accountTier: value.accountTier,
       models,
+      ...(realtimeVoiceDefaults ? { realtimeVoiceDefaults } : {}),
     } as ListModelsResponse);
   }
   const unknownField = unknownFieldError(
@@ -1118,6 +1190,7 @@ function registryEntryError(
               ? [
                   "modelRef",
                   "supportsImageInput",
+                  "supportsAudioInput",
                   "mode",
                   "modalities",
                   "officialDocs",
@@ -1197,6 +1270,12 @@ function registryEntryError(
     typeof value.supportsImageInput !== "boolean"
   ) {
     return `${path}.supportsImageInput must be a boolean when present`;
+  }
+  if (
+    value.supportsAudioInput !== undefined &&
+    typeof value.supportsAudioInput !== "boolean"
+  ) {
+    return `${path}.supportsAudioInput must be a boolean when present`;
   }
   for (const key of ["supportsFastMode", "defaultEnabled"] as const) {
     if (value[key] !== undefined && typeof value[key] !== "boolean") {

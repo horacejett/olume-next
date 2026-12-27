@@ -391,6 +391,46 @@ describe("model access catalog contract", () => {
         models: [{ ...embeddingModel, availability: "available" }],
       }).ok,
     ).toBe(true);
+    if (mode === "realtime") {
+      const validWithDefaults = parseListModelsResponse({
+        schemaVersion: MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION,
+        accountTier: "paid",
+        models: [
+          { ...embeddingModel, id: "qwen-audio-3.1-realtime-flash", availability: "available" },
+          { ...embeddingModel, id: "qwen-audio-3.1-realtime-plus", availability: "available" },
+          { ...embeddingModel, id: "paid-only-rt", availability: "requires_payment" },
+        ],
+        realtimeVoiceDefaults: {
+          standard: "qwen-audio-3.1-realtime-flash",
+          pro: "qwen-audio-3.1-realtime-plus",
+        },
+      });
+      expect(validWithDefaults.ok).toBe(true);
+      if (validWithDefaults.ok) {
+        expect(validWithDefaults.value.realtimeVoiceDefaults).toEqual({
+          standard: "qwen-audio-3.1-realtime-flash",
+          pro: "qwen-audio-3.1-realtime-plus",
+        });
+      }
+      expectReject(
+        {
+          schemaVersion: MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION,
+          accountTier: "free",
+          models: [{ ...embeddingModel, id: "paid-only-rt", availability: "requires_payment" }],
+          realtimeVoiceDefaults: { standard: "paid-only-rt" },
+        },
+        "response.realtimeVoiceDefaults.standard",
+      );
+      expectReject(
+        {
+          schemaVersion: MODEL_ACCESS_CATALOG_V5_SCHEMA_VERSION,
+          accountTier: "paid",
+          models: [{ ...embeddingModel, id: "qwen-audio-3.1-realtime-flash", availability: "available" }],
+          realtimeVoiceDefaults: {},
+        },
+        "response.realtimeVoiceDefaults",
+      );
+    }
     expect(
       parseListModelsResponse({
         schemaVersion: MODEL_ACCESS_CATALOG_V3_SCHEMA_VERSION,
@@ -1239,4 +1279,37 @@ describe('V6 interface contract', () => {
     const value = registry(); value.interfaceProfiles![0].requires = ['future-runtime-v99'];
     expect(parseModelRegistry(value)).toEqual({ ok: true, value });
   });
+});
+
+it("retains recognized V5 realtime endpoints without accepting host or query overrides", () => {
+  const endpoint = { protocol: "dashscope.realtime", path: "/dashscope/api-ws/v1/realtime", operation: "realtime.session" };
+  const model = { id: "realtime", name: "Realtime fixture", mode: "realtime", agents: [], availability: "available", currency: "CNY" };
+  const parsed = parseListModelsResponse({
+    ...VALID_V5_RESPONSE,
+    models: [
+      {
+        ...model,
+        realtimePurpose: "conversation",
+        realtimeEndpoints: [
+          { ...endpoint, protocol: "future.realtime" },
+          { ...endpoint, path: "//evil.example/realtime" },
+          { ...endpoint, path: "/a/%2e%2e/realtime" },
+          { ...endpoint, path: "/a/../realtime" },
+          { ...endpoint, path: "/realtime?model=other" },
+          { ...endpoint, path: "/realtime\n" },
+          endpoint,
+        ],
+      },
+      { ...model, id: "legacy-realtime" },
+      { ...model, id: "unknown-purpose-realtime", realtimePurpose: "video_stream" },
+      { ...VALID_V5_RESPONSE.models[0], id: "chat-model", realtimePurpose: "conversation", realtimeEndpoints: [endpoint] },
+    ],
+  });
+  if (!parsed.ok) throw new Error(parsed.error);
+  expect(parsed.value.models[0]).toMatchObject({ realtimePurpose: "conversation", realtimeEndpoints: [endpoint] });
+  expect(parsed.value.models[1]).not.toHaveProperty("realtimeEndpoints");
+  expect(parsed.value.models[2]).toMatchObject({ realtimeEndpoints: [] });
+  expect(parsed.value.models[2]).not.toHaveProperty("realtimePurpose");
+  expect(parsed.value.models[3]).not.toHaveProperty("realtimeEndpoints");
+  expect(parsed.value.models[3]).not.toHaveProperty("realtimePurpose");
 });

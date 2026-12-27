@@ -140,6 +140,7 @@ export type {
   ModelRegistrySnapshotDecision,
 } from "./modelRegistry.js";
 export * from "./modelAccessBean.js";
+export * from "./realtimeEndpoints.js";
 export type {
   CatalogSourceConfig,
   CatalogIO,
@@ -334,7 +335,7 @@ export { PROVIDER_MEDIA_FIELDS, providerMediaField, projectProviderMediaModels }
 
 export { PROVIDER_MODEL_CATALOG, providerModelRecord, providerModelGenerationRecord, providerModelAdapterId, providerPresetModelRecord, providerModelMetadata, providerCatalogForPi, providerModelsForRoute } from "./providerModelCatalog.js";
 
-export { parseModelsListResponse, isOpenRouterModelsUrl } from "./modelDiscovery.js";
+export { openAiSpecializedModelDefaults, parseModelsListResponse, isOpenRouterModelsUrl } from "./modelDiscovery.js";
 
 export type { ProviderModelRecord } from "./providerModelCatalog.js";
 

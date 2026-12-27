@@ -196,7 +196,7 @@ describe('listAvailableMediaModels', () => {
     ]);
     expect(serverApiFetchMock).toHaveBeenCalledWith(
       '/api/model-access/models?schemaVersion=5',
-      expect.objectContaining({ headers: { 'X-Cindy-Model-Capabilities': 'display_pricing' } }),
+      expect.objectContaining({ headers: { 'X-Cindy-Model-Capabilities': 'audio_speech,display_pricing' } }),
     );
   });
 
@@ -329,6 +329,55 @@ describe('listAvailableMediaModels', () => {
     await expect(fetchMediaInvocationGuide('image-with-guide')).rejects.toMatchObject({
       code: 'CLIENT_UPGRADE_REQUIRED',
     } satisfies Partial<MediaGuideCompatibilityError>);
+  });
+
+  it('仅向文本转语音开放可用的语音合成模型，并校验调用说明', async () => {
+    const speech = {
+      ...payload.models[1], id: 'voice', mode: 'audio_speech',
+      modalities: { input: ['text'], output: ['audio'] },
+    };
+    const catalog = {
+      ...payload, models: [
+        ...payload.models, speech, { ...speech, id: 'no-guide' },
+        { ...speech, id: 'unpaid', availability: 'requires_payment' },
+        { ...speech, id: 'asr', mode: 'audio_transcription', modalities: { input: ['audio'], output: ['text'] } },
+      ],
+    };
+    const guide = {
+      schemaVersion: 1,
+      guideId: 'speech-v1',
+      revision: '2026-12-27.1',
+      connection: { providerId: 'xd' },
+      operations: [{
+        capability: 'audio.generate',
+        request: {
+          method: 'POST', path: '/audio/speech', bodyEncoding: 'json', bodyModelPath: ['model'],
+          timeoutMs: 1_000, maxRequestBytes: 1_024, maxResponseBytes: 1_024,
+        },
+        response: {
+          mode: 'sync',
+          media: [{ path: ['data'], encoding: 'base64', kind: 'audio', mediaType: 'audio/mpeg' }],
+        },
+        instructions: '按协议合成语音。',
+        exampleBody: { input: 'hello' },
+        inputSchema: { type: 'object' },
+        officialDocs: 'https://example.com/speech',
+      }],
+    };
+    serverApiFetchMock.mockImplementation(async (path: string) =>
+      path.endsWith('/invocation-guides') ? { guides: [{ modelId: speech.id, guide }] } : catalog,
+    );
+    await expect(listAvailableMediaModels('audio.generate')).resolves.toMatchObject([
+      { id: 'voice' }, { id: 'no-guide' },
+    ]);
+    await expect(listExecutableMediaModels(['audio.generate'])).resolves.toMatchObject({
+      models: [{ id: 'voice', providerId: 'xd' }],
+      unavailable: [{ modelId: 'no-guide', errorCode: 'GUIDE_NOT_AVAILABLE' }],
+    });
+    expect(isMediaModelExecutableForGuide('voice', 'speech-v1', 'audio.generate')).toBe(true);
+    expect(isMediaModelExecutable('voice', 'video.generate')).toBe(false);
+    readModelDisableOverridesMock.mockReturnValue({ disabledModels: { 'xd:voice': true } });
+    await expect(listExecutableMediaModels(['audio.generate'])).resolves.toMatchObject({ models: [] });
   });
 
   it('批量预检缓存 modelId 对应的协议 Guide', async () => {
