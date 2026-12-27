@@ -50,6 +50,16 @@ class Sink(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path == '/chat-invite/join':
+            if (self.headers.get('Accept') != 'text/html'
+                    or self.headers.get('Host') != 'm.olume.cn'
+                    or self.headers.get('X-Forwarded-Proto') != 'https'):
+                return self.send_error(400)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'<main>invite</main>')
+            return
         if (self.path != UPLOAD or self.headers.get('Range') != 'bytes=2-4'
                 or self.headers.get('X-OLUME-Owner') != 'fixture'
                 or self.headers.get('Host') != 'm.olume.cn'
@@ -83,9 +93,9 @@ class MobileChatProxy(unittest.TestCase):
         server = template[template.index('    client_max_body_size'):template.index('\n}\n')]
         includes = '\n'.join((HERE / f'nginx-h5-mobile-{name}.conf').read_text()
                              for name in ('audio', 'chat'))
-        server = (server + '\n' + includes).replace('h5.olume.cn', 'm.olume.cn')
-        for port in (4180, 4181):
-            server = server.replace(f'127.0.0.1:{port}', f'127.0.0.1:{cls.sink.server_port}')
+        server = server.replace('h5.olume.cn', 'm.olume.cn').replace('127.0.0.1:4180', '127.0.0.1:4181')
+        server += '\n' + includes
+        server = server.replace('127.0.0.1:4181', f'127.0.0.1:{cls.sink.server_port}')
         (root / 'test.conf').write_text(f'''
 daemon off;
 pid {root}/test.pid;
@@ -141,6 +151,15 @@ http {{
         self.assertEqual(response.status, 200)
         self.assertEqual(response.getheader('X-Received'), str(size))
         self.assertEqual(response.getheader('X-Received-Type'), 'application/octet-stream')
+
+    def test_invite_first_visit_preserves_html_route(self):
+        conn = self.connect()
+        # Browser fragments stay in the browser. The first request contains the route only.
+        conn.request('GET', '/chat-invite/join', headers={'Accept': 'text/html'})
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader('Content-Type'), 'text/html')
+        self.assertEqual(response.read(), b'<main>invite</main>')
 
     def test_range_and_owner_survive_proxy(self):
         conn = self.connect()
