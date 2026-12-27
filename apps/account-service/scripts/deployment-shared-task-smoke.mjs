@@ -44,3 +44,52 @@ export async function verifySharedTaskRecovery({ saved, request, login, fetch, o
   assert.equal((await request('/api/device-link/media/presign-get', host.accessToken, { key: saved.key })).status, 404);
   assert.equal((await fetch(saved.getUrl)).status, 403);
 }
+
+/** 仅针对候选发起，升级时旧版先按原合同创建无来源的任务。 */
+export async function prepareDeviceContinuity({ request, fetch, origin, login, deviceSocket, ownerPassword }) {
+  const endpoint = '/api/device-link/plugin-automation-host';
+  const key = 'public/cindy-contacts';
+  const runId = 'synthetic-release-run';
+  const deviceId = 'synthetic-automation-host';
+  async function register() {
+    const { accessToken } = await login('password', ownerPassword, deviceId);
+    await deviceSocket(accessToken, { remoteControlEnabled: false, capabilities: ['shared-task-v2'] });
+    return accessToken;
+  }
+  const select = (token, revision) => fetch(origin + endpoint, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, revision, useThisDevice: true }),
+  });
+  const read = token => request(endpoint + '?key=' + encodeURIComponent(key), token);
+  const run = async (token, action) => ok(await request(endpoint + '/run', token, { key, action, runId }));
+  const before = await register();
+  const { sharedTaskId } = await ok(await request(base, before, {
+    sessionId: 'synthetic-with-source', title: '带来源的合成任务', sessionSource: 'desktop',
+  }));
+  const detail = async token => ok(await request(`${base}/${sharedTaskId}`, token));
+  assert.equal((await detail(before)).sessionSource, 'desktop');
+  const choice = await ok(await select(before, 0));
+  assert.equal(choice.deviceId, deviceId);
+  assert.equal(choice.revision, 1);
+  assert.equal(choice.isPrimary, true);
+  assert.deepEqual(await run(before, 'acquire'), { granted: true, validForMs: 30_000 });
+
+  return async function verifyAfterRestore() {
+    assert.equal((await read(before)).status, 401);
+    const current = await register();
+    const closed = await detail(current);
+    assert.equal(closed.status, 'closed');
+    assert.equal(closed.sessionSource, 'desktop');
+    // 仍是同一台电脑，恢复已撤销原登录。保留选机版本，旧主机授权与续租均不得继承。
+    assert.deepEqual(await ok(await read(current)), {
+      revision: 1, selected: false, isPrimary: false, deviceId: null, deviceName: null,
+    });
+    assert.equal((await select(current, 0)).status, 409);
+    assert.deepEqual(await run(current, 'renew'), { granted: false, validForMs: 0 });
+    const selected = await ok(await select(current, 1));
+    assert.equal(selected.revision, 2);
+    assert.equal(selected.isPrimary, true);
+    assert.deepEqual(await run(current, 'renew'), { granted: false, validForMs: 0 });
+  };
+}

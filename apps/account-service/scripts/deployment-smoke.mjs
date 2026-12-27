@@ -11,7 +11,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseEnv } from "node:util";
 import WebSocket from "ws";
-import { prepareSharedTaskRecovery, verifySharedTaskRecovery } from "./deployment-shared-task-smoke.mjs";
+import { prepareDeviceContinuity, prepareSharedTaskRecovery, verifySharedTaskRecovery } from "./deployment-shared-task-smoke.mjs";
 import { prepareOwnershipRecovery, verifyOwnershipRecovery } from "./deployment-group-ownership-smoke.mjs";
 import { securityInitialPassword, prepareAccountSecurityRecovery, verifyAccountSecurityRecovery } from "./deployment-account-security-smoke.mjs";
 import { prepareSharedPlanRecovery, verifySharedPlanRecovery } from "./deployment-shared-plan-smoke.mjs";
@@ -20,6 +20,8 @@ import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from "../../.
 
 // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
 const cloud = process.argv.includes("--cloud");
+const deviceContinuity = process.argv.includes("--device-continuity");
+if (deviceContinuity && !cloud) throw new Error("--device-continuity 需要 --cloud");
 const releaseArgument = process.argv.indexOf("--release");
 const suppliedRelease = releaseArgument < 0 ? undefined : process.argv[releaseArgument + 1];
 if (releaseArgument >= 0 && (!suppliedRelease || !path.isAbsolute(suppliedRelease)))
@@ -904,6 +906,10 @@ try {
     step = "skillhub-release-entry";
     const savedSkills = await prepareSkillHubRecovery({ fetch, request, origin, token: marketOwner.accessToken,
       dataDir: path.join(data, "skillhub"), releaseDir: release, secrets });
+    step = "device-continuity-release-entry";
+    const verifyDeviceContinuity = deviceContinuity && await prepareDeviceContinuity({
+      request, fetch, origin, login, deviceSocket, ownerPassword: independentPassword,
+    });
     await stop(running);
     step = "full-cold-backup-restore";
     const probe = randomBytes(1024);
@@ -940,6 +946,10 @@ try {
     step = "shared-task-cold-recovery";
     await access(path.join(target, "data/device-link/shared-task/shared-tasks.json"));
     await verifySharedTaskRecovery({ saved: savedSharedTask, request, login, fetch, ownerPassword: independentPassword, guestPassword });
+    if (verifyDeviceContinuity) {
+      step = "device-continuity-cold-recovery";
+      await verifyDeviceContinuity();
+    }
     step = "group-ownership-cold-recovery";
     await verifyOwnershipRecovery({ saved: savedOwnership, request, login, ownerPassword: independentPassword, guestPassword });
     step = "shared-plan-cold-recovery";
@@ -1046,6 +1056,7 @@ try {
         "active-shutdown",
         "redaction",
         ...(previousManifest ? ["before-upgrade-cold-backup", "same-state-upgrade-account-market-and-group-cancellation-capability", "upgraded-v5-offline-preflight-and-retained-inference"] : []),
+        ...(deviceContinuity ? ["shared-task-source-cold-recovery", "plugin-host-revision-and-revoked-lease"] : []),
         ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery", "speech-config-admission-and-cold-recovery"] : []),
         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],

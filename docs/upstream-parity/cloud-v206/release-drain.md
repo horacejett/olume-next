@@ -11,8 +11,28 @@
 | 主服务 | `75d9fe634da11c5ba50120cfc4d7b6aa4af73e07` | 185 | `544022b09bffd6ede2e00285fcd31ca58218e455bc91ad32b4024b04fee5e91c` |
 | 独立 BOT | `66dd629d0d5595d43170efc6369b413349464b55` | 204 | `be319e1daf723539aa8f53395c6fec2f3da9042d9df699641ee2e162859aa42d` |
 | 加入排空前的候选 | `7ae31da5b09bf6afd7ac0a5bc983281aa595e80c` | 210 | `75e83a3b47eb2636d398a9398013cbb29139bce14a3388d44423eb88a3bf87aa` |
+| 合入排空的 0.1.55 候选 | `4cbdccb18a147fb2d547e8569990219414c7c207` | 210 | `54897c35e791bdccb83f991e45e644f113c916d4c0f09d0ef99b5c1b3eb3d162` |
 
 历史记录中的 `f787524baf` 与当前账户服务差七个文件。旧主服务同版冷恢复 34 项、新候选同版 34 项、从真实主服务版本升级候选再冷恢复 37 项通过。Ubuntu 24.04 arm64、Node 22.22.3 普通用户在独立回环网络中复验。主服务保持运行，旧 BOT 切至 `7ae31da5b0` 再退回，健康与原登录身份各 75 次通过。两份数据库保留原 inode，新回复及附件可在回退后读取，旧版可以继续写入。该轮故意保留租约来核对兼容性，不能据此安排带任务切换。
+
+## 固定候选 4cbdccb18a 的验收
+
+四份清单的 `sourceDirty` 均为 false，逐文件复核 SHA-256。相比实际主服务，候选新增 25 文件、变化 19 文件，无删除。与 `7ae31da5b0` 相比只有独立 BOT、存储 CLI、统一宿主与完整备份四个打包文件变化。后续只调整演练和文档，未将新的源码提交号混作已验证产物。
+
+- 类型检查和 74 文件 661 项回归通过。macOS 与 Ubuntu 的发布器定向测试各 21 项通过。仅覆盖安装脚本合成场景。
+- 主服务同版与从 `75d9fe63` 升级的基础冷恢复分别通过 34、37 项。再用[设备联验](../../../apps/account-service/scripts/deployment-shared-task-smoke.mjs)复跑，同版 36 项、升级 39 项。合成桌面从未打开整机远控。恢复后带来源任务保持 `desktop` 且已关闭。原登录失效，同机重新登录保留选机版本 1 且没有主机资格。用版本 0 选机收到 409，版本 1 重新确认后变为 2，旧租在选机前后均无法续期。未调度真实插件。
+- 最初选择的本机验收实例只有配置，发现需重新下载系统镜像后终止，改用现成 Ubuntu 24.04.4 arm64 独立实例。以下六组分别用新建的纯回环网络运行。每组保持账户 PID 不变，两份数据库 inode 不变，全部成功。完成后删除临时目录并恢复原停机状态。
+
+| 主服务 | BOT 路径 | 验收重点 | 健康和持原登录身份各通过次数 |
+| --- | --- | --- | ---: |
+| 历史 `f787524baf` | 历史原四参模式，升级 `66dd629d0d` 后回退 | 历史话题、附件兼容 | 61 |
+| `75d9fe63` | 旧 → 候选 → 旧 | 带租约兼容、附件回退 | 72 |
+| `75d9fe63` | 旧 → 候选 → 旧 | 首次交接、失败恢复 | 119 |
+| `75d9fe63` | 全部候选 | 同版排空、失败恢复 | 1545 |
+| `4cbdccb18a` | 旧 → 候选 → 旧 | 首次交接、失败恢复 | 121 |
+| `4cbdccb18a` | 全部候选 | 同版排空、失败恢复 | 1532 |
+
+首次交接起初误将新握手断言套在旧版上。复核 `66dd629d0d` 后明确旧版必须缺失心跳字段，新版必须报告 20 秒。同版排空因 WS 存活拒切后等待 29 秒，跨过心跳期限，原连接仍能订阅并确认。首次交接或同版排空时，错误的合成授权桥均未激活候选。测试脚本只在恢复有效进程后重新放行。
 
 ## 进程内交接
 
@@ -29,7 +49,7 @@
 
 ## 复验命令
 
-使用每个固定提交的干净工作树和冻结依赖，Node 22.22.3 与 pnpm 10.33.2。构建目录为源码树之外的全新绝对路径。各自执行构建后再运行验证。历史源码变量与[心跳复验](realtime.md)一致。
+使用每个固定提交的干净工作树和冻结依赖，Node 22.22.3 与 pnpm 10.33.2。构建目录为源码树之外的全新绝对路径。各自执行构建后用含 `--device-continuity` 的最新演练脚本验证固定候选。省略此参数可跑基础组，支持未实现选机的历史产物。历史源码变量与[心跳复验](realtime.md)一致。
 
 ```sh
 unset NODE_USE_ENV_PROXY
@@ -40,8 +60,8 @@ pnpm exec vitest run --maxWorkers=2 --testTimeout=30000 services/companion-cloud
   services/runtime.test.ts services/speech-cloud/transport.test.ts services/full-backup.test.ts
 python3 -B deploy/alicloud/test_bot_worker_install.py
 node scripts/build-release.mjs "$release"
-node apps/account-service/scripts/deployment-smoke.mjs --cloud --release "$release"
-node apps/account-service/scripts/deployment-smoke.mjs --cloud --release "$release" --from-release "$account"
+node apps/account-service/scripts/deployment-smoke.mjs --cloud --device-continuity --release "$release"
+node apps/account-service/scripts/deployment-smoke.mjs --cloud --device-continuity --release "$release" --from-release "$account"
 ```
 
 在新的 Linux 网络命名空间只启用回环，以普通用户运行[同库脚本](../../../scripts/bot-sqlite-release-smoke.mjs)。`account`、`bot`、`release` 分别为旧主服务、旧 BOT 和本轮完整候选目录，`*_sha` 必须是对应完整 Git 提交。旧四参数模式仍用于 12 月 8 日的旧话题索引升级演练。以下第一组测兼容性，第二组测首次交接，第三组测新进程之间的暂停、激活和回退。

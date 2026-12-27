@@ -12,6 +12,8 @@
 
 ## 未发布
 
+- 主服务产物演练增加 `--device-continuity`，验证恢复后仍能识别共享任务来源、撤销旧插件主机资格并保留版本检查。[固定候选及升级验证](docs/upstream-parity/cloud-v206/release-drain.md)
+
 - 增加独立 BOT 只读工作计数和隔离排空。演练覆盖旧版首次交接、同库切换、控制断线与失败回退。常规启动不提供控制入口，线上旧版仍缺运行中暂停能力。[基线、复验和限制](docs/upstream-parity/cloud-v206/release-drain.md)
 
 - 共享任务支持在创建、列表和详情中保留会话来源。旧云拒绝新字段时仅在同账号、同区域且没有创建回执时重试。SDK 可读取 64 人快照，新增访客仍限两人。[兼容性与网页读取验证](docs/upstream-parity/cloud-v206/shared-task.md)
