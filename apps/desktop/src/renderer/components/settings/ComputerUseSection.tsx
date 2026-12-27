@@ -591,29 +591,29 @@ export function ComputerUseSection({
   const handleToggleRealProfile = useCallback(
     async (next: boolean) => {
       if (useRealProfilePending) return;
-      if (next) {
-        const confirmed = await confirmEnableRealProfile({
-          platform: window.electronAPI.platform,
-          t,
-          confirm: confirmDialog?.confirm,
-          openExternal: window.electronAPI.openExternal,
-          onOpenSettingsFailed: (result) => {
-            log.warn('open Full Disk Access settings failed', result);
-          },
-          hasDiskAccess: async () => {
-            try {
-              const result = await window.electronAPI.browserBackend.probeSourceRead?.();
-              return result?.readable === true;
-            } catch (error) {
-              log.warn('browserBackend.probeSourceRead failed', error);
-              return false;
-            }
-          },
-        });
-        if (!confirmed) return;
-      }
       setUseRealProfilePending(true);
       try {
+        if (next) {
+          const confirmed = await confirmEnableRealProfile({
+            platform: window.electronAPI.platform,
+            t,
+            confirm: confirmDialog?.confirm,
+            openExternal: window.electronAPI.openExternal,
+            onOpenSettingsFailed: (result) => {
+              log.warn('open Full Disk Access settings failed', result);
+            },
+            hasDiskAccess: async () => {
+              try {
+                const result = await window.electronAPI.browserBackend.probeSourceRead?.();
+                return result?.readable === true;
+              } catch (error) {
+                log.warn('browserBackend.probeSourceRead failed', error);
+                return false;
+              }
+            },
+          });
+          if (!confirmed) return;
+        }
         const res = await window.electronAPI.browserBackend.setUseRealProfile(next);
         setUseRealProfile(res.enabled);
         toast.success(
@@ -623,7 +623,14 @@ export function ComputerUseSection({
         );
       } catch (err) {
         log.error('browserBackend.setUseRealProfile failed', err);
-        toast.error(t('settings.computerUse.realProfile.toast.failed'));
+        const errorCode = browserOpenForLoginErrorCode(err);
+        toast.error(
+          t(
+            errorCode
+              ? browserOpenForLoginToastKey(errorCode, 'settings.computerUse.realProfile.toast.failed')
+              : 'settings.computerUse.realProfile.toast.failed',
+          ),
+        );
       } finally {
         setUseRealProfilePending(false);
       }
@@ -1400,7 +1407,7 @@ export function ComputerUseSection({
         {browserBackendKind !== null ? (
           <BrowserBackendSubsection
             active={browserBackendKind}
-            pending={browserBackendPending || browserBackendRecovering}
+            pending={browserBackendPending || browserBackendRecovering || useRealProfilePending}
             recovering={browserBackendRecovering}
             health={browserBackendHealth}
             onSelect={(kind) => void handleSelectBackend(kind)}
@@ -1432,6 +1439,7 @@ export function ComputerUseSection({
                 size="sm"
                 className="px-3"
                 type="button"
+                disabled={useRealProfilePending}
                 onClick={handleOpenForLogin}
               >
                 <LogIn size={12} className="shrink-0" />

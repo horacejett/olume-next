@@ -10,6 +10,7 @@ const TOAST_KEYS: Partial<Record<BrowserOpenForLoginErrorCode, string>> = {
   NO_AUTH_DB: 'settings.computerUse.browser.toast.noAuthDb',
   COPY_FAILED: 'settings.computerUse.browser.toast.copyFailed',
   HEADLESS_FORBIDDEN: 'settings.computerUse.browser.toast.headlessForbidden',
+  BROWSER_STATUS_UNAVAILABLE: 'settings.computerUse.browser.toast.statusUnavailable',
   STOP_FAILED: 'settings.computerUse.browser.toast.stopFailed',
   FOREIGN_AGENT_BROWSER: 'settings.computerUse.browser.toast.foreignInstance',
   APP_BOUND_ENCRYPTION_UNSUPPORTED:
@@ -23,6 +24,9 @@ export function browserOpenForLoginErrorCode(
   return isBrowserOpenForLoginErrorCode(code) ? code : null;
 }
 
-export function browserOpenForLoginToastKey(code: BrowserOpenForLoginErrorCode): string {
-  return TOAST_KEYS[code] ?? 'settings.computerUse.browser.toast.openForLoginFailed';
+export function browserOpenForLoginToastKey(
+  code: BrowserOpenForLoginErrorCode,
+  fallback = 'settings.computerUse.browser.toast.openForLoginFailed',
+): string {
+  return TOAST_KEYS[code] ?? fallback;
 }

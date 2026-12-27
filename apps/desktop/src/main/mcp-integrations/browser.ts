@@ -64,6 +64,7 @@ import {
   RealProfileError,
   createBrowserProfileLifecycleQueue,
   managedConfigPatchBeforeStop,
+  managedBrowserNeedsStopFromStatus,
   FOREIGN_AGENT_BROWSER_ERROR,
   probeOsSourceProfileReadAccess,
   readCopiedLoginsCdpPort,
@@ -408,18 +409,15 @@ async function stopExternalRuntimeIfUsed(): Promise<void> {
   }
   // Inside the lifecycle queue: talk to the inner backend. It verifies process
   // absence and resets the proxy route, which a raw runtime stop would skip.
-  const status = await externalChromeBackend.call({ action: 'status' });
-  // Do NOT gate the stop on the vendored `running` flag. That flag is CDP
-  // readiness, and an inherited Cindy-real Chrome (Cindy restarted while it
-  // stayed up) reports `running: false` with a null pid, because vendored
-  // status fills pid only from in-process state. Skipping the stop there lets
-  // the caller delete the copied-logins directory under a live browser: on
-  // POSIX the unlink succeeds while Chrome keeps writing cookies and passwords
-  // into the now-unlinked files. The backend's stop is idempotent and proves
-  // absence itself, so always issue it and require it to succeed.
-  const stop = await externalChromeBackend.call({ action: 'stop' });
+  const status = await externalChromeBackend.call({ action: 'status' }).catch(() => {
+    throw new RealProfileError('BROWSER_STATUS_UNAVAILABLE', 'The agent browser status request failed.');
+  });
+  // 状态无效时直接退出。有效的 running=false 仍可能有上次启动遗留的进程，
+  // 由后端幂等 stop 核实退出后才能变更授权。
+  managedBrowserNeedsStopFromStatus(status);
+  const stop = await externalChromeBackend.call({ action: 'stop' }).catch(() => null);
   assertManagedBrowserStopped({ status, stop });
-  if (!stop.ok) {
+  if (!stop?.ok) {
     throw new RealProfileError(
       'STOP_FAILED',
       'Could not stop the agent browser before changing copied logins.',
@@ -672,17 +670,18 @@ export async function openBrowserForLogin(): Promise<void> {
   // `start` without proxyServer is an explicit request for direct mode. Probe
   // first so opening the login browser never tears down an already-running
   // caller-selected proxy route just to raise its window.
-  const status = await externalBackend.call({ action: 'status' });
+  const status = await externalBackend.call({ action: 'status' }).catch(() => {
+    throw new BrowserOpenForLoginError('BROWSER_STATUS_UNAVAILABLE');
+  });
   if (!status.ok) {
-    throw new Error(
-      status.message === FOREIGN_AGENT_BROWSER_ERROR || status.message?.includes('Another Cindy')
-        ? FOREIGN_AGENT_BROWSER_ERROR
-        : (status.message ?? `browser status failed (HTTP ${status.status ?? '?'})`),
-    );
+    if (status.message === FOREIGN_AGENT_BROWSER_ERROR || status.message?.includes('Another Cindy')) {
+      throw new BrowserOpenForLoginError(FOREIGN_AGENT_BROWSER_ERROR);
+    }
+    throw new BrowserOpenForLoginError('BROWSER_STATUS_UNAVAILABLE');
   }
   const running = (status.data as { running?: unknown } | undefined)?.running;
   if (running !== true && running !== false) {
-    throw new Error('browser status did not report whether the managed browser is running');
+    throw new BrowserOpenForLoginError('BROWSER_STATUS_UNAVAILABLE');
   }
   // A running browser whose route is unknown — Cindy restarted and inherited a
   // Chrome from a previous launch — cannot be driven: ordinary actions are

@@ -20,6 +20,7 @@ export {
   assertManagedBrowserStopped,
   createBrowserProfileLifecycleQueue,
   managedConfigPatchBeforeStop,
+  managedBrowserNeedsStopFromStatus,
   stopManagedBrowserForProfile,
   wrapRuntimeWithProfileLifecycleQueue,
 } from './runtime-stop.js';

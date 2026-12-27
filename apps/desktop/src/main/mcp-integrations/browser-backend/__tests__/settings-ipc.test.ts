@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { extractIpcError } from '../../../../shared/ipcError.js';
+import { RealProfileError } from '../../browser-real-profile/types.js';
 import { createBrowserBackendIpcHandlers } from '../settings-ipc.js';
 
 function buildHandlers() {
@@ -95,4 +97,13 @@ describe('browser backend Settings IPC handlers', () => {
 
     await expect(handlers.setKind(trustedEvent, { kind: 'unknown' })).rejects.toThrow();
   });
+  it.each(['FOREIGN_AGENT_BROWSER', 'BROWSER_STATUS_UNAVAILABLE'] as const)(
+    'keeps the %s login-copy error code for Settings',
+    async (code) => {
+      const { trustedEvent, deps, handlers } = buildHandlers();
+      deps.setUseRealProfile.mockRejectedValueOnce(new RealProfileError(code, 'Login copy failed.'));
+      const err = await handlers.setUseRealProfile(trustedEvent, { enabled: true }).catch((e) => e);
+      expect(extractIpcError(err)?.code).toBe(code);
+    },
+  );
 });

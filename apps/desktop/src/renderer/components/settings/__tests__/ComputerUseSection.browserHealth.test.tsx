@@ -315,4 +315,30 @@ describe('ComputerUseSection browser backend health loading', () => {
       'settings.computerUse.browserBackend.health.ready',
     );
   });
+
+  it.each([
+    ['STOP_FAILED', 'stopFailed'],
+    ['BROWSER_STATUS_UNAVAILABLE', 'statusUnavailable'],
+  ])('keeps the profile unchanged and reports %s when saving fails', async (code, toast) => {
+    const stop = deferred<void>();
+    api.getBackendState.mockResolvedValue({ active: 'external' });
+    api.getBrowserStatus.mockResolvedValue({ detected: true, browserKind: 'chrome', executablePath: '/chrome' });
+    vi.mocked(window.electronAPI.browserBackend.setUseRealProfile).mockImplementationOnce(async () => {
+      await stop.promise;
+      throw new Error(`[${code}] save failed`);
+    });
+    await act(async () => { render(<ComputerUseSection />); });
+    const profile = screen.getByRole('switch', { name: 'settings.computerUse.realProfile.toggleAria' });
+    const sidebar = screen.getByRole('radio', {
+      name: 'settings.computerUse.browserBackend.rsbWebview.title',
+    }) as HTMLButtonElement;
+    await act(async () => { fireEvent.click(profile); });
+    expect(sidebar.disabled).toBe(true);
+    expect((screen.getByText('settings.computerUse.browser.openForLogin') as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { stop.resolve(); });
+    expect(api.errorToast).toHaveBeenCalledWith(`settings.computerUse.browser.toast.${toast}`);
+    expect(profile.getAttribute('aria-checked')).toBe('false');
+    expect(sidebar.disabled).toBe(false);
+  });
+
 });
