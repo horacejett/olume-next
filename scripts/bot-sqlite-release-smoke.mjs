@@ -8,6 +8,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 // 独立 BOT 和账户服务可分别固定在不同提交，默认保留原同版启动方式。
 const args = process.argv.slice(2);
@@ -18,7 +19,8 @@ if (hostRelease !== undefined) assert.ok(hostRelease && hostCommit);
 const isolatedDrain = mode === "--isolated-drain";
 const nginxHandoff = mode === "--legacy-nginx";
 const legacyHandoff = mode === "--legacy-handoff" || nginxHandoff;
-if (mode !== undefined) assert.ok(args.length === 7 && (isolatedDrain || legacyHandoff));
+const systemdCheck = ["--systemd-preflight", "--systemd-original", "--systemd-desktop"].includes(mode);
+if (mode !== undefined) assert.ok(args.length === 7 && (isolatedDrain || legacyHandoff || systemdCheck));
 else assert.ok(args.length === 4 || args.length === 6);
 if (args.length > 4) assert.ok(probe && probeCommit);
 if (isolatedDrain) {
@@ -26,7 +28,7 @@ if (isolatedDrain) {
   assert.equal(new Set(await Promise.all([baseline, candidate, probe].map(dir => realpath(dir)))).size, 1,
     "隔离排空只允许同一构建，不能套用旧版演练参数");
 }
-if (legacyHandoff) {
+if (legacyHandoff || systemdCheck) {
   assert.ok(baselineCommit !== candidateCommit && candidateCommit === probeCommit);
   assert.equal(await realpath(candidate), await realpath(probe), "跨版本首切用候选自身的预检 CLI");
 }
@@ -219,7 +221,7 @@ try {
     ...(probe ? [verifyRelease(probe, probeCommit)] : []),
     ...(hostRelease ? [verifyRelease(hostRelease, hostCommit)] : []),
   ]);
-  if (nginxHandoff) {
+  if (nginxHandoff || systemdCheck) {
     // 首切等待和入口分类只核验过这一份来源包的签发、计时与授权合同。
     assert.equal(artifacts[0].manifestSha256, "be319e1daf723539aa8f53395c6fec2f3da9042d9df699641ee2e162859aa42d");
   }
@@ -563,10 +565,22 @@ try {
   if (healthFailure) throw healthFailure;
   assert.ok(healthy.account > 0 && healthy.identity > 0);
   await stop(account);
+  if (systemdCheck) {
+    step = "isolated-systemd";
+    const command = fileURLToPath(new URL("./bot-systemd-rehearsal.py", import.meta.url));
+    const releases = await Promise.all([accountRelease, baseline, candidate].map(dir => realpath(dir)));
+    const run = spawnSync("/usr/bin/python3", ["-IB", command, mode, process.execPath, ...releases], {
+      cwd: workspace, encoding: "utf8", timeout: 600_000,
+      env: { PATH: "/usr/sbin:/usr/bin:/bin", HOME: home, TMPDIR: workspace },
+    });
+    assert.equal(run.status, 0, run.stderr.trim());
+    assert.equal(JSON.parse(run.stdout).status, "ok");
+    console.log(run.stdout.trim());
+  }
   console.log(JSON.stringify({
     status: "ok", artifacts, pids: pidHistory, healthChecks: healthy,
     cliChecks, unchangedCompanionAndObjectDb: true, candidateWritesSurvived: true,
-    ...(mode
+    ...(isolatedDrain || legacyHandoff
       ? { isolatedDrain, legacyHandoff, websocketPreserved: true, failedActivationHeld: true, staleGenerationsRejected: true }
       : { mediaVerified: true }),
     ...(nginxHandoff ? { nginxHandoff, expiredTicketVerified: true } : {}),

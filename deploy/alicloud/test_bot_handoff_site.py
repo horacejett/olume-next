@@ -29,6 +29,15 @@ class HandoffSiteTest(unittest.TestCase):
             self.assertIn('    location ' + route + ' {\n' + module['CHECK'] + module['PROXY'], self.candidate)
         self.assertNotIn('location = /api/plugin-uploads {', self.candidate)
 
+    def test_legacy_profile_requires_no_snippet_and_original_exact_hash(self):
+        original = self.site.replace(module['INCLUDE'], '')
+        candidate = render(original, None)
+        self.assertEqual(digest(candidate), 'be260691ee665ddb4e8f16b4504e14229089648aae063da3b989f9ed6e684144')
+        self.assertEqual(self.candidate.replace(module['INCLUDE'], ''), candidate)
+        for site, snippet in ((self.site, None), (original, self.desktop), (original + '\n', None)):
+            with self.assertRaisesRegex(ValueError, 'SITE_MISMATCH'):
+                render(site, snippet)
+
     def test_modified_original_duplicate_guard_or_unverified_snippet_rejected(self):
         for site in (self.site + '\n', self.candidate, self.site.replace('8793', '8794'),
                      self.site.replace(module['INCLUDE'], ''), self.site + module['INCLUDE']):

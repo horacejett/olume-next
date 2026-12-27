@@ -12,6 +12,8 @@
 
 ## 未发布
 
+- 旧站点与含桌面更新引用的站点可分别生成独立 BOT 交接候选。离线验证增加 systemd 进程代次、双 worker 退场、挂起拒切、双卷恢复以及停机前二次检查。[演练及正式接入条件](docs/upstream-parity/cloud-v206/systemd-handoff.md)
+
 - 新增隔离 Nginx 首次交接演练。按现有站点摘要重建路由，分开验证停发票据、停接业务、跨进程锁与失败回退。正式切换入口保持原校验。[停接影响与上线缺口](docs/upstream-parity/cloud-v206/legacy-nginx.md)
 
 - 主服务产物演练增加 `--device-continuity`，验证恢复后仍能识别共享任务来源、撤销旧插件主机资格并保留版本检查。[固定候选及升级验证](docs/upstream-parity/cloud-v206/release-drain.md)

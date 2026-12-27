@@ -50,9 +50,13 @@ def baseline():
 
 
 def render(site, desktop):
-    require(digest(site) == SITE_HASH and site.count(INCLUDE) == 1 and
-            digest(site.replace(INCLUDE, '')) == SPLIT_HASH and site.count(PROXY) == 5, 'SITE_MISMATCH')
-    require(digest(desktop) == DESKTOP_HASH, 'DESKTOP_SNIPPET_MISMATCH')
+    if desktop is None:
+        require(digest(site) == SPLIT_HASH and INCLUDE not in site, 'SITE_MISMATCH')
+    else:
+        require(digest(site) == SITE_HASH and site.count(INCLUDE) == 1 and
+                digest(site.replace(INCLUDE, '')) == SPLIT_HASH, 'SITE_MISMATCH')
+        require(digest(desktop) == DESKTOP_HASH, 'DESKTOP_SNIPPET_MISMATCH')
+    require(site.count(PROXY) == 5, 'SITE_MISMATCH')
     return LANES + site.replace(PROXY, CHECK + PROXY)
 
 
@@ -63,7 +67,8 @@ def fixture(candidate, desktop):
     https = ''.join(line for line in https.splitlines(keepends=True)
                     if not line.strip().startswith(skip))
     https = https.replace('listen 443 ssl;', 'listen 127.0.0.1:18793;')
-    https = https.replace(INCLUDE, desktop.replace('/srv/olume-desktop-updates/public/', 'desktop/') + '\n')
+    if desktop is not None:
+        https = https.replace(INCLUDE, desktop.replace('/srv/olume-desktop-updates/public/', 'desktop/') + '\n')
     https = https.replace(GATE + '/', 'gate/')
     return '''daemon off;
 worker_processes 1;
@@ -81,7 +86,8 @@ http {
 
 
 if __name__ == '__main__':
-    require(sys.argv[1:] in (['candidate'], ['fixture']), 'USAGE')
-    snippet = (HERE / 'nginx-desktop-updates.conf').read_text()
-    site = render(baseline(), snippet)
+    require(sys.argv[1:] in (['candidate'], ['original-candidate'], ['fixture']), 'USAGE')
+    original = sys.argv[1] == 'original-candidate'
+    snippet = None if original else (HERE / 'nginx-desktop-updates.conf').read_text()
+    site = render(baseline().replace(INCLUDE, '') if original else baseline(), snippet)
     sys.stdout.write(fixture(site, snippet) if sys.argv[1] == 'fixture' else site)

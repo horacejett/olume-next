@@ -156,7 +156,7 @@ def check_storage(ops, worker, data):
     require(json.loads(result) == {'status': 'ok', 'operation': 'check'}, 'SQLITE_CHECK_FAILED')
 
 
-def switch(action, source, target, ops, sqlite):
+def switch(action, source, target, ops, sqlite, *, before_stop=None, service_user='olume-bot'):
     def record(phase):
         ops.atomic(RECORD, (json.dumps({'action': action, 'phase': phase}) + '\n').encode(), 0o600)
 
@@ -165,7 +165,7 @@ def switch(action, source, target, ops, sqlite):
     require(current in paths, 'BOT_CURRENT_UNAPPROVED')
     status = ops.service(BOT)
     active = status.get('ActiveState') == 'active'
-    require(status.get('User') == 'olume-bot' and status.get('DropInPaths') == '',
+    require(status.get('User') == service_user and status.get('DropInPaths') == '',
             'BOT_UNIT_UNAPPROVED')
     journal = read_record()
     if journal and journal['phase'] == 'pending':
@@ -176,10 +176,15 @@ def switch(action, source, target, ops, sqlite):
     else:
         require(current == source and active, 'SOURCE_BOT_NOT_READY')
         ops.bot_health()
+        if before_stop:
+            before_stop()
         record('pending')
 
+    # 校验必须在任何停止及异常恢复逻辑之外。拒绝后不得顺手停掉仍在工作的原服务。
+    if before_stop:
+        before_stop()
     try:
-        ops.stop(BOT, 'olume-bot')
+        ops.stop(BOT, service_user)
         _, user = ops.identities()
         sqlite.check_layout(sqlite.DATA, True, user)
         check_storage(ops, source, sqlite.DATA)
@@ -188,7 +193,7 @@ def switch(action, source, target, ops, sqlite):
         sqlite.start(ops)
     except (OSError, ValueError, subprocess.SubprocessError):
         # 两个版本的检查都在同一卷进行。恢复只换回指针，保留已经提交的写入。
-        ops.stop(BOT, 'olume-bot')
+        ops.stop(BOT, service_user)
         check_storage(ops, source, sqlite.DATA)
         select(source, ops)
         sqlite.start(ops)
