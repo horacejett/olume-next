@@ -122,9 +122,10 @@ function WorkdirBrowseContent() {
   const workdir = currentSession?.workingDir ?? '';
   // 会话归属三路(见 FileBrowserBody 同款注释):device-link 会话 deviceId 优先,
   // 其自带的 remoteHostId 是被控端的 SSH host,由被控端 device-op 二跳处理。
-  const deviceId = useSyncExternalStore(remoteProjectsStore.subscribe, () =>
+  const registeredDeviceId = useSyncExternalStore(remoteProjectsStore.subscribe, () =>
     sessionId ? getSessionDeviceId(sessionId) ?? null : null,
   );
+  const deviceId = currentSession?.deviceLinkDeviceId ?? registeredDeviceId;
   const remoteHostId = deviceId ? null : currentSession?.remoteHostId ?? null;
   const browsableWorkdir = workdir;
 

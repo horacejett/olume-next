@@ -1,3 +1,4 @@
+import { DownloadRing } from '@/components/ui/download-meter';
 import { ErrorNotice } from '@/components/ui/error-notice';
 /**
  * FileBodyView — middle pane of the workdir-browse view.
@@ -13,6 +14,8 @@ import { ErrorNotice } from '@/components/ui/error-notice';
  *                             codemirrorGithubTheme(对齐 hljs 颜色)提供。
  *   - text + plain          → preview: bare <pre> (no highlighting)
  *                             edit:    PlaintextEditor (CodeMirror plain 主题)
+ *   - text + csv/tsv        → SpreadsheetTable / PlaintextEditor
+ *   - binary xlsx/video     → XlsxPreview / VideoFilePreview
  *   - binary image          → ImagePreview
  *   - binary other          → UnrenderablePlaceholder
  *   - error                 → simple error card
@@ -59,6 +62,7 @@ import { createFileTransferProgressValues } from '@/lib/fileTransferProgress';
 
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Spinner } from '@/components/ui/spinner';
 import { Tip } from '@/components/ui/tooltip';
 import { acquireFindInPage } from '@/components/find-in-page/findInPageOwnership';
@@ -85,11 +89,20 @@ import { UnrenderablePlaceholder } from './UnrenderablePlaceholder';
 import { DocSearchBar } from './DocSearchBar';
 import { setActiveFileBodyHandle } from './lib/activeFileBodyHandle';
 import { loadFileScroll, saveFileScroll } from './lib/fileScrollStore';
-import { basename, formatBytes, formatMtime } from './lib/fileMeta';
+import { isVideoPath } from './lib/videoExt';
+import { basename, formatBytes, formatMtime, toOsAbsolutePath } from './lib/fileMeta';
 import { OpenInSystemActions } from './OpenInSystemActions';
 import { isDrawioPath } from './lib/drawioExt';
 import { isImagePath } from './lib/imageExt';
 import { isPdfPath } from './lib/pdfExt';
+import {
+  delimiterForSpreadsheetPath,
+  isCsvPath,
+  isXlsxPath,
+} from './lib/spreadsheetExt';
+import { parseDelimitedPreview } from './lib/csvParser';
+import { SpreadsheetTable } from './SpreadsheetTable';
+import { XlsxPreview } from './XlsxPreview';
 import { MarkdownOutlinePanel } from './MarkdownOutlinePanel';
 import {
   AUTO_SHOW_OUTLINE_MIN_HEADINGS,
@@ -221,6 +234,8 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 全部 per-file:relPath 变化时通过下方 effect 一次性清空,避免上一文件的 dirty
   // 错带到新文件里。
   const [editMode, setEditMode] = useState(false);
+  const [csvSource, setCsvSource] = useState(false);
+  const [csvDraft, setCsvDraft] = useState<string | null>(null);
   const [markdownDraft, setMarkdownDraft] = useState<string | null>(null);
   const markdownOutlineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [outlineRailPref, setOutlineRailPref] = useState<'auto' | 'open' | 'closed'>('auto');
@@ -325,6 +340,8 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   const lastInitRelPathRef = useRef<string | null>(null);
 
   useEffect(() => {
+    setCsvSource(false);
+    setCsvDraft(null);
     setEditMode(false);
     setMarkdownDraft(null);
     if (markdownOutlineTimerRef.current !== null) {
@@ -353,6 +370,32 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     lastInitRelPathRef.current = null;
   }, [relPath, autosave]);
 
+  const isCsv = !!relPath && isCsvPath(relPath);
+  const showCsvPreview = isCsv && !csvSource;
+  const csvSourceText =
+    showCsvPreview && content.kind === 'text'
+      ? dirty && csvDraft !== null
+        ? csvDraft
+        : content.content
+      : null;
+  const [csvPreview, setCsvPreview] = useState<{
+    workdir: string;
+    relPath: string;
+    text: string;
+    table: ReturnType<typeof parseDelimitedPreview>;
+  } | null>(null);
+  const sameCsvFile = csvPreview?.workdir === workdir && csvPreview.relPath === relPath;
+  if (visible && relPath && csvSourceText !== null && (!sameCsvFile || csvPreview.text !== csvSourceText)) {
+    setCsvPreview({
+      workdir,
+      relPath,
+      text: csvSourceText,
+      table: parseDelimitedPreview(csvSourceText, { delimiter: delimiterForSpreadsheetPath(relPath) }),
+    });
+  } else if (csvPreview && !sameCsvFile) {
+    setCsvPreview(null);
+  }
+  const csvTable = showCsvPreview && sameCsvFile ? csvPreview.table : null;
   const isText = content.kind === 'text';
   const isTruncated = content.kind === 'text' && content.truncated;
   // 可编辑条件:文本 + 未截断 + 有 relPath。Truncated 文件保存会把后半段截掉,
@@ -637,6 +680,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     'find-in-page',
     () => {
       if (mermaidModalOpen() || hasOpenLightboxLayer(bodyRootRef.current)) return false;
+      setCsvSource(true);
       setBarVisible(true);
       queueMicrotask(() => {
         searchInputRef.current?.focus();
@@ -788,6 +832,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     if (!relPath || content.kind !== 'text' || !jumpQuery) return;
     const jumpKey = `${relPath}|${jumpQuery}|${jumpLine ?? ''}`;
     if (lastJumpKeyRef.current === jumpKey) return;
+    setCsvSource(true);
 
     // 阶段 1: 把 query 灌进去, 等 runner 跑完。setSearchQuery 同值是 no-op
     // (React 优化), 只在真不同时才 setState。
@@ -869,20 +914,18 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   }
 
   if (content.kind === 'fetching') {
-    return (
-      <FetchingProgress received={content.received} total={content.total} phase={content.phase} />
-    );
+    return <FetchingProgress key={content.requestId} {...content} />;
   }
 
   if (content.kind === 'cached') {
-    // 大文件已取回本地:能预览就应用内预览(文本读缓存、图片/PDF 指向缓存
-    // 副本),不能预览(超显示上限/二进制)落占位卡 + 系统打开。
     return (
       <CachedFileView
         workdir={workdir}
         stat={content.stat}
         cachePath={content.cachePath}
         stale={content.stale === true}
+        progress={content.progress}
+        visible={visible}
       />
     );
   }
@@ -915,6 +958,15 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         />
       );
     }
+    if (isVideoPath(content.stat.relPath)) {
+      const filePath = toOsAbsolutePath(workdir, content.stat.relPath);
+      return (
+        <VideoFilePreview
+          key={JSON.stringify([filePath, content.stat.size, content.stat.mtimeMs])}
+          workdir={workdir} stat={content.stat} filePath={filePath} visible={visible}
+        />
+      );
+    }
     if (isImagePath(content.stat.relPath)) {
       return (
         <ImagePreview
@@ -934,6 +986,18 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
           relPath={content.stat.relPath}
           size={content.stat.size}
           mtimeMs={content.stat.mtimeMs}
+        />
+      );
+    }
+
+    if (isXlsxPath(content.stat.relPath)) {
+      return (
+        <XlsxPreview
+          workdir={workdir}
+          relPath={content.stat.relPath}
+          size={content.stat.size}
+          mtimeMs={content.stat.mtimeMs}
+          visible={visible}
         />
       );
     }
@@ -1054,7 +1118,12 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
           - alwaysEdit (code/text):没有按钮,只在 dirty 时挂 amber "未保存" chip。
             保存通过 Ctrl+S 或右键菜单,UI 更干净。
           z-10 确保浮在内容上。 */}
-      <div className="absolute right-[18px] top-[14px] z-10 flex items-center gap-2">
+      <div
+        className={cn(
+          'absolute right-[18px] z-10 flex items-center gap-2',
+          isCsv ? 'top-[52px]' : 'top-[14px]',
+        )}
+      >
         {!barVisible && canEdit && !isMarkdown && (alwaysEdit ? dirty || saving : editMode) && (
           <EditingChip dirty={dirty} compact={alwaysEdit} saving={saving} />
         )}
@@ -1156,109 +1225,172 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         ) : null}
       </div>
 
-      {/* 保存错误 toast —— 出现在按钮组下方,主动重试或切文件后清掉。 */}
+      {isCsv && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--surface)] px-4 py-1.5">
+          <SegmentedControl
+            height={28}
+            optionHeight={24}
+            value={csvSource ? 'source' : 'table'}
+            onValueChange={(next) => {
+              closeSearch();
+              setCsvSource(next === 'source');
+            }}
+            aria-label={t('ccAgent.workdirBrowse.fileBody.spreadsheet.viewModeAria')}
+            options={[
+              {
+                value: 'table',
+                label: t('ccAgent.workdirBrowse.fileBody.spreadsheet.tableView'),
+              },
+              {
+                value: 'source',
+                label: t('ccAgent.workdirBrowse.fileBody.spreadsheet.sourceView'),
+              },
+            ]}
+          />
+          {csvTable && (csvTable.totalRows > 0 || csvTable.totalColumns > 0) ? (
+            <span className="shrink-0 select-none text-11 tabular-nums text-[var(--text-tertiary)]">
+              {t('ccAgent.workdirBrowse.fileBody.spreadsheet.dimensions', {
+                rows: csvTable.totalRows.toLocaleString(),
+                cols: csvTable.totalColumns.toLocaleString(),
+              })}
+            </span>
+          ) : null}
+        </div>
+      )}
       {saveError && (
         <ErrorNotice
           role="alert"
-          className="absolute right-[18px] top-[54px] z-10 max-w-[360px]"
+          className={cn(
+            'absolute right-[18px] z-10 max-w-[360px]',
+            isCsv ? 'top-[92px]' : 'top-[54px]',
+          )}
           message={t('ccAgent.workdirBrowse.fileBody.saveFailed', { message: saveError })}
         />
       )}
 
-      {
-        // PlaintextEditor 路径:
-        //   - 编辑模式(任意文件):同一套 CodeMirror,代码走 code 主题、
-        //                        markdown 走 markdown live-preview 主题、
-        //                        text 走 plain 主题。
-        //   - 不可编辑文本(如截断文件):readOnly=true,仍然走同一引擎。
-        // key 只包含 relPath —— editMode 切换走 PlaintextEditor 内部的 readOnly
-        // Compartment reconfigure,不重建 EditorView,这样代码文件 preview↔edit
-        // 时 scrollTop 不会被重置回顶部(用户拖到下面点编辑会"跳回顶上"的回归)。
-        // initialValue:编辑模式取 initialContentRef.current(enterEdit 时的快
-        // 照,作为 dirty 比对基准);预览模式取 content.content(磁盘最新)。
-        // 注意:不 remount 时 initialValue 只在首次 mount 生效 —— 这正是想要
-        // 的:用户编辑期间外部 onSaved 回调触发 content 刷新不会把编辑器内容
-        // 冲掉。文件切换(relPath 变)时 key 变化仍会 remount,无影响。
-        <div className="flex min-h-0 flex-1 flex-col">
-          {content.truncated && (
-            // editContainerCls 现在不带 px(为了让 cm-scroller 拉满到右边沿),
-            // 这里 banner 自己补 px-[30px] 让左右内边距和 .cm-content 对齐。
-            <div className="flex-none px-[30px] py-3">
-              <div
-                className={cn(
-                  'rounded-lg border px-3 py-2 text-xs',
-                  'border-[var(--cmd-palette-border)] bg-[var(--chat-input-chip-bg)] text-[var(--settings-section-desc)]',
-                )}
-              >
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)]">
+        {showCsvPreview && csvTable && (
+          <div className="col-start-1 row-start-1 flex min-h-0 flex-col">
+            {content.truncated && (
+              <div className="shrink-0 border-b border-[var(--border-default)] bg-[var(--surface-chip)] px-4 py-1.5 text-12 text-[var(--text-secondary)]">
                 {t('ccAgent.workdirBrowse.fileBody.truncatedNotice')}
               </div>
+            )}
+            <div className="min-h-0 flex-1">
+              <SpreadsheetTable
+                rows={csvTable.rows}
+                totalRows={csvTable.totalRows}
+                totalColumns={csvTable.totalColumns}
+                truncatedRows={csvTable.truncatedRows}
+                truncatedColumns={csvTable.truncatedColumns}
+                headerMode="first-row"
+                visible={visible}
+              />
             </div>
-          )}
+          </div>
+        )}
+
+        {
+          // PlaintextEditor 路径:
+          //   - 编辑模式(任意文件):同一套 CodeMirror,代码走 code 主题、
+          //                        markdown 走 markdown live-preview 主题、
+          //                        text 走 plain 主题。
+          //   - 不可编辑文本(如截断文件):readOnly=true,仍然走同一引擎。
+          // key 只包含 relPath —— editMode 切换走 PlaintextEditor 内部的 readOnly
+          // Compartment reconfigure,不重建 EditorView,这样代码文件 preview↔edit
+          // 时 scrollTop 不会被重置回顶部(用户拖到下面点编辑会"跳回顶上"的回归)。
+          // initialValue:编辑模式取 initialContentRef.current(enterEdit 时的快
+          // 照,作为 dirty 比对基准);预览模式取 content.content(磁盘最新)。
+          // 注意:不 remount 时 initialValue 只在首次 mount 生效 —— 这正是想要
+          // 的:用户编辑期间外部 onSaved 回调触发 content 刷新不会把编辑器内容
+          // 冲掉。文件切换(relPath 变)时 key 变化仍会 remount,无影响。
           <div
-            className={editContainerCls}
-            onContextMenu={(e) => {
-              // 表格 widget 有自己的结构操作菜单;其它 Markdown 区域继续给
-              // 文档级"插入表格",非 Markdown 给"保存"。
-              if (!canEdit || !editMode) return;
-              const target = e.target;
-              if (
-                target instanceof HTMLElement &&
-                target.closest('.cm-md-table-widget')
-              ) {
-                return;
-              }
-              e.preventDefault();
-              menuInsertPointRef.current = { x: e.clientX, y: e.clientY };
-              setMenuPos(getContextMenuPosition(e.clientX, e.clientY));
-            }}
+            className={cn(
+              'col-start-1 row-start-1 flex min-h-0 flex-col',
+              showCsvPreview && 'invisible',
+            )}
           >
-            <PlaintextEditor
-              ref={editorRef}
-              key={relPath}
-              initialValue={editMode ? initialContentRef.current : content.content}
-              language={
-                renderable.kind === 'code'
-                  ? renderable.lang
-                  : renderable.kind === 'markdown'
-                    ? 'markdown'
-                    : undefined
-              }
-              readOnly={!editMode}
-              initialScrollTop={scrollAnchor?.top}
-              initialScrollLine={scrollAnchor?.line}
-              initialScrollOffset={scrollAnchor?.offset}
-              imageBaseDir={imageBaseDir}
-              onScroll={handleEditorScroll}
-              onChange={
-                editMode
-                  ? (val) => {
-                      // val 来自 CodeMirror,行尾恒为 LF;基准的归一化在
-                      // setBaseline 时一次性完成,这里每键只付一次原生比较。
-                      const hasChange = val !== initialContentNormalizedRef.current;
-                      setDirty(hasChange);
-                      if (isMarkdown) {
-                        if (hasChange) autosave.schedule();
-                        else autosave.cancel();
-                        if (markdownOutlineTimerRef.current !== null) {
-                          clearTimeout(markdownOutlineTimerRef.current);
-                        }
-                        if (!hasChange) {
-                          markdownOutlineTimerRef.current = null;
-                          setMarkdownDraft(null);
-                        } else {
-                          markdownOutlineTimerRef.current = setTimeout(() => {
+            {content.truncated && (
+              // editContainerCls 现在不带 px(为了让 cm-scroller 拉满到右边沿),
+              // 这里 banner 自己补 px-[30px] 让左右内边距和 .cm-content 对齐。
+              <div className="flex-none px-[30px] py-3">
+                <div
+                  className={cn(
+                    'rounded-lg border px-3 py-2 text-xs',
+                    'border-[var(--cmd-palette-border)] bg-[var(--chat-input-chip-bg)] text-[var(--settings-section-desc)]',
+                  )}
+                >
+                  {t('ccAgent.workdirBrowse.fileBody.truncatedNotice')}
+                </div>
+              </div>
+            )}
+            <div
+              className={editContainerCls}
+              onContextMenu={(e) => {
+                // 表格 widget 有自己的结构操作菜单;其它 Markdown 区域继续给
+                // 文档级"插入表格",非 Markdown 给"保存"。
+                if (!canEdit || !editMode) return;
+                const target = e.target;
+                if (
+                  target instanceof HTMLElement &&
+                  target.closest('.cm-md-table-widget')
+                ) {
+                  return;
+                }
+                e.preventDefault();
+                menuInsertPointRef.current = { x: e.clientX, y: e.clientY };
+                setMenuPos(getContextMenuPosition(e.clientX, e.clientY));
+              }}
+            >
+              <PlaintextEditor
+                ref={editorRef}
+                key={relPath}
+                initialValue={editMode ? initialContentRef.current : content.content}
+                language={
+                  renderable.kind === 'code'
+                    ? renderable.lang
+                    : renderable.kind === 'markdown'
+                      ? 'markdown'
+                      : undefined
+                }
+                readOnly={!editMode}
+                initialScrollTop={scrollAnchor?.top}
+                initialScrollLine={scrollAnchor?.line}
+                initialScrollOffset={scrollAnchor?.offset}
+                imageBaseDir={imageBaseDir}
+                onScroll={handleEditorScroll}
+                onChange={
+                  editMode
+                    ? (val) => {
+                        // val 来自 CodeMirror,行尾恒为 LF;基准的归一化在
+                        // setBaseline 时一次性完成,这里每键只付一次原生比较。
+                        const hasChange = val !== initialContentNormalizedRef.current;
+                        setDirty(hasChange);
+                        if (isCsv) setCsvDraft(val);
+                        if (isMarkdown) {
+                          if (hasChange) autosave.schedule();
+                          else autosave.cancel();
+                          if (markdownOutlineTimerRef.current !== null) {
+                            clearTimeout(markdownOutlineTimerRef.current);
+                          }
+                          if (!hasChange) {
                             markdownOutlineTimerRef.current = null;
-                            setMarkdownDraft(val);
-                          }, 150);
+                            setMarkdownDraft(null);
+                          } else {
+                            markdownOutlineTimerRef.current = setTimeout(() => {
+                              markdownOutlineTimerRef.current = null;
+                              setMarkdownDraft(val);
+                            }, 150);
+                          }
                         }
                       }
-                    }
-                  : undefined
-              }
-            />
+                    : undefined
+                }
+              />
+            </div>
           </div>
-        </div>
-      }
+        }
+      </div>
 
       </div>
 
@@ -1425,69 +1557,122 @@ function CachedFileView({
   stat,
   cachePath,
   stale,
+  progress,
+  visible,
 }: {
   workdir: string;
   stat: { relPath: string; size: number; mtimeMs: number };
   cachePath: string;
-  /** true = 实时取回失败后回落的历史副本(可能非远端最新),顶部标注提示。 */
+  visible: boolean;
   stale?: boolean;
+  progress?: Extract<FileContent, { kind: 'fetching' }>;
 }) {
   const { t } = useTranslation();
-  const body = <CachedFileBody workdir={workdir} stat={stat} cachePath={cachePath} />;
-  if (!stale) return body;
-  // stale 副本:顶部一条 amber 标注(配色沿用本文件 EditingChip 的 warning
-  // amber 系,语义豁免色),正文照常预览。
   return (
-    <div className="flex h-full w-full flex-col">
-      <div
-        className={cn(
-          'shrink-0 border-b px-4 py-1.5 text-center text-12',
-          'border-amber-200/60 bg-amber-50/80 text-amber-800',
-          'dark:border-amber-800/50 dark:bg-amber-950/60 dark:text-amber-200',
-        )}
-      >
-        {t('ccAgent.workdirBrowse.fileBody.cachedStaleNotice')}
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+      {progress && <FetchingProgress key={progress.requestId} {...progress} compact />}
+      {stale && (
+        <div
+          className={cn(
+            'shrink-0 border-b px-4 py-1.5 text-center text-12',
+            'border-[var(--upgrade-banner-border)] bg-[var(--upgrade-banner-bg)] text-[var(--upgrade-banner-fg)]',
+          )}
+        >
+          {t('ccAgent.workdirBrowse.fileBody.cachedStaleNotice')}
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <CachedFileBody workdir={workdir} stat={stat} cachePath={cachePath} visible={visible} />
       </div>
-      <div className="min-h-0 flex-1">{body}</div>
     </div>
   );
 }
 
-/** CachedFileView 的正文体:按类型分派预览(文本/图片/PDF/视频/占位卡)。 */
+function VideoFilePreview({ workdir, stat, filePath, visible, cached = false }: {
+  workdir: string;
+  stat: { relPath: string; size: number; mtimeMs: number };
+  filePath: string;
+  visible: boolean;
+  cached?: boolean;
+}) {
+  const { t } = useTranslation();
+  const [videoFailed, setVideoFailed] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!visible || !video) return;
+    return () => { if (!video.paused) video.pause(); };
+  }, [visible, videoFailed]);
+  if (videoFailed) {
+    return (
+      <UnrenderablePlaceholder
+        workdir={workdir}
+        relPath={stat.relPath}
+        size={stat.size}
+        mtimeMs={stat.mtimeMs}
+        remote={cached}
+        localCopyPath={cached ? filePath : null}
+      />
+    );
+  }
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-8 py-6">
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
+        <video
+          ref={videoRef}
+          controls
+          className="min-h-0 min-w-0 max-h-full max-w-full rounded-lg bg-black"
+          preload="metadata"
+          src={toLocalFileUrl(filePath, `${stat.mtimeMs}-${stat.size}`)}
+          onPlay={event => { if (!visible) event.currentTarget.pause(); }}
+          onError={() => setVideoFailed(true)}
+        />
+      </div>
+      <div className="shrink-0 text-xs text-[var(--cmd-palette-item-meta)]">
+        {basename(stat.relPath)}
+        {stat.size > 0 && (
+          <>
+            {' · '}
+            {formatBytes(stat.size)}
+            {' · '}
+            {t('ccAgent.workdirBrowse.unrenderable.modifiedAt', { time: formatMtime(stat.mtimeMs) })}
+          </>
+        )}
+      </div>
+      <OpenInSystemActions absPath={filePath} className="shrink-0" />
+    </div>
+  );
+}
+
 function CachedFileBody({
   workdir,
   stat,
   cachePath,
+  visible,
 }: {
   workdir: string;
   stat: { relPath: string; size: number; mtimeMs: number };
   cachePath: string;
+  visible: boolean;
 }) {
   const sep = Math.max(cachePath.lastIndexOf('/'), cachePath.lastIndexOf('\\'));
   const cacheDir = cachePath.slice(0, sep);
   const cacheBase = cachePath.slice(sep + 1);
   const { t } = useTranslation();
   const [text, setText] = useState<string | null>(null);
-  /** 缓存副本超 READ_CACHED 32MB 显示上限被截断:顶部提示,别让局部当全量。 */
   const [textTruncated, setTextTruncated] = useState(false);
   const [probed, setProbed] = useState(false);
-  // 容器被协议放行但轨道编码 Chromium 不支持(典型:HEVC .mov)→ <video>
-  // onError,回落占位卡走系统播放器。
-  const [videoFailed, setVideoFailed] = useState(false);
   const isImg = isImagePath(stat.relPath);
   const isPdf = isPdfPath(stat.relPath);
-  // Chromium 可原生播放的视频容器;其余视频格式落占位卡走系统播放器。
-  const isVideo = /\.(mp4|m4v|mov|webm)$/i.test(stat.relPath);
-  // 载入缓存副本(读盘 + IPC + 首次渲染)对 30MB 级文本是秒级的,同样走
-  // 延迟门控 loading:小文件保持空白零跳变,大文件超阈值后浮现 spinner。
-  const showLoading = useDelayedFlag(!probed && !isImg && !isPdf);
+  const isXlsx = isXlsxPath(stat.relPath);
+  const isVideo = isVideoPath(stat.relPath);
+  const showLoading = useDelayedFlag(!probed && !isImg && !isPdf && !isXlsx);
 
   useEffect(() => {
     setText(null);
     setTextTruncated(false);
     setProbed(false);
-    setVideoFailed(false);
-    if (isImg || isPdf || isVideo) return;
+    if (isImg || isPdf || isVideo || isXlsx) return;
     let cancelled = false;
     void window.electronAPI.fileBrowser.readCached({ cachePath }).then((res) => {
       if (cancelled) return;
@@ -1500,7 +1685,7 @@ function CachedFileBody({
     return () => {
       cancelled = true;
     };
-  }, [cachePath, isImg, isPdf, isVideo]);
+  }, [cachePath, isImg, isPdf, isVideo, isXlsx]);
 
   if (isImg) {
     return <ImagePreview workdir={cacheDir} relPath={cacheBase} size={stat.size} mtimeMs={stat.mtimeMs} />;
@@ -1508,45 +1693,41 @@ function CachedFileBody({
   if (isPdf) {
     return <PdfPreview workdir={cacheDir} relPath={cacheBase} size={stat.size} mtimeMs={stat.mtimeMs} />;
   }
-  if (isVideo) {
-    if (videoFailed) {
-      return (
-        <UnrenderablePlaceholder
-          workdir={workdir}
-          relPath={stat.relPath}
-          size={stat.size}
-          mtimeMs={stat.mtimeMs}
-          remote
-          localCopyPath={cachePath}
-        />
-      );
-    }
-    // 布局对齐 ImagePreview:播放器 flex-1 自适应,元信息 + 系统打开按钮
-    // shrink-0 固定(min-h-0 + overflow-hidden 防大视频撑破 flex 边界)。
+  if (isXlsx) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-8 py-6">
-        <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
-          {/* 缓存副本是本地文件,xdt-file:// range 流式,2GB 也可拖进度条 */}
-          <video
-            controls
-            className="min-h-0 min-w-0 max-h-full max-w-full rounded-lg bg-black"
-            src={toLocalFileUrl(cachePath)}
-            onError={() => setVideoFailed(true)}
-          />
-        </div>
-        <div className="shrink-0 text-xs text-[var(--cmd-palette-item-meta)]">
-          {basename(stat.relPath)}
-          {stat.size > 0 && (
-            <>
-              {' · '}
-              {formatBytes(stat.size)}
-              {' · '}
-              {t('ccAgent.workdirBrowse.unrenderable.modifiedAt', { time: formatMtime(stat.mtimeMs) })}
-            </>
-          )}
-        </div>
-        <OpenInSystemActions absPath={cachePath} folderPath={cacheDir} className="shrink-0" />
-      </div>
+      <XlsxPreview
+        workdir={cacheDir}
+        relPath={cacheBase}
+        size={stat.size}
+        mtimeMs={stat.mtimeMs}
+        visible={visible}
+        remote
+        localCopyPath={cachePath}
+      />
+    );
+  }
+  if (isVideo) {
+    return (
+      <VideoFilePreview
+        key={JSON.stringify([cachePath, stat.size, stat.mtimeMs])}
+        workdir={workdir} stat={stat} filePath={cachePath} visible={visible} cached
+      />
+    );
+  }
+  const isCachedCsv = isCsvPath(stat.relPath);
+  if (text !== null && isCachedCsv) {
+    const previewPath = stat.relPath;
+    return (
+      <FileBodyView
+        workdir={cacheDir}
+        relPath={previewPath}
+        visible={visible}
+        allowEdit={false}
+        content={{
+          kind: 'text', relPath: previewPath, content: text,
+          size: stat.size, mtimeMs: stat.mtimeMs, truncated: textTruncated,
+        }}
+      />
     );
   }
   if (text !== null) {
@@ -1600,30 +1781,47 @@ function FetchingProgress({
   received,
   total,
   phase,
+  compact = false,
 }: {
   received: number;
   total: number;
   phase?: 'upload' | 'download';
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const sample = useRef(createFileTransferProgressValues());
   const values = sample.current({ received, total, phase });
+  const status = t(
+    values.preparing
+      ? 'chat.remoteFile.fetching'
+      : total <= 0
+        ? phase === 'upload'
+          ? 'chat.remoteFile.uploadProgressUnknown'
+          : 'chat.remoteFile.downloadProgressUnknown'
+        : phase === 'upload'
+          ? 'ccAgent.workdirBrowse.fileBody.fetchingRemoteUpload'
+          : 'ccAgent.workdirBrowse.fileBody.fetchingRemote',
+    values,
+  );
+  if (compact) {
+    return (
+      <div className="flex shrink-0 border-b border-[var(--cmd-palette-border)] px-3 py-1.5">
+        <DownloadRing
+          label={t('chat.remoteFile.fetching')}
+          status={status}
+          progress={{
+            phase: values.preparing ? 'preparing' : 'downloading', loaded: received, total: total > 0 ? total : null,
+            percent: values.percent ?? null, speedBps: 0, etaSeconds: null,
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-3">
       <Spinner size={18} className="text-[var(--cmd-palette-item-meta)]" />
       <span className="text-13 text-[var(--cmd-palette-item-meta)]">
-        {t(
-          values.preparing
-            ? 'chat.remoteFile.fetching'
-            : total <= 0
-              ? phase === 'upload'
-                ? 'chat.remoteFile.uploadProgressUnknown'
-                : 'chat.remoteFile.downloadProgressUnknown'
-              : phase === 'upload'
-                ? 'ccAgent.workdirBrowse.fileBody.fetchingRemoteUpload'
-                : 'ccAgent.workdirBrowse.fileBody.fetchingRemote',
-          values,
-        )}
+        {status}
       </span>
     </div>
   );

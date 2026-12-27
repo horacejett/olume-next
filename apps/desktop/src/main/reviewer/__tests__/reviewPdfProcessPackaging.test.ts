@@ -33,6 +33,8 @@ describe('Review PDF utility process packaging contract', () => {
 
     expect(forge).toContain("entry: 'src/main/reviewer/reviewPdfUtilityProcess.ts'");
     expect(forge).toContain("config: 'vite.review-pdf-process.config.ts'");
+    expect(forge).toContain("entry: 'src/main/spreadsheetPreviewUtilityProcess.ts'");
+    expect(forge).toContain("config: 'vite.spreadsheet-preview-process.config.ts'");
     expect(forge).toContain('[FuseV1Options.RunAsNode]: false');
     expect(controller).toContain("path.join(__dirname, 'reviewPdfUtilityProcess.js')");
     expect(controller).toContain('utilityProcess.fork');

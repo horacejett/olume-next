@@ -9,8 +9,8 @@ import { cn } from '@/lib/utils';
 export interface OpenInSystemActionsProps {
   /** Absolute filesystem path of the file to open. */
   absPath: string;
-  /** Absolute filesystem path of the file's containing folder. */
-  folderPath: string;
+  /** 旧调用显式打开目录，其他预览在目录内定位到文件。 */
+  folderPath?: string;
   /** Extra classes applied to the outer button row. */
   className?: string;
 }
@@ -37,6 +37,11 @@ export function OpenInSystemActions({
 
   const onOpenFolder = async () => {
     try {
+      if (!folderPath) {
+        const result = await window.electronAPI.showItemInFolder({ filePath: absPath });
+        if (!result.success) toast.error(result.error || t('ccAgent.common.openFolderFailed'));
+        return;
+      }
       const r = await window.electronAPI.openPath(folderPath);
       if (shouldShowOpenPathError(r)) toast.error(r.error || t('ccAgent.common.openFolderFailed'));
     } catch (err) {
@@ -49,7 +54,7 @@ export function OpenInSystemActions({
   };
 
   return (
-    <div className={cn('flex items-center gap-2', className)}>
+    <div className={cn('flex flex-wrap items-center justify-center gap-2', className)}>
       <Button variant="cta" size="md" compact type="button" onClick={onOpenFile}>
         <ExternalLink size={14} />
         {t('ccAgent.workdirBrowse.unrenderable.openInSystem')}

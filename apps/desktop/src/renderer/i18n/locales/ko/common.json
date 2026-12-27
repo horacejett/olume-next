@@ -14934,6 +14934,19 @@
         "revealFolder": "폴더에서 보기"
       },
       "fileBody": {
+        "spreadsheet": {
+          "viewModeAria": "표 보기 모드",
+          "tableView": "표",
+          "sourceView": "원문",
+          "loading": "스프레드시트 미리 보기를 불러오는 중…",
+          "emptySheet": "이 시트는 비어 있습니다",
+          "emptyFile": "이 파일은 비어 있습니다",
+          "sheetListAria": "워크시트 목록",
+          "dimensions": "{{rows}}행 · {{cols}}열",
+          "truncatedNotice": "전체 {{totalRows}}행 {{totalCols}}열 중 처음 {{shownRows}}행 {{shownCols}}열만 표시합니다",
+          "truncatedRowsNotice": "전체 {{totalRows}}행 중 처음 {{shownRows}}행만 표시합니다",
+          "truncatedColsNotice": "전체 {{totalCols}}열 중 처음 {{shownCols}}열만 표시합니다"
+        },
         "outline": {
           "title": "개요",
           "ariaLabel": "문서 개요",

@@ -2145,6 +2145,11 @@ const config: ForgeConfig = {
           target: 'preload',
         },
         {
+          entry: 'src/main/spreadsheetPreviewUtilityProcess.ts',
+          config: 'vite.spreadsheet-preview-process.config.ts',
+          target: 'preload',
+        },
+        {
           entry: 'src/main/doc-tools/docsOutputWriterUtilityProcess.ts',
           config: 'vite.preload.config.ts',
           // 最终文档落盘绑定到已验证父目录的 cwd capability，避免 main 侧

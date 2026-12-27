@@ -29,6 +29,8 @@ import { Button } from '@/components/ui/button';
  * singleton 拿当前 dirty 状态,跟 doc 模式行为一致。
  */
 
+import { useDocumentVisible } from '@/hooks/useWindowVisible';
+import { isWindowHidden } from '@/lib/hiddenAnimationGate';
 import { openHtmlFileByPreference } from '@/components/chat/useOpenWithMenu';
 import { resolveSessionFileOrigin } from '@/lib/sessionFileOrigin';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
@@ -110,10 +112,25 @@ interface FileBrowserBodyProps {
 
 export function FileBrowserBody({ state, ctx, active, shellVisible }: FileBrowserBodyProps) {
   const { workdir } = ctx;
-  if (!workdir) {
+  const registeredDeviceId = useSyncExternalStore(remoteProjectsStore.subscribe, () =>
+    ctx.sessionId ? getSessionDeviceId(ctx.sessionId) : undefined,
+  );
+  // 未确认归属时绝不能把远程工作区当作本机路径打开。
+  const deviceId = ctx.deviceLinkDeviceId !== undefined ? ctx.deviceLinkDeviceId : registeredDeviceId;
+  if (!workdir || deviceId === undefined) {
     return <NoWorkdirPlaceholder />;
   }
-  return <FileBrowserBodyWithWorkdir state={state} ctx={ctx} workdir={workdir} active={active} shellVisible={shellVisible} />;
+  return (
+    <FileBrowserBodyWithWorkdir
+      key={JSON.stringify([ctx.sessionId, workdir, ctx.remoteHostId, deviceId])}
+      deviceId={deviceId}
+      state={state}
+      ctx={ctx}
+      workdir={workdir}
+      active={active}
+      shellVisible={shellVisible}
+    />
+  );
 }
 
 /**
@@ -127,23 +144,21 @@ function FileBrowserBodyWithWorkdir({
   workdir,
   active,
   shellVisible,
-}: FileBrowserBodyProps & { workdir: string }) {
+  deviceId,
+}: FileBrowserBodyProps & { workdir: string; deviceId: string | null }) {
   const { t } = useTranslation();
-  // 会话归属三路:local / SSH(remoteHostId)/ device-link(deviceId)。
-  // deviceId 从 sessionId→deviceId 注册表取(useSyncExternalStore:注册可能晚于
-  // 首渲染,见 useRemoteMediaUrl 同款处理);嵌套(device-link 会话自带
-  // remoteHostId)时 deviceId 优先——SSH 二跳由被控端 device-op 处理,控制端
-  // 不能把被控端的 hostId 发给自己的 main。
-  const deviceId = useSyncExternalStore(remoteProjectsStore.subscribe, () =>
-    ctx.sessionId ? getSessionDeviceId(ctx.sessionId) ?? null : null,
-  );
+  // 被控设备自带的 SSH 二跳由对端处理。
   const remoteHostId = deviceId ? null : ctx.remoteHostId;
   const isRemote = Boolean(remoteHostId) || Boolean(deviceId);
+  const documentVisible = useDocumentVisible();
+  const [windowHidden, setWindowHidden] = useState(isWindowHidden);
+  useEffect(() => window.electronAPI?.onWindowHiddenChange?.(setWindowHidden), []);
+  const visible = active !== false && shellVisible !== false && documentVisible && !windowHidden;
   const tree = useFileTree({ workdir, hideMetaFiles: true, remoteHostId, deviceId });
-  const fileContent = useFileContent(workdir, state.selectedFilePath, remoteHostId, deviceId);
+  const fileContent = useFileContent(workdir, state.selectedFilePath, remoteHostId, deviceId, visible);
   const [externalFile, setExternalFile] = useState<ExternalFileSelection | null>(null);
   const [imageLightboxSrc, setImageLightboxSrc] = useState<string | null>(null);
-  const externalFileContent = useFileContent(externalFile?.workdir ?? workdir, externalFile?.relPath ?? null);
+  const externalFileContent = useFileContent(externalFile?.workdir ?? workdir, externalFile?.relPath ?? null, null, null, visible);
   const fileDragDepthRef = useRef(0);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const confirmSwitchAway = useConfirmSwitchAwayIfDirty();
@@ -605,7 +620,7 @@ function FileBrowserBodyWithWorkdir({
           sessionId={externalFile ? undefined : ctx.sessionId}
           relPath={activeRelPath}
           content={activeContent}
-          visible={active !== false && shellVisible !== false}
+          visible={visible}
           allowEdit={!externalFile}
           onSaved={externalFile ? undefined : fileContent.setLocal}
         />

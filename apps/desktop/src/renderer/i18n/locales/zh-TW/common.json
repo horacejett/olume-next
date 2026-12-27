@@ -14933,6 +14933,19 @@
         "revealFolder": "顯示所在資料夾"
       },
       "fileBody": {
+        "spreadsheet": {
+          "viewModeAria": "表格檢視模式",
+          "tableView": "表格",
+          "sourceView": "原文",
+          "loading": "正在載入表格預覽…",
+          "emptySheet": "目前工作表為空",
+          "emptyFile": "檔案內容為空",
+          "sheetListAria": "工作表清單",
+          "dimensions": "{{rows}} 列 · {{cols}} 欄",
+          "truncatedNotice": "僅顯示前 {{shownRows}} 列、前 {{shownCols}} 欄（共 {{totalRows}} 列、{{totalCols}} 欄）",
+          "truncatedRowsNotice": "僅顯示前 {{shownRows}} 列（共 {{totalRows}} 列）",
+          "truncatedColsNotice": "僅顯示前 {{shownCols}} 欄（共 {{totalCols}} 欄）"
+        },
         "outline": {
           "title": "大綱",
           "ariaLabel": "文件大綱",

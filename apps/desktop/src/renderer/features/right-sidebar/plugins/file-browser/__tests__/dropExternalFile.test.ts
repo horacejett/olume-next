@@ -10,12 +10,19 @@ import {
 
 describe('file-browser external drop helpers', () => {
   it('allows the formats the sidebar can preview directly', () => {
+    expect(isDroppedFilePreviewSupported('C:\\tmp\\budget.XLSX')).toBe(true);
+    expect(isDroppedFilePreviewSupported('C:\\tmp\\budget.xls')).toBe(false);
     expect(isDroppedFilePreviewSupported('C:\\tmp\\note.md')).toBe(true);
     expect(isDroppedFilePreviewSupported('/tmp/photo.PNG')).toBe(true);
     expect(isDroppedFilePreviewSupported('/tmp/spec.pdf')).toBe(true);
     expect(isDroppedFilePreviewSupported('/tmp/diagram.drawio')).toBe(true);
     expect(isDroppedFilePreviewSupported('/tmp/archive.zip')).toBe(false);
-    expect(isDroppedFilePreviewSupported('/tmp/movie.mp4')).toBe(false);
+    expect(isDroppedFilePreviewSupported('/tmp/movie.mp4')).toBe(true);
+    expect(isDroppedFilePreviewSupported('/tmp/movie.MOV')).toBe(true);
+    expect(isDroppedFilePreviewSupported('/tmp/movie.m4v')).toBe(true);
+    expect(isDroppedFilePreviewSupported('/tmp/movie.avi')).toBe(false);
+    expect(isDroppedFilePreviewSupported('/tmp/export.CSV')).toBe(true);
+    expect(isDroppedFilePreviewSupported('/tmp/export.tsv')).toBe(true);
   });
 
   it('splits native absolute paths into a workdir and basename relPath', () => {
