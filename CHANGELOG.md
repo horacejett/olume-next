@@ -12,6 +12,8 @@
 
 ## 未发布
 
+- 将精确站点、双卷恢复、管理锁、双 worker 退场和两次停机复核固化到新生成的 BOT 同库发布器。增加独立恢复入口和 Linux 放行标记事件检查。[安装材料与失败恢复](docs/upstream-parity/cloud-v206/guarded-cli.md)
+
 - 旧站点与含桌面更新引用的站点可分别生成独立 BOT 交接候选。离线验证增加 systemd 进程代次、双 worker 退场、挂起拒切、双卷恢复以及停机前二次检查。[演练及正式接入条件](docs/upstream-parity/cloud-v206/systemd-handoff.md)
 
 - 新增隔离 Nginx 首次交接演练。按现有站点摘要重建路由，分开验证停发票据、停接业务、跨进程锁与失败回退。正式切换入口保持原校验。[停接影响与上线缺口](docs/upstream-parity/cloud-v206/legacy-nginx.md)

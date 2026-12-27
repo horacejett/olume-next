@@ -1,5 +1,7 @@
 # 两版站点、systemd 交接与可恢复备份
 
+后续进展见[新版发布器、管理锁与失败恢复](guarded-cli.md)。本文保留当轮验收范围及当时的入口限制。
+
 2026-12-27。仅对独立 Ubuntu 回环中的合成环境执行。线上站点、服务、安装材料、用户目录和恢复计时器均未访问或修改。验收沿用[固定发行清单](release-drain.md)和[停签及停接方案](legacy-nginx.md)，不重建已确认的候选包。
 
 ## 两种站点原件
@@ -32,7 +34,7 @@ python3 -IB deploy/alicloud/bot-handoff-site.py original-candidate | shasum -a 2
 python3 -IB deploy/alicloud/bot-handoff-site.py candidate | shasum -a 256
 (
   cd deploy/alicloud
-  python3 -B -m unittest test_bot_release_guard test_bot_handoff_site test_bot_worker_install \
+  python3 -B -m unittest test_bot_guarded_switch test_bot_release_guard test_bot_handoff_site test_bot_worker_install \
     test_bot_cutover_deployment test_bot_cutover_drain test_olume_split_backup
 )
 unset NODE_USE_ENV_PROXY
@@ -48,7 +50,7 @@ pnpm exec vitest run --maxWorkers=2 --testTimeout=30000 services/full-backup.tes
 account_sha=75d9fe634da11c5ba50120cfc4d7b6aa4af73e07
 bot_sha=66dd629d0d5595d43170efc6369b413349464b55
 release_sha=4cbdccb18a147fb2d547e8569990219414c7c207
-for mode in --systemd-preflight --systemd-original --systemd-desktop
+for mode in --systemd-preflight --systemd-original --systemd-desktop --systemd-cli-apply --systemd-cli-rollback
 do
   node scripts/bot-sqlite-release-smoke.mjs \
     "$bot" "$release" "$bot_sha" "$release_sha" "$release" "$release_sha" \
@@ -56,7 +58,7 @@ do
 done
 ```
 
-`--systemd-preflight` 在完成合成数据准备、备份恢复、worker 退场和挂起检测后撤回，不执行带管理锁的发布事务。另两种模式各自进行完整的等待、失败与正反切换。独立的预检结果不能充当正式切换证明。
+`--systemd-preflight` 现包含异常重启及中断后恢复演练。其余四种模式分别进行完整等待，覆盖故障恢复或按明确方向提交。独立的预检结果不能充当正式切换证明。
 
 ## 实测证据
 

@@ -19,7 +19,9 @@ if (hostRelease !== undefined) assert.ok(hostRelease && hostCommit);
 const isolatedDrain = mode === "--isolated-drain";
 const nginxHandoff = mode === "--legacy-nginx";
 const legacyHandoff = mode === "--legacy-handoff" || nginxHandoff;
-const systemdCheck = ["--systemd-preflight", "--systemd-original", "--systemd-desktop"].includes(mode);
+const systemdCheck = [
+  "--systemd-preflight", "--systemd-original", "--systemd-desktop", "--systemd-cli-apply", "--systemd-cli-rollback",
+].includes(mode);
 if (mode !== undefined) assert.ok(args.length === 7 && (isolatedDrain || legacyHandoff || systemdCheck));
 else assert.ok(args.length === 4 || args.length === 6);
 if (args.length > 4) assert.ok(probe && probeCommit);

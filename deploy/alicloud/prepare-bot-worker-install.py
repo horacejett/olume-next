@@ -221,6 +221,16 @@ def build_sqlite_transition(release, split_artifact, output):
     return {'release': target, 'artifactSha256': digest(raw), 'installerSha256': digest(installer)}
 
 
+def guarded_installer(release, manifest):
+    # 固化管理程序所需的源码。旧版备份器严格匹配 artifact.json，不能向 worker 目录附加管理文件。
+    modules = ('bot-release-guard.py', 'bot-handoff-site.py', 'bot-cutover-deployment.py',
+               'olume-split-backup.py', 'bot-guarded-switch.py')
+    bundle = {name: read_regular(SOURCE / name).decode() for name in modules}
+    template = read_regular(SOURCE / 'switch-bot-sqlite-release.py.template').decode()
+    script = template.replace('@ARTIFACT_SHA@', manifest).replace('@RELEASE@', release)
+    return script.replace("'@HANDOFF@'", repr(bundle)).encode()
+
+
 def build_sqlite_release(release, installed, output):
     """已生产启用 SQLite 后只准备新版 BOT 和可回到上一版的固定清单。"""
     old_raw = read_regular(installed / 'artifact.json', 1024 * 1024)
@@ -246,8 +256,7 @@ def build_sqlite_release(release, installed, output):
             'release': target, 'releaseManifest': release_manifest,
             'files': {name: digest(data) for name, data in sorted(files.items())}}
     raw = (json.dumps(plan, indent=2) + '\n').encode()
-    installer = (SOURCE / 'switch-bot-sqlite-release.py.template').read_text().replace(
-        '@ARTIFACT_SHA@', digest(raw)).replace('@RELEASE@', target).encode()
+    installer = guarded_installer(target, digest(raw))
     output.mkdir(mode=0o700)
     for name, data in {**files, 'artifact.json': raw, 'switch-bot-sqlite-release.py': installer}.items():
         filename = output / name

@@ -1,6 +1,5 @@
 #!/usr/bin/python3 -I
 """在两份 SQLite 共用同一份数据的前提下单独更新或回退 BOT。"""
-import fcntl
 from hashlib import sha256
 import json
 import os
@@ -14,6 +13,7 @@ import sys
 from types import SimpleNamespace
 
 
+BUNDLE = '@HANDOFF@'
 RELEASE = '@RELEASE@'
 ARTIFACT_SHA = '@ARTIFACT_SHA@'
 STAGE = Path('/root/olume-bot-release-' + RELEASE)
@@ -202,44 +202,41 @@ def switch(action, source, target, ops, sqlite, *, before_stop=None, service_use
     record('done')
 
 
+def module(name):
+    namespace = {'__name__': '_fixed_' + name, '__file__': str(STAGE / name)}
+    exec(compile(BUNDLE[name], name, 'exec'), namespace)
+    return SimpleNamespace(**namespace)
+
+
+def verify_installation(ops, sqlite, split):
+    original = ops.verify(split)
+    require(digest(root_file(ops.UNIT_DIR / BOT)) == original['files']['olume-bot.service'],
+            'SPLIT_UNIT_CHANGED')
+    require(not os.path.lexists(sqlite.PAUSE) and root_file(sqlite.ENV) ==
+            root_file(split / 'bot.env') + sqlite.NEW_ENV, 'SQLITE_MODE_UNAPPROVED')
+    return original['files'].get('nginx.direct-bot.conf', original['files']['nginx.bot.conf'])
+
+
 def main():
     require(sys.platform == 'linux' and sys.flags.isolated and os.getuid() == os.geteuid() == 0 and
-            Path(__file__).absolute().parent == STAGE and len(sys.argv) == 2 and sys.argv[1] in ('apply', 'rollback'),
+            Path(__file__).absolute() == STAGE / 'switch-bot-sqlite-release.py' and len(sys.argv) == 2 and
+            sys.argv[1] in ('check-apply', 'check-rollback', 'apply', 'rollback', 'recover'),
             'SWITCH_USAGE_DISALLOWED')
     root_file(Path(__file__).absolute())
     os.umask(0o022)
-    descriptor = os.open('/run/olume-admin.lock', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    with os.fdopen(descriptor, 'r') as lock:
-        info = os.fstat(lock.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o077,
-                'LIFECYCLE_LOCK_UNTRUSTED')
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    guard = module('bot-release-guard.py')
+    backup = module('olume-split-backup.py')
+    handoff = module('bot-guarded-switch.py')
+    with guard.lifecycle_lock(backup.LOCK, 0) as check_lock:
         plan, sqlite, ops, split, baseline = plan_and_operations()
-        original = ops.verify(split)
-        expected_site = original['files'].get('nginx.direct-bot.conf', original['files']['nginx.bot.conf'])
-        require(digest(root_file(ops.SITE)) == expected_site and
-                digest(root_file(Path('/etc/systemd/system') / BOT)) == original['files']['olume-bot.service'],
-                'SPLIT_ROUTE_OR_UNIT_CHANGED')
-        require(not os.path.lexists(sqlite.PAUSE) and root_file(sqlite.ENV) ==
-                root_file(split / 'bot.env') + sqlite.NEW_ENV, 'SQLITE_MODE_UNAPPROVED')
-        current = RELEASES / baseline['release']
-        check_worker(current, baseline)
+        expected_site = verify_installation(ops, sqlite, split)
+        check_worker(RELEASES / baseline['release'], baseline)
         stage_release(plan, ops)
-
-        def healthy_pids():
-            status = [ops.service(unit) for unit in (ops.CLOUD_UNIT, MODEL)]
-            require(all(value.get('ActiveState') == 'active' and int(value.get('MainPID', '0')) > 1
-                        for value in status), 'ACCOUNT_OR_MODEL_NOT_ACTIVE')
-            ops.account_health()
-            return [value['MainPID'] for value in status]
-
-        before = healthy_pids()
-        action = sys.argv[1]
-        candidate = RELEASES / RELEASE
-        source, target = (current, candidate) if action == 'apply' else (candidate, current)
-        switch(action, source, target, ops, sqlite)
-        require(healthy_pids() == before, 'ACCOUNT_OR_MODEL_CHANGED')
-    print(json.dumps({'status': 'ok', 'operation': action, 'release': read_current().name}))
+        runtime = handoff.Runtime(SimpleNamespace(**globals()), guard, backup, module('bot-handoff-site.py'),
+                                  module('bot-cutover-deployment.py'), ops, sqlite, plan, split, expected_site, check_lock)
+        runtime.run(sys.argv[1])
+        result = {'status': 'ok', 'operation': sys.argv[1], 'release': read_current().name}
+    print(json.dumps(result))
 
 
 if __name__ == '__main__':

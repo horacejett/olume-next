@@ -111,12 +111,12 @@ def prove_readable(command, node, tool, release, archive, key, scratch, workers)
     return pin
 
 
-def frozen_check(check_lock, observed, snapshot, check_gate, active, idle, archive, verified):
+def frozen_check(check_lock, observed, snapshot, check_gate, active, idle, archive, verified, *, pin=archive_pin):
     """绑定到本次事务，写 pending 前和每次实际停机前都现场复核。"""
     def check():
         check_lock()
         check_gate()
-        require(archive_pin(archive) == verified, 'BACKUP_CHANGED')
+        require(pin(archive) == verified, 'BACKUP_CHANGED')
         require(ready_generation(snapshot, active) == observed, 'SYSTEMD_GENERATION_CHANGED')
         idle()
         check_gate()

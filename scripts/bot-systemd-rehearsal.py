@@ -34,11 +34,16 @@ def load(name):
     return SimpleNamespace(**runpy.run_path(str(HERE / name)))
 
 
-guard = load('bot-release-guard.py')
 site = load('bot-handoff-site.py')
 backup = load('olume-split-backup.py')
 cutover = load('bot-cutover-deployment.py')
-version = load('switch-bot-sqlite-release.py.template')
+prepare = load('prepare-bot-worker-install.py')
+installer = prepare.guarded_installer('0.1.55-4cbdccb18', '0' * 64)
+namespace = {'__name__': '_fixed_smoke', '__file__': 'switch-bot-sqlite-release.py'}
+exec(compile(installer, namespace['__file__'], 'exec'), namespace)
+version = SimpleNamespace(**namespace)
+handoff = version.module('bot-guarded-switch.py')
+guard = version.module('bot-release-guard.py')
 migration = load('install-bot-sqlite.py.template')
 ops = load('install-bot-worker.py.template')
 require = guard.require
@@ -58,7 +63,8 @@ def validate_inputs():
             socket.if_nameindex() == [(1, 'lo')], 'NOT_PRIVATE_NAMESPACE')
     require(ROOT.name.startswith('olume-bot-release-smoke-') and ROOT.stat().st_uid == UID and
             ROOT.stat().st_mode & 0o077 == 0 and os.environ.get('TMPDIR') == str(ROOT), 'NOT_WORKSPACE')
-    require(MODE in ('--systemd-preflight', '--systemd-original', '--systemd-desktop') and
+    require(MODE in ('--systemd-preflight', '--systemd-original', '--systemd-desktop',
+                     '--systemd-cli-apply', '--systemd-cli-rollback') and
             Path(NODE).is_absolute() and CURRENT.resolve(strict=True) == OLD, 'NOT_SYNTHETIC_RELEASE')
     pins = ('544022b09bffd6ede2e00285fcd31ca58218e455bc91ad32b4024b04fee5e91c',
             'be319e1daf723539aa8f53395c6fec2f3da9042d9df699641ee2e162859aa42d',
@@ -119,10 +125,14 @@ def stop(role):
 
 def start(role, argv, env=None):
     args = ['/usr/bin/sudo', '-n', '/usr/bin/systemd-run', '--quiet', '--collect',
-            '--unit=' + unit(role), '--uid=' + str(UID), '--working-directory=' + str(ROOT),
+            '--unit=' + unit(role), '--uid=' + str(UID), '--working-directory=' + str(CURRENT if role == 'bot' else ROOT),
             '--property=NetworkNamespacePath=' + NAMESPACE, '--property=RuntimeMaxSec=580',
             '--property=NoNewPrivileges=yes', '--property=UMask=0077', '--property=StandardOutput=null',
             '--property=StandardError=null', '--property=TimeoutStopSec=20', '--property=Type=exec']
+    if role == 'bot':
+        args += ['--property=Restart=on-failure', '--property=RestartSec=5', '--property=StartLimitBurst=3',
+                 '--property=StartLimitIntervalSec=60', '--property=RuntimeDirectory=' + NAME,
+                 '--property=RuntimeDirectoryMode=0700']
     if env:
         args.append('--property=EnvironmentFile=' + str(env))
     command([*args, *argv])
@@ -159,7 +169,16 @@ def ready(port, route, code=200):
 
 
 def start_bot():
-    identity = start('bot', [NODE, CURRENT / 'bot-worker.mjs'], ROOT / 'bot.env')
+    launcher = ROOT / 'start-bot-worker.py'
+    if not launcher.exists():
+        # 只替换合成身份及隔离路径。排他锁、死亡写锁复核和 execv 均走原启动器。
+        original = (HERE / 'start-bot-worker.py').read_text()
+        original = original.replace("pwd.getpwnam('olume-bot').pw_uid", str(UID))
+        original = original.replace('/var/lib/olume-bot/companions', str(DATA))
+        original = original.replace('/run/olume-bot', '/run/' + NAME)
+        original = original.replace('/opt/olume-bot/current', str(CURRENT))
+        launcher.write_text(original)
+    identity = start('bot', ['/usr/bin/python3', '-IB', launcher], ROOT / 'bot.env')
     ready(8793, '/readyz')
     return identity
 
@@ -207,7 +226,7 @@ class Edge:
         self.ops = SimpleNamespace(require=require, service=lambda _: state('nginx'))
         original = site.baseline()
         snippet = (HERE / 'nginx-desktop-updates.conf').read_text()
-        if MODE == '--systemd-original':
+        if MODE in ('--systemd-original', '--systemd-cli-rollback'):
             original = original.replace(site.INCLUDE, '')
             snippet = None
 
@@ -289,6 +308,31 @@ class Edge:
         probe(18793, '/v1/me', 401)
 
 
+def test_restart():
+    old = generation('bot')
+    stores = databases()
+    handoff.writer(DATA, UID, old[1])
+    signal_unit('bot', signal.SIGKILL)
+    until = time.monotonic() + 12
+    while True:
+        try:
+            current = generation('bot')
+            if current != old:
+                break
+        except (ValueError, OSError):
+            pass
+        require(time.monotonic() < until, 'BOT_NOT_RESTARTED')
+        time.sleep(0.1)
+    ready(8793, '/readyz')
+    handoff.writer(DATA, UID, current[1])
+    require(old[0] != current[0] and old[1] != current[1] and databases() == stores,
+            'BOT_RESTART_IDENTITY_UNCHANGED')
+    count = command(['/usr/bin/systemctl', 'show', '-p', 'NRestarts', '--value', unit('bot')])
+    require(count.strip() == b'1', 'BOT_RESTART_COUNT_INVALID')
+    observed = iter((old, current))
+    reject(lambda: guard.ready_generation(lambda: next(observed), active), 'STALE_RESTART_ACCEPTED')
+
+
 def test_hung():
     _, pid, _ = generation('bot')
     fd = os.pidfd_open(pid)
@@ -316,22 +360,14 @@ def snapshot():
 
 
 def databases():
-    return tuple((meta.st_dev, meta.st_ino) for meta in
-                 ((base / 'state.sqlite').lstat() for base in (DATA, DATA / 'objects')))
+    return handoff.databases(DATA, UID)
 
 
 def idle():
     migration.check_layout(DATA, True, pwd.getpwuid(UID))
-    pid = generation('bot')[1]
-    for base in (DATA, DATA / 'objects'):
-        lock = base / '.writer.lock'
-        require(lock.is_file() and not lock.is_symlink() and lock.read_text() == f'{pid}\n', 'BOT_LOCK_CHANGED')
+    handoff.writer(DATA, UID, generation('bot')[1])
     observed = json.loads(command([NODE, NEW / 'bot-storage.mjs', 'work-counts', DATA], timeout=2))
-    fields = ('queued', 'running', 'stopping', 'expired', 'expiredStopping', 'deferred', 'due')
-    require(observed == dict.fromkeys(fields, 0), 'BOT_WORK_REMAINS')
-    rows = Path('/proc/net/tcp').read_text().splitlines()[1:]
-    bound = [row.split() for row in rows if row.split()[1] == f'0100007F:{8793:04X}' and row.split()[3] != '06']
-    require(len(bound) == 1 and bound[0][3:5] == ['0A', '00000000:00000000'], 'BOT_CONNECTION_REMAINS')
+    handoff.quiet(DATA, observed)
 
 
 class Manager:
@@ -430,17 +466,131 @@ def rehearsal(edge, proof, check_lock):
     require(CURRENT.resolve() == OLD and guard.archive_pin(ARCHIVE) == proof, 'ROLLBACK_OR_BACKUP_CHANGED')
 
 
+class LocalRuntime(handoff.Runtime):
+    """完整执行生成器内嵌的交接事务。仅将系统资源映射至本轮临时目录和单元。"""
+    gate_owner = UID
+    snapshot = staticmethod(lambda: tuple(generation(role) for role in ('account', 'model', 'nginx', 'bot')))
+    dependencies = staticmethod(lambda: tuple(generation(role) for role in ('account', 'model', 'nginx')))
+    active = staticmethod(active)
+    idle = staticmethod(idle)
+    route = staticmethod(lambda path, code: probe(18793, path, code))
+
+    def __init__(self, edge, proof, check_lock):
+        self.guard, self.cutover = guard, cutover
+        self.edge, self.check_lock = edge, check_lock
+        self.ops = SimpleNamespace(SITE=edge.file, atomic=atomic, fsync_directory=ops.fsync_directory,
+                                   nginx_reload=self.reload_site, service=edge.ops.service, require=require)
+        self.sqlite = SimpleNamespace(DATA=DATA, check_layout=migration.check_layout, start=lambda _: start_bot())
+        self.bot = pwd.getpwuid(UID)
+        self.old, self.new = OLD, NEW
+        self.gate = GATE
+        self.journal = ROOT / 'handoff.json'
+        self.backup = SimpleNamespace(BACKUPS=ROOT)
+        self.proof = proof
+        self.archive_name = 'split-cold-20261227T000000Z-' + secrets.token_hex(16)
+        self.cli = SimpleNamespace(STAGE=ROOT, RECORD=ROOT / 'switch-state.json', BOT=version.BOT,
+                                   read_current=CURRENT.resolve, root_file=lambda path, *args: path.read_bytes(),
+                                   switch=self.switch, read_record=version.read_record)
+        version.switch.__globals__.update(CURRENT=CURRENT, RECORD=self.cli.RECORD, read_current=CURRENT.resolve,
+                                          root_file=self.cli.root_file)
+        self.workers = edge.workers
+        self.rehearsed = False
+
+    def test_interruption(self):
+        # 仅演练在指针写入后启动前失去管理进程的状态，所有单元与文件仍属本轮合成环境。
+        self.edge.reload(self.edge.candidate)
+        GATE.chmod(0o711)
+        for name in ('admit', 'issue'):
+            (GATE / name).unlink()
+        self.route('/v1/me', 503)
+        receipt = dict(action='apply', source=OLD.name, target=NEW.name, workers=2,
+                       original=self.edge.original.decode(), stores=databases())
+        atomic(self.journal, json.dumps(receipt).encode())
+        atomic(self.cli.RECORD, b'{"phase":"pending","action":"apply"}')
+        Manager.stop(version.BOT, str(UID))
+        version.select(NEW, Manager)
+
+        def stopped(user):
+            require(user == 'olume-bot' and state_without_namespace() == b'not-found', 'BOT_NOT_STOPPED')
+
+        def state_without_namespace():
+            return command(['/usr/bin/systemctl', 'show', '-p', 'LoadState', '--value', unit('bot')]).strip()
+
+        self.ops.no_writer = stopped
+        self.ops.stopped = lambda name, user: stopped(user)
+        self.ops.service = lambda name: (dict(ActiveState='inactive') if name == version.BOT and
+                                        state_without_namespace() == b'not-found' else state('nginx'))
+        self.cli.select = version.select
+        self.cli.check_storage = lambda _, source, data: version.check_storage(Manager, source, data)
+        atomic(self.journal, json.dumps({**receipt, 'stores': []}).encode())
+        reject(lambda: self.run('recover'), 'STALE_STORAGE_ACCEPTED')
+        stopped('olume-bot')
+        self.route('/v1/me', 503)
+        atomic(self.journal, json.dumps(receipt).encode())
+        self.run('recover')
+        require(CURRENT.resolve() == OLD and self.cli.read_record() == dict(action='apply', phase='recovered') and
+                not self.journal.exists() and not GATE.exists(), 'INTERRUPTED_SWITCH_NOT_RECOVERED')
+        active()
+        self.route('/v1/me', 401)
+
+    def site_pair(self, original):
+        require(original == self.edge.original, 'LOCAL_SITE_CHANGED')
+        return original, self.edge.candidate
+
+    def reload_site(self):
+        command([*self.edge.args, '-t'])
+        signal_unit('nginx', signal.SIGHUP)
+
+    def recheck(self):
+        self.check_lock()
+        require(self.cli.read_current() == self.source and self.approval['backupId'] == self.archive_name,
+                'SOURCE_CHANGED')
+        return ACCOUNT, NEW / 'full-backup.mjs'
+
+    def backup_proof(self, archive, restore=False):
+        require(archive.name == self.archive_name and guard.archive_pin(ARCHIVE) == self.proof, 'BACKUP_CHANGED')
+        return self.proof
+
+    def switch(self, action, source, target, manager, sqlite, before_stop):
+        self.edge.pinned = self.pinned
+        if MODE.startswith('--systemd-cli-'):
+            version.switch(action, source, target, Manager, sqlite, before_stop=before_stop, service_user=str(UID))
+            self.rehearsed = True
+            return
+        before_stop()
+        rehearsal(self.edge, self.proof, self.check_lock)
+        self.rehearsed = True
+        raise ValueError('SYNTHETIC_INTERRUPTION_AFTER_ROLLBACK')
+
+
 def full_run(edge, pin, check_lock):
-    started = guard.ready_generation(snapshot, active)
-    idle()
-    time.sleep(306.1)
-    edge.block()
-    idle()
-    time.sleep(11)
-    require(guard.ready_generation(snapshot, active) == started, 'SERVICE_REPLACED_DURING_QUIET')
-    edge.check()
-    idle()
-    rehearsal(edge, pin, check_lock)
+    edge.restore()
+    for name in ('admit', 'issue'):
+        (GATE / name).unlink()
+    GATE.rmdir()
+    runtime = LocalRuntime(edge, pin, check_lock)
+    action = 'rollback' if MODE == '--systemd-cli-rollback' else 'apply'
+    source, target = (NEW, OLD) if action == 'rollback' else (OLD, NEW)
+    if action == 'rollback':
+        Manager.stop(version.BOT, str(UID))
+        version.select(NEW, Manager)
+        start_bot()
+    approval = dict(action=action, source=source.name, target=target.name, accountRelease=ACCOUNT.name,
+                    accountManifest='a' * 64, toolRelease=NEW.name, toolManifest='b' * 64,
+                    backupId=runtime.archive_name, backupManifest='c' * 64, validUntil=int(time.time()) + 1200)
+    atomic(ROOT / ('approved-' + action + '.json'), json.dumps(approval).encode())
+    runtime.run('check-' + action)
+    require(not runtime.journal.exists() and not GATE.exists(), 'CHECK_MUTATED_INGRESS')
+    try:
+        runtime.run(action)
+    except ValueError as error:
+        if MODE.startswith('--systemd-cli-') or str(error) != 'SYNTHETIC_INTERRUPTION_AFTER_ROLLBACK':
+            raise
+    else:
+        require(MODE.startswith('--systemd-cli-') and CURRENT.resolve() == target and
+                runtime.cli.read_record() == dict(action=action, phase='done'), 'CLI_SWITCH_NOT_COMMITTED')
+    require(runtime.rehearsed and not runtime.journal.exists() and not GATE.exists() and
+            edge.file.read_bytes() == edge.original, 'ROUTE_OR_RECEIPT_NOT_RESTORED')
 
 
 def run():
@@ -452,6 +602,7 @@ def run():
             reject(lambda: other.enter_context(guard.lifecycle_lock(lock, UID)), 'DUPLICATE_LOCK_ACCEPTED')
         pin, files = cold_snapshot()
         start_services()
+        test_restart()
         edge = Edge()
         edge.test_departure()
         edge.hold()
@@ -460,9 +611,13 @@ def run():
         idle()
         if MODE != '--systemd-preflight':
             full_run(edge, pin, check_lock)
-        edge.restore()
-    return {'status': 'ok', 'files': files, 'workers': 2, 'hungRejected': True,
-            'profile': MODE, 'switchedAndRestored': MODE != '--systemd-preflight'}
+        else:
+            edge.restore()
+            LocalRuntime(edge, pin, check_lock).test_interruption()
+    return {'status': 'ok', 'files': files, 'workers': 2, 'hungRejected': True, 'automaticRestart': True,
+            'recoveredInterruptedSwitch': MODE == '--systemd-preflight',
+            'profile': MODE, 'switchedAndRestored': MODE in ('--systemd-original', '--systemd-desktop'),
+            'guardedSwitch': MODE.startswith('--systemd-cli-')}
 
 
 if __name__ == '__main__':
