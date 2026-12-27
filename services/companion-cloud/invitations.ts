@@ -2,7 +2,10 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import type { Actor, GroupRoom, Invitation, Owner, State } from "./state.ts";
 import { groupMember } from "./groups.ts";
-import { canMemberUseBotGroupInvitePermission, resolveBotGroupMemberInvitePermission } from "./upstream/groupJoin.ts";
+import {
+  canMemberUseBotGroupInvitePermission, chatGroupCanInviteBots,
+  resolveBotGroupBotInvitePermission, resolveBotGroupMemberInvitePermission,
+} from "./upstream/groupJoin.ts";
 import { memberIdentity } from "./sharedGroups.ts";
 import type { ModelRoomRef } from "./modelStorage.ts";
 import { hash, requireValue, text } from "./store.ts";
@@ -25,6 +28,17 @@ export function tokenHash(token: unknown) {
   requireValue(typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token));
   return hash(token);
 }
+/** 只检查申请人名下仍在群内的角色。既有群的策略在回退到兼容版后也必须执行。 */
+export function requireBotInvitePermission(room: GroupRoom, account: Owner) {
+  const permission = resolveBotGroupBotInvitePermission({ botInvitePermission: room.bot_invite_permission });
+  if (permission === "all_members") return;
+  const self = account.human.id;
+  const roles = room.members.filter(m => m.state === "joined" && (
+    m.actorId === self || account.actors.some(bot => bot.id === m.actorId && !bot.disabled)
+  )).map(m => ({ id: m.actorId, ownerActorId: self, state: m.state, role: m.role }));
+  requireValue(chatGroupCanInviteBots(roles, self, permission), 403, "BOT_INVITE_FORBIDDEN");
+}
+
 export function setMemberInvitePermission(
   r: GroupRoom, permission: unknown, legacy: unknown, now: number,
 ) {

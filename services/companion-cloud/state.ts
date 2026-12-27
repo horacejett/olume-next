@@ -243,6 +243,7 @@ export interface GroupRoom extends RoomBase {
   avatar?: string | null;
   join_verification?: BotGroupJoinVerification;
   memberInvitePermission?: "managers_only" | "all_members";
+  bot_invite_permission?: "managers_only" | "all_members";
   historicalMutationCursor?: string;
   region?: "cn" | "global";
   invitations?: Invitation[];
@@ -623,6 +624,8 @@ export function validateState(value: unknown): void {
           const applicants = new Set<string>();
           const requestIds = new Set<string>();
           requireValue(room.avatar === undefined || room.avatar === null || validGroupAvatar(room.avatar));
+          requireValue(room.bot_invite_permission === undefined ||
+            room.bot_invite_permission === "managers_only" || room.bot_invite_permission === "all_members");
           requireValue(room.memberInvitePermission === undefined ||
             room.memberInvitePermission === "managers_only" || room.memberInvitePermission === "all_members");
           requireValue(room.join_verification === undefined ||

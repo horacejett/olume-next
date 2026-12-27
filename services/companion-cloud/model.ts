@@ -151,6 +151,7 @@ import {
   inviteManager,
   inviteIssuer,
   setMemberInvitePermission,
+  requireBotInvitePermission,
   invitationToken,
   invitationAccount,
   verifyInvitationAccount,
@@ -1577,6 +1578,7 @@ export function createModel(
               409,
               "BOT_OWNER_NOT_IN_GROUP",
             );
+            requireBotInvitePermission(r, account);
             if (account !== o)
               guestAuthorization.capture(state, o, r, account.human.id);
           }
