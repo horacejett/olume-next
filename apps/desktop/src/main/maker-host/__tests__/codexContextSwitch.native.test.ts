@@ -14,14 +14,14 @@ import {
 const binary = process.env.OLUME_CODEX_TEST_BINARY;
 const logger: Logger = { trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {}, child: () => logger };
 
-it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different-provider', 'thread-budget', 'custom-compaction'] as const)(
+it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different-provider', 'thread-budget', 'custom-compaction', 'task-budget'] as const)(
   'cold-resumes and natively compacts before continuing (%s)', async mode => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-context-switch-native-'));
   const home = path.join(root, 'home');
   const work = path.join(root, 'work');
   const switchesProvider = mode === 'different-provider' || mode === 'retry-different-provider';
   const oldModel = switchesProvider || mode === 'thread-budget' ? 'fixture-wide' : 'codex/fixture-wide';
-  const windows: Record<string, number> = { [oldModel]: 500_000, 'fixture-small': mode === 'custom-compaction' ? 500_000 : 272_000 };
+  const windows: Record<string, number> = { [oldModel]: 500_000, 'fixture-small': mode === 'custom-compaction' || mode === 'task-budget' ? 500_000 : 272_000 };
   const compactionPct = (model: string) => mode === 'custom-compaction' && model === 'fixture-small' ? 50 : null;
   const requests: Array<{ model: string; input: unknown[]; service_tier?: string }> = [];
   let rejectOldModel = false;
@@ -139,6 +139,7 @@ it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different
       agent = makeAgent();
       handle = await agent.startSession({ ...options,
         ...(switchesProvider ? { providerId: 'cprov-other' } : {}),
+        ...(mode === 'task-budget' ? { contextWindowBudget: 272_000 } : {}),
         model: 'fixture-small', resumeSessionId: threadId });
     };
     if (mode === 'retry-different-provider') {
@@ -154,7 +155,7 @@ it.skipIf(!binary).each(['same-provider', 'different-provider', 'retry-different
     expect(deniedModels).toEqual(mode === 'retry-different-provider' ? [oldModel] : []);
     if (mode === 'thread-budget') expect(requests.slice(1).every(req => req.service_tier !== 'priority')).toBe(true);
     expect(requests.map(request => request.model)).toEqual([oldModel,
-      mode === 'same-provider' ? oldModel : 'fixture-small', 'fixture-small']);
+      mode === 'same-provider' || mode === 'task-budget' ? oldModel : 'fixture-small', 'fixture-small']);
     expect(JSON.stringify(requests[1]!.input)).toContain('ORIGINAL_HISTORY_MARKER');
     expect(JSON.stringify(requests[1]!.input)).toContain('FIRST_REPLY');
     expect(JSON.stringify(requests[2]!.input)).toContain('NATIVE_SUMMARY');
