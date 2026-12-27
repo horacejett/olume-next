@@ -7,6 +7,7 @@ import path from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import { sha256Hex } from '../../../../tools/shared/verify-sha256.mjs';
 import { buildBuildInfo } from './package-lib.mjs';
+import { prepareChannel } from './publish-desktop-channel.mjs';
 import { stageDesktopChannel } from './desktop-channel.mjs';
 
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -117,4 +118,63 @@ test('签名校验失败或安装包等长替换时清理整个暂存树', async
   fs.writeFileSync(input, 'installeR');
   await expect(stageDesktopChannel(options, verified)).rejects.toThrow(/SHA-256/);
   expect(fs.readdirSync(work)).toEqual(original);
+});
+
+function publication(platformKey, version) {
+  const { work, root, options, notes } = fixture(platformKey, version);
+  const platform = path.join(work, platformKey);
+  fs.mkdirSync(platform);
+  save(path.join(platform, version + '.json'), notes);
+  return {
+    platform, notes,
+    prepare: fetchMetadata => prepareChannel({
+      root, 'build-info': options.buildInfo, 'team-id': options.teamId, 'windows-thumbprint': options.windowsThumbprint,
+    }, { releaseDir: work, fetchMetadata, verify: verified }),
+  };
+}
+
+test.each([['darwin-arm64', 'Mac', 'dmg'], ['win32-x64', 'Windows', 'exe']])(
+  '首发只读取 %s，公告与下载页过滤内部字段、转义内容并绑定同一安装包',
+  async (key, osName, extension) => {
+    const { platform, notes, prepare } = publication(key, '0.0.10');
+    save(path.join(platform, '0.0.9.json'), {
+      ...notes, version: '0.0.9', internal: '未公开', topics: [{ title: 'A & B', text: '<script>test</script>' }],
+    });
+    save(path.join(platform, '0.0.11.json'), { ...notes, version: '0.0.11' });
+    const requested = [];
+    const { root, hashes, previous } = await prepare(async name => { requested.push(name); return null; });
+    expect(requested).toEqual(['manifest-' + key + '.json', 'notice/' + key + '/index.json']);
+    expect(previous).toBe('none');
+    const notice = path.join(root, 'notice', key);
+    expect(read(path.join(notice, 'index.json'))).toEqual(['0.0.9', '0.0.10']);
+    expect(read(path.join(notice, '0.0.9.json')).internal).toBeUndefined();
+    const { app } = read(path.join(root, 'manifest-' + key + '.json'));
+    const html = fs.readFileSync(path.join(root, key + '.html'), 'utf8');
+    expect(html).toContain('下载 ' + osName + ' 版');
+    expect(html).toContain('href="' + app.installer.file + '"');
+    expect(html).toContain(app.installer.sha256);
+    expect(app.installer.file.endsWith('.' + extension)).toBe(true);
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).not.toMatch(/<script|未公开|0\.0\.11/);
+    expect(hashes).toHaveLength(6);
+    for (const [name, digest] of hashes) {
+      expect(sha256Hex(fs.readFileSync(path.join(root, name)))).toBe(digest);
+    }
+  },
+);
+
+test('已有通道只追加新版，保存旧清单摘要用于检测并发发布，拒绝不完整的线上状态', async () => {
+  const key = 'win32-x64';
+  const prior = publication(key, '0.0.8');
+  const previous = await prior.prepare(async () => null);
+  const current = publication(key, '0.0.10');
+  save(path.join(current.platform, '0.0.8.json'), prior.notes);
+  const fromServer = file => fs.readFileSync(path.join(previous.root, file));
+  const result = await current.prepare(fromServer);
+  expect(result.previous).toBe(sha256Hex(fromServer('manifest-' + key + '.json')));
+  expect(read(path.join(result.root, 'notice', key, 'index.json'))).toEqual(['0.0.8', '0.0.10']);
+  expect(result.hashes).toHaveLength(5);
+  expect(result.hashes.some(([file]) => file.includes('0.0.8'))).toBe(false);
+  const next = publication(key, '0.0.11');
+  await expect(next.prepare(name => name.startsWith('manifest-') ? fromServer(name) : null)).rejects.toThrow(/不一致/);
 });

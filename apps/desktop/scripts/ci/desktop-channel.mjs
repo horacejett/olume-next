@@ -27,6 +27,12 @@ function readJSON(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+export function readReleaseNotice(file, version) {
+  const notes = noticeSchema.safeParse(readJSON(file));
+  if (!notes.success || notes.data.version !== version) throw new Error('公告格式无效或与安装包版本不一致');
+  return notes.data;
+}
+
 function writeJSON(file, value) {
   const content = JSON.stringify(value, null, 2) + '\n';
   if (Buffer.byteLength(content) > maxMetadataBytes) throw new Error('发行元数据超出桌面读取上限');
@@ -118,8 +124,7 @@ export async function stageDesktopChannel(options, verify = verifyInstaller) {
   const info = readJSON(buildInfo);
   const { name, size, sha256 } = selectInstaller(info, options);
   const { version, platformKey } = info;
-  const notes = noticeSchema.safeParse(readJSON(notice));
-  if (!notes.success || notes.data.version !== version) throw new Error('公告格式无效或与安装包版本不一致');
+  const notes = readReleaseNotice(notice, version);
   const index = nextIndex(history, platformKey, version);
   const source = installer ?? path.join(path.dirname(buildInfo), name);
   if (recordFile(source).size !== size) throw new Error('安装包大小与构建记录不符');
@@ -136,7 +141,7 @@ export async function stageDesktopChannel(options, verify = verifyInstaller) {
 
     const notices = path.join(temporary, 'notice', platformKey);
     fs.mkdirSync(notices, { recursive: true });
-    writeJSON(path.join(notices, `${version}.json`), notes.data);
+    writeJSON(path.join(notices, `${version}.json`), notes);
     writeJSON(path.join(notices, 'index.json'), index);
     writeJSON(path.join(temporary, `manifest-${platformKey}.json`), {
       platformKey, app: { version, installer: { file, size, sha256 } },

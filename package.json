@@ -83,6 +83,7 @@
   },
   "scripts": {
     "deliver:dmg": "node apps/desktop/scripts/ci/local-desktop-release.mjs deliver-dmg",
+    "release:channel": "node apps/desktop/scripts/ci/publish-desktop-channel.mjs",
     "check:upstream": "node scripts/check-upstream-integration.mjs",
     "typecheck:integration": "pnpm --dir apps/desktop typecheck && pnpm --dir apps/host typecheck",
     "h": "node scripts/help.mjs",
