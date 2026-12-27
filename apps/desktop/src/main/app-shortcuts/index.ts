@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'node:path';
 
 import { throwIpcError } from '../utils/ipcValidate.js';
-import type { AppShortcutOverrides } from '../../shared/appShortcuts.js';
+import type { AppShortcutOverrides, AppShortcutId } from '../../shared/appShortcuts.js';
 import {
   AppShortcutStore,
   APP_SHORTCUTS_FILE_NAME,
@@ -30,6 +30,22 @@ let ipcRegistered = false;
 // 侧同步 gate: 录制中重建菜单 (registerAccelerator: false, 标签仍显示) +
 // before-input-event 消费端让路。renderer 通过 app-shortcuts:set-recording
 // 在录制开始/结束时通知。
+let globalFailures: AppShortcutId[] = [];
+const globalFailuresBySource = new Map<string, readonly AppShortcutId[]>();
+
+export function setGlobalShortcutRegistrationFailures(
+  ids: readonly AppShortcutId[],
+  source = 'region-screenshot',
+): void {
+  globalFailuresBySource.set(source, ids);
+  const next = [...new Set([...globalFailuresBySource.values()].flat())].sort();
+  if (next.length === globalFailures.length && next.every((id, i) => id === globalFailures[i])) {
+    return;
+  }
+  globalFailures = next;
+  broadcastAppShortcutsChanged(getAppShortcutStore().getOverrides());
+}
+
 let recordingActive = false;
 const recordingListeners = new Set<(active: boolean) => void>();
 
@@ -68,6 +84,7 @@ export function registerAppShortcutIpc(): void {
   ipcMain.on('app-shortcuts:get', (event) => {
     event.returnValue = {
       overrides: store.getOverrides(),
+      globalFailures: [...globalFailures],
       platform: process.platform,
     };
   });
@@ -142,6 +159,6 @@ function rejectionMessage(rejection: AppShortcutOverrideRejection, id: unknown):
 function broadcastAppShortcutsChanged(overrides: AppShortcutOverrides): void {
   BrowserWindow.getAllWindows().forEach((window) => {
     if (window.isDestroyed()) return;
-    window.webContents.send('app-shortcuts:changed', { overrides });
+    window.webContents.send('app-shortcuts:changed', { overrides, globalFailures: [...globalFailures] });
   });
 }

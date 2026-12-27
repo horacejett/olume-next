@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
  */
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { isAwayGuardSupportedPlatform } from '../../../shared/awayGuard';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ChevronRight, Package, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 
@@ -217,7 +218,8 @@ export function KeyboardShortcutsSection() {
   );
 
   const visibleDefs = APP_SHORTCUT_DEFINITIONS.filter(
-    (def) => !def.hiddenInSettings && isAppShortcutAvailableOnPlatform(def.id, platform),
+    (def) => !def.hiddenInSettings && isAppShortcutAvailableOnPlatform(def.id, platform) &&
+      (def.id !== 'away-guard' || isAwayGuardSupportedPlatform(platform, window.electronAPI?.osRelease ?? '')),
   );
 
   const hasAnyOverride = Object.keys(overrides).length > 0;

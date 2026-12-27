@@ -108,7 +108,7 @@ export class PrivacyScreen {
     if (this.windows.length) return;
     const generation = ++this.generation;
     const created: BrowserWindow[] = [];
-    const partition = session.fromPartition('cindy-desktop-privacy', { cache: false });
+    const partition = session.fromPartition('olume-desktop-privacy', { cache: false });
     if (!this.partitionConfigured) {
       partition.setPermissionCheckHandler(() => false);
       partition.setPermissionRequestHandler((_webContents, _permission, callback) =>

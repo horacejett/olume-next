@@ -91,3 +91,115 @@ do {
   precondition(handoffDetectQr(Data([1, 2, 3])).isEmpty, "Not a picture, no codes")
 }
 print("native qr detection passed")
+
+do {
+  var gate = AwayInputGate()
+  for type in [CGEventType.keyUp, .leftMouseUp, .rightMouseUp, .otherMouseUp, .mouseMoved, .leftMouseDragged] {
+    precondition(!gate.isPresence(type, flags: [], scroll: 0, now: 0), "Releases and drift are noise")
+  }
+  precondition(!gate.isPresence(.flagsChanged, flags: [], scroll: 0, now: 0), "A modifier release is noise")
+  precondition(!gate.isPresence(.flagsChanged, flags: .maskAlphaShift, scroll: 0, now: 0), "Caps Lock alone is noise")
+  precondition(gate.isPresence(.flagsChanged, flags: .maskCommand, scroll: 0, now: 0), "Pressing a modifier is presence")
+  precondition(gate.isPresence(.keyDown, flags: [], scroll: 0, now: 0))
+  precondition(gate.isPresence(.leftMouseDown, flags: [], scroll: 0, now: 0))
+  precondition(!gate.isPresence(.scrollWheel, flags: [], scroll: 10, now: 1), "One wheel tick is noise")
+  precondition(!gate.isPresence(.scrollWheel, flags: [], scroll: 10, now: 3), "Ticks seconds apart do not add up")
+  precondition(!gate.isPresence(.scrollWheel, flags: [], scroll: 10, now: 3.2))
+  precondition(gate.isPresence(.scrollWheel, flags: [], scroll: 10, now: 3.4), "A real scroll is presence")
+}
+do {
+  var gate = AwayInputGate(heldModifiers: [.maskControl, .maskShift])
+  precondition(!gate.isPresence(.keyDown, flags: [.maskControl, .maskShift], scroll: 0, now: 0, autorepeat: true),
+               "A shortcut key still held down is not someone returning")
+  precondition(!gate.isPresence(.keyUp, flags: [.maskControl, .maskShift], scroll: 0, now: 0))
+  precondition(!gate.isPresence(.flagsChanged, flags: .maskControl, scroll: 0, now: 0),
+               "Letting go of one shortcut modifier while another is held is noise")
+  precondition(!gate.isPresence(.flagsChanged, flags: [], scroll: 0, now: 0))
+  precondition(gate.isPresence(.flagsChanged, flags: .maskControl, scroll: 0, now: 0),
+               "Pressing a modifier again after letting go is presence")
+  precondition(!gate.isPresence(.flagsChanged, flags: [], scroll: 0, now: 0))
+  precondition(gate.isPresence(.keyDown, flags: [], scroll: 0, now: 0), "A fresh key press is presence")
+  var fresh = AwayInputGate()
+  precondition(fresh.isPresence(.flagsChanged, flags: [.maskCommand, .maskShift], scroll: 0, now: 0))
+  precondition(!fresh.isPresence(.flagsChanged, flags: .maskCommand, scroll: 0, now: 0))
+  precondition(fresh.isPresence(.flagsChanged, flags: [.maskCommand, .maskAlternate], scroll: 0, now: 0),
+               "Adding a different modifier is presence")
+  var caps = AwayInputGate(heldModifiers: .maskAlphaShift)
+  precondition(caps.isPresence(.flagsChanged, flags: [.maskAlphaShift, .maskShift], scroll: 0, now: 0),
+               "Caps Lock in the starting state does not hide a later modifier press")
+}
+do {
+  var gate = LockKeyGate()
+  precondition(LockKeyGate.isTouchIDTap(rawType: PrivacyExtraEvent.systemDefined, subtype: 16))
+  precondition(!LockKeyGate.isTouchIDTap(rawType: PrivacyExtraEvent.systemDefined, subtype: 8))
+  precondition(!LockKeyGate.isTouchIDTap(rawType: PrivacyExtraEvent.systemDefined, subtype: 17))
+  precondition(!LockKeyGate.isTouchIDTap(rawType: 10, subtype: 16))
+  precondition(!gate.hasPending)
+  precondition(gate.pollInterval == LockKeyGate.idleCheckInterval)
+  precondition(gate.press(now: 10))
+  precondition(gate.hasPending)
+  precondition(gate.pollInterval == LockKeyGate.pendingCheckInterval)
+  precondition(!gate.press(now: 10.3))
+  precondition(!gate.press(now: 10.9))
+  precondition(!gate.overdue(now: 11.9))
+  precondition(gate.overdue(now: 12.1))
+  precondition(!gate.hasPending)
+  precondition(gate.pollInterval == LockKeyGate.idleCheckInterval)
+  precondition(!gate.overdue(now: 15))
+  precondition(gate.press(now: 20))
+  precondition(gate.hasPending)
+  gate.acknowledge()
+  precondition(!gate.hasPending)
+  precondition(gate.pollInterval == LockKeyGate.idleCheckInterval)
+  precondition(!gate.overdue(now: 30))
+  precondition(!gate.takePending())
+  precondition(gate.press(now: 31))
+  precondition(gate.takePending())
+  precondition(!gate.takePending())
+
+  var health = LockKeyHealthSchedule()
+  precondition(health.due(now: 10.0))
+  precondition(!health.due(now: 10.25))
+  precondition(!health.due(now: 11.4))
+  precondition(health.due(now: 11.5))
+  precondition(!health.due(now: 12.9))
+  precondition(health.due(now: 13.0))
+
+  var results: [(Bool, Int32)] = []
+  let pendingExit = LockKeys { results.append(($0, $1)) }
+  precondition(pendingExit.gate.press(now: 1))
+  pendingExit.finish(code: 0)
+  pendingExit.finish(code: 2)
+  precondition(pendingExit.ended)
+  precondition(results.count == 1 && results[0] == (true, 0))
+
+  results = []
+  let ackedExit = LockKeys { results.append(($0, $1)) }
+  precondition(ackedExit.gate.press(now: 1))
+  ackedExit.gate.acknowledge()
+  ackedExit.finish(code: 0)
+  precondition(results.count == 1 && results[0] == (false, 0))
+
+  results = []
+  let idleExit = LockKeys { results.append(($0, $1)) }
+  idleExit.finish(code: 2)
+  precondition(results.count == 1 && results[0] == (false, 2))
+
+  results = []
+  let fallbackExit = LockKeys { results.append(($0, $1)) }
+  fallbackExit.finish(code: 0, fallback: true)
+  precondition(results.count == 1 && results[0] == (true, 0))
+}
+do {
+  var health = AwayGuardHealth(lastPing: 10)
+  precondition(health.lockReason(now: 39.99, callerAlive: true) == nil)
+  health.lastPing = 39
+  precondition(health.lockReason(now: 40, callerAlive: true) == nil)
+  precondition(health.lockReason(now: 40, callerAlive: false) == "main-gone")
+  precondition(health.lockReason(now: 69, callerAlive: true) == "main-timeout")
+  precondition(health.needsRetry(now: 69, callerAlive: true))
+  precondition(!health.needsRetry(now: 69, callerAlive: false))
+  health.lastPing = 70
+  precondition(!health.needsRetry(now: 71, callerAlive: true))
+}
+print("native away input gate passed")

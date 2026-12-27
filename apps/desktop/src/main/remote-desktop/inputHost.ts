@@ -10,6 +10,7 @@ import type {
   RemoteDesktopDisplayMode,
 } from '@cindy/device-link';
 import { createLogger } from '../logger';
+import { holdSystemLockShortcut } from './systemLockShortcut';
 import { HumanDesktopInput } from './inputOwnership';
 import { resolveLinuxInputBinary } from './linuxInput';
 import { readLinuxUnlockState } from './linuxCredentials';
@@ -204,15 +205,37 @@ export async function lockDesktopScreen(
   if (process.platform !== 'darwin') throw new Error('DESKTOP_LOCK_UNAVAILABLE');
   const binary = await resolveBinary();
   if (signal.aborted || !isCurrent()) throw new Error('DESKTOP_LEASE_EXPIRED');
+  const releaseLockShortcut = process.platform === 'darwin' ? holdSystemLockShortcut() : null;
+  let stdout = '';
   try {
-    const { stdout } = await exec(binary, ['--lock-screen'], {
-      timeout: 5000,
-      maxBuffer: 1024,
-      signal,
-    });
-    if (stdout.trim() !== 'locked') throw new Error('DESKTOP_LOCK_FAILED');
+    ({ stdout } = await exec(binary, ['--lock-screen'], { timeout: 7000, maxBuffer: 1024, signal }));
+  } catch (error) {
+    stdout = String((error as { stdout?: unknown }).stdout ?? '');
+  } finally {
+    releaseLockShortcut?.();
+  }
+  if (stdout.trim() === 'locked') return;
+  const reason = /^lock-failed ([a-z-]{1,16})$/m.exec(stdout)?.[1] ?? (signal.aborted ? 'aborted' : 'unknown');
+  log.warn('screen lock not confirmed', { reason });
+  throw new Error('DESKTOP_LOCK_FAILED');
+}
+
+export async function verifyDesktopOwner(
+  reason: string,
+  window?: Buffer,
+): Promise<'verified' | 'denied' | 'unavailable'> {
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return 'unavailable';
+  const args =
+    process.platform === 'win32'
+      ? ['--verify-owner', window ? String(window.readBigInt64LE(0)) : '0', reason]
+      : ['--verify-owner', reason];
+  try {
+    const binary = await resolveBinary();
+    const { stdout } = await exec(binary, args, { timeout: 180_000, maxBuffer: 1024, windowsHide: true });
+    const word = stdout.trim();
+    return word === 'verified' || word === 'denied' ? word : 'unavailable';
   } catch {
-    throw new Error('DESKTOP_LOCK_FAILED');
+    return 'unavailable';
   }
 }
 

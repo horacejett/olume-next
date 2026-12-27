@@ -72,6 +72,7 @@ import {
   nativeImage,
   nativeTheme,
   net,
+  Notification,
   powerMonitor,
   protocol,
   safeStorage,
@@ -629,7 +630,10 @@ import {
   writeLinuxClipboard,
 } from './remote-desktop/linuxClipboardNative';
 import { initHeartbeatService } from './heartbeatService';
-import { registerRemoteDesktopIpc } from './remote-desktop';
+import { registerRemoteDesktopIpc, setAwayCaptureExcludedWindows } from './remote-desktop';
+import { registerAwayGuardIpc, startAwayGuard, supportsAwayGuard } from './remote-desktop/awayGuardService';
+import { DisplayDemand } from './remote-desktop/displayDemand';
+import { msSinceForeignDesktopInput } from './remote-desktop/inputOwnership';
 import { initAnalyticsSettingsService, noteAuthColdStartState } from './analyticsSettingsService';
 import { initLogUploadService, scheduleStartupBackfill } from './log-upload';
 import { createOpenLogsMenuItem, openLogsDirectory } from './logSupport';
@@ -1063,6 +1067,9 @@ import { healWindowsShortcuts } from './windowsShortcutSelfHeal.js';
 import { CURRENT_APP_ID, CURRENT_CINDY_REGION } from '../shared/brandRegion.js';
 import {
   readWindowBehaviorSettings,
+  writeAwayGuard,
+  writeAwayGuardDelay,
+  writeAwayGuardAppearance,
   writeLinuxCloseBehavior,
   writeSwallowActivationClick,
   writeWindowsCloseBehavior,
@@ -2559,6 +2566,19 @@ registerAppearanceSettingsIpc();
 registerAccessibilitySupportIpc();
 registerLoginItemIpc();
 registerMenubarIpc();
+registerAwayGuardIpc({
+  read: () => {
+    const settings = readWindowBehaviorSettings();
+    return {
+      enabled: settings.awayGuard,
+      delaySeconds: settings.awayGuardDelaySeconds,
+      appearance: settings.awayGuardAppearance,
+    };
+  },
+  writeEnabled: writeAwayGuard,
+  writeDelay: writeAwayGuardDelay,
+  writeAppearance: writeAwayGuardAppearance,
+});
 
 // ── 资源用量面板 IPC ─────────────────────────────────────────────────
 // 订阅驱动采样(面板不开不采样),interval 已 unref 不拖退出;terminate 只认
@@ -4607,6 +4627,43 @@ const registerIpcHandlers = (channel?: DesktopChannel) => {
     },
   });
   app.once('will-quit', stopMenubarService);
+  if (supportsAwayGuard() && !authManager.isPassiveSharedUserDataInstance()) {
+    let screenLocked: boolean | undefined;
+    const stopLock = onPowerMonitorEvent('lock-screen', () => { screenLocked = true; });
+    const stopUnlock = onPowerMonitorEvent('unlock-screen', () => { screenLocked = false; });
+    onQuit('away-guard-screen-events', () => { stopLock(); stopUnlock(); });
+    const displayDemand = new DisplayDemand({
+      runningTasks: () => getAgentIslandService()?.getLocalRunningTaskCount() ?? 0,
+      nextScheduledRunAt: async () => {
+        const next = (await getScheduleStorage().listActive())
+          .map((schedule) => schedule.nextFireAt)
+          .filter((at): at is number => typeof at === 'number');
+        return next.length ? Math.min(...next) : null;
+      },
+      now: Date.now,
+    });
+    startAwayGuard({
+      excludedWindows: setAwayCaptureExcludedWindows,
+      notifyFailure: (reason) => {
+        if (!Notification.isSupported()) return;
+        new Notification({
+          title: t('settings.windowBehavior.awayGuard.label'),
+          body: t(reason === 'permission' ? 'settings.windowBehavior.awayGuard.permissionMissing' : 'settings.windowBehavior.awayGuard.previewUnavailable'),
+        }).show();
+      },
+      needsDisplay: () => displayDemand.needed(),
+      enabled: () => readWindowBehaviorSettings().awayGuard,
+      delaySeconds: () => readWindowBehaviorSettings().awayGuardDelaySeconds,
+      appearance: () => readWindowBehaviorSettings().awayGuardAppearance,
+      screenLocked: () => {
+        if (screenLocked !== undefined) return screenLocked;
+        try { return powerMonitor.getSystemIdleState(1) === 'locked'; }
+        catch { return false; }
+      },
+      seedScreenLocked: (locked) => { screenLocked ??= locked; },
+      msSinceOwnerInput: () => msSinceForeignDesktopInput(() => powerMonitor.getSystemIdleTime()),
+    });
+  }
 
   // 「在新窗口打开」会话多开 —— 新建一个完整窗口定位到该 session, 初始 bounds 取主窗。
   ipcMain.handle(

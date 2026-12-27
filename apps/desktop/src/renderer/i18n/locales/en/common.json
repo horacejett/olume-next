@@ -1,4 +1,16 @@
 {
+  "awayGuard": {
+    "status": "OLUME is working",
+    "hint": "Press any key to show the unlock screen",
+    "lockFailed": {
+      "status": "OLUME couldn't lock this Mac",
+      "hint": "Touch the computer to try locking again. If it still can’t lock, verify with Touch ID or your password to remove the cover. You can also close the lid or press the power button to lock.",
+      "hintWindows": "Touch the computer to try locking again. If it still can’t lock, verify with Windows Hello or your PIN to remove the cover. You can also press the Windows logo key + L to lock."
+    },
+    "hintWindows": "Press any key to show the unlock screen",
+    "hintLinux": "Press any key to show the unlock screen",
+    "verifyReason": "remove the privacy screen"
+  },
   "projectSettings": {
     "confirmImportTitle": "Download this repository to this computer?",
     "credentialNotice": "For a private repository, OLUME may use the account signed in on this computer.",
@@ -2517,6 +2529,43 @@
       "wecomGroupClearFailed": "Could not remove the Webhook"
     },
     "windowBehavior": {
+      "awayGuard": {
+        "label": "Use privacy screen instead of locking",
+        "hint": "Keeps the computer from sleeping when idle. The screen stays on while tasks on this computer are running or about to start. Without tasks, it may still turn off or lock. A privacy screen covers the screen while you’re away, and AI can keep working while it’s unlocked; a key press or click locks it.",
+        "permission": "Allow OLUME in System Settings > Privacy & Security > Accessibility so it can lock the screen as soon as someone touches this Mac. Until then, the screen sleeps and locks as usual.",
+        "preview": "Try it now",
+        "previewStarting": "Opening the privacy screen. Once it covers the screen, press any key to test locking.",
+        "previewUnavailable": "Couldn't turn on the privacy screen. The computer's screen may still be visible.",
+        "delay": {
+          "30": "30 sec",
+          "60": "1 min",
+          "120": "2 min",
+          "300": "5 min",
+          "label": "Show privacy screen after",
+          "hint": "How long nobody touches the keyboard or mouse before the privacy screen appears. Defaults to the system’s display-off time.",
+          "system": "Display-off time"
+        },
+        "appearance": {
+          "label": "Privacy screen appearance",
+          "hint": "Default shows the illustration, logo, and status. Solid black shows only a black screen.",
+          "default": "Default",
+          "black": "Solid black"
+        },
+        "hintWindows": "Keeps the computer from sleeping when idle. The screen stays on while tasks on this computer are running or about to start. Without tasks, it may still turn off or lock. A privacy screen covers the screen while you’re away, and AI can keep working while it’s unlocked; a key press or click locks it.",
+        "hintLinux": "The system stops turning off and locking the screen on its own. A privacy screen covers it while you’re away so AI can keep working; a key press or click locks it.",
+        "permissionMissing": "The privacy screen is off. OLUME needs permission to lock the Mac when someone clicks or presses a key.",
+        "checkFailed": "OLUME couldn’t check the privacy screen permissions on this computer.",
+        "saveFailed": "Could not save the privacy screen setting.",
+        "shortcut": {
+          "label": "Privacy screen shortcut",
+          "hint": "The Touch ID button and ⌃⌘Q also open the privacy screen first. Press again to lock.",
+          "change": "Change",
+          "set": "Set shortcut",
+          "permissionMissing": "The privacy screen needs Accessibility permission",
+          "grant": "Grant access",
+          "inactive": "Works while “Use privacy screen instead of locking” is on"
+        }
+      },
       "menubar": {
         "label": "Show remaining usage in the menu bar",
         "hint": "Adds a {{appName}} icon to the macOS menu bar. Click it to see what's left on your subscriptions, your {{appName}} balance and today's usage."
@@ -7136,6 +7185,10 @@
         "cycle-permission-mode": {
           "label": "Cycle permission mode",
           "description": "Cycle the session permission mode while the composer is focused"
+        },
+        "away-guard": {
+          "label": "Open privacy screen",
+          "description": "Cover every display right away while AI keeps working; a key press or click locks the Mac"
         },
         "open-terminal": {
           "label": "Open terminal",

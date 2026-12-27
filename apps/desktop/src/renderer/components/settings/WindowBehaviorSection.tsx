@@ -19,6 +19,14 @@ import { useTranslation } from 'react-i18next';
 
 import { SegmentedControl } from '@/components/ui/segmented-control';
 
+import { Button } from '@/components/ui/button';
+import { useAwayGuardSetting } from '@/hooks/useAwayGuardSetting';
+import {
+  AWAY_GUARD_APPEARANCE_OPTIONS,
+  AWAY_GUARD_DELAY_OPTIONS,
+  isAwayGuardAppearance,
+  isAwayGuardDelaySeconds,
+} from '../../../shared/awayGuard';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import {
@@ -87,6 +95,8 @@ function BehaviorRow({
 export function WindowBehaviorSection() {
   const { enabled, setEnabled } = useSwallowActivationClickSettings();
   const { keepAwake, keepAwakeOnBattery, hasBattery, saving, setKeepAwake } = useKeepAwakeSetting();
+  const awayGuard = useAwayGuardSetting();
+  const privacyOn = awayGuard.available && awayGuard.state?.enabled === true;
   const loginItem = useLoginItemSetting();
   const menubar = useMenubarSetting();
   const { t } = useTranslation();
@@ -148,8 +158,8 @@ export function WindowBehaviorSection() {
           id="settings-search-settings-devices-keepAwake"
           label={awakeLabel}
           hint={t('settings.devices.keepAwakeHint')}
-          checked={keepAwake}
-          disabled={saving}
+          checked={privacyOn || keepAwake}
+          disabled={saving || privacyOn}
           onCheckedChange={(v) => void setKeepAwake(v, hasBattery ? { announce: false, source: 'ac' } : {})}
           ariaLabel={awakeLabel}
         />
@@ -165,13 +175,107 @@ export function WindowBehaviorSection() {
           id="settings-search-settings-devices-keepAwakeOnBattery"
           label={t('settings.devices.keepAwakeOnBattery')}
           hint={t('settings.devices.batteryHint')}
-          checked={keepAwakeOnBattery ?? keepAwake}
-          disabled={saving}
+          checked={privacyOn || (keepAwakeOnBattery ?? keepAwake)}
+          disabled={saving || privacyOn}
           onCheckedChange={(v) => void setKeepAwake(v, { announce: false, source: 'battery' })}
           ariaLabel={t('settings.devices.keepAwakeOnBattery')}
         />
       ),
     });
+  }
+
+  if (awayGuard.available || awayGuard.readFailed) {
+    const idle = awayGuard.preview === 'idle';
+    const permissionUnknown = awayGuard.preview === 'checkFailed' ||
+      (idle && (awayGuard.readFailed || (privacyOn && awayGuard.state?.permission === 'unknown')));
+    const permissionMissing = awayGuard.preview === 'permission' ||
+      (idle && !awayGuard.readFailed && privacyOn && awayGuard.state?.permission === 'missing');
+    const failed = awayGuard.preview === 'unavailable' || (idle && !!awayGuard.state?.backgroundFailure);
+    const busy = awayGuard.busy || awayGuard.preview === 'starting';
+    const label = t('settings.windowBehavior.awayGuard.label');
+    rows.push({
+      key: 'away-guard',
+      node: (
+        <BehaviorRow
+          id="settings-search-away-guard"
+          label={label}
+          hint={t('settings.windowBehavior.awayGuard.hint')}
+          checked={privacyOn}
+          disabled={busy || !awayGuard.available}
+          onCheckedChange={(next) => void awayGuard.setEnabled(next)}
+          ariaLabel={label}
+          note={
+            <div className="flex flex-wrap items-center gap-2" aria-live="polite">
+              <p className={SETTINGS_ROW_HINT_CLASS}>{t('settings.windowBehavior.awayGuard.shortcut.hint')}</p>
+              {permissionMissing || permissionUnknown || failed ? (
+                <p role="alert" className={SETTINGS_ROW_HINT_CLASS}>
+                  {t(permissionMissing ? 'settings.windowBehavior.awayGuard.permission'
+                    : permissionUnknown ? 'settings.windowBehavior.awayGuard.checkFailed'
+                    : 'settings.windowBehavior.awayGuard.previewUnavailable')}
+                </p>
+              ) : null}
+              {permissionMissing || permissionUnknown ? (
+                <Button variant="secondary" size="sm" onClick={() => void awayGuard.refresh()}>
+                  {t('remoteDesktop.recheckPermissions')}
+                </Button>
+              ) : privacyOn ? (
+                <Button variant="secondary" size="sm" disabled={busy} onClick={() => void awayGuard.startPreview()}>
+                  {t('settings.windowBehavior.awayGuard.preview')}
+                </Button>
+              ) : null}
+              {awayGuard.preview === 'starting' ? (
+                <p className={SETTINGS_ROW_HINT_CLASS}>{t('settings.windowBehavior.awayGuard.previewStarting')}</p>
+              ) : null}
+            </div>
+          }
+        />
+      ),
+    });
+    if (privacyOn && awayGuard.state) {
+      rows.push({
+        key: 'away-guard-delay',
+        node: (
+          <div className={cn(SETTINGS_ROW_CLASS, 'flex-wrap')}>
+            <p className={SETTINGS_ROW_LABEL_CLASS}>{t('settings.windowBehavior.awayGuard.delay.label')}</p>
+            <SegmentedControl
+              aria-label={t('settings.windowBehavior.awayGuard.delay.label')}
+              value={String(awayGuard.state.delaySeconds ?? 'system')}
+              disabled={busy}
+              onValueChange={(value) => {
+                const seconds = Number(value);
+                void awayGuard.setDelay(isAwayGuardDelaySeconds(seconds) ? seconds : null);
+              }}
+              options={['system', ...AWAY_GUARD_DELAY_OPTIONS].map((option) => ({
+                value: String(option),
+                label: t(`settings.windowBehavior.awayGuard.delay.${option}`),
+              }))}
+            />
+          </div>
+        ),
+      }, {
+        key: 'away-guard-appearance',
+        node: (
+          <div className={cn(SETTINGS_ROW_CLASS, 'flex-wrap')}>
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className={SETTINGS_ROW_LABEL_CLASS}>{t('settings.windowBehavior.awayGuard.appearance.label')}</p>
+              <p className={SETTINGS_ROW_HINT_CLASS}>{t('settings.windowBehavior.awayGuard.appearance.hint')}</p>
+            </div>
+            <SegmentedControl
+              aria-label={t('settings.windowBehavior.awayGuard.appearance.label')}
+              value={awayGuard.state.appearance}
+              disabled={busy}
+              onValueChange={(value) => {
+                if (isAwayGuardAppearance(value)) void awayGuard.setAppearance(value);
+              }}
+              options={AWAY_GUARD_APPEARANCE_OPTIONS.map((value) => ({
+                value,
+                label: t(`settings.windowBehavior.awayGuard.appearance.${value}`),
+              }))}
+            />
+          </div>
+        ),
+      });
+    }
   }
 
   if (loginItem.supported) {

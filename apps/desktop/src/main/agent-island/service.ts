@@ -1806,6 +1806,14 @@ export class AgentIslandService {
     }));
   }
 
+  getLocalRunningTaskCount(): number {
+    let count = 0;
+    for (const task of this.state.sessions.values()) {
+      if (task.sourceDeviceId === null && task.running) count++;
+    }
+    return count;
+  }
+
   /** Current public activity only; avoids scanning historical Bot Session links. */
   getSessionActivitySnapshots(): SessionActivitySnapshot[] {
     return this.buildSessionActivityPayload().map((activity) => this.inboxActivitySnapshot(activity));

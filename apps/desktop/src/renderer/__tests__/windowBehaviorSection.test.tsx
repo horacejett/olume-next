@@ -223,3 +223,52 @@ describe('WindowBehaviorSection close behavior', () => {
     await waitFor(() => expect(screen.getByRole('switch', { name: 'settings.windowBehavior.loginItem.label' }).hasAttribute('disabled')).toBe(false));
   });
 });
+
+describe('macOS away privacy controls', () => {
+  const label = 'settings.windowBehavior.awayGuard.label';
+  it.each([['win32', '23.0.0'], ['linux', '24.0.0'], ['darwin', '22.6.0']] as const)(
+    'leaves unsupported %s %s alone', async (platform, osRelease) => {
+      installWindowBehaviorApi(platform);
+      const getAwayGuardState = vi.fn();
+      Object.assign(window.electronAPI, { osRelease });
+      Object.assign(window.electronAPI.windowBehavior, { getAwayGuardState });
+      await act(async () => { render(<WindowBehaviorSection />); });
+      expect(getAwayGuardState).not.toHaveBeenCalled();
+      expect(screen.queryByRole('switch', { name: label })).toBeNull();
+    },
+  );
+
+  it('starts off, exposes preview only when enabled and restores the previous wake setting', async () => {
+    installWindowBehaviorApi('darwin');
+    const initial = { available: true, enabled: false, permission: 'granted', delaySeconds: null, appearance: 'default' };
+    const setAwayGuardEnabled = vi.fn(async (enabled: boolean) => ({ ...initial, enabled }));
+    const previewAwayGuard = vi.fn(async () => ({ ok: false, reason: 'unavailable' }));
+    const setAwayGuardDelay = vi.fn(async (delaySeconds: number) => ({ ...initial, enabled: true, delaySeconds }));
+    const setAwayGuardAppearance = vi.fn(async (appearance: string) => ({ ...initial, enabled: true, appearance }));
+    Object.assign(window.electronAPI, { osRelease: '23.0.0' });
+    Object.assign(window.electronAPI.windowBehavior, {
+      getAwayGuardState: vi.fn(async () => initial),
+      setAwayGuardEnabled, previewAwayGuard, setAwayGuardDelay, setAwayGuardAppearance,
+    });
+    render(<WindowBehaviorSection />);
+    const toggle = await screen.findByRole('switch', { name: label });
+    const preview = 'settings.windowBehavior.awayGuard.preview';
+    expect(screen.queryByText(preview)).toBeNull();
+    expect(previewAwayGuard).not.toHaveBeenCalled();
+    expect(setAwayGuardEnabled).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    await screen.findByText(preview);
+    expect(setAwayGuardEnabled).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByText('settings.windowBehavior.awayGuard.delay.60'));
+    await waitFor(() => expect(setAwayGuardDelay).toHaveBeenCalledWith(60));
+    fireEvent.click(screen.getByText('settings.windowBehavior.awayGuard.appearance.black'));
+    await waitFor(() => expect(setAwayGuardAppearance).toHaveBeenCalledWith('black'));
+    fireEvent.click(screen.getByText(preview));
+    await screen.findByText('settings.windowBehavior.awayGuard.previewUnavailable');
+    expect(previewAwayGuard).toHaveBeenCalledOnce();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.queryByText(preview)).toBeNull());
+    expect(setAwayGuardEnabled).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole('switch', { name: 'settings.devices.keepAwake' }).getAttribute('aria-checked')).toBe('false');
+  });
+});

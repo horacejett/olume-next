@@ -5,6 +5,7 @@ import IOKit.graphics
 import Security
 import Darwin
 import Vision
+import LocalAuthentication
 
 #if !DESKTOP_INPUT_TEST
 // This guard precedes every entrypoint, including selection and permission UI.
@@ -296,6 +297,305 @@ func applyEvent(_ event: [String: Any]) {
 // Armed -> draining -> confirming. Draining lets the input helper release its
 // pressed keys/buttons before Main opens a dialog; confirming rejects injection.
 // Held initiating keys/buttons are consumed through release (including repeats).
+struct PointerNotice {
+  static let interval = 2.0
+  private var lastAt = -Double.infinity
+  static func isMove(_ type: CGEventType) -> Bool {
+    [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(type)
+  }
+  mutating func due(_ now: Double) -> Bool {
+    if now - lastAt < Self.interval { return false }
+    lastAt = now
+    return true
+  }
+}
+
+enum PrivacyExtraEvent {
+  static let systemDefined: UInt32 = 14
+  static let rotate: UInt32 = 18
+  static let beginGesture: UInt32 = 19
+  static let endGesture: UInt32 = 20
+  static let gesture: UInt32 = 29
+  static let magnify: UInt32 = 30
+  static let swipe: UInt32 = 31
+  static let smartMagnify: UInt32 = 32
+  static let quickLook: UInt32 = 33
+  static let pressure: UInt32 = 34
+  static let gestureTypeField = CGEventField(rawValue: 110)!
+  static let auxControlSubtype: Int16 = 8
+  static let auxKeyDownState: Int = 0x0A
+
+  static let gestureRawValues: Set<UInt32> = [
+    rotate, beginGesture, endGesture, gesture, magnify, swipe, smartMagnify, quickLook, pressure,
+  ]
+  static let allRawValues: [UInt32] = [
+    systemDefined, rotate, beginGesture, endGesture, gesture, magnify, swipe, smartMagnify, quickLook, pressure,
+  ]
+
+  static func isGesture(_ rawType: UInt32) -> Bool {
+    gestureRawValues.contains(rawType)
+  }
+
+  static func classify(
+    rawType: UInt32,
+    gestureType: Int64 = 0,
+    systemSubtype: Int16 = 0,
+    systemData1: Int = 0
+  ) -> (swallow: Bool, trigger: Bool) {
+    if rawType == systemDefined {
+      guard systemSubtype == auxControlSubtype else { return (false, false) }
+      let keyState = (systemData1 & 0xFF00) >> 8
+      return (true, keyState == auxKeyDownState)
+    }
+    switch rawType {
+    case beginGesture, endGesture:
+      return (true, false)
+    case rotate, magnify, swipe, smartMagnify, quickLook, pressure:
+      return (true, true)
+    case gesture:
+      let active = gestureType != 0 && gestureType != 1 && gestureType != 2 && gestureType != 6
+      return (true, active)
+    default:
+      return (false, false)
+    }
+  }
+}
+
+func privacyEventMask() -> CGEventMask {
+  let standard: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp,
+    .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .mouseMoved,
+    .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
+  var mask = standard.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+  for raw in PrivacyExtraEvent.allRawValues {
+    mask |= (CGEventMask(1) << UInt64(raw))
+  }
+  return mask
+}
+
+struct LockKeyGate {
+  static let touchIDSubtype: Int16 = 16
+  static let debounce = 0.8
+  static let ackTimeout = 2.0
+  static let idleCheckInterval = 2.0
+  static let pendingCheckInterval = 0.25
+  private var lastPress = -Double.infinity
+  private var pendingSince: Double?
+
+  var hasPending: Bool {
+    pendingSince != nil
+  }
+
+  var pollInterval: Double {
+    pendingSince != nil ? Self.pendingCheckInterval : Self.idleCheckInterval
+  }
+
+  static func isTouchIDTap(rawType: UInt32, subtype: Int16) -> Bool {
+    rawType == PrivacyExtraEvent.systemDefined && subtype == touchIDSubtype
+  }
+
+  mutating func press(now: Double) -> Bool {
+    defer { lastPress = now }
+    guard now - lastPress > Self.debounce else { return false }
+    if pendingSince == nil { pendingSince = now }
+    return true
+  }
+
+  mutating func acknowledge() {
+    pendingSince = nil
+  }
+
+  mutating func takePending() -> Bool {
+    guard pendingSince != nil else { return false }
+    pendingSince = nil
+    return true
+  }
+
+  mutating func overdue(now: Double) -> Bool {
+    guard let since = pendingSince, now - since > Self.ackTimeout else { return false }
+    pendingSince = nil
+    return true
+  }
+}
+
+struct LockKeyHealthSchedule {
+  static let interval = 1.5
+  private var lastCheck = -Double.infinity
+
+  mutating func due(now: Double) -> Bool {
+    guard now - lastCheck >= Self.interval else { return false }
+    lastCheck = now
+    return true
+  }
+}
+
+final class LockKeys {
+  var tap: CFMachPort?
+  var gate = LockKeyGate()
+  var onPendingChange: (() -> Void)?
+  private(set) var ended = false
+  private let onFinish: (Bool, Int32) -> Void
+  init(onFinish: @escaping (Bool, Int32) -> Void) {
+    self.onFinish = onFinish
+  }
+  func finish(code: Int32, fallback: Bool = false) {
+    if ended { return }
+    ended = true
+    let shouldLock = fallback || gate.takePending()
+    if let tap = tap { CGEvent.tapEnable(tap: tap, enable: false) }
+    onFinish(shouldLock, code)
+  }
+}
+
+func isPhysicalPrivacyEvent(_ type: CGEventType, _ event: CGEvent) -> Bool {
+  if event.getIntegerValueField(.eventSourceUnixProcessID) != 0 { return false }
+  let raw = type.rawValue
+  if PrivacyExtraEvent.isGesture(raw) || raw == PrivacyExtraEvent.systemDefined { return true }
+  return event.getIntegerValueField(.eventSourceStateID) == Int64(CGEventSourceStateID.hidSystemState.rawValue)
+}
+
+struct ExternalRemoteDesktopMatcher {
+  static let cacheTTL = 5.0
+  static let maxEntries = 32
+  static let pathPrefixes = [
+    "/System/Library/CoreServices/RemoteManagement/",
+  ]
+  static let bundleIdentifiers: Set<String> = [
+    "com.apple.screensharing.agent",
+    "com.apple.screensharing.daemon",
+    "com.apple.ScreensharingAgent",
+    "com.apple.screensharingd",
+    "com.apple.AppleVNCServer",
+    "com.apple.RemoteDesktopAgent",
+    "com.carriez.rustdesk",
+    "com.philandro.anydesk",
+    "com.teamviewer.TeamViewer",
+    "com.teamviewer.TeamViewerHost",
+    "tv.parsec.www",
+    "com.p5sys.jump.mac.viewer",
+    "com.p5sys.jump.connect",
+    "com.youqu.todesk.mac",
+    "com.youqu.todesk.mac.service",
+    "com.oray.sunlogin.macclient",
+    "com.splashtop.Splashtop-Streamer",
+    "org.chromium.chromoting",
+    "com.nomachine.nxdock",
+    "com.nomachine.nxnode",
+    "dev.lizardbyte.app.Sunshine",
+    "com.zuler.deskin",
+    "com.edovia.screens.connect",
+    "com.netease.uuremote",
+    "com.netease.uuremote.server",
+    "com.netease.uuremote.agent",
+    "com.netease.uuremote.daemon",
+    "com.netease.uuremote.helper",
+  ]
+  static let executableNames: Set<String> = [
+    "ScreensharingAgent",
+    "screensharingd",
+    "AppleVNCServer",
+    "ARDAgent",
+    "rustdesk",
+    "AnyDesk",
+    "TeamViewer",
+    "TeamViewer_Service",
+    "parsecd",
+    "JumpConnect",
+    "ToDesk",
+    "ToDesk_Service",
+    "SunloginClient",
+    "SRStreamer",
+    "remoting_me2me_host",
+    "nxnode",
+    "sunshine",
+    "DeskIn",
+    "UURemote",
+    "UURemoteServer",
+  ]
+  private var cache: [Int32: (matched: Bool, checkedAt: Double)] = [:]
+
+  static func matches(path: String?, bundleId: String?) -> Bool {
+    if let bundleId = bundleId,
+      bundleIdentifiers.contains(bundleId) || bundleId.hasPrefix("com.netease.uuremote.") {
+      return true
+    }
+    guard let path = path, !path.isEmpty else { return false }
+    if pathPrefixes.contains(where: { path.hasPrefix($0) }) { return true }
+    if path.contains("/UURemote.app/Contents/") || path.contains("/UU远程.app/Contents/") { return true }
+    let name = URL(fileURLWithPath: path).lastPathComponent
+    return executableNames.contains(name)
+  }
+
+  static func processPath(_ pid: pid_t) -> String? {
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+    let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+    guard length > 0 else { return nil }
+    return String(cString: buffer)
+  }
+
+  mutating func isMatch(
+    pid: Int32,
+    now: Double,
+    resolve: (Int32) -> (path: String?, bundleId: String?) = { pid in
+      (Self.processPath(pid), NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+    }
+  ) -> Bool {
+    guard pid > 0 else { return false }
+    if let entry = cache[pid], now - entry.checkedAt < Self.cacheTTL { return entry.matched }
+    if cache.count >= Self.maxEntries { cache.removeAll(keepingCapacity: true) }
+    let info = resolve(pid)
+    let matched = Self.matches(path: info.path, bundleId: info.bundleId)
+    cache[pid] = (matched, now)
+    return matched
+  }
+}
+
+struct AwayGuardHealth {
+  static let timeout: TimeInterval = 30
+  static let retryInterval: TimeInterval = 5
+  var lastPing: TimeInterval
+
+  func lockReason(now: TimeInterval, callerAlive: Bool) -> String? {
+    if !callerAlive { return "main-gone" }
+    return now - lastPing >= Self.timeout ? "main-timeout" : nil
+  }
+
+  func needsRetry(now: TimeInterval, callerAlive: Bool) -> Bool {
+    callerAlive && now - lastPing >= Self.retryInterval
+  }
+}
+
+struct AwayInputGate {
+  static let scrollPoints = 30.0
+  static let modifiers: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
+  private var scrollSum = 0.0
+  private var scrollStart = -Double.infinity
+  private var heldModifiers: CGEventFlags
+  init(heldModifiers: CGEventFlags = []) {
+    self.heldModifiers = heldModifiers.intersection(Self.modifiers)
+  }
+  mutating func isPresence(
+    _ type: CGEventType, flags: CGEventFlags, scroll: Double, now: Double, autorepeat: Bool = false
+  ) -> Bool {
+    switch type {
+    case .keyDown:
+      return !autorepeat
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+      return true
+    case .flagsChanged:
+      let held = flags.intersection(Self.modifiers)
+      let pressed = !held.subtracting(heldModifiers).isEmpty
+      heldModifiers = held
+      return pressed
+    case .scrollWheel:
+      if now - scrollStart > 1 { scrollStart = now; scrollSum = 0 }
+      scrollSum += abs(scroll)
+      return scrollSum >= Self.scrollPoints
+    default:
+      return false
+    }
+  }
+}
+
 struct PrivacyInputGate {
   var phase = 0
   var swallowed = Set<Int64>()
@@ -887,29 +1187,334 @@ if CommandLine.arguments.contains("--request-permission") {
   let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
   print(AXIsProcessTrustedWithOptions(options) ? "ready" : "permission"); exit(0)
 }
-if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--lock-screen" {
-  func ownedSession() -> [String: Any]? {
-    guard let state = CGSessionCopyCurrentDictionary() as? [String: Any],
-      (state[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == geteuid(),
-      state[kCGSessionOnConsoleKey as String] as? Bool == true,
-      state[kCGSessionLoginDoneKey as String] as? Bool == true else { return nil }
-    return state
+func ownedConsoleSession() -> [String: Any]? {
+  guard let state = CGSessionCopyCurrentDictionary() as? [String: Any],
+    (state[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == geteuid(),
+    state[kCGSessionOnConsoleKey as String] as? Bool == true,
+    state[kCGSessionLoginDoneKey as String] as? Bool == true else { return nil }
+  return state
+}
+enum SessionLockFailure: String {
+  case session
+  case caller
+  case permission
+  case timeout
+}
+func systemLockScreen() -> (@convention(c) () -> Int32)? {
+  guard let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
+    let symbol = dlsym(handle, "SACLockScreenImmediate") else { return nil }
+  return unsafeBitCast(symbol, to: (@convention(c) () -> Int32).self)
+}
+let lockShortcutGate = NSLock()
+func lockOwnedSession(requireCaller: Bool) -> SessionLockFailure? {
+  func awaitLock(_ seconds: TimeInterval) -> SessionLockFailure? {
+    let deadline = Date().addingTimeInterval(seconds)
+    repeat {
+      guard let current = ownedConsoleSession() else { return .session }
+      guard !requireCaller || inputCaller.code() != nil else { return .caller }
+      if current["CGSSessionScreenIsLocked"] as? Bool == true { return nil }
+      usleep(50_000)
+    } while Date() < deadline
+    return .timeout
   }
-  guard let state = ownedSession(), inputCaller.code() != nil else { exit(2) }
-  if state["CGSSessionScreenIsLocked"] as? Bool == true { print("locked"); exit(0) }
-  guard AXIsProcessTrusted(), ownedSession() != nil else { exit(2) }
-  // Fixed system lock shortcut. No password, shell command or caller-provided key.
-  key(59, true); key(55, true); key(12, true)
-  key(12, false); key(55, false); key(59, false)
-  let deadline = Date().addingTimeInterval(3)
-  while Date() < deadline {
-    guard let current = ownedSession(), inputCaller.code() != nil else { exit(2) }
-    if current["CGSSessionScreenIsLocked"] as? Bool == true { print("locked"); exit(0) }
-    usleep(50_000)
+  let initial = awaitLock(0)
+  if initial != .timeout { return initial }
+  let system = systemLockScreen()
+  if let lockNow = system {
+    _ = lockNow()
+    let failure = awaitLock(1.5)
+    if failure != .timeout { return failure }
   }
+  guard AXIsProcessTrusted() else { return system == nil ? .permission : .timeout }
+  lockShortcutGate.withLock {
+    key(59, true); key(55, true); key(12, true)
+    key(12, false); key(55, false); key(59, false)
+  }
+  return awaitLock(3)
+}
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-owner" {
+  guard inputCaller.code() != nil, ownedConsoleSession() != nil else { print("unavailable"); exit(2) }
+  let context = LAContext()
+  var problem: NSError?
+  guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &problem) else {
+    print("unavailable"); exit(0)
+  }
+  let reason = String(CommandLine.arguments[2].prefix(200))
+  context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+    print(success ? "verified" : "denied"); fflush(stdout); exit(0)
+  }
+  RunLoop.main.run()
   exit(2)
 }
+if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--lock-screen" {
+  if let failure = lockOwnedSession(requireCaller: true) {
+    print("lock-failed \(failure.rawValue)"); exit(2)
+  }
+  print("locked"); exit(0)
+}
 guard AXIsProcessTrusted() else { print("permission"); fflush(stdout); exit(2) }
+final class AwayGuard {
+  var tap: CFMachPort?
+  var gate = AwayInputGate()
+  var health = AwayGuardHealth(lastPing: ProcessInfo.processInfo.systemUptime)
+  var pointer = PointerNotice()
+  var remoteMatcher = ExternalRemoteDesktopMatcher()
+  private(set) var ended = false
+  private let lockSession: () -> SessionLockFailure?
+  let callerAlive: () -> Bool
+  init(lockSession: @escaping () -> SessionLockFailure?, callerAlive: @escaping () -> Bool) {
+    self.lockSession = lockSession
+    self.callerAlive = callerAlive
+  }
+  func releaseUnderLock() -> Never {
+    lockShortcutGate.withLock {
+      if let tap = tap { CGEvent.tapEnable(tap: tap, enable: false) }
+      if CommandLine.arguments.last == "--lock-signal" {
+        var confirmed: UInt8 = 1
+        while write(3, &confirmed, 1) < 0 && errno == EINTR {}
+      }
+      print("locked"); fflush(stdout); exit(0)
+    }
+  }
+  func finish(lock: Bool, reason: String) {
+    if ended { return }
+    ended = true
+    if !lock { print("released"); fflush(stdout); exit(0) }
+    print("reason \(reason)"); fflush(stdout)
+    attemptLock()
+  }
+  private func needsRetry() -> Bool {
+    health.needsRetry(now: ProcessInfo.processInfo.systemUptime, callerAlive: callerAlive())
+  }
+  private func reportFailure(_ failure: SessionLockFailure) -> Never {
+    print("lock-failed \(failure.rawValue)"); fflush(stdout); exit(3)
+  }
+  private func attemptLock() {
+    DispatchQueue.global().async { [self] in
+      let failure = lockSession()
+      DispatchQueue.main.async { [self] in
+        guard let failure = failure else { releaseUnderLock() }
+        if !needsRetry() { reportFailure(failure) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + AwayGuardHealth.retryInterval) { [self] in
+          if !needsRetry() { reportFailure(failure) }
+          attemptLock()
+        }
+      }
+    }
+  }
+}
+if CommandLine.arguments == [CommandLine.arguments[0], "--away-guard"] ||
+  CommandLine.arguments == [CommandLine.arguments[0], "--away-guard", "--lock-signal"] {
+  let away = AwayGuard(
+    lockSession: { lockOwnedSession(requireCaller: false) },
+    callerAlive: { inputCaller.code() != nil }
+  )
+  signal(SIGPIPE, SIG_IGN)
+  var terminations: [DispatchSourceSignal] = []
+  for number in [SIGTERM, SIGHUP, SIGINT] {
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+    source.setEventHandler { away.finish(lock: true, reason: "terminated") }
+    source.resume()
+    terminations.append(source)
+  }
+  away.gate = AwayInputGate(heldModifiers: CGEventSource.flagsState(.combinedSessionState))
+  let mask = privacyEventMask()
+  guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+    options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, info in
+      let away = Unmanaged<AwayGuard>.fromOpaque(info!).takeUnretainedValue()
+      if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if away.ended { return Unmanaged.passUnretained(event) }
+        if let tap = away.tap {
+          CGEvent.tapEnable(tap: tap, enable: true)
+          if CGEvent.tapIsEnabled(tap: tap) { return Unmanaged.passUnretained(event) }
+        }
+        away.finish(lock: true, reason: "tap-disabled")
+        return Unmanaged.passUnretained(event)
+      }
+      let now = ProcessInfo.processInfo.systemUptime
+      let physical = isPhysicalPrivacyEvent(type, event)
+      let externalRemote = !physical && away.remoteMatcher.isMatch(
+        pid: pid_t(event.getIntegerValueField(.eventSourceUnixProcessID)),
+        now: now
+      )
+      if !physical && !externalRemote { return Unmanaged.passUnretained(event) }
+      let rawType = type.rawValue
+      if PrivacyExtraEvent.isGesture(rawType) || rawType == PrivacyExtraEvent.systemDefined {
+        let nsEvent = rawType == PrivacyExtraEvent.systemDefined ? NSEvent(cgEvent: event) : nil
+        let gestureType = rawType == PrivacyExtraEvent.gesture
+          ? event.getIntegerValueField(PrivacyExtraEvent.gestureTypeField) : 0
+        let (swallow, trigger) = PrivacyExtraEvent.classify(
+          rawType: rawType,
+          gestureType: gestureType,
+          systemSubtype: nsEvent?.subtype.rawValue ?? 0,
+          systemData1: nsEvent?.data1 ?? 0
+        )
+        guard swallow else { return Unmanaged.passUnretained(event) }
+        if trigger {
+          away.finish(
+            lock: true,
+            reason: externalRemote ? "remote-input" : (rawType == PrivacyExtraEvent.systemDefined ? "key" : "gesture")
+          )
+        }
+        return nil
+      }
+      let scroll = Double(abs(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))
+        + abs(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)))
+      if PointerNotice.isMove(type) && away.pointer.due(now) { print("pointer"); fflush(stdout) }
+      let autorepeat = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+      if away.gate.isPresence(type, flags: event.flags, scroll: scroll, now: now, autorepeat: autorepeat) {
+        let reason = externalRemote ? "remote-input"
+          : type == .scrollWheel ? "scroll" : type == .flagsChanged ? "modifier"
+          : type == .keyDown ? "key" : "click"
+        away.finish(lock: true, reason: reason)
+      }
+      return nil
+    }, userInfo: Unmanaged.passUnretained(away).toOpaque()), let runSource = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+      print("error"); fflush(stdout); exit(2)
+    }
+  away.tap = tap
+  CFRunLoopAddSource(CFRunLoopGetMain(), runSource, .commonModes)
+  CGEvent.tapEnable(tap: tap, enable: true)
+  print("ready"); fflush(stdout)
+  DispatchQueue.global().async {
+    while let command = readLine() {
+      DispatchQueue.main.async {
+        switch command {
+        case "ping": away.health.lastPing = ProcessInfo.processInfo.systemUptime
+        case "release": away.finish(lock: false, reason: "")
+        case "lock": away.finish(lock: true, reason: "requested")
+        default: away.finish(lock: true, reason: "command")
+        }
+      }
+    }
+    DispatchQueue.main.async { away.finish(lock: true, reason: "main-closed") }
+  }
+  let timer = DispatchSource.makeTimerSource(queue: .main)
+  timer.schedule(deadline: .now() + 1, repeating: 1)
+  timer.setEventHandler {
+    if ownedConsoleSession()?["CGSSessionScreenIsLocked"] as? Bool == true {
+      away.releaseUnderLock()
+    }
+    if away.ended { return }
+    if let reason = away.health.lockReason(
+      now: ProcessInfo.processInfo.systemUptime, callerAlive: away.callerAlive()
+    ) {
+      away.finish(lock: true, reason: reason)
+    }
+  }
+  timer.resume()
+  CFRunLoopRun()
+  exit(0)
+}
+func sessionScreenLocked() -> Bool {
+  (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+}
+if CommandLine.arguments == [CommandLine.arguments[0], "--lock-keys"] {
+  guard AXIsProcessTrusted() else { print("permission"); fflush(stdout); exit(2) }
+  signal(SIGPIPE, SIG_IGN)
+  let keys = LockKeys { shouldLock, code in
+    if shouldLock {
+      print("fallback-lock"); fflush(stdout)
+      DispatchQueue.global().async { _ = lockOwnedSession(requireCaller: false); exit(code) }
+      return
+    }
+    exit(code)
+  }
+  var terminations: [DispatchSourceSignal] = []
+  for number in [SIGTERM, SIGHUP, SIGINT] {
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+    source.setEventHandler { keys.finish(code: 0) }
+    source.resume()
+    terminations.append(source)
+  }
+  var heartbeat = ProcessInfo.processInfo.systemUptime
+  var healthSchedule = LockKeyHealthSchedule()
+  let timer = DispatchSource.makeTimerSource(queue: .main)
+  var timerInterval = LockKeyGate.idleCheckInterval
+  let scheduleTimer: (Double) -> Void = { interval in
+    timerInterval = interval
+    timer.schedule(
+      deadline: .now() + interval,
+      repeating: interval,
+      leeway: .milliseconds(interval < 1 ? 50 : 250)
+    )
+  }
+  let syncTimerInterval = {
+    let next = keys.gate.pollInterval
+    if next != timerInterval {
+      scheduleTimer(next)
+    }
+  }
+  let mask = CGEventMask(1) << CGEventMask(PrivacyExtraEvent.systemDefined)
+  guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+    options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, info in
+      let keys = Unmanaged<LockKeys>.fromOpaque(info!).takeUnretainedValue()
+      if keys.ended { return Unmanaged.passUnretained(event) }
+      if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if let tap = keys.tap {
+          CGEvent.tapEnable(tap: tap, enable: true)
+          if CGEvent.tapIsEnabled(tap: tap) { return Unmanaged.passUnretained(event) }
+        }
+        print("error"); fflush(stdout)
+        keys.finish(code: 2)
+        return Unmanaged.passUnretained(event)
+      }
+      guard isPhysicalPrivacyEvent(type, event), let nsEvent = NSEvent(cgEvent: event),
+        LockKeyGate.isTouchIDTap(rawType: type.rawValue, subtype: nsEvent.subtype.rawValue),
+        !sessionScreenLocked() else { return Unmanaged.passUnretained(event) }
+      if keys.gate.press(now: ProcessInfo.processInfo.systemUptime) {
+        print("touch-id"); fflush(stdout)
+        keys.onPendingChange?()
+      }
+      return nil
+    }, userInfo: Unmanaged.passUnretained(keys).toOpaque()), let runSource = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+      print("error"); fflush(stdout); exit(2)
+    }
+  keys.tap = tap
+  keys.onPendingChange = syncTimerInterval
+  CFRunLoopAddSource(CFRunLoopGetMain(), runSource, .commonModes)
+  CGEvent.tapEnable(tap: tap, enable: true)
+  print("ready"); fflush(stdout)
+  DispatchQueue.global().async {
+    while let command = readLine() {
+      guard command.utf8.count <= 16 else {
+        DispatchQueue.main.async { keys.finish(code: 2) }
+        return
+      }
+      DispatchQueue.main.async {
+        heartbeat = ProcessInfo.processInfo.systemUptime
+        switch command {
+        case "ping": break
+        case "ack":
+          keys.gate.acknowledge()
+          syncTimerInterval()
+        default: keys.finish(code: 2)
+        }
+      }
+    }
+    DispatchQueue.main.async { keys.finish(code: 0) }
+  }
+  scheduleTimer(LockKeyGate.idleCheckInterval)
+  timer.setEventHandler {
+    let now = ProcessInfo.processInfo.systemUptime
+    if keys.gate.overdue(now: now) {
+      keys.finish(code: 0, fallback: true)
+      return
+    }
+    syncTimerInterval()
+    if healthSchedule.due(now: now) {
+      if now - heartbeat > 10 || inputCaller.code() == nil || !AXIsProcessTrusted() {
+        keys.finish(code: 2)
+      }
+    }
+  }
+  timer.resume()
+  _ = terminations
+  CFRunLoopRun()
+  exit(0)
+}
 if CommandLine.arguments == [CommandLine.arguments[0], "--handoff"] {
   // A single bounded request; values stay on stdin and are never echoed.
   var bytes: [UInt8] = []

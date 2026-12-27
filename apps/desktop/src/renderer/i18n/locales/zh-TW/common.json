@@ -1,4 +1,16 @@
 {
+  "awayGuard": {
+    "status": "OLUME 正在工作",
+    "hint": "按任意鍵進入解鎖畫面",
+    "lockFailed": {
+      "status": "OLUME 沒能鎖定這台電腦",
+      "hint": "碰一下電腦會再試一次鎖定；仍鎖不上時，用 Touch ID 或密碼驗證後即可撤下。也可以闔上螢幕或按電源鍵鎖定。",
+      "hintWindows": "碰一下電腦會再試一次鎖定；仍鎖不上時，用 Windows Hello 或 PIN 驗證後即可撤下。也可以按 Windows 標誌鍵 + L 鎖定。"
+    },
+    "hintWindows": "按任意鍵進入解鎖畫面",
+    "hintLinux": "按任意鍵進入解鎖畫面",
+    "verifyReason": "撤下隱私畫面"
+  },
   "projectSettings": {
     "confirmImportTitle": "將這個儲存庫下載到本機？",
     "credentialNotice": "如果是私人儲存庫，OLUME 可能會使用本機已登入的帳號。",
@@ -2487,6 +2499,43 @@
       "wecomGroupClearFailed": "Webhook 移除失敗"
     },
     "windowBehavior": {
+      "awayGuard": {
+        "label": "用隱私畫面取代鎖定",
+        "hint": "開啟後阻止電腦閒置休眠。本機任務執行中或即將開始時保持螢幕常亮。沒有任務時，螢幕仍可能熄滅或鎖定。離開後改由隱私畫面遮住螢幕，螢幕未鎖定時 AI 可以繼續操作；有人按鍵或點按會鎖定。",
+        "permission": "需要在「系統設定 → 隱私權與安全性 → 輔助使用」中允許 OLUME，才能在有人碰電腦時立即鎖定螢幕。允許之前，電腦會照常關閉螢幕並鎖定。",
+        "preview": "立即試一下",
+        "previewStarting": "正在開啟隱私畫面。遮住後按任意鍵，即可測試鎖定。",
+        "previewUnavailable": "未能開啟隱私畫面，電腦螢幕可能仍可見。",
+        "delay": {
+          "30": "30 秒",
+          "60": "1 分鐘",
+          "120": "2 分鐘",
+          "300": "5 分鐘",
+          "label": "離開多久後開啟隱私畫面",
+          "hint": "鍵盤滑鼠無人操作這麼久後，蓋上隱私畫面。預設與系統關閉螢幕的時間一致。",
+          "system": "依系統關螢幕時間"
+        },
+        "appearance": {
+          "label": "隱私畫面外觀",
+          "hint": "預設顯示插畫、標誌與狀態提示，純黑只顯示黑畫面。",
+          "default": "預設畫面",
+          "black": "純黑"
+        },
+        "hintWindows": "開啟後阻止電腦閒置休眠。本機任務執行中或即將開始時保持螢幕常亮。沒有任務時，螢幕仍可能熄滅或鎖定。離開後改由隱私畫面遮住螢幕，螢幕未鎖定時 AI 可以繼續操作；有人按鍵或點按會鎖定。",
+        "hintLinux": "系統不再自動關閉螢幕和鎖定，離開後改由隱私畫面遮住螢幕，AI 可以繼續操作；有人按鍵或點按才會鎖定。",
+        "permissionMissing": "隱私畫面未開啟。OLUME 需要系統授權，才能在有人按鍵或點按時鎖定 Mac。",
+        "checkFailed": "目前無法確認這台電腦的隱私畫面權限。",
+        "saveFailed": "無法儲存隱私畫面設定。",
+        "shortcut": {
+          "label": "隱私畫面快速鍵",
+          "hint": "Touch ID 鍵和 ⌃⌘Q 也會先開啟隱私畫面，再按一次才鎖定。",
+          "change": "變更",
+          "set": "設定快速鍵",
+          "permissionMissing": "隱私畫面需要輔助使用權限",
+          "grant": "前往授權",
+          "inactive": "開啟「用隱私畫面取代鎖定」後生效"
+        }
+      },
       "menubar": {
         "label": "在選單列顯示餘量",
         "hint": "在 macOS 選單列放一個 {{appName}} 圖示，點開查看訂閱餘量、{{appName}} 餘額和今天的用量。"
@@ -7104,6 +7153,10 @@
         "cycle-permission-mode": {
           "label": "切換權限模式",
           "description": "輸入框聚焦時迴圈切換任務的權限模式"
+        },
+        "away-guard": {
+          "label": "開啟隱私畫面",
+          "description": "立即遮住所有螢幕，AI 繼續工作；有人按鍵或點按就鎖定"
         },
         "open-terminal": {
           "label": "開啟命令列",

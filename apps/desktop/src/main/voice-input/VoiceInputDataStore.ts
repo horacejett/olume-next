@@ -77,6 +77,13 @@ type DataChangedPayload = {
 export class VoiceInputDataStore {
   private state: StoredVoiceInputData | null = null;
   private stateOwnerId: string | null = null;
+  private readonly shortcutListeners = new Set<() => void>();
+
+  subscribeShortcut(listener: () => void): () => void {
+    this.shortcutListeners.add(listener);
+    return () => this.shortcutListeners.delete(listener);
+  }
+
 
   getSnapshot(): VoiceInputDataSnapshot {
     return cloneSnapshot(this.load());
@@ -651,7 +658,9 @@ export class VoiceInputDataStore {
     };
     // 只有文件替换成功后才能提交内存状态和广播，避免 UI 显示未持久化的数据。
     this.save(normalizedState);
+    const shortcutChanged = JSON.stringify(this.state?.settings.shortcut) !== JSON.stringify(normalizedState.settings.shortcut);
     this.state = normalizedState;
+    if (shortcutChanged) this.shortcutListeners.forEach((listener) => listener());
     broadcastVoiceInputDataChanged({
       settings: normalizedState.settings,
       history: normalizedState.history,

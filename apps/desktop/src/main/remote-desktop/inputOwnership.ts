@@ -6,6 +6,23 @@ const actions = new Set<Promise<void>>();
 const waiters: Array<() => void> = [];
 let revision = 0;
 let agentRevision = 0;
+let lastAgentInputEndedAt = Number.NEGATIVE_INFINITY;
+const AGENT_INPUT_ATTRIBUTION_SLACK_MS = 1_500;
+
+/** 复用输入所有权边界，避免把助手刚注入的操作计为本人回来。 */
+export function msSinceForeignDesktopInput(readIdleSeconds: () => number, now = Date.now()): number | null {
+  let idleSeconds: number;
+  try {
+    idleSeconds = readIdleSeconds();
+  } catch {
+    return null;
+  }
+  if (!Number.isFinite(idleSeconds) || idleSeconds < 0) return null;
+  if (isAgentDesktopInputActive()) return Number.POSITIVE_INFINITY;
+  const latestInputAt = now - idleSeconds * 1000;
+  if (latestInputAt <= lastAgentInputEndedAt + AGENT_INPUT_ATTRIBUTION_SLACK_MS) return Number.POSITIVE_INFINITY;
+  return idleSeconds * 1000;
+}
 export const HUMAN_INPUT_QUIET_MS = 300;
 export const AGENT_INPUT_WAIT_MS = 5_000;
 export const desktopInputRevision = (): number => revision;
@@ -132,6 +149,7 @@ async function runOwnedInput<T>(
       }
     });
   } finally {
+    lastAgentInputEndedAt = Date.now();
     actions.delete(done);
     finish();
     // A refused waiter does not own input; keep draining until one does.

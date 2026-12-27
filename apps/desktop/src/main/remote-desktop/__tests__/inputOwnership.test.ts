@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AGENT_INPUT_WAIT_MS, HumanDesktopInput, HUMAN_INPUT_QUIET_MS, withAgentDesktopInput } from '../inputOwnership';
+import { AGENT_INPUT_WAIT_MS, HumanDesktopInput, HUMAN_INPUT_QUIET_MS, msSinceForeignDesktopInput, withAgentDesktopInput } from '../inputOwnership';
 
 const humans: HumanDesktopInput[] = [];
 const human = () => {
@@ -164,4 +164,16 @@ describe('remote input yields only during actual interaction', () => {
     batch.complete();
     expect(dispatch).not.toHaveBeenCalled();
   });
+});
+
+it('distinguishes agent activity from a returning owner for the idle screen', async () => {
+  vi.useFakeTimers();
+  expect(msSinceForeignDesktopInput(() => -1)).toBeNull();
+  expect(msSinceForeignDesktopInput(() => { throw new Error('unavailable'); })).toBeNull();
+  await withAgentDesktopInput(async () => {
+    expect(msSinceForeignDesktopInput(() => 0)).toBe(Infinity);
+  });
+  vi.advanceTimersByTime(3_000);
+  expect(msSinceForeignDesktopInput(() => 3)).toBe(Infinity);
+  expect(msSinceForeignDesktopInput(() => 1)).toBe(1000);
 });
