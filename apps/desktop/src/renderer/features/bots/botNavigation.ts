@@ -1,5 +1,19 @@
 import { extractIpcError } from '@/utils/ipcError';
-import type { BotProfile } from './botStore';
+import { canonicalBotSession, type BotProfile } from './botStore';
+
+export const BOT_DIRECT_ENTRY_STATE = { botDirectEntry: true } as const;
+
+export function isBotDirectEntryState(state: unknown): boolean {
+  return !!state && typeof state === 'object' && (state as { botDirectEntry?: unknown }).botDirectEntry === true;
+}
+
+export function botOpenRoute(bot: BotProfile): { to: string; state?: typeof BOT_DIRECT_ENTRY_STATE } {
+  const botRoute = `/bots/${encodeURIComponent(bot.id)}`;
+  const main = canonicalBotSession(bot);
+  const invitationPending = !!bot.invitation && bot.invitation.stage !== 'ready' && !bot.canonicalSessionId;
+  if (bot.status !== 'active' || invitationPending || !main || main.status !== 'active') return { to: botRoute };
+  return { to: `${botRoute}/session/${encodeURIComponent(main.id)}`, state: BOT_DIRECT_ENTRY_STATE };
+}
 
 /** Navigation is by stable profile ID, never by the display name or portrait. */
 export function botEntryTarget(bots: readonly BotProfile[], lastBotId?: string): BotProfile | null {

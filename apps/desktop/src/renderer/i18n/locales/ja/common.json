@@ -225,6 +225,44 @@
     "close": "閉じる"
   },
   "shortcuts": {
+    "palette": {
+      "title": "コマンドパレット",
+      "placeholder": "タスクやプロジェクトを検索、または > でコマンドを実行…",
+      "projectTasksPlaceholder": "{{project}} のタスクを検索…",
+      "commandsPlaceholder": "実行するコマンドを入力…",
+      "empty": "一致するタスクやコマンドはありません",
+      "emptyProjects": "一致するプロジェクトはありません",
+      "emptyProjectTasks": "このプロジェクトに一致するタスクはありません",
+      "completeTask": "現在のタスクを完了",
+      "archiveTask": "現在のタスクをアーカイブ",
+      "openShortcutSettings": "ショートカットをカスタマイズ",
+      "openAutomations": "自動化を開く",
+      "openSkills": "スキルを開く",
+      "projectTaskCount_one": "{{count}} 件のタスク",
+      "projectTaskCount_other": "{{count}} 件のタスク",
+      "exitProject": "プロジェクト {{project}} から戻る",
+      "openProject": "{{project}} のタスクを表示",
+      "prefixHint": "> でコマンド、@ でプロジェクトを絞り込み",
+      "footerNavigate": "移動",
+      "footerRun": "実行",
+      "footerLocateProject": "プロジェクトを表示",
+      "footerOpenProject": "タスクを表示",
+      "footerBack": "戻る",
+      "footerClose": "閉じる",
+      "footerSwitchStatus": "切替",
+      "sections": {
+        "projects": "プロジェクト",
+        "tasks": "タスク",
+        "commands": "コマンド"
+      }
+    },
+    "cheatsheet": {
+      "title": "キーボードショートカット一覧",
+      "customize": "カスタマイズ",
+      "searchPlaceholder": "ショートカットを検索…",
+      "empty": "一致するショートカットはありません",
+      "hint": "未設定のコマンドは検索するか「設定 > キーボードショートカット」で確認できます。"
+    },
     "toast": {
       "taskArchived": "タスクをアーカイブしました",
       "taskMarkedDone": "このラウンドを既読にしました",
@@ -7072,7 +7110,45 @@
         "composerVoiceConflict": "音声入力のショートカットと競合しています。メッセージ入力の送信ショートカットまたは音声入力のショートカットを変更してください。",
         "menuAccelerator": "この組み合わせはメニューショートカットとして登録できません"
       },
+      "groups": {
+        "navigation": "ナビゲーションとコマンドパレット",
+        "task": "タスク操作",
+        "composer": "入力欄とモデル",
+        "workspace": "ワークスペースとパネル",
+        "document": "ドキュメントと編集",
+        "browser": "内蔵ブラウザ",
+        "companions": "仲間への直接移動"
+      },
+      "quickSwitchRange": {
+        "label": "表示中のタスク 1–9 へすばやく切替",
+        "description": "修飾キー長押しで番号を表示。展開すると個別に設定・削除できます",
+        "slot": "タスク {{index}}"
+      },
       "items": {
+        "command-palette": {
+          "label": "コマンドパレットを開く",
+          "description": "タスクの検索・移動やコマンド実行（> でコマンドのみ表示）"
+        },
+        "command-palette-commands": {
+          "label": "コマンドを実行",
+          "description": "コマンドパレットをコマンドモードで開きます"
+        },
+        "shortcut-cheatsheet": {
+          "label": "ショートカット一覧",
+          "description": "有効なショートカットの早見表を表示します"
+        },
+        "session-history-back": {
+          "label": "前のタスク",
+          "description": "閲覧順で前に開いていたタスクに戻ります"
+        },
+        "session-history-forward": {
+          "label": "次のタスク",
+          "description": "閲覧順で次に開いていたタスクに進みます"
+        },
+        "switch-split-pane": {
+          "label": "分割ペインを切り替え",
+          "description": "複数タスクを分割表示中に次のペインへ移動します"
+        },
         "copy-session-link": {
           "label": "タスクリンクをコピー",
           "description": "開いているタスクのリンクをコピー"
@@ -9532,6 +9608,10 @@
     "unclassified": "未分類"
   },
   "titleBar": {
+    "historyBack": "前のタスクに戻る",
+    "historyForward": "次のタスクに進む",
+    "historyBackUnavailable": "前のタスクがありません",
+    "historyForwardUnavailable": "次のタスクがありません",
     "menu": "メニュー",
     "minimize": "最小化",
     "maximizeOrRestore": "ウィンドウを最大化または元のサイズに戻す",

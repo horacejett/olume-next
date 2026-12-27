@@ -1,6 +1,8 @@
 export type DesktopShortcutCommand =
+  | { type: 'open-command-palette'; mode: 'all' | 'commands' }
+  | { type: 'open-shortcut-cheatsheet' }
+  | { type: 'search-tasks'; afterExpand?: true }
   | { type: 'toggle-inbox' }
-  | { type: 'search-tasks' }
   | { type: 'session-next-attention' }
   | { type: 'archive-or-complete-task' }
   | { type: 'snooze-task' }
@@ -8,7 +10,11 @@ export type DesktopShortcutCommand =
   | { type: 'delete-task' }
   | { type: 'rename-task' }
   | { type: 'open-task-new-window' }
-  | { type: 'open-model-picker' };
+  | { type: 'copy-session-link' }
+  | { type: 'open-model-picker' }
+  | { type: 'open-file-browser' }
+  | { type: 'switch-split-pane' }
+  | { type: 'reveal-project'; projectKey: string };
 
 type CommandHandler = (command: DesktopShortcutCommand) => boolean | void;
 

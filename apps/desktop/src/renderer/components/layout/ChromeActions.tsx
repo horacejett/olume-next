@@ -32,7 +32,10 @@
  * 用 transform 平移后按钮视觉位置和 no-drag 挖洞错位，点击会变成拖拽窗口。
  */
 
-import { PanelLeft } from 'lucide-react';
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
+import type { SessionBrowseNavigation } from '@/features/cc-agent/useSessionBrowseHistory';
+import { ChromeIconButton } from '@/components/title-bar/ChromeIconButton';
+import { ArrowLeft, ArrowRight, PanelLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { MenuButton } from '@/components/title-bar/MenuButton';
@@ -44,6 +47,7 @@ import type { SidebarPeekTriggerProps } from '@/hooks/useSidebarPeek';
 import { CHROME_ACTIONS_GEOMETRY } from './chromeActionsGeometry';
 
 interface ChromeActionsProps {
+  browseHistory?: SessionBrowseNavigation;
   isSidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   /**
@@ -54,6 +58,7 @@ interface ChromeActionsProps {
 }
 
 export function ChromeActions({
+  browseHistory,
   isSidebarCollapsed,
   onToggleSidebar,
   peekTriggerProps,
@@ -66,6 +71,7 @@ export function ChromeActions({
     isMac && !isFullscreen
       ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft
       : CHROME_ACTIONS_GEOMETRY.defaultLeft;
+  const toggleShortcut = useAppShortcutDisplay('toggle-sidebar');
   const sidebarToggleLabel = t(
     isSidebarCollapsed ? 'contentHeader.expandSidebar' : 'contentHeader.collapseSidebar',
   );
@@ -82,7 +88,7 @@ export function ChromeActions({
         } as React.CSSProperties
       }
     >
-      <Tip text={sidebarToggleLabel} side="bottom">
+      <Tip text={<>{sidebarToggleLabel}{toggleShortcut && <> <kbd>{toggleShortcut}</kbd></>}</>} side="bottom">
         <button
           {...peekTriggerProps}
           className={cn(
@@ -104,6 +110,45 @@ export function ChromeActions({
           isMac && isFullscreen ? () => window.electronAPI?.windowExitFullscreen() : undefined
         }
       />
+      {browseHistory && <SessionHistoryButtons {...browseHistory} />}
     </div>
+  );
+}
+
+export function SessionHistoryButtons({
+  canBack,
+  canForward,
+  goBack,
+  goForward,
+}: SessionBrowseNavigation): React.ReactElement {
+  const { t } = useTranslation();
+  const backShortcut = useAppShortcutDisplay('session-history-back');
+  const forwardShortcut = useAppShortcutDisplay('session-history-forward');
+
+  return (
+    <>
+      <ChromeIconButton
+        className="disabled:opacity-40"
+        disabled={!canBack}
+        onClick={goBack}
+        tooltip={!canBack ? t('titleBar.historyBackUnavailable') :
+          <>{t('titleBar.historyBack')}{backShortcut && <> <kbd>{backShortcut}</kbd></>}</>}
+        tooltipSide="bottom"
+        aria-label={t('titleBar.historyBack')}
+      >
+        <ArrowLeft size={15} />
+      </ChromeIconButton>
+      <ChromeIconButton
+        className="disabled:opacity-40"
+        disabled={!canForward}
+        onClick={goForward}
+        tooltip={!canForward ? t('titleBar.historyForwardUnavailable') :
+          <>{t('titleBar.historyForward')}{forwardShortcut && <> <kbd>{forwardShortcut}</kbd></>}</>}
+        tooltipSide="bottom"
+        aria-label={t('titleBar.historyForward')}
+      >
+        <ArrowRight size={15} />
+      </ChromeIconButton>
+    </>
   );
 }

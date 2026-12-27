@@ -1,7 +1,7 @@
 import { invitationLinkApp } from '../../../shared/invitationApp';
 import { drainPendingDeepLinks } from '@/lib/pendingDeepLinks';
 import { ChatInviteHost, reportMalformedChatInvite, requestChatInvite } from '@/features/bots/ChatInviteHost';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildSharedTaskInvitationLink, isSharedTaskPeer } from '@cindy/device-link';
 import { JoinSharedTaskDialog } from '@/features/device-link/JoinSharedTaskDialog';
 import { Outlet, matchPath, useLocation, useNavigate } from 'react-router-dom';
@@ -101,7 +101,7 @@ import { useSidebarPeek } from '@/hooks/useSidebarPeek';
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { useRetainedRightSidebarMount } from '@/hooks/useRetainedRightSidebarMount';
 import { useRightSidebarResize } from '@/hooks/useRightSidebarResize';
-import { useOptionalAuthDeviceId } from '@/contexts/AuthContext';
+import { useAuth, useOptionalAuthDeviceId } from '@/contexts/AuthContext';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
@@ -123,6 +123,9 @@ import { cn } from '@/lib/utils';
 import { checkDesktopReleaseOnStartup, checkForUpdateWithToast } from '@/lib/checkForUpdateWithToast';
 import { createLogger } from '@/lib/logger';
 import { subscribeWorkLouderCodexAction } from '@/lib/workLouderCodexActions';
+import type { CommandPaletteMode } from '@/components/shortcuts/CommandPaletteDialog';
+import { dispatchDesktopShortcutCommand, subscribeDesktopShortcutCommand } from '@/lib/desktopShortcutCommands';
+import { useSessionBrowseHistory } from '@/features/cc-agent/useSessionBrowseHistory';
 import { dispatchInputDeviceAction } from '@/lib/inputDeviceActions';
 import { cleanupLegacyGlobalKeys } from '@/lib/sessionLayoutPrefs';
 import {
@@ -263,12 +266,27 @@ function SidebarPinSpacer({ width }: { width: number }) {
   );
 }
 
+const CommandPaletteDialog = lazy(() =>
+  import('@/components/shortcuts/CommandPaletteDialog').then((module) => ({
+    default: module.CommandPaletteDialog,
+  })),
+);
+const ShortcutCheatSheetDialog = lazy(() =>
+  import('@/components/shortcuts/ShortcutCheatSheetDialog').then((module) => ({
+    default: module.ShortcutCheatSheetDialog,
+  })),
+);
+
 export function MainLayout() {
   return <TaskInboxIntroHost><MainLayoutContent /></TaskInboxIntroHost>;
 }
 
 function MainLayoutContent() {
   useRememberMainEntry();
+  const { dataOwnerId, dataOwnerRecoveryEpoch } = useAuth();
+  const browseHistory = useSessionBrowseHistory({
+    ownerKey: `${dataOwnerId ?? 'signed-out'}:${dataOwnerRecoveryEpoch}`,
+  });
   // 未处理报错的恢复与已处置收敛不依赖当前路由或侧栏是否挂载。
   usePendingAlertAttention();
   const splitGroup = useSplitGroup();
@@ -1430,6 +1448,11 @@ function MainLayoutContent() {
     return true;
   });
 
+  const [commandPaletteState, setCommandPaletteState] = useState<{
+    open: boolean;
+    mode: CommandPaletteMode;
+  }>({ open: false, mode: 'all' });
+  const [shortcutCheatSheetOpen, setShortcutCheatSheetOpen] = useState(false);
   const expandInboxSidebar = useCallback(() => {
     if (isSettingsRoute) navigate('/cc-agent');
     if (isSidebarCollapsed) {
@@ -1496,6 +1519,31 @@ function MainLayoutContent() {
   // 与硬件按键共用当前任务及编辑器的动作，未命中的指令保留原生按键。
   const shortcutOptions = { yieldToTerminal: true };
   const editorShortcutOptions = { ...shortcutOptions, yieldToCodeMirror: true };
+  useAppShortcut('command-palette', () => {
+    setShortcutCheatSheetOpen(false);
+    setCommandPaletteState((prev) =>
+      prev.open && prev.mode === 'all' ? { open: false, mode: 'all' } : { open: true, mode: 'all' },
+    );
+    return true;
+  }, shortcutOptions);
+  useAppShortcut('command-palette-commands', () => {
+    setShortcutCheatSheetOpen(false);
+    setCommandPaletteState((prev) =>
+      prev.open && prev.mode === 'commands'
+        ? { open: false, mode: 'commands' }
+        : { open: true, mode: 'commands' },
+    );
+    return true;
+  }, shortcutOptions);
+  useAppShortcut(
+    'shortcut-cheatsheet',
+    () => {
+      setCommandPaletteState((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setShortcutCheatSheetOpen((prev) => !prev);
+      return true;
+    },
+    editorShortcutOptions,
+  );
   useAppShortcut('session-prev', () => {
     requestSessionSwitch('previous');
     return true;
@@ -1535,7 +1583,7 @@ function MainLayoutContent() {
     if (!rightSidebarAvailable) return false;
     return dispatchInputDeviceAction({ type: 'command', commandId: 'toggleReviewTab' });
   }, editorShortcutOptions);
-  useAppShortcut('open-file-browser', () => {
+  const handleToggleFileBrowser = useCallback(() => {
     const [pathname, rawSearch = ''] = currentPathRef.current.split('?');
     const filesMatch = matchPath('/cc-agent/files/:sessionId', pathname);
     if (filesMatch?.params.sessionId) {
@@ -1551,11 +1599,48 @@ function MainLayoutContent() {
       : '';
     navigate(`/cc-agent/files/${encodeURIComponent(sessionId)}${query}`);
     return true;
-  }, shortcutOptions);
+  }, [navigate]);
+  useAppShortcut('open-file-browser', handleToggleFileBrowser, shortcutOptions);
+  useAppShortcut('switch-split-pane', () =>
+    dispatchDesktopShortcutCommand({ type: 'switch-split-pane' }), shortcutOptions);
   useAppShortcut('open-browser-tab', () => {
     if (!rightSidebarAvailable) return false;
     return dispatchInputDeviceAction({ type: 'command', commandId: 'openBrowserTab' });
   }, shortcutOptions);
+
+  useEffect(() => {
+    return subscribeDesktopShortcutCommand((command) => {
+      if (isAppInteractionLocked()) return false;
+      switch (command.type) {
+        case 'open-command-palette':
+          setShortcutCheatSheetOpen(false);
+          setCommandPaletteState({ open: true, mode: command.mode });
+          return true;
+        case 'open-shortcut-cheatsheet':
+          setCommandPaletteState((prev) => (prev.open ? { ...prev, open: false } : prev));
+          setShortcutCheatSheetOpen(true);
+          return true;
+        case 'open-file-browser':
+          return handleToggleFileBrowser();
+        case 'search-tasks':
+          if (command.afterExpand || !expandInboxSidebar()) return false;
+          window.setTimeout(
+            () => dispatchDesktopShortcutCommand({ type: 'search-tasks', afterExpand: true }),
+            0,
+          );
+          return true;
+        case 'reveal-project': {
+          const path = currentPathRef.current;
+          if (!path.startsWith('/cc-agent') || path.startsWith('/cc-agent/files/')) navigate('/cc-agent');
+          expandInboxSidebar();
+          requestProjectFocus(command.projectKey);
+          return true;
+        }
+        default:
+          return false;
+      }
+    }, { priority: 'primary' });
+  }, [expandInboxSidebar, handleToggleFileBrowser, navigate]);
 
   useEffect(() => {
     return subscribeWorkLouderCodexAction((action) => {
@@ -1807,6 +1892,7 @@ function MainLayoutContent() {
             isSidebarCollapsed={isSidebarCollapsed}
             onToggleSidebar={handleToggleSidebar}
             peekTriggerProps={sidebarPeek.triggerProps}
+            browseHistory={browseHistory}
           />
         )}
         {/* 布局树引擎:聊天主区与工具面板的**顺序与在场**改由
@@ -2084,6 +2170,24 @@ function MainLayoutContent() {
       <BrowserWebviewPool />
       {/* 实际存在内联提示（含伙伴 / 折叠态）时组件自行退让，其余页面保留兜底。 */}
       <ControlledBanner />
+      {commandPaletteState.open && !isAppInteractionLocked() && (
+        <Suspense fallback={null}>
+          <CommandPaletteDialog
+            open
+            mode={commandPaletteState.mode}
+            activeSessionId={rightSidebarSessionId}
+            onClose={() => setCommandPaletteState((prev) => ({ ...prev, open: false }))}
+          />
+        </Suspense>
+      )}
+      {shortcutCheatSheetOpen && !isAppInteractionLocked() && (
+        <Suspense fallback={null}>
+          <ShortcutCheatSheetDialog
+            open
+            onClose={() => setShortcutCheatSheetOpen(false)}
+          />
+        </Suspense>
+      )}
     </FeatureSidebarSlotProvider>
   );
 }

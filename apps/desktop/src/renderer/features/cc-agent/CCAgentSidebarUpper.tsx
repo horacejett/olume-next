@@ -135,7 +135,7 @@ import {
   useSessionAttentionKindsWithOrcaLeads,
 } from './lib/orcaLeadWorkerAttention';
 import { patchDraft as patchNewMakerDraft } from '@/state/newMakerDraft';
-import { consumePendingProjectFocus, usePendingProjectFocus } from '@/state/pendingProjectFocus';
+import { useSidebarProjectFocus } from './hooks/useSidebarProjectFocus';
 import {
   requestConversationSearch,
   useConversationSearchRequest,
@@ -309,7 +309,6 @@ import {
 } from '@/features/device-link/remoteProjectsStore';
 import {
   selectVisibleSessions,
-  setSelectedMachineIdTransient,
   MACHINE_ALL,
   MACHINE_LOCAL,
 } from '@/features/device-link/selectedMachineStore';
@@ -1749,59 +1748,16 @@ function ExpandedView({
     [projectUniverse.projects],
   );
 
-  /* ---- cindy://project/<workingDir>(历史 xdt-maker:// 同)深度链接消费 ----
-   * MainLayout 在收到 deep-link payload 后调 requestProjectFocus(workingDir),
-   * 这里订阅 pending 信号, 等 sessions 加载到位再决定 expand / scroll / toast。
-   *
-   * 等待时序: sessions 还在 fetch (isLoading=true) 时不动作, effect 在
-   * groups.projects 变化时会再跑一次。loaded 之后:
-   *   - workingDir 命中 → collapse.expand + scrollIntoView + consume
-   *   - 不命中但被机器切换栏过滤掉了 → 先回落「所有」再判定(不消费,等 effect 重跑)
-   *   - 仍不命中 → toast 提示 + consume(避免 effect 循环)
-   */
-  const pendingFocus = usePendingProjectFocus();
-  const isLoadingSessions = sessionsHook.isLoading;
-  useEffect(() => {
-    if (!pendingFocus) return;
-    if (isLoadingSessions) return; // 等首次加载完
-    const targetDir = pendingFocus.workingDir;
-    const targetKey = normalizeProjectKey(targetDir) ?? `local:${targetDir}`;
-    const representativeKey = findProjectRepresentativeKey(
-      groupsWithPinnedProjects.projects,
-      targetKey,
-      localPlatform,
-    );
-    if (representativeKey) {
-      collapse.expand(representativeKey);
-      // RAF 等 expand 触发的 re-render 完成 (project header DOM 在折叠态下已渲染,
-      // 这里 RAF 主要给"刚 mount"的场景一帧时间让 querySelector 拿到节点)。
-      requestAnimationFrame(() => {
-        const node = document.querySelector(
-          `[data-project-workingdir="${CSS.escape(representativeKey)}"]`,
-        );
-        if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      });
-    } else if (selectedMachineId !== MACHINE_ALL) {
-      // 目标项目可能在别的机器 / 本机,被机器切换栏过滤掉了 —— 深链是「跳到这个项目」的明确意图,
-      // 应越过当前过滤:回落「所有」让它重新可见,**不消费**;selectedMachineId 变 → groups.projects
-      // 重算 → 本 effect 重跑,这次命中就 expand+scroll,真不存在才走下面的 toast 分支。
-      // 走 Transient(只改内存不落盘):这是系统性回落、不是用户对勾选集的表态,
-      // 不能把用户持久化的机器多选集永久冲掉(重启后仍恢复原勾选)。
-      setSelectedMachineIdTransient(MACHINE_ALL);
-      return;
-    } else {
-      toast.warning(t('ccAgent.sidebar.deepLink.projectNotFound'));
-    }
-    consumePendingProjectFocus();
-  }, [
-    pendingFocus,
-    groupsWithPinnedProjects.projects,
-    collapse,
-    isLoadingSessions,
-    localPlatform,
+  const sidebarScrollRef = useRef<HTMLDivElement>(null);
+  useSidebarProjectFocus({
+    projects: groupsWithPinnedProjects.projects,
+    projectKeyScope: localPlatform,
+    expand: collapse.expand,
+    sidebarScrollRef,
     selectedMachineId,
-    t,
-  ]);
+    isLoadingSessions: sessionsHook.isLoading,
+    isLoadingSidebarSessions,
+  });
 
   /* ---- 自动展开：首条消息把 session 从未分类挪进 Project 时，
    *      若目标 Project 当前折叠，幂等展开它，避免新会话视觉上"消失"。
@@ -2271,7 +2227,6 @@ function ExpandedView({
   const selectionAnchorSessionIdRef = useRef(selectionAnchorSessionId);
   selectionAnchorSessionIdRef.current = selectionAnchorSessionId;
   const [bulkActionPending, setBulkActionPending] = useState<BulkSessionAction | null>(null);
-  const sidebarScrollRef = useRef<HTMLDivElement>(null);
   /**
    * 顶部溢出渐隐(2026-08-12 用户反馈):滚动后列表首行会紧贴固定的「新建」被硬切,
    * 露出半截字。**只在真的滚动了才启用**——未滚动时不加 mask,首行 hover 胶囊 /

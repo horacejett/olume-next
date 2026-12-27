@@ -34,7 +34,31 @@ export interface AppShortcutCombo {
  */
 export type AppShortcutScope = 'app' | 'workdir-doc' | 'browser' | 'composer';
 
+export type AppShortcutGroup =
+  | 'navigation'
+  | 'task'
+  | 'composer'
+  | 'workspace'
+  | 'document'
+  | 'browser';
+
+export const APP_SHORTCUT_GROUPS: readonly AppShortcutGroup[] = [
+  'navigation',
+  'task',
+  'composer',
+  'workspace',
+  'document',
+  'browser',
+];
+
 export const APP_SHORTCUT_IDS = [
+  'command-palette',
+  'command-palette-commands',
+  'shortcut-cheatsheet',
+  'session-history-back',
+  'session-history-forward',
+  'switch-split-pane',
+
   'toggle-sidebar',
   'open-settings',
   'new-maker',
@@ -113,6 +137,7 @@ export const SWITCH_SESSION_SHORTCUT_IDS = [
 export interface AppShortcutDefinition {
   id: AppShortcutId;
   scope: AppShortcutScope;
+  group: AppShortcutGroup;
   /** i18n key: settings.shortcuts.items.<id>.label */
   labelKey: string;
   /** i18n key: settings.shortcuts.items.<id>.description (设置页条目说明) */
@@ -169,8 +194,68 @@ function modCombo(code: string, platform: string, extra: ComboModifiers = {}): A
 // 命令行 → 查找 → 缩放 → 浏览器)。hiddenInSettings 项不展示但仍正常生效。
 export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
+    id: 'command-palette',
+    scope: 'app',
+    group: 'navigation',
+    labelKey: 'settings.shortcuts.items.command-palette.label',
+    descriptionKey: 'settings.shortcuts.items.command-palette.description',
+    rebindable: true,
+    yieldsToUserBindings: true,
+    getDefaultCombos: (platform) => [modCombo('KeyK', platform)],
+  },
+  {
+    id: 'command-palette-commands',
+    scope: 'app',
+    group: 'navigation',
+    labelKey: 'settings.shortcuts.items.command-palette-commands.label',
+    descriptionKey: 'settings.shortcuts.items.command-palette-commands.description',
+    rebindable: true,
+    yieldsToUserBindings: true,
+    getDefaultCombos: (platform) => [modCombo('KeyP', platform, { shift: true })],
+  },
+  {
+    id: 'shortcut-cheatsheet',
+    scope: 'app',
+    group: 'navigation',
+    labelKey: 'settings.shortcuts.items.shortcut-cheatsheet.label',
+    descriptionKey: 'settings.shortcuts.items.shortcut-cheatsheet.description',
+    rebindable: true,
+    yieldsToUserBindings: true,
+    getDefaultCombos: (platform) => [modCombo('Slash', platform)],
+  },
+  {
+    id: 'session-history-back',
+    scope: 'app',
+    group: 'navigation',
+    labelKey: 'settings.shortcuts.items.session-history-back.label',
+    descriptionKey: 'settings.shortcuts.items.session-history-back.description',
+    rebindable: true,
+    yieldsToUserBindings: true,
+    getDefaultCombos: (platform) => [modCombo('BracketLeft', platform)],
+  },
+  {
+    id: 'session-history-forward',
+    scope: 'app',
+    group: 'navigation',
+    labelKey: 'settings.shortcuts.items.session-history-forward.label',
+    descriptionKey: 'settings.shortcuts.items.session-history-forward.description',
+    rebindable: true,
+    yieldsToUserBindings: true,
+    getDefaultCombos: (platform) => [modCombo('BracketRight', platform)],
+  },
+  {
+    id: 'switch-split-pane',
+    scope: 'app',
+    group: 'workspace',
+    labelKey: 'settings.shortcuts.items.switch-split-pane.label',
+    descriptionKey: 'settings.shortcuts.items.switch-split-pane.description',
+    rebindable: true,
+    getDefaultCombos: () => [],
+  },
+  {
     id: 'new-maker',
     scope: 'app',
+    group: 'navigation',
     labelKey: 'settings.shortcuts.items.new-maker.label',
     descriptionKey: 'settings.shortcuts.items.new-maker.description',
     rebindable: true,
@@ -180,6 +265,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'toggle-sidebar',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.toggle-sidebar.label',
     descriptionKey: 'settings.shortcuts.items.toggle-sidebar.description',
     rebindable: true,
@@ -188,6 +274,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'toggle-inbox',
     scope: 'app',
+    group: 'navigation',
     labelKey: 'settings.shortcuts.items.toggle-inbox.label',
     descriptionKey: 'settings.shortcuts.items.toggle-inbox.description',
     rebindable: true,
@@ -197,6 +284,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'session-next-attention',
     scope: 'app',
+    group: 'navigation',
     labelKey: 'settings.shortcuts.items.session-next-attention.label',
     descriptionKey: 'settings.shortcuts.items.session-next-attention.description',
     rebindable: true,
@@ -206,6 +294,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'archive-or-complete-task',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.archive-or-complete-task.label',
     descriptionKey: 'settings.shortcuts.items.archive-or-complete-task.description',
     rebindable: true,
@@ -215,6 +304,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'snooze-task',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.snooze-task.label',
     descriptionKey: 'settings.shortcuts.items.snooze-task.description',
     rebindable: true,
@@ -224,6 +314,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'search-tasks',
     scope: 'app',
+    group: 'navigation',
     labelKey: 'settings.shortcuts.items.search-tasks.label',
     descriptionKey: 'settings.shortcuts.items.search-tasks.description',
     rebindable: true,
@@ -233,6 +324,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'open-file-browser',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.open-file-browser.label',
     descriptionKey: 'settings.shortcuts.items.open-file-browser.description',
     rebindable: true,
@@ -242,6 +334,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'session-prev',
     scope: 'app',
+    group: 'navigation',
     labelKey: 'settings.shortcuts.items.session-prev.label',
     descriptionKey: 'settings.shortcuts.items.session-prev.description',
     rebindable: true,
@@ -251,6 +344,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'session-next',
     scope: 'app',
+    group: 'navigation',
     labelKey: 'settings.shortcuts.items.session-next.label',
     descriptionKey: 'settings.shortcuts.items.session-next.description',
     rebindable: true,
@@ -260,6 +354,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'edit-task-tags',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.edit-task-tags.label',
     descriptionKey: 'settings.shortcuts.items.edit-task-tags.description',
     rebindable: true,
@@ -269,6 +364,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'delete-task',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.delete-task.label',
     descriptionKey: 'settings.shortcuts.items.delete-task.description',
     rebindable: true,
@@ -278,6 +374,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'toggle-task-pin',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.toggle-task-pin.label',
     descriptionKey: 'settings.shortcuts.items.toggle-task-pin.description',
     rebindable: true,
@@ -286,6 +383,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'rename-task',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.rename-task.label',
     descriptionKey: 'settings.shortcuts.items.rename-task.description',
     rebindable: true,
@@ -294,6 +392,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'copy-session-link',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.copy-session-link.label',
     descriptionKey: 'settings.shortcuts.items.copy-session-link.description',
     rebindable: true,
@@ -302,6 +401,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'fork-task',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.fork-task.label',
     descriptionKey: 'settings.shortcuts.items.fork-task.description',
     rebindable: true,
@@ -310,6 +410,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'copy-conversation-markdown',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.copy-conversation-markdown.label',
     descriptionKey: 'settings.shortcuts.items.copy-conversation-markdown.description',
     rebindable: true,
@@ -318,6 +419,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'open-task-new-window',
     scope: 'app',
+    group: 'task',
     labelKey: 'settings.shortcuts.items.open-task-new-window.label',
     descriptionKey: 'settings.shortcuts.items.open-task-new-window.description',
     rebindable: true,
@@ -326,6 +428,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'focus-composer',
     scope: 'app',
+    group: 'composer',
     labelKey: 'settings.shortcuts.items.focus-composer.label',
     descriptionKey: 'settings.shortcuts.items.focus-composer.description',
     rebindable: true,
@@ -335,6 +438,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'open-model-picker',
     scope: 'app',
+    group: 'composer',
     labelKey: 'settings.shortcuts.items.open-model-picker.label',
     descriptionKey: 'settings.shortcuts.items.open-model-picker.description',
     rebindable: true,
@@ -344,6 +448,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'toggle-plan-mode',
     scope: 'app',
+    group: 'composer',
     labelKey: 'settings.shortcuts.items.toggle-plan-mode.label',
     descriptionKey: 'settings.shortcuts.items.toggle-plan-mode.description',
     rebindable: true,
@@ -352,6 +457,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'toggle-fast-mode',
     scope: 'app',
+    group: 'composer',
     labelKey: 'settings.shortcuts.items.toggle-fast-mode.label',
     descriptionKey: 'settings.shortcuts.items.toggle-fast-mode.description',
     rebindable: true,
@@ -360,6 +466,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'increase-reasoning-effort',
     scope: 'app',
+    group: 'composer',
     labelKey: 'settings.shortcuts.items.increase-reasoning-effort.label',
     descriptionKey: 'settings.shortcuts.items.increase-reasoning-effort.description',
     rebindable: true,
@@ -368,6 +475,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'decrease-reasoning-effort',
     scope: 'app',
+    group: 'composer',
     labelKey: 'settings.shortcuts.items.decrease-reasoning-effort.label',
     descriptionKey: 'settings.shortcuts.items.decrease-reasoning-effort.description',
     rebindable: true,
@@ -376,6 +484,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'toggle-right-sidebar',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.toggle-right-sidebar.label',
     descriptionKey: 'settings.shortcuts.items.toggle-right-sidebar.description',
     rebindable: true,
@@ -385,6 +494,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'toggle-review-tab',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.toggle-review-tab.label',
     descriptionKey: 'settings.shortcuts.items.toggle-review-tab.description',
     rebindable: true,
@@ -394,6 +504,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'open-browser-tab',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.open-browser-tab.label',
     descriptionKey: 'settings.shortcuts.items.open-browser-tab.description',
     rebindable: true,
@@ -402,6 +513,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'away-guard',
     scope: 'app',
+    group: 'navigation',
     labelKey: 'settings.shortcuts.items.away-guard.label',
     descriptionKey: 'settings.shortcuts.items.away-guard.description',
     rebindable: true,
@@ -412,6 +524,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'cycle-permission-mode',
     scope: 'composer',
+    group: 'composer',
     labelKey: 'settings.shortcuts.items.cycle-permission-mode.label',
     descriptionKey: 'settings.shortcuts.items.cycle-permission-mode.description',
     rebindable: true,
@@ -427,6 +540,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'close-tab-or-window',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.close-tab-or-window.label',
     descriptionKey: 'settings.shortcuts.items.close-tab-or-window.description',
     rebindable: false,
@@ -436,6 +550,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'right-tab-prev',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.right-tab-prev.label',
     descriptionKey: 'settings.shortcuts.items.right-tab-prev.description',
     rebindable: true,
@@ -447,6 +562,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'right-tab-next',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.right-tab-next.label',
     descriptionKey: 'settings.shortcuts.items.right-tab-next.description',
     rebindable: true,
@@ -458,6 +574,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'open-terminal',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.open-terminal.label',
     descriptionKey: 'settings.shortcuts.items.open-terminal.description',
     rebindable: true,
@@ -467,6 +584,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'open-settings',
     scope: 'app',
+    group: 'navigation',
     labelKey: 'settings.shortcuts.items.open-settings.label',
     descriptionKey: 'settings.shortcuts.items.open-settings.description',
     rebindable: true,
@@ -478,6 +596,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'find-in-page',
     scope: 'app',
+    group: 'document',
     labelKey: 'settings.shortcuts.items.find-in-page.label',
     descriptionKey: 'settings.shortcuts.items.find-in-page.description',
     rebindable: true,
@@ -486,6 +605,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'search-in-project',
     scope: 'workdir-doc',
+    group: 'document',
     labelKey: 'settings.shortcuts.items.search-in-project.label',
     descriptionKey: 'settings.shortcuts.items.search-in-project.description',
     rebindable: true,
@@ -495,6 +615,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'save-file',
     scope: 'workdir-doc',
+    group: 'document',
     labelKey: 'settings.shortcuts.items.save-file.label',
     descriptionKey: 'settings.shortcuts.items.save-file.description',
     rebindable: true,
@@ -507,6 +628,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'zoom-in',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.zoom-in.label',
     descriptionKey: 'settings.shortcuts.items.zoom-in.description',
     rebindable: true,
@@ -520,6 +642,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'zoom-out',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.zoom-out.label',
     descriptionKey: 'settings.shortcuts.items.zoom-out.description',
     rebindable: true,
@@ -532,6 +655,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'zoom-reset',
     scope: 'app',
+    group: 'workspace',
     labelKey: 'settings.shortcuts.items.zoom-reset.label',
     descriptionKey: 'settings.shortcuts.items.zoom-reset.description',
     rebindable: true,
@@ -544,6 +668,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'browser-focus-url',
     scope: 'browser',
+    group: 'browser',
     labelKey: 'settings.shortcuts.items.browser-focus-url.label',
     descriptionKey: 'settings.shortcuts.items.browser-focus-url.description',
     rebindable: true,
@@ -552,6 +677,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'browser-back',
     scope: 'browser',
+    group: 'browser',
     labelKey: 'settings.shortcuts.items.browser-back.label',
     descriptionKey: 'settings.shortcuts.items.browser-back.description',
     rebindable: true,
@@ -560,6 +686,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'browser-forward',
     scope: 'browser',
+    group: 'browser',
     labelKey: 'settings.shortcuts.items.browser-forward.label',
     descriptionKey: 'settings.shortcuts.items.browser-forward.description',
     rebindable: true,
@@ -568,6 +695,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
   {
     id: 'browser-reload',
     scope: 'browser',
+    group: 'browser',
     labelKey: 'settings.shortcuts.items.browser-reload.label',
     descriptionKey: 'settings.shortcuts.items.browser-reload.description',
     rebindable: true,
@@ -580,6 +708,7 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
     (id, index): AppShortcutDefinition => ({
       id,
       scope: 'app',
+      group: 'navigation',
       labelKey: `settings.shortcuts.items.${id}.label`,
       descriptionKey: `settings.shortcuts.items.${id}.description`,
       rebindable: true,
@@ -904,31 +1033,187 @@ const DISPLAY_KEY_LABELS: Record<string, string> = {
   Numpad0: 'Num 0',
 };
 
-/**
- * 跨平台显示格式化: mac 用 ⌃⌥⇧⌘ 无分隔符 (Apple 惯例顺序), 其它平台
- * Ctrl+Alt+Shift+Meta+Key。与 RolePillDropdown 既有的 '⌘N' / 'Ctrl+N' 呈现一致。
- */
-export function formatAppShortcutCombo(comboValue: AppShortcutCombo, platform: string): string {
-  const keyLabel = displayKeyForCode(comboValue.code, comboValue.key);
-  if (platform === 'darwin') {
-    const parts: string[] = [];
-    if (comboValue.ctrl) parts.push('⌃');
-    if (comboValue.alt) parts.push('⌥');
-    if (comboValue.shift) parts.push('⇧');
-    if (comboValue.meta) parts.push('⌘');
-    parts.push(keyLabel);
-    return parts.join('');
-  }
-  const parts: string[] = [];
-  if (comboValue.ctrl) parts.push('Ctrl');
-  if (comboValue.alt) parts.push('Alt');
-  if (comboValue.shift) parts.push('Shift');
-  if (comboValue.meta) parts.push('Meta');
-  parts.push(keyLabel);
-  return parts.join('+');
+export interface ShortcutKeyToken {
+  label: string;
+  isSymbol: boolean;
 }
 
-function displayKeyForCode(code: string, key?: string): string {
+export type AppShortcutModifiers = Pick<AppShortcutCombo, 'ctrl' | 'alt' | 'shift' | 'meta'>;
+
+const SYMBOL_KEY_LABELS = new Set(['⌃', '⌥', '⇧', '⌘', '⌫', '↑', '↓', '←', '→']);
+
+export function tokenizeAppShortcutModifiers(
+  modifiers: AppShortcutModifiers,
+  platform: string,
+): ShortcutKeyToken[] {
+  const isMac = platform === 'darwin';
+  const defs: ReadonlyArray<[boolean, string]> = isMac
+    ? [
+        [modifiers.ctrl, '⌃'],
+        [modifiers.alt, '⌥'],
+        [modifiers.shift, '⇧'],
+        [modifiers.meta, '⌘'],
+      ]
+    : [
+        [modifiers.ctrl, 'Ctrl'],
+        [modifiers.alt, 'Alt'],
+        [modifiers.shift, 'Shift'],
+        [modifiers.meta, 'Meta'],
+      ];
+  return defs.filter(([active]) => active).map(([, label]) => ({ label, isSymbol: isMac }));
+}
+
+export function tokenizeAppShortcutCombo(
+  comboValue: AppShortcutCombo,
+  platform: string,
+): ShortcutKeyToken[] {
+  const keyLabel = displayKeyForCode(comboValue.code, comboValue.key, platform);
+  return [
+    ...tokenizeAppShortcutModifiers(comboValue, platform),
+    { label: keyLabel, isSymbol: SYMBOL_KEY_LABELS.has(keyLabel) },
+  ];
+}
+
+export function formatAppShortcutCombo(comboValue: AppShortcutCombo, platform: string): string {
+  const labels = tokenizeAppShortcutCombo(comboValue, platform).map((token) => token.label);
+  return platform === 'darwin' ? labels.join('') : labels.join('+');
+}
+
+const CODE_SEARCH_ALIASES: Record<string, readonly string[]> = {
+  Period: ['dot'],
+  Backquote: ['backtick'],
+  Equal: ['+', 'plus'],
+  Enter: ['return'],
+  Escape: ['esc'],
+  Backspace: ['delete'],
+  Delete: ['del'],
+  ArrowUp: ['up'],
+  ArrowDown: ['down'],
+  ArrowLeft: ['left'],
+  ArrowRight: ['right'],
+  PageUp: ['pgup'],
+  PageDown: ['pgdn'],
+  NumpadAdd: ['num+', '+'],
+  NumpadSubtract: ['num-', '-'],
+  Numpad0: ['num0', '0'],
+};
+
+const MODIFIER_QUERY_ALIAS_MAP: ReadonlyMap<string, keyof AppShortcutModifiers> = new Map([
+  ['cmd', 'meta'],
+  ['command', 'meta'],
+  ['meta', 'meta'],
+  ['super', 'meta'],
+  ['win', 'meta'],
+  ['⌘', 'meta'],
+  ['ctrl', 'ctrl'],
+  ['control', 'ctrl'],
+  ['⌃', 'ctrl'],
+  ['alt', 'alt'],
+  ['opt', 'alt'],
+  ['option', 'alt'],
+  ['⌥', 'alt'],
+  ['shift', 'shift'],
+  ['⇧', 'shift'],
+]);
+
+const MAC_MODIFIER_GLYPH_CHARS = new Set(['⌃', '⌥', '⇧', '⌘']);
+
+function parseShortcutQueryTokens(rawQuery: string): string[] {
+  const normalized = rawQuery.trim().toLowerCase();
+  if (!normalized) return [];
+  const rawSegs = normalized.split(/\s+/).filter(Boolean);
+  const tokens: string[] = [];
+
+  for (let i = 0; i < rawSegs.length; i += 1) {
+    let seg = rawSegs[i];
+    if (
+      seg === '+' &&
+      i > 0 &&
+      i < rawSegs.length - 1 &&
+      MODIFIER_QUERY_ALIAS_MAP.has(rawSegs[i - 1])
+    ) {
+      continue;
+    }
+    while (seg.length > 0 && MAC_MODIFIER_GLYPH_CHARS.has(seg[0])) {
+      tokens.push(seg[0]);
+      seg = seg.slice(1);
+    }
+    while (seg.length > 1) {
+      const plusIdx = seg.indexOf('+');
+      if (plusIdx <= 0) break;
+      const prefix = seg.slice(0, plusIdx);
+      if (!MODIFIER_QUERY_ALIAS_MAP.has(prefix)) break;
+      tokens.push(prefix);
+      seg = seg.slice(plusIdx + 1);
+    }
+    if (seg) tokens.push(seg);
+  }
+  return tokens;
+}
+
+function getComboKeySearchTokens(comboValue: AppShortcutCombo, platform: string): Set<string> {
+  const tokens = new Set<string>();
+  tokens.add(displayKeyForCode(comboValue.code, comboValue.key, platform).toLowerCase());
+  if (!/^(?:Key|Digit)/.test(comboValue.code)) {
+    tokens.add(comboValue.code.toLowerCase());
+  }
+  if (comboValue.key && comboValue.key.length === 1 && comboValue.key !== ' ') {
+    tokens.add(comboValue.key.toLowerCase());
+  }
+  const aliases = CODE_SEARCH_ALIASES[comboValue.code];
+  if (aliases) {
+    for (const alias of aliases) tokens.add(alias);
+  }
+  return tokens;
+}
+
+export function matchesAppShortcutComboQuery(
+  comboValue: AppShortcutCombo,
+  query: string,
+  platform: string,
+): boolean {
+  const tokens = parseShortcutQueryTokens(query);
+  if (tokens.length === 0) return false;
+
+  const requiredMods = new Set<keyof AppShortcutModifiers>();
+  const keyTerms: string[] = [];
+  for (const token of tokens) {
+    const mod = MODIFIER_QUERY_ALIAS_MAP.get(token);
+    if (mod) requiredMods.add(mod);
+    else keyTerms.push(token);
+  }
+
+  for (const mod of requiredMods) {
+    if (!comboValue[mod]) return false;
+  }
+  if (keyTerms.length === 0) return requiredMods.size > 0;
+
+  const keyTokens = getComboKeySearchTokens(comboValue, platform);
+  return keyTerms.every((term) => {
+    if (term.length === 1) return keyTokens.has(term);
+    for (const candidate of keyTokens) {
+      if (candidate === term || candidate.startsWith(term)) return true;
+    }
+    return false;
+  });
+}
+
+export function matchesAppShortcutSearch(
+  query: string,
+  textHaystack: string,
+  combos: readonly AppShortcutCombo[],
+  platform: string,
+): boolean {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return true;
+  const terms = normalized.split(/\s+/).filter(Boolean);
+  const lowerText = textHaystack.toLowerCase();
+  if (terms.every((term) => lowerText.includes(term))) return true;
+  return combos.some((comboValue) => matchesAppShortcutComboQuery(comboValue, normalized, platform));
+}
+
+function displayKeyForCode(code: string, key?: string, platform?: string): string {
+  if (code === 'Backspace' && platform === 'darwin') return '⌫';
   const explicit = DISPLAY_KEY_LABELS[code];
   if (explicit) return explicit;
   const letter = code.match(/^Key([A-Z])$/)?.[1];
@@ -939,10 +1224,6 @@ function displayKeyForCode(code: string, key?: string): string {
   if (key && key.length === 1 && key !== ' ') return key.toUpperCase();
   return key || code;
 }
-
-// ---------------------------------------------------------------------------
-// 录制与合法性
-// ---------------------------------------------------------------------------
 
 const MODIFIER_CODES = new Set([
   'AltLeft',

@@ -459,6 +459,9 @@ export function SessionContentHeader({
     return subscribeDesktopShortcutCommand((command) => {
       if (!isCurrentTaskOwner()) return false;
       switch (command.type) {
+        case 'copy-session-link':
+          void handleCopyDeepLink();
+          return true;
         case 'rename-task':
           startEdit();
           return true;
@@ -479,7 +482,7 @@ export function SessionContentHeader({
     });
   }, [
     canUseTaskShortcuts, isCurrentTaskOwner, startEdit, remoteWritesBlocked,
-    showRemoteWriteBlockedToast, handleDelete, isEmpty, handleOpenInNewWindow,
+    showRemoteWriteBlockedToast, handleDelete, isEmpty, handleOpenInNewWindow, handleCopyDeepLink,
   ]);
 
   const projectDirectory = sessionProjectDirectory(session);

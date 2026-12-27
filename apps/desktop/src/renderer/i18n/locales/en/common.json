@@ -225,6 +225,44 @@
     "close": "Close"
   },
   "shortcuts": {
+    "palette": {
+      "title": "Command Palette",
+      "placeholder": "Search sessions and projects, or type > for commands…",
+      "projectTasksPlaceholder": "Search sessions in {{project}}…",
+      "commandsPlaceholder": "Type a command to run…",
+      "empty": "No matching sessions or commands",
+      "emptyProjects": "No matching projects",
+      "emptyProjectTasks": "No matching sessions in this project",
+      "completeTask": "Complete current session",
+      "archiveTask": "Archive current session",
+      "openShortcutSettings": "Customize keyboard shortcuts",
+      "openAutomations": "Open Automations",
+      "openSkills": "Open Skills",
+      "projectTaskCount_one": "{{count}} session",
+      "projectTaskCount_other": "{{count}} sessions",
+      "exitProject": "Leave project {{project}}",
+      "openProject": "Show sessions in {{project}}",
+      "prefixHint": "Type > for commands, @ for projects",
+      "footerNavigate": "Navigate",
+      "footerRun": "Run",
+      "footerLocateProject": "Locate project",
+      "footerOpenProject": "Show sessions",
+      "footerBack": "Back",
+      "footerClose": "Close",
+      "footerSwitchStatus": "Switch",
+      "sections": {
+        "projects": "Projects",
+        "tasks": "Sessions",
+        "commands": "Commands"
+      }
+    },
+    "cheatsheet": {
+      "title": "Keyboard Shortcuts",
+      "customize": "Customize shortcuts",
+      "searchPlaceholder": "Filter shortcuts…",
+      "empty": "No shortcuts match your filter",
+      "hint": "Unset commands appear when you search for them or in Settings > Keyboard Shortcuts."
+    },
     "toast": {
       "taskArchived": "Session archived",
       "taskMarkedDone": "Marked as read for this round",
@@ -7104,7 +7142,45 @@
         "composerVoiceConflict": "Conflicts with the voice input shortcut. Change either the composer send shortcut or the voice input shortcut.",
         "menuAccelerator": "This combination cannot be registered as a menu shortcut"
       },
+      "groups": {
+        "navigation": "Navigation & Command Palette",
+        "task": "Session Actions",
+        "composer": "Composer & Model",
+        "workspace": "Workspace & Panels",
+        "document": "Documents & Editing",
+        "browser": "Built-in Browser",
+        "companions": "Buddies"
+      },
+      "quickSwitchRange": {
+        "label": "Quick switch to visible sessions 1–9",
+        "description": "Hold Mod to show sidebar slot badges; expand to customize or clear individual slots",
+        "slot": "Session {{index}}"
+      },
       "items": {
+        "command-palette": {
+          "label": "Command palette",
+          "description": "Quickly jump to sessions or run commands; type > to show commands only"
+        },
+        "command-palette-commands": {
+          "label": "Run command",
+          "description": "Open the command palette directly in command mode"
+        },
+        "shortcut-cheatsheet": {
+          "label": "Keyboard shortcut cheatsheet",
+          "description": "Show a quick reference overlay of all active shortcuts"
+        },
+        "session-history-back": {
+          "label": "Previous session",
+          "description": "Go back to the session you viewed before"
+        },
+        "session-history-forward": {
+          "label": "Next session",
+          "description": "Go forward to the session you viewed next"
+        },
+        "switch-split-pane": {
+          "label": "Switch split pane",
+          "description": "Move focus to the next pane when multiple sessions are split side by side"
+        },
         "copy-session-link": {
           "label": "Copy session link",
           "description": "Copy the link to the open session"
@@ -9565,6 +9641,10 @@
     "unclassified": "Unclassified"
   },
   "titleBar": {
+    "historyBack": "Back to previous session",
+    "historyForward": "Forward to next session",
+    "historyBackUnavailable": "No previous session",
+    "historyForwardUnavailable": "No next session",
     "menu": "Menu",
     "minimize": "Minimize",
     "maximizeOrRestore": "Maximize or Restore Window",

@@ -46,12 +46,12 @@ describe('splitGroupDnd', () => {
     expect(isSplitGroupComposerDropTarget(document.createElement('div'))).toBe(false);
   });
 
-  it('只接受 Cindy 任务拖拽 MIME', () => {
+  it('只接受 OLUME 任务拖拽 MIME', () => {
     expect(hasSplitGroupSessionType([SPLIT_GROUP_SESSION_MIME])).toBe(true);
     expect(hasSplitGroupSessionType(['Files', 'text/plain'])).toBe(false);
   });
 
-  it('只写入 Cindy 专用 MIME，避免系统把任务拖拽落成桌面文件', () => {
+  it('只写入 OLUME 专用 MIME，避免系统把任务拖拽落成桌面文件', () => {
     const values = new Map<string, string>();
     const dataTransfer = {
       effectAllowed: 'none',
@@ -68,14 +68,14 @@ describe('splitGroupDnd', () => {
     expect(writeSplitGroupSessionDragData(dataTransfer, ' session-a ')).toBe(true);
     expect(dataTransfer.effectAllowed).toBe('copyMove');
     expect(values.get(SPLIT_GROUP_SESSION_MIME)).toBe('session-a');
-    expect(values.get(SPLIT_GROUP_SESSION_LINK_MIME)).toBe('cindy://session/session-a');
+    expect(values.get(SPLIT_GROUP_SESSION_LINK_MIME)).toBe('olume-next://session/session-a');
     expect(values.has('text/plain')).toBe(false);
     expect(values.has('text/uri-list')).toBe(false);
     expect(
       writeSplitGroupSessionDragData(dataTransfer, 'session-remote', { deviceId: 'device-b' }),
     ).toBe(true);
     expect(values.get(SPLIT_GROUP_SESSION_LINK_MIME)).toBe(
-      'cindy://session/session-remote?device=device-b',
+      'olume-next://session/session-remote?device=device-b',
     );
     expect(writeSplitGroupSessionDragData(dataTransfer, '   ')).toBe(false);
   });

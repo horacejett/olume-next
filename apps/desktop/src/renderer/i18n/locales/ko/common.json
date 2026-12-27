@@ -225,6 +225,44 @@
     "close": "닫기"
   },
   "shortcuts": {
+    "palette": {
+      "title": "명령 팔레트",
+      "placeholder": "작업과 프로젝트를 검색하거나 > 입력으로 명령 실행…",
+      "projectTasksPlaceholder": "{{project}}에서 작업 검색…",
+      "commandsPlaceholder": "실행할 명령 입력…",
+      "empty": "일치하는 작업이나 명령이 없습니다",
+      "emptyProjects": "일치하는 프로젝트가 없습니다",
+      "emptyProjectTasks": "이 프로젝트에 일치하는 작업이 없습니다",
+      "completeTask": "현재 작업 완료",
+      "archiveTask": "현재 작업 보관",
+      "openShortcutSettings": "키보드 단축키 사용자 지정",
+      "openAutomations": "자동화 열기",
+      "openSkills": "스킬 열기",
+      "projectTaskCount_one": "작업 {{count}}개",
+      "projectTaskCount_other": "작업 {{count}}개",
+      "exitProject": "{{project}} 프로젝트에서 나가기",
+      "openProject": "{{project}}의 작업 보기",
+      "prefixHint": "> 입력으로 명령, @ 입력으로 프로젝트 필터",
+      "footerNavigate": "이동",
+      "footerRun": "실행",
+      "footerLocateProject": "프로젝트로 이동",
+      "footerOpenProject": "작업 보기",
+      "footerBack": "뒤로",
+      "footerClose": "닫기",
+      "footerSwitchStatus": "전환",
+      "sections": {
+        "projects": "프로젝트",
+        "tasks": "작업",
+        "commands": "명령"
+      }
+    },
+    "cheatsheet": {
+      "title": "키보드 단축키",
+      "customize": "단축키 설정",
+      "searchPlaceholder": "단축키 필터…",
+      "empty": "일치하는 단축키가 없습니다",
+      "hint": "미설정 명령은 검색하거나 설정 > 키보드 단축키에서 확인할 수 있습니다."
+    },
     "toast": {
       "taskArchived": "작업을 보관했습니다",
       "taskMarkedDone": "이번 라운드를 읽음으로 표시했습니다",
@@ -7073,7 +7111,45 @@
         "composerVoiceConflict": "음성 입력 단축키와 충돌합니다. 메시지 입력의 보내기 단축키 또는 음성 입력 단축키를 변경하세요.",
         "menuAccelerator": "이 조합은 메뉴 단축키로 등록할 수 없습니다"
       },
+      "groups": {
+        "navigation": "탐색 및 명령 팔레트",
+        "task": "작업 동작",
+        "composer": "입력창 및 모델",
+        "workspace": "작업 공간 및 패널",
+        "document": "문서 및 편집",
+        "browser": "내장 브라우저",
+        "companions": "동반자 바로가기"
+      },
+      "quickSwitchRange": {
+        "label": "표시된 작업 1–9로 빠르게 전환",
+        "description": "보조 키를 길게 눌러 번호를 확인하고, 펼쳐서 각 슬롯을 수정하거나 해제할 수 있습니다",
+        "slot": "작업 {{index}}"
+      },
       "items": {
+        "command-palette": {
+          "label": "명령 팔레트 열기",
+          "description": "작업을 빠르게 찾거나 명령을 실행합니다(> 입력 시 명령만 표시)"
+        },
+        "command-palette-commands": {
+          "label": "명령 실행",
+          "description": "명령 모드로 명령 팔레트를 바로 엽니다"
+        },
+        "shortcut-cheatsheet": {
+          "label": "단축키 요약 보기",
+          "description": "현재 활성 단축키를 한눈에 볼 수 있는 오버레이를 엽니다"
+        },
+        "session-history-back": {
+          "label": "이전 작업",
+          "description": "탐색 순서대로 이전에 열었던 작업으로 돌아갑니다"
+        },
+        "session-history-forward": {
+          "label": "다음 작업",
+          "description": "탐색 순서대로 다음에 열었던 작업으로 이동합니다"
+        },
+        "switch-split-pane": {
+          "label": "분할 창 전환",
+          "description": "여러 작업이 분할되어 있을 때 다음 창으로 포커스를 옮깁니다"
+        },
         "copy-session-link": {
           "label": "작업 링크 복사",
           "description": "열려 있는 작업의 링크 복사"
@@ -9533,6 +9609,10 @@
     "unclassified": "미분류"
   },
   "titleBar": {
+    "historyBack": "이전 작업으로 돌아가기",
+    "historyForward": "다음 작업으로 이동",
+    "historyBackUnavailable": "이전 작업이 없습니다",
+    "historyForwardUnavailable": "다음 작업이 없습니다",
     "menu": "메뉴",
     "minimize": "최소화",
     "maximizeOrRestore": "창 최대화 또는 복원",

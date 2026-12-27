@@ -412,7 +412,7 @@ describe('任务收件箱快捷键', () => {
       ['open-model-picker', '⌘.', 'Ctrl+.'],
       ['focus-composer', '⌘J', 'Ctrl+J'],
       ['toggle-right-sidebar', '⇧⌘B', 'Ctrl+Shift+B'],
-      ['delete-task', '⇧⌘Backspace', 'Ctrl+Shift+Backspace'],
+      ['delete-task', '⇧⌘⌫', 'Ctrl+Shift+Backspace'],
       ['session-prev', '⌥↑', 'Alt+↑'],
       ['session-next', '⌥↓', 'Alt+↓'],
       ['search-tasks', '⇧⌘K', 'Ctrl+Shift+K'],

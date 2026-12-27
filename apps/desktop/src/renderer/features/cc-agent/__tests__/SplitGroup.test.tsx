@@ -5,6 +5,7 @@ import { useLayoutEffect } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
+import { dispatchDesktopShortcutCommand } from '@/lib/desktopShortcutCommands';
 import { ApiError } from '@/lib/httpClient';
 import { SplitGroup } from '../SplitGroup';
 import { getSplitPanes, splitGroupStore } from '../splitGroupStore';
@@ -617,6 +618,21 @@ describe('SplitGroup', () => {
     });
 
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('分屏快捷键切到下一个任务，只有一个窗格时不接管', async () => {
+    const first = renderSplitGroup('session-a');
+    expect(dispatchDesktopShortcutCommand({ type: 'switch-split-pane' })).toBe(false);
+    first.unmount();
+    act(() => { splitGroupStore.addSession('session-b', 'session-a', 'right'); });
+    resolveSessionRouteMock.mockResolvedValueOnce('/cc-agent/session-b');
+    const view = renderSplitGroup('session-a');
+    await act(async () => {
+      expect(dispatchDesktopShortcutCommand({ type: 'switch-split-pane' })).toBe(true);
+    });
+    expect(navigateMock).toHaveBeenCalledWith('/cc-agent/session-b');
+    view.unmount();
+    expect(dispatchDesktopShortcutCommand({ type: 'switch-split-pane' })).toBe(false);
   });
 
   it('较早的路由提交不会取消更晚的 pane 聚焦请求', async () => {

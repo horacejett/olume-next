@@ -225,6 +225,44 @@
     "close": "关闭"
   },
   "shortcuts": {
+    "palette": {
+      "title": "命令面板",
+      "placeholder": "搜索任务和项目，或输入 > 运行命令…",
+      "projectTasksPlaceholder": "在 {{project}} 中搜索任务…",
+      "commandsPlaceholder": "输入命令名称…",
+      "empty": "没有匹配的任务或命令",
+      "emptyProjects": "没有匹配的项目",
+      "emptyProjectTasks": "这个项目里没有匹配的任务",
+      "completeTask": "完成当前任务",
+      "archiveTask": "归档当前任务",
+      "openShortcutSettings": "自定义快捷键",
+      "openAutomations": "前往自动化",
+      "openSkills": "前往技能",
+      "projectTaskCount_one": "{{count}} 个任务",
+      "projectTaskCount_other": "{{count}} 个任务",
+      "exitProject": "退出项目 {{project}}",
+      "openProject": "查看 {{project}} 的任务",
+      "prefixHint": "输入 > 筛选命令，@ 筛选项目",
+      "footerNavigate": "选择",
+      "footerRun": "执行",
+      "footerLocateProject": "定位到项目",
+      "footerOpenProject": "查看任务",
+      "footerBack": "返回",
+      "footerClose": "关闭",
+      "footerSwitchStatus": "切换",
+      "sections": {
+        "projects": "项目",
+        "tasks": "任务",
+        "commands": "命令"
+      }
+    },
+    "cheatsheet": {
+      "title": "快捷键速查表",
+      "customize": "自定义快捷键",
+      "searchPlaceholder": "搜索快捷键…",
+      "empty": "没有匹配的快捷键",
+      "hint": "默认未绑定的高级命令可在搜索时查看，或前往「设置 → 键盘快捷键」配置。"
+    },
     "toast": {
       "taskArchived": "已归档当前任务",
       "taskMarkedDone": "本轮已标记为已读",
@@ -7066,7 +7104,45 @@
         "composerVoiceConflict": "与语音输入快捷键冲突，请修改发送或语音输入快捷键。",
         "menuAccelerator": "该组合键无法注册为菜单快捷键"
       },
+      "groups": {
+        "navigation": "导航与命令面板",
+        "task": "任务操作",
+        "composer": "输入框与模型",
+        "workspace": "工作区与面板",
+        "document": "文档与编辑",
+        "browser": "内置浏览器",
+        "companions": "BOT直达"
+      },
+      "quickSwitchRange": {
+        "label": "快速切换到第 1–9 个可见任务",
+        "description": "按住修饰键显示侧边栏序号，展开后可逐项自定义或清除",
+        "slot": "第 {{index}} 个任务"
+      },
       "items": {
+        "command-palette": {
+          "label": "打开命令面板",
+          "description": "快速搜索并跳转任务，输入 > 仅搜索可执行命令"
+        },
+        "command-palette-commands": {
+          "label": "打开命令列表",
+          "description": "直接以命令模式打开命令面板"
+        },
+        "shortcut-cheatsheet": {
+          "label": "快捷键速查表",
+          "description": "弹出当前所有生效快捷键的速查浮层"
+        },
+        "session-history-back": {
+          "label": "上一个任务",
+          "description": "按浏览顺序回到上一个打开的任务"
+        },
+        "session-history-forward": {
+          "label": "下一个任务",
+          "description": "按浏览顺序前往下一个任务"
+        },
+        "switch-split-pane": {
+          "label": "切换分屏焦距",
+          "description": "同窗多任务分屏时切换到下一个分栏"
+        },
         "copy-session-link": {
           "label": "复制任务链接",
           "description": "复制当前打开的任务链接"
@@ -9532,6 +9608,10 @@
     "unclassified": "未分类"
   },
   "titleBar": {
+    "historyBack": "浏览上一个任务",
+    "historyForward": "浏览下一个任务",
+    "historyBackUnavailable": "没有上一个任务",
+    "historyForwardUnavailable": "没有下一个任务",
     "menu": "菜单",
     "minimize": "最小化",
     "maximizeOrRestore": "最大化或还原窗口",

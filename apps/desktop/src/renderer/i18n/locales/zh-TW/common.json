@@ -225,6 +225,44 @@
     "close": "關閉"
   },
   "shortcuts": {
+    "palette": {
+      "title": "命令面板",
+      "placeholder": "搜尋任務和專案，或輸入 > 執行命令…",
+      "projectTasksPlaceholder": "在 {{project}} 中搜尋任務…",
+      "commandsPlaceholder": "輸入命令名稱…",
+      "empty": "沒有相符的任務或命令",
+      "emptyProjects": "沒有相符的專案",
+      "emptyProjectTasks": "這個專案裡沒有相符的任務",
+      "completeTask": "完成目前任務",
+      "archiveTask": "歸檔目前任務",
+      "openShortcutSettings": "自訂快速鍵",
+      "openAutomations": "前往自動化",
+      "openSkills": "前往技能",
+      "projectTaskCount_one": "{{count}} 個任務",
+      "projectTaskCount_other": "{{count}} 個任務",
+      "exitProject": "離開專案 {{project}}",
+      "openProject": "查看 {{project}} 的任務",
+      "prefixHint": "輸入 > 篩選命令，@ 篩選專案",
+      "footerNavigate": "選擇",
+      "footerRun": "執行",
+      "footerLocateProject": "定位到專案",
+      "footerOpenProject": "查看任務",
+      "footerBack": "返回",
+      "footerClose": "關閉",
+      "footerSwitchStatus": "切換",
+      "sections": {
+        "projects": "專案",
+        "tasks": "任務",
+        "commands": "命令"
+      }
+    },
+    "cheatsheet": {
+      "title": "快速鍵速查表",
+      "customize": "自訂快速鍵",
+      "searchPlaceholder": "搜尋快速鍵…",
+      "empty": "沒有相符的快速鍵",
+      "hint": "搜尋可找到預設未設定快速鍵的進階命令。你可以在「設定 → 鍵盤快速鍵」設定按鍵。"
+    },
     "toast": {
       "taskArchived": "已歸檔目前任務",
       "taskMarkedDone": "本輪已標記為已讀",
@@ -7072,7 +7110,45 @@
         "composerVoiceConflict": "與語音輸入快捷鍵衝突，請修改傳送或語音輸入快捷鍵。",
         "menuAccelerator": "該組合鍵無法註冊為選單快捷鍵"
       },
+      "groups": {
+        "navigation": "導覽與命令面板",
+        "task": "任務操作",
+        "composer": "輸入框與模型",
+        "workspace": "工作區與面板",
+        "document": "文件與編輯",
+        "browser": "內建瀏覽器",
+        "companions": "BOT直達"
+      },
+      "quickSwitchRange": {
+        "label": "快速切換至第 1–9 個可見任務",
+        "description": "按住修飾鍵顯示側邊欄序號，展開後可逐項自訂或清除",
+        "slot": "第 {{index}} 個任務"
+      },
       "items": {
+        "command-palette": {
+          "label": "開啟命令面板",
+          "description": "快速搜尋並跳轉任務，輸入 > 僅搜尋可執行命令"
+        },
+        "command-palette-commands": {
+          "label": "開啟命令清單",
+          "description": "直接以命令模式開啟命令面板"
+        },
+        "shortcut-cheatsheet": {
+          "label": "快速鍵速查表",
+          "description": "彈出目前所有生效快速鍵的速查浮層"
+        },
+        "session-history-back": {
+          "label": "上一個任務",
+          "description": "依瀏覽順序回到上一個開啟的任務"
+        },
+        "session-history-forward": {
+          "label": "下一個任務",
+          "description": "依瀏覽順序前往下一個任務"
+        },
+        "switch-split-pane": {
+          "label": "切換分割窗格",
+          "description": "同窗多任務分割畫面時切換至下一個窗格"
+        },
         "copy-session-link": {
           "label": "複製任務連結",
           "description": "複製目前開啟的任務連結"
@@ -9532,6 +9608,10 @@
     "unclassified": "未分類"
   },
   "titleBar": {
+    "historyBack": "瀏覽上一個任務",
+    "historyForward": "瀏覽下一個任務",
+    "historyBackUnavailable": "沒有上一個任務",
+    "historyForwardUnavailable": "沒有下一個任務",
     "menu": "選單",
     "minimize": "最小化",
     "maximizeOrRestore": "最大化或還原視窗",

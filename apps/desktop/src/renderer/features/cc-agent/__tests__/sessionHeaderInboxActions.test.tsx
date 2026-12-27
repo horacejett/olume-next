@@ -85,7 +85,7 @@ function openMenu() {
 function header(session = task, options: { readOnly?: boolean; remoteSyncing?: boolean; remoteSessionUnavailable?: boolean } = {}) {
   return <MemoryRouter><SessionContentHeader session={session} {...options} /></MemoryRouter>;
 }
-function shortcut(type: Parameters<typeof dispatchDesktopShortcutCommand>[0]['type']) {
+function shortcut(type: 'archive-or-complete-task' | 'snooze-task' | 'rename-task' | 'delete-task' | 'open-task-new-window' | 'edit-task-tags') {
   let result = false;
   act(() => { result = dispatchDesktopShortcutCommand({ type }); });
   return result;

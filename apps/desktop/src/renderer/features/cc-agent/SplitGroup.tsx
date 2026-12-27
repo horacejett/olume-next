@@ -1,3 +1,4 @@
+import { subscribeDesktopShortcutCommand } from '@/lib/desktopShortcutCommands';
 /**
  * SplitGroup — `chat-main` 内部的同窗多任务递归分栏。
  *
@@ -316,6 +317,20 @@ function SplitGroupActive({
     },
     [activeSessionId, navigate, sessionsById],
   );
+
+  useEffect(() => {
+    if (panes.length < 2) return;
+    return subscribeDesktopShortcutCommand((command) => {
+      if (command.type !== 'switch-split-pane') return false;
+      const currentIndex = panes.findIndex(
+        (pane) => pane.key === ownerPaneKey || pane.sessionId === activeSessionId,
+      );
+      const nextPane = panes[(currentIndex + 1 + panes.length) % panes.length];
+      if (!nextPane || nextPane.sessionId === activeSessionId) return false;
+      focusSession(nextPane.sessionId);
+      return true;
+    });
+  }, [activeSessionId, focusSession, ownerPaneKey, panes]);
 
   useLayoutEffect(() => {
     if (

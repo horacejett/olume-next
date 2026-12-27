@@ -48,6 +48,7 @@ let syncUsers = 0;
 const PUSH_REFRESH_DELAY_MS = 300;
 let unsubscribePush: (() => void) | null = null;
 const listeners = new Set<() => void>();
+const removalListeners = new Set<(groupId: string) => void>();
 
 /**
  * The group IPC surface, or null while the preload in this window has not
@@ -143,6 +144,9 @@ export function startBotGroupSync(): () => void {
       unsubscribePush = api.onBotGroupChanged((payload, ownerStamp) => {
         if (!isDataOwnerPushCurrent(ownerStamp)) return;
         ensureOwner();
+        if (payload.change === 'deleted') {
+          for (const listener of removalListeners) listener(payload.groupId);
+        }
         if (payload.change === 'list' && payload.listState && (personalList.get(payload.groupId)?.revision ?? 0) < payload.listState.revision) {
           personalList.set(payload.groupId, payload.listState);
           const groups = visibleGroups(snapshot.groups);
@@ -167,6 +171,11 @@ export function startBotGroupSync(): () => void {
 export function getBotGroupListSnapshot(): BotGroupListSnapshot {
   ensureOwner();
   return snapshot;
+}
+
+export function subscribeBotGroupRemoval(listener: (groupId: string) => void): () => void {
+  removalListeners.add(listener);
+  return () => removalListeners.delete(listener);
 }
 
 export function subscribeBotGroups(listener: () => void): () => void {
@@ -248,4 +257,5 @@ export function resetBotGroupStoreForTests(): void {
   owner = getDataOwnerGeneration();
   snapshot = EMPTY_SNAPSHOT;
   listeners.clear();
+  removalListeners.clear();
 }
