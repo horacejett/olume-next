@@ -145,6 +145,12 @@ interface Exemption {
 
 const EXEMPTIONS: Exemption[] = [
   {
+    file: 'src/renderer/features/region-screenshot/LiveCapturePanel.tsx',
+    rule: 'inline-size',
+    reason: '沿用上游录屏倒计时的 160px 指示器和居中 64px 数字。',
+    signatures: [{ match: 'fontSize …64', expected: 1 }],
+  },
+  {
     file: 'src/renderer/components/chat/MarkdownRenderer.tsx',
     rule: 'tw-weight',
     reason: 'DESIGN §3: content strong is absolute 700, including nested strong; ordinary UI weights remain capped at 600.',

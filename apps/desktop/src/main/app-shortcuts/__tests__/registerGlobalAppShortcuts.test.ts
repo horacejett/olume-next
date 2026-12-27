@@ -75,6 +75,7 @@ describe('desktop global shortcuts', () => {
     native.carbonKeys.clear();
     showMainWindow.mockClear();
     getAppShortcutStore().resetAll();
+    getAppShortcutStore().setOverride('region-screenshot', null);
   });
   afterEach(() => {
     record(false);
@@ -88,7 +89,7 @@ describe('desktop global shortcuts', () => {
   it('不注册已禁用的系统快捷键，退出时不碰其他程序占用的按键', async () => {
     vi.stubEnv('XDT_DISABLE_GLOBAL_SHORTCUTS', '1');
     await setOverride('show-main-window', 'F17');
-    stop = registerGlobalAppShortcuts({ showMainWindow });
+    stop = registerGlobalAppShortcuts({ showMainWindow, captureRegion: vi.fn() });
     expect(native.keys.size).toBe(0);
   });
 
@@ -107,7 +108,7 @@ describe('desktop global shortcuts', () => {
 
   it('语音改绑、失败回退、录制和退出时只释放当前持有的注册', async () => {
     await setOverride('show-main-window', 'F17');
-    stop = registerGlobalAppShortcuts({ showMainWindow });
+    stop = registerGlobalAppShortcuts({ showMainWindow, captureRegion: vi.fn() });
     const voice = {
       code: 'F17', key: 'F17',
       modifiers: { alt: false, ctrl: false, meta: false, shift: false, fn: false },
@@ -127,12 +128,30 @@ describe('desktop global shortcuts', () => {
     expect([...native.keys.values()]).toEqual([other]);
   });
 
+  it('系统截图只在明确触发时运行，录制和退出时释放绑定', async () => {
+    const captureRegion = vi.fn();
+    await setOverride('region-screenshot', 'F17');
+    stop = registerGlobalAppShortcuts({ showMainWindow, captureRegion });
+    expect(captureRegion).not.toHaveBeenCalled();
+    native.keys.get('F17')!();
+    expect(captureRegion).toHaveBeenCalledOnce();
+    expect(showMainWindow).not.toHaveBeenCalled();
+    record(true);
+    expect(native.keys.has('F17')).toBe(false);
+    record(false);
+    native.keys.get('F17')!();
+    expect(captureRegion).toHaveBeenCalledTimes(2);
+    stop();
+    stop = undefined;
+    expect(native.keys.has('F17')).toBe(false);
+  });
+
   it('reports occupied saved keys independently without releasing another owner', async () => {
     const otherApp = vi.fn();
     await setOverride('show-main-window', 'F17');
     native.keys.set('F17', otherApp);
     native.keys.set('F18', otherApp);
-    stop = registerGlobalAppShortcuts({ showMainWindow });
+    stop = registerGlobalAppShortcuts({ showMainWindow, captureRegion: vi.fn() });
     expect(snapshot().globalFailures).toEqual(['show-main-window']);
     await setOverride('copy-session-link', 'F19');
     expect(disk()['copy-session-link']).toEqual(key('F19'));
@@ -142,7 +161,7 @@ describe('desktop global shortcuts', () => {
   });
 
   it('releases a tentative key on disk failure and gives the recorder the saved key until cleanup', async () => {
-    stop = registerGlobalAppShortcuts({ showMainWindow });
+    stop = registerGlobalAppShortcuts({ showMainWindow, captureRegion: vi.fn() });
     await setOverride('show-main-window', 'F17');
     vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk full'); });
     await expect(setOverride('show-main-window', 'F19')).rejects.toThrow('APP_SHORTCUTS_WRITE_FAILED');

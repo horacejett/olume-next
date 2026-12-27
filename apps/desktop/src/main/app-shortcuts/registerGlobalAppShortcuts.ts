@@ -25,11 +25,12 @@ function sameBinding(a: AppShortcutCombo | null | undefined, b: AppShortcutCombo
 }
 
 export function registerGlobalAppShortcuts(
-  handlers: { showMainWindow: () => void },
+  handlers: { showMainWindow: () => void; captureRegion: () => void },
 ): () => void {
   if (process.env.XDT_DISABLE_GLOBAL_SHORTCUTS === '1') return () => {};
   const actions = [
     ['show-main-window', handlers.showMainWindow],
+    ['region-screenshot', handlers.captureRegion],
   ] as const;
   const store = getAppShortcutStore();
   const registered = new Map<string, () => void>();

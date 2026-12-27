@@ -103,6 +103,7 @@ import { useRetainedRightSidebarMount } from '@/hooks/useRetainedRightSidebarMou
 import { useRightSidebarResize } from '@/hooks/useRightSidebarResize';
 import { useAuth, useOptionalAuthDeviceId } from '@/contexts/AuthContext';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { applyScreenshotComposeRequest } from '@/features/region-screenshot/screenshotTaskHandoff';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { syncNotificationsEnabledToMain } from '@/hooks/useNotificationSettings';
@@ -880,6 +881,24 @@ function MainLayoutContent() {
     pendingDeepLinkPulledRef.current = true;
     void pullChatInvitations();
   }, [handleDeepLinkPayload, pullChatInvitations]);
+
+  const composePathnameRef = useRef(location.pathname);
+  composePathnameRef.current = location.pathname;
+  useEffect(() => {
+    if (isSecondaryWindow()) return;
+    const compose = window.electronAPI.regionScreenshotCompose;
+    if (!compose) return;
+    const pull = () => {
+      void compose
+        .take()
+        .then((request) => {
+          if (request) applyScreenshotComposeRequest(request, navigate, composePathnameRef.current);
+        })
+        .catch(() => undefined);
+    };
+    pull();
+    return compose.onWake(pull);
+  }, [navigate]);
 
   const handleToggleSidebar = useCallback(() => {
     setIsSidebarCollapsed((prev) => {

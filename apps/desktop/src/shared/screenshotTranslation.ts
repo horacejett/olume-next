@@ -20,11 +20,14 @@ export function isScreenshotTranslationPreference(value: unknown): value is Scre
 
 export function resolveScreenshotTranslationLanguage(preference: unknown, uiLocale: string): ScreenshotTranslationLanguage {
   if (isScreenshotTranslationLanguage(preference)) return preference;
+  // 截图可选语言多于当前安装包的界面语言，保留区域差异（如 pt-BR 和 pt-PT）。
+  if (isScreenshotTranslationLanguage(uiLocale)) return uiLocale;
   const locale = resolveSystemLocale(uiLocale);
   return isScreenshotTranslationLanguage(locale) ? locale : 'en';
 }
 
 export function screenshotTranslationLanguageName(language: ScreenshotTranslationLanguage, locale: string): string {
   const tag = language === 'zh-CN' ? 'zh-Hans' : language === 'zh-TW' ? 'zh-Hant' : language;
-  return new Intl.DisplayNames([resolveSystemLocale(locale)], { type: 'language' }).of(tag) ?? tag;
+  const displayLocale = isScreenshotTranslationLanguage(locale) ? locale : resolveSystemLocale(locale);
+  return new Intl.DisplayNames([displayLocale], { type: 'language' }).of(tag) ?? tag;
 }

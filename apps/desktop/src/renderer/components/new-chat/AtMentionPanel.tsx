@@ -46,6 +46,7 @@ import {
   History,
   Monitor,
   Paperclip,
+  Scissors,
   Plug,
   RotateCw,
   Sparkles,
@@ -121,6 +122,7 @@ interface AtMentionPanelProps {
 const ACTION_ICONS: Record<ComposerSuggestionAction['id'], typeof Paperclip> = {
   'retry-plugins': RotateCw,
   'attach-files': Paperclip,
+  'capture-screenshot': Scissors,
   'new-goal': Target,
   'plan-mode': ClipboardList,
   collaboration: UsersRound,
@@ -469,6 +471,7 @@ export function AtMentionPanel({
   return (
     <div
       ref={rootRef}
+      data-composer-suggestion-panel=""
       className={cn(
         'pointer-events-auto',
         embedded ? 'relative' : 'absolute left-0 bottom-full mb-2 z-50',

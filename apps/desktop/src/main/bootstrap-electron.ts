@@ -1171,6 +1171,7 @@ import {
   registerAppShortcutIpc,
   subscribeAppShortcutRecording,
 } from './app-shortcuts/index.js';
+import { initRegionScreenshot, setRegionScreenshotLocale, startRegionScreenshot, stopRegionScreenshot } from './region-screenshot/index.js';
 import { registerGlobalAppShortcuts } from './app-shortcuts/registerGlobalAppShortcuts.js';
 import { installNewMakerWindowShortcut } from './app-shortcuts/new-maker-window-shortcut.js';
 import { registerLayoutIpc } from './layout/index.js';
@@ -3201,6 +3202,7 @@ ipcMain.handle('app-menu:set-locale', (_event, locale: unknown): { ok: true } =>
   );
   setSelectionContextMenuLocale(currentApplicationMenuLocale);
   setMainLocale(currentApplicationMenuLocale);
+  setRegionScreenshotLocale(currentApplicationMenuLocale);
   refreshWindowsAppBadge();
   resourceUsageWindowController.setLocale(currentApplicationMenuLocale);
   remoteDesktopViewerWindows.setLocale(currentApplicationMenuLocale);
@@ -10149,7 +10151,10 @@ async function initializeReadyDesktop(): Promise<void> {
   }
   startupWindowCreationAllowed = true;
   createWindow();
+  initRegionScreenshot();
+  onQuit('region-screenshot', stopRegionScreenshot);
   onQuit('global-app-shortcuts', registerGlobalAppShortcuts({
+    captureRegion: () => { if (!isQuitting) void startRegionScreenshot(); },
     showMainWindow: () => {
       if (isQuitting || !startupWindowCreationAllowed) return;
       if (!focusMainWindow()) createWindow();

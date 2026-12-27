@@ -149,6 +149,10 @@ export function applyThemeClass(theme: Theme, force = false): void {
 /** index.tsx bootstrap 用 —— 不依赖 React context。首启亮色门在此生效:
  * 真首启(见 initLoginFirstLaunchLightGate)整个 pre-login 会话按亮色解析,
  * 品牌舞台首帧即亮色,无暗→亮闪变。 */
+export function followLocalThemeChanges(): () => void {
+  return onLocalThemesChange(() => applyThemeClass(getStoredTheme(), true));
+}
+
 export function getInitialThemeVariant() {
   return resolveActiveTheme(initLoginFirstLaunchLightGate() ? 'light' : getStoredTheme());
 }

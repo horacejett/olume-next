@@ -1,5 +1,6 @@
 import type { AgentNetRtcBridgeCommand } from '@cindy/agent-net/portable';
 import { FILE_PEER_LOCAL, type FilePeerHostApi, type FilePeerCommand } from '../shared/filePeer';
+import { RECORDING_AUDIO, type RecordingAudioApi } from '../shared/recordingAudio';
 import { contextBridge, ipcRenderer } from 'electron';
 import { DIRECT_LINK_LOCAL, AGENT_NET_RTC_LOCAL, type DirectLinkHostApi } from '../shared/directLink';
 import type { DirectRuntimeCommand } from '@cindy/device-link';
@@ -38,7 +39,14 @@ function onFinishTraffic(
     if (port) void finish().then((result) => port.postMessage(result)).finally(() => port.close());
   });
 }
-if (location.search === '?mode=direct') {
+if (location.search === '?mode=recording') {
+  const recording: RecordingAudioApi = {
+    register: () => ipcRenderer.invoke(RECORDING_AUDIO.REGISTER),
+    data: (bytes) => ipcRenderer.send(RECORDING_AUDIO.DATA, bytes),
+    state: (error) => ipcRenderer.send(RECORDING_AUDIO.STATE, error),
+  };
+  contextBridge.exposeInMainWorld('recordingAudio', recording);
+} else if (location.search === '?mode=direct') {
   const direct: DirectLinkHostApi = {
     onFinishTraffic: finish => onFinishTraffic(DIRECT_LINK_LOCAL.FINISH_TRAFFIC, finish),
     traffic: (sent, received) => { void ipcRenderer.invoke(DIRECT_LINK_LOCAL.TRAFFIC, sent, received).catch(() => {}); },

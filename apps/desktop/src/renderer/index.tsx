@@ -10,6 +10,10 @@ import { restoreStoredLocale } from './lib/localePreference';
 
 const urlParams = new URLSearchParams(window.location.search);
 const isRemoteDesktopViewer = urlParams.get('remoteDesktopViewer') === '1';
+const isRecordingPreview = urlParams.get('recordingPreview') === '1';
+const isRegionScreenshot = urlParams.get('regionScreenshot') === '1';
+const isRegionScreenshotEditor = urlParams.get('regionScreenshotEditor') === '1';
+const isRegionScreenshotPin = urlParams.get('regionScreenshotPin') === '1';
 const isResourceUsageWindow = urlParams.get('resourceUsageWindow') === '1';
 const isSidebarWindow = urlParams.get('sidebarWindow') === '1';
 
@@ -24,7 +28,13 @@ void (hostClient
         ? import('./resource-usage-entry')
         : isSidebarWindow
           ? import('./sidebar-window-entry')
-          : import('./main-entry'),
+          : isRecordingPreview
+            ? import('./recording-preview-entry')
+            : isRegionScreenshot || isRegionScreenshotEditor
+              ? import('./region-screenshot-entry')
+              : isRegionScreenshotPin
+                ? import('./region-screenshot-pin-entry')
+                : import('./main-entry'),
     )
 ).catch((error: unknown) => {
   if (hostClient) {

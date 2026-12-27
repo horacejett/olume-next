@@ -117,6 +117,7 @@ import {
   saveComposerTextAfterAsyncTransition,
   clearDraft as clearComposerDraft,
   restoreRemoteOptimisticDraft,
+  registerDraftFlush,
   subscribeDraft as subscribeComposerDraft,
   tiptapDocHasContent,
 } from '@/lib/composerDraftStore';
@@ -129,9 +130,13 @@ import {
 import {
   insertPromptIntoEditor,
   subscribePromptInsert,
+  peekComposerSubmitRequest,
+  subscribeComposerSubmitRequest,
+  takeComposerSubmitRequest,
   subscribeSessionLinkInsert,
   subscribeTodoReferenceInsert,
 } from '@/lib/composerActionsBus';
+import { canStartComposerScreenshot, registerComposerTarget, startComposerScreenshot } from '@/features/region-screenshot/composerScreenshot';
 import { resolveComposerModelSelection } from './composerModelSelection';
 import type { SessionRuntimeProfileProjection, SessionRuntimePendingProjection } from '@/lib/ccAgent.types';
 import {
@@ -2292,6 +2297,9 @@ export function ChatInput({
   const composerEditorLocked = disabled || sendDispatchInFlight || waitingForFolders;
   const composerMutationLockedRef = useRef(composerEditorLocked);
   composerMutationLockedRef.current = composerEditorLocked;
+  useEffect(() => storageKey && localAttachmentPickerEnabled
+    ? registerComposerTarget(storageKey, () => mergedCardRef.current, () => composerMutationLockedRef.current)
+    : undefined, [storageKey, localAttachmentPickerEnabled]);
 
   useEffect(() => {
     setWorkingDir(initialWorkingDir ?? null);
@@ -2310,6 +2318,9 @@ export function ChatInput({
     null,
   );
   draftSaveSchedulerRef.current ??= createComposerDraftSaveScheduler();
+  useEffect(() => storageKey ? registerDraftFlush(storageKey, () => {
+    if (storageKeyForDraftRef.current === storageKey) draftSaveSchedulerRef.current?.flush();
+  }) : undefined, [storageKey]);
   const caretScrollEditorRef = useRef<Editor | null>(null);
   const caretScrollSchedulerRef = useRef<ReturnType<typeof createComposerFrameScheduler> | null>(
     null,
@@ -3475,6 +3486,7 @@ export function ChatInput({
   >(() => {});
   const voiceInputCanStopAndSendRef = useRef(false);
   const composerCanSubmitRef = useRef(false);
+  const composerSubmitRequestSendRef = useRef<(() => void | Promise<void>) | null>(null);
   const handleVoiceInputStartRef = useRef(handleVoiceInputStart);
   // The voice lifecycle locks surrounding composer mutations while listening,
   // but that must not disable the shortcut that stops the active recording.
@@ -4866,6 +4878,14 @@ export function ChatInput({
         disabled: composerMutationLocked,
         run: () => suggestionFileInputRef.current?.click(),
       });
+      if (storageKey && canStartComposerScreenshot()) {
+        actions.push({
+          id: 'capture-screenshot',
+          label: t('regionScreenshot.composerEntry'),
+          disabled: composerMutationLocked,
+          run: () => void startComposerScreenshot(storageKey),
+        });
+      }
     }
     if (inSessionGoalEnabled || onNewGoal) {
       actions.push({
@@ -4958,6 +4978,7 @@ export function ChatInput({
     inSessionGoalEnabled,
     localAttachmentPickerEnabled,
     onExtraDirsChange,
+    storageKey,
     onWritableDirsChange,
     onNewGoal,
     planModeEntry,
@@ -6502,7 +6523,39 @@ export function ChatInput({
   );
   useEffect(() => {
     voiceInputStopAndSendRef.current = handleClickSend;
+    composerSubmitRequestSendRef.current = handleClickSend;
   }, [handleClickSend]);
+
+  useEffect(() => {
+    if (!editor || !storageKey) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const attempt = () => {
+      timer = null;
+      const request = peekComposerSubmitRequest(storageKey);
+      if (!request || editor.isDestroyed) return;
+      const ready =
+        composerCanSubmitRef.current &&
+        !!composerSubmitRequestSendRef.current &&
+        !(sessionId && hasPendingAgentSendDispatch(sessionId)) &&
+        !composerMutationLockedRef.current &&
+        !isEditorEmpty(editor) &&
+        latestAttachmentsRef.current.some((file) => file.url === request.attachmentUrl);
+      if (ready) {
+        takeComposerSubmitRequest(storageKey);
+        void composerSubmitRequestSendRef.current?.();
+        return;
+      }
+      timer = setTimeout(attempt, 100);
+    };
+    const off = subscribeComposerSubmitRequest(storageKey, () => {
+      if (timer) clearTimeout(timer);
+      attempt();
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [editor, storageKey, sessionId]);
 
   // ── Model / effort / permission / folder callbacks (unchanged) ─────
   // ---------------------------------------------------------------------------

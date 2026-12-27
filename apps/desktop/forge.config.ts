@@ -11,6 +11,7 @@ import { MakerZIP } from '@electron-forge/maker-zip';
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
+import { resolveWindowsCargoExecutable, resolveWindowsCargoTargetDir } from './scripts/ci/windows-cargo-target';
 import type { ForgeArch, ForgeConfig, ForgePlatform } from '@electron-forge/shared-types';
 import { PLUGIN_FILE_EXT, PLUGIN_MIME_TYPE, SHARE_FILE_EXT, SHARE_MIME_TYPE } from './src/shared/fileTypes';
 import { stageLinuxBuildInfo } from './forge-linux';
@@ -921,6 +922,7 @@ function isMacForgePlatform(platform: ForgePlatform): boolean {
   return platform === 'darwin' || platform === 'mas';
 }
 
+const MACOS_REGION_SCREENSHOT_HELPER_DEPLOYMENT_TARGET = 'macos10.15';
 const MACOS_VOICE_HELPER_DEPLOYMENT_TARGET = 'macos10.15';
 const MACOS_AGENT_ISLAND_HELPER_DEPLOYMENT_TARGET = 'macos14.0';
 const MACOS_COMPUTER_PERMISSION_GUIDE_HELPER_DEPLOYMENT_TARGET = 'macos13.0';
@@ -1357,6 +1359,83 @@ function buildWindowsInputHelper(
   const dest = path.join(__dirname, 'resources', 'tools', group);
   fs.mkdirSync(dest, { recursive: true });
   fs.copyFileSync(path.join(source, 'target', target, 'release', name), path.join(dest, name));
+}
+
+function buildRegionScreenshotHelper(platform: ForgePlatform, arch: ForgeArch): void {
+  const dest = path.join(__dirname, 'resources', 'tools', 'region-screenshot');
+  if (process.platform === 'darwin' && isMacForgePlatform(platform)) {
+    const src = path.join(__dirname, 'native', 'region-screenshot', 'macos-snapshot.swift');
+    fs.mkdirSync(dest, { recursive: true });
+    const output = path.join(dest, 'olume-macos-screenshot-snapshot');
+    buildSwiftHelperForForgeArch(
+      src,
+      output,
+      arch,
+      MACOS_REGION_SCREENSHOT_HELPER_DEPLOYMENT_TARGET,
+      ['-O'],
+      'region screenshot snapshot helper',
+    );
+    fs.chmodSync(output, 0o755);
+    return;
+  }
+  if (process.platform === 'linux' && platform === 'linux') {
+    if (arch !== process.arch) {
+      throw new Error('Linux region screenshot helper requires a native architecture build');
+    }
+    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-linux-screenshot-'));
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [path.join(__dirname, 'native', 'region-screenshot', 'linux-x11-snapshot', 'build.mjs'), temporary],
+        { stdio: 'inherit' },
+      );
+      if (result.error || result.status !== 0) {
+        throw new Error(
+          `[forge] Linux region screenshot helper build failed: ${result.error?.message ?? result.status}`,
+        );
+      }
+      fs.mkdirSync(dest, { recursive: true });
+      const output = path.join(dest, 'olume-linux-screenshot-snapshot');
+      fs.copyFileSync(path.join(temporary, 'olume-linux-screenshot-snapshot'), output);
+      fs.chmodSync(output, 0o755);
+    } finally {
+      fs.rmSync(temporary, { recursive: true, force: true });
+    }
+    return;
+  }
+  if (process.platform !== 'win32' || platform !== 'win32') return;
+  const target =
+    arch === 'arm64' ? 'aarch64-pc-windows-msvc' : arch === 'x64' ? 'x86_64-pc-windows-msvc' : null;
+  if (!target) throw new Error(`[forge] Unsupported region screenshot helper architecture: ${arch}`);
+  const source = path.join(__dirname, 'native', 'region-screenshot', 'windows-snapshot');
+  const cargo = resolveWindowsCargoExecutable();
+  const targetDir = resolveWindowsCargoTargetDir({
+    defaultTargetDir: path.join(source, 'target'),
+    repoRoot: path.resolve(__dirname, '../..'),
+    shortKey: 'snap',
+  });
+  const result = spawnSync(
+    cargo,
+    [
+      'build',
+      '--locked',
+      '--release',
+      '--target',
+      target,
+      '--manifest-path',
+      path.join(source, 'Cargo.toml'),
+      '--target-dir',
+      targetDir,
+    ],
+    { stdio: 'inherit', windowsHide: true },
+  );
+  if (result.error || result.status !== 0)
+    throw new Error(
+      `[forge] Region screenshot helper build failed: ${result.error?.message ?? result.status}`,
+    );
+  const name = 'olume-windows-screenshot-snapshot.exe';
+  fs.mkdirSync(dest, { recursive: true });
+  fs.copyFileSync(path.join(targetDir, target, 'release', name), path.join(dest, name));
 }
 
 function buildMacXboxGamepadHelper(platform: ForgePlatform, arch: ForgeArch): void {
@@ -2022,6 +2101,7 @@ const config: ForgeConfig = {
       buildMacSessionDragReleaseHelper(platform, arch);
       buildMacMenubarHelper(platform, arch);
       buildRemoteDesktopInput(platform, arch);
+      buildRegionScreenshotHelper(platform, arch);
     },
     // packaged dir 产出后、makers 跑之前签内部 .exe。这样 NSIS 包出来的
     // Setup.exe 内嵌的、和 publish 阶段从同一 packagedDir 打的热更 ZIP 内嵌的，
@@ -2211,6 +2291,26 @@ const config: ForgeConfig = {
         },
         {
           entry: 'src/preload/desktopCapturePreload.ts',
+          config: 'vite.preload.config.ts',
+          target: 'preload',
+        },
+        {
+          entry: 'src/preload/regionScreenshotPreload.ts',
+          config: 'vite.preload.config.ts',
+          target: 'preload',
+        },
+        {
+          entry: 'src/preload/regionScreenshotPinPreload.ts',
+          config: 'vite.preload.config.ts',
+          target: 'preload',
+        },
+        {
+          entry: 'src/preload/regionScreenshotEditorPreload.ts',
+          config: 'vite.preload.config.ts',
+          target: 'preload',
+        },
+        {
+          entry: 'src/preload/recordingPreviewPreload.ts',
           config: 'vite.preload.config.ts',
           target: 'preload',
         },

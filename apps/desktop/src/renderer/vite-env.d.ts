@@ -2131,6 +2131,12 @@ interface ElectronAPI {
   };
 
   /** 资源用量独立子窗口(单实例;入口在顶部菜单)。 */
+  regionScreenshotCompose?: {
+    onWake: (callback: () => void) => () => void;
+    take: () => Promise<import('../shared/regionScreenshot').RegionScreenshotComposeRequest | null>;
+    /** 从输入框发起截图, 完成后添加到该输入框; 已在截图中或平台不支持时为 false。 */
+    start: (target: import('../shared/regionScreenshot').RegionScreenshotComposeTarget) => Promise<boolean>;
+  };
   resourceUsageWindow: {
     open: () => Promise<void>;
     close: () => Promise<void>;

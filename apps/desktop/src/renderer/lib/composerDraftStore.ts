@@ -330,6 +330,20 @@ export function draftHasContent(draft: ComposerDraft | undefined): boolean {
  */
 /** Every write to a draft, including silent keystroke saves (the new-task title preview). */
 const contentListeners = new Map<string, Set<DraftListener>>();
+const draftFlushers = new Map<string, DraftListener>();
+
+export function registerDraftFlush(sessionId: string, flush: DraftListener): () => void {
+  const key = draftKey(sessionId);
+  draftFlushers.set(key, flush);
+  return () => {
+    if (draftFlushers.get(key) === flush) draftFlushers.delete(key);
+  };
+}
+
+export function flushDraft(sessionId: string): void {
+  draftFlushers.get(draftKey(sessionId))?.();
+}
+
 
 /** Subscribe to every save / clear of `sessionId`'s draft, including silent keystroke saves. */
 export function subscribeDraftContent(sessionId: string, handler: DraftListener): () => void {
@@ -446,7 +460,26 @@ export function saveDraft(
   draft: ComposerDraft,
   opts?: { silent?: boolean; preserveRemoteOptimisticRecovery?: boolean },
 ): void {
-  const key = draftKey(sessionId);
+  saveDraftAtKey(sessionId, draftKey(sessionId), draft, opts);
+}
+
+export function captureDraftRecoveryScope(sessionId: string) {
+  const token = captureDraftDiscardToken(sessionId);
+  return {
+    get: () => drafts.get(token.ownerScopedKey),
+    save: (draft: ComposerDraft) => {
+      if (!isDraftDiscardTokenCurrent(token)) return;
+      saveDraftAtKey(sessionId, token.ownerScopedKey, draft, {
+        silent: token.ownerScopedKey !== draftKey(sessionId),
+      });
+    },
+  };
+}
+
+function saveDraftAtKey(
+  sessionId: string, key: string, draft: ComposerDraft,
+  opts?: { silent?: boolean; preserveRemoteOptimisticRecovery?: boolean },
+): void {
   if (!opts?.silent && !opts?.preserveRemoteOptimisticRecovery) {
     remoteOptimisticRecoveries.delete(key);
   }

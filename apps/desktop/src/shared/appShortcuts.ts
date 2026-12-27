@@ -77,6 +77,7 @@ export const APP_SHORTCUT_IDS = [
   'browser-forward',
   'browser-reload',
   'show-main-window',
+  'region-screenshot',
   'away-guard',
   'cycle-permission-mode',
   'toggle-inbox',
@@ -537,6 +538,22 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
       : [],
   },
   {
+    id: 'region-screenshot',
+    scope: 'global',
+    group: 'navigation',
+    labelKey: 'settings.shortcuts.items.region-screenshot.label',
+    descriptionKey: 'settings.shortcuts.items.region-screenshot.description',
+    rebindable: true,
+    yieldsToUserBindings: true,
+    platforms: ['darwin', 'win32', 'linux'],
+    linuxX11Only: true,
+    getDefaultCombos: (platform) =>
+      platform === 'darwin'
+        ? [combo('KeyA', { ctrl: true, shift: true })]
+        : [combo('KeyA', { alt: true, shift: true })],
+  },
+
+  {
     id: 'away-guard',
     scope: 'app',
     group: 'navigation',
@@ -870,7 +887,7 @@ export function isAppShortcutOverrideYieldedToVoice(
   binding: AppShortcutCombo | null | undefined,
   voice: readonly AppShortcutCombo[],
 ): binding is AppShortcutCombo {
-  return id === 'show-main-window' && binding != null && voice.some(combo => appShortcutCombosEqual(combo, binding));
+  return (id === 'show-main-window' || id === 'region-screenshot') && binding != null && voice.some(combo => appShortcutCombosEqual(combo, binding));
 }
 
 export function getEffectiveAppShortcuts(

@@ -12,6 +12,11 @@ const sessionViewSource = readFileSync(
   'utf8',
 ).replace(/\r\n?/g, '\n');
 
+const taskWriteShortcutSource = readFileSync(
+  resolve(__dirname, '..', 'lib', 'workLouderCodexTaskActions.ts'),
+  'utf8',
+).replace(/\r\n?/g, '\n');
+
 const messageStreamSource = readFileSync(
   resolve(__dirname, '..', 'components', 'chat', 'MessageStream.tsx'),
   'utf8',
@@ -90,10 +95,12 @@ describe('ChatInput session switch focus contract', () => {
       'ownsHardwareScrollActions={ownsHardwareTaskActions}',
     );
     expect(sessionViewSource).toContain("navigationMode !== 'split-pane'");
-    expect(sessionViewSource).toContain("action.commandId === 'toggleTaskPin'");
-    expect(sessionViewSource).toContain("action.commandId === 'archiveTask'");
-    expect(sessionViewSource).toContain('void togglePin();');
-    expect(sessionViewSource).toContain('void archive();');
+    expect(sessionViewSource).toContain('dispatchTaskWriteShortcut(action.commandId, {');
+    expect(sessionViewSource).toContain('togglePin, archive, navigate, t,');
+    expect(taskWriteShortcutSource).toContain("commandId === 'toggleTaskPin'");
+    expect(taskWriteShortcutSource).toContain("commandId !== 'archiveTask'");
+    expect(taskWriteShortcutSource).toContain('void target.togglePin();');
+    expect(taskWriteShortcutSource).toContain('void target.archive();');
     expect(messageStreamSource).toContain('ownsHardwareScrollActions?: boolean;');
     expect(messageStreamSource).toContain('if (!ownsHardwareScrollActions) return false;');
     expect(mainLayoutSource).toContain("const reviewTab = bucket.tabs.find((tab) => tab.kind === 'review');");
