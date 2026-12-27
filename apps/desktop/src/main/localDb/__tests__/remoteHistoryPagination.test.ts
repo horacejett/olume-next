@@ -48,12 +48,13 @@ describe.each(modes)('%s remote history visibility', (mode) => {
       status TEXT DEFAULT 'active', source TEXT DEFAULT 'desktop', orca_role TEXT,
       agent_device_id TEXT,
       orca_remote_lead TEXT,
-      parent_session_id TEXT, created_at INTEGER, updated_at INTEGER, user_send_at INTEGER, hidden_at INTEGER);
+      parent_session_id TEXT, created_at INTEGER, updated_at INTEGER, user_send_at INTEGER, hidden_at INTEGER, pinned_at INTEGER);
     CREATE TABLE messages (id TEXT PRIMARY KEY, client_id TEXT, session_id TEXT, role TEXT,
       content TEXT, tool_use_id TEXT, agent_meta TEXT, agent_kind TEXT, created_at INTEGER, rewind_at INTEGER);
+    CREATE INDEX idx_messages_rewind_at ON messages(rewind_at) WHERE rewind_at IS NOT NULL;
     CREATE VIRTUAL TABLE messages_fts USING fts5(message_id UNINDEXED, content);
     CREATE TABLE bot_profiles (id TEXT PRIMARY KEY, hidden_at INTEGER, status TEXT);
-    CREATE TABLE bot_session_links (session_id TEXT PRIMARY KEY, bot_id TEXT);
+    CREATE TABLE bot_session_links (session_id TEXT PRIMARY KEY, bot_id TEXT, role TEXT DEFAULT 'canonical', route_key TEXT);
     CREATE TABLE embedding_jobs (source_id TEXT);
     CREATE TABLE chat_messages_vec_v1 (distance REAL);
     INSERT INTO bot_profiles VALUES ('visible', NULL, 'active'), ('zero', 0, 'active'),
@@ -74,7 +75,7 @@ describe.each(modes)('%s remote history visibility', (mode) => {
         'INSERT INTO sessions (id, source, created_at, updated_at) VALUES (?, ?, ?, ?)',
       ).run(id, id === 'ordinary' ? 'desktop' : 'bot', i + 1, i + 1);
       if (id !== 'orphan' && id !== 'ordinary')
-        db.prepare('INSERT INTO bot_session_links VALUES (?, ?)').run(id, bot);
+        db.prepare('INSERT INTO bot_session_links (session_id, bot_id) VALUES (?, ?)').run(id, bot);
       db.prepare(
         "INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, 'user', ?, ?)",
       ).run(id, id, id, JSON.stringify('needle'), i + 1);
@@ -214,6 +215,45 @@ describe.each(modes)('%s remote history visibility', (mode) => {
       expect(result.hits[0].ftsRank).toBeNull();
     },
   );
+
+  it('finds old active teammate conversations and keeps legacy source separate', async () => {
+    db.exec(`
+      UPDATE sessions SET created_at=1, updated_at=1000, status='archived' WHERE id='visible';
+      UPDATE bot_session_links SET role='channel', route_key='im:telegram:123:g:456:t:789' WHERE session_id='visible';
+      UPDATE sessions SET source='telegram', created_at=1, updated_at=1000 WHERE id='ordinary';
+    `);
+    const created = await invokeHistory('list_sessions', { teammate_id: 'visible', from: '1970-01-01T00:00:00.900Z' });
+    expect(created).toMatchObject({ ok: true, sessions: [] });
+    const active = await invokeHistory('list_sessions', {
+      teammate_id: 'visible', time_field: 'activity', from: '1970-01-01T00:00:00.900Z', limit: 1,
+    });
+    expect(active).toMatchObject({ ok: true, sessions: [{ id: 'visible', status: 'archived',
+      companion: { id: 'visible', role: 'channel', channel: 'telegram' } }] });
+    expect((active as any).sessions).toHaveLength(1);
+  });
+
+  it('按最近活动分页读取授权 BOT 的专线，排除无归属、非 BOT 和已隐藏的会话', async () => {
+    db.exec(`
+      UPDATE sessions SET user_send_at = 9000, pinned_at = 1000 WHERE id='visible';
+      UPDATE sessions SET updated_at = 9000 WHERE id IN ('zero', 'ordinary', 'orphan', 'hidden-0');
+      UPDATE bot_session_links SET role='routine', route_key='routine:daily:00000000-0000-0000-0000-000000000001' WHERE session_id='visible';
+      UPDATE bot_session_links SET role='group' WHERE session_id='zero';
+      UPDATE sessions SET working_dir='/tmp/example' WHERE id='zero';
+    `);
+    const filters = { source: 'bot', time_field: 'activity', limit: 1 };
+    const first = await invokeHistory('list_sessions', filters) as any;
+    expect(first).toMatchObject({ ok: true, hasMore: true, sessions: [
+      { id: 'zero', source: 'bot', pinned: false, companion: { id: 'zero', role: 'group', taskProjectDir: '/tmp/example' } },
+    ] });
+    expect(first.nextCursor).toEqual(expect.any(String));
+    const second = await invokeHistory('list_sessions', { ...filters, cursor: first.nextCursor }) as any;
+    expect(second).toMatchObject({ ok: true, hasMore: false, sessions: [
+      { id: 'visible', source: 'bot', pinned: true, companion: { id: 'visible', role: 'routine', routineId: 'daily' } },
+    ] });
+    const all = await invokeHistory('list_sessions', { ...filters, limit: 200 }) as any;
+    expect(all.sessions.map((item: { id: string }) => item.id)).toEqual(['zero', 'visible']);
+    expect(await invokeHistory('list_sessions', { ...filters, teammate_id: 'hidden' })).toMatchObject({ sessions: [] });
+  });
 
   it('paginates the visible list without hidden rows consuming slots or cursors', async () => {
     const first = await listSessionsForHistory(listArgs);

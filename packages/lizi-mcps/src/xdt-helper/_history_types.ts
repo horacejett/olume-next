@@ -8,7 +8,7 @@
 
 import type { ControlResult } from '../types.js';
 
-export type HistoryAgentKind = 'cc' | 'codex' | 'pi';
+export type HistoryAgentKind = 'cc' | 'codex' | 'pi' | 'acp';
 export type HistoryOrder = 'asc' | 'desc';
 
 /** Stable business errors exposed by cross-device history readers. */
@@ -57,7 +57,16 @@ export interface HistoryWorkdir {
   agentKinds: string[];
 }
 
+export interface HistoryCompanion {
+  taskProjectDir?: string;
+  id: string;
+  role: string;
+  channel?: string;
+  routineId?: string;
+}
+
 export interface HistorySession {
+  pinnedAt?: number | null;
   id: string;
   title: string;
   workingDir: string | null;
@@ -76,10 +85,13 @@ export interface HistorySession {
     releasedAt?: number;
   };
   parentSessionId: string | null;
-  createdAt: number; // unix ms
+  createdAt: number;
   updatedAt: number;
   userSendAt: number | null;
+  hiddenAt?: number | null;
   messageCount: number;
+  lastActivityAt?: number;
+  companion?: HistoryCompanion | null;
 }
 
 export interface HistoryMessage {
@@ -108,6 +120,9 @@ export interface ListWorkdirsArgs {
 }
 
 export interface ListSessionsArgs {
+  teammateId?: string;
+  source?: string;
+  timeField?: 'created' | 'activity';
   /** Host-owned ownership scope. null = account history; [] = deny all. */
   sessionIds: string[] | null;
   workdir: string | null;

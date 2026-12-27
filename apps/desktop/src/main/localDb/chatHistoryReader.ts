@@ -15,8 +15,11 @@
 
 import { and, asc, desc, eq, gt, gte, lt, inArray, isNotNull, isNull, ne, not, or, sql } from 'drizzle-orm';
 
+import type { HistoryCompanion } from '@cindy/mcps';
+import { historyCompanionJson, parseHistoryCompanion, teammateHistoryFilter } from './historyCompanion';
 import { COMPANION_DIRECT_CLIENT_PREFIX, COMPANION_HISTORY_CLIENT_PREFIX } from '../companion-cloud/mirror.js';
 import type { DbClient } from './client/DbClient.js';
+import { fetchMessageCounts } from './messageCounts.js';
 import { historyPageWithinBudget } from './historyPageBudget';
 import { getDbClient } from './client/current';
 import { sessions, messages } from './schema';
@@ -39,7 +42,7 @@ function remoteOrcaHistoryIdentity(raw: unknown): { orcaRemoteLead?: OrcaRemoteL
 // ── Types ───────────────────────────────────────────────────────────────────
 
 export type HistoryOrder = 'asc' | 'desc';
-export type HistoryAgentKind = 'cc' | 'codex' | 'pi';
+export type HistoryAgentKind = 'cc' | 'codex' | 'pi' | 'acp';
 
 export interface HistoryCursor {
   createdAt: number; // unix ms
@@ -173,7 +176,9 @@ export async function listWorkdirsForHistory(
 // ── list_sessions ───────────────────────────────────────────────────────────
 
 export interface ListSessionsParams {
-  /** Set only by the authorized remote history handler, never by tool input. */
+  teammateId?: string;
+  source?: string;
+  timeField?: 'created' | 'activity';
   remoteVisibleOnly?: boolean;
   sessionIds?: string[] | null;
   workdir: string | null;
@@ -182,11 +187,15 @@ export interface ListSessionsParams {
   agentKind: HistoryAgentKind | null;
   includeDeleted: boolean;
   limit: number;
-  cursor: HistoryCursor | null; // (createdAt(ms), sessionId)
+  cursor: HistoryCursor | null;
   order: HistoryOrder;
 }
 
 export interface SessionSummary {
+  pinnedAt: number | null;
+  hiddenAt: number | null;
+  lastActivityAt: number;
+  companion: HistoryCompanion | null;
   id: string;
   title: string;
   workingDir: string | null;
@@ -198,7 +207,7 @@ export interface SessionSummary {
   orcaRole: string | null;
   orcaRemoteLead?: OrcaRemoteLead;
   parentSessionId: string | null;
-  createdAt: number; // unix ms
+  createdAt: number;
   updatedAt: number;
   userSendAt: number | null;
   messageCount: number;
@@ -214,7 +223,11 @@ export async function listSessionsForHistory(
   const db = getDbClient().drizzle;
   const orderFn = params.order === 'asc' ? asc : desc;
 
+  const lastActivityAt = sql<number>`MAX(${sessions.createdAt}, ${sessions.updatedAt}, COALESCE(${sessions.userSendAt}, 0))`;
+  const time = params.timeField === 'activity' ? lastActivityAt : sql<number>`${sessions.createdAt}`;
   const conds = [];
+  if (params.teammateId) conds.push(teammateHistoryFilter(sql`${sessions.id}`, params.teammateId));
+  if (params.source) conds.push(sql`${sessions.source} = ${params.source}`);
   if (params.remoteVisibleOnly) conds.push(sql.raw(remoteVisibleSessionSql('sessions')));
   if (scopedSessionIds !== null) conds.push(inArray(sessions.id, scopedSessionIds));
   if (!params.includeDeleted) conds.push(ne(sessions.status, 'deleted'));
@@ -223,21 +236,21 @@ export async function listSessionsForHistory(
     if (candidates.length === 0) return { items: [], nextCursor: null, hasMore: false };
     conds.push(inArray(sessions.workingDir, candidates));
   }
-  if (params.fromMs !== null) conds.push(gte(sessions.createdAt, params.fromMs));
-  if (params.toMs !== null) conds.push(lt(sessions.createdAt, params.toMs));
+  if (params.fromMs !== null) conds.push(gte(time, params.fromMs));
+  if (params.toMs !== null) conds.push(lt(time, params.toMs));
   if (params.agentKind !== null) conds.push(eq(sessions.agentKind, params.agentKind));
 
   if (params.cursor) {
     const { createdAt: c, id } = params.cursor;
     if (params.order === 'desc') {
       conds.push(
-        or(lt(sessions.createdAt, c), and(eq(sessions.createdAt, c), lt(sessions.id, id))),
+        or(lt(time, c), and(eq(time, c), lt(sessions.id, id))),
       );
     } else {
       conds.push(
         or(
-          sql`${sessions.createdAt} > ${c}`,
-          and(eq(sessions.createdAt, c), sql`${sessions.id} > ${id}`),
+          sql`${time} > ${c}`,
+          and(eq(time, c), sql`${sessions.id} > ${id}`),
         ),
       );
     }
@@ -245,13 +258,10 @@ export async function listSessionsForHistory(
 
   const fetchLimit = params.limit + 1;
 
-  // 不在 sessions 主查询里塞相关子查询 —— drizzle 的 sql template literal 在嵌入
-  // 表对象 (`${messages}`) 时会当作 placeholder 处理, 子查询表达式拿不到表名,
-  // 导致 COUNT 返回 NULL → 外层始终 0。改成两段查询: 先拿 sessions, 再用
-  // inArray + groupBy 一次批量取 messageCount 合并。单 SELECT 多一次 IO,
-  // 但 limit 上限 1000 下完全可接受, 且语义清晰。
   const sessionRows = await db
     .select({
+      lastActivityAt,
+      companionJson: historyCompanionJson(sql`${sessions.id}`),
       id: sessions.id,
       title: sessions.title,
       workingDir: sessions.workingDir,
@@ -259,6 +269,8 @@ export async function listSessionsForHistory(
       workspaceKind: sessions.workspaceKind,
       model: sessions.model,
       status: sessions.status,
+      pinnedAt: sessions.pinnedAt,
+      hiddenAt: sessions.hiddenAt,
       source: sessions.source,
       orcaRole: sessions.orcaRole,
       orcaRemoteLead: sessions.orcaRemoteLead,
@@ -269,28 +281,16 @@ export async function listSessionsForHistory(
     })
     .from(sessions)
     .where(and(...conds))
-    .orderBy(orderFn(sessions.createdAt), orderFn(sessions.id))
+    .orderBy(orderFn(time), orderFn(sessions.id))
     .limit(fetchLimit);
 
-  const hasMore = sessionRows.length > params.limit;
-  const sliced = hasMore ? sessionRows.slice(0, params.limit) : sessionRows;
+  const sliced = sessionRows.slice(0, params.limit);
 
-  // 批量查 messageCount (已过滤 rewindAt 软删)
-  const countMap = new Map<string, number>();
-  if (sliced.length > 0) {
-    const ids = sliced.map((s) => s.id);
-    const countRows = await db
-      .select({
-        sessionId: messages.sessionId,
-        cnt: sql<number>`COUNT(*)`,
-      })
-      .from(messages)
-      .where(and(inArray(messages.sessionId, ids), isNull(messages.rewindAt)))
-      .groupBy(messages.sessionId);
-    for (const r of countRows) countMap.set(r.sessionId, Number(r.cnt));
-  }
+  const countMap = await fetchMessageCounts(db, sliced.map(session => session.id));
 
-  const items: SessionSummary[] = sliced.map((r) => ({
+  const items: SessionSummary[] = historyPageWithinBudget(sliced.map((r) => ({
+    lastActivityAt: r.lastActivityAt,
+    companion: parseHistoryCompanion(r.companionJson),
     id: r.id,
     title: r.title,
     workingDir: r.workingDir,
@@ -298,6 +298,8 @@ export async function listSessionsForHistory(
     workspaceKind: r.workspaceKind,
     model: r.model,
     status: r.status,
+    pinnedAt: r.pinnedAt,
+    hiddenAt: r.hiddenAt,
     source: r.source,
     orcaRole: r.orcaRole,
     ...remoteOrcaHistoryIdentity(r.orcaRemoteLead),
@@ -306,15 +308,14 @@ export async function listSessionsForHistory(
     updatedAt: r.updatedAt,
     userSendAt: r.userSendAt,
     messageCount: countMap.get(r.id) ?? 0,
-  }));
+  })));
+  const hasMore = sessionRows.length > items.length;
   const last = items[items.length - 1];
   const nextCursor: HistoryCursor | null = hasMore && last
-    ? { createdAt: last.createdAt, id: last.id }
+    ? { createdAt: params.timeField === 'activity' ? last.lastActivityAt : last.createdAt, id: last.id }
     : null;
   return { items, nextCursor, hasMore };
 }
-
-// ── get_chat_history ────────────────────────────────────────────────────────
 
 export type HistoryRole =
   | 'user'

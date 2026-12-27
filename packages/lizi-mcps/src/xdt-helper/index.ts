@@ -227,6 +227,7 @@ export type {
   HistoryCursor,
   HistoryPage,
   HistoryWorkdir,
+  HistoryCompanion,
   HistorySession,
   HistoryMessage,
   ListWorkdirsArgs,
