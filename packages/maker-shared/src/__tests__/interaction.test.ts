@@ -100,6 +100,11 @@ describe('interaction shared model', () => {
     expect(formatAsyncQuestionSupplement([{ question: 'Scope?\nDetails?', header: 'Scope' }, { question: 'Skipped?' }],
       { Scope: 'Mobile too', 'Skipped?': '' })).toBe('> Scope?\n> Details?\n\nMobile too');
     expect(formatAsyncQuestionSupplement([{ question: 'Q?' }], {})).toBe('');
+    expect(formatAsyncQuestionSupplement([
+      { id: 'first', question: 'Choose' }, { id: 'second', question: 'Choose' },
+    ], { first: 'A', second: 'B' })).toBe('> Choose\n\nA\n\n> Choose\n\nB');
+    expect(formatAsyncQuestionSupplement([{ id: 'id', question: 'Q?' }], { 'Q?': 'old' }))
+      .toBe('> Q?\n\nold');
   });
 
   it('never supplements an accepted native answer', async () => {

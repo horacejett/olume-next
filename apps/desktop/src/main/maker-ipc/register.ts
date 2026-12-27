@@ -990,6 +990,7 @@ import {
   noteInteractionRouteSteer,
 } from './interactionRouter.js';
 import { createSharedPermission, type SharedPermission } from './sharedPermission';
+import { schedulePendingInteractionTimeout } from './interactionTimeout.js';
 import { registerMakerMessageDeleteHandler } from './messageDeleteHandler.js';
 import {
   cleanupOrphanedTempAttachments,
@@ -3237,11 +3238,8 @@ function summarizeIpcUserMessage(message: IpcUserMessage): Record<string, unknow
 
 /**
  * 待解决的 interaction 请求(permission/ask/plan 三合一)—— 用 promise 跨 IPC 边界。
- * key: requestId, value: resolver + owning session. ask/plan intentionally do
- * not use a timeout because they represent explicit product decisions, not a
- * transient permission prompt.
+ * 仅工具审批和明确标注为非阻塞且未编辑的问题计时。
  */
-const PERMISSION_INTERACTION_TIMEOUT_MS = 10 * 60 * 1000;
 
 interface PendingInteractionEntry {
   sharedPermission?: import('./sharedPermission').SharedPermission;
@@ -3261,6 +3259,7 @@ interface PendingInteractionEntry {
   timeoutId?: ReturnType<typeof setTimeout>;
   timeoutDeadlineAt?: number;
   timeoutRemainingMs?: number;
+  questionTimerSnoozed?: boolean;
   /** IM owns presentation/timeouts; Host retains the execution and cancellation boundary. */
   migrated?: boolean;
   deferredDecision?: InteractionDecision;
@@ -3557,24 +3556,16 @@ function clearPendingInteraction(requestId: string): PendingInteractionEntry | n
 
 /** Permission safety time counts only while its owning task can accept input. */
 function schedulePendingPermissionTimeout(requestId: string, entry: PendingInteractionEntry): void {
-  if (entry.migrated || entry.sharedPermission || entry.kind !== 'permission' || entry.timeoutId !== undefined
-    || pendingInteractionResolvers.get(requestId) !== entry
-    || agentInputCoordinatorHolder?.isExecutionPaused(entry.sessionId)) return;
-  const remaining = entry.timeoutRemainingMs ?? PERMISSION_INTERACTION_TIMEOUT_MS;
-  entry.timeoutDeadlineAt = Date.now() + remaining;
-  entry.timeoutId = setTimeout(() => {
-    if (pendingInteractionResolvers.get(requestId) !== entry) return;
-    entry.timeoutId = undefined;
-    entry.timeoutRemainingMs = 0;
-    entry.timeoutDeadlineAt = undefined;
-    // Also guard an already-due callback at the pause boundary.
-    if (agentInputCoordinatorHolder?.isExecutionPaused(entry.sessionId)) return;
-    const pending = clearPendingInteraction(requestId);
-    if (!pending) return;
-    handleAgentIslandInteractionDismissed(entry.sessionId, requestId);
-    pending.resolve({ kind: 'permission', behavior: 'deny', reason: 'timeout' });
-    dismissRendererInteraction(pending, requestId, 'timeout', 'deny');
-  }, remaining);
+  schedulePendingInteractionTimeout(requestId, entry, {
+    getPending: id => pendingInteractionResolvers.get(id),
+    isExecutionPaused: sessionId => agentInputCoordinatorHolder?.isExecutionPaused(sessionId) ?? false,
+    clearPending: clearPendingInteraction,
+    dismiss: (pending, id) => handleAgentIslandInteractionDismissed(pending.sessionId, id),
+    publishTimeout: (pending, id) => dismissRendererInteraction(pending, id, 'timeout', 'deny'),
+    onInteractionTimedOut: sessionId => {
+      if (entry.kind === 'ask_user_question') agentInputCoordinatorHolder?.onInteractionResolved(sessionId);
+    },
+  });
 }
 
 function setPendingInteractionTimeoutsPaused(sessionId: string, paused: boolean): string[] {
@@ -3585,7 +3576,7 @@ function setPendingInteractionTimeoutsPaused(sessionId: string, paused: boolean)
       if (resolvePendingInteraction(requestId, entry.deferredDecision, !!entry.sharedPermission)) applied.push(requestId);
       continue;
     }
-    if (entry.kind !== 'permission') continue;
+    if (entry.kind !== 'permission' && entry.kind !== 'ask_user_question') continue;
     if (paused) {
       if (entry.timeoutId === undefined) continue;
       clearTimeout(entry.timeoutId);
@@ -3818,6 +3809,14 @@ export function allowBotWorkbenchPendingPermission(botId: string, sessionId: str
 function resolvePendingInteraction(requestId: string, decision: InteractionDecision, fromShared = false): boolean {
   const resolver = pendingInteractionResolvers.get(requestId);
   if (!resolver || (!fromShared && agentInputCoordinatorHolder?.isExecutionPaused(resolver.sessionId))) return false;
+  if (decision.kind === 'ask_user_question' && decision.inProgress === true) {
+    if (resolver.request.kind !== 'ask_user_question' || resolver.request.isBlocking !== false) return false;
+    resolver.questionTimerSnoozed = true;
+    if (resolver.timeoutId) clearTimeout(resolver.timeoutId);
+    resolver.timeoutId = undefined;
+    resolver.timeoutDeadlineAt = undefined;
+    return true;
+  }
   if (resolver.sharedPermission && !fromShared) return resolver.sharedPermission.decide(decision);
   clearPendingInteraction(requestId);
   handleAgentIslandInteractionDismissed(resolver.sessionId, requestId);

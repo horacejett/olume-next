@@ -340,8 +340,8 @@ export type InteractionRequest =
   | (InteractionRequestBase & {
       kind: 'ask_user_question';
       questions: AskUserQuestionItem[];
-      /** Optional question: the provider keeps running; absence means a blocking question. */
       delivery?: 'async';
+      isBlocking?: boolean;
     })
   | (InteractionRequestBase & {
       kind: 'plan_review';
@@ -379,7 +379,8 @@ export type InteractionDecision =
     }
   | {
       kind: 'ask_user_question';
-      /** 用户对每道问题的回答, key=question(或 header), value=用户回答 */
+      inProgress?: boolean;
+      /** 按问题 id 返回答案，兼容旧版题目或标题键。 */
       answers: Record<string, string>;
       /**
        * true = 系统性 dismissal(会话 abort/close、turn 失败等自动空答),

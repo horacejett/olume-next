@@ -197,6 +197,21 @@ describe('ask_user 与 done 的时序', () => {
     vi.restoreAllMocks();
   });
 
+  it('snoozes only the first edit of a matching nonblocking RPC', async () => {
+    onInteractionRequest?.({ sessionId: SESSION_ID, request: { kind: 'ask_user_question', requestId: 'rpc',
+      isBlocking: false, questions: [{ id: 'q', question: 'Continue?' }] } });
+    const draft = { requestId: 'rpc', currentIndex: 0, answers: {} };
+    makerChatStore.setAskUserDraft(SESSION_ID, draft);
+    expect(window.electronAPI.maker.resolveInteraction).not.toHaveBeenCalled();
+    makerChatStore.setAskUserDraft(SESSION_ID, { requestId: 'rpc', currentIndex: 0, answers: {}, started: true });
+    await vi.waitFor(() => expect(window.electronAPI.maker.resolveInteraction).toHaveBeenCalledWith('rpc', {
+      kind: 'ask_user_question', answers: {}, inProgress: true,
+    }));
+    makerChatStore.setAskUserDraft(SESSION_ID, { ...draft, started: true, customInput: 'typing' });
+    expect(window.electronAPI.maker.resolveInteraction).toHaveBeenCalledTimes(1);
+    expect(makerChatStore.getLightSnapshot(SESSION_ID).pendingAskUser?.requestId).toBe('rpc');
+  });
+
   it.each(['codex', 'claude-code', 'pi'] as const)('%s keeps an edited async draft after expiry and replacement, then sends the original question', async (agentKind) => {
     makerChatStore.setSessionRuntime(SESSION_ID, { agentKind });
     emitAskUserRequest('async-1', [{ question: 'Original?' }], 'async');

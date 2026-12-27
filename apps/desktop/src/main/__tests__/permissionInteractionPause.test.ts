@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InteractionDecision, InteractionRequest, InteractionResolver } from '@cindy/maker-core';
 import { createSharedPermission, type SharedPermission } from '../maker-ipc/sharedPermission';
+import { schedulePendingInteractionTimeout } from '../maker-ipc/interactionTimeout.js';
 import { beginInteractionRoute, installDesktopInteractionHandler, type InteractionHandler, type InteractionSession } from '../maker-ipc/interactionRouter';
 import { assertSharedTaskInteractionResolveCurrent, assertSharedTaskInvoke, setSharedTaskInteractionReader, type SharedTaskPeerCapture } from '../device-link/sharedTaskDispatch.js';
 
@@ -67,7 +68,7 @@ function harness() {
     assertResolveInteractionOrigin: vi.fn(), isPendingDesktopOnlyConfirmation: () => false,
     pendingInteractionResolvers: entries,
     agentInputCoordinatorHolder: coordinator, inputCoordinator: coordinator,
-    PERMISSION_INTERACTION_TIMEOUT_MS: 10 * MINUTE,
+    schedulePendingInteractionTimeout,
     installDesktopInteractionHandler,
     shouldNotifyAgentIslandForSession: () => false,
     flushAssistantBlock: vi.fn(), onInteractionMessage: vi.fn(),
@@ -86,7 +87,7 @@ function harness() {
     take: (id: string) => Array<{ resolve: (decision: InteractionDecision) => void; sharedPermission?: SharedPermission }>;
     resolveFromIpc: (event: unknown, id: string, decision: InteractionDecision) => Promise<{ accepted: boolean }>;
   };
-  const request = (id = 'permission', sessionId = 'task', kind: InteractionRequest['kind'] = 'permission', channel?: InteractionHandler, signal?: AbortSignal) => {
+  const request = (id = 'permission', sessionId = 'task', kind: InteractionRequest['kind'] = 'permission', channel?: InteractionHandler, signal?: AbortSignal, isBlocking?: boolean, delivery?: 'async') => {
     const session: InteractionSession = { id: sessionId, setInteractionListener: handler => { if (handler) listeners.set(sessionId, handler); } };
     runtime.install(session);
     const lease = channel ? beginInteractionRoute(session, {
@@ -96,7 +97,7 @@ function harness() {
       onCancel: () => true,
     }) : undefined;
     const settled = vi.fn();
-    const promise = listeners.get(sessionId)!({ kind, requestId: id, toolName: 'Shell', input: {} } as InteractionRequest, signal);
+    const promise = listeners.get(sessionId)!({ kind, requestId: id, ...(delivery ? { delivery } : {}), toolName: 'Shell', input: {}, ...(isBlocking === undefined ? {} : { isBlocking }) } as InteractionRequest, signal);
     void promise.then(settled);
     return { promise, settled, lease };
   };
@@ -169,6 +170,47 @@ it('keeps an authorized shared-task permission answer available after IM takeove
   taken.resolve({ kind: 'permission', behavior: 'deny' });
   await expect(p.promise).resolves.toEqual(answer);
   expect(h.dismiss).toHaveBeenCalledTimes(1);
+});
+
+it('times out an untouched optional question but keeps an active editor pending', async () => {
+  const h = harness();
+  const untouched = h.request('untouched', 'idle-task', 'ask_user_question', undefined, undefined, false);
+  const active = h.request('active', 'editing-task', 'ask_user_question', undefined, undefined, false);
+  const blocking = h.request('blocking', 'blocking-task', 'ask_user_question');
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(untouched.settled).not.toHaveBeenCalled();
+  expect(h.answer('active', { kind: 'ask_user_question', answers: {}, inProgress: true })).toBe(true);
+  expect(h.answer('blocking', { kind: 'ask_user_question', answers: {}, inProgress: true })).toBe(false);
+  expect(active.settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(2 * MINUTE);
+  await expect(untouched.promise).resolves.toEqual({ kind: 'ask_user_question', answers: {}, dismissed: true });
+  expect(active.settled).not.toHaveBeenCalled();
+  expect(blocking.settled).not.toHaveBeenCalled();
+  h.answer('active', { kind: 'ask_user_question', answers: { choice: 'User answer' } });
+  await expect(active.promise).resolves.toMatchObject({ answers: { choice: 'User answer' } });
+  h.cleanup('blocking-task', 'session_closed');
+});
+
+it('resumes only unused optional question time and keeps an edited draft protected', async () => {
+  const h = harness();
+  const untouched = h.request('idle', 'task', 'ask_user_question', undefined, undefined, false);
+  const edited = h.request('edited', 'editing', 'ask_user_question', undefined, undefined, false);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  await expect(h.resolveFromIpc({}, 'edited', {
+    kind: 'ask_user_question', answers: {}, inProgress: true,
+  })).resolves.toEqual({ accepted: true });
+  h.hold('task', true);
+  h.hold('editing', true);
+  await vi.advanceTimersByTimeAsync(10 * MINUTE);
+  h.hold('task', false);
+  h.hold('editing', false);
+  await vi.advanceTimersByTimeAsync(MINUTE - 1);
+  expect(untouched.settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(untouched.promise).resolves.toEqual({ kind: 'ask_user_question', answers: {}, dismissed: true });
+  await vi.advanceTimersByTimeAsync(2 * MINUTE);
+  expect(edited.settled).not.toHaveBeenCalled();
+  h.cleanup('editing', 'session_closed');
 });
 
 it('rejects a guest replacement tool input without consuming the pending request', async () => {

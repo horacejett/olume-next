@@ -367,7 +367,7 @@ export function formatAsyncQuestionSupplement(
   answers: Record<string, string>,
 ): string {
   const replies = questions.flatMap((q) => {
-    const answer = answers[q.question] ?? (q.header ? answers[q.header] : undefined);
+    const answer = answers[answerKey(q)] ?? answers[q.question] ?? (q.header ? answers[q.header] : undefined);
     return typeof answer === 'string' && answer.trim()
       ? [{ question: q.question, answer: answer.trim() }] : [];
   });
@@ -1371,7 +1371,7 @@ export function normalizeAskQuestions(value: unknown): AskQuestion[] {
 }
 
 export function answerKey(question: AskQuestion): string {
-  return question.question;
+  return question.id || question.question;
 }
 
 export function encodeMultiSelectAnswer(

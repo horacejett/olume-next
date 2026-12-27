@@ -753,6 +753,8 @@ export interface ToolRequestUserInputParams {
   turnId: string;
   itemId: string;
   questions: ToolRequestUserInputQuestion[];
+  isBlocking?: boolean;
+  autoResolutionMs?: number | null;
 }
 
 export interface ToolRequestUserInputAnswer {
