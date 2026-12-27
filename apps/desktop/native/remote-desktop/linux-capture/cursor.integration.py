@@ -99,8 +99,6 @@ def exercise(root, scale, plugin, capture):
                     x, y = int(monitor['width'] * fraction), int(monitor['height'] * .6)
                     mean = float(output(['magick', diff, '-crop', f'100x100+{x-50}+{y-50}',
                                          '-format', '%[fx:mean]', 'info:']))
-                    # Separate cursor: neither the old nor new pointer may be
-                    # burned into video. Legacy video must still include it.
                     assert (mean < .001 if mode == 'cursor-overlay' else mean > .001), (mode, mean)
                 print(f'PASS scale={scale} {mode}: coordinates / video pixels', flush=True)
         finally:
@@ -112,5 +110,5 @@ def exercise(root, scale, plugin, capture):
 if __name__ == '__main__':
     plugin, capture = (str(Path(p).resolve(strict=True)) for p in sys.argv[1:])
     for scale in [1, 1.6]:
-        with tempfile.TemporaryDirectory(prefix='cindy-cursor-regression-') as directory:
+        with tempfile.TemporaryDirectory(prefix='olume-cursor-regression-') as directory:
             exercise(Path(directory), scale, plugin, capture)

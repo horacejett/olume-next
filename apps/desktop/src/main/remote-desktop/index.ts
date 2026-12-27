@@ -58,11 +58,21 @@ import {
 } from './waylandCapture';
 import { encodeDesktopFrame, encodeNativeRelayFrame } from './frame';
 import { transferDesktopClipboard, transferDesktopClipboardContent } from './clipboard';
-import { NativeDesktopCapture, macCaptureServicesReady } from './nativeCapture';
+import {
+  NativeDesktopCapture,
+  clearX11CaptureDisplayCache,
+  macCaptureServicesReady,
+  resolveX11CaptureDisplay,
+} from './nativeCapture';
 import { HyprlandCapture, supportsHyprlandCapture } from './hyprlandCapture';
-import { readLinuxDesktopInputSupport } from './linuxInput';
-import { LinuxDesktopAudio, supportsLinuxAudio } from './linuxAudio';
-import { isLinuxDesktopUnlocked } from './linuxSessionLock';
+import { isX11Desktop, readLinuxDesktopInputSupport, x11PhysicalBounds } from './linuxInput';
+import { linuxX11Modes } from './linuxX11Modes';
+import { LinuxDesktopAudio, probeRawOutputArgs, supportsLinuxAudio } from './linuxAudio';
+import {
+  isLinuxDesktopUnlocked,
+  isLogindSessionUnlocked,
+  resolveLinuxGraphicalSession,
+} from './linuxSessionLock';
 import { supportsLinuxClipboard, stopLinuxClipboardWriter } from './linuxClipboardNative';
 import {
   supportsLinuxDisplay,
@@ -72,7 +82,20 @@ import {
   linuxDisplay,
   linuxMonitor,
 } from './linuxDesktop';
-import { readLinuxCursorSupport } from './linuxCapture';
+import {
+  readLinuxCursorSupport,
+  readLinuxX11CaptureSupport,
+  readLinuxX11LocalOnlySupport,
+} from './linuxCapture';
+import {
+  gnomeDesktopReady,
+  gnomeDisplay,
+  gnomeMonitor,
+  gnomeMonitors,
+  isGnomeWaylandSession,
+  readGnomeDesktopSupport,
+  waitForGnomeDisplay,
+} from './gnomeDesktop';
 import { LinuxDesktopMute, supportsLinuxMute } from './linuxMute';
 import { PrivacyScreen } from './privacyScreen';
 import { ControlledOverlay } from './controlledOverlay';
@@ -86,6 +109,7 @@ import {
 } from './windowsHost';
 import {
   DesktopInputHost,
+  clearSavedX11DisplayMode,
   readDesktopDisplayModes,
   setDesktopDisplayMode,
   readDesktopInputPermission,
@@ -181,7 +205,12 @@ const linuxAudio = new LinuxDesktopAudio();
 const linuxMute = new LinuxDesktopMute();
 const linuxWindows = new LinuxWindowActions();
 const nativeWayland = () => wayland() && supportsHyprlandCapture();
-const portalWayland = () => wayland() && !nativeWayland();
+const x11CursorCapture = async (displayId?: string) =>
+  isX11Desktop() &&
+  (await readLinuxX11CaptureSupport()) &&
+  (displayId === undefined || (await resolveX11CaptureDisplay(displayId)) !== null);
+const gnomeWayland = () => wayland() && !nativeWayland() && gnomeDesktopReady();
+const portalWayland = () => wayland() && !nativeWayland() && !gnomeWayland();
 // Privacy masks and the controlled-desktop overlay share one capture filter.
 let awayExcluded: number[] = [];
 let privacyExcluded: number[] = [];
@@ -293,8 +322,95 @@ let captureGrant: {
   used: boolean;
   restore?: boolean;
 } | null = null;
+const usesLinuxNativeAudio = () =>
+  (nativeWayland() || gnomeWayland() || isX11Desktop()) && supportsLinuxAudio();
+function linuxAudioPowerMonitorUnlocked(): boolean {
+  try {
+    const state = powerMonitor.getSystemIdleState(1);
+    return state === 'active' || state === 'idle';
+  } catch {
+    return false;
+  }
+}
+const LINUX_AUDIO_LOCK_INTERVAL_MS = 250;
+let linuxAudioLock: ReturnType<typeof watchLogindAudioLock> | null = null;
+
+function watchLogindAudioLock(current: () => boolean, resume: (unlocked: boolean) => void) {
+  let lastCheck = -Infinity;
+  let unlocked: boolean | undefined;
+  let pending: Promise<boolean> | null = null;
+  let stopped = false;
+  let revision = 0;
+  let desktopSession: Promise<Awaited<ReturnType<typeof resolveLinuxGraphicalSession>>> | null =
+    null;
+  const apply = (next: boolean) => {
+    if (stopped || !current()) return false;
+    lastCheck = Date.now();
+    if (unlocked !== next) {
+      const notify = unlocked !== undefined;
+      unlocked = next;
+      if (next) linuxAudio.start();
+      else linuxAudio.stop();
+      if (notify) resume(next);
+    }
+    return next;
+  };
+  const check = async () => {
+    if (stopped || !current()) return false;
+    if (!linuxAudioPowerMonitorUnlocked()) return apply(false);
+    if (unlocked !== undefined && Date.now() - lastCheck < LINUX_AUDIO_LOCK_INTERVAL_MS)
+      return unlocked;
+    const probeRevision = revision;
+    if (!pending) {
+      const run = (async () => {
+        let original: Awaited<ReturnType<typeof resolveLinuxGraphicalSession>>;
+        try {
+          desktopSession ??= resolveLinuxGraphicalSession();
+          original = await desktopSession;
+        } catch {
+          original = { kind: 'unavailable' };
+        }
+        if (original.kind === 'unavailable') desktopSession = null;
+        let checked = false;
+        if (original.kind === 'session') {
+          try {
+            checked = await isLogindSessionUnlocked({ XDG_SESSION_ID: original.id }, true);
+          } catch {
+            checked = false;
+          }
+        } else if (original.kind === 'none') {
+          try {
+            checked = (await resolveLinuxGraphicalSession()).kind === 'none';
+          } catch {
+            checked = false;
+          }
+        }
+        return probeRevision === revision && apply(checked && linuxAudioPowerMonitorUnlocked());
+      })().finally(() => {
+        if (pending === run) pending = null;
+      });
+      pending = run;
+    }
+    return pending;
+  };
+  const timer = setInterval(() => void check(), LINUX_AUDIO_LOCK_INTERVAL_MS);
+  timer.unref?.();
+  return {
+    check,
+    invalidate: () => {
+      revision++;
+      lastCheck = -Infinity;
+      unlocked = false;
+      pending = null;
+    },
+    stop: () => {
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
+}
 const supportsSystemAudio = () =>
-  (nativeWayland() && supportsLinuxAudio()) ||
+  usesLinuxNativeAudio() ||
   process.platform === 'win32' ||
   (process.platform === 'darwin' &&
     typeof process.getSystemVersion === 'function' &&
@@ -302,6 +418,8 @@ const supportsSystemAudio = () =>
       const [major, minor] = process.getSystemVersion().split('.').map(Number);
       return major > 14 || (major === 14 && minor >= 2);
     })());
+let nativeAudioActive = false;
+let sessionTransition = 0;
 let videoLease: string | null = null;
 function setVideoLease(lease: string | null): void {
   videoLease = lease;
@@ -384,6 +502,8 @@ async function resumeVideo(display: RemoteDesktopDisplay): Promise<boolean> {
       return false;
     }
   }
+  if (isX11Desktop() && nativeDisplay && !(await x11CursorCapture(display.id))) return false;
+  if (!videoPaused || !stillValid()) return false;
   if (nativeDisplay || !swapSourceId) {
     nativeDisplay = display.id;
     nativeCapture.stop();
@@ -423,6 +543,7 @@ function setVideoBackground(lease: string, background: boolean): void {
   } satisfies DesktopHostCommand);
 }
 function stopVideo(): void {
+  clearX11CaptureDisplayCache();
   hostUsingNativeVideo = false;
   usingDisplayMedia = false;
   videoPaused = false;
@@ -436,6 +557,9 @@ function stopVideo(): void {
   nativeCapture.stop();
   nativeCapture.setWindow(null);
   hyprlandCapture.stop();
+  nativeAudioActive = false;
+  linuxAudioLock?.stop();
+  linuxAudioLock = null;
   linuxAudio.stop();
   nativeDisplay = null;
   captureGrant = null;
@@ -526,14 +650,24 @@ async function offer(
     const ready = captureWindow.start();
     host = captureWindow.contents;
     const currentHost = host;
-    const [, iceServers] = await Promise.all([ready, loadDesktopIceServers()]);
+    const [, iceServers] = await Promise.all([
+      ready,
+      loadDesktopIceServers(),
+      ...(settings?.audio && usesLinuxNativeAudio() ? [probeRawOutputArgs()] : []),
+    ]);
     if (!current() || host !== currentHost || !currentHost || currentHost.isDestroyed())
       throw new Error('DESKTOP_LEASE_EXPIRED');
     let source: DesktopCapturerSource | null = null;
     const hyprland = nativeWayland();
     if (hyprland && lease.display.id !== WAYLAND_DISPLAY_ID) await linuxMonitor(lease.display.id);
-    let nativeAvailable = process.platform === 'darwin' || hyprland;
-    if (!hyprland && !handoff) {
+    const gnome = gnomeWayland();
+    if (gnome) await gnomeMonitor(lease.display.id);
+    const x11Native =
+      !hyprland && !handoff && cursorOverlay === true && (await x11CursorCapture(lease.display.id));
+    if (isX11Desktop() && hasExcludedWindows() && (!x11Native || !(await readLinuxX11LocalOnlySupport())))
+      throw new Error('DESKTOP_VIDEO_UNAVAILABLE');
+    let nativeAvailable = process.platform === 'darwin' || hyprland || gnome || x11Native;
+    if (!hyprland && !gnome && !handoff) {
       nativeAvailable ||=
         process.platform === 'win32' && (await readWindowsDesktopSupport()) === 'ready';
       const windowsLocked =
@@ -580,12 +714,13 @@ async function offer(
     )
       throw new Error('DESKTOP_LEASE_EXPIRED');
     if (settings?.audio && !supportsSystemAudio()) throw new Error('DESKTOP_AUDIO_UNAVAILABLE');
+    const nativeAudio = settings?.audio === true && usesLinuxNativeAudio();
     captureGrant = source
       ? {
           source,
           lease: lease.lease,
-          audio: settings?.audio === true,
-          remaining: settings?.audio ? 1 + DESKTOP_AUDIO_RETRY_MS.length : 1,
+          audio: settings?.audio === true && !nativeAudio,
+          remaining: settings?.audio && !nativeAudio ? 1 + DESKTOP_AUDIO_RETRY_MS.length : 1,
           used: false,
         }
       : null;
@@ -595,21 +730,41 @@ async function offer(
       (cursorOverlay === true &&
         (process.platform === 'darwin' ||
           (process.platform === 'win32' && source && nativeAvailable) ||
+          x11Native ||
+          gnome ||
           (hyprland && (await readLinuxCursorSupport()))));
     if (!current() || host !== currentHost || currentHost.isDestroyed())
       throw new Error('DESKTOP_LEASE_EXPIRED');
     nativeSettings = settings;
+    nativeAudioActive = nativeAudio;
     const preferNativeVideo =
       process.platform === 'darwin' && nativeAvailable && hasExcludedWindows();
-    hostUsingNativeVideo = nativeOverlay || preferNativeVideo || hyprland;
+    hostUsingNativeVideo = nativeOverlay || preferNativeVideo || hyprland || gnome;
     usingDisplayMedia = Boolean(!hostUsingNativeVideo && source);
     setVideoLease(lease.lease);
-    if (hyprland && settings?.audio) {
+    if (nativeAudio && !hyprland) {
+      linuxAudioLock = watchLogindAudioLock(
+        () => current() && host === currentHost && !currentHost.isDestroyed(),
+        (unlocked) =>
+          currentHost.send(DESKTOP_LOCAL.COMMAND, {
+            id: randomUUID(),
+            op: 'capture-reset',
+            lease: lease.lease,
+            nativeAudio: unlocked,
+          } satisfies DesktopHostCommand),
+      );
+      await linuxAudioLock.check();
+      if (!current() || host !== currentHost || currentHost.isDestroyed())
+        throw new Error('DESKTOP_LEASE_EXPIRED');
+    } else if (nativeAudio) {
+      const transition = sessionTransition;
       const unlocked = await isLinuxDesktopUnlocked();
       if (!current() || host !== currentHost || currentHost.isDestroyed())
         throw new Error('DESKTOP_LEASE_EXPIRED');
-      if (unlocked) linuxAudio.start();
-      else linuxAudio.stop();
+      if (transition === sessionTransition) {
+        if (unlocked) linuxAudio.start();
+        else linuxAudio.stop();
+      }
     }
     videoAttempt = attemptId;
     const result = await requestHost(
@@ -619,8 +774,8 @@ async function offer(
         sourceId: source?.id,
         nativeCapture: nativeAvailable,
         ...(preferNativeVideo ? { preferNativeVideo: true } : {}),
-        continuousNativeCapture: hyprland,
-        nativeAudio: hyprland && settings?.audio === true,
+        continuousNativeCapture: hyprland || gnome,
+        nativeAudio,
         cursorOverlay: nativeOverlay,
         lease: lease.lease,
         sdp,
@@ -817,6 +972,44 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     const settings = readDeviceLinkSettings();
     const enabled = settings.remoteDesktopEnabled && settings.remoteControlEnabled;
     const viewerDisplay = enabled && (await viewerDisplaySupported());
+    if (enabled && isGnomeWaylandSession()) await readGnomeDesktopSupport();
+    const gnomeDisplays =
+      enabled && gnomeWayland()
+        ? (await gnomeMonitors().catch(() => [])).map(gnomeDisplay)
+        : null;
+    if (enabled && usesLinuxNativeAudio()) await probeRawOutputArgs();
+    const x11Cursor = enabled && (await x11CursorCapture());
+    const x11Modes =
+      enabled &&
+      isX11Desktop() &&
+      (await (async () => {
+        const displays = screen.getAllDisplays();
+        const mixed =
+          displays.length > 1 &&
+          displays.some((display) => display.scaleFactor !== displays[0]?.scaleFactor);
+        const randr = mixed ? await linuxX11Modes.readOutputs().catch(() => null) : undefined;
+        const space = randr ? ('absolute' as const) : ('normalized' as const);
+        const primaryId = screen.getPrimaryDisplay?.()?.id;
+        return linuxX11Modes.available(
+          displays.flatMap((display) => {
+            try {
+              return [
+                {
+                  bounds: x11PhysicalBounds(
+                    displays,
+                    String(display.id),
+                    randr ?? undefined,
+                    primaryId,
+                  ),
+                  space,
+                },
+              ];
+            } catch {
+              return [];
+            }
+          }),
+        );
+      })().catch(() => false));
     const linuxDisplays =
       enabled && nativeWayland() && supportsLinuxDisplay()
         ? (await linuxMonitors()).map(linuxDisplay)
@@ -829,7 +1022,9 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       cursorOverlay:
         process.platform === 'darwin' ||
         (process.platform === 'win32' && windowsAvailable) ||
-        Boolean(enabled && nativeWayland() && (await readLinuxCursorSupport())),
+        Boolean(enabled && nativeWayland() && (await readLinuxCursorSupport())) ||
+        Boolean(enabled && gnomeWayland()) ||
+        Boolean(x11Cursor),
       lockOnExit: process.platform === 'darwin' || supportsLinuxLock(),
       clipboardContent:
         process.platform === 'darwin' ||
@@ -863,8 +1058,10 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       liveDisplaySwitch:
         process.platform === 'darwin' ||
         (process.platform === 'win32' && windowsAvailable) ||
-        Boolean(enabled && nativeWayland()),
-      displayModes: process.platform === 'darwin' || Boolean(linuxDisplays?.length),
+        Boolean(enabled && (nativeWayland() || gnomeWayland() || x11Cursor)),
+      displayModes:
+        process.platform === 'darwin' || x11Modes ||
+        Boolean(linuxDisplays?.length) || Boolean(gnomeDisplays?.length),
       enabled,
       canControl:
         process.platform === 'darwin' ||
@@ -874,6 +1071,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       ...(enabled ? { permissions: await permissions.read() } : {}),
       displays:
         linuxDisplays ??
+        gnomeDisplays ??
         (enabled && wayland()
           ? // PipeWire exposes the user's selection, not a mapping to Electron's
             // physical display IDs. Never label an arbitrary selected screen as monitor 1.
@@ -904,6 +1102,13 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       if (!remoteDesktop.hasLease(lease)) return null;
       return encodeNativeRelayFrame(frame, (jpeg) => nativeImage.createFromBuffer(jpeg));
     }
+    if (gnomeWayland()) {
+      if (!lease || !remoteDesktop.hasLease(lease)) throw new Error('DESKTOP_LEASE_EXPIRED');
+      if (preparingOffer) return null;
+      const frame = await nativeCapture.frame(displayId, cursorOverlay === true, nativeSettings);
+      if (!remoteDesktop.hasLease(lease)) return null;
+      return encodeNativeRelayFrame(frame, (jpeg) => nativeImage.createFromBuffer(jpeg));
+    }
     if (portalWayland()) {
       if (displayId !== WAYLAND_DISPLAY_ID || !lease) throw new Error('DESKTOP_DISPLAY_MISSING');
       if (pending || preparingOffer) return null;
@@ -919,7 +1124,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     // Chromium's thumbnail enumeration, which may hang on a sleeping display.
     const handoff = lease ? remoteDesktop.handoffWindow(lease) : null;
     if (handoff && process.platform !== 'darwin') throw new Error('DESKTOP_HANDOFF_UNAVAILABLE');
-    if (process.platform === 'darwin' || windowsAvailable) {
+    if (process.platform === 'darwin' || (process.platform === 'win32' && windowsAvailable)) {
       // A 代输入 lease reads only its window (the window stream needs the overlay mode).
       if (!videoLease) nativeCapture.setWindow(handoff?.windowId ?? null);
       const frame = await nativeCapture.frame(
@@ -928,6 +1133,23 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
         nativeSettings,
       );
       return encodeNativeRelayFrame(frame, (jpeg) => nativeImage.createFromBuffer(jpeg));
+    }
+    if (process.platform === 'linux') {
+      const generation = offerGeneration;
+      const current = () =>
+        generation === offerGeneration && (!lease || remoteDesktop.hasLease(lease));
+      const overlay = cursorOverlay === true;
+      if (overlay || privacyExcluded.length || awayExcluded.length) {
+        const supported = await x11CursorCapture(displayId);
+        if (!current()) return null;
+        if (supported) {
+          const frame = await nativeCapture.frame(displayId, overlay, nativeSettings);
+          if (!current()) return null;
+          if (frame) return encodeNativeRelayFrame(frame, (jpeg) => nativeImage.createFromBuffer(jpeg));
+        }
+        if (!overlay || privacyExcluded.length || awayExcluded.length) return null;
+      }
+      if (overlayExcluded.length) return null;
     }
     const available = await sources(true).catch((error) => {
       if (error instanceof Error && error.message === 'DESKTOP_VIDEO_TIMEOUT') return [];
@@ -1005,18 +1227,24 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
   videoBackground: setVideoBackground,
   displayModes: readDesktopDisplayModes,
   displayPresent: async (displayId) => {
+    if (gnomeWayland())
+      return (await gnomeMonitors()).some((m) => gnomeDisplay(m).id === displayId);
     if (nativeWayland()) {
       const monitors = await linuxMonitors();
       return displayId === WAYLAND_DISPLAY_ID
         ? monitors.length === 1
         : monitors.some((m) => linuxDisplay(m).id === displayId);
     }
-    return screen.getAllDisplays().some((display) => String(display.id) === displayId);
+    const present = screen.getAllDisplays().some((display) => String(display.id) === displayId);
+    if (!present) clearSavedX11DisplayMode(displayId);
+    return present;
   },
   resolution: async (displayId, modeId, beforeChange, expected) => {
-    await setDesktopDisplayMode(displayId, modeId, beforeChange);
+    await setDesktopDisplayMode(displayId, modeId, beforeChange, false, Boolean(expected));
     if (nativeWayland()) await waitForLinuxDisplay(displayId, expected, beforeChange);
-    else if (expected)
+    else if (gnomeWayland()) {
+      if (expected) await waitForGnomeDisplay(displayId, expected, beforeChange);
+    } else if (expected)
       await waitForDisplayRestore(displayId, expected, beforeChange, (displays) =>
         // Restoration may retire an unplugged monitor; selection must not
         // publish usable geometry for a monitor that no longer exists.
@@ -1026,6 +1254,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
   restoreResolution: async (displayId, modeId, beforeChange, expected) => {
     await setDesktopDisplayMode(displayId, modeId, beforeChange, true);
     if (nativeWayland()) await waitForLinuxDisplay(displayId, expected, beforeChange);
+    else if (gnomeWayland()) await waitForGnomeDisplay(displayId, expected, beforeChange);
     else await waitForDisplayRestore(displayId, expected, beforeChange);
   },
   ...viewerDisplayDeps,
@@ -1101,6 +1330,29 @@ export function registerRemoteDesktopIpc(
   });
   onQuit('remote-desktop-restore', () => remoteDesktop.stopAndRestore(), 'async');
   const linuxLayoutChanged = () => {
+    clearX11CaptureDisplayCache();
+    if (isX11Desktop()) {
+      nativeCapture.stop();
+      return;
+    }
+    if (gnomeWayland()) {
+      nativeCapture.stop();
+      if (remoteDesktop.changingDisplay || !remoteDesktop.displayId) return;
+      const generation = offerGeneration;
+      const id = remoteDesktop.displayId;
+      void gnomeMonitor(id)
+        .then((monitor) => {
+          if (generation !== offerGeneration || remoteDesktop.changingDisplay) return;
+          const display = gnomeDisplay(monitor);
+          if (!remoteDesktop.displayGeometryMatches(id, display.width, display.height))
+            remoteDesktop.stop(undefined, undefined, 'display-changed');
+        })
+        .catch(() => {
+          if (generation === offerGeneration && !remoteDesktop.changingDisplay)
+            remoteDesktop.stop(undefined, undefined, 'display-failed');
+        });
+      return;
+    }
     if (!nativeWayland() || remoteDesktop.changingDisplay || !remoteDesktop.displayId) return;
     const generation = offerGeneration,
       id = remoteDesktop.displayId;
@@ -1161,12 +1413,13 @@ export function registerRemoteDesktopIpc(
     )
       remoteDesktop.stop(undefined, undefined, 'display-changed');
   });
-  let sessionTransition = 0;
   const sessionChanged = (unlock = false) => {
     const transition = ++sessionTransition;
+    clearX11CaptureDisplayCache();
     if (captureGrant?.restore) captureGrant = null;
     nativeCapture.stop(); // do not retain pixels from the previous OS session state
     hyprlandCapture.stop();
+    linuxAudioLock?.invalidate();
     linuxAudio.stop(); // Clear buffered PCM as well as pixels across lock transitions.
     if (remoteDesktop.state?.controlling) {
       try {
@@ -1175,7 +1428,12 @@ export function registerRemoteDesktopIpc(
         remoteDesktop.stop(undefined, undefined, 'input-failed');
       }
     }
-    if (videoLease && nativeDisplay && host && !host.isDestroyed())
+    if (
+      videoLease &&
+      (nativeDisplay || (nativeSettings?.audio && nativeAudioActive)) &&
+      host &&
+      !host.isDestroyed()
+    )
       host.send(DESKTOP_LOCAL.COMMAND, {
         id: randomUUID(),
         op: 'capture-reset',
@@ -1227,7 +1485,9 @@ export function registerRemoteDesktopIpc(
         })
         .catch(() => {});
     }
-    if (unlock && lease && nativeSettings?.audio && nativeWayland()) {
+    if (unlock && lease && nativeSettings?.audio && linuxAudioLock) {
+      void linuxAudioLock.check();
+    } else if (unlock && lease && nativeSettings?.audio && nativeAudioActive && nativeWayland()) {
       void isLinuxDesktopUnlocked()
         .then((unlocked) => {
           if (
@@ -1300,14 +1560,22 @@ export function registerRemoteDesktopIpc(
       lease !== videoLease ||
       !remoteDesktop.hasLease(lease) ||
       !nativeSettings?.audio ||
-      !nativeWayland()
+      !nativeAudioActive
     )
       throwIpcError('PERMISSION_DENIED', 'Invalid desktop audio lease');
     try {
       const generation = offerGeneration;
-      const unlocked = await isLinuxDesktopUnlocked();
+      const transition = sessionTransition;
+      const unlocked = linuxAudioLock
+        ? await linuxAudioLock.check()
+        : nativeWayland() && (await isLinuxDesktopUnlocked());
       // A late check must not read or stop a replacement capture's audio.
-      if (generation !== offerGeneration || lease !== videoLease || !remoteDesktop.hasLease(lease))
+      if (
+        transition !== sessionTransition ||
+        generation !== offerGeneration ||
+        lease !== videoLease ||
+        !remoteDesktop.hasLease(lease)
+      )
         throw new Error('DESKTOP_LEASE_EXPIRED');
       if (!unlocked) {
         linuxAudio.stop();

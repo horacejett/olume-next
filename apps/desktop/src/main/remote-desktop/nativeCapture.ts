@@ -22,6 +22,16 @@ import { decodeWindowsCursorFrame } from './windowsCursorFrame';
 import { resolveLinuxCaptureBinary } from './linuxCapture';
 import { WAYLAND_DISPLAY_ID } from './waylandCapture';
 import { linuxMonitor } from './linuxDesktop';
+import {
+  isX11Desktop,
+  resolveX11InputGeometry,
+  x11InputGeometry,
+  x11LayoutSignature,
+  type X11DisplayLike,
+  type X11RandrOutputBounds,
+} from './linuxInput';
+import { linuxX11Modes } from './linuxX11Modes';
+import { GNOME_DISPLAY, gnomeMonitor, resolveGnomeCaptureBinary } from './gnomeDesktop';
 
 const log = createLogger('remote-desktop:native-capture');
 const exec = promisify(execFile);
@@ -339,6 +349,111 @@ export async function photographMacWindow(
   return runMacWindowPhoto(displayId, windowId, true);
 }
 
+function formatX11CaptureDisplay(
+  displays: readonly { id: number; scaleFactor: number }[],
+  display: string,
+  geometry: readonly string[],
+): { output: string; scale: number } | null {
+  const [, , width, height] = geometry.map(Number);
+  if (width > 8192 || height > 8192 || width * height > 16_777_216) return null;
+  const scale = displays.find((item) => String(item.id) === display)?.scaleFactor ?? 1;
+  return { output: `x11:${geometry.join(',')}`, scale };
+}
+
+export function x11CaptureDisplay(
+  display: string,
+  randrOutputs?: readonly X11RandrOutputBounds[],
+): { output: string; scale: number } | null {
+  try {
+    const displays = screen.getAllDisplays();
+    const geometry = x11InputGeometry(
+      displays,
+      display,
+      randrOutputs,
+      screen.getPrimaryDisplay?.()?.id,
+    );
+    return formatX11CaptureDisplay(displays, display, geometry);
+  } catch {
+    return null;
+  }
+}
+
+type CachedX11CaptureLayout = {
+  signature: string;
+  results: Map<string, Promise<{ output: string; scale: number } | null>>;
+};
+let cachedX11CaptureLayout: CachedX11CaptureLayout | null = null;
+
+function x11CaptureLayoutKey(
+  displays: readonly (X11DisplayLike & { rotation?: number })[],
+  primaryDisplayId?: number,
+): string {
+  const extra = displays.map((d) => `${d.rotation ?? 0}:${d.label ?? ''}`).join('\0');
+  return `${process.env.DISPLAY ?? ''}|${primaryDisplayId ?? ''}|${x11LayoutSignature(displays)}|${extra}`;
+}
+
+export function clearX11CaptureDisplayCache(): void {
+  cachedX11CaptureLayout = null;
+}
+
+export async function resolveX11CaptureDisplay(
+  display: string,
+): Promise<{ output: string; scale: number } | null> {
+  let displays: ReturnType<typeof screen.getAllDisplays>;
+  let primaryDisplayId: number | undefined;
+  try {
+    displays = screen.getAllDisplays();
+    primaryDisplayId = screen.getPrimaryDisplay?.()?.id;
+  } catch {
+    return null;
+  }
+  const signature = x11CaptureLayoutKey(displays, primaryDisplayId);
+  if (cachedX11CaptureLayout?.signature !== signature) {
+    cachedX11CaptureLayout = { signature, results: new Map() };
+  }
+  const cache = cachedX11CaptureLayout;
+  const existing = cache.results.get(display);
+  if (existing) return existing;
+  let pending: Promise<{ output: string; scale: number } | null> | undefined;
+  let transientFailure = false;
+  pending = (async () => {
+    try {
+      const geometry = await resolveX11InputGeometry(displays, display, {
+        primaryDisplayId,
+        readOutputs: async () => {
+          try {
+            return await linuxX11Modes.readOutputs();
+          } catch (error) {
+            transientFailure = true;
+            throw error;
+          }
+        },
+      });
+      return formatX11CaptureDisplay(displays, display, geometry);
+    } catch {
+      return null;
+    } finally {
+      try {
+        const afterDisplays = screen.getAllDisplays();
+        const afterSignature = x11CaptureLayoutKey(
+          afterDisplays,
+          screen.getPrimaryDisplay?.()?.id,
+        );
+        const layoutChanged = afterSignature !== signature;
+        if ((transientFailure || layoutChanged) && pending && cache.results.get(display) === pending) {
+          cache.results.delete(display);
+          if (layoutChanged && cachedX11CaptureLayout === cache) cachedX11CaptureLayout = null;
+        }
+      } catch {
+        if (pending && cache.results.get(display) === pending) cache.results.delete(display);
+        if (cachedX11CaptureLayout === cache) cachedX11CaptureLayout = null;
+      }
+    }
+  })();
+  cache.results.set(display, pending);
+  return pending;
+}
+
 type VideoRequest = {
   unchanged: true;
   keyframe?: boolean;
@@ -390,7 +505,7 @@ export class NativeDesktopCapture {
     settings?: RemoteDesktopVideoSettings,
     overlay = true,
   ): Promise<void> {
-    if (process.platform !== 'darwin') return;
+    if (process.platform !== 'darwin' && !(process.platform === 'linux' && isX11Desktop())) return;
     const excluded = this.excludedWindows;
     this.stop();
     const prep = Symbol();
@@ -621,9 +736,14 @@ export class NativeDesktopCapture {
     const config = [overlay, fps, settings?.quality ?? 'auto'].join(':');
     if ((this.child || this.macGpu) && this.config !== config) this.stop();
     const linux = process.platform === 'linux';
+    const x11 = linux && isX11Desktop() && /^[0-9]{1,20}$/.test(display);
+    const gnome = linux && GNOME_DISPLAY.test(display);
     if (
       linux
-        ? display !== WAYLAND_DISPLAY_ID && !/^hyprland:[A-Za-z0-9_.-]{1,80}$/.test(display)
+        ? !x11 &&
+          !gnome &&
+          display !== WAYLAND_DISPLAY_ID &&
+          !/^hyprland:[A-Za-z0-9_.-]{1,80}$/.test(display)
         : process.platform !== 'darwin' || !/^[0-9]{1,10}$/.test(display)
     )
       return null;
@@ -694,8 +814,14 @@ export class NativeDesktopCapture {
         const usesMacSc = !linux && Boolean(windowId || this.excludedWindows);
         const startChild = async (): Promise<ChildProcessWithoutNullStreams | null> => {
           if (generation !== this.generation) return null;
-          const output = linux && display !== WAYLAND_DISPLAY_ID ? await linuxMonitor(display) : null;
-          const executable = await binary();
+          const x11Display = x11 ? await resolveX11CaptureDisplay(display) : null;
+          if (x11 && !x11Display) return null;
+          const gnomeOutput = gnome ? await gnomeMonitor(display) : null;
+          const output =
+            linux && !x11 && !gnome && display !== WAYLAND_DISPLAY_ID
+              ? await linuxMonitor(display)
+              : null;
+          const executable = gnome ? await resolveGnomeCaptureBinary() : await binary();
           if (generation !== this.generation) return null;
           if (usesMacSc) {
             if (!(await drainMacScProcesses())) throw new Error('DESKTOP_CAPTURE_DRAIN_TIMEOUT');
@@ -705,9 +831,21 @@ export class NativeDesktopCapture {
           const args = linux
             ? [
                 overlay ? 'cursor-overlay' : 'video',
-                String(output?.scale ?? screen.getAllDisplays()[0]?.scaleFactor ?? 1),
+                String(
+                  x11Display?.scale ??
+                    gnomeOutput?.scale ??
+                    output?.scale ??
+                    screen.getAllDisplays()[0]?.scaleFactor ??
+                    1,
+                ),
                 String(Math.round(quality * 100)),
-                ...(output ? [output.name] : []),
+                ...(x11Display
+                  ? [x11Display.output]
+                  : gnomeOutput
+                    ? [display]
+                    : output
+                      ? [output.name]
+                      : []),
               ]
             : [
                 display,
@@ -725,6 +863,7 @@ export class NativeDesktopCapture {
               ];
           if (windowId !== null) args.push(`window:${windowId}`);
           else if (!linux && this.excludedWindows) args.push(this.excludedWindows);
+          else if (x11Display && this.excludedWindows) args.push(`exclude:${this.excludedWindows}`);
           const child = spawn(executable, args, { stdio: 'pipe' });
           trackChildExit(child);
           this.child = child;
@@ -934,6 +1073,7 @@ export class NativeDesktopCapture {
   }
 
   private teardown(preservePreparing: boolean): void {
+    clearX11CaptureDisplayCache();
     if (!preservePreparing) this.preparing = null;
     this.generation++;
     this.closeMacGpu();

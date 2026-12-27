@@ -12,7 +12,14 @@ import type {
 import { createLogger } from '../logger';
 import { holdSystemLockShortcut } from './systemLockShortcut';
 import { HumanDesktopInput } from './inputOwnership';
-import { resolveLinuxInputBinary } from './linuxInput';
+import {
+  isX11Desktop,
+  resolveLinuxInputBinary,
+  resolveX11PhysicalTarget,
+  type X11DisplayLike,
+} from './linuxInput';
+import { linuxX11Modes, type X11RestorableOutput } from './linuxX11Modes';
+import { GNOME_DISPLAY, readGnomeDisplayModes, setGnomeDisplayMode } from './gnomeDesktop';
 import { readLinuxUnlockState } from './linuxCredentials';
 import { WAYLAND_DISPLAY_ID } from './waylandCapture';
 import {
@@ -624,11 +631,53 @@ export class DesktopInputHost {
   }
 }
 
+async function x11ModeTarget(displays: readonly X11DisplayLike[], displayId: string) {
+  try {
+    return await resolveX11PhysicalTarget(displays, displayId, {
+      primaryDisplayId: screen.getPrimaryDisplay?.()?.id,
+    });
+  } catch {
+    throw new Error('DESKTOP_DISPLAY_MODES_UNAVAILABLE');
+  }
+}
+
+function x11ModesToDip(
+  modes: readonly RemoteDesktopDisplayMode[],
+  display: { scaleFactor: number; size?: { width: number; height: number } },
+): RemoteDesktopDisplayMode[] {
+  const scale = display.scaleFactor;
+  if (!Number.isFinite(scale) || scale <= 0 || scale === 1) return [...modes];
+  return modes.map((mode) => {
+    const width = Math.max(1, Math.round(mode.width / scale));
+    const height = Math.max(1, Math.round(mode.height / scale));
+    if (
+      mode.current &&
+      display.size &&
+      Number.isInteger(display.size.width) &&
+      Number.isInteger(display.size.height) &&
+      Math.abs(width - display.size.width) <= 1 &&
+      Math.abs(height - display.size.height) <= 1
+    ) {
+      return { ...mode, width: display.size.width, height: display.size.height };
+    }
+    return { ...mode, width, height };
+  });
+}
+
 /** Native mode IDs come only from this computer's current display enumeration. */
 export async function readDesktopDisplayModes(
   displayId: string,
 ): Promise<RemoteDesktopDisplayMode[]> {
-  if (process.platform === 'linux') return readLinuxDisplayModes(displayId);
+  if (process.platform === 'linux') {
+    if (GNOME_DISPLAY.test(displayId)) return readGnomeDisplayModes(displayId);
+    const displays = screen.getAllDisplays();
+    const display = displays.find(({ id }) => String(id) === displayId);
+    if (isX11Desktop() && display) {
+      const modes = await linuxX11Modes.read(await x11ModeTarget(displays, displayId));
+      return x11ModesToDip(modes, display);
+    }
+    return readLinuxDisplayModes(displayId);
+  }
   if (process.platform !== 'darwin' || !/^[0-9]{1,10}$/.test(displayId))
     throw new Error('DESKTOP_DISPLAY_MODES_UNAVAILABLE');
   const { stdout } = await exec(await resolveBinary(), ['--display-modes', displayId], {
@@ -655,17 +704,66 @@ export async function readDesktopDisplayModes(
   return modes;
 }
 let changingResolution = false;
+const savedX11RestoreOutputs = new Map<string, X11RestorableOutput>();
+
+export function clearSavedX11DisplayMode(displayId: string): void {
+  savedX11RestoreOutputs.delete(displayId);
+}
+
 export async function setDesktopDisplayMode(
   displayId: string,
   modeId: string,
   beforeChange: () => void,
   restoringOriginal = false,
+  temporary = false,
 ): Promise<void> {
   if (changingResolution) throw new Error('DESKTOP_DISPLAY_BUSY');
   changingResolution = true;
   try {
-    if (process.platform === 'linux')
+    if (process.platform === 'linux') {
+      if (GNOME_DISPLAY.test(displayId))
+        return await setGnomeDisplayMode(displayId, modeId, beforeChange, {
+          restoringOriginal,
+          temporary,
+        });
+      const displays = screen.getAllDisplays();
+      const onX11 = isX11Desktop();
+      if (onX11 && displays.some(({ id }) => String(id) === displayId)) {
+        const saved = savedX11RestoreOutputs.get(displayId);
+        if (saved && !(await saved.sameDisplay())) {
+          savedX11RestoreOutputs.delete(displayId);
+        }
+        if (restoringOriginal) {
+          const activeSaved = savedX11RestoreOutputs.get(displayId);
+          if (activeSaved && activeSaved.originalModeId === modeId) {
+            await linuxX11Modes.setOutput(activeSaved.outputName, modeId, beforeChange);
+            savedX11RestoreOutputs.delete(displayId);
+            return;
+          }
+          if (activeSaved) savedX11RestoreOutputs.delete(displayId);
+          await linuxX11Modes.set(await x11ModeTarget(displays, displayId), modeId, beforeChange);
+          return;
+        }
+        await linuxX11Modes.set(
+          await x11ModeTarget(displays, displayId),
+          modeId,
+          beforeChange,
+          temporary
+            ? (resolved) => {
+                const existing = savedX11RestoreOutputs.get(displayId);
+                if (!existing || existing.outputName !== resolved.outputName) {
+                  savedX11RestoreOutputs.set(displayId, resolved);
+                }
+              }
+            : () => {
+                savedX11RestoreOutputs.delete(displayId);
+              },
+        );
+        return;
+      }
+      if (onX11) savedX11RestoreOutputs.delete(displayId);
       return await setLinuxDisplayMode(displayId, modeId, beforeChange);
+    }
     if (
       process.platform !== 'darwin' ||
       !/^[0-9]{1,10}$/.test(displayId) ||

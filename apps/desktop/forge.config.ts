@@ -1025,9 +1025,14 @@ function buildRemoteDesktopInput(platform: ForgePlatform, arch: ForgeArch): void
       if (capture.error || capture.status !== 0)
         throw new Error('Linux desktop capture build failed');
       fs.copyFileSync(
-        path.join(temporary, 'cindy-linux-desktop-capture'),
-        path.join(destDir, 'cindy-linux-desktop-capture'),
+        path.join(temporary, 'olume-linux-desktop-capture'),
+        path.join(destDir, 'olume-linux-desktop-capture'),
       );
+    fs.copyFileSync(path.join(__dirname, 'native', 'remote-desktop', 'linux-gnome-display.py'), path.join(destDir, 'linux-gnome-display.py'));
+      const gnomeCapture = path.join(destDir, 'olume-linux-gnome-capture');
+      fs.rmSync(gnomeCapture, { force: true });
+      if (fs.existsSync(path.join(temporary, 'olume-linux-gnome-capture')))
+        fs.copyFileSync(path.join(temporary, 'olume-linux-gnome-capture'), gnomeCapture);
       const clipboard = spawnSync(
         process.execPath,
         [

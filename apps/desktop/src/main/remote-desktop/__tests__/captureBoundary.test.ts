@@ -14,8 +14,20 @@ const h = vi.hoisted(() => ({
   wayland: false,
   hyprland: false,
   linuxInput: false,
+  x11: false,
+  x11Capture: false,
+  gnome: false,
+  gnomeCapture: false,
+  gnomeMonitors: vi.fn(async () => [
+    { id: 'eDP-1', name: 'Laptop', width: 1440, height: 900, scale: 2, x: 0, y: 0, primary: true },
+  ]),
+  x11Display: vi.fn(async (): Promise<{ output: string; scale: number } | null> => ({ output: 'x11:0,0,1920,1080', scale: 1 })),
   linuxAudio: false,
+  supportsLinuxAudio: vi.fn(),
+  probeRawOutputArgs: vi.fn(async () => [] as string[]),
   unlocked: vi.fn(async () => true),
+  logindUnlocked: vi.fn(async () => true),
+  graphicalSession: false as boolean | 'unavailable' | 'throw',
   powerHandlers: new Map<string, () => void>(),
   audioRead: vi.fn(() => new Uint8Array(8)),
   audioStart: vi.fn(),
@@ -43,7 +55,7 @@ const h = vi.hoisted(() => ({
   releaseControl: vi.fn(),
   inputFailure: null as null | (() => void),
   nativeStop: vi.fn(),
-  nativeFrame: vi.fn(async (..._args: unknown[]) => 'frame'),
+  nativeFrame: vi.fn(async (..._args: unknown[]): Promise<string | null> => 'frame'),
   nativeUserStopped: null as null | (() => void),
   noteInput: vi.fn(),
   preparePrivacy: vi.fn(async () => {}),
@@ -63,7 +75,27 @@ vi.mock('../waylandCapture', async (original) => ({
   ...(await original<typeof import('../waylandCapture')>()),
   isWaylandDesktop: () => h.wayland,
 }));
-vi.mock('../linuxInput', () => ({ readLinuxDesktopInputSupport: async () => h.linuxInput }));
+vi.mock('../linuxInput', () => ({
+  readLinuxDesktopInputSupport: async () => h.linuxInput,
+  isX11Desktop: () => h.x11,
+  x11PhysicalBounds: vi.fn(),
+}));
+vi.mock('../linuxX11Modes', () => ({
+  linuxX11Modes: { available: vi.fn(async () => false) },
+}));
+vi.mock('../gnomeDesktop', () => ({
+  gnomeDesktopReady: () => h.gnome && h.gnomeCapture,
+  isGnomeWaylandSession: () => h.gnome,
+  readGnomeDesktopSupport: async () => h.gnomeCapture,
+  gnomeMonitors: h.gnomeMonitors,
+  gnomeMonitor: async (id: string) => {
+    const monitor = (await h.gnomeMonitors()).find((i) => 'gnome:' + i.id === id);
+    if (!monitor) throw new Error('DESKTOP_DISPLAY_MISSING');
+    return monitor;
+  },
+  gnomeDisplay: (m: { id: string }) => ({ ...m, id: 'gnome:' + m.id }),
+  waitForGnomeDisplay: vi.fn(),
+}));
 vi.mock('../linuxDesktop', () => ({
   supportsLinuxDisplay: () => h.hyprland,
   supportsLinuxLock: () => false,
@@ -74,10 +106,26 @@ vi.mock('../linuxDesktop', () => ({
   linuxMonitor: vi.fn(),
   linuxDisplay: () => ({ id: 'hyprland:eDP-2', name: 'eDP-2', width: 1600, height: 1000 }),
 }));
-vi.mock('../linuxCapture', () => ({ readLinuxCursorSupport: async () => false }));
-vi.mock('../linuxSessionLock', () => ({ isLinuxDesktopUnlocked: h.unlocked }));
+vi.mock('../linuxCapture', () => ({
+  readLinuxCursorSupport: async () => false,
+  readLinuxX11CaptureSupport: async () => h.x11Capture,
+  readLinuxX11LocalOnlySupport: async () => false,
+}));
+vi.mock('../linuxSessionLock', () => ({
+  isLinuxDesktopUnlocked: h.unlocked,
+  isLogindSessionUnlocked: h.logindUnlocked,
+  resolveLinuxGraphicalSession: async () => {
+    if (h.graphicalSession === 'throw') throw new Error('logind failed');
+    return h.graphicalSession === 'unavailable'
+      ? { kind: 'unavailable' }
+      : h.graphicalSession
+        ? { kind: 'session', id: '2' }
+        : { kind: 'none' };
+  },
+}));
 vi.mock('../linuxAudio', () => ({
-  supportsLinuxAudio: () => h.linuxAudio,
+  probeRawOutputArgs: h.probeRawOutputArgs,
+  supportsLinuxAudio: () => h.supportsLinuxAudio(),
   LinuxDesktopAudio: class {
     start = h.audioStart;
     stop = h.audioStop;
@@ -116,7 +164,7 @@ vi.mock('electron', () => ({
   nativeImage: {},
   screen: {
     on: (name: string, handler: any) => h.screenHandlers.set(name, handler),
-    getAllDisplays: () => [{ id: 1 }],
+    getAllDisplays: () => [{ id: 1, size: { width: 1920, height: 1080 }, scaleFactor: 1 }],
   },
   systemPreferences: { getMediaAccessStatus: () => 'granted' },
   desktopCapturer: {
@@ -207,6 +255,8 @@ vi.mock('../controller', () => ({
 }));
 vi.mock('../nativeCapture', () => ({
   macCaptureServicesReady: vi.fn(async () => true),
+  clearX11CaptureDisplayCache: vi.fn(),
+  resolveX11CaptureDisplay: h.x11Display,
   NativeDesktopCapture: class {
     constructor(options?: { onUserStopped?: () => void }) {
       h.nativeUserStopped = options?.onUserStopped ?? null;
@@ -231,6 +281,7 @@ vi.mock('../inputHost', () => ({
   },
   readDesktopDisplayModes: vi.fn(),
   setDesktopDisplayMode: vi.fn(),
+  clearSavedX11DisplayMode: vi.fn(),
   readDesktopInputPermission: vi.fn(),
   requestDesktopInputPermission: vi.fn(),
 }));
@@ -274,6 +325,9 @@ const event = (owner = h.owner) => ({ sender: owner, senderFrame: owner.mainFram
 const flush = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve();
 };
+const waitForHostOffer = () => vi.waitFor(() => {
+  expect(h.owner.send).toHaveBeenCalledWith(DESKTOP_LOCAL.COMMAND, expect.objectContaining({ op: 'offer' }));
+});
 const offer = () =>
   h.deps.offer({ lease: h.lease, display: { id: '1' } }, 'sdp', undefined, false, 'attempt');
 beforeEach(() => {
@@ -284,7 +338,14 @@ beforeEach(() => {
   h.hyprland = false;
   h.linuxInput = false;
   h.linuxAudio = false;
+  h.x11 = h.x11Capture = h.gnome = h.gnomeCapture = false;
+  h.gnomeMonitors.mockClear();
+  h.x11Display.mockClear();
+  h.supportsLinuxAudio.mockReset().mockImplementation(() => h.linuxAudio);
+  h.probeRawOutputArgs.mockReset().mockResolvedValue([]);
   h.unlocked.mockReset().mockResolvedValue(true);
+  h.logindUnlocked.mockReset().mockResolvedValue(true);
+  h.graphicalSession = false;
   h.audioRead.mockClear();
   h.audioStart.mockClear();
   h.audioStop.mockClear();
@@ -1320,6 +1381,190 @@ it('authorizes channel requests exactly like the relay and only for small contro
   h.controllerState = null;
 });
 
+it('does not start a fallback screenshot after the X11 frame lease ends', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'linux' });
+  h.x11 = h.x11Capture = true;
+  h.source = Promise.resolve([]);
+  h.nativeFrame.mockImplementationOnce(async () => {
+    h.lease = 'expired';
+    return null;
+  });
+  await expect(h.deps.frame('1', true, h.lease)).resolves.toBeNull();
+  expect(h.nativeFrame).toHaveBeenCalledOnce();
+  expect(h.getSources).not.toHaveBeenCalled();
+});
+
+it('skips waitForGnomeDisplay on non-temporary GNOME Wayland resolution so one-shot beforeChange is not called twice', async () => {
+  const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  try {
+    h.wayland = true;
+    h.hyprland = false;
+    h.gnome = true;
+    h.gnomeCapture = true;
+    const { setDesktopDisplayMode } = await import('../inputHost');
+    const { waitForGnomeDisplay } = await import('../gnomeDesktop');
+    vi.mocked(setDesktopDisplayMode).mockImplementationOnce(async (_id, _mode, beforeChange) => {
+      beforeChange();
+    });
+    vi.mocked(waitForGnomeDisplay).mockImplementation(async (_id, _expected, current) => {
+      current();
+    });
+    let stopped = false;
+    const oneShotBeforeChange = vi.fn(() => {
+      if (stopped) throw new Error('DESKTOP_LEASE_EXPIRED');
+      stopped = true;
+    });
+
+    await expect(
+      h.deps.resolution('gnome:eDP-1', '1', oneShotBeforeChange),
+    ).resolves.toBeUndefined();
+    expect(oneShotBeforeChange).toHaveBeenCalledTimes(1);
+    expect(waitForGnomeDisplay).not.toHaveBeenCalled();
+
+    const expected = { width: 1920, height: 1200 };
+    const guard = vi.fn();
+    vi.mocked(setDesktopDisplayMode).mockResolvedValueOnce(undefined);
+    await h.deps.resolution('gnome:eDP-1', '2', guard, expected);
+    expect(waitForGnomeDisplay).toHaveBeenCalledWith('gnome:eDP-1', expected, guard);
+
+    vi.mocked(waitForGnomeDisplay).mockClear();
+    vi.mocked(setDesktopDisplayMode).mockResolvedValueOnce(undefined);
+    await h.deps.restoreResolution('gnome:eDP-1', '1', guard, expected);
+    expect(waitForGnomeDisplay).toHaveBeenCalledWith('gnome:eDP-1', expected, guard);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
+});
+
+it('advertises liveDisplaySwitch on X11 native capture and falls back when target display is unsupported', async () => {
+  const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  try {
+    h.x11 = true;
+    h.wayland = false;
+    h.hyprland = false;
+    h.gnome = false;
+    h.gnomeCapture = false;
+    const settings = await import('../../device-link/settings-store');
+    vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue({
+      remoteDesktopEnabled: true,
+      remoteControlEnabled: true,
+    } as ReturnType<typeof settings.readDeviceLinkSettings>);
+
+    h.x11Capture = false;
+    expect((await h.deps.capabilities()).liveDisplaySwitch).toBe(false);
+
+    h.x11Capture = true;
+    const caps = await h.deps.capabilities();
+    expect(caps.cursorOverlay).toBe(true);
+    expect(caps.liveDisplaySwitch).toBe(true);
+
+    const pending = h.deps.offer(
+      { lease: h.lease, display: { id: '1' } },
+      'sdp',
+      undefined,
+      true,
+      'x11-switch',
+    );
+    h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+    await flush();
+    const offerCommand = h.owner.send.mock.calls.at(-1)[1];
+    expect(offerCommand).toMatchObject({ op: 'offer', nativeCapture: true, cursorOverlay: true });
+    h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), offerCommand.id, 'answer');
+    await pending;
+
+    const owner = h.owner;
+    const frame = h.handlers.get(DESKTOP_LOCAL.NATIVE_FRAME);
+    const reply = h.handlers.get(DESKTOP_LOCAL.REPLY);
+    expect(h.deps.pauseVideo!()).toBe(true);
+    expect(owner.send.mock.calls.at(-1)[1]).toMatchObject({ op: 'display-hold', lease: h.lease });
+
+    h.nativeStop.mockClear();
+    const resuming = h.deps.resumeVideo!({ id: '2', name: 'DP-2', width: 3840, height: 2160 });
+    await flush();
+    const swapCommand = owner.send.mock.calls.at(-1)[1];
+    expect(swapCommand).toMatchObject({ op: 'display-swap', lease: h.lease });
+    reply(event(), swapCommand.id, true);
+    await expect(resuming).resolves.toBe(true);
+    expect(h.nativeStop).toHaveBeenCalled();
+    await frame(event(), h.lease);
+    expect(h.nativeFrame).toHaveBeenLastCalledWith('2', true, undefined);
+
+    expect(h.deps.pauseVideo!()).toBe(true);
+    const callsBefore = owner.send.mock.calls.length;
+    h.x11Display.mockResolvedValueOnce(null);
+    await expect(
+      h.deps.resumeVideo!({ id: '3', name: '8K', width: 7680, height: 4320 }),
+    ).resolves.toBe(false);
+    expect(owner.send.mock.calls.length).toBe(callsBefore);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
+});
+
+it('passes temporary=true only for temporary resolution switches and restoringOriginal=true for restores', async () => {
+  const { setDesktopDisplayMode } = await import('../inputHost');
+  const setMock = vi.mocked(setDesktopDisplayMode);
+  setMock.mockClear();
+  const before = vi.fn();
+
+  await h.deps.resolution('1', '2', before);
+  expect(setMock).toHaveBeenLastCalledWith('1', '2', before, false, false);
+
+  await h.deps.resolution('1', '2', before, { width: 1280, height: 720 });
+  expect(setMock).toHaveBeenLastCalledWith('1', '2', before, false, true);
+
+  await h.deps.restoreResolution('1', '1', before, { width: 1920, height: 1080 });
+  expect(setMock).toHaveBeenLastCalledWith('1', '1', before, true);
+});
+
+it('prefers a verified GNOME monitor and otherwise keeps the portal available', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'linux' });
+  h.wayland = h.gnome = true;
+  const settings = await import('../../device-link/settings-store');
+  vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue({
+    remoteDesktopEnabled: true,
+    remoteControlEnabled: true,
+  } as ReturnType<typeof settings.readDeviceLinkSettings>);
+  expect((await h.deps.capabilities()).displays).toMatchObject([{ id: 'wayland-portal' }]);
+  h.gnomeCapture = true;
+  const caps = await h.deps.capabilities();
+  expect(caps.displays).toMatchObject([{ id: 'gnome:eDP-1', width: 1440, height: 900 }]);
+  expect(caps).toMatchObject({ cursorOverlay: true, canControl: false, liveDisplaySwitch: true });
+  expect(await h.deps.displayPresent('gnome:eDP-1')).toBe(true);
+  expect(await h.deps.displayPresent('gnome:missing')).toBe(false);
+  const pending = h.deps.offer(
+    { lease: h.lease, display: { id: 'gnome:eDP-1' } },
+    'sdp',
+    undefined,
+    true,
+    'gnome-live',
+  );
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  const command = h.owner.send.mock.calls.at(-1)[1];
+  expect(command).toMatchObject({
+    op: 'offer',
+    nativeCapture: true,
+    continuousNativeCapture: true,
+    cursorOverlay: true,
+  });
+  expect(command.sourceId).toBeUndefined();
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, 'answer');
+  await pending;
+  const frame = h.handlers.get(DESKTOP_LOCAL.NATIVE_FRAME);
+  await expect(frame(event(), h.lease)).resolves.toBe('frame');
+  expect(h.nativeFrame).toHaveBeenLastCalledWith('gnome:eDP-1', true, undefined);
+  expect(h.getSources).not.toHaveBeenCalled();
+  await expect(h.deps.frame('gnome:eDP-1', false, 'old')).rejects.toThrow('DESKTOP_LEASE_EXPIRED');
+  h.nativeFrame.mockImplementationOnce(async () => {
+    h.lease = 'replacement';
+    return 'late';
+  });
+  await expect(h.deps.frame('gnome:eDP-1', false, h.lease)).resolves.toBeNull();
+});
+
 it('advertises native Wayland geometry to existing viewers without a 16:9 placeholder', async () => {
   h.wayland = h.hyprland = true;
   const settings = await import('../../device-link/settings-store');
@@ -1678,5 +1923,341 @@ it.each([
     vi.doUnmock('node:os');
     vi.resetModules();
     Object.assign(h, { deps, permissionDeps, inputFailure });
+  }
+});
+
+it('uses lease-bound PipeWire audio with X11 Chromium video and never grants loopback', async () => {
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  h.x11 = true;
+  h.linuxAudio = true;
+  const pending = h.deps.offer(
+    { lease: 'lease', display: { id: '1' } },
+    'sdp',
+    { audio: true },
+    false,
+    'x11-audio',
+  );
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  const command = h.owner.send.mock.calls.at(-1)[1];
+  expect(command).toMatchObject({ op: 'offer', nativeAudio: true });
+  expect(h.audioStart).toHaveBeenCalledOnce();
+  const grant = h.owner.session.setDisplayMediaRequestHandler.mock.calls[0][0];
+  const respond = vi.fn();
+  grant({ frame: h.owner.mainFrame, videoRequested: true, audioRequested: true }, respond);
+  expect(respond.mock.lastCall?.[0]?.audio).toBeUndefined();
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, 'answer');
+  await pending;
+  h.audioStop.mockClear();
+  h.powerHandlers.get('lock-screen')!();
+  expect(h.audioStop).toHaveBeenCalledOnce();
+  expect(h.owner.send.mock.calls.at(-1)[1]).toMatchObject({ op: 'capture-reset' });
+});
+
+it('stops and resumes X11 audio on logind lock transitions without Electron lock events', async () => {
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  h.x11 = true;
+  h.linuxAudio = h.graphicalSession = true;
+  const pending = h.deps.offer(
+    { lease: 'lease', display: { id: '1' } }, 'sdp', { audio: true }, false, 'x11-audio-lock',
+  );
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  const command = h.owner.send.mock.calls.at(-1)[1];
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, 'answer');
+  await pending;
+  expect(h.logindUnlocked).toHaveBeenCalledWith({ XDG_SESSION_ID: '2' }, true);
+  expect(h.audioStart).toHaveBeenCalledOnce();
+  h.audioStop.mockClear();
+  h.logindUnlocked.mockResolvedValue(false);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(h.audioStop).toHaveBeenCalledOnce();
+  expect(h.owner.send.mock.calls.at(-1)[1]).toMatchObject({ op: 'capture-reset', nativeAudio: false });
+  h.logindUnlocked.mockResolvedValue(true);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(h.audioStart).toHaveBeenCalledTimes(2);
+  expect(h.owner.send.mock.calls.at(-1)[1]).toMatchObject({ op: 'capture-reset', nativeAudio: true });
+  h.deps.stopVideo();
+  const checks = h.logindUnlocked.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(h.logindUnlocked).toHaveBeenCalledTimes(checks);
+});
+
+it.each(['lock', 'replace', 'stop'])(
+  'discards a late logind unlock and audio read after %s',
+  async (action) => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    h.x11 = h.linuxAudio = h.graphicalSession = true;
+    h.logindUnlocked.mockResolvedValueOnce(false);
+    const pending = h.deps.offer(
+      { lease: 'lease', display: { id: '1' } }, 'sdp', { audio: true }, false, 'x11-lock',
+    );
+    h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+    await waitForHostOffer();
+    const command = h.owner.send.mock.calls.at(-1)[1];
+    h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, 'answer');
+    await pending;
+    let resolve!: (value: boolean) => void;
+    h.logindUnlocked.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    await vi.advanceTimersByTimeAsync(250);
+    const read = h.handlers.get(DESKTOP_LOCAL.NATIVE_AUDIO)(event(), 'lease');
+    if (action === 'lock') h.powerHandlers.get('lock-screen')!();
+    if (action === 'replace') h.lease = 'replacement';
+    if (action === 'stop') h.deps.stopVideo();
+    h.audioStop.mockClear();
+    resolve(true);
+    await expect(read).rejects.toThrow('PERMISSION_DENIED');
+    expect(h.audioRead).not.toHaveBeenCalled();
+    expect(h.audioStart).not.toHaveBeenCalled();
+    expect(h.audioStop).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps X11 audio off while session discovery fails and resumes after it succeeds', async () => {
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  h.x11 = true;
+  h.linuxAudio = true;
+  h.graphicalSession = 'unavailable';
+  const pending = h.deps.offer(
+    { lease: 'lease', display: { id: '1' } }, 'sdp', { audio: true }, false, 'x11-audio-rediscover',
+  );
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  const command = h.owner.send.mock.calls.at(-1)[1];
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, 'answer');
+  await pending;
+  expect(h.audioStart).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(h.audioStart).not.toHaveBeenCalled();
+  h.graphicalSession = true;
+  await vi.advanceTimersByTimeAsync(250);
+  expect(h.logindUnlocked).toHaveBeenCalledWith({ XDG_SESSION_ID: '2' }, true);
+  expect(h.audioStart).toHaveBeenCalledOnce();
+  expect(h.owner.send.mock.calls.at(-1)[1]).toMatchObject({ op: 'capture-reset', nativeAudio: true });
+  h.deps.stopVideo();
+});
+
+it.each([
+  { mode: 'gnome-ready', gnomeSession: true, gnomeReady: true, linuxAudio: true, expected: true },
+  { mode: 'gnome-no-pw', gnomeSession: true, gnomeReady: true, linuxAudio: false, expected: false },
+  { mode: 'gnome-unready', gnomeSession: true, gnomeReady: false, linuxAudio: true, expected: false },
+  { mode: 'portal-wayland', gnomeSession: false, gnomeReady: false, linuxAudio: true, expected: false },
+])(
+  'advertises Wayland systemAudio only for ready GNOME sessions with PipeWire ($mode -> $expected)',
+  async ({ gnomeSession, gnomeReady, linuxAudio, expected }) => {
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      h.wayland = true;
+      h.hyprland = false;
+      h.gnome = gnomeSession;
+      h.gnomeCapture = gnomeReady;
+      h.linuxAudio = linuxAudio;
+      const settings = await import('../../device-link/settings-store');
+      vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue({
+        remoteDesktopEnabled: true,
+        remoteControlEnabled: true,
+      } as ReturnType<typeof settings.readDeviceLinkSettings>);
+      expect((await h.deps.capabilities()).systemAudio).toBe(expected);
+      expect(h.probeRawOutputArgs).toHaveBeenCalledTimes(expected ? 1 : 0);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+  },
+);
+
+it('gates GNOME Wayland PipeWire audio on logind lock transitions, powerMonitor, and lease lifetime without loopback', async () => {
+  const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  try {
+    h.wayland = true;
+    h.hyprland = false;
+    h.gnome = true;
+    h.gnomeCapture = true;
+    h.linuxAudio = true;
+    h.graphicalSession = true;
+    const pending = h.deps.offer(
+      { lease: 'lease', display: { id: 'gnome:eDP-1' } },
+      'sdp',
+      { audio: true },
+      true,
+      'gnome-audio-lock',
+    );
+    h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+    await waitForHostOffer();
+    const command = h.owner.send.mock.calls.at(-1)[1];
+    expect(command).toMatchObject({
+      op: 'offer',
+      nativeCapture: true,
+      continuousNativeCapture: true,
+      nativeAudio: true,
+    });
+    expect(command.sourceId).toBeUndefined();
+    expect(h.probeRawOutputArgs).toHaveBeenCalledOnce();
+    expect(h.logindUnlocked).toHaveBeenCalledWith({ XDG_SESSION_ID: '2' }, true);
+    expect(h.audioStart).toHaveBeenCalledOnce();
+
+    const grant = h.owner.session.setDisplayMediaRequestHandler.mock.calls[0][0];
+    const respond = vi.fn();
+    grant({ frame: h.owner.mainFrame, videoRequested: true, audioRequested: true }, respond);
+    expect(respond).toHaveBeenLastCalledWith({});
+
+    h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, 'answer');
+    await pending;
+
+    const read = h.handlers.get(DESKTOP_LOCAL.NATIVE_AUDIO);
+    h.supportsLinuxAudio.mockClear();
+    await expect(read(event(), 'lease')).resolves.toHaveLength(8);
+    expect(h.supportsLinuxAudio).not.toHaveBeenCalled();
+
+    h.audioStop.mockClear();
+    h.logindUnlocked.mockResolvedValue(false);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(h.audioStop).toHaveBeenCalledOnce();
+    expect(h.owner.send.mock.calls.at(-1)[1]).toMatchObject({
+      op: 'capture-reset',
+      lease: 'lease',
+      nativeAudio: false,
+    });
+    await expect(read(event(), 'lease')).rejects.toThrow('PERMISSION_DENIED');
+
+    h.logindUnlocked.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(h.audioStart).toHaveBeenCalledTimes(2);
+    expect(h.owner.send.mock.calls.at(-1)[1]).toMatchObject({
+      op: 'capture-reset',
+      lease: 'lease',
+      nativeAudio: true,
+    });
+    await expect(read(event(), 'lease')).resolves.toHaveLength(8);
+
+    h.audioStop.mockClear();
+    h.audioStart.mockClear();
+    h.logindUnlocked.mockResolvedValue(false);
+    h.powerHandlers.get('lock-screen')!();
+    expect(h.audioStop).toHaveBeenCalledOnce();
+    h.powerHandlers.get('unlock-screen')!();
+    await flush();
+    expect(h.audioStart).not.toHaveBeenCalled();
+    h.logindUnlocked.mockResolvedValue(true);
+    h.powerHandlers.get('unlock-screen')!();
+    await flush();
+    expect(h.audioStart).toHaveBeenCalledOnce();
+    expect(h.owner.send.mock.calls.at(-1)[1]).toMatchObject({
+      op: 'capture-reset',
+      lease: 'lease',
+      nativeAudio: true,
+    });
+
+    const owner = h.owner;
+    h.audioStop.mockClear();
+    h.deps.stopVideo();
+    expect(h.audioStop).toHaveBeenCalledOnce();
+    await expect(read(event(owner), 'lease')).rejects.toThrow('PERMISSION_DENIED');
+    const checks = h.logindUnlocked.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.logindUnlocked).toHaveBeenCalledTimes(checks);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
+});
+
+it.each(['unavailable', 'throw'] as const)(
+  'keeps GNOME Wayland audio off when session discovery returns %s and resumes after recovery',
+  async (failure) => {
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      h.wayland = true;
+      h.hyprland = false;
+      h.gnome = true;
+      h.gnomeCapture = true;
+      h.linuxAudio = true;
+      h.graphicalSession = failure;
+      const pending = h.deps.offer(
+        { lease: 'lease', display: { id: 'gnome:eDP-1' } },
+        'sdp',
+        { audio: true },
+        true,
+        `gnome-audio-rediscover-${failure}`,
+      );
+      h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+      await waitForHostOffer();
+      const command = h.owner.send.mock.calls.at(-1)[1];
+      h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, 'answer');
+      await pending;
+
+      const read = h.handlers.get(DESKTOP_LOCAL.NATIVE_AUDIO);
+      expect(h.audioStart).not.toHaveBeenCalled();
+      await expect(read(event(), 'lease')).rejects.toThrow('PERMISSION_DENIED');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(h.audioStart).not.toHaveBeenCalled();
+
+      h.graphicalSession = true;
+      await vi.advanceTimersByTimeAsync(250);
+      expect(h.logindUnlocked).toHaveBeenCalledWith({ XDG_SESSION_ID: '2' }, true);
+      expect(h.audioStart).toHaveBeenCalledOnce();
+      expect(h.owner.send.mock.calls.at(-1)[1]).toMatchObject({
+        op: 'capture-reset',
+        lease: 'lease',
+        nativeAudio: true,
+      });
+      await expect(read(event(), 'lease')).resolves.toHaveLength(8);
+      h.deps.stopVideo();
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+  },
+);
+
+it('keeps pure Portal Wayland without system audio, PipeWire capture, or loopback grants', async () => {
+  const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  try {
+    h.wayland = true;
+    h.hyprland = false;
+    h.gnome = false;
+    h.gnomeCapture = false;
+    h.linuxAudio = true;
+    const settings = await import('../../device-link/settings-store');
+    vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue({
+      remoteDesktopEnabled: true,
+      remoteControlEnabled: true,
+    } as ReturnType<typeof settings.readDeviceLinkSettings>);
+    expect((await h.deps.capabilities()).systemAudio).toBe(false);
+
+    const pending = h.deps.offer(
+      { lease: 'lease', display: { id: 'wayland-portal' } },
+      'sdp',
+      { audio: true },
+      false,
+      'portal-no-audio',
+    );
+    h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+    await flush();
+    const frameRequest = h.owner.send.mock.calls.find(
+      ([, msg]: [unknown, DesktopHostCommand]) => msg.op === 'frame',
+    )![1];
+    h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), frameRequest.id, 'anBlZw==');
+    await flush();
+    const offerCommand = h.owner.send.mock.calls.find(
+      ([, msg]: [unknown, DesktopHostCommand]) => msg.op === 'offer',
+    )![1];
+    expect(offerCommand).toMatchObject({ op: 'offer', portalCapture: true });
+    expect(offerCommand.nativeAudio).toBeUndefined();
+    expect(h.audioStart).not.toHaveBeenCalled();
+
+    const grant = h.owner.session.setDisplayMediaRequestHandler.mock.calls[0][0];
+    const respond = vi.fn();
+    grant({ frame: h.owner.mainFrame, videoRequested: true, audioRequested: true }, respond);
+    expect(respond).toHaveBeenLastCalledWith({});
+
+    h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), offerCommand.id, 'answer');
+    await pending;
+    await expect(h.handlers.get(DESKTOP_LOCAL.NATIVE_AUDIO)(event(), 'lease')).rejects.toThrow(
+      'PERMISSION_DENIED',
+    );
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
   }
 });

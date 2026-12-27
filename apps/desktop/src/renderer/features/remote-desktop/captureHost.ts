@@ -389,7 +389,7 @@ export function startDesktopCaptureHost(api: DesktopCaptureApi): () => void {
           // cursor-free native video while retaining the normal audio track.
           let audioSource: MediaStream | null = null;
           try {
-            if (command.settings?.audio && command.sourceId) {
+            if (command.settings?.audio && command.sourceId && !command.nativeAudio) {
               try {
                 audioSource = await boundedCapture();
               } catch (error) {
