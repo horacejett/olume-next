@@ -11144,6 +11144,11 @@
         "label": "點名 BOT"
       },
       "composer": {
+        "topicTitlePlaceholder": "話題標題（選填）",
+        "topicTitleLabel": "話題標題",
+        "topicPostManagersOnly": "僅群主和管理員可發布新話題，點進已有話題即可參與討論。",
+        "newTopic": "新增話題",
+        "closeNewTopic": "收合發文框",
         "slowmodeActive": "慢速模式：每 {{duration}} 1 則",
         "slowmodeTopicActive": "慢速模式：每 {{duration}} 可發 1 個新話題",
         "slowmodeCooldown": "慢速模式 · 還需 {{duration}} 可發言",
@@ -11278,6 +11283,7 @@
         "autoContinueSaveFailed": "分工交接沒能儲存，請再試一次"
       },
       "errors": {
+        "threadShareForbidden": "話題模式下不支援將話題回覆貼回主群。",
         "topicPostForbidden": "僅群主和管理員可以發布新話題。",
         "slowmodeLimited": "目前已開啟慢速模式，冷卻結束後再傳送。",
         "topicLocked": "此話題已鎖定，無法繼續回覆。",

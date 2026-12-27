@@ -11145,6 +11145,11 @@
         "label": "BOT 멘션"
       },
       "composer": {
+        "topicTitlePlaceholder": "토픽 제목 (선택)",
+        "topicTitleLabel": "토픽 제목",
+        "topicPostManagersOnly": "그룹 소유자와 관리자만 새 토픽을 작성할 수 있습니다. 기존 토픽을 열어 대화에 참여할 수 있습니다.",
+        "newTopic": "새 토픽",
+        "closeNewTopic": "작성창 닫기",
         "slowmodeActive": "슬로우 모드: {{duration}}당 1회 전송",
         "slowmodeTopicActive": "슬로우 모드: {{duration}}당 새 토픽 1개",
         "slowmodeCooldown": "슬로우 모드 · {{duration}} 후 전송 가능",
@@ -11279,6 +11284,7 @@
         "autoContinueSaveFailed": "단계 넘기기를 저장하지 못했습니다. 다시 시도해 주세요."
       },
       "errors": {
+        "threadShareForbidden": "토픽 모드에서는 답글을 메인 타임라인에 공유할 수 없습니다.",
         "topicPostForbidden": "그룹 소유자와 관리자만 새 토픽을 작성할 수 있습니다.",
         "slowmodeLimited": "슬로우 모드가 켜져 있습니다. 대기 시간이 지난 뒤 다시 보낼 수 있습니다.",
         "topicLocked": "잠긴 토픽에는 더 이상 답글을 달 수 없습니다.",

@@ -1,3 +1,4 @@
+import { canPostNewBotGroupTopic } from '../../../shared/botGroupChat';
 import { focusBotGroupComposer } from './botGroupTextInput';
 import { RemoveChatFromListButton } from './RemoveChatFromListButton';
 import { useThreadPanelResize } from './useThreadPanelResize';
@@ -1039,7 +1040,12 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const stepLive = useAgentIslandActivity(stepSpeaker?.sessionId ?? '');
   const planRunningSince = runningStep ? stepLive?.startedAtMs ?? runningStep.plan.updatedAt : null;
 
-  const canDropAttachments = state.kind === 'ready'
+  const selfViewer = group?.members.find(member => member.isSelf || (group.selfActorId && member.actorId === group.selfActorId));
+  const topicMode = group?.chatMode === 'topic';
+  const canPostTopic = canPostNewBotGroupTopic({
+    chatMode: group?.chatMode, topicPostPermission: group?.topicPostPermission, viewerRole: selfViewer?.role,
+  });
+  const canDropAttachments = canPostTopic && state.kind === 'ready'
     && Boolean(group)
     && !sharing
     && !group?.archived
@@ -1107,8 +1113,6 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const continueId = continuableRoundEndId(realMessages, group.round);
   const pendingFor = (planId: string | null) =>
     planId && planPending?.planId === planId ? planPending.action : null;
-  const selfViewer = group.members.find(member => member.isSelf || (group.selfActorId && member.actorId === group.selfActorId));
-  const topicMode = group.chatMode === 'topic';
   const timelineEntryModes = resolveBotGroupTimelineEntryModes(realMessages, {
     roomChatMode: group.chatMode, chatModeChangedSeq: group.chatModeChangedSeq,
   });
@@ -1134,7 +1138,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
     }
     return latest || null;
   })();
-  const canQuote = !!group.serverBacked && !group.archived && !group.dissolvedAt;
+  const canQuote = !!group.serverBacked && !topicMode && !group.archived && !group.dissolvedAt;
   const enterAfter = enterAfterRef.current;
 
   return (
@@ -1294,6 +1298,8 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
       {sharing ? <ShareSelectionBar sessionId={shareScope} barWidth="100%"
         getContentWidth={() => contentRef.current?.querySelector('article')?.getBoundingClientRect().width ?? 760} /> : group.archived || group.dissolvedAt ? <p className="border-t border-[var(--border-default)] p-4 text-center text-13 text-[var(--text-tertiary)]">{t(group.dissolvedAt ? 'bots.groupChat.lifecycle.dissolved' : 'bots.groupChat.server.settings.archived')}</p> : <BotGroupComposer
         groupId={group.id}
+        topicMode={topicMode}
+        canPostTopic={canPostTopic}
         slowmodeSeconds={mainSlowmodeSeconds}
         slowmodeScope={mainSlowmodeScope}
         slowmodeSelfLastSentAt={mainSelfLastSentAt}

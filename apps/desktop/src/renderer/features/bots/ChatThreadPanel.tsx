@@ -166,6 +166,7 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
   const titleId = useId();
   const shareScope = `bot-group:${group.id}:thread:${rootId}`;
   const sharing = useShareSelectionActive(shareScope);
+  const topicMode = group.chatMode === 'topic';
   const readOnly = Boolean(group.archived || group.dissolvedAt);
   const contentRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -421,7 +422,7 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
   };
   const sendReply = async (input: { text: string; clientId: string; mentions: BotGroupMessageView['mentions'] }) => {
     const owner = getDataOwnerGeneration();
-    const toMain = alsoSend;
+    const toMain = !topicMode && alsoSend;
     const result = await api().reply({ groupId: group.id, rootId, ...input });
     if (result.ok && isDataOwnerGenerationCurrent(owner)) {
       setAlsoSend(false);
@@ -455,7 +456,7 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
     const owned = message.authorKind === 'user' && message.isSelf === false ? botGroupOwnedBotNames(member, members).join(separator) : '';
     const shared = message.id !== root?.id && !message.pending ? sharedState(message.id) : null;
     const onReveal = shared?.shareId ? () => revealShare(shared.shareId!) : undefined;
-    const postAction = readOnly || message.pending || message.id === root?.id || message.deleted || message.kind !== 'message' ? undefined
+    const postAction = topicMode || readOnly || message.pending || message.id === root?.id || message.deleted || message.kind !== 'message' ? undefined
       : shared?.bySelf ? onReveal && { key: 'reveal-in-main', label: t(key('thread.viewInMain')), icon: <CornerDownRight size={14} strokeWidth={2} className="shrink-0" />, onSelect: onReveal }
       : { key: 'post-to-main', label: t(key('thread.postToMain')), disabled: posting.has(message.id), icon: <MessageSquareShare size={14} strokeWidth={2} className="shrink-0" />, onSelect: () => void postToMain(message.id, false) };
     return (
@@ -589,7 +590,7 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
               members={members}
               running={false}
               disabled={readOnly}
-              footerStart={sending => (
+              footerStart={topicMode ? undefined : sending => (
                 <button type="button" role="checkbox" aria-checked={alsoSend} disabled={sending || readOnly}
                   onClick={() => setAlsoSend(value => !value)}
                   className="-ml-1.5 inline-flex min-h-7 min-w-0 select-none items-center gap-2 rounded-full px-1.5 text-13 text-[var(--text-secondary)] outline-none transition-colors duration-[var(--motion-fast)] enabled:hover:bg-[var(--surface-hover)] enabled:hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50">

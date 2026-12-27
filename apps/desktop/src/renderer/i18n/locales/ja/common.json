@@ -11144,6 +11144,11 @@
         "label": "BOTをメンション"
       },
       "composer": {
+        "topicTitlePlaceholder": "トピックタイトル（任意）",
+        "topicTitleLabel": "トピックタイトル",
+        "topicPostManagersOnly": "新しいトピックを投稿できるのはグループオーナーと管理者のみです。既存のトピックを開いて返信できます。",
+        "newTopic": "新しいトピック",
+        "closeNewTopic": "作成欄を閉じる",
         "slowmodeActive": "低速モード：{{duration}}ごとに 1 件",
         "slowmodeTopicActive": "低速モード：{{duration}}ごとに新規トピック 1 件",
         "slowmodeCooldown": "低速モード · あと {{duration}} で送信可能",
@@ -11278,6 +11283,7 @@
         "autoContinueSaveFailed": "ステップの引き継ぎを保存できませんでした。もう一度お試しください。"
       },
       "errors": {
+        "threadShareForbidden": "トピックモードでは返信をメインタイムラインに共有できません。",
         "topicPostForbidden": "新しいトピックを作成できるのはグループオーナーと管理者のみです。",
         "slowmodeLimited": "低速モードが有効です。待機時間後に再送信できます。",
         "topicLocked": "このトピックはロックされているため返信できません。",

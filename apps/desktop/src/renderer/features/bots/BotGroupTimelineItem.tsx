@@ -366,6 +366,7 @@ function BotGroupTimelineItemImpl(props: BotGroupTimelineItemProps) {
                     data-testid="bot-group-self-bubble"
                     className={`relative flex max-w-full flex-col gap-2 rounded-xl border border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-3.5 py-2 text-[var(--msg-user-text)] ${CHAT_BODY_CLASS}`}
                   >
+                    {!share && message.title ? <p className="text-15 font-semibold leading-[1.4] text-[var(--text-primary)] [overflow-wrap:anywhere]">{message.title}</p> : null}
                     {quote}
                     {hasText ? <BotGroupMessageText attachments={message.attachments ?? []} content={message.content} self={self} selfActorId={props.selfActorId} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} /> : null}
                     <BotGroupMessageAttachments attachments={message.attachments ?? []} align="start" />
@@ -481,6 +482,7 @@ function BotGroupTimelineItemImpl(props: BotGroupTimelineItemProps) {
                 </div>
               ) : (
                 <>
+                  {!share && message.title ? <p className="text-15 font-semibold leading-[1.4] text-[var(--text-primary)] [overflow-wrap:anywhere]">{message.title}</p> : null}
                   {quote}
                   {shareBody}
                   {!share && hasText ? (

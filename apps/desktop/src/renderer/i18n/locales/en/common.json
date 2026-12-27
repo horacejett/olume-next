@@ -11179,6 +11179,11 @@
         "label": "Mention a BOT"
       },
       "composer": {
+        "topicTitlePlaceholder": "Topic title (optional)",
+        "topicTitleLabel": "Topic title",
+        "topicPostManagersOnly": "Only the group owner and admins can start new topics. Open any existing topic to join the discussion.",
+        "newTopic": "New topic",
+        "closeNewTopic": "Close topic composer",
         "slowmodeActive": "Slowmode: 1 message every {{duration}}",
         "slowmodeTopicActive": "Slowmode: 1 new topic every {{duration}}",
         "slowmodeCooldown": "Slowmode · wait {{duration}} to send",
@@ -11313,6 +11318,7 @@
         "autoContinueSaveFailed": "Couldn’t save step handoffs. Try again."
       },
       "errors": {
+        "threadShareForbidden": "Topic replies cannot be shared to the main timeline in topic mode.",
         "topicPostForbidden": "Only the group owner and admins can start new topics.",
         "slowmodeLimited": "Slowmode is active. Wait for the cooldown before sending again.",
         "topicLocked": "This topic is locked and no longer accepts replies.",

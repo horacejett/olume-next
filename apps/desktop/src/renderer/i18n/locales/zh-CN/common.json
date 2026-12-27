@@ -11144,6 +11144,11 @@
         "label": "点名 BOT"
       },
       "composer": {
+        "topicTitlePlaceholder": "话题标题（可选）",
+        "topicTitleLabel": "话题标题",
+        "topicPostManagersOnly": "仅群主和管理员可发布新话题，点进已有话题即可参与讨论。",
+        "newTopic": "新建话题",
+        "closeNewTopic": "收起发帖框",
         "slowmodeActive": "慢速模式：每 {{duration}} 1 条",
         "slowmodeTopicActive": "慢速模式：每 {{duration}} 可发 1 个新话题",
         "slowmodeCooldown": "慢速模式 · 还需 {{duration}} 可发言",
@@ -11278,6 +11283,7 @@
         "autoContinueSaveFailed": "分工交接没能保存，请再试一次"
       },
       "errors": {
+        "threadShareForbidden": "话题模式下不支持将话题回复贴回主群。",
         "topicPostForbidden": "仅群主和管理员可以发布新话题。",
         "slowmodeLimited": "当前已开启慢速模式，冷却结束后再发送。",
         "topicLocked": "该话题已锁定，无法继续回复。",

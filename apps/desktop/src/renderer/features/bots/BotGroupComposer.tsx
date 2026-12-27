@@ -85,6 +85,8 @@ import {
 import {
   BOT_GROUP_ATTACHMENTS_MAX,
   BOT_GROUP_MESSAGE_MAX_CHARS,
+  BOT_GROUP_TOPIC_TITLE_MAX_CHARS,
+  normalizeBotGroupTopicTitle,
   type BotGroupAttachment,
   type BotGroupMemberView,
   type BotGroupMention,
@@ -176,6 +178,8 @@ const NO_ATTACHMENTS: BotGroupComposerAttachments = {
 export function BotGroupComposer({
   groupId,
   mode = 'group',
+  topicMode = false,
+  canPostTopic = true,
   slowmodeSeconds = 0,
   slowmodeScope,
   slowmodeSelfLastSentAt = null,
@@ -201,6 +205,8 @@ export function BotGroupComposer({
   groupId: string;
   /** `thread`: a 话题's reply box (no 「+」 menu, attachments or quotes). */
   mode?: 'group' | 'thread';
+  topicMode?: boolean;
+  canPostTopic?: boolean;
   slowmodeSeconds?: number;
   slowmodeScope?: BotGroupSlowmodeScope;
   slowmodeSelfLastSentAt?: number | null;
@@ -237,6 +243,22 @@ export function BotGroupComposer({
 }) {
   const { t } = useTranslation();
   const thread = mode === 'thread';
+  const [topicTitle, setTopicTitle] = useState(thread ? '' : getDraft(draftKey)?.botGroupTopicTitle ?? '');
+  const [topicComposerOpen, setTopicComposerOpen] = useState(false);
+  const topicTitleRef = useRef(topicTitle);
+  topicTitleRef.current = topicTitle;
+  const topicTitleInputRef = useRef<HTMLInputElement>(null);
+  const openTopicComposer = useCallback((focusTarget: 'title' | 'body' = 'body') => {
+    setTopicComposerOpen(true);
+    requestAnimationFrame(() => {
+      if (focusTarget === 'title' && topicTitleInputRef.current) {
+        topicTitleInputRef.current.focus();
+      } else {
+        textareaRef.current?.focus();
+      }
+    });
+  }, []);
+
   const [{ text, richText, initialPaste, initialListSelection, foldRestoredValue }, setInput] = useState(() => {
     const text = botGroupDraftText(getDraft(draftKey)?.text);
     const folded = isLongPasteText(text);
@@ -310,7 +332,12 @@ export function BotGroupComposer({
   // A 话题 reply goes to the people in it; it does not need an active teammate.
   const hasMembers = thread || activeMembers.length > 0;
   const attachmentCount = attachmentState.attachments.length;
-  const effectiveSlowmodeScope: BotGroupSlowmodeScope = slowmodeScope ?? 'message';
+  const previousAttachmentCount = useRef(attachmentCount);
+  useEffect(() => {
+    if (topicMode && !thread && attachmentCount > previousAttachmentCount.current) setTopicComposerOpen(true);
+    previousAttachmentCount.current = attachmentCount;
+  }, [attachmentCount, thread, topicMode]);
+  const effectiveSlowmodeScope: BotGroupSlowmodeScope = slowmodeScope ?? (topicMode && !thread ? 'topic_post' : 'message');
   const slowmodeCooldown = useBotGroupSlowmodeCooldown({
     groupId,
     scope: effectiveSlowmodeScope,
@@ -333,17 +360,18 @@ export function BotGroupComposer({
   const persistDraft = useRef((value: string) => {
     if (!isDraftDiscardTokenCurrent(discardTokenRef.current)) return;
     const existing = getDraft(draftKey);
-    if (!existing && !value) return;
+    if (!existing && !value && !topicTitleRef.current) return;
     saveDraft(
       draftKey,
-      { ...existing, attachments: existing?.attachments ?? [], text: value ? botGroupDraftDoc(value) : null },
+      { ...existing, attachments: existing?.attachments ?? [], text: value ? botGroupDraftDoc(value) : null,
+        botGroupTopicTitle: thread ? undefined : topicTitleRef.current || undefined },
       { silent: true },
     );
   }).current;
   useEffect(() => {
     const timer = window.setTimeout(() => persistDraft(text), DRAFT_SAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [persistDraft, text]);
+  }, [persistDraft, text, topicTitle]);
   useEffect(() => () => persistDraft(textRef.current), [persistDraft]);
 
   // Auto-grow; the CSS max height caps it and turns on scrolling. A width change (window
@@ -424,10 +452,16 @@ export function BotGroupComposer({
     () => thread ? undefined :
       registerBotGroupComposer(groupId, {
         restore: (entry) => {
-          if (textRef.current || attachmentsRef.current.length > 0 || divisionRef.current) return false;
+          if (textRef.current || topicTitleRef.current || attachmentsRef.current.length > 0 || divisionRef.current) return false;
           groupAttemptRef.current = { clientId: entry.input.clientId, signature: entry.signature };
           textRef.current = entry.draft;
           restoreDraftText(entry.draft);
+          if (entry.input.title) {
+            topicTitleRef.current = entry.input.title;
+            setTopicTitle(entry.input.title);
+          }
+          if (topicMode && !thread) setTopicComposerOpen(true);
+
           mention.setTracked([...entry.tracked]);
           const restoredDivision = entry.input.division === true;
           divisionRef.current = restoredDivision;
@@ -442,7 +476,7 @@ export function BotGroupComposer({
         },
         notifyFailed: (errorKey) => toast.error(tRef.current(errorKey)),
       }),
-    [groupId, thread, restoreDraftText],
+    [groupId, thread, restoreDraftText, topicMode],
   );
 
   const send = () => {
@@ -458,12 +492,14 @@ export function BotGroupComposer({
     const tracked = mention.tracked;
     // Every field main gets is part of the attempt's identity (the tag changes what main does
     // with the text, the quote is part of the message), and so are the attachments that go with it.
-    const sentQuote = quoteRef.current;
+    const sentQuote = topicMode ? null : quoteRef.current;
+    const sentTitle = topicMode && !thread ? normalizeBotGroupTopicTitle(topicTitleRef.current) : null;
     const fields = {
       groupId,
       text: trimmed,
+      ...(sentTitle ? { title: sentTitle } : {}),
       mentions,
-      ...(division ? { division: true } : {}),
+      ...(!topicMode && division ? { division: true } : {}),
       ...(sentQuote ? { quote: { messageId: sentQuote.messageId } } : {}),
     };
     const signature = botGroupSendSignature({ ...fields, clientId: '' }, botGroupAttachmentSignature(files));
@@ -483,6 +519,9 @@ export function BotGroupComposer({
     // Clear at once like any chat, so the next message can be written while this one
     // goes out. The batch leaves the tray without deleting its files: the message has them.
     textRef.current = '';
+    setTopicComposerOpen(false);
+    topicTitleRef.current = '';
+    setTopicTitle('');
     setText('');
     mention.reset();
     setDivision(false);
@@ -626,6 +665,43 @@ export function BotGroupComposer({
 
   const noop = () => undefined;
 
+  if (topicMode && !thread && !canPostTopic) {
+    return (
+      <div data-bot-group-composer className={BOT_GROUP_COMPOSER_DOCK}>
+        <div className={BOT_GROUP_COMPOSER_COLUMN}>
+          <p role="status" className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 py-3 text-center text-13 text-[var(--text-secondary)]">
+            {t('bots.groupChat.composer.topicPostManagersOnly')}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const topicComposerExpanded = !topicMode || thread || topicComposerOpen;
+  if (!topicComposerExpanded) {
+    return (
+      <div data-bot-group-composer className={BOT_GROUP_COMPOSER_DOCK}>
+        <div className={cn(BOT_GROUP_COMPOSER_COLUMN, 'relative flex items-center justify-start gap-3')}>
+          <button
+            type="button"
+            data-testid="bot-group-new-topic-button"
+            disabled={disabled}
+            onClick={() => openTopicComposer('body')}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent-cta-bg)] px-4 text-13 font-medium text-[var(--surface-on-card)] transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50"
+          >
+            <Plus size={15} strokeWidth={2.2} aria-hidden />
+            <span>{t('bots.groupChat.composer.newTopic')}</span>
+          </button>
+          {slowmodeHint ? (
+            <span data-testid="bot-group-slowmode-hint" className="min-w-0 truncate text-12 tabular-nums text-[var(--text-tertiary)]" aria-live="polite">
+              {slowmodeHint}
+            </span>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div data-bot-group-composer className={cn(BOT_GROUP_COMPOSER_DOCK, thread && 'px-4')}>
       <div className={BOT_GROUP_COMPOSER_COLUMN}>
@@ -651,7 +727,7 @@ export function BotGroupComposer({
               }}
             />
           ) : null}
-          {division ? (
+          {!topicMode && division ? (
             <div className="flex">
               <span
                 data-testid="bot-group-division-tag"
@@ -675,7 +751,7 @@ export function BotGroupComposer({
               </span>
             </div>
           ) : null}
-          {quote && onQuoteChange ? (
+          {!topicMode && quote && onQuoteChange ? (
             <BotGroupQuotePreview
               display={quote.display}
               onRemove={() => {
@@ -683,6 +759,42 @@ export function BotGroupComposer({
                 textareaRef.current?.focus();
               }}
             />
+          ) : null}
+          {topicMode && !thread ? (
+            <div className="flex items-center gap-2 border-b border-[var(--border-default)] pb-2">
+              <input
+                ref={topicTitleInputRef}
+                type="text"
+                data-testid="bot-group-topic-title-input"
+                value={topicTitle}
+                maxLength={BOT_GROUP_TOPIC_TITLE_MAX_CHARS}
+                disabled={disabled || sending}
+                placeholder={t('bots.groupChat.composer.topicTitlePlaceholder')}
+                aria-label={t('bots.groupChat.composer.topicTitleLabel')}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    textareaRef.current?.focus();
+                  }
+                }}
+                onChange={event => {
+                  const next = event.currentTarget.value;
+                  topicTitleRef.current = next;
+                  setTopicTitle(next);
+                }}
+                className="min-w-0 flex-1 bg-transparent text-15 font-medium text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] outline-none"
+              />
+              <button
+                type="button"
+                data-testid="bot-group-topic-composer-close"
+                aria-label={t('bots.groupChat.composer.closeNewTopic')}
+                disabled={disabled || sending}
+                onClick={() => setTopicComposerOpen(false)}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] outline-none transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              >
+                <X size={13} aria-hidden />
+              </button>
+            </div>
           ) : null}
           {attachmentCount > 0 ? (
             <ThumbnailStrip
@@ -780,7 +892,7 @@ export function BotGroupComposer({
                       {t('extraDirs.addFiles')}
                     </span>
                   </DropdownMenuItem>
-                  <DropdownMenuItem
+                  {!topicMode && <DropdownMenuItem
                     disabled={divisionBlocked}
                     className={cn(MENU_ITEM_CLASS, 'h-auto items-start gap-2.5 py-2')}
                     onSelect={() => {
@@ -801,7 +913,7 @@ export function BotGroupComposer({
                         )}
                       </span>
                     </span>
-                  </DropdownMenuItem>
+                  </DropdownMenuItem>}
                 </DropdownMenuContent>
               </DropdownMenu>
               </>)}

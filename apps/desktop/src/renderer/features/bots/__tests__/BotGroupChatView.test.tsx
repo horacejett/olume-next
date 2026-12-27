@@ -700,14 +700,18 @@ describe('BotGroupChatView', () => {
     const user = userEvent.setup();
     renderView();
     const main = (await screen.findByText('周六 8:10 有票')).closest('main')!;
-    const composer = within(main).getByRole('textbox');
+    await user.click(within(main).getByTestId('bot-group-new-topic-button'));
+    await user.type(within(main).getByTestId('bot-group-topic-title-input'), '出行安排');
+    const composer = within(main).getByRole('textbox', { name: 'bots.groupChat.composer.label' });
     await user.type(composer, '周末出发');
     const send = within(main).getByRole('button', { name: 'bots.send' }) as HTMLButtonElement;
     await user.click(send);
     expect(await within(main).findByText('bots.groupChat.composer.slowmodeTopicCooldown')).toBeTruthy();
-    expect((composer as HTMLTextAreaElement).value).toBe('周末出发');
-    expect(send.disabled).toBe(true);
-    await user.type(composer, '{Enter}');
+    const restored = await within(main).findByRole('textbox', { name: 'bots.groupChat.composer.label' });
+    expect((restored as HTMLTextAreaElement).value).toBe('周末出发');
+    expect((within(main).getByTestId('bot-group-topic-title-input') as HTMLInputElement).value).toBe('出行安排');
+    expect((within(main).getByRole('button', { name: 'bots.send' }) as HTMLButtonElement).disabled).toBe(true);
+    await user.type(restored, '{Enter}');
     expect(mocks.sendBotGroupMessage).toHaveBeenCalledTimes(1);
     await user.click(within(main).getAllByRole('button', { name: 'bots.groupChat.server.startTopic' })[0]!);
     const panel = screen.getByRole('complementary', { name: 'bots.groupChat.server.topic' });
@@ -4288,4 +4292,40 @@ it('renders component body as readable text without changing the message', async
   expect(body.textContent).toContain('After');
   expect(body.textContent).not.toContain('"op":"create"');
   expect(reply.content).toBe(content);
+});
+
+it('restores a title-only topic draft when returning to the group', async () => {
+  mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true, chatMode: 'topic', topicPostPermission: 'all' }) });
+  const view = renderView();
+  fireEvent.click(await screen.findByTestId('bot-group-new-topic-button'));
+  fireEvent.change(screen.getByTestId('bot-group-topic-title-input'), { target: { value: 'Draft headline' } });
+  view.unmount();
+  expect(getDraftPresence(botGroupAttachmentScope('g1'))).toBe(true);
+  renderView();
+  fireEvent.click(await screen.findByTestId('bot-group-new-topic-button'));
+  expect((screen.getByTestId('bot-group-topic-title-input') as HTMLInputElement).value).toBe('Draft headline');
+});
+
+it('topic composer sends a normalized title once and clears it before the next post', async () => {
+  mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true, chatMode: 'topic', topicPostPermission: 'all' }) });
+  renderView();
+  fireEvent.click(await screen.findByTestId('bot-group-new-topic-button'));
+  const title = screen.getByTestId('bot-group-topic-title-input');
+  fireEvent.change(title, { target: { value: '  周报   汇总  ' } });
+  fireEvent.keyDown(title, { key: 'Enter' });
+  expect(mocks.sendBotGroupMessage).not.toHaveBeenCalled();
+  const input = screen.getByRole('textbox', { name: 'bots.groupChat.composer.label' });
+  fireEvent.change(input, { target: { value: '请查收' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(mocks.sendBotGroupMessage).toHaveBeenCalledTimes(1));
+  expect(lastSend()).toMatchObject({ title: '周报 汇总', text: '请查收' });
+  fireEvent.click(await screen.findByTestId('bot-group-new-topic-button'));
+  expect((screen.getByTestId('bot-group-topic-title-input') as HTMLInputElement).value).toBe('');
+});
+
+it('topic composer respects the current viewer role even when the group has an active BOT', async () => {
+  mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true, chatMode: 'topic', topicPostPermission: 'managers' }) });
+  renderView();
+  expect(await screen.findByText('bots.groupChat.composer.topicPostManagersOnly')).toBeTruthy();
+  expect(screen.queryByTestId('bot-group-new-topic-button')).toBeNull();
 });

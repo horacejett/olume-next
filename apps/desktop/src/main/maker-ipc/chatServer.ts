@@ -1,5 +1,5 @@
 import { formatGroupTaskName } from './groupTaskNaming.js';
-import { canLockBotGroupTopic, readBotGroupChatModeChangeEvent, BOT_GROUP_SLOWMODE_MAX_SECONDS, normalizeBotGroupTopicTitle, resolveBotGroupEffectiveThreadRootId, normalizeBotGroupSlowmodeSeconds, canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
+import { canPostNewBotGroupTopic, isBotGroupThreadShareAllowed, canLockBotGroupTopic, readBotGroupChatModeChangeEvent, BOT_GROUP_SLOWMODE_MAX_SECONDS, normalizeBotGroupTopicTitle, resolveBotGroupEffectiveThreadRootId, normalizeBotGroupSlowmodeSeconds, canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
 import { createOthersReadOverlay, isReadByOthers, parseReadReceiptFrame, type OthersReadEntries } from '@cindy/maker-shared/chat-read-receipts';
 import { createMessageReaders } from './chatServerMessageReaders.js';
 import { notificationPreview } from '../notificationPreview.js';
@@ -3140,6 +3140,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     shareToMain: input => result(async () => {
       const i = z.object({ groupId: id, messageId: id }).strict().parse(input);
       const room = await groupRoom(i.groupId);
+      if (!isBotGroupThreadShareAllowed(snapshots.get(room)?.value.room.chat_mode)) throw new Error('THREAD_SHARE_FORBIDDEN');
       const source = await readMessage(room, i.messageId);
       if (!source || !isShareableThreadReply(source)) throw new Error('SHARE_UNAVAILABLE');
       const members = await api<Member[]>(`/conversations/${room}/members`);
@@ -3283,7 +3284,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   }
   const sendMessage: BotGroupChatService['sendMessage'] = (input, origin) => safe(async () => {
     const started = Date.now();
-    const i = z.object({ groupId: id, text: z.string().max(8000), clientId: z.string().min(8).max(160),
+    const i = z.object({ groupId: id, text: z.string().max(8000), title: z.string().max(400).nullable().optional(), clientId: z.string().min(8).max(160),
       mentions: z.object({ all: z.boolean(), botIds: z.array(z.string()) }), division: z.boolean().optional(), attachments: z.array(z.unknown()).optional(),
       quote: z.object({ messageId: id }).strict().optional() }).parse(input);
     i.groupId = await resolveGroup(i.groupId);
@@ -3298,7 +3299,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const snapshotRead = recentSnapshot(i.groupId, true);
     // An unopened room must be confirmed as a group before reading its other resources.
     if (!rooms.has(i.groupId)) await snapshotRead;
-    const quoteKey = i.quote ? JSON.stringify([i.groupId, i.clientId, i.quote.messageId, i.text, i.mentions, i.division]) : '';
+    const quoteKey = i.quote ? JSON.stringify([i.groupId, i.clientId, i.quote.messageId, i.text, i.title, i.mentions, i.division]) : '';
     const knownQuote = i.quote ? postedQuotes.get(quoteKey) : undefined;
     const snapshotMembers = snapshotRead.then(value => value.members);
     const quoteRead = i.quote && !knownQuote ? quoteSnapshot(i.groupId, i.quote.messageId, snapshotMembers) : undefined;
@@ -3306,6 +3307,12 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const membersRead = namesNobody(i.mentions) && !i.quote ? undefined : api<Member[]>(`/conversations/${i.groupId}/members`);
     for (const read of [snapshotMembers, quoteRead, plansRead, membersRead]) read?.catch(() => undefined);
     const s = await snapshotRead;
+    const topicMode = s.room.chat_mode === 'topic';
+    if (topicMode && !canPostNewBotGroupTopic({
+      chatMode: s.room.chat_mode,
+      topicPostPermission: s.room.topic_post_permission,
+      viewerRole: s.members.find(m => m.id === selfId)?.role ?? null,
+    })) throw new Error('TOPIC_POST_FORBIDDEN');
     // Read before preparing attachments: an unavailable quote must not stage files.
     const quote = i.quote ? knownQuote?.quote ?? await quoteRead! : null;
     const members = membersRead ? await membersRead : [];
@@ -3346,10 +3353,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         postedQuotes.set(quoteKey, { quote, mentions: i.mentions, recipients: mentions });
         if (postedQuotes.size > 128) postedQuotes.delete(postedQuotes.keys().next().value!);
       }
+      const normalizedTitle = topicMode ? normalizeBotGroupTopicTitle(i.title) : null;
       posting = true;
       result = await api<{ id: string }>(`/conversations/${i.groupId}/${commentPlan ? `plans/${commentPlan.id}/messages` : 'messages'}`, 'POST', {
         operationId: i.clientId, content: [ ...(quote ? [buildBotGroupQuoteCard(quote)] : []), ...(i.text ? [{ type: 'text', text: i.text }] : []),
-          ...uploaded ], mentions, deferExecution: shouldPlan, ...(groupDiscussionParity ? { mentionsAll: i.mentions.all, planningMode: i.division || proposed ? 'explicit' : 'auto' } : {}),
+          ...uploaded ], ...(normalizedTitle ? { title: normalizedTitle } : {}), mentions, deferExecution: shouldPlan, ...(groupDiscussionParity ? { mentionsAll: i.mentions.all, planningMode: i.division || proposed ? 'explicit' : 'auto' } : {}),
       });
     } catch (error) {
       if (prepared?.ok) await prepared.discard();

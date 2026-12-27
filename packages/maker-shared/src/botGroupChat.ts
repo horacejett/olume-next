@@ -733,6 +733,7 @@ export type BotGroupErrorCode =
   /** The quoted message was deleted, moved out of reach or never belonged to this timeline. */
   | 'QUOTE_UNAVAILABLE'
   | 'TOPIC_POST_FORBIDDEN'
+  | 'THREAD_SHARE_FORBIDDEN'
   | 'SLOWMODE_LIMITED'
   | 'TOPIC_LOCKED'
   | 'TOPIC_LOCK_FORBIDDEN'
@@ -791,6 +792,7 @@ export interface BotGroupSetMembersInput {
 export interface BotGroupSendInput {
   groupId: string;
   text: string;
+  title?: string | null;
   mentions: BotGroupMention;
   /** Renderer-generated idempotency key; a repeated id returns the original message. */
   clientId: string;
@@ -1177,6 +1179,19 @@ export function botGroupExecutionThreadScope(
     chatMode, sourceMessageId: execution.source_message_id, sourceThreadRootId: source?.threadRootId,
     targetThreadRootId: execution.target_thread_root_id,
   });
+}
+
+export function canPostNewBotGroupTopic(input: {
+  chatMode?: BotGroupChatMode | null;
+  topicPostPermission?: BotGroupTopicPostPermission | null;
+  viewerRole?: BotGroupMemberRole | null;
+}): boolean {
+  if (input.chatMode !== 'topic' || input.topicPostPermission !== 'managers') return true;
+  return input.viewerRole === 'owner' || input.viewerRole === 'admin';
+}
+
+export function isBotGroupThreadShareAllowed(chatMode?: BotGroupChatMode | null): boolean {
+  return chatMode !== 'topic';
 }
 
 export function canLockBotGroupTopic(input: {
