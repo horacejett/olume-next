@@ -94,7 +94,7 @@ import {
 import { createPlanAuthorization, publicPlan, publicPosition } from "./planAuthorization.ts";
 import { createGroupRounds, deferredWorkId } from "./groupRounds.ts";
 import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
-import { quoteBlock, validateQuoteBody } from "./quotes.ts";
+import { quoteBlock, validateQuoteBody, validateThreadReply } from "./quotes.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
 import {
   accountGeneration,
@@ -224,6 +224,8 @@ export interface ModelFeatures {
   /** 兼容版可处理已有成员链接与申请，只有启用版可调整邀请权限和新签发。 */
   groupMemberInvites?: boolean;
   groupAvatar?: boolean;
+  /** accept 仅兼容在途独立消息，true 同时对客户端声明。 */
+  independentReplies?: boolean | "accept";
 }
 
 export function createModel(
@@ -244,6 +246,7 @@ export function createModel(
   const joinReadOnly = features.groupJoinControl === "existing" && !!readAccountAuthorization;
   const joinControl = joinReadOnly || (features.groupJoinControl === true && !!readAccountAuthorization);
   const memberInvites = joinControl && !joinReadOnly && features.groupMemberInvites === true;
+  const acceptIndependent = singleSpeaker && (features.independentReplies === true || features.independentReplies === "accept");
   const allowThreadRead = roomReadBudget(now, 4, 8);
   // 单房间最多连续 10 页，独立计数，避免查历史耗尽话题读取预算。
   const allowSearch = roomReadBudget(now, 40, 30);
@@ -1792,6 +1795,7 @@ export function createModel(
                     "mentions",
                     "deferExecution",
                     "threadRootId",
+                    ...(acceptIndependent ? ["independentReplies", "replyToId"] : []),
                   ].includes(key),
                 ),
                 501,
@@ -1801,6 +1805,8 @@ export function createModel(
                 b.deferExecution === undefined ||
                   typeof b.deferExecution === "boolean",
               );
+              requireValue(b.independentReplies === undefined || typeof b.independentReplies === "boolean");
+              const independent = b.independentReplies === true;
               const mentions = b.mentions ?? [];
               requireValue(
                 Array.isArray(mentions) &&
@@ -1810,8 +1816,11 @@ export function createModel(
                 b.threadRootId === undefined
                   ? null
                   : threadRoot(r, b.threadRootId).id;
-              requireValue(!rootId || b.deferExecution !== true);
+              // v206 普通消息不加入分工。显式安排仍由原延期、建计划与取消流程处理。
+              if (rootId || independent) requireValue(b.deferExecution !== true);
               const blocks = content(b.content, ctx, r.id, rootId);
+              if (b.replyToId !== undefined)
+                validateThreadReply(r, blocks, rootId, b.replyToId);
               if (isThreadShare(blocks, rootId, mentions, a.id)) {
                 const sourceId = readBotGroupThreadShareCard({
                   content: blocks,
@@ -1838,7 +1847,7 @@ export function createModel(
                   ? undefined
                   : guestAuthorization.capture(state, o, r, a.id);
               const open =
-                singleSpeaker && !rootId
+                singleSpeaker && !rootId && !independent
                   ? planRows(r).find(planOpen)
                   : undefined;
               const unaddressed =
@@ -1892,7 +1901,7 @@ export function createModel(
                 m,
                 m.mentions,
                 b.deferExecution === true,
-                { requesterAuthorization },
+                { requesterAuthorization, independent },
               );
               return publicMessage(m, a.id);
             }
@@ -2667,6 +2676,7 @@ export function createModel(
           ...(media ? { groupMemberAvatar: 1 } : {}),
           ...(features.groupAvatar && media ? { groupAvatar: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
+          ...(acceptIndependent && features.independentReplies === true ? { independentReplies: 1 } : {}),
         },
       };
     }

@@ -217,3 +217,70 @@ test("Given 延迟安排的原入口 When 超时释放或仅一位伙伴 Then �
   expect(await claim(solo, single.bots[0]!)).toBeNull();
   expect(await read(solo, single.room)).toEqual([]);
 });
+
+test("独立回复逐个领取，不生成讨论卡，不把未点名的新消息并入既有讨论", async () => {
+  const h = await harness(undefined, { groupSingleSpeaker: true, independentReplies: true });
+  expect((await h.call("/me")).data).toHaveProperty("capabilities.independentReplies", 1);
+  const { room, bots } = await group(h, 2);
+  const extra = { independentReplies: true, deferExecution: false, operationId: randomUUID() };
+  const independent = await send(h, room, [], extra);
+  expect(await send(h, room, [], extra)).toBe(independent);
+  expect(await read(h, room)).toEqual([]);
+  // 单独领取，后加入的 BOT 无需等待第一位完成。旧工作进程仍可消费同样的轮次。
+  await h.close();
+  const old = await harness(h.root, { groupSingleSpeaker: true });
+  expect((await old.call("/me")).data).not.toHaveProperty("capabilities.independentReplies");
+  const second = (await claim(old, bots[1]!))!;
+  const first = (await claim(old, bots[0]!))!;
+  for (const run of [first, second]) {
+    expect(run.source_message_id).toBe(independent);
+    expect(run.plan_id).toBeUndefined();
+    expect((await finish(old, room, run)).status).toBe(200);
+  }
+  for (const bot of bots) expect(await claim(old, bot)).toBeNull();
+  await old.close();
+  const next = await harness(h.root, { groupSingleSpeaker: true, independentReplies: true });
+  await send(next, room);
+  const running = await read(next, room);
+  expect(running[0]).toMatchObject({ kind: "talk", status: "running" });
+  const fresh = await send(next, room, [], { independentReplies: true });
+  expect(await read(next, room)).toEqual(running);
+  expect((await claim(next, bots[1]!))?.source_message_id).toBe(fresh);
+  const note = await send(next, room);
+  expect((await read(next, room))[0]?.note_message_ids).toEqual([note]);
+});
+
+test("独立发送不结束等待的讨论，显式点名只交给被点名的 BOT", async () => {
+  const h = await harness(undefined, { groupSingleSpeaker: true, independentReplies: true });
+  const { room, bots } = await group(h, 6);
+  await send(h, room);
+  for (const bot of bots.slice(0, 5)) {
+    const run = (await claim(h, bot))!;
+    expect((await finish(h, room, run)).status).toBe(200);
+  }
+  const waiting = await read(h, room);
+  expect(waiting[0]?.status).toBe("waiting");
+  const id = await send(h, room, [bots[1]!], { independentReplies: true });
+  expect(await read(h, room)).toEqual(waiting);
+  expect(await claim(h, bots[0]!)).toBeNull();
+  expect((await claim(h, bots[1]!))?.source_message_id).toBe(id);
+  expect(await claim(h, bots[5]!)).toBeNull();
+});
+
+test("能力关闭、无效参数和矛盾的延期编排均不能意外生成执行", async () => {
+  for (const enabled of [false, true]) {
+    const h = await harness(undefined, { groupSingleSpeaker: true, independentReplies: enabled });
+    const { room, bots } = await group(h, 2);
+    const post = (value: unknown, deferExecution: boolean) =>
+      h.call(`/conversations/${room}/messages`, "POST", {
+        operationId: randomUUID(), independentReplies: value, deferExecution,
+        content: [{ type: "text", text: "不要入队" }],
+      });
+    expect((await post(true, true)).status).toBe(enabled ? 400 : 501);
+    expect((await post("true", false)).status).toBe(enabled ? 400 : 501);
+    if (!enabled) expect((await post(true, false)).status).toBe(501);
+    expect(await read(h, room)).toEqual([]);
+    for (const bot of bots) expect(await claim(h, bot)).toBeNull();
+    await h.close();
+  }
+});

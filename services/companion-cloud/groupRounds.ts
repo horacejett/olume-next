@@ -60,6 +60,7 @@ interface RoundDependencies {
   ): void;
 }
 interface StartOptions {
+  independent?: boolean;
   sequential?: boolean;
   requesterAuthorization?: RequesterAuthorization;
 }
@@ -183,7 +184,7 @@ export function createGroupRounds({
         eligibleBots(o, r, round)?.includes(botId),
     );
   }
-  function schedule(o: Owner, r: GroupRoom, round: GroupRound) {
+  function schedule(o: Owner, r: GroupRoom, round: GroupRound, independent = false) {
     const eligible = eligibleBots(o, r, round);
     delete round.deferredUntil;
     if (!eligible) {
@@ -194,7 +195,7 @@ export function createGroupRounds({
     if (
       !source.threadRootId &&
       source.origin === "user" &&
-      round.singleSpeaker &&
+      round.singleSpeaker && !independent &&
       releaseDiscussion?.(o, r, round, eligible)
     )
       return;
@@ -242,7 +243,7 @@ export function createGroupRounds({
     source: Message,
     mentions: string[],
     defer: boolean,
-    { sequential = false, requesterAuthorization }: StartOptions = {},
+    { sequential = false, independent = false, requesterAuthorization }: StartOptions = {},
   ) {
     const joined = r.members
       .filter((m) => m.state === "joined")
@@ -271,7 +272,7 @@ export function createGroupRounds({
     if (mentions.length) botIds = [...new Set(recipients)];
     else if (
       source.origin !== "system" &&
-      singleSpeaker &&
+      singleSpeaker && !independent &&
       planRows(r).some(planOpen)
     )
       botIds = botIds.slice(0, 1);
@@ -293,11 +294,9 @@ export function createGroupRounds({
             ),
           }
         : {}),
-      sequential:
-        singleSpeaker ||
-        sequential ||
-        recipients.length > 0 ||
-        r.speaking_mode === "sequential",
+      // 独立回复仍遵守群的顺序发言设置。复用单轮标记，旧服务接管也不会自动续圈。
+      sequential: sequential || r.speaking_mode === "sequential" ||
+        (!independent && (singleSpeaker || recipients.length > 0)),
       cycle: 1,
       replies: 0,
       cancelled: false,
@@ -311,7 +310,7 @@ export function createGroupRounds({
       ...(singleSpeaker ? { singleSpeaker: true as const } : {}),
     };
     r.rounds.push(round);
-    if (!defer) schedule(o, r, round);
+    if (!defer) schedule(o, r, round, independent);
     return round;
   }
   function needsMaintenance(o: Owner, r: GroupRoom) {

@@ -25,6 +25,8 @@ async function bridgeOperation<T>(operation: () => Promise<T>): Promise<T> {
 const groupJoinRelease = 'enabled' as const;
 // 开启新签发后，回退版本必须识别普通成员链接和关联申请。
 const groupMemberInvites = true;
+// 兼容已发出的新请求，暂不声明能力。桌面启用后会替换旧的安排分工入口。
+const independentReplies = 'accept' as const;
 
 async function main() {
   if (process.getuid?.() === 0) throw new Error('BOT_WORKER_REQUIRES_SERVICE_USER');
@@ -44,7 +46,7 @@ async function main() {
   if (isolatedDrain && (!process.connected || !process.send || process.platform !== 'linux' ||
       Object.values(networkInterfaces()).flat().some(address => !address?.internal)))
     throw new Error('BOT_DRAIN_REQUIRES_ISOLATED_IPC');
-  const starting = createBotWorker({ ...config, authorization, isolatedDrain, groupMemberInvites });
+  const starting = createBotWorker({ ...config, authorization, isolatedDrain, groupMemberInvites, independentReplies });
   let stopping = false;
   let stopHealth: (() => void) | undefined;
   const stop = () => {

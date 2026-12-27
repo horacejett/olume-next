@@ -171,3 +171,24 @@ test("从未获得首轮授权的旧延期访客任务不会在下一轮自动�
   expect(executions.some((e) => e.cycle === 2)).toBe(true);
   expect(executions.some((e) => e.bot_id === external)).toBe(false);
 });
+
+test("独立回复分别核验本人与跨账户 BOT 的授权，撤销后不能领取或再次点名", async () => {
+  const { h, room, bot, external } = await sharedFixture({ independentReplies: "accept" });
+  const post = () => guestPost(h, room, external, "one:a", {
+    independentReplies: true, mentions: [external, bot],
+  });
+  const first = await post();
+  expect(first.status).toBe(200);
+  expect((await claim(h, bot, "one:a")).data.execution).toMatchObject({
+    source_message_id: first.data.id, access_mode: "owner",
+  });
+  expect((await grant(h, room, external, "none", 1, "two:a")).status).toBe(200);
+  expect((await claim(h, external)).data.execution).toBeNull();
+  expect((await post()).data.error.code).toBe("GUEST_ACCESS_DENIED");
+  expect((await grant(h, room, external, "chat", 2, "two:a")).status).toBe(200);
+  expect((await claim(h, external)).data.execution).toBeNull();
+  const next = await post();
+  expect((await claim(h, external)).data.execution).toMatchObject({
+    source_message_id: next.data.id, access_mode: "chat",
+  });
+});

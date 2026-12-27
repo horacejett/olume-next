@@ -22,9 +22,9 @@ async function workerFixture() {
   const dataDirectory = await realpath(h.root);
   await h.close();
   migrateBotStorage("import", dataDirectory);
-  const open = async (groupJoinControl = true, groupMemberInvites = true) => {
+  const open = async (groupJoinControl = true, groupMemberInvites = true, independentReplies: boolean | "accept" = false) => {
     const worker = await createBotWorker({
-      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, authorization: bridge.options,
+      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, authorization: bridge.options,
       port: 0, storageEngine: "sqlite", region: "cn",
     });
     cleanups.push(worker.close);
@@ -119,7 +119,7 @@ test("成员邀请回退兼容版停止新签发，仍可处理已有申请和�
     .rejects.toThrow("INVITATION_UNAVAILABLE");
 });
 
-async function groupClients() {
+async function groupClients(withSend = false) {
   const dir = path.join(process.cwd(), ".codex-audit");
   await mkdir(dir, { recursive: true });
   const buildDir = await mkdtemp(path.join(dir, "join-consumer-"));
@@ -128,6 +128,7 @@ async function groupClients() {
     stdin: {
       loader: "ts", resolveDir: source,
       contents: `
+        ${withSend ? `export { createChatGroupSend } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatGroupSend.ts"))};` : ""}
         export { createChatGroupManagement, chatGroupCapabilities } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
         export { createMessageReaders } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerReadsCore.ts"))};
         export { createHostReadReceipts } from ${JSON.stringify(path.join(source!, "apps/host/src/agent/groupReadReceiptsCore.ts"))};
@@ -138,7 +139,20 @@ async function groupClients() {
         export { createChatServerClient } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerClient.ts"))};
       `,
     },
-    bundle: true, format: "esm", platform: "node", write: false, plugins: [pinnedClient(source!, commit)],
+    bundle: true, format: "esm", platform: "node", write: false,
+    plugins: [{
+      name: "isolated-chat-journal",
+      setup(builder) {
+        // 普通发信不执行 BOT，也不加载整套推理 SDK。
+        builder.onResolve({ filter: /^@cindy\/maker-core$/ }, ({ path }) => ({ path, external: true, sideEffects: false }));
+        // 仅隔离 Electron 的用户目录，发送意图和回执仍由原版 journal 读写。
+        builder.onResolve({ filter: /appSessionState\.js$/ }, ({ importer }) =>
+          importer.endsWith("/chatSendJournal.ts") ? { path: "journal", namespace: "isolated" } : undefined);
+        builder.onLoad({ filter: /.*/, namespace: "isolated" }, () => ({
+          contents: `import path from 'node:path'; export const ownerScopedUserDataPath=(...parts)=>path.join(${JSON.stringify(buildDir)},...parts);`,
+        }));
+      },
+    }, pinnedClient(source!, commit)],
   });
   const file = path.join(buildDir, "consumer.mjs");
   await writeFile(file, built.outputFiles[0]!.text);
@@ -430,4 +444,60 @@ test.skipIf(!source)("v206 桌面上传并设置群头像，移动端读到后�
     type: "update", expectedRevision: current.snapshot.room.revision, avatar: null,
   }, randomUUID());
   expect(await resumed.guest(room + "/snapshot")).toMatchObject({ room: { avatar: null } });
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面与手机按独立回复声明发消息，退回同库后旧端仍可续聊", async () => {
+  const { createChatGroupSend, chatGroupCapabilities, createChatServerClient } = await groupClients(true);
+  const { open, close, id, room, human } = await workerFixture();
+  await close();
+  const started = await open(true, true, true);
+  const calls: { route: string; method: string; body?: unknown }[] = [];
+  const api = (route: string, method = "GET", body?: unknown, actor?: string) => {
+    calls.push({ route, method, body });
+    return started.host(route, method, body, actor);
+  };
+  // v206 chatServer.ts 分别从群能力投影及 /me 获取这两项。
+  const me = await started.host<{ capabilities: { groupSingleSpeaker?: number } }>("/me");
+  const caps = { ...chatGroupCapabilities(me), singleSpeaker: me.capabilities.groupSingleSpeaker === 1 };
+  expect(caps.singleSpeaker).toBe(true);
+  expect(caps.independentReplies).toBe(true);
+  const desktop = createChatGroupSend({
+    endpoint: started.url, preloadJournalRooms: false, current: () => true, self: () => human,
+    api, changed: () => {}, resolveGroup: async (group: string) => group,
+    groupSnapshot: (group: string) => api("/conversations/" + group + "/snapshot"),
+    snapshotNeedsConfirmation: () => false, localBot: () => undefined,
+    media: { upload: async () => [] }, runtime: {}, caps: () => caps, safe: (work: () => unknown) => work(),
+  });
+  const mentions = { all: false, botIds: [] };
+  // 改接 HTTP 真服务。复用 v206 chatServer.test.ts 的 independent-send 用例和断言。
+  const input = { groupId: id, text: "Another thing", clientId: "independent-send", mentions };
+  const sent = await desktop.sendMessage(input);
+  expect(sent).toMatchObject({ ok: true, messageId: expect.any(String) });
+  expect(await desktop.sendMessage(input)).toEqual(sent);
+  const messages = () => calls.filter(c => c.route === room + "/messages" && c.method === "POST");
+  expect(messages()).toHaveLength(1);
+  expect(messages()[0]!.body).toMatchObject({ independentReplies: true });
+  expect(messages()[0]!.body).not.toHaveProperty("deferExecution", true);
+  expect(calls.some(c => c.route.endsWith("/plans"))).toBe(false);
+
+  const mobile = createChatServerClient(api);
+  await mobile.groupSettings(id);
+  const reply = await mobile.send(id, {
+    clientId: randomUUID(), text: "引用单独提问", mentions, threadRootId: sent.messageId, quote: { messageId: sent.messageId },
+  });
+  expect(messages()[1]!.body).toMatchObject({ independentReplies: true, replyToId: sent.messageId, threadRootId: sent.messageId });
+  const other = await desktop.sendMessage({ ...input, clientId: randomUUID() });
+  await expect(api(room + "/messages", "POST", {
+    ...messages()[1]!.body as object, operationId: randomUUID(), threadRootId: other.messageId,
+  })).rejects.toThrow("QUOTE_UNAVAILABLE");
+  await started.close();
+  const fallback = await open(true, true, "accept");
+  expect(chatGroupCapabilities(await fallback.host("/me")).independentReplies).toBe(false);
+  await expect(fallback.host(room + "/messages", "POST", {
+    ...messages()[0]!.body as object, operationId: randomUUID(),
+  })).resolves.toHaveProperty("id");
+  await expect(fallback.host(room + "/messages/" + reply.id)).resolves.toMatchObject({ id: reply.id });
+  const legacy = createChatServerClient(fallback.host);
+  await legacy.groupSettings(id);
+  await expect(legacy.send(id, { clientId: randomUUID(), text: "继续交流", mentions })).resolves.toBeTruthy();
 }, 30_000);
