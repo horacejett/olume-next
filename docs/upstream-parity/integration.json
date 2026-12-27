@@ -6461,6 +6461,42 @@
           "export function displayPricingQuantity("
         ]
       ]
+    },
+    {
+      "id": "1b7e1bce7e052bd9cbc5434298e590fe3b189ea2",
+      "name": "等待会话子进程真正收到清理信号后推进模拟时钟",
+      "entries": [
+        [
+          "packages/maker-pi-manager/src/__tests__/session-registry.test.ts",
+          "const killed = new Promise<void>(resolve => child.kill.mockImplementationOnce(() => resolve()));"
+        ]
+      ]
+    },
+    {
+      "id": "f34ceac60669940e1b6b17631613935da6df32ec",
+      "name": "识别模型身份、区分日常上下文与已知最大容量、已绑定模型组短名",
+      "entries": [
+        [
+          "packages/model-providers/src/catalogModelIdentity.ts",
+          "export function catalogModelIdentity("
+        ],
+        [
+          "packages/model-providers/src/modelIdentityRules.ts",
+          "export function recognizedModelFamily("
+        ],
+        [
+          "apps/desktop/src/main/maker-host/active-catalog.ts",
+          "const recognizedFamily = catalogModelIdentity(b).recognizedFamily;"
+        ],
+        [
+          "apps/desktop/src/main/maker-host/catalog-to-descriptors.ts",
+          "if (m.contextWindowMax !== undefined) d.contextWindowMax = m.contextWindowMax;"
+        ],
+        [
+          "apps/desktop/src/renderer/components/new-chat/ModelSelector.tsx",
+          "const managedCustomCompactModelName = managedCustomActualModelName"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -6606,7 +6642,7 @@
         "packages/responses-chat-bridge"
       ],
       "state": "open",
-      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。 已接本机隐藏供应商及折叠选择，远程团队已接执行电脑选择与本机隐藏供应商的显式选模，真实双机和第三台设备仍待验。 已接本机独立 Codex 订阅刷新并复核账号切换，真实账号池、跨 Host 清单与执行待验。 代理支持可确认对应关系的重复工具回执重试，已验本机 HTTP 和 SSE。 本机 Ollama 安装、启动及取消已有回环证据。 已接空消息、音频与压缩请求恢复及订阅计划时效。 已接 Codex 预算拒绝分流、语音目录与媒体协议。第三方预设执行、实时语音仍需单列验收。 补充 Kimi 预设、过载恢复、语音目录增量及技能扫描。 V5 模型报价摘要解析和桌面展示通过离线浏览器复核。"
+      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。 已接本机隐藏供应商及折叠选择，远程团队已接执行电脑选择与本机隐藏供应商的显式选模，真实双机和第三台设备仍待验。 已接本机独立 Codex 订阅刷新并复核账号切换，真实账号池、跨 Host 清单与执行待验。 代理支持可确认对应关系的重复工具回执重试，已验本机 HTTP 和 SSE。 本机 Ollama 安装、启动及取消已有回环证据。 已接空消息、音频与压缩请求恢复及订阅计划时效。 已接 Codex 预算拒绝分流、语音目录与媒体协议。第三方预设执行、实时语音仍需单列验收。 补充 Kimi 预设、过载恢复、语音目录增量及技能扫描。 V5 模型报价摘要解析和桌面展示通过离线浏览器复核。 已移植模型身份规则、日常上下文窗口、订阅缺省元数据和模型组短名，保留 OLUME 自有模型和用户指定窗口。"
     },
     {
       "scope": [
@@ -6777,6 +6813,16 @@
       "upstream": "e0914d7e5ae066960b939bd370bf9b9cd717aa06",
       "local": "d303029f5d1c8bc99383ffe2aa58e3bba589d2fb",
       "reason": "保留历史工具 ID 去重的 OLUME 后缀、碰撞回归与说明文件，48 项通过。"
+    },
+    "maker-pi-manager": {
+      "upstream": "fec1242bd4d1aba2342dadee4917391e1cb73ce2",
+      "local": "8568d9c87d75332afe2aacbc4badc6802894b300",
+      "reason": "移植会话进程清理的异步测试；保留 OLUME CLI 名称和版本，8 套 256 项。"
+    },
+    "anthropic-compat-proxy": {
+      "upstream": "fd59babe0a2dd9d4bb285713c09cc44ecd941374",
+      "local": "d4473e81ce2e90e4ed2e6403f3757c9850b8cc0e",
+      "reason": "保留 OLUME 会话、视觉桥、422、压缩传输、多图预算与恢复，8 套 221 项。"
     }
   }
 }
