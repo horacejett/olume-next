@@ -237,6 +237,7 @@ export interface ModelDescriptor {
    * AgentDeps.resolveVerifiedContextWindow。
    */
   contextWindow: number;
+  contextWindowMax?: number;
   /** 该模型支持的 effort 列表; 空数组表示不支持 effort 切换 (如 Haiku)。 */
   efforts: readonly Effort[];
   /**

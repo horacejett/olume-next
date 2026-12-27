@@ -57,6 +57,8 @@ import {
   resolveModelNativeApi,
   projectXaiApiImageModels,
   isOpenAiSubscriptionProvider,
+  isClaudeSubscriptionProvider,
+  catalogModelIdentity,
   providerCatalogId,
   type AgentKind,
   type Catalog,
@@ -70,6 +72,7 @@ import {
   type ProviderWireProtocol,
 } from '@cindy/model-providers';
 
+import claudeSubscriptionModels from './model-plane/claudeSubscriptionModels.json';
 import codexSubscriptionModels from './model-plane/codexSubscriptionModels.json';
 import { selectDefaultModels } from './model-default-selection.js';
 
@@ -1211,14 +1214,17 @@ function projectXdGatewayMediaModels(
 }
 
 // 取自 v0.1.192 与 v0.1.198 公共 model-registry.json 中一致的 OpenAI 订阅条目。
-// 仅在订阅投影时补充缺失元数据。云端目录、缓存版本和账号实际可用模型均保持原样。
-function withCodexSubscriptionMetadata(registry: Catalog['modelRegistry']): Catalog['modelRegistry'] {
+// Claude 订阅取自 v0.1.206 同一目录。仅在订阅投影时补充缺失元数据。云端目录、缓存版本和账号实际可用模型均保持原样。
+function withSubscriptionMetadata(registry: Catalog['modelRegistry']): Catalog['modelRegistry'] {
   if (registry?.schemaVersion !== 6) return registry;
-  const extra = codexSubscriptionModels as Required<Pick<typeof registry, 'models' | 'baseModels'>>;
+  const extra = {
+    models: [...codexSubscriptionModels.models, ...claudeSubscriptionModels.models],
+    baseModels: [...codexSubscriptionModels.baseModels, ...claudeSubscriptionModels.baseModels],
+  } as Required<Pick<typeof registry, 'models' | 'baseModels'>>;
   const missing = extra.models.filter(({ id, routes }) =>
     !registry.models.some(entry => entry.id === id) && !findBaseModel(registry, id) &&
-    routes.every(({ modelId }) =>
-      !findModelRegistryRoute(registry, 'openai', modelId) && !findBaseModel(registry, modelId),
+    routes.every(({ providerId, modelId }) =>
+      !findModelRegistryRoute(registry, providerId, modelId) && !findBaseModel(registry, modelId),
     ),
   );
   if (!missing.length) return registry;
@@ -1255,8 +1261,8 @@ function computeMerged(): Catalog {
       : projectUnverifiedCatalogFallbackForBuildRegion(source, CURRENT_CINDY_REGION);
   // registry 消费计划(实体化/overlay/retired/bridge 门控)一次算好;单 route 的
   // 作者错误隔离进 warnings,由刷新路径读走打日志,不拖垮其余条目。
-  const codexRegistry = withCodexSubscriptionMetadata(b.modelRegistry);
-  const plan = planRegistryRoots(codexRegistry);
+  const subscriptionRegistry = withSubscriptionMetadata(b.modelRegistry);
+  const plan = planRegistryRoots(subscriptionRegistry);
   lastPlanWarnings = plan.warnings;
   // XD 的模型成员与媒体清单都由下方 `/models` 权威重建。Catalog 只保留 provider
   // 身份壳；其中残留的旧媒体字段不得成为第二事实源。
@@ -1378,7 +1384,7 @@ function computeMerged(): Catalog {
       // 成员只来自账号清单(本机 Codex 的 models_cache / app-server model/list,独立账号
       // 写入自身配置);registry 不补账号没返回的型号。
       const root = assembleRoot(
-        'openai', 'codex', p.models.codex ?? [], plan, false, false, p.id, accountCodex, codexRegistry,
+        'openai', 'codex', p.models.codex ?? [], plan, false, false, p.id, accountCodex, subscriptionRegistry,
       );
       const withRoot: Provider = { ...p, models: { ...p.models, codex: root } };
       const remoteExcluded =
@@ -1396,7 +1402,7 @@ function computeMerged(): Catalog {
           'claude-code',
           model.id,
           {
-            ...applyLayeredConsumer(model, 'openai', 'claude-code', plan, codexRegistry),
+            ...applyLayeredConsumer(model, 'openai', 'claude-code', plan, subscriptionRegistry),
             ...(model.contextWindowMax !== undefined
               ? { contextWindowMax: model.contextWindowMax }
               : {}),
@@ -1459,7 +1465,7 @@ function computeMerged(): Catalog {
       const seed = accountModels.length > 0 ? accountModels : (p.models['claude-code'] ?? []);
       // 成员只来自 Claude Code SDK 返回的清单;registry 不补 SDK 没返回的型号。
       const root = assembleRoot(
-        'anthropic', 'claude-code', seed, plan, false, false, p.id, accountModels,
+        'anthropic', 'claude-code', seed, plan, false, false, p.id, accountModels, subscriptionRegistry,
       );
       return { ...p, models: { 'claude-code': root } };
     }
@@ -1945,44 +1951,55 @@ function computeMerged(): Catalog {
   });
   // One working-default projection after discovery, Registry, custom/organization
   // connections and local additions. Never persist it as discovery or a user edit.
+  const recognizedFamily = catalogModelIdentity(b).recognizedFamily;
+  const OPENAI_DEFAULT_CONTEXT_WINDOW = 272_000;
+  const CLAUDE_DEFAULT_CONTEXT_WINDOW = 400_000;
   providers = providers.map(provider => ({
     ...provider,
     models: Object.fromEntries(Object.entries(provider.models).map(([agent, models]) => [
       agent, models?.map(model => {
-        if (!(model.contextWindow > 272_000) ||
+        if (!(model.contextWindow > OPENAI_DEFAULT_CONTEXT_WINDOW) ||
             (model.mode && model.mode !== 'chat' && model.mode !== 'responses')) return model;
         const metadataProviderId = providerCatalogId(provider);
         const rootId = metadataProviderId === 'openai'
           ? model.id.replace(/^chatgpt\//, '') : model.id;
         const matched = findModelRegistryRoute(
-          isOpenAiSubscriptionProvider(provider) ? codexRegistry : b.modelRegistry, metadataProviderId, rootId,
+          isOpenAiSubscriptionProvider(provider) || isClaudeSubscriptionProvider(provider)
+            ? subscriptionRegistry : b.modelRegistry,
+          metadataProviderId, rootId,
           agent === 'pi' ? undefined : agent as RootAgentKind,
         );
         const identity = matched?.entry.modelRef ?? findBaseModel(b.modelRegistry, rootId)?.id;
-        // Known public identities take precedence, including other vendors using
-        // GPT-like aliases. Only unresolved GPT/Codex/o-series IDs fall back to
-        // family names before the next catalog release; protocol alone never
-        // identifies a vendor, and arbitrary private namespaces remain excluded.
         const openAiModel = identity !== undefined
           ? identity.startsWith('openai/')
-          : /^(?:(?:openai-codex|codex|openai|chatgpt)\/)?(?:gpt-|codex-|o\d+(?:[.-]|$))/.test(model.id);
-        if (!openAiModel || model.userModelConfig?.contextWindow !== undefined ||
+          : recognizedFamily(model.id) === 'openai';
+        const claudeModel = !openAiModel && (
+          identity !== undefined
+            ? identity.startsWith('anthropic/')
+            : recognizedFamily(model.id) === 'anthropic'
+        );
+        const defaultLimit = openAiModel
+          ? OPENAI_DEFAULT_CONTEXT_WINDOW
+          : claudeModel
+            ? CLAUDE_DEFAULT_CONTEXT_WINDOW
+            : undefined;
+        if (defaultLimit === undefined || !(model.contextWindow > defaultLimit) ||
+            model.userModelConfig?.contextWindow !== undefined ||
             (identity && localOverrides.baseModels?.[identity]?.contextWindow !== undefined) ||
             hasLocalContextWindowOverride(localOverrides, provider.id, rootId,
               agent as AgentKind, metadataProviderId) ||
             (rootId !== model.id && hasLocalContextWindowOverride(localOverrides,
               provider.id, model.id, agent as AgentKind, metadataProviderId))) return model;
-        // Subscription working budgets are server-maintained per-agent defaults,
-        // separate from public model capacity. Other OpenAI connections retain
-        // the daily fallback. Pi follows the subscription Codex budget; route
-        // defaults and baseModels may contain capacity rather than a working budget.
-        const declaredWindow = isOpenAiSubscriptionProvider(provider)
+        const declaredWindow = openAiModel && isOpenAiSubscriptionProvider(provider)
           ? matched?.entry.perAgent?.[agent === 'pi' ? 'codex' : agent as RootAgentKind]?.contextWindow
-          : undefined;
-        const contextWindow = Math.min(model.contextWindow, declaredWindow ?? 272_000);
+          : claudeModel && isClaudeSubscriptionProvider(provider)
+            ? matched?.entry.perAgent?.[agent === 'pi' ? 'claude-code' : agent as RootAgentKind]?.contextWindow
+            : undefined;
+        const contextWindow = Math.min(model.contextWindow, declaredWindow ?? defaultLimit);
         if (contextWindow === model.contextWindow) return model;
         return { ...model, contextWindow,
-          contextWindowMax: model.contextWindowMax ?? model.contextWindow };
+          ...(model.contextWindowMax === undefined && model.contextWindowVerified === true
+            ? { contextWindowMax: model.contextWindow } : {}) };
       }),
     ])),
   }));

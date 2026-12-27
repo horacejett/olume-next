@@ -11,6 +11,8 @@
     "./catalog": "./catalog/providers.json",
     "./provider-model-catalog": "./catalog/provider-models.json",
     "./pi-thinking-levels": "./src/piThinkingLevels.mjs",
+    "./model-identity": "./src/modelIdentityRules.ts",
+    "./compact-model-name": "./src/compactModelName.ts",
     "./sections": "./src/sections.ts",
     "./branding": "./src/providerBranding.ts",
     "./registry": "./src/registry.ts",

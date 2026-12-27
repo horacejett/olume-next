@@ -1,6 +1,7 @@
 import type { ModelDisplayPricing } from './modelDisplayPricing.js';
 import type { BaseModel, ModelMetadata } from "./modelMetadataLayers.js";
 import type { LocalModelCatalog } from "./localModelCatalog.js";
+import type { ModelIdentityConfig } from "./modelIdentity/index.js";
 /**
  * Client-owned DTOs for the Model Access HTTP/catalog boundary.
  *
@@ -234,6 +235,7 @@ export interface ModelRegistry extends ModelRegistryBase {
     | typeof MODEL_REGISTRY_V5_SCHEMA_VERSION
     | typeof MODEL_REGISTRY_V6_SCHEMA_VERSION;
   interfaceProfiles?: ModelInterfaceProfile[];
+  modelIdentity?: ModelIdentityConfig;
   baseModels?: BaseModel[];
   localModels?: LocalModelCatalog;
   models: ModelRegistryEntry[];

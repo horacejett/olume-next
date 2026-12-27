@@ -57,6 +57,7 @@ function toDescriptor(m: CatalogModel): ModelDescriptor {
   // provider 归属已丢,按 id 回查可能命中另一条路由的元数据。窗口能否作为上限必须按会话
   // 实际路由解析 —— 见下方 resolveVerifiedContextWindow(provenance 只活在 host 侧,
   // 不进这份跨端 descriptor)。
+  if (m.contextWindowMax !== undefined) d.contextWindowMax = m.contextWindowMax;
   if (m.description !== undefined) d.description = m.description;
   // 「未声明档位」要跟着走到准入:否则 sendToSession/新建任务会把占位的 [] 当成明确无档位(#5535)。
   d.effortsUnknown = m.effortsUnknown === true;

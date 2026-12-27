@@ -557,6 +557,111 @@ describe('resolveRemoteModelListStatus', () => {
 });
 
 describe('ModelSelector trigger variants', () => {
+  it('shows the actual model only on a settled custom group and keeps the source trigger native', () => {
+    const props = {
+      purpose: 'chat' as const,
+      remoteAgent: undefined,
+      modelId: 'claude-opus-4-8',
+      currentProviderId: 'anthropic',
+      effort: 'high' as const,
+      onModelChange: vi.fn(),
+      onEffortChange: vi.fn(),
+      vendorKey: 'cc' as const,
+      actualRoute: true,
+      useMorphPopover: true,
+      showEffortShortcut: true,
+    };
+    const selection = { type: 'route' as const, id: 'managed' };
+    const modelGroups = {
+      config: { routes: [] },
+      active: selection,
+      managedMeta: { selection, routeName: 'Managed route', autoSwitch: false },
+      onSelect: vi.fn(),
+    };
+    const { rerender } = render(React.createElement(SharedModelSelector, { ...props, modelGroups }));
+    const managedBtn = screen.getByRole('button', { name: /Managed route/ });
+    expect(managedBtn).toBeTruthy();
+    expect(managedBtn.querySelector('[data-model-group-trigger-model]')?.textContent).toBe('(Opus 4.8)');
+    expect(managedBtn.title).toContain('Managed route · Opus 4.8');
+
+    rerender(React.createElement(SharedModelSelector, {
+      ...props,
+      modelGroups: {
+        config: { routes: [] },
+        active: selection,
+        managedMeta: { selection, routeName: 'Managed route', autoSwitch: false, pendingSwitch: true, deferredEffort: 'high' },
+        onSelect: vi.fn(),
+      },
+    }));
+    const pendingBtn = screen.getByRole('button', { name: /Managed route/ });
+    expect(pendingBtn.querySelector('[data-model-group-trigger-model]')).toBeNull();
+    expect(pendingBtn.title).not.toContain('Opus');
+
+    rerender(React.createElement(SharedModelSelector, {
+      ...props,
+      modelGroups: {
+        ...modelGroups,
+        config: { routes: [{ id: 'managed', name: 'Anthropic', strategy: 'order', candidates: [] }] },
+        managedMeta: { selection, routeName: 'Anthropic', isSourceRoute: true, autoSwitch: true },
+      },
+    }));
+    const sourceBtn = screen.getByRole('button', { name: /Current: Opus 4\.8/ });
+    expect(sourceBtn.querySelector('[data-model-group-trigger-model]')).toBeNull();
+  });
+
+  it('compacts the model label without shortening the group or tooltip or mislabelling drafts', () => {
+    const selection = { type: 'route' as const, id: 'dev' };
+    const routeName = '开发模型组';
+    const config = { routes: [{ id: 'dev', name: routeName, strategy: 'order' as const, candidates: [] }] };
+    const modelGroups = {
+      active: selection, config, onSelect: vi.fn(),
+      managedMeta: { selection, routeName, autoSwitch: true },
+    };
+    const fullName = 'Anthropic Claude Opus 4.8 (Preview)';
+    const props = {
+      modelId: 'claude-opus-4-8',
+      currentProviderId: 'anthropic',
+      effort: 'high' as const,
+      vendorKey: 'cc' as const,
+      onModelChange: vi.fn(),
+      onEffortChange: vi.fn(),
+      modelGroups,
+    };
+    providersRef.providers = [{
+      id: 'anthropic', name: 'Anthropic', source: 'builtin', agents: ['claude-code'],
+      connected: true, auth: { method: 'oauth' }, routing: { 'claude-code': {} },
+      models: { 'claude-code': [{ id: props.modelId, name: fullName, contextWindow: 200000 }] },
+    }];
+    const { rerender } = render(React.createElement(SharedModelSelector, props));
+    const trigger = () => screen.getByRole('button', { name: /开发模型组/ });
+    expect(trigger().querySelector('[data-model-group-trigger-model]')?.textContent).toBe('(Opus 4.8)');
+    expect(trigger().title).toContain(fullName);
+    expect(trigger().getAttribute('aria-label')).toContain(fullName);
+
+    rerender(React.createElement(SharedModelSelector, { ...props, compactToolbar: true }));
+    expect(trigger().textContent).toBe(routeName);
+    expect(trigger().title).toContain(fullName);
+
+    rerender(React.createElement(SharedModelSelector, { ...props, modelGroups: { ...modelGroups, managedMeta: null } }));
+    expect(trigger().textContent).toBe(routeName);
+    expect(trigger().title).toBe(routeName);
+
+    rerender(React.createElement(SharedModelSelector, {
+      ...props, modelGroups: { ...modelGroups, active: { ...selection, deviceId: 'other-device' } },
+    }));
+    expect(trigger().title).toBe(routeName);
+
+    rerender(React.createElement(SharedModelSelector, { ...props, modelId: 'unresolved-wire-id' }));
+    expect(trigger().title).toBe(routeName);
+    expect(trigger().textContent).toBe(routeName);
+
+    rerender(React.createElement(SharedModelSelector, {
+      ...props, agentIdentity: { vendorKey: 'cc', state: 'pending' },
+    }));
+    expect(trigger().querySelector('[data-model-group-trigger-model]')).toBeNull();
+    expect(trigger().title).not.toContain(fullName);
+  });
+
   it('keeps required model status tags as the fluid picker narrows', () => {
     expect(modelTagDensityForWidth(null)).toBe('full');
     // 320px pane 还要扣掉图标、effort、勾选和左右 padding；英文 Subscription

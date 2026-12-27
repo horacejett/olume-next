@@ -1,3 +1,6 @@
+export { compactModelDisplayName } from './compactModelName.js';
+export { catalogModelIdentity, type CatalogModelIdentity } from "./catalogModelIdentity.js";
+export { ORG_BYOK_PREFIX, stripContextWindowSuffix, type ModelIdentity, type ModelIdentityConfig, type ModelIdentityResolver } from "./modelIdentity/index.js";
 export { discoveredVideoModelMaxOutput } from './videoModelLimits.js';
 export { parseModelDisplayPricing, type ModelDisplayPricing, type ModelDisplayPricingSummary, type SummaryQuote } from './modelDisplayPricing.js';
 export { remoteInvocationModels } from './remoteModels.js';

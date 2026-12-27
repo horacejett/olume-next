@@ -74,7 +74,7 @@ import { agentOptionOf } from './agentOptions';
 import type { SelectableVendor } from '@/lib/agentVendors';
 import { FastModeToggle } from './FastModeToggle';
 import {
-  ModelGroupsPickerSection, buildModelGroupPickerRows, matchModelGroupRows, type ModelGroupsPickerProps,
+  ModelGroupsPickerSection, buildModelGroupPickerRows, isModelGroupSelected, matchModelGroupRows, type ModelGroupsPickerProps,
 } from './ModelGroupsPickerSection';
 import {
   UnifiedModelPanel,
@@ -141,6 +141,7 @@ import { useProviderModelMemoryVersion } from '@/state/providerModelMemory';
 import { useDeviceLinkModelMirrorVersion } from '@/state/deviceLinkModelMirror';
 import { useAgentDeviceModelMemoryVersion } from '@/state/agentDeviceModelMemory';
 import {
+  compactModelDisplayName,
   connectedProvidersForAgent,
   chatEligibleSourcesForModel,
   actualSourceIdForModel,
@@ -4602,7 +4603,18 @@ export function ModelSelector({
     engine => engine.providerId === localPluginEngines.selection?.providerId,
   );
   const selectedEngineModel = selectedEngine?.models.find(model => model.id === localPluginEngines?.selection?.modelId);
-  const groupName = modelGroups?.active && modelGroups.config.routes.find(route => route.id === modelGroups.active?.id)?.name;
+  // 草稿仅选中了组，还没有实际落到某个模型。换组时不沿用上个任务或设备的绑定。
+  const managedMeta = modelGroups?.managedMeta;
+  const managed = managedMeta && (!modelGroups?.active || isModelGroupSelected(modelGroups.active, managedMeta.selection))
+    ? managedMeta : null;
+  const activeGroupName = modelGroups?.active && modelGroups.config.routes.find(route => route.id === modelGroups.active?.id)?.name;
+  const groupName = managed?.isSourceRoute && !managed.pendingSwitch ? null : activeGroupName ?? managed?.routeName;
+  const isManagedCustomRoute = !!managed && !managed.isSourceRoute;
+  const managedCustomSettled = isManagedCustomRoute && !managed.pendingSwitch && agentIdentity?.state !== 'pending';
+  const managedCustomActualModelName = managedCustomSettled ? localizedName ?? null : null;
+  const managedCustomCompactModelName = managedCustomActualModelName
+    ? compactModelDisplayName(managedCustomActualModelName)
+    : null;
   const overrideLabel = groupName ?? localPluginEngines?.lockedModelLabel ?? (
     selectedEngine && selectedEngineModel
       ? `${selectedEngine.name} · ${selectedEngineModel.displayName}`
@@ -4610,6 +4622,10 @@ export function ModelSelector({
         ? t('settings.pluginEngine.modelUnavailable')
         : null
   );
+
+  const overrideTitle = groupName && managedCustomActualModelName
+    ? [groupName, managedCustomActualModelName, fullEffortLabel].filter(Boolean).join(' · ')
+    : overrideLabel;
 
   const shortcutAllowed = showEffortShortcut && morphEnabled && configurationEnabled === true &&
     showTriggerTail && !overrideLabel && !noSource && !showSourceDisconnected &&
@@ -4661,7 +4677,7 @@ export function ModelSelector({
       onClick={morphEnabled ? () => handleOpenChange(!openRef.current) : undefined}
       aria-expanded={open && !disabled}
       aria-haspopup="listbox"
-      title={overrideLabel ?? triggerTitle}
+      title={overrideTitle ?? triggerTitle}
       className={cn(
         'flex min-w-0 max-w-full items-center gap-1 transition-colors',
         isFieldTrigger
@@ -4690,13 +4706,23 @@ export function ModelSelector({
         // device-link 远程切换 in-flight:置灰 + 禁用点击(复用本文件 disabled 行的 opacity-50 习惯)。
         (switching || disabled) && 'pointer-events-none opacity-50',
       )}
-      aria-label={overrideLabel ?? triggerAriaLabel}
+      aria-label={overrideTitle ?? triggerAriaLabel}
     >
       {agentIdentity?.state === 'pending' && (
         <Clock3 size={dense ? 11 : 12} data-model-selection-pending aria-hidden className="shrink-0 text-[var(--model-trigger-meta)]" />
       )}
       {overrideLabel ? (
-        <span className="truncate text-13 font-medium">{overrideLabel}</span>
+        <>
+          <span className="truncate text-13 font-medium">{overrideLabel}</span>
+          {managedCustomCompactModelName && !isCompactToolbar && (
+            <span
+              data-model-group-trigger-model
+              className={cn('min-w-0 shrink truncate font-normal text-[var(--model-trigger-meta)]', dense ? 'text-12' : 'text-13')}
+            >
+              ({managedCustomCompactModelName})
+            </span>
+          )}
+        </>
       ) : noSource ? (
         <>
           <PlugZap

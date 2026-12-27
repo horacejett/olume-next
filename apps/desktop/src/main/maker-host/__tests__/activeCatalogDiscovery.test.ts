@@ -443,6 +443,7 @@ describe('active-catalog discovered augment', () => {
     openai.models.pi = [
       {
         ...fake('chatgpt/gpt-5.7'),
+        contextWindowVerified: true,
         piApi: 'openai-responses',
       },
     ];
@@ -894,14 +895,22 @@ describe('active-catalog discovered augment', () => {
     );
   });
 
-  it('legacy v1 远端目录的静态段被忽略(清单来源唯一化:注册表快照就是全部)', () => {
+  it('does not promote discovery estimates to verified subscription capacity', () => {
     setActiveCatalog(legacyCatalog());
     setDiscoveredCodexModels([fake('gpt-5.5')]);
+    const model = getActiveCatalog().providers.find(provider => provider.id === 'openai')
+      ?.models.codex?.find(candidate => candidate.id === 'gpt-5.5');
+    expect(model?.contextWindow).toBe(272_000);
+    expect(model?.contextWindowMax).toBeUndefined();
+  });
+
+  it('legacy v1 远端目录的静态段被忽略(清单来源唯一化:注册表快照就是全部)', () => {
+    setActiveCatalog(legacyCatalog());
+    setDiscoveredCodexModels([{ ...fake('gpt-5.5'), contextWindowVerified: true }]);
     const ids = openaiIds('codex');
     expect(ids).toEqual(['gpt-5.5']);
     const openai = getActiveCatalog().providers.find((p) => p.id === 'openai');
     const m55 = (openai?.models.codex ?? []).find((m) => m.id === 'gpt-5.5');
-    // 动态快照决定存在性和明确能力；legacy 静态条目不复活。
     expect(m55).toMatchObject({ contextWindow: 272000, contextWindowMax: 400000 });
   });
 
