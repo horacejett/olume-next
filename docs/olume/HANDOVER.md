@@ -6,6 +6,8 @@
 
 ## 1. 接手先看这几件事
 
+**第九十二批**　[远控多屏协商和输入租约](../upstream-parity/2026-12-26-v206/mainline.md#第九十二批)。后续对接 macOS 与 Windows 的多路捕获、窗口和屏幕选择，保留手动隐私遮屏和旧设备心跳。
+
 **第九十一批**　[群消息与话题已读回执](../upstream-parity/2026-12-26-v206/mainline.md#第九十一批)。云服务须声明 messageReaders。旧服务隐藏入口，不创建本地回执。
 
 **第九十批**　[远控文件传输和拖放](../upstream-parity/2026-12-26-v206/mainline.md#第九十批)。macOS Intel 老目标缺少本机 Swift 链接库。保留原目标，不生成 Windows 安装包。
