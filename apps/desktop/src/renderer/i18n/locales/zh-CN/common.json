@@ -11299,7 +11299,17 @@
         "allTurns_other": "共 {{count}} 位",
         "foldTurns": "收起",
         "autoContinue": "做完一步自动交给下一位",
-        "autoNote": "做完一步会自动交给下一位。"
+        "autoNote": "做完一步会自动交给下一位。",
+        "stepQueued": "等待开始",
+        "stepExecuting": "运行中",
+        "stepSkipped": "已跳过",
+        "skippingTurn": "跳过中…",
+        "queueWaiting": "等你点继续",
+        "skipTurnLabel": "跳过 {{name}}",
+        "queueEnded": "本轮结束",
+        "talkTitle": "依次说说看法",
+        "talkPending": "待开始",
+        "skipTurn": "跳过"
       },
       "speaking": {
         "planning": "正在安排…"

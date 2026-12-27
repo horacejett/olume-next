@@ -1,3 +1,4 @@
+import { canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
 import { createOthersReadOverlay, isReadByOthers, parseReadReceiptFrame, type OthersReadEntries } from '@cindy/maker-shared/chat-read-receipts';
 import { createMessageReaders } from './chatServerMessageReaders.js';
 import { notificationPreview } from '../notificationPreview.js';
@@ -106,6 +107,8 @@ interface Execution {
 /** Group execution lists may omit the conversation ID present in a claim response. */
 type RoomExecution = Omit<Execution, 'conversation_id'> & { conversation_id?: string };
 interface ServerPlan {
+  supportsPendingSkip?: boolean;
+  activeExecution?: { id: string; status: string };
   id: string; revision: number; source_message_id: string; request_text: string; organizer_id: string; creator_id: string;
   note_message_ids?: string[];
   status: BotGroupPlanView['status']; current_step: number | null; steps: Array<BotGroupPlanView['steps'][number] & { resultMessageId?: string | null }>;
@@ -1651,10 +1654,18 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         othersActive: executions.some(e => ['queued', 'running', 'needs_input'].includes(e.status) && e.requester_id !== selfId
           && !localBot(e.bot_id) && !s.members.some(m => m.id === e.bot_id && m.ownerActorId === selfId)), canContinue: !open && !planning.has(roomId) && (executions.some(e => !e.plan_id && ordinaryExecution(e)) || s.messages.some(discussionSource)) && !executions.some(e => ['queued','running','stopping'].includes(e.status)) } };
   }
+  function mayStopWork(members: Member[], botId: string, requesterId?: string) {
+    const member = members.find(m => m.id === botId && m.kind === 'bot');
+    return canStopBotGroupWork(member && { isOwned: member.ownerActorId === selfId }, requesterId === selfId);
+  }
   function planView(plan: ServerPlan, members: Member[], workspace: ReturnType<ReturnType<typeof chatServerWorkspaces>['read']>): BotGroupPlanView {
     return { id: plan.id, status: plan.status, organizerBotId: localBot(plan.organizer_id)?.id ?? plan.organizer_id,
       organizerName: members.find(m => m.id === plan.organizer_id)?.name ?? '',
-      steps: plan.steps.map(s => ({ ...s, botId: localBot(s.botId)?.id ?? s.botId })), currentStep: plan.current_step,
+      supportsPendingSkip: plan.supportsPendingSkip === true,
+      canStop: canStopBotGroupPlan(plan, selfId, (bot, requester) => mayStopWork(members, bot, requester)),
+      steps: plan.steps.map(s => ({ ...s, botId: localBot(s.botId)?.id ?? s.botId,
+        canStop: mayStopWork(members, s.botId, plan.creator_id),
+        ...(s.position === plan.current_step && plan.activeExecution ? { executionId: plan.activeExecution.id, executionStatus: plan.activeExecution.status } : {}) })), currentStep: plan.current_step,
       workDir: workspace?.plans[plan.id]?.workDir ?? null, branch: workspace?.plans[plan.id]?.branch ?? null,
       ...(plan.kind ? { kind: plan.kind,
         canManage: plan.creator_id === selfId || members.some(m => m.ownerActorId === selfId && m.state === 'joined' && ['owner', 'admin'].includes(m.role)),
@@ -1666,7 +1677,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   }
   async function actPlan(input: unknown, action: string) {
     const i = z.object({ groupId: id, planId: id, position: z.number().int().min(0).max(11).optional(),
-      action: z.enum(['remove','reassign']).optional(), botId: z.string().optional() }).parse(input);
+      action: z.enum(['remove','reassign','skip']).optional(), botId: z.string().optional(), executionId: id.optional() }).parse(input);
     const room = await groupRoom(i.groupId);
     await replacePlanIntent(room);
     const plans = await api<ServerPlan[]>(`/conversations/${room}/plans?ids=${i.planId}`);
@@ -1675,11 +1686,15 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     // The shared UI uses dismiss for both an unstarted proposal and ending a paused plan.
     // Chat Server distinguishes these actions; preserve the local service's waiting semantics.
     const serverAction = action === 'dismiss' && plan.status === 'waiting' ? 'stop' : i.action ?? action;
+    if (serverAction === 'skip') {
+      const step = plan.steps.find(step => step.position === i.position);
+      if (!step || !mayStopWork((await recentSnapshot(room)).members, step.botId, plan.creator_id)) throw new Error('ROLE_REQUIRED');
+    }
     // Someone else's plan is managed as the account's owner/admin member, which may be its own teammate.
     const manager = plan.creator_id === selfId ? undefined : managementActor(await recentSnapshot(room));
     const asManager = manager === selfId ? undefined : manager;
     await api(`/conversations/${room}/plans/${plan.id}`, 'POST', { operationId: randomUUID(), expectedRevision: plan.revision,
-      action: serverAction, position: i.position, botId }, asManager);
+      action: serverAction, position: i.position, botId, ...(serverAction === 'skip' ? { executionId: i.executionId } : {}) }, asManager);
     changed(room); return { ok: true as const };
   }
   /**

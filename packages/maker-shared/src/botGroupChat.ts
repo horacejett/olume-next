@@ -1,3 +1,4 @@
+import { isOwnBotGroupWork } from './teammateStatus.js';
 /**
  * Bot group chat wire contract shared by Desktop main, preload and renderer.
  * Product rules: docs/product-rules/bot-group-chat.md.
@@ -195,6 +196,7 @@ export interface BotGroupMention {
 }
 
 export interface BotGroupMemberView {
+  assistant?: boolean;
   /** Present for Chat Server members; botId remains the composer mention key. */
   actorId?: string;
   role?: 'owner' | 'admin' | 'member' | 'guest';
@@ -435,9 +437,22 @@ export type BotGroupPlanStatus =
   | 'stopped'
   | 'dismissed'
   | 'superseded';
-export type BotGroupPlanStepStatus = 'pending' | 'running' | 'done' | 'failed';
+export type BotGroupPlanStepStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+
+export function canStopBotGroupWork(member: Pick<BotGroupMemberView, 'assistant' | 'isOwned'> | undefined, isSelfRequested: boolean): boolean {
+  return isOwnBotGroupWork(member, isSelfRequested);
+}
+
+export function canStopBotGroupPlan(plan: { creator_id: string; steps?: Array<{ botId: string; status: string }> }, selfId: string,
+  canStop: (botId: string, requesterId: string) => boolean): boolean {
+  return plan.creator_id === selfId && Array.isArray(plan.steps) && plan.steps.length > 0
+    && plan.steps.every(step => ['done', 'skipped'].includes(step.status) || canStop(step.botId, plan.creator_id));
+}
 
 export interface BotGroupPlanStepView {
+  canStop?: boolean;
+  executionId?: string;
+  executionStatus?: string;
   position: number;
   botId: string;
   /** Name snapshot; the Bot may have been renamed or removed since. */
@@ -449,6 +464,8 @@ export interface BotGroupPlanStepView {
 }
 
 export interface BotGroupPlanView {
+  supportsPendingSkip?: boolean;
+  canStop?: boolean;
   id: string;
   status: BotGroupPlanStatus;
   organizerBotId: string;
@@ -747,7 +764,8 @@ export type BotGroupPlanAction = 'start' | 'dismiss' | 'continue' | 'retry';
 export interface BotGroupPlanEditInput extends BotGroupPlanActionInput {
   position: number;
   /** `reassign` needs `botId`; `remove` keeps at least one step. Proposed plans only. */
-  action: 'reassign' | 'remove';
+  action: 'reassign' | 'remove' | 'skip';
+  executionId?: string;
   botId?: string;
 }
 
@@ -799,7 +817,7 @@ export const BOT_GROUP_MEMBER_LINK_REL = 'member';
  * `send` ({ text, mentions, clientId, division? }), `continue`, `stop`, `update`
  * ({ name?, replyMode?, speakingMode?, organizerBotId? } — never a host path),
  * `set-members` ({ botIds }), `dissolve` ({ expectedRevision }), `leave`, `hide`, `remove-member` ({ actorId }, capability-gated), `delete`, `plan-start` / `plan-dismiss` / `plan-continue` /
- * `plan-retry` ({ planId }) and `plan-edit` ({ planId, position, action, botId? }).
+ * `plan-retry` ({ planId }) and `plan-edit` ({ planId, position, action, botId?, executionId? }).
  * A refused action fails with the `BotGroupErrorCode` as its message.
  */
 export type BotGroupRemoteActionId =

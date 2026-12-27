@@ -246,6 +246,21 @@ export function currentBotGroupPlanStep(plan: BotGroupPlanView): BotGroupPlanSte
   return plan.steps.find((step) => step.position === plan.currentStep) ?? null;
 }
 
+export function botGroupPlanStepState(plan: BotGroupPlanView, step: BotGroupPlanStepView) {
+  if (plan.kind === 'talk' && step.status === 'running' && plan.status === 'stopped') return 'stopped';
+  if (plan.kind === 'talk' && step.status === 'running' && step.executionStatus === 'queued') return 'queued';
+  if (plan.kind === 'talk' && step.status === 'done' && step.resultMessageId === null) return 'skipped';
+  return step.status;
+}
+
+export function canSkipBotGroupPlanStep(plan: BotGroupPlanView, step: BotGroupPlanStepView): boolean {
+  if (plan.kind !== 'talk' || plan.canManage !== true || step.canStop !== true || plan.currentStep === null) return false;
+  if (plan.supportsPendingSkip === true && ['running', 'waiting'].includes(plan.status)
+    && step.position > plan.currentStep && step.status === 'pending') return true;
+  return plan.status === 'running' && step.position === plan.currentStep
+    && step.status === 'running' && step.executionStatus === 'queued' && !!step.executionId;
+}
+
 export type BotGroupPlanFollowUp =
   | { kind: 'continue'; next: BotGroupPlanStepView }
   | { kind: 'retry'; failed: BotGroupPlanStepView };
@@ -259,7 +274,7 @@ export function botGroupPlanFollowUp(plan: BotGroupPlanView | null): BotGroupPla
   const current = currentBotGroupPlanStep(plan);
   if (!current) return null;
   if (current.status === 'failed') return { kind: 'retry', failed: current };
-  if (current.status !== 'done') return null;
+  if (current.status !== 'done' && !(plan.kind === 'talk' && current.status === 'skipped')) return null;
   const index = plan.steps.indexOf(current);
   const next = plan.steps.slice(index + 1).find((step) => step.status === 'pending');
   return next ? { kind: 'continue', next } : null;
@@ -460,4 +475,14 @@ export function latestBotGroupMainReadMessage(
     if (!latest || message.sequence >= latest.sequence) latest = message;
   }
   return latest;
+}
+
+const QUEUE_VISIBLE_STEPS = 3;
+
+export function botGroupQueueWindow(plan: BotGroupPlanView): { start: number; end: number } {
+  const count = plan.steps.length;
+  if (count <= QUEUE_VISIBLE_STEPS + 1) return { start: 0, end: count };
+  const active = plan.steps.findIndex((step) => step.status !== 'done' && step.status !== 'skipped');
+  const start = Math.min(Math.max((active < 0 ? count - 1 : active) - 1, 0), count - QUEUE_VISIBLE_STEPS);
+  return { start, end: start + QUEUE_VISIBLE_STEPS };
 }

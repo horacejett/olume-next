@@ -2627,7 +2627,6 @@ describe('BotGroupChatView', () => {
       ['a long queue after its first five turns', 7, 3, true],
     ] as const)('shows %s on its own, folded to the turns that matter', async (_label, count, shown, foldable) => {
       const base = plan().steps;
-      // Waiting for 继续: after the first turn of a short queue, or after the five that run by themselves.
       const done = count > 5 ? 5 : 1;
       const queue = plan({
         status: 'waiting', currentStep: done - 1, kind: 'talk', canManage: true,
@@ -2639,7 +2638,8 @@ describe('BotGroupChatView', () => {
       const card = await screen.findByTestId('bot-group-arrangement');
       expect(card.closest('article')).toBeNull();
       expect(card.textContent).not.toContain('bots.groupChat.plan.intro');
-      expect(card.textContent).toContain('bots.groupChat.plan.talkTurn');
+      expect(card.textContent).toContain('bots.groupChat.plan.talkTitle');
+      expect(card.textContent).toContain('bots.groupChat.plan.queueWaiting');
       expect(card.querySelectorAll('li')).toHaveLength(shown);
       expect(screen.getByTestId('bot-group-plan-follow-up')).toBeTruthy();
       const fold = screen.queryByTestId('bot-group-plan-fold');
@@ -2650,19 +2650,45 @@ describe('BotGroupChatView', () => {
       }
     });
 
-    // Only the creator, an owner or an admin may change who speaks next in a waiting queue.
-    it.each([[true, 1], [false, 0]] as const)('offers reassigning a waiting queue turn only to a manager (canManage=%s)', async (canManage, menus) => {
-      const base = plan().steps;
+    it('tells a skipped discussion turn apart from one that posted a message', async () => {
+      const base = plan().steps[0]!;
       const queue = plan({
-        status: 'waiting', currentStep: 0, kind: 'talk', canManage,
-        steps: [{ ...base[0]!, task: '', status: 'done' }, { ...base[1]!, task: '', status: 'pending' }],
+        status: 'waiting', currentStep: 1, kind: 'talk', canManage: true,
+        steps: [
+          { ...base, position: 0, task: '', status: 'done', resultMessageId: null },
+          { ...base, position: 1, task: '', status: 'done', resultMessageId: '90000000-0000-4000-8000-000000000001' },
+          { ...base, position: 2, task: '', status: 'pending' },
+        ],
       });
       mocks.getBotGroup.mockResolvedValue({ ok: true, group: withPlan(queue) });
       renderView();
       const card = await screen.findByTestId('bot-group-arrangement');
+      const steps = within(card).getAllByTestId('bot-group-plan-step');
+      expect(steps[0]?.textContent).toContain('bots.groupChat.plan.stepSkipped');
+      expect(steps[0]?.textContent).not.toContain('bots.groupChat.plan.stepSpoken');
+      expect(steps[1]?.textContent).toContain('bots.groupChat.plan.stepSpoken');
+    });
+
+    it.each([[true, false, 1], [false, false, 0], [true, true, 0]] as const)('offers skipping a waiting queue turn only for editable groups (canManage=%s, archived=%s)', async (canManage, archived, buttons) => {
+      const base = plan().steps;
+      const queue = plan({
+        status: 'waiting', currentStep: 0, kind: 'talk', canManage, supportsPendingSkip: true,
+        steps: [{ ...base[0]!, task: '', status: 'done' }, { ...base[1]!, task: '', status: 'pending', canStop: true }],
+      });
+      mocks.getBotGroup.mockResolvedValue({ ok: true, group: { ...withPlan(queue), archived } });
+      renderView();
+      const card = await screen.findByTestId('bot-group-arrangement');
       const pending = within(card).getAllByTestId('bot-group-plan-step')[1]!;
       fireEvent.pointerDown(pending, { button: 0, ctrlKey: false });
-      expect(screen.queryAllByRole('menu')).toHaveLength(menus);
+      expect(screen.queryAllByRole('menu')).toHaveLength(0);
+      const skips = within(pending).queryAllByRole('button', { name: /bots\.groupChat\.plan\.skipTurnLabel/ });
+      expect(skips).toHaveLength(buttons);
+      if (skips[0]) {
+        fireEvent.click(skips[0]);
+        await waitFor(() => expect(mocks.editBotGroupPlanStep).toHaveBeenCalledWith({
+          groupId: 'g1', planId: 'p1', position: 1, action: 'skip', executionId: undefined,
+        }));
+      } else expect(mocks.editBotGroupPlanStep).not.toHaveBeenCalled();
     });
 
     it('offers the next step after a hand-off and opens its files inside the work directory', async () => {

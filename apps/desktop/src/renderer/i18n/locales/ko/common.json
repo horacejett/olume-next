@@ -11300,7 +11300,17 @@
         "allTurns_other": "전체 {{count}}명",
         "foldTurns": "접기",
         "autoContinue": "끝나면 자동으로 다음 단계 시작",
-        "autoNote": "단계가 끝나면 자동으로 다음 단계가 시작됩니다."
+        "autoNote": "단계가 끝나면 자동으로 다음 단계가 시작됩니다.",
+        "stepQueued": "시작 대기 중",
+        "stepExecuting": "실행 중",
+        "stepSkipped": "건너뜀",
+        "skippingTurn": "건너뛰는 중…",
+        "queueWaiting": "계속하기를 기다리는 중",
+        "skipTurnLabel": "{{name}} 건너뛰기",
+        "queueEnded": "라운드 종료",
+        "talkTitle": "차례로 의견 듣기",
+        "talkPending": "시작 전",
+        "skipTurn": "건너뛰기"
       },
       "speaking": {
         "planning": "역할을 나누는 중…"
