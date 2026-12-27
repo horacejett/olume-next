@@ -1,4 +1,5 @@
 """使用临时目录和私有 Unix socket 验收 Nginx 静态发布，无公网监听或服务重载。"""
+from concurrent.futures import ThreadPoolExecutor
 import shutil
 import subprocess
 import tempfile
@@ -114,6 +115,40 @@ class DesktopUpdatesTests(unittest.TestCase):
             for method in ("PUT", "POST", "DELETE", "OPTIONS"):
                 self.request(name, 405, "-X", method)
             self.assertEqual(self.request(name)[1], DATA)
+
+    def test_rate_per_download_only(self):
+        size = 20 * 1024 * 1024
+        dmg = "desktop/1.2.3-darwin-arm64/olume-next-1.2.3-darwin-arm64.dmg"
+        exe = "desktop/1.2.3-win32-x64/olume-next-1.2.3-win32-x64.exe"
+        manifest = "manifest-darwin-arm64.json"
+        for name in (dmg, exe, manifest):
+            self.write(name)
+            with (self.public / name).open("wb") as stream:
+                stream.truncate(size)
+
+        def fetch(name, *options):
+            result = subprocess.check_output([
+                "curl", "-q", "--unix-socket", str(self.socket), "--noproxy", "*",
+                "-sS", "-o", "/dev/null", "-w", "%{http_code} %{size_download} %{time_total}",
+                *options, f"http://localhost/desktop-updates/{name}",
+            ], timeout=12, text=True)
+            status, received, duration = result.split()
+            self.assertEqual(int(status), 206 if options else 200)
+            self.assertEqual(int(received), size)
+            return float(duration)
+
+        # 两个并行的 20 MiB 请求应各用约 5 秒。清单同样大小仍不受限。
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            full = executor.submit(fetch, dmg)
+            partial = executor.submit(fetch, exe, "-r", f"0-{size - 1}")
+            time.sleep(0.2)
+            metadata = fetch(manifest)
+            times = full.result(), partial.result()
+        print(f"DMG {times[0]:.3f}s, EXE Range {times[1]:.3f}s, manifest {metadata:.3f}s")
+        self.assertLess(metadata, 2)
+        for elapsed in times:
+            self.assertGreater(elapsed, 3.5)
+            self.assertLess(elapsed, 8)
 
     def test_allowlist_and_directory(self):
         for name in ("index.html", ".hidden", "linux-x64.html", "manifest-darwin-x64.json.new",

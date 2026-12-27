@@ -25,7 +25,7 @@
 | --- | --- |
 | 原站点备份 `/root/olume-desktop-updates-20261227/original.conf` | `340752fc3d6dbf750ff02bba5651d094c15f659a82f9bbc9adfe6f568defab49` |
 | 安装后的 `/etc/nginx/sites-available/olume-cloud` | `ab04070925f41a3b5a2e1beeb6744dd94ba668695883ec5e811827d3e1236b00` |
-| [静态路径配置](../deploy/alicloud/nginx-desktop-updates.conf) | `8b0706532fd087ff22d658892646215063aa0f1ae17bde8aa660c8fff8cca7e8` |
+| 首装片段备份 `/root/olume-desktop-updates-20261227/snippet.conf` | `8b0706532fd087ff22d658892646215063aa0f1ae17bde8aa660c8fff8cca7e8` |
 
 - 原件已在 root 专用 0700 目录备份，文件 0600。核对原件、配置片段与候选散列后原子替换。`nginx -t` 前后通过，仅对 Nginx 执行一次[平滑重载](https://nginx.org/en/docs/control.html)。Nginx 主进程、账户、BOT 和模型服务 PID 均保持不变，两份 H5 配置摘要保持不变。未改旧版、另外两个 API 站点、DNS、账户或密钥。
 - TLS 回环与公网 `/healthz` 均为 200。首装前更新前缀由默认代理返回 401。首装后根路径 404，四个平台的清单 GET、公告索引及下载页 HEAD 均为 404 且带 no-store。最初将空站 POST 预期为 405，实测缺失文件先返回 404，OPTIONS 为 405。已补验实际存在的文件，POST、PUT、DELETE、OPTIONS 均为 405，内容保持不变。
@@ -37,6 +37,18 @@
 cd deploy/alicloud
 sh -n install-desktop-updates-nginx.sh
 PATH=/usr/sbin:/usr/bin:/bin python3 -B -m unittest -v test_desktop_updates_install test_desktop_updates_nginx
+```
+
+## 安装包限速
+
+0.0.67 的 Mac Apple 芯片安装包共 656,300,579 字节。桌面发行方在同一线路满速下载时遇到清单读取超时。单次 32 MiB Range 与其他请求并行时，清单耗时 1.68 至 3.61 秒，健康检查最慢 5.03 秒。客户端主动限制至 3 MiB/s 后两者均低于 0.91 秒。这组数据是调整前的线路观测。
+
+[静态路径配置](../deploy/alicloud/nginx-desktop-updates.conf)仅在安装包 location 增加 [`limit_rate 4m`](https://nginx.org/en/docs/http/ngx_http_core_module.html#limit_rate)，SHA-256 为 `a787ca6a646eac88ce5082f292bb7f35cd120acf3ca9f265db614cf839b7817a`。清单、公告、页面和业务接口不变。每个完整下载或 Range 请求独立计算，理想情况下单次下载该 DMG 约需 157 秒。多个请求仍会叠加，不限制总量、并发或设备。无法据此保证所有线路在多请求并发下的延迟。
+
+[切换脚本](../deploy/alicloud/desktop-download-rate.sh)复用首装时的只读备份，校验站点及切换前后的片段，配置有其他变更时拒绝覆盖。每次切换以同目录文件原子替换片段，检查语法并平滑重载 Nginx。语法、重载或健康复验失败时恢复切换前的片段。只撤销限速时，在已核对的云仓提交根目录执行以下命令。恢复限速将最后的 `rollback` 改为 `apply`。切换均不改已发布文件。
+
+```sh
+ssh -i "$HOME/.ssh/olume_cloud_ed25519" -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes olume-admin@c.olume.cn 'sudo -n /bin/sh -s rollback' < deploy/alicloud/desktop-download-rate.sh
 ```
 
 ## 发布与撤回

@@ -30,7 +30,7 @@ sed '/^    location \/ {$/i\    include /etc/nginx/snippets/olume-desktop-update
 cd "$stage"
 sha256sum -c - <<'SUMS'
 340752fc3d6dbf750ff02bba5651d094c15f659a82f9bbc9adfe6f568defab49  original.conf
-8b0706532fd087ff22d658892646215063aa0f1ae17bde8aa660c8fff8cca7e8  snippet.conf
+a787ca6a646eac88ce5082f292bb7f35cd120acf3ca9f265db614cf839b7817a  snippet.conf
 ab04070925f41a3b5a2e1beeb6744dd94ba668695883ec5e811827d3e1236b00  candidate.conf
 SUMS
 
