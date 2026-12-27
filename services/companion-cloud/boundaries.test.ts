@@ -533,7 +533,12 @@ test("Given 执行失败 When 提交公开错误标记或原始异常 Then 只�
     ).toBe(200);
   }
   const failures = (await h.call(`/conversations/${room}/execution-failures`))
-    .data as unknown as Array<{ failure_code: string; executorId?: string }>;
+    .data as unknown as Array<{ source_message_id: string; failure_code: string; executorId?: string }>;
+  const source = failures[0]!.source_message_id;
+  const route = `/conversations/${room}/execution-failures?sourceIds=`;
+  expect((await h.call(route + source + "," + source)).data).toEqual([failures[0]]);
+  expect((await h.call(route + "unknown")).data).toEqual([]);
+  expect((await h.call(route)).data).toEqual([]);
   expect(failures.map((row) => row.failure_code)).toEqual([
     "MODEL_UNAVAILABLE",
     "RUNTIME_ERROR",

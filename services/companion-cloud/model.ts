@@ -42,6 +42,7 @@ import {
   validateListBody,
 } from "./conversationList.ts";
 import { randomUUID } from "node:crypto";
+import { readBotGroupRuntimeFailureDetail } from "./upstream/runtimeFailure.ts";
 import type { CloudAccountProfile, CloudPrincipal } from "../cloud-contract.ts";
 import {
   canonical,
@@ -200,24 +201,6 @@ function publicMessage(stored: Message, actorId: string, room?: Room) {
     ...(reactions === undefined ? {} : { reactions }),
     ...(replyCount === undefined ? {} : { replyCount }),
   };
-}
-// 公开错误码合同：Cindy / packages/maker-shared/src/botGroupChat.ts，Apache-2.0；来源见专项文档。
-const failureCodes = new Set([
-  "IMAGE_INPUT_UNSUPPORTED",
-  "MODEL_UNAVAILABLE",
-  "AUTH_REQUIRED",
-  "RATE_LIMITED",
-  "UPSTREAM_OVERLOADED",
-  "QUOTA_EXCEEDED",
-  "NETWORK_ERROR",
-  "RUNTIME_TIMEOUT",
-  "RUNTIME_ERROR",
-]);
-function failureCode(detail: unknown): string {
-  if (typeof detail !== "string" || !detail.startsWith("cindy-runtime-error:"))
-    return "RUNTIME_ERROR";
-  const code = detail.slice("cindy-runtime-error:".length);
-  return failureCodes.has(code) ? code : "RUNTIME_ERROR";
 }
 const MAX_BOT_DISPLAY_NAME_LENGTH = 200;
 
@@ -2096,14 +2079,14 @@ export function createModel(
           return page(r, query, requester.id);
         }
         if (parts[2] === "executions" || parts[2] === "execution-failures") {
+          // v206 双端按显示中的消息分批查询。旧版不传 sourceIds 时仍读取本会话全部失败。
+          const failures = parts[2] === "execution-failures";
+          const batches = failures ? query.getAll("sourceIds") : [];
+          const sources = batches.length ? new Set(batches.flatMap(batch => batch.split(","))) : undefined;
           const plans = new Map(r.kind === "group"
             ? planRows(r).filter((p) => p.omittedTalkTurns).map((p) => [p.id, p]) : []);
           return r.executions
-            .filter(
-              (execution) =>
-                parts[2] !== "execution-failures" ||
-                execution.status === "failed",
-            )
+            .filter(e => !failures || (e.status === "failed" && (!sources || sources.has(e.source_message_id))))
             .map((e) => publicExecution(e, e.plan_id ? plans.get(e.plan_id) : undefined));
         }
       }
@@ -2317,7 +2300,7 @@ export function createModel(
                     b.continueDiscussion === true,
                   );
               }
-              if (e.status === "failed") e.failure_code = failureCode(b.detail);
+              if (e.status === "failed") e.failure_code = readBotGroupRuntimeFailureDetail(b.detail) ?? "RUNTIME_ERROR";
               notice(o, r, "execution.changed", e.id, {
                 status: executionStatus(e),
                 botId: e.bot_id,

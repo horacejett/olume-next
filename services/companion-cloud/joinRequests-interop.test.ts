@@ -122,7 +122,8 @@ test("成员邀请回退兼容版停止新签发，仍可处理已有申请和�
     .rejects.toThrow("INVITATION_UNAVAILABLE");
 });
 
-async function groupClients(withSend = false, withFiles = false) {
+async function groupClients(withSend = false, extra?: "files" | "failures") {
+  const withFiles = extra === "files";
   const dir = path.join(process.cwd(), ".codex-audit");
   await mkdir(dir, { recursive: true });
   const buildDir = await mkdtemp(path.join(dir, "join-consumer-"));
@@ -131,6 +132,8 @@ async function groupClients(withSend = false, withFiles = false) {
     stdin: {
       loader: "ts", resolveDir: source,
       contents: `
+        ${extra === "failures" ? `export { createChatExecutionCore } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatExecutionCore.ts"))};` : ""}
+        export { botGroupRuntimeFailureDetail } from "@cindy/maker-shared/botGroupChat";
         ${withFiles ? `export { createChatServerUpload } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerUpload.ts"))};` : ""}
         ${withFiles ? `export { createChatMediaCore } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerMediaCore.ts"))};` : ""}
         ${withSend ? `export { createChatGroupSend } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatGroupSend.ts"))};` : ""}
@@ -150,7 +153,15 @@ async function groupClients(withSend = false, withFiles = false) {
       name: "isolated-chat-journal",
       setup(builder) {
         // 普通发信不执行 BOT，也不加载整套推理 SDK。
-        builder.onResolve({ filter: /^@cindy\/maker-core$/ }, ({ path }) => ({ path, external: true, sideEffects: false }));
+        builder.onResolve({ filter: /^@cindy\/maker-core$/ }, ({ path }) =>
+          extra === "failures" ? { path, namespace: "failure-code" } : { path, external: true, sideEffects: false });
+        // 仅加载原桌面错误分类依赖的两个纯函数模块，避免初始化模型 SDK。
+        builder.onLoad({ filter: /.*/, namespace: "failure-code" }, () => ({
+          contents: `
+            export * from ${JSON.stringify(path.join(source!, "packages/maker-core/src/session-send-outcome.ts"))};
+            export * from ${JSON.stringify(path.join(source!, "packages/maker-core/src/agents/shared/overload-error.ts"))};
+          `,
+        }));
         // 群文件的前台上传不依赖原生后台文件系统和应用语言包。
         if (withFiles) builder.onResolve({ filter: /^(@\/i18n|expo-file-system)$/ }, ({ path }) =>
           ({ path, external: true, sideEffects: false }));
@@ -768,7 +779,7 @@ test.skipIf(!source)("v206 桌面和移动端区分真人和 BOT 邀请权限，
 
 test.skipIf(!source)("v206 桌面上传中文群文件，移动端读取和引用，重启后重新签发并复核成员资格", async () => {
   const origin = "https://objects.test";
-  const clients = await groupClients(true, true);
+  const clients = await groupClients(true, "files");
   const { open, close, id, room, human, token } = await workerFixture(origin);
   await close();
   const started = await open(true, true, true, { groupMentionAudiences: true, groupBotInvites: true });
@@ -888,4 +899,55 @@ test.skipIf(!source)("v206 双端列出独立主帖与主帖点名，兼容回�
   expect(await mobile.listThreads(id)).toMatchObject({
     threads: [{ rootId: named.messageId, mentionedMe: true, replyCount: 1 }, { rootId: broadcast.messageId }],
   });
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面分批查询只返回本页失败，手机重读仍能区分远程设备与总量限制", async () => {
+  const clients = await groupClients(false, "failures");
+  const { host, guest, token, room, id, human, bot, open, close } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const mobile = clients.createChatServerClient(guest);
+  await mobile.groupSettings(id);
+  const postFailure = async (code: string) => {
+    const message = await mobile.send(id, {
+      clientId: randomUUID(), text: "查询进度", mentions: { all: false, botIds: [bot] },
+    });
+    const executorId = randomUUID();
+    const { execution } = await host<{ execution: { id: string; epoch: number; source_message_id: string } }>("/executions/claim", "POST", {
+      operationId: randomUUID(), executorId, accessPolicyVersion: 1,
+    }, bot);
+    expect(execution.source_message_id).toBe(message.id);
+    await host(room + "/executions/" + execution.id, "POST", {
+      operationId: randomUUID(), executorId, epoch: execution.epoch,
+      action: "fail", detail: clients.botGroupRuntimeFailureDetail(code),
+    }, bot);
+    return message.id as string;
+  };
+  const first = await postFailure("REMOTE_DEVICE_LIMIT");
+  const last = await postFailure("REMOTE_TOTAL_LIMIT");
+  const scopes: string[][] = [];
+  const request = async (route: string) => {
+    scopes.push(new URLSearchParams(route.split("?")[1]).get("sourceIds")!.split(","));
+    return host(route);
+  };
+  const desktop = clients.createChatExecutionCore({
+    request, selfId: human, runtime: {}, actors: [], projection: {}, localBot: () => undefined,
+  });
+  // v206 chatServer.test.ts 的 100/100/50 三批加重复 ID，改用真实 HTTP 数据。
+  const ids = [first, ...Array.from({ length: 248 }, () => randomUUID()), last];
+  const rows = await desktop.failureSnapshot(id, [], [...ids, last]);
+  desktop.dispose();
+  expect(scopes.map(batch => batch.length)).toEqual([100, 100, 50]);
+  expect(scopes.flat()).toEqual(ids);
+  expect(rows).toMatchObject([
+    { sourceMessageId: first, code: "REMOTE_DEVICE_LIMIT" },
+    { sourceMessageId: last, code: "REMOTE_TOTAL_LIMIT" },
+  ]);
+  await close();
+  const resumed = await open();
+  const page = await clients.createChatServerClient(resumed.guest).load(id);
+  expect(page.failures).toMatchObject([
+    { source_message_id: first, failure_code: "REMOTE_DEVICE_LIMIT" },
+    { source_message_id: last, failure_code: "REMOTE_TOTAL_LIMIT" },
+  ]);
+  await expect(resumed.third(room + "/execution-failures?sourceIds=" + first)).rejects.toThrow("CONVERSATION_NOT_FOUND");
 }, 30_000);
