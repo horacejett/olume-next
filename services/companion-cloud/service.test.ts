@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { validateState, type State } from "./state.ts";
 import WebSocket from "ws";
 import { harness, setup, cleanups } from "./testHarness.ts";
 interface SocketEvent {
@@ -383,4 +386,40 @@ test("Given 未配置媒体或未知房间类型 When 请求 Then 明确拒绝�
       })
     ).status,
   ).toBe(501);
+});
+
+test("直聊已读只在本账户设备间前进，旧进度、其他账号和 BOT 不能改写", async () => {
+  const h = await harness();
+  const { human, bot, room } = await setup(h);
+  const route = "/conversations/" + room;
+  const send = async () => (await h.call(route + "/messages", "POST", {
+    operationId: randomUUID(), content: [{ type: "text", text: "请确认" }],
+  })).data as unknown as { seq: string };
+  const first = await send(), last = await send();
+  const changes = "/changes?scope=actor:" + human;
+  const { cursor } = (await h.call(changes + "&after=0")).data as unknown as { cursor: string };
+  const mark = (readSeq: string, token = "one:a", actor?: string, extra?: object) =>
+    h.call(route + "/read", "POST", { operationId: randomUUID(), readSeq, ...extra }, actor, token);
+  expect((await mark(last.seq, "two:a")).status).toBe(404);
+  expect((await mark(last.seq, "one:a", bot)).status).toBe(403);
+  expect((await mark(last.seq, "one:a", undefined, { notificationMode: "none" })).status).toBe(501);
+  expect((await mark(cursor)).status).toBe(400);
+  expect((await mark("0")).data).toEqual({ readSeq: "0" });
+  expect((await mark(last.seq, "one:b")).data).toEqual({ readSeq: last.seq });
+  expect((await mark(first.seq)).data).toEqual({ readSeq: last.seq });
+  expect((await h.call(changes + "&after=" + cursor)).data).toMatchObject({
+    changes: [{ type: "read.changed", entityId: room, data: { conversationId: room } }],
+  });
+  expect((await h.call(route + "/snapshot", "GET", undefined, bot)).data).toMatchObject({ reads: [] });
+  await h.close();
+  const resumed = await harness(h.root);
+  const snapshot = (await resumed.call(route + "/snapshot")).data;
+  expect(snapshot).toMatchObject({ reads: [{ thread_key: "main", read_seq: last.seq }] });
+  expect(snapshot).not.toHaveProperty("room.ownerReadSeq");
+  const saved = JSON.parse(await readFile(path.join(h.root, "state.json"), "utf8")) as State;
+  const direct = Object.values(saved.owners).flatMap(o => o.rooms).find(r => r.id === room)!;
+  Object.assign(direct, { ownerReadSeq: cursor });
+  expect(() => validateState(saved)).toThrow("INVALID_STORE");
+  Reflect.deleteProperty(direct, "ownerReadSeq");
+  expect(() => validateState(saved)).not.toThrow();
 });

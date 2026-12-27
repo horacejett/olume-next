@@ -120,6 +120,8 @@ interface RoomBase {
 export interface DirectRoom extends RoomBase {
   kind: "direct";
   botId: string;
+  /** 仅账户本人，旧房间没有该字段。 */
+  ownerReadSeq?: string;
 }
 /** 待审申请不授予任何成员权限。仅保留未处置申请，处置回执复用操作账本。 */
 export interface PendingJoin {
@@ -923,6 +925,10 @@ export function validateState(value: unknown): void {
           }
           messages.set(message.id, message);
         }
+        if (room.ownerReadSeq !== undefined)
+          requireValue(room.kind === "direct" && typeof room.ownerReadSeq === "string" &&
+            /^[1-9]\d{0,15}$/.test(room.ownerReadSeq) &&
+            rows(room.messages).some(m => record(m).seq === room.ownerReadSeq));
         requireValue(room.chat_mode === lastMode && room.chat_mode_changed_seq === lastModeSeq);
         if (room.threadReads !== undefined) {
           requireValue(room.kind === "group");

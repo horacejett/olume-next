@@ -610,6 +610,9 @@ export function createModel(
       event(caller, `actor:${caller.human.id}`, "conversation.list.changed", roomId, row);
     return row;
   }
+  function readChanged(account: Owner, actorId: string, roomId: string) {
+    event(account, `actor:${actorId}`, "read.changed", roomId, { conversationId: roomId });
+  }
   function actorRooms(state: State, account: Owner, actorId: string) {
     const ownerKey = store.ownerKeyForHuman(account.human.id);
     if (!ownerKey) return [];
@@ -826,7 +829,7 @@ export function createModel(
     const { messages: _m, executions: _e, ...stored } = r;
     const common = { state: "joined", head: String(o.seq) };
     if (stored.kind === "direct") {
-      const { botId: _bot, ...view } = stored;
+      const { botId: _bot, ownerReadSeq: _read, ...view } = stored;
       return { ...view, topic: "", description: "", ...common };
     }
     const {
@@ -1713,13 +1716,7 @@ export function createModel(
                 const previous = r.threadReads?.[a.id]?.[root]?.readSeq ?? "0";
                 const read = writeThreadRead(r, a.id, b);
                 if (listeners.size) activeWrite!.events.receipts = receiptAdvances(touchOwner(o), r, a.id, root, previous, read.readSeq);
-                event(
-                  owner(state, ctx.principal),
-                  `actor:${a.id}`,
-                  "read.changed",
-                  r.id,
-                  { conversationId: r.id },
-                );
+                readChanged(owner(state, ctx.principal), a.id, r.id);
                 return read;
               }
               requireValue(b.following === undefined);
@@ -1746,13 +1743,7 @@ export function createModel(
                 r.reads[a.id] = b.readSeq;
                 if (listeners.size) activeWrite!.events.receipts = receiptAdvances(touchOwner(o), r, a.id, null, previous, b.readSeq);
               }
-              event(
-                owner(state, ctx.principal),
-                `actor:${a.id}`,
-                "read.changed",
-                r.id,
-                { conversationId: r.id },
-              );
+              readChanged(owner(state, ctx.principal), a.id, r.id);
               return { readSeq: r.reads[a.id] ?? "0" };
             }
             if (parts.length === 2 && method === "PATCH") {
@@ -2052,7 +2043,9 @@ export function createModel(
             cursor: String(o.seq),
             ...(r.kind === "group" && r.historicalMutationCursor
               ? { historicalMutationCursor: r.historicalMutationCursor } : {}),
-            reads: r.kind === "group" ? threadReadStates(r, requester.id) : [],
+            reads: r.kind === "group" ? threadReadStates(r, requester.id)
+              : requester.id === o.human.id && r.ownerReadSeq
+                ? [{ thread_key: "main", read_seq: r.ownerReadSeq }] : [],
             ...(r.kind === "group" && requester.kind === "human" ? { othersRead: otherReads(r, requester.id) } : {}),
           };
         if (parts[2] === "messages" && parts.length === 5 && parts[4] === "readers") {
@@ -2102,6 +2095,23 @@ export function createModel(
             .map((e) => publicExecution(e, e.plan_id ? plans.get(e.plan_id) : undefined));
         }
       }
+      if (parts[2] === "read" && parts.length === 3 && method === "POST")
+        return writeRoom(ctx, parts[1]!, (o, a) => {
+          const r = room(o, parts[1]!);
+          requireValue(r.kind === "direct" && a.id === o.human.id, 403, "PERMISSION_DENIED");
+          requireValue(Object.keys(b).every(key => key === "operationId" || key === "readSeq"),
+            501, "UNSUPPORTED_CAPABILITY");
+          const seq = b.readSeq;
+          requireValue(typeof seq === "string" && /^\d{1,16}$/.test(seq) &&
+            (seq === "0" || r.messages.some(m => m.seq === seq)));
+          return once(o, a, route, b, () => {
+            if (BigInt(seq) > BigInt(r.ownerReadSeq ?? "0")) {
+              r.ownerReadSeq = seq;
+              readChanged(o, a.id, r.id);
+            }
+            return { readSeq: r.ownerReadSeq ?? "0" };
+          });
+        });
       if (parts[2] === "import" && parts.length === 3 && method === "POST")
         return writeRoom(ctx, parts[1]!, (o, a, state) => {
           const r = room(o, parts[1]!);

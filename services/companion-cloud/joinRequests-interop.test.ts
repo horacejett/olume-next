@@ -1040,3 +1040,37 @@ test.skipIf(!source)("v206 桌面直聊回复显式关闭分工，手机省略�
     { status: "queued", bot_id: bot, source_message_id: next.id },
   ]);
 }, 30_000);
+
+test.skipIf(!source)("v206 桌面标记 BOT 直聊已读，重复打开和同库重启不再重复提交", async () => {
+  const { createChatGroupManagement, chatGroupCapabilities } = await groupClients();
+  const { host, close, open, directId, bot, human } = await workerFixture();
+  const route = "/conversations/" + directId;
+  await host(route + "/import", "POST", { operationId: randomUUID(), messages: [{
+    sourceId: randomUUID(), authorId: bot, createdAt: new Date().toISOString(),
+    content: [{ type: "text", text: "待确认" }],
+  }] });
+  const [message] = await host<{ id: string; seq: string }[]>(route + "/messages");
+  const caps = chatGroupCapabilities(await host("/me"));
+  const writes: unknown[] = [];
+  const mark = (api: typeof host) => {
+    // 复用 chatServer.test.ts 的 direct notification 已读动作，同 chatServer.ts 一样传递读进度。
+    const management = createChatGroupManagement({
+      request: api, selfId: () => human, recentSnapshot: () => api(route + "/snapshot"),
+      capabilities: () => caps, cachedSnapshot: () => null,
+      writeReadState: (roomId: string, body: unknown) => {
+        writes.push(body);
+        return api("/conversations/" + roomId + "/read", "POST", body);
+      },
+    });
+    return management.manage(directId, { type: "read", conversationKind: "direct", messageId: message!.id });
+  };
+  await mark(host);
+  await mark(host);
+  await close();
+  const resumed = await open();
+  await mark(resumed.host);
+  expect(writes).toEqual([{ operationId: "read-main:" + directId + ":" + message!.seq, readSeq: message!.seq }]);
+  expect(await resumed.host(route + "/snapshot")).toMatchObject({
+    reads: [{ thread_key: "main", read_seq: message!.seq }],
+  });
+}, 30_000);
