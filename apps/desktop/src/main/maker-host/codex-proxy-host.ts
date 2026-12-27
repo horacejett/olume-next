@@ -1,5 +1,5 @@
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
-import { captureUsagePricing, createUsagePricingObserver } from './model-usage-pricing.js';
+import { captureUsagePricing, createUsagePricingObserver, decompressBufferSync, parseContentEncoding } from './model-usage-pricing.js';
 import { rewriteFastModel } from './model-fast-mode.js';
 import { createAttachmentRecovery, createRequestSizeController } from './oversized-attachment-recovery.js';
 import { createInlineImagePreprocessor } from './inlineImagePreprocessor.js';
@@ -27,7 +27,7 @@ import {
 } from '@cindy/model-providers';
 import { reconcileOutboundReasoningEffort } from './outbound-reasoning-effort.js';
 import { createPiProviderFetch, handlePiProviderRequest, invocationModelRecord, nativeBridgeApiKey, readBoundedResponseText, requiresNativeProviderAuth } from './pi-provider-transport.js';
-import { normalizeProviderRequest, normalizeMiniMaxResponsesReasoning } from '@cindy/model-compat';
+import { normalizeAgnesResponsesSearch, normalizeProviderRequest, normalizeMiniMaxResponsesReasoning, normalizeUnsupportedCodexWebSearch } from '@cindy/model-compat';
 import { createCodexResponsesCompatibilityAdapter, sanitizeXaiTools, normalizeRepeatedResponseToolCallIdsFromBody, hasCacheOnlySearchProhibition, sanitizeByteDanceSeedTools, normalizeByteDanceSeedInput, sanitizeByteDanceSeedReasoning, normalizeStrictGatewayHistory, sanitizeDeepSeekV4CustomTools } from '@cindy/model-compat';
 import { peekGrokAccessToken } from './grok-oauth-login.js';
 import { bearerAccessTokenFromHeaders } from './chatgpt-bridge-auth-invalidation.js';
@@ -54,6 +54,7 @@ import {
   createEmptyResponsesAssistantMessageRecoveryRule,
   createEmptyResponsesAssistantOpaque500RecoveryRule,
   createEncryptedContentRecoveryRule,
+  createMissingReasoningItemRecoveryRule,
   createResponsesReasoningContentRecoveryRule,
   createResponsesToolAudioRecoveryRule,
   createResponsesCumulativeAudioRecoveryRule,
@@ -144,6 +145,9 @@ import { isOpenAiSubscriptionProviderId } from './codex-account-auth.js';
 import { composeResponseObservers } from './claude-rate-limit-headers-observer.js';
 import { createProviderUpstreamErrorObserver, reportProviderUpstreamError } from './provider-upstream-error-observer.js';
 import { createXaiProxyAuthInvalidationObserver } from './xai-auth-invalidation-host.js';
+import { createCodexBedrockSearchCompatibilityRule } from './codex-bedrock-search-compat.js';
+import { createCodexWebSearchDialectRecoveryRule } from './codex-web-search-dialect.js';
+import { createResponsesCallIdLimitObserver, isResponsesReplayPath, responsesCallIdLengthRule, shortenCodexCallIds, shortenOpenAiReplayCallIds } from './codex-call-id-length.js';
 import { xaiServerSideTools } from './xai-server-side-tools.js';
 import {
   encryptedStripController,
@@ -203,11 +207,92 @@ export interface CodexObservedSubagentIdentity {
   reasoningEffort?: string;
 }
 const observedSubagentIdentityByThread = new Map<string, CodexObservedSubagentIdentity>();
+type BudgetResponse = { requestId?: string | null; normalized?: true };
+type ResponsesAttempt = { sessionId: string; turnId: string | null; ambiguous: boolean; failedAt?: number; budgetResponse?: BudgetResponse };
+const activeResponsesByThread = new Map<string, Set<ResponsesAttempt>>();
+const MAX_RECENT_RESPONSE_TURNS = 8;
+const responsesAttemptsByThread = new Map<string, Map<string, ResponsesAttempt>>();
+const responsesAttemptByHeaders = new WeakMap<RequestTransformCtx['headers'], ResponsesAttempt>();
+
+function codexRequestTurn(threadId: string, headers: RequestTransformCtx['headers'], frame?: unknown) {
+  const client = isPlainObject(frame) && isPlainObject(frame.client_metadata) ? frame.client_metadata : undefined;
+  const value = client?.['x-codex-turn-metadata'] ?? headerValue(headers, 'x-codex-turn-metadata');
+  const metadata = typeof value === 'string' ? parseJsonObject(value) : undefined;
+  return metadata?.thread_id === threadId && metadata.request_kind === 'turn'
+    && typeof metadata.turn_id === 'string'
+    ? metadata.turn_id : null;
+}
+
+function beginResponsesAttempt(threadId: string, headers: RequestTransformCtx['headers']): (() => void) | undefined {
+  const sessionId = threadToSession.get(threadId);
+  if (!sessionId || sessionToThread.get(sessionId) !== threadId) return;
+  const turnId = headerValue(headers, 'x-openai-subagent') ? null : codexRequestTurn(threadId, headers);
+  const active = activeResponsesByThread.get(threadId) ?? new Set<ResponsesAttempt>();
+  const attempt: ResponsesAttempt = { sessionId, turnId, ambiguous: false };
+  for (const other of active) {
+    if (other.sessionId === sessionId && (!turnId || !other.turnId || other.turnId === turnId)) {
+      other.ambiguous = true;
+      attempt.ambiguous = true;
+    }
+  }
+  active.add(attempt);
+  activeResponsesByThread.set(threadId, active);
+  if (turnId) {
+    const recent = responsesAttemptsByThread.get(threadId) ?? new Map<string, ResponsesAttempt>();
+    recent.delete(turnId);
+    recent.set(turnId, attempt);
+    if (recent.size > MAX_RECENT_RESPONSE_TURNS) {
+      const oldest = recent.keys().next();
+      if (!oldest.done) recent.delete(oldest.value);
+    }
+    responsesAttemptsByThread.set(threadId, recent);
+  } else {
+    responsesAttemptsByThread.delete(threadId);
+  }
+  responsesAttemptByHeaders.set(headers, attempt);
+  return () => {
+    active.delete(attempt);
+    if (!active.size && activeResponsesByThread.get(threadId) === active) activeResponsesByThread.delete(threadId);
+  };
+}
+
+function getUnambiguousResponsesAttempt(sessionId: string, threadId: string, turnId: string): ResponsesAttempt | undefined {
+  const attempt = responsesAttemptsByThread.get(threadId)?.get(turnId);
+  return !!turnId && sessionToThread.get(sessionId) === threadId && attempt?.sessionId === sessionId
+    && attempt.turnId === turnId && !attempt.ambiguous ? attempt : undefined;
+}
+
+export function getCodexBudgetResponse(sessionId: string, threadId: string, turnId: string): BudgetResponse | undefined {
+  return getUnambiguousResponsesAttempt(sessionId, threadId, turnId)?.budgetResponse;
+}
+
+function isExplicitGatewayBudgetError(error: Record<string, unknown> | null | undefined): boolean {
+  if (error?.code === 'rate_limit_exceeded' || error?.type === 'rate_limit_exceeded' || error?.type === 'rate_limit_error') return false;
+  return error?.type === 'budget_exceeded' || error?.code === 'budget_exceeded'
+    || error?.type === 'insufficient_balance_error' || error?.code === 'insufficient_balance_error';
+}
+
+function rewriteCodexBudgetResponse(ctx: ResponseObserverCtx): ((body: Buffer) => Buffer | null) | null {
+  if (ctx.status !== 429 || ctx.method !== 'POST' || !ctx.url.split('?', 1)[0]?.endsWith('/responses')
+    || !headerValue(ctx.responseHeaders, 'content-type').toLowerCase().includes('application/json')) return null;
+  const encoding = parseContentEncoding(headerValue(ctx.responseHeaders, 'content-encoding'));
+  if (encoding === 'unsupported') return null;
+  return (body) => {
+    const decoded = encoding === 'identity' ? body : decompressBufferSync(encoding, body);
+    const response = decoded && parseJsonObject(decoded.toString('utf8'));
+    if (!isPlainObject(response?.error) || !isExplicitGatewayBudgetError(response.error)) return null;
+    const attempt = responsesAttemptByHeaders.get(ctx.requestHeaders);
+    if (attempt) attempt.budgetResponse = { ...attempt.budgetResponse, normalized: true };
+    return Buffer.from(JSON.stringify({ ...response, error: { ...response.error, code: 'insufficient_quota' } }));
+  };
+}
+
 const reviewerModelBySession = new Map<string, string>();
 const httpRecoveryReasonByThread = new Map<string, string>();
 /** WS 已确认、尚未在落回的 HTTP 请求上激活对应 strip 的 recovery 原因（一次性消费）。 */
 const pendingHttpRecoveryStripByThread = new Map<string, string>();
 let responsesToolAudioStripController = createThreadStripController();
+let responsesCallIdLengthStripController = createThreadStripController();
 let emptyResponsesAssistantStripController = createThreadStripController();
 
 const CODEX_AUTO_REVIEW_MODEL = 'codex-auto-review';
@@ -242,8 +327,9 @@ let dumpSeq = 0;
 
 const CODEX_RESPONSE_OBSERVER_MAX_BYTES = 2 * 1024 * 1024;
 
+const isSilentEncryptedRetryEnabled = () => readSilentEncryptedRetrySettings().enabled;
 const encryptedContentRecoveryRule = createEncryptedContentRecoveryRule({
-  enabled: () => readSilentEncryptedRetrySettings().enabled,
+  enabled: isSilentEncryptedRetryEnabled,
   onRetry: (threadId, model) => encryptedStripController.markActive(threadId, model),
 });
 const imageGenerationIdRecoveryRule = createImageGenerationIdRecoveryRule({
@@ -283,18 +369,34 @@ const xaiModelInputRecoveryRule = createXaiModelInputRecoveryRule({
 const vllmResponsesCompatibilityRule = createVllmResponsesCompatibilityRule();
 const CODEX_BODY_RECOVERY_RULES = [
   encryptedContentRecoveryRule,
+  createMissingReasoningItemRecoveryRule(isSilentEncryptedRetryEnabled),
   imageGenerationIdRecoveryRule,
   responsesItemIdPrefixRecoveryRule,
   responsesItemIdLengthRecoveryRule,
+  {
+    ...responsesCallIdLengthRule,
+    onRetry: (threadId: string, model: string, upstreamBase?: string) => {
+      if (upstreamBase) responsesCallIdLengthStripController.markActive(threadId, model, upstreamBase);
+    },
+  },
   responsesReasoningContentRecoveryRule,
   responsesToolAudioRecoveryRule,
   emptyResponsesAssistantRecoveryRule,
   duplicateResponsesToolCallRecoveryRule,
   xaiModelInputRecoveryRule,
   vllmResponsesCompatibilityRule,
+  createCodexBedrockSearchCompatibilityRule(),
 ] as const;
 
 /** Only fall back for the exact dialect mismatches the outgoing normalizer can repair. */
+const UNSUPPORTED_PERSISTED_ITEM_CONTEXT_REASON = 'unsupported_persisted_item_context';
+const UNSUPPORTED_PERSISTED_ITEM_CONTEXT_RE =
+  /\bunsupported_persisted_item_context\b|persisted response contains[\s\S]{0,160}\bcannot replay\b/i;
+
+function isUnsupportedPersistedItemContextError(errorText: string): boolean {
+  return UNSUPPORTED_PERSISTED_ITEM_CONTEXT_RE.test(errorText);
+}
+
 function isRepairableToolItemIdError(errorText: string): boolean {
   const text = errorText.replace(/\\+(?=["'])/g, '');
   const match = /Invalid\s+["']input\[\d+\]\.id["']:\s*["'](fc|fco|ctc|ctco|call|msg)_[^"']+["']\.?\s+Expected an ID that begins with ["'](fc|fco|ctc|ctco)_?["']/i.exec(text);
@@ -325,7 +427,13 @@ export function armCodexHttpRecovery(args: {
   const rule = CODEX_BODY_RECOVERY_RULES.find(
     (candidate) => candidate.enabled() && candidate.matches(errorText),
   );
-  const reason = rule?.id ?? (isRepairableToolItemIdError(errorText) ? 'tool_item_id' : null);
+  const reason = isUnsupportedPersistedItemContextError(errorText)
+    ? UNSUPPORTED_PERSISTED_ITEM_CONTEXT_REASON
+    : (rule?.id ?? (
+      /this request does not support user-supplied input item IDs\./i.test(errorText)
+        ? 'responses_input_item_ids_unsupported'
+        : isRepairableToolItemIdError(errorText) ? 'tool_item_id' : null
+    ));
   if (!reason) return null;
 
   const sessionId = args.sessionId.trim();
@@ -390,12 +498,12 @@ export function armCodexHttpRecovery(args: {
  * 必须排在各 active strip transform 之前，同一请求即生效。使用最终模型的规则
  * 在 provider model rewrite 后激活，避免 Guardian 等固定别名掩盖真实模型切换。
  */
-function createArmedHttpRecoveryStripTransform(useUpstreamModel = false): RequestTransform {
+function createArmedHttpRecoveryStripTransform(useUpstreamModel = false, onlyReason?: string): RequestTransform {
   return (body, ctx) => {
     if (!isPlainObject(body) || typeof body.model !== 'string' || !body.model) return null;
     const threadId = selectedThreadIdFromHeaders(ctx.headers);
     const reason = pendingHttpRecoveryStripByThread.get(threadId);
-    if (!reason) return null;
+    if (!reason || (onlyReason && reason !== onlyReason)) return null;
     const rule = CODEX_BODY_RECOVERY_RULES.find((candidate) => candidate.id === reason);
     if (Boolean(rule?.useUpstreamModel) !== useUpstreamModel) return null;
     pendingHttpRecoveryStripByThread.delete(threadId);
@@ -413,6 +521,17 @@ function createArmedHttpRecoveryStripTransform(useUpstreamModel = false): Reques
 // 放宽到 128MB 恢复与原生 codex 的对等;仍保留上限防内存被打爆(body 会整段
 // 缓冲 + JSON.parse,该值同时是单请求的内存 / 解析停顿预算)。
 const CODEX_PROXY_MAX_REQUEST_BODY_BYTES = 128 * 1024 * 1024;
+const CODEX_ZSTD_RECOVERY_THRESHOLD_BYTES = 42 * 1024 * 1024;
+
+function stripUnverifiableWebSocketReasoning(body: unknown): Record<string, unknown> | null {
+  if (!isPlainObject(body) || body.previous_response_id || !Array.isArray(body.input)) return null;
+  const input = body.input.filter((item) => !(
+    isPlainObject(item)
+    && item.type === 'reasoning'
+    && (typeof item.encrypted_content !== 'string' || item.encrypted_content.length === 0)
+  ));
+  return input.length === body.input.length ? null : { ...body, input };
+}
 
 export type CodexProxyAuthInjection = 'oauth-bearer' | 'env-key' | 'provider-oauth';
 
@@ -2838,7 +2957,11 @@ function createCustomProviderReasoningTransform(
       || !isPlainObject(body) || typeof body.model !== 'string') return null;
     const route = customProviderRouteSnapshot(path.routeId, frozenRoutes);
     if (!route?.responseModels.includes(body.model)) return null;
-    const next = reconcileResponsesReasoningEffort(body, route.responseEffortsByModel[body.model] ?? []);
+    const routing = route.responseRoutingByModel[body.model];
+    const supported = routing && (routing.wireProtocol ?? 'openai-responses') === 'openai-responses'
+      ? normalizeUnsupportedCodexWebSearch(body, { harness: 'codex', protocol: 'openai-responses',
+          upstreamBase: ctx.upstreamBase ?? routing.upstream, model: body.model }) : body;
+    const next = reconcileResponsesReasoningEffort(supported, route.responseEffortsByModel[body.model] ?? []);
     return next === body ? null : next;
   };
 }
@@ -3515,6 +3638,19 @@ async function createCodexProxyHandle(
   // identity marker cannot be forged by header values or leak into the next request;
   // it also needs no settlement bookkeeping for cancelled/local-handler requests.
   const crossProviderRequests = new WeakSet<Readonly<Record<string, string>>>();
+  const activateCallIdRecovery = createArmedHttpRecoveryStripTransform(true, responsesCallIdLengthRule.id);
+  const applyConfirmedCallIdLimit = createActiveStripTransform({
+    controller: responsesCallIdLengthStripController,
+    enabled: responsesCallIdLengthRule.enabled,
+    strip: responsesCallIdLengthRule.strip,
+    threadIdHeaders: responsesCallIdLengthRule.threadIdHeaders,
+    scopeByUpstream: true,
+  });
+  const normalizeReplayCallIds: RequestTransform = (body, ctx) => {
+    if (!ctx.upstreamBase || !isResponsesReplayPath(ctx.url)) return null;
+    activateCallIdRecovery(body, ctx);
+    return shortenOpenAiReplayCallIds(body, ctx) ?? applyConfirmedCallIdLimit(body, ctx);
+  };
   const modelRoute = createModelRoutingTransform(frozenAuthInjection, frozenCustomProviderRoutes, () => alive,
     ctx => { crossProviderRequests.add(ctx.headers); }, guestSessionId);
   // 供应商分享受邀者的任务：先过受邀者守门，只经分享的那一个供应商出站。
@@ -3526,7 +3662,16 @@ async function createCodexProxyHandle(
     }
     : modelRoute;
   const frozenReasoning = createCustomProviderReasoningTransform(frozenCustomProviderRoutes);
+  const lateReplayRequests = new WeakSet<Readonly<Record<string, string>>>();
+  const settleResponsesAttempt = new Map<number, () => void>();
   const routeWithUsageEncoding: RoutingTransform = (body, ctx) => {
+    if (!guestProviderId && ctx.method === 'POST' && ctx.url.split('?', 1)[0]?.endsWith('/responses')) {
+      const threadId = selectedThreadIdFromHeaders(ctx.headers);
+      if (threadId && threadToSession.has(threadId)) {
+        const settle = beginResponsesAttempt(threadId, ctx.headers);
+        if (settle) settleResponsesAttempt.set(ctx.reqId, settle);
+      }
+    }
     const uncompressed = (decision: RoutingDecision | null): RoutingDecision | null => {
       const model = isPlainObject(body) && typeof body.model === 'string' ? body.model : '';
       const context = providerContextForRequest(ctx.headers, model);
@@ -3537,6 +3682,17 @@ async function createCodexProxyHandle(
         providerId: customProviderId ?? gatewayProviderIdForRewrittenModel(model) ?? context.providerId ?? guestProviderId
           ?? (gatewayProviderIdForRewrittenModel(model) ? null : (frozenAuthInjection ?? getCodexProxyAuthInjection()) === 'oauth-bearer' ? 'openai' : null),
       }, ctx);
+      const rewrite = decision?.transformRequestBody;
+      if (decision && rewrite && !decision.localHandler && isResponsesReplayPath(ctx.url)) {
+        lateReplayRequests.add(ctx.headers);
+        decision = { ...decision, transformRequestBody: async (raw, transformCtx) => {
+          const rewritten = await rewrite(raw, transformCtx);
+          let parsed: unknown;
+          try { parsed = JSON.parse(rewritten.body.toString('utf8')); } catch { return rewritten; }
+          const normalized = normalizeReplayCallIds(parsed, transformCtx);
+          return normalized ? { ...rewritten, body: Buffer.from(JSON.stringify(normalized)) } : rewritten;
+        } };
+      }
       if (!decision?.localHandler && guestProviderId && isOpenAiSubscriptionProviderId(guestProviderId)) return { ...decision, headerOverride: { ...decision?.headerOverride, 'accept-encoding': 'identity' } };
       if (decision?.localHandler || !isXaiUpstream(decision?.upstreamOverride ?? '')
         || ctx.method !== 'POST' || !ctx.url.split('?', 1)[0]?.endsWith('/responses')) return decision;
@@ -3575,7 +3731,19 @@ async function createCodexProxyHandle(
         scoped.onRequestSettled = transform.onRequestSettled;
         return scoped;
       },
-    ).concat((body, ctx) => crossProviderRequests.has(ctx.headers) ? null : frozenReasoning(body, ctx)),
+    ).concat(Object.assign((body: unknown, ctx: RequestTransformCtx) => {
+      if (crossProviderRequests.has(ctx.headers)) return null;
+      const reconciled = frozenReasoning(body, ctx);
+      const outgoing = isPlainObject(reconciled) ? reconciled : body;
+      if (ctx.upstreamBase && isCodexCustomProviderNamespacePath(ctx.url) && isPlainObject(outgoing)) {
+        const normalized = normalizeAgnesResponsesSearch(outgoing, ctx.upstreamBase);
+        if (normalized !== outgoing) return normalized;
+      }
+      return reconciled;
+    }, { errorMode: 'reject-request' as const, onRequestSettled(reqId: number) {
+      settleResponsesAttempt.get(reqId)?.();
+      settleResponsesAttempt.delete(reqId);
+    } }), (body, ctx) => lateReplayRequests.has(ctx.headers) ? null : normalizeReplayCallIds(body, ctx)),
     routeOpaqueRequestBody: (ctx) => isCodexCustomProviderNamespacePath(ctx.url),
     bypassRequestTransforms: (_body, ctx) => {
       const path = parseCodexCustomProviderPath(ctx.url);
@@ -3588,9 +3756,13 @@ async function createCodexProxyHandle(
     webSocketTransforms: ctx => codexTextOnlyWebSocketTransforms(() => isCodexTextOnly(selectedThreadIdFromHeaders(ctx.headers)), true, message => {
       const body: unknown = JSON.parse(message.toString('utf8'));
       const context = providerContextForRequest(ctx.headers, isPlainObject(body) && typeof body.model === 'string' ? body.model : '');
-      const next = restrictSubscriptionRequest(body, context.sessionId ?? guestSessionId, context.providerId ?? guestProviderId ?? 'openai');
+      responsesAttemptsByThread.delete(selectedThreadIdFromHeaders(ctx.headers));
+      const restricted = restrictSubscriptionRequest(body, context.sessionId ?? guestSessionId, context.providerId ?? guestProviderId ?? 'openai');
+      const sanitizedReasoning = stripUnverifiableWebSocketReasoning(restricted ?? body) ?? restricted;
+      const next = shortenCodexCallIds(sanitizedReasoning ?? body) ?? sanitizedReasoning;
       return next ? Buffer.from(JSON.stringify(next)) : message;
     }),
+    rewriteErrorResponse: guestProviderId ? undefined : rewriteCodexBudgetResponse,
     transformResponse: (ctx) => {
       const response = {
         contentType: ctx.responseHeaders['content-type'] ?? '',
@@ -3610,6 +3782,8 @@ async function createCodexProxyHandle(
       () => buildCodexGatewayBaseUrl(),
     ),
     responseObserver: composeResponseObservers(
+      createResponsesCallIdLimitObserver((threadId, model, upstreamBase) =>
+        responsesCallIdLengthStripController.markActive(threadId, model, upstreamBase)),
       ctx => {
         if (!guestSessionId || ctx.status < 200 || ctx.status >= 300) return null;
         let model = '';
@@ -3638,13 +3812,14 @@ async function createCodexProxyHandle(
       }),
     ),
     maxRequestBodyBytes: CODEX_PROXY_MAX_REQUEST_BODY_BYTES,
+    zstdRecoveryThresholdBytes: CODEX_ZSTD_RECOVERY_THRESHOLD_BYTES,
     oversizedRequestRecovery: createAttachmentRecovery(sessionIdFromHeaders),
     requestSizeController: createRequestSizeController(sessionIdFromHeaders, createInlineImagePreprocessor(), (headers, model) =>
       providerContextForRequest(headers, model).providerId ?? guestProviderId
         ?? gatewayProviderIdForRewrittenModel(model)
         ?? ((frozenAuthInjection ?? getCodexProxyAuthInjection()) === 'oauth-bearer' ? 'openai' : 'xd')),
     debugDumpRequestBody: process.env.XDT_PROXY_DUMP_REQUEST_BODY === '1',
-    recoveryRules: [...CODEX_BODY_RECOVERY_RULES, emptyResponsesAssistantOpaque500RecoveryRule, createResponsesCumulativeAudioRecoveryRule()],
+    recoveryRules: [...CODEX_BODY_RECOVERY_RULES, emptyResponsesAssistantOpaque500RecoveryRule, createResponsesCumulativeAudioRecoveryRule(), createCodexWebSearchDialectRecoveryRule()],
     logger: log,
     resolveOutboundProxy: resolveDesktopOutboundProxy,
     // 仅 resolveWebSocketUpstream 真正返回 OAuth 上游时生效。已成功走过 WS 的单个 thread
@@ -4106,6 +4281,7 @@ function clearCodexThreadState(threadId: string): void {
   responsesReasoningContentStripController.clear(threadId);
   responsesToolCallHistoryStripController.clear(threadId);
   responsesToolAudioStripController.clear(threadId);
+  responsesCallIdLengthStripController.clear(threadId);
   emptyResponsesAssistantStripController.clear(threadId);
 }
 
@@ -4131,6 +4307,8 @@ function clearSessionThreads(sessionId: string): string[] {
       observedSubagentIdentityByThread.delete(threadId);
       httpRecoveryReasonByThread.delete(threadId);
       pendingHttpRecoveryStripByThread.delete(threadId);
+      activeResponsesByThread.delete(threadId);
+      responsesAttemptsByThread.delete(threadId);
       clearCodexThreadState(threadId);
     }
   }
@@ -4182,7 +4360,10 @@ export async function disposeCodexProxy(): Promise<void> {
   reviewerModelBySession.clear();
   httpRecoveryReasonByThread.clear();
   pendingHttpRecoveryStripByThread.clear();
+  activeResponsesByThread.clear();
+  responsesAttemptsByThread.clear();
   responsesToolAudioStripController = createThreadStripController();
+  responsesCallIdLengthStripController = createThreadStripController();
   emptyResponsesAssistantStripController = createThreadStripController();
 
   if (_startPromise) {

@@ -57,6 +57,7 @@ function payload(images = 8, size = 6000) {
 
 async function harness(options: {
   limit?: number;
+  zstdRecoveryThresholdBytes?: number;
   oversizedRequestRecovery?: ProxyOptions['oversizedRequestRecovery'];
   statuses?: number[];
   format?: 'responses' | null;
@@ -84,6 +85,7 @@ async function harness(options: {
     upstream: `http://127.0.0.1:${port}`, maxRequestBodyBytes: limit, transformRequest: [],
     logger: { info: record, warn: record },
     oversizedRequestRecovery: options.oversizedRequestRecovery,
+    zstdRecoveryThresholdBytes: options.zstdRecoveryThresholdBytes,
     requestSizeController: {
       enabled: () => options.enabled !== false,
       format: () => options.format === undefined ? 'responses' : options.format,
@@ -135,6 +137,21 @@ describe('oversized zstd requests', () => {
     expect(received[1]!.body.length).toBeLessThanOrEqual(20_000);
     expect(sources[1]!.equals(plain)).toBe(true);
     await vi.waitFor(async () => expect(await spools()).toEqual([]));
+  });
+
+  it('triggers early recovery only for oversized Zstd JSON and keeps the plain ingress budget', async () => {
+    const { proxy, received, sources } = await harness({ limit: 100_000, zstdRecoveryThresholdBytes: 75_000 });
+    const plain = payload(10, 9_000);
+    const encoded = zstdCompressSync(plain);
+    expect(encoded.length).toBeGreaterThan(75_000);
+    expect(encoded.length).toBeLessThan(100_000);
+    expect((await post(proxy.url, encoded, zstd)).status).toBe(200);
+    expect(received[0]!.headers['content-encoding']).toBeUndefined();
+    expect(received[0]!.body.length).toBeLessThanOrEqual(75_000);
+    expect(sources[0]!.equals(plain)).toBe(true);
+    const text = Buffer.from(JSON.stringify({ input: 'a'.repeat(80_000) }));
+    expect((await post(proxy.url, text, {})).status).toBe(200);
+    expect(received[1]!.body.equals(text)).toBe(true);
   });
 
   it('keeps a learned 422 budget in the captured session and never archives compressed bytes', async () => {

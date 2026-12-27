@@ -167,10 +167,13 @@ export interface ProxyOptions {
   responseObserver?: ResponseObserver;
   localResponseObserver?: ResponseObserver;
   transformResponse?: ResponseTransform;
+  rewriteErrorResponse?: (ctx: ResponseObserverCtx) => ((body: Buffer) => Buffer | null) | null;
   logger?: ProxyLogger;
   recoveryRules?: RecoveryRule[];
   host?: string;
   maxRequestBodyBytes?: number;
+  /** Zstd 恢复可早于明文上限触发，未配置时沿用原上限。 */
+  zstdRecoveryThresholdBytes?: number;
   oversizedRequestRecovery?: OversizedRequestRecovery;
   oversizedRequestCompactor?: OversizedRequestCompactor;
   requestSizeController?: RequestSizeController;
