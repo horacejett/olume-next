@@ -38,6 +38,8 @@ export type {
   InteractiveCardButton,
   InteractiveCardSpec,
   StreamingTextHandle,
+  StreamingReplaceOptions,
+  StreamingProcessRecord,
   SendFileResult,
 } from './types.js';
 
@@ -106,10 +108,28 @@ export { TELEGRAM_PERSONAL_CAPABILITIES } from './telegram/presentationCapabilit
 export type { TelegramDriverCapabilities } from './telegram/presentationCapabilities.js';
 // 运行中过程消息: 生命周期、单帧上限、渲染与失败判据 —— 官方 bot 的 msg.op 进度
 // 消息与个人 driver 同源(官方只实现 TelegramProgressDeps 的 msg.op 版)。
+export {
+  sanitizeSharedBotOwnerName,
+  formatSharedBotPlainSignature,
+  formatSharedBotMarkdownSignature,
+  formatSharedBotHtmlSignature,
+  hasTrailingSharedBotSignature,
+  extractOwnerFromTrailingSignature,
+  stripTrailingSharedBotSignature,
+  closeUnclosedCodeFence,
+  appendTelegramGroupMarkdownSignature,
+  appendTelegramGroupPlainSignature,
+  appendTelegramGroupHtmlSignature,
+  isBareOlumeBotAuthor,
+  parseOlumeBotAuthor,
+  normalizeSharedBotStoredAuthor,
+  formatSharedBotGroupAuthor,
+} from './sharedBotAttribution.js';
 export { TELEGRAM_PROGRESS_FRAME_MAX_CHARS } from './telegram/progressFrame.js';
 export {
   startTelegramProgressCarrier,
   startTelegramTurnCarrier,
+  TelegramProgressBehindError,
 } from './telegram/streamingText.js';
 export type {
   TelegramProgressCarrier,
@@ -124,6 +144,7 @@ export type { TelegramCardLayoutInput } from './telegram/components.js';
 export {
   callWithTelegramRateLimitRetry,
   isTelegramBadRequest,
+  isTelegramRateLimited,
   editTelegramHtmlWithFallback,
   sendTelegramHtmlWithFallback,
 } from './telegram/outboundPolicy.js';

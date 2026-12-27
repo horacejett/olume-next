@@ -6,7 +6,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { DiscordIM, type IMHost } from '@cindy/im';
 import { expect, it, vi } from 'vitest';
 import { discordChannelAccessStore as access } from '../../im/discord/channelAccessStore.js';
-import { personalDiscordFinalTextStorage } from '../../im/discord/finalTextStorage.js';
+import { discordFinalTextStorage } from '../../im/discord/finalTextStorage.js';
 import { createDesktopImOutboundAdapter } from '../imOutboundAdapters.js';
 import { createImOutboundMcpServer } from '../imOutboundMcpServer.js';
 import { createPersonalImOutbound } from '../imOutboundPersonal.desktop.js';
@@ -56,7 +56,7 @@ it('个人 Discord 通过 MCP 只向已授权目标发送，换号、换绑及�
   const granted = { channels: [{ guildId: '10', channelId: '20' }] };
   let online!: () => void;
   const im = state.im = new DiscordIM(host, {
-    channelAccess: access, finalTextStorage: personalDiscordFinalTextStorage, lifecycleAnnouncementDefault: false,
+    channelAccess: access, finalTextStorage: () => discordFinalTextStorage('personal', true), lifecycleAnnouncementDefault: false,
     gatewayFactory: events => {
       online = () => events.onStatus({ kind: 'connected', appId: '2' });
       return {

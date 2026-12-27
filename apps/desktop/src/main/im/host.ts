@@ -47,7 +47,7 @@ import {
 import { pinBlob } from '../cindy-media/ledger';
 import { t } from '../i18n';
 import { discordChannelAccessStore } from './discord/channelAccessStore';
-import { personalDiscordFinalTextStorage } from './discord/finalTextStorage';
+import { discordFinalTextStorage } from './discord/finalTextStorage';
 import { discordUiText } from './discord/uiText';
 import { telegramUiText } from './telegram/uiText';
 import {
@@ -226,7 +226,7 @@ export function createBotFeishuIM(secretKeyPrefix: string, connectionId: string)
 }
 export const discordIm = createDiscordIM(host, {
   channelAccess: discordChannelAccessStore,
-  finalTextStorage: personalDiscordFinalTextStorage,
+  finalTextStorage: () => discordFinalTextStorage('personal', true),
   ownerOnlyCardNotice: '仅绑定的用户可以操作这张卡片。',
   resolveImageUrl: resolveManagedImageAbsPath,
   expiredCardNotice: discordUiText.expiredCardNotice,
@@ -284,7 +284,12 @@ export function createBotDingTalkIM(secretKeyPrefix: string): DingTalkIM {
   });
 }
 export function createBotDiscordIM(secretKeyPrefix: string): DiscordIM {
+  const id = /^bot-im-([a-f0-9]{12})-$/.exec(secretKeyPrefix)?.[1];
   return createDiscordIM(host, {
+    finalTextStorage: () => discordFinalTextStorage(secretKeyPrefix, false),
+    channelAccess: {
+      read: () => (id ? readBotImConnection(id)?.discordChannelAccess : undefined) ?? { channels: [] },
+    },
     resolveImageUrl: resolveManagedImageAbsPath,
     expiredCardNotice: discordUiText.expiredCardNotice,
     ownerNoticeText: (phase) => t(`settings.discordBot.ownerNotice.${phase}`),

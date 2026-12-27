@@ -10,6 +10,8 @@
 
 import { randomBytes } from 'node:crypto';
 
+import { normalizeDiscordChannelAccess } from '@cindy/im';
+import { discordFinalTextGrantStamp, discordGrantHash, discordGrantTarget, discordGrantTargets, discordGrantValue, reconcileDiscordFinalTextGrants, type DiscordFinalTextGrants } from '../discord/authorizationGrants';
 import { activeOwnerScopeKey } from '../../appSessionState.js';
 import { desktopMakerLogger } from '../../maker-host/logger-adapter.js';
 import { createOverrideSettingsFile } from '../../maker-host/override-settings-file.js';
@@ -19,6 +21,7 @@ import {
   PERSONAL_FEISHU_CONNECTION_ID,
   type FeishuReplySettings,
   type FeishuReplySettingInput,
+  type BotImDiscordChannelAccess,
   type BotImChannel,
   type BotImConnectionRecord,
   type BotImFeishuService,
@@ -31,6 +34,7 @@ export function isBotImChannel(value: unknown): value is BotImChannel {
 }
 
 interface BotImConnectionDocument {
+  discordFinalTextGrants?: DiscordFinalTextGrants;
   personalFeishuReply?: FeishuReplySettings;
   connections: Record<string, Omit<BotImConnectionRecord, 'id'>>;
 }
@@ -71,6 +75,7 @@ function normalizeRecord(id: string, raw: unknown): Omit<BotImConnectionRecord, 
     typeof r.botContextId === 'string' && r.botContextId.trim() && r.botContextId.length <= 256
       ? r.botContextId
       : null;
+  const discordChannelAccess = r.channel === 'discord' ? normalizeDiscordAccess(r.discordChannelAccess) : undefined;
   const groupActivation = normalizeGroupActivation(r.groupActivation);
   const feishuReply = r.channel === 'feishu' ? normalizeFeishuReply(r.feishuReply) : undefined;
   return {
@@ -79,6 +84,7 @@ function normalizeRecord(id: string, raw: unknown): Omit<BotImConnectionRecord, 
     createdAt,
     ...(service ? { service } : {}),
     botContextId,
+    ...(discordChannelAccess ? { discordChannelAccess } : {}),
     ...(groupActivation ? { groupActivation } : {}),
     ...(feishuReply ? { feishuReply } : {}),
   };
@@ -94,6 +100,11 @@ function normalizeGroupActivation(raw: unknown): Record<string, 'always'> | unde
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+export function normalizeDiscordAccess(raw: unknown): BotImDiscordChannelAccess | undefined {
+  const access = normalizeDiscordChannelAccess(raw);
+  return access.channels.length > 0 || (access.guilds?.length ?? 0) > 0 ? access : undefined;
+}
+
 function normalizeDocument(raw: unknown): BotImConnectionDocument {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const rawConnections =
@@ -105,13 +116,28 @@ function normalizeDocument(raw: unknown): BotImConnectionDocument {
     const record = normalizeRecord(id, value);
     if (record) connections[id] = record;
   }
-  return { connections, personalFeishuReply: normalizeFeishuReply(r.personalFeishuReply) };
+  const keys = Object.entries(connections).flatMap(([id, record]) => record.channel === 'discord'
+    ? discordGrantTargets(record.discordChannelAccess ?? { channels: [] }).map(target => `${id}:${target}`) : []);
+  const grants = reconcileDiscordFinalTextGrants(r.discordFinalTextGrants as DiscordFinalTextGrants | undefined, keys,
+    key => connectionGrantValue(connections, key));
+  return { connections, discordFinalTextGrants: grants, personalFeishuReply: normalizeFeishuReply(r.personalFeishuReply) };
+}
+
+function connectionGrantValue(connections: BotImConnectionDocument['connections'], key: string): string {
+  const [id, target] = key.split(':');
+  const record = connections[id];
+  if (!record || record.channel !== 'discord') return discordGrantHash('missing');
+  const binding = discordGrantHash(JSON.stringify([id, record.botId, record.channel, record.createdAt]));
+  return discordGrantValue(record.discordChannelAccess ?? { channels: [] }, target, binding);
 }
 
 const file = createOverrideSettingsFile<BotImConnectionDocument>({
   filePath: () => ownerScopedImUserDataPath('bot-im-connections.json'),
   defaults: () => ({ connections: {} }),
   normalize: normalizeDocument,
+  mergeOverrides: ({ next, overrides }) => ({ ...overrides, connections: next.connections,
+    personalFeishuReply: next.personalFeishuReply,
+    ...(Object.keys(next.discordFinalTextGrants!.targets).length ? { discordFinalTextGrants: next.discordFinalTextGrants } : {}) }),
   log,
   label: 'bot-im-connections',
   scopeKey: activeOwnerScopeKey,
@@ -124,6 +150,7 @@ function readDocument(): BotImConnectionDocument {
   return file.read();
 }
 
+
 export function listBotImConnections(): BotImConnectionRecord[] {
   return Object.entries(readDocument().connections)
     .map(([id, record]) => ({ id, ...record }))
@@ -134,6 +161,15 @@ export function readBotImConnection(id: string): BotImConnectionRecord | null {
   if (!isBotImConnectionId(id)) return null;
   const record = readDocument().connections[id];
   return record ? { id, ...record } : null;
+}
+
+export function botDiscordFinalTextAuthorization(id: string, lane: string): string {
+  const document = readDocument();
+  const record = document.connections[id];
+  const target = discordGrantTarget(record?.discordChannelAccess ?? { channels: [] }, lane);
+  const key = `${id}:${target}`;
+  const value = connectionGrantValue(document.connections, key);
+  return discordFinalTextGrantStamp(document.discordFinalTextGrants ?? reconcileDiscordFinalTextGrants(undefined, [], () => value), key, value);
 }
 
 export function listBotImConnectionsForBot(botId: string): BotImConnectionRecord[] {
@@ -162,7 +198,7 @@ export async function addBotImConnectionRecord(
 
 export async function updateBotImConnectionRecord(
   id: string,
-  patch: Partial<Pick<BotImConnectionRecord, 'botContextId' | 'groupActivation'>>,
+  patch: Partial<Pick<BotImConnectionRecord, 'botContextId' | 'groupActivation' | 'discordChannelAccess'>>,
   assertWritable?: () => void,
 ): Promise<BotImConnectionRecord | null> {
   if (!isBotImConnectionId(id)) return null;
@@ -194,6 +230,16 @@ export async function setBotImConnectionGroupActivation(
   return updateBotImConnectionRecord(id, {
     groupActivation: Object.keys(next).length > 0 ? next : undefined,
   });
+}
+
+export async function setBotImConnectionDiscordChannelAccess(
+  id: string,
+  access: unknown,
+  assertWritable?: () => void,
+): Promise<BotImConnectionRecord | null> {
+  const current = readBotImConnection(id);
+  if (!current || current.channel !== 'discord') return null;
+  return updateBotImConnectionRecord(id, { discordChannelAccess: normalizeDiscordAccess(access) }, assertWritable);
 }
 
 export function personalFeishuReply(): FeishuReplySettings | undefined {

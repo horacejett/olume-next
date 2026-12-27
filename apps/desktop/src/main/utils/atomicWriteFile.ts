@@ -205,3 +205,17 @@ function sameFile(target: string, identity: fs.BigIntStats): boolean {
     return false;
   }
 }
+
+export function stageExclusiveFileSync(file: string, content: string, mode: number, suffix = '.tmp'): string {
+  const temporary = path.join(path.dirname(file), '.olume-' + crypto.randomUUID() + suffix);
+  const fd = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL
+    | (fs.constants.O_NOFOLLOW ?? 0), mode);
+  try {
+    try { fs.writeFileSync(fd, content, 'utf8'); fs.fsyncSync(fd); }
+    finally { fs.closeSync(fd); }
+    return temporary;
+  } catch (error) {
+    rmSyncQuiet(temporary);
+    throw error;
+  }
+}

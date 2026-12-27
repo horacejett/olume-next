@@ -8,7 +8,7 @@ import type { IMHost } from '../../types.js';
 import { TelegramApiError, type TelegramApiClient } from '../api.js';
 import { TelegramIM } from '../index.js';
 
-const BOT = { id: 999, is_bot: true, first_name: 'OLUME', username: 'my_olume_bot' };
+const BOT = { id: 999, is_bot: true, first_name: 'OLUME', username: 'my_cindy_bot' };
 
 function createMockHost(tmpDir: string): IMHost {
   const secrets = new Map<string, string>([

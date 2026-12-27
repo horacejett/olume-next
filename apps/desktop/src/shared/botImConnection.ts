@@ -97,6 +97,7 @@ export interface BotImConnectionRecord {
    */
   groupActivation?: Record<string, 'always'>;
   feishuReply?: FeishuReplySettings;
+  discordChannelAccess?: BotImDiscordChannelAccess;
 }
 
 export interface BotImDiscordChannelEntry {

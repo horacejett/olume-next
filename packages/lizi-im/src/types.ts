@@ -24,6 +24,7 @@ export interface IMHost {
   httpGetJson?(url: string): Promise<{ status: number; body: unknown }>;
   /** Encrypted KV storage (replaces electron.safeStorage). */
   secrets: {
+    prepareTelegramBinding?(token: string, ownerUserId: string): (() => boolean) | null;
     readDiscordBinding?(prefix: string): { token: string | null; ownerUserId: string | null };
     prepareDiscordBinding?(prefix: string, token: string, ownerUserId: string): ((assertCommit?: () => void) => boolean) | null;
     /** Persist `plaintext` under `name`; returns whether it was written. */

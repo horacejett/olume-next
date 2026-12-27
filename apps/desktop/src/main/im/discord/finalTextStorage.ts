@@ -3,17 +3,23 @@ import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../../appSessi
 import { ownerScopedImSecretRevision, ownerScopedImUserDataPath } from '../ownerScopedStorage';
 import { personalDiscordFinalTextAuthorization } from './channelAccessStore';
 import { createDiscordFinalTextStorage } from './finalTextStorageCore';
+import { botDiscordFinalTextAuthorization } from '../shared/botImConnectionStore';
 
-export function personalDiscordFinalTextStorage(): DiscordFinalTextStorage {
+export function discordFinalTextStorage(connectionKey: string, personal: boolean): DiscordFinalTextStorage {
   const owner = activeOwnerScopeKey();
   return createDiscordFinalTextStorage({
     root: ownerScopedImUserDataPath('discord-final-text'),
-    connectionKey: 'personal',
-    secretPrefix: '',
+    connectionKey,
+    secretPrefix: personal ? '' : connectionKey,
     assertCurrent() {
       if (isAppSessionBoundaryPending() || owner !== activeOwnerScopeKey()) throw new Error('DISCORD_ACCOUNT_CHANGED');
     },
     secretRevision: ownerScopedImSecretRevision,
-    authorizationStamp: personalDiscordFinalTextAuthorization,
+    authorizationStamp: lane => {
+      if (personal) return personalDiscordFinalTextAuthorization(lane);
+      const id = /^bot-im-([a-f0-9]{12})-$/.exec(connectionKey)?.[1];
+      if (!id) throw new Error('DISCORD_CONNECTION_INVALID');
+      return botDiscordFinalTextAuthorization(id, lane);
+    },
   });
 }
