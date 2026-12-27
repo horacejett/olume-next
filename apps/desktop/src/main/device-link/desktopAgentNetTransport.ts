@@ -12,7 +12,7 @@ import { agentNetSharingRoute, bindAgentNetSharing, stopAgentNetSharing } from '
 import { installAgentNetSharingPolicy } from './agentNetSharingPolicy.js';
 import { linkedProviderShareAdmission } from './agentNetLinkedShares.js';
 import { ownedProviderShareGuestAccess, refreshProviderShareHost } from './providerShareHost.js';
-import { authorizeSharedTaskTransportRequest } from './sharedTaskRuntime.js';
+import { authorizeSharedTaskTransportRequest, requestSharedTaskAuthoritySync } from './sharedTaskRuntime.js';
 
 type ConnectionOptions = Omit<DeviceLinkClientOptions, 'getWsUrl' | 'getToken'>;
 interface Credentials {
@@ -126,7 +126,9 @@ export function bindDesktopNetworkSharing(
     }
     return await authorizeSharedTaskTransportRequest(request) && current();
   }, () => {
-    if (current()) bindAgentNetSharing(client, options);
+    if (!current()) return;
+    bindAgentNetSharing(client, options);
+    requestSharedTaskAuthoritySync();
   });
   const stop = () => {
     if (stopped) return;

@@ -54,6 +54,82 @@ beforeEach(() => {
   host = new SharedTaskHost(options);
 });
 describe('task host sharedTask lifecycle', () => {
+  it.each(['get', 'close'] as const)('restores a healthy later share when the first %s fails and retries the failed share', async operation => {
+    const other = { ...detail(), sharedTaskId: 'other-share', sessionId: 'other-session' };
+    const failure = new Error('first share unavailable');
+    records.set('sharedTask', { sharedTaskId: 'sharedTask', sessionId: 'session', terminal: operation === 'close',
+      snapshot: operation === 'close' ? null : parseSharedTaskSnapshot(detail()) });
+    records.set('other-share', { sharedTaskId: other.sharedTaskId, sessionId: other.sessionId,
+      terminal: false, snapshot: parseSharedTaskSnapshot(other) });
+    api.list.mockResolvedValue([detail(), other]);
+    api.get.mockImplementation(async id => {
+      if (id === 'sharedTask' && operation === 'get') throw failure;
+      return id === 'sharedTask' ? detail() : other;
+    });
+    if (operation === 'close') api.close.mockRejectedValueOnce(failure);
+    await expect(host.restore()).rejects.toBe(failure);
+    expect(canRead()).toBe(false);
+    expect(host.capturePeer(sharedTaskGuestPeer('other-share', 'member-a', 'phone-a'))?.isCurrent()).toBe(true);
+    expect(await executeSharedTaskAccountCommand({ action: 'owned' }, api, 'owner', {
+      hostedIds: () => host.activeSharedTaskIds(),
+    })).toMatchObject([{ sharedTaskId: 'sharedTask', local: false }, { sharedTaskId: 'other-share', local: true }]);
+    expect(records.get('sharedTask')?.terminal).toBe(operation === 'close');
+    api.get.mockImplementation(async id => id === 'sharedTask' ? detail() : other);
+    await host.restore();
+    expect(canRead()).toBe(operation === 'get');
+    expect(host.activeSharedTaskIds()).toContain('other-share');
+    if (operation === 'close') expect(api.close.mock.calls).toEqual([['sharedTask'], ['sharedTask']]);
+    await expect(executeSharedTaskAccountCommand({ action: 'close', sharedTaskId: 'other-share' }, api, 'owner', {
+      hostedIds: () => host.activeSharedTaskIds(), closeHosted: id => host.close(id),
+    })).resolves.toEqual({ closed: ['other-share'], failed: [] });
+  });
+
+  it.each(['reject', 'resolve'] as const)('stops before the next share when the owner changes during a %s detail response', async outcome => {
+    const other = { ...detail(), sharedTaskId: 'other-share', sessionId: 'other-session' };
+    api.list.mockResolvedValue([detail(), other]);
+    api.get.mockImplementation(async () => {
+      current = false;
+      if (outcome === 'reject') throw new Error('connection lost');
+      return detail();
+    });
+    await expect(host.restore()).rejects.toThrow('generation changed');
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('sharedTask');
+    expect(records.size).toBe(0);
+  });
+
+  it('keeps a later task terminal when its boundary closes while the first share fails', async () => {
+    const other = { ...detail(), sharedTaskId: 'other-share', sessionId: 'other-session' };
+    records.set('other-share', { sharedTaskId: other.sharedTaskId, sessionId: other.sessionId,
+      terminal: false, snapshot: parseSharedTaskSnapshot(other) });
+    api.list.mockResolvedValue([detail(), other]);
+    const failure = new Error('first share unavailable');
+    api.get.mockImplementation(async () => {
+      await host.closeLocallyForBoundary('other-session');
+      throw failure;
+    });
+    await expect(host.restore()).rejects.toBe(failure);
+    expect(records.get('other-share')?.terminal).toBe(true);
+    expect(api.close).toHaveBeenCalledExactlyOnceWith('other-share');
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('sharedTask');
+    expect(host.capturePeer(sharedTaskGuestPeer('other-share', 'member-a', 'phone-a'))).toBeNull();
+  });
+
+  it('preserves an unavailable share and still reconciles another authority that closed its share', async () => {
+    await host.open('session');
+    const other = { ...detail(), sharedTaskId: 'other-share', sessionId: 'other-session' };
+    records.set('other-share', { sharedTaskId: other.sharedTaskId, sessionId: other.sessionId,
+      terminal: false, snapshot: parseSharedTaskSnapshot(other) });
+    const partial = Object.assign([], { unavailableSharedTaskIds: ['sharedTask'], authorityIncomplete: true as const });
+    api.list.mockResolvedValue(partial);
+    await host.restore();
+    expect(records.get('sharedTask')?.terminal).toBe(false);
+    expect(canRead()).toBe(true);
+    expect(records.get('other-share')?.terminal).toBe(true);
+    api.list.mockResolvedValue([]);
+    await host.restore();
+    expect(records.get('sharedTask')?.terminal).toBe(true);
+    expect(canRead()).toBe(false);
+  });
   it.each(['cindy-make', 'cindy-make-merge'])('closes an upgraded %s share and removes it from owner and guest directories', async (source) => {
     records.set('sharedTask', { sharedTaskId: 'sharedTask', sessionId: 'session', terminal: false, snapshot: parseSharedTaskSnapshot(detail()) });
     options.readSession = vi.fn(async id => ({ id, title: 'Task', status: 'active', source }));
@@ -160,6 +236,65 @@ describe('task host sharedTask lifecycle', () => {
     expect(api.close).toHaveBeenCalledWith('sharedTask');
     expect(api.get).not.toHaveBeenCalled();
   });
+  it('needs server authority only while a share is open or a closure is unconfirmed', async () => {
+    serverDetail = { ...detail(), status: 'closed' };
+    await host.restore();
+    expect(host.needsAuthorityRefresh()).toBe(false);
+    records.set('archived', { sharedTaskId: 'archived', sessionId: 'old', terminal: true, snapshot: null });
+    await host.restore(false);
+    expect(host.needsAuthorityRefresh()).toBe(true);
+    await host.restore();
+    expect(host.needsAuthorityRefresh()).toBe(false);
+    serverDetail = detail();
+    await host.open('session');
+    expect(host.needsAuthorityRefresh()).toBe(true);
+    api.close.mockRejectedValueOnce(new Error('offline'));
+    await expect(host.close('sharedTask')).rejects.toThrow('offline');
+    expect(host.needsAuthorityRefresh()).toBe(true);
+    api.close.mockImplementation(async () => { serverDetail = { ...detail(2), status: 'closed', guests: [] }; });
+    await host.restore();
+    expect(api.close).toHaveBeenLastCalledWith('sharedTask');
+    expect(host.needsAuthorityRefresh()).toBe(false);
+  });
+  it('does not settle a share created while a list request was in flight', async () => {
+    serverDetail = { ...detail(), status: 'closed' };
+    await host.restore();
+    let finishList!: (items: unknown[]) => void;
+    api.list.mockImplementationOnce(() => new Promise(resolve => { finishList = resolve; }));
+    const restoring = host.restore();
+    await vi.waitFor(() => expect(finishList).toBeTypeOf('function'));
+    serverDetail = detail();
+    let finishGet!: () => void;
+    api.get.mockImplementationOnce(() => new Promise(resolve => { finishGet = () => resolve(serverDetail); }));
+    const opening = host.open('session');
+    await vi.waitFor(() => expect(finishGet).toBeTypeOf('function'));
+    finishList([]); await restoring;
+    finishGet(); await opening;
+    api.close.mockRejectedValueOnce(new Error('offline'));
+    await expect(host.close('sharedTask')).rejects.toThrow('offline');
+    expect(host.needsAuthorityRefresh()).toBe(true);
+  });
+  it('rechecks the server after a create whose response was lost', async () => {
+    serverDetail = { ...detail(), status: 'closed' };
+    await host.restore();
+    api.create.mockRejectedValueOnce(new Error('timeout'));
+    await expect(host.open('session')).rejects.toThrow('timeout');
+    expect(host.needsAuthorityRefresh()).toBe(true);
+    await host.restore();
+    expect(host.needsAuthorityRefresh()).toBe(false);
+  });
+  it('keeps every guest of an open share unaffected by reconnect syncs', async () => {
+    await host.open('session');
+    const capture = host.capturePeer(sharedTaskGuestPeer('sharedTask', 'member-a', 'phone-a'))!;
+    vi.mocked(options.revoke).mockClear();
+    await host.restore();
+    api.list.mockRejectedValueOnce(new Error('offline'));
+    await expect(host.restore()).rejects.toThrow('offline');
+    expect(options.revoke).not.toHaveBeenCalled();
+    expect(canRead('a')).toBe(true);
+    expect(canRead('b')).toBe(true);
+    expect(capture.isCurrent()).toBe(true);
+  });
   it('allows first sharing after an unshared task is archived and restored', async () => {
     await host.closeLocallyForBoundary('session');
     options.readSession = vi.fn(async (id) => ({ id, title: 'Task', status: 'archived' }));
@@ -168,6 +303,17 @@ describe('task host sharedTask lifecycle', () => {
     options.readSession = vi.fn(async (id) => ({ id, title: 'Task', status: 'active' }));
     await expect(host.open('session')).resolves.toBe('sharedTask');
     expect(canRead()).toBe(true);
+  });
+
+  it('forwards session.source to api.create when present on the local session', async () => {
+    options.readSession = vi.fn(async (id) => ({ id, title: 'Task', status: 'active', source: 'desktop' }));
+    await host.open('session');
+    expect(api.create).toHaveBeenCalledWith(
+      'session',
+      'Task',
+      expect.any(Function),
+      { sessionSource: 'desktop' },
+    );
   });
 
   it('waits for archive durability and server closure before creating a fresh share', async () => {
@@ -359,6 +505,86 @@ describe('task host sharedTask lifecycle', () => {
     expect(restored.capturePeer(sharedTaskGuestPeer('sharedTask', 'member-a', 'phone-a'))).toBeNull();
   });
 
+  it('retries failed revocation but never repeats an acknowledged revocation on the same entry', async () => {
+    await host.open('session');
+    const revoke = vi.fn(() => {}).mockImplementationOnce(() => { throw new Error('revoke failed'); });
+    options.revoke = revoke;
+    await expect(host.closeLocallyForBoundary('session')).rejects.toThrow('revoke failed');
+    expect(canRead()).toBe(false);
+    await expect(host.open('session')).rejects.toThrow('revoke failed');
+    expect(api.create).toHaveBeenCalledTimes(1);
+    await host.closeLocallyForBoundary('session');
+    expect(revoke).toHaveBeenCalledTimes(2);
+    await host.closeLocallyForBoundary('session');
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect(records.get('sharedTask')?.terminal).toBe(true);
+  });
+
+  it('a disk retry persists the terminal receipt without a second successful revocation', async () => {
+    await host.open('session');
+    const persist = options.journal.close;
+    const revoke = vi.fn();
+    options.revoke = revoke;
+    options.journal.close = vi.fn().mockRejectedValueOnce(new Error('disk failed')).mockImplementation(persist);
+    await expect(host.closeLocallyForBoundary('session')).rejects.toThrow('disk failed');
+    await expect(host.open('session')).rejects.toThrow('disk failed');
+    expect(api.create).toHaveBeenCalledTimes(1);
+    await host.closeLocallyForBoundary('session');
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(records.get('sharedTask')?.terminal).toBe(true);
+    expect(canRead()).toBe(false);
+  });
+
+  it('waits for both closes and preserves the late failure for the first caller', async () => {
+    await host.open('session');
+    const persist = options.journal.close;
+    const pending = Promise.withResolvers<void>();
+    const firstWrite = Promise.withResolvers<void>();
+    const secondWrite = Promise.withResolvers<void>();
+    let writes = 0;
+    options.journal.close = async identity => {
+      if (++writes === 1) {
+        firstWrite.resolve();
+        return pending.promise;
+      }
+      await persist(identity);
+      secondWrite.resolve();
+    };
+    const first = expect(host.closeLocallyForBoundary('session')).rejects.toThrow('late disk failure');
+    await firstWrite.promise;
+    let released = false;
+    const second = host.closeLocallyForBoundary('session').finally(() => { released = true; });
+    await secondWrite.promise;
+    expect(released).toBe(false);
+    expect(canRead()).toBe(false);
+    pending.reject(new Error('late disk failure'));
+    await first;
+    await expect(second).resolves.toEqual(['sharedTask']);
+    expect(records.get('sharedTask')?.terminal).toBe(true);
+    expect(options.revoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not let a successor bypass a pending or failed closure from its predecessor', async () => {
+    options.creationState = { pending: new Map(), identities: new Map() };
+    host = new SharedTaskHost(options);
+    await host.open('session');
+    const pending = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    options.journal.close = vi.fn().mockImplementationOnce(() => {
+      entered.resolve();
+      return pending.promise;
+    }).mockImplementation(options.journal.close);
+    const first = expect(host.closeLocallyForBoundary('session')).rejects.toThrow('prior disk failed');
+    await entered.promise;
+    const successor = new SharedTaskHost(options);
+    const overlapping = expect(successor.closeLocallyForBoundary('session')).rejects.toThrow('prior disk failed');
+    pending.reject(new Error('prior disk failed'));
+    await Promise.all([first, overlapping]);
+    await expect(successor.closeLocallyForBoundary('session')).rejects.toThrow('prior disk failed');
+    await expect(successor.open('session')).rejects.toThrow('prior disk failed');
+    expect(api.create).toHaveBeenCalledTimes(1);
+  });
+
   it('closes only the archived task and propagates a journal failure', async () => {
     await host.open('session');
     await host.closeLocallyForBoundary('another-task');
@@ -380,8 +606,6 @@ describe('task host sharedTask lifecycle', () => {
     expect(canRead('a')).toBe(false);
     expect(canRead('b')).toBe(false);
     await expect(host.dispose()).rejects.toThrow('disk failed');
-    // Relay release clears live entries, but the retained old DB still provides
-    // the identity needed to retry the failed close record.
     await expect(host.closeLocallyForBoundary()).resolves.toEqual(['sharedTask']);
     expect(records.get('sharedTask')?.terminal).toBe(true);
     await expect(host.dispose()).resolves.toBeUndefined();
@@ -547,7 +771,6 @@ describe('task host sharedTask lifecycle', () => {
     const closeFailed = expect(closing).rejects.toThrow('generation');
     if (boundary === 'account-switch') current = false;
     else await host.dispose();
-    // The close record must not wait for the outstanding HTTP request.
     expect(records.get('sharedTask')?.terminal).toBe(true);
     finish(detail(2));
     await refreshFailed;
@@ -605,6 +828,45 @@ describe('task host sharedTask lifecycle', () => {
     api.get.mockRejectedValueOnce(new Error('offline'));
     await expect(host.refresh('sharedTask')).rejects.toThrow('offline');
     expect(canRead()).toBe(true);
+  });
+  it('closes an unaccepted local share using journal identity even when restore never admitted it', async () => {
+    await options.journal.recordAuthority(detail(3));
+    api.get.mockRejectedValue(new Error('Conflicting sharedTask revision'));
+    await expect(host.restore()).rejects.toThrow('Conflicting sharedTask revision');
+    expect(host.activeSharedTaskIds()).toEqual([]);
+    await host.close('sharedTask');
+    expect(records.get('sharedTask')?.terminal).toBe(true);
+    expect(options.revoke).toHaveBeenCalledWith('sharedTask');
+    expect(options.changed).toHaveBeenCalledWith('sharedTask');
+    expect(api.close).toHaveBeenCalledExactlyOnceWith('sharedTask');
+  });
+  it('closes an unaccepted local share resolved from server list even without a prior journal entry', async () => {
+    await host.close('sharedTask');
+    expect(records.get('sharedTask')?.terminal).toBe(true);
+    expect(options.revoke).toHaveBeenCalledWith('sharedTask');
+    expect(api.close).toHaveBeenCalledExactlyOnceWith('sharedTask');
+  });
+  it('still refuses to close a share hosted on another device', async () => {
+    api.list.mockResolvedValue([{ ...detail(1), hostDeviceId: 'other-desktop' }]);
+    await expect(host.close('sharedTask')).rejects.toThrow('SharedTask is not hosted here');
+    expect(api.close).not.toHaveBeenCalled();
+  });
+  it('revokes captured guest access when refresh accepts the share while unaccepted close is resolving identity', async () => {
+    let resolveList!: (items: SharedTaskDetail[]) => void;
+    api.list.mockImplementationOnce(() => new Promise<SharedTaskDetail[]>((resolve) => { resolveList = resolve; }));
+    const closing = host.close('sharedTask');
+    await vi.waitFor(() => expect(resolveList).toBeDefined());
+    await host.refresh('sharedTask');
+    const captured = host.capturePeer(sharedTaskGuestPeer('sharedTask', 'member-a', 'phone-a'));
+    expect(captured?.isCurrent()).toBe(true);
+    expect(captured?.authorize('input.send')).toBe(true);
+    resolveList([detail(1)]);
+    await closing;
+    expect(captured?.isCurrent()).toBe(false);
+    expect(captured?.authorize('input.send')).toBe(false);
+    expect(host.detail('sharedTask')?.status).toBe('closed');
+    expect(records.get('sharedTask')?.terminal).toBe(true);
+    expect(api.close).toHaveBeenCalledExactlyOnceWith('sharedTask');
   });
   it('accepts same-version additive guest devices without revoking existing captures and revokes on version-bumped removal', async () => {
     await host.open('session');

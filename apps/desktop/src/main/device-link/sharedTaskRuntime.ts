@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DelegationRequest } from '@cindy/agent-net-protocol';
-import { SHARED_TASK_CAPABILITY, type DeviceLinkClient } from '@cindy/device-link';
+import type { PeerLinks } from '@cindy/agent-net';
+import { SHARED_TASK_CAPABILITY } from '@cindy/device-link';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import {
   closeSharedTasksInJournalForSession,
@@ -17,7 +18,10 @@ import { throwIpcError } from '../utils/ipcValidate.js';
 import { captureSharedTaskBoundaryClose, sharedTaskApi } from './sharedTaskApi.js';
 import { SharedTaskHost, type SharedTaskCreationState } from './sharedTaskHost.js';
 import { setSharedTaskDispatchHost } from './sharedTaskDispatch.js';
+import { classifyAgentNetSharingError } from './agentNetSharingDiagnostics.js';
 
+const LOCAL_JOURNAL_REFRESH_MS = 5_000;
+const SERVER_AUTHORITY_REFRESH_MS = 30_000;
 const log = createLogger('shared-task');
 const FAILURE_WARN_INTERVAL_MS = 5 * 60_000;
 const MAX_DENY_WARN_ENTRIES = 128;
@@ -25,6 +29,7 @@ const resourceRef = (resourceId: string) => createHash('sha256').update('shared-
 interface Binding {
   host: SharedTaskHost;
   stop(): Promise<void>;
+  requestSync(): void;
   dbEpoch: number;
   database: object;
   creationState: SharedTaskCreationState;
@@ -57,7 +62,7 @@ function warnAuthorizeDenied(resourceId: string, reason: string, memberVersion?:
 
 /** Binds verified authority to one relay owner, account, region and profile database. */
 export function startSharedTaskRuntime(options: {
-  client: Pick<DeviceLinkClient, 'hasServerCapability' | 'getStatus'>;
+  client: PeerLinks;
   revoke(sharedTaskId: string, memberId?: string): void;
   changed(sharedTaskId: string): void;
 }): void {
@@ -109,28 +114,88 @@ export function startSharedTaskRuntime(options: {
     preservePeerLinks = true;
     startSharedTaskRuntime(options);
   };
+  let syncRequested = true;
+  let seenConnectionEpoch: number | undefined;
+  let lastServerReadAt: number | undefined;
+  let lastRestoreFailureKey: string | null = null;
+  let lastRestoreFailureWarnAt = 0;
+  const serverReadDue = () => {
+    if (lastServerReadAt === undefined) return true;
+    const elapsed = Date.now() - lastServerReadAt;
+    return elapsed < 0 || elapsed >= SERVER_AUTHORITY_REFRESH_MS;
+  };
   const refresh = async () => {
     if (!current()) { rebindIfStable(); return; }
     if (refreshing || !current()) return;
     refreshing = true;
-    try {
-      // Local terminal records must revoke captures even while HTTP/relay is down.
-      await host.restore(options.client.hasServerCapability(SHARED_TASK_CAPABILITY) &&
-        options.client.getStatus() === 'online');
+    const connection = options.client.crossAccountConnection();
+    const online = connection.hasServerCapability(SHARED_TASK_CAPABILITY) && connection.getStatus() === 'online';
+    const connectionEpoch = connection.getConnectionEpoch();
+    if (online && connectionEpoch !== seenConnectionEpoch) {
+      seenConnectionEpoch = connectionEpoch;
+      syncRequested = true;
+      lastServerReadAt = undefined;
     }
-    catch { if (current()) log.debug('sharedTask authority refresh unavailable; retrying on next tick'); }
-    finally { refreshing = false; }
+    const allowNetwork = online && serverReadDue() && (syncRequested || host.needsAuthorityRefresh());
+    try {
+      await host.restore(allowNetwork);
+      if (allowNetwork) {
+        syncRequested = false;
+        lastRestoreFailureKey = null;
+      }
+    }
+    catch (error) {
+      if (current()) {
+        const { code, status } = classifyAgentNetSharingError(error);
+        const failureKey = `${code}:${status ?? ''}`;
+        const now = Date.now();
+        if (failureKey !== lastRestoreFailureKey || now < lastRestoreFailureWarnAt || now - lastRestoreFailureWarnAt >= FAILURE_WARN_INTERVAL_MS) {
+          lastRestoreFailureKey = failureKey;
+          lastRestoreFailureWarnAt = now;
+          log.warn('sharedTask authority refresh failed', { code, ...(status !== undefined ? { status } : {}) });
+        } else {
+          log.debug('sharedTask authority refresh unavailable; retrying later', { code, ...(status !== undefined ? { status } : {}) });
+        }
+      }
+    }
+    finally {
+      if (allowNetwork) lastServerReadAt = Date.now();
+      refreshing = false;
+    }
   };
-  const timer = setInterval(() => { void refresh(); }, 5_000);
+  let flight: Promise<void> | undefined;
+  // Discovery can complete while a previous list is still in flight.
+  // Coalesce those notifications, then refresh once using the new route.
+  let pendingSync = false;
+  const schedule = () => {
+    if (flight || stopped) return;
+    flight = refresh().finally(() => {
+      flight = undefined;
+      if (pendingSync && current()) requestSync();
+    });
+  };
+  const requestSync = () => {
+    pendingSync = !!flight;
+    if (pendingSync) return;
+    syncRequested = true;
+    lastServerReadAt = undefined;
+    schedule();
+  };
+  const timer = setInterval(schedule, LOCAL_JOURNAL_REFRESH_MS);
   timer.unref?.();
-  binding = { host, dbEpoch: db.clientEpoch, database: db.client, creationState, ownerAccountId, region, current, rebindIfStable, stop() {
+  binding = { host, dbEpoch: db.clientEpoch, database: db.client, creationState, ownerAccountId, region, current, rebindIfStable, requestSync, stop() {
     stopped = true;
     clearInterval(timer);
     if (binding?.host === host) setSharedTaskDispatchHost(null);
     return host.dispose();
   } };
   setSharedTaskDispatchHost(host);
-  void refresh();
+  schedule();
+}
+
+export function requestSharedTaskAuthoritySync(): void {
+  binding?.rebindIfStable();
+  if (binding?.current()) binding.requestSync();
 }
 
 /** Ordinary process/relay ownership loss revokes live access but preserves membership. */

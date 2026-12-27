@@ -8,6 +8,7 @@ type HostRecord = {
   options: { creationState: unknown; isCurrent(): boolean; revoke(sharedTaskId: string, memberId?: string): void;
     readSession(sessionId: string): Promise<{ id: string; source?: string | null } | null> };
   restore: ReturnType<typeof vi.fn>;
+  needsAuthorityRefresh: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
   closeLocallyForBoundary: ReturnType<typeof vi.fn>;
 };
@@ -43,6 +44,7 @@ vi.mock('../sharedTaskHost.js', () => ({
     refresh = vi.fn();
     authorize = vi.fn();
     restore = vi.fn(async () => undefined);
+    needsAuthorityRefresh = vi.fn(() => false);
     closeLocallyForBoundary = vi.fn(async () => ['sharedTask-a', 'sharedTask-b']);
     // The real Host disposes each existing grant through this callback.
     dispose = vi.fn(async () => { this.options.revoke('sharedTask-a'); });
@@ -56,13 +58,14 @@ import {
   closeSharedTasksBeforeLogout,
   prepareSharedTaskClosureForTask,
   requireSharedTaskHost,
+  requestSharedTaskAuthoritySync,
   rollbackPreparedSharedTaskClosure,
   startSharedTaskRuntime,
   stopSharedTaskRuntime,
 } from '../sharedTaskRuntime';
 
 function start() {
-  const client = { hasServerCapability: () => true, getStatus: () => 'online', start: vi.fn(), stop: vi.fn(), revoke: vi.fn() };
+  const client = { crossAccountConnection() { return this; }, getConnectionEpoch: () => 1, hasServerCapability: () => true, getStatus: () => 'online', start: vi.fn(), stop: vi.fn(), revoke: vi.fn() };
   startSharedTaskRuntime({ client: client as never, revoke: client.revoke, changed: vi.fn() });
   return client;
 }
@@ -140,6 +143,69 @@ describe('shared runtime stable owner recommit', () => {
     expect(state.journalClose).toHaveBeenCalledOnce();
     await closeSharedTaskForTask('session', {});
     expect(state.journalClose).toHaveBeenCalledOnce();
+  });
+  it('reads the server once per start or reconnect, then only while the host needs authority', async () => {
+    const relay = start();
+    const host = state.hosts[0];
+    const serverReads = () => host.restore.mock.calls.filter(([network]) => network).length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(serverReads()).toBe(1);
+    expect(host.restore).toHaveBeenCalledTimes(13);
+    host.needsAuthorityRefresh.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(serverReads()).toBe(3);
+    host.needsAuthorityRefresh.mockReturnValue(false);
+    relay.getConnectionEpoch = () => 2;
+    host.restore.mockRejectedValueOnce(new Error('offline'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(serverReads()).toBe(4);
+    expect(relay.start).not.toHaveBeenCalled();
+    expect(relay.stop).not.toHaveBeenCalled();
+    expect(relay.revoke).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(serverReads()).toBe(4);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(serverReads()).toBe(5);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(serverReads()).toBe(5);
+    host.needsAuthorityRefresh.mockReturnValue(true);
+    vi.setSystemTime(Date.now() - 3_600_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(serverReads()).toBe(6);
+  });
+  it('logs deduplicated sanitized warnings when authority restore fails and triggers immediate resync on demand', async () => {
+    start();
+    const host = state.hosts[0];
+    host.needsAuthorityRefresh.mockReturnValue(true);
+    host.restore.mockRejectedValue(new Error('Conflicting sharedTask revision'));
+    state.logWarn.mockClear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(state.logWarn).toHaveBeenCalledWith('sharedTask authority refresh failed', {
+      code: 'SHARED_TASK_CONFLICTING_REVISION',
+    });
+    state.logWarn.mockClear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(state.logWarn).not.toHaveBeenCalled();
+    host.restore.mockResolvedValue(undefined);
+    requestSharedTaskAuthoritySync();
+    await Promise.resolve();
+    expect(host.restore).toHaveBeenLastCalledWith(true);
+  });
+
+  it('合并恢复期间到达的多次路由更新，并在旧请求完成后立即再读一次', async () => {
+    start();
+    const host = state.hosts[0];
+    await vi.advanceTimersByTimeAsync(0);
+    let release!: () => void;
+    host.restore.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    requestSharedTaskAuthoritySync();
+    requestSharedTaskAuthoritySync();
+    requestSharedTaskAuthoritySync();
+    expect(host.restore).toHaveBeenCalledTimes(2);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.restore).toHaveBeenCalledTimes(3);
+    expect(host.restore).toHaveBeenLastCalledWith(true);
   });
   it('reconciles profile-local terminal changes while relay is offline', async () => {
     const relay = start();

@@ -2,12 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION, type DeviceLinkClientOptions, type Envelope, type WsLike } from '@cindy/device-link';
 import type { DelegationRequest } from '@cindy/agent-net-protocol';
 import { createDesktopNetworkClient, bindDesktopNetworkSharing } from '../desktopAgentNetTransport.js';
-import { authorizeAgentNetSharingRequest } from '../agentNetSharingPolicy.js';
+import { authorizeAgentNetSharingRequest, prepareAgentNetSharingPrimary } from '../agentNetSharingPolicy.js';
 
 const state = vi.hoisted(() => ({
   active: false, legacy: true, privateRelay: false, owner: 'owner-a', boundary: false,
   ready: true, token: vi.fn(async () => 'account-token'), open: vi.fn(), bind: vi.fn(), stop: vi.fn(),
-  authorize: vi.fn(async () => true), admission: vi.fn(), known: vi.fn(), refresh: vi.fn(), access: vi.fn(),
+  resync: vi.fn(), authorize: vi.fn(async () => true), admission: vi.fn(), known: vi.fn(), refresh: vi.fn(), access: vi.fn(),
 }));
 vi.mock('../../appSessionState.js', () => ({
   activeOwnerScopeKey: () => state.owner, isAppSessionBoundaryPending: () => state.boundary,
@@ -32,7 +32,7 @@ vi.mock('../agentNetLinkedShares.js', () => ({ linkedProviderShareAdmission: sta
 vi.mock('../providerShareHost.js', () => ({
   ownedProviderShareGuestAccess: state.access, refreshProviderShareHost: state.refresh,
 }));
-vi.mock('../sharedTaskRuntime.js', () => ({ authorizeSharedTaskTransportRequest: state.authorize }));
+vi.mock('../sharedTaskRuntime.js', () => ({ authorizeSharedTaskTransportRequest: state.authorize, requestSharedTaskAuthoritySync: state.resync }));
 
 
 type Handler = (...args: unknown[]) => void;
@@ -163,7 +163,11 @@ it('设备失去持有权、路由不存在或切换账号均撤销共享授权'
   };
   try {
     expect(await authorizeAgentNetSharingRequest(request)).toBe(true);
+    prepareAgentNetSharingPrimary({} as never);
+    expect(state.resync).toHaveBeenCalledOnce();
     owns = false;
+    prepareAgentNetSharingPrimary({} as never);
+    expect(state.resync).toHaveBeenCalledOnce();
     expect(await authorizeAgentNetSharingRequest(request)).toBe(false);
     owns = true;
     state.known.mockReturnValueOnce(null);
