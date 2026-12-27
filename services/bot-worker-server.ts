@@ -26,7 +26,7 @@ const groupJoinRelease = 'enabled' as const;
 // 开启新签发后，回退版本必须识别普通成员链接和关联申请。
 const groupMemberInvites = true;
 // 先发布 compatible 并核验同库回退，再随独立 BOT 版本切换到 enabled。环境变量不能开启。
-const groupChatRelease = 'compatible' as const;
+const groupChatRelease = 'enabled' as const;
 
 async function main() {
   if (process.getuid?.() === 0) throw new Error('BOT_WORKER_REQUIRES_SERVICE_USER');

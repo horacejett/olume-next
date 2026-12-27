@@ -1,5 +1,11 @@
 # 私有群入群审核
 
+## 群聊启用门槛
+
+0.1.61 仅在独立 BOT 固定入口将 groupChatRelease 改为 enabled，五组设置均生效并宣告七项能力。缺少 SQLite 或入群审核时拒绝此组合。嵌入式服务的默认能力不随之变化。
+
+本地类型检查和 7 套 72 项专项测试通过。正式启用前须完成两版受限安装、同库回退、进程崩溃恢复演练，确认桌面及移动客户端能识别群限频、引用和独立回复，保留原有分工入口。必须先撤销 0.1.60 降至 0.1.59 的批准。新话题事件、回复目标和既有权限在 0.1.59 无法安全处理，不能凭存储检查成功判定可降级。
+
 ## 群聊固定入口
 
 独立 BOT 的 services/bot-worker-server.ts 将 groupChatRelease 固定为 compatible，现有 SQLite 和入群审核保持启用。groupMentionAudiences、independentReplies 均为 accept，仅处理已发出的相应请求。groupBotReplyInThread、groupSlowmode、groupTopicMode 关闭。/me 不宣告这五项及 groupMemberMentionAll、groupTopicLock，环境变量不能打开开关。
