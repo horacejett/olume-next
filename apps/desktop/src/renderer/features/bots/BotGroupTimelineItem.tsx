@@ -1,3 +1,4 @@
+import { ChatReadReceipt } from './ChatMessageReaders';
 /**
  * 群聊时间线的一行（主时间线与话题面板共用），与伙伴私聊同一套气泡：
  *
@@ -182,6 +183,7 @@ export interface BotGroupTimelineItemProps {
   sharing: boolean;
   /** Server group id: reactions and the toolbar's reaction picker. */
   reactionGroupId?: string;
+  readersEnabled?: boolean;
   /** The message's reaction version (`messageReactionRevision`): who reacted is re-read when it moves. */
   reactionRevision?: string;
   quoteDisplay?: BotGroupQuoteDisplay;
@@ -367,6 +369,11 @@ function BotGroupTimelineItemImpl(props: BotGroupTimelineItemProps) {
                     {quote}
                     {hasText ? <BotGroupMessageText attachments={message.attachments ?? []} content={message.content} self={self} selfActorId={props.selfActorId} mentionLabels={mentionLabels} members={members} mentions={message.mentions ?? NO_MENTIONS} serverBacked={Boolean(props.reactionGroupId)} /> : null}
                     <BotGroupMessageAttachments attachments={message.attachments ?? []} align="start" />
+                    {self && message.readByOthers !== undefined && shareable && !message.deleted && !message.threadShare && (
+                      <ChatReadReceipt groupId={props.reactionGroupId} messageId={message.id} read={message.readByOthers}
+                        members={members} interactive={props.readersEnabled === true && !sharing}
+                        placement={message.threadRootId ? 'inline' : 'bubble-corner'} />
+                    )}
                     {actions}
                   </div>
                 </div>

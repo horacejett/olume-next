@@ -222,6 +222,7 @@ export interface BotGroupMemberView {
 
 export interface BotGroupMessageView {
   serverSequence?: string;
+  readByOthers?: boolean;
   /** Server tombstone; it cannot anchor a runtime failure notice. */
   deleted?: boolean;
   isSelf?: boolean;
@@ -568,6 +569,7 @@ export interface BotGroupSummary {
   notificationModeInherited?: boolean;
   supportsMemberAvatar?: boolean;
   supportsGroupAvatar?: boolean;
+  supportsMessageReaders?: boolean;
   avatarUrl?: string | null;
   supportsMemberInvites?: boolean;
   allowMemberInvites?: boolean;
@@ -927,6 +929,14 @@ export interface ChatGroupThreadListPage {
 }
 /** One reacting actor. `name` is null when the group has no member record for it. */
 export interface ChatReactor { actorId: string; name: string | null; isSelf: boolean; formerMember: boolean }
+export interface BotGroupMessageReader { actorId: string; name: string | null; readAt: number | null; formerMember: boolean }
+export interface BotGroupMessageReaders {
+  messageId: string;
+  eligibleCount: number;
+  readCount: number;
+  listed: boolean;
+  readers: BotGroupMessageReader[];
+}
 export interface ChatInvitePreview {
   joinScope?: BotGroupJoinScope;
   joinVerification?: BotGroupJoinVerification;
@@ -988,6 +998,7 @@ export interface ChatServerApi {
   shareToMain(input: { groupId: string; messageId: string }): Promise<ChatServerResult<{ messageId: string | null; alreadyShared: boolean }>>;
   react(input: { groupId: string; messageId: string; emoji: string; present: boolean }): Promise<ChatServerResult<Record<never, never>>>;
   /** Read-only: who added one emoji to a message. Names use the group member projection. */
+  readers(input: { groupId: string; messageId: string }): Promise<ChatServerResult<{ readers: BotGroupMessageReaders }>>;
   reactors(input: { groupId: string; messageId: string; emoji: string }): Promise<ChatServerResult<{ reactors: ChatReactor[] }>>;
   createInvite(input: { groupId: string; clientId: string }): Promise<ChatServerResult<{ link: string; expiresAt: string | null; reusable?: boolean }>>;
   revokeInvite(input: { groupId: string; link: string; clientId: string }): Promise<ChatServerResult<{ revoked: true }>>;

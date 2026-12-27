@@ -113,6 +113,7 @@
     "./chatConversationList": "./src/chatConversationList.ts",
     "./botGroupChat": "./src/botGroupChat.ts",
     "./botGroupMentions": "./src/botGroupMentions.ts",
+    "./chat-read-receipts": "./src/chatReadReceipts.ts",
     "./botGroupPresentation": "./src/botGroupPresentation.ts",
     "./botDelegation": "./src/botDelegation.ts",
     "./bot-deliverable": "./src/botDeliverable.ts",

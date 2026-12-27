@@ -1180,6 +1180,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
                   shareScope={shareScope}
                   sharing={sharing}
                   reactionGroupId={group.serverBacked ? group.id : undefined}
+                  readersEnabled={group.supportsMessageReaders}
                   reactionRevision={messageReactionRevision(group, message.id)}
                   readOnly={Boolean(group.archived || group.dissolvedAt)}
                   quoteDisplay={quoteDisplays.get(message.id)?.display}
