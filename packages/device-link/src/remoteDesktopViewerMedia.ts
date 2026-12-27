@@ -19,6 +19,9 @@ import type { DesktopIceServer } from "./remoteDesktopIceConfig.js";
 export class RemoteDesktopViewerMedia {
   private attempt: string | null = null;
   private generation = 0;
+  private revision = 0;
+  private awaitingFrame = false;
+  private lastConfig: { id: string; lease: string } | null = null;
   constructor(
     private readonly deps: {
       request: DesktopViewerRequest;
@@ -36,14 +39,43 @@ export class RemoteDesktopViewerMedia {
     },
   ) {}
   reset(): void {
+    this.retireAttempt();
+    this.revision = 0;
+    this.awaitingFrame = false;
+    this.lastConfig = null;
+  }
+  retireAttempt(): void {
     this.generation++;
     this.attempt = null;
   }
   matches(attempt: unknown): boolean {
-    return attempt === this.attempt;
+    return this.attempt !== null && attempt === this.attempt;
   }
   get attemptId(): string | undefined {
     return this.attempt ?? undefined;
+  }
+  get displayRevision(): number {
+    return this.revision;
+  }
+  get waitingForDisplay(): boolean {
+    return this.awaitingFrame;
+  }
+  displayChanged(videoKept?: boolean): void {
+    this.revision++;
+    this.awaitingFrame = !videoKept;
+    if (!videoKept) this.retireAttempt();
+  }
+  screenshotPresented(revision: unknown): boolean {
+    if ((revision ?? 0) !== this.revision) return false;
+    this.awaitingFrame = false;
+    return true;
+  }
+  streaming(attemptId: unknown): boolean {
+    const attempt = this.attempt;
+    if (attemptId === undefined) return this.revision === 0;
+    if (!attempt || attempt !== attemptId) return false;
+    this.awaitingFrame = false;
+    return true;
   }
   async handle(message: Record<string, unknown>): Promise<boolean> {
     if (!["iceConfig", "offer", "ice"].includes(String(message.type)))
@@ -57,6 +89,15 @@ export class RemoteDesktopViewerMedia {
       return true;
     const epoch = this.generation;
     const attempt = message.attemptId;
+    if (message.type === "iceConfig") {
+      if (this.lastConfig?.id === attempt && this.lastConfig.lease === current.lease.lease)
+        return true;
+      this.lastConfig = { id: attempt, lease: current.lease.lease };
+    }
+    // Legacy viewers can offer without ICE setup. After a display switch
+    // require a fresh configuration before accepting a new offer.
+    if (this.revision && message.type === "offer" && this.attempt !== attempt)
+      return true;
     if (message.type !== "ice") {
       this.attempt = attempt;
       this.deps.onAttempt?.(attempt);
