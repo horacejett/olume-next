@@ -69,7 +69,7 @@ test("独立 BOT 入口使用行级库，审批关闭不改变受保护的旧链
   expect(JSON.stringify(await final.guest(room + "/snapshot")).match(/member\.joined/g)).toHaveLength(1);
 });
 
-test.skipIf(!source)("v206 移动端申请撤回、桌面管理原入口与独立 BOT 行级库 HTTP 互通", async () => {
+async function groupClients() {
   const dir = path.join(process.cwd(), ".codex-audit");
   await mkdir(dir, { recursive: true });
   const buildDir = await mkdtemp(path.join(dir, "join-consumer-"));
@@ -78,7 +78,7 @@ test.skipIf(!source)("v206 移动端申请撤回、桌面管理原入口与独�
     stdin: {
       loader: "ts", resolveDir: source,
       contents: `
-        export { createChatGroupManagement } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
+        export { createChatGroupManagement, chatGroupCapabilities } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
         export { createChatServerClient } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerClient.ts"))};
       `,
     },
@@ -86,7 +86,11 @@ test.skipIf(!source)("v206 移动端申请撤回、桌面管理原入口与独�
   });
   const file = path.join(buildDir, "consumer.mjs");
   await writeFile(file, built.outputFiles[0]!.text);
-  const { createChatGroupManagement, createChatServerClient } = await import(file);
+  return import(file);
+}
+
+test.skipIf(!source)("v206 移动端申请撤回、桌面管理原入口与独立 BOT 行级库 HTTP 互通", async () => {
+  const { createChatGroupManagement, createChatServerClient } = await groupClients();
   const { host, guest, id, room, human, token } = await workerFixture();
   const info = await host<{ capabilities: { groupJoinControl?: number } }>("/me");
   const snapshot = () => host(room + "/snapshot");
@@ -109,3 +113,48 @@ test.skipIf(!source)("v206 移动端申请撤回、桌面管理原入口与独�
   await desktop.manage(id, { type: "decideJoinRequest", requestId: next.requestId, decision: "approve" });
   expect(await mobile.previewInvite(token)).toMatchObject({ joined: true, pendingRequest: null });
 }, 30_000);
+
+test.skipIf(!source).each(["desktop", "mobile"])(
+  "v206 %s 原入口一次请求完成转让退群，重启后新群主一次请求解散并仅隐藏本人列表",
+  async (platform) => {
+    const { createChatGroupManagement, createChatServerClient, chatGroupCapabilities } = await groupClients();
+    const { host, guest, id, room, human, token, close, open } = await workerFixture();
+    await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+    const other = (await guest<{ actor: { id: string } }>("/me")).actor.id;
+    const writes: { route: string; body: unknown }[] = [];
+    async function clients(call: typeof host, self: string) {
+      const request = async (route: string, method?: string, body?: unknown, actor?: string) => {
+        if (method === "POST") writes.push({ route, body });
+        return call(route, method, body, actor);
+      };
+      const snapshot = () => request(room + "/snapshot");
+      const caps = chatGroupCapabilities(await request("/me"));
+      const desktop = createChatGroupManagement({
+        request, selfId: () => self, snapshot, recentSnapshot: snapshot, capabilities: () => caps,
+      });
+      return { desktop, mobile: createChatServerClient(request) };
+    }
+    const owner = await clients(host, human);
+    if (platform === "mobile") await owner.mobile.leave(id, randomUUID(), other);
+    else await owner.desktop.manage(id, { type: "member", action: "leave", actorId: human, transferToActorId: other });
+    expect(writes).toMatchObject([{
+      route: room + "/members", body: { actorId: human, action: "leave", transferOwnerTo: other },
+    }]);
+    await close();
+    const resumed = await open();
+    await expect(resumed.host(room + "/snapshot")).rejects.toThrow("NOT_MEMBER");
+    const snapshot = await resumed.guest<{ room: { revision: number } }>(room + "/snapshot");
+    const next = await clients(resumed.guest, other);
+    const expectedRevision = snapshot.room.revision;
+    if (platform === "mobile") await next.mobile.dissolve(id, expectedRevision, randomUUID());
+    else await next.desktop.manage(id, { type: "dissolve", expectedRevision });
+    expect(writes.slice(1)).toMatchObject([{
+      route: room + "/dissolve", body: { expectedRevision, hideFromList: true },
+    }]);
+    await resumed.close();
+    const final = await open();
+    expect(await final.guest("/conversation-list-state")).toEqual([{ conversationId: id, revision: 1, hidden: true }]);
+    expect(await final.host("/conversation-list-state")).toEqual([]);
+    await expect(final.guest(room + "/snapshot")).resolves.toMatchObject({ room: { archived: true, dissolved_by: other } });
+  }, 30_000,
+);

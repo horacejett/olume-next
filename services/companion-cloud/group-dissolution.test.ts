@@ -527,3 +527,32 @@ test("Given 已发布附件及未完成上传 When 解散 Then 历史下载保�
     ).data.error.code,
   ).toBe("GROUP_DISSOLVED");
 });
+
+test("解散并隐藏仅影响当前群主的个人列表，版本冲突、错误参数或非群主请求不应提前隐藏", async () => {
+  const { h, room, guest } = await guestFixture();
+  const route = `/conversations/${room}`;
+  await h.call(route + "/transfer", "POST", { operationId: randomUUID(), actorId: guest });
+  const expectedRevision = await revision(h, room);
+  const body = { operationId: randomUUID(), expectedRevision, hideFromList: true };
+  const post = (input: unknown) => h.call(route + "/dissolve", "POST", input, undefined, "two:a");
+  const list = (token: string) => h.call("/conversation-list-state", "GET", undefined, undefined, token);
+  expect((await h.call(route + "/dissolve", "POST", body)).status).toBe(403);
+  expect((await post({ ...body, hideFromList: "true" })).status).toBe(400);
+  expect((await post({ ...body, expectedRevision: expectedRevision + 1 })).status).toBe(409);
+  expect((await list("two:a")).data).toEqual([]);
+  expect(await revision(h, room)).toBe(expectedRevision);
+  const listState = { conversationId: room, hidden: true, revision: 1 };
+  const result = await post(body);
+  expect(result).toMatchObject({ status: 200, data: { dissolvedBy: guest, listState } });
+  expect(await post(body)).toEqual(result);
+  expect((await list("one:a")).data).toEqual([]);
+  expect((await list("two:a")).data).toEqual([listState]);
+  const events = await h.call(`/changes?scope=conversation:${room}&after=0`);
+  expect(events.status).toBe(200);
+  expect(JSON.stringify(events.data)).not.toContain("listState");
+  const unhide = { operationId: randomUUID(), hidden: false, expectedRevision: 1 };
+  expect((await h.call(route + "/list-state", "POST", unhide, undefined, "two:a")).status).toBe(200);
+  expect(await post(body)).toEqual(result);
+  expect((await list("two:a")).data).toEqual([{ ...listState, hidden: false, revision: 2 }]);
+  validateState(await read(h));
+});

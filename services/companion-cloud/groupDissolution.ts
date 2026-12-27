@@ -18,8 +18,9 @@ export function validateDissolutionRequest(
   requireGroupManager(room, actor, true);
   requireValue(
     Object.keys(body).every((key) =>
-      ["operationId", "expectedRevision"].includes(key),
+      ["operationId", "expectedRevision", "hideFromList"].includes(key),
     ) &&
+      (body.hideFromList === undefined || typeof body.hideFromList === "boolean") &&
       Number.isSafeInteger(body.expectedRevision) &&
       Number(body.expectedRevision) > 0,
   );

@@ -570,6 +570,29 @@ export function createModel(
       if (departed.has(invite.inviterId))
         invite.revokedAt ??= new Date(now()).toISOString();
   }
+  function finishMembershipChange(
+    state: State,
+    host: Owner,
+    group: GroupRoom,
+    actorId: string,
+    joinedBeforeDeparture?: ReadonlySet<string>,
+  ) {
+    if (joinedBeforeDeparture)
+      retireDepartedMembers(state, host, group, joinedBeforeDeparture);
+    groupRounds(state).maintain(host, group);
+    plans(state).maintain(host, group);
+    notice(host, group, "membership.changed", actorId, {});
+  }
+  function updatePersonalList(
+    caller: Owner,
+    roomId: string,
+    input: { hidden: boolean; expectedRevision: number },
+  ) {
+    const { row, changed } = setConversationListState(caller, roomId, input);
+    if (changed)
+      event(caller, `actor:${caller.human.id}`, "conversation.list.changed", roomId, row);
+    return row;
+  }
   function actorRooms(state: State, account: Owner, actorId: string) {
     const ownerKey = store.ownerKeyForHuman(account.human.id);
     if (!ownerKey) return [];
@@ -1189,6 +1212,36 @@ export function createModel(
         ((method === "POST" && route === "/conversations") || (method === "PATCH" && parts.length === 2))) {
       requireValue(false, 409, "JOIN_POLICY_READ_ONLY", { message: "当前无法更改入群审核规则。" });
     }
+    if (
+      parts.length === 3 && parts[2] === "members" &&
+      method === "POST" && b.transferOwnerTo !== undefined
+    ) {
+      requireValue(readAccountAuthorization, 501, "UNSUPPORTED_CAPABILITY");
+      requireValue(
+        b.action === "leave" && Object.keys(b).every((key) =>
+          ["operationId", "actorId", "action", "transferOwnerTo"].includes(key),
+        ),
+      );
+      // 退群后不能再查询群数据。回执只保存在申请人名下，重复提交只返回原版本号。
+      return write(ctx, (caller, a, state) => {
+        requireValue(a.kind === "human" && a.id === b.actorId, 403, "PERMISSION_DENIED");
+        return once(caller, a, route, b, () => {
+          const host = roomOwner(state, ctx.principal, a, parts[1]!);
+          const group = room(host, parts[1]!);
+          requireValue(group.kind === "group", 404, "CONVERSATION_NOT_FOUND");
+          requireRoomAccess(host, group, a, true);
+          requireGroupManager(group, a, true);
+          const target = ownershipTarget(state, host, group, a, { actorId: b.transferOwnerTo });
+          const joined = new Set(roomMemberIds(host, group));
+          transferOwnership(group, a, target, ctx.principal.region, readAccountAuthorization, new Date(now()).toISOString());
+          changeGroupMember(host, group, a, { actorId: a.id, action: "leave" }, a, caller);
+          finishMembershipChange(state, host, group, a.id, joined);
+          const result = { revision: group.revision };
+          notice(host, group, "conversation.updated", group.id, result);
+          return result;
+        });
+      });
+    }
     if (parts[2] === "join-requests" && parts[3] === "mine" && parts.length === 4 && method === "DELETE") {
       requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
       inviteBody(b, ["operationId"]);
@@ -1370,7 +1423,7 @@ export function createModel(
       }
       if (parts.length === 3 && parts[2] === "dissolve" && method === "POST") {
         requireValue(r.kind === "group", 404, "CONVERSATION_NOT_FOUND");
-        return writeRoom(ctx, r.id, (o, a) => {
+        return writeRoom(ctx, r.id, (o, a, state) => {
           const group = room(o, r.id) as GroupRoom;
           validateDissolutionRequest(group, a, b);
           return once(o, a, route, b, () => {
@@ -1383,6 +1436,16 @@ export function createModel(
             groupRounds(state).cancel(o, group);
             plans(state).maintain(o, group);
             notice(o, group, "conversation.updated", group.id, result);
+            if (b.hideFromList === true) {
+              // 群主可能来自其他账户，隐藏仅作用于其本人，不能跟随群事件广播。
+              const caller = owner(state, ctx.principal);
+              requireValue(caller.human.id === a.id, 403, "PERMISSION_DENIED");
+              const listState = updatePersonalList(caller, group.id, {
+                hidden: true,
+                expectedRevision: caller.conversationList?.[group.id]?.revision ?? 0,
+              });
+              return { ...result, listState };
+            }
             return result;
           });
         });
@@ -1661,11 +1724,10 @@ export function createModel(
                 identity.owner,
                 identity.owner === o ? undefined : keyOf(ctx.principal),
               );
-              if (target.kind === "human" && changed.state !== "joined")
-                retireDepartedMembers(state, o, r, joined);
-              groupRounds(state).maintain(o, r);
-              plans(state).maintain(o, r);
-              notice(o, r, "membership.changed", changed.actorId, {});
+              finishMembershipChange(
+                state, o, r, changed.actorId,
+                target.kind === "human" && changed.state !== "joined" ? joined : undefined,
+              );
               return members(o, r, state, caller).find(
                 (m) => m.id === changed.actorId,
               );
@@ -2525,6 +2587,8 @@ export function createModel(
           directRoomClaim: true,
           conversationListStateVersion: 1,
           groupLifecycleVersion: 1,
+          groupDissolveHide: 1,
+          ...(readAccountAuthorization ? { groupOwnerTransferLeave: 1 } : {}),
           groupThreadIndex: 1,
           ...(joinControl ? { groupJoinControl: 1 } : {}),
           ...(joinReadOnly ? { groupJoinControlReadOnly: 1 } : {}),
@@ -2552,18 +2616,9 @@ export function createModel(
           "CONVERSATION_NOT_FOUND",
         );
         // 代演身份不改变个人列表归属；回执与事件都绑定账号的真人。
-        return once(caller, caller.human, route, b, () => {
-          const { row, changed } = setConversationListState(caller, roomId, b);
-          if (changed)
-            event(
-              caller,
-              `actor:${caller.human.id}`,
-              "conversation.list.changed",
-              roomId,
-              row,
-            );
-          return row;
-        });
+        return once(caller, caller.human, route, b, () =>
+          updatePersonalList(caller, roomId, b),
+        );
       });
     }
     if (parts[0] === "invite-links" && method === "POST") {

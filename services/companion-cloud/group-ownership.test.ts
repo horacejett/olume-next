@@ -560,3 +560,71 @@ test("Given 旧主附件和下载票据 When 转让并离群 Then 新主能读�
     ).text(),
   ).toBe("hello");
 });
+
+test("转让并退群同一次提交撤销原群主和关联 BOT 权限，竞争和重启重放只返回原回执", async () => {
+  const { h, room, human, guest, bot, token } = await guestFixture();
+  await guestPost(h, room, bot);
+  const before = await current(h, room);
+  const route = `/conversations/${room}/members`;
+  const body = { operationId: randomUUID(), actorId: human, action: "leave", transferOwnerTo: guest };
+  const [first, second] = await Promise.all([h.call(route, "POST", body), h.call(route, "POST", body)]);
+  expect(first).toEqual({ status: 200, data: { revision: before.revision + 2 } });
+  expect(second).toEqual(first);
+  const after = await current(h, room);
+  expect(after.members.filter((m) => m.state === "joined")).toMatchObject([{ actorId: guest, role: "owner" }]);
+  for (const actorId of [human, bot])
+    expect(after.members.find((m) => m.actorId === actorId)).toMatchObject({ state: "left" });
+  expect((await guestClaim(h, bot)).data.execution).toBeNull();
+  expect((await h.call("/invite-links/preview", "POST", { token })).status).toBe(409);
+  expect((await patch(h, room, after.revision)).status).toBe(403);
+  expect((await patch(h, room, after.revision, "two:a")).status).toBe(200);
+  await h.close();
+  const resumed = await harness(h.root);
+  expect(await resumed.call(route, "POST", body)).toEqual(first);
+  const conflict = await resumed.call(route, "POST", { ...body, transferOwnerTo: human });
+  expect(conflict.data.error.code).toBe("OPERATION_CONFLICT");
+  expect((await current(resumed, room)).revision).toBe(after.revision + 1);
+  resumed.revoked.add("one:a");
+  expect((await resumed.call(route, "POST", body)).status).toBe(401);
+  validateState(await read(resumed));
+});
+
+test("转让并退群拒绝代退、错误目标和已停用用户，不可部分变更群角色", async () => {
+  let active = true;
+  const { h, room, human, guest, bot } = await guestFixture({
+    readAccountAuthorization: ({ ownerId }) => ({ active: ownerId !== "two" || active, generation: 1 }),
+  });
+  const before = await current(h, room);
+  const leave = (target: string, actor = human, token = "one:a", extra = {}) =>
+    change(h, room, actor, "leave", token, { transferOwnerTo: target, ...extra });
+  expect((await leave(human, guest, "two:a")).data.error.code).toBe("OWNER_REQUIRED");
+  expect((await leave(guest, guest)).status).toBe(403);
+  expect((await leave(human)).data.error.code).toBe("INVALID_TRANSFER_TARGET");
+  expect((await leave(randomUUID())).status).toBe(404);
+  expect((await leave(bot)).data.error.code).toBe("HUMAN_OWNER_REQUIRED");
+  expect((await leave(guest, human, "one:a", { role: "admin" })).status).toBe(400);
+  active = false;
+  expect((await leave(guest)).data.error.code).toBe("MEMBER_UNAVAILABLE");
+  expect(await current(h, room)).toEqual(before);
+  await h.close();
+  const noBridge = await harness(h.root, { readAccountAuthorization: undefined });
+  expect((await noBridge.call("/me")).data).not.toHaveProperty("capabilities.groupOwnerTransferLeave");
+  expect((await change(noBridge, room, human, "leave", "one:a", { transferOwnerTo: guest })).status).toBe(501);
+  expect(await current(noBridge, room)).toEqual(before);
+});
+
+test("外部群主转回原宿主并退出，回执归属申请人，不能再读取群快照", async () => {
+  const { h, room, human, guest } = await guestFixture();
+  expect((await transfer(h, room, guest)).status).toBe(200);
+  const input = { operationId: randomUUID(), transferOwnerTo: human };
+  const leave = () => change(h, room, guest, "leave", "two:a", input);
+  const result = await leave();
+  expect(result.status).toBe(200);
+  expect(await leave()).toEqual(result);
+  const after = await current(h, room);
+  expect(after.members.find((m) => m.actorId === human)).toMatchObject({ role: "owner", state: "joined" });
+  expect(after.members.find((m) => m.actorId === guest)).toMatchObject({ role: "member", state: "left" });
+  const snapshot = await h.call(`/conversations/${room}/snapshot`, "GET", undefined, undefined, "two:a");
+  expect([403, 404]).toContain(snapshot.status);
+  validateState(await read(h));
+});
