@@ -11181,6 +11181,9 @@
         "attachments": "{{name}} 等 {{total}} 个附件"
       },
       "timeline": {
+        "lockTopic": "锁定话题",
+        "unlockTopic": "解锁话题",
+        "lockTopicFailed": "更新话题锁定状态失败。",
         "loadEarlier": "查看更早的消息",
         "loadEarlierFailed": "更早的消息没能加载，请再试一次",
         "emptyTitle": "群里还没有消息",
@@ -11226,6 +11229,8 @@
         }
       },
       "settings": {
+        "allowMemberMentionAll": "允许所有成员 @所有人",
+        "allowMentionAllBots": "允许 @所有 BOT",
         "open": "群设置",
         "title": "群设置",
         "members": "成员",
@@ -11491,6 +11496,17 @@
         "copyFailed": "复制失败，请选中链接手动复制。",
         "createDescription": "BOT 可以选，也可以先建群，再邀请朋友加入。",
         "settings": {
+          "topicMode": "话题模式",
+          "topicModeSwitchTitle": "切换为话题模式？",
+          "topicModeSwitchHint": "切换后，每条新消息将开启一个话题。BOT 只回复被 @ 的消息。你可以随时在群设置中更改。",
+          "topicModeSwitchConfirm": "切为话题模式",
+          "topicPostPermission": "谁可以发布新话题",
+          "topicPostPermissionAll": "所有成员",
+          "topicPostPermissionManagers": "仅群主和管理员",
+          "topicPostSlowmode": "发帖间隔",
+          "topicReplySlowmode": "回复间隔",
+          "messageSlowmode": "发言间隔",
+          "botReplyInThread": "BOT 在话题中回复",
           "slowmodeOff": "关闭",
           "slowmodeSeconds": "{{count}} 秒",
           "slowmodeMinutes": "{{count}} 分钟",

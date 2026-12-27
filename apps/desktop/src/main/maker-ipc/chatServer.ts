@@ -1,5 +1,5 @@
 import { formatGroupTaskName } from './groupTaskNaming.js';
-import { normalizeBotGroupTopicTitle, resolveBotGroupEffectiveThreadRootId, normalizeBotGroupSlowmodeSeconds, canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
+import { canLockBotGroupTopic, readBotGroupChatModeChangeEvent, BOT_GROUP_SLOWMODE_MAX_SECONDS, normalizeBotGroupTopicTitle, resolveBotGroupEffectiveThreadRootId, normalizeBotGroupSlowmodeSeconds, canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
 import { createOthersReadOverlay, isReadByOthers, parseReadReceiptFrame, type OthersReadEntries } from '@cindy/maker-shared/chat-read-receipts';
 import { createMessageReaders } from './chatServerMessageReaders.js';
 import { notificationPreview } from '../notificationPreview.js';
@@ -80,6 +80,8 @@ export interface Member { id: string; kind: 'human' | 'bot' | 'integration'; nam
   displayName: string; avatar: string | null; groupAvatar?: string | null; defaultAvatarUrl?: string | null; nickname: string | null; ownerActorId: string; ownerName: string;
   guestAccess: 'none' | 'chat' | 'tools'; accessRevision: number }
 interface Message {
+  locked?: boolean; lockedAt?: string | null; lockedBy?: string | null; entryMode?: 'standard' | 'topic';
+  locked_at?: string | null; locked_by?: string | null; entry_mode?: 'standard' | 'topic';
   title?: string | null;
   id: string; seq: string; authorId: string; replyCount?: number; reactions?: Array<{ emoji: string; count: number; me: boolean }>; author: { kind: string; name: string };
   content: Array<{ type: string; text?: string; fallback?: string; namespace?: string; schemaRevision?: number; data?: Record<string, unknown>; mediaId?: string; caption?: string }>;
@@ -88,6 +90,8 @@ interface Message {
   mentions?: string[];
 }
 interface Room {
+  allow_member_mention_all?: boolean; allow_mention_all_bots?: boolean; bot_reply_in_thread?: boolean;
+  topic_post_permission?: 'all' | 'managers'; chat_mode_changed_seq?: string;
   slowmode_seconds?: number; topic_post_slowmode_seconds?: number;
   member_invite_permission?: BotGroupInvitePermission; allow_member_invites?: boolean;
   avatar?: string | null;
@@ -415,6 +419,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let supportsNotificationSettings = false;
   let supportsMemberAvatar = false;
   let supportsGroupAvatar = false;
+  let supportsMemberMentionAll = false;
+  let supportsMentionAudiences = false;
+  let supportsBotReplyInThread = false;
+  let supportsTopicMode = false;
+  let supportsTopicLock = false;
   let supportsSlowmode = false;
   let supportsMessageReaders = false;
   const othersRead = createOthersReadOverlay();
@@ -882,7 +891,9 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!current()) return;
       profiles = localProfiles;
       if (settings && cloudSync === previousSync) cloudSync = settings;
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupAvatar?: number; messageReaders?: number; groupSlowmode?: number; groupMemberInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupAvatar?: number; messageReaders?: number; groupSlowmode?: number;
+        groupTopicMode?: number; groupTopicLock?: number; groupBotReplyInThread?: number;
+        groupMemberMentionAll?: number; groupMentionAudiences?: number; groupMemberInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsOwnerTransferLeave = me.capabilities?.groupOwnerTransferLeave === 1;
       supportsDissolveHide = me.capabilities?.groupDissolveHide === 1;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
@@ -892,6 +903,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       supportsNotificationSettings = me.capabilities?.groupNotificationSettings === 1;
       supportsMemberAvatar = me.capabilities?.groupMemberAvatar === 1;
       supportsGroupAvatar = me.capabilities?.groupAvatar === 1;
+      supportsMemberMentionAll = me.capabilities?.groupMemberMentionAll === 1;
+      supportsMentionAudiences = me.capabilities?.groupMentionAudiences === 1;
+      supportsBotReplyInThread = me.capabilities?.groupBotReplyInThread === 1;
+      supportsTopicMode = me.capabilities?.groupTopicMode === 1;
+      supportsTopicLock = me.capabilities?.groupTopicLock === 1;
       supportsSlowmode = me.capabilities?.groupSlowmode === 1;
       supportsMessageReaders = me.capabilities?.messageReaders === 1;
       supportsMemberInvites = supportsJoinControl && !groupJoinControlReadOnly && me.capabilities?.groupMemberInvites === 1;
@@ -1301,15 +1317,17 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const actor = actors.find(a => a.id === actorId && a.kind === 'bot');
     return profiles.find(p => p.id === actor?.externalId && !localOnly(p.id));
   }
-  function messageView(m: Message, members: Member[]): BotGroupMessageView {
+  function messageView(m: Message, members: Member[], roomChatMode?: Room['chat_mode']): BotGroupMessageView {
     // Only the server-owned origin establishes a system event. A user-supplied
     // card with the same namespace must remain an ordinary chat message.
     if (m.origin === 'system') {
+      const chatModeChange = !m.deleted && m.threadRootId === null ? readBotGroupChatModeChangeEvent(m) : null;
       const joined = !m.deleted && m.threadRootId === null ? m.content.find(b => b.type === 'card' &&
         b.namespace === 'cindy.membership' && b.schemaRevision === 1 && b.data?.type === 'member.joined' &&
         id.safeParse(b.data.actorId).success && typeof b.data.displayName === 'string' && b.data.displayName.trim()) : undefined;
       return { id: m.id, sequence: Number(m.seq), serverSequence: m.seq, kind: 'notice', authorKind: 'system', isSelf: false,
-        authorBotId: null, authorName: joined ? String(joined.data!.displayName) : '', content: displayText(m),
+        authorBotId: null, authorName: joined ? String(joined.data!.displayName) : (chatModeChange?.actorName ?? ''), content: displayText(m),
+        ...(chatModeChange ? { chatModeChange } : {}),
         threadRootId: m.threadRootId, replyCount: 0, reactions: [], mentions: { all: false, botIds: [] },
         noticeCode: joined ? 'member-joined' : null, planId: null, files: [], attachments: [], createdAt: Date.parse(m.createdAt) };
     }
@@ -1332,7 +1350,23 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       planId: null, files: [], attachments: [], createdAt: Date.parse(m.createdAt) };
     const quote = m.deleted || planCard ? null : readBotGroupQuote(m.content);
     const task = m.deleted || planCard ? null : taskCardOf(m);
+    const topicTitle = !m.deleted && m.threadRootId === null ? normalizeBotGroupTopicTitle(m.title) : null;
+    const rawEntryMode = m.entryMode ?? m.entry_mode;
+    const entryMode = m.threadRootId === null && (rawEntryMode === 'standard' || rawEntryMode === 'topic') ? rawEntryMode : undefined;
+    const locked = m.threadRootId === null && m.locked === true;
+    const rawLockedAt = m.lockedAt ?? m.locked_at;
+    const rawLockedBy = m.lockedBy ?? m.locked_by;
+    const lockedAt = locked && typeof rawLockedAt === 'string' && Number.isFinite(Date.parse(rawLockedAt)) ? Date.parse(rawLockedAt) : null;
+    const lockedBy = locked && typeof rawLockedBy === 'string' && rawLockedBy.trim() ? rawLockedBy.trim() : null;
+    const canLock = canLockBotGroupTopic({
+      supportsTopicLock, chatMode: roomChatMode, viewerRole: members.find(item => item.id === selfId)?.role,
+      threadRootId: m.threadRootId,
+      messageAuthorKind: m.author.kind === 'human' || m.author.kind === 'bot' || m.author.kind === 'integration' ? m.author.kind : null,
+      messageOrigin: m.origin, deleted: m.deleted, locked,
+    });
     return { id: m.id, sequence: Number(m.seq), serverSequence: m.seq, deleted: m.deleted, kind: planCard ? 'plan' : 'message', authorKind: legacy?.authorKind === 'system' ? 'system' : m.author.kind === 'human' ? 'user' : 'bot',
+      ...(topicTitle ? { title: topicTitle } : {}), ...(entryMode ? { entryMode } : {}),
+      ...(locked ? { locked, lockedAt, lockedBy } : {}), ...(canLock ? { canLock } : {}),
       isSelf: m.authorId === selfId, threadRootId: m.threadRootId, replyCount: m.replyCount ?? 0, reactions: m.reactions ?? [], ...(quote ? { quote } : {}), ...(task ? { task } : {}),
       authorBotId: localBot(m.authorId)?.id ?? m.authorId, authorName: legacy?.authorKind === 'system' && typeof legacy.authorName === 'string' ? legacy.authorName : member ? memberName(member) : m.author.name, content: displayText(m),
       mentions: { all: false, botIds: [] }, noticeCode: null, planId: typeof planCard?.data?.planId === 'string' ? planCard.data.planId : null, files: [], attachments: [], createdAt: Date.parse(m.createdAt) };
@@ -1435,7 +1469,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   }
   async function messageViews(roomId: string, messages: Message[], members: Member[]) {
     return messages.map(message => {
-      const view = messageView(message, members);
+      const view = messageView(message, members, snapshots.get(roomId)?.value.room.chat_mode);
       for (const block of message.content) if (!message.deleted && block.type === 'media' && block.mediaId) {
         const placeholder = (state: 'loading' | 'unavailable'): BotGroupAttachment => ({ id: block.mediaId!, name: attachmentName(block),
           category: 'file', mimeType: '', size: 0, url: null, path: null, state });
@@ -1624,7 +1658,15 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       ...(supportsNotificationSettings && s.reads ? chatGroupNotificationPreference(s.room, mainRead) : {}),
       ...(unread ? { serverUnread: { count: Math.min(99, unread.length), mentioned: unread.some(m => isUnreadGroupMentionForSelf(m, selfId)) } } : {}),
       ...(supportsMessageReaders ? { supportsMessageReaders: true } : {}),
-      ...(s.room.chat_mode === 'topic' ? { chatMode: 'topic' as const } : {}),
+      ...(supportsMemberMentionAll ? { supportsMemberMentionAll: true, allowMemberMentionAll: s.room.allow_member_mention_all === true } : {}),
+      ...(supportsMentionAudiences ? { supportsMentionAudiences: true, allowMentionAllBots: s.room.allow_mention_all_bots === true } : {}),
+      ...(supportsBotReplyInThread ? { supportsBotReplyInThread: true, botReplyInThread: s.room.bot_reply_in_thread === true } : {}),
+      ...(supportsTopicLock ? { supportsTopicLock: true } : {}),
+      ...(supportsTopicMode || s.room.chat_mode === 'topic' ? {
+        supportsTopicMode, chatMode: s.room.chat_mode ?? 'standard',
+        topicPostPermission: s.room.topic_post_permission ?? 'all',
+        ...(s.room.chat_mode_changed_seq ? { chatModeChangedSeq: s.room.chat_mode_changed_seq } : {}),
+      } : {}),
       ...(supportsSlowmode ? {
         supportsSlowmode: true,
         slowmodeSeconds: normalizeBotGroupSlowmodeSeconds(s.room.slowmode_seconds),
@@ -2654,6 +2696,21 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     : undefined;
   timer?.unref(); heartbeat?.unref();
   const stopConnectivityWatch = config.baseUrl ? deps.watchConnectivity?.(connectivityChanged) : undefined;
+  const postInterval = z.number().int().min(0).max(BOT_GROUP_SLOWMODE_MAX_SECONDS).optional();
+  const groupRules = z.object({
+    chatMode: z.enum(['standard', 'topic']).optional(),
+    topicPostPermission: z.enum(['all', 'managers']).optional(),
+    botReplyInThread: z.boolean().optional(),
+    slowmodeSeconds: postInterval, topicPostSlowmodeSeconds: postInterval,
+    allowMemberMentionAll: z.boolean().optional(), allowMentionAllBots: z.boolean().optional(),
+  });
+  function requireGroupRules(rules: z.infer<typeof groupRules>) {
+    if (((rules.chatMode !== undefined || rules.topicPostPermission !== undefined) && !supportsTopicMode) ||
+        (rules.botReplyInThread !== undefined && !supportsBotReplyInThread) ||
+        ((rules.slowmodeSeconds !== undefined || rules.topicPostSlowmodeSeconds !== undefined) && !supportsSlowmode) ||
+        (rules.allowMemberMentionAll !== undefined && !supportsMemberMentionAll) ||
+        (rules.allowMentionAllBots !== undefined && !supportsMentionAudiences)) throw new Error('CHAT_UNAVAILABLE');
+  }
   const safe = <T>(fn: () => Promise<T>): Promise<T | BotGroupFailure> => fn().catch(error => {
     deps.log?.warn('Chat group action failed', chatErrorDiagnostic(error));
     return chatGroupFailure(error instanceof z.ZodError ? new Error('INVALID_PARAMS') : error);
@@ -2747,7 +2804,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           decision: z.enum(['approve', 'reject', 'reject_and_ban']),
           reason: z.string().max(BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS).optional(),
         }).strict(),
-        z.object({ type: z.literal('update'), memberInvitePermission: z.enum(['managers_only', 'all_members']).optional(), joinVerification: z.enum(['open', 'external_approval', 'approval_required', 'closed']).optional(), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
+        z.object({ type: z.literal('lockTopic'), messageId: id, locked: z.boolean() }).strict(),
+        groupRules.extend({ type: z.literal('update'), memberInvitePermission: z.enum(['managers_only', 'all_members']).optional(), joinVerification: z.enum(['open', 'external_approval', 'approval_required', 'closed']).optional(), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
         z.object({ type: z.literal('groupAvatar'), avatar: z.discriminatedUnion('type', [
           z.object({ type: z.literal('reset') }).strict(),
           z.object({ type: z.literal('set'), data: z.instanceof(Uint8Array), mimeType: z.string() }).strict(),
@@ -2839,6 +2897,30 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         }, actorId);
         changed(target); return {};
       }
+      if (action.type === 'lockTopic') {
+        if (!supportsTopicLock) throw new Error('CHAT_UNAVAILABLE');
+        const s = await recentSnapshot(target, true);
+        const targetMessage = s.messages.find(message => message.id === action.messageId)
+          ?? await api<Message>(`/conversations/${target}/messages/${action.messageId}`);
+        const self = selfId;
+        const selfMember = s.members.find(member => member.id === self);
+        if (!canLockBotGroupTopic({
+          supportsTopicLock: true,
+          chatMode: s.room.chat_mode ?? 'standard',
+          viewerRole: selfMember?.role ?? null,
+          threadRootId: targetMessage.threadRootId,
+          messageAuthorKind: targetMessage.author.kind === 'human' || targetMessage.author.kind === 'bot' || targetMessage.author.kind === 'integration' ? targetMessage.author.kind : null,
+          messageOrigin: targetMessage.origin ?? null,
+          deleted: targetMessage.deleted,
+          locked: targetMessage.locked === true,
+        })) throw new Error('TOPIC_LOCK_FORBIDDEN');
+        await api(`/conversations/${target}/messages/${action.messageId}/lock`, 'PATCH', {
+          operationId: randomUUID(),
+          locked: action.locked,
+        }, managementActor(s));
+        changed(target); return {};
+      }
+      if (action.type === 'update') requireGroupRules(action);
       if (action.type === 'update' && action.joinVerification !== undefined && (!supportsJoinControl || groupJoinControlReadOnly)) throw new Error('CHAT_UNAVAILABLE');
       if (action.type === 'update' && action.memberInvitePermission !== undefined && !supportsMemberInvites) throw new Error('CHAT_UNAVAILABLE');
       if (action.type === 'avatar' || action.type === 'groupAvatar') {
@@ -3373,7 +3455,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       return attempt;
     },
     updateGroup: input => safe(async () => {
-      const i = z.object({ groupId: id, name: z.string().min(1).max(40).optional(), replyMode: z.enum(['all', 'mentioned']).optional(),
+      const i = groupRules.extend({ groupId: id, name: z.string().min(1).max(40).optional(), replyMode: z.enum(['all', 'mentioned']).optional(),
         speakingMode: z.enum(['auto', 'sequential']).optional(), organizerBotId: z.string().nullable().optional(), projectDir: z.string().max(4096).nullable().optional(), autoContinue: z.boolean().optional(), expectedRevision: z.number().int().positive().optional() }).parse(input);
       i.groupId = await resolveGroup(i.groupId);
       // Local only, so saved before any server read: a handoff deciding meanwhile must already see it.
@@ -3382,9 +3464,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const s = await groupSnapshot(i.groupId);
       let projectDir = i.projectDir;
       if (projectDir) { const checked = await deps.validateProjectDir?.(projectDir); if (!checked?.ok) throw new Error('INVALID_DIRECTORY'); projectDir = checked.dir; }
+      const rules = groupRules.parse(i);
+      requireGroupRules(rules);
       const organizerId = i.organizerBotId ? actors.find(a => a.externalId === i.organizerBotId)?.id ?? id.parse(i.organizerBotId) : i.organizerBotId;
-      if (i.name !== undefined || i.replyMode !== undefined || i.speakingMode !== undefined || organizerId !== undefined) await api(`/conversations/${i.groupId}`, 'PATCH', { operationId: randomUUID(), expectedRevision: i.expectedRevision ?? s.room.revision,
-        name: i.name, responseMode: i.replyMode, speakingMode: i.speakingMode, organizerId }, managementActor(s));
+      if (i.name !== undefined || i.replyMode !== undefined || i.speakingMode !== undefined || organizerId !== undefined || Object.values(rules).some(v => v !== undefined)) await api(`/conversations/${i.groupId}`, 'PATCH', { operationId: randomUUID(), expectedRevision: i.expectedRevision ?? s.room.revision,
+        name: i.name, responseMode: i.replyMode, speakingMode: i.speakingMode, organizerId, ...rules }, managementActor(s));
       if (projectDir !== undefined) workspaces().save(i.groupId, { ...workspaces().read(i.groupId) ?? { plans: {} }, projectDir });
       changed(i.groupId);
       // Turned on while a step waits for 继续: go on now rather than at the next change.

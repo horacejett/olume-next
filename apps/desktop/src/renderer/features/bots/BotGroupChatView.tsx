@@ -62,7 +62,7 @@ import { botGroupQuoteFromMessage, isBotGroupMessageQuotable, resolveBotGroupQuo
 import { useRegisterContentHeader } from '../feature-context';
 import { BotGroupAvatarStack } from './BotGroupAvatars';
 import { botGroupAttachmentScope, refreshPendingBotGroupAttachments } from './botGroupAttachments';
-import { activeBotGroupSlowmodeSeconds, resolveBotGroupSlowmodeScope } from '../../../shared/botGroupChat';
+import { activeBotGroupSlowmodeSeconds, resolveBotGroupTimelineEntryModes, resolveBotGroupSlowmodeScope } from '../../../shared/botGroupChat';
 import { BotGroupComposer } from './BotGroupComposer';
 import { BotGroupThreadHint } from './BotGroupThreadHint';
 import { ChatThreadDirectory } from './ChatThreadDirectory';
@@ -1108,6 +1108,10 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const pendingFor = (planId: string | null) =>
     planId && planPending?.planId === planId ? planPending.action : null;
   const selfViewer = group.members.find(member => member.isSelf || (group.selfActorId && member.actorId === group.selfActorId));
+  const topicMode = group.chatMode === 'topic';
+  const timelineEntryModes = resolveBotGroupTimelineEntryModes(realMessages, {
+    roomChatMode: group.chatMode, chatModeChangedSeq: group.chatModeChangedSeq,
+  });
   const mainSlowmodeScope = resolveBotGroupSlowmodeScope({ chatMode: group.chatMode, threadRootId: null });
   const mainSlowmodeSeconds = activeBotGroupSlowmodeSeconds({
     supportsSlowmode: group.supportsSlowmode,
@@ -1120,9 +1124,12 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   });
   const mainSelfLastSentAt = (() => {
     if (mainSlowmodeSeconds <= 0) return null;
+    const expectedEntryMode = mainSlowmodeScope === 'topic_post' ? 'topic' : 'standard';
     let latest = 0;
     for (const message of realMessages) {
       if (message.deleted || !message.isSelf || message.kind !== 'message' || message.threadRootId) continue;
+      const mode = timelineEntryModes.get(message.id) ?? (topicMode ? 'topic' : 'standard');
+      if (mode !== expectedEntryMode) continue;
       if (message.createdAt > latest) latest = message.createdAt;
     }
     return latest || null;

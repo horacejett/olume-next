@@ -11182,6 +11182,9 @@
         "attachments": "{{name}} 등 {{total}}개"
       },
       "timeline": {
+        "lockTopic": "토픽 잠그기",
+        "unlockTopic": "토픽 잠금 해제",
+        "lockTopicFailed": "토픽 잠금 상태를 변경할 수 없습니다.",
         "loadEarlier": "이전 메시지 보기",
         "loadEarlierFailed": "이전 메시지를 불러오지 못했습니다. 다시 시도하세요",
         "emptyTitle": "이 그룹에는 아직 메시지가 없습니다",
@@ -11227,6 +11230,8 @@
         }
       },
       "settings": {
+        "allowMemberMentionAll": "모든 멤버의 @모두 멘션 허용",
+        "allowMentionAllBots": "모든 BOT 멘션 허용",
         "open": "그룹 설정",
         "title": "그룹 설정",
         "members": "멤버",
@@ -11492,6 +11497,17 @@
         "copyFailed": "복사하지 못했습니다. 링크를 선택하여 직접 복사하세요.",
         "createDescription": "BOT를 선택하거나 먼저 그룹을 만들고 친구를 초대할 수 있어요.",
         "settings": {
+          "topicMode": "토픽 모드",
+          "topicModeSwitchTitle": "토픽 모드로 전환할까요?",
+          "topicModeSwitchHint": "대규모 그룹의 불필요한 자동 응답을 줄이기 위해 멘션 없는 응답이 @멘션 시에만 응답으로 함께 변경됩니다. 나중에 언제든 바꿀 수 있습니다.",
+          "topicModeSwitchConfirm": "토픽 모드로 전환",
+          "topicPostPermission": "새 토픽 작성 권한",
+          "topicPostPermissionAll": "모든 멤버",
+          "topicPostPermissionManagers": "소유자 및 관리자만",
+          "topicPostSlowmode": "새 토픽 작성 간격",
+          "topicReplySlowmode": "토픽 답글 간격",
+          "messageSlowmode": "메시지 슬로우 모드",
+          "botReplyInThread": "스레드에서 BOT 답장",
           "slowmodeOff": "끔",
           "slowmodeSeconds": "{{count}}초",
           "slowmodeMinutes": "{{count}}분",

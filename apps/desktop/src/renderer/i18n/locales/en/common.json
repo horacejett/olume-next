@@ -11216,6 +11216,9 @@
         "attachments": "{{name}} and others ({{total}} files)"
       },
       "timeline": {
+        "lockTopic": "Lock topic",
+        "unlockTopic": "Unlock topic",
+        "lockTopicFailed": "Could not update topic lock status.",
         "loadEarlier": "Show Earlier Messages",
         "loadEarlierFailed": "Couldn’t load earlier messages. Try again.",
         "emptyTitle": "No messages in this group yet",
@@ -11261,6 +11264,8 @@
         }
       },
       "settings": {
+        "allowMemberMentionAll": "Allow all members to @everyone",
+        "allowMentionAllBots": "Allow @all BOTs",
         "open": "Group Settings",
         "title": "Group Settings",
         "members": "Members",
@@ -11526,6 +11531,17 @@
         "copyFailed": "Could not copy. Select the link and copy it manually.",
         "createDescription": "Choose BOTs, or create the group first and invite people to join.",
         "settings": {
+          "topicMode": "Topic mode",
+          "topicModeSwitchTitle": "Switch to topic mode?",
+          "topicModeSwitchHint": "To avoid unwanted auto-replies in large groups, replies without @mentions will switch to @mentioned only. You can change this anytime in group settings.",
+          "topicModeSwitchConfirm": "Switch to topic mode",
+          "topicPostPermission": "Who can start new topics",
+          "topicPostPermissionAll": "All members",
+          "topicPostPermissionManagers": "Owner and admins only",
+          "topicPostSlowmode": "New topic slowmode",
+          "topicReplySlowmode": "Topic reply slowmode",
+          "messageSlowmode": "Message slowmode",
+          "botReplyInThread": "BOT replies in threads",
           "slowmodeOff": "Off",
           "slowmodeSeconds": "{{count}}s",
           "slowmodeMinutes": "{{count}}m",

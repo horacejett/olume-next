@@ -11181,6 +11181,9 @@
         "attachments": "{{name}} など {{total}} 件"
       },
       "timeline": {
+        "lockTopic": "トピックをロック",
+        "unlockTopic": "ロックを解除",
+        "lockTopicFailed": "トピックのロック状態を変更できませんでした。",
         "loadEarlier": "以前のメッセージを表示",
         "loadEarlierFailed": "以前のメッセージを読み込めませんでした。もう一度お試しください",
         "emptyTitle": "このグループにはまだメッセージがありません",
@@ -11226,6 +11229,8 @@
         }
       },
       "settings": {
+        "allowMemberMentionAll": "すべてのメンバーに @全員 を許可",
+        "allowMentionAllBots": "すべての BOT へのメンションを許可",
         "open": "グループの設定",
         "title": "グループの設定",
         "members": "メンバー",
@@ -11491,6 +11496,17 @@
         "copyFailed": "コピーできませんでした。リンクを選択して手動でコピーしてください。",
         "createDescription": "BOTを選ぶか、先にグループを作成してから友達を招待できます。",
         "settings": {
+          "topicMode": "トピックモード",
+          "topicModeSwitchTitle": "トピックモードに切り替えますか？",
+          "topicModeSwitchHint": "大規模グループでの過剰な自動返信を防ぐため、メンションなしの応答は「メンション時のみ」に切り替わります。後でいつでも変更できます。",
+          "topicModeSwitchConfirm": "トピックモードに切り替え",
+          "topicPostPermission": "新しいトピックの投稿権限",
+          "topicPostPermissionAll": "すべてのメンバー",
+          "topicPostPermissionManagers": "オーナーと管理者のみ",
+          "topicPostSlowmode": "新規トピックの間隔",
+          "topicReplySlowmode": "トピック内の返信間隔",
+          "messageSlowmode": "発言間隔（低速モード）",
+          "botReplyInThread": "スレッド内で BOT が返信",
           "slowmodeOff": "オフ",
           "slowmodeSeconds": "{{count}}秒",
           "slowmodeMinutes": "{{count}}分",

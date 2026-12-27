@@ -11181,6 +11181,9 @@
         "attachments": "{{name}} 等 {{total}} 個附件"
       },
       "timeline": {
+        "lockTopic": "鎖定話題",
+        "unlockTopic": "解鎖話題",
+        "lockTopicFailed": "無法更新話題鎖定狀態。",
         "loadEarlier": "查看更早的訊息",
         "loadEarlierFailed": "更早的訊息沒能載入，請再試一次",
         "emptyTitle": "群聊裡還沒有訊息",
@@ -11226,6 +11229,8 @@
         }
       },
       "settings": {
+        "allowMemberMentionAll": "允許所有成員 @所有人",
+        "allowMentionAllBots": "允許 @所有 BOT",
         "open": "群聊設定",
         "title": "群聊設定",
         "members": "成員",
@@ -11491,6 +11496,17 @@
         "copyFailed": "複製失敗，請選取連結手動複製。",
         "createDescription": "可以選擇 BOT，也可以先建立群組，再邀請朋友加入。",
         "settings": {
+          "topicMode": "話題模式",
+          "topicModeSwitchTitle": "切換為話題模式？",
+          "topicModeSwitchHint": "為避免大群產生過多自動回覆，切換後將同時把無 @ 接話改為「只有被 @ 的回答」。後續可隨時在群管理中調整。",
+          "topicModeSwitchConfirm": "切為話題模式",
+          "topicPostPermission": "誰可以發布新話題",
+          "topicPostPermissionAll": "所有成員",
+          "topicPostPermissionManagers": "僅群主和管理員",
+          "topicPostSlowmode": "發新話題間隔",
+          "topicReplySlowmode": "話題內回覆間隔",
+          "messageSlowmode": "發言間隔（慢速模式）",
+          "botReplyInThread": "BOT 在話題中回覆",
           "slowmodeOff": "關閉",
           "slowmodeSeconds": "{{count}} 秒",
           "slowmodeMinutes": "{{count}} 分鐘",

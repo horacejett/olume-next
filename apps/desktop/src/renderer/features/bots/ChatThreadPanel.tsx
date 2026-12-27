@@ -8,7 +8,7 @@
  */
 import { focusBotGroupComposer } from './botGroupTextInput';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Bell, BellRing, Check, CornerDownRight, MessageSquareShare, X } from 'lucide-react';
+import { Bell, BellRing, Check, Lock, Unlock, CornerDownRight, MessageSquareShare, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -181,6 +181,7 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
   const [replies, setReplies] = useState<BotGroupMessageView[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
+  const [locking, setLocking] = useState(false);
   // Off by default: a reply stays in the thread unless the user asks for both.
   const [alsoSend, setAlsoSend] = useState(false);
   const unpostedKey = `${group.id}:${rootId}`;
@@ -483,6 +484,22 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
       />
     );
   };
+  const toggleTopicLock = async () => {
+    if (locking || readOnly || !root?.canLock || root.deleted) return;
+    const owner = getDataOwnerGeneration();
+    setLocking(true);
+    try {
+      const result = await api().manage({
+        groupId: group.id, action: { type: 'lockTopic', messageId: root.id, locked: !root.locked },
+      });
+      if (!isDataOwnerGenerationCurrent(owner)) return;
+      if (!result.ok) { setError(t(chatErrorKey(result.errorCode))); return; }
+      refreshBotGroups();
+      refreshRef.current();
+    } catch {
+      if (isDataOwnerGenerationCurrent(owner)) setError(t('bots.groupChat.timeline.lockTopicFailed'));
+    } finally { setLocking(false); }
+  };
   const replyCount = Math.max(root?.replyCount ?? 0, realReplies.filter(reply => reply.kind === 'message').length);
   // The first reply from someone else after where the reader had read; only worth a divider
   // when older replies sit above it.
@@ -495,6 +512,15 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-default)] px-5">
           <h2 id={titleId} className="text-15 font-medium text-[var(--text-primary)]">{t(key('topic'))}</h2>
           <div className="flex items-center gap-1">
+            {!readOnly && root?.canLock && !root.deleted && (
+              <Tip text={t(root.locked ? 'bots.groupChat.timeline.unlockTopic' : 'bots.groupChat.timeline.lockTopic')}>
+                <Button variant="secondary" tone="quiet" size="sm" disabled={locking}
+                  aria-label={t(root.locked ? 'bots.groupChat.timeline.unlockTopic' : 'bots.groupChat.timeline.lockTopic')}
+                  onClick={() => void toggleTopicLock()}>
+                  {root.locked ? <Unlock size={14} aria-hidden /> : <Lock size={14} aria-hidden />}
+                </Button>
+              </Tip>
+            )}
             {following !== undefined ? (
               <Tip text={t(key(following ? 'thread.unfollowTip' : 'thread.followTip'))}>
                 <Button variant="secondary" tone="quiet" size="sm" aria-pressed={following} data-thread-follow=""
@@ -550,7 +576,9 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
               {t(key('thread.retryPost'))}</Button>
           </div>}
           <div className="border-t border-[var(--border-default)]">
-            <BotGroupComposer
+            {root?.locked ? <p role="status" className="p-4 text-center text-13 text-[var(--text-tertiary)]">
+              {t('bots.groupChat.errors.topicLocked')}
+            </p> : <BotGroupComposer
               mode="thread"
               groupId={group.id}
               slowmodeSeconds={replySlowmode}
@@ -576,7 +604,7 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
               onSendStart={onSendStart}
               onSendSettled={onSendSettled}
               onSent={onSent}
-            />
+            />}
           </div>
         </>}
         {/* Keep the existing Shift+Tab route from Close back into the group. */}

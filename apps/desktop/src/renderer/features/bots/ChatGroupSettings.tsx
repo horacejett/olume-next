@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { cn } from '@/lib/utils';
+import { buildBotGroupSlowmodeOptions } from './botGroupSlowmode';
 import { ChatGroupNotificationSettings } from './ChatGroupNotificationSettings';
 import { botGroupMemberDisplayName } from './BotGroupTimelineModel';
 import { Check, ChevronDown, ChevronUp, Crown, Shield } from 'lucide-react';
@@ -63,13 +64,20 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
   const [showJoinRequests, setShowJoinRequests] = useState(false);
   const memberInvitePermission = resolveBotGroupMemberInvitePermission(group);
   const maySetInvites = manager && group.supportsMemberInvites && !group.groupJoinControlReadOnly;
-  const groupValues = { memberInvitePermission, name: group.name, topic: group.topic ?? '', description: group.description ?? '',
+  const rules = {
+    chatMode: group.chatMode ?? 'standard', topicPostPermission: group.topicPostPermission ?? 'all',
+    botReplyInThread: group.botReplyInThread === true,
+    slowmodeSeconds: group.slowmodeSeconds ?? 0, topicPostSlowmodeSeconds: group.topicPostSlowmodeSeconds ?? 0,
+    allowMemberMentionAll: group.allowMemberMentionAll === true, allowMentionAllBots: group.allowMentionAllBots === true,
+  };
+  const groupValues = { ...rules, memberInvitePermission, name: group.name, topic: group.topic ?? '', description: group.description ?? '',
     replyMode: group.replyMode, speakingMode: group.speakingMode, joinVerification: group.joinVerification ?? 'open', expectedRevision: group.revision! };
   // 草稿同时保存字段和基准版本；未编辑时直接读取同一份最新快照。
   const [draft, setDraft] = useState<(typeof groupValues & { saved?: boolean }) | null>(null);
   const awaitingSnapshot = !!draft?.saved && group.revision! <= draft.expectedRevision;
-  const { name, topic, description, replyMode, speakingMode, joinVerification, memberInvitePermission: invitePermission, expectedRevision } =
-    draft && (!draft.saved || awaitingSnapshot) ? draft : groupValues;
+  const values = draft && (!draft.saved || awaitingSnapshot) ? draft : groupValues;
+  const { name, topic, description, replyMode, speakingMode, joinVerification, memberInvitePermission: invitePermission, expectedRevision,
+    chatMode, topicPostPermission, botReplyInThread, slowmodeSeconds, topicPostSlowmodeSeconds, allowMemberMentionAll, allowMentionAllBots } = values;
   const editGroup = (change: Partial<Omit<typeof groupValues, 'expectedRevision'>>) => {
     setDraft(current => ({ ...((current?.saved ? null : current) ?? groupValues), ...change }));
   };
@@ -85,6 +93,23 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState('');
+  const rulesDisabled = busy || awaitingSnapshot || group.revision === undefined || group.archived;
+  async function toggleTopicMode(on: boolean) {
+    if (busyRef.current || group.revision === undefined) return;
+    if (on && replyMode === 'all') {
+      const ownerGen = getDataOwnerGeneration();
+      const accepted = await confirm({
+        title: t(key('topicModeSwitchTitle')),
+        description: t(key('topicModeSwitchHint')),
+        confirmText: t(key('topicModeSwitchConfirm')),
+        cancelText: t('bots.cancel'),
+      });
+      if (!accepted || busyRef.current || !mounted.current || !isDataOwnerGenerationCurrent(ownerGen)) return;
+      editGroup({ chatMode: 'topic', replyMode: 'mentioned' });
+      return;
+    }
+    editGroup({ chatMode: on ? 'topic' : 'standard' });
+  }
   const nicknameDirty = useRef(false);
   useEffect(() => { if (!nicknameDirty.current) setNickname(me?.nickname ?? ''); }, [me?.nickname]);
   useEffect(() => {
@@ -171,10 +196,17 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
         // 写入已经提交；这里只重试读取快照，不重放旧版本的 CAS。
         if (awaitingSnapshot) { refreshBotGroups(); return; }
         void mutate({ type: 'update', name, topic, description, responseMode: replyMode, speakingMode,
+          ...(group.supportsTopicMode && chatMode !== rules.chatMode ? { chatMode } : {}),
+          ...(group.supportsTopicMode && chatMode === 'topic' && topicPostPermission !== rules.topicPostPermission ? { topicPostPermission } : {}),
+          ...(group.supportsSlowmode && slowmodeSeconds !== rules.slowmodeSeconds ? { slowmodeSeconds } : {}),
+          ...(group.supportsSlowmode && chatMode === 'topic' && topicPostSlowmodeSeconds !== rules.topicPostSlowmodeSeconds ? { topicPostSlowmodeSeconds } : {}),
+          ...(group.supportsBotReplyInThread && chatMode === 'standard' && botReplyInThread !== rules.botReplyInThread ? { botReplyInThread } : {}),
+          ...(group.supportsMemberMentionAll && allowMemberMentionAll !== rules.allowMemberMentionAll ? { allowMemberMentionAll } : {}),
+          ...(group.supportsMentionAudiences && owner && allowMentionAllBots !== rules.allowMentionAllBots ? { allowMentionAllBots } : {}),
           ...(maySetInvites && invitePermission !== memberInvitePermission ? { memberInvitePermission: invitePermission } : {}),
           ...(group.supportsJoinControl && !group.groupJoinControlReadOnly && joinVerification !== (group.joinVerification ?? 'open') ? { joinVerification } : {}),
           expectedRevision }).then(ok => {
-            if (ok) setDraft({ name, topic, description, replyMode, speakingMode, joinVerification, memberInvitePermission: invitePermission, expectedRevision, saved: true });
+            if (ok) setDraft({ ...values, saved: true });
           });
       }}>
         <FormField label={t(key('name'))}>{props => <Input {...props} value={name} maxLength={40} required disabled={!manager || busy || awaitingSnapshot}
@@ -191,6 +223,43 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
         {group.singleSpeaker ? null : <FormField label={t(shared('speakingMode'))}>{props => <Select {...props} label={t(shared('speakingMode'))} value={speakingMode}
           disabled={!manager || busy || awaitingSnapshot} options={(['auto', 'sequential'] as const).map(value => ({ value, label: t(SPEAKING_MODE_LABELS[value]) }))}
           onValueChange={value => editGroup({ speakingMode: value as typeof speakingMode })} />}</FormField>}
+        {manager && group.supportsTopicMode && <label className="flex items-center justify-between gap-3 text-13">
+          <span>{t(key('topicMode'))}</span>
+          <Switch data-testid="bot-group-topic-mode" aria-label={t(key('topicMode'))} checked={chatMode === 'topic'}
+            disabled={rulesDisabled} onCheckedChange={on => void toggleTopicMode(on)} />
+        </label>}
+        {manager && group.supportsTopicMode && chatMode === 'topic' && <FormField label={t(key('topicPostPermission'))}>{props =>
+          <Select {...props} label={t(key('topicPostPermission'))} value={topicPostPermission} disabled={rulesDisabled}
+            options={[
+              { value: 'all', label: t(key('topicPostPermissionAll')) },
+              { value: 'managers', label: t(key('topicPostPermissionManagers')) },
+            ]}
+            onValueChange={value => editGroup({ topicPostPermission: value as typeof topicPostPermission })} />}</FormField>}
+        {manager && group.supportsSlowmode && chatMode === 'topic' && <FormField label={t(key('topicPostSlowmode'))}>{props =>
+          <Select {...props} data-testid="bot-group-topic-post-slowmode" label={t(key('topicPostSlowmode'))}
+            value={String(topicPostSlowmodeSeconds)} disabled={rulesDisabled}
+            options={buildBotGroupSlowmodeOptions(topicPostSlowmodeSeconds, t)}
+            onValueChange={value => editGroup({ topicPostSlowmodeSeconds: Number(value) })} />}</FormField>}
+        {manager && group.supportsSlowmode && <FormField label={t(key(chatMode === 'topic' ? 'topicReplySlowmode' : 'messageSlowmode'))}>{props =>
+          <Select {...props} data-testid={chatMode === 'topic' ? 'bot-group-reply-slowmode' : 'bot-group-message-slowmode'}
+            label={t(key(chatMode === 'topic' ? 'topicReplySlowmode' : 'messageSlowmode'))} value={String(slowmodeSeconds)} disabled={rulesDisabled}
+            options={buildBotGroupSlowmodeOptions(slowmodeSeconds, t)}
+            onValueChange={value => editGroup({ slowmodeSeconds: Number(value) })} />}</FormField>}
+        {manager && group.supportsBotReplyInThread && chatMode !== 'topic' && <label className="flex items-center justify-between gap-3 text-13">
+          <span>{t(key('botReplyInThread'))}</span>
+          <Switch data-testid="bot-group-reply-in-thread" aria-label={t(key('botReplyInThread'))} checked={botReplyInThread}
+            disabled={rulesDisabled} onCheckedChange={on => editGroup({ botReplyInThread: on })} />
+        </label>}
+        {manager && group.supportsMemberMentionAll && <label className="flex items-center justify-between gap-3 text-13">
+          <span>{t(shared('allowMemberMentionAll'))}</span>
+          <Switch aria-label={t(shared('allowMemberMentionAll'))} checked={allowMemberMentionAll}
+            disabled={rulesDisabled} onCheckedChange={on => editGroup({ allowMemberMentionAll: on })} />
+        </label>}
+        {owner && group.supportsMentionAudiences && <label className="flex items-center justify-between gap-3 text-13">
+          <span>{t(shared('allowMentionAllBots'))}</span>
+          <Switch aria-label={t(shared('allowMentionAllBots'))} checked={allowMentionAllBots}
+            disabled={rulesDisabled} onCheckedChange={on => editGroup({ allowMentionAllBots: on })} />
+        </label>}
         {manager && group.supportsJoinControl && !group.groupJoinControlReadOnly && <FormField label={t(key('joinVerification'))}>{props =>
           <Select {...props} data-testid="bot-group-join-verification" label={t(key('joinVerification'))} value={joinVerification}
             disabled={busy || awaitingSnapshot || group.archived}

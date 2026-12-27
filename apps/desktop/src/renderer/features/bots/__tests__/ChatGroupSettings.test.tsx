@@ -141,6 +141,7 @@ function activeProfile(id: string, name: string, status = 'active') {
   return { id, name, status, sessions: [] as Array<{ id: string }>, capabilities: {}, skills: [] as string[] };
 }
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const nativeAbortController = transferableAbortController();
   vi.stubGlobal('AbortController', nativeAbortController.constructor);
   vi.stubGlobal('AbortSignal', nativeAbortController.signal.constructor);
@@ -549,4 +550,52 @@ it('lets a manager change member invite permission only on the enabled release',
   await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: expect.objectContaining({
     type: 'update', memberInvitePermission: 'all_members', expectedRevision: 1,
   }) }));
+});
+
+it('saves topic mode and the confirmed mention-only rule in a single revision', async () => {
+  const initial = { ...group(true), replyMode: 'all' as const, speakingMode: 'auto' as const, supportsTopicMode: true,
+    supportsSlowmode: true, supportsBotReplyInThread: true, supportsMemberMentionAll: true, supportsMentionAudiences: true };
+  render(<MemoryRouter><ChatGroupSettings group={initial} /></MemoryRouter>);
+  expect(screen.getByRole('combobox', { name: key('messageSlowmode') })).toBeTruthy();
+  fireEvent.click(screen.getByTestId('bot-group-reply-in-thread'));
+  mocks.confirm.mockResolvedValueOnce(false);
+  await act(async () => { fireEvent.click(screen.getByTestId('bot-group-topic-mode')); });
+  expect(screen.queryByRole('combobox', { name: key('topicPostSlowmode') })).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByTestId('bot-group-topic-mode')); });
+  expect(screen.getByRole('combobox', { name: key('topicPostSlowmode') })).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: key('topicReplySlowmode') })).toBeTruthy();
+  expect(screen.queryByTestId('bot-group-reply-in-thread')).toBeNull();
+  expect(mocks.manage).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.submit(screen.getByRole('textbox', { name: key('name') }).closest('form')!); });
+  expect(mocks.manage).toHaveBeenCalledTimes(1);
+  expect(mocks.manage.mock.calls[0]![0].action).toMatchObject({
+    type: 'update', chatMode: 'topic', responseMode: 'mentioned', expectedRevision: 1,
+  });
+  expect(mocks.manage.mock.calls[0]![0].action).not.toHaveProperty('botReplyInThread');
+  expect(mocks.manage.mock.calls[0]![0].action).not.toHaveProperty('slowmodeSeconds');
+});
+
+it('keeps unsupported or unprivileged group switches out of view', () => {
+  const view = render(<MemoryRouter><ChatGroupSettings group={group(true)} /></MemoryRouter>);
+  expect(screen.queryByTestId('bot-group-topic-mode')).toBeNull();
+  expect(screen.queryByRole('combobox', { name: key('messageSlowmode') })).toBeNull();
+  const member = { ...group(), supportsBotReplyInThread: true, supportsSlowmode: true,
+    supportsTopicMode: true, supportsMemberMentionAll: true, supportsMentionAudiences: true };
+  view.rerender(<MemoryRouter><ChatGroupSettings group={member} /></MemoryRouter>);
+  expect(screen.queryByTestId('bot-group-topic-mode')).toBeNull();
+  expect(screen.queryByTestId('bot-group-reply-in-thread')).toBeNull();
+  expect(screen.queryByText('bots.groupChat.settings.allowMentionAllBots')).toBeNull();
+});
+
+it('submits explicit broadcast changes and the standard reply position only when edited', async () => {
+  const room = { ...group(true), supportsMemberMentionAll: true, supportsMentionAudiences: true,
+    supportsBotReplyInThread: true, botReplyInThread: true };
+  render(<MemoryRouter><ChatGroupSettings group={room} /></MemoryRouter>);
+  fireEvent.click(screen.getByLabelText('bots.groupChat.settings.allowMemberMentionAll'));
+  fireEvent.click(screen.getByLabelText('bots.groupChat.settings.allowMentionAllBots'));
+  fireEvent.click(screen.getByTestId('bot-group-reply-in-thread'));
+  await act(async () => { fireEvent.submit(screen.getByRole('textbox', { name: key('name') }).closest('form')!); });
+  expect(mocks.manage.mock.calls[0]![0].action).toMatchObject({
+    type: 'update', botReplyInThread: false, allowMentionAllBots: true, allowMemberMentionAll: true,
+  });
 });
