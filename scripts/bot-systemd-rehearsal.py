@@ -488,7 +488,7 @@ class LocalRuntime(handoff.Runtime):
         self.backup = SimpleNamespace(BACKUPS=ROOT)
         self.proof = proof
         self.archive_name = 'split-cold-20261227T000000Z-' + secrets.token_hex(16)
-        self.cli = SimpleNamespace(STAGE=ROOT, RECORD=ROOT / 'switch-state.json', BOT=version.BOT,
+        self.cli = SimpleNamespace(module=version.module, STAGE=ROOT, RECORD=ROOT / 'switch-state.json', BOT=version.BOT,
                                    read_current=CURRENT.resolve, root_file=lambda path, *args: path.read_bytes(),
                                    switch=self.switch, read_record=version.read_record)
         version.switch.__globals__.update(CURRENT=CURRENT, RECORD=self.cli.RECORD, read_current=CURRENT.resolve,

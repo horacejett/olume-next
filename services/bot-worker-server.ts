@@ -23,6 +23,8 @@ async function bridgeOperation<T>(operation: () => Promise<T>): Promise<T> {
 
 // 随独立 BOT 版本回退。兼容版只执行已有群规则，切换到开启版前须先验证兼容版。
 const groupJoinRelease = 'enabled' as const;
+// 开启新签发后，回退版本必须识别普通成员链接和关联申请。
+const groupMemberInvites = false;
 
 async function main() {
   if (process.getuid?.() === 0) throw new Error('BOT_WORKER_REQUIRES_SERVICE_USER');
@@ -42,7 +44,7 @@ async function main() {
   if (isolatedDrain && (!process.connected || !process.send || process.platform !== 'linux' ||
       Object.values(networkInterfaces()).flat().some(address => !address?.internal)))
     throw new Error('BOT_DRAIN_REQUIRES_ISOLATED_IPC');
-  const starting = createBotWorker({ ...config, authorization, isolatedDrain });
+  const starting = createBotWorker({ ...config, authorization, isolatedDrain, groupMemberInvites });
   let stopping = false;
   let stopHealth: (() => void) | undefined;
   const stop = () => {

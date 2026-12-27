@@ -224,7 +224,7 @@ def build_sqlite_transition(release, split_artifact, output):
 def guarded_installer(release, manifest):
     # 固化管理程序所需的源码。旧版备份器严格匹配 artifact.json，不能向 worker 目录附加管理文件。
     modules = ('bot-release-guard.py', 'bot-handoff-site.py', 'bot-cutover-deployment.py',
-               'olume-split-backup.py', 'bot-guarded-switch.py')
+               'olume-split-backup.py', 'bot-guarded-switch.py', 'public-catalog-site.py')
     bundle = {name: read_regular(SOURCE / name).decode() for name in modules}
     template = read_regular(SOURCE / 'switch-bot-sqlite-release.py.template').decode()
     script = template.replace('@ARTIFACT_SHA@', manifest).replace('@RELEASE@', release)

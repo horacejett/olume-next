@@ -278,7 +278,8 @@ class Runtime:
 
     def site_pair(self, original):
         snippet = self.cli.root_file(DESKTOP) if os.path.lexists(DESKTOP) else None
-        candidate = self.site.render(original.decode(), None if snippet is None else snippet.decode())
+        candidate = self.site.render(original.decode(), None if snippet is None else snippet.decode(),
+                                     catalog=self.cli.module('public-catalog-site.py'))
         return original, candidate.encode()
 
     def gate_state(self):

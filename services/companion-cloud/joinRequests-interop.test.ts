@@ -20,9 +20,9 @@ async function workerFixture() {
   const dataDirectory = await realpath(h.root);
   await h.close();
   migrateBotStorage("import", dataDirectory);
-  const open = async (groupJoinControl = true) => {
+  const open = async (groupJoinControl = true, groupMemberInvites = true) => {
     const worker = await createBotWorker({
-      dataDirectory, publicBaseUrl, groupJoinControl, authorization: bridge.options,
+      dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, authorization: bridge.options,
       port: 0, storageEngine: "sqlite", region: "cn",
     });
     cleanups.push(worker.close);
@@ -38,7 +38,7 @@ async function workerFixture() {
       if (!result.ok) throw Error(((await result.json()) as { error: { code: string } }).error.code);
       return await result.json() as T;
     };
-    return { host: client("one:a"), guest: client("two:a"), close: worker.close };
+    return { host: client("one:a"), guest: client("two:a"), third: client("three:a"), close: worker.close };
   };
   const start = await open();
   const { id } = await start.host<{ id: string }>("/conversations", "POST", {
@@ -69,6 +69,53 @@ test("独立 BOT 入口使用行级库，审批关闭不改变受保护的旧链
   expect(JSON.stringify(await final.guest(room + "/snapshot")).match(/member\.joined/g)).toHaveLength(1);
 });
 
+test("成员邀请回退兼容版停止新签发，仍可处理已有申请和撤销存量链接", async () => {
+  const { open, id, room, host, guest, third, close, token } = await workerFixture();
+  type Snapshot = { room: { revision: number } };
+  await guest("/invite-links/accept", "POST", { token, operationId: randomUUID() });
+  const enabled = await host<Snapshot>(room + "/snapshot");
+  await host(room, "PATCH", {
+    operationId: randomUUID(), expectedRevision: enabled.room.revision,
+    memberInvitePermission: "all_members", joinVerification: "approval_required",
+  });
+  const issue = () => guest<{ token: string }>(room + "/invite-links", "POST", { operationId: randomUUID() });
+  const link = await issue();
+  const spare = await issue();
+  const pending = await third<{ requestId: string }>("/invite-links/request", "POST", {
+    token: link.token, operationId: randomUUID(),
+  });
+  await close();
+
+  const compatible = await open(true, false);
+  const { capabilities } = await compatible.guest<{ capabilities: object }>("/me");
+  expect(capabilities).toMatchObject({ groupJoinControl: 1 });
+  expect(capabilities).not.toHaveProperty("groupMemberInvites");
+  const snapshot = await compatible.host<Snapshot>(room + "/snapshot");
+  expect(snapshot.room).not.toHaveProperty("member_invite_permission");
+  expect(snapshot.room).not.toHaveProperty("memberInvitePermission");
+  await expect(compatible.guest(room + "/invite-links", "POST", { operationId: randomUUID() }))
+    .rejects.toThrow("ROLE_REQUIRED");
+  await expect(compatible.host(room, "PATCH", {
+    operationId: randomUUID(), expectedRevision: snapshot.room.revision, allowMemberInvites: false,
+  })).rejects.toThrow("UNSUPPORTED_CAPABILITY");
+  await expect(compatible.host("/conversations", "POST", {
+    operationId: randomUUID(), kind: "group", name: "新群", participants: [], allowMemberInvites: true,
+  })).rejects.toThrow("UNSUPPORTED_CAPABILITY");
+  expect(await compatible.guest(room + "/invite-links/revoke", "POST", {
+    token: spare.token, operationId: randomUUID(),
+  })).toEqual({ revoked: true });
+  expect(await compatible.third("/invite-links/preview", "POST", { token: link.token }))
+    .toMatchObject({ requiresApproval: true, pendingRequest: { id: pending.requestId } });
+  expect(await compatible.host(room + "/join-requests/" + pending.requestId + "/decide", "POST", {
+    operationId: randomUUID(), decision: "approve",
+  })).toEqual({ status: "approved", room: { id } });
+  await compatible.close();
+  const resumed = await open();
+  expect(await resumed.third(room + "/snapshot")).toMatchObject({ room: { id, member_invite_permission: "all_members" } });
+  await expect(resumed.third("/invite-links/preview", "POST", { token: spare.token }))
+    .rejects.toThrow("INVITATION_UNAVAILABLE");
+});
+
 async function groupClients() {
   const dir = path.join(process.cwd(), ".codex-audit");
   await mkdir(dir, { recursive: true });
@@ -80,6 +127,7 @@ async function groupClients() {
       contents: `
         export { createChatGroupManagement, chatGroupCapabilities } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
         export { createConversationListState } from "@cindy/maker-shared/chatConversationList";
+        export { chatGroupInvitationActor } from "@cindy/maker-shared/botGroupPresentation";
         export { runHiddenChatGroups } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/hiddenChatGroupsCore.ts"))};
         export { createChatExecutionPlans } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatExecutionPlans.ts"))};
         export { createChatServerClient } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerClient.ts"))};
@@ -281,4 +329,34 @@ test.skipIf(!source)("v206 桌面与移动原停止入口按代次只停止本�
       status: "waiting", steps: [{ status: "failed" }, { botId: peer, status: "pending" }],
     }]);
   }
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面授权、移动成员签发私有链接，行级库重启后收回权限", async () => {
+  const { chatGroupInvitationActor, chatGroupCapabilities, createChatGroupManagement, createChatServerClient } = await groupClients();
+  const { id, room, host, guest, token, human, close, open } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const snap = () => host(room + "/snapshot");
+  const caps = chatGroupCapabilities(await host("/me"));
+  expect(caps.supportsMemberInvites).toBe(true);
+  const desktop = createChatGroupManagement({
+    request: host, selfId: () => human, recentSnapshot: snap, capabilities: () => caps,
+  });
+  await desktop.prepareUpdate({ groupId: id, memberInvitePermission: "all_members" })(await snap());
+  // 此处只验签发与身份，外部分享短链不在隔离环境执行。
+  const client = createChatServerClient(guest, undefined, undefined, { create: (_id: string, value: string) => value });
+  const { snapshot, self } = await client.groupSettings(id);
+  expect(snapshot.room).toMatchObject({ member_invite_permission: "all_members", allow_member_invites: true });
+  const actor = chatGroupInvitationActor(snapshot.members, self, snapshot.room.member_invite_permission);
+  expect(actor).toBe(self);
+  const { link } = await client.createInvite(id, actor, randomUUID());
+  expect(await host("/invite-links/preview", "POST", { token: link })).toMatchObject({ groupId: id });
+  await close();
+  const resumed = await open();
+  const manager = createChatServerClient(resumed.host);
+  const current = await manager.groupSettings(id);
+  await manager.manageGroup(id, human, {
+    type: "update", expectedRevision: current.snapshot.room.revision, memberInvitePermission: "managers_only",
+  }, randomUUID());
+  await expect(resumed.guest(room + "/invite-links", "POST", { operationId: randomUUID() })).rejects.toThrow("ROLE_REQUIRED");
+  await expect(resumed.host("/invite-links/preview", "POST", { token: link })).rejects.toThrow("INVITATION_UNAVAILABLE");
 }, 30_000);

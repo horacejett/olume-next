@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import type { Actor, GroupRoom, Invitation, Owner, State } from "./state.ts";
 import { groupMember } from "./groups.ts";
+import { canMemberUseBotGroupInvitePermission, resolveBotGroupMemberInvitePermission } from "./upstream/groupJoin.ts";
 import { memberIdentity } from "./sharedGroups.ts";
 import type { ModelRoomRef } from "./modelStorage.ts";
 import { hash, requireValue, text } from "./store.ts";
@@ -24,7 +25,29 @@ export function tokenHash(token: unknown) {
   requireValue(typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token));
   return hash(token);
 }
-export function inviteManager(r: GroupRoom, a: Actor) {
+export function setMemberInvitePermission(
+  r: GroupRoom, permission: unknown, legacy: unknown, now: number,
+) {
+  if (permission === undefined && legacy === undefined) return;
+  requireValue(permission === undefined || permission === "managers_only" || permission === "all_members" || permission === "org_members");
+  requireValue(legacy === undefined || typeof legacy === "boolean");
+  requireValue(permission === undefined || legacy === undefined || legacy === (permission === "all_members"));
+  const mode = resolveBotGroupMemberInvitePermission({
+    memberInvitePermission: permission, allowMemberInvites: legacy,
+  });
+  requireValue(mode !== "org_members", 501, "UNSUPPORTED_CAPABILITY");
+  if (mode === "managers_only" && r.memberInvitePermission === "all_members") {
+    // 关闭后重新开启不能复活普通成员的旧链接及待审批申请。
+    for (const invite of r.invitations ?? []) {
+      if (groupMember(r, invite.inviterId).role !== "member") continue;
+      invite.revokedAt ??= new Date(now).toISOString();
+      delete invite.pending;
+    }
+  }
+  r.memberInvitePermission = mode;
+}
+
+function requireInviteRole(r: GroupRoom, a: Actor, permission: "managers_only" | "all_members") {
   requireValue(
     !a.disabled && !r.archived && !r.dissolved_at,
     409,
@@ -32,10 +55,17 @@ export function inviteManager(r: GroupRoom, a: Actor) {
   );
   const member = groupMember(r, a.id);
   requireValue(
-    member.state === "joined" && ["owner", "admin"].includes(member.role),
+    member.state === "joined" && canMemberUseBotGroupInvitePermission(member, permission),
     403,
     "ROLE_REQUIRED",
   );
+}
+export function inviteManager(r: GroupRoom, a: Actor) {
+  requireInviteRole(r, a, "managers_only");
+}
+/** 只扩大邀请链接的签发权限，不授予审批或管理他人链接的权限。 */
+export function inviteIssuer(r: GroupRoom, a: Actor) {
+  requireInviteRole(r, a, a.kind === "human" ? r.memberInvitePermission ?? "managers_only" : "managers_only");
 }
 export function createInvitation(
   s: State,
@@ -46,7 +76,7 @@ export function createInvitation(
   policy: InvitationPolicy,
   issuerAuthorization: InvitationAccountProof,
 ): Invitation {
-  inviteManager(r, a);
+  inviteIssuer(r, a);
   requireValue((r.invitations?.length ?? 0) < 100, 507, "INVITATION_LIMIT");
   s.invitationSecret ??= randomBytes(32).toString("hex");
   r.region ??= p.region;
@@ -125,7 +155,8 @@ export function activeInvitation(r: GroupRoom, invite: Invitation, now: number) 
   return !r.archived && !r.dissolved_at && !invite.revokedAt &&
     (invite.expiresAt === null || Date.parse(invite.expiresAt) > now) &&
     r.members.some(m => m.actorId === invite.inviterId && m.state === "joined" &&
-      m.accessRevision === invite.inviterRevision && ["owner", "admin"].includes(m.role));
+      m.accessRevision === invite.inviterRevision &&
+      canMemberUseBotGroupInvitePermission(m, r.memberInvitePermission ?? "managers_only"));
 }
 export function availableInvitation(
   r: GroupRoom,

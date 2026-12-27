@@ -339,6 +339,7 @@ export function openCompanionSqliteStore(filename: string) {
       WHERE kind = 'messages' AND json_type(block.value, '$.mediaId') = 'text'`),
     referencedAvatars: db.prepare(`SELECT json_extract(payload, '$.fields.human.avatar') AS value FROM owners
       UNION SELECT json_extract(payload, '$.avatar') AS value FROM owner_rows WHERE kind = 'actors'
+      UNION SELECT json_extract(payload, '$.fields.avatar') AS value FROM rooms WHERE bot_id IS NULL
       UNION SELECT json_extract(payload, '$.groupAvatar') AS value FROM room_rows WHERE kind = 'members'`),
     updateExecution:
       db.prepare(`UPDATE room_rows SET lookup = ?, number = ?, payload = ?

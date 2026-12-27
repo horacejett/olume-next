@@ -24,6 +24,32 @@ guard = scope['module']('bot-release-guard.py')
 site = scope['module']('bot-handoff-site.py')
 
 
+class CatalogHandoffTest(unittest.TestCase):
+    def test_bundled_switch_preserves_public_catalog_and_checks_original(self):
+        base = runpy.run_path(str(HERE / 'bot-handoff-site.py'))['baseline']().encode()
+        desktop = (HERE / 'nginx-desktop-updates.conf').read_bytes()
+        catalog = scope['module']('public-catalog-site.py')
+        cli = SimpleNamespace(module=scope['module'], root_file=lambda _: desktop)
+        runtime = SimpleNamespace(site=site, cli=cli)
+        for source, snippet in [(base, desktop), (base.replace(site.INCLUDE.encode(), b''), None)]:
+            attached = catalog.render(source, 'attach', snippet)
+            with self.subTest(desktop=bool(snippet)), patch.object(os.path, 'lexists', return_value=bool(snippet)):
+                for original in (attached, source):
+                    saved, candidate = handoff.Runtime.site_pair(runtime, original)
+                    self.assertEqual(saved, original)
+                    self.assertEqual(candidate.count(site.CHECK.encode()), 5)
+                    self.assertEqual(candidate.count(catalog.ROUTE), int(original == attached))
+                    self.assertEqual(candidate.removeprefix(site.LANES.encode()).replace(site.CHECK.encode(), b''), original)
+                for changed in (attached + b' ', attached + catalog.ROUTE, attached.replace(b':8796;', b':8795;'),
+                                attached.replace(b':8793;', b':8794;'), attached.replace(b'headers off;', b'headers on;')):
+                    self.assertNotEqual(changed, attached)
+                    with self.assertRaises(ValueError):
+                        handoff.Runtime.site_pair(runtime, changed)
+                if snippet:
+                    with patch.object(cli, 'root_file', return_value=desktop + b' '), self.assertRaises(ValueError):
+                        handoff.Runtime.site_pair(runtime, attached)
+
+
 class GuardedSwitchTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -189,7 +215,7 @@ class GuardedSwitchTest(unittest.TestCase):
         self.assertLess(len(bundle), 128 * 1024)
         self.assertNotIn(b'@HANDOFF@', bundle)
         self.assertEqual(set(scope['BUNDLE']), {'bot-guarded-switch.py', 'bot-handoff-site.py', 'bot-release-guard.py',
-                                                'olume-split-backup.py', 'bot-cutover-deployment.py'})
+                                                'olume-split-backup.py', 'bot-cutover-deployment.py', 'public-catalog-site.py'})
         for name, source in scope['BUNDLE'].items():
             self.assertEqual(source, (HERE / name).read_text())
         self.assertEqual(scope['ARTIFACT_SHA'], '7' * 64)

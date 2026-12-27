@@ -24,7 +24,7 @@ const page = async (h: Harness, id: string, search = "?status=pending") => {
 };
 async function fixture(lifetimeMs: number | null = null, joinVerification = "approval_required") {
   const bridge = mockAccountBridge();
-  const options = { ...bridge.options, invitations: { lifetimeMs }, groupJoinControl: true };
+  const options = { ...bridge.options, invitations: { lifetimeMs }, groupJoinControl: true, groupMemberInvites: true };
   const h = await harness(undefined, options);
   const created = await h.call("/conversations", "POST", {
     kind: "group", name: "邀请测试", participants: [], operationId: randomUUID(), joinVerification,
@@ -219,4 +219,71 @@ test("申请人无法自批，已经离群的旧申请重放不会虚报成功",
     .toBe(200);
   expect((await decide(h, id, first.id, "approve", decision)).status).toBe(409);
   expect((await guest(h, snapshot)).status).toBe(403);
+});
+
+async function invitationFixture() {
+  const result = await fixture(null, "open");
+  const { h, token, route } = result;
+  expect((await guest(h, "/invite-links/accept", { token, operationId: randomUUID() })).status).toBe(200);
+  const patch = async (changes: object, actor = "one:a") => {
+    const snap = (await h.call(route + "/snapshot")).data as unknown as { room: { revision: number } };
+    return h.call(route, "PATCH", { operationId: randomUUID(), expectedRevision: snap.room.revision, ...changes }, undefined, actor);
+  };
+  const issue = (operationId = randomUUID()) => guest(h, route + "/invite-links", { operationId });
+  const preview = (value: string) => guest(h, "/invite-links/preview", { token: value }, "three:a");
+  const revoke = (value: string) => guest(h, route + "/invite-links/revoke", { operationId: randomUUID(), token: value });
+  return { ...result, patch, issue, preview, revoke };
+}
+
+test("群主明确开启成员邀请，成员只能撤回自己的链接，不能管理群设置和审批", async () => {
+  const { h, id, route, bridge, token, patch, issue, preview, revoke } = await invitationFixture();
+  expect((await issue()).status).toBe(403);
+  expect((await patch({ allowMemberInvites: true }, applicant)).status).toBe(403);
+  expect((await patch({ memberInvitePermission: "org_members" })).status).toBe(501);
+  expect((await patch({ memberInvitePermission: "managers_only", allowMemberInvites: true })).status).toBe(400);
+  expect((await issue()).status).toBe(403);
+  expect((await patch({ memberInvitePermission: "all_members", joinVerification: "approval_required" })).data)
+    .toMatchObject({ allow_member_invites: true, member_invite_permission: "all_members" });
+  const op = randomUUID();
+  const issued = await issue(op);
+  expect(issued.status).toBe(200);
+  expect(await issue(op)).toEqual(issued);
+  const memberLink = (issued.data as unknown as { token: string }).token;
+  expect((await revoke(token)).status).toBe(403);
+  expect((await preview(token)).status).toBe(200);
+  expect((await preview(memberLink)).data).toMatchObject({ requiresApproval: true, inviterName: "two" });
+  expect((await guest(h, "/invite-links/accept", { token: memberLink, operationId: randomUUID() }, "three:a"))
+    .data.error.code).toBe("JOIN_APPROVAL_REQUIRED");
+  expect((await apply(h, memberLink, randomUUID(), "three:a")).status).toBe(200);
+  const [request] = (await page(h, id)).requests;
+  expect((await guest(h, route + "/join-requests")).status).toBe(403);
+  expect((await decide(h, id, request!.id, "approve", randomUUID(), applicant)).status).toBe(403);
+  bridge.disabled.add(key("two"));
+  expect((await preview(memberLink)).status).toBe(409);
+  expect((await decide(h, id, request!.id)).status).toBe(409);
+  bridge.disabled.clear();
+  expect((await revoke(memberLink)).status).toBe(200);
+  expect((await page(h, id)).requests).toEqual([]);
+  expect((await preview(memberLink)).status).toBe(409);
+});
+
+test("成员邀请权限收回、重开和重启不会恢复旧链接或审批，管理员邀请不受影响", async () => {
+  const { h, id, token, patch, issue, preview, options } = await invitationFixture();
+  await patch({ allowMemberInvites: true, joinVerification: "approval_required" });
+  const old = ((await issue()).data as unknown as { token: string }).token;
+  expect((await apply(h, old, randomUUID(), "three:a")).status).toBe(200);
+  expect((await patch({ allowMemberInvites: false })).data)
+    .toMatchObject({ member_invite_permission: "managers_only", allow_member_invites: false });
+  expect((await issue()).status).toBe(403);
+  expect((await preview(token)).status).toBe(200);
+  expect((await patch({ memberInvitePermission: "all_members" })).status).toBe(200);
+  const next = ((await issue()).data as unknown as { token: string }).token;
+  await h.close();
+  const resumed = await harness(h.root, options);
+  expect((await page(resumed, id)).requests).toEqual([]);
+  expect((await guest(resumed, "/invite-links/preview", { token: old }, "three:a")).status).toBe(409);
+  await apply(resumed, next, randomUUID(), "three:a");
+  const [request] = (await page(resumed, id)).requests;
+  expect((await decide(resumed, id, request!.id)).status).toBe(200);
+  expect((await guest(resumed, "/conversations/" + id + "/snapshot", undefined, "three:a")).status).toBe(200);
 });

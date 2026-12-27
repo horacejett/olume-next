@@ -49,15 +49,22 @@ def baseline():
     return split.replace('    location / {\n', INCLUDE + '    location / {\n')
 
 
-def render(site, desktop):
+def render(site, desktop, catalog=None):
+    # 只在内存中剥离固定目录段以核验原始基线。装入交接门的站点始终保留原目录。
+    original = site
+    if catalog is not None and catalog.ROUTE in site.encode():
+        snippet = desktop.encode() if desktop is not None else None
+        base = catalog.render(site.encode(), 'detach', snippet)
+        require(catalog.render(base, 'attach', snippet) == site.encode(), 'CATALOG_ROUTE_MISMATCH')
+        site = base.decode()
     if desktop is None:
         require(digest(site) == SPLIT_HASH and INCLUDE not in site, 'SITE_MISMATCH')
     else:
         require(digest(site) == SITE_HASH and site.count(INCLUDE) == 1 and
                 digest(site.replace(INCLUDE, '')) == SPLIT_HASH, 'SITE_MISMATCH')
         require(digest(desktop) == DESKTOP_HASH, 'DESKTOP_SNIPPET_MISMATCH')
-    require(site.count(PROXY) == 5, 'SITE_MISMATCH')
-    return LANES + site.replace(PROXY, CHECK + PROXY)
+    require(original.count(PROXY) == 5, 'SITE_MISMATCH')
+    return LANES + original.replace(PROXY, CHECK + PROXY)
 
 
 def fixture(candidate, desktop):

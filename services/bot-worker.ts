@@ -76,7 +76,7 @@ export function createScopedBotWorkerAuthorization(
   };
 }
 
-interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl'> {
+interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites'> {
   publicBaseUrl: string;
   region: CloudPrincipal['region'];
   dataDirectory: string;
@@ -144,6 +144,7 @@ export async function createBotWorker({
   companionInstallRetirement,
   peerInbox,
   groupJoinControl,
+  groupMemberInvites,
   port = botWorkerPort,
   drainTimeoutMs = 10_000,
   isolatedDrain = false,
@@ -181,6 +182,7 @@ export async function createBotWorker({
     claimsPaused: drain?.claimsPaused,
     groupSingleSpeaker: true,
     groupJoinControl,
+    groupMemberInvites,
     // 以下三项仅供临时回环实例联验，固定服务端口保持原协议。
     workNotifications: port === 0 && workNotifications === true,
     companionInstallRetirement: port === 0 && companionInstallRetirement === true,

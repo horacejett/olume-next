@@ -143,6 +143,8 @@ import {
   findInvitation as locateInvitation,
   inviteBody,
   inviteManager,
+  inviteIssuer,
+  setMemberInvitePermission,
   invitationToken,
   invitationAccount,
   verifyInvitationAccount,
@@ -217,6 +219,8 @@ export interface ModelFeatures {
   peerInbox?: boolean;
   /** existing 继续执行历史策略及处理申请，不允许新设或变更规则。 */
   groupJoinControl?: boolean | "existing";
+  /** 兼容版可处理已有成员链接与申请，只有启用版可调整邀请权限和新签发。 */
+  groupMemberInvites?: boolean;
 }
 
 export function createModel(
@@ -236,6 +240,7 @@ export function createModel(
   const store = storage ?? openJsonModelStorage(dataDir);
   const joinReadOnly = features.groupJoinControl === "existing" && !!readAccountAuthorization;
   const joinControl = joinReadOnly || (features.groupJoinControl === true && !!readAccountAuthorization);
+  const memberInvites = joinControl && !joinReadOnly && features.groupMemberInvites === true;
   const allowThreadRead = roomReadBudget(now, 4, 8);
   // 单房间最多连续 10 页，独立计数，避免查历史耗尽话题读取预算。
   const allowSearch = roomReadBudget(now, 40, 30);
@@ -813,6 +818,7 @@ export function createModel(
       threadReads: _threadReads,
       region: _region,
       invitations: _invitations,
+      memberInvitePermission,
       historicalMutationCursor: _mutationCursor,
       ...view
     } = stored;
@@ -820,6 +826,9 @@ export function createModel(
       m.state === "joined" && m.role !== "member");
     return {
       ...view, ...common,
+      ...(memberInvites && memberInvitePermission ? {
+        member_invite_permission: memberInvitePermission, allow_member_invites: memberInvitePermission === "all_members",
+      } : {}),
       ...(joinControl && manager && r.kind === "group" ? { pending_join_request_count: [...pendingJoins(r, now())].length } : {}),
     };
   }
@@ -1210,9 +1219,11 @@ export function createModel(
     query: URLSearchParams,
   ): unknown {
     const parts = route.split("/").filter(Boolean);
-    if (joinReadOnly && b.joinVerification !== undefined &&
-        ((method === "POST" && route === "/conversations") || (method === "PATCH" && parts.length === 2))) {
-      requireValue(false, 409, "JOIN_POLICY_READ_ONLY", { message: "当前无法更改入群审核规则。" });
+    const settingInvitePermission = b.memberInvitePermission !== undefined || b.allowMemberInvites !== undefined;
+    if ((method === "POST" && route === "/conversations") || (method === "PATCH" && parts.length === 2)) {
+      if (joinReadOnly && (b.joinVerification !== undefined || settingInvitePermission))
+        requireValue(false, 409, "JOIN_POLICY_READ_ONLY", { message: "当前无法更改入群审核规则。" });
+      if (settingInvitePermission) requireValue(memberInvites, 501, "UNSUPPORTED_CAPABILITY");
     }
     if (
       parts.length === 3 && parts[2] === "members" &&
@@ -1289,7 +1300,7 @@ export function createModel(
             requireValue(
               Object.keys(b).every((key) =>
                 ["operationId", "kind", "name", "participants"].includes(key) ||
-                (joinControl && key === "joinVerification"),
+                (joinControl && ["joinVerification", "memberInvitePermission", "allowMemberInvites"].includes(key)),
               ),
               501,
               "UNSUPPORTED_CAPABILITY",
@@ -1303,6 +1314,7 @@ export function createModel(
             );
             r.region = ctx.principal.region;
             if (b.joinVerification !== undefined) setVerification(r, b.joinVerification);
+            setMemberInvitePermission(r, b.memberInvitePermission, b.allowMemberInvites, now());
             requireValue(r.name);
             o.rooms.push(r);
             notice(o, r, "membership.changed", r.id, {});
@@ -1356,7 +1368,8 @@ export function createModel(
       )
         return writeRoom(ctx, r.id, (o, a, state) => {
           const group = room(o, r.id) as GroupRoom;
-          inviteManager(group, a);
+          if (memberInvites || (joinControl && parts[3] === "revoke")) inviteIssuer(group, a);
+          else inviteManager(group, a);
           inviteBody(
             b,
             parts.length === 3 ? ["operationId"] : ["operationId", "token"],
@@ -1398,6 +1411,7 @@ export function createModel(
           const digest = tokenHash(b.token);
           const invite = group.invitations?.find((i) => i.tokenHash === digest);
           requireValue(invite, 404, "INVITATION_NOT_FOUND");
+          if (invite.inviterId !== a.id) inviteManager(group, a);
           return once(o, a, route, { ...b, token: digest }, () => {
             invite.revokedAt ??= new Date(now()).toISOString();
             if (invite.pending) {
@@ -1688,11 +1702,11 @@ export function createModel(
               return { readSeq: r.reads[a.id] ?? "0" };
             }
             if (parts.length === 2 && method === "PATCH") {
-              const { joinVerification, ...patch } = b;
-              if (joinVerification !== undefined) {
+              const { joinVerification, memberInvitePermission, allowMemberInvites, ...patch } = b;
+              if (joinVerification !== undefined || settingInvitePermission)
                 requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
-                setVerification(r, joinVerification);
-              }
+              if (joinVerification !== undefined) setVerification(r, joinVerification);
+              setMemberInvitePermission(r, memberInvitePermission, allowMemberInvites, now());
               updateGroup(
                 o,
                 r,
@@ -2624,6 +2638,7 @@ export function createModel(
           ...(readAccountAuthorization ? { groupOwnerTransferLeave: 1 } : {}),
           groupThreadIndex: 1,
           ...(joinControl ? { groupJoinControl: 1 } : {}),
+          ...(memberInvites ? { groupMemberInvites: 1 } : {}),
           ...(joinReadOnly ? { groupJoinControlReadOnly: 1 } : {}),
           // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
           groupCancelPlanning: 1,
@@ -2887,6 +2902,7 @@ export function createModel(
         // 历史成员仍有可见资料，离群或解散不等于删除头像引用。
         for (const room of owner.rooms) {
           if (room.kind !== "group") continue;
+          if (room.avatar) avatars.add(room.avatar);
           for (const member of room.members)
             if (member.groupAvatar) avatars.add(member.groupAvatar);
         }

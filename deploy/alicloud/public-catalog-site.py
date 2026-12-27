@@ -2,7 +2,7 @@
 """离线增删匿名模型目录路由，站点从 stdin 读入，候选写 stdout。
 
 发布者持 /run/olume-admin.lock，核对无未完成交接后才能替换站点。
-原版 BOT 交接和回退前须 detach，完成后再 attach。
+旧版 BOT 交接和回退前须 detach，完成后再 attach。包含本模块的新版交接器原位保留目录。
 模型换槽从 forward 到 retire 期间保持原状态，不改站点摘要。
 """
 from hashlib import sha256
