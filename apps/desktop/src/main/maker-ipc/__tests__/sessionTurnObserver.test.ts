@@ -12,6 +12,7 @@ vi.mock('../../local-model-runtime/preflight.js', () => ({ ensureManagedOllamaRe
 vi.mock('../../logger.js', () => ({ createLogger: () => ({ debug: vi.fn() }) }));
 
 import type { Session } from '@cindy/maker-core';
+import { MANAGED_OLLAMA_PROVIDER_ID } from '../../../shared/localModelRuntime.js';
 import { MANAGED_LLAMACPP_PROVIDER_ID } from '../../../shared/llamaCpp.js';
 import { installSessionTurnObserver } from '../sessionTurnObserver.js';
 
@@ -105,6 +106,46 @@ describe('installSessionTurnObserver provider precheck', () => {
     const local = setup({});
     await local.start();
     expect(h.ensureLlama).toHaveBeenCalledTimes(1);
+    expect(h.ensureLlama).toHaveBeenCalledWith({ providerId: MANAGED_LLAMACPP_PROVIDER_ID, onlyIfStopped: true, signal: undefined });
+  });
+
+  it('starts the managed Ollama sidecar for an existing local session turn', async () => {
+    h.provider.mockReturnValue(MANAGED_OLLAMA_PROVIDER_ID);
+    h.verdict.mockResolvedValue({ kind: 'pass' });
+    const { deps, start } = setup({});
+    await start();
+    expect(h.ensureLlama).toHaveBeenCalledTimes(1);
+    expect(h.ensureLlama).toHaveBeenCalledWith({ providerId: MANAGED_OLLAMA_PROVIDER_ID, onlyIfStopped: true, signal: undefined });
+    expect(deps.sessionTurnLeaseTracker.markTurnStarted).toHaveBeenCalledWith('s1', 'i1:1');
+  });
+
+  it("does not start this computer's managed Ollama for an Agent on another computer", async () => {
+    h.provider.mockReturnValue(MANAGED_OLLAMA_PROVIDER_ID);
+    const remote = setup({ agentDeviceId: 'device-2' });
+    await remote.start();
+    expect(h.ensureLlama).not.toHaveBeenCalled();
+    expect(remote.deps.sessionTurnLeaseTracker.markTurnStarted).toHaveBeenCalledWith('s1', 'i1:1');
+  });
+
+  it('does not touch the managed sidecar for an unrelated provider', async () => {
+    h.verdict.mockResolvedValue({ kind: 'pass' });
+    const { start } = setup({});
+    await start();
+    expect(h.ensureLlama).not.toHaveBeenCalled();
+  });
+
+  it('aborts the turn before lease start when the managed sidecar restore fails', async () => {
+    h.provider.mockReturnValue(MANAGED_OLLAMA_PROVIDER_ID);
+    h.verdict.mockResolvedValue({ kind: 'pass' });
+    h.ensureLlama.mockRejectedValueOnce(
+      new Error('[LOCAL_OLLAMA_NOT_READY] Local model service is not ready (absent). Open Settings → Model Providers → Ollama.'),
+    );
+    const { deps, start } = setup({});
+    await expect(start()).rejects.toMatchObject({
+      message: expect.stringContaining('LOCAL_OLLAMA_NOT_READY'),
+    });
+    expect(deps.sessionTurnLeaseTracker.markTurnStarted).not.toHaveBeenCalled();
+    expect(deps.silentStopTurnLeaseGate.supersede).not.toHaveBeenCalled();
   });
 
   it('keeps the SSH early return unchanged', async () => {

@@ -1094,7 +1094,7 @@ async function requestExplicitProviderText(
     execute: async (text, requestOpts) => {
       if (isManagedSidecarProviderId(provider.id)) {
         requestOpts?.signal?.throwIfAborted();
-        await ensureManagedOllamaReadyForSession({ providerId: provider.id });
+        await ensureManagedOllamaReadyForSession({ providerId: provider.id, signal: requestOpts?.signal });
         requestOpts?.signal?.throwIfAborted();
       }
       return requestCustomProviderText({
@@ -1661,7 +1661,7 @@ async function requestLiteLlmText(input: {
         }),
       });
     };
-    let response = await send();
+    const response = await send();
     if (!response.ok) {
       // This path always carries the Cindy AI key to the Cindy gateway.
       if (response.status === 401) reportCindyGatewayKeyRejected(input.apiKey);

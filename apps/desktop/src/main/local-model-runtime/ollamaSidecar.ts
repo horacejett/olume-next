@@ -77,7 +77,14 @@ export function spawnManagedSidecar(
   binary: string,
   spawnImpl: typeof spawn = spawn,
 ): ChildProcess {
-  stopManagedSidecar();
+  if (
+    sidecarChild
+    && !sidecarChild.killed
+    && sidecarChild.exitCode === null
+    && sidecarChild.signalCode === null
+  ) {
+    return sidecarChild;
+  }
   const child = spawnImpl(binary, ['serve'], {
     stdio: 'ignore',
     windowsHide: true,
@@ -85,6 +92,11 @@ export function spawnManagedSidecar(
       ...process.env,
       OLLAMA_HOST: OLLAMA_LOOPBACK_ORIGIN.replace(/^https?:\/\//, ''),
     },
+  });
+  // The binary can disappear between discovery and spawn. A failed spawn
+  // emits error without exit. Don't drop a running child if a signal fails.
+  child.on('error', () => {
+    if (sidecarChild === child && !child.pid) sidecarChild = null;
   });
   child.on('exit', () => {
     if (sidecarChild === child) sidecarChild = null;

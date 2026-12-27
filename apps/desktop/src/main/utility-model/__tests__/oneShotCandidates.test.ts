@@ -142,7 +142,7 @@ const appCapabilities = vi.mocked(getAppCapabilities);
 const readKey = vi.mocked(readClaudeApiKey);
 const readCodexCreds = vi.mocked(getChatgptBridgeAuth);
 const readCodexDispatchAuth = vi.mocked(getChatgptBridgeAuthForDispatch);
-const codexAuthorizationCurrent = vi.fn((_providerId: string) => true);
+const codexAuthorizationCurrent = vi.fn<(providerId: string) => boolean>(() => true);
 const readGrokToken = vi.mocked(getGrokAccessToken);
 const grokCredentialGeneration = vi.mocked(getGrokOAuthCredentialGeneration);
 const readGenericOAuthToken = vi.mocked(readCachedGenericOAuthAccessToken);
@@ -1468,8 +1468,10 @@ describe('utility one-shot candidates', () => {
       }),
     } as never);
 
+    const controller = new AbortController();
     const result = await requestExplicitUtilityText('generate', {
       providerId,
+      signal: controller.signal,
       agentKind: 'codex',
       model: 'qwen3.8:27b',
       maxTokens: 32,
@@ -1477,7 +1479,7 @@ describe('utility one-shot candidates', () => {
     });
 
     expect(result).toMatchObject({ ok: true, text: 'local title' });
-    expect(localReady).toHaveBeenCalledWith({ providerId });
+    expect(localReady).toHaveBeenCalledWith({ providerId, signal: expect.any(AbortSignal) });
     expect(localReady.mock.invocationCallOrder.at(-1)!).toBeLessThan(fetchMock.mock.invocationCallOrder[0]!);
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(body).toMatchObject({

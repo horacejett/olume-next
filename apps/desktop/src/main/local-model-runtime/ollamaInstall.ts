@@ -1,8 +1,13 @@
-// Copyright 2026 XD Inc. Apache-2.0. OLUME 适配 makecindy/cindy v0.1.198 ollamaInstall.ts。
+// Copyright 2026 XD Inc. Apache-2.0. OLUME 适配 makecindy/cindy v0.1.206 ollamaInstall.ts。
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
-import { chmod, mkdir, mkdtemp, lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
+import { windowsTarBin } from './windowsTarBin.js';
+export { windowsTarBin };
+import { createReadStream, constants as fsConstants } from 'node:fs';
+import { access, chmod, mkdir, mkdtemp, lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { createZstdDecompress } from 'node:zlib';
 
 import {
   download as downloadFile,
@@ -23,13 +28,25 @@ import {
   type OfficialOllamaAsset,
 } from './ollamaRelease.js';
 import { findOllamaBinary, ollamaRuntimeRoot, sidecarManifestPath } from './ollamaSidecar.js';
-import { windowsTarBin } from './windowsTarBin.js';
-
-export { windowsTarBin };
 
 const TAR_BIN_DARWIN = '/usr/bin/tar';
+const LINUX_TAR_CANDIDATES = ['/usr/bin/tar', '/bin/tar'] as const;
 const EXTRACT_TIMEOUT_MS = 60_000;
 const WINDOWS_EXTRACT_TIMEOUT_MS = 15 * 60_000;
+const LINUX_EXTRACT_TIMEOUT_MS = 15 * 60_000;
+const MAX_TAR_STDERR_BYTES = 2048;
+
+export async function resolveLinuxTarBin(): Promise<string> {
+  for (const candidate of LINUX_TAR_CANDIDATES) {
+    try {
+      await access(candidate, fsConstants.X_OK);
+      return candidate;
+    } catch {
+      continue;
+    }
+  }
+  throw new Error('system tar not found');
+}
 
 export interface SidecarManifest {
   version: string;
@@ -117,13 +134,14 @@ function runTar(
   signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = execFile(tarBin, args, { timeout: timeoutMs }, (error) => {
-      if (error) reject(error);
+    const child = execFile(tarBin, args, { timeout: timeoutMs, windowsHide: true }, (error) => {
+      signal?.removeEventListener('abort', abort);
+      if (signal?.aborted) reject(new Error('aborted'));
+      else if (error) reject(error);
       else resolve();
     });
     const abort = () => {
       child.kill();
-      reject(new Error('aborted'));
     };
     if (signal?.aborted) {
       abort();
@@ -131,6 +149,93 @@ function runTar(
     }
     signal?.addEventListener('abort', abort, { once: true });
   });
+}
+
+async function extractZstdTarArchive(
+  archivePath: string,
+  destDir: string,
+  tarBin: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new Error('aborted');
+  const controller = new AbortController();
+  let timedOut = false;
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const child = spawn(tarBin, ['-xf', '-', '-C', destDir], {
+    stdio: ['pipe', 'ignore', 'pipe'],
+  });
+
+  let stderrText = '';
+  child.stderr.on('data', (chunk: Buffer) => {
+    if (stderrText.length < MAX_TAR_STDERR_BYTES) {
+      stderrText += chunk.toString('utf8', 0, MAX_TAR_STDERR_BYTES - stderrText.length);
+    }
+  });
+
+  let childFailedEarly: Error | null = null;
+  let pipelineFailed = false;
+
+  const childDone = new Promise<void>((resolve, reject) => {
+    child.once('error', (error) => {
+      childFailedEarly = error;
+      controller.abort();
+      reject(error);
+    });
+    child.once('close', (code, termSignal) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const detail = stderrText.trim();
+      const err = new Error(
+        `tar extraction failed (${code ?? termSignal ?? 'unknown'})${detail ? `: ${detail}` : ''}`,
+      );
+      if (!pipelineFailed) {
+        childFailedEarly = err;
+        controller.abort();
+      }
+      reject(err);
+    });
+  });
+
+  const killChild = () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+    }
+  };
+  controller.signal.addEventListener('abort', killChild, { once: true });
+
+  const pipePromise = pipeline(
+    createReadStream(archivePath),
+    createZstdDecompress(),
+    child.stdin,
+    { signal: controller.signal },
+  ).catch((error) => {
+    pipelineFailed = true;
+    killChild();
+    throw error;
+  });
+
+  try {
+    const [pipeResult, childResult] = await Promise.allSettled([pipePromise, childDone]);
+    if (signal?.aborted) throw new Error('aborted');
+    if (timedOut) throw new Error('ollama archive extraction timed out');
+    if (childFailedEarly) throw childFailedEarly;
+    if (pipeResult.status === 'rejected') throw pipeResult.reason;
+    if (childResult.status === 'rejected') throw childResult.reason;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+    controller.signal.removeEventListener('abort', killChild);
+    killChild();
+  }
 }
 
 export async function extractOfficialArchive(
@@ -142,11 +247,22 @@ export async function extractOfficialArchive(
   await rm(destDir, { recursive: true, force: true });
   await mkdir(destDir, { recursive: true });
   const isWindows = platform === 'win32';
-  const tarBin = isWindows ? windowsTarBin() : TAR_BIN_DARWIN;
-  const args = isWindows
-    ? ['-xf', archivePath, '-C', destDir]
-    : ['-xzf', archivePath, '-C', destDir];
-  await runTar(tarBin, args, isWindows ? WINDOWS_EXTRACT_TIMEOUT_MS : EXTRACT_TIMEOUT_MS, signal);
+  if (isWindows) {
+    await runTar(
+      windowsTarBin(),
+      ['-xf', archivePath, '-C', destDir],
+      WINDOWS_EXTRACT_TIMEOUT_MS,
+      signal,
+    );
+  } else if (archivePath.endsWith('.tar.zst')) {
+    const tarBin = platform === 'linux' ? await resolveLinuxTarBin() : TAR_BIN_DARWIN;
+    await extractZstdTarArchive(archivePath, destDir, tarBin, LINUX_EXTRACT_TIMEOUT_MS, signal);
+  } else if (platform === 'linux') {
+    const tarBin = await resolveLinuxTarBin();
+    await runTar(tarBin, ['-xzf', archivePath, '-C', destDir], LINUX_EXTRACT_TIMEOUT_MS, signal);
+  } else {
+    await runTar(TAR_BIN_DARWIN, ['-xzf', archivePath, '-C', destDir], EXTRACT_TIMEOUT_MS, signal);
+  }
   if (signal?.aborted) throw new Error('aborted');
   const binary = findOllamaBinary(destDir);
   if (!binary) throw new Error('extracted ollama binary missing');

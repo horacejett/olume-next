@@ -1,6 +1,6 @@
 import { isBuiltinSession, type EngineSession, type Session } from '@cindy/maker-core';
 import { publishChannelTurn, publishProviderInitiatedTurn } from './channelTurnSignal';
-import { MANAGED_LLAMACPP_PROVIDER_ID } from '../../shared/llamaCpp.js';
+import { isManagedSidecarProviderId } from '../../shared/localModelRuntime.js';
 import { ensureManagedOllamaReadyForSession } from '../local-model-runtime/preflight.js';
 import { createLogger } from '../logger.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
@@ -26,7 +26,7 @@ export interface InstallSessionTurnObserverDeps {
 
 export function installSessionTurnObserver(deps: InstallSessionTurnObserverDeps, session: EngineSession) {
   session.setTurnLifecycleObserver({
-    beforeProviderStart: async (turnGeneration) => {
+    beforeProviderStart: async (turnGeneration, signal) => {
       if (!isBuiltinSession(session)) return;
       if (session.remoteHostId) {
         await publishChannelTurn(session, 'starting');
@@ -83,9 +83,14 @@ export function installSessionTurnObserver(deps: InstallSessionTurnObserverDeps,
       // Existing tasks must restore the managed service after a manual stop too.
       // Reuse the common send boundary so IM/Goal/Scheduler get the same behavior.
       const providerId = getSessionProvider(session.id);
-      if (!providerOnOtherDevice && providerId === MANAGED_LLAMACPP_PROVIDER_ID) {
-        await ensureManagedOllamaReadyForSession({ providerId, onlyIfStopped: true });
+      if (
+        !providerOnOtherDevice
+        && providerId !== null
+        && isManagedSidecarProviderId(providerId)
+      ) {
+        await ensureManagedOllamaReadyForSession({ providerId, onlyIfStopped: true, signal });
       }
+      signal?.throwIfAborted();
       deps.silentStopTurnLeaseGate.supersede(session.id);
       // Keep Review's exact-instance liveness listener lazy. PID-only turn
       // leases remain fail-closed until this process actually starts Review.

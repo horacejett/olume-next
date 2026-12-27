@@ -235,4 +235,17 @@ describe('Ollama download snapshot ordering', () => {
     expect(screen.getByTestId('progress').textContent).toBe('25');
     expect(pull).toHaveBeenCalledTimes(1);
   });
+
+  it('offers managed Ollama install on Linux with accurate archive size hint', async () => {
+    const actual = await vi.importActual<typeof import('../components/settings/LocalOllamaInstall')>(
+      '../components/settings/LocalOllamaInstall',
+    );
+    expect(actual.offersManagedOllamaInstall('linux')).toBe(true);
+    expect(actual.offersManagedOllamaInstall('linux', true)).toBe(true);
+    expect(actual.offersManagedOllamaInstall('linux', false)).toBe(false);
+    expect(actual.offersManagedOllamaInstall('freebsd')).toBe(false);
+    expect(actual.managedOllamaInstallSizeHint('linux')).toBe('1.7GB');
+    expect(actual.managedOllamaInstallSizeHint('win32')).toBe('1.4GB');
+    expect(actual.managedOllamaInstallSizeHint('darwin')).toBe('150MB');
+  });
 });
