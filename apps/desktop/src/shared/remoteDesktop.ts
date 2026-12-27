@@ -22,6 +22,7 @@ export const DESKTOP_LOCAL = {
   INPUT: 'remote-desktop:host-input',
   CHANNEL_REQUEST: 'remote-desktop:channel-request',
   VIEW_HEARTBEAT: 'remote-desktop:view-heartbeat',
+  GPU_CAPTURE: 'remote-desktop:gpu-capture',
   NATIVE_FRAME: 'remote-desktop:native-frame',
   NATIVE_AUDIO: 'remote-desktop:native-audio',
   WINDOWS_SUPPORT: 'remote-desktop:windows-support',
@@ -29,6 +30,9 @@ export const DESKTOP_LOCAL = {
   OPEN_PERMISSION: 'remote-desktop:open-permission',
   DISMISS_GUIDE: 'remote-desktop:dismiss-permission-guide',
 } as const;
+export const DESKTOP_GPU_CAPTURE_CANVAS = 'olume-gpu-capture';
+export const DESKTOP_GPU_CAPTURE_FRAME = 'olume-gpu-capture-frame';
+
 export interface DesktopHostCommand {
   iceServers?: DesktopIceServer[];
   id: string;
@@ -48,6 +52,8 @@ export interface DesktopHostCommand {
   attemptId?: string;
   candidates?: RemoteDesktopIceCandidate[];
   after?: number;
+  gpuCapture?: boolean;
+  gpuFallback?: boolean;
   nativeCapture?: boolean;
   preferNativeVideo?: boolean;
   restoreDisplayCapture?: boolean;
@@ -136,7 +142,10 @@ export interface DesktopCaptureApi {
   ): Promise<NativeVideoFrame>;
   drawNativeTexture?(textureId: string, canvasId: string): boolean;
   nativeAudio?(lease: string): Promise<Uint8Array>;
-  input(lease: string, sequence: number, events: DesktopInput[]): Promise<void>;
+  gpuCapture?(lease: string): Promise<boolean>;
+  stopGpuCapture?(lease: string, offerId: string): Promise<boolean>;
+  gpuFallback?(lease: string): Promise<string | null>;
+  input(lease: string, sequence: number, events: DesktopInput[], unordered?: boolean): Promise<void>;
   /** A control request the viewer sent over `input-v1`; Main authorizes it. */
   request?(lease: string, request: unknown): Promise<DesktopChannelResult>;
 }

@@ -412,6 +412,24 @@ it('does not allocate a lease after host setup was cancelled', async () => {
   await expect(starting).rejects.toThrow('DESKTOP_LEASE_EXPIRED');
   expect(h.controller.state).toBeNull();
 });
+it('keeps unordered moves separate from reliable input and rejects them after revocation', async () => {
+  const h = harness();
+  const { lease } = await h.start();
+  const move = [{ kind: 'move', x: 0.25, y: 0.75 }];
+  const up = [{ kind: 'release' }];
+  expect(() => h.controller.input(lease, 5, move, true)).toThrow('DESKTOP_VIEW_ONLY');
+  await h.controller.request('phone', { op: 'control', lease, enabled: true });
+  expect(() => h.controller.input(lease, 6, up, true)).toThrow('INVALID_REQUEST');
+  h.controller.input(lease, 6, move, true);
+  h.controller.input(lease, 5, move, true);
+  h.controller.input(lease, 1, up);
+  expect(h.deps.input).toHaveBeenCalledTimes(2);
+  expect(h.deps.input).toHaveBeenNthCalledWith(1, move);
+  expect(h.deps.input).toHaveBeenNthCalledWith(2, up);
+  h.revoke();
+  expect(() => h.controller.input(lease, 7, move, true)).toThrow('DESKTOP_LEASE_EXPIRED');
+  expect(h.deps.input).toHaveBeenCalledTimes(2);
+});
 describe('remote desktop authority and lifecycle', () => {
   it('registers the returned stop promise with the awaited quit phase', () => {
     const source = readFileSync(new URL('../index.ts', import.meta.url), 'utf8');

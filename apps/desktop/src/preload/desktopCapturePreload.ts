@@ -6,6 +6,8 @@ import { MacDesktopTexture } from './macDesktopTexture';
 import { DIRECT_LINK_LOCAL, AGENT_NET_RTC_LOCAL, type DirectLinkHostApi } from '../shared/directLink';
 import type { DirectRuntimeCommand } from '@cindy/device-link';
 import {
+  DESKTOP_GPU_CAPTURE_CANVAS,
+  DESKTOP_GPU_CAPTURE_FRAME,
   DESKTOP_LOCAL,
   type DesktopCaptureApi,
   type DesktopHostCommand,
@@ -25,15 +27,45 @@ const api: DesktopCaptureApi = {
     };
   },
   reply: (id, result) => ipcRenderer.invoke(DESKTOP_LOCAL.REPLY, id, result),
-  input: (lease, sequence, events) =>
-    ipcRenderer.invoke(DESKTOP_LOCAL.INPUT, lease, sequence, events),
+  input: (lease, sequence, events, unordered) =>
+    ipcRenderer.invoke(DESKTOP_LOCAL.INPUT, lease, sequence, events, unordered === true),
   request: (lease, request) => ipcRenderer.invoke(DESKTOP_LOCAL.CHANNEL_REQUEST, lease, request),
   viewHeartbeat: (lease) => ipcRenderer.invoke(DESKTOP_LOCAL.VIEW_HEARTBEAT, lease),
   nativeFrame: (lease, keyframe) => macTexture?.enabled
     ? ipcRenderer.invoke(DESKTOP_LOCAL.NATIVE_FRAME, lease, keyframe === true, true)
     : ipcRenderer.invoke(DESKTOP_LOCAL.NATIVE_FRAME, lease, keyframe === true),
   nativeAudio: (lease) => ipcRenderer.invoke(DESKTOP_LOCAL.NATIVE_AUDIO, lease),
+  gpuCapture: (lease) => ipcRenderer.invoke(DESKTOP_LOCAL.GPU_CAPTURE, lease),
+  stopGpuCapture: (lease, offerId) => ipcRenderer.invoke(DESKTOP_LOCAL.GPU_CAPTURE, lease, 'stop', offerId),
+  gpuFallback: (lease) => ipcRenderer.invoke(DESKTOP_LOCAL.GPU_CAPTURE, lease, true),
 };
+function receiveGpuCaptureFrames(): void {
+  let context: CanvasRenderingContext2D | null = null;
+  let target: HTMLCanvasElement | null = null;
+  sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }) => {
+    let frame: VideoFrame | null = null;
+    try {
+      const canvas = document.getElementById(DESKTOP_GPU_CAPTURE_CANVAS);
+      if (!(canvas instanceof HTMLCanvasElement)) return;
+      frame = importedSharedTexture.getVideoFrame();
+      const resized = canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight;
+      if (resized) {
+        canvas.width = frame.displayWidth;
+        canvas.height = frame.displayHeight;
+      }
+      if (canvas !== target || resized || !context) {
+        target = canvas;
+        context = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      }
+      if (!context) return;
+      context.drawImage(frame, 0, 0);
+      canvas.dispatchEvent(new Event(DESKTOP_GPU_CAPTURE_FRAME));
+    } finally {
+      frame?.close();
+      importedSharedTexture.release();
+    }
+  });
+}
 function onFinishTraffic(
   channel: string,
   finish: () => Promise<{ sent: number; received: number; agentNet?: { sent: number; received: number } }>,
@@ -94,6 +126,8 @@ if (location.search === '?mode=recording') {
   };
   contextBridge.exposeInMainWorld('filePeerHost', files);
 } else {
+  if (process.platform === 'win32' && typeof sharedTexture?.setSharedTextureReceiver === 'function')
+    receiveGpuCaptureFrames();
   if (process.platform === 'darwin' && typeof sharedTexture?.setSharedTextureReceiver === 'function') {
     const receiver = new MacDesktopTexture();
     sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }, id: unknown) =>

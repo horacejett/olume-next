@@ -1,6 +1,7 @@
-//! Main-only Node-API transport: the OS sees the actual Cindy PID opening the
+//! Main-only Node-API transport: the OS sees the actual OLUME PID opening the
 //! pipe. A child process or a self-reported parent PID is never authorization.
 mod capture_protocol;
+mod gpu_capture;
 mod naming;
 mod pipe;
 mod win;

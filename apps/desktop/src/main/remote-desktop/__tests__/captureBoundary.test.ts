@@ -340,6 +340,8 @@ vi.mock('../permissions', () => ({
 }));
 vi.mock('../windowsHost', () => ({
   readWindowsDesktopSupport: vi.fn(async () => 'ready'),
+  openWindowsGpuCapture: vi.fn(),
+  prepareWindowsGpuCapture: vi.fn(),
   configureWindowsDesktopSupport: vi.fn(),
 }));
 vi.mock('../clipboard', () => ({
@@ -641,6 +643,23 @@ it('denies main/child-frame capture IPC and forces disposal on offer timeout', a
   expect(h.nativeStop).toHaveBeenCalled();
 });
 
+it('passes the move flag only for the active capture renderer and an explicit boolean', async () => {
+  const pending = offer();
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), h.owner.send.mock.calls[0][1].id, 'answer');
+  await pending;
+  const input = h.handlers.get(DESKTOP_LOCAL.INPUT);
+  const moves = [{ kind: 'move', x: 0.2, y: 0.5 }];
+  input(event(), h.lease, 4, moves, true);
+  input(event(), h.lease, 1, moves, 'true');
+  expect(h.input).toHaveBeenNthCalledWith(1, h.lease, 4, moves, true);
+  expect(h.input).toHaveBeenNthCalledWith(2, h.lease, 1, moves, false);
+  expect(() => input(event(), 'old-lease', 5, moves, true)).toThrow('PERMISSION_DENIED');
+  expect(() => input(event({ mainFrame: {} }), h.lease, 6, moves, true)).toThrow('PERMISSION_DENIED');
+  expect(h.input).toHaveBeenCalledTimes(2);
+});
+
 it('drops view-only input without breaking heartbeats, but still rejects invalid or revoked input', async () => {
   const pending = offer();
   h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
@@ -934,8 +953,112 @@ it('never reopens the previous display after a late unlock with a revoked lease'
   expect(h.owner.send.mock.calls.at(-1)[1].restoreDisplayCapture).toBeUndefined();
 });
 
+it('accepts GPU teardown only for the current host, lease and offer', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'win32', env: {} });
+  const { readWindowsDesktopSupport } = await import('../windowsHost');
+  vi.mocked(readWindowsDesktopSupport).mockResolvedValueOnce('missing');
+  h.idleState = 'active';
+  const pending = h.deps.offer(
+    { lease: h.lease, display: { id: '1' } }, 'sdp',
+    { fps: 30, quality: 'auto', audio: false }, false, 'attempt',
+  );
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  const cmd = h.owner.send.mock.lastCall[1];
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), cmd.id, 'answer');
+  await expect(pending).resolves.toBe('answer');
+  const gpu = h.handlers.get(DESKTOP_LOCAL.GPU_CAPTURE);
+  const { WindowsGpuCapture } = await import('../gpuCapture');
+  const stop = vi.spyOn(WindowsGpuCapture.prototype, 'stop');
+  try {
+    await expect(gpu(event(), 'wrong', 'stop', cmd.id)).rejects.toThrow();
+    await expect(gpu(event(), h.lease, 'stop', 'earlier')).resolves.toBe(false);
+    expect(stop).not.toHaveBeenCalled();
+    await expect(gpu(event(), h.lease, 'stop', cmd.id)).resolves.toBe(true);
+    expect(stop).toHaveBeenCalledOnce();
+    await expect(gpu(event(), h.lease, true)).rejects.toThrow();
+  } finally {
+    stop.mockRestore();
+  }
+});
+
+it('defaults to GPU and refreshes only the leased display for fallback', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'win32', env: {} });
+  const { readWindowsDesktopSupport } = await import('../windowsHost');
+  vi.mocked(readWindowsDesktopSupport).mockResolvedValueOnce('missing');
+  h.idleState = 'active';
+  const pending = h.deps.offer(
+    { lease: h.lease, display: { id: '1' } }, 'sdp',
+    { fps: 30, quality: 'auto', audio: true }, false, 'attempt',
+  );
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  const cmd = h.owner.send.mock.lastCall[1];
+  expect(cmd.gpuCapture).toBe(true);
+  const fallback = h.handlers.get(DESKTOP_LOCAL.GPU_CAPTURE);
+  await expect(fallback(event(), 'wrong-lease', true)).rejects.toThrow();
+  h.source = Promise.resolve([
+    { id: 'screen:other', display_id: '2' },
+    { id: 'screen:replacement', display_id: '1' },
+  ]);
+  await expect(fallback(event(), h.lease, true)).resolves.toBe('screen:replacement');
+  const grant = h.owner.session.setDisplayMediaRequestHandler.mock.calls[0][0];
+  const respond = vi.fn();
+  grant({ frame: h.owner.mainFrame, videoRequested: true, audioRequested: true }, respond);
+  expect(respond).toHaveBeenCalledWith({
+    video: { id: 'screen:replacement', display_id: '1' }, audio: 'loopback',
+  });
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), cmd.id, 'answer');
+  await expect(pending).resolves.toBe('answer');
+});
+
+it('binds GPU video by display and grants only host-frame loopback for a missing Windows ID', async () => {
+  vi.stubGlobal('process', {
+    ...process, platform: 'win32', env: { ...process.env, XDT_REMOTE_DESKTOP_GPU_CAPTURE: '1' },
+  });
+  const { readWindowsDesktopSupport } = await import('../windowsHost');
+  vi.mocked(readWindowsDesktopSupport).mockResolvedValueOnce('missing');
+  h.idleState = 'active';
+  h.source = Promise.resolve([{ id: 'screen:0:0', display_id: '' }]);
+  const pending = h.deps.offer(
+    { lease: h.lease, display: { id: '1' } }, 'sdp',
+    { fps: 30, quality: 'auto', audio: true }, false, 'attempt',
+  );
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  const cmd = h.owner.send.mock.lastCall[1];
+  expect(cmd).toMatchObject({ gpuCapture: true, sourceId: undefined, nativeCapture: false });
+  const grant = h.owner.session.setDisplayMediaRequestHandler.mock.calls[0][0];
+  const respond = vi.fn();
+  grant({ frame: h.owner.mainFrame, videoRequested: true, audioRequested: false }, respond);
+  expect(respond).toHaveBeenLastCalledWith({});
+  grant({ frame: h.owner.mainFrame, videoRequested: true, audioRequested: true }, respond);
+  expect(respond).toHaveBeenLastCalledWith({ video: h.owner.mainFrame, audio: 'loopback' });
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), cmd.id, 'answer');
+  await expect(pending).resolves.toBe('answer');
+});
+
+it('starts Windows source selection while the GPU capture page loads, then waits for registration', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'win32', env: {} });
+  const { readWindowsDesktopSupport } = await import('../windowsHost');
+  vi.mocked(readWindowsDesktopSupport).mockResolvedValueOnce('missing');
+  h.idleState = 'active';
+  const pending = h.deps.offer(
+    { lease: h.lease, display: { id: '1' } }, 'sdp',
+    { fps: 30, quality: 'auto', audio: true }, false, 'attempt',
+  );
+  await vi.waitFor(() => expect(h.getSources).toHaveBeenCalledOnce());
+  expect(h.owner.send).not.toHaveBeenCalled();
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  const cmd = h.owner.send.mock.lastCall[1];
+  expect(cmd).toMatchObject({ gpuCapture: true, sourceId: 'screen:1' });
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), cmd.id, 'answer');
+  await expect(pending).resolves.toBe('answer');
+});
+
 it('grants display swaps once for video only, even for an audio-enabled offer', async () => {
-  vi.stubGlobal('process', { ...process, platform: 'win32' });
+  vi.stubGlobal('process', { ...process, platform: 'win32', env: { XDT_REMOTE_DESKTOP_GPU_CAPTURE: '0' } });
   const initial = h.deps.offer(
     { lease: h.lease, display: { id: '1' } },
     'sdp',

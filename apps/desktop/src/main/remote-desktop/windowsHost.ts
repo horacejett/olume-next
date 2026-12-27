@@ -82,6 +82,7 @@ async function resolveArtifacts(
       'build.rs',
       'src/capture.rs',
       'src/capture_protocol.rs',
+      'src/gpu_capture.rs',
       'src/cursor.rs',
       'src/lib.rs',
       'src/main.rs',
@@ -93,6 +94,8 @@ async function resolveArtifacts(
       'src/win.rs',
     ].map((file) => path.join('windows-host', file));
     sourceFiles.push(
+      'windows-cursor.rs',
+      'windows-gpu.rs',
       path.join('.cargo', 'config.toml'),
       ...[
         'Cargo.toml',
@@ -377,9 +380,46 @@ export async function openWindowsDesktopConnection(
       DesktopConnection: { open(binary: string, init: string): Promise<WindowsDesktopConnection> };
     };
     // 当前主机的光标协议沿用原来的捕获参数。
-    return await native.DesktopConnection.open(binary, JSON.stringify(init));
+    const options =
+      init.mode === 'capture' && init.cursorOverlay
+        ? { ...init, cursorPng: true, sameFrame: true }
+        : init;
+    return await native.DesktopConnection.open(binary, JSON.stringify(options));
   } catch (error) {
     if (init.mode !== 'probe') resetWindowsDesktopSupportCache();
     throw error;
   }
+}
+
+export interface WindowsGpuCaptureFrame {
+  slot: number;
+  handle: number;
+  width: number;
+  height: number;
+  presentUs: number;
+}
+
+export interface WindowsGpuCaptureSession {
+  next(timeoutMs: number): Promise<WindowsGpuCaptureFrame | null | undefined>;
+  release(slot: number): void;
+  close(): void;
+}
+
+export async function openWindowsGpuCapture(options: {
+  x: number;
+  y: number;
+  maxEdge: number;
+}): Promise<WindowsGpuCaptureSession> {
+  if (process.platform !== 'win32') throw new Error('DESKTOP_VIDEO_UNAVAILABLE');
+  const { addon } = await resolveArtifacts({ allowBuild: false });
+  const native = requireNative(addon) as {
+    GpuCapture?: { open(options: object): Promise<WindowsGpuCaptureSession> };
+  };
+  if (!native.GpuCapture) throw new Error('DESKTOP_VIDEO_UNAVAILABLE');
+  return native.GpuCapture.open(options);
+}
+
+export function prepareWindowsGpuCapture(): void {
+  if (process.platform !== 'win32' || app.isPackaged) return;
+  void resolveArtifacts().catch((error) => log.warn('gpu capture build failed', error));
 }
