@@ -1,3 +1,4 @@
+import { GHOST_COMPOSER_STATE_TOPIC, GHOST_COMPOSER_STATE_EVENT, type GhostComposerState } from '@cindy/plugin-protocol';
 /**
  * subscriptionGateway.ts — 订阅槽①网关(旁听 did- + 拦截 will-,2026-07-12 开闸)。
  * ---------------------------------------------------------------------------
@@ -206,6 +207,7 @@ interface PendingHook {
 export class GhostSubscriptionGateway {
   private readonly entries = new Map<string, SubEntry>();
   private readonly pendingHooks = new Map<string, PendingHook>();
+  private readonly composerScopes = new WeakMap<GhostPipeEventPush, () => boolean>();
   private readonly contentRecipients = new WeakMap<GhostPipeEventPush, InstalledGhost>();
 
   constructor(private readonly deps: GhostSubscriptionGatewayDeps) {}
@@ -222,7 +224,14 @@ export class GhostSubscriptionGateway {
     this.publishIndexed(this.deps.listGhosts(), topic, name, data);
   }
 
-  publishIndexed(ghosts: InstalledGhost[], topic: GhostSubscribeTopic, name: GhostDidEventName, data: GhostDidEventData): void {
+  publishComposerSnapshot(ghosts: InstalledGhost[], data: GhostComposerState, stillCurrent: () => boolean): void {
+    if (!stillCurrent()) return;
+    this.publishIndexed(ghosts, GHOST_COMPOSER_STATE_TOPIC, GHOST_COMPOSER_STATE_EVENT, data, stillCurrent);
+  }
+
+  publishIndexed(ghosts: InstalledGhost[], topic: GhostSubscribeTopic, name: GhostDidEventName, data: GhostDidEventData,
+    composerScope?: () => boolean): void {
+    if (topic === GHOST_COMPOSER_STATE_TOPIC && !composerScope?.()) return;
     if (!Object.hasOwn(GHOST_DID_EVENT_TOPICS, name) || GHOST_DID_EVENT_TOPICS[name] !== topic) return;
     if (topic === 'native-recovery') {
       for (const ghost of ghosts) {
@@ -240,7 +249,7 @@ export class GhostSubscriptionGateway {
       }
       if (!ghostTaskEventApproved(candidate, topic)) continue;
       const ghost = this.liveRecipient(installedGhostStoragePart(candidate), candidate, topic);
-      if (ghost) this.dispatchTo(ghost, topic, name, data);
+      if (ghost) this.dispatchTo(ghost, topic, name, data, composerScope);
     }
   }
 
@@ -286,6 +295,7 @@ export class GhostSubscriptionGateway {
     topic: GhostSubscribeTopic,
     name: GhostDidEventName,
     data: GhostDidEventData,
+    composerScope?: () => boolean,
   ): void {
     const ghostId = installedGhostStoragePart(ghost);
     const e = this.entry(ghostId);
@@ -306,6 +316,7 @@ export class GhostSubscriptionGateway {
       ts: this.deps.now(),
       data,
     };
+    if (composerScope) this.composerScopes.set(evt, composerScope);
     if (GHOST_APPROVABLE_EVENT_TOPICS.some(supported => supported === topic)) this.contentRecipients.set(evt, ghost);
 
     // 直投条件:在跑 + 缓冲已清 + 无唤醒在途——三者缺一都排队,否则新事件
@@ -330,6 +341,8 @@ export class GhostSubscriptionGateway {
     }
     // Buffered events are bound to one install. A changed/revoked recipient consumes
     // the entry without delivery, so later approval cannot replay stale state.
+    const composerScope = this.composerScopes.get(evt);
+    if (composerScope && !composerScope()) return true;
     const recipient = this.contentRecipients.get(evt);
     const nativeRecovery = 'topic' in evt && evt.topic === 'native-recovery';
     const live = nativeRecovery
@@ -354,6 +367,10 @@ export class GhostSubscriptionGateway {
     evt: GhostPipeEventPush,
     ownerScope: unknown,
   ): void {
+    if (this.composerScopes.has(evt)) {
+      const previous = e.buffer.findIndex(event => this.composerScopes.get(event)?.() === false);
+      if (previous !== -1) e.buffer.splice(previous, 1);
+    }
     if (e.buffer.length >= GHOST_SUB_QUEUE_MAX) {
       e.buffer.shift();
       e.pendingDropped += 1;

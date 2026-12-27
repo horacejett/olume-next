@@ -2176,7 +2176,7 @@ describe('ghost · subscribe 订阅详单校验(卡槽①,2026-07-12)', () => {
     expect(declaredGhostTaskEventTopics(result.manifest)).toEqual([
       'message', 'tool-execution', 'native-recovery', 'composer-state',
     ]);
-    expect(GHOST_SUBSCRIBE_TOPICS).toEqual(['turn', 'session', 'activity', 'message', 'task-state', 'tool-execution', 'native-recovery']);
+    expect(GHOST_SUBSCRIBE_TOPICS).toEqual(['turn', 'session', 'activity', 'message', 'task-state', 'tool-execution', 'native-recovery', 'composer-state']);
     expect(ghostPermissionItems(result.manifest).filter(item => item.kind === 'subscribe').map(item => item.key))
       .toEqual(['subscribe:topics:message', 'subscribe:topics:tool-execution', 'subscribe:topics:native-recovery']);
     const base = validateGhostManifest(withSub({ topics: ['future-topic'] }));
@@ -2210,7 +2210,7 @@ describe('ghost · subscribe 订阅详单校验(卡槽①,2026-07-12)', () => {
     expect(ghostTopicPermissionItems(manifest, ['task-state', 'message']).map(item => item.key))
       .toEqual(['subscribe:topics:message', 'subscribe:topics:task-state']);
     expect(ghostPermissionItems(manifest).filter(item => item.kind === 'subscribe').map(item => item.key))
-      .toEqual(['subscribe:topics:message', 'subscribe:topics:task-state', 'subscribe:topics:tool-execution', 'subscribe:topics:native-recovery', 'subscribe:topics', 'subscribe:topics:activity']);
+      .toEqual(['subscribe:topics:message', 'subscribe:topics:task-state', 'subscribe:topics:tool-execution', 'subscribe:topics:native-recovery', 'subscribe:topics:composer-state', 'subscribe:topics', 'subscribe:topics:activity']);
   });
 
   it('topics 合法值放行并归一化进清单', () => {

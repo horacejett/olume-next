@@ -1531,6 +1531,7 @@ import {
   broadcastGhostMessageBlocked,
   broadcastGhostMessageRewritten,
   createGhostSessionTap,
+  ghostComposerSnapshotDelivery,
   getGhostFsSlot,
   hasEnabledUserMessageHookGhost,
   screenGhostUserMessage,
@@ -1564,7 +1565,8 @@ import {
   findActiveSessionByWorkdir,
 } from '../localDb/ipc/pluginWorkspaceSessions.js';
 import { normalizeWorkingDirForStorage } from '../../shared/workingDir.js';
-import { openMainWindowSession } from '../deepLink.js';
+import { getDeepLinkMainWindow, openMainWindowSession } from '../deepLink.js';
+import { isSecondaryAppWindow } from '../secondary-windows.js';
 import { handleSessionEvent, type SessionEventDependencies } from './sessionEventPipeline.js';
 import {
   createDeferredProductTurnFailureGate,
@@ -19062,7 +19064,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // Historical Apps use the same permission cards without starting an Agent turn.
     installDesktopInteractionListener(session);
     return requestHostInteraction(session, request, signal);
-  });
+  }, (win) => win === getDeepLinkMainWindow() || isSecondaryAppWindow(win), ghostComposerSnapshotDelivery);
   registerMakerSessionSendHandler(
     {
       handle(channel, handler) {

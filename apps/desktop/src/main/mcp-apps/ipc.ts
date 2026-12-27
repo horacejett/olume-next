@@ -1,4 +1,5 @@
-import { ipcMain, shell } from 'electron';
+import { BrowserWindow, ipcMain, shell } from 'electron';
+import { createComposerSnapshotReceiver, type ComposerSnapshotDelivery } from './composerSnapshotCore.js';
 import { randomUUID } from 'node:crypto';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { InteractionRequest, InteractionDecision } from '@cindy/maker-core';
@@ -33,6 +34,8 @@ export function registerMcpAppsIpc(
     input: InteractionRequest,
     signal: AbortSignal,
   ) => Promise<InteractionDecision>,
+  isComposerWindow?: (win: BrowserWindow) => boolean,
+  composerSnapshots?: ComposerSnapshotDelivery,
 ): void {
   const currentOwner = () => getCurrentDbClientSnapshot() ?? undefined;
   const assertSession = async (sessionId: string) => {
@@ -47,6 +50,7 @@ export function registerMcpAppsIpc(
       throw new Error('MCP_APP_SESSION_UNAVAILABLE');
     return { owner, session };
   };
+  const receiveComposerSnapshot = createComposerSnapshotReceiver(composerSnapshots, assertSession);
   const host = new McpAppsHost({
     owner: currentOwner,
     config: readAppServer,
@@ -170,6 +174,12 @@ export function registerMcpAppsIpc(
     if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'MCP_APP_INVALID_REQUEST');
     const caller = remote ? `device:${remote.controllerDeviceId}` : `renderer:${event.sender.id}`;
     try {
+      if (raw && typeof raw === 'object' && 'op' in raw && raw.op === 'composer-snapshot') {
+        const sender = remote ? undefined : event.sender;
+        const window = sender && BrowserWindow.fromWebContents(sender);
+        await receiveComposerSnapshot(window && isComposerWindow?.(window) ? sender : undefined, sessionId, raw);
+        return {};
+      }
       if (raw && typeof raw === 'object' && 'deviceId' in raw) {
         // Incoming device-link calls cannot use this local-only route to pivot to another computer.
         if (remote) throw new Error('MCP_APP_INVALID_REQUEST');

@@ -2611,6 +2611,11 @@ export const GHOST_ASSISTANT_REWRITTEN_CHANNEL = 'ghosts:assistant-message-rewri
 export const GHOST_ASSISTANT_PENDING_CHANNEL = 'ghosts:assistant-message-pending';
 
 const taskEventIndex = new GhostTaskEventIndex();
+export const ghostComposerSnapshotDelivery: import('../mcp-apps/composerSnapshotCore.js').ComposerSnapshotDelivery = {
+  interested: owner => !isAppSessionBoundaryPending() && isGhostOwnerStampCurrent(owner) && taskEventIndex.wantsComposerSnapshot(owner),
+  publish: (snapshot, owner, stillCurrent) =>
+    taskEventIndex.publishComposerSnapshot(snapshot, owner, stillCurrent, getGhostSubscriptionGateway),
+};
 
 export const ghostNativeRecoveryObserver: NonNullable<import('@cindy/maker-core').AgentDeps['nativeRecoveryObserver']> = sessionId => {
   if (!taskEventIndex.wantsNativeRecovery() || isProvisionalSession(sessionId) || isAppSessionBoundaryPending()) return undefined;

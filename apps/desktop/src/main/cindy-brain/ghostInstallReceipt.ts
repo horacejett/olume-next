@@ -18,7 +18,7 @@ import {
 import {
   GHOST_LOCALE_MAX_BYTES,
   GHOST_SKILL_MD_MAX_BYTES,
-  GHOST_APPROVABLE_EVENT_TOPICS,
+  GHOST_APPROVABLE_EVENT_TOPICS, ghostDeclaresEventTopic,
   type GhostApprovableEventTopic,
   declaredGhostHarnesses,
   declaredGhostCindyModelActions,
@@ -1263,7 +1263,7 @@ export function readLegacyInstallTrust(dir: string): GhostTrustInfo | null {
 
 /** 将用户授权与本次清单声明取交集，旧收据没有授权。 */
 export function approvedEventTopicsField(raw: unknown, manifest: GhostManifest): { approvedEventTopics?: GhostApprovableEventTopic[] } {
-  const approved = Array.isArray(raw) ? GHOST_APPROVABLE_EVENT_TOPICS.filter(topic => manifest.subscribe?.topics?.includes(topic) && raw.includes(topic)) : [];
+  const approved = Array.isArray(raw) ? GHOST_APPROVABLE_EVENT_TOPICS.filter(topic => ghostDeclaresEventTopic(manifest, topic) && raw.includes(topic)) : [];
   return approved.length ? { approvedEventTopics: approved } : {};
 }
 

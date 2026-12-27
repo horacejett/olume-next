@@ -7921,6 +7921,7 @@
         "subscribeMessageRequest": "メッセージ内容の受信を許可",
         "subscribeToolExecutionRequest": "ツール実行情報の受信を許可",
         "subscribeNativeRecoveryRequest": "エンジン復旧イベントの受信を許可",
+        "subscribeComposerStateRequest": "入力欄の下書きと設定の受信を許可",
         "subscribeTaskStateRequest": "タスク状態の受信を許可",
         "subscribeTaskState": "タスク状態のイベント",
         "subscribeTaskStateDetail": "タスクの実行、待機、完了、アーカイブ、復元、削除などの状態変更を受信します。メッセージ本文、ツールの引数、添付ファイルは含まれません。",

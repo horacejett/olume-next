@@ -1,4 +1,4 @@
-import { GHOST_APPROVABLE_EVENT_TOPICS, ghostPermissionItems, ghostTaskEventApproved, type GhostApprovableEventTopic, type InstalledGhost } from '../../shared/ghost.js';
+import { GHOST_APPROVABLE_EVENT_TOPICS, ghostDeclaresEventTopic, ghostPermissionItems, ghostTaskEventApproved, type GhostApprovableEventTopic, type InstalledGhost } from '../../shared/ghost.js';
 import type { GhostInstallConsentFacts } from '../../shared/ghostInstallConsent.js';
 
 /** One automatic attempt per owner/install identity. Only Host UI may retry. */
@@ -41,7 +41,7 @@ export function pluginEventTopic(capability: string): GhostApprovableEventTopic 
 
 export function pluginDeclaresCapability(manifest: InstalledGhost['manifest'], capability: PluginTaskCapability): boolean {
   const topic = pluginEventTopic(capability);
-  if (topic) return manifest.subscribe?.topics?.includes(topic) === true;
+  if (topic) return ghostDeclaresEventTopic(manifest, topic);
   return (capability === 'tasks' || capability === 'targets') && manifest.agent?.tasks === true;
 }
 

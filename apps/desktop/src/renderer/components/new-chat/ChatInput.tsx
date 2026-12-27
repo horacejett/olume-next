@@ -157,6 +157,7 @@ import {
   resolveSourceOwnedComposerExtras,
   voiceLocksCurrentComposer,
 } from './composerSendOwnership';
+import { PluginComposerSnapshot } from '@/cindy-brain/PluginComposerSnapshot';
 import { captureComposerSendSnapshot, isComposerSendSnapshotCurrent } from './composerSendSnapshot';
 import { useRemoteSessionConnection } from '@/features/cc-agent/hooks/useRemoteSessionConnection';
 
@@ -562,6 +563,7 @@ interface ChatInputProps {
   onComposerTyping?: () => void;
   /** Session ID for binding workingDir. When absent, folder picker is hidden. */
   sessionId?: string;
+  pluginComposerSnapshot?: { subscribers: string; contextTokens: number };
   /**
    * 已由 session/runtime 元数据确认的当前 Agent。null/undefined 表示身份尚未加载；
    * 不能用 vendorKey 的 Claude Code 默认回退冒充真实身份。
@@ -1257,6 +1259,7 @@ export function ChatInput({
   onSend,
   onComposerTyping,
   sessionId,
+  pluginComposerSnapshot,
   runtimeAgentKind,
   runtimeEffective,
   runtimePending,
@@ -9177,6 +9180,20 @@ export function ChatInput({
 
   return (
     <div className="relative flex w-full flex-col items-center gap-4" data-chat-input-root>
+      {pluginComposerSnapshot && sessionId && editor &&
+        !disabled && !sharedGuest && !remoteHostId && !deviceLinkDeviceId && !queueEditActive &&
+        hasHydratedRef.current && storageKeyForDraftRef.current === storageKey && isDataOwnerGenerationCurrent(editorDataOwnerRef.current) &&
+        <PluginComposerSnapshot editor={editor} sessionId={sessionId} owner={editorDataOwnerRef.current}
+          {...pluginComposerSnapshot} attachments={attachments}
+          runtimeConfig={{
+            agentKind: pluginEngineActive && !agentSwitchIntent ? 'acp' : composerSelection.display.agentKind,
+            model: composerSelection.display.model,
+            providerId: composerSelection.display.providerId
+                ?? (!catalogDeviceId || catalogDeviceId === selfDeviceId ? effectiveSourceId : null),
+            effort: composerSelection.display.effort ?? null,
+            fastMode: composerSelection.display.fastMode,
+            permissionMode: activePermissionMode,
+          }} />}
       {makePreflight && makePreflight.sessionId === sessionId && (
         <CindyMakePreflightDialog
           {...makePreflight}

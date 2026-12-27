@@ -7921,6 +7921,7 @@
         "subscribeMessageRequest": "授权接收消息内容",
         "subscribeToolExecutionRequest": "授权接收工具执行信息",
         "subscribeNativeRecoveryRequest": "授权接收引擎恢复事件",
+        "subscribeComposerStateRequest": "授权接收输入框草稿和设置",
         "subscribeTaskStateRequest": "授权接收任务状态",
         "subscribeTaskState": "任务状态事件",
         "subscribeTaskStateDetail": "接收任务的运行、等待、完成、归档、恢复和删除等状态变化。通知不含消息正文、工具参数或附件。",

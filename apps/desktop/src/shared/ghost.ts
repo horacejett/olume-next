@@ -14,7 +14,7 @@ import { parsePluginAuthorizationRequest, type PluginAuthorizationRequest, type 
 import {
   type GhostRecommendation,
   getPluginHostUi,
-  GHOST_COMPOSER_STATE_TOPIC,
+  GHOST_COMPOSER_STATE_TOPIC, GHOST_COMPOSER_STATE_EVENT, type GhostComposerState,
   type GhostSubscribeTopic as GhostDeclaredSubscribeTopic,
   GHOST_LOCALES,
   isGhostCindyModelActionsDeclaration,
@@ -657,9 +657,9 @@ export interface GhostCindyNeeds {
 /**
  * 本机支持的通知主题。协议清单还会保留新版本的声明，不能据此开放通知。
  * turn 包括轮次与独立子任务用量，session 包括会话切换与标题变更，
- * activity 只暴露思考、审批和等待输入的起止时机，消息、任务状态、工具事件和引擎恢复事件分别授权。
+ * activity 只暴露思考、审批和等待输入的起止时机，任务消息、状态、工具、引擎恢复和输入框状态分别授权。
  */
-export const GHOST_APPROVABLE_EVENT_TOPICS = ['message', 'task-state', 'tool-execution', 'native-recovery'] as const satisfies readonly GhostDeclaredSubscribeTopic[];
+export const GHOST_APPROVABLE_EVENT_TOPICS = ['message', 'task-state', 'tool-execution', 'native-recovery', GHOST_COMPOSER_STATE_TOPIC] as const satisfies readonly GhostDeclaredSubscribeTopic[];
 export type GhostApprovableEventTopic = (typeof GHOST_APPROVABLE_EVENT_TOPICS)[number];
 export const GHOST_SUBSCRIBE_TOPICS = ['turn', 'session', 'activity', ...GHOST_APPROVABLE_EVENT_TOPICS] as const satisfies readonly GhostDeclaredSubscribeTopic[];
 export type GhostSubscribeTopic = (typeof GHOST_SUBSCRIBE_TOPICS)[number];
@@ -670,12 +670,17 @@ export function declaredGhostTaskEventTopics(manifest: Pick<GhostManifest, 'subs
   return GHOST_TASK_EVENT_TOPICS.filter(topic => manifest.subscribe?.topics?.includes(topic));
 }
 
+export function ghostDeclaresEventTopic(manifest: GhostManifest, topic: GhostApprovableEventTopic): boolean {
+  return manifest.subscribe?.topics?.includes(topic) === true &&
+    (topic !== GHOST_COMPOSER_STATE_TOPIC || ghostDeclaresComposerState(manifest));
+}
+
 // Approval is independent of the enabled flag. Disabled installs keep their prior consent
 // for updates, but delivery must separately check enabled and the running installation.
 export function ghostTaskEventApproved(ghost: InstalledGhost, topic: GhostDeclaredSubscribeTopic): boolean {
   if (!GHOST_TASK_EVENT_TOPICS.includes(topic as GhostTaskEventTopic)) return true;
   return ghost.approval?.state === 'approved' && GHOST_APPROVABLE_EVENT_TOPICS.some(
-    supported => topic === supported && ghost.manifest.subscribe?.topics?.includes(supported) &&
+    supported => topic === supported && ghostDeclaresEventTopic(ghost.manifest, supported) &&
       ghost.approvedEventTopics?.includes(supported),
   );
 }
@@ -8149,6 +8154,7 @@ export type GhostDidEventName =
   | 'did-message-created'
   | 'did-tool-execution'
   | 'did-native-recovery'
+  | typeof GHOST_COMPOSER_STATE_EVENT
   | 'did-task-state-changed'
   | GhostActivityEventName;
 
@@ -8164,6 +8170,7 @@ export const GHOST_DID_EVENT_TOPICS = Object.freeze({
   'did-message-created': 'message',
   'did-tool-execution': 'tool-execution',
   'did-native-recovery': 'native-recovery',
+  [GHOST_COMPOSER_STATE_EVENT]: GHOST_COMPOSER_STATE_TOPIC,
   'did-task-state-changed': 'task-state',
   'did-thinking-start': 'activity',
   'did-thinking-end': 'activity',
@@ -8279,7 +8286,7 @@ export interface GhostTaskEventData {
 }
 
 export type GhostDidEventData =
-  GhostTaskEventData | GhostToolExecutionData | GhostNativeRecoveryData | GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
+  GhostComposerState | GhostTaskEventData | GhostToolExecutionData | GhostNativeRecoveryData | GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
 
 export type GhostMessageHookData = { sessionId: string; text: string; model?: string };
 

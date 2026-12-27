@@ -1,3 +1,4 @@
+import { GHOST_COMPOSER_STATE_TOPIC, GHOST_COMPOSER_STATE_EVENT, type GhostComposerState } from '@cindy/plugin-protocol';
 /**
  * subscriptionGateway.test.ts — 订阅槽网关单测(纯 DI,假时钟,无 Electron)。
  * 覆盖:did- 扇出(topic 白名单/停用忽略)、熄灯缓冲+唤醒补投+溢出丢最旧
@@ -471,6 +472,8 @@ describe('subscriptionGateway topic boundaries', () => {
     'did-session-switched': ['session', session],
     'did-session-updated': ['session', { ...session, changes: { title: 'New' } }],
     'did-message-created': ['message', { ...session, messageId: 'message' }],
+    'did-composer-state-changed': ['composer-state', { ...session, draftRevision: 0, draftText: '', contextTokens: 0,
+      attachments: [], runtimeConfig: { agentKind: 'codex', model: 'm', effort: null, fastMode: false, permissionMode: 'default' } }],
     'did-native-recovery': ['native-recovery', { ...session, engine: 'pi', nativeEvent: 'agent_settled', metadata: {} }],
     'did-tool-execution': ['tool-execution', { ...session, eventType: 'tool_use', payload: {} }],
     'did-task-state-changed': ['task-state', { ...session, state: { status: 'archived' } }],
@@ -497,6 +500,10 @@ describe('subscriptionGateway topic boundaries', () => {
     expect(GHOST_DID_EVENT_TOPICS[name]).toBe(topic);
     gw.publish(other, name, data);
     gw.publish(topic, name, data);
+    if (topic === 'composer-state') {
+      expect(sent).toHaveLength(0); // Only a live editor can supply the scope.
+      return;
+    }
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(sent).toMatchObject([{ ghostId: 'a', payload: { name, topic, data, seq: 1 } }]);
   });
@@ -531,6 +538,51 @@ describe('task notification consent', () => {
   const contentReader = (): InstalledGhost => ({ ...subscriber(), approvedEventTopics: ['message', 'task-state'] });
   const toolReader = (): InstalledGhost => ({ ...ghost('reader', { topics: ['tool-execution'] }),
     approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['tool-execution'] });
+
+  it('requires both approved capabilities and sends only current composer snapshots after waking', async () => {
+    const rosterEntry = (capabilities: string[]): InstalledGhost => {
+      const g = ghost('composer', { topics: [GHOST_COMPOSER_STATE_TOPIC] });
+      return { ...g, approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['composer-state'],
+        manifest: { ...g.manifest, schemaVersion: 3, mcpApps: { host: { capabilities } } } } as InstalledGhost;
+    };
+    const data: GhostComposerState = { sessionId: 'first', draftText: 'first task', draftRevision: 1,
+      attachments: [], runtimeConfig: { agentKind: 'codex', model: 'model-a', effort: null, fastMode: false, permissionMode: 'default' },
+      contextTokens: 25 };
+    let live = rosterEntry(['draft', 'context']);
+    let finishWake!: () => void;
+    const { gw, running, sent } = makeGateway({ findGhostForDelivery: () => live,
+      wake: () => new Promise<void>(resolve => { finishWake = resolve; }) });
+    const index = new GhostTaskEventIndex(), gateway = vi.fn(() => gw);
+    for (const entry of [rosterEntry(['draft']), rosterEntry(['context']), { ...live, enabled: false }, { ...live, approvedEventTopics: undefined }]) {
+      index.replace([entry], owner);
+      expect(index.wantsComposerSnapshot(owner)).toBe(false);
+      index.publishComposerSnapshot(data, owner, () => true, gateway);
+    }
+    expect(gateway).not.toHaveBeenCalled();
+
+    index.replace([live], owner);
+    let current = true;
+    index.publishComposerSnapshot(data, owner, () => current, gateway);
+    current = false;
+    const latest = { ...data, sessionId: 'second', draftText: 'second task', draftRevision: 2 };
+    index.publishComposerSnapshot(latest, owner, () => true, gateway);
+    running.add('composer');
+    finishWake();
+    await Promise.resolve();
+    expect(sent.map(event => event.payload)).toEqual([expect.objectContaining({
+      name: GHOST_COMPOSER_STATE_EVENT, topic: GHOST_COMPOSER_STATE_TOPIC, data: latest,
+    })]);
+
+    running.delete('composer');
+    await Promise.resolve();
+    await Promise.resolve();
+    index.publishComposerSnapshot(latest, owner, () => true, gateway);
+    live = rosterEntry(['draft']);
+    running.add('composer');
+    finishWake();
+    await Promise.resolve();
+    expect(sent).toHaveLength(1);
+  });
 
   it('delivers native recovery only to the exact running install without reading receipts', async () => {
     const g: InstalledGhost = { ...ghost('reader', { topics: ['native-recovery'] }),

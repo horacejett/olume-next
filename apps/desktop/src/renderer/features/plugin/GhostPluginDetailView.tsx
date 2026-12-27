@@ -53,6 +53,7 @@ import { cn } from '@/lib/utils';
 import {
   ghostDeclaresHiddenTasks,
   ghostTaskEventApproved,
+  ghostDeclaresEventTopic,
   GHOST_APPROVABLE_EVENT_TOPICS,
   ghostTrustLabelKey,
   isUserInstallReservedGhostId,
@@ -122,6 +123,14 @@ interface GhostPluginDetailViewProps {
   toggleDisabled: boolean;
   onIconLoadError?: () => void;
 }
+
+const eventApprovalLabels = {
+  message: 'settings.ghosts.perm.subscribeMessageRequest',
+  'task-state': 'settings.ghosts.perm.subscribeTaskStateRequest',
+  'tool-execution': 'settings.ghosts.perm.subscribeToolExecutionRequest',
+  'native-recovery': 'settings.ghosts.perm.subscribeNativeRecoveryRequest',
+  'composer-state': 'settings.ghosts.perm.subscribeComposerStateRequest',
+} as const;
 
 const DETAIL_SECTION_CLASS = 'mt-10';
 const DETAIL_SECTION_HEADING_CLASS =
@@ -525,17 +534,14 @@ export function GhostPluginDetailView({
         ) : null}
 
         {!remote && enabled && ghost?.approval?.state === 'approved' && GHOST_APPROVABLE_EVENT_TOPICS.map(topic =>
-          ghost.manifest.subscribe?.topics?.includes(topic) && !ghostTaskEventApproved(ghost, topic) ? (
+          ghostDeclaresEventTopic(ghost.manifest, topic) && !ghostTaskEventApproved(ghost, topic) ? (
             <Button key={topic} variant="secondary" size="sm" className="mt-4" disabled={taskApprovalPending} onClick={async () => {
               setTaskApprovalPending(true);
               try { await window.electronAPI.ghosts.requestTaskApproval(detail.id, `event:${topic}`); }
               catch { toast.error(t('settings.ghosts.errors.generic')); }
               finally { setTaskApprovalPending(false); }
             }}>
-              {topic === 'message' ? t('settings.ghosts.perm.subscribeMessageRequest')
-                : topic === 'tool-execution' ? t('settings.ghosts.perm.subscribeToolExecutionRequest')
-                  : topic === 'native-recovery' ? t('settings.ghosts.perm.subscribeNativeRecoveryRequest')
-                    : t('settings.ghosts.perm.subscribeTaskStateRequest')}
+              {t(eventApprovalLabels[topic])}
             </Button>
           ) : null)}
 

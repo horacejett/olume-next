@@ -441,12 +441,16 @@ describe('Ghost plugin detail sections', () => {
     ['message', 'subscribeMessageRequest'],
     ['tool-execution', 'subscribeToolExecutionRequest'],
     ['native-recovery', 'subscribeNativeRecoveryRequest'],
+    ['composer-state', 'subscribeComposerStateRequest'],
   ] as const)('retries %s independently, blocks duplicate clicks and only hides that approved action', async (topic, label) => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     let finish!: (value: { granted: boolean }) => void;
     const requestTaskApproval = vi.fn(() => new Promise<{ granted: boolean }>(resolve => { finish = resolve; }));
     Object.assign(window.electronAPI, { ghosts: { requestTaskApproval } });
-    const ghost = { manifest: { subscribe: { topics: ['task-state', 'message', 'tool-execution', 'native-recovery'] } }, enabled: true, approval: { state: 'approved', revision: 'r1' } } as InstalledGhost;
+    const ghost: InstalledGhost = { dir: '/tmp/example', manifest: { id: detail.id, schemaVersion: 3,
+      kind: 'chip', entry: 'main.js', name: 'Example', version: '1',
+      ...{ mcpApps: { host: { capabilities: ['draft', 'context'] } } },
+      subscribe: { topics: ['task-state', 'message', 'tool-execution', 'native-recovery', 'composer-state'] } }, enabled: true, approval: { state: 'approved', revision: 'r1' } };
     const view = (approved = false) => <GhostPluginDetailView ghost={{ ...ghost, ...(approved ? { approvedEventTopics: [topic] } : {}) }} detail={detail} panelStatus="Docked" onBack={vi.fn()} onToggle={vi.fn()} onUse={vi.fn()} onUpdate={vi.fn()} onUpdateFromFile={vi.fn()} onUninstall={vi.fn()} toggleDisabled={false} />;
     const { rerender } = render(view());
     const button = screen.getByRole('button', { name: `settings.ghosts.perm.${label}` }) as HTMLButtonElement;

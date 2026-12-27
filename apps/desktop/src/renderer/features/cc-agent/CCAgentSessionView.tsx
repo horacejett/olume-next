@@ -1,3 +1,4 @@
+import { usePluginComposerSnapshotSubscribers } from '@/cindy-brain/usePluginComposerSnapshotSubscribers';
 import { deviceDisplayName } from '@/lib/deviceName';
 import { isLegacyOlumeHistorySession } from '../../../shared/legacyOlumeImport.js';
 import { LegacyHistoryContinuation } from './LegacyHistoryContinuation';
@@ -1058,6 +1059,11 @@ function CCAgentSessionContent({
     sessionId && sessionBase
       ? sessionSnapshotPatchBufferRef.current.merge(sessionId, sessionBase)
       : null;
+  const localTaskComposer = !!sessionId && session?.id === sessionId && !remoteDeviceId &&
+    !session.remoteHostId && !session.deviceLinkDeviceId && session.source !== 'review';
+  const composerSnapshotSubscribers = usePluginComposerSnapshotSubscribers(
+    localTaskComposer && viewVisible && ownsHardwareTaskActions && !readOnly,
+  );
   const isOrcaLeadSessionView = session?.orcaRole === 'lead';
   useEffect(() => {
     if (!sessionId || !session || !canNavigateSession || readOnly
@@ -6150,6 +6156,8 @@ function CCAgentSessionContent({
                   voiceConversationDisabled={voiceModeBlocked}
                   voiceConversationActive={voiceModeOpen}
                   sessionId={sessionId}
+                  pluginComposerSnapshot={composerSnapshotSubscribers
+                    ? { subscribers: composerSnapshotSubscribers, contextTokens: agentStatus.contextTokens } : undefined}
                   ownsHardwareComposerActions={ownsHardwareTaskActions && !voiceModeOpen}
                   // session=null 是冷启动 / 直链 GET 尚未回流的合法首帧；显式传 null，
                   // 让 ChatInput 暂不显示 Agent 身份，不能跟随 displayAgentKind 的 cc 回退。

@@ -7953,6 +7953,7 @@
         "subscribeMessageRequest": "Allow access to message content",
         "subscribeToolExecutionRequest": "Allow access to tool execution details",
         "subscribeNativeRecoveryRequest": "Allow engine recovery notifications",
+        "subscribeComposerStateRequest": "Allow access to composer drafts and settings",
         "subscribeTaskStateRequest": "Allow task status notifications",
         "subscribeTaskState": "Session state events",
         "subscribeTaskStateDetail": "Receives task state changes such as running, waiting, completion, archiving, restoration and deletion. Excludes message text, tool arguments and attachments.",

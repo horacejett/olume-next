@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEVICE_LINK_PUSH } from '../../../shared/deviceLinkIpc.js';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import type { McpAppDocument, McpAppSandboxView } from '../../../shared/mcpApps.js';
@@ -29,7 +30,7 @@ const document = { viewId: 'remote-view', html: '<p>Private server-authored App<
 // Exercise the production close generation without starting Electron's device-link singleton.
 const linkSource = ts.createSourceFile('index.ts', readFileSync(new URL('../../device-link/index.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 const closeCode = ts.transpileModule(linkSource.statements.filter((node): node is ts.FunctionDeclaration =>
-  ts.isFunctionDeclaration(node) && ['getRemoteLinkCloseEpoch', 'closeRemoteLink'].includes(node.name?.text ?? ''))
+  ts.isFunctionDeclaration(node) && ['getRemoteLinkCloseEpoch', 'closeRemoteLink', 'onRemoteLinkClosed', 'notifyRemoteLinkClosed'].includes(node.name?.text ?? ''))
   .map((node) => node.getText(linkSource).replace(/^export /, '')).join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -39,6 +40,9 @@ function linkFixture(): { closeEpoch: (device: string) => number; close: (device
   const deps = {
     openLinkCloseEpochs: new Map<string, number>(), openLinkInFlight: new Map(),
     invalidatePluginOauth: vi.fn(), transportTimeoutReopen: { cancel: vi.fn() },
+    remoteLinkCloseListeners: new Map<string, Set<() => void>>(),
+    invalidateProviderMetadataContinuity: vi.fn(),
+    broadcast: vi.fn(), DEVICE_LINK_PUSH,
     cancelSubscriptionReplay: vi.fn(), linkedShareUpgrade: null, client: { closeLink }, stopFilePeers,
   };
   const api = new Function(...Object.keys(deps), closeCode +
