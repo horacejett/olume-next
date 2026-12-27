@@ -9,6 +9,7 @@
  *    防误触的用户需在设置里显式打开)
  *  - windowsCloseBehavior: null (Windows 首次关闭时弹窗询问,选择后持久化)
  *  - linuxCloseBehavior: null (Linux 首次关闭时弹窗询问,选择后持久化)
+ *  - 离席保护仅保留本机偏好，默认关闭，不通过设置迁移同步。
  *
  * swallowActivationClick 仍由 renderer localStorage 承担运行时事实标准,main
  * 侧文件只供下次创建 BrowserWindow 时读取。平台关闭行为则完全由 main 侧
@@ -27,18 +28,31 @@ import {
   type WindowsCloseBehavior,
 } from '../shared/windowBehavior.js';
 
+import {
+  isAwayGuardAppearance,
+  isAwayGuardDelaySeconds,
+  type AwayGuardAppearance,
+  type AwayGuardDelaySeconds,
+} from '../shared/awayGuard.js';
+
 const log = desktopMakerLogger.child('window-behavior-settings-store');
 
 export interface WindowBehaviorSettings {
   swallowActivationClick: boolean;
   windowsCloseBehavior: WindowsCloseBehavior | null;
   linuxCloseBehavior: LinuxCloseBehavior | null;
+  awayGuard: boolean;
+  awayGuardAppearance: AwayGuardAppearance;
+  awayGuardDelaySeconds: AwayGuardDelaySeconds | null;
 }
 
 const DEFAULTS: WindowBehaviorSettings = {
   swallowActivationClick: false,
   windowsCloseBehavior: null,
   linuxCloseBehavior: null,
+  awayGuard: false,
+  awayGuardAppearance: 'default',
+  awayGuardDelaySeconds: null,
 };
 
 function settingsFilePath(): string {
@@ -59,6 +73,13 @@ function normalize(raw: unknown): WindowBehaviorSettings {
     linuxCloseBehavior: isLinuxCloseBehavior(r.linuxCloseBehavior)
       ? r.linuxCloseBehavior
       : DEFAULTS.linuxCloseBehavior,
+    awayGuard: typeof r.awayGuard === 'boolean' ? r.awayGuard : DEFAULTS.awayGuard,
+    awayGuardAppearance: isAwayGuardAppearance(r.awayGuardAppearance)
+      ? r.awayGuardAppearance
+      : DEFAULTS.awayGuardAppearance,
+    awayGuardDelaySeconds: isAwayGuardDelaySeconds(r.awayGuardDelaySeconds)
+      ? r.awayGuardDelaySeconds
+      : DEFAULTS.awayGuardDelaySeconds,
   };
 }
 
@@ -87,6 +108,21 @@ export function writeWindowsCloseBehavior(windowsCloseBehavior: WindowsCloseBeha
 export function writeLinuxCloseBehavior(linuxCloseBehavior: LinuxCloseBehavior): void {
   store.writePatch({ linuxCloseBehavior });
   log.info('Linux close behavior written', { linuxCloseBehavior });
+}
+
+export function writeAwayGuard(awayGuard: boolean): void {
+  store.writePatch({ awayGuard });
+  log.info('away guard setting written', { awayGuard });
+}
+
+export function writeAwayGuardAppearance(awayGuardAppearance: AwayGuardAppearance): void {
+  store.writePatch({ awayGuardAppearance });
+  log.info('away guard appearance written', { awayGuardAppearance });
+}
+
+export function writeAwayGuardDelay(awayGuardDelaySeconds: AwayGuardDelaySeconds | null): void {
+  store.writePatch({ awayGuardDelaySeconds });
+  log.info('away guard delay written', { awayGuardDelaySeconds });
 }
 
 export const __testing = { normalize };
