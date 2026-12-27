@@ -2645,6 +2645,19 @@
       }
     },
     "notifications": {
+      "chat": {
+        "image": "画像",
+        "audio": "音声メッセージ",
+        "video": "動画",
+        "file": "ファイル",
+        "message": "新しいメッセージ",
+        "teammate": "仲間",
+        "sender": "不明な送信者",
+        "mention": "あなたにメンション",
+        "reply": "あなたに返信",
+        "threadReply": "スレッドへの返信",
+        "thread": "スレッド"
+      },
       "title": "通知",
       "sessionDoneLabel": "システム通知",
       "sessionDoneHint": "セッションの完了、エラー、返信が必要なときに通知します。通常のセッションでは、ウィンドウが背面にあるときのみ通知します。Agent Island が有効な場合は、そちらでお知らせします。",

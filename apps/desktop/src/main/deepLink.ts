@@ -1,3 +1,4 @@
+import { parseGroupThreadLink } from '../shared/groupThreadLink';
 /**
  * deepLink — olume-next:// custom URL scheme + folder-context-menu handoff
  * ---------------------------------------------------------------------------
@@ -45,7 +46,7 @@ import { parseProviderShareInvitationIntent, parseSharedTaskInvitationIntent } f
 import { createLogger } from './logger';
 import { registerWindowsDeepLinkName } from './deepLinkWindowsRegistration';
 import { getDataOwnerLifetime } from './appSessionState.js';
-import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from './device-link/broadcast-tap.js';
+import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent, type DataOwnerBroadcastScope } from './device-link/broadcast-tap.js';
 import { isTrustedAppRendererWindow } from './security/trustedAppRenderer.js';
 import {
   DEEP_LINK_PRIMARY_SCHEME,
@@ -68,6 +69,7 @@ export const OPEN_FOLDER_FLAG = '--open-folder';
 export const OPEN_SHARE_FILE_FLAG = '--open-share-file';
 
 export type DeepLinkPayload =
+  | { type: 'chat-message'; groupId: string; messageId: string; threadRootId?: string; conversationKind?: 'direct' }
   | { type: 'chat-invite'; token: string }
   /** 点开的群邀请链接口令残缺或被改动：不带任何链接内容，只让 Renderer 明确告知。 */
   | { type: 'chat-invite-malformed' }
@@ -124,6 +126,7 @@ export function parseDeepLink(url: string): DeepLinkPayload | null {
   const prefix = matchDeepLinkPrefix(url);
   if (prefix === null) return null;
   const rest = url.slice(prefix.length);
+  if (rest.startsWith('group-thread/')) return parseGroupThreadLink(`${DEEP_LINK_PROTOCOL}://${rest}`);
   if (rest.startsWith('chat-invite/')) {
     const token = rest.slice('chat-invite/'.length);
     return /^[A-Za-z0-9_-]{43}$/.test(token) ? { type: 'chat-invite', token } : { type: 'chat-invite-malformed' };
@@ -282,6 +285,7 @@ export function buildFocusDeepLink(source: string): string {
 // 已运行 case:
 //   - mainWindow 已存在 + MainLayout 必然已 mount (用户已登录),dispatchDeepLink
 //     直接 webContents.send,不进 pending
+let pendingDeepLinkOwner: DataOwnerBroadcastScope | undefined;
 let pendingDeepLink: DeepLinkPayload | null = null;
 // Invitation targets must survive unrelated navigation and login focus callbacks.
 const pendingChatInvitations: Array<Extract<DeepLinkPayload, { type: 'chat-invite' | 'chat-invite-malformed' }>> = [];
@@ -310,7 +314,7 @@ export function handleIncomingDeepLink(url: string, source: string): void {
     return;
   }
   log.info('received deep link', { source, payload: safeDeepLinkLog(payload) });
-  dispatchDeepLink(payload);
+  dispatchDeepLink(payload, true, payload.type === 'chat-message' ? captureDataOwnerBroadcastScope() : undefined);
 }
 
 /**
@@ -479,7 +483,7 @@ function safeDeepLinkLog(payload: DeepLinkPayload) {
   return payload.type === 'chat-invite' || payload.type === 'shared-task-join' || payload.type === 'provider-share-join' ? { type: payload.type } : payload;
 }
 
-function dispatchDeepLink(payload: DeepLinkPayload, shouldFocus = true): void {
+function dispatchDeepLink(payload: DeepLinkPayload, shouldFocus = true, owner?: DataOwnerBroadcastScope): void {
   // 纯前台意图:main 进程内消化。冷启动时窗口还没建,app 启动流程本身会前台,直接丢弃。
   if (payload.type === 'focus') {
     if (shouldFocus) focusMainWindow();
@@ -513,6 +517,7 @@ function dispatchDeepLink(payload: DeepLinkPayload, shouldFocus = true): void {
       });
     }
     pendingDeepLink = payload;
+    pendingDeepLinkOwner = owner;
     log.debug('buffered pending deep link until renderer pull', safeDeepLinkLog(payload));
     // Agent-key first tap may switch in the background. A buffered deep link
     // from that path must not steal the frontmost app.
@@ -553,7 +558,10 @@ export function takePendingDeepLink(): DeepLinkPayload | null {
   if (invitation) return invitation;
   if (!pendingDeepLink) return null;
   const payload = pendingDeepLink;
+  const owner = pendingDeepLinkOwner;
   pendingDeepLink = null;
+  pendingDeepLinkOwner = undefined;
+  if (owner && !isDataOwnerBroadcastScopeCurrent(owner)) return null;
   log.info('renderer pulled pending deep link', safeDeepLinkLog(payload));
   return payload;
 }
@@ -665,4 +673,8 @@ export function registerDeepLinkProtocol(): void {
     const registered = app.setAsDefaultProtocolClient(scheme);
     if (registered) void registerWindowsDeepLinkName(scheme);
   }
+}
+
+export function openMainWindowChatMessage(groupId: string, messageId: string, threadRootId?: string, conversationKind?: 'direct'): void {
+  dispatchDeepLink({ type: 'chat-message', groupId, messageId, ...(conversationKind ? { conversationKind } : {}), ...(threadRootId ? { threadRootId } : {}) }, true, captureDataOwnerBroadcastScope());
 }

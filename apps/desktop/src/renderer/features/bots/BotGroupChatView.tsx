@@ -215,6 +215,15 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const controlledBannerCollapsed = useComposerCollapsed(controlledBannerKey);
   const navigate = useNavigate();
   const location = useLocation();
+  const notificationTarget = useMemo(() => {
+    const query = new URLSearchParams(location.search);
+    const messageId = query.get('messageId');
+    const threadRootId = query.get('threadRootId');
+    return messageId && /^[0-9a-f-]{36}$/i.test(messageId)
+      && (!threadRootId || /^[0-9a-f-]{36}$/i.test(threadRootId)) ? { messageId, threadRootId } : null;
+  }, [location.search]);
+  const handledNotification = useRef<string | null>(null);
+
   const [state, setState] = useState<GroupViewState>({ kind: 'loading' });
   const stateRef = useRef(state); stateRef.current = state;
   const [reloadVersion, setReloadVersion] = useState(0);
@@ -805,7 +814,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
    * Goes to a quoted message in this group's main timeline, paging back a bounded number
    * of times. A deleted or unreachable original says so instead of jumping anywhere else.
    */
-  const locateQuoted = async (quote: BotGroupQuoteView) => {
+  const locateQuoted = async (quote: Pick<BotGroupQuoteView, 'messageId' | 'sequence'>) => {
     if (locatingRef.current) return;
     const find = (list: readonly BotGroupMessageView[]) => list.find(message => message.id === quote.messageId && !message.threadRootId);
     const settle = (original: BotGroupMessageView | undefined) => {
@@ -966,6 +975,17 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   // Stable handlers for the memoized rows; each reads the latest page state through refs.
   const actionsRef = useRef({ locateQuoted, continueRound, runPlanAction, editPlanStep, setAutoContinue });
   actionsRef.current = { locateQuoted, continueRound, runPlanAction, editPlanStep, setAutoContinue };
+  useEffect(() => {
+    if (state.kind !== 'ready' || !notificationTarget || handledNotification.current === location.key) return;
+    if (state.group.id !== groupId || !isDataOwnerGenerationCurrent(readOwner.current)) return;
+    handledNotification.current = location.key;
+    stickToBottomRef.current = false;
+    if (notificationTarget.threadRootId) onOpenThread(notificationTarget.threadRootId, notificationTarget.messageId);
+    else {
+      closeThread();
+      void actionsRef.current.locateQuoted({ messageId: notificationTarget.messageId, sequence: null });
+    }
+  }, [state, groupId, notificationTarget, location.key, onOpenThread, closeThread]);
   const onLocateQuote = useCallback((quote: BotGroupQuoteView) => void actionsRef.current.locateQuoted(quote), []);
   const onContinue = useCallback(() => void actionsRef.current.continueRound(), []);
   const onPlanAction = useCallback((action: 'start' | 'dismiss', planId: string) => void actionsRef.current.runPlanAction(action, planId), []);

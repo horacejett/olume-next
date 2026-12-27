@@ -50,7 +50,7 @@ export function buildSessionNotifyPayload(opts: {
     0,
     NOTIFY_TITLE_MAX_LENGTH,
   );
-  const detail = opts.detail ? notificationPreview(opts.detail, NOTIFY_BODY_MAX_LENGTH) : '';
+  const detail = opts.detail ? notificationPreview(opts.detail, NOTIFY_BODY_MAX_LENGTH, null) : '';
   return {
     category: CATEGORY_BY_KIND[opts.kind],
     title: safeTitle,
@@ -89,7 +89,7 @@ export function buildBotGroupNotifyPayload(opts: {
   return {
     category: 'session-needs-reply',
     title,
-    body: notificationPreview(opts.body, NOTIFY_BODY_MAX_LENGTH),
+    body: notificationPreview(opts.body, NOTIFY_BODY_MAX_LENGTH, null),
     deepLink: `/companions/groups/${encodeURIComponent(opts.groupId)}?deviceId=${encodeURIComponent(opts.selfDeviceId)}`
       .slice(0, NOTIFY_DEEP_LINK_MAX_LENGTH),
     collapseId: createHash('sha256')

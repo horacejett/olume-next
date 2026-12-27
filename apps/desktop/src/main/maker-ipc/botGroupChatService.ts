@@ -180,6 +180,7 @@ export interface BotGroupChatServiceDeps {
    * A 分工 step stopped for the user: finished (继续, or the whole plan is done) or not
    * finished (重试). Phones are notified from here (bot-group-chat.md §8.3).
    */
+  onChatMessageNotification?: (payload: import('./chatMessageNotifications.js').ChatMessageNotification, current: () => boolean) => void;
   onStepSettled?: (event: BotGroupStepSettledEvent, ownerScope?: DataOwnerBroadcastScope) => void;
   captureOwnerScope?: () => DataOwnerBroadcastScope;
   isOwnerScopeCurrent?: (scope: DataOwnerBroadcastScope) => boolean;

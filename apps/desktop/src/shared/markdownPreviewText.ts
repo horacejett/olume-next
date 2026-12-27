@@ -1,20 +1,151 @@
-import type { Nodes } from 'mdast';
+import type { Nodes, Root } from 'mdast';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
-import { unified } from 'unified';
+import { unified, type Plugin } from 'unified';
+import { richAnswerText } from '@cindy/maker-shared/rich-answer';
 
+import { countCodePoints } from './codePointSlice';
 import { htmlImgToImageNode } from './htmlImage';
 
-const previewParser = unified().use(remarkParse).use(remarkGfm);
+export interface MarkdownPreviewTextOptions {
+  includeImageAlt?: boolean;
+  imageFallback?: string;
+  maxChars?: number;
+}
 
-/** Extract readable text without HTML output or link destinations. */
+const AUTOLINK_LITERAL_CONSTRUCT_NAMES = new Set([
+  'emailAutolink',
+  'protocolAutolink',
+  'wwwAutolink',
+]);
+
+const BOUNDED_PREVIEW_INITIAL_SOURCE_CHARS = 4_096;
+const BOUNDED_PREVIEW_MAX_SOURCE_CHARS = 32_768;
+
+const disableGfmAutolinkLiterals: Plugin<[], string, Root> = function () {
+  const data = this.data();
+  if (data.micromarkExtensions) {
+    data.micromarkExtensions = data.micromarkExtensions.map((extension) => {
+      if (!extension.text) return extension;
+      const filteredText: NonNullable<typeof extension.text> = {};
+      for (const [codeKey, value] of Object.entries(extension.text)) {
+        if (Array.isArray(value)) {
+          const kept = value.filter(
+            (construct) => !construct?.name || !AUTOLINK_LITERAL_CONSTRUCT_NAMES.has(construct.name),
+          );
+          if (kept.length > 0) filteredText[codeKey] = kept;
+        } else if (!value?.name || !AUTOLINK_LITERAL_CONSTRUCT_NAMES.has(value.name)) {
+          filteredText[codeKey] = value;
+        }
+      }
+      return { ...extension, text: filteredText };
+    });
+  }
+  if (data.fromMarkdownExtensions) {
+    data.fromMarkdownExtensions = data.fromMarkdownExtensions.flatMap<(typeof data.fromMarkdownExtensions)[number]>((entry) => {
+      if (Array.isArray(entry)) {
+        const kept = entry.filter((extension) => !(extension?.enter && 'literalAutolink' in extension.enter));
+        return kept.length > 0 ? [kept] : [];
+      }
+      return entry?.enter && 'literalAutolink' in entry.enter ? [] : [entry];
+    });
+  }
+};
+
+const previewParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(disableGfmAutolinkLiterals)
+  .freeze();
+
+function sliceSafeCodeUnitPrefix(text: string, maxCodeUnits: number): string {
+  if (text.length <= maxCodeUnits) return text;
+  let end = maxCodeUnits;
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return text.slice(0, end);
+}
+
+function projectBoundedText(
+  source: string,
+  options: MarkdownPreviewTextOptions,
+  transform: (input: string) => string,
+): string {
+  const maxChars = options.maxChars;
+  if (
+    typeof maxChars === 'number'
+    && Number.isFinite(maxChars)
+    && maxChars > 0
+    && source.length > BOUNDED_PREVIEW_MAX_SOURCE_CHARS
+  ) {
+    const initialBudget = Math.min(
+      BOUNDED_PREVIEW_MAX_SOURCE_CHARS,
+      Math.max(BOUNDED_PREVIEW_INITIAL_SOURCE_CHARS, Math.ceil(maxChars * 8)),
+    );
+    const initial = projectMarkdownPreview(
+      transform(sliceSafeCodeUnitPrefix(source, initialBudget)),
+      options,
+    );
+    if (countCodePoints(initial.text) >= maxChars || initialBudget >= BOUNDED_PREVIEW_MAX_SOURCE_CHARS) {
+      return initial.text;
+    }
+    return projectMarkdownPreview(
+      transform(sliceSafeCodeUnitPrefix(source, BOUNDED_PREVIEW_MAX_SOURCE_CHARS)),
+      options,
+    ).text;
+  }
+  return projectMarkdownPreview(transform(source), options).text;
+}
+
 export function markdownPreviewText(
   markdown: string,
-  options: { includeImageAlt?: boolean } = {},
+  options: MarkdownPreviewTextOptions = {},
 ): string {
-  // Marked's link regex can backtrack for minutes on short bracketed code spans.
-  // These previews run on Main after DB replies, so use the existing remark parser.
-  const stack: Array<Nodes | string> = [previewParser.parse(markdown)];
+  return projectBoundedText(markdown, options, richAnswerText);
+}
+
+export function markdownTextPreview(
+  markdown: string,
+  options: MarkdownPreviewTextOptions = {},
+): string {
+  return projectBoundedText(markdown, options, (input) => input);
+}
+
+export function streamingMarkdownPreviewText(markdown: string): { text: string; pendingLink: boolean } {
+  return projectMarkdownPreview(markdown, {}, true);
+}
+
+function projectMarkdownPreview(
+  markdown: string,
+  options: MarkdownPreviewTextOptions,
+  streaming = false,
+): { text: string; pendingLink: boolean } {
+  const source = markdown;
+  let root = previewParser.parse(source);
+  let pendingLink = false;
+  if (streaming && source.includes('](')) {
+    for (const closing of [')'.repeat(32), '>)', '")', "')"]) {
+      const continued = previewParser.parse(source + closing);
+      const candidates: Nodes[] = [continued];
+      while (candidates.length > 0) {
+        const node = candidates.pop()!;
+        if ((node.type === 'link' || node.type === 'image')
+          && (node.position?.start.offset ?? source.length) < source.length
+          && (node.position?.end.offset ?? 0) > source.length) {
+          root = continued;
+          pendingLink = true;
+          break;
+        }
+        if ('children' in node) {
+          for (const child of node.children) candidates.push(child);
+        }
+      }
+      if (pendingLink) break;
+    }
+  }
+  const stack: Array<Nodes | string> = [root];
   const parts: string[] = [];
   const includeImageAlt = options.includeImageAlt !== false;
   while (stack.length > 0) {
@@ -23,6 +154,7 @@ export function markdownPreviewText(
       parts.push(node);
       continue;
     }
+    if (pendingLink && (node.position?.start.offset ?? 0) >= source.length) continue;
     switch (node.type) {
       case 'text':
       case 'inlineCode':
@@ -33,10 +165,13 @@ export function markdownPreviewText(
         break;
       case 'image':
       case 'imageReference':
-        if (includeImageAlt) parts.push(node.alt ?? '');
+        if (includeImageAlt) parts.push(node.alt?.trim() || options.imageFallback || '');
         break;
       case 'html':
-        if (includeImageAlt) parts.push(htmlImgToImageNode(node)?.alt ?? '', ' ');
+        if (includeImageAlt) {
+          const image = htmlImgToImageNode(node);
+          if (image) parts.push(image.alt?.trim() || options.imageFallback || '', ' ');
+        }
         break;
       case 'definition':
         break;
@@ -58,5 +193,5 @@ export function markdownPreviewText(
         }
     }
   }
-  return parts.join('').replace(/\s+/gu, ' ').trim();
+  return { text: parts.join('').replace(/\s+/gu, ' ').trim(), pendingLink };
 }

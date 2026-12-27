@@ -1,3 +1,8 @@
+import { companionAvatarThumbnail } from './agent-island/companionIdentity';
+import { getDeepLinkMainWindow, openMainWindowChatMessage } from './deepLink';
+import type { ChatMessageNotification } from './maker-ipc/chatMessageNotifications';
+import { isLocalPrivacyScreenActive } from './remote-desktop/privacyScreenPresence';
+import { showLocalDesktopNotification } from './localDesktopNotification';
 /**
  * notificationService — 系统级桌面通知（CC Agent session 完成 / 待回复提醒）
  * ---------------------------------------------------------------------------
@@ -352,7 +357,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
           try {
             const accepted = showDesktopSessionEvent(getWindow, {
               sessionId, title: notificationTitle, kind, teammate, markAttention,
-              body: teammate ? notificationPreview(detail ?? '') || fallbackBody : undefined,
+              body: teammate ? notificationPreview(detail ?? '', 240, null) || fallbackBody : undefined,
             });
             if (accepted) {
               notifiedReplies.set(desktopKey, eventId ? { eventId } : { fallbackSentAt: Date.now() });
@@ -383,7 +388,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
             pendingFeishuReplies.add(pendingKey);
             if (!eventId) pendingFeishuFallbacks.set(feishuKey, Date.now());
             try {
-              const body = teammate ? notificationPreview(detail ?? '') || fallbackBody : undefined;
+              const body = teammate ? notificationPreview(detail ?? '', 240, null) || fallbackBody : undefined;
               const accepted = await sendFeishuMessage(feishuIm, notificationTitle, kind, body);
               if (accepted) {
                 notifiedReplies.set(feishuKey, eventId ? { eventId } : { fallbackSentAt: Date.now() });
@@ -501,4 +506,33 @@ async function sendFeishuMessage(
     );
     return false;
   }
+}
+
+export async function showDesktopChatMessage(payload: ChatMessageNotification, current: () => boolean): Promise<void> {
+  const visible = () => {
+    if (payload.threadRootId) return false;
+    const window = getDeepLinkMainWindow();
+    if (!window?.isFocused() || !window.isVisible()) return false;
+    try { return new URL(window.webContents.getURL()).hash.split('?')[0] === `#/bots/groups/${payload.groupId}`; }
+    catch { return false; }
+  };
+  if (!current() || !getDesktopNotificationsEnabled() || isLocalPrivacyScreenActive() || visible() || !Notification.isSupported()) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const thumbnail = await Promise.race([
+    companionAvatarThumbnail(payload.avatar).catch(() => undefined),
+    new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 600); }),
+  ]).finally(() => clearTimeout(timer));
+  if (!current() || !getDesktopNotificationsEnabled() || isLocalPrivacyScreenActive() || visible()) return;
+  const icon = thumbnail ? nativeImage.createFromBuffer(Buffer.from(thumbnail, 'base64')) : undefined;
+  const notification = new Notification({ title: payload.conversationKind === 'direct' ? payload.senderName : [payload.groupName,payload.threadName].filter(Boolean).join(' · '),
+    body: payload.conversationKind === 'direct' ? payload.preview : [payload.senderName,payload.preview].filter(Boolean).join(': '),
+    ...(icon && !icon.isEmpty() ? { icon } : devNotificationIcon ? { icon: devNotificationIcon } : {}),
+  });
+  notification.on('click', () => {
+    if (current()) {
+      if (payload.conversationKind === 'direct') openMainWindowChatMessage(payload.groupId, payload.messageId, payload.threadRootId, 'direct');
+      else openMainWindowChatMessage(payload.groupId, payload.messageId, payload.threadRootId);
+    }
+  });
+  showLocalDesktopNotification(notification);
 }

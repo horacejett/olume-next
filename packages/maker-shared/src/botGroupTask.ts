@@ -1,3 +1,4 @@
+import { botGroupOwnWords } from './botGroupSelectionQuote.js';
 /**
  * An independent background task started from a group by its owner's teammate
  * (docs/product-rules/bot-group-chat.md §10). The task lives in the group: its
@@ -35,7 +36,8 @@ export interface BotGroupTaskCard {
 
 /** Preview/quote text without duplicating a task card in the message body. */
 export function botGroupMessageSummaryText(message: Pick<BotGroupMessageView, 'content' | 'task' | 'deleted'>): string {
-  return stripBotGroupAttachmentLinks(message.content).trim() || (message.deleted ? '' : message.task?.title.trim() ?? '');
+  const text = botGroupOwnWords(message.content.trim()) || (message.deleted ? '' : message.task?.title.trim() ?? '');
+  return stripBotGroupAttachmentLinks(text).trim();
 }
 
 const TITLE_MAX = 120;

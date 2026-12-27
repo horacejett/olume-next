@@ -22,6 +22,7 @@
  * Notification 的实例方法和 isSupported 必须支持(constructor 是顶层 IIFE 触发)。
  */
 
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type IpcHandler = (event: unknown, payload: unknown) => Promise<void> | void;
@@ -44,20 +45,24 @@ let notificationSupported = true;
  *     被测代码里的 `liveNotifications` Set 释放,避免后续如果加"同 module 多
  *     invoke"的用例时 Set 无限增长
  */
-class FakeNotification {
-  private closeCb?: () => void;
+const openChat = vi.fn();
+let chatToast: FakeNotification | undefined;
+vi.mock('../deepLink', () => ({
+  getDeepLinkMainWindow: () => ({
+    isFocused: () => true, isVisible: () => true,
+    webContents: { getURL: () => 'https://localhost/#/bots/groups/group-1' },
+  }),
+  openMainWindowChatMessage: openChat,
+}));
+vi.mock('../agent-island/companionIdentity', () => ({ companionAvatarThumbnail: async () => undefined }));
+class FakeNotification extends EventEmitter {
   constructor(opts: unknown) {
+    super();
     notificationCtor(opts);
+    chatToast = this;
   }
-  on(evt: string, cb: (...args: unknown[]) => void): this {
-    if (evt === 'close') this.closeCb = cb;
-    return this;
-  }
-  show(): void {
-    // 真实场景里 close 是 OS toast 消失后异步触发的,这里同步 fire 一下就够,
-    // 单纯让 main 代码里 liveNotifications.delete(notif) 跑到。
-    queueMicrotask(() => this.closeCb?.());
-  }
+  close(): void { this.emit('close'); }
+  show(): void { queueMicrotask(() => this.close()); }
 }
 
 vi.mock('electron', () => ({
@@ -1237,5 +1242,36 @@ describe('teammate reply previews', () => {
     initNotificationService(baseDeps(makeFeishuIm('owner')));
     await invokeHandler({ sessionId: 'bot-main', title: 'Mochi', kind: 'done' });
     expect(notificationCtor).toHaveBeenCalledWith(expect.objectContaining({ title: 'OLUME · Mochi', body: 'New reply' }));
+  });
+});
+
+describe('group desktop notifications', () => {
+  const payload = { groupId: 'group-1', groupName: 'Group', messageId: 'message-1', senderName: 'Other', avatar: '', preview: 'Reply' };
+  it('does not suppress an unread thread merely because its group is focused', async () => {
+    const { showDesktopChatMessage } = await freshService();
+    await showDesktopChatMessage(payload, () => true);
+    expect(notificationCtor).not.toHaveBeenCalled();
+    let current = true;
+    await showDesktopChatMessage({ ...payload, threadRootId: 'thread-2' }, () => current);
+    expect(notificationCtor).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Group', body: 'Other: Reply' }));
+    openChat.mockClear();
+    chatToast!.emit('click');
+    expect(openChat).toHaveBeenCalledWith('group-1', 'message-1', 'thread-2');
+    current = false;
+    chatToast!.emit('click');
+    expect(openChat).toHaveBeenCalledTimes(1);
+  });
+  it('drops a stale pending toast and hides previews during screen privacy', async () => {
+    const { showDesktopChatMessage } = await freshService();
+    const { setLocalPrivacyScreenActive } = await import('../remote-desktop/privacyScreenPresence');
+    const other = { ...payload, groupId: 'group-2' };
+    let current = true;
+    const pending = showDesktopChatMessage(other, () => current);
+    current = false;
+    await pending;
+    setLocalPrivacyScreenActive(other, true);
+    try { await showDesktopChatMessage(other, () => true); }
+    finally { setLocalPrivacyScreenActive(other, false); }
+    expect(notificationCtor).not.toHaveBeenCalled();
   });
 });

@@ -2675,6 +2675,19 @@
       }
     },
     "notifications": {
+      "chat": {
+        "image": "Image",
+        "audio": "Voice message",
+        "video": "Video",
+        "file": "File",
+        "message": "New message",
+        "teammate": "Buddy",
+        "sender": "Unknown sender",
+        "mention": "Mentioned you",
+        "reply": "Replied to you",
+        "threadReply": "Thread reply",
+        "thread": "Thread"
+      },
       "title": "Notifications",
       "sessionDoneLabel": "System Notifications",
       "sessionDoneHint": "Notify when a session finishes, encounters an error, or needs a reply. Regular sessions notify only while the window is in the background. When Agent Island is enabled, it handles these alerts instead.",

@@ -1,3 +1,5 @@
+import { notificationPreview } from '../notificationPreview.js';
+import { createChatMessageNotifications } from './chatMessageNotifications.js';
 import { isUnreadGroupMentionForSelf } from '@cindy/maker-shared/teammate-status';
 import {
   BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS, BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS, normalizeBotGroupJoinNote,
@@ -54,6 +56,7 @@ import {
   type ChatGroupThreadListPage, type ChatServerResult,
   type BotGroupDetail, type BotGroupSpeaker, type BotGroupPlanView, type BotGroupFailure, type BotGroupMessageView, type BotGroupAttachment, type ChatServerApi,
   botGroupQuoteAttachmentName, botGroupQuoteExcerpt, botGroupQuoteFromMessage, buildBotGroupQuoteCard, readBotGroupQuote, readBotGroupQuoteCard, type BotGroupQuoteView,
+  botGroupOwnWords, readBotGroupAssistantNotice,
   readBotGroupTaskCard, botGroupMessageSummaryText, stripBotGroupAttachmentLinks,
 } from '../../shared/botGroupChat.js';
 import type { BotGroupChatService, BotGroupChatServiceDeps, BotGroupLaneTerminal, BotGroupTaskPostInput, BotGroupTaskPostResult } from './botGroupChatService.js';
@@ -565,6 +568,45 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   // Local writes always notify: HTTP can finish before the server handles subscribe,
   // even on an open socket. Nearby realtime echoes join the same bounded window.
   const pendingChanges = new Map<string, ReturnType<typeof setTimeout>>();
+  const notificationBaselines = new Map<string, bigint>();
+  const chatNotifications = deps.onChatMessageNotification ? createChatMessageNotifications<Message>({
+    current, selfId: () => selfId,
+    message: (groupId, messageId) => api<Message>(`/conversations/${groupId}/messages/${messageId}`),
+    snapshot: async groupId => {
+      const snapshot = await api<Snapshot>(`/conversations/${groupId}/snapshot`);
+      if (!isGroupRoom(snapshot.room) || personalList.hidden(groupId)) throw new Error('CHAT_HIDDEN');
+      return snapshot;
+    },
+    shouldAlert: (message, snapshot, groupId) => isGroupRoom(snapshot.room) && (BigInt(message.seq) > (notificationBaselines.get(groupId) ?? BigInt(message.seq))
+        && (readBotGroupAssistantNotice(message)?.requesterId ?? selfId) === selfId),
+    revision: groupId => `${snapshotConnection}:${generation(groupId)}:${personalList.hidden(groupId)}`,
+    present: async (groupId, message) => {
+      const snapshot = await recentSnapshot(groupId);
+      const member = snapshot.members.find(member => member.id === message.authorId);
+      const view = messageView(message, snapshot.members);
+      const words = (key: string) => t(`settings.notifications.chat.${key}`);
+      const name = notificationPreview(view.authorName) || words('sender');
+      const senderName = message.author.kind === 'bot' ? `${name} (${words('teammate')})` : name;
+      const attachments = await Promise.all(bodyBlocks(message).filter(block => block.type === 'media').map(async block => {
+        if (block.caption?.trim()) return notificationPreview(block.caption);
+        const file = block.mediaId ? await api<{ name: string; type: string }>(`/conversations/${groupId}/media/${block.mediaId}`).catch(() => null) : null;
+        const kind = file?.type.startsWith('image/') ? 'image' : file?.type.startsWith('audio/') ? 'audio' : file?.type.startsWith('video/') ? 'video' : 'file';
+        return kind === 'file' && file?.name ? `${words(kind)}: ${notificationPreview(file.name)}` : words(kind);
+      }));
+      const readContext = async (messageId: string) => snapshot.messages.find(item => item.id === messageId)
+        ?? await api<Message>(`/conversations/${groupId}/messages/${messageId}`).catch(() => undefined);
+      const root = message.threadRootId ? await readContext(message.threadRootId) : undefined;
+      const quote = view.quote ? await readContext(view.quote.messageId) : undefined;
+      const reason = message.mentions?.includes(selfId) ? words('mention')
+        : quote && !quote.deleted && quote.authorId === selfId ? words('reply') : message.threadRootId ? words('threadReply') : '';
+      const preview = notificationPreview([botGroupMessageSummaryText(view), ...attachments].filter(Boolean).join(' '), 240, words('image')) || words('message');
+      return { senderName, avatar: member?.avatar ?? localBot(message.authorId)?.avatar ?? '',
+        conversationKind: 'group' as const,
+        ...(message.threadRootId ? { threadName: root && !root.deleted ? notificationPreview(botGroupOwnWords(displayText(root)), 48) || words('thread') : words('thread') } : {}),
+        preview: [reason,preview].filter(Boolean).join(': ') };
+    },
+    notify: deps.onChatMessageNotification,
+  }) : undefined;
   const changed = (roomId: string) => {
     if (!current()) return;
     invalidate(roomId);
@@ -1006,13 +1048,29 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           // Replay and list sync may lag behind ready. Fence all snapshot reads,
           // including rooms whose first read has not reached subscribe yet.
           snapshotConnection += 1;
+          notificationBaselines.clear();
           snapshots.clear();
           for (const roomId of rooms.keys()) invalidate(roomId);
           ws.send(JSON.stringify({ type: 'subscribe', scope: `actor:${selfId}`, after: '0' }));
           // 个人来信可能在离线时到达，不能假设服务端一定重放变更。
           deps.onPeerInboxChanged?.();
           for (const [roomId, cursor] of rooms) ws.send(JSON.stringify({ type: 'subscribe', scope: `conversation:${roomId}`, after: cursor }));
-          void syncPersonalList(true).then(() => { if (current() && socket === ws) { for (const roomId of rooms.keys()) { changed(roomId); autoContinuePlans(roomId); } changed(''); } }).catch(() => ws.close());
+          void syncPersonalList(true).then(async () => {
+            if (!current() || socket !== ws) return;
+            const subscribed = [...rooms.keys()];
+            for (const roomId of subscribed) {
+              if (!personalList.hidden(roomId)) changed(roomId);
+              autoContinuePlans(roomId);
+            }
+            changed('');
+            if (!chatNotifications) return;
+            // Establish a fresh watermark after replay, without fetching media or waking hidden rooms.
+            for (const roomId of subscribed) {
+              if (!current() || socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+              if (!personalList.hidden(roomId) && !notificationBaselines.has(roomId))
+                await recentSnapshot(roomId, true).catch(() => undefined);
+            }
+          }).catch(() => ws.close());
         } else if (event.type === 'changes') {
           // This adapter stores no client history. Each invalidation re-reads authoritative
           // state; a reconnect resumes after the last cursor this process has read or acked.
@@ -1021,6 +1079,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
             if ((event.changes ?? []).some((change: { type?: string; data?: { dissolvedAt?: unknown } }) => change.type === 'conversation.updated' && change.data?.dissolvedAt)) retirePlanning(roomId);
             if (rooms.has(roomId)) advanceRoom(roomId, event.cursor);
             for (const change of event.changes ?? []) {
+              if (change.type === 'message.created' && rooms.has(roomId) && !personalList.hidden(roomId)
+                && id.safeParse(change.entityId).success) chatNotifications?.enqueue(roomId, change.entityId);
               if (change.type === 'message.updated' || change.type === 'message.deleted') threads.invalidate(roomId, change.entityId);
               if (change.type === 'reaction.changed' && typeof change.entityId === 'string') bumpMessageReactions(roomId, change.entityId);
             }
@@ -1127,8 +1187,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const value = await api<Snapshot>(`/conversations/${roomId}/snapshot`);
     if (value.room.dissolved_at) retirePlanning(roomId);
     // A prior connection or room change makes this answer ineligible for reuse.
-    if (current() && snapshotConnection === connection && generation(roomId) === read)
+    if (current() && snapshotConnection === connection && generation(roomId) === read) {
+      if (chatNotifications && isGroupRoom(value.room) && !notificationBaselines.has(roomId))
+        notificationBaselines.set(roomId, value.messages.reduce((max, message) => BigInt(message.seq) > max ? BigInt(message.seq) : max, 0n));
       snapshots.set(roomId, { value, generation: read, at: Date.now() });
+    }
     return value;
   }
   async function snapshot(roomId: string) {
@@ -3362,6 +3425,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     continuePlan: input => safe(() => actPlan(input, 'continue')), retryPlan: input => safe(() => actPlan(input, 'retry')),
     editPlanStep: input => safe(() => actPlan(input, 'reassign')),
     dispose: () => {
+      chatNotifications?.dispose();
+      notificationBaselines.clear();
       disposed = true; threads.dispose(); clearInterval(timer); clearInterval(heartbeat); clearTimeout(reconnect); clearTimeout(claimTrigger);
       stopConnectivityWatch?.(); clearInterval(legacyProbe); socketLiveness?.dispose(); socket?.close();
       companion?.dispose(); companion = undefined; deps.companionCloud?.homes.reset();

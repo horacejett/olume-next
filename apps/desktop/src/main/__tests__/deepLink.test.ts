@@ -47,6 +47,7 @@ import {
   handleIncomingDeepLink,
   openReadyMainWindowSession,
   openMainWindowVoiceSettings,
+  openMainWindowChatMessage,
   setDeepLinkMainWindow,
   takePendingDeepLink,
   takePendingDeepLinkFromRenderer,
@@ -940,5 +941,26 @@ describe.each(['shared-task', 'provider-share'])('OLUME %s 分享入口', kind =
       : { type: 'provider-share-join', link });
     expect(takePendingDeepLink()).toBeNull();
     expect(JSON.stringify(Object.values(logs).map(log => log.mock.calls))).not.toContain(token);
+  });
+});
+
+describe('topic reply links', () => {
+  const [groupId, threadRootId, messageId] = [1, 2, 3].map(n => `12345678-1234-4234-8234-12345678900${n}`);
+  const url = `olume-next://group-thread/${groupId}/${threadRootId}/${messageId}`;
+  it('dispatches the exact group reply from a local notification and drops stale navigation', () => {
+    commitVolatileAppSession('cloud', 'owner-one');
+    const target = { type: 'chat-message', groupId, threadRootId, messageId };
+    expect(parseDeepLink(url)).toEqual(target);
+    setDeepLinkMainWindow(null);
+    openMainWindowChatMessage(groupId!, messageId!, threadRootId!);
+    expect(takePendingDeepLink()).toEqual(target);
+    handleIncomingDeepLink(url, 'test');
+    commitVolatileAppSession('cloud', 'owner-two', true);
+    commitVolatileAppSession('signed-out');
+    expect(takePendingDeepLink()).toBeNull();
+  });
+  it.each([url + '?device=x', url + '#fragment', url + '/', url.replace(groupId!, 'bad'),
+    url.replace(threadRootId!, 'bad'), url.replace(messageId!, threadRootId!), url.slice(0, -1)])('rejects %s', value => {
+    expect(parseDeepLink(value)).toBeNull();
   });
 });

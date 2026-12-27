@@ -2646,6 +2646,19 @@
       }
     },
     "notifications": {
+      "chat": {
+        "image": "이미지",
+        "audio": "음성 메시지",
+        "video": "동영상",
+        "file": "파일",
+        "message": "새 메시지",
+        "teammate": "동반자",
+        "sender": "알 수 없는 발신자",
+        "mention": "나를 멘션함",
+        "reply": "내게 답장함",
+        "threadReply": "스레드 답장",
+        "thread": "스레드"
+      },
       "title": "알림",
       "sessionDoneLabel": "시스템 알림",
       "sessionDoneHint": "세션이 완료되거나 오류가 발생하거나 답변이 필요할 때 알립니다. 일반 세션은 창이 뒤에 있을 때만 알립니다. Agent Island를 켜면 대신 그곳에 알림을 표시합니다.",

@@ -778,12 +778,20 @@ function MainLayoutContent() {
         | { type: 'share-import'; filePath: string }
         | { type: 'provider-import'; importId: string }
         | { type: 'shared-task-join'; invitation: string; server: string }
+        | { type: 'chat-message'; groupId: string; messageId: string; threadRootId?: string; conversationKind?: 'direct' }
         | { type: 'chat-invite'; token: string }
         | { type: 'chat-invite-malformed' }
         | { type: 'provider-share-join'; link: string }
         | { type: 'plugin-engine-settings'; engineKey: string }
         | { type: 'settings'; tab: 'voice-input' | 'providers' | 'billing'; connect?: string; intent?: 'topup' },
     ) => {
+      if (payload.type === 'chat-message') {
+        const search = new URLSearchParams({ messageId: payload.messageId });
+        if (payload.threadRootId) search.set('threadRootId', payload.threadRootId);
+        if (payload.conversationKind === 'direct') search.set('conversationKind', 'direct');
+        navigate(`/bots/groups/${encodeURIComponent(payload.groupId)}?${search}`);
+        return;
+      }
       if (payload.type === 'chat-invite') {
         requestChatInvite(payload.token);
         return;
