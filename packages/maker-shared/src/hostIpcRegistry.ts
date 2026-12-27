@@ -1,5 +1,8 @@
 // Copyright 2026 XD Inc. Apache-2.0。移植自 makecindy/cindy v0.1.198 的 maker-shared/src/
 // hostIpcRegistry.ts、hostIpcEntries/{makerInputEdit,sessionReads}.ts。桌面与独立 Host 只公布已装配的本机通道。
+// v0.1.206 makerMcp.ts 原件。独立 Host 目前只装配本人配置与运行时目录读取。
+import { MAKER_MCP_IPC } from './hostIpcEntries/makerMcp.js';
+
 export type HostIpcSchema = (
   | {
     readonly type: 'string'; readonly nonBlank?: boolean; readonly maxLength?: number;
@@ -124,6 +127,7 @@ export const HOST_IPC_ENTRIES: readonly HostIpcEntry[] = [
       count: { type: 'number', integer: true },
     } } },
   ...MAKER_INPUT_EDIT_IPC,
+  ...MAKER_MCP_IPC.filter(entry => entry.channel === 'maker:mcp:custom:list'),
 ];
 
 export function findHostIpcEntry(channel: string, entries = HOST_IPC_ENTRIES): HostIpcEntry | undefined {

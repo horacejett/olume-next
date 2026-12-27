@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { taskDirectory } from './test-support/control-scope.js';
+import type { CustomMcpListResult } from '../../desktop/src/shared/customMcp.js';
 import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
 import { readAttachedWindowThemeSnapshot } from '../../desktop/src/main/windowThemeSnapshotCore.js';
 import { attachDesktopHost } from '../../desktop/src/main/host-delegation.js';
@@ -25,6 +26,7 @@ const usage = `OLUME 隔离任务
   {"op":"merge","clientIds":["相邻编号一","相邻编号二"]}
   {"op":"startup-summary"}
   {"op":"window-theme","systemIsDark":false}
+  {"op":"mcp-list"}
   {"op":"desktop-open","allowQueueEdits":false}
   {"op":"desktop-close"}
   {"op":"interrupted-pending"}
@@ -75,7 +77,7 @@ async function tasks(local: boolean) {
       const hostPid = verifiedPid(host);
       const api = await box.openSession();
       const desktop = local ? await attachDesktopHost(api,
-        { allowQueueEdits: true, allowStartupResume: true, allowSettingsEdits: true },
+        { allowQueueEdits: true, allowStartupResume: true, allowSettingsEdits: true, allowMcpSettings: true },
         () => lifetime.signal.throwIfAborted(), lifetime.signal) : undefined;
       return { hostPid, api, desktop };
     }
@@ -125,6 +127,13 @@ async function tasks(local: boolean) {
           only('systemIsDark');
           if (!desktop || typeof body.systemIsDark !== 'boolean') throw new Error('需要本机接入和系统主题');
           return readAttachedWindowThemeSnapshot(desktop.clientData, body.systemIsDark);
+        case 'mcp-list': {
+          only();
+          if (!desktop) throw new Error('仅允许本机读取外部工具目录');
+          const { servers } = await desktop.invoke(MAKER_INVOKE.MCP_CUSTOM_LIST) as CustomMcpListResult;
+          // 终端输出不包含地址或用户配置的额外请求头。
+          return servers.map(({ id, name, transport }) => ({ id, name, transport }));
+        }
         case 'profile':
           only();
           return api.request('/api/profile', {});

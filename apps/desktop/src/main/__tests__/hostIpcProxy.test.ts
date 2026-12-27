@@ -318,6 +318,26 @@ it('窗口已有其他处理器时，接入失败和重试均不得将其移除'
   }
 });
 
+// #24900 之前只验过常规列表。此处覆盖独立绑定后的窗口授权和远程调用隔离。
+it('授权读取外部工具只作用于本机窗口，错误合同不得投影给页面', async () => {
+  const channel = 'maker:mcp:custom:list';
+  const win = windowFixture();
+  const { session, invoke } = fixture();
+  await win.bind(session, true, true);
+  await expect(win.call(channel)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  const binding = await registerHostIpcProxies(win.sender as unknown as WebContents, session, { allowMcpSettings: true });
+  try {
+    await expect(runDeviceLinkInvokeContext({ channel, controllerDeviceId: 'other' }, () => win.call(channel)))
+      .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(invoke).not.toHaveBeenCalled();
+    const server = { id: 'one', name: 'One', transport: 'http', url: 'https://example.org', headers: {} };
+    invoke.mockResolvedValueOnce({ servers: [{ ...server, initializeIssue: { category: 'unauthorized', httpStatus: 401 } }] });
+    expect(await win.call(channel)).toMatchObject({ servers: [{ initializeIssue: { category: 'unauthorized' } }] });
+    invoke.mockResolvedValueOnce({ servers: [{ ...server, initializeIssue: { category: 'network', body: 'private' } }] });
+    await expect(win.call(channel)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  } finally { binding.revoke(); }
+});
+
 it('设置权限独立于队列，布局回执遵循桌面契约，跨账号或携带字段的复位不会发送', async () => {
   const win = windowFixture();
   const { session, request } = fixture();

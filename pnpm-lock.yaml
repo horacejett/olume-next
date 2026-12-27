@@ -1219,6 +1219,9 @@ importers:
       '@types/node':
         specifier: '*'
         version: 25.9.5
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.1
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

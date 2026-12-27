@@ -37,6 +37,7 @@ export type StartupResumeConfirmation = HostIpcOwnerStamp & { readonly instance:
 export interface DesktopHostPolicy {
   readonly allowQueueEdits?: boolean;
   readonly allowSettingsEdits?: boolean;
+  readonly allowMcpSettings?: boolean;
   readonly allowStartupResume?: boolean;
   readonly startupResumeConfirmation?: StartupResumeConfirmation;
   readonly expectedRelease?: CutoverReleaseIdentity;
@@ -86,6 +87,7 @@ export async function attachDesktopHost(
   const owner = { ...session.owner };
   const expectedRelease = policy.expectedRelease && { ...policy.expectedRelease };
   const allowSettingsEdits = policy.allowSettingsEdits === true;
+  const allowMcpSettings = policy.allowMcpSettings === true;
   const allowQueueEdits = policy.allowQueueEdits === true;
   const allowStartupResume = policy.allowStartupResume === true;
   const inherited = options.desktop && policy.startupResumeConfirmation?.instance === endpoint.instanceId &&
@@ -138,6 +140,10 @@ export async function attachDesktopHost(
     const entry = findHostIpcEntry(channel);
     const route = routes.get(channel);
     if (!entry && !route) unsupported();
+    // 自定义 MCP 响应带端点和请求头，暂停队列、外观设置权限均不隐含配置读取。
+    if (channel === 'maker:mcp:custom:list' && !allowMcpSettings) {
+      throwIpcError('PERMISSION_DENIED', '未授权读取独立 Host 外部工具配置');
+    }
     if (options.desktop && channel === 'local-db:conversations:search') unsupported();
     if (route?.hostPath.startsWith('/api/settings/')) {
       if (!allowSettingsEdits) throwIpcError('PERMISSION_DENIED', '未授权修改独立 Host 设置');

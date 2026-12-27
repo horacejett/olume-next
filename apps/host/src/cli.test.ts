@@ -91,6 +91,7 @@ test('CLI 在独立进程创建、改名、检索和归档对话，换进程后�
 
 test('CLI 拒绝越界输入，标签批处理失败不产生部分写入，后续命令仍能执行', isolated, async t => {
   const { send, finish } = launch(t);
+  await send({ op: 'mcp-list' }, false);
   const id = randomUUID();
   await send('not-json', false);
   await send({ op: 'desktop-open' }, false);
@@ -263,6 +264,7 @@ test('CLI 单条暂缓跨重启保留，定向解除不影响其他输入，整�
 // 对应 Host maker-input-edit 与启动声明。纯本机路径不启动 daemon。
 test('本机入口持久化移动合并，重启后可见设置和恢复摘要，过期或非连续编辑不改队列', isolated, async t => {
   const { send, finish } = launch(t, ['local']);
+  assert.deepEqual((await send({ op: 'mcp-list' })).result, []);
   assert.deepEqual((await send({ op: 'window-theme', systemIsDark: false })).result, { mode: 'system' });
   const base = (await send({ op: 'settings', section: 'layout' })).result;
   const updated = structuredClone(base) as { sidebar: { collapsed: boolean } };

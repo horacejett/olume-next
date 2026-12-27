@@ -190,7 +190,52 @@ const UPSTREAM_ENTRIES = [
   { channel: 'local-db:sessions:startup-auto-resume-summary', fingerprint: '9e59c7636b620903' },
   { channel: 'maker:input:merge', fingerprint: '0b89779e2064ab20' },
   { channel: 'maker:input:move', fingerprint: '374a146428591219' },
+  { channel: 'maker:mcp:custom:list', fingerprint: '2e2a2c25160c3f1e' },
 ];
+
+// 独立 Host 回归。原用例分别覆盖正常重启和进程终止，未覆盖重启前已持有 MCP 读取权的控制端。
+// 同一账号、同一档案重启时，旧实例确认既不能代替新授权，也不能让预览任务重复执行。
+test('进程意外退出后重新授权才恢复预览，旧实例的外部工具和启动权限均不继承', {
+  timeout: 30_000,
+}, async t => {
+  const box = fixture(t);
+  const channel = 'maker:mcp:custom:list';
+  const summary = 'local-db:sessions:startup-auto-resume-summary';
+  const policy = { allowMcpSettings: true, allowStartupResume: true };
+  const lifetime = new AbortController();
+  const first = await box.attach();
+  const session = await box.openSession();
+  const controller = await attachDesktopHost(session, policy, () => {}, lifetime.signal);
+  const confirmation = controller.startupResumeConfirmation;
+  assert.ok(confirmation);
+  assert.deepEqual(await controller.invoke(channel), { servers: [] });
+  const job = randomUUID();
+  await box.request('start', job);
+  process.kill(first.pid, 'SIGKILL');
+  await box.waitForExit();
+
+  const next = await box.attach(undefined, false);
+  assert.notEqual(first.instanceId, next.instanceId);
+  await assert.rejects(controller.invoke(channel), { code: 'CONNECTION_FAILED' });
+  const replacement = await box.openSession();
+  await assert.rejects(controlRequest(box.control, { ...next, instanceId: first.instanceId },
+    '/api/ipc/' + encodeURIComponent(channel), { args: [], owner: session.owner }, 5000,
+    { 'x-cindy-ipc-contract': UPSTREAM_ENTRIES.find(item => item.channel === channel)!.fingerprint }),
+  /409.*host_instance_changed/);
+  const viewer = await attachDesktopHost(replacement,
+    { desktop: true, startupResumeConfirmation: confirmation }, () => {}, lifetime.signal);
+  assert.deepEqual(await viewer.invoke(summary), { mode: 'disabled', count: 0 });
+  assert.deepEqual(await box.request('list'), { type: 'tasks', tasks: [], pendingContinuations: 1 });
+  await assert.rejects(viewer.invoke(channel), { code: 'PERMISSION_DENIED' });
+
+  const active = await attachDesktopHost(replacement, policy, () => {}, lifetime.signal);
+  assert.deepEqual(await active.invoke(channel), { servers: [] });
+  assert.deepEqual(await active.invoke(summary), { mode: 'resumed', count: 1 });
+  assert.deepEqual((await box.request('list')).tasks?.map(row => row.taskId), [job]);
+  assert.equal((await box.request('collect', job)).type, 'completed');
+  lifetime.abort();
+  await assert.rejects(active.invoke(channel), { code: 'CONNECTION_CANCELLED' });
+});
 
 // 适配 ipc-route.test.mjs:199、289 和 sessions.test.mjs:174；不以双方共用的本地指纹替代上游合同。
 test('本机协议先验实例、合同、身份和参数，队列未获准时不变更，重启后旧客户端失效', { timeout: 30_000 }, async t => {

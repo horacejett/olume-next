@@ -14,6 +14,7 @@ import type { createIsolatedTaskService } from './isolated-task-service.js';
 import type { startLifecycle } from './lifecycle.js';
 import { PROFILE_ROUTES, type createProfileSettings } from './profile-settings.js';
 import { readScopedHostSession } from './session-read-scope.js';
+import { bindHostMcpList } from './ipc-bindings/maker-mcp.js';
 import { TASK_TAG_CHANNEL } from './task-tags.js';
 
 interface HostRequest {
@@ -32,6 +33,7 @@ const reject = (status: number, code: string) => ({ status, body: { ok: false, e
 const ok = (body: unknown, status = 200) => ({ status, body });
 const statusByCode = new Map<string, number>([
   ['INVALID_PARAMS', 400], ['PRECONDITION_FAILED', 409], ['PERMISSION_DENIED', 403], ['NOT_FOUND', 404],
+  ['UNSUPPORTED_CAPABILITY', 501],
 ]);
 const inputFields = new Map<string, readonly string[]>([
   ['/api/input/projection', []],
@@ -50,6 +52,7 @@ export function createHostService(
   dispatch: ReturnType<typeof createIsolatedTaskService>,
 ) {
   const { stamp } = runtime;
+  const listMcp = bindHostMcpList(runtime.bindTaskOwner(), stamp);
   const owner = { dataOwnerId: stamp.dataOwnerId, ownerGeneration: stamp.ownerGeneration };
   const entries = HOST_IPC_ENTRIES.map(entry => ({ channel: entry.channel, fingerprint: hostIpcFingerprint(entry) }));
   const manifest = { protocol: HOST_IPC_PROTOCOL, instanceId: stamp.instance, entries };
@@ -68,6 +71,9 @@ export function createHostService(
     if (Object.keys(body).some(key => key !== 'args' && key !== 'owner') || !isHostIpcOwnerStamp(body.owner)) return invalid();
     if (!matchesHostIpcOwnerStamp(body.owner, owner)) return stale();
     if (!Array.isArray(body.args) || checkHostIpcArgs(entry, body.args)) return invalid();
+    if (channel === MAKER_INVOKE.MCP_CUSTOM_LIST) {
+      return ok({ ok: true, result: await listMcp(body.args[0]) });
+    }
     if (channel === 'local-db:sessions:get-many') {
       const result = await dispatch.getMany(body.args[0], () => resume('interrupted-pending'), headers[HOST_SESSION_VIEW_HEADER] === 'desktop');
       return ok({ ok: true, result });

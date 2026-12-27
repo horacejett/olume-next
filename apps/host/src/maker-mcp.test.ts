@@ -1,6 +1,9 @@
 // Copyright 2026 XD Inc. Apache-2.0。移植自 makecindy/cindy v0.1.206 #24900
 // makerMcp.ts、serverProxy.test.ts、mcpHandlers.test.ts。独立 Host 与桌面 MCP Apps Host
-// 分属两个进程。前者不应凭结果合同获得读取自定义服务配置的权限。
+// 分属两个进程。只允许已授权的本机控制端读取当前账号配置。
+import { dirname } from 'node:path';
+import { attachDesktopHost } from '../../desktop/src/main/host-delegation.js';
+import { lifecycleFiles, lifecycleProfile } from './test-support/lifecycle-files.js';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -26,52 +29,97 @@ import {
 import { CustomMcpProvider } from '../../desktop/src/main/mcp-integrations/custom-mcp-provider.js';
 import { controlRequest } from './control.mjs';
 import {
-  checkHostIpcValue, HOST_IPC_CONTRACT_HEADER, HOST_IPC_MANIFEST_PATH, hostIpcPath, type HostIpcSchema,
+  checkHostIpcValue, findHostIpcEntry, HOST_IPC_CONTRACT_HEADER, HOST_IPC_MANIFEST_PATH, hostIpcPath, type HostIpcSchema,
 } from './host-ipc-registry.js';
 import { createDetachedSandbox } from './test-support/detached.js';
 
 const channel = MAKER_INVOKE.MCP_CUSTOM_LIST;
 
-// 固定上游 #24900 的父版本与正式标签。不将测试合同插入运行时名册。
-test('隔离 Host 未装配 MCP 运行时，拒绝新旧两种列表合同', {
+// Host 集成回归。#24900 的桌面握手通过时，本机独立实例读取列表仍返回 404。
+// 放入两条合成配置，再从已绑定客户端验证当前指纹、跨账号拒绝及配置/运行时两种投影。
+test('独立 Host 从绑定的数据库读取 MCP，拒绝旧合同、过期账号与未授权窗口', {
   timeout: 25_000, skip: process.platform === 'win32',
 }, async t => {
   const box = createDetachedSandbox();
   t.after(() => box.dispose());
+  await box.attach();
+  await box.stop();
+  const [file] = lifecycleFiles(lifecycleProfile(dirname(box.control)));
+  const db = new Database(file, { fileMustExist: true });
+  try {
+    db.exec(`
+      INSERT INTO custom_mcp_servers (id, name, transport, url, headers, sort_order, created_at, updated_at) VALUES
+        ('beta','Beta','sse','https://example.org/sse','{}',2,0,0),
+        ('alpha','Alpha','http','https://example.org/mcp','{"X-Test":"value"}',1,1,1);
+      INSERT INTO sessions (id, title, status, source, agent_kind, created_at, updated_at)
+        VALUES ('bot-task', 'BOT', 'active', 'bot', 'cc', 0, 0);
+      INSERT INTO bot_profiles (id, display_name, current_version, created_at, updated_at) VALUES ('bot', 'BOT', 1, 0, 0);
+      INSERT INTO bot_profile_versions (id, bot_id, version, capabilities_json, created_at)
+        VALUES ('revision', 'bot', 1, '{"modelChain":[{"harness":"codex","providerId":null,"model":"unit","effort":"","fastMode":false}]}', 0);
+      INSERT INTO bot_session_links (id, bot_id, session_id, role, created_at)
+        VALUES ('link', 'bot', 'bot-task', 'canonical', 0);
+    `);
+  } finally { db.close(); }
   const endpoint = await box.attach();
   const session = await box.openSession();
+  const owner = session.owner;
+  const request = (stamp: typeof owner, fingerprint = '2e2a2c25160c3f1e') =>
+    controlRequest(box.control, endpoint, hostIpcPath(channel), { owner: stamp, args: [] },
+      5000, { [HOST_IPC_CONTRACT_HEADER]: fingerprint });
   const manifest = await controlRequest(box.control, endpoint, HOST_IPC_MANIFEST_PATH, {});
-  assert.equal(manifest.entries.some((entry: { channel: string }) => entry.channel === channel), false);
-  await assert.rejects(session.invoke(channel, []), { hostCode: 'channel_unsupported' });
-  for (const fingerprint of ['657b94f91870a21c', '2e2a2c25160c3f1e']) {
-    await assert.rejects(controlRequest(box.control, endpoint, hostIpcPath(channel),
-      { owner: session.owner, args: [] }, 5000, { [HOST_IPC_CONTRACT_HEADER]: fingerprint }),
-    /404.*channel_unknown/);
-  }
+  assert.deepEqual(manifest.entries.filter((entry: { channel: string }) => entry.channel.startsWith('maker:mcp:')),
+    [{ channel, fingerprint: '2e2a2c25160c3f1e' }]);
+  await assert.rejects(request(owner, '657b94f91870a21c'), /409.*contract_mismatch/);
+  await assert.rejects(request({ ...owner, ownerGeneration: owner.ownerGeneration + 1 }), /409.*owner_scope_changed/);
+  await assert.rejects(request({ ...owner, dataOwnerId: 'other' }), /409.*owner_scope_changed/);
+  await assert.rejects(session.invoke('maker:mcp:custom:delete', ['alpha']), { hostCode: 'channel_unsupported' });
+  const signal = new AbortController().signal;
+  const viewer = await attachDesktopHost(session, { allowQueueEdits: true }, () => {}, signal);
+  await assert.rejects(viewer.invoke(channel), { code: 'PERMISSION_DENIED' });
+  const settings = await attachDesktopHost(session, { allowMcpSettings: true }, () => {}, signal);
+  const servers = [
+    { id: 'alpha', name: 'Alpha', transport: 'http', url: 'https://example.org/mcp', headers: { 'X-Test': 'value' } },
+    { id: 'beta', name: 'Beta', transport: 'sse', url: 'https://example.org/sse', headers: {} },
+  ];
+  assert.deepEqual(await settings.invoke(channel), { servers });
+  assert.deepEqual(await settings.invoke(channel, { agentKind: 'claude-code', botSessionId: 'bot-task' }), {
+    agentKind: 'codex', servers: servers.map(server => ({ ...server, available: server.transport === 'http' })),
+  });
+  assert.deepEqual(await settings.invoke(channel, { agentKind: 'acp' }), {
+    agentKind: 'pi', engineKind: 'acp', servers: servers.map(server => ({ ...server, available: server.transport === 'http' })),
+  });
+  // Pi 与 Codex 直连只认 HTTP，Claude 草稿预览还支持 SSE，不能改变 BOT 持久化选择。
+  const draft = { harness: 'claude', providerId: null, model: 'unit', effort: '', fastMode: false };
+  const bot = { agentKind: 'pi', botSessionId: 'bot-task' };
+  assert.deepEqual(await settings.invoke(channel, { ...bot, modelChain: [draft] }), {
+    agentKind: 'claude-code', servers: servers.map(server => ({ ...server, available: true })),
+  });
+  await assert.rejects(settings.invoke(channel, { ...bot, modelChain: [{ ...draft, agentDeviceId: 'a/b' }] }),
+    { code: 'INVALID_PARAMS' });
+  await assert.rejects(settings.invoke(channel, { ...bot, modelChain: [{ ...draft, harness: 'acp' }] }),
+    { code: 'UNSUPPORTED_CAPABILITY' });
+  assert.deepEqual(await settings.invoke(channel, bot), {
+    agentKind: 'codex', servers: servers.map(server => ({ ...server, available: server.transport === 'http' })),
+  });
+  await assert.rejects(settings.invoke(channel, { agentKind: 'pi', botSessionId: 'a' }), { code: 'NOT_FOUND' });
+  await assert.rejects(settings.invoke(channel, { agentKind: 'pi', modelChain: [] }), { code: 'INVALID_PARAMS' });
+  await assert.rejects(settings.invoke(channel, { agentKind: 'pi', owner }), { code: 'INVALID_PARAMS' });
 });
 
-// 两版上游结果合同仅相差可选的 initializeIssue。复用正式 Host 校验器核对实际序列化结果。
-function listResult(withIssue: boolean): HostIpcSchema {
-  const entry: Record<string, HostIpcSchema> = {
-    id: { type: 'string' }, name: { type: 'string' },
-    transport: { type: 'string', enum: ['http', 'sse'] },
-    url: { type: 'string' }, headers: { type: 'record', values: { type: 'string' } },
-    available: { type: 'boolean', optional: true },
-  };
-  if (withIssue) entry.initializeIssue = {
-    type: 'object', optional: true, properties: {
-      category: { type: 'string', enum: ['oauth', 'unauthorized', 'server', 'network'] },
-      httpStatus: { type: 'number', integer: true, optional: true },
-    },
-  };
-  return {
-    type: 'object', properties: {
-      servers: { type: 'array', items: { type: 'object', properties: entry } },
-      agentKind: { type: 'string', enum: ['claude-code', 'codex', 'pi'], optional: true },
-      engineKind: { type: 'string', enum: ['claude-code', 'codex', 'pi', 'acp'], optional: true },
-    },
-  };
-}
+// 新版使用生产清单，旧版仍用 #24900 父提交合同核验可选字段对旧查看端的影响。
+const currentResult = findHostIpcEntry(channel)!.result;
+const legacyResult: HostIpcSchema = {
+  type: 'object', properties: {
+    servers: { type: 'array', items: { type: 'object', properties: {
+      id: { type: 'string' }, name: { type: 'string' },
+      transport: { type: 'string', enum: ['http', 'sse'] },
+      url: { type: 'string' }, headers: { type: 'record', values: { type: 'string' } },
+      available: { type: 'boolean', optional: true },
+    } } },
+    agentKind: { type: 'string', enum: ['claude-code', 'codex', 'pi'], optional: true },
+    engineKind: { type: 'string', enum: ['claude-code', 'codex', 'pi', 'acp'], optional: true },
+  },
+};
 
 test('桌面 MCP Apps Host 回环握手与设置列表符合新版合同，BOT、持久化与新账号不带旧诊断', {
   timeout: 15_000,
@@ -173,20 +221,20 @@ test('桌面 MCP Apps Host 回环握手与设置列表符合新版合同，BOT�
     const result = await list();
     const initializeIssue = code ? { category, httpStatus: code } : { category };
     assert.deepEqual(result, { servers: [{ ...config, initializeIssue }] });
-    assert.equal(checkHostIpcValue(listResult(true), result), null);
-    assert.match(checkHostIpcValue(listResult(false), result) ?? '', /initializeIssue/);
+    assert.equal(checkHostIpcValue(currentResult, result), null);
+    assert.match(checkHostIpcValue(legacyResult, result) ?? '', /initializeIssue/);
     assert.deepEqual(await listCustomMcpServers(), [config]);
     const bot = await harness.invoke(channel, { agentKind: 'codex' });
     assert.deepEqual(bot, { agentKind: 'codex', servers: [{ ...config, available: false }] });
-    assert.equal(checkHostIpcValue(listResult(false), bot), null);
+    assert.equal(checkHostIpcValue(legacyResult, bot), null);
   }
   await assert.rejects(connect(), /MCP_APP_INITIALIZE_FAILED/);
   assert.deepEqual(changed.mock.calls.map(call => call.arguments), [[], [], [], []]);
   status = 200;
   await connect();
   assert.deepEqual(await list(), plain);
-  assert.equal(checkHostIpcValue(listResult(false), await list()), null);
-  assert.equal(checkHostIpcValue(listResult(true), await list()), null);
+  assert.equal(checkHostIpcValue(legacyResult, await list()), null);
+  assert.equal(checkHostIpcValue(currentResult, await list()), null);
   assert.equal(changed.mock.callCount(), 5);
   status = 503;
   await assert.rejects(connect(), /MCP_APP_INITIALIZE_FAILED/);

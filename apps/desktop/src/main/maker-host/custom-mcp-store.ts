@@ -176,8 +176,8 @@ function rowToConfig(row: typeof customMcpServers.$inferSelect): CustomMcpConfig
 }
 
 /** 列出当前账号的全部自定义 MCP（按 sortOrder 升序，再按 createdAt）。 */
-export async function listCustomMcpServers(): Promise<CustomMcpConfig[]> {
-  const db = getDbClient().drizzle;
+// 独立 Host 显式传入持有租约的账号连接，不在进程全局覆盖桌面账号。
+export async function listCustomMcpServers(db = getDbClient().drizzle): Promise<CustomMcpConfig[]> {
   const rows = await db
     .select()
     .from(customMcpServers)
@@ -186,12 +186,12 @@ export async function listCustomMcpServers(): Promise<CustomMcpConfig[]> {
 }
 
 /** Secret-free generation markers for freezing a Bot task's MCP capability set. */
-export async function listCustomMcpRuntimeGenerations(): Promise<Array<{
+export async function listCustomMcpRuntimeGenerations(db = getDbClient().drizzle): Promise<Array<{
   id: string;
   transport: McpTransport;
   updatedAt: number;
 }>> {
-  const rows = await getDbClient().drizzle
+  const rows = await db
     .select({
       id: customMcpServers.id,
       transport: customMcpServers.transport,
