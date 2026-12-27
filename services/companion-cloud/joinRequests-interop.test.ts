@@ -158,3 +158,21 @@ test.skipIf(!source).each(["desktop", "mobile"])(
     await expect(final.guest(room + "/snapshot")).resolves.toMatchObject({ room: { archived: true, dissolved_by: other } });
   }, 30_000,
 );
+
+test("群消息通知偏好仅当前账号可见，SQLite 重启和旧操作重试不覆盖新设置", async () => {
+  const { open, room, host, guest, close, token } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { token, operationId: randomUUID() });
+  const mute = { operationId: randomUUID(), notificationMode: "none", readSeq: "0" };
+  await guest(room + "/read", "POST", mute);
+  expect(await guest(room + "/snapshot")).toMatchObject({ reads: [{ muted: true }] });
+  expect(JSON.stringify(await host(room + "/snapshot"))).not.toMatch(/notificationMode|notification_scope|muted/);
+  expect(JSON.stringify(await host(room + "/members"))).not.toMatch(/notificationMode|notification_scope|muted/);
+  await guest(room + "/read", "POST", { ...mute, operationId: randomUUID(), notificationMode: "mentions" });
+  await close();
+  const resumed = await open();
+  await resumed.guest(room + "/read", "POST", mute);
+  expect(await resumed.guest(room + "/snapshot")).toMatchObject({
+    reads: [{ muted: false, notification_scope: "mentions" }],
+  });
+  expect(JSON.stringify(await resumed.host(room + "/snapshot"))).not.toMatch(/notificationMode|notification_scope|muted/);
+});

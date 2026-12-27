@@ -27,8 +27,13 @@ export function executionLane(room: Room, execution: Execution): string {
 }
 
 export function threadReadStates(room: GroupRoom, actorId: string) {
+  // 只向请求者返回本人的偏好。未设置时省略两字段，沿用群默认值。
+  const mode = room.members.find((member) => member.actorId === actorId)?.notificationMode;
   return [
-    { thread_key: "main", read_seq: room.reads[actorId] ?? "0" },
+    {
+      thread_key: "main", read_seq: room.reads[actorId] ?? "0",
+      ...(mode ? { muted: mode === "none", notification_scope: mode === "none" ? null : mode } : {}),
+    },
     ...Object.entries(room.threadReads?.[actorId] ?? {}).map(
       ([rootId, read]) => ({
         thread_key: rootId,

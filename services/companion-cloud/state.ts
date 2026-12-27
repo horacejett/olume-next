@@ -136,6 +136,7 @@ export interface Invitation {
   usedBy: string | null;
 }
 export interface GroupMember {
+  notificationMode?: "all" | "mentions" | "none";
   guestAccess?: "none" | "chat" | "tools";
   foreignOwner?: string;
   actorId: string;
@@ -539,6 +540,11 @@ export function validateState(value: unknown): void {
               member.nickname === null ||
                 (typeof member.nickname === "string" &&
                   member.nickname.length <= 40),
+            );
+            requireValue(
+              member.notificationMode === undefined ||
+                (humanIds.has(member.actorId) && typeof member.notificationMode === "string" &&
+                  ["all", "mentions", "none"].includes(member.notificationMode)),
             );
             requireValue(
               member.groupAvatar === undefined ||

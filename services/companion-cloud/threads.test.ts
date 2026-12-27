@@ -528,3 +528,31 @@ test("Given Thread完成和个人已读存档 When 输出被挪到主群或游�
   }
   expect(() => validateState(state)).not.toThrow();
 });
+
+test("同一账号的群通知设置跨设备同步，不改变已读进度和话题关注", async () => {
+  const { h, room, bot } = await fixture();
+  const path = `/conversations/${room}`;
+  const root = await post(h, room);
+  const change = (fields: Record<string, unknown>, actor?: string) =>
+    h.call(path + "/read", "POST", { operationId: randomUUID(), readSeq: "0", ...fields }, actor);
+  const reads = async () => (
+    (await h.call(path + "/snapshot", "GET", undefined, undefined, "one:b")).data as unknown as { reads: ReadState[] }
+  ).reads;
+  expect((await h.call("/me")).data).toMatchObject({ capabilities: { groupNotificationSettings: 1 } });
+  expect((await change({ readSeq: root.seq })).status).toBe(200);
+  expect((await change({ threadRootId: root.id, following: true })).status).toBe(200);
+  expect((await reads())[0]).toEqual({ thread_key: "main", read_seq: root.seq });
+  for (const mode of ["mentions", "none", "all"] as const) {
+    expect((await change({ notificationMode: mode })).status).toBe(200);
+    expect((await change({ readSeq: "0" })).status).toBe(200);
+    expect(await reads()).toEqual([
+      { thread_key: "main", read_seq: root.seq, muted: mode === "none", notification_scope: mode === "none" ? null : mode },
+      { thread_key: root.id, read_seq: "0", following: true },
+    ]);
+  }
+  expect((await change({ notificationMode: "none" }, bot)).status).toBe(403);
+  expect((await change({ notificationMode: "none", threadRootId: root.id })).status).toBe(400);
+  expect((await change({ notificationMode: ["mentions"] })).status).toBe(400);
+  expect((await change({ notificationMode: "mentions", muted: false })).status).toBe(501);
+  expect((await reads())[0]).toMatchObject({ muted: false, notification_scope: "all" });
+});

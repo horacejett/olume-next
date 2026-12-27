@@ -1629,6 +1629,7 @@ export function createModel(
                   [
                     "operationId",
                     "readSeq",
+                    "notificationMode",
                     "threadRootId",
                     "following",
                   ].includes(key),
@@ -1637,6 +1638,7 @@ export function createModel(
                 "UNSUPPORTED_CAPABILITY",
               );
               if (b.threadRootId !== undefined) {
+                requireValue(b.notificationMode === undefined);
                 const read = writeThreadRead(r, a.id, b);
                 event(
                   owner(state, ctx.principal),
@@ -1655,11 +1657,17 @@ export function createModel(
               );
               requireValue(
                 Object.keys(b).every((key) =>
-                  ["operationId", "readSeq"].includes(key),
+                  ["operationId", "readSeq", "notificationMode"].includes(key),
                 ),
                 501,
                 "UNSUPPORTED_CAPABILITY",
               );
+              if (b.notificationMode !== undefined) {
+                requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+                const mode = b.notificationMode;
+                requireValue(mode === "all" || mode === "mentions" || mode === "none");
+                groupMember(r, a.id).notificationMode = mode;
+              }
               if (BigInt(b.readSeq) > BigInt(r.reads[a.id] ?? "0"))
                 r.reads[a.id] = b.readSeq;
               event(
@@ -2588,6 +2596,7 @@ export function createModel(
           conversationListStateVersion: 1,
           groupLifecycleVersion: 1,
           groupDissolveHide: 1,
+          groupNotificationSettings: 1,
           ...(readAccountAuthorization ? { groupOwnerTransferLeave: 1 } : {}),
           groupThreadIndex: 1,
           ...(joinControl ? { groupJoinControl: 1 } : {}),
