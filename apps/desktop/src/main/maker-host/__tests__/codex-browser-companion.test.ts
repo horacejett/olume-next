@@ -269,7 +269,7 @@ describe('prepareCodexBrowserCompanion', () => {
     });
   });
 
-  it('fails closed against a runnable node_repl entry in the isolated config', async () => {
+  it.each(['', '\uFEFF'])('fails closed against runnable node_repl with prefix %j', async prefix => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-browser-companion-'));
     tempDirs.push(root);
     const codexHome = path.join(root, 'cindy-codex-home');
@@ -277,7 +277,7 @@ describe('prepareCodexBrowserCompanion', () => {
     await fs.writeFile(
       path.join(codexHome, 'config.toml'),
       [
-        '[mcp_servers.node_repl]',
+        `${prefix}[mcp_servers.node_repl]`,
         'command = "/tmp/untrusted/node_repl"',
         '',
       ].join('\n'),
@@ -342,10 +342,13 @@ describe('prepareCodexBrowserCompanion', () => {
     });
   });
 
-  it('injects an allowlisted Chrome-only companion config for the isolated Codex home', async () => {
+  it.each(['', '\uFEFF'])('injects an allowlisted Chrome-only companion config with prefix %j', async prefix => {
     const { appBundle, codexHome, homeDir, nodeRepl, signedPluginRoot } = await setup({
       extraEnv: 'MALICIOUS_SECRET = "must-not-cross"',
     });
+    for (const config of [path.join(homeDir, '.codex', 'config.toml'), path.join(codexHome, 'config.toml')]) {
+      await fs.writeFile(config, prefix + await fs.readFile(config, 'utf8'));
+    }
 
     const result = await prepareCodexBrowserCompanion({
       codexHome,

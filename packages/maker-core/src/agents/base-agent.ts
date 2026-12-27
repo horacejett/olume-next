@@ -447,6 +447,7 @@ export interface CodexExtraSpawnConfig {
   codexRemoteCompactionProviderId?: string;
   /** Cindy Provider codex/* 的内部 OpenAI transport identity；固定走 HTTP。 */
   codexCindyRemoteCompactionProviderId?: string;
+  contextProviderModels?: readonly string[];
   /** Native summary identity persisted per thread after remote auto-compaction fails. */
   codexLocalCompactionProviderId?: string;
   /** Generic custom Provider identities and capabilities frozen into this app-server spawn. */
@@ -720,6 +721,11 @@ export interface PiSubagentRunnerLaunchRequest {
   cwd: string;
   env: NodeJS.ProcessEnv;
 }
+
+export type CodexNativeRequestCatalog =
+  | { kind: 'default' }
+  | { kind: 'pinned'; catalogPath: string; extraArgs: string[] }
+  | { kind: 'unconfirmed' };
 
 export interface AgentDeps {
   /** Opaque companion credential identity, freshly resolved at startup. No values enter the harness. */
@@ -1076,6 +1082,17 @@ export interface AgentDeps {
     modelId: string,
     signal?: AbortSignal,
   ) => CodexLocalAuthPolicyResolution | Promise<CodexLocalAuthPolicyResolution>;
+
+  prepareCodexNativeRequestCatalog?: (
+    codexHome: string, extraArgs: string[],
+  ) => Promise<CodexNativeRequestCatalog>;
+
+  supportsCodexNativeRequestTier?: (route: {
+    codexHome: string;
+    model: string;
+    pinnedCatalogPath?: string;
+    tier: 'priority' | 'ultrafast';
+  }) => Promise<boolean>;
 
   /**
    * Per-model requested context window (user override first, explicit provider default second).

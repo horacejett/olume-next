@@ -2134,6 +2134,7 @@ export function getMaker(): Maker {
             );
           }
         }
+        let contextProviderModels: string[] | undefined;
         let customContextCatalogArgs: string[] = [];
         let customContextCatalogPath: string | undefined;
         if (isCustomContext) {
@@ -2148,11 +2149,26 @@ export function getMaker(): Maker {
             ) {
               throw new Error('custom-context Codex host is missing its model or context window');
             }
+            const catalog = getDesktopSelectableCatalog();
+            const source = resolveDesktopModelContextProviderId(catalog, 'codex', ctx.customContextProviderId, modelId);
+            const provider = catalog.providers.find(provider => provider.id === source);
+            contextProviderModels = provider?.models.codex?.map(model => model.id) ?? [];
+            if (guestProviderId) {
+              const granted = ctx.deviceHostedGuestModelIds ?? [];
+              contextProviderModels = source === guestProviderId
+                ? contextProviderModels.filter(id => granted.includes(id)) : [];
+            }
             const customCatalog = await prepareCodexCustomContextCatalog({
               binaryPath: codexPath,
               codexHome: effectiveCodexHome,
+              ...(ctx.runtimeCodexHome ? { outputCodexHome: ctx.runtimeCodexHome } : {}),
               modelId,
               contextWindow,
+              modelIds: contextProviderModels,
+              resolveContextWindow: (nativeModelId: string) => {
+                return (source ? readModelContextLimit('codex', source, nativeModelId) : null)
+                  ?? resolveModelDefaultContextWindow(catalog, 'codex', source, nativeModelId);
+              },
               ...(guestProviderId ? { allowFallbackApplyPatch: false } : {}),
               ...(smartSubagentConfig
                 ? { baseCatalog: smartSubagentConfig.modelCatalog }
@@ -2178,6 +2194,7 @@ export function getMaker(): Maker {
           try {
             const guestCatalog = await prepareCodexGuestModelCatalog({
               binaryPath: codexPath, codexHome: effectiveCodexHome,
+              ...(ctx.runtimeCodexHome ? { outputCodexHome: ctx.runtimeCodexHome } : {}),
               modelIds: ctx.deviceHostedGuestModelIds ?? [],
               ...(customContextCatalogPath ? { baseCatalog: JSON.parse(await fs.readFile(customContextCatalogPath, 'utf8')) } : {}),
             });
@@ -2214,6 +2231,7 @@ export function getMaker(): Maker {
             : {}),
           ...(buildSessionMcpConfig ? { buildSessionMcpConfig } : {}),
           codexProxyActive: ready,
+          contextProviderModels,
           codexOpenAiWebSocketsEnabled: useOAuthBearer && ready,
           codexSubagentRoutingProfile,
           ...(smartSubagentConfig

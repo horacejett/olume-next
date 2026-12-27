@@ -1,6 +1,12 @@
 import type { CodexContextWindowInfo } from '@cindy/maker-core';
 import type { ModelPriceOverrideTarget } from './modelPriceOverride';
 
+export const CODEX_MAX_COMPACTION_PCT = 90;
+
+export function codexAutoCompactCeiling(contextWindow: number): number {
+  return Math.floor(contextWindow * (CODEX_MAX_COMPACTION_PCT / 100));
+}
+
 /** One model row can use different wire ids in different harnesses. */
 export interface ModelContextLimitTarget extends ModelPriceOverrideTarget {
   /** Read-only lookup of an existing task; never starts/resumes one. */

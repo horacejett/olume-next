@@ -27,6 +27,7 @@ import { nativeToolMediaFields, type NativeToolMedia } from '@cindy/maker-shared
 import {
   REQUEST_BUDGET_EXCEEDED_REASON,
   extractNonSecretErrorSignals,
+  isProviderSafetyRefusalError,
   redactSensitiveText,
 } from '@cindy/maker-shared/error-redaction';
 import {
@@ -53,7 +54,7 @@ import {
 import { isRemoteCompactEncryptedContentError } from '../shared/remote-compact-encrypted-error.js';
 import { commandExecutionDisplayInput, type CommandExecutionDisplayInput } from './command-display.js';
 import { annotateSandboxInitFailure } from './sandbox-init-failure.js';
-import { codexErrorInfoTag } from './app-server/protocol.js';
+import { codexErrorInfoTag, type CodexErrorInfo } from './app-server/protocol.js';
 import {
   formatTerminalRateLimitRetryMessage,
   TERMINAL_RATE_LIMIT_RETRY_REASON,
@@ -645,21 +646,101 @@ export interface ClassifiedCodexError {
   data: Record<string, unknown> & { message: string };
 }
 
-/**
- * ErrorNotification 与 turn/completed.turn.error 共用的结构化分类。
- * 默认只消费 Codex wire schema 的 message + codexErrorInfo；stderr 不参与判定。
- * 唯一例外：远端 compact 密文 400 会把 `additionalDetails` 拼进 classify 文本，
- * 因为用户形态经常是 message=`Error running remote compact task`、code 在 details 里。
- */
-export function classifyCodexError(error: {
+type CodexErrorInput = {
   message?: string;
   additionalDetails?: unknown;
-  codexErrorInfo?: import('./app-server/protocol.js').CodexErrorInfo | null;
-} | null | undefined, observedRequestBudgetExceeded = false): ClassifiedCodexError {
+  codexErrorInfo?: CodexErrorInfo | null;
+};
+
+export const CODEX_MODEL_UNAVAILABLE_REASON = 'model_unavailable';
+export const CODEX_MODEL_ACCESS_DENIED_MESSAGE =
+  '[MODEL_SELECTION_UNAVAILABLE] Access denied: this connection cannot access the selected model. Choose another available model and retry.';
+
+export function codexErrorHttpStatus(info: CodexErrorInput['codexErrorInfo']): unknown {
+  const tag = codexErrorInfoTag(info);
+  const httpInfo = info && typeof info === 'object' &&
+    (tag === 'httpConnectionFailed' || tag === 'responseStreamConnectionFailed' ||
+      tag === 'responseStreamDisconnected' || tag === 'responseTooManyFailedAttempts')
+    ? Object.values(info)[0] as { httpStatusCode?: unknown } | undefined : undefined;
+  return httpInfo?.httpStatusCode;
+}
+
+function codexModelUnavailableHttpStatus(
+  error: CodexErrorInput | null | undefined,
+): number | undefined {
+  const structured = codexErrorHttpStatus(error?.codexErrorInfo);
+  if (typeof structured === 'number') return structured;
+  const textStatus = /\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+status)?|(?:unexpected|last)\s+status(?:\s+code)?)\s*:?\s*(\d{3})\b/i;
+  const message = typeof error?.message === 'string' ? error.message.slice(0, 8192) : '';
+  const details = typeof error?.additionalDetails === 'string' ? error.additionalDetails.slice(0, 8192) : '';
+  const match = textStatus.exec(message) ?? textStatus.exec(details);
+  return match ? Number(match[1]) : undefined;
+}
+
+function hasExplicitModelAccessDenial(text: string): boolean {
+  if (/\buser not allowed to access model\b/i.test(text)) return true;
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end < start) return false;
+  try {
+    const body = JSON.parse(text.slice(start, end + 1)) as {
+      code?: unknown; type?: unknown; error?: { code?: unknown; type?: unknown };
+    } | null;
+    const error = body?.error ?? body;
+    return error?.code === 'user_model_access_denied' || error?.type === 'user_model_access_denied';
+  } catch {
+    return false;
+  }
+}
+
+function isExplicitCodexModelAccessDenied(
+  error: CodexErrorInput | null | undefined,
+  status: number | undefined,
+): boolean {
+  if (status !== 403) return false;
+  const message = typeof error?.message === 'string' ? error.message.slice(0, 8192) : '';
+  const details = typeof error?.additionalDetails === 'string' ? error.additionalDetails.slice(0, 8192) : '';
+  const info = error?.codexErrorInfo;
+  const tag = codexErrorInfoTag(info);
+  if (tag === 'unauthorized' || tag === 'usageLimitExceeded' || tag === 'rateLimitExceeded'
+    || tag === 'sessionBudgetExceeded' || tag === 'serverOverloaded' || tag === 'internalServerError'
+    || tag === 'contextWindowExceeded' || tag === 'cyberPolicy'
+    || tag === 'misalignmentPolicyViolation') return false;
+  if (isProviderSafetyRefusalError(message) || isProviderSafetyRefusalError(details)) return false;
+  if (isAuthRelatedErrorMessage(message) || isAuthRelatedErrorMessage(details)) return false;
+  return hasExplicitModelAccessDenial(message) || hasExplicitModelAccessDenial(details);
+}
+
+/** 模型访问拒绝只从明确的 403 信号判断，不能把普通鉴权、限额或重试故障误判为模型不可用。 */
+export function classifyCodexError(
+  error: CodexErrorInput | null | undefined,
+  observedRequestBudgetExceeded = false,
+): ClassifiedCodexError {
   if (observedRequestBudgetExceeded) {
     const message = 'This request exceeds the available budget.';
     const reason = REQUEST_BUDGET_EXCEEDED_REASON;
     return { message, reason, usageLimit: false, isCapacityError: false, data: { message, reason, errorStatus: 429, willRetry: false } };
+  }
+  const errorInfoTag = codexErrorInfoTag(error?.codexErrorInfo);
+  const modelStatus = codexModelUnavailableHttpStatus(error);
+  if (isExplicitCodexModelAccessDenied(error, modelStatus)) {
+    const reason = CODEX_MODEL_UNAVAILABLE_REASON;
+    const errorStatus = modelStatus;
+    const message = CODEX_MODEL_ACCESS_DENIED_MESSAGE;
+    return {
+      message,
+      ...(errorStatus !== undefined ? { errorStatus } : {}),
+      ...(errorInfoTag !== undefined ? { errorInfoTag } : {}),
+      usageLimit: false,
+      isCapacityError: false,
+      reason,
+      data: {
+        message,
+        reason,
+        ...(errorStatus !== undefined ? { errorStatus } : {}),
+        ...(errorInfoTag !== undefined ? { codexErrorInfo: errorInfoTag } : {}),
+      },
+    };
   }
   const rawMessage = error?.message ?? 'codex error';
   const hasMissingBearer = /\bMissing bearer\b/i.test(rawMessage);
@@ -671,7 +752,6 @@ export function classifyCodexError(error: {
   const signals = extractNonSecretErrorSignals(rawMessage);
   const errorStatus =
     signals.errorStatus ?? (hasMissingBearer || hasAuthErrorMarker ? 401 : undefined);
-  const errorInfoTag = codexErrorInfoTag(error?.codexErrorInfo);
   const isCapacityError =
     parseOverloadError(message, signals.errorStatus, errorInfoTag)?.kind === 'capacity';
   const additionalDetails =

@@ -302,6 +302,7 @@ export interface AppServerHostOptions {
   remoteCompactionProviderId?: string;
   /** Cindy Provider codex/* 的内部 OpenAI transport identity。 */
   cindyRemoteCompactionProviderId?: string;
+  contextProviderModels?: readonly string[];
   localCompactionProviderId?: string;
   /** Generic custom Provider identities and capabilities frozen into this process. */
   codexCustomProviderRoutes?: Array<{
@@ -513,6 +514,10 @@ export class AppServerHost {
 
   getCindyRemoteCompactionProviderId(): string | null {
     return this.opts.cindyRemoteCompactionProviderId ?? null;
+  }
+
+  getContextProviderModels(): readonly string[] | undefined {
+    return this.opts.contextProviderModels;
   }
 
   getCustomProviderModelProviderId(

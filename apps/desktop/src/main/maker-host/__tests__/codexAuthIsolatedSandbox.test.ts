@@ -11,6 +11,8 @@
  *   3) 开关关闭时行为不变(既有 reconcile 测试覆盖,这里锁默认关)。
  */
 import fs from 'node:fs';
+import { brandUserDataDirName } from '@cindy/maker-shared/brand-identity';
+import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +21,7 @@ import {
   writeInvalidatedSystemCodexAuthMarker,
 } from '../codex-auth-invalidation.js';
 
+const releaseDir = brandUserDataDirName(CURRENT_CINDY_REGION);
 const dirs: string[] = [];
 const h = vi.hoisted(() => ({
   userDataDir: '',
@@ -83,7 +86,7 @@ function fixture(): {
     }),
   );
   const codexHome = path.join(h.userDataDir, 'codex-home');
-  const releaseAuth = path.join(h.appDataDir, 'CindyGlobal', 'codex-home', 'auth.json');
+  const releaseAuth = path.join(h.appDataDir, releaseDir, 'codex-home', 'auth.json');
   return {
     codexHome,
     systemAuth,
@@ -299,7 +302,7 @@ describe('dev 沙箱凭证隔离(XDT_ISOLATED_AUTH)', () => {
 
   it('共享 Dev 直接使用 Release 登录态，不重链接或改 binding', async () => {
     const { releaseAuth, systemAuth } = fixture();
-    h.userDataDir = path.join(h.appDataDir, 'CindyGlobal');
+    h.userDataDir = path.join(h.appDataDir, releaseDir);
     fs.mkdirSync(path.dirname(releaseAuth), { recursive: true });
     fs.writeFileSync(
       releaseAuth,
@@ -328,7 +331,7 @@ describe('dev 沙箱凭证隔离(XDT_ISOLATED_AUTH)', () => {
 
   it('共享 Dev 遇到未绑定的 Release 残留时不覆盖或回落', async () => {
     const { releaseAuth, systemAuth } = fixture();
-    h.userDataDir = path.join(h.appDataDir, 'CindyGlobal');
+    h.userDataDir = path.join(h.appDataDir, releaseDir);
     fs.mkdirSync(path.dirname(releaseAuth), { recursive: true });
     fs.writeFileSync(
       releaseAuth,
@@ -420,7 +423,7 @@ describe('dev 沙箱凭证隔离(XDT_ISOLATED_AUTH)', () => {
     expect(fs.readFileSync(localAuth)).not.toEqual(releaseBytes);
   });
 
-  it('dev 默认只读共享:断开只停用 Cindy，重启不复活，显式本机连接可恢复', async () => {
+  it('dev 默认只读共享:断开只停用 OLUME，重启不复活，显式本机连接可恢复', async () => {
     const { codexHome, localAuth, systemAuth } = fixture();
     h.dataOwnerId = 'owner-a';
     const { DesktopCodexAuthAdapter, readCodexOneShotCreds } = await import('../auth-adapters.js');

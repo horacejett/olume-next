@@ -660,6 +660,72 @@ describe('Codex generation timing', () => {
 });
 
 describe('translateErrorNotification', () => {
+  it.each([
+    { message: 'Reconnecting... 1/5', additionalDetails: 'unexpected status 403 Forbidden: user not allowed to access model. This user can only access models=[qwen/synthetic]. Tried to access group/synthetic-model',
+      codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 403 } } },
+    { message: 'unexpected status 403 Forbidden: user not allowed to access model' },
+    { message: 'HTTP 403: {"error":{"code":"user_model_access_denied"}}' },
+  ])('classifies an explicit model permission denial: %j', error => {
+    expect(classifyCodexError(error as Parameters<typeof classifyCodexError>[0])).toMatchObject({
+      reason: 'model_unavailable', usageLimit: false, isCapacityError: false,
+      message: expect.stringContaining('[MODEL_SELECTION_UNAVAILABLE]'),
+    });
+  });
+
+  it.each([
+    { message: 'HTTP 403: Forbidden' },
+    { message: 'HTTP 403: {"error":{"code":"model_not_found"}}' },
+    { message: 'HTTP 403: {"error":{"metadata":{"code":"user_model_access_denied"}}}' },
+    { message: 'user not allowed to access model' },
+    { message: 'HTTP 401: user not allowed to access model' },
+    { message: 'HTTP 429: user not allowed to access model' },
+    { message: 'HTTP 503: user not allowed to access model' },
+    { message: 'HTTP 403: authentication_failed user not allowed to access model' },
+    { message: 'Reconnecting... 1/5', additionalDetails: '{"error":{"code":"user_model_access_denied"}}', codexErrorInfo: 'unauthorized' },
+    { message: 'Reconnecting... 1/5', additionalDetails: 'HTTP 403: user not allowed to access model',
+      codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 503 } } },
+  ])('preserves ambiguous, authentication and transient failures: %j', error => {
+    expect(classifyCodexError(error as Parameters<typeof classifyCodexError>[0]).reason).not.toBe('model_unavailable');
+  });
+
+  it('preserves HTTP 403 and shows access denied for an explicit model denial', async () => {
+    const structured = {
+      message: 'Reconnecting... 1/5',
+      additionalDetails: '{"error":{"code":"user_model_access_denied",'
+        + '"message":"user not allowed to access model. This user can only access models=[synthetic-private-model]. Tried to access group/synthetic-model"}}',
+      codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 403 } },
+    } as const;
+    const fromDetails = {
+      message: 'Reconnecting... 1/5',
+      additionalDetails: 'unexpected status 403 Forbidden: {"error":{"code":"user_model_access_denied"}}',
+    } as const;
+    for (const error of [structured, fromDetails]) {
+      const classified = classifyCodexError(error as Parameters<typeof classifyCodexError>[0]);
+      expect(classified).toMatchObject({
+        reason: 'model_unavailable', errorStatus: 403, usageLimit: false, isCapacityError: false,
+        message: expect.stringContaining('[MODEL_SELECTION_UNAVAILABLE]'),
+      });
+      expect(classified.message).toMatch(/access denied|cannot access/i);
+      expect(classified.data).toMatchObject({
+        reason: 'model_unavailable', errorStatus: 403, message: classified.message,
+      });
+      expect(JSON.stringify(classified)).not.toMatch(/synthetic-private-model|Tried to access|Reconnecting/);
+    }
+    const q = createAsyncQueue<AgentEvent>();
+    translateErrorNotification(
+      { threadId: 't1', turnId: 'turn-a', willRetry: false, error: structured },
+      q, makeCtx(newCodexRuntimeState()),
+    );
+    const events = await collect(q);
+    expect(events).toEqual([expect.objectContaining({ type: 'error', data: expect.objectContaining({
+      reason: 'model_unavailable', errorStatus: 403, isTerminal: true, willRetry: false,
+      message: expect.stringContaining('[MODEL_SELECTION_UNAVAILABLE]'),
+    }) })]);
+    expect((events[0]?.data as { message?: string }).message).toMatch(/access denied|cannot access/i);
+    expect(JSON.stringify(events)).not.toMatch(/synthetic-private-model|Tried to access|Reconnecting/);
+    expect(classifyCodexError({ message: 'HTTP 403: Forbidden' }).reason).not.toBe('model_unavailable');
+  });
+
   it('redacts producer logs and preserves non-secret error signals', async () => {
     const rt = newCodexRuntimeState();
     const warnings: Record<string, unknown>[] = [];

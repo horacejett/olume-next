@@ -188,6 +188,7 @@ import {
   newCodexRuntimeState,
   isAuthRelatedErrorMessage,
   classifyCodexError,
+  CODEX_MODEL_UNAVAILABLE_REASON,
   translateErrorNotification,
   translateOmittedItem,
   translateItemNotification,
@@ -2653,6 +2654,7 @@ export class CodexAgent extends BaseAgent {
       localToolCatalog?: string;
       customContextModel?: string;
       customContextWindow?: number;
+      customContextProviderId?: string | null;
       sqliteHome?: string;
       historyHome?: string;
       /** 受邀者任务的 app-server：值是分享给它的供应商(见 prepareCodexExtraSpawnConfig)。 */
@@ -2890,6 +2892,7 @@ assertRouteCurrent();
         opts.deviceHostedGuestSessionId,
         opts.deviceHostedGuestModelIds,
         opts.localToolCatalog,
+        opts.customContextProviderId,
       ).finally(() => {
         // 成功: this.hosts 已赋值, 后续走快路径; 失败: 清掉 promise 让下次调用能重试
         const current = this.hostPromises.get(key);
@@ -3150,6 +3153,7 @@ assertRouteCurrent();
     deviceHostedGuestSessionId?: string,
     deviceHostedGuestModelIds?: readonly string[],
     localToolCatalog?: string,
+    customContextProviderId?: string | null,
   ): Promise<AppServerHost> {
     const seq = (this.createHostSeqByKey.get(key) ?? 0) + 1;
     this.createHostSeqByKey.set(key, seq);
@@ -3217,6 +3221,7 @@ assertRouteCurrent();
     let codexBrowserUseStartupTimeoutMs: number | undefined;
     let remoteCompactionProviderId: string | undefined;
     let cindyRemoteCompactionProviderId: string | undefined;
+    let contextProviderModels: readonly string[] | undefined;
     let localCompactionProviderId: string | undefined;
     let codexCustomProviderRoutes: CodexExtraSpawnConfig['codexCustomProviderRoutes'];
     let buildSessionMcpConfig: CodexExtraSpawnConfig['buildSessionMcpConfig'];
@@ -3255,6 +3260,7 @@ assertRouteCurrent();
       codexBrowserUseStartupTimeoutMs = undefined;
       remoteCompactionProviderId = undefined;
       cindyRemoteCompactionProviderId = undefined;
+      contextProviderModels = undefined;
       localCompactionProviderId = undefined;
       codexCustomProviderRoutes = undefined;
       buildSessionMcpConfig = undefined;
@@ -3291,6 +3297,7 @@ assertRouteCurrent();
                 ? {
                     customContextModel,
                     customContextWindow,
+                    customContextProviderId,
                     customContextHostKey: `${key}:${generation}`,
                   }
                 : {}),
@@ -3337,6 +3344,7 @@ assertRouteCurrent();
           // forcing every remote target into the local fail-closed state.
           codexBrowserUseAvailable = cfg.codexBrowserUseAvailable === true;
           codexBrowserUseVersion = cfg.codexBrowserUseVersion;
+          contextProviderModels = cfg.contextProviderModels;
           codexBrowserUseStartupTimeoutMs = cfg.codexBrowserUseStartupTimeoutMs;
           // OpenAI 身份 provider 依赖 loopback proxy 路由订阅直连;proxy 不可用
           // (退化直连网关)时不得下发,否则远端压缩请求会打到不支持它的上游。
@@ -3491,6 +3499,7 @@ assertRouteCurrent();
       codexBrowserUseStartupTimeoutMs,
       remoteCompactionProviderId,
       cindyRemoteCompactionProviderId,
+      contextProviderModels,
       localCompactionProviderId,
       codexCustomProviderRoutes,
       buildSessionMcpConfig,
@@ -3888,6 +3897,7 @@ assertRouteCurrent();
      */
     let activeTurnModel: string | undefined = opts.model;
     let activeTurnContextLimit = this.deps.resolveModelContextLimit?.(opts.providerId, opts.model) ?? null;
+    let activeTurnCompactionPct = this.deps.resolveModelCompactionPct?.(opts.providerId, opts.model) ?? 90;
     /**
      * 本 turn 实际路由的 provider,与 activeTurnModel 同时快照。
      *
@@ -5372,6 +5382,7 @@ assertRouteCurrent();
                 hostPurpose: 'custom-context' as const,
                 customContextModel: opts.model,
                 customContextWindow: initialCustomContextWindow ?? undefined,
+                customContextProviderId: opts.providerId,
               }
             : {}),
       });
@@ -6679,6 +6690,9 @@ assertRouteCurrent();
     }
 
     let customProviderThreadConfig: Record<string, unknown> = {};
+    const currentCompactionPct = () => this.deps.resolveModelCompactionPct?.(
+      mutableProviderId, mutableCatalogModel ?? mutableModel,
+    ) ?? 90;
     const currentContextLimit = (): number | null => {
       const limit = this.deps.resolveModelContextLimit?.(mutableProviderId, mutableCatalogModel ?? mutableModel);
       return typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 ? limit : null;
@@ -6695,6 +6709,7 @@ assertRouteCurrent();
     };
     let appliedContextLimit = currentContextLimit();
     activeTurnContextLimit = effectiveThreadContextWindow(appliedContextLimit);
+    activeTurnCompactionPct = currentCompactionPct();
 
     /** 设备托管：线程与每轮都选中任务所在电脑上的 exec-server 环境(工作目录与根都是那台电脑的路径)。 */
     function hostedEnvironmentParams(): { environments?: Array<Record<string, unknown>> } {
@@ -6735,7 +6750,7 @@ assertRouteCurrent();
       return criticalThreadRpcOptions();
     }
 
-    function currentThreadWorkspaceConfig(contextLimit = currentContextLimit()): Pick<
+    function currentThreadWorkspaceConfig(contextLimit = currentContextLimit(), useTargetBudget = false): Pick<
       ThreadStartParams,
       | 'approvalPolicy'
       | 'approvalsReviewer'
@@ -6821,14 +6836,19 @@ assertRouteCurrent();
           && (!hosted || hostedLocalMcpNames.includes('cindy_memory'))
           ? { 'mcp_servers.cindy_memory.enabled': false }
           : {}),
-        // Configure the native window and its 90% compaction budget together.
-        // Native effective_context_window_percent independently reserves input headroom.
+        // A resume can compact with the previous model before switching. Respect its catalog budget.
         ...(typeof threadContextWindow === 'number' && threadContextWindow > 0
+          && (
+            useTargetBudget
+            || !usesCustomContextHost
+            || localToolCatalog
+            || threadContextWindow !== initialCustomContextWindow
+          )
           ? {
               model_context_window: Math.floor(threadContextWindow),
               model_auto_compact_token_limit: Math.max(
                 1,
-                Math.floor(threadContextWindow * 0.9),
+                Math.floor(threadContextWindow * (currentCompactionPct() / 100)),
               ),
             }
           : {}),
@@ -7095,15 +7115,16 @@ assertRouteCurrent();
     // history. Metadata survives a missing file, so check the original native
     // index before permitting the existing unused-thread fallback.
     const indexedRolloutMissing = !!sessionStorage?.rolloutPath && !preparedResumePath;
+    type StoredThread = { id: string; model?: string | null; modelProvider?: string };
+    let storedThread: Promise<{ thread: StoredThread }> | undefined;
+    const readStoredThread = (id: string) => storedThread ??= host.request<{ thread: StoredThread }>(
+      'thread/read', { threadId: id, includeTurns: false }, { timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS },
+    );
     let indexedThreadAbsent = false;
     let indexedModelProvider: string | undefined;
     if (indexedRolloutMissing && opts.resumeSessionId) {
       try {
-        const { thread } = await host.request<{ thread: { id: string; path?: string; modelProvider?: string } }>(
-          'thread/read', { threadId: opts.resumeSessionId, includeTurns: false }, {
-            timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
-          },
-        );
+        const { thread } = await readStoredThread(opts.resumeSessionId);
         if (thread.id !== opts.resumeSessionId) {
           throw new CodexResumePreparationBlockedError('Codex native metadata does not match indexed history');
         }
@@ -7125,10 +7146,7 @@ assertRouteCurrent();
           ? indexedModelProvider
           : preparedResumePath
           ? await readCodexRolloutModelProvider(preparedResumePath, opts.resumeSessionId)
-          : (await host.request<{ thread: { modelProvider?: string } }>(
-          'thread/read', { threadId: opts.resumeSessionId, includeTurns: false },
-          { timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS },
-        )).thread.modelProvider;
+          : (await readStoredThread(opts.resumeSessionId)).thread.modelProvider;
         if (savedProvider === localSummaryProvider) threadModelProvider = localSummaryProvider;
       } catch (error) {
         // Let the existing resume path recover an unused thread without a rollout.
@@ -7430,12 +7448,23 @@ assertRouteCurrent();
         !!developerInstructions
         && !useProxyChannel
         && (!!opts.botRuntimeProfile || threadUsesWebSocket || opts.codexHistoryHasProductPrompt !== true);
+      const providerModels = host.getContextProviderModels?.();
+      let useTargetBudget = false;
+      if (providerModels) {
+        let previousModel: string | null | undefined;
+        try {
+          const { thread } = await readStoredThread(opts.resumeSessionId);
+          if (thread.id === opts.resumeSessionId) previousModel = thread.model;
+        } catch {
+        }
+        useTargetBudget = !previousModel || previousModel === mutableCatalogModel || !providerModels.includes(previousModel);
+      }
       const params: ThreadResumeParams = {
         threadId: opts.resumeSessionId,
         ...(preparedResumePath ? { path: preparedResumePath } : {}),
         ...(resumeExcludeTurnsSupported ? { excludeTurns: true } : {}),
         cwd: opts.workingDir,
-        ...currentThreadWorkspaceConfig(),
+        ...currentThreadWorkspaceConfig(currentContextLimit(), useTargetBudget),
         ...(threadModelProvider ? { modelProvider: threadModelProvider } : {}),
         ...(mutableModel && mutableModel !== 'gpt-5' ? { model: mutableModel } : {}),
         ...(serviceTierState.value !== undefined ? { serviceTier: serviceTierState.value } : {}),
@@ -9293,6 +9322,7 @@ assertRouteCurrent();
       logLabel?: string;
       ignorePendingTools?: boolean;
       allowPendingTurnStart?: boolean;
+      modelRejectionError?: Parameters<typeof finishCodexSamplingTurn>[4];
     }): void {
       if (closed) return;
       const pendingTurnId =
@@ -9306,9 +9336,10 @@ assertRouteCurrent();
         upstreamIdleLastEventAt > 0 ? Date.now() - upstreamIdleLastEventAt : null;
       const turnId = currentTurnId ?? pendingTurnId;
       const timeoutReason = opts?.reason ?? 'upstream_response_idle_timeout';
+      const isModelRejection = opts?.modelRejectionError !== undefined;
       const isCapacityStall = timeoutReason === UPSTREAM_OVERLOAD_REASON;
       const deferTurnCleanupUntilInterrupt =
-        isCapacityStall || timeoutReason === 'codex_reconnect_stalled' ||
+        isModelRejection || isCapacityStall || timeoutReason === 'codex_reconnect_stalled' ||
         timeoutReason === 'upstream_response_idle_timeout';
       if (deferTurnCleanupUntilInterrupt && !pendingTurnId && turnId) {
         // Keep Session.isTurnRunning() true until the interrupt ACK (or the
@@ -9327,7 +9358,7 @@ assertRouteCurrent();
       // 先立终态墓碑:下面合成的本地收口据此走 suppressTerminalUi 分支(只清状态、
       // 不再推一遍终态 UI),迟到的 item / error 也一并被 stale guard 拦住。
       if (turnId) terminalErroredTurnIds.add(turnId);
-      const timeoutEvent: AgentEvent = {
+      const timeoutEvent = {
         type: 'error',
         data: {
           // reason 与 claude-code 侧共用同一稳定 key(renderer i18n 映射,规则 18);
@@ -9335,29 +9366,36 @@ assertRouteCurrent();
           reason: timeoutReason,
           ...(opts?.errorStatus !== undefined ? { errorStatus: opts.errorStatus } : {}),
           ...(opts?.codexErrorInfo ? { codexErrorInfo: opts.codexErrorInfo } : {}),
-          ...(isCapacityStall ? { willRetry: false } : {}),
+          ...(isCapacityStall || isModelRejection ? { willRetry: false } : {}),
           message: opts?.message ??
             (`The upstream response has been silent for ${Math.round(idleMs / 1000)}s; ` +
               'the turn was interrupted automatically to avoid hanging forever. ' +
               'You can send the next message to continue.'),
           isTerminal: true,
-          idleMs,
-          lastEventType: upstreamIdleLastEventType,
-          msSinceLastEvent: msSinceLast,
+          ...(isModelRejection ? {} : {
+            idleMs, lastEventType: upstreamIdleLastEventType, msSinceLastEvent: msSinceLast,
+          }),
         },
         source: 'codex',
-      };
+      } satisfies AgentEvent;
       // Publish a reconnect timeout only after interrupt settles: a late successful
       // completion must win, and recovery must not race the still-running turn.
       const deferTimeoutError =
-        (isCapacityStall || timeoutReason === 'codex_reconnect_stalled') &&
+        (isModelRejection || isCapacityStall || timeoutReason === 'codex_reconnect_stalled') &&
         !pendingTurnId && !!turnId;
       const interruptedSend = overloadRetry;
       let timeoutEmitted = false;
       const emitTimeout = (settled = false): void => {
         if (timeoutEmitted || closed) return;
         timeoutEmitted = true;
-        if (!deferTimeoutError || !interruptedSend?.isCancelled()) eventQueue.push(timeoutEvent);
+        if (!deferTimeoutError || !interruptedSend?.isCancelled()) {
+          const assistantAttemptFailure = isModelRejection && turnId
+            ? finishCodexSamplingTurn(translatorRt, threadId, turnId, 'failed', opts?.modelRejectionError)
+            : undefined;
+          if (assistantAttemptFailure && turnId) assistantReplyByTurn.delete(turnId);
+          if (assistantAttemptFailure) Object.assign(timeoutEvent.data, { assistantAttemptFailure });
+          eventQueue.push(timeoutEvent);
+        }
         if (deferTimeoutError && settled) {
           // Session drains terminal errors with an idle tail. Do not leave its
           // drain watchdog armed when Main cannot recover this thread.
@@ -9368,7 +9406,7 @@ assertRouteCurrent();
           });
         }
       };
-      if (deferTimeoutError) {
+      if (deferTimeoutError && !isModelRejection) {
         eventQueue.push({
           type: 'status',
           data: {
@@ -9377,7 +9415,7 @@ assertRouteCurrent();
           },
           source: 'codex',
         });
-      } else emitTimeout();
+      } else if (!deferTimeoutError) emitTimeout();
       if (pendingTurnId) {
         // 重连提示可能早于 turnStarted 到达。此时 turn/start 仍在飞，不能只清掉
         // 看门狗：迟到的 response / turnStarted 必须被隔离，否则用户已经看到终态后
@@ -13309,6 +13347,27 @@ assertRouteCurrent();
           || targetsPendingTurn
           || targetsIdLessPendingStart;
         if (
+          !isTerminalError && !isTransportError && isTurnInFlight &&
+          params.threadId === threadId && params.turnId && params.turnId === currentTurnId
+        ) {
+          const rejection = classifyCodexError(params.error);
+          if (rejection.reason === CODEX_MODEL_UNAVAILABLE_REASON) {
+            if (reconnectStallCleanupTurnId === params.turnId || skipIfStaleHost('turn/interrupt')) return;
+            if (overloadRetry?.pendingAutomaticRecovery?.deadTurnId === params.turnId) {
+              overloadRetry.pendingAutomaticRecovery = null;
+            }
+            onUpstreamIdleTimeout({
+              reason: rejection.reason,
+              message: rejection.message,
+              errorStatus: rejection.errorStatus,
+              logLabel: 'Codex provider rejected model access — interrupting current turn',
+              ignorePendingTools: true,
+              modelRejectionError: params.error,
+            });
+            return;
+          }
+        }
+        if (
           !isTerminalError &&
           targetsCurrentTurn &&
           parseReconnectAttemptMessage(params.error?.message ?? '') !== null
@@ -13847,6 +13906,7 @@ assertRouteCurrent();
         // 立即改这两个值也不会串到还在产出的本 turn (见 activeTurnModel / capContextWindow)。
         activeTurnModel = mutableCatalogModel;
         activeTurnContextLimit = effectiveThreadContextWindow(appliedContextLimit);
+        activeTurnCompactionPct = currentCompactionPct();
         activeTurnProviderId = mutableProviderId;
         const markTurnConfigAccepted = (): void => {
           threadMayHaveRollout = true;
@@ -14278,6 +14338,7 @@ assertRouteCurrent();
               // 窗口归属必须跟着改写走, 否则查不到目录条目、沿用 app-server 的基础模型窗口。
               activeTurnModel = mutableCatalogModel;
               activeTurnContextLimit = effectiveThreadContextWindow(appliedContextLimit);
+              activeTurnCompactionPct = currentCompactionPct();
               activeTurnProviderId = mutableProviderId;
               if (serviceTierState.value !== undefined) {
                 turnParams.serviceTier = serviceTierState.value ?? null;
@@ -14758,7 +14819,7 @@ assertRouteCurrent();
         const model = activeTurnModel ?? mutableModel;
         const reportedWindow = lastNativeContextWindow;
         const contextLimit = activeTurnContextLimit;
-        const compactRatio = 0.9;
+        const compactRatio = activeTurnCompactionPct / 100;
         try {
           const response = await host.request<{ config?: Record<string, unknown> }>(
             Method.ConfigRead, { includeLayers: false, cwd: opts.workingDir }, { timeoutMs: 5_000 },
