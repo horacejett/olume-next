@@ -71,6 +71,29 @@ export async function prepareChannel(values, {fetchMetadata = metadata, releaseD
   return { root, key, hashes, previous: previous ? sha(previous) : 'none' };
 }
 
+// 几百 MB 的安装包上传期间，先前读取清单的连接可能已失效。只重试断开的
+// GET，不重复 SSH 提交，也不重试状态码、摘要或证书不匹配的情况。
+export async function verifyPublicFiles(hashes, request = fetch) {
+  for (const [file, expected] of hashes) {
+    const signal = AbortSignal.timeout(30 * 60_000);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await request(base + file, { redirect: 'error', cache: 'no-store', signal });
+        if (response.status !== 200) throw new Error('公网回读失败 ' + file);
+        const hash = createHash('sha256');
+        for await (const chunk of response.body) hash.update(chunk);
+        if (hash.digest('hex') !== expected) throw new Error('公网内容校验失败 ' + file);
+        console.log('SHA-256 OK', file);
+        break;
+      } catch (error) {
+        const code = error.cause?.code ?? error.code;
+        if (attempt || !['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE'].includes(code)) throw error;
+        console.warn('下载连接中断，重新读取', file);
+      }
+    }
+  }
+}
+
 async function publish(channel, identity) {
   const { root, key, hashes, previous } = channel;
   const args = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=30'];
@@ -82,15 +105,7 @@ async function publish(channel, identity) {
   execFileSync('scp', [...args, '-r', 'public', host + ':' + stage + '/'], {cwd: path.dirname(root), stdio: 'inherit'});
   const install = fs.readFileSync(new URL('./desktop-channel-install.sh', import.meta.url));
   console.log(remote(`bash -s -- ${stage} ${key} ${previous}`, install));
-  // 逐份从公网回读。大文件流式校验，失败保留现场，不重复提交。
-  for (const [file, expected] of hashes) {
-    const response = await fetch(base + file, {redirect:'error', cache:'no-store', signal: AbortSignal.timeout(30 * 60_000)});
-    if (response.status !== 200) throw new Error('公网回读失败 ' + file);
-    const hash = createHash('sha256');
-    for await (const chunk of response.body) hash.update(chunk);
-    if (hash.digest('hex') !== expected) throw new Error('公网内容校验失败 ' + file);
-    console.log('SHA-256 OK', file);
-  }
+  await verifyPublicFiles(hashes);
   remote(`rm -r -- ${stage}/public && rmdir -- ${stage}`);
   console.log(base + key + '.html');
 }

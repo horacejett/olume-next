@@ -7,7 +7,7 @@ import path from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import { sha256Hex } from '../../../../tools/shared/verify-sha256.mjs';
 import { buildBuildInfo } from './package-lib.mjs';
-import { prepareChannel } from './publish-desktop-channel.mjs';
+import { prepareChannel, verifyPublicFiles } from './publish-desktop-channel.mjs';
 import { stageDesktopChannel } from './desktop-channel.mjs';
 
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -177,4 +177,27 @@ test('已有通道只追加新版，保存旧清单摘要用于检测并发发�
   expect(result.hashes.some(([file]) => file.includes('0.0.8'))).toBe(false);
   const next = publication(key, '0.0.11');
   await expect(next.prepare(name => name.startsWith('manifest-') ? fromServer(name) : null)).rejects.toThrow(/不一致/);
+});
+
+test('公网回读重试只覆盖断开的 GET，清空部分摘要，状态码与内容异常不重试', async () => {
+  const hashes = [['darwin-arm64.html', sha256Hex(Buffer.from('complete'))]];
+  const broken = new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } });
+  let calls = 0;
+  await verifyPublicFiles(hashes, async (url, options) => {
+    expect(url).toBe('https://c.olume.cn/desktop-updates/darwin-arm64.html');
+    expect(options.redirect).toBe('error');
+    if (++calls === 1) return {
+      status: 200, body: (async function* () { yield Buffer.from('partial'); throw broken; })(),
+    };
+    return new Response('complete');
+  });
+  expect(calls).toBe(2);
+  calls = 0;
+  await expect(verifyPublicFiles(hashes, async () => { calls++; throw broken; })).rejects.toBe(broken);
+  expect(calls).toBe(2);
+  for (const response of [new Response('corrupt'), new Response(null, { status: 404 })]) {
+    calls = 0;
+    await expect(verifyPublicFiles(hashes, async () => { calls++; return response; })).rejects.toThrow(/公网/);
+    expect(calls).toBe(1);
+  }
 });

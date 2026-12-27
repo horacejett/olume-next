@@ -38,10 +38,32 @@ pnpm release:channel --root "$env:TEMP/olume-$Version-win32-x64" --build-info "a
 ## 验收记录
 
 - 0.0.66 已于 12 月 26 日交付。App 与 DMG 均通过公证，DMG 回执 `c4789c49-ed25-4d36-a530-26cdaa40a7c4`。首次切换需手动安装。升级前请完整备份，旧程序不得直接打开升级后的数据。
-- 0.0.67 独立通道已通过 Electron 网络空通道检查、单元测试及类型检查。上一版实际 DMG 已用于本机暂存演练，未对外发布旧包。Windows 安装与升级未实测。
+- 0.0.67 国内 Mac Apple 芯片版于 2026-12-27 12:19（北京时间）发布。[下载页和版本日志](https://c.olume.cn/desktop-updates/darwin-arm64.html) · [DMG](https://c.olume.cn/desktop-updates/desktop/0.0.67-darwin-arm64/olume-next-0.0.67-darwin-arm64.dmg) · [平台清单](https://c.olume.cn/desktop-updates/manifest-darwin-arm64.json)。0.0.66 及更早版本先用浏览器手动安装一次。历史日志不表示旧安装包也已上架。
+
+### Mac 0.0.67 实际交付
+
+| 核验项 | 结果 |
+| --- | --- |
+| 软件来源 | 应用冻结提交 `00c4d15a3f0afc13faa2968c3f5d4a3cfbe26e79`，用 `4633910e60` 的发行工具发布。后续构建脚本和 Windows 专项不改变这份 DMG。 |
+| Apple | App `c3fadc5f-8ad6-44d6-8215-13f177e5bbd0`，DMG `18df6446-21b0-4c11-974a-68b5b08903ff`，两者均为 Accepted，装订及 Gatekeeper 复核通过。 |
+| 公网文件 | 656,300,579 字节。SHA-256 为 `7f1f758ef2613ebc03ef42ba97d5b5a5b32455baefba4ef0e4e1d7de9d10d6b6`。公网完整下载与本机逐字节一致，校验下载页、清单、两版公告、索引与 DMG 的全部六份摘要。 |
+| 应用实测 | 在 Mac 上只读挂载公网 DMG，在隔离目录启动签名应用，检查全新安装数据、0.0.65 合成库升级和重开。137 个 SQL 文件与 49 个脚本匹配。测试任务、HTML 消息和暂停的定时任务保留，重开未重复迁移，备份副本恢复到原版本。未覆盖用户应用或触碰真实资料。 |
+| 通道实测 | Electron 使用本次通道代码访问线上清单及两版公告，Apple 芯片为当前版，模拟较低版本时可更新。Intel Mac、Windows x64 和 ARM64 清单均为空。WebKit 和 Chromium 的 375 与 1120 像素视口、键盘展开历史及两种引擎的真实下载动作通过。未在实体 iPhone 上验收。 |
+| 发布及回退 | 首发备份目录 `/srv/olume-desktop-updates/backups/darwin-arm64/lRUjnxTVdY`，切换前该平台无清单、索引及页面。Ubuntu 合成目录演练了并发过期提交拒绝、切换中断恢复和重试，Windows 原清单未改变。 |
+| 验收范围 | 桌面与 Host 类型检查通过，主进程相关 185 项、渲染端 142 项、打包相关 44 项和通道相关 10 项测试通过。五种语言、两种主题共 40 组更新入口截图检查。Windows 构建、签名与实机安装另行记录。 |
+
+首次 DMG 分片上传中断，复用已公证的应用重新封装并通过直传取得上述有效回执。没有发布中断的安装包或热更 ZIP。后续构建工具在明确收到上传中断且无审核回执时切换线路一次。首次上线后公网回读遇到连接关闭，单独重做校验成功。后续只重试断开的 GET 一次，不重做远程提交。
+
+### 同时下载安装包和检查更新
+
+首次完整下载期间，同一测试网络上的 Electron 清单检查和浏览器访问出现超时，单独请求正常。并发下载 32 MiB 时清单最慢 3.61 秒、健康检查最慢 5.03 秒。只对静态安装包采用每个请求 4 MiB/s 的发送速率，清单、日志、页面与登录等业务保持原配置。没有限制包大小、用户数或并发数。云端变更及回退命令见[部署记录](https://github.com/horacejett/olume-next/blob/9bbabde3b882424a289bf9e454b2c49bdf7ab32f/docs/desktop-updates-2026-12-27.md#安装包限速)。
+
+公网复测同样的 32 MiB 区间，HTTP 206，用时 8.19 秒，逐字节比对通过。四次清单检查最慢 0.98 秒、四次健康检查最慢 1.33 秒。最终发行工具完整回读六份文件用时 156.73 秒，SHA-256 全部一致。在完整下载期间再次执行 Electron 通道查询和 WebKit、Chromium 打开页面及下载操作，全部通过。上述为单条外网线路的结果，尚未做多用户容量压测。
 
 ## Windows 0.0.67 构建修复
 
 从 `4633910e60` 打包时，Forge 分别构建远程桌面的两个 Rust 项目。`windows-host/src/capture.rs` 引用了 `windows-input/src/desktop.rs`，使用后者的锁屏接口时必须在自己的清单中启用 `Win32_System_Shutdown`。已原样采用 [上游补丁 ce719f7c50](https://github.com/makecindy/cindy/commit/ce719f7c509d5a37fdd0a058f4f7af79e519e858)，不改锁屏行为和依赖版本。
 
 在 Mac 使用 Rust 1.100.1 和 Windows MSVC 目标，旧清单复现 E0432。修复后分别在两个目录执行 `cargo check --release --locked --target x86_64-pc-windows-msvc` 均通过。后续涉及共享 Rust 源文件的迁移，要对每一个引用它的 crate 独立执行这项检查。原生链接、EXE 打包和签名由维护者的 Windows 环境完成。发布之前核对 Windows 公告日期和实测结果，不能使用 Mac 的公证和版本代替。
+
+Windows 提交 `9ff140e3c9` 只修复编译清单并准备对应日志，不替代维护者的本地发行签名配置。另查出主程序与更新器的 ICO 缺少 24 像素尺寸，PNG 使用了带透明边距的 1024 像素母图。待按[更新器规则](../../dev-rules/cindy-updater.md)确认后，使用已有脚本同步生成 Windows 专用图标并在 Windows 验证任务栏和托盘。不得为通过测试降低图标要求。
