@@ -107,6 +107,7 @@ import {
   projectBotGroupExecutionFailures,
   mergeBotGroupPlans,
   openBotGroupPlan,
+  latestBotGroupMainReadMessage,
 } from './botGroupPresentation';
 import { botGroupApi, editBotGroupPlanStep, runBotGroupPlanAction, setBotGroupAutoContinue, useBotGroupSummary } from './botGroupStore';
 import { botGroupReadKey, markBotRead } from './botReadState';
@@ -511,12 +512,28 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const latestIncomingAt = useMemo(() => realMessages.reduce((latest, message) =>
     (message.kind === 'message' || message.kind === 'plan') && (message.authorKind === 'bot' || message.isSelf === false)
       ? Math.max(latest, message.createdAt) : latest, 0), [realMessages]);
+  const readMessages = useRef(realMessages);
+  readMessages.current = realMessages;
+  const readRequest = useRef<{ groupId: string; messageId: string } | null>(null);
   const latestIncomingRef = useRef(latestIncomingAt);
   latestIncomingRef.current = latestIncomingAt;
   const acknowledge = useCallback(() => {
     if (!isDataOwnerGenerationCurrent(readOwner.current) || !stickToBottomRef.current || document.visibilityState !== 'visible' || !document.hasFocus()) return;
     const at = latestIncomingRef.current;
     if (at > 0) markBotRead(botGroupReadKey(groupId), at);
+    const current = stateRef.current;
+    const latest = latestBotGroupMainReadMessage(readMessages.current);
+    const previous = readRequest.current;
+    if (current.kind === 'ready' && current.group.id === groupId && current.group.serverUnread && latest
+      && (previous?.groupId !== groupId || previous.messageId !== latest.id)) {
+      const next = { groupId, messageId: latest.id };
+      readRequest.current = next;
+      void window.electronAPI.maker.chatServer.manage({ groupId, action: { type: 'read', messageId: latest.id } })
+        .then(result => {
+          if (!result.ok && readRequest.current === next) readRequest.current = null;
+        })
+        .catch(() => { if (readRequest.current === next) readRequest.current = null; });
+    }
   }, [groupId]);
   const lastAcknowledgeRef = useRef(0);
   const acknowledgeTimerRef = useRef<number | null>(null);

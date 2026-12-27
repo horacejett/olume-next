@@ -1,6 +1,7 @@
+import { isUnreadGroupMentionForSelf } from '@cindy/maker-shared/teammate-status';
 import {
   BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS, BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS, normalizeBotGroupJoinNote,
-  type BotGroupJoinVerification, type ChatJoinRequestPage, type ChatJoinRequestItem,
+  chatGroupNotificationPreference, type BotGroupJoinVerification, type ChatJoinRequestPage, type ChatJoinRequestItem,
 } from '@cindy/maker-shared/botGroupChat';
 import type { CompanionCloudSyncSetting } from '../../shared/companionCloudSync.js';
 import { buildDeepLink, DEEP_LINK_SCHEMES } from '../../shared/deepLinkSchemes.js';
@@ -78,12 +79,13 @@ interface Message {
   mentions?: string[];
 }
 interface Room {
+  default_notification_scope?: 'all' | 'mentions';
   join_verification?: BotGroupJoinVerification; pending_join_request_count?: number;
   id: string; name: string; topic: string; description: string; response_mode: 'all' | 'mentioned'; speaking_mode: 'auto' | 'sequential'; chat_mode?: 'standard' | 'topic';
   created_at: string; updated_at: string; revision: number; archived: boolean; dissolved_at?: string | null; organizer_id?: string | null; kind?: string;
 }
 /** `reads`: this reader's read position per Thread (`thread_key` = root ID, `main` for the main timeline); older servers omit it. */
-interface Snapshot { room: Room; members: Member[]; messages: Message[]; cursor: string; reads?: Array<{ thread_key: string; read_seq: string; following?: boolean }> }
+interface Snapshot { room: Room; members: Member[]; messages: Message[]; cursor: string; reads?: Array<{ thread_key: string; read_seq: string; following?: boolean; muted?: boolean; notification_scope?: 'all' | 'mentions' | null }> }
 interface Execution {
   id: string; conversation_id: string; source_message_id: string; bot_id: string;
   requester_id?: string;
@@ -395,6 +397,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let supportsListRemoval = false;
   let supportsJoinControl = false;
   let groupJoinControlReadOnly = false;
+  let supportsNotificationSettings = false;
   let supportsMemberAvatar = false;
   let supportsGroupThreadIndex = false;
   let threadListRetryAt = 0;
@@ -820,13 +823,14 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!current()) return;
       profiles = localProfiles;
       if (settings && cloudSync === previousSync) cloudSync = settings;
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsOwnerTransferLeave = me.capabilities?.groupOwnerTransferLeave === 1;
       supportsDissolveHide = me.capabilities?.groupDissolveHide === 1;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
       supportsListRemoval = me.capabilities?.conversationListStateVersion === 1;
       supportsJoinControl = me.capabilities?.groupJoinControl === 1;
       groupJoinControlReadOnly = me.capabilities?.groupJoinControlReadOnly === 1;
+      supportsNotificationSettings = me.capabilities?.groupNotificationSettings === 1;
       supportsMemberAvatar = me.capabilities?.groupMemberAvatar === 1;
       supportsGroupThreadIndex = me.capabilities?.groupThreadIndex === 1;
       groupDiscussionParity = me.capabilities?.groupDiscussionParity === 1;
@@ -1177,7 +1181,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const joined = !m.deleted && m.threadRootId === null ? m.content.find(b => b.type === 'card' &&
         b.namespace === 'cindy.membership' && b.schemaRevision === 1 && b.data?.type === 'member.joined' &&
         id.safeParse(b.data.actorId).success && typeof b.data.displayName === 'string' && b.data.displayName.trim()) : undefined;
-      return { id: m.id, sequence: Number(m.seq), kind: 'notice', authorKind: 'system', isSelf: false,
+      return { id: m.id, sequence: Number(m.seq), serverSequence: m.seq, kind: 'notice', authorKind: 'system', isSelf: false,
         authorBotId: null, authorName: joined ? String(joined.data!.displayName) : '', content: displayText(m),
         threadRootId: m.threadRootId, replyCount: 0, reactions: [], mentions: { all: false, botIds: [] },
         noticeCode: joined ? 'member-joined' : null, planId: null, files: [], attachments: [], createdAt: Date.parse(m.createdAt) };
@@ -1185,7 +1189,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const notice = m.origin === 'integration' && !m.deleted ? m.content.find(b => b.namespace === 'cindy.group-notice' && b.schemaRevision === 1) : undefined;
     const noticeCode = notice?.data?.noticeCode;
     if (noticeCode === 'member-failed' || noticeCode === 'member-timeout' || noticeCode === 'plan-failed') return {
-      id: m.id, sequence: Number(m.seq), kind: 'notice', authorKind: 'system', isSelf: false,
+      id: m.id, sequence: Number(m.seq), serverSequence: m.seq, kind: 'notice', authorKind: 'system', isSelf: false,
       authorBotId: localBot(m.authorId)?.id ?? null, authorName: members.find(member => member.id === m.authorId)?.name ?? '',
       content: displayText(m), threadRootId: m.threadRootId, replyCount: 0, reactions: [], mentions: { all: false, botIds: [] },
       noticeCode, planId: null, files: [], attachments: [], createdAt: Date.parse(m.createdAt),
@@ -1194,14 +1198,14 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const planCard = m.content.find(b => b.namespace === 'cindy.plan');
     const legacy = m.origin === 'import' ? m.content.find(b => b.namespace === 'cindy.local-history')?.data : undefined;
     const runtimeFailureCode = readImportedBotGroupRuntimeFailureCode(m);
-    if (runtimeFailureCode) return { id: m.id, sequence: Number(m.seq), kind: 'notice', authorKind: 'system', isSelf: false,
+    if (runtimeFailureCode) return { id: m.id, sequence: Number(m.seq), serverSequence: m.seq, kind: 'notice', authorKind: 'system', isSelf: false,
       authorBotId: localBot(m.authorId)?.id ?? m.authorId, authorName: typeof legacy?.authorName === 'string' ? legacy.authorName : '',
       content: '', threadRootId: m.threadRootId, replyCount: 0, reactions: [], mentions: { all: false, botIds: [] },
       noticeCode: runtimeFailureCode === 'RUNTIME_TIMEOUT' ? 'member-timeout' : 'member-failed', runtimeFailureCode,
       planId: null, files: [], attachments: [], createdAt: Date.parse(m.createdAt) };
     const quote = m.deleted || planCard ? null : readBotGroupQuote(m.content);
     const task = m.deleted || planCard ? null : taskCardOf(m);
-    return { id: m.id, sequence: Number(m.seq), deleted: m.deleted, kind: planCard ? 'plan' : 'message', authorKind: legacy?.authorKind === 'system' ? 'system' : m.author.kind === 'human' ? 'user' : 'bot',
+    return { id: m.id, sequence: Number(m.seq), serverSequence: m.seq, deleted: m.deleted, kind: planCard ? 'plan' : 'message', authorKind: legacy?.authorKind === 'system' ? 'system' : m.author.kind === 'human' ? 'user' : 'bot',
       isSelf: m.authorId === selfId, threadRootId: m.threadRootId, replyCount: m.replyCount ?? 0, reactions: m.reactions ?? [], ...(quote ? { quote } : {}), ...(task ? { task } : {}),
       authorBotId: localBot(m.authorId)?.id ?? m.authorId, authorName: legacy?.authorKind === 'system' && typeof legacy.authorName === 'string' ? legacy.authorName : member ? memberName(member) : m.author.name, content: displayText(m),
       mentions: { all: false, botIds: [] }, noticeCode: null, planId: typeof planCard?.data?.planId === 'string' ? planCard.data.planId : null, files: [], attachments: [], createdAt: Date.parse(m.createdAt) };
@@ -1474,7 +1478,23 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       && s.room.pending_join_request_count >= 0
       ? s.room.pending_join_request_count
       : undefined;
+    const readByKey = s.reads ? new Map(s.reads.map(read => [read.thread_key, read])) : null;
+    const unread = readByKey
+      ? (s.room.archived || s.room.dissolved_at
+          ? []
+          : s.messages.filter(m => {
+              if (m.deleted || m.origin === 'system' || m.origin === 'import' || m.authorId === selfId) return false;
+              const read = readByKey.get(m.threadRootId ?? 'main');
+              if (m.threadRootId && read?.muted) return false;
+              if (BigInt(m.seq) <= BigInt(read?.read_seq ?? '0')) return false;
+              return !m.threadRootId || read?.following === true || isUnreadGroupMentionForSelf(m, selfId);
+            }))
+      : null;
+    const mainRead = s.reads?.find(read => read.thread_key === 'main');
     return { serverBacked: true,
+      supportsNotificationSettings,
+      ...(supportsNotificationSettings && s.reads ? chatGroupNotificationPreference(s.room, mainRead) : {}),
+      ...(unread ? { serverUnread: { count: Math.min(99, unread.length), mentioned: unread.some(m => isUnreadGroupMentionForSelf(m, selfId)) } } : {}),
       ...(supportsJoinControl && (!groupJoinControlReadOnly || joinVerification !== 'open') ? {
         supportsJoinControl: true, joinVerification,
         ...(groupJoinControlReadOnly ? { groupJoinControlReadOnly: true } : {}),
@@ -2563,6 +2583,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         actorAction.extend({ type: z.literal('member'), action: z.enum(['invite', 'leave', 'remove', 'ban', 'unban', 'role']), role: z.enum(['admin', 'member']).optional(), transferToActorId: id.optional() }).strict(),
         actorAction.extend({ type: z.literal('transfer') }).strict(),
         actorAction.extend({ type: z.literal('botAccess'), access: z.enum(['none', 'chat', 'tools']), expectedRevision: z.number().int().positive() }).strict(),
+        z.object({ type: z.literal('read'), messageId: id }).strict(),
+        z.object({ type: z.literal('notifications'), mode: z.enum(['all', 'mentions', 'none']) }).strict(),
         z.object({ type: z.literal('hide') }).strict(),
         z.object({ type: z.literal('dissolve'), expectedRevision: z.number().int().positive() }).strict(),
         z.object({ type: z.literal('archive'), archived: z.boolean(), expectedRevision: z.number().int().positive() }).strict(),
@@ -2595,6 +2617,26 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         }
       }
       const target = await resolveGroup(groupId);
+      if (action.type === 'read' || action.type === 'notifications') {
+        const s = await recentSnapshot(target, true);
+        const route = `/conversations/${target}`;
+        if (action.type === 'notifications') {
+          if (!supportsNotificationSettings || !s.reads) throw new Error('CHAT_UNAVAILABLE');
+          await api(`${route}/read`, 'POST', { operationId: randomUUID(), readSeq: '0', notificationMode: action.mode });
+          changed(target);
+          return {};
+        }
+        if (!s.reads) return {};
+        const message = s.messages.find(m => m.id === action.messageId)
+          ?? await api<Message>(`${route}/messages/${action.messageId}`);
+        if (message.threadRootId) throw new Error('MAIN_MESSAGE_REQUIRED');
+        const read = s.reads.find(entry => entry.thread_key === 'main')?.read_seq ?? '0';
+        if (BigInt(message.seq) > BigInt(read)) {
+          await api(`${route}/read`, 'POST', { operationId: randomUUID(), readSeq: message.seq });
+          changed(target);
+        }
+        return {};
+      }
       if (action.type === 'listJoinRequests') {
         if (!supportsJoinControl) throw new Error('CHAT_UNAVAILABLE');
         const s = await groupSnapshot(target);

@@ -186,6 +186,44 @@ describe('Chat Server result delivery and refresh', () => {
     service = withChatServer({ listGroups: vi.fn(async () => ({ ok: true, groups: [] })), settleLaneTurn: vi.fn(async () => false), dispose: vi.fn() } as unknown as BotGroupChatService, deps);
   });
   afterEach(() => { service.dispose(); vi.useRealTimers(); vi.unstubAllEnvs(); fixture.config = ''; vi.clearAllMocks(); });
+  it.each([['mentions', true], ['none', true], ['all', true], ['mentions', false]] as const)(
+    'saves %s as the human member through the existing preference flow with capability=%s', async (mode, supported) => {
+    const reads = [{ thread_key: 'main', read_seq: '7', following: false, muted: mode === 'all', notification_scope: mode === 'all' ? 'mentions' : null as string | null }];
+    const inputMessageId = '90000000-0000-4000-8000-000000000008';
+    const message = { id: inputMessageId, seq: '8', authorId: selfId, author: { kind: 'human', name: 'Me' },
+      content: [{ type: 'text', text: 'After setting' }], createdAt: new Date().toISOString(), threadRootId: null, deleted: false };
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route === '/me') return { body: { actor: { id: selfId }, capabilities: supported ? { groupNotificationSettings: 1 } : {} } };
+      if (route.startsWith('/changes?')) return { body: { cursor: '8', changes: [] } };
+      if (route.endsWith('/snapshot')) return { body: { room: room(roomId), members: [
+        { id: selfId, kind: 'human', name: 'Me', ownerActorId: selfId, state: 'joined', role: 'member' },
+      ], messages: [message], reads, cursor: '8' } };
+      if (route.endsWith('/read') && method === 'POST') {
+        if (body.notificationMode) { if (body.notificationMode !== 'none') reads[0].notification_scope = body.notificationMode; reads[0].muted = body.notificationMode === 'none'; }
+        if (BigInt(body.readSeq) > BigInt(reads[0].read_seq)) reads[0].read_seq = body.readSeq;
+        return { body: { readSeq: reads[0].read_seq, following: false, muted: reads[0].muted, notificationScope: reads[0].notification_scope } };
+      }
+      return response(route);
+    });
+    expect((await service.getGroup(roomId)).ok).toBe(true);
+    const result = await service.chatServer!.manage({ groupId: roomId, action: { type: 'notifications', mode } });
+    expect(result.ok).toBe(supported);
+    const writes = fixture.handle.mock.calls.filter(([route, method]) => route.endsWith('/read') && method === 'POST');
+    expect(writes).toEqual(supported ? [[`/conversations/${roomId}/read`, 'POST', { operationId: expect.any(String), readSeq: '0', notificationMode: mode }]] : []);
+    expect(fixture.requests.filter(r => r.url.endsWith('/read')).every(r => !r.actor)).toBe(true);
+    const detail = await service.getGroup(roomId);
+    expect(detail.ok && detail.group.supportsNotificationSettings).toBe(supported);
+    if (supported) {
+      expect(detail.ok && detail.group.notificationMode).toBe(mode);
+      expect((await service.chatServer!.manage({ groupId: roomId, action: { type: 'read', messageId: inputMessageId } })).ok).toBe(true);
+      expect(reads[0].read_seq).toBe('8');
+      expect((await service.chatServer!.manage({ groupId: roomId, action: { type: 'read', messageId: inputMessageId } })).ok).toBe(true);
+      expect(fixture.handle.mock.calls.filter(([route, method]) => route.endsWith('/read') && method === 'POST')).toHaveLength(2);
+      const afterRead = await service.getGroup(roomId);
+      expect(afterRead.ok && afterRead.group.notificationMode).toBe(mode);
+    }
+  });
+
   describe('群内 BOT 使用权限', () => {
     const accessRoute = `/conversations/${roomId}/bot-access`;
     const save = () => service.chatServer!.manage({ groupId: roomId,

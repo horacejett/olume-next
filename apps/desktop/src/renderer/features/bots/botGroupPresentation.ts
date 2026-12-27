@@ -14,6 +14,7 @@ import {
 import { botGroupErrorVariant, botGroupNoticeVariant } from '@cindy/maker-shared/botGroupPresentation';
 
 export {
+  latestBotGroupMainReadMessage,
   botGroupComposerPlanState,
   botGroupMemberNames,
   botGroupPathBasename,

@@ -24,6 +24,17 @@ afterEach(() => {
 });
 
 describe('Bot read positions', () => {
+  it('counts incoming times, falls back to one and leaves serverUnread authoritative', () => {
+    setBotReadStateOwner('owner-1');
+    const group = { id: 'g', lastReplyAt: 4_000, incomingMessageTimes: [1_000, 2_000, 3_000, 4_000].map(ms => new Date(ms).toISOString()) };
+    seedBotGroupReadState([{ ...group, lastReplyAt: 2_000 }]);
+    expect(botGroupUnreadCount(group)).toBe(2);
+    expect(botGroupUnreadCount({ id: 'g', lastReplyAt: 4_000 })).toBe(1);
+    expect(botGroupUnreadCount({ id: 'g', lastReplyAt: 4_000, incomingMessageTimes: [] })).toBe(1);
+    markBotRead(botGroupReadKey('g'), 4_000); expect(botGroupUnreadCount(group)).toBe(0);
+    expect(botGroupUnreadCount({ ...group, serverUnread: { count: 7, mentioned: false } })).toBe(7);
+  });
+
   it('persists a read position and survives a fresh module read', () => {
     setBotReadStateOwner('owner-1');
     expect(markBotRead('bot-1', 5_000)).toBe(true);

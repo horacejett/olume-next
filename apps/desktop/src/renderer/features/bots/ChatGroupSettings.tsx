@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { cn } from '@/lib/utils';
+import { ChatGroupNotificationSettings } from './ChatGroupNotificationSettings';
 import { botGroupMemberDisplayName } from './BotGroupTimelineModel';
 import { Check, ChevronDown, ChevronUp, Crown, Shield } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -213,6 +214,8 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
           <h3 className="text-14 font-medium text-[var(--text-primary)]">{t(key('myProfile'))}</h3>
           {group.supportsMemberAvatar && <Button size="sm" variant="secondary" disabled={busy || !me || !!group.dissolvedAt} onClick={() => setEditingProfile(true)}>{t(key('groupAvatar'))}</Button>}
         </div>
+        {group.supportsNotificationSettings && group.notificationMode && <ChatGroupNotificationSettings key={group.id}
+          groupId={group.id} mode={group.notificationMode} inherited={group.notificationModeInherited} disabled={busy || !!group.archived || !!group.dissolvedAt} />}
         <form className="flex items-end gap-2" onSubmit={event => {
           event.preventDefault();
           void mutate({ type: 'nickname', actorId: me!.actorId!, nickname: nickname.trim() || null }).then(ok => { if (ok) nicknameDirty.current = false; });

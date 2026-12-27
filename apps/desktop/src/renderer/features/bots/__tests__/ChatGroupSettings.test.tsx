@@ -467,3 +467,58 @@ it('lets an owner with other human members transfer ownership and leave in one d
   }));
   expect(mocks.refresh).toHaveBeenCalledOnce();
 });
+
+const openMenu = (trigger: HTMLElement) => fireEvent.keyDown(trigger, { key: 'Enter' });
+it('lets an ordinary member choose notifications and follows the confirmed cross-device value', async () => {
+  const initial = { ...group(), supportsNotificationSettings: true, notificationMode: 'all' as const };
+  const { rerender } = render(<MemoryRouter><ChatGroupSettings group={initial} /></MemoryRouter>);
+  const label = key('notifications.title');
+  fireEvent.click(screen.getByRole('combobox', { name: label }));
+  fireEvent.click(screen.getByRole('option', { name: key('notifications.mentions') }));
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: { type: 'notifications', mode: 'mentions' } }));
+  expect(mocks.refresh).toHaveBeenCalledOnce();
+  rerender(<MemoryRouter><ChatGroupSettings group={{ ...initial, notificationMode: 'mentions' }} /></MemoryRouter>);
+  expect(screen.getByRole('combobox', { name: label }).textContent).toContain(key('notifications.mentions'));
+});
+it('saves the currently displayed inherited mode as an explicit preference', async () => {
+  const initial = { ...group(), supportsNotificationSettings: true, notificationMode: 'mentions' as const, notificationModeInherited: true };
+  const view = render(<MemoryRouter><ChatGroupSettings group={initial} /></MemoryRouter>);
+  const control = screen.getByRole('combobox', { name: key('notifications.title') });
+  expect(control.textContent).toContain(key('notifications.mentions'));
+  openMenu(control);
+  fireEvent.keyDown(screen.getByRole('option', { name: key('notifications.mentions') }), { key: 'Enter' });
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: { type: 'notifications', mode: 'mentions' } }));
+  await waitFor(() => expect(control.hasAttribute('disabled')).toBe(false));
+  view.rerender(<MemoryRouter><ChatGroupSettings group={{ ...initial, notificationModeInherited: false }} /></MemoryRouter>);
+  openMenu(control);
+  fireEvent.keyDown(screen.getByRole('option', { name: key('notifications.mentions') }), { key: 'Enter' });
+  expect(mocks.manage).toHaveBeenCalledTimes(1);
+});
+it('shows the chosen notification value while saving and returns to the confirmed one after rejection', async () => {
+  let finish!: (value: { ok: false; errorCode: string }) => void;
+  mocks.manage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<MemoryRouter><ChatGroupSettings group={{ ...group(), supportsNotificationSettings: true, notificationMode: 'all' }} /></MemoryRouter>);
+  const control = screen.getByRole('combobox', { name: key('notifications.title') }) as HTMLButtonElement;
+  fireEvent.click(control);
+  fireEvent.click(screen.getByRole('option', { name: key('notifications.none') }));
+  expect(control.disabled).toBe(true);
+  expect(control.textContent).toContain(key('notifications.none'));
+  await act(async () => finish({ ok: false, errorCode: 'REQUEST_FAILED' }));
+  expect(control.disabled).toBe(false);
+  expect(control.textContent).toContain(key('notifications.all'));
+  expect(screen.getByRole('alert').textContent).toBe(key('notifications.saveFailed'));
+});
+it('hides the notification control on older servers', async () => {
+  await act(async () => { render(<MemoryRouter><ChatGroupSettings group={group()} /></MemoryRouter>); });
+  expect(screen.queryByRole('combobox', { name: key('notifications.title') })).toBeNull();
+});
+it('clears an uncertain save error when server readback confirms the choice', async () => {
+  mocks.manage.mockRejectedValueOnce(new Error('Lost acknowledgement'));
+  const initial = { ...group(), supportsNotificationSettings: true, notificationMode: 'all' as const };
+  const { rerender } = render(<MemoryRouter><ChatGroupSettings group={initial} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('combobox', { name: key('notifications.title') }));
+  fireEvent.click(screen.getByRole('option', { name: key('notifications.mentions') }));
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+  rerender(<MemoryRouter><ChatGroupSettings group={{ ...initial, notificationMode: 'mentions' }} /></MemoryRouter>);
+  expect(screen.queryByRole('alert')).toBeNull();
+});

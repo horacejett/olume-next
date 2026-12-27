@@ -11479,6 +11479,17 @@
           "transferLeaveDescription": "選擇一位新群主接管群聊，確認後將完成轉讓並退出；你的 BOT也會一併離開。",
           "transferLeaveLabel": "將群主轉交給",
           "transferLeaveConfirm": "轉讓並退出",
+          "notifications": {
+            "title": "訊息通知",
+            "all": "所有訊息",
+            "mentions": "僅 @我",
+            "none": "關閉通知",
+            "allHint": "群聊訊息和已關注話題的新回覆都會提醒",
+            "mentionsHint": "有人 @你或 @所有人時提醒，分工待處理仍會提醒",
+            "noneHint": "關閉本群所有系統提醒，未讀訊息仍會保留",
+            "saving": "正在儲存…",
+            "saveFailed": "未能儲存通知設定，請重試"
+          },
           "soleOwnerHint": "群組裡只剩你。可以封存群組，保留歷史記錄，以後再恢復使用。",
           "archive": "封存群組",
           "archiveHint": "封存會對所有成員停用本群組，停止新訊息與 BOT 執行。歷史記錄保留，之後可透過搜尋找到本群組、查看歷史並取消封存。",

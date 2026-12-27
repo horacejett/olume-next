@@ -46,6 +46,7 @@
     "./cindy-call-tool": "./src/cindyCallTool.ts",
     "./internal-citation": "./src/internalCitation.ts",
     "./inbox-cleared-mood": "./src/inboxClearedMood.ts",
+    "./teammate-status": "./src/teammateStatus.ts",
     "./teammate-project": "./src/teammateProject.ts",
     "./task-snooze-options": "./src/taskSnoozeOptions.ts",
     "./offline-inbox-intent": "./src/offlineInboxIntent.ts",

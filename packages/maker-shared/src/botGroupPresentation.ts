@@ -449,3 +449,15 @@ export function botGroupBodyParts(content: string, authorKind?: BotGroupMessageV
     return result.length && !unavailableChart ? result : [{ kind: 'markdown' as const, content: source }];
   });
 }
+
+export function latestBotGroupMainReadMessage(
+  messages: readonly BotGroupMessageView[],
+  matches?: (message: BotGroupMessageView) => boolean,
+): BotGroupMessageView | undefined {
+  let latest: BotGroupMessageView | undefined;
+  for (const message of messages) {
+    if (message.threadRootId || message.runtimeFailureCode || message.id.startsWith('execution-failure:') || (matches && !matches(message))) continue;
+    if (!latest || message.sequence >= latest.sequence) latest = message;
+  }
+  return latest;
+}

@@ -221,6 +221,7 @@ export interface BotGroupMemberView {
 }
 
 export interface BotGroupMessageView {
+  serverSequence?: string;
   /** Server tombstone; it cannot anchor a runtime failure notice. */
   deleted?: boolean;
   isSelf?: boolean;
@@ -520,6 +521,25 @@ export interface BotGroupRoundView {
   othersActive?: boolean;
 }
 
+export type ChatGroupNotificationMode = 'all' | 'mentions' | 'none';
+
+export function chatGroupNotificationMode(
+  room: { default_notification_scope?: 'all' | 'mentions' },
+  read?: { muted?: boolean; notification_scope?: 'all' | 'mentions' | null },
+): ChatGroupNotificationMode {
+  return read?.muted ? 'none' : read?.notification_scope ?? room.default_notification_scope ?? 'all';
+}
+
+export function chatGroupNotificationPreference(
+  room: Parameters<typeof chatGroupNotificationMode>[0],
+  read: Parameters<typeof chatGroupNotificationMode>[1],
+): { notificationMode: ChatGroupNotificationMode; notificationModeInherited: boolean } {
+  return {
+    notificationMode: chatGroupNotificationMode(room, read),
+    notificationModeInherited: !read?.muted && read?.notification_scope == null,
+  };
+}
+
 export interface BotGroupSummary {
   serverBacked?: boolean;
   /** Explicit server capabilities; absent on old servers/hosts. */
@@ -527,6 +547,10 @@ export interface BotGroupSummary {
   /** Upgraded host forwards leave explicitly; absent on old compatibility hosts. */
   supportsGroupLeave?: boolean;
   supportsListRemoval?: boolean;
+  serverUnread?: { count: number; mentioned: boolean };
+  supportsNotificationSettings?: boolean;
+  notificationMode?: ChatGroupNotificationMode;
+  notificationModeInherited?: boolean;
   supportsMemberAvatar?: boolean;
   supportsJoinControl?: boolean;
   groupJoinControlReadOnly?: boolean;
@@ -904,6 +928,8 @@ export type ChatGroupAction =
   | { type: 'member'; actorId: string; action: 'invite' | 'leave' | 'remove' | 'ban' | 'unban' | 'role'; role?: 'admin' | 'member'; transferToActorId?: string }
   | { type: 'transfer'; actorId: string }
   | { type: 'botAccess'; actorId: string; access: 'none' | 'chat' | 'tools'; expectedRevision: number }
+  | { type: 'read'; messageId: string }
+  | { type: 'notifications'; mode: ChatGroupNotificationMode }
   | { type: 'dissolve'; expectedRevision: number }
   | { type: 'hide' }
   | { type: 'archive'; archived: boolean; expectedRevision: number };

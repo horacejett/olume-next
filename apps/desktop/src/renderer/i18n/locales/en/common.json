@@ -11514,6 +11514,17 @@
           "transferLeaveDescription": "Choose a new group owner to take over before you leave. Your BOTs will also leave this group.",
           "transferLeaveLabel": "New group owner",
           "transferLeaveConfirm": "Transfer and leave",
+          "notifications": {
+            "title": "Message notifications",
+            "all": "All messages",
+            "mentions": "Mentions only",
+            "none": "Off",
+            "allHint": "Get notified about group messages and new replies in followed threads.",
+            "mentionsHint": "Get notified when you are mentioned, including @everyone. Work split updates still notify you.",
+            "noneHint": "Turn off all system alerts for this group. Unread messages are kept.",
+            "saving": "Saving…",
+            "saveFailed": "Could not save notification settings. Try again."
+          },
           "soleOwnerHint": "You’re the only member left. Archive this group to keep its history and restore it later.",
           "archive": "Archive Group",
           "archiveHint": "Archiving disables this group for all members, stopping new messages and BOT runs. History is kept. Search for the group to view its history or unarchive it.",
