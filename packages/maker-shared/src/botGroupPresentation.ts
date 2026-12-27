@@ -6,6 +6,8 @@
 import { RichAnswerStream, splitRichAnswer, richMarkdown, richString, richLabel, richResolvedValues, richChart, richOptions, richCalculationUnavailable } from './richAnswer.js';
 import {
   isBotGroupPlanOpen,
+  canMemberUseBotGroupInvitePermission,
+  type BotGroupInvitePermission,
   type BotGroupDetail,
   type BotGroupErrorCode,
   type BotGroupExecutionFailureView,
@@ -24,6 +26,39 @@ export function isActiveBotGroupMember(member: Pick<BotGroupMemberView, 'status'
 }
 
 /** UI affordances only; the server must authorize every mutation against current membership. */
+export function chatGroupManagementActor<M extends { id: string; ownerActorId: string; state: string; role: string }>(
+  members: readonly M[], selfId: string,
+): string | undefined {
+  const eligible = members.filter(member => member.ownerActorId === selfId && member.state === 'joined'
+    && (member.role === 'owner' || member.role === 'admin'));
+  return (eligible.find(member => member.role === 'owner')
+    ?? eligible.find(member => member.id === selfId) ?? eligible[0])?.id;
+}
+
+export function chatGroupInvitationActor<M extends { id: string; ownerActorId: string; state: string; role: string; external?: boolean }>(
+  members: readonly M[], selfId: string, allowOrPermission: boolean | BotGroupInvitePermission,
+): string | undefined {
+  const manager = chatGroupManagementActor(members, selfId);
+  if (manager) return manager;
+  const permission: BotGroupInvitePermission = typeof allowOrPermission === 'boolean'
+    ? (allowOrPermission ? 'all_members' : 'managers_only')
+    : allowOrPermission;
+  if (permission === 'managers_only') return undefined;
+  const eligible = members.filter(member => member.ownerActorId === selfId && member.state === 'joined');
+  const selfMember = eligible.find(member => member.id === selfId) ?? eligible[0];
+  if (!selfMember || !canMemberUseBotGroupInvitePermission(selfMember, permission)) return undefined;
+  return selfMember.id;
+}
+
+export function chatGroupCanInviteBots<M extends { id: string; ownerActorId: string; state: string; role: string; external?: boolean }>(
+  members: readonly M[], selfId: string, permission: BotGroupInvitePermission,
+): boolean {
+  if (chatGroupManagementActor(members, selfId)) return true;
+  const eligible = members.filter(member => member.ownerActorId === selfId && member.state === 'joined');
+  const selfMember = eligible.find(member => member.id === selfId) ?? eligible[0];
+  return canMemberUseBotGroupInvitePermission(selfMember, permission);
+}
+
 export function chatGroupMembership(group: Pick<BotGroupSummary, 'serverBacked' | 'members'>) {
   const self = group.members.find(member => member.isSelf === true);
   const owned = (member: BotGroupMemberView) => member.isOwned === true || member.isSelf === true;

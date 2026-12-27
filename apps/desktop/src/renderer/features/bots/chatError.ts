@@ -1,6 +1,10 @@
 const key = (name: string) => `bots.groupChat.server.${name}`;
 
 export function chatErrorKey(code: string) {
+  if (code === 'JOIN_REQUEST_ALREADY_DECIDED') return key('joinRequestAlreadyDecided');
+  if (code === 'JOIN_DISABLED') return key('joinDisabled');
+  if (code === 'JOIN_APPROVAL_REQUIRED') return key('joinApprovalRequired');
+  if (code === 'MEMBER_BANNED') return key('memberBanned');
   if (code === 'INVITE_REVOKE_UNSUPPORTED') return key('revokeUnsupported');
   if (['INVITATION_NOT_FOUND', 'INVITATION_UNAVAILABLE', 'INVALID_INPUT'].includes(code)) return key('invalidInvite');
   if (code === 'MENTION_UNAVAILABLE') return 'bots.groupChat.errors.mentionUnavailable';

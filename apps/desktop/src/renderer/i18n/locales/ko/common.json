@@ -10855,6 +10855,7 @@
       "threadClosed": "이번 BOT 간 대화가 끝났습니다 · 보기 전용"
     },
     "groupChat": {
+      "externalBadge": "외부",
       "assistant": {
         "filesOutsideWorkingDir": "작업 폴더 밖에 있는 파일은 전송되지 않았습니다.",
         "filesUnavailable": "일부 첨부 파일을 전송할 수 없습니다."
@@ -11140,6 +11141,19 @@
         "unavailable": "{{name}}은(는) 지금 그룹 채팅에 참여할 수 없습니다"
       },
       "server": {
+        "memberBanned": "이 그룹에 참여할 수 없습니다.",
+        "joinApprovalRequired": "이 그룹에 참여하려면 그룹 소유자 또는 관리자의 승인이 필요합니다.",
+        "joinDisabled": "현재 초대 링크를 통한 참여가 일시 중지되었습니다.",
+        "joinRequestAlreadyDecided": "이 참여 요청은 이미 다른 관리자가 처리했습니다.",
+        "approvalRequiredHint": "그룹 소유자 또는 관리자의 승인 후 참여할 수 있습니다.",
+        "joinRequestNoteLabel": "요청 메모(선택)",
+        "joinRequestNotePlaceholder": "관리자에게 전달할 짧은 메모를 입력하세요(선택)",
+        "joinRequestPendingTitle": "참여 요청 제출됨",
+        "joinRequestPendingHint": "그룹 소유자 또는 관리자의 승인을 기다리고 있습니다.",
+        "joinRequestSubmitted": "참여 요청을 보냈습니다",
+        "joinRequestWithdrawn": "참여 요청을 철회했습니다",
+        "withdrawJoinRequest": "요청 철회",
+        "requestJoin": "참여 요청",
         "quoteReply": "인용 답글",
         "startTopic": "스레드 만들기",
         "openTopic": "스레드 보기 · 답글 {{count}}개",
@@ -11241,6 +11255,19 @@
         "copyFailed": "복사하지 못했습니다. 링크를 선택하여 직접 복사하세요.",
         "createDescription": "BOT를 선택하거나 먼저 그룹을 만들고 친구를 초대할 수 있어요.",
         "settings": {
+          "joinRequestsTitle": "참여 요청",
+          "joinRequestsEmpty": "대기 중인 참여 요청이 없습니다.",
+          "joinRequestApprove": "승인",
+          "joinRequestReject": "거절",
+          "joinRequestRejectAndBan": "거절 및 차단",
+          "joinRequestApproved": "참여 요청을 승인했습니다",
+          "joinRequestRejected": "참여 요청을 거절했습니다",
+          "joinRequestBanned": "참여 요청을 거절하고 차단했습니다",
+          "joinVerification": "참여 방식",
+          "joinVerificationOpen": "바로 참여",
+          "joinVerificationExternalApproval": "외부 멤버 승인 필요",
+          "joinVerificationApprovalRequired": "모두 승인 필요",
+          "joinVerificationClosed": "링크 참여 일시 중지",
           "name": "그룹 이름",
           "topic": "주제",
           "description": "설명",

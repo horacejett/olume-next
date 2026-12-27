@@ -11,6 +11,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { ProfileEditDialog } from '@/components/settings/ProfileEditDialog';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import type { BotGroupSummary, ChatGroupAction } from '../../../shared/botGroupChat';
+import { ChatGroupJoinRequestsView } from './ChatGroupJoinRequestsView';
 import { ChatBotAccessField } from './ChatBotAccessField';
 import { useBotProfiles } from './botStore';
 import { BotAvatar } from './BotAvatar';
@@ -42,12 +43,13 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const soleOwner = me?.role === 'owner' && group.members.length === 1;
+  const [showJoinRequests, setShowJoinRequests] = useState(false);
   const groupValues = { name: group.name, topic: group.topic ?? '', description: group.description ?? '',
-    replyMode: group.replyMode, speakingMode: group.speakingMode, expectedRevision: group.revision! };
+    replyMode: group.replyMode, speakingMode: group.speakingMode, joinVerification: group.joinVerification ?? 'open', expectedRevision: group.revision! };
   // 草稿同时保存字段和基准版本；未编辑时直接读取同一份最新快照。
   const [draft, setDraft] = useState<(typeof groupValues & { saved?: boolean }) | null>(null);
   const awaitingSnapshot = !!draft?.saved && group.revision! <= draft.expectedRevision;
-  const { name, topic, description, replyMode, speakingMode, expectedRevision } =
+  const { name, topic, description, replyMode, speakingMode, joinVerification, expectedRevision } =
     draft && (!draft.saved || awaitingSnapshot) ? draft : groupValues;
   const editGroup = (change: Partial<Omit<typeof groupValues, 'expectedRevision'>>) => {
     setDraft(current => ({ ...((current?.saved ? null : current) ?? groupValues), ...change }));
@@ -132,8 +134,9 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
         // 写入已经提交；这里只重试读取快照，不重放旧版本的 CAS。
         if (awaitingSnapshot) { refreshBotGroups(); return; }
         void mutate({ type: 'update', name, topic, description, responseMode: replyMode, speakingMode,
+          ...(group.supportsJoinControl && !group.groupJoinControlReadOnly && joinVerification !== (group.joinVerification ?? 'open') ? { joinVerification } : {}),
           expectedRevision }).then(ok => {
-            if (ok) setDraft({ name, topic, description, replyMode, speakingMode, expectedRevision, saved: true });
+            if (ok) setDraft({ name, topic, description, replyMode, speakingMode, joinVerification, expectedRevision, saved: true });
           });
       }}>
         <FormField label={t(key('name'))}>{props => <Input {...props} value={name} maxLength={40} required disabled={!manager || busy || awaitingSnapshot}
@@ -150,8 +153,27 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
         {group.singleSpeaker ? null : <FormField label={t(shared('speakingMode'))}>{props => <Select {...props} label={t(shared('speakingMode'))} value={speakingMode}
           disabled={!manager || busy || awaitingSnapshot} options={(['auto', 'sequential'] as const).map(value => ({ value, label: t(SPEAKING_MODE_LABELS[value]) }))}
           onValueChange={value => editGroup({ speakingMode: value as typeof speakingMode })} />}</FormField>}
+        {manager && group.supportsJoinControl && !group.groupJoinControlReadOnly && <FormField label={t(key('joinVerification'))}>{props =>
+          <Select {...props} data-testid="bot-group-join-verification" label={t(key('joinVerification'))} value={joinVerification}
+            disabled={busy || awaitingSnapshot || group.archived}
+            options={[
+              { value: 'open', label: t(key('joinVerificationOpen')) },
+              ...(group.joinVerification === 'external_approval'
+                ? [{ value: 'external_approval', label: t(key('joinVerificationExternalApproval')) }] : []),
+              { value: 'approval_required', label: t(key('joinVerificationApprovalRequired')) },
+              { value: 'closed', label: t(key('joinVerificationClosed')) },
+            ]}
+            onValueChange={value => editGroup({ joinVerification: value as typeof joinVerification })} />}</FormField>}
         {manager && <Button type="submit" size="sm" variant="secondary" disabled={busy || !name.trim()}>{t(key('save'))}</Button>}
       </form>
+      {manager && group.supportsJoinControl && <section className="space-y-3 border-t border-[var(--border-default)] pt-5">
+        <Button type="button" variant="secondary" size="sm" aria-expanded={showJoinRequests}
+          onClick={() => setShowJoinRequests(open => !open)}>
+          {t(key('joinRequestsTitle'))}{group.pendingJoinRequestCount ? ` (${group.pendingJoinRequestCount})` : ''}
+          {showJoinRequests ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </Button>
+        {showJoinRequests && <ChatGroupJoinRequestsView key={group.id} groupId={group.id} disabled={busy || group.archived} />}
+      </section>}
       {/* The organizer arranges a 分工 whose steps are not written out; a 分工 works in the project folder. */}
       <section className="space-y-3 border-t border-[var(--border-default)] pt-5">
         <FormField label={t('bots.groupChat.organizer')} hint={t('bots.groupChat.settings.organizerNote')}>{props =>

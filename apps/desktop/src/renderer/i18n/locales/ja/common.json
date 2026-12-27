@@ -10854,6 +10854,7 @@
       "threadClosed": "今回のBOT同士の会話は終了しました · 閲覧のみ"
     },
     "groupChat": {
+      "externalBadge": "外部",
       "assistant": {
         "filesOutsideWorkingDir": "作業フォルダー外のファイルは送信されませんでした。",
         "filesUnavailable": "一部の添付ファイルを送信できませんでした。"
@@ -11139,6 +11140,19 @@
         "unavailable": "{{name}} は現在グループチャットに参加できません"
       },
       "server": {
+        "memberBanned": "このグループには参加できません。",
+        "joinApprovalRequired": "このグループに参加するには、グループオーナーまたは管理者の承認が必要です。",
+        "joinDisabled": "現在、招待リンクからの参加は一時停止されています。",
+        "joinRequestAlreadyDecided": "この参加リクエストはすでに別の管理者によって処理されました。",
+        "approvalRequiredHint": "参加するには、グループオーナーまたは管理者の承認が必要です。",
+        "joinRequestNoteLabel": "申請メモ（任意）",
+        "joinRequestNotePlaceholder": "管理者へのメッセージを入力（任意）",
+        "joinRequestPendingTitle": "参加リクエスト送信済み",
+        "joinRequestPendingHint": "グループオーナーまたは管理者の確認をお待ちください。",
+        "joinRequestSubmitted": "参加リクエストを送信しました",
+        "joinRequestWithdrawn": "参加リクエストを取り下げました",
+        "withdrawJoinRequest": "リクエストを取り下げる",
+        "requestJoin": "参加をリクエスト",
         "quoteReply": "引用して返信",
         "startTopic": "スレッドを作成",
         "openTopic": "スレッドを表示 · {{count}} 件の返信",
@@ -11240,6 +11254,19 @@
         "copyFailed": "コピーできませんでした。リンクを選択して手動でコピーしてください。",
         "createDescription": "BOTを選ぶか、先にグループを作成してから友達を招待できます。",
         "settings": {
+          "joinRequestsTitle": "参加リクエスト",
+          "joinRequestsEmpty": "保留中の参加リクエストはありません。",
+          "joinRequestApprove": "承認",
+          "joinRequestReject": "拒否",
+          "joinRequestRejectAndBan": "拒否してブロック",
+          "joinRequestApproved": "参加リクエストを承認しました",
+          "joinRequestRejected": "参加リクエストを拒否しました",
+          "joinRequestBanned": "リクエストを拒否してブロックしました",
+          "joinVerification": "参加方法",
+          "joinVerificationOpen": "直接参加",
+          "joinVerificationExternalApproval": "外部メンバーのみ承認制",
+          "joinVerificationApprovalRequired": "全員承認制",
+          "joinVerificationClosed": "リンクからの参加を一時停止",
           "name": "グループ名",
           "topic": "トピック",
           "description": "説明",

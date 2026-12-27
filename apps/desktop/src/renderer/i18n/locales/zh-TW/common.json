@@ -10854,6 +10854,7 @@
       "threadClosed": "本輪 BOT 對話已結束 · 僅供查看"
     },
     "groupChat": {
+      "externalBadge": "外部",
       "assistant": {
         "filesOutsideWorkingDir": "部分檔案位於工作目錄之外，未傳送。",
         "filesUnavailable": "部分附件無法傳送。"
@@ -11139,6 +11140,19 @@
         "unavailable": "{{name}} 暫時無法加入群聊"
       },
       "server": {
+        "memberBanned": "你無法加入此群組。",
+        "joinApprovalRequired": "此群組須經群組擁有者或管理員審核通過後才能加入。",
+        "joinDisabled": "此群組已暫停透過邀請連結加入，請聯繫群組管理員。",
+        "joinRequestAlreadyDecided": "此入群申請已由其他管理員處理。",
+        "approvalRequiredHint": "提交申請後，須由群組擁有者或管理員審核通過才能加入。",
+        "joinRequestNoteLabel": "申請說明（選填）",
+        "joinRequestNotePlaceholder": "填寫申請說明，方便管理員核實身分（選填）",
+        "joinRequestPendingTitle": "已提交入群申請",
+        "joinRequestPendingHint": "正在等待群組擁有者或管理員審核。",
+        "joinRequestSubmitted": "已提交入群申請",
+        "joinRequestWithdrawn": "已撤回入群申請",
+        "withdrawJoinRequest": "撤回申請",
+        "requestJoin": "申請加入",
         "quoteReply": "引用回覆",
         "startTopic": "建立話題",
         "openTopic": "查看話題 · {{count}} 則回覆",
@@ -11240,6 +11254,19 @@
         "copyFailed": "複製失敗，請選取連結手動複製。",
         "createDescription": "可以選擇 BOT，也可以先建立群組，再邀請朋友加入。",
         "settings": {
+          "joinRequestsTitle": "入群申請",
+          "joinRequestsEmpty": "目前沒有待處理的入群申請。",
+          "joinRequestApprove": "同意",
+          "joinRequestReject": "拒絕",
+          "joinRequestRejectAndBan": "拒絕並封鎖",
+          "joinRequestApproved": "已同意入群申請",
+          "joinRequestRejected": "已拒絕入群申請",
+          "joinRequestBanned": "已拒絕並封鎖該使用者",
+          "joinVerification": "入群方式",
+          "joinVerificationOpen": "直接加入",
+          "joinVerificationExternalApproval": "外部成員須審核",
+          "joinVerificationApprovalRequired": "所有人須審核",
+          "joinVerificationClosed": "暫停透過連結加入",
           "name": "群組名稱",
           "topic": "群組主題",
           "description": "群組簡介",

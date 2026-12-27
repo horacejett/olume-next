@@ -416,3 +416,31 @@ it('keeps the private chat settings entry on that companion', async () => {
   expect(closed.pathname).toBe('/bots/bot');
   expect(closed.searchParams.get('settings')).toBeNull();
 });
+
+it('only offers policy and request management to managers on capable servers', async () => {
+  const view = (value: BotGroupSummary) => <MemoryRouter><ChatGroupSettings group={value} /></MemoryRouter>;
+  const { rerender } = render(view(group(true)));
+  const policy = () => screen.queryByRole('combobox', { name: key('joinVerification') });
+  expect(policy()).toBeNull();
+  rerender(view({ ...group(), supportsJoinControl: true }));
+  expect(policy()).toBeNull();
+  expect(screen.queryByText(key('joinRequestsTitle'))).toBeNull();
+  rerender(view({ ...group(true), supportsJoinControl: true }));
+  fireEvent.click(policy()!);
+  fireEvent.click(screen.getByRole('option', { name: key('joinVerificationApprovalRequired') }));
+  fireEvent.submit(screen.getByRole('textbox', { name: key('name') }).closest('form')!);
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: expect.objectContaining({
+    type: 'update', joinVerification: 'approval_required', expectedRevision: 1,
+  }) }));
+});
+
+it('during service fallback keeps existing requests accessible without editing the policy', async () => {
+  const value = { ...group(true), supportsJoinControl: true, joinVerification: 'approval_required' as const,
+    groupJoinControlReadOnly: true, pendingJoinRequestCount: 1 };
+  render(<MemoryRouter><ChatGroupSettings group={value} /></MemoryRouter>);
+  expect(screen.queryByRole('combobox', { name: key('joinVerification') })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: key('joinRequestsTitle') + ' (1)' }));
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room',
+    action: expect.objectContaining({ type: 'listJoinRequests' }) }));
+  expect(await screen.findByText(key('joinRequestsEmpty'))).toBeTruthy();
+});

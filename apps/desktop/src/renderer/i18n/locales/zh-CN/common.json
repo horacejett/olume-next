@@ -10854,6 +10854,7 @@
       "threadClosed": "本轮 BOT 对话已结束 · 只供查看"
     },
     "groupChat": {
+      "externalBadge": "外部",
       "assistant": {
         "filesOutsideWorkingDir": "部分文件位于工作目录之外，未发送。",
         "filesUnavailable": "部分附件无法发送。"
@@ -11139,6 +11140,19 @@
         "unavailable": "{{name}} 暂时无法加入群聊"
       },
       "server": {
+        "memberBanned": "你无法加入此群。",
+        "joinApprovalRequired": "此群需经群主或管理员审核通过后才能加入。",
+        "joinDisabled": "此群已暂停通过邀请链接加入，请联系群管理员。",
+        "joinRequestAlreadyDecided": "该入群申请已被其他管理员处理。",
+        "approvalRequiredHint": "提交申请后，需由群主或管理员审核通过才能加入。",
+        "joinRequestNoteLabel": "申请说明（可选）",
+        "joinRequestNotePlaceholder": "填写申请说明，便于管理员核实身份（可选）",
+        "joinRequestPendingTitle": "已提交入群申请",
+        "joinRequestPendingHint": "正在等待群主或管理员审核。",
+        "joinRequestSubmitted": "已提交入群申请",
+        "joinRequestWithdrawn": "已撤回入群申请",
+        "withdrawJoinRequest": "撤回申请",
+        "requestJoin": "申请加入",
         "quoteReply": "引用回复",
         "startTopic": "创建话题",
         "openTopic": "查看话题 · {{count}} 条回复",
@@ -11240,6 +11254,19 @@
         "copyFailed": "复制失败，请选中链接手动复制。",
         "createDescription": "BOT 可以选，也可以先建群，再邀请朋友加入。",
         "settings": {
+          "joinRequestsTitle": "入群申请",
+          "joinRequestsEmpty": "暂无待处理的入群申请。",
+          "joinRequestApprove": "同意",
+          "joinRequestReject": "拒绝",
+          "joinRequestRejectAndBan": "拒绝并拉黑",
+          "joinRequestApproved": "已同意入群申请",
+          "joinRequestRejected": "已拒绝入群申请",
+          "joinRequestBanned": "已拒绝并拉黑该用户",
+          "joinVerification": "入群方式",
+          "joinVerificationOpen": "直接加入",
+          "joinVerificationExternalApproval": "外部成员需审核",
+          "joinVerificationApprovalRequired": "所有人需审核",
+          "joinVerificationClosed": "暂停通过链接加入",
           "name": "群名称",
           "topic": "群主题",
           "description": "群简介",

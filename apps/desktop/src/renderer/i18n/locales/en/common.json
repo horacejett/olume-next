@@ -10889,6 +10889,7 @@
       "threadClosed": "This BOT conversation has ended · view only"
     },
     "groupChat": {
+      "externalBadge": "External",
       "assistant": {
         "filesOutsideWorkingDir": "Some files were outside the working directory and were not sent.",
         "filesUnavailable": "Some attachments could not be sent."
@@ -11174,6 +11175,19 @@
         "unavailable": "{{name}} can’t join a group chat right now"
       },
       "server": {
+        "memberBanned": "You cannot join this group.",
+        "joinApprovalRequired": "This group requires approval from a group owner or admin before joining.",
+        "joinDisabled": "Joining via invite links is currently paused for this group.",
+        "joinRequestAlreadyDecided": "This join request has already been handled by another admin.",
+        "approvalRequiredHint": "Your request will be reviewed by a group owner or admin before you join.",
+        "joinRequestNoteLabel": "Request note (optional)",
+        "joinRequestNotePlaceholder": "Add a short note for the group admins (optional)",
+        "joinRequestPendingTitle": "Request submitted",
+        "joinRequestPendingHint": "Waiting for a group owner or admin to review your request.",
+        "joinRequestSubmitted": "Join request submitted",
+        "joinRequestWithdrawn": "Join request withdrawn",
+        "withdrawJoinRequest": "Withdraw request",
+        "requestJoin": "Request to join",
         "quoteReply": "Quote reply",
         "startTopic": "Start a thread",
         "openTopic": "View thread · {{count}} replies",
@@ -11275,6 +11289,19 @@
         "copyFailed": "Could not copy. Select the link and copy it manually.",
         "createDescription": "Choose BOTs, or create the group first and invite people to join.",
         "settings": {
+          "joinRequestsTitle": "Join requests",
+          "joinRequestsEmpty": "No pending join requests.",
+          "joinRequestApprove": "Approve",
+          "joinRequestReject": "Decline",
+          "joinRequestRejectAndBan": "Decline & ban",
+          "joinRequestApproved": "Join request approved",
+          "joinRequestRejected": "Join request declined",
+          "joinRequestBanned": "Join request declined and blocked",
+          "joinVerification": "Join verification",
+          "joinVerificationOpen": "Direct join",
+          "joinVerificationExternalApproval": "External members need approval",
+          "joinVerificationApprovalRequired": "Everyone needs approval",
+          "joinVerificationClosed": "Paused (links disabled)",
           "name": "Group name",
           "topic": "Topic",
           "description": "Description",

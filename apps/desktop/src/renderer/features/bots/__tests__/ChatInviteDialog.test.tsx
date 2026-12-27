@@ -3,12 +3,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { ChatInviteDialog } from '../ChatInviteDialog';
-const mocks = vi.hoisted(() => ({ createInvite: vi.fn(), previewInvite: vi.fn(), acceptInvite: vi.fn(), revokeInvite: vi.fn(), copy: vi.fn(), success: vi.fn() }));
+const mocks = vi.hoisted(() => ({ createInvite: vi.fn(), previewInvite: vi.fn(), manage: vi.fn(), acceptInvite: vi.fn(), revokeInvite: vi.fn(), copy: vi.fn(), success: vi.fn() }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, values?: { date?: string }) => values?.date ? `${key}: ${values.date}` : key, i18n: { language: 'en' } }) }));
 vi.mock('../botGroupStore', () => ({ refreshBotGroups: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast: { success: mocks.success } }));
 const k = (name: string) => `bots.groupChat.server.${name}`;
-const link = `cindy://chat-invite/${'a'.repeat(43)}`;
+const link = `olume-next://chat-invite/${'a'.repeat(43)}`;
 beforeEach(() => {
   vi.clearAllMocks(); setDataOwnerGeneration('account', 1);
   mocks.createInvite.mockResolvedValue({ ok: true, link, expiresAt: null, reusable: true });
@@ -67,7 +67,7 @@ describe('invitation validity', () => {
   });
   it('revokes only this link, disables it, and generates a new link with a fresh id', async () => {
     await create();
-    const newLink = `cindy://chat-invite/${'b'.repeat(43)}`;
+    const newLink = `olume-next://chat-invite/${'b'.repeat(43)}`;
     mocks.createInvite.mockResolvedValue({ ok: true, link: newLink, expiresAt: null, reusable: true });
     fireEvent.click(screen.getByRole('button', { name: k('revokeLink') }));
     await act(async () => fireEvent.click(screen.getAllByRole('button', { name: k('revokeLink') }).at(-1)!));
@@ -182,4 +182,38 @@ describe('invitation validity', () => {
     expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe(link);
     expect(mocks.success).not.toHaveBeenCalled();
   });
+  it('submits an approval join request with note and supports withdrawing a pending request', async () => {
+    mocks.previewInvite.mockResolvedValue({
+      ok: true,
+      groupId: 'room',
+      name: 'Org Room',
+      inviterName: 'Host',
+      expiresAt: null,
+      reusable: true,
+      joined: false,
+      joinScope: 'any',
+      joinVerification: 'external_approval',
+      requiresApproval: true,
+      orgName: 'Acme Corp',
+      pendingRequest: null,
+    });
+    mocks.acceptInvite.mockResolvedValue({ ok: true, groupId: 'room', status: 'pending', requestId: 'req-1', expiresAt: null });
+    mocks.manage.mockResolvedValue({ ok: true });
+    render(<ChatInviteDialog initialLink={link} onClose={vi.fn()} />);
+    const requestBtn = await screen.findByRole('button', { name: k('requestJoin') });
+    fireEvent.change(screen.getByTestId('chat-invite-request-note'), { target: { value: 'Partner design sync' } });
+    await act(async () => fireEvent.click(requestBtn));
+    expect(mocks.acceptInvite).toHaveBeenCalledWith(expect.objectContaining({
+      link,
+      mode: 'request',
+      note: 'Partner design sync',
+    }));
+    expect(screen.getByTestId('chat-invite-pending-card')).toBeTruthy();
+    const withdrawBtn = screen.getByRole('button', { name: k('withdrawJoinRequest') });
+    await act(async () => fireEvent.click(withdrawBtn));
+    expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: { type: 'withdrawJoinRequest' } });
+    expect(screen.queryByTestId('chat-invite-pending-card')).toBeNull();
+    expect(screen.getByRole('button', { name: k('requestJoin') })).toBeTruthy();
+  });
+
 });

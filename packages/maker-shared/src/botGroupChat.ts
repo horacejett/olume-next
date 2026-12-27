@@ -15,6 +15,8 @@ export const BOT_GROUP_NAME_MAX_CHARS = 40;
 export const BOT_GROUP_MESSAGE_MAX_CHARS = 8_000;
 export const BOT_GROUP_PAGE_SIZE = 100;
 /** 分工 (docs/product-rules/bot-group-chat.md §7). */
+export const BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS = 200;
+export const BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS = 120;
 export const BOT_GROUP_PLAN_MAX_STEPS = 6;
 export const BOT_GROUP_PLAN_TASK_MAX_CHARS = 80;
 /** Files listed under one step's hand-off message. */
@@ -25,6 +27,79 @@ export const BOT_GROUP_ATTACHMENTS_MAX = 20;
 /** A Bot whose final reply is exactly this sentinel (after trim) stays silent. */
 export const BOT_GROUP_NO_REPLY_SENTINEL = 'NO_REPLY';
 
+export type BotGroupJoinScope = 'any' | 'org_only';
+export type BotGroupJoinVerification = 'open' | 'external_approval' | 'approval_required' | 'closed';
+export type BotGroupInvitePermission = 'managers_only' | 'org_members' | 'all_members';
+export interface BotGroupOrgPolicyLocks {
+  joinScope?: 'org_only';
+  minExternalVerification?: 'external_approval' | 'approval_required';
+  disallowPublicAddress?: boolean;
+}
+export type ChatJoinRequestDecision = 'approve' | 'reject' | 'reject_and_ban';
+export type ChatJoinRequestStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'expired';
+export interface ChatJoinRequestPendingSummary {
+  id: string;
+  status: 'pending';
+  note?: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+}
+export interface ChatJoinRequestItem {
+  id: string;
+  groupId: string;
+  status: ChatJoinRequestStatus;
+  actorId: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  orgName?: string | null;
+  department?: string | null;
+  external?: boolean;
+  sourceKind: 'invite_link' | 'public_address';
+  inviterName?: string | null;
+  note?: string | null;
+  createdAt: string;
+  expiresAt?: string | null;
+}
+export interface ChatJoinRequestPage {
+  requests: ChatJoinRequestItem[];
+  hasMore: boolean;
+  nextBefore: string | null;
+}
+export function resolveBotGroupMemberInvitePermission(input: {
+  memberInvitePermission?: BotGroupInvitePermission | null;
+  allowMemberInvites?: boolean;
+}): BotGroupInvitePermission {
+  if (input.memberInvitePermission === 'managers_only' || input.memberInvitePermission === 'org_members' || input.memberInvitePermission === 'all_members') {
+    return input.memberInvitePermission;
+  }
+  return input.allowMemberInvites === true ? 'all_members' : 'managers_only';
+}
+export function resolveBotGroupBotInvitePermission(input: {
+  botInvitePermission?: BotGroupInvitePermission | null;
+  isOrgGroup?: boolean;
+}): BotGroupInvitePermission {
+  if (input.botInvitePermission === 'managers_only' || input.botInvitePermission === 'org_members' || input.botInvitePermission === 'all_members') {
+    return input.botInvitePermission;
+  }
+  return input.isOrgGroup ? 'org_members' : 'all_members';
+}
+export function canMemberUseBotGroupInvitePermission(
+  member: { role?: string; external?: boolean } | undefined,
+  permission: BotGroupInvitePermission,
+): boolean {
+  if (!member) return false;
+  if (member.role === 'owner' || member.role === 'admin') return true;
+  if (permission === 'all_members') return true;
+  if (permission === 'org_members') return member.external !== true;
+  return false;
+}
+export function normalizeBotGroupJoinNote(value: unknown, maxChars = BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const chars = Array.from(trimmed);
+  return chars.length > maxChars ? chars.slice(0, maxChars).join('') : trimmed;
+}
 export type BotGroupReplyMode = 'all' | 'mentioned';
 /** `auto`: a broadcast round's first circle thinks in parallel; `sequential`: always one at a time. */
 export type BotGroupSpeakingMode = 'auto' | 'sequential';
@@ -453,6 +528,10 @@ export interface BotGroupSummary {
   supportsGroupLeave?: boolean;
   supportsListRemoval?: boolean;
   supportsMemberAvatar?: boolean;
+  supportsJoinControl?: boolean;
+  groupJoinControlReadOnly?: boolean;
+  joinVerification?: BotGroupJoinVerification;
+  pendingJoinRequestCount?: number;
   dissolvedAt?: string | null;
   archived?: boolean;
   migrationPending?: boolean;
@@ -805,12 +884,21 @@ export interface ChatGroupThreadListPage {
 /** One reacting actor. `name` is null when the group has no member record for it. */
 export interface ChatReactor { actorId: string; name: string | null; isSelf: boolean; formerMember: boolean }
 export interface ChatInvitePreview {
+  joinScope?: BotGroupJoinScope;
+  joinVerification?: BotGroupJoinVerification;
+  requiresApproval?: boolean;
+  orgName?: string | null;
+  externalNotice?: boolean;
+  pendingRequest?: ChatJoinRequestPendingSummary | null;
   groupId: string; name: string; inviterName: string; expiresAt: string | null; joined: boolean;
   /** Omitted by old servers, whose links remain dated and single-use. */
   reusable?: boolean;
 }
 export type ChatGroupAction =
-  | { type: 'update'; name: string; topic: string; description: string; expectedRevision: number; responseMode?: BotGroupReplyMode; speakingMode?: BotGroupSpeakingMode }
+  | { type: 'listJoinRequests'; status?: 'pending'; before?: string; limit?: number }
+  | { type: 'withdrawJoinRequest' }
+  | { type: 'decideJoinRequest'; requestId: string; decision: ChatJoinRequestDecision; reason?: string }
+  | { type: 'update'; name: string; topic: string; description: string; expectedRevision: number; joinVerification?: BotGroupJoinVerification; responseMode?: BotGroupReplyMode; speakingMode?: BotGroupSpeakingMode }
   | { type: 'nickname'; actorId: string; nickname: string | null }
   | { type: 'avatar'; actorId: string; avatar: { type: 'keep' | 'reset' } | { type: 'set'; data: Uint8Array; mimeType: string } }
   | { type: 'member'; actorId: string; action: 'invite' | 'leave' | 'remove' | 'ban' | 'unban' | 'role'; role?: 'admin' | 'member' }
@@ -820,7 +908,7 @@ export type ChatGroupAction =
   | { type: 'hide' }
   | { type: 'archive'; archived: boolean; expectedRevision: number };
 export interface ChatServerApi {
-  manage(input: { groupId: string; action: ChatGroupAction }): Promise<ChatServerResult<{ listState?: { conversationId: string; hidden: boolean; revision: number } }>>;
+  manage(input: { groupId: string; action: ChatGroupAction }): Promise<ChatServerResult<{ joinRequests?: ChatJoinRequestPage; listState?: { conversationId: string; hidden: boolean; revision: number } }>>;
   /** `botId` is the local teammate id behind each Chat Server actor. */
   ownedBots(): Promise<ChatServerResult<{ bots: Array<{ actorId: string; botId?: string; name: string }> }>>;
   refreshProfile(): Promise<ChatServerResult<Record<never, never>>>;
@@ -857,5 +945,10 @@ export interface ChatServerApi {
   createInvite(input: { groupId: string; clientId: string }): Promise<ChatServerResult<{ link: string; expiresAt: string | null; reusable?: boolean }>>;
   revokeInvite(input: { groupId: string; link: string; clientId: string }): Promise<ChatServerResult<{ revoked: true }>>;
   previewInvite(input: { link: string }): Promise<ChatServerResult<ChatInvitePreview>>;
-  acceptInvite(input: { link: string; clientId: string }): Promise<ChatServerResult<{ groupId: string }>>;
+  acceptInvite(input: { link: string; clientId: string; mode?: 'accept' | 'request'; note?: string }): Promise<ChatServerResult<{
+    groupId: string;
+    status?: 'joined' | 'pending';
+    requestId?: string;
+    expiresAt?: string | null;
+  }>>;
 }

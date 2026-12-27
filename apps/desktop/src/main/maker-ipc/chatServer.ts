@@ -1,3 +1,7 @@
+import {
+  BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS, BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS, normalizeBotGroupJoinNote,
+  type BotGroupJoinVerification, type ChatJoinRequestPage, type ChatJoinRequestItem,
+} from '@cindy/maker-shared/botGroupChat';
 import type { CompanionCloudSyncSetting } from '../../shared/companionCloudSync.js';
 import { buildDeepLink, DEEP_LINK_SCHEMES } from '../../shared/deepLinkSchemes.js';
 import { createConversationListState } from '@cindy/maker-shared/chatConversationList';
@@ -15,8 +19,7 @@ import { retryAfterDeadline } from '@cindy/auth-client';
 import { parseChatInvitationToken } from '@cindy/device-link';
 import { existsSync, readFileSync, promises as fsp } from 'node:fs';
 import { MIRROR_ATTACHMENT_MAX_BYTES } from '../companion-cloud/mirror.js';
-import { request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import { isTransientGetTransportReset, performChatHttpRequest } from './chatServerTransport.js';
 import { migrateLocalGroups, type ChatContentBlock } from './chatServerMigration.js';
 import { CHAT_REFRESHABLE_ERROR_CODES, ChatResponseError, chatErrorDiagnostic, chatGroupFailure, chatRetryDeadline, fileRefusedHere,
   isPermanentAttachmentUploadError, missingGroupCode, recoverableAuth, retryableResponse } from './chatServerErrors.js';
@@ -55,7 +58,7 @@ import {
 import type { BotGroupChatService, BotGroupChatServiceDeps, BotGroupLaneTerminal, BotGroupTaskPostInput, BotGroupTaskPostResult } from './botGroupChatService.js';
 import { readPersistedReplyText } from './botGroupChatService.js';
 import { botGroupRuntimeFailureCode, botGroupRuntimeFailureDetail } from './botGroupRuntimeFailure.js';
-import { botGroupExecutionFailureBatches } from '@cindy/maker-shared/botGroupPresentation';
+import { botGroupExecutionFailureBatches, chatGroupManagementActor } from '@cindy/maker-shared/botGroupPresentation';
 import { createThreadProjection, isShareableThreadReply, threadPreviewAttachments, threadPreviewText } from './chatServerThreads.js';
 import { companionSnapshot, registerCompanionHomes } from '../companion-cloud/homes.js';
 import { startCompanionCloud, type CompanionCloudRuntime, type CompanionRuntimeActor } from '../companion-cloud/runtime.js';
@@ -75,6 +78,7 @@ interface Message {
   mentions?: string[];
 }
 interface Room {
+  join_verification?: BotGroupJoinVerification; pending_join_request_count?: number;
   id: string; name: string; topic: string; description: string; response_mode: 'all' | 'mentioned'; speaking_mode: 'auto' | 'sequential'; chat_mode?: 'standard' | 'topic';
   created_at: string; updated_at: string; revision: number; archived: boolean; dissolved_at?: string | null; organizer_id?: string | null; kind?: string;
 }
@@ -173,6 +177,55 @@ export const REACTION_REVISION_MESSAGE_LIMIT = 500;
 // Room reaction versions come from one process-wide sequence, so they never repeat across chat runtimes.
 let reactionRevisionSequence = 0;
 const id = z.string().uuid();
+const joinRequestItemSchema = z.object({
+  id: id,
+  groupId: id.optional(),
+  status: z.enum(['pending', 'approved', 'rejected', 'withdrawn', 'expired']),
+  actorId: id,
+  displayName: z.string(),
+  avatarUrl: z.string().nullable().optional(),
+  orgName: z.string().nullable().optional(),
+  department: z.string().nullable().optional(),
+  external: z.boolean().optional(),
+  sourceKind: z.enum(['invite_link', 'public_address']).optional(),
+  inviterName: z.string().nullable().optional(),
+  note: z.string().nullable().optional(),
+  createdAt: z.string(),
+  expiresAt: z.string().nullable().optional(),
+});
+
+const joinRequestPageSchema = z.object({
+  requests: z.array(joinRequestItemSchema),
+  hasMore: z.boolean().optional(),
+  nextBefore: z.string().nullable().optional(),
+});
+
+function parseJoinRequestPage(room: string, value: unknown): ChatJoinRequestPage {
+  const parsed = joinRequestPageSchema.safeParse(value);
+  if (!parsed.success) throw new Error('CHAT_RESPONSE_INVALID');
+  const requests: ChatJoinRequestItem[] = parsed.data.requests.map(item => ({
+    id: item.id,
+    groupId: item.groupId ?? room,
+    status: item.status,
+    actorId: item.actorId,
+    displayName: item.displayName,
+    ...(item.avatarUrl !== undefined ? { avatarUrl: item.avatarUrl } : {}),
+    ...(item.orgName !== undefined ? { orgName: item.orgName } : {}),
+    ...(item.department !== undefined ? { department: item.department } : {}),
+    ...(item.external === true ? { external: true } : {}),
+    sourceKind: item.sourceKind ?? 'invite_link',
+    ...(item.inviterName !== undefined ? { inviterName: item.inviterName } : {}),
+    ...(item.note !== undefined ? { note: item.note } : {}),
+    createdAt: item.createdAt,
+    ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
+  }));
+  return {
+    requests,
+    hasMore: parsed.data.hasMore === true,
+    nextBefore: parsed.data.nextBefore ?? null,
+  };
+}
+
 const memberJoinedTrigger = z.object({ type: z.literal('member.joined'), messageId: id, actorId: id,
   displayName: z.string().min(1).refine(value => value.trim().length > 0) }).strict();
 type ExecutionContext = { kind: 'message' } | { kind: 'member.joined'; trigger: z.infer<typeof memberJoinedTrigger> };
@@ -338,6 +391,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let selfId = '';
   let supportsDissolve = false;
   let supportsListRemoval = false;
+  let supportsJoinControl = false;
+  let groupJoinControlReadOnly = false;
   let supportsMemberAvatar = false;
   let supportsGroupThreadIndex = false;
   let threadListRetryAt = 0;
@@ -533,7 +588,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     authRefreshPromise = refresh().finally(() => { authRefreshPromise = undefined; });
     return authRefreshPromise;
   }
-  function api<T>(route: string, method = 'GET', data?: unknown, actorId?: string, retried = false, successStatus?: number): Promise<T> {
+  function api<T>(route: string, method = 'GET', data?: unknown, actorId?: string, retried = false, successStatus?: number, transportRetried = false): Promise<T> {
     if (!current()) return Promise.reject(new Error('OWNER_CHANGED'));
     if (!config.baseUrl) return Promise.reject(new Error('CHAT_ENDPOINT_UNAVAILABLE'));
     const url = new URL(`${config.baseUrl}/v1${route}`);
@@ -541,48 +596,38 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const token = getAccessToken();
     if (!token) return Promise.reject(new Error('AUTH_REQUIRED'));
     const started = Date.now();
-    return new Promise<T>((resolve, reject) => {
-      const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
-        method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
-          ...(actorId ? { 'X-Chat-Actor': actorId } : {}) }, timeout: 15000,
-      }, res => {
-        const chunks: Buffer[] = []; let size = 0;
-        res.on('data', (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > 8 * 1024 * 1024) res.destroy(new Error('RESPONSE_TOO_LARGE'));
-          else chunks.push(chunk);
-        });
-        res.on('error', reject);
-        res.on('end', async () => {
-          try {
-            if (!current()) throw new Error('OWNER_CHANGED');
-            if ((res.statusCode ?? 500) >= 300 && (res.statusCode ?? 500) < 400) throw new Error('CHAT_REDIRECT_REFUSED');
-            const status = res.statusCode ?? 500;
-            const retryAt = status === 429 ? retryAfterDeadline({ headers: {
-              get: name => { const header = res.headers[name.toLowerCase()]; return typeof header === 'string' ? header : null; },
-            } }) : undefined;
-            let value;
-            try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-            catch {
-              // Older servers may return a non-JSON 404 for an unknown route.
-              if (successStatus && status >= 400) throw new ChatResponseError('REQUEST_FAILED', status, retryAt);
-              if (successStatus) throw new Error('CHAT_RESPONSE_INVALID');
-              throw new ChatResponseError('INVALID_CHAT_RESPONSE', status >= 400 ? status : 502, retryAt);
-            }
-            const code = typeof value?.error?.code === 'string' ? value.error.code : 'REQUEST_FAILED';
-            if (res.statusCode === 401 && !retried && CHAT_REFRESHABLE_ERROR_CODES.has(code)) {
-              if (await refreshRejectedToken(token) && current()) { resolve(api<T>(route, method, data, actorId, true, successStatus)); return; }
-            }
-            if (status >= 400) throw new ChatResponseError(code, status, retryAt, value?.error?.details);
-            if (successStatus && status !== successStatus) throw new Error('CHAT_RESPONSE_INVALID');
-            resolve(value);
-          } catch (error) { reject(error); }
-        });
-      });
-      req.on('timeout', () => req.destroy(new Error('REQUEST_TIMEOUT')));
-      req.on('error', reject);
-      req.end(data === undefined ? undefined : JSON.stringify(data));
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      'X-Chat-Desktop': '1',
+      'X-Chat-Join-Control': '1',
+      ...(actorId ? { 'X-Chat-Actor': actorId } : {}),
+    };
+    const body = data === undefined ? undefined : JSON.stringify(data);
+    return performChatHttpRequest({ url, method, headers, body }).then(async res => {
+      if (!current()) throw new Error('OWNER_CHANGED');
+      const status = res.status;
+      const retryAt = status === 429 ? retryAfterDeadline({ headers: res.headers }) : undefined;
+      let value;
+      try { value = JSON.parse(res.body.toString('utf8')); }
+      catch {
+        if (successStatus && status >= 400) throw new ChatResponseError('REQUEST_FAILED', status, retryAt);
+        if (successStatus) throw new Error('CHAT_RESPONSE_INVALID');
+        throw new ChatResponseError('INVALID_CHAT_RESPONSE', status >= 400 ? status : 502, retryAt);
+      }
+      const code = typeof value?.error?.code === 'string' ? value.error.code : 'REQUEST_FAILED';
+      if (status === 401 && !retried && CHAT_REFRESHABLE_ERROR_CODES.has(code)) {
+        if (await refreshRejectedToken(token) && current()) {
+          return api<T>(route, method, data, actorId, true, successStatus, transportRetried);
+        }
+      }
+      if (status >= 400) throw new ChatResponseError(code, status, retryAt, value?.error?.details);
+      if (successStatus && status !== successStatus) throw new Error('CHAT_RESPONSE_INVALID');
+      return value as T;
     }).catch(error => {
+      if (method === 'GET' && !transportRetried && current() && isTransientGetTransportReset(error)) {
+        return api<T>(route, method, data, actorId, retried, successStatus, true);
+      }
       const routeTemplate = route.split('?')[0].split('/').map(part =>
         ['conversations','media','complete','messages','plans','members','snapshot','bot-access','import','actors','me','executions'].includes(part) || !part ? part : ':id').join('/');
       const operation = data && typeof data === 'object' && 'operationId' in data ? data.operationId : null;
@@ -773,9 +818,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!current()) return;
       profiles = localProfiles;
       if (settings && cloudSync === previousSync) cloudSync = settings;
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
       supportsListRemoval = me.capabilities?.conversationListStateVersion === 1;
+      supportsJoinControl = me.capabilities?.groupJoinControl === 1;
+      groupJoinControlReadOnly = me.capabilities?.groupJoinControlReadOnly === 1;
       supportsMemberAvatar = me.capabilities?.groupMemberAvatar === 1;
       supportsGroupThreadIndex = me.capabilities?.groupThreadIndex === 1;
       groupDiscussionParity = me.capabilities?.groupDiscussionParity === 1;
@@ -1109,8 +1156,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     return room;
   }
   function managementActor(s: Snapshot) {
-    const eligible = s.members.filter(m => m.ownerActorId === selfId && m.state === 'joined' && ['owner', 'admin'].includes(m.role));
-    return (eligible.find(m => m.role === 'owner') ?? eligible.find(m => m.id === selfId) ?? eligible[0])?.id;
+    return chatGroupManagementActor(s.members, selfId);
   }
   function assertInvitable(actorId: string) {
     const actor = actors.find(a => a.id === actorId && a.kind === 'bot');
@@ -1414,7 +1460,23 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const lastView = last ? messageView(last, s.members) : null;
     // The sidebar never resolves shares: it names the sharer and never quotes the card's text.
     const lastIsShare = !!last && !!readBotGroupThreadShareCard(last);
-    return { serverBacked: true, reactionRevision: reactionRevisions.get(roomId)?.room ?? runtimeReactionRevision, reactionRevisions: { ...reactionRevisions.get(roomId)?.messages }, supportsGroupLeave: true, supportsDissolve, supportsListRemoval, supportsMemberAvatar, dissolvedAt: s.room.dissolved_at ?? null, migrationPending: [...upgradeErrors.keys()].some(source => upgradedGroups.get(source) === roomId), archived: s.room.archived, selfActorId: selfId, topic: s.room.topic, description: s.room.description, revision: s.room.revision, canInvite: !s.room.dissolved_at && s.members.some(m => m.ownerActorId === selfId && m.state === 'joined' && ['owner', 'admin'].includes(m.role)), canStopAll: singleSpeaker && !!managementActor(s), ...(singleSpeaker ? { singleSpeaker: true, supportsDivision: true } : {}), id: s.room.id, name: s.room.name, replyMode: s.room.response_mode, speakingMode: s.room.speaking_mode,
+    const joinVerification: BotGroupJoinVerification = s.room.join_verification === 'external_approval'
+      || s.room.join_verification === 'approval_required'
+      || s.room.join_verification === 'closed'
+      ? s.room.join_verification
+      : 'open';
+    const pendingJoinRequestCount = typeof s.room.pending_join_request_count === 'number'
+      && Number.isSafeInteger(s.room.pending_join_request_count)
+      && s.room.pending_join_request_count >= 0
+      ? s.room.pending_join_request_count
+      : undefined;
+    return { serverBacked: true,
+      ...(supportsJoinControl && (!groupJoinControlReadOnly || joinVerification !== 'open') ? {
+        supportsJoinControl: true, joinVerification,
+        ...(groupJoinControlReadOnly ? { groupJoinControlReadOnly: true } : {}),
+        ...(pendingJoinRequestCount !== undefined ? { pendingJoinRequestCount } : {}),
+      } : {}),
+      reactionRevision: reactionRevisions.get(roomId)?.room ?? runtimeReactionRevision, reactionRevisions: { ...reactionRevisions.get(roomId)?.messages }, supportsGroupLeave: true, supportsDissolve, supportsListRemoval, supportsMemberAvatar, dissolvedAt: s.room.dissolved_at ?? null, migrationPending: [...upgradeErrors.keys()].some(source => upgradedGroups.get(source) === roomId), archived: s.room.archived, selfActorId: selfId, topic: s.room.topic, description: s.room.description, revision: s.room.revision, canInvite: !s.room.dissolved_at && s.members.some(m => m.ownerActorId === selfId && m.state === 'joined' && ['owner', 'admin'].includes(m.role)), canStopAll: singleSpeaker && !!managementActor(s), ...(singleSpeaker ? { singleSpeaker: true, supportsDivision: true } : {}), id: s.room.id, name: s.room.name, replyMode: s.room.response_mode, speakingMode: s.room.speaking_mode,
       members: s.members.filter(m => m.state === 'joined').map(m => {
         const p = localBot(m.id);
         return { botId: p?.id ?? m.id, actorId: m.id, actorKind: m.kind, isSelf: m.id === selfId,
@@ -2439,7 +2501,22 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   const inviteExpiry = z.string().refine(value => Number.isFinite(Date.parse(value))).nullable();
   const inviteFields = { expiresAt: inviteExpiry, reusable: z.boolean().optional() };
   const validInvite = (value: { expiresAt: string | null; reusable?: boolean }) => value.expiresAt !== null || value.reusable === true;
-  const invitePreview = z.object({ groupId: id, name: z.string(), inviterName: z.string(), ...inviteFields, joined: z.boolean() }).refine(validInvite);
+  const pendingRequestSummary = z.object({
+    id: z.string().min(1),
+    status: z.literal('pending'),
+    note: z.string().nullable().optional(),
+    createdAt: z.string(),
+    expiresAt: inviteExpiry,
+  });
+  const previewJoinFields = {
+    joinScope: z.enum(['any', 'org_only']).optional(),
+    joinVerification: z.enum(['open', 'external_approval', 'approval_required', 'closed']).optional(),
+    requiresApproval: z.boolean().optional(),
+    orgName: z.string().nullable().optional(),
+    externalNotice: z.boolean().optional(),
+    pendingRequest: pendingRequestSummary.nullable().optional(),
+  };
+  const invitePreview = z.object({ groupId: id, name: z.string(), inviterName: z.string(), ...inviteFields, joined: z.boolean(), ...previewJoinFields }).refine(validInvite);
   function inviteResponse<T>(schema: z.ZodType<T>, value: unknown): T {
     const parsed = schema.safeParse(value);
     if (!parsed.success) throw new Error('CHAT_RESPONSE_INVALID');
@@ -2460,7 +2537,20 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const groupId = id.parse(input.groupId);
       const actorAction = z.object({ actorId: id });
       const action = z.discriminatedUnion('type', [
-        z.object({ type: z.literal('update'), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
+        z.object({
+          type: z.literal('listJoinRequests'),
+          status: z.literal('pending').optional(),
+          before: z.string().max(128).optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+        }).strict(),
+        z.object({ type: z.literal('withdrawJoinRequest') }).strict(),
+        z.object({
+          type: z.literal('decideJoinRequest'),
+          requestId: id,
+          decision: z.enum(['approve', 'reject', 'reject_and_ban']),
+          reason: z.string().max(BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS).optional(),
+        }).strict(),
+        z.object({ type: z.literal('update'), joinVerification: z.enum(['open', 'external_approval', 'approval_required', 'closed']).optional(), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
         actorAction.extend({ type: z.literal('avatar'), avatar: z.discriminatedUnion('type', [
           z.object({ type: z.literal('keep') }).strict(), z.object({ type: z.literal('reset') }).strict(),
           z.object({ type: z.literal('set'), data: z.instanceof(Uint8Array), mimeType: z.string() }).strict(),
@@ -2473,6 +2563,13 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         z.object({ type: z.literal('dissolve'), expectedRevision: z.number().int().positive() }).strict(),
         z.object({ type: z.literal('archive'), archived: z.boolean(), expectedRevision: z.number().int().positive() }).strict(),
       ]).parse(input.action);
+      // Applicants are not members yet. Withdrawal uses only their own account.
+      if (action.type === 'withdrawJoinRequest') {
+        await ensureRegistered();
+        if (!supportsJoinControl) throw new Error('CHAT_UNAVAILABLE');
+        await api(`/conversations/${groupId}/join-requests/mine`, 'DELETE', { operationId: randomUUID() });
+        return {};
+      }
       if (action.type === 'botAccess') {
         // The authorization bridge may briefly be busy before a snapshot or write.
         // A single replay must preserve both the confirmed revision and the operation id.
@@ -2494,6 +2591,32 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         }
       }
       const target = await resolveGroup(groupId);
+      if (action.type === 'listJoinRequests') {
+        if (!supportsJoinControl) throw new Error('CHAT_UNAVAILABLE');
+        const s = await groupSnapshot(target);
+        const actorId = managementActor(s);
+        if (!actorId) throw new Error('ROLE_REQUIRED');
+        const query = new URLSearchParams();
+        query.set('status', action.status ?? 'pending');
+        if (action.before) query.set('before', action.before);
+        if (action.limit !== undefined) query.set('limit', String(action.limit));
+        const raw = await api<unknown>(`/conversations/${target}/join-requests?${query}`, 'GET', undefined, actorId);
+        return { joinRequests: parseJoinRequestPage(target, raw) };
+      }
+      if (action.type === 'decideJoinRequest') {
+        if (!supportsJoinControl) throw new Error('CHAT_UNAVAILABLE');
+        const s = await groupSnapshot(target);
+        const actorId = managementActor(s);
+        if (!actorId) throw new Error('ROLE_REQUIRED');
+        const reason = normalizeBotGroupJoinNote(action.reason, BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS);
+        await api(`/conversations/${target}/join-requests/${action.requestId}/decide`, 'POST', {
+          operationId: randomUUID(),
+          decision: action.decision,
+          ...(reason ? { reason } : {}),
+        }, actorId);
+        changed(target); return {};
+      }
+      if (action.type === 'update' && action.joinVerification !== undefined && (!supportsJoinControl || groupJoinControlReadOnly)) throw new Error('CHAT_UNAVAILABLE');
       if (action.type === 'avatar') {
         if (!supportsMemberAvatar) throw new Error('CHAT_UNAVAILABLE');
         const snapshot = await groupSnapshot(target);
@@ -2756,8 +2879,20 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     }),
     previewInvite: input => result(async () => inviteResponse(invitePreview, await api('/invite-links/preview', 'POST', { token: inviteToken(input.link) }, undefined, false, 200))),
     acceptInvite: input => result(async () => {
-      const room = await api<{ groupId: string }>('/invite-links/accept', 'POST', { token: inviteToken(input.link), operationId: operationId.parse(input.clientId) });
-      rooms.delete(room.groupId); subscribe(room.groupId); changed(room.groupId); return room;
+      const opId = operationId.parse(input.clientId);
+      const mode = input.mode === 'request' ? 'request' : 'accept';
+      const note = normalizeBotGroupJoinNote(input.note, BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS);
+      const token = inviteToken(input.link);
+      const room = inviteResponse(z.object({
+        groupId: id, status: z.enum(['pending', 'joined']).optional(), requestId: id.optional(), expiresAt: inviteExpiry.optional(),
+      }), mode === 'request'
+        ? await api('/invite-links/request', 'POST', { token, operationId: opId, ...(note ? { note } : {}) })
+        : await api('/invite-links/accept', 'POST', { token, operationId: opId }));
+      if (mode === 'request' && !room.status) throw new Error('CHAT_RESPONSE_INVALID');
+      if (room.status !== 'pending') {
+        rooms.delete(room.groupId); subscribe(room.groupId); changed(room.groupId);
+      }
+      return room;
     }),
   };
   /**

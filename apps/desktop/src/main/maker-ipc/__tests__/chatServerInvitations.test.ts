@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ download: vi.fn(), packaged: true, urls: [] as string[], wsUrls: [] as string[], exists: vi.fn(), config: '', handle: vi.fn(), refresh: vi.fn(async () => true), profiles: [] as unknown[], sockets: [] as import('ws').WebSocket[] }));
 vi.mock('../../authManager.js', () => ({ getAccessToken: () => 'isolated-test-token', refresh: fixture.refresh }));
-vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => 'https://chat.cindy.app' }));
+vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => 'https://chat.olume.invalid' }));
 vi.mock('../chatServerMedia.js', () => ({ createChatMedia: () => ({ upload: vi.fn(async () => []), download: fixture.download }) }));
 vi.mock('../chatServerWorkspaces.js', () => ({ chatServerWorkspaces: () => ({ read: () => null, save: vi.fn() }) }));
 vi.mock('../chatMigrationReceipts.js', () => ({ chatMigrationReceipts: () => ({ read: () => null, save: vi.fn() }) }));
@@ -65,7 +65,7 @@ describe('Chat Server invitation contract', () => {
       if (route.endsWith('/invite-links/revoke')) return { body: { revoked: true } };
       return { body: [] };
     });
-    service = withChatServer({ dispose: vi.fn() } as unknown as BotGroupChatService, {} as BotGroupChatServiceDeps);
+    service = withChatServer({ dispose: vi.fn(), listGroups: async () => ({ ok: true, groups: [] }) } as unknown as BotGroupChatService, {} as BotGroupChatServiceDeps);
   });
   afterEach(() => { service.dispose(); vi.clearAllMocks(); });
   it.each([[null, true], ['2026-10-10T12:00:00.000Z', false], ['2026-10-10T12:00:00.000Z', undefined]] as const)('preserves expiry %s / reusable %s across creation and preview', async (value, reuse) => {
@@ -94,7 +94,7 @@ describe('Chat Server invitation contract', () => {
     expect(fixture.handle).toHaveBeenCalledWith('/invite-links/preview', 'POST', { token }, expect.anything());
     expect(fixture.handle).toHaveBeenCalledWith('/invite-links/accept', 'POST', { token, operationId: clientId }, expect.anything());
     // The link's host is never a request target, and the token never enters a URL.
-    expect(fixture.urls.every(url => url.startsWith('https://chat.cindy.app/'))).toBe(true);
+    expect(fixture.urls.every(url => url.startsWith('https://chat.olume.invalid/'))).toBe(true);
     expect(fixture.urls.some(url => url.includes(token))).toBe(false);
   });
   it.each([
@@ -190,6 +190,81 @@ describe('Chat Server invitation contract', () => {
   it('returns a sanitized failure for malformed invite responses', async () => {
     fixture.handle.mockResolvedValue({ raw: 'not-json-containing-an-invitation-token' });
     expect(await service.chatServer!.previewInvite({ link })).toEqual({ ok: false, errorCode: 'CHAT_RESPONSE_INVALID' });
+  });
+
+  it('sends X-Chat-Join-Control header, submits join requests, and manages join requests', async () => {
+    const requestId = '50000000-0000-4000-8000-000000000001';
+    const requestItem = {
+      id: requestId,
+      groupId,
+      status: 'pending',
+      actorId: '60000000-0000-4000-8000-000000000001',
+      displayName: 'Guest',
+      external: true,
+      sourceKind: 'invite_link',
+      note: 'Need access',
+      createdAt: '2026-12-16T09:00:00.000Z',
+    };
+    fixture.handle.mockImplementation(route => {
+      if (route === '/me') return { body: { actor: { id: selfId }, capabilities: { groupJoinControl: 1 } } };
+      if (route.endsWith('/snapshot')) return { body: { room: { id: groupId, kind: 'group', dissolved_at: null }, members, cursor: '0' } };
+      if (route === '/invite-links/request') return { body: { groupId, status: 'pending', requestId, expiresAt: '2026-12-23T09:00:00.000Z' } };
+      if (route.startsWith(`/conversations/${groupId}/join-requests?`)) return { body: { requests: [requestItem], hasMore: false, nextBefore: null } };
+      if (route === `/conversations/${groupId}/join-requests/${requestId}/decide`) return { body: { status: 'approved', room: { id: groupId } } };
+      if (route === `/conversations/${groupId}/join-requests/mine`) return { body: { status: 'withdrawn' } };
+      return { body: [] };
+    });
+
+    const requested = await service.chatServer!.acceptInvite({ link, clientId, mode: 'request', note: 'Need access' });
+    expect(requested).toEqual({ ok: true, groupId, status: 'pending', requestId, expiresAt: '2026-12-23T09:00:00.000Z' });
+    expect(fixture.handle).toHaveBeenCalledWith(
+      '/invite-links/request',
+      'POST',
+      { token, operationId: clientId, note: 'Need access' },
+      expect.objectContaining({ 'X-Chat-Join-Control': '1' }),
+    );
+
+    const listed = await service.chatServer!.manage({ groupId, action: { type: 'listJoinRequests', status: 'pending', limit: 20 } });
+    expect(listed).toEqual({ ok: true, joinRequests: { requests: [requestItem], hasMore: false, nextBefore: null } });
+
+    const decided = await service.chatServer!.manage({ groupId, action: { type: 'decideJoinRequest', requestId, decision: 'approve' } });
+    expect(decided).toEqual({ ok: true });
+    expect(fixture.handle).toHaveBeenCalledWith(
+      `/conversations/${groupId}/join-requests/${requestId}/decide`,
+      'POST',
+      expect.objectContaining({ decision: 'approve' }),
+      expect.objectContaining({ 'X-Chat-Actor': selfId, 'X-Chat-Join-Control': '1' }),
+    );
+
+    const withdrawn = await service.chatServer!.manage({ groupId, action: { type: 'withdrawJoinRequest' } });
+    expect(withdrawn).toEqual({ ok: true });
+    expect(fixture.handle).toHaveBeenCalledWith(
+      `/conversations/${groupId}/join-requests/mine`,
+      'DELETE',
+      expect.objectContaining({ operationId: expect.any(String) }),
+      expect.objectContaining({ 'X-Chat-Join-Control': '1' }),
+    );
+  });
+
+  it('does not replay a join application after a transport reset', async () => {
+    fixture.handle.mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+    expect((await service.chatServer!.acceptInvite({ link, clientId, mode: 'request' })).ok).toBe(false);
+    expect(fixture.handle).toHaveBeenCalledOnce();
+  });
+
+  it('does not treat a missing application status as a successful join', async () => {
+    fixture.handle.mockResolvedValueOnce({ body: { groupId } });
+    expect(await service.chatServer!.acceptInvite({ link, clientId, mode: 'request' }))
+      .toEqual({ ok: false, errorCode: 'CHAT_RESPONSE_INVALID' });
+  });
+
+  it('rejects a policy write without forwarding it in compatibility mode', async () => {
+    fixture.handle.mockImplementation(route => route === '/me'
+      ? { body: { actor: { id: selfId }, capabilities: { groupJoinControl: 1, groupJoinControlReadOnly: 1 } } }
+      : { body: [] });
+    expect(await service.chatServer!.manage({ groupId, action: { type: 'update', name: 'Test', topic: '',
+      description: '', expectedRevision: 1, joinVerification: 'open' } })).toEqual({ ok: false, errorCode: 'CHAT_UNAVAILABLE' });
+    expect(fixture.handle.mock.calls.some(([, method]) => method === 'PATCH')).toBe(false);
   });
 
 });
