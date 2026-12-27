@@ -166,6 +166,70 @@ describe('Chat Server result delivery and refresh', () => {
     if (route.includes('/messages?') || route.endsWith('/executions') || route.includes('/execution-failures?') || route.includes('/plans')) return { body: [] };
     return { body: {} };
   }
+  it('isolates 429 SLOWMODE_LIMITED from global rate-limit retry and surfaces TOPIC_LOCKED on thread replies', async () => {
+    const ownerId = '70000000-0000-4000-8000-0000000000b1';
+    const rootMsgId = execution.source_message_id;
+    const makeMember = (id: string, kind: 'human' | 'bot', name: string, role: 'owner' | 'admin' | 'member', ownerActorId = id) => ({
+      id, kind, name, state: 'joined', role, displayName: name, avatar: null, nickname: null,
+      ownerActorId, ownerName: name, guestAccess: 'chat', accessRevision: 1,
+    });
+    const makeMessage = (id: string, seq: number, authorId: string, extra: Record<string, unknown> = {}) => ({
+      id, seq: String(seq), authorId, origin: 'user', deleted: false, threadRootId: null,
+      createdAt: new Date(Date.UTC(2026, 9, 4, 0, seq)).toISOString(),
+      author: { kind: authorId === botId ? 'bot' : 'human', name: authorId },
+      content: [{ type: 'text', text: `body ${id}` }], ...extra,
+    });
+    const members = [makeMember(selfId, 'human', 'MemberSelf', 'member')];
+    const topicRoom = { ...room(roomId), chat_mode: 'topic', slowmode_seconds: 30, topic_post_slowmode_seconds: 300 };
+    const rootMsg = makeMessage(rootMsgId, 1, ownerId, { locked: true });
+    let postCalls = 0;
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route === '/me') return { body: { actor: { id: selfId, kind: 'human' }, capabilities: { groupTopicMode: 1, groupSlowmode: 1, groupTopicLock: 1 } } };
+      if (route === '/conversations?limit=100') return { body: [topicRoom] };
+      if (route.endsWith('/snapshot')) return { body: { room: topicRoom, members, messages: [rootMsg], cursor: '1' } };
+      if (route.endsWith('/members')) return { body: members };
+      if (route === `/conversations/${roomId}/messages` && method === 'POST') {
+        postCalls += 1;
+        if ((body as { threadRootId?: string })?.threadRootId) {
+          return { status: 409, body: { error: { code: 'TOPIC_LOCKED', message: 'locked' } } };
+        }
+        return {
+          status: 429,
+          headers: { 'retry-after': '42' },
+          body: { error: { code: 'SLOWMODE_LIMITED', details: { retryAfterMs: 42_000, scope: 'topic_post' } } },
+        };
+      }
+      return response(route);
+    });
+    await service.chatServer!.refreshProfile();
+    expect(await service.getGroup(roomId)).toMatchObject({
+      ok: true, group: { chatMode: 'topic', supportsSlowmode: true, slowmodeSeconds: 30, topicPostSlowmodeSeconds: 300 },
+    });
+
+    const slowmodeResult = await service.sendMessage({
+      groupId: roomId,
+      text: 'Too fast topic',
+      mentions: { all: false, botIds: [] },
+      clientId: 'client-slowmode-1',
+    });
+    expect(postCalls).toBe(1);
+    expect(slowmodeResult).toMatchObject({
+      ok: false,
+      errorCode: 'SLOWMODE_LIMITED',
+      retryAfterMs: 42_000,
+      slowmodeScope: 'topic_post',
+    });
+
+    const lockedReply = await service.chatServer!.reply({
+      groupId: roomId,
+      rootId: rootMsgId,
+      text: 'Replying to locked topic',
+      clientId: 'client-locked-1',
+      mentions: { all: false, botIds: [] },
+    });
+    expect(lockedReply).toMatchObject({ ok: false, errorCode: 'TOPIC_LOCKED' });
+  });
+
   it('keeps the displayed talk execution identity across a refreshed plan revision', async () => {
     const planId = '60000000-0000-4000-8000-000000000001';
     const plan = { id: planId, revision: 4, kind: 'talk', source_message_id: execution.source_message_id,

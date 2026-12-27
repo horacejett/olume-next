@@ -49,6 +49,8 @@ import type {
 } from '../../../shared/botGroupChat';
 import { toBotGroupAttachmentInputs } from './botGroupAttachments';
 import type { BotGroupTrackedMention } from './botGroupMentions';
+import type { BotGroupSlowmodeScope } from '../../../shared/botGroupChat';
+import { clearBotGroupSlowmodeCooldown, recordBotGroupSlowmodeLimit, recordBotGroupSlowmodeSent } from './botGroupSlowmode';
 import { botGroupErrorKey } from './botGroupPresentation';
 import { botGroupApi, getBotGroupListSnapshot, subscribeBotGroups } from './botGroupStore';
 
@@ -59,6 +61,7 @@ export type BotGroupOutboxSendInput = Omit<BotGroupSendInput, 'attachments'>;
 
 /** What the composer hands over when the user presses send. */
 export interface BotGroupOutboxDraft {
+  slowmodeScope?: BotGroupSlowmodeScope;
   /** Sent unchanged on every (re)try; `groupId` and `clientId` identify the entry. */
   input: BotGroupOutboxSendInput;
   /** Same-attempt identity from `botGroupSendSignature`: a changed field means a new clientId. */
@@ -125,6 +128,9 @@ const CLAIMED_LIMIT = 64;
  * invalid fields or files): only 编辑 can change the outcome, so 重试 is not offered.
  */
 const CONTENT_REFUSALS: ReadonlySet<BotGroupErrorCode> = new Set([
+  'SLOWMODE_LIMITED',
+  'TOPIC_LOCKED',
+  'TOPIC_POST_FORBIDDEN',
   'QUOTE_UNAVAILABLE',
   'MENTION_UNAVAILABLE',
   'INVALID_PARAMS',
@@ -203,6 +209,7 @@ function ensureOwner(): void {
   generation += 1;
   // The previous account's queued and failed sends go with it; one being submitted settles itself.
   for (const [groupId, group] of groups) releaseUnsubmitted(groupId, group.entries);
+  clearBotGroupSlowmodeCooldown();
   groups.clear();
   preparing.clear();
   protectHeldMedia();
@@ -383,10 +390,16 @@ async function submitOwned(
       if (!result.ok) releaseStaged(files);
       return;
     }
+    const mainScope = entry.slowmodeScope ?? (getBotGroupListSnapshot().groups.find(item => item.id === groupId)?.chatMode === 'topic' ? 'topic_post' : 'message');
     if (result.ok) {
+      recordBotGroupSlowmodeSent(groupId, mainScope);
       group.claimed = [...group.claimed, result.messageId].slice(-CLAIMED_LIMIT);
       update(groupId, clientId, { status: 'sent', messageId: result.messageId, receiptTick: ++tick, baseline: undefined });
       return;
+    }
+    if (result.errorCode === 'SLOWMODE_LIMITED') {
+      const retryAt = result.retryAt ?? (result.retryAfterMs ? Date.now() + result.retryAfterMs : Date.now() + 5_000);
+      recordBotGroupSlowmodeLimit(groupId, result.slowmodeScope ?? mainScope, retryAt);
     }
     // An original that is no longer available is not put back with the draft.
     if (result.errorCode === 'QUOTE_UNAVAILABLE') update(groupId, clientId, { quote: null });
@@ -515,6 +528,7 @@ function botGroupLocalAttachmentsSettled(
  * never reached a message go too; the draft no longer lists them, so nothing else would.
  */
 export function discardBotGroupOutbox(groupId: string): void {
+  clearBotGroupSlowmodeCooldown(groupId);
   ensureOwner();
   const group = groups.get(groupId);
   if (!group) return;
@@ -706,6 +720,7 @@ export function useBotGroupOutbox(groupId: string): readonly BotGroupOutboxEntry
 export function resetBotGroupOutboxForTests(): void {
   generation += 1;
   account = getDataOwnerGeneration().dataOwnerId;
+  clearBotGroupSlowmodeCooldown();
   groups.clear();
   preparing.clear();
   verifying.clear();

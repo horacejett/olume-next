@@ -11173,6 +11173,10 @@
         "label": "Mention a BOT"
       },
       "composer": {
+        "slowmodeActive": "Slowmode: 1 message every {{duration}}",
+        "slowmodeTopicActive": "Slowmode: 1 new topic every {{duration}}",
+        "slowmodeCooldown": "Slowmode · wait {{duration}} to send",
+        "slowmodeTopicCooldown": "Slowmode · wait {{duration}} to start a topic",
         "label": "Group chat message",
         "placeholder": "Say something to the group. @ a BOT to have only them reply…",
         "noMembers": "No BOTs here can reply right now. Add one in group settings.",
@@ -11298,6 +11302,10 @@
         "autoContinueSaveFailed": "Couldn’t save step handoffs. Try again."
       },
       "errors": {
+        "topicPostForbidden": "Only the group owner and admins can start new topics.",
+        "slowmodeLimited": "Slowmode is active. Wait for the cooldown before sending again.",
+        "topicLocked": "This topic is locked and no longer accepts replies.",
+        "topicLockForbidden": "Only the group owner or admins can lock or unlock topics.",
         "memberLimit": "A group chat needs 2–6 BOTs",
         "memberUnavailable": "One of these BOTs is unavailable. Choose another and try again.",
         "mentionUnavailable": "A mentioned member is no longer available. Choose who to mention before sending again.",
@@ -11518,6 +11526,10 @@
         "copyFailed": "Could not copy. Select the link and copy it manually.",
         "createDescription": "Choose BOTs, or create the group first and invite people to join.",
         "settings": {
+          "slowmodeOff": "Off",
+          "slowmodeSeconds": "{{count}}s",
+          "slowmodeMinutes": "{{count}}m",
+          "slowmodeHours": "{{count}}h",
           "joinRequestsTitle": "Join requests",
           "joinRequestsEmpty": "No pending join requests.",
           "joinRequestApprove": "Approve",

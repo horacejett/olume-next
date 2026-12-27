@@ -23,6 +23,7 @@ import { resolveBotGroupQuote } from '../../../shared/botGroupChat';
 import { botGroupThreadDraftKey, refreshPendingBotGroupAttachments } from './botGroupAttachments';
 import { refreshBotGroups } from './botGroupStore';
 import { mergeBotGroupMessages, projectBotGroupExecutionFailures } from './botGroupPresentation';
+import { activeBotGroupSlowmodeSeconds } from '../../../shared/botGroupChat';
 import { BotGroupComposer, type BotGroupOutgoingMessage, type BotGroupSendOutcome } from './BotGroupComposer';
 import { BotGroupTimelineItem } from './BotGroupTimelineItem';
 import {
@@ -326,6 +327,10 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
     if (pendingMatches.size === 0) return;
     setPendingSends((previous) => previous.filter((send) => !pendingMatches.has(send.clientId)));
   }, [pendingMatches]);
+  const selfViewer = group.members.find(member => member.isSelf || (group.selfActorId && member.actorId === group.selfActorId));
+  const replySlowmode = activeBotGroupSlowmodeSeconds({
+    ...group, threadRootId: rootId, viewerRole: selfViewer?.role, viewerActorKind: selfViewer?.actorKind,
+  });
   const replyRows = useMemo<BotGroupTimelineMessage[]>(
     () => [...realReplies, ...pendingSends.filter((send) => !pendingMatches.has(send.clientId)).map(pendingBotGroupMessage)],
     [realReplies, pendingSends, pendingMatches],
@@ -548,6 +553,10 @@ export function ChatThreadPanel({ group, rootId, quoteSources = group.messages, 
             <BotGroupComposer
               mode="thread"
               groupId={group.id}
+              slowmodeSeconds={replySlowmode}
+              slowmodeScope="message"
+              slowmodeSelfLastSentAt={replySlowmode > 0 ? realReplies.reduce((latest, row) =>
+                !row.deleted && row.isSelf && row.kind === 'message' ? Math.max(latest, row.createdAt) : latest, 0) : null}
               draftKey={botGroupThreadDraftKey(group.id, rootId)}
               members={members}
               running={false}

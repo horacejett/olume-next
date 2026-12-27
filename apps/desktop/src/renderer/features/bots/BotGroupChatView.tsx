@@ -62,6 +62,7 @@ import { botGroupQuoteFromMessage, isBotGroupMessageQuotable, resolveBotGroupQuo
 import { useRegisterContentHeader } from '../feature-context';
 import { BotGroupAvatarStack } from './BotGroupAvatars';
 import { botGroupAttachmentScope, refreshPendingBotGroupAttachments } from './botGroupAttachments';
+import { activeBotGroupSlowmodeSeconds, resolveBotGroupSlowmodeScope } from '../../../shared/botGroupChat';
 import { BotGroupComposer } from './BotGroupComposer';
 import { BotGroupThreadHint } from './BotGroupThreadHint';
 import { ChatThreadDirectory } from './ChatThreadDirectory';
@@ -1106,6 +1107,26 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const continueId = continuableRoundEndId(realMessages, group.round);
   const pendingFor = (planId: string | null) =>
     planId && planPending?.planId === planId ? planPending.action : null;
+  const selfViewer = group.members.find(member => member.isSelf || (group.selfActorId && member.actorId === group.selfActorId));
+  const mainSlowmodeScope = resolveBotGroupSlowmodeScope({ chatMode: group.chatMode, threadRootId: null });
+  const mainSlowmodeSeconds = activeBotGroupSlowmodeSeconds({
+    supportsSlowmode: group.supportsSlowmode,
+    chatMode: group.chatMode,
+    threadRootId: null,
+    slowmodeSeconds: group.slowmodeSeconds,
+    topicPostSlowmodeSeconds: group.topicPostSlowmodeSeconds,
+    viewerRole: selfViewer?.role ?? null,
+    viewerActorKind: selfViewer?.actorKind ?? null,
+  });
+  const mainSelfLastSentAt = (() => {
+    if (mainSlowmodeSeconds <= 0) return null;
+    let latest = 0;
+    for (const message of realMessages) {
+      if (message.deleted || !message.isSelf || message.kind !== 'message' || message.threadRootId) continue;
+      if (message.createdAt > latest) latest = message.createdAt;
+    }
+    return latest || null;
+  })();
   const canQuote = !!group.serverBacked && !group.archived && !group.dissolvedAt;
   const enterAfter = enterAfterRef.current;
 
@@ -1266,6 +1287,9 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
       {sharing ? <ShareSelectionBar sessionId={shareScope} barWidth="100%"
         getContentWidth={() => contentRef.current?.querySelector('article')?.getBoundingClientRect().width ?? 760} /> : group.archived || group.dissolvedAt ? <p className="border-t border-[var(--border-default)] p-4 text-center text-13 text-[var(--text-tertiary)]">{t(group.dissolvedAt ? 'bots.groupChat.lifecycle.dissolved' : 'bots.groupChat.server.settings.archived')}</p> : <BotGroupComposer
         groupId={group.id}
+        slowmodeSeconds={mainSlowmodeSeconds}
+        slowmodeScope={mainSlowmodeScope}
+        slowmodeSelfLastSentAt={mainSelfLastSentAt}
         draftKey={attachmentScope}
         members={group.members}
         running={running}

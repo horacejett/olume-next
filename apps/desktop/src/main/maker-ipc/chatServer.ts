@@ -1,4 +1,4 @@
-import { canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
+import { normalizeBotGroupSlowmodeSeconds, canStopBotGroupPlan, canStopBotGroupWork } from '../../shared/botGroupChat.js';
 import { createOthersReadOverlay, isReadByOthers, parseReadReceiptFrame, type OthersReadEntries } from '@cindy/maker-shared/chat-read-receipts';
 import { createMessageReaders } from './chatServerMessageReaders.js';
 import { notificationPreview } from '../notificationPreview.js';
@@ -29,7 +29,7 @@ import { MIRROR_ATTACHMENT_MAX_BYTES } from '../companion-cloud/mirror.js';
 import { isTransientGetTransportReset, performChatHttpRequest } from './chatServerTransport.js';
 import { migrateLocalGroups, type ChatContentBlock } from './chatServerMigration.js';
 import { CHAT_REFRESHABLE_ERROR_CODES, ChatResponseError, chatErrorDiagnostic, chatGroupFailure, chatRetryDeadline, fileRefusedHere,
-  isPermanentAttachmentUploadError, missingGroupCode, recoverableAuth, retryableResponse } from './chatServerErrors.js';
+  isPermanentAttachmentUploadError, isSlowmodeLimitedError, missingGroupCode, readSlowmodeRetryInfo, recoverableAuth, retryableResponse } from './chatServerErrors.js';
 import { createChatMedia, type ChatUploadAttachment } from './chatServerMedia.js';
 import { prepareChatReplyFiles } from './chatServerReplyFiles.js';
 import { mergeChatReplyAttachments, trimGroupReplyText } from './chatServerReplyAttachments.js';
@@ -86,6 +86,7 @@ interface Message {
   mentions?: string[];
 }
 interface Room {
+  slowmode_seconds?: number; topic_post_slowmode_seconds?: number;
   member_invite_permission?: BotGroupInvitePermission; allow_member_invites?: boolean;
   avatar?: string | null;
   default_notification_scope?: 'all' | 'mentions';
@@ -411,6 +412,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let supportsNotificationSettings = false;
   let supportsMemberAvatar = false;
   let supportsGroupAvatar = false;
+  let supportsSlowmode = false;
   let supportsMessageReaders = false;
   const othersRead = createOthersReadOverlay();
   let supportsMemberInvites = false;
@@ -877,7 +879,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!current()) return;
       profiles = localProfiles;
       if (settings && cloudSync === previousSync) cloudSync = settings;
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupAvatar?: number; messageReaders?: number; groupMemberInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupAvatar?: number; messageReaders?: number; groupSlowmode?: number; groupMemberInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsOwnerTransferLeave = me.capabilities?.groupOwnerTransferLeave === 1;
       supportsDissolveHide = me.capabilities?.groupDissolveHide === 1;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
@@ -887,6 +889,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       supportsNotificationSettings = me.capabilities?.groupNotificationSettings === 1;
       supportsMemberAvatar = me.capabilities?.groupMemberAvatar === 1;
       supportsGroupAvatar = me.capabilities?.groupAvatar === 1;
+      supportsSlowmode = me.capabilities?.groupSlowmode === 1;
       supportsMessageReaders = me.capabilities?.messageReaders === 1;
       supportsMemberInvites = supportsJoinControl && !groupJoinControlReadOnly && me.capabilities?.groupMemberInvites === 1;
       supportsGroupThreadIndex = me.capabilities?.groupThreadIndex === 1;
@@ -1618,6 +1621,12 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       ...(supportsNotificationSettings && s.reads ? chatGroupNotificationPreference(s.room, mainRead) : {}),
       ...(unread ? { serverUnread: { count: Math.min(99, unread.length), mentioned: unread.some(m => isUnreadGroupMentionForSelf(m, selfId)) } } : {}),
       ...(supportsMessageReaders ? { supportsMessageReaders: true } : {}),
+      ...(s.room.chat_mode === 'topic' ? { chatMode: 'topic' as const } : {}),
+      ...(supportsSlowmode ? {
+        supportsSlowmode: true,
+        slowmodeSeconds: normalizeBotGroupSlowmodeSeconds(s.room.slowmode_seconds),
+        topicPostSlowmodeSeconds: normalizeBotGroupSlowmodeSeconds(s.room.topic_post_slowmode_seconds),
+      } : {}),
       ...(supportsGroupAvatar ? { supportsGroupAvatar: true, avatarUrl: botGroupPictureUrl(s.room.avatar) } : {}),
       ...(supportsMemberInvites ? { supportsMemberInvites: true, memberInvitePermission: memberPermission(s),
         allowMemberInvites: memberPermission(s) === 'all_members' } : {}),
@@ -2386,7 +2395,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let pollFailures = 0;
   /** The same backoff for the two-second poll and realtime-triggered claims (auth recovery rules). */
   function pollFailed(error: unknown) {
-    if (error instanceof ChatResponseError && (error.status === 401 || error.status === 429)) {
+    if (error instanceof ChatResponseError && (error.status === 401 || (error.status === 429 && !isSlowmodeLimitedError(error)))) {
       pollRetryAt = Math.max(Date.now() + CHAT_AUTH_RETRY_MS, error.retryAt ?? 0);
     } else if (!(error instanceof ChatResponseError) || error.status >= 500) {
       pollFailures += 1;
@@ -2654,7 +2663,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   }
   const result = async <T>(fn: () => Promise<T>) => {
     try { return { ok: true as const, ...await fn() }; }
-    catch (error) { return { ok: false as const, errorCode: error instanceof z.ZodError ? 'INVALID_INPUT' : error instanceof Error ? missingGroupCode(error.message) : 'REQUEST_FAILED' }; }
+    catch (error) { return { ok: false as const, errorCode: error instanceof z.ZodError ? 'INVALID_INPUT' : error instanceof Error ? missingGroupCode(error.message) : 'REQUEST_FAILED', ...readSlowmodeRetryInfo(error) }; }
   };
   // 裸口令、OLUME 原生链接或公开页面只提取口令，始终请求当前账号的 Chat Server。
   const inviteToken = (link: string) => z.string().regex(/^[A-Za-z0-9_-]{43}$/).parse(parseChatInvitationToken(link, DEEP_LINK_SCHEMES) ?? '');
@@ -3005,7 +3014,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         }
         return { ok: true, threads: projected, hasMore: page.hasMore === true, nextBefore };
       } catch (error) {
-        if (error instanceof ChatResponseError && error.status === 429) {
+        if (error instanceof ChatResponseError && error.status === 429 && !isSlowmodeLimitedError(error)) {
           threadListRetryAt = Math.max(threadListRetryAt, error.retryAt ?? Date.now() + 1000);
           return { ok: false, errorCode: 'RATE_LIMITED', retryAt: threadListRetryAt };
         }

@@ -185,6 +185,10 @@ export type BotGroupErrorVariant =
   | 'hostNotReady'
   | 'planOpen'
   | 'planClosed'
+  | 'topicPostForbidden'
+  | 'slowmodeLimited'
+  | 'topicLocked'
+  | 'topicLockForbidden'
   | 'quoteUnavailable';
 
 const ERROR_VARIANTS: ReadonlyMap<string, BotGroupErrorVariant> = new Map<BotGroupErrorCode, BotGroupErrorVariant>([
@@ -209,6 +213,10 @@ const ERROR_VARIANTS: ReadonlyMap<string, BotGroupErrorVariant> = new Map<BotGro
   ['HOST_NOT_READY', 'hostNotReady'],
   ['PLAN_OPEN', 'planOpen'],
   ['PLAN_CLOSED', 'planClosed'],
+  ['TOPIC_POST_FORBIDDEN', 'topicPostForbidden'],
+  ['SLOWMODE_LIMITED', 'slowmodeLimited'],
+  ['TOPIC_LOCKED', 'topicLocked'],
+  ['TOPIC_LOCK_FORBIDDEN', 'topicLockForbidden'],
   ['QUOTE_UNAVAILABLE', 'quoteUnavailable'],
 ]);
 

@@ -11138,6 +11138,10 @@
         "label": "點名 BOT"
       },
       "composer": {
+        "slowmodeActive": "慢速模式：每 {{duration}} 1 則",
+        "slowmodeTopicActive": "慢速模式：每 {{duration}} 可發 1 個新話題",
+        "slowmodeCooldown": "慢速模式 · 還需 {{duration}} 可發言",
+        "slowmodeTopicCooldown": "慢速模式 · 還需 {{duration}} 可發新話題",
         "label": "群聊訊息",
         "placeholder": "在群聊裡說點什麼，@ 某個 BOT 就只讓它回答…",
         "noMembers": "群聊裡暫時沒有能接話的 BOT，去群聊設定裡新增一位吧",
@@ -11263,6 +11267,10 @@
         "autoContinueSaveFailed": "分工交接沒能儲存，請再試一次"
       },
       "errors": {
+        "topicPostForbidden": "僅群主和管理員可以發布新話題。",
+        "slowmodeLimited": "目前已開啟慢速模式，冷卻結束後再傳送。",
+        "topicLocked": "此話題已鎖定，無法繼續回覆。",
+        "topicLockForbidden": "只有群主或管理員可以鎖定或解鎖話題。",
         "memberLimit": "一個群聊需要 2–6個 BOT",
         "memberUnavailable": "有 BOT 現在無法使用，換一位再試",
         "mentionUnavailable": "點名的成員已無法使用，請重新選擇後傳送",
@@ -11483,6 +11491,10 @@
         "copyFailed": "複製失敗，請選取連結手動複製。",
         "createDescription": "可以選擇 BOT，也可以先建立群組，再邀請朋友加入。",
         "settings": {
+          "slowmodeOff": "關閉",
+          "slowmodeSeconds": "{{count}} 秒",
+          "slowmodeMinutes": "{{count}} 分鐘",
+          "slowmodeHours": "{{count}} 小時",
           "joinRequestsTitle": "入群申請",
           "joinRequestsEmpty": "目前沒有待處理的入群申請。",
           "joinRequestApprove": "同意",

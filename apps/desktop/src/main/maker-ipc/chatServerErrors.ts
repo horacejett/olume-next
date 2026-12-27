@@ -1,4 +1,4 @@
-import type { BotGroupErrorCode, BotGroupFailure } from '../../shared/botGroupChat.js';
+import type { BotGroupErrorCode, BotGroupFailure, BotGroupSlowmodeScope } from '../../shared/botGroupChat.js';
 
 /** Keep diagnostic codes and HTTP status, never exception text, URLs, paths or response bodies. */
 export function chatErrorDiagnostic(error: unknown): { code: string; status?: number } {
@@ -24,7 +24,8 @@ export function chatGroupFailure(error: unknown): BotGroupFailure {
   let errorCode: BotGroupErrorCode;
   if (['PLAN_OPEN', 'PLAN_CLOSED', 'MENTION_UNAVAILABLE', 'MEMBER_LIMIT', 'MEMBER_UNAVAILABLE', 'HOST_NOT_READY',
     'INVALID_ATTACHMENT', 'ATTACHMENT_UNAVAILABLE', 'ATTACHMENT_TOO_LARGE', 'MEDIA_UPLOAD_FAILED',
-    'LIFECYCLE_UNAVAILABLE', 'LAST_OWNER', 'AUTH_REQUIRED', 'IMPORT_PENDING', 'REQUEST_TIMEOUT', 'REVISION_CONFLICT', 'QUOTE_UNAVAILABLE'].includes(code)) errorCode = code as BotGroupErrorCode;
+    'LIFECYCLE_UNAVAILABLE', 'LAST_OWNER', 'AUTH_REQUIRED', 'IMPORT_PENDING', 'REQUEST_TIMEOUT', 'REVISION_CONFLICT', 'QUOTE_UNAVAILABLE',
+    'TOPIC_POST_FORBIDDEN', 'SLOWMODE_LIMITED', 'TOPIC_LOCKED', 'TOPIC_LOCK_FORBIDDEN'].includes(code)) errorCode = code as BotGroupErrorCode;
   else if (code === 'CONVERSATION_NOT_FOUND' || code === 'OWNER_CHANGED') errorCode = 'NOT_FOUND';
   else if (['ROLE_REQUIRED', 'ACTOR_NOT_OWNED', 'OWNER_REQUIRED'].includes(code) || status === 403) errorCode = 'PERMISSION_DENIED';
   else if (status === 401) errorCode = 'AUTH_REQUIRED';
@@ -37,17 +38,65 @@ export function chatGroupFailure(error: unknown): BotGroupFailure {
   else if (code === 'CONVERSATION_ARCHIVED') errorCode = 'GROUP_ARCHIVED';
   else if (code === 'INVALID_INPUT' || code === 'INVALID_PARAMS') errorCode = 'INVALID_PARAMS';
   else errorCode = 'SERVICE_ERROR';
-  return { ok: false, errorCode, message: errorCode };
+  const slowmode = errorCode === 'SLOWMODE_LIMITED' ? readSlowmodeRetryInfo(error) : {};
+  return { ok: false, errorCode, message: errorCode, ...slowmode };
 }
 
 export class ChatResponseError extends Error {
-  constructor(code: string, readonly status: number, readonly retryAt?: number, readonly details?: unknown) { super(code); }
+  constructor(code: string, readonly status: number, readonly retryAt?: number, readonly details?: unknown,
+    readonly serviceRetryAt?: number) { super(code); }
 }
+
+export function isSlowmodeLimitedError(error: unknown): boolean {
+  return error instanceof ChatResponseError && error.message === 'SLOWMODE_LIMITED';
+}
+
+export function readSlowmodeRetryInfo(error: unknown, now = Date.now()): {
+  retryAfterMs?: number;
+  retryAt?: number;
+  slowmodeScope?: BotGroupSlowmodeScope;
+} {
+  if (!(error instanceof ChatResponseError) || error.message !== 'SLOWMODE_LIMITED') return {};
+  const details = error.details && typeof error.details === 'object' && !Array.isArray(error.details)
+    ? error.details as Record<string, unknown>
+    : undefined;
+  const rawScope = details?.scope;
+  const slowmodeScope: BotGroupSlowmodeScope | undefined = rawScope === 'topic_post' || rawScope === 'message'
+    ? rawScope
+    : undefined;
+  let retryAt = typeof error.retryAt === 'number' && Number.isFinite(error.retryAt) ? error.retryAt : undefined;
+  if (typeof details?.retryAt === 'number' && Number.isFinite(details.retryAt)) {
+    retryAt = details.retryAt;
+  } else if (typeof details?.retryAt === 'string') {
+    const parsed = Date.parse(details.retryAt);
+    if (Number.isFinite(parsed)) retryAt = parsed;
+  }
+  let retryAfterMs = typeof details?.retryAfterMs === 'number' && Number.isFinite(details.retryAfterMs) && details.retryAfterMs > 0
+    ? Math.ceil(details.retryAfterMs)
+    : undefined;
+  if (retryAfterMs === undefined && retryAt !== undefined && retryAt > now) {
+    retryAfterMs = Math.ceil(retryAt - now);
+  }
+  if (retryAt === undefined && retryAfterMs !== undefined) {
+    retryAt = now + retryAfterMs;
+  }
+  return {
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    ...(retryAt !== undefined ? { retryAt } : {}),
+    ...(slowmodeScope ? { slowmodeScope } : {}),
+  };
+}
+
+export function rateLimitDeadline(error: unknown, fallbackMs: number, now = Date.now()): number | undefined {
+  if (!(error instanceof ChatResponseError) || error.status !== 429 || isSlowmodeLimitedError(error)) return undefined;
+  return Math.max(now + 1_000, error.retryAt ?? now + fallbackMs);
+}
+
 export const CHAT_REFRESHABLE_ERROR_CODES = new Set(['TOKEN_EXPIRED', 'INVALID_TOKEN', 'AUTH_REQUIRED']);
 export const recoverableAuth = (error: ChatResponseError) => error.status === 401
   && (CHAT_REFRESHABLE_ERROR_CODES.has(error.message) || error.message === 'INVALID_CHAT_RESPONSE');
-export const retryableResponse = (error: ChatResponseError) => recoverableAuth(error)
-  || error.status >= 500 || [408, 429].includes(error.status);
+export const retryableResponse = (error: ChatResponseError) => !isSlowmodeLimitedError(error) && (recoverableAuth(error)
+  || error.status >= 500 || [408, 429].includes(error.status));
 /** A file this computer will never be able to send (chatServerMedia): retrying cannot help. */
 const LOCAL_FILE_REFUSALS = new Set(['ATTACHMENT_TOO_LARGE', 'ATTACHMENT_UNAVAILABLE']);
 /** Filesystem failures that may clear on their own; any other local read failure is permanent for this delivery. */

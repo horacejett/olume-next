@@ -11138,6 +11138,10 @@
         "label": "BOTをメンション"
       },
       "composer": {
+        "slowmodeActive": "低速モード：{{duration}}ごとに 1 件",
+        "slowmodeTopicActive": "低速モード：{{duration}}ごとに新規トピック 1 件",
+        "slowmodeCooldown": "低速モード · あと {{duration}} で送信可能",
+        "slowmodeTopicCooldown": "低速モード · あと {{duration}} で新規トピック作成可能",
         "label": "グループチャットのメッセージ",
         "placeholder": "グループに話しかけましょう。@ でBOTを指名すると、そのBOTだけが返信します…",
         "noMembers": "今返信できるBOTがいません。グループの設定でBOTを追加してください",
@@ -11263,6 +11267,10 @@
         "autoContinueSaveFailed": "ステップの引き継ぎを保存できませんでした。もう一度お試しください。"
       },
       "errors": {
+        "topicPostForbidden": "新しいトピックを作成できるのはグループオーナーと管理者のみです。",
+        "slowmodeLimited": "低速モードが有効です。待機時間後に再送信できます。",
+        "topicLocked": "このトピックはロックされているため返信できません。",
+        "topicLockForbidden": "トピックのロック・解除はグループ管理者のみ可能です。",
         "memberLimit": "グループチャットにはBOTが 2〜6 人必要です",
         "memberUnavailable": "利用できないBOTがいます。別のBOTを選んで再試行してください",
         "mentionUnavailable": "メンションしたメンバーは現在利用できません。送信する前に選び直してください。",
@@ -11483,6 +11491,10 @@
         "copyFailed": "コピーできませんでした。リンクを選択して手動でコピーしてください。",
         "createDescription": "BOTを選ぶか、先にグループを作成してから友達を招待できます。",
         "settings": {
+          "slowmodeOff": "オフ",
+          "slowmodeSeconds": "{{count}}秒",
+          "slowmodeMinutes": "{{count}}分",
+          "slowmodeHours": "{{count}}時間",
           "joinRequestsTitle": "参加リクエスト",
           "joinRequestsEmpty": "保留中の参加リクエストはありません。",
           "joinRequestApprove": "承認",

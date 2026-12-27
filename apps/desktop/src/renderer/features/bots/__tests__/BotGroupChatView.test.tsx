@@ -688,6 +688,45 @@ describe('BotGroupChatView', () => {
     expect(mocks.reply).toHaveBeenCalledWith(expect.objectContaining({ groupId: 'g1', rootId: 'older-topic', text: '继续处理' }));
   });
 
+  it('keeps a rate-limited topic draft and lets the member reply inside a thread', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({
+      serverBacked: true, chatMode: 'topic', supportsSlowmode: true,
+      topicPostSlowmodeSeconds: 300, slowmodeSeconds: 10,
+    }) });
+    mocks.sendBotGroupMessage.mockResolvedValueOnce({
+      ok: false, errorCode: 'SLOWMODE_LIMITED', slowmodeScope: 'topic_post', retryAfterMs: 42_000,
+    });
+    const user = userEvent.setup();
+    renderView();
+    const main = (await screen.findByText('周六 8:10 有票')).closest('main')!;
+    const composer = within(main).getByRole('textbox');
+    await user.type(composer, '周末出发');
+    const send = within(main).getByRole('button', { name: 'bots.send' }) as HTMLButtonElement;
+    await user.click(send);
+    expect(await within(main).findByText('bots.groupChat.composer.slowmodeTopicCooldown')).toBeTruthy();
+    expect((composer as HTMLTextAreaElement).value).toBe('周末出发');
+    expect(send.disabled).toBe(true);
+    await user.type(composer, '{Enter}');
+    expect(mocks.sendBotGroupMessage).toHaveBeenCalledTimes(1);
+    await user.click(within(main).getAllByRole('button', { name: 'bots.groupChat.server.startTopic' })[0]!);
+    const panel = screen.getByRole('complementary', { name: 'bots.groupChat.server.topic' });
+    await user.type(within(panel).getByRole('textbox'), '按计划出发');
+    await user.click(within(panel).getByRole('button', { name: 'bots.groupChat.server.sendReply' }));
+    expect(mocks.reply).toHaveBeenCalledWith(expect.objectContaining({ text: '按计划出发' }));
+    expect(await within(panel).findByText('bots.groupChat.composer.slowmodeCooldown')).toBeTruthy();
+  });
+
+  it('exempts group managers from posting cooldowns, even with recent messages', async () => {
+    const group = detail({ serverBacked: true, supportsSlowmode: true, slowmodeSeconds: 60 });
+    group.members.push({ ...group.members[0]!, botId: 'self', actorKind: 'human', isSelf: true, role: 'admin' });
+    group.messages[0] = { ...group.messages[0]!, isSelf: true, createdAt: Date.now() };
+    mocks.getBotGroup.mockResolvedValue({ ok: true, group });
+    renderView();
+    await screen.findByText('周六 8:10 有票');
+    expect(screen.queryByTestId('bot-group-slowmode-hint')).toBeNull();
+  });
+
   it('expands a sibling thread panel, keeps the group usable, switches threads and restores the layout on close', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true }) });

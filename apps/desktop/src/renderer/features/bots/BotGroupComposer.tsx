@@ -31,6 +31,12 @@
  * 上方；同一段文字、按当次成员解析出的点名目标也不变时，重发沿用同一个 clientId 和点名。
  */
 import {
+  formatBotGroupSlowmodeDuration,
+  recordBotGroupSlowmodeLimit,
+  recordBotGroupSlowmodeSent,
+  useBotGroupSlowmodeCooldown,
+} from './botGroupSlowmode';
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -84,6 +90,7 @@ import {
   type BotGroupMention,
   type BotGroupQuoteDisplay,
   type BotGroupQuoteView,
+  type BotGroupSlowmodeScope,
   type ChatServerResult,
 } from '../../../shared/botGroupChat';
 import { BotGroupQuotePreview } from './BotGroupQuote';
@@ -169,6 +176,9 @@ const NO_ATTACHMENTS: BotGroupComposerAttachments = {
 export function BotGroupComposer({
   groupId,
   mode = 'group',
+  slowmodeSeconds = 0,
+  slowmodeScope,
+  slowmodeSelfLastSentAt = null,
   draftKey,
   members,
   running,
@@ -191,6 +201,9 @@ export function BotGroupComposer({
   groupId: string;
   /** `thread`: a 话题's reply box (no 「+」 menu, attachments or quotes). */
   mode?: 'group' | 'thread';
+  slowmodeSeconds?: number;
+  slowmodeScope?: BotGroupSlowmodeScope;
+  slowmodeSelfLastSentAt?: number | null;
   /** Where the unsent text is kept (the group's attachment scope, or the 话题's own key). */
   draftKey: string;
   members: readonly BotGroupMemberView[];
@@ -297,9 +310,16 @@ export function BotGroupComposer({
   // A 话题 reply goes to the people in it; it does not need an active teammate.
   const hasMembers = thread || activeMembers.length > 0;
   const attachmentCount = attachmentState.attachments.length;
+  const effectiveSlowmodeScope: BotGroupSlowmodeScope = slowmodeScope ?? 'message';
+  const slowmodeCooldown = useBotGroupSlowmodeCooldown({
+    groupId,
+    scope: effectiveSlowmodeScope,
+    intervalSeconds: slowmodeSeconds,
+    selfLastSentAt: slowmodeSelfLastSentAt,
+  });
   const tooManyAttachments = attachmentCount > BOT_GROUP_ATTACHMENTS_MAX;
   const canSend =
-    !disabled && (trimmed.length > 0 || attachmentCount > 0) && !tooLong && !tooManyAttachments && hasMembers;
+    !disabled && !slowmodeCooldown.active && (trimmed.length > 0 || attachmentCount > 0) && !tooLong && !tooManyAttachments && hasMembers;
   const showStop = !thread && canStop && running && trimmed.length === 0 && attachmentCount === 0;
   const divisionBlocked = isBotGroupDivisionBlocked(planState);
 
@@ -370,7 +390,15 @@ export function BotGroupComposer({
     try {
       const result = await sendReply({ text: attempt.text, clientId: attempt.clientId, mentions });
       if (!isDataOwnerGenerationCurrent(owner)) return;
-      if (!result.ok) { fail(t(chatErrorKey(result.errorCode))); return; }
+      if (!result.ok) {
+        if (result.errorCode === 'SLOWMODE_LIMITED') {
+          const retryAt = result.retryAt ?? (result.retryAfterMs ? Date.now() + result.retryAfterMs : Date.now() + 5_000);
+          recordBotGroupSlowmodeLimit(groupId, result.slowmodeScope ?? 'message', retryAt);
+        }
+        fail(t(chatErrorKey(result.errorCode)));
+        return;
+      }
+      recordBotGroupSlowmodeSent(groupId, 'message');
       attemptRef.current = null;
       onSendSettled?.(attempt.clientId, { ok: true, messageId: result.messageId });
       onSent?.();
@@ -443,6 +471,7 @@ export function BotGroupComposer({
     // The outbox owns this attempt now; a failure hands it back through `restore`.
     groupAttemptRef.current = null;
     enqueueBotGroupSend({
+      slowmodeScope: effectiveSlowmodeScope,
       input: { ...fields, clientId },
       signature,
       draft: text,
@@ -560,13 +589,22 @@ export function BotGroupComposer({
     }
   };
 
+  const slowmodeHint = slowmodeCooldown.active
+    ? t(effectiveSlowmodeScope === 'topic_post' ? 'bots.groupChat.composer.slowmodeTopicCooldown' : 'bots.groupChat.composer.slowmodeCooldown', {
+        duration: formatBotGroupSlowmodeDuration(slowmodeCooldown.remainingSeconds, t),
+      })
+    : slowmodeSeconds > 0
+      ? t(effectiveSlowmodeScope === 'topic_post' ? 'bots.groupChat.composer.slowmodeTopicActive' : 'bots.groupChat.composer.slowmodeActive', {
+          duration: formatBotGroupSlowmodeDuration(slowmodeSeconds, t),
+        })
+      : null;
   const hint = !hasMembers
     ? t('bots.groupChat.composer.noMembers')
     : tooLong
       ? t('bots.groupChat.composer.tooLong', { max: BOT_GROUP_MESSAGE_MAX_CHARS })
       : tooManyAttachments
         ? t('bots.groupChat.composer.tooManyAttachments', { max: BOT_GROUP_ATTACHMENTS_MAX })
-        : null;
+        : slowmodeHint;
   const actionLabel = showStop
     ? t('bots.groupChat.composer.stop')
     : thread ? t('bots.groupChat.server.sendReply') : t('bots.send');
@@ -767,7 +805,7 @@ export function BotGroupComposer({
                 </DropdownMenuContent>
               </DropdownMenu>
               </>)}
-              <span className="min-w-0 truncate text-12 text-[var(--text-tertiary)]" aria-live="polite">
+              <span data-testid={slowmodeHint && hint === slowmodeHint ? 'bot-group-slowmode-hint' : undefined} className="min-w-0 truncate text-12 tabular-nums text-[var(--text-tertiary)]" aria-live="polite">
                 {hint}
               </span>
             </div>

@@ -15,6 +15,12 @@ export const BOT_GROUP_MAX_MEMBERS = 6;
 export const BOT_GROUP_NAME_MAX_CHARS = 40;
 export const BOT_GROUP_MESSAGE_MAX_CHARS = 8_000;
 export const BOT_GROUP_PAGE_SIZE = 100;
+export const BOT_GROUP_SLOWMODE_MAX_SECONDS = 86_400;
+export const BOT_GROUP_SLOWMODE_PRESET_SECONDS = [0, 10, 30, 60, 300, 900, 3600] as const;
+export type BotGroupChatMode = 'standard' | 'topic';
+export type BotGroupTopicPostPermission = 'all' | 'managers';
+export type BotGroupSlowmodeScope = 'topic_post' | 'message';
+export type BotGroupMemberRole = 'owner' | 'admin' | 'member' | 'guest';
 /** 分工 (docs/product-rules/bot-group-chat.md §7). */
 export const BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS = 200;
 export const BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS = 120;
@@ -587,6 +593,10 @@ export interface BotGroupSummary {
   supportsMemberAvatar?: boolean;
   supportsGroupAvatar?: boolean;
   supportsMessageReaders?: boolean;
+  chatMode?: BotGroupChatMode;
+  supportsSlowmode?: boolean;
+  slowmodeSeconds?: number;
+  topicPostSlowmodeSeconds?: number;
   avatarUrl?: string | null;
   supportsMemberInvites?: boolean;
   allowMemberInvites?: boolean;
@@ -698,12 +708,19 @@ export type BotGroupErrorCode =
   | 'PLAN_CLOSED'
   /** The quoted message was deleted, moved out of reach or never belonged to this timeline. */
   | 'QUOTE_UNAVAILABLE'
+  | 'TOPIC_POST_FORBIDDEN'
+  | 'SLOWMODE_LIMITED'
+  | 'TOPIC_LOCKED'
+  | 'TOPIC_LOCK_FORBIDDEN'
   | 'INTERNAL';
 
 export interface BotGroupFailure {
   ok: false;
   errorCode: BotGroupErrorCode;
   message: string;
+  retryAt?: number;
+  retryAfterMs?: number;
+  slowmodeScope?: BotGroupSlowmodeScope;
 }
 
 export type BotGroupListResult = { ok: true; groups: BotGroupSummary[] } | BotGroupFailure;
@@ -932,7 +949,7 @@ export function parseBotGroupPlanRouteKey(routeKey: string | null | undefined): 
 
 
 /** Named, credential-free Desktop chat capabilities. Older/local-only hosts omit them. */
-export type ChatServerResult<T> = ({ ok: true } & T) | { ok: false; errorCode: string; retryAt?: number };
+export type ChatServerResult<T> = ({ ok: true } & T) | { ok: false; errorCode: string; retryAt?: number; retryAfterMs?: number; slowmodeScope?: BotGroupSlowmodeScope };
 export interface ChatGroupThreadListInput {
   groupId: string;
   scope?: 'mine' | 'all';
@@ -1039,4 +1056,59 @@ export function readBotGroupAssistantNotice(message: {
   const data = card?.data && typeof card.data === 'object' ? card.data as { type?: unknown; reason?: unknown; requesterId?: unknown } : null;
   if (data?.type !== 'executor_unavailable') return null;
   return { type: 'executor_unavailable', ...(data.reason === 'unbound' || data.reason === 'offline' ? { reason: data.reason } : {}), requesterId: typeof data.requesterId === 'string' && data.requesterId ? data.requesterId : null };
+}
+
+export function normalizeBotGroupSlowmodeSeconds(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(BOT_GROUP_SLOWMODE_MAX_SECONDS, Math.floor(raw));
+}
+
+export function isBotGroupSlowmodeExempt(
+  role?: BotGroupMemberRole | null,
+  actorKind?: 'human' | 'bot' | 'integration' | null,
+): boolean {
+  if (actorKind === 'bot' || actorKind === 'integration') return true;
+  return role === 'owner' || role === 'admin';
+}
+
+export function resolveBotGroupSlowmodeScope(input: {
+  chatMode?: BotGroupChatMode | null;
+  threadRootId?: string | null;
+}): BotGroupSlowmodeScope {
+  return input.chatMode === 'topic' && !input.threadRootId ? 'topic_post' : 'message';
+}
+
+export function activeBotGroupSlowmodeSeconds(input: {
+  supportsSlowmode?: boolean;
+  chatMode?: BotGroupChatMode | null;
+  threadRootId?: string | null;
+  slowmodeSeconds?: number | null;
+  topicPostSlowmodeSeconds?: number | null;
+  viewerRole?: BotGroupMemberRole | null;
+  viewerActorKind?: 'human' | 'bot' | 'integration' | null;
+}): number {
+  if (!input.supportsSlowmode || isBotGroupSlowmodeExempt(input.viewerRole, input.viewerActorKind)) return 0;
+  const scope = resolveBotGroupSlowmodeScope({ chatMode: input.chatMode, threadRootId: input.threadRootId });
+  return scope === 'topic_post'
+    ? normalizeBotGroupSlowmodeSeconds(input.topicPostSlowmodeSeconds)
+    : normalizeBotGroupSlowmodeSeconds(input.slowmodeSeconds);
+}
+
+export function computeBotGroupSlowmodeCooldownMs(input: {
+  intervalSeconds: number;
+  lastSentAt?: number | null;
+  serverRetryAt?: number | null;
+  now?: number;
+}): number {
+  const interval = normalizeBotGroupSlowmodeSeconds(input.intervalSeconds);
+  if (interval <= 0) return 0;
+  const now = input.now ?? Date.now();
+  const localUntil = typeof input.lastSentAt === 'number' && Number.isFinite(input.lastSentAt)
+    ? input.lastSentAt + interval * 1_000
+    : 0;
+  const serverUntil = typeof input.serverRetryAt === 'number' && Number.isFinite(input.serverRetryAt)
+    ? input.serverRetryAt
+    : 0;
+  const until = Math.max(localUntil, serverUntil);
+  return until > now ? until - now : 0;
 }

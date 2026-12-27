@@ -1,6 +1,10 @@
 const key = (name: string) => `bots.groupChat.server.${name}`;
 
 export function chatErrorKey(code: string) {
+  if (code === 'TOPIC_POST_FORBIDDEN') return 'bots.groupChat.errors.topicPostForbidden';
+  if (code === 'SLOWMODE_LIMITED') return 'bots.groupChat.errors.slowmodeLimited';
+  if (code === 'TOPIC_LOCKED') return 'bots.groupChat.errors.topicLocked';
+  if (code === 'TOPIC_LOCK_FORBIDDEN') return 'bots.groupChat.errors.topicLockForbidden';
   if (code === 'JOIN_REQUEST_ALREADY_DECIDED') return key('joinRequestAlreadyDecided');
   if (code === 'JOIN_DISABLED') return key('joinDisabled');
   if (code === 'JOIN_APPROVAL_REQUIRED') return key('joinApprovalRequired');

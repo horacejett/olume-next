@@ -11138,6 +11138,10 @@
         "label": "点名 BOT"
       },
       "composer": {
+        "slowmodeActive": "慢速模式：每 {{duration}} 1 条",
+        "slowmodeTopicActive": "慢速模式：每 {{duration}} 可发 1 个新话题",
+        "slowmodeCooldown": "慢速模式 · 还需 {{duration}} 可发言",
+        "slowmodeTopicCooldown": "慢速模式 · 还需 {{duration}} 可发新话题",
         "label": "群聊消息",
         "placeholder": "发送群消息，或用 @ 指定 BOT 回复…",
         "noMembers": "请在群设置中添加 BOT。",
@@ -11263,6 +11267,10 @@
         "autoContinueSaveFailed": "分工交接没能保存，请再试一次"
       },
       "errors": {
+        "topicPostForbidden": "仅群主和管理员可以发布新话题。",
+        "slowmodeLimited": "当前已开启慢速模式，冷却结束后再发送。",
+        "topicLocked": "该话题已锁定，无法继续回复。",
+        "topicLockForbidden": "只有群主或管理员可以锁定或解锁话题。",
         "memberLimit": "一个群需要 2–6个 BOT",
         "memberUnavailable": "有 BOT 现在不可用，换一位再试",
         "mentionUnavailable": "点名的成员已不可用，请重新选择后发送",
@@ -11483,6 +11491,10 @@
         "copyFailed": "复制失败，请选中链接手动复制。",
         "createDescription": "BOT 可以选，也可以先建群，再邀请朋友加入。",
         "settings": {
+          "slowmodeOff": "关闭",
+          "slowmodeSeconds": "{{count}} 秒",
+          "slowmodeMinutes": "{{count}} 分钟",
+          "slowmodeHours": "{{count}} 小时",
           "joinRequestsTitle": "入群申请",
           "joinRequestsEmpty": "暂无待处理的入群申请。",
           "joinRequestApprove": "同意",
