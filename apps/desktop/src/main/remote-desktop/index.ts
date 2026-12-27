@@ -1,4 +1,5 @@
 import {
+  clipboard,
   desktopCapturer,
   ipcMain,
   nativeImage,
@@ -42,6 +43,10 @@ import { readDeviceLinkSettings, writeDeviceLinkSetting } from '../device-link/s
 import { throwIpcError } from '../utils/ipcValidate';
 import { RemoteDesktopController, type DesktopControllerDeps } from './controller';
 import { getInputHandoffService } from '../input-handoff/service';
+import { dropCoordinates, resolveDropFolder } from './desktopDropTargetCore';
+import { desktopFileClipboard, fileClipboardSupported } from './fileClipboardCore';
+import { DesktopFileHost } from './desktopFilesTransportCore';
+import { resolveExplorerView } from './windowsExplorerFiles';
 import { ClipboardCounter } from './clipboardCounter';
 import { onQuit } from '../lifecycle';
 import {
@@ -296,6 +301,7 @@ const controlledOverlay = new ControlledOverlay(
 );
 /** Device-link owns names and revocation; injected at registration (no import cycle). */
 export interface RemoteDesktopControllerDirectory {
+  directFiles?(peer: string): boolean;
   name(peer: string): string | undefined;
   revoke(peer: string): Promise<void>;
 }
@@ -959,6 +965,23 @@ async function setPrivacyScreen(enabled: boolean, current: () => boolean): Promi
 }
 
 export const remoteDesktop: RemoteDesktopController = new RemoteDesktopController({
+  directFiles: peer => controllerDirectory?.directFiles?.(peer) === true,
+  files: fileClipboardSupported ? new DesktopFileHost(
+    desktopFileClipboard(() => clipboardCounter.read(), () => clipboard.availableFormats()),
+    async (id, point) => {
+      const display = screen.getAllDisplays().find(item => String(item.id) === id);
+      if (!display) throw new Error('DESKTOP_DROP_TARGET');
+      const local = dropCoordinates(display.bounds, point);
+      return process.platform === 'win32'
+        ? resolveDropFolder(screen.dipToScreenPoint(local))
+        : resolveDropFolder(local, await resolveDesktopInputBinary());
+    },
+    process.platform === 'win32' ? async (id, action) => {
+      const display = screen.getAllDisplays().find(item => String(item.id) === id);
+      if (!display) throw new Error('DESKTOP_DISPLAY_MISSING');
+      return resolveExplorerView(screen.dipToScreenRect(null, display.bounds), action);
+    } : undefined,
+  ) : undefined,
   prepare: async (current) => {
     if (nativeWayland() && (await supportsLinuxPrivacy())) {
       // Optional privacy support cannot make ordinary viewing unavailable.
@@ -1028,6 +1051,10 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       enabled && nativeWayland() && supportsLinuxDisplay()
         ? (await linuxMonitors()).map(linuxDisplay)
         : null;
+    const canControl =
+      process.platform === 'darwin' ||
+      process.platform === 'win32' ||
+      (enabled && (await linuxInputSupported()));
     return {
       version: 1,
       windowActions: Boolean(linuxDisplays),
@@ -1065,10 +1092,8 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
         process.platform === 'darwin' || x11Modes ||
         Boolean(linuxDisplays?.length) || Boolean(gnomeDisplays?.length),
       enabled,
-      canControl:
-        process.platform === 'darwin' ||
-        process.platform === 'win32' ||
-        (enabled && (await linuxInputSupported())),
+      canControl,
+      ...(canControl ? { extendedKeys: true } : {}),
       platform: process.platform,
       ...(enabled ? { permissions: await permissions.read() } : {}),
       displays:
@@ -1271,7 +1296,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
   },
   input: (events) => {
     try {
-      input.input(events);
+      return input.input(events);
     } catch (error) {
       // The input host refused before injecting anything (helper gone, or this
       // lease's display is unavailable). Release control so the host and the

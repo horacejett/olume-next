@@ -42,6 +42,7 @@ vi.mock('../preferences', () => ({
 }));
 vi.mock('../../i18n', () => ({ t: (s: string) => s }));
 vi.mock('../../device-link/index', () => ({
+  hasDirectDesktopFilePath: () => false,
   getSelfDeviceId: () => 'local',
   getDeviceLinkStatus: () => 'online',
   getUnresponsiveDeviceIds: () => ['a'],

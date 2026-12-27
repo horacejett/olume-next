@@ -1,6 +1,6 @@
 /** Remote viewer: window chrome, appearance and peer-bound desktop operations only. */
 
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 import type { AppearanceSettings } from '../shared/appearanceSettings';
 import type { LocalThemesResult } from '../shared/local-themes';
@@ -81,8 +81,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     request: (generation, request, attempt) =>
       ipcRenderer.invoke(REMOTE_VIEWER.REQUEST, generation, request, attempt),
     ice: (generation, attempt) => ipcRenderer.invoke(REMOTE_VIEWER.ICE, generation, attempt),
-    clipboard: (generation, action) =>
-      ipcRenderer.invoke(REMOTE_VIEWER.CLIPBOARD, generation, action),
+    files: (generation, action) => ipcRenderer.invoke(REMOTE_VIEWER.CLIPBOARD, generation, {
+      kind: 'files',
+      value: typeof action === 'string' ? action : {
+        paths: Array.from(action.files, file => webUtils.getPathForFile(file)),
+        point: action.point,
+      },
+    }),
+    clipboard: (generation, action) => {
+      if (action !== 'copy' && action !== 'paste') throw new Error('INVALID_REQUEST');
+      return ipcRenderer.invoke(REMOTE_VIEWER.CLIPBOARD, generation, action);
+    },
     close: (generation) => ipcRenderer.invoke(REMOTE_VIEWER.CLOSE, generation),
     fullscreen: () => ipcRenderer.invoke(REMOTE_VIEWER.FULLSCREEN),
     resize: (generation, width, height) =>
@@ -98,7 +107,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     preferences: (generation, patch) =>
       ipcRenderer.invoke(REMOTE_VIEWER.PREFERENCES, generation, patch),
     safety: (generation, retry) => ipcRenderer.invoke(REMOTE_VIEWER.SAFETY, generation, retry),
-    clipboardSync: (generation) => ipcRenderer.invoke(REMOTE_VIEWER.CLIPBOARD_SYNC, generation),
+    clipboardSync: (generation, intent) =>
+      ipcRenderer.invoke(REMOTE_VIEWER.CLIPBOARD_SYNC, generation, intent),
     resolution: (generation, displayId, value) =>
       ipcRenderer.invoke(REMOTE_VIEWER.RESOLUTION, generation, displayId, value),
     onChannelRequest: (cb) => onPayload(REMOTE_VIEWER.CHANNEL_REQUEST, cb),

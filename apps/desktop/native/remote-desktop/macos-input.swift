@@ -128,6 +128,7 @@ let source = CGEventSource(stateID: .privateState)
 // a source's state table and must not become defaults for the next letter.
 let keyMetadataSource = CGEventSource(stateID: .privateState)
 var keys = Set<CGKeyCode>()
+var capsLockActive = false
 var buttons = Set<Int>()
 var location = CGPoint.zero
 var lastSeen = Date()
@@ -136,26 +137,39 @@ var lastClickLocation = CGPoint.zero
 var lastClickButton = -1
 var clickCount: Int64 = 0
 let lock = NSLock()
+let modifierKeyCodes: Set<CGKeyCode> = [54, 55, 56, 57, 58, 59, 60, 61, 62]
 let keyCodes: [String: CGKeyCode] = [
   "KeyA":0,"KeyS":1,"KeyD":2,"KeyF":3,"KeyH":4,"KeyG":5,"KeyZ":6,"KeyX":7,"KeyC":8,"KeyV":9,
   "KeyB":11,"KeyQ":12,"KeyW":13,"KeyE":14,"KeyR":15,"KeyY":16,"KeyT":17,
   "Digit1":18,"Digit2":19,"Digit3":20,"Digit4":21,"Digit6":22,"Digit5":23,"Equal":24,"Digit9":25,"Digit7":26,"Minus":27,"Digit8":28,"Digit0":29,
   "BracketRight":30,"KeyO":31,"KeyU":32,"BracketLeft":33,"KeyI":34,"KeyP":35,"Enter":36,"KeyL":37,"KeyJ":38,"Quote":39,"KeyK":40,"Semicolon":41,"Backslash":42,"Comma":43,"Slash":44,"KeyN":45,"KeyM":46,"Period":47,
-  "Tab":48,"Space":49,"Backquote":50,"Backspace":51,"Escape":53,"MetaLeft":55,"ShiftLeft":56,"AltLeft":58,"ControlLeft":59,
+  "Tab":48,"Space":49,"Backquote":50,"Backspace":51,"Escape":53,"MetaRight":54,"MetaLeft":55,"ShiftLeft":56,"CapsLock":57,"AltLeft":58,"ControlLeft":59,"ShiftRight":60,"AltRight":61,"ControlRight":62,
   "F1":122,"F2":120,"F3":99,"F4":118,"F5":96,"F6":97,"F7":98,"F8":100,"F9":101,"F10":109,"F11":103,"F12":111,
   "Insert":114,"Home":115,"PageUp":116,"Delete":117,"End":119,"PageDown":121,"ArrowLeft":123,"ArrowRight":124,"ArrowDown":125,"ArrowUp":126,
 ]
 func flags() -> CGEventFlags {
   var result: CGEventFlags = []
-  for (key, flag) in [(55, CGEventFlags.maskCommand), (56,.maskShift), (58,.maskAlternate), (59,.maskControl)] {
+  for (key, flag) in [
+    (55, CGEventFlags.maskCommand), (54, .maskCommand),
+    (56, .maskShift), (60, .maskShift),
+    (58, .maskAlternate), (61, .maskAlternate),
+    (59, .maskControl), (62, .maskControl),
+  ] {
     if keys.contains(CGKeyCode(key)) { result.insert(flag) }
   }
-  return result
+  if capsLockActive { result.insert(.maskAlphaShift) }
+  var raw = result.rawValue
+  for (key, mask) in [
+    (55, UInt64(0x000008)), (54, UInt64(0x000010)),
+    (56, UInt64(0x000002)), (60, UInt64(0x000004)),
+    (58, UInt64(0x000020)), (61, UInt64(0x000040)),
+    (59, UInt64(0x000001)), (62, UInt64(0x00002000)),
+  ] {
+    if keys.contains(CGKeyCode(key)) { raw |= mask }
+  }
+  return CGEventFlags(rawValue: raw)
 }
 func configureKeyFlags(_ event: CGEvent, _ code: CGKeyCode, _ down: Bool) {
-  // Quartz adds intrinsic flags for function keys, arrows and modifier sides.
-  // Replace only our managed modifiers; dropping the intrinsic flags prevents
-  // system shortcuts such as F11 and Control-Up from matching.
   let metadata = CGEvent(keyboardEventSource: keyMetadataSource, virtualKey: code, keyDown: down)
   var nativeFlags = metadata?.flags ?? []
   nativeFlags.subtract([.maskCommand, .maskShift, .maskAlternate, .maskControl, .maskAlphaShift])
@@ -163,13 +177,34 @@ func configureKeyFlags(_ event: CGEvent, _ code: CGKeyCode, _ down: Bool) {
 }
 func makeKeyEvent(_ code: CGKeyCode, _ down: Bool) -> CGEvent? {
   let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
-  if let event = event { configureKeyFlags(event, code, down) }
+  if let event = event {
+    if modifierKeyCodes.contains(code) { event.type = .flagsChanged }
+    configureKeyFlags(event, code, down)
+  }
   return event
 }
+func applyCapsLockState(_ down: Bool) -> Bool {
+  if down {
+    if !keys.contains(57) {
+      keys.insert(57)
+      capsLockActive.toggle()
+      return true
+    }
+    return false
+  }
+  keys.remove(57)
+  return false
+}
 func key(_ code: CGKeyCode, _ down: Bool) {
+  if code == 57 {
+    if applyCapsLockState(down) {
+      makeKeyEvent(code, capsLockActive)?.post(tap: .cghidEventTap)
+      usleep(8000)
+    }
+    return
+  }
   if down { keys.insert(code) } else { keys.remove(code) }
   makeKeyEvent(code, down)?.post(tap: .cghidEventTap)
-  // Give WindowServer time to observe modifier transitions before the next key.
   usleep(8000)
 }
 func mouse(_ button: Int, _ down: Bool) {
@@ -244,7 +279,7 @@ func confined(_ event: [String: Any], _ c: HandoffConfine) -> [String: Any]? {
     guard let code = event["code"] as? String, let native = keyCodes[code], let down = event["down"] as? Bool else { return nil }
     if !down { return keys.contains(native) ? event : nil }
     if code.hasPrefix("F"), code.count <= 3, Int(code.dropFirst()) != nil { return nil }
-    let command = keys.contains(55), control = keys.contains(59)
+    let command = keys.contains(55) || keys.contains(54), control = keys.contains(59) || keys.contains(62)
     if (command || control) && confineSystemKeys.contains(code) || command && control { return nil }
     return confineFocusedWindow(c) ? event : nil
   case "text":
@@ -1253,6 +1288,113 @@ if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--lock-scree
   print("locked"); exit(0)
 }
 guard AXIsProcessTrusted() else { print("permission"); fflush(stdout); exit(2) }
+if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--file-drop-at" {
+  guard let session = ownedConsoleSession(), !(session["CGSSessionScreenIsLocked"] as? Bool ?? false),
+    let x = Float(CommandLine.arguments[2]), let y = Float(CommandLine.arguments[3]),
+    x.isFinite, y.isFinite else { exit(2) }
+  let system = AXUIElementCreateSystemWide()
+  AXUIElementSetMessagingTimeout(system, 0.3)
+  var hit: AXUIElement?
+  var pid: pid_t = 0
+  guard AXUIElementCopyElementAtPosition(system, x, y, &hit) == .success, let item = hit,
+    AXUIElementGetPid(item, &pid) == .success,
+    NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder" else { exit(2) }
+  func directory(_ url: URL) -> Bool {
+    guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+      let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey])
+      else { return false }
+    return values.isDirectory == true && values.isSymbolicLink != true && values.isPackage != true
+  }
+  func outputDirectory(_ url: URL) -> Never {
+    guard directory(url), let encoded = try? JSONEncoder().encode(url.standardizedFileURL.path) else { exit(2) }
+    FileHandle.standardOutput.write(encoded)
+    exit(0)
+  }
+  func fileURL(_ element: AXUIElement) -> URL? {
+    guard let raw = handoffString(element, kAXURLAttribute, limit: 16384),
+      let url = URL(string: raw), url.isFileURL else { return nil }
+    return url
+  }
+  func firstItemURL(_ node: AXUIElement, depth: Int, remaining: inout Int) -> URL? {
+    guard depth > 0, remaining > 0 else { return nil }
+    remaining -= 1
+    if let url = fileURL(node) { return url }
+    var raw: CFArray?
+    guard AXUIElementCopyAttributeValues(node, kAXChildrenAttribute as CFString, 0, 8, &raw) == .success,
+      let children = raw as? [AXUIElement] else { return nil }
+    for child in children {
+      if let url = firstItemURL(child, depth: depth - 1, remaining: &remaining) { return url }
+    }
+    return nil
+  }
+  func finderFolder(_ window: AXUIElement, _ view: AXUIElement?) -> URL? {
+    if let raw = handoffString(window, kAXDocumentAttribute, limit: 16384),
+      let url = URL(string: raw), directory(url) { return url }
+    var remaining = 36
+    if let view = view, let item = firstItemURL(view, depth: 6, remaining: &remaining),
+      let title = handoffString(window, kAXTitleAttribute, limit: 1024) {
+      let folder = item.deletingLastPathComponent()
+      if directory(folder), FileManager.default.displayName(atPath: folder.path) == title { return folder }
+    }
+    guard let frame = handoffFrame(window), let id = handoffWindowID(pid, frame) else { return nil }
+    let command = "tell application id \"com.apple.finder\" to get POSIX path of (target of Finder window id \(id) as alias)"
+    guard let script = NSAppleScript(source: command),
+      let result = script.executeAndReturnError(nil).stringValue, result.hasPrefix("/") else { return nil }
+    return URL(fileURLWithPath: result, isDirectory: true)
+  }
+  var itemName: String?
+  var view: AXUIElement?
+  var content = false
+  var windowFound = false
+  for _ in 0..<24 {
+    guard let element = hit else { break }
+    let role = handoffString(element, kAXRoleAttribute) ?? ""
+    if let url = fileURL(element), directory(url) { outputDirectory(url) }
+    if ["AXToolBar", "AXButton", "AXMenuBar", "AXSheet"].contains(role) { exit(2) }
+    if ["AXRow", "AXCell"].contains(role) {
+      var remaining = 12
+      if let url = firstItemURL(element, depth: 4, remaining: &remaining), directory(url) { outputDirectory(url) }
+    }
+    if ["AXScrollArea", "AXList", "AXOutline", "AXTable", "AXBrowser", "AXGrid"].contains(role) {
+      content = true
+      if view == nil { view = element }
+    }
+    if role == "AXStaticText" && itemName == nil {
+      itemName = handoffString(element, kAXValueAttribute, limit: 1024)
+    }
+    if role == "AXWindow" {
+      windowFound = true
+      if content && handoffString(element, kAXIdentifierAttribute) == "FinderWindow",
+        let folder = finderFolder(element, view), directory(folder) {
+        if let name = itemName, !name.contains("/"), name != ".", name != ".." {
+          let child = folder.appendingPathComponent(name)
+          if directory(child) { outputDirectory(child) }
+        }
+        outputDirectory(folder)
+      }
+      break
+    }
+    hit = handoffElement(handoffAttr(element, kAXParentAttribute))
+  }
+  let point = CGPoint(x: CGFloat(x), y: CGFloat(y))
+  let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+  for info in windows {
+    guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
+      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.contains(point),
+      let level = info[kCGWindowLayer as String] as? Int else { continue }
+    if level == 0 && windowFound { exit(2) }
+    if level == Int(CGWindowLevelForKey(.desktopIconWindow)) {
+      guard let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { exit(2) }
+      if let name = itemName, !name.contains("/"), name != ".", name != ".." {
+        let child = desktop.appendingPathComponent(name)
+        if directory(child) { outputDirectory(child) }
+      }
+      outputDirectory(desktop)
+    }
+  }
+  exit(2)
+}
 final class AwayGuard {
   var tap: CFMachPort?
   var gate = AwayInputGate()

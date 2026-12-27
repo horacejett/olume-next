@@ -20,6 +20,7 @@ export * from "./pluginSyncProtocol.js";
 export * from "./discordSchedulerProtocol.js";
 export * from "./remoteResources.js";
 export * from "./remoteDesktop.js";
+export * from "./desktopFiles.js";
 export * from "./remoteDesktopViewerSession.js";
 export * from "./remoteDesktopViewerMedia.js";
 export * from "./deviceIdentity.js";

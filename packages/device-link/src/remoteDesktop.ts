@@ -1,3 +1,4 @@
+import { parseDesktopFileRequest, type DesktopFileRequest } from "./desktopFiles";
 import {
   parseClipboardContentRequest,
   type ClipboardContentRequest,
@@ -33,6 +34,14 @@ export type DesktopInput =
   | { kind: "text"; text: string }
   | { kind: "release" };
 
+export const DESKTOP_EXTENDED_KEY_CODES = [
+  "CapsLock",
+  "ShiftRight",
+  "ControlRight",
+  "AltRight",
+  "MetaRight",
+] as const;
+
 export const DESKTOP_KEY_CODES = [
   ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((key) => `Key${key}`),
   ..."0123456789".split("").map((key) => `Digit${key}`),
@@ -67,6 +76,7 @@ export const DESKTOP_KEY_CODES = [
   "Comma",
   "Period",
   "Slash",
+  ...DESKTOP_EXTENDED_KEY_CODES,
 ] as const;
 const codes = new Set<string>(DESKTOP_KEY_CODES);
 const unit = (v: unknown): v is number =>
@@ -197,6 +207,10 @@ export interface RemoteDesktopCapabilities {
   clipboardSync?: boolean;
   /** Bounded single-message clipboard payloads, with legacy chunk fallback. */
   clipboardInline?: boolean;
+  desktopFiles?: true;
+  desktopFileStream?: true;
+  desktopFileDirect?: true;
+  extendedKeys?: boolean;
   privacyScreen?: boolean;
   hostMute?: boolean;
   /**
@@ -268,6 +282,7 @@ export type RemoteDesktopRequest =
   | { op: "clipboardVersion"; lease: string }
   | RemoteDesktopIceRequest
   | ClipboardContentRequest
+  | DesktopFileRequest
   | { op: "capabilities" }
   | { op: "permissions"; action: "check" | "guide" }
   | {
@@ -435,6 +450,7 @@ export function parseRemoteDesktopRequest(
       candidates: parseDesktopIceCandidates(v.candidates),
     };
   }
+  if (v.op === "desktopFiles") return parseDesktopFileRequest(v, lease);
   if (v.op === "clipboardContent")
     return parseClipboardContentRequest(v, lease);
   if (v.op === "clipboard") {

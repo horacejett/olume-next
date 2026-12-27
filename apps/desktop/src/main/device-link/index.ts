@@ -1714,6 +1714,13 @@ export function hasOfflineDirectPath(deviceId: string): boolean {
   return !isAppSessionBoundaryPending() && client?.hasOfflineDirectPath(deviceId) === true;
 }
 
+export function hasDirectDesktopFilePath(deviceId: string): boolean {
+  if (!client || linkTornDown || isAppSessionBoundaryPending() || !arbiter?.isOwner() || isScopedPeer(deviceId))
+    return false;
+  const connection = client.connectionFor(deviceId);
+  return connection.isLinkReady(deviceId) && connection.getPeerPath(deviceId) === 'direct';
+}
+
 export function isDeviceDataPathAvailable(deviceId: string): boolean {
   if (isAppSessionBoundaryPending()) return false;
   const connection = client?.connectionFor(deviceId);

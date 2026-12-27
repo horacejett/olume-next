@@ -1,4 +1,5 @@
 import {
+  app,
   BrowserWindow,
   clipboard,
   ipcMain,
@@ -9,6 +10,7 @@ import {
 import {
   REMOTE_DESKTOP_CHANNEL,
   DeviceLinkError,
+  parseDesktopFilePoint,
   parseClipboardContent,
   parseRemoteDesktopRequest,
 } from '@cindy/device-link';
@@ -18,6 +20,7 @@ import { REMOTE_VIEWER, type RemoteViewerTarget } from '../../shared/remoteDeskt
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { getAppCapabilities } from '../appCapabilities.js';
 import {
+  hasDirectDesktopFilePath,
   getSelfDeviceId,
   remoteInvoke,
   getDeviceLinkStatus,
@@ -42,6 +45,7 @@ import { ViewerCredentials } from './credentials.js';
 import { readViewerPreferences, writeViewerPreferences } from './preferences.js';
 import { readViewerResolution, writeViewerResolution } from './resolutionMemory.js';
 import { resolveDesktopInputBinary } from '../remote-desktop/inputHost.js';
+import { desktopFileClipboard } from '../remote-desktop/fileClipboardCore.js';
 import { ClipboardCounter } from '../remote-desktop/clipboardCounter.js';
 import { transferDesktopClipboardContent } from '../remote-desktop/clipboard.js';
 
@@ -188,6 +192,9 @@ export class RemoteDesktopViewerWindows {
     });
     const connection: RemoteViewerConnection = new RemoteViewerConnection({
       owner: activeOwnerScopeKey,
+      directFiles: hasDirectDesktopFilePath,
+      downloads: () => app.getPath('downloads'),
+      fileClipboard: desktopFileClipboard(() => counter.read(), () => clipboard.availableFormats()),
       readClipboard: () => clipboard.readText(),
       writeClipboard: (value) => clipboard.writeText(value),
       preferences: readViewerPreferences,
@@ -369,9 +376,11 @@ export class RemoteDesktopViewerWindows {
         throwIpcError('PRECONDITION_FAILED', 'DESKTOP_STOPPED');
       }
     });
-    ipcMain.handle(REMOTE_VIEWER.CLIPBOARD_SYNC, async (event, generation) => {
+    ipcMain.handle(REMOTE_VIEWER.CLIPBOARD_SYNC, async (event, generation, intent) => {
+      if (intent !== undefined && intent !== 'copy' && intent !== 'paste')
+        throwIpcError('INVALID_PARAMS', 'Invalid clipboard sync intent');
       try {
-        return await this.entry(event).connection.syncClipboard(generation);
+        return await this.entry(event).connection.syncClipboard(generation, intent);
       } catch {
         throwIpcError('PRECONDITION_FAILED', 'DESKTOP_STOPPED');
       }
@@ -382,7 +391,25 @@ export class RemoteDesktopViewerWindows {
       return result.result;
     });
     ipcMain.handle(REMOTE_VIEWER.CLIPBOARD, async (event, generation, action) => {
-      const result = await this.entry(event).connection.clipboard(generation, action);
+      const { connection } = this.entry(event);
+      if (action?.kind === 'files') {
+        const value = action.value;
+        try {
+          if (value === 'copy' || value === 'paste' || value === 'download' || value === 'cancel' || value === 'resume')
+            return await connection.files(generation, value);
+          if (!Array.isArray(value?.paths) || !value.paths.length ||
+              value.paths.some((p: unknown) => typeof p !== 'string' || !p || p.length > 32768))
+            throw new Error('INVALID_REQUEST');
+          return await connection.files(generation, { paths: value.paths, point: parseDesktopFilePoint(value.point) });
+        } catch (error) {
+          const code = error instanceof Error ? error.message : '';
+          if (code === 'DESKTOP_FILE_DIRECT_REQUIRED') throwIpcError('PRECONDITION_FAILED', 'CLIPBOARD_TOO_LONG');
+          throwIpcError('PRECONDITION_FAILED',
+            ['CLIPBOARD_TOO_LONG', 'DESKTOP_DROP_TARGET', 'DESKTOP_FILE_NO_SPACE', 'DESKTOP_CLIPBOARD_COPY_FAILED'].includes(code)
+              ? code : 'DESKTOP_FILE_TRANSFER_FAILED');
+        }
+      }
+      const result = await connection.clipboard(generation, action);
       if (!result.ok) {
         // Code only: clipboard contents never reach logs.
         log.warn('clipboard transfer failed', {

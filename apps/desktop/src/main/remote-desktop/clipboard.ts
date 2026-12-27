@@ -1,3 +1,4 @@
+import { hasFileClipboardFormat } from './fileClipboardCore';
 import { clipboard, nativeImage } from 'electron';
 import { createHash } from 'node:crypto';
 import {
@@ -54,13 +55,6 @@ function incomingPng(encoded: string): Buffer {
     throw new Error('CLIPBOARD_UNSUPPORTED');
   checkImageSize(bytes.readUInt32BE(16), bytes.readUInt32BE(20));
   return bytes;
-}
-
-const windowsFileFormat = /^(?:CF_HDROP|FileGroupDescriptorW?|FileContents|FileNameW?|FileDrop|Shell IDList Array)$/i;
-
-function hasFileClipboardFormat(types: readonly string[]): boolean {
-  return types.some(type => windowsFileFormat.test(type) ||
-    /file-url|filenames|hdrop|filecontents|filegroupdescriptor|uri-list/i.test(type));
 }
 
 function checkInputAck(result: boolean | void, check: () => void): void {

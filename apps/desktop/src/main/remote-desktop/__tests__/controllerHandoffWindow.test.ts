@@ -87,6 +87,8 @@ describe('代输入 live view leases', () => {
     const { lease } = await h.open({ control: true });
     for (const request of [
       { op: 'clipboard', lease, action: 'copy' },
+      { op: 'desktopFiles', lease, action: 'offer', drag: false },
+      { op: 'desktopFiles', lease, action: 'begin', entries: [{ path: 'item', size: 0 }] },
       { op: 'displayModes', lease },
       { op: 'privacyScreen', lease, enabled: true },
       { op: 'windowAction', lease, action: 'desktop' },

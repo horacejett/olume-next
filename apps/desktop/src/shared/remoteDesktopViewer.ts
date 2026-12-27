@@ -1,4 +1,4 @@
-import type { DesktopIceServer, RemoteDesktopRequest } from '@cindy/device-link';
+import type { ClipboardSyncIntent, DesktopIceServer, RemoteDesktopRequest } from '@cindy/device-link';
 
 export const REMOTE_VIEWER = {
   OPEN: 'remote-desktop-viewer:open',
@@ -58,6 +58,9 @@ export interface RemoteViewerSafety {
   /** New skipped/conflicting snapshot; idle polls keep the occurrence. Local IPC only. */
   clipboardNoticeVersion?: number;
   clipboardProgress: number | null;
+  fileProgress?: number;
+  filePaused?: number;
+  filePausedDirect?: true;
 }
 /**
  * The last display choice for one monitor of the target computer. `mode` is a
@@ -123,6 +126,10 @@ export interface RemoteDesktopViewerApi {
     mediaAttempt?: string,
   ): Promise<unknown>;
   ice(generation: number, mediaAttempt: string): Promise<DesktopIceServer[]>;
+  files?(generation: number, action: 'copy' | 'paste' | 'download' | 'cancel' | 'resume' | {
+    files: File[];
+    point: { x: number; y: number };
+  }): Promise<boolean | 'cancelled' | 'paused' | 'downloaded'>;
   clipboard(generation: number, action: 'copy' | 'paste'): Promise<void>;
   close(generation: number): Promise<void>;
   fullscreen(): Promise<void>;
@@ -141,7 +148,7 @@ export interface RemoteDesktopViewerApi {
   ): Promise<RemoteViewerPreferences>;
   safety?(generation: number, retry?: boolean): Promise<RemoteViewerSafety>;
   /** One clipboard sync pass now (copy/paste in the picture) instead of at the next poll. */
-  clipboardSync?(generation: number): Promise<RemoteViewerSafety>;
+  clipboardSync?(generation: number, intent?: ClipboardSyncIntent): Promise<RemoteViewerSafety>;
   /** Main routes channel-eligible requests through the window's media data channel. */
   onChannelRequest?(listener: (request: RemoteViewerChannelRequest) => void): () => void;
   channelReply?(generation: number, id: string, outcome: RemoteViewerChannelOutcome): Promise<void>;

@@ -1,3 +1,4 @@
+import type { DesktopFileHost } from './desktopFilesTransportCore';
 import { ClipboardTransfer } from './clipboardTransfer';
 import { createHash, randomUUID } from 'node:crypto';
 import { createLogger } from '../logger';
@@ -72,6 +73,8 @@ const HANDOFF_WINDOW_OPS = new Set([
 ]);
 
 export interface DesktopControllerDeps {
+  files?: DesktopFileHost;
+  directFiles?(peer: string): boolean;
   /** Optional host setup before allocating the first lease or temporary output. */
   prepare?(current: () => boolean): Promise<void>;
   windowAction?(
@@ -109,7 +112,7 @@ export interface DesktopControllerDeps {
   handoffCurrent?(requestId: string): boolean;
   /** A window lease ended; the request's card catches up with the window. */
   handoffEnded?(requestId: string): void;
-  input(events: DesktopInput[]): void;
+  input(events: DesktopInput[]): void | Promise<boolean>;
   stopInput(): void;
   releaseInput?(): Promise<void>;
   stopVideo(): void;
@@ -248,6 +251,7 @@ export class RemoteDesktopController {
     this.controlGeneration++;
     this.clipboardTransfer.reset();
     this.deps.stopInput();
+    this.deps.files?.reset(true);
     // Repairing just the input helper must not expose a privacy-masked desktop
     // or unmute the host without the viewer seeing a settings change.
     const restoring = preserveSafety
@@ -380,6 +384,9 @@ export class RemoteDesktopController {
     }
     if (this.stopping) return this.stopping;
     const active = this.active;
+    if (['heartbeat-expired', 'peer-offline', 'signaling-lost', 'peer-closed', 'resume-replaced', 'remote-stop'].includes(reason))
+      this.deps.files?.disconnect();
+    else this.deps.files?.reset(true);
     if (active && !active.diagnostics.stopReason) {
       active.diagnostics.stopReason = reason;
       const at = this.now();
@@ -703,6 +710,7 @@ export class RemoteDesktopController {
     this.setBackgroundViewing(active, false);
     this.clipboardTransfer.reset();
     const generation = ++this.controlGeneration;
+    this.deps.files?.reset();
     if (!active.controlling) {
       this.inputStarting = true;
       try {
@@ -840,6 +848,7 @@ export class RemoteDesktopController {
         automaticReconnect: true,
         connectionTakeover: true,
         autoControl: caps.canControl === true,
+        ...(this.deps.files && caps.enabled && caps.canControl ? { desktopFiles: true, desktopFileStream: true, desktopFileDirect: true } : {}),
         resolutionRestore: Boolean(
           caps.displayModes && this.deps.resolution && this.deps.displayModes,
         ),
@@ -1249,6 +1258,27 @@ export class RemoteDesktopController {
         }
         await this.takeControl(peer, active);
         return { controlling: active.controlling };
+      }
+      case 'desktopFiles': {
+        if (!active.controlling || active.backgroundViewing) throw new Error('DESKTOP_VIEW_ONLY');
+        if (!this.deps.files) throw new Error('DESKTOP_CLIPBOARD_UNAVAILABLE');
+        const generation = this.controlGeneration;
+        const current = () => {
+          this.tick();
+          return this.active === active && active.controlling && generation === this.controlGeneration &&
+            !active.backgroundViewing && !this.locking && this.deps.authorized(peer);
+        };
+        const files = this.deps.files;
+        const handle = () => files.handle(request, current, events => this.deps.input(events),
+          JSON.stringify([peer, active.authenticationSession]), active.display.id, () => this.deps.directFiles?.(peer) === true);
+        if (request.action === 'read' || request.action === 'write') return handle();
+        if (this.clipboardPending) throw new Error('DESKTOP_CLIPBOARD_BUSY');
+        this.clipboardPending = true;
+        try {
+          return await handle();
+        } finally {
+          this.clipboardPending = false;
+        }
       }
       case 'clipboardContent':
       case 'clipboard': {

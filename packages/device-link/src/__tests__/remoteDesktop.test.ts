@@ -11,6 +11,11 @@ import {
 } from "../remoteDesktop";
 import { REMOTE_INVOKE_ALLOWLIST, PUSH_FORWARD_ALLOWLIST } from "../allowlist";
 describe("remote desktop wire boundary", () => {
+  it("accepts the extra modifiers supported by newer input hosts", () => {
+    for (const code of ["CapsLock", "ShiftRight", "ControlRight", "AltRight", "MetaRight"]) {
+      expect(isDesktopInput({ kind: "key", code, down: true })).toBe(true);
+    }
+  });
   it.each([
     { op: "start", displayId: "1" },
     { op: "heartbeat", lease: "a" },

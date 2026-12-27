@@ -49,6 +49,7 @@ type FailureSource =
   'connection-timeout' | 'connect' | 'heartbeat' | 'frame' | 'media' | 'input-overflow' | 'input';
 
 export interface ViewerSnapshot {
+  fileNotice?: { key: 'fileCopied' | 'filePasted' | 'fileDownloaded' | 'fileFailed' | 'fileTooLarge' | 'fileTargetFailed' | 'fileDropSaved' | 'fileSpace' | 'clipboardCopyFailed' } | null;
   target: RemoteViewerState['target'];
   status: string;
   error: string | null;
@@ -265,6 +266,8 @@ export class DesktopViewerController {
     ];
   }
   private publish(patch: Partial<ViewerSnapshot>): void {
+    if (patch.safety && (patch.safety.fileProgress !== undefined) !== (this.state.safety.fileProgress !== undefined))
+      this.runtime.receive({ type: 'fileProgress', active: patch.safety.fileProgress !== undefined });
     const previousBudget = connectionBudget(this.state.caps);
     this.state = { ...this.state, ...patch };
     const budget = connectionBudget(this.state.caps);
@@ -373,6 +376,7 @@ export class DesktopViewerController {
     this.retryDelay = 1000;
     this.publish({
       target: scope.target,
+      fileNotice: null,
       error: null,
       status: 'connecting',
       caps: null,
@@ -482,6 +486,12 @@ export class DesktopViewerController {
         macKeyboard: typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin',
         // Only the controlled computer's own copy/paste modifier is a clipboard shortcut.
         clipboardModifier: caps.platform === 'darwin' ? 'meta' : 'control',
+        localIme: true,
+        extendedKeys: caps.extendedKeys === true,
+        fileClipboard: this.state.preferences.clipboardSync,
+        desktopFiles: caps.desktopFiles === true && !!this.api.files &&
+          !lease.window && !this.scope.target?.handoff && typeof window !== 'undefined' &&
+          window.electronAPI?.platform !== 'linux',
       });
       this.runtime.receive({ type: 'mode', mode: 'pointer' });
       if (!caps.canControl) throw new Error('DESKTOP_INPUT_UNSUPPORTED');
@@ -628,6 +638,8 @@ export class DesktopViewerController {
       const preferences = await this.api.preferences?.(scope.generation, patch);
       if (this.scope !== scope || this.disposed || !preferences) return;
       this.publish({ preferences });
+      if (patch.clipboardSync !== undefined)
+        this.runtime.receive({ type: 'fileClipboard', enabled: preferences.clipboardSync });
       void this.refreshSafety();
     } catch {
       if (this.scope === scope)
@@ -800,6 +812,12 @@ export class DesktopViewerController {
     const lease = this.session.lease;
     if (!lease || !this.state.controlling) return;
     await this.request({ op: 'windowAction', action, lease: lease.lease });
+  }
+  resumeFileTransfer(): void {
+    if (this.state.safety.filePaused !== undefined) void this.transferFiles('resume');
+  }
+  cancelFileTransfer(): void {
+    void this.api.files?.(this.scope.generation, 'cancel').then(() => this.refreshSafety()).catch(() => {});
   }
   async clipboard(action: 'copy' | 'paste'): Promise<void> {
     if (!this.state.controlling) throw new Error('DESKTOP_VIEW_ONLY');
@@ -1227,6 +1245,18 @@ export class DesktopViewerController {
       case 'inputOverflow':
         this.fail(new Error('DESKTOP_INPUT_UNAVAILABLE'), 'input-overflow');
         break;
+      case 'fileDrop': {
+        const point = message.point as { x?: unknown; y?: unknown } | undefined;
+        if (Array.isArray(message.files) && message.files.length && typeof point?.x === 'number' &&
+            typeof point.y === 'number')
+          void this.transferFiles({ files: message.files, point: { x: point.x, y: point.y } });
+        break;
+      }
+      case 'fileIntent':
+        if ((message.action === 'copy' || message.action === 'paste' || message.action === 'download') &&
+            typeof message.pasteId === 'number')
+          void this.transferFiles(message.action, message.pasteId);
+        break;
       case 'clipboardIntent':
         if (message.action === 'paste' || message.action === 'copy')
           this.clipboardIntent(message.action);
@@ -1269,6 +1299,42 @@ export class DesktopViewerController {
    * not open it, and a second request would only get the pending pass's
    * snapshot from Main at once.
    */
+  private async transferFiles(
+    action: Parameters<NonNullable<RemoteDesktopViewerApi['files']>>[1],
+    pasteId?: number,
+  ): Promise<void> {
+    const epoch = this.epoch;
+    const current = () => !this.disposed && epoch === this.epoch && this.state.controlling && this.state.ready;
+    let pasteText = false;
+    try {
+      if (!current() || !this.api.files || !this.state.caps?.desktopFiles ||
+          this.scope.target?.handoff || this.state.closing) return;
+      const transferred = await this.api.files(this.scope.generation, action);
+      if (!current() || transferred === 'cancelled' || transferred === 'paused') return;
+      if (!transferred && (action === 'copy' || action === 'paste')) {
+        if (this.state.caps.clipboardSync) await this.syncClipboard(action);
+        pasteText = action === 'paste' && current();
+        return;
+      }
+      const key = !transferred ? 'fileFailed' :
+        action === 'download' || transferred === 'downloaded' ? 'fileDownloaded' :
+        action === 'copy' ? 'fileCopied' :
+        action === 'paste' || !this.state.caps.desktopFileStream ? 'filePasted' : 'fileDropSaved';
+      this.publish({ fileNotice: { key } });
+    } catch (error) {
+      const code = viewerFailureCode(error);
+      if (current()) this.publish({ fileNotice: {
+        key: action === 'copy' && code === 'DESKTOP_CLIPBOARD_COPY_FAILED' ? 'clipboardCopyFailed' :
+          code === 'CLIPBOARD_TOO_LONG' ? 'fileTooLarge' : code === 'DESKTOP_DROP_TARGET' ?
+          'fileTargetFailed' : code === 'DESKTOP_FILE_NO_SPACE' ? 'fileSpace' : 'fileFailed',
+      } });
+    } finally {
+      if (current() && (this.state.safety.fileProgress !== undefined || action === 'resume' ||
+          action === 'download' || typeof action === 'object')) void this.refreshSafety();
+      if (pasteId !== undefined && epoch === this.epoch && !this.disposed)
+        this.runtime.receive({ type: 'hostPasteDone', pasteId, pasteText });
+    }
+  }
   private clipboardIntent(action: 'copy' | 'paste'): void {
     const wanted =
       this.state.preferences.clipboardSync && this.state.controlling && !!this.api.clipboardSync;
@@ -1303,11 +1369,12 @@ export class DesktopViewerController {
       new Promise<void>((resolve) => setTimeout(resolve, CLIPBOARD_PASTE_WAIT_MS)),
     ]).then(release, release);
   }
-  private async syncClipboard(): Promise<void> {
+  private async syncClipboard(intent?: 'copy' | 'paste'): Promise<void> {
     if (!this.state.ready || this.state.closing || !this.api.clipboardSync) return;
     const epoch = this.epoch;
     try {
-      const safety = await this.api.clipboardSync(this.scope.generation);
+      const safety = intent ? await this.api.clipboardSync(this.scope.generation, intent)
+        : await this.api.clipboardSync(this.scope.generation);
       if (epoch === this.epoch && !this.disposed) this.publish({ safety });
     } catch {
       /* Connection state owns disconnected/retired generations. */

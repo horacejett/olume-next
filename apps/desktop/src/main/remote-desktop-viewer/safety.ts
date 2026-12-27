@@ -4,6 +4,7 @@ import {
   clipboardSyncErrorCode,
   clipboardSyncFailure,
   parseClipboardContent,
+  type ClipboardSyncIntent,
   type ClipboardSyncBaseline,
   type LocalClipboardReadCache,
   type RemoteDesktopCapabilities,
@@ -91,10 +92,11 @@ export class ViewerSafety {
     this.privacyActive = false;
     this.retryAt = 0;
     this.failures = 0;
-    if (resetBaseline) {
-      this.baseline = { local: '', remote: '' };
-      this.localReadCache = {};
-    }
+    if (resetBaseline) this.resetClipboardBaseline();
+  }
+  resetClipboardBaseline(): void {
+    this.baseline = { local: '', remote: '' };
+    this.localReadCache = {};
   }
   snapshot(): RemoteViewerSafety {
     return {
@@ -123,13 +125,20 @@ export class ViewerSafety {
     current(): boolean;
     clipboardCurrent(): boolean;
     clipboard?: ViewerClipboard;
+    intent?: ClipboardSyncIntent;
     request<T>(request: RemoteDesktopRequest, check: () => void): Promise<T>;
   }): Promise<RemoteViewerSafety> {
     // One pass at a time, and a caller that finds one in flight shares its
     // result. Two wakeups that waited on the same idle() race for the fresh
     // pass; the loser must not settle on a stale snapshot and open the paste
     // gate before that pass has pushed the clipboard.
-    if (this.inflight) return this.inflight;
+    if (this.inflight) {
+      if (!options.intent) return this.inflight;
+      while (this.inflight) {
+        await this.inflight.catch(() => {});
+      }
+      this.wake();
+    }
     if (!options.current()) return this.snapshot();
     this.clipboard = options.clipboard;
     let settle!: () => void;
@@ -149,6 +158,7 @@ export class ViewerSafety {
     current(): boolean;
     clipboardCurrent(): boolean;
     clipboard?: ViewerClipboard;
+    intent?: ClipboardSyncIntent;
     request<T>(request: RemoteDesktopRequest, check: () => void): Promise<T>;
   }): Promise<RemoteViewerSafety> {
     const revision = this.revision;
@@ -242,7 +252,7 @@ export class ViewerSafety {
     // as sync failures for the next control session.
     const { local: previousLocal, remote: previousRemote } = this.baseline;
     try {
-      await engine.tick();
+      await engine.tick(options.intent);
       if (current()) {
         if (
           ['clipboardSyncFailed', 'clipboardSyncPermission', 'clipboardSyncWaiting'].includes(
