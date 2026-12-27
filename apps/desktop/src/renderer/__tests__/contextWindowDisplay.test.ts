@@ -1,7 +1,38 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveDisplayContextWindow } from '@/lib/contextWindow';
+import { resolveContextWindowCatalogRoute, resolveDisplayContextWindow } from '@/lib/contextWindow';
+import type { Catalog, CatalogModel, Provider } from '@cindy/model-providers';
+import { resolveRouteContextWindowBounds } from '../../shared/sessionContextWindow';
+import { parseModelCatalogKey } from '../../shared/controlledModelCatalog';
 import { makerChatStore } from '@/lib/makerChatStore';
+
+describe('resolveContextWindowCatalogRoute', () => {
+  const route = { controlledAgentLocation: false, agentDeviceId: 'share:team' };
+
+  it('uses the selected share for local tasks until the executor switches back to this computer', () => {
+    expect(resolveContextWindowCatalogRoute(route)).toEqual({ agentDeviceId: 'share:team', catalogDeviceId: 'share:team' });
+    expect(resolveContextWindowCatalogRoute({ ...route, agentDeviceId: null }))
+      .toEqual({ agentDeviceId: undefined, catalogDeviceId: undefined });
+  });
+
+  it('keeps a controlled task on its authorized catalog host and never borrows an unreadable catalog', () => {
+    const controlled = { ...route, taskDeviceId: 'task' };
+    expect(resolveContextWindowCatalogRoute(controlled)).toEqual({ agentDeviceId: 'share:team', catalogDeviceId: null });
+    const readable = resolveContextWindowCatalogRoute({
+      ...controlled, controlledAgentLocation: true, catalogHostDeviceId: 'task',
+    });
+    expect(parseModelCatalogKey(readable.catalogDeviceId!)).toEqual({ taskDeviceId: 'task', agentDeviceId: 'share:team' });
+    expect(resolveContextWindowCatalogRoute({ ...controlled, agentDeviceId: null }))
+      .toEqual({ agentDeviceId: undefined, catalogDeviceId: 'task' });
+  });
+
+  it('keeps the task catalog for SSH and ordinary remote control', () => {
+    expect(resolveContextWindowCatalogRoute({ ...route, remoteHostId: 'ssh' }))
+      .toEqual({ agentDeviceId: undefined, catalogDeviceId: undefined });
+    expect(resolveContextWindowCatalogRoute({ ...route, agentDeviceId: 'task', taskDeviceId: 'task' }))
+      .toEqual({ agentDeviceId: undefined, catalogDeviceId: 'task' });
+  });
+});
 
 describe('resolveDisplayContextWindow', () => {
   it('does not combine previous usage with a window pending CLI restart', () => {
@@ -109,5 +140,93 @@ describe('makerChatStore context window refresh', () => {
 
     expect(makerChatStore.getSnapshot(sessionId).agentStatus.contextWindow).toBe(1_048_576);
     makerChatStore.purgeSession(sessionId);
+  });
+});
+
+const model: CatalogModel = {
+  id: 'gpt-6-astra',
+  name: 'Astra',
+  contextWindow: 272_000,
+  contextWindowVerified: true,
+  efforts: ['medium'],
+  defaultEffort: 'medium',
+};
+function provider(id: string, row: CatalogModel = model): Provider {
+  return {
+    id,
+    name: id,
+    source: 'builtin',
+    agents: ['codex', 'claude-code', 'pi'],
+    auth: { method: 'oauth' },
+    routing: {},
+    models: { codex: [row], 'claude-code': [row], pi: [row] },
+  };
+}
+
+describe('route context window bounds', () => {
+  const boundsFor = (row: CatalogModel) =>
+    resolveRouteContextWindowBounds(
+      { providers: [provider('openai', row)] } as unknown as Pick<Catalog, 'providers'>,
+      'claude-code',
+      'openai',
+      row.id,
+    );
+
+  it('uses a verified context window as the physical max', () => {
+    expect(boundsFor({ ...model, contextWindow: 1_000_000 })).toEqual({
+      providerId: 'openai', defaultWindow: 1_000_000, maxWindow: 1_000_000,
+    });
+  });
+
+  it('prefers a declared max over the verified context window', () => {
+    expect(boundsFor({ ...model, contextWindow: 200_000, contextWindowMax: 1_000_000 })).toEqual({
+      providerId: 'openai', defaultWindow: 200_000, maxWindow: 1_000_000,
+    });
+  });
+
+  it('keeps an unverified declared max as the ceiling', () => {
+    expect(boundsFor({
+      ...model, contextWindow: 200_000, contextWindowMax: 400_000, contextWindowVerified: false,
+    })).toEqual({ providerId: 'openai', defaultWindow: 200_000, maxWindow: 400_000 });
+  });
+
+  it('does not promote an unverified fallback context window to a ceiling', () => {
+    expect(boundsFor({ ...model, contextWindow: 200_000, contextWindowVerified: false })).toEqual({
+      providerId: 'openai', defaultWindow: 200_000, maxWindow: null,
+    });
+  });
+
+  it('falls back to a declared max when the route has no context window', () => {
+    expect(boundsFor({
+      ...model, contextWindow: 0, contextWindowMax: 400_000, contextWindowVerified: false,
+    })).toEqual({ providerId: 'openai', defaultWindow: 400_000, maxWindow: 400_000 });
+  });
+
+  it('reports nothing for an ambiguous or empty route', () => {
+    const row = { ...model, contextWindow: 200_000, contextWindowVerified: false };
+    expect(resolveRouteContextWindowBounds(
+      { providers: [provider('a', row), provider('b', row)] } as unknown as Pick<Catalog, 'providers'>,
+      'claude-code',
+      null,
+      row.id,
+    )).toBeNull();
+    expect(boundsFor({ ...model, contextWindow: 0, contextWindowVerified: false })).toBeNull();
+  });
+
+  it('clamps ordinary remote routes to host override while letting provider share reach catalog max', () => {
+    const row = {
+      ...model,
+      contextWindow: 1_000_000,
+      contextWindowMax: 1_000_000,
+      contextWindowOverride: 300_000,
+      contextWindowVerified: true,
+    };
+    const catalog = { providers: [provider('openai', row)] } as unknown as Pick<Catalog, 'providers'>;
+    expect(resolveRouteContextWindowBounds(catalog, 'claude-code', 'openai', row.id, 'remote')).toEqual({
+      providerId: 'openai', defaultWindow: 300_000, maxWindow: 300_000,
+    });
+    expect(resolveRouteContextWindowBounds(catalog, 'claude-code', 'openai', row.id, 'share')).toEqual({
+      providerId: 'openai', defaultWindow: 300_000, maxWindow: 1_000_000,
+    });
   });
 });

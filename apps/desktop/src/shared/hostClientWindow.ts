@@ -15,6 +15,7 @@ export interface HostClientQueue {
 }
 
 export interface HostClientWindowApi {
+  readonly attachedMode?: 'light' | 'dark';
   connect(): Promise<{ mode: 'dark' | 'light'; allowQueueEdits: boolean }>;
   list(): Promise<HostClientListItem[]>;
   queue(sessionId: string): Promise<HostClientQueue>;

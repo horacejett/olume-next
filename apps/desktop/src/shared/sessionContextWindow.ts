@@ -1,7 +1,15 @@
-import type { AgentKind, Catalog, CatalogModel } from '@cindy/model-providers';
+import { catalogModelIdCandidates, type AgentKind, type Catalog, type CatalogModel, type Provider } from '@cindy/model-providers';
 import { dbToMakerAgentKind } from './agentKindConversion';
 
-/** Route identity carried by both persisted sessions and their renderer projection. */
+export function findContextWindowModels(provider: Provider, agent: AgentKind, modelId: string): CatalogModel[] {
+  const ids = catalogModelIdCandidates(modelId, provider.routing?.[agent]?.modelIdRewrite?.stripPrefix, { exact: true });
+  for (const id of ids) {
+    const matches = (provider.models[agent] ?? []).filter(model => model.id === id);
+    if (matches.length) return matches;
+  }
+  return [];
+}
+
 export interface ContextWindowSession {
   agentKind?: string | null;
   model?: string | null;
@@ -40,6 +48,46 @@ export function resolveVerifiedContextWindow(
   const budget = typeof workingBudget === 'number' && Number.isFinite(workingBudget) && workingBudget > 0
     ? workingBudget : only.contextWindow;
   return Math.min(budget, maximum);
+}
+
+export function resolveRouteContextWindowBounds(
+  catalog: Pick<Catalog, 'providers'>,
+  agent: AgentKind,
+  providerId: string | null | undefined,
+  modelId: string,
+  source: 'catalog' | 'remote' | 'share' = 'catalog',
+): { providerId: string; defaultWindow: number; maxWindow: number | null } | null {
+  const candidates: { providerId: string; model: CatalogModel }[] = [];
+  for (const provider of catalog.providers) {
+    if (provider.routing[agent]?.disabled === true) continue;
+    if (providerId && provider.id !== providerId) continue;
+    for (const model of findContextWindowModels(provider, agent, modelId)) {
+      candidates.push({ providerId: provider.id, model });
+    }
+  }
+  if (candidates.length !== 1) return null;
+  const { providerId: sourceProviderId, model } = candidates[0];
+  const contextWindow = Number.isFinite(model.contextWindow) && model.contextWindow > 0
+    ? Math.round(model.contextWindow)
+    : null;
+  const declaredMax = typeof model.contextWindowMax === 'number' &&
+    Number.isFinite(model.contextWindowMax) && model.contextWindowMax > 0
+      ? Math.round(model.contextWindowMax)
+      : null;
+  const maxWindow = declaredMax ?? (model.contextWindowVerified === true ? contextWindow : null);
+  const override = 'contextWindowOverride' in model ? model.contextWindowOverride : undefined;
+  if ((source === 'remote' || source === 'share') && typeof override === 'number' && Number.isFinite(override) && override > 0) {
+    const effective = Math.round(Math.min(override, maxWindow ?? override));
+    return {
+      providerId: sourceProviderId,
+      defaultWindow: effective,
+      maxWindow: source === 'share' ? (maxWindow ?? effective) : effective,
+    };
+  }
+  const anchor = maxWindow ?? contextWindow;
+  if (anchor === null) return null;
+  const defaultWindow = contextWindow === null ? anchor : Math.min(contextWindow, anchor);
+  return { providerId: sourceProviderId, defaultWindow, maxWindow };
 }
 
 /** Codex and Pi report their effective runtime windows; catalogs cannot replace them. */

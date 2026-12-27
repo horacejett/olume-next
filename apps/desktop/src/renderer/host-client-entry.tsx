@@ -199,6 +199,7 @@ function Workspace({ client, snapshot, revision, update }: {
 }
 
 export function mountHostClient(client: HostClientWindowApi) {
-  themeService.applyTheme(window.matchMedia('(prefers-color-scheme: dark)').matches ? cindyDark : cindyLight);
+  const initialMode = client.attachedMode ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  themeService.applyTheme(initialMode === 'dark' ? cindyDark : cindyLight);
   createRoot(document.getElementById('root')!).render(<HostClient client={client} />);
 }

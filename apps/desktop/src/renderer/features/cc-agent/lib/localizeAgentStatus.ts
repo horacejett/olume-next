@@ -134,3 +134,11 @@ export function localizeAgentStatus(status: string, t: TFunction): string {
 
   return status;
 }
+
+export function statusAgentLocation(
+  current: string | null | undefined,
+  pending: string | null | undefined,
+  isRunning: boolean,
+): string | null {
+  return !isRunning && pending !== undefined ? pending : current ?? null;
+}

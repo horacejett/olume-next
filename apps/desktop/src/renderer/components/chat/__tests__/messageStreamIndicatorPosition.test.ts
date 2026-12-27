@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   getMessageStreamIndicatorResizeTargets,
-  measureMessageStreamIndicatorClearanceOffset,
+  measureMessageStreamInsets,
   resolveMessageStreamIndicatorBottomOffset,
 } from '../messageStreamIndicatorPosition';
 
@@ -27,6 +27,25 @@ describe('resolveMessageStreamIndicatorBottomOffset', () => {
     expect(resolveMessageStreamIndicatorBottomOffset({ bottomPadding: 40 })).toBe(12);
   });
 
+  it('measures a floating approval above the composer and ignores a hidden one', () => {
+    const stack = { getBoundingClientRect: () => ({ top: 520 }) };
+    const rect = { top: 310, height: 190 };
+    const approval = { getBoundingClientRect: () => rect };
+    const overlay = {
+      offsetHeight: 236,
+      getBoundingClientRect: () => ({ bottom: 720 }),
+      querySelector: (selector: string) => {
+        if (selector === '[data-chat-composer-stack]') return stack;
+        if (selector === '[data-chat-composer-stack] > [data-mcp-app-permission]') return approval;
+        return null;
+      },
+    } as unknown as HTMLElement;
+    expect(getMessageStreamIndicatorResizeTargets(overlay)).toContain(approval);
+    expect(measureMessageStreamInsets(overlay)).toEqual({ overlayHeight: 410, bottomCenterClearanceOffset: 410 });
+    rect.height = 0;
+    expect(measureMessageStreamInsets(overlay)).toEqual({ overlayHeight: 236, bottomCenterClearanceOffset: 200 });
+  });
+
   it('uses the composer stack when the center lane is empty', () => {
     const composerStack = {
       getBoundingClientRect: () => ({ top: 620 }),
@@ -45,7 +64,7 @@ describe('resolveMessageStreamIndicatorBottomOffset', () => {
       getBoundingClientRect: () => ({ bottom: 800 }),
     } as unknown as HTMLElement;
 
-    expect(measureMessageStreamIndicatorClearanceOffset(overlay)).toBe(180);
+    expect(measureMessageStreamInsets(overlay).bottomCenterClearanceOffset).toBe(180);
     expect(querySelector).toHaveBeenCalledWith('[data-chat-composer-stack]');
     expect(querySelector).toHaveBeenCalledWith('[data-composer-center-group]');
   });
@@ -68,7 +87,7 @@ describe('resolveMessageStreamIndicatorBottomOffset', () => {
       getBoundingClientRect: () => ({ bottom: 800 }),
     } as unknown as HTMLElement;
 
-    const clearanceOffset = measureMessageStreamIndicatorClearanceOffset(overlay);
+    const clearanceOffset = measureMessageStreamInsets(overlay).bottomCenterClearanceOffset;
     expect(clearanceOffset).toBe(220);
     const indicatorBottomOffset = resolveMessageStreamIndicatorBottomOffset({
       bottomPadding: 206,
@@ -101,7 +120,7 @@ describe('resolveMessageStreamIndicatorBottomOffset', () => {
       getBoundingClientRect: () => ({ bottom: 800 }),
     } as unknown as HTMLElement;
 
-    const clearanceOffset = measureMessageStreamIndicatorClearanceOffset(overlay);
+    const clearanceOffset = measureMessageStreamInsets(overlay).bottomCenterClearanceOffset;
     expect(clearanceOffset).toBe(500);
     const indicatorBottomOffset = resolveMessageStreamIndicatorBottomOffset({
       bottomPadding: 206,

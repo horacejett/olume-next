@@ -1,8 +1,38 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { __testing, parseWindowThemeVibrancyPayload } from '../window-theme-mode-store';
+const fallback = vi.hoisted(() => vi.fn());
+vi.mock('../attachedClientDataCore.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../attachedClientDataCore.js')>(),
+  readAttachedWindowThemeJson: fallback,
+}));
+const layout = { profileDir: '/test', root: '/client-data', sessionDataDir: '/test/session',
+  crashDumpsDir: '/test/crashes', scope: 'isolated' };
+vi.mock('electron', () => ({
+  app: { getPath: () => '/client-data' },
+  nativeTheme: { shouldUseDarkColors: false },
+}));
+
+import { __testing, parseWindowThemeVibrancyPayload, readWindowThemeSnapshot } from '../window-theme-mode-store';
 
 describe('window theme mode store', () => {
+  it.each(['dark', 'light'])('passes an explicit %s fallback to the attached window', mode => {
+    fallback.mockReturnValueOnce({ mode });
+    expect(readWindowThemeSnapshot(layout)).toMatchObject({ mode, attachedMode: mode });
+  });
+
+  it('does not turn the resolved backing of a system theme into an explicit choice', () => {
+    fallback.mockReturnValueOnce({ mode: 'system', resolvedIsDark: true, systemIsDark: false });
+    const snapshot = readWindowThemeSnapshot(layout);
+    expect(snapshot.mode).toBe('dark');
+    expect(snapshot).not.toHaveProperty('attachedMode');
+  });
+
+  it('keeps missing isolated data separate from the ordinary desktop profile', () => {
+    fallback.mockClear();
+    expect(readWindowThemeSnapshot(null)).toEqual({ mode: 'system' });
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   it('normalizes supported modes and falls back to system', () => {
     expect(__testing.normalize({
       mode: 'light',

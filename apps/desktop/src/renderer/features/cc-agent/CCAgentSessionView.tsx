@@ -312,8 +312,8 @@ import {
 import { useSessionHardwareTaskActions } from './lib/sessionHardwareTaskActions';
 import { isRemoteSessionWriteBlocked } from './lib/remoteSessionWriteGuard';
 import { getModelById, getDefaultModelForVendor, getModelsForVendor } from '@/lib/modelDefinitions';
-import { resolveDisplayContextWindow } from '@/lib/contextWindow';
-import { resolveSessionContextWindow } from '../../../shared/sessionContextWindow';
+import { resolveContextWindowCatalogRoute, resolveDisplayContextWindow } from '@/lib/contextWindow';
+import { resolveRouteContextWindowBounds, resolveSessionContextWindow } from '../../../shared/sessionContextWindow';
 import {
   formatRecentOutputTokenRate,
   formatRunningTokenCount,
@@ -368,7 +368,7 @@ import {
   type DeferredUiAssignment,
 } from './deferredUiAssignment';
 import { shouldFallbackVendorModel } from './lib/vendorModelFallback';
-import { localizeAgentStatus } from './lib/localizeAgentStatus';
+import { localizeAgentStatus, statusAgentLocation } from './lib/localizeAgentStatus';
 import { findActiveReconnect } from '@/lib/autoResumePresentation';
 import { createSessionRefreshSequence } from './lib/sessionRefreshSequence';
 import { hasInlineOverloadRetry } from './lib/inlineRetryError';
@@ -2299,6 +2299,20 @@ function CCAgentSessionContent({
   const catalogDeviceId = controlledAgentDeviceId ?? remoteDeviceId ?? agentDeviceId;
   const { providers: deviceProviders } = useDeviceProviders(catalogDeviceId);
   const providers = catalogDeviceId ? deviceProviders : localProviders;
+  const { agentDeviceId: contextAgentDeviceId, catalogDeviceId: contextCatalogDeviceId } = resolveContextWindowCatalogRoute({
+    taskDeviceId: remoteDeviceId,
+    agentDeviceId: statusAgentLocation(session?.agentDeviceId, pendingAgentDeviceId, false),
+    remoteHostId: session?.remoteHostId,
+    controlledAgentLocation,
+  });
+  const pendingContextCatalog = useDeviceProviders(
+    contextCatalogDeviceId && contextCatalogDeviceId !== catalogDeviceId ? contextCatalogDeviceId : undefined,
+  );
+  const providersContextValue = useMemo(() => ({
+    providers: contextCatalogDeviceId === null ? []
+      : contextCatalogDeviceId === catalogDeviceId ? providers
+      : contextCatalogDeviceId ? pendingContextCatalog.providers : localProviders,
+  }), [contextCatalogDeviceId, catalogDeviceId, providers, pendingContextCatalog.providers, localProviders]);
   const canSwitchToClaudeSubscription = useMemo(() => {
     if (
       remoteDeviceId ||
@@ -4542,7 +4556,7 @@ function CCAgentSessionContent({
         modelContextWindow: getModelContextWindow(
           sourceSession.model,
           sourceSession.agentKind ?? 'cc',
-          remoteDeviceId,
+          catalogDeviceId,
         ),
       });
       const used = Math.min(agentStatus.contextTokens, contextWindow || Infinity);
@@ -4621,7 +4635,7 @@ function CCAgentSessionContent({
     compactSession,
     confirmDialog,
     providers,
-    remoteDeviceId,
+    catalogDeviceId,
     session,
     t,
   ]);
@@ -6422,13 +6436,15 @@ function CCAgentSessionContent({
                     <ContextCapacityRing
                       isRunning={agentStatus.isRunning}
                       sessionId={sessionId}
-                      providerId={session?.providerId}
+                      providerId={agentSwitchIntent ? agentSwitchIntent.providerId : session?.providerId}
+                      providers={providersContextValue}
+                      agentDeviceId={contextAgentDeviceId}
                       contextTokens={agentStatus.contextTokens}
                       model={agentSwitchIntent?.model ?? session?.model ?? ''}
                       vendorKey={normalizeDbAgentKind(displayAgentKind)}
                       sdkContextWindow={agentStatus.contextWindow}
-                      verifiedContextWindow={resolveSessionContextWindow(
-                        { providers },
+                      verifiedContextWindow={contextAgentDeviceId ? undefined : resolveSessionContextWindow(
+                        providersContextValue,
                         {
                           agentKind: normalizeDbAgentKind(displayAgentKind),
                           model: agentSwitchIntent?.model ?? session?.model,
@@ -7047,6 +7063,8 @@ function ContextCapacityRing({
   sdkContextWindow,
   verifiedContextWindow,
   deviceId,
+  agentDeviceId,
+  providers,
   onCompact,
 }: {
   isRunning?: boolean;
@@ -7058,6 +7076,8 @@ function ContextCapacityRing({
   /** SDK-reported context window; 0 = not yet known → use hardcoded fallback. */
   sdkContextWindow: number;
   verifiedContextWindow?: number | null;
+  agentDeviceId?: string;
+  providers: Parameters<typeof resolveRouteContextWindowBounds>[0];
   /** device-link 远程会话所属被控端 id;按被控端能力查 contextWindow(本机会话 undefined,行为不变)。 */
   deviceId?: string;
   /** 提供时圆环可点击 — 点击后(经用户确认)向 agent 发送 /compact 压缩上下文。 */
@@ -7066,20 +7086,26 @@ function ContextCapacityRing({
   const { t } = useTranslation();
   const [contextInspection, setContextInspection] = useState(0);
   const codexContext = useCodexContextWindow({
-    enabled: vendorKey === 'codex' && !deviceId && Boolean(sessionId),
+    enabled: vendorKey === 'codex' && !deviceId && !agentDeviceId && Boolean(sessionId),
     providerId,
     modelId: model,
     sessionId,
     reportedWindow: sdkContextWindow,
     refreshKey: `${isRunning}:${contextInspection}`,
   });
+  const executionModelWindow = useMemo(() => {
+    if (!agentDeviceId || !providers || vendorKey === 'codex') return undefined;
+    return resolveRouteContextWindowBounds(
+      providers, vendorKey === 'cc' ? 'claude-code' : vendorKey, providerId, model, 'remote',
+    )?.defaultWindow;
+  }, [agentDeviceId, providers, vendorKey, providerId, model]);
   const contextWindow = resolveDisplayContextWindow({
     sdkContextWindow,
-    verifiedContextWindow,
+    verifiedContextWindow: agentDeviceId ? undefined : verifiedContextWindow,
     runtimeWindowAuthoritative: vendorKey === 'codex',
     nativeContextWindow: codexContext?.contextWindow,
     nativeContextPending: codexContext?.pendingApply,
-    modelContextWindow: getModelContextWindow(model, vendorKey, deviceId),
+    modelContextWindow: agentDeviceId ? executionModelWindow : getModelContextWindow(model, vendorKey, deviceId),
   });
   const pct =
     contextWindow > 0

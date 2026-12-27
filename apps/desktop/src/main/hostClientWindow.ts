@@ -3,6 +3,7 @@
 import { Socket } from 'node:net';
 import { join } from 'node:path';
 import { app, BrowserWindow, nativeTheme, session } from 'electron';
+import { createAttachedThemeModeArgument } from '../shared/windowBackdrop.js';
 import { HOST_CLIENT_CONNECT, HOST_CLIENT_CONNECTION, HOST_CLIENT_PRESENTED } from '../shared/hostClientWindow.js';
 import { setHostClientMode } from './host-client-mode.js';
 import { registerHostIpcProxies } from './host-ipc-proxy.js';
@@ -64,6 +65,7 @@ export async function startHostClient(startup: HostClientStartup): Promise<void>
       title: 'OLUME', width: 900, height: 610, minWidth: 590, minHeight: 440, show: false,
       backgroundColor: dark ? '#1f1f1e' : '#f8f8f6',
       webPreferences: {
+        additionalArguments: theme.attachedMode ? [createAttachedThemeModeArgument(theme.attachedMode)] : [],
         preload: join(__dirname, 'hostClientPreload.js'),
         sandbox: true, contextIsolation: true, nodeIntegration: false,
         nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,

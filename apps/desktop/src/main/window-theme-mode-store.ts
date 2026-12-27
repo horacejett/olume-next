@@ -5,9 +5,9 @@ import path from 'node:path';
 import { desktopMakerLogger } from './maker-host/logger-adapter.js';
 import { createOverrideSettingsFile } from './maker-host/override-settings-file.js';
 import { isAppThemeMode, type AppThemeMode } from './resolved-app-theme.js';
-import { WINDOW_THEME_FILE, WINDOW_THEME_MAX_BYTES, type AttachedClientDataLayout } from './attachedClientDataCore.js';
+import { WINDOW_THEME_FILE, WINDOW_THEME_MAX_BYTES, readAttachedWindowThemeJson, type AttachedClientDataLayout } from './attachedClientDataCore.js';
 import {
-  DEFAULTS, MAX_FAMILY_ID_LENGTH, normalize, readAttachedWindowThemeSnapshot,
+  DEFAULTS, MAX_FAMILY_ID_LENGTH, normalize,
   resolveSnapshotForSystem, type WindowThemeSnapshot,
 } from './windowThemeSnapshotCore.js';
 
@@ -70,9 +70,15 @@ const store = createOverrideSettingsFile<WindowThemeSnapshot>({
   preserveUnreadableFile: true,
 });
 
-export function readWindowThemeSnapshot(layout?: AttachedClientDataLayout | null): WindowThemeSnapshot {
-  if (layout !== undefined) return readAttachedWindowThemeSnapshot(layout, nativeTheme.shouldUseDarkColors);
-  return resolveSnapshotForSystem(store.read(), nativeTheme.shouldUseDarkColors);
+export function readWindowThemeSnapshot(
+  layout?: AttachedClientDataLayout | null,
+): WindowThemeSnapshot & { attachedMode?: 'light' | 'dark' } {
+  if (layout === null) return { ...DEFAULTS };
+  const snapshot = layout ? normalize(readAttachedWindowThemeJson(layout)) : store.read();
+  const resolved = resolveSnapshotForSystem(snapshot, nativeTheme.shouldUseDarkColors);
+  return layout && snapshot.mode !== 'system'
+    ? { ...resolved, attachedMode: snapshot.mode }
+    : resolved;
 }
 
 export function writeWindowThemeSnapshot(
