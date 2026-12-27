@@ -16,7 +16,8 @@ const [baseline, candidate, baselineCommit, candidateCommit, probe, probeCommit,
 const accountRelease = hostRelease ?? baseline;
 if (hostRelease !== undefined) assert.ok(hostRelease && hostCommit);
 const isolatedDrain = mode === "--isolated-drain";
-const legacyHandoff = mode === "--legacy-handoff";
+const nginxHandoff = mode === "--legacy-nginx";
+const legacyHandoff = mode === "--legacy-handoff" || nginxHandoff;
 if (mode !== undefined) assert.ok(args.length === 7 && (isolatedDrain || legacyHandoff));
 else assert.ok(args.length === 4 || args.length === 6);
 if (args.length > 4) assert.ok(probe && probeCommit);
@@ -218,6 +219,10 @@ try {
     ...(probe ? [verifyRelease(probe, probeCommit)] : []),
     ...(hostRelease ? [verifyRelease(hostRelease, hostCommit)] : []),
   ]);
+  if (nginxHandoff) {
+    // 首切等待和入口分类只核验过这一份来源包的签发、计时与授权合同。
+    assert.equal(artifacts[0].manifestSha256, "be319e1daf723539aa8f53395c6fec2f3da9042d9df699641ee2e162859aa42d");
+  }
   step = "account-bootstrap-and-authorization";
   await mkdir(home, { mode: 0o700 });
   await mkdir(accountData, { mode: 0o700 });
@@ -255,7 +260,10 @@ try {
       await sleep(15);
     }
   })().catch(error => { monitorStop = true; return error; });
-  if (legacyHandoff) {
+  if (nginxHandoff) {
+    const { createNginxIngress } = await import("./bot-nginx-ingress.mjs");
+    ingress = await createNginxIngress(workspace, artifacts, account.pid);
+  } else if (legacyHandoff) {
     const { createLoopbackIngress } = await import("./bot-loopback-ingress.mjs");
     ingress = await createLoopbackIngress();
   }
@@ -288,6 +296,27 @@ try {
   if (!probe) assert.equal(baselineIndex, undefined);
   const history = route + "/messages?threadRootId=" + root.id;
   assert.equal((await call(history))[0].id, before.id);
+  if (nginxHandoff) {
+    step = "nginx-first-generation-ticket";
+    const prepare = { operationId: randomUUID(), name: "test.txt", type: "text/plain", size: 5 };
+    const upload = await call(route + "/media", { body: prepare });
+    const url = transferRoute(upload.uploadUrl).replace(botOrigin, publicOrigin);
+    await ingress.holdTickets();
+    const put = () => fetch(url, {
+      method: "PUT", headers: { Connection: "close", "Content-Type": "text/plain" }, body: "hello",
+      signal: AbortSignal.timeout(3000),
+    });
+    const sent = await put();
+    assert.equal(sent.status, 200);
+    await sent.body?.cancel();
+    await call(`${route}/media/${upload.id}/complete`, { body: { operationId: randomUUID() } });
+    assert.equal((await call("/me")).actor.name, "合成房主");
+    step = "nginx-wait-ticket-expiry";
+    await ingress.waitTickets();
+    const expired = await put();
+    assert.equal(expired.status, 403);
+    await expired.body?.cancel();
+  }
 
   // 六参数模式故意带租约切换，仅用于旧版兼容回归。隔离排空另走同一构建的互锁流程。
   function inspect(expected = {}) {
@@ -363,7 +392,7 @@ try {
     runCli(baseline, "bot-storage.mjs", ["check", botData]);
   }
 
-  // 旧版不支持进程内暂停。此处只验证合成入口独占流量且从未发放媒体票据的情形。
+  // 旧版不支持进程内暂停。轻量回环不发票，Nginx 回环在停发后等待真实票据过期。
   async function verifyBlockedWrite() {
     const response = await fetch(publicOrigin + "/v1" + route + "/messages", {
       method: "POST", signal: AbortSignal.timeout(2500),
@@ -378,8 +407,19 @@ try {
     const empty = await ingress.pause();
     await verifyBlockedWrite();
     if (!empty || !inspect(expected)) {
-      ingress.resume();
+      await ingress.resume();
       return empty ? "work" : "traffic";
+    }
+    if (nginxHandoff) {
+      await ingress.settle();
+      assert.equal(await readlink(selectedRelease), await realpath(baseline));
+      assert.deepEqual(await Promise.all([databaseIdentity(sqliteFile), databaseIdentity(objectDb)]),
+        databaseIdentities);
+      for (const directory of [botData, path.join(botData, "objects")]) {
+        assert.equal(await readFile(path.join(directory, ".writer.lock"), "utf8"), `${worker.pid}\n`);
+      }
+      await ingress.confirm();
+      inspect();
     }
     await stop(worker);
     runCli(baseline, "bot-storage.mjs", ["check", botData]);
@@ -427,14 +467,15 @@ try {
     assert.equal((await lease.report("cancel")).status, "cancelled");
     if (legacyHandoff) assert.equal(await stopLegacy(), "closed");
     else await commitIdle(paused);
+    if (nginxHandoff) await ingress.interrupted();
 
     step = "isolated-candidate-and-clean-handoff";
     await selectRelease(candidate);
     worker = await startBot();
     pidHistory.candidateBot = worker.pid;
-    ingress?.resume();
+    await ingress?.resume();
     await verifyThreads();
-    // 预签名票据只存活在签发进程内，本模式全程不申请媒体票据。
+    // 预签名票据只存活在签发进程内，交接完成前保持停发。
     const added = await send([{ type: "text", text: "候选版本写入" }], root.id);
     if (ingress) assert.ok(await ingress.pause());
     const next = await pause();
@@ -455,7 +496,7 @@ try {
     await selectRelease(baseline);
     worker = await startBot();
     pidHistory.rollbackBot = worker.pid;
-    ingress?.resume();
+    await ingress?.resume();
     assert.deepEqual((await call(history)).map(message => message.id), [added.id, before.id]);
   } else {
     step = "candidate-with-same-sqlite";
@@ -507,7 +548,11 @@ try {
     databaseIdentities);
   assert.equal(account.pid, pidHistory.account);
   assert.equal(account.exitCode, null);
-  if (legacyHandoff) assert.equal(await stopLegacy(), "closed");
+  if (nginxHandoff) {
+    await ingress.finish();
+    await stop(worker);
+    runCli(baseline, "bot-storage.mjs", ["check", botData]);
+  } else if (legacyHandoff) assert.equal(await stopLegacy(), "closed");
   else if (isolatedDrain) await commitIdle(await pause());
   else {
     await stop(worker);
@@ -524,6 +569,7 @@ try {
     ...(mode
       ? { isolatedDrain, legacyHandoff, websocketPreserved: true, failedActivationHeld: true, staleGenerationsRejected: true }
       : { mediaVerified: true }),
+    ...(nginxHandoff ? { nginxHandoff, expiredTicketVerified: true } : {}),
     continuingAfterRollback: true,
   }));
 } catch (error) {
@@ -531,7 +577,7 @@ try {
   process.exitCode = 1;
 } finally {
   monitorStop = true;
-  ingress?.close();
+  await ingress?.close();
   for (const active of children) {
     active.kill("SIGKILL");
     await once(active, "exit");

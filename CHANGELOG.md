@@ -12,6 +12,8 @@
 
 ## 未发布
 
+- 新增隔离 Nginx 首次交接演练。按现有站点摘要重建路由，分开验证停发票据、停接业务、跨进程锁与失败回退。正式切换入口保持原校验。[停接影响与上线缺口](docs/upstream-parity/cloud-v206/legacy-nginx.md)
+
 - 主服务产物演练增加 `--device-continuity`，验证恢复后仍能识别共享任务来源、撤销旧插件主机资格并保留版本检查。[固定候选及升级验证](docs/upstream-parity/cloud-v206/release-drain.md)
 
 - 增加独立 BOT 只读工作计数和隔离排空。演练覆盖旧版首次交接、同库切换、控制断线与失败回退。常规启动不提供控制入口，线上旧版仍缺运行中暂停能力。[基线、复验和限制](docs/upstream-parity/cloud-v206/release-drain.md)
