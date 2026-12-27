@@ -18,11 +18,8 @@ const exec = promisify(execFile);
 let build: Promise<string> | undefined;
 
 export const viewerDisplayDeps =
-  (process.platform === 'darwin' && !app.isPackaged) || process.platform === 'linux'
-    ? { createViewerDisplay }
-    : {};
+  process.platform === 'darwin' || process.platform === 'linux' ? { createViewerDisplay } : {};
 
-/** Prototype only: SPI is not shipped until supported OS/signing tests are complete. */
 export async function viewerDisplaySupported(): Promise<boolean> {
   if (process.platform === 'linux') return supportsLinuxViewerDisplay();
   try {
@@ -34,10 +31,12 @@ export async function viewerDisplaySupported(): Promise<boolean> {
 }
 
 async function binary(): Promise<string> {
-  if (process.platform !== 'darwin' || app.isPackaged)
+  if (process.platform !== 'darwin')
     throw new Error('DESKTOP_VIEWER_DISPLAY_UNAVAILABLE');
   if (build) return build;
   build = (async () => {
+    if (app.isPackaged)
+      return path.join(process.resourcesPath, 'tools', 'remote-desktop', 'olume-viewer-display');
     const source = path.join(
       app.getAppPath(),
       'native',
@@ -49,12 +48,11 @@ async function binary(): Promise<string> {
       .update(process.arch)
       .digest('hex');
     const directory = path.join(app.getPath('userData'), 'remote-desktop', 'native', digest);
-    const target = path.join(directory, 'cindy-viewer-display');
+    const target = path.join(directory, 'olume-viewer-display');
     try {
       await fs.access(target);
       return target;
     } catch {
-      /* Compile this version. */
     }
     await fs.mkdir(directory, { recursive: true });
     const temporary = `${target}.${process.pid}.tmp`;
@@ -95,7 +93,6 @@ function mapElectronDisplay(display: Electron.Display): RemoteDesktopDisplay {
   };
 }
 
-/** CoreGraphics completion precedes Electron's display projection. */
 export async function waitForDisplayRestore(
   displayId: string,
   expected: { width: number; height: number } | undefined,
@@ -115,7 +112,6 @@ export async function waitForDisplayRestore(
   });
 }
 
-/** The helper owns one temporary mirror, never a global persistent display preference. */
 export async function createViewerDisplay(
   sourceDisplayId: string,
   isCurrent: () => boolean,

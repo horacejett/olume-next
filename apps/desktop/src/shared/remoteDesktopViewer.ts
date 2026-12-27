@@ -75,14 +75,10 @@ export interface RemoteViewerSafety {
   filePaused?: number;
   filePausedDirect?: true;
 }
-/**
- * The last display choice for one monitor of the target computer. `mode` is a
- * system resolution; `fit` is the requested size of a picture fitted to the
- * viewer window, reapplied at the window's current ratio on the next connection.
- */
+// 模式按物理显示器记忆。跟随窗口在重新连接时使用当前尺寸，固定分辨率复用上次选择。
 export type RememberedViewerResolution =
   | { kind: 'mode'; modeId: string; width: number; height: number }
-  | { kind: 'fit'; width: number; height: number };
+  | { kind: 'fit' | 'fixed'; width: number; height: number };
 
 export function parseRememberedViewerResolution(value: unknown): RememberedViewerResolution | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -99,8 +95,8 @@ export function parseRememberedViewerResolution(value: unknown): RememberedViewe
     v.modeId.length <= 256
   )
     return { kind: 'mode', modeId: v.modeId, width, height };
-  return v.kind === 'fit' && width <= 2560 && height <= 2560
-    ? { kind: 'fit', width, height }
+  return (v.kind === 'fit' || v.kind === 'fixed') && width <= 2560 && height <= 2560
+    ? { kind: v.kind, width, height }
     : null;
 }
 

@@ -3,7 +3,7 @@
 
 // Experimental CoreGraphics SPI, also used by Chromium's virtual display tests.
 // Resolve classes at runtime: an OS without this SPI must retain normal displays.
-@interface NSObject (CindyVirtualDisplay)
+@interface NSObject (OlumeVirtualDisplay)
 - (id)initWithDescriptor:(id)descriptor;
 - (id)initWithWidth:(unsigned int)width height:(unsigned int)height refreshRate:(double)rate;
 - (BOOL)applySettings:(id)settings;

@@ -37,7 +37,7 @@ describe('macOS viewer display core', () => {
     const spawnProcess = vi.fn();
     await expect(
       createMacViewerDisplayCore({
-        executable: '/tools/cindy-viewer-display',
+        executable: '/tools/olume-viewer-display',
         sourceDisplayId: '10',
         listDisplays: () => [{ id: '11', name: 'Other', width: 1920, height: 1080 }],
         isCurrent: () => true,
@@ -59,7 +59,7 @@ describe('macOS viewer display core', () => {
     });
     const onFailure = vi.fn();
     const handle = await createMacViewerDisplayCore({
-      executable: '/tools/cindy-viewer-display',
+      executable: '/tools/olume-viewer-display',
       sourceDisplayId: '10',
       listDisplays: async () => displays,
       isCurrent: () => true,
@@ -100,7 +100,7 @@ describe('macOS viewer display core', () => {
       setImmediate(() => fake.proc.emit('exit', 0, null));
     });
     const handle = await createMacViewerDisplayCore({
-      executable: '/tools/cindy-viewer-display',
+      executable: '/tools/olume-viewer-display',
       sourceDisplayId: '50',
       listDisplays: async () => displays,
       isCurrent: () => true,
@@ -137,7 +137,7 @@ describe('macOS viewer display core', () => {
         queueMicrotask(() => fake.proc.emit('exit', 0, null));
       });
       const handle = await createMacViewerDisplayCore({
-        executable: '/tools/cindy-viewer-display',
+        executable: '/tools/olume-viewer-display',
         sourceDisplayId: '2',
         listDisplays: async () => displays,
         isCurrent: () => true,

@@ -14,7 +14,7 @@ import { createInterface } from 'node:readline';
 
 assert.equal(process.platform, 'darwin');
 const exec = promisify(execFile);
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cindy-viewer-display-smoke-'));
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-viewer-display-smoke-'));
 const source = fileURLToPath(
   new URL('../native/remote-desktop/macos-viewer-display.m', import.meta.url),
 );
