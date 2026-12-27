@@ -48,6 +48,8 @@ vi.mock('@/lib/logger', () => ({
 vi.mock('@/lib/appShortcutStore', () => ({
   getAppShortcutCombos: () => [],
   getAppShortcutOverrides: () => ({}),
+  getAppShortcutLinuxX11: () => false,
+  getAppShortcutGlobalFailures: () => [],
   getAppShortcutPlatform: () => 'darwin',
   subscribeAppShortcuts: () => () => {},
 }));

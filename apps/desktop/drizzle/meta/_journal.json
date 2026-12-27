@@ -960,6 +960,13 @@
       "when": 1797858244672,
       "tag": "0136_task_inbox_state",
       "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "6",
+      "when": 1798393609929,
+      "tag": "0137_session_notifications_muted",
+      "breakpoints": true
     }
   ]
 }

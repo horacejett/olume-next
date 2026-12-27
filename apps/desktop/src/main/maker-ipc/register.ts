@@ -253,6 +253,7 @@ import { isRetainableProjectSession } from '../../shared/sessionSource.js';
 import { initializePluginOauthCards } from '../plugin-oauth/cards.js';
 import { currentOauthIdentityScope, loadOauthSigningKey } from '../plugin-oauth/desktopIdentity.js';
 import { readDeviceLinkSettings, readLastKnownDeviceNames } from '../device-link/settings-store.js';
+import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry.js';
 import { getDeviceLinkStatus, getMobileNotifyGeneration, sendMobileBotGroupNotify, sendMobileSessionNotify } from '../device-link/index.js';
 import type { AgentMeta, Session as RendererSession } from '../../renderer/lib/ccAgent.types';
 import {
@@ -3417,6 +3418,8 @@ const inputHandoffImNotifier = createFeishuDesktopConfirmNotifier(buildInputHand
  * copy: no screen contents, no purpose text, never a value.
  */
 function notifyInputHandoffOwner(sessionId: string, snapshot: InputHandoffSnapshot): void {
+  if (isSessionNotificationsMutedSync(sessionId)) return;
+  const ownerScope = captureDataOwnerBroadcastScope();
   const generation = getMobileNotifyGeneration();
   void (async () => {
     try {
@@ -3424,6 +3427,7 @@ function notifyInputHandoffOwner(sessionId: string, snapshot: InputHandoffSnapsh
         readSessionTitle(sessionId),
         readSessionNotificationPreview(sessionId, false).catch(() => undefined),
       ]);
+      if (!isDataOwnerBroadcastScopeCurrent(ownerScope) || isSessionNotificationsMutedSync(sessionId)) return;
       // An IM-driven task gets one text pointer per request, not one per screen.
       if (!inputHandoffImNotified.has(snapshot.requestId)) {
         inputHandoffImNotified.add(snapshot.requestId);

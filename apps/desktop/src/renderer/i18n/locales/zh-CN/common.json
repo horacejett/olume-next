@@ -264,6 +264,8 @@
       "hint": "默认未绑定的高级命令可在搜索时查看，或前往「设置 → 键盘快捷键」配置。"
     },
     "toast": {
+      "notificationsMuted": "已静音该任务通知",
+      "notificationsUnmuted": "已恢复该任务通知",
       "taskArchived": "已归档当前任务",
       "taskMarkedDone": "本轮已标记为已读",
       "undo": "撤销",
@@ -7096,6 +7098,8 @@
         }
       },
       "errors": {
+        "globalUnusable": "该组合键不能用作全局快捷键",
+        "globalOccupied": "已被其他应用占用，请换一个组合键",
         "saveFailed": "保存快捷键设置失败",
         "notBindable": "该组合键不可用",
         "systemReserved": "该组合键被系统保留",
@@ -7119,6 +7123,14 @@
         "slot": "第 {{index}} 个任务"
       },
       "items": {
+        "show-main-window": {
+          "label": "显示主窗口",
+          "description": "在其他应用中，也可以将 {{appName}} 主窗口切到前台"
+        },
+        "toggle-task-mute": {
+          "label": "静音 / 取消静音通知",
+          "description": "切换当前任务的通知提醒状态"
+        },
         "command-palette": {
           "label": "打开命令面板",
           "description": "快速搜索并跳转任务，输入 > 仅搜索可执行命令"
@@ -14454,6 +14466,7 @@
       "notFound": "未找到该任务"
     },
     "sidebar": {
+      "muteNotificationsFailed": "更新通知设置失败",
       "machineSwitcher": {
         "allMachines": "所有",
         "localMachine": "本机",
@@ -14764,6 +14777,7 @@
         }
       },
       "sessionMenu": {
+        "mutedByProject": "跟随项目",
         "newProject": "新建项目…",
         "moveToProjectWorktreeBlocked": "该任务的工作目录是 worktree，暂不支持移动到其他项目",
         "muteNotifications": "消息免打扰",

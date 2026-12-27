@@ -17,6 +17,7 @@ import {
 import {
   getAppShortcutCombos,
   getAppShortcutOverrides,
+  getAppShortcutLinuxX11,
   getAppShortcutPlatform,
   subscribeAppShortcuts,
 } from '@/lib/appShortcutStore';
@@ -41,6 +42,7 @@ function ShortcutCheatSheetContent({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const platform = getAppShortcutPlatform();
+  const linuxX11 = getAppShortcutLinuxX11();
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -69,7 +71,7 @@ function ShortcutCheatSheetContent({ onClose }: { onClose: () => void }) {
 
     let addedSwitchSummary = false;
     for (const def of APP_SHORTCUT_DEFINITIONS) {
-      if (!isAppShortcutAvailableOnPlatform(def.id, platform)) continue;
+      if (!isAppShortcutAvailableOnPlatform(def.id, platform, linuxX11)) continue;
       if (SWITCH_SESSION_SET.has(def.id)) {
         if (!addedSwitchSummary && terms.length === 0) {
           addedSwitchSummary = true;
@@ -104,7 +106,7 @@ function ShortcutCheatSheetContent({ onClose }: { onClose: () => void }) {
       items: byGroup.get(group) ?? [],
     })).filter((section) => section.items.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overridesJson, platform, query, t]);
+  }, [linuxX11, overridesJson, platform, query, t]);
 
   return (
     <Dialog.Root

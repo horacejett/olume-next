@@ -264,6 +264,8 @@
       "hint": "Unset commands appear when you search for them or in Settings > Keyboard Shortcuts."
     },
     "toast": {
+      "notificationsMuted": "Muted notifications for this session",
+      "notificationsUnmuted": "Unmuted notifications for this session",
       "taskArchived": "Session archived",
       "taskMarkedDone": "Marked as read for this round",
       "undo": "Undo action",
@@ -7134,6 +7136,8 @@
         }
       },
       "errors": {
+        "globalUnusable": "This combination cannot be used as a system-wide shortcut",
+        "globalOccupied": "Already in use by another app. Choose a different combination.",
         "saveFailed": "Failed to save shortcut settings",
         "notBindable": "This key combination cannot be used",
         "systemReserved": "Reserved by the operating system",
@@ -7157,6 +7161,14 @@
         "slot": "Session {{index}}"
       },
       "items": {
+        "show-main-window": {
+          "label": "Show main window",
+          "description": "Bring {{appName}} to the front from any app"
+        },
+        "toggle-task-mute": {
+          "label": "Mute or unmute notifications",
+          "description": "Toggle notification alerts for the current session"
+        },
         "command-palette": {
           "label": "Command palette",
           "description": "Quickly jump to sessions or run commands; type > to show commands only"
@@ -14503,6 +14515,7 @@
       "notFound": "Session not found"
     },
     "sidebar": {
+      "muteNotificationsFailed": "Failed to update notification settings",
       "machineSwitcher": {
         "allMachines": "All",
         "localMachine": "Local",
@@ -14813,6 +14826,7 @@
         }
       },
       "sessionMenu": {
+        "mutedByProject": "From project",
         "newProject": "New project…",
         "moveToProjectWorktreeBlocked": "This session’s working directory is a worktree, so it can’t be moved to another project yet",
         "muteNotifications": "Mute notifications",

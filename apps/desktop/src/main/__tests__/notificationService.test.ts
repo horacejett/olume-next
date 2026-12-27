@@ -31,6 +31,9 @@ const registeredHandlers = new Map<string, IpcHandler>();
 
 // Notification 构造调用计数(每条 toast 一次)。
 const notificationCtor = vi.fn();
+vi.mock('../localDb/sessionFlagRegistry.js', () => ({
+  isSessionNotificationsMutedSync: (sessionId: string) => sessionId === 'quiet',
+}));
 // Notification.isSupported() — 默认 true; 单独用例需改成 false 时,setMock 之前覆盖。
 let notificationSupported = true;
 
@@ -191,6 +194,21 @@ const baseDeps = (feishuIm: FakeFeishuIM) => ({
 });
 
 describe('notificationService — channels 分发', () => {
+  it('免打扰保留未读标记，不发送个人提醒，远端同名任务仍可通知', async () => {
+    const { initNotificationService, showDesktopSessionEvent } = await freshService();
+    const feishu = makeFeishuIm('owner');
+    initNotificationService(baseDeps(feishu));
+    const payload = { sessionId: 'quiet', title: 'test', kind: 'done' as const };
+    await invokeHandler({ ...payload, channels: { desktop: true, feishu: true, mobile: true } });
+    expect(markSessionNeedsAttention).toHaveBeenCalledWith('quiet');
+    expect(showDesktopSessionEvent(() => null, payload)).toBe(false);
+    expect(notificationCtor).not.toHaveBeenCalled();
+    expect(feishu.sendMarkdownText).not.toHaveBeenCalled();
+    expect(sendMobileSessionNotify).not.toHaveBeenCalled();
+    expect(showDesktopSessionEvent(() => null, { ...payload, markAttention: false })).toBe(true);
+    expect(notificationCtor).toHaveBeenCalledTimes(1);
+  });
+
   beforeEach(() => {
     // 每个用例重新注册 handler,避免相互污染。
   });

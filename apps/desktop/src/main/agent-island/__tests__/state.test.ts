@@ -15,6 +15,7 @@ import {
   AGENT_ISLAND_MESSAGE_PREVIEW_MIN_DWELL_MS,
   AGENT_ISLAND_UNREAD_TRANSIENT_TTL_MS,
   buildAgentIslandDisplayState,
+  setAgentIslandSessionDisplaySuppressed,
   buildAllSessionActivitySnapshots,
   closeAgentIslandSessionPreservingUnread,
   completedReplySummary,
@@ -118,6 +119,24 @@ function askUserQuestionRequest(requestId: string): InteractionRequest {
 }
 
 describe('Agent Island display state', () => {
+  it('单任务免打扰不抢占岛面，保留任务活动，恢复提醒时不影响其他任务', () => {
+    const state = createAgentIslandState();
+    const session = { sessionId: 'quiet' };
+    setAgentIslandSessionDisplaySuppressed(state, session.sessionId, true);
+    applyAgentIslandEvent(state, session, statusEvent(true, 'Working'), 1000);
+    applyAgentIslandEvent(state, session, doneEvent(), 1300);
+    expect(buildAgentIslandDisplayState(state, 1350).sessions).toEqual([]);
+    expect(buildAllSessionActivitySnapshots(state)).toMatchObject([
+      { sessionId: session.sessionId, phase: 'completed' },
+    ]);
+    applyAgentIslandEvent(state, { sessionId: 'loud' }, statusEvent(true, 'Working'), 1500);
+    expect(buildAgentIslandDisplayState(state, 1550).sessions.map(row => row.sessionId)).toEqual(['loud']);
+    setAgentIslandSessionDisplaySuppressed(state, session.sessionId, false);
+    expect(buildAgentIslandDisplayState(state, 1600).sessions.map(row => row.sessionId)).toContain('quiet');
+    resetAgentIslandState(state);
+    expect(state.displaySuppressedSessionIds.size).toBe(0);
+  });
+
   it.each(['silent', 'notify'])('preserves %s after read and drops it on restart, removal or reset', (policy) => {
     const state = createAgentIslandState();
     const meta = { sessionId: 'local' };

@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   Archive,
+  BellOff,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -57,6 +58,7 @@ import {
 } from '../../../shared/appShortcuts';
 import {
   getAppShortcutCombos,
+  getAppShortcutLinuxX11,
   getAppShortcutPlatform,
   subscribeAppShortcuts,
 } from '@/lib/appShortcutStore';
@@ -72,7 +74,7 @@ import { MACHINE_ALL, MACHINE_LOCAL } from '@/features/device-link/selectedMachi
 import { searchDevicesFromSwitcher } from '@/lib/conversationSearchFanout';
 import { isHandledCompletedTask } from '@cindy/maker-shared/live-task-priority';
 import { isTaskListSession, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
-import { getSessionDisplayTitle } from '@/features/cc-agent/lib/sessionDisplayTitle';
+import { getSessionDisplayTitle, isEmptyDraftSession } from '@/features/cc-agent/lib/sessionDisplayTitle';
 import { makeGenericNewMakerRouteState } from '@/features/cc-agent/lib/genericNewMakerRouteState';
 import { formatSidebarTime } from '@/features/cc-agent/lib/formatSidebarTime';
 import { highlightSegments } from '@/features/cc-agent/lib/highlightSegments';
@@ -196,6 +198,7 @@ function CommandPaletteContent({
   const switcherDevices = useSwitcherDevices();
 
   const platform = getAppShortcutPlatform();
+  const linuxX11 = getAppShortcutLinuxX11();
   const shortcutVersion = useSyncExternalStore(
     subscribeAppShortcuts,
     () =>
@@ -237,11 +240,11 @@ function CommandPaletteContent({
 
   const formatShortcut = useCallback(
     (id?: AppShortcutId): string => {
-      if (!id || !isAppShortcutAvailableOnPlatform(id, platform)) return '';
+      if (!id || !isAppShortcutAvailableOnPlatform(id, platform, linuxX11)) return '';
       const combo = getAppShortcutCombos(id)[0];
       return combo ? formatAppShortcutCombo(combo, platform) : '';
     },
-    [platform, shortcutVersion],
+    [linuxX11, platform, shortcutVersion],
   );
 
   const commandsOnly = !projectScope && (mode === 'commands' || query.trimStart().startsWith('>'));
@@ -299,6 +302,9 @@ function CommandPaletteContent({
     }
   }, [activeDeviceOptionId]);
 
+  const canMuteTask = localSessions.some((session) => session.id === activeSessionId &&
+    !session.deviceLinkDeviceId && session.status === 'active' && !isEmptyDraftSession(session)) &&
+    !remoteSessions.some((session) => session.id === activeSessionId);
   const commandEntries = useMemo<PaletteEntry[]>(() => {
     const hasTask = Boolean(activeSessionId);
     const pathname = location.pathname;
@@ -432,6 +438,20 @@ function CommandPaletteContent({
               shortcutId: 'toggle-task-pin' as const,
               run: () => dispatchInputDeviceAction({ type: 'command', commandId: 'toggleTaskPin' }),
             },
+            ...(canMuteTask ? [
+              {
+                id: 'cmd:toggle-task-mute',
+                section: 'commands' as const,
+                label: t('settings.shortcuts.items.toggle-task-mute.label'),
+                subtitle: t('settings.shortcuts.items.toggle-task-mute.description'),
+                keywords: 'mute unmute notifications',
+                icon: BellOff,
+                shortcutId: 'toggle-task-mute' as const,
+                run: () => {
+                  dispatchDesktopShortcutCommand({ type: 'toggle-task-mute' });
+                },
+              },
+            ] : []),
             {
               id: 'cmd:fork-task',
               section: 'commands' as const,
@@ -670,7 +690,7 @@ function CommandPaletteContent({
       },
     ];
     return list;
-  }, [activeSessionId, location.pathname, navigate, t, taskListMode]);
+  }, [activeSessionId, canMuteTask, location.pathname, navigate, t, taskListMode]);
 
   const allSessions = useMemo(() => {
     if (commandsOnly) return [];

@@ -16,6 +16,7 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
  */
 
 export interface DesktopConfirmNoticeDeps {
+  isSuppressed?(sessionId: string): boolean;
   /** 会话绑定的飞书 openId;非飞书会话返回 null(桌面本来就是唯一交互面)。 */
   getFeishuOpenId(sessionId: string): Promise<string | null>;
   sendFeishuText(openId: string, markdown: string): Promise<unknown>;
@@ -68,8 +69,9 @@ export function createDesktopConfirmNotifier(
   return (sessionId, what) => {
     void (async () => {
       try {
+        if (deps.isSuppressed?.(sessionId)) return;
         const openId = await deps.getFeishuOpenId(sessionId);
-        if (!openId) return;
+        if (!openId || deps.isSuppressed?.(sessionId)) return;
         await deps.sendFeishuText(openId, buildText(what));
       } catch (err) {
         deps.logWarn?.(

@@ -1,6 +1,8 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'node:path';
 
+import { isLinuxX11Session } from '../linuxX11Session.js';
+import { formatAppShortcutCombo } from '../../shared/appShortcuts.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import type { AppShortcutOverrides, AppShortcutId } from '../../shared/appShortcuts.js';
 import {
@@ -21,6 +23,7 @@ import {
  * - changed (main → renderer 广播): overrides 全量快照, renderer 热更新。
  */
 
+const linuxX11 = isLinuxX11Session();
 let storeSingleton: AppShortcutStore | null = null;
 let ipcRegistered = false;
 
@@ -70,6 +73,7 @@ export function getAppShortcutStore(): AppShortcutStore {
     storeSingleton = new AppShortcutStore({
       getFilePath: () => path.join(app.getPath('userData'), APP_SHORTCUTS_FILE_NAME),
       platform: process.platform,
+      linuxX11,
       onChanged: broadcastAppShortcutsChanged,
     });
   }
@@ -86,19 +90,17 @@ export function registerAppShortcutIpc(): void {
       overrides: store.getOverrides(),
       globalFailures: [...globalFailures],
       platform: process.platform,
+      linuxX11,
     };
   });
 
   ipcMain.handle('app-shortcuts:set-override', (_event, id: unknown, combo: unknown) => {
-    const rejection = runStoreMutation(() => store.setOverride(id, combo));
-    if (rejection) {
-      throwIpcError('INVALID_PARAMS', rejectionMessage(rejection, id));
-    }
+    runStoreMutation(() => store.setOverride(id, combo), id);
     return { overrides: store.getOverrides() };
   });
 
   ipcMain.handle('app-shortcuts:clear-override', (_event, id: unknown) => {
-    runStoreMutation(() => store.clearOverride(id));
+    runStoreMutation(() => store.clearOverride(id), id);
     return { overrides: store.getOverrides() };
   });
 
@@ -122,20 +124,26 @@ export function registerAppShortcutIpc(): void {
   });
 }
 
-function runStoreMutation<T>(mutation: () => T): T {
+function runStoreMutation(mutation: () => AppShortcutOverrideRejection | null, id?: unknown): void {
+  let rejection: AppShortcutOverrideRejection | null;
   try {
-    return mutation();
+    rejection = mutation();
   } catch (error) {
     throwIpcError(
       'APP_SHORTCUTS_WRITE_FAILED',
       `failed to save app shortcut overrides: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  if (!rejection) return;
+  if (typeof rejection === 'object') {
+    throwIpcError('APP_SHORTCUT_UNAVAILABLE', formatAppShortcutCombo(rejection.unavailable, process.platform));
+  }
+  throwIpcError('INVALID_PARAMS', rejectionMessage(rejection, id));
 }
 
 const recordingResetHooked = new WeakSet<Electron.WebContents>();
 
-function rejectionMessage(rejection: AppShortcutOverrideRejection, id: unknown): string {
+function rejectionMessage(rejection: Exclude<AppShortcutOverrideRejection, object>, id: unknown): string {
   switch (rejection) {
     case 'unknown-id':
       return `unknown app shortcut id: ${String(id)}`;
@@ -151,6 +159,8 @@ function rejectionMessage(rejection: AppShortcutOverrideRejection, id: unknown):
       return 'shortcut combo is reserved by the operating system';
     case 'menu-inexpressible':
       return 'shortcut combo cannot be expressed as a menu accelerator on macOS';
+    case 'global-unusable':
+      return 'shortcut combo cannot be used as a global accelerator';
     case 'conflict':
       return 'shortcut combo conflicts with another shortcut in an overlapping scope';
   }

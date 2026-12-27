@@ -264,6 +264,8 @@
       "hint": "未設定のコマンドは検索するか「設定 > キーボードショートカット」で確認できます。"
     },
     "toast": {
+      "notificationsMuted": "このタスクの通知をミュートしました",
+      "notificationsUnmuted": "このタスクの通知ミュートを解除しました",
       "taskArchived": "タスクをアーカイブしました",
       "taskMarkedDone": "このラウンドを既読にしました",
       "undo": "元に戻す",
@@ -7102,6 +7104,8 @@
         }
       },
       "errors": {
+        "globalUnusable": "この組み合わせはシステム全体のショートカットに使用できません",
+        "globalOccupied": "他のアプリで使用中です。別の組み合わせを選んでください",
         "saveFailed": "ショートカット設定の保存に失敗しました",
         "notBindable": "このキーの組み合わせは使用できません",
         "systemReserved": "OS によって予約されています",
@@ -7125,6 +7129,14 @@
         "slot": "タスク {{index}}"
       },
       "items": {
+        "show-main-window": {
+          "label": "メインウィンドウを表示",
+          "description": "ほかのアプリを使用中でも {{appName}} を最前面に表示します"
+        },
+        "toggle-task-mute": {
+          "label": "通知のミュートを切り替え",
+          "description": "現在のタスクの通知オン・オフを切り替えます"
+        },
         "command-palette": {
           "label": "コマンドパレットを開く",
           "description": "タスクの検索・移動やコマンド実行（> でコマンドのみ表示）"
@@ -14454,6 +14466,7 @@
       "notFound": "セッションが見つかりません"
     },
     "sidebar": {
+      "muteNotificationsFailed": "通知設定の変更に失敗しました",
       "machineSwitcher": {
         "allMachines": "すべて",
         "localMachine": "このデバイス",
@@ -14764,6 +14777,7 @@
         }
       },
       "sessionMenu": {
+        "mutedByProject": "プロジェクト設定",
         "newProject": "新規プロジェクト…",
         "moveToProjectWorktreeBlocked": "このタスクの作業ディレクトリは worktree のため、まだ他のプロジェクトへは移動できません",
         "muteNotifications": "通知をミュート",

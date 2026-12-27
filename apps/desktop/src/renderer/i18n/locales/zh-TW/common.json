@@ -264,6 +264,8 @@
       "hint": "搜尋可找到預設未設定快速鍵的進階命令。你可以在「設定 → 鍵盤快速鍵」設定按鍵。"
     },
     "toast": {
+      "notificationsMuted": "已靜音該任務通知",
+      "notificationsUnmuted": "已恢復該任務通知",
       "taskArchived": "已歸檔目前任務",
       "taskMarkedDone": "本輪已標記為已讀",
       "undo": "復原",
@@ -7102,6 +7104,8 @@
         }
       },
       "errors": {
+        "globalUnusable": "此組合鍵不能用作全域快捷鍵",
+        "globalOccupied": "已被其他應用程式佔用，請換一個組合鍵",
         "saveFailed": "儲存快捷鍵設定失敗",
         "notBindable": "該組合鍵不可用",
         "systemReserved": "該組合鍵被系統保留",
@@ -7125,6 +7129,14 @@
         "slot": "第 {{index}} 個任務"
       },
       "items": {
+        "show-main-window": {
+          "label": "顯示主視窗",
+          "description": "使用其他應用程式時，也能將 {{appName}} 主視窗切到前景"
+        },
+        "toggle-task-mute": {
+          "label": "靜音 / 取消靜音通知",
+          "description": "切換目前任務的通知提醒狀態"
+        },
         "command-palette": {
           "label": "開啟命令面板",
           "description": "快速搜尋並跳轉任務，輸入 > 僅搜尋可執行命令"
@@ -14454,6 +14466,7 @@
       "notFound": "未找到該任務"
     },
     "sidebar": {
+      "muteNotificationsFailed": "設定訊息免打擾失敗",
       "machineSwitcher": {
         "allMachines": "所有",
         "localMachine": "本機",
@@ -14764,6 +14777,7 @@
         }
       },
       "sessionMenu": {
+        "mutedByProject": "跟隨專案",
         "newProject": "新建專案…",
         "moveToProjectWorktreeBlocked": "此任務的工作目錄是 worktree，暫不支援移動到其他專案",
         "muteNotifications": "訊息免打擾",

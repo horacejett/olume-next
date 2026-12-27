@@ -249,6 +249,7 @@ export interface AgentIslandState {
   remoteUnreadTerminals: Map<string, AgentIslandRemoteUnreadTerminal>;
   // 已读或岛面过期后只保留本地回合的收件箱规则，不保留对话内容。
   turnInboxPolicies: Map<string, { policy: TurnInboxPolicy; at: number }>;
+  displaySuppressedSessionIds: Set<string>;
 }
 
 export interface AgentIslandRemoteUnreadTerminal {
@@ -310,6 +311,7 @@ export function createAgentIslandState(): AgentIslandState {
     toolWording: DEFAULT_TOOL_ROW_WORDING,
     remoteUnreadTerminals: new Map(),
     turnInboxPolicies: new Map(),
+    displaySuppressedSessionIds: new Set(),
   };
 }
 
@@ -345,6 +347,7 @@ export function resetAgentIslandState(state: AgentIslandState): void {
   state.strings = fresh.strings;
   state.remoteUnreadTerminals = fresh.remoteUnreadTerminals;
   state.turnInboxPolicies = fresh.turnInboxPolicies;
+  state.displaySuppressedSessionIds = fresh.displaySuppressedSessionIds;
   // toolWording 是注入的配置(非会话状态),reset 时保留,避免退回默认中文表。
 }
 
@@ -592,6 +595,7 @@ function restoreSessionScopedReveal(
   session: AgentIslandSessionState,
   now: number,
 ): void {
+  if (isSessionDisplaySuppressed(state, session)) return;
   const sessionId = session.sessionId;
   const wantsActive = session.revealUntil != null
     && session.revealUntil > now
@@ -914,7 +918,7 @@ export function applyAgentIslandInteractionRequest(
   session.errorUntil = null;
   session.visibleInteractionSuppressedUntil = null;
   session.interactionRevealDismissed = false;
-  deferActiveTransientReveal(state, 'queued');
+  if (!isSessionDisplaySuppressed(state, session)) deferActiveTransientReveal(state, 'queued');
   requestAttentionReveal(state, session, now, AGENT_ISLAND_REVEAL_DWELL_MS);
   syncVisibleInteractionSuppression(state, now);
   replaceAgentIslandCard(session, now);
@@ -1278,7 +1282,7 @@ function applyDeviceSessionPhase(
         session.phase = 'needs-interaction';
         touchSessionActivity(session, now);
         if (previous !== null) {
-          deferActiveTransientReveal(state, 'queued');
+          if (!isSessionDisplaySuppressed(state, session)) deferActiveTransientReveal(state, 'queued');
           requestAttentionReveal(state, session, now, AGENT_ISLAND_REVEAL_DWELL_MS);
         } else {
           // 首次出现时已在等待:按「已收起」挂进列表,不自动展开交互卡。
@@ -1878,6 +1882,7 @@ function enqueueTransientReveal(
   now: number,
   dwellMs: number,
 ): void {
+  if (isSessionDisplaySuppressed(state, session)) return;
   removeQueuedTransientReveal(state, session.sessionId);
   if (state.activeTransientSessionId === session.sessionId) {
     session.revealUntil = now + dwellMs;
@@ -1927,7 +1932,7 @@ function promoteNextTransientReveal(
     const nextSessionId = state.transientRevealQueue.shift();
     if (!nextSessionId) continue;
     const next = state.sessions.get(nextSessionId);
-    if (!next || !isSessionVisible(next, now)) continue;
+    if (!next || !isSessionVisible(next, now) || isSessionDisplaySuppressed(state, next)) continue;
     if (shouldSmartSuppressSession(state, next)) {
       deferSessionReveal(state, next, 'visible-session');
       continue;
@@ -1944,7 +1949,7 @@ function getActiveTransientSession(state: AgentIslandState, now: number): AgentI
   const activeSessionId = state.activeTransientSessionId;
   if (!activeSessionId) return null;
   const active = state.sessions.get(activeSessionId);
-  if (!active?.revealUntil || active.revealUntil <= now) return null;
+  if (!active?.revealUntil || active.revealUntil <= now || isSessionDisplaySuppressed(state, active)) return null;
   return active;
 }
 
@@ -2037,6 +2042,7 @@ function hasActiveBlockingReveal(state: AgentIslandState, now: number): boolean 
 
 function getActiveBlockingReveal(state: AgentIslandState, now: number): AgentIslandSessionState | null {
   return Array.from(state.sessions.values())
+    .filter((session) => !isSessionDisplaySuppressed(state, session))
     .filter((session) => isBlockingSession(session) && !isBlockingRevealSuppressed(state, session))
     .sort((a, b) => compareSessionsForDisplay(state, a, b, now))[0] ?? null;
 }
@@ -2722,12 +2728,29 @@ function isIslandRelevantEvent(event: AgentEvent): boolean {
     || event.type === 'error';
 }
 
+export function setAgentIslandSessionDisplaySuppressed(
+  state: AgentIslandState,
+  sessionId: string,
+  suppressed: boolean,
+): boolean {
+  const had = state.displaySuppressedSessionIds.has(sessionId);
+  if (had === suppressed) return false;
+  if (suppressed) state.displaySuppressedSessionIds.add(sessionId);
+  else state.displaySuppressedSessionIds.delete(sessionId);
+  return true;
+}
+
+function isSessionDisplaySuppressed(state: AgentIslandState, session: AgentIslandSessionState): boolean {
+  return session.sourceDeviceId === null && state.displaySuppressedSessionIds.has(session.sessionId);
+}
+
 function shouldDisplaySession(
   state: AgentIslandState,
   session: AgentIslandSessionState,
   now: number,
   preserveExpiredTransient = false,
 ): boolean {
+  if (isSessionDisplaySuppressed(state, session)) return false;
   return isSessionVisible(session, now, preserveExpiredTransient)
     && !isVisibleInteractionSuppressed(state, session, now);
 }

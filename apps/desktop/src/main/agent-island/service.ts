@@ -77,6 +77,7 @@ import {
 } from '../../shared/agentIsland.js';
 import { parseTurnInboxPolicy } from '../../shared/liveTaskPriority.js';
 import { isSilencedSchedulerTurn } from '../scheduler-host/silent-output.js';
+import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry.js';
 import { getSessionRowSnapshot, patchSessionMetaInDb } from '../localDb/ipc/sessions.js';
 import { withSessionRouteLock } from '../localDb/sessionRouteLock.js';
 import { confirmIslandArchive } from './archiveConfirmation.js';
@@ -102,6 +103,7 @@ import {
   applyAgentIslandInteractionRequest,
   applyAgentIslandUserPrompt,
   buildAgentIslandDisplayState,
+  setAgentIslandSessionDisplaySuppressed,
   buildAllSessionActivitySnapshots,
   closeAgentIslandSessionPreservingUnread,
   completeAgentIslandSessionWithoutAttention,
@@ -958,6 +960,9 @@ export class AgentIslandService {
     const now = Date.now();
     setAgentIslandStrings(this.state, buildAgentIslandStrings());
     this.prunePermissionRequestsForAgentEvent(hydrated.sessionId, event);
+    setAgentIslandSessionDisplaySuppressed(
+      this.state, hydrated.sessionId, isSessionNotificationsMutedSync(hydrated.sessionId),
+    );
     // 与 sessionEventDelivery 保存的策略一致。先取当前调度状态，避免队列延后消费时丢失。
     if (event.type === 'done' && isCompletionDoneEvent(event)
       && !parseTurnInboxPolicy(event.agentMeta?.turnInboxPolicy) && isSilencedSchedulerTurn(event.turnOrigin)) {
@@ -1317,6 +1322,20 @@ export class AgentIslandService {
    *   closeSession),仍在展示的完成 / 错误卡片必须留着走完 dwell,否则刚弹出的卡片会
    *   当场消失。见 `closeAgentIslandSessionPreservingUnread`。
    */
+  handleNotificationMuteChanged(): void {
+    if (this.enabledSynced && this.enabled) {
+      for (const sessionId of this.state.sessions.keys()) {
+        if (
+          this.state.displaySuppressedSessionIds.has(sessionId) &&
+          !isSessionNotificationsMutedSync(sessionId)
+        ) {
+          this.baselineSoundSessionIds.add(sessionId);
+        }
+      }
+    }
+    this.publish();
+  }
+
   handleSessionClosed(
     sessionId: string,
     options: { reason?: 'discarded' | 'process-closed' } = {},
@@ -1924,6 +1943,14 @@ export class AgentIslandService {
 
   private publish(): void {
     const now = Date.now();
+    for (const sessionId of this.state.displaySuppressedSessionIds) {
+      if (!this.state.sessions.has(sessionId)) this.state.displaySuppressedSessionIds.delete(sessionId);
+    }
+    for (const [sessionId, session] of this.state.sessions) {
+      setAgentIslandSessionDisplaySuppressed(
+        this.state, sessionId, session.sourceDeviceId === null && isSessionNotificationsMutedSync(sessionId),
+      );
+    }
     if (!this.enabledSynced) {
       this.mutedCompletionSoundSessionIds.clear();
       // 开关尚未同步时没有上一帧可比:首次出现的设备任务保留静音,等第一次真正 publish。

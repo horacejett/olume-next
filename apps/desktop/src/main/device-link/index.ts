@@ -83,6 +83,7 @@ import { remoteCredentialHost } from '../remote-desktop/credentialHost';
 import { activeOwnerScopeKey, getActiveDataOwnerPushStamp, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { createLogger } from '../logger';
 import { onQuit } from '../lifecycle';
+import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry.js';
 import { getCurrentDbClientUserId } from '../localDb/client/current';
 import {
   DeviceLinkOwnershipArbiter,
@@ -2518,6 +2519,8 @@ const mobileNotifyDeduper = new MobileNotifyDeduper();
  */
 export function sendMobileSessionNotify(payload: {
   sessionId: string;
+  /** 跨设备通知属于远端任务，本机同名任务的静音设置不适用。 */
+  muteExempt?: boolean;
   title: string;
   kind: MobileSessionEventKind;
   /** 内容摘要(最近一条 assistant 内容 / 定时任务结果),缺省回退终态短文案 */
@@ -2535,6 +2538,7 @@ export function sendMobileSessionNotify(payload: {
   generation?: number;
 }): boolean {
   if (!client) return false;
+  if (!payload.muteExempt && isSessionNotificationsMutedSync(payload.sessionId)) return false;
   if (payload.generation !== undefined && payload.generation !== mobileNotifyGeneration) {
     log.debug(
       `mobile notify dropped: link generation changed (account/ownership boundary), session=${payload.sessionId.slice(0, 8)}`,

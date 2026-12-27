@@ -590,6 +590,7 @@ import {
 } from './appBadgeService';
 import { initNotificationService, showDeviceSessionDesktopEvent } from './notificationService';
 import { initWecomGroupNotificationIpc } from './wecomGroupNotification';
+import { ensureSessionFlagRegistryLoaded } from './localDb/sessionFlagRegistry.js';
 import { getAgentIslandService, initAgentIslandService } from './agent-island/service.js';
 import { setCompanionAvatarResolver } from './agent-island/companionIdentity.js';
 import { companionAvatarCache } from './companion-cloud/avatarCacheHost.js';
@@ -1170,6 +1171,7 @@ import {
   registerAppShortcutIpc,
   subscribeAppShortcutRecording,
 } from './app-shortcuts/index.js';
+import { registerGlobalAppShortcuts } from './app-shortcuts/registerGlobalAppShortcuts.js';
 import { installNewMakerWindowShortcut } from './app-shortcuts/new-maker-window-shortcut.js';
 import { registerLayoutIpc } from './layout/index.js';
 import {
@@ -9720,6 +9722,7 @@ async function initializeReadyDesktop(): Promise<void> {
           });
         });
       }
+      await ensureSessionFlagRegistryLoaded();
       await refreshPluginUsageBindings();
       checkDatabaseSizeWarningAtStartup();
       // Bot recovery is owner-scoped and must start only after DbClient
@@ -10146,6 +10149,12 @@ async function initializeReadyDesktop(): Promise<void> {
   }
   startupWindowCreationAllowed = true;
   createWindow();
+  onQuit('global-app-shortcuts', registerGlobalAppShortcuts({
+    showMainWindow: () => {
+      if (isQuitting || !startupWindowCreationAllowed) return;
+      if (!focusMainWindow()) createWindow();
+    },
+  }), 'sync');
   // The macOS release watcher stays disarmed until a task drag begins. Start
   // its tiny helper after the first window exists so drag latency never pays
   // a dev swiftc compile or process-spawn cost.

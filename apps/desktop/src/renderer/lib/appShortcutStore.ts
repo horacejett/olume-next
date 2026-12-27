@@ -24,6 +24,8 @@ import { voiceInputShortcutToAppShortcutCombo } from '../voice-input/appShortcut
  */
 
 let platform = 'darwin';
+let linuxX11 = false;
+let globalFailures: AppShortcutId[] = [];
 let effective = new Map<AppShortcutId, AppShortcutCombo[]>();
 let overridesSnapshot: AppShortcutOverrides = {};
 let voiceYieldCombos: AppShortcutCombo[] = [];
@@ -31,7 +33,7 @@ const listeners = new Set<() => void>();
 let initialized = false;
 
 function recomputeEffective(): void {
-  effective = getEffectiveAppShortcuts(overridesSnapshot, platform, voiceYieldCombos);
+  effective = getEffectiveAppShortcuts(overridesSnapshot, platform, voiceYieldCombos, linuxX11);
 }
 
 function readVoiceYieldCombos(): AppShortcutCombo[] {
@@ -53,11 +55,14 @@ function ensureInitialized(): void {
     try {
       const state = api.getState();
       platform = state.platform;
+      linuxX11 = state.linuxX11 === true;
+      globalFailures = state.globalFailures ?? [];
       overridesSnapshot = normalizeAppShortcutOverrides(state.overrides, platform);
     } catch {
       overridesSnapshot = {};
     }
     api.onChanged((payload) => {
+      globalFailures = payload?.globalFailures ?? [];
       overridesSnapshot = normalizeAppShortcutOverrides(payload?.overrides, platform);
       recomputeEffective();
       listeners.forEach((cb) => cb());
@@ -87,6 +92,16 @@ export function getAppShortcutCombos(id: AppShortcutId): AppShortcutCombo[] {
 export function getAppShortcutOverrides(): AppShortcutOverrides {
   ensureInitialized();
   return { ...overridesSnapshot };
+}
+
+export function getAppShortcutLinuxX11(): boolean {
+  ensureInitialized();
+  return linuxX11;
+}
+
+export function getAppShortcutGlobalFailures(): readonly AppShortcutId[] {
+  ensureInitialized();
+  return globalFailures;
 }
 
 export function getAppShortcutPlatform(): string {

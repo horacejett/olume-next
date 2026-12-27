@@ -176,6 +176,9 @@ export const sessions = sqliteTable(
      * 用量统计等全量口径不按此列过滤。
      */
     hiddenAt: integer('hidden_at'), // unix ms
+    notificationsMuted: integer('notifications_muted', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     /**
      * 任务现状一句话摘要（仅置顶段卡片模式展示/生成）。
      * 由 main/sessionTaskSummary.ts 在置顶会话 turn 结束或置顶时经 oneShot 生成,

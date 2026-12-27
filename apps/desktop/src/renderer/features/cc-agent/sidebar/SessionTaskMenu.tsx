@@ -45,6 +45,9 @@ import { isTeammateOwnInboxTask } from '@cindy/maker-shared/live-task-priority';
 import { isTeammateProjectPath } from '@cindy/maker-shared/teammate-project';
 import { sessionTaskProjectDirectory } from '@cindy/maker-shared/worktree-paths';
 import { useAllProjectInfo } from '../hooks/useProjectInfo';
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
+import { setSessionNotificationsMuted } from './sessionNotificationMute';
+import { isSessionProjectNotificationsMuted } from '@cindy/maker-shared/project-alias-sync';
 import { SessionProjectSettingsDialog } from './SessionProjectMenuButton';
 import { SessionSnoozeCustomDialog, SessionSnoozeSubmenu, type SnoozeAction } from './SessionSnoozeAction';
 
@@ -250,7 +253,13 @@ function ActiveSessionTaskMenu({
   const archived = session.status === 'archived';
   const empty = isEmptyDraftSession(session);
   const ownerActionsBlocked = writeBlocked || guest;
-  const { local: projectInfo } = useAllProjectInfo();
+  const { local: projectInfo, remote: remoteInfo } = useAllProjectInfo();
+  const projectNotificationsMuted = isSessionProjectNotificationsMuted(
+    session,
+    remoteInfo,
+    { localSnapshot: projectInfo },
+  );
+  const muteShortcut = useAppShortcutDisplay('toggle-task-mute');
   const projectDirectory = sessionTaskProjectDirectory(session);
   const showProjectSettings = !ownerActionsBlocked && !session.deviceLinkDeviceId &&
     session.workspaceKind === 'project' && !!projectDirectory?.trim() &&
@@ -297,6 +306,34 @@ function ActiveSessionTaskMenu({
             {!archived &&
               !empty &&
               item(session.pinnedAt != null ? 'unpin' : 'pin', onPin, ownerActionsBlocked)}
+            {!archived && !empty && !session.deviceLinkDeviceId && (
+              <DropdownMenuItem
+                className={MENU_ITEM_CLASS}
+                disabled={ownerActionsBlocked || projectNotificationsMuted}
+                onSelect={() => {
+                  if (projectNotificationsMuted) return;
+                  void setSessionNotificationsMuted(
+                    session,
+                    session.notificationsMuted !== true,
+                  ).catch(() => toast.error(t('ccAgent.sidebar.muteNotificationsFailed')));
+                }}
+              >
+                {t(
+                  projectNotificationsMuted
+                    ? 'ccAgent.sidebar.sessionMenu.muteNotifications'
+                    : session.notificationsMuted
+                      ? 'ccAgent.sidebar.sessionMenu.unmuteNotifications'
+                      : 'ccAgent.sidebar.sessionMenu.muteNotifications',
+                )}
+                {projectNotificationsMuted ? (
+                  <span className="ml-auto text-12 text-[var(--text-tertiary)]">
+                    {t('ccAgent.sidebar.sessionMenu.mutedByProject')}
+                  </span>
+                ) : muteShortcut ? (
+                  <DropdownMenuShortcut aria-hidden>{muteShortcut}</DropdownMenuShortcut>
+                ) : null}
+              </DropdownMenuItem>
+            )}
             {canSnooze && (
               <SessionSnoozeSubmenu
                 session={session}

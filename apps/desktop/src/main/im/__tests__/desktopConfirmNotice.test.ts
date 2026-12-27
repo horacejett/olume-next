@@ -16,6 +16,19 @@ import {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe('createDesktopConfirmNotifier', () => {
+  it('查找通知接收方前和返回后均检查任务免打扰', async () => {
+    const getFeishuOpenId = vi.fn().mockResolvedValue('ou_123');
+    const sendFeishuText = vi.fn();
+    const isSuppressed = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const notify = createDesktopConfirmNotifier({ getFeishuOpenId, sendFeishuText, isSuppressed });
+    notify('quiet', '确认');
+    expect(getFeishuOpenId).not.toHaveBeenCalled();
+    notify('waiting', '确认');
+    await flush();
+    expect(getFeishuOpenId).toHaveBeenCalledTimes(1);
+    expect(sendFeishuText).not.toHaveBeenCalled();
+  });
+
   it('飞书绑定会话 → 发送带确认卡名称的提示文本', async () => {
     const send = vi.fn(async (_openId: string, _markdown: string) => ({}));
     const notify = createDesktopConfirmNotifier({

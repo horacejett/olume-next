@@ -290,6 +290,7 @@ export function sessionToCamel(row: SessionRowWithCount): Session {
     ...(isBoundInboxSession(row) && { imInboxBound: true }),
     lastActivityAt: msToIso(row.lastActivityAt),
     hiddenAt: msToIso(row.hiddenAt),
+    notificationsMuted: !!row.notificationsMuted,
     userSendAt: msToIso(row.userSendAt),
     agentKind: row.agentKind as AgentKind,
     source: normalizeSessionSource(row.source),
@@ -497,6 +498,7 @@ export function sessionPatchToRow(
     contextWindow?: number;
     clearedAt?: string | null;
     pinnedAt?: string | null;
+    notificationsMuted?: boolean;
     snoozedUntil?: string | null;
     inboxHandled?: string | null | { reopen: string };
     status?: SessionStatus;
@@ -530,6 +532,7 @@ export function sessionPatchToRow(
     out.snoozedUntil = isoToMs(patch.snoozedUntil);
     out.snoozedAt = patch.snoozedUntil === null ? null : Date.now();
   }
+  if (patch.notificationsMuted !== undefined) out.notificationsMuted = patch.notificationsMuted;
   if (patch.inboxHandled !== undefined) {
     const reopening = Boolean(patch.inboxHandled && typeof patch.inboxHandled === 'object');
     out.inboxHandledAt = reopening ? null : Date.now();

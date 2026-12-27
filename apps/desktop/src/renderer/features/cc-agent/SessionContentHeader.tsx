@@ -33,6 +33,9 @@ import { Button } from '@/components/ui/button';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
+import { useAllProjectInfo } from './hooks/useProjectInfo';
+import { isSessionProjectNotificationsMuted } from '@cindy/maker-shared/project-alias-sync';
+import { setSessionNotificationsMuted } from './sidebar/sessionNotificationMute';
 import type { Session } from '@/lib/ccAgent.types';
 import * as sessionService from '@/lib/sessionService';
 import { buildSessionDeepLink } from '@/lib/deepLink';
@@ -454,6 +457,37 @@ export function SessionContentHeader({
     t,
   ]);
 
+  const { local: localProjectInfo, remote: remoteProjectInfo } = useAllProjectInfo();
+  const projectNotificationsMuted = isSessionProjectNotificationsMuted(
+    session,
+    remoteProjectInfo,
+    { localSnapshot: localProjectInfo },
+  );
+
+  const handleToggleMute = useCallback(() => {
+    if (remoteWritesBlocked || isArchived || isEmpty || session.deviceLinkDeviceId) {
+      if (remoteWritesBlocked) showRemoteWriteBlockedToast();
+      return;
+    }
+    if (projectNotificationsMuted) {
+      toast.info(t('projectSettings.alreadyMutedByProject'));
+      return;
+    }
+    const nextMuted = session.notificationsMuted !== true;
+    void setSessionNotificationsMuted(session, nextMuted)
+      .then(() => {
+        if (!isCurrentTaskOwner()) return;
+        toast.info(
+          t(
+            nextMuted
+              ? 'shortcuts.toast.notificationsMuted'
+              : 'shortcuts.toast.notificationsUnmuted',
+          ),
+        );
+      })
+      .catch(() => { if (isCurrentTaskOwner()) toast.error(t('ccAgent.sidebar.muteNotificationsFailed')); });
+  }, [isCurrentTaskOwner, isArchived, isEmpty, projectNotificationsMuted, remoteWritesBlocked, session, showRemoteWriteBlockedToast, t]);
+
   useEffect(() => {
     if (!canUseTaskShortcuts) return;
     return subscribeDesktopShortcutCommand((command) => {
@@ -464,6 +498,10 @@ export function SessionContentHeader({
           return true;
         case 'rename-task':
           startEdit();
+          return true;
+        case 'toggle-task-mute':
+          if (remoteWritesBlocked || isArchived || isEmpty || session.deviceLinkDeviceId) return false;
+          handleToggleMute();
           return true;
         case 'edit-task-tags':
           if (remoteWritesBlocked) showRemoteWriteBlockedToast();
@@ -482,6 +520,7 @@ export function SessionContentHeader({
     });
   }, [
     canUseTaskShortcuts, isCurrentTaskOwner, startEdit, remoteWritesBlocked,
+    handleToggleMute, isArchived, session.deviceLinkDeviceId,
     showRemoteWriteBlockedToast, handleDelete, isEmpty, handleOpenInNewWindow, handleCopyDeepLink,
   ]);
 

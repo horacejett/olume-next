@@ -9,6 +9,7 @@ export type DesktopShortcutCommand =
   | { type: 'edit-task-tags' }
   | { type: 'delete-task' }
   | { type: 'rename-task' }
+  | { type: 'toggle-task-mute' }
   | { type: 'open-task-new-window' }
   | { type: 'copy-session-link' }
   | { type: 'open-model-picker' }

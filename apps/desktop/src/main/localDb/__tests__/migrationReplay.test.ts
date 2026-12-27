@@ -103,6 +103,36 @@ function columnNames(db: Database.Database, tableName: string): string[] {
 }
 
 describeMigrationReplay('migration replay', () => {
+  it('0137 保留旧任务，旧客户端写入默认接收通知，已静音的任务重开仍保持原状', () => {
+    const { db, cleanup } = createTempDb();
+    const config = { drizzleDir: drizzleDir() };
+    try {
+      runMigrationReplay(db, { ...config, pending: listMigrations(config.drizzleDir).filter(({ seq }) => seq <= 136) });
+      const insert = "INSERT INTO sessions (id, created_at, updated_at) VALUES (?, 1, 2)";
+      db.prepare(insert).run('existing');
+      expect(runMigrationReplay(db, config).applied[0]?.seq).toBe(137);
+      expect(db.prepare('SELECT notifications_muted FROM sessions').pluck().get()).toBe(0);
+      db.exec("UPDATE sessions SET notifications_muted = 1 WHERE id = 'existing'");
+      db.prepare(insert).run('legacy');
+      db.exec("UPDATE sessions SET title = 'legacy edit' WHERE id = 'existing'");
+      const filename = db.name;
+      db.close();
+      const reopened = createBetterSqliteDatabase(filename);
+      try {
+        loadSqliteVec(reopened);
+        expect(runMigrationReplay(reopened, config).applied).toEqual([]);
+        expect(reopened.prepare('SELECT id, notifications_muted, updated_at FROM sessions ORDER BY id').all()).toEqual([
+          { id: 'existing', notifications_muted: 1, updated_at: 2 },
+          { id: 'legacy', notifications_muted: 0, updated_at: 2 },
+        ]);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
   it('0135 老任务升级后保留原状态，收件箱数据跨重新打开数据库恢复', () => {
     const { db, cleanup } = createTempDb();
     const config = { drizzleDir: drizzleDir() };
@@ -150,7 +180,7 @@ describeMigrationReplay('migration replay', () => {
       const rows = () => db.prepare('SELECT * FROM schedules ORDER BY id').all() as Record<string, unknown>[];
       const before = rows();
       const result = runMigrationReplay(db, { drizzleDir: dir });
-      expect(result.applied.map(({ seq }) => seq)).toEqual([130, 131, 132, 133, 134, 135, 136].filter(seq => seq > version));
+      expect(result.applied.map(({ seq }) => seq)).toEqual([130, 131, 132, 133, 134, 135, 136, 137].filter(seq => seq > version));
       expect(rows()).toEqual(before.map((row) => ({
         ...row, agent_device_id: null, schedule_revision: 0, model_agent_device_id: null, model_group: null,
         webhook_trigger: null, pr_trigger: null, pre_run_plugin_id: null, pre_run_plugin_on_failure: null,
@@ -187,7 +217,7 @@ describeMigrationReplay('migration replay', () => {
       expect(db.prepare('SELECT 1 FROM migration_history WHERE seq = 131').get()).toBeUndefined();
       db.exec('DROP TRIGGER fail_131');
       const applied = runMigrationReplay(db, { drizzleDir: dir }).applied;
-      expect(applied.map(({ seq }) => seq)).toEqual([131, 132, 133, 134, 135, 136]);
+      expect(applied.map(({ seq }) => seq)).toEqual([131, 132, 133, 134, 135, 136, 137]);
       db.exec("UPDATE schedules SET agent_device_id = 'device-b', schedule_revision = 7 WHERE id = 'existing'");
       runMigrationReplay(db, { drizzleDir: dir, pending: applied.filter(({ seq }) => seq === 134) });
       expect(db.prepare('SELECT schedule_revision FROM schedules').pluck().get()).toBe(7);
@@ -204,7 +234,7 @@ describeMigrationReplay('migration replay', () => {
       if (shape !== 'missing') db.exec(`CREATE TABLE orca_workers (id TEXT PRIMARY KEY${shape === 'partial' ? ', pending_remote_report TEXT' : ''}); INSERT INTO orca_workers (id) VALUES ('worker-1');`);
       db.exec("CREATE TABLE bot_delegations (id TEXT PRIMARY KEY)");
       const result = runMigrationReplay(db, { drizzleDir: drizzleDir(), currentVersion: 124 });
-      expect(result.applied.map((migration) => migration.seq)).toEqual([125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136]);
+      expect(result.applied.map((migration) => migration.seq)).toEqual([125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137]);
       expect(columnNames(db, 'sessions')).toContain('plugin_engine_approval_key');
       expect(columnNames(db, 'sessions')).toContain('scheduled_model_baseline');
       expect(tableExists(db, 'plugin_usage_subjects')).toBe(true);

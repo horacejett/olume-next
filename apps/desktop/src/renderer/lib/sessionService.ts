@@ -201,6 +201,7 @@ export async function update(
     contextWindow?: number;
     clearedAt?: string | null;
     pinnedAt?: string | null;
+    notificationsMuted?: boolean;
     snoozedUntil?: string | null;
     inboxHandled?: string | null | { reopen: string };
     status?: SessionStatus;
@@ -231,12 +232,17 @@ export async function patchMeta(
     status?: SessionStatus;
     title?: string;
     pinnedAt?: string | null;
+    notificationsMuted?: boolean;
     snoozedUntil?: string | null;
     inboxHandled?: string | null | { reopen: string };
   },
   target?: SessionStatusWriteTarget,
 ): Promise<Session> {
   const deviceId = target ? (target.kind === 'device-link' ? target.deviceId : undefined) : getStickySessionDeviceId(sessionId);
+  if (patch.notificationsMuted !== undefined) {
+    if (deviceId) throw new Error('无法在远程设备上设置任务通知');
+    return update(sessionId, { notificationsMuted: patch.notificationsMuted });
+  }
   if (deviceId) {
     return wrap(
       window.electronAPI.deviceLink.invoke(deviceId, 'local-db:sessions:patch-meta', [

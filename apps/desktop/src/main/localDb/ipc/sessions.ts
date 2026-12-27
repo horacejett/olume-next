@@ -113,6 +113,7 @@ import { assertRendererSessionSourceAllowed } from './sessionSourceGuard.js';
 import type { SessionReference } from '../../../shared/sessionReference.js';
 import * as broadcastTap from '../../device-link/broadcast-tap.js';
 import { notifyAgentIslandSessionPatch } from '../agentIslandSessionPatch';
+import { ensureSessionFlagRegistryLoaded, noteSessionNotificationsMuted } from '../sessionFlagRegistry.js';
 import { ensureHiddenSessionRegistryLoaded } from '../hiddenSessionRegistry.js';
 import { recoverGeneratedImagesForHistory } from '../../cindy-media/generatedImageRecovery';
 import { noteSessionClearBoundary } from '../../messagePersistBroadcaster';
@@ -1588,6 +1589,7 @@ export function registerSessionIpc(
       void ensureHiddenSessionRegistryLoaded();
       // 同一时机清掉上次运行没来得及删的未发送任务；先等它清完再读列表，残留不会被列出来。
       // 每个账号库只真正清理一次，之后直接返回同一个结果。
+      void ensureSessionFlagRegistryLoaded();
       await sweepLeftoverProvisionalSessions().catch(() => undefined);
       const cap = clampLimit(limit, 20);
       const includePinned = shouldIncludePinnedSessions(options);
@@ -2289,6 +2291,9 @@ export async function updateSessionInDb(
     if (Object.hasOwn(p, key)) throwIpcError('INVALID_PARAMS', `read-only session field: ${key}`);
   }
   assertSessionContextWindowBudgetPatch(p);
+  if (p.notificationsMuted !== undefined && typeof p.notificationsMuted !== 'boolean') {
+    throwIpcError('INVALID_PARAMS', 'notificationsMuted must be a boolean');
+  }
   validateSnoozeTime(p.snoozedUntil);
   validateInboxHandledPatch(p);
   const assertArchiveReady = () => {
@@ -2411,6 +2416,7 @@ export async function updateSessionInDb(
       'extraDirs',
       'writableDirs',
       'pinnedAt',
+      'notificationsMuted',
       'snoozedUntil',
       'inboxHandled',
       'workingDir',
@@ -2555,6 +2561,10 @@ export async function updateSessionInDb(
       row.summary = null;
     }
     const updated = sessionToCamel(row);
+    if (p.notificationsMuted !== undefined && isOwnerScopeCurrent(ownerScope)) {
+      noteSessionNotificationsMuted(sid, updated.notificationsMuted === true, dbClient);
+      notifyAgentIslandSessionPatch(sid, { notificationsMuted: updated.notificationsMuted });
+    }
     if (updated.status === 'deleted' && isOwnerScopeCurrent(ownerScope)) {
       clearSessionAttention(sid, 'explicit');
     }
@@ -2647,12 +2657,14 @@ export async function updateSessionInDb(
       titleChanged ||
       statusChanged ||
       p.pinnedAt !== undefined ||
+      p.notificationsMuted !== undefined ||
       p.snoozedUntil !== undefined ||
       inboxHandled !== undefined
     ) {
       if (isOwnerScopeCurrent(ownerScope)) {
         broadcastSessionPatched(sid, {
           ...broadcastPatch,
+          ...(p.notificationsMuted !== undefined && { notificationsMuted: updated.notificationsMuted }),
           ...((p.snoozedUntil !== undefined || statusChanged) && {
             snoozedUntil: broadcastSnoozedUntil,
             snoozedAt: broadcastSnoozedAt,

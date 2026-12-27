@@ -12,6 +12,7 @@
 import { eq } from 'drizzle-orm';
 
 import { createLogger } from '../logger.js';
+import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { sessions } from '../localDb/schema.js';
 import { bindingStore } from './binding.js';
@@ -28,6 +29,7 @@ export function createFeishuDesktopConfirmNotifier(
   buildText?: (what: string) => string,
 ): (sessionId: string, what: string) => void {
   return createDesktopConfirmNotifier({
+    isSuppressed: isSessionNotificationsMutedSync,
     async getFeishuOpenId(sessionId) {
       return resolveFeishuNoticeTarget(
         {

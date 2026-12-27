@@ -26,6 +26,7 @@ import { app, ipcMain, nativeImage, Notification, type BrowserWindow } from 'ele
 import type { FeishuIM } from '@cindy/im';
 import * as path from 'node:path';
 
+import { isSessionNotificationsMutedSync } from './localDb/sessionFlagRegistry.js';
 import { markSessionNeedsAttention } from './appBadgeService';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from './device-link';
 import { notificationPreview } from './notificationPreview';
@@ -173,7 +174,9 @@ export function showDesktopSessionEvent(
   },
 ): boolean {
   const { sessionId, title, kind } = payload;
-  if (sessionId && payload.markAttention !== false) markSessionNeedsAttention(sessionId);
+  const isLocalSession = !!sessionId && payload.markAttention !== false;
+  if (isLocalSession) markSessionNeedsAttention(sessionId);
+  if (isLocalSession && isSessionNotificationsMutedSync(sessionId)) return false;
   const safeTitle = title?.trim() || sessionId.slice(0, 8) || getSessionNotificationUntitled();
   return showDesktopToast(safeTitle, kind, () => focusWindow(getWindow, sessionId), payload.body, payload.teammate);
 }
@@ -238,6 +241,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
       const wantDesktop = channels?.desktop ?? true;
       const wantFeishu = channels?.feishu === true;
       if (markAttention) markSessionNeedsAttention(sessionId);
+      if (markAttention && isSessionNotificationsMutedSync(sessionId)) return;
 
       // Action/error desktop notices have no transcript preview and must be immediate.
       if (wantDesktop && kind !== 'done') {
@@ -297,6 +301,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
           }
         }
         if (!isDataOwnerBroadcastScopeCurrent(ownerScope)) return;
+        if (markAttention && isSessionNotificationsMutedSync(sessionId)) return;
         // Preview enrichment can outlive an entire later turn. Never send that
         // later reply under the terminal signal captured for this IPC event.
         const currentSignal = kind === 'done' ? getSessionNotificationTurnSignal(sessionId) : undefined;
@@ -328,6 +333,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
               return false;
             }) : false;
         if (!isDataOwnerBroadcastScopeCurrent(ownerScope)) return;
+        if (markAttention && isSessionNotificationsMutedSync(sessionId)) return;
         if (kind === 'done' && deps.isCompletionHandledByTeammate) {
           const afterHandoffSignal = getSessionNotificationTurnSignal(sessionId);
           if (afterHandoffSignal?.id !== signal?.id || (afterHandoffSignal && !afterHandoffSignal.ended)) return;
@@ -360,6 +366,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
             const accepted = sendMobileSessionNotify({
               sessionId, title: notificationTitle, kind, generation, ...(detail ? { detail } : {}),
               ...(fallbackBody ? { fallbackBody } : {}), ...(mobileEventId ? { eventId: mobileEventId } : {}),
+              ...(markAttention ? {} : { muteExempt: true }),
               ...(mobileTeammateBotId ? { teammateBotId: mobileTeammateBotId } : {}),
               ...(preview?.teammateAvatar ? { teammateAvatar: preview.teammateAvatar } : {}),
             });

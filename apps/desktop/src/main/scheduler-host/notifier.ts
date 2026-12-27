@@ -17,6 +17,7 @@ import { stripXdtFileLinks, stripXdtImageLinks, type FeishuIM } from '@cindy/im'
 import type { Logger } from '@cindy/maker-scheduler';
 
 import { stripTrailingPathSeparators } from '../../shared/pathText';
+import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry.js';
 import { showDesktopSessionEvent } from '../notificationService';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from '../device-link';
 import type { WecomGroupNotificationPublisher } from '../wecomGroupNotification';
@@ -51,8 +52,10 @@ export class DesktopNotifier implements Notifier {
       }
     }
     if (getMobileNotifyGeneration() !== generation) return;
+    const muted = run.sessionId ? isSessionNotificationsMutedSync(run.sessionId) : false;
     if (
       schedule.notify.desktop &&
+      !muted &&
       this.deps.shouldNotifyDesktop() &&
       (!this.deps.isAgentIslandEnabled() || (run.status === 'failed' && !run.sessionId))
     ) {
@@ -62,7 +65,7 @@ export class DesktopNotifier implements Notifier {
         this.deps.logger.warn?.('desktop notify failed', err);
       }
     }
-    if (schedule.notify.feishu) {
+    if (schedule.notify.feishu && !muted) {
       try {
         await this.notifyFeishu(schedule, run);
       } catch (err) {
@@ -78,7 +81,8 @@ export class DesktopNotifier implements Notifier {
     }
     // 手机推送只跟随个人通知通道:desktop / feishu 全关表示用户不想被这个调度
     // 单独打扰。wecomGroup 是共享群通知,不能隐式开启个人移动推送。
-    if (run.sessionId && (schedule.notify.desktop || schedule.notify.feishu)) {
+    if (run.sessionId && !isSessionNotificationsMutedSync(run.sessionId) &&
+        (schedule.notify.desktop || schedule.notify.feishu)) {
       try {
         // 正文带运行结果摘要(与飞书卡片同源素材):成功给 resultText,失败给
         // errorMsg;缺省回退终态短文案。截断由 mobileNotify 按协议上限统一处理。

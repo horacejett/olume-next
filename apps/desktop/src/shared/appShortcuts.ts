@@ -32,7 +32,7 @@ export interface AppShortcutCombo {
  * 文件预览可同屏挂载右侧浏览器和 chat rail, 且在 window capture 阶段消费快捷键。
  * 仅用于改绑冲突判定, 不做展示分组。
  */
-export type AppShortcutScope = 'app' | 'workdir-doc' | 'browser' | 'composer';
+export type AppShortcutScope = 'app' | 'workdir-doc' | 'browser' | 'composer' | 'global';
 
 export type AppShortcutGroup =
   | 'navigation'
@@ -76,6 +76,7 @@ export const APP_SHORTCUT_IDS = [
   'browser-back',
   'browser-forward',
   'browser-reload',
+  'show-main-window',
   'away-guard',
   'cycle-permission-mode',
   'toggle-inbox',
@@ -90,6 +91,7 @@ export const APP_SHORTCUT_IDS = [
   'delete-task',
   'toggle-task-pin',
   'rename-task',
+  'toggle-task-mute',
   'copy-session-link',
   'fork-task',
   'copy-conversation-markdown',
@@ -138,6 +140,7 @@ export interface AppShortcutDefinition {
   id: AppShortcutId;
   scope: AppShortcutScope;
   group: AppShortcutGroup;
+  linuxX11Only?: boolean;
   /** i18n key: settings.shortcuts.items.<id>.label */
   labelKey: string;
   /** i18n key: settings.shortcuts.items.<id>.description (设置页条目说明) */
@@ -390,6 +393,15 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
     getDefaultCombos: () => [],
   },
   {
+    id: 'toggle-task-mute',
+    scope: 'app',
+    group: 'task',
+    labelKey: 'settings.shortcuts.items.toggle-task-mute.label',
+    descriptionKey: 'settings.shortcuts.items.toggle-task-mute.description',
+    rebindable: true,
+    getDefaultCombos: () => [],
+  },
+  {
     id: 'copy-session-link',
     scope: 'app',
     group: 'task',
@@ -509,6 +521,20 @@ export const APP_SHORTCUT_DEFINITIONS: ReadonlyArray<AppShortcutDefinition> = [
     descriptionKey: 'settings.shortcuts.items.open-browser-tab.description',
     rebindable: true,
     getDefaultCombos: () => [],
+  },
+  {
+    id: 'show-main-window',
+    scope: 'global',
+    group: 'navigation',
+    labelKey: 'settings.shortcuts.items.show-main-window.label',
+    descriptionKey: 'settings.shortcuts.items.show-main-window.description',
+    rebindable: true,
+    yieldsToUserBindings: true,
+    platforms: ['darwin', 'win32', 'linux'],
+    linuxX11Only: true,
+    getDefaultCombos: (platform) => platform === 'win32' || platform === 'darwin'
+      ? [modCombo('KeyC', platform, { alt: true })]
+      : [],
   },
   {
     id: 'away-guard',
@@ -733,9 +759,10 @@ export function getAppShortcutDefinition(id: AppShortcutId): AppShortcutDefiniti
   return def;
 }
 
-export function isAppShortcutAvailableOnPlatform(id: AppShortcutId, platform: string): boolean {
+export function isAppShortcutAvailableOnPlatform(id: AppShortcutId, platform: string, linuxX11 = false): boolean {
   const def = DEFINITION_MAP.get(id);
   if (!def) return false;
+  if (platform === 'linux' && def.linuxX11Only && !linuxX11) return false;
   if (!def.platforms) return true;
   return (def.platforms as readonly string[]).includes(platform);
 }
@@ -803,13 +830,14 @@ export function normalizeAppShortcutOverrides(raw: unknown, platform: string): A
     if (!isAppShortcutId(key)) continue;
     const def = DEFINITION_MAP.get(key);
     if (!def || !def.rebindable) continue;
-    if (!isAppShortcutAvailableOnPlatform(key, platform)) continue;
+    if (!isAppShortcutAvailableOnPlatform(key, platform, true)) continue;
     if (value === null) {
       result[key] = null;
       continue;
     }
     const normalized = normalizeAppShortcutCombo(value);
     if (!normalized) continue;
+    if (def.scope === 'global' && (!isAppShortcutComboBindable(normalized) || !isGlobalAppShortcutComboUsable(normalized, platform))) continue;
     if (collidesWithNonRebindableDefault(normalized, platform)) continue;
     result[key] = normalized;
   }
@@ -833,31 +861,58 @@ export function normalizeAppShortcutOverrides(raw: unknown, platform: string): A
  *    快捷键) —— 由知道该体系的消费端传入; 无此类消费的调用点 (如 main 的
  *    菜单 accelerator, 这些隐藏槽位本就不进菜单) 不传即可, 行为不变。
  */
+function defaultYieldsToUserBindings(def: AppShortcutDefinition, platform: string): boolean {
+  return def.yieldsToUserBindings === true || (def.linuxX11Only === true && platform === 'linux');
+}
+
+export function isAppShortcutOverrideYieldedToVoice(
+  id: AppShortcutId,
+  binding: AppShortcutCombo | null | undefined,
+  voice: readonly AppShortcutCombo[],
+): binding is AppShortcutCombo {
+  return id === 'show-main-window' && binding != null && voice.some(combo => appShortcutCombosEqual(combo, binding));
+}
+
 export function getEffectiveAppShortcuts(
   overrides: AppShortcutOverrides,
   platform: string,
   yieldToCombos: ReadonlyArray<AppShortcutCombo> = [],
+  linuxX11 = false,
 ): Map<AppShortcutId, AppShortcutCombo[]> {
-  const overrideEntries: Array<{ scope: AppShortcutScope; combo: AppShortcutCombo }> = [];
-  for (const def of APP_SHORTCUT_DEFINITIONS) {
-    if (!isAppShortcutAvailableOnPlatform(def.id, platform)) continue;
+  const definitions = APP_SHORTCUT_DEFINITIONS;
+  const overrideEntries: Array<{ id: AppShortcutId; scope: AppShortcutScope; combo: AppShortcutCombo }> = [];
+  for (const def of definitions) {
+    if (!isAppShortcutAvailableOnPlatform(def.id, platform, linuxX11)) continue;
     const override = overrides[def.id];
-    if (override) overrideEntries.push({ scope: def.scope, combo: override });
+    if (override) overrideEntries.push({ id: def.id, scope: def.scope, combo: override });
   }
   const result = new Map<AppShortcutId, AppShortcutCombo[]>();
-  for (const def of APP_SHORTCUT_DEFINITIONS) {
-    if (!isAppShortcutAvailableOnPlatform(def.id, platform)) continue;
+  for (const def of definitions) {
+    if (!isAppShortcutAvailableOnPlatform(def.id, platform, linuxX11)) continue;
     const override = overrides[def.id];
     if (override === null) {
       result.set(def.id, []);
       continue;
     }
     if (override) {
-      result.set(def.id, [override]);
+      if (isAppShortcutOverrideYieldedToVoice(def.id, override, yieldToCombos)) {
+        result.set(def.id, []);
+        continue;
+      }
+      const shadowed =
+        def.linuxX11Only === true &&
+        platform === 'linux' &&
+        overrideEntries.some(
+          (o) =>
+            o.id !== def.id &&
+            appShortcutScopesOverlap(def.scope, o.scope) &&
+            appShortcutCombosEqual(o.combo, override),
+        );
+      result.set(def.id, shadowed ? [] : [override]);
       continue;
     }
     let combos = def.getDefaultCombos(platform);
-    if (def.yieldsToUserBindings) {
+    if (defaultYieldsToUserBindings(def, platform)) {
       combos = combos.filter(
         (c) =>
           !overrideEntries.some(
@@ -1282,6 +1337,21 @@ export function appShortcutCombosEqual(a: AppShortcutCombo, b: AppShortcutCombo)
   );
 }
 
+const GLOBAL_EDITING_CODES = new Set(['KeyA', 'KeyC', 'KeyV', 'KeyX', 'KeyY', 'KeyZ']);
+
+export function isGlobalAppShortcutComboUsable(
+  comboValue: AppShortcutCombo,
+  platform: string,
+): boolean {
+  if (comboToElectronAccelerator(comboValue, platform) === null) return false;
+  const editingModifier = platform === 'darwin' ? comboValue.meta : comboValue.ctrl;
+  const otherModifiers =
+    platform === 'darwin'
+      ? comboValue.ctrl || comboValue.alt || comboValue.shift
+      : comboValue.meta || comboValue.alt || comboValue.shift;
+  return !(editingModifier && !otherModifiers && GLOBAL_EDITING_CODES.has(comboValue.code));
+}
+
 export function voiceInputShortcutToAppShortcutCombo(
   shortcut: VoiceInputShortcut,
 ): AppShortcutCombo | null {
@@ -1300,7 +1370,7 @@ const OVERLAPPING_SCOPE_PAIRS = new Set(['browser:workdir-doc', 'composer:workdi
 
 /** 冲突检测域判定: app 与一切重叠; workdir-doc 与 browser / composer 同屏重叠。 */
 export function appShortcutScopesOverlap(a: AppShortcutScope, b: AppShortcutScope): boolean {
-  if (a === 'app' || b === 'app' || a === b) return true;
+  if (a === 'app' || b === 'app' || a === 'global' || b === 'global' || a === b) return true;
   const pair = [a, b].sort().join(':');
   return OVERLAPPING_SCOPE_PAIRS.has(pair);
 }
@@ -1315,10 +1385,11 @@ export function findAppShortcutConflict(
   comboValue: AppShortcutCombo,
   overrides: AppShortcutOverrides,
   platform: string,
+  linuxX11 = false,
 ): AppShortcutId | null {
   const selfDef = DEFINITION_MAP.get(id);
   if (!selfDef) return null;
-  const effective = getEffectiveAppShortcuts(overrides, platform);
+  const effective = getEffectiveAppShortcuts(overrides, platform, [], linuxX11);
   for (const def of APP_SHORTCUT_DEFINITIONS) {
     if (def.id === id) continue;
     if (!appShortcutScopesOverlap(selfDef.scope, def.scope)) continue;
@@ -1327,7 +1398,7 @@ export function findAppShortcutConflict(
     // 组合时会被一个设置页里看不到、也无法解绑的条目永久卡死。范围严格
     // 限定 yieldsToUserBindings, 不含 save-file 等惯例隐藏键 (那些仍占用,
     // 新绑定照常报冲突)。
-    if (def.yieldsToUserBindings && overrides[def.id] === undefined) continue;
+    if (defaultYieldsToUserBindings(def, platform) && overrides[def.id] === undefined) continue;
     const combos = effective.get(def.id);
     if (combos?.some((c) => appShortcutCombosEqual(c, comboValue))) return def.id;
   }

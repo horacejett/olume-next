@@ -31,6 +31,8 @@ export function useInboxShortcuts(expandSidebar: () => boolean | void) {
     dispatchDesktopShortcutCommand({ type: 'edit-task-tags' }), options);
   useAppShortcut('delete-task', () => dispatchDesktopShortcutCommand({ type: 'delete-task' }), options);
   useAppShortcut('rename-task', () => dispatchDesktopShortcutCommand({ type: 'rename-task' }), options);
+  useAppShortcut('toggle-task-mute', () =>
+    dispatchDesktopShortcutCommand({ type: 'toggle-task-mute' }), options);
   useAppShortcut('open-task-new-window', () =>
     dispatchDesktopShortcutCommand({ type: 'open-task-new-window' }), options);
   useAppShortcut('open-model-picker', () =>

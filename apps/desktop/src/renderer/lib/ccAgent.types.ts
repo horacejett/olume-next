@@ -392,6 +392,7 @@ export interface Session {
    * 老 payload 缺失按 null（可见）处理。
    */
   hiddenAt?: string | null;
+  notificationsMuted?: boolean;
   /**
    * 用户最近一次"按下发送"的时刻（ISO 8601，null = 从未发过）。
    * Sidebar 排序唯一时间轴：null ⟺ 草稿（归未分类），非 null 即按倒序上浮。

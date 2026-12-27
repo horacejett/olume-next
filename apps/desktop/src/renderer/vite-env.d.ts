@@ -1287,6 +1287,8 @@ interface ElectronAPI {
     getState: () => {
       overrides: import('../shared/appShortcuts').AppShortcutOverrides;
       platform: string;
+      linuxX11?: boolean;
+      globalFailures?: import('../shared/appShortcuts').AppShortcutId[];
     };
     setOverride: (
       id: import('../shared/appShortcuts').AppShortcutId,
@@ -1300,6 +1302,7 @@ interface ElectronAPI {
     onChanged: (
       callback: (payload: {
         overrides: import('../shared/appShortcuts').AppShortcutOverrides;
+        globalFailures?: import('../shared/appShortcuts').AppShortcutId[];
       }) => void,
     ) => () => void;
   };
@@ -5107,6 +5110,7 @@ interface ElectronAPI {
           contextWindow?: number;
           clearedAt?: string | null;
           pinnedAt?: string | null;
+          notificationsMuted?: boolean;
           snoozedUntil?: string | null;
           inboxHandled?: string | null | { reopen: string };
           status?: import('@/lib/ccAgent.types').SessionStatus;

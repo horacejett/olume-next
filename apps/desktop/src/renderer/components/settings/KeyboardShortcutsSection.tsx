@@ -36,6 +36,7 @@ import {
   getAppShortcutDefinition,
   isAppShortcutAvailableOnPlatform,
   isAppShortcutComboBindable,
+  isGlobalAppShortcutComboUsable,
   type AppShortcutCombo,
   type AppShortcutDefinition,
   type AppShortcutId,
@@ -44,6 +45,8 @@ import { isSystemReservedShortcut } from '../../../shared/keyboardReserved';
 import {
   getAppShortcutCombos,
   getAppShortcutOverrides,
+  getAppShortcutGlobalFailures,
+  getAppShortcutLinuxX11,
   getAppShortcutPlatform,
   subscribeAppShortcuts,
 } from '@/lib/appShortcutStore';
@@ -114,14 +117,16 @@ interface RecordingError {
 export function KeyboardShortcutsSection() {
   const { t } = useTranslation();
   const platform = getAppShortcutPlatform();
+  const linuxX11 = getAppShortcutLinuxX11();
   // overrides 快照订阅: 改绑 / reset 后 main 广播 → appShortcutStore 通知 →
   // 这里重渲染。快照序列化做 useSyncExternalStore 的相等性判定。
   const overridesJson = useSyncExternalStore(subscribeAppShortcuts, () =>
-    JSON.stringify(getAppShortcutOverrides()),
+    JSON.stringify({ overrides: getAppShortcutOverrides(), globalFailures: getAppShortcutGlobalFailures() }),
   );
-  const overrides = JSON.parse(overridesJson) as Partial<
-    Record<AppShortcutId, AppShortcutCombo | null>
-  >;
+  const { overrides, globalFailures } = JSON.parse(overridesJson) as {
+    overrides: Partial<Record<AppShortcutId, AppShortcutCombo | null>>;
+    globalFailures: AppShortcutId[];
+  };
   const [recordingId, setRecordingId] = useState<AppShortcutId | null>(null);
   const [hardwarePane, setHardwarePane] = useState<HardwarePane>('list');
   const [hardwareReturnTo, setHardwareReturnTo] = useState<'list' | 'accessories'>('list');
@@ -188,6 +193,7 @@ export function KeyboardShortcutsSection() {
     (err: unknown) => {
       // Decode the IPC envelope so persistence failures never look successful.
       const ipcError = extractIpcError(err);
+      if (ipcError?.code === 'APP_SHORTCUT_UNAVAILABLE') return t('settings.shortcuts.errors.globalOccupied');
       return t(
         ipcError?.code === 'INVALID_PARAMS'
           ? 'settings.shortcuts.errors.notBindable'
@@ -218,7 +224,7 @@ export function KeyboardShortcutsSection() {
   );
 
   const visibleDefs = APP_SHORTCUT_DEFINITIONS.filter(
-    (def) => !def.hiddenInSettings && isAppShortcutAvailableOnPlatform(def.id, platform) &&
+    (def) => !def.hiddenInSettings && isAppShortcutAvailableOnPlatform(def.id, platform, linuxX11) &&
       (def.id !== 'away-guard' || isAwayGuardSupportedPlatform(platform, window.electronAPI?.osRelease ?? '')),
   );
 
@@ -240,6 +246,9 @@ export function KeyboardShortcutsSection() {
         return t('settings.shortcuts.errors.systemReserved');
       }
       const selfDef = APP_SHORTCUT_DEFINITIONS.find((d) => d.id === id)!;
+      if (selfDef.scope === 'global' && !isGlobalAppShortcutComboUsable(combo, platform)) {
+        return t('settings.shortcuts.errors.globalUnusable');
+      }
       // darwin 上菜单专属 id (如 新对话) 只能绑可表达为菜单 accelerator 的
       // 组合, 否则绑定后按键永不生效 (与 main store 校验一致)。
       if (
@@ -250,7 +259,7 @@ export function KeyboardShortcutsSection() {
         return t('settings.shortcuts.errors.menuAccelerator');
       }
       // 跨 id 冲突: 与 main store 写入兜底共用 shared 的 findAppShortcutConflict。
-      const conflictId = findAppShortcutConflict(id, combo, getAppShortcutOverrides(), platform);
+      const conflictId = findAppShortcutConflict(id, combo, getAppShortcutOverrides(), platform, linuxX11);
       if (conflictId) {
         return t('settings.shortcuts.errors.conflict', {
           name: itemLabel(getAppShortcutDefinition(conflictId)),
@@ -271,7 +280,7 @@ export function KeyboardShortcutsSection() {
       }
       return null;
     },
-    [itemLabel, platform, t],
+    [itemLabel, linuxX11, platform, t],
   );
 
   // 录制态: window capture 全量吞键, 合法组合 → 校验 → 写 override。
@@ -470,7 +479,9 @@ export function KeyboardShortcutsSection() {
           const isRecording = recordingId === def.id;
           const customized = def.id in overrides;
           const combos = getAppShortcutCombos(def.id);
-          const rowError = error?.id === def.id ? error.message : null;
+          const rowError = error?.id === def.id
+            ? error.message
+            : globalFailures.includes(def.id) ? t('settings.shortcuts.errors.globalOccupied') : null;
           return (
             <div key={def.id} className="flex items-center gap-2 py-2">
               {/* 条目标题 + 说明双行: 标题主文字色 + 说明次级色,

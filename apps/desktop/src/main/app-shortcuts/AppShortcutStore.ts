@@ -15,6 +15,7 @@ import {
   isAppShortcutAvailableOnPlatform,
   isAppShortcutComboBindable,
   isAppShortcutId,
+  isGlobalAppShortcutComboUsable,
   normalizeAppShortcutCombo,
   normalizeAppShortcutOverrides,
   type AppShortcutCombo,
@@ -31,6 +32,10 @@ export const APP_SHORTCUTS_FILE_NAME = 'app-shortcuts.v1.json';
  * setOverride 的失败原因 —— store 保持纯业务返回, IPC 层负责映射到
  * throwIpcError, 单测无需 electron。
  */
+type UnavailableShortcut = { unavailable: AppShortcutCombo };
+type GlobalShortcutReservation = (previous: AppShortcutOverrides, next: AppShortcutOverrides) =>
+  UnavailableShortcut | (() => void) | undefined;
+
 export type AppShortcutOverrideRejection =
   | 'unknown-id'
   | 'not-rebindable'
@@ -39,6 +44,8 @@ export type AppShortcutOverrideRejection =
   | 'not-bindable'
   | 'system-reserved'
   | 'menu-inexpressible'
+  | 'global-unusable'
+  | UnavailableShortcut
   | 'conflict';
 
 export interface AppShortcutStoreOptions {
@@ -46,6 +53,7 @@ export interface AppShortcutStoreOptions {
   getFilePath: () => string;
   /** process.platform 注入, 便于单测按平台断言。 */
   platform: string;
+  linuxX11?: boolean;
   /** overrides 变化时通知 (广播到 renderer + main 内部菜单重建)。 */
   onChanged?: (overrides: AppShortcutOverrides) => void;
 }
@@ -62,7 +70,20 @@ export class AppShortcutStore {
   private overrides: AppShortcutOverrides | null = null;
   private readonly changeListeners = new Set<(overrides: AppShortcutOverrides) => void>();
 
+  private reserveGlobalShortcuts?: GlobalShortcutReservation;
+  private voiceCombo: AppShortcutCombo | null = null;
+
   constructor(private readonly options: AppShortcutStoreOptions) {}
+
+  setGlobalShortcutReservation(reserve: GlobalShortcutReservation | undefined): void {
+    this.reserveGlobalShortcuts = reserve;
+  }
+
+  setVoiceShortcut(combo: AppShortcutCombo | null): boolean {
+    if (this.voiceCombo === combo || (this.voiceCombo && combo && appShortcutCombosEqual(this.voiceCombo, combo))) return false;
+    this.voiceCombo = combo;
+    return true;
+  }
 
   private hostFile(scopeKey?: () => string) {
     return createOverrideSettingsFile<Record<string, unknown>>({
@@ -106,15 +127,27 @@ export class AppShortcutStore {
 
   /** main 消费端 (菜单 accelerator / before-input-event) 实时取某 id 的生效组合。 */
   getEffectiveCombos(id: AppShortcutId): AppShortcutCombo[] {
-    if (!isAppShortcutAvailableOnPlatform(id, this.options.platform)) return [];
-    const override = this.load()[id];
-    if (override === null) return []; // 用户删除了绑定
-    if (override) return [override];
-    return getAppShortcutDefinition(id).getDefaultCombos(this.options.platform);
+    if (!isAppShortcutAvailableOnPlatform(id, this.options.platform, this.options.linuxX11)) return [];
+    return this.getEffectiveMap().get(id) ?? [];
   }
 
-  getEffectiveMap(yieldToCombos: AppShortcutCombo[] = []): Map<AppShortcutId, AppShortcutCombo[]> {
-    return getEffectiveAppShortcuts(this.load(), this.options.platform, yieldToCombos);
+  getEffectiveMap(
+    yieldToCombos: readonly AppShortcutCombo[] = this.voiceCombo ? [this.voiceCombo] : [],
+    overrides = this.load(),
+  ): Map<AppShortcutId, AppShortcutCombo[]> {
+    return getEffectiveAppShortcuts(overrides, this.options.platform, yieldToCombos, this.options.linuxX11);
+  }
+
+  private prepareGlobalShortcuts(previous: AppShortcutOverrides, next: AppShortcutOverrides) {
+    const voice = this.voiceCombo;
+    if (voice) {
+      for (const [id, candidate] of Object.entries(next)) {
+        if (!candidate || !appShortcutCombosEqual(candidate, voice)) continue;
+        const old = normalizeAppShortcutCombo(previous[id as AppShortcutId]);
+        if (!old || !appShortcutCombosEqual(old, candidate)) return { unavailable: candidate };
+      }
+    }
+    return this.reserveGlobalShortcuts?.(previous, next);
   }
 
   /**
@@ -124,15 +157,14 @@ export class AppShortcutStore {
   setOverride(id: unknown, combo: unknown): AppShortcutOverrideRejection | null {
     const reason = this.validateOverride(id, combo, this.load());
     if (reason) return reason;
-    this.replaceOverrides({ ...this.load(), [id as AppShortcutId]: combo === null ? null : normalizeAppShortcutCombo(combo)! });
-    return null;
+    return this.replaceOverrides({ ...this.load(), [id as AppShortcutId]: combo === null ? null : normalizeAppShortcutCombo(combo)! });
   }
 
   private validateOverride(id: unknown, combo: unknown, current: AppShortcutOverrides): AppShortcutOverrideRejection | null {
     if (!isAppShortcutId(id)) return 'unknown-id';
     const def = getAppShortcutDefinition(id);
     if (!def.rebindable) return 'not-rebindable';
-    if (!isAppShortcutAvailableOnPlatform(id, this.options.platform)) return 'platform-unavailable';
+    if (!isAppShortcutAvailableOnPlatform(id, this.options.platform, this.options.linuxX11)) return 'platform-unavailable';
     if (combo === null) {
       return null;
     }
@@ -153,27 +185,30 @@ export class AppShortcutStore {
     }
     // 跨 id 冲突兜底 (renderer 已前置校验, 这里防多窗口并发 / 直调 IPC):
     // 与重叠 scope 域内其它 id 的生效组合撞键则拒绝。
-    if (findAppShortcutConflict(id, normalized, current, this.options.platform)) {
+    if (def.scope === 'global' && !isGlobalAppShortcutComboUsable(normalized, this.options.platform)) {
+      return 'global-unusable';
+    }
+    if (findAppShortcutConflict(id, normalized, current, this.options.platform, this.options.linuxX11)) {
       return 'conflict';
     }
     return null;
   }
 
   /** 恢复单项默认 = 删除该 id 的 override。id 未知时静默无操作 (幂等)。 */
-  clearOverride(id: unknown): void {
-    if (!isAppShortcutId(id)) return;
+  clearOverride(id: unknown): AppShortcutOverrideRejection | null {
+    if (!isAppShortcutId(id)) return null;
     const current = this.load();
-    if (!(id in current)) return;
+    if (!(id in current)) return null;
     const next = { ...current };
     delete next[id];
-    this.replaceOverrides(next);
+    return this.replaceOverrides(next);
   }
 
   /** 恢复全部默认 = 清空 overrides。 */
-  resetAll(): void {
+  resetAll(): AppShortcutOverrideRejection | null {
     const current = this.load();
-    if (Object.keys(current).length === 0) return;
-    this.replaceOverrides({});
+    if (Object.keys(current).length === 0) return null;
+    return this.replaceOverrides({});
   }
 
   /**
@@ -245,13 +280,20 @@ export class AppShortcutStore {
     return this.overrides;
   }
 
-  private replaceOverrides(next: AppShortcutOverrides): void {
-    // Commit the candidate only after the atomic file replacement succeeds.
-    this.save(next);
+  private replaceOverrides(next: AppShortcutOverrides): AppShortcutOverrideRejection | null {
+    const rollbackReservation = this.prepareGlobalShortcuts(this.load(), next);
+    if (typeof rollbackReservation === 'object') return rollbackReservation;
+    try {
+      this.save(next);
+    } catch (error) {
+      rollbackReservation?.();
+      throw error;
+    }
     this.overrides = next;
     const snapshot = { ...next };
     this.options.onChanged?.(snapshot);
     this.changeListeners.forEach((listener) => listener(snapshot));
+    return null;
   }
 
   private save(overrides: AppShortcutOverrides): void {

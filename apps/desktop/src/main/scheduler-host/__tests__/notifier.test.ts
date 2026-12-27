@@ -7,6 +7,10 @@ import { showDesktopSessionEvent } from '../../notificationService';
 import { getMobileNotifyGeneration, sendMobileSessionNotify } from '../../device-link';
 import { DesktopNotifier } from '../notifier';
 
+vi.mock('../../localDb/sessionFlagRegistry.js', () => ({
+  isSessionNotificationsMutedSync: (sessionId: string) => sessionId === 'quiet',
+}));
+
 vi.mock('../../notificationService', () => ({
   showDesktopSessionEvent: vi.fn(),
 }));
@@ -67,6 +71,18 @@ function createNotifier(opts?: {
 }
 
 describe('DesktopNotifier desktop status mapping', () => {
+  it('任务免打扰只抑制个人提醒，保留已启用的企微群投递', async () => {
+    const { notifier, publishMarkdown, sendMarkdownText } = createNotifier();
+    await notifier.notify({
+      ...schedule,
+      notify: { desktop: true, feishu: true, wecomGroup: true },
+    }, { ...run('success'), sessionId: 'quiet' });
+    expect(showDesktopSessionEvent).not.toHaveBeenCalled();
+    expect(sendMobileSessionNotify).not.toHaveBeenCalled();
+    expect(sendMarkdownText).not.toHaveBeenCalled();
+    expect(publishMarkdown).toHaveBeenCalledTimes(1);
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

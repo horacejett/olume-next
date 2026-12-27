@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   working: false,
   fallback: vi.fn(),
   snooze: vi.fn(),
+  mute: vi.fn(),
   warn: vi.fn(),
   share: vi.fn(),
   confirm: vi.fn(),
@@ -33,7 +34,8 @@ vi.mock('react-i18next', async original => ({
   useTranslation: () => ({ t: (key: string) => key.split('.').at(-1), i18n: { language: 'en' } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'test' }) }));
-vi.mock('@/lib/toast', () => ({ toast: { warning: state.warn, error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { warning: state.warn, error: vi.fn(), info: vi.fn() } }));
+vi.mock('../sidebar/sessionNotificationMute', () => ({ setSessionNotificationsMuted: state.mute }));
 vi.mock('@/lib/worktreeRemovalWarning', () => ({
   prefetchDirtyWorktreeForRemoval: vi.fn(),
   resolveWorktreeRemovalPreflight: state.preflight,
@@ -85,7 +87,7 @@ function openMenu() {
 function header(session = task, options: { readOnly?: boolean; remoteSyncing?: boolean; remoteSessionUnavailable?: boolean } = {}) {
   return <MemoryRouter><SessionContentHeader session={session} {...options} /></MemoryRouter>;
 }
-function shortcut(type: 'archive-or-complete-task' | 'snooze-task' | 'rename-task' | 'delete-task' | 'open-task-new-window' | 'edit-task-tags') {
+function shortcut(type: Exclude<Parameters<typeof dispatchDesktopShortcutCommand>[0]['type'], 'open-command-palette' | 'reveal-project'>) {
   let result = false;
   act(() => { result = dispatchDesktopShortcutCommand({ type }); });
   return result;
@@ -112,6 +114,28 @@ afterEach(() => {
 });
 
 describe('会话顶部收件箱动作', () => {
+  it('本机活动任务允许切换静音，其他设备、只读、已归档或换号后不写入', async () => {
+    state.mute.mockResolvedValue(undefined);
+    const view = render(header());
+    expect(shortcut('toggle-task-mute')).toBe(true);
+    expect(state.mute).toHaveBeenCalledExactlyOnceWith(task, true);
+    await act(async () => {});
+    view.rerender(header({ ...task, notificationsMuted: true }));
+    expect(shortcut('toggle-task-mute')).toBe(true);
+    expect(state.mute).toHaveBeenLastCalledWith(expect.objectContaining({ id: task.id }), false);
+    await act(async () => {});
+    view.rerender(header(task, { readOnly: true }));
+    expect(shortcut('toggle-task-mute')).toBe(false);
+    view.rerender(header({ ...task, status: 'archived' }));
+    expect(shortcut('toggle-task-mute')).toBe(false);
+    view.rerender(header(remote));
+    expect(shortcut('toggle-task-mute')).toBe(false);
+    view.rerender(header());
+    act(() => setDataOwnerGeneration('other'));
+    expect(shortcut('toggle-task-mute')).toBe(false);
+    expect(state.mute).toHaveBeenCalledTimes(2);
+  });
+
   it('本机及两台设备有同名任务时只提交到已打开设备，侧栏拒绝时不改用独立窗口路径', async () => {
     const receive = vi.fn(() => false);
     stops.push(subscribeInboxTaskCommand(receive));
@@ -184,6 +208,7 @@ describe('会话顶部收件箱动作', () => {
     const view = render(header(task, { readOnly: true }));
     expect(screen.queryByRole('button', { name: 'moreActions' })).toBeNull();
     expect(shortcut('rename-task')).toBe(false);
+    expect(shortcut('toggle-task-mute')).toBe(false);
     expect(shortcut('delete-task')).toBe(false);
     view.rerender(header({ ...task, deviceLinkDeviceId: sharedTaskHostPeer('share', 'host') }));
     openMenu();
