@@ -7073,6 +7073,90 @@
         "menuAccelerator": "この組み合わせはメニューショートカットとして登録できません"
       },
       "items": {
+        "copy-session-link": {
+          "label": "タスクリンクをコピー",
+          "description": "開いているタスクのリンクをコピー"
+        },
+        "search-tasks": {
+          "label": "タスクを検索",
+          "description": "サイドバーのタスク検索欄を開いてフォーカスします"
+        },
+        "open-file-browser": {
+          "label": "ファイルブラウザを切り替え",
+          "description": "現在のタスク会話とワークスペースのファイルブラウザを切り替えます"
+        },
+        "session-prev": {
+          "label": "一覧の前のタスク",
+          "description": "サイドバー上で一つ上のタスクに切り替えます"
+        },
+        "session-next": {
+          "label": "一覧の次のタスク",
+          "description": "サイドバー上で一つ下のタスクに切り替えます"
+        },
+        "edit-task-tags": {
+          "label": "タスクのタグを編集",
+          "description": "現在のタスクのタグ編集画面を開きます"
+        },
+        "delete-task": {
+          "label": "タスクを削除",
+          "description": "確認後に現在のタスクを削除します"
+        },
+        "toggle-task-pin": {
+          "label": "ピン留めを切り替え",
+          "description": "現在のタスクのピン留め状態を切り替えます"
+        },
+        "rename-task": {
+          "label": "タスク名を変更",
+          "description": "ヘッダーのタスクタイトルをインライン編集します"
+        },
+        "fork-task": {
+          "label": "新しいタスクで続行",
+          "description": "現在のタスクから分岐して新しいタスクを作成します"
+        },
+        "copy-conversation-markdown": {
+          "label": "会話を Markdown でコピー",
+          "description": "現在のタスクの会話を Markdown 形式でコピーします"
+        },
+        "open-task-new-window": {
+          "label": "新しいウィンドウで開く",
+          "description": "現在のタスクを別のデスクトップウィンドウで開きます"
+        },
+        "focus-composer": {
+          "label": "入力欄にフォーカス",
+          "description": "メッセージ入力欄へカーソルを戻します"
+        },
+        "open-model-picker": {
+          "label": "モデルを切り替え",
+          "description": "入力欄のモデル選択パネルを開閉します"
+        },
+        "toggle-plan-mode": {
+          "label": "Plan モードを切り替え",
+          "description": "現在の入力欄で Plan モードを切り替えます"
+        },
+        "toggle-fast-mode": {
+          "label": "Fast モードを切り替え",
+          "description": "現在の入力欄で Fast モードを切り替えます"
+        },
+        "increase-reasoning-effort": {
+          "label": "推論の強さを上げる",
+          "description": "現在の入力欄の推論の強さを一段階上げます"
+        },
+        "decrease-reasoning-effort": {
+          "label": "推論の強さを下げる",
+          "description": "現在の入力欄の推論の強さを一段階下げます"
+        },
+        "toggle-right-sidebar": {
+          "label": "右サイドバーを切り替え",
+          "description": "右側のツールパネルを表示または非表示にします"
+        },
+        "toggle-review-tab": {
+          "label": "レビューパネルを切り替え",
+          "description": "右サイドバーの Git 差分レビューを開閉します"
+        },
+        "open-browser-tab": {
+          "label": "ブラウザタブを開く",
+          "description": "右サイドバーに新しい内蔵ブラウザタブを開きます"
+        },
         "toggle-inbox": {
           "label": "受信トレイを切り替え",
           "description": "サイドバーを受信トレイと通常タスク一覧で切り替えます"

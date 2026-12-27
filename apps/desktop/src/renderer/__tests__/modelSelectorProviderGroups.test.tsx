@@ -338,6 +338,24 @@ describe('model selector display identity during switches', () => {
   };
   const trigger = () => screen.getByRole('button');
 
+  it('选择模型快捷键在工具栏切换搜索面板，禁用期间的按键不会延迟触发', async () => {
+    providersRef.providers = [provider];
+    const selector = (toggleRequest: number, disabled = false) =>
+      <ModelSelector {...props} useMorphPopover toggleRequest={toggleRequest} disabled={disabled} />;
+    const { rerender } = render(selector(0));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    rerender(selector(1));
+    await waitForSearchInputFocus();
+    rerender(selector(1));
+    expect(screen.getByRole('textbox')).toBeTruthy();
+    rerender(selector(2));
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    rerender(selector(3, true));
+    rerender(selector(3));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(requestProviderModelsAutoRefresh).toHaveBeenCalledTimes(1);
+  });
+
   it('从当前 Codex 模型的独立强度按钮用键盘选择持久推理', async () => {
     providersRef.providers = [{
       ...provider,

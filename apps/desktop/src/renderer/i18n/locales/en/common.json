@@ -7105,6 +7105,90 @@
         "menuAccelerator": "This combination cannot be registered as a menu shortcut"
       },
       "items": {
+        "copy-session-link": {
+          "label": "Copy session link",
+          "description": "Copy the link to the open session"
+        },
+        "search-tasks": {
+          "label": "Search sessions",
+          "description": "Focus the sidebar search box to filter sessions and conversations"
+        },
+        "open-file-browser": {
+          "label": "Toggle file browser",
+          "description": "Switch between the current session conversation and its workspace file browser"
+        },
+        "session-prev": {
+          "label": "Previous session in list",
+          "description": "Select the session above the current one in the sidebar"
+        },
+        "session-next": {
+          "label": "Next session in list",
+          "description": "Select the session below the current one in the sidebar"
+        },
+        "edit-task-tags": {
+          "label": "Edit session tags",
+          "description": "Open the tag editor for the current session"
+        },
+        "delete-task": {
+          "label": "Delete session",
+          "description": "Delete the current session after confirmation"
+        },
+        "toggle-task-pin": {
+          "label": "Pin or unpin session",
+          "description": "Toggle whether the current session stays pinned at the top of the sidebar"
+        },
+        "rename-task": {
+          "label": "Rename session",
+          "description": "Edit the title of the current session inline"
+        },
+        "fork-task": {
+          "label": "Continue in new session",
+          "description": "Fork the current session into a new session"
+        },
+        "copy-conversation-markdown": {
+          "label": "Copy conversation as Markdown",
+          "description": "Copy the current session transcript as Markdown"
+        },
+        "open-task-new-window": {
+          "label": "Open session in new window",
+          "description": "Open the current session in a separate desktop window"
+        },
+        "focus-composer": {
+          "label": "Focus message composer",
+          "description": "Move keyboard focus back to the message input box"
+        },
+        "open-model-picker": {
+          "label": "Switch model",
+          "description": "Open or close the model picker in the composer"
+        },
+        "toggle-plan-mode": {
+          "label": "Toggle Plan mode",
+          "description": "Turn Plan mode on or off in the active composer"
+        },
+        "toggle-fast-mode": {
+          "label": "Toggle Fast mode",
+          "description": "Turn Fast mode on or off in the active composer"
+        },
+        "increase-reasoning-effort": {
+          "label": "Increase reasoning effort",
+          "description": "Raise the reasoning effort level in the active composer"
+        },
+        "decrease-reasoning-effort": {
+          "label": "Decrease reasoning effort",
+          "description": "Lower the reasoning effort level in the active composer"
+        },
+        "toggle-right-sidebar": {
+          "label": "Toggle right sidebar",
+          "description": "Show or hide the right tool panel"
+        },
+        "toggle-review-tab": {
+          "label": "Toggle review panel",
+          "description": "Open or close the Git diff review tab in the right sidebar"
+        },
+        "open-browser-tab": {
+          "label": "Open browser tab",
+          "description": "Open a new tab in the right sidebar built-in browser"
+        },
         "toggle-inbox": {
           "label": "Toggle Session Inbox",
           "description": "Switch the sidebar between Session Inbox and the full session list"

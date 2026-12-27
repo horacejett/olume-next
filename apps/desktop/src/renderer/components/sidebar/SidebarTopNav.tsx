@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { useLocation, useNavigate, useMatch } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { subscribeDesktopShortcutCommand } from '@/lib/desktopShortcutCommands';
 
 import { cn } from '@/lib/utils';
 import { NavigationCountBadge } from '@/components/sidebar/NavigationCountBadge';
@@ -462,6 +463,15 @@ export function SidebarTopNav({
   const showPinned = section !== 'scrollable' && section !== 'rail';
   const showScrollable = section !== 'pinned' && section !== 'rail';
   const pinSearch = section === 'scrollable' && search.query.trim().length > 0;
+  useEffect(() => {
+    if (!showScrollable) return;
+    return subscribeDesktopShortcutCommand((command) => {
+      if (command.type !== 'search-tasks') return false;
+      setShowHiddenSearch(true);
+      setSearchOpenSignal((signal) => signal + 1);
+      return true;
+    });
+  }, [showScrollable]);
   // 其它 Feature 的 rail 过去只借这里补一个伙伴入口;伙伴并入侧栏后 rail 入口由
   // 任务侧栏的 CollapsedView 提供,这里不再渲染内容。
   if (section === 'rail') return <></>;

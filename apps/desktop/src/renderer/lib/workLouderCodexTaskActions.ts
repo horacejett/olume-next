@@ -1,3 +1,4 @@
+import { isSharedTaskPeer } from '@cindy/device-link';
 import { ApiError } from '@/lib/httpClient';
 import { toast } from '@/lib/toast';
 import { forkAtMessage } from '@/lib/sessionService';
@@ -13,6 +14,34 @@ const log = createLogger('workLouderCodexTaskActions');
 export interface WorkLouderCodexTaskActionHost {
   navigate(path: string): void;
   t(key: string): string;
+}
+
+interface TaskWriteShortcutTarget extends WorkLouderCodexTaskActionHost {
+  sessionId: string;
+  remoteDeviceId?: string | null;
+  readOnly: boolean;
+  canNavigateSession: boolean;
+  remoteWritesBlocked: boolean;
+  onRemoteWriteBlocked(): void;
+  togglePin(): Promise<void>;
+  archive(): Promise<void>;
+}
+
+/** 硬件键与应用快捷键共用当前任务的写权限。只读和共享任务仍可复制对话。 */
+export function dispatchTaskWriteShortcut(commandId: string, target: TaskWriteShortcutTarget): boolean {
+  if (commandId !== 'forkTask' && commandId !== 'toggleTaskPin' && commandId !== 'archiveTask') return false;
+  if (target.readOnly || isSharedTaskPeer(target.remoteDeviceId)) return false;
+  const currentDevice = getSessionDeviceId(target.sessionId);
+  if (currentDevice && currentDevice !== target.remoteDeviceId) return false;
+  if (commandId === 'forkTask' && !target.canNavigateSession) return false;
+  if (target.remoteWritesBlocked) {
+    target.onRemoteWriteBlocked();
+    return true;
+  }
+  if (commandId === 'forkTask') void forkCurrentTaskFromKeyboard(target.sessionId, target);
+  else if (commandId === 'toggleTaskPin') void target.togglePin();
+  else void target.archive();
+  return true;
 }
 
 /** Fork the current task at its latest assistant reply, then open the new one. */

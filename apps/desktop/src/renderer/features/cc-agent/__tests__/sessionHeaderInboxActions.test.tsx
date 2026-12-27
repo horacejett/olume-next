@@ -23,6 +23,10 @@ const state = vi.hoisted(() => ({
   snooze: vi.fn(),
   warn: vi.fn(),
   share: vi.fn(),
+  confirm: vi.fn(),
+  runSessionAction: vi.fn(),
+  preflight: vi.fn(),
+  openSessionInNewWindow: vi.fn(),
 }));
 vi.mock('react-i18next', async original => ({
   ...await original<typeof import('react-i18next')>(),
@@ -30,7 +34,10 @@ vi.mock('react-i18next', async original => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ dataOwnerId: 'test' }) }));
 vi.mock('@/lib/toast', () => ({ toast: { warning: state.warn, error: vi.fn() } }));
-vi.mock('@/lib/worktreeRemovalWarning', () => ({ prefetchDirtyWorktreeForRemoval: vi.fn() }));
+vi.mock('@/lib/worktreeRemovalWarning', () => ({
+  prefetchDirtyWorktreeForRemoval: vi.fn(),
+  resolveWorktreeRemovalPreflight: state.preflight,
+}));
 vi.mock('@/lib/recentWorkdirsStore', () => ({ recentWorkdirsStore: {} }));
 vi.mock('@/lib/sessionService', () => ({ patchMeta: state.snooze }));
 vi.mock('@/hooks/useCCSessions', () => ({ useCCSessions: () => ({ sessions: state.local }) }));
@@ -38,7 +45,10 @@ vi.mock('@/hooks/useTaskListMode', () => ({ useTaskListMode: () => ({ mode: stat
 vi.mock('@/hooks/useSessionRunningStatus', () => ({
   useSessionRunningStatus: () => ({ runningSessionIds: new Set() }),
 }));
-vi.mock('@/hooks/useAppShortcut', () => ({ useAppShortcutDisplay: (id: string) => id === 'snooze-task' ? 'Alt+S' : 'Alt+D' }));
+vi.mock('@/hooks/useAppShortcut', () => ({
+  useAppShortcut: vi.fn(),
+  useAppShortcutDisplay: (id: string) => id === 'snooze-task' ? 'Alt+S' : 'Alt+D',
+}));
 vi.mock('../hooks/useHiddenProjects', () => ({ useHiddenProjects: () => ({ hiddenProjectKeys: new Set() }) }));
 vi.mock('@/hooks/useProjectPickerOptions', () => ({ useProjectPickerOptions: () => [] }));
 vi.mock('@/features/scheduler/lib/scheduleSessionBinding', () => ({ useSessionBoundSchedules: () => [] }));
@@ -51,10 +61,12 @@ vi.mock('@/features/device-link/remoteProjectsStore', () => ({
 vi.mock('@/features/device-link/useDeviceLinkDeviceList', () => ({ useDeviceLinkDeviceList: () => [] }));
 vi.mock('@/features/bots/BotTaskOwnerChip', () => ({ BotTaskOwnerChip: () => null }));
 vi.mock('@/features/task-tags/TaskTags', () => ({ TaskTagMenuSection: () => null }));
-vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: vi.fn() }) }));
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: state.confirm }) }));
 vi.mock('@/components/layout/windowDrag', () => ({ WINDOW_NO_DRAG_STYLE: {}, useManualWindowDrag: () => ({}) }));
 vi.mock('../hooks/useTaskInboxAction', () => ({ useTaskInboxAction: () => state.fallback }));
-vi.mock('../hooks/useSessionLifecycleActions', () => ({ useSessionLifecycleActions: () => ({}) }));
+vi.mock('../hooks/useSessionLifecycleActions', () => ({
+  useSessionLifecycleActions: () => ({ runSessionAction: state.runSessionAction }),
+}));
 vi.mock('../hooks/useAutomationScheduleSessionIndex', () => ({ usePublishedAutomationScheduleSessionIndex: () => new Map() }));
 vi.mock('../sidebar/useInboxWorkingTask', () => ({ useInboxWorkingTask: () => state.working }));
 vi.mock('../GitContextBadge', () => ({ GitContextBadge: () => null }));
@@ -73,7 +85,7 @@ function openMenu() {
 function header(session = task, options: { readOnly?: boolean; remoteSyncing?: boolean; remoteSessionUnavailable?: boolean } = {}) {
   return <MemoryRouter><SessionContentHeader session={session} {...options} /></MemoryRouter>;
 }
-function shortcut(type: 'snooze-task' | 'archive-or-complete-task') {
+function shortcut(type: Parameters<typeof dispatchDesktopShortcutCommand>[0]['type']) {
   let result = false;
   act(() => { result = dispatchDesktopShortcutCommand({ type }); });
   return result;
@@ -89,6 +101,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '#/cc-agent/same');
   setDataOwnerGeneration('test');
   Object.defineProperty(window, 'electronAPI', { configurable: true, value: {
+    maker: { openSessionInNewWindow: state.openSessionInNewWindow },
     sharedTask: { host: state.share }, deviceLink: { invoke: state.share },
   } });
 });
@@ -167,6 +180,58 @@ describe('会话顶部收件箱动作', () => {
     expect(shortcut('snooze-task')).toBe(false);
   });
 
+  it('只读和共享来宾无法经任务菜单或快捷键修改任务', async () => {
+    const view = render(header(task, { readOnly: true }));
+    expect(screen.queryByRole('button', { name: 'moreActions' })).toBeNull();
+    expect(shortcut('rename-task')).toBe(false);
+    expect(shortcut('delete-task')).toBe(false);
+    view.rerender(header({ ...task, deviceLinkDeviceId: sharedTaskHostPeer('share', 'host') }));
+    openMenu();
+    await screen.findByRole('menu');
+    for (const name of ['pin', 'rename', 'delete']) {
+      expect(screen.queryByRole('menuitem', { name })).toBeNull();
+    }
+    expect(shortcut('rename-task')).toBe(false);
+    expect(shortcut('delete-task')).toBe(false);
+    expect(state.runSessionAction).not.toHaveBeenCalled();
+  });
+
+  it('新窗、改名和删除快捷键复用当前任务的菜单入口，编辑中不接管删除', async () => {
+    render(header());
+    expect(shortcut('open-task-new-window')).toBe(true);
+    expect(state.openSessionInNewWindow).toHaveBeenCalledExactlyOnceWith(task.id, undefined);
+    expect(shortcut('rename-task')).toBe(true);
+    expect((await screen.findByRole('textbox') as HTMLInputElement).value).toBe(task.title);
+    expect(shortcut('delete-task')).toBe(false);
+    expect(state.preflight).not.toHaveBeenCalled();
+  });
+
+  it('删除按键仍需确认，切换账户后旧确认不能删除新会话', async () => {
+    render(header());
+    state.preflight.mockResolvedValue('dirty');
+    state.confirm.mockResolvedValueOnce(false);
+    expect(shortcut('delete-task')).toBe(true);
+    await waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
+    expect(state.runSessionAction).not.toHaveBeenCalled();
+    state.confirm.mockImplementationOnce(async () => {
+      setDataOwnerGeneration('next');
+      return true;
+    });
+    await act(async () => { dispatchDesktopShortcutCommand({ type: 'delete-task' }); });
+    expect(state.confirm).toHaveBeenCalledTimes(2);
+    expect(state.runSessionAction).not.toHaveBeenCalled();
+    expect(shortcut('delete-task')).toBe(false);
+  });
+
+  it('本人确认后仅删除选中的任务', async () => {
+    render(header());
+    state.confirm.mockResolvedValue(true);
+    expect(shortcut('delete-task')).toBe(true);
+    await waitFor(() => expect(state.runSessionAction).toHaveBeenCalledExactlyOnceWith(
+      task.id, 'delete', expect.objectContaining({ activeSessionId: task.id }),
+    ));
+  });
+
   it.each(['read-only', 'syncing', 'working', 'guest', 'draft', 'stale-route', 'wrong-device'])(
     '禁用状态不会提交 %s', kind => {
       state.working = kind === 'working';
@@ -176,6 +241,13 @@ describe('会话顶部收件箱动作', () => {
       render(header(session, { readOnly: kind === 'read-only', remoteSyncing: kind === 'syncing' }));
       if (kind === 'stale-route') window.history.replaceState(null, '', '#/cc-agent/other');
       if (kind === 'wrong-device') window.history.replaceState(null, '', '#/cc-agent/same?device=other');
+      if (kind !== 'working' && kind !== 'draft') {
+        expect(shortcut('edit-task-tags')).toBe(false);
+        expect(shortcut('delete-task')).toBe(false);
+        expect(shortcut('rename-task')).toBe(false);
+        expect(shortcut('open-task-new-window')).toBe(false);
+        expect(state.preflight).not.toHaveBeenCalled();
+      }
       expect(shortcut('archive-or-complete-task')).toBe(false);
       expect(shortcut('snooze-task')).toBe(false);
       expect(state.fallback).not.toHaveBeenCalled();

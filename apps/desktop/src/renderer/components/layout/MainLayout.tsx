@@ -4,7 +4,7 @@ import { ChatInviteHost, reportMalformedChatInvite, requestChatInvite } from '@/
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildSharedTaskInvitationLink, isSharedTaskPeer } from '@cindy/device-link';
 import { JoinSharedTaskDialog } from '@/features/device-link/JoinSharedTaskDialog';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { useRememberMainEntry } from './MainEntryRedirect';
 import { useTranslation } from 'react-i18next';
 
@@ -123,6 +123,7 @@ import { cn } from '@/lib/utils';
 import { checkDesktopReleaseOnStartup, checkForUpdateWithToast } from '@/lib/checkForUpdateWithToast';
 import { createLogger } from '@/lib/logger';
 import { subscribeWorkLouderCodexAction } from '@/lib/workLouderCodexActions';
+import { dispatchInputDeviceAction } from '@/lib/inputDeviceActions';
 import { cleanupLegacyGlobalKeys } from '@/lib/sessionLayoutPrefs';
 import {
   onRequestRightSidebarVisibility,
@@ -1436,6 +1437,7 @@ function MainLayoutContent() {
       writePanelCollapsed('session-list', {}, false);
     }
     if (isRailMode) resetWidth();
+    return isSettingsRoute || isSidebarCollapsed || isRailMode;
   }, [isSettingsRoute, isSidebarCollapsed, isRailMode, navigate, resetWidth]);
   useInboxShortcuts(expandInboxSidebar);
 
@@ -1490,6 +1492,70 @@ function MainLayoutContent() {
   }, [rightSidebarAvailable, rightSidebarSessionId]);
 
   useAppShortcut('open-terminal', openTerminalForCurrentTask);
+
+  // 与硬件按键共用当前任务及编辑器的动作，未命中的指令保留原生按键。
+  const shortcutOptions = { yieldToTerminal: true };
+  const editorShortcutOptions = { ...shortcutOptions, yieldToCodeMirror: true };
+  useAppShortcut('session-prev', () => {
+    requestSessionSwitch('previous');
+    return true;
+  }, editorShortcutOptions);
+  useAppShortcut('session-next', () => {
+    requestSessionSwitch('next');
+    return true;
+  }, editorShortcutOptions);
+  useAppShortcut('toggle-task-pin', () => {
+    if (!rightSidebarSessionIdRef.current) return false;
+    return dispatchInputDeviceAction({ type: 'command', commandId: 'toggleTaskPin' });
+  }, shortcutOptions);
+  useAppShortcut('fork-task', () => {
+    if (!rightSidebarSessionIdRef.current) return false;
+    return dispatchInputDeviceAction({ type: 'command', commandId: 'forkTask' });
+  }, shortcutOptions);
+  useAppShortcut('copy-conversation-markdown', () => {
+    if (!rightSidebarSessionIdRef.current) return false;
+    return dispatchInputDeviceAction({ type: 'command', commandId: 'copyConversationMarkdown' });
+  }, shortcutOptions);
+  useAppShortcut('focus-composer', () =>
+    dispatchInputDeviceAction({ type: 'command', commandId: 'composer.focus' }), shortcutOptions);
+  useAppShortcut('toggle-plan-mode', () =>
+    dispatchInputDeviceAction({ type: 'command', commandId: 'composer.togglePlanMode' }), shortcutOptions);
+  useAppShortcut('toggle-fast-mode', () =>
+    dispatchInputDeviceAction({ type: 'command', commandId: 'composer.toggleFastMode' }), shortcutOptions);
+  useAppShortcut('increase-reasoning-effort', () =>
+    dispatchInputDeviceAction({ type: 'command', commandId: 'composer.increaseReasoningEffort' }), shortcutOptions);
+  useAppShortcut('decrease-reasoning-effort', () =>
+    dispatchInputDeviceAction({ type: 'command', commandId: 'composer.decreaseReasoningEffort' }), shortcutOptions);
+  useAppShortcut('toggle-right-sidebar', () => {
+    if (!rightSidebarAvailable) return false;
+    handleToggleRightSidebar();
+    return true;
+  }, shortcutOptions);
+  useAppShortcut('toggle-review-tab', () => {
+    if (!rightSidebarAvailable) return false;
+    return dispatchInputDeviceAction({ type: 'command', commandId: 'toggleReviewTab' });
+  }, editorShortcutOptions);
+  useAppShortcut('open-file-browser', () => {
+    const [pathname, rawSearch = ''] = currentPathRef.current.split('?');
+    const filesMatch = matchPath('/cc-agent/files/:sessionId', pathname);
+    if (filesMatch?.params.sessionId) {
+      const searchSuffix = rawSearch ? `?${rawSearch}` : '';
+      navigate(`/cc-agent/${encodeURIComponent(filesMatch.params.sessionId)}${searchSuffix}`);
+      return true;
+    }
+    const sessionId = rightSidebarSessionIdRef.current;
+    const workdirInfo = rightSidebarWorkdirInfoRef.current;
+    if (!sessionId || !workdirInfo.workdir) return false;
+    const query = workdirInfo.deviceLinkDeviceId
+      ? `?device=${encodeURIComponent(workdirInfo.deviceLinkDeviceId)}`
+      : '';
+    navigate(`/cc-agent/files/${encodeURIComponent(sessionId)}${query}`);
+    return true;
+  }, shortcutOptions);
+  useAppShortcut('open-browser-tab', () => {
+    if (!rightSidebarAvailable) return false;
+    return dispatchInputDeviceAction({ type: 'command', commandId: 'openBrowserTab' });
+  }, shortcutOptions);
 
   useEffect(() => {
     return subscribeWorkLouderCodexAction((action) => {

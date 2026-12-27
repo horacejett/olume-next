@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { sharedTaskHostPeer } from '@cindy/device-link';
+import { dispatchInputDeviceAction, subscribeInputDeviceAction } from '../inputDeviceActions';
 
 const mocks = vi.hoisted(() => ({
   listMessagesFor: vi.fn(),
@@ -33,6 +35,7 @@ vi.mock('@/lib/sessionMessageText', () => ({
 
 import {
   copyCurrentTaskMarkdown,
+  dispatchTaskWriteShortcut,
   forkCurrentTaskFromKeyboard,
 } from '../workLouderCodexTaskActions';
 
@@ -41,6 +44,36 @@ describe('workLouderCodexTaskActions', () => {
     vi.clearAllMocks();
     mocks.getSessionDeviceId.mockReturnValue(undefined);
   });
+
+  it.each(['read-only', 'guest', 'wrong-device', 'offline', 'owner'])(
+    '硬件及应用快捷键按当前会话权限分派写操作 %s', kind => {
+      const target = {
+        sessionId: 'session-1', navigate: vi.fn(), t: (key: string) => key,
+        remoteDeviceId: kind === 'guest' ? sharedTaskHostPeer('share', 'host') : undefined,
+        readOnly: kind === 'read-only', remoteWritesBlocked: kind === 'offline',
+        canNavigateSession: true, onRemoteWriteBlocked: vi.fn(),
+        togglePin: vi.fn(async () => {}), archive: vi.fn(async () => {}),
+      };
+      if (kind === 'wrong-device') mocks.getSessionDeviceId.mockReturnValue('device-b');
+      mocks.listMessagesFor.mockResolvedValue([]);
+      const stop = subscribeInputDeviceAction(action =>
+        action.type === 'command' && dispatchTaskWriteShortcut(action.commandId, target));
+      try {
+        for (const commandId of ['toggleTaskPin', 'forkTask', 'archiveTask'] as const) {
+          expect(dispatchInputDeviceAction({ type: 'command', commandId })).toBe(
+            kind === 'owner' || kind === 'offline',
+          );
+        }
+        const allowed = kind === 'owner' ? 1 : 0;
+        expect(target.togglePin).toHaveBeenCalledTimes(allowed);
+        expect(target.archive).toHaveBeenCalledTimes(allowed);
+        expect(mocks.listMessagesFor).toHaveBeenCalledTimes(allowed);
+        expect(target.onRemoteWriteBlocked).toHaveBeenCalledTimes(kind === 'offline' ? 3 : 0);
+      } finally {
+        stop();
+      }
+    },
+  );
 
   it('forks at the latest assistant reply and opens the new task', async () => {
     mocks.listMessagesFor.mockResolvedValue([

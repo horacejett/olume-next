@@ -7073,6 +7073,90 @@
         "menuAccelerator": "該組合鍵無法註冊為選單快捷鍵"
       },
       "items": {
+        "copy-session-link": {
+          "label": "複製任務連結",
+          "description": "複製目前開啟的任務連結"
+        },
+        "search-tasks": {
+          "label": "搜尋任務",
+          "description": "展開並聚焦側邊欄任務搜尋框"
+        },
+        "open-file-browser": {
+          "label": "開啟 / 返回檔案瀏覽器",
+          "description": "在目前任務對話與工作區檔案瀏覽器之間切換"
+        },
+        "session-prev": {
+          "label": "清單上一個任務",
+          "description": "沿側邊欄清單向上切換至上一個任務"
+        },
+        "session-next": {
+          "label": "清單下一個任務",
+          "description": "沿側邊欄清單向下切換至下一個任務"
+        },
+        "edit-task-tags": {
+          "label": "編輯任務標籤",
+          "description": "開啟目前任務的標籤編輯器"
+        },
+        "delete-task": {
+          "label": "刪除目前任務",
+          "description": "二次確認後刪除目前任務"
+        },
+        "toggle-task-pin": {
+          "label": "置頂 / 取消置頂",
+          "description": "將目前任務置頂或取消置頂"
+        },
+        "rename-task": {
+          "label": "重新命名目前任務",
+          "description": "進入頂部標題列行內重新命名"
+        },
+        "fork-task": {
+          "label": "在新任務中繼續",
+          "description": "基於目前任務分叉建立一個新任務"
+        },
+        "copy-conversation-markdown": {
+          "label": "複製對話為 Markdown",
+          "description": "將目前任務對話內容複製為 Markdown"
+        },
+        "open-task-new-window": {
+          "label": "在新視窗開啟任務",
+          "description": "在獨立桌面視窗中開啟目前任務"
+        },
+        "focus-composer": {
+          "label": "聚焦輸入框",
+          "description": "將游標快速回到目前任務的訊息輸入框"
+        },
+        "open-model-picker": {
+          "label": "切換模型",
+          "description": "開啟或關閉輸入框的模型選擇面板"
+        },
+        "toggle-plan-mode": {
+          "label": "切換計畫模式",
+          "description": "在目前輸入框中開啟或關閉計畫模式"
+        },
+        "toggle-fast-mode": {
+          "label": "切換快速模式",
+          "description": "在目前輸入框中開啟或關閉快速模式"
+        },
+        "increase-reasoning-effort": {
+          "label": "提高推理強度",
+          "description": "調高目前輸入框的推理強度檔位"
+        },
+        "decrease-reasoning-effort": {
+          "label": "降低推理強度",
+          "description": "調低目前輸入框的推理強度檔位"
+        },
+        "toggle-right-sidebar": {
+          "label": "切換右側工具欄",
+          "description": "收起或展開右側工具面板"
+        },
+        "toggle-review-tab": {
+          "label": "切換變更審查面板",
+          "description": "在右側欄開啟或關閉目前任務的 Git 變更審查"
+        },
+        "open-browser-tab": {
+          "label": "新增內建瀏覽器分頁",
+          "description": "在右側欄中新增一個內建瀏覽器分頁"
+        },
         "toggle-inbox": {
           "label": "切換收件匣模式",
           "description": "在任務收件匣與一般任務清單之間切換"

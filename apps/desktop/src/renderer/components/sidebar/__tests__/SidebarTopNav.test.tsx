@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MainViewHistoryProvider } from '@/contexts/MainViewHistoryContext';
 import { SidebarRailNavigation, SidebarTopNav, type SidebarRailSearchOptions } from '../SidebarTopNav';
+import { dispatchDesktopShortcutCommand } from '@/lib/desktopShortcutCommands';
 import {
   __testing as navigationTesting,
   getSidebarNavigationPrefs,
@@ -289,6 +290,21 @@ describe('Sidebar navigation rows and More', () => {
     const plugins = screen.getByRole('button', { name: 'sidebar.tabs.plugins' });
     expect(search.compareDocumentPosition(plugins) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'sidebar.tabs.issues' })).toBeNull();
+  });
+
+  it('快捷键可打开已经隐藏的搜索框，再按一次重新聚焦', () => {
+    setSidebarNavigationPrefs(OWNER, {
+      order: ['automations', 'plugins', 'search'],
+      visible: ['automations', 'plugins'],
+    });
+    const view = render(<Harness initialPath="/cc-agent" />);
+    expect(screen.queryByRole('button', { name: 'Search row' })).toBeNull();
+    for (const count of ['1', '2']) {
+      act(() => { expect(dispatchDesktopShortcutCommand({ type: 'search-tasks' })).toBe(true); });
+      expect(screen.getByRole('button', { name: 'Search row' }).getAttribute('data-open-signal')).toBe(count);
+    }
+    view.unmount();
+    expect(dispatchDesktopShortcutCommand({ type: 'search-tasks' })).toBe(false);
   });
 
   it('hides Search until an active query needs its input again', () => {

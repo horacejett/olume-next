@@ -51,7 +51,10 @@ import { useTaskProjectMove } from './sidebar/useTaskProjectMove';
 import { useRegisterContentHeader } from '../feature-context';
 import { useSessionLifecycleActions } from './hooks/useSessionLifecycleActions';
 import { useSessionHeaderInboxActions } from './hooks/useSessionHeaderInboxActions';
-import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { isSessionRemovalRouteCurrent } from './lib/sessionRemovalNavigation';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { useAppShortcut } from '@/hooks/useAppShortcut';
+import { subscribeDesktopShortcutCommand } from '@/lib/desktopShortcutCommands';
 import { SessionSnoozeCustomDialog, SessionSnoozePickerDialog } from './sidebar/SessionSnoozeAction';
 import {
   getSessionDisplayTitle,
@@ -75,7 +78,7 @@ import { MENU_ITEM_CLASS } from './sidebar/menuStyles';
 import { SessionProjectMoveSubmenu } from './sidebar/SessionProjectMoveSubmenu';
 import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
 import { SessionShareExportDialog } from './sidebar/SessionShareExportDialog';
-import { useRemoteProjectSessions } from '@/features/device-link/remoteProjectsStore';
+import { getSessionDeviceId, useRemoteProjectSessions } from '@/features/device-link/remoteProjectsStore';
 import { isRemoteSessionWriteBlocked } from './lib/remoteSessionWriteGuard';
 import { Tip } from '@/components/ui/tooltip';
 import { Spinner } from '@/components/ui/spinner';
@@ -388,7 +391,22 @@ export function SessionContentHeader({
 
   /* ---- 导出会话(.cshare)---- 弹窗仅打开时挂载,与 SessionItem 同款。 */
   const [shareExportOpen, setShareExportOpen] = useState(false);
+  const canShowTaskMenu = !isEditing && !readOnly && (!sharedGuest || session.status === 'active');
+  const canUseTaskShortcuts = canShowTaskMenu && !remoteSyncing && !sharedGuest && session.status !== 'deleted';
+  const isCurrentTaskOwner = useCallback(() => {
+    if (!isDataOwnerGenerationCurrent(sessionOwner) ||
+      !isSessionRemovalRouteCurrent(session.id, session.deviceLinkDeviceId)) return false;
+    const currentDevice = getSessionDeviceId(session.id);
+    return !currentDevice || currentDevice === session.deviceLinkDeviceId;
+  }, [sessionOwner, session.id, session.deviceLinkDeviceId]);
+  useAppShortcut('copy-session-link', () => {
+    if (!isCurrentTaskOwner()) return false;
+    void handleCopyDeepLink();
+    return true;
+  }, { enabled: canUseTaskShortcuts, yieldToTerminal: true });
+
   const handleDelete = useCallback(async () => {
+    if (!isCurrentTaskOwner()) return;
     if (remoteWritesBlocked) {
       showRemoteWriteBlockedToast();
       return;
@@ -397,6 +415,7 @@ export function SessionContentHeader({
     // 用不到三态 —— 预检失败时少一行警告文案,不会变成静默放行。
     const dirtyWorktree =
       (await resolveWorktreeRemovalPreflight(session.id, session.deviceLinkDeviceId)) === 'dirty';
+    if (!isCurrentTaskOwner()) return;
     const ok = await confirmDialog({
       title: t('ccAgent.sidebar.confirmDelete.title'),
       description:
@@ -405,7 +424,7 @@ export function SessionContentHeader({
       confirmText: t('ccAgent.sidebar.confirmDelete.confirm'),
       cancelText: t('ccAgent.sidebar.confirmDelete.cancel'),
     });
-    if (!ok) return;
+    if (!ok || !isCurrentTaskOwner()) return;
     const visibleSessionIds = getVisibleSidebarSessionIds();
     const hasVisibleListContext = visibleSessionIds.includes(session.id);
     const nextSessionId = pickSessionIdAfterRemoval(
@@ -418,18 +437,49 @@ export function SessionContentHeader({
       : hasVisibleListContext
         ? '/cc-agent/new'
         : null;
+    if (!isCurrentTaskOwner()) return;
     await runSessionAction(session.id, 'delete', {
       activeSessionId: session.id,
       deleteRedirectRoute,
     });
   }, [
     confirmDialog,
+    isCurrentTaskOwner,
     remoteWritesBlocked,
     routeSessionById,
     runSessionAction,
+    session.deviceLinkDeviceId,
     session.id,
     showRemoteWriteBlockedToast,
     t,
+  ]);
+
+  useEffect(() => {
+    if (!canUseTaskShortcuts) return;
+    return subscribeDesktopShortcutCommand((command) => {
+      if (!isCurrentTaskOwner()) return false;
+      switch (command.type) {
+        case 'rename-task':
+          startEdit();
+          return true;
+        case 'edit-task-tags':
+          if (remoteWritesBlocked) showRemoteWriteBlockedToast();
+          else setTagEditorOpen(true);
+          return true;
+        case 'delete-task':
+          void handleDelete();
+          return true;
+        case 'open-task-new-window':
+          if (isEmpty) return false;
+          handleOpenInNewWindow();
+          return true;
+        default:
+          return false;
+      }
+    });
+  }, [
+    canUseTaskShortcuts, isCurrentTaskOwner, startEdit, remoteWritesBlocked,
+    showRemoteWriteBlockedToast, handleDelete, isEmpty, handleOpenInNewWindow,
   ]);
 
   const projectDirectory = sessionProjectDirectory(session);
@@ -550,7 +600,7 @@ export function SessionContentHeader({
 
       {!isEditing && <BotTaskOwnerChip session={session} />}
 
-      {!isEditing && !readOnly && (!sharedGuest || session.status === 'active') && (
+      {canShowTaskMenu && (
         // 菜单打开就把归档/删除的 dirty 预检发出去:用户从展开菜单到点条目至少
         // 一次反应时间,足够这次 git status 跑完,点下去时命中缓存、零等待。
         <DropdownMenu

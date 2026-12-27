@@ -1,8 +1,14 @@
 export type DesktopShortcutCommand =
   | { type: 'toggle-inbox' }
+  | { type: 'search-tasks' }
   | { type: 'session-next-attention' }
   | { type: 'archive-or-complete-task' }
-  | { type: 'snooze-task' };
+  | { type: 'snooze-task' }
+  | { type: 'edit-task-tags' }
+  | { type: 'delete-task' }
+  | { type: 'rename-task' }
+  | { type: 'open-task-new-window' }
+  | { type: 'open-model-picker' };
 
 type CommandHandler = (command: DesktopShortcutCommand) => boolean | void;
 

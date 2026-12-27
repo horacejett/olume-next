@@ -308,7 +308,7 @@ import { createLogger } from '@/lib/logger';
 import { subscribeWorkLouderCodexAction } from '@/lib/workLouderCodexActions';
 import {
   copyCurrentTaskMarkdown,
-  forkCurrentTaskFromKeyboard,
+  dispatchTaskWriteShortcut,
 } from '@/lib/workLouderCodexTaskActions';
 import { useSessionHardwareTaskActions } from './lib/sessionHardwareTaskActions';
 import { isRemoteSessionWriteBlocked } from './lib/remoteSessionWriteGuard';
@@ -2088,33 +2088,25 @@ function CCAgentSessionContent({
         }
         return false;
       }
-      if (action.commandId === 'forkTask') {
-        if (!canNavigateSession) return false;
-        void forkCurrentTaskFromKeyboard(sessionId, {
-          navigate,
-          t,
-        });
-        return true;
-      }
       if (action.commandId === 'copyConversationMarkdown') {
         void copyCurrentTaskMarkdown(sessionId, { navigate, t });
         return true;
       }
-      if (action.commandId === 'toggleTaskPin') {
-        void togglePin();
-        return true;
-      }
-      if (action.commandId === 'archiveTask') {
-        void archive();
-        return true;
-      }
-      return false;
+      return dispatchTaskWriteShortcut(action.commandId, {
+        sessionId, remoteDeviceId, readOnly, canNavigateSession,
+        remoteWritesBlocked, onRemoteWriteBlocked: showRemoteWriteBlockedToast,
+        togglePin, archive, navigate, t,
+      });
     });
   }, [
     archive,
     canNavigateSession,
     cancelPlanReview,
     ownsHardwareTaskActions,
+    readOnly,
+    remoteDeviceId,
+    remoteWritesBlocked,
+    showRemoteWriteBlockedToast,
     navigate,
     pendingPermission,
     pendingPlanReview,

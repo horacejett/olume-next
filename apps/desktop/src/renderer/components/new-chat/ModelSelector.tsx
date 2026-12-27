@@ -839,6 +839,8 @@ interface ModelSelectorProps {
   switching?: boolean;
   /** 禁用 trigger。用于断线远程会话等只读 composer 状态。 */
   disabled?: boolean;
+  /** 仅响应当前输入框发起的新快捷键请求。 */
+  toggleRequest?: number;
   /** 窄容器下把 trigger 字号/高度各压一档,默认 false。 */
   dense?: boolean;
   /** 窄 composer 的简略触发器:隐藏 effort / Fast 次要信息并限制模型名宽度。 */
@@ -4080,6 +4082,7 @@ export function ModelSelector({
   excludeChatBridgedCodex,
   switching = false,
   disabled = false,
+  toggleRequest = 0,
   dense = false,
   compactToolbar = false,
   ultraCompactToolbar = false,
@@ -4179,6 +4182,13 @@ export function ModelSelector({
     },
     [deviceId, disabled, discovery, resetDiscoveryPresentation, providersOverride, providersOverrideState],
   );
+
+  const consumedToggleRequest = useRef(toggleRequest);
+  useEffect(() => {
+    if (!toggleRequest || consumedToggleRequest.current === toggleRequest) return;
+    consumedToggleRequest.current = toggleRequest;
+    if (!disabled) handleOpenChange(!openRef.current);
+  }, [toggleRequest, disabled, handleOpenChange]);
 
   // AlertDialog 打开时会被 Popover 视作外部交互并请求关闭。Agent 分段确认期间
   // 强制保留已展开的模型面板；确认结束后把底层 open 恢复为 true，避免弹窗关闭

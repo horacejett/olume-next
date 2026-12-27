@@ -17,7 +17,7 @@ describe('inputDeviceActions', () => {
     subscribeInputDeviceAction(older);
     subscribeInputDeviceAction(newer);
 
-    dispatchInputDeviceAction({ type: 'command', commandId: 'forkTask' });
+    expect(dispatchInputDeviceAction({ type: 'command', commandId: 'forkTask' })).toBe(true);
 
     expect(newer).toHaveBeenCalledOnce();
     expect(older).not.toHaveBeenCalled();
@@ -29,9 +29,16 @@ describe('inputDeviceActions', () => {
     subscribeInputDeviceAction(older);
     subscribeInputDeviceAction(newer);
 
-    dispatchInputDeviceAction({ type: 'command', commandId: 'copyConversationMarkdown' });
+    expect(dispatchInputDeviceAction({ type: 'command', commandId: 'copyConversationMarkdown' })).toBe(true);
 
     expect(newer).toHaveBeenCalledOnce();
     expect(older).toHaveBeenCalledOnce();
+  });
+
+  it('没有当前输入框或模型不支持计划模式时保留原生按键', () => {
+    const action = { type: 'command', commandId: 'composer.togglePlanMode' } as const;
+    expect(dispatchInputDeviceAction(action)).toBe(false);
+    subscribeInputDeviceAction(() => false);
+    expect(dispatchInputDeviceAction(action)).toBe(false);
   });
 });

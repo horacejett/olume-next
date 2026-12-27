@@ -85,6 +85,29 @@ afterEach(() => {
 });
 
 describe('桌面收件箱快捷键与会话顶部共用动作', () => {
+  it('搜索、编辑标签、删除和模型选择按键只发给已订阅的界面', () => {
+    render(<Harness />);
+    const target = vi.fn(() => true);
+    const stop = subscribeDesktopShortcutCommand(target);
+    try {
+      expect(key('KeyK', { shiftKey: true }).defaultPrevented).toBe(true);
+      expect(expand).toHaveBeenCalledOnce();
+      expect(key('KeyT').defaultPrevented).toBe(true);
+      expect(key('Backspace', { shiftKey: true }).defaultPrevented).toBe(true);
+      expect(key('Period').defaultPrevented).toBe(true);
+      expect(target.mock.calls).toEqual([
+        [{ type: 'search-tasks' }], [{ type: 'edit-task-tags' }],
+        [{ type: 'delete-task' }], [{ type: 'open-model-picker' }],
+      ]);
+      expect(action).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+    expect(key('Period').defaultPrevented).toBe(false);
+    expect(key('KeyT').defaultPrevented).toBe(false);
+    expect(key('Backspace', { shiftKey: true }).defaultPrevented).toBe(false);
+  });
+
   it('切换时展开侧栏，按显示顺序切到下一条待处理，普通列表执行归档', async () => {
     render(<Harness />);
     act(() => { key('KeyU'); });

@@ -407,6 +407,16 @@ describe('任务收件箱快捷键', () => {
       ['session-next-attention', '⌘U', 'Ctrl+U'],
       ['archive-or-complete-task', '⌘E', 'Ctrl+E'],
       ['snooze-task', '⇧⌘H', 'Ctrl+Shift+H'],
+      ['edit-task-tags', '⌘T', 'Ctrl+T'],
+      ['toggle-review-tab', '⌘D', 'Ctrl+D'],
+      ['open-model-picker', '⌘.', 'Ctrl+.'],
+      ['focus-composer', '⌘J', 'Ctrl+J'],
+      ['toggle-right-sidebar', '⇧⌘B', 'Ctrl+Shift+B'],
+      ['delete-task', '⇧⌘Backspace', 'Ctrl+Shift+Backspace'],
+      ['session-prev', '⌥↑', 'Alt+↑'],
+      ['session-next', '⌥↓', 'Alt+↓'],
+      ['search-tasks', '⇧⌘K', 'Ctrl+Shift+K'],
+      ['open-file-browser', '⌘O', 'Ctrl+O'],
     ] as const;
     for (const [id, macLabel, winLabel] of expected) {
       const macCombo = mac.get(id)![0];

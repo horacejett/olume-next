@@ -7074,6 +7074,90 @@
         "menuAccelerator": "이 조합은 메뉴 단축키로 등록할 수 없습니다"
       },
       "items": {
+        "copy-session-link": {
+          "label": "작업 링크 복사",
+          "description": "열려 있는 작업의 링크 복사"
+        },
+        "search-tasks": {
+          "label": "작업 검색",
+          "description": "사이드바 작업 검색창을 열고 포커스합니다"
+        },
+        "open-file-browser": {
+          "label": "파일 브라우저 전환",
+          "description": "현재 작업 대화와 작업 공간 파일 브라우저 사이를 전환합니다"
+        },
+        "session-prev": {
+          "label": "목록의 이전 작업",
+          "description": "사이드바 목록에서 바로 위 작업으로 이동합니다"
+        },
+        "session-next": {
+          "label": "목록의 다음 작업",
+          "description": "사이드바 목록에서 바로 아래 작업으로 이동합니다"
+        },
+        "edit-task-tags": {
+          "label": "작업 태그 편집",
+          "description": "현재 작업의 태그 편집기를 엽니다"
+        },
+        "delete-task": {
+          "label": "작업 삭제",
+          "description": "확인 후 현재 작업을 삭제합니다"
+        },
+        "toggle-task-pin": {
+          "label": "고정 전환",
+          "description": "현재 작업의 상단 고정을 켜거나 끕니다"
+        },
+        "rename-task": {
+          "label": "작업 이름 바꾸기",
+          "description": "상단 제목 표시줄에서 현재 작업 이름을 바로 편집합니다"
+        },
+        "fork-task": {
+          "label": "새 작업에서 계속",
+          "description": "현재 작업에서 분기해 새 작업을 만듭니다"
+        },
+        "copy-conversation-markdown": {
+          "label": "대화를 Markdown으로 복사",
+          "description": "현재 작업 대화를 Markdown 형식으로 복사합니다"
+        },
+        "open-task-new-window": {
+          "label": "새 창에서 작업 열기",
+          "description": "현재 작업을 별도 데스크톱 창으로 엽니다"
+        },
+        "focus-composer": {
+          "label": "메시지 입력창 포커스",
+          "description": "커서를 메시지 입력창으로 이동합니다"
+        },
+        "open-model-picker": {
+          "label": "모델 전환",
+          "description": "입력창의 모델 선택 패널을 열거나 닫습니다"
+        },
+        "toggle-plan-mode": {
+          "label": "Plan 모드 전환",
+          "description": "현재 입력창에서 Plan 모드를 켜거나 끕니다"
+        },
+        "toggle-fast-mode": {
+          "label": "Fast 모드 전환",
+          "description": "현재 입력창에서 Fast 모드를 켜거나 끕니다"
+        },
+        "increase-reasoning-effort": {
+          "label": "추론 강도 높이기",
+          "description": "현재 입력창의 추론 강도를 한 단계 높입니다"
+        },
+        "decrease-reasoning-effort": {
+          "label": "추론 강도 낮추기",
+          "description": "현재 입력창의 추론 강도를 한 단계 낮춥니다"
+        },
+        "toggle-right-sidebar": {
+          "label": "오른쪽 사이드바 전환",
+          "description": "오른쪽 도구 패널을 표시하거나 숨깁니다"
+        },
+        "toggle-review-tab": {
+          "label": "리뷰 패널 전환",
+          "description": "오른쪽 사이드바의 Git 변경 리뷰 탭을 열거나 닫습니다"
+        },
+        "open-browser-tab": {
+          "label": "브라우저 탭 열기",
+          "description": "오른쪽 사이드바에 새 내장 브라우저 탭을 엽니다"
+        },
         "toggle-inbox": {
           "label": "받은 편지함 전환",
           "description": "사이드바를 작업 받은 편지함과 전체 작업 목록 사이에서 전환합니다"

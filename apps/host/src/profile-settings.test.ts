@@ -248,17 +248,16 @@ test('快捷键首次修改时迁移旧映射，保留其他键位，冲突和�
   const before = await settings.route('/api/profile', {}, noop);
   assert.ok('appShortcuts' in before);
   assert.deepEqual(before.appShortcuts, { overrides: prior, platform });
-  // 上游用 rename-task，当前桌面定义尚未包含该指令，这里验证双方都支持的应用快捷键。
-  const result = await set({ overrides: { op: 'set', id: 'toggle-inbox', combo } });
-  const overrides = { ...prior, 'toggle-inbox': combo };
+  const result = await set({ overrides: { op: 'set', id: 'rename-task', combo } });
+  const overrides = { ...prior, 'rename-task': combo };
   assert.deepEqual(JSON.parse(JSON.stringify(result)), { overrides, platform });
   const saved = fs.readFileSync(file, 'utf8');
   assert.deepEqual(JSON.parse(saved), { version: 1, overrides });
   await assert.rejects(set({ op: 'set', id: 'toggle-sidebar', combo }), { code: 'INVALID_PARAMS' });
-  await assert.rejects(set({ op: 'set', id: 'toggle-inbox', combo: {} }), { code: 'INVALID_PARAMS' });
+  await assert.rejects(set({ op: 'set', id: 'rename-task', combo: {} }), { code: 'INVALID_PARAMS' });
   await assert.rejects(set({ overrides }), { code: 'INVALID_PARAMS' });
   assert.equal(fs.readFileSync(file, 'utf8'), saved);
-  assert.deepEqual(await set({ op: 'clear', id: 'toggle-inbox' }), { overrides: prior, platform });
+  assert.deepEqual(await set({ op: 'clear', id: 'rename-task' }), { overrides: prior, platform });
   assert.deepEqual(await set({ op: 'reset' }), { overrides: {}, platform });
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { version: 1, overrides: {} });
 });

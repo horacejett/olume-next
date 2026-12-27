@@ -7067,6 +7067,90 @@
         "menuAccelerator": "该组合键无法注册为菜单快捷键"
       },
       "items": {
+        "copy-session-link": {
+          "label": "复制任务链接",
+          "description": "复制当前打开的任务链接"
+        },
+        "search-tasks": {
+          "label": "搜索任务",
+          "description": "展开并聚焦侧边栏任务搜索框"
+        },
+        "open-file-browser": {
+          "label": "打开 / 返回文件浏览器",
+          "description": "在当前任务对话与工作区文件浏览器之间切换"
+        },
+        "session-prev": {
+          "label": "列表上一个任务",
+          "description": "沿侧边栏列表向上切换到上一个任务"
+        },
+        "session-next": {
+          "label": "列表下一个任务",
+          "description": "沿侧边栏列表向下切换到下一个任务"
+        },
+        "edit-task-tags": {
+          "label": "编辑任务标签",
+          "description": "打开当前任务的标签编辑器"
+        },
+        "delete-task": {
+          "label": "删除当前任务",
+          "description": "二次确认后删除当前任务"
+        },
+        "toggle-task-pin": {
+          "label": "置顶 / 取消置顶",
+          "description": "将当前任务置顶或取消置顶"
+        },
+        "rename-task": {
+          "label": "重命名当前任务",
+          "description": "进入顶部标题栏行内重命名"
+        },
+        "fork-task": {
+          "label": "在新任务中继续",
+          "description": "基于当前任务分叉创建一个新任务"
+        },
+        "copy-conversation-markdown": {
+          "label": "复制对话为 Markdown",
+          "description": "将当前任务对话内容复制为 Markdown"
+        },
+        "open-task-new-window": {
+          "label": "在新窗口打开任务",
+          "description": "在独立桌面窗口中打开当前任务"
+        },
+        "focus-composer": {
+          "label": "聚焦输入框",
+          "description": "将光标快速回到当前任务的消息输入框"
+        },
+        "open-model-picker": {
+          "label": "切换模型",
+          "description": "打开或关闭输入框的模型选择面板"
+        },
+        "toggle-plan-mode": {
+          "label": "切换计划模式",
+          "description": "在当前输入框中开启或关闭计划模式"
+        },
+        "toggle-fast-mode": {
+          "label": "切换快速模式",
+          "description": "在当前输入框中开启或关闭快速模式"
+        },
+        "increase-reasoning-effort": {
+          "label": "提高推理强度",
+          "description": "调高当前输入框的推理强度档位"
+        },
+        "decrease-reasoning-effort": {
+          "label": "降低推理强度",
+          "description": "调低当前输入框的推理强度档位"
+        },
+        "toggle-right-sidebar": {
+          "label": "切换右侧工具栏",
+          "description": "收起或展开右侧工具面板"
+        },
+        "toggle-review-tab": {
+          "label": "切换变更审查面板",
+          "description": "在右侧栏打开或关闭当前任务的 Git 变更审查"
+        },
+        "open-browser-tab": {
+          "label": "新建内置浏览器标签页",
+          "description": "在右侧栏中新建一个内置浏览器标签页"
+        },
         "toggle-inbox": {
           "label": "切换收件箱模式",
           "description": "在任务收件箱与普通任务列表之间切换"

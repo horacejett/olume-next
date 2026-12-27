@@ -16,10 +16,11 @@ export function subscribeInputDeviceAction(handler: InputDeviceActionHandler): (
   };
 }
 
-export function dispatchInputDeviceAction(action: InputDeviceRendererAction): void {
+export function dispatchInputDeviceAction(action: InputDeviceRendererAction): boolean {
   for (const listener of [...handlers].reverse()) {
-    if (listener(action) === true) break;
+    if (listener(action) === true) return true;
   }
+  return false;
 }
 
 /** Let an adapter attach its preload channel without owning the subscriber set. */

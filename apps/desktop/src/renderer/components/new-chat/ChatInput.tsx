@@ -333,6 +333,7 @@ import {
 } from '@/lib/promptRecommendationStore';
 import { createLogger } from '@/lib/logger';
 import { subscribeWorkLouderCodexAction } from '@/lib/workLouderCodexActions';
+import { subscribeDesktopShortcutCommand } from '@/lib/desktopShortcutCommands';
 import { createComposerDraftSaveScheduler } from '@/lib/composerDraftSaveScheduler';
 import {
   composerRenderSnapshot,
@@ -8293,6 +8294,18 @@ export function ChatInput({
     };
   }, []);
 
+  const [shortcutModelPickerToggleRequest, setShortcutModelPickerToggleRequest] = useState(0);
+  const modelPickerDisabled = disabled || settingsLocked || agentSendDispatchInFlight || agentSwitchInFlight;
+  const canUseModelShortcuts = !hideRuntimeControls && !modelPickerDisabled && !sessionModelLoading;
+  useEffect(() => {
+    if (!ownsHardwareComposerActions || !canUseModelShortcuts) return;
+    return subscribeDesktopShortcutCommand((command) => {
+      if (command.type !== 'open-model-picker') return false;
+      setShortcutModelPickerToggleRequest((n) => n + 1);
+      return true;
+    });
+  }, [ownsHardwareComposerActions, canUseModelShortcuts]);
+
   useEffect(() => {
     if (!ownsHardwareComposerActions) {
       workLouderVoiceGestureRef.current?.cancelHeldPress();
@@ -8328,14 +8341,16 @@ export function ChatInput({
           void handleClickSend();
           return true;
         case 'composer.toggleFastMode':
+          if (!canUseModelShortcuts || !modelFastSupported(activeModel, effectiveSourceId)) return false;
           void handleFastModeChange(!composerSelection.display.fastMode);
           return true;
         case 'composer.togglePlanMode':
-          if (!planModeEntry) return false;
+          if (!canUseModelShortcuts || !planModeEntry) return false;
           planModeEntry.onToggle(!planModeEntry.enabled);
           return true;
         case 'composer.focus':
-          editor?.commands.focus('end');
+          if (!editor || editor.isDestroyed || composerMutationLocked) return false;
+          editor.commands.focus('end');
           return true;
         case 'composer.addFiles':
         case 'composer.addPhotos':
@@ -8343,6 +8358,7 @@ export function ChatInput({
           return true;
         case 'composer.increaseReasoningEffort':
         case 'composer.decreaseReasoningEffort': {
+          if (!canUseModelShortcuts) return false;
           const { efforts } = resolveModelEfforts(activeModel, effectiveSourceId);
           if (efforts.length === 0) return false;
           const currentIndex = Math.max(0, efforts.indexOf(activeEffort));
@@ -8359,6 +8375,8 @@ export function ChatInput({
   }, [
     activeEffort,
     activeModel,
+    canUseModelShortcuts,
+    modelFastSupported,
     composerMutationLocked,
     editor,
     ownsHardwareComposerActions,
@@ -9771,6 +9789,7 @@ export function ChatInput({
                     : useNarrowToolbar ? 'min-w-0 shrink' : undefined}
                 >
                   {!sessionModelLoading && <ModelSelector
+                    toggleRequest={shortcutModelPickerToggleRequest}
                     modelGroups={modelGroups}
                     localPluginEngines={localPluginEngines}
                     providersOverride={sshCodexHostId ? sshCodexProviders.providers : undefined}
@@ -9959,9 +9978,7 @@ export function ChatInput({
                     onNavigateToProviders={handleNavigateToProviders}
                     onReconnectSource={handleReconnectSource}
                     switching={remoteSwitchInFlight}
-                    disabled={
-                      disabled || settingsLocked || agentSendDispatchInFlight || agentSwitchInFlight
-                    }
+                    disabled={modelPickerDisabled}
                     visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                     compactToolbar={useNarrowToolbar}
                     ultraCompactToolbar={useUltraCompactToolbar}
