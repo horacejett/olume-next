@@ -39,3 +39,9 @@ pnpm release:channel --root "$env:TEMP/olume-$Version-win32-x64" --build-info "a
 
 - 0.0.66 已于 12 月 26 日交付。App 与 DMG 均通过公证，DMG 回执 `c4789c49-ed25-4d36-a530-26cdaa40a7c4`。首次切换需手动安装。升级前请完整备份，旧程序不得直接打开升级后的数据。
 - 0.0.67 独立通道已通过 Electron 网络空通道检查、单元测试及类型检查。上一版实际 DMG 已用于本机暂存演练，未对外发布旧包。Windows 安装与升级未实测。
+
+## Windows 0.0.67 构建修复
+
+从 `4633910e60` 打包时，Forge 分别构建远程桌面的两个 Rust 项目。`windows-host/src/capture.rs` 引用了 `windows-input/src/desktop.rs`，使用后者的锁屏接口时必须在自己的清单中启用 `Win32_System_Shutdown`。已原样采用 [上游补丁 ce719f7c50](https://github.com/makecindy/cindy/commit/ce719f7c509d5a37fdd0a058f4f7af79e519e858)，不改锁屏行为和依赖版本。
+
+在 Mac 使用 Rust 1.100.1 和 Windows MSVC 目标，旧清单复现 E0432。修复后分别在两个目录执行 `cargo check --release --locked --target x86_64-pc-windows-msvc` 均通过。后续涉及共享 Rust 源文件的迁移，要对每一个引用它的 crate 独立执行这项检查。原生链接、EXE 打包和签名由维护者的 Windows 环境完成。发布之前核对 Windows 公告日期和实测结果，不能使用 Mac 的公证和版本代替。
