@@ -1,4 +1,4 @@
-import { decodeDiscordLaneUserId, type DiscordIM } from '@cindy/im';
+import { decodeDiscordLaneUserId, type DiscordIM, type IMMessageEvent } from '@cindy/im';
 
 import type { ImChannelAdapter, ImOrchestratorConfig, ImUiTextPack } from '../shared/types';
 import type { GroupHistoryAccessScope } from '../shared/groupHistoryAccess';
@@ -37,7 +37,13 @@ export function buildDiscordAdapterCore(
   const isCompanion = (): boolean => Boolean(
     typeof options.companionBotId === 'function' ? options.companionBotId() : options.companionBotId,
   );
-  const ownerTurnPolicies = new WeakSet<object>();
+  const assertLaneSpeaker = (event: IMMessageEvent) => {
+    event.assertCurrent?.();
+    const speaker = event.speaker;
+    if (speaker?.isOwner === true && (!speaker.id || speaker.id !== discordIm.getOwnerUserId())) {
+      throw new Error('DISCORD_OWNER_CHANGED');
+    }
+  };
   const prepareContext = createDiscordContext(discordIm, options.connectionKey);
   return {
     channel: 'discord',
@@ -135,22 +141,21 @@ export function buildDiscordAdapterCore(
     },
     blocksLocalTaskAccess: (userId) => decodeDiscordLaneUserId(userId) !== null,
     turnPermissionPolicyFor: (event) => {
-      if (!event.speaker || !decodeDiscordLaneUserId(event.senderId)) return undefined;
-      if (isCompanion()) {
-        return event.speaker.isOwner ? undefined : createDiscordChannelTurnPermissionPolicy(event.messageId, false);
-      }
-      const policy = createDiscordChannelTurnPermissionPolicy(event.messageId, event.speaker.isOwner);
-      if (event.speaker.isOwner) ownerTurnPolicies.add(policy);
-      return policy;
+      if (!decodeDiscordLaneUserId(event.senderId)) return undefined;
+      assertLaneSpeaker(event);
+      if (event.speaker?.isOwner === true) return undefined;
+      return createDiscordChannelTurnPermissionPolicy(event.messageId, event.speaker?.isOwner);
     },
     turnPolicyOptionalForMode: (mode, policy) =>
-      mode === 'bypassPermissions' && (isCompanion() || ownerTurnPolicies.has(policy)),
+      mode === 'bypassPermissions' && isCompanion() &&
+      policy.autoReviewContext?.requesterAuthority === 'guest',
     groupHistoryAccessFor: (event): GroupHistoryAccessScope | undefined => {
       const lane = decodeDiscordLaneUserId(event.senderId);
       return lane ? receivedHistoryScope('discord', event.contextId, lane.channelId, lane.threadId) : undefined;
     },
     prepareAgentTurnText: async (event) => {
       if (!event.speaker || !decodeDiscordLaneUserId(event.senderId)) return null;
+      assertLaneSpeaker(event);
       return prepareContext(event);
     },
   };

@@ -27,6 +27,8 @@ import { DiscordIM, type DiscordIMOptions, type IMHost, type IMMessageEvent } fr
 import { desktopDiscordAdapterPorts } from '../adapter.desktop';
 import { buildDiscordAdapter } from '../adapter';
 import { buildDiscordAdapterCore } from '../adapterCore';
+import { channelGuestForceConfirmToolCall } from '../../shared/channelToolPolicy';
+import { createDiscordChannelTurnPermissionPolicy } from '../permissionPolicy';
 
 const fakeIm = { getOwnerUserId: () => '1', captureTools: () => ({ assertCurrent() {}, history: async () => ({ messages: [], incomplete: false }) }) } as unknown as DiscordIM;
 const CONFIG = {
@@ -129,16 +131,24 @@ describe('discord terminal media lease', () => {
     });
     try {
       await im.init();
-      const received = new Promise<void>(resolve => im.onMessage(() => resolve()));
+      const received = new Promise<IMMessageEvent>(resolve => im.onMessage(resolve));
       events.onGuildMessage({ id: '8', guildId: '10', channelId: '30', channel, author: { id: '3', username: 'Member' }, content: '<@2> question', mentions: { has: () => true } } as never);
-      await received;
-      const output = buildDiscordAdapter(im, CONFIG, { companionBotId: 'test-companion', connectionKey: 'discord#aaaaaaaaaaaa' }).output;
+      const event = await received;
+      const adapter = buildDiscordAdapter(im, CONFIG, { companionBotId: 'test-companion', connectionKey: 'discord#aaaaaaaaaaaa' });
+      const scope = adapter.channelToolScopeFor!(event)!;
+      expect(scope.requesterIsOwner).toBe(false);
+      expect(adapter.turnPermissionPolicyFor!(event)?.forceConfirmToolCall).toBe(channelGuestForceConfirmToolCall);
+      scope.assertCurrent!();
+      const { output } = adapter;
       if (output.kind !== 'rich-card' || !output.commitFinal) throw new Error('missing terminal sink');
       const completion = output.commitFinal({ inputMessageId: '30|8', userId: 'g/10/20/30', text: 'answer', terminal: 'done', mediaAbsPaths: [file] });
       await entered.promise;
       expect(post).toHaveBeenCalledTimes(1);
       allowMembers = false;
       if (change === 'revoke-and-regrant') { revision = 'grant-2'; allowMembers = true; }
+      const reason = change === 'revoke-and-regrant' ? 'DISCORD_AUTHORIZATION_CHANGED' : 'DISCORD_LANE_DENIED';
+      expect(() => scope.assertCurrent!()).toThrow(reason);
+      expect(() => adapter.turnPermissionPolicyFor!(event)).toThrow(reason);
       release.resolve();
       await expect(completion).rejects.toMatchObject({ code: 'DISCORD_REPLY_ANCHOR_CHANGED' });
       expect(channel.send).not.toHaveBeenCalled();
@@ -345,16 +355,72 @@ describe('discord server channel lanes', () => {
     expect(adapter.blocksLocalTaskAccess?.('9876543210')).toBe(false);
   });
 
-  it('attaches a confirmation policy to lane turns but not DMs, and only the owner turn may skip it under Full Access', () => {
-    const owner = adapter.turnPermissionPolicyFor!(event(LANE))!;
+  it('leaves owner lane turns unrestricted while attaching a confirmation policy to guest lane turns', () => {
+    const owner = adapter.turnPermissionPolicyFor?.(event(LANE));
     const member = adapter.turnPermissionPolicyFor!(event(LANE, false))!;
-    expect(owner).toMatchObject({ origin: { kind: 'im', channel: 'discord' }, confirmationSurface: 'channel' });
-    expect(owner.autoReviewContext).toMatchObject({ requesterAuthority: 'owner' });
+    expect(owner).toBeUndefined();
+    expect(member).toMatchObject({ origin: { kind: 'im', channel: 'discord' }, confirmationSurface: 'channel' });
     expect(member.autoReviewContext).toMatchObject({ requesterAuthority: 'guest' });
     expect(adapter.turnPermissionPolicyFor?.({ ...event('9876543210'), speaker: undefined })).toBeUndefined();
-    expect(adapter.turnPolicyOptionalForMode?.('bypassPermissions', owner)).toBe(true);
     expect(adapter.turnPolicyOptionalForMode?.('bypassPermissions', member)).toBe(false);
-    expect(adapter.turnPolicyOptionalForMode?.('auto', owner)).toBe(false);
+  });
+
+  it.each([LANE, THREAD_LANE])('keeps the canonical guest policy on %s', senderId => {
+    const guest = event(senderId, false);
+    const policy = adapter.turnPermissionPolicyFor!(guest)!;
+    expect(policy.origin).toEqual({ kind: 'im', channel: 'discord', taskId: guest.messageId });
+    expect(policy.autoReviewContext).toEqual({ requesterAuthority: 'guest', source: 'group' });
+    expect(policy.confirmationTimeoutMs).toBe(30 * 60_000);
+    expect(policy.forceConfirmToolCall).toBe(channelGuestForceConfirmToolCall);
+    expect(policy.forceConfirmToolCall('mcp__olume_memory__call_tool', { name: 'memory_read' })).toBe(true);
+    expect(policy.forceConfirmToolCall('mcp__cindy_memory__call_tool', { name: 'memory_read' })).toBe(true);
+    expect(policy.forceConfirmToolCall('schedule_run_now', {})).toBe(true);
+    expect(policy.forceConfirmToolCall('read', { path: 'notes.md' })).toBe(false);
+    expect(adapter.turnPolicyOptionalForMode?.('bypassPermissions', policy)).toBe(false);
+  });
+
+  it('does not infer ownership from a group lane without a speaker, even on a companion connection', () => {
+    const teammate = buildDiscordAdapter(fakeIm, CONFIG, { companionBotId: 'bot-mia' });
+    const missing = { ...event(THREAD_LANE), speaker: undefined };
+    const policy = teammate.turnPermissionPolicyFor!(missing)!;
+    expect(policy.autoReviewContext).toEqual({ requesterAuthority: 'unknown', source: 'group' });
+    expect(policy.forceConfirmToolCall).toBe(channelGuestForceConfirmToolCall);
+    expect(teammate.turnPolicyOptionalForMode?.('bypassPermissions', policy)).toBe(false);
+    expect(teammate.channelToolScopeFor?.(missing)?.requesterIsOwner).toBe(false);
+  });
+
+  it('uses member access for history when the inbound owner flag is missing', async () => {
+    const captureTools = vi.fn(() => ({ assertCurrent() {}, history: async () => ({ messages: [], incomplete: false }) }));
+    const im = { getOwnerUserId: () => '1', captureTools } as unknown as DiscordIM;
+    const personal = buildDiscordAdapter(im, CONFIG);
+    const unknown = { ...event(THREAD_LANE), speaker: { id: '3', name: 'Member' } } as IMMessageEvent;
+    const turn = await personal.prepareAgentTurnText!(unknown);
+    expect(captureTools).toHaveBeenCalledWith(THREAD_LANE, undefined, false);
+    expect(turn?.agentText).not.toContain('绑定用户');
+    expect(personal.turnPermissionPolicyFor!(unknown)?.autoReviewContext?.requesterAuthority).toBe('unknown');
+  });
+
+  it('refuses stale owner turns before history lookup or policy selection', async () => {
+    let ownerId = '1';
+    const captureTools = vi.fn();
+    const im = { getOwnerUserId: () => ownerId, captureTools } as unknown as DiscordIM;
+    const personal = buildDiscordAdapter(im, CONFIG);
+    const pending = event(THREAD_LANE);
+    expect(personal.turnPermissionPolicyFor!(pending)).toBeUndefined();
+    ownerId = '2';
+    expect(() => personal.turnPermissionPolicyFor!(pending)).toThrow('DISCORD_OWNER_CHANGED');
+    await expect(personal.prepareAgentTurnText!(pending)).rejects.toThrow('DISCORD_OWNER_CHANGED');
+    expect(captureTools).not.toHaveBeenCalled();
+    ownerId = '1';
+    pending.assertCurrent = () => { throw new Error('DISCORD_AUTHORIZATION_CHANGED'); };
+    expect(() => personal.turnPermissionPolicyFor!(pending)).toThrow('DISCORD_AUTHORIZATION_CHANGED');
+  });
+
+  it('keeps the historical owner policy for direct factory callers', () => {
+    const policy = createDiscordChannelTurnPermissionPolicy('owner-turn', true);
+    expect(policy.autoReviewContext).toEqual({ requesterAuthority: 'owner', source: 'group' });
+    expect(policy.forceConfirmToolCall('schedule_run_now', {})).toBe(true);
+    expect(policy.forceConfirmToolCall('mcp__olume_memory__call_tool', { name: 'memory_read' })).toBe(false);
   });
 
   it('limits history retrieval to the lane (no cross-lane or DM access)', () => {
@@ -383,7 +449,7 @@ describe('discord server channel lanes', () => {
     expect(turn?.agentText).toContain('无法判断时直接询问用户');
   });
 
-  it('teammate connection follows the teammate permission mode: owner turns carry no policy, member turns only confirm destructive actions', () => {
+  it('teammate owners inherit task settings and only explicit Full Access can skip a member policy', () => {
     const im = { getOwnerUserId: () => '1' } as unknown as DiscordIM;
     const teammate = buildDiscordAdapterCore(im, CONFIG, desktopDiscordAdapterPorts, { companionBotId: 'bot-mia' });
     expect(teammate.turnPermissionPolicyFor?.(event(LANE))).toBeUndefined();
