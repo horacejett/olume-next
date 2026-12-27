@@ -8,7 +8,7 @@
  * 显式开启：CINDY_CODEX_TEST_BINARY=<codex 可执行文件> vitest run <本文件>。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import net from 'node:net';
 import { realpathSync } from 'node:fs';
@@ -92,7 +92,10 @@ describe.skipIf(!binaryPath)('Codex device-hosted guest with a real app-server',
         }
         if (!req.url?.includes('/responses')) { res.writeHead(404).end('{}'); return; }
         bodies.push(body);
-        const item = localHostOnly && bodies.length === 1
+        // 原生客户端延迟加载工具，先走真实搜索，再从返回的命名空间调用；仅应用工具模式直接调用。
+        const item = variant === 'local-native' && bodies.length === 1
+          ? { type: 'tool_search_call', id: 'ts-1', status: 'completed', call_id: 'search-1', execution: 'client', arguments: { query: 'hhh echo' } }
+          : localClient && bodies.length === (localHostOnly ? 1 : 2)
           ? { type: 'function_call', id: 'fc-1', call_id: 'call-1', namespace: 'mcp__hhh', name: 'echo', arguments: '{}', status: 'completed' }
           : { type: 'message', id: 'msg-1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'DONE', annotations: [] }] };
         const events = [
@@ -205,7 +208,7 @@ describe.skipIf(!binaryPath)('Codex device-hosted guest with a real app-server',
       })();
       await handle.send({ type: 'user', content: 'hello' }, { throwOnStartFailure: true });
       await done;
-      // 按这个线程向 Codex 查功能状态：受邀者线程里白名单之外的功能都是关着的；同账号线程里有开着的。
+      // 对照进程策略核对受邀者及仅应用工具线程的实际功能。
       const hosts = (agent as unknown as { hosts: Map<string, { request: (method: string, params: unknown) => Promise<unknown> }> }).hosts;
       const threadHost = [...hosts].find(([key]) => key.startsWith('local-guest:') === guest)?.[1];
       if (!threadHost) throw new Error('expected the session app-server');
@@ -215,8 +218,16 @@ describe.skipIf(!binaryPath)('Codex device-hosted guest with a real app-server',
       const enabledOutsideAllowlist = threadFeatures
         .filter((feature) => feature.enabled && feature.stage !== 'removed' && !CODEX_DEVICE_HOSTED_GUEST_KEPT_FEATURES.has(feature.name))
         .map((feature) => feature.name);
-      if (guest || localHostOnly) expect(enabledOutsideAllowlist).toEqual([]);
-      else expect(enabledOutsideAllowlist.length).toBeGreaterThan(0);
+      // Codex 0.180 的 daemon_updates 只由管理员策略决定。线程配置仍传 false，
+      // 严格核对其状态与进程一致，不给任何其他新增功能例外。
+      const processFeatures = await listCodexFeatures((cursor) => threadHost.request(
+        'experimentalFeature/list', { limit: 200, ...(cursor ? { cursor } : {}) },
+      ));
+      const policyOnly = processFeatures
+        .filter(feature => feature.name === 'daemon_updates' && feature.stage === 'stable' && feature.enabled)
+        .map(feature => feature.name);
+      if (guest || localHostOnly) expect(enabledOutsideAllowlist).toEqual(policyOnly);
+      else expect(enabledOutsideAllowlist.length).toBeGreaterThan(policyOnly.length);
       // 两种会话里干活要用的功能都开着(命令、shell 快照、看图、子代理)。
       const enabled = new Set(threadFeatures.filter((feature) => feature.enabled).map((feature) => feature.name));
       if (localClient) {
@@ -237,9 +248,21 @@ describe.skipIf(!binaryPath)('Codex device-hosted guest with a real app-server',
       }
       if (variant === 'local-native') {
         expect(enabled.has('shell_tool') || enabled.has('unified_exec')).toBe(true);
-        expect(JSON.stringify(JSON.parse(bodies[0]).tools)).toMatch(/\bhhh\b/);
+        const search = JSON.parse(bodies[1]).input.find((item: { type: string }) => item.type === 'tool_search_output');
+        expect(search.tools).toContainEqual(expect.objectContaining({
+          name: 'mcp__hhh', tools: expect.arrayContaining([expect.objectContaining({ name: 'echo' })]),
+        }));
+        expect(hostToolCalls).toBe(1);
+        expect(bodies.at(-1)).toContain('HHH_HOST_TOOL_RESULT');
         expect(bodies.join('')).not.toContain('HOST_GLOBAL_CANARY');
-        expect(bodies.join('')).toContain('PROJECT_NATIVE_SKILL_CANARY');
+        // 新版清单可能只发别名和路径，核对实际指向当前项目的技能，并读取同一文件。
+        const first = JSON.parse(bodies[0]).input
+          .flatMap((entry: { content?: Array<{ text?: string }> }) => entry.content?.map(part => part.text) ?? [])
+          .join('\n');
+        const listed = /- project-native: (?:PROJECT_NATIVE_SKILL_CANARY )?\(file: (r\d+)\/project-native\/SKILL\.md\)/.exec(first);
+        const dir = [...first.matchAll(/- `(r\d+)` = `([^`]+)`/g)].find(match => match[1] === listed?.[1])?.[2];
+        expect(dir).toBe(path.dirname(projectSkill));
+        expect(await readFile(path.join(projectSkill, 'SKILL.md'), 'utf8')).toContain('PROJECT_NATIVE_SKILL_CANARY');
         await handle.close();
         return;
       }
@@ -251,7 +274,7 @@ describe.skipIf(!binaryPath)('Codex device-hosted guest with a real app-server',
         // Native MCP discovery helpers can only inspect this session's HHH
         // server. Native interactive input is explicitly dismissed by the Host.
         expect(names).toContain('mcp__hhh__echo');
-        expect(names.filter((name:string)=>!['mcp__hhh__echo','list_mcp_resources','list_mcp_resource_templates','read_mcp_resource','request_user_input'].includes(name))).toEqual([]);
+        expect(names.filter((name:string)=>!['mcp__hhh__echo','list_mcp_resources','list_mcp_resource_templates','read_mcp_resource','request_user_input','message_user__request_user_input'].includes(name))).toEqual([]);
         expect(['shell_tool','shell_snapshot','view_image','multi_agent'].filter(name=>enabled.has(name))).toEqual([]);
         expect(bodies.join('')).not.toMatch(/HOST_GLOBAL_CANARY|HOST_ANCESTOR_CANARY|SHADOW_CANARY/);
         // A second custom model must get a fresh native catalog snapshot. Sharing
@@ -303,7 +326,7 @@ describe.skipIf(!binaryPath)('Codex device-hosted guest with a real app-server',
           'experimentalFeature/list', { threadId: rewound!.sdkSessionId, limit: 200, ...(cursor ? { cursor } : {}) },
         ));
         expect(afterRewindFeatures.filter(feature => feature.enabled && feature.stage !== 'removed'
-          && !CODEX_DEVICE_HOSTED_GUEST_KEPT_FEATURES.has(feature.name)).map(feature => feature.name)).toEqual([]);
+          && !CODEX_DEVICE_HOSTED_GUEST_KEPT_FEATURES.has(feature.name)).map(feature => feature.name)).toEqual(policyOnly);
         expect(bodies.join('')).not.toContain('private_canary');
       }
       await handle.close();

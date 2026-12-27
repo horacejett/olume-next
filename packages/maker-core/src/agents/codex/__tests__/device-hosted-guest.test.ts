@@ -113,6 +113,9 @@ async function makeTempDir(prefix: string): Promise<string> {
 
 interface Fixture {
   guest: boolean;
+  mcpServers?: string[];
+  mcpProviders?: AgentDeps['mcpProviders'];
+  makerMemoryEnabled?: boolean;
   controllerManagedSkills?: boolean;
   codexHomeInstructions?: string;
   resume?: boolean;
@@ -136,6 +139,7 @@ const FEATURE_PAGES: Record<string, { data: Array<{ name: string; stage: string;
       { name: 'shell_tool', stage: 'stable', enabled: true },
       { name: 'view_image', stage: 'stable', enabled: true },
       { name: 'shell_snapshot', stage: 'stable', enabled: true },
+      { name: 'daemon_updates', stage: 'stable', enabled: true },
       { name: 'image_generation', stage: 'stable', enabled: true },
       { name: 'in_app_local_automation', stage: 'stable', enabled: true },
       { name: 'network_proxy', stage: 'beta', enabled: false },
@@ -191,6 +195,7 @@ async function startHosted(fixture: Fixture) {
       systemPrompt: 'GLOBAL CINDY HOST PROMPT',
       taskShellEnv: () => ({ CINDY_INPUT_HANDOFF_ROUTE: 'host-route' }),
     },
+    mcpProviders: fixture.mcpProviders,
     binaryPath: process.execPath,
     logger: noopLogger(),
     getGhostRosterPrompt,
@@ -316,7 +321,7 @@ async function startHosted(fixture: Fixture) {
     isGitRepo: false,
     tunnelUrl: 'http://127.0.0.1:4000/',
     tunnelToken: 'tok',
-    mcpServers: ['cindy_contacts'],
+    mcpServers: fixture.mcpServers ?? ['cindy_contacts'],
     mirrorRoot,
     ...(fixture.controllerManagedSkills ? { controllerManagedSkills: { claudePluginRoots: [] } } : {}),
     ...(fixture.guest ? { guest: true, guestProvider: SHARED_PROVIDER } : {}),
@@ -328,6 +333,7 @@ async function startHosted(fixture: Fixture) {
     model: 'gpt-5.5',
     ...(fixture.guest ? { providerId: fixture.providerId ?? SHARED_PROVIDER.providerId } : {}),
     workingDir,
+    makerMemoryEnabled: fixture.makerMemoryEnabled,
     permissionMode: 'acceptEdits',
     deviceHosted,
     ...(fixture.resume ? { resumeSessionId: '0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000' } : {}),
@@ -474,6 +480,7 @@ describe('Codex device-hosted guest sessions', () => {
     // Codex 功能按白名单：名单外的(本机开着的、关着的、Codex 新增的)都写 false；名单内的、已移除的、
     // 关着的旧开关不动。功能清单逐页取完。
     expect(config).toMatchObject({
+      'features.daemon_updates': false,
       'features.image_generation': false,
       'features.in_app_local_automation': false,
       'features.network_proxy': false,
@@ -546,6 +553,52 @@ describe('Codex device-hosted guest sessions', () => {
     expect(config['features.image_generation']).toBeUndefined();
     // Terminal password prompts would reach this computer's owner, not the account running the task.
     expect(config['shell_environment_policy.set.CINDY_INPUT_HANDOFF_ROUTE']).toBeUndefined();
+    await handle.close();
+  });
+
+  it.each([
+    { resume: false, tunnelMemory: false },
+    { resume: true, tunnelMemory: false },
+    { resume: false, tunnelMemory: true },
+  ])('uses only the guest memory transport (resume: $resume, tunnel: $tunnelMemory)', async ({ resume, tunnelMemory }) => {
+    const fixture = await startHosted({
+      guest: true,
+      resume,
+      mcpProviders: [{ name: 'cindy_memory' }],
+      makerMemoryEnabled: false,
+      mcpServers: tunnelMemory ? ['cindy_memory'] : [],
+    });
+    const handle = await fixture.started;
+    const config = threadParams(fixture.request, resume ? Method.ThreadResume : Method.ThreadStart).config as Record<string, unknown>;
+    const memoryConfig = Object.fromEntries(Object.entries(config)
+      .filter(([key]) => key.startsWith('mcp_servers.cindy_memory.')));
+    expect(memoryConfig).toEqual(tunnelMemory ? {
+      'mcp_servers.cindy_memory.url': 'http://127.0.0.1:4000/t/tok/mcp/cindy_memory',
+      'mcp_servers.cindy_memory.http_headers': { Authorization: 'Bearer tok' },
+      'mcp_servers.cindy_memory.enabled': true,
+      'mcp_servers.cindy_memory.startup_timeout_sec': 600,
+      'mcp_servers.cindy_memory.tool_timeout_sec': 600,
+    } : {});
+    await handle.close();
+  });
+
+  it.each([false, true])('configures hosted MCP Authorization headers and remote timeouts (guest: %s)', async (guest) => {
+    const fixture = await startHosted({ guest, mcpServers: ['cindy_contacts', 'cindy_helper'] });
+    const handle = await fixture.started;
+    const config = threadParams(fixture.request, Method.ThreadStart).config as Record<string, unknown>;
+
+    expect(config).toMatchObject({
+      'mcp_servers.cindy_contacts.url': 'http://127.0.0.1:4000/t/tok/mcp/cindy_contacts',
+      'mcp_servers.cindy_contacts.http_headers': { Authorization: 'Bearer tok' },
+      'mcp_servers.cindy_contacts.enabled': true,
+      'mcp_servers.cindy_contacts.startup_timeout_sec': 600,
+      'mcp_servers.cindy_contacts.tool_timeout_sec': 600,
+      'mcp_servers.cindy_helper.url': 'http://127.0.0.1:4000/t/tok/mcp/cindy_helper',
+      'mcp_servers.cindy_helper.http_headers': { Authorization: 'Bearer tok' },
+      'mcp_servers.cindy_helper.enabled': true,
+      'mcp_servers.cindy_helper.startup_timeout_sec': 600,
+      'mcp_servers.cindy_helper.tool_timeout_sec': 3720,
+    });
     await handle.close();
   });
 

@@ -22,7 +22,7 @@ import { exerciseConnectionPool } from './poolHarness';
 
 const REPO = path.resolve(__dirname, '../../../../../..');
 const ARCH = `${process.platform}-${process.arch}`;
-const CODEX = path.join(REPO, 'apps', 'codex-package-bin', ARCH, 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex');
+const CODEX = process.env.CINDY_CODEX_TEST_BINARY || path.join(REPO, 'apps', 'codex-package-bin', ARCH, 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex');
 const RG = path.join(REPO, 'apps', 'ripgrep-bin', ARCH, process.platform === 'win32' ? 'rg.exe' : 'rg');
 const available = fs.existsSync(CODEX) && fs.existsSync(RG) && process.platform !== 'win32';
 
@@ -47,6 +47,8 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
   let endpoint = '';
   let root = '';
   let steps: Step[] = [];
+  const mcpNames = Array.from({ length: 12 }, (_, i) => `fixture_${i}`);
+  const mcpCalls = new Set<string>();
   const bodies: string[] = [];
 
   beforeAll(async () => {
@@ -55,6 +57,29 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
       let body = '';
       req.on('data', (chunk) => { body += chunk; });
       req.on('end', () => {
+        const mcp = /^\/v1\/mcp\/(fixture_\d+)$/.exec(req.url ?? '');
+        if (mcp) {
+          const name = mcp[1]!;
+          if (req.headers.authorization !== `Bearer local-${name}`) {
+            res.writeHead(401).end();
+            return;
+          }
+          if (req.method !== 'POST') {
+            res.writeHead(req.method === 'DELETE' ? 204 : 405).end();
+            return;
+          }
+          const rpc = JSON.parse(body);
+          mcpCalls.add(`${name}/${rpc.method}`);
+          if (rpc.id === undefined) {
+            res.writeHead(202).end();
+            return;
+          }
+          const result = rpc.method === 'initialize'
+            ? { protocolVersion: rpc.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: '1' } }
+            : { tools: [{ name: 'echo', description: name, inputSchema: { type: 'object', properties: {} } }] };
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+          return;
+        }
         if (!req.url?.includes('/responses')) {
           res.writeHead(404).end('{}');
           return;
@@ -125,7 +150,11 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
     } as AgentDeps;
   }
 
-  async function run(permissionMode: 'bypassPermissions' | 'default', resolve?: (request: InteractionRequest) => boolean) {
+  async function run(
+    permissionMode: 'bypassPermissions' | 'default',
+    resolve?: (request: InteractionRequest) => boolean,
+    servers: string[] = [],
+  ) {
     const project = path.join(root, `project-${permissionMode}`);
     const hostRoot = path.join(root, `host-${permissionMode}`);
     fs.mkdirSync(project, { recursive: true });
@@ -149,7 +178,13 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
       invoke: async (args) => JSON.parse(JSON.stringify(await host.handle('controller-1', JSON.parse(JSON.stringify(args[0]))) ?? null)),
       rgPath: RG,
       codexPath: () => CODEX,
-      prepareMcp: async () => ({ servers: new Map(), dispose() {} }),
+      prepareMcp: async () => ({
+        servers: new Map(servers.map((name) => [name, {
+          url: `${endpoint}/mcp/${name}`,
+          headers: { authorization: `Bearer local-${name}` },
+        }])),
+        dispose() {},
+      }),
       collectProjectFiles: async () => [],
       isGitRepo: async () => false,
       newId: randomUUID,
@@ -178,13 +213,20 @@ describe.skipIf(!available)('remote agent with a real Codex', () => {
     return { project, hostRoot, events, asked };
   }
 
-  it('runs commands and patches on the controller through the native exec-server environment', { timeout: 180_000 }, async () => {
+  it('runs commands and patches through the native exec-server after a dozen hosted MCP handshakes', { timeout: 180_000 }, async () => {
     steps = [
       { kind: 'exec', cmd: 'pwd; ls' },
       { kind: 'patch', patch: '*** Begin Patch\n*** Add File: made-by-codex.txt\n+hello codex\n*** End Patch\n' },
     ];
     bodies.length = 0;
-    const { project, hostRoot } = await run('bypassPermissions');
+    mcpCalls.clear();
+    const { project, hostRoot } = await run('bypassPermissions', undefined, mcpNames);
+    for (const name of mcpNames) {
+      expect(mcpCalls).toContain(`${name}/initialize`);
+      expect(mcpCalls).toContain(`${name}/notifications/initialized`);
+      expect(mcpCalls).toContain(`${name}/tools/list`);
+    }
+    expect(bodies.join('')).not.toContain('Bearer local-fixture_');
     expect(fs.readFileSync(path.join(project, 'made-by-codex.txt'), 'utf8')).toBe('hello codex\n');
     const last = requestText(bodies.at(-1)!);
     expect(last).not.toContain(project);

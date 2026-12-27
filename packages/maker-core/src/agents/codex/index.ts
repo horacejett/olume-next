@@ -5844,6 +5844,8 @@ assertRouteCurrent();
     let hostedLocalMcpNames: string[] = [];
     // 受邀者：白名单之外的 Codex 功能在线程配置里逐个关闭(启动时按 app-server 的功能清单生成)。
     let hostedGuestFeatureConfig: Record<string, false> = {};
+    const HOSTED_MCP_TIMEOUT_SEC = 10 * 60;
+    const HOSTED_MCP_HELPER_TOOL_TIMEOUT_SEC = 62 * 60;
     const readHostedMcpConfig = (): Record<string, unknown> => {
       const out: Record<string, unknown> = {};
       for (const name of hostedLocalMcpNames) {
@@ -5852,7 +5854,12 @@ assertRouteCurrent();
       const base = `${stripTrailingSlashes(hosted!.tunnelUrl)}/t/${encodeURIComponent(hosted!.tunnelToken)}/mcp/`;
       for (const name of hosted!.mcpServers) {
         out[`mcp_servers.${name}.url`] = `${base}${encodeURIComponent(name)}`;
+        out[`mcp_servers.${name}.http_headers`] = { Authorization: `Bearer ${hosted!.tunnelToken}` };
         out[`mcp_servers.${name}.enabled`] = true;
+        out[`mcp_servers.${name}.startup_timeout_sec`] = HOSTED_MCP_TIMEOUT_SEC;
+        out[`mcp_servers.${name}.tool_timeout_sec`] = name === 'cindy_helper'
+          ? HOSTED_MCP_HELPER_TOOL_TIMEOUT_SEC
+          : HOSTED_MCP_TIMEOUT_SEC;
       }
       return out;
     };

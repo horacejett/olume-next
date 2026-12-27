@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AppServerClient, detectAuthInvalidationReason, type OversizedNotification } from './client.js';
+import { AppServerClient, classifyStderrLine, detectAuthInvalidationReason, type OversizedNotification } from './client.js';
 import type { Logger } from '../../../interfaces/logger.js';
 import type { Transport, LineHandler, StderrHandler, CloseHandler } from './transport.js';
 import { Method } from './protocol.js';
@@ -873,6 +873,231 @@ describe('AppServerClient oversized lines', () => {
     expect(onTransportError).toHaveBeenCalledTimes(1);
     expect(onTransportError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
     expect((onTransportError.mock.calls[0]?.[0] as Error).message).toMatch(/exceeds maxLineBytes/);
+  });
+});
+
+describe('AppServerClient stderr classification', () => {
+  it.each([
+    '2026-11-25T02:00:00Z  WARN codex_core::context_manager::normalize: Orphan function call output for call id: call_abc123',
+    'WARN codex_core::context_manager::normalize: Orphan custom tool call output for call id: call_custom_1',
+    'WARN codex_core::context_manager::normalize: Orphan tool search output for call id: call_search_9',
+    'WARN rmcp::transport::streamable_http_client: fail to delete session: HTTP 404 Unknown session',
+    'WARN rmcp::transport::streamable_http_client: Server does not support delete session',
+    'WARN rmcp::transport::worker: worker quit with reason: ClientClosed',
+  ])('downgrades expected normalize and session-404/client-closed rmcp noise during active runs: %s', (line) => {
+    expect(classifyStderrLine(line, { closing: false })).toBe('debug');
+  });
+
+  it.each([
+    ['WARN Orphan function call output for call id: unprefixed_tool_output', 'warn'],
+    ['WARN rmcp::transport::streamable_http_client: fail to delete session: HTTP 500 Internal Server Error', 'warn'],
+    ['WARN rmcp::transport::streamable_http_client: fail to delete session: HTTP 401 Unauthorized', 'warn'],
+    ['WARN rmcp::transport::streamable_http_client: fail to delete session: request timed out', 'warn'],
+    ['WARN rmcp::transport::streamable_http_client: session cleanup timed out after 2s', 'warn'],
+    ['WARN rmcp::transport::worker: worker quit with reason: TransportClosed', 'warn'],
+    ['ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed', 'error'],
+    ['WARN rmcp::service: Failed to close session: channel closed', 'warn'],
+    ['WARN rmcp::service: fail to close sink: broken pipe', 'warn'],
+    ['WARN codex_rmcp_client: Could not schedule remote MCP server process termination on drop', 'warn'],
+    ['ERROR codex_mcp::mcp_connection_manager: MCP startup failed: connection refused', 'error'],
+    ['WARN codex_rmcp_client: handshaking with MCP server failed: 502 Bad Gateway', 'warn'],
+    ['ERROR rmcp::service: Protocol error on incoming message: invalid json', 'error'],
+    ['ERROR rmcp::transport::sse_client: sse client event stream terminated with error: EOF', 'error'],
+    ['ERROR rmcp::transport::worker: worker quit with join error: task panicked', 'error'],
+    ['ERROR rmcp::transport::worker: worker quit with fatal: I/O error: connection reset by peer', 'error'],
+  ] as const)('keeps mid-run transport closes, 401/5xx delete failures, and genuine MCP errors loud while running (%s -> %s)', (line, expected) => {
+    expect(classifyStderrLine(line, { closing: false })).toBe(expected);
+  });
+
+  it('downgrades rmcp teardown transport closes only after AppServerClient enters close(), while keeping 401/5xx and I/O fatals loud', async () => {
+    const transport = new FakeTransport();
+    const spyLogger: Logger = {
+      trace: vi.fn(),
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      fatal: vi.fn(),
+      child: () => spyLogger,
+    };
+    const client = new AppServerClient({ createTransport: () => transport, logger: spyLogger });
+    client.start();
+
+    transport.emitStderr('WARN rmcp::transport::worker: worker quit with reason: TransportClosed');
+    expect(spyLogger.warn).toHaveBeenCalledTimes(1);
+
+    await client.close();
+    vi.mocked(spyLogger.warn).mockClear();
+    vi.mocked(spyLogger.error).mockClear();
+    vi.mocked(spyLogger.debug).mockClear();
+
+    for (const closingNoise of [
+      'WARN rmcp::transport::worker: worker quit with reason: TransportClosed',
+      'ERROR rmcp::transport::worker: worker quit with fatal: Transport [StreamableHttp] channel closed',
+      'WARN rmcp::service: Failed to close session: channel closed',
+      'WARN rmcp::service: fail to close sink: broken pipe',
+      'WARN rmcp::transport::streamable_http_client: session cleanup timed out after 2s',
+      'WARN rmcp::transport::streamable_http_client: fail to delete session: connection refused',
+      'WARN codex_rmcp_client: Could not schedule remote MCP server process termination on drop',
+    ]) {
+      transport.emitStderr(closingNoise);
+    }
+    expect(spyLogger.warn).not.toHaveBeenCalled();
+    expect(spyLogger.error).not.toHaveBeenCalled();
+    expect(spyLogger.debug).toHaveBeenCalledTimes(7);
+
+    transport.emitStderr('WARN rmcp::transport::streamable_http_client: fail to delete session: HTTP 502 Bad Gateway');
+    transport.emitStderr('WARN rmcp::transport::streamable_http_client: fail to delete session: HTTP 401 Unauthorized');
+    transport.emitStderr('ERROR rmcp::transport::worker: worker quit with fatal: I/O error: connection reset by peer');
+    expect(spyLogger.warn).toHaveBeenCalledTimes(2);
+    expect(spyLogger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('filters only confirmed cleanup noise in both tracing formats', async () => {
+    const transport = new FakeTransport();
+    const debug = vi.fn();
+    const warn = vi.fn();
+    const error = vi.fn();
+    const recording = { ...logger, debug, warn, error, child: () => recording };
+    const client = new AppServerClient({ createTransport: () => transport, logger: recording });
+    client.start();
+
+    const stream = 'rmcp::transport::streamable_http_client';
+    const service = 'rmcp::service';
+    const json = (target: string, message: string, reason: object = {}, level = 'ERROR') =>
+      JSON.stringify({ level, fields: { message, ...reason }, target });
+    const deleteMessage = 'fail to delete session: unexpected server response: DELETE returned HTTP 404';
+    const delete404 = json(stream, deleteMessage, { session_id: 'fixture' });
+    const textDelete404 = 'ERROR ' + stream + ': ' + deleteMessage + ' session_id="fixture"';
+    const activeClose = json(service, 'fail to close sink', { e: 'broken pipe' }, 'WARN');
+    const tool404 = json(stream, 'tools/call failed: HTTP 404 Unknown session');
+    const orphan = json('codex_core::context_manager::normalize', 'Orphan function call output for call id: call_fixture', {}, 'WARN');
+    for (const line of [delete404, textDelete404, activeClose, tool404, orphan]) transport.emitStderr(line);
+
+    await client.close();
+    const expectedClose = json(service, 'Failed to close session', { error: 'channel closed' });
+    const textClose = 'ERROR rmcp::service: fail to close sink e=broken pipe';
+    const textJoinError = textClose + ' error=tokio join error: task panicked';
+    const joinError = json(service, 'Failed to close session', { e: 'tokio join error: task panicked' });
+    const ioError = json(service, 'fail to close sink', { e: 'broken pipe', error: 'I/O permission denied' });
+    const deleteForbidden = json(stream, 'fail to delete session', { error: 'DELETE returned HTTP 403' });
+    const mismatchedStatus = json(stream, 'fail to delete session: HTTP 404', { error: 'DELETE returned HTTP 400' });
+    const unknownClose = json(service, 'fail to close sink', { error: { kind: 'unexpected' } });
+    for (const line of [expectedClose, textClose, joinError, textJoinError, ioError, deleteForbidden, mismatchedStatus, unknownClose]) {
+      transport.emitStderr(line);
+    }
+
+    const stderrLines = (log: typeof debug) =>
+      log.mock.calls.filter(([message]) => message === 'stderr').map(([, data]) => data.line);
+    expect.soft(stderrLines(debug)).toEqual([delete404, textDelete404, orphan, expectedClose, textClose]);
+    expect.soft(stderrLines(warn)).toEqual([activeClose]);
+    expect(stderrLines(error)).toEqual([tool404, joinError, textJoinError, ioError, deleteForbidden, mismatchedStatus, unknownClose]);
+  });
+
+  it('classifies HTTP 410 delete-session responses as debug while keeping 502/500/401 and non-delete 410 loud', () => {
+    const stream = 'rmcp::transport::streamable_http_client';
+    const json = (target: string, message: string, reason: object = {}, level = 'ERROR') =>
+      JSON.stringify({ level, fields: { message, ...reason }, target });
+
+    const benign410Lines = [
+      `ERROR ${stream}: fail to delete session: unexpected server response: DELETE returned HTTP 410 session_id="11111111-2222-3333-4444-555555555555"`,
+      `WARN ${stream}: fail to delete session: HTTP 410 Gone`,
+      `ERROR ${stream}: fail to delete session: HTTP 410: Session retired session_id="fixture"`,
+      json(stream, 'fail to delete session: unexpected server response: DELETE returned HTTP 410', { session_id: 'fixture' }),
+      json(stream, 'fail to delete session', { error: 'DELETE returned HTTP 410 Gone' }),
+    ];
+    for (const line of benign410Lines) {
+      expect(classifyStderrLine(line, { closing: false }), line).toBe('debug');
+      expect(classifyStderrLine(line, { closing: true }), line).toBe('debug');
+    }
+
+    const loudCases: ReadonlyArray<readonly [string, 'warn' | 'error']> = [
+      [`ERROR ${stream}: fail to delete session: unexpected server response: DELETE returned HTTP 502 session_id="11111111-2222-3333-4444-555555555555"`, 'error'],
+      [`WARN ${stream}: fail to delete session: HTTP 502 Bad Gateway`, 'warn'],
+      [`WARN ${stream}: fail to delete session: HTTP 500 Internal Server Error`, 'warn'],
+      [`WARN ${stream}: fail to delete session: HTTP 401 Unauthorized`, 'warn'],
+      [`ERROR ${stream}: tools/call failed: HTTP 410 Gone`, 'error'],
+      ['ERROR codex_rmcp_client: fail to delete session: HTTP 410 Gone', 'error'],
+      [json(stream, 'fail to delete session: HTTP 410', { error: 'DELETE returned HTTP 502' }), 'error'],
+      [`ERROR ${stream}: fail to delete session: HTTP 4100`, 'error'],
+      [`ERROR ${stream}: fail to delete session: HTTP 410 unexpected payload`, 'error'],
+    ];
+    for (const [line, expected] of loudCases) {
+      expect(classifyStderrLine(line, { closing: false }), line).toBe(expected);
+      expect(classifyStderrLine(line, { closing: true }), line).toBe(expected);
+    }
+  });
+
+  it('downgrades codex_core::util orphan tool output errors across text, span, and json formats while keeping missing outputs and attached errors loud', () => {
+    const utilTarget = 'codex_core::util';
+    const json = (target: string, message: string, fields: Record<string, unknown> = {}, level = 'ERROR') =>
+      JSON.stringify({ level, fields: { message, ...fields }, target });
+
+    const benignOrphanLines = [
+      `2026-12-13T12:34:56.789Z ERROR ${utilTarget}: Orphan function call output for call id: call_fn_1`,
+      `2026-12-13T12:34:56.789Z ERROR ${utilTarget}: Orphan custom tool call output for call id: call_custom_1`,
+      `2026-12-13T12:34:56.789Z ERROR ${utilTarget}: Orphan tool search output for call id: call_search_1`,
+      `2026-12-13T12:34:56.789Z ERROR session_loop{thread_id="thr_1"}:normalize: ${utilTarget}: Orphan custom tool call output for call id: call_span_1`,
+      `2026-12-13T12:34:56.789Z  WARN session_loop{thread_id="thr_1"}: codex_core::context_manager::normalize: Orphan function call output for call id: call_span_2`,
+      json(utilTarget, 'Orphan function call output for call id: call_json_fn'),
+      json(utilTarget, 'Orphan custom tool call output for call id: call_json_custom'),
+      json(utilTarget, 'Orphan tool search output for call id: call_json_search'),
+      JSON.stringify({
+        timestamp: '2026-12-13T12:34:56.789Z',
+        level: 'ERROR',
+        target: utilTarget,
+        fields: { message: 'Orphan custom tool call output for call id: call_json_span' },
+        span: { name: 'session_loop', thread_id: 'thr_1' },
+      }),
+    ];
+    for (const line of benignOrphanLines) {
+      expect(classifyStderrLine(line, { closing: false }), line).toBe('debug');
+      expect(classifyStderrLine(line, { closing: true }), line).toBe('debug');
+    }
+
+    const loudErrorLines = [
+      `ERROR ${utilTarget}: Custom tool call output is missing for call id: call_1`,
+      `ERROR ${utilTarget}: Function call output is missing for call id: call_2`,
+      `ERROR ${utilTarget}: Local shell call output is missing for call id: call_shell_1`,
+      `ERROR ${utilTarget}: Tool search output is missing for call id: call_search_missing`,
+      `ERROR ${utilTarget}: Orphan custom tool call output for call id: call_3 e="boom"`,
+      `ERROR ${utilTarget}: Orphan custom tool call output for call id: call_3 error="boom"`,
+      `ERROR ${utilTarget}: Orphan custom tool call output for call id: call_3 thread_id="t" unexpected trailing failure`,
+      json(utilTarget, 'Orphan custom tool call output for call id: call_3', { e: 'boom' }),
+      json(utilTarget, 'Orphan custom tool call output for call id: call_3', { error: 'boom' }),
+      json(utilTarget, 'Orphan custom tool call output for call id: call_3', { cause: 'unexpected' }),
+      'ERROR Orphan custom tool call output for call id: call_4',
+      `ERROR ${utilTarget}: Orphan custom tool call output for call id: call_5 unexpected trailing failure`,
+      'ERROR codex_core::session: Orphan custom tool call output for call id: call_6',
+      json(utilTarget, 'Custom tool call output is missing for call id: call_7'),
+    ];
+    for (const line of loudErrorLines) {
+      expect(classifyStderrLine(line, { closing: false }), line).toBe('error');
+      expect(classifyStderrLine(line, { closing: true }), line).toBe('error');
+    }
+
+    const transport = new FakeTransport();
+    const debug = vi.fn();
+    const warn = vi.fn();
+    const error = vi.fn();
+    const recording = { ...logger, debug, warn, error, child: () => recording };
+    const client = new AppServerClient({ createTransport: () => transport, logger: recording });
+    client.start();
+
+    const benignViaClient = `2026-12-13T12:34:56.789Z ERROR ${utilTarget}: Orphan custom tool call output for call id: call_e2e_1`;
+    const benignJsonViaClient = json(utilTarget, 'Orphan tool search output for call id: call_e2e_2');
+    const missingViaClient = `2026-12-13T12:34:56.789Z ERROR ${utilTarget}: Custom tool call output is missing for call id: call_e2e_3`;
+    const attachedErrViaClient = json(utilTarget, 'Orphan custom tool call output for call id: call_e2e_4', { e: 'boom' });
+
+    for (const line of [benignViaClient, benignJsonViaClient, missingViaClient, attachedErrViaClient]) {
+      transport.emitStderr(line);
+    }
+
+    const stderrLines = (log: typeof debug) =>
+      log.mock.calls.filter(([message]) => message === 'stderr').map(([, data]) => data.line);
+    expect(stderrLines(debug)).toEqual([benignViaClient, benignJsonViaClient]);
+    expect(stderrLines(warn)).toEqual([]);
+    expect(stderrLines(error)).toEqual([missingViaClient, attachedErrViaClient]);
   });
 });
 

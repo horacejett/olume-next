@@ -113,6 +113,7 @@ import {
   type RemoteAgentControllerTrust,
 } from './guestIsolation';
 import { listManagedSkillFiles, managedSkillDigest } from '../managedSkillDigest';
+import { CINDY_EXEC_MCP_SERVER } from '../executor/ccMcp';
 import { createRunTunnel, type RunTunnel, type TunnelHttpRequest, type TunnelHttpResponse } from './tunnel';
 import { hostSessionIdFor } from './sessionIdentity.js';
 export { hostSessionIdFor } from './sessionIdentity.js';
@@ -151,6 +152,50 @@ const MAX_DECOMPRESSED_BYTES = 128 * 1024 * 1024;
 const SWEEP_INTERVAL_MS = 5_000;
 const STATE_INTERVAL_MS = 2_000;
 const MAX_REMEMBERED_CALLS = 256;
+const MCP_SESSION_PATH_RE = /^\/mcp\/([A-Za-z0-9_-]{1,64})$/;
+const MCP_WELL_KNOWN_PATH_RE = /^\/mcp\/([A-Za-z0-9_-]{1,64})\/\.well-known\/.+/;
+
+function isMcpSessionDeleteRequest(request: TunnelHttpRequest): boolean {
+  if (request.method.toUpperCase() !== 'DELETE') return false;
+  return MCP_SESSION_PATH_RE.test(request.path.split('?')[0]);
+}
+
+function localMcpGetResponse(
+  request: TunnelHttpRequest,
+  configuredServers: ReadonlySet<string>,
+  hostToolsOnly: boolean,
+): TunnelHttpResponse | null {
+  if (request.method.toUpperCase() !== 'GET') return null;
+  const pathname = request.path.split('?')[0];
+  const sessionMatch = MCP_SESSION_PATH_RE.exec(pathname);
+  if (sessionMatch) {
+    const serverName = sessionMatch[1];
+    if (serverName === CINDY_EXEC_MCP_SERVER) {
+      return hostToolsOnly ? null : { status: 405, headers: [['allow', 'POST']] };
+    }
+    if (configuredServers.has(serverName)) {
+      return { status: 405, headers: [['allow', 'POST, DELETE']] };
+    }
+    return null;
+  }
+  if (hostToolsOnly) return null;
+  const wellKnownMatch = MCP_WELL_KNOWN_PATH_RE.exec(pathname);
+  if (
+    pathname.startsWith('/.well-known/')
+    || (wellKnownMatch && (wellKnownMatch[1] === CINDY_EXEC_MCP_SERVER || configuredServers.has(wellKnownMatch[1])))
+  ) {
+    return {
+      status: 404,
+      headers: [['content-type', 'application/json']],
+      body: Buffer.from(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'unknown path' } })),
+    };
+  }
+  return null;
+}
+
+function isClosingRun(run: Pick<Run, 'closing' | 'closedAt'>): boolean {
+  return run.closing || run.closedAt !== undefined;
+}
 
 export interface HostedStartInput {
   /** Host-derived path, scoped to controller/relay/application; never from wire. */
@@ -1227,19 +1272,34 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
   }
 
   async function reverseHttp(run: Run, request: TunnelHttpRequest, signal: AbortSignal): Promise<TunnelHttpResponse> {
-    const reply = await reverse(run, {
-      type: 'http',
-      method: request.method,
-      path: request.path,
-      headers: request.headers,
-      ...(request.body ? { body: request.body.toString('base64') } : {}),
-    }, signal);
+    const mcpSessionDelete = isMcpSessionDeleteRequest(request);
+    if (mcpSessionDelete && isClosingRun(run) && !signal.aborted) {
+      return { status: 204, headers: [] };
+    }
+    let reply: RemoteAgentReply;
+    try {
+      reply = await reverse(run, {
+        type: 'http',
+        method: request.method,
+        path: request.path,
+        headers: request.headers,
+        ...(request.body ? { body: request.body.toString('base64') } : {}),
+      }, signal);
+    } catch (error) {
+      if (mcpSessionDelete && isClosingRun(run) && !signal.aborted) {
+        return { status: 204, headers: [] };
+      }
+      throw error;
+    }
     if (reply.type === 'http') {
       return {
         status: reply.status,
         headers: reply.headers,
         ...(reply.body ? { body: Buffer.from(reply.body, 'base64') } : {}),
       };
+    }
+    if (mcpSessionDelete && isClosingRun(run) && !signal.aborted) {
+      return { status: 204, headers: [] };
     }
     if (reply.type === 'error') {
       return {
@@ -1516,6 +1576,8 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       const shortcut = payload.virtualWorkspace ? createExecServerShortcut(shortcutLayout) : null;
       execServerStats.shortcutEnabled = shortcut !== null;
       const execConns = new Set<string>();
+      const configuredMcpServers = new Set(payload.mcpServers);
+      const hostToolsOnly = payload.options.localApplication?.hostToolsOnly === true;
       const tunnel = await timing.measure('tunnel-prepare', () =>
         createRunTunnel({
           http: async (request, signal) => {
@@ -1543,6 +1605,10 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
               }
               const denial = !allowed && typeof model === 'string' ? run.guestRoute?.modelDenial?.(model) : null;
               return { status: 200, headers: [['content-type', 'application/json']], body: Buffer.from(JSON.stringify({ allowed, ...(denial ? { code: denial.code } : {}) })) };
+            }
+            if (!isClosingRun(run) && !signal.aborted) {
+              const localGet = localMcpGetResponse(request, configuredMcpServers, hostToolsOnly);
+              if (localGet) return localGet;
             }
             return reverseHttp(run, request, signal);
           },
