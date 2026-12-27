@@ -185,6 +185,100 @@ describe('Chat Server membership notices', () => {
       return previous(route, method, body);
     });
   }
+  it('uses atomic hideFromList on dissolve when server advertises groupDissolveHide', async () => {
+    lifecycle();
+    const previous = fixture.handle.getMockImplementation()!;
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route === '/me') return {
+        body: { actor: { id: selfId }, capabilities: { groupLifecycleVersion: 1, conversationListStateVersion: 1, groupDissolveHide: 1 } },
+      };
+      if (route.endsWith('/dissolve') && method === 'POST') {
+        return {
+          body: {
+            revision: 2,
+            dissolvedAt: '2026-10-15T00:00:00Z',
+            dissolvedBy: selfId,
+            listState: { conversationId: roomId, hidden: true, revision: 3 },
+          },
+        };
+      }
+      return previous(route, method, body);
+    });
+    expect(await service.chatServer!.manage({ groupId: roomId, action: { type: 'dissolve', expectedRevision: 1 } })).toMatchObject({
+      ok: true,
+      listState: { conversationId: roomId, hidden: true, revision: 3 },
+    });
+    expect(fixture.handle).toHaveBeenCalledWith(`/conversations/${roomId}/dissolve`, 'POST', expect.objectContaining({
+      expectedRevision: 1,
+      hideFromList: true,
+    }));
+    expect(fixture.handle.mock.calls.some(([route]) => route.endsWith('/list-state'))).toBe(false);
+    expect(await service.listGroups()).toMatchObject({ ok: true, groups: [] });
+  });
+  it('transfers ownership and leaves in one step with serial fallback for older servers', async () => {
+    lifecycle();
+    const peerId = '55555555-5555-4555-8555-555555555555';
+    const previous = fixture.handle.getMockImplementation()!;
+    const steps: string[] = [];
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route.endsWith('/snapshot')) {
+        const res = previous(route, method, body);
+        res.body.members = [
+          { id: selfId, kind: 'human', name: 'Me', ownerActorId: selfId, state: 'joined', role: 'owner' },
+          { id: peerId, kind: 'human', name: 'Peer', ownerActorId: peerId, state: 'joined', role: 'admin' },
+        ];
+        return res;
+      }
+      if (route === `/conversations/${roomId}/transfer` && method === 'POST') {
+        steps.push(`transfer:${(body as { actorId?: string }).actorId}`);
+        return { body: {} };
+      }
+      if (route === `/conversations/${roomId}/members` && method === 'POST') {
+        steps.push(`leave:${(body as { actorId?: string; action?: string }).actorId}:${(body as { action?: string }).action}`);
+        return { body: {} };
+      }
+      return previous(route, method, body);
+    });
+    expect(await service.chatServer!.manage({
+      groupId: roomId,
+      action: { type: 'member', actorId: selfId, action: 'leave', transferToActorId: peerId },
+    })).toMatchObject({ ok: true });
+    expect(steps).toEqual([`transfer:${peerId}`, `leave:${selfId}:leave`]);
+  });
+  it('uses atomic transferOwnerTo on leave when server advertises groupOwnerTransferLeave', async () => {
+    lifecycle();
+    const peerId = '55555555-5555-4555-8555-555555555555';
+    const previous = fixture.handle.getMockImplementation()!;
+    const steps: string[] = [];
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route === '/me') return {
+        body: { actor: { id: selfId }, capabilities: { groupLifecycleVersion: 1, conversationListStateVersion: 1, groupOwnerTransferLeave: 1 } },
+      };
+      if (route.endsWith('/snapshot')) {
+        const res = previous(route, method, body);
+        res.body.members = [
+          { id: selfId, kind: 'human', name: 'Me', ownerActorId: selfId, state: 'joined', role: 'owner' },
+          { id: peerId, kind: 'human', name: 'Peer', ownerActorId: peerId, state: 'joined', role: 'admin' },
+        ];
+        return res;
+      }
+      if (route === `/conversations/${roomId}/transfer` && method === 'POST') {
+        steps.push('transfer');
+        return { body: {} };
+      }
+      if (route === `/conversations/${roomId}/members` && method === 'POST') {
+        const b = body as { actorId?: string; action?: string; transferOwnerTo?: string };
+        steps.push(`atomic:${b.actorId}:${b.action}:${b.transferOwnerTo}`);
+        return { body: { actorId: selfId, state: 'left', ownerId: peerId } };
+      }
+      return previous(route, method, body);
+    });
+    expect(await service.chatServer!.manage({
+      groupId: roomId,
+      action: { type: 'member', actorId: selfId, action: 'leave', transferToActorId: peerId },
+    })).toMatchObject({ ok: true });
+    expect(steps).toEqual([`atomic:${selfId}:leave:${peerId}`]);
+  });
   it('projects dissolved lifecycle and reaction versions together without enabling invitations', async () => {
     const dissolvedAt = '2026-10-15T00:00:00Z';
     lifecycle({ dissolvedAt });

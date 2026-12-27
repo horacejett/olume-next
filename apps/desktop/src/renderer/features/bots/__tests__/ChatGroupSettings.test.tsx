@@ -444,3 +444,26 @@ it('during service fallback keeps existing requests accessible without editing t
     action: expect.objectContaining({ type: 'listJoinRequests' }) }));
   expect(await screen.findByText(key('joinRequestsEmpty'))).toBeTruthy();
 });
+
+it('lets an owner with other human members transfer ownership and leave in one dialog step, defaulting to admin', async () => {
+  const peerMember = { actorId: 'u1', botId: 'u1', actorKind: 'human' as const, name: 'Early Member', avatar: '', avatarColor: 'blue', status: 'active' as const, isOwned: false, role: 'member' as const };
+  const peerAdmin = { actorId: 'u2', botId: 'u2', actorKind: 'human' as const, name: 'Group Admin', avatar: '', avatarColor: 'green', status: 'active' as const, isOwned: false, role: 'admin' as const };
+  render(<MemoryRouter><ChatGroupSettings group={{
+    ...group(true),
+    supportsDissolve: true,
+    members: [...group(true).members, peerMember, peerAdmin],
+  }} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: key('transferLeaveTitle') }));
+  const adminRadio = await screen.findByTestId('chat-group-transfer-candidate-u2');
+  const memberRadio = screen.getByTestId('chat-group-transfer-candidate-u1');
+  expect(adminRadio.getAttribute('aria-checked')).toBe('true');
+  expect(memberRadio.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(memberRadio);
+  expect(memberRadio.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(screen.getByTestId('chat-group-transfer-leave-confirm'));
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({
+    groupId: 'room',
+    action: { type: 'member', actorId: 'me', action: 'leave', transferToActorId: 'u1' },
+  }));
+  expect(mocks.refresh).toHaveBeenCalledOnce();
+});

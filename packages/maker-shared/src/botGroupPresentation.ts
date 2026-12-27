@@ -59,17 +59,30 @@ export function chatGroupCanInviteBots<M extends { id: string; ownerActorId: str
   return canMemberUseBotGroupInvitePermission(selfMember, permission);
 }
 
+export function chatGroupTransferCandidates(members: readonly BotGroupMemberView[]): BotGroupMemberView[] {
+  const admins: BotGroupMemberView[] = [];
+  const others: BotGroupMemberView[] = [];
+  for (const member of members) {
+    if (member.actorKind !== 'human' || member.isSelf || member.role === 'owner' || !member.actorId) continue;
+    if (member.role === 'admin') admins.push(member);
+    else others.push(member);
+  }
+  return [...admins, ...others];
+}
+
 export function chatGroupMembership(group: Pick<BotGroupSummary, 'serverBacked' | 'members'>) {
   const self = group.members.find(member => member.isSelf === true);
   const owned = (member: BotGroupMemberView) => member.isOwned === true || member.isSelf === true;
   const owner = group.serverBacked === true && group.members.some(member => owned(member) && member.role === 'owner');
   const manager = owner || (group.serverBacked === true && group.members.some(member => owned(member) && member.role === 'admin'));
-  // Leaving also removes this account's companions. Another owner from this same account
-  // therefore cannot satisfy LAST_OWNER, even when the human is only an ordinary member.
   const otherOwner = group.members.some(member => member.isOwned === false && !member.isSelf && member.role === 'owner');
   const canLeave = group.serverBacked === true && !!self?.actorId && (!owner || otherOwner);
-  return { self, owner, manager, canLeave };
+  const transferCandidates = owner && !otherOwner ? chatGroupTransferCandidates(group.members) : [];
+  const mustTransferToLeave = owner && !otherOwner && !!self?.actorId && transferCandidates.length > 0;
+  const mustDissolveToLeave = owner && !otherOwner && transferCandidates.length === 0;
+  return { self, owner, manager, canLeave, transferCandidates, mustTransferToLeave, mustDissolveToLeave };
 }
+
 
 /** Latest activity first, like every other chat list. */
 export function sortBotGroups(groups: readonly BotGroupSummary[]): BotGroupSummary[] {

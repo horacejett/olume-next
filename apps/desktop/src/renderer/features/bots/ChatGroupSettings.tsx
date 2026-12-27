@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Crown, Shield } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { cn } from '@/lib/utils';
+import { botGroupMemberDisplayName } from './BotGroupTimelineModel';
+import { Check, ChevronDown, ChevronUp, Crown, Shield } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -10,7 +13,7 @@ import { Switch } from '@/components/ui/switch';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { ProfileEditDialog } from '@/components/settings/ProfileEditDialog';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
-import type { BotGroupSummary, ChatGroupAction } from '../../../shared/botGroupChat';
+import type { BotGroupMemberView, BotGroupSummary, ChatGroupAction } from '../../../shared/botGroupChat';
 import { ChatGroupJoinRequestsView } from './ChatGroupJoinRequestsView';
 import { ChatBotAccessField } from './ChatBotAccessField';
 import { useBotProfiles } from './botStore';
@@ -40,8 +43,19 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
   const owner = membership.owner && !group.dissolvedAt;
   const manager = membership.manager && !group.dissolvedAt;
   const canLeave = membership.canLeave && !group.dissolvedAt;
+  const transferCandidates = group.dissolvedAt ? [] : membership.transferCandidates;
+  const mustTransferToLeave = membership.mustTransferToLeave && !group.dissolvedAt;
+  const [transferLeaveOpen, setTransferLeaveOpen] = useState(false);
+  const [transferTargetId, setTransferTargetId] = useState('');
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (!transferLeaveOpen) return;
+    if (!mustTransferToLeave) { setTransferLeaveOpen(false); return; }
+    if (!transferCandidates.some(candidate => candidate.actorId === transferTargetId)) {
+      setTransferTargetId(transferCandidates[0]?.actorId ?? '');
+    }
+  }, [transferLeaveOpen, mustTransferToLeave, transferCandidates, transferTargetId]);
   const soleOwner = me?.role === 'owner' && group.members.length === 1;
   const [showJoinRequests, setShowJoinRequests] = useState(false);
   const groupValues = { name: group.name, topic: group.topic ?? '', description: group.description ?? '',
@@ -272,6 +286,8 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
       <div className="space-y-3 border-t border-[var(--border-default)] pt-5">
         {soleOwner && !group.archived && !group.dissolvedAt && <p className="text-13 text-[var(--text-secondary)]">{t(key('soleOwnerHint'))}</p>}
         <div className="flex flex-wrap gap-2">
+          {mustTransferToLeave && <Button variant="secondary" size="sm" disabled={busy}
+            onClick={() => { setTransferTargetId(transferCandidates[0]?.actorId ?? ''); setTransferLeaveOpen(true); }}>{t(key('transferLeaveTitle'))}</Button>}
           {canLeave && <Button variant="secondary" size="sm" disabled={busy} onClick={() => void confirmed({ type: 'member', actorId: me!.actorId!, action: 'leave' }, t(key('leave')), t(key('leaveHint')), true)}>{t(key('leave'))}</Button>}
           {manager && <Button variant="secondary" size="sm" disabled={busy} onClick={() => void confirmed({ type: 'archive', archived: !group.archived, expectedRevision: group.revision! }, t(key(group.archived ? 'unarchive' : 'archive')), t(key(group.archived ? 'unarchiveHint' : 'archiveHint')), false, t(key(group.archived ? 'unarchive' : 'archive')))}>{t(key(group.archived ? 'unarchive' : 'archive'))}</Button>}
           {owner && <Button variant="secondary" size="sm" disabled={busy || group.supportsDissolve !== true}
@@ -283,5 +299,97 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
       </div>
     </div>
     <ProfileEditDialog key={group.id} open={editingProfile} onOpenChange={profileOpenChange} avatarEditor={avatarEditor} />
+    {transferLeaveOpen && mustTransferToLeave && (
+      <TransferLeaveDialog
+        candidates={transferCandidates}
+        selectedId={transferTargetId || transferCandidates[0]?.actorId || ''}
+        busy={busy}
+        onSelect={setTransferTargetId}
+        onClose={() => { if (!busy) setTransferLeaveOpen(false); }}
+        onConfirm={actorId => {
+          void mutate({ type: 'member', actorId: me!.actorId!, action: 'leave', transferToActorId: actorId }, true).then(ok => {
+            if (ok && mounted.current) setTransferLeaveOpen(false);
+          });
+        }}
+      />
+    )}
   </div>;
+}
+
+function TransferLeaveDialog({ candidates, selectedId, busy, onSelect, onClose, onConfirm }: {
+  candidates: readonly BotGroupMemberView[];
+  selectedId: string;
+  busy: boolean;
+  onSelect: (actorId: string) => void;
+  onClose: () => void;
+  onConfirm: (actorId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const activeId = candidates.some(candidate => candidate.actorId === selectedId) ? selectedId : (candidates[0]?.actorId ?? '');
+  return (
+    <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-modal" />
+        <Dialog.Content
+          data-testid="chat-group-transfer-leave-dialog"
+          onPointerDownOutside={event => event.preventDefault()}
+          onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
+          className="modal-panel fixed inset-0 z-modal-raised m-auto flex h-fit max-h-[85vh] w-[min(440px,calc(100vw-32px))] flex-col gap-4 p-5 outline-none"
+        >
+          <div className="flex flex-col gap-1.5">
+            <Dialog.Title className="text-18 font-medium leading-[1.3] text-[var(--confirm-title)]">
+              {t(key('transferLeaveTitle'))}
+            </Dialog.Title>
+            <Dialog.Description className="text-13 leading-[1.54] text-[var(--confirm-desc)]">
+              {t(key('transferLeaveDescription'))}
+            </Dialog.Description>
+          </div>
+          <div className="flex min-h-0 flex-col gap-2">
+            <p className="text-12 font-medium text-[var(--text-secondary)]">{t(key('transferLeaveLabel'))}</p>
+            <div role="radiogroup" aria-label={t(key('transferLeaveLabel'))} className="max-h-[260px] overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
+              {candidates.map((member, index) => {
+                const actorId = member.actorId!;
+                const name = botGroupMemberDisplayName(member);
+                const selected = actorId === activeId;
+                const roleLabel = t(key(member.role ?? 'member'));
+                return (
+                  <button
+                    key={actorId}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={busy}
+                    data-testid={`chat-group-transfer-candidate-${actorId}`}
+                    onClick={() => onSelect(actorId)}
+                    className={cn(
+                      'flex min-h-12 w-full items-center gap-3 px-3.5 py-2.5 text-left outline-none transition-colors duration-[var(--motion-fast)] hover:bg-[var(--surface-hover-soft)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] disabled:opacity-60',
+                      index > 0 && 'border-t border-[var(--border-default)]',
+                      selected && 'bg-[var(--surface-chip-alt)]',
+                    )}
+                  >
+                    <BotAvatar bot={member} size="sm" className="h-8 w-8 shrink-0" />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-13 font-medium leading-[1.38] text-[var(--text-primary)]">{name}</span>
+                      <span className="truncate text-12 leading-[1.33] text-[var(--text-secondary)]">{roleLabel}</span>
+                    </span>
+                    {selected && <Check size={16} aria-hidden className="shrink-0 text-[var(--text-primary)]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="secondary" size="md" disabled={busy} onClick={onClose}>
+              {t('bots.cancel')}
+            </Button>
+            <Button tone="danger-solid" size="md" loading={busy} disabled={busy || !activeId}
+              data-testid="chat-group-transfer-leave-confirm"
+              onClick={() => { if (activeId) onConfirm(activeId); }}>
+              {t(key('transferLeaveConfirm'))}
+            </Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }

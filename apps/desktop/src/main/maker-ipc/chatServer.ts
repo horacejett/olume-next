@@ -389,6 +389,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   const executorId = `desktop:${randomUUID()}`;
   let actors: Actor[] = [];
   let selfId = '';
+  let supportsOwnerTransferLeave = false;
+  let supportsDissolveHide = false;
   let supportsDissolve = false;
   let supportsListRemoval = false;
   let supportsJoinControl = false;
@@ -818,7 +820,9 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!current()) return;
       profiles = localProfiles;
       if (settings && cloudSync === previousSync) cloudSync = settings;
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+      supportsOwnerTransferLeave = me.capabilities?.groupOwnerTransferLeave === 1;
+      supportsDissolveHide = me.capabilities?.groupDissolveHide === 1;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
       supportsListRemoval = me.capabilities?.conversationListStateVersion === 1;
       supportsJoinControl = me.capabilities?.groupJoinControl === 1;
@@ -2556,7 +2560,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           z.object({ type: z.literal('set'), data: z.instanceof(Uint8Array), mimeType: z.string() }).strict(),
         ]) }).strict(),
         actorAction.extend({ type: z.literal('nickname'), nickname: z.string().trim().max(40).nullable() }).strict(),
-        actorAction.extend({ type: z.literal('member'), action: z.enum(['invite', 'leave', 'remove', 'ban', 'unban', 'role']), role: z.enum(['admin', 'member']).optional() }).strict(),
+        actorAction.extend({ type: z.literal('member'), action: z.enum(['invite', 'leave', 'remove', 'ban', 'unban', 'role']), role: z.enum(['admin', 'member']).optional(), transferToActorId: id.optional() }).strict(),
         actorAction.extend({ type: z.literal('transfer') }).strict(),
         actorAction.extend({ type: z.literal('botAccess'), access: z.enum(['none', 'chat', 'tools']), expectedRevision: z.number().int().positive() }).strict(),
         z.object({ type: z.literal('hide') }).strict(),
@@ -2651,13 +2655,51 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         const s = await groupSnapshot(target);
         const owner = s.members.find(m => m.state === 'joined' && m.role === 'owner' && (m.id === selfId || m.ownerActorId === selfId));
         if (!owner) throw new Error('OWNER_REQUIRED');
-        z.object({ revision: z.number().int().positive(), dissolvedAt: z.string().refine(value => Number.isFinite(Date.parse(value))), dissolvedBy: id })
-          .parse(await api(`/conversations/${target}/dissolve`, 'POST', { operationId: randomUUID(), expectedRevision: action.expectedRevision }, owner.id));
+        const dissolved = z.object({ listState: z.unknown().optional(), revision: z.number().int().positive(), dissolvedAt: z.string().refine(value => Number.isFinite(Date.parse(value))), dissolvedBy: id })
+          .parse(await api(`/conversations/${target}/dissolve`, 'POST', { operationId: randomUUID(), expectedRevision: action.expectedRevision,
+            ...(supportsDissolveHide ? { hideFromList: true } : {}),
+          }, owner.id));
+        if (supportsDissolveHide && dissolved.listState) personalList.merge(dissolved.listState);
         // Server settles executions and plans. Fence local planning without another write.
         retirePlanning(target);
         for (const run of running.values()) if (run.execution.conversation_id === target) void checkLease(run);
+        changed(target);
+        return supportsDissolveHide && dissolved.listState ? { listState: personalList.get(target) } : {};
+      }
+      if (action.type === 'member' && action.action === 'leave' && action.transferToActorId) {
+        const self = selfId;
+        const route = `/conversations/${target}`;
+        if (action.actorId !== self) throw new Error('ACTOR_NOT_OWNED');
+        const s = await groupSnapshot(target);
+        const selfMember = s.members.find(member => member.state === 'joined' && member.id === self);
+        const selfIsOwner = s.members.some(member => member.state === 'joined' && member.role === 'owner' && (member.id === self || member.ownerActorId === self));
+        const hasOtherOwner = s.members.some(member => member.state === 'joined' && member.role === 'owner' && member.id !== self && member.ownerActorId !== self);
+        if (selfIsOwner && !hasOtherOwner) {
+          const recipient = s.members.find(member => member.id === action.transferToActorId && member.state === 'joined');
+          if (!recipient) throw new Error('MEMBER_NOT_FOUND');
+          if (recipient.kind !== 'human') throw new Error('HUMAN_OWNER_REQUIRED');
+          if (supportsOwnerTransferLeave && selfMember?.role === 'owner') {
+            await api(`${route}/members`, 'POST', {
+              operationId: randomUUID(),
+              actorId: action.actorId,
+              action: 'leave',
+              transferOwnerTo: action.transferToActorId,
+            });
+            changed(target); return {};
+          }
+          await api(`${route}/transfer`, 'POST', { operationId: randomUUID(), actorId: action.transferToActorId }, managementActor(s));
+        }
+        const leaveOpId = randomUUID();
+        try {
+          await api(`${route}/members`, 'POST', { operationId: leaveOpId, actorId: action.actorId, action: 'leave' });
+        } catch (error) {
+          const status = (error as { status?: number } | null)?.status;
+          if (typeof status === 'number' && status >= 400 && status < 500) throw error;
+          await api(`${route}/members`, 'POST', { operationId: leaveOpId, actorId: action.actorId, action: 'leave' });
+        }
         changed(target); return {};
       }
+      if (action.type === 'member' && action.transferToActorId) throw new Error('INVALID_ARGUMENT');
       const { type, ...payload } = action;
       const route = type === 'update' || type === 'archive' ? '' : type === 'member' ? '/members' : `/${type}`;
       const asManager = type === 'update' || type === 'archive' || type === 'transfer' || (type === 'member' && !['leave', 'invite'].includes(action.action));
