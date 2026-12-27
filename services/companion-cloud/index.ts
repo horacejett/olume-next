@@ -116,6 +116,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     {
       companionInstallRetirement: options.companionInstallRetirement === true && !!options.readAccountAuthorization,
       peerInbox: options.peerInbox === true && !!options.readAccountAuthorization,
+      groupJoinControl: options.groupJoinControl === true && !!options.readAccountAuthorization,
     },
     options.claimsPaused,
   );
@@ -171,11 +172,14 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
       requireValue(token, 401, "UNAUTHENTICATED");
       const initial = await authenticate(token);
-      const body = ["POST", "PATCH"].includes(req.method ?? "")
+      const withdrawing = req.method === "DELETE" &&
+        /^\/v1\/conversations\/[^/]+\/join-requests\/mine$/.test(url.pathname);
+      const body = withdrawing || ["POST", "PATCH"].includes(req.method ?? "")
         ? await jsonBody(req)
         : undefined;
       const acceptingInvite =
-        url.pathname === "/v1/invite-links/accept" && req.method === "POST";
+        (url.pathname === "/v1/invite-links/accept" ||
+          (options.groupJoinControl && url.pathname === "/v1/invite-links/request")) && req.method === "POST";
       let profile:
         | Awaited<
             ReturnType<NonNullable<CompanionCloudOptions["readAccountProfile"]>>

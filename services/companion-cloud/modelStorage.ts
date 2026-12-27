@@ -37,6 +37,8 @@ export interface ModelStorage {
   invitationRoomRefs(tokenHash: string): readonly ModelRoomRef[];
   /** 只含身份、账户头及指定房间的成员信息，不能用于写入。 */
   accessView?(roomId?: string): State;
+  /** 仅增读目标群的邀请及申请子行，不读消息、任务、回执和其他房间。 */
+  invitationView?(roomId: string): State;
   changeIndex?: {
     first(ownerKey: string): number | undefined;
     after(ownerKey: string, scope: string, after: number, limit?: number): Change[];
@@ -205,6 +207,7 @@ export function openSqliteModelStorage(dataDir: string): ModelStorage {
     authorizationGroup: storage.authorizationGroup,
     invitationRoomRefs: storage.invitationRoomRefs,
     accessView: roomId => state(key => storage.readAccessOwner(key, roomId)),
+    invitationView: roomId => state(key => storage.readAccessOwner(key, roomId, true)),
     changeIndex: { first: storage.firstChange, after: storage.changesAfter },
     mayHaveWork: storage.mayHaveWork,
     threadIndex: {

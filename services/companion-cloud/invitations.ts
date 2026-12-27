@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import type { Actor, GroupRoom, Invitation, Owner, State } from "./state.ts";
 import { groupMember } from "./groups.ts";
-import { memberIdentity, ownerKey } from "./sharedGroups.ts";
+import { memberIdentity } from "./sharedGroups.ts";
 import type { ModelRoomRef } from "./modelStorage.ts";
 import { hash, requireValue, text } from "./store.ts";
 import {
@@ -121,6 +121,12 @@ export function findInvitation(
   }
   requireValue(false, 404, "INVITATION_NOT_FOUND");
 }
+export function activeInvitation(r: GroupRoom, invite: Invitation, now: number) {
+  return !r.archived && !r.dissolved_at && !invite.revokedAt &&
+    (invite.expiresAt === null || Date.parse(invite.expiresAt) > now) &&
+    r.members.some(m => m.actorId === invite.inviterId && m.state === "joined" &&
+      m.accessRevision === invite.inviterRevision && ["owner", "admin"].includes(m.role));
+}
 export function availableInvitation(
   r: GroupRoom,
   invite: Invitation,
@@ -128,25 +134,12 @@ export function availableInvitation(
   now: number,
 ) {
   const member = r.members.find((m) => m.actorId === a.id);
-  const issuerAuthorized = r.members.some(
-    (m) =>
-      m.actorId === invite.inviterId &&
-      m.state === "joined" &&
-      m.accessRevision === invite.inviterRevision &&
-      ["owner", "admin"].includes(m.role),
-  );
   const usable =
     invite.reusable ||
     invite.usedBy === null ||
     (invite.usedBy === a.id && member?.state === "joined");
   requireValue(
-    !r.archived &&
-      !r.dissolved_at &&
-      !invite.revokedAt &&
-      (invite.expiresAt === null || Date.parse(invite.expiresAt) > now) &&
-      usable &&
-      issuerAuthorized &&
-      member?.state !== "banned",
+    activeInvitation(r, invite, now) && usable && member?.state !== "banned",
     409,
     "INVITATION_UNAVAILABLE",
   );
@@ -171,7 +164,7 @@ export function joinInvitation(
   r: GroupRoom,
   invite: Invitation,
   a: Actor,
-  p: CloudPrincipal,
+  applicantOwner: string,
 ) {
   requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
   let member = r.members.find((m) => m.actorId === a.id);
@@ -184,7 +177,7 @@ export function joinInvitation(
   if (!member) {
     member = {
       actorId: a.id,
-      foreignOwner: ownerKey(p),
+      foreignOwner: applicantOwner,
       state: "left",
       role: "member",
       accessRevision: 0,

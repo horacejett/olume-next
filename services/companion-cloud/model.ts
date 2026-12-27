@@ -5,6 +5,9 @@ import {
   type WorkSubscription,
   type WorkTargets,
 } from "./workNotifications.ts";
+import {
+  decideJoin, joinPage, needsApproval, ownPending, pendingById, pendingJoins, removePending, setVerification, submitJoin,
+} from "./joinRequests.ts";
 import { createInbox } from "./inbox.ts";
 import { normalizePeerInboxPreferences, PEER_INBOX_PREFERENCE_KEY } from "./upstream/peerInbox.ts";
 import { editableMessage, editMessage } from "./messageEdit.ts";
@@ -66,6 +69,7 @@ import type {
   Preference,
   State,
   GroupRoom,
+  Invitation,
 } from "./state.ts";
 import {
   createGroup,
@@ -92,6 +96,7 @@ import { quoteBlock, validateQuoteBody } from "./quotes.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
 import {
   accountGeneration,
+  readInvitationAccountProof,
   type InvitationAccountProof,
   type ReadAccountAuthorization,
 } from "./invitationAccount.ts";
@@ -118,6 +123,8 @@ export interface Context {
   approvedHomeDeviceId?: string;
   invitationAccountProof?: InvitationAccountProof;
   inviteeProfile?: CloudAccountProfile;
+  /** 首次查询授权桥前冻结撤回目标，避免延迟的旧请求撤销后一次申请。 */
+  withdrawalId?: string | null;
 }
 interface AppendOptions {
   sourceId?: string;
@@ -206,6 +213,7 @@ const MAX_BOT_DISPLAY_NAME_LENGTH = 200;
 export interface ModelFeatures {
   companionInstallRetirement?: boolean;
   peerInbox?: boolean;
+  groupJoinControl?: boolean;
 }
 
 export function createModel(
@@ -223,6 +231,7 @@ export function createModel(
   claimsPaused?: () => boolean,
 ) {
   const store = storage ?? openJsonModelStorage(dataDir);
+  const joinControl = features.groupJoinControl === true && !!readAccountAuthorization;
   const allowThreadRead = roomReadBudget(now, 4, 8);
   // 单房间最多连续 10 页，独立计数，避免查历史耗尽话题读取预算。
   const allowSearch = roomReadBudget(now, 40, 30);
@@ -285,6 +294,11 @@ export function createModel(
   }
   function roomOwner(state: State, p: CloudPrincipal, a: Actor, id: string, missing?: string) {
     return findRoomOwner(state, p, a, id, missing, inOwnerOrder(store.roomOwnerKeys(id)));
+  }
+  function inviteRead(token: unknown) {
+    const refs = store.invitationRoomRefs(tokenHash(token));
+    requireValue(refs.length, 404, "INVITATION_NOT_FOUND");
+    return store.invitationView?.(refs[0]!.roomId) ?? store.read();
   }
   function findInvitation(state: State, principal: CloudPrincipal, token: unknown) {
     return locateInvitation(state, principal, token, store.invitationRoomRefs);
@@ -757,7 +771,7 @@ export function createModel(
       };
     });
   }
-  function roomView(o: Owner, r: Room) {
+  function roomView(o: Owner, r: Room, viewer?: Actor) {
     const { messages: _m, executions: _e, ...stored } = r;
     const common = { state: "joined", head: String(o.seq) };
     if (stored.kind === "direct") {
@@ -775,7 +789,12 @@ export function createModel(
       historicalMutationCursor: _mutationCursor,
       ...view
     } = stored;
-    return { ...view, ...common };
+    const manager = viewer && stored.members.some(m => m.actorId === viewer.id &&
+      m.state === "joined" && m.role !== "member");
+    return {
+      ...view, ...common,
+      ...(joinControl && manager && r.kind === "group" ? { pending_join_request_count: [...pendingJoins(r, now())].length } : {}),
+    };
   }
 
   function page(r: Room, query: URLSearchParams, actorId: string) {
@@ -1117,6 +1136,45 @@ export function createModel(
       return { ownerKey, execution: e, result: resultForExecution(e) };
     });
   }
+  // 直接接受与审批通过共用成员变更、入群事件和欢迎轮次。申请阶段没有成员权限。
+  function admit(state: State, o: Owner, r: GroupRoom, invite: Invitation, a: Actor, ownerKey: string, ctx?: Context) {
+    if (joinInvitation(r, invite, a, ownerKey)) {
+      removePending(r, a.id, now());
+      if (ctx?.inviteeProfile) {
+        assertOwnProfile(ctx.principal, ctx.inviteeProfile);
+        updateHumanProfile(owner(state, ctx.principal), ctx.inviteeProfile);
+      }
+      const proof =
+        a.id === o.human.id
+          ? undefined
+          : guestAuthorization.capture(state, o, r, a.id);
+      const source = append(
+        o,
+        r,
+        a,
+        [
+          {
+            type: "card",
+            namespace: "cindy.membership",
+            schemaRevision: 1,
+            fallback: `${a.name} 加入了群聊`,
+            data: {
+              type: "member.joined",
+              actorId: a.id,
+              displayName: a.name,
+            },
+          },
+        ],
+        new Date(now()).toISOString(),
+        { system: true },
+      );
+      source.admissionRevision = groupMember(r, a.id).accessRevision;
+      groupRounds(state).start(o, r, source, [], false, {
+        requesterAuthorization: proof,
+      });
+    }
+    notice(o, r, "membership.changed", a.id, {});
+  }
   function conversationRequest(
     ctx: Context,
     route: string,
@@ -1124,10 +1182,29 @@ export function createModel(
     b: Record<string, unknown>,
     query: URLSearchParams,
   ): unknown {
+    const parts = route.split("/").filter(Boolean);
+    if (parts[2] === "join-requests" && parts[3] === "mine" && parts.length === 4 && method === "DELETE") {
+      requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
+      inviteBody(b, ["operationId"]);
+      // 申请人尚非成员，撤回只按自身身份匹配，不借此查询群、成员或其他申请。
+      return write(ctx, (applicant, a, state) => once(applicant, a, route, b, () => {
+        requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+        for (const key of store.roomOwnerKeys(parts[1]!)) {
+          const host = state.owners[key]!;
+          const group = room(host, parts[1]!);
+          if (group.kind !== "group" || group.region !== ctx.principal.region) continue;
+          const item = ownPending(group, a, readInvitationAccountProof(readAccountAuthorization, ctx.principal).generation, now());
+          if (!item) continue;
+          requireValue(ctx.withdrawalId === undefined || ctx.withdrawalId === item.id, 409, "JOIN_REQUEST_ALREADY_DECIDED");
+          removePending(group, a.id, now());
+          notice(host, group, "conversation.changed", group.id, {});
+        }
+        return { status: "withdrawn" };
+      }));
+    }
     const state = store.read();
     const caller = owner(state, ctx.principal);
     const requester = actor(caller, ctx.actorId);
-    const parts = route.split("/").filter(Boolean);
     if (route === "/conversations" && method === "GET") {
       const limit = Number(query.get("limit") ?? 100);
       requireValue(Number.isInteger(limit) && limit > 0 && limit <= 100);
@@ -1136,7 +1213,7 @@ export function createModel(
         .filter(({ r }) => !query.get("after") || r.id > query.get("after")!)
         .sort((a, b) => a.r.id.localeCompare(b.r.id))
         .slice(0, limit)
-        .map(({ host, r }) => roomView(host, r));
+        .map(({ host, r }) => roomView(host, r, requester));
     }
     if (route === "/conversations" && method === "POST")
       return write(ctx, (o, a) =>
@@ -1144,7 +1221,8 @@ export function createModel(
           if (b.kind === "group") {
             requireValue(
               Object.keys(b).every((key) =>
-                ["operationId", "kind", "name", "participants"].includes(key),
+                ["operationId", "kind", "name", "participants"].includes(key) ||
+                (joinControl && key === "joinVerification"),
               ),
               501,
               "UNSUPPORTED_CAPABILITY",
@@ -1157,6 +1235,7 @@ export function createModel(
               new Date(now()).toISOString(),
             );
             r.region = ctx.principal.region;
+            if (b.joinVerification !== undefined) setVerification(r, b.joinVerification);
             requireValue(r.name);
             o.rooms.push(r);
             notice(o, r, "membership.changed", r.id, {});
@@ -1216,6 +1295,7 @@ export function createModel(
             parts.length === 3 ? ["operationId"] : ["operationId", "token"],
           );
           if (parts.length === 3) {
+            requireValue(group.join_verification !== "closed", 403, "JOIN_DISABLED");
             accountGeneration(ctx.invitationAccountProof, ctx.principal);
             const receipt = once(o, a, route, b, () => ({
               id: createInvitation(
@@ -1253,9 +1333,35 @@ export function createModel(
           requireValue(invite, 404, "INVITATION_NOT_FOUND");
           return once(o, a, route, { ...b, token: digest }, () => {
             invite.revokedAt ??= new Date(now()).toISOString();
+            if (invite.pending) {
+              delete invite.pending;
+              notice(o, group, "conversation.changed", group.id, {});
+            }
             return { revoked: true };
           });
         });
+      if (parts[2] === "join-requests" && parts[4] === "decide" && parts.length === 5 && method === "POST") {
+        requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
+        return writeRoom(ctx, r.id, (host, a, state) => {
+          const group = room(host, r.id);
+          requireValue(group.kind === "group", 404, "CONVERSATION_NOT_FOUND");
+          inviteManager(group, a);
+          const receipt = once(host, a, route, b, () => {
+            const result = decideJoin(state, host, group, a, parts[3]!, b, readAccountAuthorization, now());
+            if (result.approve) {
+              admit(state, host, group, result.link, result.target, result.item.ownerKey);
+              return { status: "approved", actorId: result.target.id, revision: groupMember(group, result.target.id).accessRevision };
+            }
+            notice(host, group, "conversation.changed", group.id, {});
+            return { status: "rejected" };
+          });
+          if (!receipt.actorId) return { status: "rejected" };
+          const admitted = groupMember(group, receipt.actorId);
+          requireValue(admitted.state === "joined" && admitted.accessRevision === receipt.revision,
+            409, "JOIN_REQUEST_ALREADY_DECIDED");
+          return { status: "approved", room: { id: group.id } };
+        });
+      }
       if (parts.length === 3 && parts[2] === "dissolve" && method === "POST") {
         requireValue(r.kind === "group", 404, "CONVERSATION_NOT_FOUND");
         return writeRoom(ctx, r.id, (o, a) => {
@@ -1497,11 +1603,16 @@ export function createModel(
               return { readSeq: r.reads[a.id] ?? "0" };
             }
             if (parts.length === 2 && method === "PATCH") {
+              const { joinVerification, ...patch } = b;
+              if (joinVerification !== undefined) {
+                requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
+                setVerification(r, joinVerification);
+              }
               updateGroup(
                 o,
                 r,
                 a,
-                b,
+                patch,
                 (id) => memberIdentity(state, o, r, id).actor,
               );
               if (r.archived) {
@@ -1738,7 +1849,7 @@ export function createModel(
       if (method === "GET") {
         if (parts[2] === "snapshot" && parts.length === 3)
           return {
-            room: roomView(o, r),
+            room: roomView(o, r, requester),
             members: members(o, r, state, caller),
             messages: page(
               r,
@@ -2297,6 +2408,18 @@ export function createModel(
     query: URLSearchParams,
   ): unknown {
     const parts = route.split("/").filter(Boolean);
+    if (method === "GET" && parts[0] === "conversations" && parts[2] === "join-requests" && parts.length === 3) {
+      requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
+      const roomId = parts[1]!;
+      const state = store.invitationView?.(roomId) ?? store.read();
+      const caller = state.owners[keyOf(ctx.principal)];
+      requireValue(caller, 404, "CONVERSATION_NOT_FOUND");
+      const a = actor(caller, ctx.actorId);
+      const group = room(roomOwner(state, ctx.principal, a, roomId), roomId);
+      requireValue(group.kind === "group", 404, "CONVERSATION_NOT_FOUND");
+      inviteManager(group, a);
+      return joinPage(group, query, now());
+    }
     if (method === "GET" && parts[0] === "conversations" &&
         parts.length === 3 && (parts[2] === "threads" || parts[2] === "search")) {
       const roomId = parts[1]!;
@@ -2397,6 +2520,7 @@ export function createModel(
           conversationListStateVersion: 1,
           groupLifecycleVersion: 1,
           groupThreadIndex: 1,
+          ...(joinControl ? { groupJoinControl: 1 } : {}),
           // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
           groupCancelPlanning: 1,
           ...(media ? { groupMemberAvatar: 1 } : {}),
@@ -2438,29 +2562,50 @@ export function createModel(
     if (parts[0] === "invite-links" && method === "POST") {
       const a = requester;
       requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
-      inviteBody(
-        b,
-        route === "/invite-links/preview"
-          ? ["token"]
-          : ["token", "operationId"],
-      );
-      const found = findInvitation(store.read(), ctx.principal, b.token);
-      verifyInvitationAccount(
-        store.read(),
-        found.o,
-        found.r,
-        found.invite,
-        ctx.invitationAccountProof,
-      );
+      const applying = route === "/invite-links/request";
+      if (applying) requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
+      inviteBody(b, route === "/invite-links/preview" ? ["token"] :
+        applying ? ["token", "operationId", "note"] : ["token", "operationId"]);
+      const view = inviteRead(b.token);
+      const found = findInvitation(view, ctx.principal, b.token);
+      verifyInvitationAccount(view, found.o, found.r, found.invite, ctx.invitationAccountProof);
       availableInvitation(found.r, found.invite, a, now());
-      if (route === "/invite-links/preview")
-        return previewInvitation(
-          store.read(),
-          found.o,
-          found.r,
-          found.invite,
-          a,
-        );
+      const preview = previewInvitation(view, found.o, found.r, found.invite, a);
+      requireValue(preview.joined || found.r.join_verification !== "closed", 403, "JOIN_DISABLED");
+      const requiresApproval = !preview.joined && needsApproval(found.r);
+      if (requiresApproval && (!joinControl || route === "/invite-links/accept"))
+        requireValue(false, 409, "JOIN_APPROVAL_REQUIRED", { message: "此群需要审核，请更新客户端后提交入群申请。" });
+      if (route === "/invite-links/preview" && !joinControl) return preview;
+      if (route === "/invite-links/preview" || applying) {
+        const generation = readInvitationAccountProof(readAccountAuthorization, ctx.principal).generation;
+        if (!applying) {
+          const item = ownPending(found.r, a, generation, now());
+          return {
+            ...preview, joinScope: "any", joinVerification: found.r.join_verification ?? "open", requiresApproval,
+            pendingRequest: item ? {
+              id: item.id, status: "pending", note: item.note, createdAt: item.createdAt, expiresAt: item.expiresAt,
+            } : null,
+          };
+        }
+        if (preview.joined) return { groupId: found.r.id, status: "joined" };
+        return write(ctx, (caller, actor, state) => {
+          const { o, r, invite } = findInvitation(state, ctx.principal, b.token);
+          verifyInvitationAccount(state, o, r, invite, ctx.invitationAccountProof);
+          availableInvitation(r, invite, actor, now());
+          const result = once(caller, actor, route, { ...b, token: invite.tokenHash }, () => {
+            if (ctx.inviteeProfile) {
+              assertOwnProfile(ctx.principal, ctx.inviteeProfile);
+              updateHumanProfile(caller, ctx.inviteeProfile);
+            }
+            const { item, created } = submitJoin(r, invite, actor, keyOf(ctx.principal), generation, b.note, now());
+            if (created) notice(o, r, "conversation.changed", r.id, {});
+            return { groupId: r.id, status: "pending", requestId: item.id, expiresAt: item.expiresAt };
+          });
+          requireValue(ownPending(r, actor, generation, now())?.id === result.requestId,
+            409, "JOIN_REQUEST_ALREADY_DECIDED");
+          return result;
+        });
+      }
       requireValue(route === "/invite-links/accept", 404, "NOT_FOUND");
       return write(ctx, (caller, a, state) => {
         const { o, r, invite } = findInvitation(state, ctx.principal, b.token);
@@ -2478,42 +2623,7 @@ export function createModel(
           route,
           { ...b, token: invite.tokenHash },
           () => {
-            const joined = joinInvitation(r, invite, a, ctx.principal);
-            if (joined) {
-              if (ctx.inviteeProfile) {
-                assertOwnProfile(ctx.principal, ctx.inviteeProfile);
-                updateHumanProfile(caller, ctx.inviteeProfile);
-              }
-              const proof =
-                a.id === o.human.id
-                  ? undefined
-                  : guestAuthorization.capture(state, o, r, a.id);
-              const source = append(
-                o,
-                r,
-                a,
-                [
-                  {
-                    type: "card",
-                    namespace: "cindy.membership",
-                    schemaRevision: 1,
-                    fallback: `${a.name} 加入了群聊`,
-                    data: {
-                      type: "member.joined",
-                      actorId: a.id,
-                      displayName: a.name,
-                    },
-                  },
-                ],
-                new Date(now()).toISOString(),
-                { system: true },
-              );
-              source.admissionRevision = groupMember(r, a.id).accessRevision;
-              groupRounds(state).start(o, r, source, [], false, {
-                requesterAuthorization: proof,
-              });
-            }
-            notice(o, r, "membership.changed", a.id, {});
+            admit(state, o, r, invite, a, keyOf(ctx.principal), ctx);
             return { groupId: r.id };
           },
         );
@@ -2564,12 +2674,35 @@ export function createModel(
       if (parts[0] === "conversations" && parts[1] && parts[2] !== "list-state") {
         const roomId = parts[1];
         const hosts = store.roomOwnerKeys(roomId);
+        if (joinControl && method === "DELETE" && parts[2] === "join-requests" && parts[3] === "mine") {
+          if (ctx.withdrawalId === undefined) {
+            ctx.withdrawalId = null;
+            const view = store.invitationView?.(roomId) ?? store.read();
+            for (const host of hosts) {
+              const current = room(view.owners[host]!, roomId);
+              if (current.kind !== "group" || current.region !== principal.region) continue;
+              for (const { item } of pendingJoins(current, now()))
+                if (item.ownerKey === caller) ctx.withdrawalId = item.id;
+            }
+          }
+          return [caller];
+        }
         for (const host of hosts.includes(caller) ? [caller] : hosts) {
           const group = store.authorizationGroup(host, roomId);
           if (group && (host === caller || (group.region === principal.region &&
-              group.members.some(member => member.foreignOwner === caller)))) addGroup(host, group);
+              group.members.some(member => member.foreignOwner === caller)))) {
+            addGroup(host, group);
+            if (joinControl && method === "POST" && parts[2] === "join-requests" && parts[4] === "decide") {
+              const view = store.invitationView?.(roomId) ?? store.read();
+              const current = room(view.owners[host]!, roomId);
+              if (current.kind === "group") {
+                const applicant = pendingById(current, parts[3]!, now());
+                if (applicant) keys.add(applicant.item.ownerKey);
+              }
+            }
+          }
         }
-      } else if (method === "POST" && ["/invite-links/preview", "/invite-links/accept"].includes(route)) {
+      } else if (method === "POST" && ["/invite-links/preview", "/invite-links/accept", "/invite-links/request"].includes(route)) {
         for (const ref of store.invitationRoomRefs(tokenHash(object(body).token))) {
           const group = store.authorizationGroup(ref.ownerKey, ref.roomId);
           if (group?.region === principal.region) addGroup(ref.ownerKey, group);
@@ -2608,14 +2741,12 @@ export function createModel(
       if (method !== "POST") return null;
       if (/^\/conversations\/[^/]+\/invite-links$/.test(route))
         return { ownerId: ctx.principal.ownerId, region: ctx.principal.region };
-      if (route !== "/invite-links/preview" && route !== "/invite-links/accept")
+      if (!["/invite-links/preview", "/invite-links/accept", "/invite-links/request"].includes(route))
         return null;
-      const { o, r, invite } = findInvitation(
-        store.read(),
-        ctx.principal,
-        object(body).token,
-      );
-      return invitationAccount(store.read(), o, r, invite);
+      const token = object(body).token;
+      const view = inviteRead(token);
+      const { o, r, invite } = findInvitation(view, ctx.principal, token);
+      return invitationAccount(view, o, r, invite);
     },
     authorizeMedia(
       principal: CloudPrincipal,

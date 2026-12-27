@@ -300,6 +300,8 @@ export function openCompanionSqliteStore(filename: string) {
           OR (kind = 'executions' AND json_extract(payload, '$.status') IN ('queued', 'running'))
           OR (kind = 'rounds' AND json_extract(payload, '$.deferredUntil') IS NOT NULL))
       ORDER BY kind, position, key`),
+    invitationRows: db.prepare(`SELECT kind, parent, key, payload FROM room_rows WHERE owner_key = ? AND room_id = ?
+      AND kind = 'invitations' ORDER BY parent, position, key`),
     groupMembers: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       AND kind = 'members' AND parent = '' ORDER BY position, key`),
     messagesBefore: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
@@ -436,7 +438,7 @@ export function openCompanionSqliteStore(filename: string) {
       if (receiptKey !== undefined && sql.receipt.get(ownerKey, receiptKey)) return true;
       return reader.roomRefsForActor(actorId).some(ref => sql.possibleWork.get(ref.ownerKey, ref.roomId));
     },
-    readAccessOwner(ownerKey: string, roomId?: string): Owner | undefined {
+    readAccessOwner(ownerKey: string, roomId?: string, invitations = false): Owner | undefined {
       assertOpen();
       const row = sql.owner.get(ownerKey);
       if (!row) return undefined;
@@ -444,7 +446,9 @@ export function openCompanionSqliteStore(filename: string) {
         sql.ownerActors.all(ownerKey) as unknown as Parameters<typeof decodeOwner>[1], []);
       const storedRoom = roomId === undefined ? undefined : sql.room.get(ownerKey, roomId);
       if (storedRoom && roomId !== undefined) {
-        const room = decodeRoom(String(storedRoom.payload), []);
+        const room = decodeRoom(String(storedRoom.payload), invitations
+          ? sql.invitationRows.all(ownerKey, roomId) as unknown as Parameters<typeof decodeRoom>[1]
+          : []);
         if (room.kind === "group") room.members = sql.groupMembers
           .all(ownerKey, roomId).map(({ payload }) => decode<GroupMember>(payload));
         caller.rooms.push(room);

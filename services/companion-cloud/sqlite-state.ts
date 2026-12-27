@@ -151,12 +151,21 @@ export function* roomRows(
     });
   for (const [index, round] of room.rounds.entries())
     yield row("rounds", round.id, index, round);
-  for (const [index, invite] of (room.invitations ?? []).entries())
-    yield row("invitations", invite.id, index, invite, {
+  for (const [index, invite] of (room.invitations ?? []).entries()) {
+    const { pending, ...link } = invite;
+    yield row("invitations", invite.id, index, link, {
       parent: "",
       lookup: invite.tokenHash,
       number: null,
     });
+    // 申请是链接的子记录。lookup 留空，链接令牌仍只有一条索引记录。
+    for (const [position, request] of (pending ?? []).entries())
+      yield row("invitations", request.id, position, request, {
+        parent: invite.id,
+        lookup: null,
+        number: null,
+      });
+  }
   for (const [index, plan] of (room.plans ?? []).entries()) {
     const { steps, ...fields } = plan;
     yield row("plans", plan.id, index, fields);
@@ -261,7 +270,10 @@ export function decodeRoom(header: string, rows: StoredRow[]): Room {
     reads: values.record<string>("reads"),
   };
   if (hasInvitations)
-    group.invitations = values.list<Invitation>("invitations");
+    group.invitations = values.list<Invitation>("invitations").map(link => {
+      const pending = values.list<NonNullable<Invitation["pending"]>[number]>("invitations", link.id);
+      return pending.length ? { ...link, pending } : link;
+    });
   if (hasPlans)
     group.plans = values
       .list<Omit<GroupPlan, "steps">>("plans")

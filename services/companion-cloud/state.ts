@@ -1,3 +1,4 @@
+import { BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS, type BotGroupJoinVerification } from "./upstream/groupJoin.ts";
 import { validateInboxes, type Inbox } from "./inboxState.ts";
 import { deletionKeyPrefix, installationId, installationKey, isDisposition } from "./retirement.ts";
 import { validGroupAvatar } from "./groupMemberProfile.ts";
@@ -107,7 +108,19 @@ export interface DirectRoom extends RoomBase {
   kind: "direct";
   botId: string;
 }
+/** 待审申请不授予任何成员权限。仅保留未处置申请，处置回执复用操作账本。 */
+export interface PendingJoin {
+  id: string;
+  actorId: string;
+  ownerKey: string;
+  generation: number;
+  displayName: string;
+  createdAt: string;
+  expiresAt: string;
+  note?: string;
+}
 export interface Invitation {
+  pending?: PendingJoin[];
   issuerAuthorization?: {
     ownerId: string;
     region: "cn" | "global";
@@ -198,6 +211,7 @@ export interface ThreadRead {
   following: boolean;
 }
 export interface GroupRoom extends RoomBase {
+  join_verification?: BotGroupJoinVerification;
   historicalMutationCursor?: string;
   region?: "cn" | "global";
   invitations?: Invitation[];
@@ -565,6 +579,11 @@ export function validateState(value: unknown): void {
           );
           if (room.region)
             requireValue(hash(`${room.region}\0${human.externalId}`) === key);
+          const applicants = new Set<string>();
+          const requestIds = new Set<string>();
+          requireValue(room.join_verification === undefined ||
+            (typeof room.join_verification === "string" &&
+              ["open", "external_approval", "approval_required", "closed"].includes(room.join_verification)));
           for (const invite of invitations) {
             id(invite.id);
             requireValue(
@@ -605,6 +624,24 @@ export function validateState(value: unknown): void {
             );
             if (invite.expiresAt !== null) date(invite.expiresAt);
             if (invite.revokedAt !== null) date(invite.revokedAt);
+            for (const request of rows(invite.pending ?? []).map(record)) {
+              id(request.id);
+              id(request.actorId);
+              string(request.ownerKey);
+              integer(request.generation);
+              string(request.displayName);
+              date(request.createdAt);
+              date(request.expiresAt);
+              const applicant = record(record(owners[request.ownerKey]).human);
+              requireValue(!applicants.has(request.actorId) && !requestIds.has(request.id) &&
+                applicant.id === request.actorId && hash(`${room.region}\0${applicant.externalId}`) === request.ownerKey &&
+                (room.join_verification === "approval_required" || room.join_verification === "external_approval") &&
+                Date.parse(String(request.expiresAt)) > Date.parse(String(request.createdAt)) &&
+                (invite.expiresAt === null || Date.parse(String(request.expiresAt)) <= Date.parse(String(invite.expiresAt))) &&
+                (request.note === undefined || (typeof request.note === "string" && Array.from(request.note).length <= BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS)));
+              applicants.add(request.actorId);
+              requestIds.add(request.id);
+            }
           }
           string(room.topic);
           string(room.description);
