@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../linuxClipboardNative', () => ({ supportsLinuxClipboard: () => false }));
 
 const mocks = vi.hoisted(() => ({
@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     readHTML: vi.fn(),
     readRTF: vi.fn(),
     write: vi.fn(),
+    writeText: vi.fn(),
   },
   version: vi.fn(),
   selection: vi.fn(),
@@ -22,7 +23,10 @@ vi.mock('../inputHost', () => ({
   readDesktopClipboardVersion: mocks.version,
   readDesktopSelection: mocks.selection,
 }));
-import { transferDesktopClipboardContent } from '../clipboard';
+import {
+  transferDesktopClipboard,
+  transferDesktopClipboardContent,
+} from '../clipboard';
 
 const png = Buffer.from('iVBORw0KGgo=', 'base64');
 const image = { isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), toPNG: () => png };
@@ -37,7 +41,7 @@ beforeEach(() => {
   mocks.clipboard.readHTML.mockReturnValue('<p>caption</p>');
   mocks.clipboard.readRTF.mockReturnValue('rtf caption');
 });
-it.each(['CF_HDROP', 'public.file-url', 'text/uri-list'])(
+it.each(['CF_HDROP', 'public.file-url', 'text/uri-list', 'FileNameW', 'FileName', 'Shell IDList Array', 'FileDrop'])(
   'copies inline image without %s metadata or paths',
   async (format) => {
     mocks.clipboard.availableFormats.mockReturnValue([format, 'image/png', 'text/plain']);
@@ -148,7 +152,7 @@ it.each([0, 6001, 0xffffffff])(
         'paste',
         { png: bytes.toString('base64') },
         () => true,
-        vi.fn(),
+        vi.fn().mockResolvedValue(true),
       ),
     ).rejects.toThrow('CLIPBOARD_TOO_LONG');
     expect(mocks.decode).not.toHaveBeenCalled();
@@ -168,4 +172,99 @@ it('also bounds image encoding during post-write synchronization verification', 
     }),
   ).rejects.toThrow('CLIPBOARD_TOO_LONG');
   expect(encode).not.toHaveBeenCalled();
+});
+
+describe.each(['text', 'content'])('manual %s paste acknowledgements', (kind) => {
+  const paste = (current: () => boolean, input: () => void | Promise<boolean>) =>
+    kind === 'text'
+      ? transferDesktopClipboard('paste', 'caption', current, input)
+      : transferDesktopClipboardContent('paste', { text: 'caption' }, current, input);
+
+  it('does not write or paste after a rejected release', async () => {
+    const input = vi.fn(async () => false);
+    await expect(paste(() => true, input)).rejects.toThrow('DESKTOP_INPUT_UNAVAILABLE');
+    expect(input).toHaveBeenCalledOnce();
+    expect(mocks.clipboard.writeText).not.toHaveBeenCalled();
+    expect(mocks.clipboard.write).not.toHaveBeenCalled();
+  });
+
+  it.each(['release', 'paste'])('does not accept paused input without a %s acknowledgement', async (step) => {
+    const input = vi.fn();
+    if (step === 'paste') input.mockResolvedValueOnce(true);
+    await expect(paste(() => true, input)).rejects.toThrow('DESKTOP_INPUT_UNAVAILABLE');
+    expect(input).toHaveBeenCalledTimes(step === 'release' ? 1 : 2);
+    const write = kind === 'text' ? mocks.clipboard.writeText : mocks.clipboard.write;
+    expect(write).toHaveBeenCalledTimes(step === 'release' ? 0 : 1);
+  });
+
+  it('checks the lease after releasing held keys and before writing', async () => {
+    let active = true;
+    let release!: (ok: boolean) => void;
+    const input = vi.fn(() => new Promise<boolean>((resolve) => { release = resolve; }));
+    const done = paste(() => active, input);
+    active = false;
+    release(true);
+    await expect(done).rejects.toThrow('DESKTOP_LEASE_EXPIRED');
+    expect(input).toHaveBeenCalledOnce();
+    expect(mocks.clipboard.writeText).not.toHaveBeenCalled();
+    expect(mocks.clipboard.write).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'failure', 'revoked'])('waits for the paste acknowledgement on %s', async (outcome) => {
+    let active = true;
+    let acknowledge!: (ok: boolean) => void;
+    const ack = new Promise<boolean>((resolve) => { acknowledge = resolve; });
+    const input = vi.fn(async () => true).mockReturnValueOnce(Promise.resolve(true)).mockReturnValueOnce(ack);
+    const done = paste(() => active, input);
+    let finished = false;
+    void done.then(() => { finished = true; }, () => { finished = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(input).toHaveBeenCalledTimes(2);
+    expect(finished).toBe(false);
+    active = outcome !== 'revoked';
+    acknowledge(outcome !== 'failure');
+    if (outcome === 'success') await expect(done).resolves.toBeUndefined();
+    else await expect(done).rejects.toThrow(
+      active ? 'DESKTOP_INPUT_UNAVAILABLE' : 'DESKTOP_LEASE_EXPIRED',
+    );
+  });
+});
+
+describe('clipboard write verification', () => {
+  const rich = { text: 'caption', html: '<p>caption</p>', rtf: '{\\rtf1 caption}' };
+  const url = 'https://fixture.invalid/';
+
+  it.each(['html', 'rtf', 'url'])('refuses a sync receipt when %s is lost', async (format) => {
+    if (format === 'html') mocks.clipboard.readHTML.mockReturnValue('');
+    if (format === 'rtf') mocks.clipboard.readRTF.mockReturnValue('');
+    const input = vi.fn();
+    await expect(
+      transferDesktopClipboardContent('paste', format === 'url' ? { url } : rich, () => true, input, {
+        sync: true,
+        version: '1',
+      }),
+    ).rejects.toThrow('DESKTOP_CLIPBOARD_WRITE_FAILED');
+    expect(mocks.clipboard.write).toHaveBeenCalledOnce();
+    expect(input).not.toHaveBeenCalled();
+  });
+
+  it('does not paste a plain text fallback when a requested rich format disappears', async () => {
+    mocks.clipboard.readHTML.mockReturnValue('');
+    const input = vi.fn().mockResolvedValue(true);
+    await expect(
+      transferDesktopClipboardContent('paste', rich, () => true, input),
+    ).rejects.toThrow('DESKTOP_CLIPBOARD_WRITE_FAILED');
+    expect(input).toHaveBeenCalledExactlyOnceWith([{ kind: 'release' }]);
+  });
+
+  it('accepts platform-normalized rich data and preserves explicit text over URL', async () => {
+    mocks.clipboard.readHTML.mockReturnValue('<html><p>caption</p></html>');
+    mocks.clipboard.readRTF.mockReturnValue('{\\rtf1\\ansi caption}');
+    const input = vi.fn();
+    await expect(
+      transferDesktopClipboardContent('paste', { ...rich, url }, () => true, input, { sync: true }),
+    ).resolves.toEqual({ version: '1' });
+    expect(mocks.clipboard.write).toHaveBeenCalledWith(rich);
+    expect(input).not.toHaveBeenCalled();
+  });
 });

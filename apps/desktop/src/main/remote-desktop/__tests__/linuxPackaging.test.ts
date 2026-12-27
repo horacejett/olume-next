@@ -23,7 +23,7 @@ it.each(['missing', 'mismatch', 'failure', 'success'])(
     fs.mkdirSync(destDir);
     fs.mkdirSync(temporary);
     for (const name of names) fs.writeFileSync(path.join(destDir, name), 'old revision');
-    fs.writeFileSync(path.join(destDir, 'cindy-linux-desktop-input'), 'unrelated helper');
+    fs.writeFileSync(path.join(destDir, 'olume-linux-desktop-input'), 'unrelated helper');
     let builds = 0;
     try {
       const run = () =>
@@ -57,7 +57,7 @@ it.each(['missing', 'mismatch', 'failure', 'success'])(
           expect(fs.readFileSync(destination, 'utf8')).toBe('new revision');
         else expect(fs.existsSync(destination)).toBe(false);
       }
-      expect(fs.readFileSync(path.join(destDir, 'cindy-linux-desktop-input'), 'utf8')).toBe(
+      expect(fs.readFileSync(path.join(destDir, 'olume-linux-desktop-input'), 'utf8')).toBe(
         'unrelated helper',
       );
     } finally {
@@ -65,3 +65,27 @@ it.each(['missing', 'mismatch', 'failure', 'success'])(
     }
   },
 );
+
+it('ships the GNOME clipboard helper with the Wayland protocol notices', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-wayland-package-'));
+  try {
+    const desktop = path.resolve(import.meta.dirname, '../../../..');
+    const copy = forge.lastIndexOf('      fs.copyFileSync(', forge.indexOf("'linux-gnome-clipboard.py'"));
+    expect(copy).toBeGreaterThan(0);
+    vm.runInNewContext(forge.slice(copy, start), {
+      fs, path, destDir: directory, __dirname: desktop,
+    });
+    expect(fs.existsSync(path.join(directory, 'linux-gnome-clipboard.py'))).toBe(true);
+    const protocols = path.join(directory, 'wayland-protocols');
+    for (const folder of ['linux-input', 'linux-clipboard']) {
+      const source = path.join(desktop, 'native', 'remote-desktop', folder);
+      for (const filename of fs.readdirSync(source).filter((name) => name.endsWith('.xml'))) {
+        expect(fs.readFileSync(path.join(protocols, filename), 'utf8')).toBe(
+          fs.readFileSync(path.join(source, filename), 'utf8'),
+        );
+      }
+    }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

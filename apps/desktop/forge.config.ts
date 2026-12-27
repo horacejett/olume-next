@@ -1005,7 +1005,7 @@ function buildRemoteDesktopInput(platform: ForgePlatform, arch: ForgeArch): void
   if (process.platform === 'linux' && platform === 'linux') {
     if (arch !== process.arch)
       throw new Error('Linux desktop input requires a native architecture build');
-    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-linux-input-'));
+    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-linux-input-'));
     try {
       const result = spawnSync(
         process.execPath,
@@ -1014,8 +1014,8 @@ function buildRemoteDesktopInput(platform: ForgePlatform, arch: ForgeArch): void
       );
       if (result.error || result.status !== 0) throw new Error('Linux desktop input build failed');
       fs.copyFileSync(
-        path.join(temporary, 'cindy-linux-desktop-input'),
-        path.join(destDir, 'cindy-linux-desktop-input'),
+        path.join(temporary, 'olume-linux-desktop-input'),
+        path.join(destDir, 'olume-linux-desktop-input'),
       );
       const capture = spawnSync(
         process.execPath,
@@ -1028,7 +1028,10 @@ function buildRemoteDesktopInput(platform: ForgePlatform, arch: ForgeArch): void
         path.join(temporary, 'olume-linux-desktop-capture'),
         path.join(destDir, 'olume-linux-desktop-capture'),
       );
-    fs.copyFileSync(path.join(__dirname, 'native', 'remote-desktop', 'linux-gnome-display.py'), path.join(destDir, 'linux-gnome-display.py'));
+      fs.copyFileSync(
+        path.join(__dirname, 'native', 'remote-desktop', 'linux-gnome-display.py'),
+        path.join(destDir, 'linux-gnome-display.py'),
+      );
       const gnomeCapture = path.join(destDir, 'olume-linux-gnome-capture');
       fs.rmSync(gnomeCapture, { force: true });
       if (fs.existsSync(path.join(temporary, 'olume-linux-gnome-capture')))
@@ -1044,13 +1047,26 @@ function buildRemoteDesktopInput(platform: ForgePlatform, arch: ForgeArch): void
       if (clipboard.error || clipboard.status !== 0)
         throw new Error('Linux desktop clipboard build failed');
       fs.copyFileSync(
-        path.join(temporary, 'cindy-linux-desktop-clipboard'),
-        path.join(destDir, 'cindy-linux-desktop-clipboard'),
+        path.join(temporary, 'olume-linux-desktop-clipboard'),
+        path.join(destDir, 'olume-linux-desktop-clipboard'),
       );
       fs.copyFileSync(
         path.join(__dirname, 'native', 'remote-desktop', 'linux-viewer-display.py'),
         path.join(destDir, 'linux-viewer-display.py'),
       );
+      fs.copyFileSync(
+        path.join(__dirname, 'native', 'remote-desktop', 'linux-gnome-clipboard.py'),
+        path.join(destDir, 'linux-gnome-clipboard.py'),
+      );
+      // 保留 Wayland 协议原文中的版权和许可声明。
+      const waylandNotices = path.join(destDir, 'wayland-protocols');
+      fs.mkdirSync(waylandNotices, { recursive: true });
+      for (const directory of ['linux-input', 'linux-clipboard']) {
+        const source = path.join(__dirname, 'native', 'remote-desktop', directory);
+        for (const protocol of fs.readdirSync(source).filter((name) => name.endsWith('.xml'))) {
+          fs.copyFileSync(path.join(source, protocol), path.join(waylandNotices, protocol));
+        }
+      }
       // Optional, ABI-pinned compositor integration. Other Linux distributions
       // still package normally and report privacy unavailable.
       // A skipped optional build must not ship an earlier checkout's plugin.

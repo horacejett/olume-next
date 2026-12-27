@@ -73,7 +73,9 @@ import {
   isLogindSessionUnlocked,
   resolveLinuxGraphicalSession,
 } from './linuxSessionLock';
-import { supportsLinuxClipboard, stopLinuxClipboardWriter } from './linuxClipboardNative';
+import { supportsX11Clipboard } from './linuxX11Clipboard';
+import { supportsHyprlandClipboard, stopLinuxClipboardWriter } from './linuxClipboardNative';
+import { readGnomeClipboardSupport, stopGnomeClipboard } from './linuxGnomeClipboard';
 import {
   supportsLinuxDisplay,
   supportsLinuxLock,
@@ -210,6 +212,10 @@ const x11CursorCapture = async (displayId?: string) =>
   (await readLinuxX11CaptureSupport()) &&
   (displayId === undefined || (await resolveX11CaptureDisplay(displayId)) !== null);
 const gnomeWayland = () => wayland() && !nativeWayland() && gnomeDesktopReady();
+async function linuxInputSupported(): Promise<boolean> {
+  if (gnomeWayland()) return readLinuxDesktopInputSupport(true);
+  return (nativeWayland() || isX11Desktop()) && (await readLinuxDesktopInputSupport());
+}
 const portalWayland = () => wayland() && !nativeWayland() && !gnomeWayland();
 // Privacy masks and the controlled-desktop overlay share one capture filter.
 let awayExcluded: number[] = [];
@@ -972,7 +978,15 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     const settings = readDeviceLinkSettings();
     const enabled = settings.remoteDesktopEnabled && settings.remoteControlEnabled;
     const viewerDisplay = enabled && (await viewerDisplaySupported());
+    const x11Clipboard = enabled && (await supportsX11Clipboard());
     if (enabled && isGnomeWaylandSession()) await readGnomeDesktopSupport();
+    const gnomeClipboard = enabled && gnomeWayland() && (await readGnomeClipboardSupport());
+    const desktopClipboard =
+      process.platform === 'darwin' ||
+      process.platform === 'win32' ||
+      (enabled && supportsLinuxLock() && supportsHyprlandClipboard()) ||
+      x11Clipboard ||
+      gnomeClipboard;
     const gnomeDisplays =
       enabled && gnomeWayland()
         ? (await gnomeMonitors().catch(() => [])).map(gnomeDisplay)
@@ -1026,26 +1040,14 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
         Boolean(enabled && gnomeWayland()) ||
         Boolean(x11Cursor),
       lockOnExit: process.platform === 'darwin' || supportsLinuxLock(),
-      clipboardContent:
-        process.platform === 'darwin' ||
-        process.platform === 'win32' ||
-        (supportsLinuxLock() && supportsLinuxClipboard()),
-      clipboardSync:
-        process.platform === 'darwin' ||
-        process.platform === 'win32' ||
-        (supportsLinuxLock() && supportsLinuxClipboard()),
-      clipboardInline:
-        process.platform === 'darwin' ||
-        process.platform === 'win32' ||
-        (supportsLinuxLock() && supportsLinuxClipboard()),
+      clipboardContent: desktopClipboard,
+      clipboardSync: desktopClipboard,
+      clipboardInline: desktopClipboard,
       privacyScreen:
         supportsPrivacyScreen || (enabled && nativeWayland() && (await supportsLinuxPrivacy())),
       hostMute:
         process.platform === 'darwin' || process.platform === 'win32' || supportsLinuxMute(),
-      clipboardText:
-        process.platform === 'darwin' ||
-        process.platform === 'win32' ||
-        (supportsLinuxLock() && supportsLinuxClipboard()),
+      clipboardText: desktopClipboard,
       videoSettings: true,
       trickleIce: true,
       backgroundViewing: true,
@@ -1066,7 +1068,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       canControl:
         process.platform === 'darwin' ||
         process.platform === 'win32' ||
-        (enabled && nativeWayland() && (await readLinuxDesktopInputSupport())),
+        (enabled && (await linuxInputSupported())),
       platform: process.platform,
       ...(enabled ? { permissions: await permissions.read() } : {}),
       displays:
@@ -1262,10 +1264,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
   startInput: async (displayId, window) => {
     // A portal-selected window is not the whole compositor coordinate space.
     // Never allow a forged control request to drive that view-only fallback.
-    if (
-      process.platform === 'linux' &&
-      (!nativeWayland() || !(await readLinuxDesktopInputSupport()))
-    )
+    if (process.platform === 'linux' && !(await linuxInputSupported()))
       throw new Error('DESKTOP_INPUT_UNSUPPORTED');
     if (window) await input.start(displayId, { windowId: window.windowId, pid: window.pid });
     else await input.start(displayId);
@@ -1298,6 +1297,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
   ice,
   stopVideo,
   changed: () => {
+    if (!remoteDesktop.state) stopGnomeClipboard();
     // Applies to the viewer lease, not the global remote-control preference.
     // All supported Electron platforms release this assertion on disconnect.
     if (remoteDesktop.state && displayAwake === null)
@@ -1421,6 +1421,7 @@ export function registerRemoteDesktopIpc(
     hyprlandCapture.stop();
     linuxAudioLock?.invalidate();
     linuxAudio.stop(); // Clear buffered PCM as well as pixels across lock transitions.
+    stopGnomeClipboard();
     if (remoteDesktop.state?.controlling) {
       try {
         input.input([{ kind: 'release' }]);

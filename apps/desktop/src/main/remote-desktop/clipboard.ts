@@ -14,6 +14,8 @@ import {
   supportsLinuxClipboard,
 } from './linuxClipboardNative';
 
+import { isX11Clipboard } from './linuxX11Clipboard';
+import { gnomeClipboardReady } from './linuxGnomeClipboard';
 import {
   CLIPBOARD_IMAGE_BYTES as IMAGE_BYTES,
   CLIPBOARD_IMAGE_PIXELS as IMAGE_PIXELS,
@@ -30,7 +32,6 @@ function checkImageSize(width: number, height: number): void {
     throw new Error('CLIPBOARD_TOO_LONG');
 }
 
-/** Bound native encoding before PNG allocation, and Base64/hash copies afterwards. */
 function clipboardPng(image: Electron.NativeImage): Buffer {
   if (image.isEmpty()) return Buffer.alloc(0);
   const size = image.getSize(1);
@@ -55,18 +56,29 @@ function incomingPng(encoded: string): Buffer {
   return bytes;
 }
 
-/** Explicit selection/text transfer. No background sync, logging or persistence. */
+const windowsFileFormat = /^(?:CF_HDROP|FileGroupDescriptorW?|FileContents|FileNameW?|FileDrop|Shell IDList Array)$/i;
+
+function hasFileClipboardFormat(types: readonly string[]): boolean {
+  return types.some(type => windowsFileFormat.test(type) ||
+    /file-url|filenames|hdrop|filecontents|filegroupdescriptor|uri-list/i.test(type));
+}
+
+function checkInputAck(result: boolean | void, check: () => void): void {
+  check();
+  if (result !== true) throw new Error('DESKTOP_INPUT_UNAVAILABLE');
+}
+
 export async function transferDesktopClipboard(
   action: 'copy' | 'paste',
   text: string | undefined,
   isCurrent: () => boolean,
-  input: (events: DesktopInput[]) => void,
+  input: (events: DesktopInput[]) => void | Promise<boolean>,
 ): Promise<string | void> {
   const check = () => {
     if (!isCurrent()) throw new Error('DESKTOP_LEASE_EXPIRED');
   };
   check();
-  input([{ kind: 'release' }]);
+  const released = input([{ kind: 'release' }]);
   if (action === 'copy') {
     const selected = await readDesktopSelection();
     check();
@@ -75,9 +87,6 @@ export async function transferDesktopClipboard(
       else clipboard.writeText(selected);
       return selected;
     }
-    // Only a confirmed empty selection opts into the computer clipboard.
-    // Permission errors, unsupported selection APIs and oversized selections
-    // remain errors rather than silently returning unrelated clipboard text.
     const before = await readDesktopClipboardVersion();
     check();
     const existing = supportsLinuxClipboard()
@@ -90,7 +99,8 @@ export async function transferDesktopClipboard(
     if (before !== after) throw new Error('DESKTOP_CLIPBOARD_CHANGED');
     return existing;
   }
-  await readDesktopClipboardVersion(); // Refuse secure/locked desktop clipboard access.
+  checkInputAck(await released, check);
+  await readDesktopClipboardVersion();
   check();
   if (!text || text.length > REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS)
     throw new Error('DESKTOP_CLIPBOARD_INVALID');
@@ -101,29 +111,24 @@ export async function transferDesktopClipboard(
     : clipboard.readText();
   check();
   if (writtenText !== text) throw new Error('DESKTOP_CLIPBOARD_WRITE_FAILED');
-  const modifier = process.platform === 'darwin' ? 'MetaLeft' : 'ControlLeft';
-  input([
-    { kind: 'release' },
-    { kind: 'key', code: modifier, down: true },
-    { kind: 'key', code: 'KeyV', down: true },
-    { kind: 'key', code: 'KeyV', down: false },
-    { kind: 'key', code: modifier, down: false },
-  ]);
+  checkInputAck(await input(clipboardPasteShortcut()), check);
 }
 
-/** Portable formats are written together so HTML/image alternatives survive. */
 export async function transferDesktopClipboardContent(
   action: 'copy' | 'paste',
   content: RemoteClipboardContent | undefined,
   isCurrent: () => boolean,
-  input: (events: DesktopInput[]) => void,
+  input: (events: DesktopInput[]) => void | Promise<boolean>,
   options?: { sync?: boolean; version?: string },
 ): Promise<RemoteClipboardContent | { version: string } | void> {
   const check = () => {
     if (!isCurrent()) throw new Error('DESKTOP_LEASE_EXPIRED');
   };
   check();
-  if (!options?.sync) input([{ kind: 'release' }]);
+  if (!options?.sync) {
+    const released = input([{ kind: 'release' }]);
+    if (action === 'paste') checkInputAck(await released, check);
+  }
   if (action === 'copy') {
     const selected = options?.sync ? null : await readDesktopSelection(true);
     check();
@@ -135,16 +140,11 @@ export async function transferDesktopClipboardContent(
     const linux = supportsLinuxClipboard() ? await readLinuxClipboardSnapshot() : null;
     check();
     const formats = linux?.formats ?? clipboard.availableFormats();
-    // A file-backed image may also expose a portable bitmap. Never read the
-    // file flavor or dereference its path; a file alone remains unsupported.
-    const fileBacked = formats.some((format) =>
-      /file-url|filenames|hdrop|filecontents|filegroupdescriptor|uri-list/i.test(format),
-    );
+    const fileBacked = hasFileClipboardFormat(formats);
     const image = linux ? nativeImage.createEmpty() : clipboard.readImage();
     if (fileBacked && image.isEmpty() && !linux?.content.png)
       throw new Error('CLIPBOARD_UNSUPPORTED');
     const snapshot: RemoteClipboardContent = { ...linux?.content };
-    // File-manager text/HTML can be a local path rather than image content.
     const text = fileBacked ? '' : linux ? linux.content.text : clipboard.readText();
     const html = fileBacked ? '' : linux ? linux.content.html : clipboard.readHTML();
     const rtf = fileBacked ? '' : linux ? linux.content.rtf : clipboard.readRTF();
@@ -182,7 +182,10 @@ export async function transferDesktopClipboardContent(
       (value.text || value.url || undefined) !== actual.text ||
       value.html !== actual.html ||
       value.rtf !== actual.rtf ||
-      value.png !== actual.png
+      (isX11Clipboard() && value.png && actual.png
+        ? !clipboardPng(nativeImage.createFromBuffer(incomingPng(value.png)))
+          .equals(clipboardPng(nativeImage.createFromBuffer(incomingPng(actual.png))))
+        : value.png !== actual.png)
     )
       throw new Error('DESKTOP_CLIPBOARD_WRITE_FAILED');
     if (options?.sync) {
@@ -194,15 +197,18 @@ export async function transferDesktopClipboardContent(
       return { version };
     }
   } else {
+    const text = value.text || value.url;
     clipboard.write({
-      ...(value.text || value.url ? { text: value.text || value.url } : {}),
+      ...(text ? { text } : {}),
       ...(value.html ? { html: value.html } : {}),
       ...(value.rtf ? { rtf: value.rtf } : {}),
       ...(image ? { image } : {}),
     });
     if (
       (image && clipboard.readImage().isEmpty()) ||
-      (value.text && clipboard.readText() !== value.text)
+      (text && clipboard.readText() !== text) ||
+      (value.html && !clipboard.readHTML()) ||
+      (value.rtf && !clipboard.readRTF())
     )
       throw new Error('DESKTOP_CLIPBOARD_WRITE_FAILED');
     check();
@@ -226,12 +232,22 @@ export async function transferDesktopClipboardContent(
       return { version };
     }
   }
-  const modifier = process.platform === 'darwin' ? 'MetaLeft' : 'ControlLeft';
-  input([
+  checkInputAck(await input(clipboardPasteShortcut()), check);
+}
+
+function clipboardPasteShortcut(): DesktopInput[] {
+  const shiftInsert = isX11Clipboard() || gnomeClipboardReady();
+  const modifier = shiftInsert
+    ? 'ShiftLeft'
+    : process.platform === 'darwin'
+      ? 'MetaLeft'
+      : 'ControlLeft';
+  const key = shiftInsert ? 'Insert' : 'KeyV';
+  return [
     { kind: 'release' },
     { kind: 'key', code: modifier, down: true },
-    { kind: 'key', code: 'KeyV', down: true },
-    { kind: 'key', code: 'KeyV', down: false },
+    { kind: 'key', code: key, down: true },
+    { kind: 'key', code: key, down: false },
     { kind: 'key', code: modifier, down: false },
-  ]);
+  ];
 }

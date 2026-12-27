@@ -15,6 +15,9 @@ const h = vi.hoisted(() => ({
   hyprland: false,
   linuxInput: false,
   x11: false,
+  x11Clipboard: false,
+  gnomeClipboard: false,
+  stopGnomeClipboard: vi.fn(),
   x11Capture: false,
   gnome: false,
   gnomeCapture: false,
@@ -82,6 +85,13 @@ vi.mock('../linuxInput', () => ({
 }));
 vi.mock('../linuxX11Modes', () => ({
   linuxX11Modes: { available: vi.fn(async () => false) },
+}));
+vi.mock('../linuxX11Clipboard', () => ({
+  supportsX11Clipboard: async () => h.x11Clipboard,
+}));
+vi.mock('../linuxGnomeClipboard', () => ({
+  readGnomeClipboardSupport: async () => h.gnomeClipboard,
+  stopGnomeClipboard: h.stopGnomeClipboard,
 }));
 vi.mock('../gnomeDesktop', () => ({
   gnomeDesktopReady: () => h.gnome && h.gnomeCapture,
@@ -339,6 +349,8 @@ beforeEach(() => {
   h.linuxInput = false;
   h.linuxAudio = false;
   h.x11 = h.x11Capture = h.gnome = h.gnomeCapture = false;
+  h.x11Clipboard = h.gnomeClipboard = false;
+  h.stopGnomeClipboard.mockReset();
   h.gnomeMonitors.mockClear();
   h.x11Display.mockClear();
   h.supportsLinuxAudio.mockReset().mockImplementation(() => h.linuxAudio);
@@ -2260,4 +2272,107 @@ it('keeps pure Portal Wayland without system audio, PipeWire capture, or loopbac
   } finally {
     Object.defineProperty(process, 'platform', { value: platform });
   }
+});
+
+it('advertises and starts X11 input while retaining the local opt-in', async () => {
+  const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  try {
+    h.wayland = h.hyprland = false;
+    h.x11 = h.linuxInput = true;
+    const settings = await import('../../device-link/settings-store');
+    const { screen } = await import('electron');
+    vi.spyOn(screen, 'getAllDisplays').mockReturnValue([
+      { id: 1, size: { width: 800, height: 600 }, bounds: { x: 0, y: 0, width: 800, height: 600 } },
+    ] as any);
+    const config = { remoteDesktopEnabled: true, remoteControlEnabled: true };
+    vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue(config as any);
+    expect((await h.deps.capabilities()).canControl).toBe(true);
+    h.startInput.mockClear();
+    await h.deps.startInput('1');
+    expect(h.startInput).toHaveBeenCalledExactlyOnceWith('1');
+    config.remoteDesktopEnabled = false;
+    expect((await h.deps.capabilities()).canControl).toBe(false);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
+});
+
+it('keeps GNOME view-only until the verified helper is available and preserves the local opt-in', async () => {
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  h.wayland = h.gnome = h.gnomeCapture = true;
+  const settings = await import('../../device-link/settings-store');
+  const config = { remoteDesktopEnabled: true, remoteControlEnabled: true };
+  vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue(config as any);
+  expect((await h.deps.capabilities()).canControl).toBe(false);
+  h.startInput.mockClear();
+  await expect(h.deps.startInput('gnome:eDP-1')).rejects.toThrow('DESKTOP_INPUT_UNSUPPORTED');
+  expect(h.startInput).not.toHaveBeenCalled();
+  h.linuxInput = true;
+  expect((await h.deps.capabilities()).canControl).toBe(true);
+  await h.deps.startInput('gnome:eDP-1');
+  expect(h.startInput).toHaveBeenCalledExactlyOnceWith('gnome:eDP-1');
+  config.remoteControlEnabled = false;
+  expect((await h.deps.capabilities()).canControl).toBe(false);
+});
+
+it.each([
+  { mode: 'x11', wayland: false, gnome: false, x11Clip: true, gnomeClip: false, expected: true },
+  { mode: 'gnome-wayland', wayland: true, gnome: true, x11Clip: false, gnomeClip: true, expected: true },
+  { mode: 'portal-wayland', wayland: true, gnome: false, x11Clip: false, gnomeClip: true, expected: false },
+])(
+  'advertises Linux clipboard capabilities on $mode: $expected',
+  async ({ wayland, gnome, x11Clip, gnomeClip, expected }) => {
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      h.wayland = wayland;
+      h.hyprland = false;
+      h.gnome = gnome;
+      h.gnomeCapture = gnome;
+      h.x11Clipboard = x11Clip;
+      h.gnomeClipboard = gnomeClip;
+      const settings = await import('../../device-link/settings-store');
+      const { screen } = await import('electron');
+      vi.spyOn(screen, 'getAllDisplays').mockReturnValue([
+        { id: 1, size: { width: 1600, height: 1000 }, bounds: { x: 0, y: 0, width: 1600, height: 1000 } },
+      ] as unknown as Electron.Display[]);
+      const config = {
+        remoteDesktopEnabled: true,
+        remoteControlEnabled: true,
+      } as ReturnType<typeof settings.readDeviceLinkSettings>;
+      vi.spyOn(settings, 'readDeviceLinkSettings').mockReturnValue(config);
+      expect(await h.deps.capabilities()).toMatchObject({
+        clipboardContent: expected,
+        clipboardSync: expected,
+        clipboardInline: expected,
+        clipboardText: expected,
+      });
+      config.remoteDesktopEnabled = false;
+      expect(await h.deps.capabilities()).toMatchObject({
+        clipboardContent: false,
+        clipboardSync: false,
+        clipboardInline: false,
+        clipboardText: false,
+      });
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+  },
+);
+
+it('retires the GNOME clipboard helper on lock and disconnect', () => {
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  h.wayland = h.gnome = h.gnomeCapture = h.gnomeClipboard = true;
+  h.powerHandlers.get('lock-screen')!();
+  expect(h.stopGnomeClipboard).toHaveBeenCalledOnce();
+  h.controllerState = { peer: 'phone', controlling: true };
+  try {
+    h.deps.changed();
+    expect(h.stopGnomeClipboard).toHaveBeenCalledOnce();
+  } finally {
+    h.controllerState = null;
+    h.deps.changed();
+  }
+  expect(h.stopGnomeClipboard).toHaveBeenCalledTimes(2);
 });

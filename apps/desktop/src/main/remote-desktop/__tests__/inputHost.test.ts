@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { screen } from 'electron';
+import { x11InputGeometry, isX11Desktop, readLinuxDesktopInputSupport } from '../linuxInput';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DesktopInputHost } from '../inputHost';
@@ -8,6 +10,7 @@ import { openWindowsDesktopConnection, readWindowsDesktopSupport } from '../wind
 const platform = process.platform;
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   Object.defineProperty(process, 'platform', { value: platform });
 });
 const flush = async () => {
@@ -25,7 +28,7 @@ vi.mock('node:child_process', async (original) => {
 vi.mock('electron', () => ({
   app: { isPackaged: true },
   screen: {
-    getAllDisplays: () => [{ id: 1, bounds: { x: 0, y: 0, width: 100, height: 100 } }],
+    getAllDisplays: () => [{ id: 1, scaleFactor: 1, bounds: { x: 0, y: 0, width: 100, height: 100 } }],
     dipToScreenPoint: (point: unknown) => point,
     getCursorScreenPoint: () => cursor,
   },
@@ -784,4 +787,253 @@ describe('代输入 window input', () => {
     }
     expect(spawn).not.toHaveBeenCalled();
   });
+});
+
+it('starts an X11 helper with monitor geometry and releases held keys on teardown', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('DISPLAY', ':test');
+  vi.stubEnv('XDG_SESSION_TYPE', 'x11');
+  vi.stubEnv('WAYLAND_DISPLAY', '');
+  const c = childProcess();
+  const spawn = vi.fn(() => {
+    queueMicrotask(() => c.child.stdout.emit('data', Buffer.from('ready\n')));
+    return c.typed;
+  });
+  const host = new DesktopInputHost(vi.fn(), {
+    platform: 'linux',
+    resolveBinary: async () => '/test/input',
+    spawn,
+  });
+  try {
+    await host.start('1');
+    expect(spawn).toHaveBeenCalledWith('/test/input', ['--x11', '0', '0', '100', '100']);
+    const events = [{ kind: 'button' as const, x: 1, y: 0, button: 0 as const, down: true }];
+    const delivered = host.input(events);
+    await flush();
+    expect(c.child.stdin.write.mock.calls[0][0]).toBe(JSON.stringify(events) + '\n');
+    c.child.stdout.emit('data', Buffer.from('ok\n'));
+    await expect(delivered).resolves.toBe(true);
+    const releasing = host.release();
+    expect(c.child.stdin.end).toHaveBeenCalledWith('[{"kind":"release"}]\n');
+    c.exit();
+    await releasing;
+  } finally {
+    host.stop();
+    c.exit();
+  }
+});
+
+it('starts the GNOME helper for one connector and forwards normalized points', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('XDG_SESSION_TYPE', 'wayland');
+  vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0');
+  const c = childProcess();
+  const spawn = vi.fn(() => {
+    queueMicrotask(() => c.child.stdout.emit('data', Buffer.from('ready\n')));
+    return c.typed;
+  });
+  const host = new DesktopInputHost(vi.fn(), {
+    platform: 'linux',
+    resolveBinary: async () => '/test/input',
+    spawn,
+  });
+  try {
+    await expect(host.start('gnome:../DP-1')).rejects.toThrow('DESKTOP_DISPLAY_MISSING');
+    expect(spawn).not.toHaveBeenCalled();
+    await host.start('gnome:DP-1');
+    expect(spawn).toHaveBeenCalledWith('/test/input', ['--gnome', 'DP-1']);
+    const events = [{ kind: 'move' as const, x: 0.25, y: 0.75 }];
+    host.input(events);
+    await flush();
+    expect(c.child.stdin.write.mock.calls[0][0]).toBe(JSON.stringify(events) + '\n');
+  } finally {
+    host.stop();
+    c.exit();
+  }
+});
+
+it('maps an X11 display from scaled desktop coordinates and rejects ambiguous layouts', () => {
+  const left = { id: 1, scaleFactor: 2, bounds: { x: -100, y: 0, width: 100, height: 80 } };
+  const right = { id: 2, scaleFactor: 2, bounds: { x: 0, y: 0, width: 120, height: 100 } };
+  expect(x11InputGeometry([left, right], '2')).toEqual(['200', '0', '240', '200']);
+  expect(() => x11InputGeometry([left, right], '3')).toThrow('DESKTOP_DISPLAY_MISSING');
+  expect(() => x11InputGeometry([left, { ...right, scaleFactor: 1 }], '2')).toThrow(
+    'DESKTOP_INPUT_UNSUPPORTED',
+  );
+  vi.stubEnv('DISPLAY', ':1');
+  vi.stubEnv('XDG_SESSION_TYPE', 'wayland');
+  expect(isX11Desktop('linux')).toBe(false);
+});
+
+it('streams a full X11 paste with one code point per acknowledged command', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('DISPLAY', ':test');
+  vi.stubEnv('XDG_SESSION_TYPE', 'x11');
+  vi.stubEnv('WAYLAND_DISPLAY', '');
+  const c = childProcess();
+  const failure = vi.fn();
+  const host = new DesktopInputHost(failure, {
+    platform: 'linux', resolveBinary: async () => '/test/input',
+    spawn: () => {
+      queueMicrotask(() => c.child.stdout.emit('data', Buffer.from('ready\n')));
+      return c.typed;
+    },
+  });
+  try {
+    await host.start('1');
+    const text = '中🙂'.repeat(2048);
+    host.input([{ kind: 'text', text }]);
+    await flush();
+    expect(c.child.stdin.write).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(c.child.stdin.write.mock.calls[0][0])).toEqual([{ kind: 'text-check', text }]);
+    c.child.stdout.emit('data', Buffer.from('ok\n'));
+    for (const [i, char] of Array.from(text).entries()) {
+      await flush();
+      expect(c.child.stdin.write).toHaveBeenCalledTimes(i + 2);
+      expect(JSON.parse(c.child.stdin.write.mock.calls[i + 1][0])).toEqual([{ kind: 'text', text: char }]);
+      c.child.stdout.emit('data', Buffer.from('ok\n'));
+    }
+    await flush();
+    expect(failure).not.toHaveBeenCalled();
+  } finally {
+    host.stop(); c.exit();
+  }
+});
+
+it('does not send the supported prefix when whole X11 text preflight is refused', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('DISPLAY', ':test');
+  vi.stubEnv('XDG_SESSION_TYPE', 'x11');
+  vi.stubEnv('WAYLAND_DISPLAY', '');
+  const c = childProcess();
+  let host: DesktopInputHost;
+  const failure = vi.fn(() => host.stop());
+  host = new DesktopInputHost(failure, {
+    platform: 'linux', resolveBinary: async () => '/test/input',
+    spawn: () => {
+      queueMicrotask(() => c.child.stdout.emit('data', Buffer.from('ready\n')));
+      return c.typed;
+    },
+  });
+  try {
+    await host.start('1');
+    host.input([{ kind: 'text', text: 'a中' }]);
+    await flush();
+    expect(JSON.parse(c.child.stdin.write.mock.calls[0][0])).toEqual([{ kind: 'text-check', text: 'a中' }]);
+    c.exit();
+    await flush();
+    expect(c.child.stdin.write).toHaveBeenCalledTimes(1);
+    expect(failure).toHaveBeenCalled();
+  } finally { host.stop(); c.exit(); }
+});
+
+it('drops queued X11 input if monitor geometry changes while an earlier batch is pending', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('DISPLAY', ':test');
+  vi.stubEnv('XDG_SESSION_TYPE', 'x11');
+  vi.stubEnv('WAYLAND_DISPLAY', '');
+  const c = childProcess();
+  const failure = vi.fn();
+  const display = { id: 1, scaleFactor: 1, bounds: { x: 0, y: 0, width: 100, height: 100 } };
+  const query = vi.spyOn(screen, 'getAllDisplays').mockReturnValue([display] as any);
+  const host = new DesktopInputHost(failure, {
+    platform: 'linux',
+    resolveBinary: async () => '/test/input',
+    spawn: () => {
+      queueMicrotask(() => c.child.stdout.emit('data', Buffer.from('ready\n')));
+      return c.typed;
+    },
+  });
+  try {
+    await host.start('1');
+    host.input([{ kind: 'move', x: 0, y: 0 }]);
+    await flush();
+    host.input([{ kind: 'button', button: 0, down: true, x: 1, y: 1 }]);
+    display.bounds.width = 200;
+    c.child.stdout.emit('data', Buffer.from('ok\n'));
+    await flush();
+    expect(c.child.stdin.write).toHaveBeenCalledTimes(1);
+    expect(failure).toHaveBeenCalledOnce();
+  } finally {
+    host.stop();
+    c.exit();
+    query.mockRestore();
+  }
+});
+
+it('starts an X11 input helper on mixed-DPI monitors using RandR physical pixels and drops queued input on layout change', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('DISPLAY', ':test');
+  vi.stubEnv('XDG_SESSION_TYPE', 'x11');
+  vi.stubEnv('WAYLAND_DISPLAY', '');
+  const { linuxX11Modes } = await import('../linuxX11Modes');
+  const readOutputs = vi.spyOn(linuxX11Modes, 'readOutputs').mockResolvedValue([
+    { name: 'HDMI-1', primary: false, normal: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+    { name: 'DP-1', primary: true, normal: true, bounds: { x: 1920, y: 0, width: 3840, height: 2160 } },
+  ]);
+  const displays = [
+    { id: 1, scaleFactor: 1, bounds: { x: -1920, y: 0, width: 1920, height: 1080 } },
+    { id: 2, scaleFactor: 2, bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+  ];
+  const query = vi.spyOn(screen, 'getAllDisplays').mockReturnValue(displays as any);
+  const c = childProcess();
+  const failure = vi.fn();
+  const spawn = vi.fn(() => {
+    queueMicrotask(() => c.child.stdout.emit('data', Buffer.from('ready\n')));
+    return c.typed;
+  });
+  const host = new DesktopInputHost(failure, {
+    platform: 'linux',
+    resolveBinary: async () => '/test/input',
+    spawn,
+  });
+  try {
+    await host.start('2');
+    expect(spawn).toHaveBeenCalledWith('/test/input', ['--x11', '1920', '0', '3840', '2160']);
+    host.input([{ kind: 'move', x: 0.5, y: 0.5 }]);
+    await flush();
+    host.input([{ kind: 'button', button: 0, down: true, x: 0.5, y: 0.5 }]);
+    displays[0].bounds.width = 1280;
+    c.child.stdout.emit('data', Buffer.from('ok\n'));
+    await flush();
+    expect(c.child.stdin.write).toHaveBeenCalledTimes(1);
+    expect(failure).toHaveBeenCalledOnce();
+    expect(readOutputs).toHaveBeenCalledOnce();
+  } finally {
+    host.stop();
+    c.exit();
+    query.mockRestore();
+    readOutputs.mockRestore();
+  }
+});
+
+it.each([
+  ['x11', false, ['--x11', '--check']],
+  ['wayland', true, ['--gnome', '--check']],
+  ['wayland', false, null],
+] as const)('probes a packaged Linux helper without starting a control session (%s, GNOME=%s)', async (session, gnome, args) => {
+  vi.stubGlobal('process', {
+    ...process,
+    platform: 'linux',
+    resourcesPath: '/fixture',
+    env: { DISPLAY: ':7', XDG_SESSION_TYPE: session },
+  });
+  try {
+    probe.mockReset().mockResolvedValue({ stdout: 'ready\n' });
+    expect(await readLinuxDesktopInputSupport(gnome)).toBe(Boolean(args));
+    if (!args) {
+      expect(probe).not.toHaveBeenCalled();
+      return;
+    }
+    expect(probe).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/[/\\]tools[/\\]remote-desktop[/\\]olume-linux-desktop-input$/),
+      args,
+      expect.objectContaining({ timeout: 3000 }),
+    );
+    probe.mockRejectedValueOnce(new Error('unsupported'));
+    expect(await readLinuxDesktopInputSupport(gnome)).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+    probe.mockReset();
+  }
 });

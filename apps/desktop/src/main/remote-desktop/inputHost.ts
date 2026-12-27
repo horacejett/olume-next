@@ -10,10 +10,13 @@ import type {
   RemoteDesktopDisplayMode,
 } from '@cindy/device-link';
 import { createLogger } from '../logger';
+import { encodeNativeJsonLine } from '../utils/nativeJson.js';
 import { holdSystemLockShortcut } from './systemLockShortcut';
 import { HumanDesktopInput } from './inputOwnership';
 import {
   isX11Desktop,
+  resolveX11InputGeometry,
+  x11LayoutSignature,
   resolveLinuxInputBinary,
   resolveX11PhysicalTarget,
   type X11DisplayLike,
@@ -268,6 +271,8 @@ export class DesktopInputHost {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private stopping: Promise<void> = Promise.resolve();
   private privacyPaused = false;
+  private x11Geometry: string[] | null = null;
+  private x11Layout: string | null = null;
   private linuxPoint: ((x: number, y: number) => { x: number; y: number }) | null = null;
   /** 代输入 live view: the helper confines input to this window and maps 0–1 fractions itself. */
   private window: { windowId: number; pid: number } | null = null;
@@ -304,8 +309,12 @@ export class DesktopInputHost {
         window.pid <= 0)
     )
       throw new Error('DESKTOP_INPUT_UNSUPPORTED');
+    const x11 = platform === 'linux' && isX11Desktop(platform);
+    const gnome = platform === 'linux' && !x11 && GNOME_DISPLAY.test(displayId);
     if (
       platform === 'linux' &&
+      !x11 &&
+      !gnome &&
       displayId !== WAYLAND_DISPLAY_ID &&
       !/^hyprland:[A-Za-z0-9_.-]{1,80}$/.test(displayId)
     )
@@ -319,7 +328,22 @@ export class DesktopInputHost {
     if (generation !== this.generation) throw new Error('DESKTOP_LEASE_EXPIRED');
     this.activity = new HumanDesktopInput();
     try {
-      if (platform === 'linux' && displayId !== WAYLAND_DISPLAY_ID) {
+      if (x11) {
+        const displays = screen.getAllDisplays();
+        const layout = x11LayoutSignature(displays);
+        const geometry = await resolveX11InputGeometry(displays, displayId, {
+          primaryDisplayId: screen.getPrimaryDisplay?.()?.id,
+        });
+        if (generation !== this.generation) throw new Error('DESKTOP_LEASE_EXPIRED');
+        if (x11LayoutSignature(screen.getAllDisplays()) !== layout)
+          throw new Error('DESKTOP_DISPLAY_MISSING');
+        this.x11Geometry = geometry;
+        this.x11Layout = layout;
+      } else {
+        this.x11Geometry = null;
+        this.x11Layout = null;
+      }
+      if (platform === 'linux' && !x11 && !gnome && displayId !== WAYLAND_DISPLAY_ID) {
         this.linuxPoint = linuxInputMapping(await linuxMonitors(), displayId);
         if (generation !== this.generation) throw new Error('DESKTOP_LEASE_EXPIRED');
       } else this.linuxPoint = null;
@@ -370,7 +394,11 @@ export class DesktopInputHost {
       if (generation !== this.generation) throw new Error('DESKTOP_LEASE_EXPIRED');
       const child = window
         ? this.runtime.spawn(binary, ['--window', String(window.windowId), String(window.pid)])
-        : this.runtime.spawn(binary);
+        : this.x11Geometry
+          ? this.runtime.spawn(binary, ['--x11', ...this.x11Geometry])
+          : gnome
+            ? this.runtime.spawn(binary, ['--gnome', displayId.slice('gnome:'.length)])
+            : this.runtime.spawn(binary);
       this.child = child;
       this.displayId = displayId;
       this.window = window ? { windowId: window.windowId, pid: window.pid } : null;
@@ -425,15 +453,18 @@ export class DesktopInputHost {
       throw error;
     }
   }
-  input(events: DesktopInput[]): void {
+  input(events: DesktopInput[]): void | Promise<boolean> {
     if (this.privacyPaused) return;
     if ((this.runtime.platform ?? process.platform) === 'linux') {
       if (!this.child) throw new Error('DESKTOP_INPUT_UNAVAILABLE');
+      this.checkX11Geometry();
       // Native text is paced for Wayland clients/IMEs. Bound each acknowledged
       // command so long phone pastes cannot exceed the helper heartbeat timeout.
       let pending: DesktopInput[] = [];
+      let delivered: Promise<boolean> | undefined;
       const flush = () => {
-        if (pending.length && this.child) this.write(pending, this.activity!.begin(pending));
+        if (pending.length && this.child)
+          delivered = this.write(pending, this.activity!.begin(pending));
         pending = [];
       };
       for (const event of events) {
@@ -447,18 +478,20 @@ export class DesktopInputHost {
         }
         flush();
         const chars = Array.from(event.text);
-        for (let i = 0; i < chars.length; i += 256) {
-          pending = [{ kind: 'text', text: chars.slice(i, i + 256).join('') }];
+        if (this.x11Geometry && chars.length)
+          this.write([{ kind: 'text-check', text: event.text }], this.activity!.begin([]));
+        for (let i = 0, chunk = this.x11Geometry ? 1 : 256; i < chars.length; i += chunk) {
+          pending = [{ kind: 'text', text: chars.slice(i, i + chunk).join('') }];
           flush();
         }
       }
       flush();
-      return; // Wayland's virtual pointer maps normalized coordinates to the output layout.
+      return delivered;
     }
     if (this.window) {
       // The helper places fractions on the window's live frame and drops what falls outside.
       if (!this.child) throw new Error('DESKTOP_INPUT_UNAVAILABLE');
-      if (events.length) this.write(events, this.activity!.begin(events));
+      if (events.length) return this.write(events, this.activity!.begin(events));
       return;
     }
     const display = screen.getAllDisplays().find((item) => String(item.id) === this.displayId);
@@ -476,31 +509,41 @@ export class DesktopInputHost {
       const mapped = process.platform === 'win32' ? screen.dipToScreenPoint(point) : point;
       return { ...event, ...mapped };
     });
-    this.write(
+    return this.write(
       native,
       batch,
       points,
       events.some((event) => event.kind === 'scroll'),
     );
   }
+  private checkX11Geometry(): void {
+    if (
+      this.x11Geometry &&
+      this.x11Layout &&
+      x11LayoutSignature(screen.getAllDisplays()) !== this.x11Layout
+    )
+      throw new Error('DESKTOP_DISPLAY_MISSING');
+  }
   private write(
     events: unknown[],
     batch?: { ready: Promise<void>; complete: () => void },
     points: { x: number; y: number }[] = [],
     wheel = false,
-  ): void {
+  ): Promise<boolean> {
     const child = this.child;
-    const line = `${JSON.stringify(events)}\n`;
+    const line = encodeNativeJsonLine(events);
     const connection = this.windows;
     const bytes = Buffer.byteLength(line);
-    if (this.queuedBytes + bytes > 32_768 || (!connection && (!child || child.stdin.destroyed))) {
+    const queueLimit = this.x11Geometry ? 262_144 : 32_768;
+    if (this.queuedBytes + bytes > queueLimit || (!connection && (!child || child.stdin.destroyed))) {
+      batch?.complete();
       this.onFailure();
-      return;
+      return Promise.resolve(false);
     }
     this.queuedBytes += bytes;
     const generation = this.generation;
     const send = async () => {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return false;
       this.writing = this.writing.then(async () => {
         if (generation !== this.generation) return;
         // Local-only windows must pass this batch's pointer through for as long as it is
@@ -512,6 +555,7 @@ export class DesktopInputHost {
             ? this.onPointer?.(wheel ? [screen.getCursorScreenPoint(), ...points] : points)
             : undefined;
         try {
+          this.checkX11Geometry();
           if (connection) {
             if ((await connection.request(line.slice(0, -1))) !== 'ok\n')
               throw new Error('DESKTOP_INPUT_UNAVAILABLE');
@@ -537,11 +581,13 @@ export class DesktopInputHost {
         }
       });
       await this.writing;
+      return generation === this.generation;
     };
     // Waiting for an Agent primitive must not hold up empty native heartbeats.
-    void (batch ? batch.ready.then(send) : send())
+    return (batch ? batch.ready.then(send) : send())
       .catch(() => {
         if (generation === this.generation) this.onFailure();
+        return false;
       })
       .finally(() => {
         batch?.complete();
@@ -581,6 +627,8 @@ export class DesktopInputHost {
     this.generation++;
     this.privacyPaused = false;
     this.window = null;
+    this.x11Geometry = null;
+    this.x11Layout = null;
     this.acknowledge?.(new Error('DESKTOP_LEASE_EXPIRED'));
     const windows = this.windows;
     const writing = this.writing;
