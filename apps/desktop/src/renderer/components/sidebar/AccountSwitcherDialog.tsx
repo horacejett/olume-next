@@ -7,6 +7,13 @@ import { useTranslation } from 'react-i18next';
 import { Spinner } from '@/components/ui/spinner';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Tip } from '@/components/ui/tooltip';
+import {
+  checkAccountLeave,
+  promptRunningTaskInterruption,
+  type AccountLeaveCheck,
+  type AccountLeaveIntent,
+} from '@/lib/accountLeaveNotice';
+import { extractIpcError, hostProfileHoldI18nKey } from '@/utils/ipcError';
 import { useAuth } from '@/contexts/AuthContext';
 import type { DesktopSavedAccount } from '@/lib/authService';
 import { toast } from '@/lib/toast';
@@ -92,39 +99,32 @@ export function AccountSwitcherDialog({
     };
   }, [listAccounts, open, syncAccounts, t]);
 
-  const confirmRunningTaskInterruption = async (): Promise<boolean> => {
-    // Lazy-load the task store only when the user requests an account boundary
-    // change. The dialog is mounted with the sidebar shell, while chat runtime is not.
-    const { makerChatStore } = await import('@/lib/makerChatStore');
-    const hasRunningTask = [...makerChatStore.getRunningSnapshot().values()].some(
-      (status) => status.isRunning,
-    );
-    if (!hasRunningTask) return true;
-    // Full app windows always provide the shared confirmation host. Standalone
-    // story/test mounts fail closed instead of changing accounts without consent.
-    if (!confirmDialog) return false;
-    return confirmDialog.confirm({
-      title: t('sidebar.accountSwitcher.runningTaskTitle'),
-      description: t('sidebar.accountSwitcher.runningTaskDescription'),
-      confirmText: t('sidebar.accountSwitcher.runningTaskConfirm'),
-      cancelText: t('logic.confirm.cancel'),
-      confirmVariant: 'destructive',
-    });
-  };
+  const confirmRunningTaskInterruption = async (): Promise<boolean> =>
+    confirmDialog ? promptRunningTaskInterruption(confirmDialog.confirm, t) : false;
+
+  const checkLocalLeave = (intent: AccountLeaveIntent): Promise<AccountLeaveCheck> =>
+    checkAccountLeave(confirmDialog?.confirm, t, intent);
 
   const handleSwitch = async (account: DesktopSavedAccount) => {
     if (account.isCurrent || switchingKey || addingAccount || !mutationAllowed) return;
     setSwitchingKey(account.accountKey);
 
     try {
-      if (!(await confirmRunningTaskInterruption())) return;
+      const localCheck = await checkLocalLeave('switch');
+      if (localCheck === 'cancelled') return;
 
-      // Main owns the account boundary: it stops and drains the outgoing runtime
-      // before committing the selected account, so this await is also the stop barrier.
-      await switchAccount(account.accountKey);
+      try {
+        await switchAccount(account.accountKey);
+      } catch (error) {
+        if (extractIpcError(error)?.code !== 'RUNNING_TURNS_CONFIRMATION_REQUIRED') throw error;
+        const confirmed = localCheck === 'confirmed' || (await confirmRunningTaskInterruption());
+        if (!confirmed) return;
+        await switchAccount(account.accountKey, { interruptConfirmed: true });
+      }
       onOpenChange(false);
-    } catch {
-      toast.error(t('sidebar.accountSwitcher.switchFailed'));
+    } catch (error) {
+      const holdKey = hostProfileHoldI18nKey(error);
+      toast.error(t(holdKey ?? 'sidebar.accountSwitcher.switchFailed'));
     } finally {
       setSwitchingKey(null);
     }
@@ -134,7 +134,7 @@ export function AccountSwitcherDialog({
     if (switchingKey || addingAccount || !mutationAllowed) return;
     setAddingAccount(true);
     try {
-      if (!(await confirmRunningTaskInterruption())) return;
+      if ((await checkLocalLeave('add-account')) === 'cancelled') return;
       onAddAccount();
     } catch {
       toast.error(t('sidebar.accountSwitcher.switchFailed'));

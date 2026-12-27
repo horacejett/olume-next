@@ -10256,6 +10256,13 @@
       "syncing": "Checking sign-in status…",
       "syncFailed": "Some account statuses could not be updated",
       "switchFailed": "Could not switch accounts. Sign in to that account again",
+      "scheduleTitle": "Switch accounts?",
+      "scheduleDescription_one": "{{count}} schedule in this account will pause and resume when you switch back.",
+      "scheduleDescription_other": "{{count}} schedules in this account will pause and resume when you switch back.",
+      "scheduleConfirm": "Switch",
+      "scheduleContinue": "Continue",
+      "runningTaskWithSchedulesDescription_one": "Sessions are currently running. Switching will stop them, and {{count}} schedule will pause until you switch back.",
+      "runningTaskWithSchedulesDescription_other": "Sessions are currently running. Switching will stop them, and {{count}} schedules will pause until you switch back.",
       "runningTaskTitle": "Stop running tasks and switch accounts?",
       "runningTaskDescription": "Tasks are currently running. Switching accounts will stop them first, and unfinished work will not continue.",
       "runningTaskConfirm": "Stop Tasks and Switch",
@@ -16905,6 +16912,9 @@
       "dingtalkBotDisconnectFailed": "Failed to unbind DingTalk bot"
     },
     "errors": {
+      "hostProfileInUseByDesktop": "This data is in use by the OLUME desktop app running on its own. Quit it, then send again.",
+      "hostProfileInUseByDesktopAtStart": "This data is in use by the OLUME desktop app running on its own, so the OLUME background service did not start. Quit that app, restart the OLUME background service, then reopen this OLUME window.",
+      "hostProfileInUseByDesktopRetry": "This data is in use by the OLUME desktop app running on its own, so this can’t be changed right now. Quit that app, then try again.",
       "openFileFailed": "Cannot open file in system",
       "emptyResponse": "The model returned no content. Try again. If the context is very long, switch models.",
       "turnFailed": "The task failed (the model returned no error detail) — please retry.",
@@ -16943,6 +16953,8 @@
       "dingtalkFieldsRequired": "Client ID and Client Secret are both required"
     },
     "confirm": {
+      "logoutScheduleDescription_one": "{{count}} schedule will pause and resume when you sign in again.",
+      "logoutScheduleDescription_other": "{{count}} schedules will pause and resume when you sign in again.",
       "logoutTitle": "Log out",
       "logoutDescription": "Log out of the current account?",
       "logoutConfirm": "Log out",

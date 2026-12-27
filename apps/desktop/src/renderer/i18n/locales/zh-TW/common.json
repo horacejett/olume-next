@@ -10223,6 +10223,13 @@
       "syncing": "正在檢查登入狀態…",
       "syncFailed": "部分帳號狀態暫時無法更新",
       "switchFailed": "切換失敗，請重新登入該帳號",
+      "scheduleTitle": "切換帳號？",
+      "scheduleDescription_one": "目前帳號的 {{count}} 個定時任務會暫停，切回後繼續。",
+      "scheduleDescription_other": "目前帳號的 {{count}} 個定時任務會暫停，切回後繼續。",
+      "scheduleConfirm": "切換",
+      "scheduleContinue": "繼續",
+      "runningTaskWithSchedulesDescription_one": "目前有任務正在執行，切換會中斷它們。{{count}} 個定時任務會暫停，切回後繼續。",
+      "runningTaskWithSchedulesDescription_other": "目前有任務正在執行，切換會中斷它們。{{count}} 個定時任務會暫停，切回後繼續。",
       "runningTaskTitle": "中斷任務並切換帳號？",
       "runningTaskDescription": "目前有任務正在執行。切換帳號會先中斷這些任務，未完成的執行不會繼續。",
       "runningTaskConfirm": "中斷任務並切換",
@@ -16829,6 +16836,9 @@
       "dingtalkBotDisconnectFailed": "釘釘機器人解綁失敗"
     },
     "errors": {
+      "hostProfileInUseByDesktop": "這份資料正被單獨執行的 OLUME 電腦端使用。請先結束它，再傳送。",
+      "hostProfileInUseByDesktopAtStart": "這份資料正被單獨執行的 OLUME 電腦端使用，OLUME 後台服務沒有啟動。請先結束它，重新啟動 OLUME 後台服務，然後重新開啟目前這個 OLUME 視窗。",
+      "hostProfileInUseByDesktopRetry": "這份資料正被單獨執行的 OLUME 電腦端使用，暫時不能修改。請先結束它，再試一次。",
       "openFileFailed": "無法在系統中開啟檔案",
       "emptyResponse": "模型沒有返回內容。請重試。上下文很長時，也可以換一個模型。",
       "turnFailed": "任務執行失敗（模型未返回錯誤詳情），請重試。",
@@ -16867,6 +16877,8 @@
       "dingtalkFieldsRequired": "Client ID 和 Client Secret 都需要填寫"
     },
     "confirm": {
+      "logoutScheduleDescription_one": "{{count}} 個定時任務會暫停，重新登入後繼續。",
+      "logoutScheduleDescription_other": "{{count}} 個定時任務會暫停，重新登入後繼續。",
       "logoutTitle": "退出登入",
       "logoutDescription": "確定要退出目前帳號嗎？",
       "logoutConfirm": "退出",

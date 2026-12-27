@@ -13,6 +13,13 @@ import {
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import {
+  checkAccountLeave,
+  promptRunningTaskInterruption,
+  type AccountLeaveCheck,
+  type AccountLeaveIntent,
+} from '@/lib/accountLeaveNotice';
+import { extractIpcError, hostProfileHoldI18nKey } from '@/utils/ipcError';
 import { useAuth } from '@/contexts/AuthContext';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { useUpdateStatus } from '@/hooks/useUpdateStatus';
@@ -157,7 +164,7 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
     if (addingAccount) return;
     setAddingAccount(true);
     try {
-      if (!(await confirmRunningTaskInterruption())) return;
+      if ((await checkLocalLeave('add-account')) === 'cancelled') return;
       await navigate('/add-account', {
         state: { returnTo: `${location.pathname}${location.search}` },
       });
@@ -196,21 +203,11 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
     }
   };
 
-  const confirmRunningTaskInterruption = async (): Promise<boolean> => {
-    const { makerChatStore } = await import('@/lib/makerChatStore');
-    const hasRunningTask = [...makerChatStore.getRunningSnapshot().values()].some(
-      (status) => status.isRunning,
-    );
-    if (!hasRunningTask) return true;
-    if (!confirmDialog) return false;
-    return confirmDialog.confirm({
-      title: t('sidebar.accountSwitcher.runningTaskTitle'),
-      description: t('sidebar.accountSwitcher.runningTaskDescription'),
-      confirmText: t('sidebar.accountSwitcher.runningTaskConfirm'),
-      cancelText: t('logic.confirm.cancel'),
-      confirmVariant: 'destructive',
-    });
-  };
+  const confirmRunningTaskInterruption = async (): Promise<boolean> =>
+    confirmDialog ? promptRunningTaskInterruption(confirmDialog.confirm, t) : false;
+
+  const checkLocalLeave = (intent: AccountLeaveIntent): Promise<AccountLeaveCheck> =>
+    checkAccountLeave(confirmDialog?.confirm, t, intent);
 
   const switchSavedAccount = async (account: DesktopSavedAccount) => {
     if (
@@ -223,12 +220,25 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
     setSwitchingAccountKey(account.accountKey);
     let progressToast: string | undefined;
     try {
-      if (!(await confirmRunningTaskInterruption())) return;
-      // The menu closes on selection; keep progress visible outside it.
+      const localCheck = await checkLocalLeave('switch');
+      if (localCheck === 'cancelled') return;
       progressToast = toast.loading(t('sidebar.accountSwitcher.switching'));
-      await switchAccount(account.accountKey);
-    } catch {
-      toast.error(t('sidebar.accountSwitcher.switchFailed'));
+      try {
+        await switchAccount(account.accountKey);
+      } catch (error) {
+        if (extractIpcError(error)?.code !== 'RUNNING_TURNS_CONFIRMATION_REQUIRED') throw error;
+        if (progressToast) {
+          toast.dismiss(progressToast);
+          progressToast = undefined;
+        }
+        const confirmed = localCheck === 'confirmed' || (await confirmRunningTaskInterruption());
+        if (!confirmed) return;
+        progressToast = toast.loading(t('sidebar.accountSwitcher.switching'));
+        await switchAccount(account.accountKey, { interruptConfirmed: true });
+      }
+    } catch (error) {
+      const holdKey = hostProfileHoldI18nKey(error);
+      toast.error(t(holdKey ?? 'sidebar.accountSwitcher.switchFailed'));
     } finally {
       if (progressToast) toast.dismiss(progressToast);
       setSwitchingAccountKey(null);
