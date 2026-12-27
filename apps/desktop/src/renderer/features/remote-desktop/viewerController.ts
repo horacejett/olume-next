@@ -307,6 +307,8 @@ export class DesktopViewerController {
       lease &&
       this.streaming &&
       this.state.caps?.channelRequests === true &&
+      (request.op !== 'heartbeat' || this.state.caps.signalingContinuity === true) &&
+      (request.op !== 'switchDisplay' || this.state.caps.multiDisplay === true) &&
       isRemoteDesktopChannelRequest(request) &&
       'lease' in request &&
       request.lease === lease.lease

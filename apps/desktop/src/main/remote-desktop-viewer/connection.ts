@@ -538,6 +538,8 @@ export class RemoteViewerConnection {
     if (
       !this.deps.channel ||
       this.caps?.channelRequests !== true ||
+      (request.op === 'heartbeat' && this.caps.signalingContinuity !== true) ||
+      (request.op === 'switchDisplay' && this.caps.multiDisplay !== true) ||
       !('lease' in request) ||
       request.lease !== this.lease ||
       !isRemoteDesktopChannelRequest(request)
