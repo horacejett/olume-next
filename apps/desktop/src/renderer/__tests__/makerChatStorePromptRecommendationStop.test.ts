@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { hasComposerPlanObscuringPrompt, isPlanTurnWorking } from '@/features/cc-agent/lib/planTurnActivity';
+
 import {
   EMPTY_SESSION_STATE,
   handleStreamEvent,
@@ -39,6 +41,53 @@ describe('prompt recommendation cross-window Stop projection', () => {
     expect(doneState(false, {}).turnStoppedByUser).toBe(false);
     expect(doneState(true, {}).turnStoppedByUser).toBe(true);
   });
+});
+
+describe('todo plan turn activity', () => {
+  const running = { ...EMPTY_SESSION_STATE, isStreaming: true };
+  const question = (data: { delivery?: 'async'; isBlocking?: boolean } = {}) =>
+    handleStreamEvent(running, {
+      sessionId: 'session-1',
+      persistId: 'question-1',
+      source: 'codex',
+      type: 'ask_user_question',
+      data: {
+        requestId: 'question-1',
+        questions: [{ id: 'scope', header: 'Scope', question: 'Which report?', multiSelect: false }],
+        ...data,
+      },
+    });
+
+  it('stops animating for a blocking question even though the turn is still open', () => {
+    const waiting = question();
+    expect(waiting.isStreaming).toBe(true);
+    expect(isPlanTurnWorking(running)).toBe(true);
+    expect(isPlanTurnWorking(waiting)).toBe(false);
+    expect(hasComposerPlanObscuringPrompt(waiting)).toBe(true);
+  });
+
+  it.each([{ delivery: 'async' }, { isBlocking: false }] as const)(
+    'keeps animating for a nonblocking question (%j)',
+    (data) => {
+      const pending = question(data);
+      expect(isPlanTurnWorking(pending)).toBe(true);
+      expect(hasComposerPlanObscuringPrompt(pending)).toBe(false);
+    },
+  );
+
+  it('pauses immediately after Stop, before the terminal event arrives', () => {
+    expect(isPlanTurnWorking({ ...running, turnStoppedByUser: true })).toBe(false);
+  });
+
+  it.each([['completed', {}], ['stopped', { cancelled: true }]] as const)(
+    'stays still after the turn is %s',
+    (_outcome, data) => {
+      const settled = handleStreamEvent(running, {
+        sessionId: 'session-1', source: 'claude-code', type: 'done', data,
+      });
+      expect(isPlanTurnWorking(settled)).toBe(false);
+    },
+  );
 });
 
 describe('group lane terminal attribution', () => {

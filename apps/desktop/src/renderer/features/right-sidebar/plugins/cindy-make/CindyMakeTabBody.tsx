@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { MessageStream } from '@/components/chat/MessageStream';
+import { isPlanTurnWorking } from '@/features/cc-agent/lib/planTurnActivity';
 import { makerChatStore } from '@/lib/makerChatStore';
 import { CindyMakePreflightDialog } from '@/components/cindy-make/CindyMakePreflightDialog';
 import type { TabKindBodyProps } from '../../types';
@@ -61,6 +62,7 @@ export function CindyMakeTabBody({ ctx }: TabKindBodyProps<CindyMakeState>) {
           messages={chat.messages}
           historyLoaded={chat.historyLoaded}
           isSessionStreaming={chat.isStreaming}
+          isPlanTurnWorking={isPlanTurnWorking(chat)}
           onLoadMore={(automatic) => makerChatStore.loadOlderMessages(ctx.sessionId, automatic)}
           isLoadingMore={chat.isLoadingMore}
           hasMoreMessages={chat.hasMoreMessages}

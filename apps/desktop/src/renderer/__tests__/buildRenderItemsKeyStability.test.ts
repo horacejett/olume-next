@@ -1155,6 +1155,17 @@ describe('buildRenderItems — key stability', () => {
     expect(plan.todos.map((todo) => todo.content)).toEqual(['Inspect state', 'Patch renderer']);
   });
 
+  it('preserves a terminal seal when an open plan becomes an inline card', () => {
+    const row = mkTool('plan', 'update_plan', {
+      plan: [
+        { step: 'Inspect state', status: 'in_progress' },
+        { step: 'Patch renderer', status: 'pending' },
+      ],
+    });
+    const { items } = buildRenderItems([mkUser('u1'), { ...row, terminalPlanSnapshot: true }]);
+    expect(items.find((item) => item.type === 'agent_plan')).toMatchObject({ sealed: true });
+  });
+
   it('updates one logical plan card at the latest row while keeping its first key', () => {
     const first = mkTool('plan1', 'update_plan', {
       plan: [

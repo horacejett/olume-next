@@ -440,7 +440,7 @@ import { collectAssistantTurnUsageDetails } from '@/lib/userTurnUsage';
 import type { TurnUsageDetails } from '../../../shared/turnUsageDetails';
 import { hasReviewableTurnChanges, type TurnChangeSetSummary } from '../../../shared/turnChangeSet';
 
-interface MessageStreamProps {
+type MessageStreamProps = {
   historyVisibleAfter?: number;
   onAskInSideChat?: (quote: string) => Promise<boolean>;
   /** Active session id — used to reset scroll state on session switch. */
@@ -489,11 +489,6 @@ interface MessageStreamProps {
   taskUpdates?: ReadonlyMap<string, AgentTaskUpdate>;
   /** Host `subagent_runs` status of this task's Subagents (local tasks only). */
   subagentRunStatuses?: SubagentRunStatusIndex;
-  /** Kept for API compatibility. v2 — no longer threaded into render items
-   *  (AgentActionsBlock + ThinkingCard manage their own per-block expand
-   *  state via useExpandedBlockMemory). The session-level "is streaming"
-   *  state lives on each ChatMessage's own `isStreaming` field instead. */
-  isSessionStreaming?: boolean;
   /** 当前 vendor turn 的续跑发起项 clientId；steer 顶替 activeTurn 后仍保持。 */
   continuationTurnClientId?: string | null;
   /** 旧被控端缺省该字段时才启用兼容兜底；unknown 在首个投影前 fail closed。 */
@@ -548,7 +543,10 @@ interface MessageStreamProps {
    * 兜底胶囊是否需要接力；key 防止新旧计划切换时沿用上一张卡的可见状态。
    */
   onInlinePlanVisibilityChange?: (state: InlinePlanVisibility | null) => void;
-}
+} & (
+  | { isSessionStreaming?: false; isPlanTurnWorking?: false }
+  | { isSessionStreaming: boolean; isPlanTurnWorking: boolean }
+);
 
 export interface InlinePlanVisibility {
   key: string;
@@ -2094,6 +2092,7 @@ export function buildRenderItems(
             todos: insertion.todos,
             sourceClientIds: insertion.sourceClientIds,
             createdAt: msg.createdAt,
+            ...(insertion.sealed && { sealed: true }),
           });
         }
         let j = i + 1;
@@ -3070,6 +3069,7 @@ export function MessageStream({
   taskUpdates,
   subagentRunStatuses,
   isSessionStreaming = false,
+  isPlanTurnWorking = false,
   continuationTurnClientId = null,
   continuationInFlightProjectionCapability = 'unknown',
   onLoadMore,
@@ -6622,7 +6622,8 @@ export function MessageStream({
                           <InlinePlanCard
                             todos={item.todos}
                             animated={
-                              isSessionStreaming &&
+                              isPlanTurnWorking &&
+                              !item.sealed &&
                               latestInlinePlanBelongsToActiveTurn &&
                               item.key === latestInlinePlanKey
                             }

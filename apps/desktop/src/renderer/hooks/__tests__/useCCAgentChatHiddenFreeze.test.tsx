@@ -256,6 +256,42 @@ describe('useCCAgentChat hidden chat snapshot freeze', () => {
     expect(loadOlder).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('keeps plan motion and visibility current across a hidden question (blocking=%s)', async (isBlocking) => {
+    const sessionId = sid('hidden-plan');
+    sessionIds.push(sessionId);
+    const { result, rerender } = renderHook(
+      ({ live }: { live: boolean }) => useCCAgentChat(sessionId, undefined, { chatRealtime: live }),
+      { initialProps: { live: true } },
+    );
+    await waitFor(() => expect(result.current.historyLoaded).toBe(true));
+    act(() => {
+      makerChatStore.__applyStatusUpdateForTest(sessionId, {
+        sessionId, status: 'Working', isRunning: true,
+        tokenUsage: 0, costUsd: 0, contextTokens: 0, contextWindow: 0,
+      });
+    });
+    expect(result.current.isPlanTurnWorking).toBe(true);
+    rerender({ live: false });
+    const frozen = result.current.messages;
+    act(() => {
+      makerChatStore.__applyStreamEventForTest(sessionId, {
+        sessionId, source: 'codex', type: 'ask_user_question', persistId: 'ask',
+        data: {
+          requestId: 'ask', isBlocking,
+          questions: [{ id: 'scope', header: 'Scope', question: 'Which report?', multiSelect: false }],
+        },
+      });
+    });
+    expect(result.current.messages).toBe(frozen);
+    expect(result.current.isStreaming).toBe(true);
+    expect(result.current.isPlanTurnWorking).toBe(!isBlocking);
+    expect(result.current.showComposerPlan).toBe(!isBlocking);
+    rerender({ live: true });
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.isPlanTurnWorking).toBe(!isBlocking);
+    expect(result.current.showComposerPlan).toBe(!isBlocking);
+  });
+
   it('keeps chat realtime separate from read visibility and does not remount MessageStream', () => {
     const tabBodySource = rendererSource(
       'features/right-sidebar/plugins/orca-workers/OrcaWorkersTabBody.tsx',

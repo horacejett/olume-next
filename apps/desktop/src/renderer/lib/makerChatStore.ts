@@ -42,6 +42,7 @@ import { parsePluginConnectionInput, type InputHandoffSnapshot } from '@cindy/de
  * - User-initiated stopSession (NOT called on session switch anymore)
  */
 
+import { classifyHistoryPrefetchError, createHistoryPrefetchNegativeCache, extractRemoteHistoryError, readContinuousHistoryPage } from '@cindy/maker-shared/message-window';
 import { HISTORY_WORK_PATCH_CHANNEL, HistoryViewController, isHistoryViewUnavailable, mapHistoryViewMessages, historyViewLeaves, historyWorkSummaries, historyPrefetchVersion, historySnapshotCovers, historySnapshotForCache, selectHistoryPrefetchSessions, type HistoryViewPage, type HistoryDetailPage, type HistoryWorkPatch } from '@cindy/maker-shared/message-window';
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 import { nextHistoryCacheReceipt, isHistoryCacheReceipt, historyCacheReceiptFollows, mergeHistoryPrefetchRequest, type HistoryCacheReceipt, type HistoryPrefetchRequest } from '@cindy/maker-shared/message-window';
@@ -830,6 +831,7 @@ export interface PendingAskUser {
   requestId: string;
   questions: AskUserQuestionItem[];
   delivery?: 'async';
+  isBlocking?: boolean;
   persistId?: string;
   resumeOnSubmit?: boolean;
 }
@@ -871,7 +873,7 @@ function isPluginSetupInteractionPending(setup: PendingPluginSetup | null): bool
   return setup !== null && setup.terminal !== true;
 }
 
-function hasPendingPluginSetupInteraction(
+export function hasPendingPluginSetupInteraction(
   current: PendingPluginSetup | null,
   queue: readonly PendingPluginSetup[],
 ): boolean {
@@ -2305,6 +2307,8 @@ function hasActiveTurnStateForOwnerBoundary(state: SessionChatState): boolean {
 export function invalidateLiveIngressForDataOwnerBoundary(): void {
   clearTextDeltaFlushTimer();
   pendingTextDeltaBatches.clear();
+  remoteHistoryPrefetchedAt.clear();
+  remoteHistoryPrefetchNegativeCache.clear();
   clearDeferredStateNotificationTimer();
   pendingDeferredStateNotifications.clear();
   pendingMessageCreatedPatches.clear();
@@ -2977,6 +2981,7 @@ export type SessionChatLightState = Pick<
   | 'pendingPermission'
   | 'pendingAskUser'
   | 'pendingPluginSetup'
+  | 'pendingPluginSetupQueue'
   | 'pluginSetupViewerState'
   | 'pluginSetupCommandInFlight'
   | 'pluginSetupCommandError'
@@ -6882,6 +6887,7 @@ export function handleStreamEvent(
         requestId: string;
         questions: AskUserQuestionItem[];
         delivery?: 'async';
+        isBlocking?: boolean;
       };
       // Codex done reconciles pending interactions with fresh IPC objects. Keep
       // the same question's identity: AskUserQuestionPrompt restores selections
@@ -6953,6 +6959,7 @@ export function handleStreamEvent(
           requestId: data.requestId,
           questions: data.questions,
           delivery: data.delivery,
+          isBlocking: data.isBlocking,
           persistId: event.persistId,
         },
         // F-AUQ-MIN-1: Every new pendingAskUser starts expanded — even if the
@@ -8677,11 +8684,12 @@ function initGlobalListeners(options: GlobalListenerOptions = {}): void {
     }
 
     if (request.kind === 'ask_user_question') {
-      const data: CCAgentAskUserQuestionPayload & { delivery?: 'async' } = {
+      const data: CCAgentAskUserQuestionPayload & { delivery?: 'async'; isBlocking?: boolean } = {
         sessionId,
         requestId: request.requestId,
         questions: request.questions as CCAgentAskUserQuestionPayload['questions'],
         ...(request.delivery === 'async' ? { delivery: 'async' as const } : {}),
+        ...('isBlocking' in request && request.isBlocking === false ? { isBlocking: false } : {}),
       };
       setState(sessionId, (s) =>
         handleStreamEvent(s, { sessionId, type: 'ask_user_question', data, persistId }),
@@ -9869,6 +9877,8 @@ function __teardownGlobalListeners(): void {
   _stopSoftEvictionTimer();
   clearTextDeltaFlushTimer();
   pendingTextDeltaBatches.clear();
+  remoteHistoryPrefetchedAt.clear();
+  remoteHistoryPrefetchNegativeCache.clear();
   for (const timer of backgroundTaskReconcileTimers.values()) clearTimeout(timer);
   backgroundTaskReconcileTimers.clear();
   for (const repair of remoteMessageRepairTimers.values()) clearTimeout(repair.timer);
@@ -9972,6 +9982,7 @@ function selectLightState(state: SessionChatState): SessionChatLightState {
     pendingPermission: state.protectedAskUser ? null : state.pendingPermission,
     pendingAskUser: visibleAskUser(state),
     pendingPluginSetup: state.pendingPluginSetup,
+    pendingPluginSetupQueue: state.pendingPluginSetupQueue,
     pluginSetupViewerState: state.pluginSetupViewerState,
     pluginSetupCommandInFlight: state.pluginSetupCommandInFlight,
     pluginSetupCommandError: state.pluginSetupCommandError,
@@ -10023,6 +10034,7 @@ function lightStateEquals(a: SessionChatLightState, b: SessionChatLightState): b
     a.pendingPermission === b.pendingPermission &&
     a.pendingAskUser === b.pendingAskUser &&
     a.pendingPluginSetup === b.pendingPluginSetup &&
+    a.pendingPluginSetupQueue === b.pendingPluginSetupQueue &&
     a.pluginSetupViewerState === b.pluginSetupViewerState &&
     a.pluginSetupCommandInFlight === b.pluginSetupCommandInFlight &&
     a.pluginSetupCommandError === b.pluginSetupCommandError &&
@@ -11874,6 +11886,10 @@ function createRemoteHistoryView(sessionId: string) {
       // Remote reads ask for Host-projected running lines; a local view already holds live rows.
       const page = await call<HistoryViewPage<Message>>('local-db:messages:view', [sessionId, { before, lazyDetails: true, ...(deviceId ? { workLines: true } : {}) }]);
       if (page == null) throw new Error('[CHANNEL_NOT_ALLOWED] History view is unavailable');
+      if (deviceId) {
+        remoteHistoryPrefetchNegativeCache.clearDeviceCapability(deviceId);
+        remoteHistoryPrefetchNegativeCache.clearSession(deviceId, sessionId);
+      }
       writeCache = writer;
       return { ...page, items: mapHistoryViewMessages(page.items, mapRows) };
     },
@@ -11943,14 +11959,21 @@ function createRemoteHistoryView(sessionId: string) {
 // Activity version already read ahead, per device and task, valid only while that mirror entry
 // is current (account switch or cache invalidation resets it). Memory only.
 const remoteHistoryPrefetchedAt = new Map<string, { version: string; owner: ReturnType<typeof getDataOwnerGeneration>; token: number }>();
+const remoteHistoryPrefetchNegativeCache = createHistoryPrefetchNegativeCache();
 const remoteHistoryPrefetchRuns = new Map<string, { again: boolean; request: HistoryPrefetchRequest }>();
 
-/**
- * After a list read that may follow missed pushes (bootstrap/reconnect), read the latest
- * history page of recently changed tasks into the mirror a task restores on open. Open tasks
- * read their own view. Sequential and best effort: a failed read waits for the next refresh.
- */
+function clearRemoteHistoryPrefetchDeviceCapability(deviceId: string): void {
+  if (!deviceId) return;
+  remoteHistoryPrefetchNegativeCache.clearDeviceCapability(deviceId);
+}
+
+function clearRemoteHistoryPrefetchDevice(deviceId: string): void {
+  if (!deviceId) return;
+  remoteHistoryPrefetchNegativeCache.clearDevice(deviceId);
+}
+
 async function prefetchRemoteHistories(deviceId: string, sessionIds?: ReadonlySet<string>): Promise<void> {
+  if (!deviceId || remoteHistoryPrefetchNegativeCache.isDeviceActive(deviceId)) return;
   const run = remoteHistoryPrefetchRuns.get(deviceId);
   if (run) {
     run.again = true;
@@ -11969,9 +11992,14 @@ async function prefetchRemoteHistories(deviceId: string, sessionIds?: ReadonlySe
       state.again = false;
       const request = state.request;
       state.request = mergeHistoryPrefetchRequest(undefined, new Set());
+      if (!isDataOwnerGenerationCurrent(owner) || isRemoteDeviceMarkedDisconnected(deviceId)) return;
+      if (remoteHistoryPrefetchNegativeCache.isDeviceActive(deviceId)) return;
       const candidates = selectHistoryPrefetchSessions(remoteProjectsStore.getDeviceSessions(deviceId, 'active'), {
         limit: request.recent ? undefined : 0, targets: request.targets,
-        eligible: (session) => session.status === 'active' && session.source !== 'scheduler' && !getRemoteHistoryView(session.id),
+        eligible: (session) => session.status === 'active'
+          && session.source !== 'scheduler'
+          && !getRemoteHistoryView(session.id)
+          && !remoteHistoryPrefetchNegativeCache.isSessionActive(deviceId, session.id),
         prefetchedAt: (sessionId) => {
           const entry = remoteHistoryPrefetchedAt.get(key(sessionId));
           return entry && isDataOwnerGenerationCurrent(entry.owner)
@@ -11979,28 +12007,77 @@ async function prefetchRemoteHistories(deviceId: string, sessionIds?: ReadonlySe
         },
       });
       for (const session of candidates) {
-        if (!isCurrent(session.id)) continue;
+        if (!isDataOwnerGenerationCurrent(owner) || isRemoteDeviceMarkedDisconnected(deviceId)) return;
+        if (remoteHistoryPrefetchNegativeCache.isDeviceActive(deviceId)) return;
+        if (!isCurrent(session.id) || remoteHistoryPrefetchNegativeCache.isSessionActive(deviceId, session.id)) continue;
         const token = sessionCacheInvalidationToken(session.id);
+        const deviceLifecycleEpoch = remoteProjectsStore.getDeviceLifecycleEpoch(deviceId);
         const previous = await readRemoteHistoryCache<HistoryChatMessage>(deviceId, session.id);
+        if (!isDataOwnerGenerationCurrent(owner) || isRemoteDeviceMarkedDisconnected(deviceId)) return;
+        if (!isCurrent(session.id) || token !== sessionCacheInvalidationToken(session.id) || getRemoteHistoryView(session.id)) continue;
         if (!historySnapshotCovers(previous, session)) {
-          // Capture write authority before the read, like an open view does.
           const write = remoteHistoryCacheWriter(deviceId, session.id);
           const readReceipt = nextHistoryCacheReceipt();
-          let page: HistoryViewPage<Message>;
+          const negativeFence = remoteHistoryPrefetchNegativeCache.begin();
+          const readPage = async (before?: string): Promise<HistoryViewPage<HistoryChatMessage> | null> => {
+            const page = await window.electronAPI.deviceLink.invoke(deviceId, 'local-db:messages:view',
+              [session.id, { lazyDetails: true, ...(before ? { before } : {}) }]) as HistoryViewPage<Message> | null;
+            return page && { ...page, items: mapHistoryViewMessages(page.items, (rows: Message[]) => mapServerMessages(rows).map((row) => ({
+              ...row, id: row.id ?? row.clientId, createdAt: row.createdAt ?? '',
+            }))) };
+          };
+          let page: HistoryViewPage<HistoryChatMessage> | null;
+          let latestPage: HistoryViewPage<HistoryChatMessage> | null;
           try {
-            page = await window.electronAPI.deviceLink.invoke(deviceId, 'local-db:messages:view',
-              [session.id, { lazyDetails: true }]) as HistoryViewPage<Message>;
+            page = latestPage = await readPage();
+            if (page) page = await readContinuousHistoryPage(page, previous, readPage,
+              () => isCurrent(session.id) && token === sessionCacheInvalidationToken(session.id) && !getRemoteHistoryView(session.id));
           } catch (error) {
-            // A Host without the history view serves tasks the old way; nothing to read ahead.
-            if (isHistoryViewUnavailable(error)) return;
-            throw error;
+            if (!isDataOwnerGenerationCurrent(owner) || isRemoteDeviceMarkedDisconnected(deviceId)) return;
+            if (!isCurrent(session.id) || token !== sessionCacheInvalidationToken(session.id) || getRemoteHistoryView(session.id)) continue;
+            const failure = classifyHistoryPrefetchError(error);
+            const hostRef = deviceId.slice(0, 8);
+            const sessionRef = session.id.slice(0, 8);
+            if (failure.kind === 'session-limit' || failure.kind === 'session-terminal') {
+              if (remoteHistoryPrefetchNegativeCache.recordSession(deviceId, session.id, negativeFence, {
+                isValid: () => isDataOwnerGenerationCurrent(owner) && sessionCacheInvalidationToken(session.id) === token,
+              })) {
+                log.warn('remote history prefetch skipped session', {
+                  hostRef,
+                  sessionRef,
+                  code: failure.code,
+                  ...(failure.reason ? { reason: failure.reason } : {}),
+                });
+              }
+              continue;
+            }
+            if (failure.kind === 'device-unsupported') {
+              if (remoteHistoryPrefetchNegativeCache.recordDevice(deviceId, negativeFence, {
+                isValid: () => isDataOwnerGenerationCurrent(owner)
+                  && remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) === deviceLifecycleEpoch,
+              })) {
+                log.warn('remote history prefetch paused device', {
+                  hostRef,
+                  sessionRef,
+                  code: failure.code,
+                });
+              }
+              return;
+            }
+            if (failure.kind === 'session-transient') {
+              log.debug('remote history prefetch range changed', { hostRef, sessionRef, code: failure.code });
+              continue;
+            }
+            if (remoteHistoryPrefetchNegativeCache.noteTransientFailure(deviceId, `abort:${failure.code}`, negativeFence)) {
+              log.warn('remote history prefetch aborted', { hostRef, sessionRef, code: failure.code });
+            }
+            return;
           }
-          if (page == null || !isCurrent(session.id) || getRemoteHistoryView(session.id)) continue;
-          const items = mapHistoryViewMessages(page.items, (rows: Message[]) => mapServerMessages(rows).map((row) => ({
-            ...row, id: row.id ?? row.clientId, createdAt: row.createdAt ?? '',
-          })));
-          const snapshot = historySnapshotForCache({ ...page, items }, previous,
-            (candidate) => fitsRemoteHistoryCache(encodeRemoteHistory(candidate)));
+          if (page == null || !isCurrent(session.id) || token !== sessionCacheInvalidationToken(session.id) || getRemoteHistoryView(session.id)) continue;
+          remoteHistoryPrefetchNegativeCache.clearDeviceCapability(deviceId);
+          remoteHistoryPrefetchNegativeCache.clearSession(deviceId, session.id);
+          const snapshot = historySnapshotForCache(page, previous,
+            (candidate) => fitsRemoteHistoryCache(encodeRemoteHistory(candidate)), latestPage ?? page);
           if (!snapshot) continue;
           write({ ...snapshot, readReceipt });
         }
@@ -12010,8 +12087,16 @@ async function prefetchRemoteHistories(deviceId: string, sessionIds?: ReadonlySe
         }
       }
     }
-  } catch {
-    // Offline or slow Host: the task opens through its normal read; the next refresh retries.
+  } catch (error) {
+    if (isDataOwnerGenerationCurrent(owner) && !isRemoteDeviceMarkedDisconnected(deviceId)) {
+      const code = extractRemoteHistoryError(error).code;
+      if (remoteHistoryPrefetchNegativeCache.noteTransientFailure(deviceId, `failed:${code}`)) {
+        log.warn('remote history prefetch failed', {
+          hostRef: deviceId.slice(0, 8),
+          code,
+        });
+      }
+    }
   } finally {
     remoteHistoryPrefetchRuns.delete(deviceId);
   }
@@ -18474,6 +18559,8 @@ export const makerChatStore = {
   getPromptRecommendationCompletionStatus,
   ensureInitialMessages,
   prefetchRemoteHistories,
+  clearRemoteHistoryPrefetchDeviceCapability,
+  clearRemoteHistoryPrefetchDevice,
   reloadMessages,
   /** 消息菜单:本地移除一次删除动作覆盖的整轮记录。 */
   removeMessagesByClientIds,

@@ -27,6 +27,7 @@ type AgentPlanRenderItem = {
   sourceClientIds: string[];
   /** 计划调用在流里的位置与时间锚点；原 tool_use 行由本卡取代。 */
   createdAt?: string;
+  sealed?: true;
 };
 export type ToolSegmentRenderItem = {
   /** A run of consecutive tool_use messages between text segments,

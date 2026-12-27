@@ -33,6 +33,7 @@ vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
+import { makerChatStore } from '@/lib/makerChatStore';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLinkRemoteProjects';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
@@ -92,6 +93,7 @@ beforeEach(() => {
       'onStatusChanged',
       'onAccessRevoked',
       'onControlTargetChanged',
+      'onPeerLinkReopened',
     ].map((name) => [
       name,
       (listener: Listener) => {
@@ -167,6 +169,38 @@ describe('multi-device recovery lifecycle', () => {
     } else {
       expect(writes).toEqual([]);
       expect(remove).not.toHaveBeenCalled();
+    }
+  });
+
+  it('clears only the host capability on recovery, and all negative entries on control removal', async () => {
+    const capability = vi.spyOn(makerChatStore, 'clearRemoteHistoryPrefetchDeviceCapability');
+    const device = vi.spyOn(makerChatStore, 'clearRemoteHistoryPrefetchDevice');
+    try {
+      const view = renderHook(() => useDeviceLinkRemoteProjects());
+      await settle();
+      capability.mockClear();
+      act(() => listeners.onResponsivenessChanged({ deviceId: 'slow', unresponsive: false, recovered: false }));
+      expect(capability).not.toHaveBeenCalled();
+      act(() => listeners.onPeerLinkReopened({ deviceId: 'slow' }));
+      expect(capability).toHaveBeenCalledExactlyOnceWith('slow');
+      act(() => listeners.onStatusChanged({ status: 'connecting' }));
+      capability.mockClear();
+      act(() => listeners.onStatusChanged({ status: 'online' }));
+      await settle();
+      expect(capability).toHaveBeenCalledWith('healthy');
+      expect(capability).toHaveBeenCalledWith('slow');
+      expect(device).not.toHaveBeenCalled();
+      act(() => control(false));
+      expect(device).toHaveBeenCalledExactlyOnceWith('slow');
+      act(() => listeners.onAccessRevoked({ deviceId: 'healthy' }));
+      expect(device).toHaveBeenLastCalledWith('healthy');
+      view.unmount();
+      capability.mockClear();
+      act(() => listeners.onPeerLinkReopened({ deviceId: 'healthy' }));
+      expect(capability).not.toHaveBeenCalled();
+    } finally {
+      capability.mockRestore();
+      device.mockRestore();
     }
   });
 

@@ -28,6 +28,18 @@ export function isHistoryViewUnavailable(error: unknown): boolean {
   return /CHANNEL_NOT_ALLOWED|UNSUPPORTED_CAPABILITY|not registered|No handler/i.test(String(error));
 }
 
+export const HISTORY_VIEW_LIMIT_MESSAGES = {
+  'scan-budget': 'History view scan budget exceeded',
+  'split-context': 'History page would split tool context',
+} as const;
+export type HistoryViewLimit = keyof typeof HISTORY_VIEW_LIMIT_MESSAGES;
+
+export function historyViewLimit(error: unknown): HistoryViewLimit | undefined {
+  const message = String(error);
+  return (Object.keys(HISTORY_VIEW_LIMIT_MESSAGES) as HistoryViewLimit[])
+    .find((limit) => message.includes(HISTORY_VIEW_LIMIT_MESSAGES[limit]));
+}
+
 /** Visible file candidates, independent of the folded tool body that produced them. */
 export interface HistoryFileArtifact {
   path: string;
@@ -138,23 +150,106 @@ export interface HistoryViewPage<TMessage extends HistoryMessageSource> {
   hasMore: boolean;
 }
 
-/** Keep already read pages only when the latest page proves a continuous source boundary. */
+function historyPrefixBoundary<T extends HistoryMessageSource>(
+  page: HistoryViewPage<T>, previous: readonly HistoryViewItem<T>[],
+): number {
+  const firstSourceId = (item: HistoryViewItem<T> | undefined) => item?.type === 'work'
+    ? item.summary.firstMessageId : item?.messages[0]?.id;
+  const first = page.items[0];
+  const sourceId = firstSourceId(first);
+  return previous.findIndex(item => item.key === first?.key
+    || (sourceId !== undefined && firstSourceId(item) === sourceId));
+}
+
 export function retainHistoryViewPrefix<T extends HistoryMessageSource>(
   page: HistoryViewPage<T>,
   previous: { items: readonly HistoryViewItem<T>[]; hasMore: boolean; nextCursor: string | null } | null | undefined,
 ): HistoryViewPage<T> {
   if (!page.hasMore || !previous?.items.length) return page;
-  const firstSourceId = (item: HistoryViewItem<T> | undefined) => item?.type === 'work'
-    ? item.summary.firstMessageId : item?.messages[0]?.id;
-  const first = page.items[0];
-  const sourceId = firstSourceId(first);
-  const boundary = previous.items.findIndex(item => item.key === first?.key
-    || (sourceId !== undefined && firstSourceId(item) === sourceId));
-  // Completed groups can replace a running key while keeping its exact source start.
-  // A later overlap cannot prove continuity; a full page/rewind replaces the old view.
+  const boundary = historyPrefixBoundary(page, previous.items);
   if (boundary <= 0) return page;
   return { ...page, items: [...previous.items.slice(0, boundary), ...page.items],
     hasMore: previous.hasMore, nextCursor: previous.nextCursor };
+}
+
+export const HISTORY_VIEW_GAP_MAX_PAGES = 4;
+
+export interface ReadContinuousHistoryDiagnostic {
+  gapPages: number;
+  gapCapped: boolean;
+  gapFallbackOnError: boolean;
+  gapError?: unknown;
+}
+
+export interface ReadContinuousHistoryOptions {
+  maxPages?: number;
+  fallbackOnError?: boolean;
+  onDiagnostic?: (info: ReadContinuousHistoryDiagnostic) => void;
+}
+
+export function historyNeedsGapFill<T extends HistoryMessageSource>(
+  page: HistoryViewPage<T>,
+  previous: { items: readonly HistoryViewItem<T>[]; hasMore: boolean; nextCursor: string | null } | null | undefined,
+): boolean {
+  if (!previous?.items.length || !page.hasMore) return false;
+  if (historyPrefixBoundary(page, previous.items) >= 0) return false;
+  const startedAt = (item: HistoryViewItem<T> | undefined) => item?.type === 'work'
+    ? item.summary.startedAtMs : Date.parse(item?.messages[0]?.createdAt ?? '');
+  return startedAt(page.items[0]) >= startedAt(previous.items[0]);
+}
+
+export async function readContinuousHistoryPage<T extends HistoryMessageSource>(
+  latest: HistoryViewPage<T>,
+  previous: { items: readonly HistoryViewItem<T>[]; hasMore: boolean; nextCursor: string | null } | null | undefined,
+  readOlder: (before: string) => Promise<HistoryViewPage<T> | null | undefined>,
+  isCurrent: () => boolean,
+  options?: ReadContinuousHistoryOptions,
+): Promise<HistoryViewPage<T> | null> {
+  let page = latest;
+  const maxPages = options?.maxPages ?? Number.POSITIVE_INFINITY;
+  const seen = new Set<string>();
+  while (isCurrent() && historyNeedsGapFill(page, previous)) {
+    if (seen.size >= maxPages) {
+      options?.onDiagnostic?.({ gapPages: seen.size, gapCapped: true, gapFallbackOnError: false });
+      return isCurrent() ? page : null;
+    }
+    const cursor = page.nextCursor;
+    if (!cursor || seen.has(cursor)) {
+      const error = new Error('History page cursor did not advance');
+      if (options?.fallbackOnError) {
+        options.onDiagnostic?.({ gapPages: seen.size, gapCapped: false, gapFallbackOnError: true, gapError: error });
+        return isCurrent() ? page : null;
+      }
+      throw error;
+    }
+    seen.add(cursor);
+    let older: HistoryViewPage<T> | null | undefined;
+    try {
+      older = await readOlder(cursor);
+    } catch (error) {
+      if (!isCurrent()) return null;
+      if (options?.fallbackOnError && !isHistoryViewUnavailable(error)) {
+        options.onDiagnostic?.({ gapPages: seen.size, gapCapped: false, gapFallbackOnError: true, gapError: error });
+        return page;
+      }
+      throw error;
+    }
+    if (!isCurrent()) return null;
+    if (!older) {
+      const error = new Error('History page is unavailable while filling a gap');
+      if (options?.fallbackOnError) {
+        options.onDiagnostic?.({ gapPages: seen.size, gapCapped: false, gapFallbackOnError: true, gapError: error });
+        return page;
+      }
+      throw error;
+    }
+    const keys = new Set(page.items.map(item => item.key));
+    page = { ...older, items: [...older.items.filter(item => !keys.has(item.key)), ...page.items] };
+  }
+  if (isCurrent() && seen.size > 0) {
+    options?.onDiagnostic?.({ gapPages: seen.size, gapCapped: false, gapFallbackOnError: false });
+  }
+  return isCurrent() ? page : null;
 }
 
 /**

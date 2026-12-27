@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { historyPrefetchVersion, historySnapshotCovers, historySnapshotForCache, historySnapshotFromPage, selectHistoryPrefetchSessions, mergeHistoryPrefetchRequest } from '../historyViewPrefetch.js';
+import { describe, expect, it, vi } from 'vitest';
+import { classifyHistoryPrefetchError, createHistoryPrefetchNegativeCache, extractRemoteHistoryError, historyPrefetchVersion, historySnapshotCovers, historySnapshotForCache, historySnapshotFromPage, selectHistoryPrefetchSessions, mergeHistoryPrefetchRequest } from '../historyViewPrefetch.js';
 import type { HistoryViewSnapshot } from '../historyViewController.js';
-import type { HistoryMessageSource, HistoryViewItem, HistoryWorkSummary } from '../historyView.js';
+import { HISTORY_VIEW_GAP_MAX_PAGES, readContinuousHistoryPage, type HistoryMessageSource, type HistoryViewItem, type HistoryViewPage, type HistoryWorkSummary } from '../historyView.js';
 
 const summary = (key: string, revision: string, endedAtMs = 0): HistoryWorkSummary => ({
   key, firstMessageId: `${key}-first`, lastMessageId: `${key}-last`, startedAtMs: 0, endedAtMs,
@@ -124,5 +124,174 @@ describe('history read ahead', () => {
         items: page.items, hasMore: page.hasMore, nextCursor: page.nextCursor,
       });
     }
+  });
+
+  it('caps backward gap walks at maxPages and retains all fetched contiguous pages with diagnostics', async () => {
+    const timedWork = (id: number): HistoryViewItem<HistoryMessageSource> => ({
+      type: 'work',
+      key: `w-${id}`,
+      summary: {
+        ...summary(`w-${id}`, 'r1', id * 1000),
+        startedAtMs: id * 1000,
+      },
+    });
+    const previous = { items: [timedWork(1)], hasMore: false, nextCursor: null };
+    const latest: HistoryViewPage<HistoryMessageSource> = {
+      version: 1,
+      items: [timedWork(100)],
+      hasMore: true,
+      nextCursor: '99',
+    };
+    const readOlder = vi.fn(async (cursor: string): Promise<HistoryViewPage<HistoryMessageSource>> => {
+      const n = Number(cursor);
+      return {
+        version: 1,
+        items: [timedWork(n)],
+        hasMore: n > 1,
+        nextCursor: n > 1 ? String(n - 1) : null,
+      };
+    });
+    const onDiagnostic = vi.fn();
+    const result = await readContinuousHistoryPage(latest, previous, readOlder, () => true, {
+      maxPages: HISTORY_VIEW_GAP_MAX_PAGES,
+      onDiagnostic,
+    });
+    expect(readOlder).toHaveBeenCalledTimes(HISTORY_VIEW_GAP_MAX_PAGES);
+    expect(result?.items.map((item) => item.key)).toEqual(['w-96', 'w-97', 'w-98', 'w-99', 'w-100']);
+    expect(result?.hasMore).toBe(true);
+    expect(result?.nextCursor).toBe('95');
+    expect(onDiagnostic).toHaveBeenCalledWith({
+      gapPages: HISTORY_VIEW_GAP_MAX_PAGES,
+      gapCapped: true,
+      gapFallbackOnError: false,
+    });
+  });
+
+  it('classifies structured device-unsupported, plain scan-budget, IPC_ERROR-wrapped, and transient errors', () => {
+    const channelErr = Object.assign(new Error("channel 'local-db:messages:view' not allowed remotely"), {
+      code: 'CHANNEL_NOT_ALLOWED',
+    });
+    expect(classifyHistoryPrefetchError(channelErr)).toEqual({
+      kind: 'device-unsupported',
+      code: 'CHANNEL_NOT_ALLOWED',
+    });
+
+    expect(classifyHistoryPrefetchError({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: 'History view scan budget exceeded',
+    })).toEqual({
+      kind: 'session-limit',
+      code: 'UNSUPPORTED_CAPABILITY',
+      reason: 'scan-budget',
+    });
+
+    expect(classifyHistoryPrefetchError({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: 'Capability is not supported by this Host',
+    })).toEqual({
+      kind: 'device-unsupported',
+      code: 'UNSUPPORTED_CAPABILITY',
+    });
+
+    expect(extractRemoteHistoryError({ code: 'IPC_ERROR', message: '[NOT_FOUND] Session does not exist' })).toEqual({
+      code: 'NOT_FOUND',
+      message: '[NOT_FOUND] Session does not exist',
+    });
+    expect(classifyHistoryPrefetchError(new Error('[IPC_ERROR] [NOT_FOUND] History is unavailable'))).toEqual({
+      kind: 'session-terminal',
+      code: 'NOT_FOUND',
+    });
+    expect(
+      classifyHistoryPrefetchError(
+        new Error(
+          "Error invoking remote method 'device-link:invoke': Error: [IPC_ERROR] [NOT_FOUND] no local IPC handler for channel 'local-db:messages:view'",
+        ),
+      ),
+    ).toEqual({
+      kind: 'device-unsupported',
+      code: 'NOT_FOUND',
+    });
+    expect(
+      classifyHistoryPrefetchError({ code: 'IPC_ERROR', message: '[NOT_FOUND] History range changed' }),
+    ).toEqual({
+      kind: 'session-transient',
+      code: 'NOT_FOUND',
+    });
+    expect(classifyHistoryPrefetchError(new Error('[INVOKE_TIMEOUT] timed out'))).toEqual({
+      kind: 'transient',
+      code: 'INVOKE_TIMEOUT',
+    });
+  });
+
+  it('enforces monotonic fences across clearDeviceCapability, clearDevice, clearSession, and fence eviction', () => {
+    let clock = 1_000;
+    const cache = createHistoryPrefetchNegativeCache({
+      sessionTtlMs: 60_000,
+      deviceTtlMs: 60_000,
+      maxEntries: 2,
+      now: () => clock,
+    });
+
+    const sessionFence = cache.begin();
+    expect(cache.recordSession('dev-1', 'huge', sessionFence)).toBe(true);
+    expect(cache.recordSession('dev-1', 'huge', sessionFence)).toBe(false);
+
+    const staleDeviceFence = cache.begin();
+    cache.clearDeviceCapability('dev-1');
+    expect(cache.recordDevice('dev-1', staleDeviceFence)).toBe(false);
+    expect(cache.isDeviceActive('dev-1')).toBe(false);
+    expect(cache.isSessionActive('dev-1', 'huge')).toBe(true);
+
+    const freshDeviceFence = cache.begin();
+    expect(cache.recordDevice('dev-1', freshDeviceFence)).toBe(true);
+    expect(cache.recordDevice('dev-1', freshDeviceFence)).toBe(false);
+
+    const inFlightUncachedOnDev1 = cache.begin();
+    const inFlightOnDev2 = cache.begin();
+    expect(cache.recordSession('dev-2', 'other', inFlightOnDev2)).toBe(true);
+    cache.clearDevice('dev-1');
+    expect(cache.isDeviceActive('dev-1')).toBe(false);
+    expect(cache.isSessionActive('dev-1', 'huge')).toBe(false);
+    expect(cache.recordSession('dev-1', 'uncached', inFlightUncachedOnDev1)).toBe(false);
+    expect(cache.recordDevice('dev-1', inFlightUncachedOnDev1)).toBe(false);
+    expect(cache.isSessionActive('dev-2', 'other')).toBe(true);
+
+    const staleS1 = cache.begin();
+    cache.clearSession('dev-3', 's1');
+    cache.clearSession('dev-3', 's2');
+    cache.clearSession('dev-3', 's3');
+    expect(cache.recordSession('dev-3', 's1', staleS1)).toBe(false);
+    expect(cache.recordSession('dev-3', 's1', cache.begin())).toBe(true);
+
+    clock += 60_000;
+    expect(cache.isSessionActive('dev-3', 's1')).toBe(false);
+    expect(cache.recordSession('dev-3', 's1', cache.begin())).toBe(true);
+
+    let valid = false;
+    expect(cache.recordSession('dev-3', 's4', cache.begin(), { isValid: () => valid })).toBe(false);
+    valid = true;
+    expect(cache.recordSession('dev-3', 's4', cache.begin(), { isValid: () => valid })).toBe(true);
+    valid = false;
+    expect(cache.isSessionActive('dev-3', 's4')).toBe(false);
+  });
+
+  it('suppresses consecutive identical transient failure logs per device until code changes, fence advances, or device recovers', () => {
+    const cache = createHistoryPrefetchNegativeCache({ maxEntries: 2 });
+    const fence = cache.begin();
+    expect(cache.noteTransientFailure('dev-1', 'abort:INVOKE_TIMEOUT', fence)).toBe(true);
+    expect(cache.noteTransientFailure('dev-1', 'abort:INVOKE_TIMEOUT', fence)).toBe(false);
+    expect(cache.noteTransientFailure('dev-1', 'abort:OFFLINE', fence)).toBe(true);
+    expect(cache.noteTransientFailure('dev-1', 'abort:OFFLINE', fence)).toBe(false);
+
+    cache.clearDeviceCapability('dev-1');
+    expect(cache.noteTransientFailure('dev-1', 'abort:OFFLINE', fence)).toBe(false);
+    expect(cache.noteTransientFailure('dev-1', 'abort:OFFLINE', cache.begin())).toBe(true);
+
+    cache.clearDevice('dev-1');
+    expect(cache.noteTransientFailure('dev-1', 'abort:OFFLINE', cache.begin())).toBe(true);
+
+    expect(cache.noteTransientFailure('dev-2', 'abort:INVOKE_TIMEOUT')).toBe(true);
+    expect(cache.noteTransientFailure('dev-3', 'abort:INVOKE_TIMEOUT')).toBe(true);
+    expect(cache.noteTransientFailure('dev-1', 'abort:OFFLINE')).toBe(true);
   });
 });

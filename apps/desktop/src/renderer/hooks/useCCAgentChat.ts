@@ -15,6 +15,7 @@
  * inside the store.
  */
 
+import { hasComposerPlanObscuringPrompt, isPlanTurnWorking } from '@/features/cc-agent/lib/planTurnActivity';
 import type { InputHandoffSnapshot } from '@cindy/device-link';
 import {
   useCallback,
@@ -89,6 +90,8 @@ interface UseCCAgentChatReturn {
   taskUpdates: ReadonlyMap<string, AgentTaskUpdate>;
   agentStatus: AgentStatus;
   isStreaming: boolean;
+  isPlanTurnWorking: boolean;
+  showComposerPlan: boolean;
   /**
    * F-QUEUE-1: "agent 忙"的派生判据。未暂停的队列会继续自动 drain,所以也算忙,
    * 用来避免 done → drain 下一条 dispatch 的间隙里 Stop 按钮闪烁。Stop 暂停
@@ -857,6 +860,8 @@ export function useCCAgentChat(
     taskUpdates: heavyState.taskUpdates ?? EMPTY_TASK_UPDATES,
     agentStatus: lightState.agentStatus,
     isStreaming: lightState.isStreaming,
+    isPlanTurnWorking: isPlanTurnWorking(lightState),
+    showComposerPlan: !hasComposerPlanObscuringPrompt(lightState),
     isAgentBusy,
     pendingQueueLength,
     pendingQueue: lightState.pendingQueue,

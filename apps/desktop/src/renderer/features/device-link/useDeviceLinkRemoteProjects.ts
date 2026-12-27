@@ -528,6 +528,7 @@ export function useDeviceLinkRemoteProjects(
      * subscribeAndBootstrap 重试 —— 被控端恢复后即自动接回。
      */
     const handleRevoked = (deviceId: string): void => {
+      makerChatStore.clearRemoteHistoryPrefetchDevice?.(deviceId);
       cancelDeviceReseeds(deviceId);
       evictTaskTagCatalog(deviceId);
       clearArchivedSessionRetry(deviceId);
@@ -697,6 +698,7 @@ export function useDeviceLinkRemoteProjects(
         const wasEligible = prevName !== undefined;
         eligible.set(d.deviceId, d.name);
         if (!wasEligible) {
+          makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(d.deviceId);
           void subscribeAndBootstrap(d.deviceId, d.name); // 变合格:订阅 + 首拉
         } else if (prevName !== d.name) {
           // 已合格设备的 presence-changed 带来新设备名:重打 store 分片,让本窗口侧边栏即时更新。
@@ -725,6 +727,7 @@ export function useDeviceLinkRemoteProjects(
           remoteProjectAliases.suspend(d.deviceId);
           remoteProjectsStore.markDeviceDisconnected(d.deviceId);
         } else {
+          makerChatStore.clearRemoteHistoryPrefetchDevice?.(d.deviceId);
           remoteProjectsStore.removeDevice(d.deviceId);
           removeRemoteSessionActivityForDevice(d.deviceId);
           // 设备明确离场(关被控 / 本机禁用控制 / 是自己):它的冷缓存一起清掉,
@@ -895,6 +898,7 @@ export function useDeviceLinkRemoteProjects(
       responsivenessPushedDeviceIds.add(p.deviceId);
       unresponsiveDevicesStore.apply(p.deviceId, p.unresponsive);
       if (!p.unresponsive && p.recovered !== false) {
+        makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(p.deviceId);
         const name = eligible.get(p.deviceId);
         if (name) void subscribeAndBootstrap(p.deviceId, name, true);
       }
@@ -1015,7 +1019,10 @@ export function useDeviceLinkRemoteProjects(
         return;
       }
       if (wasOnline) return;
-      for (const [deviceId, name] of eligible) void subscribeAndBootstrap(deviceId, name);
+      for (const [deviceId, name] of eligible) {
+        makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(deviceId);
+        void subscribeAndBootstrap(deviceId, name);
+      }
       reseed();
     });
 
@@ -1024,11 +1031,16 @@ export function useDeviceLinkRemoteProjects(
       if (!disposed) handleRevoked(p.deviceId);
     });
 
+    const offPeerReopened = window.electronAPI.deviceLink.onPeerLinkReopened?.(({ deviceId }) => {
+      if (!disposed) makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(deviceId);
+    });
+
     const offControlTarget = window.electronAPI.deviceLink.onControlTargetChanged((p) => {
       if (disposed) return;
       controlTargetPushSeen = true;
       disabledControlDeviceIds = new Set(p.disabledControlDeviceIds ?? []);
       if (!p.enabled) {
+        makerChatStore.clearRemoteHistoryPrefetchDevice?.(p.deviceId);
         cancelDeviceReseeds(p.deviceId);
         clearArchivedSessionRetry(p.deviceId);
         const wasEligible = eligible.delete(p.deviceId);
@@ -1052,6 +1064,7 @@ export function useDeviceLinkRemoteProjects(
         void clearOfflineInboxIntentsForDevice(p.deviceId);
         return;
       }
+      makerChatStore.clearRemoteHistoryPrefetchDeviceCapability?.(p.deviceId);
       reseed();
     });
 
@@ -1061,6 +1074,7 @@ export function useDeviceLinkRemoteProjects(
     });
 
     const offRemoval = subscribeDeviceLinkDeviceRemoval((deviceId) => {
+      makerChatStore.clearRemoteHistoryPrefetchDevice?.(deviceId);
       directoryKinds.delete(deviceId);
       // Deletion is authoritative even if the directory is unavailable or a cold read is in flight.
       directoryGeneration += 1;
@@ -1122,6 +1136,7 @@ export function useDeviceLinkRemoteProjects(
       offStatus();
       offAccessRevoked();
       offControlTarget();
+      offPeerReopened?.();
       offRename();
       offRemoval();
       offShardChange();

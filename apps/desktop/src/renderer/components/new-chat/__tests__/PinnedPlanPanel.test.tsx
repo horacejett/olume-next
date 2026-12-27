@@ -9,13 +9,15 @@ import { PinnedPlanPanel } from '../PinnedPlanPanel';
 vi.mock('@/components/chat/TodoListCard', () => ({
   TodoListCard: ({
     todos,
+    animated,
     onDismiss,
   }: {
     todos: Array<{ content: string }>;
+    animated: boolean;
     onDismiss?: () => void;
   }) => (
     <div>
-      <div data-testid="plan-pill">{todos.map((todo) => todo.content).join(',')}</div>
+      <div data-testid="plan-pill" data-animated={animated}>{todos.map((todo) => todo.content).join(',')}</div>
       {onDismiss && (
         <button type="button" onClick={onDismiss}>
           Dismiss Plan
@@ -618,6 +620,17 @@ describe('PinnedPlanPanel terminal seal', () => {
     expect(screen.queryByTestId('plan-pill')).not.toBeNull();
     act(() => vi.advanceTimersByTime(1));
     expect(screen.queryByTestId('plan-pill')).toBeNull();
+  });
+
+  it('stops motion during the grace period of a sealed plan, even with a live stream', () => {
+    const view = render(
+      <PinnedPlanPanel sessionId="sealed-motion" messages={[planMessage('in_progress')]} animated streaming width={400} />,
+    );
+    expect(screen.getByTestId('plan-pill').dataset.animated).toBe('true');
+    view.rerender(
+      <PinnedPlanPanel sessionId="sealed-motion" messages={[sealedPlanMessage(T0)]} animated streaming width={400} />,
+    );
+    expect(screen.getByTestId('plan-pill').dataset.animated).toBe('false');
   });
 
   it('retires a sealed plan that still has open steps', () => {
