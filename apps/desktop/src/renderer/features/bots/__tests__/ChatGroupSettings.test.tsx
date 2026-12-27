@@ -522,3 +522,31 @@ it('clears an uncertain save error when server readback confirms the choice', as
   rerender(<MemoryRouter><ChatGroupSettings group={{ ...initial, notificationMode: 'mentions' }} /></MemoryRouter>);
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('edits the group picture independently from my avatar for managers only', async () => {
+  const view = (value: BotGroupSummary) => <MemoryRouter><ChatGroupSettings group={value} /></MemoryRouter>;
+  const { rerender } = render(view({ ...group(), supportsGroupAvatar: true }));
+  expect(screen.queryByRole('button', { name: key('groupPicture') })).toBeNull();
+  rerender(view({ ...group(true), supportsGroupAvatar: true, supportsMemberAvatar: true }));
+  fireEvent.click(screen.getByRole('button', { name: key('groupPicture') }));
+  fireEvent.click(screen.getByRole('button', { name: key('groupPictureHint') }));
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({
+    groupId: 'room', action: { type: 'groupAvatar', avatar: { type: 'reset' } },
+  }));
+});
+
+it('lets a manager change member invite permission only on the enabled release', async () => {
+  const view = (value: BotGroupSummary) => <MemoryRouter><ChatGroupSettings group={value} /></MemoryRouter>;
+  const { rerender } = render(view({ ...group(), supportsMemberInvites: true }));
+  const setting = () => screen.queryByRole('combobox', { name: key('memberInvitePermission') });
+  expect(setting()).toBeNull();
+  rerender(view({ ...group(true), supportsJoinControl: true, groupJoinControlReadOnly: true }));
+  expect(setting()).toBeNull();
+  rerender(view({ ...group(true), supportsJoinControl: true, supportsMemberInvites: true }));
+  fireEvent.click(setting()!);
+  fireEvent.click(screen.getByRole('option', { name: key('invitePermissionAllMembers') }));
+  fireEvent.submit(screen.getByRole('textbox', { name: key('name') }).closest('form')!);
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: expect.objectContaining({
+    type: 'update', memberInvitePermission: 'all_members', expectedRevision: 1,
+  }) }));
+});

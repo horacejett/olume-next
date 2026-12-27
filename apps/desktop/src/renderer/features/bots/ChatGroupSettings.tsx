@@ -14,6 +14,8 @@ import { Switch } from '@/components/ui/switch';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { ProfileEditDialog } from '@/components/settings/ProfileEditDialog';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { BotGroupSidebarAvatar } from './BotGroupAvatars';
+import { resolveBotGroupMemberInvitePermission } from '../../../shared/botGroupChat';
 import type { BotGroupMemberView, BotGroupSummary, ChatGroupAction } from '../../../shared/botGroupChat';
 import { ChatGroupJoinRequestsView } from './ChatGroupJoinRequestsView';
 import { ChatBotAccessField } from './ChatBotAccessField';
@@ -59,12 +61,14 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
   }, [transferLeaveOpen, mustTransferToLeave, transferCandidates, transferTargetId]);
   const soleOwner = me?.role === 'owner' && group.members.length === 1;
   const [showJoinRequests, setShowJoinRequests] = useState(false);
-  const groupValues = { name: group.name, topic: group.topic ?? '', description: group.description ?? '',
+  const memberInvitePermission = resolveBotGroupMemberInvitePermission(group);
+  const maySetInvites = manager && group.supportsMemberInvites && !group.groupJoinControlReadOnly;
+  const groupValues = { memberInvitePermission, name: group.name, topic: group.topic ?? '', description: group.description ?? '',
     replyMode: group.replyMode, speakingMode: group.speakingMode, joinVerification: group.joinVerification ?? 'open', expectedRevision: group.revision! };
   // 草稿同时保存字段和基准版本；未编辑时直接读取同一份最新快照。
   const [draft, setDraft] = useState<(typeof groupValues & { saved?: boolean }) | null>(null);
   const awaitingSnapshot = !!draft?.saved && group.revision! <= draft.expectedRevision;
-  const { name, topic, description, replyMode, speakingMode, joinVerification, expectedRevision } =
+  const { name, topic, description, replyMode, speakingMode, joinVerification, memberInvitePermission: invitePermission, expectedRevision } =
     draft && (!draft.saved || awaitingSnapshot) ? draft : groupValues;
   const editGroup = (change: Partial<Omit<typeof groupValues, 'expectedRevision'>>) => {
     setDraft(current => ({ ...((current?.saved ? null : current) ?? groupValues), ...change }));
@@ -108,6 +112,20 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
       cancelText: t('bots.cancel'), confirmVariant: 'destructive' }) && mounted.current && isDataOwnerGenerationCurrent(owner)) await mutate(action, exit);
   }
   const profileOpenChange = useCallback((open: boolean) => setEditingProfile(open), []);
+  const [editingPicture, setEditingPicture] = useState(false);
+  const pictureEditor = useMemo(() => ({
+    title: t(key('groupPicture')),
+    hint: t(key('groupPictureHint')),
+    getState: async () => ({ name: group.name, avatarUrl: group.avatarUrl ?? null, defaultAvatarUrl: null }),
+    save: async (avatar: Parameters<Window['electronAPI']['profileUpdate']>[0]['avatar']) => {
+      if (avatar.type === 'keep' || avatar.type === 'preset') return;
+      const generation = getDataOwnerGeneration();
+      const result = await api().manage({ groupId: group.id, action: { type: 'groupAvatar', avatar } });
+      if (!mounted.current || !isDataOwnerGenerationCurrent(generation)) throw new Error('OWNER_CHANGED');
+      if (!result.ok) throw new Error(result.errorCode);
+      refreshBotGroups();
+    },
+  }), [group.id, group.name, group.avatarUrl, group.members, t]);
   const avatarEditor = useMemo(() => ({
     title: t(key('groupAvatar')),
     hint: t(key('groupAvatarHint')),
@@ -144,14 +162,19 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
   return <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
     <div className="space-y-6 p-5">
       {error && <p role="alert" className="text-13 text-[var(--error-fg)]">{error}</p>}
+      {manager && group.supportsGroupAvatar && !group.archived && <div className="flex items-center gap-3">
+        <BotGroupSidebarAvatar group={group} members={group.members} />
+        <Button type="button" size="sm" variant="secondary" disabled={busy || awaitingSnapshot} onClick={() => setEditingPicture(true)}>{t(key('groupPicture'))}</Button>
+      </div>}
       <form className="space-y-3" onSubmit={event => {
         event.preventDefault();
         // 写入已经提交；这里只重试读取快照，不重放旧版本的 CAS。
         if (awaitingSnapshot) { refreshBotGroups(); return; }
         void mutate({ type: 'update', name, topic, description, responseMode: replyMode, speakingMode,
+          ...(maySetInvites && invitePermission !== memberInvitePermission ? { memberInvitePermission: invitePermission } : {}),
           ...(group.supportsJoinControl && !group.groupJoinControlReadOnly && joinVerification !== (group.joinVerification ?? 'open') ? { joinVerification } : {}),
           expectedRevision }).then(ok => {
-            if (ok) setDraft({ name, topic, description, replyMode, speakingMode, joinVerification, expectedRevision, saved: true });
+            if (ok) setDraft({ name, topic, description, replyMode, speakingMode, joinVerification, memberInvitePermission: invitePermission, expectedRevision, saved: true });
           });
       }}>
         <FormField label={t(key('name'))}>{props => <Input {...props} value={name} maxLength={40} required disabled={!manager || busy || awaitingSnapshot}
@@ -179,6 +202,14 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
               { value: 'closed', label: t(key('joinVerificationClosed')) },
             ]}
             onValueChange={value => editGroup({ joinVerification: value as typeof joinVerification })} />}</FormField>}
+        {maySetInvites && <FormField label={t(key('memberInvitePermission'))}>{props =>
+          <Select {...props} data-testid="bot-group-member-invite-permission" label={t(key('memberInvitePermission'))}
+            value={invitePermission} disabled={busy || awaitingSnapshot || group.archived}
+            options={[
+              { value: 'managers_only', label: t(key('invitePermissionManagers')) },
+              { value: 'all_members', label: t(key('invitePermissionAllMembers')) },
+            ]}
+            onValueChange={value => editGroup({ memberInvitePermission: value as typeof invitePermission })} />}</FormField>}
         {manager && <Button type="submit" size="sm" variant="secondary" disabled={busy || !name.trim()}>{t(key('save'))}</Button>}
       </form>
       {manager && group.supportsJoinControl && <section className="space-y-3 border-t border-[var(--border-default)] pt-5">
@@ -301,6 +332,7 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
         </div>
       </div>
     </div>
+    {manager && group.supportsGroupAvatar && !group.archived && <ProfileEditDialog key={`picture-${group.id}`} open={editingPicture} onOpenChange={setEditingPicture} avatarEditor={pictureEditor} />}
     <ProfileEditDialog key={group.id} open={editingProfile} onOpenChange={profileOpenChange} avatarEditor={avatarEditor} />
     {transferLeaveOpen && mustTransferToLeave && (
       <TransferLeaveDialog

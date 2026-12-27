@@ -678,7 +678,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
           className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-1 text-left hover:bg-[var(--surface-hover)]"
           style={WINDOW_NO_DRAG_STYLE}
         >
-          <BotGroupAvatarStack members={members} />
+          <BotGroupAvatarStack group={headerGroup} members={members} />
           <span className="flex min-w-0 flex-col">
             <span className="min-w-0 truncate text-13 font-medium leading-5 text-[var(--text-primary)]">{headerGroup.name}</span>
             <span className="flex min-w-0 items-center gap-2 text-11 leading-4 text-[var(--text-tertiary)]">
@@ -713,7 +713,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
         </div>
       </div>
     );
-  }, [headerGroup?.name, headerGroup?.id, headerGroup?.serverBacked, headerGroup?.canInvite, members, organizerBotId, headerStatus, openSettings, separator, settingsLabel, group?.supportsGroupThreadIndex, group?.id, group?.threads, onOpenThread]);
+  }, [headerGroup?.name, headerGroup?.avatarUrl, headerGroup?.id, headerGroup?.serverBacked, headerGroup?.canInvite, members, organizerBotId, headerStatus, openSettings, separator, settingsLabel, group?.supportsGroupThreadIndex, group?.id, group?.threads, onOpenThread]);
   useRegisterContentHeader(header);
 
   const running = group?.round.status === 'running';

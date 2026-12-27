@@ -3,6 +3,7 @@ import { createChatMessageNotifications } from './chatMessageNotifications.js';
 import { isUnreadGroupMentionForSelf } from '@cindy/maker-shared/teammate-status';
 import {
   BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS, BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS, normalizeBotGroupJoinNote,
+  botGroupPictureUrl, resolveBotGroupMemberInvitePermission, type BotGroupInvitePermission,
   chatGroupNotificationPreference, type BotGroupJoinVerification, type ChatJoinRequestPage, type ChatJoinRequestItem,
 } from '@cindy/maker-shared/botGroupChat';
 import type { CompanionCloudSyncSetting } from '../../shared/companionCloudSync.js';
@@ -62,7 +63,7 @@ import {
 import type { BotGroupChatService, BotGroupChatServiceDeps, BotGroupLaneTerminal, BotGroupTaskPostInput, BotGroupTaskPostResult } from './botGroupChatService.js';
 import { readPersistedReplyText } from './botGroupChatService.js';
 import { botGroupRuntimeFailureCode, botGroupRuntimeFailureDetail } from './botGroupRuntimeFailure.js';
-import { botGroupExecutionFailureBatches, chatGroupManagementActor } from '@cindy/maker-shared/botGroupPresentation';
+import { botGroupExecutionFailureBatches, chatGroupManagementActor, chatGroupInvitationActor } from '@cindy/maker-shared/botGroupPresentation';
 import { createThreadProjection, isShareableThreadReply, threadPreviewAttachments, threadPreviewText } from './chatServerThreads.js';
 import { companionSnapshot, registerCompanionHomes } from '../companion-cloud/homes.js';
 import { startCompanionCloud, type CompanionCloudRuntime, type CompanionRuntimeActor } from '../companion-cloud/runtime.js';
@@ -82,6 +83,8 @@ interface Message {
   mentions?: string[];
 }
 interface Room {
+  member_invite_permission?: BotGroupInvitePermission; allow_member_invites?: boolean;
+  avatar?: string | null;
   default_notification_scope?: 'all' | 'mentions';
   join_verification?: BotGroupJoinVerification; pending_join_request_count?: number;
   id: string; name: string; topic: string; description: string; response_mode: 'all' | 'mentioned'; speaking_mode: 'auto' | 'sequential'; chat_mode?: 'standard' | 'topic';
@@ -402,6 +405,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let groupJoinControlReadOnly = false;
   let supportsNotificationSettings = false;
   let supportsMemberAvatar = false;
+  let supportsGroupAvatar = false;
+  let supportsMemberInvites = false;
   let supportsGroupThreadIndex = false;
   let threadListRetryAt = 0;
   const personalList = createConversationListState();
@@ -865,7 +870,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!current()) return;
       profiles = localProfiles;
       if (settings && cloudSync === previousSync) cloudSync = settings;
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupAvatar?: number; groupMemberInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsOwnerTransferLeave = me.capabilities?.groupOwnerTransferLeave === 1;
       supportsDissolveHide = me.capabilities?.groupDissolveHide === 1;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
@@ -874,6 +879,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       groupJoinControlReadOnly = me.capabilities?.groupJoinControlReadOnly === 1;
       supportsNotificationSettings = me.capabilities?.groupNotificationSettings === 1;
       supportsMemberAvatar = me.capabilities?.groupMemberAvatar === 1;
+      supportsGroupAvatar = me.capabilities?.groupAvatar === 1;
+      supportsMemberInvites = supportsJoinControl && !groupJoinControlReadOnly && me.capabilities?.groupMemberInvites === 1;
       supportsGroupThreadIndex = me.capabilities?.groupThreadIndex === 1;
       groupDiscussionParity = me.capabilities?.groupDiscussionParity === 1;
       singleSpeaker = me.capabilities?.groupSingleSpeaker === 1;
@@ -1229,6 +1236,17 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   function managementActor(s: Snapshot) {
     return chatGroupManagementActor(s.members, selfId);
   }
+  function memberPermission(s: Snapshot) {
+    return supportsMemberInvites ? resolveBotGroupMemberInvitePermission({
+      memberInvitePermission: s.room.member_invite_permission, allowMemberInvites: s.room.allow_member_invites,
+    }) : 'managers_only' as const;
+  }
+  function invitationActor(s: Snapshot) {
+    if (s.room.archived || s.room.dissolved_at) return undefined;
+    // The personal service delegates administration to owned managers, member links to humans only.
+    return chatGroupInvitationActor(s.members.filter(m => m.id === selfId || m.role === 'owner' || m.role === 'admin'),
+      selfId, memberPermission(s) === 'all_members' ? 'all_members' : 'managers_only');
+  }
   function assertInvitable(actorId: string) {
     const actor = actors.find(a => a.id === actorId && a.kind === 'bot');
     if (actor && localOnly(actor.externalId)) throw new Error('MEMBER_UNAVAILABLE');
@@ -1558,12 +1576,15 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       supportsNotificationSettings,
       ...(supportsNotificationSettings && s.reads ? chatGroupNotificationPreference(s.room, mainRead) : {}),
       ...(unread ? { serverUnread: { count: Math.min(99, unread.length), mentioned: unread.some(m => isUnreadGroupMentionForSelf(m, selfId)) } } : {}),
+      ...(supportsGroupAvatar ? { supportsGroupAvatar: true, avatarUrl: botGroupPictureUrl(s.room.avatar) } : {}),
+      ...(supportsMemberInvites ? { supportsMemberInvites: true, memberInvitePermission: memberPermission(s),
+        allowMemberInvites: memberPermission(s) === 'all_members' } : {}),
       ...(supportsJoinControl && (!groupJoinControlReadOnly || joinVerification !== 'open') ? {
         supportsJoinControl: true, joinVerification,
         ...(groupJoinControlReadOnly ? { groupJoinControlReadOnly: true } : {}),
         ...(pendingJoinRequestCount !== undefined ? { pendingJoinRequestCount } : {}),
       } : {}),
-      reactionRevision: reactionRevisions.get(roomId)?.room ?? runtimeReactionRevision, reactionRevisions: { ...reactionRevisions.get(roomId)?.messages }, supportsGroupLeave: true, supportsDissolve, supportsListRemoval, supportsMemberAvatar, dissolvedAt: s.room.dissolved_at ?? null, migrationPending: [...upgradeErrors.keys()].some(source => upgradedGroups.get(source) === roomId), archived: s.room.archived, selfActorId: selfId, topic: s.room.topic, description: s.room.description, revision: s.room.revision, canInvite: !s.room.dissolved_at && s.members.some(m => m.ownerActorId === selfId && m.state === 'joined' && ['owner', 'admin'].includes(m.role)), canStopAll: singleSpeaker && !!managementActor(s), ...(singleSpeaker ? { singleSpeaker: true, supportsDivision: true } : {}), id: s.room.id, name: s.room.name, replyMode: s.room.response_mode, speakingMode: s.room.speaking_mode,
+      reactionRevision: reactionRevisions.get(roomId)?.room ?? runtimeReactionRevision, reactionRevisions: { ...reactionRevisions.get(roomId)?.messages }, supportsGroupLeave: true, supportsDissolve, supportsListRemoval, supportsMemberAvatar, dissolvedAt: s.room.dissolved_at ?? null, migrationPending: [...upgradeErrors.keys()].some(source => upgradedGroups.get(source) === roomId), archived: s.room.archived, selfActorId: selfId, topic: s.room.topic, description: s.room.description, revision: s.room.revision, canInvite: !!invitationActor(s), canStopAll: singleSpeaker && !!managementActor(s), ...(singleSpeaker ? { singleSpeaker: true, supportsDivision: true } : {}), id: s.room.id, name: s.room.name, replyMode: s.room.response_mode, speakingMode: s.room.speaking_mode,
       members: s.members.filter(m => m.state === 'joined').map(m => {
         const p = localBot(m.id);
         return { botId: p?.id ?? m.id, actorId: m.id, actorKind: m.kind, isSelf: m.id === selfId,
@@ -2637,7 +2658,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           decision: z.enum(['approve', 'reject', 'reject_and_ban']),
           reason: z.string().max(BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS).optional(),
         }).strict(),
-        z.object({ type: z.literal('update'), joinVerification: z.enum(['open', 'external_approval', 'approval_required', 'closed']).optional(), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
+        z.object({ type: z.literal('update'), memberInvitePermission: z.enum(['managers_only', 'all_members']).optional(), joinVerification: z.enum(['open', 'external_approval', 'approval_required', 'closed']).optional(), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
+        z.object({ type: z.literal('groupAvatar'), avatar: z.discriminatedUnion('type', [
+          z.object({ type: z.literal('reset') }).strict(),
+          z.object({ type: z.literal('set'), data: z.instanceof(Uint8Array), mimeType: z.string() }).strict(),
+        ]) }).strict(),
         actorAction.extend({ type: z.literal('avatar'), avatar: z.discriminatedUnion('type', [
           z.object({ type: z.literal('keep') }).strict(), z.object({ type: z.literal('reset') }).strict(),
           z.object({ type: z.literal('set'), data: z.instanceof(Uint8Array), mimeType: z.string() }).strict(),
@@ -2726,11 +2751,17 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         changed(target); return {};
       }
       if (action.type === 'update' && action.joinVerification !== undefined && (!supportsJoinControl || groupJoinControlReadOnly)) throw new Error('CHAT_UNAVAILABLE');
-      if (action.type === 'avatar') {
-        if (!supportsMemberAvatar) throw new Error('CHAT_UNAVAILABLE');
+      if (action.type === 'update' && action.memberInvitePermission !== undefined && !supportsMemberInvites) throw new Error('CHAT_UNAVAILABLE');
+      if (action.type === 'avatar' || action.type === 'groupAvatar') {
+        if (action.type === 'avatar' ? !supportsMemberAvatar : !supportsGroupAvatar) throw new Error('CHAT_UNAVAILABLE');
         const snapshot = await groupSnapshot(target);
-        const member = snapshot.members.find(m => m.id === action.actorId && m.state === 'joined');
-        if (!member || (member.id !== selfId && member.ownerActorId !== selfId)) throw new Error('ACTOR_NOT_OWNED');
+        const manager = managementActor(snapshot);
+        if (action.type === 'groupAvatar') {
+          if (!manager || snapshot.room.archived || snapshot.room.dissolved_at) throw new Error('ROLE_REQUIRED');
+        } else {
+          const member = snapshot.members.find(m => m.id === action.actorId && m.state === 'joined');
+          if (!member || (member.id !== selfId && member.ownerActorId !== selfId)) throw new Error('ACTOR_NOT_OWNED');
+        }
         if (action.avatar.type === 'keep') return {};
         let avatar: string | null = null;
         if (action.avatar.type === 'set') {
@@ -2746,7 +2777,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           if (!uploaded.ok) throw new Error('PROFILE_AVATAR_UPLOAD_FAILED');
           avatar = uploaded.publicUrl;
         }
-        await api(`/conversations/${target}/nickname`, 'POST', { operationId: randomUUID(), actorId: action.actorId, avatar });
+        if (action.type === 'groupAvatar') {
+          await api(`/conversations/${target}`, 'PATCH', { operationId: randomUUID(), expectedRevision: snapshot.room.revision, avatar }, manager);
+        } else {
+          await api(`/conversations/${target}/nickname`, 'POST', { operationId: randomUUID(), actorId: action.actorId, avatar });
+        }
         changed(target); return {};
       }
       if (action.type === 'hide') {
@@ -3007,15 +3042,17 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     }),
     createInvite: input => result(async () => {
       const i = z.object({ groupId: id, clientId: operationId }).parse(input);
+      const actor = invitationActor(await groupSnapshot(i.groupId));
+      if (!actor) throw new Error('ROLE_REQUIRED');
       const invite = inviteResponse(z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), ...inviteFields }).refine(validInvite),
-        await api(`/conversations/${i.groupId}/invite-links`, 'POST', { operationId: i.clientId }, managementActor(await groupSnapshot(i.groupId)), false, 200),
+        await api(`/conversations/${i.groupId}/invite-links`, 'POST', { operationId: i.clientId }, actor, false, 200),
       );
       return { link: buildDeepLink(`chat-invite/${invite.token}`), expiresAt: invite.expiresAt, ...(invite.reusable !== undefined ? { reusable: invite.reusable } : {}) };
     }),
     revokeInvite: input => result(async () => {
       const i = z.object({ groupId: id, link: z.string(), clientId: z.string().uuid() }).strict().parse(input);
       const token = inviteToken(i.link);
-      const actor = managementActor(await groupSnapshot(i.groupId));
+      const actor = invitationActor(await groupSnapshot(i.groupId));
       if (!actor) throw new Error('ROLE_REQUIRED');
       try {
         return inviteResponse(z.object({ revoked: z.literal(true) }), await api(`/conversations/${i.groupId}/invite-links/revoke`, 'POST', { token, operationId: i.clientId }, actor, false, 200));

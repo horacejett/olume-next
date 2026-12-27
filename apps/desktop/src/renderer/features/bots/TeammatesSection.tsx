@@ -576,7 +576,7 @@ export function TeammatesSection() {
                       )}
                     >
                       {entry.kind === 'group' ? (
-                        <BotGroupSidebarAvatar members={entry.group.members} compact />
+                        <BotGroupSidebarAvatar group={entry.group} members={entry.group.members} compact />
                       ) : (entry.kind === 'cindy' ? currentCindy?.bot : entry.bot) ? (
                         <BotAvatar bot={(entry.kind === 'cindy' ? currentCindy?.bot : entry.bot)!} size="sm" />
                       ) : null}

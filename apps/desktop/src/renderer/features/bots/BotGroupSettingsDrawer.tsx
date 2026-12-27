@@ -297,7 +297,7 @@ function BotGroupSettingsBody({ group }: { group: BotGroupSummary }) {
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
       <div className="flex flex-col gap-6">
         <div className="flex flex-col items-center gap-2 text-center">
-          <BotGroupAvatarStack members={group.members} size="md" max={4} />
+          <BotGroupAvatarStack group={group} members={group.members} size="md" max={4} />
           <p className="max-w-full truncate text-15 font-medium text-[var(--text-primary)]">{group.name}</p>
           <p className="-mt-1 text-12 text-[var(--text-tertiary)]">
             {t('bots.groupChat.memberCount', { count: group.members.length })}

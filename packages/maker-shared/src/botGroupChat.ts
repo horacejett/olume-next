@@ -540,6 +540,21 @@ export function chatGroupNotificationPreference(
   };
 }
 
+export const BOT_GROUP_PICTURE_AVATAR_KIND = 'image';
+
+export function botGroupPictureUrl(value: unknown): string | null {
+  return typeof value === 'string' && value.startsWith('https://') ? value : null;
+}
+
+export function botGroupPictureAvatar(name: string, url: string | null | undefined) {
+  const picture = botGroupPictureUrl(url);
+  return picture ? { kind: BOT_GROUP_PICTURE_AVATAR_KIND, value: picture, fallbackText: Array.from(name.trim())[0] ?? '' } : undefined;
+}
+
+export function botGroupPictureFromAvatar(avatar: { kind: string; value: string } | undefined): string | null {
+  return avatar?.kind === BOT_GROUP_PICTURE_AVATAR_KIND ? botGroupPictureUrl(avatar.value) : null;
+}
+
 export interface BotGroupSummary {
   serverBacked?: boolean;
   /** Explicit server capabilities; absent on old servers/hosts. */
@@ -552,6 +567,11 @@ export interface BotGroupSummary {
   notificationMode?: ChatGroupNotificationMode;
   notificationModeInherited?: boolean;
   supportsMemberAvatar?: boolean;
+  supportsGroupAvatar?: boolean;
+  avatarUrl?: string | null;
+  supportsMemberInvites?: boolean;
+  allowMemberInvites?: boolean;
+  memberInvitePermission?: BotGroupInvitePermission;
   supportsJoinControl?: boolean;
   groupJoinControlReadOnly?: boolean;
   joinVerification?: BotGroupJoinVerification;
@@ -922,8 +942,9 @@ export type ChatGroupAction =
   | { type: 'listJoinRequests'; status?: 'pending'; before?: string; limit?: number }
   | { type: 'withdrawJoinRequest' }
   | { type: 'decideJoinRequest'; requestId: string; decision: ChatJoinRequestDecision; reason?: string }
-  | { type: 'update'; name: string; topic: string; description: string; expectedRevision: number; joinVerification?: BotGroupJoinVerification; responseMode?: BotGroupReplyMode; speakingMode?: BotGroupSpeakingMode }
+  | { type: 'update'; name: string; topic: string; description: string; expectedRevision: number; joinVerification?: BotGroupJoinVerification; memberInvitePermission?: BotGroupInvitePermission; responseMode?: BotGroupReplyMode; speakingMode?: BotGroupSpeakingMode }
   | { type: 'nickname'; actorId: string; nickname: string | null }
+  | { type: 'groupAvatar'; avatar: { type: 'reset' } | { type: 'set'; data: Uint8Array; mimeType: string } }
   | { type: 'avatar'; actorId: string; avatar: { type: 'keep' | 'reset' } | { type: 'set'; data: Uint8Array; mimeType: string } }
   | { type: 'member'; actorId: string; action: 'invite' | 'leave' | 'remove' | 'ban' | 'unban' | 'role'; role?: 'admin' | 'member'; transferToActorId?: string }
   | { type: 'transfer'; actorId: string }

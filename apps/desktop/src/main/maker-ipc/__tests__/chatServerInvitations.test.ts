@@ -132,6 +132,40 @@ describe('Chat Server invitation contract', () => {
     expect(await service.chatServer!.revokeInvite({ groupId, link, clientId })).toEqual({ ok: false, errorCode: 'ROLE_REQUIRED' });
     expect(fixture.handle.mock.calls.some(([route]) => route.endsWith('/revoke'))).toBe(false);
   });
+  it.each([
+    ['enabled', true], ['legacy', false], ['readOnly', false], ['archived', false], ['bot', false], ['managers', false],
+  ] as const)('uses the joined human for their own member links only when allowed (%s)', async (mode, allowed) => {
+    const previous = fixture.handle.getMockImplementation()!;
+    members = [{ id: mode === 'bot' ? groupId : selfId, ownerActorId: selfId, role: 'member', state: 'joined' }];
+    fixture.handle.mockImplementation((route, method, data, headers) => {
+      if (route === '/me') return { body: { actor: { id: selfId }, capabilities: {
+        groupJoinControl: 1, groupMemberInvites: mode === 'legacy' ? undefined : 1,
+        groupJoinControlReadOnly: mode === 'readOnly' ? 1 : undefined,
+      } } };
+      if (route.endsWith('/snapshot')) return { body: { room: { id: groupId, kind: 'group', archived: mode === 'archived',
+        member_invite_permission: mode === 'managers' ? 'managers_only' : 'all_members' }, members, cursor: '0' } };
+      return previous(route, method, data, headers);
+    });
+    expect((await service.chatServer!.createInvite({ groupId, clientId })).ok).toBe(allowed);
+    expect((await service.chatServer!.revokeInvite({ groupId, link, clientId })).ok).toBe(allowed);
+    const calls = fixture.handle.mock.calls.filter(([route]) => route.includes('/invite-links'));
+    expect(calls).toHaveLength(allowed ? 2 : 0);
+    for (const call of calls) expect(call[3]).toMatchObject({ 'X-Chat-Actor': selfId });
+  });
+  it.each([true, false])('uses the current revision and a manager for group picture reset (%s)', async owner => {
+    members = [{ id: selfId, ownerActorId: selfId, role: owner ? 'owner' : 'member', state: 'joined' }];
+    fixture.handle.mockImplementation(route => {
+      if (route === '/me') return { body: { actor: { id: selfId }, capabilities: { groupAvatar: 1 } } };
+      if (route.endsWith('/snapshot')) return { body: { room: { id: groupId, kind: 'group', revision: 7 }, members, cursor: '0' } };
+      return { body: [] };
+    });
+    const reset = await service.chatServer!.manage({ groupId, action: { type: 'groupAvatar', avatar: { type: 'reset' } } });
+    expect(reset).toMatchObject(owner ? { ok: true } : { ok: false, errorCode: 'ROLE_REQUIRED' });
+    const updates = fixture.handle.mock.calls.filter(([, method]) => method === 'PATCH');
+    expect(updates).toHaveLength(owner ? 1 : 0);
+    if (owner) expect(updates[0]).toEqual([`/conversations/${groupId}`, 'PATCH',
+      expect.objectContaining({ avatar: null, expectedRevision: 7 }), expect.objectContaining({ 'X-Chat-Actor': selfId })]);
+  });
   it('allows the account to manage through its owner teammate actor', async () => {
     members = [{ id: groupId, ownerActorId: selfId, state: 'joined', role: 'admin' }];
     expect((await service.chatServer!.revokeInvite({ groupId, link, clientId })).ok).toBe(true);

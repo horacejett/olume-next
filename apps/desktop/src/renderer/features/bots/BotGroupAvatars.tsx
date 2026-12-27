@@ -9,19 +9,22 @@ import { cn } from '@/lib/utils';
 import type { BotGroupMemberView } from '../../../shared/botGroupChat';
 import { BotAvatar } from './BotAvatar';
 
+type GroupPicture = { name: string; avatarUrl?: string | null };
 type AvatarMember = Pick<BotGroupMemberView, 'botId' | 'name' | 'avatar' | 'avatarColor'>;
 
 /** 固定头像区域：双人斜向叠放，多人沿圆周聚拢，描边区分前后层次。 */
 export function BotGroupSidebarAvatar({
-  members,
+  members, group,
   selected = false,
   compact = false,
 }: {
   members: readonly AvatarMember[];
+  group?: GroupPicture;
   selected?: boolean;
   compact?: boolean;
 }) {
   const frameClass = compact ? 'h-7 w-7' : 'h-10 w-10';
+  if (group?.avatarUrl) return <BotAvatar bot={group} size={compact ? 'sm' : 'md'} />;
   const [first, second] = members;
   if (!first) {
     return (
@@ -102,16 +105,18 @@ export function BotGroupSidebarAvatar({
 
 /** A row of overlapped member avatars (header lockup and settings hero). */
 export function BotGroupAvatarStack({
-  members,
+  members, group,
   size = 'xs',
   max = 3,
   className,
 }: {
   members: readonly AvatarMember[];
+  group?: GroupPicture;
   size?: 'xs' | 'md';
   max?: number;
   className?: string;
 }) {
+  if (group?.avatarUrl) return <BotAvatar bot={group} size={size} className={className} />;
   const visible = members.slice(0, max);
   return (
     <span aria-hidden className={cn('flex shrink-0 items-center', className)}>
