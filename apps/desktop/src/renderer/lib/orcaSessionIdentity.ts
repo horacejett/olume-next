@@ -1,3 +1,5 @@
+import { isTaskListSession as taskListSession, isSearchableSession as searchableSession, type SessionSearchScope } from '@cindy/maker-shared/session-identity';
+import type { OrcaRemoteLead } from '../../shared/orcaRemoteWorker';
 import type { OrcaRole, Session } from '@/lib/ccAgent.types';
 import { getSessionFor, orcaWorkflowsFor } from '@/lib/makerTransport';
 import { CINDY_MAKE_ENABLED, isCindyMakeSource } from '@cindy/maker-shared/cindy-make-feature';
@@ -11,6 +13,29 @@ export function isOrcaWorkerSession(session: { orcaRole?: OrcaRole | null }): bo
   return session.orcaRole === 'worker';
 }
 
+export function isArchivedOrcaWorkerSession(session: {
+  orcaRole?: OrcaRole | null;
+  orcaRemoteLead?: OrcaRemoteLead | null;
+  status?: string;
+}): boolean {
+  return session.status === 'archived' && (isOrcaWorkerSession(session) || session.orcaRemoteLead != null);
+}
+
+export function isOrcaWorkerHistory(session: Pick<Session, 'orcaRole' | 'status' | 'orcaRemoteLead'>): boolean {
+  return isArchivedOrcaWorkerSession(session) || session.orcaRemoteLead?.releasedAt != null;
+}
+
+export function isTaskListSession(session: { orcaRole?: OrcaRole | null; orcaRemoteLead?: OrcaRemoteLead | null }): boolean {
+  return taskListSession(session);
+}
+
+export function isSearchableSession(
+  session: { orcaRole?: OrcaRole | null; orcaRemoteLead?: OrcaRemoteLead | null; status?: string },
+  scope: SessionSearchScope = 'all',
+): boolean {
+  return searchableSession(session, scope);
+}
+
 export function formatOrcaLeadTitle(title: string | null | undefined): string {
   const t = (title ?? '').trim();
   return t || 'Orca Session';
@@ -21,7 +46,6 @@ export function formatOrcaWorkerTitle(title: string | null | undefined): string 
   return t ? `Orca Worker: ${t}` : 'Orca Worker: Ready';
 }
 
-/** Extract the session that owns the canonical `/cc-agent/:sessionId` route. */
 export function getSessionRouteOwnerId(route: string): string | null {
   const match = /^\/cc-agent\/([^/?#]+)(?:[?#]|$)/.exec(route);
   if (!match?.[1]) return null;
@@ -32,12 +56,12 @@ export function getSessionRouteOwnerId(route: string): string | null {
   }
 }
 
-/**
- * The Bot page for a Bot's own chat (main task, history, channel chat), read from
- * the in-memory profile projection only: no IPC and no module load on a click. A
- * background task stays on its ordinary `/cc-agent/:id` route; an unloaded projection
- * falls back to the ordinary route too (the notification entry reloads it first).
- */
+export function orcaWorkerSessionRoute(leadSessionId: string, workerSessionId: string, search = ''): string {
+  const params = new URLSearchParams(search);
+  params.set('worker', workerSessionId);
+  return `/cc-agent/${encodeURIComponent(leadSessionId)}?${params}`;
+}
+
 function loadedBotChatRoute(sessionId: string): string | null {
   const profiles = readLoadedBotProfiles();
   if (!profiles) return null;
@@ -53,7 +77,8 @@ function loadedBotChatRoute(sessionId: string): string | null {
  */
 export async function resolveSessionRoute(
   sessionId: string,
-  session?: Pick<Session, 'orcaRole'> & Partial<Pick<Session, 'source'>> | null,
+  session?: Pick<Session, 'orcaRole'> & Partial<Pick<Session, 'source' | 'status'>> | null,
+  options?: { remote?: boolean },
 ): Promise<string> {
   const targetSession = session ?? (await getSessionFor(sessionId).catch(() => null));
   if (!CINDY_MAKE_ENABLED && isCindyMakeSource(targetSession?.source)) return '/cc-agent';
@@ -63,15 +88,19 @@ export async function resolveSessionRoute(
   }
 
   if (targetSession && isOrcaWorkerSession(targetSession)) {
+    if (isArchivedOrcaWorkerSession(targetSession)) return standardSessionRoute(sessionId);
     const workflow = await orcaWorkflowsFor(sessionId)
       .getByWorkerSession(sessionId)
       .catch(() => null);
-    return workflow ? `/cc-agent/${workflow.leadSessionId}?worker=${sessionId}` : '/cc-agent';
+    return workflow ? orcaWorkerSessionRoute(workflow.leadSessionId, sessionId) : '/cc-agent';
   }
 
-  // Notifications, task cards and the main sidebar agree on one page per task.
-  const botRoute = loadedBotChatRoute(sessionId);
+  const botRoute = options?.remote ? null : loadedBotChatRoute(sessionId);
   if (botRoute) return botRoute;
 
   return `/cc-agent/${sessionId}`;
+}
+
+export function standardSessionRoute(sessionId: string, deviceId?: string | null): string {
+  return `/cc-agent/${encodeURIComponent(sessionId)}${deviceId ? `?device=${encodeURIComponent(deviceId)}` : ''}`;
 }

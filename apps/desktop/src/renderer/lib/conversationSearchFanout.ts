@@ -1,3 +1,4 @@
+import { conversationSearchStatusScope } from '@cindy/maker-shared/conversation-search';
 /**
  * conversationSearchFanout —— 侧栏任务搜索的本机 / device-link fan-out。
  *
@@ -20,7 +21,7 @@ import type {
 } from '../../shared/conversationSearch';
 import type { Session } from '@/lib/ccAgent.types';
 import { fuzzyMatch } from '@/features/cc-agent/lib/fuzzyMatch';
-import { isOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
+import { isSearchableSession } from '@/lib/orcaSessionIdentity';
 import {
   MACHINE_ALL,
   MACHINE_LOCAL,
@@ -314,6 +315,7 @@ export function searchCachedSessionsByTitle(
   if (!query) return emptyConversationSearchResponse('');
 
   const filters = request.filters ?? {};
+  const status = conversationSearchStatusScope(request);
   const sessionIds = normalizeSessionIds(filters.sessionIds);
   if (sessionIds && sessionIds.length === 0) {
     return emptyConversationSearchResponse(query);
@@ -330,11 +332,11 @@ export function searchCachedSessionsByTitle(
 
   sessions.forEach((session, index) => {
     // The mirror includes companion chat metadata; ordinary search must not expose it.
-    if (session.source === 'bot' || (!CINDY_MAKE_ENABLED && isCindyMakeSource(session.source)) || isOrcaWorkerSession(session)) return;
+    if (session.source === 'bot' || (!CINDY_MAKE_ENABLED && isCindyMakeSource(session.source)) || !isSearchableSession(session, status)) return;
     if (allowed && !allowed.has(session.id)) return;
     if (workingDirs && session.workspaceKind === 'dialogue') return;
     if (!matchesWorkingDirSet(sessionTaskProjectDirectory(session), workingDirs)) return;
-    if (!matchesStatus(session.status, filters.status ?? 'all')) return;
+    if (!matchesStatus(session.status, status)) return;
     if (
       filters.agentKind &&
       filters.agentKind !== 'all' &&
@@ -418,14 +420,14 @@ export function filterResultsByWorkingDirs(
 /** Drop remote hits that ignore status / agent / activity / project filters. */
 export function filterResultsByRequestFilters(
   response: ConversationSearchResponse,
-  request: Pick<ConversationSearchRequest, 'filters'>,
+  request: Pick<ConversationSearchRequest, 'filters' | 'includeArchived'>,
 ): ConversationSearchResponse {
   const filters = request.filters ?? {};
   const allowedDirs = normalizeWorkingDirSet(filters.workingDirs);
   const ids = normalizeSessionIds(filters.sessionIds);
   const allowedIds = ids && new Set(ids);
   const activityCutoff = cutoffForLastActivity(filters.lastActivity ?? 'all');
-  const status = filters.status ?? 'all';
+  const status = conversationSearchStatusScope(request);
   const agentKind = filters.agentKind ?? 'all';
   return {
     ...response,
@@ -434,7 +436,7 @@ export function filterResultsByRequestFilters(
       if (allowedIds && !allowedIds.has(item.session.id)) return false;
       if (allowedDirs && item.session.workspaceKind === 'dialogue') return false;
       if (!matchesWorkingDirSet(sessionTaskProjectDirectory(item.session), allowedDirs)) return false;
-      if (isOrcaWorkerSession(item.session)) return false;
+      if (!isSearchableSession(item.session, status)) return false;
       if (!matchesStatus(item.session.status, status)) return false;
       if (agentKind !== 'all' && item.session.agentKind !== agentKind) return false;
       if (activityCutoff !== null && sessionActivityMs(item.session) < activityCutoff) {

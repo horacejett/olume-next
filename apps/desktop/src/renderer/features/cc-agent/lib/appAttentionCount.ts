@@ -1,6 +1,6 @@
 import type { Session } from '@/lib/ccAgent.types';
 import { CINDY_MAKE_ENABLED, isCindyMakeSource } from '@cindy/maker-shared/cindy-make-feature';
-import { isOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
+import { isTaskListSession } from '@/lib/orcaSessionIdentity';
 import type { AttentionKind } from '@/lib/sessionAttentionStore';
 import {
   projectSidebarSessionActivity,
@@ -33,7 +33,7 @@ export function countAppAttention(input: AppAttentionCountInput): number {
       session.status !== 'active' ||
       (!CINDY_MAKE_ENABLED && isCindyMakeSource(session.source)) ||
       session.source === 'bot' ||
-      isOrcaWorkerSession(session) ||
+      !isTaskListSession(session) ||
       session.deviceLinkDeviceId !== undefined ||
       isAutomationGeneratedSession(session) ||
       session.source === 'learn'

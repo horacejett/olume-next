@@ -1,3 +1,5 @@
+import { isSearchableSession } from '@cindy/maker-shared/session-identity';
+import { parseOrcaRemoteLead } from '../../shared/orcaRemoteWorker.js';
 import { and, count, desc, eq, getTableColumns, gte, inArray, isNull, ne, or } from 'drizzle-orm';
 
 import type {
@@ -339,7 +341,6 @@ async function listSearchableSessions(
   const statusCond = statusCondition(filters.status);
   const agentCond = filters.agentKind === 'all' ? undefined : eq(sessions.agentKind, filters.agentKind);
   const sessionIdsCond = filters.sessionIds ? inArray(sessions.id, filters.sessionIds) : undefined;
-  const workerCond = or(isNull(sessions.orcaRole), ne(sessions.orcaRole, 'worker'));
   // 插件后台隐藏任务不进入任何会话搜索；用户从插件详情页「后台任务」查看与接手。
   const visibleCond = isNull(sessions.hiddenAt);
   const activityCutoff = cutoffForLastActivity(filters.lastActivity);
@@ -352,7 +353,7 @@ async function listSearchableSessions(
     inArray(botSessionLinks.role, ['canonical', 'history']),
     ne(botProfiles.status, 'deleting'),
   );
-  return db
+  const rows = await db
     .select({
       ...getTableColumns(sessions),
       companionId: botProfiles.id,
@@ -380,11 +381,15 @@ async function listSearchableSessions(
       statusCond,
       agentCond,
       sessionIdsCond,
-      workerCond,
       visibleCond,
       activityCond,
     ))
     .orderBy(desc(sessions.updatedAt));
+  return rows.filter(row => isSearchableSession({
+    orcaRole: row.orcaRole,
+    orcaRemoteLead: parseOrcaRemoteLead(row.orcaRemoteLead),
+    status: row.status,
+  }, filters.status));
 }
 
 function statusCondition(status: ConversationSearchStatusFilter) {

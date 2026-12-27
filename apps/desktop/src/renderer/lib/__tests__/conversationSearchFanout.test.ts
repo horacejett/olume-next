@@ -846,3 +846,95 @@ describe('remoteIndexedSearchIgnoredWorkingDirs', () => {
     ).toBe(false);
   });
 });
+
+it.each(['indexed', 'offline', 'legacy'] as const)('finds archived Worker history through %s remote search', async (mode) => {
+  const cached = [
+    session({ id: 'archived-worker', title: 'needle', status: 'archived', orcaRole: 'worker' }),
+    session({ id: 'live-worker', title: 'needle', status: 'active', orcaRole: 'worker' }),
+    session({ id: 'ordinary', title: 'needle', status: 'archived' }),
+  ];
+  const archivedHit = {
+    ...result('archived-worker', 10, { title: 'needle', status: 'archived', orcaRole: 'worker' }),
+    matchKind: 'content' as const,
+  };
+  const invokeRemote = vi.fn(async (_device: string, channel: string) => {
+    if (channel === 'local-db:conversations:search') {
+      if (mode === 'legacy') throw new Error('CHANNEL_NOT_ALLOWED');
+      return response([archivedHit, result('live-worker', 9, { orcaRole: 'worker' }), result('ordinary', 8, { status: 'archived' })]);
+    }
+    return cached;
+  });
+  const page = await searchConversationsAcrossOrigins({ query: 'needle', filters: { status: 'all' } }, {
+    origins: [{ kind: 'remote', deviceId: 'dev-a', deviceName: 'Studio', connected: mode !== 'offline', sessionIds: null }],
+    searchLocal: vi.fn(), invokeRemote, listCachedRemoteSessions: () => cached,
+  });
+  expect(page.results.map(item => item.session.id).sort()).toEqual(['archived-worker', 'ordinary']);
+  const worker = page.results.find(item => item.session.id === 'archived-worker');
+  expect(worker?.session.deviceLinkDeviceId).toBe('dev-a');
+  expect(worker?.matchKind).toBe(mode === 'indexed' ? 'content' : 'title');
+  if (mode === 'offline') expect(invokeRemote).not.toHaveBeenCalled();
+  if (mode === 'legacy') expect(invokeRemote).toHaveBeenCalledWith('dev-a', 'local-db:sessions:list', expect.any(Array));
+});
+
+it('keeps archived Orca workers searchable while excluding active Orca workers', () => {
+  const activeWorker = session({ id: 'worker-active', title: 'needle worker', orcaRole: 'worker', status: 'active' });
+  const archivedWorker = session({ id: 'worker-archived', title: 'needle worker', orcaRole: 'worker', status: 'archived' });
+  const lead = session({ id: 'lead-1', title: 'needle lead', orcaRole: 'lead', status: 'active' });
+
+  const cachedPage = searchCachedSessionsByTitle([activeWorker, archivedWorker, lead], { query: 'needle' });
+  expect(cachedPage.results.map((item) => item.session.id).sort()).toEqual(['lead-1', 'worker-archived']);
+
+  const filteredPage = filterResultsByRequestFilters(
+    response([
+      result('worker-active', 10, { orcaRole: 'worker', status: 'active' }),
+      result('worker-archived', 9, { orcaRole: 'worker', status: 'archived' }),
+      result('lead-1', 8, { orcaRole: 'lead', status: 'active' }),
+    ]),
+    { filters: { status: 'all' } },
+  );
+  expect(filteredPage.results.map((item) => item.session.id)).toEqual(['worker-archived', 'lead-1']);
+});
+
+it('checks legacy indexed hits against the exact known device before applying the merged limit', async () => {
+  const bound = session({
+    id: 'same', title: 'Needle Worker', orcaRole: null,
+    orcaRemoteLead: {
+      leadDeviceId: 'lead-device', leadDeviceName: 'Lead', leadSessionId: 'lead',
+      leadTitle: 'Lead task', workerLabel: 'developer',
+    },
+  });
+  const page = await searchConversationsAcrossOrigins({ query: 'needle', limit: 1 }, {
+    origins: ['exec', 'other'].map(deviceId => ({
+      kind: 'remote', deviceId, deviceName: deviceId, connected: true, sessionIds: null,
+    })),
+    searchLocal: async () => emptyConversationSearchResponse('needle'),
+    invokeRemote: async deviceId => response([result('same', deviceId === 'exec' ? 100 : 50)]),
+    listCachedRemoteSessions: () => [],
+    listKnownRemoteSessions: deviceId => deviceId === 'exec' ? [bound] : [],
+  });
+  expect(page.results.map(item => [item.session.deviceLinkDeviceId, item.session.id])).toEqual([['other', 'same']]);
+});
+
+it('keeps the indexed archived status when a legacy remote result shares cached Worker identity', async () => {
+  const binding = { leadDeviceId: 'lead-device', leadDeviceName: 'Lead', leadSessionId: 'lead',
+    leadTitle: 'Lead task', workerLabel: 'developer' };
+  const worker = session({ id: 'worker', title: 'Needle worker', orcaRole: null, status: 'active', orcaRemoteLead: binding });
+  const search = (includeArchived: boolean, connected: boolean) => searchConversationsAcrossOrigins(
+    { query: 'needle', includeArchived },
+    {
+      origins: [{ kind: 'remote', deviceId: 'exec', deviceName: 'Executor', connected, sessionIds: null }],
+      searchLocal: async () => emptyConversationSearchResponse('needle'),
+      invokeRemote: async () => response([result('worker', 100, { status: 'archived' }), result('ordinary', 50)]),
+      listCachedRemoteSessions: () => [
+        { ...worker, title: 'Needle released', orcaRemoteLead: { ...binding, releasedAt: 1 } },
+        session({ id: 'stale-archive', title: 'Needle archived', status: 'archived' }),
+        session({ id: 'ordinary', title: 'Needle ordinary', status: 'active' }),
+      ],
+      listKnownRemoteSessions: () => [worker],
+    },
+  );
+  expect((await search(true, true)).results.map(item => item.session.status)).toEqual(['archived', 'active']);
+  for (const connected of [true, false]) {
+    expect((await search(false, connected)).results.map(item => item.session.id)).toEqual(['ordinary']);
+  }
+});

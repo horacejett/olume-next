@@ -29,7 +29,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { useRecentWorkdirs } from '@/hooks/useRecentWorkdirs';
-import { isOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
+import { isTaskListSession } from '@/lib/orcaSessionIdentity';
 import {
   requestRemoteSessionStatus,
   useRemoteProjectSessions,
@@ -105,7 +105,7 @@ export function ConversationSearchProvider({ children }: { children: ReactNode }
   const searchSessions = useMemo(
     () =>
       selectVisibleSessions(sessions, remoteProjectSessions, selectedMachineId).filter(
-        (session) => !isOrcaWorkerSession(session),
+        (session) => isTaskListSession(session),
       ),
     [remoteProjectSessions, selectedMachineId, sessions],
   );

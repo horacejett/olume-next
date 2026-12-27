@@ -51,10 +51,6 @@ describe('conversationSearch source invariants', () => {
     expect(conversationSearchSource).toContain('normalizeWorkingDirForGrouping');
   });
 
-  it('excludes Orca workers from searchable sessions', () => {
-    expect(conversationSearchSource).toContain("ne(sessions.orcaRole, 'worker')");
-  });
-
   it('scopes content retrieval to searchable session ids including global search', () => {
     expect(conversationSearchSource).toContain('sessionIds: allowedSessionIds');
     expect(conversationSearchSource).not.toContain(
@@ -177,6 +173,39 @@ afterEach(() => {
 });
 
 describe('conversationSearch recent activity SQL filtering', () => {
+  it('keeps live workers out of results and only exposes released or archived history in its scope', async () => {
+    const db = createSearchDb();
+    setCurrentDbClient(makeSearchDbClient(db), 'test-user');
+    mocks.searchChatHistoryHybrid.mockResolvedValue({
+      hits: [], sessions: {}, vectorUsed: false, vectorSkipReason: null,
+      nextOffset: null, hasMore: false, poolSize: 0, poolCapped: false,
+    });
+    try {
+      const lead = { leadDeviceId: 'host', leadSessionId: 'parent', workerLabel: 'helper' };
+      const update = db.prepare('UPDATE sessions SET status=?, orca_role=?, orca_remote_lead=? WHERE id=?');
+      for (const [id, status, role, remote] of [
+        ['main', 'active', 'lead', null],
+        ['local', 'active', 'worker', null],
+        ['past', 'archived', 'worker', null],
+        ['remote', 'active', null, lead],
+        ['released', 'active', null, { ...lead, releasedAt: 0 }],
+        ['previous', 'archived', null, lead],
+        ['gone', 'deleted', null, { ...lead, releasedAt: 1 }],
+      ] as const) {
+        insertSearchSession(db, id, Date.now(), null);
+        update.run(status, role, remote && JSON.stringify(remote), id);
+      }
+      const search = async (status: 'active' | 'archived' | 'all') =>
+        (await searchConversations({ query: 'needle', filters: { status } }))
+          .results.map(row => row.session.id).sort();
+      expect(await search('active')).toEqual(['main']);
+      expect(await search('archived')).toEqual(['past', 'previous']);
+      expect(await search('all')).toEqual(['main', 'past', 'previous', 'released']);
+    } finally {
+      db.close();
+    }
+  });
+
   it('filters the SQLite session candidates before title and content matching', async () => {
     const db = createSearchDb();
     const client = makeSearchDbClient(db);

@@ -189,7 +189,7 @@ import {
   useLocalHostProjectOrder,
   useRemoteHostProjectOrders,
 } from './hooks/useRemoteHostProjectOrders';
-import { isOrcaWorkerSession, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
+import { isOrcaWorkerSession, isTaskListSession, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import {
   buildProjectKeyComparisonSet,
   findProjectRepresentativeKey,
@@ -502,7 +502,7 @@ export function CCAgentSidebarUpper() {
         allSessionsForAttention,
         remoteProjectSessions,
         selectedMachineId,
-      ).filter((session) => !isOrcaWorkerSession(session)),
+      ).filter((session) => isTaskListSession(session)),
     [allSessionsForAttention, remoteProjectSessions, selectedMachineId],
   );
   const projectAliases = useProjectAliases();
@@ -610,7 +610,7 @@ export function CCAgentSidebarUpper() {
     [hiddenProjectKeys, localPlatform],
   );
   const docModeSwitchProjects = useMemo(() => {
-    const switchableSessions = allSessionsForAttention.filter((s) => !isOrcaWorkerSession(s));
+    const switchableSessions = allSessionsForAttention.filter((s) => isTaskListSession(s));
     return buildDocModeSwitchProjects(switchableSessions).filter(
       (project) =>
         !projectKeyComparisonSetHas(hiddenProjectComparisonKeys, project.projectKey, localPlatform),
@@ -1592,7 +1592,7 @@ function ExpandedView({
   // orca worker + status 过滤(**不含**机器过滤)—— 抽出给「机器过滤后渲染」与「全量项目宇宙」共用。
   const passesOrcaAndStatus = useCallback(
     (s: Session) => {
-      if (isOrcaWorkerSession(s)) return false;
+      if (!isTaskListSession(s)) return false;
       return matchesSidebarSessionStatus(s, filter.status, effectiveIncludeArchived);
     },
     [filter.status, effectiveIncludeArchived],
@@ -1602,7 +1602,7 @@ function ExpandedView({
     id: item.sessionId, deviceLinkDeviceId: item.local ? undefined : item.hostDeviceId,
   }))), [ownedShares]);
   const eligibleForInbox = useCallback((session: Session) =>
-    !isOrcaWorkerSession(session) && session.status !== 'deleted'
+    isTaskListSession(session) && session.status !== 'deleted'
       && !sharedRowKeys.has(sessionRowKey(session))
       && (!session.deviceLinkDeviceId || !isSharedTaskPeer(session.deviceLinkDeviceId)), [sharedRowKeys]);
   const inboxSource = useMemo(

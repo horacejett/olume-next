@@ -628,7 +628,7 @@ export function useConversationSearch({
           ? companion?.readOnly
             ? `${companionRoute}/history/${encodeURIComponent(item.session.id)}`
             : remoteDeviceId ? companionRoute : `${companionRoute}/session/${encodeURIComponent(item.session.id)}`
-          : await resolveSessionRoute(item.session.id, item.session);
+          : await resolveSessionRoute(item.session.id, item.session, { remote: Boolean(remoteDeviceId) });
         const hit = hitOverride ?? item.contentHit;
         // popover 形态:onResultChosen 关闭面板并通知托盘(SidebarActionBar 减 openChildCount),
         // 其 reset() 会清空 query。内联展开态不传 onResultChosen——选中结果后**刻意保留 query**,

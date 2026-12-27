@@ -1,3 +1,4 @@
+import { isSearchableSession } from './sessionIdentity.js';
 import { projectDraftSessionTitle } from './sessionTitle.js';
 import { collapseWorktreeDirForGrouping } from './worktreePaths.js';
 import { CINDY_MAKE_ENABLED, isCindyMakeSource } from './cindyMakeFeature.js';
@@ -38,6 +39,13 @@ export interface ConversationSearchRequest {
 export type ConversationSearchSortBy = 'relevance' | 'activityDesc' | 'activityAsc';
 export type ConversationSearchSemanticMode = 'hybrid' | 'keyword';
 export type ConversationSearchStatusFilter = 'active' | 'archived' | 'all';
+export function conversationSearchStatusScope(
+  request: Pick<ConversationSearchRequest, 'filters' | 'includeArchived'>,
+): ConversationSearchStatusFilter {
+  const status = request.filters?.status;
+  if (status === 'active' || status === 'archived' || status === 'all') return status;
+  return request.includeArchived === false ? 'active' : 'all';
+}
 export type ConversationSearchAgentFilter = 'all' | ConversationSearchAgentKind;
 export type ConversationSearchLastActivityFilter = 'all' | '1d' | '3d' | '7d' | '30d';
 
@@ -231,20 +239,19 @@ export function filterResultsByWorkingDirs(
 
 export function filterResultsByRequestFilters(
   response: ConversationSearchResponse,
-  request: Pick<ConversationSearchRequest, 'filters'>,
+  request: Pick<ConversationSearchRequest, 'filters' | 'includeArchived'>,
 ): ConversationSearchResponse {
   const filters = request.filters ?? {};
   const allowedDirs = normalizeWorkingDirSet(filters.workingDirs);
   const activityCutoff = cutoffForLastActivity(filters.lastActivity ?? 'all');
-  const status = filters.status ?? 'all';
+  const status = conversationSearchStatusScope(request);
   const agentKind = filters.agentKind ?? 'all';
   return {
     ...response,
     results: response.results.filter((item) => {
       if (!CINDY_MAKE_ENABLED && isCindyMakeSource(item.session.source)) return false;
       if (!matchesWorkingDirSet(item.session.workingDir, allowedDirs)) return false;
-      if (item.session.orcaRole === 'worker') return false;
-      if (!matchesStatus(item.session.status, status)) return false;
+      if (!matchesStatus(item.session.status, status) || !isSearchableSession(item.session, status)) return false;
       if (agentKind !== 'all' && item.session.agentKind !== agentKind) return false;
       if (activityCutoff !== null && sessionActivityMs(item.session) < activityCutoff) {
         return false;

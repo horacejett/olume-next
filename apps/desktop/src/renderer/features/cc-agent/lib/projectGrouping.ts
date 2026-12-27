@@ -40,7 +40,7 @@ import { sessionTaskProjectDirectory } from '@cindy/maker-shared/worktree-paths'
  */
 
 import type { DeviceLinkConnectionStatus, Session } from '@/lib/ccAgent.types';
-import { isOrcaLeadSession, isOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
+import { isOrcaLeadSession, isTaskListSession } from '@/lib/orcaSessionIdentity';
 import { normalizeWorkingDirForGrouping } from '../../../../shared/workingDir';
 import {
   deviceLinkProjectKey,
@@ -198,7 +198,7 @@ export function buildPersistentLocalProjects(
   for (const session of sessions) {
     if (
       session.workspaceKind === 'dialogue' ||
-      isOrcaWorkerSession(session) ||
+      !isTaskListSession(session) ||
       session.remoteHostId != null ||
       session.deviceLinkDeviceId != null
     ) {
@@ -482,7 +482,7 @@ export const comparePinnedByStatusThenPinnedDesc = (a: Session, b: Session): num
  */
 export function pinnedSessionIdsInDisplayOrder(sessions: readonly Session[]): string[] {
   return sessions
-    .filter((s) => s.pinnedAt != null && !isOrcaWorkerSession(s))
+    .filter((s) => s.pinnedAt != null && isTaskListSession(s))
     .slice()
     .sort(comparePinnedByStatusThenPinnedDesc)
     .map((s) => s.id);
