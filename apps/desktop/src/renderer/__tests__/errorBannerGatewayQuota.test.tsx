@@ -48,6 +48,19 @@ afterEach(() => {
 });
 
 describe('ErrorBanner — Cindy AI 余额不足导流', () => {
+  it('shows that the request exceeds the available budget without offering an immediate retry', () => {
+    render(createElement(ErrorBanner, {
+      error: 'This request exceeds the available budget.',
+      errorReason: 'request_budget_exceeded',
+      agentKind: 'codex',
+      providerId: 'custom-litellm',
+      onRetry: vi.fn(),
+      retryText: 'original input',
+    }));
+    expect(screen.getByText('chat.errorBanner.requestBudgetExceeded')).toBeTruthy();
+    expect(screen.queryByTitle('chat.errorBanner.retryTitle')).toBeNull();
+  });
+
   it('来源是 xd 且计费面可见时换文案并给「查看余额」出口', () => {
     const onViewBalance = vi.fn();
 

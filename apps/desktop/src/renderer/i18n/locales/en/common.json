@@ -13028,6 +13028,7 @@
       "retryTitle": "Resend the last message",
       "cancelTitle": "Dismiss error",
       "retry": "Retry",
+      "requestBudgetExceeded": "This request exceeds the available budget.",
       "usageLimitAutoContinueAt": "Continues automatically at {{time}}",
       "usageLimitAutoContinueTitle": "If you haven't acted by the time the usage limit resets, this task continues automatically",
       "usageLimitAutoContinueCancel": "Cancel",

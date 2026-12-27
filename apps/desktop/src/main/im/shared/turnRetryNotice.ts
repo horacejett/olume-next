@@ -29,7 +29,8 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
  * (见 docs/dev-rules/engineering-conventions.md §5)。
  */
 
-import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { PROVIDER_QUOTA_REASONS } from '../../../shared/usageLimitRecovery.js';
+import { REQUEST_BUDGET_EXCEEDED_REASON, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import {
   isAutoReviewConfirmUndeliveredNotice,
   isAutoReviewUnavailableNotice,
@@ -217,7 +218,7 @@ function terminalErrorRecord(data: unknown): {
 export function isQuotaExhaustionFailure(data: unknown): boolean {
   if (data === null || data === undefined) return false;
   const e = terminalErrorRecord(data);
-  if (e.reason === 'provider_quota_limit') return true;
+  if (e.reason && PROVIDER_QUOTA_REASONS.has(e.reason)) return true;
   if (e.sdkError === 'billing_error') return true;
   if (e.codexErrorInfo === 'usageLimitExceeded') return true;
   if (e.errorStatus === 402) return true;
@@ -284,7 +285,8 @@ export function terminalErrorText(data: unknown, options?: QuotaFailureNoticeOpt
   if (data && typeof data === 'object' && 'reason' in data && data.reason === 'silent-stop-exhausted') {
     return '模型连续多次返回空响应，自动续跑已暂停。';
   }
-  const { message, errorStatus, codexErrorInfo } = terminalErrorRecord(data);
+  const { message, errorStatus, codexErrorInfo, reason } = terminalErrorRecord(data);
+  if (reason === REQUEST_BUDGET_EXCEEDED_REASON) return '本次请求超出可用预算。';
   return (
     toolLoopFailureNotice(data) ??
     overloadFailureNotice(message, errorStatus, codexErrorInfo) ??

@@ -12988,6 +12988,7 @@
       "retryTitle": "最後のメッセージを再送信",
       "cancelTitle": "エラーを閉じる",
       "retry": "再試行",
+      "requestBudgetExceeded": "このリクエストは利用可能な予算を超えています。",
       "usageLimitAutoContinueAt": "{{time}} に自動で続行",
       "usageLimitAutoContinueTitle": "使用量の上限がリセットされるまでに操作がなければ、このタスクを自動で続行します",
       "usageLimitAutoContinueCancel": "キャンセル",

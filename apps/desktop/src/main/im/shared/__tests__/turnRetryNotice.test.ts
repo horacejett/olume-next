@@ -298,6 +298,15 @@ describe('额度类终态错误', () => {
     'You hit your spend cap set by the owner of your workspace. Ask them to raise it to keep using Codex.';
   const PERSONAL = { surface: 'personal', supportsModelCommand: true } as const;
 
+  it('按结构化原因向渠道说明本次请求超出预算', () => {
+    const message = 'This request exceeds the available budget.';
+    const error = { reason: 'request_budget_exceeded', message };
+    expect(terminalErrorText(error, PERSONAL)).toBe('本次请求超出可用预算。');
+    expect(terminalErrorText(error)).toBe('本次请求超出可用预算。');
+    expect(terminalErrorText({ message }, PERSONAL)).toBe(message);
+  });
+
+
   it('花费上限: 定位 bot、任务、模型和供应商，只给当前任务的恢复动作', () => {
     const text = terminalErrorText({ message: SPEND_CAP }, { ...PERSONAL, providerLabel: 'OpenAI',
       botLabel: 'Telegram 个人 bot · 测试助手', modelLabel: 'GPT-6 Astra', taskLabel: '我的任务（12345678）' });

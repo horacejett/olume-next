@@ -1435,6 +1435,8 @@ export interface AgentDeps {
     reasoningEffort?: string;
   } | undefined;
 
+  getCodexBudgetResponse?: (sessionId: string, threadId: string, turnId: string) => { requestId?: string | null; normalized?: true } | undefined;
+
   /**
    * Codex 专用：WS turn 命中仅 HTTP proxy 能处理的请求体恢复错误时，通知宿主把
    * 该 thread 的后续 WS upgrade 导回 HTTP。

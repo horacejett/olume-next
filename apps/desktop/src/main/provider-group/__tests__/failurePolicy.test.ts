@@ -25,6 +25,14 @@ const switchTo = (cause: string, connection: 'lost' | 'check' | null = null) => 
 });
 const stay = (why: string) => ({ action: 'stay', why });
 
+it.each([
+  { reason: 'request_budget_exceeded', errorStatus: 429, message: 'This request exceeds the available budget.' },
+  { errorStatus: 429, message: '{"error":{"type":"insufficient_balance_error"}}' },
+  { errorStatus: 429, message: '{"error":{"type":"budget_exceeded","code":"insufficient_quota"}}' },
+])('does not rotate providers when the gateway rejects the request budget: %j', signals => {
+  expect(decideProviderGroupFailure(signals, 'run')).toEqual(stay('budget-exhausted'));
+});
+
 const PHASES: ProviderGroupFailurePhase[] = ['start', 'run', 'target'];
 
 describe('decideProviderGroupFailure — the account on that computer', () => {

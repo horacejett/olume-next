@@ -29,6 +29,7 @@ import {
   isResponsesLiteParallelToolCallsError,
   parseAgentErrorCode,
   isProviderSafetyRefusalError,
+  REQUEST_BUDGET_EXCEEDED_REASON,
   parseGeminiInputRateLimit,
 } from '@cindy/maker-shared/error-redaction';
 import { chatRemoteErrorGuidanceKey } from '@/lib/autoReviewUnavailableGuidance';
@@ -418,7 +419,7 @@ export function ErrorBanner({
   });
   // 订阅套餐错误保留 Retry：用户重新连接 Anthropic 后可从当前错误卡片重试；
   // Gateway 错误则隐藏 Retry，改走切换到 Claude.ai 的明确恢复动作。
-  const hideRetry = isMemberBudgetPaused(error) ||
+  const hideRetry = errorReason === REQUEST_BUDGET_EXCEEDED_REASON || isMemberBudgetPaused(error) ||
     isSilentStopExhausted ||
     isClaudeGatewayOpusPlanMismatch ||
     isGatewayProxyTokenInvalid ||

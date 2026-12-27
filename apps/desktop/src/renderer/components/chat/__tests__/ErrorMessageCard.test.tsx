@@ -18,6 +18,11 @@ const STREAM_RAW =
 afterEach(cleanup);
 
 describe('ErrorMessageCard', () => {
+  it('explains the correlated request budget failure in task history', () => {
+    render(createElement(ErrorMessageCard, { reason: 'request_budget_exceeded', message: 'This request exceeds the available budget.' }));
+    expect(screen.getByText('chat.errorBanner.requestBudgetExceeded')).toBeTruthy();
+  });
+
   it('shows a blocked input explanation directly without treating it as a failed reply', () => {
     const message = 'Please remove the credential before sending: api_key=private-test-value';
     render(createElement(ErrorMessageCard, { kind: 'blocked-input', message }));

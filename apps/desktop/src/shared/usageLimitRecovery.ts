@@ -1,3 +1,5 @@
+import { readProviderAccountLimitCode, REQUEST_BUDGET_EXCEEDED_REASON } from '@cindy/maker-shared/error-redaction';
+
 /**
  * Usage-limit detection shared by the renderer banner and the main-process
  * usage-limit auto-resume.
@@ -7,6 +9,8 @@
  * codexErrorInfo / human-readable message. Keep this deliberately conservative
  * because a reset time here schedules an automatic continuation.
  */
+
+export const PROVIDER_QUOTA_REASONS: ReadonlySet<string> = new Set(['provider_quota_limit', REQUEST_BUDGET_EXCEEDED_REASON]);
 
 export interface UsageLimitRecoveryHint {
   resetAtMs: number | null;
@@ -314,6 +318,31 @@ function parseTextResetAt(
 const BILLING_DEPLETION_PATTERN =
   /\b(?:insufficient_quota|billing_error|credit(?:s| balance)?\s+(?:depleted|exhausted|too low))\b/i;
 
+function readTurnAccountLimitCode(root: UnknownRecord, status: number | undefined, message: string) {
+  const error = asRecord(root.error);
+  return readProviderAccountLimitCode(status, error ? JSON.stringify({ error: {
+    type: typeof error.type === 'string' ? error.type : undefined,
+    code: typeof error.code === 'string' ? error.code : undefined,
+  } }) : message);
+}
+
+function hasGatewayBudgetReceipt(root: UnknownRecord, status: number | undefined, message: string): boolean {
+  return status === 429 && (root.reason === REQUEST_BUDGET_EXCEEDED_REASON
+    || /(?:^| · )Quota exceeded: this request exceeds the available budget\.$/.test(message));
+}
+
+export function isGatewayBudgetRejection(data: unknown): boolean {
+  const root = asRecord(data);
+  if (!root) return false;
+  const message = typeof root.message === 'string' ? root.message : '';
+  const leadingStatus = /^\s*(?:HTTP\s*)?([45]\d{2})\s*:/i.exec(message)?.[1];
+  const status = finiteNumber(root.errorStatus ?? root.status) ?? (leadingStatus ? Number(leadingStatus) : undefined);
+  if (status !== undefined && status !== 429) return false;
+  const code = readTurnAccountLimitCode(root, status, message);
+  return code === 'budget_exceeded' || (status === 429 && code === 'insufficient_balance_error')
+    || hasGatewayBudgetReceipt(root, status, message);
+}
+
 /**
  * 余额 / 计费耗尽（要充值，不会到点恢复）。即使文案里也出现 quota / limit，也不是周期额度上限，
  * 所有「等额度重置」的判定都必须先排除它。
@@ -321,8 +350,18 @@ const BILLING_DEPLETION_PATTERN =
 export function isBillingDepletionError(data: unknown): boolean {
   const root = asRecord(data);
   if (!root) return false;
+  const text = collectText(collectRecords(root));
+  const status = finiteNumber(root.errorStatus ?? root.status) ?? undefined;
+  const message = typeof root.message === 'string' ? root.message : text;
+  const code = readTurnAccountLimitCode(root, status, message);
+  if (code) return code !== 'rate_limit_exceeded';
+  if (hasGatewayBudgetReceipt(root, status, message)) return true;
   if (root.sdkError === 'billing_error') return true;
-  return BILLING_DEPLETION_PATTERN.test(collectText(collectRecords(root)));
+  return BILLING_DEPLETION_PATTERN.test(text);
+}
+
+export function isProviderSpendLimitError(data: unknown): boolean {
+  return asRecord(data)?.reason === REQUEST_BUDGET_EXCEEDED_REASON || isBillingDepletionError(data);
 }
 
 export function extractUsageLimitRecoveryHint(
@@ -340,7 +379,7 @@ export function extractUsageLimitRecoveryHint(
   const status = finiteNumber(root.errorStatus ?? root.status);
 
   if (
-    isBillingDepletionError(root) ||
+    isProviderSpendLimitError(root) ||
     codexErrorInfo === 'serverOverloaded' ||
     status === 529 ||
     /\b(?:at capacity|overloaded_error)\b/i.test(text)

@@ -2563,6 +2563,57 @@ function tryReadSseEvent(line: string): { event: string | null; data: Record<str
   return { event, data: parseJsonObject(dataText) };
 }
 
+const CODEX_CAPACITY_HTTP_INSPECT_MAX_BYTES = 16 * 1024;
+function createCodexResponseErrorObserver(): ResponseObserver {
+  return (ctx) => {
+    if (ctx.method !== 'POST') return null;
+    const reqPath = ctx.url.split('?', 1)[0] ?? ctx.url;
+    if (!reqPath.endsWith('/responses') && reqPath !== '/responses') return null;
+    const threadId = selectedThreadIdFromObserver(ctx);
+    if (!threadId) return null;
+    const request = ctx.requestHeaders;
+    const encoding = parseContentEncoding(headerValue(ctx.responseHeaders, 'content-encoding'));
+    if (encoding === 'unsupported') return null;
+
+    const contentType = (ctx.responseHeaders['content-type'] ?? '').toLowerCase();
+    const budgetAttempt = ctx.status === 429 && contentType.includes('application/json')
+      ? responsesAttemptByHeaders.get(request) : undefined;
+    const requestId = headerValue(ctx.responseHeaders, 'x-request-id');
+    const terminalWithoutRequestId = !requestId && headerValue(ctx.responseHeaders, 'x-should-retry') === 'false'
+      && !headerValue(ctx.responseHeaders, 'retry-after');
+    const inspectBudget = budgetAttempt?.turnId && !budgetAttempt.ambiguous
+      && (terminalWithoutRequestId || /^[A-Za-z0-9_.:-]{1,128}$/.test(requestId));
+    if (!inspectBudget || !budgetAttempt) return null;
+    let bytes = 0;
+    const chunks: Buffer[] = [];
+    let truncated = false;
+    return {
+      onData: (chunk: Buffer) => {
+        if (truncated) return;
+        bytes += chunk.length;
+        if (bytes > CODEX_CAPACITY_HTTP_INSPECT_MAX_BYTES) {
+          truncated = true;
+          chunks.length = 0;
+          return;
+        }
+        chunks.push(Buffer.from(chunk));
+      },
+      onEnd: () => {
+        if (truncated || chunks.length === 0) return;
+        const raw = Buffer.concat(chunks);
+        const decoded = encoding === 'identity' ? raw : decompressBufferSync(encoding, raw);
+        if (!decoded) return;
+        const text = decoded.toString('utf8');
+        const parsed = parseJsonObject(text);
+        const error = isPlainObject(parsed?.error) ? parsed.error : parsed;
+        if (isExplicitGatewayBudgetError(error)) {
+          budgetAttempt.budgetResponse = { ...budgetAttempt.budgetResponse, requestId: requestId || null };
+        }
+      },
+    };
+  };
+}
+
 function createCodexResponseObserver(): ResponseObserver {
   return (ctx) => {
     try { maybeRecordXaiRateLimit(ctx); } catch { /* Display-only; preserve successful responses. */ }
@@ -3879,6 +3930,7 @@ async function createCodexProxyHandle(
         return record && ctx.status >= 200 && ctx.status < 300
           ? createUsagePricingObserver(ctx.responseHeaders['content-type'] ?? '', record) : null;
       },
+      createCodexResponseErrorObserver(),
       createCodexResponseObserver(),
       createProviderUpstreamErrorObserver({
         agent: 'codex',

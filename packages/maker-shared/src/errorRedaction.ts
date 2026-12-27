@@ -1,4 +1,5 @@
 export { parseGeminiInputRateLimit } from './geminiInputRateLimit.js';
+export const REQUEST_BUDGET_EXCEEDED_REASON = 'request_budget_exceeded';
 export const ACP_ACTION_REQUIRED_REASON = 'acp-action-required';
 
 /**
@@ -510,5 +511,35 @@ const BILLING_CODES = [
   'project_spend_limit_exceeded',
   'organization_usage_limit_exceeded',
   'insufficient_quota',
+  'budget_exceeded',
+  'insufficient_balance_error',
 ] as const;
 export type ProviderBillingCode = typeof BILLING_CODES[number] | 'payment_required';
+const billingCodes: ReadonlySet<string> = new Set(BILLING_CODES);
+type ProviderAccountLimitCode = ProviderBillingCode | 'rate_limit_exceeded';
+
+export function readProviderAccountLimitCode(status: number | undefined, body: string): ProviderAccountLimitCode | undefined {
+  if (status === 402) return 'payment_required';
+  if (status !== undefined && status !== 429) return undefined;
+  let code: unknown;
+  let type: unknown;
+  try {
+    type ErrorFields = { code?: unknown; type?: unknown };
+    const parsed = JSON.parse(body) as (ErrorFields & { error?: ErrorFields }) | null;
+    const error = parsed?.error ?? parsed;
+    code = error?.code;
+    type = error?.type;
+  } catch {
+    code = /(?:^|[\s,{])"code"\s*:\s*"([a-z_]+)"/.exec(body)?.[1];
+    type = /(?:^|[\s,{])"type"\s*:\s*"([a-z_]+)"/.exec(body)?.[1];
+  }
+  if (code === 'rate_limit_exceeded') return code;
+  if (type === 'budget_exceeded' || type === 'insufficient_balance_error') return type;
+  if (typeof code === 'string' && billingCodes.has(code)) return code as ProviderBillingCode;
+  return type === 'insufficient_quota' ? type : undefined;
+}
+
+export function readProviderBillingCode(status: number | undefined, body: string): ProviderBillingCode | undefined {
+  const code = readProviderAccountLimitCode(status, body);
+  return code === 'rate_limit_exceeded' ? undefined : code;
+}

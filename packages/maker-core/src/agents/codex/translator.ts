@@ -25,6 +25,7 @@ import { nativeToolMediaFields, type NativeToolMedia } from '@cindy/maker-shared
  */
 
 import {
+  REQUEST_BUDGET_EXCEEDED_REASON,
   extractNonSecretErrorSignals,
   redactSensitiveText,
 } from '@cindy/maker-shared/error-redaction';
@@ -355,6 +356,7 @@ interface TranslatorLog {
 }
 
 export interface CodexTranslateContext {
+  observedRequestBudgetExceeded?: boolean;
   background?: boolean;
   rt: CodexRuntimeState;
   log: TranslatorLog;
@@ -652,7 +654,12 @@ export function classifyCodexError(error: {
   message?: string;
   additionalDetails?: unknown;
   codexErrorInfo?: import('./app-server/protocol.js').CodexErrorInfo | null;
-} | null | undefined): ClassifiedCodexError {
+} | null | undefined, observedRequestBudgetExceeded = false): ClassifiedCodexError {
+  if (observedRequestBudgetExceeded) {
+    const message = 'This request exceeds the available budget.';
+    const reason = REQUEST_BUDGET_EXCEEDED_REASON;
+    return { message, reason, usageLimit: false, isCapacityError: false, data: { message, reason, errorStatus: 429, willRetry: false } };
+  }
   const rawMessage = error?.message ?? 'codex error';
   const hasMissingBearer = /\bMissing bearer\b/i.test(rawMessage);
   const hasAuthErrorMarker =
@@ -699,7 +706,7 @@ export function translateErrorNotification(
   queue: AsyncQueue<AgentEvent>,
   ctx: CodexTranslateContext,
 ): void {
-  const classified = classifyCodexError(params.error);
+  const classified = classifyCodexError(params.error, !params.willRetry && ctx.observedRequestBudgetExceeded);
   const safeMessage = classified.message;
   const errorStatus = classified.errorStatus;
   const isCapacityError = classified.isCapacityError;
@@ -801,7 +808,7 @@ export function translateErrorNotification(
       return;
     }
   }
-  if (!params.willRetry && !isCapacityError) {
+  if (!params.willRetry && !isCapacityError && !ctx.observedRequestBudgetExceeded) {
     const progress = ctx.tryTakeOverTerminalRateLimit?.();
     if (progress) {
       queue.push({

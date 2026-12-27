@@ -1,6 +1,7 @@
 import type { ModelGroupSwitchOffer } from '../../shared/modelGroups.js';
 import { isNetworkishErrorMessage, isOverloadErrorMessage } from '@cindy/maker-core';
 import { matchesDeterministicUsageExhaustionText } from '@cindy/maker-shared/error-redaction';
+import { isGatewayBudgetRejection } from '../../shared/usageLimitRecovery.js';
 import type { InterruptedTurnErrorSignals } from './interruptedTurnAutoResume.js';
 
 /** A failed provider may be replaced, even when retrying that provider is forbidden. */
@@ -9,7 +10,7 @@ export function isBotCandidateUnavailable(signals: InterruptedTurnErrorSignals):
   // candidate on the same account fails the same way, so switching or resuming
   // only hides the real cause. Reuse the shared deterministic signal that the
   // Codex terminal retry, Cindy AI search and the error banner already honour.
-  if (matchesDeterministicUsageExhaustionText(signals.message ?? '')) return false;
+  if (isGatewayBudgetRejection(signals) || matchesDeterministicUsageExhaustionText(signals.message ?? '')) return false;
   const reason = signals.reason ?? '';
   // Explicit product/control failures must never be reinterpreted from their text.
   if (reason && ![

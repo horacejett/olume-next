@@ -12987,6 +12987,7 @@
       "retryTitle": "重新傳送最後一條訊息",
       "cancelTitle": "關閉錯誤提示",
       "retry": "重試",
+      "requestBudgetExceeded": "本次請求超出可用預算。",
       "usageLimitAutoContinueAt": "將於 {{time}} 自動繼續",
       "usageLimitAutoContinueTitle": "用量上限重置後，如果你還沒處理，這個任務會自動繼續",
       "usageLimitAutoContinueCancel": "取消",

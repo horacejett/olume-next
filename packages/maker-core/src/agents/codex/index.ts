@@ -4972,6 +4972,20 @@ assertRouteCurrent();
       serviceTier?: ServiceTier | null;
     }>();
 
+    const observedRequestBudgetExceeded = (
+      errorThread: string, turnId: string, error: Parameters<typeof classifyCodexError>[0],
+    ): boolean => {
+      if (opts.remoteHostId || errorThread !== threadId || !turnId) return false;
+      const info = error?.codexErrorInfo;
+      if (codexErrorInfoTag(info) === 'usageLimitExceeded') {
+        return this.deps.getCodexBudgetResponse?.(sid, errorThread, turnId)?.normalized === true;
+      }
+      if (!info || typeof info !== 'object'
+        || !('responseTooManyFailedAttempts' in info) || info.responseTooManyFailedAttempts?.httpStatusCode !== 429) return false;
+      const requestId = /, request id: ([A-Za-z0-9_.:-]{1,128})$/.exec(error?.message ?? '')?.[1];
+      return this.deps.getCodexBudgetResponse?.(sid, errorThread, turnId)?.requestId === (requestId ?? null);
+    };
+
     const hasOtherInFlightStart = (seq: number): boolean => {
       for (const other of inFlightStarts.keys()) if (other !== seq) return true;
       return false;
@@ -11600,7 +11614,8 @@ assertRouteCurrent();
         planCycleActive = false;
         currentTurnPlanModeActive = false;
         if (turn.error?.message) {
-          const classified = classifyCodexError(turn.error);
+          const classified = classifyCodexError(turn.error,
+            turn.status === 'failed' && observedRequestBudgetExceeded(params.threadId, turn.id, turn.error));
           eventQueue.push({
             type: 'error',
             data: {
@@ -13429,6 +13444,8 @@ assertRouteCurrent();
         // 拿到进度就把错误透成非终止状态，本函数随后跳过 Done 收口。
         let turnReplayRetryScheduled = false;
         translateErrorNotification(effectiveParams, eventQueue, {
+          observedRequestBudgetExceeded: !effectiveParams.willRetry && !isTransportError
+            && observedRequestBudgetExceeded(params.threadId, params.turnId, effectiveParams.error),
           rt: translatorRt,
           log,
           onSamplingAttemptFailed: () => assistantReplyByTurn.delete(effectiveParams.turnId),

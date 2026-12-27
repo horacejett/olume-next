@@ -140,13 +140,20 @@ describe('Bot candidate recovery', () => {
     expect(isBotCandidateUnavailable(signals)).toBe(true);
   });
 
-  it('does not schedule Bot fallback or auto-resume for a gateway budget exhaustion', () => {
+  it.each([
+    { errorStatus: 429, message: budgetExceeded },
+    { errorStatus: 429, message: '{"error":{"type":"insufficient_balance_error"}}' },
+    { message: '429: {"error":{"type":"insufficient_balance_error","message":"Insufficient balance"}}' },
+    { errorStatus: 429, message: '{"error":{"type":"budget_exceeded","code":"insufficient_quota"}}' },
+    { errorStatus: 429, message: '{"error":{"type":"insufficient_balance_error","code":"credit_balance_exhausted"}}' },
+    { reason: 'request_budget_exceeded', errorStatus: 429, message: 'This request exceeds the available budget.' },
+    { sdkError: 'rate_limit', errorStatus: 429, message: 'API Error: Request rejected (429) · Quota exceeded: this request exceeds the available budget.' },
+  ])('stops model group and companion recovery on a gateway budget rejection: %j', (signals) => {
     const h = harness();
-    const signals = { errorStatus: 429, message: budgetExceeded };
     expect(h.isResumableTurnErrorCandidate(signals, h.item)).toBe(false);
     expect(h.onResumableTurnError('s', signals, h.item)).toBeNull();
-    expect(h.guard).not.toHaveBeenCalled();
     expect(h.fallback).not.toHaveBeenCalled();
+    expect(h.resume).not.toHaveBeenCalled();
   });
 
   const drop = { reason: 'pi-gateway-drop', message: 'Connection error.' };

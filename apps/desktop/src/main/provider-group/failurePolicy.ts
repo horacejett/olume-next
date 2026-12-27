@@ -20,7 +20,7 @@ import { SESSION_CLOSED_MID_TURN_MESSAGE } from '@cindy/maker-core';
 
 import type { AutoResumeAgentSwitchCause } from '../../shared/agentInputQueue.js';
 import type { ProviderGroupUsageLimit } from '../../shared/providerGroup.js';
-import { isBillingDepletionError } from '../../shared/usageLimitRecovery.js';
+import { isGatewayBudgetRejection, isProviderSpendLimitError } from '../../shared/usageLimitRecovery.js';
 import { classifyTurnOverload, classifyTurnUsageLimit } from '../goal-host/usageLimit.js';
 import { isContextOverflowErrorData, isOversizedHistoryErrorData } from '../maker-ipc/contextOverflowRollover.js';
 import type { InterruptedTurnErrorSignals } from '../maker-ipc/interruptedTurnAutoResume.js';
@@ -61,6 +61,7 @@ export type ProviderGroupFailureDecision =
     };
 
 export type ProviderGroupStayReason =
+  | 'budget-exhausted'
   | 'no-signal'
   | 'context'
   | 'invalid-request'
@@ -245,6 +246,7 @@ export function decideProviderGroupFailure(
   const stayReason = STAY_REASONS.get(reason);
   if (stayReason) return { action: 'stay', why: stayReason };
   // Claude 的终态错误保留 SDK tag，不一定带 output-limit reason；输出上限换到哪台都一样。
+  if (isGatewayBudgetRejection(signals)) return { action: 'stay', why: 'budget-exhausted' };
   if (signals.sdkError === 'max_output_tokens') return { action: 'stay', why: 'context' };
   if (signals.toolLoop) return { action: 'stay', why: 'tool-loop' };
   if (USER_DECISION_TEXT.test(message)) return { action: 'stay', why: 'user' };
@@ -256,7 +258,7 @@ export function decideProviderGroupFailure(
   // ── 那台账号的问题：换，并记进组的状态 ──
   // 过载先于用量上限判(529 / serverOverloaded 也会被用量判定认作限流)：过载只短冷却，用量上限按重置时刻冷却。
   if (classifyTurnOverload(signals)) return switchTo('overload', null);
-  if (isBillingDepletionError(signals) || classifyTurnUsageLimit(signals)) return switchTo('usage-limit', null);
+  if (isProviderSpendLimitError(signals) || classifyTurnUsageLimit(signals)) return switchTo('usage-limit', null);
   if (
     signals.sdkError === 'authentication_failed'
     || signals.codexErrorInfo === 'unauthorized'

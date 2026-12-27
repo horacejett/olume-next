@@ -12989,6 +12989,7 @@
       "retryTitle": "마지막 메시지 다시 보내기",
       "cancelTitle": "오류 알림 닫기",
       "retry": "다시 시도",
+      "requestBudgetExceeded": "이 요청은 사용 가능한 예산을 초과합니다.",
       "usageLimitAutoContinueAt": "{{time}}에 자동으로 계속",
       "usageLimitAutoContinueTitle": "사용량 한도가 재설정될 때까지 별도 조치가 없으면 이 작업을 자동으로 계속합니다",
       "usageLimitAutoContinueCancel": "취소",
