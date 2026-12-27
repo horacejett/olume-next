@@ -4300,7 +4300,7 @@
         ],
         [
           "apps/desktop/src/main/cindy-brain/subscriptionGateway.ts",
-          "!ghostTaskEventApproved(live, 'task-state') ||"
+          "!ghostTaskEventApproved(live, topic) ||"
         ]
       ]
     },
