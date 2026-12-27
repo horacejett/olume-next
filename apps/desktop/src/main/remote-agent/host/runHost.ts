@@ -1,3 +1,5 @@
+import { hostedContextWindowBudget, type HostedContextWindowBudgetResolver } from './hostedStartOptions.js';
+import { normalizeContextWindowBudget } from '../../../shared/sessionContextWindowBudget.js';
 import { bindHostedAttachmentPreservation } from '../../maker-host/attachmentPreservation.js';
 import { remoteAttachmentPreservation, ATTACHMENT_PRESERVATION_PATH } from '../attachmentPreservation.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -256,6 +258,8 @@ export interface OwnerProviderRouteBinding {
 }
 
 export interface RemoteAgentHostDeps {
+  settleContextWindowBudget?: HostedContextWindowBudgetResolver;
+  readHostedSessionProvider?(hostSessionId: string): string | null;
   runtimeSelectionDeviceId?(): string | null | undefined;
   nativeHistory?(scope: string, command: unknown, workingDir: string, assertCurrent: () => void): Promise<unknown>;
   fastPolicy?(controller: string, command: import('@cindy/device-link').RemoteAgentFastPolicy): Promise<unknown>;
@@ -530,6 +534,7 @@ interface Run {
   ownerRoute?: OwnerProviderRouteBinding;
   /** 换模型/来源串行，避免失败回滚覆盖后一次选择。 */
   modelChange?: Promise<void>;
+  contextWindowBudget?: { requested: number | null; applied: number | null };
   runtimeSelectionPending?: boolean;
   usageMeter?: ReturnType<typeof createGuestUsageMeter>;
   lastState?: string;
@@ -725,6 +730,20 @@ function describeHandle(handle: AgentSessionHandle, shadowDir: string, mirrorRoo
 
 export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
   const now = deps.now ?? Date.now;
+  function boundProvider(run: Run): string | null {
+    return (run.hostSessionId ? deps.readHostedSessionProvider?.(run.hostSessionId) : null)
+      ?? run.ownerRoute?.currentProvider() ?? run.providerId ?? null;
+  }
+  function settleRunWindow(run: Run, model: string, providerId: string | null, requested: number | null) {
+    const resolve = deps.settleContextWindowBudget;
+    return resolve ? hostedContextWindowBudget(
+      { model, contextWindowBudget: requested ?? undefined },
+      run.kind,
+      providerId,
+      resolve,
+      run.trust === 'guest' ? { guest: true } : undefined,
+    ).contextWindowBudget ?? null : null;
+  }
   function snapshotAppliedSelection(handle: AgentSessionHandle): AppliedRemoteRuntimeSelection {
     return { model: handle.model, effort: handle.getEffort?.() || null, fastMode: handle.getFastMode?.() ?? false };
   }
@@ -1768,6 +1787,16 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         if (!provider || provider !== run.providerId || run.closing ||
           !deps.isOwnerCurrent(run.owner) || !deps.isControllerAuthorized(run.controller)) failProviderNotAllowed();
       }
+      const options = { ...payload.options };
+      if (deps.settleContextWindowBudget) {
+        const requested = normalizeContextWindowBudget(options.contextWindowBudget);
+        const applied = settleRunWindow(run, options.model, boundProvider(run) ?? options.providerId ?? null, requested);
+        run.contextWindowBudget = { requested, applied };
+        if (applied === null) delete options.contextWindowBudget;
+        else options.contextWindowBudget = applied;
+      } else {
+        delete options.contextWindowBudget;
+      }
       const handle = await timing.measure('agent-session', () =>
         deps.startHosted({
           ...(runtimeAxes ? { confirmRuntimeSelection: true } : {}),
@@ -1782,7 +1811,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
           ...(controllerManagedSkills ? { controllerManagedSkills } : {}),
           ...(payload.personal.instructions ? { personalInstructions: projectText(payload.personal.instructions) } : {}),
           // 恢复标识属于提供方；Pi 的标识即使是文件路径，也不能按控制端路径投影。
-          options: Object.fromEntries(Object.entries(payload.options).map(([key, value]) => [
+          options: Object.fromEntries(Object.entries(options).map(([key, value]) => [
             key,
             typeof value === 'string' && key !== 'resumeSessionId' ? projectText(value) : value,
           ])) as unknown as RemoteAgentWireStartOptions,
@@ -2763,9 +2792,28 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         }
       }
       const nextProviderId = method === 'setModel' ? targetProviderId : undefined;
-      if (targetProviderId) {
-        callArgs = [args[0], { ...targetOptions, providerId: targetProviderId }, ...args.slice(2)];
+      const currentWindow = run.contextWindowBudget;
+      let nextWindow: Run['contextWindowBudget'];
+      if ((method === 'setModel' || modelProbe) && typeof args[0] === 'string') {
+        let budgetOptions: { contextWindowBudget?: number | null } | undefined;
+        if (currentWindow) {
+          const supplied = targetOptions?.contextWindowBudget;
+          const requested = supplied === null ? null : normalizeContextWindowBudget(supplied) ?? currentWindow.requested;
+          const provider = targetProviderId ?? (typeof targetOptions?.providerId === 'string'
+            ? targetOptions.providerId : boundProvider(run));
+          const applied = settleRunWindow(run, args[0], provider, requested);
+          nextWindow = { requested, applied };
+          if (requested !== null || currentWindow.applied !== null || supplied !== undefined) {
+            budgetOptions = { contextWindowBudget: applied };
+          }
+        }
+        if (targetProviderId || budgetOptions) {
+          callArgs = [args[0], { ...targetOptions, ...budgetOptions,
+            ...(targetProviderId ? { providerId: targetProviderId } : {}),
+          }, ...args.slice(2)];
+        }
       }
+      const windowRequiresRebuild = nextWindow !== undefined && nextWindow.applied !== currentWindow?.applied;
       if (method === 'send' || method === 'steer') {
         const message = await decodeUserMessage(args[0], (data, ext) => writeAttachment(run, data, ext));
         const opts = await decodeSendOptions(args[1], {
@@ -2783,6 +2831,10 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       if (!delegatedRunAllowed(run)) fail('REMOTE_AGENT_UNAVAILABLE', 'this shared task is no longer authorized');
       if (runtimeAxes && (!deps.isOwnerCurrent(run.owner) || !deps.isControllerAuthorized(run.controller))) {
         failProviderNotAllowed();
+      }
+      if (method === 'setModel' && windowRequiresRebuild && (run.kind === 'claude-code' || run.kind === 'codex')) {
+        fail(run.kind === 'claude-code' ? 'CLAUDE_MODEL_SWITCH_REQUIRES_REBUILD' : 'CODEX_MODEL_SWITCH_REQUIRES_REBUILD',
+          'The target context window requires restarting the remote session.');
       }
       if (method === 'setModel' && runtimeAxes &&
           ((runtimeAxes.effort !== null && !handle.setEffort) || (runtimeAxes.fastMode && !handle.setFastMode))) {
@@ -2815,6 +2867,8 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
             applied = snapshotAppliedSelection(handle);
           }
           value = await confirmRuntimeSelection(run, handle, applied, model, nextProviderId, runtimeAxes, runtimeDeviceId);
+        } else if (method === 'requiresModelSwitchRebuild' && windowRequiresRebuild) {
+          value = true;
         } else {
           value = await (target as (...a: unknown[]) => unknown).apply(handle, callArgs);
         }
@@ -2824,7 +2878,10 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       }
       if (runtimeSelectionMutated) run.runtimeSelectionPending = false;
       if (nextProviderId && !run.closing) run.providerId = nextProviderId;
-      if (method === 'setModel' && typeof args[0] === 'string' && !run.closing) run.authorizedModel = args[0];
+      if (method === 'setModel' && typeof args[0] === 'string' && !run.closing) {
+        if (nextWindow) run.contextWindowBudget = nextWindow;
+        run.authorizedModel = args[0];
+      }
       if (method === 'commitRewindFiles' && run.kind === 'claude-code') run.rewindPending = true;
       append(run, { t: 'result', callId, ok: true, ...(value !== undefined ? { value: JSON.parse(JSON.stringify(value)) } : {}) });
     } catch (error) {

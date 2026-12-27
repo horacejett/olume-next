@@ -211,6 +211,7 @@ async function startRewindableSession(
     model?: string;
     effort?: Effort;
     availableModels?: ModelDescriptor[];
+    contextWindowBudget?: number;
     resolveModelContextLimit?: AgentDeps['resolveModelContextLimit'];
     resolveModelEfforts?: AgentDeps['resolveModelEfforts'];
     shouldHandoffAfterContextAssessment?: (tokens: number, window: number) => boolean;
@@ -249,6 +250,7 @@ async function startRewindableSession(
     ...(remoteCcQueryFactory ? { remoteCcQueryFactory } : {}),
   });
   const handle = await agent.startSession({
+    contextWindowBudget: options.contextWindowBudget,
     sessionId: 'session-rewind',
     model: options.model ?? 'claude-opus-4-6',
     ...(options.effort ? { effort: options.effort } : {}),
@@ -370,6 +372,20 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
       await vi.waitFor(() => expect(handle.getUsageSnapshot().contextTokens).toBeGreaterThan(0));
       expect(handle.getUsageSnapshot().contextWindow).toBe(1_000);
       expect(await handle.requiresModelSwitchRebuild?.('claude-opus-4-6')).toBe(true);
+    } finally { await handle.close(); }
+  });
+
+  it('passes the task budget to the Claude runtime and reverts to the route on explicit reset', async () => {
+    const { handle } = await startRewindableSession({
+      contextWindowBudget: 50_000, autoCompactThresholdPct: 90, resolveModelContextLimit: () => 80_000,
+    });
+    try {
+      const env = sdkMock.query.mock.calls[0]?.[0]?.options?.env;
+      expect(env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('50000');
+      expect(await handle.requiresModelSwitchRebuild?.('claude-opus-4-6')).toBe(false);
+      expect(await handle.requiresModelSwitchRebuild?.('claude-opus-4-6', { contextWindowBudget: 50_000 })).toBe(false);
+      expect(await handle.requiresModelSwitchRebuild?.('claude-opus-4-6', { contextWindowBudget: null })).toBe(true);
+      expect(await handle.requiresModelSwitchRebuild?.('claude-opus-4-6', { contextWindowBudget: 70_000 })).toBe(true);
     } finally { await handle.close(); }
   });
 

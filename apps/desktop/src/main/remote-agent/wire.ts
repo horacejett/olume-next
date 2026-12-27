@@ -1,3 +1,4 @@
+import { normalizeContextWindowBudget } from '../../shared/sessionContextWindowBudget.js';
 /**
  * 远程 Agent 的载荷编解码(两端共用)。
  *
@@ -101,6 +102,7 @@ export interface RemoteAgentWireFile {
 }
 
 export interface RemoteAgentWireStartOptions {
+  contextWindowBudget?: number;
   /** Negotiated external-application isolation. No controller URL, token or path. */
   localApplication?: { mcpName: string; hostToolsOnly: boolean; storageKey: string };
   model: string;
@@ -332,6 +334,8 @@ export function encodeStartOptions(opts: StartSessionOptions): RemoteAgentWireSt
     storageKey: createHash('sha256').update(client.storageDirectory ?? opts.sessionId!).digest('hex'),
   };
   if (opts.providerId !== undefined) wire.providerId = opts.providerId;
+  const contextWindowBudget = normalizeContextWindowBudget(opts.contextWindowBudget);
+  if (contextWindowBudget !== null) wire.contextWindowBudget = contextWindowBudget;
   if (opts.fastMode === 'ultrafast') wire.fastMode = opts.fastMode;
   for (const key of START_STRING_FIELDS) {
     const value = record[key];
@@ -365,6 +369,8 @@ export function decodeStartOptions(value: unknown): RemoteAgentWireStartOptions 
     wire.localApplication = { mcpName: client.mcpName, hostToolsOnly: client.hostToolsOnly, storageKey: client.storageKey };
   }
   if (value.providerId === null || typeof value.providerId === 'string') wire.providerId = value.providerId as string | null;
+  const contextWindowBudget = normalizeContextWindowBudget(value.contextWindowBudget);
+  if (contextWindowBudget !== null) wire.contextWindowBudget = contextWindowBudget;
   if (value.fastMode === 'ultrafast') wire.fastMode = value.fastMode;
   for (const key of START_STRING_FIELDS) {
     const item = optString(value[key]);

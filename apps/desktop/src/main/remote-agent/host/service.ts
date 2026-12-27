@@ -1,3 +1,4 @@
+import type { HostedContextWindowBudgetResolver } from './hostedStartOptions.js';
 import { assertMemberBudget, memberBudgetDenial, memberBudgetAllows } from '../../device-link/providerShareBudgetRuntime.js';
 import { readRemoteAgentLimitsState } from './limitsStore.js';
 /**
@@ -77,6 +78,7 @@ export function hostedStartOptions(input: HostedStartInput): StartSessionOptions
     model: options.model,
     ...(options.providerId !== undefined ? { providerId: options.providerId } : {}),
     ...(options.effort ? { effort: options.effort as StartSessionOptions['effort'] } : {}),
+    ...(options.contextWindowBudget !== undefined ? { contextWindowBudget: options.contextWindowBudget } : {}),
     ...(options.fastMode !== undefined ? { fastMode: options.fastMode } : {}),
     ...(options.thinkingEnabled !== undefined ? { thinkingEnabled: options.thinkingEnabled } : {}),
     ...(options.userPrompt ? { userPrompt: options.userPrompt } : {}),
@@ -253,6 +255,7 @@ export function createProviderShareMemberPurger(options: {
 }
 
 export function installRemoteAgentHost(options: {
+  settleContextWindowBudget?: HostedContextWindowBudgetResolver;
   getMaker: () => Maker;
   userDataDir: string;
   managedSkills?: () => Promise<Array<{ command: string; dir: string }>>;
@@ -906,6 +909,8 @@ export function installRemoteAgentHost(options: {
       });
     },
     forkHosted: (kind, opts) => options.getMaker().forkSdkSession(kind, opts),
+    settleContextWindowBudget: options.settleContextWindowBudget,
+    readHostedSessionProvider: (hostSessionId) => getSessionProvider(hostSessionId),
     runtimeSelectionDeviceId: getSelfDeviceId,
     bindOwnerProviderRoute: bindHostedSessionProvider,
     ownerModelAllowed: (hostSessionId, providerId, kind, model) => hasHostedSessionModelAccess(hostSessionId)

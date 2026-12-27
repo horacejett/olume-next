@@ -1,3 +1,7 @@
+import { desktopMakerLogger } from './logger-adapter.js';
+import { readSessionContextWindowBudget } from './session-context-budget-store.js';
+import { createSessionContextBudget, type SessionContextBudgetOpts } from './sessionContextBudgetCore.js';
+import type { SessionContextWindowBounds } from '../../shared/sessionContextWindowBounds.js';
 import { isCodexGatewayWireModel, type AgentKind, type Catalog, type Effort } from '@cindy/model-providers';
 
 import { desktopCodexAuthAdapter, readClaudeApiKey } from './auth-adapters.js';
@@ -44,22 +48,63 @@ export function resolveDesktopModelEfforts(
     ?.models[agent]?.find((model) => model.id === modelId)?.efforts ?? null;
 }
 
-/** Working budgets can tighten history protection, but never raise its verified ceiling. */
+const desktopContextBudget = createSessionContextBudget({
+  resolveContextProviderId: (catalog, agent, providerId, modelId) =>
+    resolveDesktopModelContextProviderId(catalog, agent, providerId, modelId),
+  readSessionContextWindowBudget: (sessionId) => readSessionContextWindowBudget(sessionId),
+  logger: { warn: (message, fields) => desktopMakerLogger.warn(message, fields) },
+});
+
+export async function readStoredSessionContextWindowBudget(sessionId: string): Promise<number | null> {
+  return desktopContextBudget.readStoredSessionContextWindowBudget(sessionId);
+}
+
+export async function applySessionContextWindowBudgetToCreateOpts(
+  sessionId: string,
+  opts: SessionContextBudgetOpts,
+  catalog: Pick<Catalog, 'providers'>,
+): Promise<void> {
+  return desktopContextBudget.applySessionContextWindowBudgetToCreateOpts(sessionId, opts, catalog);
+}
+
 export function resolveConfiguredContextWindow(
   catalog: Pick<Catalog, 'providers'>,
   agent: AgentKind,
   providerId: string | null | undefined,
   modelId: string,
+  sessionBudget?: number | null | 'required',
   verification?: 'required',
+  options?: { ignoreHostModelLimit?: boolean },
 ): number | null {
-  const source = resolveDesktopModelContextProviderId(catalog, agent, providerId, modelId);
-  const budget = source ? readModelContextLimit(agent, source, modelId) : null;
-  const verified = resolveVerifiedContextWindow(catalog, agent, source, modelId, budget);
-  if (verified !== null || verification === 'required') return verified;
-  // A saved budget configures the native runtime even if catalog capacity is
-  // unknown. It is a working ceiling, not evidence of physical model capacity.
-  const rows = catalog.providers.filter(provider => provider.id === source && provider.routing[agent]?.disabled !== true)
-    .flatMap(provider => (provider.models[agent] ?? []).filter(model => model.id === modelId));
-  return rows.length === 1 && rows[0]!.contextWindowVerified !== true && typeof budget === 'number' && Number.isFinite(budget) && budget > 0
-    ? budget : null;
+  // 旧版历史保护调用仍要求目录已核实，不能把用户设定的工作预算当作真实模型容量。
+  if (sessionBudget === 'required') {
+    const source = resolveDesktopModelContextProviderId(catalog, agent, providerId, modelId);
+    const limit = source ? readModelContextLimit(agent, source, modelId) : null;
+    return resolveVerifiedContextWindow(catalog, agent, source, modelId, limit);
+  }
+  return desktopContextBudget.resolveConfiguredContextWindow(
+    catalog, agent, providerId, modelId, sessionBudget, verification, options,
+  );
+}
+export function contextWindowBudgetChangesEffectiveWindow(input: {
+  catalog: Pick<Catalog, 'providers'>;
+  agent: AgentKind;
+  providerId: string | null | undefined;
+  modelId: string;
+  previous: number | null;
+  next: number | null;
+  settledElsewhere?: boolean;
+}): boolean {
+  return desktopContextBudget.contextWindowBudgetChangesEffectiveWindow(input);
+}
+
+export function resolveSessionContextWindowBounds(input: {
+  catalog: Pick<Catalog, 'providers'>;
+  agent: AgentKind;
+  providerId: string | null | undefined;
+  modelId: string;
+  budget?: number | null;
+  budgetCustomized?: boolean;
+}): SessionContextWindowBounds {
+  return desktopContextBudget.resolveSessionContextWindowBounds(input);
 }

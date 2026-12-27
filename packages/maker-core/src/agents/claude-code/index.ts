@@ -1535,9 +1535,12 @@ export class ClaudeCodeAgent extends BaseAgent {
         mirrorOneMillionSuffix: false,
       };
     })();
+    let mutableContextWindowBudget: number | null = opts.contextWindowBudget ?? null;
     const configuredWindows = [...new Set([...this.capabilities.availableModels.map((model) => model.id), opts.model])]
       .flatMap((model) => {
-        const limit = this.deps.resolveModelContextLimit?.(opts.providerId, model);
+        const limit = model === opts.model && mutableContextWindowBudget !== null
+          ? mutableContextWindowBudget
+          : this.deps.resolveModelContextLimit?.(opts.providerId, model);
         return typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0
           ? [{ id: sdkModelFor(model), contextWindow: limit, mirrorOneMillionSuffix: false as const }]
           : [];
@@ -2855,7 +2858,10 @@ export class ClaudeCodeAgent extends BaseAgent {
         sdkModelFor(selectedModel),
       ]),
     ];
-    const resolveModelContextWindow = (model: string, providerId = mutableProviderId): number | undefined => {
+    const resolveModelContextWindow = (
+      model: string, providerId = mutableProviderId, budget = mutableContextWindowBudget,
+    ): number | undefined => {
+      if (budget !== null && Number.isFinite(budget) && budget > 0) return budget;
       const configured = this.deps.resolveModelContextLimit?.(providerId, model);
       if (configured && Number.isFinite(configured) && configured > 0) return configured;
 
@@ -7446,14 +7452,25 @@ export class ClaudeCodeAgent extends BaseAgent {
 
       requiresModelSwitchRebuild: (model, target) => {
         const provider = target?.providerId !== undefined ? target.providerId : mutableProviderId;
-        const window = resolveModelContextWindow(model, provider);
+        const window = resolveModelContextWindow(model, provider, target?.contextWindowBudget);
         const expected = typeof window === 'number' && window > 0 ? String(Math.floor(window)) : undefined;
         const liveEnv = opts.remoteHostId ? remoteEnv : env;
         return expected !== liveEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
       },
 
-      async setModel(newModel: string, setModelOpts?: { providerId?: string | null; effort?: Effort; [requireNativeModel]?: true }) {
+      async setModel(
+        newModel: string,
+        setModelOpts?: {
+          providerId?: string | null;
+          effort?: Effort;
+          contextWindowBudget?: number | null;
+          [requireNativeModel]?: true;
+        },
+      ) {
         if (reviewMode) return;
+        if (setModelOpts?.contextWindowBudget !== undefined) {
+          mutableContextWindowBudget = setModelOpts.contextWindowBudget;
+        }
         const targetProviderId = setModelOpts?.providerId !== undefined
           ? setModelOpts.providerId
           : mutableProviderId;

@@ -481,6 +481,7 @@ async function prepareAndStartRemoteAgentSession(
   let model = opts.model;
   let providerId = opts.providerId;
   let effort = opts.effort;
+  let contextWindowBudget = opts.contextWindowBudget;
   let fastMode = opts.fastMode;
   let thinkingEnabled = opts.thinkingEnabled;
   let libraryRoot: string | null | undefined;
@@ -818,6 +819,7 @@ async function prepareAndStartRemoteAgentSession(
       model,
       providerId,
       effort: typeof state.effort === 'string' ? state.effort as Effort : effort,
+      contextWindowBudget,
       fastMode: (typeof state.fastMode === 'boolean' || state.fastMode === 'ultrafast') ? state.fastMode : fastMode,
       thinkingEnabled,
       permissionMode,
@@ -827,7 +829,7 @@ async function prepareAndStartRemoteAgentSession(
       resumeSessionId: resumeId,
       codexHistoryHasProductPrompt: historyHasProductPrompt,
     };
-    for (const key of ['resumeSessionId', 'codexHistoryHasProductPrompt', 'effort', 'fastMode', 'thinkingEnabled', 'providerId'] as const) {
+    for (const key of ['resumeSessionId', 'codexHistoryHasProductPrompt', 'effort', 'fastMode', 'thinkingEnabled', 'providerId', 'contextWindowBudget'] as const) {
       if (next[key] === undefined) delete next[key];
     }
     return next;
@@ -1143,6 +1145,7 @@ async function prepareAndStartRemoteAgentSession(
         onModel: (next, modelOpts) => {
           model = next;
           if (modelOpts?.providerId !== undefined) providerId = modelOpts.providerId;
+          if (modelOpts?.contextWindowBudget !== undefined) contextWindowBudget = modelOpts.contextWindowBudget ?? undefined;
           if (modelOpts?.effort) effort = modelOpts.effort;
         },
         onEffort: (next) => {

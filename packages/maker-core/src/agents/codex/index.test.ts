@@ -35458,6 +35458,30 @@ describe('CodexAgent context window reporting', () => {
 });
 
 describe('CodexAgent custom provider context window override', () => {
+  it.each([false, true])('uses a settled task budget in the native SSH request (resume=%s)', async (resume) => {
+    const transport = new MockCodexTransport();
+    const agent = new CodexAgent(createDeps({}, {
+      getRemoteCodexTransport: vi.fn(() => transport),
+      resolveModelContextLimit: () => 128_000,
+      resolveCodexThreadContextWindow: () => 128_000,
+    }));
+    const handle = await agent.startSession({
+      sessionId: 'ssh-task-budget', model: 'gpt-5.4', providerId: 'openai', contextWindowBudget: 50_000,
+      remoteHostId: 'ssh-context-host', workingDir: '/remote/repo',
+      ...(resume ? { resumeSessionId: '123e4567-e89b-12d3-a456-426614174000' } : {}),
+    });
+    try {
+      const method = resume ? Method.ThreadResume : Method.ThreadStart;
+      const request = transport.lines.map((line) => JSON.parse(line)).find(request => request.method === method);
+      expect(request.params.config).toMatchObject({ model_context_window: 50_000, model_auto_compact_token_limit: 45_000 });
+      expect(await handle.requiresModelSwitchRebuild?.('gpt-5.4', { contextWindowBudget: null })).toBe(true);
+      await expect(handle.setModel!('gpt-5.4', { contextWindowBudget: 80_000 })).rejects.toMatchObject({
+        code: 'CODEX_MODEL_SWITCH_REQUIRES_REBUILD',
+      });
+      expect(await handle.requiresModelSwitchRebuild?.('gpt-5.4')).toBe(false);
+    } finally { await handle.close(); await agent.dispose(); }
+  });
+
   it.each([false, true])('applies SSH thread budgets and reset defaults without retiring the shared daemon (resume=%s)', async (resume) => {
     const transport = new MockCodexTransport();
     const getRemoteCodexTransport = vi.fn(() => transport);

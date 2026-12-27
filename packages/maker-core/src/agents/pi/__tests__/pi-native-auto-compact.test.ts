@@ -698,6 +698,87 @@ describe("PiAgent native auto-compaction ownership", () => {
     await handle.close();
   });
 
+  it("never depends on the non-official reserve RPC when a task budget changes", async () => {
+    const handle = await start();
+    knobs.rpcCalls = [];
+    await handle.setModel!("n", { contextWindowBudget: 32_000 }).catch(() => undefined);
+    expect(knobs.rpcCalls.some((call) => call.type === "set_compaction_reserve_tokens")).toBe(false);
+    expect(knobs.rpcCalls.some((call) => call.type === "refresh_models")).toBe(false);
+    await handle.close();
+  });
+
+  const budgetReserve = (window: number, budget: number): number =>
+    Math.ceil(window - budget * 0.75);
+
+  async function startWithBudget(budget: number): Promise<AgentSessionHandle> {
+    return new PiAgent(buildDeps()).startSession({
+      sessionId: "budgeted",
+      workingDir: cwd,
+      model: "m",
+      contextWindowBudget: budget,
+    });
+  }
+
+  it("writes the task budget into every selectable model's reserve at startup", async () => {
+    const handle = await startWithBudget(50_000);
+    try {
+      expect(knobs.nativeSettings?.compaction?.modelOverrides).toMatchObject({
+        "cindy/m": { reserveTokens: budgetReserve(200_000, 50_000) },
+        "cindy/n": { reserveTokens: budgetReserve(100_000, 50_000) },
+      });
+      expect(readLatestPiSettings().compaction?.reserveTokens).toBe(budgetReserve(200_000, 50_000));
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("keeps a task-budgeted cross-window switch hot and reloads its reserve", async () => {
+    const handle = await startWithBudget(50_000);
+    try {
+      expect(await handle.previewModelSwitch?.("n")).toMatchObject({ action: "hot" });
+      expect(await handle.requiresModelSwitchRebuild?.("n")).toBe(false);
+      await handle.setModel!("n");
+      expect(handle.getUsageSnapshot().contextWindow).toBe(50_000);
+      expect(readLatestPiSettings().compaction?.reserveTokens).toBe(budgetReserve(100_000, 50_000));
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("previews a rebuild when the live reserve does not match the required one", async () => {
+    const handle = await startWithBudget(50_000);
+    try {
+      knobs.nativeSettings = {
+        ...(knobs.nativeSettings as { compaction?: Record<string, unknown> }),
+        compaction: {
+          ...(knobs.nativeSettings?.compaction as Record<string, unknown>),
+          modelOverrides: { "cindy/n": { reserveTokens: 1 } },
+        },
+      };
+      expect(await handle.previewModelSwitch?.("n")).toMatchObject({
+        action: "rebuild",
+        reason: expect.stringMatching(/native compaction settings/),
+      });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("previews a rebuild when the task budget changes mid-session", async () => {
+    const handle = await startWithBudget(50_000);
+    try {
+      expect(await handle.previewModelSwitch?.("n")).toMatchObject({ action: expect.any(String) });
+      expect(["hot", "refresh"]).toContain((await handle.previewModelSwitch?.("n"))?.action);
+      await expect(
+        handle.setModel!("n", { contextWindowBudget: 10_000 }),
+      ).rejects.toThrow(/native compaction settings/);
+      expect(knobs.rpcCalls.some((call) => call.type === "set_model")).toBe(false);
+      expect(["hot", "refresh"]).toContain((await handle.previewModelSwitch?.("n"))?.action);
+    } finally {
+      await handle.close();
+    }
+  });
+
   it("rejects an unexpected runtime window rather than claiming an unapplied reserve", async () => {
     const deps = buildDeps();
     deps.runtimeConfig = {

@@ -228,7 +228,10 @@ import {
   resolveModelDefaultContextWindow,
 } from './catalog-to-descriptors.js';
 import { readModelContextLimit } from './model-context-limit-store.js';
-import { resolveDesktopModelContextProviderId, resolveDesktopModelEfforts } from './model-context-settings.js';
+import {
+  applySessionContextWindowBudgetToCreateOpts, resolveConfiguredContextWindow,
+  resolveDesktopModelContextProviderId, resolveDesktopModelEfforts,
+} from './model-context-settings.js';
 import {
   prepareCodexCustomContextCatalog,
   prepareCodexNativeRequestCatalog,
@@ -3067,6 +3070,7 @@ export function getMaker(): Maker {
             opts.fastModePolicy = createSubscriptionFastPolicy(sessionId, () => getSessionProvider(sessionId)
               ?? resolveDesktopModelContextProviderId(getDesktopSelectableCatalog(), opts.agentKind, null, opts.model));
           }
+          await applySessionContextWindowBudgetToCreateOpts(sessionId, opts, getActiveCatalog());
           await preparePersistedOrcaSessionStart(sessionId, opts as MakerSessionCreateOpts);
           if (opts.agentKind === 'pi' && opts.thinkingEnabled === undefined) {
             const thinkingEnabled = getThinkingEnabledFromMemory(
@@ -3264,6 +3268,11 @@ export function getMaker(): Maker {
     installRemoteAgentHost({
       getMaker: () => getMaker(),
       userDataDir: app.getPath('userData'),
+      settleContextWindowBudget: (kind, providerId, model, budget, settleOptions) =>
+        resolveConfiguredContextWindow(
+          getActiveCatalog(), kind, providerId, model, budget, undefined,
+          settleOptions?.guest ? { ignoreHostModelLimit: true } : undefined,
+        ),
       managedSkills: async () => (await listCindyManagedSkills()).flatMap((skill) =>
         skill.path ? [{ command: skill.claudeCommandName, dir: path.dirname(skill.path) }] : []),
     });
