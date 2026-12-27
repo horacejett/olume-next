@@ -1,3 +1,4 @@
+import { imText } from './imText';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * main/im/shared/turnRetryNotice.ts
@@ -57,15 +58,12 @@ import { isQuotaExhaustedErrorMessage } from '../../../shared/providerErrors.js'
  */
 function autoReviewUnavailableNotice(message: string, channel?: string): string | null {
   if (isAutoReviewUnavailableNotice(message)) {
-    if (channel === 'wechat') {
-      return '自动审批暂时无法给出判断，需要审批的操作已改为由你确认。'
-        + '个人微信不能使用「完全访问」，请直接确认这次操作。';
-    }
-    return '自动审批暂时无法给出判断，需要审批的操作已改为由你确认。'
-      + '想少被打断，可以把任务切到「完全访问」，但风险更高。';
+    return channel === 'wechat'
+      ? imText('imBot.text.shared.retry.autoReviewUnavailableWechat')
+      : imText('imBot.text.shared.retry.autoReviewUnavailable');
   }
   if (isAutoReviewConfirmUndeliveredNotice(message)) {
-    return '自动审批没完成，确认也没有送到或没有被点。这次拒绝不是你点的。';
+    return imText('imBot.text.shared.retry.autoReviewConfirmUndelivered');
   }
   return null;
 }

@@ -4,7 +4,8 @@
  * 断言的是判定边界: 只有过载类非终止 error 才出提示, 其它非终止 error 保持既有
  * 静默(它们的 message 是内部英文串, 外发等于把裸英文推给渠道用户)。
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setMainLocale } from '../../../i18n';
 
 import {
   isQuotaExhaustionFailure,
@@ -14,6 +15,9 @@ import {
   terminalErrorText,
   turnRetryNotice,
 } from '../turnRetryNotice';
+
+beforeEach(() => setMainLocale('zh-CN'));
+afterEach(() => setMainLocale('en'));
 
 describe('turnRetryNotice', () => {
   it('终态 429 外层重投 → 渠道侧限流进度', () => {
@@ -253,13 +257,24 @@ describe('terminalErrorText', () => {
     expect(notice).not.toContain('Auto-review could not');
   });
 
+  it('asks for a decision only when the personal WeChat request is still pending', () => {
+    setMainLocale('en');
+    const notice = turnRetryNotice({
+      message: '[AUTO_REVIEW_UNAVAILABLE] Auto-review could not reach a decision',
+      isTerminal: false,
+    }, { channel: 'wechat' });
+    expect(notice).toContain('may not support Full access');
+    expect(notice).toContain('only if a request is pending');
+    expect(notice).toContain('and you want to allow it');
+  });
+
   it('个人微信不建议切到完全访问', () => {
     const notice = turnRetryNotice({
       message: '[AUTO_REVIEW_UNAVAILABLE] Auto-review could not reach a decision',
       isTerminal: false,
     }, { channel: 'wechat' });
-    expect(notice).toContain('个人微信不能使用「完全访问」');
-    expect(notice).toContain('直接确认');
+    expect(notice).toContain('个人微信任务不一定支持「完全访问」');
+    expect(notice).toContain('如有待处理的请求，请直接确认是否允许该操作');
     expect(notice).not.toContain('想少被打断');
     expect(notice).not.toContain('默认权限');
   });
