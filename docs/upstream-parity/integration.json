@@ -2880,7 +2880,7 @@
         ],
         [
           "apps/desktop/src/main/window-theme-mode-store.ts",
-          "if (layout !== undefined) return readAttachedWindowThemeSnapshot(layout, nativeTheme.shouldUseDarkColors);"
+          "const snapshot = layout ? normalize(readAttachedWindowThemeJson(layout)) : store.read();"
         ]
       ]
     },
@@ -6083,6 +6083,106 @@
           "if (capability === 'audio.generate' && model.mode !== 'audio_speech') return false;"
         ]
       ]
+    },
+    {
+      "id": "d803581230e0b0566a05bbeed3d46f0f3c8b5911",
+      "name": "跨端检索遵循统一的归档会话可见性",
+      "entries": [
+        [
+          "packages/maker-shared/src/sessionIdentity.ts",
+          "export function isSearchableSession("
+        ],
+        [
+          "apps/desktop/src/main/localDb/conversationSearch.ts",
+          "return rows.filter(row => isSearchableSession({"
+        ],
+        [
+          "apps/desktop/src/renderer/lib/conversationSearchService.ts",
+          "const knownByDevice = new Map<string, Map<string, Session>>();"
+        ]
+      ]
+    },
+    {
+      "id": "a09554210cf5521126f3b2a96359acfa0aeb1588",
+      "name": "上游过载信号与异步技能目录",
+      "entries": [
+        [
+          "packages/maker-core/src/agents/base-agent.ts",
+          "async filterActiveSkillCommands("
+        ],
+        [
+          "apps/desktop/src/main/maker-host/codex-proxy-host.ts",
+          "export function extractCodexUpstreamCapacitySignal("
+        ]
+      ]
+    },
+    {
+      "id": "3db7907c01d565bd15029542cbb2d034c6132595",
+      "name": "补充现有供应商的语音模型并保留手工配置",
+      "entries": [
+        [
+          "apps/desktop/src/shared/speechProviderSetup.ts",
+          "export function appendSpeechModels("
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/providerHandlers.ts",
+          "config = appendSpeechModels(previous, config, deps.listPresets(), deps.getModelCatalog?.().modelRegistry);"
+        ]
+      ]
+    },
+    {
+      "id": "53145acb6106f743269f002f233f2843aafb8176",
+      "name": "附加窗口主题与会话容量联动",
+      "entries": [
+        [
+          "apps/desktop/src/main/hostClientWindow.ts",
+          "additionalArguments: theme.attachedMode ? [createAttachedThemeModeArgument(theme.attachedMode)] : [],"
+        ],
+        [
+          "apps/desktop/src/preload/hostClientPreload.ts",
+          "attachedMode: readAttachedThemeModeFromArgv(process.argv),"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/useComposerOverlayMetrics.ts",
+          "const next = measureMessageStreamInsets(overlayEl);"
+        ]
+      ]
+    },
+    {
+      "id": "6612e12bbd9e61954164ec79cffc14afb948459f",
+      "name": "远端消息拒绝分流、回执核对与 Kimi 模型预设",
+      "entries": [
+        [
+          "packages/device-link/src/inputDelivery.ts",
+          "if (message === PLUGIN_ENGINE_LEAD_ONLY_REFUSAL) return 'pluginEngineLeadOnly';"
+        ],
+        [
+          "apps/desktop/src/renderer/lib/makerChatStore.ts",
+          "const refusal = remoteInputRefusal(message.replace(/^\\[DEVICE_LINK_CHANNEL_NOT_ALLOWED\\]/, '[CHANNEL_NOT_ALLOWED]'));"
+        ],
+        [
+          "packages/model-providers/src/builtin.ts",
+          "if (kimiPreset && bundledModelRegistry.updatedAt === kimiCode.appliesToBundledRevision) {"
+        ]
+      ]
+    },
+    {
+      "id": "b0df19879de7c40bc0d6357ace52d5762941d414",
+      "name": "打开会话媒体侧栏并恢复播放位置",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/right-sidebar/lib/openMediaPreview.ts",
+          "export async function openMediaPreview("
+        ],
+        [
+          "apps/desktop/src/renderer/components/chat/MediaSidebarAction.tsx",
+          "export async function openMediaInSidebar("
+        ],
+        [
+          "apps/desktop/src/main/right-sidebar-window/ipc.ts",
+          "if (r.type === 'open-media-preview') {"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -6186,7 +6286,7 @@
         "i18n"
       ],
       "state": "open",
-      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。 Chromium 已验证窄栏标题与 PR 换行。本机已授权、已挂载协同工具的 ACP 主会话可接收自动回报，远端与冷启动待补。 已验证本机主会话在同一进程由忙转空闲时只补交一次未受理的回报。已引入个人飞书和企微按群、按回复 BOT 的授权存储与准入判断，通道未启用。 已接绑定任务不可用时的重试和中止，已移入企微 SDK 对成员及附件的复核。已移入名录和切换身份时的授权撤销，飞书在异步获取引用及附件后会复核群许可。个人飞书、企微已接主进程回复路由，飞书重启恢复状态监听。已接个人连接的回复目标和设置页。已接群列表、存量成员授权撤销和飞书话题视频。已核验个人群绑定人并接入临时权限、撤权与审批处理，访客仅合成输入，个人连接仍未启用群成员收信。真实平台、其他活动实例及独立 Host 待联验。桌面已接自定义 HTTP 批量语音转写，真实设备和服务待验。 新增启动语言恢复、设置预览去重、SSH 命令换行修正和飞书嵌套转发 SDK。飞书桌面引用与群历史下载已接，话题视频已有按群偏好读取逻辑。飞书和 Lark 已接本轮同群同话题按消息 ID 取图。窗口切换、远程设置写入和其他渠道离线取图仍待核实。已接桌面外部工具的初始化错误分类，独立 Host 尚缺此入口。 本机新任务分支菜单可查提交历史，尚未扩展到 Agent、IM 和远程执行。 旧版 Pi 可核验镜像后原生接续，已验任务重开与长历史。镜像损坏走明确文字交接。会话背景和超长输入前缀已验隔离页面。 群聊已接静默重连、旧服务心跳和唤醒探测，本机检出可区分同名分支与标签。真实公网及 Agent 检出前查询待验或待接。 独立云仓已验证群聊协议心跳和过期游标、单向交接重启及失效队列。 已验证企微和飞书个人机器人群成员提问授权、会话按 BOT 筛选和活动翻页。 工具循环、超大帧和远程委派与日程已接入，保留本地错误文本的可见性范围。 已接远程代理启动、Telegram 进度限流与转发聚合、Discord 最终消息的授权复核。 已接指定侧聊、可标注回答、消息计划、Discord 专线队列、OpenCLI 浏览器配方。回答内插件动作仍需补授权入口。 已接账号切换和退出的任务提醒、历史正文分批查询。全量历史搜索尚需复核。 已接完整历史多图减载、Discord 权限、命令行入口和远程显示恢复。"
+      "note": "已接 Telegram 群审批、重试和解绑清理，Telegram 与飞书私聊身份核验、聊天索引停发与听写轮换。Telegram 设置和 BOT 通道均可管理群成员范围，已接入中文组合输入修复。跨进程接管、真实消息收发、国际化及真机输入仍需复核。 项目设置、仓库导入、默认目录和会话链接按设备定位已接入。已接任务头项目菜单、列表项目列、本机从任务新建和移动项目。工作树对账等待窗口、账号数据库与引擎就绪。已接入展开与折叠搜索结果菜单和按来源移动任务。跨机设置写入、独立 Host 与真机 SSH 待验或待补。 本轮已接群聊文件交付、SSH 更新提示快照、插件预演和决策工具。桌面可从群内正文与话题打开随消息交付的附件。发送侧保留兼容卡片，真实多端仍待验。BOT 列表由就绪窗口触发加载。自定义 MCP 和订阅快照按账号数据库就绪状态加载，登录后真实切号待验。 Chromium 已验证窄栏标题与 PR 换行。本机已授权、已挂载协同工具的 ACP 主会话可接收自动回报，远端与冷启动待补。 已验证本机主会话在同一进程由忙转空闲时只补交一次未受理的回报。已引入个人飞书和企微按群、按回复 BOT 的授权存储与准入判断，通道未启用。 已接绑定任务不可用时的重试和中止，已移入企微 SDK 对成员及附件的复核。已移入名录和切换身份时的授权撤销，飞书在异步获取引用及附件后会复核群许可。个人飞书、企微已接主进程回复路由，飞书重启恢复状态监听。已接个人连接的回复目标和设置页。已接群列表、存量成员授权撤销和飞书话题视频。已核验个人群绑定人并接入临时权限、撤权与审批处理，访客仅合成输入，个人连接仍未启用群成员收信。真实平台、其他活动实例及独立 Host 待联验。桌面已接自定义 HTTP 批量语音转写，真实设备和服务待验。 新增启动语言恢复、设置预览去重、SSH 命令换行修正和飞书嵌套转发 SDK。飞书桌面引用与群历史下载已接，话题视频已有按群偏好读取逻辑。飞书和 Lark 已接本轮同群同话题按消息 ID 取图。窗口切换、远程设置写入和其他渠道离线取图仍待核实。已接桌面外部工具的初始化错误分类，独立 Host 尚缺此入口。 本机新任务分支菜单可查提交历史，尚未扩展到 Agent、IM 和远程执行。 旧版 Pi 可核验镜像后原生接续，已验任务重开与长历史。镜像损坏走明确文字交接。会话背景和超长输入前缀已验隔离页面。 群聊已接静默重连、旧服务心跳和唤醒探测，本机检出可区分同名分支与标签。真实公网及 Agent 检出前查询待验或待接。 独立云仓已验证群聊协议心跳和过期游标、单向交接重启及失效队列。 已验证企微和飞书个人机器人群成员提问授权、会话按 BOT 筛选和活动翻页。 工具循环、超大帧和远程委派与日程已接入，保留本地错误文本的可见性范围。 已接远程代理启动、Telegram 进度限流与转发聚合、Discord 最终消息的授权复核。 已接指定侧聊、可标注回答、消息计划、Discord 专线队列、OpenCLI 浏览器配方。回答内插件动作仍需补授权入口。 已接账号切换和退出的任务提醒、历史正文分批查询。全量历史搜索尚需复核。 已接完整历史多图减载、Discord 权限、命令行入口和远程显示恢复。 归档会话检索、附加窗口主题、会话预览、跨端拒绝回执已接。重启续跑、离席遮屏及分离窗口能力待核。"
     },
     {
       "scope": [
@@ -6204,7 +6304,7 @@
         "apps/mobile"
       ],
       "state": "open",
-      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载、文本分页、提问历史索引与跨页定位、计划模式触控修复、本人普通任务交付卡与原件保存。0.1.48 合入本人 BOT 当前及归档会话原件保存，已用桌面录制回执回放。0.1.49 已验证 BOT 当前窗口的搜索跳转和归档原件取件。0.1.50 已在 WebKit、Chromium 中联验窗口外定位及历史音频重读、播放、定位和撤权。0.1.51 已复核消息定位、重试及发送队列。0.1.52 已合入移动主线，超时回执与本人消息核对、定位、音频、附件错误与滚动通过本机联验。0.1.54 已合入移动主线，修复筛选、重连与计划关闭。0.1.55 任务与收件箱的组合筛选已独立合入，固定样本剩 282 条待核对。v0.1.206 尚未全量验收。未部署，真机录音、跨设备切网与播放待验。 H5 主线已到 0.1.58，已验 BOT 历史、模型选择、项目别名、价格与配置查询。线上切换另记。 H5 0.1.60 已用真实桌面历史 IPC 和合成 SQLite 在两种浏览器翻页。 H5 0.1.62 覆盖委派、日程摘要、授权目录和文件预览。 H5 0.1.63 接入普通任务目标和已读。 H5 0.1.65 已验证侧聊、前台状态和首页模型图标。浏览器固定样本仍有 249 条待评审。 H5 0.1.66 已在隔离云验证群文字双向收发与退出，未上线。 移动 0.1.67 用隔离服务验证群 PDF、图片、刷新与退出后失效。 0.1.68 已在隔离环境核验首次访问、网页登录、跨端接受邀请和成员管理。"
+      "note": "独立 H5 主线已接会话历史缓存、账户隔离、容量回收、创建重试、模型记忆、登记项目、首条单附件、工作目录内部分文件保存、原图首包和托管视频分段读取。已合入本人任务分页、带版本的文件分段下载、文本分页、提问历史索引与跨页定位、计划模式触控修复、本人普通任务交付卡与原件保存。0.1.48 合入本人 BOT 当前及归档会话原件保存，已用桌面录制回执回放。0.1.49 已验证 BOT 当前窗口的搜索跳转和归档原件取件。0.1.50 已在 WebKit、Chromium 中联验窗口外定位及历史音频重读、播放、定位和撤权。0.1.51 已复核消息定位、重试及发送队列。0.1.52 已合入移动主线，超时回执与本人消息核对、定位、音频、附件错误与滚动通过本机联验。0.1.54 已合入移动主线，修复筛选、重连与计划关闭。0.1.55 任务与收件箱的组合筛选已独立合入，固定样本剩 282 条待核对。v0.1.206 尚未全量验收。未部署，真机录音、跨设备切网与播放待验。 H5 主线已到 0.1.58，已验 BOT 历史、模型选择、项目别名、价格与配置查询。线上切换另记。 H5 0.1.60 已用真实桌面历史 IPC 和合成 SQLite 在两种浏览器翻页。 H5 0.1.62 覆盖委派、日程摘要、授权目录和文件预览。 H5 0.1.63 接入普通任务目标和已读。 H5 0.1.65 已验证侧聊、前台状态和首页模型图标。浏览器固定样本仍有 249 条待评审。 H5 0.1.66 已在隔离云验证群文字双向收发与退出，未上线。 移动 0.1.67 用隔离服务验证群 PDF、图片、刷新与退出后失效。 0.1.68 已在隔离环境核验首次访问、网页登录、跨端接受邀请和成员管理。 H5 0.1.70 已验证群附件授权、图库、音视频和 PDF，不含生产部署。"
     },
     {
       "scope": [
@@ -6228,7 +6328,7 @@
         "packages/responses-chat-bridge"
       ],
       "state": "open",
-      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。 已接本机隐藏供应商及折叠选择，远程团队已接执行电脑选择与本机隐藏供应商的显式选模，真实双机和第三台设备仍待验。 已接本机独立 Codex 订阅刷新并复核账号切换，真实账号池、跨 Host 清单与执行待验。 代理支持可确认对应关系的重复工具回执重试，已验本机 HTTP 和 SSE。 本机 Ollama 安装、启动及取消已有回环证据。 已接空消息、音频与压缩请求恢复及订阅计划时效。 已接 Codex 预算拒绝分流、语音目录与媒体协议。第三方预设执行、实时语音仍需单列验收。"
+      "note": "已接入三种协议转换、本机订阅设置、显式绑定账号的限额冷却与备用选路。原生多账号凭据、混合与跨机调度、真实模型和计费待验。 已接本机决策、重排和同账号远程决策。已接决策模型设置与分类。已接本机插件页面选模和独立授权，真实插件与远端来源待验。访客、模型池、在线目录与计费待补或待验。 桌面本机插件登录能区分宿主超时与一般失败，真实外部登录仍待验。 已接本机隐藏供应商及折叠选择，远程团队已接执行电脑选择与本机隐藏供应商的显式选模，真实双机和第三台设备仍待验。 已接本机独立 Codex 订阅刷新并复核账号切换，真实账号池、跨 Host 清单与执行待验。 代理支持可确认对应关系的重复工具回执重试，已验本机 HTTP 和 SSE。 本机 Ollama 安装、启动及取消已有回环证据。 已接空消息、音频与压缩请求恢复及订阅计划时效。 已接 Codex 预算拒绝分流、语音目录与媒体协议。第三方预设执行、实时语音仍需单列验收。 补充 Kimi 预设、过载恢复、语音目录增量及技能扫描。"
     },
     {
       "scope": [
@@ -6314,7 +6414,7 @@
   ],
   "mobile": {
     "upstream": "ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87",
-    "main": "e36b1884cc1fb700800f30533e18d62ee62d7470",
+    "main": "31e80c4413596db8ee9cc816128b88bc21e2ffea",
     "merged": {
       "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
       "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
