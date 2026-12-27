@@ -1,10 +1,11 @@
 import type { GroupRoom, Message, ThreadRead } from "./state.ts";
 import { CloudError, requireValue } from "./store.ts";
+import { groupHistoryPageBytes } from "./groups.ts";
 import { isThreadRoot } from "./threads.ts";
+import { personalMention } from "./personalMentions.ts";
 import { extractBotGroupThreadCodeRefs } from "./upstream/threadCodeRefs.ts";
 
 const responseAuthorsLimit = 8;
-const pageBytesLimit = 2 * 1024 * 1024;
 const accountWindowMs = 10_000;
 
 export interface ThreadHistory {
@@ -129,19 +130,13 @@ export function roomReadBudget(now: () => number, processReadsPerSecond: number,
   };
 }
 
-// 沿用 makecindy/cindy v0.1.206 Apache-2.0 的 chatServer.ts / chatServerClient.ts
-// 话题投影。主帖和回复都参与个人点名判断，只有回复推进话题未读。
-function mentionedSelf(message: Message, actorId: string) {
-  return message.authorId !== actorId && message.mentions?.includes(actorId) === true &&
-    message.mentionAudience !== "humans" && message.mentionAudience !== "everyone";
-}
-
 export function threadIndexPage<T>(
   history: ThreadHistory,
   actorId: string,
   { limit, scope, cursor, needle }: ReturnType<typeof threadIndexQuery>,
   publicMessage: (message: Message) => T,
   topicHistory?: Iterable<Message>,
+  confirmedMentions?: ReadonlySet<number>,
 ) {
   const threads = new Map<string, Thread>();
   function loadThread(id: string, root = history.message(id)) {
@@ -150,7 +145,7 @@ export function threadIndexPage<T>(
     const thread: Thread = {
       root: ref(root),
       latestReply: null,
-      lastMention: mentionedSelf(root, actorId) ? id : null,
+      lastMention: personalMention(root, actorId) ? id : null,
       replyCount: 0,
       following: read?.following ?? false,
       participated: root.authorId === actorId,
@@ -169,15 +164,17 @@ export function threadIndexPage<T>(
     const thread = threads.get(message.threadRootId) ?? loadThread(message.threadRootId);
     if (!thread) continue;
     const own = message.authorId === actorId;
-    const mentioned = mentionedSelf(message, actorId);
+    const mentioned = personalMention(message, actorId);
+    const unreadMention = mentioned && !confirmedMentions?.has(Number(message.seq)) && BigInt(message.seq) > thread.readSeq;
     thread.latestReply = ref(message);
     thread.replyCount++;
     thread.participated ||= own;
     thread.matches ||= matchesMessage(message, needle);
-    if (mentioned) thread.lastMention = message.id;
+    // 确认较新一条后，仍可定位到同一话题中尚未确认的较早提及。
+    if (unreadMention || (mentioned && !thread.unread.mentioned)) thread.lastMention = message.id;
     if (!own && BigInt(message.seq) > thread.readSeq) {
       thread.unread.count++;
-      thread.unread.mentioned ||= mentioned;
+      thread.unread.mentioned ||= unreadMention;
       thread.unread.latestSeq = message.seq;
     }
     thread.recentResponders.delete(message.authorId);
@@ -193,7 +190,7 @@ export function threadIndexPage<T>(
     let added = 0;
     for (const root of topicHistory) {
       if (threads.has(root.id) || !isThreadRoot(root)) continue;
-      if (scope === "mine" && root.authorId !== actorId && !mentionedSelf(root, actorId)) continue;
+      if (scope === "mine" && root.authorId !== actorId && !personalMention(root, actorId)) continue;
       if (!matchesMessage(root, needle)) continue;
       loadThread(root.id, root);
       if (++added > limit) break;
@@ -235,7 +232,7 @@ export function threadIndexPage<T>(
     };
     // 即使合法消息接近 64 KiB，列表也只返回可继续翻页的一小批正文。
     const rowBytes = Buffer.byteLength(JSON.stringify(row)) + 1;
-    if (page.length > 0 && responseBytes + rowBytes > pageBytesLimit) break;
+    if (page.length > 0 && responseBytes + rowBytes > groupHistoryPageBytes) break;
     responseBytes += rowBytes;
     cursorForPage = activity.seq;
     page.push(row);

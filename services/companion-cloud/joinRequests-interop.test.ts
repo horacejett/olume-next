@@ -24,7 +24,7 @@ async function workerFixture(publicBaseUrl = "http://127.0.0.1:8793") {
   const open = async (
     groupJoinControl = true, groupMemberInvites = true,
     independentReplies: boolean | "accept" = false,
-    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread" | "groupMentionAudiences" | "groupBotInvites"> = {},
+    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread" | "groupMentionAudiences" | "groupBotInvites" | "personalMentionHistory"> = {},
   ) => {
     const worker = await createBotWorker({
       dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, ...settings, authorization: bridge.options,
@@ -957,6 +957,27 @@ test.skipIf(!source)("v206 桌面分批查询只返回本页失败，手机重�
   await expect(resumed.third(room + "/execution-failures?sourceIds=" + first)).rejects.toThrow("CONVERSATION_NOT_FOUND");
 }, 30_000);
 
+function desktopHistory(
+  clients: Awaited<ReturnType<typeof groupClients>>,
+  host: Awaited<ReturnType<typeof workerFixture>>["host"], human: string,
+) {
+  return clients.createChatServerAgentTools({
+    api: host, selfId: () => human, ensureReady: async () => {}, supportsMessageSearch: () => false,
+    recentSnapshot: (room: string) => host("/conversations/" + room + "/snapshot"),
+    readMessage: async (room: string, id: string) => {
+      try { return await host("/conversations/" + room + "/messages/" + id); }
+      catch (error) {
+        if (error instanceof Error && error.message === "MESSAGE_NOT_FOUND") return null;
+        throw error;
+      }
+    },
+    projection: {
+      memberName: (member: { name: string }) => member.name,
+      shownMessages: (messages: unknown[]) => messages, isAssistant: () => false,
+    },
+  });
+}
+
 test.skipIf(!source)("v206 桌面跟进任务仅收到一次手机回复，主群与话题游标分别前进", async () => {
   const clients = await groupClients(false, "follow");
   const { host, guest, token, room, id, human } = await workerFixture();
@@ -967,14 +988,7 @@ test.skipIf(!source)("v206 桌面跟进任务仅收到一次手机回复，主�
   const root = await owner.send(id, {
     clientId: randomUUID(), text: "请确认时间", mentions: { all: false, botIds: [guestId] },
   });
-  const tools = clients.createChatServerAgentTools({
-    api: host, selfId: () => human, ensureReady: async () => {}, supportsMessageSearch: () => false,
-    recentSnapshot: () => host(room + "/snapshot"),
-    projection: {
-      memberName: (member: { name: string }) => member.name,
-      shownMessages: (messages: unknown[]) => messages, isAssistant: () => false,
-    },
-  });
+  const tools = desktopHistory(clients, host, human);
   // 复用 v206 groupReplyFollows.test.ts 的内存交付端。消息分页和跟进逻辑使用未修改的桌面实现。
   const deliveries: { messageId: string; message: string }[] = [];
   let stored: unknown[] = [];
@@ -1073,4 +1087,78 @@ test.skipIf(!source)("v206 桌面标记 BOT 直聊已读，重复打开和同库
   expect(await resumed.host(route + "/snapshot")).toMatchObject({
     reads: [{ thread_key: "main", read_seq: message!.seq }],
   });
+}, 30_000);
+
+test.skipIf(!source)("v206 未开跨群搜索时按消息和序号定位话题，单条锚点不因第二页为空而失败", async () => {
+  const clients = await groupClients(false, "follow");
+  const { host, guest, id, room, human, token } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { token, operationId: randomUUID() });
+  expect((await host<{ capabilities: object }>("/me")).capabilities).not.toHaveProperty("messageSearch");
+  const mobile = clients.createChatServerClient(guest);
+  const send = (text: string, threadRootId?: string) => mobile.send(id, {
+    text, clientId: randomUUID(), mentions: { all: false, botIds: [human] }, threadRootId,
+  });
+  const root = await send("现场记录");
+  const a = await send("到达现场", root.id);
+  const other = await send("主线消息");
+  const b = await send("检查", root.id);
+  const c = await send("完成", root.id);
+  const tools = desktopHistory(clients, host, human);
+  // v206 chatServerAgentTools.test.ts 中 around、message_ids 和 thread 三类读法，关闭 messageSearch。
+  const read = (params: object) => tools.readMessages({ groupId: id, ...params });
+  const single = await read({ aroundMessageId: a.id, limit: 1 });
+  expect(single).toMatchObject({ ok: true, mode: "around", thread_root_id: root.id, messages: [{ id: a.id }] });
+  expect(await read({ aroundMessageId: b.id, limit: 3 })).toMatchObject({
+    ok: true, mode: "around", thread_root: { id: root.id }, messages: [{ id: a.id }, { id: b.id }, { id: c.id }],
+  });
+  expect(await read({ aroundSeq: single.anchor_seq, threadRootId: b.id })).toMatchObject({
+    ok: true, thread_root_id: root.id, messages: [{ id: a.id }, { id: b.id }, { id: c.id }],
+  });
+  expect(await read({ messageIds: [other.id, a.id, randomUUID(), a.id] })).toMatchObject({
+    ok: true, mode: "ids", messages: [{ id: a.id }, { id: other.id }],
+  });
+  expect(await read({ aroundMessageId: randomUUID() })).toMatchObject({ ok: false, errorCode: "MESSAGE_NOT_FOUND" });
+  await host(room + "/members", "POST", {
+    operationId: randomUUID(), action: "remove", actorId: (await guest<{ actor: { id: string } }>("/me")).actor.id,
+  });
+  await expect(guest(room + "/messages?after=" + single.anchor_seq + "&limit=0")).rejects.toThrow();
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面和手机群广播中显式点名，独立 BOT 同库确认个人提及并退回兼容", async () => {
+  const clients = await groupClients(true);
+  const { open, close, room, id, guest, token, human } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const guestId = (await guest<{ actor: { id: string } }>("/me")).actor.id;
+  await close();
+  const active = await open(true, true, true, { groupMentionAudiences: true, personalMentionHistory: true });
+  const { desktop, caps, calls } = await desktopSender(active, human, clients);
+  expect(caps).toMatchObject({ supportsPersonalMentionHistory: true });
+  expect(await active.guest("/me")).not.toHaveProperty("capabilities.personalMask");
+  const mentions = { all: true, botIds: [guestId] };
+  const main = await desktop.sendMessage({ groupId: id, text: "请核对", clientId: randomUUID(), mentions });
+  expect(main.ok).toBe(true);
+  expect(calls.find(c => c.route === room + "/messages")!.body).toMatchObject({
+    mentions: [guestId], mentionAudience: "humans", namedMentions: [guestId],
+  });
+  const phone = clients.createChatServerClient(active.host);
+  await phone.groupSettings(id);
+  const reply = await phone.send(id, { clientId: randomUUID(), threadRootId: main.messageId, text: "已更新", mentions });
+  await phone.send(id, { clientId: randomUUID(), text: "全员通知", mentions: { all: true, botIds: [] } });
+  const recipient = clients.createChatServerClient(active.guest);
+  expect(await recipient.mentionOriginal(id, main.messageId)).toMatchObject({ messageId: main.messageId, text: "请核对" });
+  // 上游个人历史列表还依赖代回复能力。这里只按原协议请求，不伪造该能力。
+  const base = room + "/mentions";
+  const unread = base + "?limit=100&scope=personal-unread";
+  const history = base + "?limit=100&scope=personal-history";
+  expect(await active.guest(history)).toMatchObject({
+    messages: [{ id: reply.id, threadRootId: main.messageId }, { id: main.messageId }], hasMore: false,
+  });
+  await active.guest(base + "/read", "POST", { operationId: randomUUID(), messageIds: [main.messageId] });
+  await active.close();
+  const back = await open(true, true, "accept", { groupMentionAudiences: "accept", personalMentionHistory: "accept" });
+  expect(await back.guest("/me")).not.toHaveProperty("capabilities.personalMentionHistory");
+  expect(await back.guest(unread)).toMatchObject({ messages: [{ id: reply.id }], hasMore: false });
+  await back.guest(base + "/read", "POST", { operationId: randomUUID(), messageIds: [reply.id] });
+  expect(await back.guest(unread)).toEqual({ messages: [], hasMore: false });
+  expect(await back.guest(history)).toMatchObject({ messages: [{ id: reply.id }, { id: main.messageId }] });
 }, 30_000);

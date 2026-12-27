@@ -9,6 +9,9 @@ import {
   decideJoin, joinPage, needsApproval, ownPending, pendingById, pendingJoins, removePending, setVerification, submitJoin,
 } from "./joinRequests.ts";
 import { createInbox } from "./inbox.ts";
+import {
+  markPersonalMentions, mentionPage, mentionQuery, mentionSnapshot, namedBroadcastRecipients,
+} from "./personalMentions.ts";
 import { normalizePeerInboxPreferences, PEER_INBOX_PREFERENCE_KEY } from "./upstream/peerInbox.ts";
 import { editableMessage, editMessage } from "./messageEdit.ts";
 import {
@@ -223,6 +226,8 @@ export interface ModelFeatures {
   groupBotReplyInThread?: boolean;
   /** accept 识别在途的广播范围，统一校验权限，不开放设置或声明能力。 */
   groupMentionAudiences?: boolean | "accept";
+  /** accept 接收在途点名和已读确认，不开放代回复或在 /me 声明个人提及。 */
+  personalMentionHistory?: boolean | "accept";
 }
 
 export function createModel(
@@ -246,6 +251,8 @@ export function createModel(
   const botInvites = joinControl && !joinReadOnly && features.groupBotInvites === true;
   const botReplyInThreadEnabled = singleSpeaker && features.groupBotReplyInThread === true;
   const mentionAudiences = features.groupMentionAudiences === true;
+  const personalHistory = !!readAccountAuthorization &&
+    (features.personalMentionHistory === true || features.personalMentionHistory === "accept");
   const slowmode = features.groupSlowmode === true;
   const topicMode = singleSpeaker && features.groupTopicMode === true;
   const acceptIndependent = topicMode || (singleSpeaker && (features.independentReplies === true || features.independentReplies === "accept"));
@@ -610,6 +617,18 @@ export function createModel(
       event(caller, `actor:${caller.human.id}`, "conversation.list.changed", roomId, row);
     return row;
   }
+  function checkHistoryAccess(ctx: Context, host: Owner) {
+    requireValue(guestAuthorization.account(ctx.principal)?.active, 401, "UNAUTHENTICATED");
+    if (host.human.externalId !== ctx.principal.ownerId) {
+      const ref = { ownerId: host.human.externalId, region: ctx.principal.region };
+      requireValue(guestAuthorization.account(ref)?.active, 403, "PERMISSION_DENIED");
+    }
+  }
+  function checkMentionAccess(ctx: Context, host: Owner, requester: Actor) {
+    requireValue(personalHistory, 501, "UNSUPPORTED_CAPABILITY");
+    requireValue(requester.kind === "human", 403, "PERMISSION_DENIED");
+    checkHistoryAccess(ctx, host);
+  }
   function readChanged(account: Owner, actorId: string, roomId: string) {
     event(account, `actor:${actorId}`, "read.changed", roomId, { conversationId: roomId });
   }
@@ -866,13 +885,17 @@ export function createModel(
     const limit = Number(query.get("limit") ?? 100);
     const before = query.get("before") || null;
     const after = query.get("after");
+    // v206 旧云锚点读取即使只要一条消息，也会并行请求 after=N&limit=0。
+    // 先校验房间、话题与游标；普通历史翻页仍要求正数。
+    const emptyForward = r.kind === "group" && after !== null && before === null && query.get("limit") === "0";
     requireValue(
       Number.isInteger(limit) &&
-        limit >= 1 &&
+        (emptyForward || limit >= 1) &&
         limit <= 100 &&
         (before === null || /^\d{1,16}$/.test(before)) &&
         (after === null || /^\d{1,16}$/.test(after)),
     );
+    if (emptyForward) return [];
     // v206 chatServer.ts 取最后一条的 seq 作为继续游标。向前追读从游标后第一条升序返回，
     // 历史翻页和未指定游标的旧客户端保持倒序。
     const lower = after === null ? null : BigInt(after);
@@ -1513,6 +1536,14 @@ export function createModel(
         return writeRoom(ctx, parts[1]!, (o, a, state) => {
           const r = room(o, parts[1]!);
           requireValue(r.kind === "group");
+          if (parts[2] === "mentions" && parts[3] === "read" && parts.length === 4 && method === "POST") {
+            checkMentionAccess(ctx, o, a);
+            return once(o, a, route, b, () => {
+              if (markPersonalMentions(r, groupMember(r, a.id), b))
+                readChanged(owner(state, ctx.principal), a.id, r.id);
+              return {};
+            });
+          }
           if (parts[2] !== "read") requireNotDissolved(r);
           requireRoomAccess(o, r, a, parts.length !== 2 && parts[2] !== "read");
           if (parts[2] === "messages" && parts.length === 5 && parts[4] === "lock" && method === "PATCH") {
@@ -1852,6 +1883,7 @@ export function createModel(
                     ...(acceptIndependent || r.chat_mode === "topic" ? ["independentReplies", "replyToId"] : []),
                     ...(topicMode || r.chat_mode === "topic" ? ["title"] : []),
                     ...(mentionAudiences || features.groupMentionAudiences === "accept" ? ["mentionAudience"] : []),
+                    ...(personalHistory ? ["namedMentions"] : []),
                   ].includes(key),
                 ),
                 501,
@@ -1866,6 +1898,7 @@ export function createModel(
               const { mentions, mentionAudience } = resolveMentions(
                 r, a, b.mentions, b.mentionAudience, id => memberIdentity(state, o, r, id).actor,
               );
+              const named = namedBroadcastRecipients(r, mentionAudience, b.mentions, b.namedMentions);
               const rootId =
                 b.threadRootId === undefined
                   ? null
@@ -1952,6 +1985,7 @@ export function createModel(
               if (title) m.title = title;
               m.mentions = mentions;
               if (mentionAudience) m.mentionAudience = mentionAudience;
+              if (named?.length) m.namedMentions = named;
               // 延期轮次目前只有消息事件，订阅要记住首次到期时间。
               if (b.deferExecution) activeWrite!.events.workChanged = true;
               groupRounds(state).start(
@@ -2047,6 +2081,7 @@ export function createModel(
               : requester.id === o.human.id && r.ownerReadSeq
                 ? [{ thread_key: "main", read_seq: r.ownerReadSeq }] : [],
             ...(r.kind === "group" && requester.kind === "human" ? { othersRead: otherReads(r, requester.id) } : {}),
+            ...(r.kind === "group" && personalHistory ? mentionSnapshot(r, groupMember(r, requester.id)) : {}),
           };
         if (parts[2] === "messages" && parts.length === 5 && parts[4] === "readers") {
           requireValue(r.kind === "group", 400, "NOT_A_GROUP");
@@ -2642,7 +2677,7 @@ export function createModel(
       return joinPage(group, query, now());
     }
     if (method === "GET" && parts[0] === "conversations" &&
-        parts.length === 3 && (parts[2] === "threads" || parts[2] === "search")) {
+        parts.length === 3 && (parts[2] === "threads" || parts[2] === "search" || parts[2] === "mentions")) {
       const roomId = parts[1]!;
       const state = store.accessView?.(roomId) ?? store.read();
       const caller = state.owners[keyOf(ctx.principal)];
@@ -2656,24 +2691,28 @@ export function createModel(
       const historyBefore = (before: bigint) =>
         store.threadIndex?.messagesBefore(hostKey, roomId, before) ?? jsonRoomHistory(targetRoom.messages, before);
       if (parts[2] === "search") {
-        requireValue(guestAuthorization.account(ctx.principal)?.active, 401, "UNAUTHENTICATED");
-        if (host !== caller) {
-          const ref = { ownerId: host.human.externalId, region: ctx.principal.region };
-          requireValue(guestAuthorization.account(ref)?.active, 403, "PERMISSION_DENIED");
-        }
+        checkHistoryAccess(ctx, host);
         if (requester.kind === "bot") home(requester, ctx.principal);
         const search = roomSearchQuery(query);
         allowSearch(keyOf(ctx.principal));
         return roomSearchPage(historyBefore(search.before), search).map(message => publicMessage(message, requester.id));
       }
       requireValue(targetRoom.kind === "group", 400, "NOT_A_GROUP");
+      const member = groupMember(targetRoom, requester.id);
+      if (parts[2] === "mentions") {
+        checkMentionAccess(ctx, host, requester);
+        const page = mentionQuery(query);
+        allowSearch(keyOf(ctx.principal));
+        return mentionPage(historyBefore(page.before), member, page, message => publicMessage(message, requester.id));
+      }
       const pagination = threadIndexQuery(query);
       allowThreadRead(keyOf(ctx.principal));
       const history = store.threadIndex?.history(hostKey, roomId, requester.id) ??
         jsonThreadHistory(targetRoom, requester.id);
       const topicHistory = targetRoom.chat_mode === "topic"
         ? historyBefore(pagination.cursor ?? BigInt(Number.MAX_SAFE_INTEGER) + 1n) : undefined;
-      return threadIndexPage(history, requester.id, pagination, message => publicMessage(message, requester.id), topicHistory);
+      return threadIndexPage(history, requester.id, pagination, message => publicMessage(message, requester.id), topicHistory,
+        personalHistory && member.readMentionSeqs ? new Set(member.readMentionSeqs) : undefined);
     }
     if (route === "/executions/availability" && method === "POST") {
       const { ids, homeBots, fullState } = workTargets(ctx, body);
@@ -2753,6 +2792,8 @@ export function createModel(
           ...(joinControl ? { groupJoinControl: 1 } : {}),
           ...(memberInvites ? { groupMemberInvites: 1 } : {}),
           ...(botInvites ? { groupBotInvites: 1 } : {}),
+          ...(personalHistory && mentionAudiences && features.personalMentionHistory === true
+            ? { personalMentionHistory: 1 } : {}),
           ...(joinReadOnly ? { groupJoinControlReadOnly: 1 } : {}),
           // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
           groupCancelPlanning: 1,
@@ -2881,11 +2922,12 @@ export function createModel(
       const { principal } = ctx;
       const caller = keyOf(principal);
       if (inbox && route.startsWith("/inbox/")) return inbox.authorizationKeys(caller, route, body);
-      if (method === "GET") {
-        // 查询只需要调用账户和所在共享群的宿主，不向授权桥展开其他成员。
-        const search = /^\/conversations\/([^/]+)\/search$/.exec(route);
-        if (!search) return [caller];
-        const id = search[1]!;
+      const confirm = method === "POST" && /^\/conversations\/([^/]+)\/mentions\/read$/.exec(route);
+      if (method === "GET" || confirm) {
+        // 查询或确认个人提及只需要调用账户和所在共享群的宿主。
+        const history = confirm || /^\/conversations\/([^/]+)\/(?:search|mentions)$/.exec(route);
+        if (!history) return [caller];
+        const id = history[1]!;
         const hosts = store.roomOwnerKeys(id);
         if (hosts.includes(caller)) return [caller];
         return [caller, ...hosts.filter(host => {

@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { Actor, GroupMember, GroupRoom, Owner, Room } from "./state.ts";
 import { requireValue, text } from "./store.ts";
 
+// 群历史按字节分批返回，客户端用上一页末条的序号继续取完整记录。
+export const groupHistoryPageBytes = 2 * 1024 * 1024;
+
 export function ownedActor(o: Owner, id: string): Actor {
   const found = id === o.human.id ? o.human : o.actors.find((a) => a.id === id);
   requireValue(found, 404, "MEMBER_NOT_FOUND");

@@ -225,8 +225,8 @@ test("读取预算接受正常小批请求、限流发送 Retry-After，拒绝�
   expect((await request()).status).toBe(200);
 });
 
-test("接近 SQLite 单账户 8 MiB 配额时，响应字节有界，游标没有漏话题", async () => {
-  const { h, room, human } = await guestFixture();
+test("接近 SQLite 单账户 8 MiB 配额时，响应字节有界，游标没有漏话题或个人提及", async () => {
+  const { h, room, human, guest } = await guestFixture();
   const indexRoute = `/conversations/${room}/threads`;
   await h.close();
   const state = readLegacyCompanionState(path.join(h.root, "state.json"));
@@ -243,7 +243,7 @@ test("接近 SQLite 单账户 8 MiB 配额时，响应字节有界，游标没�
       group.messages.push({
         id: threadRootId === null ? id : randomUUID(),
         seq: String(++owner.seq), threadRootId, authorId: human,
-        author: { kind: "human", name: "合成人员" }, content,
+        author: { kind: "human", name: "合成人员" }, content, mentions: [guest],
         deleted: false, createdAt: startedAt, origin: "user",
       });
     }
@@ -251,7 +251,7 @@ test("接近 SQLite 单账户 8 MiB 配额时，响应字节有界，游标没�
   expect(Buffer.byteLength(JSON.stringify(owner))).toBeGreaterThan(8_100_000);
   const store = openCompanionSqliteStore(path.join(h.root, "state.sqlite"));
   try { store.importState(state); } finally { store.close(); }
-  const sqlite = await harness(h.root, { openStorage: openSqliteModelStorage });
+  const sqlite = await harness(h.root, { openStorage: openSqliteModelStorage, personalMentionHistory: "accept" });
   const found: string[] = [];
   let before: string | null = null;
   do {
@@ -264,6 +264,20 @@ test("接近 SQLite 单账户 8 MiB 配额时，响应字节有界，游标没�
     before = page.nextBefore;
   } while (before);
   expect(found).toEqual(roots);
+  const mentions: string[] = [];
+  before = "9999999999999999999";
+  do {
+    const result = await sqlite.call(`/conversations/${room}/mentions?scope=personal-unread&limit=100&before=${before}`,
+      "GET", undefined, undefined, "two:a");
+    expect(result.status).toBe(200);
+    expect(Buffer.byteLength(JSON.stringify(result.data))).toBeLessThan(2 * 1024 * 1024 + 200);
+    const page = result.data as unknown as { messages: Message[]; hasMore: boolean };
+    mentions.push(...page.messages.map(m => m.id));
+    const next = page.messages.at(-1)!.seq;
+    expect(BigInt(next)).toBeLessThan(BigInt(before));
+    before = page.hasMore ? next : null;
+  } while (before);
+  expect(mentions).toEqual(group.messages.filter(m => m.mentions?.includes(guest)).map(m => m.id).reverse());
 });
 
 test.each(["json", "sqlite"])("%s 编辑旧话题后重启，变更游标与索引都指向新正文，保持原顺序", async storage => {

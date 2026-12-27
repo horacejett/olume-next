@@ -1,4 +1,5 @@
 import { BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS, type BotGroupJoinVerification } from "./upstream/groupJoin.ts";
+import { personalMention } from "./personalMentions.ts";
 import { validateInboxes, type Inbox } from "./inboxState.ts";
 import { deletionKeyPrefix, installationId, installationKey, isDisposition } from "./retirement.ts";
 import { validGroupAvatar } from "./groupMemberProfile.ts";
@@ -63,6 +64,7 @@ export interface Message {
   origin: string;
   sourceId?: string;
   mentions?: string[];
+  namedMentions?: string[];
   mentionAudience?: "humans" | "bots" | "everyone";
 }
 export interface Execution {
@@ -151,6 +153,7 @@ export interface Invitation {
   usedBy: string | null;
 }
 export interface GroupMember {
+  readMentionSeqs?: number[];
   lastSlowMessageAt?: number;
   lastSlowTopicAt?: number;
   notificationMode?: "all" | "mentions" | "none";
@@ -518,6 +521,7 @@ export function validateState(value: unknown): void {
         );
         let roomActors = new Set<unknown>([human.id]);
         const humanIds = new Set<unknown>([human.id]);
+        const mentionReaders = new Map<number, string[]>();
         const foreignActorIds = new Set<unknown>();
         const botOwners = new Map<unknown, Record<string, unknown>>();
         if (room.kind === "direct") {
@@ -562,6 +566,16 @@ export function validateState(value: unknown): void {
                 ["owner", "admin", "member"].includes(String(member.role)),
             );
             integer(member.accessRevision, 1);
+            if (member.readMentionSeqs !== undefined) {
+              const reads = rows(member.readMentionSeqs);
+              requireValue(humanIds.has(member.actorId) && reads.length === new Set(reads).size);
+              for (const seq of reads) {
+                integer(seq, 1);
+                const readers = mentionReaders.get(seq) ?? [];
+                readers.push(String(member.actorId));
+                mentionReaders.set(seq, readers);
+              }
+            }
             for (const sentAt of [member.lastSlowMessageAt, member.lastSlowTopicAt]) {
               if (sentAt === undefined) continue;
               requireValue(humanIds.has(member.actorId));
@@ -914,6 +928,9 @@ export function validateState(value: unknown): void {
           if (message.mentionAudience !== undefined)
             requireValue(room.kind === "group" && message.origin === "user" && Array.isArray(message.mentions) &&
               (message.mentionAudience === "humans" || message.mentionAudience === "bots" || message.mentionAudience === "everyone"));
+          if (message.namedMentions !== undefined)
+            requireValue((message.mentionAudience === "humans" || message.mentionAudience === "everyone") &&
+              rows(message.namedMentions).every(id => rows(message.mentions).includes(id)));
           if (message.mentions !== undefined)
             requireValue(
               rows(message.mentions).every((id) => roomActors.has(id)),
@@ -923,8 +940,12 @@ export function validateState(value: unknown): void {
             requireValue(!sourceIds.has(message.sourceId));
             sourceIds.add(message.sourceId);
           }
+          for (const reader of mentionReaders.get(seq) ?? [])
+            requireValue(personalMention(message as unknown as Message, reader));
+          mentionReaders.delete(seq);
           messages.set(message.id, message);
         }
+        requireValue(!mentionReaders.size);
         if (room.ownerReadSeq !== undefined)
           requireValue(room.kind === "direct" && typeof room.ownerReadSeq === "string" &&
             /^[1-9]\d{0,15}$/.test(room.ownerReadSeq) &&

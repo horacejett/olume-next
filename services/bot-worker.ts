@@ -77,7 +77,7 @@ export function createScopedBotWorkerAuthorization(
 }
 
 type GroupChatOptions = Pick<CompanionCloudOptions,
-  'independentReplies' | 'groupTopicMode' | 'groupSlowmode' | 'groupBotReplyInThread' | 'groupMentionAudiences'>;
+  'independentReplies' | 'groupTopicMode' | 'groupSlowmode' | 'groupBotReplyInThread' | 'groupMentionAudiences' | 'personalMentionHistory'>;
 
 interface BotWorkerOptions extends GroupChatOptions, Pick<CompanionCloudOptions,
   'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites' | 'groupBotInvites'> {
@@ -129,6 +129,7 @@ export function readBotWorkerConfiguration(
       // 兼容期不宣告新能力，接受已发出的独立消息和带范围的提醒，保留群内已有规则。
       independentReplies: enabled ? true : 'accept',
       groupMentionAudiences: enabled ? true : 'accept',
+      personalMentionHistory: 'accept',
       groupBotReplyInThread: enabled, groupSlowmode: enabled, groupTopicMode: enabled,
     } : {}),
     bridgeKey: readModelBridgeKey(env.OLUME_BOT_AUTH_BRIDGE_KEY_FILE ?? ''),
@@ -164,6 +165,7 @@ export async function createBotWorker({
   groupSlowmode,
   groupBotReplyInThread,
   groupMentionAudiences,
+  personalMentionHistory,
   port = botWorkerPort,
   drainTimeoutMs = 10_000,
   isolatedDrain = false,
@@ -205,6 +207,7 @@ export async function createBotWorker({
     groupSlowmode,
     groupBotReplyInThread,
     groupMentionAudiences,
+    personalMentionHistory,
     groupAvatar: true,
     groupJoinControl,
     groupMemberInvites,

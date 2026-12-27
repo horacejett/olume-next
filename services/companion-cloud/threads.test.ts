@@ -574,6 +574,9 @@ test("按序号向前追读不跨过首批 100 条，普通历史仍倒序，主
   expect(await rows("after=" + all[99]!.seq)).toEqual([all[100]!.id]);
   expect(await rows("after=" + all[100]!.seq)).toEqual([]);
   expect(await rows("after=0&limit=2")).toEqual([root.id, next.id]);
+  expect(await rows("after=" + root.seq + "&limit=0")).toEqual([]);
+  for (const bad of ["limit=0", "after=0&limit=", "after=bad&limit=0", "before=10&after=0&limit=0"])
+    expect((await h.call(route + bad)).status).toBe(400);
   expect(await rows("after=" + root.seq + "&before=" + all[1]!.seq)).toEqual([next.id]);
   expect(await rows("all=true&after=" + root.seq + "&limit=2")).toEqual([thread.id, next.id]);
   expect(await rows("threadRootId=" + root.id + "&after=" + thread.seq)).toEqual([]);
