@@ -80,7 +80,7 @@ type GroupChatOptions = Pick<CompanionCloudOptions,
   'independentReplies' | 'groupTopicMode' | 'groupSlowmode' | 'groupBotReplyInThread' | 'groupMentionAudiences'>;
 
 interface BotWorkerOptions extends GroupChatOptions, Pick<CompanionCloudOptions,
-  'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites'> {
+  'companionInstallRetirement' | 'peerInbox' | 'groupJoinControl' | 'groupMemberInvites' | 'groupBotInvites'> {
   publicBaseUrl: string;
   region: CloudPrincipal['region'];
   dataDirectory: string;
@@ -158,6 +158,7 @@ export async function createBotWorker({
   peerInbox,
   groupJoinControl,
   groupMemberInvites,
+  groupBotInvites,
   independentReplies,
   groupTopicMode,
   groupSlowmode,
@@ -207,6 +208,7 @@ export async function createBotWorker({
     groupAvatar: true,
     groupJoinControl,
     groupMemberInvites,
+    groupBotInvites,
     // 以下三项仅供临时回环实例联验，固定服务端口保持原协议。
     workNotifications: port === 0 && workNotifications === true,
     companionInstallRetirement: port === 0 && companionInstallRetirement === true,

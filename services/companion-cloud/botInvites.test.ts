@@ -46,3 +46,48 @@ test("兼容入口保留原群规则，收紧后不接受普通成员按旧回�
   expect((await change(back, room, third, "invite", "one:a")).status).toBe(404);
   validateState(await stored(back));
 });
+
+test("BOT 邀请设置与真人邀请独立，只允许群管理者按当前版本修改，个人群不接受组织权限", async () => {
+  const { h, room, human, guest } = await guestFixture({ ...join, groupBotInvites: true });
+  const base = "/conversations/" + room;
+  const create = (permission: unknown) => h.call("/conversations", "POST", {
+    operationId: randomUUID(), kind: "group", participants: [], name: "合成群", botInvitePermission: permission,
+  });
+  const snapshot = async () => (await h.call(base + "/snapshot")).data as unknown as {
+    room: { revision: number; member_invite_permission?: string; bot_invite_permission?: string };
+  };
+  expect((await h.call("/me")).data).toMatchObject({ capabilities: { groupBotInvites: 1 } });
+  expect((await create("managers_only")).data).toMatchObject({ bot_invite_permission: "managers_only" });
+  expect((await create("org_members")).status).toBe(501);
+  expect((await create(null)).status).toBe(400);
+  const before = await snapshot();
+  const settings = {
+    operationId: randomUUID(), expectedRevision: before.room.revision,
+    memberInvitePermission: "all_members", botInvitePermission: "managers_only",
+  };
+  expect((await h.call(base, "PATCH", settings, undefined, "two:a")).status).toBe(403);
+  expect((await h.call(base, "PATCH", { ...settings, botInvitePermission: "org_members" })).status).toBe(501);
+  expect((await h.call(base, "PATCH", { ...settings, botInvitePermission: true })).status).toBe(400);
+  expect((await snapshot()).room).toEqual(before.room);
+  const applied = (await h.call(base, "PATCH", settings)).data;
+  expect(applied).toMatchObject({ member_invite_permission: "all_members", bot_invite_permission: "managers_only" });
+  expect((await h.call(base, "PATCH", settings)).data).toEqual(applied);
+  expect((await h.call(base, "PATCH", {
+    ...settings, operationId: randomUUID(), botInvitePermission: "all_members",
+  })).data.error.code).toBe("REVISION_CONFLICT");
+  expect((await h.call(base + "/invite-links", "POST", { operationId: randomUUID() }, undefined, "two:a")).status).toBe(200);
+  expect((await change(h, room, await externalBot(h))).data.error.code).toBe("BOT_INVITE_FORBIDDEN");
+  expect((await h.call(base + "/transfer", "POST", { operationId: randomUUID(), actorId: guest })).status).toBe(200);
+  expect((await h.call(base, "PATCH", settings)).status).toBe(403);
+  expect((await change(h, room, await externalBot(h, "one:a"), "invite", "one:a")).status).toBe(403);
+  expect((await change(h, room, await externalBot(h))).status).toBe(200);
+  expect((await snapshot()).room.bot_invite_permission).toBe("managers_only");
+  await h.close();
+  const readOnly = await harness(h.root, { groupJoinControl: "existing", groupBotInvites: true });
+  expect((await readOnly.call("/me")).data).not.toHaveProperty("capabilities.groupBotInvites");
+  expect((await readOnly.call(base, "PATCH", settings, undefined, "two:a")).data.error.code).toBe("JOIN_POLICY_READ_ONLY");
+  expect((await readOnly.call(base + "/snapshot")).data).toMatchObject({
+    members: expect.arrayContaining([expect.objectContaining({ id: human, role: "member" })]),
+    room: { bot_invite_permission: "managers_only" },
+  });
+});

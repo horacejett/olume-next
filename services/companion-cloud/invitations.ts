@@ -39,6 +39,12 @@ export function requireBotInvitePermission(room: GroupRoom, account: Owner) {
   requireValue(chatGroupCanInviteBots(roles, self, permission), 403, "BOT_INVITE_FORBIDDEN");
 }
 
+export function setBotInvitePermission(room: GroupRoom, permission: unknown) {
+  if (permission === undefined) return;
+  requireValue(permission === "all_members" || permission === "managers_only");
+  room.bot_invite_permission = permission;
+}
+
 export function setMemberInvitePermission(
   r: GroupRoom, permission: unknown, legacy: unknown, now: number,
 ) {

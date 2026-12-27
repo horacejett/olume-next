@@ -25,6 +25,8 @@ async function bridgeOperation<T>(operation: () => Promise<T>): Promise<T> {
 const groupJoinRelease = 'enabled' as const;
 // 开启新签发后，回退版本必须识别普通成员链接和关联申请。
 const groupMemberInvites = true;
+// 允许修改 BOT 邀请策略前，前一版必须已能执行管理员限制。
+const groupBotInvites = false;
 // 先发布 compatible 并核验同库回退，再随独立 BOT 版本切换到 enabled。环境变量不能开启。
 const groupChatRelease = 'enabled' as const;
 
@@ -46,7 +48,7 @@ async function main() {
   if (isolatedDrain && (!process.connected || !process.send || process.platform !== 'linux' ||
       Object.values(networkInterfaces()).flat().some(address => !address?.internal)))
     throw new Error('BOT_DRAIN_REQUIRES_ISOLATED_IPC');
-  const starting = createBotWorker({ ...config, authorization, isolatedDrain, groupMemberInvites });
+  const starting = createBotWorker({ ...config, authorization, isolatedDrain, groupMemberInvites, groupBotInvites });
   let stopping = false;
   let stopHealth: (() => void) | undefined;
   const stop = () => {

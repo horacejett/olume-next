@@ -151,6 +151,7 @@ import {
   inviteManager,
   inviteIssuer,
   setMemberInvitePermission,
+  setBotInvitePermission,
   requireBotInvitePermission,
   invitationToken,
   invitationAccount,
@@ -228,6 +229,8 @@ export interface ModelFeatures {
   groupJoinControl?: boolean | "existing";
   /** 兼容版可处理已有成员链接与申请，只有启用版可调整邀请权限和新签发。 */
   groupMemberInvites?: boolean;
+  /** 管理员可单独设置谁能添加本人 BOT。关闭后仍执行已保存的策略。 */
+  groupBotInvites?: boolean;
   groupAvatar?: boolean;
   /** accept 仅兼容在途独立消息，true 同时对客户端声明。 */
   independentReplies?: boolean | "accept";
@@ -257,6 +260,7 @@ export function createModel(
   const joinReadOnly = features.groupJoinControl === "existing" && !!readAccountAuthorization;
   const joinControl = joinReadOnly || (features.groupJoinControl === true && !!readAccountAuthorization);
   const memberInvites = joinControl && !joinReadOnly && features.groupMemberInvites === true;
+  const botInvites = joinControl && !joinReadOnly && features.groupBotInvites === true;
   const botReplyInThreadEnabled = singleSpeaker && features.groupBotReplyInThread === true;
   const mentionAudiences = features.groupMentionAudiences === true;
   const slowmode = features.groupSlowmode === true;
@@ -1253,9 +1257,11 @@ export function createModel(
     const parts = route.split("/").filter(Boolean);
     const settingInvitePermission = b.memberInvitePermission !== undefined || b.allowMemberInvites !== undefined;
     if ((method === "POST" && route === "/conversations") || (method === "PATCH" && parts.length === 2)) {
-      if (joinReadOnly && (b.joinVerification !== undefined || settingInvitePermission))
+      if (joinReadOnly && (b.joinVerification !== undefined || settingInvitePermission || b.botInvitePermission !== undefined))
         requireValue(false, 409, "JOIN_POLICY_READ_ONLY", { message: "当前无法更改入群审核规则。" });
       if (settingInvitePermission) requireValue(memberInvites, 501, "UNSUPPORTED_CAPABILITY");
+      if (b.botInvitePermission !== undefined)
+        requireValue(botInvites && b.botInvitePermission !== "org_members", 501, "UNSUPPORTED_CAPABILITY");
     }
     if (
       parts.length === 3 && parts[2] === "members" &&
@@ -1332,7 +1338,7 @@ export function createModel(
             requireValue(
               Object.keys(b).every((key) =>
                 ["operationId", "kind", "name", "participants"].includes(key) ||
-                (joinControl && ["joinVerification", "memberInvitePermission", "allowMemberInvites"].includes(key)),
+                (joinControl && ["joinVerification", "memberInvitePermission", "allowMemberInvites", "botInvitePermission"].includes(key)),
               ),
               501,
               "UNSUPPORTED_CAPABILITY",
@@ -1347,6 +1353,7 @@ export function createModel(
             r.region = ctx.principal.region;
             if (b.joinVerification !== undefined) setVerification(r, b.joinVerification);
             setMemberInvitePermission(r, b.memberInvitePermission, b.allowMemberInvites, now());
+            setBotInvitePermission(r, b.botInvitePermission);
             requireValue(r.name);
             o.rooms.push(r);
             notice(o, r, "membership.changed", r.id, {});
@@ -1755,13 +1762,14 @@ export function createModel(
             }
             if (parts.length === 2 && method === "PATCH") {
               const {
-                joinVerification, memberInvitePermission, allowMemberInvites, avatar, chatMode, topicPostPermission,
+                joinVerification, memberInvitePermission, allowMemberInvites, botInvitePermission, avatar, chatMode, topicPostPermission,
                 slowmodeSeconds, topicPostSlowmodeSeconds, botReplyInThread, allowMemberMentionAll, allowMentionAllBots, ...patch
               } = b;
               if (joinVerification !== undefined || settingInvitePermission)
                 requireValue(joinControl, 501, "UNSUPPORTED_CAPABILITY");
               if (joinVerification !== undefined) setVerification(r, joinVerification);
               setMemberInvitePermission(r, memberInvitePermission, allowMemberInvites, now());
+              setBotInvitePermission(r, botInvitePermission);
               updateGroup(
                 o,
                 r,
@@ -2735,6 +2743,7 @@ export function createModel(
           groupThreadIndex: 1,
           ...(joinControl ? { groupJoinControl: 1 } : {}),
           ...(memberInvites ? { groupMemberInvites: 1 } : {}),
+          ...(botInvites ? { groupBotInvites: 1 } : {}),
           ...(joinReadOnly ? { groupJoinControlReadOnly: 1 } : {}),
           // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
           groupCancelPlanning: 1,

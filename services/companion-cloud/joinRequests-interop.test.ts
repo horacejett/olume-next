@@ -25,7 +25,7 @@ async function workerFixture() {
   const open = async (
     groupJoinControl = true, groupMemberInvites = true,
     independentReplies: boolean | "accept" = false,
-    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread" | "groupMentionAudiences"> = {},
+    settings: Pick<Parameters<typeof createBotWorker>[0], "groupTopicMode" | "groupSlowmode" | "groupBotReplyInThread" | "groupMentionAudiences" | "groupBotInvites"> = {},
   ) => {
     const worker = await createBotWorker({
       dataDirectory, publicBaseUrl, groupJoinControl, groupMemberInvites, independentReplies, ...settings, authorization: bridge.options,
@@ -141,7 +141,7 @@ async function groupClients(withSend = false) {
         export { chatGroupInvitationActor } from "@cindy/maker-shared/botGroupPresentation";
         export { runHiddenChatGroups } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/hiddenChatGroupsCore.ts"))};
         export { createChatExecutionPlans } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatExecutionPlans.ts"))};
-        export { createChatServerClient } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerClient.ts"))};
+        export { createChatServerClient, chatGroupView } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerClient.ts"))};
       `,
     },
     bundle: true, format: "esm", platform: "node", write: false,
@@ -707,4 +707,52 @@ test.skipIf(!source)("v206 桌面展开广播与手机只传范围投向同一�
   const fallback = await open(true, true, "accept", { groupMentionAudiences: "accept" });
   expect(await fallback.host("/me")).not.toHaveProperty("capabilities.groupMentionAudiences");
   expect(await fallback.guest(room + "/messages/" + message.id)).toMatchObject({ mentionAudience: "bots", mentions: [bot] });
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面和移动端区分真人和 BOT 邀请权限，SQLite 回退保留既有限制", async () => {
+  const { createChatGroupManagement, chatGroupCapabilities, createChatServerClient, chatGroupView } = await groupClients();
+  const { open, close, id, room, human, token, guest } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const other = await guest<{ id: string }>("/actors", "POST", {
+    operationId: randomUUID(), kind: "bot", name: "协作 BOT", externalId: randomUUID(),
+  });
+  const add = { type: "member", actorId: other.id, action: "invite" };
+  const flags = { groupBotInvites: true };
+  await close();
+  const active = await open(true, true, true, flags);
+  const snapshot = () => active.host(room + "/snapshot");
+  const caps = chatGroupCapabilities(await active.host("/me"));
+  const desktop = createChatGroupManagement({
+    request: active.host, selfId: () => human, recentSnapshot: snapshot, capabilities: () => caps,
+  });
+  await desktop.prepareUpdate({
+    groupId: id, memberInvitePermission: "all_members", botInvitePermission: "managers_only",
+  })(await snapshot());
+  const client = createChatServerClient(active.guest);
+  const settings = await client.groupSettings(id);
+  const view = chatGroupView({ snapshot: settings.snapshot, messages: [], before: null }, settings.self, [], "group");
+  expect(view).toMatchObject({ canInvite: true, canInviteBots: false, botInvitePermission: "managers_only" });
+  await expect(client.manageGroup(id, undefined, add, randomUUID())).rejects.toThrow("BOT_INVITE_FORBIDDEN");
+  await active.close();
+  const back = await open();
+  expect(await back.guest("/me")).not.toHaveProperty("capabilities.groupBotInvites");
+  const legacy = createChatServerClient(back.guest);
+  const paused = (await legacy.groupSettings(id)).snapshot.room;
+  expect(paused.bot_invite_permission).toBe("managers_only");
+  await expect(back.host(room, "PATCH", {
+    operationId: randomUUID(), expectedRevision: paused.revision, botInvitePermission: "all_members",
+  })).rejects.toThrow("UNSUPPORTED_CAPABILITY");
+  await expect(legacy.manageGroup(id, undefined, add, randomUUID())).rejects.toThrow("BOT_INVITE_FORBIDDEN");
+  await back.close();
+  const resumed = await open(true, true, true, flags);
+  const manager = createChatServerClient(resumed.host);
+  const current = await manager.groupSettings(id);
+  await manager.manageGroup(id, human, {
+    type: "update", expectedRevision: current.snapshot.room.revision, botInvitePermission: "all_members",
+  }, randomUUID());
+  const restored = createChatServerClient(resumed.guest);
+  await restored.manageGroup(id, undefined, add, randomUUID());
+  expect((await restored.groupSettings(id)).snapshot.members).toContainEqual(expect.objectContaining({
+    id: other.id, kind: "bot", state: "joined", ownerActorId: settings.self,
+  }));
 }, 30_000);
