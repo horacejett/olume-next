@@ -473,7 +473,7 @@ class LocalRuntime(handoff.Runtime):
     dependencies = staticmethod(lambda: tuple(generation(role) for role in ('account', 'model', 'nginx')))
     active = staticmethod(active)
     idle = staticmethod(idle)
-    route = staticmethod(lambda path, code: probe(18793, path, code))
+    route = staticmethod(lambda path, code, timeout=1: probe(18793, path, code, timeout))
 
     def __init__(self, edge, proof, check_lock):
         self.guard, self.cutover = guard, cutover

@@ -13,6 +13,16 @@ import time
 
 DESKTOP = Path('/etc/nginx/snippets/olume-desktop-updates.conf')
 NGINX = 'nginx.service'
+# 与首次安装器 account_health 和 bot_health 的七项检查逐项一致，测试核对原清单。
+HEALTH_PROBES = (
+    ('http://127.0.0.1:8787/healthz', 200),
+    ('http://127.0.0.1:8787/api/auth/providers', 200),
+    ('http://127.0.0.1:8790/healthz', 200),
+    ('http://127.0.0.1:8793/healthz', 200),
+    ('http://127.0.0.1:8793/readyz', 200),
+    ('http://127.0.0.1:8793/v1/me', 401),
+    ('http://127.0.0.1:8793/chat-invite/join', 200),
+)
 FIELDS = ('queued', 'running', 'stopping', 'expired', 'expiredStopping', 'deferred', 'due')
 APPROVAL = {'action', 'source', 'target', 'accountRelease', 'accountManifest', 'toolRelease', 'toolManifest',
             'backupId', 'backupManifest', 'validUntil'}
@@ -57,6 +67,17 @@ def writer(data, uid, pid):
                     os.path.samestat(info, path.lstat()), 'BOT_LOCK_CHANGED')
 
 
+def database_marks(data):
+    files = [(base / 'state.sqlite').lstat() for base in (data, data / 'objects')]
+    return [(f.st_dev, f.st_ino, f.st_size, f.st_mtime_ns, f.st_ctime_ns) for f in files]
+
+
+class PendingConnections(ValueError):
+    def __init__(self, peers):
+        super().__init__('BOT_CONNECTION_REMAINS')
+        self.peers = peers
+
+
 def quiet(data, result):
     require(result == dict.fromkeys(FIELDS, 0) and all(type(value) is int for value in result.values()),
             'BOT_WORK_REMAINS')
@@ -65,7 +86,14 @@ def quiet(data, result):
                 'SQLITE_STILL_OPEN')
     rows = Path('/proc/net/tcp').read_text().splitlines()[1:]
     bound = [row.split() for row in rows if row.split()[1] == f'0100007F:{8793:04X}' and row.split()[3] != '06']
-    require(len(bound) == 1 and bound[0][3:5] == ['0A', '00000000:00000000'], 'BOT_CONNECTION_REMAINS')
+    listeners = [row for row in bound if row[3] == '0A']
+    require(len(listeners) == 1 and listeners[0][4] == '00000000:00000000', 'BOT_CONNECTION_REMAINS')
+    pending = [row for row in bound if row[3] != '0A']
+    if pending:
+        # 只给已接收的本机请求排空机会，不能放行新握手、待读入数据或缺失监听。
+        require(all(row[2].startswith('0100007F:') and row[3] in ('01', '04', '05', '08', '09', '0B')
+                    and row[4].endswith(':00000000') for row in pending), 'BOT_CONNECTION_REMAINS')
+        raise PendingConnections({row[2] for row in pending})
 
 
 # 子进程在 exec 前已降为账户用户。只传受信任固定源码和路径，密钥内容不离开读取者。
@@ -179,8 +207,19 @@ class Runtime:
         return (*self.dependencies(), self.generation(self.cli.BOT, 'olume-bot', self.bot.pw_uid))
 
     def active(self):
-        self.ops.account_health()
-        self.ops.bot_health()
+        # 七项共用三秒，外层 ready_generation 仍核验整轮耗时和前后代次。
+        # 并发完成顺序不固定。必须逐地址核验状态及传输结果，不能只看末项退出码。
+        args = ['/usr/bin/curl', '--disable', '--noproxy', '*', '--silent', '--max-time', '3',
+                '--parallel', '--parallel-immediate', '--parallel-max', str(len(HEALTH_PROBES)),
+                '--write-out', '%{url_effective} %{http_code} %{exitcode}\n']
+        for url, _ in HEALTH_PROBES:
+            args.extend(['--output', '/dev/null', url])
+        try:
+            results = self.ops.command(args, timeout=3)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError('SERVICE_PROBE_LATE') from error
+        expected = [f'{url} {status} 0'.encode() for url, status in HEALTH_PROBES]
+        require(sorted(results.splitlines()) == sorted(expected), 'HEALTH_CHECK_FAILED')
 
     def workers(self):
         master = self.generation(NGINX, '', 0)[1:]
@@ -191,10 +230,10 @@ class Runtime:
                 'NGINX_WORKER_UNAPPROVED')
         return entries
 
-    def route(self, endpoint, expected):
-        code = self.ops.command(['/usr/bin/curl', '--disable', '--noproxy', '*', '--silent', '--max-time', '1',
+    def route(self, endpoint, expected, timeout=1):
+        code = self.ops.command(['/usr/bin/curl', '--disable', '--noproxy', '*', '--silent', '--max-time', str(timeout),
                                  '--resolve', 'c.olume.cn:443:127.0.0.1', '--output', '/dev/null',
-                                 '--write-out', '%{http_code}', 'https://c.olume.cn' + endpoint], timeout=2)
+                                 '--write-out', '%{http_code}', 'https://c.olume.cn' + endpoint], timeout=timeout + 1)
         require(code == str(expected).encode(), 'HANDOFF_ROUTE_UNEXPECTED')
 
     def backup_proof(self, archive, restore=False):
@@ -267,7 +306,8 @@ class Runtime:
         require(self.gate_state() == self.marker and self.marker[-1] != blocked and
                 self.cli.root_file(self.ops.SITE) == self.candidate and self.workers() == self.pinned,
                 'HANDOFF_GATE_CHANGED')
-        self.route('/v1/me', 503 if blocked else 401)
+        # 放行的请求需要等待旧 BOT 调度。由 Nginx 就地拒绝的两个 503 仍限定一秒。
+        self.route('/v1/me', 503 if blocked else 401, timeout=1 if blocked else 3)
         self.route('/api/oss/presign-put', 503)
 
     def wait_quiet(self, seconds, blocked):
@@ -280,6 +320,31 @@ class Runtime:
                 return
             require(time.monotonic() - start < seconds + 10, 'WALL_CLOCK_CHANGED')
             time.sleep(min(5, seconds - elapsed))
+
+    def wait_for_idle(self):
+        # TCP 不能证明 HTTP 方法。仅当两库没有写入、任务计数全零且连接只减不增时等待。
+        # 所有连接退场后才开始完整静默窗口。停机前两次复核仍直接调用 idle，绝不重试。
+        marks = database_marks(self.sqlite.DATA)
+        deadline = time.monotonic() + 3
+        peers = None
+        while True:
+            self.gate_check(True)
+            require(self.snapshot() == self.observed, 'SYSTEMD_GENERATION_CHANGED')
+            if peers is not None:
+                require(time.monotonic() < deadline, 'BOT_CONNECTION_REMAINS')
+            remaining = set()
+            try:
+                self.idle()
+            except PendingConnections as pending:
+                require(peers is None or pending.peers <= peers, 'BOT_CONNECTION_REMAINS')
+                remaining = pending.peers
+            require(database_marks(self.sqlite.DATA) == marks, 'BOT_DATABASE_CHANGED')
+            if peers is not None or remaining:
+                require(time.monotonic() < deadline, 'BOT_CONNECTION_REMAINS')
+            if not remaining:
+                return
+            peers = remaining
+            time.sleep(0.15)
 
     def before_stop(self):
         require(self.recheck() == (self.cloud, self.tool) and self.site_pair(self.original)[1] == self.candidate,
@@ -303,8 +368,7 @@ class Runtime:
         (self.gate / 'admit').unlink()
         self.events.check(removed=True)
         self.marker = self.gate_state()
-        self.gate_check(True)
-        self.idle()
+        self.wait_for_idle()
         self.wait_quiet(11, True)
         self.cli.switch(self.action, self.source, self.target, self.ops, self.sqlite, before_stop=self.before_stop)
 
@@ -387,8 +451,8 @@ class Runtime:
         self.observed = self.guard.ready_generation(self.snapshot, self.active)
         self.stores = databases(self.sqlite.DATA, self.bot.pw_uid)
         self.identity(self.source)
-        self.route('/v1/me', 401)
-        self.route('/chat-invite/join', 200)
+        self.route('/v1/me', 401, timeout=3)
+        self.route('/chat-invite/join', 200, timeout=3)
         self.recheck()
         if operation.startswith('check-'):
             return

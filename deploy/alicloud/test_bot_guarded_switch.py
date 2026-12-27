@@ -1,4 +1,5 @@
 from contextlib import contextmanager, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
@@ -7,9 +8,10 @@ import runpy
 import sys
 import tempfile
 import time
+import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 HERE = Path(__file__).parent.resolve()
@@ -34,6 +36,154 @@ class GuardedSwitchTest(unittest.TestCase):
                             toolManifest='2' * 64, backupManifest='3' * 64, validUntil=int(time.time()) + 450,
                             backupId='split-cold-20261227T000000Z-' + 'a' * 32)
         self.runtime = object.__new__(handoff.Runtime)
+
+    def test_parallel_health_reuses_all_original_targets_and_checks_each_transfer(self):
+        ops = runpy.run_path(str(HERE / 'install-bot-worker.py.template'))
+        original = []
+        with patch.dict(ops['account_health'].__globals__, status=lambda url, code: original.append((url, code))):
+            ops['account_health']()
+            ops['bot_health']()
+        self.assertEqual(tuple(original), handoff.HEALTH_PROBES)
+        rows = [f'{url} {code} 0'.encode() for url, code in reversed(original)]
+        self.runtime.ops = SimpleNamespace(command=Mock(return_value=b'\n'.join(rows)))
+        self.runtime.active()
+        for bad in [rows[1:], rows + [rows[0]], rows[1:] + [rows[1]],
+                    [rows[0].replace(b' 200 ', b' 503 ')] + rows[1:],
+                    [rows[0][:-1] + b'18'] + rows[1:]]:
+            self.runtime.ops.command.return_value = b'\n'.join(bad)
+            with self.assertRaisesRegex(ValueError, 'HEALTH_CHECK_FAILED'):
+                self.runtime.active()
+
+    def test_parallel_curl_real_loopback_and_hung_endpoint(self):
+        # 只替换连接目的地。七个 Host、路径、输出、完成状态和命令超时均走发布器原实现。
+        expected = dict(handoff.HEALTH_PROBES)
+        barrier = threading.Barrier(len(expected), timeout=2)
+        hang = threading.Event()
+        release = threading.Event()
+
+        class Server(ThreadingHTTPServer):
+            request_queue_size = 16
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                url = 'http://' + self.headers['Host'] + self.path
+                barrier.wait()
+                if hang.is_set() and self.path == '/readyz':
+                    release.wait(5)
+                    return
+                self.send_response_only(expected[url])
+                self.end_headers()
+                self.wfile.write(b'body')
+
+        ops = runpy.run_path(str(HERE / 'install-bot-worker.py.template'))
+        with Server(('127.0.0.1', 0), Handler) as server:
+            def command(args, timeout):
+                self.assertEqual(timeout, 3)
+                self.assertEqual([url for url in args if url.startswith('http:')], list(expected))
+                connect = ['--connect-to', f'127.0.0.1::127.0.0.1:{server.server_port}']
+                return ops['command'](args[:2] + connect + args[2:], timeout)
+
+            self.runtime.ops = SimpleNamespace(command=command)
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                guard.ready_generation(lambda: 'stable', self.runtime.active)
+                hang.set()
+                with self.assertRaisesRegex(ValueError, 'SERVICE_PROBE_LATE|SYSTEM_COMMAND_FAILED:curl'):
+                    guard.ready_generation(lambda: 'stable', self.runtime.active)
+            finally:
+                release.set()
+                server.shutdown()
+                thread.join()
+
+    def test_only_forwarded_checks_can_wait_three_seconds(self):
+        runtime = self.runtime
+        calls = []
+        def command(args, timeout):
+            calls.append((args[-1].split('.cn')[1], args[args.index('--max-time') + 1], timeout))
+            return b'401' if len(calls) == 1 else b'503'
+        runtime.ops = SimpleNamespace(command=command, SITE=self.root)
+        runtime.check_lock = lambda: None
+        runtime.events = SimpleNamespace(check=lambda: None)
+        runtime.cli = SimpleNamespace(root_file=lambda _: b'fixture')
+        runtime.candidate = b'fixture'
+        runtime.pinned = ()
+        runtime.workers = lambda: ()
+        runtime.gate_state = lambda: runtime.marker
+        for blocked in (False, True):
+            runtime.marker = (not blocked,)
+            runtime.gate_check(blocked)
+        self.assertEqual(calls, [('/v1/me', '3', 4), ('/api/oss/presign-put', '1', 2),
+                                 ('/v1/me', '1', 2), ('/api/oss/presign-put', '1', 2)])
+
+    def prepare_connection_wait(self):
+        runtime = self.runtime
+        runtime.sqlite = SimpleNamespace(DATA=self.root)
+        (self.root / 'objects').mkdir()
+        for base in (self.root, self.root / 'objects'):
+            (base / 'state.sqlite').write_bytes(b'fixture')
+        runtime.observed = ('generation',)
+        runtime.snapshot = Mock(return_value=runtime.observed)
+        runtime.gate_check = Mock()
+        self.empty = dict.fromkeys(handoff.FIELDS, 0)
+        runtime.idle = Mock(side_effect=lambda: handoff.quiet(self.root, self.empty))
+        self.listener = f'header\n0: 0100007F:{8793:04X} 00000000:0000 0A 00000000:00000000\n'
+        self.pending = f'1: 0100007F:{8793:04X} 0100007F:AAAA 01 00000000:00000000\n'
+        return runtime
+
+    def test_waits_for_accepted_connections_before_full_quiet_window(self):
+        runtime = self.prepare_connection_wait()
+        runtime.gate = self.root
+        (self.root / 'admit').touch()
+        runtime.gate_state = Mock()
+        runtime.reload = Mock()
+        runtime.events = Mock()
+        runtime.candidate = runtime.original = b'site'
+        runtime.action, runtime.source, runtime.target = 'apply', self.old, self.new
+        runtime.cli, runtime.ops = Mock(), Mock()
+        events = []
+        runtime.wait_quiet = lambda seconds, blocked: events.append((seconds, blocked, runtime.idle.call_count))
+        with patch.object(Path, 'read_text', side_effect=[self.listener + self.pending, self.listener]), \
+                patch.object(handoff.time, 'sleep'):
+            runtime.drain()
+        self.assertEqual(events, [(306, False, 0), (11, True, 2)])
+        self.assertEqual(runtime.gate_check.call_count, 2)
+        self.assertEqual(runtime.snapshot.call_count, 2)
+        runtime.cli.switch.assert_called_once()
+
+    def test_accepted_connections_never_override_work_journal_or_generation_checks(self):
+        runtime = self.prepare_connection_wait()
+        pending = self.listener + self.pending
+        with patch.object(handoff.time, 'sleep'):
+            for first in [self.pending, self.listener.replace('00000000:00000000', '00000000:00000001'),
+                          pending.replace(' 01 ', ' 03 '), pending.replace(' 01 00000000:00000000',
+                                                                         ' 01 00000000:00000001')]:
+                with patch.object(Path, 'read_text', side_effect=[first]), self.assertRaisesRegex(
+                        ValueError, 'BOT_CONNECTION_REMAINS'):
+                    runtime.wait_for_idle()
+            with patch.object(Path, 'read_text', side_effect=[pending, pending.replace('AAAA', 'BBBB')]), \
+                    self.assertRaisesRegex(ValueError, 'BOT_CONNECTION_REMAINS'):
+                runtime.wait_for_idle()
+            with patch.object(Path, 'read_text', return_value=pending), \
+                    patch.object(handoff.time, 'monotonic', side_effect=[0, 1, 3]), \
+                    self.assertRaisesRegex(ValueError, 'BOT_CONNECTION_REMAINS'):
+                runtime.wait_for_idle()
+            with patch.object(Path, 'read_text', side_effect=[pending, self.listener]), \
+                    patch.object(handoff.time, 'sleep', side_effect=lambda _: self.empty.update(running=1)), \
+                    self.assertRaisesRegex(ValueError, 'BOT_WORK_REMAINS'):
+                runtime.wait_for_idle()
+            self.empty['running'] = 0
+            for name, error in [('state.sqlite', 'BOT_DATABASE_CHANGED'), ('state.sqlite-journal', 'SQLITE_STILL_OPEN')]:
+                filename = self.root / 'objects' / name
+                with patch.object(Path, 'read_text', side_effect=[pending, self.listener]), \
+                        patch.object(handoff.time, 'sleep', side_effect=lambda _: filename.write_bytes(b'changed-data')), \
+                        self.assertRaisesRegex(ValueError, error):
+                    runtime.wait_for_idle()
+            filename.unlink()
+            runtime.snapshot.side_effect = [runtime.observed, ('replacement',)]
+            with patch.object(Path, 'read_text', return_value=pending), \
+                    self.assertRaisesRegex(ValueError, 'SYSTEMD_GENERATION_CHANGED'):
+                runtime.wait_for_idle()
 
     def test_embedded_helpers_are_exact_and_next_generation_can_read_installer(self):
         self.assertLess(len(bundle), 128 * 1024)
