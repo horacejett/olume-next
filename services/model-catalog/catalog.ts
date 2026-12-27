@@ -45,3 +45,30 @@ export function prepareCatalogs(input: unknown = PUBLIC_CATALOG): ReadonlyMap<st
   variants.set('legacy', representation(legacy));
   return variants;
 }
+
+// 新契约由 v206 桌面在生成时校验。动态导入使缺件或损坏仅影响新目录，不拖垮登录进程。
+async function loadV206(): Promise<CatalogRepresentation | null> {
+  try {
+    const [{ default: providers }, { default: modelRegistry }] = await Promise.all([
+      import('./v206/providers.json', { with: { type: 'json' } }),
+      import('./v206/model-registry.json', { with: { type: 'json' } }),
+    ]);
+    const current = representation({ ...providers, modelRegistry });
+    return current.etag === '"dec3dd02596777556764a1c0f5cb245aee9e225be05562d9be7666703f4e3ba0"' ? current : null;
+  } catch {
+    return null;
+  }
+}
+const current = await loadV206();
+
+/** undefined 表示关停新契约，null 表示快照校验未通过。 */
+export function prepareV206Catalog(previous: CatalogRepresentation, mode = '1'): CatalogRepresentation | null | undefined {
+  if (mode === 'rollback') {
+    // 已缓存新版的客户端会拒收更旧的修订号，只给新契约回发带新修订号的旧内容。
+    const restored = JSON.parse(previous.body);
+    restored.modelRegistry.updatedAt = '2026-12-27T12:28:01.000Z';
+    const fallback = representation(restored);
+    return fallback.etag === '"c6ea54050494357bc13922bbf35017645a888e74c6c12f5b617b81d8e095c35f"' ? fallback : null;
+  }
+  return mode === '1' ? current : undefined;
+}

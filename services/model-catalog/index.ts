@@ -1,7 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { prepareCatalogs } from './catalog.ts';
+import { prepareCatalogs, prepareV206Catalog } from './catalog.ts';
 
 export const PUBLIC_CATALOG_PATH = '/api/model-catalog/catalog';
+
+const V206_FLAGS = ['registryRecommendedAgents', 'registryModelIdentity', 'registryClaude56'];
 
 function declared(params: URLSearchParams, name: string): boolean {
   const values = params.getAll(name);
@@ -11,6 +13,9 @@ function declared(params: URLSearchParams, name: string): boolean {
 /** 公共静态 HTTP 模块，无账户鉴权、出站请求、后台任务或持久化。宿主拥有端口与关闭。 */
 export function createPublicModelCatalog(input?: unknown) {
   const variants = prepareCatalogs(input);
+  const v206 = input === undefined
+    ? prepareV206Catalog(variants.get('6:true')!, process.env.OLUME_PUBLIC_CATALOG_V206)
+    : undefined;
   function handleHttp(request: IncomingMessage, response: ServerResponse): boolean {
     const url = new URL(request.url ?? '/', 'http://localhost');
     if (url.pathname !== PUBLIC_CATALOG_PATH) return false;
@@ -28,7 +33,13 @@ export function createPublicModelCatalog(input?: unknown) {
     }
     const key = version === '4' || !declared(url.searchParams, 'registryMedia')
       ? 'legacy' : `${version}:${declared(url.searchParams, 'registryLocalRuntimes')}`;
-    const catalog = variants.get(key)!;
+    const catalog = v206 !== undefined && key === '6:true' && V206_FLAGS.every(flag => declared(url.searchParams, flag))
+      ? v206 : variants.get(key)!;
+    if (!catalog) {
+      response.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      response.end(request.method === 'HEAD' ? undefined : '{"error":{"code":"CATALOG_UNAVAILABLE"}}');
+      return true;
+    }
     const headers = {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'public, max-age=0, must-revalidate',

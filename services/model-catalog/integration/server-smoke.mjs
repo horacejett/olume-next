@@ -21,7 +21,9 @@ const base = `http://127.0.0.1:${port}`;
 const endpoint = `${base}/api/model-catalog/catalog`;
 let child;
 
-async function start() {
+const latest = endpoint + '?registrySchemaVersion=6&registryMedia=1&registryLocalRuntimes=1' +
+  '&registryRecommendedAgents=1&registryModelIdentity=1&registryClaude56=1';
+async function start(mode) {
   child = spawn(process.execPath, [bundle], {
     cwd: path.dirname(bundle), stdio: ['ignore', 'pipe', 'pipe'],
     env: {
@@ -34,6 +36,7 @@ async function start() {
       OLUME_ACCOUNT_SIGNING_KEY: '11'.repeat(32),
       OLUME_ACCOUNT_STORAGE_KEY: '22'.repeat(32),
       OLUME_GATEWAY_MODE: 'disabled',
+      OLUME_PUBLIC_CATALOG_V206: mode,
     },
   });
   await new Promise((resolve, reject) => {
@@ -73,6 +76,13 @@ try {
   assert.equal(catalog.modelRegistry.schemaVersion, 6);
   assert.equal(catalog.modelRegistry.models.length, 143);
   assert.equal(catalog.modelRegistry.interfaceProfiles.length, 67);
+  const current = await request(latest, { headers: { 'If-None-Match': etag } });
+  assert.equal(current.status, 200);
+  const currentEtag = current.headers.get('etag');
+  const currentData = await current.json();
+  assert.equal(currentData.modelRegistry.models.length, 515);
+  assert.equal(currentData.modelRegistry.recommendedAgents.length, 74);
+  assert.equal(currentData.presets.length, 44);
   const v5 = await request(`${endpoint}?registrySchemaVersion=5&registryMedia=1&registryLocalRuntimes=1`);
   assert.equal(v5.status, 200);
   const old = await v5.json();
@@ -108,7 +118,23 @@ try {
   const cached = await request(`${endpoint}?registrySchemaVersion=6&registryMedia=1&registryLocalRuntimes=1`, { headers: { 'If-None-Match': etag } });
   assert.equal(cached.status, 304);
   assert.equal(await cached.text(), '');
-  console.info(JSON.stringify({ status: 'passed', entry: 'services/server.ts', schemas: [5, 6], models: 143,
+  const recent = await request(latest, { headers: { 'If-None-Match': currentEtag } });
+  assert.equal(recent.status, 304);
+  await stop();
+  await start('rollback');
+  const rollback = await request(latest, { headers: { 'If-None-Match': currentEtag } });
+  assert.equal(rollback.status, 200);
+  const previous = await rollback.json();
+  assert(Date.parse(previous.modelRegistry.updatedAt) > Date.parse(currentData.modelRegistry.updatedAt));
+  previous.modelRegistry.updatedAt = catalog.modelRegistry.updatedAt;
+  assert.deepEqual(previous, catalog);
+  const oldClient = await request(v6.url, { headers: { 'If-None-Match': etag } });
+  assert.equal(oldClient.status, 304);
+  await stop();
+  await start('0');
+  const disabled = await request(latest, { headers: { 'If-None-Match': etag } });
+  assert.equal(disabled.status, 304);
+  console.info(JSON.stringify({ v206Models: 515, rollback: true, disabled: true, status: 'passed', entry: 'services/server.ts', schemas: [5, 6], models: 143,
     interfaceProfiles: 67, mediaAndLocalRuntimeQueries: true, accountStillProtected: true, coldRestart: true, etag304: true }));
 } finally {
   try { await stop(); } finally { await rm(directory, { recursive: true, force: true }); }

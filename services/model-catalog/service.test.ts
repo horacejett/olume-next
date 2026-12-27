@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAccountHttpServer } from '../../apps/account-service/src/http-server.ts';
 import { parseCatalog } from '../../packages/model-providers/src/catalog.ts';
 import { parseListModelsResponse, parseModelRegistry } from '../../packages/model-providers/src/modelAccessValidator.ts';
@@ -10,8 +11,8 @@ import { PUBLIC_CATALOG, prepareCatalogs } from './catalog.ts';
 import { createPublicModelCatalog, PUBLIC_CATALOG_PATH } from './index.ts';
 
 const servers: Server[] = [];
-async function start(input?: unknown) {
-  const module = createPublicModelCatalog(input);
+async function start(input?: unknown, create = createPublicModelCatalog) {
+  const module = create(input);
   const server = createAccountHttpServer({ publicUrl: 'http://localhost',
     beforeHandle: async (request, response) => module.handleHttp(request, response),
     handle: async () => new Response('{"error":{"code":"ACCOUNT_AUTH_REQUIRED"}}', { status: 401 }),
@@ -24,12 +25,16 @@ async function start(input?: unknown) {
   return (query = '', init?: RequestInit) => fetch(`http://127.0.0.1:${address.port}${PUBLIC_CATALOG_PATH}${query}`, init);
 }
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => {
     server.close(() => resolve());
     server.closeAllConnections();
   })));
 });
 const query = (version: number, local = '1') => `?registrySchemaVersion=${version}&registryMedia=1&registryLocalRuntimes=${local}`;
+
+const extra = '&registryRecommendedAgents=1&registryModelIdentity=1&registryClaude56=1';
+const v206 = query(6) + extra;
 
 describe('公共目录真实 HTTP 合同', () => {
   it('匿名 GET 返回完整固定 V6，经过原消费者严格校验，公共描述不变成账户成员', async () => {
@@ -112,7 +117,7 @@ describe('公共目录真实 HTTP 合同', () => {
 
   it('ETag 按实际表示生成，条件 GET/HEAD 不串版本与能力缓存', async () => {
     const request = await start();
-    const urls = [query(5), query(6), query(5, '0'), query(6, '0'), ''];
+    const urls = [query(5), query(6), query(5, '0'), query(6, '0'), '', v206];
     const tags = new Set<string>();
     for (const url of urls) {
       const response = await request(url);
@@ -131,7 +136,7 @@ describe('公共目录真实 HTTP 合同', () => {
         expect(await cached.text()).toBe('');
       }
     }
-    expect(tags.size).toBe(5);
+    expect(tags.size).toBe(6);
     const wrongVersion = await request(query(6), { headers: { 'If-None-Match': [...tags][0]! } });
     expect(wrongVersion.status).toBe(200);
     await wrongVersion.text();
@@ -189,4 +194,122 @@ describe('目录发布前校验', () => {
       expect(parseModelRegistry(JSON.parse(variant.body).modelRegistry).ok).toBe(true);
     }
   });
+});
+
+describe('v206 独立目录协商', () => {
+  it('仅完整 v206 客户端获取新目录，保留既有官方通道成员与全部旧条目', async () => {
+    const request = await start();
+    const response = await request(v206);
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    const digest = createHash('sha256').update(body).digest('hex');
+    expect(digest).toBe('dec3dd02596777556764a1c0f5cb245aee9e225be05562d9be7666703f4e3ba0');
+    expect(response.headers.get('etag')).toBe(`"${digest}"`);
+    expect(body).not.toMatch(/cindy|cindi|tapdb|taptap|xdmaker|[./]xd\.(com|cn)/i);
+    const data = JSON.parse(body);
+    expect(parseListModelsResponse(data).ok).toBe(false);
+    expect(data.providers.map((p: { id: string }) => p.id)).toEqual(['xai']);
+    expect(data.presets).toHaveLength(44);
+    const registry = data.modelRegistry;
+    expect(registry.schemaVersion).toBe(6);
+    expect(Date.parse(registry.updatedAt)).toBeGreaterThan(Date.parse(PUBLIC_CATALOG.modelRegistry.updatedAt));
+    expect(registry.models).toHaveLength(515);
+    expect(registry.baseModels).toHaveLength(226);
+    expect(registry.interfaceProfiles).toHaveLength(92);
+    expect(registry.recommendedAgents).toHaveLength(74);
+    expect(registry.modelIdentity.families).toContainEqual(expect.objectContaining({ id: 'olume', label: 'OLUME' }));
+    const ids = (items: { id: string }[]) => items.map(item => item.id);
+    expect(ids(registry.models)).toEqual(expect.arrayContaining([
+      ...ids(PUBLIC_CATALOG.modelRegistry.models), 'anthropic/claude-opus-5-6', 'anthropic/claude-sonnet-5-6',
+    ]));
+    expect(ids(data.presets)).toEqual(expect.arrayContaining(ids(PUBLIC_CATALOG.presets)));
+    const official = (models: { routes: { providerId: string; modelId: string }[] }[]) => models
+      .flatMap(model => model.routes).filter(route => route.providerId === 'xd').map(route => route.modelId).sort();
+    expect(official(registry.models)).toEqual(official(PUBLIC_CATALOG.modelRegistry.models));
+  });
+
+  it('旧客户端五种响应内容与发布前逐字节一致，新字段不能提升旧契约', async () => {
+    const request = await start();
+    const cases = [
+      [query(4), 'f1bc69db688a8aa0345e7f89cc6549b1ad9f51f23e8f2b841917bcaa0c9698d2'],
+      [query(5, '0'), 'af192b60ce27c70b16d87c0275ef0f3f70b2af5d2bec083b409e98e9a18af773'],
+      [query(5), '9c4d394a298e22713e1596510ef1f0ebd67bc85785b85daeb6600ea5f3a8a40d'],
+      [query(6, '0'), '3e0f05439c0c33b40688e35307833dae0e2950e2003232234a7dcc78bbac8d5b'],
+      [query(6), 'a4524f3389f751a2fc7a013105861038ef11effc5c3577c6e1b30dc7a19951a1'],
+    ] as const;
+    for (const [url, digest] of cases) {
+      const response = await request(url);
+      expect(createHash('sha256').update(await response.text()).digest('hex')).toBe(digest);
+      if (url === query(6)) continue;
+      const flagged = await request(url + extra, { headers: { 'If-None-Match': `"${digest}"` } });
+      expect(flagged.status).toBe(304);
+    }
+  });
+
+  it('声明缺失、值异常或重复时回到旧分支，完整声明与旧缓存互不串用', async () => {
+    const request = await start();
+    const old = await request(query(6), { method: 'HEAD' });
+    const tag = old.headers.get('etag')!;
+    const current = await request(v206, { method: 'HEAD', headers: { 'If-None-Match': tag } });
+    expect(current.status).toBe(200);
+    const fresh = current.headers.get('etag')!;
+    for (const [flag] of new URLSearchParams(v206)) {
+      if (flag === 'registrySchemaVersion') continue;
+      for (const values of [[], ['0'], ['true'], ['1', '1'], ['1', '0']]) {
+        const params = new URLSearchParams(v206);
+        params.delete(flag);
+        for (const value of values) params.append(flag, value);
+        const response = await request('?' + params, { method: 'HEAD', headers: { 'If-None-Match': fresh } });
+        expect(response.status).toBe(200);
+        const expected = flag === 'registryMedia' ? '' : flag === 'registryLocalRuntimes' ? query(6, '0') : query(6);
+        const legacy = await request(expected, { method: 'HEAD' });
+        expect(response.headers.get('etag')).toBe(legacy.headers.get('etag'));
+      }
+    }
+    expect((await request(v206, { method: 'HEAD', headers: { 'If-None-Match': 'W/' + fresh } })).status).toBe(304);
+    expect((await request(v206 + '&registrySchemaVersion=6')).status).toBe(400);
+  });
+
+  it('关闭新目录后停止下发，回退模式以新修订号恢复旧内容，仅影响新契约', async () => {
+    const normal = await start();
+    const active = await (await normal(v206)).json();
+    const original = await (await normal(query(6))).text();
+    vi.stubEnv('OLUME_PUBLIC_CATALOG_V206', '0');
+    const disabled = await start();
+    expect(await (await disabled(v206)).text()).toBe(original);
+    vi.stubEnv('OLUME_PUBLIC_CATALOG_V206', 'rollback');
+    const fallback = await start();
+    expect(await (await fallback(query(6))).text()).toBe(original);
+    const result = await fallback(v206);
+    expect(result.headers.get('etag')).toBe('"c6ea54050494357bc13922bbf35017645a888e74c6c12f5b617b81d8e095c35f"');
+    const restored = await result.json();
+    expect(Date.parse(restored.modelRegistry.updatedAt)).toBeGreaterThan(Date.parse(active.modelRegistry.updatedAt));
+    restored.modelRegistry.updatedAt = PUBLIC_CATALOG.modelRegistry.updatedAt;
+    expect(JSON.stringify(restored)).toBe(original);
+  });
+});
+
+it.each(['missing', 'damaged'])('v206 文件 %s 时登录宿主仍处理账户请求，旧目录和回退可用', async fault => {
+  vi.resetModules();
+  vi.doMock('./v206/model-registry.json', () => {
+    if (fault === 'missing') throw new Error('模拟缺件');
+    return { default: { schemaVersion: 6, models: [] } };
+  });
+  try {
+    const { createPublicModelCatalog: create } = await import('./index.ts');
+    const request = await start(undefined, create);
+    const failed = await request(v206);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get('cache-control')).toBe('no-store');
+    expect(await failed.json()).toEqual({ error: { code: 'CATALOG_UNAVAILABLE' } });
+    const account = await fetch(new URL('/api/model-access/models', failed.url));
+    expect(account.status).toBe(401);
+    expect((await (await request(query(6))).json()).modelRegistry.models).toHaveLength(143);
+    vi.stubEnv('OLUME_PUBLIC_CATALOG_V206', 'rollback');
+    const rollback = await start(undefined, create);
+    expect((await (await rollback(v206)).json()).modelRegistry.models).toHaveLength(143);
+  } finally {
+    vi.doUnmock('./v206/model-registry.json');
+    vi.resetModules();
+  }
 });
