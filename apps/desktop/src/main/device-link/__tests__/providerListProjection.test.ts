@@ -35,6 +35,7 @@ vi.mock('../../logger', () => ({
   createLogger: () => ({ info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
+import { PROVIDER_METADATA_TRUST_MS } from '@cindy/device-link';
 import { __testing } from '../dispatch';
 
 const project = (result: unknown) =>
@@ -42,6 +43,7 @@ const project = (result: unknown) =>
     providers: Record<string, unknown>[];
     modelVisibilityOverrides?: Record<string, boolean>;
     providerOrder?: string[];
+    providerContinuity?: { stale: boolean; remainingMs: number };
   };
 const projectForCurrentController = (result: unknown) =>
   __testing.projectInvokeResultForTunnel('maker:provider:list', result, true) as {
@@ -201,6 +203,12 @@ function xdProviderWithFullRouting() {
 }
 
 describe('projectInvokeResultForTunnel — maker:provider:list 投影', () => {
+  it('advertises the bounded directory budget and keeps a shorter upstream remainder', () => {
+    expect(project({ providers: [] }).providerContinuity)
+      .toEqual({ stale: false, remainingMs: PROVIDER_METADATA_TRUST_MS });
+    expect(project({ providers: [], providerContinuity: { stale: true, remainingMs: 1000 } }).providerContinuity)
+      .toEqual({ stale: true, remainingMs: 1000 });
+  });
   it('applies owner visibility per provider and runtime before transport, preserving enabled model options', () => {
     const models = [
       { id: 'default-on', defaultEnabled: true, supportsFastMode: true },

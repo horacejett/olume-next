@@ -5,23 +5,34 @@ import { DeviceLinkError, FILE_PEER_CHANNEL, type DeviceLinkClient } from '@cind
 import { routeSessionPeers, type AgentNetSessionLinks } from '@cindy/agent-net';
 import { ensureInvokeLinkReady, invokeWithClosedLinkRecovery } from '../linkRecovery';
 
+import {
+  expireProviderMetadataFreshness, handleProviderMetadataSourcePush,
+  invokeProviderMetadataContinuity, invalidateProviderMetadataContinuity,
+} from '../providerMetadataContinuity';
+
+vi.mock('../../appSessionState.js', () => ({ activeOwnerScopeKey: () => 'owner', isAppSessionBoundaryPending: () => false }));
+vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => 'https://example.invalid' }));
+
 // Run the production adapter with only its host dependencies injected, without
 // importing Electron startup. The shared-client tests cover actual queue admission.
 const source = ts.createSourceFile('index.ts', readFileSync(new URL('../index.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
-const declaration = source.statements.find((node): node is ts.FunctionDeclaration =>
-  ts.isFunctionDeclaration(node) && node.name?.text === 'remoteInvoke')!;
-const compiled = ts.transpileModule(declaration.getText(source).replace(/^export /, ''), {
+const declarations = source.statements.filter((node): node is ts.FunctionDeclaration =>
+  ts.isFunctionDeclaration(node) && ['remoteInvoke', 'remoteInvokeLive'].includes(node.name?.text ?? ''));
+const compiled = ts.transpileModule(declarations.map(node => node.getText(source).replace(/^export /, '')).join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
 type PeerInvoke = (peer: string, channel: string, args: unknown[]) => Promise<unknown>;
 
 function loadRemoteInvoke(overrides: Record<string, unknown>) {
+  const epochs = overrides.openLinkCloseEpochs as Map<string, number> ?? new Map<string, number>();
   const dependencies = {
+    invokeProviderMetadataContinuity,
+    getRemoteLinkCloseEpoch: (id: string) => epochs.get(id) ?? 0,
     DeviceLinkError, FILE_PEER_CHANNEL, ensureInvokeLinkReady, invokeWithClosedLinkRecovery,
     assertNotStandby: () => {},
     assertRemoteControlTargetEnabled: () => {},
-    openLinkCloseEpochs: new Map<string, number>(),
+    openLinkCloseEpochs: epochs,
     ensureOnlineForRequest: async () => {},
     isScopedPeer: () => false,
     tryPeerInvoke: async () => null,
@@ -194,7 +205,7 @@ it('rejects instead of throwing when a stored direct-connection invoke outlives 
 
 const withOpenLinkDecls = source.statements.filter((node): node is ts.FunctionDeclaration =>
   ts.isFunctionDeclaration(node) && [
-    'openRemoteLink', 'remoteInvoke', 'remoteBackgroundInvoke',
+    'openRemoteLink', 'remoteInvoke', 'remoteInvokeLive', 'remoteBackgroundInvoke',
     'backgroundInvokeDevice', 'closeRemoteLink',
     'getRemoteLinkCloseEpoch', 'captureRemoteControlTargetAccess', 'ensureRemoteInboxLink',
   ].includes(node.name?.text ?? ''));
@@ -205,6 +216,9 @@ const withOpenLinkCode = ts.transpileModule(
 
 function loadOpenLinkAdapters(overrides: Record<string, unknown>) {
   const dependencies = {
+    // 建链测试各自持有发送前回调，保持两条独立物理请求；真实目录合并另测。
+    invokeProviderMetadataContinuity: (_target: string, _channel: string, _args: unknown[], read: () => unknown) => read(),
+    invalidateProviderMetadataContinuity,
     DeviceLinkError, FILE_PEER_CHANNEL, ensureInvokeLinkReady, invokeWithClosedLinkRecovery,
     parseProviderSharePeer: () => null,
     activeOwnerScopeKey: () => 'owner', isAppSessionBoundaryPending: () => false,
@@ -481,3 +495,30 @@ it.each(['禁用', '撤权', '关闭', '重连', '离线', '链接换代', '等�
     expect(client.openLink).toHaveBeenCalledOnce();
   },
 );
+
+it('远程模型目录合并短时间重读，重连及来源变化后读取新目录，实时请求不复用旧值', async () => {
+  invalidateProviderMetadataContinuity();
+  let id = 0;
+  const invoke = vi.fn(async () => ({ ok: true, result: {
+    providers: [{ id: String(++id) }], providerContinuity: { stale: false, remainingMs: 30 * 60_000 },
+  } }));
+  const call = loadRemoteInvoke({ client: { invoke } });
+  const list = (options?: object) => call('device', 'maker:provider:list', [], options);
+  try {
+    await Promise.all([list(), list()]);
+    await list();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expireProviderMetadataFreshness('device');
+    expect(await list()).toMatchObject({ result: { providers: [{ id: '2' }] } });
+    handleProviderMetadataSourcePush({ v: 1, kind: 'push', src: 'device', payload: { channel: 'maker:provider:changed' } });
+    expect(await list()).toMatchObject({ result: { providers: [{ id: '3' }] } });
+    await list({ liveProviderMetadata: true });
+    expect(invoke).toHaveBeenCalledTimes(4);
+    expect(invoke).toHaveBeenLastCalledWith('device', expect.anything(), undefined,
+      expect.objectContaining({ noResultCache: true }));
+    await expect(list({ preSend: () => { throw new Error('closed'); } })).rejects.toThrow();
+    expect(invoke).toHaveBeenCalledTimes(4);
+  } finally {
+    invalidateProviderMetadataContinuity();
+  }
+});

@@ -34,6 +34,13 @@ describe('share visibility persistence', () => {
     expect(make().read('p')).toEqual({ quota: false, usage: true, revision: 3 });
     expect(make().read('q')).toEqual({ quota: false, usage: true, revision: 1 });
   });
+  it('keeps legacy entries without a persisted quota flag closed, as the old version stored them', async () => {
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    fs.writeFileSync(file(), JSON.stringify({ providers: { p: { usage: true, revision: 1 } } }));
+    expect(make().read('p')).toEqual({ quota: false, usage: true, revision: 1 });
+    await make().set('p', { usage: false }, () => {});
+    expect(make().read('p')).toEqual({ quota: false, usage: false, revision: 2 });
+  });
   it('isolates matching provider ids and cache across owners', async () => {
     const store = make();
     await store.set('p', { quota: true }, () => {});
@@ -60,5 +67,23 @@ describe('share visibility persistence', () => {
     expect(store.read('p')).toMatchObject({ quota: false, usage: false });
     await expect(store.set('p', { quota: true }, () => {})).rejects.toThrow();
     expect(fs.readFileSync(file(), 'utf8')).toBe('{broken');
+  });
+  it('fails closed and preserves files whose providers section is malformed', async () => {
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    const malformed = JSON.stringify({ providers: 'bad' });
+    fs.writeFileSync(file(), malformed);
+    const store = make();
+    expect(store.read('p')).toEqual({ quota: false, usage: false, revision: 0 });
+    await expect(store.set('p', { quota: true }, () => {})).rejects.toThrow();
+    expect(fs.readFileSync(file(), 'utf8')).toBe(malformed);
+  });
+  it('并发保存额度与用量时分别保留授权，未设置的其他来源默认关闭', async () => {
+    const store = make();
+    await Promise.all([
+      store.set('p', { quota: true }, () => {}),
+      store.set('p', { usage: true }, () => {}),
+    ]);
+    expect(make().read('p')).toEqual({ quota: true, usage: true, revision: 2 });
+    expect(make().read('other')).toEqual({ quota: false, usage: false, revision: 0 });
   });
 });

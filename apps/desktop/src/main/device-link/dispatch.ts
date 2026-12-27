@@ -88,6 +88,8 @@ import {
   DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1,
   byteLength,
   DeviceLinkError,
+  PROVIDER_METADATA_TRUST_MS,
+  readProviderMetadataContinuity,
   parseFsWatchTopic,
   type Envelope,
   type DeviceLinkPeerRouteStateChanged,
@@ -859,7 +861,14 @@ function projectInvokeResultForTunnel(
       summaryOnly: true as const,
     }));
   }
-  if (channel !== 'maker:provider:list') return result;
+  if (channel !== 'maker:provider:list') {
+    if ((channel === 'maker:get-capabilities' || channel === 'maker:agent:status')
+      && result && typeof result === 'object' && !Array.isArray(result)) {
+      const continuity = readProviderMetadataContinuity(result);
+      return { ...result, providerContinuity: continuity ?? { stale: false, remainingMs: PROVIDER_METADATA_TRUST_MS } };
+    }
+    return result;
+  }
   const r = result as { providers?: unknown; modelVisibilityOverrides?: unknown; providerOrder?: unknown };
   if (!Array.isArray(r.providers)) return result;
   const modelVisibilityOverrides = r.modelVisibilityOverrides
@@ -902,7 +911,9 @@ function projectInvokeResultForTunnel(
     rest.routing = projectRoutingForDisplay(p.routing);
     return rest;
   });
+  const continuity = readProviderMetadataContinuity(r);
   return {
+    providerContinuity: continuity ?? { stale: false, remainingMs: PROVIDER_METADATA_TRUST_MS },
     providers,
     ...(modelVisibilityOverrides !== undefined ? { modelVisibilityOverrides } : {}),
     ...(Array.isArray(r.providerOrder) ? { providerOrder: normalizeProviderOrder(r.providerOrder) } : {}),
@@ -4499,7 +4510,11 @@ async function projectProviderShareRead(
   if (view && 'ok' in view) return view;
   if (channel === 'maker:agent:status') {
     const status = result && typeof result === 'object' ? result as { binaryReady?: unknown } : {};
-    return { ok: true, value: { binaryReady: view?.agents.includes(String(args[0])) === true && status.binaryReady === true } };
+    const continuity = readProviderMetadataContinuity(result);
+    return { ok: true, value: {
+      binaryReady: view?.agents.includes(String(args[0])) === true && status.binaryReady === true,
+      ...(continuity ? { providerContinuity: continuity } : {}),
+    } };
   }
   if (channel === 'maker:list-available-agents') {
     return { ok: true, value: Array.isArray(result) && view ? result.filter((agent) => view.agents.includes(String(agent))) : [] };
