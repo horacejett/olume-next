@@ -77,6 +77,7 @@ import {
   botGroupHeaderStatus,
   type BotGroupLiveSpeaker,
 } from './BotGroupLiveStatus';
+import { ChatGroupInviteMenu } from './ChatGroupInviteMenu';
 import { ChatInviteButton, messageReactionRevision } from './ChatServerControls';
 import { animateThreadPanelWidth, ChatThreadPanel } from './ChatThreadPanel';
 import {
@@ -701,7 +702,10 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
         <div className="ml-auto flex shrink-0 items-center">
           {group?.supportsGroupThreadIndex && <ChatThreadDirectory key={group.id} groupId={group.id}
             members={members} legacyThreads={group.threads ?? []} onOpenThread={onOpenThread} />}
-          {headerGroup.serverBacked && headerGroup.canInvite && <ChatInviteButton groupId={headerGroup.id} />}
+          {headerGroup.serverBacked && (headerGroup.canInviteBots !== undefined
+            ? (headerGroup.canInvite || headerGroup.canInviteBots) && <ChatGroupInviteMenu key={headerGroup.id} variant="icon"
+                group={{ id: headerGroup.id, canInvite: headerGroup.canInvite, canInviteBots: headerGroup.canInviteBots, members }} />
+            : headerGroup.canInvite && <ChatInviteButton groupId={headerGroup.id} />)}
           <Tip text={settingsLabel}>
             <button
               type="button"
@@ -716,7 +720,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
         </div>
       </div>
     );
-  }, [headerGroup?.name, headerGroup?.avatarUrl, headerGroup?.id, headerGroup?.serverBacked, headerGroup?.canInvite, members, organizerBotId, headerStatus, openSettings, separator, settingsLabel, group?.supportsGroupThreadIndex, group?.id, group?.threads, onOpenThread]);
+  }, [headerGroup?.name, headerGroup?.avatarUrl, headerGroup?.id, headerGroup?.serverBacked, headerGroup?.canInvite, headerGroup?.canInviteBots, members, organizerBotId, headerStatus, openSettings, separator, settingsLabel, group?.supportsGroupThreadIndex, group?.id, group?.threads, onOpenThread]);
   useRegisterContentHeader(header);
 
   const running = group?.round.status === 'running';

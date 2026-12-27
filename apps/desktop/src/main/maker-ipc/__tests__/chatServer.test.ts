@@ -2309,6 +2309,19 @@ describe('Chat Server result delivery and refresh', () => {
     }
     const prompt = () => vi.mocked(deps.dispatch).mock.calls[0][0].message;
 
+    it('posts a new independent message without consulting or adding to a legacy plan', async () => {
+      singleSpeaker(route => route === '/me'
+        ? { body: { actor: { id: selfId }, capabilities: { groupSingleSpeaker: 1, independentReplies: 1 } } }
+        : undefined);
+      const sent = await service.sendMessage({ groupId: roomId, text: 'Another thing', clientId: 'independent-send',
+        mentions: { all: false, botIds: [] } });
+      expect(sent).toMatchObject({ ok: true });
+      expect(fixture.handle.mock.calls).toContainEqual(expect.arrayContaining([
+        `/conversations/${roomId}/messages`, 'POST', expect.objectContaining({ independentReplies: true }),
+      ]));
+      expect(fixture.handle.mock.calls.some(([path]) => path.includes('/plans'))).toBe(false);
+    });
+
     it('posts an un-addressed reply as written and never asks the server to continue a round', async () => {
       singleSpeaker(route => route.endsWith(`/messages/${execution.source_message_id}`) ? { body: message(execution.source_message_id, 'Let us discuss') } : undefined);
       await start();

@@ -9,7 +9,7 @@ import { createChatMessageNotifications } from './chatMessageNotifications.js';
 import { isUnreadGroupMentionForSelf } from '@cindy/maker-shared/teammate-status';
 import {
   BOT_GROUP_JOIN_REQUEST_NOTE_MAX_CHARS, BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS, normalizeBotGroupJoinNote,
-  botGroupPictureUrl, resolveBotGroupMemberInvitePermission, type BotGroupInvitePermission,
+  botGroupPictureUrl, resolveBotGroupBotInvitePermission, resolveBotGroupMemberInvitePermission, type BotGroupInvitePermission,
   chatGroupNotificationPreference, type BotGroupJoinVerification, type ChatJoinRequestPage, type ChatJoinRequestItem,
 } from '@cindy/maker-shared/botGroupChat';
 import type { CompanionCloudSyncSetting } from '../../shared/companionCloudSync.js';
@@ -69,7 +69,7 @@ import {
 import type { BotGroupChatService, BotGroupChatServiceDeps, BotGroupLaneTerminal, BotGroupTaskPostInput, BotGroupTaskPostResult } from './botGroupChatService.js';
 import { readPersistedReplyText } from './botGroupChatService.js';
 import { botGroupRuntimeFailureCode, botGroupRuntimeFailureDetail } from './botGroupRuntimeFailure.js';
-import { botGroupExecutionFailureBatches, chatGroupManagementActor, chatGroupInvitationActor } from '@cindy/maker-shared/botGroupPresentation';
+import { botGroupExecutionFailureBatches, chatGroupManagementActor, chatGroupInvitationActor, chatGroupCanInviteBots } from '@cindy/maker-shared/botGroupPresentation';
 import { createThreadProjection, isShareableThreadReply, threadPreviewAttachments, threadPreviewText } from './chatServerThreads.js';
 import { companionSnapshot, registerCompanionHomes } from '../companion-cloud/homes.js';
 import { startCompanionCloud, type CompanionCloudRuntime, type CompanionRuntimeActor } from '../companion-cloud/runtime.js';
@@ -96,6 +96,7 @@ interface Room {
   allow_member_mention_all?: boolean; allow_mention_all_bots?: boolean; bot_reply_in_thread?: boolean;
   topic_post_permission?: 'all' | 'managers'; chat_mode_changed_seq?: string;
   slowmode_seconds?: number; topic_post_slowmode_seconds?: number;
+  bot_invite_permission?: BotGroupInvitePermission;
   member_invite_permission?: BotGroupInvitePermission; allow_member_invites?: boolean;
   avatar?: string | null;
   default_notification_scope?: 'all' | 'mentions';
@@ -430,6 +431,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let supportsSlowmode = false;
   let supportsMessageReaders = false;
   const othersRead = createOthersReadOverlay();
+  let supportsBotInvites = false;
   let supportsMemberInvites = false;
   let supportsGroupThreadIndex = false;
   let threadListRetryAt = 0;
@@ -480,6 +482,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   type PlanIntent = { sourceId?: string };
   const planIntents = new Map<string, PlanIntent>();
   let groupDiscussionParity = false;
+  let independentReplies = false;
   /** One teammate per request; several take turns on an arrangement (server capability groupSingleSpeaker). */
   let singleSpeaker = false;
   // 取消 planning 独立协商；不借单发言模式推断服务是否支持取消。
@@ -894,9 +897,9 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!current()) return;
       profiles = localProfiles;
       if (settings && cloudSync === previousSync) cloudSync = settings;
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupAvatar?: number; messageReaders?: number; groupSlowmode?: number;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupJoinControlReadOnly?: number; groupJoinControl?: number; groupDiscussionParity?: number; independentReplies?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupOwnerTransferLeave?: number; groupDissolveHide?: number; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupNotificationSettings?: number; groupMemberAvatar?: number; groupAvatar?: number; messageReaders?: number; groupSlowmode?: number;
         groupTopicMode?: number; groupTopicLock?: number; groupBotReplyInThread?: number;
-        groupMemberMentionAll?: number; groupMentionAudiences?: number; groupMemberInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+        groupMemberMentionAll?: number; groupMentionAudiences?: number; groupMemberInvites?: number; groupBotInvites?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsOwnerTransferLeave = me.capabilities?.groupOwnerTransferLeave === 1;
       supportsDissolveHide = me.capabilities?.groupDissolveHide === 1;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
@@ -913,9 +916,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       supportsTopicLock = me.capabilities?.groupTopicLock === 1;
       supportsSlowmode = me.capabilities?.groupSlowmode === 1;
       supportsMessageReaders = me.capabilities?.messageReaders === 1;
+      supportsBotInvites = supportsJoinControl && !groupJoinControlReadOnly && me.capabilities?.groupBotInvites === 1;
       supportsMemberInvites = supportsJoinControl && !groupJoinControlReadOnly && me.capabilities?.groupMemberInvites === 1;
       supportsGroupThreadIndex = me.capabilities?.groupThreadIndex === 1;
       groupDiscussionParity = me.capabilities?.groupDiscussionParity === 1;
+      independentReplies = me.capabilities?.independentReplies === 1;
       singleSpeaker = me.capabilities?.groupSingleSpeaker === 1;
       supportsCancelPlanning = me.capabilities?.groupCancelPlanning === 1;
       selfDeviceId = typeof me.deviceId === 'string' && me.deviceId ? me.deviceId : null;
@@ -1301,6 +1306,15 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   function managementActor(s: Snapshot) {
     return chatGroupManagementActor(s.members, selfId);
   }
+  function botInvitePolicy(s: Snapshot) {
+    // A compatible rollback can retain an existing restriction without advertising edits.
+    const botInvitePermission = resolveBotGroupBotInvitePermission({ botInvitePermission: s.room.bot_invite_permission });
+    return {
+      ...(supportsBotInvites ? { supportsBotInvites: true } : {}),
+      ...((supportsBotInvites || s.room.bot_invite_permission) ? { botInvitePermission } : {}),
+      canInviteBots: !s.room.archived && !s.room.dissolved_at && chatGroupCanInviteBots(s.members, selfId, botInvitePermission),
+    };
+  }
   function memberPermission(s: Snapshot) {
     return supportsMemberInvites ? resolveBotGroupMemberInvitePermission({
       memberInvitePermission: s.room.member_invite_permission, allowMemberInvites: s.room.allow_member_invites,
@@ -1678,6 +1692,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         topicPostSlowmodeSeconds: normalizeBotGroupSlowmodeSeconds(s.room.topic_post_slowmode_seconds),
       } : {}),
       ...(supportsGroupAvatar ? { supportsGroupAvatar: true, avatarUrl: botGroupPictureUrl(s.room.avatar) } : {}),
+      ...botInvitePolicy(s),
       ...(supportsMemberInvites ? { supportsMemberInvites: true, memberInvitePermission: memberPermission(s),
         allowMemberInvites: memberPermission(s) === 'all_members' } : {}),
       ...(supportsJoinControl && (!groupJoinControlReadOnly || joinVerification !== 'open') ? {
@@ -2827,7 +2842,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           reason: z.string().max(BOT_GROUP_JOIN_REQUEST_REASON_MAX_CHARS).optional(),
         }).strict(),
         z.object({ type: z.literal('lockTopic'), messageId: id, locked: z.boolean() }).strict(),
-        groupRules.extend({ type: z.literal('update'), memberInvitePermission: z.enum(['managers_only', 'all_members']).optional(), joinVerification: z.enum(['open', 'external_approval', 'approval_required', 'closed']).optional(), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
+        groupRules.extend({ type: z.literal('update'), botInvitePermission: z.enum(['managers_only', 'all_members']).optional(), memberInvitePermission: z.enum(['managers_only', 'all_members']).optional(), joinVerification: z.enum(['open', 'external_approval', 'approval_required', 'closed']).optional(), name: z.string().trim().min(1).max(40), topic: z.string().max(250), description: z.string().max(2000), responseMode: z.enum(['all', 'mentioned']).optional(), speakingMode: z.enum(['auto', 'sequential']).optional(), expectedRevision: z.number().int().positive() }).strict(),
         z.object({ type: z.literal('groupAvatar'), avatar: z.discriminatedUnion('type', [
           z.object({ type: z.literal('reset') }).strict(),
           z.object({ type: z.literal('set'), data: z.instanceof(Uint8Array), mimeType: z.string() }).strict(),
@@ -2944,6 +2959,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       }
       if (action.type === 'update') requireGroupRules(action);
       if (action.type === 'update' && action.joinVerification !== undefined && (!supportsJoinControl || groupJoinControlReadOnly)) throw new Error('CHAT_UNAVAILABLE');
+      if (action.type === 'update' && action.botInvitePermission !== undefined && !supportsBotInvites) throw new Error('CHAT_UNAVAILABLE');
       if (action.type === 'update' && action.memberInvitePermission !== undefined && !supportsMemberInvites) throw new Error('CHAT_UNAVAILABLE');
       if (action.type === 'avatar' || action.type === 'groupAvatar') {
         if (action.type === 'avatar' ? !supportsMemberAvatar : !supportsGroupAvatar) throw new Error('CHAT_UNAVAILABLE');
@@ -3037,7 +3053,10 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const route = type === 'update' || type === 'archive' ? '' : type === 'member' ? '/members' : `/${type}`;
       const asManager = type === 'update' || type === 'archive' || type === 'transfer' || (type === 'member' && !['leave', 'invite'].includes(action.action));
       const s = await groupSnapshot(target);
-      if (action.type === 'member' && action.action === 'invite') assertInvitable(action.actorId);
+      if (action.type === 'member' && action.action === 'invite') {
+        assertInvitable(action.actorId);
+        if (!botInvitePolicy(s).canInviteBots) throw new Error('BOT_INVITE_FORBIDDEN');
+      }
       if (action.type === 'transfer') {
         const recipient = s.members.find(member => member.id === action.actorId && member.state === 'joined');
         if (!recipient) throw new Error('MEMBER_NOT_FOUND');
@@ -3313,7 +3332,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     i.groupId = await resolveGroup(i.groupId);
     if (!i.text.trim() && !i.attachments?.length) throw new Error('INVALID_INPUT');
     // 未声明取消能力的旧单发言服务仍须等待，避免被替换的请求在超时后重新执行。
-    if (singleSpeaker && !supportsCancelPlanning && planIntents.get(i.groupId)?.sourceId) throw new Error('PLAN_OPEN');
+    const independentSend = independentReplies && !i.division;
+    if (!independentSend && singleSpeaker && !supportsCancelPlanning && planIntents.get(i.groupId)?.sourceId) throw new Error('PLAN_OPEN');
     // An attempted send must not cancel a valid decision until its message exists.
     const intentVersion = ++nextIntentVersion;
     // The reads a send needs share one round trip (none for a snapshot the live subscription
@@ -3326,7 +3346,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const knownQuote = i.quote ? postedQuotes.get(quoteKey) : undefined;
     const snapshotMembers = snapshotRead.then(value => value.members);
     const quoteRead = i.quote && !knownQuote ? quoteSnapshot(i.groupId, i.quote.messageId, snapshotMembers) : undefined;
-    const plansRead = api<ServerPlan[]>(`/conversations/${i.groupId}/plans`);
+    const plansRead = independentSend ? Promise.resolve([] as ServerPlan[]) : api<ServerPlan[]>(`/conversations/${i.groupId}/plans`);
     const membersRead = namesNobody(i.mentions) && !i.quote ? undefined : api<Member[]>(`/conversations/${i.groupId}/members`);
     for (const read of [snapshotMembers, quoteRead, plansRead, membersRead]) read?.catch(() => undefined);
     const s = await snapshotRead;
@@ -3357,13 +3377,13 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       : i.division || s.room.response_mode !== 'mentioned' || !namesNobody(i.mentions);
     // Words for a card under way reach its current step only when they would wake anyone (§4.0,
     // §7.4); a queue waiting for 继续 gives way to a new request instead.
-    const commentPlan = !topicMode && canTrigger && openPlan && openPlan.status !== 'proposed' && !(singleSpeaker && openPlan.kind === 'talk' && openPlan.status === 'waiting') && !i.mentions.botIds.length && !i.mentions.all && mayAdd ? openPlan : undefined;
+    const commentPlan = !topicMode && canTrigger && !independentReplies && openPlan && openPlan.status !== 'proposed' && !(singleSpeaker && openPlan.kind === 'talk' && openPlan.status === 'waiting') && !i.mentions.botIds.length && !i.mentions.all && !i.mentions.allBots && mayAdd ? openPlan : undefined;
     // Single-speaker servers queue turns themselves; only a 分工, or words about your proposed card,
     // wait for the arrangement. A 分工 that writes out its steps needs no helper model.
-    const shouldPlan = singleSpeaker
+    const shouldPlan = !topicMode && !independentSend && (singleSpeaker
       ? i.division || (canTrigger && proposed && namesNobody(i.mentions) && !!deps.decidePlan)
-      : canTrigger && !!deps.decidePlan && (i.division || (!i.mentions.botIds.length && (!proposed || !i.mentions.all)))
-        && (!openPlan || proposed);
+      : canTrigger && !!deps.decidePlan && (i.division || (!i.mentions.botIds.length && (!proposed || (!i.mentions.all && !i.mentions.allBots))))
+        && (!openPlan || proposed));
     const prepared = i.attachments?.length ? await deps.prepareAttachments?.({ groupId: i.groupId, attachments: i.attachments, controllerDeviceId: origin?.controllerDeviceId }) : undefined;
     if (i.attachments?.length && (!prepared || !prepared.ok)) {
       const error = new Error(prepared && !prepared.ok ? prepared.errorCode === 'INVALID_PARAMS' ? 'INVALID_ATTACHMENT' : prepared.errorCode : 'INVALID_ATTACHMENT');
@@ -3385,6 +3405,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       result = await api<{ id: string }>(`/conversations/${i.groupId}/${commentPlan ? `plans/${commentPlan.id}/messages` : 'messages'}`, 'POST', {
         operationId: i.clientId, content: [ ...(quote ? [buildBotGroupQuoteCard(quote)] : []), ...(i.text ? [{ type: 'text', text: i.text }] : []),
           ...uploaded ], ...(normalizedTitle ? { title: normalizedTitle } : {}), mentions, ...mentionAudience(i.mentions), deferExecution: shouldPlan,
+          ...(independentSend ? { independentReplies: true } : {}),
           ...(groupDiscussionParity ? { mentionsAll: supportsMentionAudiences ? i.mentions.allBots === true : i.mentions.all, planningMode: i.division || proposed ? 'explicit' : 'auto' } : {}),
       });
     } catch (error) {
@@ -3649,6 +3670,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       // 先校验全部新增对象，再处理移除，避免旧窗口误删现有成员。
       const additions = selected.filter(bot => !s.members.some(m => m.id === bot && m.state === 'joined'));
       additions.forEach(assertInvitable);
+      if (additions.length && !botInvitePolicy(s).canInviteBots) throw new Error('BOT_INVITE_FORBIDDEN');
       for (const m of s.members.filter(m => !i.addOnly && m.kind === 'bot' && m.state === 'joined' && !selected.includes(m.id)))
         await api(`/conversations/${room}/members`, 'POST', { operationId: randomUUID(), actorId: m.id, action: 'remove' }, managementActor(s));
       for (const actorId of additions) {

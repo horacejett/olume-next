@@ -626,6 +626,9 @@ export interface BotGroupSummary {
   slowmodeSeconds?: number;
   topicPostSlowmodeSeconds?: number;
   avatarUrl?: string | null;
+  supportsBotInvites?: boolean;
+  botInvitePermission?: BotGroupInvitePermission;
+  canInviteBots?: boolean;
   supportsMemberInvites?: boolean;
   allowMemberInvites?: boolean;
   memberInvitePermission?: BotGroupInvitePermission;
@@ -736,6 +739,7 @@ export type BotGroupErrorCode =
   | 'PLAN_CLOSED'
   /** The quoted message was deleted, moved out of reach or never belonged to this timeline. */
   | 'QUOTE_UNAVAILABLE'
+  | 'BOT_INVITE_FORBIDDEN'
   | 'ALL_BOTS_MENTION_DISABLED'
   | 'ALL_HUMANS_MENTION_FORBIDDEN'
   | 'TOPIC_POST_FORBIDDEN'
@@ -1027,7 +1031,7 @@ export type ChatGroupAction =
   | { type: 'listJoinRequests'; status?: 'pending'; before?: string; limit?: number }
   | { type: 'withdrawJoinRequest' }
   | { type: 'decideJoinRequest'; requestId: string; decision: ChatJoinRequestDecision; reason?: string }
-  | { type: 'update'; botReplyInThread?: boolean; allowMemberMentionAll?: boolean; allowMentionAllBots?: boolean; chatMode?: BotGroupChatMode; topicPostPermission?: BotGroupTopicPostPermission; slowmodeSeconds?: number; topicPostSlowmodeSeconds?: number; name: string; topic: string; description: string; expectedRevision: number; joinVerification?: BotGroupJoinVerification; memberInvitePermission?: BotGroupInvitePermission; responseMode?: BotGroupReplyMode; speakingMode?: BotGroupSpeakingMode }
+  | { type: 'update'; botReplyInThread?: boolean; allowMemberMentionAll?: boolean; allowMentionAllBots?: boolean; chatMode?: BotGroupChatMode; topicPostPermission?: BotGroupTopicPostPermission; slowmodeSeconds?: number; topicPostSlowmodeSeconds?: number; name: string; topic: string; description: string; expectedRevision: number; joinVerification?: BotGroupJoinVerification; memberInvitePermission?: BotGroupInvitePermission; botInvitePermission?: BotGroupInvitePermission; responseMode?: BotGroupReplyMode; speakingMode?: BotGroupSpeakingMode }
   | { type: 'nickname'; actorId: string; nickname: string | null }
   | { type: 'groupAvatar'; avatar: { type: 'reset' } | { type: 'set'; data: Uint8Array; mimeType: string } }
   | { type: 'avatar'; actorId: string; avatar: { type: 'keep' | 'reset' } | { type: 'set'; data: Uint8Array; mimeType: string } }

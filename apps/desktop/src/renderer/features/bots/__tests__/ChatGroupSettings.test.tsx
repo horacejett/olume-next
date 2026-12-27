@@ -552,6 +552,22 @@ it('lets a manager change member invite permission only on the enabled release',
   }) }));
 });
 
+it('lets a manager change their BOT invite rule only on the enabled release', async () => {
+  const view = (value: BotGroupSummary) => <MemoryRouter><ChatGroupSettings group={value} /></MemoryRouter>;
+  const { rerender } = render(view({ ...group(), supportsBotInvites: true }));
+  const setting = () => screen.queryByRole('combobox', { name: key('botInvitePermission') });
+  expect(setting()).toBeNull();
+  rerender(view({ ...group(true), supportsJoinControl: true, groupJoinControlReadOnly: true, botInvitePermission: 'managers_only', canInviteBots: true }));
+  expect(setting()).toBeNull();
+  rerender(view({ ...group(true), supportsJoinControl: true, supportsBotInvites: true }));
+  fireEvent.click(setting()!);
+  fireEvent.click(screen.getByRole('option', { name: key('invitePermissionManagers') }));
+  fireEvent.submit(screen.getByRole('textbox', { name: key('name') }).closest('form')!);
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: expect.objectContaining({
+    type: 'update', botInvitePermission: 'managers_only', expectedRevision: 1,
+  }) }));
+});
+
 it('saves topic mode and the confirmed mention-only rule in a single revision', async () => {
   const initial = { ...group(true), replyMode: 'all' as const, speakingMode: 'auto' as const, supportsTopicMode: true,
     supportsSlowmode: true, supportsBotReplyInThread: true, supportsMemberMentionAll: true, supportsMentionAudiences: true };

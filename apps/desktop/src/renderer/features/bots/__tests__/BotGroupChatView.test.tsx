@@ -647,6 +647,35 @@ describe('BotGroupChatView', () => {
   });
 
   // Covers the normal group header, short page with an authoritative cursor, search and the existing reply path.
+  it.each([true, false])('keeps BOT invitations separate from invite links in the group header (%s)', async (allowed) => {
+    const group = detail({ serverBacked: true, canInvite: !allowed, canInviteBots: allowed });
+    const ownedBots = vi.fn().mockResolvedValue({ ok: true, bots: [{ actorId: 'mine2', name: '值班助理' }] });
+    const manage = vi.fn().mockResolvedValue({ ok: true });
+    Object.assign(window.electronAPI.maker.chatServer, { ownedBots, manage });
+    mocks.getBotGroup.mockResolvedValue({ ok: true, group });
+    const user = userEvent.setup();
+    renderView();
+    await user.click(await screen.findByTestId('chat-group-invite'));
+    const item = await screen.findByText('bots.groupChat.server.settings.inviteBotsItem');
+    expect(item.closest('[role="menuitem"]')?.hasAttribute('data-disabled')).toBe(!allowed);
+    if (!allowed) {
+      expect(ownedBots).not.toHaveBeenCalled();
+      expect(manage).not.toHaveBeenCalled();
+      return;
+    }
+    // jsdom has no layout. The virtual list must measure a visible viewport.
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(296);
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(276);
+    try {
+      await user.click(item);
+      await user.click(await screen.findByText('值班助理'));
+      await waitFor(() => expect(manage).toHaveBeenCalledWith({ groupId: group.id, action: { type: 'member', actorId: 'mine2', action: 'invite' } }));
+    } finally {
+      height.mockRestore();
+      width.mockRestore();
+    }
+  });
+
   it('browses and searches cloud-indexed topics from the group header, then replies in an older topic', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     const topic = (rootId: string, rootText: string) => ({

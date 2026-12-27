@@ -63,6 +63,7 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
   const soleOwner = me?.role === 'owner' && group.members.length === 1;
   const [showJoinRequests, setShowJoinRequests] = useState(false);
   const memberInvitePermission = resolveBotGroupMemberInvitePermission(group);
+  const maySetBotInvites = manager && group.supportsBotInvites && !group.groupJoinControlReadOnly;
   const maySetInvites = manager && group.supportsMemberInvites && !group.groupJoinControlReadOnly;
   const rules = {
     chatMode: group.chatMode ?? 'standard', topicPostPermission: group.topicPostPermission ?? 'all',
@@ -70,13 +71,13 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
     slowmodeSeconds: group.slowmodeSeconds ?? 0, topicPostSlowmodeSeconds: group.topicPostSlowmodeSeconds ?? 0,
     allowMemberMentionAll: group.allowMemberMentionAll === true, allowMentionAllBots: group.allowMentionAllBots === true,
   };
-  const groupValues = { ...rules, memberInvitePermission, name: group.name, topic: group.topic ?? '', description: group.description ?? '',
+  const groupValues = { ...rules, botInvitePermission: group.botInvitePermission ?? 'all_members', memberInvitePermission, name: group.name, topic: group.topic ?? '', description: group.description ?? '',
     replyMode: group.replyMode, speakingMode: group.speakingMode, joinVerification: group.joinVerification ?? 'open', expectedRevision: group.revision! };
   // 草稿同时保存字段和基准版本；未编辑时直接读取同一份最新快照。
   const [draft, setDraft] = useState<(typeof groupValues & { saved?: boolean }) | null>(null);
   const awaitingSnapshot = !!draft?.saved && group.revision! <= draft.expectedRevision;
   const values = draft && (!draft.saved || awaitingSnapshot) ? draft : groupValues;
-  const { name, topic, description, replyMode, speakingMode, joinVerification, memberInvitePermission: invitePermission, expectedRevision,
+  const { name, topic, description, replyMode, speakingMode, joinVerification, botInvitePermission, memberInvitePermission: invitePermission, expectedRevision,
     chatMode, topicPostPermission, botReplyInThread, slowmodeSeconds, topicPostSlowmodeSeconds, allowMemberMentionAll, allowMentionAllBots } = values;
   const editGroup = (change: Partial<Omit<typeof groupValues, 'expectedRevision'>>) => {
     setDraft(current => ({ ...((current?.saved ? null : current) ?? groupValues), ...change }));
@@ -114,9 +115,10 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
   useEffect(() => { if (!nicknameDirty.current) setNickname(me?.nickname ?? ''); }, [me?.nickname]);
   useEffect(() => {
     let stale = false;
+    if (group.canInviteBots === false) return;
     void api().ownedBots().then(result => { if (!stale && result.ok) setBots(result.bots); }).catch(() => undefined);
     return () => { stale = true; };
-  }, [group.id]);
+  }, [group.id, group.canInviteBots]);
   async function mutate(action: ChatGroupAction, exit = false) {
     if (busyRef.current) return false;
     busyRef.current = true; setBusy(true); setError('');
@@ -203,6 +205,7 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
           ...(group.supportsBotReplyInThread && chatMode === 'standard' && botReplyInThread !== rules.botReplyInThread ? { botReplyInThread } : {}),
           ...(group.supportsMemberMentionAll && allowMemberMentionAll !== rules.allowMemberMentionAll ? { allowMemberMentionAll } : {}),
           ...(group.supportsMentionAudiences && owner && allowMentionAllBots !== rules.allowMentionAllBots ? { allowMentionAllBots } : {}),
+          ...(maySetBotInvites && botInvitePermission !== groupValues.botInvitePermission ? { botInvitePermission } : {}),
           ...(maySetInvites && invitePermission !== memberInvitePermission ? { memberInvitePermission: invitePermission } : {}),
           ...(group.supportsJoinControl && !group.groupJoinControlReadOnly && joinVerification !== (group.joinVerification ?? 'open') ? { joinVerification } : {}),
           expectedRevision }).then(ok => {
@@ -279,6 +282,14 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
               { value: 'all_members', label: t(key('invitePermissionAllMembers')) },
             ]}
             onValueChange={value => editGroup({ memberInvitePermission: value as typeof invitePermission })} />}</FormField>}
+        {maySetBotInvites && <FormField label={t(key('botInvitePermission'))}>{props =>
+          <Select {...props} data-testid="bot-group-bot-invite-permission" label={t(key('botInvitePermission'))}
+            value={botInvitePermission} disabled={busy || awaitingSnapshot || group.archived}
+            options={[
+              { value: 'managers_only', label: t(key('invitePermissionManagers')) },
+              { value: 'all_members', label: t(key('invitePermissionAllMembers')) },
+            ]}
+            onValueChange={value => editGroup({ botInvitePermission: value as typeof botInvitePermission })} />}</FormField>}
         {manager && <Button type="submit" size="sm" variant="secondary" disabled={busy || !name.trim()}>{t(key('save'))}</Button>}
       </form>
       {manager && group.supportsJoinControl && <section className="space-y-3 border-t border-[var(--border-default)] pt-5">
@@ -381,7 +392,7 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
             </div>}
           </div>;
         })}
-        {!group.dissolvedAt && addable.length > 0 && <Select label={t(key('addCompanion'))} value="" disabled={busy}
+        {group.canInviteBots !== false && !group.dissolvedAt && addable.length > 0 && <Select label={t(key('addCompanion'))} value="" disabled={busy}
           options={addable.map(bot => ({ value: bot.actorId, label: bot.name }))}
           onValueChange={actorId => void mutate({ type: 'member', actorId, action: 'invite' })} />}
       </section>
