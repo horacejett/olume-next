@@ -34,6 +34,8 @@
 
 ## 移动网页群聊与附件
 
+在 `m.olume.cn` 的 HTTPS server 内引入[单聊附件配置](alicloud/nginx-h5-mobile-attachment.conf)。该路径和录音都用 Base64 JSON，网关限制原始附件为 8 MiB。上线时检查同源 24 KiB 匿名请求到达网关返回 401，跨站请求返回 403，其他路径继续使用默认限制。群聊与附件需通过具备分流规则的 `c.olume.cn` HTTPS 站点。拆分部署中，直接向账户进程的 8787 端口请求群聊会收到 503。
+
 在支持群附件的 H5 网关通过同源验证后，仅在 `m.olume.cn` 的 HTTPS server 内与录音配置并列引用[群聊配置](alicloud/nginx-h5-mobile-chat.conf)。发送前核实该站点已有 HTTP/1.1、Host、X-Forwarded-Proto 和清空 Connection 的代理头配置。网关继续用 `127.0.0.1:4181`。不要修改旧登录站点、`h5.olume.cn`、16 KiB 的默认值及录音配置。
 
 - 群消息请求上限 272 KiB，包含 256 KiB 正文和封装。原始文件上限 100 MiB，上传下载均不缓冲。查询串、账号归属和范围头原样传递，停用缓存与请求日志。登录、成员资格、取件凭据和大小校验由服务端执行。

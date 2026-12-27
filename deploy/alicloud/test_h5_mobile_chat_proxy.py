@@ -13,6 +13,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 CHAT = '/api/olume-pilot/chat'
+ATTACHMENT = '/api/olume-pilot/attachment'
 FILE = CHAT + '-file'
 UPLOAD = FILE + '?ref=00000000-0000-4000-8000-000000000001'
 NGINX = shutil.which('nginx')
@@ -92,7 +93,7 @@ class MobileChatProxy(unittest.TestCase):
         template = (HERE / 'nginx-h5-cloud.conf').read_text()
         server = template[template.index('    client_max_body_size'):template.index('\n}\n')]
         includes = '\n'.join((HERE / f'nginx-h5-mobile-{name}.conf').read_text()
-                             for name in ('audio', 'chat'))
+                             for name in ('audio', 'attachment', 'chat'))
         server = server.replace('h5.olume.cn', 'm.olume.cn').replace('127.0.0.1:4180', '127.0.0.1:4181')
         server += '\n' + includes
         server = server.replace('127.0.0.1:4181', f'127.0.0.1:{cls.sink.server_port}')
@@ -169,8 +170,9 @@ http {{
         self.assertEqual(response.getheader('Content-Range'), 'bytes 2-4/8')
         self.assertEqual(response.read(), b'234')
 
-    def test_messages_and_existing_audio(self):
-        for uri, size in [(CHAT, 272 * 1024), ('/api/olume-pilot/audio', 64 * 1024)]:
+    def test_messages_attachments_and_existing_audio(self):
+        for uri, size in [(CHAT, 272 * 1024), (ATTACHMENT, 11 * 1024 * 1024),
+                          ('/api/olume-pilot/audio', 64 * 1024)]:
             with self.subTest(uri=uri):
                 conn = self.connect()
                 conn.request('POST', uri, bytes(size), {'Content-Type': 'application/json'})
@@ -178,6 +180,7 @@ http {{
 
     def test_larger_requests_and_nearby_paths_do_not_inherit_the_limit(self):
         for uri, bound in [(FILE, 100 * 1024 * 1024), (CHAT, 272 * 1024),
+                           (ATTACHMENT, 11 * 1024 * 1024), (ATTACHMENT + '/other', 16 * 1024),
                            (FILE + '/other', 16 * 1024), (CHAT + 's', 16 * 1024),
                            ('/api/olume-pilot/session', 16 * 1024)]:
             with self.subTest(uri=uri):
