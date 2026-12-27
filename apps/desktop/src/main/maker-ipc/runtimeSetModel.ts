@@ -26,15 +26,15 @@ interface RuntimeSetModelSession {
   model: string;
   setModel: (
     model: string,
-    opts?: { providerId?: string | null; effort?: Effort; thinkingEnabled?: boolean },
+    opts?: { providerId?: string | null; effort?: Effort; contextWindowBudget?: number | null; thinkingEnabled?: boolean },
   ) => Promise<void>;
   requiresModelSwitchRebuild?: (
     model: string,
-    opts?: { providerId?: string | null },
+    opts?: { providerId?: string | null; contextWindowBudget?: number | null },
   ) => boolean | Promise<boolean>;
   previewModelSwitch?: (
     model: string,
-    opts?: { providerId?: string | null },
+    opts?: { providerId?: string | null; contextWindowBudget?: number | null },
   ) => Promise<{
     action: 'hot' | 'refresh' | 'rebuild' | 'unavailable';
     targetContextWindow: number | null;
@@ -66,6 +66,7 @@ export interface ApplyRuntimeSetModelChangeInput {
   sessionId: string;
   model: string;
   providerId?: string | null;
+  contextWindowBudget?: number | null;
   effort?: Effort;
   /**
    * Pi-only:目标模型的思考开关意图(renderer 的 providerModelMemory 记忆，缺省开)。
@@ -198,6 +199,12 @@ export async function applyRuntimeSetModelChange(
       : pendingTarget !== undefined
         ? pendingTarget.providerId
         : currentProviderId;
+  const targetOptions = {
+    ...(normalizedProviderId !== undefined || hasSessionProvider(sessionId) || pendingTarget !== undefined
+      ? { providerId: nextProviderId }
+      : {}),
+    ...(input.contextWindowBudget !== undefined ? { contextWindowBudget: input.contextWindowBudget } : {}),
+  };
   const credentialModeRequiresRebuild = sess
     ? shouldCloseSessionForCredentialSwitch({
         agentKind: sess.agentKind,
@@ -217,9 +224,10 @@ export async function applyRuntimeSetModelChange(
   // that its native session needs replacement.
   const needsPiPreview = sess?.agentKind === 'pi' &&
     (sess.model !== model || currentProviderId !== nextProviderId || input.refreshPiConfiguration === true ||
+      input.contextWindowBudget !== undefined ||
       (input.forceSessionRebuild !== true && sess.previewModelSwitch !== undefined));
   const piPreview = needsPiPreview
-    ? await sess.previewModelSwitch?.(model, { providerId: nextProviderId })
+    ? await sess.previewModelSwitch?.(model, targetOptions)
     : undefined;
   if (needsPiPreview && !piPreview) {
     throw new Error('Pi model switch preview is unavailable; runtime selection was not changed');
@@ -235,7 +243,7 @@ export async function applyRuntimeSetModelChange(
     input.forceSessionRebuild !== true &&
     !credentialModeRequiresRebuild &&
     !requiresCodexThreadRelink
-      ? await sess.requiresModelSwitchRebuild?.(model, { providerId: nextProviderId }) ?? false
+      ? await sess.requiresModelSwitchRebuild?.(model, targetOptions) ?? false
       : false;
   const shouldCloseSession = Boolean(sess) && (
     input.forceSessionRebuild === true ||
@@ -446,11 +454,7 @@ export async function applyRuntimeSetModelChange(
     await sess.setModel(model, {
       // model-only 且内存尚未确认来源时不要把 providerId:null 传进 runtime,
       // 否则未 hydrate 的 custom 会话会被清成默认网关。
-      ...(normalizedProviderId !== undefined ||
-      hasSessionProvider(sessionId) ||
-      pendingTarget !== undefined
-        ? { providerId: nextProviderId }
-        : {}),
+      ...targetOptions,
       ...(effort !== undefined ? { effort } : {}),
       ...(input.thinkingEnabled !== undefined ? { thinkingEnabled: input.thinkingEnabled } : {}),
     });

@@ -1,3 +1,4 @@
+import { pruneSessionContextWindowBudget } from './session-context-budget-store.js';
 /**
  * Desktop SessionStorage 实现 —— 直接 drizzle 操作 sessions 表。
  *
@@ -23,7 +24,7 @@ import type {
   WorkspaceKind,
 } from '@cindy/maker-core';
 
-import { getDbClient } from '../localDb/client/current.js';
+import { getCurrentDbClientSnapshot, getDbClient } from '../localDb/client/current.js';
 import { sessions } from '../localDb/schema.js';
 import { normalizeRemoteHostId } from '../localDb/mapper.js';
 import { DESKTOP_VISIBLE_SESSION_SOURCES } from '../../shared/sessionSource.js';
@@ -183,8 +184,9 @@ export class DesktopSessionStorage implements SessionStorage<EngineKind> {
   }
 
   async delete(id: string): Promise<void> {
-    const db = getDbClient().drizzle;
-    await db.delete(sessions).where(eq(sessions.id, id));
+    const client = getDbClient();
+    await client.drizzle.delete(sessions).where(eq(sessions.id, id));
+    if (getCurrentDbClientSnapshot()?.client === client) pruneSessionContextWindowBudget(id);
   }
 }
 

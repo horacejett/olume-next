@@ -1473,6 +1473,67 @@ describe('applyRuntimeSetModelChange', () => {
     },
   );
 
+  it.each([
+    { model: 'grok-4.5', budget: 500_000 },
+    { model: 'grok-4.6', budget: null },
+  ])('keeps Pi preview and apply in sync for $model with budget $budget', async ({ model, budget }) => {
+    const sessionId = rememberSession('runtime-set-model-pi-preview-budget');
+    setSessionProvider(sessionId, 'xai');
+    const previewModelSwitch = vi.fn(async () => ({ action: 'hot' as const,
+      targetContextWindow: 1_000_000, windowVerified: true }));
+    const setModel = vi.fn(async () => {});
+    const maker: RuntimeSetModelMaker = {
+      getSession: () => ({
+        agentKind: 'pi',
+        remoteHostId: null,
+        model: 'grok-4.6',
+        setModel,
+        previewModelSwitch,
+      }),
+      listActiveSessions: () => [
+        { id: sessionId, agentKind: 'pi', remoteHostId: null, isTurnRunning: () => false },
+      ],
+      closeSession: vi.fn(async () => {}),
+    };
+
+    await applyRuntimeSetModelChange({
+      maker,
+      sessionId,
+      model,
+      providerId: 'xai',
+      contextWindowBudget: budget,
+    });
+
+    expect(previewModelSwitch).toHaveBeenCalledWith(model, {
+      providerId: 'xai',
+      contextWindowBudget: budget,
+    });
+    expect(setModel).toHaveBeenCalledWith(model, {
+      providerId: 'xai',
+      contextWindowBudget: budget,
+    });
+  });
+
+  it.each(['claude-code', 'codex'] as const)('rebuilds %s when the remote probe sees the replacement budget', async (agentKind) => {
+    const sessionId = rememberSession('runtime-set-model-remote-window');
+    const liveBudget = 800_000;
+    const requiresModelSwitchRebuild = vi.fn((_model: string, opts?: { contextWindowBudget?: number | null }) =>
+      (opts?.contextWindowBudget ?? liveBudget) !== liveBudget);
+    const setModel = vi.fn(async () => { throw new Error('the executor cannot hot-switch this window'); });
+    const closeSession = vi.fn(async () => {});
+    const maker: RuntimeSetModelMaker = {
+      getSession: () => ({ agentKind, model: 'large-model', setModel, requiresModelSwitchRebuild }),
+      listActiveSessions: () => [{ id: sessionId, agentKind, isTurnRunning: () => false }],
+      closeSession,
+    };
+
+    await expect(applyRuntimeSetModelChange({ maker, sessionId, model: 'small-model', contextWindowBudget: 200_000 }))
+      .resolves.toEqual({ status: 'applied', retiredRuntime: true });
+    expect(requiresModelSwitchRebuild).toHaveBeenCalledWith('small-model', { contextWindowBudget: 200_000 });
+    expect(closeSession).toHaveBeenCalledWith(sessionId, 'runtime-refresh');
+    expect(setModel).not.toHaveBeenCalled();
+  });
+
   it('hot-switches idle Pi inside the same proxy identity without closing', async () => {
     const sessionId = rememberSession('runtime-set-model-pi-same-xai');
     setSessionProvider(sessionId, 'xai');

@@ -98,6 +98,7 @@ export interface RegisterLocalDbIpcOpts {
   /** Record worktree recycle intent before a terminal session status is persisted. */
   requestWorktreeRecycle?: (sessionId: string, resources?: readonly string[]) => Promise<void>;
   /** Close a moved local Pi/Codex runtime after revalidating that its turn is idle. */
+  applyContextWindowBudget?: RegisterSessionIpcOpts['applyContextWindowBudget'];
   closeIdleSessionForMove?: (sessionId: string) => Promise<boolean>;
   /** Serialize startup tombstone cleanup with task restore/start/send operations. */
   withSessionLock?: <T>(sessionId: string, task: () => Promise<T>) => Promise<T>;
@@ -243,6 +244,7 @@ export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
       isShared: isSessionSharedTaskActive,
     }),
     resolveContextWindow: opts.resolveContextWindow,
+    applyContextWindowBudget: opts.applyContextWindowBudget,
     closeIdleSessionForMove: opts.closeIdleSessionForMove,
     isBusyForArchive: opts.isSessionTurnPendingCompletion,
   });

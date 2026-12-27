@@ -1,3 +1,9 @@
+import { normalizeContextWindowBudget } from '../../../shared/sessionContextWindowBudget.js';
+import { assertSessionContextWindowBudgetPatch } from '../sessionContextWindowBudgetPatch.js';
+import {
+  readSessionContextWindowBudget,
+  writeSessionContextWindowBudget,
+} from '../../maker-host/session-context-budget-store.js';
 import { hasTaskChangeListener, publishTaskChange } from '../taskEvents.js';
 import { isDesktopPluginEngineTaskRow } from '../../maker-host/localPluginEngineRuntime.js';
 import { removeSessionModelInterface } from '../../maker-host/session-model-interface.js';
@@ -189,6 +195,10 @@ export interface SessionRecycleScope {
 }
 
 export interface RegisterSessionIpcOpts {
+  applyContextWindowBudget?: (
+    sessionId: string,
+    change: { previous: number | null; next: number | null },
+  ) => Promise<void>;
   completeInbox?(sessionId: string, assertAccess: () => void): Promise<unknown>;
   isBusyForArchive?: (sessionId: string) => boolean;
   /** Use the same live catalog as runtime usage, without writing during reads. */
@@ -753,6 +763,7 @@ function notifyGhostSessionChange(
 
 /** device-link 远程 set-* 回流可持久化的 session settings 字段(见 persistSessionFields)。 */
 const REMOTE_PERSIST_FIELDS = new Set([
+  'contextWindowBudget',
   'model',
   // set-model 第 3 参 providerId(per-session 来源)与 model 同批回流:必须在白名单内,
   // 否则被控端 DB 不写 provider_id(跨重启/resume 丢来源)、且广播 patch 不带 providerId →
@@ -926,13 +937,53 @@ export async function persistSessionFields(
     if (persistableEffort === undefined) delete clean.effort;
     else clean.effort = persistableEffort;
   }
+  if (Object.prototype.hasOwnProperty.call(clean, 'contextWindowBudget')) {
+    const normalized = normalizeContextWindowBudget(clean.contextWindowBudget);
+    if (normalized === null && clean.contextWindowBudget !== null) {
+      console.warn('[sessions] dropping invalid mirrored context window budget', {
+        sessionId,
+        value: clean.contextWindowBudget,
+      });
+      delete clean.contextWindowBudget;
+    } else {
+      clean.contextWindowBudget = normalized;
+    }
+  }
   if (Object.keys(clean).length === 0) return;
   const db = getDbClient().drizzle;
-  const setObj = sessionPatchToRow(clean as Parameters<typeof sessionPatchToRow>[0], {
+  const hasBudgetChange = clean.contextWindowBudget !== undefined;
+  const previousContextWindowBudget: number | null = hasBudgetChange
+    ? readSessionContextWindowBudget(sessionId)
+    : null;
+  const rowPatch = { ...clean };
+  delete rowPatch.contextWindowBudget;
+  const setObj = sessionPatchToRow(rowPatch as Parameters<typeof sessionPatchToRow>[0], {
     bumpUpdatedAt: false,
   });
-  if (Object.keys(setObj).length === 0) return;
-  await db.update(sessions).set(setObj).where(eq(sessions.id, sessionId));
+  if (Object.keys(setObj).length > 0) {
+    await db.update(sessions).set(setObj).where(eq(sessions.id, sessionId));
+  } else if (!hasBudgetChange) {
+    return;
+  }
+  const budgetOnlyPatch = Object.keys(rowPatch).length === 0;
+  const budgetScopeCurrent = isOwnerScopeCurrent(ownerScope);
+  let budgetWritten = false;
+  let nextContextWindowBudget: number | null = null;
+  if (hasBudgetChange && budgetScopeCurrent) {
+    try {
+      nextContextWindowBudget = writeSessionContextWindowBudget(
+        sessionId, (clean.contextWindowBudget as number | null) ?? null,
+      );
+      budgetWritten = true;
+    } catch (error) {
+      if (budgetOnlyPatch) throw error;
+      console.warn('[sessions] write context window budget failed; other fields already saved', {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      delete clean.contextWindowBudget;
+    }
+  }
   let runtimeProjection = {};
   if (['model', 'providerId', 'effort', 'fastMode'].some((key) => key in clean)) {
     const [row] = await db.select({
@@ -945,6 +996,20 @@ export async function persistSessionFields(
     }
   }
   if (isOwnerScopeCurrent(ownerScope)) broadcastSessionPatched(sessionId, { ...clean, ...runtimeProjection }, ownerScope);
+  if (budgetWritten && budgetScopeCurrent && isOwnerScopeCurrent(ownerScope)
+    && registeredSessionIpcOpts.applyContextWindowBudget) {
+    try {
+      await registeredSessionIpcOpts.applyContextWindowBudget(sessionId, {
+        previous: previousContextWindowBudget,
+        next: nextContextWindowBudget,
+      });
+    } catch (error) {
+      console.warn('[sessions] remote context window budget apply failed; takes effect on next start', {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 }
 
 const MAX_LIMIT = 1000;
@@ -2223,6 +2288,7 @@ export async function updateSessionInDb(
   for (const key of ['snoozedAt', 'archivedAt', 'inboxHandledAt', 'lastActivityAt', 'imInboxBound', 'imAttached']) {
     if (Object.hasOwn(p, key)) throwIpcError('INVALID_PARAMS', `read-only session field: ${key}`);
   }
+  assertSessionContextWindowBudgetPatch(p);
   validateSnoozeTime(p.snoozedUntil);
   validateInboxHandledPatch(p);
   const assertArchiveReady = () => {
@@ -2265,6 +2331,7 @@ export async function updateSessionInDb(
       p.workingDir = normalizeWorkingDirForStorage(p.workingDir) ?? null;
     }
     const REVIEW_IMMUTABLE_FIELDS = new Set([
+      'contextWindowBudget',
       'workingDir',
       'workspaceKind',
       'model',
@@ -2333,6 +2400,7 @@ export async function updateSessionInDb(
     // (clearedAt / sdkSessionId / status / token 用量等)仍需更新 updatedAt，
     // 否则本地 /clear 后重启侧栏时间回退旧值。
     const SETTINGS_ONLY_FIELDS = new Set([
+      'contextWindowBudget',
       'model',
       'effort',
       'permissionMode',
@@ -2350,7 +2418,9 @@ export async function updateSessionInDb(
       'title',
     ]);
     const isSettingsOnly = Object.keys(p).every((k) => SETTINGS_ONLY_FIELDS.has(k));
-    const setObj = sessionPatchToRow(p as Parameters<typeof sessionPatchToRow>[0], {
+    const rowPatch = { ...p };
+    delete rowPatch.contextWindowBudget;
+    const setObj = sessionPatchToRow(rowPatch as Parameters<typeof sessionPatchToRow>[0], {
       bumpUpdatedAt: !isSettingsOnly,
     });
     if (p.clearedAt !== undefined) {
@@ -2539,7 +2609,24 @@ export async function updateSessionInDb(
         broadcastSnoozedAt = currentRow.snoozedAt == null ? null : new Date(currentRow.snoozedAt).toISOString();
       }
     }
-    const { inboxHandled, ...fieldPatch } = p;
+    const { inboxHandled, contextWindowBudget, ...fieldPatch } = p;
+    let previousContextWindowBudget: number | null = null;
+    let nextContextWindowBudget: number | null = null;
+    let budgetWritten = false;
+    if (contextWindowBudget !== undefined && isOwnerScopeCurrent(ownerScope)) {
+      previousContextWindowBudget = readSessionContextWindowBudget(sid);
+      try {
+        nextContextWindowBudget = writeSessionContextWindowBudget(sid, contextWindowBudget ?? null);
+        budgetWritten = true;
+        fieldPatch.contextWindowBudget = nextContextWindowBudget;
+      } catch (error) {
+        if (Object.keys(p).every((key) => key === 'contextWindowBudget')) throw error;
+        console.warn('[sessions] write context window budget failed; row update already applied', {
+          sessionId: sid,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     const broadcastPatch =
       p.pinnedAt === undefined && p.status === undefined
         ? fieldPatch
@@ -2593,6 +2680,19 @@ export async function updateSessionInDb(
     });
     scheduleWorktreeRecycleForStatusChange(sid, p.status, { ownerScope, mediaDb: db });
     notifyGhostSessionStatusChange(sid, p.status, updated.workingDir);
+    if (budgetWritten && isOwnerScopeCurrent(ownerScope) && opts.applyContextWindowBudget) {
+      try {
+        await opts.applyContextWindowBudget(sid, {
+          previous: previousContextWindowBudget,
+          next: nextContextWindowBudget,
+        });
+      } catch (error) {
+        console.warn('[sessions] apply context window budget failed; takes effect on next start', {
+          sessionId: sid,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     cleanupSessionTerminalArtifacts(sid, p.status);
     compactTerminalSessionToolResults(dbClient, sid, p.status);
     if (p.status === 'deleted' && updated.source !== 'side-chat') await deleteDependentSideChats(sid, dbClient, ownerScope, deletedSideChats);

@@ -30,6 +30,8 @@ describe('maker:event hot path ordering', () => {
     const code = source.slice(start, source.indexOf('\n// Keep holder reads', start));
     const js = transpileModule(code, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
     const cleared = vi.fn();
+    const appliedContextWindowBudgets = new Map<string, number | null>([['departing-task', 300_000]]);
+    const pendingSessionContextWindowBudgetReconciles = new Set<string>(['departing-task']);
     const deps = {
       pendingCredentialSwitchHolder: null, deferredCodexRestartHolder: null,
       gatewayCodexRestartHolder: { onSessionSettled: vi.fn() },
@@ -37,6 +39,8 @@ describe('maker:event hot path ordering', () => {
       refreshRemoteCodexMcpOnTurnSettledHolder: () => { throw new Error('App session is switching'); },
       gitSnapshotCoordinator: { onSessionClosed: vi.fn() },
       clearOrcaMcpHydrated: vi.fn(), knownNonOrcaSessionIds: new Set(),
+      appliedContextWindowBudgets,
+      pendingSessionContextWindowBudgetReconciles,
       lastReportedCostUsdBySession: new Map(), lastReportedModelUsageBySession: new Map(),
       turnModelPromiseBySession: new Map(), turnUsageContextBySession: new Map(),
       productTurnWallClockTracker: { clear: cleared }, productTurnUsageTargetTracker: { clear: vi.fn() },
@@ -48,6 +52,8 @@ describe('maker:event hot path ordering', () => {
     expect(() => cleanup({ id: 'departing-task' })).not.toThrow();
     expect(deps.gatewayCodexRestartHolder.onSessionSettled).toHaveBeenCalledOnce();
     expect(cleared).toHaveBeenCalledWith('departing-task');
+    expect(appliedContextWindowBudgets.has('departing-task')).toBe(false);
+    expect(pendingSessionContextWindowBudgetReconciles.has('departing-task')).toBe(false);
     expect(deps.clearSessionPersistState).toHaveBeenCalledWith('departing-task');
     expect(deps.handleAgentIslandSessionClosedAfterCleanup).toHaveBeenCalledWith('departing-task', 'process-closed');
   });

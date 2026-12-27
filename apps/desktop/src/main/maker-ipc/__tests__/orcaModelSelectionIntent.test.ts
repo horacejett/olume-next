@@ -182,7 +182,9 @@ describe('complete selection commit boundaries', () => {
     });
     const deps = { pendingSwitches: pending, getLiveSession: () => null, selectSameAgentModel: selected,
       bootstrapSwitchedSession: vi.fn(), log: { warn: vi.fn() } } as unknown as MakerSessionAgentSwitchHandlerDeps;
-    const directSend = compile(directSendAdapter, { takeOverLocalAgentVisibleSession, agentSwitchPending: pending, acquireSendToSessionLock,
+    const replayPendingSessionContextWindowBudgetUnderLock = vi.fn(async () => {});
+    const directSend = compile(directSendAdapter, { takeOverLocalAgentVisibleSession,
+      replayPendingSessionContextWindowBudgetUnderLock, agentSwitchPending: pending, acquireSendToSessionLock,
       scheduledModelScope: { restore: vi.fn(async () => {}) },
       restoreArchivedSessionForSend: async () => { status = 'active'; },
       reconcileBotModelRoute: vi.fn(), applyPendingAgentSwitchIfIdle, isUserPendingAgentSwitchIntent,
@@ -195,6 +197,8 @@ describe('complete selection commit boundaries', () => {
       expect(status).toBe('active');
       expect(selected).toHaveBeenCalledOnce();
       expect(pending.get('queued-picker')).toBeUndefined();
+      expect(replayPendingSessionContextWindowBudgetUnderLock).toHaveBeenCalledWith('queued-picker', expect.any(Function));
+      expect(selected.mock.invocationCallOrder[0]).toBeLessThan(replayPendingSessionContextWindowBudgetUnderLock.mock.invocationCallOrder[0]!);
       let subsequentStarted = false;
       const subsequent = withSendToSessionLock('queued-picker', async () => { subsequentStarted = true; });
       await Promise.resolve();
@@ -284,6 +288,7 @@ describe('Orca model-only picker intent admission', () => {
       scheduledModelScope: { restore: vi.fn(async () => {}) },
       agentSwitchPending: pending, restoreArchivedSessionForSend: restore,
       acquireSendToSessionLock: acquire, reconcileBotModelRoute: vi.fn(),
+      replayPendingSessionContextWindowBudgetUnderLock: vi.fn(async () => {}),
       applyPendingAgentSwitchIfIdle, isUserPendingAgentSwitchIntent, agentSwitchDeps: deps, contextOverflowRolloverHolder: null,
     });
     if (mode === 'cross-engine' || mode === 'relocation') {

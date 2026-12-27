@@ -161,7 +161,12 @@ import { readCodexContextWindowInfo, readCodexTaskContextWindowInfo } from '../m
 import { readSshCodexModelList, assertSshCodexModel, isVerifiedSshCodexResume } from '../remote-ssh/codex-model-list.js';
 import { prepareCodexCustomContextCatalog } from '../maker-host/codex-custom-context-catalog.js';
 import { inferProviderIdForModel } from '../maker-host/provider-route.js';
-import { resolveConfiguredContextWindow, resolveDesktopModelContextProviderId } from '../maker-host/model-context-settings.js';
+import { createSessionContextWindowBudgetReconcile } from './sessionContextWindowBudgetReconcile.js';
+import { appliedContextWindowBudgets, pendingSessionContextWindowBudgetReconciles } from './sessionContextWindowBudgetState.js';
+import {
+  readStoredSessionContextWindowBudget, contextWindowBudgetChangesEffectiveWindow,
+  resolveConfiguredContextWindow, resolveDesktopModelContextProviderId,
+} from '../maker-host/model-context-settings.js';
 import { bindGroupFastPolicy } from '../provider-group/fastPolicyRuntime.js';
 import { getCodexHome } from '../maker-host/auth-adapters.js';
 import { getCachedBinaryStatus } from '../agent-binaries/index.js';
@@ -4396,6 +4401,17 @@ async function syncLibraryReadonlyExtraDir(
 }
 
 let agentInputCoordinatorHolder: AgentInputCoordinator | null = null;
+let sessionContextWindowBudgetApplier:
+  | ((sessionId: string, change: { previous: number | null; next: number | null }) => Promise<void>)
+  | null = null;
+
+export async function applySessionContextWindowBudgetChange(
+  sessionId: string,
+  change: { previous: number | null; next: number | null },
+): Promise<void> {
+  await sessionContextWindowBudgetApplier?.(sessionId, change);
+}
+
 let contextOverflowRolloverHolder: ReturnType<typeof createContextOverflowRollover> | null = null;
 const overflowSuppressedBroadcasts = new Map<
   string,
@@ -6026,6 +6042,8 @@ function cleanupClosedSessionRuntime(session: WiredSession): void {
     acpLeadBriefings.revoke(session.id);
   }
   knownNonOrcaSessionIds.delete(session.id);
+  appliedContextWindowBudgets.delete(session.id);
+  pendingSessionContextWindowBudgetReconciles.delete(session.id);
   lastReportedCostUsdBySession.delete(session.id);
   lastReportedModelUsageBySession.delete(session.id);
   turnModelPromiseBySession.delete(session.id);
@@ -6479,6 +6497,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   let applyPiPendingSelection: NonNullable<PendingCredentialSwitchDeps['applyPiPending']> =
     async () => { throw new Error('Pi pending model switch is not ready'); };
   let followMovedCindyAutoRoutesNow: () => Promise<void> = async () => {};
+  const runtimeMutationDeps = () => ({
+    maker, isSessionInTurn,
+    registerPendingCredentialSwitch: registerPendingCredentialSwitchForSession,
+    clearPendingCredentialSwitch: clearPendingCredentialSwitchForSession,
+    wakeSessionInputQueue: wakeSessionInputAfterCredentialSwitch,
+    getPendingCredentialSwitch: getPendingCredentialSwitchTarget,
+    codexAuthInjection: getCodexProxyAuthInjectionState(), logger: log,
+  });
   const refreshContextSettings = (targets?: readonly { agent: AgentKind; providerId: string; modelId: string }[]) => {
     const owner = getActiveAppSession();
     const next = contextRefresh.then(async () => {
@@ -6503,18 +6529,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       assertCurrent: () => {
         if (getActiveAppSession().generation !== owner.generation) throw new Error('Account changed during context configuration');
       },
-      runtime: {
-        maker, isSessionInTurn,
-        registerPendingCredentialSwitch: registerPendingCredentialSwitchForSession,
-        clearPendingCredentialSwitch: clearPendingCredentialSwitchForSession,
-        wakeSessionInputQueue: wakeSessionInputAfterCredentialSwitch,
-        getPendingCredentialSwitch: getPendingCredentialSwitchTarget,
-        codexAuthInjection: getCodexProxyAuthInjectionState(), logger: log,
-      },
+      runtime: runtimeMutationDeps(),
     }));
     contextRefresh = next.catch(() => {});
     return next;
   };
+  const contextWindowBudgetReconcile = createSessionContextWindowBudgetReconcile({
+    getMakerIfReady, readStoredSessionContextWindowBudget, contextWindowBudgetChangesEffectiveWindow,
+    getPendingCredentialSwitchTarget, registerPendingCredentialSwitchForSession, runtimeMutationDeps, log,
+  });
+  sessionContextWindowBudgetApplier = contextWindowBudgetReconcile.sessionContextWindowBudgetApplier;
+  const { replayPendingSessionContextWindowBudgetUnderLock } = contextWindowBudgetReconcile;
+
   setModelContextRuntimeRefreshListener(() => {
     if (!getMakerIfReady()) return;
     void refreshContextSettings().catch((error) => log.warn('model default context refresh failed', {
@@ -10792,6 +10818,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     !agentSwitchPending.get(sessionId) &&
     sessionRuntimeGenerationMatches(sessionId, expectedGeneration);
   cancelPendingAgentSwitchHolder = (sessionId) => {
+    appliedContextWindowBudgets.delete(sessionId);
     agentSwitchPending.clear(sessionId);
     broadcastSessionPatched(sessionId, {
       agentSwitchIntent: null,
@@ -11452,6 +11479,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         await applyPendingAgentSwitchIfIdle(agentSwitchDeps, sessionId, {
           bootstrapAfterSwitch: true,
           signal,
+        });
+      }
+      if (!deferPendingApply && !signal?.aborted) {
+        await replayPendingSessionContextWindowBudgetUnderLock(sessionId, () => {
+          stage = 'direct-send:reconcileContextWindowBudget';
         });
       }
       let resolvedSelection: ScheduledModelSelection | undefined;
@@ -18176,6 +18208,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     applyPendingAgentSwitch: async (sessionId, options) => {
       if (!options?.scheduled) await scheduledModelScope.restore(sessionId);
       await applyPendingAgentSwitchIfIdle(agentSwitchDeps, sessionId);
+      await replayPendingSessionContextWindowBudgetUnderLock(sessionId);
       // Queued Orca delivery and resume both use this transaction. A failed
       // cross-engine preparation may retain its intent without throwing.
       if (agentSwitchPending.get(sessionId)) {
@@ -23148,6 +23181,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         (getSessionDbAgentKind(sessionId)
           ? dbToMakerAgentKind(getSessionDbAgentKind(sessionId))
           : persistedSessionMeta?.agentKind);
+      const sessionContextWindowBudget = await readStoredSessionContextWindowBudget(sessionId);
       const targetRouteProviderId = targetProviderId;
       let currentRuntimeModel = liveSessionBeforeRouteChange?.model ??
         internalOptions.previousPiRoute?.model ?? persistedSessionMeta?.model;
@@ -23199,7 +23233,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           const coldPiLastLiveUsage = getSessionLastLiveUsage(sessionId);
           const coldPiTargetContextWindow = lookupVerifiedContextWindow(
             (_agentKind, modelId, pid) =>
-              resolveConfiguredContextWindow(getActiveCatalog(), 'pi', pid, modelId),
+              resolveConfiguredContextWindow(getActiveCatalog(), 'pi', pid, modelId, sessionContextWindowBudget),
             model,
             targetRouteProviderId,
             'pi',
@@ -23283,8 +23317,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (runtimeAgentKind && (runtimeRouteChanged || piConfigurationRefresh || confirmedContextWindow !== undefined)) {
         const resolveRouteWindow = (_agentKind: string, modelId: string, pid: string | null) =>
           sshCodexProviders
-            ? resolveVerifiedContextWindow({ providers: sshCodexProviders }, runtimeAgentKind, pid ?? 'openai', modelId)
-            : resolveConfiguredContextWindow(getActiveCatalog(), runtimeAgentKind, pid, modelId);
+            ? resolveVerifiedContextWindow({ providers: sshCodexProviders }, runtimeAgentKind, pid ?? 'openai', modelId, sessionContextWindowBudget)
+            : resolveConfiguredContextWindow(getActiveCatalog(), runtimeAgentKind, pid, modelId, sessionContextWindowBudget);
         const catalogTargetWindow = lookupVerifiedContextWindow(
           resolveRouteWindow,
           model,
@@ -23689,7 +23723,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                     !runtimeStatus.orcaRole && !parseOrcaRemoteLead(runtimeStatus.orcaRemoteLead),
                   piTargetWindow,
                   resolveVerifiedWindow: () => resolveConfiguredContextWindow(
-                    getActiveCatalog(), 'pi', targetRouteProviderId, model, 'required',
+                    getActiveCatalog(), 'pi', targetRouteProviderId, model, sessionContextWindowBudget, 'required',
                   ),
                 });
               },
@@ -23713,7 +23747,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 : {}),
               forceSessionRebuild:
                 rebuildLiveOrcaWorker ||
-                (atomicSelection?.effort === null && runtimeAgentKind !== 'pi'),
+                (atomicSelection?.effort === null && runtimeAgentKind !== 'pi') ||
+                (runtimeAgentKind !== 'pi' &&
+                  sessionContextWindowBudget !== null &&
+                  targetContextWindow !== undefined &&
+                  targetContextWindow !== verifiedCurrentWindow),
+              ...(sessionContextWindowBudget !== null && targetContextWindow !== undefined
+                ? { contextWindowBudget: targetContextWindow }
+                : {}),
               isSessionInTurn,
               registerPendingCredentialSwitch: registerPendingCredentialSwitchForSession,
               clearPendingCredentialSwitch: internalOptions.applyingPiCredentialPending
@@ -23775,7 +23816,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // Pi reports the configured native budget, which may exceed the route
           // ceiling. Final verification must not undo the history safety cap.
           const verifiedPiWindow = resolveConfiguredContextWindow(
-            getActiveCatalog(), 'pi', targetRouteProviderId, model,
+            getActiveCatalog(), 'pi', targetRouteProviderId, model, sessionContextWindowBudget,
           );
           const finalPiWindow = verifiedPiWindow === null
             ? reportedPiWindow : Math.min(reportedPiWindow, verifiedPiWindow);

@@ -1,3 +1,4 @@
+import { appliedContextWindowBudgets, pendingSessionContextWindowBudgetReconciles } from './sessionContextWindowBudgetState.js';
 import { modelRouteLocationKey } from '@cindy/maker-shared/model-route';
 import type { AgentKind, Effort } from '@cindy/maker-core';
 import type { Session as RendererSession } from '../../renderer/lib/ccAgent.types';
@@ -400,11 +401,15 @@ export function getSessionRuntimeControlSnapshot(sessionId: string): SessionRunt
 }
 
 export function clearSessionRuntimeControlState(sessionId: string): void {
+  appliedContextWindowBudgets.delete(sessionId);
+  pendingSessionContextWindowBudgetReconciles.delete(sessionId);
   states.delete(sessionId);
 }
 
 export function clearAllSessionRuntimeControlStates(): void {
   ownerEpoch += 1;
+  appliedContextWindowBudgets.clear();
+  pendingSessionContextWindowBudgetReconciles.clear();
   states.clear();
 }
 

@@ -81,6 +81,7 @@ it.each(['catalog', 'harness-read', 'native-preview', 'valid-harness', 'valid-mo
           effectiveProviderId: providerId, assertRuntimeOwnerCurrent: vi.fn(), assertSharedTaskCurrent: { admit: vi.fn() },
           piConfigurationRefresh: false, canTransferThread: false, atomicSelection: { effort: null, fastMode: false },
           rebuildLiveOrcaWorker: false, runtimeAgentKind: 'pi', runtimeRouteChanged: true,
+          sessionContextWindowBudget: 96_000, targetContextWindow: 96_000, verifiedCurrentWindow: 100_000,
           isSessionInTurn: () => false, registerPendingCredentialSwitchForSession: vi.fn(),
           clearPendingCredentialSwitchForSession: vi.fn(), getPendingCredentialSwitchTarget: () => null,
           getCodexProxyAuthInjectionState: () => null, log: { debug: vi.fn(), info: vi.fn() },
@@ -99,7 +100,10 @@ it.each(['catalog', 'harness-read', 'native-preview', 'valid-harness', 'valid-mo
       if (point.startsWith('valid')) {
         expect(await action).toMatchObject({ ok: true, status: point === 'valid-harness' ? 'deferred' : 'applied' });
         if (point === 'valid-harness') expect(pending.get('route-child')).toMatchObject({ model: 'next' });
-        else expect(nativeSet).toHaveBeenCalledOnce();
+        else {
+          expect(nativeSet).toHaveBeenCalledOnce();
+          expect(nativeSet).toHaveBeenCalledWith('next', expect.objectContaining({ contextWindowBudget: 96_000 }));
+        }
       } else {
         await expect(action).rejects.toMatchObject({ code: 'GROUP_AUTHORIZATION_REQUIRED' });
         expect(pending.get('route-child')).toBeUndefined();

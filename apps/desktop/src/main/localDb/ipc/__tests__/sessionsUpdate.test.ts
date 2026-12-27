@@ -1,3 +1,14 @@
+import {
+  isSessionContextWindowBudgetCustomized,
+  readSessionContextWindowBudget,
+  writeSessionContextWindowBudget,
+} from '../../../maker-host/session-context-budget-store.js';
+
+vi.mock('../../../maker-host/session-context-budget-store.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../maker-host/session-context-budget-store.js')>();
+  return { ...actual, writeSessionContextWindowBudget: vi.fn(actual.writeSessionContextWindowBudget) };
+});
+
 import { notifyGhostSessionEvent } from '../../../cindy-brain/index.js';
 import { runSessionAutoTitle, __resetSessionAutoTitleStateForTest } from '../../../maker-ipc/sessionAutoTitle.js';
 import { createIpcError } from '../../../../shared/ipc-errors.js';
@@ -677,6 +688,144 @@ describe('本机任务项目入口', () => {
     expect(existsSync(path.join(h.userDataDir!, 'blocked'))).toBe(false);
     expect(h.closeSession).not.toHaveBeenCalled();
     expect(h.setProjectHidden).not.toHaveBeenCalled();
+  });
+});
+
+describe('session context window budget', () => {
+  it('rejects an out-of-range task context window budget instead of silently clearing it', async () => {
+    await expect(invokeUpdate('cc-local', { contextWindowBudget: 999 })).rejects.toThrow(
+      /contextWindowBudget must be null or an integer/,
+    );
+    await expect(invokeUpdate('cc-local', { contextWindowBudget: 300_000.5 })).rejects.toThrow(
+      /contextWindowBudget must be null or an integer/,
+    );
+    await expect(invokeUpdate('cc-local', { contextWindowBudget: 100_000_001 })).rejects.toThrow(
+      /contextWindowBudget must be null or an integer/,
+    );
+    const rowBefore = JSON.stringify(h.sqlite!.prepare('SELECT * FROM sessions WHERE id = ?').get('cc-local'));
+    await expect(invokeUpdate('cc-local', { contextWindowBudget: '300000' })).rejects.toThrow(
+      /^\[INVALID_PARAMS\] contextWindowBudget must be null or an integer within \[/,
+    );
+    expect(JSON.stringify(h.sqlite!.prepare('SELECT * FROM sessions WHERE id = ?').get('cc-local'))).toBe(rowBefore);
+    expect(isSessionContextWindowBudgetCustomized('cc-local')).toBe(false);
+    expect(h.tapWindowBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('persists null and an in-range task context window budget', async () => {
+    await invokeUpdate('cc-local', { contextWindowBudget: 300_000 });
+    expect(readSessionContextWindowBudget('cc-local')).toBe(300_000);
+    expect(isSessionContextWindowBudgetCustomized('cc-local')).toBe(true);
+
+    await invokeUpdate('cc-local', { contextWindowBudget: null });
+    expect(readSessionContextWindowBudget('cc-local')).toBeNull();
+    expect(isSessionContextWindowBudgetCustomized('cc-local')).toBe(false);
+  });
+
+  it('keeps the row update when the budget store refuses to write', async () => {
+    vi.mocked(writeSessionContextWindowBudget).mockImplementationOnce(() => {
+      throw new Error('session context budget settings file is unreadable');
+    });
+    await expect(invokeUpdate('cc-local', {
+      contextWindowBudget: 300_000,
+      title: 'renamed-despite-budget-failure',
+    })).resolves.toBeDefined();
+    expect(readSessionContextWindowBudget('cc-local')).toBeNull();
+  });
+
+  it('fails a budget-only update when the budget store refuses to write', async () => {
+    vi.mocked(writeSessionContextWindowBudget).mockImplementationOnce(() => {
+      throw new Error('session context budget settings file is unreadable');
+    });
+    await expect(invokeUpdate('cc-local', { contextWindowBudget: 300_000 })).rejects.toThrow(
+      /unreadable/,
+    );
+    expect(readSessionContextWindowBudget('cc-local')).toBeNull();
+  });
+
+  it('does not mirror a remote budget into the next account after an owner change', async () => {
+    h.captureOwnerScope = true;
+    h.ownerCurrent = false;
+    await persistSessionFields('pi-local', { contextWindowBudget: 300_000 });
+    expect(readSessionContextWindowBudget('pi-local')).toBeNull();
+  });
+
+  it('does not write the context window budget into the next account after an owner change', async () => {
+    h.captureOwnerScope = true;
+    h.ownerCurrent = false;
+    await invokeUpdate('cc-local', { contextWindowBudget: 300_000 });
+    expect(readSessionContextWindowBudget('cc-local')).toBeNull();
+  });
+
+  it('leaves review task settings unchanged', async () => {
+    await expect(invokeUpdate('review-local', { contextWindowBudget: 300_000 })).rejects.toThrow(
+      /Review task settings are fixed/,
+    );
+    expect(readSessionContextWindowBudget('review-local')).toBeNull();
+  });
+});
+
+describe('a budget-only change through updateSessionInDb and through persistSessionFields', () => {
+  const run = async (writer: 'update' | 'persist', setup: { stored: number | null; failWrite?: boolean; id?: string }, next: number | null) => {
+    const id = setup.id ?? 'cc-local';
+    writeSessionContextWindowBudget(id, setup.stored);
+    const log: unknown[] = [];
+    h.tapWindowBroadcast.mockImplementation((channel: string, payload: unknown) => { log.push(['broadcast', channel, payload]); });
+    h.handlers.clear();
+    registerSessionIpc(undefined, {
+      closeIdleSessionForMove: h.closeIdleSessionForMove,
+      applyContextWindowBudget: async (sessionId, change) => { log.push(['apply', sessionId, change]); },
+    });
+    if (setup.failWrite) {
+      vi.mocked(writeSessionContextWindowBudget).mockImplementationOnce(() => {
+        throw new Error('session context budget settings file is unreadable');
+      });
+    }
+    const rowBefore = JSON.stringify(h.sqlite!.prepare('SELECT * FROM sessions WHERE id = ?').get(id));
+    let error: string | null = null;
+    try {
+      if (writer === 'update') await invokeUpdate(id, { contextWindowBudget: next });
+      else await persistSessionFields(id, { contextWindowBudget: next });
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : String(caught);
+    }
+    return {
+      error,
+      rowUnchanged: JSON.stringify(h.sqlite!.prepare('SELECT * FROM sessions WHERE id = ?').get(id)) === rowBefore,
+      budget: readSessionContextWindowBudget(id),
+      customized: isSessionContextWindowBudgetCustomized(id),
+      log,
+    };
+  };
+  const patched = (sessionId: string, contextWindowBudget: number | null) =>
+    ['broadcast', 'local-db:sessions:patched', { sessionId, patch: { contextWindowBudget } }];
+
+  it.each([
+    ['set from none', { stored: null }, 300_000],
+    ['clear', { stored: 300_000 }, null],
+    ['the same value again', { stored: 300_000 }, 300_000],
+  ] as const)('%s ends the same', async (_name, setup, next) => {
+    const viaUpdate = await run('update', setup, next);
+    expect(viaUpdate.error).toBeNull();
+    expect(viaUpdate.budget).toBe(next);
+    expect(viaUpdate.rowUnchanged).toBe(true);
+    expect(viaUpdate.log).toEqual([patched('cc-local', next), ['apply', 'cc-local', { previous: setup.stored, next }]]);
+    expect(await run('persist', setup, next)).toEqual(viaUpdate);
+  });
+
+  it('neither writer broadcasts an unsaved budget if the preference file refuses the write', async () => {
+    const unsaved = { error: 'session context budget settings file is unreadable', rowUnchanged: true, budget: null, customized: false };
+    expect(await run('update', { stored: null, failWrite: true }, 300_000))
+      .toEqual({ ...unsaved, log: [] });
+    expect(await run('persist', { stored: null, failWrite: true }, 300_000)).toEqual({ ...unsaved, log: [] });
+  });
+
+  it('known difference: for a task that does not exist, updateSessionInDb answers NOT_FOUND and persistSessionFields writes the preference', async () => {
+    expect(await run('update', { stored: null, id: 'missing-task' }, 300_000))
+      .toEqual({ error: '[NOT_FOUND] Session 不存在', rowUnchanged: true, budget: null, customized: false, log: [] });
+    expect(await run('persist', { stored: null, id: 'missing-task' }, 300_000)).toEqual({
+      error: null, rowUnchanged: true, budget: 300_000, customized: true,
+      log: [patched('missing-task', 300_000), ['apply', 'missing-task', { previous: null, next: 300_000 }]],
+    });
   });
 });
 

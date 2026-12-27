@@ -85,6 +85,8 @@ export function createCodexPickerHarness(input: {
     getDesktopProviderService: () => ({ listProviders: async () => ['openai', 'xd', 'cprov-fixture'].map(id => ({ id, connected: true })) }),
     findCatalogModel: () => ({ id: 'fixture-model', efforts: ['high'], contextWindow: 258400, supportsFastMode: false }),
     reconcileBotModelRoute: asyncNoop, contextOverflowRolloverHolder: null,
+    readStoredSessionContextWindowBudget: async () => null,
+    replayPendingSessionContextWindowBudgetUnderLock: asyncNoop,
     withRehydrateCloseSuppressed: async (_id: string, run: () => Promise<unknown>) => run(),
     persistSessionFields: async (id: string, patch: Partial<typeof sessions.$inferInsert>) => db.drizzle.update(sessions).set(patch).where(eq(sessions.id, id)),
   };
