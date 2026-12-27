@@ -67,7 +67,8 @@ class DesktopUpdatesTests(unittest.TestCase):
         ], timeout=5)
         headers, body = result.split(b"\r\n\r\n", 1)
         lines = headers.decode().splitlines()
-        self.assertEqual(int(lines[0].split()[1]), status, name)
+        expected = status if isinstance(status, tuple) else (status,)
+        self.assertIn(int(lines[0].split()[1]), expected, name)
         return dict(line.split(": ", 1) for line in lines[1:]), body
 
     def test_metadata_and_html(self):
@@ -75,6 +76,9 @@ class DesktopUpdatesTests(unittest.TestCase):
             for name in (f"manifest-{platform}.json", f"notice/{platform}/index.json",
                          f"notice/{platform}/1.2.3.json", f"{platform}.html"):
                 self.assertEqual(self.request(name, 404)[0]["Cache-Control"], "no-store")
+                # 空站 POST 可能先遇到文件缺失，已发布文件必须拒绝写入。
+                self.request(name, (404, 405), "-X", "POST")
+                self.request(name, 405, "-X", "OPTIONS")
                 self.write(name)
                 headers, body = self.request(name + "?t=1")
                 self.assertEqual(body, DATA)
@@ -107,7 +111,9 @@ class DesktopUpdatesTests(unittest.TestCase):
             self.assertEqual(data, DATA[1:4])
             self.assertEqual(partial["Content-Range"], f"bytes 1-3/{len(DATA)}")
             self.request(name, 416, "-r", "999-")
-            self.request(name, 405, "-X", "PUT")
+            for method in ("PUT", "POST", "DELETE", "OPTIONS"):
+                self.request(name, 405, "-X", method)
+            self.assertEqual(self.request(name)[1], DATA)
 
     def test_allowlist_and_directory(self):
         for name in ("index.html", ".hidden", "linux-x64.html", "manifest-darwin-x64.json.new",
