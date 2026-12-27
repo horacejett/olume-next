@@ -17,9 +17,8 @@ export function isSharedTaskAttachment(value: string, sharedTaskId: string): boo
 
 export const SHARED_TASK_CAPABILITY = 'shared-task-v2';
 export const SHARED_TASK_MAX_GUESTS = 2;
-/** Read existing development snapshots without revoking already joined guests.
- * Admission limits are enforced by the server, not by rejecting stored history. */
-export const SHARED_TASK_MAX_SNAPSHOT_GUESTS = 3;
+/** v206 可读取 64 名成员的快照，新增名额仍由服务端单独限制。 */
+export const SHARED_TASK_MAX_SNAPSHOT_GUESTS = 64;
 /** Ordinary task screens also request the device-wide list; shared peers never do. */
 export function sharedTaskTopics<T extends string>(peer: string, topics: readonly T[]): T[] {
   return topics.filter((topic) => !isSharedTaskPeer(peer) || topic !== 'sessions');

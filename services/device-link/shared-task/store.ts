@@ -6,7 +6,7 @@ import type {
   SharedTaskScope,
 } from "../../../packages/device-link-protocol/src/index.ts";
 import { parseTransportAck } from "../../../packages/device-link/src/transport.ts";
-import { parseSharedTaskSnapshot } from "../../../packages/device-link/src/sharedTask.ts";
+import { parseSharedTaskSnapshot, SHARED_TASK_MAX_GUESTS } from "../../../packages/device-link/src/sharedTask.ts";
 import {
   readProviderAccountStatus,
   type ReadProviderAccountStatus,
@@ -16,6 +16,7 @@ import {
   taskPersistence,
   id,
   label,
+  sessionSourceFields,
   type Task,
   type Guest,
   type TaskState,
@@ -267,6 +268,7 @@ export class SharedTaskStore {
     return {
       ...parseSharedTaskSnapshot({ ...task, guests }),
       title: task.title,
+      ...sessionSourceFields(task.sessionSource),
       guests: guests.map(
         ({
           memberId,
@@ -292,9 +294,10 @@ export class SharedTaskStore {
     actor: CloudPrincipal,
     generation: string,
   ) {
-    const input = fields(body, ["sessionId", "title"]),
+    const input = fields(body, ["sessionId", "title", "sessionSource"]),
       sessionId = id(input.sessionId),
-      title = label(input.title);
+      title = label(input.title),
+      source = sessionSourceFields(input.sessionSource);
     const existing = state.tasks.find(
       (task) =>
         task.region === actor.region &&
@@ -322,6 +325,7 @@ export class SharedTaskStore {
       sharedTaskId: randomUUID(),
       sessionId,
       title,
+      ...source,
       ownerId: actor.ownerId,
       ownerAccountId: id(this.options.readSubject(actor)),
       hostDeviceId: actor.deviceId,
@@ -372,7 +376,7 @@ export class SharedTaskStore {
     }
     if (guest && guest.removedInvite >= task.inviteGeneration)
       throw new SharedTaskError("NOT_FOUND");
-    if (task.guests.filter((guest) => guest.active).length >= 2)
+    if (task.guests.filter((guest) => guest.active).length >= SHARED_TASK_MAX_GUESTS)
       throw new SharedTaskError("SHARED_TASK_GUEST_LIMIT");
     if (
       state.tasks.filter(
@@ -431,6 +435,7 @@ export class SharedTaskStore {
                 ownerAccountId,
                 hostDeviceId,
                 title,
+                sessionSource,
                 revision,
               }) => ({
                 sharedTaskId,
@@ -438,6 +443,7 @@ export class SharedTaskStore {
                 ownerAccountId,
                 hostDeviceId,
                 title,
+                ...sessionSourceFields(sessionSource),
                 revision,
               }),
             ),

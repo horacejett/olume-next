@@ -1,3 +1,4 @@
+import { SHARED_TASK_MAX_SNAPSHOT_GUESTS } from '../sharedTask.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createSharedTaskApi, SharedTaskScopeChangedError } from '../sharedTaskApi.js';
 
@@ -139,5 +140,85 @@ describe('sharedTask management client', () => {
     const { api, request } = setup();
     request.mockResolvedValue({ sharedTasks: [snapshot(), snapshot()] });
     await expect(api.list()).rejects.toThrow('Duplicate');
+  });
+  it('propagates optional sessionSource and falls back cleanly on older strict relays', async () => {
+    const { api, request } = setup();
+    request.mockResolvedValueOnce({ sharedTaskId: 'sharedTask', revision: 1 });
+    await api.create('session', 'Task', undefined, { sessionSource: 'desktop' });
+    expect(request).toHaveBeenLastCalledWith('/api/device-link/shared-tasks', expect.objectContaining({
+      method: 'POST',
+      body: { sessionId: 'session', title: 'Task', sessionSource: 'desktop' },
+    }));
+
+    request
+      .mockRejectedValueOnce(Object.assign(new Error('Unexpected fields'), { code: 'INVALID_PARAMS' }))
+      .mockResolvedValueOnce({ sharedTaskId: 'sharedTask', revision: 1 });
+    await expect(api.create('session', 'Task', undefined, { sessionSource: 'desktop' })).resolves.toEqual({ sharedTaskId: 'sharedTask', revision: 1 });
+    expect(request).toHaveBeenLastCalledWith('/api/device-link/shared-tasks', expect.objectContaining({
+      method: 'POST',
+      body: { sessionId: 'session', title: 'Task' },
+    }));
+
+    request.mockResolvedValueOnce({ sharedTasks: [{ ...snapshot(), sessionSource: 'desktop' }, { ...snapshot(), sharedTaskId: 'sharedTask2' }] });
+    const listed = await api.list();
+    expect(listed[0].sessionSource).toBe('desktop');
+    expect('sessionSource' in listed[1]).toBe(false);
+
+    request.mockResolvedValueOnce({ ...snapshot(), sessionSource: null });
+    const detail = await api.get('sharedTask');
+    expect(detail.sessionSource).toBeNull();
+  });
+  it('收到严格旧端参数错误时已切换账号或区域，不在新账号重试', async () => {
+    const { api, request, changeAccountOrRegion } = setup();
+    request.mockImplementationOnce(async () => {
+      changeAccountOrRegion();
+      throw Object.assign(new Error('Unexpected fields'), { code: 'INVALID_PARAMS' });
+    });
+    await expect(api.create('session', 'Task', undefined, { sessionSource: 'desktop' }))
+      .rejects.toBeInstanceOf(SharedTaskScopeChangedError);
+    expect(request).toHaveBeenCalledOnce();
+  });
+  it('已观察创建回执后即使最终报参数错误也不二次创建', async () => {
+    const { api, request } = setup();
+    const observe = vi.fn();
+    request.mockImplementationOnce(async (_route, input) => {
+      (input as { observeResponse(value: unknown): void }).observeResponse({ sharedTaskId: 'sharedTask', revision: 1 });
+      throw Error('[INVALID_PARAMS] late failure');
+    });
+    await expect(api.create('session', 'Task', observe, { sessionSource: null })).rejects.toThrow('late failure');
+    expect(request).toHaveBeenCalledOnce();
+    expect(observe).toHaveBeenCalledExactlyOnceWith('sharedTask');
+  });
+  it('网络失败、无权访问和非参数错误不降级重试', async () => {
+    for (const error of [
+      Error('connection dropped'),
+      Object.assign(Error('[INVALID_PARAMS] diagnostic'), { code: 'PERMISSION_DENIED' }),
+      Error('network: [INVALID_PARAMS] diagnostic'),
+    ]) {
+      const { api, request } = setup();
+      request.mockRejectedValue(error);
+      await expect(api.create('session', 'Task', undefined, { sessionSource: 'desktop' })).rejects.toBe(error);
+      expect(request).toHaveBeenCalledOnce();
+    }
+  });
+  it('parses detail snapshots with 10 guests and rejects payloads exceeding the anti-DoS cap', async () => {
+    const { api, request } = setup();
+    const makeGuests = (count: number) => Array.from({ length: count }, (_, index) => ({
+      memberId: `member-${index + 1}`,
+      accountId: `guest-${index + 1}`,
+      deviceIds: [`phone-${index + 1}`],
+      version: 1,
+      displayName: `Guest ${index + 1}`,
+      joinedAt: index + 1,
+    }));
+
+    request.mockResolvedValueOnce({ ...snapshot(), guests: makeGuests(10) });
+    const detail = await api.get('sharedTask');
+    expect(detail.guests).toHaveLength(10);
+    expect(detail.memberLabels).toHaveLength(10);
+    expect(detail.memberLabels[9]).toEqual({ memberId: 'member-10', displayName: 'Guest 10', joinedAt: 10 });
+
+    request.mockResolvedValueOnce({ ...snapshot(), guests: makeGuests(SHARED_TASK_MAX_SNAPSHOT_GUESTS + 1) });
+    await expect(api.get('sharedTask')).rejects.toThrow('Invalid sharedTask guests');
   });
 });

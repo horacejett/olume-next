@@ -21,6 +21,51 @@ interface GetLink {
 const media = "/api/device-link/media";
 const shared = "/api/device-link/shared-tasks";
 describe("SharedTask真实HTTP/WS/附件", () => {
+  it("v206 来源在房主重试、访客加入和重启后保持，离群即不可读", async () => {
+    const f = await sharedTaskFixture();
+    await f.connect(f.host);
+    const body = { sessionId: "source", title: "协作", sessionSource: "desktop" };
+    const receipt = await (await f.raw(f.host, shared, body)).json() as { sharedTaskId: string };
+    const { sharedTaskId } = receipt;
+    expect(sharedTaskId).toEqual(expect.any(String));
+    const retry = { ...body, sessionSource: "plugin" };
+    expect(await (await f.raw(f.host, shared, retry)).json()).toEqual(receipt);
+    const owner = f.api(f.host), guest = f.api(f.guest);
+    await guest.join((await owner.invite(sharedTaskId)).invitation, "访客");
+    expect(await guest.get(sharedTaskId)).toMatchObject(body);
+    await f.restart();
+    for (const actor of [f.host, f.guest]) {
+      expect(await (await f.raw(actor, shared)).json()).toMatchObject({ sharedTasks: [body] });
+      expect(await (await f.raw(actor, shared + "/" + sharedTaskId)).json()).toMatchObject(body);
+    }
+    expect(await (await f.raw(f.outsider, shared)).json()).toEqual({ sharedTasks: [] });
+    await guest.leave(sharedTaskId);
+    expect(await (await f.raw(f.guest, shared)).json()).toEqual({ sharedTasks: [] });
+    expect((await f.raw(f.guest, shared + "/" + sharedTaskId)).status).toBe(404);
+  });
+
+  it("来源缺省、显式空值及长度上界分开保存，非法来源和伪造权限请求均拒绝", async () => {
+    const f = await sharedTaskFixture();
+    const body = { sessionId: "ordinary", title: "普通任务" };
+    for (const extra of [
+      { sessionSource: "x".repeat(65) }, { sessionSource: "im\n" }, { sessionSource: {} },
+      { sessionSource: true }, { sessionSource: null, guestDelegation: true },
+    ]) {
+      const response = await f.raw(f.host, shared, { ...body, ...extra });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "INVALID_PARAMS" } });
+    }
+    expect(await f.api(f.host).list()).toEqual([]);
+    await f.api(f.host).create(body.sessionId, body.title);
+    const explicit = { ...body, sessionId: "explicit", sessionSource: null };
+    const boundary = { ...body, sessionId: "boundary", sessionSource: "🙂".repeat(32) };
+    for (const input of [explicit, boundary]) expect((await f.raw(f.host, shared, input)).ok).toBe(true);
+    await f.restart();
+    const list = await (await f.raw(f.host, shared)).json() as { sharedTasks: unknown[] };
+    expect(list.sharedTasks).toMatchObject([body, explicit, boundary]);
+    expect(list.sharedTasks[0]).not.toHaveProperty("sessionSource");
+  });
+
   it("Given 删除已进入字节内核后注销，Then 最终删除拒绝且文件保留", async () => {
     const f = await sharedTaskFixture(),
       task = await f.join();

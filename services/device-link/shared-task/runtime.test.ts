@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -18,8 +18,10 @@ afterEach(async () => {
 async function fixture(enabled = true) {
   const directory = await mkdtemp(path.join(tmpdir(), "olume-task-account-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
+  const webCallback = "https://m.olume.cn/auth/callback";
   const config = readConfig({
     OLUME_ACCOUNT_PUBLIC_URL: "http://127.0.0.1:8787",
+    OLUME_ACCOUNT_WEB_CALLBACK_URL: webCallback,
     OLUME_ACCOUNT_DATA_DIR: directory,
     OLUME_ACCOUNT_REGION: "cn",
     OLUME_ACCOUNT_SIGNING_KEY: "11".repeat(32),
@@ -64,12 +66,12 @@ async function fixture(enabled = true) {
   const base = "http://127.0.0.1:" + address.port;
   const http = (route: string, input?: RequestInit) =>
     fetch(base + route, { ...input, signal: AbortSignal.timeout(5000) });
-  async function login(username: string, deviceId: string) {
+  async function login(username: string, deviceId: string, clientType: "desktop" | "web" = "desktop") {
     const client = new CindyAuthClient({
       baseUrl: config.publicUrl,
       region: "cn",
       deviceId,
-      clientType: "desktop",
+      clientType,
       fetch(target, init) {
         const url = new URL(target);
         return http(url.pathname + url.search, init);
@@ -80,7 +82,7 @@ async function fixture(enabled = true) {
         client.buildAuthorizeUrl({
           kind: "account",
           providerOrConnectionId: "olume",
-          redirectUri: "http://127.0.0.1:49152/auth/callback",
+          redirectUri: clientType === "web" ? webCallback : "http://127.0.0.1:49152/auth/callback",
           codeChallenge: digest(verifier),
           state: "synthetic",
         }),
@@ -161,9 +163,37 @@ async function fixture(enabled = true) {
     );
     return { ws, frames };
   };
-  return { api, login, connect, http };
+  return { api, login, connect, http, directory };
 }
 describe("真实账户PKCE与共享任务独立接线", () => {
+  it("web 会话可读取本人列表与详情，来宾仅读列表不会登记新设备", async () => {
+    const f = await fixture();
+    const host = await f.login("owner", "host-desktop");
+    const guest = await f.login("guest", "guest-desktop");
+    const ownerWeb = await f.login("owner", "owner-browser", "web");
+    const guestWeb = await f.login("guest", "guest-browser", "web");
+    await f.connect(host.accessToken);
+    const api = f.api(host.accessToken);
+    const { sharedTaskId } = await api.create("local-session", "网页只读");
+    await f.api(guest.accessToken).join((await api.invite(sharedTaskId)).invitation, "来宾");
+    const file = path.join(f.directory, "device-link/shared-task/shared-tasks.json");
+    const before = await readFile(file);
+    const web = f.api(ownerWeb.accessToken);
+    expect(await web.list()).toMatchObject([{ sharedTaskId, ownerAccountId: ownerWeb.membership.id }]);
+    expect(await web.get(sharedTaskId)).toMatchObject({
+      ownerAccountId: ownerWeb.membership.id,
+      guests: [{ accountId: guestWeb.membership.id, deviceIds: ["guest-desktop"] }],
+    });
+    const listed = await f.api(guestWeb.accessToken).list();
+    expect(listed).toHaveLength(1);
+    expect(listed.filter(task => task.ownerAccountId === guestWeb.membership.id)).toEqual([]);
+    expect(await readFile(file)).toEqual(before);
+    await ownerWeb.client.logout(ownerWeb.accessToken);
+    await expect(web.list()).rejects.toThrow("UNAUTHORIZED");
+    await expect(web.get(sharedTaskId)).rejects.toThrow("UNAUTHORIZED");
+    expect((await api.get(sharedTaskId)).status).toBe("active");
+  });
+
   it("Given 未初始化名片keyring，Then 显式共享任务仍可用且公开身份是membership", async () => {
     const f = await fixture(),
       host = await f.login("owner", "host-device"),

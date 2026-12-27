@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { parseSharedTaskSnapshot } from "../../../packages/device-link/src/sharedTask.ts";
+import { optionalSessionSource } from "../../../packages/device-link/src/sharedTaskSource.ts";
 import { record } from "../protocol.ts";
 export interface Guest {
   memberId: string;
@@ -37,6 +38,8 @@ export interface Task {
   hostSessionId: string;
   region: "cn" | "global";
   title: string;
+  /** 仅供客户端筛选共享任务，不参与身份、路由或授权判断。缺省表示旧版未提供。 */
+  sessionSource?: string | null;
   revision: number;
   status: "active" | "closed";
   guests: Guest[];
@@ -63,6 +66,13 @@ export function label(value: unknown): string {
   )
     throw Error("INVALID_PARAMS");
   return value;
+}
+/** 沿用 Cindy v0.1.206 sharedTaskApi.ts 的 optionalSessionSource 边界。写入端拒绝非法字段。 */
+export function sessionSourceFields(value: unknown): Pick<Task, "sessionSource"> {
+  if (value === undefined) return {};
+  const sessionSource = optionalSessionSource(value);
+  if (sessionSource === undefined) throw Error("INVALID_PARAMS");
+  return { sessionSource };
 }
 const integer = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
@@ -94,6 +104,7 @@ function validate(raw: unknown): TaskState {
       throw Error("共享任务存储损坏");
     ids.add(item.sharedTaskId as string);
     label(item.title);
+    sessionSourceFields(item.sessionSource);
     const accounts = new Set<string>(),
       members = new Set<string>(),
       owners = new Set<string>();
@@ -117,10 +128,10 @@ function validate(raw: unknown): TaskState {
       // 同一原parser同时约束失效成员的标识/版本/设备，失效记录也不能夹带任意结构。
       parseSharedTaskSnapshot({ ...item, guests: [guest] });
     }
-    parseSharedTaskSnapshot({
-      ...item,
-      guests: item.guests.filter((guest) => guest.active),
-    });
+    // SDK 可读 v206 的大快照。权威库仍遵守原存量上限，避免放大权限或写出旧版不可读的状态。
+    const guests = item.guests.filter((guest) => guest.active);
+    if (guests.length > 3) throw Error("共享任务存储损坏");
+    parseSharedTaskSnapshot({ ...item, guests });
   }
   return raw as unknown as TaskState;
 }

@@ -443,6 +443,11 @@ describe("SharedTask权威库 / 原v121 API消费者", () => {
     await expect(
       f.api(f.outsider).join(task.invitation, "第四人"),
     ).rejects.toThrow("SHARED_TASK_GUEST_LIMIT");
+    row.guests.push({
+      ...guest, ownerId: "four", accountId: "membership-four", memberId: "four", deviceIds: ["four-device"],
+    });
+    writeFileSync(file, JSON.stringify(state));
+    expect(() => f.reopen()).toThrow("存储损坏");
   });
   it("Given 磁盘损坏，Then 重启拒绝而不重置权限库", async () => {
     const f = fixture();
@@ -451,5 +456,16 @@ describe("SharedTask权威库 / 原v121 API消费者", () => {
     expect(readFileSync(file, "utf8")).not.toMatch(/"invitation"/);
     writeFileSync(file, '{"version":999,"tasks":[]}');
     expect(() => f.reopen()).toThrow("存储损坏");
+  });
+  it("来源损坏时拒绝重载，不把损坏的来源当成旧快照", async () => {
+    const f = fixture();
+    await joined(f);
+    const file = path.join(f.directory, "shared-tasks.json");
+    const state = JSON.parse(readFileSync(file, "utf8")) as TaskState;
+    state.tasks[0].sessionSource = "desktop\u007f";
+    const bytes = JSON.stringify(state);
+    writeFileSync(file, bytes);
+    expect(() => f.reopen()).toThrow("INVALID_PARAMS");
+    expect(readFileSync(file, "utf8")).toEqual(bytes);
   });
 });
