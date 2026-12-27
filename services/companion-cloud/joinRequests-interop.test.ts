@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
@@ -14,9 +14,8 @@ import { cleanups, harness, setup } from "./testHarness.ts";
 const source = process.env.OLUME_V206_CLIENT_SOURCE;
 const commit = "ac1bb38cef9b53ef2f06cd29d8c39d88d8a19d87";
 
-async function workerFixture() {
+async function workerFixture(publicBaseUrl = "http://127.0.0.1:8793") {
   const bridge = mockAccountBridge();
-  const publicBaseUrl = "http://127.0.0.1:8793";
   const h = await harness(undefined, { ...bridge.options, objects: { publicBaseUrl, allowLoopback: true } });
   const { bot, human } = await setup(h);
   const dataDirectory = await realpath(h.root);
@@ -123,7 +122,7 @@ test("成员邀请回退兼容版停止新签发，仍可处理已有申请和�
     .rejects.toThrow("INVITATION_UNAVAILABLE");
 });
 
-async function groupClients(withSend = false) {
+async function groupClients(withSend = false, withFiles = false) {
   const dir = path.join(process.cwd(), ".codex-audit");
   await mkdir(dir, { recursive: true });
   const buildDir = await mkdtemp(path.join(dir, "join-consumer-"));
@@ -132,6 +131,8 @@ async function groupClients(withSend = false) {
     stdin: {
       loader: "ts", resolveDir: source,
       contents: `
+        ${withFiles ? `export { createChatServerUpload } from ${JSON.stringify(path.join(source!, "apps/mobile/src/chat/chatServerUpload.ts"))};` : ""}
+        ${withFiles ? `export { createChatMediaCore } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerMediaCore.ts"))};` : ""}
         ${withSend ? `export { createChatGroupSend } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatGroupSend.ts"))};` : ""}
         ${withSend ? `export { ChatResponseError, chatGroupFailure, retryableResponse, rateLimitDeadline } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerErrors.ts"))};` : ""}
         export { createChatGroupManagement, chatGroupCapabilities } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
@@ -150,9 +151,12 @@ async function groupClients(withSend = false) {
       setup(builder) {
         // 普通发信不执行 BOT，也不加载整套推理 SDK。
         builder.onResolve({ filter: /^@cindy\/maker-core$/ }, ({ path }) => ({ path, external: true, sideEffects: false }));
+        // 群文件的前台上传不依赖原生后台文件系统和应用语言包。
+        if (withFiles) builder.onResolve({ filter: /^(@\/i18n|expo-file-system)$/ }, ({ path }) =>
+          ({ path, external: true, sideEffects: false }));
         // 仅隔离 Electron 的用户目录，发送意图和回执仍由原版 journal 读写。
         builder.onResolve({ filter: /appSessionState\.js$/ }, ({ importer }) =>
-          importer.endsWith("/chatSendJournal.ts") ? { path: "journal", namespace: "isolated" } : undefined);
+          /\/(chatSendJournal|chatServerMediaCore)\.ts$/.test(importer) ? { path: "journal", namespace: "isolated" } : undefined);
         builder.onLoad({ filter: /.*/, namespace: "isolated" }, () => ({
           contents: `import path from 'node:path'; export const ownerScopedUserDataPath=(...parts)=>path.join(${JSON.stringify(buildDir)},...parts);`,
         }));
@@ -453,7 +457,7 @@ test.skipIf(!source)("v206 桌面上传并设置群头像，移动端读到后�
 
 async function desktopSender(
   started: Pick<Awaited<ReturnType<typeof workerFixture>>, "host" | "url">,
-  human: string, clients: Awaited<ReturnType<typeof groupClients>>,
+  human: string, clients: Awaited<ReturnType<typeof groupClients>>, media?: unknown,
 ) {
   const { createChatGroupSend, chatGroupCapabilities } = clients;
   const calls: { route: string; method: string; body?: unknown }[] = [];
@@ -471,7 +475,12 @@ async function desktopSender(
     api, changed: () => {}, resolveGroup: async (group: string) => group,
     groupSnapshot: (group: string) => api("/conversations/" + group + "/snapshot"),
     snapshotNeedsConfirmation: () => false, localBot: () => undefined,
-    media: { upload: async () => [] }, runtime: {}, caps: () => caps, safe: (work: () => unknown) => work(),
+    media: media ?? { upload: async () => [] },
+    runtime: media ? {
+      // 只替代本地文件选择。原上传、发送与下载仍走 v206 实现。
+      prepareAttachments: async ({ attachments }: { attachments: unknown[] }) => ({ ok: true, attachments, commit: () => {} }),
+    } : {},
+    caps: () => caps, safe: (work: () => unknown) => work(),
   });
   return { desktop, caps, api, calls };
 }
@@ -755,4 +764,75 @@ test.skipIf(!source)("v206 桌面和移动端区分真人和 BOT 邀请权限，
   expect((await restored.groupSettings(id)).snapshot.members).toContainEqual(expect.objectContaining({
     id: other.id, kind: "bot", state: "joined", ownerActorId: settings.self,
   }));
+}, 30_000);
+
+test.skipIf(!source)("v206 桌面上传中文群文件，移动端读取和引用，重启后重新签发并复核成员资格", async () => {
+  const origin = "https://objects.test";
+  const clients = await groupClients(true, true);
+  const { open, close, id, room, human, token } = await workerFixture(origin);
+  await close();
+  const started = await open(true, true, true, { groupMentionAudiences: true, groupBotInvites: true });
+  await started.guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const transfer = (base: string, url: string, init?: RequestInit) => {
+    const target = new URL(url);
+    expect(target.origin).toBe(origin);
+    return fetch(base + target.pathname + target.search, { ...init, redirect: "error" });
+  };
+  const files = clients.createChatMediaCore({
+    fetch: (url: string, init?: RequestInit) => transfer(started.url, url, init),
+    captureCacheValidity: () => () => {}, cacheGeneration: () => 0, isTransientGetTransportReset: () => false,
+  }, started.host, () => true, origin);
+  const { desktop, calls } = await desktopSender(started, human, clients, files);
+  const name = "运维周报（示例）.html";
+  const bytes = Buffer.from("<!doctype html><meta charset=utf-8><title>巡检</title>");
+  const attachment = {
+    id: randomUUID(), name, mimeType: "application/octet-stream", category: "file",
+    size: bytes.length, path: null, url: null, readBytes: async () => bytes,
+  };
+  const mentions = { all: false, botIds: [] };
+  const input = { groupId: id, clientId: randomUUID(), text: "", mentions, attachments: [attachment] };
+  const sent = await desktop.sendMessage(input);
+  expect(sent).toMatchObject({ ok: true, messageId: expect.any(String) });
+  expect(await desktop.sendMessage(input)).toEqual(sent);
+  const posts = calls.filter(c => c.route === room + "/messages" && c.method === "POST");
+  expect(posts).toHaveLength(1);
+  expect(posts[0]!.body).toMatchObject({ independentReplies: true, content: [{ type: "media", caption: name }] });
+  const mobile = clients.createChatServerClient(started.guest);
+  await mobile.groupSettings(id);
+  const page = await mobile.snapshot(id);
+  const message = page.messages.find((m: { id: string }) => m.id === sent.messageId);
+  expect(message.content).toMatchObject([{ type: "media", caption: name, mediaId: expect.any(String) }]);
+  const mediaId = message.content[0].mediaId;
+  expect(await readFile((await files.download(id, mediaId)).path)).toEqual(bytes);
+  const signed = await mobile.media(id, mediaId);
+  expect(signed).toMatchObject({ name, mimeType: attachment.mimeType, size: bytes.length });
+  expect(Buffer.from(await (await transfer(started.url, signed.url)).arrayBuffer())).toEqual(bytes);
+  const receipt = Buffer.from("巡检核对记录");
+  const upload = clients.createChatServerUpload({
+    current: () => true, operationId: randomUUID, request: started.guest,
+    put: async (url: string, _uri: string, type: string) => {
+      const result = await transfer(started.url, url, {
+        method: "PUT", headers: { "Content-Type": type }, body: new Uint8Array(receipt),
+      });
+      expect(result.status).toBe(200);
+      await result.body?.cancel();
+    },
+  });
+  const file = await upload(id, { name: "核对记录.txt", size: receipt.length, mimeType: "text/plain" }, "test-file");
+  await expect(started.host(room + "/media/" + file.id)).rejects.toThrow("MEDIA_NOT_FOUND");
+  const reply = await mobile.send(id, {
+    clientId: randomUUID(), text: "已核对", mentions, attachments: [file], threadRootId: sent.messageId, quote: { messageId: sent.messageId },
+  });
+  expect(await started.host(room + "/messages/" + reply.id)).toMatchObject({ threadRootId: sent.messageId });
+  expect(await readFile((await files.download(id, file.id)).path)).toEqual(receipt);
+  await expect(started.third(room + "/media/" + mediaId)).rejects.toThrow("CONVERSATION_NOT_FOUND");
+  await started.close();
+  const resumed = await open(true, true, "accept");
+  expect((await transfer(resumed.url, signed.url)).status).toBe(403);
+  const returned = clients.createChatServerClient(resumed.guest);
+  const renewed = await returned.media(id, mediaId);
+  expect(Buffer.from(await (await transfer(resumed.url, renewed.url)).arrayBuffer())).toEqual(bytes);
+  await returned.leave(id, randomUUID());
+  expect((await transfer(resumed.url, renewed.url)).status).toBe(403);
+  await expect(returned.media(id, mediaId)).rejects.toThrow("NOT_MEMBER");
 }, 30_000);
