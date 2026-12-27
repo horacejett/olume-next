@@ -2,6 +2,7 @@
 """仅由真实发布包的 Linux 回环脚本调用。不接收服务名、管理路径或备份参数。"""
 from contextlib import ExitStack, redirect_stdout
 from hashlib import sha256
+from dataclasses import replace
 import http.client
 import json
 import os
@@ -593,6 +594,115 @@ def full_run(edge, pin, check_lock):
             edge.file.read_bytes() == edge.original, 'ROUTE_OR_RECEIPT_NOT_RESTORED')
 
 
+def held_peer(edge, old_workers, recovery):
+    try:
+        edge.reload(edge.candidate, 0.6)
+    except ValueError as error:
+        require(str(error) == 'NGINX_OLD_WORKERS_ACTIVE', 'UNEXPECTED_RELOAD')
+    else:
+        raise ValueError('HELD_CONNECTION_MISSING')
+    current = set(cutover.workers(edge.master))
+    retired = set(old_workers).intersection(current)
+    require(len(retired) == 1, 'RETIRED_COUNT')
+    return recovery.Binding(sha256(edge.original).hexdigest(), sha256(edge.candidate).hexdigest(),
+                            edge.master[0], generation('bot')[1], next(iter(retired)), frozenset(current - retired), 18793)
+
+
+def test_unfinished_http(edge):
+    """普通 HTTP 请求也可能使旧 worker 只剩一对 TCP 连接。这不能证明已升级。"""
+    recovery = load('bot-pre-admit-recovery.py')
+    old_workers = dict(edge.workers())
+    with socket.create_connection(('127.0.0.1', 18793), timeout=2) as sock:
+        sock.sendall(b'POST /api/auth/token HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n'
+                     b'Content-Length: 2\r\nConnection: close\r\n\r\n{')
+        time.sleep(0.2)
+        binding = held_peer(edge, old_workers, recovery)
+        recovery.verify_draining_peer(binding, generation('account')[1])
+        sock.sendall(b'}')
+        response = sock.recv(256)
+        require(response.startswith(b'HTTP/1.1 4'), 'NOT_NORMAL_HTTP')
+    cutover.wait_worker_departure(edge.ops, edge.master, old_workers, 8)
+    edge.reload(edge.original)
+
+
+def test_held_account(edge, pin, check_lock):
+    """只在临时网络中复现账户 WebSocket 让旧 Nginx 进程继续退场的情形。"""
+    recovery = load('bot-pre-admit-recovery.py')
+    runtime = LocalRuntime(edge, pin, check_lock)
+    before = runtime.snapshot()
+    old_workers = dict(edge.workers())
+    GATE.chmod(0o711)
+    (GATE / 'issue').unlink()
+    (GATE / 'admit').chmod(0o600)
+    record = dict(action='apply', source=OLD.name, target=NEW.name, workers=2,
+                  original=edge.original.decode(), stores=databases())
+    atomic(runtime.journal, json.dumps(record).encode())
+
+    # 测试进程在本轮合成账户启动完成后，经匿名管道交接一次临时身份。只用于本机回环握手。
+    token = sys.stdin.buffer.read(16384)
+    require(token and b'\n' not in token and b'\r' not in token, 'SYNTHETIC_IDENTITY_REQUIRED')
+    with socket.create_connection(('127.0.0.1', 18793), timeout=2) as sock:
+        sock.sendall(b'GET /api/device-link/ws HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\n'
+                     b'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: MTIzNDU2Nzg5MGFiY2RlZg==\r\n'
+                     b'Authorization: Bearer ' + token + b'\r\n\r\n')
+        response = sock.makefile('rb')
+        with response:
+            require(response.readline(128).startswith(b'HTTP/1.1 101 '), 'WS_NOT_UPGRADED')
+            headers = http.client.parse_headers(response)
+            require(headers.get('Upgrade', '').lower() == 'websocket' and
+                    headers.get('Sec-WebSocket-Accept') == 'SKslZF78GCkIO8xvldi3U6oimZ4=', 'WS_HANDSHAKE_INVALID')
+
+            def ping():
+                mask = secrets.token_bytes(4)
+                challenge = secrets.token_bytes(4)
+                sock.sendall(b'\x89\x84' + mask + bytes(a ^ b for a, b in zip(challenge, mask)))
+                require(response.read(6) == b'\x8a\x04' + challenge, 'WS_INTERRUPTED')
+
+            ping()
+            binding = held_peer(edge, old_workers, recovery)
+            probe(18793, '/api/oss/presign-put', 503)
+            try:
+                runtime.run('recover')
+            except ValueError as error:
+                require(str(error) == 'NGINX_GENERATION_UNSTABLE', 'UNEXPECTED_RECOVERY_FAILURE')
+            else:
+                raise ValueError('OLD_CLI_DID_NOT_REJECT')
+            ping()
+
+            def reject_restore(reason, proof=binding):
+                reject(lambda: recovery.restore_site(runtime, handoff, UID, proof, execute=True), reason)
+                require(edge.file.read_bytes() == edge.candidate and runtime.snapshot() == before,
+                        'NEGATIVE_MUTATED_ROUTE_OR_SERVICE')
+
+            atomic(runtime.cli.RECORD, b'{"phase":"pending","action":"apply"}')
+            reject_restore('PENDING_ACCEPTED')
+            runtime.cli.RECORD.unlink()
+            atomic(runtime.journal, json.dumps({**record, 'original': record['original'] + ' '}).encode())
+            reject_restore('SITE_DRIFT_ACCEPTED')
+            atomic(runtime.journal, json.dumps({**record, 'stores': []}).encode())
+            reject_restore('DB_DRIFT_ACCEPTED')
+            atomic(runtime.journal, json.dumps(record).encode())
+            (GATE / 'admit').unlink()
+            reject_restore('CLOSED_GATE_ACCEPTED')
+            atomic(GATE / 'admit', b'')
+            reject_restore('CHANGED_WORKER_ACCEPTED', replace(binding, serving=frozenset({1, 2})))
+            reject_restore('UNVERIFIED_CLIENT_ACCEPTED', replace(binding, front_port=1))
+            recovery.restore_site(runtime, handoff, UID, binding)
+            ping()
+            recovery.restore_site(runtime, handoff, UID, binding, execute=True)
+            ping()
+            require(runtime.journal.exists() and (GATE / 'admit').read_bytes() == b'', 'MARKERS_CHANGED')
+            require(runtime.snapshot() == before and CURRENT.resolve() == OLD, 'CHANGED_GENERATION')
+    cutover.wait_worker_departure(edge.ops, edge.master, old_workers, 8)
+    runtime.run('recover')
+    require(edge.file.read_bytes() == edge.original and not GATE.exists() and not runtime.journal.exists(),
+            'HANDOFF_CLEANUP_FAILED')
+    probe(18793, '/api/oss/presign-put', 401)
+    GATE.mkdir(mode=0o700)
+    (GATE / 'admit').touch()
+    (GATE / 'issue').touch()
+
+
 def run():
     validate_inputs()
     lock = ROOT / 'synthetic-admin.lock'
@@ -604,6 +714,9 @@ def run():
         start_services()
         test_restart()
         edge = Edge()
+        if MODE == '--systemd-preflight':
+            test_unfinished_http(edge)
+            test_held_account(edge, pin, check_lock)
         edge.test_departure()
         edge.hold()
         reject(edge.block, 'EARLY_BLOCK_ACCEPTED')
@@ -616,6 +729,7 @@ def run():
             LocalRuntime(edge, pin, check_lock).test_interruption()
     return {'status': 'ok', 'files': files, 'workers': 2, 'hungRejected': True, 'automaticRestart': True,
             'recoveredInterruptedSwitch': MODE == '--systemd-preflight',
+            'restoredWithAccountWebSocket': MODE == '--systemd-preflight',
             'profile': MODE, 'switchedAndRestored': MODE in ('--systemd-original', '--systemd-desktop'),
             'guardedSwitch': MODE.startswith('--systemd-cli-')}
 

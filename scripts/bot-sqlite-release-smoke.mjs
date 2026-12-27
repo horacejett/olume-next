@@ -573,6 +573,7 @@ try {
     const releases = await Promise.all([accountRelease, baseline, candidate].map(dir => realpath(dir)));
     const run = spawnSync("/usr/bin/python3", ["-IB", command, mode, process.execPath, ...releases], {
       cwd: workspace, encoding: "utf8", timeout: 600_000,
+      input: mode === "--systemd-preflight" ? host : "",
       env: { PATH: "/usr/sbin:/usr/bin:/bin", HOME: home, TMPDIR: workspace },
     });
     assert.equal(run.status, 0, run.stderr.trim());
